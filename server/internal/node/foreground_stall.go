@@ -10,7 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -153,8 +154,6 @@ func (w *foregroundStallWatch) finish(o *foregroundStallObservation, now time.Ti
 	o.readAt, o.fingerprint = now, fingerprint
 }
 
-var codexBackgroundFooter = lazyre.New(`(?m)^[ \t]*[•◦][ \t]+(?:Waiting for background terminal\b|[^\n]*[1-9][0-9]* background terminals? running\b)`)
-
 func foregroundScreenUsable(agent, text string) bool {
 	plain := screen.Plain(text)
 	if strings.TrimSpace(plain) == "" || screen.Choosing(plain) || screen.ParseDialog(plain) != nil {
@@ -162,18 +161,9 @@ func foregroundScreenUsable(agent, text string) bool {
 	}
 	switch agent {
 	case "codex", traexAgent:
-		c := screen.ReadCodex(plain)
-		if c.AsyncReady || c.Compacting || codexBackgroundFooter.MatchString(plain) {
-			return false
-		}
-		switch c.View {
-		case screen.CodexApproval, screen.CodexQuestion, screen.CodexAsyncPane, screen.CodexTranscript, screen.CodexDialog:
-			return false
-		}
+		return codex.ForegroundScreen(plain)
 	case "claude":
-		if screen.ClaudeHasRunningTask(plain) {
-			return false
-		}
+		return !screen.ClaudeHasRunningTask(plain)
 	}
 	return true
 }
@@ -188,6 +178,17 @@ func (n *Node) captureForegroundStall(o *foregroundStallObservation) {
 // The manager fills PendingInteractions. The node can already see these
 // local approvals and asks, even when the pane host still says Working.
 func (n *Node) waitsForInput(id string) bool {
-	return n.activeAskTable().Active(id) || n.ccPlugins.hasActivePermission(id) ||
-		n.cx.hasApproval(id) || n.cx.hasOutsideAsk(id) || n.allowDialog(id) != ""
+	return n.questionWaits(id) || n.cx.hasApproval(id) || n.cx.hasOutsideAsk(id) || n.allowDialog(id) != ""
+}
+
+// waitsOnNotice: all that is known to wait in session id is what its terminal showed after an allow, and that is the
+// notice or /effort picker on its screen, text: dismiss_notice may close it.
+func (n *Node) waitsOnNotice(id, text string) bool {
+	return !n.questionWaits(id) && !n.cx.hasApproval(id) && !n.cx.hasOutsideAsk(id) && n.allowDialog(id) == screen.DialogHead(text) &&
+		(screen.NoticeOnly(text) || modelpool.EffortPickerShown(text))
+}
+
+// questionWaits: a hook or Persona's plugin waits for the answer to a question of session id.
+func (n *Node) questionWaits(id string) bool {
+	return n.activeAskTable().Active(id) || n.ccPlugins.hasActivePermission(id)
 }

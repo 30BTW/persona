@@ -190,7 +190,7 @@ func TestTaskConversationRetainsPrivateOriginAndRedactsEveryReminderCopy(t *test
 			t.Fatal("legacy task reminder exposed private text")
 		}
 	}
-	if (larkHost{s: e.s}).ReminderTodo(t.Context(), task.ID) != nil {
+	if (larkHost{channelData: channelData{s: e.s}}).ReminderTodo(t.Context(), task.ID) != nil {
 		t.Fatal("private reminder exposed task text")
 	}
 	title, body := e.s.reminderLarkText(t.Context(), task, time.Now(), time.Now())

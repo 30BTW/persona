@@ -91,7 +91,7 @@ beforeEach(() => {
     { id: "ok", name: "Office Mini", online: true, os: "darwin", system: { cores: 8, memory: 32 * GB } },
     { id: "box", name: "Build Box", online: true, os: "linux", system: { cores: 8, memory: 32 * GB } },
     { id: "laptop", name: "Travel Laptop", online: true, os: "darwin", system: { cores: 8, memory: 32 * GB } },
-    { id: "nas", name: "Garage NAS", online: false, error: "ssh: connect to host nas port 22: Operation timed out" },
+    { id: "nas", name: "Garage NAS", online: false, error: "connection closed" },
   ];
   metricsList = [metric("ok", 0.3), metric("box", 0.4, 0.85), metric("laptop", 0.95)];
   fake.sessions = [
@@ -136,6 +136,16 @@ describe("alert chips on the Machines page", () => {
     // what load counts, once, under the cards (#12519)
     expect(host.querySelectorAll("[data-testid=load-definition]")).toHaveLength(1);
     expect(host.querySelector("[data-testid=load-definition]")?.textContent).toMatch(/^负载指/);
+  });
+
+  it("opens a warning checklist for a timed out computer", async () => {
+    fake.machines = [{ id: "sample", name: "Example", online: false, error_code: "link_offline", error: "context deadline exceeded" }];
+    await act(async () => root.render(<Machines onToggleSidebar={() => {}} />));
+    await flush();
+    const warning = card("Example")!.querySelector('[data-alert="timeout"][data-severity="warning"]');
+    expect(warning).not.toBeNull();
+    await click(warning);
+    expect($("[data-reason]")?.getAttribute("data-reason")).toBe("timeout");
   });
 
   it("takes the disk chip to recovery on the affected computer without starting a cleanup", async () => {

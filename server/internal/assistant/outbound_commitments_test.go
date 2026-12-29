@@ -167,7 +167,7 @@ func TestOutboundPromiseEscalationAndExactTopicFulfillment(t *testing.T) {
 	if closed, err := s.reviewDoneTodo(ctx, task.ID, "Accepted", true); closed || err == nil {
 		t.Fatal("supervisor acceptance silently retired an unfulfilled outward promise")
 	}
-	if ask, ok := s.askCopy(task.ID); !ok || ask.Recommend == "" || len(ask.Options) != 2 {
+	if ask, ok := s.accept.Ask(task.ID); !ok || ask.Recommend == "" || len(ask.Options) != 2 {
 		t.Fatalf("Needs you has no answerable decision: %+v, exists=%v", ask, ok)
 	}
 	other := *r
@@ -511,7 +511,7 @@ func TestOutboundPromiseDefiniteRejectionDoesNotRequireReadback(t *testing.T) {
 			} else {
 				task, cerr := s.createTodo(ctx, "Topic follow-up", "", "conv1", "")
 				mustDo(t, cerr)
-				err = (larkHost{s: s}).DeliverTopicLine(ctx, task.ID, "oc_1", "omt_1", "om_bad", "tp:"+tc.name, text, func() error { return tc.err })
+				err = (larkHost{channelData: channelData{s: s}}).DeliverTopicLine(ctx, task.ID, "oc_1", "omt_1", "om_bad", "tp:"+tc.name, text, func() error { return tc.err })
 			}
 			if tc.err == nil {
 				if rows := outwardReceipts(t, st); err != nil || len(rows) != 1 || rows[0].Reply.ID != "tp:"+tc.name || rows[0].SentAt.IsZero() {

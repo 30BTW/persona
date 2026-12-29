@@ -13,21 +13,22 @@ import (
 	"strings"
 	"testing"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
-// volcModule is the host's entry for volc in modapi.ExtensionModules.
-func volcModule(t *testing.T) modapi.ExtensionModule {
+func declaredModule(t *testing.T, id string) modapi.ExtensionModule {
 	t.Helper()
 	for _, m := range modapi.ExtensionModules() {
-		if m.ID == "volc" {
+		if string(m.ID) == id {
 			return m
 		}
 	}
-	t.Fatal("volc is not in modapi.ExtensionModules")
+	t.Fatal("module missing", id)
 	return modapi.ExtensionModule{}
 }
 
@@ -37,11 +38,10 @@ func volcModule(t *testing.T) modapi.ExtensionModule {
 // is attached is one. An official one that is disabled, has a needed contribution off or is switched off in the
 // modules setting is a provider whose flag is off.
 func TestModuleProviderPredicate(t *testing.T) {
-	m := volcModule(t)
+	m := declaredModule(t, "volc")
 	official, retired, private := newMarketKey(t).text, newMarketKey(t).text, newMarketKey(t).text
-	was := extension.Official
-	extension.Official = extension.OfficialMarket{Spec: "github:example/plugins", SigningKey: official, PreviousSigningKeys: []string{retired}}
-	t.Cleanup(func() { extension.Official = was })
+	useOfficialMarket(t, "github:example/plugins", official)
+	extension.Official.PreviousSigningKeys = []string{retired}
 	specs := map[string]string{
 		"off1": "github:example/plugins",
 		"off2": "https://github.com/example/plugins", // the official market added by hand, under another spec
@@ -49,106 +49,101 @@ func TestModuleProviderPredicate(t *testing.T) {
 	}
 	specOf := func(id string) (string, bool) { s, ok := specs[id]; return s, ok }
 	good := extension.Record{ID: "volc", Source: extension.SourceInstalled, Origin: extension.MarketOrigin("off1", "volc"),
-		MarketKey: official, Enabled: true}
-	with := func(edit func(*extension.Record)) extension.Record {
-		r := good
-		edit(&r)
-		return r
-	}
+		MarketKey: official, Enabled: true, Manifest: json.RawMessage(`{"id":"volc","runtime":{"http":true},"contributes":{"speech":[{"id":"volc","name":"Test"}],"transcription":[{"id":"volc","name":"Test"}]}}`)}
 	for _, tc := range []struct {
-		name     string
-		rec      extension.Record
-		approved bool
+		market, id, key string
+		approved        bool
 	}{
-		{"official, current key", good, true},
-		{"official, retired key", with(func(r *extension.Record) { r.MarketKey = retired }), true},
-		{"official market under another spec", with(func(r *extension.Record) { r.Origin = extension.MarketOrigin("off2", "volc") }), true},
-		// 1. A local upload takes the id: its origin is no market.
-		{"local upload", with(func(r *extension.Record) { r.Origin, r.MarketKey = "", "" }), false},
-		{"local directory", with(func(r *extension.Record) { r.Origin, r.MarketKey = "dir:/tmp/volc", "" }), false},
-		// 2. A private market's package of the id, with its own key.
-		{"private market", with(func(r *extension.Record) { r.Origin, r.MarketKey = extension.MarketOrigin("priv", "volc"), private }), false},
-		// 3. A private market that holds a retired official key (refused from now on: NormalizeMarketKeys).
-		{"private market, retired official key", with(func(r *extension.Record) { r.Origin, r.MarketKey = extension.MarketOrigin("priv", "volc"), retired }), false},
-		{"private market, current official key", with(func(r *extension.Record) { r.Origin = extension.MarketOrigin("priv", "volc") }), false},
-		// The official market with a key that is not official.
-		{"official market, private key", with(func(r *extension.Record) { r.MarketKey = private }), false},
-		{"official market, no key", with(func(r *extension.Record) { r.MarketKey = "" }), false},
-		{"market the manager no longer has", with(func(r *extension.Record) { r.Origin = extension.MarketOrigin("gone", "volc") }), false},
-		// 7. Another id from the official market (volc2): the list names volc only.
-		{"official volc2", with(func(r *extension.Record) { r.ID, r.Origin = "volc2", extension.MarketOrigin("off1", "volc2") }), false},
-		{"origin of another id", with(func(r *extension.Record) { r.Origin = extension.MarketOrigin("off1", "volc2") }), false},
-		// An official package whose program is attached (Attach) keeps its package and supplies the module.
-		{"official package, program attached", with(func(r *extension.Record) {
-			r.Remote = &extension.Remote{RPCSocket: "/run/volc.sock", Package: true}
-		}), true},
-		// A remote plugin installed from remote: has no package, even with the official origin and key.
-		{"remote plugin", with(func(r *extension.Record) { r.Remote = &extension.Remote{} }), false},
-		{"remote plugin with sockets", with(func(r *extension.Record) { r.Remote = &extension.Remote{RPCSocket: "/run/volc.sock"} }), false},
-		{"built-in", with(func(r *extension.Record) {
-			r.Source, r.Origin, r.MarketKey = extension.SourceBuiltin, "builtin:volc", ""
-		}), false},
+		{"off1", "volc", official, true}, {"off1", "volc", retired, true}, {"off2", "volc", official, true},
+		{"priv", "volc", private, false}, {"priv", "volc", retired, false}, {"priv", "volc", official, false},
+		{"off1", "volc", private, false}, {"off1", "volc", "", false}, {"gone", "volc", official, false},
+		{"off1", "volc2", official, false},
 	} {
-		if got := approvedModuleProvider(m, tc.rec, specOf); got != tc.approved {
-			t.Errorf("%s: approved = %v, want %v", tc.name, got, tc.approved)
+		row := good
+		row.ID, row.MarketKey, row.Origin = tc.id, tc.key, extension.MarketOrigin(tc.market, tc.id)
+		if approvedModuleProvider(m, row, specOf) != tc.approved {
+			t.Errorf("unexpected identity for %s/%s", tc.market, tc.id)
 		}
 	}
-	if slices.ContainsFunc(modapi.ExtensionModules(), func(x modapi.ExtensionModule) bool { return x.ID == "volc2" }) {
+	for _, origin := range []string{"", "dir:/tmp/volc", extension.MarketOrigin("off1", "volc2")} {
+		row := good
+		row.Origin = origin
+		if approvedModuleProvider(m, row, specOf) {
+			t.Errorf("accepted %s", origin)
+		}
+	}
+	for _, remote := range []*extension.Remote{{}, {RPCSocket: "/run/volc.sock"}, {RPCSocket: "/run/volc.sock", Package: true}} {
+		row := good
+		row.Remote = remote
+		if approvedModuleProvider(m, row, specOf) != remote.Package {
+			t.Fatal("wrong attached identity")
+		}
+	}
+	if slices.ContainsFunc(modapi.ExtensionModules(), func(d modapi.ExtensionModule) bool { return d.ID == "volc2" }) {
 		t.Fatal("the host's list names volc2")
 	}
-
 	// The voice module (#16264) under the same rule: its own official package only, the built-in never; its flag needs
 	// the call contribution alone, so switching meeting transcription off keeps it.
-	vm, ok := voiceModule()
-	if !ok || !slices.Equal(vm.Contributions, []string{"voice/voice"}) {
-		t.Fatalf("voice in the host's list: %+v %v", vm, ok)
+	vm := declaredModule(t, "voice")
+	if !slices.Equal(vm.Contributions, []string{"voice/voice"}) || !vm.RequiresHTTP || approvedModuleProvider(vm, good, specOf) {
+		t.Fatal(vm)
 	}
-	officialVoice := with(func(r *extension.Record) { r.ID, r.Origin = "voice", extension.MarketOrigin("off1", "voice") })
-	for _, tc := range []struct {
-		name     string
-		m        modapi.ExtensionModule
-		rec      extension.Record
-		approved bool
-	}{
-		{"official voice", vm, officialVoice, true},
-		{"voice from a private market", vm, with(func(r *extension.Record) {
-			r.ID, r.Origin, r.MarketKey = "voice", extension.MarketOrigin("priv", "voice"), private
-		}), false},
-		{"voice uploaded", vm, with(func(r *extension.Record) { r.ID, r.Origin, r.MarketKey = "voice", "", "" }), false},
-		{"built-in voice", vm, with(func(r *extension.Record) {
-			r.ID, r.Source, r.Origin, r.MarketKey = "voice", extension.SourceBuiltin, "builtin:voice", ""
-		}), false},
-		{"volc's package for voice", vm, good, false},
-		{"voice's package for volc", m, officialVoice, false},
-	} {
-		if got := approvedModuleProvider(tc.m, tc.rec, specOf); got != tc.approved {
-			t.Errorf("%s: approved = %v, want %v", tc.name, got, tc.approved)
+	valid := officialVoiceRow("off1", false, "{}")
+	if !approvedModuleProvider(vm, valid, specOf) || approvedModuleProvider(m, valid, specOf) {
+		t.Fatal("wrong owner for the signed call program")
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		id := rapid.SampledFrom([]string{"voice", "voice", "other"}).Draw(rt, "id")
+		manifestID := rapid.SampledFrom([]string{id, id, "wrong"}).Draw(rt, "manifest id")
+		origin := rapid.SampledFrom([]string{"off1", "priv", "upload", "off2"}).Draw(rt, "market")
+		key := []string{official, retired, private}[rapid.IntRange(0, 2).Draw(rt, "signer")]
+		local := rapid.Bool().Draw(rt, "local")
+		source := rapid.SampledFrom([]string{extension.SourceBuiltin, extension.SourceInstalled}).Draw(rt, "source")
+		calls := rapid.Bool().Draw(rt, "calls")
+		http := rapid.Bool().Draw(rt, "http")
+		row := extension.Record{ID: id, Source: source, MarketKey: key, Origin: extension.MarketOrigin(origin, id), Enabled: rapid.Bool().Draw(rt, "enabled")}
+		if !local {
+			row.Remote = &extension.Remote{}
 		}
-	}
-	if !moduleProviderOn(vm, with(func(r *extension.Record) { r.ID, r.DisabledContributions = "voice", []string{"transcription/gpt-live"} }), moduleswitch.Set{}) ||
-		moduleProviderOn(vm, with(func(r *extension.Record) { r.ID, r.DisabledContributions = "voice", []string{"voice/voice"} }), moduleswitch.Set{}) ||
-		moduleProviderOn(vm, officialVoice, moduleswitch.Off("voice")) {
-		t.Error("the voice flag does not follow its call contribution and the modules setting")
-	}
+		if origin == "upload" {
+			row.Origin = ""
+		}
+		manifest := &extension.Manifest{ID: manifestID, Runtime: &extension.Runtime{HTTP: http}, Contributes: map[string]json.RawMessage{"transcription": json.RawMessage(`[{"id":"gpt-live","name":"Test"}]`)}}
+		if calls {
+			manifest.Contributes["voice"] = json.RawMessage(`[{"id":"voice","name":"Test"}]`)
+		}
+		row.Manifest, _ = json.Marshal(manifest)
+		eligible := id == "voice" && manifestID == id && local && source == extension.SourceInstalled && key != private && (origin == "off1" || origin == "off2") && calls && http
+		row.DisabledContributions = []string{rapid.SampledFrom([]string{"voice/voice", "transcription/gpt-live"}).Draw(rt, "switch")}
+		sw := rapid.SampledFrom([]moduleswitch.Set{{}, moduleswitch.Off("voice")}).Draw(rt, "module switch")
+		declarations := modapi.ExtensionModules()
+		for range 2 {
+			for _, d := range declarations {
+				if approvedModuleProvider(d, row, specOf) != (eligible && d.ID == "voice") {
+					rt.Fatalf("wrong module identity for %s (eligible %t)", d.ID, eligible)
+				}
+			}
+			slices.Reverse(declarations)
+		}
+		if moduleProviderOn(vm, row, sw) != (row.Enabled && sw.On("voice") && row.DisabledContributions[0] != "voice/voice") {
+			rt.Fatal("wrong switch")
+		}
+	})
 
-	// 5 and 6: the flag of an approved provider follows the owner's choices, not its program.
-	for _, tc := range []struct {
-		name string
-		rec  extension.Record
-		sw   moduleswitch.Set
-		on   bool
-	}{
-		{"enabled", good, moduleswitch.Set{}, true},
-		{"enabled with a problem", with(func(r *extension.Record) { r.DisabledContributions = []string{"ui/status"} }), moduleswitch.Set{}, true},
-		{"disabled", with(func(r *extension.Record) { r.Enabled = false }), moduleswitch.Set{}, false},
-		{"speech off", with(func(r *extension.Record) { r.DisabledContributions = []string{"speech/volc"} }), moduleswitch.Set{}, false},
-		{"transcription off", with(func(r *extension.Record) { r.DisabledContributions = []string{"transcription/volc"} }), moduleswitch.Set{}, false},
-		{"modules setting off", good, moduleswitch.Off("volc"), false},
-		{"another module off", good, moduleswitch.Off("lark"), true},
-	} {
-		if got := moduleProviderOn(m, tc.rec, tc.sw); got != tc.on {
-			t.Errorf("%s: on = %v, want %v", tc.name, got, tc.on)
+	// A provider's flag follows the owner's switches independently of package identity.
+	for contribution, want := range map[string]bool{"ui/status": true, "speech/volc": false, "transcription/volc": false} {
+		row := good
+		row.DisabledContributions = []string{contribution}
+		if moduleProviderOn(m, row, moduleswitch.Set{}) != want {
+			t.Errorf("wrong flag with %s off", contribution)
 		}
+	}
+	if !moduleProviderOn(m, good, moduleswitch.Set{}) || !moduleProviderOn(m, good, moduleswitch.Off("lark")) || moduleProviderOn(m, good, moduleswitch.Off("volc")) {
+		t.Error("the flag must follow the provider's own module switch")
+	}
+	good.Enabled = false
+	if moduleProviderOn(m, good, moduleswitch.Set{}) {
+		t.Error("a disabled provider announced an enabled module")
 	}
 }
 
@@ -256,7 +251,7 @@ func handoffVolc(t *testing.T, h *Manager, phone, mid, id string) {
 func TestReportModulesFollowRegistry(t *testing.T) {
 	ctx := context.Background()
 	needsVolcModule(t)
-	m := volcModule(t)
+	m := declaredModule(t, "volc")
 	h, phone, _ := marketHub(t)
 	reg := h.extensions.reg
 	modules := func(step string, want ...extwire.ModuleProvider) {

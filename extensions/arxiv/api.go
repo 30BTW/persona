@@ -12,7 +12,14 @@ import (
 	"time"
 )
 
-var errUnavailable = errors.New("arXiv could not be reached; try again later")
+var (
+	errUnavailable = errors.New("arXiv could not be reached; try again later")
+	errNotFound    = errors.New("arXiv could not find that paper")
+)
+
+type inputError string
+
+func (e inputError) Error() string { return string(e) }
 
 type client struct {
 	queue *atomQueue
@@ -38,13 +45,13 @@ const allCategories = "cat:*"
 // queryRange asks for count papers from start in one request.
 func (c *client) queryRange(ctx context.Context, query string, recent bool, start, count int) (feed, error) {
 	if len([]rune(query)) > maxQueryChars || strings.ContainsRune(query, 0) {
-		return feed{}, errors.New("search text must be at most 200 characters")
+		return feed{}, inputError("search text must be at most 200 characters")
 	}
 	if start < 0 {
-		return feed{}, errors.New("start must not be negative")
+		return feed{}, inputError("start must not be negative")
 	}
 	if count <= 0 || count > maxViewPapers {
-		return feed{}, errors.New("max_results must be between 1 and 100")
+		return feed{}, inputError("max_results must be between 1 and 100")
 	}
 	q := url.Values{"start": {strconv.Itoa(start)}, "max_results": {strconv.Itoa(count)}}
 	if recent {
@@ -59,7 +66,7 @@ func (c *client) queryRange(ctx context.Context, query string, recent bool, star
 		q.Set("sortOrder", "descending")
 	} else {
 		if strings.TrimSpace(query) == "" {
-			return feed{}, errors.New("search text is required")
+			return feed{}, inputError("search text is required")
 		}
 		q.Set("search_query", "all:"+query)
 		q.Set("sortBy", "relevance")
@@ -80,7 +87,7 @@ func (c *client) queryRange(ctx context.Context, query string, recent bool, star
 
 func (c *client) paper(ctx context.Context, id string) (paper, error) {
 	if _, ok := splitReference(id); !ok {
-		return paper{}, errors.New("invalid arXiv ID")
+		return paper{}, inputError("invalid arXiv ID")
 	}
 	q := url.Values{"id_list": {id}, "max_results": {"1"}}
 	data, err := c.atom(ctx, q, 2<<20)
@@ -92,7 +99,7 @@ func (c *client) paper(ctx context.Context, id string) (paper, error) {
 		return paper{}, errors.New("arXiv returned invalid Atom XML")
 	}
 	if len(out.Entries) != 1 {
-		return paper{}, errors.New("arXiv could not find that paper")
+		return paper{}, errNotFound
 	}
 	// Check a unique, namespaced Atom identifier as well as the
 	// display decoder's value. A response count alone cannot pin a version.

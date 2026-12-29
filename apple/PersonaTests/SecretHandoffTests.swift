@@ -143,12 +143,12 @@ import PersonaWire
     @Test func aReferenceIsSavedInPlaceOfAValueAndARuleRemoved() async throws {
         let hub = FakeHub()
         let detail = #"{"id":"example-notes","name":"Example Notes","kind":"connectors","status":"running","permissions":[]}"#
-        hub.on("PUT", "/api/v1/plugins/example-notes/-/secrets/api_key", json: detail)
-        hub.on("DELETE", "/api/v1/plugins/example-vault/-/handoff-rules/0123456789abcdef", json: detail)
+        hub.on("PUT", "/api/v1/extensions/example-notes/-/secrets/api_key", json: detail)
+        hub.on("DELETE", "/api/v1/extensions/example-vault/-/handoff-rules/0123456789abcdef", json: detail)
         _ = try await hub.client.setExtension("example-notes", secret: "api_key", reference: "op://Example/Notes/credential")
         _ = try await hub.client.removeHandoffRule("example-vault", rule: "0123456789abcdef")
-        let put = try #require(hub.sent("PUT", "/api/v1/plugins/example-notes/-/secrets/api_key").first?.body)
+        let put = try #require(hub.sent("PUT", "/api/v1/extensions/example-notes/-/secrets/api_key").first?.body)
         #expect(try JSON.decoder.decode([String: String].self, from: put) == ["reference": "op://Example/Notes/credential"])
-        #expect(hub.sent("DELETE", "/api/v1/plugins/example-vault/-/handoff-rules/0123456789abcdef").count == 1)
+        #expect(hub.sent("DELETE", "/api/v1/extensions/example-vault/-/handoff-rules/0123456789abcdef").count == 1)
     }
 }

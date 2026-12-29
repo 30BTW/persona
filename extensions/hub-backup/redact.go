@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"net/netip"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -82,7 +84,13 @@ func RedactSensitive(s string) string {
 	out = redactURLUserinfo(out)
 	out = reAuthHeader.ReplaceAllString(out, "${1}${2}[REDACTED]")
 	out = reQuotedKV.ReplaceAllString(out, `${1}"[REDACTED]"`)
-	out = reUnquotedKV.ReplaceAllString(out, "${1}[REDACTED]")
+	out = reUnquotedKV.ReplaceAllStringFunc(out, func(match string) string {
+		sub := reUnquotedKV.FindStringSubmatch(match)
+		if len(sub) < 3 || strings.HasPrefix(sub[2], "[REDACTED") {
+			return match
+		}
+		return sub[1] + "[REDACTED]"
+	})
 	out = reTokenPref.ReplaceAllString(out, "[REDACTED]")
 	out = reCtrlUnsafe.ReplaceAllString(out, "")
 	return out
@@ -157,4 +165,456 @@ func readTailLines(path string, maxLines int) ([]string, error) {
 		filtered = filtered[len(filtered)-maxLines:]
 	}
 	return filtered, nil
+}
+
+const (
+	pathFirst = `[^ \t\r\n"'<>|;,:,\(\)\[\]]`
+	pathRest  = `[^\t\r\n"'<>|;,:,\(\)\[\]]`
+)
+
+var (
+	// reAnyURL scrubs whole URLs (database DSNs, SSH URLs, web links) before host or path
+	// fragments can survive into assistant tool output.
+	reAnyURL = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]*://[^\s"'<>]+`)
+	// reWinUNCPath matches Windows UNC paths with literal or JSON-escaped backslashes,
+	// including path segments with spaces.
+	reWinUNCPath = regexp.MustCompile(`(?:\\\\){1,2}[A-Za-z0-9_.-]+(?:\\{1,2}` + pathFirst + pathRest + `*)+`)
+	// reWinDrivePath matches Windows drive paths such as C:\Users\alice, C:\\Users\\alice
+	// and C:\Program Files\Persona\status.json, including spaces in path segments.
+	reWinDrivePath = regexp.MustCompile(`\b[A-Za-z]:(?:\\{1,2}|/)` + pathFirst + pathRest + `*`)
+	// reSSHUserAtHost matches user@host[:port|:path] SSH targets (including bracketed IPv6
+	// hosts) and login-style account names.
+	reSSHUserAtHost = regexp.MustCompile(`(^|[\s"'=(,:;{\[])[A-Za-z0-9][A-Za-z0-9._-]*@(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9][A-Za-z0-9._-]*)(?::[0-9]{1,5}|:[^\s"'<>]+)?`)
+	// reSSHHostAbsPath matches host:~/dir and host:/abs/dir SSH/rsync targets, including an
+	// already-redacted user@host marker followed by a path.
+	reSSHHostAbsPath = regexp.MustCompile(`(?:\b[A-Za-z0-9][A-Za-z0-9._-]*|\[REDACTED_SSH\]):~?/` + pathFirst + pathRest + `*`)
+	// reSSHHostRelPath matches scp/rsync relative targets such as host:backups/hub.
+	reSSHHostRelPath = regexp.MustCompile(`(?:\b[A-Za-z0-9][A-Za-z0-9._-]*|\[REDACTED_SSH\]):[A-Za-z0-9._-]+/` + pathFirst + pathRest + `*`)
+	// reHostContext matches host-like tokens after common connection phrases (hostnames with
+	// a dot, hyphen, digit or localhost), preserving the leading phrase.
+	reHostContext = regexp.MustCompile(`(?i)(\b(?:connect(?:ing)? to|dial(?:ing)?(?:\s+(?:tcp|udp))?|to host|hostname|host|ssh|scp|rsync)\s+)(?:[A-Za-z0-9][A-Za-z0-9._-]*[.-][A-Za-z0-9._-]*|[A-Za-z0-9][A-Za-z0-9._-]*[0-9][A-Za-z0-9._-]*|localhost)\b`)
+	// reHostErrorPhrase catches a bare host alias in host ... timed out/refused/failed errors.
+	reHostErrorPhrase = regexp.MustCompile(`(?i)(\b(?:to host|host|hostname)\s+)([A-Za-z0-9][A-Za-z0-9._-]*)(\s+(?:timed out|refused|unreachable|failed|denied|not found|not known|unavailable|name or service not known|no such host|nodename nor servname provided|temporary failure in name resolution|unknown host))`)
+	// reHostnameAliasQuoted and reHostnameAliasBare scrub pure-word host aliases after
+	// hostname/resolve and libpq host name / server at phrases, preserving the phrase and
+	// trailing delimiter.
+	reHostnameAliasQuoted = regexp.MustCompile(`(?i)(\b(?:could not resolve hostname|cannot resolve hostname|resolve hostname|resolve host|hostname|host\s+name|server\s+at)\s+)("[^"\r\n]*"|'[^'\r\n]*')([:;,.!?'"\)\]\}\s]|$)`)
+	reHostnameAliasBare   = regexp.MustCompile(`(?i)(\b(?:could not resolve hostname|cannot resolve hostname|resolve hostname|resolve host|hostname|host\s+name|server\s+at)\s+)([A-Za-z0-9][A-Za-z0-9._-]*)([:;,.!?'"\)\]\}\s]|$)`)
+	// reServerPortPhrase matches libpq "server at <alias>, port <port>" wording and redacts
+	// both the host alias and the port while preserving the prefix, quotes and "port ".
+	reServerPortPhrase = regexp.MustCompile(`(?i)(\bserver\s+at\s+)("[^"\r\n]*"|'[^'\r\n]*'|\[REDACTED_HOST\]|[A-Za-z0-9][A-Za-z0-9._-]*)(\s*,\s*port\s+)([0-9]{1,5})\b`)
+	// reHostAliasQuoted and reHostAliasBarePunct scrub quoted aliases and bare aliases with
+	// explicit punctuation/end-of-line after host/to host without touching ordinary prose such
+	// as "Host access was denied".
+	reHostAliasQuoted    = regexp.MustCompile(`(?i)(\b(?:to host|host)\s+)("[^"\r\n]*"|'[^'\r\n]*')([:;,.!?'"\)\]\}\s]|$)`)
+	reHostAliasBarePunct = regexp.MustCompile(`(?i)(\b(?:to host|host)\s+)([A-Za-z0-9][A-Za-z0-9._-]*)([:;,.!?'"\)\]\}\r\n\t]|$)`)
+	// reHostPortPhrase matches the standard OpenSSH "connect to host <alias> port <port>"
+	// wording, redacting both the pure-word host alias and the port while keeping "port ".
+	reHostPortPhrase = regexp.MustCompile(`(?i)(\b(?:to host|host|hostname)\s+)("[^"\r\n]*"|'[^'\r\n]*'|\[REDACTED_HOST\]|[A-Za-z0-9][A-Za-z0-9._-]*)(\s+port\s+)([0-9]{1,5})\b`)
+	// Database authentication/role error user rules preserve the phrase prefix and replace
+	// the user name with [REDACTED].
+	reDBUserForQuoted = regexp.MustCompile(`(?i)(\bfor user\s+)("[^"\r\n]*"|'[^'\r\n]*')`)
+	reDBUserForBare   = regexp.MustCompile(`(?i)(\bfor user\s+)([^\s"',;}\]\[]+)`)
+	reUserQuoted      = regexp.MustCompile(`(?i)(\buser\s+)("[^"\r\n]*"|'[^'\r\n]*')`)
+	reRoleQuoted      = regexp.MustCompile(`(?i)(\brole\s+)("[^"\r\n]*"|'[^'\r\n]*')`)
+	reRoleBare        = regexp.MustCompile(`(?i)(\brole\s+)([^\s"',;}\]\[]+)(\s+(?:does not exist|already exists|not found|does not|is not))`)
+	reUserAssign      = regexp.MustCompile(`(?i)(\b(?:pg)?(?:username|user|role)\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;}\]\[]+)`)
+	// reFQDN matches bare fully-qualified hostnames with common internal/public TLDs while
+	// leaving ordinary file names such as status.json or backup.log intact.
+	reFQDN = regexp.MustCompile(`(?i)\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|io|internal|local|lan|corp|home|arpa|example|test|invalid|co|ai|dev|cloud|edu|gov|info|biz|me|xyz|top|site|online|tech|app)\b`)
+	// reHostPort matches host:port pairs starting with a letter so ISO timestamps stay intact.
+	reHostPort = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9._-]*:[0-9]{1,5}\b`)
+	// reIPv4 matches IPv4 addresses with an optional port.
+	reIPv4 = regexp.MustCompile(`\b(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])(?:\.(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])){3}(?::[0-9]{1,5})?\b`)
+	// rePortPhrase matches "port 22" style phrases so SSH/DB ports are never echoed.
+	rePortPhrase = regexp.MustCompile(`(?i)\bport\s+[0-9]{1,5}\b`)
+	// reMarkerPort drops a valid port that trails an already-redacted marker so repeated
+	// redaction stays idempotent while out-of-range numeric suffixes stay preserved.
+	reMarkerPort = regexp.MustCompile(`(\[REDACTED[^\]]*\]):([0-9]{1,5})\b`)
+	// reUnixPath matches absolute and home-relative Unix paths (including path segments with
+	// spaces) after a boundary so URL host/path pairs without a scheme are not partially preserved.
+	reUnixPath = regexp.MustCompile(`(^|[\s"'=(,:;\[\]{}])((?:~[A-Za-z0-9._-]*)?/` + pathFirst + pathRest + `*)`)
+)
+
+func redactMarkerPort(s string) string {
+	return reMarkerPort.ReplaceAllStringFunc(s, func(m string) string {
+		sub := reMarkerPort.FindStringSubmatch(m)
+		if len(sub) < 3 {
+			return m
+		}
+		port, err := strconv.Atoi(sub[2])
+		if err != nil || port < 1 || port > 65535 {
+			return m
+		}
+		return sub[1]
+	})
+}
+
+func isIPv6Delimiter(b byte) bool {
+	if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') {
+		return false
+	}
+	switch b {
+	case '.', ':', '_', '%', '-':
+		return false
+	}
+	return true
+}
+
+func redactIPv6Candidate(cand string) (string, bool) {
+	if cand == "" {
+		return "", false
+	}
+	if addr, err := netip.ParseAddr(cand); err == nil && addr.Is6() {
+		return "[REDACTED_HOST]", true
+	}
+	idx := strings.LastIndexByte(cand, ':')
+	if idx <= 0 || idx == len(cand)-1 {
+		return "", false
+	}
+	portStr := cand[idx+1:]
+	for i := 0; i < len(portStr); i++ {
+		if portStr[i] < '0' || portStr[i] > '9' {
+			return "", false
+		}
+	}
+	addr, err := netip.ParseAddr(cand[:idx])
+	if err != nil || !addr.Is6() {
+		return "", false
+	}
+	if port, err := strconv.Atoi(portStr); err == nil && port >= 1 && port <= 65535 {
+		return "[REDACTED_HOST]", true
+	}
+	return "[REDACTED_HOST]" + cand[idx:], true
+}
+
+func redactIPv6Token(tok string) (string, bool) {
+	end := len(tok)
+	for end > 0 {
+		c := tok[end-1]
+		if c == '.' || c == '!' || c == '?' {
+			end--
+			continue
+		}
+		if c == ':' && !(end >= 2 && tok[end-2] == ':') {
+			end--
+			continue
+		}
+		break
+	}
+	work := tok[:end]
+	suffix := tok[end:]
+	if rep, ok := redactIPv6Candidate(work); ok {
+		return rep + suffix, true
+	}
+	for i := 0; i < len(work); i++ {
+		if work[i] != ':' {
+			continue
+		}
+		if i+1 < len(work) && work[i+1] == ':' {
+			break
+		}
+		if i == 0 || i+1 >= len(work) {
+			continue
+		}
+		if rep, ok := redactIPv6Candidate(work[i+1:]); ok {
+			return work[:i+1] + rep + suffix, true
+		}
+	}
+	return "", false
+}
+
+func bracketPortEnd(s string, start int) (int, bool) {
+	if start >= len(s) || s[start] != ':' {
+		return 0, false
+	}
+	i := start + 1
+	j := i
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	if j-i < 1 || j-i > 5 {
+		return 0, false
+	}
+	port, err := strconv.Atoi(s[i:j])
+	if err != nil || port < 1 || port > 65535 {
+		return 0, false
+	}
+	return j, true
+}
+
+func redactBracketedIPv6(s string) string {
+	var b strings.Builder
+	i := 0
+	changed := false
+	for i < len(s) {
+		if s[i] != '[' {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		rel := strings.IndexByte(s[i+1:], ']')
+		if rel < 0 {
+			b.WriteString(s[i:])
+			break
+		}
+		closeIdx := i + 1 + rel
+		inner := s[i+1 : closeIdx]
+		if addr, err := netip.ParseAddr(inner); err == nil && addr.Is6() {
+			end := closeIdx + 1
+			if next, ok := bracketPortEnd(s, end); ok {
+				end = next
+			}
+			b.WriteString("[REDACTED_HOST]")
+			i = end
+			changed = true
+			continue
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
+}
+
+func redactBareIPv6(s string) string {
+	var b strings.Builder
+	i := 0
+	changed := false
+	for i < len(s) {
+		if isIPv6Delimiter(s[i]) {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && !isIPv6Delimiter(s[j]) {
+			j++
+		}
+		tok := s[i:j]
+		if strings.ContainsRune(tok, ':') {
+			if rep, ok := redactIPv6Token(tok); ok {
+				b.WriteString(rep)
+				changed = true
+				i = j
+				continue
+			}
+		}
+		b.WriteString(tok)
+		i = j
+	}
+	if !changed {
+		return s
+	}
+	return b.String()
+}
+
+func redactedHostAlias(val string) string {
+	if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+		inner := val[1 : len(val)-1]
+		if strings.HasPrefix(inner, "[REDACTED") {
+			return val
+		}
+		return val[:1] + "[REDACTED_HOST]" + val[:1]
+	}
+	if strings.HasPrefix(val, "[REDACTED") {
+		return val
+	}
+	return "[REDACTED_HOST]"
+}
+
+func redactServerPortPhrase(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) < 5 {
+			return m
+		}
+		return sub[1] + redactedHostAlias(sub[2]) + sub[3] + "[REDACTED_PORT]"
+	})
+}
+
+func redactHostPortPhrase(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) < 5 {
+			return m
+		}
+		return sub[1] + redactedHostAlias(sub[2]) + sub[3] + "[REDACTED_PORT]"
+	})
+}
+
+func redactQuotedValue(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) < 3 || len(sub[2]) < 2 {
+			return m
+		}
+		val := sub[2]
+		quote := val[:1]
+		inner := val[1 : len(val)-1]
+		if strings.HasPrefix(inner, "[REDACTED") {
+			return m
+		}
+		return sub[1] + quote + "[REDACTED]" + quote
+	})
+}
+
+func redactBareValue(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) < 3 {
+			return m
+		}
+		if strings.HasPrefix(sub[2], "[REDACTED") {
+			return m
+		}
+		return sub[1] + "[REDACTED]"
+	})
+}
+
+func redactRoleBareValue(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) < 4 {
+			return m
+		}
+		if strings.HasPrefix(sub[2], "[REDACTED") {
+			return m
+		}
+		return sub[1] + "[REDACTED]" + sub[3]
+	})
+}
+
+func redactAssignValue(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) < 3 || sub[2] == "" {
+			return m
+		}
+		val := sub[2]
+		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+			inner := val[1 : len(val)-1]
+			if strings.HasPrefix(inner, "[REDACTED") {
+				return m
+			}
+			return sub[1] + val[:1] + "[REDACTED]" + val[:1]
+		}
+		if strings.HasPrefix(val, "[REDACTED") {
+			return m
+		}
+		return sub[1] + "[REDACTED]"
+	})
+}
+
+func redactHostAliasValue(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string {
+		sub := re.FindStringSubmatch(m)
+		if len(sub) < 4 || sub[2] == "" {
+			return m
+		}
+		val := sub[2]
+		if len(val) >= 2 && (val[0] == '"' || val[0] == '\'') && val[len(val)-1] == val[0] {
+			inner := val[1 : len(val)-1]
+			if strings.HasPrefix(inner, "[REDACTED") {
+				return m
+			}
+			return sub[1] + val[:1] + "[REDACTED_HOST]" + val[:1] + sub[3]
+		}
+		if strings.HasPrefix(val, "[REDACTED") {
+			return m
+		}
+		return sub[1] + "[REDACTED_HOST]" + sub[3]
+	})
+}
+
+// RedactToolText scrubs everything RedactSensitive removes plus whole URLs/DSNs, Unix and
+// Windows paths (including JSON-escaped backslashes), SSH targets, host:port pairs and IP
+// addresses. Assistant tool answers, tool errors and snapshot listings pass through it so no
+// host path, remote account, endpoint or credential can leak.
+func RedactToolText(s string) string {
+	if s == "" {
+		return ""
+	}
+	out := RedactSensitive(s)
+	out = redactQuotedValue(reDBUserForQuoted, out)
+	out = redactQuotedValue(reUserQuoted, out)
+	out = redactBareValue(reDBUserForBare, out)
+	out = redactQuotedValue(reRoleQuoted, out)
+	out = redactRoleBareValue(reRoleBare, out)
+	out = redactAssignValue(reUserAssign, out)
+	out = reAnyURL.ReplaceAllString(out, "[REDACTED_URL]")
+	out = reWinUNCPath.ReplaceAllString(out, "[REDACTED_PATH]")
+	out = reWinDrivePath.ReplaceAllString(out, "[REDACTED_PATH]")
+	out = reSSHUserAtHost.ReplaceAllString(out, "${1}[REDACTED_SSH]")
+	out = reSSHHostAbsPath.ReplaceAllString(out, "[REDACTED_SSH]")
+	out = reSSHHostRelPath.ReplaceAllString(out, "[REDACTED_SSH]")
+	out = redactBracketedIPv6(out)
+	out = redactBareIPv6(out)
+	out = redactHostPortPhrase(reHostPortPhrase, out)
+	out = redactServerPortPhrase(reServerPortPhrase, out)
+	out = reHostContext.ReplaceAllString(out, "${1}[REDACTED_HOST]")
+	out = reHostErrorPhrase.ReplaceAllString(out, "${1}[REDACTED_HOST]${3}")
+	out = redactHostAliasValue(reHostnameAliasQuoted, out)
+	out = redactHostAliasValue(reHostnameAliasBare, out)
+	out = redactHostAliasValue(reHostAliasQuoted, out)
+	out = redactHostAliasValue(reHostAliasBarePunct, out)
+	out = reFQDN.ReplaceAllString(out, "[REDACTED_HOST]")
+	out = reHostPort.ReplaceAllString(out, "[REDACTED_HOST]")
+	out = reIPv4.ReplaceAllString(out, "[REDACTED_HOST]")
+	out = rePortPhrase.ReplaceAllString(out, "[REDACTED_PORT]")
+	out = redactMarkerPort(out)
+	out = reUnixPath.ReplaceAllString(out, "${1}[REDACTED_PATH]")
+	return out
+}
+
+// RedactToolTextForConfig applies RedactToolText, then also removes the exact configured
+// paths, remote SSH target pieces and relative remote directory. This catches bare host aliases
+// that generic patterns cannot recognize as hosts while keeping repeated redaction idempotent.
+func RedactToolTextForConfig(s string, cfg Config) string {
+	if s == "" {
+		return ""
+	}
+	out := RedactToolText(s)
+	replace := func(secret, token string) {
+		secret = strings.TrimSpace(secret)
+		if len(secret) < 2 {
+			return
+		}
+		out = strings.ReplaceAll(out, secret, token)
+	}
+	replaceHost := func(host, token string) {
+		host = strings.TrimSpace(host)
+		if len(host) < 2 {
+			return
+		}
+		re := regexp.MustCompile(regexp.QuoteMeta(host) + `(?::[0-9]{1,5})?`)
+		out = re.ReplaceAllString(out, token)
+	}
+	replaceWord := func(word, token string) {
+		word = strings.TrimSpace(word)
+		if len(word) < 2 {
+			return
+		}
+		re := regexp.MustCompile(`\b` + regexp.QuoteMeta(word) + `\b`)
+		out = re.ReplaceAllString(out, token)
+	}
+	replace(cfg.StatusFile, "[REDACTED_PATH]")
+	replace(cfg.LogFile, "[REDACTED_PATH]")
+	if cfg.Mode == ModeBuiltin {
+		if cfg.Builtin.Remote.Enabled() {
+			host := cfg.Builtin.Remote.Host()
+			replaceHost(host, "[REDACTED_SSH]")
+			if at := strings.LastIndexByte(host, '@'); at > 0 {
+				replaceHost(host[at+1:], "[REDACTED_SSH]")
+				replaceWord(host[:at], "[REDACTED_SSH]")
+			}
+			replace(cfg.Builtin.Remote.Dir(), "[REDACTED_SSH]")
+		}
+		replace(cfg.Builtin.BackupDir, "[REDACTED_PATH]")
+		replace(cfg.Builtin.PersonaHome, "[REDACTED_PATH]")
+		replace(cfg.Builtin.PgBinDir, "[REDACTED_PATH]")
+	}
+	return out
 }

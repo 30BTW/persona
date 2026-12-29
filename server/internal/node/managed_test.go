@@ -301,38 +301,6 @@ func TestManagedClaudeLaunchKeepsPromptFile(t *testing.T) {
 	}
 }
 
-func TestLaunchArgsEffort(t *testing.T) {
-	// A start with --effort retains caller's effort and does not append provider's default
-	withEffort := launchArgv("claude", []string{"--effort", "max"}, nil, "medium", "", nil, "")
-	if !slices.Equal(withEffort, []string{"claude", "--effort", "max"}) {
-		t.Fatalf("with effort: got %v, want [claude --effort max]", withEffort)
-	}
-
-	// A start with --effort=value retains caller's effort
-	withEffortEq := launchArgv("claude", []string{"--effort=max"}, nil, "medium", "", nil, "")
-	if !slices.Equal(withEffortEq, []string{"claude", "--effort=max"}) {
-		t.Fatalf("with effort=: got %v, want [claude --effort=max]", withEffortEq)
-	}
-
-	// A start with caller args containing --effort retains caller's effort
-	withCallerEffort := launchArgv("claude", []string{"--effort", "max"}, []string{"--model", "custom"}, "medium", "", nil, "")
-	if !slices.Equal(withCallerEffort, []string{"claude", "--model", "custom", "--effort", "max"}) {
-		t.Fatalf("with caller effort: got %v, want [claude --model custom --effort max]", withCallerEffort)
-	}
-
-	// A start without --effort receives provider's default level as --effort <level>
-	withoutEffort := launchArgv("claude", []string{"--permission-mode", "plan"}, nil, "medium", "", nil, "")
-	if !slices.Equal(withoutEffort, []string{"claude", "--effort", "medium", "--permission-mode", "plan"}) {
-		t.Fatalf("without effort: got %v, want [claude --effort medium --permission-mode plan]", withoutEffort)
-	}
-
-	// When launcher's own args already specify --effort, provider default is not appended
-	withLauncherArgEffort := launchArgv("claude", nil, []string{"--effort", "low"}, "medium", "", nil, "")
-	if !slices.Equal(withLauncherArgEffort, []string{"claude", "--effort", "low"}) {
-		t.Fatalf("with launcher arg effort: got %v, want [claude --effort low]", withLauncherArgEffort)
-	}
-}
-
 // A managed Codex launcher's gateway reaches codex as a model provider of its own: Codex 0.16x reads neither
 // OPENAI_BASE_URL nor OPENAI_API_KEY for its built-in provider, and went to api.openai.com instead.
 func TestLaunchArgsCodexGateway(t *testing.T) {

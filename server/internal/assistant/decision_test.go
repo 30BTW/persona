@@ -17,6 +17,9 @@ import (
 
 	"pgregory.net/rapid"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -181,13 +184,13 @@ func TestDecisionBackgroundDoesNotGuess(t *testing.T) {
 	at := time.Date(2026, 11, 7, 9, 30, 0, 0, time.UTC)
 	en := en()
 	for _, tc := range []struct {
-		ask  acceptAsk
+		ask  acceptance.Ask
 		want string
 	}{
-		{acceptAsk{From: &askFrom{Main: true, At: at, ByAssistant: true}}, "Started by the assistant on 2026-11-07, in the main conversation"},
-		{acceptAsk{From: &askFrom{Title: "Billing", At: at, Message: "Fix the invoice total"}, Stands: "PR open, CI green"},
+		{acceptance.Ask{From: &assistantwire.TodoDecisionOrigin{Main: true, At: at, ByAssistant: true}}, "Started by the assistant on 2026-11-07, in the main conversation"},
+		{acceptance.Ask{From: &assistantwire.TodoDecisionOrigin{Title: "Billing", At: at, Message: "Fix the invoice total"}, Stands: "PR open, CI green"},
 			"From the conversation “Billing”, 2026-11-07: “Fix the invoice total” · Now: PR open, CI green"},
-		{acceptAsk{}, ""},
+		{acceptance.Ask{}, ""},
 	} {
 		if got := backgroundText(en, time.UTC, &tc.ask); got != tc.want {
 			t.Errorf("background %q, want %q", got, tc.want)
@@ -242,7 +245,7 @@ func TestDeployedTurnDoesNotReplaceADecision(t *testing.T) {
 	// Its agent says once more that the work is deployed (a wake-up, an answer to the supervisor).
 	s.askAcceptance(context.Background(), todoNow(s, todo.ID), "box", "s1", "已经部署到预发并验证通过，PR https://github.com/o/r/pull/7 已合并")
 	a := askOf(s, todo.ID)
-	if a == nil || !decideAsk(a) || !a.AcceptedAt.IsZero() || !a.AskedAt.Equal(asked) || a.ByAssistant {
+	if a == nil || !a.IsDecision() || !a.AcceptedAt.IsZero() || !a.AskedAt.Equal(asked) || a.ByAssistant {
 		t.Fatalf("the decision was replaced: %+v", a)
 	}
 	if ask := listedAsk(t, s, todo.ID); ask == nil || ask["outcome"] != "decide" {
@@ -276,13 +279,10 @@ func (c verifyRace) check(t *testing.T, fatalf func(string, ...any)) {
 	read := todoNow(s, todo.ID)
 	read.Supervision = cmp.Or(c.read, read.Supervision)
 	if c.starts == 0 {
-		s.accept.mu.Lock()
-		s.loadAcceptLocked(ctx)
-		s.accept.asks[todo.ID] = &acceptAsk{} // askAcceptanceRound's claim, its model call still running
-		s.accept.mu.Unlock()
+		acceptancetest.Claim(s.accept, todo.ID) // askAcceptanceRound's claim, its model call still running
 	}
 	at := func(moment int) {
-		verify := acceptAsk{AskedAt: time.Now().UTC(), Changed: "登录页", How: "横屏打开登录页", MachineID: "box", SessionID: "s1"}
+		verify := acceptance.Ask{AskedAt: time.Now().UTC(), Changed: "登录页", How: "横屏打开登录页", MachineID: "box", SessionID: "s1"}
 		switch {
 		case c.starts > 0 && moment == c.starts: // it finds the question, and gives up before it is written
 			s.askAcceptance(ctx, read, "box", "s1", "已上线")
@@ -295,7 +295,7 @@ func (c verifyRace) check(t *testing.T, fatalf func(string, ...any)) {
 	}
 	var cards, failed, came atomic.Int32
 	during := func() { // others read the chat's state too: moment 1 is while the book holds the question's claim
-		if a := askOf(s, todo.ID); a != nil && !a.deciding.IsZero() && came.Add(1) == 1 {
+		if _, asked := s.accept.Ask(todo.ID); !asked && s.accept.DecisionPending(todo.ID, taskFacts(todoNow(s, todo.ID))) && came.Add(1) == 1 {
 			at(1)
 		}
 	}
@@ -322,7 +322,7 @@ func (c verifyRace) check(t *testing.T, fatalf func(string, ...any)) {
 	at(2)
 	s.retryAcceptance(time.Now()) // the next tick: a card that failed goes out now
 	a, listed := askOf(s, todo.ID), listedAsk(t, s, todo.ID)
-	if a == nil || !decideAsk(a) || !a.AcceptedAt.IsZero() || len(a.Options) != 2 || listed["outcome"] != "decide" || len(sentToAgent(f)) != sent {
+	if a == nil || !a.IsDecision() || !a.AcceptedAt.IsZero() || len(a.Options) != 2 || listed["outcome"] != "decide" || len(sentToAgent(f)) != sent {
 		fatalf("%+v: the question gave way or was taken: %+v, listed %v", c, a, listed)
 	}
 	if c.bot && (a.MessageID == "" || len(a.Messages) != 1 || slices.Contains(a.Earlier, a.MessageID)) {
@@ -356,7 +356,7 @@ func TestAQuestionTakesItsOwnClaimAlone(t *testing.T) {
 		name := fmt.Sprintf("trouble %s, claims %d, ends first %v, cards fail %v", trouble, claims, ends, fails)
 		st := &conclusionFailStore{Store: planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}}
 		s, f, todo, _, _ := conclusionServiceOn(t, st, true)
-		first := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?", Recommend: "Approve"}
+		first := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?", Recommend: "Approve"}
 		other, stands, read := first, first.AskedAt, todoNow(s, todo.ID)
 		other.AskedAt = first.AskedAt.Add(time.Minute)
 		caller, giveUp := context.WithCancel(t.Context())
@@ -368,12 +368,11 @@ func TestAQuestionTakesItsOwnClaimAlone(t *testing.T) {
 			read.DoneAt = &other.AskedAt
 		}
 		st.unavailable.Store(trouble == "not saved")
-		claim := func(a acceptAsk) {
-			s.accept.mu.Lock()
-			defer s.accept.mu.Unlock()
-			s.loadAcceptLocked(t.Context())
-			old := cmp.Or(s.accept.asks[todo.ID], &acceptAsk{})
-			s.accept.asks[todo.ID], stands = &acceptAsk{deciding: a.AskedAt, Earlier: old.Earlier}, a.AskedAt
+		claim := func(a acceptance.Ask) {
+			if _, _, ok := s.accept.ClaimConclusion(t.Context(), todo.ID, acceptance.Task{}, true, a.AskedAt); !ok {
+				t.Fatalf("%s: the question was not claimed", name)
+			}
+			stands = a.AskedAt
 		}
 		at := func(now int) {
 			if now == claims {
@@ -397,10 +396,10 @@ func TestAQuestionTakesItsOwnClaimAlone(t *testing.T) {
 		if trouble == "none" && claims == 1 {
 			t.Errorf("%s: the first one's card was not sent, so the other never claimed", name)
 		}
-		a := askOf(s, todo.ID)
-		if a.deciding.Equal(other.AskedAt) && a.prepared == nil { // untouched by the first: its own asking ends now
+		a, asked := s.accept.Ask(todo.ID)
+		if !asked && !s.accept.DecisionPending(todo.ID, taskFacts(todoNow(s, todo.ID))) { // the other's claim, untouched by the first: its own asking ends now
 			s.postAsk(t.Context(), todoNow(s, todo.ID), other)
-			a = askOf(s, todo.ID)
+			a, _ = s.accept.Ask(todo.ID)
 		}
 		if !a.AskedAt.Equal(stands) || slices.ContainsFunc(cards, func(id string) bool { return !slices.Contains(slices.Concat(a.Messages, a.Earlier), id) }) {
 			t.Errorf("%s: cards %v went out, in the book is %+v, want the question of %v", name, cards, a, stands)
@@ -658,7 +657,7 @@ func TestUndecidableTaskGoesBackToItsSupervisorOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		if tc.ask {
-			s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: outcomeDecide, Note: "草稿改动等用户看了再决定合不合"})
+			s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: acceptance.OutcomeDecide, Note: "草稿改动等用户看了再决定合不合"})
 			if a := askOf(s, todo.ID); a == nil || a.Recommend != "" {
 				t.Fatalf("%s: ask %+v", tc.name, a)
 			}
@@ -1006,9 +1005,7 @@ func TestExplainFirstKeepsTheDecision(t *testing.T) {
 		todoNow(s, todo.ID).Supervision.State != reviewNeedsUser {
 		t.Fatalf("ask %v", ask)
 	}
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].Deadline = time.Now().Add(-time.Minute)
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.Deadline = time.Now().Add(-time.Minute) })
 	s.sweepDecisionDeadlines(time.Now())
 	if len(sentToAgent(f)) != sent || !askOf(s, todo.ID).AcceptedAt.IsZero() {
 		t.Fatalf("taken by default while the owner waits for the background: %q", sentToAgent(f)[sent:])

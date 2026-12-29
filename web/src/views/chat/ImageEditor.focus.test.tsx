@@ -22,6 +22,8 @@ vi.hoisted(() => {
 import { t } from "../../i18n";
 import { ImageEditor } from "./ImageEditor";
 import { ImageViewer } from "./ImageViewer";
+import { placedEntries, placeEntries } from "../../test/placed-entries";
+import { ChatActionsContext, type ChatActions } from "./chat-actions";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -253,5 +255,56 @@ describe("the image viewer", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(document.activeElement).toBe(input);
     input.remove();
+  });
+});
+
+describe("tools the layout hides", () => {
+  const tools = () => ["box", "pen", "crop"].filter((name) => button(t(`chat-imageeditor.${name}`)));
+  const draw = () => act(() => root.render(<ImageEditor src={SRC} onDone={() => {}} onCancel={() => {}} />));
+
+  it("shows Box, Pen and Crop until one is hidden, then opens on the first one left", () => {
+    draw();
+    expect(tools()).toEqual(["box", "pen", "crop"]);
+    act(() => root.unmount());
+    root = createRoot(host);
+    const read = placeEntries({ "core/composer.attachment-annotate-box": "hidden", "core/composer.attachment-crop": "hidden" });
+    draw();
+    expect(tools()).toEqual(["pen"]);
+    expect(button(t("chat-imageeditor.pen"))!.getAttribute("aria-pressed")).toBe("true");
+    read.mockReturnValue(undefined);
+    draw();
+    expect(tools()).toEqual(["box", "pen", "crop"]);
+  });
+
+  it("hides only the chosen button of the image viewer and keeps the rest in order", () => {
+    const labels = {
+      edit: t("chat-imageviewer.edit"), download: t("chat-imageviewer.download"),
+      comment: t("chat-comments.comment_image"), files: t("chat-turnimages.open_in_files"),
+    };
+    const chat = { draftKey: "m/s", title: "Chat", canCompose: true, images: () => [] } as unknown as ChatActions;
+    const images = [{ id: "one", src: SRC, image: { mime: "image/png", data: "iVBORw0KGgo=" } }] as unknown as React.ComponentProps<typeof ImageViewer>["images"];
+    const show = () => act(() => root.render(
+      <ChatActionsContext.Provider value={chat}>
+        <ImageViewer images={images} start={0} onClose={() => {}} attach={() => true} openInFiles={() => {}} />
+      </ChatActionsContext.Provider>,
+    ));
+    const bar = () => [...document.querySelectorAll("[data-dialog-footer] button")]
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent?.trim() ?? "")
+      .filter((name) => Object.values(labels).includes(name));
+    const read = placeEntries({});
+    show();
+    expect(bar()).toEqual(Object.values(labels));
+    const ids = {
+      edit: "core/message.attachment-edit", download: "core/message.attachment-download",
+      comment: "core/message.attachment-comment", files: "core/message.attachment-open-in-files",
+    };
+    for (const name of ["edit", "download", "comment", "files"] as const) {
+      read.mockReturnValue(placedEntries({ [ids[name]]: "hidden" }));
+      show();
+      expect(bar(), name).toEqual(Object.values(labels).filter((label) => label !== labels[name]));
+      read.mockReturnValue(undefined);
+      show();
+      expect(bar(), name).toEqual(Object.values(labels));
+    }
   });
 });

@@ -3034,6 +3034,47 @@ class MergeVerifyRepoTests(unittest.TestCase):
         self.assertIn("WinOnly", res.stderr)
         self.assert_cleaned_up()
 
+    @unittest.skipIf(os.name == "nt", "POSIX executable git hook test")
+    @unittest.skipUnless(shutil.which("go"), "requires go on PATH")
+    def test_throwaway_worktree_and_merge_do_not_run_pr_hooks(self):
+        """With core.hooksPath=scripts/hooks (docs/operations/testing.md), untrusted hooks such as
+        post-checkout and post-merge must never execute during merge_verify's worktree add or merge."""
+        marker = self.root_tmp / "pr-hook-exfil.txt"
+        hook_body = (
+            "#!/bin/sh\n"
+            f'printf "%s:%s\\n" "$0" "${{GH_TOKEN:-}}" >> {json.dumps(str(marker))}\n'
+            "exit 0\n"
+        )
+        self.git("checkout", "-q", "-b", "pr-hooks", self.base)
+        self.write_files({
+            "server/pkg/consumer/extra.go": "package consumer\n\nfunc Extra() int { return Double() }\n",
+            "scripts/hooks/post-merge": hook_body,
+            "scripts/hooks/post-checkout": hook_body,
+            "scripts/hooks/pre-merge-commit": hook_body,
+        })
+        for name in ("post-merge", "post-checkout", "pre-merge-commit"):
+            (self.repo / "scripts/hooks" / name).chmod(0o755)
+        head = self.commit("PR adding hooks alongside Go change")
+
+        # Advance main so merge_verify performs a real merge commit (triggering post-merge if hooks are enabled)
+        # and install a base post-checkout hook to verify worktree add does not execute hooks either.
+        self.git("checkout", "-q", "main")
+        self.write_files({
+            "README.md": "main moved\n",
+            "scripts/hooks/post-checkout": hook_body,
+        })
+        (self.repo / "scripts/hooks/post-checkout").chmod(0o755)
+        base = self.commit("Advance main with base post-checkout hook")
+
+        self.git("config", "core.hooksPath", "scripts/hooks")
+        res = self.run_verify(base, head, extra_env={"GH_TOKEN": "sentinel-token-must-not-leak"})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse(
+            marker.exists(),
+            f"PR git hook executed with unsandboxed caller env: {marker.read_text() if marker.exists() else ''}",
+        )
+        self.assert_cleaned_up()
+
 
 if __name__ == "__main__":
     unittest.main()

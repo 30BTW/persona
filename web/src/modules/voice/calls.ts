@@ -61,7 +61,11 @@ function emit() {
 /** The tab title, the media controls and the picture-in-picture window follow the live call (outside.ts, #20700). */
 function syncOutside() {
   const c = current && !current.over ? current : null;
-  showOutside(c && { call: c.call, label: c.label, since: c.since, end: () => voiceCalls.end() });
+  if (c && c.authOwner !== credentialOwner()) {
+    if (current === c) retireForCredentialChange();
+    return;
+  }
+  showOutside(c && { call: c.call, authOwner: c.authOwner, label: c.label, since: c.since, end: () => voiceCalls.end() });
 }
 
 /** While a call is live, closing or reloading the tab asks first (the browser's own words); only then, since a page with

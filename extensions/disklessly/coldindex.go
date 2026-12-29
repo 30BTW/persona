@@ -847,6 +847,9 @@ func presentCheck(p string) string {
 `
 }
 
+// maxSessionEntryIDBytes bounds a session entry id passed to the restore CLI.
+const maxSessionEntryIDBytes = 512
+
 // RestoreCold restores entry entryID of machine m from the backup backend to its original path,
 // checks that the transcript is back, marks it local and records it in the history. An id the
 // catalog does not hold (a full-text hit beyond the cap) is restored by id all the same. Another
@@ -859,8 +862,8 @@ func RestoreCold(ctx context.Context, runner Runner, st *State, m *Machine, entr
 		return nil, "", errors.New("找不到这台电脑")
 	}
 	entryID = strings.TrimSpace(entryID)
-	if entryID == "" || strings.HasPrefix(entryID, "-") || strings.ContainsAny(entryID, "\r\n\x00") {
-		return nil, "", fmt.Errorf("对话编号 %q 不对", entryID)
+	if entryID == "" || len(entryID) > maxSessionEntryIDBytes || strings.HasPrefix(entryID, "-") || strings.ContainsAny(entryID, "\r\n\x00") {
+		return nil, "", fmt.Errorf("对话编号 %q 不对", clipRunes(entryID, 60))
 	}
 	cat := st.cold(m.ID)
 	if cat == nil {
@@ -961,6 +964,9 @@ func RestoreCold(ctx context.Context, runner Runner, st *State, m *Machine, entr
 func OffloadSessions(ctx context.Context, runner Runner, st *State, m *Machine, dryRun bool, excludes []string, now time.Time) (*CleanPlan, *CleanRecord, error) {
 	if m == nil {
 		return nil, nil, errors.New("找不到这台电脑")
+	}
+	if err := checkSessionExcludes(excludes); err != nil {
+		return nil, nil, err
 	}
 	scan, err := ScanMachine(ctx, runner, st, m, now)
 	if err != nil {

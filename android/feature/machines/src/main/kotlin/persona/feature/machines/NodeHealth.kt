@@ -120,14 +120,15 @@ internal fun infoChecks(report: DoctorReport) = report.checks.filter { it.name i
 /** Why a self-check could not be had, from the hub's answer (the web's `doctorUnavailable`). */
 internal enum class DoctorUnavailable(@StringRes val text: Int) {
     OldNode(R.string.machines_health_old_node), OldHub(R.string.machines_health_old_hub),
-    Offline(R.string.machines_health_went_offline), Forbidden(R.string.machines_health_forbidden);
+    Timeout(R.string.machines_offline_timeout), Offline(R.string.machines_health_went_offline), Forbidden(R.string.machines_health_forbidden);
 
     companion object {
         /** An old node answers "unknown method" (in [detail] when the hub localized [message]); an old hub has no such route (a plain 404, not the JSON of "unknown machine"). */
-        fun of(status: Int?, message: String?, json: Boolean, detail: String? = null): DoctorUnavailable? = when {
+        fun of(status: Int?, message: String?, json: Boolean, detail: String? = null, code: String? = null): DoctorUnavailable? = when {
             listOf(message, detail).any { it?.contains("unknown method", ignoreCase = true) == true } -> OldNode
             status == 404 && !json -> OldHub
-            status == 503 -> Offline
+            status == 408 || status == 504 || code == "timeout" || code == "deadline" || code == "node_rpc_timeout" -> Timeout
+            code == "machine_offline" || (status == 503 && code == null && message?.lowercase() in listOf("offline", "machine is offline")) -> Offline
             status == 403 -> Forbidden
             else -> null
         }
@@ -139,6 +140,10 @@ private val AuthFailed = Regex(
     RegexOption.IGNORE_CASE)
 private val VersionDiffers = Regex("""version mismatch|protocol version|unknown method|incompatible|不是同一版|版本""", RegexOption.IGNORE_CASE) // i18n-ignore: the hub's own words it matches
 private val TimedOut = Regex("""timed out|timeout|deadline exceeded|no pong""", RegexOption.IGNORE_CASE)
+internal fun Machine.connectionTimedOut(): Boolean =
+    !online && (errorCode == "timeout" ||
+        ((errorCode == null || errorCode == "link_offline" || errorCode == "never_connected") && TimedOut.containsMatchIn(error.orEmpty())))
+
 private val Unreachable = Regex(
     """refused|no route|unreachable|could not resolve|name or service|no such host|network is|connection (reset|closed|lost)|broken pipe|\beof\b|node exited|waiting for|lookup |dial """,
     RegexOption.IGNORE_CASE)

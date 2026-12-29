@@ -34,37 +34,46 @@ export function AnchoredPopover({
   children,
 }: AnchoredPopoverProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   const narrow = useMedia(NARROW_QUERY);
   const [style, setStyle] = useState<CSSProperties>({ visibility: "hidden" });
+  const visible = Boolean(open && anchor);
 
-  useEscapeClose(open, onClose);
+  useEscapeClose(visible, onClose);
 
   useEffect(() => {
-    if (!open) return;
+    if (!visible) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
       if (panelRef.current?.contains(target) || anchor?.contains(target)) return;
-      // Ignore clicks inside nested portaled menus or dialogs (e.g. confirmations or submenus).
-      if (target instanceof Element && target.closest('[role="menu"], [data-menu], [data-model-panel]')) return;
-      onClose();
+      // Ignore clicks inside nested portaled menus or modal dialogs (e.g. confirmations or submenus).
+      if (target instanceof Element && target.closest('[role="menu"], [data-menu], [data-model-panel], [aria-modal="true"], [role="alertdialog"]')) return;
+      onCloseRef.current();
     };
     addEventListener("pointerdown", onPointerDown, true);
     return () => removeEventListener("pointerdown", onPointerDown, true);
-  }, [open, anchor, onClose]);
+  }, [visible, anchor]);
 
   useLayoutEffect(() => {
-    if (!open || !anchor || !panelRef.current) return;
+    if (!visible || !anchor || !panelRef.current) return;
     const reposition = () => {
       const el = panelRef.current;
       if (!el || !anchor) return;
+      if (!anchor.isConnected) {
+        onCloseRef.current();
+        return;
+      }
       const view = narrow ? keyboardFrame(innerHeight, window.visualViewport) : undefined;
       const clampedW = Math.min(width, Math.max(240, innerWidth - 16));
       el.style.width = `${clampedW}px`;
       const prevMaxH = el.style.maxHeight;
+      const prevScrollTop = el.scrollTop;
       el.style.maxHeight = "none";
       const naturalH = el.offsetHeight;
       el.style.maxHeight = prevMaxH;
+      el.scrollTop = prevScrollTop;
       const rect = anchor.getBoundingClientRect();
       const placed = placeMenu(rect, naturalH, {
         width: clampedW,
@@ -87,10 +96,17 @@ export function AnchoredPopover({
         animation: "pop-in 120ms var(--ease-out-strong) both",
       });
     };
+    const onScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && panelRef.current?.contains(target)) return;
+      reposition();
+    };
     reposition();
     const vv = window.visualViewport;
     window.addEventListener("resize", reposition);
+    window.addEventListener("scroll", onScroll, true);
     vv?.addEventListener("resize", reposition);
+    vv?.addEventListener("scroll", reposition);
     let ro: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
       ro = new ResizeObserver(reposition);
@@ -98,12 +114,14 @@ export function AnchoredPopover({
     }
     return () => {
       window.removeEventListener("resize", reposition);
+      window.removeEventListener("scroll", onScroll, true);
       vv?.removeEventListener("resize", reposition);
+      vv?.removeEventListener("scroll", reposition);
       ro?.disconnect();
     };
-  }, [open, anchor, width, side, align, narrow]);
+  }, [visible, anchor, width, side, align, narrow]);
 
-  if (!open || !anchor) return null;
+  if (!visible) return null;
 
   return (
     <div

@@ -297,6 +297,8 @@ type Device struct {
 	Online  bool   `json:"online"`
 	// Reachable: a call to it would go out now (its link is up; Online can lag a reconnect).
 	Reachable bool `json:"reachable"`
+	// StatusTimedOut means the last connection check timed out. Older hubs omit it.
+	StatusTimedOut bool `json:"status_timed_out,omitempty"`
 	// Version is its node's build ("" while not reported); ModelConfiguration: that node takes a launcher's model
 	// (--model) and effort, which "Models" needs of the machine a launcher purpose runs on.
 	Version            string `json:"version,omitempty"`
@@ -516,7 +518,8 @@ type Notification struct {
 	// ForCard: CardID is a card that the manager reported, and the push goes in the place of that card's own (NotifyInput). It goes to
 	// the devices that want cards, without a sound in their quiet hours, and to none once the card is over. Older hubs drop the field:
 	// every device gets it.
-	ForCard bool `json:"for_card,omitempty"`
+	ForCard       bool      `json:"for_card,omitempty"`
+	CardCreatedAt time.Time `json:"card_created_at,omitzero"`
 	// GateClass is the server-determined decision-rights class used when push grading is off (default):
 	// decision, subscribed, urgent, or silent. Older hubs drop it; newer hubs ignore it when push grading
 	// or an owner attention mode is active.

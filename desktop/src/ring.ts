@@ -53,17 +53,30 @@ export class DesktopRinger {
       if (action !== "decline") this.deps.focus();
       this.deps.send(r.id, action);
     };
-    const shown = this.deps.notify({ title: r.title, body: r.body, buttons: [r.answer, r.decline] }, {
-      action: index => answered(index === 0 ? "answer" : "decline"),
-      click: () => answered("open"),
-    });
-    const stopAttention = this.deps.attention();
-    this.deps.showInactive();
+    let notification: { close(): void };
+    try {
+      const shown = this.deps.notify({ title: r.title, body: r.body, buttons: [r.answer, r.decline] }, {
+        action: index => answered(index === 0 ? "answer" : "decline"),
+        click: () => answered("open"),
+      });
+      notification = shown;
+    } catch {
+      return;
+    }
+    let stopAttention: (() => void) | undefined;
+    try {
+      stopAttention = this.deps.attention();
+      this.deps.showInactive();
+    } catch {
+      try { notification.close(); } catch {}
+      try { stopAttention?.(); } catch {}
+      return;
+    }
     entry = {
       ring: r,
       stop: () => {
-        shown.close();
-        stopAttention();
+        try { notification.close(); } catch {}
+        try { stopAttention?.(); } catch {}
       },
       act: answered,
     };
@@ -87,7 +100,7 @@ export class DesktopRinger {
     const ring = this.rings.get(id);
     if (!ring) return;
     this.rings.delete(id);
-    ring.stop();
+    try { ring.stop(); } catch {}
     this.changed(this.now());
   }
 

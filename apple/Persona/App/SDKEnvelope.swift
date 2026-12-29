@@ -298,6 +298,13 @@ nonisolated enum SDKEnvelope {
             out["description"] = SDKOperations.closed("land", s["description"] as? String ?? "") ?? "other"
             return out
         }
+        if SDKOperations.slowOps.contains(op) {
+            var out = s
+            out.removeValue(forKey: "tags")
+            out["data"] = SDKOperations.sanitized(op, s["data"] as? [String: Any] ?? [:])
+            out["description"] = SDKOperations.slowOpDescriptions[op] ?? op
+            return out
+        }
         guard let kind = scrubbedSpanOps.first(where: { op == $0 || op.hasPrefix($0 + ".") }) else { return s }
         var out = s
         out.removeValue(forKey: "tags")

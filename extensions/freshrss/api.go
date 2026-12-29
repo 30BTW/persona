@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -228,6 +229,34 @@ func (c *client) subscriptions(ctx context.Context) ([]subscription, error) {
 	return out.Subscriptions, err
 }
 
+// article reads one exact reader item through the documented item contents
+// endpoint. The endpoint accepts only POST form parameters; a rejected cached
+// session is refreshed once because this call is a pure read.
+func (c *client) article(ctx context.Context, id string) (article, error) {
+	if !validItemID(id) {
+		return article{}, errors.New("invalid FreshRSS article ID")
+	}
+	var out struct {
+		Items []article `json:"items"`
+	}
+	form := url.Values{"i": {id}, "output": {"json"}}
+	err := c.do(ctx, http.MethodPost, "/reader/api/0/stream/items/contents", nil, form, &out)
+	if errors.Is(err, errToken) {
+		// doBytes already invalidated the stale cached session; one retry
+		// logs in again and repeats this idempotent read.
+		err = c.do(ctx, http.MethodPost, "/reader/api/0/stream/items/contents", nil, form, &out)
+	}
+	if err != nil {
+		return article{}, err
+	}
+	for _, item := range out.Items {
+		if item.ID == id || strings.EqualFold(item.ID, id) {
+			return item, nil
+		}
+	}
+	return article{}, errNotFound
+}
+
 func (c *client) actionToken(ctx context.Context) (string, error) {
 	data, err := c.doBytes(ctx, http.MethodGet, "/reader/api/0/token", nil, nil)
 	if err != nil {
@@ -279,16 +308,93 @@ func (c *client) transportErr(ctx context.Context, err error, auth string) error
 	if errors.Is(err, context.DeadlineExceeded) || (ctx != nil && errors.Is(ctx.Err(), context.DeadlineExceeded)) {
 		return fmt.Errorf("%w: %w", errUnavailable, context.DeadlineExceeded)
 	}
-	return fmt.Errorf("%w: %s", errUnavailable, c.redactWithAuth(err.Error(), auth))
+	// Never echo the raw transport error: Go's *url.Error carries the configured
+	// instance URL, host or IP and request path.
+	return errUnavailable
+}
+
+// redactDisplay redacts the configured password, session token and username
+// from server-provided display text such as feed titles, categories and
+// article metadata. Structural values such as item IDs and validated URLs keep
+// their exact form so identifiers are never corrupted.
+func (c *client) redactDisplay(text string) string {
+	text = c.redact(text)
+	if c != nil && utf8.RuneCountInString(c.username) >= 4 {
+		text = strings.ReplaceAll(text, c.username, "[redacted]")
+	}
+	return text
+}
+
+// clearCredentialURL returns raw unless it embeds configured credentials
+// (password, session token, username or URL userinfo), in which case it is
+// cleared instead of exported in redacted or plaintext form.
+func (c *client) clearCredentialURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	if c.redactDisplay(raw) != raw {
+		return ""
+	}
+	return raw
+}
+
+// sanitizeSubscriptions returns a copy of items whose display text is
+// redacted and whose URLs embedding configured credentials are cleared.
+func (c *client) sanitizeSubscriptions(items []subscription) []subscription {
+	out := make([]subscription, len(items))
+	for i, item := range items {
+		clean := item
+		clean.Title = c.redactDisplay(item.Title)
+		if len(item.Categories) > 0 {
+			cats := make([]subscriptionCategory, len(item.Categories))
+			for j, cat := range item.Categories {
+				cats[j] = cat
+				cats[j].Label = c.redactDisplay(cat.Label)
+				if strings.HasPrefix(cat.ID, "user/-/label/") {
+					cats[j].ID = "user/-/label/" + c.redactDisplay(strings.TrimPrefix(cat.ID, "user/-/label/"))
+				}
+			}
+			clean.Categories = cats
+		}
+		clean.URL = c.clearCredentialURL(item.URL)
+		clean.HTMLURL = c.clearCredentialURL(item.HTMLURL)
+		out[i] = clean
+	}
+	return out
+}
+
+// sanitizeArticle returns a copy of item whose display text is redacted and
+// whose alternate links embedding configured credentials are cleared.
+func (c *client) sanitizeArticle(item article) article {
+	out := item
+	out.Title = c.redactDisplay(item.Title)
+	out.Author = c.redactDisplay(item.Author)
+	out.Origin.Title = c.redactDisplay(item.Origin.Title)
+	out.Summary.Content = c.redactDisplay(item.Summary.Content)
+	out.Content.Content = c.redactDisplay(item.Content.Content)
+	alts := make([]struct {
+		Href string `json:"href"`
+	}, len(item.Alternate))
+	copy(alts, item.Alternate)
+	for i := range alts {
+		alts[i].Href = c.clearCredentialURL(alts[i].Href)
+	}
+	out.Alternate = alts
+	return out
 }
 
 func (c *client) redactWithAuth(text, auth string) string {
 	text = redactURLUserinfo(text)
-	if c != nil && c.password != "" {
-		text = strings.ReplaceAll(text, c.password, "[redacted]")
-	}
 	if auth != "" {
 		text = strings.ReplaceAll(text, auth, "[redacted]")
+		// The ClientLogin credential is "username/token"; redact the bare token
+		// half as well because it is high-entropy session material.
+		if _, token, ok := strings.Cut(auth, "/"); ok && len(token) >= 20 {
+			text = strings.ReplaceAll(text, token, "[redacted]")
+		}
+	}
+	if c != nil && c.password != "" {
+		text = strings.ReplaceAll(text, c.password, "[redacted]")
 	}
 	return text
 }

@@ -77,6 +77,9 @@ func (r *Registry) AddDevContext(ctx context.Context, dir string, config json.Ra
 	}
 	err = r.conflicts(m)
 	if err == nil {
+		err = exclusiveConflict(r.extensions, m)
+	}
+	if err == nil {
 		err = checkRepositoryHostClash(m, config, repositoryHostsOf(r.extensions))
 	}
 	if err != nil {
@@ -164,6 +167,7 @@ func (r *Registry) RemoveDev(id string) error {
 	}
 	delete(r.extensions, id)
 	delete(r.devSecrets, id)
+	delete(r.refSchemes, id)
 	r.mu.Unlock()
 	unlock()
 	mutation.changed(Change{ID: id, Kind: "removed", Old: p})

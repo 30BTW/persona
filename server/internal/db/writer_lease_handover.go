@@ -296,6 +296,7 @@ func (d *DB) ConfirmManagerWriterLease(ctx context.Context, l *ManagerWriterLeas
 			next.ExpiresAt = expiresAt
 		}
 		if d.writerLease.CompareAndSwap(cur, &next) {
+			d.signalWriterRenewal()
 			break
 		}
 	}
@@ -433,8 +434,14 @@ func prepareOverlayFlush(in []SettingOverlayOp) ([]SettingOverlayOp, error) {
 		if op.Key == ManagerWriterLeaseKey {
 			return nil, ErrWriterLeaseLost
 		}
+		if op.Key == TodoStagesKey {
+			return nil, fmt.Errorf("confirm writer lease overlay: %s cannot be flushed via overlay", op.Key)
+		}
 		if isHubKey(op.Key) {
 			return nil, fmt.Errorf("confirm writer lease overlay: %s is a hub key", op.Key)
+		}
+		if HealthSettingProtected(op.Key) {
+			return nil, fmt.Errorf("confirm writer lease overlay: %s is health-protected", op.Key)
 		}
 		if op.MinRevision < 0 || op.ExtraBumps < 0 || op.ExtraBumps > maxOverlayRevisionBumps {
 			return nil, fmt.Errorf("confirm writer lease overlay: invalid revision bounds for %s", op.Key)

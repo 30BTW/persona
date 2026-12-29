@@ -28,7 +28,8 @@ import { uuid } from "./format";
 
 // Allow the manager's bounded confirmation and callback windows plus transport time.
 export const STREAM_LIMITS = Object.freeze({ frame: 1024 * 1024, request: 64 * 1024, operations: 256, nodes: 300, depth: 16, pending: 64, delivery: 45_000 });
-const bytes = (s: string) => new TextEncoder().encode(s).length;
+const TEXT_ENCODER = new TextEncoder();
+const bytes = (s: string) => TEXT_ENCODER.encode(s).length;
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const has = (v: object, key: string) => Object.prototype.hasOwnProperty.call(v, key);
 function fail(why: string): never { throw new Error(why); }
@@ -52,6 +53,31 @@ for (const source of [streamSchema, viewSchema, protocolSchema, workspaceSchema]
   for (const [name, schema] of Object.entries(parsed.$defs)) defs.set(name, schema);
 }
 const ref = (s: Schema): Schema => defs.get(String(s.$ref).split("/$defs/")[1]) ?? fail("Unknown schema reference");
+const patternCache = new Map<string, RegExp>();
+function cachedPattern(source: string): RegExp {
+  let re = patternCache.get(source);
+  if (!re) {
+    re = new RegExp(source);
+    patternCache.set(source, re);
+  }
+  return re;
+}
+const discriminatorCache = new WeakMap<Schema, Map<unknown, Schema[]>>();
+function discriminatorMap(s: Schema, tag: string): Map<unknown, Schema[]> {
+  let byTag = discriminatorCache.get(s);
+  if (!byTag) {
+    byTag = new Map();
+    for (const b of s.oneOf as Schema[]) {
+      const target = b.$ref ? ref(b) : b;
+      const value = (target.properties as Record<string, Schema>)?.[tag]?.const;
+      const list = byTag.get(value);
+      if (list) list.push(b);
+      else byTag.set(value, [b]);
+    }
+    discriminatorCache.set(s, byTag);
+  }
+  return byTag;
+}
 function validates(s: Schema, v: unknown): boolean {
   if (s.$ref && !validates(ref(s), v)) return false;
   if (has(s, "const") && v !== s.const) return false;
@@ -60,10 +86,7 @@ function validates(s: Schema, v: unknown): boolean {
     let branches = s.oneOf as Schema[];
     if (typeof s["x-discriminator"] === "string" && object(v)) {
       const tag = s["x-discriminator"];
-      branches = branches.filter((b) => {
-        const target = b.$ref ? ref(b) : b;
-        return (target.properties as Record<string, Schema>)?.[tag]?.const === v[tag];
-      });
+      branches = discriminatorMap(s, tag).get(v[tag]) ?? [];
     }
     if (branches.filter((b) => validates(b, v)).length !== 1) return false;
   }
@@ -73,7 +96,7 @@ function validates(s: Schema, v: unknown): boolean {
     if (typeof v !== "string") return false;
     const n = length(v);
     if (typeof s.minLength === "number" && n < s.minLength || typeof s.maxLength === "number" && n > s.maxLength) return false;
-    if (typeof s.pattern === "string" && !new RegExp(s.pattern).test(v)) return false;
+    if (typeof s.pattern === "string" && !cachedPattern(s.pattern).test(v)) return false;
   }
   if (s.type === "number" || s.type === "integer") {
     if (typeof v !== "number" || !Number.isFinite(v) || s.type === "integer" && !Number.isSafeInteger(v)) return false;
@@ -107,14 +130,19 @@ function schema(name: string, value: unknown) {
 
 // Check JSON nesting and version literals BEFORE parsing. JS cannot recover rounded-away digits
 // from an already-decoded caller object; callers with raw frames should pass the original string.
+const INTEGRAL_VERSION_RE = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+const LEADING_ZEROS_RE = /^0+/;
+const ONLY_ZEROS_RE = /^0*$/;
+const VERSION_VALUE_RE = /\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
+
 function integralVersion(raw: string): boolean {
-  const m = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(raw);
+  const m = INTEGRAL_VERSION_RE.exec(raw);
   if (!m || m[1]) return false;
-  const digits = (m[2] + (m[3] ?? "")).replace(/^0+/, "");
+  const digits = (m[2] + (m[3] ?? "")).replace(LEADING_ZEROS_RE, "");
   if (!digits) return false;
   const shift = Number(m[4] ?? 0) - (m[3]?.length ?? 0);
   if (!Number.isSafeInteger(shift) || shift > 16 || shift < -digits.length) return false;
-  if (shift < 0 && !/^0*$/.test(digits.slice(digits.length + shift))) return false;
+  if (shift < 0 && !ONLY_ZEROS_RE.test(digits.slice(digits.length + shift))) return false;
   const whole = shift < 0 ? digits.slice(0, digits.length + shift) : digits + "0".repeat(shift);
   return whole.length <= 16 && BigInt(whole || "0") > 0n && BigInt(whole || "0") <= 9007199254740991n;
 }
@@ -129,8 +157,8 @@ function inspectJSON(text: string, versions: boolean) {
       if (versions && depth <= 2 && (token === '"version"' || token === '"base_version"' || token.includes("\\"))) {
         const name: unknown = JSON.parse(token);
         if (name === "version" || name === "base_version") {
-          const rest = text.slice(i + 1);
-          const number = /^\s*:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(rest);
+          VERSION_VALUE_RE.lastIndex = i + 1;
+          const number = VERSION_VALUE_RE.exec(text);
           if (number && !integralVersion(number[1])) fail("Invalid raw stream version");
         }
       }

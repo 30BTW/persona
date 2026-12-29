@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -38,7 +39,7 @@ func chainState(s *Service, p *pending) (at string, onChain, parked, told bool, 
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	if p.route != nil {
-		at, onChain, parked, reminders = p.route.at(), p.route.onChain, p.route.parked, p.route.reminders
+		at, onChain, parked, reminders = p.route.At(), p.route.OnChain(), p.route.Parked(), p.route.Reminders()
 	}
 	return at, onChain, parked, p.told, reminders
 }
@@ -52,7 +53,7 @@ func TestChainCardClimbsToMainAndNeverReachesTheOwner(t *testing.T) {
 		t.Fatal("a dispatched agent's ordinary card did not go on its custody chain")
 	}
 	s.fleet.mu.Lock()
-	ladder := slices.Clone(p.route.ladder)
+	ladder := []string{p.route.RungAt(0), p.route.RungAt(1), p.route.RungAt(2)}
 	s.fleet.mu.Unlock()
 	if want := []string{"research", "lead", "main"}; !slices.Equal(ladder, want) {
 		t.Fatalf("chain rungs %v, want %v", ladder, want)
@@ -78,7 +79,7 @@ func TestChainCardClimbsToMainAndNeverReachesTheOwner(t *testing.T) {
 			seen = append(seen, at)
 		}
 		s.fleet.mu.Lock()
-		held := p.route.held
+		held := p.route.Held()
 		s.fleet.mu.Unlock()
 		s.chainCardDelivered(at, ix.ID, held) // shown to its rung
 		now = now.Add(askHoldFor + time.Minute)
@@ -133,7 +134,7 @@ func TestChainCardPassesConversationsThatTakeNoMessage(t *testing.T) {
 		t.Fatal("the card did not wait its hold with research, which only had not answered yet")
 	}
 	s.fleet.mu.Lock()
-	p.route.work = "todo_w" // its open review (#38803): the owner's answer is that task's decision
+	p.route = cardroute.Chain("server", []string{"server", "server", "server"}, []string{"research", "lead", "main"}, nil, "todo_w", p.route.Held()) // its open review (#38803): the owner's answer is that task's decision
 	s.fleet.mu.Unlock()
 	s.askTick(time.Now().Add(askHoldFor + time.Minute))
 	waitFor(t, "the owner gets the card main refused", func() bool { _, _, _, told, _ := chainState(s, p); return told })
@@ -170,7 +171,7 @@ func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	for _, id := range []string{"ix_a", "ix_b"} {
 		ix := chainPermission(id, "by-research")
 		p := pendingCard(s, ix)
-		p.route = &askRoute{machine: "server", ladder: []string{"research", "lead", "main"}, onChain: true, routedAt: held, since: held, held: held}
+		p.route = cardroute.Chain("server", []string{"server", "server", "server"}, []string{"research", "lead", "main"}, nil, "", held)
 		msg := routedCardRelay(ix, cardAgentPermission, held, prompts.RoutedCard{})
 		msg.CardRouted = true
 		cards, queue = append(cards, p), append(queue, msg)
@@ -229,7 +230,7 @@ func TestIntermediateAgentAnswersOnItsA2ATask(t *testing.T) {
 		t.Fatal("the nested agent's card did not go on its chain")
 	}
 	s.fleet.mu.Lock()
-	ladder := slices.Clone(p.route.ladder)
+	ladder := []string{p.route.RungAt(0), p.route.RungAt(1)}
 	s.fleet.mu.Unlock()
 	if want := []string{a.Session, main.Session}; !slices.Equal(ladder, want) {
 		t.Fatalf("rungs %v, want %v", ladder, want)
@@ -278,7 +279,7 @@ func TestSpaceConversationHandsItsCardUpItsChain(t *testing.T) {
 	ix := chainPermission("ix_todo", "by-writing")
 	p := pendingCard(s, ix)
 	now := time.Now()
-	p.route = &askRoute{todo: "todo_w", ladder: []string{"writing", "main"}, routedAt: now, since: now, held: now}
+	p.route = cardroute.Ask("todo_w", "server", []string{"server", "server"}, []string{"writing", "main"}, now)
 	raw, _ := json.Marshal(map[string]any{"todo_id": "todo_w", "reason": "the lead knows the budget"})
 	if out, err := s.toolAskEscalate(context.Background(), "writing", raw); err != nil || !strings.Contains(out, "lead") {
 		t.Fatalf("ask_escalate: %q %v", out, err)
@@ -287,7 +288,7 @@ func TestSpaceConversationHandsItsCardUpItsChain(t *testing.T) {
 		t.Fatalf("the card is at %q (told=%v), want with the space's supervisor and the owner not told", at, told)
 	}
 	s.fleet.mu.Lock()
-	ladder := slices.Clone(p.route.ladder)
+	ladder := []string{p.route.RungAt(0), p.route.RungAt(1), p.route.RungAt(2)}
 	s.fleet.mu.Unlock()
 	if want := []string{"writing", "lead", "main"}; !slices.Equal(ladder, want) {
 		t.Fatalf("ladder %v, want %v: past the space's supervisor the card still reaches main", ladder, want)
@@ -305,7 +306,7 @@ func TestTaskPlanCardReachesItsBusySpaceSupervisorInItsTurn(t *testing.T) {
 	}
 	s.fleet.mu.Lock()
 	r := p.route
-	at, todo, machine, onChain := r.at(), r.todo, r.machineAt(), r.onChain
+	at, todo, machine, onChain := r.At(), r.Todo(), r.MachineAt(), r.OnChain()
 	s.fleet.stateMarks.Set(machine, "writing", proto.StateWorking, time.Now()) // on a turn
 	s.fleet.mu.Unlock()
 	if at != "writing" || todo != "todo_w" || onChain || machine == "" {
@@ -326,7 +327,7 @@ func TestTaskPlanCardReachesItsBusySpaceSupervisorInItsTurn(t *testing.T) {
 		t.Fatalf("the supervision entry lists the card shown in the turn again: %+v", asks)
 	}
 	s.fleet.mu.Lock()
-	since, delivered := p.route.since, p.route.delivered
+	since, delivered := p.route.Since(), p.route.Delivered()
 	s.fleet.mu.Unlock()
 	if !delivered || since.Before(before) {
 		t.Fatalf("its hold did not start when it was shown: delivered=%v since=%v", delivered, since)

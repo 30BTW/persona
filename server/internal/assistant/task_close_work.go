@@ -173,9 +173,9 @@ func (s *Service) acceptTryFromApp(ctx context.Context, id, askedAt string) (acc
 // verification round, matching acceptTryFromApp for Feishu cards, briefing buttons, and card text replies.
 func ownerPassContext(s *Service, ctx context.Context, id, card, askedAt string) context.Context {
 	t, ok := s.todoNow(id)
-	a, found := s.askCopy(id)
+	a, found := s.accept.Ask(id)
 	if !ok || !found || !acceptlanding.ShouldConfirmOwnerPass(
-		t.DoneAt != nil, userCheckAsked(t), a.AcceptedAt.IsZero(), acceptAskStale(&a, t),
+		t.DoneAt != nil, userCheckAsked(t), a.AcceptedAt.IsZero(), a.Stale(taskFacts(t)),
 		a.AskedAt, a.MessageID, a.Messages, card, askedAt, timeKeyLayout,
 	) {
 		return ctx

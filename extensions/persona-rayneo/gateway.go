@@ -501,6 +501,11 @@ func (s *importer) gatewayPull(ctx context.Context, b *gatewayBatch) (fault *ext
 					cursor = nil
 					pending = nil
 					g.consumed = make(map[string]bool)
+					pages = nil
+					versions = map[string]string{}
+					b.window = gatewayWindow{To: maxMillis}
+					b.quarantined = map[string]bool{}
+					b.oversized = map[string]bool{}
 					restarted = true
 					continue
 				}

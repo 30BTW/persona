@@ -107,7 +107,7 @@ internal fun AddComputerPage(api: ComputerPairing?, machines: StateFlow<List<Mac
                     stringResource(R.string.machines_onb_rejected_hint), icon = PhIcons.Trash)
             }
             AddStage.Offline -> item("offline") {
-                val reason = machineErrorText(machine?.errorCode)?.let { stringResource(it) }
+                val reason = machineErrorText(if (machine?.connectionTimedOut() == true) "timeout" else machine?.errorCode)?.let { stringResource(it) }
                 JEmptyState(stringResource(R.string.machines_onb_offline, shown),
                     listOfNotNull(reason, stringResource(if (relink) R.string.machines_onb_offline_hint else R.string.machines_onb_offline_hint_old)).joinToString("\n"),
                     icon = PhIcons.Desktop)
@@ -133,6 +133,7 @@ private fun LazyListScope.inTheWay(machines: List<Machine>, removing: String?, o
         val m = machines[index]
         JGroupItem(GroupPosition.of(index, machines.size)) {
             JRow(m.displayName, subtitle = stringResource(when {
+                m.connectionTimedOut() -> R.string.machines_offline_timeout
                 m.errorCode == "never_connected" -> R.string.machines_onb_never_connected
                 m.online -> R.string.machines_onb_waiting_confirm
                 else -> R.string.machines_status_offline

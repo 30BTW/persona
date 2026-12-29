@@ -1,6 +1,7 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -291,7 +292,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 	if err != nil && (n.codexPath(id) != "" || n.traexPath(id) != "") {
 		return n.stoppedRefusal(id) // a stopped Codex or TRAE CLI takes no messages (stopped.go, #4754)
 	}
-	m := paneSend{n: n, id: id, kind: "claude", msg: msg, opts: opts}
+	m := paneSend{n: n, id: id, msg: msg, opts: opts}
 	if len(selected) > 0 {
 		m.skills = selectedSkillInstructions(selected)
 	}
@@ -346,18 +347,31 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		}
 		return claudeSend{m}.deliver(ctx, s.PaneID)
 	}
-	if a, ok := n.agent(id); ok && a.Agent != "" {
-		m.kind = a.Agent
-	}
-	switch m.kind { // the one place that asks whose pane it is: from here the owner sends
+	a, _ := n.agent(id)
+	return n.paneOwner(m, a).send(ctx, pane)
+}
+
+// paneOwner is the agent a pane belongs to, for what the CLIs do differently there.
+type paneOwner interface {
+	// send puts the owner's message into pane.
+	send(ctx context.Context, pane string) error
+	// escStops says whether Esc in pane stops something now. a is the session's live row, if live.
+	escStops(ctx context.Context, pane string, a host.Agent, live bool) bool
+}
+
+// paneOwner is the one place that asks whose pane it is: from here the owner acts. a is the live row of m's session. A
+// pane with none, or whose row names no agent, is a Claude Code's. An interrupt has no message: m is only the session.
+func (n *Node) paneOwner(m paneSend, a host.Agent) paneOwner {
+	m.kind = cmp.Or(a.Agent, "claude")
+	switch m.kind {
 	case "claude":
-		return claudeSend{m}.send(ctx, pane)
+		return claudeSend{m}
 	case "codex":
-		return codexSend{paneSend: m, waitsForPaste: n.codexPaste.Waits}.send(ctx, pane)
-	case traexAgent: // Codex's terminal, without its app-server and its switch
-		return codexSend{paneSend: m}.deliver(ctx, pane)
+		return codexSend{paneSend: m, waitsForPaste: n.codexPaste.Waits}
+	case traexAgent:
+		return traexSend{codexSend{paneSend: m}}
 	}
-	return m.send(ctx, pane)
+	return m
 }
 
 // sendToCodexApp hands the message to the app-server that runs the thread: a turn, or a steer of the running one.
@@ -391,6 +405,9 @@ func (p paneSend) send(ctx context.Context, pane string) error {
 	n.promptTyped(ctx, p.id, pane, text, false)
 	return nil
 }
+
+// escStops: an agent whose turn is not judged here always gets the Esc (#10827).
+func (paneSend) escStops(context.Context, string, host.Agent, bool) bool { return true }
 
 // engineSwitchFirst reads the switch the user picked, which their own message carries out (launcher_switch.go,
 // engine_switch.go), once for the turn. One kept with the record waits for the hub's copy of it after a node restart.

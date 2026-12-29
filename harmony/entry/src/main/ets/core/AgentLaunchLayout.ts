@@ -8,15 +8,23 @@ export interface SessionTitleReserve {
   pinnedCount: number;
   hasScreenAction: boolean;
   swarm: boolean;
+  extraTrailingAction?: number;
+  topicsReserve?: number;
 }
 
 export function compactSessionTitlePadding(reserve: SessionTitleReserve): { left: number; right: number } {
   const { action, gap, minTouch, minSpace, width, horizontalPadding, pinnedCount, hasScreenAction, swarm } = reserve;
   const shortcutSize = Math.max(action, minTouch);
   const shortcutGap = Math.max(gap, minSpace);
+  const extraTrailing = reserve.extraTrailingAction && reserve.extraTrailingAction > 0
+    ? reserve.extraTrailingAction + gap
+    : 0;
+  const topics = reserve.topicsReserve && reserve.topicsReserve > 0
+    ? reserve.topicsReserve + shortcutGap
+    : 0;
   const left = action + gap;
-  const right = pinnedCount * (shortcutSize + shortcutGap) + (hasScreenAction ? action + gap : 0) +
-    action + gap + (swarm ? 56 + gap : 0);
+  const right = pinnedCount * (shortcutSize + shortcutGap) + topics + (hasScreenAction ? action + gap : 0) +
+    extraTrailing + action + gap + (swarm ? 56 + gap : 0);
   const innerWidth = Math.max(0, width - horizontalPadding * 2);
   const symmetric = Math.max(left, right);
   if (innerWidth > 0 && innerWidth - symmetric * 2 >= 132) return { left: symmetric, right: symmetric };

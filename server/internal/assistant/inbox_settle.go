@@ -133,7 +133,7 @@ func settleConversation(it *InboxItem) (connectorID, thread string, ok bool) {
 func settleCandidate(it *InboxItem) bool {
 	if !it.Open() || it.VisibilityExcluded || it.ExternallyRouted() || it.Tier != TierAction ||
 		it.Lark == nil || it.Last == "" || it.OwnerResponse != nil ||
-		conversationHandles(it) || ownSend(it, "") || !settleSuggestionAllowed(it) ||
+		conversationHandles(it) || it.OwnSend("") || !settleSuggestionAllowed(it) ||
 		settleAnchor(it) == "" {
 		return false
 	}

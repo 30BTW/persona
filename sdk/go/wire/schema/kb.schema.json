@@ -689,9 +689,15 @@
         "recalled_at": {"type": "string", "format": "date-time", "x-go-pointer": true, "description": "When this matched send was recalled; the archive may still contain its text."},
         "authored": {"type": "string", "enum": ["model", "model_edited"], "description": "Who wrote a marked line (#28305): model (it went out as the model wrote it) or model_edited (the owner changed the model's text before it went out). For a ledger row written before the field existed it is derived from how the row was let through."},
         "tone_card": {"type": "string", "minLength": 1, "maxLength": 64, "description": "The tone card a marked line was written with, when its ledger row names one."},
-        "tone_card_version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "x-go-type": "int64", "description": "That tone card's version, when its ledger row knows it."}
+        "tone_card_version": {"type": "integer", "minimum": 1, "maximum": 9007199254740991, "x-go-type": "int64", "description": "That tone card's version, when its ledger row knows it."},
+        "author_type": {"$ref": "#/$defs/KBAuthorType", "description": "Verified author class of the archived record (for example GitHub comments and reviews): \"human\", \"bot\", \"app\", or \"agent_on_behalf\". \"human\" identifies a human account, not necessarily the owner (in shared threads, issues, or PRs it may be another person). \"agent_on_behalf\" is set only when the platform's own sent-as-user ledger recorded the action. When sent_origin is not \"available\", owner-account records cannot exclude \"agent_on_behalf\" and omit author_type rather than claiming \"human\" (callers needing verified owner-account author_type must read with sent.read). Omitted when not known for certain; never default to \"human\"."}
       },
       "required": ["n", "text"]
+    },
+    "KBAuthorType": {
+      "description": "Verified author class of an archived record: \"human\", \"bot\", \"app\", or \"agent_on_behalf\". \"human\" identifies a human account, not necessarily the owner (in shared threads, issues, or PRs it may be another person). Omitted when unknown.",
+      "type": "string",
+      "enum": ["human", "bot", "app", "agent_on_behalf"]
     },
     "KBSearchParams": {
       "description": "kb.search: lines that match, messages too unless messages is false.",

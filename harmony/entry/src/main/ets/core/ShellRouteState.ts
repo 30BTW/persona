@@ -1,3 +1,4 @@
+import { isInboxTwinSettingsRoute } from './InboxTwinSettings.ts';
 import { parseSettingsV2CategoryPage, settingsV2CategoryMeta } from './SettingsV2Registry.ts';
 import type { AssistantStripLayout } from './AssistantStripSwipe.ts';
 import {
@@ -402,6 +403,7 @@ export function resolveSettingsLabelKey(page: string): string {
   if (page === 'phone_meeting_options') return 'meetings';
   if (page === 'labs') return 'labs_title';
   if (page === 'assistant_watches') return 'assistant_watches_title';
+  if (isInboxTwinSettingsRoute(page)) return 'inbox_twin_title';
   if (page === 'integrations') return 'integrations_v2_title';
   if (page === 'assistant_notifications') return 'notif_center_title';
   if (page === 'weekly_review') return 'weekly_review_title';

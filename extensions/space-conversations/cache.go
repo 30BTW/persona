@@ -50,6 +50,7 @@ type flight[T any] struct {
 	done   chan struct{}
 	cancel context.CancelFunc
 	gen    uint64
+	epoch  uint64
 	val    T
 	err    error
 	stale  bool
@@ -144,7 +145,8 @@ func cancelAll(fns []context.CancelFunc) {
 // so switching spaces stays responsive without cross-space leakage or stale read-after-write corruption.
 // All methods are safe on a zero value and safe for concurrent use.
 type pageCache struct {
-	mu sync.Mutex
+	mu           sync.Mutex
+	sessionEpoch uint64
 
 	launchers        map[string]cachedLaunchers
 	launchersFlights map[string]*flight[TrackLaunchers]
@@ -160,8 +162,15 @@ type pageCache struct {
 	trackState map[string]trackSig
 }
 
+func (c *pageCache) epoch() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.sessionEpoch
+}
+
 func (c *pageCache) reset() {
 	c.mu.Lock()
+	c.sessionEpoch++
 	var toCancel []context.CancelFunc
 	for _, fl := range c.launchersFlights {
 		toCancel = append(toCancel, fl.cancel)
@@ -204,6 +213,17 @@ func (c *pageCache) invalidateSpaceLocked(slug string) []context.CancelFunc {
 
 func (c *pageCache) invalidateSpace(slug string) {
 	c.mu.Lock()
+	toCancel := c.invalidateSpaceLocked(slug)
+	c.mu.Unlock()
+	cancelAll(toCancel)
+}
+
+func (c *pageCache) invalidateSpaceForEpoch(slug string, epoch uint64) {
+	c.mu.Lock()
+	if c.sessionEpoch != epoch {
+		c.mu.Unlock()
+		return
+	}
 	toCancel := c.invalidateSpaceLocked(slug)
 	c.mu.Unlock()
 	cancelAll(toCancel)
@@ -254,12 +274,24 @@ func (c *pageCache) setTrackStateLocked(slug string, sig trackSig) []context.Can
 }
 
 func (c *pageCache) trackTrack(t Track) {
+	c.trackTrackWithEpoch(t, 0, false)
+}
+
+func (c *pageCache) trackTrackForEpoch(t Track, epoch uint64) {
+	c.trackTrackWithEpoch(t, epoch, true)
+}
+
+func (c *pageCache) trackTrackWithEpoch(t Track, epoch uint64, checkEpoch bool) {
 	slug := strings.TrimSpace(t.Slug)
 	if !isActiveSpace(t) || slug == "" {
 		return
 	}
 	sig := trackSignature(t)
 	c.mu.Lock()
+	if checkEpoch && c.sessionEpoch != epoch {
+		c.mu.Unlock()
+		return
+	}
 	var toCancel []context.CancelFunc
 	if oldSig, exists := c.trackState[slug]; exists && oldSig != sig {
 		toCancel = append(toCancel, c.invalidateSpaceLocked(slug)...)
@@ -269,9 +301,41 @@ func (c *pageCache) trackTrack(t Track) {
 	cancelAll(toCancel)
 }
 
+// beginSpaceSaveForEpoch records t's track signature and snapshots its SPACE.md generation
+// atomically while the cache is still in session epoch.
+func (c *pageCache) beginSpaceSaveForEpoch(t Track, epoch uint64) (uint64, bool) {
+	slug := strings.TrimSpace(t.Slug)
+	if !isActiveSpace(t) || slug == "" {
+		return 0, false
+	}
+	sig := trackSignature(t)
+	c.mu.Lock()
+	if c.sessionEpoch != epoch {
+		c.mu.Unlock()
+		return 0, false
+	}
+	var toCancel []context.CancelFunc
+	if oldSig, exists := c.trackState[slug]; exists && oldSig != sig {
+		toCancel = append(toCancel, c.invalidateSpaceLocked(slug)...)
+	}
+	toCancel = append(toCancel, c.setTrackStateLocked(slug, sig)...)
+	gen := c.mdGen.current(slug)
+	c.mu.Unlock()
+	cancelAll(toCancel)
+	return gen, true
+}
+
 // reconcileTracks evicts cached entries and cancels in-flight warm fetches for any space that disappeared,
 // became archived/non-space, or changed its track revision/categories/policy since the previous snapshot.
 func (c *pageCache) reconcileTracks(tracks []Track) {
+	c.reconcileTracksWithEpoch(tracks, 0, false)
+}
+
+func (c *pageCache) reconcileTracksForEpoch(tracks []Track, epoch uint64) {
+	c.reconcileTracksWithEpoch(tracks, epoch, true)
+}
+
+func (c *pageCache) reconcileTracksWithEpoch(tracks []Track, epoch uint64, checkEpoch bool) {
 	active := make(map[string]trackSig, len(tracks))
 	for _, t := range tracks {
 		slug := strings.TrimSpace(t.Slug)
@@ -285,6 +349,10 @@ func (c *pageCache) reconcileTracks(tracks []Track) {
 	}
 
 	c.mu.Lock()
+	if checkEpoch && c.sessionEpoch != epoch {
+		c.mu.Unlock()
+		return
+	}
 	var toCancel []context.CancelFunc
 	seen := make(map[string]struct{}, len(c.trackState)+len(c.spaceMD)+len(c.counts)+len(c.launchers))
 	addKeys := func(slug string) { seen[slug] = struct{}{} }
@@ -334,6 +402,12 @@ func (c *pageCache) reconcileTracks(tracks []Track) {
 	cancelAll(toCancel)
 }
 
+func (c *pageCache) beginSpaceMDRead(slug string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.mdGen.current(slug)
+}
+
 func (c *pageCache) getSpaceMD(slug string, now time.Time) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -342,6 +416,67 @@ func (c *pageCache) getSpaceMD(slug string, now time.Time) (string, bool) {
 		return "", false
 	}
 	return entry.content, true
+}
+
+func (c *pageCache) getSpaceMDForEpoch(slug string, now time.Time, epoch uint64) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sessionEpoch != epoch {
+		return "", false
+	}
+	entry, ok := c.spaceMD[slug]
+	if !ok || now.After(entry.expires) {
+		return "", false
+	}
+	return entry.content, true
+}
+
+// commitSavedSpaceMD updates the cached SPACE.md and track signature for a completed save only if
+// no concurrent invalidation, archive, deletion, track change, eviction, reset, or newer save
+// invalidated the pre-write epoch. Otherwise it conservatively drops cached SPACE.md without
+// resurrecting stale trackState.
+func (c *pageCache) commitSavedSpaceMD(t Track, content string, now time.Time, gen uint64) bool {
+	return c.commitSavedSpaceMDWithEpoch(t, content, now, gen, 0, false)
+}
+
+func (c *pageCache) commitSavedSpaceMDForEpoch(t Track, content string, now time.Time, gen, epoch uint64) bool {
+	return c.commitSavedSpaceMDWithEpoch(t, content, now, gen, epoch, true)
+}
+
+func (c *pageCache) commitSavedSpaceMDWithEpoch(t Track, content string, now time.Time, gen, epoch uint64, checkEpoch bool) bool {
+	slug := strings.TrimSpace(t.Slug)
+	if slug == "" || !isActiveSpace(t) {
+		return false
+	}
+	sig := trackSignature(t)
+	c.mu.Lock()
+	if checkEpoch && c.sessionEpoch != epoch {
+		c.mu.Unlock()
+		return false
+	}
+	var toCancel []context.CancelFunc
+	oldSig, tracked := c.trackState[slug]
+	if c.mdGen.current(slug) != gen || !tracked || oldSig != sig {
+		c.mdGen.bump(slug)
+		delete(c.spaceMD, slug)
+		if fl, ok := c.spaceMDFlights[slug]; ok {
+			delete(c.spaceMDFlights, slug)
+			toCancel = append(toCancel, fl.cancel)
+		}
+		c.mu.Unlock()
+		cancelAll(toCancel)
+		return false
+	}
+	c.mdGen.bump(slug)
+	if fl, ok := c.spaceMDFlights[slug]; ok {
+		delete(c.spaceMDFlights, slug)
+		toCancel = append(toCancel, fl.cancel)
+	}
+	toCancel = append(toCancel, c.setTrackStateLocked(slug, sig)...)
+	c.setSpaceMDLocked(slug, content, now)
+	c.mu.Unlock()
+	cancelAll(toCancel)
+	return true
 }
 
 func (c *pageCache) setSpaceMD(slug, content string, now time.Time) {
@@ -390,6 +525,19 @@ func (c *pageCache) getLaunchers(slug string, now time.Time) (TrackLaunchers, bo
 	return entry.value, true
 }
 
+func (c *pageCache) getLaunchersForEpoch(slug string, now time.Time, epoch uint64) (TrackLaunchers, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sessionEpoch != epoch {
+		return TrackLaunchers{}, false
+	}
+	entry, ok := c.launchers[slug]
+	if !ok || now.After(entry.expires) {
+		return TrackLaunchers{}, false
+	}
+	return entry.value, true
+}
+
 func (c *pageCache) setLaunchersLocked(slug string, val TrackLaunchers, now time.Time) {
 	if c.launchers == nil {
 		c.launchers = make(map[string]cachedLaunchers)
@@ -416,10 +564,31 @@ func (c *pageCache) getCount(slug string, now time.Time) (int, bool) {
 	return entry.total, true
 }
 
-func (c *pageCache) setCountIfGen(slug string, total int, now time.Time, gen uint64) bool {
+func (c *pageCache) getCountForEpoch(slug string, now time.Time, epoch uint64) (int, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.countGen.current(slug) != gen {
+	if c.sessionEpoch != epoch {
+		return 0, false
+	}
+	entry, ok := c.counts[slug]
+	if !ok || now.After(entry.expires) {
+		return 0, false
+	}
+	return entry.total, true
+}
+
+func (c *pageCache) setCountIfGen(slug string, total int, now time.Time, gen uint64) bool {
+	return c.setCountIfGenWithEpoch(slug, total, now, gen, 0, false)
+}
+
+func (c *pageCache) setCountIfGenForEpoch(slug string, total int, now time.Time, gen, epoch uint64) bool {
+	return c.setCountIfGenWithEpoch(slug, total, now, gen, epoch, true)
+}
+
+func (c *pageCache) setCountIfGenWithEpoch(slug string, total int, now time.Time, gen, epoch uint64, checkEpoch bool) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if (checkEpoch && c.sessionEpoch != epoch) || c.countGen.current(slug) != gen {
 		return false
 	}
 	c.setCountLocked(slug, total, now)
@@ -446,6 +615,16 @@ func (c *pageCache) setCountLocked(slug string, total int, now time.Time) {
 func (c *pageCache) invalidateCount(slug string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.countGen.bump(slug)
+	delete(c.counts, slug)
+}
+
+func (c *pageCache) invalidateCountForEpoch(slug string, epoch uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sessionEpoch != epoch {
+		return
+	}
 	c.countGen.bump(slug)
 	delete(c.counts, slug)
 }
@@ -496,8 +675,21 @@ func evictExpiredOrOneCount(m map[string]cachedCount, now time.Time) {
 // launchersWait in the foreground while allowing a single bounded background warm to populate the cache
 // for subsequent switches to the same space.
 func (c *pageCache) fetchLaunchersBounded(ctx context.Context, client *Client, slug string) TrackLaunchers {
+	return c.fetchLaunchersBoundedWithEpoch(ctx, client, slug, 0, false)
+}
+
+func (c *pageCache) fetchLaunchersBoundedForEpoch(ctx context.Context, client *Client, slug string, epoch uint64) TrackLaunchers {
+	return c.fetchLaunchersBoundedWithEpoch(ctx, client, slug, epoch, true)
+}
+
+func (c *pageCache) fetchLaunchersBoundedWithEpoch(ctx context.Context, client *Client, slug string, epoch uint64, checkEpoch bool) TrackLaunchers {
 	now := clock()
 	c.mu.Lock()
+	if checkEpoch && c.sessionEpoch != epoch {
+		c.mu.Unlock()
+		return TrackLaunchers{}
+	}
+	curEpoch := c.sessionEpoch
 	if entry, ok := c.launchers[slug]; ok && !now.After(entry.expires) {
 		val := entry.value
 		c.mu.Unlock()
@@ -523,6 +715,7 @@ func (c *pageCache) fetchLaunchersBounded(ctx context.Context, client *Client, s
 			done:   make(chan struct{}),
 			cancel: cancel,
 			gen:    c.launchersGen.current(slug),
+			epoch:  curEpoch,
 		}
 		c.launchersFlights[slug] = f
 		go func(fl *flight[TrackLaunchers], bgCtx context.Context, cancel context.CancelFunc) {
@@ -530,7 +723,7 @@ func (c *pageCache) fetchLaunchersBounded(ctx context.Context, client *Client, s
 			val, err := client.TrackLaunchers(bgCtx, slug)
 			var toCancel []context.CancelFunc
 			c.mu.Lock()
-			stale := c.launchersGen.current(slug) != fl.gen
+			stale := c.sessionEpoch != fl.epoch || c.launchersGen.current(slug) != fl.gen
 			if c.launchersFlights[slug] == fl {
 				delete(c.launchersFlights, slug)
 			}
@@ -554,7 +747,7 @@ func (c *pageCache) fetchLaunchersBounded(ctx context.Context, client *Client, s
 	select {
 	case <-f.done:
 		if f.stale {
-			if val, ok := c.getLaunchers(slug, clock()); ok {
+			if val, ok := c.getLaunchersForEpoch(slug, clock(), curEpoch); ok {
 				return val
 			}
 			return TrackLaunchers{}
@@ -573,8 +766,21 @@ func (c *pageCache) fetchLaunchersBounded(ctx context.Context, client *Client, s
 // fetchSpaceMDBounded reads SPACE.md from cache when fresh, otherwise waits at most wait in the foreground
 // while allowing a single bounded background warm to populate the cache if the node responds slowly.
 func (c *pageCache) fetchSpaceMDBounded(ctx context.Context, client *Client, slug string, wait time.Duration) (string, error) {
+	return c.fetchSpaceMDBoundedWithEpoch(ctx, client, slug, wait, 0, false)
+}
+
+func (c *pageCache) fetchSpaceMDBoundedForEpoch(ctx context.Context, client *Client, slug string, wait time.Duration, epoch uint64) (string, error) {
+	return c.fetchSpaceMDBoundedWithEpoch(ctx, client, slug, wait, epoch, true)
+}
+
+func (c *pageCache) fetchSpaceMDBoundedWithEpoch(ctx context.Context, client *Client, slug string, wait time.Duration, epoch uint64, checkEpoch bool) (string, error) {
 	now := clock()
 	c.mu.Lock()
+	if checkEpoch && c.sessionEpoch != epoch {
+		c.mu.Unlock()
+		return "", context.Canceled
+	}
+	curEpoch := c.sessionEpoch
 	if entry, ok := c.spaceMD[slug]; ok && !now.After(entry.expires) {
 		c.mu.Unlock()
 		return entry.content, nil
@@ -598,6 +804,7 @@ func (c *pageCache) fetchSpaceMDBounded(ctx context.Context, client *Client, slu
 			done:   make(chan struct{}),
 			cancel: cancel,
 			gen:    c.mdGen.current(slug),
+			epoch:  curEpoch,
 		}
 		c.spaceMDFlights[slug] = f
 		go func(fl *flight[string], bgCtx context.Context, cancel context.CancelFunc) {
@@ -605,7 +812,7 @@ func (c *pageCache) fetchSpaceMDBounded(ctx context.Context, client *Client, slu
 			md, err := client.SpaceMD(bgCtx, slug)
 			var toCancel []context.CancelFunc
 			c.mu.Lock()
-			stale := c.mdGen.current(slug) != fl.gen
+			stale := c.sessionEpoch != fl.epoch || c.mdGen.current(slug) != fl.gen
 			if c.spaceMDFlights[slug] == fl {
 				delete(c.spaceMDFlights, slug)
 			}
@@ -629,7 +836,7 @@ func (c *pageCache) fetchSpaceMDBounded(ctx context.Context, client *Client, slu
 	select {
 	case <-f.done:
 		if f.stale {
-			if content, ok := c.getSpaceMD(slug, clock()); ok {
+			if content, ok := c.getSpaceMDForEpoch(slug, clock(), curEpoch); ok {
 				return content, nil
 			}
 			return "", context.Canceled

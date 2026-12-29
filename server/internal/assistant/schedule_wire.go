@@ -610,10 +610,7 @@ func (hook scheduleBriefing) Prepare(ctx context.Context, task *schedule.Task, a
 
 func (hook scheduleBriefing) InputsQuiet(ctx context.Context, task schedule.Task, at time.Time) bool {
 	service := hook.s
-	service.accept.mu.Lock()
-	loaded := service.accept.loaded
-	service.accept.mu.Unlock()
-	if !loaded || !service.todosLoaded() || !service.inboxBookLoaded() || service.inboxHasBriefingUpdates(at.Add(-24*time.Hour)) {
+	if !service.accept.Loaded() || !service.todosLoaded() || !service.inboxBookLoaded() || service.inboxHasBriefingUpdates(at.Add(-24*time.Hour)) {
 		return false
 	}
 	if !briefingadapt.ExternalInputsAbsent(ctx, service.appCall) {

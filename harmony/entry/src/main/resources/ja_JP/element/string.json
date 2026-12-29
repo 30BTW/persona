@@ -9105,6 +9105,10 @@
       "value": "先に Persona のヘルスケアで水分トラッキングを有効にしてください。"
     },
     {
+      "name": "personal_todos_module_off",
+      "value": "このサーバーでは個人の To-Do がオフになっています。"
+    },
+    {
       "name": "xiaoyi_recording_module_off",
       "value": "このhubでは会議の録音がオフです。"
     },

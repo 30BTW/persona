@@ -116,6 +116,9 @@ func (a *app) init(ctx context.Context, in *ext.Init, hub *ext.Hub) (map[string]
 	a.apiKey, a.privPEM = in.InitializeParams.Secrets["api_key"], in.InitializeParams.Secrets["ed25519_private_key"]
 	a.cl = newClient(a.httpClient(cfg.proxy, 30*time.Second), s)
 	a.cl.hostURL = a.hostURL
+	a.perms = keyPerms{}
+	a.lastErr = nil
+	a.lastOK = time.Time{}
 	if env.HubURL != "" && env.HubToken != "" {
 		a.notify = newHubNotifier(env.HubURL, env.HubToken)
 	}

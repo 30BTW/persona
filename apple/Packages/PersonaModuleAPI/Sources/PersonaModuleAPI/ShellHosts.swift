@@ -108,7 +108,7 @@ public struct AppleShellPlacements: Equatable, Sendable {
                 case .files: canFiles
                 case .rename: canRename
                 case .terminal: canTerminal
-                case .overview, .newChat, .share, .knowledge: false
+                case .overview, .newChat, .share, .knowledge, .find, .contextDetails: false
                 }
             }
     }

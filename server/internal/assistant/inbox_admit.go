@@ -41,9 +41,9 @@ func (b *inboxBook) sortBatch(batch *ledger.Round, changed []*InboxItem, now tim
 	}
 	// Keep collection order when a provider and its mirror share a receipt.
 	for _, it := range batch.Staged() {
-		if m := b.mutedBy(it); m != nil {
+		if m := b.MutedByLocked(it); m != nil {
 			b.RoundWrite(it)
-			b.fileMuted(it, now, m.Name)
+			b.FileMutedLocked(it, now, m.Name)
 		} else if batch.WaitsFrom(it.ID) != "" && it.TriagedAt != it.Last && it.Context != "" {
 			todo = append(todo, it)
 			continue
@@ -118,7 +118,7 @@ func (s *Service) admit(ctx context.Context, batch *ledger.Round, todo []*InboxI
 	held := map[string]inboxHeld{}
 	behind := false
 	rc := s.entityReconContext(ctx)
-	syncExtRuleVis(ctx, s)
+	s.inbox.SyncRuleVisibility(ctx)
 	b.Hold()
 	for i, it := range todo {
 		v := verdicts[i]
@@ -149,7 +149,7 @@ func (s *Service) admit(ctx context.Context, batch *ledger.Round, todo []*InboxI
 		}
 		it.Urgent = v.state == "" && v.urgent && it.Tier == TierAction
 		if v.state != triageExcluded {
-			b.applyPolicyTier(it)
+			b.ApplyPolicyTierLocked(it)
 		}
 		it.TriageRev = inboxTriageRev
 		if v.state == triageFailed || v.state == triageTimeout {
@@ -158,7 +158,7 @@ func (s *Service) admit(ctx context.Context, batch *ledger.Round, todo []*InboxI
 		} else {
 			it.TriagedAt = it.Last
 		}
-		b.noteTriaged(it)
+		b.NoteTierLocked(it)
 		b.Publish(it.ID, it)
 		w := ledger.NewWrite(it)
 		b.Settle(w)

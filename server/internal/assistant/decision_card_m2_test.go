@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistant/todo/journey"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -384,8 +386,8 @@ func TestDecisionSchemaHeadlineAndEvidenceDetailSplit(t *testing.T) {
 
 	t.Run("pre-M2 persisted ask without Headline splits on the fly", func(t *testing.T) {
 		s, _, todo, _, _ := conclusionService(t, false)
-		legacyAsk := acceptAsk{
-			Conclusion: true, Outcome: outcomeDecide,
+		legacyAsk := acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDecide,
 			Reason:    "Release pipeline finished verification on cluster-b build 1.0.0.29 with 1,516 rows confirmed. Approve promoting service-alpha-controller to scheduled daily execution and submitting read-only access?",
 			Recommend: "Approve", WhyOwner: whyVisible,
 			Options: []DecisionOption{
@@ -418,19 +420,19 @@ func TestNonDecisionConclusionCardsUnchanged(t *testing.T) {
 		wantTag   string
 		wantColor string
 	}{
-		{i18n.ZhHans, outcomeDone, "结论：", "结论", "green"},
-		{i18n.ZhHans, outcomeCannot, "结论：", "结论", "red"},
-		{i18n.En, outcomeDone, "Conclusion: ", "Conclusion", "green"},
-		{i18n.En, outcomeCannot, "Conclusion: ", "Conclusion", "red"},
-		{i18n.Ja, outcomeDone, "結論：", "結論", "green"},
-		{i18n.Ja, outcomeCannot, "結論：", "結論", "red"},
+		{i18n.ZhHans, acceptance.OutcomeDone, "结论：", "结论", "green"},
+		{i18n.ZhHans, acceptance.OutcomeCannot, "结论：", "结论", "red"},
+		{i18n.En, acceptance.OutcomeDone, "Conclusion: ", "Conclusion", "green"},
+		{i18n.En, acceptance.OutcomeCannot, "Conclusion: ", "Conclusion", "red"},
+		{i18n.Ja, acceptance.OutcomeDone, "結論：", "結論", "green"},
+		{i18n.Ja, acceptance.OutcomeCannot, "結論：", "結論", "red"},
 	} {
 		t.Run(string(tc.lang)+"/"+tc.outcome, func(t *testing.T) {
 			s, f, todo, _, _ := conclusionService(t, false)
 			f.mu.Lock()
 			f.hello.Locale = string(tc.lang)
 			f.mu.Unlock()
-			ask := acceptAsk{
+			ask := acceptance.Ask{
 				Conclusion: true, Outcome: tc.outcome, Reason: "Verified end-to-end.",
 				Link:    "https://code.example.com/team/service-alpha/-/merge_requests/102",
 				AskedAt: time.Now().UTC(),
@@ -464,8 +466,8 @@ func TestDecisionCardEndedStateHidesButtonsKeepsCollapsible(t *testing.T) {
 	f.hello.Locale = string(i18n.En)
 	f.mu.Unlock()
 	now := time.Now().UTC()
-	ask := acceptAsk{
-		Conclusion: true, Outcome: outcomeDecide, Headline: "Enable Region-B daily schedule?", Reason: "Enable Region-B daily schedule?",
+	ask := acceptance.Ask{
+		Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: "Enable Region-B daily schedule?", Reason: "Enable Region-B daily schedule?",
 		EvidenceDetail: "Stage-1 backfill passed: 1,516 rows verified.", Recommend: "Enable", WhyOwner: whyPriority,
 		Options: []DecisionOption{
 			{Label: "Enable", LeadsTo: "Starts daily run."},
@@ -565,16 +567,13 @@ func TestDecisionStoryNoticeSurvivesRetry(t *testing.T) {
 	if wantStory.SourceRevision == "" || wantStory.Impact == "" || a.Recommend == "" || !wantStory.DecisionAskedAt.Equal(a.AskedAt) {
 		t.Fatalf("decision story lost revision/impact or existing recommendation: story=%+v ask=%+v", wantStory, a)
 	}
-	if len(attempts) != 1 || attempts[0].uuid != acceptCardKey(todo.ID, a.AskedAt) || !strings.Contains(attempts[0].card, "Goal:") || !strings.Contains(attempts[0].card, wantStory.Goal) ||
+	if len(attempts) != 1 || attempts[0].uuid != acceptance.CardKey(todo.ID, a.AskedAt) || !strings.Contains(attempts[0].card, "Goal:") || !strings.Contains(attempts[0].card, wantStory.Goal) ||
 		!strings.Contains(attempts[0].card, "Impact:") || !strings.Contains(attempts[0].card, wantStory.Impact) || !strings.Contains(attempts[0].card, pending.Ask.Recommend) {
 		t.Fatalf("first decision attempt lacks shared story fields/key: %+v", attempts)
 	}
 
 	// Drop all process-local acceptance state. The next sweep must reload the same story and round.
-	s.accept.mu.Lock()
-	s.accept.asks = nil
-	s.accept.loaded = false
-	s.accept.mu.Unlock()
+	rereadAsks(s)
 	s.retryAcceptance(a.AskedAt.Add(10 * time.Minute))
 	restored := askOf(s, todo.ID)
 	if restored == nil || restored.Story == nil || restored.MessageID != "om_decision_retry" || storyFieldsOf(t, restored.Story) != wantStory {
@@ -616,12 +615,11 @@ func TestDecisionStoryFirstPostSaveFailureRetriesWithoutRestart(t *testing.T) {
 	s.todos.todos[todo.ID].Supervision.State = reviewNeedsUser
 	s.todos.mu.Unlock()
 	cur := todoNow(s, todo.ID)
-	ask := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?", Recommend: "Approve", CostOfWaiting: "One window",
-		VisualEvidence: &visualEvidence{Screenshots: []visualScreenshot{{Path: "private.png"}, {Path: "/code/app/private.png", MachineID: "box"}}}}
-	s.accept.asks = map[string]*acceptAsk{todo.ID: {}}
-	s.accept.loaded = true
+	ask := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?", Recommend: "Approve", CostOfWaiting: "One window",
+		VisualEvidence: &acceptance.VisualEvidence{Screenshots: []acceptance.VisualScreenshot{{Path: "private.png"}, {Path: "/code/app/private.png", MachineID: "box"}}}}
+	acceptancetest.Claim(s.accept, todo.ID)
 	base.onPut = func(key string, _ any) {
-		if key == acceptanceKey && writes.Add(1) == 1 { // claim saves; the story write and final save then fail
+		if key == acceptancetest.Key && writes.Add(1) == 1 { // claim saves; the story write and final save then fail
 			st.unavailable.Store(true)
 		}
 	}
@@ -657,13 +655,11 @@ func TestDecisionStoryPostAskDoesNotMountOverNewerRound(t *testing.T) {
 			if strings.HasSuffix(kind, "old park") {
 				cur.Supervision = &Supervision{State: reviewNeedsUser, Reviews: []TaskReview{{Verdict: reviewParked, WaitingOn: parkOwnerPriority}}}
 			}
-			ask := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?", Recommend: "Approve"}
-			s.accept.asks = map[string]*acceptAsk{todo.ID: {}}
-			s.accept.loaded = true
-			var want acceptAsk
+			ask := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?", Recommend: "Approve"}
+			acceptancetest.Claim(s.accept, todo.ID)
+			var want acceptance.Ask
 			f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-				s.accept.mu.Lock()
-				next := copyAcceptAsk(s.accept.asks[todo.ID].prepared)
+				next := ask // as prepared behind its claim
 				if strings.HasPrefix(kind, "resolved") {
 					next.AcceptedAt = time.Now().UTC()
 				} else {
@@ -672,9 +668,7 @@ func TestDecisionStoryPostAskDoesNotMountOverNewerRound(t *testing.T) {
 				next.MessageID, next.Messages = "om_current", []string{"om_current"}
 				next.Story = storyNotice(t, storyFields{Goal: "Current replacement story", SourceRevision: "current"})
 				want = next
-				s.accept.asks[todo.ID] = &next
-				s.saveAcceptLocked(t.Context())
-				s.accept.mu.Unlock()
+				acceptancetest.Put(s.accept, todo.ID, next)
 				return map[string]any{"message_id": "om_stale_pending"}, nil
 			})
 			if s.postAsk(t.Context(), cur, ask) {
@@ -702,7 +696,7 @@ func TestDecisionStoryPreparedRoundMatchesPersistedProjectionWithoutDatabase(t *
 	cur.Supervision.State = reviewNeedsUser
 	s.todos.todos[todo.ID] = cur
 	s.todos.mu.Unlock()
-	ask := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: at, Headline: "Hold the release?",
+	ask := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: at, Headline: "Hold the release?",
 		EvidenceDetail: "Full evidence detail", Recommend: "Hold", CostOfWaiting: "One window",
 		CostOfWaitingFull: "One full release window", Deadline: at.Add(time.Hour), Reversible: true,
 		Options: []DecisionOption{{Label: "Hold", LeadsTo: "Wait"}, {Label: "Ship", LeadsTo: "Release"}}}
@@ -710,16 +704,13 @@ func TestDecisionStoryPreparedRoundMatchesPersistedProjectionWithoutDatabase(t *
 	if prepared == nil || storyFieldsOf(t, prepared).SourceRevision == "" {
 		t.Fatalf("prepared story = %+v", prepared)
 	}
-	s.accept.mu.Lock()
-	s.accept.asks = map[string]*acceptAsk{todo.ID: &ask}
-	s.accept.loaded = true
-	s.accept.mu.Unlock()
+	acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{todo.ID: &ask})
 	projected, ok := s.todoAsksInZone(ctx, s.location(ctx), map[string]bool{todo.ID: true})[todo.ID]
 	if !ok {
 		current, _ := s.todoNow(todo.ID)
 		t.Fatalf("persisted decision missing from owner projection: decide=%t open=%t stale=%t waits=%t state=%+v ask=%+v",
-			decideAsk(&ask), decisionOpen(&ask, current), acceptAskStale(&ask, current),
-			acceptRoundWaits(&ask, current, false, s.settings(ctx).OrchestrationPolicy), current.Supervision, ask)
+			ask.IsDecision(), ask.Open(taskFacts(current)), ask.Stale(taskFacts(current)),
+			ask.Waits(taskFacts(current), s.settings(ctx).OrchestrationPolicy, false), current.Supervision, ask)
 	}
 	shared, err := taskWorkspaceOf(s).TodoStory(ctx, todo.ID)
 	if err != nil {
@@ -750,7 +741,7 @@ func TestDecisionStoryPrivacyChecksTextBeyondLongNotes(t *testing.T) {
 	cur := todoNow(s, todo.ID)
 	cur.Notes = strings.Repeat("Ordinary project notes. ", 100)
 	const goal = "Story goal after the combined-text clipping boundary"
-	ask := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(),
+	ask := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(),
 		Story: storyNotice(t, storyFields{Goal: goal, WhyNow: "Story why", Impact: "Story impact"})}
 	_ = s.askPolicyBlocked(context.Background(), cur, &ask)
 	f.mu.Lock()
@@ -781,16 +772,16 @@ func TestDecisionStoryRefreshesBeforeVisualEvidencePrivacyGate(t *testing.T) {
 	ctx := context.Background()
 	relinkStoryBrief(t, s, todo.ID, "Routine rollout", "Ordinary maintenance")
 	cur := s.withBrief(todoNow(s, todo.ID))
-	ask := acceptAsk{AskedAt: time.Now().UTC(), Conclusion: true, Outcome: outcomeDecide, CostOfWaiting: "One window",
+	ask := acceptance.Ask{AskedAt: time.Now().UTC(), Conclusion: true, Outcome: acceptance.OutcomeDecide, CostOfWaiting: "One window",
 		MachineID: "box", SessionID: "s1",
 		Story: storyNotice(t, storyFields{Goal: "Routine rollout", WhyNow: "Ordinary maintenance", SourceRevision: "old"}),
-		VisualEvidence: &visualEvidence{Screenshots: []visualScreenshot{
+		VisualEvidence: &acceptance.VisualEvidence{Screenshots: []acceptance.VisualScreenshot{
 			{Label: "Local private capture", Path: "private.png"},
 			{Label: "Remote private capture", Path: "/code/app/private.png", MachineID: "box"},
 		}}}
-	stored := copyAcceptAsk(&ask)
-	s.accept.asks = map[string]*acceptAsk{todo.ID: &stored}
-	s.accept.loaded = true
+	stored := ask
+	stored.VisualEvidence = stored.VisualEvidence.Clone()
+	acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{todo.ID: &stored})
 	if s.askPolicyBlocked(ctx, cur, &ask) {
 		t.Fatal("safe story was unexpectedly blocked")
 	}
@@ -839,16 +830,22 @@ func TestDecisionStoryRefreshesBeforeVisualEvidencePrivacyGate(t *testing.T) {
 			ask.VisualEvidence.Screenshots[i].ImgKey, ask.VisualEvidence.Screenshots[i].UploadError = "", ""
 		}
 		if initial {
-			prepared := copyAcceptAsk(&ask)
-			s.accept.asks[todo.ID] = &acceptAsk{prepared: &prepared}
+			drop := askOf(s, todo.ID)
+			s.accept.DropEnded(ctx, map[string]time.Time{todo.ID: drop.AskedAt})
+			if _, _, ok := s.accept.ClaimConclusion(ctx, todo.ID, taskFacts(cur), true, ask.AskedAt); !ok {
+				t.Fatal("the decision was not claimed")
+			}
+			if _, ok, err := s.accept.Prepare(ctx, todo.ID, ask, taskFacts(cur)); !ok || err != nil {
+				t.Fatalf("the decision was not prepared: %v %v", ok, err)
+			}
 		} else {
-			stored = copyAcceptAsk(&ask)
-			s.accept.asks[todo.ID] = &stored
+			stored = ask
+			acceptancetest.Put(s.accept, todo.ID, stored)
 		}
 		var durable storyFields
 		f.answerApp(AppFeishu, FeishuUploadImage, func(json.RawMessage) (any, error) {
-			var book map[string]*acceptAsk
-			if _, err := st.Setting(ctx, acceptanceKey, &book); err != nil {
+			var book map[string]*acceptance.Ask
+			if _, err := st.Setting(ctx, acceptancetest.Key, &book); err != nil {
 				return nil, err
 			}
 			durable = storyFieldsOf(t, book[todo.ID].Story)
@@ -864,8 +861,9 @@ func TestDecisionStoryRefreshesBeforeVisualEvidencePrivacyGate(t *testing.T) {
 	relinkStoryBrief(t, s, todo.ID, "Story whose save fails", "Write failure")
 	cur = s.withBrief(todoNow(s, todo.ID))
 	ask.Story = storyNotice(t, storyFields{Goal: "Old story", SourceRevision: "old"})
-	stored = copyAcceptAsk(&ask)
-	s.accept.asks[todo.ID] = &stored
+	stored = ask
+	stored.VisualEvidence = stored.VisualEvidence.Clone()
+	acceptancetest.Put(s.accept, todo.ID, stored)
 	uploadsBefore, nodesBefore := uploadCalls.Load(), nodeCalls.Load()
 	st.FailPuts(errors.New("acceptance write failed"))
 	changed, prepErr = s.prepareAskCard(ctx, cur, &ask)
@@ -876,13 +874,14 @@ func TestDecisionStoryRefreshesBeforeVisualEvidencePrivacyGate(t *testing.T) {
 	}
 	for _, state := range []string{"raised", "recheck"} {
 		ask.Story = storyNotice(t, storyFields{Goal: "Old story", SourceRevision: "old"})
-		stored = copyAcceptAsk(&ask)
+		stored = ask
+		stored.VisualEvidence = stored.VisualEvidence.Clone()
 		if state == "raised" {
 			stored.RaisedAt = time.Now().UTC()
 		} else {
 			stored.RecheckAt = time.Now().UTC()
 		}
-		s.accept.asks[todo.ID] = &stored
+		acceptancetest.Put(s.accept, todo.ID, stored)
 		uploadsBefore, nodesBefore = uploadCalls.Load(), nodeCalls.Load()
 		changed, prepErr = s.prepareAskCard(ctx, cur, &ask)
 		if prepErr == nil || changed || uploadCalls.Load() != uploadsBefore || nodeCalls.Load() != nodesBefore || storyFieldsOf(t, stored.Story).Goal != "Old story" {
@@ -895,7 +894,7 @@ func TestDecisionStoryRedrawCachesContentPolicy(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, todo, _, _ := conclusionService(t, false)
 	s.noInfoTag = false
-	ask := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?",
+	ask := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?",
 		Story: storyNotice(t, storyFields{Goal: "Safe goal"})}
 	if js := s.decisionConclusionCard(context.Background(), todo, ask).JSON(); !strings.Contains(js, "Safe goal") {
 		t.Fatalf("first render lost safe story: %s", js)
@@ -916,7 +915,7 @@ func TestDecisionStoryRedrawDoesNotCacheTaggingFailure(t *testing.T) {
 	f.mu.Lock()
 	f.infoTagFails = true
 	f.mu.Unlock()
-	ask := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?",
+	ask := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?",
 		Story: storyNotice(t, storyFields{Goal: "Safe goal"})}
 	_ = s.decisionConclusionCard(context.Background(), todo, ask).JSON()
 	calls := f.infoTagCalls()
@@ -930,7 +929,7 @@ func TestDecisionStoryRedrawSeesNewlyAvailableTaggingModel(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, todo, _, _ := conclusionService(t, false)
 	s.noInfoTag = true
-	ask := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?",
+	ask := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(), Headline: "Proceed?",
 		Story: storyNotice(t, storyFields{Goal: "Safe until checked"})}
 	if js := s.decisionConclusionCard(context.Background(), todo, ask).JSON(); !strings.Contains(js, "Safe until checked") {
 		t.Fatalf("initial card without a tagging model lost the story: %s", js)
@@ -954,9 +953,9 @@ func TestDecisionStoryRedrawSeesNewlyAvailableTaggingModel(t *testing.T) {
 func TestDecisionStoryRedrawRechecksStructuralPrivacy(t *testing.T) {
 	needsLarkLayer(t)
 	s, _, todo, _, _ := conclusionService(t, false)
-	ask := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(), Headline: "Approve safe update?",
+	ask := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(), Headline: "Approve safe update?",
 		Story:          storyNotice(t, storyFields{Goal: "Sensitive story goal", WhyNow: "Sensitive story why", Impact: "Sensitive story impact"}),
-		VisualEvidence: &visualEvidence{Metrics: []visualMetricRow{{Metric: "Visible metric", Before: "1", After: "2"}}}}
+		VisualEvidence: &acceptance.VisualEvidence{Metrics: []acceptance.VisualMetricRow{{Metric: "Visible metric", Before: "1", After: "2"}}}}
 	clean := s.decisionConclusionCard(context.Background(), todo, ask).JSON()
 	todo.Spaces = append(todo.Spaces, TodoSpace{MachineID: "box", Space: SpaceHealth})
 	private := s.decisionConclusionCard(context.Background(), todo, ask).JSON()
@@ -979,7 +978,7 @@ func TestDecisionStoryPostRefreshesAfterAttachingImageLabels(t *testing.T) {
 	f.mu.Unlock()
 	cur := todoNow(s, todo.ID)
 	cur.Images = []TodoImage{{ID: "private-image", Name: "Private health label.png"}}
-	ask := acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: time.Now().UTC(), Headline: "Approve update?",
+	ask := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: time.Now().UTC(), Headline: "Approve update?",
 		Story: storyNotice(t, storyFields{Goal: "Safe goal"})}
 	_ = s.postAsk(context.Background(), cur, ask)
 	cards := posts()
@@ -1265,8 +1264,8 @@ func TestDecisionM2CollapsibleMarkdownIntegrity(t *testing.T) {
 			t.Errorf("truncated code fence was not closed:\n%s", clipped[max(0, len(clipped)-200):])
 		}
 
-		ask := acceptAsk{
-			Conclusion: true, Outcome: outcomeDecide, Headline: "Enable Region-B nightly pipeline?",
+		ask := acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: "Enable Region-B nightly pipeline?",
 			Reason: "Enable Region-B nightly pipeline?", EvidenceDetail: clipped, Recommend: "Enable", WhyOwner: whyPriority,
 			Options: []DecisionOption{
 				{Label: "Enable", LeadsTo: "Starts daily run on cluster-b…"},
@@ -1276,7 +1275,7 @@ func TestDecisionM2CollapsibleMarkdownIntegrity(t *testing.T) {
 			OptionLeadsFull: []string{"Starts daily automated run on cluster-b at 13:17 and notifies service-alpha reviewers.", "", ""},
 			CostOfWaiting:   "Delays tomorrow's rollout slot.",
 			Link:            "https://code.example.com/team/service-alpha/-/merge_requests/102",
-			From:            &askFrom{Title: "Region-B rollout", Message: "Verify backfill and confirm nightly schedule.", At: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)},
+			From:            &assistantwire.TodoDecisionOrigin{Title: "Region-B rollout", Message: "Verify backfill and confirm nightly schedule.", At: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)},
 			AskedAt:         time.Now().UTC(),
 		}
 		js := s.conclusionCard(context.Background(), todo, ask).JSON()
@@ -1297,8 +1296,8 @@ func TestDecisionM2CollapsibleMarkdownIntegrity(t *testing.T) {
 		f.mu.Lock()
 		f.hello.Locale = string(i18n.En)
 		f.mu.Unlock()
-		ask := acceptAsk{
-			Conclusion: true, Outcome: outcomeDecide, Headline: "Approve config rollout?", Reason: "Approve config rollout?",
+		ask := acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: "Approve config rollout?", Reason: "Approve config rollout?",
 			EvidenceDetail: "Summary with **unclosed bold\n\n```yaml\nmode: canary\nreplicas: 3",
 			Recommend:      "Approve", WhyOwner: whyPriority,
 			Options: []DecisionOption{
@@ -1309,7 +1308,7 @@ func TestDecisionM2CollapsibleMarkdownIntegrity(t *testing.T) {
 			OptionLeadsFull: []string{"Applies canary config to cluster-b and rolls out across all three service-alpha replicas.", "", ""},
 			CostOfWaiting:   "Blocks release window.",
 			Link:            "https://code.example.com/team/service-alpha/-/merge_requests/108",
-			From:            &askFrom{Title: "Config rollout", Message: "Apply canary config.", At: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)},
+			From:            &assistantwire.TodoDecisionOrigin{Title: "Config rollout", Message: "Apply canary config.", At: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)},
 			AskedAt:         time.Now().UTC(),
 		}
 		js := s.conclusionCard(context.Background(), todo, ask).JSON()
@@ -1340,8 +1339,8 @@ func TestDecisionM2ThreeOptionAutoTakeDeadlineVisibleOutsideCollapsible(t *testi
 	f.hello.Locale = string(i18n.En)
 	f.mu.Unlock()
 	deadline := time.Now().Add(4 * time.Hour).UTC()
-	ask := acceptAsk{
-		Conclusion: true, Outcome: outcomeDecide,
+	ask := acceptance.Ask{
+		Conclusion: true, Outcome: acceptance.OutcomeDecide,
 		Headline: "Approve enabling Region-B automated nightly schedule on cluster-b for service-alpha now?",
 		Reason:   "Approve enabling Region-B automated nightly schedule on cluster-b for service-alpha now?", Recommend: "Enable nightly",
 		WhyOwner: whyPriority, Deadline: deadline, Reversible: true,
@@ -1357,7 +1356,7 @@ func TestDecisionM2ThreeOptionAutoTakeDeadlineVisibleOutsideCollapsible(t *testi
 	if err := json.Unmarshal([]byte(js), &card); err != nil {
 		t.Fatal(err)
 	}
-	wantDeadline := ask.deadlineText(i18n.En, s.location(context.Background()), time.Now(), todo.Agents)
+	wantDeadline := askDeadlineText(&ask, i18n.En, s.location(context.Background()), time.Now(), todo.Agents)
 	if wantDeadline == "" {
 		t.Fatal("expected non-empty auto-take deadline text")
 	}
@@ -1405,8 +1404,8 @@ func TestDecisionM2ThreeOptionAutoTakeDeadlineVisibleOutsideCollapsible(t *testi
 	}
 
 	t.Run("long deadline overflowing Meta falls back to post-button Note outside Panel", func(t *testing.T) {
-		longAsk := acceptAsk{
-			Conclusion: true, Outcome: outcomeDecide, Headline: "Resume the stopped worker for Region-B backfill verification?",
+		longAsk := acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: "Resume the stopped worker for Region-B backfill verification?",
 			Reason: "Resume the stopped worker for Region-B backfill verification?", Recommend: "Resume the agent in its terminal",
 			WhyOwner: whyPriority, Deadline: deadline, Reversible: true,
 			Options: []DecisionOption{
@@ -1415,7 +1414,7 @@ func TestDecisionM2ThreeOptionAutoTakeDeadlineVisibleOutsideCollapsible(t *testi
 			},
 			CostOfWaiting: "Delays tomorrow's 13:17 slot.", AskedAt: time.Now().UTC(),
 		}
-		wantLongDeadline := longAsk.deadlineText(i18n.En, s.location(context.Background()), time.Now(), todo.Agents)
+		wantLongDeadline := askDeadlineText(&longAsk, i18n.En, s.location(context.Background()), time.Now(), todo.Agents)
 		if n := utf8.RuneCountInString(wantLongDeadline); n <= decisionCardMetaMaxRunes {
 			t.Fatalf("expected deadline len > %d to exercise Meta overflow fallback, got %d (%q)", decisionCardMetaMaxRunes, n, wantLongDeadline)
 		}
@@ -1493,7 +1492,7 @@ func TestDecisionM2ConsumerConsistency(t *testing.T) {
 
 	t.Run("signalDecision carries full question, option leads_to, and cost_of_waiting", func(t *testing.T) {
 		s, _, _, _, _ := conclusionService(t, false)
-		ask := &acceptAsk{
+		ask := &acceptance.Ask{
 			Headline: "Enable Region-B nightly?", Reason: "Enable Region-B nightly?",
 			EvidenceDetail: "Backfill verified 1,516 rows with zero duplicates.", Recommend: "Enable", WhyOwner: whyPriority,
 			Options:           []DecisionOption{{Label: "Enable", LeadsTo: "Starts daily run…"}},
@@ -1538,8 +1537,8 @@ func TestDecisionM2ConsumerConsistency(t *testing.T) {
 		f.hello.Locale = string(i18n.En)
 		f.mu.Unlock()
 		longRec := "Enable the staged Region-B rollout on cluster-b first and hold read-only audit provisioning until Monday morning review"
-		ask := acceptAsk{
-			Conclusion: true, Outcome: outcomeDecide,
+		ask := acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDecide,
 			Headline:  "Should we start the Region-B rollout now with the staged verification guardrails enabled across service-alpha?",
 			Reason:    "Should we start the Region-B rollout now with the staged verification guardrails enabled across service-alpha?",
 			Recommend: longRec, WhyOwner: whyPriority, AskedAt: time.Now().UTC(),
@@ -1554,7 +1553,7 @@ func TestDecisionM2ConsumerConsistency(t *testing.T) {
 	t.Run("askConclusion with Headline and Note does not pollute Reason or drop EvidenceDetail", func(t *testing.T) {
 		s, _, todo, _, _ := conclusionService(t, false)
 		s.askConclusion(context.Background(), todo, conclusionInput{
-			Outcome: outcomeDecide, Headline: "Approve Region-B daily schedule?",
+			Outcome: acceptance.OutcomeDecide, Headline: "Approve Region-B daily schedule?",
 			EvidenceDetail: "Backfill passed: 1,516/1,516 rows verified.",
 			Note:           "Internal supervisor review memo that must not replace Headline", Recommend: "Enable",
 			Decision: reviewDecision{
@@ -1649,8 +1648,8 @@ func TestDecisionCardDirectTodoLinkAndNoDeadOverflow(t *testing.T) {
 					f.hello.Locale = string(tc.lang)
 					f.mu.Unlock()
 					now := time.Now().UTC()
-					ask := acceptAsk{
-						Conclusion: true, Outcome: outcomeDecide, Headline: "Enable daily schedule on cluster-b?",
+					ask := acceptance.Ask{
+						Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: "Enable daily schedule on cluster-b?",
 						Reason: "Enable daily schedule on cluster-b?", Recommend: "Enable all", WhyOwner: whyPriority,
 						Options: []DecisionOption{
 							{Label: "Enable all", LeadsTo: "Starts daily run and audit request."},
@@ -1733,8 +1732,8 @@ func TestDecisionCardDirectTodoLinkAndNoDeadOverflow(t *testing.T) {
 				f.mu.Lock()
 				f.hello.Locale = string(i18n.En)
 				f.mu.Unlock()
-				ask := acceptAsk{
-					Conclusion: true, Outcome: outcomeDecide, Headline: "Approve rollout?", Reason: "Approve rollout?",
+				ask := acceptance.Ask{
+					Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: "Approve rollout?", Reason: "Approve rollout?",
 					Recommend: "Approve", WhyOwner: whyPriority,
 					Options: []DecisionOption{{Label: "Approve", LeadsTo: "Ships."}, {Label: "Hold", LeadsTo: "Waits."}}, Link: extURL,
 					AskedAt: time.Now().UTC(),
@@ -1769,8 +1768,8 @@ func TestDecisionCardDirectTodoLinkAndNoDeadOverflow(t *testing.T) {
 			"HTTPS://HUB.EXAMPLE.INVALID/todos/" + todo.ID,
 			"  HTTPS://HUB.EXAMPLE.INVALID/todos/" + todo.ID + "/  ",
 		} {
-			sameAsk := acceptAsk{
-				Conclusion: true, Outcome: outcomeDecide, Headline: "Approve rollout?", Reason: "Approve rollout?", Recommend: "Approve",
+			sameAsk := acceptance.Ask{
+				Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: "Approve rollout?", Reason: "Approve rollout?", Recommend: "Approve",
 				WhyOwner: whyPriority, Link: equiv, AskedAt: time.Now().UTC(),
 			}
 			sameJS := s.conclusionCard(context.Background(), todo, sameAsk).JSON()
@@ -1783,8 +1782,8 @@ func TestDecisionCardDirectTodoLinkAndNoDeadOverflow(t *testing.T) {
 		// Whitespace around todo.ID is trimmed before building /todos/<id>.
 		paddedTodo := todo
 		paddedTodo.ID = "  " + todo.ID + "  "
-		paddedAsk := acceptAsk{
-			Conclusion: true, Outcome: outcomeDecide, Headline: "Approve rollout?", Reason: "Approve rollout?", Recommend: "Approve",
+		paddedAsk := acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: "Approve rollout?", Reason: "Approve rollout?", Recommend: "Approve",
 			WhyOwner: whyPriority, AskedAt: time.Now().UTC(),
 		}
 		paddedLinks := collectOpenURLButtons(t, s.conclusionCard(context.Background(), paddedTodo, paddedAsk).JSON())
@@ -1807,8 +1806,8 @@ func TestDecisionCardDirectTodoLinkAndNoDeadOverflow(t *testing.T) {
 		}
 
 		// Non-decision conclusionCard trims surrounding whitespace on a.Link before building the LinkBtn.
-		doneAsk := acceptAsk{
-			Conclusion: true, Outcome: outcomeDone, Reason: "Verified end-to-end.", Link: "  " + extURL + "  ", AskedAt: time.Now().UTC(),
+		doneAsk := acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDone, Reason: "Verified end-to-end.", Link: "  " + extURL + "  ", AskedAt: time.Now().UTC(),
 		}
 		doneLinks := collectOpenURLButtons(t, s.conclusionCard(context.Background(), todo, doneAsk).JSON())
 		if doneLinks["Take a look"]["default_url"] != extURL {
@@ -1962,12 +1961,12 @@ func TestDecisionCardExtremeWorstCaseGracefulDegradation(t *testing.T) {
 		{Label: "Keep schedule paused and merge code refactoring changes only", LeadsTo: clipWordSafe(fullLeads[3], decisionOptionLeadsToMaxRunes)},
 		{Label: "Cancel rollout candidate and defer planning until next sprint", LeadsTo: clipWordSafe(fullLeads[4], decisionOptionLeadsToMaxRunes)},
 	}
-	ask := acceptAsk{
-		Conclusion: true, Outcome: outcomeDecide, Headline: longHeadline, Reason: longHeadline,
+	ask := acceptance.Ask{
+		Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: longHeadline, Reason: longHeadline,
 		EvidenceDetail: appendDecisionDetail(longEvidence), Recommend: opts[0].Label, WhyOwner: whyVisible, Options: opts,
 		OptionLeadsFull: fullLeads, CostOfWaiting: clipWordSafe(longCost, decisionCostOfWaitingMaxRunes), CostOfWaitingFull: longCost,
 		Link:    "https://code.example.com/team/service-alpha/-/merge_requests/309",
-		From:    &askFrom{Title: "Region-B rollout", Message: "Coordinate multi-shard cutover and audit sign-off.", At: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)},
+		From:    &assistantwire.TodoDecisionOrigin{Title: "Region-B rollout", Message: "Coordinate multi-shard cutover and audit sign-off.", At: time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)},
 		AskedAt: time.Now().UTC(),
 	}
 
@@ -2031,13 +2030,13 @@ func TestDecisionCardExtremeWorstCaseGracefulDegradation(t *testing.T) {
 // TestFitDecisionOptionsWaterFillAndEdgeCases verifies fair water-filling allocation, readability floor (never shredding leads_to into tiny fragments), legacy >80-rune leads_to pre-capping, and extreme multi-option graceful degradation. TestFitDecisionOptionsCardBudget covers the budget guard and the card rendering for empty leads_to.
 func TestFitDecisionOptionsWaterFillAndEdgeCases(t *testing.T) {
 	t.Run("non-positive budget reports trimmed when options exist", func(t *testing.T) {
-		ask := &acceptAsk{
+		ask := &acceptance.Ask{
 			Recommend: "Approve", Options: []DecisionOption{{Label: "Approve", LeadsTo: "Ships."}},
 		}
 		if block, trimmed := fitDecisionOptions(i18n.En, ask, 0); block != "" || !trimmed {
 			t.Fatalf("fitDecisionOptions(budget=0) = (%q, %v), want (\"\", true)", block, trimmed)
 		}
-		if block, trimmed := fitDecisionOptions(i18n.En, &acceptAsk{}, 0); block != "" || trimmed {
+		if block, trimmed := fitDecisionOptions(i18n.En, &acceptance.Ask{}, 0); block != "" || trimmed {
 			t.Fatalf("fitDecisionOptions(empty, budget=0) = (%q, %v), want (\"\", false)", block, trimmed)
 		}
 	})
@@ -2045,8 +2044,8 @@ func TestFitDecisionOptionsWaterFillAndEdgeCases(t *testing.T) {
 	t.Run("mixed empty and long leads_to wastes zero pool budget and omits dangling separator in Panel", func(t *testing.T) {
 		needsLarkLayer(t)
 		longLeads := "Activates daily 13:17 schedule across cluster-b shards and notifies reviewers on service-alpha immediately."
-		ask := acceptAsk{
-			Conclusion: true, Outcome: outcomeDecide, Headline: "Enable daily schedule on cluster-b?",
+		ask := acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: "Enable daily schedule on cluster-b?",
 			Reason: "Enable daily schedule on cluster-b?", Recommend: "Enable", WhyOwner: whyPriority,
 			Options: []DecisionOption{
 				{Label: "Enable", LeadsTo: clipWordSafe(longLeads, decisionOptionLeadsToMaxRunes)},

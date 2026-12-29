@@ -288,7 +288,7 @@ internal fun DrawChatMarkdownBlock(
                     if (gallery != null && group != null) ReplyPictureRun(gallery, group)
                     else {
                         val fence = content.fence
-                        val diagram = renderedFence(fence.language)
+                        val diagram = if (content.open) null else renderedFence(fence.language)
                         if (diagram != null) RenderedFence(diagram, fence.code, color, bodyStyle) {
                             CodeText(fence.code, fence.language, syntax = true, bar = true, disclosureKey = "code")
                         } else CodeText(fence.code, fence.language, syntax = true, bar = true, disclosureKey = "code")
@@ -340,7 +340,7 @@ private fun DrawFormattedChatMarkdown(
     val inlinePictures = rememberInlineReplyPictures(gallery, bodyStyle)
     val capMeasure = remember(node, content.source) { MarkdownProse.shouldCapMeasure(node, content.source) }
     val proseModifier = Modifier.widthIn(max = ProseMaxWidth)
-    val components = remember(color, bodyStyle, gallery) {
+    val components = remember(color, bodyStyle, gallery, content.openFence) {
         markdownComponents(
             paragraph = { model -> LinkAwareMarkdownText(model.content, model.node, model.typography.paragraph, modifier = proseComponentModifier(model.node, model.content)) },
             heading1 = { model -> LinkAwareMarkdownText(model.content, model.node, model.typography.h1, modifier = proseComponentModifier(model.node, model.content), contentChildType = MarkdownTokenTypes.ATX_CONTENT, isHeading = true) },
@@ -362,7 +362,8 @@ private fun DrawFormattedChatMarkdown(
             codeFence = { model ->
                 val raw = model.content.substring(model.node.startOffset, model.node.endOffset)
                 val group = gallery?.document?.picturesIn(raw)
-                if (group != null) ReplyPictureRun(gallery, group) else MarkdownFence(raw, color, bodyStyle) {
+                if (group != null) ReplyPictureRun(gallery, group)
+                else MarkdownFence(raw, color, bodyStyle, open = content.openFence && model.node.isOpenFence) {
                     // A card fence the hub's rules do not take as standalone (in a list or a quote): an example, drawn as
                     // code. Standalone ones have their own compiled card rows.
                     CodeText(it.code, it.language, syntax = true, bar = true, disclosureKey = "code:${model.node.startOffset}")

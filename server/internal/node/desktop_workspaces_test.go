@@ -169,7 +169,7 @@ func TestClaudeDesktopCatalogAndRowsShareOriginalProject(t *testing.T) {
 		t.Fatalf("offline desktop identity = %+v", offline)
 	}
 	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: running})
-	liveRows := n.claudeSessions([]claudeProc{{SessionID: sidA, Kind: "interactive", Entrypoint: "claude-desktop", Cwd: running, Status: "busy"}}, nil, nil)
+	liveRows := n.claudeSessions([]claudeProc{{SessionID: sidA, Kind: "interactive", Entrypoint: "claude-desktop", Cwd: running, Status: "busy"}}, nil, nil, nil, nil)
 	if len(liveRows) != 1 {
 		t.Fatalf("live desktop rows = %+v", liveRows)
 	}

@@ -3,7 +3,7 @@
 // page comes back into view; the last answer stays until the new one comes, so the voice button does not blink.
 // Also the model a call starts with (the use `plugin.<id>`, as iOS's VoiceModelPick and Android's resolveVoiceModel).
 import { useSyncExternalStore } from "react";
-import { api, ApiError, credentialOwner, enc, subscribeCredentialOwner } from "../../lib/api";
+import { api, ApiError, credentialOwner, enc, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
 import { listOf, extRoot } from "../../lib/extension-api";
 import type { HubExtension } from "../../lib/extensions";
 import { itemHeaders, onDefaultManager, ownedSub } from "../../lib/manager-choice";
@@ -53,10 +53,12 @@ onDefaultManager(() => {
   invalidateProbe(false);
   if (listeners.size) void refreshVoice();
 });
-subscribeCredentialOwner(() => {
+const onCredentialSwitch = () => {
   invalidateProbe(true);
   if (listeners.size) void refreshVoice();
-});
+};
+if (typeof window !== "undefined") subscribeCredentialOwner(onCredentialSwitch);
+else onCredentialChange(onCredentialSwitch);
 if (typeof document !== "undefined") {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") askedAt = 0;

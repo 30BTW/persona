@@ -203,8 +203,7 @@ func TestCallCodesErrorsForTheHub(t *testing.T) {
 	if _, err := d.Call(context.Background(), devicewire.NodeCall{MachineID: "box", Method: "session.send"}); !errors.As(err, &re) || re.Code != "input_draft" {
 		t.Fatalf("the node's own refusal: %v", err)
 	}
-	off := newMachine(d, MachineConfig{ID: "off", Name: "off"})
-	d.addEntry(off)
+	d.addEntry(newMachine(d, MachineConfig{ID: "off", Name: "off"}))
 	if _, err := d.Call(context.Background(), devicewire.NodeCall{MachineID: "off", Method: "fs.list"}); !errors.As(err, &re) || re.Code != devicewire.CodeMachineOffline {
 		t.Fatalf("offline: %v", err)
 	}
@@ -226,8 +225,9 @@ func TestCallCodesErrorsForTheHub(t *testing.T) {
 		net.ErrClosed: devicewire.CodeNodeClosed,
 		syscall.EPIPE: devicewire.CodeNodeClosed,
 		websocket.CloseError{Code: websocket.StatusAbnormalClosure, Reason: "dropped"}: devicewire.CodeNodeClosed,
-		rpc.NotSent(io.EOF):        devicewire.CodeMachineOffline,
-		rpc.NotSent(net.ErrClosed): devicewire.CodeMachineOffline,
+		rpc.NotSent(io.EOF):            devicewire.CodeMachineOffline,
+		rpc.NotSent(net.ErrClosed):     devicewire.CodeMachineOffline,
+		rpc.NotSent(syscall.ETIMEDOUT): devicewire.CodeDeadline,
 	} {
 		if !errors.As(wireError(fmt.Errorf("box: %w", err)), &re) || re.Code != code {
 			t.Fatalf("%v coded %v, want %s", err, wireError(err), code)

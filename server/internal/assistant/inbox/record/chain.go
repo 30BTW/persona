@@ -15,18 +15,21 @@ import (
 )
 
 const (
-	StatusNoise      = "noise" // "Folded"
-	ChainReceived    = "received"
-	ChainTriaged     = "triaged"
-	ChainSelfReplied = "self_replied"
-	ChainConcluded   = "concluded"
-	ChainDone        = "done"      // filed (by the user, read elsewhere, the manager): not in the contract's table, drawn generically
-	ViaAssistant     = "assistant" // the manager or its processing conversation
-	LinkSource       = "source"
-	HandlingLooking  = "looking" // the manager is on it ("In progress", "AI is looking")
-	HandlingAgent    = "agent"   // a sub-session it started is working
-	HandlingWaiting  = "waiting" // a confirmed action went out: waiting for the other side
-	HandlingDone     = "done"    // it finished this round (a suggestion out, or a conclusion)
+	StatusNoise       = "noise" // "Folded"
+	ChainReceived     = "received"
+	ChainTriaged      = "triaged"
+	ChainSelfReplied  = "self_replied"
+	ChainConcluded    = "concluded"
+	ChainDone         = "done"          // filed (by the user, read elsewhere, the manager): not in the contract's table, drawn generically
+	ChainAgentStopped = "agent_stopped" // an Agent started for it stopped, with its last words
+	ChainMerged       = "merged"        // rows merged by hand, or split again
+	LinkTodo          = "todo"          // a done entry linked to the to-do or task the row became
+	ViaAssistant      = "assistant"     // the manager or its processing conversation
+	LinkSource        = "source"
+	HandlingLooking   = "looking" // the manager is on it ("In progress", "AI is looking")
+	HandlingAgent     = "agent"   // a sub-session it started is working
+	HandlingWaiting   = "waiting" // a confirmed action went out: waiting for the other side
+	HandlingDone      = "done"    // it finished this round (a suggestion out, or a conclusion)
 	// HandlingOwner is the only manager of phase 1.
 	HandlingOwner = "manager"
 	SuggestReply  = "reply" // one message to send
@@ -264,8 +267,24 @@ type InboxSuggestion struct {
 	ToneCard            proto.ToneCardRef      `json:"tone_card,omitzero"`              // the card its text was written with (#28985); persisted, never listed
 	DraftSeq            int64                  `json:"draft_seq,omitempty"`             // send-fact sequence watermark at draft creation; persisted, never listed
 	DraftSeqKnown       bool                   `json:"draft_seq_known,omitempty"`       // distinguishes captured zero watermark on empty DB from legacy unknown draft; persisted, never listed
+	// Stored only. A pre-change reader uses the publisher fields to identify
+	// explicit publication and to compare uncertain sends across drafts.
+	onDemandExtension, onDemandExtensionName string
 	// InboxSuggestionOffers are the card's buttons (actions, inbox_offers.go, #19151): listed only, written by Listed.
 	assistantwire.InboxSuggestionOffers
+}
+
+// SetDraftAttribution keeps model drafts distinct from explicit extension publications.
+func (g *InboxSuggestion) SetDraftAttribution(publish bool, extID, extName string) {
+	if publish && extID != "" {
+		g.OnDemand = false
+		g.PublishedByExtension, g.PublishedByExtensionName = extID, extName
+		g.onDemandExtension, g.onDemandExtensionName = "", ""
+		return
+	}
+	g.OnDemand = true
+	g.PublishedByExtension, g.PublishedByExtensionName = "", ""
+	g.onDemandExtension, g.onDemandExtensionName = extID, extName
 }
 
 func (it *InboxItem) CurrentHandoffs() []assistantwire.InboxHandoff {

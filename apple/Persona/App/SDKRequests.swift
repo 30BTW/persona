@@ -31,19 +31,103 @@ enum SDKRequests {
     /// The app's own reports, which are never measured.
     nonisolated static let unmeasured = ["/api/v1/telemetry/", "/api/v1/error-reports"]
 
+    /// Canonical span outcome mapped to `SentrySpanStatus` on flush.
+    nonisolated enum Outcome: String, Sendable, Equatable {
+        case ok
+        case cancelled
+        case invalidArgument
+        case deadlineExceeded
+        case notFound
+        case permissionDenied
+        case resourceExhausted
+        case unauthenticated
+        case unavailable
+        case internalError
+        case unknownError
+
+        #if os(iOS) && canImport(Sentry)
+        var sentryStatus: SentrySpanStatus {
+            switch self {
+            case .ok: .ok
+            case .cancelled: .cancelled
+            case .invalidArgument: .invalidArgument
+            case .deadlineExceeded: .deadlineExceeded
+            case .notFound: .notFound
+            case .permissionDenied: .permissionDenied
+            case .resourceExhausted: .resourceExhausted
+            case .unauthenticated: .unauthenticated
+            case .unavailable: .unavailable
+            case .internalError: .internalError
+            case .unknownError: .unknownError
+            }
+        }
+        #endif
+    }
+
+    /// Maps an HTTP status and/or transport error to a canonical span outcome (`status == nil || status == 0` is never `.ok`).
+    nonisolated static func outcome(status: Int?, error: Error?) -> Outcome {
+        if let urlError = error as? URLError {
+            switch urlError.code {
+            case .timedOut:
+                return .deadlineExceeded
+            case .cancelled:
+                return .cancelled
+            case .notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost,
+                 .dnsLookupFailed, .secureConnectionFailed, .serverCertificateUntrusted,
+                 .serverCertificateHasBadDate, .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+                 .internationalRoamingOff, .dataNotAllowed, .callIsActive:
+                return .unavailable
+            default:
+                return .unknownError
+            }
+        }
+        if let nsError = error as NSError? {
+            if nsError.domain == NSURLErrorDomain {
+                if nsError.code == NSURLErrorTimedOut { return .deadlineExceeded }
+                if nsError.code == NSURLErrorCancelled { return .cancelled }
+            }
+            return .unknownError
+        }
+        guard let status, status > 0 else { return .unknownError }
+        switch status {
+        case 100..<400: return .ok
+        case 401: return .unauthenticated
+        case 403: return .permissionDenied
+        case 404: return .notFound
+        case 408: return .deadlineExceeded
+        case 429: return .resourceExhausted
+        case 400..<500: return .invalidArgument
+        case 502, 503: return .unavailable
+        case 504: return .deadlineExceeded
+        case 500..<600: return .internalError
+        default: return .unknownError
+        }
+    }
+
     /// One finished request, as its span will say it.
     nonisolated struct Request: Sendable, Equatable {
         var name: String
         var start: Date
         var end: Date
         var failed: Bool
+        var outcome: Outcome = .ok
+        var traceID: String?
+        var spanID: String?
+        var parentSpanID: String?
         var numbers: [String: Double]
         var words: [String: String]
         var flags: [String: Bool]
     }
 
     /// A request's span, from its task and metrics; nil for one that is never measured.
-    nonisolated static func request(method: String?, url: URL?, status: Int?, error: Error?, metrics: Metrics) -> Request? {
+    nonisolated static func request(
+        method: String?,
+        url: URL?,
+        status: Int?,
+        error: Error?,
+        metrics: Metrics,
+        traceparent: String? = nil
+    ) -> Request? {
         guard let url, let start = metrics.start, let end = metrics.end, end >= start else { return nil }
         // anywhere in the path: a hub may be served under a path of its own
         if unmeasured.contains(where: { url.path.contains($0) }) { return nil }
@@ -60,8 +144,46 @@ enum SDKRequests {
             words["network.protocol.name"] = name
             if let version { words["network.protocol.version"] = version }
         }
-        let failed = error != nil || (status ?? 0) >= 500 || status == nil
-        return Request(name: "\(method) \(route)", start: start, end: end, failed: failed, numbers: numbers, words: words, flags: metrics.flags)
+        let outcome = outcome(status: status, error: error)
+        let failed = error != nil || (status ?? 0) >= 500 || status == nil || (status ?? 0) == 0
+        let parsedTrace = traceparent.flatMap(SDKTelemetry.parseTraceparent)
+        let linkedTraceID = parsedTrace?.sampled == true ? parsedTrace?.traceID : nil
+        let linkedSpanID = parsedTrace?.sampled == true ? parsedTrace?.spanID : nil
+        let linkedParentSpanID = linkedTraceID.flatMap { SDKTelemetry.activeParent(for: $0) }
+        return Request(
+            name: "\(method) \(route)",
+            start: start,
+            end: end,
+            failed: failed,
+            outcome: outcome,
+            traceID: linkedTraceID,
+            spanID: linkedSpanID,
+            parentSpanID: linkedParentSpanID,
+            numbers: numbers,
+            words: words,
+            flags: metrics.flags
+        )
+    }
+
+    /// Returns `candidate` if it is a valid 16-hex span ID not already used in `used`, marking it used; nil on
+    /// collision or invalid input so the span retains its SDK-generated ID.
+    nonisolated static func uniqueSpanID(_ candidate: String?, used: inout Set<String>) -> String? {
+        guard let candidate, SDKTelemetry.isValidHex(candidate, count: 16), used.insert(candidate).inserted else { return nil }
+        return candidate
+    }
+
+    /// Groups requests by shared `traceID`, preserving first-seen order so each batch transaction carries a single trace.
+    nonisolated static func groupedByTrace(_ requests: [Request]) -> [(traceID: String?, requests: [Request])] {
+        var order: [String?] = []
+        var buckets: [String?: [Request]] = [:]
+        for r in requests {
+            if buckets[r.traceID] == nil { order.append(r.traceID) }
+            buckets[r.traceID, default: []].append(r)
+        }
+        return order.compactMap { key in
+            guard let items = buckets[key], !items.isEmpty else { return nil }
+            return (traceID: key, requests: items)
+        }
     }
 
     /// `h2` as `http` `2`, `http/1.1` as `http` `1.1`, `h3` as `http` `3`.
@@ -126,8 +248,10 @@ enum SDKRequests {
     static func started() {
         HubRedirects.measured = { @Sendable task, metrics in
             let http = task.response as? HTTPURLResponse
+            let tp = task.originalRequest?.value(forHTTPHeaderField: RequestClientMetadata.traceparentHeader)
             guard let r = SDKRequests.request(method: task.originalRequest?.httpMethod, url: task.originalRequest?.url,
-                                              status: http?.statusCode, error: task.error, metrics: Metrics(metrics)) else { return }
+                                              status: http?.statusCode, error: task.error, metrics: Metrics(metrics),
+                                              traceparent: tp) else { return }
             Task { @MainActor in SDKRequests.add(r) }
         }
         #if os(iOS) && canImport(Sentry)
@@ -161,30 +285,61 @@ enum SDKRequests {
         }
     }
 
-    /// The batch as one transaction with a span for each request.
+    /// The batch grouped by shared `traceID`, each emitted as one `http.requests` transaction whose child spans keep
+    /// the exact `span_id` sent in `traceparent` and finish with their accurate `SentrySpanStatus`.
     static func flush() {
         due?.cancel()
         due = nil
+        SDKTelemetry.rotateBatchTrace()
         #if os(iOS) && canImport(Sentry)
         let requests = batch
         batch = []
-        guard !requests.isEmpty, SentrySDK.isEnabled,
-              let start = requests.map(\.start).min(), let end = requests.map(\.end).max() else { return }
-        let t = SentrySDK.startTransaction(name: "http.requests", operation: "http.batch")
-        t.startTimestamp = start
-        t.setData(value: requests.count, key: "requests")
-        for r in requests {
-            let span = t.startChild(operation: "http.client", description: r.name)
-            span.startTimestamp = r.start
-            for (key, value) in r.numbers { span.setData(value: value, key: key) }
-            for (key, value) in r.words { span.setData(value: value, key: key) }
-            for (key, value) in r.flags { span.setData(value: value, key: key) }
-            span.status = r.failed ? .internalError : .ok
-            span.timestamp = r.end // kept: the SDK sets the end only when it has none
-            span.finish()
+        guard !requests.isEmpty, SentrySDK.isEnabled else { return }
+        for group in groupedByTrace(requests) {
+            guard let start = group.requests.map(\.start).min(),
+                  let end = group.requests.map(\.end).max() else { continue }
+            let t: any Span
+            var seenSpanIDs: Set<String> = []
+            if let traceID = group.traceID {
+                let resolvedParent = group.requests.compactMap(\.parentSpanID).first
+                    ?? SDKTelemetry.activeParent(for: traceID)
+                let parentSpan = resolvedParent.map { SpanId(value: $0) }
+                if let resolvedParent { seenSpanIDs.insert(resolvedParent) }
+                let ctx = TransactionContext(
+                    name: "http.requests",
+                    operation: "http.batch",
+                    trace: SentryId(uuidString: traceID),
+                    spanId: SpanId(),
+                    parentSpanId: parentSpan,
+                    parentSampled: .yes,
+                    parentSampleRate: NSNumber(value: SDKTelemetry.tracesSampleRate),
+                    parentSampleRand: nil
+                )
+                t = SentrySDK.startTransaction(transactionContext: ctx, bindToScope: false)
+            } else {
+                t = SentrySDK.startTransaction(name: "http.requests", operation: "http.batch", bindToScope: false)
+            }
+            seenSpanIDs.insert(t.spanId.sentrySpanIdString)
+            t.startTimestamp = start
+            t.setData(value: group.requests.count, key: "requests")
+            for r in group.requests {
+                let span = t.startChild(operation: "http.client", description: r.name)
+                if let spanID = uniqueSpanID(r.spanID, used: &seenSpanIDs) {
+                    span.spanId = SpanId(value: spanID)
+                }
+                span.startTimestamp = r.start
+                for (key, value) in r.numbers { span.setData(value: value, key: key) }
+                for (key, value) in r.words { span.setData(value: value, key: key) }
+                for (key, value) in r.flags { span.setData(value: value, key: key) }
+                span.timestamp = r.end // kept: the SDK sets the end only when it has none
+                span.finish(status: r.outcome.sentryStatus)
+            }
+            t.timestamp = end
+            let batchStatus: SentrySpanStatus = group.requests.allSatisfy(\.failed)
+                ? (group.requests.last?.outcome.sentryStatus ?? .unknownError)
+                : .ok
+            t.finish(status: batchStatus)
         }
-        t.timestamp = end
-        t.finish()
         #else
         batch = []
         #endif

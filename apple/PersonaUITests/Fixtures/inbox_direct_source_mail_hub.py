@@ -57,8 +57,8 @@ def main():
         # Reuse the stock extension route. The registry selects this contribution only
         # for connector mail; the original contribution and handler remain intact.
         hub.INBOX_ITEM_UI.append({
-            "plugin": "example-chat",
-            "plugin_name": "Example mail detail",
+            "extension": "example-chat",
+            "extension_name": "Example mail detail",
             "id": "event",
             "title": "Mail detail",
             "placement": "inbox_item",

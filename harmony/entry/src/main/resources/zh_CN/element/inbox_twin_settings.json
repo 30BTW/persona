@@ -1,0 +1,56 @@
+{
+  "string": [
+    {
+      "name": "inbox_twin_title",
+      "value": "收件箱 AI 分身"
+    },
+    {
+      "name": "inbox_twin_switch_title",
+      "value": "AI 分身"
+    },
+    {
+      "name": "inbox_twin_switch_footer",
+      "value": "为收件箱的新消息起草回复。关闭后，未完成的草稿会退回「需要你」。"
+    },
+    {
+      "name": "inbox_twin_auto_start_title",
+      "value": "自动启动 Agent"
+    },
+    {
+      "name": "inbox_twin_auto_start_footer",
+      "value": "当 AI 分身建议启动 Agent 时，若等待期间你未提前介入，将自动启动。"
+    },
+    {
+      "name": "inbox_twin_auto_start_off_footer",
+      "value": "请先开启 AI 分身。"
+    },
+    {
+      "name": "inbox_twin_computer_section",
+      "value": "AI 分身运行电脑"
+    },
+    {
+      "name": "inbox_twin_computer_default",
+      "value": "跟随助手默认电脑"
+    },
+    {
+      "name": "inbox_twin_unsupported",
+      "value": "更新 Persona 服务器后即可查看和更改此设置。"
+    },
+    {
+      "name": "inbox_twin_read_only",
+      "value": "此 Persona 服务器只能显示当前设置。"
+    },
+    {
+      "name": "inbox_twin_load_failed",
+      "value": "暂时无法读取 AI 分身设置。"
+    },
+    {
+      "name": "inbox_twin_save_failed",
+      "value": "未能保存 AI 分身设置，请重试。"
+    },
+    {
+      "name": "phone_search_alias_inbox_twin",
+      "value": "收件箱 AI 分身 运行电脑 自动启动 Agent 草拟回复"
+    }
+  ]
+}

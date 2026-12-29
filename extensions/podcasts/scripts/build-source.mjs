@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolve } from "node:path";
@@ -67,7 +68,12 @@ const authoring = resolve(pkg, "authoring/extensions/podcasts"), sdk = resolve(p
 await cp(resolve(root, "assets"), resolve(pkg, "assets"), { recursive: true });
 await cp(resolve(root, "assets"), resolve(authoring, "assets"), { recursive: true });
 for (const path of ["src", "scripts", "tests", "package.json", "package-lock.json", "tsconfig.json", "README.md", "persona-extension.json"]) await cp(resolve(root, path), resolve(authoring, path), { recursive: true });
-for (const path of ["src", "scripts", "fixtures", "typechecks", "package.json", "package-lock.json", "README.md", "tsconfig.json", "tsconfig.negative.json", "tsconfig.ui.json"]) await cp(resolve(root, "../../sdk/ts", path), resolve(sdk, path), { recursive: true });
+for (const path of ["src", "scripts", "fixtures", "typechecks", "package.json", "package-lock.json", "README.md", "tsconfig.json", "tsconfig.negative.json", "tsconfig.ui.json"]) {
+  const from = resolve(root, "../../sdk/ts", path);
+  // The repository's sdk/ts copy omits the extension-repository fixtures directory; SDK tests fall back to schema examples.
+  if (path === "fixtures" && !existsSync(from)) continue;
+  await cp(from, resolve(sdk, path), { recursive: true });
+}
 const checked = await checkSourceBundle({ root: pkg, bundle: source.bundle, manifest: "persona-extension.json", probe: true, timeoutMs: 5000 });
 if (checked.status !== "PASS") throw new Error("official source authoring check failed: " + JSON.stringify(checked));
 await checkLock(resolve(pkg, "package-lock.json"));

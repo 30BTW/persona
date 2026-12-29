@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -254,4 +258,182 @@ func TestRevocationWinsOverConcurrentAnswers(t *testing.T) {
 			t.Error("remembered after its revocation")
 		}
 	}
+}
+
+func TestPeerVerdictHeaderOnWebSocketUpgrade(t *testing.T) {
+	id := PeerIdentity{Role: "full", ID: "dev_ws", RegisteredDevice: true}
+	verified := EncodePeerAuth(id)
+
+	dialWS := func(t *testing.T, h http.HandlerFunc) *http.Response {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			vw, vr := WithPeerVerdict(w, r)
+			h(vw, vr)
+		}))
+		defer srv.Close()
+		wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		conn, resp, err := websocket.Dial(ctx, wsURL, nil)
+		if err != nil {
+			t.Fatalf("websocket.Dial failed: %v", err)
+		}
+		_ = conn.Close(websocket.StatusNormalClosure, "")
+		return resp
+	}
+
+	t.Run("verified_websocket_stamps_verdict", func(t *testing.T) {
+		resp := dialWS(t, func(w http.ResponseWriter, r *http.Request) {
+			NotePeerAuth(r.Context(), id)
+			c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+			if err != nil {
+				return
+			}
+			_ = c.Close(websocket.StatusNormalClosure, "")
+		})
+		if got := resp.Header.Get(hdrPeerAuth); got != verified {
+			t.Fatalf("101 %s = %q, want %q", hdrPeerAuth, got, verified)
+		}
+	})
+
+	t.Run("spoofed_header_before_websocket_hijack_is_stripped", func(t *testing.T) {
+		resp := dialWS(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(hdrPeerAuth, verified)
+			c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+			if err != nil {
+				return
+			}
+			_ = c.Close(websocket.StatusNormalClosure, "")
+		})
+		if got := resp.Header.Get(hdrPeerAuth); got != "" {
+			t.Fatalf("101 %s = %q, want stripped empty header", hdrPeerAuth, got)
+		}
+	})
+
+	t.Run("direct_hijack_stamps_and_strips_verdict", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			note bool
+			want string
+		}{
+			{name: "verified", note: true, want: verified},
+			{name: "spoofed", note: false, want: ""},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				var stamped string
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					vw, vr := WithPeerVerdict(w, r)
+					if tc.note {
+						NotePeerAuth(vr.Context(), id)
+					} else {
+						vw.Header().Set(hdrPeerAuth, verified)
+					}
+					conn, brw, err := http.NewResponseController(vw).Hijack()
+					if err != nil {
+						t.Errorf("Hijack failed: %v", err)
+						return
+					}
+					defer conn.Close()
+					stamped = vw.Header().Get(hdrPeerAuth)
+					_, _ = brw.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+					_ = brw.Flush()
+				}))
+				defer srv.Close()
+				resp, err := srv.Client().Get(srv.URL)
+				if err != nil {
+					t.Fatalf("GET failed: %v", err)
+				}
+				_ = resp.Body.Close()
+				if stamped != tc.want {
+					t.Fatalf("header on direct Hijack = %q, want %q", stamped, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("failed_hijack_preserves_subsequent_writeheader_stamp", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		w, r := WithPeerVerdict(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+		if _, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			t.Fatal("expected Hijack error on httptest.ResponseRecorder")
+		}
+		NotePeerAuthRefused(r.Context())
+		w.WriteHeader(http.StatusUnauthorized)
+		if got := rec.Header().Get(hdrPeerAuth); got != peerAuthRefused {
+			t.Fatalf("header after failed Hijack = %q, want %q", got, peerAuthRefused)
+		}
+	})
+}
+
+func TestRememberIdentityRefreshAtCapacityDoesNotEvictOtherDevices(t *testing.T) {
+	m := newIdentityMember(t)
+	m.group(identityCenter, 1)
+
+	for i := range knownIdentityLimit {
+		m.RememberIdentity(fmt.Sprintf("tok-%d", i), device(i))
+	}
+	// Refresh an existing token repeatedly while at capacity; no other active token may be evicted.
+	for range 5 {
+		m.RememberIdentity("tok-1", device(1))
+	}
+	for i := range knownIdentityLimit {
+		if _, ok := m.KnownIdentity(fmt.Sprintf("tok-%d", i)); !ok {
+			t.Fatalf("refreshing existing token at capacity evicted tok-%d", i)
+		}
+	}
+	if got := len(m.identities.known); got != knownIdentityLimit {
+		t.Fatalf("known count = %d, want %d", got, knownIdentityLimit)
+	}
+}
+
+func TestRememberIdentityCapacityAndRefreshProperties(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		m := newIdentityMember(t)
+		term := int64(1)
+		m.group(identityCenter, term)
+
+		// Pre-fill near or at capacity so capacity boundaries are always exercised.
+		prefill := rapid.IntRange(knownIdentityLimit-2, knownIdentityLimit).Draw(rt, "prefill")
+		for i := range prefill {
+			m.RememberIdentity(fmt.Sprintf("seed-%d", i), device(i))
+		}
+
+		steps := rapid.IntRange(1, 25).Draw(rt, "steps")
+		for range steps {
+			op := rapid.IntRange(0, 3).Draw(rt, "op")
+			switch op {
+			case 0: // Refresh an existing active entry
+				if prefill == 0 {
+					continue
+				}
+				idx := rapid.IntRange(0, prefill-1).Draw(rt, "refreshIdx")
+				tok := fmt.Sprintf("seed-%d", idx)
+				_, wasKnown := m.KnownIdentity(tok)
+				beforeLen := len(m.identities.known)
+				m.RememberIdentity(tok, device(idx))
+				afterLen := len(m.identities.known)
+				if wasKnown && afterLen < beforeLen {
+					rt.Fatalf("refreshing already-known token shrank cache from %d to %d", beforeLen, afterLen)
+				}
+			case 1: // Insert a fresh token
+				idNum := rapid.IntRange(knownIdentityLimit, knownIdentityLimit+20).Draw(rt, "newID")
+				tok := fmt.Sprintf("new-%d", idNum)
+				m.RememberIdentity(tok, device(idNum))
+			case 2: // Revoke a device
+				idNum := rapid.IntRange(0, knownIdentityLimit+20).Draw(rt, "revokeID")
+				devID := fmt.Sprintf("dev_%d", idNum)
+				m.RevokeIdentity(devID)
+				m.RememberIdentity(fmt.Sprintf("seed-%d", idNum), device(idNum))
+				if _, ok := m.KnownIdentity(fmt.Sprintf("seed-%d", idNum)); ok {
+					rt.Fatalf("revoked device %s became known again", devID)
+				}
+			case 3: // Bump term
+				term++
+				m.group(identityCenter, term)
+			}
+			if len(m.identities.known) > knownIdentityLimit {
+				rt.Fatalf("known cache exceeded limit: %d > %d", len(m.identities.known), knownIdentityLimit)
+			}
+		}
+	})
 }

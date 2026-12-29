@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -83,7 +84,7 @@ func TestDeliveryApprovalFollowsRework(t *testing.T) {
 	reviewTask(t, s, task.ID, decision)
 	checkDeliveryApproval(t, s, task.ID, deliveryPR, decision["reason"].(string), unblockUser)
 	ask := listedAsk(t, s, task.ID)
-	if options, _ := ask["options"].([]any); ask["outcome"] != outcomeDecide || len(options) != 2 {
+	if options, _ := ask["options"].([]any); ask["outcome"] != acceptance.OutcomeDecide || len(options) != 2 {
 		t.Fatalf("expected both owner options after rework: %v", ask)
 	}
 }
@@ -119,7 +120,7 @@ func TestDeliveryApprovalFollowsReopenedDecisionRound(t *testing.T) {
 	reviewTask(t, s, task.ID, decision)
 	checkDeliveryApproval(t, s, task.ID, deliveryPR, decision["reason"].(string), unblockUser)
 	ask := listedAsk(t, s, task.ID)
-	if options, _ := ask["options"].([]any); ask["outcome"] != outcomeDecide || len(options) != 2 {
+	if options, _ := ask["options"].([]any); ask["outcome"] != acceptance.OutcomeDecide || len(options) != 2 {
 		t.Fatalf("expected both owner options in the new round: %v", ask)
 	}
 }
@@ -148,7 +149,7 @@ func TestDeliveryApprovalFollowsDecisionAndAcceptance(t *testing.T) {
 		"checks": completeReviewChecks(todoNow(s, task.ID))})
 	checkDeliveryApproval(t, s, task.ID, deliveryMerged, "", "")
 	waitFor(t, "the verification ask", func() bool { return askOf(s, task.ID) != nil })
-	if ask := askOf(s, task.ID); decideAsk(ask) || !ask.AcceptedAt.IsZero() {
+	if ask := askOf(s, task.ID); ask.IsDecision() || !ask.AcceptedAt.IsZero() {
 		t.Fatalf("the owner's verification was lost: %+v", ask)
 	}
 }

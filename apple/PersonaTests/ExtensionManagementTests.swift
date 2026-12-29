@@ -5,7 +5,7 @@ import PersonaWire
 
 @MainActor
 struct ExtensionManagementTests {
-    private let path = "/api/v1/plugins/example/-/"
+    private let path = "/api/v1/extensions/example/-/"
     private let detail = #"{"id":"example","name":"示例扩展","kind":"ui","status":"running","enabled":true,"config":{"title":"original"},"contributions":[{"point":"ui","id":"page","title":"示例页面","enabled":true,"can_disable":true},{"point":"connectors","id":"source","enabled":true,"can_disable":false,"via":"connector"}]}"#
 
     private func model(_ hub: FakeHub) -> ExtensionModel {
@@ -112,7 +112,7 @@ struct ExtensionManagementTests {
         let hub = FakeHub()
         let current = try packJSON(follow: true, on: enabledPackMembers)
         hub.on("GET", packPath, json: current)
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[{"id":"notes","name":"示例笔记","kind":"ui","status":"running"},{"id":"helper","name":"Example Helper","kind":"ui","status":"running"}]}"#)
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[{"id":"notes","name":"示例笔记","kind":"ui","status":"running"},{"id":"helper","name":"Example Helper","kind":"ui","status":"running"}]}"#)
         hub.on("PUT", packPath + "enabled") { request in
             let body = try JSON.decoder.decode(JSONValue.self, from: request.body ?? Data())
             let on = body["enabled"] == .bool(true)
@@ -223,7 +223,7 @@ struct ExtensionManagementTests {
         #expect(cascade == .object(["enabled": .bool(false), "cascade": .bool(true)]))
     }
 
-    private var packPath: String { "/api/v1/plugins/pack/-/" }
+    private var packPath: String { "/api/v1/extensions/pack/-/" }
     private var enabledPackMembers: [[String: String]] {
         [["id": "notes", "name": "示例笔记"], ["id": "helper", "name": "Example Helper"]]
     }
@@ -278,10 +278,10 @@ struct ExtensionManagementTests {
 
     @Test func uninstallRequiresConfirmationAndReportsOnlyRemovedMembers() async throws {
         let hub = FakeHub()
-        let catalog = #"{"plugins":[{"market":"market","id":"pack","name":"示例合集","version":"1.0.0","installed":"1.0.0","from_this_market":true}]}"#
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: catalog)
-        hub.on("GET", "/api/v1/plugins/pack/-/", json: #"{"id":"pack","name":"示例合集","kind":"extension_pack","status":"running"}"#)
-        hub.on("DELETE", "/api/v1/plugins/pack/-/") { request in
+        let catalog = #"{"extensions":[{"market":"market","id":"pack","name":"示例合集","version":"1.0.0","installed":"1.0.0","from_this_market":true}]}"#
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: catalog)
+        hub.on("GET", "/api/v1/extensions/pack/-/", json: #"{"id":"pack","name":"示例合集","kind":"extension_pack","status":"running"}"#)
+        hub.on("DELETE", "/api/v1/extensions/pack/-/") { request in
             guard request.query["cascade"] == "1" else {
                 throw APIError(status: 409, message: "需要确认", fields: ["code": "has_dependents"],
                                details: .object(["dependents": .array([.object(["name": .string("外部依赖者")])])]))
@@ -295,7 +295,7 @@ struct ExtensionManagementTests {
         #expect(m.isPack)
         #expect(await !m.uninstall(members: true))
         #expect(m.removingMembers && m.uninstallConfirmation?.dependents == ["外部依赖者"])
-        #expect(hub.sent("DELETE", "/api/v1/plugins/pack/-/").count == 1)
+        #expect(hub.sent("DELETE", "/api/v1/extensions/pack/-/").count == 1)
         #expect(await m.uninstall(cascade: true, members: m.removingMembers))
         #expect(m.removalMessage == "合集已卸载；成功卸载 1 个成员")
     }
@@ -304,11 +304,11 @@ struct ExtensionManagementTests {
     // member not installed by its id, the failed one not repeated as not tried; Retry sends the same choice again.
     @Test func aPartialPackUninstallListsEachGroupByName() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: #"{"plugins":[{"market":"market","id":"pack","name":"示例合集","version":"1.0.0","installed":"1.0.0","from_this_market":true}]}"#)
-        hub.on("GET", "/api/v1/plugins/pack/-/", json: #"{"id":"pack","name":"示例合集","kind":"extension_pack","status":"running","extension_pack":[{"id":"notes"},{"id":"ui"},{"id":"mail"}]}"#)
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[{"id":"pack","name":"示例合集","kind":"extension_pack","status":"running"},{"id":"notes","name":"示例笔记","kind":"ui","status":"running"},{"id":"ui","name":"示例界面","kind":"ui","status":"running"}]}"#)
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: #"{"extensions":[{"market":"market","id":"pack","name":"示例合集","version":"1.0.0","installed":"1.0.0","from_this_market":true}]}"#)
+        hub.on("GET", "/api/v1/extensions/pack/-/", json: #"{"id":"pack","name":"示例合集","kind":"extension_pack","status":"running","extension_pack":[{"id":"notes"},{"id":"ui"},{"id":"mail"}]}"#)
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[{"id":"pack","name":"示例合集","kind":"extension_pack","status":"running"},{"id":"notes","name":"示例笔记","kind":"ui","status":"running"},{"id":"ui","name":"示例界面","kind":"ui","status":"running"}]}"#)
         var deletes = 0
-        hub.on("DELETE", "/api/v1/plugins/pack/-/") { request in
+        hub.on("DELETE", "/api/v1/extensions/pack/-/") { request in
             #expect(request.query["members"] == "1")
             deletes += 1
             guard deletes > 1 else {
@@ -363,15 +363,15 @@ struct ExtensionManagementTests {
 
     @Test func aPacksPageReadsTheInstalledNamesOnlyForAPack() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/pack/-/", json: #"{"id":"pack","name":"示例合集","kind":"extension_pack","status":"running","extension_pack":[{"id":"notes"},{"id":"mail"}]}"#)
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[{"id":"notes","name":"示例笔记","kind":"ui","status":"running"}]}"#)
+        hub.on("GET", "/api/v1/extensions/pack/-/", json: #"{"id":"pack","name":"示例合集","kind":"extension_pack","status":"running","extension_pack":[{"id":"notes"},{"id":"mail"}]}"#)
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[{"id":"notes","name":"示例笔记","kind":"ui","status":"running"}]}"#)
         hub.on("GET", path, json: detail)
         let pack = ExtensionModel(id: "pack", deps: .init(api: { hub.client }))
         await pack.load()
         #expect(pack.memberNames == ["notes": "示例笔记"])
         let plain = model(hub)
         await plain.load()
-        #expect(plain.memberNames.isEmpty && hub.sent("GET", "/api/v1/plugins").count == 1)
+        #expect(plain.memberNames.isEmpty && hub.sent("GET", "/api/v1/extensions").count == 1)
     }
 
     // An uninstall can succeed with cleanup warnings (#4466): every one is kept, in order, repeats and long paths
@@ -391,7 +391,7 @@ struct ExtensionManagementTests {
 
     private func installedHub(_ answer: @escaping FakeHub.Route) -> FakeHub {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: #"{"plugins":[{"market":"market","id":"example","name":"示例扩展","version":"1.0.0","installed":"1.0.0","from_this_market":true}]}"#)
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: #"{"extensions":[{"market":"market","id":"example","name":"示例扩展","version":"1.0.0","installed":"1.0.0","from_this_market":true}]}"#)
         hub.on("GET", path, json: detail)
         hub.on("DELETE", path, answer)
         return hub

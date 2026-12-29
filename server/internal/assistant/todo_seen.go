@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -95,7 +96,7 @@ func sameTodoCompletion(current Todo, completed todoCompletion) bool {
 // completion round, with no user check or Undo for that round.
 func (s *Service) autoSeeAcceptedTodo(ctx context.Context, completed todoCompletion, outcome string, userCheck bool) {
 	cfg := s.settings(ctx)
-	if userCheck || outcome != outcomeDone {
+	if userCheck || outcome != acceptance.OutcomeDone {
 		return
 	}
 	mode := cfg.todosV2AutoSeenMode()

@@ -114,14 +114,11 @@ type assistantProc struct {
 	reaped atomic.Bool
 	// pidStart is procStartMark of its pid when it started ("" where the system does not tell): a pid whose mark has
 	// changed since belongs to another process (localAssistantRoots).
-	pidStart string
-	born     time.Time
-	// personaMCPOnly is fixed at a Claude or Codex process start. A warm spare must still match
-	// the hub's current capability before it becomes a new conversation.
-	personaMCPOnly bool
-	mcpStartup     mcpcatalog.ClaudeStartup
-	startNotice    mcpcatalog.TurnNotice
-	codexRoutine   string // immutable read-only routine tool scope of this app-server
+	pidStart     string
+	born         time.Time
+	mcpStartup   mcpcatalog.ClaudeStartup
+	startNotice  mcpcatalog.TurnNotice
+	codexRoutine string // immutable read-only routine tool scope of this app-server
 	// writeLaunchPolicy is immutable for the process, like its registered hooks and sandbox.
 	writeLaunchPolicy proto.AssistantWriteBoundary
 	// categories is the (PERSONA_CATEGORIES value, known) state its commands start with (categories_env.go): from the immutable
@@ -2558,7 +2555,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 				p.mu.Unlock()
 				p.started()          // a round's process's start; any other's started with its first line
 				if ev.Tools != nil { // an interactive Claude Code's bridge names none (assistant_tui.go)
-					p.startNotice.Set(n.toolsAtStart(p.id, ev.Tools, !p.guest && p.personaMCPOnly && !toolsDisabled, mcpcatalog.RequiresSpaceTools(identity.InSpace(p.cwd), p.origin == originInbox, p.guest || p.visitor, p.model.Source.Routine, p.toolSet)))
+					p.startNotice.Set(n.toolsAtStart(p.id, ev.Tools, !p.guest && !toolsDisabled, mcpcatalog.RequiresSpaceTools(identity.InSpace(p.cwd), p.origin == originInbox, p.guest || p.visitor, p.model.Source.Routine, p.toolSet)))
 				}
 				if resumed {
 					n.ttft.arm(p.id, time.Now(), "")

@@ -68,6 +68,7 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 		return nil, errors.New("missing application state")
 	}
 	if in == nil {
+		a.install(newClient("", ""), hub, newWriteStore(""))
 		return nil, errors.New("missing initialization parameters")
 	}
 	var cfg struct {
@@ -75,10 +76,12 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 	}
 	if rawCfg := bytes.TrimSpace(in.InitializeParams.Config); len(rawCfg) > 0 && !bytes.Equal(rawCfg, []byte("null")) {
 		if err := validateSingleObject(rawCfg, maxConfigBytes); err != nil {
+			a.install(newClient("", ""), hub, newWriteStore(""))
 			return nil, errors.New("invalid Immich configuration JSON")
 		}
 	}
 	if err := in.Config(&cfg); err != nil {
+		a.install(newClient("", ""), hub, newWriteStore(""))
 		return nil, err
 	}
 	rawURL := strings.TrimSpace(cfg.InstanceURL)

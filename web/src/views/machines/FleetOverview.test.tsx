@@ -5,6 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../../i18n";
 import type { Machine, MachineMetrics } from "../../lib/types";
 
 const hub = vi.hoisted(() => ({
@@ -66,6 +67,33 @@ async function show(onMachine: (id: string) => void = () => {}, metrics: Machine
 }
 
 describe("the load overview", () => {
+  it("keeps stale reports and pending reads separate from a disconnect", async () => {
+    hub.answer = { machines: [
+      { ...resource("a", "First", null, 0, 0, false), state: "unresponsive" },
+      { ...resource("b", "Second", null, 0, 0, false), state: "pending" },
+      resource("c", "Third", null, 0, 0, false),
+    ] };
+    await show();
+    const rows = [...host.querySelectorAll<HTMLElement>("[data-fleet-row]")];
+    expect(rows.map((r) => r.dataset.offline)).toEqual([undefined, undefined, "true"]);
+    expect(host.querySelector('[data-state="unresponsive"] .fl-offline')?.textContent).toBe(t("node-health.timeout_title"));
+    expect(new Set(rows.map((r) => r.querySelector(".fl-offline")?.textContent)).size).toBe(3);
+  });
+
+  it("shows a read failure without inventing a disconnect", async () => {
+    hub.status = 504;
+    await show();
+    expect(host.querySelector("[data-fleet-rows] [role=status]")?.textContent).toBeTruthy();
+    expect(host.querySelector("[data-fleet-row=a][data-offline]")).toBeNull();
+  });
+
+  it("does not let stale metrics disconnect a connected computer", async () => {
+    hub.status = 404;
+    await show(undefined, [{ machine_id: "a", online: false, points: [] }]);
+    expect(host.querySelector("[data-fleet-row=a]")?.getAttribute("data-state")).toBe("unresponsive");
+    expect(host.querySelector("[data-fleet-row=a][data-offline]")).toBeNull();
+  });
+
   it("lists the computers in the hub's placement order with its figures, shaded by the cards' levels", async () => {
     hub.answer = {
       machines: [resource("a", "Server", 96, 1, 2), resource("b", "Studio", 20, 12, 5), resource("c", "Lab", null, 0, 0, false), resource("x", "Elsewhere", 5, 14, 0)],

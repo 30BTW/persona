@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agygeminidir"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/modelrunreg"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate/cmdrules"
@@ -460,7 +461,7 @@ fi
 		return launch, nil
 	}
 	if !ok {
-		return Probe{}, errProbeUnseen
+		return Probe{}, usagequota.ErrProbeUnseen
 	}
 	return launch, nil
 }

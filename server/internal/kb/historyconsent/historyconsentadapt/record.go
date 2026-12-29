@@ -43,11 +43,15 @@ func stopPath(data string) string { return filepath.Join(historyDir(data), "STOP
 // Record is the stored plan-<source>.json: the chats the source lists and the owner's approval with what the
 // selection read then. Its tags and field order are the pre-K2 Plan shape.
 type Record struct {
-	Source      string                `json:"source"`
-	GeneratedAt time.Time             `json:"generated_at"`
-	ApprovedAt  *time.Time            `json:"approved_at,omitempty"`
-	Chats       []chatRecord          `json:"chats"`
-	Approved    map[string]readRecord `json:"approved,omitempty"`
+	// An empty owner marks a listing from before delegation. Only the owner
+	// can bind it, and a later login cannot take over its saved cursor.
+	OwnerDigest   string                `json:"owner_digest,omitempty"`
+	HandoffDigest string                `json:"handoff_digest,omitempty"`
+	Source        string                `json:"source"`
+	GeneratedAt   time.Time             `json:"generated_at"`
+	ApprovedAt    *time.Time            `json:"approved_at,omitempty"`
+	Chats         []chatRecord          `json:"chats"`
+	Approved      map[string]readRecord `json:"approved,omitempty"`
 	// ApprovedUnlisted is what a chat the search finds outside the list would be read as; the pointer is always
 	// written once approved (the old plan stored even the zero read).
 	ApprovedUnlisted *readRecord `json:"approved_unlisted,omitempty"`

@@ -560,6 +560,7 @@ internal/quotacli legacy
 internal/readonlycmd legacy
 internal/recordingcli legacy
 internal/recordingspeakers legacy
+internal/recordinghost refactor-split host-side recording bridges, per-run tokens and session routes extracted from the extmgr root package (#38391)
 internal/recordingwire legacy
 internal/relay legacy
 internal/relayproto legacy

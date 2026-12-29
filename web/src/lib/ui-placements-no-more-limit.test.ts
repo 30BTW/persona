@@ -47,6 +47,7 @@ import {
 import {
   projectTasksBoardToolbar,
   TASKS_BOARD_FIND,
+  TASKS_BOARD_MODE,
   TASKS_BOARD_TOOLBAR_REGION,
   TASKS_OPEN_DETAIL,
 } from "../views/tasks/tasks-board-toolbar-placements";
@@ -258,6 +259,7 @@ describe("No-More Web regions ignore limit even under truncate", () => {
   const allTaskBoardEntries = [
     TASKS_BOARD_FIND,
     TASKS_OPEN_DETAIL,
+    TASKS_BOARD_MODE,
   ].map((id) => ({ id, visibility: "pinned" as UIPlacementVisibility }));
 
   it.each([0, 1])("core/tasks.board-toolbar keeps all controls at limit=%i across limit-only, adopted+limit, and server resolved truncate", (limit) => {
@@ -266,7 +268,7 @@ describe("No-More Web regions ignore limit even under truncate", () => {
     const server = projectTasksBoardToolbar(makeServerResolved(TASKS_BOARD_TOOLBAR_REGION, "web:regular", "truncate", allTaskBoardEntries, limit), "regular");
 
     for (const projected of [limitOnly, adopted, server]) {
-      expect(projected.visible).toEqual([TASKS_BOARD_FIND, TASKS_OPEN_DETAIL]);
+      expect(projected.visible).toEqual([TASKS_BOARD_FIND, TASKS_OPEN_DETAIL, TASKS_BOARD_MODE]);
       expect(projected.showBoardFind).toBe(true);
       expect(projected.showOpenDetail).toBe(true);
     }
@@ -286,7 +288,7 @@ describe("No-More Web regions ignore limit even under truncate", () => {
       ),
       "regular",
     );
-    expect(server.visible).toEqual([TASKS_OPEN_DETAIL]);
+    expect(server.visible).toEqual([TASKS_OPEN_DETAIL, TASKS_BOARD_MODE]);
     expect(server.showBoardFind).toBe(false);
     expect(server.showOpenDetail).toBe(true);
   });

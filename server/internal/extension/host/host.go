@@ -392,6 +392,17 @@ func (p *Proc) BindRun(ctx context.Context) (context.Context, context.CancelFunc
 	return work, func() { stop(); cancel() }, true
 }
 
+// WithGeneration orders local publication with the end of this exact run.
+// The callback must not call back into the process or perform network I/O.
+func (p *Proc) WithGeneration(ctx context.Context, generation uint64, publish func() error) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if ctx.Err() != nil || !p.ready || p.sess == nil || p.sess.lifetime.Err() != nil || generation == 0 || p.generation != generation {
+		return ErrNotRunning
+	}
+	return publish()
+}
+
 // Generation identifies the active initialized process run, never a source claim.
 func (p *Proc) Generation() uint64 {
 	p.mu.Lock()
@@ -400,6 +411,16 @@ func (p *Proc) Generation() uint64 {
 		return 0
 	}
 	return p.generation
+}
+
+// Run is the identity InvocationRun has in the active initialized run's callbacks, "" while none is ready.
+func (p *Proc) Run() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sess == nil || !p.ready {
+		return ""
+	}
+	return p.sess.run
 }
 
 // Spec is what the plugin runs as.

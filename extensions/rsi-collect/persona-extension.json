@@ -38,6 +38,7 @@
       "domain": {
         "type": "string",
         "default": "default",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
         "title": "Archive domain",
         "description": "Label to include in each archive."
       },
@@ -50,7 +51,9 @@
       "chat_ids": {
         "type": "array",
         "items": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^\\S(?:.*\\S)?$"
         },
         "uniqueItems": true,
         "default": [],

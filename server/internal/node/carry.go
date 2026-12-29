@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
@@ -35,6 +36,7 @@ type finishedCarry struct {
 	agentRoots    map[string]bool
 	herdrTabMarks map[string]herdrTabMark
 	blockedAt     map[string]time.Time
+	state         atomic.Pointer[stateFile] // the newest connection's, for the limits pending in it
 }
 
 // connectionCarry bundles the resident cross-connection carriers; unread is the per-replacement one-shot DTO.
@@ -50,6 +52,7 @@ func (c *connectionCarry) adopt(n *Node) {
 	n.adoptBgScans(c.bg)
 	n.adoptFinishedTerminals(c.finished)
 	n.ownerLines, n.unread = c.ownerLines, c.unread
+	n.state.adoptPending(&c.finished.state)
 	if c.readonly != nil {
 		n.mu.Lock()
 		n.readonlyReports = c.readonly

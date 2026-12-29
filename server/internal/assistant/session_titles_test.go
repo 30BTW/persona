@@ -291,10 +291,8 @@ func TestResolveInteractionSessionTitleNilHubAndZeroIOHotPath(t *testing.T) {
 		MainMachineID: "mac",
 		Leaders:       []string{"dir-1", "leader-no-rec", "main-chat"},
 	})), time.Time{})
-	hot.titles.loaded = true
-	hot.titles.m = map[string]*convTitle{
-		"dir-1": {Title: "Stored conv title", MachineID: "mac"},
-	}
+	// Seed the in-memory title book without a store or publish: this hot path must do no IO.
+	hot.titles.Set("mac", "dir-1", "Stored conv title", titleByUser)
 	hot.directions.loaded = true
 	hot.directions.m = map[string]*direction{
 		"dir-1": {MachineID: "mac", By: directionByUser, At: time.Now(), Name: "Cached direction", NameBy: directionByUser},

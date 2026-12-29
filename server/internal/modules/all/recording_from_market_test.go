@@ -34,6 +34,7 @@ import (
 	recordingext "github.com/nwverse/persona/server/extensions/recording"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/managerhost"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -268,13 +269,16 @@ func (m *marketRecording) restart() {
 	config := &extmgr.Config{Listen: ":18660", Token: "test"}
 	config.ExtensionMarket.CAFile = m.ca
 	switches := settings.NewModuleChanges(nil)
-	manager := extmgr.New(extmgr.Options{
+	opts := extmgr.Options{
 		Dir: filepath.Join(m.dir, "m"), Config: config, Modules: moduleswitch.Off(off...), Store: m.store,
 		Lang: func() i18n.Lang { return i18n.En }, Logf: logf,
 		EnableModule:    func(ctx context.Context, id string) error { return switches.Enable(ctx, m.store, id) },
 		RecordingBridge: svc.RecordingBridge, RecordingRuntime: svc.RecordingRuntime(),
 		RecordingCapture: func() any { return svc.RecordingCapture() },
-	})
+	}
+	var manager *extmgr.Manager
+	opts.Runtime = managerhost.NewRecordingRuntime(opts, func() *extmgr.Manager { return manager })
+	manager = extmgr.New(opts)
 	svc.SetExtensions(manager)
 	m.svc = svc
 	// The knowledge base opens on its own, here before the extensions are loaded.

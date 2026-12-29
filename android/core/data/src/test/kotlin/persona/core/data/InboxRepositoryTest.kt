@@ -126,7 +126,11 @@ class InboxRepositoryTest {
                 listOf("held-perm", "held-plan", "held-screen", "held-elicit", "deleg-q", "user-q"),
                 escalated.map { it.id },
             )
-        } finally { directory.deleteRecursively() }
+        } finally {
+            // The repository may still be writing its reply journal there.
+            backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
     }
 
     @Test fun inboxInteractionsStayEmptyWhenOnlySupervisorHeldCardsExist() = runTest {
@@ -449,7 +453,113 @@ class InboxRepositoryTest {
         }
     }
 
-    private fun TestScope.larkRepository(transport: FakeTransport, journal: InboxReplyJournal): RealInboxRepository {
+    /** The pages keep a window of their own; this copy only names a chat's manager and reads its messages for Hand to AI. */
+    @Test fun onlyTheLastOpenedLarkChatsKeepTheirMessages() = runTest {
+        val directory = Files.createTempDirectory("inbox-lark-windows-test").toFile()
+        try {
+            val repository = larkRepository(FakeTransport(), InboxReplyJournal(directory, "hub/generation"))
+            runCurrent()
+            for (n in 1..20) repository.acceptLarkWindow("f$n", listOf(row("m$n", 1, "hi")), "m-3")
+            assertEquals((13..20).map { "f$it" }, repository.heldLarkWindows())
+            // Opened again it is the newest, and a page of the same chat replaces its copy rather than adding one.
+            repository.acceptLarkWindow("f13", listOf(row("m13", 1, "hi"), row("m14", 2, "again")), "m-3")
+            repository.acceptLarkWindow("f21", listOf(row("m21", 1, "hi")), "m-3")
+            assertEquals((15..20).map { "f$it" } + listOf("f13", "f21"), repository.heldLarkWindows())
+        } finally {
+            backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
+    }
+
+    // Two managers' copies of one chat: a retry has no page to name one, and the chat's window may be gone or the app restarted.
+    @Test fun aRetriedChatReplyGoesToTheManagerItWasWrittenTo() = runBlocking {
+        val directory = Files.createTempDirectory("inbox-lark-retry-test").toFile()
+        val owner = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            AssistantManagerChoice.choose("hub", null, "assistant")
+            val named = MutableStateFlow(emptyMap<String, String?>())
+            val transport = FakeTransport().apply {
+                items = JsonArray(listOf("assistant", "m-3").map { manager -> buildJsonObject {
+                    put("id", "lark:f1"); put("source", "lark"); put("kind", "group"); put("title", "f1"); put("manager", manager)
+                    putJsonObject("lark") { put("feed_id", "f1") }
+                } })
+                onReply = { id ->
+                    val manager = currentCoroutineContext()[RequestManager]?.id
+                    named.update { it + (id to manager) }
+                    buildJsonObject { put("message_id", "om_$id") }
+                }
+            }
+            val hub = FakeHub()
+            val repository = repository(transport, directory, owner, hub)
+            withTimeout(5_000) { repository.snapshot.first { it.contentSource != null } }
+            repository.refresh()
+            hub.state.value = ConnectionState.WaitingForNetwork
+            repository.acceptLarkWindow("f1", listOf(row("m1", 10, "hi")), "m-3")
+            repository.acceptLarkWindow("f2", listOf(row("root", 10, "hi")), "m-3")
+            val chat = ReplyTarget.Lark("f1") to ReplyRequest("later", "chat")
+            val thread = ReplyTarget.Lark("thread:root") to ReplyRequest("later", "thread")
+            // The page of the chat's other copy names its own manager.
+            val paged = ReplyTarget.Lark("f1") to ReplyRequest("later", "paged")
+            val pins = ManagerPins.of(listOf(listOf("lark", "conversations", "f1")), "m-4", "hub")!!
+            for ((target, request) in listOf(chat, thread)) assertTrue(runCatching { repository.reply(target, request) }.isFailure)
+            assertTrue(runCatching { withContext(pins) { repository.reply(paged.first, paged.second) } }.isFailure)
+            for (n in 3..20) repository.acceptLarkWindow("f$n", listOf(row("n$n", 10, "hi")), null)
+            assertEquals((13..20).map { "f$it" }, repository.heldLarkWindows())
+            val restarted = repository(transport, directory, owner, FakeHub(), sendThread = { _, request -> transport.onReply(request.clientId) })
+            for ((target, request) in listOf(chat, thread, paged)) restarted.reply(target, request)
+            assertEquals(mapOf("chat" to "m-3", "thread" to "m-3", "paged" to "m-4"), named.value)
+        } finally {
+            AssistantManagerChoice.reset(); AssistantManagerChoice.forgetItems()
+            owner.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
+    }
+
+    // The managers' copies of one chat have the same messages: each confirms a sent reply, also one before its window (#4687).
+    @Test fun aSentChatReplyIsConfirmedByEveryManagersCopy() = runTest {
+        val directory = Files.createTempDirectory("inbox-lark-copies-test").toFile()
+        try {
+            AssistantManagerChoice.choose("hub", null, "assistant")
+            val transport = FakeTransport().apply {
+                onReply = { id -> buildJsonObject { put("message_id", "om_$id") } }
+                onLarkMessage = { id -> buildJsonObject { put("message", row(id, 10, "ok")) } }
+            }
+            val repository = larkRepository(transport, InboxReplyJournal(directory, "hub/generation"))
+            runCurrent()
+            for ((id, readAs) in listOf("own" to "m-3", "other" to null)) {
+                repository.acceptLarkWindow("feed", listOf(row("m1", 1, "hi")), "m-3")
+                repository.reply(ReplyTarget.Lark("feed"), ReplyRequest("ok", id))
+                assertEquals(listOf("om_$id"), repository.larkOutbox("feed").first().map { it.id })
+                repository.acceptLarkWindow("feed", (200L..249L).map { row("n$it", it, "later") }, readAs)
+                assertEquals(emptyList<String>(), repository.larkOutbox("feed").first().map { it.id })
+            }
+        } finally {
+            AssistantManagerChoice.reset()
+            backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test fun repliesThatNeverWentOutDoNotKeepTheirChatsMessages() = runTest {
+        val directory = Files.createTempDirectory("inbox-lark-refused-test").toFile()
+        try {
+            val journal = InboxReplyJournal(directory, "hub/generation")
+            val repository = larkRepository(FakeTransport().apply { onReply = { throw IOException("refused") } }, journal) { OutboxState.Refused }
+            runCurrent()
+            for (n in 1..20) {
+                repository.acceptLarkWindow("f$n", listOf(row("m$n", 1, "hi")), "m-3")
+                assertTrue(runCatching { repository.reply(ReplyTarget.Lark("f$n"), ReplyRequest("no", "r$n")) }.isFailure)
+            }
+            assertEquals(List(20) { "refused" }, journal.read("hub/generation").outbox.map { it.state })
+            assertEquals((13..20).map { "f$it" }, repository.heldLarkWindows())
+        } finally {
+            backgroundScope.coroutineContext[Job]!!.cancelAndJoin()
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun TestScope.larkRepository(transport: FakeTransport, journal: InboxReplyJournal,
+        classifyReplyFailure: (Exception) -> OutboxState = { OutboxState.Unknown }): RealInboxRepository {
         val connection = object : InboxAssistantConnection {
             override val current = MutableStateFlow<InboxAssistantTransport?>(transport)
         }
@@ -463,7 +573,8 @@ class InboxRepositoryTest {
             override suspend fun refresh() = Unit
             override suspend fun resolve(id: String, resolution: Resolution) = Unit
         }
-        return RealInboxRepository(connection, journal, sessions, interactions, backgroundScope) { _, _ -> error("unused") }
+        return RealInboxRepository(connection, journal, sessions, interactions, backgroundScope,
+            classifyReplyFailure = classifyReplyFailure) { _, _ -> error("unused") }
     }
 
     @Test fun reconnectRevalidatesSparseRangeAndStalledCursorReplacesLatest() = runBlocking {
@@ -2212,7 +2323,8 @@ class InboxRepositoryTest {
         hub: FakeHub, snapshots: ListSnapshotStore? = null, sender: MainConversationSender? = null,
         pending: List<Interaction> = emptyList(),
         pendingFlow: MutableStateFlow<List<Interaction>> = MutableStateFlow(pending),
-        refreshWindowMillis: Long = 1_000): RealInboxRepository = RealInboxRepository(
+        refreshWindowMillis: Long = 1_000,
+        sendThread: (suspend (String, ReplyRequest) -> JsonObject)? = null): RealInboxRepository = RealInboxRepository(
         object : InboxAssistantConnection { override val current = MutableStateFlow<InboxAssistantTransport?>(transport) },
         InboxReplyJournal(directory, "hub/generation"),
         object : SessionsRepository {
@@ -2225,7 +2337,7 @@ class InboxRepositoryTest {
             override suspend fun refresh() = Unit
             override suspend fun resolve(id: String, resolution: Resolution) = Unit
         }, owner, snapshots = snapshots, hubConnection = hub, mainConversationSender = sender,
-        refreshWindowMillis = refreshWindowMillis,
+        refreshWindowMillis = refreshWindowMillis, sendThread = sendThread,
     ) { _, _ -> error("unused") }
 
     private class FakeHub : HubConnection, OpenWindowReconciliationOwner {

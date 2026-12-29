@@ -149,13 +149,21 @@ type Balance struct {
 	OverBy    int64 `json:"over_by"`
 }
 
-// Status is one budget against the usage so far.
+// Status is one budget against the usage so far, with a forecast of how the period will end at the current pace.
+// PaceStatus is one of PaceOnTrack, PaceAtRisk, PaceExceeded or PaceInsufficientData. The forecast fields are omitted
+// when they do not apply.
 type Status struct {
 	Budget   Budget  `json:"budget"`
 	Used     int64   `json:"used"`
 	Ratio    float64 `json:"ratio"`
 	ResetsOn string  `json:"resets_on"`
 	*Balance
+
+	PaceStatus            string   `json:"pace_status,omitempty"`
+	PeriodElapsedRatio    *float64 `json:"period_elapsed_ratio,omitempty"`
+	TokensPerHour         *int64   `json:"tokens_per_hour,omitempty"`
+	ProjectedTotal        *int64   `json:"projected_total,omitempty"`
+	ProjectedExhaustionAt string   `json:"projected_exhaustion_at,omitempty"`
 }
 
 // Statuses compares every budget with the usage in st. today is the current time; loc decides the day and the week
@@ -419,15 +427,9 @@ func spikes(st *store.State, now time.Time, loc *time.Location, sent map[string]
 // Derive the counting window and the next reset from the same local date.
 // Work with calendar labels in UTC so clock changes cannot move a boundary.
 func (b Budget) status(st *store.State, now time.Time, loc *time.Location) Status {
-	y, m, day := now.In(loc).Date()
-	date := time.Date(y, m, day, 0, 0, 0, 0, time.UTC)
-	start, days := date, 1
-	if b.Span == Weekly {
-		sinceMonday := (int(date.Weekday()) + 6) % 7
-		start, days = date.AddDate(0, 0, -sinceMonday), 7
-	}
-	from, today := start.Format(time.DateOnly), date.Format(time.DateOnly)
-	s := Status{Budget: b, ResetsOn: start.AddDate(0, 0, days).Format(time.DateOnly)}
+	w := periodFor(now, loc, b.Span)
+	from, today := w.from, w.today
+	s := Status{Budget: b, ResetsOn: w.resetsOn}
 	valid := b.Limit > 0
 	overflowed := false
 	if st != nil {
@@ -471,6 +473,7 @@ func (b Budget) status(st *store.State, now time.Time, loc *time.Location) Statu
 	if valid {
 		s.Balance = &Balance{Remaining: max(0, b.Limit-s.Used), OverBy: max(0, s.Used-b.Limit)}
 	}
+	s.applyForecast(w, now, loc, valid)
 	return s
 }
 
@@ -592,10 +595,13 @@ func (f *File) loadLocked() (*State, error) {
 		return &State{Format: format}, nil
 	}
 	if errors.Is(err, store.ErrFileTooLarge) {
-		return nil, fmt.Errorf("预算文件 %s 超过大小限制，已拒绝读取", f.path())
+		return nil, fmt.Errorf("预算文件 %s 超过大小限制，已拒绝读取", fileName)
+	}
+	if errors.Is(err, store.ErrNotRegularFile) {
+		return nil, fmt.Errorf("预算文件 %s 不是普通文件，已拒绝读取", fileName)
 	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("无法读取预算文件 %s：%w", fileName, err)
 	}
 	// A write replaces the whole document. Reject fields we cannot round-trip,
 	// including unknown fields inside a budget or a sent alert.
@@ -603,19 +609,19 @@ func (f *File) loadLocked() (*State, error) {
 	dec.DisallowUnknownFields()
 	var st State
 	if err := dec.Decode(&st); err != nil {
-		return nil, fmt.Errorf("预算文件 %s 不能解析，已拒绝读取：%w", f.path(), err)
+		return nil, fmt.Errorf("预算文件 %s 不能解析，已拒绝读取：%w", fileName, err)
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("unexpected data after the budget document")
 	}
 	if st.Format != format {
-		return nil, fmt.Errorf("预算文件 %s 的格式是 %d，只能读取格式 %d", f.path(), st.Format, format)
+		return nil, fmt.Errorf("预算文件 %s 的格式是 %d，只能读取格式 %d", fileName, st.Format, format)
 	}
 	// Edits and alert keys both assume one limit per model and span, and only day/week spans are understood.
 	seen := make(map[string]bool, len(st.Budgets))
 	for _, b := range st.Budgets {
 		if b.Span != Daily && b.Span != Weekly {
-			return nil, fmt.Errorf("预算文件 %s 含有不支持的周期 %q，已拒绝读取", f.path(), b.Span)
+			return nil, fmt.Errorf("预算文件 %s 含有不支持的周期 %q，已拒绝读取", fileName, b.Span)
 		}
 		id := b.ID()
 		if seen[id] {
@@ -647,10 +653,19 @@ func (f *File) saveLocked(st *State) error {
 		return err
 	}
 	out = append(out, '\n')
-	if err := os.MkdirAll(f.dir, 0o700); err != nil {
-		return err
+	if int64(len(out)) > maxBudgetBytes {
+		return fmt.Errorf("预算文件 %s 超过大小限制，未写入：%w", fileName, store.ErrFileTooLarge)
 	}
-	return pluginkit.WriteFileAtomic(f.path(), out, 0o600)
+	if info, err := os.Lstat(f.path()); err == nil && info.IsDir() {
+		return fmt.Errorf("无法写入预算文件 %s：路径是一个目录", fileName)
+	}
+	if err := os.MkdirAll(f.dir, 0o700); err != nil {
+		return fmt.Errorf("无法创建预算目录：%w", store.WithoutPath(err))
+	}
+	if err := pluginkit.WriteFileAtomic(f.path(), out, 0o600); err != nil {
+		return fmt.Errorf("无法写入预算文件 %s：%w", fileName, store.WithoutPath(err))
+	}
+	return nil
 }
 
 func (f *File) path() string { return filepath.Join(f.dir, fileName) }

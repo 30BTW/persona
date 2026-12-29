@@ -417,7 +417,7 @@ func TestDirectSupervisionSendRestartRecoversThroughDurableQueue(t *testing.T) {
 				restarted.relays.mu.Lock()
 				defer restarted.relays.mu.Unlock()
 				q := restarted.relays.st.Queue["conv2"]
-				return len(q) == 1 && q[0].Looks == 2 && !restarted.relays.draining["conv2"]
+				return len(q) == 1 && q[0].Looks == 2 && !restarted.relays.sending.Sending("conv2")
 			})
 			stopRelayTimer(restarted, "conv2")
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 
+	larkext "github.com/nwverse/persona/server/extensions/lark"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/cliport"
@@ -61,6 +62,11 @@ func init() {
 		},
 		NewSyncService: func(h botport.SyncHost) botport.SyncService {
 			return larksync.NewService(h)
+		},
+		SyncSuccessor: larksyncwire.SyncSuccessorDecl{
+			Capability:  larksyncwire.CapabilitySync,
+			ExtensionID: larksyncwire.SuccessorExtensionID(larkext.Program().ID),
+			ConnectorID: larksyncwire.SuccessorConnectorID(larksyncwire.ConnectorID),
 		},
 		NewMeetingService: func(h botport.MeetingHost) botport.MeetingService {
 			if h == nil {

@@ -22,7 +22,14 @@ export class PhonePairScanner {
   private generation: number = 0;
   private initialized: boolean = false;
   private systemScanActive: boolean = false;
+  private systemScanGeneration: number = 0;
   private pending: Promise<void> = Promise.resolve();
+
+  private enqueue(work: () => Promise<void>): Promise<void> {
+    const next = this.pending.then(work, work);
+    this.pending = next.catch((): void => {});
+    return next;
+  }
 
   start(
     surface: customScan.ViewControl,
@@ -32,14 +39,16 @@ export class PhonePairScanner {
   ): number {
     if (this.systemScanActive) return 0;
     const generation = ++this.generation;
-    this.pending = this.pending.then(async (): Promise<void> => {
+    void this.enqueue(async (): Promise<void> => {
       if (this.systemScanActive) return;
       await this.release();
       if (generation !== this.generation || this.systemScanActive) return;
       const failed = (code: number = 0): void => {
         if (generation !== this.generation) return;
         this.stop(generation);
-        unavailable(code);
+        try {
+          unavailable(code);
+        } catch (_) {}
       };
       try {
         customScan.init({ scanTypes: [scanCore.ScanType.QR_CODE], enableMultiMode: false, enableAlbum: false });
@@ -85,17 +94,19 @@ export class PhonePairScanner {
   }
 
   async scanWithSystemUI(context: common.UIAbilityContext): Promise<string> {
+    if (this.systemScanActive) return '';
     const generation = ++this.generation;
-    this.pending = this.pending.then(() => this.release());
-    await this.pending;
-    if (generation !== this.generation) return '';
     this.systemScanActive = true;
+    this.systemScanGeneration = generation;
     try {
+      await this.enqueue(() => this.release());
+      if (generation !== this.generation) return '';
       const result = await scanBarcode.startScanForResult(context, {
         scanTypes: [scanCore.ScanType.QR_CODE],
         enableMultiMode: false,
         enableAlbum: true
       });
+      if (generation !== this.generation) return '';
       return (result?.originalValue || '').trim();
     } catch (scanErr) {
       const errCode = errorCodeOf(scanErr as Object);
@@ -104,14 +115,17 @@ export class PhonePairScanner {
       }
       throw scanErr as Error;
     } finally {
-      this.systemScanActive = false;
+      if (this.systemScanGeneration === generation) {
+        this.systemScanActive = false;
+        this.systemScanGeneration = 0;
+      }
     }
   }
 
   stop(generation: number): void {
     if (generation !== this.generation) return;
     this.generation++;
-    this.pending = this.pending.then(() => this.release());
+    void this.enqueue(() => this.release());
   }
 
   private async release(): Promise<void> {

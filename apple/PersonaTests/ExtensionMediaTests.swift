@@ -23,7 +23,7 @@ struct ExtensionMediaTests {
     @Test func aPictureLoadsThroughThePage() async throws {
         let hub = FakeHub()
         let png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])
-        hub.on("POST", "/api/v1/plugins/home/-/ui/page", json: #"{"view":{"sections":[]}}"#)
+        hub.on("POST", "/api/v1/extensions/home/-/ui/page", json: #"{"view":{"sections":[]}}"#)
         hub.on("GET", "/api/v1/extensions/home/-/image/tok") { _ in png }
         let m = ExtensionViewModel(plugin: "home", ui: "page", deps: .init(api: { hub.client }))
         #expect(try await m.picture("/api/v1/extensions/home/-/image/tok", pixels: 600) == png)

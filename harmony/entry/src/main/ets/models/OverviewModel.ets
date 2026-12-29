@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { ClientModel } from './ClientModel';
-import { ResourceRow, Wire } from './Wire';
+import { HubProfile, ResourceRow, Wire } from './Wire';
 import { HttpFailure } from '../platform/HubTransport';
 import { NativeCalendarEvents } from '../platform/NativeCalendarEvents';
 import { nativeLiveView } from '../platform/NativeLiveView';
@@ -8,13 +8,16 @@ import { projectOverviewMeetingsForLiveView } from '../core/FleetLiveState';
 import { parseActiveRecordingsNow } from '../core/SupervisionFleet';
 import { parseUsageHoursResponse } from '../core/TokenUsage';
 import type { UsageHoursResponse } from '../core/TokenUsage';
+import { DEFAULT_SPACE_WARM_TTL_MS, computeSecondaryHubSignature, isSpaceModelWarm } from '../core/SpaceModelHoist';
 import {
-  parseMetricsMachines,
+  parseFleetMachine,
+  readResourcesMetrics,
   QuotaTileExpiry,
   parseResourcesQuotaAccounts
 } from '../core/ResourcesCore';
 import type {
   ResourcesFleetMachineInput,
+  ResourcesMetricsSnapshot,
   ResourcesQuotaTileSummary,
   ResourcesQuotaAccountInput
 } from '../core/ResourcesCore';
@@ -29,7 +32,7 @@ import {
   createDemoOverviewSnapshot,
   greetingPeriodForHour,
   isOverviewEndpointUnsupportedStatus,
-  normalizeCpuTrendSamples,
+  fleetCpuTrendSeries,
   parseAttentionMetricsResponse,
   parseKBStatsResponse,
   parseOverviewDigestResponse,
@@ -63,6 +66,12 @@ interface OwnedMachineRef {
   readonly owner: ClientModel;
   readonly scope: string;
   readonly gen: number;
+}
+
+interface OverviewOwnerMetrics {
+  readonly generation: number;
+  readonly scope: string;
+  readonly snapshot: ResourcesMetricsSnapshot;
 }
 
 /** Whether the target client advertises the Personal To-dos module (roster authoritative, hello fallback). */
@@ -106,13 +115,50 @@ export class OverviewModel {
   @Trace lastLoadedMs: number = 0;
 
   private loadRevision: number = 0;
+  private loadedClient: ClientModel | undefined = undefined;
   private loadedScope: string = '';
+  private loadedGeneration: number = -1;
+  private loadedDemo: boolean = false;
+  private loadedSecondarySignature: string = '';
   private loadingGeneration: number = -1;
+
+  private secondarySignatureFor(client: ClientModel): string {
+    const owners: ClientModel[] = typeof client.directoryOwners === 'function' ? client.directoryOwners() : [];
+    const ownerEntries = owners.map((owner: ClientModel): string => `${owner.scope()}@${owner.connectionGeneration()}#${owner.connected ? 1 : 0}`);
+    const profileIds = Array.isArray(client.profiles) ? client.profiles.map((p: HubProfile): string => p.id) : [];
+    return computeSecondaryHubSignature(typeof client.forgottenEpoch === 'number' ? client.forgottenEpoch : 0, ownerEntries, profileIds);
+  }
+
+  isWarmFor(client: ClientModel, nowMs: number = Date.now(), ttlMs: number = DEFAULT_SPACE_WARM_TTL_MS): boolean {
+    const unhealthy = !!this.error || !!this.needsYouError || !!this.scheduleError ||
+      !!this.knowledgeError || this.computers.fleet.missingOwners || this.computers.fleet.incomplete;
+    return isSpaceModelWarm(
+      this.loadedClient,
+      client,
+      this.loadedScope,
+      client.scope(),
+      this.loadedGeneration,
+      client.connectionGeneration(),
+      this.loadedDemo,
+      client.demo,
+      this.lastLoadedMs,
+      this.loading,
+      unhealthy,
+      nowMs,
+      ttlMs,
+      this.loadedSecondarySignature,
+      this.secondarySignatureFor(client)
+    );
+  }
 
   reset(): void {
     this.quotaExpiry.clear();
     this.loadRevision++;
+    this.loadedClient = undefined;
     this.loadedScope = '';
+    this.loadedGeneration = -1;
+    this.loadedDemo = false;
+    this.loadedSecondarySignature = '';
     this.loadingGeneration = -1;
     this.loading = false;
     this.greetingPeriod = greetingPeriodForHour(new Date().getHours());
@@ -203,19 +249,7 @@ export class OverviewModel {
     const out: ResourcesFleetMachineInput[] = [];
     for (const row of rows) {
       if (!row.id) continue;
-      const d = row.data();
-      out.push({
-        id: row.id,
-        name: row.title || row.id,
-        online: Wire.has(d, 'online') ? Wire.bool(d, 'online') : row.state !== 'offline',
-        cpuPercent: Math.max(0, Math.min(100, Wire.number(d, 'cpu_percent', 0))),
-        cores: Math.max(1, Wire.number(d, 'cores', 1)),
-        memoryUsedBytes: Math.max(0, Wire.number(d, 'memory_used', 0)),
-        memoryTotalBytes: Math.max(0, Wire.number(d, 'memory_total', 0)),
-        memoryPercent: Math.max(0, Math.min(100, Wire.number(d, 'memory_percent', 0))),
-        todayTokens: Math.max(0, Wire.number(d, 'today_tokens', 0)),
-        platform: Wire.text(d, 'platform')
-      });
+      out.push(parseFleetMachine(row.data(), row.id, row.title || row.id, row.state !== 'offline'));
     }
     return out;
   }
@@ -240,10 +274,17 @@ export class OverviewModel {
   async refresh(client: ClientModel, force: boolean = false, hostContext?: common.Context): Promise<void> {
     const scope = client.scope();
     const generation = client.connectionGeneration();
-    if (this.loadedScope && this.loadedScope !== scope) {
+    const secondarySig = this.secondarySignatureFor(client);
+    if ((this.loadedClient && (this.loadedClient !== client || this.loadedDemo !== client.demo)) ||
+      (this.loadedScope && this.loadedScope !== scope) ||
+      (this.loadedSecondarySignature && this.loadedSecondarySignature !== secondarySig)) {
       this.reset();
     }
+    this.loadedClient = client;
     this.loadedScope = scope;
+    this.loadedGeneration = generation;
+    this.loadedDemo = client.demo;
+    this.loadedSecondarySignature = secondarySig;
     this.greetingPeriod = greetingPeriodForHour(new Date().getHours());
 
     if (client.demo) {
@@ -275,7 +316,8 @@ export class OverviewModel {
     const cachedMachines = this.cachedMachinesFromClient(client);
     const cachedInteractions = this.cachedInteractionsFromClient(client);
     if (cachedMachines.length > 0 && this.computers.fleet.totalCount === 0) {
-      this.computers = buildOverviewComputersSummary(cachedMachines);
+      const cachedIncomplete = !client.connected || (client.directoryUnavailable || 0) > 0;
+      this.computers = buildOverviewComputersSummary(cachedMachines, [], cachedIncomplete);
       if (this.tokens.today.source === 'none') {
         this.tokens = buildOverviewTokensSummary(null, this.computers.fleet, []);
       }
@@ -312,10 +354,9 @@ export class OverviewModel {
     const owners = client.directoryOwners();
     const activeOwners = owners.length > 0 ? owners : [client];
 
-    const ownedMachineRefs: OwnedMachineRef[] = [];
-    let liveMachines: ResourcesFleetMachineInput[] = [];
+    const ownerSnapshots = new Map<ClientModel, OverviewOwnerMetrics>();
     let metricsAnyOk = false;
-    let cpuTrend: number[] = this.computers.cpuTrend.slice();
+    let cpuTrend: Array<number | null> = [];
     let hoursResp: UsageHoursResponse | null = null;
     let hoursOk = false;
     let hoursFreshOk = false;
@@ -357,7 +398,6 @@ export class OverviewModel {
     };
 
     const fleetTask = (async (): Promise<void> => {
-      const seen = new Set<string>();
       await Promise.allSettled(activeOwners.map(async (owner: ClientModel): Promise<void> => {
         if (!owner.connected) return;
         const oGen = owner.connectionGeneration();
@@ -365,42 +405,38 @@ export class OverviewModel {
         try {
           const raw = await owner.repo().call('/api/v1/metrics', 'GET');
           if (!owner.owns(oGen, oScope) || !stillCurrent()) return;
-          metricsAnyOk = true;
-          for (const m of parseMetricsMachines(raw)) {
-            const key = oScope + ':' + m.id;
-            if (!seen.has(key)) {
-              seen.add(key);
-              liveMachines.push(m);
-              ownedMachineRefs.push({ machine: m, owner, scope: oScope, gen: oGen });
-            }
-          }
+          const snapshot = readResourcesMetrics(raw);
+          ownerSnapshots.set(owner, { generation: oGen, scope: oScope, snapshot });
+          if (snapshot.complete) metricsAnyOk = true;
         } catch (err) {
           recordCoreFailure(err as Object);
         }
       }));
       if (!stillCurrent()) return;
-      const onlineRefs = ownedMachineRefs.filter((ref: OwnedMachineRef) => ref.machine.online).slice(0, 6);
-      const targetRefs = onlineRefs.length > 0 ? onlineRefs : ownedMachineRefs.slice(0, 4);
-      if (targetRefs.length > 0) {
-        const seriesList: FleetCpuTrendSeries[] = [];
-        await Promise.allSettled(targetRefs.map(async (ref: OwnedMachineRef): Promise<void> => {
-          if (!ref.owner.owns(ref.gen, ref.scope) || !stillCurrent()) return;
-          try {
-            const rawTrend = await ref.owner.repo().call(
-              '/api/v1/machines/' + encodeURIComponent(ref.machine.id) + '/metrics?range=24h',
-              'GET'
-            );
-            if (!ref.owner.owns(ref.gen, ref.scope) || !stillCurrent()) return;
-            const samples = normalizeCpuTrendSamples(rawTrend, 24);
-            if (samples.length > 0) {
-              seriesList.push({ cores: ref.machine.cores, samples });
-            }
-          } catch (_) {}
-        }));
-        if (stillCurrent() && seriesList.length > 0) {
-          cpuTrend = aggregateFleetCpuTrend(seriesList, 24);
+      const seenRefs = new Set<string>();
+      const ownedMachineRefs: OwnedMachineRef[] = [];
+      for (const owner of activeOwners) {
+        const entry = ownerSnapshots.get(owner);
+        if (!entry || !owner.connected || !owner.owns(entry.generation, entry.scope)) continue;
+        for (const m of entry.snapshot.machines) {
+          const key = JSON.stringify([entry.scope, m.id]);
+          if (seenRefs.has(key)) continue;
+          seenRefs.add(key);
+          ownedMachineRefs.push({ machine: m, owner, scope: entry.scope, gen: entry.generation });
         }
       }
+      const onlineRefs = ownedMachineRefs.filter((ref: OwnedMachineRef) => ref.machine.online).slice(0, 6);
+      const seriesList: FleetCpuTrendSeries[] = [];
+      const chartTime = Date.now();
+      await Promise.allSettled(onlineRefs.map(async (ref: OwnedMachineRef): Promise<void> => {
+        if (!ref.owner.owns(ref.gen, ref.scope) || !stillCurrent()) return;
+        const history = await ref.owner.repo().call(
+          '/api/v1/machines/' + encodeURIComponent(ref.machine.id) + '/metrics?range=24h', 'GET'
+        );
+        if (!ref.owner.owns(ref.gen, ref.scope) || !stillCurrent()) return;
+        seriesList.push(fleetCpuTrendSeries(history, ref.machine.cores, chartTime));
+      }));
+      if (stillCurrent()) cpuTrend = aggregateFleetCpuTrend(seriesList);
     })();
 
     const hoursTask = (async (): Promise<void> => {
@@ -656,9 +692,28 @@ export class OverviewModel {
     ]);
     if (!stillCurrent()) return;
 
-    const finalMachines = liveMachines.length > 0 ? liveMachines : cachedMachines;
-    const computersSummary = (metricsAnyOk || finalMachines.length > 0 || this.lastLoadedMs === 0)
-      ? buildOverviewComputersSummary(finalMachines, cpuTrend)
+    const latestOwners = client.directoryOwners();
+    const currentOwners = latestOwners.length > 0 ? latestOwners : [client];
+    let missingOwners = (client.directoryUnavailable || 0) > 0;
+    const liveMachines: ResourcesFleetMachineInput[] = [];
+    const seenLive = new Set<string>();
+    for (const owner of currentOwners) {
+      const entry = ownerSnapshots.get(owner);
+      if (!entry || !owner.connected || !owner.owns(entry.generation, entry.scope)) {
+        missingOwners = true;
+        continue;
+      }
+      if (!entry.snapshot.complete) missingOwners = true;
+      for (const m of entry.snapshot.machines) {
+        const key = JSON.stringify([entry.scope, m.id]);
+        if (seenLive.has(key)) continue;
+        seenLive.add(key);
+        liveMachines.push(m);
+      }
+    }
+    const finalMachines = liveMachines.length > 0 ? liveMachines : (missingOwners ? cachedMachines : []);
+    const computersSummary = (metricsAnyOk || missingOwners || finalMachines.length > 0 || this.lastLoadedMs === 0)
+      ? buildOverviewComputersSummary(finalMachines, cpuTrend, missingOwners)
       : this.computers;
     this.computers = computersSummary;
 

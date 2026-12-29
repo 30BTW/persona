@@ -81,16 +81,29 @@ export class HubDictationSession {
         this.fail('timeout');
       }
     }, readyWaitMs);
-    this.socket.connect(
-      (raw: string): void => this.handleText(raw),
-      (): void => this.fail('closed')
-    ).then((): void => {
+    let connectPromise: Promise<void>;
+    try {
+      connectPromise = this.socket.connect(
+        (raw: string): void => this.handleText(raw),
+        (): void => this.fail('closed')
+      );
+    } catch (_) {
+      this.fail('closed');
+      return;
+    }
+    connectPromise.then((): void => {
       if (this.stateVal !== 'connecting') {
         try { this.socket.close(); } catch (_) {}
         return;
       }
       this.socketConnected = true;
-      if (!this.socket.sendText(HUB_DICTATION_START)) {
+      let sent = false;
+      try {
+        sent = this.socket.sendText(HUB_DICTATION_START);
+      } catch (_) {
+        sent = false;
+      }
+      if (!sent) {
         this.fail('closed');
       }
     }).catch((): void => {
@@ -123,7 +136,13 @@ export class HubDictationSession {
         if (!this.sendFrame(tailFrames[i])) return Promise.resolve(false);
       }
       this.stateVal = 'stopping';
-      if (!this.socket.sendText(HUB_DICTATION_STOP)) {
+      let stopSent = false;
+      try {
+        stopSent = this.socket.sendText(HUB_DICTATION_STOP);
+      } catch (_) {
+        stopSent = false;
+      }
+      if (!stopSent) {
         this.fail('closed');
         return Promise.resolve(false);
       }

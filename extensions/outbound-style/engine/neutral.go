@@ -384,6 +384,8 @@ func isASCIIAlnumByte(c byte) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }
 
+const maxSlotIDBytes = maxSlotIDRunes * utf8.UTFMax
+
 func stripSlotPlaceholders(s string) string {
 	if !strings.Contains(s, SlotOpenDelim) {
 		return s
@@ -393,11 +395,21 @@ func stripSlotPlaceholders(s string) string {
 	for i := 0; i < len(s); {
 		if strings.HasPrefix(s[i:], SlotOpenDelim) {
 			after := i + len(SlotOpenDelim)
-			if close := strings.Index(s[after:], SlotCloseDelim); close > 0 && close <= 16 {
+			window := s[after:]
+			if limit := maxSlotIDBytes + len(SlotCloseDelim); len(window) > limit {
+				window = window[:limit]
+			}
+			if nextOpen := strings.Index(window, SlotOpenDelim); nextOpen >= 0 {
+				window = window[:nextOpen]
+			}
+			if closeIdx := strings.Index(window, SlotCloseDelim); closeIdx > 0 && isValidSlotID(window[:closeIdx]) {
 				b.WriteByte(' ')
-				i = after + close + len(SlotCloseDelim)
+				i = after + closeIdx + len(SlotCloseDelim)
 				continue
 			}
+			b.WriteString(SlotOpenDelim)
+			i = after
+			continue
 		}
 		b.WriteByte(s[i])
 		i++

@@ -4,6 +4,7 @@ import { ChatMessage, ResourceRow, Wire } from '../models/Wire';
 import type { SideSessionRow, SideSessionsState } from '../models/SideSessions';
 import type { SideUnreadSummary } from '../core/SideFold';
 import { SIDE_TEXT_MAX, validateSidePrompt } from '../core/SideChat';
+import { sideReplyDrafts } from '../core/SideReplyDrafts';
 import { Colors } from '../design/Colors';
 import { Tokens } from '../design/Tokens';
 import { Symbols } from '../design/Symbols';
@@ -463,6 +464,18 @@ export struct SideSessionPage {
   @Local private replyDraft: string = '';
   @Local private sending: boolean = false;
   private currentSideKey: string = '';
+  private currentDraftKey: string = '';
+  private sendRevision: number = 0;
+  private stopWatchingDraft?: () => void;
+  private sideOwner: ClientModel | undefined = undefined;
+
+  private computeDraftKey(target: ResourceRow): string {
+    return sideReplyDrafts.key(this.parentModel.target(target), this.parentModel.pairingRevision());
+  }
+
+  private rememberDraft(draftKey: string, text: string): void {
+    if (draftKey && draftKey === this.currentDraftKey) sideReplyDrafts.edit(draftKey, text);
+  }
 
   aboutToAppear(): void {
     this.mountSide(this.sideRow);
@@ -472,9 +485,10 @@ export struct SideSessionPage {
     this.teardownSide();
   }
 
-  @Monitor('sideRow')
+  @Monitor('sideRow', 'parentModel', 'parentModel.profile')
   sideRowChanged(): void {
-    if (this.sideRow && this.sideRow.key() !== this.currentSideKey) {
+    if (this.sideRow && (this.parentModel !== this.sideOwner || this.sideRow.key() !== this.currentSideKey ||
+      this.computeDraftKey(this.sideRow) !== this.currentDraftKey)) {
       this.mountSide(this.sideRow);
     }
   }
@@ -483,14 +497,41 @@ export struct SideSessionPage {
     this.teardownSide();
     if (!target || (!target.id && !target.session)) return;
     this.currentSideKey = target.key();
-    this.sideModel = this.parentModel.createSideOverlayModel(target);
+    const key = this.computeDraftKey(target);
+    this.currentDraftKey = key;
+    this.stopWatchingDraft = sideReplyDrafts.observe(key, (text: string): void => {
+      if (key === this.currentDraftKey) this.replyDraft = text;
+    }, (operation: string, sourceOwner?: Object, state?: string): void => {
+      const model = this.sideModel;
+      if (!model || model === sourceOwner || this.currentDraftKey !== key || this.computeDraftKey(this.sideRow) !== key) return;
+      const blocking = state === 'unknown' || state === 'pending';
+      const pending = (model.operationState === 'pending' || model.operationState === 'unknown') &&
+        model.messages.some((message: ChatMessage): boolean =>
+          message.localOperation === operation && message.ownerTarget === model.target() &&
+          (message.deliveryState === 'pending' || message.deliveryState === 'unknown'));
+      if (pending || (blocking && model.operationState !== state)) {
+        model.restoreLocalDelivery().catch((): void => {
+          if (this.sideModel === model && this.currentDraftKey === key) model.error = 'cache_unavailable';
+        });
+      }
+    });
+    this.sideOwner = this.parentModel;
+    this.sideModel = this.sideOwner.createSideOverlayModel(target);
   }
 
   private teardownSide(): void {
+    this.rememberDraft(this.currentDraftKey, this.replyDraft);
+    this.stopWatchingDraft?.();
+    this.stopWatchingDraft = undefined;
+    this.sendRevision++;
+    this.sending = false;
+    this.replyDraft = '';
+    this.currentDraftKey = '';
     if (this.sideModel) {
-      this.parentModel.releaseSideOverlayModel(this.sideModel);
+      this.sideOwner?.releaseSideOverlayModel(this.sideModel);
       this.sideModel = undefined;
     }
+    this.sideOwner = undefined;
     this.currentSideKey = '';
   }
 
@@ -549,18 +590,30 @@ export struct SideSessionPage {
   }
 
   private sendFollowUp(): void {
-    if (!this.sideModel || this.isNonWritableSession() || this.sending || !this.replyDraft.trim()) return;
+    if (!this.active || !this.sideModel || this.isNonWritableSession() || this.sending || !this.replyDraft.trim()) return;
     const text = this.replyDraft.trim();
+    const requestModel = this.sideModel;
+    const requestDraftKey = this.currentDraftKey;
+    if (requestDraftKey !== this.computeDraftKey(this.sideRow) ||
+      requestModel.target() !== this.parentModel.target(this.sideRow) ||
+      requestModel.operationState === 'pending' || requestModel.operationState === 'unknown') return;
+    this.rememberDraft(requestDraftKey, this.replyDraft);
+    const attempt = sideReplyDrafts.begin(requestDraftKey, requestModel);
+    if (!attempt) return;
+    const revision = ++this.sendRevision;
+    const current = (): boolean => revision === this.sendRevision && requestDraftKey === this.currentDraftKey &&
+      requestModel === this.sideModel;
     this.sending = true;
-    this.sideModel.send(undefined, text)
+    requestModel.send(undefined, text)
       .then((ok: boolean) => {
+        sideReplyDrafts.finish(attempt, ok);
+        if (!current()) return;
         this.sending = false;
-        if (ok) {
-          this.replyDraft = '';
-          Haptics.tap();
-        }
+        if (ok) Haptics.tap();
       })
       .catch(() => {
+        sideReplyDrafts.finish(attempt, false);
+        if (!current()) return;
         this.sending = false;
         toastCenter.error(tr('failed'));
       });
@@ -851,7 +904,10 @@ export struct SideSessionPage {
               .borderRadius(Tokens.radiusCapsule)
               .padding({ left: Tokens.page, right: Tokens.page })
               .enabled(!this.sending)
-              .onChange((v: string) => this.replyDraft = v)
+              .onChange((v: string) => {
+                this.replyDraft = v;
+                this.rememberDraft(this.currentDraftKey, v);
+              })
               .onSubmit(() => this.sendFollowUp())
               .id('chat.side.composer.input')
 

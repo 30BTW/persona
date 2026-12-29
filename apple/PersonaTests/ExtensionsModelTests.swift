@@ -50,8 +50,8 @@ struct ExtensionIntegerStepperTests {
     @MainActor @Test func typedOffGridValuesRemainValidAndAreSavedUnchanged() async throws {
         let hub = FakeHub()
         let detail = #"{"id":"goal","name":"Goal","kind":"tools","status":"running","form":{"fields":[{"name":"amount","type":"integer","minimum":0,"maximum":3000,"step":250}]},"config":{"amount":2000}}"#
-        hub.on("GET", "/api/v1/plugins/goal/-/", json: detail)
-        hub.on("PUT", "/api/v1/plugins/goal/-/config") { request in
+        hub.on("GET", "/api/v1/extensions/goal/-/", json: detail)
+        hub.on("PUT", "/api/v1/extensions/goal/-/config") { request in
             let body = try JSON.decoder.decode(JSONValue.self, from: #require(request.body))
             #expect(body == .object(["config": .object(["amount": .number(2100)])]))
             return Data(detail.replacingOccurrences(of: "2000", with: "2100").utf8)
@@ -87,7 +87,7 @@ struct ExtensionsModelTests {
 
     @Test func listDecodesAndSummarizes() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[{"id":"voice","name":"语音","kind":"voice","status":"running"},"# +
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[{"id":"voice","name":"语音","kind":"voice","status":"running"},"# +
                #"{"id":"example-notes","name":"Example Notes","kind":"connectors","status":"needs_setup","source":"installed","enabled":true}],"can_install":true}"#)
         let page = ExtensionsModel(deps: .init(api: { hub.client }))
         await page.load()
@@ -156,7 +156,7 @@ struct ExtensionsModelTests {
 
     @Test func detailDecodesTheForm() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-notes/-/", json: Self.detail)
+        hub.on("GET", "/api/v1/extensions/example-notes/-/", json: Self.detail)
         let page = make(hub)
         await page.load()
         let d = try #require(page.detail)
@@ -171,9 +171,9 @@ struct ExtensionsModelTests {
 
     @Test func theDraftIsSavedAsAWholeWithoutEmptiedFields() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-notes/-/", json: Self.detail)
+        hub.on("GET", "/api/v1/extensions/example-notes/-/", json: Self.detail)
         var sent: JSONValue?
-        hub.on("PUT", "/api/v1/plugins/example-notes/-/config") { req in
+        hub.on("PUT", "/api/v1/extensions/example-notes/-/config") { req in
             sent = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             return Data(Self.detail.utf8)
         }
@@ -201,9 +201,9 @@ struct ExtensionsModelTests {
         let cua = #"{"id":"cua","name":"操控电脑（Cua）","kind":"computer","status":"running","enabled":true,"contributes":{"computer":["cua"]},"# +
             #""form":{"fields":[{"name":"machines","type":"array","items":{"name":"items","type":"string","format":"machine","os":["darwin"]}},"# +
             #"{"name":"confirm","type":"boolean"}]},"config":{"machines":["macbook"]},"secrets":[],"permissions":[]}"#
-        hub.on("GET", "/api/v1/plugins/cua/-/", json: cua)
+        hub.on("GET", "/api/v1/extensions/cua/-/", json: cua)
         var sent: JSONValue?
-        hub.on("PUT", "/api/v1/plugins/cua/-/config") { req in
+        hub.on("PUT", "/api/v1/extensions/cua/-/config") { req in
             sent = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             return Data(cua.replacingOccurrences(of: #""machines":["macbook"]"#, with: #""machines":["macbook","studio"]"#).utf8)
         }
@@ -253,8 +253,8 @@ struct ExtensionsModelTests {
 
     @Test func aRefusedFieldComesBackBesideIt() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-notes/-/", json: Self.detail)
-        hub.on("PUT", "/api/v1/plugins/example-notes/-/config") { _ in
+        hub.on("GET", "/api/v1/extensions/example-notes/-/", json: Self.detail)
+        hub.on("PUT", "/api/v1/extensions/example-notes/-/config") { _ in
             throw APIError(status: 400, message: "proxy.port: 要是一个整数",
                            fields: ["code": "invalid_config", "field": "proxy.port", "message": "要是一个整数"])
         }
@@ -273,9 +273,9 @@ struct ExtensionsModelTests {
         let cua = #"{"id":"cua","name":"Cua","kind":"computer","status":"running","enabled":true,"# +
             #""form":{"fields":[{"name":"machines","type":"array","max_items":1,"items":{"type":"string","format":"machine"}},"# +
             #"{"name":"confirm","type":"boolean"}]},"config":{"machines":["macbook"],"confirm":false},"secrets":[],"permissions":[]}"#
-        hub.on("GET", "/api/v1/plugins/cua/-/", json: cua)
+        hub.on("GET", "/api/v1/extensions/cua/-/", json: cua)
         var attempts = 0
-        hub.on("PUT", "/api/v1/plugins/cua/-/config") { _ in
+        hub.on("PUT", "/api/v1/extensions/cua/-/config") { _ in
             attempts += 1
             if attempts == 1 {
                 throw APIError(status: 400, message: "machines: refused", fields: ["code": "invalid_config", "field": "machines", "message": "Choose one Mac"])
@@ -296,9 +296,9 @@ struct ExtensionsModelTests {
 
     @Test func aSecretIsSentAndOnlyItsStateComesBack() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-notes/-/", json: Self.detail)
+        hub.on("GET", "/api/v1/extensions/example-notes/-/", json: Self.detail)
         var body: String?
-        hub.on("PUT", "/api/v1/plugins/example-notes/-/secrets/api_key") { req in
+        hub.on("PUT", "/api/v1/extensions/example-notes/-/secrets/api_key") { req in
             body = String(decoding: req.body ?? Data(), as: UTF8.self)
             return Data(Self.detail.replacingOccurrences(of: #""set":false"#, with: #""set":true"#).utf8)
         }
@@ -344,7 +344,7 @@ struct ExtensionsModelTests {
     /// A string of format machine / launcher is a picker (not one with its own choices); x-os comes along.
     @Test func pickerFieldsDecode() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-chat/-/", json: Self.chat)
+        hub.on("GET", "/api/v1/extensions/example-chat/-/", json: Self.chat)
         hub.on("GET", "/api/v1/launchers", json: #"{"launchers":[{"name":"claude","source":"builtin"},{"name":"work_gw","source":"persona","display_name":"Work gateway"},{"name":"old_gw","source":"zshrc","hidden":true}]}"#)
         let page = ExtensionModel(id: "example-chat", deps: .init(api: { hub.client }))
         await page.load()
@@ -363,7 +363,7 @@ struct ExtensionsModelTests {
     /// A form without a launcher field never asks the hub for them (it asks every machine).
     @Test func noLauncherFieldNoLaunchers() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-notes/-/", json: Self.detail)
+        hub.on("GET", "/api/v1/extensions/example-notes/-/", json: Self.detail)
         let page = make(hub)
         await page.load()
         await page.loadLaunchersIfNeeded()

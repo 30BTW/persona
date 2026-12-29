@@ -309,6 +309,7 @@ type fakeT3Code struct {
 	// "interrupt <thread> stop|turn").
 	queue          map[string][]t3codeFakeQueued
 	queueOps       []string
+	onCancel       func(tid, run string, fullAccess bool)
 	failCancelRun  string // if set, t3_queue cancel for this run fails with a non-"not queued" tool error
 	failSendSubstr string // if set, `t3 thread send` whose stdin contains this fails
 }

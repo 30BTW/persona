@@ -119,6 +119,29 @@ func pageStates(t *testing.T) map[string]shown {
 	gone.Close()
 	d, _, _ := testApp(t, nil, config{InstanceURL: gone.URL}, "")
 	act(d, "15-instance-unreachable-ping", "ping", "", nil)
+
+	// saved entries, the search box with hits, a miss and an overlong word, and the confirmed mark-all buttons
+	e, _, _ := testApp(t, newFakeHub(t), config{}, "")
+	e.now = func() time.Time { return clock }
+	for _, s := range []struct{ src, title, tag string }{
+		{"/github/issue/example/repo", "Issues", "开发"},
+		{"/example/atom", "", "新闻"},
+	} {
+		if _, _, _, err := e.subscribe(ctx, s.src, s.title, s.tag); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.mu.Lock()
+	e.lastOK = clock
+	e.mu.Unlock()
+	ef, _ := e.feeds().bySource("/github/issue/example/repo")
+	act(e, "16-save-entry", "save:"+ef.Entries[0].ID, "", nil)
+	act(e, "17-saved-filter", "only_unread", "", map[string]string{"filter": "saved"})
+	act(e, "18-search-hit", "search", "", map[string]string{"q": "second"})
+	act(e, "19-search-miss", "search", "", map[string]string{"q": "no-such-word"})
+	act(e, "20-search-overlong", "search", "", map[string]string{"q": strings.Repeat("长", 130)})
+	act(e, "21-saved-entry-detail", "entry:"+ef.Entries[0].ID, "", nil)
+	act(e, "22-feed-mark-all", "feed:"+ef.ID, "", nil)
 	return out
 }
 

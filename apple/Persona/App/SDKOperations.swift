@@ -20,7 +20,11 @@ nonisolated enum SDKOperations {
 
     /// Each name-like field's values; anything else is `other`.
     static let values: [String: Set<String>] = [
-        "page": ["assistant", "agents", "inbox", "settings", "messages", "other"],
+        "page": ["assistant", "agents", "inbox", "settings", "messages", "overview", "todos", "recording", "machines",
+                 "health", "feishu", "workspace", "extensions", "voice", "weekly_review", "knowledge", "vnc", "terminal",
+                 "chats", "chat", "other"],
+        "cache_source": ["pending", "disk", "other"],
+        "render_kind": ["inline_math", "display_math", "mermaid", "other"],
         "input": ["tap", "link", "restore", "other"],
         "kind": ["assistant", "agent", "other"],
         "menu": ["none", "slash", "mention", "other"],
@@ -30,7 +34,7 @@ nonisolated enum SDKOperations {
         "land": ["sessions", "todos", "inbox", "assistant_feed", "task_plan", "interaction", "hello", "counts", "items", "live",
                  "machines", "other"],
         "conv_bucket": buckets(conversationEdges), "lines_bucket": buckets(lineEdges), "rows_bucket": buckets(rowEdges),
-        "len_bucket": buckets(lengthEdges),
+        "len_bucket": buckets(lengthEdges), "chunks_bucket": buckets(rowEdges),
     ]
 
     /// The keys each operation may carry; numbers and flags take any finite value, the others one of `values`.
@@ -44,6 +48,17 @@ nonisolated enum SDKOperations {
         "push.land": Set(["source", "land", "kinds", "rows_bucket", "main_ms", "render_ms", "page", "bar", "in_op"]).union(storeFlags),
         "metrickit.daily": ["scroll_hitch_ms_per_s", "hangs", "hang_ms", "hangs_over_1s", "launch_ms_p50", "launch_ms_max",
                             "resume_ms_p50", "days"],
+        "cache.load": ["cache_source", "duration_ms", "bytes", "lines_bucket", "page"],
+        "storage.write": ["duration_ms", "bytes", "chunks_bucket", "ok"],
+        "render.markdown": ["render_kind", "duration_ms", "cold_load", "len_bucket", "ok", "page"],
+    ]
+
+    /// Slow business operation child spans folded into `app.data`'s minute window (never standalone root transactions).
+    static let slowOps: Set<String> = ["cache.load", "storage.write", "render.markdown"]
+    static let slowOpDescriptions: [String: String] = [
+        "cache.load": "cache.load",
+        "storage.write": "recording.write",
+        "render.markdown": "markdown.render",
     ]
 
     static let frameKeys: Set<String> = ["frames", "frame_p50", "frame_p95", "frame_max", "dropped"]
@@ -52,6 +67,87 @@ nonisolated enum SDKOperations {
     static let storeFlags: Set<String> = ["changed.sessions", "changed.todos", "changed.views", "changed.feed",
                                           "changed.interactions", "changed.inbox", "changed.counts"]
     static var landKinds: [String] { values["land"].map { Array($0).sorted() } ?? [] }
+
+    /// Maps a screen name (`DevMode.current` or route identifier) to the closed `page` allowlist.
+    static func normalizedPage(_ name: String) -> String {
+        switch name {
+        case "assistant", "assistant-chat": return "assistant"
+        case "recordings": return "recording"
+        case "weekly-review": return "weekly_review"
+        case "screen": return "vnc"
+        default: return closed("page", name) ?? "other"
+        }
+    }
+
+    /// A MetricKit histogram bucket (bounds in milliseconds, sample count).
+    struct MetricBucket: Sendable, Equatable {
+        var low: Double
+        var high: Double
+        var count: Int
+    }
+
+    /// Minimum window (seconds) a `metrickit.daily` payload must cover; zero-duration payloads (`days=0`, `dur_ms=0`)
+    /// are empty deliveries and skipped.
+    static let dailyMinDuration: TimeInterval = 60
+
+    /// Sanitizes MetricKit daily metrics and drops invalid empty payloads (zero/sub-minute duration or zero signal).
+    static func dailyMetrics(
+        begin: Date,
+        end: Date,
+        scrollHitchMSPerS: Double? = nil,
+        hangBuckets: [MetricBucket]? = nil,
+        launchBuckets: [MetricBucket]? = nil,
+        resumeBuckets: [MetricBucket]? = nil
+    ) -> [String: Any]? {
+        let duration = end.timeIntervalSince(begin)
+        guard duration.isFinite, duration >= dailyMinDuration else { return nil }
+        var d: [String: Any] = ["days": duration / 86_400]
+        var hasSignal = false
+        if let ratio = scrollHitchMSPerS, ratio.isFinite, ratio >= 0 {
+            d["scroll_hitch_ms_per_s"] = ratio
+            hasSignal = true
+        }
+        if let hangs = hangBuckets {
+            let total = hangs.reduce(0) { $0 + max(0, $1.count) }
+            d["hangs"] = total
+            d["hang_ms"] = hangs.reduce(0.0) { $0 + Double(max(0, $1.count)) * ($1.low + $1.high) / 2 }
+            d["hangs_over_1s"] = hangs.filter { $0.low >= 1000 }.reduce(0) { $0 + max(0, $1.count) }
+            if total > 0 { hasSignal = true }
+        }
+        if let launch = launchBuckets {
+            let sorted = launch.sorted { $0.low < $1.low }
+            if let p50 = bucketMedian(sorted) {
+                d["launch_ms_p50"] = p50
+                hasSignal = true
+            }
+            if let top = sorted.last(where: { $0.count > 0 })?.high {
+                d["launch_ms_max"] = top
+                hasSignal = true
+            }
+        }
+        if let resume = resumeBuckets {
+            let sorted = resume.sorted { $0.low < $1.low }
+            if let p50 = bucketMedian(sorted) {
+                d["resume_ms_p50"] = p50
+                hasSignal = true
+            }
+        }
+        guard hasSignal else { return nil }
+        let clean = sanitized("metrickit.daily", d)
+        guard clean.keys.contains(where: { $0 != "days" }) else { return nil }
+        return clean
+    }
+
+    static func bucketMedian(_ buckets: [MetricBucket]) -> Double? {
+        let total = buckets.reduce(0) { $0 + max(0, $1.count) }
+        guard total > 0 else { return nil }
+        var seen = 0
+        for x in buckets {
+            seen += max(0, x.count)
+            if seen * 2 >= total { return (x.low + x.high) / 2 }
+        }
+        return nil
+    }
 
     /// `value` as one of `key`'s set: itself when listed, else `other` (or nil for a key without `other`).
     static func closed(_ key: String, _ value: String) -> String? {
@@ -166,21 +262,43 @@ nonisolated enum SDKOperations {
         }
     }
 
-    /// What one `app.data` collected, ready to send: its span and its children.
+    /// One threshold-exceeding business operation (`cache.load`, `storage.write`, `render.markdown`) batched into
+    /// `app.data` so it never touches a live `SentrySDK.span` off-thread or starts its own root transaction/profiler.
+    struct SlowOp: Sendable, Equatable {
+        var op: String
+        var start: Date
+        var end: Date
+        var failed = false
+        var words: [String: String] = [:]
+        var numbers: [String: Double] = [:]
+        var flags: [String: Bool] = [:]
+
+        var data: [String: Any] {
+            var raw: [String: Any] = [:]
+            for (k, v) in words { raw[k] = v }
+            for (k, v) in numbers { raw[k] = v }
+            for (k, v) in flags { raw[k] = v }
+            return SDKOperations.sanitized(op, raw)
+        }
+    }
+
+    /// What one `app.data` collected, ready to send: its span, its landings, and its batched slow operations.
     struct Collected: Sendable {
         var start: Date
         var end: Date
         /// The window's counts (`app.data`'s keys), numbers only.
         var counts: [String: Double]
         var children: [Landing]
+        var slowOps: [SlowOp] = []
         var data: [String: Any] { SDKOperations.sanitized("app.data", counts.mapValues { $0 as Any }) }
     }
 
-    /// Collects landings into `app.data` windows. Not thread-safe: used on the main actor.
+    /// Collects landings and slow business ops into `app.data` windows. Not thread-safe: used on the main actor.
     struct Collector {
         private(set) var start: Date?
         private(set) var lastEnd: Date?
         private(set) var children: [Landing] = []
+        private(set) var slowOps: [SlowOp] = []
         private var landings = 0, overCap = 0, mainSum = 0.0, longest = 0.0
         private var byKind: [String: Int] = [:]
 
@@ -197,20 +315,30 @@ nonisolated enum SDKOperations {
             let total = l.mainMS + l.renderMS
             longest = max(longest, total)
             if total >= SDKOperations.landFloor {
-                if children.count < SDKOperations.landCap { children.append(l) } else { overCap += 1 }
+                if children.count + slowOps.count < SDKOperations.landCap { children.append(l) } else { overCap += 1 }
             }
             return ended
         }
 
-        /// The window so far, ended at its last landing's end (never later than `end`), and a fresh one; nil when nothing
-        /// landed.
+        /// Takes a slow business op, sharing the same minute window and `landCap` child-span budget.
+        mutating func take(_ op: SlowOp) -> Collected? {
+            guard SDKOperations.slowOps.contains(op.op), op.end >= op.start else { return nil }
+            var ended: Collected?
+            if let s = start, op.start.timeIntervalSince(s) >= SDKOperations.collectFor { ended = close(at: op.start) }
+            if start == nil { start = op.start }
+            lastEnd = max(lastEnd ?? op.end, op.end)
+            if children.count + slowOps.count < SDKOperations.landCap { slowOps.append(op) } else { overCap += 1 }
+            return ended
+        }
+
+        /// The window so far, ended at its last child's end (never later than `end`), and a fresh one; nil when empty.
         mutating func close(at end: Date) -> Collected? {
-            guard let s = start, landings > 0 else { self = Collector(); return nil }
+            guard let s = start, landings > 0 || !slowOps.isEmpty || overCap > 0 else { self = Collector(); return nil }
             let last = min(lastEnd ?? s, max(end, s))
-            var counts: [String: Double] = ["landings": Double(landings), "recorded": Double(children.count),
+            var counts: [String: Double] = ["landings": Double(landings), "recorded": Double(children.count + slowOps.count),
                                             "over_cap": Double(overCap), "main_ms_sum": mainSum, "longest_ms": longest]
             for (k, n) in byKind { counts["by_kind." + k] = Double(n) }
-            let out = Collected(start: s, end: max(last, s), counts: counts, children: children)
+            let out = Collected(start: s, end: max(last, s), counts: counts, children: children, slowOps: slowOps)
             self = Collector()
             return out
         }

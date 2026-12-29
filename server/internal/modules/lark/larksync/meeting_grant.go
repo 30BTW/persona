@@ -116,11 +116,17 @@ func (st *syncState) ownerBinding(ownerOpenID string) *syncBinding {
 // the fallback. done is called once the grant is in (on its own goroutine) while ctx, the waiting meeting's life,
 // has not ended; when ctx ends the meeting stops waiting. It fails when the device flow is not offered.
 func (s *Service) AskOwner(ctx context.Context, ownerOpenID string, sets [][]string, done func()) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if !s.available() || s.getUserAuth() == nil || strings.TrimSpace(ownerOpenID) == "" || len(sets) == 0 {
 		return "", errUnavailable
 	}
 	s.ownerBegin.Lock()
 	defer s.ownerBegin.Unlock()
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if len(sets) == 1 {
 		if link, ok := s.joinOwnerAsk(ctx, ownerOpenID, sets, done, ownerShareMin); ok {
 			return link, nil
@@ -175,6 +181,10 @@ func (s *Service) AskOwner(ctx context.Context, ownerOpenID string, sets [][]str
 	// This one is the one new meetings share from now on. An older one that needs a scope this one does not cover
 	// is left to run out on its own (a card may still show its page).
 	s.ownerMu.Lock()
+	if err := ctx.Err(); err != nil {
+		s.ownerMu.Unlock()
+		return "", err
+	}
 	a := &ownerAsk{link: ch.URL, owner: ownerOpenID, scopes: scopes, started: now, expires: now.Add(expires), waiters: map[int]ownerWaiter{}}
 	id := s.addOwnerWaiterLocked(ctx, a, done) // before the poller starts: it never finds the ask without its first meeting
 	// An older authorization of the owner that this one covers is replaced by it: its callers wait for this one, its
@@ -184,6 +194,9 @@ func (s *Service) AskOwner(ctx context.Context, ownerOpenID string, sets [][]str
 	moved := map[int]ownerWaiter{}
 	if old := s.ownerAsk; old != nil && old != a && old.owner == ownerOpenID && coversScopes(a.scopes, grant.keepPendingScopes(old.scopes)) {
 		for wid, w := range old.waiters {
+			if w.ctx != nil && w.ctx.Err() != nil {
+				continue
+			}
 			a.waiters[wid] = w
 			moved[wid] = w
 		}
@@ -380,11 +393,14 @@ func (s *Service) AskOwnerInBrowser(ctx context.Context, ownerOpenID, redirect s
 // recovered after a restart, or a second session of a meeting that already asked, waits for the page it was sent.
 // false when none is under way.
 func (s *Service) AwaitOwner(ctx context.Context, ownerOpenID string, done func()) bool {
-	if !s.available() || s.getUserAuth() == nil || strings.TrimSpace(ownerOpenID) == "" {
+	if ctx.Err() != nil || !s.available() || s.getUserAuth() == nil || strings.TrimSpace(ownerOpenID) == "" {
 		return false
 	}
 	s.ownerBegin.Lock()
 	defer s.ownerBegin.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
 	_, ok := s.joinOwnerAsk(ctx, ownerOpenID, [][]string{{MeetingScope}}, done, 0)
 	return ok
 }
@@ -415,6 +431,10 @@ func (p *syncBinding) browserReady(configuredRedirect string) bool {
 func (s *Service) joinOwnerAsk(ctx context.Context, ownerOpenID string, sets [][]string, done func(), left time.Duration) (string, bool) {
 	now := s.clock()
 	s.ownerMu.Lock()
+	if ctx.Err() != nil {
+		s.ownerMu.Unlock()
+		return "", false
+	}
 	if a := s.ownerAsk; a != nil && a.owner == ownerOpenID && coversScopeSet(a.scopes, sets) && now.Add(left).Before(a.expires) {
 		// Joined under the lock that stopping the ask takes too: a meeting never waits on one that was stopped.
 		id := s.addOwnerWaiterLocked(ctx, a, done)
@@ -448,6 +468,10 @@ func (s *Service) joinOwnerAsk(ctx context.Context, ownerOpenID string, sets [][
 		return "", false
 	}
 	s.ownerMu.Lock()
+	if ctx.Err() != nil {
+		s.ownerMu.Unlock()
+		return "", false
+	}
 	a := s.ownerAsk
 	if a != nil && a.owner == ownerOpenID && coversScopeSet(a.scopes, sets) && now.Add(left).Before(a.expires) {
 		id := s.addOwnerWaiterLocked(ctx, a, done)
@@ -531,6 +555,9 @@ func (s *Service) pollOwner(ctx context.Context, a *ownerAsk, app larksyncwire.A
 		a.stop()
 		waiters := make([]func(), 0, len(a.waiters))
 		for _, w := range a.waiters {
+			if w.ctx != nil && w.ctx.Err() != nil {
+				continue
+			}
 			waiters = append(waiters, w.done)
 		}
 		a.waiters = map[int]ownerWaiter{}

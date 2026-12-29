@@ -13,6 +13,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -138,14 +140,7 @@ func TestOwnerPassRepositoryBackedRound(t *testing.T) {
 				t.Logf("deferred repository revision=%d; current revision=%d; added delivery link", *proof.RepoRevision, updated.Revision)
 			}
 			if scenario == "offset ask" {
-				s.accept.mu.Lock()
-				a := s.accept.asks[todo.ID]
-				a.AskedAt = a.AskedAt.In(time.FixedZone("fixture", 8*60*60))
-				err := s.saveAcceptErrLocked(ctx)
-				s.accept.mu.Unlock()
-				if err != nil {
-					t.Fatal(err)
-				}
+				acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AskedAt = a.AskedAt.In(time.FixedZone("fixture", 8*60*60)) })
 			}
 			if scenario == "unmerged current delivery" {
 				s.deploy.forge = &fakeForge{}

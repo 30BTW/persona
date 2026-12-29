@@ -250,6 +250,11 @@ func (r *Registry) commitPlan(ctx context.Context, id, previewID, digest string,
 				return nil, nil, &PlanError{"校验", errors.New("预览后远端清单变了，请重新预览")}
 			}
 		}
+		if plan.old != nil && plan.old.Record.ID != plan.row.ID {
+			if err = r.mayRemove(ctx, plan.old.Record); err != nil {
+				return nil, nil, err
+			}
+		}
 		if plan.row.Enabled {
 			if err = r.canEnable(ctx, plan.row, plan.preview.Manifest); err != nil {
 				return nil, nil, &PlanError{"校验", err}
@@ -502,7 +507,15 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		if pv == main {
 			requested = digest
 		}
-		row := Record{ID: m.ID, Source: SourceInstalled, Origin: pv.source.String(), Version: m.Version, Granted: m.Permissions, GrantedDigest: pv.Digest, Enabled: true, Config: json.RawMessage(`{}`), InstalledAt: r.now(), UpdatedAt: r.now()}
+		initialEnabled := true
+		if old == nil && !pv.Upgrade && r.InitialInstallEnabled != nil {
+			enabled, err := r.InitialInstallEnabled(ctx, m.ID)
+			if err != nil {
+				return nil, err
+			}
+			initialEnabled = enabled
+		}
+		row := Record{ID: m.ID, Source: SourceInstalled, Origin: pv.source.String(), Version: m.Version, Granted: m.Permissions, GrantedDigest: pv.Digest, Enabled: initialEnabled, Config: json.RawMessage(`{}`), InstalledAt: r.now(), UpdatedAt: r.now()}
 		if pv.Upgrade {
 			if old != nil && (pv.builtinHandoff || old.Record.BuiltinPredecessor) {
 				if autoHandoff && pv.builtinHandoff {
@@ -689,19 +702,24 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 	held := repositoryHostsOf(combined)
 	for _, plan := range plans {
 		m := plan.preview.Manifest
+		if p := combined[m.ID]; p.Record.Enabled {
+			if err := exclusiveConflict(combined, p.Manifest); err != nil {
+				return nil, err
+			}
+		}
 		if errs := claimClashes(m, owners); len(errs) > 0 {
 			return nil, errors.Join(errs...)
 		}
 		if err := checkRepositoryHostClash(m, combined[m.ID].Record.Config, held); err != nil {
 			return nil, err
 		}
-		if errs := r.mcpToolFamilyClashes(m); len(errs) > 0 {
+		if errs := r.mcpToolFamilyClashes(m, plan.preview.source, plan.preview.official); len(errs) > 0 {
 			return nil, errors.Join(errs...)
 		}
 		for point, ids := range m.Contributions() {
 			for _, cid := range ids {
 				if owner := r.reserved[point][cid]; owner != "" {
-					if point != "mcp_tools" || !r.hostManagedTool(m.ID, cid) {
+					if !r.hostClaims(m, plan.preview.source, plan.preview.official, point, cid) {
 						return nil, fmt.Errorf("%s 的 %s 已由 %s 使用", point, cid, owner)
 					}
 				}

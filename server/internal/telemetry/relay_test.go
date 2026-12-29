@@ -229,3 +229,70 @@ func TestRelaySpanShape(t *testing.T) {
 		t.Error("a span with no parent would leave")
 	}
 }
+
+// Read RPC spans share the 300/min total cap but are capped at relayReadPerMinute (200/min) so high-frequency read
+// RPCs can never starve message.node spans; total queued stays strictly within relayPerMinute.
+func TestNodeRelayReadSubBudgetReservesSendHeadroom(t *testing.T) {
+	r, advance := freshRelay(t)
+	makeSpan := func(name string, i int) wire.RelaySpan {
+		return wire.RelaySpan{
+			TraceID:  relayParentTrace,
+			SpanID:   wire.RelaySpanID(fmt.Sprintf("%016x", i+1)),
+			ParentID: relayParentSpan,
+			Name:     name,
+			Kind:     wire.RelaySpanServer,
+			Status:   wire.RelayStatusOK,
+		}
+	}
+	take(t) // arm relay
+
+	reads := make([]wire.RelaySpan, 250)
+	readNames := []string{SpanNodeSessionItems, SpanNodeSessionInfo, SpanNodeMachineHerdr}
+	for i := range reads {
+		reads[i] = makeSpan(readNames[i%len(readNames)], i)
+	}
+	if !r.add(reads) {
+		t.Fatal("armed relay refused read spans")
+	}
+	if len(r.queue) != relayReadPerMinute || r.dropped != 250-relayReadPerMinute {
+		t.Fatalf("after 250 read spans: queued=%d dropped=%d, want %d/%d",
+			len(r.queue), r.dropped, relayReadPerMinute, 250-relayReadPerMinute)
+	}
+
+	sends := make([]wire.RelaySpan, 120)
+	for i := range sends {
+		sends[i] = makeSpan(spanNode, 1000+i)
+	}
+	if !r.add(sends) {
+		t.Fatal("armed relay refused send spans")
+	}
+	headroom := relayPerMinute - relayReadPerMinute
+	if len(r.queue) != relayPerMinute {
+		t.Fatalf("total queued=%d, want %d (read %d + send %d)", len(r.queue), relayPerMinute, relayReadPerMinute, headroom)
+	}
+	wantDropped := (250 - relayReadPerMinute) + (120 - headroom)
+	if r.dropped != wantDropped {
+		t.Fatalf("total dropped=%d, want %d", r.dropped, wantDropped)
+	}
+	sendCount := 0
+	for _, s := range r.queue {
+		if s.Name == spanNode {
+			sendCount++
+		}
+	}
+	if sendCount != headroom {
+		t.Fatalf("queued message.node count=%d, want %d", sendCount, headroom)
+	}
+
+	// Drain the queue while keeping armed, then advance past the 1-minute window: read sub-budget recovers.
+	advance(30 * time.Second)
+	for len(take(t).Spans) > 0 {
+	}
+	advance(31 * time.Second)
+	if !r.add([]wire.RelaySpan{makeSpan(SpanNodeSessionItems, 9999)}) {
+		t.Fatal("relay should still be armed")
+	}
+	if len(r.queue) != 1 || r.queue[0].Name != SpanNodeSessionItems {
+		t.Fatalf("after window reset: queue=%+v, want 1 read span", r.queue)
+	}
+}

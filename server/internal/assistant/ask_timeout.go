@@ -99,7 +99,7 @@ func (s *Service) questionTimeoutTick(now time.Time) {
 		if at, ok := askround.QuestionDeadline(p.ix, time.Duration(minutes)*time.Minute); ok && !now.Before(at) {
 			d := due{ix: p.ix, at: at}
 			if p.route != nil {
-				d.todo = p.route.todo
+				d.todo = p.route.Todo()
 			}
 			list = append(list, d)
 		}

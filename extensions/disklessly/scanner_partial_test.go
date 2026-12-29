@@ -352,17 +352,17 @@ func TestProbeScriptFollowsSymlinkedTmpAndVarLogRootsWithoutFollowingInnerSymlin
 	if err := os.WriteFile(filepath.Join(externalDir, "giant.bin"), make([]byte, 2*1024*1024), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(externalDir, filepath.Join(realTmp, "npm-escape")); err != nil {
-		t.Fatal(err)
+	if !createSymlink(t, externalDir, filepath.Join(realTmp, "npm-escape")) {
+		t.Skip("symlinks are unavailable on this platform")
 	}
 	if err := os.WriteFile(filepath.Join(realLog, "system.log.1"), make([]byte, 32*1024), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(realTmp, symTmp); err != nil {
-		t.Fatal(err)
+	if !createSymlink(t, realTmp, symTmp) {
+		t.Skip("symlinks are unavailable on this platform")
 	}
-	if err := os.Symlink(realLog, symLog); err != nil {
-		t.Fatal(err)
+	if !createSymlink(t, realLog, symLog) {
+		t.Skip("symlinks are unavailable on this platform")
 	}
 
 	block := ProbeScript[tmpStart:tmpEnd]

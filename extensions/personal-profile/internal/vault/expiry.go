@@ -73,10 +73,14 @@ func (state *snapshot) expiryAlerts(now time.Time, withinDays int) []ExpiryAlert
 func safeDocType(record Record, template Template) string {
 	docType := record.Fields["doc_type"]
 	for _, spec := range template.Fields {
-		if spec.Key == "doc_type" && record.effective(spec) != L1 {
-			return ""
+		if spec.Key == "doc_type" {
+			if record.effective(spec) != L1 {
+				return ""
+			}
+			continue
 		}
-		if spec.Key != "doc_number" && record.effective(spec) != L3 {
+		level := record.effective(spec)
+		if spec.Key != "doc_number" && level <= L1 {
 			continue
 		}
 		if secret := record.Fields[spec.Key]; secret != "" && strings.Contains(docType, secret) {

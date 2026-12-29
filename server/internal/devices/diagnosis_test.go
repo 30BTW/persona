@@ -25,14 +25,27 @@ type diagNode struct {
 	fail   error
 }
 
-func diagMachine(t *testing.T, h *Devices, id string, caps []string) (*Machine, *diagNode) {
+func readTestMachine(t *testing.T, h *Devices, id string, caps []string, platform string, handle rpc.Handler) *Machine {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	h2nR, h2nW := io.Pipe()
 	n2hR, n2hW := io.Pipe()
 	hubSide, nodeSide := rpc.New("h", h2nW), rpc.New("n", n2hW)
+	nodeSide.OnRequest = handle
+	go func() { _ = hubSide.Serve(ctx, n2hR) }()
+	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
+	t.Cleanup(func() { cancel(); _ = h2nW.Close(); _ = n2hW.Close() })
+	m := newMachine(h, MachineConfig{ID: id, Name: id})
+	m.peer, m.online = hubSide, true
+	m.info = proto.NodeInfo{OS: platform, Version: "test", Protocol: nodeproto.Version, Capabilities: caps}
+	h.addEntry(m)
+	return m
+}
+
+func diagMachine(t *testing.T, h *Devices, id string, caps []string) (*Machine, *diagNode) {
+	t.Helper()
 	n := &diagNode{}
-	nodeSide.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+	handle := func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		switch method {
@@ -48,14 +61,7 @@ func diagMachine(t *testing.T, h *Devices, id string, caps []string) (*Machine, 
 		}
 		return nil, &rpc.Error{Message: "unknown method " + method}
 	}
-	go func() { _ = hubSide.Serve(ctx, n2hR) }()
-	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
-	t.Cleanup(func() { cancel(); _ = h2nW.Close(); _ = n2hW.Close() })
-	m := newMachine(h, MachineConfig{ID: id, Name: id})
-	m.peer, m.online = hubSide, true
-	m.info = proto.NodeInfo{OS: "linux", Version: "test", Protocol: nodeproto.Version, Capabilities: caps}
-	h.addEntry(m)
-	return m, n
+	return readTestMachine(t, h, id, caps, "linux", handle), n
 }
 
 func TestDiagnosisPassesTheNodesAnswerThrough(t *testing.T) {
@@ -131,6 +137,8 @@ func TestDiagnosisRefusals(t *testing.T) {
 	_, oldN := diagMachine(t, h, "old", slices.DeleteFunc(slices.Clone(nodeproto.Announced), func(c string) bool { return c == nodeproto.MachineDiagnose }))
 	off, _ := diagMachine(t, h, "off", nodeproto.Announced)
 	off.online = false
+	slow, _ := diagMachine(t, h, "slow", nodeproto.Announced)
+	slow.online, slow.err = false, "context deadline exceeded"
 	mux := h.Handler(http.NotFoundHandler())
 
 	for _, c := range []struct {
@@ -146,6 +154,7 @@ func TestDiagnosisRefusals(t *testing.T) {
 		{"POST", "/api/v1/machines/box/cleanup", `not json`, "full", http.StatusBadRequest, "bad_request"},
 		{"GET", "/api/v1/machines/old/diagnosis", "", "full", http.StatusConflict, proto.CodeNodeOutdated},
 		{"POST", "/api/v1/machines/old/cleanup", `{"ids":["go-build"]}`, "full", http.StatusConflict, proto.CodeNodeOutdated},
+		{"GET", "/api/v1/machines/slow/diagnosis", "", "full", http.StatusGatewayTimeout, devicewire.CodeDeadline},
 		{"GET", "/api/v1/machines/off/diagnosis", "", "full", http.StatusServiceUnavailable, devicewire.CodeMachineOffline},
 		{"POST", "/api/v1/machines/off/cleanup", `{"ids":["go-build"]}`, "full", http.StatusServiceUnavailable, devicewire.CodeMachineOffline},
 		{"GET", "/api/v1/machines/box/diagnosis", "", "answer", http.StatusForbidden, proto.CodeReadOnly},

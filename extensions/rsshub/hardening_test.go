@@ -116,9 +116,14 @@ func TestStatusReportsErrorWhenInstanceFailing(t *testing.T) {
 func TestActionsDoScopedPerAppRejectsMismatchAndDedupesConcurrent(t *testing.T) {
 	var hits atomic.Int32
 	gate := make(chan struct{})
+	slowStarted := make(chan struct{}, 1)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/slow" {
 			hits.Add(1)
+			select {
+			case slowStarted <- struct{}{}:
+			default:
+			}
 			<-gate
 		}
 		w.Header().Set("Content-Type", "application/atom+xml")
@@ -179,7 +184,7 @@ func TestActionsDoScopedPerAppRejectsMismatchAndDedupesConcurrent(t *testing.T) 
 		defer wg.Done()
 		_, errs[1] = a1.do(context.Background(), "concurrent-req-id", wSlow2)
 	}()
-	time.Sleep(40 * time.Millisecond)
+	<-slowStarted
 	close(gate)
 	wg.Wait()
 	if errs[0] != nil || errs[1] != nil {

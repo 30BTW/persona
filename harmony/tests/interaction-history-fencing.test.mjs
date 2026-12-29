@@ -8,7 +8,7 @@ registerHooks({
     if (context.parentURL?.endsWith('.ets') && (
       specifier === '../core/OutboundSenders' ||
       specifier === '../core/SupervisionFleet' ||
-      specifier === '../core/DriverDescriptor'
+      specifier === '../core/DriverDescriptor' || specifier === '../core/QuickApprovalGuard' || specifier === '../core/ScreenNotice'
     )) {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }

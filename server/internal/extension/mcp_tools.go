@@ -205,7 +205,7 @@ func (m *Manifest) checkMCPTools() []error {
 		switch {
 		case !ok || rest == "":
 			errs = append(errs, fmt.Errorf("contributes.mcp_tools: %s: the tool's name must start with the extension prefix %s and have at least one more character", name, prefix))
-		case compat.MCPToolIdentity(name) != name || compat.Tool(name) != name || compat.LegacyTool(name) != name:
+		case compat.MCPToolIdentity(name) != name || name == "persona_settings" || name == "ask_persona":
 			errs = append(errs, fmt.Errorf("contributes.mcp_tools: %s is the name of one of the hub's tools or an older name", name))
 		}
 	}
@@ -335,11 +335,11 @@ func MCPToolFamily(name string) string {
 	return name + "_"
 }
 
-// hostManagedTool reports whether the composition owns toolID as a host-managed
-// offer for extensionID. A nil callback denies every manifest declaration of a
-// reserved name, preserving the hub-ownership rule for ordinary packages.
-func (r *Registry) hostManagedTool(extensionID, toolID string) bool {
-	return r.HostManagedTool != nil && r.HostManagedTool(extensionID, toolID)
+// hostClaims reports whether the composition allows m to declare a reserved contribution id under point, for a
+// verified successor or a host-managed offer. A nil callback denies every reserved declaration, preserving the
+// hub-ownership rule for ordinary packages.
+func (r *Registry) hostClaims(m *Manifest, source Source, official bool, point, id string) bool {
+	return r.HostClaim != nil && r.HostClaim(m, source, official, point, id)
 }
 
 // mcpToolFamilyClashes refuses every mcp_tools id whose family is the family of a name the hub reserved under
@@ -347,14 +347,14 @@ func (r *Registry) hostManagedTool(extensionID, toolID string) bool {
 // the hub has kb_search, or an extension id ask declaring ask_more beside ask_user. The exact-name reservation in
 // conflictsCandidates already refuses the name itself; this catches the family. Callers hold r.mu, as the
 // surrounding reserved-id check does.
-func (r *Registry) mcpToolFamilyClashes(m *Manifest) []error {
+func (r *Registry) mcpToolFamilyClashes(m *Manifest, source Source, official bool) []error {
 	reserved := r.reserved["mcp_tools"]
 	var errs []error
 	for _, id := range m.Items("mcp_tools") {
 		// The host-managed owner may declare its own reserved tool names for older
 		// managers; the offer seam deduplicates them and other extensions still
 		// cannot claim the family.
-		if r.hostManagedTool(m.ID, id) {
+		if r.hostClaims(m, source, official, "mcp_tools", id) {
 			continue
 		}
 		family := MCPToolFamily(id)

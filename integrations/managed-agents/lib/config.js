@@ -74,10 +74,15 @@ export function parseConfig(raw) {
   const problems = []
   const profiles = []
   const seen = new Set()
+  const seenLaunchers = new Set()
   for (const [i, p] of raw.profiles.entries()) {
     try {
       const profile = parseProfile(p)
       if (seen.has(profile.id)) throw new ConfigError(`profile id ${profile.id} appears twice`)
+      if (!profile.disabled && profile.start) {
+        if (seenLaunchers.has(profile.start.launcher)) throw new ConfigError(`start.launcher ${profile.start.launcher} appears twice`)
+        seenLaunchers.add(profile.start.launcher)
+      }
       seen.add(profile.id)
       if (!profile.disabled) profiles.push(profile)
     } catch (err) {
@@ -126,31 +131,49 @@ function parseProfile(p) {
   const prefix = normalizePrefix(p.api_prefix ?? flavor.prefix)
   const auth = p.auth ?? flavor.auth
   if (auth !== 'bearer' && auth !== 'x-api-key') throw new ConfigError('auth: "bearer" or "x-api-key"')
+  const modelHeaderPrefix = p.model_header_prefix === undefined ? flavor.modelHeaderPrefix : p.model_header_prefix
+  if (typeof modelHeaderPrefix !== 'string' || (modelHeaderPrefix !== '' && !HEADER.test(modelHeaderPrefix))) {
+    throw new ConfigError('model_header_prefix: not a valid header prefix')
+  }
+  const lowerModelPrefix = modelHeaderPrefix.toLowerCase()
+  if (p.headers !== undefined && !plainObject(p.headers)) throw new ConfigError('headers: must be an object')
   const headers = { ...flavor.headers(p) }
   for (const [k, v] of Object.entries(p.headers ?? {})) {
     if (!HEADER.test(k) || typeof v !== 'string' || /[\r\n\0]/.test(v)) throw new ConfigError(`headers.${k}: not a valid header`)
-    if (SECRET_HEADER.test(k)) throw new ConfigError(`headers.${k}: credentials go in api_key or model_headers, never in headers`)
     const lower = k.toLowerCase()
+    const unprefixed = lowerModelPrefix && lower.startsWith(lowerModelPrefix) ? k.slice(modelHeaderPrefix.length) : ''
+    if (SECRET_HEADER.test(k) || (unprefixed && SECRET_HEADER.test(unprefixed))) {
+      throw new ConfigError(`headers.${k}: credentials go in api_key or model_headers, never in headers`)
+    }
     for (const existing of Object.keys(headers)) {
       if (existing.toLowerCase() === lower) delete headers[existing]
     }
     headers[k] = v
   }
-  const modelHeaderPrefix = p.model_header_prefix === undefined ? flavor.modelHeaderPrefix : p.model_header_prefix
-  if (typeof modelHeaderPrefix !== 'string' || (modelHeaderPrefix !== '' && !HEADER.test(modelHeaderPrefix))) {
-    throw new ConfigError('model_header_prefix: not a valid header prefix')
-  }
+  if (p.model_headers !== undefined && !plainObject(p.model_headers)) throw new ConfigError('model_headers: must be an object')
   const authHeader = auth === 'bearer' ? 'authorization' : 'x-api-key'
+  const staticHeaderNames = new Set(Object.keys(headers).map((k) => k.toLowerCase()))
+  const seenModelHeaders = new Set()
   const modelHeaders = {}
   for (const [k, ref] of Object.entries(p.model_headers ?? {})) {
     if (!HEADER.test(k) || !PREFIXED_HEADER.test(modelHeaderPrefix + k)) throw new ConfigError(`model_headers.${k}: not a header name`)
-    if ((modelHeaderPrefix + k).toLowerCase() === authHeader) {
+    const fullLower = (modelHeaderPrefix + k).toLowerCase()
+    if (fullLower === authHeader) {
       throw new ConfigError(`model_headers.${k}: collides with the profile's ${authHeader} header`)
     }
+    if (seenModelHeaders.has(fullLower)) {
+      throw new ConfigError(`model_headers.${k}: duplicate header name`)
+    }
+    if (staticHeaderNames.has(fullLower)) {
+      throw new ConfigError(`model_headers.${k}: collides with headers`)
+    }
     parseRef(ref, `model_headers.${k}`)
+    seenModelHeaders.add(fullLower)
     modelHeaders[k] = ref
   }
+  if (p.list !== undefined && !plainObject(p.list)) throw new ConfigError('list: must be an object')
   const list = p.list ?? {}
+  if (p.start !== undefined && !plainObject(p.start)) throw new ConfigError('start: must be an object')
   const start = p.start ?? undefined
   if (start !== undefined) {
     if (!MA_ID.test(start.agent ?? '')) throw new ConfigError('start.agent: the id of the agent new sessions run')

@@ -10,11 +10,13 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/osproc/osproctest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -308,7 +310,7 @@ func orcaSessionWithPID(t *testing.T, pid int) (*Node, *orcarttest.Fake, *fakePr
 	o.SetTerminals(orcaTerm("term_1", "tab1", "leaf1", "claude"))
 	o.SetWorktrees(orcarttest.Worktree("repo::"+orcaCwd, orcaCwd, "refs/heads/feature-x",
 		orcarttest.Agent("tab1:leaf1", "claude", "done")))
-	procs.set("tab1:leaf1", orcaProc{pid: pid, agent: "claude"})
+	procs.set("tab1:leaf1", orca.NewProc(pid, "claude", "", time.Time{}, ""))
 	if m := byID(listSessions(t, n)); m[sidA].PaneID != "orca:tab1:leaf1" {
 		t.Fatalf("not listed: %v", m)
 	}
@@ -341,11 +343,11 @@ func orcaNode(t *testing.T) (*Node, *fakeHerdr, *orcarttest.Fake, *fakeProcs, st
 	return n, f, o, procs, home
 }
 
-func (p *fakeProcs) set(pane string, procs ...orcaProc) {
+func (p *fakeProcs) set(pane string, procs ...orca.Proc) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.procs == nil {
-		p.procs = map[string][]orcaProc{}
+		p.procs = map[string][]orca.Proc{}
 	}
 	if len(procs) == 0 {
 		delete(p.procs, pane)
@@ -354,21 +356,17 @@ func (p *fakeProcs) set(pane string, procs ...orcaProc) {
 	p.procs[pane] = procs
 }
 
-func (p *fakeProcs) scan() (map[string][]orcaProc, error) {
+func (p *fakeProcs) scan() (map[string][]orca.Proc, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.scans++
-	out := map[string][]orcaProc{}
-	for k, v := range p.procs {
-		out[k] = slices.Clone(v)
-	}
-	return out, p.err
+	return maps.Clone(p.procs), p.err
 }
 
 // fakeProcs is the process table the Orca host scans: agent processes by pane key.
 type fakeProcs struct {
 	mu    sync.Mutex
-	procs map[string][]orcaProc
+	procs map[string][]orca.Proc
 	err   error
 	scans int
 }

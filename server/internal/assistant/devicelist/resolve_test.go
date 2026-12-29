@@ -51,6 +51,13 @@ func TestLookupLocalOfflineChecksHubAndFallsBackToLocal(t *testing.T) {
 		t.Fatalf("hub override for local offline = (%+v, ok=%v, err=%v), want online hub entry", got, ok, err)
 	}
 
+	_, ok, err = Lookup(context.Background(), "box-1", localOffline, func(context.Context) ([]assistantwire.Device, error) {
+		return nil, context.DeadlineExceeded
+	})
+	if ok || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a timeout must not confirm a local disconnect: ok=%v err=%v", ok, err)
+	}
+
 	// When the hub fetch fails, Lookup falls back to the local summary without failing.
 	got, ok, err = Lookup(context.Background(), "box-1", localOffline, func(context.Context) ([]assistantwire.Device, error) {
 		return nil, bus.ErrOffline

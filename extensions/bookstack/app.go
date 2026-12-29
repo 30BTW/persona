@@ -47,8 +47,42 @@ func (a *app) snapshot() (*client, hubNotifier, *writeStore) {
 	return a.client, a.hub, a.receipts
 }
 
+func (a *app) install(cli *client, hub *ext.Hub, receipts *writeStore) {
+	if a == nil {
+		return
+	}
+	if cli == nil {
+		cli = newClient("", "", "")
+	}
+	if receipts == nil {
+		receipts = newWriteStore("")
+	}
+	var notifier hubNotifier
+	if hub != nil {
+		notifier = hub
+	}
+	a.mu.Lock()
+	prev := a.client
+	a.client = cli
+	a.hub = notifier
+	a.receipts = receipts
+	a.lastOK = time.Time{}
+	a.lastErr = nil
+	a.mu.Unlock()
+	if prev != nil && prev != cli && prev.http != nil {
+		prev.http.CloseIdleConnections()
+	}
+}
+
 func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]any, error) {
-	if a == nil || in == nil {
+	if a == nil {
+		return nil, errors.New("BookStack initialization parameters are missing")
+	}
+	clearState := func() {
+		a.install(newClient("", "", ""), nil, newWriteStore(""))
+	}
+	if in == nil {
+		clearState()
 		return nil, errors.New("BookStack initialization parameters are missing")
 	}
 	var cfg struct {
@@ -59,57 +93,45 @@ func (a *app) init(_ context.Context, in *ext.Init, hub *ext.Hub) (map[string]an
 			allowUnknown:    true,
 			exactStructKeys: true,
 		}); err != nil {
+			clearState()
 			return nil, errors.New("invalid BookStack configuration")
 		}
 	}
 	tokenID := strings.TrimSpace(in.Secrets["token_id"])
 	tokenSecret := strings.TrimSpace(in.Secrets["token_secret"])
 
-	var notifier hubNotifier
-	if hub != nil {
-		notifier = hub
-	}
-
 	if strings.TrimSpace(cfg.InstanceURL) == "" && tokenID == "" && tokenSecret == "" {
 		store, err := openWriteStore(in.Info().DataDir)
 		if err != nil {
+			clearState()
 			return nil, err
 		}
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		a.client = newClient("", "", "")
-		a.hub = notifier
-		a.receipts = store
-		a.lastOK = time.Time{}
-		a.lastErr = nil
+		a.install(newClient("", "", ""), hub, store)
 		return nil, nil
 	}
 	base, err := instanceURL(cfg.InstanceURL)
 	if err != nil {
+		clearState()
 		return nil, err
 	}
 	if tokenID != "" {
 		if err := validateTokenPart(tokenID); err != nil {
+			clearState()
 			return nil, err
 		}
 	}
 	if tokenSecret != "" {
 		if err := validateTokenPart(tokenSecret); err != nil {
+			clearState()
 			return nil, err
 		}
 	}
 	store, err := openWriteStore(in.Info().DataDir)
 	if err != nil {
+		clearState()
 		return nil, err
 	}
-	c := newClient(base, tokenID, tokenSecret)
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.client = c
-	a.hub = notifier
-	a.receipts = store
-	a.lastOK = time.Time{}
-	a.lastErr = nil
+	a.install(newClient(base, tokenID, tokenSecret), hub, store)
 	return nil, nil
 }
 
@@ -190,7 +212,7 @@ func (a *app) status() map[string]any {
 	}
 	out["state"] = "ok"
 	if a.lastErr != nil {
-		out["error"] = clipText(sanitizeSingleLine(a.lastErr.Error()), 200)
+		out["error"] = clipText(redactSecrets(sanitizeSingleLine(a.lastErr.Error()), a.client.tokenID, a.client.tokenSecret), 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"

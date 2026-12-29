@@ -82,6 +82,17 @@ class MachineHealthTest {
         assertFalse("never \"Other checks\"", deriveFeatures(report, healthHosts(herdrOnly)).any { it.id == "other" })
     }
 
+    @Test fun statusTimeoutIsNotADisconnect() {
+        val slow = Machine("box", online = false, errorCode = "timeout")
+        assertTrue(slow.connectionTimedOut())
+        assertTrue(slow.copy(errorCode = "link_offline", error = "context deadline exceeded").connectionTimedOut())
+        assertFalse(slow.copy(online = true).connectionTimedOut())
+        assertFalse(slow.copy(errorCode = "link_offline").connectionTimedOut())
+        assertEquals(DoctorUnavailable.Timeout, DoctorUnavailable.of(503, "Busy", true, code = "deadline"))
+        assertNull(DoctorUnavailable.of(503, "Unavailable", true, code = "assistant_offline"))
+        assertEquals(DoctorUnavailable.Offline, DoctorUnavailable.of(503, "Disconnected", true, code = "machine_offline"))
+    }
+
     @Test fun unavailableSelfChecksSayWhy() {
         assertEquals(DoctorUnavailable.OldNode, DoctorUnavailable.of(502, "unknown method node.doctor", true))
         assertEquals("a localized summary (#5702)", DoctorUnavailable.OldNode, DoctorUnavailable.of(502, "示例摘要", true, "unknown method node.doctor"))

@@ -139,3 +139,9 @@ func TestOrcaProcessParsing(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentOfRecognizesOmp(t *testing.T) {
+	if got := AgentOf([]string{"/Users/test/.local/bin/omp", "--model", "opus"}, progName); got != agentOmp {
+		t.Fatalf("AgentOf(omp) = %q, want %q", got, agentOmp)
+	}
+}

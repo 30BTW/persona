@@ -16,9 +16,7 @@ var (
 	pyImportWordRe         = lazyre.New(`\bimport\b`)
 	pyShellArgRe           = lazyre.New(`\bshell\s*=\s*(?:False\b)`)
 	pyAnyShellArgRe        = lazyre.New(`\bshell\s*=`)
-	pyReadOnlyReachRe      = lazyre.New(`\b(?:os|posix|nt|modules|system|popen\w*|spawn\w*|exec\w*|fork\w*|eval|` +
-		`compile|getattr|setattr|delattr|attrgetter|itemgetter|methodcaller|vars|globals|locals|breakpoint|help|pty|ctypes|importlib|runpy|pickle|marshal|` +
-		`Formatter|get_field|get_value|posix_spawn\w*|environ|putenv|unsetenv|get_type_hints|ForwardRef|_eval_type|create_subprocess_shell)\b|(?:^|[^\w])_+[A-Za-z]`)
+	pyReadOnlyReachRe = lazyre.New(`\b(?:` + pythonCommonReachWords + `|create_subprocess_shell)\b|(?:^|[^\w])_+[A-Za-z]`)
 	pyAssignListRe = lazyre.New(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*\[`)
 	pyNameRe       = lazyre.New(`\b[A-Za-z_]\w*\b`)
 	pyIdentRe      = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)

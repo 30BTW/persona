@@ -478,8 +478,8 @@ func TestCopyInstallScript(t *testing.T) {
 			t.Fatal(err)
 		}
 		oldTarget = filepath.Join(oldRoot, "bin", "disklessly")
-		if err := os.Symlink(oldTarget, link); err != nil {
-			t.Fatal(err)
+		if !createSymlink(t, oldTarget, link) {
+			t.Skip("symlinks are unavailable on this platform")
 		}
 		homes = map[string]string{"build-box": srcHome, "old-box": dstHome}
 		return &Machine{ID: "build-box", Host: "build-box", Name: "build-box"}, &Machine{ID: "old-box", Host: "old-box", Name: "old-box"}, homes, link, oldTarget
@@ -606,8 +606,8 @@ func TestRefreshScriptReadsCLILayout(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("../opt/disklessly-0.1.0-linux-amd64/bin/disklessly", link); err != nil {
-		t.Fatal(err)
+	if !createSymlink(t, "../opt/disklessly-0.1.0-linux-amd64/bin/disklessly", link) {
+		t.Skip("symlinks are unavailable on this platform")
 	}
 	run := func(ctx context.Context, _ *Machine, s string, _ time.Duration) (string, error) {
 		cmd := exec.CommandContext(ctx, "/bin/sh", "-s")

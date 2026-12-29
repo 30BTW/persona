@@ -114,21 +114,33 @@ function ReadOnlyHistory() {
   const seq = useRef(0);
   const exportSeq = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const loadingMoreRef = useRef(false);
+  const exportingRef = useRef(false);
   const datasetRef = useRef<HealthHistoryDataset>(dataset);
   datasetRef.current = dataset;
+
+  const cancelExport = useCallback(() => {
+    exportSeq.current++;
+    exportingRef.current = false;
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+    setExporting(false);
+  }, []);
 
   const loadFirst = useCallback(async (target: HealthHistoryDataset, opts?: { reset?: boolean }) => {
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
     const n = ++seq.current;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
     if (opts?.reset) {
       setHistoryState(null);
       setNextCursor("0");
       setHasMore(false);
       setError("");
       setLoadMoreError("");
-      setLoadingMore(false);
     }
     try {
       const page = await readHealthHistory(target, {
@@ -152,10 +164,18 @@ function ReadOnlyHistory() {
     void loadFirst(dataset, { reset: true });
     return () => {
       seq.current++;
+      loadingMoreRef.current = false;
       abortRef.current?.abort();
       abortRef.current = null;
     };
   }, [dataset, loadFirst]);
+
+  useEffect(() => () => {
+    exportSeq.current++;
+    exportingRef.current = false;
+    exportAbortRef.current?.abort();
+    exportAbortRef.current = null;
+  }, []);
 
   useEffect(() => {
     const stopHello = onHubEvent("hello", () => {
@@ -163,18 +183,21 @@ function ReadOnlyHistory() {
     });
     const stopDefault = onDefaultManager((was) => {
       if (!was.settled) return;
-      exportSeq.current++;
-      setExporting(false);
+      cancelExport();
       void loadFirst(datasetRef.current, { reset: true });
     });
     return () => {
       stopHello();
       stopDefault();
     };
-  }, [loadFirst]);
+  }, [loadFirst, cancelExport]);
 
   const loadMore = async () => {
-    if (loadingMore || !hasMore) return;
+    if (loadingMoreRef.current || !hasMore) return;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    loadingMoreRef.current = true;
     const n = ++seq.current;
     const target = dataset;
     setLoadingMore(true);
@@ -183,9 +206,10 @@ function ReadOnlyHistory() {
       const page = await readHealthHistory(target, {
         after: nextCursor,
         limit: DEFAULT_HEALTH_HISTORY_LIMIT,
+        signal: ac.signal,
         dedupe: false,
       });
-      if (n !== seq.current) return;
+      if (n !== seq.current || ac.signal.aborted) return;
       setHistoryState((prev) => ({
         dataset: target,
         rows: appendUniqueRows(target, prev?.dataset === target ? prev.rows : [], page.changes),
@@ -193,27 +217,39 @@ function ReadOnlyHistory() {
       setNextCursor(page.next);
       setHasMore(page.has_more);
     } catch (e) {
-      if (n !== seq.current || isAbort(e)) return;
+      if (n !== seq.current || ac.signal.aborted || isAbort(e)) return;
       setLoadMoreError(errorText(e));
     } finally {
-      if (n === seq.current) setLoadingMore(false);
+      if (n === seq.current) {
+        loadingMoreRef.current = false;
+        if (abortRef.current === ac) abortRef.current = null;
+        setLoadingMore(false);
+      }
     }
   };
 
   const handleExport = async () => {
-    if (exporting) return;
+    if (exportingRef.current) return;
+    exportAbortRef.current?.abort();
+    const ac = new AbortController();
+    exportAbortRef.current = ac;
+    exportingRef.current = true;
     const n = ++exportSeq.current;
     const target = dataset;
     setExporting(true);
     try {
-      const filename = await downloadHealthHistoryExport(target);
-      if (n !== exportSeq.current) return;
+      const filename = await downloadHealthHistoryExport(target, { signal: ac.signal });
+      if (n !== exportSeq.current || ac.signal.aborted) return;
       toast(t("spaces.history_exported", { name: filename }), "ok");
     } catch (e) {
-      if (n !== exportSeq.current || isAbort(e)) return;
+      if (n !== exportSeq.current || ac.signal.aborted || isAbort(e)) return;
       toast(t("spaces.history_export_failed", { error: errorText(e) }), "error");
     } finally {
-      if (n === exportSeq.current) setExporting(false);
+      if (n === exportSeq.current) {
+        exportingRef.current = false;
+        if (exportAbortRef.current === ac) exportAbortRef.current = null;
+        setExporting(false);
+      }
     }
   };
 
@@ -258,8 +294,7 @@ function ReadOnlyHistory() {
             items={tabItems}
             value={dataset}
             onChange={(next) => {
-              exportSeq.current++;
-              setExporting(false);
+              cancelExport();
               setDataset(next);
             }}
             label={t("spaces.history_tabs_label")}
@@ -393,21 +428,26 @@ function ReadOnlyReports({ mid, unavailable, allowDelete }: { mid?: string; unav
   const [failure, setFailure] = useState("");
   const [open, setOpen] = useState<HealthReport | null>(null);
   const seq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const writeQueueRef = useRef<HealthScopeWriteQueue | null>(null);
   if (!writeQueueRef.current) writeQueueRef.current = new HealthScopeWriteQueue();
 
   const error = failure || (mid ? "" : unavailable);
 
   const load = useCallback(async () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
     const n = ++seq.current;
     if (!mid) return;
+    const ac = new AbortController();
+    abortRef.current = ac;
     try {
-      const reports = await listHealthReports(mid, { dedupe: false });
-      if (n !== seq.current) return;
+      const reports = await listHealthReports(mid, { signal: ac.signal, dedupe: false });
+      if (n !== seq.current || ac.signal.aborted) return;
       setList(reports);
       setFailure("");
     } catch (e) {
-      if (n !== seq.current) return;
+      if (n !== seq.current || ac.signal.aborted || isAbort(e)) return;
       setFailure(errorText(e));
     }
   }, [mid]);
@@ -420,6 +460,8 @@ function ReadOnlyReports({ mid, unavailable, allowDelete }: { mid?: string; unav
     void load();
     return () => {
       seq.current++;
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
   }, [mid, load]);
 
@@ -428,6 +470,8 @@ function ReadOnlyReports({ mid, unavailable, allowDelete }: { mid?: string; unav
     const stopDefault = onDefaultManager((was) => {
       if (!was.settled) return;
       seq.current++;
+      abortRef.current?.abort();
+      abortRef.current = null;
       setList(null);
       setFailure("");
       setOpen(null);
@@ -499,27 +543,38 @@ function ReadOnlyReportDialog({
   const [readError, setReadError] = useState("");
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  useEffect(() => () => { mountedRef.current = false; }, []);
 
   useEffect(() => {
     if (!report.record_path) return;
+    const ac = new AbortController();
     let live = true;
-    readHealthReportRecord(mid, report.record_path)
+    readHealthReportRecord(mid, report.record_path, { signal: ac.signal })
       .then((text) => { if (live) setRecord(text); })
-      .catch((e) => { if (live) setReadError(errorText(e)); });
-    return () => { live = false; };
+      .catch((e) => { if (live && !isAbort(e)) setReadError(errorText(e)); });
+    return () => {
+      live = false;
+      ac.abort();
+    };
   }, [mid, report.record_path]);
 
   const remove = async () => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const gen = writeQueue.generation();
     setBusy(true);
     try {
       const res = await writeQueue.enqueue(() => deleteHealthReport(mid, report.name));
-      if (!res.current) return;
+      if (!res.current || !mountedRef.current || gen !== writeQueue.generation()) return;
       toast(t("spaces.report_deleted", { title: report.title }), "ok");
       onDeleted();
     } catch (e) {
-      if (e instanceof StaleHealthScopeError) return;
+      if (e instanceof StaleHealthScopeError || !mountedRef.current || gen !== writeQueue.generation()) return;
       toast(errorText(e), "error");
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -572,18 +627,24 @@ function ReadOnlyMemory({ allowDelete }: { allowDelete: boolean }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
   const writeQueueRef = useRef<HealthScopeWriteQueue | null>(null);
   if (!writeQueueRef.current) writeQueueRef.current = new HealthScopeWriteQueue();
 
   const load = useCallback(async () => {
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
     const n = ++seq.current;
     try {
-      const list = await listHealthMemory({ dedupe: false });
-      if (n !== seq.current) return;
+      const list = await listHealthMemory({ signal: ac.signal, dedupe: false });
+      if (n !== seq.current || ac.signal.aborted) return;
       setFiles(list);
       setError("");
     } catch (e) {
-      if (n !== seq.current) return;
+      if (n !== seq.current || ac.signal.aborted || isAbort(e)) return;
       setError(errorText(e));
     }
   }, []);
@@ -594,6 +655,9 @@ function ReadOnlyMemory({ allowDelete }: { allowDelete: boolean }) {
     const stopDefault = onDefaultManager((was) => {
       if (!was.settled) return;
       seq.current++;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      busyRef.current = false;
       setFiles(null);
       setError("");
       setOpen(null);
@@ -603,35 +667,45 @@ function ReadOnlyMemory({ allowDelete }: { allowDelete: boolean }) {
     });
     return () => {
       seq.current++;
+      abortRef.current?.abort();
+      abortRef.current = null;
       stopHello();
       stopDefault();
     };
   }, [load]);
 
-  useEffect(() => () => writeQueueRef.current?.dispose(), []);
+  useEffect(() => () => {
+    mountedRef.current = false;
+    writeQueueRef.current?.dispose();
+  }, []);
 
   const entries = useMemo(() => memoryEntries(files ?? []), [files]);
 
   const closeDialog = () => {
-    if (busy) return;
+    if (busy || busyRef.current) return;
     setOpen(null);
     setConfirming(false);
   };
 
   const remove = async (entry: MemoryEntry) => {
-    if (busy) return;
+    if (busyRef.current) return;
+    busyRef.current = true;
+    const queue = writeQueueRef.current!;
+    const gen = queue.generation();
     setBusy(true);
     try {
-      const res = await writeQueueRef.current!.enqueue(() => deleteHealthMemory(entry.file.name));
-      if (!res.current) return;
+      const res = await queue.enqueue(() => deleteHealthMemory(entry.file.name));
+      if (!res.current || !mountedRef.current || gen !== queue.generation()) return;
       toast(t("spaces.memory_deleted", { title: entry.title }), "ok");
+      busyRef.current = false;
       setOpen(null);
       setConfirming(false);
       setBusy(false);
       await load();
     } catch (e) {
-      if (e instanceof StaleHealthScopeError) return;
+      if (e instanceof StaleHealthScopeError || !mountedRef.current || gen !== queue.generation()) return;
       toast(errorText(e), "error");
+      busyRef.current = false;
       setBusy(false);
     }
   };

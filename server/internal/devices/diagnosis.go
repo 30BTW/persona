@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -116,16 +117,24 @@ func diagnosisRoleOK(w http.ResponseWriter, r *http.Request) bool {
 // diagnosisReady answers the request itself, and false, when the node cannot be asked: it is offline (503), or too old
 // to have the methods (409). A node reconnecting (warm) is waited for by the call.
 func diagnosisReady(w http.ResponseWriter, m *Machine) bool {
+	return machineReadReady(w, m, nodeproto.MachineDiagnose, "devices-diagnosis.deadline", "devices-diagnosis.offline", "devices-diagnosis.node_outdated")
+}
+
+func machineReadReady(w http.ResponseWriter, m *Machine, capability, deadline, offline, outdated string) bool {
 	m.mu.Lock()
 	reachable := m.online || m.warmLocked(time.Now())
-	info := m.info
+	info, detail := m.info, m.err
 	m.mu.Unlock()
 	if !reachable {
-		writeErrCode(w, http.StatusServiceUnavailable, devicewire.CodeMachineOffline, i18n.Err("devices-diagnosis.offline", i18n.Args{"name": m.name()}))
+		if proto.MachineStatusTimedOut(detail) {
+			writeErrCode(w, http.StatusGatewayTimeout, devicewire.CodeDeadline, i18n.Err(deadline, i18n.Args{"name": m.name()}))
+		} else {
+			writeErrCode(w, http.StatusServiceUnavailable, devicewire.CodeMachineOffline, i18n.Err(offline, i18n.Args{"name": m.name()}))
+		}
 		return false
 	}
-	if !nodeHas(info, nodeproto.MachineDiagnose) {
-		writeErrCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.Err("devices-diagnosis.node_outdated"))
+	if !nodeHas(info, capability) {
+		writeErrCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.Err(outdated))
 		return false
 	}
 	return true
@@ -136,11 +145,11 @@ func (d *Devices) writeDiagnosisCallErr(w http.ResponseWriter, m *Machine, op st
 	var coded *rpc.Error
 	errors.As(err, &coded)
 	switch {
-	case isOffline(err):
+	case isOffline(err) && apierr.NodeCode(err) != "node_reconnecting":
 		writeErrCode(w, http.StatusServiceUnavailable, devicewire.CodeMachineOffline, i18n.Err("devices-diagnosis.offline", i18n.Args{"name": m.name()}))
 	case coded != nil && (coded.Code == proto.CodeNodeOutdated || strings.HasPrefix(coded.Message, "unknown method")):
 		writeErrCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.Err("devices-diagnosis.node_outdated"))
-	case errors.Is(err, context.DeadlineExceeded) || coded != nil && coded.Message == context.DeadlineExceeded.Error():
+	case apierr.NodeCode(err) == "timeout":
 		writeErrCode(w, http.StatusGatewayTimeout, devicewire.CodeDeadline, i18n.Err("devices-diagnosis.deadline", i18n.Args{"name": m.name()}))
 	default:
 		d.logf("[%s] %s: %v", m.cfg.ID, op, err)

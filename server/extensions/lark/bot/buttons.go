@@ -88,9 +88,15 @@ func (s *Service) handleCardAction(ctx context.Context, payload []byte) ([]byte,
 	}
 	operator := ev.Event.Operator.OpenID
 	ownerID := s.cfg.identity.OwnerOpenID()
-	if operator == "" || ownerID == "" || operator != ownerID {
-		// The clicker is not the paired owner: do not report a press at all.
+	chatID := ev.Event.Context.OpenChatID
+	if operator == "" || ownerID == "" || operator != ownerID || chatID == "" {
+		// The clicker is not the paired owner, or the card chat is missing: do not report a press.
 		return toast("warning", s.message("owner_only")), nil
+	}
+	if !s.chatAllowsPress(chatID) {
+		// Not the owner's private chat and not an enabled group. Missing host projection denies
+		// rather than guessing whether a group is allowed.
+		return toast("warning", s.message("chat_not_allowed")), nil
 	}
 
 	token := stringValue(ev.Event.Action.Value["token"])
@@ -113,8 +119,9 @@ func (s *Service) handleCardAction(ctx context.Context, payload []byte) ([]byte,
 		Confirmed:    confirmed,
 	})
 	if err != nil {
-		// The call failed: answering 500 lets the platform redeliver; the host's one-time action keeps it safe.
-		return nil, err
+		// A failed or timed-out press may already have counted. Ack normally so the platform does not
+		// redeliver the same click; tell the owner to check the App.
+		return toast("warning", s.message("press_check_app")), nil
 	}
 
 	text := strings.TrimSpace(res.Text)
@@ -130,13 +137,30 @@ func (s *Service) handleCardAction(ctx context.Context, payload []byte) ([]byte,
 		return toast("success", text), nil
 	case wire.ChannelPressStatusOver:
 		s.clearConfirm(key)
-		return toast("info", text), nil
+		if strings.TrimSpace(res.Text) == "" {
+			text = s.message("card_ended")
+		}
+		return s.overResponse(ctx, messageID, text), nil
 	case wire.ChannelPressStatusRefused:
 		// Keep the armed confirmation and the buttons; the host says this press did not count.
 		return toast("warning", text), nil
 	default:
 		return toast("info", text), nil
 	}
+}
+
+// chatAllowsPress verifies the card's chat against the host projection. The owner DM is identified by
+// the host-provided chat id; every other chat is a group and must be enabled by the host policy. The card
+// callback has no documented chat-type field, so without the owner chat id or an enabled-group projection
+// the plugin denies and never guesses.
+func (s *Service) chatAllowsPress(chatID string) bool {
+	if s.cfg.identity == nil {
+		return false
+	}
+	if ownerChat := s.cfg.identity.OwnerChatID(); ownerChat != "" && chatID == ownerChat {
+		return true
+	}
+	return s.cfg.identity.GroupAllowed(chatID)
 }
 
 // press bounds the host call like receive, so a stuck host cannot hold the event loop or block later messages.
@@ -197,5 +221,34 @@ func toast(kind, content string) []byte {
 	raw, _ := json.Marshal(map[string]any{
 		"toast": map[string]string{"type": kind, "content": content},
 	})
+	return raw
+}
+
+// overResponse answers an "over" press: the button-free card keeps the stored
+// question under the ending, in the same "ending\n\nbody" shape the hub sends
+// with channel.edit. Without a stored body (old receipt, read failure/timeout)
+// it answers with the toast only and never replaces the card. The receipt is
+// only read here: a press can arrive while send is still persisting the
+// attachments that follow the card, and Feishu may deliver a press again.
+func (s *Service) overResponse(ctx context.Context, messageID, ending string) []byte {
+	body := s.cardTextForMessage(ctx, messageID)
+	if body == "" {
+		return toast("info", ending)
+	}
+	card, err := renderCard(ending+"\n\n"+body, nil)
+	if err != nil {
+		return toast("info", ending)
+	}
+	return toastWithCard("info", ending, card)
+}
+
+// toastWithCard answers a card callback with both a toast and the replacement
+// card (CardPayload "raw"), mirroring the built-in botcard.CardResponse encoding.
+func toastWithCard(kind, content, cardJSON string) []byte {
+	resp := map[string]any{"toast": map[string]string{"type": kind, "content": content}}
+	if cardJSON != "" {
+		resp["card"] = map[string]any{"type": "raw", "data": json.RawMessage(cardJSON)}
+	}
+	raw, _ := json.Marshal(resp)
 	return raw
 }

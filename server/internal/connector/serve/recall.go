@@ -89,6 +89,19 @@ func (w *recallRuns) do(id string, run func() RecallDoResult) RecallDoResult {
 	cur := &recallRun{done: make(chan struct{})}
 	w.runs[id] = cur
 	w.mu.Unlock()
+
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		cur.res = RecallDoResult{Status: RecallUnknown, Error: "recall panicked"}
+		w.mu.Lock()
+		delete(w.runs, id)
+		w.mu.Unlock()
+		close(cur.done)
+	}()
+
 	cur.res = run()
 	w.mu.Lock()
 	if cur.res.Status == RecallDone || cur.res.Status == RecallAlreadyRecalled {
@@ -101,6 +114,7 @@ func (w *recallRuns) do(id string, run func() RecallDoResult) RecallDoResult {
 		delete(w.runs, id)
 	}
 	w.mu.Unlock()
+	completed = true
 	close(cur.done)
 	return cur.res
 }

@@ -31,6 +31,7 @@ func TestOnboardPresetValueValidationAndJSON(t *testing.T) {
 	for _, value := range []assistantwire.OnboardPresetValue{
 		{},
 		{Kind: "unknown"},
+		assistantwire.OnboardPresetUnset(),
 		{Kind: assistantwire.OnboardPresetValueText},
 		{Kind: assistantwire.OnboardPresetValueText, Text: "sandbox", Boolean: true},
 		{Kind: assistantwire.OnboardPresetValueBoolean, Text: "true"},

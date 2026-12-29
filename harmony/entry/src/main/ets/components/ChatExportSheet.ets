@@ -121,8 +121,17 @@ export struct ChatExportSheet {
             return { clarifyMessage: tr('harmony_share_empty') };
           }
           const fileData = pngUri
-            ? buildFileSharedData(uniformTypeDescriptor.UniformDataType.PNG, pngUri, snapshotTitle, '', appBundleName)
+            ? await buildFileSharedData(uniformTypeDescriptor.UniformDataType.PNG, pngUri, snapshotTitle, '', appBundleName)
             : undefined;
+          if (!shareCurrent()) {
+            if (capturedPath) {
+              try { await fileIo.unlink(capturedPath); } catch (err) {
+                const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+                console.warn('cleanup:export_share_stale_unlink', typeof code === 'number' ? code : 0);
+              }
+            }
+            return { clarifyMessage: tr('harmony_share_empty') };
+          }
           if (fileData) return { data: fileData };
           if (capturedPath) {
             try { await fileIo.unlink(capturedPath); } catch (err) {
@@ -815,17 +824,21 @@ export struct ChatExportSheet {
               .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs })
           }
 
-          Scroll() {
-            Column() {
-              this.shareCardCanvas()
+          Stack({ alignContent: Alignment.Bottom }) {
+            Scroll() {
+              Column() {
+                this.shareCardCanvas()
+              }
+              .width('100%')
+              .padding({ bottom: Tokens.spaceL })
             }
             .width('100%')
-            .padding({ bottom: Tokens.spaceL })
+            .height('100%')
+            .scrollBar(BarState.Auto)
+            this.bottomScrollFade(Colors.sheetBackgroundTransparent, Colors.sheetBackground)
           }
           .width('100%')
           .layoutWeight(1)
-          .scrollBar(BarState.Auto)
-          .overlay(this.bottomScrollFade(Colors.sheetBackgroundTransparent, Colors.sheetBackground), { align: Alignment.Bottom })
 
           Button({ type: ButtonType.Capsule }) {
             Row({ space: Tokens.spaceXs }) {
@@ -927,30 +940,35 @@ export struct ChatExportSheet {
           .width('100%')
           .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs })
 
-          Scroll() {
-            Text(this.exported.markdown)
-              .fontSize(Tokens.typeSize('codeBlock', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('codeBlock'))
-              .maxFontScale(Tokens.typeMaxScale('codeBlock'))
-              .fontFamily('monospace')
-              .lineHeight(Tokens.typeLineHeightVp('codeBlock', this.env.fontScale, this.env.isCompactSlab))
-              .fontColor(Colors.ink)
-              .width('100%')
-              .copyOption(CopyOptions.LocalDevice)
-              .id('export.preview.text')
+          Stack({ alignContent: Alignment.Bottom }) {
+            Scroll() {
+              Text(this.exported.markdown)
+                .fontSize(Tokens.typeSize('codeBlock', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('codeBlock'))
+                .maxFontScale(Tokens.typeMaxScale('codeBlock'))
+                .fontFamily('monospace')
+                .lineHeight(Tokens.typeLineHeightVp('codeBlock', this.env.fontScale, this.env.isCompactSlab))
+                .fontColor(Colors.ink)
+                .width('100%')
+                .copyOption(CopyOptions.LocalDevice)
+                .id('export.preview.text')
+            }
+            .width('100%')
+            .height('100%')
+            .padding(Tokens.spaceL)
+            .scrollBar(BarState.Auto)
+            this.bottomScrollFade(Colors.codeSurfaceTransparent, Colors.codeSurface)
           }
           .width('100%')
           .layoutWeight(1)
-          .padding(Tokens.spaceL)
           .backgroundColor(Colors.codeSurface)
           .borderRadius(Tokens.radiusCard)
+          .clip(true)
           .border({
             width: PhoneStyle.surfaceEdgeWidth(0.5),
             color: Colors.hairlineGlass,
             radius: Tokens.radiusCard
           })
-          .scrollBar(BarState.Auto)
-          .overlay(this.bottomScrollFade(Colors.codeSurfaceTransparent, Colors.codeSurface), { align: Alignment.Bottom })
 
           Row({ space: Tokens.spaceS }) {
             Button({ type: ButtonType.Capsule }) {

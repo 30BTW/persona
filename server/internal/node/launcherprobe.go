@@ -30,11 +30,6 @@ const probeMarker = nodekit.LauncherProbeMarker
 const probeEnv = nodekit.LauncherProbeEnv
 const probeShellEnv = nodekit.LauncherProbeShellEnv
 
-// errProbeUnseen means a completed probe saw no agent: the launcher is undefined or never reached a stub.
-// It provides no evidence of the launcher's agent or profile; starts must not infer either from its name.
-// The sentinel lives in usagequota so the quota answer rule can classify it without importing the node root.
-var errProbeUnseen = usagequota.ErrProbeUnseen
-
 // probeScript runs launcher `name` with the agents stubbed; a file for it is reported, not run (pathlaunchers.go).
 func probeScript(name string, args ...string) string {
 	if runtime.GOOS == "windows" {
@@ -112,7 +107,7 @@ func shellEnvProbe(ctx context.Context) (Probe, error) {
 	}
 	p, _ := parseProbe(string(out))
 	if p.Shell == nil {
-		return Probe{}, errProbeUnseen
+		return Probe{}, usagequota.ErrProbeUnseen
 	}
 	return p, nil
 }
@@ -163,7 +158,7 @@ func (n *Node) launcherProbeCached(ctx context.Context, name string) (proto.Laun
 			p, err := n.keptProbe(ctx, name)
 			if err != nil {
 				d := proto.LauncherDetail{Error: err.Error()}
-				if errors.Is(err, errProbeUnseen) {
+				if errors.Is(err, usagequota.ErrProbeUnseen) {
 					d.Agent = n.agentKindOf(name, "") // discovery only; starts must check Error
 				}
 				return d, "", "", err
@@ -223,10 +218,10 @@ func (n *Node) launcherProbe(ctx context.Context, name string, args ...string) (
 		return withSettingsEnv(sp, n.home), nil
 	}
 	if !ok && !listed {
-		return Probe{}, nodekit.NotReady(errProbeUnseen) // it may be a launcher added in Persona, not one of the shell's
+		return Probe{}, nodekit.NotReady(usagequota.ErrProbeUnseen) // it may be a launcher added in Persona, not one of the shell's
 	}
 	if !ok {
-		return Probe{}, errProbeUnseen
+		return Probe{}, usagequota.ErrProbeUnseen
 	}
 	return withSettingsEnv(p, n.home), nil
 }

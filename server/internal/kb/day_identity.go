@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 // DayIdentity is archive metadata for a single coherent day read. It is internal
@@ -17,10 +19,22 @@ type DayIdentity struct {
 }
 
 type MessageIdentity struct {
-	Ref       string
-	At        time.Time
-	Mine      bool
-	Ambiguous bool // indistinguishable lines or receipts must not use text fallback
+	Ref        string
+	At         time.Time
+	Mine       bool
+	AuthorType kbwire.SourceAuthorType
+	Ambiguous  bool // indistinguishable lines or receipts must not use text fallback
+}
+
+// sourceArchivedAuthorType admits only source-reported author classes (human, bot, app).
+// agent_on_behalf is reserved for the platform's own sent-as-user ledger and is never accepted from connectors.
+func sourceArchivedAuthorType(t kbwire.SourceAuthorType) kbwire.SourceAuthorType {
+	switch t {
+	case kbwire.SourceAuthorHuman, kbwire.SourceAuthorBot, kbwire.SourceAuthorApp:
+		return t
+	default:
+		return ""
+	}
 }
 
 // DayWithIdentity reads a day and its receipt metadata under the archive locks.
@@ -55,18 +69,41 @@ func (e *Engine) DayWithIdentity(chatID, day string) (msgs []DayMessage, prev, n
 			return
 		}
 	}
-	msgs, prev, next, err = e.Day(chatID, day)
+	msgs, prev, next, err = e.readDayFiles(chatID, day)
 	if err != nil {
 		return
 	}
-	r, err := s.receipts(c.Source, c.SourceID, chatID)
+	rv, err := s.receiptView(c.Source, c.SourceID, chatID)
 	if err != nil {
 		return
 	}
-	identity = DayIdentity{Chat: &c, Zone: zone, Messages: map[int]MessageIdentity{}}
+	identity = DayIdentity{Chat: &c, Zone: zone, Messages: applyDayReceiptView(msgs, day, zone, rv)}
+	return
+}
+
+// ClearUnreconciledOwnerHuman clears author_type="human" on owner-account messages (Mine=true)
+// when the platform sent-as-user ledger is unavailable, so callers cannot mistake an unreconciled
+// agent_on_behalf message for a verified human message. Non-owner human, bot, and app records stay intact.
+func ClearUnreconciledOwnerHuman(msgs []DayMessage, identity DayIdentity) {
+	for i := range msgs {
+		if msgs[i].AuthorType != kbwire.SourceAuthorHuman {
+			continue
+		}
+		if id, ok := identity.Messages[msgs[i].N]; ok && id.Mine {
+			msgs[i].AuthorType = ""
+		}
+	}
+}
+
+// applyDayReceiptView attaches uniquely matched receipt identities and verified author_type values onto msgs.
+// Ambiguous lines or receipts stay unmarked and never guess from message text.
+func applyDayReceiptView(msgs []DayMessage, day string, zone *time.Location, rv receiptView) map[int]MessageIdentity {
+	matched := map[int]MessageIdentity{}
 	// The time remains separate from the body hash so re-zoning needs no receipt rewrite.
 	byLine := map[string][]int{}
-	for _, m := range msgs {
+	indexByN := make(map[int]int, len(msgs))
+	for i, m := range msgs {
+		indexByN[m.N] = i
 		if len(m.Text) < 6 || m.Text[5] != ' ' {
 			continue
 		}
@@ -74,25 +111,32 @@ func (e *Engine) DayWithIdentity(chatID, day string) (msgs []DayMessage, prev, n
 		byLine[key] = append(byLine[key], m.N)
 	}
 	byReceipt := map[string][]MessageIdentity{}
-	for ref, line := range r.Lines {
-		at, exists := r.IDs[ref]
-		if !exists || line.Hash == "" || at.In(zone).Format("2006-01-02") != day {
-			continue
+	rv.eachLine(func(ref string, at time.Time, line messageReceiptLine) {
+		if line.Hash == "" || at.In(zone).Format("2006-01-02") != day {
+			return
 		}
 		key := at.In(zone).Format("15:04 ") + line.Hash
-		byReceipt[key] = append(byReceipt[key], MessageIdentity{Ref: ref, At: at, Mine: line.Mine})
-	}
+		byReceipt[key] = append(byReceipt[key], MessageIdentity{
+			Ref:        ref,
+			At:         at,
+			Mine:       line.Mine,
+			AuthorType: sourceArchivedAuthorType(line.AuthorType),
+		})
+	})
 	for key, ns := range byLine {
 		refs := byReceipt[key]
 		if len(ns) > 1 || len(refs) > 1 {
 			for _, n := range ns {
-				identity.Messages[n] = MessageIdentity{Ambiguous: true}
+				matched[n] = MessageIdentity{Ambiguous: true}
 			}
 		} else if len(refs) == 1 {
-			identity.Messages[ns[0]] = refs[0]
+			matched[ns[0]] = refs[0]
+			if idx, ok := indexByN[ns[0]]; ok && refs[0].AuthorType != "" {
+				msgs[idx].AuthorType = refs[0].AuthorType
+			}
 		}
 	}
-	return
+	return matched
 }
 
 func receiptBodyHash(body string) string {

@@ -594,7 +594,7 @@ func (s *Service) stuckSignalHolds(ctx context.Context, g superviseSignal) bool 
 }
 
 func (s *Service) deadlineHeld(t Todo) bool {
-	a, readable, has := s.askCopyReadable(t.ID)
-	return !readable || has && decisionOpen(&a, t) || t.WaitState != nil && t.WaitState.WaitingOn == "user" ||
+	a, readable, has := s.accept.Read(t.ID)
+	return !readable || has && a.Open(taskFacts(t)) || t.WaitState != nil && t.WaitState.WaitingOn == "user" ||
 		taskapp.OwnerActionHeld(t.Supervision.state(t)) || t.Supervision.parking() != nil
 }

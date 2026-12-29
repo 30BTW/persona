@@ -611,8 +611,9 @@ test('Wave 73: runtime async meeting race, dispatchXiaoYiRoute owner-scoping & A
   // 1. Runtime execution of real ClientModel widget-meeting owner/epoch methods
   const clientSrc = readText('ets/models/ClientModel.ets');
   const mStart = clientSrc.indexOf('  widgetMeetings: Object[] = [];');
-  const mEnd = clientSrc.indexOf('  private generation: number = 0;', mStart);
-  assert.ok(mStart > 0 && mEnd > mStart);
+  const updateStart = clientSrc.indexOf('  updateWidgetMeetings(', mStart);
+  const mEnd = clientSrc.indexOf('\n  }', updateStart) + 4;
+  assert.ok(mStart > 0 && updateStart > mStart && mEnd > updateStart);
   let syncCalls = 0;
   const Harness = new Function('scheduleWidgetSnapshotSync', stripTypeScriptTypes(
     `class Harness {\n  detached = false;\n  demo = false;\n  profile = { id: 'hub-a', manager: 'mgr-1' };\n  context = {};\n${clientSrc.slice(mStart, mEnd)}\n}`,

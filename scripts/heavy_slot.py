@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import random
 import shlex
@@ -157,15 +158,38 @@ def host_config(directory):
     return config
 
 
+def is_ascii_digits(text):
+    return bool(text) and text.isascii() and text.isdigit()
+
+
+def is_finite_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(float(value))
+    except OverflowError:
+        return False
+
+
+def parse_ascii_uint(text):
+    if not is_ascii_digits(text):
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
 def slot_count(kind, env, config):
     """How many slots a kind, or TOTAL, has: its variable, else the machine's config, else the default."""
     name = f"PERSONA_HEAVY_SLOTS_{kind.upper()}"
     raw = env.get(name, "").strip()
     if not raw:
         return config.get(kind, 0 if kind == TOTAL else default_count(kind))
-    if not raw.isdigit():
+    parsed = parse_ascii_uint(raw)
+    if parsed is None:
         raise SettingError(f"{name} must be a whole number of slots (0: no limit), not {raw!r}")
-    return int(raw)
+    return parsed
 
 
 def read_proc(name):
@@ -178,21 +202,29 @@ def memory_gib():
     try:
         fields = dict(line.split(":", 1) for line in read_proc("meminfo").splitlines())
         return tuple(int(fields[name].split()[0]) / 2**20 for name in ("MemTotal", "MemAvailable"))
-    except (OSError, KeyError, ValueError):
+    except (OSError, KeyError, ValueError, OverflowError):
         return None
 
 
 def cpu_times():
     """(idle, total) time of all cores since boot; waiting for I/O is idle, guest time is already part of user."""
-    times = [int(value) for value in read_proc("stat").split("\n", 1)[0].split()[1:9]]
+    fields = read_proc("stat").split("\n", 1)[0].split()
+    if not fields or fields[0] != "cpu":
+        raise ValueError("missing cpu summary line")
+    times = [int(value) for value in fields[1:9]]
+    if len(times) < 5:
+        raise ValueError("truncated cpu summary line")
     return times[3] + times[4], sum(times)
 
 
 def cpu_percent():
-    """How busy the machine's cores are over the next CPU_SAMPLE_SECONDS; the load average lags by a minute."""
-    idle, total = cpu_times()
-    time.sleep(CPU_SAMPLE_SECONDS)
-    idle_after, total_after = cpu_times()
+    """How busy the machine's cores are over the next CPU_SAMPLE_SECONDS; None when /proc/stat is unreadable."""
+    try:
+        idle, total = cpu_times()
+        time.sleep(CPU_SAMPLE_SECONDS)
+        idle_after, total_after = cpu_times()
+    except (OSError, ValueError):
+        return None
     return 100 * (1 - (idle_after - idle) / max(1, total_after - total))
 
 
@@ -211,7 +243,7 @@ def load_limits(env):
             value = float(raw) if raw else default
         except ValueError:
             value = -1.0
-        if not 0 <= value <= highest:
+        if not (math.isfinite(value) and 0 <= value <= highest):
             raise SettingError(f"PERSONA_HEAVY_SLOTS_LOAD_{name} must be a number"
                                f"{' up to 100' if highest == 100 else ''}, not {raw!r}")
         limits.append(value)
@@ -226,7 +258,7 @@ def wait_timeout(env):
         value = float(raw)
     except ValueError:
         value = -1.0
-    if not 0 <= value < float("inf"):
+    if not (math.isfinite(value) and value >= 0):
         raise SettingError(f"PERSONA_HEAVY_SLOT_TIMEOUT must be a number of seconds, not {raw!r}")
     return value
 
@@ -252,13 +284,15 @@ def ticket_path(directory, kind, number):
 
 
 def alive(pid):
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
-    except OSError:
+    except (OSError, OverflowError):
         return False
     return True
 
@@ -268,13 +302,18 @@ def held_kinds(env):
     kinds = {}
     for item in env.get(HELD, "").split(","):
         kind, _, pid = item.strip().partition(":")
-        if kind in CORES_PER_SLOT and pid.isdigit() and alive(int(pid)):
-            kinds[kind] = int(pid)
+        parsed = parse_ascii_uint(pid) if kind in CORES_PER_SLOT else None
+        if parsed is not None and parsed > 0 and alive(parsed):
+            kinds[kind] = parsed
     return kinds
 
 
 def with_held(env, kind):
-    items = [item for item in env.get(HELD, "").split(",") if item.strip() and not item.startswith(kind + ":")]
+    items = []
+    for item in env.get(HELD, "").split(","):
+        stripped = item.strip()
+        if stripped and not stripped.startswith(kind + ":"):
+            items.append(stripped)
     return {**env, HELD: ",".join(items + [f"{kind}:{os.getpid()}"])}
 
 
@@ -298,7 +337,8 @@ def locked_by(path):
         return None  # closing the descriptor releases the probe's lock
     except BlockingIOError:
         try:
-            return json.loads(os.pread(fd, 4096, 0).decode() or "{}")
+            record = json.loads(os.pread(fd, 4096, 0).decode() or "{}")
+            return record if isinstance(record, dict) else {}
         except (OSError, ValueError):
             return {}
     finally:
@@ -313,7 +353,7 @@ def numbered(directory, prefix, suffix=""):
         return []
     middles = (name[len(prefix):len(name) - len(suffix)] for name in names
                if name.startswith(prefix) and name.endswith(suffix))
-    return sorted(int(middle) for middle in middles if middle.isdigit())
+    return sorted(parsed for middle in middles if (parsed := parse_ascii_uint(middle)) is not None)
 
 
 def tickets(directory, kind):
@@ -339,17 +379,22 @@ def no_room(directory, kind, counts, load):
     """Why one more command of the kind may not start by load now; None when it may. Below the fixed counts only the
     memory can hold it up."""
     cpu_ceiling, memory_floor = load
-    _, available = memory_gib()
+    mem = memory_gib()
+    if mem is None:
+        return "available memory could not be read"
+    _, available = mem
     if available < memory_floor:
         return f"{available:.1f} GiB of memory available, under the {memory_floor:.1f} GiB floor"
     builds = running(directory)
     builds[TOTAL] = [record for found in builds.values() for record in found]
     if all(not count or len(builds[name]) < count for name, count in counts.items()):
         return None
-    starts = [record.get("since") or 0 for record in builds[TOTAL]]
-    if 0 <= time.time() - max(starts) < ADMISSION_GAP_SECONDS:
+    starts = [float(since) for record in builds[TOTAL] if is_finite_number(since := record.get("since"))]
+    if 0 <= time.time() - max(starts, default=0) < ADMISSION_GAP_SECONDS:
         return f"a heavy build started less than {ADMISSION_GAP_SECONDS}s ago"
     cpu = cpu_percent()
+    if cpu is None:
+        return "CPU usage could not be read"
     if cpu > cpu_ceiling:
         return f"CPU {cpu:.0f}% busy, over the {cpu_ceiling:g}% ceiling"
     return None
@@ -433,7 +478,8 @@ def acquire(directory, kind, env, timeout, command, nested, load):
                     record_holder(fd, kind, command)
                 held = taken
                 return held, (time.monotonic() - start if announced else 0.0), None
-            busy = f"{sum(map(len, running(directory).values())) if load else limits[full]} busy"
+            busy = (f"{sum(map(len, running(directory).values()))} busy" if load
+                    else f"{limits[full]} busy" if full in limits else "earlier calls in line")
             left = start + (0 if nested else timeout) - time.monotonic()
             if left <= 0:
                 across = " across all kinds" if full == TOTAL else ""
@@ -629,8 +675,13 @@ def run(kind, command, env=None):
         return EXIT_TIMEOUT
     if waited:
         note(f"got {ARTICLE[kind]} {kind} slot after {duration(waited)}")
-    if kind == "go" and config.get("go_partitions_max") and not env.get(PARTITIONS_MAX, "").strip():
-        env[PARTITIONS_MAX] = str(config["go_partitions_max"])
+    if kind == "go":
+        try:
+            config = host_config(directory)
+        except SettingError:
+            pass  # keep the last valid config if config.json is mid-write
+        if config.get("go_partitions_max") and not env.get(PARTITIONS_MAX, "").strip():
+            env[PARTITIONS_MAX] = str(config["go_partitions_max"])
     return supervise(command, with_held(env, kind), fds)
 
 
@@ -647,8 +698,12 @@ def status(env=None):
     print(f"slots in {directory} ({cores()} cores)")
     load = load_limits(env)
     if load:
-        print(f"load: CPU {cpu_percent():.0f}% busy (ceiling {load[0]:g}%), "
-              f"{memory_gib()[1]:.1f} GiB of memory available (floor {load[1]:.1f} GiB)")
+        cpu = cpu_percent()
+        mem = memory_gib()
+        cpu_text = f"CPU {cpu:.0f}% busy" if cpu is not None else "CPU usage unreadable"
+        mem_text = f"{mem[1]:.1f} GiB of memory available" if mem is not None else "available memory unreadable"
+        print(f"load: {cpu_text} (ceiling {load[0]:g}%), "
+              f"{mem_text} (floor {load[1]:.1f} GiB)")
     elif env.get("PERSONA_HEAVY_SLOTS_LOAD", "").strip() == "1":
         print("load: cannot be read on this system, so go and web have fixed counts")
     for kind in (LOAD, TOTAL, *CORES_PER_SLOT):
@@ -683,7 +738,11 @@ def locked_lines(files):
             continue
         if record is not None:
             since = record.get("since")
-            age = duration(time.time() - since) if isinstance(since, (int, float)) else "?"
+            if is_finite_number(since):
+                elapsed = time.time() - float(since)
+                age = duration(elapsed) if math.isfinite(elapsed) else "?"
+            else:
+                age = "?"
             lines.append(f"  {label}: pid {record.get('pid', '?')}, {age}, {record.get('command', '?')}")
     return lines
 

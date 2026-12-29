@@ -113,7 +113,18 @@ test('TodosInteractiveWidget ForEach key includes title, urgent, and dueLabel so
   assert.ok(forEachIdx > 0);
   const keyLineStart = source.indexOf('=> item.id', forEachIdx);
   const keyExpr = source.slice(keyLineStart, source.indexOf('\n', keyLineStart));
+  assert.match(keyExpr, /item\.renderId/, 'ForEach key must include item.renderId so revision updates re-render');
   assert.match(keyExpr, /item\.title/, 'ForEach key must include item.title so renamed todos re-render');
   assert.match(keyExpr, /item\.urgent/, 'ForEach key must include item.urgent so urgency badge/tint updates re-render');
   assert.match(keyExpr, /item\.dueLabel/, 'ForEach key must include item.dueLabel so due badge updates re-render');
+});
+
+test('TodosInteractiveWidget toggleTodo sends versioned intent when renderId is bound and refresh-only otherwise', () => {
+  const { inst, posted } = loadTodosWidget({});
+  inst.toggleTodo({ id: 't-1', title: 'New', done: false, urgent: false, dueLabel: '', renderId: 'rid-1' });
+  inst.toggleTodo({ id: 't-2', title: 'Old', done: false, urgent: false, dueLabel: '', renderId: '' });
+  assert.deepEqual(posted, [
+    { action: 'message', params: { op: 'toggle_todo', todoId: 't-1', done: true, renderId: 'rid-1' } },
+    { action: 'message', params: { op: 'refresh' } }
+  ]);
 });

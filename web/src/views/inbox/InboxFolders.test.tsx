@@ -5,10 +5,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { InboxItem } from "../../lib/inbox";
-import { resetFolderSettings } from "../../lib/inbox-folders";
+import { loadFolderSettings, resetFolderSettings } from "../../lib/inbox-folders";
 
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
-import { FolderBar, FolderSettingsDialog, MoveFolderDialog } from "./InboxFolders";
+import { FolderBar, FolderDialogHost, FolderSettingsDialog, MoveFolderDialog, openFolderDialog } from "./InboxFolders";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -109,5 +109,103 @@ describe("收件箱文件夹", () => {
     await flush();
     expect(JSON.parse(call("PUT", "/api/v1/inbox/folders")![1].body)).toEqual({ enabled: true, rules: "规则" });
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("deduplicates rapid Move clicks and does not close a replacement FolderDialogHost dialog when an earlier move settles", async () => {
+    let resolveMove!: () => void;
+    let putCount = 0;
+    fetcher.mockImplementation(async (url: string, init?: { method?: string; body?: string }) => {
+      if (url.startsWith("/api/v1/inbox?")) return { ok: true, status: 200, text: async () => JSON.stringify({ items }) };
+      if (url.endsWith("/folder") && init?.method === "PUT") {
+        putCount += 1;
+        await new Promise<void>((r) => { resolveMove = r; });
+        return { ok: true, status: 200, text: async () => JSON.stringify({ ...items[3], ...JSON.parse(init.body ?? "{}"), folder_by: "user" }) };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({}) };
+    });
+
+    act(() => root.render(<FolderDialogHost />));
+    try {
+      act(() => openFolderDialog(items[3]));
+      await flush();
+      const input = document.querySelector<HTMLInputElement>("input")!;
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      act(() => {
+        setValue.call(input, "work/new");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const moveBtn = button("移动")!;
+      act(() => {
+        moveBtn.click();
+        moveBtn.click();
+      });
+      expect(putCount).toBe(1);
+
+      // Cancel the first move dialog while PUT is in flight, then open for another item.
+      act(() => button("取消")!.click());
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      act(() => openFolderDialog(items[0]));
+      await flush();
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+
+      // When the first move settles, it must not close the second item's dialog.
+      await act(async () => { resolveMove(); });
+      await flush();
+      expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+    } finally {
+      const cancel = button("取消");
+      if (cancel) act(() => cancel.click());
+    }
+  });
+
+  it("deduplicates rapid Save clicks and ignores late onClose after FolderSettingsDialog unmounts", async () => {
+    let resolveSave!: () => void;
+    let putCount = 0;
+    fetcher.mockImplementation(async (url: string, init?: { method?: string }) => {
+      if (url === "/api/v1/inbox/folders" && init?.method === "PUT") {
+        putCount += 1;
+        await new Promise<void>((r) => { resolveSave = r; });
+        return { ok: true, status: 200, text: async () => JSON.stringify({ enabled: true, rules: "规则" }) };
+      }
+      if (url === "/api/v1/inbox/folders") {
+        return { ok: true, status: 200, text: async () => JSON.stringify({ enabled: false, rules: "" }) };
+      }
+      return { ok: true, status: 200, text: async () => JSON.stringify({}) };
+    });
+
+    const onClose = vi.fn();
+    act(() => root.render(<FolderSettingsDialog onClose={onClose} />));
+    await flush();
+    const saveBtn = button("保存")!;
+    act(() => {
+      saveBtn.click();
+      saveBtn.click();
+    });
+    expect(putCount).toBe(1);
+
+    // Unmount while save is still in flight; late settlement must not call onClose.
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => { resolveSave(); });
+    await flush();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("preserves unsaved FolderSettingsDialog edits when settings reload in the background", async () => {
+    const onClose = vi.fn();
+    act(() => root.render(<FolderSettingsDialog onClose={onClose} />));
+    await flush();
+    const area = document.querySelector<HTMLTextAreaElement>("textarea")!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    act(() => {
+      setValue.call(area, "my unsaved draft rules");
+      area.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(area.value).toBe("my unsaved draft rules");
+
+    // Background refresh emits a fresh settings snapshot.
+    await act(async () => { await loadFolderSettings(true); });
+    await flush();
+    expect(document.querySelector<HTMLTextAreaElement>("textarea")!.value).toBe("my unsaved draft rules");
   });
 });

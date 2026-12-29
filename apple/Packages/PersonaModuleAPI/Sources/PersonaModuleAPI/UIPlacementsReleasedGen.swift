@@ -65,6 +65,8 @@ public enum UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id: "core/conversation.rename", visibility: .more),
                     UIPlacementReleasedEntry(id: "core/conversation.terminal", visibility: .more),
                     UIPlacementReleasedEntry(id: "core/conversation.knowledge", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/conversation.find", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/conversation.context-details", visibility: .more),
                 ]
             ),
             "macos:regular": UIPlacementReleasedRegion(
@@ -274,6 +276,36 @@ public enum UIPlacementsReleasedGen {
                 countRule: .content,
                 entries: [
                     UIPlacementReleasedEntry(id: "core/navigation.conversation-row-direction-badge", visibility: .hidden),
+                ]
+            ),
+        ],
+        "core/navigation.sidebar-conversation-menu": [
+            "ios:compact": UIPlacementReleasedRegion(
+                regionId: "core/navigation.sidebar-conversation-menu",
+                scope: "ios:compact",
+                countRule: .overflow,
+                entries: [
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-mark-read", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-compact", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-clear", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-new-main", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-rename", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-archive", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-delete", visibility: .more),
+                ]
+            ),
+            "ios:regular": UIPlacementReleasedRegion(
+                regionId: "core/navigation.sidebar-conversation-menu",
+                scope: "ios:regular",
+                countRule: .overflow,
+                entries: [
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-mark-read", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-compact", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-clear", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-new-main", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-rename", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-archive", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/navigation.conversation-delete", visibility: .more),
                 ]
             ),
         ],
@@ -588,6 +620,7 @@ public enum UIPlacementsReleasedGen {
                 entries: [
                     UIPlacementReleasedEntry(id: "core/tasks.board-find", visibility: .pinned),
                     UIPlacementReleasedEntry(id: "core/tasks.open-detail", visibility: .pinned),
+                    UIPlacementReleasedEntry(id: "core/tasks.create", visibility: .pinned),
                 ]
             ),
             "ios:regular": UIPlacementReleasedRegion(
@@ -597,6 +630,29 @@ public enum UIPlacementsReleasedGen {
                 entries: [
                     UIPlacementReleasedEntry(id: "core/tasks.board-find", visibility: .pinned),
                     UIPlacementReleasedEntry(id: "core/tasks.open-detail", visibility: .pinned),
+                    UIPlacementReleasedEntry(id: "core/tasks.create", visibility: .pinned),
+                ]
+            ),
+        ],
+        "core/tasks.list-toolbar": [
+            "ios:compact": UIPlacementReleasedRegion(
+                regionId: "core/tasks.list-toolbar",
+                scope: "ios:compact",
+                countRule: .overflow,
+                entries: [
+                    UIPlacementReleasedEntry(id: "core/tasks.list-complete", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.list-delete", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.list-open", visibility: .more),
+                ]
+            ),
+            "ios:regular": UIPlacementReleasedRegion(
+                regionId: "core/tasks.list-toolbar",
+                scope: "ios:regular",
+                countRule: .overflow,
+                entries: [
+                    UIPlacementReleasedEntry(id: "core/tasks.list-complete", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.list-delete", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.list-open", visibility: .more),
                 ]
             ),
         ],
@@ -609,6 +665,11 @@ public enum UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id: "core/tasks.quiet", visibility: .more),
                     UIPlacementReleasedEntry(id: "core/tasks.handoff", visibility: .pinned),
                     UIPlacementReleasedEntry(id: "core/tasks.delete", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.edit", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.mark-seen", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.add-gate", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.rename", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.link-agent", visibility: .more),
                 ]
             ),
             "ios:regular": UIPlacementReleasedRegion(
@@ -619,6 +680,11 @@ public enum UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id: "core/tasks.quiet", visibility: .more),
                     UIPlacementReleasedEntry(id: "core/tasks.handoff", visibility: .pinned),
                     UIPlacementReleasedEntry(id: "core/tasks.delete", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.edit", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.mark-seen", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.add-gate", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.rename", visibility: .more),
+                    UIPlacementReleasedEntry(id: "core/tasks.link-agent", visibility: .more),
                 ]
             ),
         ],

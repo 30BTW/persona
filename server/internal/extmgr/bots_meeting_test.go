@@ -379,7 +379,7 @@ func TestBotMeetingEventValidationRejectsWrongAppAndStaleClient(t *testing.T) {
 		t.Fatalf("wrong app invite: %v", err)
 	}
 
-	// Stale client pointer (not matching current h.bots.api).
+	// Stale client pointer (not matching current h.bots.link.Client()).
 	staleClient := botport.New("cli_test", "s3cret", w.api.srv.URL)
 	validPayload := meetingInviteEvent("cli_test", "evt_stale_client", "call_2", "70002", "222", "Topic", "ou_me", "Owner")
 	if _, err := w.h.botEventFrom(w.ctx, validPayload, staleClient); err != nil {
@@ -526,7 +526,7 @@ func newMeetingConfigureWorld(t *testing.T, domain string) (*botWorld, *meetingC
 	eventually(t, 5*time.Second, "the bot's own info", func() bool {
 		h.bots.mu.Lock()
 		defer h.bots.mu.Unlock()
-		return h.bots.info.OpenID != ""
+		return h.bots.link.Info().OpenID != ""
 	})
 	return w, plat
 }

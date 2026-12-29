@@ -43,14 +43,16 @@ export struct ExtensionPage {
   @Local private env: NativeEnvironment = nativeEnvironment;
   @Local private paneWidth: number = 0;
   private bound: boolean = false;
+  private bindEpoch: number = 0;
 
   private isCompact(): boolean {
     return this.compact || this.env.isCompactSlab || Tokens.isCompactWidth(this.paneWidth);
   }
 
   aboutToAppear(): void { this.bindPage(); }
-  aboutToDisappear(): void { this.extensionUI.dispose(); this.bound = false; }
+  aboutToDisappear(): void { this.bindEpoch++; this.extensionUI.dispose(); this.bound = false; }
   private bindPage(): void {
+    this.bindEpoch++;
     this.extensionUI.setNavigationHandler((effect: ExtensionUINavigationEffect) => this.dispatchNavigation(effect));
     this.extensionUI.setUploadSpec(this.uploadSpec);
     this.extensionUI.setUploadPicker((spec: ExtensionUploadSpec) => this.pickUploadFiles(spec));
@@ -66,30 +68,53 @@ export struct ExtensionPage {
     try { return decodeURIComponent(leaf); } catch (_) { return leaf; }
   }
   private async pickUploadFiles(spec: ExtensionUploadSpec): Promise<ExtensionPickedFileSource[]> {
+    if (!this.bound || !this.authorized) return [];
     const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!host) return [];
+    const epoch = this.bindEpoch;
+    const isCurrent = (): boolean => this.bound && this.authorized && epoch === this.bindEpoch;
+    const maxSelect = Math.max(1, spec.maxFiles);
     const options = new picker.DocumentSelectOptions();
-    options.maxSelectNumber = Math.max(1, spec.maxFiles);
+    options.maxSelectNumber = maxSelect;
     const filters = buildDocumentPickerFilters(spec);
     if (filters.length > 0) options.fileSuffixFilters = filters;
     const uris = await new picker.DocumentViewPicker(host).select(options);
+    if (!isCurrent() || !Array.isArray(uris) || uris.length === 0) return [];
+    const bounded = uris.slice(0, maxSelect);
     const sources: ExtensionPickedFileSource[] = [];
-    for (const uri of uris) {
-      const info = await fileIo.stat(uri);
-      const size = Number.isSafeInteger(info.size) && info.size >= 0 ? info.size : 0;
+    for (const uri of bounded) {
+      if (!isCurrent()) return [];
+      if (typeof uri !== 'string' || !uri) continue;
+      const opened = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+      let size = 0;
+      try {
+        const info = await fileIo.stat(opened.fd);
+        size = Number.isSafeInteger(info.size) && info.size >= 0 ? info.size : 0;
+      } finally {
+        try { await fileIo.close(opened.fd); } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('cleanup:ext_upload_stat_close', typeof code === 'number' ? code : 0);
+        }
+      }
+      if (!isCurrent()) return [];
       const name = this.leafName(uri) || 'file';
       sources.push({
         name: name,
         size: size,
         readChunk: async (offset: number, length: number): Promise<ArrayBuffer> => {
+          if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length < 0) {
+            throw new Error('upload_read_failed');
+          }
+          if (length === 0) return new ArrayBuffer(0);
           const buffer = new ArrayBuffer(length);
           const file = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
           try {
             let filled = 0;
             while (filled < length) {
-              const part = new ArrayBuffer(length - filled);
-              const read = await fileIo.read(file.fd, part, { offset: offset + filled, length: length - filled });
-              if (read <= 0) throw new Error('upload_read_failed');
+              const remaining = length - filled;
+              const part = new ArrayBuffer(remaining);
+              const read = await fileIo.read(file.fd, part, { offset: offset + filled, length: remaining });
+              if (read <= 0 || read > remaining) throw new Error('upload_read_failed');
               new Uint8Array(buffer, filled, read).set(new Uint8Array(part, 0, read));
               filled += read;
             }
@@ -103,7 +128,7 @@ export struct ExtensionPage {
         }
       });
     }
-    return sources;
+    return isCurrent() ? sources : [];
   }
   private dispatchNavigation(effect: ExtensionUINavigationEffect): void {
     if (effect.kind === 'pop') {
@@ -114,7 +139,10 @@ export struct ExtensionPage {
   }
   @Monitor('active', 'authorized') activeChanged(): void {
     if (!this.bound) return;
-    if (!this.authorized) this.extensionUI.invalidateAuthorization();
+    if (!this.authorized) {
+      this.bindEpoch++;
+      this.extensionUI.invalidateAuthorization();
+    }
     this.extensionUI.setVisible(this.active && this.authorized);
   }
   @Monitor('refreshRevision') refreshRequested(): void { if (this.bound) this.extensionUI.refresh(); }
@@ -126,11 +154,17 @@ export struct ExtensionPage {
   }
   @Monitor('extensionUI.confirmationToken') confirmationChanged(): void {
     const token = this.extensionUI.confirmationToken;
-    if (!token || !this.active) return;
+    if (!token || !this.bound || !this.active || !this.authorized) return;
+    const epoch = this.bindEpoch;
     const message = this.extensionUI.confirmationText;
-    this.getUIContext().showAlertDialog({ title: this.extensionUI.confirmationTitle, message: message, cancel: () => this.extensionUI.confirmAction(token, false),
-      primaryButton: { value: tr('cancel'), action: () => this.extensionUI.confirmAction(token, false) },
-      secondaryButton: { value: tr('confirm'), action: () => this.extensionUI.confirmAction(token, true) } });
+    const reply = (approved: boolean): void => {
+      if (!this.bound || epoch !== this.bindEpoch) return;
+      if (approved && !this.authorized) return;
+      this.extensionUI.confirmAction(token, approved);
+    };
+    this.getUIContext().showAlertDialog({ title: this.extensionUI.confirmationTitle, message: message, cancel: () => reply(false),
+      primaryButton: { value: tr('cancel'), action: () => reply(false) },
+      secondaryButton: { value: tr('confirm'), action: () => reply(true) } });
   }
   @Monitor('model', 'context', 'extensionId', 'uiId', 'state', 'compact', 'inboxSources', 'healthIntake', 'conversationHost') inputChanged(): void {
     if (this.bound) this.bindPage();

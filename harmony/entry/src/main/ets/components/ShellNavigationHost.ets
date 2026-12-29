@@ -26,6 +26,7 @@ export struct ShellNavigationHost {
   @Param waitingPersonaCardsCount: number = 0;
   @Param waitingAgentCount: number = 0;
   @Param mainSelected: boolean = false;
+  @Param sidebarBottomVp: number = Tokens.listTail;
   @BuilderParam personaButton: () => void;
   @BuilderParam agentsButton: () => void;
   @BuilderParam expandButton: () => void;
@@ -54,7 +55,7 @@ export struct ShellNavigationHost {
       ListItemGroup() {
         this.widePlaces()
       }.backgroundColor(Color.Transparent)
-    }.width('100%').height('100%').backgroundColor(Colors.phoneDrawerSurface).padding({ left: 8, right: 8, bottom: Tokens.listTail })
+    }.width('100%').height('100%').backgroundColor(Colors.phoneDrawerSurface).padding({ left: 8, right: 8, bottom: this.sidebarBottomVp })
   }
 
   @Builder personaRail() {

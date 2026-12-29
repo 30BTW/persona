@@ -2646,7 +2646,7 @@ The way out is a shorter data directory (`PERSONA_HOME`) or manager directory (`
 **Linux**: `bwrap` (bubblewrap) + `systemd-run --user --scope` (`server/internal/extension/sandbox`):
 
 - New user, PID, network, IPC and UTS namespaces; system directories (`/usr`, `/bin`, `/lib*`, `/etc`, `/opt`) are read-only (one that is a symbolic link is bound only when it points into another system directory, as merged-usr's `/bin -> usr/bin` does; a link elsewhere, such as `/opt -> /data` on a data disk that also holds home directories, is left out and the hub logs it once, #31217), the sandbox's own root is read-only too, `/tmp` is a private empty directory, and **the home directory is invisible** (its path can't be written to either);
-  the package directory is read-only, while its own data directory (`PERSONA_EXTENSION_DATA`, also `HOME`) and run directory (`~/.persona/extensions/run/<id>/`: its HTTP socket, the proxy socket, and with `agent_runtimes` the socket that leads to the node's `runtime.sock`) are writable.
+  the package directory is read-only, while its own data directory (`PERSONA_EXTENSION_DATA`, also `HOME`) and run directory (`~/.persona/extensions/run/<id>/`: its HTTP socket, the proxy socket, and with `agent_runtimes` the socket that leads to the node's `runtime.sock`) are writable. Host bridges the extension is allowed to use are passed by their exact socket path only; each file is bind-mounted read-only without exposing its containing directory.
 - The network namespace has only loopback: the sandbox's first process is `personad __sandbox-run` (personad mounted read-only at `/run/persona/personad`), which forwards `127.0.0.1:3128` on the sandbox's own loopback to the proxy's
   unix socket, then runs the extension's program (stdin / stdout / stderr as-is, signals forwarded, exit code passed through). So any language's HTTP client works as long as it honors `HTTP(S)_PROXY` (Node's native `fetch` and `WebSocket` through `NODE_USE_ENV_PROXY`, set by the hub), with no SDK changes; only to reach local services on the hub machine you write `host.persona.internal`, not a loopback address ("Egress" above).
 - `systemd-run --user --scope` sets limits: `MemoryMax` (default 1024 MB), `MemorySwapMax=0`, `CPUQuota` (default 100%, i.e. one core). The manifest can request others:
@@ -2661,7 +2661,7 @@ The way out is a shorter data directory (`PERSONA_HOME`) or manager directory (`
   A probe that was cut short (its deadline, 10 seconds for the `bwrap` checks and 10 more for `systemd-run`, or killed by SIGKILL or SIGTERM, as on a very busy machine) says nothing about the machine; any other signal, such as a seccomp filter's SIGSYS or a crash, is an answer of no. This includes `systemd-run`: only one that answers no lets extensions run without a scope. The extension stays stopped with `status: starting`, `sandbox.active: false` and a reason saying the check is being retried; the manager probes again after 2 seconds, then at doubling intervals up to 30 seconds, one probe for all that wait, and starts it in the sandbox once a probe succeeds, with an `assistant_pages` event when it contributes UI. A probe that answers no ends the retries with the refusal below. The manager's start, lists, details and settings changes wait at most half a second for a probe; a slower one goes on in the background and the extension waits for it in the same way.
 
 **macOS**: `sandbox-exec`, with a profile that allows by default, then denies all outbound network (allowing only the hub proxy's local port and unix sockets in its own run directory), denies all writes (allowing only the data directory, run directory and `/dev`),
-and denies reading the home directory (allowing only the package, data and run directories). There is no network namespace, so the proxy uses a local TCP port plus credentials; there are no resource limits. Tested on macOS 27.2 on 2026-11-05: writing data works, writing / reading the home directory doesn't,
+and denies reading the home directory (allowing only the package, data and run directories). Approved host bridge sockets are allowed by their exact path only, not their containing directory. There is no network namespace, so the proxy uses a local TCP port plus credentials; there are no resource limits. Tested on macOS 27.2 on 2026-11-05: writing data works, writing / reading the home directory doesn't,
 only the proxy's port is reachable, direct connections to the internet fail, and a package placed under the home directory can still read itself.
   The paths the hub gives (package, data, run directory, the program itself) often pass through symlinks in the home directory (`~/.persona -> .persona` or the other way round): sandbox-exec treats reading the symlink itself as reading the home directory,
   so denying home-directory reads makes every path through it fail to open (`execvp … Operation not permitted`). The profile allows these directories by their real paths, then allows each symlink along the way individually (`literal`, which only lets it read where the link points;
@@ -3959,6 +3959,7 @@ When a request goes to the extension's own HTTP (the last row of the table above
 | `X-Persona-Device` | The id of the caller's credential: a device id; for a pairing token, `pair_<hash>`; for another extension, `extension:<extension id>`; empty for the master token |
 | `X-Persona-Role` | `full` (full-access devices, including pairing tokens and the master token), `extension` (another extension, which must have `extensions.call:<id>`). Read-only devices (`answer`) get a 403 before forwarding and never reach the extension |
 | `X-Persona-Lang` | The language the hub uses to answer this request (`zh-Hans` / `en` / `ja`): the request's `Accept-Language`, or the user's language if absent |
+| `X-Persona-Answerable-Calls` | Only on the selected voice provider's application WebSocket, when the assistant has an eligible call. See [Answering an assistant call](#answering-an-assistant-call). |
 
 - Extensions decide what to open to the caller based on these headers (the voice extension restricts by `X-Persona-Role`). Requests forwarded by older versions lack these headers; the extension decides how to treat them.
 - The master token (the hub's own command line, or clients still using the master token) is `full` as before, with an empty `X-Persona-Device`; to tell it apart, check whether that header is empty.
@@ -7377,6 +7378,30 @@ Full duplex: the phone continuously sends microphone audio (including silence); 
 This section is protocol 1. Voice-mode protocol 2 (spoken by the built-in voice extension from #3502; `start` includes `protocol: 2` and `target` binding the current chat, adding `run` / `link` frames, `resend` and target in `ready`; #3504 adds `ask`; from #3503 the extension also sends `clear` when the user interrupts; from #3505 it pauses the upstream while the bound conversation works, and `link` frames gain `paused` / `waking`; from #9290, feature `hold`, the app's `hold` frame pauses it at once while a system call is on hold, and `start` may say `surface: "call"`, which only the call's log uses) is in `docs/assistant/voice.md` section 3. Frames remain unchanged for clients not opting in; iOS only shows entry points for voice extensions whose `GET /info` reports `protocol` ≥2.
 The protocol 2 exception is feature `dictation` (#2083): `start{protocol: 2, mode: "dictation"}` has no `target`, opens one unbound text-only session per dictation, forwards only interim/final user transcripts, and discards generated replies. Its negotiation, refusal fallback and no-reconnect contract are in `docs/assistant/voice.md` ("Dictation").
 Both protocols may include `error.code`: `upstream_forbidden` (service rejected the key), `upstream_unavailable`, `upstream_failed` (disconnected, reconnect failed); the app treats unknown codes as absent.
+
+### Answering an assistant call
+
+The manager serving the upgrade discards incoming `X-Persona-*` headers. For a full-access app opening
+`GET /api/v1/extensions/{id}/ws` on the active voice contribution, it asks its own assistant for the calls the
+owner can answer. The same rule applies to every provider ID. Only calls still ringing or answered qualify.
+An answer more than five minutes old has expired. With no eligible calls the manager omits the header.
+Read-only devices, pairing tokens, other extensions, transcription, meeting audio and avatar sockets receive no call context.
+After forwarding or local fallback, the manager that actually serves the socket makes this decision from its own records.
+
+`X-Persona-Answerable-Calls` contains a UTF-8 JSON array encoded as unpadded URL-safe base64.
+The encoded value is at most 8192 bytes. Each element carries `call_id` and `conversation_id`, an optional
+RFC 3339 `answered_at`, and only the available speech fields `purpose`, `title`, `opening_line`, `reason`, `body`
+and `severity`. Several calls can overlap because the app supplies the ID only after the upgrade.
+The manager shortens text at Unicode character boundaries before encoding. It preserves every ID, conversation
+and answer time. If those alone cannot fit, it omits the header. Treat this information as private to the handshake.
+
+For a first `start` with protocol 2 and `mode: "call"`, match `call_id` against the header and require any
+nonempty `conversation_id` to match `target.session_id`. Check the answer age again at that frame.
+Use only the matching entry for speech, ignoring any `context_packet` supplied by the app.
+Reject a missing or invalid match with fatal `call_invalid`. Other modes ignore this header.
+A ringing call can be answered between upgrade and start. State is a snapshot at upgrade, so later state
+changes are not pushed to that socket. Each new call and each reconnect opens a new socket and gets a fresh snapshot.
+The provider has no lookup by call ID and needs no extra scope.
 
 ### `GET /models`
 

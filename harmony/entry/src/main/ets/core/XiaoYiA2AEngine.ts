@@ -1101,7 +1101,8 @@ export class XiaoYiA2AEngine {
             cErr.message === 'xiaoyi_needs_screen' ||
             cErr.message === 'xiaoyi_draft_too_long' ||
             cErr.message === 'xy2_capture_empty' ||
-            cErr.message === 'xiaoyi_recording_module_off'
+            cErr.message === 'xiaoyi_recording_module_off' ||
+            cErr.message === 'personal_todos_module_off'
           ) {
             const msg = this.bridge.formatError(cErr);
             const fallbackDest = capTarget === 'draft' ? 'share' : 'todos';
@@ -1208,6 +1209,8 @@ export class XiaoYiA2AEngine {
         extras['decisionKind'] = top.kind;
         extras['summary'] = top.summary || top.toolName || top.kind;
         extras['canApproveInline'] = target && validXiaoYiId(top.id) && top.id.length <= 128 && approvalPlan.kind === 'resolve';
+        if (top.createdAt) extras['createdAt'] = top.createdAt;
+        if (top.requiresReview) extras['requiresReview'] = true;
         if (summary.profileId) extras['profileId'] = summary.profileId;
         if (summary.managerId) extras['managerId'] = summary.managerId;
         sink.addArtifact(req.taskId, {
@@ -1587,7 +1590,8 @@ export class XiaoYiA2AEngine {
         return;
       }
       const message = this.bridge.formatError(err);
-      if (err.message === 'xiaoyi_needs_screen' || err.message === 'xiaoyi_unlock_required' || err.message === 'xiaoyi_recording_module_off') {
+      if (err.message === 'xiaoyi_needs_screen' || err.message === 'xiaoyi_unlock_required' || err.message === 'xiaoyi_recording_module_off' ||
+        err.message === 'personal_todos_module_off') {
         sink.updateStatus(req.taskId, A2ATaskState.REJECTED, message);
       } else if (isAuthError(err)) {
         sink.addArtifact(req.taskId, {

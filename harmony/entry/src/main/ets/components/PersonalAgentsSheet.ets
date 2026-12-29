@@ -11,6 +11,8 @@ import { PhoneIconButton, PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
 import { tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
+import { EditorRevision } from '../core/EditorRevision.ts';
+import { PersonalAgentReply } from '../core/PersonalAgentReply.ts';
 import { forwardTimestamp, makeForward } from '../core/ChatForwardWire';
 import {
   PERSONAL_AGENT_ACCOUNTS_UI,
@@ -48,6 +50,7 @@ import { ExtensionPage } from './ExtensionPage';
 import { PersonalAgentAttachmentView } from './PersonalAgentAttachmentView';
 import { PhoneChatForwardPicker } from './PhoneChatForward';
 import { ClientModel } from '../models/ClientModel';
+import type { MutationRecord, MutationStore } from '../models/MutationStore';
 import { PhoneChatForward } from '../models/PhoneChatForward';
 import { toastCenter } from '../models/ToastCenter';
 import { Wire } from '../models/Wire';
@@ -87,12 +90,21 @@ export struct PersonalAgentsSheet {
   @Local private pinSaving: boolean = false;
   @Local private removingFromList: boolean = false;
   private mounted: boolean = false;
+  private lastOwner?: ClientModel;
   private lastScope: string = '';
   private loadSerial: number = 0;
   private detailSerial: number = 0;
+  private sendSerial: number = 0;
+  private replyScope: string = '';
+  private replyOwner?: ClientModel;
+  private replyAttempt?: PersonalAgentReply;
+  private replyJournal?: MutationStore;
+  private replyReceipt?: MutationRecord;
+  private stopReplyReceipt?: () => void;
+  private replyVisible: boolean = false;
+  private readonly replyRevision: EditorRevision = new EditorRevision();
   private settingsSerial: number = 0;
   private prefsSerial: number = 0;
-  private sendSerial: number = 0;
   private busySerial: number = 0;
   private pinSerial: number = 0;
   private removeSerial: number = 0;
@@ -117,36 +129,96 @@ export struct PersonalAgentsSheet {
     }
   }
 
-  aboutToAppear(): void {
-    this.mounted = true;
-    this.lastScope = this.model.scope();
-    this.loading = false;
-    this.messagesLoading = false;
-    this.sending = false;
-    this.busySessionId = '';
-    this.pinSaving = false;
-    this.removingFromList = false;
+  private resetOwnerState(scope: string): void {
+    this.lastOwner = this.model;
+    this.lastScope = scope;
     this.pendingPinScope = '';
     this.pendingPinPrevious = undefined;
     this.loadSerial++;
     this.detailSerial++;
+    this.sendSerial++;
     this.settingsSerial++;
     this.prefsSerial++;
-    this.sendSerial++;
     this.busySerial++;
     this.pinSerial++;
     this.removeSerial++;
+    this.loading = false;
+    this.loadError = '';
+    this.sources = [];
+    this.sessions = [];
+    this.hiddenSessions = [];
+    this.releaseReply();
+    this.replyOwner = undefined;
+    this.replyScope = '';
+    this.replyRevision.reset();
+    this.activeSession = undefined;
+    this.messages = [];
+    this.messagesLoading = false;
+    this.replyDraft = '';
+    this.busySessionId = '';
+    this.settingsOpen = false;
+    this.settingsExtensionOpen = false;
+    this.accountPage = undefined;
+    this.prefs = parsePersonalAgentPrefs(undefined);
+    this.prefsHubBacked = true;
+    this.pinSaving = false;
+    this.removingFromList = false;
+  }
+
+  aboutToAppear(): void {
+    this.mounted = true;
+    this.replyVisible = true;
+    const scope = this.model.scope();
+    const drifted = this.lastOwner !== undefined && (this.model !== this.lastOwner || scope !== this.lastScope);
+    if (drifted) {
+      this.resetOwnerState(scope);
+    } else {
+      this.lastOwner = this.model;
+      this.lastScope = scope;
+      this.loading = false;
+      this.messagesLoading = false;
+      this.busySessionId = '';
+      this.pinSaving = false;
+      this.removingFromList = false;
+      this.pendingPinScope = '';
+      this.pendingPinPrevious = undefined;
+      this.loadSerial++;
+      this.detailSerial++;
+      this.sendSerial++;
+      this.settingsSerial++;
+      this.prefsSerial++;
+      this.busySerial++;
+      this.pinSerial++;
+      this.removeSerial++;
+      if (this.replyAttempt) {
+        const receipt = this.replyReceipt;
+        const journal = this.replyJournal;
+        const evicted = !!receipt && (receipt.state === 'pending' || receipt.state === 'unknown') &&
+          (!journal || journal.scopeRetired || journal.record(receipt.id) !== receipt);
+        if (!this.ownsReply(this.replyAttempt) || evicted) {
+          this.releaseReply();
+        } else {
+          this.sending = true;
+          this.observeReply(this.replyAttempt);
+        }
+      } else {
+        this.sending = false;
+      }
+    }
     this.loadAll().catch(() => undefined);
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
+    this.replyVisible = false;
+    this.stopReplyReceipt?.();
+    this.stopReplyReceipt = undefined;
     this.rollbackPendingPin(this.model.scope());
     this.loadSerial++;
     this.detailSerial++;
+    this.sendSerial++;
     this.settingsSerial++;
     this.prefsSerial++;
-    this.sendSerial++;
     this.busySerial++;
     this.pinSerial++;
     this.removeSerial++;
@@ -158,51 +230,27 @@ export struct PersonalAgentsSheet {
     this.removingFromList = false;
   }
 
+  @Monitor('activeSession')
+  replySessionChanged(): void {
+    if (!this.activeSession) this.releaseReply();
+  }
+
   @Monitor('model', 'model.profile', 'model.connected')
   onScopeChanged(): void {
     const scope = this.model.scope();
-    if (scope !== this.lastScope) {
-      this.lastScope = scope;
-      this.pendingPinScope = '';
-      this.pendingPinPrevious = undefined;
-      this.loadSerial++;
-      this.detailSerial++;
-      this.settingsSerial++;
-      this.prefsSerial++;
-      this.sendSerial++;
-      this.busySerial++;
-      this.pinSerial++;
-      this.removeSerial++;
-      this.loading = false;
-      this.loadError = '';
-      this.sources = [];
-      this.sessions = [];
-      this.hiddenSessions = [];
-      this.activeSession = undefined;
-      this.messages = [];
-      this.messagesLoading = false;
-      this.replyDraft = '';
-      this.sending = false;
-      this.busySessionId = '';
-      this.settingsOpen = false;
-      this.settingsExtensionOpen = false;
-      this.accountPage = undefined;
-      this.prefs = parsePersonalAgentPrefs(undefined);
-      this.prefsHubBacked = true;
-      this.pinSaving = false;
-      this.removingFromList = false;
-    } else if (!this.model.connected && !this.model.demo) {
+    if (this.model !== this.lastOwner || scope !== this.lastScope) {
+      this.resetOwnerState(scope);
+    } else if (this.model.connected === false && !this.model.demo) {
       this.rollbackPendingPin(scope);
       this.loadSerial++;
       this.detailSerial++;
-      this.settingsSerial++;
       this.sendSerial++;
+      this.settingsSerial++;
       this.busySerial++;
       this.pinSerial++;
       this.removeSerial++;
       this.loading = false;
       this.messagesLoading = false;
-      this.sending = false;
       this.busySessionId = '';
       this.pinSaving = false;
       this.removingFromList = false;
@@ -293,9 +341,17 @@ export struct PersonalAgentsSheet {
   private async openSession(session: PersonalAgentSession): Promise<void> {
     if (!this.mounted) return;
     Haptics.tap();
+    this.releaseReply();
     this.activeSession = session;
     this.messages = [];
+    this.replyOwner = this.model;
+    this.replyScope = this.model.scope();
+    this.replyRevision.reset();
     this.replyDraft = '';
+    await this.loadMessages(session);
+  }
+
+  private async loadMessages(session: PersonalAgentSession): Promise<void> {
     this.messagesLoading = true;
     const serial = ++this.detailSerial;
     const owner = this.model;
@@ -309,7 +365,7 @@ export struct PersonalAgentsSheet {
       const raw = await repo.call(path + '/messages?limit=30', 'GET', undefined, undefined, stillValid);
       if (!stillValid()) return;
       const updatedSession = parsePersonalAgentSession(raw['session']);
-      if (updatedSession) {
+      if (updatedSession && updatedSession.id === session.id) {
         this.activeSession = updatedSession;
       }
       this.messages = parsePersonalAgentMessages(raw);
@@ -325,35 +381,108 @@ export struct PersonalAgentsSheet {
     }
   }
 
+  private editReply(value: string): void {
+    if (this.replyDraft === value) return;
+    this.replyRevision.edit();
+    this.replyDraft = value;
+  }
+
+  private releaseReply(): void {
+    this.stopReplyReceipt?.();
+    this.stopReplyReceipt = undefined;
+    this.replyJournal = undefined;
+    this.replyReceipt = undefined;
+    this.replyAttempt = undefined;
+    this.sending = false;
+  }
+
+  private ownsReply(attempt: PersonalAgentReply): boolean {
+    return this.replyAttempt === attempt && this.model === this.replyOwner &&
+      this.replyScope === this.model.scope() && !this.replyJournal?.scopeRetired && attempt.targets(this.activeSession);
+  }
+
+  private settleReply(attempt: PersonalAgentReply, done: boolean): void {
+    if (this.replyAttempt !== attempt) return;
+    if (this.ownsReply(attempt)) {
+      if (done && attempt.consume(this.replyRevision)) this.replyDraft = '';
+      const journal = this.replyJournal;
+      if (journal && !journal.scopeRetired && Array.isArray(this.model.unresolvedWrites)) {
+        try {
+          if (this.model.repo().mutations === journal) {
+            this.model.unresolvedWrites = journal.blocked();
+          }
+        } catch (err) {
+          console.warn('agents:sync_unresolved_writes_skipped', (err as Error)?.message || '');
+        }
+      }
+    }
+    this.releaseReply();
+  }
+
+  private observeReply(attempt: PersonalAgentReply): void {
+    const journal = this.replyJournal, record = this.replyReceipt;
+    if (!this.replyVisible || !journal || !record || this.stopReplyReceipt || !this.ownsReply(attempt)) return;
+    // The captured record may already have left bounded terminal history while the sheet was hidden.
+    if (['done', 'failed', 'checked'].includes(record.state)) {
+      this.settleReply(attempt, record.state === 'done');
+      return;
+    }
+    if (journal.scopeRetired || journal.record(record.id) !== record) {
+      this.releaseReply();
+      return;
+    }
+    this.stopReplyReceipt = journal.observeTerminal(record, (row: MutationRecord): void => {
+      if (row === record && attempt.matchesReceipt(row.id, row.path, row.method, row.manager)) {
+        this.settleReply(attempt, row.state === 'done');
+      }
+    });
+  }
+
+  private canSendReply(): boolean {
+    const session = this.activeSession;
+    return !!session?.canSend && !!this.replyDraft.trim() && !this.sending && this.replyVisible && this.mounted &&
+      (this.model.connected !== false || this.model.demo) &&
+      this.model === this.replyOwner && this.replyScope === this.model.scope() &&
+      !this.model.operationBlocked?.(personalAgentSessionPath(session.id) + '/messages');
+  }
+
   private async sendReply(): Promise<void> {
     const session = this.activeSession;
     const text = this.replyDraft.trim();
-    if (!this.mounted || !session || !session.canSend || !text || this.sending || (!this.model.connected && !this.model.demo)) return;
+    if (!session || !this.canSendReply()) return;
     const owner = this.model;
     const scope = owner.scope();
     const generation = owner.connectionGeneration();
     const token = ++this.sendSerial;
-    const stillValid = (): boolean =>
-      this.mounted && token === this.sendSerial && owner === this.model && owner.owns(generation, scope);
+    const attempt = new PersonalAgentReply(this.replyRevision, session, personalAgentSessionPath(session.id) + '/messages',
+      owner.profile?.manager || '', (): string => util.generateRandomUUID());
+    this.replyAttempt = attempt;
     this.sending = true;
     try {
-      const clientId = util.generateRandomUUID();
-      await owner.repo().call(
-        personalAgentSessionPath(session.id) + '/messages',
-        'POST',
-        Wire.payload(['clientId', 'text'], [clientId, text]),
-        clientId,
-        stillValid
-      );
-      if (!stillValid() || this.activeSession?.id !== session.id) return;
-      this.replyDraft = '';
-      await this.openSession(session);
-    } catch (_) {
-      // Keep draft on failure so user can retry.
-    } finally {
-      if (token === this.sendSerial) {
-        this.sending = false;
-      }
+      const repo = owner.repo();
+      this.replyJournal = repo.mutations;
+      const receipt = await repo.call(attempt.path, 'POST',
+        Wire.payload(['clientId', 'text'], [attempt.clientId, text]), attempt.operation,
+        (): boolean => this.replyVisible && this.mounted && token === this.sendSerial && this.ownsReply(attempt) &&
+          !!this.activeSession?.canSend && owner.owns(generation, scope) && owner.repo() === repo, false,
+        (result: Record<string, Object>): boolean => {
+          const outcome = attempt.outcome(result, true);
+          if (outcome === 'failed') throw new HttpFailure(0, 'request_failed', false);
+          return outcome === 'done';
+        });
+      const done = attempt.outcome(receipt, !!repo.mutations) === 'done';
+      const refresh = done && this.replyVisible && this.mounted && this.ownsReply(attempt) && owner.owns(generation, scope);
+      this.settleReply(attempt, done);
+      if (refresh) await this.loadMessages(session);
+    } catch (error) {
+      if (this.replyAttempt !== attempt) return;
+      const current = this.ownsReply(attempt) && owner.owns(generation, scope);
+      const record = this.replyJournal?.record(attempt.operation);
+      if (record && attempt.matchesReceipt(record.id, record.path, record.method, record.manager)) {
+        this.replyReceipt = record;
+        this.observeReply(attempt);
+      } else this.settleReply(attempt, false);
+      if (current && this.replyVisible && this.mounted) owner.reportError?.(error as Error);
     }
   }
 
@@ -635,6 +764,7 @@ export struct PersonalAgentsSheet {
         this.settingsExtensionOpen = false;
         this.settingsOpen = false;
         this.detailSerial++;
+        this.releaseReply();
         this.activeSession = undefined;
         this.messages = [];
         this.replyDraft = '';
@@ -1215,7 +1345,7 @@ export struct PersonalAgentsSheet {
             .backgroundColor(Colors.surface)
             .borderRadius(Tokens.radiusCapsule)
             .padding({ left: Tokens.spaceL, right: Tokens.spaceL })
-            .onChange((v: string) => { this.replyDraft = v; })
+            .onChange((v: string) => { this.editReply(v); })
             .onSubmit(() => { this.sendReply().catch(() => undefined); })
           Button({ type: ButtonType.Circle }) {
             SymbolGlyph(Symbols.send).fontSize(Tokens.interfaceFontVp(18, this.env.fontScale)).fontColor([Colors.onAction])
@@ -1224,7 +1354,7 @@ export struct PersonalAgentsSheet {
           .height(Tokens.controlBar)
           .backgroundColor(Colors.action)
           .accessibilityText(tr('send'))
-          .enabled(!!this.replyDraft.trim() && !this.sending)
+          .enabled(this.canSendReply())
           .onClick(() => {
             Haptics.tap();
             this.sendReply().catch(() => undefined);

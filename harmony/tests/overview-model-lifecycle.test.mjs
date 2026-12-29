@@ -89,6 +89,7 @@ globalThis.__omlLiveViewSyncs = liveViewSyncs;
 
 const { HttpFailure } = await import('oml-stub:transport');
 const { OverviewModel } = await import('../entry/src/main/ets/models/OverviewModel.ets');
+const { resourcesFleetStatus } = await import('../entry/src/main/ets/core/ResourcesCore.ts');
 
 async function flushMicrotasks(rounds = 15) {
   for (let i = 0; i < rounds; i++) {
@@ -440,4 +441,71 @@ test('OverviewModel marks scheduleError when a native calendar read or recording
   }];
   await model.refresh(recFailClient, true, {});
   assert.equal(model.scheduleError, 'failed');
+});
+
+test('OverviewModel propagates missingOwners for failed/disconnected peers, directoryUnavailable, and malformed metrics', async () => {
+  const healthyMetrics = (id) => ({
+    machines: [{
+      machine_id: id,
+      online: true,
+      latest: { cpu: 15, mem_used: 2, mem_total: 4 },
+      usage: { today: { in: 20, out: 10, cache_read: 3, cache_write: 2 } }
+    }]
+  });
+
+  // 1. Failed peer owner -> missingOwners=true, status='unknown' (never 'overview_computers_all_normal'), no partial token subtotal.
+  const { client: local1 } = makeClient(async (path) =>
+    path === '/api/v1/metrics' ? healthyMetrics('local-1') : defaultResponses(path, 0)
+  );
+  const { client: failingPeer } = makeClient(async () => { throw new HttpFailure(500, 'peer_down'); });
+  local1.directoryOwners = () => [local1, failingPeer];
+  const m1 = new OverviewModel();
+  await m1.refresh(local1, true);
+  assert.equal(m1.computers.fleet.missingOwners, true);
+  assert.equal(m1.computers.fleet.todayTokensTotal, null, 'partial fleet must not surface a partial token subtotal');
+  assert.equal(resourcesFleetStatus(m1.computers.fleet, k => k), 'unknown');
+  assert.equal(m1.tokens.today.source, 'none');
+
+  // 2. directoryUnavailable > 0 -> missingOwners=true even when local metrics succeed.
+  const { client: local2 } = makeClient(async (path) =>
+    path === '/api/v1/metrics' ? healthyMetrics('local-2') : defaultResponses(path, 0)
+  );
+  local2.directoryUnavailable = 1;
+  const m2 = new OverviewModel();
+  await m2.refresh(local2, true);
+  assert.equal(m2.computers.fleet.missingOwners, true);
+  assert.equal(m2.computers.fleet.todayTokensTotal, null);
+  assert.equal(resourcesFleetStatus(m2.computers.fleet, k => k), 'unknown');
+
+  // 3. Malformed /api/v1/metrics ({} or missing machine id) -> missingOwners=true, status='unknown' (not 'overview_computers_none').
+  for (const malformed of [{}, { machines: [{}] }]) {
+    const { client: local3 } = makeClient(async (path) =>
+      path === '/api/v1/metrics' ? malformed : defaultResponses(path, 0)
+    );
+    const m3 = new OverviewModel();
+    await m3.refresh(local3, true);
+    assert.equal(m3.computers.fleet.missingOwners, true);
+    assert.equal(resourcesFleetStatus(m3.computers.fleet, k => k), 'unknown');
+  }
+
+  // 4. Disconnected peer -> missingOwners=true; once peer connects & succeeds -> all normal + full token total.
+  const { client: local4 } = makeClient(async (path) =>
+    path === '/api/v1/metrics' ? healthyMetrics('local-4') : defaultResponses(path, 0)
+  );
+  const { client: peer4, state: peer4State } = makeClient(async (path) =>
+    path === '/api/v1/metrics' ? healthyMetrics('peer-4') : defaultResponses(path, 0),
+    { scope: 'hub-2/work', connected: false }
+  );
+  local4.directoryOwners = () => [local4, peer4];
+  const m4 = new OverviewModel();
+  await m4.refresh(local4, true);
+  assert.equal(m4.computers.fleet.missingOwners, true);
+  assert.equal(resourcesFleetStatus(m4.computers.fleet, k => k), 'unknown');
+
+  peer4State.connected = true;
+  await m4.refresh(local4, true);
+  assert.equal(m4.computers.fleet.missingOwners, false);
+  assert.equal(m4.computers.fleet.totalCount, 2);
+  assert.equal(m4.computers.fleet.todayTokensTotal, 70);
+  assert.equal(resourcesFleetStatus(m4.computers.fleet, k => k), 'overview_computers_all_normal');
 });

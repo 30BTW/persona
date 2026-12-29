@@ -157,14 +157,14 @@ func (b *inboxBook) mergeMigratedDocumentInto(survivor, it *InboxItem, now time.
 			continue
 		}
 		b.RoundWrite(member)
-		b.mergeMember(member, survivor.ID)
+		b.MergeMember(member, survivor.ID)
 		addRef(ref)
 		if !containsItem(changed, member) {
 			changed = append(changed, member)
 		}
 	}
 	it.MergedFrom = nil
-	b.mergeMember(it, survivor.ID)
+	b.MergeMember(it, survivor.ID)
 	if it.DoneAt == nil {
 		b.File(it, now, "superseded")
 	}
@@ -243,7 +243,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 				open.Read = t.Read
 				b.noteReceived(open, prev, nil)
 				if t.Tier != "" {
-					b.noteTriaged(open)
+					b.NoteTierLocked(open)
 				}
 				open.Read = false
 				changed = append(changed, open)
@@ -265,7 +265,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 					b.RoundWrite(open)
 				}
 				setRuleTier(open, t)
-				b.noteTriaged(open)
+				b.NoteTierLocked(open)
 				if !containsItem(changed, open) {
 					changed = append(changed, open)
 				}
@@ -304,7 +304,7 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 		initOwnerResponse(it, t.OwnerResponse)
 		b.noteReceived(it, inboxSeen{}, nil)
 		if t.Tier != "" {
-			b.noteTriaged(it)
+			b.NoteTierLocked(it)
 		}
 		b.add(id, it)
 		rc.index.Note(it.ID)

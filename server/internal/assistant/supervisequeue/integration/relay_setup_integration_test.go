@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/hub/clientop"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -152,15 +153,30 @@ func (s *setupTestStore) GetTodo(_ context.Context, id string) (*db.TodoRow, err
 }
 
 type sendAttempt struct {
-	SessionID string
-	OnceID    string
-	Text      string
-	At        time.Time
-	Err       error
-	Interject any
+	ClientMsgID string
+	SessionID   string
+	OnceID      string
+	Text        string
+	At          time.Time
+	Err         error
+	Interject   any
+}
+
+// The hub lock serializes receipt claims and settlement in these tests.
+type answerReceipts map[string]string
+
+func (r answerReceipts) ClaimSend(_ context.Context, id, _, _ string) (string, error) {
+	return r[id], nil
+}
+
+func (r answerReceipts) SettleSend(_ context.Context, id, state string) error {
+	r[id] = state
+	return nil
 }
 
 type setupTestHub struct {
+	receipts   answerReceipts
+	nodeWrites int
 	mu         sync.Mutex
 	clock      *fakeClock
 	sessions   []proto.Session
@@ -169,6 +185,7 @@ type setupTestHub struct {
 	attempts   []sendAttempt
 	delivered  []recordedSend
 	transcript map[string][]proto.Item
+	readErr    error
 	itemChecks map[string]int
 	pushes     []assistant.NotifyRequest
 }
@@ -253,7 +270,7 @@ func (h *setupTestHub) pushSnapshot() []assistant.NotifyRequest {
 	return slices.Clone(h.pushes)
 }
 
-func (h *setupTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
+func (h *setupTestHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
 	switch call.Method {
 	case assistant.DeviceDevicesList:
 		return json.Marshal(map[string]any{
@@ -291,13 +308,18 @@ func (h *setupTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) 
 		_ = json.Unmarshal(call.Params, &in)
 		h.mu.Lock()
 		h.itemChecks[in.SessionID]++
+		err := h.readErr
 		items := slices.Clone(h.transcript[in.SessionID])
 		h.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
 		return json.Marshal(map[string]any{"items": items})
 	case assistant.DeviceSessionSend, assistant.DeviceSessionSendOnce, assistantwire.DeviceAssistantSend:
 		var in struct {
 			SessionID           string               `json:"session_id"`
 			Text                string               `json:"text"`
+			ClientMsgID         string               `json:"client_msg_id"`
 			OnceID              string               `json:"once_id"`
 			MessageSource       *proto.MessageSource `json:"message_source"`
 			InterjectBackground *bool                `json:"interject_background"`
@@ -310,18 +332,33 @@ func (h *setupTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) 
 		}
 		h.mu.Lock()
 		failErr := h.failByConv[in.SessionID]
+		if h.receipts != nil && call.Method == assistant.DeviceSessionSendOnce {
+			// Count dispatches separately from RPCs. An uncertain receipt
+			// makes the real hub return the previous outcome on a retry.
+			settle, _, err := clientop.BeginChannelSend(ctx, h.receipts, in.ClientMsgID, "server", in.SessionID)
+			if settle != nil {
+				h.nodeWrites++
+				if err := settle(failErr); err != nil {
+					h.mu.Unlock()
+					return nil, err
+				}
+			} else {
+				failErr = err
+			}
+		}
 		now := h.clock.Now()
 		var interject any
 		if in.InterjectBackground != nil {
 			interject = *in.InterjectBackground
 		}
 		h.attempts = append(h.attempts, sendAttempt{
-			SessionID: in.SessionID,
-			OnceID:    in.OnceID,
-			Text:      in.Text,
-			At:        now,
-			Err:       failErr,
-			Interject: interject,
+			ClientMsgID: in.ClientMsgID,
+			SessionID:   in.SessionID,
+			OnceID:      in.OnceID,
+			Text:        in.Text,
+			At:          now,
+			Err:         failErr,
+			Interject:   interject,
 		})
 		if failErr != nil {
 			h.mu.Unlock()
@@ -488,7 +525,7 @@ func TestRelaySetupFailureBackoffFakeClockNoTranscriptChecks(t *testing.T) {
 					line := fmt.Sprintf(format, args...)
 					logMu.Lock()
 					logs = append(logs, line)
-					if strings.HasPrefix(line, "relay to conv_old:") && !strings.Contains(line, "no match after") && !strings.Contains(line, "transcript") {
+					if strings.HasPrefix(line, "relay to conv_old:") && !strings.Contains(line, "retry attempted:") && !strings.Contains(line, "transcript") {
 						failedLogs++
 					}
 					logMu.Unlock()

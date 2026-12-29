@@ -190,35 +190,24 @@ func (n *Node) spawnAssistantWith(id, cwd, launcher string, resume, spare bool, 
 	return n.spawnClaudeWith(id, cwd, launcher, resume, spare, round, options...)
 }
 
-// claudeAssistantMCPAndTools are a conversation's --mcp-config and tool permission flags.
-func (n *Node) claudeAssistantMCPAndTools(id, cwd string, legacyMCP bool) []string {
-	return n.claudeAssistantMCPAndToolsFor(id, cwd, legacyMCP, "")
-}
-
-// claudeAssistantMCPAndToolsFor is claudeAssistantMCPAndTools for a process with tool set toolSet ("" the assistant's
-// own): a supervision round (roundToolSet) mounts only Persona's server, which asks the manager for the round's tools,
-// with no extension or other MCP server (--strict-mcp-config) and only the built-ins roundBuiltinTools.
-func (n *Node) claudeAssistantMCPAndToolsFor(id, cwd string, legacyMCP bool, toolSet string) []string {
-	flags, _ := n.claudeAssistantMCPFlags(id, cwd, legacyMCP, toolSet, n.assistantOrigin(id) == originInbox, n.preparedMCPMounts(cwd), false)
-	return flags
-}
-
 // visitorMCPAndTools returns the isolated MCP and tool flags for a visitor-tree conversation: Persona's MCP server
 // alone with --strict-mcp-config, no built-in tools (--tools ""), and only Persona MCP tools allowed.
-func (n *Node) visitorMCPAndTools(id string, legacyMCP bool) []string {
-	return nodekit.VisitorMCPFlags(n.bin, nodekit.AssistantMCPEnv(id, n.dir), n.assistantTools(legacyMCP), legacyMCP)
+func (n *Node) visitorMCPAndTools(id string) []string {
+	return nodekit.VisitorMCPFlags(n.bin, nodekit.AssistantMCPEnv(id, n.dir), n.assistantTools())
 }
 
 // claudeAssistantMCPFlags: direct is a conversation under the direct prompt profile (direct_prompt.go): Claude Code's
 // whole built-in tool set in place of the assistant's list. A guest, a supervision round and an Inbox conversation keep
 // theirs; the MCP servers, permission and deny rules are the same.
-func (n *Node) claudeAssistantMCPFlags(id, cwd string, legacyMCP bool, toolSet string, inbox bool, mounts assistantwire.AssistantMCPMounts, direct bool) ([]string, bool) {
+func (n *Node) claudeAssistantMCPFlags(id, cwd string, toolSet string, inbox bool, mounts assistantwire.AssistantMCPMounts, direct bool) ([]string, bool) {
 	if isGuest, _, kind, guestTools, _ := n.guestSessionInfo(id, cwd); isGuest { // assistant_guest.go: nothing else of the below
 		st, _ := n.state.get(id)
-		return n.guestMCPAndTools(id, kind, guestTools, meetingWebReadAllowed(kind, st.GuestWebRead), legacyMCP), false
+		return nodekit.GuestMCPFlags(n.bin, nodekit.AssistantMCPEnv(id, n.dir), kind,
+			meetingGuestDefaultBuiltinTools, meetingGuestWebReadBuiltinTools, guestTools,
+			meetingWebReadAllowed(kind, st.GuestWebRead), kind == guestMeeting), false
 	}
 	if n.isVisitorSession(id) {
-		return n.visitorMCPAndTools(id, legacyMCP), false
+		return n.visitorMCPAndTools(id), false
 	}
 	inbox = toolSet == "" && inbox
 	builtins := assistantBuiltinTools
@@ -235,8 +224,8 @@ func (n *Node) claudeAssistantMCPFlags(id, cwd string, legacyMCP bool, toolSet s
 	} else {
 		builtins = roundBuiltinTools
 	}
-	return nodeassistant.BuildClaudeMCPFlags(n.bin, n.dir, id, cwd, legacyMCP, toolSet, inbox, mounts,
-		builtins, n.assistantTools(legacyMCP), extensions, inboxRead, inboxDeny, n.healthDenyRules(cwd)) // healthdeny.go
+	return nodeassistant.BuildClaudeMCPFlags(n.bin, n.dir, id, cwd, toolSet, inbox, mounts,
+		builtins, n.assistantTools(), extensions, inboxRead, inboxDeny, n.healthDenyRules(cwd)) // healthdeny.go
 }
 
 func claudeShellBuiltins(goos, tools string) string { return nodekit.ClaudeShellBuiltins(goos, tools) }
@@ -473,10 +462,6 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	if hooks != "" {
 		args = append(args, "--plugin-dir", hooks)
 	}
-	// Snapshot the connection capability once for the MCP config and its permission lists. Historical tool_use
-	// blocks under the old namespace remain valid on a resume with only Persona offered (verified on Claude Code 2.1.322);
-	// an old hub that still addresses the legacy namespace keeps the alias.
-	legacyMCP := !n.hubSupportsPersonaContracts()
 	// The no-ask rules' key from the same state the rules below come from (assistantTools), before anything later in
 	// the start syncs the skills: a copy that sync repairs then changes the key, and the next message starts again with
 	// the rule (instructionsStale). A guest gets none of those rules.
@@ -490,14 +475,12 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	privateMCP := false
 	if execution.TurnResumeToolsDisabled {
 		args = append(args, turnresume.ClaudeToolArgs()...)
-	} else if visitor {
-		args = append(args, n.visitorMCPAndTools(id, legacyMCP)...)
-	} else if router {
-		args = append(args, nodekit.RouterMCPFlags(n.bin, nodekit.AssistantMCPEnv(id, n.dir), n.assistantTools(legacyMCP), legacyMCP)...)
+	} else if visitor || router {
+		args = append(args, n.visitorMCPAndTools(id)...)
 	} else {
 		mounts = n.preparedMCPMounts(cwd)
 		var mcpFlags []string
-		mcpFlags, privateMCP = n.claudeAssistantMCPFlags(id, cwd, legacyMCP, round.toolSet, procOrigin == originInbox, mounts, compaction.direct)
+		mcpFlags, privateMCP = n.claudeAssistantMCPFlags(id, cwd, round.toolSet, procOrigin == originInbox, mounts, compaction.direct)
 		args = append(args, mcpFlags...)
 	}
 	model := resolvedModel
@@ -660,7 +643,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	// receive its ACK before the user's first input, just as for live changes.
 	p := &assistantProc{fixedEffort: fixedEffort, runner: runner, cacheProxy: cacheProxy, id: id, agent: "claude", launcher: launcher, cwd: cwd, cmd: cmd, stdin: stdin, exited: make(chan struct{}), cleaned: make(chan struct{}), exitDone: make(chan struct{}), ready: make(chan struct{}),
 		stderrDone: make(chan struct{}), stdoutDone: nodekit.NewDoneOnce(), born: time.Now(), lastActive: time.Now(), mode: startMode, canBypass: startMode == proto.ModeBypass, model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: procKey,
-		catalogDigest: catalog, noAskSkills: noAskSkills, noAsk: noAsk, personaMCPOnly: !legacyMCP, categories: categories, categoriesFile: categoriesFile, guest: guest, visitor: visitor, direct: compaction.direct, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
+		catalogDigest: catalog, noAskSkills: noAskSkills, noAsk: noAsk, categories: categories, categoriesFile: categoriesFile, guest: guest, visitor: visitor, direct: compaction.direct, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
 		writeLaunchPolicy: writePolicy,
 		mcpRevision:       mounts.Revision,
 		round:             round.anchor != "" && !round.rewind, requireInit: round.anchor != "", toolSet: round.toolSet, toolSearch: toolSearch, endpoint: compaction.endpoint, tui: tui, inputJournal: inputJournal, tuiNote: tuiNote,
@@ -672,7 +655,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	if tui {
 		p.mode, p.effort = tuiMode, tuiEffort // its start flags: nothing to set by control request (syncAssistantModes)
 	}
-	if !guest && !legacyMCP && !execution.TurnResumeToolsDisabled && !tui && !proto.IsExternalLauncher(launcher) {
+	if !guest && !execution.TurnResumeToolsDisabled && !tui && !proto.IsExternalLauncher(launcher) {
 		p.mcpStartup.Arm(n.logf)
 	}
 	local, isLocal := n.managedLauncher(launcher)

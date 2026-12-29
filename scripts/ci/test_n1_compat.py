@@ -63,6 +63,52 @@ class WorkflowTagTests(unittest.TestCase):
                     head = self.git("-C", str(checkout), "rev-parse", "HEAD")
                     self.assertEqual(n1_compat.choose_previous(tags, head), expected)
 
+    def test_stable_tags_with_commits_ignores_non_stable_tags_and_disambiguates_refs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / "repo"
+            self.git("init", "-q", "-b", "main", str(repo))
+            self.git("-C", str(repo), "config", "commit.gpgsign", "false")
+            self.git("-C", str(repo), "commit", "-q", "--allow-empty", "-m", "v0.10.0")
+            tag_commit = self.git("-C", str(repo), "rev-parse", "HEAD")
+            self.git("-C", str(repo), "tag", "v0.10.0")
+            self.git("-C", str(repo), "commit", "-q", "--allow-empty", "-m", "v0.11.0")
+            head_commit = self.git("-C", str(repo), "rev-parse", "HEAD")
+            self.git("-C", str(repo), "tag", "v0.11.0")
+            # A branch sharing a stable tag name must not shadow refs/tags/<tag>.
+            self.git("-C", str(repo), "branch", "v0.10.0", head_commit)
+            # A non-stable v* tag pointing at a blob must not abort tag discovery.
+            blob_sha = subprocess.run(
+                ["git", "-C", str(repo), "hash-object", "-w", "--stdin"],
+                input="not a commit\n", text=True, capture_output=True, check=True, timeout=60,
+            ).stdout.strip()
+            self.git("-C", str(repo), "tag", "v-blob", blob_sha)
+            with patch.object(n1_compat, "ROOT", repo):
+                tags = n1_compat.stable_tags_with_commits()
+            self.assertEqual(tags, [("v0.11.0", head_commit), ("v0.10.0", tag_commit)])
+
+    def test_git_disables_repository_hooks_when_adding_worktree(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / "repo"
+            worktree = Path(directory) / "previous"
+            marker = Path(directory) / "hook-ran"
+            self.git("init", "-q", "-b", "main", str(repo))
+            self.git("-C", str(repo), "config", "commit.gpgsign", "false")
+            hooks_dir = repo / "scripts" / "hooks"
+            hooks_dir.mkdir(parents=True)
+            hook = hooks_dir / "post-checkout"
+            hook.write_text(f"#!/bin/sh\necho ran > '{marker}'\n", encoding="utf-8")
+            hook.chmod(0o755)
+            self.git("-C", str(repo), "add", "-A")
+            self.git("-C", str(repo), "commit", "-q", "-m", "v0.10.0")
+            self.git("-C", str(repo), "tag", "v0.10.0")
+            self.git("-C", str(repo), "config", "core.hooksPath", "scripts/hooks")
+            with patch.object(n1_compat, "ROOT", repo):
+                try:
+                    n1_compat.git("worktree", "add", "--detach", str(worktree), "v0.10.0")
+                finally:
+                    n1_compat.git("worktree", "remove", "--force", str(worktree), check=False)
+            self.assertFalse(marker.exists(), "post-checkout hook must not execute in the disposable worktree")
+
 
 class WireTests(unittest.TestCase):
     def test_release_recorder_compares_typed_frames_and_replays_captures_separately(self):

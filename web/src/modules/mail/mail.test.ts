@@ -3,14 +3,13 @@ import { loadMailAccounts, resetMailForTests } from "../../lib/mail";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => ({ list: [] as { path: string; init?: { json?: unknown } }[], fail: false }));
-vi.mock("../../lib/api", () => ({
+vi.mock("../../lib/api", async (orig) => ({
+  ...(await orig<typeof import("../../lib/api")>()),
   api: vi.fn(async (path: string, init?: { json?: unknown }) => {
     calls.list.push({ path, init });
     if (calls.fail) throw new Error("boom");
     return path === "/mail/accounts" ? { accounts: [{ id: "acc1", email: "me@example.com" }] } : { ok: true };
   }),
-  enc: encodeURIComponent,
-  onCredentialChange: vi.fn(),
 }));
 
 import { badAddresses, markMailSeen, newDraft, parseAddresses, replyDraft, sendBody, sendMail } from "./mail";

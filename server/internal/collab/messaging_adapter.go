@@ -108,15 +108,7 @@ func (a *MessagingAdapter) Conversations(ctx context.Context, req ext.MessagingC
 	if limit <= 0 || limit > 100 {
 		limit = 60
 	}
-	startIdx := 0
-	if req.Cursor != "" {
-		for i, g := range groups {
-			if string(g.ID) == req.Cursor {
-				startIdx = i + 1
-				break
-			}
-		}
-	}
+	startIdx := collabport.ConversationCursorStartIndex(groups, req.Cursor)
 	if startIdx > len(groups) {
 		startIdx = len(groups)
 	}
@@ -133,7 +125,7 @@ func (a *MessagingAdapter) Conversations(ctx context.Context, req ext.MessagingC
 	}
 	var nextCursor string
 	if endIdx < len(groups) && len(slice) > 0 {
-		nextCursor = string(slice[len(slice)-1].ID)
+		nextCursor = collabport.EncodeConversationCursor(slice[len(slice)-1])
 	}
 	return wire.MessagingConversationPage{
 		Account:       req.Account,
@@ -410,7 +402,11 @@ func (a *MessagingAdapter) Handler() http.Handler {
 				return
 			}
 			m, ok, err := a.engine.store.FindMessageByID(r.Context(), collabwire.GroupMessageID(msgID))
-			if err != nil || !ok {
+			if err != nil {
+				writeAdapterErr(w, http.StatusBadGateway, "", err.Error())
+				return
+			}
+			if !ok {
 				writeAdapterErr(w, http.StatusNotFound, "not_found", "message not found")
 				return
 			}
@@ -438,7 +434,14 @@ func (a *MessagingAdapter) Handler() http.Handler {
 				Key:       body.Key,
 				Remove:    body.Remove,
 			}); err != nil {
-				writeAdapterErr(w, http.StatusBadRequest, "", err.Error())
+				switch {
+				case errors.Is(err, ErrInvalidInput):
+					writeAdapterErr(w, http.StatusBadRequest, "", err.Error())
+				case errors.Is(err, ErrNotFound), errors.Is(err, ErrNotGroupMember):
+					writeAdapterErr(w, http.StatusNotFound, "not_found", err.Error())
+				default:
+					writeAdapterErr(w, http.StatusBadGateway, "", err.Error())
+				}
 				return
 			}
 			writeAdapterJSON(w, http.StatusOK, struct{}{})

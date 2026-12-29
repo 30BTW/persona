@@ -107,6 +107,7 @@ struct PersonalTodosView: View {
                 }
             }
         }
+        .devScreen("todos")
         .background {
             if splitChromeActive {
                 Theme.groupedPage.ignoresSafeArea()

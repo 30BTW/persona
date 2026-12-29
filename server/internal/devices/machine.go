@@ -30,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/tunnel"
 	"github.com/nwverse/persona/server/internal/update"
@@ -122,6 +123,7 @@ type Machine struct {
 	dialErrAt           time.Time
 	lastSeen            time.Time
 	sessions            []proto.Session
+	sessionOffsets      proto.SessionOffsets     // first row per ID, installed with sessions under mu
 	sessionsListed      bool                     // the current connection has really supplied a snapshot, successful empty ones included
 	initialListDone     bool                     // at least one sessions.list RPC succeeded on the current connection
 	sessionsComplete    bool                     // the latest accepted session list itself is complete (combined with initialListDone on read)
@@ -1032,11 +1034,34 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 	if dial, ok := params.(devicewire.PortDial); method == devicewire.MethodPortDial && ok && dial.ID != "" {
 		return m.callPortDial(ctx, p, dial, out)
 	}
+	if tp := telemetry.Traceparent(ctx); tp != "" {
+		ctx = rpc.WithTraceIfUnset(ctx, tp)
+	}
+	if m.d != nil && emitsNodeSpanMethod(method) {
+		if wireTP := rpc.Trace(ctx); wireTP != "" {
+			m.d.handedTrace(m.cfg.ID, wireTP)
+		}
+	}
 	err := p.Call(ctx, method, params, out)
 	if err != nil && errors.Is(err, rpc.ErrNotSent) && !errors.Is(err, context.Canceled) && (p.Lost() || m.expectedReload()) {
 		return reconnectingNotSent(err)
 	}
 	return err
+}
+
+// emitsNodeSpanMethod reports whether method produces a relayed telemetry span on the node, so only calls that can
+// actually relay a span consume a slot in nodeSpans' bounded handed-trace table.
+func emitsNodeSpanMethod(method string) bool {
+	switch method {
+	case "session.send", proto.MethodSessionSendUnseen, nodeproto.SourceSend,
+		assistantwire.DeviceSessionSendOnce,
+		"assistant.send", assistantwire.DeviceAssistantAnswerAgain, assistantwire.DeviceAssistantResumeTurn,
+		"session.items", "session.info",
+		"herdr.server.status", "herdr.server.start", "herdr.sessions.list":
+		return true
+	default:
+		return false
+	}
 }
 
 func isReadOnlyDeviceMethod(method string) bool {
@@ -1237,10 +1262,10 @@ func (m *Machine) recordDeltaLocked(delta SessionDelta) {
 }
 
 func (m *Machine) setSessionsStateDelta(list []proto.Session, markInitial, complete bool, delta SessionDelta) bool {
-	m.takeRows(list)
+	offsets := m.takeRows(list)
 	m.mu.Lock()
 	annotated, fences := m.reconcileRouteLeasesLocked(list)
-	m.sessions = list
+	m.sessions, m.sessionOffsets = list, offsets
 	m.sessionsListed = true
 	if markInitial {
 		m.initialListDone = true
@@ -1331,11 +1356,14 @@ func (m *Machine) sessionDeltaBetweenLocked(sinceRev, untilRev uint64) SessionDe
 // one a list can carry (transcript.ListTitle, #16343). A node from before that cut sends whatever its agents stored as
 // a title, a whole opening prompt among them; every reader of the kept list (the assistant, the archive, the list the
 // hub and the apps get) then has the cut one.
-func (m *Machine) takeRows(list []proto.Session) {
+func (m *Machine) takeRows(list []proto.Session) proto.SessionOffsets {
+	offsets := make(proto.SessionOffsets, len(list))
 	for i := range list {
 		list[i].MachineID = m.cfg.ID
 		list[i].Title = transcript.ListTitle(list[i].Title)
+		offsets.Record(list[i].SessionID, i)
 	}
+	return offsets
 }
 
 func (m *Machine) currentConnectionListedLocked(now time.Time) bool {
@@ -1403,12 +1431,7 @@ func (m *Machine) sessionsWhere(keep func(*proto.Session) bool) []proto.Session 
 func (m *Machine) session(id string) (proto.Session, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for i := range m.sessions { // by index: a range value copies every (large) session it passes
-		if m.sessions[i].SessionID == id {
-			return m.sessions[i], true
-		}
-	}
-	return proto.Session{}, false
+	return m.sessionOffsets.Lookup(m.sessions, id)
 }
 
 // decodeSessions decodes a node's sessions.changed as json.Unmarshal does, false when it does not decode: only the

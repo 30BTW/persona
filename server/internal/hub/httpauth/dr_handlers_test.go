@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/managerconf"
@@ -728,4 +730,268 @@ func TestAdminDRHandlersSplitDBHubServerModeRealPG(t *testing.T) {
 	if err != nil || mgrQ.Active {
 		t.Fatalf("manager_dr_quarantine still active in split DB: %+v err=%v", mgrQ, err)
 	}
+}
+
+type hookedReadDRStore struct {
+	*memDRStore
+	onGetHub func() (db.DRQuarantine, error)
+	onSetHub func(db.DRQuarantine) error
+}
+
+func (s *hookedReadDRStore) GetHubDRQuarantine(ctx context.Context) (db.DRQuarantine, error) {
+	if s.onGetHub != nil {
+		return s.onGetHub()
+	}
+	return s.memDRStore.GetHubDRQuarantine(ctx)
+}
+
+func (s *hookedReadDRStore) SetHubDRQuarantine(ctx context.Context, q db.DRQuarantine) error {
+	if s.onSetHub != nil {
+		return s.onSetHub(q)
+	}
+	return s.memDRStore.SetHubDRQuarantine(ctx, q)
+}
+
+func TestDRRuntimeRefreshPreservesSelfFenceAndFencesRaces(t *testing.T) {
+	t.Run("stale_db_does_not_clear_in_memory_self_fence", func(t *testing.T) {
+		base := newMemDRStore()
+		store := &hookedReadDRStore{
+			memDRStore: base,
+			onSetHub: func(db.DRQuarantine) error {
+				return errors.New("transient postgres write failure")
+			},
+		}
+		var rt DRRuntime
+		rt.LoadStartup(t.Context(), store, nil)
+
+		if !rt.EnterSelfFence(t.Context(), store, 5, 10, "hub-peer", "higher_term", nil) {
+			t.Fatal("expected EnterSelfFence transition")
+		}
+		// DB still has Active=false because SetHubDRQuarantine failed transiently.
+		got, err := rt.Refresh(t.Context(), base)
+		if err != nil {
+			t.Fatalf("Refresh err = %v", err)
+		}
+		if !rt.Quarantined() || !rt.SelfFenced() || !got.Active || got.Cause != db.DRQuarantineCauseSelfFenced {
+			t.Fatalf("Refresh cleared STONITH self_fenced: rt(q=%t sf=%t) got=%+v", rt.Quarantined(), rt.SelfFenced(), got)
+		}
+
+		// Even if DB contains a weaker promote quarantine, Refresh must not downgrade self_fenced.
+		base.hubQ = db.DRQuarantine{Active: true, Cause: db.DRQuarantineCausePromote, PromoteRef: "dr-1"}
+		got, err = rt.Refresh(t.Context(), base)
+		if err != nil {
+			t.Fatalf("Refresh(promote) err = %v", err)
+		}
+		if !rt.SelfFenced() || got.Cause != db.DRQuarantineCauseSelfFenced {
+			t.Fatalf("Refresh downgraded STONITH self_fenced to %+v", got)
+		}
+	})
+
+	t.Run("concurrent_enter_self_fence_wins_over_inflight_refresh", func(t *testing.T) {
+		base := newMemDRStore()
+		var rt DRRuntime
+		rt.LoadStartup(t.Context(), base, nil)
+
+		store := &hookedReadDRStore{
+			memDRStore: base,
+			onGetHub: func() (db.DRQuarantine, error) {
+				// Simulate EnterSelfFence firing while Refresh is reading a pre-fence DB snapshot.
+				rt.EnterSelfFence(t.Context(), base, 2, 9, "hub-peer", "higher_term", nil)
+				return db.DRQuarantine{Active: false}, nil
+			},
+		}
+		got, err := rt.Refresh(t.Context(), store)
+		if err != nil {
+			t.Fatalf("Refresh err = %v", err)
+		}
+		if !rt.Quarantined() || !rt.SelfFenced() || !got.Active || got.Cause != db.DRQuarantineCauseSelfFenced {
+			t.Fatalf("in-flight Refresh overwrote concurrent EnterSelfFence: rt(q=%t sf=%t) got=%+v",
+				rt.Quarantined(), rt.SelfFenced(), got)
+		}
+	})
+
+	t.Run("concurrent_unquarantine_wins_over_inflight_stale_refresh", func(t *testing.T) {
+		base := newMemDRStore()
+		sf := db.DRQuarantine{Active: true, Cause: db.DRQuarantineCauseSelfFenced, LocalTerm: 3, ObservedTerm: 8}
+		base.hubQ = sf
+		var rt DRRuntime
+		rt.LoadStartup(t.Context(), base, nil)
+		gen := rt.FenceGen()
+
+		store := &hookedReadDRStore{
+			memDRStore: base,
+			onGetHub: func() (db.DRQuarantine, error) {
+				// Simulate admin unquarantine completing after Refresh read the old self_fenced row.
+				if !rt.ClearIfGen(gen, db.DRQuarantine{Active: false, Cause: db.DRQuarantineCauseNone, Reason: "unquarantined"}) {
+					t.Error("ClearIfGen unexpectedly failed")
+				}
+				return sf, nil
+			},
+		}
+		got, err := rt.Refresh(t.Context(), store)
+		if err != nil {
+			t.Fatalf("Refresh err = %v", err)
+		}
+		if rt.Quarantined() || rt.SelfFenced() || got.Active {
+			t.Fatalf("stale Refresh re-activated cleared quarantine: rt(q=%t sf=%t) got=%+v",
+				rt.Quarantined(), rt.SelfFenced(), got)
+		}
+	})
+
+	t.Run("idempotent_refresh_preserves_fence_gen", func(t *testing.T) {
+		base := newMemDRStore()
+		base.hubQ = db.DRQuarantine{Active: true, Cause: db.DRQuarantineCauseSelfFenced, LocalTerm: 4, ObservedTerm: 9}
+		var rt DRRuntime
+		rt.LoadStartup(t.Context(), base, nil)
+		genBefore := rt.FenceGen()
+
+		if _, err := rt.Refresh(t.Context(), base); err != nil {
+			t.Fatalf("Refresh err = %v", err)
+		}
+		if rt.FenceGen() != genBefore {
+			t.Fatalf("idempotent Refresh bumped FenceGen from %d to %d", genBefore, rt.FenceGen())
+		}
+		if !rt.ClearIfGen(genBefore, db.DRQuarantine{Active: false}) {
+			t.Fatal("ClearIfGen failed after idempotent Refresh")
+		}
+	})
+
+	t.Run("webauthn_login_allowed_during_dr_quarantine", func(t *testing.T) {
+		for _, allow := range []string{
+			"/api/v1/admin/webauthn/login/begin",
+			"/api/v1/admin/webauthn/login/finish",
+		} {
+			if !AllowedAdminWriteDuringDR(allow) {
+				t.Fatalf("expected %s allowed during DR quarantine", allow)
+			}
+		}
+		for _, deny := range []string{
+			"/api/v1/admin/webauthn/register/begin",
+			"/api/v1/admin/webauthn/register/finish",
+			"/api/v1/admin/webauthn/credentials/key-1",
+			"/api/v1/admin/webauthn/login/../register/begin",
+		} {
+			if AllowedAdminWriteDuringDR(deny) {
+				t.Fatalf("expected %s blocked during DR quarantine", deny)
+			}
+		}
+	})
+}
+
+func TestDRRuntimeRefreshInvariantsRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		store := newMemDRStore()
+		var dr DRRuntime
+		dr.LoadStartup(context.Background(), store, nil)
+
+		steps := rapid.IntRange(5, 30).Draw(rt, "steps")
+		prevGen := dr.FenceGen()
+
+		checkAtomics := func() {
+			st := dr.State()
+			wantSF := st.Active && st.Cause == db.DRQuarantineCauseSelfFenced
+			if dr.Quarantined() != st.Active {
+				rt.Fatalf("Quarantined()=%t != State().Active=%t", dr.Quarantined(), st.Active)
+			}
+			if dr.SelfFenced() != wantSF {
+				rt.Fatalf("SelfFenced()=%t != want %t (state=%+v)", dr.SelfFenced(), wantSF, st)
+			}
+			if curGen := dr.FenceGen(); curGen < prevGen {
+				rt.Fatalf("FenceGen decreased: %d < %d", curGen, prevGen)
+			} else {
+				prevGen = curGen
+			}
+		}
+
+		for i := range steps {
+			op := rapid.IntRange(0, 5).Draw(rt, "op")
+			switch op {
+			case 0: // EnterSelfFence (with or without DB persist failure)
+				failDB := rapid.Bool().Draw(rt, "failDB")
+				var target any = store
+				if failDB {
+					target = &hookedReadDRStore{
+						memDRStore: store,
+						onSetHub:   func(db.DRQuarantine) error { return errors.New("db down") },
+					}
+				}
+				dr.EnterSelfFence(context.Background(), target, int64(i), int64(i+10), "peer", "split", nil)
+				if !dr.SelfFenced() {
+					rt.Fatalf("step %d: EnterSelfFence did not leave runtime self-fenced", i)
+				}
+			case 1: // Plain Refresh against current DB (which may lag behind in-memory self-fence)
+				wasSF := dr.SelfFenced()
+				genBefore := dr.FenceGen()
+				got, err := dr.Refresh(context.Background(), store)
+				if err != nil {
+					rt.Fatalf("step %d: unexpected Refresh err: %v", i, err)
+				}
+				if wasSF && (!dr.SelfFenced() || !got.Active || got.Cause != db.DRQuarantineCauseSelfFenced) {
+					rt.Fatalf("step %d: Refresh lowered active self_fenced to %+v", i, got)
+				}
+				if wasSF && dr.FenceGen() != genBefore {
+					rt.Fatalf("step %d: Refresh spuriously bumped FenceGen while already self-fenced (%d -> %d)",
+						i, genBefore, dr.FenceGen())
+				}
+			case 2: // Refresh racing with concurrent EnterSelfFence
+				racedStore := &hookedReadDRStore{
+					memDRStore: store,
+					onGetHub: func() (db.DRQuarantine, error) {
+						snap := store.hubQ
+						dr.EnterSelfFence(context.Background(), store, int64(i), int64(i+20), "peer", "race", nil)
+						return snap, nil
+					},
+				}
+				got, err := dr.Refresh(context.Background(), racedStore)
+				if err != nil {
+					rt.Fatalf("step %d: raced Refresh err: %v", i, err)
+				}
+				if !dr.SelfFenced() || !got.Active || got.Cause != db.DRQuarantineCauseSelfFenced {
+					rt.Fatalf("step %d: raced Refresh overwrote EnterSelfFence: got=%+v", i, got)
+				}
+			case 3: // Authorized ClearIfGen (optionally racing with an in-flight stale Refresh)
+				gen := dr.FenceGen()
+				raceRefresh := rapid.Bool().Draw(rt, "raceRefresh")
+				if raceRefresh {
+					staleDB := db.DRQuarantine{Active: true, Cause: db.DRQuarantineCauseSelfFenced}
+					racedStore := &hookedReadDRStore{
+						memDRStore: store,
+						onGetHub: func() (db.DRQuarantine, error) {
+							store.hubQ = db.DRQuarantine{Active: false}
+							dr.ClearIfGen(gen, db.DRQuarantine{Active: false})
+							return staleDB, nil
+						},
+					}
+					got, err := dr.Refresh(context.Background(), racedStore)
+					if err != nil {
+						rt.Fatalf("step %d: unquarantine-raced Refresh err: %v", i, err)
+					}
+					if dr.Quarantined() || got.Active {
+						rt.Fatalf("step %d: stale Refresh re-activated cleared quarantine: got=%+v", i, got)
+					}
+				} else {
+					store.hubQ = db.DRQuarantine{Active: false}
+					if !dr.ClearIfGen(gen, db.DRQuarantine{Active: false}) {
+						rt.Fatalf("step %d: ClearIfGen with current gen failed", i)
+					}
+				}
+			case 4: // External DB changes to promote/manual/unfenced
+				kind := rapid.IntRange(0, 2).Draw(rt, "dbKind")
+				switch kind {
+				case 0:
+					store.hubQ = db.DRQuarantine{Active: false}
+				case 1:
+					store.hubQ = db.DRQuarantine{Active: true, Cause: db.DRQuarantineCausePromote, PromoteRef: "p"}
+				case 2:
+					store.hubQ = db.DRQuarantine{Active: true, Cause: db.DRQuarantineCauseSelfFenced, LocalTerm: 1, ObservedTerm: 2}
+				}
+			case 5: // Nil-safe check
+				var nilDR *DRRuntime
+				if got, err := nilDR.Refresh(context.Background(), store); err != nil || got.Active {
+					rt.Fatalf("nil Refresh = (%+v, %v)", got, err)
+				}
+			}
+			checkAtomics()
+		}
+	})
 }

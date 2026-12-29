@@ -57,6 +57,9 @@ import type { TriageExampleKind } from './TriageExampleCard';
 import { UrgentCallSettingsPage } from './UrgentCallSettingsPage';
 import { LabsSettingsPage } from './LabsSettingsPage';
 import { AssistantWatchesPage } from './AssistantWatchesPage';
+import { InboxTwinSettingsPage } from './settings/InboxTwinSettingsPage';
+import { MachineScreenActionRow } from './settings/MachineScreenActionRow';
+import { isInboxTwinSettingsRoute, parseInboxTwinRouteManager } from '../core/InboxTwinSettings';
 import { IntegrationsV2Page } from './IntegrationsV2Page';
 import { SettingsV2View } from './SettingsV2View';
 import { RepositoriesSettingsPage, SkillsSettingsPage } from './SettingsV2Subpages';
@@ -337,6 +340,7 @@ export struct SettingsPage {
     if (!this.mounted || !this.active) return;
     if (this.page === '' || this.page === 'integrations' || this.page === 'assistant_watches' || this.page === 'settings_v2' ||
       this.page === 'repositories' || this.page === 'skills' ||
+      isInboxTwinSettingsRoute(this.page) ||
       isSettingsV2CategoryPage(this.page)) return;
     if (this.page === 'machines') { await this.loadMachineDirectory(); return; }
     const page = this.page, owner = this.model, generation = owner.connectionGeneration(), scope = owner.scope(), revision = ++this.machineRevision, target = owner.selected;
@@ -359,7 +363,9 @@ export struct SettingsPage {
       this.management.loading = false;
       return;
     }
-    await this.management.load(this.basePage(), owner, page==='model_purpose' ? target.id : ''); if (!current()) return;
+    await this.management.load(this.basePage(), owner, page === 'model_purpose' ? target.id : '',
+      page === 'schedules' && this.scheduleEditOpen);
+    if (!current()) return;
     if (this.showsApprovalPlainExplain()) {
       void this.loadApprovalPlainExplain(owner);
     }
@@ -903,13 +909,19 @@ export struct SettingsPage {
     });
   }
   private confirmScheduleSave(): void {
-    const scope = this.model.scope(), owner = this.model.profile.manager, id = this.management.scheduleDraft.id;
-    const target = JSON.stringify([scope, owner, id]);
-    this.getUIContext().showAlertDialog({ title: tr('confirm'), message: this.management.scheduleDraft.title,
+    const scope = this.model.scope(), owner = this.model.profile.manager, draft = this.management.scheduleDraft;
+    const target = draft.contentKey(), generation = this.model.connectionGeneration();
+    const review = this.management.scheduleReviewKey(), conflict = draft.conflicts.length > 0;
+    const message = conflict ? tr('schedule_edit_conflict') + '\n' + tr('current_value') + '\n' +
+      this.management.scheduleConflictPreview(tr) : draft.title;
+    this.getUIContext().showAlertDialog({ title: tr('confirm'), message,
       primaryButton: { value: tr('cancel'), action: () => {} },
-      secondaryButton: { value: tr('save'), action: () => {
-        if (this.model.scope() !== scope || this.model.profile.manager !== owner || JSON.stringify([this.model.scope(), this.model.profile.manager, this.management.scheduleDraft.id]) !== target) return;
-        this.management.saveSchedule(this.model).then((ok: boolean) => { if (ok) this.scheduleEditOpen = false; });
+      secondaryButton: { value: tr(conflict ? 'schedule_edit_replace' : 'save'), action: () => {
+        if (this.model.scope() !== scope || this.model.profile.manager !== owner ||
+          this.model.connectionGeneration() !== generation || this.management.scheduleDraft !== draft || draft.contentKey() !== target) return;
+        this.management.saveSchedule(this.model, review).then((ok: boolean) => {
+          if (ok && !this.management.hasScheduleDraft()) this.scheduleEditOpen = false;
+        });
       } } });
   }
   private confirmScheduleDelete(row: ManagementRow): void {
@@ -1544,11 +1556,12 @@ export struct SettingsPage {
                 .onClick(() => { const row = this.screenMachine(); if (this.active && row) this.onNewSession(row); })
             }
             if (this.canOpenScreen()) ListItem() {
-              Button(tr('computer_screen_open')).attributeModifier(ButtonStyles.secondary).width('100%')
-                .onClick(() => {
+              MachineScreenActionRow({
+                onOpenScreen: () => {
                   const row = this.screenMachine();
                   if (row && this.canOpenScreen()) this.onComputer(row);
-                }).id('machines.screen')
+                }
+              })
             }
           }
           if (this.machineOwner && this.management.canRenameMachine(this.machineOwner, this.machineRow()!)) {
@@ -5374,6 +5387,12 @@ export struct SettingsPage {
       else if (this.page === 'notifications') this.notificationsPage()
       else if (this.page === 'labs') LabsSettingsPage({ model: this.model, active: this.active })
       else if (this.page === 'assistant_watches') AssistantWatchesPage({ model: this.model, active: this.active })
+      else if (isInboxTwinSettingsRoute(this.page)) InboxTwinSettingsPage({
+        model: this.model,
+        manager: parseInboxTwinRouteManager(this.page),
+        active: this.active,
+        allowed: !this.model.demo && !!this.model.profile.id && (!this.model.connected || hasExtensionManagerFeature(this.model.features))
+      })
       else if (this.page === 'integrations') IntegrationsV2Page({
         model: this.model,
         active: this.active,
@@ -5403,7 +5422,7 @@ export struct SettingsPage {
         })
       }
       else this.delegatedPage()
-      if (this.management.error && !['', 'models', 'translation', 'session_permissions', 'session_effort', 'session_model', 'session_speed', 'machines', 'schedules', 'triage', 'labs', 'assistant_watches', 'integrations', 'urgent_calls', 'extensions', 'connectors', 'channels', 'ledger', 'extension_detail', 'connector_detail', 'channel_detail', 'extension_catalog', 'repositories', 'skills'].includes(this.page) && this.page !== 'settings_v2' && !isSettingsV2CategoryPage(this.page))
+      if (this.management.error && !['', 'models', 'translation', 'session_permissions', 'session_effort', 'session_model', 'session_speed', 'machines', 'schedules', 'triage', 'labs', 'assistant_watches', 'integrations', 'urgent_calls', 'extensions', 'connectors', 'channels', 'ledger', 'extension_detail', 'connector_detail', 'channel_detail', 'extension_catalog', 'repositories', 'skills'].includes(this.page) && this.page !== 'settings_v2' && !isInboxTwinSettingsRoute(this.page) && !isSettingsV2CategoryPage(this.page))
         Text(trError(this.management.error))
           .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
           .minFontScale(Tokens.typeMinScale('secondary'))

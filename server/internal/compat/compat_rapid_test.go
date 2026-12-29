@@ -197,52 +197,36 @@ func compatibleRandomString(rt *rapid.T, label string, maxLen int) string {
 func TestRapidLegacyHeaderAndToolMapping(t *testing.T) {
 	// Deterministic witnesses cover mapped and passthrough values.
 	var toolMapped, toolOther, headerSet, headerConflict, headerDel, envCurrent, envLegacy, envOther int
-	for _, name := range []string{SettingsTool, "persona_settings", VoiceTool, "ask_persona"} {
-		canonical := Tool(name)
-		if Tool(LegacyTool(canonical)) != canonical {
-			t.Fatalf("Tool(LegacyTool(Tool(%q))) != Tool(%q)", name, name)
+	for name, want := range map[string]string{SettingsTool: "persona_settings", VoiceTool: "ask_persona", "persona_settings": "persona_settings", "ask_persona": "ask_persona"} {
+		if Tool(name) != want {
+			t.Fatalf("Tool(%q) = %q, want %q", name, Tool(name), want)
 		}
 		toolMapped++
 	}
 	for _, name := range []string{"other_tool", "", "persona_other"} {
-		if Tool(name) != name && name != SettingsTool && name != VoiceTool {
+		if Tool(name) != name {
 			t.Fatalf("Tool(%q) unexpectedly mapped", name)
-		}
-		if LegacyTool(name) != name {
-			t.Fatalf("LegacyTool(%q) unexpectedly mapped", name)
 		}
 		toolOther++
 	}
 	if toolMapped == 0 || toolOther == 0 {
-		t.Fatalf("tool mapping witnesses not exercised: mapped=%d other=%d", toolMapped, toolOther)
+		t.Fatal("missing tool mapping witnesses")
 	}
-
 	rapid.Check(t, func(rt *rapid.T) {
-		name := rapid.SampledFrom([]string{
-			SettingsTool, "persona_settings", VoiceTool, "ask_persona",
-			"other", "", "X-Persona-Token", "X-Jarvis-Token", "Token",
-		}).Draw(rt, "name")
-		canonical := Tool(name)
-		if Tool(LegacyTool(canonical)) != canonical {
-			rt.Fatalf("tool roundtrip failed for %q: canonical=%q legacy=%q", name, canonical, LegacyTool(canonical))
+		name := rapid.OneOf(rapid.SampledFrom([]string{SettingsTool, VoiceTool, "persona_settings", "ask_persona"}), rapid.String()).Draw(rt, "name")
+		if Tool(Tool(name)) != Tool(name) {
+			rt.Fatalf("Tool not idempotent for %q", name)
 		}
-		if LegacyTool(LegacyTool(name)) != LegacyTool(name) {
-			rt.Fatalf("LegacyTool not idempotent for %q", name)
-		}
-
 		headerName := rapid.SampledFrom([]string{"X-Persona-Token", "X-Jarvis-Token", "X-Other", "token"}).Draw(rt, "headerName")
 		canonValue := rapid.StringMatching(`[a-zA-Z0-9_-]{1,12}`).Draw(rt, "canonValue")
 		legacyValue := canonValue + "-legacy"
 		h := http.Header{}
-		SetHeader(h, headerName, canonValue)
-		if Header(h, headerName) != canonValue {
-			rt.Fatalf("Header after SetHeader(%q) = %q, want %q", headerName, Header(h, headerName), canonValue)
-		}
-		if HeaderConflict(h, headerName) {
-			rt.Fatalf("HeaderConflict true after SetHeader(%q)", headerName)
-		}
 		canon, legacy := headerPair(headerName)
 		h.Set(canon, canonValue)
+		h.Set(legacy, canonValue)
+		if HeaderConflict(h, headerName) {
+			rt.Fatalf("equal headers conflict: %q", headerName)
+		}
 		if canon == legacy {
 			if wantConflict := false; HeaderConflict(h, headerName) != wantConflict {
 				rt.Fatalf("HeaderConflict(%q) = %v, want %v (same canonical and legacy name)", headerName, HeaderConflict(h, headerName), wantConflict)
@@ -253,21 +237,18 @@ func TestRapidLegacyHeaderAndToolMapping(t *testing.T) {
 				rt.Fatalf("HeaderConflict(%q) = %v, want %v (canonical=%q legacy=%q)", headerName, HeaderConflict(h, headerName), wantConflict, canon, legacy)
 			}
 		}
-		if Header(h, headerName) != canonValue {
-			rt.Fatalf("Header did not prefer canonical value for %q: got %q want %q", headerName, Header(h, headerName), canonValue)
-		}
 		DelHeader(h, headerName)
-		if Header(h, headerName) != "" || HeaderConflict(h, headerName) {
+		if len(h) != 0 || HeaderConflict(h, headerName) {
 			rt.Fatalf("DelHeader left a value for %q", headerName)
 		}
 	})
 
-	// Header canonical/legacy ambiguity is symmetric and precedence is canonical first.
+	// Header canonical/legacy ambiguity is symmetric.
 	h := http.Header{}
 	h.Set("X-Persona-Token", "canonical")
 	h.Set("X-Jarvis-Token", "legacy")
-	if Header(h, "X-Jarvis-Token") != "canonical" || !HeaderConflict(h, "X-Jarvis-Token") {
-		t.Fatal("canonical header must win over legacy alias")
+	if !HeaderConflict(h, "X-Jarvis-Token") {
+		t.Fatal("missed conflicting alias")
 	}
 	headerConflict++
 	h.Set("X-Jarvis-Token", "canonical")
@@ -467,8 +448,8 @@ func TestRapidProjectJSONIsIdempotentAndSafe(t *testing.T) {
 		changed   bool
 	}{
 		{`{"target_kind":"persona","tool_name":"persona_settings"}`, true, false},
-		{`{"target_kind":"persona","tool_name":"persona_settings"}`, false, true},
-		{`{"tool_name":"ask_persona"}`, false, true},
+		{`{"target_kind":"persona","tool_name":"persona_settings"}`, false, false},
+		{`{"tool_name":"ask_persona"}`, false, false},
 		{`{"type":"look","id":"persona-visor"}`, false, true},
 		{`{"look":"persona-blob","persona_id":"persona-facet","app_icon_fallback":"persona-pixel"}`, false, true},
 		{`{"pair_url":"persona://x","pair_link":"persona://y","link":"persona://z","url":"persona://w"}`, false, true},
@@ -542,7 +523,7 @@ func TestRapidHealthAnnotationPreservesPayloads(t *testing.T) {
 	var annotatedHits, passThroughHits, malformedHits, emptyHits int
 	payload := `{"data":[],"source":"snapshot","as_of":"2026-11-14T12:00:00+08:00"}`
 	for _, name := range []string{"phone_health_summary", "phone_health_samples", "phone_health_sources"} {
-		got := AnnotateHealthSnapshot(name, proto.TextResult(payload, false))
+		got := AnnotatePhoneToolResult(name, proto.TextResult(payload, false))
 		if len(got.Content) != 2 || got.Content[1].Text != payload || !strings.Contains(got.Content[0].Text, "as_of=2026-11-14T12:00:00+08:00") {
 			t.Fatalf("%s snapshot payload not annotated: %+v", name, got)
 		}
@@ -559,7 +540,7 @@ func TestRapidHealthAnnotationPreservesPayloads(t *testing.T) {
 		{"phone_health_summary", proto.TextResult(`{"source":"snapshot"`+"`"+`}`, false), &malformedHits},
 		{"phone_health_summary", proto.ToolResult{}, &emptyHits},
 	} {
-		got := AnnotateHealthSnapshot(tc.name, tc.result)
+		got := AnnotatePhoneToolResult(tc.name, tc.result)
 		if !reflect.DeepEqual(got, tc.result) {
 			// proto.TextResult Content is a fresh slice but DeepEqual compares values.
 			t.Fatalf("%s: pass-through changed result %+v -> %+v", tc.name, tc.result, got)
@@ -567,7 +548,7 @@ func TestRapidHealthAnnotationPreservesPayloads(t *testing.T) {
 		*tc.kind++
 	}
 	// Non-JSON content is malformed and must pass through unchanged.
-	if got := AnnotateHealthSnapshot("phone_health_summary", proto.TextResult("not json", false)); len(got.Content) != 1 || got.Content[0].Text != "not json" {
+	if got := AnnotatePhoneToolResult("phone_health_summary", proto.TextResult("not json", false)); len(got.Content) != 1 || got.Content[0].Text != "not json" {
 		t.Fatalf("non-JSON content changed: %+v", got)
 	}
 	malformedHits++
@@ -596,7 +577,7 @@ func TestRapidHealthAnnotationPreservesPayloads(t *testing.T) {
 		if contentLen >= 2 {
 			input.Content = append(input.Content, proto.Content{Type: "text", Text: "extra"})
 		}
-		got := AnnotateHealthSnapshot(name, input)
+		got := AnnotatePhoneToolResult(name, input)
 		shouldAnnotate := HealthSnapshotTools[name] && !isErr && contentLen > 0 && source == "snapshot"
 		if !shouldAnnotate {
 			if !reflect.DeepEqual(got, input) {
@@ -613,7 +594,7 @@ func TestRapidHealthAnnotationPreservesPayloads(t *testing.T) {
 		if !reflect.DeepEqual(got.Content[1:], input.Content) {
 			rt.Fatalf("%s: original content changed: %+v", name, got.Content[1:])
 		}
-		if again := AnnotateHealthSnapshot(name, got); !reflect.DeepEqual(again, got) {
+		if again := AnnotatePhoneToolResult(name, got); !reflect.DeepEqual(again, got) {
 			rt.Fatalf("%s: annotation not idempotent: %+v then %+v", name, got, again)
 		}
 	})

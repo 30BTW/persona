@@ -272,6 +272,10 @@ func scheduledDispatchOnceID(dispatch *scheduledDispatchTracker, t Task, due, no
 // exhaustion it records a terminal outcome (one-off RunFailed with DeliveryUnknown=false plus the failure alert;
 // recurring RunSkipped(ErrTaskBusy) plus TellWaitingSkip) and removes the wait.
 func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w DelayedWait, token string, cause error, machine, session string) {
+	c.deferBusyScheduledDispatchWithSettleToken(ctx, cur, w, token, "", cause, machine, session)
+}
+
+func (c *Component) deferBusyScheduledDispatchWithSettleToken(ctx context.Context, cur Task, w DelayedWait, token, settleToken string, cause error, machine, session string) {
 	d := w.Dispatch
 	if d == nil {
 		return
@@ -279,7 +283,7 @@ func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w 
 	now := c.scheduleNow().UTC()
 	busySince := cmp.Or(d.BusySince, now)
 	attempts := d.BusyAttempts + 1
-	retryLater := func() {
+	retryLater := func(nextSettleToken string) {
 		if !c.host.IsStopping() && c.host.RunCtx().Err() == nil {
 			retryWait := w
 			retryDispatch := *d
@@ -291,14 +295,15 @@ func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w 
 				}
 				c.sched.startInflight()
 				defer c.sched.endInflight()
-				c.deferBusyScheduledDispatch(db.Background(c.host.RunCtx()), cur, retryWait, token, cause, machine, session)
+				c.deferBusyScheduledDispatchWithSettleToken(db.Background(c.host.RunCtx()), cur, retryWait, token, nextSettleToken, cause, machine, session)
 			})
 		}
 	}
 	if now.Sub(busySince) >= c.busyBudgetFor(cur.Repeat, cur.EveryMinutes) {
-		if err := c.settleBusyBudgetExhausted(ctx, cur, w, token, cause, now); err != nil {
+		nextSettleToken, err := c.settleBusyBudgetExhaustedWithToken(ctx, cur, w, token, settleToken, cause, now)
+		if err != nil {
 			c.host.Logf("settle exhausted busy scheduled dispatch %s: %v", w.ID, err)
-			retryLater()
+			retryLater(nextSettleToken)
 		}
 		return
 	}
@@ -306,7 +311,7 @@ func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w 
 	updated, ok, err := c.releaseBusyDispatchForRetry(ctx, w.ID, token, nextAt, busySince, attempts)
 	if err != nil {
 		c.host.Logf("release busy scheduled dispatch %s: %v", w.ID, err)
-		retryLater()
+		retryLater("")
 		return
 	}
 	if !ok {
@@ -364,25 +369,73 @@ func (c *Component) runBusyDeferredRetry(ctx context.Context, w DelayedWait, key
 // budget-exhausted outcome. Returning ok=false means another manager incarnation already fenced (Unknown), superseded,
 // upgraded to watching, or completed the claim; returning a rotated settleToken fences any concurrent
 // recoverClaimedScheduledDispatch holding the prior token while keeping the wait durable until CompleteDelayedWait runs.
-func (c *Component) claimBusyDispatchForSettlement(ctx context.Context, id, token string) (settleToken string, ok bool, err error) {
+//
+// If CompareSetting returns an ambiguous error after committing the rotation (lost reply), re-reading the setting
+// immediately — or preserving settleToken across RecoveryDelay retries if the store remains briefly unreachable —
+// recognizes the already-committed settleToken instead of stranding the wait.
+func (c *Component) claimBusyDispatchForSettlement(ctx context.Context, id, token, settleToken string) (string, bool, error) {
 	if token == "" {
 		return "", false, nil
 	}
-	next := randomHex(16)
-	err = c.UpdateDelayedWaits(ctx, func(doc *DelayedWaitDoc) (bool, error) {
-		settleToken, ok = "", false
+	if settleToken == "" || settleToken == token {
+		for {
+			settleToken = randomHex(16)
+			if settleToken != token {
+				break
+			}
+		}
+	}
+	ok := false
+	attempted := false
+	err := c.UpdateDelayedWaits(ctx, func(doc *DelayedWaitDoc) (bool, error) {
+		ok, attempted = false, false
 		for i := range doc.Waits {
 			w := &doc.Waits[i]
-			if w.ID != id || w.Claim != token || w.Unknown || (w.Dispatch != nil && w.Dispatch.RunID != "") {
+			if w.ID != id || w.Unknown || (w.Dispatch != nil && w.Dispatch.RunID != "") {
 				continue
 			}
-			w.Claim = next
-			settleToken, ok = next, true
+			if w.Claim == settleToken {
+				ok = true
+				return false, nil
+			}
+			if w.Claim != token {
+				continue
+			}
+			w.Claim = settleToken
+			ok = true
+			attempted = true
 			return true, nil
 		}
 		return false, nil
 	})
-	return settleToken, ok, err
+	if err != nil {
+		if attempted {
+			if doc, rerr := c.ReadDelayedWaits(ctx); rerr == nil {
+				for i := range doc.Waits {
+					w := &doc.Waits[i]
+					if w.ID != id {
+						continue
+					}
+					if w.Unknown || (w.Dispatch != nil && w.Dispatch.RunID != "") {
+						return "", false, nil
+					}
+					if w.Claim == settleToken {
+						return settleToken, true, nil
+					}
+					if w.Claim == token {
+						return settleToken, false, err
+					}
+					return "", false, nil
+				}
+				return "", false, nil
+			}
+		}
+		return settleToken, false, err
+	}
+	if !ok {
+		return "", false, nil
+	}
+	return settleToken, true, nil
 }
 
 // settleBusyBudgetExhausted writes the terminal outcome for an occurrence that stayed busy beyond its budget and
@@ -391,12 +444,17 @@ func (c *Component) claimBusyDispatchForSettlement(ctx context.Context, id, toke
 // a claim already fenced or recovered by another manager aborts cleanly, and a concurrent recovery holding the old
 // token cannot also settle the same occurrence.
 func (c *Component) settleBusyBudgetExhausted(ctx context.Context, cur Task, w DelayedWait, token string, cause error, now time.Time) error {
-	settleToken, ok, err := c.claimBusyDispatchForSettlement(ctx, w.ID, token)
+	_, err := c.settleBusyBudgetExhaustedWithToken(ctx, cur, w, token, "", cause, now)
+	return err
+}
+
+func (c *Component) settleBusyBudgetExhaustedWithToken(ctx context.Context, cur Task, w DelayedWait, token, settleToken string, cause error, now time.Time) (string, error) {
+	nextSettleToken, ok, err := c.claimBusyDispatchForSettlement(ctx, w.ID, token, settleToken)
 	if err != nil {
-		return err
+		return nextSettleToken, err
 	}
 	if !ok {
-		return nil // the claim was fenced, superseded, or already recovered by another incarnation
+		return "", nil // the claim was fenced, superseded, or already recovered by another incarnation
 	}
 	d := w.Dispatch
 	if cur.Repeat == RepeatOnce {
@@ -440,8 +498,8 @@ func (c *Component) settleBusyBudgetExhausted(ctx context.Context, cur Task, w D
 			c.TellWaitingSkipRun(ctx, cur, m, runID)
 		}
 	}
-	if err := c.CompleteDelayedWait(context.Background(), w.ID, settleToken); err != nil {
+	if err := c.CompleteDelayedWait(context.Background(), w.ID, nextSettleToken); err != nil {
 		c.host.Logf("finish exhausted busy dispatch %s: %v", w.ID, err)
 	}
-	return nil
+	return "", nil
 }

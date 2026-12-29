@@ -35,9 +35,7 @@ func boundedService(t *testing.T) (*Service, *downStore) {
 	if err := st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "performance"}); err != nil {
 		t.Fatal(err)
 	}
-	s.live.mu.Lock()
-	s.live.snap, s.live.at = &prompts.Snapshot{Now: time.Now(), Zone: "UTC"}, time.Now()
-	s.live.mu.Unlock()
+	s.live.cache.Publish(&prompts.Snapshot{Now: time.Now(), Zone: "UTC"}, nil, false, 0, time.Now())
 	return s, st
 }
 

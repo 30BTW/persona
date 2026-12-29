@@ -161,17 +161,8 @@ func (n *Node) openCodexWait(ctx context.Context, pane, cwd, launcher, mode stri
 		excluded = p.id
 	}
 	w := panes.NewWait(id, pane, cwd, began, false, excluded)
-	st := sessionState{Pane: pane, Launcher: launcher, Cwd: cwd, StartedAt: began.UTC(), Model: execution.Model, ModelEffort: execution.Effort, CodexStartTier: execution.ServiceTier, DispatchReadonly: execution.EnforceReadonly}
-	st.OrcaBackendWorkspace = localws.LaunchFrom(ctx) != nil && host.ParsePane(pane).Kind == host.Orca
-	if mode == proto.ModeBypass { // as a start with a message keeps it (codex_start.go), for the thread to take
-		st.AppMode = mode
-	}
-	if codexModeIsReadOnly(mode) {
-		st.AppMode = proto.ModePlan
-		st.PlanThen = proto.PlanAfterMode(execution.PlanThen)
-	}
-	keepClearMetadata(ctx, &st)
-	n.state.put(id, st)
+	at := startPlace{pane: pane, backend: localws.LaunchFrom(ctx) != nil && host.ParsePane(pane).Kind == host.Orca, cleared: clearingSession(ctx)}
+	n.state.startCodexWait(id, at, launcher, cwd, mode, execution, began)
 	n.mu.Lock()
 	// The hub gives the binding back after a restart, which is how the row is known again (codexWaitOf).
 	previous := n.panes.AddWait(n.paneGrantsLocked(), w, reportToken)

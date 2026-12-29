@@ -452,6 +452,7 @@ func TestDispatchReadLookupErrors(t *testing.T) {
 	}{
 		{"missing computer", ErrNoDevice, "computer removed"},
 		{"lookup failed", errors.New("fixture lookup failed"), "not read"},
+		{"lookup timed out", context.DeadlineExceeded, "not read"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, _ := newDispatchService(t, true)

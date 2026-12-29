@@ -44,9 +44,11 @@ interface PlacementConnection extends UIPlacementAccess {
   write?: PatchPlacement;
   fetchPlan?: FetchPlacementPlan;
   current?: UIPlacementRead;
+  legacy: boolean;
   reading: boolean;
   writing: boolean;
   invalidated: boolean;
+  probeEpoch: number;
 }
 
 function cacheKey(access: UIPlacementAccess): string {
@@ -92,6 +94,8 @@ function isApplyPlanRequest(request: UIPlacementPatch): boolean {
 
 export class UIPlacementReads {
   private active?: PlacementConnection;
+  private offline: boolean = false;
+  private sessionEpoch: number = 0;
   private readonly publicCache = new Map<string, UIPlacementRead>();
   private readonly publish: (value: UIPlacementRead | undefined) => void;
   private readonly publishStatus: (value: UIPlacementEditorStatus) => void;
@@ -117,6 +121,9 @@ export class UIPlacementReads {
       // The same placements neither end an edit nor cause another read.
       if (last.available && cacheKey(access) === cacheKey(last) && (last.current || last.reading || last.writing)) return;
     }
+    const sameLegacy = !reconnected && !access && !last && !this.offline;
+    if (!sameLegacy) this.sessionEpoch++;
+    this.offline = false;
     this.active = undefined;
     this.publish(access?.owner.kind === 'hub_public' ? this.publicCache.get(cacheKey(access)) : undefined);
     if (!access) {
@@ -129,7 +136,7 @@ export class UIPlacementReads {
       planSupported: access.owner.kind === 'hub_public' && access.planSupported === true,
       timeline: access.owner.kind === 'hub_public' && access.timeline === true,
       timelineV2: access.owner.kind === 'hub_public' && access.timelineV2 === true,
-      reading: false, writing: false, invalidated: false };
+      legacy: false, reading: false, writing: false, invalidated: false, probeEpoch: 0 };
     this.active = connection;
     if (connection.available) await this.refresh(connection);
     else this.publishStatus('offline');
@@ -137,6 +144,8 @@ export class UIPlacementReads {
 
   disconnect(): void {
     if (this.active?.owner.kind === 'assistant_private') this.publish(undefined);
+    this.sessionEpoch++;
+    this.offline = true;
     this.active = undefined;
     this.publishStatus('offline');
   }
@@ -154,6 +163,7 @@ export class UIPlacementReads {
   async setCarrierAvailable(manager: string, available: boolean): Promise<void> {
     const connection = this.active;
     if (!connection || connection.owner.manager_id !== manager || connection.available === available) return;
+    this.sessionEpoch++;
     const replacement: PlacementConnection = { owner: connection.owner, available, read: connection.read, write: connection.write,
       fetchPlan: connection.fetchPlan,
       view: connection.view,
@@ -161,7 +171,7 @@ export class UIPlacementReads {
       planSupported: connection.planSupported,
       timeline: connection.timeline,
       timelineV2: connection.timelineV2,
-      reading: false, writing: false, invalidated: false };
+      legacy: false, reading: false, writing: false, invalidated: false, probeEpoch: 0 };
     this.active = replacement;
     if (available) await this.refresh(replacement);
     else this.publishStatus('offline');
@@ -180,6 +190,27 @@ export class UIPlacementReads {
 
   async patch(request: UIPlacementPatch): Promise<boolean> {
     return (await this.submit(request)) === 'ready';
+  }
+
+  /** Bind a setting that also has a legacy route to this exact carrier and read.
+   * Confirmed legacy carriers may write via the legacy route; offline, unavailable,
+   * or refreshing carriers stay fail-closed. */
+  captureWriteOwner(read: UIPlacementRead | undefined): (() => boolean) | undefined {
+    const connection = this.active;
+    if (connection) {
+      if (!connection.available || connection.reading || connection.writing || connection.invalidated) return undefined;
+      if (connection.legacy) {
+        if (read !== undefined || connection.current !== undefined) return undefined;
+        const probeEpoch = connection.probeEpoch;
+        return (): boolean => this.active === connection && connection.legacy &&
+          !connection.reading && !connection.writing && !connection.invalidated && connection.probeEpoch === probeEpoch;
+      }
+      if (!connection.current || connection.current !== read) return undefined;
+      return (): boolean => this.active === connection;
+    }
+    if (this.offline || read !== undefined) return undefined;
+    const epoch = this.sessionEpoch;
+    return (): boolean => !this.offline && this.active === undefined && this.sessionEpoch === epoch;
   }
 
   /** Fetch a stateless server-computed diff plan (`ui_placements_plan_v1`). Returns undefined on older Hubs. */
@@ -258,6 +289,7 @@ export class UIPlacementReads {
     this.publishStatus('saving');
     let outcome: PlacementWriteOutcome = 'ready';
     let tooLarge = false;
+    let unavailableFallback: 'unavailable' | 'legacy' | undefined;
     try {
       const receipt = await connection.write(request, connection.view ?? '', connection.timeline);
       if (this.active !== connection || !connection.available) return 'blocked';
@@ -274,10 +306,18 @@ export class UIPlacementReads {
       const failure = error as PlacementFailure | undefined;
       if (failure?.status === 503 || failure?.status === 404 || failure?.status === 405 || failure?.status === 501) {
         connection.current = undefined;
-        this.publishStatus(failure.status === 503 ? 'unavailable' : 'legacy');
-        return 'unavailable';
-      }
-      if (failure?.status === 413 || failure?.code === 'too_large') {
+        if (failure.status === 503) {
+          connection.legacy = false;
+          unavailableFallback = 'unavailable';
+          this.publishStatus('unavailable');
+        } else {
+          connection.legacy = !connection.invalidated;
+          this.publicCache.delete(cacheKey(connection));
+          this.publish(undefined);
+          unavailableFallback = 'legacy';
+          if (!connection.invalidated) this.publishStatus('legacy');
+        }
+      } else if (failure?.status === 413 || failure?.code === 'too_large') {
         tooLarge = true;
         outcome = 'failed';
       } else {
@@ -285,6 +325,12 @@ export class UIPlacementReads {
       }
     } finally {
       connection.writing = false;
+    }
+    if (unavailableFallback !== undefined) {
+      if (connection.invalidated && this.active === connection && connection.available) {
+        await this.refresh(connection);
+      }
+      return 'unavailable';
     }
     // Always reconcile writes by rereading the authoritative snapshot for the same owner and view.
     // Once a valid receipt has arrived, the write is saved; reread failures or disconnects are surfaced
@@ -329,6 +375,7 @@ export class UIPlacementReads {
       connection.invalidated = true;
       return;
     }
+    connection.probeEpoch++;
     connection.reading = true;
     this.publishStatus('loading');
     try {
@@ -344,8 +391,17 @@ export class UIPlacementReads {
         }
         if (this.active !== connection || !connection.available) return;
         if (!connection.invalidated) {
-          if (value) this.accept(connection, value);
-          else connection.current = undefined;
+          if (value) {
+            connection.legacy = false;
+            this.accept(connection, value);
+          } else {
+            connection.current = undefined;
+            connection.legacy = fallback === 'legacy';
+            if (connection.legacy) {
+              this.publicCache.delete(cacheKey(connection));
+              this.publish(undefined);
+            }
+          }
           this.publishStatus(value ? outcome : fallback);
         }
       } while (connection.invalidated);

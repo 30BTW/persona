@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -34,7 +36,7 @@ func requireLegacyNeedsYou(t *testing.T, s *Service, id string) Todo {
 	return cur
 }
 
-func legacyPastQuestion(t *testing.T, s *Service, id string, reversible bool) acceptAsk {
+func legacyPastQuestion(t *testing.T, s *Service, id string, reversible bool) acceptance.Ask {
 	t.Helper()
 	ctx := context.Background()
 	args := map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
@@ -53,14 +55,8 @@ func legacyPastQuestion(t *testing.T, s *Service, id string, reversible bool) ac
 	}
 	// Seed a historical round that is overdue by the default path's real-time check, not just its sweep clock.
 	asked := time.Now().Add(-48 * time.Hour).UTC()
-	s.accept.mu.Lock()
-	s.accept.asks[id].AskedAt = asked
-	s.accept.asks[id].Deadline = asked.Add(24 * time.Hour)
-	err := s.saveAcceptErrLocked(ctx)
-	s.accept.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) { a.AskedAt = asked })
+	acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) { a.Deadline = asked.Add(24 * time.Hour) })
 	if _, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
 		r := &v.Reviews[len(v.Reviews)-1]
 		r.At = asked
@@ -72,7 +68,7 @@ func legacyPastQuestion(t *testing.T, s *Service, id string, reversible bool) ac
 	}); err != nil {
 		t.Fatal(err)
 	}
-	a, ok := s.askCopy(id)
+	a, ok := s.accept.Ask(id)
 	if !ok || !a.Deadline.Before(time.Now()) || a.Reversible != reversible || !a.AcceptedAt.IsZero() {
 		t.Fatalf("fixture has no unhandled expired question: %+v", a)
 	}
@@ -157,8 +153,8 @@ func TestLegacyOwnerPriorityRestatementBuildsARealDecision(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, args); err != nil {
 		t.Fatal(err)
 	}
-	a, ok := s.askCopy(task.ID)
-	if !ok || !decideAsk(&a) || a.Reason != before.Reason || a.Recommend != "Keep private" || len(a.Options) != 2 || !a.Deadline.IsZero() {
+	a, ok := s.accept.Ask(task.ID)
+	if !ok || !a.IsDecision() || a.Reason != before.Reason || a.Recommend != "Keep private" || len(a.Options) != 2 || !a.Deadline.IsZero() {
 		t.Fatalf("the ordinary validated decision flow was not used: %+v", a)
 	}
 	cur := todoNow(s, task.ID)
@@ -191,7 +187,7 @@ func TestLegacyOwnerPriorityDoesNotReplayOldQuestionOrDefault(t *testing.T) {
 	if len(f.pushed()) != pushes || len(sentToAgent(f)) != sends {
 		t.Fatal("an old card/deadline was replayed, including after the owner answered the legacy wait")
 	}
-	now, _ := s.askCopy(task.ID)
+	now, _ := s.accept.Ask(task.ID)
 	nowJSON, _ := json.Marshal(now)
 	if string(nowJSON) != string(oldJSON) {
 		t.Fatal("migration rewrote or revived the prior question/consent/deadline")
@@ -211,7 +207,7 @@ func TestLegacyOwnerPriorityDoesNotReplayOldReminder(t *testing.T) {
 	requireLegacyNeedsYou(t, s, task.ID)
 	pushes := len(f.pushed())
 	s.sweepTaskDeadlines(time.Now())
-	after, _ := s.askCopy(task.ID)
+	after, _ := s.accept.Ask(task.ID)
 	if !reflect.DeepEqual(old, after) || len(f.pushed()) != pushes {
 		t.Fatal("the old irreversible deadline was handled or reminded as if it were a current question")
 	}
@@ -231,7 +227,7 @@ func TestLegacyOwnerPriorityCannotAnswerSupersededCard(t *testing.T) {
 	if err != nil || result.taken || len(sentToAgent(f)) != sends {
 		t.Fatalf("an old card acted as an answer to the current legacy choice: %+v, %v", result, err)
 	}
-	if decisionOpen(&old, cur) {
+	if old.Open(taskFacts(cur)) {
 		t.Fatal("a superseded question became open again merely because the legacy state changed")
 	}
 	decisions, err := database.ListTodoDecisions(ctx, task.ID, false)
@@ -245,8 +241,8 @@ func TestLegacyOwnerVerificationStillEligible(t *testing.T) {
 		Verdict: reviewParked, WaitingOn: parkOwnerPriority,
 	}}}}
 	for _, conclusion := range []bool{false, true} {
-		a := acceptAsk{AskedAt: time.Now(), Conclusion: conclusion, Outcome: outcomeDone}
-		if acceptAskStale(&a, task) {
+		a := acceptance.Ask{AskedAt: time.Now(), Conclusion: conclusion, Outcome: acceptance.OutcomeDone}
+		if a.Stale(taskFacts(task)) {
 			t.Fatal("the legacy decision fence also blocked an unrelated verification ask")
 		}
 	}

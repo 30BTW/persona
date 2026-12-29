@@ -43,8 +43,12 @@ type HighlightEntry = {
 };
 type Entry = CompileEntry | WarmupEntry | HighlightEntry;
 
+const MAX_WORKER_RESTARTS = 2;
+
 let worker: Worker | null = null;
 let workerFailed = false;
+let workerEverReady = false;
+let workerRestarts = 0;
 let nextId = 1;
 const pending = new Map<number, Entry>();
 
@@ -55,19 +59,32 @@ export function markdownWorkerSupported(): boolean {
   return !workerFailed && typeof Worker !== "undefined";
 }
 
-function failWorker(): void {
-  workerFailed = true;
+function failWorker(target?: Worker): void {
+  if (target && worker !== target) return;
   const failed = worker;
   worker = null;
-  failed?.terminate();
+  if (failed) {
+    failed.onmessage = null;
+    failed.onerror = null;
+    failed.onmessageerror = null;
+    failed.terminate();
+  }
+  // Startup failures (never answered a request) disable the worker permanently; transient runtime crashes after
+  // successful replies may restart up to MAX_WORKER_RESTARTS times while pending requests fall back cleanly.
+  if (!workerEverReady || workerRestarts >= MAX_WORKER_RESTARTS) {
+    workerFailed = true;
+  } else {
+    workerRestarts++;
+  }
   void fallBackPending();
 }
 
-function postToWorker(message: MarkdownWorkerRequest): void {
+function postToWorker(target: Worker, message: MarkdownWorkerRequest): void {
+  if (worker !== target) return;
   try {
-    worker!.postMessage(message);
+    target.postMessage(message);
   } catch {
-    failWorker();
+    failWorker(target);
   }
 }
 
@@ -83,16 +100,22 @@ function spawnWorker(): Worker | null {
   if (!markdownWorkerSupported()) return null;
   if (worker) return worker;
   try {
-    worker = new Worker(new URL("./markdown.worker.ts", import.meta.url), { type: "module", name: "persona-markdown" });
-    worker.onmessage = (event: MessageEvent<MarkdownWorkerReply>) => receive(event.data);
-    worker.onerror = (event) => {
+    const created = new Worker(new URL("./markdown.worker.ts", import.meta.url), { type: "module", name: "persona-markdown" });
+    worker = created;
+    created.onmessage = (event: MessageEvent<MarkdownWorkerReply>) => {
+      if (worker !== created) return;
+      receive(event.data);
+    };
+    created.onerror = (event) => {
       event.preventDefault?.();
-      failWorker();
+      if (worker !== created) return;
+      failWorker(created);
     };
-    worker.onmessageerror = () => {
-      failWorker();
+    created.onmessageerror = () => {
+      if (worker !== created) return;
+      failWorker(created);
     };
-    return worker;
+    return created;
   } catch {
     workerFailed = true;
     worker = null;
@@ -114,6 +137,7 @@ async function highlightOnMainThread(entry: HighlightEntry): Promise<HighlightIr
     if (entry.signal?.aborted) throw abortError();
     entry.onProgress?.(chunk.children ? { className: chunk.className, children: chunk.children } : { className: chunk.className });
   }
+  if (entry.signal?.aborted) throw abortError();
   return result;
 }
 
@@ -141,6 +165,7 @@ async function fallBackPending(): Promise<void> {
 }
 
 function receive(reply: MarkdownWorkerReply): void {
+  workerEverReady = true;
   const entry = pending.get(reply.id);
   if (!entry) return;
   switch (reply.kind) {
@@ -201,7 +226,8 @@ export function compileInWorker(request: MarkdownCompileRequest, signal?: AbortS
   if (signal?.aborted) return Promise.reject(abortError());
   const id = nextId++;
   const encoded: MarkdownWorkerRequest = { kind: "compile", id, request };
-  if (!spawnWorker()) return compileMarkdownAsync(request, () => Boolean(signal?.aborted));
+  const activeWorker = spawnWorker();
+  if (!activeWorker) return compileMarkdownAsync(request, () => Boolean(signal?.aborted));
   return new Promise<MarkdownCompileResult>((resolve, reject) => {
     const cleanup = () => {
       signal?.removeEventListener("abort", onAbort);
@@ -224,18 +250,19 @@ export function compileInWorker(request: MarkdownCompileRequest, signal?: AbortS
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     pending.set(id, entry);
-    postToWorker(encoded);
+    postToWorker(activeWorker, encoded);
   });
 }
 
 /** Asks the worker to load lowlight's grammars while the page is idle; resolves when they are ready. */
 export function warmupMarkdownWorker(): Promise<void> {
-  if (!spawnWorker()) return mainLowlight().then(() => undefined);
+  const activeWorker = spawnWorker();
+  if (!activeWorker) return mainLowlight().then(() => undefined);
   const id = nextId++;
   return new Promise<void>((resolve, reject) => {
     const entry: WarmupEntry = { kind: "warmup", id, resolve, reject, cleanup: () => {} };
     pending.set(id, entry);
-    postToWorker({ kind: "warmup", id });
+    postToWorker(activeWorker, { kind: "warmup", id });
   });
 }
 
@@ -255,7 +282,8 @@ export function requestHighlight(options: {
   const { className, text, priority, signal, onProgress } = options;
   if (signal?.aborted) return { done: Promise.reject(abortError()), setPriority: () => {} };
   const id = nextId++;
-  if (spawnWorker()) {
+  const activeWorker = spawnWorker();
+  if (activeWorker) {
     let currentPriority = priority;
     let resolveDone!: (result: HighlightIr | null) => void;
     let rejectDone!: (error: unknown) => void;
@@ -289,7 +317,7 @@ export function requestHighlight(options: {
     };
     signal?.addEventListener("abort", onAbort, { once: true });
     pending.set(id, entry);
-    postToWorker({ kind: "highlight", id, className, text, priority });
+    postToWorker(activeWorker, { kind: "highlight", id, className, text, priority });
     return {
       done,
       setPriority(next: HighlightPriority) {
@@ -307,6 +335,7 @@ export function requestHighlight(options: {
     if (signal?.aborted) throw abortError();
     const result = highlightTree(low, className, text);
     if (result) onProgress?.(result);
+    if (signal?.aborted) throw abortError();
     return result;
   })();
   done.catch(() => {});
@@ -315,9 +344,16 @@ export function requestHighlight(options: {
 
 /** Tests: terminate the worker and forget pending requests and the failed flag. */
 export function resetMarkdownWorkerForTests(): void {
-  worker?.terminate();
+  if (worker) {
+    worker.onmessage = null;
+    worker.onerror = null;
+    worker.onmessageerror = null;
+    worker.terminate();
+  }
   worker = null;
   workerFailed = false;
+  workerEverReady = false;
+  workerRestarts = 0;
   for (const entry of pending.values()) entry.cleanup();
   pending.clear();
   nextId = 1;

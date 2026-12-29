@@ -18,7 +18,7 @@ import (
 type orcaHost struct {
 	*orcahost.Host
 	c                 *orcahost.Runtime
-	scan              func() (map[string][]orcaProc, error)
+	scan              func() (map[string][]orca.Proc, error)
 	inspectCloseShell func(context.Context, orcaTerminalOwner, int) (orcaShell, bool)
 	termSize          func(context.Context, int) (int, int, error)
 	mu                sync.Mutex
@@ -111,7 +111,7 @@ func (h *orcaHost) Processes(maxAge time.Duration) (map[string][]orcahost.Proces
 		for key, list := range scan {
 			rows := make([]orcahost.Process, len(list))
 			for index, process := range list {
-				rows[index] = orcahost.NewProcess(process.pid, process.agent, process.cwd, process.start, process.birth)
+				rows[index] = orcahost.NewProcess(process.Pid(), process.Agent(), process.Cwd(), process.Start(), process.Birth())
 			}
 			procs[key] = rows
 		}

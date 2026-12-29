@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -120,17 +119,7 @@ func (p *Pusher) sendCardTracked(manager string, policy pushPolicy, build locali
 	}
 	burstRes = res
 	rule = p.hushRule(rule) // quiet mode: without a sound on every device (push_attention.go)
-	meta := pushTrackMeta{
-		pushID:         pushID,
-		notificationID: policy.notificationID,
-		manager:        manager,
-		relatedKey:     strings.TrimSpace(policy.relatedKey),
-		level:          effectiveLevel,
-		title:          clipPushText(policy.title, pushTitleSummaryMax),
-		body:           clipPushText(policy.body, pushBodySummaryMax),
-		waitLive:       waitLive,
-		onZeroAccepted: onZero,
-	}
+	meta := policy.tracking(manager, pushID, effectiveLevel, waitLive, onZero)
 	selected, reachable, tracker = p.sendFromToTracked(manager, meta, build, cardCollapseID(manager, id), wants, rule, only, func(d Device) {
 		if hasFeature(d, featureWithdraw) {
 			p.cardPushedTo(id, d.DeviceID)

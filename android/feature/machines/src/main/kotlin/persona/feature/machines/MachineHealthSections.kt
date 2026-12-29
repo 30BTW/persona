@@ -63,7 +63,7 @@ internal fun LazyListScope.machineHealth(
     item("health-title") { JSectionHeader(stringResource(R.string.machines_health_title)) }
     val doctor = state.doctor
     when {
-        !machine.online -> item("health-offline") { MachineCaption(stringResource(R.string.machines_health_offline), Modifier.padding(horizontal = rowPadding)) }
+        !machine.online -> item("health-offline") { MachineCaption(stringResource(if (machine.connectionTimedOut()) R.string.machines_offline_timeout else R.string.machines_health_offline), Modifier.padding(horizontal = rowPadding)) }
         doctor is DoctorLoad.Loading -> item("health-loading") {
             JInlineStatus(stringResource(R.string.machines_health_checking), tone = InlineTone.Busy)
         }
@@ -186,20 +186,20 @@ internal fun LazyListScope.machineBrowser(
     if (b.enabled) item("browser-state") {
         JGroupItem(GroupPosition.of(1, 2)) {
             Column(Modifier.fillMaxWidth().padding(horizontal = rowPadding, vertical = Tokens.Space.m),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) { BrowserState(machine.online, b, state, onJob, onRecheck) }
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.s)) { BrowserState(machine, b, state, onJob, onRecheck) }
         }
     }
 }
 
 @Composable
-private fun BrowserState(online: Boolean, b: MachineBrowser, state: MachineHealthState, onJob: (String) -> Unit, onRecheck: () -> Unit) {
+private fun BrowserState(machine: Machine, b: MachineBrowser, state: MachineHealthState, onJob: (String) -> Unit, onRecheck: () -> Unit) {
     val job = b.job
     val recheck = @Composable {
         JButton(stringResource(R.string.machines_browser_recheck), onRecheck, kind = JButtonKind.Secondary, size = JButtonSize.Small,
             loading = state.browserChecking)
     }
     when {
-        !online -> BrowserLine(stringResource(R.string.machines_browser_offline), ok = false)
+        !machine.online -> BrowserLine(stringResource(if (machine.connectionTimedOut()) R.string.machines_offline_timeout else R.string.machines_browser_offline), ok = false)
         job != null && job.running && job.kind == "install" -> {
             JInlineStatus(job.step?.takeIf { it.isNotBlank() } ?: stringResource(R.string.machines_browser_installing), tone = InlineTone.Busy)
             JButton(stringResource(R.string.machines_browser_cancel), { onJob("cancel") }, kind = JButtonKind.Secondary, size = JButtonSize.Small,

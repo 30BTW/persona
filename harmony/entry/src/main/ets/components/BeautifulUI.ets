@@ -458,21 +458,23 @@ export struct BeautifulThinkingRail {
               iconScale: 14 / 24,
               color: this.working ? Colors.ai : Colors.secondary
             })
-            Text(this.headerLabel)
-              .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('caption'))
-              .maxFontScale(Tokens.typeMaxScale('caption'))
-              .fontWeight(FontWeight.Medium)
-              .fontColor(Colors.secondary)
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .onAreaChange((_old: Area, area: Area) => {
-                const w = Number(area.width);
-                const h = Number(area.height);
-                if (w > 0 && Math.abs(w - this.headerWidth) > 0.5) this.headerWidth = w;
-                if (h > 0 && Math.abs(h - this.headerHeight) > 0.5) this.headerHeight = h;
-              })
-              .overlay(this.shimmerBand(), { align: Alignment.TopStart })
+            Stack({ alignContent: Alignment.TopStart }) {
+              Text(this.headerLabel)
+                .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('caption'))
+                .maxFontScale(Tokens.typeMaxScale('caption'))
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Colors.secondary)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .onAreaChange((_old: Area, area: Area) => {
+                  const w = Number(area.width);
+                  const h = Number(area.height);
+                  if (w > 0 && Math.abs(w - this.headerWidth) > 0.5) this.headerWidth = w;
+                  if (h > 0 && Math.abs(h - this.headerHeight) > 0.5) this.headerHeight = h;
+                })
+              this.shimmerBand()
+            }
             SymbolGlyph(Symbols.down)
               .fontSize('12vp')
               .fontColor([Colors.tertiary])
@@ -1221,19 +1223,22 @@ export struct BeautifulApprovalCard {
 
   build() {
     if (this.activeQuestion) {
-      Column({ space: Tokens.spaceM }) {
-        // ArkUI passes the builder's question by value. Replace that binding on a new card or page.
-        ForEach([this.activeQuestion!], (question: ApprovalStepperQuestion) => {
-          this.questionBody(question)
-        }, (_question: ApprovalStepperQuestion) => this.identity + '.' + String(this.stepIndex))
-        Divider().color(Colors.beautifulCardRing).strokeWidth(0.5)
-        this.footerBar()
+      Stack({ alignContent: Alignment.Top }) {
+        Column({ space: Tokens.spaceM }) {
+          // ArkUI passes the builder's question by value. Replace that binding on a new card or page.
+          ForEach([this.activeQuestion!], (question: ApprovalStepperQuestion) => {
+            this.questionBody(question)
+          }, (_question: ApprovalStepperQuestion) => this.identity + '.' + String(this.stepIndex))
+          Divider().color(Colors.beautifulCardRing).strokeWidth(0.5)
+          this.footerBar()
+        }
+        .width('100%')
+        .padding(this.drawsSurface ? 14 : 0)
+        this.cardSpecularTopRim()
       }
       .width('100%')
-      .padding(this.drawsSurface ? 14 : 0)
       .backgroundColor(this.drawsSurface ? Colors.beautifulSurface : Color.Transparent)
       .background(this.cardDualShadowUnderlay)
-      .overlay(this.cardSpecularTopRim(), { align: Alignment.Top })
       .borderRadius(this.drawsSurface ? Tokens.radiusCard : 0)
       .border(this.drawsSurface ? {
         width: 1,

@@ -133,7 +133,13 @@ func (peers *Peers) NewExtensions(opts extmgr.Options, bus LocalBus, assistant A
 		}
 		return healthSpace.Admit(ctx, extensionID, toolID, call, binding)
 	}
+	// The recording module owns its private bridges and run credentials; this
+	// is the single composition registration the extension manager reaches
+	// through the generic Runtime seam.
+	var currentManager *extmgr.Manager
+	opts.Runtime = NewRecordingRuntime(opts, func() *extmgr.Manager { return currentManager })
 	healthManager = extmgr.New(opts)
+	currentManager = healthManager
 	host := healthManager
 	healthSpace = healthtell.NewSpacePolicy(host)
 	peers.host.Store(&generation{host, host.Run})

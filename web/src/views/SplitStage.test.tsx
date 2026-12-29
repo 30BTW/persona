@@ -10,6 +10,7 @@ import { assignSplitPane, collectPanes, getSplitStageState, resetSplitStageForTe
 import { getState, markConversationDeleted } from "../lib/store";
 import type { Session } from "../lib/types";
 import { SplitStage } from "./shell/overlays/SplitStage";
+import { placeEntries } from "../test/placed-entries";
 
 vi.mock("./shell/chat/ChatView", () => ({
   ChatView: ({ sid, assistant }: { sid: string; assistant?: boolean }) => <div data-chat={sid} data-assistant={assistant} />,
@@ -205,4 +206,30 @@ describe("Split stage session picker", () => {
     interact();
     expect(getSmartSessionFocusTime("studio", agent.session_id)).toBeGreaterThan(0);
   });
+});
+
+it("hides the ready-made layouts in the bar and in the menu, and brings them back", () => {
+  const draw = () => act(() => root.render(<SplitStage onToggleSidebar={vi.fn()} />));
+  const presets = () => host.querySelectorAll("[data-split-preset]").length;
+  const menuRows = () => {
+    act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("split-stage.more_actions")}"]`)!.click());
+    const rows = [...document.querySelectorAll('[role="menu"] [role^="menuitem"]')].map((row) => row.textContent);
+    act(() => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    act(() => root.unmount());
+    root = createRoot(host);
+    return rows;
+  };
+  draw();
+  expect(presets()).toBe(6);
+  expect(menuRows()).toContain(t("split-stage.preset_auto"));
+  const read = placeEntries({ "core/shell.split-stage-presets": "hidden" });
+  draw();
+  expect(presets()).toBe(0);
+  expect(host.querySelector("[data-split-autofill]")).not.toBeNull();
+  const left = menuRows();
+  expect(left).toContain(t("split-stage.auto_fill"));
+  expect(left).not.toContain(t("split-stage.preset_auto"));
+  read.mockReturnValue(undefined);
+  draw();
+  expect(presets()).toBe(6);
 });

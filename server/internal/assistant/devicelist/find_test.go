@@ -28,3 +28,19 @@ func TestFindPreservesFetchErrorAndLocatesDevice(t *testing.T) {
 		t.Fatalf("Find with deadline error = (ok=%v, err=%v), want (false, DeadlineExceeded)", ok, err)
 	}
 }
+
+func TestReachabilityRequiresConnectionEvidence(t *testing.T) {
+	list := []assistantwire.Device{
+		{ID: "connected", Reachable: true},
+		{ID: "slow", StatusTimedOut: true},
+		{ID: "reconnecting", Online: true},
+		{ID: "disconnected"},
+	}
+	if got := Reachability(list, context.DeadlineExceeded); len(got) != 0 {
+		t.Fatalf("failed inventory supplied evidence: %v", got)
+	}
+	got := Reachability(list, nil)
+	if up, ok := got["disconnected"]; !ok || up || !got["connected"] || len(got) != 2 {
+		t.Fatalf("only a confirmed disconnect may be offline: %v", got)
+	}
+}

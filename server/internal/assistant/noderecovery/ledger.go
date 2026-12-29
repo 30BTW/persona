@@ -14,13 +14,17 @@ const (
 )
 
 type record struct {
-	machine      string
-	lastOnline   time.Time
-	offlineAt    time.Time
-	bootTime     int64
-	sweptConnAt  time.Time
-	sweptBootAt  int64
-	sweepPending bool
+	machine           string
+	lastOnline        time.Time
+	offlineAt         time.Time
+	bootTime          int64
+	sweptConnAt       time.Time
+	sweptBootAt       int64
+	sweepPending      bool
+	lastConnAt        time.Time
+	pendingConnAt     time.Time
+	pendingBootAt     int64
+	pendingBootConnAt time.Time
 }
 
 type persistedRecord struct {
@@ -228,22 +232,43 @@ func (l *Ledger) RecordConnect(ctx context.Context, id string, now, connectedAt 
 	if !prevOnline.IsZero() && now.After(prevOnline) {
 		outage = now.Sub(prevOnline)
 	}
-	if bootTime > 0 {
-		if (!prevOnline.IsZero() && time.Unix(bootTime, 0).After(prevOnline)) || (prevBoot > 0 && bootTime > prevBoot) {
+	effectiveBoot := bootTime
+	if effectiveBoot == 0 && rec.sweepPending && rec.pendingBootAt > 0 {
+		effectiveBoot = rec.pendingBootAt
+	}
+	if effectiveBoot > 0 {
+		if (!prevOnline.IsZero() && time.Unix(effectiveBoot, 0).After(prevOnline)) || (prevBoot > 0 && effectiveBoot > prevBoot) {
 			rebooted = true
 		}
 	}
-	alreadySwept := !rec.sweptConnAt.IsZero() && rec.sweptConnAt.Equal(connectedAt) && rec.sweptBootAt == bootTime
+	alreadySwept := !rec.sweptConnAt.IsZero() &&
+		((rec.sweptConnAt.Equal(connectedAt) && rec.sweptBootAt == effectiveBoot) ||
+			(connectedAt.Before(rec.sweptConnAt) && (effectiveBoot <= 0 || effectiveBoot <= rec.sweptBootAt)))
 	shouldSweep = had && !alreadySwept && (rebooted || outage >= offlineAfter)
 
+	if rec.lastConnAt.IsZero() || connectedAt.After(rec.lastConnAt) {
+		rec.lastConnAt = connectedAt
+	}
 	rec.offlineAt = time.Time{}
 	if shouldSweep {
 		rec.lastOnline = prevOnline
 		rec.sweepPending = true
+		if rec.pendingConnAt.IsZero() || connectedAt.After(rec.pendingConnAt) {
+			rec.pendingConnAt = connectedAt
+		}
+		if bootTime > rec.pendingBootAt {
+			rec.pendingBootAt = bootTime
+			rec.pendingBootConnAt = connectedAt
+		}
 	} else {
-		rec.lastOnline = now
+		if now.After(rec.lastOnline) {
+			rec.lastOnline = now
+		}
 		rec.sweepPending = false
-		if bootTime > 0 {
+		rec.pendingConnAt = time.Time{}
+		rec.pendingBootAt = 0
+		rec.pendingBootConnAt = time.Time{}
+		if bootTime > rec.bootTime {
 			rec.bootTime = bootTime
 		}
 	}
@@ -260,22 +285,55 @@ func (l *Ledger) RecordConnect(ctx context.Context, id string, now, connectedAt 
 }
 
 // MarkSwept advances the persisted swept watermark only after a sweep finishes cleanly.
+// Late completions from superseded connections or older boot epochs are ignored so they
+// cannot clear a newer pending sweep or regress persisted boot/sweep watermarks.
 func (l *Ledger) MarkSwept(ctx context.Context, id string, connectedAt time.Time, bootTime int64, now time.Time, save SaveSettingFunc, logf func(string, ...any)) {
 	l.mu.Lock()
-	if i := l.indexLocked(id); i >= 0 {
-		if bootTime > 0 {
-			l.records[i].bootTime = bootTime
+	i := l.indexLocked(id)
+	if i < 0 {
+		l.mu.Unlock()
+		return
+	}
+	rec := &l.records[i]
+	if !rec.lastConnAt.IsZero() && connectedAt.Before(rec.lastConnAt) {
+		l.mu.Unlock()
+		return
+	}
+	if rec.sweepPending {
+		if (!rec.pendingConnAt.IsZero() && connectedAt.Before(rec.pendingConnAt)) ||
+			(rec.pendingBootAt > 0 && bootTime > 0 && bootTime < rec.pendingBootAt) ||
+			(rec.pendingBootAt > 0 && bootTime == 0 && !connectedAt.After(rec.pendingBootConnAt)) {
+			l.mu.Unlock()
+			return
 		}
-		advanceTo := now
-		if advanceTo.IsZero() {
-			advanceTo = connectedAt
+		if bootTime == 0 && rec.pendingBootAt > 0 {
+			bootTime = rec.pendingBootAt
 		}
-		if advanceTo.After(l.records[i].lastOnline) {
-			l.records[i].lastOnline = advanceTo
+	} else {
+		if (!rec.sweptConnAt.IsZero() && connectedAt.Before(rec.sweptConnAt)) ||
+			(rec.sweptBootAt > 0 && bootTime > 0 && bootTime < rec.sweptBootAt) ||
+			(rec.bootTime > 0 && bootTime > 0 && bootTime < rec.bootTime) {
+			l.mu.Unlock()
+			return
 		}
-		l.records[i].sweepPending = false
-		l.records[i].sweptConnAt = connectedAt
-		l.records[i].sweptBootAt = bootTime
+	}
+	if bootTime > rec.bootTime {
+		rec.bootTime = bootTime
+	}
+	advanceTo := now
+	if advanceTo.IsZero() {
+		advanceTo = connectedAt
+	}
+	if advanceTo.After(rec.lastOnline) {
+		rec.lastOnline = advanceTo
+	}
+	rec.sweepPending = false
+	rec.pendingConnAt = time.Time{}
+	rec.pendingBootAt = 0
+	rec.pendingBootConnAt = time.Time{}
+	rec.sweptConnAt = connectedAt
+	if bootTime > 0 || rec.sweptBootAt == 0 {
+		rec.sweptBootAt = bootTime
 	}
 	l.lastSavedAt = now
 	l.gen++

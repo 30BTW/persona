@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Every placement row shown in Apple Interface Layout settings must have a display read.
+
+The registry declares ids; governance requires that a settings-listed entry is actually consumed
+by production UI code. This guard parses the settings pages and placement enums and fails when an
+entry has no reference outside the settings/declaration files.
+"""
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SETTINGS = ROOT / "apple/Persona/Views/Settings/SecondaryLayoutSettings.swift"
+PAGE = ROOT / "apple/Persona/Views/Settings/ConversationLayoutSettingsPage.swift"
+MODULE = ROOT / "apple/Packages/PersonaModuleAPI/Sources/PersonaModuleAPI/SecondaryPagePlacements.swift"
+PROD = ROOT / "apple/Persona"
+
+# Rows explicitly filtered out of the settings page (retired direction action, #44883).
+SETTINGS_FILTERED = {
+    ("agentRow", "moveDirection"),
+}
+
+# Direct settings rows that are not SecondaryPlacementRegion pages.
+DIRECT_ROWS = {
+    "core/model.agy-manage-accounts": ("apple/Persona/Views/NewChat/AgyAccountPicker.swift", "AgyManageAccounts"),
+}
+
+# A placement id can have several host surfaces. Every surface that is not explicitly an
+# intentional separate mount must read the same placement case. Each tuple is
+# (file path substring, enum token, case token).
+REQUIRED_CASE_READS = {
+    "core/tasks.create": [
+        ("apple/Persona/Features/TasksKernel/TasksKernelPlaceView.swift", "TaskBoardPlacement", ".create"),
+        ("apple/Persona/Features/TasksKernel/CoreTasksListView.swift", "TaskBoardPlacement", ".create"),
+    ],
+    "core/tasks.add-gate": [
+        ("apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift", "TaskDetailPlacement", ".addGate"),
+    ],
+    "core/tasks.list-complete": [
+        ("apple/Persona/Features/TasksKernel/CoreTasksListView.swift", "TaskListPlacement", ".complete"),
+    ],
+    "core/tasks.list-delete": [
+        ("apple/Persona/Features/TasksKernel/CoreTasksListView.swift", "TaskListPlacement", ".delete"),
+    ],
+    "core/tasks.list-open": [
+        ("apple/Persona/Features/TasksKernel/CoreTasksListView.swift", "TaskListPlacement", ".open"),
+    ],
+    "core/tasks.mark-seen": [
+        ("apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift", "TaskDetailPlacement", ".markSeen"),
+    ],
+    "core/tasks.edit": [
+        ("apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift", "TaskDetailPlacement", ".edit"),
+    ],
+    "core/tasks.rename": [
+        ("apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift", "TaskDetailPlacement", ".rename"),
+    ],
+    "core/tasks.link-agent": [
+        ("apple/Persona/Features/TasksKernel/CoreTaskDetailView.swift", "TaskDetailPlacement", ".linkAgent"),
+    ],
+}
+
+# Surfaces deliberately not bound to the registered placement (reported in the PR body).
+INTENTIONAL_UNBOUND_SURFACES = {
+    "CoreTaskBlockers.swift": "web keeps the prerequisite section's own Add entry when add-gate is hidden",
+    "TaskWorkspaceBoardView.swift": "empty-board New Task guide stays visible, like web empty-state guidance",
+    "AssistantTopBar.swift": "top-bar conversation menu is a separate mount from the sidebar row menu",
+    "ChatWorkspaceSplit.swift": "the invisible Cmd+F keyboard shortcut is not a visible header entry",
+}
+
+
+def read(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def region_to_enum(settings_text: str) -> dict[str, str]:
+    """Map `case .region: EnumType.allCases...` rows declarations."""
+    mapping: dict[str, str] = {}
+    for match in re.finditer(r"case\s+\.(\w+)\s*:\s*(\w+)\.allCases", settings_text):
+        mapping[match.group(1)] = match.group(2)
+    return mapping
+
+
+def page_regions(settings_text: str) -> set[str]:
+    """Regions reachable from SecondaryLayoutPage.regions plus direct region links in the page."""
+    block = re.search(r"var regions:\s*\[SecondaryPlacementRegion\][^}]*\}(?=\n\})", settings_text, re.S)
+    text = block.group(0) if block else settings_text
+    regions = set(re.findall(r"\.(\w+)\b", text))
+    page_text = read(PAGE)
+    for link in re.findall(r"SecondaryLayoutRegionView\(region:\s*\.(\w+)\)", page_text):
+        regions.add(link)
+    return regions
+
+
+def enum_cases(module_text: str, enum_name: str) -> list[tuple[str, str]]:
+    match = re.search(rf"public enum {enum_name}\b[^{{]*\{{(.*?)\n\}}", module_text, re.S)
+    if not match:
+        return []
+    body = match.group(1)
+    return [(name, raw) for name, raw in re.findall(r"case\s+(\w+)\s*=\s*\"([^\"]+)\"", body)]
+
+
+def production_corpus() -> str:
+    chunks = []
+    for path in PROD.rglob("*.swift"):
+        if "/Views/Settings/" in str(path):
+            continue
+        chunks.append(read(path))
+    return "\n".join(chunks)
+
+
+def production_files() -> list[Path]:
+    return [p for p in PROD.rglob("*.swift") if "/Views/Settings/" not in str(p)]
+
+
+def check_entry_points() -> list[str]:
+    """Check the explicit multi-surface inventory for ids with more than one host entry.
+
+    A generic "same localized title means the same action" scan is not possible: shared strings are
+    reused by confirmations, personal todos, board cards and unrelated rows, so the inventory below
+    is maintained per placement id instead.
+    """
+    failures: list[str] = []
+    files = production_files()
+
+    for basename in INTENTIONAL_UNBOUND_SURFACES:
+        if not any(p.name == basename for p in files):
+            failures.append(
+                f"intentional unbound surface {basename} no longer exists; update the inventory"
+            )
+
+    for entry_id, required in REQUIRED_CASE_READS.items():
+        for path_part, enum_token, case_token in required:
+            matches = [p for p in files if path_part in str(p)]
+            if not matches:
+                failures.append(f"{entry_id}: required surface missing {path_part}")
+                continue
+            text = read(matches[0])
+            if enum_token not in text or case_token not in text:
+                failures.append(
+                    f"{entry_id}: {path_part} must read {enum_token}{case_token} "
+                    "so every visible entry is gated"
+                )
+    return failures
+
+
+def row_regions(settings_text: str) -> dict[str, bool]:
+    """Region case -> whether its `rows` expression is non-empty."""
+    out: dict[str, bool] = {}
+    for m in re.finditer(r"case\s+\.(\w+)\s*:\s*(\[[^\n]*\]|\w+\.allCases[^\n]*)", settings_text):
+        region, expr = m.group(1), m.group(2)
+        out[region] = expr.strip() != "[]"
+    return out
+
+def main() -> int:
+    settings_text = read(SETTINGS)
+    module_text = read(MODULE)
+    enum_by_region = region_to_enum(settings_text)
+    regions = page_regions(settings_text)
+    corpus = production_corpus()
+
+    missing: list[str] = []
+    checked = 0
+
+    for region in sorted(regions):
+        enum_name = enum_by_region.get(region)
+        if not enum_name:
+            continue
+        for case_name, entry_id in enum_cases(module_text, enum_name):
+            if (region, case_name) in SETTINGS_FILTERED:
+                continue
+            checked += 1
+            token = f".{case_name}"
+            if token in corpus or entry_id in corpus:
+                continue
+            missing.append(f"{region}/{enum_name}.{case_name} ({entry_id})")
+
+    for entry_id, (reader, token) in DIRECT_ROWS.items():
+        checked += 1
+        reader_path = ROOT / reader
+        text = read(reader_path) if reader_path.exists() else ""
+        if entry_id not in text and token not in text:
+            missing.append(f"direct {entry_id} not read in {reader}")
+
+    if missing:
+        print("Apple settings rows without a display read:")
+        for item in missing:
+            print(f"  - {item}")
+        return 1
+
+    reachable = page_regions(settings_text)
+    for region, has_rows in row_regions(settings_text).items():
+        if has_rows and region not in reachable:
+            missing.append(f"region {region} has settings rows but no settings page entry")
+    if missing:
+        print("Apple settings reachability failures:")
+        for item in missing:
+            print(f"  - {item}")
+        return 1
+
+    entry_point_failures = check_entry_points()
+    if entry_point_failures:
+        print("Apple settings second-entry failures:")
+        for item in entry_point_failures:
+            print(f"  - {item}")
+        return 1
+
+    print(f"Apple settings wiring: {checked} listed entries each have a production read; all row regions reachable; every listed entry point reads its placement")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

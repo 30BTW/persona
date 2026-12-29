@@ -244,7 +244,7 @@ func (h *Manager) messagingAnswer(w http.ResponseWriter, r *http.Request, hp *hu
 	// read with relative pictures needs a second, explicitly pinned read:
 	// the source's default could change between reading the page and GET me.
 	if addMessagingAvatars(rec, rt.Answer, source, account, multiple) && account == "" && r.Method == http.MethodGet {
-		if current := defaultMessagingAccount(r.Context(), hp, source); current != "" {
+		if current := messagingIdentity(r.Context(), hp, source).Account; current != "" {
 			pinned := r.Clone(r.Context())
 			q := pinned.URL.Query()
 			q.Set("account", current)

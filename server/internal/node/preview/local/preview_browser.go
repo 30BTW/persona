@@ -31,6 +31,9 @@ const previewBrowserEnv = "PERSONA_CHROME"
 // previewIdle is how long the browser stays after its last tab closed (a reopened preview starts at once).
 var previewIdle = 10 * time.Minute
 
+// startPreviewBrowserFn launches a headless browser for Host.acquire; tests swap it for deterministic lifecycle checks.
+var startPreviewBrowserFn = startPreviewBrowser
+
 // previewTabsMax: previews open at once on one computer.
 const previewTabsMax = 6
 
@@ -166,6 +169,22 @@ type Host struct {
 	closed   bool
 }
 
+func (b *previewBrowser) alive() bool {
+	select {
+	case <-b.exited:
+		return false
+	default:
+	}
+	if b.cdp != nil {
+		select {
+		case <-b.cdp.done:
+			return false
+		default:
+		}
+	}
+	return true
+}
+
 // acquire is the running browser, started when there is none, for one more tab; release gives it back.
 func (h *Host) acquire(ctx context.Context, logf func(string, ...any)) (*previewBrowser, error) {
 	for {
@@ -178,19 +197,14 @@ func (h *Host) acquire(ctx context.Context, logf func(string, ...any)) (*preview
 			h.mu.Unlock()
 			return nil, fmt.Errorf("%d previews are open on this computer already", previewTabsMax)
 		}
-		if b := h.b; b != nil {
-			select {
-			case <-b.exited:
-				h.b = nil
-			default:
-				h.tabs++
-				if h.idle != nil {
-					h.idle.Stop()
-					h.idle = nil
-				}
-				h.mu.Unlock()
-				return b, nil
+		if b := h.b; b != nil && b.alive() {
+			h.tabs++
+			if h.idle != nil {
+				h.idle.Stop()
+				h.idle = nil
 			}
+			h.mu.Unlock()
+			return b, nil
 		}
 		if wait := h.starting; wait != nil {
 			h.mu.Unlock()
@@ -201,10 +215,27 @@ func (h *Host) acquire(ctx context.Context, logf func(string, ...any)) (*preview
 				return nil, ctx.Err()
 			}
 		}
+		stale := h.b
+		h.b = nil
+		if h.idle != nil {
+			h.idle.Stop()
+			h.idle = nil
+		}
 		done := make(chan struct{})
 		h.starting = done
 		h.mu.Unlock()
-		b, err := startPreviewBrowser(ctx)
+		if stale != nil && stale.stop != nil {
+			stale.stop()
+		}
+		h.mu.Lock()
+		if h.closed {
+			h.starting = nil
+			close(done)
+			h.mu.Unlock()
+			return nil, context.Canceled
+		}
+		h.mu.Unlock()
+		b, err := startPreviewBrowserFn(ctx)
 		h.mu.Lock()
 		h.starting = nil
 		close(done)
@@ -322,6 +353,7 @@ func startPreviewBrowser(ctx context.Context) (*previewBrowser, error) {
 		for _, t := range pages {
 			t.post(tabItem{gone: "browser_exited"})
 		}
+		b.stop()
 	}()
 	return b, nil
 }

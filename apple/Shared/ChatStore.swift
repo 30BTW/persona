@@ -850,6 +850,9 @@ final class ChatStore {
         if autoRetryPending != pending { autoRetryPending = pending }
     }
     var isLoadingOlder = false
+    /// True while a large chat opened from its `.tail.json` slice is loading its older cached items off the main actor.
+    private(set) var loadingCachedHistory = false
+    @ObservationIgnored private var fullHistoryLoadTask: Task<Void, Never>?
     /// This client's latest send survives replacement of its pending bubble by transcript echo.
     var sendFeedback: ChatSendFeedback?
     /// Messages sent from this phone that the transcript has not shown yet: drawn at the end right away, and a failed one
@@ -1025,26 +1028,213 @@ final class ChatStore {
     init(key: SessionKey, cacheFolder: URL? = nil) {
         self.key = key
         self.cacheFolder = cacheFolder
-        // Paint the last exchanges from the disk cache right away; the server's backlog merges in after.
-        if let cached = ChatCache.load(key, in: cacheFolder) {
-            clearFloorSeq = cached.clearFloorSeq
-            // Refs again: a cache written before they named a chat's group of hubs (#1555) sent its pictures to the
-            // current group's hub.
-            items = Self.withImageRefs(cached.items, key)
+        // Paint the last exchanges right away: O(1) from prewarm LRU, else a fast tail slice for large chats (loading
+        // the full cached history off the main actor), else the full disk cache for small/legacy chats.
+        if let prewarmed = ChatPrewarmCache.shared.take(key, in: cacheFolder) {
+            clearFloorSeq = prewarmed.clearFloorSeq
+            items = prewarmed.items
             reindexItems()
             for it in items {
                 if let bg = it.branchGroup { branchGroupsByItemID[it.id] = bg }
             }
-            hasMore = cached.hasMore
-            history = cached.history
-            covered = cached.covered ?? (cached.items.last?.seq ?? 0)
-            rows = ChatStore.buildRows(items)
-            blocks = ChatBlock.build(rows)
+            hasMore = prewarmed.hasMore
+            history = prewarmed.history
+            covered = prewarmed.covered
+            rows = prewarmed.rows
+            blocks = prewarmed.blocks
             blocksWindow = makeBlocksWindow(items: items, hasMore: hasMore, loadedOnce: loadedOnce, anchored: anchored, partial: partial)
-            tasks = TaskIndex.build(items)
+            tasks = prewarmed.tasks
             syncPromptMarkers()
             version += 1
+        } else if let tail = ChatCache.loadTail(key, in: cacheFolder) {
+            applyCachedPayload(tail)
+            loadingCachedHistory = true
+            let expectedHistory = tail.history
+            let expectedClearFloor = tail.clearFloorSeq
+            let expectedCovered = tail.covered ?? (tail.items.last?.seq ?? 0)
+            let expectedLastSeq = tail.items.last?.seq
+            let expectedResets = resets
+            fullHistoryLoadTask = Task { [weak self] in
+                let full = await Task.detached(priority: .userInitiated) {
+                    ChatCache.load(key, in: cacheFolder).map { loaded in
+                        (
+                            items: ChatStore.withImageRefs(loaded.items, key),
+                            hasMore: loaded.hasMore,
+                            history: loaded.history,
+                            covered: loaded.covered,
+                            clearFloorSeq: loaded.clearFloorSeq
+                        )
+                    }
+                }.value
+                guard !Task.isCancelled else { return }
+                self?.mergeCachedFullHistory(
+                    full,
+                    expectedHistory: expectedHistory,
+                    expectedClearFloor: expectedClearFloor,
+                    expectedCovered: expectedCovered,
+                    expectedLastSeq: expectedLastSeq,
+                    expectedResets: expectedResets
+                )
+            }
+        } else if let cached = ChatCache.load(key, in: cacheFolder) {
+            applyCachedPayload(cached)
         }
+    }
+
+    private func applyCachedPayload(_ cached: (items: [Item], hasMore: Bool, history: String?, covered: Int?, clearFloorSeq: Int?)) {
+        clearFloorSeq = cached.clearFloorSeq
+        opened = [:]
+        backgroundFoldStates = [:]
+        droppedDuringCachedLoad.removeAll()
+        invalidateSettled()
+        // Refs again: a cache written before they named a chat's group of hubs (#1555) sent its pictures to the
+        // current group's hub.
+        items = Self.withImageRefs(cached.items, key)
+        reindexItems()
+        branchGroupsByItemID = [:]
+        for it in items {
+            if let bg = it.branchGroup { branchGroupsByItemID[it.id] = bg }
+        }
+        hasMore = cached.hasMore
+        history = cached.history
+        covered = cached.covered ?? (cached.items.last?.seq ?? 0)
+        rows = ChatStore.buildRows(items)
+        blocks = ChatBlock.build(rows)
+        blocksWindow = makeBlocksWindow(items: items, hasMore: hasMore, loadedOnce: loadedOnce, anchored: anchored, partial: partial)
+        tasks = TaskIndex.build(items)
+        syncPromptMarkers()
+        version += 1
+    }
+
+    private func cancelCachedFullHistoryLoad() {
+        fullHistoryLoadTask?.cancel()
+        fullHistoryLoadTask = nil
+        loadingCachedHistory = false
+        pendingSaveAfterFullHistory = false
+        pendingFlushAfterFullHistory = false
+        droppedDuringCachedLoad.removeAll()
+    }
+
+    private func mergeCachedFullHistory(
+        _ full: (items: [Item], hasMore: Bool, history: String?, covered: Int?, clearFloorSeq: Int?)?,
+        expectedHistory: String?,
+        expectedClearFloor: Int?,
+        expectedCovered: Int,
+        expectedLastSeq: Int?,
+        expectedResets: Int
+    ) {
+        guard !Task.isCancelled, resets == expectedResets else { return }
+        loadingCachedHistory = false
+        fullHistoryLoadTask = nil
+        let droppedIDs = droppedDuringCachedLoad
+        droppedDuringCachedLoad.removeAll()
+        var shouldSave = pendingSaveAfterFullHistory
+        let shouldFlush = pendingFlushAfterFullHistory
+        pendingSaveAfterFullHistory = false
+        pendingFlushAfterFullHistory = false
+        defer {
+            if shouldSave {
+                scheduleSave()
+                if shouldFlush { cacheSaver.flush() }
+            }
+        }
+        guard let full else { return }
+        let fullCovered = full.covered ?? (full.items.last?.seq ?? 0)
+        let tailWasStale = full.history != expectedHistory
+            || full.clearFloorSeq != expectedClearFloor
+            || fullCovered > expectedCovered
+            || (full.items.last?.seq ?? 0) > (expectedLastSeq ?? 0)
+
+        // Full `.json` is always written before `.tail.json`. If no live server state arrived yet and `.tail.json`
+        // lagged behind `.json`, reconcile directly from `full` and schedule a background `.tail.json` refresh:
+        // - A history change supersedes any local fold state opened on the obsolete tail generation.
+        // - Same-history stale replacement only runs when no local folds/drops happened; otherwise fall through to merge.
+        if arrivedAt == nil, !loadedOnce, history == expectedHistory, clearFloorSeq == expectedClearFloor {
+            if full.history != expectedHistory || (tailWasStale && opened.isEmpty && droppedIDs.isEmpty) {
+                applyCachedPayload(full)
+                shouldSave = true
+                return
+            }
+        }
+
+        // If live server data already established a different history, do not overwrite it with a mismatched cache.
+        guard full.history == history else { return }
+
+        let currentFloor = clearFloorSeq ?? -1
+        let fullFloor = full.clearFloorSeq ?? -1
+        var clearReconciled = false
+        if fullFloor > currentFloor {
+            clearFloorSeq = full.clearFloorSeq
+            let beforeCount = items.count
+            items.removeAll { $0.seq <= fullFloor }
+            if items.count != beforeCount {
+                reindexItems()
+                invalidateSettled()
+            }
+            clearReconciled = true
+        }
+
+        let effectiveFloor = clearFloorSeq ?? 0
+        // Keep live folds and opened folds authoritative: never reintroduce cached work or overlapping earlier folds
+        // covered by a live fold, never resurrect IDs dropped during live reconciliation, and never reintroduce a
+        // cached fold over live unfolded work.
+        let existingSeqs = Set(items.map(\.seq))
+        let liveFolds = items.filter { $0.kind == .fold && $0.fold?.isBackground != true }
+        let liveBackgroundFolds = items.filter { $0.kind == .fold && $0.fold?.isBackground == true }
+        let liveWork = items.filter { $0.isWork && $0.kind != .fold }
+        let missing = full.items.filter { item in
+            guard item.seq > effectiveFloor else { return false }
+            guard itemRevisions[item.id] == nil, !existingSeqs.contains(item.seq) else { return false }
+            guard !droppedIDs.contains(item.id) else { return false }
+            guard !stillOpen(item) else { return false }
+            if item.isWork, liveFolds.contains(where: { $0.folds(item) }) { return false }
+            if item.kind != .fold, liveBackgroundFolds.contains(where: { $0.folds(item) }) { return false }
+            if item.kind == .fold, item.fold?.isBackground != true {
+                if liveFolds.contains(where: { $0.id == item.id || $0.folds(item) || Self.earlierFold(item, overlaps: $0) }) {
+                    return false
+                }
+                if liveWork.contains(where: { item.folds($0) }) { return false }
+            }
+            if item.kind == .fold, item.fold?.isBackground == true {
+                if liveBackgroundFolds.contains(where: { $0.id == item.id || $0.folds(item) }) { return false }
+            }
+            return true
+        }
+        let nextCovered = max(covered, fullCovered)
+        let nextHasMore = hasAuthoritativeStart ? hasMore : full.hasMore
+        if tailWasStale { shouldSave = true }
+        guard clearReconciled || !missing.isEmpty || nextCovered != covered || nextHasMore != hasMore else { return }
+
+        if !missing.isEmpty {
+            var merged: [Item] = []
+            merged.reserveCapacity(items.count + missing.count)
+            var i = 0, j = 0
+            while i < missing.count && j < items.count {
+                if (missing[i].seq, missing[i].part) < (items[j].seq, items[j].part) {
+                    merged.append(missing[i])
+                    i += 1
+                } else {
+                    merged.append(items[j])
+                    j += 1
+                }
+            }
+            if i < missing.count { merged.append(contentsOf: missing[i...]) }
+            if j < items.count { merged.append(contentsOf: items[j...]) }
+            items = merged
+            reindexItems()
+            invalidateSettled()
+            for it in missing {
+                if let bg = it.branchGroup { branchGroupsByItemID[it.id] = bg }
+            }
+        }
+        covered = nextCovered
+        hasMore = nextHasMore
+        rows = ChatStore.buildRows(items)
+        blocks = ChatBlock.build(rows)
+        blocksWindow = makeBlocksWindow(items: items, hasMore: hasMore, loadedOnce: loadedOnce, anchored: anchored, partial: partial)
+        tasks = TaskIndex.build(items)
+        syncPromptMarkers()
+        version += 1
     }
 
     var lastSeq: Int { items.last?.seq ?? 0 }
@@ -1276,6 +1466,7 @@ final class ChatStore {
             return !remove
         }
         guard !removed.isEmpty else { return DroppedUncommitted(itemsByID: [:], openedFolds: removedOpened) }
+        if loadingCachedHistory { droppedDuringCachedLoad.formUnion(removed.keys) }
         items.removeAll { removed[$0.id] != nil }
         for id in removed.keys {
             itemRevisions[id] = nil
@@ -1536,6 +1727,8 @@ final class ChatStore {
     }
 
     private func reset() {
+        cancelCachedFullHistoryLoad()
+        hasAuthoritativeStart = false
         clearPendingReload()
         prefixReplay = nil
         resets += 1
@@ -1729,6 +1922,9 @@ final class ChatStore {
                 self.hasMore = self.hasMore || hasMore
             } else {
                 self.hasMore = hasMore
+                if !hasMore && reachesStart && !loadingCachedHistory {
+                    hasAuthoritativeStart = true
+                }
             }
         }
         if backlog && !fallback { loadedOnce = true }
@@ -1847,7 +2043,11 @@ final class ChatStore {
         let folds = new.filter { f in f.kind == .fold && f.fold?.isBackground != true && !items.contains { $0.id == f.id && $0.fold == f.fold } }
         guard !folds.isEmpty else { return false }
         let before = items.count
-        items.removeAll { it in it.isWork && folds.contains { $0.folds(it) } }
+        items.removeAll { it in
+            let dropped = it.isWork && folds.contains { $0.folds(it) }
+            if dropped, loadingCachedHistory { droppedDuringCachedLoad.insert(it.id) }
+            return dropped
+        }
         guard items.count != before else { return false }
         reindexItems()
         invalidateSettled()
@@ -1860,7 +2060,11 @@ final class ChatStore {
         let work = new.filter { $0.isWork && $0.kind != .fold }
         guard !work.isEmpty, items.contains(where: { $0.kind == .fold && $0.fold?.isBackground != true }) else { return false }
         let before = items.count
-        items.removeAll { it in it.kind == .fold && it.fold?.isBackground != true && work.contains { it.folds($0) } }
+        items.removeAll { it in
+            let dropped = it.kind == .fold && it.fold?.isBackground != true && work.contains { it.folds($0) }
+            if dropped, loadingCachedHistory { droppedDuringCachedLoad.insert(it.id) }
+            return dropped
+        }
         guard items.count != before else { return false }
         reindexItems()
         invalidateSettled()
@@ -2202,18 +2406,37 @@ final class ChatStore {
     @ObservationIgnored private var keepsCache = true
     /// A continuation from a different history cannot replace the cached tail until a baseline arrives.
     @ObservationIgnored private var awaitsCacheBaseline = false
+    @ObservationIgnored private var pendingSaveAfterFullHistory = false
+    @ObservationIgnored private var pendingFlushAfterFullHistory = false
+    @ObservationIgnored private var hasAuthoritativeStart = false
+    /// IDs removed by live folds/uncommitted drops while `fullHistoryLoadTask` is in flight, so stale cached
+    /// items from `.json` can never reintroduce work that live reconciliation already dropped.
+    @ObservationIgnored private var droppedDuringCachedLoad: Set<String> = []
 
-    func flushCache() { cacheSaver.flush() }
+    func flushCache() {
+        if loadingCachedHistory {
+            if pendingSaveAfterFullHistory { pendingFlushAfterFullHistory = true }
+            return
+        }
+        cacheSaver.flush()
+    }
 
     func stopCaching() {
         keepsCache = false
+        pendingSaveAfterFullHistory = false
+        pendingFlushAfterFullHistory = false
         cacheSaver.cancel()
     }
 
     private func scheduleSave() {
         guard keepsCache, !awaitsCacheBaseline, !partial, !hasFallbackItems else { return }
+        if loadingCachedHistory {
+            pendingSaveAfterFullHistory = true
+            return
+        }
         cacheSaver.run { [weak self] in
-            guard let self, self.keepsCache, !self.awaitsCacheBaseline, !self.partial, !self.hasFallbackItems else { return }
+            guard let self, self.keepsCache, !self.awaitsCacheBaseline, !self.partial, !self.hasFallbackItems,
+                  !self.loadingCachedHistory else { return }
             ChatCache.queueSave(key, items: items, hasMore: hasMore, history: history, covered: covered,
                                 committedToSeq: committedToSeq, clearFloorSeq: clearFloorSeq, in: cacheFolder)
         }
@@ -2276,6 +2499,7 @@ final class ChatStore {
             let through = $0.fold?.planSnapshot != nil ? $0.fold?.throughSeq ?? $0.seq : $0.seq
             return through > (span.to ?? .max)
         } : []
+        cancelCachedFullHistoryLoad()
         resets += 1
         invalidateSettled()
         items = []
@@ -2310,6 +2534,7 @@ final class ChatStore {
             hasFallbackItems = false
             anchored = true
             self.hasMore = hasMore
+            hasAuthoritativeStart = true
             clearItemsLoadError()
         }
         if let h = span.history { history = h }
@@ -2364,6 +2589,7 @@ final class ChatStore {
     func prependNative(_ older: [Item], hasMore: Bool) {
         let changed = self.hasMore != hasMore
         self.hasMore = hasMore
+        hasAuthoritativeStart = true
         if older.isEmpty {
             if changed { scheduleSave() }
             return
@@ -2965,10 +3191,29 @@ nonisolated enum ChatCache {
 
     /// The default group's copies where they always were; another group's in a folder of its own (docs/protocol/multi-hub.md:
     /// the same machine and session ids can be in two groups).
+    /// Threshold above which `save` also maintains a compact `.tail.json` slice for instant first-frame restore.
+    static let tailThresholdBytes = 256 * 1024
+    /// Minimum recent items kept in `.tail.json` (expanded backward to whole `seq` lines so a line is never cut).
+    static let tailItemLimit = 30
+
     private static func url(_ key: SessionKey, in root: URL?) -> URL? {
         guard let dir = directory(key.group, in: root) else { return nil }
         let safe = "\(key.machineID)_\(key.sessionID)".map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }
         return dir.appending(path: String(safe) + ".json")
+    }
+
+    static func tailURL(_ key: SessionKey, in root: URL? = nil) -> URL? {
+        guard let dir = directory(key.group, in: root) else { return nil }
+        let safe = "\(key.machineID)_\(key.sessionID)".map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }
+        return dir.appending(path: String(safe) + ".tail.json")
+    }
+
+    /// The last `limit` items aligned to whole `seq` boundaries (never splitting a multi-part transcript line).
+    static func tailSlice(_ items: [Item], limit: Int = tailItemLimit) -> [Item] {
+        guard items.count > limit, limit > 0 else { return items }
+        var start = items.count - limit
+        while start > 0 && items[start].seq == items[start - 1].seq { start -= 1 }
+        return start > 0 ? Array(items[start...]) : items
     }
 
     private static func directory(_ group: String, in root: URL?) -> URL? {
@@ -2983,6 +3228,7 @@ nonisolated enum ChatCache {
 
     /// A group that is gone: its copies go too (the default group's: the files at the top, not the other groups' folders).
     static func removeGroup(_ group: String, in root: URL? = nil) {
+        ChatPrewarmCache.shared.invalidateGroup(group, in: root)
         guard let dir = directory(group, in: root) else { return }
         guard group.isEmpty else { try? FileManager.default.removeItem(at: dir); return }
         let files = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
@@ -3136,6 +3382,7 @@ nonisolated enum ChatCache {
     @MainActor
     static func queueSave(_ key: SessionKey, items: [Item], hasMore: Bool, history: String?, covered: Int?,
                           committedToSeq: Int? = nil, clearFloorSeq: Int? = nil, in root: URL?) {
+        ChatPrewarmCache.shared.invalidate(key, in: root)
         let location = CacheLocation(key: key, root: root)
         let id = UUID()
         let entry = Entry(items: items, hasMore: hasMore, history: history, covered: covered, clearFloorSeq: clearFloorSeq)
@@ -3158,6 +3405,11 @@ nonisolated enum ChatCache {
     /// Order deletions after submitted writes and hide the old file from a chat opened while deletion is queued.
     @MainActor
     static func queueRemoval(group: String, key: SessionKey? = nil, in root: URL?) {
+        if let key {
+            ChatPrewarmCache.shared.invalidate(key, in: root)
+        } else {
+            ChatPrewarmCache.shared.invalidateGroup(group, in: root)
+        }
         let id = UUID()
         let removal = Removal(root: root, group: group, key: key)
         pending.withLock {
@@ -3190,6 +3442,19 @@ nonisolated enum ChatCache {
                      history: entry.history, covered: entry.covered, clearFloorSeq: entry.clearFloorSeq)
     }
 
+    /// Reads the compact `.tail.json` slice for a large chat when no fresher in-memory write is queued.
+    static func loadTail(_ key: SessionKey, in root: URL? = nil) -> (items: [Item], hasMore: Bool, history: String?, covered: Int?, clearFloorSeq: Int?)? {
+        let location = CacheLocation(key: key, root: root)
+        let (hasWrite, removing) = pending.withLock {
+            ($0.writes[location] != nil, $0.removals.values.contains { $0.matches(location) })
+        }
+        guard !hasWrite, !removing, let url = tailURL(key, in: root), let data = try? Data(contentsOf: url),
+              let entry = try? JSON.decoder.decode(Entry.self, from: data),
+              let clean = repaired(entry) else { return nil }
+        if clean.items.isEmpty, clean.clearFloorSeq == nil { return nil }
+        return (clean.items, clean.hasMore, clean.history, clean.covered, clean.clearFloorSeq)
+    }
+
     /// Whether a cache file (or queued write not yet removed) exists on disk for `key`, even when `load` returns `nil`
     /// after repairing a legacy corrupt file.
     static func hasCacheFile(_ key: SessionKey, in root: URL? = nil) -> Bool {
@@ -3202,7 +3467,23 @@ nonisolated enum ChatCache {
         return FileManager.default.fileExists(atPath: url.path)
     }
 
+    /// Optional slow-load telemetry callback (`source`, `start`, `end`, `bytes`, `itemCount`).
+    /// Stored inside a struct (never a bare closure in `OSAllocatedUnfairLock`, #36196).
+    nonisolated private struct SlowLoadObserver: Sendable {
+        var record: (@Sendable (String, Date, Date, Int, Int) -> Void)?
+    }
+
+    private static let slowLoadObserver = OSAllocatedUnfairLock(initialState: SlowLoadObserver())
+    static let slowLoadFloorMS: Double = 16
+
+    static var onSlowLoad: (@Sendable (String, Date, Date, Int, Int) -> Void)? {
+        get { slowLoadObserver.withLock { $0.record } }
+        set { slowLoadObserver.withLock { $0.record = newValue } }
+    }
+
     static func load(_ key: SessionKey, in root: URL? = nil) -> (items: [Item], hasMore: Bool, history: String?, covered: Int?, clearFloorSeq: Int?)? {
+        let observer = slowLoadObserver.withLock { $0.record }
+        let startedAt = observer != nil ? Date() : nil
         let location = CacheLocation(key: key, root: root)
         let (queued, removing) = pending.withLock {
             ($0.writes[location], $0.removals.values.contains { $0.matches(location) })
@@ -3211,28 +3492,43 @@ nonisolated enum ChatCache {
             let entry = queued.snapshot
             guard let clean = repaired(entry) else { return nil }
             if clean.items.isEmpty, clean.clearFloorSeq == nil { return nil }
+            if let observer, let startedAt {
+                let endedAt = Date()
+                if endedAt.timeIntervalSince(startedAt) * 1000 >= slowLoadFloorMS {
+                    observer("pending", startedAt, endedAt, 0, clean.items.count)
+                }
+            }
             return (clean.items, clean.hasMore, clean.history, clean.covered, clean.clearFloorSeq)
         }
         guard !removing, let url = url(key, in: root), let data = try? Data(contentsOf: url),
               let entry = try? JSON.decoder.decode(Entry.self, from: data),
               let clean = repaired(entry) else { return nil }
         if clean.items.isEmpty, clean.clearFloorSeq == nil { return nil }
+        if let observer, let startedAt {
+            let endedAt = Date()
+            if endedAt.timeIntervalSince(startedAt) * 1000 >= slowLoadFloorMS {
+                observer("disk", startedAt, endedAt, data.count, clean.items.count)
+            }
+        }
         return (clean.items, clean.hasMore, clean.history, clean.covered, clean.clearFloorSeq)
     }
 
     static func removeAll() {
         _ = dropOlder
+        ChatPrewarmCache.shared.clear()
         guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return }
         try? FileManager.default.removeItem(at: base.appending(path: folder))
     }
 
     static func remove(_ key: SessionKey, in root: URL? = nil) {
-        guard let url = url(key, in: root) else { return }
-        try? FileManager.default.removeItem(at: url)
+        ChatPrewarmCache.shared.invalidate(key, in: root)
+        if let url = url(key, in: root) { try? FileManager.default.removeItem(at: url) }
+        if let tail = tailURL(key, in: root) { try? FileManager.default.removeItem(at: tail) }
     }
 
     static func save(_ key: SessionKey, items: [Item], hasMore: Bool, history: String? = nil, covered: Int? = nil,
                      committedToSeq: Int? = nil, clearFloorSeq: Int? = nil, in root: URL? = nil) {
+        ChatPrewarmCache.shared.invalidate(key, in: root)
         let committed = committedSnapshot(
             items: items, hasMore: hasMore, history: history, covered: covered,
             committedToSeq: committedToSeq, clearFloorSeq: clearFloorSeq
@@ -3286,6 +3582,18 @@ nonisolated enum ChatCache {
             }
         }
         CacheWrites.writeIfChanged(data, to: url)
+        if let tailPath = tailURL(key, in: root) {
+            let tailItems = tailSlice(entry.items, limit: tailItemLimit)
+            if data.count > tailThresholdBytes, tailItems.count < entry.items.count {
+                let tailEntry = Entry(items: tailItems, hasMore: true, history: entry.history,
+                                      covered: entry.covered, clearFloorSeq: entry.clearFloorSeq)
+                if let tailData = try? CacheWrites.encoder.encode(tailEntry) {
+                    CacheWrites.writeIfChanged(tailData, to: tailPath)
+                }
+            } else {
+                try? FileManager.default.removeItem(at: tailPath)
+            }
+        }
     }
 
     /// Items from the `turns`-th last user question on; automatic prompts do not consume the budget (never half a transcript line: what a page before
@@ -3318,6 +3626,200 @@ nonisolated enum ChatCache {
         }
         while start > 0 && items[start - 1].seq == items[start].seq { start -= 1 }
         return Array(items[start...])
+    }
+}
+
+/// Bounded LRU cache of pre-decoded & pre-built chat payloads warmed off `@MainActor` so opening a recent
+/// conversation paints its first frame without synchronous disk I/O or row/block/task construction.
+nonisolated final class ChatPrewarmCache: Sendable {
+    static let shared = ChatPrewarmCache()
+
+    struct Prewarmed: Sendable {
+        let items: [Item]
+        let hasMore: Bool
+        let history: String?
+        let covered: Int
+        let clearFloorSeq: Int?
+        let rows: [ChatRow]
+        let blocks: [ChatBlock]
+        let tasks: TaskIndex
+    }
+
+    private struct CacheKey: Hashable, Sendable {
+        let key: SessionKey
+        let root: URL?
+    }
+
+    private struct GroupScope: Hashable, Sendable {
+        let group: String
+        let root: URL?
+    }
+
+    private struct State: Sendable {
+        var entries: [CacheKey: Prewarmed] = [:]
+        var order: [CacheKey] = []
+        var totalItems = 0
+        var generation: UInt64 = 0
+        var lastClearGeneration: UInt64 = 0
+        var invalidatedAt: [CacheKey: UInt64] = [:]
+        var groupInvalidatedAt: [GroupScope: UInt64] = [:]
+    }
+
+    let maxEntries: Int
+    let maxTotalItems: Int
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    init(maxEntries: Int = 16, maxTotalItems: Int = 12_000) {
+        self.maxEntries = max(1, maxEntries)
+        self.maxTotalItems = max(1, maxTotalItems)
+    }
+
+    /// Removes and returns a prewarmed entry if present.
+    func take(_ key: SessionKey, in root: URL? = nil) -> Prewarmed? {
+        let cacheKey = CacheKey(key: key, root: root)
+        return state.withLock { s in
+            guard let entry = s.entries.removeValue(forKey: cacheKey) else { return nil }
+            s.order.removeAll { $0 == cacheKey }
+            s.totalItems = max(0, s.totalItems - entry.items.count)
+            return entry
+        }
+    }
+
+    func contains(_ key: SessionKey, in root: URL? = nil) -> Bool {
+        let cacheKey = CacheKey(key: key, root: root)
+        return state.withLock { $0.entries[cacheKey] != nil }
+    }
+
+    var count: Int {
+        state.withLock { $0.entries.count }
+    }
+
+    var totalItemCount: Int {
+        state.withLock { $0.totalItems }
+    }
+
+    var currentGeneration: UInt64 {
+        state.withLock { $0.generation }
+    }
+
+    func store(_ entry: Prewarmed, for key: SessionKey, in root: URL? = nil, expectedGeneration: UInt64? = nil) {
+        guard entry.items.count <= maxTotalItems else { return }
+        let cacheKey = CacheKey(key: key, root: root)
+        let groupScope = GroupScope(group: key.group, root: root)
+        state.withLock { s in
+            if let expectedGeneration {
+                if expectedGeneration < s.lastClearGeneration { return }
+                if let groupInv = s.groupInvalidatedAt[groupScope], expectedGeneration < groupInv { return }
+                if let keyInv = s.invalidatedAt[cacheKey], expectedGeneration < keyInv { return }
+            }
+            if let existing = s.entries.removeValue(forKey: cacheKey) {
+                s.totalItems = max(0, s.totalItems - existing.items.count)
+                s.order.removeAll { $0 == cacheKey }
+            }
+            s.entries[cacheKey] = entry
+            s.order.append(cacheKey)
+            s.totalItems += entry.items.count
+            while s.order.count > maxEntries || s.totalItems > maxTotalItems {
+                let oldest = s.order.removeFirst()
+                if let removed = s.entries.removeValue(forKey: oldest) {
+                    s.totalItems = max(0, s.totalItems - removed.items.count)
+                }
+            }
+        }
+    }
+
+    /// Decodes and prebuilds `keys` off the main actor on a `.utility` detached task.
+    func prewarm(_ keys: [SessionKey], in root: URL? = nil) {
+        guard !keys.isEmpty else { return }
+        var seen = Set<SessionKey>()
+        let unique = keys.filter { seen.insert($0).inserted }.prefix(maxEntries)
+        let startGen = state.withLock { $0.generation }
+        let keysToWarm = Array(unique)
+        Task.detached(priority: .utility) { [self] in
+            for key in keysToWarm {
+                guard !Task.isCancelled else { return }
+                if self.contains(key, in: root) { continue }
+                guard let loaded = ChatCache.load(key, in: root) else { continue }
+                let items = ChatStore.withImageRefs(loaded.items, key)
+                let rows = ChatStore.buildRows(items)
+                let blocks = ChatBlock.build(rows)
+                let tasks = TaskIndex.build(items)
+                let prewarmed = Prewarmed(
+                    items: items,
+                    hasMore: loaded.hasMore,
+                    history: loaded.history,
+                    covered: loaded.covered ?? (items.last?.seq ?? 0),
+                    clearFloorSeq: loaded.clearFloorSeq,
+                    rows: rows,
+                    blocks: blocks,
+                    tasks: tasks
+                )
+                self.store(prewarmed, for: key, in: root, expectedGeneration: startGen)
+            }
+        }
+    }
+
+    func invalidate(_ key: SessionKey, in root: URL? = nil) {
+        let cacheKey = CacheKey(key: key, root: root)
+        state.withLock { s in
+            s.generation &+= 1
+            s.invalidatedAt[cacheKey] = s.generation
+            if let removed = s.entries.removeValue(forKey: cacheKey) {
+                s.totalItems = max(0, s.totalItems - removed.items.count)
+                s.order.removeAll { $0 == cacheKey }
+            }
+            let limit = maxEntries * 4
+            if s.invalidatedAt.count > limit {
+                // Prune oldest half while advancing `lastClearGeneration` so no older in-flight prewarm can ever slip past.
+                let sorted = s.invalidatedAt.sorted { $0.value < $1.value }
+                let dropCount = s.invalidatedAt.count - limit / 2
+                var prunedMax: UInt64 = 0
+                for (oldKey, gen) in sorted.prefix(dropCount) {
+                    s.invalidatedAt.removeValue(forKey: oldKey)
+                    prunedMax = max(prunedMax, gen)
+                }
+                s.lastClearGeneration = max(s.lastClearGeneration, prunedMax)
+            }
+        }
+    }
+
+    func invalidateGroup(_ group: String, in root: URL? = nil) {
+        let scope = GroupScope(group: group, root: root)
+        state.withLock { s in
+            s.generation &+= 1
+            s.groupInvalidatedAt[scope] = s.generation
+            let matching = s.order.filter { $0.key.group == group && $0.root == root }
+            for cacheKey in matching {
+                s.invalidatedAt[cacheKey] = s.generation
+                if let removed = s.entries.removeValue(forKey: cacheKey) {
+                    s.totalItems = max(0, s.totalItems - removed.items.count)
+                }
+            }
+            s.order.removeAll { $0.key.group == group && $0.root == root }
+            let limit = maxEntries * 4
+            if s.groupInvalidatedAt.count > limit {
+                let sorted = s.groupInvalidatedAt.sorted { $0.value < $1.value }
+                let dropCount = s.groupInvalidatedAt.count - limit / 2
+                var prunedMax: UInt64 = 0
+                for (oldScope, gen) in sorted.prefix(dropCount) {
+                    s.groupInvalidatedAt.removeValue(forKey: oldScope)
+                    prunedMax = max(prunedMax, gen)
+                }
+                s.lastClearGeneration = max(s.lastClearGeneration, prunedMax)
+            }
+        }
+    }
+
+    func clear() {
+        state.withLock { s in
+            s.generation &+= 1
+            s.lastClearGeneration = s.generation
+            s.entries.removeAll()
+            s.order.removeAll()
+            s.totalItems = 0
+            s.invalidatedAt.removeAll()
+            s.groupInvalidatedAt.removeAll()
+        }
     }
 }
 
@@ -3417,7 +3919,7 @@ nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
 
     /// Comparable form: what the transcript keeps of it — the phone's image note, pasted wrappers and Claude's
     /// "[Image #21]" placeholders removed, whitespace ignored, and a context or file block read under either
-    /// generation's tag name (a hub from before the rename keeps what `HubNaming.outbound` sent it).
+    /// generation's tag name (historical transcripts may keep the previous tag).
     private static let normalized = TextMemo<String>(limit: 512)
 
     static func normalize(_ s: String) -> String {

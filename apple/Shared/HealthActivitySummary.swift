@@ -54,7 +54,7 @@ nonisolated enum HealthActivityReader {
     /// A status about whether to ask, never a claim that read access was granted.
     @concurrent static func permission() async throws -> Permission {
         guard HKHealthStore.isHealthDataAvailable() else { return .unavailable }
-        let status = try await HKHealthStore().statusForAuthorizationRequest(toShare: [], read: [HKObjectType.activitySummaryType()])
+        let status = try await HealthStoreShared.shared.statusForAuthorizationRequest(toShare: [], read: [HKObjectType.activitySummaryType()])
         return permission(status)
     }
 
@@ -63,7 +63,13 @@ nonisolated enum HealthActivityReader {
         guard HKHealthStore.isHealthDataAvailable() else { return nil }
         let day = dayComponents(now: now, calendar: calendar)
         let predicate = HKQuery.predicate(forActivitySummariesBetweenStart: day, end: day)
-        let summaries = try await HKActivitySummaryQueryDescriptor(predicate: predicate).result(for: HKHealthStore())
+        let summaries = try await HKActivitySummaryQueryDescriptor(predicate: predicate).result(for: HealthStoreShared.shared)
         return summaries.first.map { HealthActivityReading($0, calendar: calendar) }
     }
+}
+
+/// Process-wide lazily created `HKHealthStore` (Apple recommends one shared instance per app process).
+/// Callers MUST verify `HKHealthStore.isHealthDataAvailable()` before touching `.shared`.
+nonisolated enum HealthStoreShared {
+    static let shared = HKHealthStore()
 }

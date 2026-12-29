@@ -17,7 +17,8 @@ import type { FollowUpDeliveryOptions, FollowUpSendPlan } from '../core/FollowUp
 import { turnChangesFromWork } from '../core/WorkPresentation';
 import type { HarmonyManagerCapabilitiesEntry } from '../core/IntegrationsV2';
 import type { ShareHandoffClaim, ShareHandoffEnvelope } from '../core/ShareExtensionFlow';
-import { PendingContinuationDraft, matchesPendingContinuationDraft, matchesPendingShareDraft, PhoneListRead, defaultClientTodosV2Prefs, emptyColdStartMetrics, formatColdStartMetricsSummary, managerHeaderMap, parseAssistantLabsSeen, resolveClientTodosV2Prefs } from './ClientBootstrap';
+import { PendingContinuationDraft, matchesPendingContinuationDraft, matchesPendingShareDraft, PhoneListRead, defaultClientTodosV2Prefs, emptyColdStartMetrics, formatColdStartMetricsSummary, managerHeaderMap, parseAssistantLabsSeen, resolveClientTodosV2Prefs, bindClientHook, subscribeClientHook } from './ClientBootstrap';
+import { publishClientConnection, publishClientDirectory } from './ClientConnectionObserver';
 import type { CachedComputerStatus, ClientTodosV2AttentionPrefs, ClientViewLease, ColdStartMetrics, DevicePreferenceChange, ExpandedAttachmentList, SidebarChatTotal, WidgetTodoToggleResult } from './ClientBootstrap';
 import type { BotmuxAttachmentMeta, BotmuxDisplayMode, BotmuxMessage } from '../core/BotmuxPresentation';
 import type { BackgroundRound } from '../core/BackgroundActivity';
@@ -86,8 +87,8 @@ import { SessionRelations } from './SessionRelations';
 import { SessionArchive } from './SessionArchive';
 import type { TraySyncSnapshot } from './AssistantTrays';
 import { HubRepository, segment } from './HubRepository';
-import { backgroundActivityFolded, backgroundActivityFoldPatch, backgroundActivityPlacementVisibility, composerModelVariantPatch, conversationHeaderPatch, conversationPlacementPatch, conversationPlacementReset } from '../core/ConversationPlacements';
-import type { ComposerModelChoice, ConversationHeaderAction, ConversationPlacementSection } from '../core/ConversationPlacements';
+import { backgroundActivityFolded, beginBackgroundFoldEdit, matchesLegacyFoldReply, backgroundActivityPlacementVisibility, composerModelVariantPatch, conversationHeaderPatch, conversationPlacementPatch, conversationPlacementReset, regionActionVisibility } from '../core/ConversationPlacements';
+import type { BackgroundFoldEdit, ComposerModelChoice, ConversationHeaderAction, ConversationPlacementSection } from '../core/ConversationPlacements';
 import { savedPromptPlacementPatch, savedPromptPlacementReset } from '../core/SavedPromptPlacements';
 import type { UIPlacementChoice, UIPlacementFormFactor } from '../core/UIPlacementProjection';
 import { UIPlacementReads } from '../core/UIPlacementReads';
@@ -199,7 +200,7 @@ import type { PushKitDiagnosticsSnapshot } from '../core/PushKitDiagnostics';
 import { ClientConnectionController, type ClientConnectionHost } from './ClientConnectionController';
 import { ClientSessionStore, type ClientSessionStoreHost, type HeldActionReceipt } from './ClientSessionStore';
 import { ClientResourceController, type ClientResourceHost } from './ClientResourceController';
-import { ClientInteractionController, type ClientInteractionHost } from './ClientInteractionController';
+import { ClientInteractionController, type ClientInteractionHost, type QuickApprovalCardSnapshot } from './ClientInteractionController';
 import { ClientHealthSnapshotStorage } from './ClientHealthSnapshotStorage';
 import { ClientAssistantLabsController } from './ClientAssistantLabsController';
 import { ClientMessagingController, type ClientMessagingHost } from './ClientMessagingController';
@@ -254,25 +255,18 @@ export class ClientModel {
     return this.sessionPairing === undefined ? undefined : (this.sessionPairing === this.pairingRevision() ? this.sessionGeneration : '');
   }
   private static forgetHooks: Set<(hubId: string, context: common.Context) => Promise<void>> = new Set();
-  static registerForgetHook(hook: (hubId: string, context: common.Context) => Promise<void>): void {
-    ClientModel.forgetHooks.add(hook);
-  }
+  static registerForgetHook(hook: (hubId: string, context: common.Context) => Promise<void>): void { subscribeClientHook(ClientModel.forgetHooks, hook); }
   private static statusHooks: Set<(pendingCount: number, workingCount: number, context: common.Context) => void> = new Set();
-  static registerStatusHook(hook: (pendingCount: number, workingCount: number, context: common.Context) => void): void {
-    ClientModel.statusHooks.add(hook);
-  }
+  static registerStatusHook(hook: (pendingCount: number, workingCount: number, context: common.Context) => void): void { subscribeClientHook(ClientModel.statusHooks, hook); }
   private static memoryTrimHooks: Set<(level: number) => void> = new Set();
-  static registerMemoryTrimHook(hook: (level: number) => void): void {
-    ClientModel.memoryTrimHooks.add(hook);
-  }
+  static registerMemoryTrimHook(hook: (level: number) => void): void { subscribeClientHook(ClientModel.memoryTrimHooks, hook); }
   private static activePaneCountProvider: (() => number) | undefined = undefined;
   static registerActivePaneCountProvider(provider: (() => number) | undefined): void {
     ClientModel.activePaneCountProvider = provider;
+    if (provider) bindClientHook(provider, (): void => { if (ClientModel.activePaneCountProvider === provider) ClientModel.activePaneCountProvider = undefined; });
   }
   private static modelSyncHooks: Set<(model: ClientModel, context: common.Context) => void> = new Set();
-  static registerModelSyncHook(hook: (model: ClientModel, context: common.Context) => void): void {
-    ClientModel.modelSyncHooks.add(hook);
-  }
+  static registerModelSyncHook(hook: (model: ClientModel, context: common.Context) => void): void { subscribeClientHook(ClientModel.modelSyncHooks, hook); }
   private notifyModelSyncHooks(): void {
     if (!this.context || this.detached) return;
     for (const hook of ClientModel.modelSyncHooks) {
@@ -495,10 +489,11 @@ export class ClientModel {
     return current;
   }
   async setPendingShareDraft(claim: ShareHandoffClaim, draft: string): Promise<'staged' | 'delivered' | 'retry'> {
-    const envelope = claim.envelope;
+    const envelope = claim.envelope, selection = this.selectionGeneration, arrival = this.pendingShareHandoffRevision;
     const scope = this.scope(), pairing = this.pairingRevision();
     if (await new ChatDraftStore(this.local).acceptedShare(scope, envelope.token)) return 'delivered';
-    if (this.retired || this.pairingRequired || pairing !== this.pairingRevision()) return 'retry';
+    if (this.retired || this.pairingRequired || pairing !== this.pairingRevision() ||
+      selection !== this.selectionGeneration || arrival !== this.pendingShareHandoffRevision || this.hasPendingShareDraft()) return 'retry';
     if (this.demo || this.scope() !== scope || claim.until <= Date.now() || this.profile.id !== envelope.targetProfileId ||
       this.profile.manager !== envelope.targetManagerId) return 'retry';
     const target = new PendingContinuationDraft(this.profile.id, envelope.targetMachineId,
@@ -514,19 +509,16 @@ export class ClientModel {
     return !!this.pendingShareDraft && this.pendingShareDraft.claim.until > Date.now();
   }
   private applyPendingShareDraft(): Promise<void> | undefined {
-    const pending = this.pendingShareDraft;
-    if (!pending || this.draftLoading || !this.profile.id || !this.selected.id) return undefined;
-    if (pending.claim.until <= Date.now()) {
-      this.clearPendingShareDraft();
-      return undefined;
-    }
+    const pending = this.pendingShareDraft, row = this.selected;
+    if (!pending || this.draftLoading || !this.profile.id || !row.id) return undefined;
+    if (pending.claim.until <= Date.now()) { this.clearPendingShareDraft(); return undefined; }
+    if ((row.group && row.group !== this.profile.id) || (row.manager && row.manager !== this.profile.manager)) return undefined;
+    if (pending.target.machineId ? row.kind !== 'session' : !!this.mainMachineId && row.machine !== this.mainMachineId) return undefined;
     if (!matchesPendingShareDraft(pending.target, this.demo ? 'demo' : this.profile.id, this.demo ? '' : this.profile.manager,
-      this.selected.kind, this.selected.machine, this.selected.id, this.selected.session || this.selected.id, this.mainId)) {
-      return undefined;
-    }
-    const text = pending.target.draft;
-    const existing = this.draft.trim();
-    const merged = !existing ? text : existing.includes(text) ? this.draft : this.draft.trimEnd() + '\n\n' + text;
+      row.kind, row.machine, row.id, row.session || row.id, this.mainId)) return undefined;
+    const text = pending.target.draft, existing = this.draft;
+    const duplicate = ('\n' + existing + '\n').includes('\n' + text + '\n');
+    const merged = !existing ? text : duplicate ? existing : existing + '\n\n' + text;
     if (!text || utf8Bytes(merged) > 100000) {
       this.error = 'chat_attachment_text_too_large';
       this.clearPendingShareDraft();
@@ -544,43 +536,30 @@ export class ClientModel {
     this.draftLoading = true;
     try {
       const draft = new ChatDraft();
-      draft.text = merged;
-      draft.context = this.sourceContext;
-      draft.revision = util.generateRandomUUID();
+      draft.text = merged; draft.context = this.sourceContext; draft.revision = util.generateRandomUUID();
       await new ChatDraftStore(this.local).saveShare(target, draft, scope, claim.envelope.token, claim.until);
       if (current() && this.draftRevision === revision && (selection === this.selectionGeneration || !this.draftLoading)) {
-        this.draft = draft.text;
-        this.draftRevision = draft.revision;
+        this.draft = draft.text; this.draftRevision = draft.revision;
       }
     } catch (_) {
       if (current() && claim.until > Date.now()) this.error = 'cache_unavailable';
       await claim.release();
       return;
     } finally {
-      if (current() && selection === this.selectionGeneration) {
-        this.draftLoading = false;
-        this.messaging.flushDeferredWithdrawnRestore();
-      }
+      if (current() && selection === this.selectionGeneration) { this.draftLoading = false; this.messaging.flushDeferredWithdrawnRestore(); }
     }
     // A failed acknowledgement cannot undo the committed draft and receipt.
     await claim.acknowledge();
   }
-  consumePendingShareDraftNow(): boolean {
-    return !!this.applyPendingShareDraft();
-  }
+  consumePendingShareDraftNow(): boolean { return !!this.applyPendingShareDraft(); }
   setPendingShareTodo(envelope: ShareHandoffEnvelope | undefined, locationPrefix: string = ''): void {
     if (!envelope || String(envelope.mode) !== 'todo' || envelope.autoSend !== false) {
-      this.pendingShareTodo = undefined;
-      this.pendingShareTodoLocationPrefix = '';
+      this.pendingShareTodo = undefined; this.pendingShareTodoLocationPrefix = '';
       return;
     }
-    this.pendingShareTodo = envelope;
-    this.pendingShareTodoLocationPrefix = locationPrefix;
-    this.pendingShareTodoRevision++;
+    this.pendingShareTodo = envelope; this.pendingShareTodoLocationPrefix = locationPrefix; this.pendingShareTodoRevision++;
   }
-  hasPendingShareTodo(): boolean {
-    return !!this.pendingShareTodo;
-  }
+  hasPendingShareTodo(): boolean { return !!this.pendingShareTodo; }
   async prepareShareHandoffTarget(targetProfileId: string, targetManagerId: string = ''): Promise<boolean> {
     if (!targetProfileId || this.demo) return false;
     if (this.profile.id === targetProfileId && (!targetManagerId || this.profile.manager === targetManagerId)) return true;
@@ -793,6 +772,7 @@ export class ClientModel {
   private renderedMessages: ChatMessage[] = [];
   private liveTranscriptText: string = '';
   private echoedMessages: Set<string> = new Set();
+  private echoTarget: string = '';
   @Trace private heldActions: string[] = [];
   @Trace private heldReceipts: HeldActionReceipt[] = [];
   private heldRevisions: Map<string, number> = new Map();
@@ -807,6 +787,7 @@ export class ClientModel {
   @Trace mainMachineId: string = '';
   /** Legacy assistant profile fold switch; the server omits it for the default folded behavior. */
   @Trace mainBackgroundFolded: boolean = true;
+  private backgroundFoldEdit: BackgroundFoldEdit | undefined = undefined;
   @Trace legacySidebarDerivedNavServer: boolean = false;
   /** Device form factor used to resolve form-scoped placement layers; updated by the conversation shell. */
   private backgroundFoldFormFactor: UIPlacementFormFactor = 'compact';
@@ -833,6 +814,9 @@ export class ClientModel {
   @Trace delegatedRevision: number = 0;
 
   delegatedForSelected(): DelegatedAnswer[] { return this.interactions.delegatedForSelected(); }
+  isLiveObservedDecision(decision: Decision): boolean { return this.interactions.isLiveObservedDecision(decision); }
+  liveObservedSnapshotsForIds(ids: ReadonlySet<string>): QuickApprovalCardSnapshot[] { return this.interactions.liveObservedCardSnapshotsForIds(ids); }
+  pendingDecisionsForIds(ids: ReadonlySet<string>): Decision[] { return this.interactions.pendingDecisionsForIds(ids); }
 
   reansweredFor(uid: string): Record<string, string> | undefined { return this.interactions.reansweredFor(uid); }
 
@@ -992,9 +976,8 @@ export class ClientModel {
   @Trace sideLanding: SideLandingTarget | undefined = undefined;
 
   createSideOverlayModel(sideRow: ResourceRow): ClientModel {
-    const view = new ClientModel();
+    const view = new ClientModel(this.local);
     view.detached = true;
-    view.local = this.local;
     view.vault = this.context && this.vault ? new CredentialVault(this.context) : this.vault;
     view.sessionPairing = this.sessionPairing;
     view.sessionToken = this.sessionToken;
@@ -1095,12 +1078,12 @@ export class ClientModel {
   private async connectView(manager: string, key: string, generation: number, scope: string, source: HubProfile = this.profile): Promise<ClientModel> {
     let view = this.views.get(key);
     if (!view || view.retired) {
-      view = new ClientModel(); view.detached = true; view.local = this.local; view.context = this.context;
+      view = new ClientModel(this.local); view.detached = true; view.context = this.context;
       view.vault = this.context && this.vault ? new CredentialVault(this.context) : this.vault;
       if (this.context) view.ssh.initialize(this.context);
       view.ready = this.ready; view.foreground = this.foreground; view.appearance = this.appearance; view.style = this.style; view.alerts = false;
       view.networkOnline = this.networkOnline; view.networkBearer = this.networkBearer;
-      view.profiles = this.profiles.slice(); view.directoryParent = this; this.views.set(key, view);
+      view.profiles = this.profiles.slice(); view.directoryParent = this; this.views.set(key, view); publishClientDirectory(this);
     }
     const profile = source.clone(manager);
     await view.selectProfile(profile, true);
@@ -1119,7 +1102,7 @@ export class ClientModel {
     return this.connection.renameWorkspace(profile, name);
   }
   refreshDirectory(): Promise<void> { return this.sessionStore.refreshDirectory(); }
-  private publishDirectory(): void { this.sessionStore.publishDirectory(); }
+  private publishDirectory(): void { this.sessionStore.publishDirectory(); publishClientDirectory(this); }
   private clearOwnerExtras(): void {
     this.messageSideRequests.clear(); this.messageCardReplies.clear(); this.computerStatusCache.clear();
     this.activityOwner = ''; this.activityRounds = []; this.sideLanding = undefined;
@@ -1151,7 +1134,7 @@ export class ClientModel {
       const view = this.views.get(key); if (!view || id && view.profile.id !== id) continue;
       view.retired = true; view.generation++; view.selectionGeneration++;
       view.retireViews('', cleanup); cleanup.push(view.background().catch((): void => {}));
-      view.clearSessionProjection(); this.views.delete(key);
+      view.clearSessionProjection(); this.views.delete(key); publishClientDirectory(this);
     }
     if (!id) this.viewTasks.clear();
     else for (const task of this.viewTasks.keys()) {
@@ -1160,7 +1143,7 @@ export class ClientModel {
     }
   }
   private vault: CredentialVault | undefined;
-  private local: LocalStore;
+  private readonly local: LocalStore;
   private readonly offlineOutbox: OfflineOutboxQueue;
   private readonly connection: ClientConnectionController;
   private readonly sessionStore: ClientSessionStore;
@@ -1212,7 +1195,9 @@ export class ClientModel {
       scheduleWidgetSnapshotSync(this.context, this);
     }
   }
-  private generation: number = 0;
+  private generationValue: number = 0;
+  private get generation(): number { return this.generationValue; }
+  private set generation(next: number) { if (next !== this.generationValue) { this.generationValue = next; publishClientConnection(this); if (this.directoryParent) publishClientDirectory(this.directoryParent); } }
   private selectionGeneration: number = 0;
   private newConversationSelection: number = -1;
   private startLockLeases: Map<string, number> = new Map();
@@ -1602,14 +1587,14 @@ export class ClientModel {
   private demoTransition: Promise<void> | undefined;
   private demoTransitionGeneration: number = -1;
   private demoContinuation: string = '';
-  private async saveProfiles(demoGeneration?: number, targetActive: string = 'demo'): Promise<void> {
+  private async saveProfiles(demoGeneration?: number, targetActive: string = 'demo', addressEdit?: HubProfile): Promise<void> {
     // A concurrent rename or reconnect must not queue a live selection behind the Demo commit.
     while (demoGeneration === undefined && this.demoTransition) {
       const transition = this.demoTransition;
       try { await transition; } catch (_) { /* A superseded Demo save must not cancel the live selection. */ }
       if (transition === this.demoTransition) break;
     }
-    if (demoGeneration === undefined) return this.connection.saveProfiles();
+    if (demoGeneration === undefined) return this.connection.saveProfiles(addressEdit);
     const current = (): boolean => !this.retired && demoGeneration === this.generation;
     // Change only the selection. If this is the first save after pairing, use the usual
     // serializer to establish the registry (including display labels) first.
@@ -1723,12 +1708,9 @@ export class ClientModel {
     return this.sessionStore.persistAgentsDisplayCache(profileId);
   }
   dismissAgentIntroducedUnreadHint(): void { this.sessionStore.dismissAgentIntroducedUnreadHint(); }
-  /**
-   * Effective background-round fold default (#36137): the governed `core/message.background-activity` placement
-   * leaf wins (hidden folds, pinned expands); a Hub snapshot without the leaf falls back to
-   * `assistant.main_background_folded`, and both absent default to folded.
-   */
+  /** Effective background-round fold default (#36137): pending edit, governed leaf, legacy profile, or folded. */
   backgroundFoldEnabled(): boolean {
+    if (this.backgroundFoldEdit?.current()) return this.backgroundFoldEdit.folded;
     return backgroundActivityFolded(this.publicPlacementRead, this.backgroundFoldFormFactor, this.mainBackgroundFolded);
   }
 
@@ -1842,14 +1824,7 @@ export class ClientModel {
     void this.loadChat(this.selected).catch((error: Error): void => { if (this.owns(generation, scope)) this.failure(error); });
   }
 
-  /**
-   * A remote `main_background_folded` edit (another device or a settings tool) can leave the cached
-   * governed leaf stale. When the incoming canonical value disagrees with the leaf projected for the
-   * current form factor, re-fetch the authoritative placements projection so the leaf cannot mask the
-   * new setting. An older Hub without the leaf is already governed by the canonical value and needs no
-   * refresh; the caller only invokes this for a value that actually changed, so a local optimistic echo
-   * of the same value does not trigger a redundant GET.
-   */
+  /** Re-fetch placements if a remote `main_background_folded` change diverges from the cached governed leaf. */
   private refreshPlacementsForDivergentBackgroundFold(nextFolded: boolean): void {
     const visibility = backgroundActivityPlacementVisibility(this.publicPlacementRead, this.backgroundFoldFormFactor);
     if (visibility === undefined) return;
@@ -1858,12 +1833,7 @@ export class ClientModel {
     void this.retryPublicPlacements();
   }
 
-  /**
-   * User-facing Fold/Expand write (#36137). A Hub that manages the governed leaf takes the placement PATCH; the
-   * server bridge persists the canonical `main_background_folded`. An older Hub without the leaf receives the legacy
-   * assistant setting PUT directly. The transcript query switches immediately on the optimistic value. The settings
-   * sheet passes its own form factor because the chat shell is at its extraction line budget and does not push it.
-   */
+  /** Preview Fold/Expand immediately. Commit only the owning placement PATCH or legacy profile PUT. */
   async setBackgroundFolded(folded: boolean, formFactor?: UIPlacementFormFactor): Promise<boolean> {
     if (this.demo) {
       this.mainBackgroundFolded = folded;
@@ -1871,36 +1841,49 @@ export class ClientModel {
       this.syncTranscriptBackgroundFold();
       return true;
     }
-    if (!this.connected || !this.repository || this.viewerRole !== 'full') return false;
-    if (formFactor) this.backgroundFoldFormFactor = formFactor;
+    if (!this.repository || this.backgroundFoldEdit?.current()) return false;
     const generation = this.generation, scope = this.scope(), repo = this.repository;
-    const previous = this.mainBackgroundFolded;
-    const read = this.publicPlacementRead;
-    const patch = read ? backgroundActivityFoldPatch(read, this.backgroundFoldFormFactor, folded) : undefined;
-    this.mainBackgroundFolded = folded;
-    this.syncTranscriptBackgroundFold();
+    const factor = formFactor ?? this.backgroundFoldFormFactor;
+    const edit = beginBackgroundFoldEdit(this.placementReads, this.publicPlacementRead, factor, folded,
+      (): boolean => this.connected && !this.demo && this.viewerRole === 'full' && this.owns(generation, scope) && this.repository === repo);
+    if (!edit) return false;
+    this.backgroundFoldFormFactor = factor;
+    this.backgroundFoldEdit = edit;
     try {
-      if (patch) {
-        await this.placementReads.patch(patch);
+      this.syncTranscriptBackgroundFold();
+      if (edit.patch) {
+        if (!await this.placementReads.patch(edit.patch) || !edit.current()) return false;
+        this.mainBackgroundFolded = backgroundActivityFolded(this.publicPlacementRead, factor, folded);
       } else {
         const manager = this.profile.manager;
         const path = '/api/v1/assistant' + (manager ? '?manager=' + segment(manager) : '');
         const result = await repo.call(path, 'PUT', Wire.payload(['main_background_folded'], [folded]),
-          '', undefined, false, undefined, false, undefined, managerHeaderMap(manager));
-        if (!this.owns(generation, scope) || this.repository !== repo) return false;
+          '', edit.current, false, undefined, false, undefined, managerHeaderMap(manager));
+        if (!edit.current()) return false;
+        if (!matchesLegacyFoldReply(result, manager, folded)) throw new Error('request_updated');
+        this.mainBackgroundFolded = folded;
         this.acceptAssistantSettings(result, true);
       }
       this.assistantSettingsRevision++;
-      if (this.demo) this.refreshDemo();
       return true;
     } catch (error) {
-      if (this.owns(generation, scope) && this.repository === repo) {
-        this.mainBackgroundFolded = previous;
-        this.syncTranscriptBackgroundFold();
-        this.failure(error as Error);
-      }
+      if (edit.current()) this.failure(error as Error);
       return false;
+    } finally {
+      if (this.backgroundFoldEdit === edit) {
+        this.backgroundFoldEdit = undefined;
+        // Reconcile the active transcript even if the placement carrier became unavailable,
+        // disconnected, or reconnected mid-edit, so the open chat never retains an unconfirmed preview.
+        if (!this.demo && this.owns(generation, scope) && this.repository === repo) {
+          this.syncTranscriptBackgroundFold();
+        }
+      }
     }
+  }
+
+  /** Visibility for an action in any managed placement region using the active form factor. */
+  placementRegionActionVisible(regionId: string, id: string): boolean {
+    return regionActionVisibility(this.publicPlacementRead, this.backgroundFoldFormFactor, regionId, id) !== 'hidden';
   }
 
   async editConversationHeader(formFactor: UIPlacementFormFactor, id: ConversationHeaderAction, edit: UIPlacementChoice): Promise<void> {
@@ -2925,55 +2908,60 @@ export class ClientModel {
     if (this.retired || this.pairingRequired) throw new Error('request_updated');
     if (row.group && row.group !== this.profile.id || row.manager && row.manager !== this.profile.manager) throw new Error('request_updated');
     const generation = this.generation, scope = this.scope(), selection = ++this.selectionGeneration;
-    this.cancelDraftTimer(); await this.persistDraft();
-    if (!this.owns(generation, scope) || selection !== this.selectionGeneration || (admit && !admit())) return;
+    const outgoing = this.target(), admissible = this.sessionStore.selectionFence(row);
+    const current = (): boolean => this.owns(generation, scope) && selection === this.selectionGeneration && admissible();
+    // Flush the final revision if an IME commit arrived while the old editor was still visible.
+    while (true) {
+      this.cancelDraftTimer();
+      const writing = this.persistDraft(), revision = this.draftRevision, text = this.draft, context = this.sourceContext;
+      await this.connection.beforeOpeningChat(this.target(row), writing);
+      if (!current() || this.target() !== outgoing || (admit && !admit())) return;
+      if (this.draftRevision === revision && this.draft === text && this.sourceContext === context) break;
+    }
     this.chatVisible = false; this.chatHistoryLoading = false; this.chatVisibilityRevision++;
     this.closeTranscript(); this.releaseTerminal(); this.selected = row; this.messages = []; this.clearPendingDecisions(); this.error = '';
     this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.draftLoading = true;
-    this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.operationState = '';
+    this.clearLocalMessages(); this.operationState = '';
     this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false;
     this.feedbackChanged();
     // The old target is gone. A routed session can paint its own cached history while local delivery is restored.
     const opened = onChatSelected && openConversation && this.isChat() ? this.showConversation(row) : undefined;
     if (opened && onChatSelected) onChatSelected();
+    const target = this.target(), store = new ChatDraftStore(this.local);
+    const activeSelection = (): boolean => current() && this.target() === target;
     let continuationApplied = false;
     try {
-      const target = this.target(), store = new ChatDraftStore(this.local);
       let saved: ChatDraft, receiptRevision: number;
       do {
         receiptRevision = ForwardTransferCleanup.revision;
         saved = await store.read(target);
-        if (!this.owns(generation, scope) || selection !== this.selectionGeneration) return;
+        if (!activeSelection()) return;
         if (saved.context.includes('"local_transfer"')) await ForwardTransferCleanup.restore(this.local, target, saved);
       } while (receiptRevision !== ForwardTransferCleanup.revision);
-      if (!this.owns(generation, scope) || selection !== this.selectionGeneration) return;
+      if (!activeSelection()) return;
       this.draft = saved.text; this.sourceContext = saved.context; this.draftRevision = saved.revision;
-      if (this.pendingContinuationDraft) {
-        const pending = this.pendingContinuationDraft;
-        const currentScope = this.demo ? 'demo' : this.profile.id;
-        const currentManager = this.demo ? '' : this.profile.manager;
-        const rowSid = row.session || row.id;
-        if (matchesPendingContinuationDraft(pending, currentScope, currentManager, row.machine, rowSid)) {
-          this.pendingContinuationDraft = undefined;
-          if (!this.draft.trim() && pending.draft && utf8Bytes(pending.draft) <= 100000) {
-            this.draft = pending.draft;
-            this.draftRevision = util.generateRandomUUID();
-            continuationApplied = true;
-          }
+      const pending = this.pendingContinuationDraft;
+      if (pending && matchesPendingContinuationDraft(pending, this.demo ? 'demo' : this.profile.id,
+        this.demo ? '' : this.profile.manager, row.machine, row.session || row.id)) {
+        this.pendingContinuationDraft = undefined;
+        if (!this.draft.trim() && pending.draft && utf8Bytes(pending.draft) <= 100000) {
+          this.draft = pending.draft; this.draftRevision = util.generateRandomUUID(); continuationApplied = true;
         }
       }
       await this.restoreOutbox(generation, scope);
+      if (!activeSelection()) return;
       await this.loadOfflineQueueForCurrentChat(generation, scope, this.target());
-    } finally { if (this.owns(generation, scope) && selection === this.selectionGeneration) this.draftLoading = false; }
-    if (!this.owns(generation, scope) || selection !== this.selectionGeneration) return;
+    } finally { if (activeSelection()) this.draftLoading = false; }
+    if (!activeSelection()) return;
     this.messaging.flushDeferredWithdrawnRestore();
     if (admit && !admit()) return;
     const shareSave = this.applyPendingShareDraft();
     if (shareSave) {
       await shareSave;
-      if (!this.owns(generation, scope) || selection !== this.selectionGeneration || (admit && !admit())) return;
+      if (!activeSelection() || (admit && !admit())) return;
     } else if (continuationApplied) {
       await this.persistDraft().catch((): void => {});
+      if (!activeSelection() || (admit && !admit())) return;
     }
     if (opened) { await opened; return; }
     this.chatVisible = this.isChat() && openConversation;
@@ -2985,6 +2973,8 @@ export class ClientModel {
   }
   updateDraft(text: string): void { this.messaging.updateDraft(text); }
   async persistDraft(): Promise<void> { return this.messaging.persistDraft(); }
+  deleteAssistantConversation(row: ResourceRow): Promise<Record<string, Object> | undefined> { return this.connection.deleteAssistantConversation(row); }
+  queueDraftStore(): ChatDraftStore { return new ChatDraftStore(this.local); }
   async restoreLocalDelivery(): Promise<void> { return this.messaging.restoreLocalDelivery(); }
   private restoreOutbox(generation: number, scope: string): Promise<void> {
     return this.messaging.restoreOutbox(generation, scope);
@@ -3069,13 +3059,11 @@ export class ClientModel {
     return withdrawnQueuedIdSet(this.sessionRow(this.selected).data());
   }
 
+  private currentEchoSource(): boolean {
+    return !this.echoTarget || this.echoTarget === this.target();
+  }
   private echoedMessageIdsLower(): Set<string> {
-    const out = new Set<string>();
-    this.echoedMessages.forEach((id: string): void => {
-      const lower = id.trim().toLowerCase();
-      if (lower) out.add(lower);
-    });
-    return out;
+    return this.currentEchoSource() ? this.echoedMessages : new Set<string>();
   }
   private preserveWithdrawnQueuedSummaries(previous: readonly ResourceRow[], incoming: readonly ResourceRow[]): ResourceRow[] {
     return this.sessionStore.preserveWithdrawnQueuedSummaries(previous, incoming);
@@ -3113,7 +3101,7 @@ export class ClientModel {
     const echoedLower = this.echoedMessageIdsLower();
     const held = this.heldMessages().filter((item: HeldAgentMessage): boolean => {
       const lower = item.id.trim().toLowerCase();
-      return !this.echoedMessages.has(item.id) && !echoedLower.has(lower) && !withdrawnQueued.has(lower);
+      return !echoedLower.has(lower) && !withdrawnQueued.has(lower);
     });
     const heldIds = new Set(held.map((item: HeldAgentMessage): string => item.id));
     const heldBubbles = held.map((item: HeldAgentMessage): ChatMessage => {
@@ -3125,8 +3113,7 @@ export class ClientModel {
     });
     const messages = this.localMessages.filter((entry: ChatOutboxEntry): boolean => {
       const lower = entry.id.trim().toLowerCase();
-      return entry.target === this.target() && !this.echoedMessages.has(entry.id) &&
-        !echoedLower.has(lower) && !heldIds.has(entry.id) && !withdrawnQueued.has(lower);
+      return entry.target === this.target() && !echoedLower.has(lower) && !heldIds.has(entry.id) && !withdrawnQueued.has(lower);
     }).map((entry: ChatOutboxEntry): ChatMessage => {
       const message = new ChatMessage('local:' + entry.id, 'user', '');
       message.at = entry.at; message.ownerTarget = entry.target; message.localImageCount = entry.imageCount;
@@ -3270,7 +3257,8 @@ export class ClientModel {
       if (nextEchoedSeq > this.lastObservedEchoedUserSeq) {
         this.lastObservedEchoedUserSeq = nextEchoedSeq;
       }
-      this.echoedMessages = new Set(items.filter((item: TranscriptItem): boolean => item.role === 'user').map((item: TranscriptItem): string => Wire.text(Wire.record(item as Object), 'client_msg_id')).filter((id: string): boolean => !!id));
+      this.echoTarget = this.target();
+      this.echoedMessages = ChatSendFeedback.echoIds(items);
       if (items.length > 0 && this.selected.id && this.profile.id) {
         this.indexTranscriptArchive(this.selected, rawVisible);
       }
@@ -3309,20 +3297,9 @@ export class ClientModel {
     this.reconcileMessageCopies();
   }
   private reconcileMessageCopies(): void {
-    const heldIds = new Set(this.heldMessages().map((item: HeldAgentMessage): string => item.id)), scope = this.scope(), generation = this.generation, target = this.target();
-    const repo = this.repository;
-    const current = (): boolean => this.owns(generation, scope) && this.target() === target && this.repository === repo;
-    const echoedLower = this.echoedMessageIdsLower();
-    const matched = this.localMessages.filter((entry: ChatOutboxEntry): boolean => entry.target === target &&
-      (this.echoedMessages.has(entry.id) || echoedLower.has(entry.id.trim().toLowerCase()) || heldIds.has(entry.id)));
-    this.publishMessages();
-    if (matched.length) {
-      Promise.all(matched.map((entry: ChatOutboxEntry): Promise<void> => this.completeLocalDelivery(entry, scope, repo, generation))).then(async (): Promise<void> => {
-        if (!current()) return;
-        await new ChatDraftStore(this.local).discardEchoed(scope, matched.map((entry: ChatOutboxEntry): string => entry.id));
-        if (current()) { this.localMessages = this.localMessages.filter((entry: ChatOutboxEntry): boolean => !matched.some((done: ChatOutboxEntry): boolean => done.id === entry.id)); this.syncOutboxState(); this.publishMessages(); }
-      }).catch((): void => { if (current()) this.error = 'cache_unavailable'; });
-    }
+    this.messaging.reconcileMessageCopies(this.heldMessages(),
+      (entry: ChatOutboxEntry, scope: string, repo: HubRepository | undefined, generation: number): Promise<void> =>
+        this.completeLocalDelivery(entry, scope, repo, generation));
   }
   canCheckLocalMessage(id: string): boolean { return this.messaging.canCheckLocalMessage(id); }
   canRestoreMessage(id: string): boolean { return this.messaging.canRestoreMessage(id); }
@@ -3338,7 +3315,7 @@ export class ClientModel {
       const saved = memCached ? memCached : await this.local.get('transcript:' + target);
       if (!saved || !this.owns(generation, scope) || selection !== this.selectionGeneration || target !== this.target() || this.transcript) return;
       const reducer = new TranscriptReducer(); reducer.restore(JSON.parse(saved) as TranscriptSnapshot);
-      this.publishTranscript(reducer.items, false, reducer.hasMore === false); this.hasMoreMessages = false;
+      this.publishTranscript(reducer.items, false, reducer.hasMore === false, false, reducer.history || ''); this.hasMoreMessages = false;
     } catch (_) { /* A missing or unreadable preview can be filled by the normal history read. */ }
   }
   private async cachedChat(row: ResourceRow): Promise<void> {
@@ -3372,6 +3349,7 @@ export class ClientModel {
   sessionFamily(row: ResourceRow): SessionRelations { return this.sessionStore.sessionFamily(row); }
 
   async loadChat(row: ResourceRow): Promise<void> {
+    if (!this.isAppInForeground()) return;
     if (this.demo && this.demoRepository) {
       const meta = this.demoRepository.transcriptMeta(row);
       this.publishTranscript(
@@ -3789,7 +3767,7 @@ export class ClientModel {
   }
   async expandTurnProcess(reply: ChatMessage, isOpen: () => boolean): Promise<void> {
     const transcript = this.transcript, target = this.target();
-    if (!transcript || reply.ownerTarget !== target) return;
+    if (!transcript || reply.historical || reply.ownerTarget !== target) return;
     const valid = (): boolean => this.transcript === transcript && this.target() === target && this.connected && isOpen();
     let current: ChatMessage | undefined = reply;
     while (valid() && current?.partialProcess && this.hasMoreMessages) {
@@ -3806,7 +3784,7 @@ export class ClientModel {
   }
   async expandWork(message: ChatMessage): Promise<void> {
     const transcript = this.transcript;
-    if (!transcript || !message.work || message.ownerTarget !== this.target()) return;
+    if (!transcript || message.historical || !message.work || message.ownerTarget !== this.target()) return;
     try {
       for (const step of message.work.inspectionSteps) {
         if (this.transcript !== transcript) return;
@@ -4129,10 +4107,7 @@ export class ClientModel {
   insertDraftText(snippet: string): void {
     const clean = (snippet || '').trim();
     if (!clean) return;
-    const next = this.draft.trim() ? (this.draft.trimEnd() + '\n' + clean) : clean;
-    if (utf8Bytes(next) > 100000) return;
-    this.draft = next;
-    this.draftRevision = util.generateRandomUUID();
+    this.updateDraft(this.draft.trim() ? (this.draft.trimEnd() + '\n' + clean) : clean);
   }
 
   async createTodoFromText(
@@ -4149,6 +4124,7 @@ export class ClientModel {
   async applyWidgetTodoToggle(todoId: string, done: boolean, manager: string = ''): Promise<WidgetTodoToggleResult> {
     return this.resources.applyWidgetTodoToggle(todoId, done, manager);
   }
+  async applyPendingWidgetTodoToggle(todoId: string, done: boolean, manager: string, claim: (proposed: string, replacing: string) => Promise<string>, admit?: () => boolean, expectedVersion: number = -1, expectedUpdatedAt?: string, onApplied?: (version?: number, updatedAt?: string) => void): Promise<WidgetTodoToggleResult> { return this.resources.applyWidgetTodoToggle(todoId, done, manager, claim, admit, expectedVersion, expectedUpdatedAt, onApplied); }
   @Trace interruptPendingKey: string = '';
   private interruptIdentity(): string { return JSON.stringify([this.generation, this.target()]); }
   /** A turn is running. A row the hub reports as working only because of background work (background_working) has
@@ -4711,7 +4687,7 @@ export class ClientModel {
   offersHeldAction(message: ChatMessage, retry: boolean): boolean {
     const expected = message.held;
     if (!expected || message.ownerTarget !== this.target() || !this.connected || this.demo || !this.profile.id ||
-      this.echoedMessages.has(expected.id) || this.echoedMessageIdsLower().has(expected.id.trim().toLowerCase())) return false;
+      this.echoedMessageIdsLower().has(expected.id.trim().toLowerCase())) return false;
     const selected = this.selected, row = this.heldSourceRow(selected), data = row.data(), capabilities = this.capabilities();
     if (selected.kind === 'conversation') {
       if (capabilities.readOnly || !(selected.session || selected.id) || (selected.group && selected.group !== this.profile.id) ||
@@ -4945,6 +4921,7 @@ export class ClientModel {
       try {
         const result = await repo.call('/api/v1/ops/' + segment(record.id));
         if (!current()) return;
+        if (record.path === '/api/v1/mail/send' && !repo.mutations?.ownsReceipt(record.id, record.path, result)) continue;
         const state = Wire.text(result, 'state');
         if (['done', 'failed', 'unknown', 'pending'].includes(state)) {
           const journal = repo.mutations;
@@ -4954,8 +4931,7 @@ export class ClientModel {
           }
           if (!current()) return;
           const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry): boolean => item.id === record.id);
-          if (entry && state === 'done') await this.completeLocalDelivery(entry, scope, repo, generation);
-          else if (entry && current()) await new ChatDraftStore(this.local).settle(scope, entry.id, state);
+          if (entry) await this.messaging.settleReconciledDelivery(entry, scope, state, repo, generation, current);
         }
       } catch (error) {
         if (error instanceof HttpFailure && error.status === 404) {
@@ -4979,13 +4955,13 @@ export class ClientModel {
       try {
         const result = await repo.call('/api/v1/ops/' + segment(id)); if (!current()) return;
         const state = Wire.text(result, 'state'), record = repo.mutations?.blocked().find((item: MutationRecord): boolean => item.id === id);
+        if (record?.path === '/api/v1/mail/send' && !repo.mutations?.ownsReceipt(id, record.path, result)) return;
         if (state !== 'unknown') {
           if (record && ['done', 'failed', 'pending'].includes(state)) await repo.mutations?.finish(record, state);
           if (current() && (state === 'done' || state === 'failed')) await this.reconcileForwardReceipts(new Set<string>(), record ? [record] : []);
           if (!current()) return;
           const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry): boolean => item.id === id);
-          if (entry && state === 'done') await this.completeLocalDelivery(entry, scope, repo, generation);
-          else if (entry && current() && ['failed', 'pending'].includes(state)) await new ChatDraftStore(this.local).settle(scope, id, state);
+          if (entry) await this.messaging.settleReconciledDelivery(entry, scope, state, repo, generation, current, ['failed', 'pending']);
           if (current()) { this.unresolvedWrites = repo.mutations?.blocked() || []; await this.restoreOutbox(generation, scope); } return;
         }
       } catch (error) {
@@ -5008,7 +4984,7 @@ export class ClientModel {
     }
     await repo.mutations?.acknowledge(id);
     if (!current() || repo.mutations?.blocked().some((record: MutationRecord): boolean => record.id === id)) return;
-    await new ChatDraftStore(this.local).settle(scope, id, 'checked');
+    await this.messaging.settleReconciledDeliveryById(scope, id, 'checked', repo, generation, current);
     if (current()) { this.unresolvedWrites = repo.mutations?.blocked() || []; await this.restoreOutbox(generation, scope); }
   }
   private sshViewKey(hub: string): string { return 'view:' + scopeKey({ groupId: hub, managerId: '' }) + ':ssh-tunnel'; }
@@ -5049,27 +5025,41 @@ export class ClientModel {
   }
   private captureViewPath(path: string): ClientViewLease {
     const local = this.local, epoch = local.revision(path);
-    const valid = (): boolean => local.accepts(path, epoch);
+    let session: Object | undefined = local.storageSession?.();
+    const resolve = (): LocalStore => {
+      if (typeof local.storageSession !== 'function') return local;
+      const currentSession = local.storageSession();
+      if (session !== undefined && currentSession !== session) throw new Error('request_updated');
+      if (local.storageSession(true)) { session = local.storageSession(true); return local; }
+      const peer = typeof local.activeHandle === 'function' ? local.activeHandle() : undefined;
+      if (peer && peer.storageSession(true) && (session === undefined || peer.storageSession() === session)) {
+        session = peer.storageSession(true);
+        return peer;
+      }
+      throw new Error('storage_unavailable');
+    };
+    const valid = (): boolean => local.accepts(path, epoch) &&
+      (typeof local.storageSession !== 'function' || session === undefined || local.storageSession() === session);
     return { storageOwner: local.storageOwner?.() || local, storageKey: path, epoch: epoch, valid: valid,
       read: async (): Promise<string> => {
         if (!valid()) throw new Error('request_updated');
-        const result = await local.get(path);
+        const result = await resolve().get(path);
         if (!valid()) throw new Error('request_updated');
         return result;
       },
       write: async (value: string): Promise<void> => {
         if (!valid()) throw new Error('request_updated');
-        await local.put(path, value, epoch);
+        await resolve().put(path, value, epoch);
         if (!valid()) throw new Error('request_updated');
       },
       compareAndWrite: async (expected: string, value: string, guard?: () => boolean): Promise<void> => {
         const writes = new Map<string, string>(); writes.set(path, value);
         const prior = new Map<string, string>(); prior.set(path, expected);
         const admitted = (): boolean => valid() && (!guard || guard());
-        await local.updateRecords(path, epoch, writes, [], admitted, prior);
+        await resolve().updateRecords(path, epoch, writes, [], admitted, prior);
       },
       clearIfUnchanged: async (expected: string, guard?: () => boolean): Promise<void> => {
-        if (valid() && (!guard || guard())) await local.remove(path, epoch, expected, guard);
+        if (valid() && (!guard || guard())) await resolve().remove(path, epoch, expected, guard);
       } };
   }
   async saveView(key: string, value: string, expectedEpoch: number = this.viewRevision(key)): Promise<void> { await this.local.put(this.viewKey(key), value, expectedEpoch); }
@@ -5201,7 +5191,7 @@ export class ClientModel {
     this.sendAttempts.clear(); this.feedbackChanged();
     this.demoRepository = new DemoRepository(this.local); this.repository = this.demoRepository;
     this.selected = new ResourceRow(); this.messages = []; this.publishedSource = undefined; this.revisionItems = []; this.revisionItemsVersion++; this.clearPendingDecisions(); this.clearDelegatedState(); this.pendingContinuationDraft = undefined; this.clearPendingShareDraft(); this.pendingShareTodo = undefined; this.pendingShareTodoLocationPrefix = ''; this.draft = ''; this.sourceContext = ''; this.draftRevision = ''; this.draftLoading = false;
-    this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; this.unresolvedWrites = []; this.operationState = ''; this.resourceRows = []; this.detail = ''; this.reply = '';
+    this.clearLocalMessages(); this.offlineQueueItems = []; this.offlineQueueOptIn = false; this.offlineQueueBusy = false; this.unresolvedWrites = []; this.operationState = ''; this.resourceRows = []; this.detail = ''; this.reply = '';
     this.knowledgeKind = 'projects';
     void this.clearOnDemo(true);
     this.refreshDemo(); this.error = ''; this.section = 0;
@@ -5324,7 +5314,7 @@ export class ClientModel {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       if (!row.id) continue;
-      const data = row.data();
+      const data = row.readData();
       const body = Wire.text(data, 'content') || Wire.text(data, 'summary') || Wire.text(data, 'body') || row.detail || '';
       items.push({
         itemId: row.id,
@@ -5339,12 +5329,13 @@ export class ClientModel {
   }
 
   async searchLocalArchive(query: string, scopeKind: 'chats' | 'agents' | 'all' = 'all'): Promise<ArchiveSearchHit[]> {
+    const generation = this.connectionGeneration(), modelScope = this.scope();
+    if (!this.archiveStore.isOpen() && typeof this.archiveStore.ensureOpen === 'function' && (!(await this.archiveStore.ensureOpen()) || !this.owns(generation, modelScope))) return [];
     const scope = this.archiveScope();
     if (!scope || !this.archiveStore.isOpen() || !this.archiveStore.isScopeCurrent(scope)) return [];
-    const kinds: ArchiveSearchKind[] = scopeKind === 'agents'
-      ? ['conversation', 'message']
-      : ['conversation', 'message', 'knowledge'];
+    const kinds: ArchiveSearchKind[] = scopeKind === 'agents' ? ['conversation', 'message'] : ['conversation', 'message', 'knowledge'];
     const hits = await this.archiveStore.search(scope, query, { kinds, limit: 30 });
+    if (!this.owns(generation, modelScope)) return [];
     if (scopeKind === 'all') return hits;
     return hits.filter((hit: ArchiveSearchHit): boolean => {
       if (hit.kind === 'knowledge') return scopeKind === 'chats';
@@ -5718,22 +5709,13 @@ export class ClientModel {
     }
   }
 
-  private clearLocalMessages(): void {
-    this.localMessages = [];
-    this.renderedMessages = [];
-    this.echoedMessages.clear();
-  }
-
+  private clearLocalMessages(): void { this.localMessages = []; this.renderedMessages = []; this.echoedMessages.clear(); this.echoTarget = ''; }
   private forgetHeldActions(id: string): void {
     const belongsToHub = (scope: string): boolean => (JSON.parse(scope) as string[])[0] === id;
     this.heldReceipts = this.heldReceipts.filter((receipt: HeldActionReceipt): boolean => !belongsToHub(receipt.scope));
     for (const scope of this.heldRevisions.keys()) if (belongsToHub(scope)) this.heldRevisions.delete(scope);
   }
-
-  private invalidateInteractionReads(): void {
-    this.attentionReadRevision++;
-    this.decisionRefreshSequence++;
-  }
+  private invalidateInteractionReads(): void { this.attentionReadRevision++; this.decisionRefreshSequence++; }
 
   private resourcesHost(): ClientResourceHost {
     return {
@@ -5793,7 +5775,7 @@ export class ClientModel {
       reconcileMessageCopies: (): void => this.reconcileMessageCopies(),
       echoedMessageIdsLower: (): Set<string> => this.echoedMessageIdsLower(),
       activeWithdrawnQueuedIds: (): Set<string> => this.activeWithdrawnQueuedIds(),
-      revisionItems: (): TranscriptItem[] => this.revisionItems,
+      revisionItems: (): TranscriptItem[] => this.currentEchoSource() ? this.revisionItems : [],
       cancelDraftTimer: (): void => this.cancelDraftTimer(),
       publishMessages: (): void => this.publishMessages(),
       context: (): common.UIAbilityContext | undefined => this.context,
@@ -5811,6 +5793,7 @@ export class ClientModel {
   private connectionHost(): ClientConnectionHost {
     return {
       advanceConnection: (): number => this.advanceConnection(),
+      advanceSelection: (): void => { this.selectionGeneration++; },
       pruneShareTargets: (keep: boolean, profile: HubProfile): void => this.prepareScopeSwitch(keep, profile),
       forgetShareTargets: (id: string): void => this.forgetShareTargets(id),
       clearLocalMessages: (): void => this.clearLocalMessages(),
@@ -5818,7 +5801,7 @@ export class ClientModel {
       invalidateInteractionReads: (): void => this.invalidateInteractionReads(),
       forgettingProfiles: (): Set<string> => this.forgettingProfiles,
       workspaceNames: (): Map<string, string> => this.workspaceNames,
-      saveProfiles: (): Promise<void> => this.saveProfiles(),
+      saveProfiles: (addressEdit?: HubProfile): Promise<void> => this.saveProfiles(undefined, undefined, addressEdit),
       changePreferences: (action: () => Promise<void>): Promise<void> => this.changePreferences(action),
       local: (): LocalStore => this.local,
       cleanupProfiles: (): Map<string, string> => this.cleanupProfiles,

@@ -400,11 +400,10 @@ func TestInboxAgentStarts(t *testing.T) {
 		t.Fatalf("the snapshot's inbox: %+v", snap.Inbox)
 	}
 	// Named after its item from the start (#3264), not after its first turn by the model.
-	h.Service.titles.mu.Lock()
-	title := h.Service.titles.m[it.Agent.SessionID]
-	h.Service.titles.mu.Unlock()
-	if title == nil || title.By != titleByInbox || !strings.Contains(title.Title, " | 收件箱 | ") {
-		t.Fatalf("the AI 分身's conversation's title: %+v", title)
+	by, _ := h.Service.titleOf(it.Agent.SessionID)
+	view, _ := h.Service.cachedConversationTitle(it.Agent.SessionID)
+	if by != titleByInbox || !strings.Contains(view.Title(), " | 收件箱 | ") {
+		t.Fatalf("the AI 分身's conversation's title: by=%q title=%q", by, view.Title())
 	}
 }
 

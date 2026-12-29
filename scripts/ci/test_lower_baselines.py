@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -245,6 +246,61 @@ class LowerTests(unittest.TestCase):
         self.assertEqual(outcome, "left alone")
         self.assertIn("timed out after 2 s", detail)
         self.assertEqual(self.read("base/counts.json"), {"a.go": 3, "b.go": 1})
+
+    def test_timeout_kill_race_still_restores_baselines(self):
+        # If the child exits right after communicate() times out, both os.killpg() and process.kill() can raise
+        # ProcessLookupError (or PermissionError on macOS). lower() must still roll back partial edits.
+        for kill_error in (ProcessLookupError, PermissionError):
+            with self.subTest(kill_error=kill_error.__name__):
+                self.write("base/counts.json", {"a.go": 3, "b.go": 1})
+                fake = mock.Mock()
+                fake.pid = 999999
+                fake.stdout = mock.Mock()
+                fake.communicate.side_effect = [
+                    subprocess.TimeoutExpired(["fake"], 1, output=b"partial output\n"),
+                    (b"partial output\n", None),
+                ]
+                fake.kill.side_effect = kill_error()
+
+                def start_and_mutate(*args, **kwargs):
+                    self.write("base/counts.json", {"a.go": 0})
+                    return fake
+
+                with mock.patch.object(lower_baselines.subprocess, "Popen", side_effect=start_and_mutate), \
+                        mock.patch.object(lower_baselines.os, "killpg", side_effect=kill_error(), create=True):
+                    outcome, detail = self.lower(["fake"], timeout=1)
+                self.assertEqual(outcome, "left alone")
+                self.assertIn("timed out after 1 s", detail)
+                self.assertIn("partial output", detail)
+                self.assertEqual(self.read("base/counts.json"), {"a.go": 3, "b.go": 1})
+
+    def test_timeout_post_kill_drain_is_bounded_when_pipe_stays_open(self):
+        # If a process outside the killed group holds stdout open, post-SIGKILL draining must remain bounded
+        # and still restore partial baseline edits.
+        fake = mock.Mock()
+        fake.pid = 999999
+        fake.stdout = mock.Mock()
+        fake.communicate.side_effect = [
+            subprocess.TimeoutExpired(["fake"], 1, output=b"before timeout\n"),
+            subprocess.TimeoutExpired(["fake"], 0.2, output=b"before timeout\nmore\n"),
+        ]
+        fake.wait.side_effect = subprocess.TimeoutExpired(["fake"], 0.2)
+
+        def start_and_mutate(*args, **kwargs):
+            self.write("base/counts.json", {"a.go": 0})
+            return fake
+
+        with mock.patch.object(lower_baselines.subprocess, "Popen", side_effect=start_and_mutate), \
+                mock.patch.object(lower_baselines.os, "killpg", create=True), \
+                mock.patch.object(lower_baselines, "KILL_DRAIN_TIMEOUT", 0.2, create=True):
+            outcome, detail = self.lower(["fake"], timeout=1)
+        self.assertEqual(outcome, "left alone")
+        self.assertIn("timed out after 1 s", detail)
+        self.assertIn("before timeout", detail)
+        self.assertEqual(self.read("base/counts.json"), {"a.go": 3, "b.go": 1})
+        fake.stdout.close.assert_called_once()
+        # The second communicate call must pass an explicit timeout rather than blocking indefinitely.
+        self.assertEqual(fake.communicate.call_args_list[1].kwargs.get("timeout"), 0.2)
 
     def test_missing_tools_skip_the_ratchet(self):
         self.assertEqual(self.lower(writes("base/counts.json", {}), needs=("no-such-tool-here",)),

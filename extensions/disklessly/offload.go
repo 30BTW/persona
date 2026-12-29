@@ -8,13 +8,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
@@ -140,10 +143,12 @@ type offloadInventoryResult struct {
 
 // offloadState is the point's memory: recent inventories and the jobs started through it.
 type offloadState struct {
-	mu   sync.Mutex
-	inv  map[string]invCacheEntry // by machine id + "|" + locale
-	all  map[string]map[string]offloadItem
-	jobs map[string]*offloadJob
+	mu    sync.Mutex
+	gen   uint64                   // data-directory generation; reset when the extension switches data directories
+	inv   map[string]invCacheEntry // by machine id, locale and connection settings
+	all   map[string]map[string]offloadItem
+	allFP map[string]string // connection settings the all rows were gathered against
+	jobs  map[string]*offloadJob
 }
 
 type invCacheEntry struct {
@@ -185,10 +190,12 @@ func (a *app) offload(ctx context.Context, method string, raw json.RawMessage) (
 var (
 	offloadTextMost = map[string]int{"detail": 300, "error": 300, "reason": 300, "name": 200, "group": 200}
 	offloadToolMost = map[string]int{"name": 80, "title": 80, "version": 40, "source": 300, "detail": 300}
+	offloadItemMost = map[string]int{"id": 200, "path": 4096, "origin_path": 4096, "stub_path": 4096}
 )
 
 // fitOffloadSchema is v as JSON with its free-text fields clipped to offloadTextMost (the answer's, its items') and
-// its tool's to offloadToolMost. Ids are never clipped: they are what a restore names.
+// its tool's to offloadToolMost, and item ids and paths clipped to offloadItemMost. Clipping happens on the answer
+// copy only: the stored inventory keeps the whole ids and placeholder paths a restore names.
 func fitOffloadSchema(v any) any {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -208,6 +215,7 @@ func fitOffloadSchema(v any) any {
 		for _, x := range items {
 			if it, ok := x.(map[string]any); ok {
 				clipFields(it, offloadTextMost)
+				clipFields(it, offloadItemMost)
 			}
 		}
 	}
@@ -225,6 +233,31 @@ func clipFields(m map[string]any, most map[string]int) {
 			m[k] = strings.TrimRight(string(r[:n-1]), " ") + "…"
 		}
 	}
+}
+
+// maxOffloadItemIDRunes matches offload.schema.json's OffloadItem.id bound. Items whose natural
+// id is longer get a deterministic bounded id with a hash suffix, while their restore reference
+// keeps the full path or bundle id, so the bounded id still restores and distinct long ids stay
+// apart.
+const maxOffloadItemIDRunes = 200
+
+func offloadItemID(prefix, raw string) string {
+	id := prefix + raw
+	if utf8.RuneCountInString(id) <= maxOffloadItemIDRunes {
+		return id
+	}
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(raw))
+	suffix := fmt.Sprintf("-%08x…", h.Sum32())
+	keep := maxOffloadItemIDRunes - utf8.RuneCountInString(prefix) - utf8.RuneCountInString(suffix)
+	if keep < 1 {
+		keep = 1
+	}
+	rr := []rune(raw)
+	if len(rr) > keep {
+		rr = rr[:keep]
+	}
+	return prefix + string(rr) + suffix
 }
 
 // offloadMachine finds the extension's machine for a Persona machine: by id, by name, and the hub's own computer by
@@ -467,7 +500,7 @@ func (a *app) offloadInventory(ctx context.Context, p offloadParams) (any, error
 		res.State, res.Detail = invUnavailable, why
 		return res, nil
 	}
-	key := t.m.ID + "|" + loc
+	key := t.m.ID + "|" + loc + "|" + machineFenceKey(t.m)
 	if !p.Refresh {
 		a.offloadMu().Lock()
 		e, ok := a.offloadSt().inv[key]
@@ -483,9 +516,11 @@ func (a *app) offloadInventory(ctx context.Context, p offloadParams) (any, error
 		if s.inv == nil {
 			s.inv = map[string]invCacheEntry{}
 			s.all = map[string]map[string]offloadItem{}
+			s.allFP = map[string]string{}
 		}
 		s.inv[key] = invCacheEntry{at: now, res: res}
 		s.all[t.m.ID] = all
+		s.allFP[t.m.ID] = machineFenceKey(t.m)
 		a.offloadMu().Unlock()
 	}
 	return res, nil
@@ -493,9 +528,27 @@ func (a *app) offloadInventory(ctx context.Context, p offloadParams) (any, error
 
 func (a *app) offloadSt() *offloadState { return &a.offloadData }
 func (a *app) offloadMu() *sync.Mutex   { return &a.offloadData.mu }
-func (a *app) forgetInventory(id string) {
+
+// resetGeneration drops cached inventories and job rows from the previous data directory and
+// advances the generation, so an old in-flight job cannot clear or merge into the new store.
+func (a *app) resetGeneration() {
 	a.offloadMu().Lock()
-	a.dropInventoryLocked(id)
+	a.offloadData.gen++
+	a.offloadData.inv = nil
+	a.offloadData.all = nil
+	a.offloadData.allFP = nil
+	a.offloadData.jobs = nil
+	a.offloadMu().Unlock()
+	a.jobs.mu.Lock()
+	a.jobs.jobs = nil
+	a.jobs.mu.Unlock()
+}
+
+func (a *app) forgetInventory(id string, gen uint64) {
+	a.offloadMu().Lock()
+	if a.offloadData.gen == gen {
+		a.dropInventoryLocked(id)
+	}
 	a.offloadMu().Unlock()
 }
 
@@ -506,6 +559,7 @@ func (a *app) dropInventoryLocked(id string) {
 		}
 	}
 	delete(a.offloadData.all, id)
+	delete(a.offloadData.allFP, id)
 }
 
 // gatherInventory asks machine t what is offloaded. all holds every row (not only the first 500) by id, with how
@@ -737,7 +791,7 @@ func parseInventory(sections map[string][]string, pr toolProbe, cat *ColdCatalog
 				continue
 			}
 			it := offloadItem{
-				ID: "app:" + bundle, Kind: "app", Name: cmp.Or(mf.Name, row.Name, bundle), Restorable: true,
+				ID: offloadItemID("app:", bundle), Kind: "app", Name: cmp.Or(mf.Name, row.Name, bundle), Restorable: true,
 				restore: restoreRef{how: "unpack", arg: bundle},
 			}
 			if haveManifest {
@@ -775,7 +829,7 @@ func parseInventory(sections map[string][]string, pr toolProbe, cat *ColdCatalog
 				continue
 			}
 			it := offloadItem{
-				ID: "data:" + d.BundleID, Kind: "app_data", Name: cmp.Or(d.App, d.BundleID), Bytes: d.Bytes,
+				ID: offloadItemID("data:", d.BundleID), Kind: "app_data", Name: cmp.Or(d.App, d.BundleID), Bytes: d.Bytes,
 				LocalBytes: d.LocalBytes, Group: cmp.Or(d.App, d.BundleID), Restorable: true,
 				restore: restoreRef{how: "data", arg: d.BundleID},
 			}
@@ -816,7 +870,7 @@ func parseInventory(sections map[string][]string, pr toolProbe, cat *ColdCatalog
 			kind = "dir"
 		}
 		it := offloadItem{
-			ID: "file:" + cmp.Or(r.ID, r.PlaceholderPath), Kind: kind, Name: cmp.Or(r.Name, ph.Name, path.Base(origin)),
+			ID: offloadItemID("file:", cmp.Or(r.ID, r.PlaceholderPath)), Kind: kind, Name: cmp.Or(r.Name, ph.Name, path.Base(origin)),
 			Bytes: cmp.Or(r.Size, ph.Size), StoredBytes: ph.StoredSize, OriginPath: origin, StubPath: r.PlaceholderPath,
 			OffloadedAt: unixText(cmp.Or(r.CreatedAt, ph.CreatedAt)), UsedAt: unixText(ph.ModifiedAt), Restorable: true,
 			restore: restoreRef{how: "fetch", arg: r.PlaceholderPath},
@@ -837,7 +891,7 @@ func parseInventory(sections map[string][]string, pr toolProbe, cat *ColdCatalog
 				continue
 			}
 			items = append(items, offloadItem{
-				ID: "session:" + e.ID, Kind: "session", Name: cmp.Or(e.Title, e.SessionID, e.ID), Bytes: e.Bytes,
+				ID: offloadItemID("session:", e.ID), Kind: "session", Name: cmp.Or(e.Title, e.SessionID, e.ID), Bytes: e.Bytes,
 				OriginPath: e.Path, OffloadedAt: unixText(e.ArchivedAt), UsedAt: unixText(e.Mtime),
 				Group: toolLabel(e.Tool), Restorable: true, restore: restoreRef{how: "session", arg: e.ID},
 			})
@@ -859,24 +913,50 @@ type pathCheck struct {
 }
 
 // checkScript stats each path (index i on line @@CHK i ...) without walking it, and reports disklessly's own
-// folders (@@OWN), so the policy can be checked here.
+// folders (@@OWN), so the policy can be checked here. The 7th field of an ok line is the path with the
+// folders it is in resolved through symlinks (its final name is not followed), and the real home, app
+// and own folders are reported too, so a path reached through a symlinked folder is judged by where it
+// really points on that machine.
 func checkScript(paths []string) string {
 	var b strings.Builder
 	b.WriteString(`export LC_ALL=C
 printf '@@HOME\t%s\n' "$HOME"
-` + stateDirScript + `printf '@@OWN\t%s\n' "$SD"
-if [ "$(uname -s)" = Darwin ]; then printf '@@OWN\t%s\n' "$HOME/Library/Caches/Disklessly"; else
-  case "$XDG_CACHE_HOME" in /*) printf '@@OWN\t%s\n' "$XDG_CACHE_HOME/disklessly" ;; *) printf '@@OWN\t%s\n' "$HOME/.cache/disklessly" ;; esac
+HREAL=$(cd -P "$HOME" 2>/dev/null && pwd -P) || HREAL=""
+printf '@@HOMEREAL\t%s\n' "${HREAL:-$HOME}"
+AR=$(cd -P /Applications 2>/dev/null && pwd -P) || AR=""
+printf '@@APPREAL\t%s\n' "$AR"
+resolve() {
+  p="$1"
+  [ -n "$p" ] || { printf '%s' "$p"; return; }
+  tail=""
+  cur="$p"
+  while [ ! -e "$cur" ] && [ ! -L "$cur" ] && [ "$cur" != "/" ]; do
+    tail="/$(basename "$cur")$tail"
+    cur="$(dirname "$cur")"
+  done
+  if [ -e "$cur" ] || [ -L "$cur" ]; then
+    real=$(cd -P "$cur" 2>/dev/null && pwd -P) || real="$cur"
+    printf '%s%s' "$real" "$tail"
+  else
+    printf '%s' "$p"
+  fi
+}
+` + stateDirScript + `printf '@@OWN\t%s\t%s\n' "$SD" "$(resolve "$SD")"
+if [ "$(uname -s)" = Darwin ]; then OWNC="$HOME/Library/Caches/Disklessly"; else
+  case "$XDG_CACHE_HOME" in /*) OWNC="$XDG_CACHE_HOME/disklessly" ;; *) OWNC="$HOME/.cache/disklessly" ;; esac
 fi
-if [ -n "$DISKLESSLY_CACHE_DIR" ]; then printf '@@OWN\t%s\n' "$DISKLESSLY_CACHE_DIR"; fi
-if [ -n "$DISKLESSLY_REPO_PATH" ]; then printf '@@OWN\t%s\n' "$DISKLESSLY_REPO_PATH"; fi
+printf '@@OWN\t%s\t%s\n' "$OWNC" "$(resolve "$OWNC")"
+if [ -n "$DISKLESSLY_CACHE_DIR" ]; then printf '@@OWN\t%s\t%s\n' "$DISKLESSLY_CACHE_DIR" "$(resolve "$DISKLESSLY_CACHE_DIR")"; fi
+if [ -n "$DISKLESSLY_REPO_PATH" ]; then printf '@@OWN\t%s\t%s\n' "$DISKLESSLY_REPO_PATH" "$(resolve "$DISKLESSLY_REPO_PATH")"; fi
 chk() {
   if [ -L "$2" ]; then printf '@@CHK\t%s\tsymlink\n' "$1"; return; fi
   if [ ! -e "$2" ]; then printf '@@CHK\t%s\tnot_found\n' "$1"; return; fi
   if [ -d "$2" ]; then k=dir; elif [ -f "$2" ]; then k=file; else printf '@@CHK\t%s\tnot_regular\n' "$1"; return; fi
   s=-; if [ -e "$2/Contents/Resources/stub.json" ]; then s=stub; fi
   t=-; if [ -e "$2.disklessly" ]; then t=taken; fi
-  printf '@@CHK\t%s\tok\t%s\t%s\t%s\n' "$1" "$k" "$s" "$t"
+  par=$(cd -P "$(dirname "$2")" 2>/dev/null && pwd -P) || par=""
+  if [ -n "$par" ]; then rl="$par/$(basename "$2")"; else rl="$2"; fi
+  printf '@@CHK\t%s\tok\t%s\t%s\t%s\t%s\n' "$1" "$k" "$s" "$t" "$rl"
 }
 `)
 	for i, p := range paths {
@@ -973,11 +1053,43 @@ func appOffloadPolicy(p, home string, own []string) string {
 
 // validPath reports an absolute, clean path a shell line can carry.
 func validPath(p string) bool {
-	return strings.HasPrefix(p, "/") && path.Clean(p) == p && p != "/" && !strings.ContainsAny(p, "\x00\r\n")
+	return strings.HasPrefix(p, "/") && path.Clean(p) == p && p != "/" && len(p) <= maxOffloadPathBytes && !strings.ContainsAny(p, "\x00\r\n")
+}
+
+// maxOffloadPathBytes matches offload.schema.json's 4096-character path bound (POSIX PATH_MAX).
+const maxOffloadPathBytes = 4096
+
+// resolvedPath returns p with the longest existing prefix resolved through symlinks, re-appending the
+// missing tail. It lets the policy judge Disklessly's own folders by their physical location too.
+func resolvedPath(p string) string {
+	p = filepath.Clean(p)
+	if p == "." || p == string(filepath.Separator) {
+		return p
+	}
+	var tail []string
+	cur := p
+	for {
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				real = filepath.Join(real, tail[i])
+			}
+			return real
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
 }
 
 // checkOffloadPaths says, for each path, whether disklessly would take it: the path's shape here, its kind and
-// state on the machine, and disklessly's own policy.
+// state on the machine, and disklessly's own policy. Both the lexical path and the path with its folders
+// resolved through symlinks on the machine must pass the policy, so a symlinked folder cannot route a path into
+// credentials or outside the home folder; a symlinked home root itself stays legitimate because the policy is
+// applied to both spellings against their own home, and a path the Hub already resolved to the physical home
+// (while the shell's HOME is a symlink) is accepted when only the physical spelling is inside home.
 func checkOffloadPaths(ctx context.Context, runner Runner, m *Machine, platform string, kinds []string, paths []string, loc string) ([]pathCheck, error) {
 	out := make([]pathCheck, len(paths))
 	var ask []string
@@ -996,8 +1108,15 @@ func checkOffloadPaths(ctx context.Context, runner Runner, m *Machine, platform 
 		if err != nil {
 			return nil, err
 		}
-		home := ""
-		var own []string
+		home, homeReal, appReal := "", "", ""
+		var own, ownReal []string
+		type okCheck struct {
+			index int
+			stub  bool
+			taken bool
+			real  string
+		}
+		var okChecks []okCheck
 		for _, line := range strings.Split(raw, "\n") {
 			f := strings.Split(strings.TrimRight(line, "\r"), "\t")
 			switch f[0] {
@@ -1005,9 +1124,22 @@ func checkOffloadPaths(ctx context.Context, runner Runner, m *Machine, platform 
 				if len(f) > 1 {
 					home = strings.TrimRight(f[1], "/")
 				}
+			case "@@HOMEREAL":
+				if len(f) > 1 {
+					homeReal = strings.TrimRight(strings.TrimSpace(f[1]), "/")
+				}
+			case "@@APPREAL":
+				if len(f) > 1 {
+					appReal = strings.TrimRight(strings.TrimSpace(f[1]), "/")
+				}
 			case "@@OWN":
 				if len(f) > 1 && strings.HasPrefix(f[1], "/") {
 					own = append(own, strings.TrimRight(f[1], "/"))
+					if len(f) > 2 && strings.HasPrefix(strings.TrimSpace(f[2]), "/") {
+						ownReal = append(ownReal, strings.TrimRight(strings.TrimSpace(f[2]), "/"))
+					} else {
+						ownReal = append(ownReal, "")
+					}
 				}
 			case "@@CHK":
 				if len(f) < 3 {
@@ -1023,27 +1155,74 @@ func checkOffloadPaths(ctx context.Context, runner Runner, m *Machine, platform 
 					continue
 				}
 				c.kind = f[3]
-				stub, taken := f[4] == "stub", f[5] == "taken"
-				isApp := c.kind == "dir" && strings.EqualFold(path.Ext(c.Path), ".app")
+				real := ""
+				if len(f) >= 7 {
+					real = strings.TrimSpace(f[6])
+				}
+				okChecks = append(okChecks, okCheck{index: idx[j], stub: f[4] == "stub", taken: f[5] == "taken", real: real})
+			}
+		}
+		if homeReal == "" && home != "" {
+			homeReal = resolvedPath(home)
+		}
+		if len(ownReal) != len(own) {
+			ownReal = make([]string, len(own))
+			for i, o := range own {
+				ownReal[i] = resolvedPath(o)
+			}
+		} else {
+			for i := range ownReal {
+				if ownReal[i] == "" {
+					ownReal[i] = resolvedPath(own[i])
+				}
+			}
+		}
+		checkApp := func(p, h string, o []string) string {
+			if appReal != "" && appReal != "/Applications" && strings.HasPrefix(p, appReal+"/") {
+				p = "/Applications/" + strings.TrimPrefix(p, appReal+"/")
+			}
+			return appOffloadPolicy(p, h, o)
+		}
+		evaluate := func(check func(p, h string, o []string) string, lexical, real string) string {
+			if real == "" {
+				real = lexical
+			}
+			code := check(lexical, home, own)
+			alt := check(real, homeReal, ownReal)
+			switch {
+			case code == "" && alt == "":
+				return ""
+			case code == "":
+				return alt
+			case alt == "" && code == "outside_home":
+				return ""
+			case code == "outside_home":
+				return alt
+			default:
+				return code
+			}
+		}
+		for _, oc := range okChecks {
+			c := &out[oc.index]
+			isApp := c.kind == "dir" && strings.EqualFold(path.Ext(c.Path), ".app")
+			switch {
+			case isApp:
+				c.kind = "app"
 				switch {
-				case isApp:
-					c.kind = "app"
-					switch {
-					case !strings.HasPrefix(platform, "darwin"):
-						c.Code = "app_platform"
-					case stub:
-						c.Code = "already_offloaded"
-					default:
-						c.Code = appOffloadPolicy(c.Path, home, own)
-					}
-				case taken:
-					c.Code = "placeholder_taken"
+				case !strings.HasPrefix(platform, "darwin"):
+					c.Code = "app_platform"
+				case oc.stub:
+					c.Code = "already_offloaded"
 				default:
-					c.Code = offloadPolicy(c.Path, home, own)
+					c.Code = evaluate(checkApp, c.Path, oc.real)
 				}
-				if c.Code == "" && !slices.Contains(kinds, c.kind) {
-					c.Code = "kind"
-				}
+			case oc.taken:
+				c.Code = "placeholder_taken"
+			default:
+				c.Code = evaluate(offloadPolicy, c.Path, oc.real)
+			}
+			if c.Code == "" && !slices.Contains(kinds, c.kind) {
+				c.Code = "kind"
 			}
 		}
 		for _, i := range idx {
@@ -1166,7 +1345,7 @@ func (a *app) runOffload(ctx context.Context, p offloadParams, loc string, t *of
 }
 
 func (a *app) runRestore(ctx context.Context, p offloadParams, loc string, t *offloadTarget, route installRoute, tool offloadTool, needInstall bool) (any, error) {
-	all := a.knownItems(t.m.ID)
+	all := a.knownItems(t.m)
 	if all == nil || slices.ContainsFunc(p.Items, func(id string) bool { _, ok := all[id]; return !ok }) {
 		_, fresh := a.gatherInventory(ctx, t, loc, a.now())
 		if fresh != nil {
@@ -1175,7 +1354,11 @@ func (a *app) runRestore(ctx context.Context, p offloadParams, loc string, t *of
 			if a.offloadData.all == nil {
 				a.offloadData.all = map[string]map[string]offloadItem{}
 			}
+			if a.offloadData.allFP == nil {
+				a.offloadData.allFP = map[string]string{}
+			}
 			a.offloadData.all[t.m.ID] = fresh
+			a.offloadData.allFP[t.m.ID] = machineFenceKey(t.m)
 			a.offloadMu().Unlock()
 		}
 	}
@@ -1224,10 +1407,13 @@ func (a *app) runRestore(ctx context.Context, p offloadParams, loc string, t *of
 	return a.startOffloadJob(p, loc, t, route, needInstall, "restore", work)
 }
 
-func (a *app) knownItems(id string) map[string]offloadItem {
+func (a *app) knownItems(m *Machine) map[string]offloadItem {
 	a.offloadMu().Lock()
 	defer a.offloadMu().Unlock()
-	return a.offloadData.all[id]
+	if m == nil || a.offloadData.allFP[m.ID] != machineFenceKey(m) {
+		return nil
+	}
+	return a.offloadData.all[m.ID]
 }
 
 // ---- Jobs ----
@@ -1246,6 +1432,7 @@ type offloadJobItem struct {
 
 type offloadJob struct {
 	id        string
+	gen       uint64
 	persona   string // the Persona machine id it was started for
 	machine   string // this extension's machine id
 	action    string
@@ -1310,6 +1497,7 @@ func (a *app) startOffloadJob(p offloadParams, loc string, t *offloadTarget, rou
 		a.offloadData.jobs = map[string]*offloadJob{}
 	}
 	a.pruneJobsLocked(now)
+	j.gen = a.offloadData.gen
 	a.offloadData.jobs[j.id] = j
 	a.offloadMu().Unlock()
 
@@ -1446,7 +1634,7 @@ func (a *app) runOffloadJob(ctx context.Context, runner Runner, streamer StreamR
 				}
 			}
 		})
-		a.forgetInventory(j.machine)
+		a.forgetInventory(j.machine, j.gen)
 	}
 	if needInstall {
 		a.setPhase(j, phaseInstall)

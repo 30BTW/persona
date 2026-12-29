@@ -45,7 +45,6 @@ nonisolated struct RequestClientMetadata: Equatable, Sendable {
     var headers: [String: String] {
         var out = [
             Self.headerName: value,
-            LegacyNames.clientHeader: value,
             Self.clientProtocolHeader: String(clientProtocol),
             Self.minHubProtocolHeader: String(minHubProtocol),
         ]
@@ -88,7 +87,11 @@ nonisolated struct RequestClientMetadata: Equatable, Sendable {
         if appBuild == nil {
             request.setValue(nil, forHTTPHeaderField: Self.appBuildHeader)
         }
-        if let trace = Self.traceparent?() {
+        let path = request.url?.path ?? ""
+        if request.value(forHTTPHeaderField: Self.traceparentHeader) == nil,
+           !path.contains("/api/v1/telemetry/"),
+           !path.contains("/api/v1/error-reports"),
+           let trace = Self.traceparent?() {
             request.setValue(trace, forHTTPHeaderField: Self.traceparentHeader)
         }
     }

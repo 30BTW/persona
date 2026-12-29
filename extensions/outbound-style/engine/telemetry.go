@@ -220,6 +220,15 @@ func HashAnonymous16(raw string) string {
 	return hex.EncodeToString(sum[:])[:anonHashHexLen]
 }
 
+func isUnsafeModelIDText(lower string) bool {
+	return strings.Contains(lower, "://") || strings.Contains(lower, "http") ||
+		strings.Contains(lower, "sk-") || strings.Contains(lower, "key=") ||
+		strings.Contains(lower, "token=") || strings.Contains(lower, "bearer") ||
+		strings.Contains(lower, "aiza") || strings.Contains(lower, "akia") ||
+		strings.Contains(lower, "ghp_") || strings.Contains(lower, "gho_") ||
+		strings.Contains(lower, "xoxb-") || strings.Contains(lower, "xoxp-")
+}
+
 // SanitizeModelID strips URLs, query parameters, credential-like tokens, and whitespace so
 // telemetry records only a bounded, non-sensitive model identifier.
 func SanitizeModelID(raw string) string {
@@ -227,27 +236,26 @@ func SanitizeModelID(raw string) string {
 	if s == "" {
 		return ""
 	}
-	lower := strings.ToLower(s)
-	if strings.Contains(lower, "://") || strings.Contains(lower, "http") ||
-		strings.Contains(lower, "sk-") || strings.Contains(lower, "key=") ||
-		strings.Contains(lower, "token=") || strings.Contains(lower, "bearer") ||
-		strings.Contains(lower, "aiza") || strings.Contains(lower, "akia") ||
-		strings.Contains(lower, "ghp_") || strings.Contains(lower, "gho_") ||
-		strings.Contains(lower, "xoxb-") || strings.Contains(lower, "xoxp-") ||
-		strings.Count(s, "/") > 1 ||
-		strings.ContainsAny(s, "@?#& \t\r\n") {
+	if strings.Count(s, "/") > 1 || strings.ContainsAny(s, "=@?#& \t\r\n") || isUnsafeModelIDText(strings.ToLower(s)) {
 		return ""
 	}
 	var b strings.Builder
 	b.Grow(min(len(s), maxModelIDRunes))
-	for i := 0; i < len(s) && b.Len() < maxModelIDRunes; i++ {
+	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
 			c == '.' || c == '_' || c == '-' || c == '/' || c == ':' {
 			b.WriteByte(c)
 		}
 	}
-	return b.String()
+	cleaned := b.String()
+	if cleaned == "" || strings.Count(cleaned, "/") > 1 || isUnsafeModelIDText(strings.ToLower(cleaned)) {
+		return ""
+	}
+	if len(cleaned) > maxModelIDRunes {
+		cleaned = cleaned[:maxModelIDRunes]
+	}
+	return cleaned
 }
 
 func computeLengthRatioBP(draftRunes, outputRunes int) int {

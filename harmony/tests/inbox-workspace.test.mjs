@@ -22,11 +22,15 @@ registerHooks({
       return { url: new URL('../core/ConnectorThread.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/InboxActions')
       return { url: new URL('../core/InboxActions.ts', context.parentURL).href, shortCircuit: true };
+    if (specifier === '../core/InboxBulkRetry')
+      return { url: new URL('../core/InboxBulkRetry.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/InboxFolders')
       return { url: new URL('../core/InboxFolders.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/InboxMessageHelpers')
       return { url: new URL('../core/InboxMessageHelpers.ts', context.parentURL).href, shortCircuit: true };
-    if (specifier === '../core/OutboundSenders' || specifier === '../core/DriverDescriptor')
+    if (specifier === '../core/OperationSlot' ||
+        specifier === '../core/OutboundSenders' || specifier === '../core/DriverDescriptor' || specifier === '../core/EditorRevision' ||
+        specifier === '../core/QuickApprovalGuard' || specifier === '../core/ScreenNotice')
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (specifier === '../core/TasksKernel')
       return { url: new URL('../core/TasksKernel.ts', context.parentURL).href, shortCircuit: true };
@@ -217,6 +221,19 @@ function makeHarness({ rows = [], details = {}, handle = async () => undefined, 
     scope() { return 'hub:' + state.manager; },
     connectionGeneration() { return state.generation; },
     repo() { if (!this.connected) throw new Error('offline'); return state.repo; },
+    captureView(key) {
+      const scope = this.scope(), storageKey = scope + ':' + key;
+      return {
+        storageOwner: state.views, storageKey, epoch: 1, valid: () => true,
+        read: async () => scope === this.scope() ? this.loadView(key) : state.views.get(storageKey) || '',
+        write: async value => scope === this.scope() ? this.saveView(key, value) : state.views.set(storageKey, value),
+        compareAndWrite: async (expected, value) => {
+          if ((state.views.get(storageKey) || '') !== expected) throw new Error('request_updated');
+          if (scope === this.scope()) await this.saveView(key, value);
+          else state.views.set(storageKey, value);
+        }
+      };
+    },
     async loadView(key) { return state.views.get(this.scope() + ':' + key) || ''; },
     async saveView(key, value) { state.views.set(this.scope() + ':' + key, value); }
   };
@@ -1812,4 +1829,2163 @@ test('InboxWorkspace preserves lazy short-circuit evaluation for accountName, in
 
   workspace.referenceThreadTitle = '';
   assert.equal(workspace.replyRecipient(), 'thr-1');
+});
+
+test('B01 AI generation returns a preview without touching reply text, mentions or the durable draft', async () => {
+  const mail = mailDetail();
+  const mentions = [{ ref: 'mention-1', name: 'Sky' }];
+  const f = makeHarness({ rows: [mail], handle: async (call) => {
+    if (pathOnly(call.path).endsWith('/draft')) return { text: 'A suggestion', suggestion_version: 1, mentions };
+  } });
+  const workspace = createInboxWorkspace(), row = rowFor(mail);
+  await workspace.open(f.client, row);
+  const preview = await workspace.fetchDraftReply(mail.id);
+  await workspace.draftWrite;
+  assert.equal(preview.draft, 'A suggestion');
+  assert.equal(workspace.replyDraft, '', 'generating a suggestion is not the user accepting it');
+  assert.deepEqual(workspace.replyMentions, []);
+  assert.equal([...f.state.views.keys()].some(key => key.includes('inbox:reply:')), false);
+  await workspace.applyGeneratedDraft(row, mail.id, preview.draft, preview.changes, undefined, preview);
+  await workspace.draftWrite;
+  assert.equal(workspace.replyDraft, 'A suggestion');
+  assert.deepEqual(workspace.replyMentions, mentions);
+  await workspace.close();
+  await workspace.open(f.client, row);
+  assert.equal(workspace.replyDraft, 'A suggestion');
+  assert.deepEqual(workspace.replyMentions, mentions);
+});
+
+test('B01 a late suggestion for X must never seed Y or settle the newer generation request', async () => {
+  const x = mailDetail('x'), y = mailDetail('y');
+  const first = Promise.withResolvers(), second = Promise.withResolvers();
+  const f = makeHarness({ rows: [x, y], handle: async (call) => {
+    if (pathOnly(call.path) === '/api/v1/inbox/x/draft') return first.promise;
+    if (pathOnly(call.path) === '/api/v1/inbox/y/draft') return second.promise;
+  } });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client, rowFor(x));
+  const pendingX = workspace.fetchDraftReply(x.id);
+  await waitFor(() => f.calls.some(call => pathOnly(call.path).endsWith('/x/draft')));
+  await workspace.openRow(rowFor(y));
+  const pendingY = workspace.fetchDraftReply(y.id);
+  await waitFor(() => f.calls.some(call => pathOnly(call.path).endsWith('/y/draft')));
+  first.resolve({ text: 'only X', suggestion_version: 7 });
+  const left = await pendingX;
+  await workspace.draftWrite;
+  const during = workspace.replyDraft;
+  second.resolve({ text: 'only Y', suggestion_version: 11 });
+  const right = await pendingY;
+  await workspace.draftWrite;
+  await workspace.close();
+  await workspace.open(f.client, rowFor(y));
+  assert.deepEqual([during, workspace.replyDraft], ['', ''], 'unaccepted generated text must not appear in Y');
+  assert.equal(left, null);
+  assert.equal(right.draft, 'only Y');
+});
+
+test('B01 manual changes after preview creation invalidate the entire proposal, including document changes', async () => {
+  const mail = mailDetail();
+  const f = makeHarness({ rows: [mail], handle: async (call) => {
+    if (pathOnly(call.path).endsWith('/draft')) return { text: 'Suggestion', agent: {
+      changes: [{ ref: 'd-1', field: 'title', value: 'Generated' }]
+    } };
+  } });
+  const workspace = createInboxWorkspace(), row = rowFor(mail);
+  await workspace.open(f.client, row);
+  workspace.setReplyDraft('First');
+  const preview = await workspace.fetchDraftReply(mail.id);
+  assert.equal(preview.changes.length, 1);
+  workspace.setReplyDraft('Later');
+  await workspace.applyGeneratedDraft(row, mail.id, preview.draft, preview.changes, undefined, preview);
+  await workspace.draftWrite;
+  assert.equal(workspace.replyDraft, 'Later');
+  assert.deepEqual(workspace.pendingReplyChanges, []);
+});
+
+test('B01 same item ID cannot reuse a preview across reply-target revision changes', async () => {
+  const mail = mailDetail(), details = { [mail.id]: mail };
+  const f = makeHarness({ rows: [mail], details, handle: async (call) => {
+    if (pathOnly(call.path).endsWith('/draft')) return { text: 'Old target' };
+  } });
+  const workspace = createInboxWorkspace(), row = rowFor(mail);
+  await workspace.open(f.client, row);
+  const preview = await workspace.fetchDraftReply(mail.id);
+  details[mail.id] = mailDetail(mail.id, 55, 'target-v2');
+  await workspace.refreshDetail();
+  await workspace.applyGeneratedDraft(row, mail.id, preview.draft, preview.changes, undefined, preview);
+  assert.equal(workspace.replyDraft, '');
+});
+
+function composeHarness() {
+  const delivery = Promise.withResolvers();
+  const f = makeHarness({ handle: async (call) => {
+    if (pathOnly(call.path) === '/api/v1/mail/accounts') return { accounts: [{ id: 'mail-a' }, { id: 'mail-b' }] };
+    if (pathOnly(call.path) === '/api/v1/mail/send') return delivery.promise;
+  } });
+  const workspace = createInboxWorkspace();
+  const start = async () => {
+    await workspace.open(f.client);
+    await workspace.openMailCompose();
+    workspace.setMailComposeField('to', 'first@example.test');
+    workspace.setMailComposeField('subject', 'First subject');
+    workspace.setMailComposeField('text', 'Confirmed text');
+    await workspace.composeWrite;
+  };
+  const sends = () => f.calls.filter(call => pathOnly(call.path) === '/api/v1/mail/send');
+  const send = () => {
+    const snapshot = workspace.mailComposeSnapshot();
+    return workspace.sendMailCompose(snapshot, workspace.mailComposeConfirmation(snapshot));
+  };
+  const stored = () => JSON.parse(f.state.views.get('hub:work:inbox:mail-compose:["profile-1","work","mail-a"]'));
+  return { workspace, delivery, sends, stored, start, send, client: f.client, state: f.state };
+}
+
+test('B04 a successful send consumes only its confirmed revision, including after restoring the sheet', async () => {
+  const { workspace, delivery, sends, stored, start, send } = composeHarness();
+  await start();
+  const pending = send();
+  await waitFor(() => sends().length === 1);
+  workspace.setMailComposeField('text', 'Unsent follow-up');
+  workspace.setMailComposeField('bcc', 'new@example.test');
+  await workspace.composeWrite;
+  assert.equal(stored().text, 'Unsent follow-up');
+  delivery.resolve({ ok: true });
+  assert.equal(await pending, true);
+  assert.equal(sends()[0].body.text, 'Confirmed text');
+  assert.equal(sends()[0].body.bcc, undefined);
+  assert.equal(workspace.mailComposeText, 'Unsent follow-up');
+  assert.equal(workspace.mailComposeOpen, true);
+  assert.equal(workspace.mailComposeBusy, false);
+  assert.equal(workspace.mailComposeBlocked, false);
+  assert.equal(stored().text, 'Unsent follow-up');
+  workspace.closeMailCompose();
+  await workspace.openMailCompose();
+  assert.equal(workspace.mailComposeText, 'Unsent follow-up');
+  assert.equal(workspace.mailComposeBcc, 'new@example.test');
+});
+
+for (const outcome of ['pending', 'unknown', 'rejected']) {
+  test('B04 ' + outcome + ' receipt retains later text without replaying the confirmed message', async () => {
+    const { workspace, delivery, sends, stored, start, send } = composeHarness();
+    await start();
+    const pending = send();
+    await waitFor(() => sends().length === 1);
+    workspace.setMailComposeField('text', 'Unsent revision 2');
+    await workspace.composeWrite;
+    if (outcome === 'rejected') delivery.reject(new HttpFailure(400, 'bad_request'));
+    else delivery.resolve({ state: outcome });
+    assert.equal(await pending, false);
+    workspace.closeMailCompose();
+    await workspace.openMailCompose();
+    assert.equal(workspace.mailComposeText, 'Unsent revision 2');
+    assert.equal(workspace.mailComposeBlocked, outcome !== 'rejected');
+    if (outcome !== 'rejected') {
+      assert.equal(stored().operation_id, sends()[0].op);
+      assert.equal(stored().submitted.text, 'Confirmed text');
+      assert.equal(await send(), false);
+    }
+    assert.equal(sends().length, 1);
+  });
+}
+
+for (const leave of ['switch account', 'close sheet']) {
+  test('B04 queued draft writes survive ' + leave + ' before their turn', async () => {
+    const { workspace, client, start } = composeHarness();
+    await start();
+    const gate = Promise.withResolvers(), save = client.saveView.bind(client);
+    let entered = false;
+    client.saveView = async (key, value) => {
+      if (JSON.parse(value).text === 'Before') { entered = true; await gate.promise; }
+      return save(key, value);
+    };
+    workspace.setMailComposeField('text', 'Before');
+    await waitFor(() => entered);
+    workspace.setMailComposeField('text', 'Last captured input');
+    if (leave === 'close sheet') workspace.closeMailCompose();
+    const switched = leave === 'switch account' ? workspace.selectMailComposeAccount('mail-b') : undefined;
+    gate.resolve();
+    await switched;
+    await workspace.composeWrite;
+    if (leave === 'close sheet') await workspace.openMailCompose();
+    else {
+      assert.equal(workspace.mailComposeText, '');
+      await workspace.selectMailComposeAccount('mail-a');
+    }
+    assert.equal(workspace.mailComposeText, 'Last captured input');
+  });
+}
+
+test('B04 an acknowledgement arriving on account B settles A without closing or changing B', async () => {
+  const { workspace, delivery, sends, stored, start, send } = composeHarness();
+  await start();
+  const pending = send();
+  await waitFor(() => sends().length === 1);
+  await workspace.selectMailComposeAccount('mail-b');
+  workspace.setMailComposeField('text', 'Independent B');
+  delivery.resolve({ ok: true });
+  await pending;
+  await workspace.composeWrite;
+  assert.equal(workspace.mailComposeText, 'Independent B');
+  assert.equal(workspace.mailComposeOpen, true);
+  assert.equal(stored().state, 'sent');
+  await workspace.selectMailComposeAccount('mail-a');
+  assert.equal(workspace.mailComposeText, '');
+  assert.equal(workspace.mailComposeBlocked, false);
+});
+
+test('B04 changing text and reverting it cannot revive an old send confirmation', async () => {
+  const { workspace, sends, delivery, start } = composeHarness();
+  await start();
+  const old = workspace.mailComposeSnapshot(), confirmation = workspace.mailComposeConfirmation(old);
+  workspace.setMailComposeField('text', 'Edited after confirm');
+  workspace.setMailComposeField('text', old.text);
+  delivery.resolve({ ok: true });
+  assert.equal(await workspace.sendMailCompose(old, confirmation), false);
+  assert.equal(sends().length, 0);
+});
+
+test('B01 a mention-only edit invalidates a generated preview even when the text is unchanged', async () => {
+  const mail = mailDetail(), row = rowFor(mail);
+  const f = makeHarness({ rows: [mail], handle: async (call) => {
+    if (pathOnly(call.path).endsWith('/draft')) return { text: 'Suggestion', mentions: [{ ref: 'guest', name: 'Guest' }] };
+  } });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client, row);
+  workspace.setReplyDraft('Unchanged text');
+  const preview = await workspace.fetchDraftReply(mail.id);
+  workspace.setReplyMentions([{ ref: 'observed', name: 'Observed' }]);
+  await workspace.applyGeneratedDraft(row, mail.id, preview.draft, preview.changes, undefined, preview);
+  assert.equal(workspace.replyDraft, 'Unchanged text');
+  assert.deepEqual(workspace.replyMentions, [{ ref: 'observed', name: 'Observed' }]);
+});
+
+test('B04 a failing restore never turns an unread draft into a writable blank editor', async () => {
+  const { workspace, client, stored, start } = composeHarness();
+  await start();
+  workspace.closeMailCompose();
+  client.loadView = async () => { throw new Error('read failed'); };
+  await workspace.openMailCompose();
+  assert.equal(workspace.mailComposeError, 'draft_restore_failed');
+  workspace.setMailComposeField('text', 'Do not overwrite');
+  await workspace.composeWrite;
+  assert.equal(stored().text, 'Confirmed text');
+  assert.equal(workspace.mailComposeReady, false);
+});
+
+test('B04 delayed sending marker still checks the original edit before dispatch', async () => {
+  const { workspace, client, stored, start, send, sends, delivery } = composeHarness();
+  await start();
+  const gate = Promise.withResolvers(), save = client.saveView.bind(client);
+  let entered = false;
+  client.saveView = async (key, value) => {
+    if (!entered && JSON.parse(value).state === 'sending') { entered = true; await gate.promise; }
+    return save(key, value);
+  };
+  const pending = send();
+  await waitFor(() => entered);
+  workspace.setMailComposeField('text', 'Changed before dispatch');
+  delivery.resolve({ ok: true });
+  gate.resolve();
+  assert.equal(await pending, false);
+  await workspace.composeWrite;
+  assert.equal(sends().length, 0);
+  assert.equal(stored().state, 'draft');
+  assert.equal(stored().text, 'Changed before dispatch');
+  assert.equal(workspace.mailComposeBusy, false);
+});
+
+test('B04 an old acknowledgement cannot erase edits from a reopened editor on the same account', async () => {
+  const { workspace, delivery, sends, stored, start, send } = composeHarness();
+  await start();
+  const pending = send();
+  await waitFor(() => sends().length === 1);
+  workspace.closeMailCompose();
+  await workspace.openMailCompose();
+  workspace.setMailComposeField('subject', 'Next subject');
+  await workspace.composeWrite;
+  delivery.resolve({ ok: true });
+  await pending;
+  assert.equal(workspace.mailComposeOpen, true);
+  assert.equal(workspace.mailComposeSubject, 'Next subject');
+  assert.equal(stored().subject, 'Next subject');
+});
+
+test('B04 reconnect requires a fresh confirmation but preserves the editor and accepts the new one', async () => {
+  const { workspace, client, state, delivery, sends, start, send } = composeHarness();
+  await start();
+  const stale = workspace.mailComposeSnapshot(), confirmation = workspace.mailComposeConfirmation(stale);
+  client.connected = false;
+  workspace.onDisconnected();
+  state.generation++;
+  client.connected = true;
+  await workspace.reconnect();
+  delivery.resolve({ ok: true });
+  assert.equal(await workspace.sendMailCompose(stale, confirmation), false);
+  assert.equal(sends().length, 0);
+  assert.equal(workspace.mailComposeText, 'Confirmed text');
+  assert.equal(await send(), true);
+  assert.equal(sends().length, 1);
+});
+
+test('B04 a failed account refresh cannot carry old send eligibility onto a new connection', async () => {
+  const { workspace, client, state, delivery, start, send, sends } = composeHarness();
+  await start();
+  const request = globalThis.__inboxRequest;
+  globalThis.__inboxRequest = async call => {
+    if (pathOnly(call.path) === '/api/v1/mail/accounts') throw new HttpFailure(503, 'offline');
+    return request(call);
+  };
+  try {
+    client.connected = false;
+    workspace.onDisconnected();
+    state.generation++;
+    client.connected = true;
+    await workspace.reconnect();
+    await waitFor(() => !workspace.mailComposeBusy);
+    delivery.resolve({ ok: true });
+    assert.equal(await send(), false);
+    assert.equal(sends().length, 0);
+    assert.equal(workspace.mailComposeText, 'Confirmed text');
+  } finally {
+    globalThis.__inboxRequest = request;
+  }
+});
+
+test('B04 an unrecognized response is not a delivery receipt and must retain the confirmed content', async () => {
+  const { workspace, delivery, sends, start, send } = composeHarness();
+  await start();
+  delivery.resolve({ ok: false });
+  assert.equal(await send(), false);
+  workspace.closeMailCompose();
+  await workspace.openMailCompose();
+  assert.equal(workspace.mailComposeText, 'Confirmed text');
+  assert.equal(workspace.mailComposeBlocked, true);
+  assert.equal(sends().length, 1);
+});
+
+test('B01 two workspaces cannot use a late reply acknowledgement to consume another editor’s successor', async () => {
+  const data = mailDetail(), row = rowFor(data), gate = Promise.withResolvers();
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path).endsWith('/reply')) return gate.promise;
+  } });
+  const a = createInboxWorkspace(), b = createInboxWorkspace();
+  await a.open(f.client, row);
+  a.setReplyDraft('Submitted');
+  await a.draftWrite;
+  await b.open(f.client, row);
+  const sending = a.replyInbox(a.replyDraft, a.replyConfirmationSnapshot(a.replyDraft));
+  await waitFor(() => f.calls.some(call => pathOnly(call.path).endsWith('/reply')));
+  b.setReplyDraft('From second pane');
+  await b.draftWrite;
+  gate.resolve({ item: { ...data, replied: true } });
+  assert.equal(await sending, true);
+  await Promise.all([a.close(), b.close()]);
+  await a.open(f.client, row);
+  assert.equal(a.replyDraft, 'From second pane');
+});
+
+test('B01 a completed preview cannot overwrite a second workspace edit across wrappers of one store', async () => {
+  const data = mailDetail(), row = rowFor(data);
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path).endsWith('/draft')) return { text: 'Not current' };
+  } });
+  const a = createInboxWorkspace(), b = createInboxWorkspace();
+  await a.open(f.client, row);
+  a.setReplyDraft('Original');
+  await a.draftWrite;
+  const preview = await a.fetchDraftReply(data.id);
+  await b.open({ ...f.client }, row);
+  b.setReplyDraft('Newer in other pane');
+  await b.draftWrite;
+  await a.applyGeneratedDraft(row, data.id, preview.draft, preview.changes, undefined, preview);
+  await a.draftWrite;
+  await Promise.all([a.close(), b.close()]);
+  await a.open(f.client, row);
+  assert.equal(a.replyDraft, 'Newer in other pane');
+});
+
+test('B01 storage compare prevents a reply acknowledgement from erasing a newer external record', async () => {
+  const data = mailDetail(), row = rowFor(data), gate = Promise.withResolvers();
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path).endsWith('/reply')) return gate.promise;
+  } });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client, row);
+  workspace.setReplyDraft('Submitted');
+  await workspace.draftWrite;
+  const sending = workspace.replyInbox('Submitted', workspace.replyConfirmationSnapshot('Submitted'));
+  await waitFor(() => f.calls.some(call => pathOnly(call.path).endsWith('/reply')));
+  const key = [...f.state.views.keys()].find(key => key.includes('inbox:reply:'));
+  const newer = JSON.stringify({ ...JSON.parse(f.state.views.get(key)), text: 'External revision' });
+  f.state.views.set(key, newer);
+  gate.resolve({ item: { ...data, replied: true } });
+  assert.equal(await sending, true);
+  assert.equal(f.state.views.get(key), newer);
+  assert.equal(workspace.replyDraft, 'External revision');
+});
+
+test('B04 a failed local save survives sheet close, retains a visible error and retries on a later edit', async () => {
+  const { workspace, client, start, stored } = composeHarness();
+  await start();
+  const save = client.saveView.bind(client);
+  client.saveView = async () => { throw new Error('storage_unavailable'); };
+  workspace.setMailComposeField('text', 'Not saved yet');
+  workspace.closeMailCompose();
+  await workspace.composeWrite;
+  await workspace.openMailCompose();
+  assert.equal(workspace.mailComposeText, 'Not saved yet');
+  assert.equal(workspace.mailComposeError, 'draft_save_failed');
+  client.saveView = save;
+  workspace.setMailComposeField('text', 'Retry after recovery');
+  await workspace.composeWrite;
+  assert.equal(stored().text, 'Retry after recovery');
+  assert.equal(workspace.mailComposeError, '');
+});
+
+test('B04 a second client wrapper sharing the captured lease cannot lose newer edits on delivery', async () => {
+  const { workspace, client, delivery, sends, start, send, stored } = composeHarness();
+  await start();
+  const other = createInboxWorkspace();
+  await other.open({ ...client });
+  await other.openMailCompose();
+  const pending = send();
+  await waitFor(() => sends().length === 1);
+  other.setMailComposeField('text', 'Other window');
+  await other.composeWrite;
+  delivery.resolve({ ok: true });
+  assert.equal(await pending, true);
+  assert.equal(stored().text, 'Other window');
+  assert.equal(other.mailComposeText, 'Other window');
+});
+
+test('B04 a delivery cannot overwrite an external draft in the same storage slot', async () => {
+  const { delivery, sends, stored, start, send, state } = composeHarness();
+  await start();
+  const pending = send();
+  await waitFor(() => sends().length === 1);
+  const key = [...state.views.keys()].find(key => key.includes('inbox:mail-compose:'));
+  state.views.set(key, JSON.stringify({ ...stored(), text: 'New external draft', state: 'draft', operation_id: '' }));
+  delivery.resolve({ ok: true });
+  assert.equal(await pending, true);
+  assert.equal(stored().text, 'New external draft');
+});
+
+test('B01 an older pane reconnecting cannot persist its cached text over a later pane edit', async () => {
+  const data = mailDetail(), row = rowFor(data), f = makeHarness({ rows: [data] });
+  const first = createInboxWorkspace(), second = createInboxWorkspace();
+  await first.open(f.client, row);
+  first.setReplyDraft('Before disconnect');
+  await first.draftWrite;
+  await second.open(f.client, row);
+  second.setReplyDraft('Most recent');
+  await second.draftWrite;
+  first.onDisconnected();
+  f.state.generation++;
+  await first.reconnect();
+  await Promise.all([first.close(), second.close()]);
+  await first.open(f.client, row);
+  assert.equal(first.replyDraft, 'Most recent');
+});
+
+test('B01 an old preview stays invalid after another pane edits and restores the same text', async () => {
+  const data = mailDetail(), row = rowFor(data);
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path).endsWith('/draft')) return { text: 'Stale proposal' };
+  } });
+  const first = createInboxWorkspace(), second = createInboxWorkspace();
+  await first.open(f.client, row);
+  first.setReplyDraft('Deliberately retained');
+  await first.draftWrite;
+  const preview = await first.fetchDraftReply(data.id);
+  await second.open(f.client, row);
+  second.setReplyDraft('Intermediate');
+  second.setReplyDraft('Deliberately retained');
+  await second.draftWrite;
+  await first.applyGeneratedDraft(row, data.id, preview.draft, preview.changes, undefined, preview);
+  assert.equal(first.replyDraft, 'Deliberately retained');
+});
+
+test('B01 an unreadable reply draft cannot be overwritten by a blank editor', async () => {
+  const data = mailDetail(), row = rowFor(data), f = makeHarness({ rows: [data] });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client, row);
+  workspace.setReplyDraft('Do not lose');
+  await workspace.draftWrite;
+  await workspace.close();
+  const load = f.client.loadView.bind(f.client);
+  f.client.loadView = async () => { throw new Error('storage_unavailable'); };
+  await workspace.open(f.client, row);
+  workspace.setReplyDraft('Blank editor overwrite');
+  await workspace.draftWrite;
+  await workspace.close();
+  f.client.loadView = load;
+  await workspace.open(f.client, row);
+  assert.equal(workspace.replyDraft, 'Do not lose');
+});
+
+for (const pane of ['this pane', 'another pane']) {
+  test('B01 a confirmed reply becomes stale after an edit in ' + pane + ' even when text is restored', async () => {
+    const data = mailDetail(), row = rowFor(data);
+    const f = makeHarness({ rows: [data], handle: async call => {
+      if (pathOnly(call.path).endsWith('/reply')) return { item: { ...data, replied: true } };
+    } });
+    const first = createInboxWorkspace(), other = createInboxWorkspace();
+    await first.open(f.client, row);
+    first.setReplyDraft('Original');
+    await first.draftWrite;
+    const confirmation = first.replyConfirmationSnapshot('Original');
+    await other.open(f.client, row);
+    const editor = pane === 'this pane' ? first : other;
+    editor.setReplyDraft('Changed');
+    editor.setReplyDraft('Original');
+    await editor.draftWrite;
+    assert.equal(await first.replyInbox('Original', confirmation), false);
+    assert.equal(f.calls.some(call => pathOnly(call.path).endsWith('/reply')), false);
+    assert.equal(editor.replyDraft, 'Original');
+  });
+}
+
+test('B01 a confirmed reply cannot be replayed after reopening the same item', async () => {
+  const data = mailDetail(), row = rowFor(data);
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path).endsWith('/reply')) return { item: { ...data, replied: true } };
+  } });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client, row);
+  workspace.setReplyDraft('Persisted');
+  await workspace.draftWrite;
+  const stale = workspace.replyConfirmationSnapshot('Persisted');
+  await workspace.close();
+  await workspace.open(f.client, row);
+  assert.equal(await workspace.replyInbox('Persisted', stale), false);
+  assert.equal(workspace.replyDraft, 'Persisted');
+  assert.equal(await workspace.replyInbox('Persisted', workspace.replyConfirmationSnapshot('Persisted')), true);
+  assert.equal(f.calls.filter(call => pathOnly(call.path).endsWith('/reply')).length, 1);
+});
+
+test('B01 a failed reply save remains visible and recoverable after leaving the item', async () => {
+  const data = mailDetail(), row = rowFor(data), f = makeHarness({ rows: [data] });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client, row);
+  workspace.setReplyDraft('Persisted original');
+  await workspace.draftWrite;
+  const save = f.client.saveView.bind(f.client);
+  f.client.saveView = async () => { throw new Error('storage_unavailable'); };
+  workspace.setReplyDraft('Unwritten edit');
+  await workspace.close();
+  await workspace.open(f.client, row);
+  assert.equal(workspace.replyDraft, 'Unwritten edit');
+  assert.equal(workspace.error, 'draft_save_failed');
+  f.client.saveView = save;
+  workspace.setReplyDraft('Recovered edit');
+  await workspace.draftWrite;
+  assert.equal(workspace.error, '');
+  await workspace.close();
+  await workspace.open(f.client, row);
+  assert.equal(workspace.replyDraft, 'Recovered edit');
+});
+
+const drainInboxTasks = () => new Promise(resolve => setImmediate(resolve));
+
+async function inboxListFixture(rows, handle, beforeOpen) {
+  const { createInboxListPage } = await import('./support/inbox-list-page.mjs');
+  const fixture = makeHarness({ rows, handle });
+  const workspace = createInboxWorkspace();
+  await beforeOpen?.(fixture.client);
+  const host = createInboxListPage(fixture.client, workspace);
+  host.page.aboutToAppear();
+  await drainInboxTasks();
+  assert.equal(host.page.initialOpenDone, true);
+  return { ...fixture, ...host, workspace };
+}
+
+test('B36 collapsing a source removes its hidden rows from Select All and keyboard focus', async () => {
+  const { page, workspace } = await inboxListFixture([
+    item('hidden', { source: 'lark', kind: 'dm', account: 'chat' }), item('visible')
+  ]);
+  assert.deepEqual(page.visibleInboxIds(), ['hidden', 'visible']);
+  page.focusedRowIndex = 0;
+  assert.equal(page.focusedInboxId(), 'hidden');
+  page.toggleSection(page.sections.find(section => section.sourceGroup === 'lark'));
+  assert.ok(page.collapsedSources.includes('action/lark'));
+  page.selectAllVisibleInbox();
+  assert.deepEqual(workspace.selectedIds, ['visible']);
+  assert.equal(page.focusedInboxId(), 'visible');
+  assert.deepEqual(page.visibleInboxRows().map(row => row.id), ['visible']);
+});
+
+test('B36 expanding a folded tier immediately exposes its rows to keyboard selection', async () => {
+  const { page, workspace } = await inboxListFixture([item('normal'), item('quiet', { tier: 'noise' })]);
+  workspace.statusFilter = 'all';
+  page.syncItemRows();
+  assert.deepEqual(page.visibleInboxIds(), ['normal']);
+  page.toggleSection(page.sections.find(section => section.tier === 'noise'));
+  assert.equal(page.groupOpen('noise'), true);
+  page.selectAllVisibleInbox();
+  assert.deepEqual(workspace.selectedIds, ['normal', 'quiet']);
+  page.toggleSection(page.sections.find(section => section.tier === 'noise'));
+  page.selectAllVisibleInbox();
+  assert.deepEqual(workspace.selectedIds, ['normal']);
+});
+
+test('B36 restoring saved source folds after the initial row projection cannot retain hidden targets', async () => {
+  const { page, workspace } = await inboxListFixture([
+    item('hidden', { source: 'lark', kind: 'dm', account: 'chat' }), item('visible')
+  ]);
+  await page.model.saveView('inbox.group-folds', JSON.stringify({ collapsed: ['action/lark'] }));
+  page.restoreFolds();
+  await drainInboxTasks();
+  assert.deepEqual(page.collapsedSources, ['action/lark']);
+  page.selectAllVisibleInbox();
+  assert.deepEqual(workspace.selectedIds, ['visible']);
+});
+
+function capturedInboxBulkCalls(fixture) {
+  return fixture.calls.filter(call => call.method === 'POST' && pathOnly(call.path) === '/api/v1/inbox/bulk');
+}
+
+for (const filter of ['search', 'dm', 'folder']) {
+  test('B37 Clear Tier submits exactly the IDs and displayed versions in the ' + filter + ' view', async () => {
+    const tier = filter === 'search' ? 'noise' : 'action';
+    const f = await inboxListFixture([
+      item('keep', { version: 'seen-7', tier, title: 'Only match', kind: 'dm', source: 'lark', folder: 'Review/Today' }),
+      item('excluded', { version: 'seen-8', tier, title: 'Unrelated', kind: 'mail', source: 'mail', folder: 'Elsewhere' })
+    ]);
+    if (filter === 'search') f.workspace.setSearch('Only match');
+    if (filter === 'dm') f.workspace.kindFilter = 'dm';
+    if (filter === 'folder') f.workspace.folderFilter = 'Review';
+    f.page.syncItemRows();
+    assert.deepEqual(f.page.visibleInboxIds(), ['keep']);
+    await f.page.clearTierInView();
+    const posted = capturedInboxBulkCalls(f);
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0].body, { action: 'done', items: [{ id: 'keep', version: 'seen-7' }] });
+  });
+}
+
+test('B37 an empty filtered tier never falls back to a manager-wide bulk write', async () => {
+  const f = await inboxListFixture([item('excluded', { version: 'v1', tier: 'noise' })]);
+  f.workspace.setSearch('no visible results');
+  f.page.syncItemRows();
+  assert.deepEqual(f.page.visibleInboxIds(), []);
+  await f.page.clearTierInView();
+  assert.equal(capturedInboxBulkCalls(f).length, 0);
+});
+
+const inboxBatchRows = count => Array.from({ length: count }, (_, i) => item('row-' + i, { version: 'version-' + i }));
+for (const count of [9, 10, 11]) {
+  test('B37 Clear Tier asks before writing from ten targets inclusive, count ' + count, async () => {
+    const rows = inboxBatchRows(count), f = await inboxListFixture(rows);
+    await f.page.clearTierInView();
+    if (count >= 10) {
+      assert.equal(capturedInboxBulkCalls(f).length, 0, 'no receipt may be requested before explicit confirmation');
+      assert.equal(f.dialogs.length, 1);
+      const dialog = f.dialogs[0];
+      assert.ok([dialog.title, dialog.message, dialog.secondaryButton.value].join(' ').includes(String(count)));
+      await dialog.secondaryButton.action();
+      await drainInboxTasks();
+    } else {
+      assert.equal(f.dialogs.length, 0);
+    }
+    const posted = capturedInboxBulkCalls(f);
+    assert.equal(posted.length, 1);
+    assert.deepEqual(posted[0].body, { action: 'done', items: rows.map(({ id, version }) => ({ id, version })) });
+  });
+}
+
+test('B37 cancel and a stale confirmation after changing account cannot clear either account', async () => {
+  const f = await inboxListFixture(inboxBatchRows(10));
+  await f.page.clearTierInView();
+  assert.equal(capturedInboxBulkCalls(f).length, 0);
+  await f.dialogs[0].primaryButton.action();
+  assert.equal(capturedInboxBulkCalls(f).length, 0);
+  await f.page.clearTierInView();
+  f.workspace.accountFilter = 'other';
+  f.page.syncItemRows();
+  await f.dialogs[1].secondaryButton.action();
+  await drainInboxTasks();
+  assert.equal(capturedInboxBulkCalls(f).length, 0);
+});
+
+test('B36 shift selection between two open groups cannot cross-select a collapsed middle group', async () => {
+  const { page, workspace } = await inboxListFixture([
+    item('left', { source: 'lark', kind: 'dm', account: 'chat' }),
+    item('middle', { account: 'box-a' }), item('right', { account: 'box-b' })
+  ]);
+  const groups = page.sections.filter(section => section.sourceGroup);
+  assert.equal(groups.length, 3);
+  const [first, , last] = page.visibleInboxIds();
+  page.toggleSection(groups[1]);
+  page.toggleInboxSelectionWithShift(first);
+  page.shiftHeld = true;
+  page.toggleInboxSelectionWithShift(last);
+  assert.deepEqual(workspace.selectedIds, [first, last]);
+});
+
+async function inboxMetadataFixture() {
+  const rows = [mailDetail('list-draft')];
+  const state = { revision: 1, rows, hold: null };
+  const f = await inboxListFixture(rows, async call => {
+    const rev = state.revision;
+    const path = pathOnly(call.path);
+    if (path === '/api/v1/inbox') {
+      if (state.listHold) await state.listHold.promise;
+      return { items: state.rows };
+    }
+    if (path === '/api/v1/interactions') {
+      if (state.hold) await state.hold.promise;
+      return { interactions: [{ id: 'question-' + rev, kind: 'question', manager: 'work',
+        machine_id: 'machine', session_id: 'session', questions: [{ question: 'Question ' + rev }] }] };
+    }
+    if (path === '/api/v1/mail/accounts') {
+      if (state.hold) await state.hold.promise;
+      return { accounts: [{ id: 'mail-a', email: 'account-' + rev + '@example.test' }] };
+    }
+  }, client => {
+    const session = ResourceRow.from({ machine_id: 'machine', session_id: 'session', manager: 'work' }, 'session');
+    session.group = client.profile.id;
+    client.sessions = [session];
+  });
+  const projection = () => [
+    f.workspace.waitingAgents.map(row => row.readData().inbox_interaction),
+    f.workspace.filterAccountName('mail-a')
+  ];
+  assert.deepEqual(projection(), [['question-1'], 'account-1@example.test']);
+  return { ...f, projection, metadata: state };
+}
+
+async function visitListDraft(f) {
+  f.page.openDraftReplyFor(f.workspace.items[0]);
+  await drainInboxTasks();
+  assert.equal(f.page.draftReplyOpen, true);
+  f.closeDraft();
+  assert.equal(f.page.draftReplyOpen, false);
+}
+
+test('B38 a list refresh after dismissing a draft sheet still updates waiting requests and account metadata', async () => {
+  const f = await inboxMetadataFixture();
+  await visitListDraft(f);
+  f.metadata.revision++;
+  await f.workspace.refresh(true);
+  await drainInboxTasks();
+  assert.deepEqual(f.projection(), [['question-2'], 'account-2@example.test']);
+});
+
+test('B38 reconnecting a list after dismissing a draft sheet refreshes list membership, not the previous detail', async () => {
+  const f = await inboxMetadataFixture();
+  await visitListDraft(f);
+  f.workspace.onDisconnected();
+  f.state.generation++;
+  f.metadata.rows = [item('new-list-item')];
+  await f.workspace.reconnect();
+  await drainInboxTasks();
+  assert.deepEqual(f.workspace.items.map(row => row.id), ['new-list-item']);
+});
+
+test('B38 a pushed Inbox event invalidates recent metadata without waiting for a second push', async () => {
+  const f = await inboxMetadataFixture();
+  f.metadata.revision++;
+  f.metadata.rows = [item('pushed-item')];
+  f.push();
+  await drainInboxTasks();
+  assert.deepEqual(f.workspace.items.map(row => row.id), ['pushed-item']);
+  assert.deepEqual(f.projection(), [['question-2'], 'account-2@example.test']);
+});
+
+test('B38 a passive list refresh cannot discard a pending explicit metadata refresh and throttle its replacement', async () => {
+  const f = await inboxMetadataFixture();
+  f.metadata.revision++;
+  const gate = Promise.withResolvers();
+  f.metadata.hold = gate;
+  const forced = f.workspace.refresh(true);
+  await drainInboxTasks();
+  assert.equal(f.calls.filter(call => pathOnly(call.path) === '/api/v1/interactions').length, 2);
+  const passive = f.workspace.refresh(false);
+  await drainInboxTasks();
+  gate.resolve();
+  await Promise.all([forced, passive]);
+  await drainInboxTasks();
+  assert.deepEqual(f.projection(), [['question-2'], 'account-2@example.test']);
+});
+
+test('B36 applying a bulk receipt scans loaded records linearly and preserves untouched bindings', async t => {
+  const fresh = inboxBatchRows(360), history = inboxBatchRows(180).map(row => ({
+    ...row, id: 'old-' + row.id, done_at: '2026-11-13T00:00:00Z'
+  }));
+  const changed = fresh.concat(history).filter((_, i) => i % 2).map(row => ({ ...row, title: 'New ' + row.id }));
+  const gate = Promise.withResolvers();
+  let blockRefresh = false;
+  const f = makeHarness({ rows: fresh, handle: async call => {
+    if (pathOnly(call.path) === '/api/v1/inbox/bulk') return { action: 'done', changed };
+    if (blockRefresh && pathOnly(call.path) === '/api/v1/inbox') return gate.promise;
+  } });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client);
+  workspace.doneItems = history.map(rowFor);
+  const original = workspace.items[0], old = workspace.doneItems[0];
+  const loaded = workspace.items.concat(workspace.doneItems);
+  let reads = 0;
+  for (const row of loaded) {
+    const key = row.key.bind(row);
+    row.key = () => { reads++; return key(); };
+  }
+  blockRefresh = true;
+  try {
+    const reply = await workspace.bulkAction('done', changed.map(({ id, version }) => ({ id, version })));
+    assert.equal(reply.changed.length, changed.length);
+    assert.equal(workspace.items[0], original);
+    assert.equal(workspace.doneItems[0], old);
+    assert.equal(workspace.items[359].title, 'New row-359');
+    assert.equal(workspace.doneItems[179].title, 'New old-row-179');
+    t.diagnostic('Inbox bulk identity lookups: ' + reads + ' for ' + loaded.length + ' records and ' + changed.length + ' updates');
+    assert.ok(reads <= loaded.length * 3, 'a receipt must not restart a list scan for each changed record');
+  } finally {
+    gate.resolve({ items: fresh });
+    await drainInboxTasks();
+  }
+});
+
+test('B37 a filtered tier includes folded matches but never a different tier or folder', async () => {
+  const f = await inboxListFixture([
+    item('shown', { source: 'lark', kind: 'dm', folder: 'Work', version: 'visible-v1' }),
+    item('folded', { source: 'mail', folder: 'Work/Board', version: 'hidden-v2' }),
+    item('wrong-tier', { tier: 'fyi', folder: 'Work', version: 'outside-v3' }),
+    item('wrong-folder', { folder: 'Private', version: 'outside-v4' })
+  ]);
+  f.workspace.folderFilter = 'Work';
+  f.page.syncItemRows();
+  f.page.toggleSection(f.page.sections.find(section => section.sourceGroup.startsWith('mail:')));
+  f.page.syncItemRows();
+  assert.deepEqual(f.page.visibleInboxIds(), ['shown']);
+  await f.page.clearTierInView();
+  assert.deepEqual(capturedInboxBulkCalls(f).map(call => call.body), [{
+    action: 'done', items: [{ id: 'shown', version: 'visible-v1' }, { id: 'folded', version: 'hidden-v2' }]
+  }]);
+});
+
+test('B37 a missing item version must not become an unconditional bulk write', async () => {
+  const f = await inboxListFixture([item('missing-version'), item('valid', { version: 'v2' })]);
+  await f.page.clearTierInView();
+  assert.equal(capturedInboxBulkCalls(f).length, 0);
+  assert.equal(f.workspace.error, 'request_updated');
+});
+
+test('B37 confirmation distinguishes the full filtered tier, visible matches and existing selection', async () => {
+  const rows = inboxBatchRows(12);
+  rows[0].source = 'lark';
+  rows[0].kind = 'dm';
+  const f = await inboxListFixture(rows);
+  f.page.toggleSection(f.page.sections.find(section => section.sourceGroup === 'lark'));
+  f.page.syncItemRows();
+  f.workspace.selectedIds = ['row-1', 'row-2'];
+  f.workspace.selecting = true;
+  await f.page.clearTierInView();
+  assert.equal(capturedInboxBulkCalls(f).length, 0);
+  assert.equal(f.dialogs.length, 1);
+  for (const count of [12, 11, 2]) {
+    assert.match(f.dialogs[0].message, new RegExp('\\b' + count + '\\b'));
+  }
+  await f.dialogs[0].secondaryButton.action();
+  await drainInboxTasks();
+  assert.deepEqual(capturedInboxBulkCalls(f)[0].body.items, rows.map(({ id, version }) => ({ id, version })));
+});
+
+test('B38 the list keeps its refresh owner while the draft editor is open, and applied text survives closing', async () => {
+  const f = await inboxMetadataFixture();
+  f.page.openDraftReplyFor(f.workspace.items[0]);
+  await drainInboxTasks();
+  assert.equal(f.page.draftReplyOpen, true);
+  const binding = f.draftBinding(), editor = binding.inbox || binding.workspace;
+  f.metadata.revision++;
+  await f.workspace.refresh(true);
+  await drainInboxTasks();
+  assert.deepEqual(f.projection(), [['question-2'], 'account-2@example.test']);
+  const proposal = { current: () => true, mentions: [] };
+  assert.equal(binding.onApplyDraft('Applied to this item', [], proposal), true);
+  binding.onClose();
+  await editor.draftWrite;
+  const detail = createInboxWorkspace();
+  await detail.open(f.client, rowFor(f.metadata.rows[0]));
+  assert.equal(detail.replyDraft, 'Applied to this item');
+});
+
+test('B38 a passive list request that supersedes a forced read inherits the required metadata refresh', async () => {
+  const f = await inboxMetadataFixture();
+  f.metadata.revision++;
+  const gate = Promise.withResolvers();
+  f.metadata.listHold = gate;
+  const forced = f.workspace.refresh(true);
+  await drainInboxTasks();
+  assert.equal(f.workspace.loading, true);
+  f.metadata.listHold = null;
+  const passive = f.workspace.refresh(false);
+  await drainInboxTasks();
+  gate.resolve();
+  await Promise.all([forced, passive]);
+  await drainInboxTasks();
+  assert.deepEqual(f.projection(), [['question-2'], 'account-2@example.test']);
+});
+
+test('B36 an unchanged receipt retains the precise list and row references', async () => {
+  const f = await inboxListFixture([item('kept', { version: 'v1' })], async call => {
+    if (pathOnly(call.path) === '/api/v1/inbox/bulk') return { action: 'done', unchanged: ['kept'], changed: [] };
+  });
+  const before = f.workspace.items;
+  const result = await f.workspace.bulkAction('done', [{ id: 'kept', version: 'v1' }]);
+  assert.deepEqual(result.unchanged, ['kept']);
+  assert.equal(f.workspace.items, before);
+  assert.equal(f.workspace.items[0], before[0]);
+});
+
+test('B37 only versions belonging to the active manager can enter a tier request', async () => {
+  const f = await inboxListFixture([
+    item('same', { manager: 'other', version: 'unrelated' }),
+    item('same', { manager: 'work', version: 'ours' }),
+    item('another', { manager: 'other', version: 'foreign' })
+  ]);
+  await f.page.clearTierInView();
+  const requests = capturedInboxBulkCalls(f);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].body.items, [{ id: 'same', version: 'ours' }]);
+});
+
+test('B37 a confirmation keeps the original versioned target set across a list push', async () => {
+  const rows = inboxBatchRows(10), expected = rows.map(({ id, version }) => ({ id, version }));
+  const f = await inboxListFixture(rows);
+  await f.page.clearTierInView();
+  assert.equal(capturedInboxBulkCalls(f).length, 0);
+  rows[0] = item('row-0', { version: 'updated-after-tap' });
+  rows.push(item('new-arrival', { version: 'not-confirmed' }));
+  await f.workspace.refresh(true);
+  f.page.syncItemRows();
+  await f.dialogs[0].secondaryButton.action();
+  await drainInboxTasks();
+  const requests = capturedInboxBulkCalls(f);
+  assert.equal(requests.length, 1);
+  assert.deepEqual(requests[0].body.items, expected);
+});
+
+test('B38 a delayed sheet dismissal cannot close the next list draft editor', async () => {
+  const f = await inboxListFixture([mailDetail('first'), mailDetail('second')]);
+  f.page.openDraftReplyFor(f.workspace.items[0]);
+  await drainInboxTasks();
+  const previous = f.draftBinding();
+  previous.onClose();
+  f.page.openDraftReplyFor(f.workspace.items[1]);
+  await drainInboxTasks();
+  assert.equal(f.page.draftReplyOpen, true);
+  previous.onClose();
+  assert.equal(f.page.draftReplyOpen, true);
+  const active = f.draftBinding();
+  assert.equal(active.itemId, 'second');
+  active.onClose();
+});
+
+async function inboxEditorPair() {
+  const data = mailDetail(), row = rowFor(data);
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path).endsWith('/reply')) return { item: data };
+  } });
+  const older = createInboxWorkspace(), current = createInboxWorkspace();
+  await older.open(f.client, row);
+  older.setReplyDraft('Initial text');
+  await older.draftWrite;
+  await current.open({ ...f.client }, row);
+  current.setReplyDraft('Newer reply');
+  await current.draftWrite;
+  const reopened = async () => {
+    const reader = createInboxWorkspace();
+    await reader.open(f.client, row);
+    return reader;
+  };
+  return { ...f, older, current, reopened };
+}
+
+test('B01 editor2 a stale edit preserves the newer draft and the complete local alternative after close', async () => {
+  const { older, current, reopened } = await inboxEditorPair();
+  older.setReplyDraft('Initial text!');
+  older.setReplyDraft('Initial text!!');
+  await older.draftWrite;
+  assert.equal(older.replyDraft, 'Initial text!!');
+  await Promise.all([older.close(), current.close()]);
+  const reader = await reopened();
+  assert.equal(reader.replyDraft, 'Newer reply');
+  assert.deepEqual(reader.replyDraftChoices.map(choice => choice.text), ['Newer reply', 'Initial text!!']);
+  assert.equal(await reader.chooseReplyDraft(reader.replyDraftChoices[1]), true);
+  assert.equal(reader.replyDraft, 'Initial text!!');
+  assert.equal(reader.replyDraftChoices.length, 0);
+  await reader.close();
+  assert.equal((await reopened()).replyDraft, 'Initial text!!');
+});
+
+test('B01 editor2 an unresolved conflict refuses dispatch on both windows until an explicit choice', async () => {
+  const { older, current, calls } = await inboxEditorPair();
+  older.setReplyDraft('Initial text!');
+  await older.draftWrite;
+  for (const editor of [older, current]) {
+    const value = editor.replyDraft;
+    assert.equal(await editor.replyInbox(value, editor.replyConfirmationSnapshot(value)), false);
+  }
+  assert.equal(calls.some(call => pathOnly(call.path).endsWith('/reply')), false);
+  assert.equal(await current.chooseReplyDraft(current.replyDraftChoices[0]), true);
+  assert.equal(await current.replyInbox('Newer reply', current.replyConfirmationSnapshot('Newer reply')), true);
+  assert.equal(calls.filter(call => pathOnly(call.path).endsWith('/reply')).length, 1);
+});
+
+test('B01 editor2 a third edit invalidates an open conflict choice, even after the text returns to an old value', async () => {
+  const { older, current, reopened } = await inboxEditorPair();
+  older.setReplyDraft('Initial text!');
+  await older.draftWrite;
+  const reader = await reopened();
+  assert.equal(reader.replyDraft, 'Newer reply');
+  const stale = reader.replyDraftChoices[1];
+  older.setReplyDraft('Initial text!!');
+  older.setReplyDraft('Initial text!');
+  await older.draftWrite;
+  assert.equal(await reader.chooseReplyDraft(stale), false);
+  assert.equal(reader.replyDraftChoices.length, 2);
+  assert.equal(await reader.chooseReplyDraft(reader.replyDraftChoices[0]), true);
+  await Promise.all([older.close(), current.close(), reader.close()]);
+  assert.equal((await reopened()).replyDraft, 'Newer reply');
+});
+
+test('B01 editor2 failed choice persistence keeps both candidates, and retry never auto-sends', async () => {
+  const { older, current, client, calls, reopened } = await inboxEditorPair();
+  older.setReplyDraft('Draft after conflict');
+  await older.draftWrite;
+  await Promise.all([older.close(), current.close()]);
+  const reader = await reopened();
+  assert.equal(reader.replyDraft, 'Newer reply');
+  const save = client.saveView.bind(client);
+  client.saveView = async () => { throw new Error('storage_unavailable'); };
+  assert.equal(await reader.chooseReplyDraft(reader.replyDraftChoices[1]), false);
+  assert.equal(reader.replyDraftChoices.length, 2);
+  assert.equal(reader.error, 'draft_save_failed');
+  client.saveView = save;
+  assert.equal(await reader.chooseReplyDraft(reader.replyDraftChoices[1]), true);
+  await reader.close();
+  assert.equal((await reopened()).replyDraft, 'Draft after conflict');
+  assert.equal(calls.some(call => pathOnly(call.path).endsWith('/reply')), false);
+});
+
+test('B01 editor2 a stale window cannot present a fresh confirmation for a reply replaced in another window', async () => {
+  const { older, calls } = await inboxEditorPair();
+  assert.equal(await older.replyInbox(older.replyDraft, older.replyConfirmationSnapshot(older.replyDraft)), false);
+  assert.equal(calls.some(call => pathOnly(call.path).endsWith('/reply')), false);
+});
+
+test('B01 editor2 external CAS conflicts keep both versions even when no in-process clock has advanced', async () => {
+  const data = mailDetail(), row = rowFor(data), f = makeHarness({ rows: [data] });
+  const reader = createInboxWorkspace();
+  await reader.open(f.client, row);
+  reader.setReplyDraft('Original');
+  await reader.draftWrite;
+  const key = [...f.state.views.keys()].find(key => key.includes('inbox:reply:'));
+  f.state.views.set(key, JSON.stringify({ ...JSON.parse(f.state.views.get(key)), text: 'External' }));
+  reader.setReplyDraft('Local after external');
+  await reader.draftWrite;
+  await reader.close();
+  await reader.open(f.client, row);
+  assert.equal(reader.replyDraft, 'External');
+  assert.ok(JSON.stringify([...f.state.views.values()]).includes('Local after external'));
+  assert.deepEqual(reader.replyDraftChoices.map(choice => choice.text), ['External', 'Local after external']);
+});
+
+function selectionRows() {
+  return [item('X', { source: 'lark', kind: 'dm', account: 'chat', version: 'v1' }), item('Y', { version: 'v1' })];
+}
+
+test('B36 editor2 hidden selections retain the version seen before a push until explicitly reselected', async () => {
+  const rows = selectionRows(), f = await inboxListFixture(rows);
+  f.page.selectAllVisibleInbox();
+  assert.deepEqual(f.workspace.selectedIds, ['X', 'Y']);
+  f.page.toggleSection(f.page.sections.find(section => section.sourceGroup === 'lark'));
+  rows[0] = { ...rows[0], version: 'v2', title: 'New unseen activity' };
+  f.push();
+  await drainInboxTasks();
+  f.page.syncItemRows();
+  assert.deepEqual(f.page.visibleInboxIds(), ['Y']);
+  await f.page.bulkSelected('done');
+  assert.deepEqual(capturedInboxBulkCalls(f)[0].body.items, [{ id: 'X', version: 'v1' }, { id: 'Y', version: 'v1' }]);
+});
+
+test('B36 editor2 shift extension preserves earlier picked versions, explicit deselect and reselect updates the version', async () => {
+  const rows = selectionRows(), f = await inboxListFixture(rows);
+  f.page.toggleInboxSelectionWithShift('X');
+  rows[0] = { ...rows[0], version: 'v2' };
+  f.push();
+  await drainInboxTasks();
+  f.page.syncItemRows();
+  f.page.shiftHeld = true;
+  f.page.toggleInboxSelectionWithShift('Y');
+  assert.deepEqual(f.workspace.selectedItemTargets().map(target => target.version), ['v1', 'v1']);
+  f.page.shiftHeld = false;
+  f.page.toggleInboxSelectionWithShift('X');
+  f.page.toggleInboxSelectionWithShift('X');
+  assert.equal(f.workspace.selectedItemTargets().find(target => target.id === 'X').version, 'v2');
+});
+
+test('B36 editor2 selection reads from the presented row, even if newer model rows arrived before the render pass', async () => {
+  const rows = selectionRows(), f = await inboxListFixture(rows);
+  rows[0] = { ...rows[0], version: 'v2' };
+  await f.workspace.refresh(true);
+  assert.equal(f.page.visibleInboxRows()[0].readData().version, 'v1');
+  f.page.selectAllVisibleInbox();
+  await f.page.bulkSelected('dismiss');
+  assert.equal(capturedInboxBulkCalls(f)[0].body.items[0].version, 'v1');
+});
+
+test('B36 editor2 old picks cannot be retargeted to another manager after a reconnect', async () => {
+  const f = await inboxListFixture(selectionRows());
+  f.page.selectAllVisibleInbox();
+  f.workspace.onDisconnected();
+  f.state.generation++;
+  f.client.profile.manager = f.state.manager = 'other';
+  await f.workspace.reconnect();
+  await f.page.bulkSelected('done');
+  assert.equal(capturedInboxBulkCalls(f).length, 0);
+});
+
+test('B36 editor2 a missing version cannot become an unconditional selected write', async () => {
+  const f = await inboxListFixture([item('unversioned')]);
+  f.page.selectAllVisibleInbox();
+  await f.page.bulkSelected('done');
+  assert.equal(capturedInboxBulkCalls(f).length, 0);
+  assert.equal(f.workspace.error, 'request_updated');
+});
+
+test('B37 editor2 failed and skipped-only receipts preserve picks without success feedback', async () => {
+  const f = await inboxListFixture(selectionRows(), async call => {
+    if (pathOnly(call.path) === '/api/v1/inbox/bulk') {
+      return { action: 'done', failed: ['X'], skipped: [{ id: 'Y', reason: 'changed' }] };
+    }
+  });
+  f.page.selectAllVisibleInbox();
+  await f.page.bulkSelected('done');
+  await drainInboxTasks();
+  assert.deepEqual(f.workspace.selectedIds, ['X', 'Y']);
+  assert.ok(f.workspace.error);
+  assert.deepEqual(f.signals, []);
+});
+
+test('B37 editor2 a partial receipt retires only settled picks, retries the original failed version and limits Undo', async () => {
+  const rows = selectionRows();
+  let attempt = 0;
+  const f = await inboxListFixture(rows, async call => {
+    if (pathOnly(call.path) === '/api/v1/inbox/bulk') {
+      if (++attempt === 1) return { action: 'done', ids: ['X'], failed: ['Y'], undo: { action: 'reopen', ids: ['X'] } };
+      return { action: 'done', ids: ['Y'] };
+    }
+  });
+  f.page.selectAllVisibleInbox();
+  rows[1] = { ...rows[1], version: 'v2' };
+  await f.page.bulkSelected('done');
+  await drainInboxTasks();
+  assert.deepEqual(f.workspace.selectedIds, ['Y']);
+  assert.equal(f.workspace.selecting, true);
+  assert.ok(f.workspace.error);
+  assert.ok(f.signals.find(signal => signal.text)?.text.endsWith('1'));
+  await f.page.bulkSelected('done');
+  assert.deepEqual(capturedInboxBulkCalls(f)[1].body.items, [{ id: 'Y', version: 'v1' }]);
+  assert.equal(f.workspace.selecting, false);
+});
+
+test('B37 editor2 a late receipt cannot clear a newer manual selection of the same item', async () => {
+  const gate = Promise.withResolvers();
+  const f = await inboxListFixture(selectionRows(), async call => {
+    if (pathOnly(call.path) === '/api/v1/inbox/bulk') return gate.promise;
+  });
+  f.page.toggleInboxSelectionWithShift('X');
+  const sending = f.page.bulkSelected('done');
+  await drainInboxTasks();
+  f.page.toggleInboxSelectionWithShift('X');
+  f.page.toggleInboxSelectionWithShift('X');
+  gate.resolve({ action: 'done', ids: ['X'] });
+  await sending;
+  assert.deepEqual(f.workspace.selectedIds, ['X']);
+});
+
+function docInboxItem() {
+  return item('doc-item', { source: 'lark', account: 'docs', version: 'doc-v1', kind: 'doc',
+    lark: { reply_to: 'om_doc' },
+    doc: { notice: 'mention', rows: [{ ref: 'r1', status: [{ field: 'Status', options: [{ name: 'Done' }] }] }] },
+    agent: { draft: 'Updated', changes: [{ ref: 'r1', field: 'Status', value: 'Done' }] }
+  });
+}
+
+for (const text of ['Updated', '']) {
+  test('B38 editor2 adopted document changes survive list sheet dismissal and explicit confirmation with ' + (text ? 'text' : 'changes only'), async () => {
+    const data = docInboxItem();
+    const f = await inboxListFixture([data], async call => {
+      if (pathOnly(call.path).endsWith('/reply')) return { item: data };
+    });
+    f.page.openDraftReplyFor(f.workspace.items[0]);
+    await drainInboxTasks();
+    const binding = f.draftBinding(), editor = binding.inbox || binding.workspace;
+    const proposal = editor.savedReplyPreview(data.id);
+    assert.equal(proposal.changes.length, 1);
+    assert.equal(binding.onApplyDraft(text, proposal.changes, proposal), true);
+    binding.onClose();
+    await editor.draftWrite;
+    const detail = createInboxWorkspace();
+    await detail.open(f.client, rowFor(data));
+    assert.equal(detail.replyDraft, text);
+    assert.equal(detail.pendingReplyChanges.length, 1);
+    assert.equal(f.calls.some(call => pathOnly(call.path).endsWith('/reply')), false);
+    assert.equal(await detail.replyInbox(text, detail.replyConfirmationSnapshot(text)), true);
+    const call = f.calls.find(call => pathOnly(call.path).endsWith('/reply'));
+    assert.deepEqual(call.body.changes, data.agent.changes);
+    await detail.close();
+    await detail.open(f.client, rowFor(data));
+    assert.equal(detail.pendingReplyChanges.length, 0);
+  });
+}
+
+test('B38 editor2 document changes cannot automatically follow a new target revision into a reply', async () => {
+  const data = docInboxItem(), row = rowFor(data), rows = [data], f = makeHarness({ rows });
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client, row);
+  const preview = workspace.savedReplyPreview(data.id);
+  await workspace.applyGeneratedDraft(row, data.id, preview.draft, preview.changes, undefined, preview);
+  await workspace.close();
+  const changed = { ...data, version: 'doc-v2' };
+  rows[0] = changed;
+  f.state.generation++;
+  await workspace.open(f.client, rowFor(changed));
+  assert.equal(workspace.pendingReplyChanges.length, 1);
+  assert.equal(await workspace.replyInbox('Updated', workspace.replyConfirmationSnapshot('Updated')), false);
+  const { createInboxListPage } = await import('./support/inbox-list-page.mjs');
+  const host = createInboxListPage(f.client, workspace);
+  host.page.list = false;
+  host.page.confirmReply();
+  assert.equal(host.dialogs.length, 1);
+  host.dialogs[0].secondaryButton.action();
+  await workspace.draftWrite;
+  assert.equal(workspace.pendingReplyChanges.length, 0);
+  assert.equal(workspace.replyDraft, 'Updated');
+  assert.equal(f.calls.some(call => pathOnly(call.path).endsWith('/reply')), false);
+});
+
+test('B01 editor2 an edit while the recovery transaction waits defeats the old choice, preserving the new branch', async () => {
+  const { older, client, reopened } = await inboxEditorPair();
+  older.setReplyDraft('Pending edit');
+  await older.draftWrite;
+  const reader = await reopened();
+  assert.equal(reader.replyDraft, 'Newer reply');
+  const entered = Promise.withResolvers(), release = Promise.withResolvers(), save = client.saveView.bind(client);
+  client.saveView = async (key, value) => {
+    entered.resolve();
+    await release.promise;
+    await save(key, value);
+  };
+  const choice = reader.chooseReplyDraft(reader.replyDraftChoices[1]);
+  await entered.promise;
+  older.setReplyDraft('Still typing');
+  release.resolve();
+  assert.equal(await choice, false);
+  await older.draftWrite;
+  const latest = await reopened();
+  assert.equal(latest.replyDraft, 'Newer reply');
+  assert.deepEqual(latest.replyDraftChoices.map(entry => entry.text), ['Newer reply', 'Still typing']);
+});
+
+test('B01 editor2 recovery requires a fresh confirmation after reconnect and never sends a reply automatically', async () => {
+  const { older, current, client, state, calls, reopened } = await inboxEditorPair();
+  older.setReplyDraft('Keep this alternate');
+  await older.draftWrite;
+  const reader = await reopened();
+  assert.equal(reader.replyDraft, 'Newer reply');
+  const { createInboxListPage } = await import('./support/inbox-list-page.mjs');
+  const host = createInboxListPage(client, reader);
+  host.page.list = false;
+  host.page.confirmReplyChoice(reader.replyDraftChoices[1]);
+  assert.equal(host.dialogs.length, 1);
+  host.dialogs[0].primaryButton.action();
+  host.dialogs[0].secondaryButton.action();
+  await drainInboxTasks();
+  assert.equal(reader.replyDraft, 'Newer reply');
+  host.page.confirmReplyChoice(reader.replyDraftChoices[1]);
+  reader.onDisconnected();
+  state.generation++;
+  await reader.reconnect();
+  host.dialogs[1].secondaryButton.action();
+  await drainInboxTasks();
+  assert.equal(reader.replyDraftChoices.length, 2);
+  host.page.confirmReply();
+  assert.ok(host.dialogs[2].message.includes('Newer reply'));
+  host.dialogs[2].buttons[1].action();
+  assert.ok(host.dialogs[3].message.includes('Keep this alternate'));
+  host.dialogs[3].buttons[2].action();
+  host.dialogs[4].secondaryButton.action();
+  await drainInboxTasks();
+  assert.equal(reader.replyDraft, 'Keep this alternate');
+  assert.equal(reader.replyDraftChoices.length, 0);
+  assert.equal(calls.some(call => pathOnly(call.path).endsWith('/reply')), false);
+  await Promise.all([reader.close(), older.close(), current.close()]);
+});
+
+test('B37 editor2 an old Undo receipt cannot reopen an identically named item in another manager', async () => {
+  const f = await inboxListFixture(selectionRows(), async call => {
+    if (pathOnly(call.path) === '/api/v1/inbox/bulk') return { action: 'done', ids: ['X'], undo: { ids: ['X'] } };
+  });
+  f.page.toggleInboxSelectionWithShift('X');
+  await f.page.bulkSelected('done');
+  const undo = f.signals.find(signal => signal.undo)?.undo;
+  assert.equal(typeof undo, 'function');
+  f.state.manager = f.client.profile.manager = 'other';
+  f.state.generation++;
+  undo();
+  await drainInboxTasks();
+  assert.equal(capturedInboxBulkCalls(f).length, 1);
+});
+
+test('B37 editor2 a failed whole-tier result reports the refusal without success feedback', async () => {
+  const f = await inboxListFixture(selectionRows(), async call => {
+    if (pathOnly(call.path) === '/api/v1/inbox/bulk') return { action: 'done', failed: ['X'], skipped: [{ id: 'Y', reason: 'changed' }] };
+  });
+  await f.page.clearTierInView();
+  assert.deepEqual(f.signals, []);
+  assert.ok(f.workspace.error);
+});
+
+test('B01 editor2 a competing storage write during recovery refreshes the choice and requires review again', async () => {
+  const { older, state, reopened } = await inboxEditorPair();
+  older.setReplyDraft('Conflict to keep');
+  await older.draftWrite;
+  const reader = await reopened();
+  assert.equal(reader.replyDraft, 'Newer reply');
+  const stale = reader.replyDraftChoices[1];
+  const key = [...state.views.keys()].find(name => name.includes('inbox:reply:'));
+  state.views.set(key, JSON.stringify({ ...JSON.parse(state.views.get(key)), text: 'Third writer' }));
+  assert.equal(await reader.chooseReplyDraft(stale), false);
+  assert.equal(JSON.parse(state.views.get(key)).text, 'Third writer');
+  assert.deepEqual(reader.replyDraftChoices.map(entry => entry.text), ['Third writer', 'Conflict to keep']);
+  assert.equal(await reader.chooseReplyDraft(stale), false);
+  assert.equal(await reader.chooseReplyDraft(reader.replyDraftChoices[1]), true);
+  assert.equal(reader.replyDraft, 'Conflict to keep');
+});
+
+test('B01 editor2 invisible mention changes are independently recoverable even with identical reply text', async () => {
+  const { older, current, reopened } = await inboxEditorPair();
+  current.setReplyMentions([{ ref: 'current-person', name: 'Current Recipient' }]);
+  current.setReplyDraft('Identical');
+  await current.draftWrite;
+  older.setReplyMentions([{ ref: 'local-person', name: 'Local Recipient' }]);
+  older.setReplyDraft('Identical');
+  await older.draftWrite;
+  const reader = await reopened();
+  assert.equal(reader.replyMentions[0].ref, 'current-person');
+  assert.ok(reader.replyDraftChoices[0].summary.includes('Current Recipient'));
+  assert.ok(reader.replyDraftChoices[1].summary.includes('Local Recipient'));
+  assert.equal(await reader.chooseReplyDraft(reader.replyDraftChoices[1]), true);
+  assert.equal(reader.replyDraft, 'Identical');
+  assert.equal(reader.replyMentions[0].ref, 'local-person');
+});
+test('Queued reply delivery cannot erase a competing durable version while an earlier draft save waits', async () => {
+  const data = mailDetail(), row = rowFor(data);
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path).endsWith('/reply')) return { item: data };
+  } });
+  const gate = Promise.withResolvers(), started = Promise.withResolvers();
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    return { ...lease, compareAndWrite: async (expected, next) => {
+      if (JSON.parse(next).text === 'Submitted') {
+        started.resolve([lease.storageKey, next]);
+        await gate.promise;
+      }
+      await lease.compareAndWrite(expected, next);
+    } };
+  };
+  const workspace = createInboxWorkspace();
+  await workspace.open(f.client, row);
+  workspace.setReplyDraft('Submitted');
+  const [key, next] = await started.promise;
+  const sent = workspace.replyInbox('Submitted', workspace.replyConfirmationSnapshot('Submitted'));
+  await new Promise(resolve => setImmediate(resolve));
+  f.state.views.set(key, JSON.stringify({ ...JSON.parse(next), text: 'Other process' }));
+  gate.resolve();
+  await sent;
+  await workspace.draftWrite;
+  assert.equal(JSON.parse(f.state.views.get(key)).text, 'Other process');
+  assert.equal(workspace.replyDraft, 'Other process');
+});
+
+test('P1 non-edit reconnect conflict reloads baseline and never wedges edits across close and reopen', async () => {
+  const data = mailDetail(), row = rowFor(data);
+  const f = makeHarness({ rows: [data] });
+  let failRead = false;
+  let capturedKey = '';
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    capturedKey = lease.storageKey;
+    return {
+      ...lease,
+      read: async () => {
+        if (failRead) throw new Error('io_read_failed');
+        return lease.read();
+      }
+    };
+  };
+
+  // Case A: readable external conflict during finishReconnectDraft -> next edit branches cleanly, close+reopen recovers.
+  const ws = createInboxWorkspace();
+  await ws.open(f.client, row);
+  ws.setReplyDraft('Local before reconnect');
+  await ws.draftWrite;
+  ws.onDisconnected();
+  f.state.generation++;
+  f.state.views.set(capturedKey, JSON.stringify({ text: 'External peer draft' }));
+  await ws.reconnect();
+  await ws.draftWrite;
+  assert.equal(ws.error, 'request_updated');
+  ws.setReplyDraft('Local edit after conflict');
+  await ws.draftWrite;
+  assert.equal(ws.replyDraftChoices.length, 2, 'next edit branches against reloaded external baseline instead of wedging');
+  await ws.close();
+
+  const reopenedA = createInboxWorkspace();
+  await reopenedA.open(f.client, row);
+  assert.equal(reopenedA.draftReady, true);
+  assert.equal(reopenedA.replyDraftChoices.length, 2);
+  assert.equal(await reopenedA.chooseReplyDraft(reopenedA.replyDraftChoices[0]), true);
+  assert.equal(reopenedA.replyDraft, 'External peer draft');
+
+  // Case B: external conflict when reload read ALSO transiently fails (saved stays undefined) -> edit must not poison latest/unsaved, close+reopen recovers cleanly.
+  reopenedA.onDisconnected();
+  f.state.generation++;
+  f.state.views.set(capturedKey, JSON.stringify({ text: 'Fresh after read failure' }));
+  failRead = true;
+  await reopenedA.reconnect();
+  await reopenedA.draftWrite;
+  assert.equal(reopenedA.error, 'request_updated');
+  reopenedA.setReplyDraft('Attempt while baseline missing');
+  await reopenedA.draftWrite;
+  assert.equal(reopenedA.error, 'request_updated');
+  await reopenedA.close();
+
+  failRead = false;
+  const reopenedB = createInboxWorkspace();
+  await reopenedB.open(f.client, row);
+  assert.equal(reopenedB.draftReady, true);
+  assert.equal(reopenedB.error, '');
+  assert.equal(reopenedB.replyDraft, 'Fresh after read failure');
+  reopenedB.setReplyDraft('Recovered edit');
+  await reopenedB.draftWrite;
+  assert.equal(reopenedB.error, '');
+  assert.equal(JSON.parse(f.state.views.get(capturedKey)).text, 'Recovered edit');
+});
+
+test('P2 list draft apply surfaces draft_save_failed after sheet dismissal unless scope or generation changed', async () => {
+  const data = docInboxItem();
+  const f = await inboxListFixture([data]);
+  const writeGate = Promise.withResolvers();
+  let failSave = true;
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    return {
+      ...lease,
+      compareAndWrite: async (expected, value) => {
+        await writeGate.promise;
+        if (failSave) throw new Error('disk_full');
+        await lease.compareAndWrite(expected, value);
+      }
+    };
+  };
+  f.page.openDraftReplyFor(f.workspace.items[0]);
+  await drainInboxTasks();
+  const binding = f.draftBinding(), editor = binding.inbox || binding.workspace;
+  const proposal = editor.savedReplyPreview(data.id);
+  assert.equal(binding.onApplyDraft('Generated draft', proposal.changes, proposal), true);
+  binding.onClose();
+  writeGate.resolve();
+  await editor.draftWrite;
+  await drainInboxTasks();
+  assert.equal(f.workspace.error, 'draft_save_failed');
+
+  // Scope/generation change fences stale error propagation.
+  f.workspace.error = '';
+  const staleGate = Promise.withResolvers();
+  f.client.captureView = key => {
+    const lease = capture(key);
+    return {
+      ...lease,
+      compareAndWrite: async () => {
+        await staleGate.promise;
+        throw new Error('disk_full');
+      }
+    };
+  };
+  f.page.openDraftReplyFor(f.workspace.items[0]);
+  await drainInboxTasks();
+  const binding2 = f.draftBinding(), editor2 = binding2.inbox || binding2.workspace;
+  const proposal2 = editor2.savedReplyPreview(data.id);
+  assert.equal(binding2.onApplyDraft('Second draft', proposal2.changes, proposal2), true);
+  binding2.onClose();
+  f.state.generation++;
+  staleGate.resolve();
+  await editor2.draftWrite;
+  await drainInboxTasks();
+  assert.equal(f.workspace.error, '');
+});
+
+test('P2 superseded loadDetail fences stale restoreDraft using owner detailRequest and detailEntry', async () => {
+  const data = mailDetail('fence-1'), row = rowFor(data);
+  const f = makeHarness({ rows: [data] });
+  const firstRead = Promise.withResolvers();
+  let reads = 0;
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    return {
+      ...lease,
+      read: async () => {
+        reads++;
+        if (reads === 1) {
+          await firstRead.promise;
+          throw new Error('stale_read_error');
+        }
+        return JSON.stringify({ text: 'Newer detail draft' });
+      }
+    };
+  };
+  const ws = createInboxWorkspace();
+  const initial = ws.open(f.client, row);
+  await waitFor(() => reads === 1);
+  const refreshed = ws.refreshDetail();
+  await refreshed;
+  assert.equal(ws.draftReady, true);
+  assert.equal(ws.replyDraft, 'Newer detail draft');
+  assert.equal(ws.error, '');
+  firstRead.resolve();
+  await initial;
+  assert.equal(ws.draftReady, true, 'superseded loadDetail must not clear newer draftReady');
+  assert.equal(ws.replyDraft, 'Newer detail draft');
+  assert.equal(ws.error, '', 'superseded loadDetail must not overwrite error with draft_restore_failed');
+});
+
+test('P1 non-edit request_updated during reconnect preserves queued user edits across close and reopen', async () => {
+  const data = mailDetail('queued-edit-1'), row = rowFor(data);
+  const f = makeHarness({ rows: [data] });
+  const nonEditGate = Promise.withResolvers(), nonEditStarted = Promise.withResolvers();
+  let capturedKey = '';
+  let holdNextWrite = false;
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    capturedKey = lease.storageKey;
+    return {
+      ...lease,
+      compareAndWrite: async (expected, value) => {
+        if (holdNextWrite) {
+          holdNextWrite = false;
+          nonEditStarted.resolve();
+          await nonEditGate.promise;
+        }
+        await lease.compareAndWrite(expected, value);
+      }
+    };
+  };
+
+  const ws = createInboxWorkspace();
+  await ws.open(f.client, row);
+  ws.setReplyDraft('Draft before disconnect');
+  await ws.draftWrite;
+
+  // Trigger reconnect non-edit persistDraft, suspend it, then queue a user edit while it waits.
+  ws.onDisconnected();
+  f.state.generation++;
+  holdNextWrite = true;
+  const reconnecting = ws.reconnect();
+  await nonEditStarted.promise;
+
+  // External peer writes while reconnect's non-edit write is suspended, AND user types a queued edit.
+  f.state.views.set(capturedKey, JSON.stringify({ text: 'External peer draft' }));
+  ws.setReplyDraft('User queued edit');
+
+  // Release the non-edit write (which hits request_updated); the queued user edit must survive and branch.
+  nonEditGate.resolve();
+  await reconnecting;
+  await ws.draftWrite;
+
+  // Close and reopen: both the external draft and the user's queued edit must be preserved!
+  await ws.close();
+  const reopened = createInboxWorkspace();
+  await reopened.open(f.client, row);
+  assert.equal(reopened.draftReady, true);
+  assert.equal(reopened.replyDraftChoices.length, 2, 'queued user edit must be preserved alongside external draft across close/reopen');
+  const texts = reopened.replyDraftChoices.map(c => c.text).sort();
+  assert.deepEqual(texts, ['External peer draft', 'User queued edit']);
+});
+
+test('P1 reconnect preserves resolved mailbox draft key instead of regressing to provisional ID-only key', async () => {
+  const full = mailDetail('prov-1');
+  const provisional = new ResourceRow('prov-1', 'Linked item', 'inbox');
+  provisional.manager = 'work';
+  provisional.raw = JSON.stringify({ id: 'prov-1' });
+  let failFirstDetail = true;
+  const f = makeHarness({ rows: [], details: { 'prov-1': full }, handle: async call => {
+    if (pathOnly(call.path) === '/api/v1/inbox/prov-1' && failFirstDetail) {
+      failFirstDetail = false;
+      throw new HttpFailure(503, 'offline');
+    }
+  } });
+
+  const ws = createInboxWorkspace();
+  await ws.open(f.client, provisional);
+  assert.equal(ws.draftReady, false, 'provisional ID-only row must not open editor before detail resolves');
+
+  // Reconnect resolves the full mailbox item and restores the resolved mailbox draft key.
+  ws.onDisconnected();
+  f.state.generation++;
+  await ws.reconnect();
+  assert.equal(ws.draftReady, true);
+
+  // Subsequent edits must persist under the resolved mailbox key, never silently skipped.
+  ws.setReplyDraft('Persisted after reconnect');
+  await ws.draftWrite;
+  await ws.close();
+
+  const reopened = createInboxWorkspace();
+  await reopened.open(f.client, rowFor(full));
+  assert.equal(reopened.replyDraft, 'Persisted after reconnect');
+});
+
+test('P1 selecting a foreign-manager row by ID never captures a local-manager row with the same ID', async () => {
+  const foreign = item('dup-1', { manager: 'other', version: 'v-foreign', title: 'Foreign item' });
+  const local = item('dup-1', { manager: 'work', version: 'v-local', title: 'Local item' });
+  const f = await inboxListFixture([foreign, local]);
+  const [foreignRow, localRow] = f.page.visibleInboxRows();
+  assert.equal(foreignRow.manager, 'other');
+  assert.equal(localRow.manager, 'work');
+
+  // Clicking the foreign-manager row in selection mode must NOT capture the local-manager row.
+  f.workspace.selecting = true;
+  f.page.toggleInboxSelectionWithShift(foreignRow);
+  assert.deepEqual(f.workspace.selectedIds, []);
+  assert.equal(f.workspace.hasRowPick(foreignRow), false);
+  assert.equal(f.workspace.hasRowPick(localRow), false);
+
+  // Clicking the local-manager row captures ONLY the local row, and foreign row still reports unselected.
+  f.page.toggleInboxSelectionWithShift(localRow);
+  assert.deepEqual(f.workspace.selectedIds, ['dup-1']);
+  assert.deepEqual(f.workspace.selectedItemTargets().map(t => [t.id, t.version]), [['dup-1', 'v-local']]);
+  assert.equal(f.workspace.hasRowPick(localRow), true);
+  assert.equal(f.workspace.hasRowPick(foreignRow), false);
+
+  // Clicking the foreign-manager row again must not deselect the local row either.
+  f.page.toggleInboxSelectionWithShift(foreignRow);
+  assert.equal(f.workspace.hasRowPick(localRow), true);
+  assert.deepEqual(f.workspace.selectedIds, ['dup-1']);
+});
+
+test('P2 superseded detail read neither seeds shared draft baseline nor leaves spurious draft_restore_failed', async () => {
+  const data = mailDetail('superseded-seed'), row = rowFor(data);
+  const f = makeHarness({ rows: [data] });
+  const read1 = Promise.withResolvers(), read2 = Promise.withResolvers();
+  let reads = 0;
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    return {
+      ...lease,
+      read: async () => {
+        reads++;
+        if (reads === 1) return read1.promise;
+        return read2.promise;
+      }
+    };
+  };
+
+  const ws = createInboxWorkspace();
+  const firstOpen = ws.open(f.client, row);
+  await waitFor(() => reads === 1);
+  const secondRefresh = ws.refreshDetail();
+  await waitFor(() => reads === 2);
+
+  // Superseded read 1 resolves FIRST with stale text while read 2 is still in flight.
+  read1.resolve(JSON.stringify({ text: 'Stale baseline from read 1' }));
+  await firstOpen;
+  assert.equal(ws.error, '', 'superseded openRow must not stamp draft_restore_failed while newer loadDetail is running');
+
+  // Newer read 2 resolves with fresh text; shared baseline must take read 2, not stale read 1.
+  read2.resolve(JSON.stringify({ text: 'Fresh baseline from read 2' }));
+  await secondRefresh;
+  assert.equal(ws.draftReady, true);
+  assert.equal(ws.replyDraft, 'Fresh baseline from read 2');
+  assert.equal(ws.error, '');
+});
+
+test('P2 accountless messaging source without accounts capability still restores draft and enables editor', async () => {
+  const convItem = {
+    id: 'sig-1', source: 'signal', kind: 'dm', title: 'Signal DM', manager: 'work',
+    conversation: { source: 'signal', id: 'conv-sig-1' }
+  };
+  const f = makeHarness({
+    rows: [convItem],
+    features: ['messaging'],
+    handle: async call => {
+      const path = pathOnly(call.path);
+      if (path === '/api/v1/messaging') {
+        return { sources: [{ id: 'signal', name: 'Signal', capabilities: ['messages', 'reply'] }] };
+      }
+      if (path === '/api/v1/messaging/signal/status') return { connected: true, name: 'Signal' };
+      if (path === '/api/v1/messaging/signal/me') return { id: 'me-1', name: 'Tony' };
+      if (path === '/api/v1/messaging/signal/conversations/conv-sig-1/messages') return { messages: [] };
+    }
+  });
+
+  const ws = createInboxWorkspace();
+  await ws.open(f.client, rowFor(convItem));
+  assert.equal(ws.error, '');
+  assert.equal(ws.draftReady, true, 'accountless messaging source must restore draft and enable editor');
+  ws.setReplyDraft('Draft on accountless source');
+  await ws.draftWrite;
+  await ws.close();
+
+  const reopened = createInboxWorkspace();
+  await reopened.open(f.client, rowFor(convItem));
+  assert.equal(reopened.draftReady, true);
+  assert.equal(reopened.replyDraft, 'Draft on accountless source');
+});
+
+test('P2 Clear Tier submits only the rendered tier snapshot and excludes unseen pushed items or revisions', async () => {
+  const initialRows = [item('seen-1', { version: 'v1' })];
+  const f = await inboxListFixture(initialRows);
+
+  // Simulate a Hub push updating live workspace.items BEFORE the render pass (syncItemRows) runs.
+  f.workspace.items = [
+    rowFor(item('seen-1', { version: 'v2-unseen' })),
+    rowFor(item('unseen-2', { version: 'v1-unseen' }))
+  ];
+
+  // Clear Tier invoked before syncItemRows must submit strictly the rendered snapshot (seen-1@v1).
+  await f.page.clearTierInView();
+  const posted = capturedInboxBulkCalls(f);
+  assert.equal(posted.length, 1);
+  assert.deepEqual(posted[0].body, {
+    action: 'done',
+    items: [{ id: 'seen-1', version: 'v1' }]
+  });
+});
+
+test('P1 failed rebase of a queued edit never lets the next edit overwrite the external draft, even across close/reopen', async () => {
+  const data = mailDetail('rebase-fail-1'), row = rowFor(data);
+  const f = makeHarness({ rows: [data] });
+  const nonEditGate = Promise.withResolvers(), nonEditStarted = Promise.withResolvers();
+  let capturedKey = '';
+  let holdNonEdit = false;
+  let failNextRebaseWrite = false;
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    capturedKey = lease.storageKey;
+    return {
+      ...lease,
+      compareAndWrite: async (expected, value) => {
+        if (holdNonEdit) {
+          holdNonEdit = false;
+          nonEditStarted.resolve();
+          await nonEditGate.promise;
+        }
+        if (failNextRebaseWrite && value.includes('"reply_variants"')) {
+          failNextRebaseWrite = false;
+          throw new Error('disk_full');
+        }
+        await lease.compareAndWrite(expected, value);
+      }
+    };
+  };
+
+  const ws = createInboxWorkspace();
+  await ws.open(f.client, row);
+  ws.setReplyDraft('Before reconnect');
+  await ws.draftWrite;
+
+  // Trigger reconnect non-edit write, suspend it, write external draft, queue edit 1 whose rebase write fails once.
+  ws.onDisconnected();
+  f.state.generation++;
+  holdNonEdit = true;
+  failNextRebaseWrite = true;
+  const reconnecting = ws.reconnect();
+  await nonEditStarted.promise;
+  f.state.views.set(capturedKey, JSON.stringify({ text: 'External peer draft' }));
+  ws.setReplyDraft('Queued edit 1');
+  nonEditGate.resolve();
+  await reconnecting;
+  await ws.draftWrite;
+  assert.equal(ws.error, 'draft_save_failed');
+  assert.equal(ws.replyDraftChoices.length, 2, 'failed rebase must surface conflict choices rather than leaving unbranched latest');
+
+  // Close and reopen after failed rebase: external draft MUST still be visible as a choice, and next edit must NOT overwrite it.
+  await ws.close();
+  const reopened = createInboxWorkspace();
+  await reopened.open(f.client, row);
+  assert.equal(reopened.replyDraftChoices.length, 2);
+  assert.equal(reopened.replyDraftChoices[0].text, 'External peer draft');
+
+  // Next edit in the reopened window must branch alongside External peer draft, NEVER overwrite it.
+  reopened.setReplyDraft('Next edit after reopen');
+  await reopened.draftWrite;
+  const stored = JSON.parse(f.state.views.get(capturedKey));
+  assert.equal(stored.text, 'External peer draft', 'external draft must remain preserved on disk');
+  assert.ok(reopened.replyDraftChoices.some(c => c.text === 'External peer draft'));
+  assert.ok(reopened.replyDraftChoices.some(c => c.text === 'Next edit after reopen'));
+  assert.equal(reopened.replyDraftChoices.length, 3);
+});
+
+test('P1 ACK arriving before pending edit finishes clears both storage and in-memory draft to prevent duplicate send', async () => {
+  const data = mailDetail('ack-race-1'), row = rowFor(data);
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path).endsWith('/reply')) return { item: data };
+  } });
+  const editGate = Promise.withResolvers(), editStarted = Promise.withResolvers();
+  let capturedKey = '';
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    capturedKey = lease.storageKey;
+    return {
+      ...lease,
+      compareAndWrite: async (expected, value) => {
+        if (JSON.parse(value).text === 'Submit once') {
+          editStarted.resolve();
+          await editGate.promise;
+        }
+        await lease.compareAndWrite(expected, value);
+      }
+    };
+  };
+
+  const ws = createInboxWorkspace();
+  await ws.open(f.client, row);
+  ws.setReplyDraft('Submit once');
+  await editStarted.promise;
+
+  // Send completes (200 OK) while the initial edit write is still suspended.
+  const sending = ws.replyInbox('Submit once', ws.replyConfirmationSnapshot('Submit once'));
+  await waitFor(() => f.calls.some(call => pathOnly(call.path).endsWith('/reply')));
+  editGate.resolve();
+  assert.equal(await sending, true);
+  await ws.draftWrite;
+
+  // Both durable storage and live in-memory editor must be cleared (never retaining 'Submit once').
+  assert.equal(JSON.parse(f.state.views.get(capturedKey)).text, '');
+  assert.equal(ws.replyDraft, '', 'in-memory draft must be cleared after ACK so duplicate submission cannot occur');
+});
+
+test('P1 reconnecting after a default-account change preserves account B restored draft instead of overwriting with account A text', async () => {
+  let defaultAccount = 'acct-a';
+  const convItem = {
+    id: 'chat-default-switch', source: 'lark', kind: 'dm', title: 'Account-deferred chat', manager: 'work',
+    conversation: { source: 'lark', id: 'oc_default_switch' }
+  };
+  const f = makeHarness({
+    rows: [convItem],
+    features: ['messaging'],
+    handle: async call => {
+      const path = pathOnly(call.path);
+      if (path === '/api/v1/messaging') {
+        return { sources: [{ id: 'lark', name: 'Feishu', capabilities: ['accounts', 'messages', 'reply'] }] };
+      }
+      if (path === '/api/v1/messaging/lark/accounts') {
+        return {
+          default: defaultAccount,
+          accounts: [
+            { id: 'acct-a', name: 'Account A' },
+            { id: 'acct-b', name: 'Account B' }
+          ]
+        };
+      }
+      if (path === '/api/v1/messaging/lark/status') return { connected: true, name: defaultAccount };
+      if (path === '/api/v1/messaging/lark/me') return { id: 'me', account: queryValue(call.path, 'account') || defaultAccount };
+      if (path.endsWith('/messages')) return { messages: [], account: queryValue(call.path, 'account') || defaultAccount };
+    }
+  });
+
+  // Pre-seed Account B's saved draft before connecting.
+  const row = rowFor(convItem);
+  const wsSeed = createInboxWorkspace();
+  defaultAccount = 'acct-b';
+  await wsSeed.open(f.client, row);
+  assert.equal(wsSeed.currentAccount, 'acct-b');
+  wsSeed.setReplyDraft('Account B saved draft');
+  await wsSeed.draftWrite;
+  await wsSeed.close();
+
+  // Open on Account A and edit Account A's draft.
+  defaultAccount = 'acct-a';
+  const ws = createInboxWorkspace();
+  await ws.open(f.client, row);
+  assert.equal(ws.currentAccount, 'acct-a');
+  ws.setReplyDraft('Account A draft');
+  await ws.draftWrite;
+
+  // Disconnect, Hub changes default account A -> B, then reconnect.
+  ws.onDisconnected();
+  f.state.generation++;
+  defaultAccount = 'acct-b';
+  await ws.reconnect();
+  await ws.draftWrite;
+
+  assert.equal(ws.currentAccount, 'acct-b');
+  assert.equal(ws.replyDraft, 'Account B saved draft', 'account B restored draft must not be overwritten with account A text');
+
+  // Verify both Account B and Account A drafts remain intact on disk.
+  await ws.close();
+  const checkB = createInboxWorkspace();
+  await checkB.open(f.client, row);
+  assert.equal(checkB.replyDraft, 'Account B saved draft');
+  await checkB.close();
+
+  defaultAccount = 'acct-a';
+  const checkA = createInboxWorkspace();
+  await checkA.open(f.client, row);
+  assert.equal(checkA.replyDraft, 'Account A draft');
+});
+
+test('P2 superseded initial restore cannot seed a stale baseline before the newer detail network response arrives', async () => {
+  const data = mailDetail('early-fence-1'), row = rowFor(data);
+  const detailGate = Promise.withResolvers(), detailStarted = Promise.withResolvers();
+  let detailCalls = 0;
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path) === '/api/v1/inbox/early-fence-1') {
+      detailCalls++;
+      if (detailCalls === 1) {
+        detailStarted.resolve();
+        await detailGate.promise;
+      }
+      return { item: data };
+    }
+  } });
+
+  const read1 = Promise.withResolvers(), read2 = Promise.withResolvers();
+  let reads = 0;
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    return {
+      ...lease,
+      read: async () => {
+        reads++;
+        if (reads === 1) return read1.promise;
+        return read2.promise;
+      }
+    };
+  };
+
+  const ws = createInboxWorkspace();
+  const firstOpen = ws.open(f.client, row);
+  await waitFor(() => reads === 1);
+
+  // Start a newer detail load while read 1 is STILL in flight; hold the newer detail GET on detailGate.
+  const secondRefresh = ws.refreshDetail();
+  await detailStarted.promise;
+
+  // Read 1 resolves BEFORE the newer detail response arrives: it must already be fenced out!
+  read1.resolve(JSON.stringify({ text: 'Stale baseline before detail response' }));
+  await firstOpen;
+  assert.equal(ws.error, '');
+
+  // Now let the newer detail response arrive and complete read 2.
+  detailGate.resolve();
+  await waitFor(() => reads === 2);
+  read2.resolve(JSON.stringify({ text: 'Fresh baseline after detail response' }));
+  await secondRefresh;
+
+  assert.equal(ws.draftReady, true);
+  assert.equal(ws.replyDraft, 'Fresh baseline after detail response');
+  assert.equal(ws.error, '');
+});
+
+test('P1 second editor opened while ACK waits behind a pending edit clears submitted text and cannot duplicate-send', async () => {
+  const data = mailDetail('ack-second-editor-1'), row = rowFor(data);
+  let replyCalls = 0;
+  const f = makeHarness({ rows: [data], handle: async call => {
+    if (pathOnly(call.path).endsWith('/reply')) {
+      replyCalls++;
+      return { item: data };
+    }
+  } });
+  const editGate = Promise.withResolvers(), editStarted = Promise.withResolvers();
+  let capturedKey = '';
+  const capture = f.client.captureView.bind(f.client);
+  f.client.captureView = key => {
+    const lease = capture(key);
+    capturedKey = lease.storageKey;
+    return {
+      ...lease,
+      compareAndWrite: async (expected, value) => {
+        if (JSON.parse(value).text === 'Submit once') {
+          editStarted.resolve();
+          await editGate.promise;
+        }
+        await lease.compareAndWrite(expected, value);
+      }
+    };
+  };
+
+  // Editor 1 types 'Submit once' (W1 suspended) and sends; POST returns 200 OK while W1 is still suspended.
+  const ws1 = createInboxWorkspace();
+  await ws1.open(f.client, row);
+  ws1.setReplyDraft('Submit once');
+  await editStarted.promise;
+  const sending = ws1.replyInbox('Submit once', ws1.replyConfirmationSnapshot('Submit once'));
+  await waitFor(() => replyCalls === 1);
+  // Let finishReplyDelivery enqueue ACK clear W2 behind W1.
+  await new Promise(resolve => setImmediate(resolve));
+
+  // Editor 2 opens on the SAME shared InboxDraftStore while ACK clear W2 is waiting behind W1!
+  const ws2 = createInboxWorkspace();
+  await ws2.open(f.client, row);
+  const staleConfirmation = ws2.replyConfirmationSnapshot(ws2.replyDraft);
+
+  // Release W1 so both W1 and ACK clear W2 settle.
+  editGate.resolve();
+  assert.equal(await sending, true);
+  await ws1.draftWrite;
+  await ws2.draftWrite;
+  await drainInboxTasks();
+
+  assert.equal(JSON.parse(f.state.views.get(capturedKey)).text, '');
+  assert.equal(ws1.replyDraft, '');
+  assert.equal(ws2.replyDraft, '', 'second editor opened while ACK waited must clear submitted text');
+  assert.equal(await ws2.replyInbox('Submit once', staleConfirmation), false);
+  assert.equal(replyCalls, 1, 'second editor must never duplicate-submit an already acknowledged reply');
+});
+
+test('P1 foreign-manager Same Matter, Draft Reply, Policy, and Folder actions never target the local manager', async () => {
+  const foreign = item('same-id', { manager: 'other', version: 'v1', title: 'Foreign colliding item' });
+  const local = item('same-id', { manager: 'work', version: 'v1', title: 'Local colliding item' });
+  const parentItem = item('parent-1', { manager: 'work', version: 'v1', title: 'Local parent' });
+  const parentUpdatedLocal = { ...local, title: 'Local updated via parent' };
+  const folderUpdatedLocal = { ...local, title: 'Local updated via folder', folder: 'Work' };
+  const f = await inboxListFixture([foreign, local, parentItem], async call => {
+    const path = pathOnly(call.path);
+    if (path.startsWith('/api/v1/inbox/tree/')) return { node: { kind: 'inbox', id: 'same-id', title: 'Local colliding item' }, ancestors: [], children: [] };
+    if (path.endsWith('/parent')) return { item: parentUpdatedLocal };
+    if (path.endsWith('/folder')) return { item: folderUpdatedLocal };
+    if (path.endsWith('/folders')) return { enabled: true, rules: '', folders: [] };
+  });
+  const [foreignRow, localRow] = f.page.visibleInboxRows();
+  assert.equal(foreignRow.manager, 'other');
+  assert.equal(localRow.manager, 'work');
+  const callsBefore = f.calls.length;
+
+  // Same Matter on foreign row (with row AND with raw item data alone) must fail closed with zero network calls.
+  f.page.openSameMatterFor(foreignRow.data(), foreignRow);
+  assert.equal(Boolean(f.page.sameMatterOpen), false);
+  assert.equal(f.workspace.error, 'request_updated');
+  f.workspace.error = '';
+  f.page.openSameMatterFor(foreignRow.data());
+  assert.equal(Boolean(f.page.sameMatterOpen), false);
+  assert.equal(f.workspace.error, 'request_updated');
+
+  assert.equal(await f.workspace.loadTree('inbox', 'same-id', foreignRow), null);
+  assert.equal((await f.workspace.setParent('same-id', { kind: 'inbox', id: 'parent-1' }, foreignRow)).ok, false);
+  assert.equal((await f.workspace.setParent('same-id', { kind: 'inbox', id: 'parent-1' }, undefined, foreignRow.data())).ok, false);
+
+  // Draft reply, policy creation, mute, and folder move on foreign row also make zero network calls.
+  f.page.openDraftReplyFor(foreignRow);
+  assert.equal(Boolean(f.page.draftReplyOpen), false);
+  assert.equal(await f.workspace.createPolicy('same-id', 'sender', 'fyi', 'never', foreignRow.data()), null);
+  assert.equal(await f.workspace.muteItem('same-id', 'sender', foreignRow.data()), null);
+  assert.equal(await f.workspace.moveItemToFolder('same-id', 'move', 'Work', foreignRow), false);
+  // Even if detail omits manager while selected row is foreign, setParent/createPolicy/muteItem fail closed.
+  f.workspace.selected = foreignRow;
+  f.workspace.detail = { id: 'same-id', title: 'Detail without manager' };
+  assert.equal((await f.workspace.setParent('same-id', { kind: 'inbox', id: 'parent-1' }, undefined, f.workspace.detail)).ok, false);
+  assert.equal(await f.workspace.createPolicy('same-id', 'sender', 'fyi', 'never', f.workspace.detail), null);
+  assert.equal(await f.workspace.muteItem('same-id', 'sender', f.workspace.detail), null);
+  assert.equal(f.calls.length, callsBefore, 'foreign-manager row actions must never dispatch network requests to local manager');
+
+  // Local row with the same ID still succeeds cleanly AND targets manager=work (NEVER ?manager=other),
+  // even while the foreign row remains selected — and local receipts MUST NOT overwrite foreign selected/detail/item!
+  f.workspace.error = '';
+  const localCallsStart = f.calls.length;
+  const tree = await f.workspace.loadTree('inbox', 'same-id', localRow);
+  assert.equal(tree?.node.id, 'same-id');
+  const linked = await f.workspace.setParent('same-id', { kind: 'inbox', id: 'parent-1' }, localRow);
+  assert.equal(linked.ok, true);
+  assert.equal(f.workspace.selected.manager, 'other');
+  assert.equal(f.workspace.selected.title, 'Foreign colliding item', 'local setParent receipt must not overwrite foreign selected row');
+  assert.equal(f.workspace.detail.title, 'Detail without manager', 'local setParent receipt must not overwrite foreign detail');
+  assert.equal(await f.workspace.moveItemToFolder('same-id', 'move', 'Work', localRow), true);
+  assert.equal(f.workspace.selected.manager, 'other');
+  assert.equal(f.workspace.selected.title, 'Foreign colliding item', 'local folder receipt must not overwrite foreign selected row');
+  assert.equal(f.workspace.detail.title, 'Detail without manager', 'local folder receipt must not overwrite foreign detail');
+  const updatedForeignItem = f.workspace.items.find(r => r.id === 'same-id' && r.manager === 'other');
+  const updatedLocalItem = f.workspace.items.find(r => r.id === 'same-id' && r.manager === 'work');
+  assert.equal(updatedForeignItem?.title, 'Foreign colliding item', 'foreign item in list must stay untouched');
+  assert.equal(updatedLocalItem?.title, 'Local updated via folder', 'local item in list must receive local receipt update');
+  const localCalls = f.calls.slice(localCallsStart);
+  assert.ok(localCalls.some(c => c.path.includes('/api/v1/inbox/tree/inbox/same-id') && c.path.includes('manager=work')));
+  assert.ok(localCalls.some(c => c.method === 'PUT' && c.path.includes('/api/v1/inbox/same-id/parent') && c.path.includes('manager=work')));
+  assert.ok(localCalls.some(c => c.method === 'PUT' && c.path.includes('/api/v1/inbox/same-id/folder') && c.path.includes('manager=work')));
+  assert.equal(localCalls.some(c => c.path.includes('manager=other')), false, 'local row actions must never inherit foreign selected manager');
+});
+
+test('P1 moveFolder sheet closes on profile/manager switch and fences stale submission against colliding IDs', async () => {
+  const localA = item('same-id', { manager: 'work', version: 'v1', title: 'Work item', folder: 'Inbox' });
+  const f = await inboxListFixture([localA], async call => {
+    const path = pathOnly(call.path);
+    if (path.endsWith('/folder')) return { item: localA };
+    if (path.endsWith('/folders')) return { enabled: true, rules: '', folders: [] };
+  });
+  const [rowA] = f.page.visibleInboxRows();
+  assert.equal(rowA.manager, 'work');
+
+  // Case 1: manager switches BEFORE profileChanged() runs — stale submit/unfile/auto must fail closed with zero mutations.
+  f.page.openMoveFolderFor(rowA.id, rowA.data(), rowA);
+  assert.equal(f.page.moveFolderOpen, true);
+  f.page.moveFolderDraft = 'Finance';
+  const callsBeforeSwitch = f.calls.length;
+  f.state.manager = 'personal';
+  f.client.profile = { ...f.client.profile, manager: 'personal' };
+  await f.page.submitMoveFolder();
+  assert.equal(f.page.moveFolderOpen, false, 'stale submitMoveFolder must close sheet on manager change');
+  assert.equal(f.workspace.error, 'request_updated');
+  assert.equal(f.calls.length, callsBeforeSwitch, 'stale submitMoveFolder must not mutate colliding ID under new manager');
+
+  // Reopen under personal, then switch manager again and test submitUnfileFolder + submitAutoClassifyFolder.
+  const rowB = item('same-id', { manager: 'personal', version: 'v1', title: 'Personal item' });
+  rowA.manager = 'personal';
+  f.page.openMoveFolderFor(rowB.id, rowB, rowA);
+  assert.equal(f.page.moveFolderOpen, true);
+  f.state.manager = 'third';
+  f.client.profile = { ...f.client.profile, manager: 'third' };
+  await f.page.submitUnfileFolder();
+  assert.equal(f.page.moveFolderOpen, false);
+  assert.equal(f.calls.length, callsBeforeSwitch, 'stale submitUnfileFolder must not dispatch after manager switch');
+
+  rowA.manager = 'third';
+  f.page.openMoveFolderFor(rowB.id, { ...rowB, manager: 'third' }, rowA);
+  assert.equal(f.page.moveFolderOpen, true);
+  f.state.manager = 'fourth';
+  f.client.profile = { ...f.client.profile, manager: 'fourth' };
+  await f.page.submitAutoClassifyFolder();
+  assert.equal(f.page.moveFolderOpen, false);
+  assert.equal(f.calls.length, callsBeforeSwitch, 'stale submitAutoClassifyFolder must not dispatch after manager switch');
+
+  // Case 2: profileChanged() itself immediately closes moveFolderOpen and clears captured row/fence.
+  rowA.manager = 'fourth';
+  f.page.openMoveFolderFor(rowB.id, { ...rowB, manager: 'fourth' }, rowA);
+  assert.equal(f.page.moveFolderOpen, true);
+  f.state.manager = 'fifth';
+  f.client.profile = { ...f.client.profile, manager: 'fifth' };
+  f.page.profileChanged();
+  assert.equal(f.page.moveFolderOpen, false, 'profileChanged must immediately close moveFolder sheet');
+  await drainInboxTasks();
+  assert.equal(f.calls.some(c => c.method === 'PUT' && c.path.includes('/folder')), false, 'zero folder mutations may hit new manager');
+
+  // Positive control: opening and submitting under the active manager succeeds and targets manager=fifth.
+  rowA.manager = 'fifth';
+  f.page.openMoveFolderFor(rowB.id, { ...rowB, manager: 'fifth' }, rowA);
+  f.page.moveFolderDraft = 'Finance';
+  await f.page.submitMoveFolder();
+  assert.equal(f.page.moveFolderOpen, false);
+  assert.ok(f.calls.some(c => c.method === 'PUT' && c.path.includes('/api/v1/inbox/same-id/folder') && c.path.includes('manager=fifth')));
 });

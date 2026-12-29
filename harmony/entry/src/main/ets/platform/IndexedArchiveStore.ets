@@ -87,13 +87,18 @@ export function setIndexedArchiveRdbFactoryForTest(
 export class IndexedArchiveStore {
   private readonly name: string;
   private store: ArchiveRdbLike | undefined;
+  private boundContext: common.Context | undefined;
   private writeQueue: Promise<void> = Promise.resolve();
+  private activeReadsByDb: Map<ArchiveRdbLike, Set<Promise<void>>> = new Map();
   private fts5Enabled: boolean = false;
   private fts5Probed: boolean = false;
   private retiredHubs: Set<string> = new Set();
   private hubEpochs: Map<string, number> = new Map();
   private pendingPurges: Set<string> = new Set();
   private openPromise: Promise<void> | undefined;
+  private openEpoch: number = 0;
+  private lifecycleEpoch: number = 0;
+  private closed: boolean = false;
 
   constructor(name: string = ARCHIVE_DB_NAME) {
     if (!/^[a-zA-Z0-9_-]+\.db$/.test(name) || name.length > 96) {
@@ -104,6 +109,21 @@ export class IndexedArchiveStore {
 
   isOpen(): boolean {
     return this.store !== undefined;
+  }
+
+  isClosed(): boolean {
+    return this.closed;
+  }
+
+  canOpen(): boolean {
+    return !this.closed && (this.store !== undefined || this.boundContext !== undefined || testRdbFactory !== undefined);
+  }
+
+  bindContext(context?: common.Context): void {
+    if (context) {
+      this.boundContext = context;
+      this.closed = false;
+    }
   }
 
   isFts5Available(): boolean {
@@ -142,18 +162,91 @@ export class IndexedArchiveStore {
     return next;
   }
 
+  private trackRead<T>(db: ArchiveRdbLike, work: () => Promise<T>): Promise<T> {
+    let reads = this.activeReadsByDb.get(db);
+    if (!reads) {
+      reads = new Set<Promise<void>>();
+      this.activeReadsByDb.set(db, reads);
+    }
+    const task = work();
+    const settled = task.then((): void => {}, (): void => {});
+    reads.add(settled);
+    settled.then((): void => {
+      const bucket = this.activeReadsByDb.get(db);
+      if (bucket) {
+        bucket.delete(settled);
+        if (bucket.size === 0) this.activeReadsByDb.delete(db);
+      }
+    });
+    return task;
+  }
+
   async open(context?: common.Context): Promise<void> {
+    if (context) this.boundContext = context;
+    if (this.closed) {
+      this.closed = false;
+      this.lifecycleEpoch++;
+    }
     if (this.store) return;
-    if (this.openPromise) return this.openPromise;
-    this.openPromise = this.openInternal(context);
+    if (this.openPromise && this.openEpoch === this.lifecycleEpoch) {
+      return this.openPromise;
+    }
+    const epoch = this.lifecycleEpoch;
+    this.openEpoch = epoch;
+    const task = this.openInternal(context || this.boundContext, epoch);
+    this.openPromise = task;
     try {
-      await this.openPromise;
+      await task;
     } finally {
-      this.openPromise = undefined;
+      if (this.openPromise === task) {
+        this.openPromise = undefined;
+      }
     }
   }
 
-  private async openInternal(context?: common.Context): Promise<void> {
+  async ensureOpen(context?: common.Context): Promise<boolean> {
+    if (this.closed) return false;
+    if (context) this.boundContext = context;
+    if (this.store) return true;
+    if (!this.boundContext && !testRdbFactory) return false;
+    await this.open(this.boundContext);
+    return this.store !== undefined && !this.closed;
+  }
+
+  private async verifyCoreSchema(db: ArchiveRdbLike): Promise<boolean> {
+    try {
+      const rs = await db.querySql('SELECT 1 FROM archive_meta LIMIT 1');
+      rs.close();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private async readSchemaVersion(db: ArchiveRdbLike): Promise<number> {
+    try {
+      const rs = await db.querySql('PRAGMA user_version');
+      try {
+        return rs.goToFirstRow() ? rs.getLong(0) : 0;
+      } finally {
+        rs.close();
+      }
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  private async probeExistingFts5(db: ArchiveRdbLike): Promise<boolean> {
+    try {
+      const rs = await db.querySql(FTS_PROBE_QUERY, ['persona_fts_probe']);
+      rs.close();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  private async openInternal(context: common.Context | undefined, epoch: number): Promise<void> {
     let db: ArchiveRdbLike | undefined;
     if (testRdbFactory) {
       db = await testRdbFactory(this.name);
@@ -165,62 +258,103 @@ export class IndexedArchiveStore {
       db = rdb as Object as ArchiveRdbLike;
     }
     if (!db) return;
+    if (epoch !== this.lifecycleEpoch) {
+      try { await db.close(); } catch (err) {
+        const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+        console.warn('cleanup:archive_stale_open_close', typeof code === 'number' ? code : 0);
+      }
+      return;
+    }
 
+    let opened = false;
     try {
-      await db.executeSql('PRAGMA journal_mode=WAL');
-    } catch (_) {}
+      const schemaVersion = await this.readSchemaVersion(db);
+      if (epoch !== this.lifecycleEpoch) return;
 
-    await db.executeSql(
-      'CREATE TABLE IF NOT EXISTS archive_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)'
-    );
-    await db.executeSql(
-      'CREATE TABLE IF NOT EXISTS archive_conversations (' +
-        'scope TEXT NOT NULL, ' +
-        'id TEXT NOT NULL, ' +
-        'title TEXT NOT NULL, ' +
-        'summary TEXT NOT NULL, ' +
-        'updated_at INTEGER NOT NULL, ' +
-        'PRIMARY KEY(scope, id)' +
-      ')'
-    );
-    await db.executeSql(
-      'CREATE TABLE IF NOT EXISTS archive_messages (' +
-        'scope TEXT NOT NULL, ' +
-        'chat_key TEXT NOT NULL, ' +
-        'item_id TEXT NOT NULL, ' +
-        'role TEXT NOT NULL, ' +
-        'seq INTEGER NOT NULL, ' +
-        'body TEXT NOT NULL, ' +
-        'created_at INTEGER NOT NULL, ' +
-        'PRIMARY KEY(scope, chat_key, item_id)' +
-      ')'
-    );
-    await db.executeSql(
-      'CREATE TABLE IF NOT EXISTS archive_knowledge (' +
-        'scope TEXT NOT NULL, ' +
-        'kind TEXT NOT NULL, ' +
-        'item_id TEXT NOT NULL, ' +
-        'title TEXT NOT NULL, ' +
-        'body TEXT NOT NULL, ' +
-        'updated_at INTEGER NOT NULL, ' +
-        'PRIMARY KEY(scope, kind, item_id)' +
-      ')'
-    );
-    await db.executeSql(
-      'CREATE INDEX IF NOT EXISTS idx_archive_conv_scope_time ON archive_conversations(scope, updated_at)'
-    );
-    await db.executeSql(
-      'CREATE INDEX IF NOT EXISTS idx_archive_msg_scope_time ON archive_messages(scope, created_at, seq)'
-    );
-    await db.executeSql(
-      'CREATE INDEX IF NOT EXISTS idx_archive_know_scope_time ON archive_knowledge(scope, updated_at)'
-    );
+      const schemaReady = schemaVersion >= 1 && await this.verifyCoreSchema(db);
+      if (epoch !== this.lifecycleEpoch) return;
 
-    const persistedEpochs = await this.loadPersistedEpochs(db);
-    this.fts5Enabled = await this.probeFts5(db);
-    this.fts5Probed = true;
-    await this.flushPendingPurges(db, persistedEpochs);
-    this.store = db;
+      try {
+        await db.executeSql('PRAGMA journal_mode=WAL');
+      } catch (err) {
+        const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+        console.warn('archive:wal_mode', typeof code === 'number' ? code : 0);
+      }
+      if (epoch !== this.lifecycleEpoch) return;
+
+      if (!schemaReady) {
+        await db.executeSql(
+          'CREATE TABLE IF NOT EXISTS archive_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)'
+        );
+        await db.executeSql(
+          'CREATE TABLE IF NOT EXISTS archive_conversations (' +
+            'scope TEXT NOT NULL, ' +
+            'id TEXT NOT NULL, ' +
+            'title TEXT NOT NULL, ' +
+            'summary TEXT NOT NULL, ' +
+            'updated_at INTEGER NOT NULL, ' +
+            'PRIMARY KEY(scope, id)' +
+          ')'
+        );
+        await db.executeSql(
+          'CREATE TABLE IF NOT EXISTS archive_messages (' +
+            'scope TEXT NOT NULL, ' +
+            'chat_key TEXT NOT NULL, ' +
+            'item_id TEXT NOT NULL, ' +
+            'role TEXT NOT NULL, ' +
+            'seq INTEGER NOT NULL, ' +
+            'body TEXT NOT NULL, ' +
+            'created_at INTEGER NOT NULL, ' +
+            'PRIMARY KEY(scope, chat_key, item_id)' +
+          ')'
+        );
+        await db.executeSql(
+          'CREATE TABLE IF NOT EXISTS archive_knowledge (' +
+            'scope TEXT NOT NULL, ' +
+            'kind TEXT NOT NULL, ' +
+            'item_id TEXT NOT NULL, ' +
+            'title TEXT NOT NULL, ' +
+            'body TEXT NOT NULL, ' +
+            'updated_at INTEGER NOT NULL, ' +
+            'PRIMARY KEY(scope, kind, item_id)' +
+          ')'
+        );
+        await db.executeSql(
+          'CREATE INDEX IF NOT EXISTS idx_archive_conv_scope_time ON archive_conversations(scope, updated_at)'
+        );
+        await db.executeSql(
+          'CREATE INDEX IF NOT EXISTS idx_archive_msg_scope_time ON archive_messages(scope, created_at, seq)'
+        );
+        await db.executeSql(
+          'CREATE INDEX IF NOT EXISTS idx_archive_know_scope_time ON archive_knowledge(scope, updated_at)'
+        );
+        this.fts5Enabled = await this.probeFts5(db);
+        try {
+          await db.executeSql('PRAGMA user_version = 1');
+        } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('archive:schema_version_write', typeof code === 'number' ? code : 0);
+        }
+      } else {
+        this.fts5Enabled = (await this.probeExistingFts5(db)) || (await this.probeFts5(db));
+      }
+      if (epoch !== this.lifecycleEpoch) return;
+
+      const persistedEpochs = await this.loadPersistedEpochs(db);
+      if (epoch !== this.lifecycleEpoch) return;
+      this.fts5Probed = true;
+      await this.flushPendingPurges(db, persistedEpochs);
+      if (epoch !== this.lifecycleEpoch) return;
+      this.store = db;
+      opened = true;
+    } finally {
+      if (!opened) {
+        try { await db.close(); } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('cleanup:archive_failed_open_close', typeof code === 'number' ? code : 0);
+        }
+      }
+    }
   }
 
   private async loadPersistedEpochs(db: ArchiveRdbLike): Promise<Map<string, number>> {
@@ -454,13 +588,15 @@ export class IndexedArchiveStore {
   }
 
   async indexConversations(scope: string, rows: readonly ArchiveConversationInput[]): Promise<void> {
-    if (!this.store || !scope || rows.length === 0 || !this.isScopeCurrent(scope)) return;
+    if (!scope || rows.length === 0 || !this.isScopeCurrent(scope)) return;
+    if (!this.store && !(await this.ensureOpen())) return;
+    if (!this.store || !this.isScopeCurrent(scope)) return;
     const parsed = parseArchiveScope(scope);
     if (!parsed) return;
     const db = this.store;
     const captured = rows.slice(0, ARCHIVE_MAX_CONVERSATIONS_PER_HUB);
     await this.queue(async (): Promise<void> => {
-      if (!this.store || !this.isScopeCurrent(scope)) return;
+      if (this.store !== db || !this.isScopeCurrent(scope)) return;
       await this.runTransaction(db, async (): Promise<void> => {
         for (let i = 0; i < captured.length; i++) {
           const item = captured[i];
@@ -478,13 +614,15 @@ export class IndexedArchiveStore {
   }
 
   async indexMessages(scope: string, chatKey: string, rows: readonly ArchiveMessageInput[]): Promise<void> {
-    if (!this.store || !scope || !chatKey || rows.length === 0 || !this.isScopeCurrent(scope)) return;
+    if (!scope || !chatKey || rows.length === 0 || !this.isScopeCurrent(scope)) return;
+    if (!this.store && !(await this.ensureOpen())) return;
+    if (!this.store || !this.isScopeCurrent(scope)) return;
     const parsed = parseArchiveScope(scope);
     if (!parsed) return;
     const db = this.store;
     const captured = rows.slice(-ARCHIVE_MAX_MESSAGES_PER_HUB);
     await this.queue(async (): Promise<void> => {
-      if (!this.store || !this.isScopeCurrent(scope)) return;
+      if (this.store !== db || !this.isScopeCurrent(scope)) return;
       await this.runTransaction(db, async (): Promise<void> => {
         for (let i = 0; i < captured.length; i++) {
           const item = captured[i];
@@ -504,13 +642,15 @@ export class IndexedArchiveStore {
 
   async indexKnowledge(scope: string, kind: string, rows: readonly ArchiveKnowledgeInput[]): Promise<void> {
     const cleanKind = (kind || '').trim() || 'projects';
-    if (!this.store || !scope || rows.length === 0 || !this.isScopeCurrent(scope)) return;
+    if (!scope || rows.length === 0 || !this.isScopeCurrent(scope)) return;
+    if (!this.store && !(await this.ensureOpen())) return;
+    if (!this.store || !this.isScopeCurrent(scope)) return;
     const parsed = parseArchiveScope(scope);
     if (!parsed) return;
     const db = this.store;
     const captured = rows.slice(0, ARCHIVE_MAX_KNOWLEDGE_PER_HUB);
     await this.queue(async (): Promise<void> => {
-      if (!this.store || !this.isScopeCurrent(scope)) return;
+      if (this.store !== db || !this.isScopeCurrent(scope)) return;
       await this.runTransaction(db, async (): Promise<void> => {
         for (let i = 0; i < captured.length; i++) {
           const item = captured[i];
@@ -528,9 +668,11 @@ export class IndexedArchiveStore {
   }
 
   async search(scope: string, query: string, options?: ArchiveSearchOptions): Promise<ArchiveSearchHit[]> {
-    if (!this.store || !scope || !this.isScopeCurrent(scope)) return [];
+    if (!scope || !this.isScopeCurrent(scope)) return [];
     const tokens = tokenizeArchiveQuery(query);
     if (tokens.length === 0) return [];
+    if (!this.store && !(await this.ensureOpen())) return [];
+    if (!this.store || !this.isScopeCurrent(scope)) return [];
     const limit = options?.limit && options.limit > 0 ? Math.floor(options.limit) : ARCHIVE_DEFAULT_SEARCH_LIMIT;
     const allowedKinds = options?.kinds && options.kinds.length > 0
       ? new Set<ArchiveSearchKind>(options.kinds)
@@ -540,30 +682,41 @@ export class IndexedArchiveStore {
     if (!this.store || !this.isScopeCurrent(scope)) return [];
 
     const db = this.store;
-    let candidates: ArchiveSearchCandidate[] = [];
-    let usedFts = false;
+    return await this.trackRead(db, async (): Promise<ArchiveSearchHit[]> => {
+      let candidates: ArchiveSearchCandidate[] = [];
+      let usedFts = false;
 
-    if (this.fts5Enabled) {
-      const matchExpr = buildFts5MatchQuery(query);
-      if (matchExpr) {
-        try {
-          candidates = await this.queryFtsCandidates(db, scope, matchExpr, Math.max(limit * 3, 60), allowedKinds);
-          usedFts = candidates.length > 0 || !/[^\x00-\x7f]/.test(query);
-        } catch (_) {
-          this.fts5Enabled = false;
+      if (this.fts5Enabled) {
+        const matchExpr = buildFts5MatchQuery(query);
+        if (matchExpr) {
+          try {
+            candidates = await this.queryFtsCandidates(db, scope, matchExpr, Math.max(limit * 3, 60), allowedKinds);
+            if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+            usedFts = candidates.length > 0 || !/[^\x00-\x7f]/.test(query);
+          } catch (_) {
+            if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+            this.fts5Enabled = false;
+          }
         }
       }
-    }
 
-    if (!usedFts) {
-      const patterns = buildLikePatterns(query);
-      if (patterns.length > 0) {
-        candidates = await this.queryLikeFallbackCandidates(db, scope, patterns, Math.max(limit * 3, 60), allowedKinds);
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+
+      if (!usedFts) {
+        const patterns = buildLikePatterns(query);
+        if (patterns.length > 0) {
+          try {
+            candidates = await this.queryLikeFallbackCandidates(db, scope, patterns, Math.max(limit * 3, 60), allowedKinds);
+          } catch (err) {
+            if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+            throw err as Error;
+          }
+        }
       }
-    }
 
-    if (!this.isScopeCurrent(scope)) return [];
-    return rankArchiveHits(candidates, query, limit);
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
+      return rankArchiveHits(candidates, query, limit);
+    });
   }
 
   private async queryFtsCandidates(
@@ -615,6 +768,7 @@ export class IndexedArchiveStore {
 
     const candidates: ArchiveSearchCandidate[] = [];
     for (let i = 0; i < rawRows.length; i++) {
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
       const r = rawRows[i];
       let timestamp = 0;
       let role: string | undefined = undefined;
@@ -644,6 +798,7 @@ export class IndexedArchiveStore {
         } finally {
           metaRs.close();
         }
+        if (this.store !== db || !this.isScopeCurrent(scope)) return [];
         const convTitle = await this.lookupConversationTitle(db, scope, r.chatKey);
         if (convTitle) title = convTitle;
       } else if (r.kind === 'knowledge') {
@@ -726,6 +881,7 @@ export class IndexedArchiveStore {
     }
 
     if (!allowedKinds || allowedKinds.has('message')) {
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
       const clauses: string[] = [];
       const args: Array<relationalStore.ValueType> = [scope];
       for (let i = 0; i < patterns.length; i++) {
@@ -742,6 +898,7 @@ export class IndexedArchiveStore {
       const titleCache = new Map<string, string>();
       try {
         while (rs.goToNextRow()) {
+          if (this.store !== db || !this.isScopeCurrent(scope)) return [];
           const chatKey = rs.getString(0);
           let title = titleCache.get(chatKey);
           if (title === undefined) {
@@ -766,6 +923,7 @@ export class IndexedArchiveStore {
     }
 
     if (!allowedKinds || allowedKinds.has('knowledge')) {
+      if (this.store !== db || !this.isScopeCurrent(scope)) return [];
       const clauses: string[] = [];
       const args: Array<relationalStore.ValueType> = [scope];
       for (let i = 0; i < patterns.length; i++) {
@@ -836,16 +994,35 @@ export class IndexedArchiveStore {
     const nextEpoch = this.hubEpoch(clean) + 1;
     this.hubEpochs.set(clean, nextEpoch);
     this.pendingPurges.add(clean);
-    if (!this.store && this.openPromise) {
-      try {
-        await this.openPromise;
-      } catch (_) {}
+    if (!this.store) {
+      if (this.boundContext !== undefined) {
+        let opened = false;
+        try {
+          opened = await this.ensureOpen();
+        } catch (_) {
+          throw new Error('archive_unavailable');
+        }
+        if (!opened || !this.store) {
+          throw new Error('archive_unavailable');
+        }
+      } else if (this.openPromise) {
+        try {
+          await this.openPromise;
+        } catch (err) {
+          const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+          console.warn('archive:purge_wait_open', typeof code === 'number' ? code : 0);
+        }
+      }
     }
     if (!this.store) return;
 
     const db = this.store;
     await this.queue(async (): Promise<void> => {
-      if (this.store !== db || !this.pendingPurges.has(clean)) return;
+      if (this.store !== db) {
+        if (this.pendingPurges.has(clean)) throw new Error('archive_unavailable');
+        return;
+      }
+      if (!this.pendingPurges.has(clean)) return;
       this.pendingPurges.delete(clean);
       try {
         await this.deleteHubRows(db, clean, this.hubEpoch(clean));
@@ -861,11 +1038,30 @@ export class IndexedArchiveStore {
   }
 
   async close(): Promise<void> {
-    await this.writeQueue;
-    if (this.store) {
-      await this.store.close();
-      this.store = undefined;
+    const closeEpoch = ++this.lifecycleEpoch;
+    this.closed = true;
+    const existingStore = this.store;
+    this.store = undefined;
+    const pendingOpen = this.openPromise;
+    this.openPromise = undefined;
+    if (pendingOpen) {
+      try { await pendingOpen; } catch (err) {
+        const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
+        console.warn('cleanup:archive_close_wait_open', typeof code === 'number' ? code : 0);
+      }
     }
-    this.fts5Probed = false;
+    await this.writeQueue;
+    if (existingStore) {
+      while (true) {
+        const activeReads = this.activeReadsByDb.get(existingStore);
+        if (!activeReads || activeReads.size === 0) break;
+        await Promise.all(Array.from(activeReads.values()));
+      }
+      await existingStore.close();
+    }
+    if (this.lifecycleEpoch === closeEpoch) {
+      this.fts5Probed = false;
+      this.fts5Enabled = false;
+    }
   }
 }

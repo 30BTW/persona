@@ -53,9 +53,10 @@ type Service struct {
 	maxRequestBytes int64
 
 	// now and the waits are fixed in production; tests set them.
-	now             func() time.Time
-	livePrepareWait time.Duration
-	liveEndWait     time.Duration
+	now                  func() time.Time
+	livePrepareWait      time.Duration
+	liveEndWait          time.Duration
+	beforeIdleSweepClose func()
 
 	// activeMu guards admission, the quiesce gate and the active set together.
 	// Checking quiesce and registering an activity under the same lock closes

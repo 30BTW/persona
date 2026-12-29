@@ -164,6 +164,7 @@ struct OverviewComputersTile: View {
         case .critical: Theme.danger
         case .warning: Theme.caution
         case .offline: Color.secondary
+        case .timeout: Theme.cautionText
         }
     }
 
@@ -172,11 +173,14 @@ struct OverviewComputersTile: View {
         case .critical: Theme.danger
         case .warning: Theme.cautionText
         case .offline: Color.secondary
+        case .timeout: Theme.cautionText
         }
     }
 
     private static func exceptionLabel(_ item: ResourcesFleetException) -> String {
         switch item.level {
+        case .timeout:
+            return String(localized: "Timed out")
         case .offline:
             return String(localized: "Offline [Machine Entity be1b4f]")
         case .critical:

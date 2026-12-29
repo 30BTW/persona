@@ -81,6 +81,15 @@ class ParsePullRequestTests(unittest.TestCase):
             with self.subTest(head=bad_head), self.assertRaises(WatchError):
                 pr_watch_events.parse_pull_request(body, sign(body), "pull_request", SECRET, {"example/one"})
 
+    def test_non_ascii_signature_raises_watch_error(self):
+        body = json.dumps({
+            "action": "opened",
+            "repository": {"full_name": "example/one"},
+            "pull_request": {"number": 7, "head": {"sha": SHA}},
+        }).encode()
+        with self.assertRaisesRegex(WatchError, "invalid webhook signature"):
+            pr_watch_events.parse_pull_request(body, "sha256=caf\u00e9", "pull_request", SECRET, {"example/one"})
+
 
 class EventsHttpTests(unittest.TestCase):
     def start_events(self):
@@ -158,6 +167,58 @@ class EventsHttpTests(unittest.TestCase):
         self.assertEqual(status, 204)
         self.assertEqual(response_body, b"")
         self.assertEqual(enqueued, [("example/one", 42, SHA, "webhook")])
+
+    def test_non_ascii_signature_header_returns_well_framed_403(self):
+        port, enqueued, logs = self.start_events()
+        body = json.dumps({"action": "opened"}).encode()
+        payload = (
+            f"POST /github HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{port}\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            f"Connection: close\r\n"
+            f"X-GitHub-Event: pull_request\r\n"
+        ).encode("ascii") + b"X-Hub-Signature-256: sha256=\xe9\r\n\r\n" + body
+        chunks = []
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
+            conn.sendall(payload)
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        status, headers, response_body = parse_http_response(b"".join(chunks))
+        self.assertEqual(status, 403)
+        self.assertIn("content-length", headers)
+        self.assertEqual(len(response_body), int(headers["content-length"]))
+        self.assertEqual(enqueued, [])
+        self.assertTrue(any("invalid webhook signature" in entry for entry in logs), logs)
+
+    def test_truncated_body_returns_403_with_truncated_reason(self):
+        port, enqueued, logs = self.start_events()
+        body = b'{"action":'
+        payload = (
+            f"POST /github HTTP/1.1\r\n"
+            f"Host: 127.0.0.1:{port}\r\n"
+            f"Content-Length: 200\r\n"
+            f"Connection: close\r\n"
+            f"X-GitHub-Event: pull_request\r\n"
+            f"X-Hub-Signature-256: {sign(body)}\r\n\r\n"
+        ).encode("ascii") + body
+        chunks = []
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
+            conn.sendall(payload)
+            conn.shutdown(socket.SHUT_WR)
+            while True:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+        status, headers, response_body = parse_http_response(b"".join(chunks))
+        self.assertEqual(status, 403)
+        self.assertIn("content-length", headers)
+        self.assertEqual(len(response_body), int(headers["content-length"]))
+        self.assertEqual(enqueued, [])
+        self.assertTrue(any("truncated webhook body" in entry for entry in logs), logs)
 
 
 if __name__ == "__main__":

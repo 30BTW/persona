@@ -275,7 +275,7 @@ struct MachineDetailView: View {
         return VStack(alignment: .leading, spacing: Theme.Space.m) {
             heading("Agent", count: machine.online ? sessions.count : nil)
             if sessions.isEmpty {
-                Text(machine.online ? String(localized: "No agents running [Machine Detail View 658973]") : String(localized: "Machine offline. Its agents appear once it connects."))
+                Text(machine.online ? String(localized: "No agents running [Machine Detail View 658973]") : NodeHealth.connectionTimedOut(machine) ? String(localized: "Connection timed out") : String(localized: "Machine offline. Its agents appear once it connects."))
                     .font(Theme.Font.secondary).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .card(padding: 14)
@@ -445,7 +445,7 @@ struct MachineDetailView: View {
             heading(String(localized: "Launcher"), count: machine.online && !launchers.isEmpty ? launchers.count : nil)
             VStack(alignment: .leading, spacing: 0) {
                 if !machine.online {
-                    Text("Machine offline. Shown once it connects.").font(Theme.Font.secondary).foregroundStyle(.secondary).padding(.vertical, Theme.Space.s)
+                    Text(NodeHealth.connectionTimedOut(machine) ? String(localized: "Connection timed out") : String(localized: "Machine offline. Shown once it connects.")).font(Theme.Font.secondary).foregroundStyle(.secondary).padding(.vertical, Theme.Space.s)
                 } else if let launcherError, launchers.isEmpty {
                     Label(launcherError, systemImage: Theme.Icon.error).font(Theme.Font.caption).foregroundStyle(Theme.danger)
                         .padding(.vertical, Theme.Space.s)

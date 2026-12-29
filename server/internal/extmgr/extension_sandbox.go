@@ -41,19 +41,18 @@ type sandboxSettings struct {
 	// Seeded: the extensions installed before sandboxes were recorded off, once.
 	Seeded bool `json:"seeded"`
 	// On is the owner's choice per extension; one not in it follows the default.
-	On map[string]bool `json:"on,omitempty"`
+	On sandbox.Choices `json:"on,omitempty"`
 }
 
 // extensionSandboxes is the hub's side: the choices, the proxy.
 type extensionSandboxes struct {
 	mu       sync.Mutex
+	initMu   sync.Mutex // serializes lazy egress proxy startup so transient failures can retry
 	save     sync.Mutex // one write of the settings at a time, of the newest (saveSandboxes)
 	settings sandboxSettings
 	// allow are the hosts the owner allowed, by extension storage key (extension_egress_allow.go).
-	allow    map[string][]AllowedHost
-	proxy    *egress.Proxy
-	proxyErr error
-	once     sync.Once
+	allow map[string][]AllowedHost
+	proxy *egress.Proxy
 	// noDefault: nothing is sandboxed unless switched on (the package's tests, whose test programs live outside their
 	// packages).
 	noDefault bool
@@ -112,15 +111,9 @@ func (ps *extensions) loadSandboxes(ctx context.Context) {
 	if sb.settings.Seeded {
 		return
 	}
-	if sb.settings.On == nil {
-		sb.settings.On = map[string]bool{}
-	}
 	for _, p := range ps.reg.List() {
-		if p.Record.Source == extension.SourceInstalled && sandboxApplies(p) {
-			if _, ok := sb.settings.On[p.Record.StorageKey()]; !ok {
-				sb.settings.On[p.Record.StorageKey()] = false
-				ps.logf("extension %s: installed before sandboxes, keeps running without one (personad extension sandbox %s on)", p.Record.ID, p.Record.ID)
-			}
+		if p.Record.Source == extension.SourceInstalled && sandboxApplies(p) && sb.settings.On.Seed(p.Record.StorageKey()) {
+			ps.logf("extension %s: installed before sandboxes, keeps running without one (personad extension sandbox %s on)", p.Record.ID, p.Record.ID)
 		}
 	}
 	sb.settings.Seeded = true
@@ -134,48 +127,46 @@ func sandboxApplies(p *extension.Extension) bool {
 }
 
 // sandboxOf is whether p runs in a sandbox, and why.
+func (ps *extensions) sandboxActive(ctx context.Context, p *extension.Extension) bool {
+	st := ps.sandboxOf(ctx, p)
+	return st.applies && st.Enabled && st.Active
+}
+
 func (ps *extensions) sandboxOf(ctx context.Context, p *extension.Extension) sandboxState {
-	if p != nil && p.Manifest.Runtime.IsDeno() {
-		st := sandboxState{applies: true, SandboxView: SandboxView{Enabled: true, Default: true}}
+	if p == nil || !p.Manifest.Runtime.IsDeno() && !sandboxApplies(p) {
+		return sandboxState{}
+	}
+	st := sandboxState{applies: true, SandboxView: SandboxView{OwnerAllowed: ps.ownerHosts(p.Record.StorageKey())}}
+	if px := ps.sandboxes.proxyIfStarted(); px != nil {
+		st.Egress = px.Stats(p.Record.ID)
+	}
+	if p.Manifest.Runtime.IsDeno() {
+		st.Enabled, st.Default = true, true
 		sup, retry := ps.sourceSupportSoon()
-		development, err := sup.development, sup.err
-		st.Active, st.retry = err == nil, retry
-		if development {
+		st.Active, st.retry = sup.err == nil, retry
+		if sup.development {
 			st.Detail = "DEVELOPMENT_ONLY_RESOURCE_FALLBACK: " + i18n.T(ps.h.contextLang(ctx), "extension-source.development_resources")
 		}
-		if err != nil {
+		if sup.err != nil {
 			st.Why = i18n.T(ps.h.contextLang(ctx), "extension-status.sandbox_unavailable")
 			if retry != nil {
 				st.Why = i18n.T(ps.h.contextLang(ctx), "hub-extension_sandbox.start_retrying", i18n.Args{"why": st.Why})
 			}
-			st.Detail = err.Error()
+			st.Detail = sup.err.Error()
 		}
-		if px := ps.sandboxes.proxyIfStarted(); px != nil {
-			st.Egress = px.Stats(p.Record.ID)
-		}
-		st.OwnerAllowed = ps.ownerHosts(p.Record.StorageKey())
 		return st
 	}
-	if !sandboxApplies(p) {
-		return sandboxState{}
-	}
-	st := sandboxState{applies: true}
+
 	st.Trusted = p.Record.Source == extension.SourceBuiltin || ps.fromTrustedMarket(ctx, p)
-	st.Default = !st.Trusted && !ps.sandboxes.noDefault
 	ps.sandboxes.mu.Lock()
-	on, chosen := ps.sandboxes.settings.On[p.Record.StorageKey()]
+	st.Default, st.Chosen, st.Enabled = ps.sandboxes.settings.On.Resolve(p.Record.StorageKey(), !st.Trusted && !ps.sandboxes.noDefault)
 	ps.sandboxes.mu.Unlock()
-	st.Enabled, st.Chosen = st.Default, chosen
-	if chosen {
-		st.Enabled = on
-	}
 	if st.Enabled {
 		sup, retry := ps.sandboxSupportSoon()
 		st.Active, st.support, st.retry = sup.Available(), sup, retry
 		if !st.Active {
 			l := ps.h.contextLang(ctx)
-			_, detail := i18n.ExtensionFailureText(l, sup.Why, "extension-status.sandbox_unavailable")
-			st.Detail = detail
+			_, st.Detail = i18n.ExtensionFailureText(l, sup.Why, "extension-status.sandbox_unavailable")
 			key := "hub-extension_sandbox.start_blocked"
 			if retry != nil {
 				key = "hub-extension_sandbox.start_retrying"
@@ -183,10 +174,6 @@ func (ps *extensions) sandboxOf(ctx context.Context, p *extension.Extension) san
 			st.Why = i18n.T(l, key, i18n.Args{"why": i18n.ExtensionStatusText(l, sup.Why)})
 		}
 	}
-	if px := ps.sandboxes.proxyIfStarted(); px != nil {
-		st.Egress = px.Stats(p.Record.ID)
-	}
-	st.OwnerAllowed = ps.ownerHosts(p.Record.StorageKey())
 	return st
 }
 
@@ -207,55 +194,55 @@ func (sb *extensionSandboxes) proxyIfStarted() *egress.Proxy {
 // egress is the hub's egress proxy, started the first time an extension needs it.
 func (ps *extensions) egress() (*egress.Proxy, error) {
 	sb := &ps.sandboxes
-	sb.once.Do(func() {
-		hubAddr := "127.0.0.1:18660" // only a manager-less caller (tests); a manager always resolves it below
-		if ps.h != nil {
-			// The same single entry hubURL() hands the extension: the hub beside a child manager, or this manager's
-			// own relay for a service/external one. There is no listen-derived fallback here: a hub.json copied into
-			// a separate service's directory does not mean its loopback has the hub. The relay is an http loopback
-			// origin even when Options.HubURL is https on another host/port; egress dials that origin directly.
-			hub, err := ps.hubURL()
-			if err == nil {
-				var u *url.URL
-				u, err = url.Parse(hub)
-				if err == nil && u.Scheme == "http" && u.Host != "" {
-					hubAddr = u.Host
-				} else {
-					err = errors.New("the hub's API entry is not an http origin with a host")
-				}
-			}
-			if err != nil {
-				sb.mu.Lock()
-				sb.proxyErr = err
-				sb.mu.Unlock()
-				return
-			}
-		}
-		px := &egress.Proxy{HubAddr: hubAddr, Logf: ps.logf}
-		if ps.h != nil && ps.h.cfg != nil {
-			px.DoH = func() string { return strings.TrimSpace(ps.h.cfg.ExtensionEgress.DoH) }
-		}
-		if ps.stats != nil { // the admin UI's counts (extension_metrics.go)
-			stats := ps.stats
-			px.OnDecision = func(ext, _ string, allowed bool) {
-				name := "egress.denied"
-				if allowed {
-					name = "egress.allowed"
-				}
-				stats.of(ext).Count(name, 1)
-			}
-		}
-		err := px.Start()
-		sb.mu.Lock()
+	if px := sb.proxyIfStarted(); px != nil {
+		return px, nil
+	}
+	sb.initMu.Lock()
+	defer sb.initMu.Unlock()
+	if px := sb.proxyIfStarted(); px != nil {
+		return px, nil
+	}
+	hubAddr := "127.0.0.1:18660" // only a manager-less caller (tests); a manager always resolves it below
+	if ps.h != nil {
+		// The same single entry hubURL() hands the extension: the hub beside a child manager, or this manager's
+		// own relay for a service/external one. There is no listen-derived fallback here: a hub.json copied into
+		// a separate service's directory does not mean its loopback has the hub. The relay is an http loopback
+		// origin even when Options.HubURL is https on another host/port; egress dials that origin directly.
+		hub, err := ps.hubURL()
 		if err == nil {
-			sb.proxy = px
+			var u *url.URL
+			u, err = url.Parse(hub)
+			if err == nil && u.Scheme == "http" && u.Host != "" {
+				hubAddr = u.Host
+			} else {
+				err = errors.New("the hub's API entry is not an http origin with a host")
+			}
 		}
-		sb.proxyErr = err
-		sb.mu.Unlock()
-	})
+		if err != nil {
+			return nil, err
+		}
+	}
+	px := &egress.Proxy{HubAddr: hubAddr, Logf: ps.logf}
+	if ps.h != nil && ps.h.cfg != nil {
+		px.DoH = func() string { return strings.TrimSpace(ps.h.cfg.ExtensionEgress.DoH) }
+	}
+	if ps.stats != nil { // the admin UI's counts (extension_metrics.go)
+		stats := ps.stats
+		px.OnDecision = func(ext, _ string, allowed bool) {
+			name := "egress.denied"
+			if allowed {
+				name = "egress.allowed"
+			}
+			stats.of(ext).Count(name, 1)
+		}
+	}
+	if err := px.Start(); err != nil {
+		return nil, err
+	}
 	sb.mu.Lock()
-	defer sb.mu.Unlock()
-	return sb.proxy, sb.proxyErr
+	sb.proxy = px
+	sb.mu.Unlock()
+	return px, nil
 }
 
 // settingsTargets are the addresses extension id's settings name now that its granted permissions.network lets it
@@ -275,10 +262,7 @@ func (ps *extensions) settingsTargets(id string) []egress.Target {
 // settingsMoved: extension id's settings changed; a running program reaches the address they name now, and no longer
 // the one before (its restart registers anew too).
 func (ps *extensions) settingsMoved(id string) {
-	ps.sandboxes.mu.Lock()
-	px := ps.sandboxes.proxy
-	ps.sandboxes.mu.Unlock()
-	if px != nil {
+	if px := ps.sandboxes.proxyIfStarted(); px != nil {
 		px.SetTargets(id, ps.settingsTargets(id))
 	}
 }
@@ -300,17 +284,10 @@ func (ps *extensions) forgetSandbox(ctx context.Context, id string) {
 	sb.save.Lock()
 	sb.mu.Lock()
 	_, ok := sb.settings.On[id]
-	var out sandboxSettings
-	hasStore := ok && ps.h != nil && ps.h.store != nil
-	if ok {
-		delete(sb.settings.On, id)
-		if hasStore {
-			out = sb.settings
-			out.On = maps.Clone(sb.settings.On)
-		}
-	}
+	delete(sb.settings.On, id)
+	out := sandboxSettings{sb.settings.Seeded, maps.Clone(sb.settings.On)}
 	sb.mu.Unlock()
-	if hasStore {
+	if ok && ps.h != nil && ps.h.store != nil {
 		if err := ps.h.store.PutSetting(ctx, extensionSandboxKey, out); err != nil {
 			ps.logf("extensions: sandbox settings: %v", err)
 		}
@@ -331,25 +308,12 @@ func (ps *extensions) setSandbox(ctx context.Context, p *extension.Extension, on
 	if ps.h == nil || ps.h.store == nil {
 		return i18n.Err("hub-extension_sandbox.no_database")
 	}
-	key := p.Record.StorageKey()
 	sb := &ps.sandboxes
 	sb.save.Lock()
 	sb.mu.Lock()
-	candidate := sb.settings
-	candidate.On = maps.Clone(sb.settings.On)
-	if candidate.On == nil {
-		candidate.On = map[string]bool{}
-	}
-	if on == nil {
-		delete(candidate.On, key)
-	} else {
-		candidate.On[key] = *on
-	}
-	candidate.Seeded = true
-	out := candidate
-	out.On = maps.Clone(candidate.On)
+	candidate := sandboxSettings{true, sb.settings.On.Change(p.Record.StorageKey(), on)}
 	sb.mu.Unlock()
-	if err := ps.h.store.PutSetting(ctx, extensionSandboxKey, out); err != nil {
+	if err := ps.h.store.PutSetting(ctx, extensionSandboxKey, sandboxSettings{true, maps.Clone(candidate.On)}); err != nil {
 		sb.save.Unlock()
 		return err
 	}
@@ -455,7 +419,7 @@ func (ps *extensions) confine(ctx context.Context, p *extension.Extension, hp *h
 			}
 		}
 		plan := sandbox.Plan{ID: id, Command: command, Args: args, Pkg: pkg, Data: data, Run: run, Tools: tools, MachineTools: machineTools,
-			MemoryMB: limits.MemoryMB, CPUPercent: limits.CPUPercent, OOMScoreAdj: s.OOMScoreAdj, Scope: sup.Scope, Env: os.Environ()}
+			MemoryMB: limits.MemoryMB, CPUPercent: limits.CPUPercent, OOMScoreAdj: s.OOMScoreAdj, Scope: sup.Scope, Env: os.Environ(), AllowedSockets: ps.h.sandboxSockets(id)}
 		if runtime.GOOS == "darwin" {
 			plan.ProxyURL = proxyURL
 			// Checked again at every start, so a path changed since (a link moved, a folder made writable) is caught.

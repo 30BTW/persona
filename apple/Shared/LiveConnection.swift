@@ -62,6 +62,8 @@ nonisolated enum ServerEvent: Sendable {
     /// Personal agent sessions (the gateway's agent-bridge, hub/agents.go) that changed: `<source>:<sessionKey>` ids, empty
     /// for "something changed, re-pull the list".
     case agents(sessionIDs: [String])
+    /// Personal agent list preferences changed (`PUT /api/v1/agents/prefs`, hide/unhide): clients re-read `GET /api/v1/agents/prefs`.
+    case agentsPrefs
     /// The unified inbox changed (hub/inbox.go): pull it.
     case inbox
     /// The Fleet Live Activity's content changed (hub/liveactivity.go).
@@ -417,8 +419,7 @@ nonisolated enum ServerEvent: Sendable {
             return .messaging(source: source, conversations: e.conversations ?? [], settingsChanged: e.settingsChanged ?? false,
                               account: e.account?.string ?? e.account?.int.map(String.init))
         case "agents": return .agents(sessionIDs: e.sessionIDs ?? [])
-        // the list prefs changed on another device: a non-session id wakes only the lists, which re-pull the prefs
-        case "agents.prefs": return .agents(sessionIDs: ["agents.prefs"])
+        case "agents.prefs": return .agentsPrefs
         case "inbox": return .inbox
         case "todos": return .todos
         case "assistant_saved_prompts": return .savedPrompts(manager: e.manager?.string)
@@ -541,7 +542,7 @@ nonisolated extension ServerEvent {
         case .sessionsDelta(let machine, let upsert, let remove):
             return .sessionsDelta(machineID: machine, upsert: upsert.map { var s = $0; s.group = group; return s }, remove: remove)
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
-        case .sessionsList, .hello, .featuresChanged, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
+        case .sessionsList, .hello, .featuresChanged, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .agentsPrefs, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
              .webBundleRevoked, .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .assistantSidebar, .modelProfile,
              .conversationTopics, .textLookupChanged, .navigation, .uiPlacementsChanged, .readSettings: return self
@@ -678,8 +679,6 @@ final class LiveConnection {
     /// This connection's hello resumed the hub's broadcast stream (`resumed: true`): it replays what this app missed,
     /// so nothing needs fetching again (AppModel.didConnect). Set before `onConnected`.
     @ObservationIgnored private(set) var resumed = false
-    /// Only this connection's authenticated hello may enable canonical outbound contracts.
-    private(set) var personaContracts = false
     /// The send receipts this connection's authenticated hello vouches for (docs/protocol/protocol.md "Message feedback
     /// (#5258)"): none until it comes, and none again as soon as the socket drops, another opens or the credential
     /// changes. A receipt of a kind it does not vouch for is dropped here, before `onEvent`. Observed, so what offers
@@ -778,7 +777,6 @@ final class LiveConnection {
     }
 
     func disconnect() {
-        personaContracts = false
         trust(.untrusted)
         generation += 1
         cancelRoute()
@@ -838,7 +836,6 @@ final class LiveConnection {
         task = nil
         local?.close()
         local = nil
-        personaContracts = false
         trust(.untrusted)
         endDrop()
         stalled = false
@@ -923,7 +920,6 @@ final class LiveConnection {
     private func open(replacing reason: LinkSwitch.Reason = .config) {
         guard let config, !suspended else { return }
         if state == .connected, drop == nil, switching == nil { switching = LinkSwitch(at: .now, reason: reason) }
-        personaContracts = false
         trust(.untrusted)
         generation += 1
         cancelRoute()
@@ -1237,7 +1233,6 @@ final class LiveConnection {
         guard gen == generation else { return }
         if config?.isDemo != true { DevProbe.socket(.dropped) }
         let attempt = state != .connected // not a drop: this attempt never connected
-        personaContracts = false
         trust(.untrusted)
         if closeCode == .policyViolation, let compat = HubCompat(errorCode: closeReason?.trimmingCharacters(in: .whitespacesAndNewlines)) {
             recordIncompatibility(compat, message: incompatibleMessage)
@@ -1305,9 +1300,8 @@ final class LiveConnection {
         })
     }
 
-    /// This socket's authenticated hello: what it may send under the canonical contracts, and which receipts to trust.
+    /// This socket's authenticated hello: which receipts to trust.
     private func heard(_ hello: HubHello) {
-        personaContracts = hello.features.contains(HubNaming.feature)
         trust(hello.sendReceipts)
     }
 

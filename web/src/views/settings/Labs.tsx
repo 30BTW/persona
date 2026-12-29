@@ -32,7 +32,6 @@ import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights
 import { mainContextMenuLabsSource } from "../../lib/labs-main-context-menu";
 import { normalizeVisualAnswersDensity, visualAnswersLabsSource } from "../../lib/labs-visual-answers";
 import { healthMainChatLabsSource } from "../../lib/labs-health-main-chat";
-import { healthStrengthAtlasLabsSource } from "../../lib/labs-health-strength-atlas";
 import { useChosenManager, useKnownDefault, useShownManager, sameManager } from "../../lib/manager-choice";
 import { resolveFeaturePlacement, settledAdvancedFeatureIds } from "../../lib/settings/feature-targets";
 import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
@@ -438,7 +437,6 @@ function LabCards({
     meeting_auto_join: anchored("meeting-auto-join-lab", form(meetingAutoJoin)),
     online_meetings: anchored("online-meetings-lab", form(onlineMeetings)),
     readable_work_rows: manager && anchored("readable-work-rows-lab", form(readableWorkRowsLabsSource(manager))),
-    health_strength_atlas: healthManager && form(healthStrengthAtlasLabsSource(healthManager)),
     health_main_chat: healthManager && anchored("health-main-chat-lab",
       form(healthMainChatLabsSource(healthManager))),
     terminal_local_output: form(terminalLocalOutput, { fieldBadge: badge(TERMINAL_LOCAL_OUTPUT_LABS_ID, TERMINAL_LOCAL_OUTPUT_FIELD) }),
@@ -513,7 +511,7 @@ function LabCards({
     knowledge: ["project_workspace", "kb_topic_tree"],
     automation: ["collaboration_workspace", "covered_by_task", "review_report", "compaction_single_editor"],
     agents: ["agents_highlights", "terminal_local_output", "workflow_phase_bars"],
-    integrations: ["meeting_auto_join", "online_meetings", "health_main_chat", "health_strength_atlas"],
+    integrations: ["meeting_auto_join", "online_meetings", "health_main_chat"],
   };
   return (
     <>

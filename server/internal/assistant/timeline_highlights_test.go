@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/saved"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -813,7 +814,7 @@ func TestTimelineHighlightsStrictDecisionAndNeedsYouRules(t *testing.T) {
 			MirrorOf: "ix_child_orig", CreatedAt: t0.Add(250*time.Minute + 5*time.Second),
 		}},
 		"ix_routed": {
-			route: &askRoute{},
+			route: cardroute.Ask("", "", nil, nil, time.Time{}),
 			ix: proto.Interaction{
 				ID: "ix_routed", MachineID: "server", SessionID: "main-sup", Kind: proto.IxQuestion,
 				ToolName: "ask_user", CreatedAt: t0.Add(260*time.Minute + 5*time.Second),

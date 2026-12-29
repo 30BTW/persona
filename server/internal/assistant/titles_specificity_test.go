@@ -504,6 +504,6 @@ func titleTestExchange(user, assistant string) []proto.Item {
 }
 
 func testStoredTitle(s *Service, id string) string {
-	titles, _ := s.conversationTitles()
-	return titles[id].title
+	titles, _ := s.titles.Snapshot()
+	return titles[id].Title()
 }

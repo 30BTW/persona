@@ -465,17 +465,46 @@ func (n *Driver) NoteCodexQueued(sessionID, home, threadID, clientID string, sou
 }
 
 func (n *Driver) MarkCodexQueuedConsumed(sessionID, clientID string) {
-	if n == nil {
+	if n == nil || sessionID == "" || clientID == "" {
 		return
 	}
-	n.codexWithdrawals.MarkConsumed(sessionID, clientID, time.Now())
+	now := time.Now()
+	n.codexWithdrawals.MarkConsumed(sessionID, clientID, now)
+	rec, changed, matchedLine := n.echoes.markQueuedConsumed(sessionID, clientID, now)
+	if changed && !matchedLine {
+		n.notifyEcho(sessionID, clientID, rec)
+		n.notifySessionsSoon()
+	}
 }
 
 func (n *Driver) MarkCodexQueuedWithdrawn(sessionID, clientID string) bool {
+	return n.markCodexQueuedWithdrawn(sessionID, clientID, nil)
+}
+
+func (n *Driver) markCodexQueuedWithdrawn(sessionID, clientID string, commit func(time.Time) bool) bool {
 	if n == nil || sessionID == "" || clientID == "" {
 		return false
 	}
 	now := time.Now()
+	if commit != nil {
+		if n.echoMatchedLine(sessionID, clientID) {
+			n.codexWithdrawals.DropTracking(sessionID, clientID)
+			return false
+		}
+		if !commit(now) {
+			return false
+		}
+		rec, marked, matchedLine := n.echoes.markQueuedWithdrawn(sessionID, clientID, now)
+		if matchedLine {
+			n.codexWithdrawals.DropTracking(sessionID, clientID)
+			return false
+		}
+		if marked {
+			n.notifyEcho(sessionID, clientID, rec)
+		}
+		n.notifySessionsSoon()
+		return true
+	}
 	rec, marked, matchedLine := n.echoes.markQueuedWithdrawn(sessionID, clientID, now)
 	if matchedLine {
 		n.codexWithdrawals.DropTracking(sessionID, clientID)
@@ -503,7 +532,7 @@ func (n *Driver) ObserveCodexQueueSnapshot(sessionID, home, threadID string, cli
 			n.codexQueuedItemInTranscript,
 			n.codexQueuedItemStillQueued,
 			n.echoMatchedLine,
-			func(sid, cid string) { n.MarkCodexQueuedWithdrawn(sid, cid) },
+			func(sid, cid string, commit func(time.Time) bool) { n.markCodexQueuedWithdrawn(sid, cid, commit) },
 		)
 	}
 }
@@ -516,7 +545,7 @@ func (n *Driver) echoMatchedLine(sessionID, clientID string) bool {
 func (n *Driver) codexQueuedItemInTranscript(sessionID, clientID string) (inTranscript, alreadyWithdrawn, readable bool) {
 	fromEcho := func() (inT, withdrawn, decided bool) {
 		if rec, ok := n.echoes.record(sessionID, clientID); ok {
-			if rec.line != "" {
+			if rec.line != "" || !rec.consumed.IsZero() {
 				return true, false, true
 			}
 			if !rec.withdrawn.IsZero() {

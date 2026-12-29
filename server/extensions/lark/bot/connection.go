@@ -117,14 +117,36 @@ func (c *connection) runOnce(ctx context.Context) error {
 	defer ws.CloseNow()
 	ws.SetReadLimit(maxCombinedBytes)
 
+	return c.serveConn(ctx, ws, int32(serviceID), endpoint.ClientConfig.PingInterval)
+}
+
+type wsTransport interface {
+	Read(context.Context) (websocket.MessageType, []byte, error)
+	Write(context.Context, websocket.MessageType, []byte) error
+}
+
+func (c *connection) serveConn(ctx context.Context, ws wsTransport, serviceID int32, initialPing int) error {
 	c.mu.Lock()
 	clear(c.parts)
 	c.partBytes = 0
-	c.setPingLocked(endpoint.ClientConfig.PingInterval)
+	if c.cfg.pingInterval > 0 {
+		c.ping = c.cfg.pingInterval
+	} else {
+		c.ping = defaultPing
+	}
+	c.setPingLocked(initialPing)
 	c.mu.Unlock()
 
 	cctx, stop := context.WithCancel(ctx)
 	defer stop()
+
+	pingChanged := make(chan struct{}, 1)
+	notifyPingChanged := func() {
+		select {
+		case pingChanged <- struct{}{}:
+		default:
+		}
+	}
 
 	var writeMu sync.Mutex
 	writeFrame := func(f *botcodec.Frame) error {
@@ -140,11 +162,9 @@ func (c *connection) runOnce(ctx context.Context) error {
 	go func() {
 		defer wg.Done()
 		for {
-			c.mu.Lock()
-			pingEvery := c.ping
-			c.mu.Unlock()
+			sentAt := time.Now()
 			ping := &botcodec.Frame{
-				Service: int32(serviceID), Method: botcodec.FrameControl,
+				Service: serviceID, Method: botcodec.FrameControl,
 				Headers: []botcodec.Header{{Key: "type", Value: "ping"}},
 			}
 			if err := writeFrame(ping); err != nil {
@@ -152,12 +172,8 @@ func (c *connection) runOnce(ctx context.Context) error {
 				return
 			}
 			c.sweep()
-			timer := time.NewTimer(pingEvery)
-			select {
-			case <-cctx.Done():
-				timer.Stop()
+			if !waitNextPing(cctx, sentAt, time.Now, c.pingInterval, pingChanged) {
 				return
-			case <-timer.C:
 			}
 		}
 	}()
@@ -168,9 +184,7 @@ func (c *connection) runOnce(ctx context.Context) error {
 	}()
 
 	for {
-		c.mu.Lock()
-		pingEvery := c.ping
-		c.mu.Unlock()
+		pingEvery := c.pingInterval()
 		rctx, rcancel := context.WithTimeout(cctx, 2*pingEvery+pongGrace)
 		typ, data, err := ws.Read(rctx)
 		rcancel()
@@ -195,8 +209,11 @@ func (c *connection) runOnce(ctx context.Context) error {
 				}
 				if json.Unmarshal(f.Payload, &cfg) == nil {
 					c.mu.Lock()
-					c.setPingLocked(cfg.PingInterval)
+					changed := c.setPingLocked(cfg.PingInterval)
 					c.mu.Unlock()
+					if changed {
+						notifyPingChanged()
+					}
 				}
 			}
 		case botcodec.FrameData:
@@ -218,6 +235,58 @@ func (c *connection) runOnce(ctx context.Context) error {
 			start := c.cfg.now()
 			data, handlerErr := c.handle(cctx, payload)
 			c.answer(cctx, writeFrame, f, data, handlerErr, c.cfg.now().Sub(start))
+		}
+	}
+}
+
+func (c *connection) pingInterval() time.Duration {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ping
+}
+
+func nextPingWait(sentAt, now time.Time, interval time.Duration) time.Duration {
+	if interval <= 0 {
+		return 0
+	}
+	elapsed := now.Sub(sentAt)
+	if elapsed < 0 {
+		return interval
+	}
+	if elapsed >= interval {
+		return 0
+	}
+	return interval - elapsed
+}
+
+func waitNextPing(ctx context.Context, sentAt time.Time, now func() time.Time, interval func() time.Duration, changed <-chan struct{}) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	remain := nextPingWait(sentAt, now(), interval())
+	if remain <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(remain)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return ctx.Err() == nil
+		case <-changed:
+			remain = nextPingWait(sentAt, now(), interval())
+			if remain <= 0 {
+				return ctx.Err() == nil
+			}
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			timer.Reset(remain)
 		}
 	}
 }
@@ -245,17 +314,22 @@ func (c *connection) answer(ctx context.Context, writeFrame func(*botcodec.Frame
 	}
 }
 
-func (c *connection) setPingLocked(seconds int) {
+func (c *connection) setPingLocked(seconds int) bool {
 	if c.cfg.pingInterval > 0 {
+		changed := c.ping != c.cfg.pingInterval
 		c.ping = c.cfg.pingInterval
-		return
+		return changed
 	}
 	if seconds <= 0 {
-		return
+		return false
 	}
 	d := time.Duration(seconds) * time.Second
 	d = max(min(d, maxPing), minPing)
+	if c.ping == d {
+		return false
+	}
 	c.ping = d
+	return true
 }
 
 // validateEndpoint ensures the WebSocket URL stays on the app's API origin: https requires wss and a host

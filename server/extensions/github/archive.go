@@ -376,19 +376,19 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 // no further.
 func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time, me string, partial *wire.ArchivePartial) (out []wire.ArchiveMessage, upTo time.Time, whole bool, err error) {
 	repo, n := it.Repo(), it.Number
-	add := func(id string, u User, at time.Time, text string) {
+	add := func(id string, u User, app *wire.GitHubApp, at time.Time, text string) {
 		text = strings.TrimSpace(text)
 		if !at.After(after) || text == "" {
 			return
 		}
-		out = append(out, archiveTextLine(id, u, at, text, me))
+		out = append(out, archiveTextLine(id, u, app, at, text, me))
 	}
-	comment := func(id string, u User, created, updated time.Time, text string) {
+	comment := func(id string, u User, app *wire.GitHubApp, created, updated time.Time, text string) {
 		if updated.After(created) {
-			add(revisionID(id, updated), u, updated, "[edit:"+id+"] "+text)
+			add(revisionID(id, updated), u, app, updated, "[edit:"+id+"] "+text)
 			return
 		}
-		add(id, u, created, text)
+		add(id, u, app, created, text)
 	}
 	var cut time.Time // the earliest end of a list read in part, among those past after
 	end := func(last time.Time) {
@@ -396,7 +396,7 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 			cut = last
 		}
 	}
-	add("body", it.User, it.CreatedAt, description(it))
+	add("body", it.User, it.PerformedViaGitHubApp, it.CreatedAt, description(it))
 
 	since := ""
 	if !after.IsZero() {
@@ -407,7 +407,7 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 		return nil, after, false, err
 	}
 	for _, cm := range cs {
-		comment(fmt.Sprint("c", cm.ID), cm.User, cm.CreatedAt, cm.UpdatedAt, cm.Body)
+		comment(fmt.Sprint("c", cm.ID), cm.User, cm.PerformedViaGitHubApp, cm.CreatedAt, cm.UpdatedAt, cm.Body)
 	}
 	if more && len(cs) > 0 {
 		if !cs[len(cs)-1].CreatedAt.After(after) {
@@ -431,19 +431,20 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 			if b := strings.TrimSpace(r.Body); b != "" {
 				text += "：" + b
 			}
-			add(fmt.Sprint("r", r.ID), r.User, r.SubmittedAt, text)
+			add(fmt.Sprint("r", r.ID), r.User, r.PerformedViaGitHubApp, r.SubmittedAt, text)
 		}
 		if more && len(rs) > 0 {
 			end(rs[len(rs)-1].SubmittedAt)
 		}
 		type inline struct {
-			ID        int64     `json:"id"`
-			User      User      `json:"user"`
-			Body      string    `json:"body"`
-			Path      string    `json:"path"`
-			Line      *int      `json:"line"`
-			CreatedAt time.Time `json:"created_at"`
-			UpdatedAt time.Time `json:"updated_at"`
+			ID                    int64           `json:"id"`
+			User                  User            `json:"user"`
+			PerformedViaGitHubApp *wire.GitHubApp `json:"performed_via_github_app,omitempty"`
+			Body                  string          `json:"body"`
+			Path                  string          `json:"path"`
+			Line                  *int            `json:"line"`
+			CreatedAt             time.Time       `json:"created_at"`
+			UpdatedAt             time.Time       `json:"updated_at"`
 		}
 		ics, more, err := archivePages[inline](c, ctx, fmt.Sprintf("/repos/%s/pulls/%d/comments?per_page=100%s", repo, n, since), &partial.InlinePages, partial.InlineTail)
 		if err != nil {
@@ -455,7 +456,7 @@ func (c *Archive) threadMessages(ctx context.Context, it Issue, after time.Time,
 			if ic.Line != nil {
 				where += fmt.Sprintf(":%d", *ic.Line)
 			}
-			comment(fmt.Sprint("i", ic.ID), ic.User, ic.CreatedAt, ic.UpdatedAt, "（"+where+"）"+ic.Body)
+			comment(fmt.Sprint("i", ic.ID), ic.User, ic.PerformedViaGitHubApp, ic.CreatedAt, ic.UpdatedAt, "（"+where+"）"+ic.Body)
 		}
 		if more && len(ics) > 0 {
 			if !ics[len(ics)-1].CreatedAt.After(after) {

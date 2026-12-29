@@ -133,10 +133,16 @@ func (a *app) stories(ctx context.Context, list string, n int, refresh bool) (li
 		return listing{}, errBadAnswer
 	}
 	ids = dedupPositiveIDs(ids)
+	if n < 0 {
+		n = 0
+	}
 	if len(ids) > n {
 		ids = ids[:n]
 	}
 	items, missed := a.items(ctx, ids, refresh)
+	if err := ctx.Err(); err != nil {
+		return listing{}, requestError(err)
+	}
 	l := listing{at: rd.at, stale: rd.stale, missed: missed}
 	for _, it := range items {
 		if !it.gone() {
@@ -144,7 +150,7 @@ func (a *app) stories(ctx context.Context, list string, n int, refresh bool) (li
 			l.at, l.stale = older(l.at, l.stale, it)
 		}
 	}
-	if len(ids) > 0 && missed == len(ids) && ctx.Err() == nil {
+	if len(ids) > 0 && missed == len(ids) {
 		return listing{}, errors.New("no story of the list could be read")
 	}
 	return l, nil
@@ -153,12 +159,18 @@ func (a *app) stories(ctx context.Context, list string, n int, refresh bool) (li
 // items reads ids at once (the site's gate keeps it to a few requests at a time), in their order; missed counts the
 // ones that could not be read, deleted ones aside.
 func (a *app) items(ctx context.Context, ids []int64, refresh bool) ([]item, int) {
+	if len(ids) == 0 {
+		return nil, 0
+	}
 	got := make([]*item, len(ids))
 	var wg sync.WaitGroup
 	for i, id := range ids {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			if ctx.Err() != nil {
+				return
+			}
 			if it, err := a.item(ctx, id, refresh); err == nil {
 				got[i] = &it
 			} else if errors.Is(err, errNotFound) {
@@ -228,11 +240,17 @@ func (a *app) thread(ctx context.Context, id int64, comments int, refresh bool) 
 		return th, nil
 	}
 	// Read a few more than asked: some are deleted or dead.
+	if comments < 0 {
+		comments = 0
+	}
 	kids := dedupPositiveIDs(st.Kids)
 	if want := comments + comments/2; len(kids) > want {
 		kids = kids[:want]
 	}
 	all, missed := a.items(ctx, kids, refresh)
+	if err := ctx.Err(); err != nil {
+		return thread{}, requestError(err)
+	}
 	th.missed = missed
 	for _, c := range all {
 		if !c.gone() && len(th.comments) < comments {
@@ -320,6 +338,9 @@ func nonEmpty(xs []string) []string {
 
 // clip shortens s to n characters, with an ellipsis; leading spaces (a code line's indentation) stay.
 func clip(s string, n int) string {
+	if n <= 0 {
+		return ""
+	}
 	if utf8.RuneCountInString(s) <= n {
 		return s
 	}

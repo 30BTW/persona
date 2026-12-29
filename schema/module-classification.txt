@@ -209,6 +209,7 @@ go server/internal/assistant/cardburst core
 go server/internal/assistant/cardburst/integration core
 go server/internal/assistant/cardpolicy core
 go server/internal/assistant/cardpolicy/cardledger core
+go server/internal/assistant/conversation/cardroute core
 go server/internal/assistant/cardreceipt core
 go server/internal/assistant/cardreport core
 go server/internal/assistant/channelimages core
@@ -233,6 +234,7 @@ go server/internal/assistant/convattention core
 go server/internal/assistant/conversation/archive core
 go server/internal/assistant/conversation/mainchat core
 go server/internal/assistant/conversation/relay core
+go server/internal/assistant/conversation/titles core
 go server/internal/assistant/conversationhistory core
 go server/internal/assistant/conversationtopics core
 go server/internal/assistant/conversationtopics/conversationtopicsadapt core
@@ -591,6 +593,8 @@ go server/internal/assistant/supervisors/supervisionstore core
 go server/internal/assistant/supervisors/supervisorsadapt core
 go server/internal/assistant/swarmboard core
 go server/internal/assistant/task core
+go server/internal/assistant/task/acceptance core
+go server/internal/assistant/task/acceptance/acceptancetest core
 go server/internal/assistant/task/afterwake core
 go server/internal/assistant/task/events core
 go server/internal/assistant/task/events/eventsadapt core
@@ -1142,6 +1146,7 @@ go server/internal/quotacli core
 go server/internal/readonlycmd core
 go server/internal/readonlycmd/readonlywire core
 go server/internal/recordingcli core
+go server/internal/recordinghost recording
 go server/internal/recordingwire core
 go server/internal/recordingspeakers core
 go server/internal/recordingspeakers/recordingspeakersadapt core

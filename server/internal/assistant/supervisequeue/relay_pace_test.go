@@ -7,9 +7,11 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -43,7 +45,7 @@ func refusal(code string) error {
 
 // hub is the manager's side of the rules: what is queued and what everybody was told, with the parts that a restart loses.
 type hub struct {
-	fails    map[string]int
+	tries    relay.Attempts[string]
 	backoff  map[string]time.Duration // by message
 	setup    supervisequeue.SetupTracker
 	offline  supervisequeue.OfflineTracker
@@ -64,10 +66,17 @@ func (h *hub) waits(conv, from string) bool {
 
 // next is what follows for the message id after a refusal with code.
 func (h *hub) next(conv, id, code string, queued, now time.Time) (end string, delay time.Duration) {
+	return h.nextOf(conv, id, code, classOf(code), queued, now)
+}
+
+func (h *hub) nextOf(conv, id, code string, failure int, queued, now time.Time) (end string, delay time.Duration) {
+	_, final := supervisequeue.PermanentRPCError(refusal(code))
+	relay.NewDelivery[string, any](&sync.Mutex{}, nil, &h.tries, nil, time.Now).Refused(conv, id, final, func(finals int, mended bool, _ time.Duration, _ time.Time) {
+		end, delay = h.holds().Next(finals, mended, conv, refusal(code), failure, 3, queued, retryBase, h.backoff[id], now)
+	})
 	if h.backoff == nil {
 		h.backoff = map[string]time.Duration{}
 	}
-	end, delay = h.holds().Next(&h.fails, conv, id, refusal(code), classOf(code), 3, queued, retryBase, h.backoff[id], now)
 	h.backoff[id] = delay
 	return end, delay
 }
@@ -148,14 +157,13 @@ func TestPaceOfEveryRefusal(t *testing.T) {
 		h := &hub{queues: map[string][]queuedMessage{"chat": {{id: "1", from: "lead", tool: "conversation_send", queued: start}}}}
 		got, now := pace{none, none, none, 0}, start
 		for now.Sub(start) < 72*time.Hour {
-			end, own := h.holds().Next(&h.fails, "chat", "1", refusal(code), supervisequeue.FailureNotNow, 3, start, retryBase, h.backoff["1"], now)
+			end, own := h.nextOf("chat", "1", code, supervisequeue.FailureNotNow, start, now)
 			if end != "" {
 				if got.end = now.Sub(start); end != supervisequeue.CodeExpired {
 					t.Errorf("%s: ends with %s", code, end)
 				}
 				break
 			}
-			h.backoff = map[string]time.Duration{"1": own}
 			wait, owner, senders, about := h.fail("chat", "box", "1", code, now)
 			wait = max(wait, own, retryBase) // the drain's own
 			if owner > 0 {
@@ -392,7 +400,7 @@ func TestHeldQueuesTellEverybodyOnce(t *testing.T) {
 					for key := range state[name].senders {
 						told = told || strings.HasPrefix(key, from+" ")
 					}
-					if told = told && h.waits(name, from); supervisequeue.Holding(h.notified, name, from, h.queues[name], queuedMessage.sentBy) != told {
+					if told = told && h.waits(name, from); supervisequeue.Holding(h.holds(), name, from, h.queues[name], queuedMessage.sentBy) != told {
 						rt.Fatalf("%s was told that its messages wait at %s, where one does: %v; notified %v", from, name, told, h.notified)
 					}
 				}
@@ -615,18 +623,17 @@ func TestSenderOfAMessageThatWasTried(t *testing.T) {
 	type message = db.RelayMessage[struct{}, struct{}]
 	for name, tc := range map[string]struct {
 		msg     message
-		doubted map[string]time.Time
+		inDoubt bool
 		want    bool
 	}{
 		"never tried":         {msg: message{}},
 		"tried":               {msg: message{TriedAt: at}, want: true},
 		"in doubt":            {msg: message{DoubtedAt: at}, want: true},
 		"queued there":        {msg: message{DeliveryQueued: true}, want: true},
-		"in doubt, kept here": {doubted: map[string]time.Time{"1": at}, want: true},
-		"another in doubt":    {doubted: map[string]time.Time{"2": at}},
+		"in doubt, kept here": {inDoubt: true, want: true},
 	} {
 		tc.msg.From, tc.msg.Tool, tc.msg.At = "lead", "conversation_send", at
-		if got := supervisequeue.SenderOf("1", &tc.msg, tc.doubted); got != supervisequeue.SentBy("1", "lead", "conversation_send", tc.want, at) {
+		if got := supervisequeue.SenderOf("1", &tc.msg, tc.inDoubt); got != supervisequeue.SentBy("1", "lead", "conversation_send", tc.want, at) {
 			t.Errorf("%s: %+v, want it may be there: %v", name, got, tc.want)
 		}
 	}

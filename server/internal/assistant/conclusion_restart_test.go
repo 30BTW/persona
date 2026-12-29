@@ -91,7 +91,7 @@ func assertConclusionAfterRestart(ctx context.Context, t *testing.T, database *d
 	if todo.ID == "" || todo.DoneAt == nil || todo.DoneBy != db.DoneByReview || !supervisorVerified(todo) {
 		t.Fatalf("the accepted completion did not survive: id=%q done=%v by=%q", todo.ID, todo.DoneAt, todo.DoneBy)
 	}
-	_, askRecovered := s.askCopy(todo.ID)
+	_, askRecovered := s.accept.Ask(todo.ID)
 	s.retryAcceptance(todo.DoneAt.Add(10 * time.Minute))
 	_, sweepKeys := lark.sent()
 	reviewTask(t, s, todo.ID, map[string]any{

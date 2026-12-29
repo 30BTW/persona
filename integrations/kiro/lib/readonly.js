@@ -53,15 +53,33 @@ function pathOf(env, name) {
   return { root, file }
 }
 
+function assertRealDirChain(root, { create = false } = {}) {
+  const kiroDir = dirname(root)
+  for (const dir of [kiroDir, root]) {
+    const st = lstatSync(dir, { throwIfNoEntry: false })
+    if (st) {
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new Error('agents directory is not a directory')
+      }
+      continue
+    }
+    if (!create) return false
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const created = lstatSync(dir)
+    if (created.isSymbolicLink() || !created.isDirectory()) {
+      throw new Error('agents directory is not a directory')
+    }
+  }
+  return true
+}
+
 // Writes the agent if it is missing or differs, otherwise marks it used. Throws readonly_unsupported.
 export function ensureReadonlyAgent({ env, name, now = Date.now() }) {
   try {
     const { root, file } = pathOf(env, name)
-    mkdirSync(root, { recursive: true, mode: 0o700 })
-    const rootSt = lstatSync(root)
-    if (rootSt.isSymbolicLink() || !rootSt.isDirectory()) throw new Error('agents directory is not a directory')
+    assertRealDirChain(root, { create: true })
     const st = lstatSync(file, { throwIfNoEntry: false })
-    if (st && (st.isSymbolicLink() || !st.isFile())) throw new Error('unexpected entry at the agent path')
+    if (st && (st.isSymbolicLink() || !st.isFile() || st.nlink > 1)) throw new Error('unexpected entry at the agent path')
     const content = JSON.stringify(readonlyAgentConfig(name), null, 2) + '\n'
     let current
     try { current = readFileSync(file, 'utf8') } catch {}
@@ -85,9 +103,10 @@ export function ensureReadonlyAgent({ env, name, now = Date.now() }) {
 
 export function removeReadonlyAgent({ env, name }) {
   try {
-    const { file } = pathOf(env, name)
+    const { root, file } = pathOf(env, name)
+    if (!assertRealDirChain(root)) return
     const st = lstatSync(file, { throwIfNoEntry: false })
-    if (st && !st.isDirectory()) rmSync(file, { force: true })
+    if (st && !st.isSymbolicLink() && st.isFile()) rmSync(file, { force: true })
   } catch {}
 }
 
@@ -96,9 +115,8 @@ export function sweepReadonlyAgents({ env, activeNames = new Set(), now = Date.n
   const removed = []
   let entries
   try {
-    const root = agentsDirOf(env)
-    const st = lstatSync(root, { throwIfNoEntry: false })
-    if (!st || st.isSymbolicLink() || !st.isDirectory()) return removed
+    const root = resolve(agentsDirOf(env))
+    if (!assertRealDirChain(root)) return removed
     entries = readdirSync(root, { withFileTypes: true }).map((entry) => ({ entry, path: join(root, entry.name) }))
   } catch {
     return removed

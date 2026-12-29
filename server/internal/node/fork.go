@@ -470,19 +470,13 @@ func (n *Node) forkOnRuntime(ctx context.Context, h *runtimeConn, source proto.S
 			if branch == nil {
 				branch = &proto.Session{SessionID: out.ID}
 			}
-			forkEvidence := readonlyStartEvidence{enforce: forkStrict, sandbox: forkSandbox, dispatch: st.DispatchReadonly}
-			startParams := runtimeStartParams{Cwd: firstNonEmpty(st.Cwd, source.Cwd), Launcher: firstNonEmpty(st.Launcher, source.Launcher), Model: firstNonEmpty(st.Model, source.Model), Effort: firstNonEmpty(st.ModelEffort, source.Effort), PermissionMode: st.AppMode, EnforceReadonly: forkEvidence.enforce}
+			forkEvidence := acceptedStart{runtime: runtimeextras.ReadonlyRuntimeBinding(forkStrict, h.id()), sandbox: forkSandbox, dispatch: forkStrict || st.DispatchReadonly}
+			startParams := runtimeStartParams{Cwd: firstNonEmpty(st.Cwd, source.Cwd), Launcher: firstNonEmpty(st.Launcher, source.Launcher), Model: firstNonEmpty(st.Model, source.Model), Effort: firstNonEmpty(st.ModelEffort, source.Effort), PermissionMode: st.AppMode, EnforceReadonly: forkStrict}
 			n.recordAgyRuntimeStart(h, branch, startParams, forkEvidence)
 			n.recordRuntimeStart(h, branch, startParams, "", forkEvidence)
 			n.applySessionBoundaryConstraints(out.ID, n.sessionBoundaryConstraints(source.SessionID))
 			if st.RemoteAgent && n.state != nil {
-				n.state.update(out.ID, func(forked *sessionState) bool {
-					if forked.RemoteAgent {
-						return false
-					}
-					forked.RemoteAgent = true
-					return true
-				})
+				n.state.acceptRemote(out.ID)
 			}
 		}
 	}

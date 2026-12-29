@@ -148,6 +148,7 @@ export struct ImageAnnotationEditor {
   private pixelHeight: number = 0;
   private mounted: boolean = false;
   private decodeTicket: number = 0;
+  private exportSeq: number = 0;
 
   private draftMark: AnnotationMark | undefined = undefined;
   private cropDrag: ActiveCropDrag | undefined = undefined;
@@ -186,8 +187,10 @@ export struct ImageAnnotationEditor {
     this.eraserCursor = undefined;
     this.eraseBeforeState = undefined;
     this.decodeTicket++;
+    this.exportSeq++;
+    this.exporting = false;
     this.pixelsReady = false;
-    this.pixels?.release();
+    try { Promise.resolve(this.pixels?.release()).catch(() => {}); } catch (_) {}
     this.pixels = undefined;
     this.pixelWidth = 0;
     this.pixelHeight = 0;
@@ -195,6 +198,8 @@ export struct ImageAnnotationEditor {
 
   @Monitor('sourceBytes') sourceChanged(): void {
     if (!this.mounted) return;
+    this.exportSeq++;
+    this.exporting = false;
     this.state = this.initialState ? cloneAnnotationState(this.initialState) : createInitialAnnotationState();
     this.history.clear();
     this.syncHistoryFlags();
@@ -215,7 +220,7 @@ export struct ImageAnnotationEditor {
     this.pixels = undefined;
     this.pixelWidth = 0;
     this.pixelHeight = 0;
-    oldPixels?.release();
+    try { Promise.resolve(oldPixels?.release()).catch(() => {}); } catch (_) {}
 
     if (!this.sourceBytes || this.sourceBytes.byteLength <= 0) {
       if (ticket === this.decodeTicket && this.mounted) {
@@ -242,7 +247,7 @@ export struct ImageAnnotationEditor {
         desiredSize: { width: targetW, height: targetH }
       });
       if (!this.mounted || ticket !== this.decodeTicket) {
-        await decoded.release();
+        try { await decoded.release(); } catch (_) {}
         return;
       }
       this.pixels = decoded;
@@ -257,7 +262,9 @@ export struct ImageAnnotationEditor {
         this.loadFailed = true;
       }
     } finally {
-      await source?.release();
+      if (source) {
+        try { await source.release(); } catch (_) {}
+      }
     }
   }
 
@@ -1237,14 +1244,17 @@ export struct ImageAnnotationEditor {
     offscreen.restore();
 
     const outPixels = offscreen.getPixelMap(0, 0, outW, outH);
-    const packer = image.createImagePacker();
+    let packer: image.ImagePacker | undefined = undefined;
     try {
+      packer = image.createImagePacker();
       const pngBytes = await packer.packToData(outPixels, { format: 'image/png', quality: 100 });
       if (!pngBytes || pngBytes.byteLength <= 0) throw new Error('image_export_failed');
       return pngBytes;
     } finally {
-      await packer.release();
-      await outPixels.release();
+      if (packer) {
+        try { await packer.release(); } catch (_) {}
+      }
+      try { await outPixels.release(); } catch (_) {}
     }
   }
 
@@ -1254,16 +1264,21 @@ export struct ImageAnnotationEditor {
   }
 
   private async shareAction(): Promise<void> {
-    if (!this.pixels || this.exporting) return;
+    if (!this.mounted || !this.pixels || this.exporting) return;
     const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
     if (!host) return;
+    const ticket = this.decodeTicket;
+    const seq = ++this.exportSeq;
+    const isCurrent = (): boolean => this.mounted && ticket === this.decodeTicket && seq === this.exportSeq;
     this.exporting = true;
     let tempPath = '';
     let shared = false;
     try {
       const pngBytes = await this.renderExportPng();
+      if (!isCurrent()) return;
       const dir = host.cacheDir + '/annotated-share';
       if (!(await fileIo.access(dir))) await fileIo.mkdir(dir, true);
+      if (!isCurrent()) return;
       tempPath = dir + '/' + util.generateRandomUUID() + '.png';
       const file = await fileIo.open(tempPath, fileIo.OpenMode.CREATE | fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.TRUNC);
       try {
@@ -1274,6 +1289,7 @@ export struct ImageAnnotationEditor {
           console.warn('cleanup:annotation_close', typeof code === 'number' ? code : 0);
         }
       }
+      if (!isCurrent()) return;
       const sharedData = new systemShare.SharedData({
         utd: uniformTypeDescriptor.UniformDataType.PNG,
         uri: fileUri.getUriFromPath(tempPath)
@@ -1281,33 +1297,39 @@ export struct ImageAnnotationEditor {
       await new systemShare.ShareController(sharedData).show(host, {});
       shared = true;
     } catch (_) {
-      toastCenter.error(tr('image_editor_export_failed'));
+      if (isCurrent()) toastCenter.error(tr('image_editor_export_failed'));
     } finally {
       if (!shared && tempPath) {
         try { await fileIo.unlink(tempPath); } catch (_) {}
       }
-      if (this.mounted) this.exporting = false;
+      if (this.mounted && seq === this.exportSeq) this.exporting = false;
     }
   }
 
   private async doneAction(): Promise<void> {
-    if (!this.pixels || this.exporting) return;
+    if (!this.mounted || !this.pixels || this.exporting) return;
     const uiContext = this.getUIContext();
     const outName = this.outputFileName();
+    const ticket = this.decodeTicket;
+    const seq = ++this.exportSeq;
+    const isCurrent = (): boolean => this.mounted && ticket === this.decodeTicket && seq === this.exportSeq;
     this.exporting = true;
     let pngBytes: ArrayBuffer | undefined = undefined;
     try {
       pngBytes = await this.renderExportPng();
+      if (!isCurrent()) return;
       Haptics.success();
     } catch (_) {
-      toastCenter.error(tr('image_editor_export_failed'));
+      if (isCurrent()) toastCenter.error(tr('image_editor_export_failed'));
     } finally {
-      if (this.mounted) this.exporting = false;
+      if (this.mounted && seq === this.exportSeq) this.exporting = false;
     }
-    if (!pngBytes || !this.mounted) return;
+    if (!pngBytes || !isCurrent()) return;
     const exportedBytes = pngBytes;
     uiContext.runScopedTask(() => {
-      this.onDone(exportedBytes, 'image/png', outName);
+      if (isCurrent()) {
+        this.onDone(exportedBytes, 'image/png', outName);
+      }
     });
   }
 

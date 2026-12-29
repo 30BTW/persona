@@ -122,7 +122,11 @@ func (a *app) status() map[string]any {
 	}
 	out := map[string]any{"state": state, "account": "Readeck 本地阅读库"}
 	if a.lastErr != nil {
-		out["error"] = clipText(a.lastErr.Error(), 200)
+		token := ""
+		if a.client != nil {
+			token = a.client.token
+		}
+		out["error"] = clipText(redactSecrets(a.lastErr.Error(), token), 200)
 		switch {
 		case errors.Is(a.lastErr, errToken):
 			out["state"] = "not_signed_in"

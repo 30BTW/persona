@@ -29,7 +29,7 @@ struct ExtensionOperationsTests {
 
     private static let catalog = #"""
     {"markets":[{"id":"m1","spec":"https://plugins.example.com/","name":"Example","has_token":false}],
-     "plugins":[{"market":"m1","id":"example-calendar","name":"Example 日历","version":"0.9.0"}]}
+     "extensions":[{"market":"m1","id":"example-calendar","name":"Example 日历","version":"0.9.0"}]}
     """#
     private static let preview = #"""
     {"preview_id":"pv1","manifest":{"id":"example-calendar","name":"Example 日历","version":"0.9.0"},"permissions":[],
@@ -56,8 +56,8 @@ struct ExtensionOperationsTests {
         #expect(op.steps[0].fraction == 0.25 && op.current?.id == "download")
         #expect(ExtensionOperationText.progress(op) == "第 1 步，共 3 步" && ExtensionOperationText.title(op) == "正在安装")
         #expect(ExtensionOperationText.detail(op.steps[0])?.contains("/") == true)
-        // Old names, a state and a step this app does not know.
-        let odd = try decode(#"{"id":"x","plugin":"p","state":"paused","steps":[{"id":"teleport","state":"queued"}]}"#)
+        // An unknown state and a step this app does not know.
+        let odd = try decode(#"{"id":"x","extension":"p","state":"paused","steps":[{"id":"teleport","state":"queued"}]}"#)
         #expect(odd.extensionID == "p" && odd.state == .running && odd.steps[0].state == .running)
         #expect(ExtensionOperationText.step("teleport", kind: .install) == "teleport")
         #expect(ExtensionOperationStep(id: "download", state: .running, bytes: 1).fraction == nil, "no total: a bar that cannot say how far")
@@ -89,10 +89,10 @@ struct ExtensionOperationsTests {
 
     @Test func anExplicitDefaultPageFollowsAnUnscopedOperationPush() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/operations", json: #"{"operations":["# + Self.op("running") + "]}")
-        hub.on("POST", "/api/v1/plugins/-/operations/op1/retry",
+        hub.on("GET", "/api/v1/extensions/-/operations", json: #"{"operations":["# + Self.op("running") + "]}")
+        hub.on("POST", "/api/v1/extensions/-/operations/op1/retry",
                json: #"{"operation":"# + Self.op("running", id: "op2", updated: "2026-11-06T08:00:07Z") + "}")
-        hub.on("GET", "/api/v1/plugins/-/operations/op2", json: Self.op("succeeded", id: "op2", updated: "2026-11-06T08:00:08Z"))
+        hub.on("GET", "/api/v1/extensions/-/operations/op2", json: Self.op("succeeded", id: "op2", updated: "2026-11-06T08:00:08Z"))
         let ops = store(hub, stepped: true)
 
         await ops.reload(manager: "assistant")
@@ -118,9 +118,9 @@ struct ExtensionOperationsTests {
         let failed = try #require(ops.operation(for: "example-calendar", manager: "assistant"))
         let end = try await ops.retry(failed)
         #expect(end.state == .succeeded)
-        #expect(hub.sent("POST", "/api/v1/plugins/-/operations/op1/retry").first?.headers[APIClient.managerHeader] == "assistant",
+        #expect(hub.sent("POST", "/api/v1/extensions/-/operations/op1/retry").first?.headers[APIClient.managerHeader] == "assistant",
                 "canonical storage does not remove Retry's request header")
-        #expect(hub.sent("GET", "/api/v1/plugins/-/operations/op2").first?.headers[APIClient.managerHeader] == "assistant",
+        #expect(hub.sent("GET", "/api/v1/extensions/-/operations/op2").first?.headers[APIClient.managerHeader] == "assistant",
                 "Follow keeps the explicitly routed default assistant too")
         #expect(ops.operation(for: "example-calendar")?.id == "op2")
         #expect(ops.operation(for: "example-calendar", manager: "work")?.state == .running)
@@ -128,7 +128,7 @@ struct ExtensionOperationsTests {
 
     @Test func aMovedDefaultPageFollowsItsCanonicalNilPush() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/operations", json: #"{"operations":["# + Self.op("running") + "]}")
+        hub.on("GET", "/api/v1/extensions/-/operations", json: #"{"operations":["# + Self.op("running") + "]}")
         let ops = store(hub, stepped: true, defaultID: { "m-2" })
 
         await ops.reload(manager: "m-2")
@@ -150,8 +150,8 @@ struct ExtensionOperationsTests {
     @Test func aDefaultChangeDuringFollowStillObservesTheTerminalState() async throws {
         let hub = FakeHub()
         var defaultID: String? = "assistant"
-        hub.on("POST", "/api/v1/plugins/-/catalog/preview", json: #"{"operation":"# + Self.op("running") + "}")
-        hub.on("GET", "/api/v1/plugins/-/operations/op1") { _ in
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview", json: #"{"operation":"# + Self.op("running") + "}")
+        hub.on("GET", "/api/v1/extensions/-/operations/op1") { _ in
             defaultID = "work"
             return Data(Self.op("succeeded", updated: "2026-11-06T08:00:06Z").utf8)
         }
@@ -163,7 +163,7 @@ struct ExtensionOperationsTests {
         #expect(end.state == .succeeded)
         #expect(end.manager == "assistant", "completion keeps the request's original manager")
         #expect(ops.operation(for: "example-calendar", manager: "assistant")?.state == .succeeded)
-        let reads = hub.sent("GET", "/api/v1/plugins/-/operations/op1")
+        let reads = hub.sent("GET", "/api/v1/extensions/-/operations/op1")
         #expect(reads.count == 1, "the terminal reread completes without another polling burst")
         #expect(reads.first?.headers[APIClient.managerHeader] == "assistant")
     }
@@ -172,18 +172,18 @@ struct ExtensionOperationsTests {
         let hub = FakeHub()
         var previewBody: JSONValue?
         var installBody: JSONValue?
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog)
-        hub.on("POST", "/api/v1/plugins/-/catalog/preview") { req in
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog)
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview") { req in
             previewBody = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             return Data((#"{"operation":"# + Self.op("running", step: "download") + "}").utf8)
         }
-        hub.on("GET", "/api/v1/plugins/-/operations/op1") { _ in
+        hub.on("GET", "/api/v1/extensions/-/operations/op1") { _ in
             let waiting = Self.op("needs_consent", step: "consent", updated: "2026-11-06T08:00:06Z", previewID: "pv1")
             return Data((String(waiting.dropLast()) + #","preview":"# + Self.preview + "}").utf8)
         }
-        hub.on("POST", "/api/v1/plugins/-/install") { req in
+        hub.on("POST", "/api/v1/extensions/-/install") { req in
             installBody = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
-            hub.on("GET", "/api/v1/plugins/-/operations/op1", json: Self.op("succeeded", updated: "2026-11-06T08:00:09Z"))
+            hub.on("GET", "/api/v1/extensions/-/operations/op1", json: Self.op("succeeded", updated: "2026-11-06T08:00:09Z"))
             return Data((#"{"operation":"# + Self.op("running", step: "install", updated: "2026-11-06T08:00:07Z") + "}").utf8)
         }
         let ops = store(hub, stepped: true)
@@ -191,7 +191,7 @@ struct ExtensionOperationsTests {
         await page.load()
         await page.prepare()
         #expect(previewBody == .object(["market": .string("m1"), "extension": .string("example-calendar"),
-                                        "plugin": .string("example-calendar"), "async": .bool(true)]))
+                                        "async": .bool(true)]))
         let shown = try #require(page.preview, "the preview opens once the operation waits for consent")
         #expect(page.operation?.state == .needsConsent)
         let consent = page.takeConsent()
@@ -199,41 +199,41 @@ struct ExtensionOperationsTests {
         page.declined() // the sheet closing after Install does not cancel it
         #expect(await page.confirm(shown, consent: consent))
         #expect(installBody == .object(["preview_id": .string("pv1"), "permissions_digest": .string("d1"), "async": .bool(true)]))
-        #expect(hub.sent("DELETE", "/api/v1/plugins/-/operations/op1").isEmpty)
+        #expect(hub.sent("DELETE", "/api/v1/extensions/-/operations/op1").isEmpty)
         #expect(page.operation == nil, "one that went through is not shown")
     }
 
     @Test func aPreviewTurnedDownIsCanceled() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog)
-        hub.on("POST", "/api/v1/plugins/-/catalog/preview", json: #"{"operation":"# + Self.op("running", step: "download") + "}")
-        hub.on("GET", "/api/v1/plugins/-/operations/op1") { _ in
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog)
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview", json: #"{"operation":"# + Self.op("running", step: "download") + "}")
+        hub.on("GET", "/api/v1/extensions/-/operations/op1") { _ in
             let waiting = Self.op("needs_consent", step: "consent", updated: "2026-11-06T08:00:06Z", previewID: "pv1")
             return Data((String(waiting.dropLast()) + #","preview":"# + Self.preview + "}").utf8)
         }
-        hub.on("DELETE", "/api/v1/plugins/-/operations/op1") { _ in Data() }
+        hub.on("DELETE", "/api/v1/extensions/-/operations/op1") { _ in Data() }
         let page = MarketExtensionModel(market: "m1", id: "example-calendar", deps: .init(api: { hub.client }),
                                         operations: store(hub, stepped: true))
         await page.prepare()
         #expect(page.preview != nil)
         page.preview = nil
         page.declined()
-        for _ in 0..<50 where hub.sent("DELETE", "/api/v1/plugins/-/operations/op1").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(hub.sent("DELETE", "/api/v1/plugins/-/operations/op1").count == 1)
+        for _ in 0..<50 where hub.sent("DELETE", "/api/v1/extensions/-/operations/op1").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(hub.sent("DELETE", "/api/v1/extensions/-/operations/op1").count == 1)
     }
 
     @Test func anOlderHubGetsALocalOperation() async throws {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/-/install") { _ in throw APIError(status: 400, message: "预览过期了，重新预览一次") }
+        hub.on("POST", "/api/v1/extensions/-/install") { _ in throw APIError(status: 400, message: "预览过期了，重新预览一次") }
         let ops = store(hub, stepped: false)
         let end = await ops.installWithoutSteps("example-calendar", name: "Example 日历", preview: try pv())
         #expect(end.state == .failed && end.isLocal && end.steps.isEmpty && end.error == "预览过期了，重新预览一次")
         #expect(ops.operation(for: "example-calendar")?.id == end.id)
-        let body = try #require(hub.sent("POST", "/api/v1/plugins/-/install").first?.body)
+        let body = try #require(hub.sent("POST", "/api/v1/extensions/-/install").first?.body)
         #expect(try JSON.decoder.decode(JSONValue.self, from: body) == .object(["preview_id": .string("pv1"), "permissions_digest": .string("d1")]),
                 "an older hub is not asked for async")
         await ops.dismiss(end.id)
-        #expect(ops.operation(for: "example-calendar") == nil && hub.sent("DELETE", "/api/v1/plugins/-/operations/\(end.id)").isEmpty)
+        #expect(ops.operation(for: "example-calendar") == nil && hub.sent("DELETE", "/api/v1/extensions/-/operations/\(end.id)").isEmpty)
     }
 
     @Test func anOlderPushDoesNotUndoANewerOne() throws {
@@ -248,7 +248,7 @@ struct ExtensionOperationsTests {
 
     @Test func aPageOpenedLaterSeesTheOperation() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/operations", json: #"{"operations":["# + Self.op("running", step: "download") + "]}")
+        hub.on("GET", "/api/v1/extensions/-/operations", json: #"{"operations":["# + Self.op("running", step: "download") + "]}")
         let ops = store(hub, stepped: true)
         await ops.reload()
         #expect(ops.operation(for: "example-calendar")?.isRunning == true)
@@ -263,7 +263,7 @@ struct ExtensionOperationsTests {
     /// and other assistants' operations (a failed removal's, the default's) are left as they were.
     @Test func aPageReadsItsOwnAssistantsOperations() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/operations", json: #"{"operations":["# + Self.op("needs_consent", step: "consent") + "]}")
+        hub.on("GET", "/api/v1/extensions/-/operations", json: #"{"operations":["# + Self.op("needs_consent", step: "consent") + "]}")
         let ops = store(hub, stepped: true)
         // "work"'s install waiting for consent, as starting it from that assistant's market leaves it; "home"'s failed
         // removal; the default's download.
@@ -294,7 +294,7 @@ struct ExtensionOperationsTests {
     /// The market's page reads its assistant's operations the same way.
     @Test func theMarketPageReadsItsAssistantsOperations() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/operations", json: #"{"operations":["# + Self.op("needs_consent", step: "consent") + "]}")
+        hub.on("GET", "/api/v1/extensions/-/operations", json: #"{"operations":["# + Self.op("needs_consent", step: "consent") + "]}")
         let ops = store(hub, stepped: true)
         ops.received(try decode(Self.op("running", step: "download", id: "op9")))
         let page = MarketExtensionModel(market: "m1", id: "example-calendar", deps: .init(api: { hub.client.showing("work") }), operations: ops)
@@ -306,27 +306,27 @@ struct ExtensionOperationsTests {
 
     @Test func retryGoesBackToTheHubWhenItCan() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog)
-        hub.on("POST", "/api/v1/plugins/-/operations/op1/retry", json: #"{"operation":"# + Self.op("running", step: "download", id: "op2", updated: "2026-11-06T08:00:10Z") + "}")
-        hub.on("GET", "/api/v1/plugins/-/operations/op2", json: Self.op("succeeded", id: "op2", updated: "2026-11-06T08:00:12Z"))
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog)
+        hub.on("POST", "/api/v1/extensions/-/operations/op1/retry", json: #"{"operation":"# + Self.op("running", step: "download", id: "op2", updated: "2026-11-06T08:00:10Z") + "}")
+        hub.on("GET", "/api/v1/extensions/-/operations/op2", json: Self.op("succeeded", id: "op2", updated: "2026-11-06T08:00:12Z"))
         let ops = store(hub, stepped: true)
         ops.received(try decode(Self.op("failed", retryable: true)))
         let page = MarketExtensionModel(market: "m1", id: "example-calendar", deps: .init(api: { hub.client }), operations: ops)
         #expect(page.operation?.state == .failed && !page.working)
         #expect(await page.retry())
-        #expect(hub.sent("POST", "/api/v1/plugins/-/operations/op1/retry").count == 1)
+        #expect(hub.sent("POST", "/api/v1/extensions/-/operations/op1/retry").count == 1)
         #expect(page.operation == nil, "the failed one is replaced, the new one went through")
     }
 
     @Test func retryStartsOverWhenTheHubCannot() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog)
-        hub.on("POST", "/api/v1/plugins/-/catalog/preview", json: Self.preview)
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog)
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview", json: Self.preview)
         let ops = store(hub, stepped: false)
         ops.received(try decode(Self.op("failed")))
         let page = MarketExtensionModel(market: "m1", id: "example-calendar", deps: .init(api: { hub.client }), operations: ops)
         #expect(await page.retry() == false)
         #expect(page.preview?.previewID == "pv1", "previewed again, for the permissions to agree to")
-        #expect(page.operation == nil && hub.sent("POST", "/api/v1/plugins/-/operations/op1/retry").isEmpty)
+        #expect(page.operation == nil && hub.sent("POST", "/api/v1/extensions/-/operations/op1/retry").isEmpty)
     }
 }

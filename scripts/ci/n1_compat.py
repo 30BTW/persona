@@ -46,12 +46,13 @@ def choose_previous(tags_newest_first, head_commit):
 
 
 def git(*args, check=True):
-    return subprocess.run(["git", "-C", str(ROOT), *args], capture_output=True, text=True, check=check, timeout=120)
+    return subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(ROOT), *args],
+                          capture_output=True, text=True, check=check, timeout=120)
 
 
 def stable_tags_with_commits():
-    tags = git("tag", "--list", "v*", "--sort=-v:refname").stdout.split()
-    return [(tag, git("rev-parse", tag + "^{commit}").stdout.strip()) for tag in tags]
+    tags = [tag for tag in git("tag", "--list", "v*", "--sort=-v:refname").stdout.splitlines() if STABLE_TAG.match(tag)]
+    return [(tag, git("rev-parse", "refs/tags/" + tag + "^{commit}").stdout.strip()) for tag in tags]
 
 
 def remove_container(name):

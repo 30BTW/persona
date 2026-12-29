@@ -229,7 +229,6 @@ final class HubLink: Identifiable {
         var c = APIClient(config: config, group: group)
         c.requestRoute = { [weak live] in try await live?.waitForRoute() }
         c.extensionsAPI = hello.features.isEmpty ? Self.remembersExtensions(group) : features.contains("extensions")
-        c.personaNaming = live.personaContracts
         let helloRoutes = TaskRouteFeatures(features)
         c.helloTaskRouteFeatures = helloRoutes
         if let roster = managerRoster() {
@@ -254,9 +253,8 @@ final class HubLink: Identifiable {
         return c
     }
 
-    /// Whether the group's hub had the extension routes at its last hello (#1859): what requests made before this launch's
-    /// hello use, so a hub from #1844 on is not asked on its old /api/v1/plugins (counted there until nobody calls it).
-    /// Written only when it changes, so rarely.
+    /// Whether the group's hub advertised extension routes at its last hello (#1859): keeps extension UI state stable
+    /// before this launch's hello. Written only when it changes, so rarely.
     private static func remembersExtensions(_ group: String) -> Bool {
         UserDefaults.standard.bool(forKey: "hubExtensionsAPI." + group)
     }
@@ -526,12 +524,22 @@ extension AppModel {
     func resumeLinks() {
         backgroundWakeLeases.removeAll()
         routesInForeground = true
+        let clearBackoff = RouteBackoffResumePolicy().shouldClear(
+            suspendedAt: linksSuspendedAt,
+            suspendedPathGeneration: linksSuspendedPathGeneration,
+            now: .now,
+            currentPathGeneration: connection.pathGeneration
+        )
+        linksSuspendedAt = nil
+        linksSuspendedPathGeneration = nil
         addressBoard.cameToFront(at: .now) // probes from now on say what they came to (#11390)
         TodoStore.shared.cameToFront() // the first conversation opening reads the task list (#41256)
         reportGroups() // a period in front begins for Developing Persona's connection tally
         for link in links {
             link.live.suspended = false
-            link.routeBackoff.clear() // back in the app: every address may answer again (#41143)
+            if clearBackoff {
+                link.routeBackoff.clear() // long absence or network switch: every address may answer again (#41143)
+            }
             link.live.ensureConnected()
             watchRoutes(link)
         }
@@ -540,6 +548,8 @@ extension AppModel {
     /// In the background: every socket closes (the hubs wake the phone with a silent push when they need it).
     func suspendLinks() {
         routesInForeground = false
+        linksSuspendedAt = .now
+        linksSuspendedPathGeneration = connection.pathGeneration
         addressBoard.wentToBackground(at: .now) // probes still running are cut short (#11390)
         for link in links {
             link.stopHealthRelay(notifyHub: true, forgetConsent: false)
@@ -1279,5 +1289,23 @@ nonisolated enum FleetMerge {
     static func split(_ id: String) -> (group: String?, id: String) {
         guard let bar = id.firstIndex(of: "|") else { return (nil, id) }
         return (String(id[..<bar]), String(id[id.index(after: bar)...]))
+    }
+}
+
+/// Decides whether foregrounding the app should reset `HubRoute.Backoff`.
+/// Preserves existing route backoff across short same-network app switches (< `preserveWindow`), while still
+/// clearing immediately when the network path changed or after a longer background pause.
+nonisolated struct RouteBackoffResumePolicy: Sendable {
+    var preserveWindow: Duration = .seconds(60)
+
+    func shouldClear(
+        suspendedAt: ContinuousClock.Instant?,
+        suspendedPathGeneration: Int?,
+        now: ContinuousClock.Instant,
+        currentPathGeneration: Int
+    ) -> Bool {
+        guard let suspendedAt, let suspendedPathGeneration else { return true }
+        if suspendedPathGeneration != currentPathGeneration { return true }
+        return suspendedAt.duration(to: now) >= preserveWindow
     }
 }

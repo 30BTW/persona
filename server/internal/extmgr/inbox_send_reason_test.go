@@ -12,11 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/cliport"
 	"github.com/nwverse/persona/server/internal/cliwire"
-
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -107,6 +107,15 @@ func TestInboxSenderOverrideCrossesAppBoundary(t *testing.T) {
 			args, err := os.ReadFile(argsPath)
 			if err != nil || !strings.Contains(string(args), "--as "+identity+" --format json") || fakeRuns(t, runs) != 1 {
 				t.Fatalf("selected sender did not reach the CLI exactly once: args=%q err=%v", args, err)
+			}
+			// Replacing the sender must also revoke the old identity on a fresh send.
+			plugin := proc.New(proc.Config{ID: cliwire.ConnectorID, Name: "Installed", Manifest: connector.Manifest{Capabilities: []connector.Capability{connector.CapInbox}}})
+			if _, err := h.connectors.Replace(plugin); err != nil {
+				t.Fatal(err)
+			}
+			retry := json.RawMessage(strings.Replace(string(raw), "selected-sender", "new-request", 1))
+			if _, _, err := h.AppCall(t.Context(), assistantwire.AppCall{AppID: assistantwire.AppInbox, Method: assistantwire.InboxReply, Params: retry}); err == nil || !strings.Contains(err.Error(), "selected sender identity") {
+				t.Fatalf("replacement inherited %s identity: %v", identity, err)
 			}
 		})
 	}

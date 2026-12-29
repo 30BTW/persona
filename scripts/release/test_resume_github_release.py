@@ -221,6 +221,65 @@ class ResumeGitHubReleaseTests(unittest.TestCase):
         self.assertEqual(existing.read_bytes(), b"old-archive")
         self.assertEqual([p.name for p in existing.parent.iterdir()], ["personad-darwin-arm64.gz"])
 
+    def test_restore_with_plan_fails_closed_when_signed_manifest_is_removed_or_state_incomplete(self):
+        manifest = json.dumps({"commit": self.commit, "build": 202611110800}).encode()
+        archive = self.asset("personad-darwin-arm64.gz", b"signed-archive")
+        plan_path = self.root / "plan.json"
+        plan_path.write_text(json.dumps({"tag": self.tag, "build": 202611110800}))
+        plan_sha = hashlib.sha256(plan_path.read_bytes()).hexdigest()
+        resume_path = self.root / "resume.json"
+        resume_path.write_text(json.dumps({
+            "build": 202611110800,
+            "has_manifest": True,
+            "coordinated": False,
+            "plan_sha256": plan_sha,
+            "manifest_sha256": hashlib.sha256(manifest).hexdigest(),
+        }))
+
+        # ci-latest.json existed during prepare, then disappeared before restore.
+        output_without_manifest, run_without_manifest = self.run_with([archive])
+        with patch.object(resume.subprocess, "check_output", side_effect=output_without_manifest), \
+                patch.object(resume.subprocess, "run", side_effect=run_without_manifest), \
+                patch.object(resume.release_pr, "verify_plan_digest"), \
+                patch.object(resume.release_pr, "load_plan", return_value={"tag": self.tag, "build": 202611110800}), \
+                patch.object(resume.release_pr, "check_baseline"):
+            with self.assertRaisesRegex(resume.ResumeError, "removed"):
+                resume.restore(self.repository, self.tag, self.root, "gh", resume_path,
+                               commit=self.commit, plan=plan_path)
+        self.assertFalse((self.root / "bin/personad-darwin-arm64.gz").exists())
+
+        # Tampered resume state missing manifest_sha256 when has_manifest is True, or non-bool has_manifest.
+        for bad_state in (
+            {"build": 202611110800, "has_manifest": True, "coordinated": False, "plan_sha256": plan_sha},
+            {"build": 202611110800, "has_manifest": False, "coordinated": False, "plan_sha256": plan_sha,
+             "manifest_sha256": "0" * 64},
+            {"build": 202611110800, "coordinated": False, "plan_sha256": plan_sha},
+        ):
+            resume_path.write_text(json.dumps(bad_state))
+            with self.subTest(bad_state=bad_state), \
+                    patch.object(resume.release_pr, "verify_plan_digest"), \
+                    patch.object(resume.release_pr, "load_plan", return_value={"tag": self.tag, "build": 202611110800}), \
+                    patch.object(resume.release_pr, "check_baseline"):
+                with self.assertRaisesRegex(resume.ResumeError, "missing required plan verification fields"):
+                    resume.restore(self.repository, self.tag, self.root, "gh", resume_path,
+                                   commit=self.commit, plan=plan_path)
+
+        # When prepare recorded has_manifest=False, restoring without ci-latest.json remains valid.
+        resume_path.write_text(json.dumps({
+            "build": 202611110800,
+            "has_manifest": False,
+            "coordinated": False,
+            "plan_sha256": plan_sha,
+        }))
+        with patch.object(resume.subprocess, "check_output", side_effect=output_without_manifest), \
+                patch.object(resume.subprocess, "run", side_effect=run_without_manifest), \
+                patch.object(resume.release_pr, "verify_plan_digest"), \
+                patch.object(resume.release_pr, "load_plan", return_value={"tag": self.tag, "build": 202611110800}), \
+                patch.object(resume.release_pr, "check_baseline"):
+            resume.restore(self.repository, self.tag, self.root, "gh", resume_path,
+                           commit=self.commit, plan=plan_path)
+        self.assertEqual((self.root / "bin/personad-darwin-arm64.gz").read_bytes(), b"signed-archive")
+
 
 if __name__ == "__main__":
     unittest.main()

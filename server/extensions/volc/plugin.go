@@ -142,8 +142,9 @@ func (pl *Plugin) snapshot() pluginConfig {
 
 // newPlugin is a run with form and key, speaking lang to the owner.
 func newPlugin(form settingsForm, key string, lang string, logger *log.Logger) *Plugin {
-	return &Plugin{form: form, cred: form.cred(key), lang: language(lang, "zh-Hans"), logger: logger, client: &http.Client{},
-		asrBase: asrBase, ttsURL: ttsURL}
+	cred := form.cred(key)
+	return &Plugin{form: form, cred: cred, lang: language(lang, "zh-Hans"), logger: logger, client: &http.Client{},
+		asrBase: asrBase, ttsURL: ttsURL, board: board{print: fingerprint(cred, form)}}
 }
 
 func (pl *Plugin) logf(format string, args ...any) { pl.logger.Printf(format, args...) }

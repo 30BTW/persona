@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -98,6 +99,18 @@ func (s *Service) loadDeletedConversationsCached(ctx context.Context) error {
 		}
 	}
 	return s.loadDeletedConversations(ctx)
+}
+
+// deletedConversationRows returns a copy of the deletion ledger rows, loading or refreshing the cached ledger under
+// its lock. Callers outside this file use it instead of touching the book's lock or map directly.
+func (s *Service) deletedConversationRows(ctx context.Context) ([]deletedConversation, error) {
+	b := &s.deletedConversations
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := s.loadDeletedConversations(ctx); err != nil {
+		return nil, err
+	}
+	return slices.Collect(maps.Values(b.rows)), nil
 }
 
 // deletedConversationsSnapshot returns the cached deletion ledger, loading or

@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/host"
+	termherdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -377,14 +378,14 @@ func TestLaunchExec(t *testing.T) {
 	writeFile(t, filepath.Join(dir, sandbox.AgentOnFile), "")
 	t.Chdir(home)
 	argv := []string{"claude", "--model", "m"}
-	exe, got, env, st := launchExec("claude", "/opt/bin/claude", argv, []string{"K=v"})
+	exe, got, env, st := launchExec("claude", managedLaunchOwnerFor("claude"), "/opt/bin/claude", argv, []string{"K=v"})
 	if st.State != sandbox.AgentActive || exe != got[0] || !inSandbox(got) || got[3] != "/opt/bin/claude" || !slices.Equal(got[4:], argv[1:]) || !slices.Contains(env, sandbox.AgentEnv+"=1") {
 		t.Errorf("claude: %s %q %q %+v", exe, got, env, st)
 	}
-	if exe, got, _, st := launchExec("agy", "/opt/bin/agy", []string{"agy"}, nil); exe != "/opt/bin/agy" || !slices.Equal(got, []string{"agy"}) || st.State != sandbox.AgentSkipped || st.Why == "" {
+	if exe, got, _, st := launchExec("agy", managedLaunchOwnerFor("agy"), "/opt/bin/agy", []string{"agy"}, nil); exe != "/opt/bin/agy" || !slices.Equal(got, []string{"agy"}) || st.State != sandbox.AgentSkipped || st.Why == "" {
 		t.Errorf("agy: %s %q %+v", exe, got, st)
 	}
-	exe, got, _, st = launchExec("claude", "/opt/bin/claude", argv, []string{sandbox.AgentEnv + "=1"})
+	exe, got, _, st = launchExec("claude", managedLaunchOwnerFor("claude"), "/opt/bin/claude", argv, []string{sandbox.AgentEnv + "=1"})
 	if exe != "/opt/bin/claude" || !slices.Equal(got, argv) || st.State != sandbox.AgentActive {
 		t.Errorf("inside the assistant's sandbox: %s %q %+v", exe, got, st)
 	}
@@ -542,7 +543,7 @@ func TestLaunchExecHookIntegrationAndGuards(t *testing.T) {
 	t.Setenv("PERSONA_AGENT_SANDBOX", "off")
 	argv := []string{"claude", "--model", "m"}
 	env := []string{"PATH=/usr/bin:/bin", "KEEP=1"}
-	exe, gotArgv, gotEnv, st, err := launchExecWithHook(context.Background(), "work", "claude", "/opt/bin/claude", argv, env)
+	exe, gotArgv, gotEnv, st, err := launchExecWithHook(context.Background(), "work", "claude", managedLaunchOwnerFor("claude"), "/opt/bin/claude", argv, env)
 	if err != nil || exe != "/opt/bin/claude" || !slices.Equal(gotArgv, argv) || !slices.Equal(gotEnv, env) || st.State != sandbox.AgentOff {
 		t.Fatalf("default off changed launch: exe=%q argv=%q env=%q st=%+v err=%v", exe, gotArgv, gotEnv, st, err)
 	}
@@ -556,7 +557,7 @@ func TestLaunchExecHookIntegrationAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	hookEnv := []string{"PATH=/usr/bin:/bin", "SECRET=x", launchhook.EnvVar + "=" + wrapHook}
-	exe, gotArgv, gotEnv, st, err = launchExecWithHook(context.Background(), "ext", "claude", "/opt/bin/claude", argv, hookEnv)
+	exe, gotArgv, gotEnv, st, err = launchExecWithHook(context.Background(), "ext", "claude", managedLaunchOwnerFor("claude"), "/opt/bin/claude", argv, hookEnv)
 	if err != nil || st.State != sandbox.AgentActive || exe != "/usr/bin/bwrap" || inSandbox(gotArgv) {
 		t.Fatalf("wrap failed or double-wrapped: exe=%q argv=%q st=%+v err=%v", exe, gotArgv, st, err)
 	}
@@ -569,7 +570,7 @@ func TestLaunchExecHookIntegrationAndGuards(t *testing.T) {
 	if _, _, _, _, err := codexStartExecWithHook(context.Background(), "/opt/bin/codex", []string{"codex", "--remote", "ws://127.0.0.1:1"}, hookEnv, nil); err == nil || !strings.Contains(err.Error(), "--remote") {
 		t.Fatalf("codex --remote must fail closed: %v", err)
 	}
-	if _, _, _, _, err := launchExecWithHook(context.Background(), "codex-gw", "codex", "/opt/bin/codex", []string{"codex", "--remote", "ws://127.0.0.1:1"}, hookEnv); err == nil || !strings.Contains(err.Error(), "--remote") {
+	if _, _, _, _, err := launchExecWithHook(context.Background(), "codex-gw", "codex", managedLaunchOwnerFor("codex"), "/opt/bin/codex", []string{"codex", "--remote", "ws://127.0.0.1:1"}, hookEnv); err == nil || !strings.Contains(err.Error(), "--remote") {
 		t.Fatalf("managed launch --remote must fail closed: %v", err)
 	}
 	t.Setenv(launchhook.EnvVar, wrapHook)
@@ -613,7 +614,7 @@ func TestLaunchExecHookIntegrationAndGuards(t *testing.T) {
 	if calls := f.calls(); len(calls) == 0 || !strings.Contains(calls[len(calls)-1].Params["resume_argv"].([]any)[1].(string), "refusing bare agent resume") {
 		t.Fatalf("unsayable managed resume did not report fail-closed refusal: %+v", calls)
 	}
-	if !resumeSayable(launchhook.RefuseBareResumeArgv()[1]) {
-		t.Fatal("RefuseBareResumeArgv must satisfy resumeSayable")
+	if !termherdr.Sayable(launchhook.RefuseBareResumeArgv()[1]) {
+		t.Fatal("RefuseBareResumeArgv must satisfy Sayable")
 	}
 }

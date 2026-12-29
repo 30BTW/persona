@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -140,7 +141,7 @@ func TestOrcaLauncherSwitchRestartsInTheSameTerminal(t *testing.T) {
 	writeClaudePID(t, home, oldPID, sidA)
 	o.SetTerminals(orcarttest.Terminal("term_1", "tab1", "leaf1", "repo::"+cwd, cwd, "refs/heads/main", "claude", "claude"))
 	o.SetWorktrees(orcarttest.Worktree("repo::"+cwd, cwd, "refs/heads/main", orcarttest.Agent("tab1:leaf1", "claude", "done")))
-	procs.set("tab1:leaf1", orcaProc{pid: oldPID, agent: "claude"})
+	procs.set("tab1:leaf1", orca.NewProc(oldPID, "claude", "", time.Time{}, ""))
 	o.SetScreen("term_1", orcaClaudeScreen(orcaManualFooter))
 	if m := byID(listSessions(t, n)); m[sidA].PaneID != "orca:tab1:leaf1" {
 		t.Fatalf("not listed: %v", m)
@@ -170,7 +171,7 @@ func TestOrcaLauncherSwitchRestartsInTheSameTerminal(t *testing.T) {
 				startLine = cmd
 			}
 			writeClaudePID(t, home, newPID, sidA)
-			procs.set("tab1:leaf1", orcaProc{pid: newPID, agent: "claude"})
+			procs.set("tab1:leaf1", orca.NewProc(newPID, "claude", "", time.Time{}, ""))
 			o.SetProcess("term_1", orcarttest.Running("claude", orcaShellPID))
 			o.SetScreen("term_1", orcaClaudeScreen(orcaManualFooter))
 		}

@@ -1,7 +1,7 @@
 // The pipeline recovery surface: quick actions recommended by the server (suggested_actions), a plain-language
 // attention/handler line, and the folded technical-details area. Lazy-loaded with the pipeline views; never on the
 // first screen. All writes carry an idempotency key and the summary's revision when one is known.
-import { useCallback, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { ApiError } from "../../lib/api";
 import {
@@ -90,6 +90,29 @@ export function PipelineTechnicalDetails({ summary, className }: { summary?: Rol
   );
 }
 
+function useRecoveryScopeFence(scopeKey: string, expectedRevision: number | undefined) {
+  const [busy, setBusy] = useState<RolePipelineRecoveryKind | null>(null);
+  const mountedRef = useRef(true);
+  const busyRef = useRef(false);
+  const scopeEpochRef = useRef(0);
+  const expectedRevisionRef = useRef(expectedRevision);
+  useLayoutEffect(() => {
+    expectedRevisionRef.current = expectedRevision;
+  });
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    const epoch = ++scopeEpochRef.current;
+    busyRef.current = false;
+    setBusy(null);
+    return () => {
+      mountedRef.current = false;
+      if (scopeEpochRef.current === epoch) scopeEpochRef.current++;
+      busyRef.current = false;
+    };
+  }, [scopeKey]);
+  return { busy, setBusy, mountedRef, busyRef, scopeEpochRef, expectedRevisionRef };
+}
+
 /** Buttons for the server's suggested_actions only. skip_review asks for a second confirmation before calling. */
 export function PipelineRecoveryActions({
   todoId, manager, summary, revision, className, compact = false, onChanged,
@@ -102,39 +125,52 @@ export function PipelineRecoveryActions({
   compact?: boolean;
   onChanged?: () => void | Promise<void>;
 }) {
-  const [busy, setBusy] = useState<RolePipelineRecoveryKind | null>(null);
+  const scopeKey = `${todoId}\0${manager ?? ""}`;
+  const expectedRevision = revision ?? summary?.revision;
+  const { busy, setBusy, mountedRef, busyRef, scopeEpochRef, expectedRevisionRef } = useRecoveryScopeFence(
+    scopeKey,
+    expectedRevision,
+  );
   const actions = (summary?.suggested_actions ?? []).filter((action): action is RolePipelineRecoveryKind =>
     (ROLE_PIPELINE_RECOVERY_KINDS as readonly string[]).includes(action));
   const recover = useCallback(async (action: RolePipelineRecoveryKind) => {
-    if (busy) return;
-    if (action === "skip_review") {
-      const ok = await askConfirm({
-        title: t("role-pipeline.recovery_skip_review_confirm_title"),
-        message: t("role-pipeline.recovery_skip_review_confirm_message"),
-        confirmLabel: t("role-pipeline.recovery_skip_review_confirm_label"),
-        destructive: true,
-      });
-      if (!ok) return;
-    }
-    setBusy(action);
+    if (busy || busyRef.current || !mountedRef.current) return;
+    const epoch = scopeEpochRef.current;
+    const pinnedRevision = expectedRevision;
+    busyRef.current = true;
     try {
-      await recoverRolePipeline(todoId, manager, action, { expectedRevision: revision ?? summary?.revision, idempotencyKey: newRolePipelineKey() });
+      if (action === "skip_review") {
+        const ok = await askConfirm({
+          title: t("role-pipeline.recovery_skip_review_confirm_title"),
+          message: t("role-pipeline.recovery_skip_review_confirm_message"),
+          confirmLabel: t("role-pipeline.recovery_skip_review_confirm_label"),
+          destructive: true,
+        });
+        if (!ok || !mountedRef.current || epoch !== scopeEpochRef.current || expectedRevisionRef.current !== pinnedRevision) return;
+      }
+      setBusy(action);
+      await recoverRolePipeline(todoId, manager, action, { expectedRevision: pinnedRevision, idempotencyKey: newRolePipelineKey() });
       announceRolePipelineChange(todoId);
       await refreshTodos();
+      if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
       await onChanged?.();
+      if (!mountedRef.current || epoch !== scopeEpochRef.current) return;
       toast(t("role-pipeline.recovery_done"), "ok");
     } catch (err) {
       const { text, refresh } = rolePipelineRecoveryError(err);
       if (refresh) {
         announceRolePipelineChange(todoId);
         await refreshTodos();
-        await onChanged?.();
+        if (mountedRef.current && epoch === scopeEpochRef.current) await onChanged?.();
       }
-      toast(text, "error");
+      if (mountedRef.current && epoch === scopeEpochRef.current) toast(text, "error");
     } finally {
-      setBusy(null);
+      if (epoch === scopeEpochRef.current) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(null);
+      }
     }
-  }, [busy, manager, onChanged, revision, summary?.revision, todoId]);
+  }, [busy, expectedRevision, manager, onChanged, todoId]);
   if (!summary || actions.length === 0) return null;
   return (
     <div data-pipeline-recovery data-pipeline-recovery-compact={compact || undefined}

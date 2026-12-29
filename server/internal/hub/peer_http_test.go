@@ -13,7 +13,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/federation"
 	"github.com/nwverse/persona/server/internal/streams"
@@ -72,7 +71,7 @@ func TestPeerForwardHonorsIncomingNeighbor(t *testing.T) {
 	}
 	for _, ttl := range []string{"0", "9", "999999999999999999999"} {
 		r := httptest.NewRequest(http.MethodGet, "/api/v1/example", nil)
-		compat.SetHeader(r.Header, hdrPeerTTL, ttl)
+		r.Header.Set(hdrPeerTTL, ttl)
 		w := httptest.NewRecorder()
 		h.servePeerHTTP(w, r)
 		meshEqual(t, "invalid hop status", w.Code, http.StatusLoopDetected)

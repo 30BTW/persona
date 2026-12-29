@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -30,20 +31,22 @@ func TestStoreFlushAtomicPersistsPrivateState(t *testing.T) {
 	}
 	s.flush()
 
-	dirInfo, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := dirInfo.Mode().Perm(); got != 0o700 {
-		t.Fatalf("directory mode = %o, want 0700", got)
-	}
+	if runtime.GOOS != "windows" {
+		dirInfo, err := os.Stat(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := dirInfo.Mode().Perm(); got != 0o700 {
+			t.Fatalf("directory mode = %o, want 0700", got)
+		}
 
-	info, err := os.Stat(s.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := info.Mode().Perm(); got != 0o600 {
-		t.Fatalf("file mode = %o, want 0600", got)
+		info, err := os.Stat(s.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Fatalf("file mode = %o, want 0600", got)
+		}
 	}
 
 	data, err := os.ReadFile(s.path)
@@ -65,8 +68,8 @@ func TestStoreFlushAtomicPersistsPrivateState(t *testing.T) {
 // log-and-continue flush: a read-only directory leaves the previous file
 // untouched, records the failure, and leaves no temporary file behind.
 func TestStoreFlushReadOnlyDirPreservesFile(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root bypasses directory permission bits")
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs directory permissions and a non-root user")
 	}
 
 	dir := filepath.Join(t.TempDir(), "private", "data")

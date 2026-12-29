@@ -332,6 +332,126 @@ class BetaChannelReleaseTest(unittest.TestCase):
             with self.assertRaises(tag_release.ConfigError):
                 beta.main()
 
+    def test_pointer_replaces_old_index_when_remote_asset_omits_digest(self):
+        previous = "b" * 40
+        old = self.root / "old.json"
+        old.write_text(json.dumps({"version": "0.7.0-beta.1", "build": 202611171300, "commit": previous,
+                                   "channel": "beta", "files": {"darwin-arm64": {"name": "personad-darwin-arm64.gz"}}}))
+        manifest = json.loads(self.manifest.read_text())
+        manifest["version"] = "0.7.0-beta.2"
+        self.manifest.write_text(json.dumps(manifest))
+        self.assertEqual(len(old.read_bytes()), len(self.manifest.read_bytes()))
+        self.receipt.write_text(json.dumps({"commit": self.commit, "assets": [{"path": str(self.manifest),
+            "name": "latest.json", "sha256": hashlib.sha256(self.manifest.read_bytes()).hexdigest()}]}))
+        new_bytes = self.manifest.read_bytes()
+        old_bytes = old.read_bytes()
+        asset_url = "https://api.github.com/repos/example/project/releases/assets/42"
+
+        for case, old_size in (("same-size-body-mismatch", len(old_bytes)), ("different-size", len(old_bytes) - 5)):
+            with self.subTest(case=case):
+                uploaded = []
+
+                def pointer_payload():
+                    return {
+                        "tag_name": beta.POINTER,
+                        "draft": False,
+                        "prerelease": True,
+                        "target_commitish": self.commit if uploaded else previous,
+                        "assets": [{
+                            "name": "latest.json",
+                            "size": len(new_bytes) if uploaded else old_size,
+                            "url": asset_url,
+                        }],
+                    }
+
+                def output(gh, path):
+                    return pointer_payload()
+
+                # Verify tag check reads new_bytes, while pointer pre-upload check reads old_bytes.
+                tag_checked = [False]
+
+                def routed_check_output(argv, **kwargs):
+                    if argv == ["gh", "api", "repos/example/project/releases/tags/v0.7.0-beta.2"]:
+                        tag_checked[0] = True
+                        return json.dumps({
+                            "tag_name": "v0.7.0-beta.2",
+                            "draft": False,
+                            "prerelease": True,
+                            "assets": [{"name": "latest.json", "size": len(new_bytes), "url": asset_url}],
+                        })
+                    if argv == ["gh", "api", f"repos/example/project/releases/tags/{beta.POINTER}"]:
+                        tag_checked[0] = False
+                        return json.dumps(pointer_payload())
+                    if argv == ["gh", "api", "-H", "Accept: application/octet-stream", asset_url]:
+                        return new_bytes if (tag_checked[0] or uploaded) else old_bytes
+                    raise AssertionError(f"unexpected gh check_output: {argv}")
+
+                def run(argv, **kwargs):
+                    if argv[:3] == ["gh", "release", "download"]:
+                        shutil.copyfile(old, Path(argv[-1]))
+                    if argv[:3] == ["gh", "release", "upload"]:
+                        uploaded.append(argv)
+                    return beta.subprocess.CompletedProcess(argv, 0)
+
+                with patch.object(beta, "resolve_tag", side_effect=[self.commit, previous]), \
+                        patch.object(beta, "get_json", side_effect=output), \
+                        patch.object(beta.subprocess, "check_output", side_effect=routed_check_output), \
+                        patch.object(beta.subprocess, "run", side_effect=run), \
+                        patch.object(beta.sys, "argv", ["beta", "--repo", str(self.root), "--repository", "example/project",
+                                                        "--tag", "v0.7.0-beta.2", "--receipt", str(self.receipt)]):
+                    beta.main()
+                self.assertEqual(len(uploaded), 1)
+
+    def test_pointer_still_fails_closed_on_invalid_asset_url_during_digest_fallback(self):
+        previous = "b" * 40
+        old = self.root / "old.json"
+        old.write_text(json.dumps({"version": "0.7.0-beta.1", "build": 202611171300, "commit": previous,
+                                   "channel": "beta", "files": {"darwin-arm64": {"name": "personad-darwin-arm64.gz"}}}))
+        manifest = json.loads(self.manifest.read_text())
+        manifest["version"] = "0.7.0-beta.2"
+        self.manifest.write_text(json.dumps(manifest))
+        self.receipt.write_text(json.dumps({"commit": self.commit, "assets": [{"path": str(self.manifest),
+            "name": "latest.json", "sha256": hashlib.sha256(self.manifest.read_bytes()).hexdigest()}]}))
+        self.digest = "sha256:" + hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+        bad_pointer = {
+            "tag_name": beta.POINTER,
+            "draft": False,
+            "prerelease": True,
+            "target_commitish": previous,
+            "assets": [{"name": "latest.json", "size": len(self.manifest.read_bytes()),
+                        "url": "https://evil.example/assets/42"}],
+        }
+        uploaded = []
+
+        def routed_check_output(argv, **kwargs):
+            if argv == ["gh", "api", "repos/example/project/releases/tags/v0.7.0-beta.2"]:
+                return json.dumps({
+                    "tag_name": "v0.7.0-beta.2",
+                    "draft": False,
+                    "prerelease": True,
+                    "assets": [{"name": "latest.json", "digest": self.digest}],
+                })
+            if argv == ["gh", "api", f"repos/example/project/releases/tags/{beta.POINTER}"]:
+                return json.dumps(bad_pointer)
+            raise AssertionError(f"unexpected gh check_output: {argv}")
+
+        def run(argv, **kwargs):
+            if argv[:3] == ["gh", "release", "download"]:
+                shutil.copyfile(old, Path(argv[-1]))
+            if argv[:3] == ["gh", "release", "upload"]:
+                uploaded.append(argv)
+            return beta.subprocess.CompletedProcess(argv, 0)
+
+        with patch.object(beta, "resolve_tag", side_effect=[self.commit, previous]), \
+                patch.object(beta, "get_json", return_value=bad_pointer), \
+                patch.object(beta.subprocess, "check_output", side_effect=routed_check_output), \
+                patch.object(beta.subprocess, "run", side_effect=run), \
+                patch.object(beta.sys, "argv", ["beta", "--repo", str(self.root), "--repository", "example/project",
+                                                "--tag", "v0.7.0-beta.2", "--receipt", str(self.receipt)]):
+            with self.assertRaisesRegex(tag_release.ConfigError, "invalid asset download URL"):
+                beta.main()
+        self.assertEqual(uploaded, [])
+
 
 if __name__ == "__main__":
     unittest.main()

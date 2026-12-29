@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -25,7 +26,7 @@ import (
 //   - a native fork (fork.go): a copy of the whole conversation under a new id (Claude Code's transcript, or a runtime
 //     with caps.fork: Antigravity, Paseo, pi, the runtime SDK), when the session can fork and is not mid-turn;
 //   - otherwise a new session of the same agent in the same folder whose first message carries a read-only record of
-//     the session's conversation, built by the engine-switch handoff's code (engine_handoff_build.go, no model call).
+//     the session's conversation, built by the engine-switch handoff's code (agentexec/modelswitch/handoff.go, no model call).
 // Either way the question goes in behind a side-chat note (prompts.SideChat), which every client draws as one
 // collapsed context row.
 
@@ -246,9 +247,9 @@ func (n *Node) sideRecord(ctx context.Context, parent proto.Session) string {
 		agent = "claude"
 	}
 	if agent == "claude" || agent == "codex" || agent == agyAgent {
-		note, err := n.handoffNoteFor([]handoffSpan{{SessionID: parent.SessionID, Agent: agent}}, handoffNote{From: agent, To: agent, Side: true})
+		note, err := n.handoffNoteFor([]handoffSpan{{SessionID: parent.SessionID, Agent: agent}}, modelswitch.HandoffNote{From: agent, To: agent, Side: true})
 		if err == nil && len(note.Items) > 0 {
-			return buildHandoff(note)
+			return modelswitch.BuildHandoff(note)
 		}
 	}
 	raw, err := json.Marshal(map[string]any{"session_id": parent.SessionID, "limit": sideItemsLimit})
@@ -263,7 +264,7 @@ func (n *Node) sideRecord(ctx context.Context, parent proto.Session) string {
 	if len(items) == 0 {
 		return ""
 	}
-	return buildHandoff(handoffNote{Items: items, From: agent, To: agent, Side: true})
+	return modelswitch.BuildHandoff(modelswitch.HandoffNote{Items: items, From: agent, To: agent, Side: true})
 }
 
 // sideLinks are the side chats the node opened, by their session id: the session each was opened from.

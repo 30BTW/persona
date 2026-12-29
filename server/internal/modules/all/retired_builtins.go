@@ -1,19 +1,31 @@
 package all
 
 // retired_builtins.go is the data-only list of default-on built-ins whose
-// compiled copy a later release removes, each frozen at its last manifest. It
-// ships no program: the extension manager restores the row the built-in would
-// have had on an older server that really ran it, and the ordinary orphan
-// takeover (#45088) continues it. An entry is inert while the built-in is still
-// compiled in this build (the registry finds it), so a full build behaves as
-// before. Only default-on built-ins that left the
-// migrations.default_on_builtin.<id> receipt are listed; a default-off
-// built-in already has a row once the owner enables it, and a built-in that
-// never wrote the receipt needs its own evidence when it retires (#45504).
+// compiled copy a later release removes, each frozen at its last manifest and
+// paired with the evidence that proves an old server really ran it. It ships
+// no program: the extension manager restores the row the built-in would have
+// had under the generic guards, and the ordinary orphan takeover (#45088)
+// continues it. An entry is inert while the built-in is still compiled in this
+// build (the registry finds it), so a full build behaves as before.
+//
+// Core knows only the closed evidence kinds (receipt, setting key, connector
+// credential, account table); every id and every concrete reference below is
+// composition data. The store validates references against its own fixed
+// allowlists and never builds SQL from an id or a free-form name.
+//
+// The first wave (`briefing`, `second-opinion`, `web-publishing`,
+// `knowledge-history`) left the migrations.default_on_builtin.<id> receipt in
+// v0.26/v0.27. The mail and GitHub connectors never wrote that receipt, so
+// they carry their own durable proofs: non-empty mail_accounts, and the
+// github_auth setting or a github connector credential row. A default-off
+// built-in needs no entry because enabling it already saved a row. Recording
+// is intentionally absent: it never wrote the receipt and its only usage
+// evidence is the knowledge-base recordings directory plus the
+// assistant_space_recordings table, outside the transactional evidence kinds;
+// see docs/architecture/core-and-modules.md.
 
 import (
 	_ "embed"
-	"encoding/json"
 
 	"github.com/nwverse/persona/server/internal/extension"
 )
@@ -30,11 +42,31 @@ var retiredWebPublishingManifest []byte
 //go:embed retired_manifests/knowledge-history.json
 var retiredKnowledgeHistoryManifest []byte
 
+//go:embed retired_manifests/mail.json
+var retiredMailManifest []byte
+
+//go:embed retired_manifests/github.json
+var retiredGitHubManifest []byte
+
+// retiredReceiptEvidence is the default-on bootstrap receipt every first-wave
+// entry shares; the receipt key itself is derived from the entry id.
+var retiredReceiptEvidence = []extension.RetiredEvidence{
+	extension.NewRetiredEvidence(extension.RetiredEvidenceDefaultOnReceipt, ""),
+}
+
 func init() {
-	extension.SetRetiredBuiltinManifests(map[string]json.RawMessage{
-		"briefing":          retiredBriefingManifest,
-		"second-opinion":    retiredSecondOpinionManifest,
-		"web-publishing":    retiredWebPublishingManifest,
-		"knowledge-history": retiredKnowledgeHistoryManifest,
+	extension.SetRetiredBuiltins(map[string]extension.RetiredBuiltin{
+		"briefing":          extension.NewRetiredBuiltin(retiredBriefingManifest, retiredReceiptEvidence...),
+		"second-opinion":    extension.NewRetiredBuiltin(retiredSecondOpinionManifest, retiredReceiptEvidence...),
+		"web-publishing":    extension.NewRetiredBuiltin(retiredWebPublishingManifest, retiredReceiptEvidence...),
+		"knowledge-history": extension.NewRetiredBuiltin(retiredKnowledgeHistoryManifest, retiredReceiptEvidence...),
+		// Mail's pre-isolation accounts are the durable proof the connector ran;
+		// the table name is validated against the store's fixed allowlist.
+		"mail": extension.NewRetiredBuiltin(retiredMailManifest,
+			extension.NewRetiredEvidence(extension.RetiredEvidenceAccountTable, "mail_accounts")),
+		// GitHub: the owner's sign-in source choice or the connector credential.
+		"github": extension.NewRetiredBuiltin(retiredGitHubManifest,
+			extension.NewRetiredEvidence(extension.RetiredEvidenceSettingKey, "github_auth"),
+			extension.NewRetiredEvidence(extension.RetiredEvidenceConnectorSecret, "github")),
 	})
 }

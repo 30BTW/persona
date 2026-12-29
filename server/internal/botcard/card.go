@@ -369,9 +369,11 @@ func (c *Card) JSON() string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// StripLinkButtons removes open_url link buttons (and any column / column_set left empty by their removal) from a
-// rendered Card JSON 2.0 payload while preserving prose Markdown, tables, panels, headers, notes, and callback
-// buttons. It returns (cardJSON, false) when the card contains no open_url buttons or cannot be parsed.
+// StripLinkButtons removes open_url link buttons, open_url behaviors on interactive_container rows (such as LinkRow),
+// and any container (column, column_set, collapsible_panel, form, interactive_container) left empty by their removal
+// from a rendered Card JSON 2.0 payload while preserving prose Markdown, tables, panels, headers, notes, and callback
+// actions. It returns (cardJSON, false) when the card contains no open_url elements, cannot be parsed, or would be
+// left with an empty body after stripping.
 func StripLinkButtons(cardJSON string) (string, bool) {
 	var root map[string]any
 	if err := json.Unmarshal([]byte(cardJSON), &root); err != nil {
@@ -386,7 +388,7 @@ func StripLinkButtons(cardJSON string) (string, bool) {
 		return cardJSON, false
 	}
 	next, changed := stripLinkButtonsInElements(els)
-	if !changed {
+	if !changed || len(next) == 0 {
 		return cardJSON, false
 	}
 	body["elements"] = next
@@ -444,18 +446,49 @@ func stripLinkButtonsInElements(els []any) ([]any, bool) {
 				}
 				m["columns"] = keptCols
 			}
-		case "collapsible_panel", "form":
+		case "collapsible_panel", "form", "interactive_container":
 			if sub, ok := m["elements"].([]any); ok {
 				keptSub, subChanged := stripLinkButtonsInElements(sub)
 				if subChanged {
 					changed = true
+					if len(keptSub) == 0 && len(sub) > 0 {
+						continue
+					}
 					m["elements"] = keptSub
 				}
+			}
+			if m["tag"] == "interactive_container" && stripOpenURLBehaviors(m) {
+				changed = true
 			}
 		}
 		out = append(out, m)
 	}
 	return out, changed
+}
+
+func stripOpenURLBehaviors(m map[string]any) bool {
+	behs, ok := m["behaviors"].([]any)
+	if !ok || len(behs) == 0 {
+		return false
+	}
+	kept := make([]any, 0, len(behs))
+	removed := false
+	for _, raw := range behs {
+		if b, ok := raw.(map[string]any); ok && b["type"] == "open_url" {
+			removed = true
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	if !removed {
+		return false
+	}
+	if len(kept) == 0 {
+		delete(m, "behaviors")
+	} else {
+		m["behaviors"] = kept
+	}
+	return true
 }
 
 func isOpenURLButton(m map[string]any) bool {

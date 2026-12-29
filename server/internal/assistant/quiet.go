@@ -267,7 +267,7 @@ func (s *Service) replaceQueuedNotice(to string, msg relayMsg) bool {
 	q := b.st.Queue[to]
 	for i := range q {
 		// An attempted notice may already be in the receiving conversation or its queue.
-		if q[i].Tool == noticeTool && q[i].State != "" && q[i].From == msg.From && q[i].TriedAt.IsZero() && (i > 0 || !b.draining[to]) {
+		if q[i].Tool == noticeTool && q[i].State != "" && q[i].From == msg.From && q[i].TriedAt.IsZero() && (i > 0 || !b.sending.Sending(to)) {
 			q[i] = msg.replacing(q[i], time.Now()) // it waited since then (relay_drain.go)
 			s.saveRelayBestEffortLocked()
 			return true
@@ -296,7 +296,7 @@ func (s *Service) dropQueuedNeeds(todoID string) bool {
 	if !s.relayLocked(context.Background()) {
 		return removed
 	}
-	changed := taskapp.DropQueuedMatching(r.st.Queue, r.draining, func(m relayMsg) bool {
+	changed := taskapp.DropQueuedMatching(r.st.Queue, r.sending.All(), func(m relayMsg) bool {
 		return m.Tool == noticeTool && m.State == "needs" && m.From == todoID
 	})
 	if changed {

@@ -3,6 +3,8 @@
  * (`permission_diff`, `plan`, `question`, `watch`). Zero platform or ArkUI imports.
  */
 
+import { payloadRequiresReview } from './QuickApprovalGuard.ts';
+
 export type XiaoYiInteractiveVariant = 'permission_diff' | 'plan' | 'question' | 'watch';
 export type XiaoYiCardRiskLevel = 'low' | 'medium' | 'high' | 'critical';
 export type XiaoYiCardDiffLineKind = 'add' | 'remove' | 'context';
@@ -241,7 +243,7 @@ export function evaluateInteractiveApprovalSafety(
   if (hasOwnerApprovalPhraseFlag(map)) {
     return { canApproveInline: false, blockedReason: 'owner_approval_phrase', requiresAppHandoff: true };
   }
-  if (readBool(map, 'hasSenderOptions') || readBool(map, 'hasEditableText') ||
+  if (payloadRequiresReview(map) || readBool(map, 'hasSenderOptions') || readBool(map, 'hasEditableText') ||
     readBool(map, 'requiresCardInput') || hasVoiceLintHardBlocksFlag(map)) {
     return { canApproveInline: false, blockedReason: 'requires_review', requiresAppHandoff: true };
   }

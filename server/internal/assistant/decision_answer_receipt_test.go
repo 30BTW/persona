@@ -13,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery/deliverytest"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -26,7 +29,7 @@ func askRyokanDecision(t *testing.T, s *Service, f *fakeHub, id string) {
 	waitsForReview(t, s, f, id, "Three ryokan fit the dates.")
 	reviewTask(t, s, id, ryokanDecision())
 }
-func recordedDecisionFixture(t *testing.T) (*Service, *fakeHub, Todo, *db.DB, acceptAsk) {
+func recordedDecisionFixture(t *testing.T) (*Service, *fakeHub, Todo, *db.DB, acceptance.Ask) {
 	t.Helper()
 	database := todoTestDB(t)
 	s, f, todo := newDecisionAnswerServiceOn(t, database)
@@ -37,7 +40,7 @@ func recordedDecisionFixture(t *testing.T) (*Service, *fakeHub, Todo, *db.DB, ac
 	}
 	return s, f, todo, database, *a
 }
-func assertDecisionRecorded(t *testing.T, s *Service, database *db.DB, todoID string, a acceptAsk) {
+func assertDecisionRecorded(t *testing.T, s *Service, database *db.DB, todoID string, a acceptance.Ask) {
 	t.Helper()
 	deliverytest.CheckDecisionRows(t, database, todoID, decisionReceiptKey(a.AskedAt))
 	if got := askOf(s, todoID); got == nil || got.AcceptedAt.IsZero() || got.Answer == nil {
@@ -91,11 +94,11 @@ func TestRecordedDecisionDeliverySuccess(t *testing.T) {
 func TestRecordedDecisionUnknownKeepsReceiptAndRetryIsIdempotent(t *testing.T) {
 	s, f, todo, database, a := recordedDecisionFixture(t)
 	deliverytest.CheckUnknownAnswer(t, waitFor, deliverytest.UnknownAnswer{
-		Key:      decisionAnswerSendKey(todo.ID, a.AskedAt),
+		Key:      agentdelivery.SendKey(todo.ID, a.AskedAt),
 		Fail:     func(err error) { failSends(f, err) },
 		Accept:   func() *httptest.ResponseRecorder { return answerAsk(s, todo.ID, map[string]string{}) },
 		Recorded: func() { assertDecisionRecorded(t, s, database, todo.ID, a) },
-		Receipt:  func() *decisionAnswerReceipt { return askOf(s, todo.ID).Answer },
+		Receipt:  func() *agentdelivery.DecisionAnswerReceipt { return askOf(s, todo.ID).Answer },
 		Waiting:  func() bool { r := askOf(s, todo.ID).Answer; return r != nil && r.Delivery == decisionAnswerPending },
 		Sends:    func() int { return len(sentToAgent(f)) },
 		Retry: func() {
@@ -196,7 +199,7 @@ func TestRecordedRecoverySkipsASendAlreadyInFlight(t *testing.T) {
 	go func() { done <- answerAsk(s, todo.ID, map[string]string{}) }()
 	<-inFlight
 	// The periodic sweep must not be able to claim this round while its first send is still blocked.
-	key := decisionAnswerSendKey(todo.ID, askOf(s, todo.ID).AskedAt)
+	key := agentdelivery.SendKey(todo.ID, askOf(s, todo.ID).AskedAt)
 	if s.decisionSends.Begin(key) {
 		s.decisionSends.End(key)
 		close(release)
@@ -314,8 +317,8 @@ type interruptedDecisionResume struct {
 }
 
 func (st *interruptedDecisionResume) PutAcceptanceSettings(ctx context.Context, asks, outside any) error {
-	return deliverytest.PutWakeSettings(&st.WakeFault, asks.(map[string]*acceptAsk),
-		func(a *acceptAsk) *decisionAnswerReceipt { return a.Answer },
+	return deliverytest.PutWakeSettings(&st.WakeFault, asks.(map[string]*acceptance.Ask),
+		func(a *acceptance.Ask) *agentdelivery.DecisionAnswerReceipt { return a.Answer },
 		func() error { return st.database.PutAcceptanceSettings(ctx, asks, outside) })
 }
 func (st *interruptedDecisionResume) ReleaseTodoAgent(ctx context.Context, todoID, mid, sid string, at time.Time) error {
@@ -342,7 +345,7 @@ func recordedHandback(t *testing.T, database *db.DB, st Store, stop proto.StopCa
 	}
 	replay := func(retell time.Duration) {
 		s.replayPendingDecisionAnswers(t.Context(), retell)
-		deliverytest.Swept(t, waitFor, &s.decisionSends, decisionAnswerSendKey(todo.ID, a.AskedAt))
+		deliverytest.Swept(t, waitFor, &s.decisionSends, agentdelivery.SendKey(todo.ID, a.AskedAt))
 	}
 	return deliverytest.Handback{Task: todo.ID, Machine: link.MachineID, Session: link.SessionID, AskedAt: a.AskedAt, Choice: a.Recommend,
 		OnNode: func(method string, reply deliverytest.NodeReply) { f.answerNode(method, reply) },
@@ -352,7 +355,7 @@ func recordedHandback(t *testing.T, database *db.DB, st Store, stop proto.StopCa
 		End:    func() { s.supersedeDecision(t.Context(), todo.ID, "The supervisor took it back") },
 		Accept: func() *httptest.ResponseRecorder { return answerAsk(s, todo.ID, map[string]string{}) },
 		AskAgain: func() bool {
-			return s.askConclusion(t.Context(), todoNow(s, todo.ID), conclusionInput{Outcome: outcomeDecide, Note: "Another decision"})
+			return s.askConclusion(t.Context(), todoNow(s, todo.ID), conclusionInput{Outcome: acceptance.OutcomeDecide, Note: "Another decision"})
 		},
 		Pending: func() bool {
 			return slices.ContainsFunc(pendingFor(s, todo.ID), func(g superviseSignal) bool { return g.Handoff })
@@ -362,14 +365,15 @@ func recordedHandback(t *testing.T, database *db.DB, st Store, stop proto.StopCa
 			s = newServiceOn(t, f, append(on, Store(database))[0])
 			s.stopSuperviseTimers()
 			setSettings(t, s, func(v *Settings) { v.Main = "conv1" })
-			_, err := s.acceptAskLocked(todo.ID)
-			mustDo(t, err)
+			if !s.accept.Ready(t.Context()) {
+				t.Fatal("the book could not be read")
+			}
 		},
 		Replay:    func() { replay(0) },
 		Reconnect: func() { replay(24 * time.Hour) },
 		Told:      func() []assistantwire.TodoAnswerDelivery { return answerDeliveriesTold(f) },
 		Wake:      func() { wakeRound(s) },
-		Receipt:   func() *decisionAnswerReceipt { return askOf(s, todo.ID).Answer },
+		Receipt:   func() *agentdelivery.DecisionAnswerReceipt { return askOf(s, todo.ID).Answer },
 		Sent:      func() []map[string]any { return assistantSendsTo(f, "conv1") },
 	}
 }
@@ -402,7 +406,7 @@ func TestRecordedDecisionAGYIdentityAcrossRestart(t *testing.T) {
 				out := answerAsk(s, todo.ID, map[string]string{})
 				return out.Code, out.Body.String()
 			},
-			Receipt: func() *decisionAnswerReceipt { return askOf(s, todo.ID).Answer },
+			Receipt: func() *agentdelivery.DecisionAnswerReceipt { return askOf(s, todo.ID).Answer },
 			Blocked: func() bool {
 				r := askOf(s, todo.ID).Answer
 				return r != nil && (r.OwnershipBlocked || r.BindingPending || r.Delivery == decisionAnswerPending || r.Delivery == "verifying")
@@ -457,27 +461,27 @@ func TestRecordedDecisionAGYIdentityAcrossRestart(t *testing.T) {
 }
 func TestWriteDecisionIntentBindsInitialVerifyingReceipt(t *testing.T) {
 	s, id, at := newTestService(t, healthHub()), "work-0000-0000", time.Now().UTC()
-	s.accept.asks = map[string]*acceptAsk{id: {AskedAt: at}}
+	acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{id: {AskedAt: at}})
 	row := db.TodoDecisionRow{ID: "dec_initial", TodoID: id, AskID: decisionReceiptKey(at), Choice: "A", CreatedAt: at}
-	r := decisionAnswerReceipt{Delivery: "verifying", Choice: row.Choice, Answer: row.Choice, RelayText: "relay", Observed: &row, DecisionAskedAt: at}
-	mustDo(t, s.writeDecisionIntent(context.Background(), id, at, nil, &r))
+	r := agentdelivery.DecisionAnswerReceipt{Delivery: "verifying", Choice: row.Choice, Answer: row.Choice, RelayText: "relay", Observed: &row, DecisionAskedAt: at}
+	mustDo(t, s.accept.Intend(context.Background(), id, at, nil, &r))
 	other := r
 	other.Choice = "other"
-	if err := s.writeDecisionIntent(context.Background(), id, at, nil, &other); !errors.Is(err, errAskStale) {
+	if err := s.accept.Intend(context.Background(), id, at, nil, &other); !errors.Is(err, acceptance.ErrRoundOver) {
 		t.Fatalf("different receipt allowed: %v", err)
 	}
 	bound := r
 	bound.ProbeMachine, bound.ProbeSession, bound.ProbeID = "box", "s1", "msg-1"
-	mustDo(t, s.writeDecisionIntent(context.Background(), id, at, nil, &bound))
-	if got := s.accept.asks[id].Answer; got == nil || got.ProbeID != "msg-1" {
+	mustDo(t, s.accept.Intend(context.Background(), id, at, nil, &bound))
+	if got := askOf(s, id).Answer; got == nil || got.ProbeID != "msg-1" {
 		t.Fatalf("bound receipt = %+v", got)
 	}
-	if err := s.writeDecisionIntent(context.Background(), id, at, nil, &bound); !errors.Is(err, errAskStale) {
+	if err := s.accept.Intend(context.Background(), id, at, nil, &bound); !errors.Is(err, acceptance.ErrRoundOver) {
 		t.Fatalf("nil previous after bind allowed: %v", err)
 	}
 	prev := bound
 	prev.ProbeID = "other"
-	if err := s.writeDecisionIntent(context.Background(), id, at, &prev, &bound); !errors.Is(err, errAskStale) {
+	if err := s.accept.Intend(context.Background(), id, at, &prev, &bound); !errors.Is(err, acceptance.ErrRoundOver) {
 		t.Fatalf("mismatched previous allowed: %v", err)
 	}
 }

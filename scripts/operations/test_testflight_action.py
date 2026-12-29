@@ -188,6 +188,92 @@ class TestFlightActionTests(unittest.TestCase):
             self.assertEqual(action.main(), 0)
             wrapper.assert_called_once()
 
+    def _init_repo_with_two_commits(self, root):
+        repo = root / "repo"
+        subprocess.run(["git", "init", "-q", "--initial-branch=fixture", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "release@example.com"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Release Fixture"], check=True)
+        (repo / "tracked.txt").write_text("v1\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "add", "tracked.txt"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "v1"], check=True)
+        first = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        (repo / "tracked.txt").write_text("v2\n", encoding="utf-8")
+        subprocess.run(["git", "-C", str(repo), "commit", "-qam", "v2"], check=True)
+        second = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+        subprocess.run(["git", "-C", str(repo), "branch", "-q", "main", second], check=True)
+        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "fetch", "-q", "origin", "refs/heads/main:refs/remotes/origin/main"], check=True)
+        return repo, first, second
+
+    def test_prepare_rejects_subdirectory_inside_detached_checkout_or_shared_repo(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            repo, first, second = self._init_repo_with_two_commits(root)
+            worktree = root / "worktree"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", str(worktree), second], check=True)
+            nested_wt = worktree / "nested"
+            nested_wt.mkdir()
+            with self.assertRaisesRegex(ValueError, "worktree root"):
+                action.prepare(repo, nested_wt, first)
+            self.assertEqual(
+                subprocess.check_output(["git", "-C", str(worktree), "rev-parse", "HEAD"], text=True).strip(),
+                second,
+            )
+
+            subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--detach", second], check=True)
+            nested_repo = repo / "sub"
+            nested_repo.mkdir()
+            with self.assertRaisesRegex(ValueError, "worktree root"):
+                action.prepare(repo, nested_repo, first)
+            self.assertEqual(
+                subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip(),
+                second,
+            )
+
+    def test_prepare_rejects_staged_only_changes_in_index(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            repo, first, second = self._init_repo_with_two_commits(root)
+            worktree = root / "worktree"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", str(worktree), second], check=True)
+            (worktree / "tracked.txt").write_text("staged-only\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(worktree), "add", "tracked.txt"], check=True)
+            # Restore working copy to match HEAD so `git diff --quiet HEAD --` exits 0 while index stays dirty.
+            (worktree / "tracked.txt").write_text("v2\n", encoding="utf-8")
+            with self.assertRaises(subprocess.CalledProcessError):
+                action.prepare(repo, worktree, second)
+            self.assertEqual(
+                subprocess.check_output(["git", "-C", str(worktree), "rev-parse", "HEAD"], text=True).strip(),
+                second,
+            )
+
+    def test_prepare_handles_non_ascii_untracked_files_without_c_quoting(self):
+        with tempfile.TemporaryDirectory() as home:
+            root = Path(home)
+            repo, first, second = self._init_repo_with_two_commits(root)
+            worktree = root / "worktree"
+            subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", "--detach", str(worktree), second], check=True)
+            project = worktree / "apple/Persona.xcodeproj"
+            for relative in (
+                "project.pbxproj", "project.xcworkspace/contents.xcworkspacedata",
+                "xcshareddata/xcschemes/Persona.xcscheme", "xcshareddata/xcschemes/PersonaVision.xcscheme",
+                "xcshareddata/xcschemes/PersonaWatch.xcscheme",
+            ):
+                (project / relative).parent.mkdir(parents=True, exist_ok=True)
+                (project / relative).write_text("generated\n", encoding="utf-8")
+            (project / "café.txt").write_text("user note\n", encoding="utf-8")
+            seen = []
+            real_discard = action.discard_generated_project
+
+            def spy_discard(wt, unexpected):
+                seen.extend(unexpected)
+                return real_discard(wt, unexpected)
+
+            with patch.object(action, "discard_generated_project", side_effect=spy_discard):
+                with self.assertRaisesRegex(ValueError, "not clean"):
+                    action.prepare(repo, worktree, first)
+            self.assertIn("apple/Persona.xcodeproj/café.txt", seen)
+
 
 if __name__ == "__main__":
     unittest.main()

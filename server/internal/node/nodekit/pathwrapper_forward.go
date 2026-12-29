@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 var claudeWrapperSwitches = []string{
@@ -129,22 +131,6 @@ func launcherSimpleCall(stmt *syntax.Stmt) *syntax.CallExpr {
 		return nil
 	}
 	return call
-}
-
-// LauncherQuotedParam returns the parameter name if word is a simple double-quoted parameter expansion like "$@".
-func LauncherQuotedParam(word *syntax.Word) string {
-	if len(word.Parts) == 1 {
-		if quoted, ok := word.Parts[0].(*syntax.DblQuoted); ok && !quoted.Dollar && len(quoted.Parts) == 1 {
-			if p, ok := quoted.Parts[0].(*syntax.ParamExp); ok && launcherParam(p) {
-				return p.Param.Value
-			}
-		}
-	}
-	return ""
-}
-
-func launcherParam(p *syntax.ParamExp) bool {
-	return !p.Excl && !p.Length && !p.Width && p.Index == nil && p.Slice == nil && p.Repl == nil && p.Names == 0 && p.Exp == nil
 }
 
 func (s *forwardedScriptState) readHelper(stmts []*syntax.Stmt) (agent, program, settings string, env map[string]string, args []string, envUnknown, hasRemote, ok bool) {
@@ -443,7 +429,7 @@ func launcherReadOnlyWord(word *syntax.Word) bool {
 		case *syntax.ArithmExp:
 			safe = false
 		case *syntax.ParamExp:
-			safe = safe && launcherParam(p)
+			safe = safe && shellcmd.LauncherParam(p)
 		}
 		return safe
 	})
@@ -478,7 +464,7 @@ func (s *forwardedScriptState) word(word *syntax.Word, assignment, quoted bool) 
 				value, ok = s.word(&syntax.Word{Parts: p.Parts}, assignment, true)
 			}
 		case *syntax.ParamExp:
-			if launcherParam(p) {
+			if shellcmd.LauncherParam(p) {
 				key := p.Param.Value
 				value, ok = s.vars[key]
 				if pos, err := strconv.Atoi(key); err == nil && pos > 0 && pos <= len(s.args) {

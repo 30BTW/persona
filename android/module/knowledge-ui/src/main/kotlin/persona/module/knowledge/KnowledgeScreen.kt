@@ -450,19 +450,20 @@ internal fun KnowledgeDetailScreen(
     }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(model, lifecycle) {
-        var away = false
+        model.setPageVisible(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> away = true
-                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> if (away) {
-                    away = false
-                    model.onForegroundResume()
-                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP, Lifecycle.Event.ON_DESTROY ->
+                    model.setPageVisible(false)
+                Lifecycle.Event.ON_RESUME -> model.setPageVisible(true)
                 else -> Unit
             }
         }
         lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycle.removeObserver(observer)
+            model.setPageVisible(false)
+        }
     }
     LaunchedEffect(model, lifecycle, navigator) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -636,6 +637,10 @@ internal fun KnowledgeDetailScreen(
                             showAll = allMemory,
                             onToggleAll = { allMemory = !allMemory },
                             onRetry = model::refreshProjectMemory,
+                            onQueryChange = model::updateMemoryQuery,
+                            onTypeFilterChange = model::updateMemoryTypeFilter,
+                            onClearFilters = model::clearMemoryFilters,
+                            onOpenRecord = model::openMemoryRecord,
                             onOpenRetire = model::openRetireMemory,
                             onDismissNotice = model::dismissMemoryNotice,
                         )
@@ -804,6 +809,14 @@ private fun ProjectDetailDialogs(
             onConfirm = model::confirmRetireMemory,
             onDismiss = model::closeRetireMemory,
         )
+    } else {
+        projectMemory.selectedRecord?.let { record ->
+            ProjectMemoryReaderSheet(
+                record = record,
+                onRetire = { model.openRetireMemory(record) },
+                onDismiss = model::closeMemoryRecord,
+            )
+        }
     }
     if (showMoveProject && detail != null) {
         MoveProjectSheet(

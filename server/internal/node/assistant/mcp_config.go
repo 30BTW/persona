@@ -36,7 +36,6 @@ func PrivateAssistantMCPFlags(flags []string) ([]string, func(), error) {
 // a private config file.
 func BuildClaudeMCPFlags(
 	bin, dir, id, cwd string,
-	legacyMCP bool,
 	toolSet string,
 	inbox bool,
 	mounts assistantwire.AssistantMCPMounts,
@@ -66,7 +65,7 @@ func BuildClaudeMCPFlags(
 		}
 	}
 	builtins = nodekit.ClaudeShellBuiltins(runtime.GOOS, builtins)
-	mcp, _ := json.Marshal(map[string]any{"mcpServers": compat.MCPRegistrationServers(servers, legacyMCP)})
+	mcp, _ := json.Marshal(map[string]any{"mcpServers": compat.MCPRegistrationServers(servers)})
 	if inbox {
 		// Local Read is investigation. Network, shell and mutation tools keep their normal permission flow. Credential
 		// denies are appended below as individual arguments, after the legacy comma-joined MCP rules.

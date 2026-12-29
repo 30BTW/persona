@@ -710,10 +710,7 @@ func TestDirectionClearFirstContext(t *testing.T) {
 		{Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "Respect the current decision", At: time.Now(), Scope: proto.AssistantEntryScope{Executor: "assistant", Personal: true}},
 		{Type: "decision", By: "user", Trust: "user_verbatim", Status: "active", Text: "Other project decision", At: time.Now(), Scope: proto.AssistantEntryScope{Executor: "assistant", Project: []string{"other-project"}, Personal: true}},
 	}}
-	s.live.mu.Lock()
-	s.live.snap = &prompts.Snapshot{Tasks: []prompts.SnapshotTask{{Title: "Old cached direction work", Owner: prompts.SnapshotOwner{Origin: "lead-chat"}}}}
-	s.live.at = time.Now()
-	s.live.mu.Unlock()
+	s.live.cache.Publish(&prompts.Snapshot{Tasks: []prompts.SnapshotTask{{Title: "Old cached direction work", Owner: prompts.SnapshotOwner{Origin: "lead-chat"}}}}, nil, false, 0, time.Now())
 	answer, ok, err := s.NodeAnswer(ctx, "server", "assistant.context", json.RawMessage(`{"session_id":"empty-chat","recovery_id":"previous-context"}`))
 	if err != nil || !ok {
 		t.Fatalf("first context: %+v %t %v", answer, ok, err)

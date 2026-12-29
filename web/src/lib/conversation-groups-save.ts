@@ -243,6 +243,24 @@ export function resolveMenuGroupAction(
   return { context: currentContext, chat: liveChat };
 }
 
+export function resolveGroupListAction(
+  action: GroupWriteContext,
+  requiredTag?: string,
+): { context: GroupWriteContext } | { hold: GroupHold } {
+  const { scope } = action;
+  if (!scopeCurrent(scope)) return { hold: "changed" };
+  const profile = liveAssistantProfile(scope.owner);
+  const hold = groupHold(profile);
+  if (hold) return { hold };
+  if (!profile) return { hold: "loading" };
+  const currentContext = groupWriteCurrent(action)
+    ? action
+    : captureGroupWrite(profile, conversationGroups(profile), scope);
+  if (!currentContext) return { hold: groupHold(profile) ?? "changed" };
+  if (requiredTag && !currentContext.expected.some((g) => g.tag === requiredTag)) return { hold: "changed" };
+  return { context: currentContext };
+}
+
 export function moveChatFromMenu(
   action: GroupWriteContext,
   chat: Session,

@@ -5,6 +5,8 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A path in a shell line is a POSIX path on every host: on Windows the line runs in Git Bash, where /dev/null is the
@@ -31,6 +33,50 @@ func ShellPath(word, hostPath string) string {
 		return path.Clean(word)
 	}
 	return hostPath
+}
+
+// LiteralPath resolves a literal CLAUDE_CONFIG_DIR/CODEX_HOME value from a shell alias or wrapper: a leading
+// $HOME/${HOME} is expanded like shellPath, and the value is left as written when it still depends on shell
+// expansion (another variable, a command substitution or a backtick).
+func LiteralPath(v, home string) string {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return ""
+	}
+	rest := v
+	for _, h := range []string{"${HOME}", "$HOME"} {
+		if v == h || strings.HasPrefix(v, h+"/") {
+			rest = v[len(h):]
+			break
+		}
+	}
+	if strings.ContainsAny(rest, "$`") {
+		return ""
+	}
+	p := shellHomePath(v, home)
+	if p == "" {
+		return ""
+	}
+	return filepath.Clean(p)
+}
+
+func shellHomePath(p, home string) string {
+	for _, h := range []string{"${HOME}", "$HOME"} {
+		if p == h || strings.HasPrefix(p, h+"/") {
+			p = "~" + p[len(h):]
+			break
+		}
+	}
+	return proto.ExpandHome(p, home)
+}
+
+// IsScriptArgs reports whether a word is the script's own argument vector ("$@", "${@}", "$*" or "${*}").
+func IsScriptArgs(word string) bool {
+	switch word {
+	case "$@", "${@}", "$*", "${*}":
+		return true
+	}
+	return false
 }
 
 // HostMisreads reports whether the host's filepath cannot say where a path word points: the word is rooted (it starts

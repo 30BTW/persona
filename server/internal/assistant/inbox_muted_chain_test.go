@@ -38,7 +38,7 @@ func TestInboxMutedChain(t *testing.T) {
 					case "applyMutes":
 						b.Hold()
 						b.look().Items()[it.ID] = it
-						writes := b.applyMutes(now, nil)
+						writes := b.ApplyMutesLocked(now, nil)
 						b.Release()
 						if len(writes) != 1 {
 							t.Fatalf("mute writes = %d, want 1", len(writes))
@@ -69,8 +69,8 @@ func TestInboxMutedChain(t *testing.T) {
 					if it.Open() || it.DoneBy != "read" {
 						t.Fatalf("filing: done_at=%v done_by=%q", it.DoneAt, it.DoneBy)
 					}
-					if path != "read" && it.Reason != b.mutedReason(mute.Name) {
-						t.Errorf("mute reason = %q, want %q", it.Reason, b.mutedReason(mute.Name))
+					if path != "read" && it.Reason != b.MutedReasonText(mute.Name) {
+						t.Errorf("mute reason = %q, want %q", it.Reason, b.MutedReasonText(mute.Name))
 					}
 					done := 0
 					for _, e := range it.Chain {

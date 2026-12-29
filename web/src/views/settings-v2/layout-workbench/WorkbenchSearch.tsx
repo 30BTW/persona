@@ -34,7 +34,7 @@ interface SearchEntry {
   aliasText: string;
 }
 
-const KNOWN_HOSTS: readonly WorkbenchPlatform[] = ["web", "ios", "android", "harmony", "macos"];
+const KNOWN_HOSTS: readonly WorkbenchPlatform[] = ["web", "ios", "android", "harmony"];
 
 /** Trilingual everyday search-matching keywords (search input matching data, not rendered UI text). */
 const ENTRY_ALIASES: Readonly<Record<string, string>> = {

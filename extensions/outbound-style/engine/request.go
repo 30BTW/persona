@@ -208,7 +208,7 @@ const maxSlotIDRunes = 128
 // or delimiter-bearing slot identifiers that could break placeholder scanning
 // or inject lines into the AUTHORIZED_SLOTS prompt header.
 func isValidSlotID(id string) bool {
-	if id == "" || utf8.RuneCountInString(id) > maxSlotIDRunes {
+	if id == "" || !utf8.ValidString(id) || utf8.RuneCountInString(id) > maxSlotIDRunes {
 		return false
 	}
 	if strings.Contains(id, SlotOpenDelim) || strings.Contains(id, SlotCloseDelim) {

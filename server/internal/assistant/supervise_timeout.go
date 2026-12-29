@@ -28,7 +28,7 @@ func (s *Service) escalateStaleSupervisorRelays(ctx context.Context, now time.Ti
 	s.superviseOutbox().Read(ctx, func(queues map[string][]relayMsg, _ map[string]superviseSignal) {
 		for msg, signals := range queuedSupervision(queues) {
 			if to := msg.to; to != here.Main && to != here.BackgroundSupervisor && !held(to) {
-				if msg.Withdrawn || !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() || msg.Looks != 0 || !msg.LookAfter.IsZero() || msg.Due.After(now) || !b.doubted[relayMsgID(to, msg.relayMsg)].IsZero() ||
+				if msg.Withdrawn || !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() || msg.Looks != 0 || !msg.LookAfter.IsZero() || msg.Due.After(now) || b.tries.InDoubt(relayMsgID(to, msg.relayMsg)) ||
 					!slices.ContainsFunc(signals, func(g superviseSignal) bool { return g.waitsOnDecision() }) {
 					continue // informational-only messages never become a new decision for main
 				}

@@ -145,7 +145,7 @@ export struct DetachedWindowContent {
         ? Wire.payload(
             ['profile', 'manager', 'machine', 'session'],
             [
-              this.floatWindow.pulseHubId,
+              this.floatWindow.pulseTopProfile || this.floatWindow.pulseHubId,
               this.floatWindow.pulseTopManager,
               this.floatWindow.pulseTopMachine,
               this.floatWindow.pulseTopSession

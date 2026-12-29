@@ -34,6 +34,8 @@ registerHooks({
         '../core/ChatDiagnostics',
         '../core/OutboundSenders',
         '../core/DriverDescriptor',
+        '../core/QuickApprovalGuard',
+        '../core/ScreenNotice',
         '../core/TransportPolicy',
         '../core/SurfaceStream', '../core/DecisionEvidenceState',
         '../core/ViewExpr',

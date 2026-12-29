@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/telemetry"
@@ -112,7 +113,7 @@ func (h *Manager) extensionAPIs(next http.Handler, mux *http.ServeMux) http.Hand
 			return
 		}
 		seg, _, _ := strings.Cut(strings.TrimPrefix(path, "/api/v1/"), "/")
-		if !slices.Contains(migratablePrefixes, seg) && !assistantwire.MigratableRecordingRoute(r.Method, path) &&
+		if !slices.Contains(migratablePrefixes, seg) && !recordingRoute &&
 			(hubOwns(mux, seg) || ownsRoute(mux, r)) {
 			next.ServeHTTP(w, r) // the hub's (and the manager's) own API is not a plugin's to take, any of it
 			return
@@ -120,28 +121,55 @@ func (h *Manager) extensionAPIs(next http.Handler, mux *http.ServeMux) http.Hand
 		if item.Prefix == "lark" && refuseMessagingWrite(w, r) { // the old Lark API's sends: the user's own device only
 			return
 		}
-		if unlock, locked := lockUploadForRequest(r); locked {
-			defer unlock()
-		}
-		if h.recordingCandidateSelected() && hp.id == recordingExtensionID {
-			run, release, ok := h.admitRecordingRequest(w, r, hp)
-			if !ok {
-				return
-			}
-			defer release()
-			r = run
-		}
-		owner, body, classifyErr := h.classifyUploadOwnership(r, hp)
-		if classifyErr != nil {
-			writeUploadClassificationError(w, classifyErr)
-			return
-		}
-		if owner == meetingbook.UploadSpace {
-			h.forwardRecordingUploadToAssistant(w, r, recordingSlot.ItemID(r.URL.EscapedPath()), body)
-			return
-		}
-		h.proxyExtensionAPI(w, r, hp, item)
+		h.serveExtensionRoute(w, r, hp, func(r *http.Request) { h.proxyExtensionAPI(w, r, hp, item) })
 	})
+}
+
+// serveExtensionRoute runs a request routed to an extension through the module runtime's one entry, then proxy. Every
+// caller-supplied Persona header is replaced with the authenticated principal first (never what the caller says it is;
+// the extension never gets the credential), so a header the entry adds is the host's own.
+func (h *Manager) serveExtensionRoute(w http.ResponseWriter, r *http.Request, hp *hubExtension, proxy func(*http.Request)) {
+	for k := range r.Header {
+		if strings.HasPrefix(strings.ToLower(k), "x-persona-") {
+			r.Header.Del(k)
+		}
+	}
+	p := principalOf(r.Context())
+	r.Header.Set("X-Persona-Device", p.ID)
+	r.Header.Set("X-Persona-Role", p.Role)
+	needsAdmission := func() bool { return h.recordingCandidateSelected() && hp.id == recordingExtensionID }
+	admitted := false
+	admit := func(r *http.Request) (*http.Request, func(), bool) {
+		if !needsAdmission() {
+			return r, func() {}, true
+		}
+		run, release, ok := h.admitRecordingRequest(w, r, hp)
+		admitted = ok
+		return run, release, ok
+	}
+	next := func(r *http.Request) {
+		// The writer may have been selected while the entry read the body: nothing reaches it uncounted.
+		if !admitted && needsAdmission() {
+			writeErr(w, http.StatusServiceUnavailable, meetingbook.ErrRecordingWriterUnavailable)
+			return
+		}
+		proxy(r)
+	}
+	if h.opts.Runtime != nil {
+		h.opts.Runtime.ServeExtension(w, r, hp.id, host.NewCaller(p.ID, p.Role, p.Extension, p.Role == roleFull), admit, next)
+		return
+	}
+	// Nobody can tell who owns an upload without the module runtime: refuse it.
+	if hp.id == recordingSlot.ID && r.Method == http.MethodPut && recordingSlot.ItemID(r.URL.EscapedPath()) != "" {
+		writeUploadClassificationError(w)
+		return
+	}
+	r, release, ok := admit(r)
+	if !ok {
+		return
+	}
+	defer release()
+	next(r)
 }
 
 // serveMigratableExtensionSocket hands a transferable assistant WebSocket (the recording audio socket today) to a
@@ -160,57 +188,34 @@ func (h *Manager) serveMigratableExtensionSocket(w http.ResponseWriter, r *http.
 	if hp == nil {
 		return false
 	}
-	if h.recordingCandidateSelected() {
-		run, release, ok := h.admitRecordingRequest(w, r, hp)
-		if !ok {
-			return true
+	h.serveExtensionRoute(w, r, hp, func(r *http.Request) {
+		if extwire.MatchRoutePatterns([]string{assistantwire.RecordingAudioSocketRoute}, r.Method, r.URL.EscapedPath()) &&
+			h.opts.AudioStreamAdmission != nil {
+			release, ok := h.opts.AudioStreamAdmission()
+			if !ok {
+				w.Header().Set("Retry-After", "5")
+				http.Error(w, "manager handover in progress", http.StatusServiceUnavailable)
+				return
+			}
+			defer release()
 		}
-		defer release()
-		r = run
-	}
-	if extwire.MatchRoutePatterns([]string{assistantwire.RecordingAudioSocketRoute}, r.Method, r.URL.EscapedPath()) &&
-		h.opts.AudioStreamAdmission != nil {
-		release, ok := h.opts.AudioStreamAdmission()
-		if !ok {
-			w.Header().Set("Retry-After", "5")
-			http.Error(w, "manager handover in progress", http.StatusServiceUnavailable)
-			return true
-		}
-		defer release()
-	}
-	h.proxyExtensionAPI(w, r, hp, item)
+		h.proxyExtensionAPI(w, r, hp, item)
+	})
 	return true
 }
 
-// proxyExtensionAPI counts the running request, replaces caller-supplied Persona headers with the authenticated
-// principal, and streams the request to the extension.
+// proxyExtensionAPI counts the running request and streams it to the extension. Only serveExtensionRoute's entry calls it.
 func (h *Manager) proxyExtensionAPI(w http.ResponseWriter, r *http.Request, hp *hubExtension, item extension.APIItem) {
-	if h.recordingCandidateSelected() && hp.id == recordingExtensionID {
-		if _, ok := recordingProxyRunFrom(r); !ok {
-			writeErr(w, http.StatusServiceUnavailable, meetingbook.ErrRecordingWriterUnavailable)
-			return
-		}
-	}
 	end, err := hp.proc.BeginHTTP(r.Context())
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
 	defer end()
-	// Who is asking, for the plugin (it never gets the credential); never what the caller says it is.
-	for k := range r.Header {
-		if strings.HasPrefix(strings.ToLower(k), "x-persona-") {
-			r.Header.Del(k)
-		}
-	}
 	p := principalOf(r.Context())
-	r.Header.Set("X-Persona-Device", p.ID)
-	r.Header.Set("X-Persona-Role", p.Role)
-	r = withTrustedRecordingProxy(r)
 	if item.Prefix == "lark" && p.Role == roleFull && p.Extension == "" {
 		r = withLarkAvatars(r, hp)
 	}
-	r = h.issueRecordingHandoffRef(r, hp)
 	hp.serveExtensionHTTP(w, r)
 }
 
@@ -352,4 +357,12 @@ var ownedPrefixes sync.Map
 func ownsRoute(mux *http.ServeMux, r *http.Request) bool {
 	_, pattern := mux.Handler(r)
 	return pattern != ""
+}
+
+// writeUploadClassificationError is the fail-closed response when no module
+// runtime owns the recording upload route.
+func writeUploadClassificationError(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`{"code":"recording_ownership_unavailable","error":"recording_ownership_unavailable"}`))
 }

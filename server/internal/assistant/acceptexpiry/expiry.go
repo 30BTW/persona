@@ -1,4 +1,4 @@
-// Package acceptexpiry says when a closed task's owner round stops waiting (assistant/acceptance.go, acceptAskEnded):
+// Package acceptexpiry says when a closed task's owner round stops waiting (task/acceptance, Ask.Ended):
 // under the autonomous orchestration tier (assistant.orchestration_policy == autonomous), a "Please verify" or a
 // conclusion that only tells, still unanswered once its task has been closed (by its review or the hub's auto-judge)
 // for Window, retires instead of waiting in the owner's lists, the briefing and the snapshot for good. Under guided or

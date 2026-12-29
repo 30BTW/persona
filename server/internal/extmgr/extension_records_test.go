@@ -23,19 +23,19 @@ func TestRecordCommitRequestChecksExactCollectionGrant(t *testing.T) {
 		}},
 	}
 	grant := &extension.StoragePermission{Records: []string{"entries"}}
-	if _, err := recordCommitRequest(params, grant); !errors.Is(err, storage.ErrDenied) {
+	if _, err := storage.CommitRequest(params, grant); !errors.Is(err, storage.ErrDenied) {
 		t.Fatalf("undeclared collection error = %v, want denied", err)
 	}
 
 	params.Ops[0].Collection = "entries"
-	req, err := recordCommitRequest(params, grant)
+	req, err := storage.CommitRequest(params, grant)
 	if err != nil || len(req.Body) == 0 {
 		t.Fatalf("declared collection was rejected: %v", err)
 	}
-	if !recordGuardsAllowed(grant, []extension.RecordGuard{{Collection: "entries"}}) {
+	if !storage.GuardsAllowed(grant, []extension.RecordGuard{{Collection: "entries"}}) {
 		t.Fatal("declared guard rejected")
 	}
-	if recordGuardsAllowed(grant, []extension.RecordGuard{{Collection: "archive"}}) {
+	if storage.GuardsAllowed(grant, []extension.RecordGuard{{Collection: "archive"}}) {
 		t.Fatal("undeclared high-water guard admitted")
 	}
 }

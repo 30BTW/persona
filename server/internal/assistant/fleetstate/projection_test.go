@@ -294,4 +294,21 @@ func TestInterruptedWirePreservesLegacyRestart(t *testing.T) {
 	if !proto.BlocksPlannedSwitch(s) {
 		t.Fatal("a legacy unknown must not authorize maintenance")
 	}
+
+	// #47641: RestartGone preserves the legacy interrupted/unknown projection for older clients
+	// while allowing planned switches once no secondary work remains.
+	settled := proto.Session{SessionID: "s", Status: proto.StatusInterrupted}
+	settled.SetRestartGone(true)
+	settled.State = fleetstate.AgentState(settled, time.Time{})
+	if settled.State != proto.StateUnknown {
+		t.Fatalf("restart_gone changed projected state to %q, want %q", settled.State, proto.StateUnknown)
+	}
+	if proto.BlocksPlannedSwitch(settled) {
+		t.Fatal("restart_gone projected row should not block planned switch")
+	}
+	settled.Starting = true
+	settled.State = fleetstate.AgentState(settled, time.Time{})
+	if settled.State != proto.StateWorking || !proto.BlocksPlannedSwitch(settled) {
+		t.Fatalf("starting restart_gone row: state=%q blocked=%v", settled.State, proto.BlocksPlannedSwitch(settled))
+	}
 }

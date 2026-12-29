@@ -328,6 +328,7 @@ const moduleMap = new Map([
     }
   `],
   ['w76:wire', `
+    export class Decision {}
     export class ResourceRow { data() { return {}; } }
     export const Wire = {
       text: (o, k) => (o && typeof o[k] === 'string' ? o[k] : ''),
@@ -454,6 +455,8 @@ const {
 } = await import('../entry/src/main/ets/core/BackupMigrationPolicy.ts');
 const { default: EntryBackupAbility } =
   await import('../entry/src/main/ets/entrybackupability/EntryBackupAbility.ets');
+const { resetBundleInfoCacheForTest } =
+  await import('../entry/src/main/ets/platform/BundleInfoCache.ts');
 const {
   MAX_DAILY_ACTIVE_MINUTES,
   MAX_DAILY_CALORIES_KCAL,
@@ -523,7 +526,7 @@ function withFakeTimers(startMs, fn) {
 }
 
 function resetW76() {
-  w76.bundleVersionCode = 100;
+  resetBundleInfoCacheForTest();
   w76.bundleVersionCode = 100;
   w76.bundleInfoErr = null;
   w76.bundleInfoOverride = undefined;
@@ -1479,6 +1482,7 @@ test('BackupMigrationPolicy & EntryBackupAbility verify config, real versionCode
 
   // Finite short write (16 bytes/call) reconstructs multibyte manifest accurately (Astra P3-R2-03)
   w76.bundleVersionCode = 150;
+  resetBundleInfoCacheForTest();
   w76.prefStores.set('persona_dictation', new Map([['choice', 'auto'], ['lastLocale', '中文-简体']]));
   w76.prefStores.set('persona_health_kit_sync', new Map([['opt_in', true]]));
   w76.fsWriteLimit = 16;
@@ -1517,6 +1521,7 @@ test('BackupMigrationPolicy & EntryBackupAbility verify config, real versionCode
     () => { w76.bundleInfoErr = null; w76.bundleInfoOverride = { name: 'com.example.persona.harmony', versionCode: -1 }; }
   ]) {
     setup();
+    resetBundleInfoCacheForTest();
     const expRes = JSON.parse(await backupAbility.onBackupEx(''))[0];
     assert.equal(expRes.errorCode, '-1');
     assert.equal(expRes.errorInfo, 'installed_version_unavailable');
@@ -1532,10 +1537,12 @@ test('BackupMigrationPolicy & EntryBackupAbility verify config, real versionCode
 
   // Downgrade guard rejects restore when installed version (100) < manifest version (150)
   w76.bundleVersionCode = 100;
+  resetBundleInfoCacheForTest();
   assert.equal(JSON.parse(await backupAbility.onRestoreEx({ code: 100 }, ''))[0].errorInfo, 'newer_app_version');
 
   // Successful restore round trip into fresh preferences
   w76.bundleVersionCode = 150;
+  resetBundleInfoCacheForTest();
   w76.prefStores.clear();
   assert.equal(JSON.parse(await backupAbility.onRestoreEx({ code: 150 }, ''))[0].errorCode, '0');
   assert.equal(w76.prefStores.get('persona_dictation')?.get('lastLocale'), '中文-简体');

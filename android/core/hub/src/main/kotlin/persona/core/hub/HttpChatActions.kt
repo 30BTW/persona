@@ -81,22 +81,48 @@ class HttpChatActions internal constructor(
                 }
                 is ChatAction.Rename -> buildJsonObject { put("title", action.title.trim()) }
                 is ChatAction.Modes -> buildJsonObject {
+                    val queue = action.queue == true
+                    val cancelQueued = action.cancelQueuedModel == true
+                    require(!(queue && cancelQueued)) { "queue and cancel_queued_model are separate requests" }
                     action.serviceTier?.let { tier ->
                         require(tier.isNotBlank()) { "service_tier must be non-empty" }
                         require(
-                            action.launcher == null && action.from == null && action.model == null &&
+                            !queue && !cancelQueued &&
+                                action.launcher == null && action.from == null && action.model == null &&
                                 action.permissionMode == null && action.effort == null &&
                                 action.ultracode == null && action.dismissUltracodeLost == null
                         ) { "service_tier must be sent alone in its own request" }
                         put("service_tier", tier)
                     } ?: run {
-                        action.launcher?.let { put("launcher", it) }
-                        action.from?.let { put("from", it) }
-                        action.model?.let { put("model", it) }
-                        action.permissionMode?.let { put("permission_mode", it) }
-                        action.effort?.let { put("effort", it) }
-                        action.ultracode?.let { put("ultracode", it) }
-                        action.dismissUltracodeLost?.let { put("ultracode_dismiss_lost", it) }
+                        when {
+                            queue -> {
+                                require(
+                                    action.launcher == null && action.from == null && action.permissionMode == null &&
+                                        action.ultracode == null && action.dismissUltracodeLost == null &&
+                                        !action.model.isNullOrBlank()
+                                ) { "queue must be sent with a model (and optional effort) alone" }
+                                put("model", action.model)
+                                action.effort?.let { put("effort", it) }
+                                put("queue", true)
+                            }
+                            cancelQueued -> {
+                                require(
+                                    action.launcher == null && action.from == null && action.model == null &&
+                                        action.permissionMode == null && action.effort == null &&
+                                        action.ultracode == null && action.dismissUltracodeLost == null
+                                ) { "cancel_queued_model must be sent alone in its own request" }
+                                put("cancel_queued_model", true)
+                            }
+                            else -> {
+                                action.launcher?.let { put("launcher", it) }
+                                action.from?.let { put("from", it) }
+                                action.model?.let { put("model", it) }
+                                action.permissionMode?.let { put("permission_mode", it) }
+                                action.effort?.let { put("effort", it) }
+                                action.ultracode?.let { put("ultracode", it) }
+                                action.dismissUltracodeLost?.let { put("ultracode_dismiss_lost", it) }
+                            }
+                        }
                     }
                 }
                 else -> buildJsonObject { }
@@ -657,6 +683,19 @@ private const val HISTORY_LIMIT = 500
  * drops the one that waited, and the rest then apply to the session as without it.
  */
 internal fun modesApplied(current: Session, action: ChatAction.Modes): Boolean {
+    if (action.queue == true) {
+        val model = action.model?.trim().orEmpty()
+        if (model.isEmpty()) return false
+        val pending = current.pendingModel
+        if (pending != null) {
+            return pending.error.isNullOrEmpty() &&
+                pending.model.trim().equals(model, ignoreCase = true) &&
+                (action.effort == null || pending.effort == action.effort)
+        }
+        // The turn ended before the pick was seen: the row already runs the requested setup.
+        return modelMatches(current, model) && (action.effort == null || current.effort == action.effort)
+    }
+    if (action.cancelQueuedModel == true) return current.pendingModel == null
     val own = current.effectiveLauncher
     if (action.launcher != null && action.launcher != own) {
         val pending = current.pendingSwitch ?: return false

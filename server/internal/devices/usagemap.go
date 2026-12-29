@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -214,19 +215,7 @@ func usageMapRoleOK(w http.ResponseWriter, r *http.Request) bool {
 // usageMapReady answers the request itself, and false, when the node cannot be asked: offline (503), or too old to
 // have the methods (409). A node reconnecting (warm) is waited for by the call.
 func usageMapReady(w http.ResponseWriter, m *Machine) bool {
-	m.mu.Lock()
-	reachable := m.online || m.warmLocked(time.Now())
-	info := m.info
-	m.mu.Unlock()
-	if !reachable {
-		writeErrCode(w, http.StatusServiceUnavailable, devicewire.CodeMachineOffline, i18n.Err("devices-usagemap.offline", i18n.Args{"name": m.name()}))
-		return false
-	}
-	if !nodeHas(info, nodeproto.MachineStorageUsage) {
-		writeErrCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.Err("devices-usagemap.node_outdated"))
-		return false
-	}
-	return true
+	return machineReadReady(w, m, nodeproto.MachineStorageUsage, "devices-usagemap.deadline", "devices-usagemap.offline", "devices-usagemap.node_outdated")
 }
 
 // writeUsageMapErr answers a failed call by what went wrong; the node's own words are logged, not shown.
@@ -234,7 +223,7 @@ func (d *Devices) writeUsageMapErr(w http.ResponseWriter, m *Machine, op string,
 	var coded *rpc.Error
 	errors.As(err, &coded)
 	switch {
-	case isOffline(err):
+	case isOffline(err) && apierr.NodeCode(err) != "node_reconnecting":
 		writeErrCode(w, http.StatusServiceUnavailable, devicewire.CodeMachineOffline, i18n.Err("devices-usagemap.offline", i18n.Args{"name": m.name()}))
 	case coded != nil && (coded.Code == proto.CodeNodeOutdated || strings.HasPrefix(coded.Message, "unknown method")):
 		writeErrCode(w, http.StatusConflict, proto.CodeNodeOutdated, i18n.Err("devices-usagemap.node_outdated"))
@@ -242,7 +231,7 @@ func (d *Devices) writeUsageMapErr(w http.ResponseWriter, m *Machine, op string,
 		writeErrCode(w, http.StatusBadRequest, codeBadRequest, i18n.Err("devices-usagemap.bad_path"))
 	case coded != nil && coded.Code == proto.CodeConfirmationRequired:
 		writeErrCode(w, http.StatusBadRequest, proto.CodeConfirmationRequired, i18n.Err("devices-usagemap.confirmation_required"))
-	case errors.Is(err, context.DeadlineExceeded) || coded != nil && coded.Message == context.DeadlineExceeded.Error():
+	case apierr.NodeCode(err) == "timeout":
 		writeErrCode(w, http.StatusGatewayTimeout, devicewire.CodeDeadline, i18n.Err("devices-usagemap.deadline", i18n.Args{"name": m.name()}))
 	default:
 		d.logf("[%s] usage map %s failed", m.cfg.ID, op)

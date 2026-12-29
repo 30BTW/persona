@@ -25,6 +25,7 @@ struct AppearanceSection: View {
     @StoredValue(ReturnSends.enabledKey) private var returnSends = false
     @StoredValue(PasteboardImages.hiddenKey) private var hideInlinePaste = false
     @StoredValue(ComposerFieldHold.enabledKey) private var holdFieldToTranscribe = ComposerFieldHold.enabledByDefault
+    @StoredValue(CompactFloatingChromePrefs.enabledKey) private var compactFloatingChrome = CompactFloatingChromePrefs.enabledByDefault
     #endif
     @StoredValue(ScreenshotBannerPrefs.enabledKey) private var screenshotBanner = ScreenshotBannerPrefs.enabledByDefault
 
@@ -131,6 +132,10 @@ struct AppearanceSection: View {
                                   detail: String(localized: "Hold unfocused input box to dictate; release to add to your draft, or slide left to cancel"),
                                   symbol: Theme.Icon.dictate, tint: Theme.Hue.blue,
                                   accessibilityID: "settings-hold-field-to-transcribe", isOn: $holdFieldToTranscribe)
+                SettingsSwitchRow(title: String(localized: "Compact Floating Capsules"),
+                                  detail: String(localized: "Collapse top and bottom bars into floating corner capsules on compact screens for full-bleed reading"),
+                                  symbol: Theme.Icon.conversation, tint: Theme.Hue.teal,
+                                  accessibilityID: "settings-compact-floating-chrome", isOn: $compactFloatingChrome)
                 SettingsSwitchRow(title: String(localized: "Hide Paste Button in Chat"),
                                   detail: String(localized: "Hide the Paste button when you tap an empty message field. You can still touch and hold to paste."),
                                   symbol: Theme.Icon.paste, tint: Theme.Hue.blue,
@@ -143,7 +148,9 @@ struct AppearanceSection: View {
                 // system has no layer to keep the bar out of a screenshot.
                 if ScreenshotBanner.isAvailable {
                     SettingsSwitchRow(title: String(localized: "Persona Banner in Screenshots"),
-                                      detail: String(localized: "Screenshots and screen recordings of chats show your assistant's picture and name at the top"),
+                                      detail: ScreenshotBanner.usesPhoneStatusBarMark
+                                          ? String(localized: "Screenshots and screen recordings of chats keep the top bar and add GitHub and nwverse/persona centered above it when space allows")
+                                          : String(localized: "Screenshots and screen recordings of chats show your assistant's picture and name at the top"),
                                       symbol: Theme.Icon.screenshotBanner, tint: Theme.persona,
                                       accessibilityID: "settings-screenshot-banner", isOn: $screenshotBanner)
                     CaptureHeaderSettingsPreview(enabled: screenshotBanner)

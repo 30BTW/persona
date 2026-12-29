@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -22,7 +23,7 @@ func findingReceiver(t *testing.T, s *Service, title, notes, supervisor, criteri
 	return receiver
 }
 
-func askOwnerToStop(t *testing.T, s *Service, id, recommend string) *acceptAsk {
+func askOwnerToStop(t *testing.T, s *Service, id, recommend string) *acceptance.Ask {
 	reviewTask(t, s, id, map[string]any{
 		"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": reviewNeedsUser,
 		"why_owner": whyPriority, "reason": "Continue the recovery?", "recommend": recommend,

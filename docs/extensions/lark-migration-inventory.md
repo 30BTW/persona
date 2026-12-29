@@ -109,7 +109,7 @@ Many of these files also serve other channels. The step covers only their Lark p
 
 | Step | State domain | Files | Responsibility and handoff |
 | --- | --- | --- | --- |
-| B-L06 | Bot transport | extmgr/bots.go, extmgr/bots_chat.go, extmgr/bots_configure.go, extmgr/bots_register.go, extmgr/bots_audit.go, extmgr/bot_identities.go | Own the saved app, the one connection, pairing, sender checks and the audit trail. Keep the credentials sealed in the host when the connection moves. |
+| B-L06 | Bot transport | extmgr/bots.go, extmgr/bots_chat.go, extmgr/bots_configure.go, extmgr/bots_register.go, extmgr/bots_audit.go, extmgr/bot_identities.go, extmgr/botlink/link.go | Own the saved app, the one connection, pairing, sender checks and the audit trail. Keep the credentials sealed in the host when the connection moves. |
 | B-L06 | Bot transport | extmgr/channels.go, extmgr/channels_bus.go | Show the bot among the channels and answer the assistant's feishu.* calls through the current client. |
 | A-L04 | Identity and login | extmgr/bots_tokens.go, extmgr/token_providers.go | Choose the app secret or an extension's token provider for each app. Never fall back from one to the other silently. |
 | B-L01 | Inbox visibility | extmgr/inbox_lark_default.go, extmgr/inbox_replay.go | Read the default account from the running gateway extension and replay named messages through the active connector. |
@@ -224,8 +224,8 @@ both `persona_without_lark` and `persona_core_only` builds.
 | B-L01 | all/lark.go | cliport.Provider.NewConnector | Publish the connector for the selected profile. |
 | A-L02 | all/node/lark.go | init, larkgateport.Provide, larkgate.New | Install one stateless rule set on the node. |
 | B-L13 | extensions/lark/program.go | Program, Run | Serve the one status page over the extension protocol. Neither has a caller in the server. |
-| B-L13 | module.go | NewModule, Module.Info, Module.Register, h.AddHubRoute | One registration loop for the four manifest routes under /api/v1/assistant/feishu. |
-| B-L11 | module.go | routeCompanions=core.putCompanions, routeNotices=core.getNotices | PUT companions replaces the list. GET notices follows one boot and sequence. |
+| B-L13 | module.go | NewModule, Module.Info, Module.Register, h.AddHubRoute | One registration loop for the five manifest routes under /api/v1/assistant/feishu. |
+| B-L11 | module.go | routeCompanions=core.putCompanions, routeCompanionList=core.getCompanions, routeNotices=core.getNotices | PUT companions replaces the list, GET reads it. GET notices follows one boot and sequence. |
 | B-L11 | module.go | routeNoticesAction=core.postNoticesAction, routeWorkbenchPost=core.postWorkbench | POST notices/action or workbench through the request layer. Approvals stay in the owner chat. |
 
 ### Bot event delivery
@@ -461,6 +461,7 @@ the node's confirmation path for suspected outbound writes.
 | B-L07 | layer.go | Layer.Message, Layer.Action, Layer.CardsWaiting | Handle one admitted message or card response. |
 | B-L12a | layer.go | Layer.Menu, Layer.Owner, Layer.Recalled, Layer.View, Layer.StatusKept, Layer.ForgetStatus, Layer.Unpaired, Layer.LegacyRuns, Layer.Book | Dispatch commands and preserve pairing, recall, status and chat state. |
 | B-L10 | layer.go | Layer.Route, Layer.SetTarget, Layer.RememberThread, Layer.RememberTopicSession, Layer.Send, Layer.TopicAnchor | Resolve targets, topic anchors and remembered sessions before sending. |
+| B-L12a | commands.go | botMessage.Target, botMessage.Route, botMessage.Follow, botMessage.InThread, botMessage.Reply, botMessage.Once, botMessage.Waiting, botMessage.TurnPending, botMessage.Stop, botMessage.Draw | Say where a message goes, stop its turn and draw the bot's cards for the shared commands (`botcard.RunCommand`), which own the rules. |
 | B-L11 | layer.go | Layer.CardNudged, Layer.NudgeTick | Schedule nudges against existing card progress. |
 | B-L07 | layer.go | Layer.AskAnnounced, Layer.AskPost, Layer.AskWanted, Layer.AskEnded, Layer.AskDetached, Layer.AskBack, Layer.AsksCatchUp, Layer.AskSessionVerified, Layer.AskCard, Layer.AnsweredCard | Reconcile pending questions by interaction ID, including delayed and detached cards. |
 | B-L12b | core.go | workerGroup.Add, workerGroup.Done, runLive.Abort, runLive.NextTurn | Drain in-flight work and retire the previous live cursor. |
@@ -526,3 +527,14 @@ shared bot handler's event switch is listed too. The test reads all of `server/i
 A new manager file fails it by name, by import or by declaration, including the types in its signatures and fields, so
 renaming a file does not hide it. A migration that creates a Lark table also needs an owner.
 Update the tables in the same PR that moves or removes a source. Check both old and new paths before transferring state.
+
+## Successor wiring entries
+
+The verified-successor source rule, owner-gated connector registration and pre-handover token check added for the
+sync handover; the candidate stays unregistered in production.
+
+| Step | File | Entries | Responsibility and handoff |
+| --- | --- | --- | --- |
+| B-L05 | extmgr/larksync_host.go | larkSyncHost.SyncSuccessor, Manager.successorRule, wireSuccessor.VerifyToken, wireSuccessor.Stop, wireSuccessor.Start, wireSuccessor.Records, Manager.savedSyncOwner, syncRuntime.Record, syncRuntime.Proc, syncRuntime.Apply, syncRuntime.StopRuntime, syncRuntime.Backend, syncRuntime.VerifyToken, Manager.stopSyncSuccessor | Answer the sync service's successor port through the normal runtime, storage run and connector paths; the rule only reads the saved owner and verified source. |
+| B-L13 | all/lark.go | botport.Provider.SyncSuccessor, larksyncwire.SyncSuccessorDecl.Capability, larksyncwire.SyncSuccessorDecl.ExtensionID, larksyncwire.SyncSuccessorDecl.ConnectorID, larksyncwire.SuccessorExtensionID, larksyncwire.SuccessorConnectorID, larkext.Program | Declare the successor extension and connector once, from the Lark module composition. |
+| B-L03 | larksync/service_switch.go | syncRecords.RecordsCommit | Adapt the host wire records to the extension store's commit batch during the handover copy. |

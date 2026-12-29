@@ -16,6 +16,10 @@ type TodayBody struct {
 	// Waiting / Working: the conversation's tasks waiting for the user, and going on.
 	Waiting []TodayTask `json:"waiting,omitempty"`
 	Working int         `json:"working,omitempty"`
+	// DueToday lists open personal to-dos due on Date in the main chat. At is absent for date-only deadlines.
+	DueToday []TodayTask `json:"due_today,omitempty"`
+	// Calendar is absent on older cards and when no snapshot source is available.
+	Calendar TodayCalendar `json:"calendar,omitempty"`
 	// Meetings: the rest of today's Feishu meetings; AtMe: Feishu chats that @ the user, Unread the other unread ones.
 	Meetings []TodayMeeting `json:"meetings,omitempty"`
 	AtMe     []TodayChat    `json:"at_me,omitempty"`
@@ -25,6 +29,15 @@ type TodayBody struct {
 	Failed      []TodayFailed `json:"failed,omitempty"`
 	FailedTotal int           `json:"failed_total,omitempty"` // all of them (Failed lists the newest)
 }
+
+// TodayCalendar describes the read independently of the number of meetings.
+type TodayCalendar string
+
+const (
+	TodayCalendarReading     TodayCalendar = "reading"
+	TodayCalendarReady       TodayCalendar = "ready"
+	TodayCalendarUnavailable TodayCalendar = "unavailable"
+)
 
 // TodayFailureID names a to-do or a scheduled routine, distinguished by TodayFailed.Kind.
 type TodayFailureID string

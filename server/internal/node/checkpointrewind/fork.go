@@ -82,7 +82,7 @@ func ForkToWorktree(ctx context.Context, p Port, session string, turn int64, cwd
 	if base == "" || !filepath.IsAbs(base) {
 		return res, fail("worktree_failed", "the managed worktrees directory is not configured")
 	}
-	if withinDir(mainRoot, base) || withinDir(sourceRoot, base) {
+	if sameOrWithinDir(mainRoot, base) || sameOrWithinDir(sourceRoot, base) {
 		return res, fail("worktree_failed", "the managed worktrees directory is inside the repository")
 	}
 	if err := os.MkdirAll(base, 0o755); err != nil {
@@ -213,6 +213,8 @@ func DiscardWorktree(ctx context.Context, p Port, path, branch, root string) (as
 	if err != nil {
 		return res, fail("worktree_failed", "could not inspect the repository: %v", err)
 	}
+	unlock := Lock(common)
+	defer unlock()
 	mainRoot, err := mainWorktreeRoot(ctx, p.Git, top)
 	if err != nil {
 		return res, fail("worktree_failed", "could not resolve the repository root: %v", err)
@@ -282,6 +284,8 @@ func discardExistingFork(ctx context.Context, p Port, path, branch, root string)
 	if samePath(gitDir, common) {
 		return res, fail("not_fork_worktree", "the main worktree is never discarded")
 	}
+	unlock := Lock(common)
+	defer unlock()
 	currentOut, err := p.Git(ctx, path, nil, "branch", "--show-current")
 	if err != nil {
 		return res, fail("worktree_failed", "could not read the worktree branch: %v", err)
@@ -443,19 +447,67 @@ func samePath(a, b string) bool {
 	return filepath.Clean(a) == filepath.Clean(b)
 }
 
-func withinDir(base, target string) bool {
-	rel, err := filepath.Rel(filepath.Clean(base), filepath.Clean(target))
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return false
+func resolveExistingPath(p string) (string, bool) {
+	clean := filepath.Clean(p)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return filepath.Clean(resolved), true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", false
 	}
-	// Compare resolved paths too, so a symlinked managed directory cannot point outside itself.
-	if rb, err := filepath.EvalSymlinks(filepath.Clean(base)); err == nil {
-		if rt, err := filepath.EvalSymlinks(filepath.Clean(target)); err == nil {
-			rr, err := filepath.Rel(rb, rt)
-			return err == nil && rr != "." && rr != ".." && !strings.HasPrefix(rr, ".."+string(filepath.Separator)) && !filepath.IsAbs(rr)
+	var tail []string
+	cur := clean
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return "", false
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		resolved, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			out := filepath.Clean(resolved)
+			for i := len(tail) - 1; i >= 0; i-- {
+				out = filepath.Join(out, tail[i])
+			}
+			return filepath.Clean(out), true
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", false
 		}
 	}
-	return true
+}
+
+func relStrictlyWithin(base, target string) bool {
+	rel, err := filepath.Rel(base, target)
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func sameOrWithinDir(base, target string) bool {
+	cb, ct := filepath.Clean(base), filepath.Clean(target)
+	if cb == ct || relStrictlyWithin(cb, ct) {
+		return true
+	}
+	if rb, okB := resolveExistingPath(cb); okB {
+		if rt, okT := resolveExistingPath(ct); okT {
+			return rb == rt || relStrictlyWithin(rb, rt)
+		}
+	}
+	return false
+}
+
+func withinDir(base, target string) bool {
+	cb, ct := filepath.Clean(base), filepath.Clean(target)
+	if !relStrictlyWithin(cb, ct) {
+		return false
+	}
+	// Resolve symlinks through the nearest existing ancestor so a symlinked directory cannot escape base
+	// even when target itself does not exist yet.
+	rb, okB := resolveExistingPath(cb)
+	rt, okT := resolveExistingPath(ct)
+	if !okB || !okT {
+		return false
+	}
+	return relStrictlyWithin(rb, rt)
 }
 
 func cmpOr(a, b string) string {

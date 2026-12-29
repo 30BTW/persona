@@ -16,7 +16,7 @@ const (
 	ctrlCSecondWait = 500 * time.Millisecond
 )
 
-// PaneDriver quits the Agent in one pane and closes its tab. The keys are the same whether the pane runs Claude Code,
+// PaneDriver interrupts or quits the Agent in one pane and closes its tab. The keys are the same whether the pane runs Claude Code,
 // Codex or another CLI, so it names no agent. The node resolves the host and pane and owns every state change around the
 // keys; the driver only performs the host calls.
 type PaneDriver struct {
@@ -43,7 +43,19 @@ func NewPaneCloseDriver(h host.Host, organizer host.Organizer, pane host.PaneRef
 	return &PaneDriver{host: h, pane: pane, organizer: organizer, space: space, slot: slot, before: before}
 }
 
-var _ agentexec.Closer = (*PaneDriver)(nil)
+var (
+	_ agentexec.Interrupter = (*PaneDriver)(nil)
+	_ agentexec.Closer      = (*PaneDriver)(nil)
+)
+
+// Interrupt presses Esc once. Whether Esc stops anything is the caller's to judge before. The host's error, also a gone
+// pane's, is returned unchanged.
+func (d *PaneDriver) Interrupt(ctx context.Context, _ agentexec.Binding, _ agentexec.InterruptRequest) (agentexec.InterruptOutcome, error) {
+	if err := d.host.SendKeys(ctx, d.pane, "esc"); err != nil {
+		return 0, err
+	}
+	return agentexec.InterruptRequested, nil
+}
 
 // Close quits a live Agent with Ctrl+C twice, rechecking before each press, and closes its tab through the
 // organizer. A non-pane-not-found error on either Ctrl+C is ignored and the sequence continues; a

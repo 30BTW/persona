@@ -337,7 +337,7 @@ func (n *Service) GitSwitch(ctx context.Context, cwd, branch string, create bool
 	if !branchName.MatchString(branch) || strings.HasPrefix(branch, "-") || strings.Contains(branch, "..") {
 		return nil, &rpc.Error{Code: GitCodeNoBranch, Message: "not a valid branch name: " + branch}
 	}
-	if from != "" && (!branchName.MatchString(from) || strings.HasPrefix(from, "-")) {
+	if from != "" && (!branchName.MatchString(from) || strings.HasPrefix(from, "-") || strings.Contains(from, "..")) {
 		return nil, &rpc.Error{Code: GitCodeNoBranch, Message: "not a valid branch: " + from}
 	}
 	root, done, err := n.writeRepo(ctx, cwd)
@@ -346,14 +346,18 @@ func (n *Service) GitSwitch(ctx context.Context, cwd, branch string, create bool
 	}
 	defer done()
 	target := branch
+	remoteTarget := ""
 	if create {
 		target = cmpOr(from, "HEAD")
-	} else if _, err := git(ctx, root, "rev-parse", "--verify", "-q", "refs/heads/"+branch); err != nil {
-		remote, err := git(ctx, root, "for-each-ref", "--format=%(refname:short)", "refs/remotes/*/"+branch)
-		if err != nil || strings.TrimSpace(remote) == "" {
+	} else if _, err := git(ctx, root, "rev-parse", "--verify", "-q", "refs/heads/"+branch); err == nil {
+		// Qualify the local branch so a same-named tag cannot hijack rev-parse or conflict checks.
+		target = "refs/heads/" + branch
+	} else {
+		remoteTarget = findRemoteBranchRef(ctx, root, branch)
+		if remoteTarget == "" {
 			return nil, &rpc.Error{Code: GitCodeNoBranch, Message: "no branch " + branch}
 		}
-		target = strings.Fields(remote)[0]
+		target = remoteTarget
 	}
 	if _, err := git(ctx, root, "rev-parse", "--verify", "-q", target+"^{commit}"); err != nil {
 		return nil, &rpc.Error{Code: GitCodeNoBranch, Message: "no branch " + target}
@@ -371,8 +375,8 @@ func (n *Service) GitSwitch(ctx context.Context, cwd, branch string, create bool
 		args = []string{"switch", "-c", branch, "--no-track", from}
 	case create:
 		args = []string{"switch", "-c", branch}
-	case target != branch:
-		args = []string{"switch", "-c", branch, "--track", target}
+	case remoteTarget != "":
+		args = []string{"switch", "-c", branch, "--track", remoteTarget}
 	}
 	if out, errOut, err := gitExec(ctx, root, time.Minute, args...); err != nil {
 		if create && strings.Contains(errOut, "already exists") {
@@ -381,6 +385,75 @@ func (n *Service) GitSwitch(ctx context.Context, cwd, branch string, create bool
 		return nil, gitRefusal("switch", out, errOut, err)
 	}
 	return n.settled(ctx, root, &gitResult{})
+}
+
+func findRemoteBranchRef(ctx context.Context, root, branch string) string {
+	if branch == "" || branch == "HEAD" {
+		return ""
+	}
+	var remotes []string
+	if out, err := git(ctx, root, "remote"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			if r := strings.TrimSpace(line); r != "" {
+				remotes = append(remotes, r)
+			}
+		}
+	}
+	args := []string{"for-each-ref", "--format=%(refname)"}
+	if len(remotes) > 0 {
+		for _, r := range remotes {
+			args = append(args, "refs/remotes/"+r+"/"+branch)
+		}
+	} else {
+		args = append(args, "refs/remotes/*/"+branch)
+	}
+	out, err := git(ctx, root, args...)
+	if err != nil || strings.TrimSpace(out) == "" {
+		return ""
+	}
+	return matchRemoteBranchRef(strings.Split(out, "\n"), remotes, branch)
+}
+
+func matchRemoteBranchRef(refs, remotes []string, branch string) string {
+	if branch == "" || branch == "HEAD" {
+		return ""
+	}
+	remoteSet := make(map[string]bool, len(remotes))
+	for _, r := range remotes {
+		if r = strings.TrimSpace(r); r != "" {
+			remoteSet[r] = true
+		}
+	}
+	var first string
+	for _, ref := range refs {
+		ref = strings.TrimSpace(ref)
+		rest, ok := strings.CutPrefix(ref, "refs/remotes/")
+		if !ok || strings.HasSuffix(ref, "/HEAD") {
+			continue
+		}
+		matched := false
+		if len(remoteSet) > 0 {
+			for r := range remoteSet {
+				if rest == r+"/"+branch {
+					matched = true
+					break
+				}
+			}
+		} else {
+			r, b, hasSlash := strings.Cut(rest, "/")
+			matched = hasSlash && r != "" && b == branch
+		}
+		if !matched {
+			continue
+		}
+		if rest == "origin/"+branch {
+			return ref
+		}
+		if first == "" {
+			first = ref
+		}
+	}
+	return first
 }
 
 // switchConflicts are the uncommitted files (staged, changed or untracked) that target has different from HEAD: a

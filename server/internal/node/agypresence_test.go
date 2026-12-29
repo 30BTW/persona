@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdrcore"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -507,7 +508,7 @@ func TestOrcaAgyPanePresenceMergesCompanionRow(t *testing.T) {
 			args += fmt.Sprintf("%d S+ 01:00 agy\n", pid)
 			env += fmt.Sprintf("%d agy ORCA_PANE_KEY=%s\n", pid, pane)
 		}
-		procs.set(pane, parseOrcaPSEnv(env, parseOrcaPSArgs(args, time.Now()), nil)[pane]...)
+		procs.set(pane, orca.ParsePSEnv(env, orca.ParsePSArgs(args, time.Now()), nil)[pane]...)
 	}
 	setProcesses(4242)
 	paneRow := otherSession(host.Agent{Agent: agyAgent, PaneID: paneID})

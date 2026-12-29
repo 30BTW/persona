@@ -54,12 +54,13 @@ export class OverlayBoundary extends Component<{ open: boolean; onClose: () => v
  *  offering it opened): loaded by then, the click draws it at once. */
 export type LazyOverlayComponent<P> = ComponentType<P> & { preload: () => Promise<unknown>; ready: () => boolean };
 
-/** An overlay from its own chunk, mounted while it is shown (a popover): behind OverlayBoundary and an empty Suspense. */
-export function lazyOverlay<P extends { onClose: () => void }>(load: () => Promise<ComponentType<P>>): LazyOverlayComponent<P & { open?: boolean }> {
+/** An overlay from its own chunk, mounted while it is shown (a popover): behind OverlayBoundary and an empty Suspense.
+ *  `ownNotice`: as OverlayBoundary's, for a part drawn without being asked for (no notice that a reload would help). */
+export function lazyOverlay<P extends { onClose: () => void }>(load: () => Promise<ComponentType<P>>, ownNotice?: boolean): LazyOverlayComponent<P & { open?: boolean }> {
   const Overlay = lazyPage(load);
   function LazyOverlay(props: P & { open?: boolean }) {
     return (
-      <OverlayBoundary open={props.open ?? true} onClose={props.onClose}>
+      <OverlayBoundary open={props.open ?? true} onClose={props.onClose} ownNotice={ownNotice}>
         <Suspense fallback={null}>
           <Overlay {...props} />
         </Suspense>

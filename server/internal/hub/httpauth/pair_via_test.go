@@ -1,8 +1,12 @@
 package httpauth
 
 import (
+	"net/netip"
 	"slices"
+	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/linkwire"
 )
@@ -110,4 +114,133 @@ func TestLinkEntriesKeepTheOrderAndThePins(t *testing.T) {
 	if got := LinkEntries(nil, nil); got == nil || len(got) != 0 {
 		t.Fatalf("none is an empty list: %#v", got)
 	}
+}
+
+func TestPublicHTTPSViaRejectsDisguisedAndNonPublicIPLiterals(t *testing.T) {
+	rfc1918A := netip.AddrFrom4([4]byte{10, 0, 0, 5}).String()
+	rfc1918B := netip.AddrFrom4([4]byte{172, 16, 4, 2}).String()
+	rfc1918C := netip.AddrFrom4([4]byte{192, 168, 1, 10}).String()
+	cgnat := netip.AddrFrom4([4]byte{100, 64, 1, 2}).String()
+	thisNet := netip.AddrFrom4([4]byte{0, 1, 2, 3}).String()
+
+	rejected := []string{
+		"https://127.0.0.1.",
+		"https://127.0.0.1..",
+		"https://" + rfc1918A + ".",
+		"https://" + rfc1918B + ".",
+		"https://" + rfc1918C + ".",
+		"https://" + cgnat + ".",
+		"https://" + thisNet,
+		"https://" + thisNet + ".",
+		"https://127.1",
+		"https://127.0.1",
+		"https://0177.0.0.1",
+		"https://0x7f.0.0.1",
+		"https://127。0.0.1",
+		"https://１２７.０.０.１",
+		"https://localhost。",
+		"https://router.lan",
+		"https://host.localdomain",
+		"https://host.invalid",
+		"https://example.com..",
+		"https://xn--127-.xn--0-.xn--0-.xn--1",
+	}
+	for _, raw := range rejected {
+		if u, rank, ok := PublicHTTPSVia(raw); ok {
+			t.Errorf("PublicHTTPSVia(%q) = (%q, rank=%d, true), want false", raw, u, rank)
+		}
+	}
+
+	// Trailing root dot on a public IPv4 must normalize as an IPv4 (rank 2), not a domain (rank 0).
+	gotURL, gotRank, ok := PublicHTTPSVia("https://203.0.113.7.:18662")
+	if !ok || gotURL != "https://203.0.113.7:18662" || gotRank != 2 {
+		t.Fatalf("PublicHTTPSVia(public IPv4 with trailing dot) = (%q, %d, %t), want (https://203.0.113.7:18662, 2, true)", gotURL, gotRank, ok)
+	}
+}
+
+func TestSelectPairViaRespectsNonPositiveCaps(t *testing.T) {
+	members := []PairViaMember{
+		NewPairViaMember([]string{"https://a.example.com:18662"}, 18662, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+	}
+	for _, tc := range []struct {
+		name      string
+		perMember int
+		maxTotal  int
+	}{
+		{name: "zero_per_member", perMember: 0, maxTotal: 4},
+		{name: "negative_per_member", perMember: -1, maxTotal: 4},
+		{name: "zero_max_total", perMember: 2, maxTotal: 0},
+		{name: "negative_max_total", perMember: 2, maxTotal: -3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			via, viaFP, viaFPNext := SelectPairViaWithNext(members, tc.perMember, tc.maxTotal)
+			if len(via) != 0 || viaFP != nil || viaFPNext != nil {
+				t.Fatalf("SelectPairViaWithNext(%d, %d) = (%v, %v, %v), want empty", tc.perMember, tc.maxTotal, via, viaFP, viaFPNext)
+			}
+		})
+	}
+}
+
+func TestPublicHTTPSViaNumericLiteralAndCapProperties(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		// Any 2-4 label shorthand/octal/hex numeric IPv4 literal (with or without trailing dot or
+		// compatibility dot) must never be classified as a rank-0 domain.
+		kind := rapid.SampledFrom([]string{"shorthand", "octal", "hex"}).Draw(rt, "kind")
+		maxLabels := 4
+		if kind == "shorthand" {
+			maxLabels = 3
+		}
+		n := rapid.IntRange(2, maxLabels).Draw(rt, "labels")
+		parts := make([]string, n)
+		for i := range parts {
+			switch kind {
+			case "hex":
+				parts[i] = "0x" + rapid.StringMatching(`[0-9a-f]{1,2}`).Draw(rt, "hex")
+			case "octal":
+				parts[i] = "0" + rapid.StringMatching(`[0-7]{1,2}`).Draw(rt, "oct")
+			default:
+				parts[i] = rapid.StringMatching(`[0-9]{1,3}`).Draw(rt, "dec")
+			}
+		}
+		sep := rapid.SampledFrom([]string{".", "。", "．"}).Draw(rt, "sep")
+		host := strings.Join(parts, sep)
+		if rapid.Bool().Draw(rt, "trailing") {
+			host += rapid.SampledFrom([]string{".", "。"}).Draw(rt, "trailSep")
+		}
+		if u, rank, ok := PublicHTTPSVia("https://" + host + ":18662"); ok {
+			rt.Fatalf("ambiguous numeric IPv4 literal %q accepted as (%q, rank=%d)", host, u, rank)
+		}
+
+		// Any RFC1918/loopback/CGNAT/this-network IPv4 with optional trailing dot must be rejected.
+		firstOctet := rapid.SampledFrom([]byte{0, 10, 127}).Draw(rt, "firstOctet")
+		b1 := byte(rapid.IntRange(0, 255).Draw(rt, "b1"))
+		b2 := byte(rapid.IntRange(0, 255).Draw(rt, "b2"))
+		b3 := byte(rapid.IntRange(0, 255).Draw(rt, "b3"))
+		priv := netip.AddrFrom4([4]byte{firstOctet, b1, b2, b3}).String()
+		if rapid.Bool().Draw(rt, "privDot") {
+			priv += "."
+		}
+		if u, rank, ok := PublicHTTPSVia("https://" + priv); ok {
+			rt.Fatalf("non-public IPv4 %q accepted as (%q, rank=%d)", priv, u, rank)
+		}
+
+		// SelectPairViaWithNext must never exceed max(0, perMember) per member or max(0, maxTotal) overall.
+		perMember := rapid.IntRange(-2, 3).Draw(rt, "perMember")
+		maxTotal := rapid.IntRange(-2, 5).Draw(rt, "maxTotal")
+		members := []PairViaMember{
+			NewPairViaMember([]string{"https://a1.example.com:18662", "https://a2.example.com:18662", "https://a3.example.com:18662"}, 18662, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+			NewPairViaMember([]string{"https://b1.example.com:18662", "https://b2.example.com:18662"}, 18662, "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"),
+		}
+		via, viaFP, _ := SelectPairViaWithNext(members, perMember, maxTotal)
+		wantMax := max(0, maxTotal)
+		if perMember <= 0 {
+			wantMax = 0
+		}
+		if len(via) > wantMax {
+			rt.Fatalf("len(via)=%d exceeded cap %d (perMember=%d maxTotal=%d)", len(via), wantMax, perMember, maxTotal)
+		}
+		if viaFP != nil && len(viaFP) != len(via) {
+			rt.Fatalf("len(viaFP)=%d != len(via)=%d", len(viaFP), len(via))
+		}
+	})
 }

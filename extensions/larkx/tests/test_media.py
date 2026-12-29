@@ -220,6 +220,65 @@ class OutboundTest(Files):
         self.assertIn("插件自己的数据", str(e.exception))
         self.assertEqual(outbound.load("file", self.write("data-other/notes.txt", b"ok"), private=(data_dir,))["size"], 2)
 
+    def test_hub_relay_directory_is_readable_but_other_data_paths_are_not(self):
+        data_dir = os.path.join(self.root, "data")
+        relay_dir = os.path.join(data_dir, outbound.RELAY_DIR, "call-1")
+        # The hub copies the approved file here for the sandboxed extension.
+        relayed = self.write(os.path.relpath(os.path.join(relay_dir, "shot.png"), self.root), png())
+        roots = outbound.relay_roots((data_dir,))
+        item = outbound.load("image", relayed, private=(data_dir,), relay_roots=roots)
+        self.assertEqual(item["size"], len(png()))
+        # A path just outside the exact hub-managed directory stays private.
+        other = self.write("data/.persona-media-relay-evil/x.png", png())
+        with self.assertRaises(outbound.MediaError):
+            outbound.load("image", other, private=(data_dir,), relay_roots=roots)
+        # Credential file names inside the relay are still refused.
+        key = self.write("data/%s/call-1/id_rsa" % outbound.RELAY_DIR, b"key")
+        with self.assertRaises(outbound.MediaError):
+            outbound.load("file", key, private=(data_dir,), relay_roots=roots)
+        # The relay root must not exempt a symlink that leaves it.
+        link = os.path.join(relay_dir, "link.png")
+        try:
+            os.symlink(self.write("outside.png", png()), link)
+        except OSError:
+            self.skipTest("symlinks unsupported")
+        with self.assertRaises(outbound.MediaError):
+            outbound.load("image", link, private=(data_dir,), relay_roots=roots)
+
+    def test_relay_copy_still_checks_the_frozen_host_source_policy(self):
+        data_dir = os.path.join(self.root, "data")
+        relay_dir = os.path.join(data_dir, outbound.RELAY_DIR, "call-1")
+        roots = outbound.relay_roots((data_dir,))
+        for rel_source in (
+            os.path.join(".config", "gh", "hosts.yml"),
+            os.path.join(".lark-cli", "notes.txt"),
+        ):
+            with self.subTest(rel_source=rel_source):
+                staging = self.write(
+                    os.path.relpath(os.path.join(relay_dir, os.path.basename(rel_source)), self.root),
+                    b"credential",
+                )
+                source = os.path.join(self.root, rel_source)
+                self.write(os.path.relpath(source, self.root), b"credential")
+                with self.assertRaises(outbound.MediaError):
+                    outbound.load("file", staging, private=(data_dir,), relay_roots=roots, source_path=source)
+
+    def test_card_shows_host_source_path_not_staging_path(self):
+        from larkx_persona import connector as connector_mod
+
+        data_dir = os.path.join(self.root, "data")
+        staging = self.write("data/%s/call-1/shot.png" % outbound.RELAY_DIR, png())
+        host_source = "/hub-machine/pictures/shot.png"
+        args = {
+            "image": staging,
+            "__persona_media_relay": {
+                "image": {"source": host_source, "sha256": "x", "size": len(png()), "kind": "image"},
+            },
+        }
+        items = connector_mod._loaded([("image", staging)], (data_dir,), args)
+        self.assertEqual(items[0]["path"], host_source)
+        self.assertIn(host_source, outbound.card_lines(items[0])[1])
+
     def test_size_limits_are_checked_before_reading(self):
         big = self.write("big.bin", b"x" * 11)
         with mock.patch.object(outbound, "FILE_MOST", 10):
@@ -293,6 +352,34 @@ class ConnectorMediaTest(Files):
         self.assertEqual(self.backend.events, [("upload", "image", "shot.png"), ("media", "c1", "image", "img_key_1", None)])
         self.assertEqual(self.backend.uploads[0][4], png())
         self.assertEqual(self.backend.sent, [])
+
+    def test_relayed_file_describe_then_do_sends_and_card_matches(self):
+        # Mirrors the hub rewrite: the image path is inside the extension's own
+        # data relay directory; the card shows the host source, and the same
+        # rewritten args at do time must pass the card fingerprint.
+        data_dir = os.path.join(self.root, "data")
+        staging = self.write("data/%s/call-1/shot.png" % outbound.RELAY_DIR, png())
+        host_source = "/hub-machine/pictures/shot.png"
+        args = {
+            "chat": "c1",
+            "image": staging,
+            "__persona_media_relay": {
+                "image": {
+                    "source": host_source,
+                    "sha256": hashlib.sha256(png()).hexdigest(),
+                    "size": len(png()),
+                    "kind": "image",
+                },
+            },
+        }
+        self.c.private_dirs = (data_dir,)
+        summary = self.describe(args)["summary"]
+        self.assertIn("  位置：%s" % host_source, summary)
+        self.assertNotIn(staging, summary)
+        out = self.do(args)
+        self.assertEqual(out, {"text": "已发出（m_image_1）。", "message_ref": "m_image_1"})
+        self.assertEqual(self.backend.media_sent[0][0], "c1")
+        self.assertEqual(self.backend.uploads[0][4], png())
 
     def test_a_refused_or_expired_confirmation_never_uploads(self):
         # The hub calls actions.do only after the user approves; refused or timed out, it never comes.

@@ -71,6 +71,44 @@ class HubSwitchOnDeploy(unittest.TestCase):
         effective = identity._unit_environment(unit, str(self.home), ('PERSONA_HUB_EDGE', 'JARVIS_HUB_EDGE'))
         self.assertEqual(identity.env_value('HUB_EDGE', effective), '1')
 
+    def test_commented_edge_off_in_service_does_not_disable_edge_on_deploy(self):
+        self.personad(3)
+        unit = self.home / '.config/systemd/user/personad.service'
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text(
+            '[Unit]\nDescription=Custom hub\n\n[Service]\n'
+            f'ExecStart="{self.root}/bin/personad" hub\n'
+            '# Environment="PERSONA_HUB_EDGE=0"\n'
+            '; Environment="JARVIS_HUB_EDGE=0"\n',
+        )
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        effective = identity._unit_environment(unit, str(self.home), ('PERSONA_HUB_EDGE', 'JARVIS_HUB_EDGE'))
+        self.assertEqual(identity.env_value('HUB_EDGE', effective), '')
+
+    def test_preset_unit_env_reads_edge_from_dropin_over_service(self):
+        self.personad(3)
+        unit = self.home / '.config/systemd/user/personad.service'
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text(
+            '[Unit]\nDescription=Custom hub\n\n[Service]\n'
+            f'ExecStart="{self.root}/bin/personad" hub\n'
+            'EnvironmentFile=-/etc/persona-custom.env\n'
+            'Environment="PERSONA_HUB_EDGE=0"\n',
+        )
+        self.assertEqual(self.run_script(PERSONA_HUB_EDGE='1').returncode, 0)
+        preset = {
+            '_PERSONA_STATE_DIR': str(self.root),
+            '_PERSONA_HUB_BIN': str(self.root / 'bin/personad'),
+            '_PERSONA_HUB_UNIT': 'personad',
+            '_PERSONA_LEGACY_HOME_KEY': FORMER_PREFIX + 'HOME',
+            '_PERSONA_LEGACY_EDGE_KEY': FORMER_PREFIX + 'HUB_EDGE',
+        }
+        r = self.run_script(**preset)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        effective = identity._unit_environment(unit, str(self.home), ('PERSONA_HUB_EDGE', 'JARVIS_HUB_EDGE'))
+        self.assertEqual(identity.env_value('HUB_EDGE', effective), '1')
+
     def calls(self) -> list:
         p = self.home / 'calls'
         lines = p.read_text().splitlines() if p.exists() else []

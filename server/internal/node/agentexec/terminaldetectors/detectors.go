@@ -243,8 +243,8 @@ func hostAppFamily(app string) agentexec.Family {
 
 // leadingSpinnerRune reports the first non-space rune and whether it is a busy
 // spinner glyph (braille patterns or quarter-circle frames). It deliberately
-// excludes the ✳ waiting mark, which node's claudeSpinnerTitle keeps out of the
-// working spinner set (internal/node/agent_status.go).
+// excludes the ✳ waiting mark, which claude.SpinnerTitle keeps out of the
+// working spinner set (internal/node/agentexec/claude/panestate.go).
 func leadingSpinnerRune(title string) (r rune, ok bool) {
 	t := strings.TrimSpace(title)
 	if t == "" {
@@ -260,7 +260,7 @@ func leadingSpinnerRune(title string) (r rune, ok bool) {
 }
 
 // leadingWaitingMark reports whether the title starts with Claude Code's ✳
-// waiting-for-input mark, mirroring node's claudeWaitingTitle. It is a waiting
+// waiting-for-input mark, mirroring claude.WaitingTitle. It is a waiting
 // signal, never a working spinner.
 func leadingWaitingMark(title string) bool {
 	t := strings.TrimSpace(title)

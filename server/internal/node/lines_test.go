@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"io"
 	"math/rand/v2"
 	"slices"
@@ -90,14 +91,14 @@ func TestEachLineBack(t *testing.T) {
 func TestEachLineBackStops(t *testing.T) {
 	data := []byte("one\ntwo\nthree\nfour\npartial")
 	var got []string
-	end := eachLineBack(bytes.NewReader(data), 0, int64(len(data)), usageMaxLine, func(line []byte) bool {
+	end := eachLineBack(bytes.NewReader(data), 0, int64(len(data)), usageledger.MaxLine, func(line []byte) bool {
 		got = append(got, string(line))
 		return string(line) != "three"
 	})
 	if end != int64(len(data)-len("partial")) || !slices.Equal(got, []string{"four", "three"}) {
 		t.Fatalf("end %d, lines %q", end, got)
 	}
-	if end := eachLineBack(bytes.NewReader(data), 0, 3, usageMaxLine, func([]byte) bool { t.Fatal("a line without its newline"); return true }); end != 0 {
+	if end := eachLineBack(bytes.NewReader(data), 0, 3, usageledger.MaxLine, func([]byte) bool { t.Fatal("a line without its newline"); return true }); end != 0 {
 		t.Fatalf("no complete line: end %d", end)
 	}
 }
@@ -105,11 +106,11 @@ func TestEachLineBackStops(t *testing.T) {
 func TestEachLineBackShortReadAt(t *testing.T) {
 	// Prime backBufs with stale lines from a larger file, then scan a shorter file with stale hi.
 	stale := []byte("alpha\nstale-secret-line-1\nstale-secret-line-2\nstale-secret-line-3\n")
-	eachLineBack(bytes.NewReader(stale), 0, int64(len(stale)), usageMaxLine, func([]byte) bool { return true })
+	eachLineBack(bytes.NewReader(stale), 0, int64(len(stale)), usageledger.MaxLine, func([]byte) bool { return true })
 
 	short := []byte("real-one\nreal-two\npart")
 	var got []string
-	end := eachLineBack(bytes.NewReader(short), 0, int64(len(stale)), usageMaxLine, func(line []byte) bool {
+	end := eachLineBack(bytes.NewReader(short), 0, int64(len(stale)), usageledger.MaxLine, func(line []byte) bool {
 		got = append(got, string(line))
 		return true
 	})
@@ -121,7 +122,7 @@ func TestEachLineBackShortReadAt(t *testing.T) {
 	// File shrinks across chunk boundaries (hi > actualSize across multiple backChunk blocks).
 	multi := []byte("first\nsecond\n")
 	got = nil
-	end = eachLineBack(bytes.NewReader(multi), 0, int64(2*backChunk+128), usageMaxLine, func(line []byte) bool {
+	end = eachLineBack(bytes.NewReader(multi), 0, int64(2*backChunk+128), usageledger.MaxLine, func(line []byte) bool {
 		got = append(got, string(line))
 		return true
 	})
@@ -138,7 +139,7 @@ func TestEachLineBackShortReadAt(t *testing.T) {
 		upper0: backChunk,
 	}
 	got = nil
-	end = eachLineBack(shrinking, 0, int64(2*backChunk), usageMaxLine, func(line []byte) bool {
+	end = eachLineBack(shrinking, 0, int64(2*backChunk), usageledger.MaxLine, func(line []byte) bool {
 		got = append(got, string(line))
 		return true
 	})

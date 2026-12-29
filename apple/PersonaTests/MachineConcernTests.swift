@@ -86,7 +86,8 @@ import PersonaWire
         #expect(AddComputerText.machineLines(off("connection refused"))?.line.hasPrefix("连不上这台电脑：") == true)
         #expect(AddComputerText.machineLines(off("version mismatch", kind: "local"))?.line.contains("本地升级") == true)
         // A known error code keeps its own words; a deploying one, an unknown error and an online one are as before.
-        let coded = AddComputerText.machineLines(off(raw, code: "link_offline"))
+        #expect(AddComputerText.machineLines(off(raw, code: "link_offline"))?.line == timeout?.line)
+        let coded = AddComputerText.machineLines(off("connection closed", code: "link_offline"))
         #expect(coded?.line == AddComputerText.machineProblem("link_offline") && coded?.detail == nil)
         #expect(AddComputerText.machineLines(off(raw, deploying: true))?.line == raw)
         #expect(AddComputerText.machineLines(off("something odd"))?.line == "something odd")

@@ -84,7 +84,7 @@ registerHooks({
     if (specifier === '../platform/SessionSnapshotWorker') return { url: 'w34b-stub:snapshot-worker', shortCircuit: true };
     if (context.parentURL?.endsWith('/ClientModel.ets')) {
       const realTargets = [
-        './Wire', './ClientBootstrap', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
+        './Wire', './ClientBootstrap', './ClientConnectionObserver', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
         './HubRepository', './MutationStore', './TaskRouteCompat', './Compatibility', './InteractionDecision',
         './AgentAttention', './SessionArchive', './SessionRelations',
         '../platform/IndexedArchiveStore', '../platform/HubTransport', '../platform/LocalStore',
@@ -390,6 +390,9 @@ registerHooks({
           export const deviceLook = { async forgetHub() {} };
           export class ChatAttachments { static allowHub() {} static async forgetHub() {} static suppressStoredSnapshot() {} static async commitStoredSnapshot() {} }
           export function clearImagePreviews() {}
+          export function getCachedVersionCode() { return 1000000; }
+          export function getCachedBundleInfo() { return { name: 'com.persona.test', versionName: '1.0.0', versionCode: 1000000 }; }
+          export function isDebugBundle() { return false; }
           export const nativeNotifications = { async initialize() {}, async clear() {}, features() { return ['elicitation']; }, receive() {} };
           export const nativeLiveView = { async initialize() {}, async receiveFleetEvent() {}, async syncFromModel() {}, async stopNow() {}, setForeground() {} };
           export function clearWidgetSnapshot() {}

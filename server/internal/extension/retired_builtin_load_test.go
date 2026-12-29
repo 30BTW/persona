@@ -30,7 +30,8 @@ type retiredBackfillStore struct {
 	writeRow bool
 }
 
-func (s *retiredBackfillStore) BackfillRetiredBuiltin(_ context.Context, id string, manifest json.RawMessage, moduleOff bool) (bool, error) {
+func (s *retiredBackfillStore) BackfillRetiredBuiltin(_ context.Context, id string, manifest json.RawMessage,
+	_ []RetiredEvidence, moduleOff bool) (bool, error) {
 	s.calls = append(s.calls, retiredBackfillCall{id: id, moduleOff: moduleOff})
 	if !s.writeRow {
 		return false, nil
@@ -54,11 +55,12 @@ func (s *retiredBackfillStore) BackfillRetiredBuiltin(_ context.Context, id stri
 func withRetiredRegistryEntries(t *testing.T, entries map[string]string) {
 	t.Helper()
 	old := retiredBuiltins
-	manifests := make(map[string]json.RawMessage, len(entries))
+	built := make(map[string]RetiredBuiltin, len(entries))
 	for id, manifest := range entries {
-		manifests[id] = json.RawMessage(manifest)
+		built[id] = NewRetiredBuiltin(json.RawMessage(manifest),
+			NewRetiredEvidence(RetiredEvidenceDefaultOnReceipt, ""))
 	}
-	SetRetiredBuiltinManifests(manifests)
+	SetRetiredBuiltins(built)
 	t.Cleanup(func() { setRetiredBuiltinsForTest(old) })
 }
 

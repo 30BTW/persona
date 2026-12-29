@@ -46,15 +46,16 @@ describe("PageBoundary", () => {
     b.state = PageBoundary.getDerivedStateFromError(e);
     expect(renderToStaticMarkup(<>{b.render()}</>)).toContain("重新加载");
   });
-  it("only reloads for the first chunk failure, and reports one that comes back after it", () => {
+  it("only reloads for the first chunk failure, and reports one that comes back after it", async () => {
     const reload = vi.fn();
     const stored = new Map<string, string>();
     vi.stubGlobal("location", { reload });
     vi.stubGlobal("sessionStorage", { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v) });
-    const e = new TypeError("Failed to fetch dynamically imported module");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 }))); // a redeploy: the file is gone
+    const e = new TypeError("Failed to fetch dynamically imported module: https://hub.example.com/assets/x-old.js");
     const b = new PageBoundary({ page: "x", children: null });
     b.componentDidCatch(e, { componentStack: "" });
-    expect(reload).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
     expect(reports.list).toEqual([]);
     b.componentDidCatch(e, { componentStack: "" });
     expect(reload).toHaveBeenCalledTimes(1);

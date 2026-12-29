@@ -86,6 +86,11 @@ func TestHistoryImportUsesHostRulesAndFiles(t *testing.T) {
 	if c, r := knowledgeuihost.New(moduleswitch.Off(knowledgeuihost.ModuleID), host); c != nil || r != nil {
 		t.Fatal("import still enabled")
 	}
+	// Closing the shared archive folds the per-line retention decisions
+	// into the baseline checked below.
+	if err := store.CloseArchive(); err != nil {
+		t.Fatal(err)
+	}
 	reopened, err := kb.NewStore(store.Dir)
 	if err != nil {
 		t.Fatal(err)

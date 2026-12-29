@@ -12,6 +12,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 )
 
 // TestProcHelper is the child TestListWinProcsReadsTheChild reads: it waits until killed.
@@ -107,8 +109,8 @@ func TestPickEnvAndNames(t *testing.T) {
 	if len(env) != 2 || env["ORCA_PANE_KEY"] != "t:l" || env["HERDR_PANE_ID"] != "w1:p1" {
 		t.Errorf("env %q", env)
 	}
-	if orcaPaneOf(envListing(map[string]string{"ORCA_PANE_KEY": "t:l"})) != "t:l" ||
-		orcaPaneOf(envListing(env)) != "" { // inside a herdr nested in Orca's terminal
+	if orca.PaneOf(envListing(map[string]string{"ORCA_PANE_KEY": "t:l"})) != "t:l" ||
+		orca.PaneOf(envListing(env)) != "" { // inside a herdr nested in Orca's terminal
 		t.Error("orcaPaneOf on a picked environment")
 	}
 	for in, want := range map[string]string{`C:\work\`: `C:\work`, `C:\`: `C:\`, `C:\work`: `C:\work`} {
@@ -133,8 +135,8 @@ func TestPickEnvAndNames(t *testing.T) {
 		{[]string{`C:\Users\A B\AppData\Roaming\npm\claude.cmd`}, "claude"},
 		{[]string{`C:\Program Files\nodejs\node.exe`, `server.js`}, ""},
 	} {
-		if got := agentOfCmd(c.argv); got != c.want {
-			t.Errorf("agentOfCmd(%q) = %q, want %q", c.argv, got, c.want)
+		if got := orca.AgentOf(c.argv, progName); got != c.want {
+			t.Errorf("orca.AgentOf(%q) = %q, want %q", c.argv, got, c.want)
 		}
 	}
 }

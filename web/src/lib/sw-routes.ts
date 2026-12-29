@@ -39,8 +39,37 @@ export function assetsIn(html: string): string[] {
   if (out.size === 0) return [];
   const headEnd = html.indexOf("</head>");
   const head = headEnd >= 0 ? html.slice(0, headEnd) : html;
-  for (const m of head.matchAll(/["'](?:\.?\/)?(assets\/[^"'?#\s]+\.(?:js|css))["']/g)) out.add(`/${m[1]}`);
+  // the minifier writes those names as template literals (`assets/…`), so a backtick counts as a quote too
+  for (const m of head.matchAll(/["'`](?:\.?\/)?(assets\/[^"'`?#\s]+\.(?:js|css))["'`]/g)) out.add(`/${m[1]}`);
+  for (const f of bootIn(html)) out.add(f);
   return [...out];
+}
+
+/** The tag the build writes into the page's <head> (vite.config.ts) naming the files of the chunk the page asks for
+ *  right after its first render (views/after-paint.tsx): bare file names under /assets/, so that assetsIn, which reads
+ *  every "assets/…" in the head, does not count them among the files a shell needs to start. */
+export function afterPaintTag(files: readonly string[]): string {
+  return `<meta name="persona-after-paint" content="${files.map((f) => f.replace(/^assets\//, "")).join(" ")}">`;
+}
+
+/** The files afterPaintTag names in a shell: kept with it and never trimmed while it is kept, but not needed to start
+ *  it, so a shell is kept and served without them (src/sw.ts). */
+export function afterPaintIn(html: string): string[] {
+  const names = /<meta name="persona-after-paint" content="([^"]*)">/.exec(html)?.[1] ?? "";
+  return names.split(" ").filter((name) => /^[A-Za-z0-9_.-]+\.(?:js|css)$/.test(name)).map((name) => `/assets/${name}`);
+}
+
+/** The tag the build writes into the page's <head> (vite.config.ts) naming the chunks main.tsx imports while it starts
+ *  that no tag or preload list names: the small chunks Rolldown cuts for a lazy import of a module that lives in a
+ *  startup chunk (they only re-export it). Bare file names under /assets/. */
+export function bootTag(files: readonly string[]): string {
+  return `<meta name="persona-boot" content="${files.map((f) => f.replace(/^assets\//, "")).join(" ")}">`;
+}
+
+/** The files bootTag names in a shell: needed to start it, so kept and checked with its other startup files. */
+export function bootIn(html: string): string[] {
+  const names = /<meta name="persona-boot" content="([^"]*)">/.exec(html)?.[1] ?? "";
+  return names.split(" ").filter((name) => /^[A-Za-z0-9_.-]+\.js$/.test(name)).map((name) => `/assets/${name}`);
 }
 
 /** The files of a shell its page asks for only after the first screen: the whole stylesheet that takes the place of the

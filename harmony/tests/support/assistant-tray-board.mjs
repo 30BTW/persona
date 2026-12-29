@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { foldRunningTaskIds } from '../../entry/src/main/ets/core/AssistantCardText.ts';
-import { parseExecutionPermission, resolveExecutionChoice } from '../../entry/src/main/ets/core/ExecutionPermission.ts';
+import { collectBlockedOfferGuidance, formatOfferBlockedGuidance, parseExecutionPermission, resolveExecutionChoice } from '../../entry/src/main/ets/core/ExecutionPermission.ts';
 import { blockedDecisionChoice, resolveBlockedDecisionControls, resolveBlockedDecisionRound } from '../../entry/src/main/ets/core/CardActions.ts';
 import { DEFAULT_NEEDS_YOU_TIME_STRINGS, formatNeedsYouTimeLine, todoAskNeedsYouTime } from '../../entry/src/main/ets/core/NeedsYouTime.ts';
 import { plainPreview } from '../../entry/src/main/ets/core/AgentRowPreview.ts';
@@ -81,7 +81,7 @@ export function harness(presentation = null) {
     Text: label => { labels.push(label); return node(); }, tr: key => key,
     Tokens: node(), PhoneStyle: node(), Motion: node(), ButtonStyles: node(), Haptics: node(),
     Colors: { danger: 'danger', working: 'working' }, Color: {}, ButtonType: {}, FontWeight: {}, TextAlign: {},
-    Alignment: {}, HorizontalAlign: {}, BlurStyle: {}, BarState: {},
+    Alignment: {}, HorizontalAlign: {}, BlurStyle: {}, BarState: {}, WordBreak: {},
     ForEach, Wire, plainPreview, todoDecisionOptions, todoIsUserCheck, resolveBlockedDecisionRound,
     TaskTrayStartActions: props => starts.push(props),
     boardRowContent: (row, env, time, tint) => rows.push({ row, text: time().text, tint: tint(time().tone) }),
@@ -104,7 +104,7 @@ export function harness(presentation = null) {
     'blockedChoiceFor', 'blockedControlsFor', 'resendBlockedDecision', 'blockedButtons', 'todoFixedResponses', 'decisionButtons',
     'optionExecChoice', 'optionExecBlocked', 'runProgressStripAction'], {
     ...ui, foldRunningTaskIds, allFeedTodos: () => [], trayTimeInfo, blockedDecisionChoice, resolveBlockedDecisionControls,
-    parseExecutionPermission, resolveExecutionChoice, AssistantViewModel: { acquire: () => presentation },
+    collectBlockedOfferGuidance, formatOfferBlockedGuidance, parseExecutionPermission, resolveExecutionChoice, AssistantViewModel: { acquire: () => presentation },
     moreDotsGlyph() {},
     AssistantTaskBoard: props => Object.assign(taskBoard, props), AssistantTrayPanel: props => Object.assign(tray, props)
   });

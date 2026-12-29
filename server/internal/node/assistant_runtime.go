@@ -613,17 +613,9 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		startAutoDegraded := false
 		var onROAccepted func(*proto.Session)
 		if newRO && n.state != nil {
-			acceptedSandbox := isAgy && turn.ReadonlySandbox != nil
 			onROAccepted = func(accepted *proto.Session) {
-				if accepted == nil || accepted.SessionID == "" {
-					return
-				}
-				now := time.Now().UTC()
-				n.state.updateOrCreate(accepted.SessionID, sessionState{
-					RuntimeAssistant: true, IsMain: main, Launcher: effectiveROLauncher, Cwd: cwd, Origin: origin, OriginKnown: originKnown, StartedAt: now}, func(st *sessionState) bool {
-					return runtimeextras.ApplyROAssistantAccept(&st.DispatchReadonly, &st.EnforceReadonlyRuntime, &st.EnforceReadonlyOSSandbox, &st.RuntimeAssistant, &st.IsMain, &st.Launcher, &st.Cwd, &st.Origin, &st.OriginKnown, &st.StartedAt,
-						h.id(), acceptedSandbox, main, effectiveROLauncher, cwd, origin, originKnown, now)
-				})
+				n.state.acceptReadonlyAssistant(accepted.SessionID, acceptedStart{launcher: effectiveROLauncher, cwd: cwd,
+					dispatch: true, runtime: h.id(), sandbox: isAgy && turn.ReadonlySandbox != nil}, main, origin, originKnown)
 			}
 		}
 		s, routerIsolated, err := n.runtimeStartWithAck(ctx, h, startParams, before, effectiveROLauncher, roGen, roCapGen, onROAccepted)

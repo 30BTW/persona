@@ -154,34 +154,139 @@ func endCopySpan(ctx context.Context, data pgx.TraceCopyFromEndData) {
 	}
 }
 
-// queryShape is a statement's operation (its first word: select, insert, update, delete, with, or other) and its first
-// table: the first plain name after FROM, INTO, UPDATE or JOIN, without its schema, lowercase; "unknown" when there is
-// none. Quoted strings and comments are skipped, so a literal never comes out.
+// queryShape is a statement's operation (its first keyword, ignoring leading "(", or "other") and its first table: the
+// first plain name after FROM, INTO, UPDATE, JOIN, LOCK [TABLE], TRUNCATE [TABLE], COPY, or DDL TABLE, skipping
+// ONLY/LATERAL qualifiers and FROM inside EXTRACT/TRIM/SUBSTRING/OVERLAY/DISTINCT FROM, without its schema, lowercase;
+// "unknown" when there is none. Quoted strings and comments are skipped, so a literal never comes out.
 func queryShape(sql string) (string, string) {
 	words := sqlWords(sql)
-	if len(words) == 0 {
+	opIdx := 0
+	for opIdx < len(words) && words[opIdx] == "(" {
+		opIdx++
+	}
+	if opIdx >= len(words) {
 		return "other", "unknown"
 	}
+	first := words[opIdx]
 	operation := "other"
-	switch words[0] {
-	case "select", "insert", "update", "delete", "with":
-		operation = words[0]
+	switch first {
+	case "select", "insert", "update", "delete", "with",
+		"begin", "commit", "rollback", "savepoint", "set", "lock", "truncate", "copy", "pragma":
+		operation = first
+	case "release":
+		if opIdx+1 < len(words) && words[opIdx+1] == "savepoint" {
+			operation = "savepoint"
+		}
 	}
-	for i, w := range words[:len(words)-1] {
+	if first == "create" || first == "alter" || first == "drop" {
+		// Only step across table-DDL header modifiers so CREATE VIEW/INDEX/FUNCTION/POLICY never misreads a
+		// later "table" column or parameter name as CREATE TABLE.
+		for i := opIdx + 1; i+1 < len(words); i++ {
+			switch words[i] {
+			case "or", "replace", "global", "local", "temp", "temporary", "unlogged", "foreign":
+				continue
+			case "table":
+				j := i + 1
+				if j < len(words) && words[j] == "if" {
+					j++
+					if j < len(words) && words[j] == "not" {
+						j++
+					}
+					if j < len(words) && words[j] == "exists" {
+						j++
+					}
+				}
+				if j < len(words) && words[j] == "only" {
+					j++
+				}
+				if j < len(words) {
+					if table, ok := plainTable(words[j]); ok {
+						return operation, table
+					}
+				}
+			}
+			break
+		}
+	}
+	for i := opIdx; i < len(words)-1; i++ {
+		w := words[i]
 		switch w {
-		case "from", "into", "update", "join":
+		case "extract", "trim", "substring", "overlay":
+			// SQL expressions like EXTRACT(EPOCH FROM now() - ts) carry a FROM that names no table.
+			if words[i+1] == "(" {
+				i = skipBalancedParens(words, i+1)
+			}
+		case "from":
+			if i > opIdx && words[i-1] == "distinct" {
+				continue
+			}
+			if table, ok := tableAfter(words, i+1); ok {
+				return operation, table
+			}
+		case "into", "update", "join":
+			if table, ok := tableAfter(words, i+1); ok {
+				return operation, table
+			}
+		case "lock", "truncate":
+			if i != opIdx {
+				continue
+			}
+			j := i + 1
+			if j < len(words) && words[j] == "table" {
+				j++
+			}
+			if table, ok := tableAfter(words, j); ok {
+				return operation, table
+			}
+		case "copy":
+			if i != opIdx {
+				continue
+			}
+			if words[i+1] == "(" {
+				continue // COPY (SELECT ... FROM t) TO STDOUT
+			}
 			if table, ok := plainTable(words[i+1]); ok {
 				return operation, table
 			}
+			return operation, "unknown" // do not fall through to FROM STDIN / FROM PROGRAM
 		}
 	}
 	return operation, "unknown"
 }
 
+// skipBalancedParens advances past the "(" at open to its matching ")" (or the end of words).
+func skipBalancedParens(words []string, open int) int {
+	depth := 0
+	for i := open; i < len(words); i++ {
+		switch words[i] {
+		case "(":
+			depth++
+		case ")":
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return len(words) - 1
+}
+
+// tableAfter returns the plain table name starting at words[j], skipping optional ONLY and LATERAL modifiers.
+func tableAfter(words []string, j int) (string, bool) {
+	for j < len(words) && (words[j] == "only" || words[j] == "lateral") {
+		j++
+	}
+	if j >= len(words) {
+		return "", false
+	}
+	return plainTable(words[j])
+}
+
 // sqlWords are sql's words, lowercase, outside quoted strings ('…', E'…' with its backslash escapes, $$…$$ and
-// $tag$…$tag$) and comments: runs of letters, digits, '_', '.' and '"' (so a schema-qualified or quoted name is one
-// word), and "(" on its own (so FROM (SELECT …) names no table); every other character ends a word and is dropped. A
-// string or comment left open ends the words there.
+// $tag$…$tag$) and comments (including nested PostgreSQL /* … */): runs of letters, digits, '_', '.' and '"' (so a
+// schema-qualified or quoted name is one word), and "(" and ")" on their own (so FROM (SELECT …) names no table and
+// EXTRACT(… FROM …) can be skipped); every other character ends a word and is dropped. A string or comment left open
+// ends the words there.
 func sqlWords(sql string) []string {
 	var words []string
 	start := -1
@@ -232,11 +337,20 @@ func sqlWords(sql string) []string {
 			}
 		case c == '/' && i+1 < len(sql) && sql[i+1] == '*':
 			flush(i)
-			end := strings.Index(sql[i+2:], "*/")
-			if end < 0 {
+			depth := 1
+			for i += 2; i < len(sql) && depth > 0; i++ {
+				if sql[i] == '/' && i+1 < len(sql) && sql[i+1] == '*' {
+					depth++
+					i++
+				} else if sql[i] == '*' && i+1 < len(sql) && sql[i+1] == '/' {
+					depth--
+					i++
+				}
+			}
+			if depth > 0 {
 				return words
 			}
-			i += end + 3
+			i-- // loop increments i
 		case c == '_' || c == '.' || c == '"' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
 			if start < 0 {
 				start = i
@@ -245,6 +359,8 @@ func sqlWords(sql string) []string {
 			flush(i)
 			if c == '(' {
 				words = append(words, "(")
+			} else if c == ')' {
+				words = append(words, ")")
 			}
 		}
 	}
@@ -258,7 +374,12 @@ func plainTable(word string) (string, bool) {
 	if i := strings.LastIndexByte(word, '.'); i >= 0 {
 		word = word[i+1:]
 	}
-	word = strings.Trim(word, `"`)
+	if strings.HasPrefix(word, `"`) || strings.HasSuffix(word, `"`) {
+		if len(word) < 2 || !strings.HasPrefix(word, `"`) || !strings.HasSuffix(word, `"`) {
+			return "", false
+		}
+		word = word[1 : len(word)-1]
+	}
 	if word == "" || len(word) > 63 || word[0] < 'a' || word[0] > 'z' {
 		return "", false
 	}

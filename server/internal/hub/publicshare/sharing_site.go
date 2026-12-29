@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strconv"
@@ -191,8 +192,14 @@ func (h *Sharing) appOrigins(r *http.Request) []string {
 		raws = append(raws, h.host.Config().PublicURL)
 		raws = append(raws, h.host.Config().Advertise...)
 		raws = append(raws, h.host.Config().LinkAdvertise...)
-		if host, port, ok := strings.Cut(strings.TrimSpace(h.host.Config().TLSListen), ":"); ok && host != "" && port != "" {
-			raws = append(raws, "https://"+h.host.Config().TLSListen)
+		if tlsListen := strings.TrimSpace(h.host.Config().TLSListen); tlsListen != "" {
+			if host, port, err := net.SplitHostPort(tlsListen); err == nil && host != "" {
+				if n, ok := parsePort(port); ok {
+					if ip, err := netip.ParseAddr(host); err != nil || !ip.Unmap().IsUnspecified() {
+						raws = append(raws, "https://"+net.JoinHostPort(host, strconv.Itoa(n)))
+					}
+				}
+			}
 		}
 		raws = append(raws, h.localPublicShareOrigins()...)
 	}

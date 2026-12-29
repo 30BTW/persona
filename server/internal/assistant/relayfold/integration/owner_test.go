@@ -151,8 +151,8 @@ func TestUnconfirmedCardIsNoApprovalResult(t *testing.T) {
 	})
 }
 
-// Every send ends without an answer and the transcript cannot be read, for three hours: an approval result is sent at
-// most twice, then it leaves the queue and the owner is told that it may not have arrived.
+// A failed read keeps an approval pending. Once reads recover, only complete
+// misses can authorize the second send and eventually notify the owner.
 func TestNeverConfirmed(t *testing.T) {
 	needsRunner(t)
 	for _, taken := range []bool{true, false} {
@@ -164,9 +164,9 @@ func TestNeverConfirmed(t *testing.T) {
 			r := newRig(t)
 			r.approval(mark)
 			r.node.status("side", "working")
-			tries := 0
+			var tries atomic.Int64
 			r.node.unread = true
-			r.node.onSend = func(string, string) bool { tries++; return taken }
+			r.node.onSend = func(string, string) bool { tries.Add(1); return taken }
 			r.node.onTaken = func(string, string) error { return rpc.ErrClosed }
 			r.start().run()
 			r.waitFor("the result to be queued", func() bool { return len(r.queued("side")) == 1 })
@@ -174,9 +174,20 @@ func TestNeverConfirmed(t *testing.T) {
 			for range 3 * 60 {
 				r.pass(time.Minute)
 			}
-			r.judge("approval result never confirmed/"+name, onceOrShown, r.node.arrived("side", mark), fmt.Sprintf("in 3h tried %d times, pushes %d", tries, len(r.node.pushes)))
-			if left := len(r.queued("side")); left != 0 || tries > 2 || !taken && len(r.node.pushes) != 1 {
-				t.Errorf("tried %d times, still queued %d, the owner was told %d time(s)", tries, left, len(r.node.pushes))
+			if left := len(r.queued("side")); left != 1 || tries.Load() != 1 {
+				t.Fatalf("while unreadable, tried %d times and queued %d", tries.Load(), left)
+			}
+			r.node.set(func() { r.node.unread = false })
+			r.recover("side", 10*time.Minute)
+			var pushes int
+			r.node.set(func() { pushes = len(r.node.pushes) })
+			r.judge("approval result never confirmed/"+name, onceOrShown, r.node.arrived("side", mark), fmt.Sprintf("after recovery tried %d times, pushes %d", tries.Load(), pushes))
+			wantTries, wantPushes := int64(2), 1
+			if taken {
+				wantTries, wantPushes = 1, 0
+			}
+			if left := len(r.queued("side")); left != 0 || tries.Load() != wantTries || pushes != wantPushes {
+				t.Errorf("tried %d times, still queued %d, the owner was told %d time(s)", tries.Load(), left, pushes)
 			}
 		})
 	}

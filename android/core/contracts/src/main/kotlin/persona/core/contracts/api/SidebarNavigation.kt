@@ -389,6 +389,10 @@ data class SidebarNavigationState(
     val sidebarVisibilityAvailable: Boolean = false,
     val sidebarEnabled: List<String> = emptyList(),
     val sidebarVisibilityV2Available: Boolean = false,
+    /** A confirmed v1-only server uses omissions. Write permission is independent of this read contract. */
+    val legacySidebar: Boolean = false,
+    /** Explicit local hides on a server without sidebar_enabled. Never sent as shared preferences. */
+    val locallyHidden: List<String> = emptyList(),
 ) {
     val canEditVisibility: Boolean get() = sidebarVisibilityAvailable &&
         syncStatus != NavigationSyncStatus.ReadOnly && syncStatus != NavigationSyncStatus.LocalOnly

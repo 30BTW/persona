@@ -61,6 +61,7 @@ import persona.core.domain.navigation.SIDEBAR_SETTINGS_PAGE
 import persona.core.domain.navigation.arrangeSidebarSections
 import persona.core.domain.navigation.inSidebarList
 import persona.core.domain.navigation.orderedSidebarPages
+import persona.core.domain.navigation.sidebarDisplay
 import persona.core.domain.navigation.sidebarPageGroups
 import persona.core.domain.navigation.withSidebarGroupAdded
 import persona.core.domain.navigation.withSidebarGroupMoved
@@ -118,19 +119,22 @@ internal fun SidebarPagesSettingsPage(
     val byKey = remember(allPages) { allPages.associateBy { it.key } }
     val orderedKeys = remember(allPages, prefs.order) { orderedSidebarPages(allPages.map { it.key }, prefs.order) }
     val orderedPages = remember(orderedKeys, byKey) { orderedKeys.mapNotNull { byKey[it] } }
-    val listed = remember(orderedPages, prefs) { inSidebarList(orderedPages, prefs, { it.key }, { it.group }) }
+    val display = remember(state) { state.sidebarDisplay() }
+    val listed = remember(orderedPages, display.prefs) { inSidebarList(orderedPages, display.prefs, { it.key }, { it.group }) }
     val groups = remember(allPages, prefs) { sidebarPageGroups(allPages, prefs) { it.group } }
     val groupIds = remember(groups) { groups.map { it.id } }
     val visibility = rememberSidebarVisibility(store, state, allPages, toast)
-    val arranged = remember(allPages, prefs, orderedKeys, state.sidebarOmitted, state.sidebarEnabled) {
+    val visibilityChanged = state.sidebarEnabled.isNotEmpty() || state.sidebarOmitted.isNotEmpty() ||
+        state.legacySidebar && state.locallyHidden.isNotEmpty()
+    val arranged = remember(allPages, prefs, orderedKeys, display) {
         // Show every currently visible page (main list or More) inside its assigned group in user order, matching Web.
         arrangeSidebarSections(
             pages = allPages,
             prefs = prefs.copy(hidden = emptyList(), shown = orderedKeys),
             keyOf = { it.key },
             groupOf = { it.group },
-            sidebarOmitted = state.sidebarOmitted,
-            sidebarEnabled = state.sidebarEnabled,
+            sidebarOmitted = display.omitted,
+            sidebarEnabled = display.enabled,
         )
     }
 
@@ -150,7 +154,7 @@ internal fun SidebarPagesSettingsPage(
             actions = {
                 val restore: () -> Unit = {
                     scope.launch {
-                        val visibilityReset = if (state.sidebarEnabled.isNotEmpty() || state.sidebarOmitted.isNotEmpty()) {
+                        val visibilityReset = if (visibilityChanged) {
                             store.resetVisibility()
                         } else true
                         val pagesReset = if (prefs.isChosen) store.reset() else true
@@ -159,7 +163,7 @@ internal fun SidebarPagesSettingsPage(
                         }
                     }
                 }
-                if ((prefs.isChosen || state.sidebarEnabled.isNotEmpty() || state.sidebarOmitted.isNotEmpty()) && !readOnly) {
+                if ((prefs.isChosen || visibilityChanged) && !readOnly) {
                     JButton(
                         text = stringResource(R.string.settings_sidebar_pages_reset),
                         onClick = restore,

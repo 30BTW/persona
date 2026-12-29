@@ -32,6 +32,7 @@ type taintNodeHarness struct {
 	stateReady   chan struct{}
 	stop         func()
 	hangUp       func() // ends the manager's connection; the node lives on
+	reconnect    func() // the manager comes back on a new connection, with what it has stored
 	mu           sync.Mutex
 	stored       map[string]json.RawMessage
 	pivotEvents  []proto.TaintPivotEvent
@@ -185,6 +186,21 @@ func startTaintNode(t *testing.T, home string, stored map[string]json.RawMessage
 	extra <- cNode
 
 	h.hangUp = func() { _ = cMgr.Close() }
+	h.reconnect = func() {
+		t.Helper()
+		theirs, ours := net.Pipe()
+		next := rpc.New("manager", ours)
+		next.OnRequest, next.OnEvent = h.manager.OnRequest, h.manager.OnEvent
+		t.Cleanup(func() { _ = ours.Close() })
+		go func() { _ = next.Serve(ctx, ours) }()
+		extra <- theirs
+		infoCtx, infoCancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer infoCancel()
+		if err := next.Call(infoCtx, "node.info", map[string]any{}, nil); err != nil {
+			t.Fatalf("node.info on the new connection: %v", err)
+		}
+		h.manager = next
+	}
 	var stopOnce sync.Once
 	h.stop = func() {
 		stopOnce.Do(func() {
@@ -234,6 +250,65 @@ func sendPreToolBashHook(t *testing.T, sid, cwd, permMode, command string) strin
 		t.Fatalf("hook PreToolUse Bash(%q): %v", command, err)
 	}
 	return string(raw)
+}
+
+// What a session is held to before it has a record outlives the manager's connection: the next one still asks or
+// refuses, writes it to the record the manager then has, and does not bring back what the owner ended.
+func TestPendingLimitsOutliveTheConnection(t *testing.T) {
+	const (
+		held  = "55555555-5555-4555-8555-555555555555"
+		known = "66666666-6666-4666-8666-666666666666"
+		ended = "77777777-7777-4777-8777-777777777777"
+	)
+	t.Setenv(execpolicy.EnvTaintExecPolicyMode, string(proto.TaintExecPolicyEnforce))
+	h := startTaintNode(t, "", nil)
+	limit := func(id string, params map[string]any) {
+		t.Helper()
+		params["session_id"], params["cwd"], params["launcher"] = id, "/tmp/workspace", "no-such-launcher"
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		if err := h.manager.Call(ctx, "session.start", params, nil); err == nil {
+			t.Fatal("a launcher that does not exist started")
+		}
+	}
+	taint := proto.NewContentTaint(proto.TaintSourceInbox, "inbox:item-1", "lin-1", 1, true, time.Now().UTC())
+	limits := map[string]any{"content_taint": taint, "boundary_constraints": proto.BoundaryConstraints{NoGitPushMerge: true}}
+	limit(held, maps.Clone(limits))
+	limit(known, maps.Clone(limits))
+	limit(ended, maps.Clone(limits))
+	limit(ended, map[string]any{"clear_content_taint": true})
+	check := func(when, id string, tainted bool) {
+		t.Helper()
+		if out := sendPreToolBashHook(t, id, "/tmp/workspace", proto.ModePlan, "rm -rf /"); strings.Contains(out, `"deny"`) != tainted {
+			t.Errorf("%s: a destructive command of %s: %q, want refused %v", when, id, out, tainted)
+		}
+		if out := sendPreToolBashHook(t, id, "/tmp/workspace", "bypassPermissions", "git push origin main"); !strings.Contains(out, `"deny"`) {
+			t.Errorf("%s: a push of %s: %q, want refused", when, id, out)
+		}
+	}
+	checkAll := func(when string) {
+		t.Helper()
+		check(when, held, true)
+		check(when, known, true)
+		check(when, ended, false)
+	}
+	checkAll("first connection")
+
+	row, _ := json.Marshal(map[string]any{"launcher": "claude", "cwd": "/tmp/workspace", "started_at": time.Now().UTC()})
+	tainted, _ := json.Marshal(map[string]any{"launcher": "claude", "cwd": "/tmp/workspace", "started_at": time.Now().UTC(), "content_taint": taint})
+	h.mu.Lock()
+	h.stored[known], h.stored[ended] = row, tainted
+	h.mu.Unlock()
+	h.reconnect()
+	checkAll("second connection")
+	h.mu.Lock()
+	stored := string(h.stored[known])
+	h.mu.Unlock()
+	if !strings.Contains(stored, "content_taint") || !strings.Contains(stored, "no_git_push_merge") {
+		t.Errorf("the manager has %s, without what was pending", stored)
+	}
+	h.reconnect()
+	checkAll("third connection")
 }
 
 // Blueprint T6 & T7 (Node end-to-end):

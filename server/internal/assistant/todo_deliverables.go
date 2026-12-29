@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	"github.com/nwverse/persona/server/internal/assistant/todo/roundread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -96,28 +97,26 @@ func (s *Service) taskDeliverables(ctx context.Context, t Todo, now time.Time) t
 			}
 		}
 	}
-	agents := slices.Clone(t.Agents)
+	agents := slices.DeleteFunc(slices.Clone(t.Agents), func(a TodoAgent) bool {
+		return a.DismissedAt != nil || a.ReleasedAt != nil || a.StartError != ""
+	})
 	slices.SortStableFunc(agents, func(a, b TodoAgent) int { return b.LinkedAt.Compare(a.LinkedAt) })
-	for _, a := range agents {
-		if a.DismissedAt != nil || a.ReleasedAt != nil || a.StartError != "" {
-			continue
-		}
+	out.Sources = roundread.Collect(ctx, agents, 4, func(ctx context.Context, a TodoAgent) (assistantwire.TodoClosingProducts, bool) {
 		items, ok := s.lastTurnItems(ctx, a.MachineID, a.SessionID)
 		if !ok {
-			continue
+			return assistantwire.TodoClosingProducts{}, false
 		}
 		_, side := taskTurnSource(t, items)
 		if side != "" || !sourceTurnInRound(items, start, end) {
-			continue
+			return assistantwire.TodoClosingProducts{}, false
 		}
 		words, pending := sourceReplyItems(items)
 		if pending || len(words) == 0 || words[len(words)-1].TS.Before(a.LinkedAt) {
-			continue
+			return assistantwire.TodoClosingProducts{}, false
 		}
-		if text := readSourceReply(ctx, channelpace.NewTranscript(s.call, a.MachineID, a.SessionID), words); text != "" {
-			out.Sources = append(out.Sources, assistantwire.TodoClosingProducts{Text: text, MachineID: wireids.MachineID(a.MachineID), SessionID: wireids.SessionID(a.SessionID), Cwd: a.Cwd})
-		}
-	}
+		text := readSourceReply(ctx, channelpace.NewTranscript(s.call, a.MachineID, a.SessionID), words)
+		return assistantwire.TodoClosingProducts{Text: text, MachineID: wireids.MachineID(a.MachineID), SessionID: wireids.SessionID(a.SessionID), Cwd: a.Cwd}, text != ""
+	})
 	return out
 }
 

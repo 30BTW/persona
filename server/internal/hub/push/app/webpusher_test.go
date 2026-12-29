@@ -15,6 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/webpush"
 	"github.com/nwverse/persona/server/internal/webpush/webpushtest"
@@ -838,5 +840,327 @@ func TestWebPusherPerSubscriptionConcurrencyAndCancelDuringBackoff(t *testing.T)
 			t.Fatalf("transport received %d posts during DR quarantine", len(tr.got))
 		}
 		_ = slices.Clone(w.List())
+	})
+}
+
+func TestWebPusherStaleDeliveryEpochFencesForgetAndNoted(t *testing.T) {
+	t.Run("stale_dispatch_410_does_not_drop_resubscribed_same_tick", func(t *testing.T) {
+		store := newWebPushMemStore()
+		tr := newMockTransport()
+		fixed := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		w := app.NewWebPusher(app.WebPusherConfig{
+			Store:         func() app.WebPushStore { return store },
+			Client:        &http.Client{Transport: tr},
+			CheckEndpoint: allowTestEndpoint,
+			RetryWaits:    []time.Duration{},
+			Now:           func() time.Time { return fixed },
+		})
+		keys, err := w.Key(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := newBrowser(t, "/epoch-gone")
+		sub := app.Subscription{
+			Device: "web-1", Credential: "cred-1", Endpoint: b.Sub.Endpoint, P256DH: b.Sub.P256DH, Auth: b.Sub.Auth, Key: keys.Public,
+		}
+		if err := w.Subscribe(sub); err != nil {
+			t.Fatal(err)
+		}
+		sub1, _ := w.Get("web-1")
+
+		sentCh := make(chan int, 4)
+		w.SetOnSent(func(_ string, status int, _ error) { sentCh <- status })
+
+		hold := tr.hold("/epoch-gone")
+		tr.answer(http.StatusGone)
+		if !w.DispatchCurrent(sub1, []byte(`{"v":1,"title":"old"}`), webpush.Message{TTL: time.Minute}) {
+			t.Fatal("DispatchCurrent returned false for active sub")
+		}
+		tr.next(t)
+
+		// Unsubscribe and re-subscribe on the same clock tick (advances regEpochs while UpdatedAt stays equal).
+		if ok, err := w.Unsubscribe("web-1", "cred-1", ""); err != nil || !ok {
+			t.Fatalf("Unsubscribe = (%v, %v)", ok, err)
+		}
+		if err := w.Subscribe(sub); err != nil {
+			t.Fatalf("resubscribe: %v", err)
+		}
+
+		// Release the stale epoch-1 410 Gone response.
+		close(hold)
+		select {
+		case st := <-sentCh:
+			if st != http.StatusGone {
+				t.Fatalf("sent status = %d, want 410", st)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for stale dispatch completion")
+		}
+
+		if _, ok := w.Get("web-1"); !ok {
+			t.Fatal("stale epoch 410 Gone dropped replacement subscription")
+		}
+		if d := w.Delivery("web-1"); d.Status != 0 || d.FailedAt != nil || d.Error != "" {
+			t.Fatalf("stale epoch 410 Gone polluted replacement Delivery: %+v", d)
+		}
+	})
+
+	t.Run("stale_dispatch_failure_does_not_overwrite_newer_epoch_delivery", func(t *testing.T) {
+		store := newWebPushMemStore()
+		tr := newMockTransport()
+		fixed := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		w := app.NewWebPusher(app.WebPusherConfig{
+			Store:         func() app.WebPushStore { return store },
+			Client:        &http.Client{Transport: tr},
+			CheckEndpoint: allowTestEndpoint,
+			RetryWaits:    []time.Duration{},
+			Now:           func() time.Time { return fixed },
+		})
+		keys, err := w.Key(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := newBrowser(t, "/epoch-noted")
+		sub := app.Subscription{
+			Device: "web-2", Credential: "cred-1", Endpoint: b.Sub.Endpoint, P256DH: b.Sub.P256DH, Auth: b.Sub.Auth, Key: keys.Public,
+		}
+		if err := w.Subscribe(sub); err != nil {
+			t.Fatal(err)
+		}
+		sub1, _ := w.Get("web-2")
+
+		sentCh := make(chan int, 4)
+		w.SetOnSent(func(_ string, status int, _ error) { sentCh <- status })
+
+		hold := tr.hold("/epoch-noted")
+		tr.answer(http.StatusInternalServerError, http.StatusCreated)
+		w.Dispatch(sub1, []byte(`{"v":1,"title":"old"}`), webpush.Message{TTL: time.Minute})
+		tr.next(t)
+
+		if _, err := w.Unsubscribe("web-2", "cred-1", ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Subscribe(sub); err != nil {
+			t.Fatal(err)
+		}
+		sub2, _ := w.Get("web-2")
+
+		// Synchronous Push for the new epoch succeeds with 201 Created.
+		if st, err := w.Push(context.Background(), sub2, []byte(`{"v":1,"title":"new"}`), webpush.Message{TTL: time.Minute}); err != nil || st != http.StatusCreated {
+			t.Fatalf("new epoch Push = (%d, %v), want (201, nil)", st, err)
+		}
+		<-sentCh
+
+		// Now let the stale epoch-1 500 error complete.
+		close(hold)
+		select {
+		case st := <-sentCh:
+			if st != http.StatusInternalServerError {
+				t.Fatalf("stale sent status = %d, want 500", st)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("timed out waiting for stale dispatch")
+		}
+
+		d := w.Delivery("web-2")
+		if d.Status != http.StatusCreated || d.FailedAt != nil || d.Error != "" || d.OKAt == nil {
+			t.Fatalf("stale epoch 500 overwrote newer epoch 201 Delivery: %+v", d)
+		}
+	})
+
+	t.Run("stale_push_410_does_not_drop_resubscribed_same_tick", func(t *testing.T) {
+		store := newWebPushMemStore()
+		fixed := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		var w *app.WebPusher
+		var sub app.Subscription
+		tr := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			// Simulate Unsubscribe + Subscribe completing while Push POST is in flight on the same tick.
+			if _, err := w.Unsubscribe("web-3", "cred-1", ""); err != nil {
+				return nil, err
+			}
+			if err := w.Subscribe(sub); err != nil {
+				return nil, err
+			}
+			return &http.Response{
+				StatusCode: http.StatusGone,
+				Body:       io.NopCloser(strings.NewReader("gone")),
+				Header:     http.Header{},
+				Request:    r,
+			}, nil
+		})
+		w = app.NewWebPusher(app.WebPusherConfig{
+			Store:         func() app.WebPushStore { return store },
+			Client:        &http.Client{Transport: tr},
+			CheckEndpoint: allowTestEndpoint,
+			RetryWaits:    []time.Duration{},
+			Now:           func() time.Time { return fixed },
+		})
+		keys, err := w.Key(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := newBrowser(t, "/epoch-push")
+		sub = app.Subscription{
+			Device: "web-3", Credential: "cred-1", Endpoint: b.Sub.Endpoint, P256DH: b.Sub.P256DH, Auth: b.Sub.Auth, Key: keys.Public,
+		}
+		if err := w.Subscribe(sub); err != nil {
+			t.Fatal(err)
+		}
+		sub1, _ := w.Get("web-3")
+
+		st, _ := w.Push(context.Background(), sub1, []byte(`{"v":1,"title":"old"}`), webpush.Message{TTL: time.Minute})
+		if st != http.StatusGone {
+			t.Fatalf("Push status = %d, want 410", st)
+		}
+		if _, ok := w.Get("web-3"); !ok {
+			t.Fatal("stale Push 410 dropped replacement subscription")
+		}
+		if d := w.Delivery("web-3"); d.Status != 0 || d.FailedAt != nil {
+			t.Fatalf("stale Push 410 polluted replacement Delivery: %+v", d)
+		}
+	})
+
+	t.Run("deterministic_eviction_on_tied_updated_at", func(t *testing.T) {
+		fixed := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		for iter := range 16 {
+			w := app.NewWebPusher(app.WebPusherConfig{
+				Now: func() time.Time { return fixed },
+			})
+			for i := range app.WebPushMax {
+				if err := w.Subscribe(app.Subscription{
+					Device:   fmt.Sprintf("web-%02d", i),
+					Endpoint: fmt.Sprintf("https://push.example.test/e-%02d", i),
+				}); err != nil {
+					t.Fatalf("iter %d seed %d: %v", iter, i, err)
+				}
+			}
+			if err := w.Subscribe(app.Subscription{
+				Device:   "web-overflow",
+				Endpoint: "https://push.example.test/overflow",
+			}); err != nil {
+				t.Fatalf("iter %d overflow: %v", iter, err)
+			}
+			if _, ok := w.Get("web-00"); ok {
+				t.Fatalf("iter %d: expected lexicographically smallest tied device web-00 to be evicted", iter)
+			}
+			if _, ok := w.Get("web-01"); !ok {
+				t.Fatalf("iter %d: expected non-smallest tied device web-01 to remain", iter)
+			}
+		}
+	})
+}
+
+func TestWebPusherEpochFencingRapid(t *testing.T) {
+	b, err := webpushtest.NewBrowser("https://push.example.test/rapid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		store := newWebPushMemStore()
+		var q hookQuiescer
+		var clockMu sync.Mutex
+		now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		getNow := func() time.Time {
+			clockMu.Lock()
+			defer clockMu.Unlock()
+			return now
+		}
+
+		var w *app.WebPusher
+		var subTemplate app.Subscription
+		var nextStatus int
+		var supersedeInFlight bool
+
+		tr := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if supersedeInFlight {
+				if _, err := w.Unsubscribe("web-rapid", "cred-1", ""); err != nil {
+					return nil, err
+				}
+				if err := w.Subscribe(subTemplate); err != nil {
+					return nil, err
+				}
+			}
+			return &http.Response{
+				StatusCode: nextStatus,
+				Body:       io.NopCloser(strings.NewReader("resp")),
+				Header:     http.Header{},
+				Request:    r,
+			}, nil
+		})
+
+		w = app.NewWebPusher(app.WebPusherConfig{
+			Store:         func() app.WebPushStore { return store },
+			WriteGate:     q.gate,
+			Client:        &http.Client{Transport: tr},
+			CheckEndpoint: allowTestEndpoint,
+			RetryWaits:    []time.Duration{},
+			Now:           getNow,
+		})
+		keys, err := w.Key(context.Background())
+		if err != nil {
+			rt.Fatal(err)
+		}
+		subTemplate = app.Subscription{
+			Device:     "web-rapid",
+			Credential: "cred-1",
+			Endpoint:   b.Sub.Endpoint,
+			P256DH:     b.Sub.P256DH,
+			Auth:       b.Sub.Auth,
+			Key:        keys.Public,
+		}
+
+		steps := rapid.IntRange(4, 20).Draw(rt, "steps")
+		for i := range steps {
+			if rapid.Bool().Draw(rt, "advanceClock") {
+				clockMu.Lock()
+				now = now.Add(time.Second)
+				clockMu.Unlock()
+			}
+			if _, exists := w.Get("web-rapid"); !exists {
+				if err := w.Subscribe(subTemplate); err != nil {
+					rt.Fatalf("step %d subscribe: %v", i, err)
+				}
+			}
+			cur, _ := w.Get("web-rapid")
+
+			pause := rapid.Bool().Draw(rt, "pause")
+			if pause {
+				q.pause()
+			}
+			statuses := []int{http.StatusCreated, http.StatusGone, http.StatusNotFound, http.StatusInternalServerError}
+			nextStatus = statuses[rapid.IntRange(0, len(statuses)-1).Draw(rt, "statusIdx")]
+			supersedeInFlight = rapid.Bool().Draw(rt, "supersede")
+
+			_, _ = w.Push(context.Background(), cur, []byte(`{"v":1,"title":"p"}`), webpush.Message{TTL: time.Minute})
+
+			if pause {
+				q.resume()
+				w.ResumeWrites()
+				w.WaitForgets()
+			}
+
+			_, stillThere := w.Get("web-rapid")
+			del := w.Delivery("web-rapid")
+			if supersedeInFlight {
+				// Replacement registration must NEVER be dropped or polluted by the superseded POST.
+				if !stillThere {
+					rt.Fatalf("step %d: superseded status=%d dropped replacement subscription (pause=%v)", i, nextStatus, pause)
+				}
+				if del.Status != 0 || del.FailedAt != nil || del.OKAt != nil {
+					rt.Fatalf("step %d: superseded status=%d polluted replacement Delivery=%+v", i, nextStatus, del)
+				}
+			} else if nextStatus == http.StatusGone || nextStatus == http.StatusNotFound {
+				if stillThere {
+					rt.Fatalf("step %d: current-epoch status=%d failed to drop subscription (pause=%v)", i, nextStatus, pause)
+				}
+			} else {
+				if !stillThere {
+					rt.Fatalf("step %d: non-gone status=%d unexpectedly dropped subscription", i, nextStatus)
+				}
+				if del.Status != nextStatus {
+					rt.Fatalf("step %d: Delivery.Status=%d, want %d", i, del.Status, nextStatus)
+				}
+			}
+		}
 	})
 }

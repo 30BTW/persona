@@ -1205,6 +1205,76 @@ class ServerProcessGroupReapTests(unittest.TestCase):
             worker_pid = int(marker_pid.read_text())
             self.assertTrue(wait_pid_gone(worker_pid), "a worker left alive after run_commands failed")
 
+    def test_reap_group_kills_surviving_descendant_after_leader_exits(self):
+        # If the direct child exits before a descendant in its process group, reap_group must still reap
+        # the remaining group members instead of returning early on process.poll() is not None.
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        with tempfile.TemporaryDirectory(prefix="shard-orphan-descendant-") as directory:
+            child_pid_file = Path(directory) / "child.pid"
+            driver = (
+                "import subprocess, sys\n"
+                "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+                f"open({str(child_pid_file)!r}, 'w').write(str(child.pid))\n"
+            )
+            process = server.spawn_group([sys.executable, "-c", driver],
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            child_pid = None
+            try:
+                self.assertEqual(process.wait(timeout=5), 0)
+                self.assertTrue(wait_for_file(child_pid_file))
+                child_pid = int(child_pid_file.read_text().strip())
+                self.assertIsNotNone(process.poll())
+                self.assertEqual(server.reap_group(process, grace=0.5), 0)
+                self.assertTrue(wait_pid_gone(child_pid), "descendant survived after leader exited and reap_group ran")
+            finally:
+                if child_pid is not None:
+                    try:
+                        os.kill(child_pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+
+    def test_reap_group_tolerates_permission_error_from_killpg(self):
+        # On macOS, os.killpg can raise PermissionError when a group leader is already a zombie.
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        fake = mock.Mock()
+        fake.pid = 999999
+        fake.returncode = -9
+        fake.poll.return_value = None
+        fake.wait.return_value = -9
+        with server.ACTIVE_GROUPS_LOCK:
+            server.ACTIVE_GROUPS.add(fake)
+        with mock.patch.object(server.os, "killpg", side_effect=PermissionError), \
+                mock.patch.object(server, "_wait_group_empty", side_effect=[False, True]):
+            code = server.reap_group(fake, grace=0.0)
+        self.assertEqual(code, -9)
+        self.assertNotIn(fake, server.ACTIVE_GROUPS)
+
+    def test_reap_group_bounds_final_process_wait(self):
+        if server.os.name != "posix":
+            self.skipTest("process-group reaping is POSIX-only")
+        wait_timeouts = []
+
+        class StubbornProcess:
+            pid = 999999
+            returncode = None
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                wait_timeouts.append(timeout)
+                if timeout is None:
+                    raise AssertionError("reap_group called process.wait() without a timeout")
+                raise subprocess.TimeoutExpired(["stubborn"], timeout)
+
+        fake = StubbornProcess()
+        with mock.patch.object(server.os, "killpg"), \
+                mock.patch.object(server, "_wait_group_empty", return_value=True):
+            self.assertIsNone(server.reap_group(fake, grace=0.0))
+        self.assertEqual(wait_timeouts, [server.GROUP_KILL_CONFIRM_SECONDS])
+
 
 class ServerShardPanicContinuationTests(unittest.TestCase):
     """Scheduled server shards continue running remaining tests after any panic, for partitioned and rest packages."""

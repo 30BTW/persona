@@ -44,7 +44,7 @@ func (s *Service) workbenchInbox(ctx context.Context, lang i18n.Lang, projectLim
 	b := &s.inbox
 	b.Hold()
 	for i := range limit {
-		if it := b.Held().Items()[out[i].ID]; inboxVisibilityAllowedLocked(b, it, visCfg, providerAllowed) {
+		if it := b.Held().Items()[out[i].ID]; b.VisibilityAllowedLocked(it, visCfg, providerAllowed) {
 			ids = append(ids, it.ID)
 			hints.Capture(it.ID, inboxViewItem(it))
 		}

@@ -118,7 +118,7 @@
   "upgrade_split_database": "The Persona server and its built-in manager still share a database. Complete the built-in manager database move before updating.",
   "upgrade_restart_edge": "The Persona server's front process cannot protect this database update. Restart the Persona server's system service with the current program, then check again.",
   "upgrade_split_node": "On the computer running the Persona server, Persona's background service uses the same program as the Persona server. Move it to its own persona-node program or stop and disable it before updating.",
-  "upgrade_install_pg_dump": "The Persona server cannot find pg_dump. Install the PostgreSQL client tools in the Persona server's environment before updating.",
+  "upgrade_install_pg_dump": "The Persona server has no usable pg_dump. Install PostgreSQL client tools of the same major version as the database or newer, with zstd support; Homebrew's libpq is built without zstd, so install the full postgresql@18 package instead, then update again.",
   "upgrade_restore_permission": "The Persona server cannot verify that it can restore a backup. Check that pg_restore and psql are installed and that the backup account can create and rename databases on the primary.",
   "upgrade_backup_space": "The Persona server could not verify enough space for the database backup. Free disk space on the computer running the Persona server and check again.",
   "upgrade_controlled_runner": "This version requires a database migration with writers stopped and a verified backup. Use an installer that supports that procedure."

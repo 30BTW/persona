@@ -34,7 +34,7 @@ func TestInboxDoneChainBy(t *testing.T) {
 func TestInboxMutedDoneChainBy(t *testing.T) {
 	b := newInbox()
 	it := &InboxItem{ID: "item"}
-	b.fileMuted(it, time.Now().UTC(), "Repository")
+	b.FileMutedLocked(it, time.Now().UTC(), "Repository")
 	if it.DoneBy != "read" || len(it.Chain) != 1 || it.Chain[0].Kind != ChainDone || it.Chain[0].By != DoneByMuted {
 		t.Fatalf("done_by=%q chain=%+v, want read and by %q", it.DoneBy, it.Chain, DoneByMuted)
 	}
@@ -109,7 +109,7 @@ func TestInboxMutedThenFiledAgainByTheUser(t *testing.T) {
 	it := &InboxItem{ID: "example:1", Source: mute.Source, Last: "1", Title: "Example", Tier: TierAction, UpdatedAt: now,
 		Connector: &InboxConnector{Tags: []connector.Tag{{Key: mute.Tag, Value: mute.Value, Name: mute.Name}}}}
 	h.Service.inbox.look().Items()[it.ID] = it
-	writes := h.Service.inbox.applyMutes(now, nil)
+	writes := h.Service.inbox.ApplyMutesLocked(now, nil)
 	h.Service.inbox.Release()
 	if len(writes) != 1 || it.DoneBy != "read" || newestDoneEntry(t, it).By != DoneByMuted {
 		t.Fatalf("muted filing: done_by=%q chain=%+v", it.DoneBy, it.Chain)
@@ -184,7 +184,7 @@ func TestInboxDoneChainBySurvivesStorage(t *testing.T) {
 	fresh := &InboxItem{ID: "new", Source: "lark", Kind: KindDM, Last: "2", StartedAt: at, UpdatedAt: at}
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[old.ID], h.Service.inbox.look().Items()[fresh.ID] = old, fresh
-	h.Service.inbox.fileMuted(fresh, at, "Repository")
+	h.Service.inbox.FileMutedLocked(fresh, at, "Repository")
 	h.Service.inbox.Release()
 
 	// Both as the store keeps them, read back the way loadInbox does.

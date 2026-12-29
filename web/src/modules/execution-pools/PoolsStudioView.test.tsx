@@ -6,6 +6,7 @@ import { addCatalogs, initI18n } from "../../i18n";
 import { executionPools as executionPoolsModule } from "./module";
 import { PoolsStudioView } from "./PoolsStudioView";
 import { resetPoolSlotsForTest } from "./pool-slots";
+import { placedEntries, placeEntries } from "../../test/placed-entries";
 
 const toast = vi.hoisted(() => vi.fn());
 vi.mock("../../ui/atoms", async (orig) => ({ ...(await orig<typeof import("../../ui/atoms")>()), toast }));
@@ -263,4 +264,36 @@ describe("PoolsStudioView", () => {
     expect(toast).not.toHaveBeenCalled();
     expect(reloadCount).toBe(loadsAfterMount);
   });
+});
+
+it("hides the usage entry or the pool list on their own, and always leaves a way back", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => json(String(input).endsWith("/execution/pools")
+    ? { revision: 1, pools: [{ id: "one", name: "One", kind: "node", ready_machines: [], active_tasks: 0, available_slots: -1 }], rollbacks: [] }
+    : { purposes: [], providers: [] })));
+  const read = placeEntries({});
+  const draw = async () => { await act(async () => { root.render(<PoolsStudioView />); }); await flush(); };
+  const usage = () => host.querySelector<HTMLButtonElement>('[data-testid="pool-usage-entry"]');
+  const list = () => host.querySelector('[data-testid="pools-studio-list"]');
+  const editor = () => host.querySelector('[data-testid="mock-execution-pools-card"]');
+  await draw();
+  expect([usage(), list(), editor()].every(Boolean)).toBe(true);
+  act(() => usage()!.click());
+  expect(editor()).toBeNull();
+
+  read.mockReturnValue(placedEntries({ "core/execution.pool-usage": "hidden" }));
+  await draw();
+  expect(usage()).toBeNull();
+  expect(list()).not.toBeNull();
+  expect(editor()).not.toBeNull();
+
+  read.mockReturnValue(placedEntries({ "core/execution.pool-definitions": "hidden" }));
+  await draw();
+  expect(list()).toBeNull();
+  expect(editor()).toBeNull();
+  act(() => usage()!.click());
+  expect(editor()).not.toBeNull();
+
+  read.mockReturnValue(undefined);
+  await draw();
+  expect([usage(), list(), editor()].every(Boolean)).toBe(true);
 });

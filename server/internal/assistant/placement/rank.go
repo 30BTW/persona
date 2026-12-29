@@ -64,10 +64,16 @@ type CandidateScore struct {
 	machineID            string
 	diskTier             int
 	manifestMatch        int
+	adaptiveTier         int
+	adaptiveScore        int
 	freeSlots            int
 	ratioBucket          int64
 	slotRatio            float64
 	availableMemoryBytes int64
+	totalMemoryBytes     int64
+	swapFactor           float64
+	hasSwapFactor        bool
+	osName               string
 	diskFreeGiB          int64 // -1 when disk metrics are unreported
 	loadPerCore          float64
 }
@@ -102,6 +108,265 @@ func (s CandidateScore) WithManifestMatch(matched bool) CandidateScore {
 		s.manifestMatch = 0
 	}
 	return s
+}
+
+// AdaptiveTier returns the cluster-relative workload placement tier (0 is best; always 0 when disabled or standard).
+func (s CandidateScore) AdaptiveTier() int { return s.adaptiveTier }
+
+// AdaptiveScore returns the cluster-relative composite resource score for heavy workloads (higher is better; 0 when unset).
+func (s CandidateScore) AdaptiveScore() int { return s.adaptiveScore }
+
+// TotalMemoryBytes returns the candidate's reported physical total memory in bytes (0 when unreported).
+func (s CandidateScore) TotalMemoryBytes() int64 { return s.totalMemoryBytes }
+
+// WithTotalMemory records the candidate's physical total memory in bytes for cluster-relative adaptive scoring.
+func (s CandidateScore) WithTotalMemory(totalBytes int64) CandidateScore {
+	s.totalMemoryBytes = max(totalBytes, 0)
+	return s
+}
+
+// WithAdaptiveFacts records total memory, swap pressure factor, and OS name used by adaptive workload ranking.
+func (s CandidateScore) WithAdaptiveFacts(totalBytes int64, swapFactor float64, osName string) CandidateScore {
+	s.totalMemoryBytes = max(totalBytes, 0)
+	s.swapFactor = swapFactor
+	s.hasSwapFactor = true
+	s.osName = strings.ToLower(strings.TrimSpace(osName))
+	return s
+}
+
+// WithDynamicResult updates free slots and adaptive swap/memory/OS facts from a loadadmit.Result.
+func (s CandidateScore) WithDynamicResult(res loadadmit.Result, totalBytes int64, osName string) CandidateScore {
+	return s.WithFreeSlots(res.Total()).WithAdaptiveFacts(totalBytes, res.SwapFactor(), osName)
+}
+
+func ratioAtLeast5to4(maxVal, minVal int64) bool {
+	if minVal <= 0 || maxVal <= minVal {
+		return false
+	}
+	delta := maxVal - minVal
+	need := minVal / 4
+	if minVal%4 != 0 {
+		need++
+	}
+	return delta >= need
+}
+
+func availAtLeastOneThird(avail, total int64) bool {
+	if total <= 0 || avail <= 0 {
+		return false
+	}
+	q, r := total/3, total%3
+	if r == 0 {
+		return avail >= q
+	}
+	return avail > q
+}
+
+func targetLoadForOS(osName string) float64 {
+	if strings.EqualFold(strings.TrimSpace(osName), "darwin") {
+		return loadadmit.MacTargetLoadPerCore
+	}
+	return loadadmit.DefaultTargetLoadPerCore
+}
+
+func effectiveSwapFactor(s CandidateScore) float64 {
+	if !s.hasSwapFactor {
+		return 1.0
+	}
+	if math.IsNaN(s.swapFactor) || s.swapFactor < 0 {
+		return 0
+	}
+	if s.swapFactor > 1 {
+		return 1
+	}
+	return s.swapFactor
+}
+
+func lightCandidateHealthy(s CandidateScore) bool {
+	if s.diskTier > 0 || effectiveSwapFactor(s) < 1.0 {
+		return false
+	}
+	if math.IsNaN(s.loadPerCore) || s.loadPerCore > targetLoadForOS(s.osName) {
+		return false
+	}
+	if !availAtLeastOneThird(s.availableMemoryBytes, s.totalMemoryBytes) {
+		return false
+	}
+	if s.ratioBucket >= 100 || s.freeSlots < 1 {
+		return false
+	}
+	return true
+}
+
+func heavyCandidateHealthy(s CandidateScore) bool {
+	if s.diskTier > 0 || effectiveSwapFactor(s) < 1.0 {
+		return false
+	}
+	if math.IsNaN(s.loadPerCore) || s.loadPerCore > targetLoadForOS(s.osName) {
+		return false
+	}
+	return s.freeSlots >= 1
+}
+
+func heavyRelativeCompositeScore(s CandidateScore, maxTotal, maxAvail int64) int {
+	totalFrac := 1.0
+	if maxTotal > 0 && s.totalMemoryBytes > 0 {
+		totalFrac = min(max(float64(s.totalMemoryBytes)/float64(maxTotal), 0), 1)
+	}
+	availFrac := 1.0
+	if maxAvail > 0 && s.availableMemoryBytes > 0 {
+		availFrac = min(max(float64(s.availableMemoryBytes)/float64(maxAvail), 0), 1)
+	}
+	target := targetLoadForOS(s.osName)
+	loadRatio := 0.0
+	if target > 0 && s.loadPerCore > 0 {
+		loadRatio = s.loadPerCore / target
+	}
+	loadFactor := min(max(1.0-0.5*loadRatio, 0.2), 1.0)
+	swapFactor := effectiveSwapFactor(s)
+	raw := (0.4*totalFrac + 0.6*availFrac) * swapFactor * loadFactor * 1000.0
+	if math.IsNaN(raw) || raw < 0 {
+		return 0
+	}
+	return int(math.Round(raw))
+}
+
+// ApplyAdaptiveScores assigns cluster-relative adaptiveTier and adaptiveScore across eligible candidates
+// using only order-independent fleet statistics (min/max total RAM and max available RAM) so ranking stays
+// strictly permutation-invariant:
+//   - Disabled or workload=="standard": leaves adaptiveTier=0, adaptiveScore=0 (100% legacy ordering).
+//   - workload=="heavy": prefers healthy hosts in the relative upper-memory tier (or explicit
+//     heavy_preferred_total_bytes when set) with composite headroom/RAM/swap/load scoring, falling back
+//     cleanly to healthy smaller hosts when large hosts are pressured or unavailable.
+//   - workload=="light": in heterogeneous fleets (max >= 1.25*min RAM), prefers healthy smaller/medium
+//     hosts so large-memory hosts preserve headroom for heavy tasks, falling back to healthy large hosts
+//     whenever smaller hosts are under memory/CPU/swap/concurrency pressure.
+func ApplyAdaptiveScores(scores []CandidateScore, workload string, cfg assistantwire.AdaptivePlacementConfig) {
+	for i := range scores {
+		scores[i].adaptiveTier = 0
+		scores[i].adaptiveScore = 0
+	}
+	if !cfg.Enabled || len(scores) == 0 {
+		return
+	}
+	wl := ResolveWorkload(workload)
+	if wl != loadadmit.WorkloadHeavy && wl != loadadmit.WorkloadLight {
+		return
+	}
+	var minTotal, maxTotal, maxAvail int64
+	for i := range scores {
+		tot := scores[i].totalMemoryBytes
+		if tot > 0 {
+			if minTotal == 0 || tot < minTotal {
+				minTotal = tot
+			}
+			if tot > maxTotal {
+				maxTotal = tot
+			}
+		}
+		if scores[i].availableMemoryBytes > maxAvail {
+			maxAvail = scores[i].availableMemoryBytes
+		}
+	}
+	heterogeneous := ratioAtLeast5to4(maxTotal, minTotal)
+	upperThreshold := minTotal + (maxTotal-minTotal)/2
+
+	for i := range scores {
+		s := &scores[i]
+		switch wl {
+		case loadadmit.WorkloadHeavy:
+			healthy := heavyCandidateHealthy(*s)
+			inLargeTier := false
+			if cfg.HeavyPreferredTotalBytes > 0 {
+				inLargeTier = s.totalMemoryBytes >= cfg.HeavyPreferredTotalBytes &&
+					(cfg.HeavyMinTotalBytes <= 0 || s.totalMemoryBytes >= cfg.HeavyMinTotalBytes)
+			} else if heterogeneous {
+				inLargeTier = s.totalMemoryBytes >= upperThreshold
+			}
+			if cfg.HeavyPreferredTotalBytes > 0 || heterogeneous {
+				switch {
+				case inLargeTier && healthy:
+					s.adaptiveTier = 0
+				case !inLargeTier && healthy:
+					s.adaptiveTier = 1
+				case inLargeTier && !healthy:
+					s.adaptiveTier = 2
+				default:
+					s.adaptiveTier = 3
+				}
+			} else if !healthy {
+				s.adaptiveTier = 1
+			}
+			s.adaptiveScore = heavyRelativeCompositeScore(*s, maxTotal, maxAvail)
+		case loadadmit.WorkloadLight:
+			healthy := lightCandidateHealthy(*s)
+			if heterogeneous {
+				if s.totalMemoryBytes <= 0 {
+					s.adaptiveTier = 2
+					continue
+				}
+				isLarge := s.totalMemoryBytes >= upperThreshold
+				switch {
+				case !isLarge && healthy:
+					s.adaptiveTier = 0
+				case isLarge && healthy:
+					s.adaptiveTier = 1
+				case isLarge && !healthy:
+					s.adaptiveTier = 2
+				default:
+					s.adaptiveTier = 3
+				}
+			} else if !healthy {
+				s.adaptiveTier = 1
+			}
+		}
+	}
+}
+
+// SortRankedCandidates applies optional cluster-relative adaptive scoring across items and sorts them
+// best-first under mode (DynamicSlotsOn vs legacy/shadow).
+func SortRankedCandidates[T any](items []T, mode, workload string, cfg assistantwire.AdaptivePlacementConfig, scoreOf func(*T) *CandidateScore) {
+	if cfg.Enabled && len(items) > 0 {
+		scores := make([]CandidateScore, len(items))
+		for i := range items {
+			scores[i] = *scoreOf(&items[i])
+		}
+		ApplyAdaptiveScores(scores, workload, cfg)
+		for i := range items {
+			*scoreOf(&items[i]) = scores[i]
+		}
+	}
+	slices.SortFunc(items, func(a, b T) int {
+		return CompareScoresForMode(mode, *scoreOf(&a), *scoreOf(&b))
+	})
+}
+
+// ApplyAdaptiveRecommendationInputs applies cluster-relative adaptive scoring across all eligible entries
+// in inputs in place. Disabled placement leaves inputs untouched.
+func ApplyAdaptiveRecommendationInputs(inputs []RecommendationInput, workload string, cfg assistantwire.AdaptivePlacementConfig) {
+	if !cfg.Enabled || len(inputs) == 0 {
+		return
+	}
+	var idxs []int
+	var scores []CandidateScore
+	for i := range inputs {
+		if len(inputs[i].exclusions) == 0 && inputs[i].score != nil {
+			sc := *inputs[i].score
+			if sc.totalMemoryBytes <= 0 && inputs[i].headroom != nil && inputs[i].headroom.MemoryTotalBytes != nil {
+				sc = sc.WithTotalMemory(*inputs[i].headroom.MemoryTotalBytes)
+			}
+			idxs = append(idxs, i)
+			scores = append(scores, sc)
+		}
+	}
+	if len(scores) == 0 {
+		return
+	}
+	ApplyAdaptiveScores(scores, workload, cfg)
+	for j, idx := range idxs {
+		updated := scores[j]
+		inputs[idx].score = &updated
+	}
 }
 
 // EffectiveDiskFree extracts the bottleneck free disk space from a node's sample.
@@ -203,16 +468,25 @@ func scoreCandidate(machineID string, availableMemoryBytes int64, diskFreeBytes 
 
 // CompareScores defines a strict total ordering between two eligible candidates, best first:
 //  1. Disk headroom tier ascending (healthy/unreported before tight/low disk)
-//  2. New slots the dynamic headroom rule supports, descending
-//  3. Available memory descending
-//  4. Free disk GiB descending (unreported = -1; keeps the existing disk tie-break stable)
-//  5. 1-minute load per core ascending
-//  6. Machine ID ascending
+//  2. Manifest constraint match descending (#36235 boundary)
+//  3. Opt-in adaptive workload tier ascending (0 when disabled or standard)
+//  4. Opt-in adaptive relative resource score descending (0 when disabled, standard, or light)
+//  5. New slots the dynamic headroom rule supports, descending
+//  6. Available memory descending
+//  7. Free disk GiB descending (unreported = -1; keeps the existing disk tie-break stable)
+//  8. 1-minute load per core ascending
+//  9. Machine ID ascending
 func CompareScores(a, b CandidateScore) int {
 	if c := cmp.Compare(a.diskTier, b.diskTier); c != 0 {
 		return c
 	}
 	if c := cmp.Compare(b.manifestMatch, a.manifestMatch); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.adaptiveTier, b.adaptiveTier); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(b.adaptiveScore, a.adaptiveScore); c != 0 {
 		return c
 	}
 	if c := cmp.Compare(b.freeSlots, a.freeSlots); c != 0 {
@@ -230,14 +504,20 @@ func CompareScores(a, b CandidateScore) int {
 	return cmp.Compare(a.machineID, b.machineID)
 }
 
-// CompareLegacyScores is the pre-dynamic ordering: disk tier, working-to-slot ratio, available
-// memory, free disk, load and machine id. Shadow/off admission keeps this order so observation
-// cannot move existing placement decisions.
+// CompareLegacyScores is the pre-dynamic ordering: disk tier, manifest match, opt-in adaptive workload
+// tier and relative score, working-to-slot ratio, available memory, free disk, load and machine id.
+// Shadow/off admission with adaptive placement disabled keeps exact legacy order.
 func CompareLegacyScores(a, b CandidateScore) int {
 	if c := cmp.Compare(a.diskTier, b.diskTier); c != 0 {
 		return c
 	}
 	if c := cmp.Compare(b.manifestMatch, a.manifestMatch); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(a.adaptiveTier, b.adaptiveTier); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(b.adaptiveScore, a.adaptiveScore); c != 0 {
 		return c
 	}
 	if c := cmp.Compare(a.ratioBucket, b.ratioBucket); c != 0 {
@@ -564,6 +844,7 @@ func BuildHeadroomAndScore(machineID string, availMem, totalMem int64, diskFree,
 	if !ok {
 		return h, nil
 	}
+	score = score.WithTotalMemory(total)
 	ratio, loadRate := score.slotRatio, score.loadPerCore
 	h.SlotRatio = &ratio
 	if load1M != nil && cores > 0 {
@@ -584,6 +865,17 @@ func ApplyFreeSlots(h *assistantwire.MachinePlacementHeadroom, score *CandidateS
 		return nil
 	}
 	updated := score.WithFreeSlots(slots)
+	return &updated
+}
+
+// ApplyDynamicResult records the resolved dynamic-slot estimate on headroom and updates score with
+// free slots, physical total memory, swap pressure factor, and OS name for adaptive ranking.
+func ApplyDynamicResult(h *assistantwire.MachinePlacementHeadroom, score *CandidateScore, res loadadmit.Result, totalBytes int64, osName string) *CandidateScore {
+	score = ApplyFreeSlots(h, score, res.Total())
+	if score == nil {
+		return nil
+	}
+	updated := score.WithAdaptiveFacts(totalBytes, res.SwapFactor(), osName)
 	return &updated
 }
 

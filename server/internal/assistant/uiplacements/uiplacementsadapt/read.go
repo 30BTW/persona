@@ -222,6 +222,34 @@ func (row storedLayout) arrangeResolvedComposer(
 	}
 }
 
+// recommendation decodes the offered layout together with what every client released, in the regions this view edits.
+func (current Record) recommendation(offered assistantwire.UIPlacementRecommendation) (uiplacements.Recommendation, error) {
+	rec, err := readRecommendation(offered)
+	if err != nil || current.Templates == nil {
+		return rec, err
+	}
+	var rows []assistantwire.UIPlacementResolvedBucket
+	for _, host := range assistantwire.UIPlacementHosts {
+		rows = append(rows, current.Templates.ReleasedForHost(host)...)
+	}
+	if current.EntryPresentation {
+		for _, scope := range releasedScopes(rows) {
+			rows = attachUnmergedComposerStatusForPlan(rows, scope)
+		}
+	}
+	released, err := decodeReleasedCatalog(rows, current.Templates.OrderGroups())
+	return rec.WithReleased(released), err
+}
+
+func releasedScopes(rows []assistantwire.UIPlacementResolvedBucket) (scopes []assistantwire.UIPlacementScope) {
+	for _, row := range rows {
+		if !slices.Contains(scopes, row.Scope) {
+			scopes = append(scopes, row.Scope)
+		}
+	}
+	return scopes
+}
+
 func decodeReleasedCatalog(
 	rows []assistantwire.UIPlacementResolvedBucket,
 	orderGroups map[assistantwire.UIPlacementRegionID][][]assistantwire.UIPlacementID,
@@ -342,7 +370,7 @@ func readDecoded(current Record, recommendation assistantwire.UIPlacementRecomme
 	if err != nil {
 		return state, row, layout, rec, err
 	}
-	rec, err = readRecommendation(recommendation)
+	rec, err = current.recommendation(recommendation)
 	if err != nil {
 		return state, row, layout, rec, err
 	}

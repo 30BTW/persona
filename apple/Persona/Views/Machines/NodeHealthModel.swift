@@ -197,7 +197,7 @@ nonisolated enum NodeHealth {
         return report.fixed.isEmpty ? (String(localized: "No files needed regenerating"), false) : (String(localized: "Regenerated \(report.fixed.count) items"), false)
     }
 
-    enum Unavailable: Equatable, Sendable { case oldNode, oldHub, offline, forbidden }
+    enum Unavailable: Equatable, Sendable { case oldNode, oldHub, offline, forbidden, timeout }
 
     /// Why a self-check could not be had, from the hub's answer. An old node answers "unknown method"; an old hub has no
     /// such route (a plain-text 404, not the JSON of "unknown machine").
@@ -205,7 +205,8 @@ nonisolated enum NodeHealth {
         guard let e = error as? APIError else { return nil }
         if e.message.range(of: "unknown method", options: .caseInsensitive) != nil { return .oldNode }
         if e.status == 404 && e.details == nil { return .oldHub }
-        if e.status == 503 { return .offline }
+        if statusReadTimedOut(e) { return .timeout }
+        if e.code == "machine_offline" || (e.status == 503 && e.code == nil && ["offline", "machine is offline"].contains(e.message.lowercased())) { return .offline }
         if e.status == 403 { return .forbidden }
         return nil
     }
@@ -234,7 +235,19 @@ nonisolated enum NodeHealth {
         case auth, version, timeout, unreachable
     }
 
+    static func statusReadTimedOut(_ error: APIError) -> Bool {
+        error.status == 408 || error.status == 504 || ["deadline", "timeout", "node_rpc_timeout"].contains(error.code ?? "")
+    }
+
+    static func connectionTimedOut(_ m: Machine) -> Bool {
+        guard !m.online else { return false }
+        if m.errorCode == "timeout" { return true }
+        guard m.errorCode == nil || m.errorCode == "link_offline" || m.errorCode == "never_connected" else { return false }
+        return connectionFailure(m) == .timeout
+    }
+
     static func connectionFailure(_ m: Machine) -> ConnectionFailure? {
+        if m.errorCode == "timeout" { return .timeout }
         let text = m.error ?? ""
         func has(_ pattern: String) -> Bool { text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
         // Order matters: "connection timed out" is a timeout, not "connection …".

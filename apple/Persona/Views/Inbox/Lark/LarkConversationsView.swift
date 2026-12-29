@@ -689,12 +689,10 @@ private struct LarkConversationsPage: View {
         .onChange(of: shelf.isEmpty) { _, empty in
             if empty { pins = LarkPinnedInteraction(); scroll.resetShelf() }
         }
-        // The Agents and their pins, read again on the hub's `agents` events (PersonalAgentSync).
+        // The Agents and their pins, read again on the hub's `agents` and `agents.prefs` events (PersonalAgentSync).
         .tabActiveTask(id: (model.connection.shown == .online) && mixesAgents) {
             guard mixesAgents, let api = model.hub?.api else { return }
-            async let pinsRead: Void = PersonalAgentPrefsStore.shared.load(api)
-            await agentFeed.watch(api)
-            await pinsRead
+            await agentFeed.watch(api, prefs: .shared)
         }
         .onDisappear { pins.cancelDrag(); store.holdScrolling(false); store.willChange = {} }
         .onChange(of: path.isEmpty, initial: true) { _, root in
@@ -903,7 +901,9 @@ private struct LarkConversationsPage: View {
                     Button(pinned ? String(localized: "lark.agent.unpin", defaultValue: "Unpin", comment: "Messages: unpin a personal AI assistant")
                                   : String(localized: "lark.agent.pin", defaultValue: "Pin", comment: "Messages: pin a personal AI assistant to the shelf"),
                            systemImage: pinned ? Theme.Icon.unpin : Theme.Icon.pin) {
-                        PersonalAgentPrefsStore.shared.update(model.hub?.api) { $0.togglePin(s.id) }
+                        PersonalAgentPrefsStore.shared.update(model.hub?.api, { $0.togglePin(s.id) }) { message in
+                            model.toast = Toast(String(localized: "Couldn't save: \(message)"), style: .error)
+                        }
                     }
                 }
         case .coding(let s):

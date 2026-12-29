@@ -141,6 +141,7 @@ type Limiter struct {
 	cardCounts    map[cardKey]int
 	byCard        map[string]map[uint64]*burstEntry
 	screen        screenBook
+	secrets       CooldownBook
 }
 
 // NewLimiter returns a Limiter with explicit bounds; non-positive parameters fall back to defaults.

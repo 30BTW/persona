@@ -31,11 +31,13 @@ func (h *fakeHost) ChannelPress(context.Context, wire.ChannelPressParams) (wire.
 }
 
 type fakeIdentity struct {
-	owner  string
-	groups map[string]bool
+	owner     string
+	ownerChat string
+	groups    map[string]bool
 }
 
 func (f *fakeIdentity) OwnerOpenID() string             { return f.owner }
+func (f *fakeIdentity) OwnerChatID() string             { return f.ownerChat }
 func (f *fakeIdentity) GroupAllowed(chatID string) bool { return f.groups[chatID] }
 
 func newTestService(h *fakeHost, id *fakeIdentity) *Service {

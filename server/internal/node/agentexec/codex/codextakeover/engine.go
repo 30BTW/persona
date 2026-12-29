@@ -214,8 +214,7 @@ func Commit(ctx context.Context, id, token string, confirm bool, p TakeoverPorts
 	if err := p.WaitTakeover(hostCtx, id, pane); err != nil {
 		return nil, err
 	}
-	st.Pane = pane
-	p.PutState(id, st)
+	p.RecordTakeover(id, st.Launcher, st.Cwd, pane)
 	return p.SessionFor(id), nil
 }
 

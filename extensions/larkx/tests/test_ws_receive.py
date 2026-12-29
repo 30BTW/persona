@@ -157,12 +157,15 @@ class FakeMessage:
 class FakeFrame:
     def __init__(self):
         self.payloadEncoding = ""
+        self.payloadType = ""
         self.payload = b""
 
     def ParseFromString(self, raw):
         for number, wire, value in _parse_wire(raw):
             if wire == 2 and number == 6:
                 self.payloadEncoding = value.decode("utf-8", "replace")
+            elif wire == 2 and number == 7:
+                self.payloadType = value.decode("utf-8", "replace")
             elif wire == 2 and number == 8:
                 self.payload = bytes(value)
 
@@ -394,10 +397,12 @@ def _fake_modules(websockets=None):
 
 # --- Wire builders ---------------------------------------------------------------------------------------------
 
-def _frame(payload, encoding=None):
+def _frame(payload, encoding=None, payload_type=None):
     out = b""
     if encoding is not None:
         out += _field_bytes(6, encoding)
+    if payload_type is not None:
+        out += _field_bytes(7, payload_type)
     return out + _field_bytes(8, payload)
 
 
@@ -508,6 +513,7 @@ class FakeClient:
     def __init__(self, responses=None, thread_chats=None, order=None):
         self.acks = []
         self.calls = []
+        self.thread_queries = []
         self.responses = dict(responses or {})
         self.thread_chats = dict(thread_chats or {})
         self.order = order if order is not None else []
@@ -526,6 +532,7 @@ class FakeClient:
         return result
 
     def is_thread_chat(self, chat):
+        self.thread_queries.append(str(chat))
         return bool(self.thread_chats.get(chat, False))
 
 
@@ -565,6 +572,15 @@ class FramePayloadTest(unittest.TestCase):
     def test_json_is_skipped(self):
         self.assertIsNone(real._decode_frame_payload(b'{"cmd": 6}', "json"))
         self.assertIsNone(real._decode_frame_payload(gzip.compress(b"{}"), "JSON"))
+
+    def test_json_payload_type_is_skipped(self):
+        payload = b'{"type": "pong"}'
+        for encoding in (None, "", "utf8", "UTF-8", "json", "br", "gzip"):
+            for payload_type in ("json", " JSON ", "Json"):
+                with self.subTest(encoding=encoding, payload_type=payload_type):
+                    self.assertIsNone(real._decode_frame_payload(payload, encoding, payload_type=payload_type))
+        self.assertEqual(real._decode_frame_payload(b"pb-bytes", "pb", payload_type="pb"), b"pb-bytes")
+        self.assertEqual(real._decode_frame_payload(b"raw", "", payload_type=""), b"raw")
 
     def test_corrupt_compressed_data_raises(self):
         for encoding in ("gzip", "deflate", "zlib"):
@@ -635,6 +651,78 @@ class WsDispatchTest(unittest.TestCase):
         delivered3 = self.handle(_frame(_packet(6, body)), client=client3)
         self.assertEqual(client3.acks, [])
         self.assertEqual([m["id"] for m in delivered3], ["m1"])
+
+    def test_payload_type_json_skips_without_ack_warning_and_continues(self):
+        delivered = []
+        client = FakeClient()
+        for encoding in ("utf8", "UTF-8", "", "br", None):
+            with self.subTest(encoding=encoding):
+                skipped = _frame(b'{"type": "pong", "sid": "no-ack"}', encoding, payload_type="json")
+                self.handle(skipped, client=client, delivered=delivered)
+        self.assertEqual(client.acks, [])
+        self.assertEqual(delivered, [])
+        self.assertEqual(self.stderr.getvalue(), "")
+        body = _push_request([("k", _message_raw("m-after-json", content=_text_content("ok"), create_time=1793000000))])
+        self.handle(_frame(_packet(6, body, sid="s-after")), client=client, delivered=delivered)
+        self.assertEqual(client.acks, ["s-after"])
+        self.assertEqual([m["id"] for m in delivered], ["m-after-json"])
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_topic_group_root_with_zero_root_id_queries_thread_chat(self):
+        live = _message_raw("m_root", content=_text_content("topic root"), chat_id="c_thread", chat_type=2,
+                            position=1, create_time=1793000000, root_id="0")
+        client = FakeClient(thread_chats={"c_thread": True})
+        delivered = self.handle(_frame(_packet(6, _push_request([("k", live)]))), client=client)
+        self.assertEqual(client.thread_queries, ["c_thread"])
+        self.assertEqual(len(delivered), 1)
+        got = delivered[0]
+        self.assertTrue(got["in_topic"])
+        self.assertEqual((got["root"], got["topic_id"]), ("m_root", "m_root"))
+
+        not_thread = FakeClient(thread_chats={"c_thread": False})
+        delivered_plain = self.handle(_frame(_packet(6, _push_request([("k", live)]))), client=not_thread)
+        self.assertEqual(not_thread.thread_queries, ["c_thread"])
+        self.assertFalse(delivered_plain[0]["in_topic"])
+        self.assertEqual(delivered_plain[0]["root"], "")
+
+        hydrated = _message_raw("102", content=_text_content("hydrated root"), chat_id="c_thread", chat_type=2,
+                                position=30, create_time=1793000010, root_id="0")
+        response = {"messages": {
+            "101": {"id": "101", "type": 4, "fromId": TRUSTED, "fromType": 1, "chatId": "c_thread", "chatType": 2,
+                    "rootId": "0", "position": 10, "createTime": 1793000001, "content": _text_content("pulled root")},
+        }}
+        hydrated_client = FakeClient(responses={"messages.PullMessagesByIdsRequest": response},
+                                     thread_chats={"c_thread": True})
+        hydrated_delivered = self.handle(
+            _frame(_packet(134, _batch_copy([101, 102], hydrated))), client=hydrated_client)
+        self.assertEqual(hydrated_client.thread_queries, ["c_thread", "c_thread"])
+        self.assertEqual([m["id"] for m in hydrated_delivered], ["101", "102"])
+        for message in hydrated_delivered:
+            self.assertTrue(message["in_topic"])
+            self.assertEqual((message["root"], message["topic_id"]), (message["id"], message["id"]))
+        self.assertEqual(self.stderr.getvalue(), "")
+
+    def test_nonzero_root_id_skips_thread_chat_and_cleans_id_sentinels(self):
+        reply = _message_raw("m_reply", content=_text_content("reply"), chat_id="c_group_1", chat_type=2,
+                             position=-1, create_time=1793000000, root_id="r_real", thread_id="0")
+        client = FakeClient(thread_chats={"c_group_1": True})
+        delivered = self.handle(_frame(_packet(6, _push_request([("k", reply)]))), client=client)
+        self.assertEqual(client.thread_queries, [])
+        self.assertEqual(delivered[0]["root"], "r_real")
+        self.assertEqual(delivered[0]["topic_id"], "r_real")
+
+        for sentinel in (None, "", "0", 0, " 0 ", "   "):
+            with self.subTest(sentinel=sentinel):
+                querying = FakeClient(thread_chats={"c_group_1": True})
+                value = {"chatType": 2, "type": 4, "chatId": "c_group_1", "rootId": sentinel}
+                self.assertTrue(RealBackend._thread_chat_for(querying, value))
+                self.assertEqual(querying.thread_queries, ["c_group_1"])
+        for root in ("r_real", 123, "  r_real  "):
+            with self.subTest(root=root):
+                skipped = FakeClient(thread_chats={"c_group_1": True})
+                value = {"chatType": 2, "type": 4, "chatId": "c_group_1", "rootId": root}
+                self.assertFalse(RealBackend._thread_chat_for(skipped, value))
+                self.assertEqual(skipped.thread_queries, [])
 
     def test_cmd6_preserves_metadata_and_topic_group_root(self):
         first = _message_raw(

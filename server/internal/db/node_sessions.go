@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -690,16 +691,11 @@ func (d *DB) OlderPersonaStarts(ctx context.Context, machine string) ([]string, 
 }
 
 // personaStartedSessionRows joins launch aliases only after selecting bounded session candidates.
-const personaStartedSessionRows = `SELECT n.machine_id, origin.id, n.started_at,
-			COALESCE((model.value->>'started_at_unknown') = 'true', false)
-		FROM candidates n
-		LEFT JOIN settings model ON model.key = 'node_model.' || n.machine_id || '.' || n.session_id
-		CROSS JOIN LATERAL (VALUES (n.session_id), (model.value->>'launch_transcript')) origin(id)
-		WHERE (model.value->>'external_resume') IS DISTINCT FROM 'true'
-		AND (n.launcher <> '' OR n.cwd <> '' OR (model.value->>'started_at_unknown') IS DISTINCT FROM 'true')
-		AND origin.id <> ''`
+//
+//go:embed persona_started_session_rows.sql
+var personaStartedSessionRows string
 
-const personaStartedSessionsRecentSQL = `WITH candidates AS MATERIALIZED (
+var personaStartedSessionsRecentSQL = `WITH candidates AS MATERIALIZED (
 		SELECT machine_id, session_id, started_at, launcher, cwd FROM node_sessions
 		WHERE machine_id = ANY($1) AND started_at >= $3
 		UNION
@@ -710,7 +706,7 @@ const personaStartedSessionsRecentSQL = `WITH candidates AS MATERIALIZED (
 		WHERE machine_id = ANY($1) AND session_id = ANY($2)
 	) ` + personaStartedSessionRows
 
-const personaStartedSessionsAllSQL = `WITH candidates AS MATERIALIZED (
+var personaStartedSessionsAllSQL = `WITH candidates AS MATERIALIZED (
 		SELECT machine_id, session_id, started_at, launcher, cwd FROM node_sessions
 		WHERE machine_id = ANY($1)
 	) ` + personaStartedSessionRows

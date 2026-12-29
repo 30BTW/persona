@@ -94,13 +94,13 @@ func TestOwnerActionCompletionKeepsDeviceAttribution(t *testing.T) {
 	batch := createOwnerTestBatch(t, book, `{"body":"device attribution"}`)
 	ix := ownerReplyBatchIX(batch)
 	putOwnerReplyPending(s, ix)
-	allow := true
+	no := false
 	ctx := db.WithEndedBy(context.Background(), db.EndedByDevice)
-	if err := s.resolveApprovedAt(ctx, ix.ID, proto.Resolution{Allow: &allow}, nil, nil); err != nil {
+	if err := s.resolveApprovedAt(ctx, ix.ID, proto.Resolution{Allow: &no, Message: "use another file"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := st.endedAs(ix.ID); got != db.EndedByDevice {
-		t.Fatalf("owner-action completion recorded ended_by %q, want %q", got, db.EndedByDevice)
+	if _, o, e := st.InteractionOutcome(ctx, ix.ID); st.endedAs(ix.ID) != db.EndedByDevice || e != nil || o == nil || o.Message != "use another file" {
+		t.Fatalf("ended_by=%q outcome=%+v err=%v", st.endedAs(ix.ID), o, e)
 	}
 }
 

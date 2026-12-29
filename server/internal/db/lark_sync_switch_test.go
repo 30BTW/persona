@@ -61,6 +61,15 @@ func readKept(t *testing.T, d *DB) *kept {
 	return k
 }
 
+// savedExtension is the column as it is, whoever has the sync.
+func savedExtension(t *testing.T, d *DB) (id string) {
+	t.Helper()
+	if err := d.pool.QueryRow(t.Context(), `SELECT extension_id FROM capability_owners WHERE capability = $1`, larkSyncCapability).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
 func commitDoc(ctx context.Context, d *DB, held larksyncwire.Tenure, key string) error {
 	return d.CommitLarkSyncRun(ctx, held, "b", map[string]string{"drive": key}, []larksyncwire.IndexRecord{{Key: key, Kind: "doc", Revision: 1,
 		Sources: []larksyncwire.SourceRef{{Channel: "larksync", Binding: "b"}}}},
@@ -78,18 +87,21 @@ func TestLarkSyncChangesHandsWithItsTables(t *testing.T) {
 		t.Fatalf("taken back from itself: %v", err)
 	}
 	refused := errors.New("not what was copied")
-	if _, err := d.HandOverLarkSync(ctx, first, &kept{fail: refused}); !errors.Is(err, refused) {
+	if _, err := d.HandOverLarkSync(ctx, first, "example", &kept{fail: refused}); !errors.Is(err, refused) {
 		t.Fatalf("a check that refuses: %v", err)
 	}
-	if now, err := d.LarkSyncTenure(ctx); err != nil || now != first {
+	if _, err := d.HandOverLarkSync(ctx, first, "", &kept{}); !errors.Is(err, larksyncwire.ErrNoSuccessor) {
+		t.Fatalf("handed over to nobody: %v", err)
+	}
+	if now, err := d.LarkSyncTenure(ctx); err != nil || now != first || savedExtension(t, d) != "" {
 		t.Fatalf("after it %+v, %v", now, err)
 	}
 	if err := commitDoc(ctx, d, first, "two"); err != nil {
 		t.Fatalf("the built-in does not go on: %v", err)
 	}
 	seen := &kept{}
-	theirs, err := d.HandOverLarkSync(ctx, first, seen)
-	if err != nil || theirs != (larksyncwire.Tenure{Owner: larksyncwire.OwnerExtension, Generation: 2}) {
+	theirs, err := d.HandOverLarkSync(ctx, first, "example", seen)
+	if err != nil || theirs != (larksyncwire.Tenure{Owner: larksyncwire.OwnerExtension, Generation: 2, Extension: "example"}) || savedExtension(t, d) != "example" {
 		t.Fatalf("%+v, %v", theirs, err)
 	}
 	if seen.text() != readKept(t, d).text() || len(seen.lines) != 5 {
@@ -98,7 +110,7 @@ func TestLarkSyncChangesHandsWithItsTables(t *testing.T) {
 	if err := commitDoc(ctx, d, first, "late"); !errors.Is(err, larksyncwire.ErrNotOwner) {
 		t.Fatalf("a run of the built-in after it: %v", err)
 	}
-	if _, err := d.HandOverLarkSync(ctx, first, &kept{}); !errors.Is(err, larksyncwire.ErrNotOwner) {
+	if _, err := d.HandOverLarkSync(ctx, first, "example", &kept{}); !errors.Is(err, larksyncwire.ErrNotOwner) {
 		t.Fatalf("handed over twice: %v", err)
 	}
 
@@ -124,7 +136,7 @@ func TestLarkSyncChangesHandsWithItsTables(t *testing.T) {
 		if err := try(); !errors.Is(err, refused) {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if now, err := d.LarkSyncTenure(ctx); err != nil || now != theirs || readKept(t, d).text() != frozen.text() {
+		if now, err := d.LarkSyncTenure(ctx); err != nil || now != theirs || savedExtension(t, d) != "example" || readKept(t, d).text() != frozen.text() {
 			t.Fatalf("%s: owner %+v, %v, tables\n%s", name, now, err, readKept(t, d).text())
 		}
 	}
@@ -134,7 +146,7 @@ func TestLarkSyncChangesHandsWithItsTables(t *testing.T) {
 		}
 	}
 	ours, err := d.TakeBackLarkSync(ctx, theirs, back.replay, &kept{})
-	if err != nil || ours != (larksyncwire.Tenure{Owner: larksyncwire.OwnerBuiltin, Generation: 3}) {
+	if err != nil || ours != (larksyncwire.Tenure{Owner: larksyncwire.OwnerBuiltin, Generation: 3}) || savedExtension(t, d) != "" {
 		t.Fatalf("%+v, %v", ours, err)
 	}
 	if got := readKept(t, d); got.text() != back.text() || got.last != 900 {
@@ -167,7 +179,7 @@ func TestLarkSyncTakesBackASequenceOfAnyLength(t *testing.T) {
 			}
 		}
 		before := &kept{}
-		held, err := d.HandOverLarkSync(ctx, held, before)
+		held, err := d.HandOverLarkSync(ctx, held, "example", before)
 		if err != nil || before.last != ours {
 			t.Fatalf("handed over at %d, want %d, %v", before.last, ours, err)
 		}

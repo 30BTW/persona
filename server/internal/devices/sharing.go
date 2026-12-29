@@ -138,6 +138,8 @@ func shareErrorKey(code string) string {
 		return "sharing.source_unsupported"
 	case proto.CodeNodeOutdated:
 		return "sharing.node_outdated"
+	case devicewire.CodeDeadline:
+		return "http-status.timeout"
 	case devicewire.CodeMachineOffline:
 		return "sharing.machine_offline"
 	case "mesh_machine_unsupported":
@@ -509,21 +511,15 @@ func classifyShareProjectionCallErr(m *Machine, err error) error {
 	var coded *rpc.Error
 	hasRPC := errors.As(err, &coded)
 	switch {
-	case isOffline(err), restartingError(err),
-		errors.Is(err, rpc.ErrClosed), errors.Is(err, rpc.ErrDropped), errors.Is(err, rpc.ErrSuspended),
+	case apierr.NodeCode(err) == "timeout":
+		return shareFault{http.StatusGatewayTimeout, devicewire.CodeDeadline}
+	case errors.Is(err, context.Canceled), restartingError(err), apierr.NodeCode(err) == "node_reconnecting",
+		hasRPC && (coded.Code == devicewire.CodeNodeReconnecting || coded.Code == "node_unreachable"):
+		return shareFault{http.StatusServiceUnavailable, devicewire.CodeNodeReconnecting}
+	case isOffline(err), errors.Is(err, rpc.ErrClosed), errors.Is(err, rpc.ErrDropped),
 		errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),
-		errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		return shareFault{http.StatusServiceUnavailable, devicewire.CodeMachineOffline}
-	case hasRPC && (coded.Code == devicewire.CodeMachineOffline ||
-		coded.Code == devicewire.CodeDeadline ||
-		coded.Code == devicewire.CodeNodeClosed ||
-		coded.Code == devicewire.CodeNodeReconnecting ||
-		coded.Code == "node_unreachable" ||
-		coded.Code == "no_device" ||
-		coded.Message == context.DeadlineExceeded.Error() ||
-		coded.Message == apierr.ErrOffline.Error() ||
-		coded.Message == apierr.ErrReconnecting.Error() ||
-		coded.Message == rpc.ErrSuspended.Error()):
+		hasRPC && (coded.Code == devicewire.CodeMachineOffline || coded.Code == devicewire.CodeNodeClosed ||
+			coded.Code == "no_device" || coded.Message == apierr.ErrOffline.Error()):
 		return shareFault{http.StatusServiceUnavailable, devicewire.CodeMachineOffline}
 	case hasRPC && (coded.Code == proto.CodeNodeOutdated ||
 		coded.Code == "method_not_found" ||

@@ -7,6 +7,7 @@ import { Icon, type IconName } from "../../ui/icons";
 
 export const ALERT_ICON: Record<AlertKind, IconName> = {
   offline: "wifi",
+  timeout: "warning",
   deploy_failed: "warning",
   processes: "workflow",
   open_files: "file",

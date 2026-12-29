@@ -74,7 +74,21 @@ final class NewAgentAttachments {
     }
 
     func load(_ items: [PhotosPickerItem], model: AppModel, to ref: MachineRef?) async {
-        await MessagePhotos.load(items, model: model) { add($0, model: model, to: ref) }
+        let currentLimits = model.imageLimits(ref?.group)
+        await MessagePhotos.loadEncoded(items, maxSide: CGFloat(currentLimits.maxSide), model: model) { original, encoded in
+            note = nil
+            let spill: ((UIImage) -> Bool)? = ref.map { ref in
+                { [weak self] img in
+                    Task { @MainActor in
+                        if let url = await Task.detached(priority: .userInitiated, operation: { MessagePhotos.fileCopy(img) }).value {
+                            self?.upload([url], to: ref, model: model)
+                        }
+                    }
+                    return true
+                }
+            }
+            MessagePhotos.addPreencoded(encoded, original: original, to: &images, model: model, limits: currentLimits, spill: spill)
+        }
     }
 
     /// Uploads urls to the computer one after another; each joins `files` once it is there.

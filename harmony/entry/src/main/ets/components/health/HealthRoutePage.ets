@@ -80,15 +80,25 @@ export struct HealthRoutePage {
     this.defaultOwnerHasExtensionHome = false;
   }
 
-  @Monitor('model', 'model.profile', 'model.connected', 'model.features', 'model.rosterDefaultId')
+  @Monitor('model', 'model.profile', 'model.connected', 'model.demo', 'model.features', 'model.rosterDefaultId')
   ownerOrConnectionChanged(): void {
     if (!this.mounted) return;
     this.probeDefaultExtensionHome().catch(() => {});
     this.syncTabForMode(true);
   }
 
-  @Monitor('applications.ready', 'applications.revision', 'applications.entries')
+  @Monitor('applications', 'applications.ready', 'applications.revision', 'applications.entries')
   applicationsChanged(): void {
+    if (!this.mounted) return;
+    this.syncTabForMode(false);
+  }
+
+  @Computed get defaultOwnerConnected(): boolean {
+    return this.defaultOwnerClient?.connected === true;
+  }
+
+  @Monitor('defaultOwnerClient', 'defaultOwnerConnected')
+  defaultOwnerConnectionChanged(): void {
     if (!this.mounted) return;
     this.syncTabForMode(false);
   }
@@ -140,6 +150,9 @@ export struct HealthRoutePage {
     this.defaultOwnerSlotsReady = false;
     this.defaultOwnerHasExtensionHome = false;
 
+    const ownerCurrent = (): boolean =>
+      this.mounted && seq === this.probeSeq && this.model === owner && owner.owns(generation, scope);
+
     if (owner.demo || owner.profile.id === 'demo' || !owner.connected || !supportsExtensionUISlots(owner.features)) {
       return;
     }
@@ -150,40 +163,77 @@ export struct HealthRoutePage {
       return;
     }
 
+    const settleUnavailable = (): void => {
+      this.defaultOwnerClient = undefined;
+      this.defaultOwnerHasExtensionHome = false;
+      this.defaultOwnerSlotsReady = true;
+      this.syncTabForMode(false);
+    };
+
+    const retryOnSilentGenerationDrift = (): void => {
+      if (
+        this.mounted &&
+        seq === this.probeSeq &&
+        this.model === owner &&
+        owner.connected &&
+        !owner.demo &&
+        owner.profile.id !== 'demo' &&
+        !owner.owns(generation, scope) &&
+        (owner.connectionGeneration() !== generation || owner.scope() !== scope)
+      ) {
+        this.probeDefaultExtensionHome().catch(() => {});
+      }
+    };
+
     try {
-      const roster = await owner.repo().call('/api/v1/managers');
-      if (!this.mounted || seq !== this.probeSeq || this.model !== owner || !owner.owns(generation, scope)) return;
+      const roster = await owner.repo().call('/api/v1/managers', 'GET', {}, '', ownerCurrent);
+      if (!ownerCurrent()) {
+        retryOnSilentGenerationDrift();
+        return;
+      }
       const defaultManager = Wire.text(roster, 'default');
       if (!defaultManager) {
-        this.defaultOwnerSlotsReady = true;
-        this.defaultOwnerHasExtensionHome = false;
-        this.syncTabForMode(false);
+        settleUnavailable();
         return;
       }
       const info = Wire.rows(roster, 'managers').find((row: Record<string, Object>) => Wire.text(row, 'id') === defaultManager);
       if (!info || Wire.bool(info, 'installing') || !Wire.bool(info, 'online')) {
-        this.defaultOwnerSlotsReady = true;
-        this.defaultOwnerHasExtensionHome = false;
-        this.syncTabForMode(false);
+        settleUnavailable();
         return;
       }
       const reference = ResourceRow.from(info, 'manager');
       reference.manager = defaultManager;
       const view = await owner.viewFor(reference);
-      if (!this.mounted || seq !== this.probeSeq || this.model !== owner || !owner.owns(generation, scope) || !view.connected) return;
-      const slots = await view.repo().call(extensionSlotsPath());
-      if (!this.mounted || seq !== this.probeSeq || this.model !== owner || !owner.owns(generation, scope) || !view.connected) return;
+      if (!ownerCurrent()) {
+        retryOnSilentGenerationDrift();
+        return;
+      }
+      if (!view.connected) {
+        settleUnavailable();
+        return;
+      }
+      const viewGeneration = view.connectionGeneration();
+      const viewScope = view.scope();
+      const viewCurrent = (): boolean => ownerCurrent() && view.connected && view.owns(viewGeneration, viewScope);
+      const slots = await view.repo().call(extensionSlotsPath(), 'GET', {}, '', viewCurrent);
+      if (!ownerCurrent()) {
+        retryOnSilentGenerationDrift();
+        return;
+      }
+      if (!view.connected || !view.owns(viewGeneration, viewScope)) {
+        settleUnavailable();
+        return;
+      }
       this.defaultOwnerClient = view;
       this.defaultOwnerHasExtensionHome = parseHealthExtensionHomeFromSlotsPayload(slots);
       this.defaultOwnerSlotsReady = true;
       this.syncTabForMode(false);
     } catch (_) {
-      if (this.mounted && seq === this.probeSeq && this.model === owner) {
-        this.defaultOwnerClient = undefined;
-        this.defaultOwnerHasExtensionHome = false;
-        this.defaultOwnerSlotsReady = true;
-        this.syncTabForMode(false);
+      if (!ownerCurrent()) {
+        retryOnSilentGenerationDrift();
+        return;
       }
+      settleUnavailable();
     }
   }
 

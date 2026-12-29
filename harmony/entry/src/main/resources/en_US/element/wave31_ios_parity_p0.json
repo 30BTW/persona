@@ -1,0 +1,84 @@
+{
+  "string": [
+    {
+      "name": "perm_offer_launch_failed_next",
+      "value": "To go on: check the computer’s launch settings or have Persona start a new task with another model or computer."
+    },
+    {
+      "name": "perm_offer_agent_unknown_next",
+      "value": "To go on: have Persona close this read-only task and start a new one, and confirm the permission yourself on its Start card. Or switch to a launcher it recognizes, such as Claude Code."
+    },
+    {
+      "name": "perm_offer_agent_settings",
+      "value": "This Agent’s own settings decide its permission, so Persona can’t allow it here."
+    },
+    {
+      "name": "perm_offer_new_task_next",
+      "value": "To go on: have Persona close this read-only task and start a new one."
+    },
+    {
+      "name": "perm_offer_offline_next",
+      "value": "Choose this once the computer is back. To use another one, have Persona start a new task."
+    },
+    {
+      "name": "perm_offer_target_next",
+      "value": "To go on: have Persona close this read-only task and start a new one that names the computer and folder."
+    },
+    {
+      "name": "perm_offer_outdated",
+      "value": "This card no longer matches the task’s current conversation or folder."
+    },
+    {
+      "name": "perm_offer_outdated_next",
+      "value": "If it still says this after a refresh, ask Persona for a new card."
+    },
+    {
+      "name": "perm_offer_unverified_next",
+      "value": "Refresh and try again."
+    },
+    {
+      "name": "screen_warning_delete_files",
+      "value": "Can’t confirm this command won’t delete files"
+    },
+    {
+      "name": "screen_warning_generic",
+      "value": "Claude Code warns about this command"
+    },
+    {
+      "name": "screen_show_original",
+      "value": "Show original"
+    },
+    {
+      "name": "screen_hide_original",
+      "value": "Hide original"
+    },
+    {
+      "name": "screen_countdown_allow",
+      "value": "Allowed automatically in {time}"
+    },
+    {
+      "name": "screen_countdown_deny",
+      "value": "Denied automatically in {time}"
+    },
+    {
+      "name": "screen_countdown_expired_allow",
+      "value": "Time’s up: Claude Code allows it"
+    },
+    {
+      "name": "screen_countdown_expired_deny",
+      "value": "Time’s up: Claude Code denies it"
+    },
+    {
+      "name": "interaction_open_to_review",
+      "value": "Open to Review"
+    },
+    {
+      "name": "interaction_open_to_fill_in",
+      "value": "Open to Fill In"
+    },
+    {
+      "name": "interaction_review_required_notice",
+      "value": "Open the full card in Persona to review and allow."
+    }
+  ]
+}

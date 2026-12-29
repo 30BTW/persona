@@ -9,8 +9,8 @@ vi.mock("./api", async (orig) => {
   return { ...real, api: (path: string, init?: Init) => { hub.calls.push({ path, init }); return hub.answer(path, init); } };
 });
 
-const { ApiError } = await import("./api");
-const { loadQuestionReads, markQuestionsRead, publishQuestionMarks, questionReadsOf, resetQuestionReads, QUESTION_READS_BATCH } = await import("./question-reads");
+const { ApiError, setPairedToken } = await import("./api");
+const { loadQuestionReads, markQuestionsRead, publishQuestionMarks, questionReadsOf, resetQuestionReads, summaryOf, QUESTION_READS_BATCH } = await import("./question-reads");
 const { rowOpened } = await import("../views/chat/useQuestionMarks");
 
 const flush = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
@@ -101,5 +101,165 @@ describe("rowOpened", () => {
   it("needs half the view of an exchange taller than it", () => {
     expect(rowOpened({ top: 300, bottom: 3000 }, view)).toBe(true);
     expect(rowOpened({ top: 500, bottom: 3000 }, view)).toBe(false);
+  });
+});
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (err: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function lcg(seed: number) {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+    return s;
+  };
+}
+
+describe("question-reads credential isolation and send serialization", () => {
+  it("clears books and summaries on credential switch without window and drops stale in-flight loads/posts", async () => {
+    expect(typeof window).toBe("undefined");
+    setPairedToken("owner-a");
+    resetQuestionReads();
+    hub.calls = [];
+
+    const loadA = deferred<{ since?: string; ids?: string[] }>();
+    hub.answer = (_p, init) => (init?.method === "POST" ? Promise.resolve({ ok: true }) : loadA.promise);
+
+    const loadPromise = loadQuestionReads("mac", "main");
+    markQuestionsRead("mac", "main", ["a-unsent"]);
+    publishQuestionMarks("mac/main", new Map([["seg:1", { state: "unread", key: "u1" }]]));
+    expect(summaryOf("mac/main").unread).toBe(1);
+
+    // Switch credentials before Owner A's GET settles.
+    setPairedToken("owner-b");
+    expect(questionReadsOf("mac", "main").ids.size).toBe(0);
+    expect(summaryOf("mac/main")).toEqual({ working: 0, unread: 0, total: 0 });
+
+    // Owner A's stale load lands: must NOT leak Owner A's ids or POST Owner A's unsent marks to Owner B.
+    loadA.resolve({ since: "2026-11-01T09:00:00Z", ids: ["a-secret"] });
+    await loadPromise;
+    await flush();
+    expect(questionReadsOf("mac", "main").ids.has("a-secret")).toBe(false);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it("serializes concurrent markQuestionsRead calls so in-flight ids are never sent twice", async () => {
+    setPairedToken("owner-a");
+    resetQuestionReads();
+    hub.calls = [];
+
+    const post1 = deferred<unknown>();
+    const post2 = deferred<unknown>();
+    let postCount = 0;
+    hub.answer = (_p, init) => {
+      if (init?.method !== "POST") return Promise.resolve({ ids: [] });
+      postCount++;
+      return postCount === 1 ? post1.promise : post2.promise;
+    };
+
+    await loadQuestionReads("mac", "main");
+    markQuestionsRead("mac", "main", ["q1"]);
+    // Second mark while POST #1 is still in flight must NOT fire a duplicate overlapping POST containing q1.
+    markQuestionsRead("mac", "main", ["q2"]);
+    expect(posts().map((c) => c.init?.json?.ids)).toEqual([["q1"]]);
+
+    post1.resolve({ ok: true });
+    await flush();
+    expect(posts().map((c) => c.init?.json?.ids)).toEqual([["q1"], ["q2"]]);
+    post2.resolve({ ok: true });
+    await flush();
+    expect(posts()).toHaveLength(2);
+  });
+
+  it("preserves owner isolation and single-flight POST serialization across 24 seeded interleavings", async () => {
+    const owners = ["owner-a", "owner-b", "owner-c"];
+
+    for (let seed = 1; seed <= 24; seed++) {
+      const nextInt = lcg(seed);
+      let currentOwner = owners[0];
+      setPairedToken(currentOwner);
+      resetQuestionReads();
+      hub.calls = [];
+
+      type PendingGet = { owner: string; gen: number; d: Deferred<{ ids: string[] }> };
+      type PendingPost = { owner: string; gen: number; ids: string[]; d: Deferred<unknown> };
+      const gets: PendingGet[] = [];
+      const activePosts: PendingPost[] = [];
+      let inFlightPostsForCurrentGen = 0;
+      let modelGen = 0;
+      const modelIds = new Set<string>();
+
+      hub.answer = (_p, init) => {
+        if (init?.method === "POST") {
+          const d = deferred<unknown>();
+          const ids = [...(init.json?.ids ?? [])];
+          inFlightPostsForCurrentGen++;
+          // Invariant: at most one POST in flight per chat in the active generation.
+          expect(inFlightPostsForCurrentGen).toBeLessThanOrEqual(1);
+          // Invariant: POSTed ids must belong exclusively to currentOwner.
+          for (const id of ids) expect(id.startsWith(`${currentOwner}:`)).toBe(true);
+          activePosts.push({ owner: currentOwner, gen: modelGen, ids, d });
+          return d.promise;
+        }
+        const d = deferred<{ ids: string[] }>();
+        gets.push({ owner: currentOwner, gen: modelGen, d });
+        return d.promise;
+      };
+
+      for (let step = 0; step < 30; step++) {
+        const op = nextInt() % 6;
+        if (op === 0) {
+          void loadQuestionReads("mac", "main");
+        } else if (op === 1) {
+          const id = `${currentOwner}:q${nextInt() % 5}`;
+          markQuestionsRead("mac", "main", [id]);
+          modelIds.add(id);
+        } else if (op === 2 && gets.length > 0) {
+          const req = gets.splice(nextInt() % gets.length, 1)[0];
+          const remoteId = `${req.owner}:remote${step}`;
+          req.d.resolve({ ids: [remoteId] });
+          await flush();
+          if (req.gen === modelGen && req.owner === currentOwner) modelIds.add(remoteId);
+        } else if (op === 3 && activePosts.length > 0) {
+          const req = activePosts.splice(nextInt() % activePosts.length, 1)[0];
+          if (req.gen === modelGen) inFlightPostsForCurrentGen = Math.max(0, inFlightPostsForCurrentGen - 1);
+          if ((nextInt() % 3) === 0) req.d.reject(new ApiError(503, "offline", {}, true));
+          else req.d.resolve({ ok: true });
+          await flush();
+        } else {
+          currentOwner = owners[(owners.indexOf(currentOwner) + 1 + (nextInt() % 2)) % owners.length];
+          modelGen++;
+          inFlightPostsForCurrentGen = 0;
+          modelIds.clear();
+          setPairedToken(currentOwner);
+        }
+
+        const gotIds = questionReadsOf("mac", "main").ids;
+        for (const id of gotIds) {
+          expect(id.startsWith(`${currentOwner}:`)).toBe(true);
+        }
+        expect([...gotIds].sort()).toEqual([...modelIds].sort());
+      }
+
+      while (gets.length > 0) gets.shift()!.d.resolve({ ids: ["late-drop"] });
+      while (activePosts.length > 0) activePosts.shift()!.d.resolve({ ok: true });
+      await flush();
+      for (const id of questionReadsOf("mac", "main").ids) {
+        expect(id.startsWith(`${currentOwner}:`)).toBe(true);
+      }
+    }
   });
 });

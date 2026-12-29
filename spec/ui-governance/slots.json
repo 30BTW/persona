@@ -935,7 +935,7 @@
           "bindings": ["ContextPaneRow", "OverviewWindowButton", "VisionNeedsYouOrnament"]
         },
         "android/spacepro/src/main/kotlin/persona/spacepro/ui/SpatialQuickSwitcher.kt": {"bindings": ["QuickSwitchRow"]},
-        "android/spacepro/src/main/kotlin/persona/spacepro/ui/AgentsPane.kt": {"containers": ["AgentsPane"], "bindings": ["LauncherPicker"]},
+        "android/spacepro/src/main/kotlin/persona/spacepro/ui/AgentsPane.kt": {"containers": ["AgentsPane"], "bindings": ["AgentsEmptyState", "AgentSessionRow", "LauncherPicker"]},
         "android/spacepro/src/main/kotlin/persona/spacepro/ui/DetachedAgentWindow.kt": {"containers": ["DetachedAgentWindow"]},
         "android/spacepro/src/main/kotlin/persona/spacepro/ui/OverviewGlanceWindow.kt": {"bindings": ["NeedsYouCard"]}
       }

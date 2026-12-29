@@ -280,6 +280,9 @@ export async function uploadExtensionFiles(options: ExtensionUploadRunOptions): 
         throw new Error('extension_upload_invalid_response');
       }
       uploadTokens.push(uploadId);
+      if (options.isCancelled && options.isCancelled()) {
+        throw new Error('upload_cancelled');
+      }
 
       const serverChunk = Math.floor(numVal(started, 'chunk_bytes'));
       const chunkBytes = Math.max(
@@ -298,6 +301,9 @@ export async function uploadExtensionFiles(options: ExtensionUploadRunOptions): 
         }
         const chunkPath = extensionUploadChunkPath(options.extensionId, uploadId, offset);
         await options.transport.putChunk(chunkPath, buffer, extraHeaders);
+        if (options.isCancelled && options.isCancelled()) {
+          throw new Error('upload_cancelled');
+        }
         sentBytes += length;
         if (options.onProgress) {
           options.onProgress({

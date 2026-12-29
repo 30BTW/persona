@@ -40,6 +40,11 @@ func WithTraceIfUnset(ctx context.Context, traceparent string) context.Context {
 	return context.WithValue(ctx, traceKey{}, traceparent)
 }
 
+// Trace is the outbound W3C traceparent placed on ctx (WithTrace / WithTraceIfUnset), "" when none.
+func Trace(ctx context.Context) string {
+	return traceOf(ctx)
+}
+
 func traceOf(ctx context.Context) string {
 	s, _ := ctx.Value(traceKey{}).(string)
 	return s

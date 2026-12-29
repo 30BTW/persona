@@ -6,7 +6,7 @@ import { connect, type UIRequest, type View } from "@persona/extension";
 import { Fixture, epoch } from "./fixtures.ts";
 import { HackerNews, ReadError, limits } from "../src/service.ts";
 import { callTool, connector, tools } from "../src/tools.ts";
-import { active, chunks, clip, feeds, filter, gone, itemID, plain, safeLink } from "../src/model.ts";
+import { active, chunks, clip, displayTitle, feeds, filter, gone, itemID, plain, safeLink } from "../src/model.ts";
 import { ago, resources, textsFor } from "../src/i18n.ts";
 import { page, loadPage, readState, transition } from "../src/page.tsx";
 import { root } from "../src/root.tsx";
@@ -124,7 +124,7 @@ test("bounded story/comments/text, fetch parallelism and no nested comments", as
   assert.equal(Array.from(view.title ?? "").length, 200); assert.ok(text(view).includes("First 15 top-level comments of 40"));
   assert.equal(fixture.hits.get("/item/122.json"), undefined); assert.equal(fixture.hits.get("/item/500.json"), undefined);
   assert.ok(fixture.peak <= 8 && fixture.peak > 1);
-  for (const component of view.sections.flatMap(s => s.items)) if (component.type === "text") assert.ok(Array.from(component.text).length <= 1800);
+  for (const component of view.sections.flatMap(s => s.items)) if (component.type === "text") { assert.equal(typeof component.text, "string"); assert.ok(Array.from(component.text as string).length <= 1800); }
 });
 test("bounded cache evicts oldest, failed items/partial versus total failure", async () => {
   const fixture = new Fixture(), service = new HackerNews(fixture.fetch, {}, () => fixture.time++, 3);
@@ -463,4 +463,26 @@ test("manifest keeps transitional runtime and read-only egress", async () => {
   const manifest = JSON.parse(await readFile("persona-extension.json", "utf8"));
   assert.match(manifest.version, /^\d+\.\d+\.\d+$/); assert.deepEqual(manifest.permissions.network, ["hacker-news.firebaseio.com"]);
   assert.ok(manifest.runtime.command); assert.equal(manifest.runtime.source, undefined);
+});
+test("clip and chunks guard non-positive limits and displayTitle handles untitled items", async () => {
+  assert.equal(clip("hello", 0), "");
+  assert.equal(clip("hello", -3), "");
+  assert.equal(clip("hello", 1), "…");
+  assert.deepEqual(chunks("hello\nworld", 0), []);
+  assert.deepEqual(chunks("hello\nworld", -2), []);
+  const { fixture, service } = setup();
+  fixture.bodies.set("/topstories.json", [201, 202]);
+  fixture.item({ id: 201, type: "story", by: "alice", title: "   ", score: 10 });
+  fixture.item({ id: 202, type: "comment", by: "", title: "", text: "hi" });
+  assert.equal(displayTitle(await service.item(201)), "story by alice");
+  assert.equal(displayTitle(await service.item(202)), "Item 202");
+  const storiesOut = await callTool(service, "hn_stories", { filtered: false });
+  assert.ok(storiesOut.includes("1. story by alice (id 201)"));
+  assert.ok(storiesOut.includes("2. Item 202 (id 202)"));
+  const itemOut = await callTool(service, "hn_item", { item: 202 });
+  assert.ok(itemOut.includes(`"Item 202"`));
+  const listView = await draw(service);
+  assert.ok(text(listView).includes("story by alice"));
+  const detailView = await draw(service, { s: 202 });
+  assert.equal(detailView.title, "Item 202");
 });

@@ -34,6 +34,7 @@ struct AssistantView: View {
     #if os(iOS)
     /// The iPad's tabs omit Inbox and Settings: the sidebar column lists them as the shell's does.
     @Environment(\.padRouter) private var padRouter
+    @StoredValue(CompactFloatingChromePrefs.enabledKey) private var compactFloatingChrome = CompactFloatingChromePrefs.enabledByDefault
     #endif
     @State private var pending: PendingStart?
     /// This page's id for a call from its new conversation (`StarterCall.page`) where there is no Sidebar layout around
@@ -507,13 +508,25 @@ struct AssistantView: View {
         // header. Match `ChatView.sideHeaderTopInset` (`Theme.Space.s`) by clearing the container top inset so
         // Persona and Agent capsules share one baseline flush with the left sidebar header.
         let pinDuoSideTop = widthClass == .regular && split?.sideBars == true
+        let topBarFloatingCorner = CompactFloatingChromeState.showsAssistantCompactFloatingTopBar(
+            preferenceEnabled: compactFloatingChrome,
+            isCompactWidth: widthClass == .compact,
+            sidebarIsColumn: widthClass == .regular,
+            hasConversationKey: pending == nil && current != nil
+        )
         #endif
         return buildRoot()
             .modifier(TopExtraBesideStatusBar(extra: currentSpace == nil ? 0 : categoriesHeight))
         // No system bar: the top bar floats over the conversation with a fog under it (it scrolls beneath).
         .toolbarVisibility(.hidden, for: .navigationBar)
         .background { RootBarHidden(atRoot: atRoot, roots: embedded ? unified : nil) }
-        .overlay(alignment: .top) {
+        .overlay(alignment: {
+            #if os(iOS)
+            topBarFloatingCorner ? .topLeading : .top
+            #else
+            .top
+            #endif
+        }()) {
             AssistantTopBar(key: pending == nil ? current : nil,
                             sidebarIsColumn: widthClass == .regular,
                             sidebarShown: sidebarColumnShown,
@@ -2625,7 +2638,11 @@ struct StarterComposer: View {
                 Task {
                     let movies = items.filter(PickedMovie.isVideo) // sent as files (VideoAttach.swift)
                     if !movies.isEmpty { videos.start(movies, machine: machine, model: model) }
-                    await MessagePhotos.load(items.filter { !PickedMovie.isVideo($0) }, model: model) { add($0) }
+                    let currentLimits = limits
+                    await MessagePhotos.loadEncoded(items.filter { !PickedMovie.isVideo($0) }, maxSide: CGFloat(currentLimits.maxSide), model: model) { original, encoded in
+                        MessagePhotos.addPreencoded(encoded, original: original, to: &draft.held.images, model: model, limits: currentLimits,
+                                                    spill: MessagePhotos.spill(into: files, machine: machine, model: model, dest: uploadDest))
+                    }
                     picks = []
                 }
             }

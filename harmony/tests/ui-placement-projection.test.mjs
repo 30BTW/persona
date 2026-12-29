@@ -146,9 +146,10 @@ const override = (scope, id, visibility) => ({ scope, region_id: header.id, entr
 test('native header defaults match the Harmony recommendation on older, upgraded and fresh Hubs', () => {
   for (const scope of ['compact', 'regular']) {
     const expected = headerEntries.slice(0, scope === 'compact' ? 7 : 5).map(({ id, visibility }) => [id, visibility]);
+    const fixtureIds = new Set(headerEntries.map((entry) => entry.id));
     for (const read of [undefined, headerRead([]), headerRead()]) {
       const layout = conversationHeaderLayout(read, scope);
-      assert.deepEqual([...layout.visibility], expected);
+      assert.deepEqual([...layout.visibility].filter(([id]) => fixtureIds.has(id)), expected);
       assert.deepEqual(layout.pinned, [conversation + 'new-chat']);
     }
   }
@@ -221,7 +222,7 @@ test('layout settings retain acknowledged values during saves and downgrade', ()
   const conflict = conversationHeaderRows(read, 'compact', 'conflict').find(row => row.id === id);
   assert.equal(conflict.visibility, 'hidden');
   assert.ok(conflict.canEdit && conflict.canRestore);
-  assert.equal(conversationHeaderRows(read, 'regular', 'ready').length, 5);
+  assert.equal(conversationHeaderRows(read, 'regular', 'ready').length, 9);
 });
 
 const footerID = 'core/message.footer', composerID = 'core/composer.actions';

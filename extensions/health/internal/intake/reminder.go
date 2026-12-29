@@ -374,7 +374,8 @@ func (in *Intake) dueLocked(ctx context.Context, now time.Time) error {
 	}
 	expires := now.Add(2 * time.Hour)
 	if end, ok := waterClock(settings.Water.End); ok {
-		if dayEnd := waterAt(now, end); dayEnd.After(now) && dayEnd.Before(expires) {
+		localNow := now.In(locationOrUTC(in.location))
+		if dayEnd := waterAt(localNow, end); dayEnd.After(now) && dayEnd.Before(expires) {
 			expires = dayEnd
 		}
 	}

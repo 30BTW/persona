@@ -205,7 +205,7 @@ func (h *Manager) cachedBotOpenID() string {
 	b := &h.bots
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.info.OpenID
+	return h.bots.link.Info().OpenID
 }
 
 func guestByMessage(list []botGuestSource, messageID string) *botGuestSource {

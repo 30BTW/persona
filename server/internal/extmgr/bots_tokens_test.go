@@ -245,7 +245,7 @@ func TestBotTokensNeverFallBackToASecret(t *testing.T) {
 	fake.fail(errors.New("provider unavailable"))
 	w.h.restartBot()
 	w.h.bots.mu.Lock()
-	api := w.h.bots.api
+	api := w.h.bots.link.Client()
 	w.h.bots.mu.Unlock()
 	if api == nil {
 		t.Fatal("no client")
@@ -424,7 +424,7 @@ func TestBotTokenSourceTestChangesNothing(t *testing.T) {
 	w.botStarted(t)
 	w.h.bots.mu.Lock()
 	w.h.bots.set.Owner = &BotOwner{OpenID: "ou_owner", ChatID: "oc_owner"}
-	api := w.h.bots.api
+	api := w.h.bots.link.Client()
 	w.h.bots.mu.Unlock()
 	before, audits := storedBotSettings(w), auditRows(w)
 	tenant, _, _ := fake.counts()
@@ -438,7 +438,7 @@ func TestBotTokenSourceTestChangesNothing(t *testing.T) {
 		t.Fatalf("the test asked for %d tenant tokens, want a fresh one", n-tenant)
 	}
 	w.h.bots.mu.Lock()
-	same, owner, app := w.h.bots.api == api, w.h.bots.set.Owner, w.h.bots.set.AppID
+	same, owner, app := w.h.bots.link.Client() == api, w.h.bots.set.Owner, w.h.bots.set.AppID
 	w.h.bots.mu.Unlock()
 	if !same || owner == nil || app != "cli_test" {
 		t.Fatalf("the test changed the bot: reconnected %v owner %v app %s", !same, owner, app)

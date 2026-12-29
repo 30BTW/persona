@@ -162,7 +162,7 @@ final class InboxSourceDirectSplitTests: XCTestCase {
 
     /// The hub's `inbox_item` contributions, as it lists them to the app, and the answer's status.
     @MainActor private func declaredInboxItemPlaces() throws -> ([[String: Any]], Int) {
-        guard let url = URL(string: hub + "/api/v1/plugins/-/ui?placement=inbox_item") else { return ([], 0) }
+        guard let url = URL(string: hub + "/api/v1/extensions/-/ui?placement=inbox_item") else { return ([], 0) }
         var out: [[String: Any]] = []
         var status = 0
         let done = expectation(description: "plugins ui")

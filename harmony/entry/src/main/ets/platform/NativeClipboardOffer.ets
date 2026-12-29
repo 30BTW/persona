@@ -249,21 +249,41 @@ export class NativeClipboardOfferWatcher {
     this.activeOffer = undefined;
   }
 
+  dismissVersion(offer: ClipboardOfferBannerState | undefined, count: number): void {
+    if (offer && this.activeOffer === offer && offer.changeCount === count) {
+      this.checkGeneration++;
+      this.activeOffer = undefined;
+    }
+  }
+
+  isCurrentOffer(offer: ClipboardOfferBannerState, count: number): boolean {
+    if (this.activeOffer !== offer || offer.changeCount !== count || !safePasteboardCapable()) return false;
+    try {
+      if (pasteboard.getSystemPasteboard().getChangeCount() === count) return true;
+      this.dismissVersion(offer, count);
+    } catch (_) {
+      // A temporary metadata failure leaves the offer available for another tap.
+      return false;
+    }
+    return false;
+  }
+
   /**
    * Read raw text from pasteboard ONLY after explicit user tap AND ONLY if `changeCount` still
    * matches `expectedChangeCount` so a subsequent sensitive copy (e.g. password) is never exfiltrated.
    */
   async readClipboardTextOnTap(expectedChangeCount?: number): Promise<string> {
     if (!safePasteboardCapable()) return '';
+    const tapped = this.activeOffer;
     try {
       const board = pasteboard.getSystemPasteboard();
       if (expectedChangeCount !== undefined && board.getChangeCount() !== expectedChangeCount) {
-        this.activeOffer = undefined;
+        this.dismissVersion(tapped, expectedChangeCount);
         return '';
       }
       const data = await board.getData();
       if (expectedChangeCount !== undefined && board.getChangeCount() !== expectedChangeCount) {
-        this.activeOffer = undefined;
+        this.dismissVersion(tapped, expectedChangeCount);
         return '';
       }
       const mime = data.getPrimaryMimeType();
@@ -320,14 +340,17 @@ export class NativeClipboardOfferWatcher {
     }
   }
 
-  async insertOfferIntoChat(): Promise<string> {
+  // A caller holding a reservation commits it only once the destination editor
+  // accepts the text. A standalone read hands ownership to its caller directly.
+  async insertOfferIntoChat(reservation?: ClipboardOfferBannerState): Promise<string> {
     const offer = this.activeOffer;
-    if (!offer || this.busy) return '';
+    if (!offer || this.busy || (reservation && reservation !== offer)) return '';
+    const count = offer.changeCount;
     this.busy = true;
     try {
-      const text = await this.readClipboardTextOnTap(offer.changeCount);
-      if (this.activeOffer !== offer) return '';
-      this.activeOffer = undefined;
+      const text = await this.readClipboardTextOnTap(count);
+      if (!text || this.activeOffer !== offer || offer.changeCount !== count) return '';
+      if (!reservation) this.dismissVersion(offer, count);
       return text;
     } finally {
       this.busy = false;

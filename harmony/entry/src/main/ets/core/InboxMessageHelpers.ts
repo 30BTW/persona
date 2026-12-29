@@ -485,7 +485,8 @@ export function targetRevisionFromData(row: InboxRowRevisionInput, detail: Recor
 
 export function buildInboxDraftStorageKey(input: InboxDraftStorageKeyInput): string {
   const data = input.data, source = itemSourceFromData(data);
-  const account = wireText(data, 'account') || input.currentAccount;
+  const account = wireText(data, 'account') || wireText(wireObject(data, 'mail'), 'account_id') ||
+    wireText(wireObject(data, 'conversation'), 'account') || input.currentAccount;
   if (isTodoReferenceKind(input.kind)) {
     return 'inbox:reply:todo-reference:' + JSON.stringify([input.groupId, input.manager, input.kind,
       messagingSource(wireText(data, 'channel')), account, wireText(data, 'chat_id', input.id),

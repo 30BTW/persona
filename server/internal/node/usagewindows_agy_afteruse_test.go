@@ -214,6 +214,9 @@ func TestAgyAfterUseFollowsProfileTurnEnds(t *testing.T) {
 	if got := queued(); !slices.Equal(got, []string{"agy@home", "agy@work"}) {
 		t.Fatalf("queued after the turns ended: %v", got)
 	}
+	n.noteAgyProfileTurns(h, []proto.Session{
+		row("s1", "agy@work", proto.StatusIdle),
+	}) // duplicate end event: the working entry is already consumed
 	n.noteAgyProfileTurns(&runtimeConn{hello: runtimeHello{Runtime: "pi", Agent: "pi"}}, nil)
 	n.noteAgyProfileTurns(other, []proto.Session{row("s5", "agy@spare", proto.StatusIdle)})
 	if got := queued(); !slices.Equal(got, []string{"agy@home", "agy@spare", "agy@work"}) {

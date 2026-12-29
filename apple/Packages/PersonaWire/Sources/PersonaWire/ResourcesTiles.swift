@@ -52,7 +52,9 @@ public nonisolated struct ResourcesQuotaTile: Equatable, Sendable {
 
 public extension ResourcesFleetSummary {
     /// Online computers running high (CPU or memory past its warning line), whatever their level.
-    nonisolated var busyCount: Int { exceptions.filter { $0.level != .offline }.count }
+    nonisolated var busyCount: Int { exceptions.filter { $0.level == .warning || $0.level == .critical }.count }
+
+    nonisolated var timeoutCount: Int { exceptions.filter { $0.level == .timeout }.count }
 
     /// Computers the hub lists as offline.
     nonisolated var offlineCount: Int { exceptions.filter { $0.level == .offline }.count }

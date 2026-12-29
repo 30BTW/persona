@@ -192,3 +192,58 @@ func TestPoolTracerSpansQueriesBatchesAndCopies(t *testing.T) {
 		t.Fatalf("spans %v, want %v", rec.spans, want)
 	}
 }
+
+// Transaction control, session settings, locks, DDL, CTEs, parenthesized unions, EXTRACT/TRIM/DISTINCT FROM,
+// ONLY/LATERAL qualifiers, nested block comments, and multiline queries classify without leaking literals.
+func TestQueryShapeExtendedSQL(t *testing.T) {
+	for _, c := range []struct{ sql, operation, table string }{
+		{"BEGIN", "begin", "unknown"},
+		{"BEGIN ISOLATION LEVEL SERIALIZABLE", "begin", "unknown"},
+		{"COMMIT", "commit", "unknown"},
+		{"ROLLBACK", "rollback", "unknown"},
+		{"ROLLBACK TO SAVEPOINT pgx_1", "rollback", "unknown"},
+		{"SAVEPOINT pgx_1", "savepoint", "unknown"},
+		{"RELEASE SAVEPOINT pgx_1", "savepoint", "unknown"},
+		{"SET LOCAL statement_timeout = '5s'", "set", "unknown"},
+		{"PRAGMA busy_timeout = 5000", "pragma", "unknown"},
+		{"LOCK TABLE owner_subjects IN SHARE MODE", "lock", "owner_subjects"},
+		{"LOCK ONLY public.owner_subjects IN ACCESS EXCLUSIVE MODE", "lock", "owner_subjects"},
+		{"TRUNCATE TABLE scratch_rows", "truncate", "scratch_rows"},
+		{`TRUNCATE ONLY public."Scratch"`, "truncate", "scratch"},
+		{"COPY public.events (id, kind) FROM STDIN", "copy", "events"},
+		{"COPY (SELECT id FROM events) TO STDOUT", "copy", "events"},
+		{"CREATE TEMP TABLE IF NOT EXISTS tmp_items (id int)", "other", "tmp_items"},
+		{"ALTER TABLE ONLY todos ADD COLUMN x int", "other", "todos"},
+		{"DROP TABLE IF EXISTS old_todos", "other", "old_todos"},
+		{"INSERT OR REPLACE INTO kv (k, v) VALUES ($1, $2)", "insert", "kv"},
+		{"WITH vals AS (SELECT 1 AS x) SELECT * FROM todos", "with", "todos"},
+		{"(SELECT id FROM a) UNION ALL (SELECT id FROM b)", "select", "a"},
+		{"SELECT EXTRACT(EPOCH FROM now() - rotated_at) FROM sealing_key", "select", "sealing_key"},
+		{"SELECT TRIM(BOTH ' ' FROM title) FROM todos", "select", "todos"},
+		{"SELECT SUBSTRING(body FROM 1 FOR 10) FROM notes", "select", "notes"},
+		{"SELECT OVERLAY(body PLACING 'x' FROM 1 FOR 1) FROM notes", "select", "notes"},
+		{"SELECT a IS NOT DISTINCT FROM b FROM todos", "select", "todos"},
+		{"SELECT * FROM ONLY public.todos", "select", "todos"},
+		{"UPDATE ONLY todos SET done = true WHERE id = $1", "update", "todos"},
+		{"DELETE FROM ONLY todos WHERE id = $1", "delete", "todos"},
+		{"SELECT * FROM todos JOIN LATERAL (SELECT * FROM todo_runs) r ON true", "select", "todos"},
+		{"SELECT * FROM LATERAL (SELECT * FROM todo_runs) r", "select", "todo_runs"},
+		{"/* outer /* inner from fake_t */ still comment from fake_t2 */ SELECT 1 FROM real_t", "select", "real_t"},
+		{"/* outer /* unclosed */ SELECT 1 FROM secret_t", "other", "unknown"},
+		{"\r\n\t  SELECT\r\n 1\r\n FROM\r\n \"public\".\"Items\"", "select", "items"},
+		{"SELECT EXTRACT(EPOCH FROM 'from secret_table') FROM real_table", "select", "real_table"},
+		{"CREATE VIEW v AS SELECT table FROM notes", "other", "notes"},
+		{"CREATE INDEX idx_t ON todos (table)", "other", "unknown"},
+		{"CREATE FUNCTION f(table text) RETURNS int AS $$ SELECT 1 $$", "other", "unknown"},
+		{"CREATE POLICY p ON todos USING (table = 1)", "other", "unknown"},
+		{"DROP INDEX IF EXISTS idx_table", "other", "unknown"},
+		{"CREATE UNLOGGED TABLE IF NOT EXISTS tmp_events (id int)", "other", "tmp_events"},
+		{`COPY "my-table" FROM STDIN`, "copy", "unknown"},
+		{"COPY _hidden FROM STDIN", "copy", "unknown"},
+		{`COPY "bad name" FROM PROGRAM 'cat'`, "copy", "unknown"},
+	} {
+		if operation, table := queryShape(c.sql); operation != c.operation || table != c.table {
+			t.Errorf("%q: %s %s, want %s %s", c.sql, operation, table, c.operation, c.table)
+		}
+	}
+}

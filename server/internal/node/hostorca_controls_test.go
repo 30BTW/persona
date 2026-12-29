@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -202,7 +203,7 @@ func TestOrcaClaudeTerminalSpeed(t *testing.T) {
 	o.SetTerminals(orcaTerm("term_1", "tab1", "leaf1", "claude"))
 	o.SetWorktrees(orcarttest.Worktree("repo::"+orcaCwd, orcaCwd, "refs/heads/feature-x",
 		orcarttest.Agent("tab1:leaf1", "claude", "done")))
-	procs.set("tab1:leaf1", orcaProc{pid: 4242, agent: "claude"})
+	procs.set("tab1:leaf1", orca.NewProc(4242, "claude", "", time.Time{}, ""))
 	o.SetBoxScreen("term_1", orcaClaudeScreen(orcaManualFooter), "")
 	row := byID(listSessions(t, n))[sidA]
 	if row.PaneID != "orca:tab1:leaf1" || row.ServiceTier != "default" || strings.Join(speedIDs(row.ServiceTiers), ",") != "default,priority" {

@@ -28,6 +28,17 @@ func (b *PendingBoundaryBook) Delete(id string) {
 	delete(b.entries, id)
 }
 
+// ForNext copies what is pending for the next connection's store, without the sessions recorded says have a record.
+func (b *PendingBoundaryBook) ForNext(recorded func(id string) bool) PendingBoundaryBook {
+	next := PendingBoundaryBook{entries: make(map[string]*proto.BoundaryConstraints, len(b.entries))}
+	for id, limits := range b.entries {
+		if !recorded(id) {
+			next.entries[id] = limits.Clone()
+		}
+	}
+	return next
+}
+
 // Record stores or monotonically merges active boundary constraints for id until a session row exists.
 func (b *PendingBoundaryBook) Record(id string, bc *proto.BoundaryConstraints) {
 	if b == nil || id == "" || !bc.Active() {

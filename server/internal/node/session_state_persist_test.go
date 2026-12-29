@@ -19,8 +19,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"pgregory.net/rapid"
@@ -174,7 +176,7 @@ func TestStatePersistenceOrdersActualRPCNotifications(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000001"
 	n.state.Sessions[id] = sessionState{Launcher: "initial", Cwd: "/tmp", StartedAt: time.Now()}
 	old := sessionState{Launcher: "claude", Model: "claude-sonnet-5-5", Cwd: "/tmp", StartedAt: time.Now(),
-		PendingHandoff: &pendingHandoff{Text: strings.Repeat("handoff", 4<<20)}}
+		PendingHandoff: &recordwire.Handoff{Text: strings.Repeat("handoff", 4<<20)}}
 	oldDone := make(chan struct{})
 	go func() {
 		n.state.put(id, old)
@@ -294,15 +296,22 @@ func TestStatePersistenceNeverLoosensRestrictions(t *testing.T) {
 		v.EnforceReadonlyOSSandbox = v.EnforceReadonlyRuntime != "" && rapid.Bool().Draw(t, "sandbox")
 		return v
 	})
+	startOf := func(v sessionState) acceptedStart {
+		return acceptedStart{launcher: "agy", remote: v.RemoteAgent, dispatch: v.DispatchReadonly, runtime: v.EnforceReadonlyRuntime, sandbox: v.EnforceReadonlyOSSandbox}
+	}
 	writes := map[string]func(s *stateFile, id, other string, v sessionState){
 		"load":     func(s *stateFile, id, _ string, v sessionState) { s.merge(map[string]sessionState{id: v}) },
 		"put":      func(s *stateFile, id, _ string, v sessionState) { s.put(id, v) },
 		"put back": func(s *stateFile, id, _ string, v sessionState) { s.putBack(id, v, v.Visitor) },
-		"update": func(s *stateFile, id, _ string, v sessionState) {
-			s.update(id, func(r *sessionState) bool { *r = v; return true })
+		"start":    func(s *stateFile, id, _ string, v sessionState) { s.acceptStart(id, startOf(v), "", "") },
+		"agy start": func(s *stateFile, id, _ string, v sessionState) {
+			s.acceptAgyStart(id, startOf(v), "", false, false, modelhttp.Source{}, v.Visitor)
 		},
-		"create": func(s *stateFile, id, _ string, v sessionState) {
-			s.updateOrCreate(id, v, func(r *sessionState) bool { *r = v; return true })
+		"agy resume": func(s *stateFile, id, _ string, v sessionState) {
+			s.acceptAgyResume(id, startOf(v), modelhttp.Source{})
+		},
+		"assistant": func(s *stateFile, id, _ string, v sessionState) {
+			s.acceptReadonlyAssistant(id, startOf(v), true, "", false)
 		},
 		"claim":           func(s *stateFile, id, _ string, _ sessionState) { s.claimVisitorThread(id, "/w", "codex") },
 		"boundary":        func(s *stateFile, id, _ string, v sessionState) { s.setBoundaryConstraints(id, v.BoundaryConstraints) },
@@ -533,13 +542,17 @@ func TestStartWritesFollowTheScan(t *testing.T) {
 			}
 			late = func() { n.savePaneMove(pane, real, time.Now, found, fallback, left) }
 		}
+		asked := &proto.Session{SessionID: fallback}
 		writes := []func(){
-			func() { n.putAgentState(t.Context(), nil, fallback, start) },
+			func() { n.state.startTerminal(t.Context(), fallback, n.resolveAlias, startPlace{pane: pane}, start) },
 			func() {
 				_ = n.noteUnisolatedVisitorStart(map[string]bool{}, visitor, &proto.Session{SessionID: fallback}, nil, "omp")
 			},
 			func() { n.applySessionContentTaint(fallback, taint, false) },
 			func() { n.applySessionBoundaryConstraints(fallback, limit) },
+			func() { n.state.identifyStart(asked, n.resolveAlias, "op") },
+			func() { n.state.confirmCreation(asked, n.resolveAlias, "creation", "incarnation", "todo_1") },
+			func() { n.state.attachParent(asked, n.resolveAlias, sidB, "", "dispatch") },
 		}
 		at, written := rapid.IntRange(0, len(writes)-1).Draw(t, "scan at"), rapid.IntRange(0, len(writes)).Draw(t, "written after")
 		for i, write := range writes {
@@ -562,6 +575,9 @@ func TestStartWritesFollowTheScan(t *testing.T) {
 			if lost := loosened(w, got); len(lost) > 0 {
 				t.Fatalf("lost %v of %+v", lost, w)
 			}
+		}
+		if got.StartOpID != "op" || got.CreationID != "creation" || got.TodoCreationID != "todo_1" || got.ParentSessionID != sidB {
+			t.Fatalf("lost who asked for the start: %+v", got)
 		}
 		if got.Launcher != "omp" || taint.Active() && !got.ContentTaint.Active() || !reflect.DeepEqual(got, sent[real]) {
 			t.Fatalf("recorded %+v, sent %+v", got, sent[real])

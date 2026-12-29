@@ -758,7 +758,9 @@ func (s *Engine) AdmitDispatch(ctx context.Context, from a2aRef, target, request
 	if err := s.checkDispatchCapacity(ctx, from, now, surface); err != nil {
 		return nil, false, err
 	}
-	if dev, ok := s.machineByName(ctx, target); !ok || !dev.Online && !dev.Reachable {
+	if dev, ok := s.machineByName(ctx, target); !ok || dev.StatusTimedOut && !dev.Reachable {
+		return nil, false, fmt.Errorf("cannot confirm the status of %s; nothing was started", target)
+	} else if !dev.Online && !dev.Reachable {
 		return nil, false, fmt.Errorf("%s is offline; nothing was started", target)
 	}
 	if refused != nil {

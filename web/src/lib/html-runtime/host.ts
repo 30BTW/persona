@@ -82,6 +82,10 @@ export function runCard(o: RunOptions): RunningCard {
   const finish = (reason: StopReason | "user") => {
     if (done) return;
     done = true;
+    if (reason !== "user") {
+      const name = reason === "time" ? "persona.health.worker_stall" : "persona.health.worker_stop";
+      try { performance.mark(name, { detail: { reason } }); } catch { try { performance.mark(name); } catch {} }
+    }
     sendTheme = null;
     queuedTheme = null;
     worker?.terminate();

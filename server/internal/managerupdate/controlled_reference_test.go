@@ -323,7 +323,10 @@ func TestReferenceStandaloneManagerSplitTableRecovery(t *testing.T) {
 			workingPath := os.Getenv("PATH")
 			if name == "precommit_backup_failure" {
 				tools := t.TempDir()
-				if err := os.WriteFile(filepath.Join(tools, "pg_dump"), []byte("#!/bin/sh\nexit 17\n"), 0700); err != nil {
+				// The metadata-only preflight probe must succeed so the failure still happens at the real backup,
+				// after writers stop; the full dump then fails.
+				script := "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in\n    --exclude-schema=*) exit 0 ;;\n  esac\ndone\nexit 17\n"
+				if err := os.WriteFile(filepath.Join(tools, "pg_dump"), []byte(script), 0700); err != nil {
 					t.Fatal(err)
 				}
 				t.Setenv("PATH", tools+string(os.PathListSeparator)+workingPath)

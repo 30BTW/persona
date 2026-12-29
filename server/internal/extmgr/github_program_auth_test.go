@@ -29,7 +29,7 @@ func TestGitHubSourceChoice(t *testing.T) {
 	start := func() *proc.Conn {
 		h.connectors = connector.NewRegistry(nil)
 		c := githubtest.Start(t, "", h.secretsFor("github"), false)
-		if err := h.addExtensionConnector(t.Context(), c, false); err != nil {
+		if err := h.addExtensionConnector(t.Context(), "", c, false); err != nil {
 			t.Fatal(err)
 		}
 		return c
@@ -103,7 +103,7 @@ func TestGitHubAuthPostgres(t *testing.T) {
 	start := func() *proc.Conn {
 		h.removeExtensionConnector(id)
 		c := githubtest.Start(t, upstream.URL, secret, false)
-		if err := h.addExtensionConnector(ctx, c, false); err != nil {
+		if err := h.addExtensionConnector(ctx, "", c, false); err != nil {
 			t.Fatal(err)
 		}
 		return c

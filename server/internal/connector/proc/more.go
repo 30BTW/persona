@@ -125,14 +125,37 @@ func (c *Conn) optionsGeneration() uint64 {
 	return c.gen
 }
 
+func (c *Conn) clearAuthSentLocked() {
+	c.authSent, c.authSentGen, c.authSentPeer, c.authSentLinkGen = false, 0, nil, 0
+}
+
+func (c *Conn) markAuthSentLocked(linkGen uint64) {
+	c.authSent = true
+	c.authSentGen = c.gen
+	c.authSentPeer = c.peer
+	c.authSentLinkGen = linkGen
+}
+
+func (c *Conn) authSyncedLocked(linkGen uint64) bool {
+	if c.auth == nil {
+		return true
+	}
+	if c.cfg.Link != nil {
+		return c.authSent && c.authSentGen == c.gen && linkGen != 0 && c.authSentLinkGen == linkGen
+	}
+	return c.authSent && c.authSentGen == c.gen && c.authSentPeer != nil && c.authSentPeer == c.peer
+}
+
 func (c *Conn) keepOptions(raw json.RawMessage, sent bool, generation, linkGen uint64) {
 	c.mu.Lock()
 	same := sent && generation == c.gen
 	if same && c.cfg.Link != nil {
 		same = linkGen != 0 && c.cfg.Link.Proc.Generation() == linkGen
 	}
-	c.options, c.sent = raw, same
-	if same {
+	authReady := c.authSyncedLocked(linkGen) || (c.sent && (c.cfg.Link == nil || (linkGen != 0 && c.sentLinkGen == linkGen)))
+	synced := same && authReady
+	c.options, c.sent = raw, synced
+	if synced {
 		c.sentLinkGen = linkGen
 	} else {
 		c.sentLinkGen = 0
@@ -173,6 +196,11 @@ func (c *Conn) syncOptions(ctx context.Context, call func(method string, params,
 			c.cfg.Logf("connector %s: sign-in source: %v", c.cfg.ID, err)
 			return
 		}
+		c.mu.Lock()
+		if sameRunLocked() {
+			c.markAuthSentLocked(linkGen)
+		}
+		c.mu.Unlock()
 	}
 	if !c.Manifest().Has(connector.CapOptions) {
 		c.mu.Lock()
@@ -251,7 +279,9 @@ func (c *Conn) Auth(ctx context.Context) (serve.AuthView, error) {
 func (c *Conn) SetAuth(ctx context.Context, a serve.AuthSource) (serve.AuthView, error) {
 	c.optionsEdit.Lock()
 	defer c.optionsEdit.Unlock()
-	gen := c.optionsGeneration()
+	c.mu.Lock()
+	gen, peer := c.gen, c.peer
+	c.mu.Unlock()
 	var linkGen uint64
 	if l := c.cfg.Link; l != nil {
 		linkGen = l.Proc.Generation()
@@ -262,6 +292,7 @@ func (c *Conn) SetAuth(ctx context.Context, a serve.AuthSource) (serve.AuthView,
 		c.mu.Lock()
 		c.auth = &a
 		c.sent, c.sentLinkGen = false, 0
+		c.clearAuthSentLocked()
 		c.mu.Unlock()
 		return serve.AuthView{Source: a.Source, Machine: a.Machine}, nil
 	}
@@ -271,11 +302,18 @@ func (c *Conn) SetAuth(ctx context.Context, a serve.AuthSource) (serve.AuthView,
 	c.mu.Lock()
 	c.auth = &a
 	same := gen == c.gen
-	if same && c.cfg.Link != nil {
-		same = linkGen != 0 && c.cfg.Link.Proc.Generation() == linkGen
+	if same {
+		if c.cfg.Link != nil {
+			same = linkGen != 0 && c.cfg.Link.Proc.Generation() == linkGen
+		} else {
+			same = peer != nil && c.peer == peer
+		}
 	}
-	if !same {
+	if same {
+		c.markAuthSentLocked(linkGen)
+	} else {
 		c.sent, c.sentLinkGen = false, 0
+		c.clearAuthSentLocked()
 	}
 	c.mu.Unlock()
 	return v, nil

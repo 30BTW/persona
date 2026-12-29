@@ -38,6 +38,7 @@ vi.mock("../../lib/new-agent", async (original) => ({
 }));
 
 import { StagedNewAgentPage } from "./StagedNewAgentPage";
+import { storeFirstMessageDraft } from "./useFirstMessageDraft";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -539,7 +540,7 @@ describe("a forward", () => {
   });
 
   it("starts with an empty box; the draft from before stays for the next New agent", async () => {
-    localStorage.setItem(DRAFT, "Old draft");
+    storeFirstMessageDraft("Old draft");
     await open({ forwards: [forward()] });
     expect(box().value).toBe("");
     type("Start from this");
@@ -553,7 +554,7 @@ describe("a forward", () => {
   });
 
   it("left unsent loses neither its words nor the draft", async () => {
-    localStorage.setItem(DRAFT, "Old draft");
+    storeFirstMessageDraft("Old draft");
     await open({ forwards: [forward()] });
     type("Start from this");
     await open({ forwards: [forward("Another")] });
@@ -563,13 +564,13 @@ describe("a forward", () => {
   });
 
   it("keeps the words it comes with, without the draft", async () => {
-    localStorage.setItem(DRAFT, "Old draft");
+    storeFirstMessageDraft("Old draft");
     await open({ forwards: [forward()], prompt: "Look into this" });
     expect(box().value.trim()).toBe("Look into this");
   });
 
   it("left unsent keeps the words it came with once, however often it was opened, and none of them once it is sent", async () => {
-    localStorage.setItem(DRAFT, "Old draft");
+    storeFirstMessageDraft("Old draft");
     const handOff = { forwards: [forward()], prompt: "Look into this" };
     await open(handOff);
     await open(handOff);

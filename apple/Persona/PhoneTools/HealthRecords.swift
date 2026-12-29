@@ -195,7 +195,7 @@ enum HealthRecords {
             }
             kind = parsed
         }
-        let store = HKHealthStore()
+        let store = HealthStoreShared.shared
         var rows: [JSONValue] = []
         for entry in HealthCatalog.entries where kind == nil || entry.kind == kind {
             rows.append(accessRow(entry, access: await accessStatus(entry, store: store)))
@@ -211,7 +211,7 @@ enum HealthRecords {
     static func requestAccess(_ args: JSONValue) async throws -> [ToolContent] {
         try requireHealth()
         let wanted = try typeList(args)
-        let store = HKHealthStore()
+        let store = HealthStoreShared.shared
         let read = Set(wanted.flatMap(HealthCatalog.authorizationTypes))
         guard Foreground.isActive else {
             return Output.json(Output.object([
@@ -400,7 +400,7 @@ enum HealthRecords {
             return Output.json(Output.object(base + [("access", .string("unsupported")),
                                                       ("reason", .string("This iOS version does not have this type."))]))
         }
-        let store = HKHealthStore()
+        let store = HealthStoreShared.shared
         let status = await accessStatus(entry, store: store)
         if status == "not_requested" { return notRequested(base) }
         if entry.kind == .activitySummary {
@@ -577,7 +577,7 @@ enum HealthRecords {
             let names = only.map { [$0.name] } ?? watched ?? HealthSampleWatcher.shared.watched
             return Output.json(await snapshotSources(names: names, snapshots: snapshots))
         }
-        let store = HKHealthStore()
+        let store = HealthStoreShared.shared
         var byBundle: [String: (name: String, types: [String])] = [:]
         var devices: [JSONValue]?
         let candidates = only.map { [$0] } ?? HealthCatalog.readable()

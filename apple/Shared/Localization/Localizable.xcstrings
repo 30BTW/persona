@@ -47408,7 +47408,29 @@
         }
       }
     },
-    "Conversation Rows": {
+    "Conversation Menu": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Conversation Menu"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "会話メニュー"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "对话菜单"
+        }
+      }
+    }
+  },
+  "Conversation Rows": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -198591,6 +198613,29 @@
       },
       "extractionState": "manual"
     },
+    "Rename…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前を変更…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名…"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Rename [Hubs View 83c37e]": {
       "localizations": {
         "en": {
@@ -211022,6 +211067,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "截图等图片，看过一次就不再下载"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Screenshots and screen recordings of chats keep the top bar and add GitHub and nwverse/persona centered above it when space allows": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Screenshots and screen recordings of chats keep the top bar and add GitHub and nwverse/persona centered above it when space allows"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャットのスクリーンショットや画面収録で元のトップバーを残し、上部に余白があるときは GitHub アイコンと nwverse/persona を中央に表示します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "聊天页截屏、录屏时保留原顶栏，上方有空间时居中显示 GitHub 图标和 nwverse/persona"
           }
         }
       },
@@ -348822,6 +348890,190 @@
           "stringUnit": {
             "state": "translated",
             "value": "要继续：检查这台电脑的启动设置，或让 Persona 换个模型或电脑另开一个新任务。"
+          }
+        }
+      }
+    },
+    "Compact Floating Capsules": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compact Floating Capsules"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンパクト浮遊カプセル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "折叠态极简悬浮胶囊"
+          }
+        }
+      }
+    },
+    "Collapse top and bottom bars into floating corner capsules on compact screens for full-bleed reading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse top and bottom bars into floating corner capsules on compact screens for full-bleed reading"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンパクト画面で上下のバーを角の浮遊カプセルに折りたたみ、全画面で閲覧できます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在紧凑单屏下将顶栏与输入框收起为角落悬浮胶囊，获得全屏阅读视野"
+          }
+        }
+      }
+    },
+    "Context %lld%% used, %lld%% left [Compact Floating]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Context %1$lld%% used, %2$lld%% left"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンテキスト使用率 %1$lld%%、残り %2$lld%%"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上下文已用 %1$lld%%，剩余 %2$lld%%"
+          }
+        }
+      }
+    },
+    "Stop [Compact Floating]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "停止"
+          }
+        }
+      }
+    },
+    "Attach [Compact Floating]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Attach"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添付"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加附件"
+          }
+        }
+      }
+    },
+    "Dictate [Compact Floating]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dictate"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语音输入"
+          }
+        }
+      }
+    },
+    "Interject or Message [Compact Floating]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interject or Message"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "割り込み・メッセージ入力"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "插话或发送消息"
+          }
+        }
+      }
+    },
+    "Write Message [Compact Floating]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Write Message"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メッセージを入力"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入消息"
           }
         }
       }

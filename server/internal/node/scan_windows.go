@@ -1,15 +1,17 @@
 package node
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 )
 
 // agentImages are the programs an agent process runs as on Windows: Claude Code's native binary, Codex's, or either's
-// script under node / bun (agentOfCmd decides from the command line).
+// script under node / bun (orca.AgentOf decides from the command line).
 var agentImages = map[string]bool{"claude": true, "codex": true, "node": true, "bun": true}
 
 // claudeImages are the images Claude Code itself can run as: its native binary, or its script under node / bun.
@@ -18,49 +20,40 @@ var claudeImages = map[string]bool{"claude": true, "node": true, "bun": true}
 // scanOrcaProcsOS is scanOrcaProcs from Windows' process table. Windows has no terminal foreground group and no
 // stopped state, so an agent process with the pane's ORCA_PANE_KEY counts unless an agent process of the same pane is
 // among its ancestors (a claude started by a claude is not what the terminal shows). Claude first, then by start.
-func scanOrcaProcsOS() (map[string][]orcaProc, error) {
+func scanOrcaProcsOS() (map[string][]orca.Proc, error) {
 	procs, parents, err := listWinProcs(func(name string) bool { return agentImages[name] },
 		orcaPaneEnv, orcaLegacyPaneEnv, herdrPaneEnv, herdrCorePaneEnv)
 	if err != nil {
 		return nil, err
 	}
 	type cand struct {
-		orcaProc
+		orca.Proc
 		pane string
 	}
 	byPID := map[int]cand{}
 	for _, p := range procs {
-		agent := agentOfCmd(p.argv)
+		agent := orca.AgentOf(p.argv, progName)
 		if agent == "" {
 			continue
 		}
-		pane := orcaPaneOf(envListing(p.env))
+		pane := orca.PaneOf(envListing(p.env))
 		if pane == "" {
 			continue
 		}
-		byPID[p.pid] = cand{orcaProc{pid: p.pid, agent: agent, cwd: p.cwd, start: p.start.Truncate(time.Second)}, pane}
+		byPID[p.pid] = cand{orca.NewProc(p.pid, agent, p.cwd, p.start.Truncate(time.Second), ""), pane}
 	}
-	out := map[string][]orcaProc{}
+	out := map[string][]orca.Proc{}
 	for pid, c := range byPID {
-		if !nestedAgent(pid, c.pane, c.start.UnixNano(), parents, func(pid int) (string, int64, bool) {
+		if !nestedAgent(pid, c.pane, c.Start().UnixNano(), parents, func(pid int) (string, int64, bool) {
 			a, ok := byPID[pid]
-			return a.pane, a.start.UnixNano(), ok
+			return a.pane, a.Start().UnixNano(), ok
 		}) {
-			out[c.pane] = append(out[c.pane], c.orcaProc)
+			out[c.pane] = append(out[c.pane], c.Proc)
 		}
 	}
 	for _, ps := range out {
-		slices.SortFunc(ps, func(a, b orcaProc) int {
-			if (a.agent == "claude") != (b.agent == "claude") {
-				if a.agent == "claude" {
-					return -1
-				}
-				return 1
-			}
-			if c := a.start.Compare(b.start); c != 0 {
-				return c
-			}
-			return a.pid - b.pid
+		slices.SortFunc(ps, func(a, b orca.Proc) int {
+			return cmp.Or(orca.ClaudeFirst(a, b), a.Start().Compare(b.Start()), a.Pid()-b.Pid())
 		})
 	}
 	return out, nil

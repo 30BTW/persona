@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -28,13 +30,13 @@ func TestUserCheckRecoversMissingPassAsk(t *testing.T) {
 			store := todoTestDB(t)
 			s, hub, todo := acceptedForUserCheckOn(t, store)
 			old := askOf(s, todo.ID)
-			asks := make(map[string]*acceptAsk)
+			asks := make(map[string]*acceptance.Ask)
 			if scenario == "previously auto accepted" {
 				previous := *old
 				previous.AcceptedAt, previous.ByAssistant = previous.AskedAt, true
 				asks[todo.ID] = &previous
 			}
-			if err := store.PutSetting(ctx, acceptanceKey, asks); err != nil {
+			if err := store.PutSetting(ctx, acceptancetest.Key, asks); err != nil {
 				t.Fatal(err)
 			}
 
@@ -156,18 +158,10 @@ func TestUserCheckPassWaitsForItsOwnRound(t *testing.T) {
 			ctx := t.Context()
 			s, _, todo := acceptedForUserCheck(t)
 			old := askOf(s, todo.ID)
-			actions := &s.reviewDismissals.actions
-			actions.acquire(todo.ID)
-			locked := true
-			defer func() {
-				if locked {
-					actions.release(todo.ID)
-				}
-			}()
+			turn := s.accept.BeginTurn(todo.ID)
+			defer turn.End()
 			if source == "recovery sweep" {
-				s.accept.mu.Lock()
-				s.accept.asks[todo.ID].AcceptedAt = time.Now().UTC()
-				s.accept.mu.Unlock()
+				acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AcceptedAt = time.Now().UTC() })
 			}
 			finished := make(chan error, 1)
 			go func() {
@@ -184,16 +178,11 @@ func TestUserCheckPassWaitsForItsOwnRound(t *testing.T) {
 				}
 			}()
 			waitFor(t, "the old Pass queued behind the task action", func() bool {
-				actions.mu.Lock()
-				defer actions.mu.Unlock()
-				return actions.m[todo.ID].n == 2
+				return acceptancetest.WaitsForTurn(map[string]string{"web button": "acceptReviewRound", "card reply": "acceptReply", "recovery sweep": "verifySupervisedAsk"}[source])
 			})
-			fresh := &acceptAsk{AskedAt: time.Now().UTC(), MessageID: "om_fresh", Messages: []string{"om_fresh"}}
-			s.accept.mu.Lock()
-			s.accept.asks[todo.ID] = fresh
-			s.accept.mu.Unlock()
-			actions.release(todo.ID)
-			locked = false
+			fresh := &acceptance.Ask{AskedAt: time.Now().UTC(), MessageID: "om_fresh", Messages: []string{"om_fresh"}}
+			acceptancetest.Put(s.accept, todo.ID, *fresh)
+			turn.End()
 			select {
 			case err := <-finished:
 				if err != nil {
@@ -227,7 +216,7 @@ func (d *userCheckPassStore) PutTodoSupervision(ctx context.Context, row db.Todo
 
 func (d *userCheckPassStore) PutSetting(ctx context.Context, key string, value any) error {
 	switch key {
-	case acceptanceKey:
+	case acceptancetest.Key:
 		d.acceptanceWrites.Add(1)
 	case reportStagesKey:
 		d.stageWrites.Add(1)
@@ -252,13 +241,7 @@ func TestUserCheckRecoversEveryPersistedPassStep(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &userCheckPassStore{DB: todoTestDB(t)}
 			s, f, todo := acceptedForUserCheckOn(t, overrideDB(store.DB, store))
-			s.accept.mu.Lock()
-			s.accept.asks[todo.ID].AcceptedAt = time.Now().UTC()
-			err := s.saveAcceptErrLocked(ctx)
-			s.accept.mu.Unlock()
-			if err != nil {
-				t.Fatal(err)
-			}
+			acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AcceptedAt = time.Now().UTC() })
 			acceptedAt := askOf(s, todo.ID).AcceptedAt
 			if tc.done {
 				if _, err := s.reviewDoneTodo(ctx, todo.ID, "Owner passed", true); err != nil {
@@ -347,7 +330,7 @@ func TestUserCheckRetriesFailedPassLedgerBeforeVerification(t *testing.T) {
 	s, f, todo := acceptedForUserCheckOn(t, overrideDB(store.DB, store))
 	updated := updatedCards(f)
 	store.failLedger.Store(true)
-	if result, err := s.acceptTry(ctx, todo.ID, ""); result.taken || !errors.Is(err, errAcceptStore) {
+	if result, err := s.acceptTry(ctx, todo.ID, ""); result.taken || !errors.Is(err, acceptance.ErrStore) {
 		t.Fatalf("failed ledger update reported a completed Pass: %+v, %v", result, err)
 	}
 	done := todoNow(s, todo.ID)

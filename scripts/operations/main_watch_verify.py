@@ -33,19 +33,24 @@ EXTRA_LANES = {
 
 def commands(config, worktree):
     """Resolve only maintainer-selected commands before running the checkout."""
+    has_timeout = "timeout_seconds" in config
+    configured_timeout = config.get("timeout_seconds", 3600)
+    if not isinstance(configured_timeout, int) or isinstance(configured_timeout, bool) or not 60 <= configured_timeout <= 21600:
+        raise WatchError("verification timeout must be between 60 and 21600 seconds")
     profile = config.get("profile", "persona")
     selected = []
     if profile == "persona":
-        if Path(worktree, "server/go.mod").is_file():
-            selected.extend(PERSONA_LANES[:2])
-        selected.extend(PERSONA_LANES[2:])
+        lanes = list(PERSONA_LANES[:2]) if Path(worktree, "server/go.mod").is_file() else []
+        lanes.extend(PERSONA_LANES[2:])
+        for name, argv, lane_timeout in lanes:
+            selected.append((name, argv, configured_timeout if has_timeout else lane_timeout))
     elif profile == "commands":
         for index, item in enumerate(config.get("commands", [])):
             if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
                     or not item["name"].strip() or not isinstance(item.get("argv"), list)
                     or not item["argv"] or not all(isinstance(arg, str) and arg for arg in item["argv"])):
                 raise WatchError("every verification command needs a name and an argv array")
-            timeout = item.get("timeout_seconds", config.get("timeout_seconds", 3600))
+            timeout = item.get("timeout_seconds", configured_timeout)
             if not isinstance(timeout, int) or isinstance(timeout, bool) or not 60 <= timeout <= 21600:
                 raise WatchError("verification timeout must be between 60 and 21600 seconds")
             selected.append((item["name"], list(item["argv"]), timeout))
@@ -56,10 +61,7 @@ def commands(config, worktree):
     for lane in config.get("extra_lanes", []):
         if lane not in EXTRA_LANES:
             raise WatchError("unsupported extra verification lane: " + str(lane))
-        selected.append((lane, EXTRA_LANES[lane], config.get("timeout_seconds", 7200)))
-    timeout = config.get("timeout_seconds", 3600)
-    if not isinstance(timeout, int) or isinstance(timeout, bool) or not 60 <= timeout <= 21600:
-        raise WatchError("verification timeout must be between 60 and 21600 seconds")
+        selected.append((lane, EXTRA_LANES[lane], configured_timeout if has_timeout else 7200))
     # Ordinary main verification keeps the checker and tested source at one
     # commit, even after the resident watcher's own checkout becomes stale.
     # Repair verification sets trusted_checkout to the frozen original-main
@@ -69,8 +71,8 @@ def commands(config, worktree):
     # {bash} is the bash this computer starts: Git Bash on Windows, never WSL's (scripts/host_bash.py).
     return [(name, [host_bash.bash() if arg == "{bash}" else
                     arg.replace("{worktree}", str(worktree)).replace("{trusted}", trusted) for arg in argv],
-             item_timeout if profile == "commands" and index < len(config.get("commands", [])) else timeout)
-            for index, (name, argv, item_timeout) in enumerate(selected)]
+             item_timeout)
+            for name, argv, item_timeout in selected]
 
 
 def verify(worktree, config, environ=None):

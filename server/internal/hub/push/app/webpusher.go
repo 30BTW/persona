@@ -107,6 +107,7 @@ type webPushSubscription struct {
 
 // webPushQueued is one dispatch. done closes only after its complete delivery attempt, including all of its retries.
 type webPushQueued struct {
+	card      CardLog
 	sub       Subscription
 	gen       uint64
 	plaintext []byte
@@ -627,7 +628,8 @@ func (w *WebPusher) Subscribe(s Subscription) error {
 		for len(next) > WebPushMax {
 			oldest := ""
 			for id, other := range next {
-				if id != s.Device && (oldest == "" || other.UpdatedAt.Before(next[oldest].UpdatedAt)) {
+				if id != s.Device && (oldest == "" || other.UpdatedAt.Before(next[oldest].UpdatedAt) ||
+					(other.UpdatedAt.Equal(next[oldest].UpdatedAt) && id < oldest)) {
 					oldest = id
 				}
 			}
@@ -689,9 +691,15 @@ func (w *WebPusher) SignedOut(credential string) {
 
 // ForgetIfCurrent drops a subscription the push service says is no more, while it is still that one.
 func (w *WebPusher) ForgetIfCurrent(s Subscription) {
+	w.forgetIfCurrentEpoch(s, 0, false)
+}
+
+func (w *WebPusher) forgetIfCurrentEpoch(s Subscription, gen uint64, checkGen bool) {
 	w.mu.Lock()
-	still := w.currentLocked(s)
-	gen := w.regEpochs.Current(s.Device)
+	still := w.currentLocked(s) && (!checkGen || w.regEpochs.Matches(s.Device, gen))
+	if still && !checkGen {
+		gen = w.regEpochs.Current(s.Device)
+	}
 	w.mu.Unlock()
 	if !still {
 		return
@@ -741,9 +749,13 @@ func (w *WebPusher) Delivery(device string) Delivery {
 
 // Noted records how a push to s went (status 0 with err: the network's error).
 func (w *WebPusher) Noted(s Subscription, status int, err error) {
+	w.notedAt(s, 0, false, status, err)
+}
+
+func (w *WebPusher) notedAt(s Subscription, gen uint64, checkGen bool, status int, err error) {
 	at := w.nowTime().UTC()
 	w.mu.Lock()
-	if cur, ok := w.subs[s.Device]; ok && sameWebRegistration(cur, s) {
+	if cur, ok := w.subs[s.Device]; ok && sameWebRegistration(cur, s) && (!checkGen || w.regEpochs.Matches(s.Device, gen)) {
 		d := w.last[s.Device]
 		if err == nil {
 			d.OKAt, d.FailedAt, d.Status, d.Error = &at, nil, status, ""
@@ -762,16 +774,26 @@ func (w *WebPusher) Noted(s Subscription, status int, err error) {
 // Push posts plaintext to s, tried again after each configured retry wait while the failure may pass. It returns the
 // push service's status (0: none came) and, when it did not take it, why. A subscription that is gone is dropped.
 func (w *WebPusher) Push(ctx context.Context, s Subscription, plaintext []byte, m webpush.Message) (int, error) {
-	status, _, err := w.deliverAt(ctx, s, 0, false, plaintext, m, nil)
+	status, _, err := w.deliverAt(ctx, s, 0, false, plaintext, m, nil, CardLog{})
 	return status, err
 }
 
-func (w *WebPusher) deliverAt(ctx context.Context, s Subscription, gen uint64, checkGen bool, plaintext []byte, m webpush.Message, onPaused func()) (int, bool, error) {
+func (w *WebPusher) deliverAt(ctx context.Context, s Subscription, gen uint64, checkGen bool, plaintext []byte, m webpush.Message, onPaused func(), card CardLog) (int, bool, error) {
 	if w.isDRQuarantined() {
+		card.Record("web_push", "failed", "prepare_failed")
 		return 0, false, errors.New("hub is in DR quarantine safe mode")
 	}
+	if !checkGen {
+		w.mu.Lock()
+		if w.currentLocked(s) {
+			gen = w.regEpochs.Current(s.Device)
+			checkGen = true
+		}
+		w.mu.Unlock()
+	}
 	if !w.isCurrentRegistration(s, gen, checkGen) {
-		w.Noted(s, -1, ErrWebPushRetired)
+		w.notedAt(s, gen, checkGen, -1, ErrWebPushRetired)
+		card.Record("web_push", "failed", "registration_changed")
 		return -1, false, ErrWebPushRetired
 	}
 	keys, deferred, err := w.keyOrDefer(ctx, onPaused)
@@ -779,15 +801,18 @@ func (w *WebPusher) deliverAt(ctx context.Context, s Subscription, gen uint64, c
 		return 0, true, nil
 	}
 	if err != nil {
-		w.Noted(s, 0, err)
+		w.notedAt(s, gen, checkGen, 0, err)
+		card.Record("web_push", "failed", "prepare_failed")
 		return 0, false, err
 	}
 	if s.Key != "" && s.Key != keys.Public {
 		err := errors.New("subscribed with another key")
-		w.Noted(s, 0, err)
+		w.notedAt(s, gen, checkGen, 0, err)
+		card.Record("web_push", "failed", "prepare_failed")
 		return 0, false, err
 	}
 	status, err := w.postOnceAt(ctx, s, gen, checkGen, keys, plaintext, m)
+	card.Response("web_push", status)
 retry:
 	for _, wait := range w.retrySchedule() {
 		if err == nil || !webpush.Retryable(status) || ctx.Err() != nil {
@@ -801,13 +826,14 @@ retry:
 			break retry
 		}
 		status, err = w.postOnceAt(ctx, s, gen, checkGen, keys, plaintext, m)
+		card.Response("web_push", status)
 	}
 	if webpush.Gone(status) {
-		w.ForgetIfCurrent(s) // before Noted: what it tells (tests) finds the subscription gone
-		w.Noted(s, status, err)
+		w.forgetIfCurrentEpoch(s, gen, checkGen) // before notedAt: what it tells (tests) finds the subscription gone
+		w.notedAt(s, gen, checkGen, status, err)
 		return status, false, err
 	}
-	w.Noted(s, status, err)
+	w.notedAt(s, gen, checkGen, status, err)
 	if err != nil {
 		w.logf("web push %s: %v", cmp.Or(s.Browser, s.Device), err)
 	}
@@ -849,12 +875,16 @@ func (w *WebPusher) Dispatch(s Subscription, plaintext []byte, m webpush.Message
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.dispatchLocked(s, plaintext, m)
+	w.dispatchLocked(s, plaintext, m, CardLog{})
 }
 
 // DispatchCurrent atomically checks that s is still the active, unrevoked registration under w.mu and reserves its
 // FIFO queue slot before any concurrent retirement or replacement can invalidate this decision.
 func (w *WebPusher) DispatchCurrent(s Subscription, plaintext []byte, m webpush.Message) bool {
+	return w.DispatchCard(CardLog{}, s, plaintext, m)
+}
+
+func (w *WebPusher) DispatchCard(card CardLog, s Subscription, plaintext []byte, m webpush.Message) bool {
 	if w == nil {
 		return false
 	}
@@ -863,17 +893,17 @@ func (w *WebPusher) DispatchCurrent(s Subscription, plaintext []byte, m webpush.
 	if !w.currentLocked(s) {
 		return false
 	}
-	w.dispatchLocked(s, plaintext, m)
+	w.dispatchLocked(s, plaintext, m, card)
 	return true
 }
 
 // dispatchLocked queues one dispatch while w.mu is held, keeping lock order strictly w.mu -> w.queueMu.
-func (w *WebPusher) dispatchLocked(s Subscription, plaintext []byte, m webpush.Message) {
+func (w *WebPusher) dispatchLocked(s Subscription, plaintext []byte, m webpush.Message, card CardLog) {
 	if w.isDRQuarantined() {
 		return
 	}
 	key := webPushSubscription{device: s.Device, endpoint: s.Endpoint}
-	queued := &webPushQueued{sub: s, gen: w.regEpochs.Current(s.Device), plaintext: plaintext, message: m, done: make(chan struct{})}
+	queued := &webPushQueued{card: card, sub: s, gen: w.regEpochs.Current(s.Device), plaintext: plaintext, message: m, done: make(chan struct{})}
 	// Append before starting the worker: a later dispatch must see this tail even if this worker has not run yet.
 	w.queueMu.Lock()
 	previous := w.tails[key]
@@ -912,9 +942,9 @@ func (w *WebPusher) runQueued(key webPushSubscription, previous, queued *webPush
 			enqueued = true
 		}
 		w.mu.Unlock()
-	})
+	}, queued.card)
 	if deferred && !enqueued {
-		w.Noted(queued.sub, -1, ErrWebPushRetired)
+		w.notedAt(queued.sub, queued.gen, true, -1, ErrWebPushRetired)
 	}
 }
 

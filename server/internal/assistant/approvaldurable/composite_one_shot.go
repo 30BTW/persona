@@ -41,7 +41,7 @@ type compositeBotMessage struct {
 	PlainTextMentions []string `json:"plain_text_mentions,omitempty"`
 }
 
-// CompositeBotMessage names the previewed message for the root's acceptAsk shape.
+// CompositeBotMessage names the previewed message for the acceptance.Ask shape.
 type CompositeBotMessage = compositeBotMessage
 
 func NormalizeCompositeMessageText(s string) string {

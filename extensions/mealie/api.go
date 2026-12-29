@@ -8,8 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -25,6 +25,10 @@ var (
 	errRateLimited = errors.New("Mealie rate limit reached; try again later")
 	errURLInvalid  = errors.New("invalid URL")
 )
+
+type inputError string
+
+func (e inputError) Error() string { return string(e) }
 
 type client struct {
 	base, token  string
@@ -171,12 +175,12 @@ const maxQueryChars = 200
 
 func (c *client) recipes(ctx context.Context, query string, page int) (recipePage, error) {
 	if page < 1 || page > 100000 {
-		return recipePage{}, errors.New("invalid page number")
+		return recipePage{}, inputError("invalid page number")
 	}
 	q := url.Values{"page": {strconv.Itoa(page)}, "perPage": {"30"}, "orderBy": {"date_updated"}, "orderDirection": {"desc"}}
 	if query = strings.TrimSpace(query); query != "" {
 		if len([]rune(query)) > maxQueryChars || hasControlOrBiDi(query) {
-			return recipePage{}, errors.New("search query must be at most 200 characters")
+			return recipePage{}, inputError("search query must be at most 200 characters")
 		}
 		q.Set("search", query)
 	}
@@ -187,7 +191,7 @@ func (c *client) recipes(ctx context.Context, query string, page int) (recipePag
 
 func (c *client) recipe(ctx context.Context, slug string) (recipe, error) {
 	if !validRecipeSlug(slug) {
-		return recipe{}, errors.New("invalid Mealie recipe slug")
+		return recipe{}, inputError("invalid Mealie recipe slug")
 	}
 	var out recipe
 	err := c.do(ctx, http.MethodGet, "/recipes/"+slug, nil, nil, &out, false)
@@ -205,6 +209,61 @@ func (c *client) importRecipe(ctx context.Context, rawURL string) (string, error
 	return slug, nil
 }
 
+var nonPublicIPv4Prefixes = []netip.Prefix{
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{0, 0, 0, 0}), 8),
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{100, 64, 0, 0}), 10),
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{192, 0, 0, 0}), 24),
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 18, 0, 0}), 15),
+	netip.PrefixFrom(netip.AddrFrom4([4]byte{240, 0, 0, 0}), 4),
+}
+
+var nat64WellKnownPrefix = netip.PrefixFrom(
+	netip.AddrFrom16([16]byte{0x00, 0x64, 0xff, 0x9b}),
+	96,
+)
+
+func isNonPublicAddr(addr netip.Addr) bool {
+	addr = addr.WithZone("").Unmap()
+	if !addr.IsValid() || !addr.IsGlobalUnicast() || addr.IsPrivate() ||
+		addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return true
+	}
+	if addr.Is4() {
+		for _, p := range nonPublicIPv4Prefixes {
+			if p.Contains(addr) {
+				return true
+			}
+		}
+		return false
+	}
+	if nat64WellKnownPrefix.Contains(addr) {
+		raw := addr.As16()
+		embedded := netip.AddrFrom4([4]byte{raw[12], raw[13], raw[14], raw[15]})
+		return isNonPublicAddr(embedded)
+	}
+	return false
+}
+
+func isNumericIPv4LikeHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	parts := strings.Split(host, ".")
+	if len(parts) > 4 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		if _, err := strconv.ParseUint(part, 0, 64); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
 func publicImportURL(raw string) (string, error) {
 	trimmed, err := validateURLText(raw, 2048)
 	if err != nil {
@@ -218,11 +277,26 @@ func publicImportURL(raw string) (string, error) {
 		return "", errors.New("import URL must use HTTP or HTTPS")
 	}
 	hostname := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	if hostname == "localhost" || strings.HasSuffix(hostname, ".local") || strings.HasSuffix(hostname, ".internal") {
-		return "", errors.New("import URL must not target a local or private hostname")
-	}
-	if ip := net.ParseIP(hostname); ip != nil && (ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified()) {
+	if hostname == "" || strings.Contains(hostname, "%") {
 		return "", errors.New("import URL must not target a local or private IP address")
+	}
+	if addr, err := netip.ParseAddr(hostname); err == nil {
+		if isNonPublicAddr(addr) {
+			return "", errors.New("import URL must not target a local or private IP address")
+		}
+		return u.String(), nil
+	}
+	if isNumericIPv4LikeHost(hostname) {
+		return "", errors.New("import URL must not target a local or private IP address")
+	}
+	if !strings.Contains(hostname, ".") ||
+		hostname == "localhost" ||
+		strings.HasSuffix(hostname, ".localhost") ||
+		strings.HasSuffix(hostname, ".local") ||
+		strings.HasSuffix(hostname, ".internal") ||
+		strings.HasSuffix(hostname, ".home.arpa") ||
+		strings.HasSuffix(hostname, ".localdomain") {
+		return "", errors.New("import URL must not target a local or private hostname")
 	}
 	return u.String(), nil
 }

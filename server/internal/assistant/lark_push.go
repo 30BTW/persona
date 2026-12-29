@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/feishutier"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -198,7 +199,7 @@ func (s *Service) feishuAgentDone(machine string, sess proto.Session, head, text
 		var storyText, taskLink string
 		if task, found := s.taskOf(ctx, s.canonical(machine), session); found {
 			story := taskWorkspaceOf(s).TaskStoryNotice(ctx, journeyTodo{t: s.withBrief(task)})
-			if story != nil && !s.askPolicyBlocked(ctx, task, &acceptAsk{Reason: text, Story: story}) {
+			if story != nil && !s.askPolicyBlocked(ctx, task, &acceptance.Ask{Reason: text, Story: story}) {
 				storyText, taskLink = story.Text(s.botLang(ctx)), todoLink(s.webBase(ctx), task.ID)
 			}
 		}

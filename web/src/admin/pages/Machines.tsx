@@ -3,7 +3,7 @@
 // New computers come through the node service (docs/archive/operations/plan-hub-center.md 0,
 // 4): the computer dials the hub (kind link, a persona-link pairing link) or the hub dials the computer's connector
 // (kind service, the persona://connector link it prints). Advanced setup uses an existing SSH alias on the hub.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { ago } from "../../lib/format";
@@ -176,17 +176,31 @@ function MachineRow({
 }) {
   const st = machineStatus(m);
   const [busy, setBusy] = useState("");
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      busyRef.current = false;
+    };
+  }, []);
   const active = m.state === "active";
   const act = async (what: string, fn: () => Promise<RemovedMachine>, ok: string | ((r: RemovedMachine) => string)) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(what);
     try {
       const r = await fn();
+      if (!mountedRef.current) return;
       toast(typeof ok === "function" ? ok(r) : ok, "ok");
       onChanged(r.restart);
     } catch (e) {
+      if (!mountedRef.current) return;
       toast(errorText(e), "error");
     } finally {
-      setBusy("");
+      busyRef.current = false;
+      if (mountedRef.current) setBusy("");
     }
   };
   const paths = pathRows(m, mesh, selfId);
@@ -310,15 +324,29 @@ function MachineRow({
 function RenameForm({ m, onDone }: { m: AdminMachine; onDone: (saved: boolean) => void }) {
   const [value, setValue] = useState(m.name && m.name !== m.id ? m.name : "");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      busyRef.current = false;
+    };
+  }, []);
   const save = async (e?: React.FormEvent) => {
     e?.preventDefault();
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const r = await adminApi<{ name: string }>(`/machines/${enc(m.id)}`, "PUT", { name: value.trim() });
+      if (!mountedRef.current) return;
       toast(t("admin-pages-machines.renamed", { name: r.name }), "ok");
       onDone(true);
     } catch (err) {
+      if (!mountedRef.current) return;
       toast(errorText(err), "error");
+      busyRef.current = false;
       setBusy(false);
     }
   };
@@ -428,24 +456,72 @@ function AddLink({ open, onClose, existing, onAdded }: { open: boolean; onClose:
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [added, setAdded] = useState<AdminMachine | null>(null);
+  const epochRef = useRef(0);
+  const busyRef = useRef(false);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ok = id && !idError(id, existing);
+
+  const clearResetTimer = () => {
+    if (resetTimerRef.current !== null) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+  };
+  const resetFields = () => {
+    setId("");
+    setName("");
+    setIcon("laptop");
+    setError("");
+    setAdded(null);
+  };
+
+  useEffect(() => {
+    epochRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    if (open && resetTimerRef.current !== null) {
+      clearResetTimer();
+      resetFields();
+    }
+  }, [open]);
+
+  useEffect(() => () => {
+    epochRef.current++;
+    busyRef.current = false;
+    clearResetTimer();
+  }, []);
+
   const close = () => {
+    epochRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    clearResetTimer();
     onClose();
-    setTimeout(() => (setId(""), setName(""), setIcon("laptop"), setError(""), setAdded(null)), 200);
+    resetTimerRef.current = setTimeout(() => {
+      resetTimerRef.current = null;
+      resetFields();
+    }, 200);
   };
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!ok || busy) return;
+    if (!ok || busyRef.current) return;
+    const epoch = epochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
       const r = await addLinkMachine({ id, name: name.trim() || id, icon });
+      if (epoch !== epochRef.current) return;
       setAdded(r.machine?.id ? r.machine : { id, name: name.trim() || id, kind: "link", icon, online: false, state: "active" });
       onAdded();
     } catch (err) {
+      if (epoch !== epochRef.current) return;
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      if (epoch === epochRef.current) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   return (
@@ -620,6 +696,9 @@ function AddService({ open, onClose, existing, onAdded }: { open: boolean; onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [added, setAdded] = useState<AdminMachine | null>(null);
+  const epochRef = useRef(0);
+  const busyRef = useRef(false);
+  const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const parsed = link.trim() ? parseConnectorLink(link) : null;
   const needAddress = Boolean(parsed && parsed.addrs.length === 0);
@@ -630,24 +709,70 @@ function AddService({ open, onClose, existing, onAdded }: { open: boolean; onClo
     if (needAddress) setMore(true);
   }, [needAddress]);
 
+  const clearResetTimer = () => {
+    if (resetTimerRef.current !== null) {
+      clearTimeout(resetTimerRef.current);
+      resetTimerRef.current = null;
+    }
+  };
+  const resetFields = () => {
+    setLink("");
+    setId("");
+    setName("");
+    setIcon("server");
+    setAddress("");
+    setProxy("");
+    setMore(false);
+    setError("");
+    setAdded(null);
+  };
+
+  useEffect(() => {
+    epochRef.current++;
+    busyRef.current = false;
+    setBusy(false);
+    if (open && resetTimerRef.current !== null) {
+      clearResetTimer();
+      resetFields();
+    }
+  }, [open]);
+
+  useEffect(() => () => {
+    epochRef.current++;
+    busyRef.current = false;
+    clearResetTimer();
+  }, []);
+
   const close = () => {
-    if (busy) return;
+    if (busy || busyRef.current) return;
+    epochRef.current++;
+    clearResetTimer();
     onClose();
-    setTimeout(() => (setLink(""), setId(""), setName(""), setIcon("server"), setAddress(""), setProxy(""), setMore(false), setError(""), setAdded(null)), 200);
+    resetTimerRef.current = setTimeout(() => {
+      resetTimerRef.current = null;
+      resetFields();
+    }, 200);
   };
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!ok || busy) return;
+    if (!ok || busyRef.current) return;
+    const epoch = epochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
       const r = await addServiceMachine({ id, name: name.trim() || id, icon, pair_link: link.trim(), address: address.trim() || undefined, proxy: proxy.trim() || undefined });
+      if (epoch !== epochRef.current) return;
       setAdded(r.machine?.id ? r.machine : { id, name: name.trim() || id, kind: "service", icon, online: false, state: "active", address: address.trim() || parsed?.addrs[0] });
       onAdded();
     } catch (err) {
+      if (epoch !== epochRef.current) return;
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      if (epoch === epochRef.current) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   return (
@@ -740,30 +865,46 @@ function RepairDialog({ machine, onClose, onDone }: { machine: AdminMachine | nu
   const [address, setAddress] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const epochRef = useRef(0);
+  const busyRef = useRef(false);
   useEffect(() => {
+    epochRef.current++;
+    busyRef.current = false;
+    setBusy(false);
     if (!machine) return;
     setLink("");
     setAddress("");
     setError("");
   }, [machine]);
+  useEffect(() => () => {
+    epochRef.current++;
+    busyRef.current = false;
+  }, []);
   const parsed = link.trim() ? parseConnectorLink(link) : null;
   const addrErr = address.trim() && !validHostPort(address) ? t("admin-pages-machines.address_invalid") : "";
   const ok = parsed && !addrErr;
-  const close = () => !busy && onClose();
+  const close = () => !busy && !busyRef.current && onClose();
   const submit = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!machine || !ok || busy) return;
+    if (!machine || !ok || busyRef.current) return;
+    const epoch = epochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setError("");
     try {
       const r = await repairConnector(machine.id, link.trim(), address.trim());
+      if (epoch !== epochRef.current) return;
       toast(r.restart_required ? t("admin-pages-machines.repaired_restart") : t("admin-pages-machines.repaired"), "ok");
       onDone();
       onClose();
     } catch (err) {
+      if (epoch !== epochRef.current) return;
       setError(errorText(err));
     } finally {
-      setBusy(false);
+      if (epoch === epochRef.current) {
+        busyRef.current = false;
+        setBusy(false);
+      }
     }
   };
   return (

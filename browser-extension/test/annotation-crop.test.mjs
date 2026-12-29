@@ -714,6 +714,7 @@ test("annotation composer focuses textarea only after screenshot capture unhides
 
 function createCaptureConcurrencyHarness() {
   const docListeners = new Map();
+  const winListeners = new Map();
   let shadowRef = null;
   let currentEl = null;
   let captureId = 0;
@@ -840,7 +841,17 @@ function createCaptureConcurrencyHarness() {
     document, Image: FakeImage, URL,
     DOMRect: class { constructor(x, y, width, height) { Object.assign(this, { x, y, width, height }); } },
     location, innerWidth: 1000, innerHeight: 700, scrollX: 0, scrollY: 0, devicePixelRatio: 1,
-    scrollTo() {}, addEventListener() {}, removeEventListener() {},
+    scrollTo() {},
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, new Set());
+      winListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      const set = winListeners.get(type);
+      if (!set) return;
+      set.delete(fn);
+      if (set.size === 0) winListeners.delete(type);
+    },
     setTimeout(fn, ms = 0) {
       const entry = { fn, ms, cancelled: false, fired: false };
       if (ms < 500) delayTimers.push(entry);
@@ -906,7 +917,7 @@ function createCaptureConcurrencyHarness() {
   };
 
   return {
-    world, location, draftHost, delayTimers, pendingRpcs, docListeners, makeTarget, clickTarget, flushMicrotasks,
+    world, location, draftHost, delayTimers, pendingRpcs, docListeners, winListeners, makeTarget, clickTarget, flushMicrotasks,
     getAnnotationHost: () => activeAnnotationHost,
     getShadow: () => shadowRef,
     getSendCount: () => sendCount,
@@ -1378,4 +1389,122 @@ test("Add to drafts awaits an in-flight screenshot capture instead of aborting i
   assert.equal(ta3.disabled, false, "textarea must unlock so user can copy note");
   assert.equal(err3.hidden, false);
   h.world.__personaStopAnnotation();
+});
+
+test("Retry-locked composer after uncertain failure cannot be replaced by page clicks, Enter, or mode switches, and escapes i18n text safely", async () => {
+  const h = createCaptureConcurrencyHarness();
+  let resolveSend;
+  let locked = false;
+  let calls = 0;
+  h.world.PersonaDrafts.sender = () => ({
+    locked: () => locked,
+    send: () => {
+      calls += 1;
+      return new Promise((resolve) => { resolveSend = resolve; });
+    },
+  });
+  h.world.chrome.i18n.getMessage = (k) => {
+    if (k === "annotationPlaceholder") return 'Say "hi" <script>';
+    if (k === "annotationCancel2") return 'Cancel <x>';
+    if (k === "annotationSend") return 'Send "now"';
+    return k;
+  };
+
+  const elA = h.makeTarget("el-a", { x: 20, y: 30, width: 120, height: 40 });
+  const elB = h.makeTarget("el-b", { x: 200, y: 120, width: 120, height: 40 });
+  assert.equal(h.world.__personaStartAnnotation(), true);
+  h.clickTarget(elA);
+
+  h.delayTimers[0].fired = true;
+  h.delayTimers[0].fn();
+  await h.flushMicrotasks();
+  h.pendingRpcs[0].settled = true;
+  h.pendingRpcs[0].cb({ ok: true, dataUrl: "data:image/png;base64,OK" });
+  await h.flushMicrotasks();
+
+  const shadow = h.getShadow();
+  const composer = shadow.querySelector(".composer");
+  const ta = composer.querySelector("textarea");
+  const cancelBtn = composer.querySelector(".cancel");
+  const sendBtn = composer.querySelector(".send");
+  const modeBtn = shadow.querySelector(".bar")._children.filter((c) => c.tagName === "BUTTON")[0];
+
+  // i18n strings must be applied via DOM properties, not interpolated raw into innerHTML.
+  assert.equal(ta.placeholder, 'Say "hi" <script>');
+  assert.equal(cancelBtn.textContent, "Cancel <x>");
+  assert.equal(sendBtn.textContent, 'Send "now"');
+
+  // Trigger an uncertain send failure so sender.locked() becomes true.
+  ta.value = "original locked note";
+  sendBtn.dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  locked = true;
+  resolveSend({ ok: false, error: "Network uncertain" });
+  await h.flushMicrotasks();
+
+  assert.equal(calls, 1);
+  assert.equal(ta.disabled, true);
+
+  // Clicking another page element, pressing Enter, or toggling mode must NOT destroy the locked Retry composer.
+  const timersBefore = h.delayTimers.length;
+  h.clickTarget(elB);
+  h.docListeners.get("keydown")({ key: "Enter", composedPath: () => [], preventDefault() {}, stopPropagation() {} });
+  modeBtn.dispatch("click", { isTrusted: true, stopPropagation() {} });
+  assert.equal(shadow.querySelector(".composer"), composer, "page click/Enter must not replace a Retry-locked composer");
+  assert.equal(h.delayTimers.length, timersBefore, "must not start a new capture while composer is Retry-locked");
+  assert.equal(modeBtn.classList.contains?.("mode-on") ?? false, false, "mode switch must be ignored while Retry-locked");
+
+  // Retry still works, and Escape still explicitly abandons the locked composer.
+  sendBtn.dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  assert.equal(calls, 2);
+  resolveSend({ ok: false, error: "Still offline" });
+  await h.flushMicrotasks();
+
+  h.docListeners.get("keydown")({ key: "Escape", composedPath: () => [], preventDefault() {}, stopPropagation() {} });
+  assert.equal(composer.isConnected, false, "Escape must cleanly exit a settled Retry-locked composer");
+});
+
+test("annotation mode tears down overlay, listeners, and in-flight submit cleanly on pagehide", async () => {
+  const h = createCaptureConcurrencyHarness();
+  let resolveSend;
+  h.world.PersonaDrafts.sender = () => ({
+    locked: () => false,
+    send: () => new Promise((resolve) => { resolveSend = resolve; }),
+  });
+
+  const el = h.makeTarget("el-submit", { x: 20, y: 30, width: 120, height: 40 });
+  const beforePageHideCount = h.winListeners.get("pagehide")?.size || 0;
+  assert.equal(h.world.__personaStartAnnotation(), true);
+  assert.equal(h.winListeners.get("pagehide")?.size || 0, beforePageHideCount + 1, "startAnnotation must add its own pagehide listener");
+  assert.equal(h.winListeners.get("blur")?.size || 0, 1, "startAnnotation must add blur listener");
+
+  h.clickTarget(el);
+  h.delayTimers[0].fired = true;
+  h.delayTimers[0].fn();
+  await h.flushMicrotasks();
+  h.pendingRpcs[0].settled = true;
+  h.pendingRpcs[0].cb({ ok: true, dataUrl: "data:image/png;base64,OK" });
+  await h.flushMicrotasks();
+
+  const shadow = h.getShadow();
+  const composer = shadow.querySelector(".composer");
+  const ta = composer.querySelector("textarea");
+  const sendBtn = composer.querySelector(".send");
+  ta.value = "note before pagehide";
+
+  // Start submit so composerSending is true, then fire pagehide (tab leaving/BFCache).
+  sendBtn.dispatch("click", { isTrusted: true });
+  await h.flushMicrotasks();
+  assert.equal(ta.disabled, true, "textarea stays disabled while submit() is in flight");
+
+  for (const fn of [...(h.winListeners.get("pagehide") || [])]) fn();
+  assert.equal(composer.isConnected, false, "pagehide must unmount annotation composer even during in-flight submit");
+  assert.equal(h.winListeners.get("pagehide")?.size || 0, beforePageHideCount, "stopAnnotation must remove its pagehide listener");
+  assert.equal(h.winListeners.has("blur"), false, "stopAnnotation must remove blur listener");
+
+  // Late send resolution after pagehide must be a no-op.
+  resolveSend({ ok: false, error: "aborted" });
+  await h.flushMicrotasks();
+  assert.equal(h.getAnnotationHost(), null, "late send resolution after pagehide must not remount overlay");
 });

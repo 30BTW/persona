@@ -32,6 +32,7 @@ struct FeishuBotView: View {
             LarkSyncSections(model: sync)
             setupSection
         }
+        .devScreen("feishu")
         .themedPage()
         .detailTitle(String(localized: "Lark Bot"))
         .navigationBarTitleDisplayMode(.inline)

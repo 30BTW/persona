@@ -24,6 +24,7 @@ import {
 import { moduleKBKindAt } from "../../core/module-host";
 import { href, navigate } from "../../lib/router";
 import { onHubEvent } from "../../lib/store";
+import { useFixedPlacements } from "../../lib/ui-placements-fixed";
 import { Button, Collapse, cx, Dialog, EASE, IconButton, Loading, Menu, Spinner, toast } from "../../ui/atoms";
 import { contextMenuProps } from "../../ui/context-menu";
 import type { MenuAt } from "../../ui/menu-model";
@@ -43,6 +44,7 @@ import {
 } from "./recording-delete";
 import { useProjectWorkspace } from "../../lib/project-workspace";
 import { Badges, Card, importedNotesLabel, KBIcon, KIND_ICON, Marked, onPlainClick, SectionTitle, Tile, TonePill } from "./KBParts";
+import { knowledgeToolbarPlacementBinding } from "./knowledge-toolbar-placements";
 import { t } from "../../i18n";
 
 /** Rows drawn at once in a section; more on "Show more" (people run to thousands). */
@@ -73,6 +75,13 @@ export function ListPane({
   // Recordings are existing knowledge data: the Meetings list and search keep them when the recording module is off.
   const key = listKey(kind, tag);
   const [list, setList] = useState<KBList | undefined>(() => lists.get(key));
+  const markedReady = useRef(false);
+  useEffect(() => {
+    if (list && !markedReady.current) {
+      markedReady.current = true;
+      try { performance.mark("persona.kb.ready"); } catch {}
+    }
+  }, [list]);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const [activeRecordingIds, setActiveRecordingIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -97,7 +106,9 @@ export function ListPane({
   }, [key, kind, tag, reloadKey, retry]);
 
   // ── search ──
-  const [query, setQuery] = useState("");
+  const placed = useFixedPlacements(knowledgeToolbarPlacementBinding);
+  const [typed, setQuery] = useState("");
+  const query = placed["core/knowledge.search"] ? typed : "";
   const [found, setFound] = useState<{ q: string; results: KBResult[] } | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState("");
@@ -273,14 +284,14 @@ export function ListPane({
     <section className={cx("min-h-0 min-w-0 flex-col @3xl:w-[400px] @3xl:shrink-0 @3xl:border-r @3xl:border-line", detailOpen ? "hidden @3xl:flex" : "flex w-full")}>
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 sm:px-4">
         <IconButton icon="sidebar" label={t("knowledge-kblist.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
-        <h1 className="flex-1 truncate text-[14px] font-semibold text-ink">{t("knowledge-kblist.title")}</h1>
+        <h1 elementtiming="persona-kb-heading" className="flex-1 truncate text-[14px] font-semibold text-ink">{t("knowledge-kblist.title")}</h1>
         <Button tone="secondary" icon="branch" title={t("knowledge-kblist.map_title")} onClick={() => navigate({ name: "kb", kind: "map" })}>
           {t("knowledge-kblist.map")}
         </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-[760px] px-3 pt-3 pb-16 sm:px-4">
-          <label className="flex h-9 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
+          {placed["core/knowledge.search"] && <label className="flex h-9 items-center gap-2 rounded-control bg-surface px-3 shadow-btn focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
             {searching ? <Spinner size={13} /> : <Icon name="search" size={13} stroke={2} className="shrink-0 text-ink-3" />}
             <input
               value={query}
@@ -291,7 +302,7 @@ export function ListPane({
               className="min-w-0 flex-1 bg-transparent text-meta text-ink outline-none placeholder:text-ink-3"
             />
             {query && <IconButton icon="x" label={t("knowledge-kblist.clear")} size={22} iconSize={12} onClick={() => setQuery("")} />}
-          </label>
+          </label>}
 
           {q ? (
             <SearchResults
@@ -305,7 +316,7 @@ export function ListPane({
             />
           ) : (
             <>
-              <div className="mt-3 flex items-start gap-2">
+              {placed["core/knowledge.filter-kind"] && <div className="mt-3 flex items-start gap-2">
                 {/* Search covers every kind: the chips (one of them lit) would say otherwise, so they go while searching.
                     The chips carry no count: a count on the selected one only changed its width, so picking another kind
                     re-wrapped the row and moved every chip after it; each section under them says how many it holds. With
@@ -332,7 +343,7 @@ export function ListPane({
                   })}
                 </nav>
                 <TagFilter tags={list?.tags ?? lists.get(listKey(kind))?.tags ?? []} value={tag} onChange={setTag} />
-              </div>
+              </div>}
               {tag && (
                 <div className="mt-2 flex items-center gap-1.5 px-1 text-label text-ink-3">
                   {t("knowledge-kblist.only")}

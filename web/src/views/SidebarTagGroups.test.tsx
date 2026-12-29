@@ -193,7 +193,7 @@ beforeEach(async () => {
       return Promise.resolve(Response.json({ ok: true, changed: true }));
     }
     if (path === "/api/v1/assistant") return Promise.resolve(Response.json(assistantBody));
-    if (directionTree && url.endsWith("/assistant/directions/tree?conversation_homes=1")) return Promise.resolve(Response.json(directionTree));
+    if (directionTree && path === "/api/v1/assistant/directions/tree") return Promise.resolve(Response.json(directionTree));
     if (path === "/api/v1/assistant/conversations/main/feed") return Promise.resolve(Response.json({ items: [], plans: plansBody, task_cards: [] }));
     if (path === "/api/v1/machines") return Promise.resolve(Response.json({ machines: [{ id: "hub", name: "Hub", online: true }] }));
     return Promise.resolve(Response.json({}));
@@ -742,6 +742,81 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
     expect(slot("c-plan")).toBeNull();
   });
 
+  it("reserves the disclosure slot across a tag group when an orthogonal leader chat has directionTree.directions children", async () => {
+    assistantBody.conversation_pins_orthogonal = true;
+    assistantBody.conversation_groups = [{ tag: "persona", color: "blue" }, { tag: "trip", color: "green" }];
+    assistantBody.leaders = ["lead-tasks", "lead-empty"];
+    assistantBody.conversations = [
+      conv("main", "Persona", { updated_at: "2026-12-01T10:10:00Z" }),
+      conv("lead-tasks", "Prototype direction", { tags: ["persona"], updated_at: "2026-12-01T10:09:00Z" }),
+      conv("lead-empty", "Quiet leader", { tags: ["persona"], updated_at: "2026-12-01T10:08:00Z" }),
+      conv("plain-member", "New chat", { tags: ["persona"], updated_at: "2026-12-01T10:07:00Z" }),
+      conv("trip-only", "Kyoto itinerary", { tags: ["trip"], updated_at: "2026-12-01T10:06:00Z" }),
+    ];
+    writeSidebarConversationTreeEnabled(false);
+    directionTree = {
+      directions: [
+        {
+          id: "lead-tasks",
+          name: "Prototype direction",
+          running: true,
+          counts: { working: 1, needs_you: 0, stuck: 0, review: 0 },
+          tasks: [{ id: "t-1", title: "Build prototype", state: "working", agents: [{ machine_id: "hub", session_id: "worker-1", title: "Worker", state: "working" }] }],
+        },
+        {
+          id: "lead-empty",
+          name: "Quiet leader",
+          running: false,
+          counts: { working: 0, needs_you: 0, stuck: 0, review: 0 },
+          tasks: [],
+        },
+      ],
+    };
+    await renderSidebar();
+
+    const rowContainer = (id: string) => row(id)?.closest<HTMLElement>("[data-row-key]");
+    const slot = (id: string) => rowContainer(id)?.querySelector<HTMLElement>("[data-conversation-slot]");
+    // Expandable leader renders a real disclosure button; siblings in the same group (both non-expandable leader
+    // and plain conversation) reserve the matching spacer slot; unrelated groups reserve nothing.
+    expect(groupEl("persona")?.querySelector('[data-direction="lead-tasks"] button[aria-expanded]')).not.toBeNull();
+    expect(rowContainer("lead-tasks")?.hasAttribute("data-conv-leading")).toBe(true);
+    expect(rowContainer("lead-empty")?.hasAttribute("data-conv-leading")).toBe(true);
+    expect(slot("lead-empty")?.dataset.conversationSlot).toBe("spacer");
+    expect(rowContainer("plain-member")?.hasAttribute("data-conv-leading")).toBe(true);
+    expect(slot("plain-member")?.dataset.conversationSlot).toBe("spacer");
+    expect(rowContainer("trip-only")?.hasAttribute("data-conv-leading")).toBe(false);
+    expect(slot("trip-only")).toBeNull();
+  });
+
+  it("does not reserve a tag-group disclosure slot when a leader only has filed sessions and direction_sessions is unavailable", async () => {
+    assistantBody.conversation_pins_orthogonal = true;
+    assistantBody.conversation_groups = [{ tag: "persona", color: "blue" }];
+    assistantBody.leaders = ["lead-filed"];
+    assistantBody.conversations = [
+      conv("main", "Persona", { updated_at: "2026-12-01T10:10:00Z" }),
+      conv("lead-filed", "Filed-only leader", { tags: ["persona"], updated_at: "2026-12-01T10:09:00Z" }),
+      conv("plain-member", "New chat", { tags: ["persona"], updated_at: "2026-12-01T10:08:00Z" }),
+    ];
+    directionTree = {
+      directions: [
+        {
+          id: "lead-filed",
+          name: "Filed-only leader",
+          running: false,
+          counts: { working: 0, needs_you: 0, stuck: 0, review: 0 },
+          tasks: [],
+          sessions: [{ machine_id: "hub", session_id: "filed-1", title: "Filed session", state: "working", source: "leader" }],
+        },
+      ],
+    };
+    await renderSidebar();
+
+    const rowContainer = (id: string) => row(id)?.closest<HTMLElement>("[data-row-key]");
+    expect(groupEl("persona")?.querySelector("button[aria-expanded]:not([data-arrange-group-head])")).toBeNull();
+    expect(rowContainer("lead-filed")?.hasAttribute("data-conv-leading")).toBe(false);
+    expect(rowContainer("plain-member")?.hasAttribute("data-conv-leading")).toBe(false);
+  });
+
   it("recolors, renames and ungroups a group from its capsule", async () => {
     assistantBody.conversation_groups = [{ tag: "planning", color: "blue" }, { tag: "trip", color: "green" }];
     await renderSidebar();
@@ -956,13 +1031,133 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
       expect(writes).toEqual([{ rename: { from: "planning", to: "plans", expected_conversation_groups: twoGroups() } }]);
     });
 
-    it.each(["c-plain", "c-trip"])("retires an editor when tags change on %s", async id => {
+    it.each(["c-plain", "c-trip"])("keeps New group and its draft open when tags change on %s, and submits against the latest tags", async id => {
       await openMenu("c-plain");
       await choose(t("conversation-groups.new_group"));
       expect(editor("new")).toBeTruthy();
+      const field = editor("new")!.querySelector("input")!;
+      act(() => setInput(field, "reading"));
       await push(id, { tags: ["changed"] });
-      expect(editor("new")).toBeNull();
-      expect(writes).toEqual([]);
+      expect(editor("new")).toBeTruthy();
+      expect(editor("new")?.querySelector("input")?.value).toBe("reading");
+      await enter(editor("new")!.querySelector("input")!, "reading");
+      expect(writes).toEqual([{ move: "c-plain", group: "reading", color: "amber", expected_conversation_groups: twoGroups() }]);
+      expect(groupLinks("reading")).toContain("c-plain");
+    });
+
+    it("keeps New group and its draft open when a new conversation arrives and triggers refreshAssistant or assistant_settings advances settings_revision", async () => {
+      await openMenu("c-plain");
+      await choose(t("conversation-groups.new_group"));
+      const field = editor("new")!.querySelector("input")!;
+      act(() => setInput(field, "reading"));
+
+      // A new conversation arrives in the background, replacing state.assistant via refreshAssistant.
+      const incoming = conv("c-new", "Fresh chat", { tags: ["planning"] });
+      assistantBody = { ...assistantBody, settings_revision: "rev-b", conversations: [incoming, ...assistantBody.conversations] };
+      await act(async () => {
+        socket.onmessage!(new MessageEvent("message", { data: JSON.stringify({ type: "assistant_settings", manager: "assistant" }) }));
+        await new Promise(resolve => requestAnimationFrame(resolve));
+      });
+      await flush();
+
+      expect(editor("new")).toBeTruthy();
+      expect(editor("new")?.querySelector("input")?.value).toBe("reading");
+      await enter(editor("new")!.querySelector("input")!, "reading");
+      expect(writes).toEqual([{ move: "c-plain", group: "reading", color: "amber", expected_conversation_groups: twoGroups() }]);
+      expect(groupLinks("reading")).toContain("c-plain");
+    });
+
+    it("keeps New group open across background_seen updates and rebinds cleanly on submit", async () => {
+      await openMenu("c-plain");
+      await choose(t("conversation-groups.new_group"));
+      const field = editor("new")!.querySelector("input")!;
+      act(() => setInput(field, "reading"));
+
+      const { applyBackgroundSeen } = await import("../lib/store");
+      act(() => applyBackgroundSeen("assistant", () => ({ main_seen_at: "2026-12-28T00:00:00Z", main_seen_by_session: { "c-trip": "2026-12-28T00:00:00Z" } })));
+      await flush();
+
+      expect(editor("new")).toBeTruthy();
+      expect(editor("new")?.querySelector("input")?.value).toBe("reading");
+      await enter(editor("new")!.querySelector("input")!, "reading");
+      expect(writes).toEqual([{ move: "c-plain", group: "reading", color: "amber", expected_conversation_groups: twoGroups() }]);
+    });
+
+    it("keeps New group open when the row anchor remounts during a sidebar reorder", async () => {
+      await openMenu("c-plain");
+      await choose(t("conversation-groups.new_group"));
+      const originalRow = host.querySelector<HTMLElement>('[data-row-key="j:c-plain"]');
+      expect(originalRow).toBeTruthy();
+      const field = editor("new")!.querySelector("input")!;
+      act(() => setInput(field, "reading"));
+
+      // Move c-plain into an existing group in the background so its DOM row remounts under that group.
+      await push("c-plain", { tags: ["trip"] });
+      await flush();
+
+      const remountedRow = host.querySelector<HTMLElement>('[data-row-key="j:c-plain"]');
+      expect(remountedRow).toBeTruthy();
+      expect(originalRow!.isConnected).toBe(false);
+      expect(remountedRow!.isConnected).toBe(true);
+      remountedRow!.getBoundingClientRect = () => new DOMRect(120, 240, 180, 32);
+
+      expect(editor("new")).toBeTruthy();
+      expect(editor("new")?.querySelector("input")?.value).toBe("reading");
+      // Trigger a resize measurement against the remounted anchor and verify the editor tracks its new rect.
+      act(() => { window.dispatchEvent(new Event("resize")); });
+      await flush();
+      expect(editor("new")).toBeTruthy();
+      expect(Number.parseFloat(editor("new")!.style.left)).toBeGreaterThan(0);
+    });
+
+    it("validates render-time availability from current render state without reading a lagging ref", async () => {
+      const ScopedGroupEditor = (await import("./ConversationGroupEditor")).default;
+      const { captureGroupWrite } = await import("../lib/conversation-groups-scope");
+      const currentProfile = getState().assistant!;
+      const targetChat = currentProfile.conversations.find((c) => c.session_id === "c-plain")!;
+      const initialAction = captureGroupWrite(currentProfile, twoGroups())!;
+      const anchorEl = document.createElement("button");
+      document.body.append(anchorEl);
+      const onClose = vi.fn();
+      const staleRead = vi.fn(() => ({
+        profile: currentProfile,
+        groups: twoGroups(),
+        // Simulate a lagging parent ref whose chats list no longer matches the freshly rendered profile.
+        chats: [] as Session[],
+      }));
+      const freshContainer = document.createElement("div");
+      document.body.append(freshContainer);
+      const freshRoot = createRoot(freshContainer);
+      try {
+        // Refresh with a new conversation arriving and settings_revision advancing.
+        const incoming = conv("c-brand-new", "Brand new chat");
+        assistantBody = { ...assistantBody, settings_revision: "rev-sync", conversations: [incoming, ...assistantBody.conversations] };
+        await act(async () => { await refreshAssistant(); });
+        const nextProfile = getState().assistant!;
+        const nextChat = nextProfile.conversations.find((c) => c.session_id === "c-plain")!;
+        await act(async () => {
+          freshRoot.render(
+            <ScopedGroupEditor
+              source={{
+                action: initialAction,
+                anchor: anchorEl,
+                chat: targetChat,
+                state: { profile: nextProfile, groups: twoGroups(), chats: [nextChat] },
+                read: staleRead,
+              }}
+              conversations={nextProfile.conversations}
+              onClose={onClose}
+            />,
+          );
+        });
+        expect(staleRead).not.toHaveBeenCalled();
+        expect(onClose).not.toHaveBeenCalled();
+        expect(document.querySelector('[data-conversation-group-editor="new"]')).toBeTruthy();
+      } finally {
+        act(() => freshRoot.unmount());
+        freshContainer.remove();
+        anchorEl.remove();
+      }
     });
   });
 
@@ -980,23 +1175,76 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
     expect(groupLinks("trip")).not.toContain("c-plain");
   });
 
-  it("does not recolor, rename, or create from an editor after an identical-looking profile replaced its source", async () => {
+  it("keeps edit and new-group editors open across same-scope profile refreshes and rebinds on submit, while closing on scope change or removed target", async () => {
     assistantBody.conversation_groups = twoGroups();
     await renderSidebar();
+
+    // 1) Edit editor survives patchAssistant({}) and refreshAssistant(), then submits against latest groups.
     await editCapsule("planning");
     const field = editor("edit")!.querySelector("input")!;
-    act(() => setInput(field, "retired edit"));
-    // Even a replacement that reuses every field (including the list references) retires the old editor.
+    act(() => setInput(field, "plans"));
     const before = getState().assistant;
     act(() => patchAssistant({}));
     expect(getState().assistant).not.toBe(before);
-    expect(getState().assistant).toEqual(before);
+    expect(editor("edit")).toBeTruthy();
+    expect(editor("edit")?.querySelector("input")?.value).toBe("plans");
+
+    const updatedGroups = [...twoGroups(), { tag: "extra", color: "purple" as const }];
+    assistantBody = { ...assistantBody, settings_revision: "rev-edit", conversation_groups: updatedGroups };
+    await act(async () => { await refreshAssistant(); });
+    await flush();
+    expect(editor("edit")).toBeTruthy();
+    expect(editor("edit")?.querySelector("input")?.value).toBe("plans");
+    await enter(editor("edit")!.querySelector("input")!, "plans");
+    expect(writes.at(-1)).toEqual({ rename: { from: "planning", to: "plans", expected_conversation_groups: updatedGroups } });
+
+    // 2) Edit editor closes immediately when the group being edited is deleted in the background.
+    await editCapsule("trip");
+    expect(editor("edit")).toBeTruthy();
+    assistantBody = { ...assistantBody, settings_revision: "rev-del-group", conversation_groups: [{ tag: "plans", color: "blue" }] };
+    await act(async () => { await refreshAssistant(); });
+    await flush();
     expect(editor("edit")).toBeNull();
+
+    // 3) New-group editor survives refreshAssistant() and submits against latest live groups with a fresh opId.
+    writes.length = 0;
     await openMenu("c-plain");
     await choose(t("conversation-groups.new_group"));
     const create = editor("new")!.querySelector("input")!;
-    act(() => setInput(create, "retired creation"));
+    act(() => setInput(create, "reading"));
+    assistantBody = { ...assistantBody, settings_revision: "rev-new", conversation_groups: [{ tag: "plans", color: "blue" }, { tag: "trip", color: "green" }] };
     await act(async () => { await refreshAssistant(); });
+    await flush();
+    expect(editor("new")).toBeTruthy();
+    expect(editor("new")?.querySelector("input")?.value).toBe("reading");
+    await enter(editor("new")!.querySelector("input")!, "reading");
+    expect(writes).toEqual([{ move: "c-plain", group: "reading", color: "green", expected_conversation_groups: [{ tag: "plans", color: "blue" }, { tag: "trip", color: "green" }] }]);
+
+    // 4) New-group editor closes when the target chat is deleted or archived in the background.
+    writes.length = 0;
+    await openMenu("c-plain");
+    await choose(t("conversation-groups.new_group"));
+    expect(editor("new")).toBeTruthy();
+    assistantBody = { ...assistantBody, settings_revision: "rev-del-chat", conversations: assistantBody.conversations.filter((c) => c.session_id !== "c-plain") };
+    await act(async () => { await refreshAssistant(); });
+    await flush();
+    expect(editor("new")).toBeNull();
+    expect(writes).toEqual([]);
+
+    // 5) Editor closes immediately on login / manager switch (scope retirement) and writes nothing.
+    await openMenu("c-trip");
+    await choose(t("conversation-groups.new_group"));
+    expect(editor("new")).toBeTruthy();
+    await act(async () => { chooseManager("other"); chooseManager(null); await refreshAssistant(); });
+    await flush();
+    expect(editor("new")).toBeNull();
+    expect(writes).toEqual([]);
+
+    await openMenu("c-trip");
+    await choose(t("conversation-groups.new_group"));
+    expect(editor("new")).toBeTruthy();
+    await act(async () => { setPairedToken(getToken()); await refreshAssistant(); });
+    await flush();
     expect(editor("new")).toBeNull();
     expect(writes).toEqual([]);
   });
@@ -1550,6 +1798,83 @@ describe.each([false, true])("Sidebar conversation groups (#25940, derived=%s)",
       // Drag Pinned -> Recent unpins to Recent.
       await drag("c-plan", () => recentHead(), false);
       expect(writes.some((w) => (w as { pin?: string; on?: boolean }).pin === "c-plan" && (w as { on?: boolean }).on === false)).toBe(true);
+    });
+
+    it("reorders multiple pinned chats via pointer drag without leaving opacity-50 stuck on any exit path", async () => {
+      assistantBody.conversation_pins_supported = true;
+      assistantBody.conversation_pins_orthogonal = true;
+      assistantBody.leaders = ["c-more", "c-plan", "c-trip"];
+      assistantBody.pinned_conversations = [
+        { conversation_id: "c-more", machine_id: "hub" },
+        { conversation_id: "c-plan", machine_id: "hub" },
+        { conversation_id: "c-trip", machine_id: "hub" },
+      ];
+      await renderSidebar();
+      const item = (id: string) => host.querySelector<HTMLElement>(`[data-direction-drag-item="${id}"]`)!;
+      const handle = (id: string) => host.querySelector<HTMLElement>(`[data-direction-drag-handle="${id}"]`)!;
+      vi.spyOn(item("c-more"), "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 0, width: 220, height: 32 }));
+      vi.spyOn(item("c-plan"), "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 32, width: 220, height: 32 }));
+      vi.spyOn(item("c-trip"), "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ x: 0, y: 64, width: 220, height: 32 }));
+
+      preloadHoldArrange();
+      await flush();
+
+      // Simulate real browser sequence: pointerdown -> pointermove -> native dragstart (which browser fires on draggable handle) -> pointerup.
+      vi.useFakeTimers();
+      try {
+        act(() => {
+          pointer(row("c-more")!, "pointerdown", 10, 16);
+          under.hit = row("c-trip");
+          pointer(window, "pointermove", 10, 90);
+          handle("c-more").dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }));
+        });
+        expect(item("c-more").hasAttribute("data-direction-dragging")).toBe(false);
+        expect(row("c-more")!.hasAttribute("data-arrange-lifted")).toBe(true);
+        expect(item("c-trip").dataset.arrangeOver).toBe("after");
+        await act(async () => {
+          pointer(window, "pointerup", 10, 90);
+          await vi.advanceTimersByTimeAsync(0);
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+      await flush();
+
+      const orderAfter = [...host.querySelectorAll<HTMLElement>("[data-direction-drag-item]")].map((el) => el.getAttribute("data-direction-drag-item"));
+      expect(orderAfter).toEqual(["c-plan", "c-trip", "c-more"]);
+      expect(host.querySelector("[data-direction-dragging]")).toBeNull();
+      expect(host.querySelector("[data-arrange-lifted]")).toBeNull();
+      expect(host.querySelector("[data-arrange-over]")).toBeNull();
+      expect(document.documentElement.hasAttribute("data-arranging")).toBe(false);
+
+      // Re-press, drag to self / outside / Escape: never leaves dragging or lifted state behind.
+      for (const mode of ["self", "outside", "escape"] as const) {
+        vi.useFakeTimers();
+        try {
+          act(() => {
+            pointer(row("c-plan")!, "pointerdown", 10, 16);
+            under.hit = mode === "self" ? row("c-plan") : mode === "outside" ? document.body : row("c-more");
+            pointer(window, "pointermove", 10, mode === "outside" ? 300 : 90);
+            handle("c-plan").dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }));
+            if (mode === "escape") {
+              window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+            }
+          });
+          await act(async () => {
+            pointer(window, "pointerup", 10, mode === "outside" ? 300 : 90);
+            await vi.advanceTimersByTimeAsync(0);
+          });
+        } finally {
+          vi.useRealTimers();
+        }
+        await flush();
+        expect(host.querySelector("[data-direction-dragging]")).toBeNull();
+        expect(host.querySelector("[data-arrange-lifted]")).toBeNull();
+        expect(host.querySelector("[data-arrange-over]")).toBeNull();
+        expect(document.documentElement.hasAttribute("data-arranging")).toBe(false);
+      }
+      const orderUnchanged = [...host.querySelectorAll<HTMLElement>("[data-direction-drag-item]")].map((el) => el.getAttribute("data-direction-drag-item"));
+      expect(orderUnchanged).toEqual(["c-plan", "c-trip", "c-more"]);
     });
 
     it("keeps a custom group literally named __pinned__ distinct from the Pinned drop target (#45539)", async () => {

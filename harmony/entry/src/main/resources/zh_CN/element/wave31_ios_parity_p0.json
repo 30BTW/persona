@@ -1,0 +1,84 @@
+{
+  "string": [
+    {
+      "name": "perm_offer_launch_failed_next",
+      "value": "要继续：检查这台电脑的启动设置，或让 Persona 换个模型或电脑另开一个新任务。"
+    },
+    {
+      "name": "perm_offer_agent_unknown_next",
+      "value": "要继续：让 Persona 关掉这项只读任务，另开一个新任务，在启动卡上由你确认权限；或者换成 Claude Code 这类它认得的启动器。"
+    },
+    {
+      "name": "perm_offer_agent_settings",
+      "value": "这个 Agent 的权限由它自己的设置决定，Persona 没法在这里替你放行。"
+    },
+    {
+      "name": "perm_offer_new_task_next",
+      "value": "要继续：让 Persona 关掉这项只读任务，另开一个新任务来做。"
+    },
+    {
+      "name": "perm_offer_offline_next",
+      "value": "等它连上后再选这一项。要换电脑，就让 Persona 另开一个新任务。"
+    },
+    {
+      "name": "perm_offer_target_next",
+      "value": "要继续：让 Persona 关掉这项只读任务，另开一个新任务，说清在哪台电脑、哪个文件夹里做。"
+    },
+    {
+      "name": "perm_offer_outdated",
+      "value": "这张卡和任务现在的会话或文件夹对不上了。"
+    },
+    {
+      "name": "perm_offer_outdated_next",
+      "value": "刷新后还是这样，就让 Persona 重新发一张卡。"
+    },
+    {
+      "name": "perm_offer_unverified_next",
+      "value": "请刷新后重试。"
+    },
+    {
+      "name": "screen_warning_delete_files",
+      "value": "无法确认此命令不会删除文件"
+    },
+    {
+      "name": "screen_warning_generic",
+      "value": "Claude Code 对此命令发出警告"
+    },
+    {
+      "name": "screen_show_original",
+      "value": "查看原文"
+    },
+    {
+      "name": "screen_hide_original",
+      "value": "收起原文"
+    },
+    {
+      "name": "screen_countdown_allow",
+      "value": "{time} 后自动允许"
+    },
+    {
+      "name": "screen_countdown_deny",
+      "value": "{time} 后自动拒绝"
+    },
+    {
+      "name": "screen_countdown_expired_allow",
+      "value": "已超时：Claude Code 已允许"
+    },
+    {
+      "name": "screen_countdown_expired_deny",
+      "value": "已超时：Claude Code 已拒绝"
+    },
+    {
+      "name": "interaction_open_to_review",
+      "value": "打开查看"
+    },
+    {
+      "name": "interaction_open_to_fill_in",
+      "value": "打开填写"
+    },
+    {
+      "name": "interaction_review_required_notice",
+      "value": "请在 Persona 中打开完整卡片核对后再允许。"
+    }
+  ]
+}

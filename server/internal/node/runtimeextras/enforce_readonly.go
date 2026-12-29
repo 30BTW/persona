@@ -5,7 +5,6 @@ import (
 	"context"
 	"slices"
 	"sync"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -119,11 +118,6 @@ func LauncherSupports(launcher string, count int, launcherAt func(int) (string, 
 // EnforceReadonlyRequested combines an explicit start request with a sticky read-only binding and a dispatch mark.
 func EnforceReadonlyRequested(explicit, resumeBound, resumeDispatch bool) bool {
 	return explicit || resumeBound || resumeDispatch
-}
-
-// ReadonlyStartDispatch reports whether a start records dispatch-readonly state.
-func ReadonlyStartDispatch(enforce, dispatch, requested bool) bool {
-	return enforce || dispatch || requested
 }
 
 // ReadonlyRuntimeBinding returns the runtime ID that owns an enforced-readonly start.
@@ -434,38 +428,6 @@ func AssistantROLauncherDecision(isAgy bool, helloMain, requested string, suppor
 		return "", supportsAny()
 	}
 	return effective, supportsLauncher(effective)
-}
-
-// ApplyROAssistantAccept merges the assistant-start metadata persisted atomically when the registry accepts a
-// read-only start, preserving any pre-existing binding and metadata.
-func ApplyROAssistantAccept(dispatch *bool, runtimeID *string, sandbox *bool,
-	runtimeAssistant, isMain *bool, launcher, cwd *string,
-	origin *string, originKnown *bool, startedAt *time.Time,
-	incomingRuntimeID string, incomingSandbox bool,
-	main bool, launcherValue, cwdValue, originValue string, originKnownValue bool, now time.Time,
-) bool {
-	changed := ApplyReadonlyStartState(dispatch, runtimeID, sandbox, launcher, cwd,
-		incomingRuntimeID, incomingSandbox, launcherValue, cwdValue, true, true)
-	if runtimeAssistant != nil && !*runtimeAssistant {
-		*runtimeAssistant = true
-		changed = true
-	}
-	if isMain != nil && *isMain != main {
-		*isMain = main
-		changed = true
-	}
-	if originKnown != nil && originKnownValue && !*originKnown {
-		if origin != nil {
-			*origin = originValue
-		}
-		*originKnown = true
-		changed = true
-	}
-	if startedAt != nil && startedAt.IsZero() {
-		*startedAt = now
-		changed = true
-	}
-	return changed
 }
 
 // ReadonlyWriteMode filters the mode a read-only-bound session may persist: default/plan are allowed (plan then

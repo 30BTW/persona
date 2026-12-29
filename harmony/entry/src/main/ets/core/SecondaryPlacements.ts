@@ -1,14 +1,17 @@
 import { harmonyPlacementRows, harmonyPlacementScope, nativeActionOrder, nativePlacementActions, placementResetPatch,
-  placementVisibilityPatch, resolveUIPlacementBuckets, scopedOverride } from './UIPlacementProjection';
+  placementVisibilityPatch, projectUIPlacements, resolveUIPlacementBuckets, scopedOverride } from './UIPlacementProjection';
+import { applyResolvedCountRule, findResolvedRegion, resolveRegionWithFallback } from './UIPlacementResolve';
+import { releasedHarmonyRegion } from './UIPlacementsReleasedGen';
 import type { NativePlacementActions, UIPlacementChoice, UIPlacementFormFactor, UIPlacementOption, UIPlacementRegion,
   UIPlacementRow } from './UIPlacementProjection';
 import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
 import type { UIPlacementEditorStatus } from './UIPlacementReads';
-import type { UIPlacementBucket, UIPlacementID, UIPlacementOp, UIPlacementPatch, UIPlacementTarget, UIPlacementVariantChoices, UIPlacementVisibility } from '../models/UIPlacementsWire';
+import type { UIPlacementBucket, UIPlacementID, UIPlacementOp, UIPlacementPatch, UIPlacementResolvedBucket, UIPlacementResolvedEntry, UIPlacementTarget, UIPlacementVariantChoices, UIPlacementVisibility } from '../models/UIPlacementsWire';
 
-export type SecondaryPlacementGroup = 'sidebar' | 'inbox' | 'tasks' | 'agents' | 'terminal' | 'files';
+export type SecondaryPlacementGroup = 'sidebar' | 'inbox' | 'tasks' | 'agents' | 'terminal' | 'files' | 'headerMenu';
 export type SecondaryPlacementSection = 'sidebarConversations' | 'inboxList' | 'inboxDetail' | 'taskBoard' | 'taskDetail' |
-  'agentDirectory' | 'agentRow' | 'worktree' | 'agentHistory' | 'terminal' | 'filePreview' | 'fileBrowser' | 'workspaceTabs';
+  'agentDirectory' | 'agentRow' | 'worktree' | 'agentHistory' | 'terminal' | 'filePreview' | 'fileBrowser' | 'workspaceTabs' |
+  'headerOverflow' | 'headerActions' | 'sidebarHeader';
 
 interface SecondaryOption extends UIPlacementOption {
   regular?: UIPlacementVisibility;
@@ -24,8 +27,12 @@ interface SecondaryRegion {
 }
 
 function option(id: UIPlacementID, label: string, defaultVisibility: UIPlacementVisibility = 'pinned',
-  regular?: UIPlacementVisibility, compactOnly: boolean = false): SecondaryOption {
-  return { id, label, defaultVisibility, regular, compactOnly };
+  regular?: UIPlacementVisibility, compactOnly: boolean = false,
+  unboundVisibility?: UIPlacementVisibility, visibilityOnly: boolean = false): SecondaryOption {
+  return {
+    id, label, defaultVisibility, regular, compactOnly, unboundVisibility,
+    fixedOrder: visibilityOnly || undefined, visibilityOnly: visibilityOnly || undefined,
+  };
 }
 
 function region(section: SecondaryPlacementSection, group: SecondaryPlacementGroup, id: string, label: string,
@@ -59,6 +66,8 @@ const regions: SecondaryRegion[] = [
   region('taskBoard', 'tasks', 'core/tasks.board-toolbar', 'conversation_layout_task_list', [
     option('core/tasks.board-find', 'search'),
     option('core/tasks.open-detail', 'conversation_layout_open_task'),
+    option('core/tasks.create', 'create', 'hidden', undefined, false, 'pinned', true),
+    option('core/tasks.board-refresh', 'refresh', 'hidden', undefined, false, 'pinned', true),
   ]),
   region('taskDetail', 'tasks', 'core/tasks.detail-toolbar', 'conversation_layout_task_detail', [
     option('core/tasks.done-check', 'todo_complete'),
@@ -66,6 +75,9 @@ const regions: SecondaryRegion[] = [
     option('core/tasks.delete', 'delete'),
     option('core/tasks.open-deliverables', 'conversation_layout_task_links'),
     option('core/tasks.handoff', 'core_tasks_hand_to_agent'),
+    option('core/tasks.external-run', 'core_tasks_external_run', 'hidden', undefined, false, 'more', true),
+    option('core/tasks.add-gate', 'core_tasks_blocker_add', 'hidden', undefined, false, 'more', true),
+    option('core/tasks.mark-seen', 'core_tasks_mark_seen', 'hidden', undefined, false, 'pinned', true),
   ]),
   region('agentDirectory', 'agents', 'core/agents.directory-actions', 'conversation_layout_agent_directory', [
     option('core/agents.directory-search', 'search_sessions', 'more', 'pinned'),
@@ -132,6 +144,16 @@ const regions: SecondaryRegion[] = [
     option('core/files.git-refresh', 'refresh', 'more'),
     option('core/files.git-history', 'session_git_history'),
   ]),
+  region('headerOverflow', 'headerMenu', 'core/conversation.header-overflow', 'conversation_layout_header', [
+    option('core/conversation.review-session', 'session_review_this_work', 'hidden', undefined, false, 'more', true),
+    option('core/conversation.review-session-with', 'session_review_with', 'hidden', undefined, false, 'more', true),
+  ]),
+  region('headerActions', 'headerMenu', 'core/conversation.header-actions', 'conversation_layout_header', [
+    option('core/conversation.screen', 'in_chat_screen_open', 'hidden', undefined, false, 'pinned', true),
+  ]),
+  region('sidebarHeader', 'headerMenu', 'core/navigation.sidebar-header', 'conversation_layout_header', [
+    option('core/navigation.quick-palette', 'quick_palette_title', 'hidden', undefined, false, 'pinned', true),
+  ]),
 ];
 
 function regionFor(section: SecondaryPlacementSection): SecondaryRegion {
@@ -141,7 +163,8 @@ function regionFor(section: SecondaryPlacementSection): SecondaryRegion {
 function optionsFor(value: SecondaryRegion, formFactor: UIPlacementFormFactor): UIPlacementOption[] {
   if (formFactor === 'compact') return value.options;
   return value.options.filter((entry: SecondaryOption) => !entry.compactOnly).map((entry: SecondaryOption) => ({
-    id: entry.id, label: entry.label, defaultVisibility: entry.regular ?? entry.defaultVisibility,
+    ...entry,
+    defaultVisibility: entry.regular ?? entry.defaultVisibility,
   }));
 }
 
@@ -157,10 +180,70 @@ export function compactWorkspacePlacementID(identity: string): string {
   return '';
 }
 
+interface SecondaryProjection {
+  bucket: UIPlacementResolvedBucket;
+  fromServerResolved: boolean;
+}
+
+/** Both content and controls use the host's resolved bucket. Older Hubs and
+ * receipt previews inherit active bindings and valid limits from the accepted layout. */
+function secondaryProjection(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor,
+  region: UIPlacementRegion): SecondaryProjection | undefined {
+  if (!read) return undefined;
+  const released = releasedHarmonyRegion(region.id, formFactor === 'compact' ? 'harmony:compact' : 'harmony:regular');
+  if (!released) return undefined;
+  const scope = released.scope;
+  let fallback: UIPlacementBucket | undefined;
+  if (!findResolvedRegion(read.resolved, scope, region.id)) {
+    fallback = read.effective?.find((bucket: UIPlacementBucket) => bucket?.scope === scope && bucket.region_id === region.id);
+    if (!fallback) {
+      const projected = projectUIPlacements(read.layout, read.recommendation, region, formFactor);
+      if (projected.limit === undefined) return undefined;
+      fallback = projected;
+    }
+  }
+  return resolveRegionWithFallback(read, scope, released, fallback);
+}
+
+export function sidebarRecentLimit(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor): number | undefined {
+  const bucket = secondaryProjection(read, formFactor, regionFor('sidebarConversations').region)?.bucket;
+  return bucket?.count_rule === 'content' ? bucket.limit : undefined;
+}
+
+/** Editors inspect saved visibility. On a page, each toolbar or message row
+ * has its own capacity. Returning an empty mount excludes an unavailable action. */
 export function secondaryPlacementLayout(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor,
-  section: SecondaryPlacementSection): NativePlacementActions {
+  section: SecondaryPlacementSection, mountFor?: (id: UIPlacementID) => string): NativePlacementActions {
   const value = regionFor(section);
-  return nativePlacementActions(read, value.region, formFactor, optionsFor(value, formFactor), false);
+  const layout = nativePlacementActions(read, value.region, formFactor, optionsFor(value, formFactor), false);
+  if (!mountFor) return layout;
+  const resolved = secondaryProjection(read, formFactor, value.region);
+  if (!resolved) return layout;
+  const mounts = new Map<string, Set<UIPlacementID>>();
+  for (const entry of resolved.bucket.entries) {
+    const mount = mountFor(entry.id);
+    if (!mount) continue;
+    let ids = mounts.get(mount);
+    if (!ids) { ids = new Set<UIPlacementID>(); mounts.set(mount, ids); }
+    ids.add(entry.id);
+  }
+  const order: UIPlacementID[] = [];
+  for (const ids of mounts.values()) {
+    const applied = applyResolvedCountRule(resolved.bucket, resolved.fromServerResolved, {
+      isAvailable: (entry: UIPlacementResolvedEntry): boolean => ids.has(entry.id),
+    });
+    for (const entry of applied.entries) layout.visibility.set(entry.id, 'hidden');
+    for (const entry of applied.pinned) {
+      layout.visibility.set(entry.id, 'pinned');
+      order.push(entry.id);
+    }
+    for (const entry of applied.more) {
+      layout.visibility.set(entry.id, 'more');
+      order.push(entry.id);
+    }
+  }
+  layout.orders = [order];
+  return layout;
 }
 
 export function showDirectionBadges(read: UIPlacementRead | undefined, formFactor: UIPlacementFormFactor,

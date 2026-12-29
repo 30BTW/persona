@@ -3,6 +3,7 @@ package persona.core.domain.navigation
 import persona.core.contracts.api.SIDEBAR_GROUPS_MAX
 import persona.core.contracts.api.SIDEBAR_GROUP_TITLE_MAX
 import persona.core.contracts.api.SIDEBAR_PAGES_MAX
+import persona.core.contracts.api.SidebarNavigationState
 import persona.core.contracts.api.SidebarPageGroup
 import persona.core.contracts.api.SidebarPrefs
 import persona.core.contracts.api.canonicalSidebarPageKey
@@ -18,6 +19,25 @@ import kotlin.random.Random
  * (matching `TOP_PAGES` in `web/src/lib/sidebar-pages.ts`).
  */
 val SIDEBAR_TOP_PAGES: Set<String> = emptySet()
+
+// Frozen Android inventory from before visibility v2. Future pages must still opt in.
+private val legacyMain = setOf("home", "inbox", "tasks", "todos")
+private val legacyPages = legacyMain + setOf(
+    "routines", "kb", "health", "terminal", "starred", "messages", "machines", "workspace-board", "settings",
+)
+
+/** Render-only inputs shared by the drawer and organizer. Edits always use the original stored prefs. */
+data class SidebarDisplay(val prefs: SidebarPrefs, val enabled: List<String>, val omitted: List<String>)
+
+fun SidebarNavigationState.sidebarDisplay(): SidebarDisplay {
+    if (!legacySidebar) return SidebarDisplay(prefs, sidebarEnabled, sidebarOmitted)
+    val enabled = (legacyPages + sidebarEnabled).toMutableSet()
+    if (!prefs.needsSidebarOptIn("published")) enabled.add("published")
+    enabled.removeAll(locallyHidden.toSet())
+    // An explicit More placement wins. Assignment and ordering stay with the original groups.
+    val shown = prefs.shown + legacyMain.filterNot { it in prefs.hidden || it in prefs.shown }
+    return SidebarDisplay(prefs.copy(shown = shown), enabled.toList(), sidebarOmitted)
+}
 
 /** Canonical key for the Settings sidebar page (`"settings"` in `/api/v1/navigation`). */
 const val SIDEBAR_SETTINGS_PAGE = "settings"

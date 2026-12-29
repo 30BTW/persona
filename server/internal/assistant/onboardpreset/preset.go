@@ -62,6 +62,30 @@ func validValue(key assistantwire.OnboardPresetKey, value assistantwire.OnboardP
 	}
 }
 
+func validateConditionalChanges(changes []assistantwire.OnboardPresetChange) error {
+	if changes == nil {
+		return fmt.Errorf("%w: changes must be an array", ErrInvalid)
+	}
+	seen := make(map[assistantwire.OnboardPresetKey]bool)
+	for _, change := range changes {
+		if !change.Key.Valid() {
+			return fmt.Errorf("%w: key %q is not whitelisted", ErrInvalid, change.Key)
+		}
+		if seen[change.Key] {
+			return fmt.Errorf("%w: key %q is repeated", ErrInvalid, change.Key)
+		}
+		seen[change.Key] = true
+		if !validConditionalValue(change.Key, change.Before) || !validConditionalValue(change.Key, change.After) {
+			return fmt.Errorf("%w: before and after for key %q must be allowed typed values", ErrInvalid, change.Key)
+		}
+	}
+	return nil
+}
+
+func validConditionalValue(key assistantwire.OnboardPresetKey, value assistantwire.OnboardPresetValue) bool {
+	return value == assistantwire.OnboardPresetUnset() || validValue(key, value)
+}
+
 func resolve(request assistantwire.OnboardPresetRequest) (assistantwire.OnboardPreset, error) {
 	if !request.Preset.Valid() {
 		return assistantwire.OnboardPreset{}, fmt.Errorf("%w: unknown scenario %q", ErrInvalid, request.Preset)

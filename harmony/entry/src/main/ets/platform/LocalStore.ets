@@ -44,6 +44,8 @@ export class LocalStore {
   private static epochs: Map<string, Map<string, number>> = new Map();
   private static pendingPurges: Map<string, Set<string>> = new Map();
   private static openStores: Map<string, Set<LocalStore>> = new Map();
+  private static profilesRevisions: Map<string, number> = new Map();
+  private static pendingProfilesWrites: Map<string, number> = new Map();
   private store: relationalStore.RdbStore | undefined;
   private context: common.Context | undefined;
   private readonly name: string;
@@ -58,6 +60,18 @@ export class LocalStore {
     let epochs = LocalStore.epochs.get(this.name);
     if (!epochs) { epochs = new Map<string, number>(); LocalStore.epochs.set(this.name, epochs); }
     return epochs;
+  }
+  // Unlike the purge epochs, this identity expires when the last handle closes.
+  storageSession(requireOpenHandle: boolean = false): Object | undefined {
+    return requireOpenHandle && !this.store ? undefined : LocalStore.openStores.get(this.name);
+  }
+  // Return this handle while open, or another open handle sharing the same database session.
+  activeHandle(): LocalStore | undefined {
+    if (this.store) return this;
+    const open = LocalStore.openStores.get(this.name);
+    if (!open) return undefined;
+    for (const peer of open) if (peer.store) return peer;
+    return undefined;
   }
   private pendingWrites(): Promise<void> { return LocalStore.writes.get(this.name) || Promise.resolve(); }
   private queue(action: () => Promise<void>): Promise<void> {
@@ -79,6 +93,17 @@ export class LocalStore {
   }
   revision(key: string): number { return this.keyEpoch(key); }
   accepts(key: string, revision: number): boolean { return revision === this.keyEpoch(key) && !this.retiredKey(key); }
+  /** Monotonic process-local counter bumped on enqueue and commit whenever any writer mutates or deletes `profiles` on this database. */
+  profilesWriteRevision(): number { return LocalStore.profilesRevisions.get(this.name) || 0; }
+  hasPendingProfilesWrite(): boolean { return (LocalStore.pendingProfilesWrites.get(this.name) || 0) > 0; }
+  private bumpProfilesWriteRevision(): void {
+    LocalStore.profilesRevisions.set(this.name, (LocalStore.profilesRevisions.get(this.name) || 0) + 1);
+  }
+  private adjustPendingProfilesWrites(delta: number): void {
+    const next = Math.max(0, (LocalStore.pendingProfilesWrites.get(this.name) || 0) + delta);
+    if (next === 0) LocalStore.pendingProfilesWrites.delete(this.name);
+    else LocalStore.pendingProfilesWrites.set(this.name, next);
+  }
   private activeRdbStore(): relationalStore.RdbStore | undefined {
     if (this.store) return this.store;
     const open = LocalStore.openStores.get(this.name);
@@ -159,6 +184,58 @@ export class LocalStore {
     const epoch = this.keyEpoch(key), result = await this.store.querySql('SELECT value FROM client_state WHERE key = ?', [key]);
     try { return epoch === this.keyEpoch(key) && !this.retiredKey(key) && result.goToFirstRow() ? result.getString(0) : ''; } finally { result.close(); }
   }
+  /** Batched read preserving exact per-key epoch & retirement fencing of `get()`. */
+  async getMany(keys: ReadonlyArray<string>): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const store = this.store;
+    if (!store || keys.length === 0) return out;
+    const eligible: string[] = [];
+    const epochs = new Map<string, number>();
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (!key || epochs.has(key) || this.retiredKey(key)) continue;
+      epochs.set(key, this.keyEpoch(key));
+      eligible.push(key);
+    }
+    if (eligible.length === 0) return out;
+    const chunkSize = 200;
+    for (let start = 0; start < eligible.length; start += chunkSize) {
+      if (this.store !== store) {
+        out.clear();
+        return out;
+      }
+      const chunk = eligible.slice(start, start + chunkSize);
+      const placeholders = chunk.map((): string => '?').join(', ');
+      const result = await store.querySql(
+        'SELECT key, value FROM client_state WHERE key IN (' + placeholders + ')',
+        chunk
+      );
+      try {
+        while (result.goToNextRow()) {
+          const key = result.getString(0);
+          const expectedEpoch = epochs.get(key);
+          if (expectedEpoch !== undefined && expectedEpoch === this.keyEpoch(key) && !this.retiredKey(key)) {
+            out.set(key, result.getString(1));
+          }
+        }
+      } finally {
+        result.close();
+      }
+    }
+    if (this.store !== store) {
+      out.clear();
+      return out;
+    }
+    // Revalidate all accumulated keys across chunks so a hub retirement or epoch advance
+    // during a later chunk can never leak stale keys read during an earlier chunk.
+    for (const key of Array.from(out.keys())) {
+      const expectedEpoch = epochs.get(key);
+      if (expectedEpoch === undefined || expectedEpoch !== this.keyEpoch(key) || this.retiredKey(key)) {
+        out.delete(key);
+      }
+    }
+    return out;
+  }
   // Read both rows in one SQLite snapshot, including when the UI and extension use different processes.
   private readSelection(row: relationalStore.ResultSet): ProfileSelection {
     try {
@@ -191,6 +268,14 @@ export class LocalStore {
   async updateRecords(mainKey:string,epoch:number,values:Map<string,string>,deletions:string[],current:()=>boolean,
     expected?:Map<string,string>,unique?:UniqueLocalKey,selection?:ProfileSelectionGuard):Promise<void> {
     const store=this.store;if(!store)throw new Error('cache_unavailable');
+    const changesRegistry = values.has('profiles') || deletions.includes('profiles');
+    if (changesRegistry) {
+      // Bump synchronously on enqueue so any queued external `profiles` write immediately
+      // invalidates no-op write deduplication before the queue drains.
+      this.bumpProfilesWriteRevision();
+      this.adjustPendingProfilesWrites(1);
+    }
+    try {
     await this.queue(async():Promise<void>=>{
       const admitted = (): boolean => {
         if (!current() || !this.accepts(mainKey, epoch)) return false;
@@ -201,7 +286,6 @@ export class LocalStore {
       if (!admitted()) throw new Error('scope_retired');
       await store.beginTransaction();
       try {
-        const changesRegistry = values.has('profiles') || deletions.includes('profiles');
         if (selection || changesRegistry) {
           const prior = this.readSelection(await store.querySql(SELECTION_SQL));
           if (selection && selection.selectionEpoch !== prior.selectionEpoch) throw new Error('scope_retired');
@@ -231,12 +315,16 @@ export class LocalStore {
         for(const key of deletions) await store.executeSql('DELETE FROM client_state WHERE key = ?',[key]);
         const commit = async (): Promise<void> => {
           if (!admitted()) throw new Error('scope_retired');
+          if (changesRegistry) this.bumpProfilesWriteRevision();
           await store.commit();
         };
         if (selection) await selection.commitIfPaired(commit);
         else await commit();
       } catch(error) { await store.rollBack();throw error as Error; }
     });
+    } finally {
+      if (changesRegistry) this.adjustPendingProfilesWrites(-1);
+    }
   }
   async remove(key: string, expectedEpoch: number = this.keyEpoch(key), expectedValue?: string, current?: () => boolean): Promise<void> {
     if (!this.store) {
@@ -341,6 +429,8 @@ export class LocalStore {
       LocalStore.epochs.delete(this.name);
       LocalStore.retired.delete(this.name);
       LocalStore.pendingPurges.delete(this.name);
+      LocalStore.profilesRevisions.delete(this.name);
+      LocalStore.pendingProfilesWrites.delete(this.name);
     }
     try { if (store) await store.close(); }
     catch (error) { throw error as Error; }

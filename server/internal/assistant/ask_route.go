@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/cardreport"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
@@ -39,50 +40,6 @@ var askBusyMax = time.Hour
 // askRemindMax bounds how often a card parked with its task's supervisor (past its last rung) reminds that supervisor,
 var askRemindMax = 3
 
-// askRoute is where a pending card is on its way to the user: the conversations it goes through, nearest first (its
-type askRoute struct {
-	todo     string
-	machine  string   // where its initial rung is (fallback when machines is empty)
-	machines []string // per-rung canonical computer, parallel to ladder
-	ladder   []string
-	step     int
-	routedAt time.Time // when this route began
-	since    time.Time
-	held     time.Time // when it reached this rung: askBusyMax counts from here
-	// maybeTold: a question card restored after a restart. Whether the user was told of it is not kept, so should it
-	maybeTold        bool
-	delivered        bool      // this rung has actually received the card, rather than merely queued its signal
-	deliveryFailedAt time.Time // current rung's relay could not be queued; equal to held, so a new rung clears it
-	inTurn           time.Time // held when this rung was shown the card in its turn (cardShownInTurn): heldAsks leaves it out
-	wakeInFlight     bool      // true while an A2A assistant wake carrying this card in-turn is in flight
-	unattended       bool      // an unattended permission stays held through expiry unless its reviewer fails
-	standaloneUntil  time.Time // when a permission with no open to-do becomes answerable in the app
-	// A card that runs past its last rung goes back to its task's supervisor (reminded) and stays there (parked) until
-	reminded, parked bool
-	reminders        int
-	// onChain: the card climbs the custody chain of the agent that raised it (card_route.go routeOnChain): ladder is
-	onChain bool
-	work    string
-	tasks   []string // onChain: per rung, the A2A task an agent rung is asked on ("" for a conversation)
-}
-
-// shownInTurn says the rung the card waits at was shown it in its turn (cardShownInTurn).
-func (r *askRoute) shownInTurn() bool { return !r.inTurn.IsZero() && r.inTurn.Equal(r.held) }
-func (r *askRoute) at() string {
-	if r == nil || r.step >= len(r.ladder) {
-		return ""
-	}
-	return r.ladder[r.step]
-}
-func (r *askRoute) machineAt() string {
-	if r == nil {
-		return ""
-	}
-	if r.step >= 0 && r.step < len(r.machines) && r.machines[r.step] != "" {
-		return r.machines[r.step]
-	}
-	return r.machine
-}
 func (s *Service) askLadderMachines(ctx context.Context, ladder []string, fallback string) []string {
 	cfg := s.settings(ctx)
 	out := make([]string, len(ladder))
@@ -573,7 +530,7 @@ func (s *Service) routeAsk(ix proto.Interaction) bool {
 		return true
 	}
 	now := time.Now()
-	p.route = &askRoute{todo: todo, machine: home, machines: machines, ladder: ladder, routedAt: now, since: now, held: now}
+	p.route = cardroute.Ask(todo, home, machines, ladder, now)
 	p.ix.Delegating = true
 	s.fleet.mu.Unlock()
 	shown := ix
@@ -608,11 +565,13 @@ func (s *Service) signalAsk(todo, to string, ix proto.Interaction, step int) {
 		go s.askTick(time.Now())
 		return
 	}
+	var held time.Time
 	var machine string
-	held := time.Time{}
 	s.fleet.mu.Lock()
-	if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil && p.route.at() == to {
-		held, machine = p.route.held, p.route.machineAt()
+	if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil {
+		if bound, m, ok := p.route.RelayBinding(to); ok {
+			held, machine = bound, m
+		}
 	}
 	s.fleet.mu.Unlock()
 	if !held.IsZero() {
@@ -644,9 +603,9 @@ func (s *Service) heldAsks(todo, to string) []prompts.SuperviseAsk {
 	s.fleet.mu.Lock()
 	now := time.Now()
 	for _, p := range s.fleet.interactions {
-		if r := p.route; r != nil && r.todo == todo && r.at() == to && !r.shownInTurn() {
+		if r := p.route; r != nil && r.HeldBy(todo, to) {
 			pending := !p.claimed && !p.told && p.answerDelivery.IsOpen()
-			list.Add(p.ix, r.step, r.reminded, pending, now)
+			list.Add(p.ix, r.Step(), r.Reminded(), pending, now)
 		}
 	}
 	s.fleet.mu.Unlock()
@@ -658,7 +617,7 @@ func (s *Service) hasInFlightWakeAsk(todo, to string) bool {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	for _, p := range s.fleet.interactions {
-		if r := p.route; r != nil && !p.claimed && !p.told && r.todo == todo && r.at() == to && r.wakeInFlight {
+		if r := p.route; r != nil && !p.claimed && !p.told && r.WakeInFlightFor(todo, to) {
 			return true
 		}
 	}
@@ -706,20 +665,10 @@ func (s *Service) routedTo(id, self string, main bool) (string, bool) {
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
 	p := s.fleet.interactions[id]
-	if p == nil || p.route == nil || p.claimed || self == p.ix.SessionID || p.route.step >= len(p.route.ladder) {
+	if p == nil || p.route == nil || p.claimed || self == p.ix.SessionID {
 		return "", false
 	}
-	if r := p.route; r.onChain {
-		// Custody decides who answers: the conversation that dispatched the agent, the lead of its space and main (the
-		if main || slices.Contains(r.ladder, self) {
-			return cmp.Or(r.todo, r.work), true
-		}
-		return "", false
-	}
-	if !main && !slices.Contains(p.route.ladder[p.route.step:], self) {
-		return "", false
-	}
-	return p.route.todo, true
+	return p.route.AnswersFrom(self, main)
 }
 
 // askTick moves each card held past askHoldFor one rung up, to the next conversation. The time a card has spent with
@@ -750,23 +699,23 @@ func (s *Service) askTick(now time.Time) {
 			continue
 		}
 		// A rung whose conversation takes no message is passed at once; with none left to go to, the owner decides (#38697).
-		if dead.Has(r.at()) && !cardpolicy.RungLeft(r.step, len(r.ladder), r.onChain, r.parked, func(i int) bool { return dead.Has(r.ladder[i]) }) {
+		if dead.Has(r.At()) && !cardpolicy.RungLeft(r.Step(), r.Len(), r.OnChain(), r.Parked(), func(i int) bool { return dead.Has(r.RungAt(i)) }) {
 			p.ix.Delegate = cardpolicy.WithOwnerReason(p.ix.Delegate, why)
 			if !cardpolicy.InternalQuestion(p.ix) {
-				toOwner[cmp.Or(r.todo, r.work)] = append(toOwner[cmp.Or(r.todo, r.work)], id) // a chain card's task, as routedTo has it
+				toOwner[cmp.Or(r.Todo(), r.Work())] = append(toOwner[cmp.Or(r.Todo(), r.Work())], id) // a chain card's task, as routedTo has it
 				continue
 			}
-			r.standaloneUntil = now // nobody can review it: its hold ends here, below, without a push
+			r.BecomeStandalone(now) // nobody can review it: its hold ends here, below, without a push
 		}
-		if !r.standaloneUntil.IsZero() {
-			if !now.Before(r.standaloneUntil) && now.Before(p.ix.ExpiresAt) {
+		if !r.StandaloneUntil().IsZero() {
+			if !now.Before(r.StandaloneUntil()) && now.Before(p.ix.ExpiresAt) {
 				p.route = nil
 				p.ix.Delegating = false
 				standalone = append(standalone, p.ix)
 			}
 			continue
 		}
-		if len(r.ladder) == 0 {
+		if r.Len() == 0 {
 			if p.ix.Kind == proto.IxScreen {
 				// Terminal questions stay with their supervisor until explicit escalation; never hand to user.
 				continue
@@ -776,58 +725,55 @@ func (s *Service) askTick(now time.Time) {
 				p.ix.Delegating = false
 				rehand = append(rehand, p.ix)
 			} else {
-				toUser[r.todo] = append(toUser[r.todo], id)
+				toUser[r.Todo()] = append(toUser[r.Todo()], id)
 			}
 			continue
 		}
 		ownerOnly := p.ix.Kind == proto.IxPermission || p.ix.Kind == proto.IxPlan
-		release := ownerOnly && !r.parked && r.step+1 < len(r.ladder) && r.needsYouLocked(s)
+		release := ownerOnly && !r.Parked() && r.Step()+1 < r.Len() && s.rungNeedsYouLocked(r)
 		if !release {
 			// cardpolicy pauses a busy rung's hold, and moves an idle, failed or nearly expired undelivered chain
-			shown := r.onChain && r.delivered || !r.onChain && r.shownInTurn()
-			action := cardpolicy.AskCardHold(now, r.held, r.since, p.ix.ExpiresAt, r.onChain, shown, r.busyLocked(s), r.deliveryFailedAt.Equal(r.held), dead.Has(r.at()), askHoldFor, askBusyMax)
+			shown := r.OnChain() && r.Delivered() || !r.OnChain() && r.ShownInTurn()
+			action := cardpolicy.AskCardHold(now, r.Held(), r.Since(), p.ix.ExpiresAt, r.OnChain(), shown, s.rungBusyLocked(r), r.DeliveryFailedAt().Equal(r.Held()), dead.Has(r.At()), askHoldFor, askBusyMax)
 			if action != cardpolicy.HoldMove {
 				if action == cardpolicy.HoldPause {
-					r.since = now
+					r.PauseHold(now)
 				}
 				continue
 			}
 		}
-		if r.onChain {
+		if r.OnChain() {
 			// A chain card climbs one conversation; at the main conversation it waits there. Never the user.
-			from := r.at()
-			if to, machine, step := s.climbChainCardLocked(r, now); to != "" {
-				chained = append(chained, chainUp{ix: p.ix, from: from, to: to, machine: machine, step: step, held: r.held})
+			from := r.At()
+			if to, machine, step := r.ClimbChain(now, askRemindMax); to != "" {
+				chained = append(chained, chainUp{ix: p.ix, from: from, to: to, machine: machine, step: step, held: r.Held()})
 			}
 			continue
 		}
-		if !r.parked && r.step+1 < len(r.ladder) {
-			r.step++
-			r.since, r.held, r.delivered, r.wakeInFlight = now, now, false, false
+		if !r.Parked() && r.Step()+1 < r.Len() {
+			step := r.Step() + 1
+			r.Advance(now)
 			reason := fmt.Sprintf("not handled in %v", askHoldFor)
 			if release {
 				reason = "its supervisor needs the user"
 			}
-			ups = append(ups, up{r.todo, r.at(), p.ix, r.step, reason})
+			ups = append(ups, up{r.Todo(), r.At(), p.ix, step, reason})
 			continue
 		}
 		if !p.ix.Private && cardpolicy.MayBeHardOwnerOnly(p.ix) {
-			r.since, r.held, r.delivered, r.wakeInFlight = now, now, false, false
-			ownerCandidates = append(ownerCandidates, ownerCandidate{id: id, todo: r.todo, ix: p.ix, parked: r.parked})
+			r.ResetRungClock(now)
+			ownerCandidates = append(ownerCandidates, ownerCandidate{id: id, todo: r.Todo(), ix: p.ix, parked: r.Parked()})
 			continue
 		}
-		if r.parked {
-			r.since, r.held = now, now
-			if r.reminders < askRemindMax {
-				r.reminders++
-				reminds = append(reminds, up{r.todo, r.at(), p.ix, r.reminders, ""})
+		if r.Parked() {
+			if r.NoteParkedReminder(now, askRemindMax) {
+				reminds = append(reminds, up{r.Todo(), r.At(), p.ix, r.Reminders(), ""})
 			}
 			continue
 		}
 		// Past its last rung: back to the task's supervisor, not the user, and kept there.
-		r.step, r.reminded, r.parked, r.reminders = 0, true, true, 1
-		r.since, r.held, r.delivered, r.wakeInFlight = now, now, false, false
-		reminds = append(reminds, up{r.todo, r.ladder[0], p.ix, 1, ""})
+		r.ParkAtSupervisor(now)
+		reminds = append(reminds, up{r.Todo(), r.RungAt(0), p.ix, 1, ""})
 	}
 	s.fleet.mu.Unlock()
 	if len(ownerCandidates) > 0 {
@@ -841,16 +787,15 @@ func (s *Service) askTick(now time.Time) {
 				continue
 			}
 			s.fleet.mu.Lock()
-			if p := s.fleet.interactions[c.id]; p != nil && !p.claimed && p.route != nil && len(p.route.ladder) > 0 {
+			if p := s.fleet.interactions[c.id]; p != nil && !p.claimed && p.route != nil && p.route.Len() > 0 {
 				r := p.route
 				if c.parked {
-					if r.reminders < askRemindMax {
-						r.reminders++
-						reminds = append(reminds, up{r.todo, r.at(), p.ix, r.reminders, ""})
+					if r.CountParkedReminder(askRemindMax) {
+						reminds = append(reminds, up{r.Todo(), r.At(), p.ix, r.Reminders(), ""})
 					}
 				} else {
-					r.step, r.reminded, r.parked, r.reminders = 0, true, true, 1
-					reminds = append(reminds, up{r.todo, r.ladder[0], p.ix, 1, ""})
+					r.MarkParkedAtRungZero()
+					reminds = append(reminds, up{r.Todo(), r.RungAt(0), p.ix, 1, ""})
 				}
 			}
 			s.fleet.mu.Unlock()
@@ -883,10 +828,12 @@ func (s *Service) askTick(now time.Time) {
 	}
 }
 
-// needsYouLocked: the published state says the conversation holding the card needs the user itself, so it cannot
-func (r *askRoute) needsYouLocked(s *Service) bool {
-	to := r.at()
-	machine := r.machineAt()
+// rungNeedsYouLocked reports the published state fact for the rung the route waits at: the conversation needs the
+// user itself, so an owner-only permission may release early. The route owns its rung identity; the root reads the
+// session state mark.
+func (s *Service) rungNeedsYouLocked(r *cardroute.Route) bool {
+	to := r.At()
+	machine := r.MachineAt()
 	if to == "" || machine == "" {
 		return false
 	}
@@ -894,10 +841,10 @@ func (r *askRoute) needsYouLocked(s *Service) bool {
 	return ok && mk.State() == proto.StateNeedsYou
 }
 
-// busyLocked: the conversation the card waits with is on a turn now, as the state the apps show it says: it is working
-func (r *askRoute) busyLocked(s *Service) bool {
-	to := r.at()
-	machine := r.machineAt()
+// rungBusyLocked reports the published state fact for the rung the route waits at: it is on a turn now, as the apps show.
+func (s *Service) rungBusyLocked(r *cardroute.Route) bool {
+	to := r.At()
+	machine := r.MachineAt()
 	if to == "" || machine == "" {
 		return false
 	}
@@ -915,7 +862,7 @@ func (s *Service) ringAsks(todo string, ids []string, d *proto.Delegate, esc esc
 		if p == nil || p.claimed || p.told {
 			continue
 		}
-		if p.route != nil && p.route.maybeTold {
+		if p.route != nil && p.route.MaybeTold() {
 			maybeTold[id] = true
 		}
 		p.route = nil
@@ -1011,7 +958,7 @@ func (s *Service) waitingCards(t Todo, terminalOnly bool) []string {
 		if s.devs != nil {
 			mid = s.devs.Canonical(mid)
 		}
-		if p.route != nil && p.route.todo == t.ID || agents[[2]string{mid, p.ix.SessionID}] {
+		if p.route != nil && p.route.Todo() == t.ID || agents[[2]string{mid, p.ix.SessionID}] {
 			ids = append(ids, id)
 		}
 	}
@@ -1151,11 +1098,11 @@ func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d 
 	policy := decisionbrief.ForEscalation(ctx) // Resolve discovery before taking the fleet lock.
 	s.fleet.mu.Lock()
 	p := s.fleet.interactions[id]
-	if self == "" || p == nil || p.claimed || p.told || !p.answerDelivery.IsOpen() || p.route == nil || !time.Now().Before(p.ix.ExpiresAt) || p.ix.SessionID == self || p.route.at() != self {
+	if self == "" || p == nil || p.claimed || p.told || !p.answerDelivery.IsOpen() || p.route == nil || !time.Now().Before(p.ix.ExpiresAt) || p.ix.SessionID == self || !p.route.IsRung(self) {
 		s.fleet.mu.Unlock()
 		return "", fmt.Errorf("interaction %s is not a pending card held by you", id)
 	}
-	if todo := p.route.todo; todo != "" {
+	if todo := p.route.Todo(); todo != "" {
 		s.fleet.mu.Unlock()
 		return "", fmt.Errorf("interaction %s belongs to a task; escalate with todo_id %s", id, todo)
 	}
@@ -1166,7 +1113,7 @@ func (s *Service) escalateStandaloneAsk(ctx context.Context, self, id string, d 
 		s.fleet.mu.Unlock()
 		return "", err
 	}
-	route := *p.route
+	route := p.route.Snapshot()
 	ix := p.ix
 	ix.Delegating, ix.Delegate, ix.PushLevel = false, &d, esc.level
 	if ix.Resumable {

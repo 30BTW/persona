@@ -4,8 +4,10 @@
 package writeboundary
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
@@ -118,8 +120,8 @@ func (b Boundary) CheckTool(name, cwd string, raw json.RawMessage) Decision {
 	} else if kind != "file" {
 		return Decision{}
 	}
-	var input map[string]json.RawMessage
-	if json.Unmarshal(raw, &input) != nil {
+	input, ok := decodeJSONObjectStrict(raw)
+	if !ok {
 		return b.violation("unverified file path", name)
 	}
 	var paths []string
@@ -144,9 +146,47 @@ func (b Boundary) CheckTool(name, cwd string, raw json.RawMessage) Decision {
 	return b.CheckPaths(cwd, paths)
 }
 
+func decodeJSONObjectStrict(raw json.RawMessage) (map[string]json.RawMessage, bool) {
+	if !json.Valid(raw) {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return nil, false
+	}
+	out := make(map[string]json.RawMessage)
+	for dec.More() {
+		k, err := dec.Token()
+		name, ok := k.(string)
+		if err != nil || !ok {
+			return nil, false
+		}
+		var val json.RawMessage
+		if err := dec.Decode(&val); err != nil {
+			return nil, false
+		}
+		lower := strings.ToLower(name)
+		if _, dup := out[lower]; dup {
+			return nil, false
+		}
+		out[lower] = val
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return out, true
+}
+
 func extractApplyPatchPaths(patch string) ([]string, bool) {
-	patch = strings.TrimSpace(patch)
-	lines := strings.Split(strings.ReplaceAll(patch, "\r\n", "\n"), "\n")
+	normalized := strings.ReplaceAll(strings.TrimSpace(patch), "\r\n", "\n")
+	if strings.ContainsAny(normalized, "\r\x00") {
+		return nil, false
+	}
+	lines := strings.Split(normalized, "\n")
 	if len(lines) < 3 || lines[0] != "*** Begin Patch" || lines[len(lines)-1] != "*** End Patch" {
 		return nil, false
 	}
@@ -174,7 +214,7 @@ func collectPaths(input map[string]json.RawMessage, paths *[]string, depth int) 
 	if depth > 8 {
 		return false
 	}
-	for _, field := range []string{"file_path", "filePath", "FilePath", "path", "Path", "notebook_path", "notebookPath", "NotebookPath", "absolute_path", "absolutePath", "AbsolutePath", "target_file", "targetFile", "TargetFile"} {
+	for _, field := range []string{"file_path", "filepath", "path", "notebook_path", "notebookpath", "absolute_path", "absolutepath", "target_file", "targetfile"} {
 		if raw, ok := input[field]; ok {
 			var path string
 			if json.Unmarshal(raw, &path) != nil || path == "" {
@@ -195,8 +235,8 @@ func collectPaths(input map[string]json.RawMessage, paths *[]string, depth int) 
 					*paths = append(*paths, path)
 					continue
 				}
-				var object map[string]json.RawMessage
-				if json.Unmarshal(entry, &object) != nil || !collectPaths(object, paths, depth+1) {
+				object, ok := decodeJSONObjectStrict(entry)
+				if !ok || !collectPaths(object, paths, depth+1) {
 					return false
 				}
 			}

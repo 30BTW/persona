@@ -47,6 +47,7 @@ type app struct {
 	tune   func(*client) // tests: point the client at a fake, change its clock
 
 	placesMu     sync.Mutex
+	usageSaveMu  sync.Mutex // serializes usage.json writes across client generations
 	configPlaces []fixedPlace
 	uiPlaces     []fixedPlace // saved on the page removed in 0.5.0 (places.json), read only
 }

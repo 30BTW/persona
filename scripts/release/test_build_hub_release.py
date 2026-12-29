@@ -414,9 +414,11 @@ class ManagerPackageScopeTests(unittest.TestCase):
                 'import unittest\nclass Sample(unittest.TestCase):\n    pass\n', encoding='utf-8')
             (root / 'scripts/test/test_cli_verifier.py').write_text(
                 '#!/usr/bin/env python3\nimport argparse\n', encoding='utf-8')
+            (root / 'scripts/test/test_helper_fixture.py').write_text(
+                'from unittest import mock\nclass HelperFixture:\n    pass\n', encoding='utf-8')
             (root / 'scripts/node_modules').mkdir(parents=True)
             (root / 'scripts/node_modules/test_ignored.py').write_text(
-                'import unittest\n', encoding='utf-8')
+                'import unittest\nclass Ignored(unittest.TestCase):\n    pass\n', encoding='utf-8')
 
             calls = []
             with patch('sys.argv', ['builder', '--out', str(root / 'out'),
@@ -441,6 +443,18 @@ class ManagerPackageScopeTests(unittest.TestCase):
 
             unittest_stems = [args[-1] for args in calls if '-m' in args and 'unittest' in args]
             self.assertEqual(unittest_stems, ['test_real_suite'])
+
+    def test_is_unittest_suite_matches_ci_discovery_for_real_repository_scripts(self):
+        repo = Path(__file__).resolve().parents[2]
+        ci_spec = importlib.util.spec_from_file_location('ci_python_tests', repo / 'scripts/ci/python-tests.py')
+        ci_mod = importlib.util.module_from_spec(ci_spec)
+        ci_spec.loader.exec_module(ci_mod)
+        support = repo / 'scripts/extensions/test_support.py'
+        self.assertTrue(support.is_file())
+        self.assertFalse(builder.is_unittest_suite(support))
+        for suite in sorted((repo / 'scripts').rglob('test_*.py')):
+            if 'node_modules' not in suite.parts:
+                self.assertEqual(builder.is_unittest_suite(suite), ci_mod.is_suite(suite), str(suite))
 
     def test_write_json_fsyncs_replaces_atomically_and_cleans_temp_on_failure(self):
         with tempfile.TemporaryDirectory() as directory:

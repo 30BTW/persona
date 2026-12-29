@@ -1,14 +1,18 @@
+import { posix } from "node:path";
 import { externalBrowserURL, inHub } from "./urls.js";
 import type { HubAddress } from "./urls.js";
 
-/** Hub Admin: the hub's own `/admin` pages, with their own sign-in (docs/operations/admin.md). Letter case does not
- *  matter, as for the hub's `adminPath`. */
+/** Hub Admin: the hub's own `/admin` pages, with their own sign-in (docs/operations/admin.md). Letter case and
+ *  percent-encoding do not matter, matching the hub's `adminPath` on decoded `r.URL.Path`. */
 export function isHubAdmin(hub: HubAddress, candidate: string): boolean {
   let url: URL;
   try { url = new URL(candidate); } catch { return false; }
   if (!inHub(hub, url)) return false;
-  const path = url.pathname.slice(hub.url.pathname.length).replace(/^\/+/, "").toLowerCase();
-  return path === "admin" || path.startsWith("admin/");
+  const rawRelative = url.pathname.slice(hub.url.pathname.length);
+  let decoded = rawRelative;
+  try { decoded = decodeURIComponent(rawRelative); } catch { /* malformed escape: fall back to raw path */ }
+  const cleaned = posix.normalize(`/${decoded}`).toLowerCase();
+  return cleaned === "/admin" || cleaned.startsWith("/admin/");
 }
 
 /** Where a hub window sends a link of its page (#16992). */
@@ -55,7 +59,7 @@ export interface AdminWindowLike {
   destroy(): void;
   loadURL(url: string): Promise<void>;
   once(event: "closed", listener: () => void): unknown;
-  readonly webContents: { getURL(): string };
+  readonly webContents: { getURL(): string; isDestroyed?(): boolean };
 }
 
 /** A navigation that a later one replaced: no failure of the window. */
@@ -75,10 +79,25 @@ export class AdminWindow<W extends AdminWindowLike> {
     return this.#window && !this.#window.isDestroyed() ? this.#window : undefined;
   }
 
+  #safeURL(target: W): string | undefined {
+    if (target.isDestroyed() || target.webContents.isDestroyed?.()) return undefined;
+    try { return target.webContents.getURL(); } catch { return undefined; }
+  }
+
+  #safeDestroy(target: W): void {
+    try { if (!target.isDestroyed()) target.destroy(); } catch { /* window already torn down */ }
+  }
+
   #startLoad(target: W, url: string): void {
     const seq = ++this.#loadSeq;
     this.#pendingUrl = url;
-    target.loadURL(url).then(
+    let loading: Promise<void>;
+    try {
+      loading = target.loadURL(url);
+    } catch (error) {
+      loading = Promise.reject(error);
+    }
+    loading.then(
       () => {
         if (this.#window === target && this.#loadSeq === seq) this.#pendingUrl = undefined;
       },
@@ -86,7 +105,7 @@ export class AdminWindow<W extends AdminWindowLike> {
         if (this.#window !== target || this.#loadSeq !== seq) return;
         this.#pendingUrl = undefined;
         // A failed load while the window is still hidden leaves no hidden window behind.
-        if (!aborted(error) && !target.isDestroyed() && !target.isVisible()) target.destroy();
+        if (!aborted(error) && !target.isDestroyed() && !target.isVisible()) this.#safeDestroy(target);
       },
     );
   }
@@ -94,11 +113,17 @@ export class AdminWindow<W extends AdminWindowLike> {
   open(url: string): W {
     const open = this.window;
     if (open) {
-      const currentTarget = this.#pendingUrl ?? open.webContents.getURL();
-      if (currentTarget !== url) this.#startLoad(open, url);
-      open.show();
-      open.focus();
-      return open;
+      const currentTarget = open.webContents.isDestroyed?.() ? undefined : (this.#pendingUrl ?? this.#safeURL(open));
+      if (currentTarget !== undefined) {
+        if (currentTarget !== url) this.#startLoad(open, url);
+        if (!open.isDestroyed()) {
+          open.show();
+          open.focus();
+          return open;
+        }
+      } else {
+        this.close();
+      }
     }
     const created = this.create();
     this.#window = created;
@@ -118,6 +143,6 @@ export class AdminWindow<W extends AdminWindowLike> {
     this.#window = undefined;
     this.#pendingUrl = undefined;
     this.#loadSeq++;
-    open?.destroy();
+    if (open) this.#safeDestroy(open);
   }
 }

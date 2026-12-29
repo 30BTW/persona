@@ -168,12 +168,29 @@ The new extension's own ID is `lark`. A same-ID package from the official market
 | Channel `feishu` | The hub. `channel.Reserved` refuses it to every extension. | Keep it reserved. The host lets only the verified successor of the built-in serve it, as `HostManagedTool` does for reserved tool names. | The host serves it again. Conversations, bindings and `feishu-` message IDs never changed. |
 | API prefix `lark` | The hub for `GET /api/v1/lark/raw/documents/read`, or larkx when it runs. larkx also holds the API contribution ID `lark`. | Do not claim it. The host keeps the document route and calls the active implementation. | Nothing to undo. |
 | Connector `larkcli` | The hub. Extensions cannot take it. | Make it transferable, but only to the verified successor. The hub's connector leaves the registry first, and the Inbox source, mutes and archive names stay the same. | `restoreOwnConnector` puts the hub's connector back. |
-| Connector `larksync` | The hub. Extensions cannot take it. | As `larkcli`, and only after the running sync has committed or stopped. | As `larkcli`, and only after the copy back is complete ([Rolling back the sync](#rolling-back-the-sync)). |
+| Connector `larksync` | The hub. Extensions cannot take it. | The registry lets only the verified successor declare it (source rule below); the connector is registered on the extension side only while `lark.sync`'s saved owner is the extension. | The hub's connector is restored when the extension side is stopped, disabled or removed; the copy back completes first ([Rolling back the sync](#rolling-back-the-sync)). |
 | Connector `feishu` | feishu-sidebar | Never claim it. | Nothing to undo. |
 | Connector `lark` | A Lark gateway extension, when one is installed | Never claim it. | Nothing to undo. |
 
 Adding `larkcli` and `larksync` to `MigratableConnectors` is not enough, because that list lets any extension take an ID.
 It also changes how the Inbox reads the source (`isMigrated`), so check that path before the switch.
+
+The reserved-claim rule is one generic registry callback, `HostClaim`, shared by host-managed tools and successor
+connectors: the composition declares the successor extension and connector, and the registry passes the package's
+install source. Only a package compiled into Persona (`builtin`) or an official-market package whose signature was
+verified at preview may claim a reserved connector. A same-id package installed from a local directory, upload,
+remote socket, HTTPS download or a private market is refused in both preview and the install plan. The declaration
+(`lark.sync` capability, extension id, connector id) is supplied by the Lark module through `botport`; the core does
+not hard-code the ids.
+
+Which side provides `larksync` is decided only by the saved owner in `capability_owners`, never by whether the plugin
+process happens to be running. Before the handover the plugin may run to supply tokens while its `larksync` connector
+is not registered and the hub's connector stays in place. `Successor.Start` yields the hub connector and registers the
+plugin's; `Successor.Stop` removes the plugin's and restores the hub's. After a hub restart the extension is started
+and its connector registered only when the saved owner is the extension. While the extension owns the sync, turning
+it off restores the hub's connector: the built-in scheduler sees the extension owner and starts no run, so the frozen
+tables are only readable and the knowledge base's position does not move backwards or duplicate. It cannot be uninstalled
+then ([Keeping the extension](#keeping-the-extension-while-it-has-the-sync)).
 
 ### Old addresses
 
@@ -216,9 +233,15 @@ over the other's messages.
 ### Switching writers
 
 The host stores one owner per capability, `builtin` or `extension`, with a generation that grows by one at every change
-(table `capability_owners`). A capability without a row belongs to the built-in. Only the sync, `lark.sync`, has an owner
-today. `HandOver` and `TakeBack` of the sync service change it (`service_switch.go`). Nothing calls them, and they refuse
-unless the host has a verified successor, which it does not have while the candidate is not registered.
+(table `capability_owners`). A capability without a row belongs to the built-in. While an extension is the owner the row
+also has its public ID (`extension_id`), written and cleared in the transaction that changes the owner. The ID means
+nothing while the built-in is the owner: v0.28.0, which does not know the column, takes the sync back without clearing it.
+An empty ID is refused by the code that writes it, not by a constraint, which would be new to a released table
+([N-1 rules](../operations/n1-compatibility.md#1-migration-gap-rules)).
+
+Only the sync, `lark.sync`, has an owner today. `HandOver` and `TakeBack` of the sync service change it
+(`service_switch.go`). Nothing calls them, and they refuse unless the host has a verified successor, which it does not
+have while the candidate is not registered.
 
 Every write to the sync's tables names the owner and generation its run began under. The database compares them in the
 same transaction and holds the row, so a change of owner waits for a commit under way, and a later one is refused. A run
@@ -285,14 +308,49 @@ The extension's process is stopped and its write access withdrawn first. The hos
 so a process that is still about cannot store anything. How the accounts' runs went is saved to the bindings. Then the
 cursors, the index, the outbox, its sequence and the owner are restored in one transaction, which compares the new tables
 with their source before it ends. The sequence goes on after the extension's last one, which is never behind the
-knowledge base's position. If the transaction does not complete, the sync stays with the extension and is stopped, and the
-owner can try again or let the extension go on. No account has to be authorized again.
+knowledge base's position. If the transaction does not complete, the sync stays with the extension, which is started again
+because it trades the app's tokens. It may have no accounts by then and read nothing. The owner can try again or let the
+extension go on. No account has to be authorized again.
+
+The way back needs the extension switched on. While it is off the request is refused, the owner stays the extension and
+neither side reads.
+
+### Keeping the extension while it has the sync
+
+Only the extension's storage holds what the way back copies. So the registry asks the host before an extension leaves
+(`Registry.MayRemove`), and the rule in `extmgr/syncsucc` refuses for the extension that the saved owner names. It compares
+public IDs and asks for nothing else, so it holds in builds without the Lark module, which have no declaration of a
+successor. The refusal says to give the sync back first. Nothing is given back by itself.
+
+When the owner cannot be read, or the record says an extension without naming it, no extension can be uninstalled until it
+can. The grants of the installed version prove nothing: an upgrade or a rollback can drop `storage.records` and leave the
+records behind.
+
+**Do not register the candidate before there is a proper way for the owner to give the sync back.** Without one an owner
+who switched could neither uninstall the extension nor get the sync back.
+
+| What could take the extension away | What happens while it has the sync |
+| --- | --- |
+| Uninstalling it, keeping or dropping its data: from the app, the command line, the admin UI, with its pack or as a retried operation | Refused. All of them end in `Registry.Uninstall`. A pack's other members may go, and the answer names the one that stayed. |
+| An upgrade that gives it another ID (`replaces` in the market) | Refused. The owner record and the declaration name the old ID, so the way back would not find the extension and the uninstall rule would no longer apply. |
+| A rollback that gives it its earlier ID back | Refused, for the same reason. |
+| Rolling back to the version compiled into Persona, or to an earlier package of the same ID | Allowed. The row, its storage and the saved owner stay, and so does the rule. |
+| Upgrading to another package of the same ID | Allowed, with the same result. A package that may not use the record storage or does not declare the connector cannot sync or be taken back from until a proper version is installed again. |
+| Removing kept data of an earlier installation | Allowed. It never touches the storage of the present one, and is refused while a row of that ID exists. |
+| The market no longer lists it | Nothing. No code removes an installed extension because of the catalog. |
+| A Persona build without the compiled version, or a switched off module | It is not listed or run. Its row and its storage stay. |
+
+A switch and an uninstall at the same moment are not serialized with each other. What starts the switch in a release has
+to hold the manager's package lock (`packageMu`), as installs and uninstalls do.
 
 ### Switching the sync
 
 - **Refused before anything is written:** without a verified successor; while the host still has the App Secret; while an
   account in use reads through a sync app of its own, whose secret the extension does not have; while a run is under way;
-  or when the copy would not leave 128 MiB of the extension's 1 GiB free.
+  when the copy would not leave 128 MiB of the extension's 1 GiB free; or when the token source cannot exchange a fresh
+  tenant token and read bot info again immediately before the copy. That last check uses the same call as choosing the
+  extension as the token source and changes nothing; `attend` and `TakeBack` do not repeat it. On any failure before the
+  owner row is saved, the built-in sync continues unchanged.
 - **The copy is whole:** all cursors, the index and the outbox with their sequences and times. Documents older than a week
   are not offered to the knowledge base again, as the built-in does not either.
 - **It is compared twice:** the extension's records with what was read, and the tables once more in the transaction that
@@ -304,8 +362,13 @@ owner can try again or let the extension go on. No account has to be authorized 
   now" does nothing then, and an account added through a sync app of its own is not read until the way back. After a restart
   of the host the messages stored just before it may go untold, as with a run of the built-in. The host reaches the extension's storage beside the running process, not through its program.
 
-What the host has to add when the candidate is registered: its `Successor`, which starts and stops the verified program,
-binds its storage and moves the connector `larksync` between the two.
+The host-side `Successor` is wired behind the module port: it starts and stops the verified program through the normal
+runtime and `specOf` sandbox, binds its storage to a process or host run, and moves the connector `larksync` between the
+two. The extension candidate itself is still not registered in a production build (`TestLarkCandidateIsNotRegistered`
+and `test_lark_candidate_unpublished.py` stay as they are), so until registration ships `SyncSuccessor` returns "no
+verified extension can take it over". The owner transaction and the source/connector rule live in `db/lark_sync_switch.go`,
+`internal/extension` and `internal/extmgr/syncsucc`; the later inbox and bot handovers reuse the same owner and verified-
+source rule rather than a second implementation.
 
 ### Order of work
 

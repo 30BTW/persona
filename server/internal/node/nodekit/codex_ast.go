@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"mvdan.cc/sh/v3/syntax"
+
+	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // wordMentionsScriptArgs reports whether word contains any $@ or $* parameter expansion anywhere.
@@ -51,7 +53,7 @@ func isPureScriptArgsWord(word *syntax.Word) bool {
 		part = dq.Parts[0]
 	}
 	p, ok := part.(*syntax.ParamExp)
-	return ok && launcherParam(p) && p.Param != nil && (p.Param.Value == "@" || p.Param.Value == "*")
+	return ok && shellcmd.LauncherParam(p) && p.Param != nil && (p.Param.Value == "@" || p.Param.Value == "*")
 }
 
 // ValidateCodexCallForwarding verifies in the shell AST that a Codex invocation has
@@ -67,7 +69,7 @@ func ValidateCodexCallForwarding(argWords []*syntax.Word) bool {
 			return false
 		}
 	}
-	return LauncherQuotedParam(argWords[len(argWords)-1]) == "@"
+	return shellcmd.LauncherQuotedParam(argWords[len(argWords)-1]) == "@"
 }
 
 type codexEvalVal struct {
@@ -204,7 +206,7 @@ func (s *codexASTState) evalWord(word *syntax.Word, assignment, quoted bool) (va
 				out.WriteString(filepath.Base(script.val)) // ${0##*/}
 				continue
 			}
-			if !launcherParam(p) || p.Param == nil {
+			if !shellcmd.LauncherParam(p) || p.Param == nil {
 				unknown()
 				continue
 			}
@@ -860,7 +862,7 @@ func forwardedWrapperHelperPath(path, head, home string) string {
 		return ""
 	}
 	call := launcherSimpleCall(stmts[0])
-	if call == nil || len(call.Args) < 3 || call.Args[0].Lit() != "exec" || LauncherQuotedParam(call.Args[len(call.Args)-1]) != "@" {
+	if call == nil || len(call.Args) < 3 || call.Args[0].Lit() != "exec" || shellcmd.LauncherQuotedParam(call.Args[len(call.Args)-1]) != "@" {
 		return ""
 	}
 	shell := forwardedScriptState{vars: map[string]string{"0": path, "HOME": home}, headSize: 16 << 10}
@@ -2055,30 +2057,6 @@ func ScriptShown(path, home string) string {
 	return path
 }
 
-// AgyWrapperChannelEnv extracts literal Antigravity account channel environment overrides
-// from an audited wrapper script's static env and args.
-func AgyWrapperChannelEnv(branch, envUnknown bool, env map[string]string, args []string) (map[string]string, bool) {
-	if branch || envUnknown || len(env) == 0 {
-		return nil, false
-	}
-	for _, arg := range args {
-		if !isWrapperScriptArgs(arg) && arg != "--dangerously-skip-permissions" {
-			return nil, false
-		}
-	}
-	for key, value := range env {
-		switch key {
-		case "AGY_ACCOUNT", "GEMINI_API_KEY", "GOOGLE_GEMINI_BASE_URL", "PERSONA_AGY_MODEL_PROVIDER":
-		default:
-			return nil, false
-		}
-		if value == "" || strings.ContainsAny(value, "$`") || strings.HasPrefix(value, "~") {
-			return nil, false
-		}
-	}
-	return env, true
-}
-
 // CodexSubcommandShell formats the interactive-shell script that invokes `<launcher> <sub> "$@"`.
 // When launcher is already a quoted or bare absolute executable path, it invokes that path directly
 // with sub and "$@" instead of wrapping a bare `codex` function (which would never match an absolute path).
@@ -2136,27 +2114,6 @@ func DiscoveredCodexPaths(body, bashAliasMark string, bashAliases func(string) s
 		return p, p
 	}
 	return p, ""
-}
-
-// NormalizeWrapperEnv normalizes an env executable path in a wrapper command prefix.
-func NormalizeWrapperEnv(cmd []string, isAssign func(string) bool) []string {
-	words := slices.Clone(cmd)
-	for i, w := range words {
-		if isAssign(w) || w == "exec" || w == "command" || w == "noglob" || w == "nocorrect" || i > 0 && strings.HasPrefix(w, "-") {
-			continue
-		}
-		if filepath.Base(w) != "env" {
-			break
-		}
-		words[i] = "env"
-	}
-	return words
-}
-
-// WrapperEnvOptions reports whether a wrapper command prefix uses env flags not reconstructed statically.
-func WrapperEnvOptions(prefix []string) bool {
-	i := slices.Index(prefix, "env")
-	return i >= 0 && slices.ContainsFunc(prefix[i+1:], func(word string) bool { return strings.HasPrefix(word, "-") && word != "--" })
 }
 
 // SameAnyFile reports whether candidate refers to the same file (lexically or by inode)

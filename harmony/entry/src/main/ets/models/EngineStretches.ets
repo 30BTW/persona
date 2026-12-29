@@ -13,6 +13,7 @@ export interface EarlierStretchesProjection {
   loading: boolean;
   errorAgent: string;
   hasFailures: boolean;
+  sources?: Map<string, TranscriptItem>;
 }
 
 @ObservedV2
@@ -264,13 +265,20 @@ export class EngineStretchesLoader {
       splitBySession.set(leg.sessionId, splitStretches(sourceItems, this.history, leg.sessionId));
     }
 
+    const sources = new Map<string, TranscriptItem>();
     for (let i = 0; i < this.history.length; i++) {
       const leg = this.history[i];
       const stretchItems = splitBySession.get(leg.sessionId)?.get(i) || [];
       if (!stretchItems.length) continue;
+      const prefix = 'stretch:' + String(i) + ':' + leg.sessionId + ':';
+      for (const item of stretchItems) {
+        if (item.id && !sources.has(prefix + item.id)) sources.set(prefix + item.id, item);
+      }
       const projected = projectFn(stretchItems, false, true);
       for (const msg of projected) {
-        msg.id = 'stretch:' + String(i) + ':' + leg.sessionId + ':' + msg.id;
+        msg.id = prefix + msg.id;
+        if (msg.processIds?.length) msg.processIds = msg.processIds.map((id: string): string => prefix + id);
+        if (msg.leadIds?.length) msg.leadIds = msg.leadIds.map((id: string): string => prefix + id);
         msg.historical = true;
         messages.push(msg);
       }
@@ -283,7 +291,8 @@ export class EngineStretchesLoader {
       hasMore,
       loading: this.loading,
       errorAgent: this.errorAgent,
-      hasFailures: this.failedSessions.size > 0
+      hasFailures: this.failedSessions.size > 0,
+      sources
     };
   }
 }

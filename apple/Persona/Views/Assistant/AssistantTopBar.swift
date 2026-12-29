@@ -47,6 +47,8 @@ struct AssistantTopBar: View {
     #if os(iOS)
     @Environment(\.replySpeechContext) private var replySpeechContext
     @State private var renaming: Session?
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @StoredValue(CompactFloatingChromePrefs.enabledKey) private var compactFloatingChrome = CompactFloatingChromePrefs.enabledByDefault
     #endif
     /// In the shell (docs/apple/ios.md「New shell」) the middle is the Assistant | Agents switch; its Assistant opens this bar's menu.
     @Environment(\.shell) private var shell
@@ -297,7 +299,9 @@ struct AssistantTopBar: View {
         #if os(iOS)
         // Each branch is isolated in an `@inline(never)` `AnyView` segment so unoptimized Debug builds never
         // reserve stack slots for all branches simultaneously (`MainPagesStackTests`).
-        if usesPhoneChatHeader {
+        if usesCompactFloatingTopBar {
+            compactFloatingTopBar()
+        } else if usesPhoneChatHeader {
             phoneChatRow()
         } else if shell?.tabBar == true {
             moshiBar(compact: true, drawerEntry: true, shellScaled: true)
@@ -312,6 +316,70 @@ struct AssistantTopBar: View {
         if shell != nil { shellBar } else { classicBar }
         #endif
     }
+
+    #if os(iOS)
+    private var usesCompactFloatingTopBar: Bool {
+        CompactFloatingChromeState.showsAssistantCompactFloatingTopBar(
+            preferenceEnabled: compactFloatingChrome,
+            isCompactWidth: horizontalSizeClass == .compact,
+            sidebarIsColumn: sidebarIsColumn,
+            hasConversationKey: key != nil
+        )
+    }
+
+    /// Minimalist top-left floating Liquid Glass capsule for compact single-screen Persona conversations:
+    /// 1) Sidebar drawer button with waiting badge (+ long-press session actions),
+    /// 2) Context progress ring (taps open Session Info / Context details; offline shows status icon),
+    /// 3) `•••` More menu mounting full `AssistantTopBarMenuView`.
+    /// No `BarFog` and no full-width container so trailing empty space passes touches straight to the transcript.
+    @inline(never) private func compactFloatingTopBar() -> AnyView {
+        let link = model.connection.shown
+        let capsule = CompactFloatingTopCapsule {
+            Button {
+                Haptics.tap()
+                openSidebar()
+            } label: {
+                CompactFloatingTopIconLabel(
+                    symbol: Theme.Icon.sidebarMenu,
+                    font: Theme.Font.secondaryStrong
+                )
+            }
+            .buttonStyle(.plain)
+            .contextMenu {
+                if let key { sessionActions(key) }
+            }
+            .overlay(alignment: .topTrailing) { CompactFloatingWaitingDot() }
+            .accessibilityLabel(String(localized: "Chat History [Shell Components 60636b]"))
+            .accessibilityHint(key == nil ? "" : String(localized: "Touch and hold for conversation actions."))
+            .accessibilityIdentifier("assistant-sidebar-button")
+
+            CompactFloatingSessionContextRing(
+                key: key,
+                connection: link,
+                id: "assistant-top-context"
+            ) {
+                if link != .online {
+                    showLink = true
+                } else {
+                    showInfo = true
+                }
+            }
+
+            Menu { AssistantTopBarMenuView(bar: self, link: link) } label: {
+                CompactFloatingTopIconLabel(symbol: Theme.Icon.more)
+            }
+            .labelOnlyMenu()
+            .accessibilityLabel("More")
+            .accessibilityHint("Knowledge, details, copy directory and chat info")
+            .accessibilityIdentifier("assistant-top-more")
+            .connectionDetails($showLink)
+        }
+        .padding(.leading, max(Theme.Space.m, statusRow.leading))
+        .padding(.top, Self.topInset)
+        .task(id: hint) { await clearHint() }
+        return capsule.stackSegment()
+    }
+    #endif
 
     #if os(iOS)
     static func showsWorkingSubtitle(state: AgentState?, connection: ConnectionStatus.Phase) -> Bool {
@@ -494,7 +562,7 @@ struct AssistantTopBar: View {
         .padding(.trailing, max(Theme.Space.m, statusRow.trailing))
         .padding(.top, Self.topInset)
         .frame(maxWidth: .infinity, minHeight: Self.height, alignment: .top)
-        .barScreenshotBanner(name: ownName, beside: statusRow)
+        .barScreenshotBanner(name: ownName, beside: statusRow, opaqueBackdrop: true)
         .background(alignment: .top) {
             BarFog(solid: nil, fade: Theme.Space.l, opaqueSolid: true)
         }
@@ -1665,23 +1733,42 @@ extension AppModel {
 /// below the safe area's top, then fading out over `fade`, and across the whole width. On iPhone Duo's outer screen
 /// the status bar stands at the side: a fog only as wide as the page stopped beside it, a hard edge (#283).
 private extension View {
-    /// What a screenshot shows of the bar (#9508): the assistant's avatar and `name` (the bar's own for whose page it
-    /// is, #12243), and Persona's repository at the right (#10172), in its row of buttons, down to where the fog starts to fade (the fog under both carries on
-    /// below). Under the bar the page's color with the fog's own over it, so at rest the bar looks as it did; under the
-    /// banner the page's color alone.
+    /// What a screenshot shows of the bar (#9508):
+    /// - On iPhone: keeps the real top bar untouched on screen and in captures, and overlays the compact
+    ///   GitHub mark + `nwverse/persona` centered in the status-bar gap between time and battery in captures only.
+    /// - On iPad (and other non-phone iOS): replaces the bar with the full-width assistant banner in captures.
     /// `beside`: what the bar keeps clear of the status bar in its row, the banner too (#7682).
-    func barScreenshotBanner(name: String, beside: StatusBarRow = .none) -> some View {
-        screenshotBanner(solid: AssistantTopBar.fogSolid, fade: Theme.Space.m) {
-            ZStack {
-                Theme.pageBackground
-                Rectangle().fill(.regularMaterial)
-                Theme.pageBackground.opacity(0.82)
+    @ViewBuilder
+    func barScreenshotBanner(name: String, beside: StatusBarRow = .none, opaqueBackdrop: Bool = false) -> some View {
+        #if os(iOS)
+        if ScreenshotBanner.usesPhoneStatusBarMark {
+            phoneScreenshotStatusBarMark {
+                if opaqueBackdrop {
+                    Theme.pageBackground
+                } else {
+                    ZStack {
+                        Theme.pageBackground
+                        Rectangle().fill(.regularMaterial)
+                        Theme.pageBackground.opacity(0.82)
+                    }
+                }
             }
-        } bannerBackdrop: {
-            Theme.pageBackground
-        } banner: {
-            ScreenshotBannerContent(row: (AssistantTopBar.topInset, Theme.Size.tapTarget), name: name, beside: beside)
+        } else {
+            screenshotBanner(solid: AssistantTopBar.fogSolid, fade: Theme.Space.m) {
+                ZStack {
+                    Theme.pageBackground
+                    Rectangle().fill(.regularMaterial)
+                    Theme.pageBackground.opacity(0.82)
+                }
+            } bannerBackdrop: {
+                Theme.pageBackground
+            } banner: {
+                ScreenshotBannerContent(row: (AssistantTopBar.topInset, Theme.Size.tapTarget), name: name, beside: beside)
+            }
         }
+        #else
+        self
+        #endif
     }
 }
 

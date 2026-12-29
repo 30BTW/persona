@@ -44,6 +44,8 @@ type inFlightWrite struct {
 	done      chan struct{}
 	text      string
 	err       error
+	panicked  bool
+	panicVal  any
 }
 
 func (f *inFlightWrite) matches(key, legacyKey string) bool {
@@ -260,34 +262,46 @@ func (s *writeStore) finishInFlight(id string, flight *inFlightWrite, text strin
 }
 
 func (s *writeStore) waitInFlight(ctx context.Context, flight *inFlightWrite) (string, bool, error) {
-	select {
-	case <-flight.done:
+	return s.waitInFlightWithRole(ctx, flight, false)
+}
+
+func (s *writeStore) waitInFlightWithRole(ctx context.Context, flight *inFlightWrite, isLeader bool) (string, bool, error) {
+	finish := func() (string, bool, error) {
+		if flight.panicked {
+			if isLeader && flight.panicVal != nil {
+				panic(flight.panicVal)
+			}
+			return "", false, flight.err
+		}
 		if flight.err != nil {
 			return "", false, flight.err
 		}
-		return flight.text, true, nil
+		return flight.text, !isLeader, nil
+	}
+	select {
+	case <-flight.done:
+		return finish()
 	default:
 	}
-	s.mu.Lock()
-	onWait := s.onWait
-	s.mu.Unlock()
-	if onWait != nil {
-		onWait()
+	if !isLeader {
+		s.mu.Lock()
+		onWait := s.onWait
+		s.mu.Unlock()
+		if onWait != nil {
+			onWait()
+		}
 	}
 	if ctx == nil {
 		<-flight.done
-		if flight.err != nil {
-			return "", false, flight.err
-		}
-		return flight.text, true, nil
+		return finish()
 	}
 	select {
 	case <-flight.done:
-		if flight.err != nil {
-			return "", false, flight.err
-		}
-		return flight.text, true, nil
+		return finish()
 	case <-ctx.Done():
+		if isLeader {
+			return "", false, fmt.Errorf("Nextcloud change outcome is unknown; inspect it before retrying: %w", ctx.Err())
+		}
 		return "", false, ctx.Err()
 	}
 }
@@ -325,7 +339,7 @@ func (s *writeStore) commitWithKeys(ctx context.Context, id, key, legacyKey stri
 	if text, done, flight, err := s.lookup(id, key, legacyKey); err != nil || done {
 		return text, done, err
 	} else if flight != nil {
-		return s.waitInFlight(ctx, flight)
+		return s.waitInFlightWithRole(ctx, flight, false)
 	}
 	if preflight != nil {
 		if err := preflight(); err != nil {
@@ -342,24 +356,36 @@ func (s *writeStore) commitWithKeys(ctx context.Context, id, key, legacyKey stri
 		return res.text, res.done, err
 	}
 	if !res.owned {
-		return s.waitInFlight(ctx, res.flight)
+		return s.waitInFlightWithRole(ctx, res.flight, false)
 	}
+	go s.runInFlight(id, res.pending, res.flight, fn)
+	return s.waitInFlightWithRole(ctx, res.flight, true)
+}
+
+func (s *writeStore) runInFlight(id string, pending writeReceipt, flight *inFlightWrite, fn func() (string, error)) {
 	finished := false
 	defer func() {
-		if !finished {
-			s.finishInFlight(id, res.flight, "", errors.New("Nextcloud change outcome is unknown; inspect it before retrying"))
+		if r := recover(); r != nil || !finished {
+			s.mu.Lock()
+			if s.inFlight[id] == flight {
+				flight.panicked = true
+				flight.panicVal = r
+				flight.err = errors.New("Nextcloud change outcome is unknown; inspect it before retrying")
+				delete(s.inFlight, id)
+				close(flight.done)
+			}
+			s.mu.Unlock()
 		}
 	}()
 	text, err := fn()
 	if err != nil {
 		outErr := fmt.Errorf("Nextcloud change outcome is unknown; inspect it before retrying: %w", err)
-		s.finishInFlight(id, res.flight, "", outErr)
+		s.finishInFlight(id, flight, "", outErr)
 		finished = true
-		return "", false, outErr
+		return
 	}
-	saved, err := s.complete(id, res.pending, res.flight, text)
+	_, _ = s.complete(id, pending, flight, text)
 	finished = true
-	return saved, false, err
 }
 
 func (s *writeStore) commit(id, key string, fn func() (string, error)) (string, error) {

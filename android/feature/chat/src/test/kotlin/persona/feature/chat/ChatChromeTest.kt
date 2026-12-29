@@ -210,4 +210,13 @@ class ChatChromeTest {
         assertTrue(showChatInterruptAction(foreground.copy(status = "done", state = "idle", backgroundWorking = false)))
         assertTrue(showChatInterruptAction(null))
     }
+
+    @Test fun gitMenuActionKeepsItsTextOnlyAppearanceAndLabelBeforeAdoption() {
+        val source = java.io.File("src/main/kotlin/persona/feature/chat/ChatChrome.kt").readText()
+        // The row must stay text-only: the original construction passes no icon.
+        assertTrue(source.contains("JAction(gitLabel, onClick = it)"))
+        assertFalse(source.contains("JAction(gitLabel, HeaderAction.Git.icon"))
+        // It is still gated by the placement read and visible before adoption.
+        assertTrue(source.contains("more(HeaderAction.Git)"))
+    }
 }

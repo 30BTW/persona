@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -52,9 +53,9 @@ func TestVoiceStartOpensAnEmptyConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	titles, ok := s.conversationTitles()
-	if !ok || titles[sid].title != titleDay(time.Now(), shanghai)+" | "+searchTitle {
-		t.Fatalf("named %q (read: %v)", titles[sid].title, ok)
+	titles, ok := s.titles.Snapshot()
+	if !ok || titles[sid].Title() != titlebook.Day(time.Now(), shanghai)+" | "+searchTitle {
+		t.Fatalf("named %q (read: %v)", titles[sid].Title(), ok)
 	}
 }
 

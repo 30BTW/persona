@@ -91,9 +91,9 @@ describe("Settings › Labs", () => {
       ["project-workspace", "kb-topic-tree"],
       ["assistant-collaboration-workspace", "assistant-covered-by-task", "review-report", "compaction-single-editor"],
       ["assistant-agents-highlights", "terminal-local-output", "workflow-phase-bars"],
-      ["meeting-auto-join", "online-meetings", "health-main-chat", "assistant-health-strength-atlas"],
+      ["meeting-auto-join", "online-meetings", "health-main-chat"],
     ]);
-    expect(host.querySelectorAll("[data-configuration]")).toHaveLength(30);
+    expect(host.querySelectorAll("[data-configuration]")).toHaveLength(29);
     expect(host.querySelectorAll("[data-configuration] h2")).toHaveLength(0);
     expect([...host.querySelectorAll("[data-configuration] h3")].map((heading) => heading.textContent)).toEqual([
       t("settings-labs.visual_answers_group"),
@@ -111,15 +111,18 @@ describe("Settings › Labs", () => {
     // #41320 graduated sidebar_derived_nav and removed its Labs card, one more;
     // #41609 retired health_workspace and health_dashboard after built-in Web Health retirement, two more;
     // #30401 added workflow-phase-bars, one more;
-    // single auto-compaction editor trial added compaction-single-editor, one more.
-    expect(disclosures).toHaveLength(34);
+    // single auto-compaction editor trial added compaction-single-editor, one more;
+    // #47663 graduated health_strength_atlas and removed its Labs card, one fewer.
+    expect(disclosures).toHaveLength(33);
     expect(host.querySelector('[data-settings-group="staged-new-agent-lab"]')).toBeNull();
     expect(host.querySelector('[data-configuration="staged-new-agent"]')).toBeNull();
     expect(host.querySelector('[data-configuration="sidebar-derived-nav"]')).toBeNull();
+    expect(host.querySelector('[data-configuration="assistant-health-strength-atlas"]')).toBeNull();
     expect(host.querySelector('[data-settings-group="health-workspace-lab"]')).toBeNull();
     expect(host.querySelector('[data-settings-group="health-dashboard-lab"]')).toBeNull();
     expect(SEARCH_INDEX.some((group) => group.anchor === "staged-new-agent-lab")).toBe(false);
     expect(SEARCH_INDEX.some((group) => group.anchor === "configuration-sidebar-derived-nav-derived_nav")).toBe(false);
+    expect(SEARCH_INDEX.some((group) => group.anchor === "configuration-assistant-health-strength-atlas-health_strength_atlas")).toBe(false);
     expect(SEARCH_INDEX.some((group) => group.anchor === "health-workspace-lab")).toBe(false);
     expect(SEARCH_INDEX.some((group) => group.anchor === "health-dashboard-lab")).toBe(false);
     expect(disclosures.every((item) => item.querySelector('button[aria-expanded="false"]'))).toBe(true);
@@ -721,42 +724,18 @@ describe("Settings › Labs", () => {
     }
   });
 
-  it("keeps the strength trial off until the default assistant accepts an explicit change", async () => {
-    let enabled = false;
-    const writes: unknown[] = [];
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  it("omits the graduated health_strength_atlas card from Labs even when the server returns the legacy field", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.endsWith("/api/v1/managers")) return Response.json({ ...EXAMPLE_ROSTER, default: "example" });
       if (!url.endsWith("/api/v1/assistant")) return new Response("{}", { status: 404 });
-      const manager = new Headers(init?.headers).get(MANAGER_HEADER);
-      if (manager !== "example") return Response.json({ manager });
-      if (init?.method === "PUT") {
-        const body = JSON.parse(String(init.body));
-        writes.push(body);
-        enabled = body.health_strength_atlas;
-      }
-      return Response.json({ manager, health_strength_atlas: enabled });
+      return Response.json({ manager: "example", health_strength_atlas: true });
     });
     setRosterDefault("example");
     chooseManager("assistant");
     await render();
-    const row = host.querySelector<HTMLElement>('[data-configuration-field="health_strength_atlas"]')!;
-    await click(detailsButton(row));
-    expect([...row.querySelectorAll("dd")].map((detail) => detail.textContent)).toEqual([
-      t("settings-labs.health_strength_atlas_scope"),
-      t("settings-labs.health_strength_atlas_activation"),
-      t("settings-labs.health_strength_atlas_rollback"),
-    ]);
-    const toggle = row.querySelector<HTMLButtonElement>('[role="switch"]')!;
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    await click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    await click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    expect(writes).toEqual([
-      { health_strength_atlas: true, expected_health_strength_atlas: false },
-      { health_strength_atlas: false, expected_health_strength_atlas: true },
-    ]);
+    expect(host.querySelector('[data-configuration="assistant-health-strength-atlas"]')).toBeNull();
+    expect(host.querySelector('[data-configuration-field="health_strength_atlas"]')).toBeNull();
   });
 
   it("previews focused directions and keeps the switch local on an older manager", async () => {

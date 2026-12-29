@@ -56,7 +56,6 @@ func NewCapabilities(manager assistantwire.IntegrationManagerID, input Input, mo
 	}
 	providers := make(map[assistantwire.CapabilityModuleID]assistantwire.IntegrationExtensionRead)
 	programs := make(map[assistantwire.CapabilityModuleID][]Key)
-	voiceOwner := book.owners[Resource(assistantwire.IntegrationKindChannel, "voice")]
 	for _, ext := range input.extensions.values {
 		key := Resource(assistantwire.IntegrationKindExtension, ext.ID)
 		item, ok := c.items[key]
@@ -72,11 +71,8 @@ func NewCapabilities(manager assistantwire.IntegrationManagerID, input Input, mo
 				programs[id] = append(programs[id], key)
 			}
 			current, found := providers[id]
-			// The configured voice registration and the official package can coexist.
-			// Follow the registered channel owner when it provides the module.
-			ownsVoice := id == "voice" && voiceOwner == key
-			currentOwnsVoice := id == "voice" && voiceOwner.id == current.ID
-			if !found || ownsVoice || !currentOwnsVoice && current.Provider.Official && !ext.Provider.Official {
+			// Prefer an active installation. A dormant successor cannot displace a compiled provider.
+			if !found || ext.Provider.Loaded && !current.Provider.Loaded || ext.Provider.Loaded == current.Provider.Loaded && current.Provider.Official && !ext.Provider.Official {
 				providers[id] = ext
 			}
 		}

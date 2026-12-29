@@ -208,10 +208,10 @@ export function fixResult(report: DoctorReport): { text: string; tone: "ok" | "e
  * such route (a plain 404, not the JSON of "unknown machine"). */
 export type DoctorUnavailable = "old-node" | "old-hub" | "offline" | "forbidden" | null;
 
-export function doctorUnavailable(e: { status?: number; message?: string; isJson?: boolean }): DoctorUnavailable {
+export function doctorUnavailable(e: { status?: number; code?: string; message?: string; isJson?: boolean }): DoctorUnavailable {
   if (/unknown method/i.test(e.message ?? "")) return "old-node";
   if (e.status === 404 && e.isJson === false) return "old-hub";
-  if (e.status === 503) return "offline";
+  if (e.code === "machine_offline" || (e.status === 503 && !e.code && /^(?:machine is )?offline$/i.test(e.message ?? ""))) return "offline";
   if (e.status === 403) return "forbidden";
   return null;
 }

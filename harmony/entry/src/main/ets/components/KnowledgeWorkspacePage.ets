@@ -1,4 +1,5 @@
 import { MeetingAttendanceRow } from './MeetingAttendanceRow';
+import { ScrollPerfSession } from '../platform/ScrollPerfSession';
 import { MeetingsBookingModel } from '../models/MeetingsBookingModel';
 import { MeetingsAutoJoinRulesModel } from '../models/MeetingsAutoJoinRulesModel';
 import { MeetingsSessionCoordinator, type MeetingsLifecycleContext } from '../models/MeetingsSessionCoordinator';
@@ -76,6 +77,15 @@ import {
   transcriptRowDisplayText,
   TranscriptViewData
 } from '../core/TranscriptSearch';
+import {
+  activeRecordingRepeatKey,
+  localRecordingRepeatKey,
+  transcriptRowRepeatKey
+} from '../core/KnowledgeRepeatKeys';
+import {
+  DEFAULT_DETAIL_MEMO_CAPACITY,
+  KnowledgeDetailRenderCache
+} from '../core/WorkspaceRenderCache';
 import {
   demoSampleArtifactsForRecording,
   evaluateMeetingLiveArtifactsEvent,
@@ -301,6 +311,8 @@ struct RecordingProfileCard {
       .shadow(PhoneStyle.cardElevation(this.environment.dark)).id('knowledge.summary')
   }
 }
+
+const EMPTY_TRANSCRIPT_MATCH_IDS: ReadonlySet<string> = new Set<string>();
 
 @ComponentV2
 export struct KnowledgeWorkspacePage {
@@ -2459,8 +2471,13 @@ export struct KnowledgeWorkspacePage {
   @Local private activeRecordings: ActiveRecordingsStore = activeRecordingsStore;
   @Local private recordingClockNow: number = Date.now();
   private recordingClockTimer: number = -1;
+  private recordingViewEntered: boolean = false;
+  private releaseRecordingView: (() => void) | undefined = undefined;
   private recordingScroller: Scroller = new Scroller();
   private detailScroller: Scroller = new Scroller();
+  private transcriptScroller: Scroller = new Scroller();
+  private detailRenderCache: KnowledgeDetailRenderCache<TranscriptViewData, ParsedMinutesCitations, MinutesDebateItem, TranscriptRow> =
+    new KnowledgeDetailRenderCache<TranscriptViewData, ParsedMinutesCitations, MinutesDebateItem, TranscriptRow>(DEFAULT_DETAIL_MEMO_CAPACITY);
   @Local private litArtifact: number = -1;
   private litArtifactToken: number = 0;
   @Local private expandedArtifactExcerpts: number[] = [];
@@ -2491,6 +2508,9 @@ export struct KnowledgeWorkspacePage {
   @Local private reviewTargetId: string = '';
   @Local private reviewDraft: ReviewShareDraft = { title: '', markdown: '' };
   private releaseReviewStore: (() => void) | undefined = undefined;
+  private readonly knowledgeScrollPerf: ScrollPerfSession = new ScrollPerfSession('knowledge');
+  private readonly recordingsScrollPerf: ScrollPerfSession = new ScrollPerfSession('recordings');
+  private readonly transcriptScrollPerf: ScrollPerfSession = new ScrollPerfSession('meeting_transcript');
 
   private menuCurrent():boolean { return this.pageAvailable && this.visible && !this.row && (!this.initialKind || this.initialKind === 'meetings'); }
   @Monitor('workspace.tags','workspace.tag','workspace.query','model.profile','model.connected','visible','row','landingMenu')
@@ -2500,6 +2520,26 @@ export struct KnowledgeWorkspacePage {
       this.landingMenu?.bind(this.workspace,()=>this.menuCurrent() && this.model.owns(generation,scope),()=>this.onOpenMap());
     } else this.landingMenu?.clear(this.workspace);
   }
+  private isRecordingViewActive(): boolean {
+    return this.pageAvailable && this.visible && !this.row &&
+      (this.initialKind === 'recordings' || this.workspace.kind === 'recordings');
+  }
+  private releaseRecordingViewReservation(): void {
+    if (!this.recordingViewEntered) return;
+    this.recordingViewEntered = false;
+    const release = this.releaseRecordingView;
+    this.releaseRecordingView = undefined;
+    release?.();
+  }
+  private syncRecordingViewReservation(): void {
+    const active = this.isRecordingViewActive();
+    if (active && !this.recordingViewEntered) {
+      this.recordingViewEntered = true;
+      this.releaseRecordingView = this.activeRecordings.enterRecordingView();
+    } else if (!active && this.recordingViewEntered) {
+      this.releaseRecordingViewReservation();
+    }
+  }
   aboutToAppear(): void {
     this.pageAvailable = true; this.syncMeetingOptions();this.syncLandingMenu(); this.meetingFeaturesChanged(); this.lastVisible = this.visible; this.syncRowBindings(); this.openWorkspace();
     this.releaseReviewStore = this.reviewStore.attach(this.model);
@@ -2507,20 +2547,23 @@ export struct KnowledgeWorkspacePage {
     if (!this.row || this.initialKind === 'recordings') {
       this.activeRecordings.configure(this.model);
     }
+    this.syncRecordingViewReservation();
     this.syncRecordingClockTimer();
     if (this.initialKind === 'recordings' && !this.row) {
       this.loadRecordings().catch(() => undefined);
-      this.activeRecordings.refresh(this.model).catch(() => undefined);
     }
   }
   aboutToDisappear(): void {
+    this.knowledgeScrollPerf.dispose();
+    this.recordingsScrollPerf.dispose();
+    this.transcriptScrollPerf.dispose();
     if (this.releaseReviewStore) {
       this.releaseReviewStore();
       this.releaseReviewStore = undefined;
     }
     if (this.recordingClockTimer !== -1) { clearInterval(this.recordingClockTimer); this.recordingClockTimer = -1; }
     this.landingMenu?.clear(this.workspace);
-    this.pageAvailable=false;this.options().clear(this.recording);this.stopMeetingEvents?.();this.stopMeetingEvents=undefined;
+    this.pageAvailable=false;this.syncRecordingViewReservation();this.detailRenderCache.clear();this.options().clear(this.recording);this.stopMeetingEvents?.();this.stopMeetingEvents=undefined;
     this.stopRecordingArtifactEvents?.(); this.stopRecordingArtifactEvents = undefined;
     this.litArtifactToken++; this.litArtifact = -1;
     this.releaseAllArtifactImages();
@@ -2535,18 +2578,28 @@ export struct KnowledgeWorkspacePage {
     this.metadataSheet=this.workspace.editOpen;
   }
   @Monitor('workspace.editOpen') metadataChanged():void { if (!this.workspace.editOpen) this.metadataSheet=false; }
+  @Monitor('initialKind', 'workspace.kind') recordingKindChanged(): void {
+    this.syncRecordingViewReservation();
+  }
   @Monitor('row') rowChanged(): void {
     this.metadataSheet=false; this.facts.close(); this.removedFacts=''; this.removedFactsOwner=''; this.recordingTools=false; this.transcriptReviewOpen=false; this.transcriptSearchQuery=''; this.transcriptSelectedId=''; this.transcriptBookmarksOnly=false; this.chatInboxDoneShown=false;
     this.resetRecordingArtifactUiState();
     this.syncRecordingArtifactObserver();
-    this.syncRowBindings(); this.openWorkspace();
-  }
-
-  @Monitor('model.profile') profileChanged(): void {
-    this.reviewStore.configure(this.model);
     if (!this.row || this.initialKind === 'recordings') {
       this.activeRecordings.configure(this.model);
     }
+    this.syncRecordingViewReservation();
+    this.syncRowBindings(); this.openWorkspace();
+  }
+
+  @Monitor('model', 'model.profile') profileChanged(): void {
+    this.detailRenderCache.clear();
+    this.reviewStore.configure(this.model);
+    this.releaseRecordingViewReservation();
+    if (!this.row || this.initialKind === 'recordings') {
+      this.activeRecordings.configure(this.model);
+    }
+    this.syncRecordingViewReservation();
     this.options().clear(this.recording);
     this.metadataSheet=false; this.facts.close(); this.removedFacts=''; this.removedFactsOwner=''; this.recordingTools=false; this.transcriptReviewOpen=false; this.transcriptSearchQuery=''; this.transcriptSelectedId=''; this.transcriptBookmarksOnly=false; this.chatInboxDoneShown=false; this.showIgnored=false; this.recordingOpen = false;
     this.resetRecordingArtifactUiState();
@@ -2590,6 +2643,7 @@ export struct KnowledgeWorkspacePage {
         }
       }
     }
+    this.syncRecordingViewReservation();
     this.syncRecordingClockTimer();
     if (becameVisible && this.pageAvailable && !this.row) this.refreshWhenReady();
   }
@@ -2811,11 +2865,28 @@ export struct KnowledgeWorkspacePage {
     if (!isMeaningfulTime(raw, Date.now(), false)) return '';
     return formatLocalDateTime(raw);
   }
+  @Computed get projectRowsBySection(): Map<string, BoundRow<ResourceRow>[]> {
+    const grouped = new Map<string, BoundRow<ResourceRow>[]>();
+    for (let i = 0; i < this.entryRowBindings.length; i++) {
+      const binding = this.entryRowBindings[i];
+      const sec = new KnowledgeListEntry(binding.value).section;
+      let list = grouped.get(sec);
+      if (!list) {
+        list = [];
+        grouped.set(sec, list);
+      }
+      list.push(binding);
+    }
+    return grouped;
+  }
   private projectRows(section: string): BoundRow<ResourceRow>[] {
-    return this.entryRowBindings.filter((binding: BoundRow<ResourceRow>) => new KnowledgeListEntry(binding.value).section === section);
+    return this.projectRowsBySection.get(section) || [];
   }
   @Computed get visibleProjectSections():string[] { return computeVisibleProjectSections((section: string) => this.projectRows(section).length); }
   private visibleLocal(): KnowledgeRecordingEntry[] { return filterVisibleLocalRecordings(this.recording.entries, this.workspace.query); }
+  @Computed get visibleLocalEntries(): KnowledgeRecordingEntry[] { return this.visibleLocal(); }
+  @Computed get demoRecordings(): ResourceRow[] { return this.demoRecordingEntries(); }
+  @Computed get activeOtherRecordings(): ActiveHubRecording[] { return this.otherActiveRecordings(); }
   private tagOptions(): SelectOption[] { return buildTagOptionLabels(this.workspace.tags, tr('knowledge_all_tags')).map((value: string): SelectOption => ({ value: value })); }
 
   @Builder knowledgeFilters() {
@@ -2852,54 +2923,142 @@ export struct KnowledgeWorkspacePage {
       .shadow(PhoneStyle.cardElevation(this.environment.dark))
       .onChange((value:string) => this.workspace.setQuery(value)).id('knowledge.search')
   }
-  @Builder libraryRow(row: ResourceRow, cardSurface: boolean = false) {
-    KnowledgeLibraryRow({row:row, language:this.model.language, symbol:this.kindIcon(row.path), cardSurface:cardSurface, open:():void => {
-      this.workspace.openEntry(row).then((next:ResourceRow) => this.onOpenResource(next)).catch(() => undefined);
-    }})
+  @Builder libraryRowItem(entry: RepeatItem<BoundRow<ResourceRow>>) {
+    KnowledgeLibraryRow({
+      row: entry.item.value,
+      language: this.model.language,
+      symbol: this.kindIcon(entry.item.value.path),
+      cardSurface: this.knowledgeColumns() > 1,
+      open: (): void => {
+        const current = entry.item.value;
+        this.workspace.openEntry(current).then((next: ResourceRow) => this.onOpenResource(next)).catch(() => undefined);
+      }
+    })
   }
-  @Builder searchHit(hit:KnowledgeSearchHit) {
+  @Builder demoRecordingRowItem(entry: RepeatItem<ResourceRow>) {
+    KnowledgeLibraryRow({
+      row: entry.item,
+      language: this.model.language,
+      symbol: this.kindIcon(entry.item.path),
+      cardSurface: true,
+      open: (): void => {
+        const current = entry.item;
+        this.workspace.openEntry(current).then((next: ResourceRow) => this.onOpenResource(next)).catch(() => undefined);
+      }
+    })
+  }
+  @Builder searchHitItem(entry: RepeatItem<BoundRow<KnowledgeSearchHit>>) {
     Column({space:4}) {
-      Text(hit.entry.title || hit.entry.id).fontSize(Tokens.typeSize('cardTitle', this.listCompact()))
+      Text(entry.item.value.entry.title || entry.item.value.entry.id).fontSize(Tokens.typeSize('cardTitle', this.listCompact()))
         .minFontScale(Tokens.typeMinScale('cardTitle')).maxFontScale(Tokens.typeMaxScale('cardTitle')).fontWeight(600).fontColor(Colors.ink).maxLines(2)
-      Text(this.kindLabel(hit.entry.path) + ' · ' + String(hit.count)).fontSize(Tokens.typeSize('label', this.listCompact()))
+      Text(this.kindLabel(entry.item.value.entry.path) + ' · ' + String(entry.item.value.count)).fontSize(Tokens.typeSize('label', this.listCompact()))
         .minFontScale(Tokens.typeMinScale('label')).maxFontScale(Tokens.typeMaxScale('label')).fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
-      ForEach(hit.hits.slice(0,2), (line:string,index:number) => Text(line).fontSize(Tokens.typeSize('secondary', this.listCompact()))
-        .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary)
-        .maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis}), (line:string,index:number) => String(index) + ':' + line)
+      ForEach(entry.item.value.hits.slice(0,2), (line:string,_index:number): void => {
+        Text(line).fontSize(Tokens.typeSize('secondary', this.listCompact()))
+          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary)
+          .maxLines(2).textOverflow({overflow:TextOverflow.Ellipsis})
+      }, (line:string,index:number): string => String(index) + ':' + line)
     }.width('100%').padding(14).alignItems(HorizontalAlign.Start).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
       .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:PhoneStyle.cardRadius})
       .shadow(PhoneStyle.cardElevation(this.environment.dark))
-      .onClick(() => { Haptics.tap(); this.workspace.openEntry(hit.entry).then((next:ResourceRow) => this.onOpenResource(next)).catch(() => undefined); })
-      .id('knowledge.hit.' + hit.entry.path + '.' + hit.entry.id)
+      .onClick(() => {
+        Haptics.tap();
+        const current = entry.item.value.entry;
+        this.workspace.openEntry(current).then((next:ResourceRow) => this.onOpenResource(next)).catch(() => undefined);
+      })
+      .id('knowledge.hit.' + entry.item.value.entry.path + '.' + entry.item.value.entry.id)
   }
   @Builder sectionEntries() {
     if (this.workspace.query.trim()) {
-      ForEach(this.resultRowBindings, (binding:BoundRow<KnowledgeSearchHit>) => {
-        ListItem() { this.searchHit(binding.value) }
-      }, (binding:BoundRow<KnowledgeSearchHit>) => binding.key)
+      Repeat(this.resultRowBindings)
+        .each((entry: RepeatItem<BoundRow<KnowledgeSearchHit>>) => {
+          ListItem() { this.searchHitItem(entry) }
+        })
+        .template('search_hit', (entry: RepeatItem<BoundRow<KnowledgeSearchHit>>) => {
+          ListItem() { this.searchHitItem(entry) }
+        }, { cachedCount: 8 })
+        .templateId((): string => 'search_hit')
+        .key((binding: BoundRow<KnowledgeSearchHit>): string => binding.key)
+        .virtualScroll({
+          totalCount: this.resultRowBindings.length,
+          reusable: true,
+          memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
+        })
     } else {
-      ForEach(this.entryRowBindings, (binding:BoundRow<ResourceRow>) => {
-        ListItem() { this.libraryRow(binding.value) }
-      }, (binding:BoundRow<ResourceRow>) => binding.key)
+      Repeat(this.entryRowBindings)
+        .each((entry: RepeatItem<BoundRow<ResourceRow>>) => {
+          ListItem() { this.libraryRowItem(entry) }
+        })
+        .template('library_row', (entry: RepeatItem<BoundRow<ResourceRow>>) => {
+          ListItem() { this.libraryRowItem(entry) }
+        }, { cachedCount: 8 })
+        .templateId((): string => 'library_row')
+        .key((binding: BoundRow<ResourceRow>): string => binding.key)
+        .virtualScroll({
+          totalCount: this.entryRowBindings.length,
+          reusable: true,
+          memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
+        })
     }
   }
+  @Builder listStatusHeader() {
+    Column() {
+      if (this.workspace.error) {
+        Row({space:8}) {
+          Text(tr(this.workspace.error)).fontSize(Tokens.typeSize('secondary', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary).layoutWeight(1)
+          Button(tr('retry'),{buttonStyle:ButtonStyleMode.TEXTUAL})
+            .fontSize(Tokens.typeSize('buttonSecondary', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .constraintSize({minHeight:Tokens.controlBar}).fontColor(Colors.link).onClick(() => this.workspace.refresh()).id('knowledge.retry')
+        }.width('100%').padding(10)
+      }
+      if (this.workspace.loading && !this.workspace.entries.length && !this.workspace.results.length) {
+        LoadingProgress().width(26).height(26).margin(10)
+      }
+      if (!this.workspace.loading && !this.workspace.error && (this.initialKind !== 'recordings' || !this.visibleLocal().length) && (this.workspace.query.trim() ? !this.workspace.results.length : !this.workspace.entries.length)) {
+        Text(tr(this.workspace.query.trim() ? 'knowledge_no_results' : this.workspace.kind === 'recordings' ? 'phone_read_only_recording' : 'knowledge_empty'))
+          .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary).padding(10).width('100%')
+      }
+    }.width('100%').alignItems(HorizontalAlign.Start)
+  }
   @Builder listStatus() {
-    if (this.workspace.error) ListItem() {
-      Row({space:8}) {
-        Text(tr(this.workspace.error)).fontSize(Tokens.typeSize('secondary', this.listCompact()))
-          .minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary')).fontColor(Colors.secondary).layoutWeight(1)
-        Button(tr('retry'),{buttonStyle:ButtonStyleMode.TEXTUAL})
-          .fontSize(Tokens.typeSize('buttonSecondary', this.listCompact()))
-          .minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-          .constraintSize({minHeight:Tokens.controlBar}).fontColor(Colors.link).onClick(() => this.workspace.refresh()).id('knowledge.retry')
-      }.width('100%').padding(10)
+    if (this.workspace.error ||
+      (this.workspace.loading && !this.workspace.entries.length && !this.workspace.results.length) ||
+      (!this.workspace.loading && !this.workspace.error && (this.initialKind !== 'recordings' || !this.visibleLocal().length) &&
+        (this.workspace.query.trim() ? !this.workspace.results.length : !this.workspace.entries.length))) {
+      ListItemGroup({ header: () => this.listStatusHeader() }) {}
     }
-    if (this.workspace.loading && !this.workspace.entries.length && !this.workspace.results.length)
-      ListItem() { LoadingProgress().width(26).height(26).margin(10) }
-    if (!this.workspace.loading && !this.workspace.error && (this.initialKind !== 'recordings' || !this.visibleLocal().length) && (this.workspace.query.trim() ? !this.workspace.results.length : !this.workspace.entries.length))
-      ListItem() { Text(tr(this.workspace.query.trim() ? 'knowledge_no_results' : this.workspace.kind === 'recordings' ? 'phone_read_only_recording' : 'knowledge_empty'))
-        .fontSize(Tokens.typeSize('secondary', this.listCompact())).minFontScale(Tokens.typeMinScale('secondary')).maxFontScale(Tokens.typeMaxScale('secondary'))
-        .fontColor(Colors.secondary).padding(10) }
+  }
+  @Builder trashOpenButtonRow() {
+    Button({ type: ButtonType.Normal }) {
+      Row({ space: Tokens.spaceS }) {
+        SymbolGlyph($r('sys.symbol.trash')).fontSize('16vp').fontColor([Colors.secondary]).accessibilityLevel('no')
+        Text(tr('kb_trash_title'))
+          .fontSize(Tokens.typeSize('secondary', this.listCompact()))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .fontColor(Colors.secondary)
+          .layoutWeight(1)
+          .textAlign(TextAlign.Start)
+        SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.tertiary]).accessibilityLevel('no')
+      }
+      .width('100%')
+      .constraintSize({ minHeight: Tokens.touch })
+      .padding({ left: Tokens.page, right: Tokens.page })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding(0)
+    .backgroundColor(Colors.surface)
+    .borderRadius(PhoneStyle.cardRadius)
+    .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
+    .shadow(PhoneStyle.cardElevation(this.environment.dark))
+    .clip(true)
+    .accessibilityText(tr('kb_trash_title'))
+    .onClick(() => { Haptics.tap(); this.trashSheetOpen = true; })
+    .id('knowledge.trash.open')
   }
   @Builder kindGlyph(kind: string, metrics: KindSymbolMetrics) {
     Stack({alignContent:Alignment.Center}) {
@@ -3017,28 +3176,53 @@ export struct KnowledgeWorkspacePage {
       }
       Refresh({ refreshing: $$this.refreshing }) { List() {
         this.listStatus()
-        if (!this.workspace.query.trim() && !isProjectListMode(this.workspace.kind, this.workspace.query) && this.entryRowBindings.length) ListItem() {
-          this.libraryHeading(this.workspace.tag ? '#' + this.workspace.tag : tr('all'),this.workspace.entries.length,'all')
+        if (!this.workspace.query.trim() && !isProjectListMode(this.workspace.kind, this.workspace.query) && this.entryRowBindings.length) {
+          ListItemGroup({ header: () => this.libraryHeading(this.workspace.tag ? '#' + this.workspace.tag : tr('all'), this.workspace.entries.length, 'all') }) {}
         }
         if (isProjectListMode(this.workspace.kind, this.workspace.query)) {
           ForEach(this.visibleProjectSections, (section: string) => {
-            ListItem() {
-              this.libraryHeading(tr(knowledgeSectionLabelKey(section, this.projectRows('focus').length > 0)),this.projectRows(section).length,section)
-            }.margin({top:section===this.visibleProjectSections[0] ? 0 : 17.33})
+            ListItemGroup({
+              header: () => this.libraryHeading(
+                tr(knowledgeSectionLabelKey(section, this.projectRows('focus').length > 0)),
+                this.projectRows(section).length,
+                section
+              )
+            }) {}
+              .margin({ top: section === this.visibleProjectSections[0] ? 0 : 17.33 })
             if (section !== 'ignored' || this.showIgnored) {
               if (this.knowledgeColumns() > 1) {
-                ListItem() {
-                  GridRow({columns:this.knowledgeColumns(),gutter:{x:workspaceGridGutter(this.knowledgeColumns()),y:workspaceGridGutter(this.knowledgeColumns())}}) {
-                    ForEach(this.projectRows(section), (binding: BoundRow<ResourceRow>) => {
-                      GridCol({span:1}) { this.libraryRow(binding.value, true) }
-                    }, (binding: BoundRow<ResourceRow>) => binding.key)
-                  }.width('100%')
+                ListItemGroup({ space: workspaceGridGutter(this.knowledgeColumns()) }) {
+                  Repeat(this.projectRows(section))
+                    .each((entry: RepeatItem<BoundRow<ResourceRow>>) => {
+                      ListItem() { this.libraryRowItem(entry) }
+                    })
+                    .template('project_card', (entry: RepeatItem<BoundRow<ResourceRow>>) => {
+                      ListItem() { this.libraryRowItem(entry) }
+                    }, { cachedCount: 8 })
+                    .templateId((): string => 'project_card')
+                    .key((binding: BoundRow<ResourceRow>): string => binding.key)
+                    .virtualScroll({
+                      totalCount: this.projectRows(section).length,
+                      reusable: true,
+                      memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
+                    })
                 }
               } else {
                 ListItemGroup() {
-                  ForEach(this.projectRows(section), (binding: BoundRow<ResourceRow>) => {
-                    ListItem() { this.libraryRow(binding.value) }
-                  }, (binding: BoundRow<ResourceRow>) => binding.key)
+                  Repeat(this.projectRows(section))
+                    .each((entry: RepeatItem<BoundRow<ResourceRow>>) => {
+                      ListItem() { this.libraryRowItem(entry) }
+                    })
+                    .template('project_row', (entry: RepeatItem<BoundRow<ResourceRow>>) => {
+                      ListItem() { this.libraryRowItem(entry) }
+                    }, { cachedCount: 8 })
+                    .templateId((): string => 'project_row')
+                    .key((binding: BoundRow<ResourceRow>): string => binding.key)
+                    .virtualScroll({
+                      totalCount: this.projectRows(section).length,
+                      reusable: true,
+                      memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
+                    })
                 }.divider({strokeWidth:0.5,color:Colors.divider,startMargin:68,endMargin:20}).backgroundColor(Colors.surface).borderRadius(PhoneStyle.cardRadius)
                   .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:PhoneStyle.cardRadius})
                   .shadow(PhoneStyle.cardElevation(this.environment.dark)).clip(true)
@@ -3047,18 +3231,8 @@ export struct KnowledgeWorkspacePage {
           }, (section: string) => section)
         } else if (this.entryRowBindings.length || this.resultRowBindings.length) {
           if (this.knowledgeColumns() > 1) {
-            ListItem() {
-              GridRow({columns:this.knowledgeColumns(),gutter:{x:workspaceGridGutter(this.knowledgeColumns()),y:workspaceGridGutter(this.knowledgeColumns())}}) {
-                if (this.workspace.query.trim()) {
-                  ForEach(this.resultRowBindings, (binding:BoundRow<KnowledgeSearchHit>) => {
-                    GridCol({span:1}) { this.searchHit(binding.value) }
-                  }, (binding:BoundRow<KnowledgeSearchHit>) => binding.key)
-                } else {
-                  ForEach(this.entryRowBindings, (binding:BoundRow<ResourceRow>) => {
-                    GridCol({span:1}) { this.libraryRow(binding.value, true) }
-                  }, (binding:BoundRow<ResourceRow>) => binding.key)
-                }
-              }.width('100%')
+            ListItemGroup({ space: workspaceGridGutter(this.knowledgeColumns()) }) {
+              this.sectionEntries()
             }
           } else {
             ListItemGroup() {
@@ -3071,38 +3245,14 @@ export struct KnowledgeWorkspacePage {
         }
 
         if (this.initialKind !== 'recordings' && this.workspace.kind === 'projects' && !this.workspace.query.trim()) {
-          ListItem() {
-            Button({ type: ButtonType.Normal }) {
-              Row({ space: Tokens.spaceS }) {
-                SymbolGlyph($r('sys.symbol.trash')).fontSize('16vp').fontColor([Colors.secondary]).accessibilityLevel('no')
-                Text(tr('kb_trash_title'))
-                  .fontSize(Tokens.typeSize('secondary', this.listCompact()))
-                  .minFontScale(Tokens.typeMinScale('secondary'))
-                  .maxFontScale(Tokens.typeMaxScale('secondary'))
-                  .fontColor(Colors.secondary)
-                  .layoutWeight(1)
-                  .textAlign(TextAlign.Start)
-                SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.tertiary]).accessibilityLevel('no')
-              }
-              .width('100%')
-              .constraintSize({ minHeight: Tokens.touch })
-              .padding({ left: Tokens.page, right: Tokens.page })
-              .alignItems(VerticalAlign.Center)
-            }
-            .width('100%')
-            .padding(0)
-            .backgroundColor(Colors.surface)
-            .borderRadius(PhoneStyle.cardRadius)
-            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
-            .shadow(PhoneStyle.cardElevation(this.environment.dark))
-            .clip(true)
-            .accessibilityText(tr('kb_trash_title'))
-            .onClick(() => { Haptics.tap(); this.trashSheetOpen = true; })
-            .id('knowledge.trash.open')
-          }.margin({ top: Tokens.spaceM })
+          ListItemGroup({ header: () => this.trashOpenButtonRow() }) {}
+            .margin({ top: Tokens.spaceM })
         }
 
-      }.cachedCount(5).scrollBar(BarState.Off).contentEndOffset(36).width('100%').height('100%') }.onRefreshing(() => {
+      }.cachedCount(5).lanes(this.knowledgeColumns(), workspaceGridGutter(this.knowledgeColumns())).scrollBar(BarState.Off).contentEndOffset(36).width('100%').height('100%')
+        .onScrollStart(() => { this.knowledgeScrollPerf.onScrollStart(); })
+        .onScrollIndex(() => { this.knowledgeScrollPerf.onScrollActivity(); })
+        .onScrollStop(() => { this.knowledgeScrollPerf.onScrollStop(); }) }.onRefreshing(() => {
         this.workspace.refresh().finally(() => { this.refreshing=false; });
       }).layoutWeight(1).width('100%').id('knowledge.entries')
       Column() {}
@@ -3272,81 +3422,55 @@ export struct KnowledgeWorkspacePage {
             .fontSize(Tokens.typeSize('caption', this.listCompact())).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
             .lineHeight(String(this.recordingMetric(15.7,22.5))+'vp').fontColor(Colors.secondary).padding({left:20,right:20,top:7,bottom:7})
         }
-        ForEach(this.otherActiveRecordings(), (activeItem: ActiveHubRecording) => {
-          ListItem() {
-            Row({ space: 10 }) {
-              NeedsYouPulseDot({ dotSize: 8, tint: Colors.danger, surface: Colors.surface, bordered: false })
-              Column({ space: 2 }) {
-                Text(tr('supervision_meeting_now_on').replace('{device}', tr(recordingDeviceLabelKey(activeItem.device))))
-                  .fontSize(Tokens.typeSize('bodyUi', this.listCompact()))
-                  .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                  .fontWeight(600).fontColor(Colors.ink).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-                Text([activeItem.name || tr('knowledge_kind_meetings'), formatElapsedRecordingClock(activeItem.startedAtMs, this.recordingClockNow)].filter((s: string) => !!s).join(' · '))
-                  .fontSize(Tokens.typeSize('caption', this.listCompact()))
-                  .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontFeature(Tokens.tabularNumerals)
-                  .fontColor(Colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              if (this.activeRecordings.isStopping(activeItem.id)) {
-                Text(tr('supervision_meeting_stopping'))
-                  .fontSize(Tokens.typeSize('caption', this.listCompact()))
-                  .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontColor(Colors.secondary)
-                  .id('recordings.active.stopping.' + activeItem.id)
-              } else {
-                Button(tr('supervision_meeting_stop'), { type: ButtonType.Capsule })
-                  .constraintSize({ minHeight: Tokens.controlCompact })
-                  .padding({ left: 12, right: 12 })
-                  .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
-                  .fontSize(Tokens.typeSize('buttonSecondary', this.listCompact()))
-                  .minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
-                  .fontColor(Colors.danger)
-                  .backgroundColor(Colors.dangerWash)
-                  .onClick(() => {
-                    Haptics.attention();
-                    this.confirmStopActiveRecording(activeItem);
-                  })
-                  .id('recordings.active.stop.' + activeItem.id)
-              }
-            }
-            .width('100%')
-            .padding(14)
-            .borderRadius(PhoneStyle.cardRadius)
-            .backgroundColor(Colors.surface)
-            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
-            .shadow(PhoneStyle.cardElevation(this.environment.dark))
-            .id('recordings.active.' + activeItem.id)
-          }.margin({ top: 10 })
-        }, (activeItem: ActiveHubRecording) => activeItem.id + ':' + activeItem.name + ':' + (this.activeRecordings.isStopping(activeItem.id) ? '1' : '0'))
+        Repeat(this.activeOtherRecordings)
+          .each((entry: RepeatItem<ActiveHubRecording>) => {
+            this.activeRecordingListItem(entry)
+          })
+          .template('active_recording', (entry: RepeatItem<ActiveHubRecording>) => {
+            this.activeRecordingListItem(entry)
+          }, { cachedCount: 4 })
+          .templateId((): string => 'active_recording')
+          .key((activeItem: ActiveHubRecording): string => activeRecordingRepeatKey(activeItem, this.activeRecordings.isStopping(activeItem.id)))
+          .virtualScroll({
+            totalCount: this.activeOtherRecordings.length,
+            reusable: true,
+            memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
+          })
         if (this.meetingsBooking.isAvailable(this.model)) ListItem() {
           this.meetingsBookingInteractivePanel()
         }.margin({ top: 18 })
-        if (this.visibleLocal().length) ListItem() { PhoneSectionTitle({text:tr('phone_record_local'),trailing:String(this.visibleLocal().length)}) }.margin({top:18})
-        ForEach(this.visibleLocal(), (entry:KnowledgeRecordingEntry) => {
-          ListItem() {
-            Row({space:10}) {
-              SymbolGlyph($r('sys.symbol.mic')).fontSize('19vp').fontColor([Colors.danger])
-              Column({space:3}) {
-                Text(entry.title || this.localDate(entry.startedAt))
-                  .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
-                  .fontWeight(FontWeight.Medium).fontColor(Colors.ink).maxLines(2)
-                Text(this.clock(entry.duration) + ' · ' + this.localDate(entry.startedAt))
-                  .fontSize(Tokens.typeSize('caption', this.listCompact())).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
-                  .fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
-              }.layoutWeight(1).alignItems(HorizontalAlign.Start)
-              SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
-            }.width('100%').padding(14).borderRadius(PhoneStyle.cardRadius).backgroundColor(Colors.surface)
-              .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:PhoneStyle.cardRadius})
-              .shadow(PhoneStyle.cardElevation(this.environment.dark))
-              .onClick(() => { Haptics.tap(); this.openRecording(entry.id); }).id('recordings.local.' + entry.id)
-          }.margin({top:10})
-        }, (entry:KnowledgeRecordingEntry) => entry.id + ':' + entry.title + ':' + String(entry.duration) + ':' + entry.uploadState + ':' + entry.transcriptionState)
-        if (this.demoRecordingEntries().length > 0) ListItem() {
-          PhoneSectionTitle({ text: tr('knowledge_kind_recordings'), trailing: String(this.demoRecordingEntries().length) })
+        if (this.visibleLocalEntries.length) ListItem() { PhoneSectionTitle({text:tr('phone_record_local'),trailing:String(this.visibleLocalEntries.length)}) }.margin({top:18})
+        Repeat(this.visibleLocalEntries)
+          .each((entry: RepeatItem<KnowledgeRecordingEntry>) => {
+            this.localRecordingListItem(entry)
+          })
+          .template('local_recording', (entry: RepeatItem<KnowledgeRecordingEntry>) => {
+            this.localRecordingListItem(entry)
+          }, { cachedCount: 6 })
+          .templateId((): string => 'local_recording')
+          .key((entry: KnowledgeRecordingEntry): string => localRecordingRepeatKey(entry.id, entry.title, entry.duration, entry.startedAt, entry.endedAt, entry.captureState, entry.transcriptionState, entry.uploadState, entry.serverStatus, entry.revision))
+          .virtualScroll({
+            totalCount: this.visibleLocalEntries.length,
+            reusable: true,
+            memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
+          })
+        if (this.demoRecordings.length > 0) ListItem() {
+          PhoneSectionTitle({ text: tr('knowledge_kind_recordings'), trailing: String(this.demoRecordings.length) })
         }.margin({ top: 18 })
-        ForEach(this.demoRecordingEntries(), (entry: ResourceRow) => {
-          ListItem() { this.libraryRow(entry, true) }.margin({ top: 10 })
-        }, (entry: ResourceRow) => entry.key())
+        Repeat(this.demoRecordings)
+          .each((entry: RepeatItem<ResourceRow>) => {
+            ListItem() { this.demoRecordingRowItem(entry) }.margin({ top: 10 })
+          })
+          .template('demo_recording', (entry: RepeatItem<ResourceRow>) => {
+            ListItem() { this.demoRecordingRowItem(entry) }.margin({ top: 10 })
+          }, { cachedCount: 6 })
+          .templateId((): string => 'demo_recording')
+          .key((entry: ResourceRow): string => entry.key())
+          .virtualScroll({
+            totalCount: this.demoRecordings.length,
+            reusable: true,
+            memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
+          })
         if (!this.workspace.query.trim()) ListItem() {
           Row({space:12}) {
             PhoneOutlineIcon({name:'books',iconScale:this.recordingMetric(1,1.33),color:Colors.link})
@@ -3357,7 +3481,10 @@ export struct KnowledgeWorkspacePage {
             .shadow(PhoneStyle.cardElevation(this.environment.dark))
             .onClick(() => { Haptics.tap(); this.onAllMeetings(); }).id('recordings.all')
         }.margin({top:18})
-      }.cachedCount(5).width('100%').height('100%').contentStartOffset(35).id('recordings.list')
+      }.cachedCount(5).width('100%').height('100%').contentStartOffset(35)
+        .onScrollStart(() => { this.recordingsScrollPerf.onScrollStart(); })
+        .onScrollIndex(() => { this.recordingsScrollPerf.onScrollActivity(); })
+        .onScrollStop(() => { this.recordingsScrollPerf.onScrollStop(); }).id('recordings.list')
       }.layoutWeight(1).width('100%').onRefreshing(() => {
         this.refreshing = true;
         this.workspace.refresh().finally(() => { this.refreshing = false; });
@@ -3691,33 +3818,147 @@ export struct KnowledgeWorkspacePage {
     return this.model.canPreviewDemoRecordings() ? filterDemoRecordingEntries(this.workspace.entries, this.workspace.query) : [];
   }
 
-  private transcriptView(detail: Record<string, Object>): TranscriptViewData {
-    return buildTranscriptView(detail);
+  @Builder activeRecordingListItem(entry: RepeatItem<ActiveHubRecording>) {
+    ListItem() {
+      Row({ space: 10 }) {
+        NeedsYouPulseDot({ dotSize: 8, tint: Colors.danger, surface: Colors.surface, bordered: false })
+        Column({ space: 2 }) {
+          Text(tr('supervision_meeting_now_on').replace('{device}', tr(recordingDeviceLabelKey(entry.item.device))))
+            .fontSize(Tokens.typeSize('bodyUi', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+            .fontWeight(600).fontColor(Colors.ink).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+          Text([entry.item.name || tr('knowledge_kind_meetings'), formatElapsedRecordingClock(entry.item.startedAtMs, this.recordingClockNow)].filter((s: string) => !!s).join(' · '))
+            .fontSize(Tokens.typeSize('caption', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontFeature(Tokens.tabularNumerals)
+            .fontColor(Colors.secondary).maxLines(1).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        if (this.activeRecordings.isStopping(entry.item.id)) {
+          Text(tr('supervision_meeting_stopping'))
+            .fontSize(Tokens.typeSize('caption', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.secondary)
+            .id('recordings.active.stopping.' + entry.item.id)
+        } else {
+          Button(tr('supervision_meeting_stop'), { type: ButtonType.Capsule })
+            .constraintSize({ minHeight: Tokens.controlCompact })
+            .padding({ left: 12, right: 12 })
+            .responseRegion(ButtonStyles.barTouchRegion(Tokens.controlCompact))
+            .fontSize(Tokens.typeSize('buttonSecondary', this.listCompact()))
+            .minFontScale(Tokens.typeMinScale('buttonSecondary')).maxFontScale(Tokens.typeMaxScale('buttonSecondary'))
+            .fontColor(Colors.danger)
+            .backgroundColor(Colors.dangerWash)
+            .onClick(() => {
+              Haptics.attention();
+              this.confirmStopActiveRecording(entry.item);
+            })
+            .id('recordings.active.stop.' + entry.item.id)
+        }
+      }
+      .width('100%')
+      .padding(14)
+      .borderRadius(PhoneStyle.cardRadius)
+      .backgroundColor(Colors.surface)
+      .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: PhoneStyle.cardRadius })
+      .shadow(PhoneStyle.cardElevation(this.environment.dark))
+      .id('recordings.active.' + entry.item.id)
+    }.margin({ top: 10 })
   }
 
-  private transcriptRowsShown(view: TranscriptViewData): TranscriptRow[] {
-    if (this.transcriptReviewOpen && this.transcriptBookmarksOnly) {
-      return filterTranscriptBookmarks(view.rows);
-    }
-    return view.rows;
+  @Builder localRecordingListItem(entry: RepeatItem<KnowledgeRecordingEntry>) {
+    ListItem() {
+      Row({space:10}) {
+        SymbolGlyph($r('sys.symbol.mic')).fontSize('19vp').fontColor([Colors.danger])
+        Column({space:3}) {
+          Text(entry.item.title || this.localDate(entry.item.startedAt))
+            .fontSize(Tokens.typeSize('bodyUi', this.listCompact())).minFontScale(Tokens.typeMinScale('bodyUi')).maxFontScale(Tokens.typeMaxScale('bodyUi'))
+            .fontWeight(FontWeight.Medium).fontColor(Colors.ink).maxLines(2)
+          Text(this.clock(entry.item.duration) + ' · ' + this.localDate(entry.item.startedAt))
+            .fontSize(Tokens.typeSize('caption', this.listCompact())).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontFeature(Tokens.tabularNumerals).fontColor(Colors.secondary)
+        }.layoutWeight(1).alignItems(HorizontalAlign.Start)
+        SymbolGlyph(Symbols.expand).fontSize('12vp').fontColor([Colors.secondary])
+      }.width('100%').padding(14).borderRadius(PhoneStyle.cardRadius).backgroundColor(Colors.surface)
+        .border({width:PhoneStyle.surfaceEdgeWidth(0.5),color:PhoneStyle.cardBorder(this.environment.dark),radius:PhoneStyle.cardRadius})
+        .shadow(PhoneStyle.cardElevation(this.environment.dark))
+        .onClick(() => { Haptics.tap(); this.openRecording(entry.item.id); }).id('recordings.local.' + entry.item.id)
+    }.margin({top:10})
+  }
+
+  private transcriptView(detail: Record<string, Object>): TranscriptViewData {
+    return this.detailRenderCache.getTranscriptView(detail, (d: Record<string, Object>): TranscriptViewData => buildTranscriptView(d));
+  }
+
+  private transcriptRowsShown(detail: Record<string, Object>): TranscriptRow[] {
+    const bookmarksOnly = this.transcriptReviewOpen && this.transcriptBookmarksOnly;
+    return this.detailRenderCache.getTranscriptShownRows(
+      detail,
+      bookmarksOnly,
+      (d: Record<string, Object>): TranscriptViewData => buildTranscriptView(d),
+      (view: TranscriptViewData): TranscriptRow[] => view.rows,
+      (rows: readonly TranscriptRow[]): TranscriptRow[] => filterTranscriptBookmarks(rows)
+    );
   }
 
   private transcriptMatches(detail: Record<string, Object>): TranscriptRow[] {
     if (!this.transcriptReviewOpen) return [];
-    const view = this.transcriptView(detail);
-    return findTranscriptMatches(
-      view.rows,
+    const bookmarkLabel = tr('recording_bookmark');
+    return this.detailRenderCache.getTranscriptMatches(
+      detail,
       this.transcriptSearchQuery,
-      tr('recording_bookmark'),
-      this.transcriptBookmarksOnly
-    );
+      this.transcriptBookmarksOnly,
+      bookmarkLabel,
+      (d: Record<string, Object>): TranscriptViewData => buildTranscriptView(d),
+      (view: TranscriptViewData): TranscriptRow[] =>
+        findTranscriptMatches(view.rows, this.transcriptSearchQuery, bookmarkLabel, this.transcriptBookmarksOnly),
+      (row: TranscriptRow): string => row.id
+    ).matches;
   }
 
-  private jumpTranscriptMatch(matches: readonly TranscriptRow[], direction: 1 | -1): void {
+  private transcriptMatchIdSet(detail: Record<string, Object>): ReadonlySet<string> {
+    if (!this.transcriptReviewOpen || !this.transcriptSearchQuery.trim()) return EMPTY_TRANSCRIPT_MATCH_IDS;
+    const bookmarkLabel = tr('recording_bookmark');
+    return this.detailRenderCache.getTranscriptMatches(
+      detail,
+      this.transcriptSearchQuery,
+      this.transcriptBookmarksOnly,
+      bookmarkLabel,
+      (d: Record<string, Object>): TranscriptViewData => buildTranscriptView(d),
+      (view: TranscriptViewData): TranscriptRow[] =>
+        findTranscriptMatches(view.rows, this.transcriptSearchQuery, bookmarkLabel, this.transcriptBookmarksOnly),
+      (row: TranscriptRow): string => row.id
+    ).matchIds;
+  }
+
+  @Computed get activeTranscriptShownRows(): TranscriptRow[] {
+    return this.transcriptRowsShown(this.workspace.detail);
+  }
+
+  @Computed get activeTranscriptMatches(): TranscriptRow[] {
+    if (!this.transcriptReviewOpen) return [];
+    return this.transcriptMatches(this.workspace.detail);
+  }
+
+  @Computed get activeTranscriptMatchIds(): ReadonlySet<string> {
+    if (!this.transcriptReviewOpen || !this.transcriptSearchQuery.trim()) return EMPTY_TRANSCRIPT_MATCH_IDS;
+    return this.transcriptMatchIdSet(this.workspace.detail);
+  }
+
+  private jumpTranscriptMatch(matches: readonly TranscriptRow[], direction: 1 | -1, shownRows?: readonly TranscriptRow[]): void {
     const nextId = stepTranscriptMatch(matches, this.transcriptSelectedId || null, direction);
     if (!nextId) return;
     Haptics.tap();
     this.transcriptSelectedId = nextId;
+    if (shownRows) {
+      const idx = shownRows.findIndex((row: TranscriptRow) => row.id === nextId);
+      if (idx >= 0) {
+        try {
+          this.transcriptScroller.scrollToIndex(idx, false, ScrollAlign.CENTER);
+        } catch (_err) {
+          return;
+        }
+      }
+    }
   }
 
   private copyRetainedTranscript(rows: readonly TranscriptRow[]): void {
@@ -4322,8 +4563,10 @@ export struct KnowledgeWorkspacePage {
   }
 
   private minutesDebates(detail: Record<string, Object>): MinutesDebateItem[] {
-    const minutes = Wire.object(detail, 'minutes');
-    return parseMinutesDebates(minutes['debates'], Wire.rows(minutes, 'decisions').length);
+    return this.detailRenderCache.getMinutesDebates(detail, (d: Record<string, Object>): MinutesDebateItem[] => {
+      const minutes = Wire.object(d, 'minutes');
+      return parseMinutesDebates(minutes['debates'], Wire.rows(minutes, 'decisions').length);
+    });
   }
 
   @Builder minutesDebatesSection(detail: Record<string, Object>) {
@@ -4563,7 +4806,9 @@ export struct KnowledgeWorkspacePage {
   }
 
   private minutesParsed(detail: Record<string, Object>): ParsedMinutesCitations {
-    return parseRecordingMinutesCitations(Wire.object(detail, 'minutes'));
+    return this.detailRenderCache.getMinutesParsed(detail, (d: Record<string, Object>): ParsedMinutesCitations =>
+      parseRecordingMinutesCitations(Wire.object(d, 'minutes'))
+    );
   }
   private listedArtifactByNumber(n: number): RecordingArtifact | undefined { return findRecordingArtifactByNumber(this.activeRecordingArtifacts(), n); }
   private citationBadgeTitle(n: number, ref?: MinutesReference): string {
@@ -6013,31 +6258,31 @@ export struct KnowledgeWorkspacePage {
                 Button({ type: ButtonType.Normal }) {
                   SymbolGlyph($r('sys.symbol.chevron_left'))
                     .fontSize('16vp')
-                    .fontColor([this.transcriptMatches(detail.value).length > 0 ? Colors.ink : Colors.tertiary])
+                    .fontColor([this.activeTranscriptMatches.length > 0 ? Colors.ink : Colors.tertiary])
                 }
                 .buttonStyle(ButtonStyleMode.TEXTUAL)
                 .width(Tokens.controlBar)
                 .height(Tokens.controlBar)
                 .backgroundColor(Colors.control)
                 .borderRadius(Tokens.radiusControl)
-                .enabled(this.transcriptMatches(detail.value).length > 0)
+                .enabled(this.activeTranscriptMatches.length > 0)
                 .accessibilityText(tr('recording_transcript_previous'))
-                .onClick(() => this.jumpTranscriptMatch(this.transcriptMatches(detail.value), -1))
+                .onClick(() => this.jumpTranscriptMatch(this.activeTranscriptMatches, -1, this.activeTranscriptShownRows))
                 .id('knowledge.recording.prev')
 
                 Button({ type: ButtonType.Normal }) {
                   SymbolGlyph($r('sys.symbol.chevron_right'))
                     .fontSize('16vp')
-                    .fontColor([this.transcriptMatches(detail.value).length > 0 ? Colors.ink : Colors.tertiary])
+                    .fontColor([this.activeTranscriptMatches.length > 0 ? Colors.ink : Colors.tertiary])
                 }
                 .buttonStyle(ButtonStyleMode.TEXTUAL)
                 .width(Tokens.controlBar)
                 .height(Tokens.controlBar)
                 .backgroundColor(Colors.control)
                 .borderRadius(Tokens.radiusControl)
-                .enabled(this.transcriptMatches(detail.value).length > 0)
+                .enabled(this.activeTranscriptMatches.length > 0)
                 .accessibilityText(tr('recording_transcript_next'))
-                .onClick(() => this.jumpTranscriptMatch(this.transcriptMatches(detail.value), 1))
+                .onClick(() => this.jumpTranscriptMatch(this.activeTranscriptMatches, 1, this.activeTranscriptShownRows))
                 .id('knowledge.recording.next')
               }
               .width('100%')
@@ -6077,12 +6322,12 @@ export struct KnowledgeWorkspacePage {
 
                 if (this.transcriptSearchQuery.trim()) {
                   Text(
-                    this.transcriptMatches(detail.value).length === 0
+                    this.activeTranscriptMatches.length === 0
                       ? tr('recording_transcript_no_matches')
                       : this.transcriptSelectedId
-                        ? String(Math.max(1, this.transcriptMatches(detail.value).findIndex((m: TranscriptRow) => m.id === this.transcriptSelectedId) + 1)) +
-                          ' / ' + String(this.transcriptMatches(detail.value).length)
-                        : String(this.transcriptMatches(detail.value).length) + ' ' + tr('recording_transcript_matches')
+                        ? String(Math.max(1, this.activeTranscriptMatches.findIndex((m: TranscriptRow) => m.id === this.transcriptSelectedId) + 1)) +
+                          ' / ' + String(this.activeTranscriptMatches.length)
+                        : String(this.activeTranscriptMatches.length) + ' ' + tr('recording_transcript_matches')
                   )
                     .fontSize(Tokens.typeSize('label', this.listCompact()))
                     .minFontScale(Tokens.typeMinScale('label'))
@@ -6113,56 +6358,33 @@ export struct KnowledgeWorkspacePage {
               .id('knowledge.recording.transcript_notice')
           }
 
-          ForEach(this.transcriptRowsShown(this.transcriptView(detail.value)), (line: TranscriptRow, index: number) => {
-            Row({ space: Tokens.spaceS }) {
-              Text(line.clock)
-                .fontSize(Tokens.typeSize('label', this.listCompact()))
-                .minFontScale(Tokens.typeMinScale('label'))
-                .maxFontScale(Tokens.typeMaxScale('label'))
-                .fontColor(line.bookmark ? Colors.link : Colors.secondary)
-                .fontWeight(line.bookmark ? FontWeight.Medium : FontWeight.Normal)
-                .fontFeature(Tokens.tabularNumerals)
-                .constraintSize({ minWidth: 56 })
-              Text() {
-                if (this.transcriptReviewOpen && this.transcriptSearchQuery.trim()) {
-                  ForEach(
-                    splitTranscriptMatchParts(transcriptRowDisplayText(line, tr('recording_bookmark')), this.transcriptSearchQuery),
-                    (part: TranscriptMatchPart, _partIdx: number) => {
-                      if (part.hit) {
-                        Span(part.text)
-                          .fontWeight(FontWeight.Bold)
-                          .fontColor(Colors.link)
-                      } else {
-                        Span(part.text)
-                      }
-                    },
-                    (part: TranscriptMatchPart, partIdx: number) => String(partIdx) + ':' + (part.hit ? '1' : '0') + ':' + part.text
-                  )
-                } else {
-                  Span(transcriptRowDisplayText(line, tr('recording_bookmark')))
-                }
-              }
-                .fontSize(Tokens.typeSize('secondary', this.listCompact()))
-                .minFontScale(Tokens.typeMinScale('secondary'))
-                .maxFontScale(Tokens.typeMaxScale('secondary'))
-                .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.listCompact()))
-                .fontColor(line.bookmark ? Colors.link : Colors.ink)
-                .layoutWeight(1)
+          if (this.activeTranscriptShownRows.length > 0) {
+            List({ space: Tokens.spaceXxs, scroller: this.transcriptScroller }) {
+              Repeat(this.activeTranscriptShownRows)
+                .each((entry: RepeatItem<TranscriptRow>) => {
+                  this.transcriptRowItem(entry)
+                })
+                .template('transcript_row', (entry: RepeatItem<TranscriptRow>) => {
+                  this.transcriptRowItem(entry)
+                }, { cachedCount: 10 })
+                .templateId((): string => 'transcript_row')
+                .key((line: TranscriptRow): string => transcriptRowRepeatKey(line))
+                .virtualScroll({
+                  totalCount: this.activeTranscriptShownRows.length,
+                  reusable: true,
+                  memoryOptimizationStrategy: RepeatMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION
+                })
             }
+            .cachedCount(8)
             .width('100%')
-            .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
-            .borderRadius(Tokens.radiusControl)
-            .backgroundColor(
-              this.transcriptReviewOpen && this.transcriptSelectedId === line.id
-                ? Colors.accentWell
-                : this.transcriptReviewOpen && this.transcriptSearchQuery.trim() &&
-                    this.transcriptMatches(detail.value).some((m: TranscriptRow) => m.id === line.id)
-                  ? Colors.aiWash
-                  : Color.Transparent
-            )
-            .alignItems(VerticalAlign.Top)
-            .id('knowledge.transcript.' + String(index))
-          }, (line: TranscriptRow, index: number) => String(index) + ':' + line.id + ':' + line.clock + ':' + line.speaker + ':' + String(line.bookmark) + ':' + line.text)
+            .constraintSize({ maxHeight: 520 })
+            .scrollBar(BarState.Auto)
+            .nestedScroll({ scrollForward: NestedScrollMode.PARENT_FIRST, scrollBackward: NestedScrollMode.SELF_FIRST })
+            .onScrollStart(() => { this.transcriptScrollPerf.onScrollStart(); })
+            .onScrollIndex(() => { this.transcriptScrollPerf.onScrollActivity(); })
+            .onScrollStop(() => { this.transcriptScrollPerf.onScrollStop(); })
+            .id('knowledge.recording.transcript.list')
+          }
         }
         .width('100%')
         .alignItems(HorizontalAlign.Start)
@@ -6172,9 +6394,62 @@ export struct KnowledgeWorkspacePage {
     }.width('100%').alignItems(HorizontalAlign.Start).id('knowledge.recording.transcript')
   }
 
+  @Builder transcriptRowItem(entry: RepeatItem<TranscriptRow>) {
+    ListItem() {
+      Row({ space: Tokens.spaceS }) {
+        Text(entry.item.clock)
+          .fontSize(Tokens.typeSize('label', this.listCompact()))
+          .minFontScale(Tokens.typeMinScale('label'))
+          .maxFontScale(Tokens.typeMaxScale('label'))
+          .fontColor(entry.item.bookmark ? Colors.link : Colors.secondary)
+          .fontWeight(entry.item.bookmark ? FontWeight.Medium : FontWeight.Normal)
+          .fontFeature(Tokens.tabularNumerals)
+          .constraintSize({ minWidth: 56 })
+        Text() {
+          if (this.transcriptReviewOpen && this.transcriptSearchQuery.trim()) {
+            ForEach(
+              splitTranscriptMatchParts(transcriptRowDisplayText(entry.item, tr('recording_bookmark')), this.transcriptSearchQuery),
+              (part: TranscriptMatchPart, _partIdx: number) => {
+                if (part.hit) {
+                  Span(part.text)
+                    .fontWeight(FontWeight.Bold)
+                    .fontColor(Colors.link)
+                } else {
+                  Span(part.text)
+                }
+              },
+              (part: TranscriptMatchPart, partIdx: number) => String(partIdx) + ':' + (part.hit ? '1' : '0') + ':' + part.text
+            )
+          } else {
+            Span(transcriptRowDisplayText(entry.item, tr('recording_bookmark')))
+          }
+        }
+          .fontSize(Tokens.typeSize('secondary', this.listCompact()))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.listCompact()))
+          .fontColor(entry.item.bookmark ? Colors.link : Colors.ink)
+          .layoutWeight(1)
+      }
+      .width('100%')
+      .padding({ left: Tokens.spaceS, right: Tokens.spaceS, top: Tokens.spaceXs, bottom: Tokens.spaceXs })
+      .borderRadius(Tokens.radiusControl)
+      .backgroundColor(
+        this.transcriptReviewOpen && this.transcriptSelectedId === entry.item.id
+          ? Colors.accentWell
+          : this.transcriptReviewOpen && this.transcriptSearchQuery.trim() &&
+              this.activeTranscriptMatchIds.has(entry.item.id)
+            ? Colors.aiWash
+            : Color.Transparent
+      )
+      .alignItems(VerticalAlign.Top)
+      .id('knowledge.transcript.' + String(entry.index))
+    }
+  }
+
   private importedMeeting(): ResourceRow | undefined {
     const selected = this.workspace.selected;
-    const merged = Wire.object(selected.data(),'imported_meeting');
+    const merged = Wire.object(selected.readData(),'imported_meeting');
     const data = Wire.text(merged,'id') ? merged : Wire.object(Wire.object(this.workspace.detail,'meta'),'imported_meeting');
     if (!Wire.text(data,'id')) return undefined;
     const row = ResourceRow.from(data,'knowledge');

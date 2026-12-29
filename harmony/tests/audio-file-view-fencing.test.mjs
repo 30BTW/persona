@@ -46,9 +46,9 @@ function createHarness(opts = {}) {
 
   const fileIo = {
     OpenMode: { CREATE: 1, READ_WRITE: 2, TRUNC: 4, READ_ONLY: 8 },
-    accessSync: () => true,
-    mkdirSync() {},
-    openSync(path, flags) {
+    async access() { return true; },
+    async mkdir() {},
+    async open(path, flags) {
       const fd = nextFd++;
       openedFds.set(fd, { closedCount: 0, path });
       if ((flags & 1) !== 0 && !createdFiles.has(path)) {
@@ -56,13 +56,13 @@ function createHarness(opts = {}) {
       }
       return { fd };
     },
-    writeSync() {},
-    closeSync(fd) {
+    async write() {},
+    async close(fd) {
       const rec = openedFds.get(fd);
       assert.ok(rec, `closing unknown fd ${fd}`);
       rec.closedCount++;
     },
-    unlinkSync(path) {
+    async unlink(path) {
       const rec = createdFiles.get(path);
       if (rec) rec.unlinkedCount++;
     }

@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -468,7 +470,7 @@ func TestCompositeOneShotHappyPathCardPreviewAndSingleUse(t *testing.T) {
 				{"label": "Defer", "leads_to": "Keep current priority for now."},
 			},
 		})
-		ask, ok := e.s.askCopy(e.todo.ID)
+		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing ask")
 		}
@@ -823,9 +825,9 @@ func TestCompositeOneShotP0SecurityRejections(t *testing.T) {
 			{Channel: "larkcli", Identity: "bot", Target: "oc_example_group", Text: "   "},
 		}
 		for _, m := range forged {
-			ask := &acceptAsk{
+			ask := &acceptance.Ask{
 				Conclusion:      true,
-				Outcome:         outcomeDecide,
+				Outcome:         acceptance.OutcomeDecide,
 				AskedAt:         time.Now().UTC(),
 				Options:         []DecisionOption{{Label: "Send", LeadsTo: "Send"}},
 				OptionFollowUps: []*compositeBotMessage{m},
@@ -1044,7 +1046,7 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 	t.Run("auto-taken timeout default (ByDefault=true) never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		seedDecision(t, e)
-		ask, ok := e.s.askCopy(e.todo.ID)
+		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing decision ask")
 		}
@@ -1079,7 +1081,7 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 			t.Run(word, func(t *testing.T) {
 				e := newCompositeTestEnv(t, i18n.En)
 				seedDecision(t, e)
-				ask, ok := e.s.askCopy(e.todo.ID)
+				ask, ok := e.s.accept.Ask(e.todo.ID)
 				if !ok || ask.MessageID == "" {
 					t.Fatalf("missing card message ID on ask: %+v", ask)
 				}
@@ -1096,11 +1098,8 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 	t.Run("acceptReply option-text on recurring check never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		seedDecision(t, e)
-		e.s.accept.mu.Lock()
-		a := e.s.accept.asks[e.todo.ID]
-		a.Check = "sched_check_1"
-		msgID := a.MessageID
-		e.s.accept.mu.Unlock()
+		acceptancetest.Edit(e.s.accept, e.todo.ID, func(a *acceptance.Ask) { a.Check = "sched_check_1" })
+		msgID := askOf(e.s, e.todo.ID).MessageID
 		if !e.s.acceptReply(context.Background(), "om_reply_opt", "Send notice", false, msgID) {
 			t.Fatal("expected acceptReply to handle recurring check option text")
 		}
@@ -1112,7 +1111,7 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 	t.Run("POST /api/v1/todos/{id}/accept without explicit option (Brief 1-click) never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		seedDecision(t, e)
-		ask, ok := e.s.askCopy(e.todo.ID)
+		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing ask")
 		}
@@ -1132,7 +1131,7 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 	t.Run("POST /api/v1/todos/{id}/accept WITH explicit option issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		seedDecision(t, e)
-		ask, ok := e.s.askCopy(e.todo.ID)
+		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing ask")
 		}
@@ -1175,11 +1174,11 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 	t.Run("briefing card button never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		seedDecision(t, e)
-		ask, ok := e.s.askCopy(e.todo.ID)
+		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing ask")
 		}
-		host := larkHost{s: e.s}
+		host := larkHost{channelData: channelData{s: e.s}}
 		press := &botcard.CardAction{}
 		press.Action.Value = map[string]any{
 			"a":        "accept",
@@ -1198,7 +1197,7 @@ func TestCompositeOneShotNonHumanPathsNeverIssueGrant(t *testing.T) {
 	t.Run("HTTP accept with trimmed extension header never issues grant", func(t *testing.T) {
 		e := newCompositeTestEnv(t, i18n.En)
 		seedDecision(t, e)
-		ask, ok := e.s.askCopy(e.todo.ID)
+		ask, ok := e.s.accept.Ask(e.todo.ID)
 		if !ok {
 			t.Fatal("missing ask")
 		}
@@ -1278,7 +1277,7 @@ func TestCompositeOneShotRevocationLifecycleAndConcurrentRace(t *testing.T) {
 		seedApproved(t, e)
 		// Round 2 raises a new decision ask for the same task without consuming Round 1's grant.
 		e.s.askConclusion(context.Background(), todoNow(e.s, e.todo.ID), conclusionInput{
-			Outcome:   outcomeDecide,
+			Outcome:   acceptance.OutcomeDecide,
 			Headline:  "Round 2 changed direction — keep staged?",
 			Recommend: "Keep staged",
 			Decision: reviewDecision{

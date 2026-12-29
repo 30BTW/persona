@@ -2,9 +2,10 @@
 // UI v17 rendering: gaps and isolated points, annotations, mixed kinds, dual-axis units, compact cards and touch readouts.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UIItem } from "../../lib/extension-ui";
 import { labelWidth } from "../../lib/extension-ui-presentation";
+import { loadPages } from "../../lib/lazy-page";
 import { ExtensionChart } from "./ExtensionChart";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -12,6 +13,8 @@ const WIDTH = 326;
 let host: HTMLDivElement;
 let root: Root;
 
+// the v17 engine is a chunk of its own (ExtensionChart.tsx): in before the first draw, as a chart already shown
+beforeAll(() => loadPages());
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class {
     constructor(private cb: ResizeObserverCallback) {}

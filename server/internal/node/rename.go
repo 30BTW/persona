@@ -171,13 +171,7 @@ func (n *Node) renameSession(ctx context.Context, id string, tab, title *string)
 		return err
 	}
 	// Persona's carried title is also the fallback while the runtime's own title is catching up.
-	n.state.update(id, func(st *sessionState) bool {
-		if st.InheritedTitle == "" || st.InheritedTitle == t {
-			return false
-		}
-		st.InheritedTitle = t
-		return true
-	})
+	n.state.followRename(id, t)
 	return nil
 }
 

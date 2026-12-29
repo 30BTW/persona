@@ -1122,7 +1122,9 @@ func TestAgentStartConfirmationAcknowledgesOtherSignalsAfterSuccessfulHead(t *te
 				if tc.restart {
 					simulateSupervisionRestart(t, s)
 					s.relays.mu.Lock()
-					s.relays.doubted = nil // a real process restart loses the in-memory doubt book too
+					for id := range s.relays.tries.Doubts() {
+						s.relays.tries.Settled(id)
+					} // a real process restart loses the in-memory doubt book too
 					s.relays.mu.Unlock()
 				}
 				f.setItems(append(f.items, proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: sent, TS: time.Now()})...)
@@ -1184,6 +1186,18 @@ func TestAgentStartCallerCancellationKeepsUnknownResultNeutral(t *testing.T) {
 	todo := onlyTodo(s)
 	if todo.DoneAt != nil || todo.StartError != "" || len(todo.Agents) != 0 {
 		t.Fatalf("unknown start was converted into a definite failure: %+v", todo)
+	}
+}
+
+func TestMachineStatusTimeoutPreventsDispatch(t *testing.T) {
+	ctx := withRequestDevices(context.Background(), Device{ID: "slow", StatusTimedOut: true})
+	_, err := newTestService(t, newFakeHub()).taskDevice(ctx, "slow")
+	if startResultUnknown(err) || sendUnknown(err) || nodeDelivered(err) != "none" || !errors.Is(err, rpc.ErrNotSent) {
+		t.Fatalf("a status timeout cannot leave a start or send in doubt: %v", err)
+	}
+	var re *rpc.Error
+	if !errors.As(err, &re) || re.Code != devicewire.CodeDeadline || string(re.Data) != `{"delivered":"none","retryable":true}` {
+		t.Fatalf("missing retryable deadline: %+v", re)
 	}
 }
 

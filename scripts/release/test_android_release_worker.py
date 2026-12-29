@@ -111,6 +111,54 @@ class ReleaseWorkerTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     worker.signing(config, request, root)
 
+    def test_signing_clears_stale_signed_apk_and_recovers_corrupt_or_incomplete_queue(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            queue = root / "queue"
+            run_dir = root / "run"
+            queue.mkdir()
+            run_dir.mkdir()
+            unsigned_bytes = b"fresh-unsigned-apk"
+            (run_dir / "unsigned.apk").write_bytes(unsigned_bytes)
+            request = dict(
+                source_sha="a" * 40,
+                unsigned_sha256=worker.digest(run_dir / "unsigned.apk"),
+                package="com.example.app",
+                version_code=3,
+            )
+            config = dict(signing_queue=str(queue), certificate_sha256="c" * 64, signing_timeout_seconds=1)
+
+            # 1) Corrupt request.json + stale signed.apk from an earlier release must be cleaned and re-staged.
+            (queue / "request.json").write_text("{truncated", encoding="utf-8")
+            (queue / "signed.apk").write_bytes(b"stale-signed-apk")
+            (queue / "receipt.json").write_text("{}", encoding="utf-8")
+            seen_before_signer = {}
+
+            def fake_sleep(_):
+                seen_before_signer["signed_exists"] = (queue / "signed.apk").exists()
+                seen_before_signer["unsigned_bytes"] = (queue / "unsigned.apk").read_bytes()
+                (queue / "signed.apk").write_bytes(b"new-signed-apk")
+                worker.atomic_json(queue / "receipt.json", dict(
+                    request,
+                    signed_sha256=worker.digest(queue / "signed.apk"),
+                    certificate_sha256="c" * 64,
+                ))
+
+            with patch.object(worker.time, "sleep", side_effect=fake_sleep):
+                worker.signing(config, request, run_dir)
+            self.assertFalse(seen_before_signer["signed_exists"])
+            self.assertEqual(seen_before_signer["unsigned_bytes"], unsigned_bytes)
+            self.assertEqual((run_dir / "signed.apk").read_bytes(), b"new-signed-apk")
+
+            # 2) Matching request.json with missing or corrupted queue/unsigned.apk must re-stage unsigned.apk.
+            (queue / "signed.apk").unlink()
+            (queue / "receipt.json").unlink()
+            (queue / "unsigned.apk").write_bytes(b"corrupted-partial-upload")
+            with patch.object(worker.time, "sleep", side_effect=fake_sleep):
+                worker.signing(config, request, run_dir)
+            self.assertEqual((queue / "unsigned.apk").read_bytes(), unsigned_bytes)
+            self.assertEqual((run_dir / "signed.apk").read_bytes(), b"new-signed-apk")
+
     def test_already_published_does_not_build_or_publish_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

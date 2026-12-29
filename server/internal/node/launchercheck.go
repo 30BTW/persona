@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -276,7 +277,7 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 	}
 	res := proto.LauncherCheck{Agent: agent, Millis: int(time.Since(start).Milliseconds()), AssistantTurn: turn.on}
 	if _, managed := n.managedLauncher(name); !managed && !turn.on {
-		for _, l := range launcherQuotaScopes(n.cachedLaunchers()) {
+		for _, l := range usagequota.LauncherQuotaScopes(n.cachedLaunchers(), realPath) {
 			if l.Name == name {
 				res.QuotaScope = l.QuotaScope
 				break
@@ -541,7 +542,7 @@ func (n *Node) agyModelRunCheck(ctx context.Context, name, model, prompt string)
 		rt.mu.Unlock()
 		quotaScope = n.runtimeQuotaScope(runtimeName, name)
 	} else if !managed {
-		for _, l := range launcherQuotaScopes(n.cachedLaunchers()) {
+		for _, l := range usagequota.LauncherQuotaScopes(n.cachedLaunchers(), realPath) {
 			if l.Name == name {
 				quotaScope = l.QuotaScope
 				break

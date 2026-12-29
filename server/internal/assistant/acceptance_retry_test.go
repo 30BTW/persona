@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -106,7 +108,7 @@ func retryService(t *testing.T, next ...acceptSend) (*Service, *fakeHub, *accept
 }
 
 // waitingForCard checks a's ask waits for its card: asked, no card, not card-less, and listed by the board, the snapshot and the briefing as a card-less one is.
-func waitingForCard(t *testing.T, s *Service, id string) *acceptAsk {
+func waitingForCard(t *testing.T, s *Service, id string) *acceptance.Ask {
 	t.Helper()
 	ctx := context.Background()
 	a := askOf(s, id)
@@ -183,13 +185,13 @@ func TestAcceptanceRetryIsBounded(t *testing.T) {
 		a := waitingForCard(t, s, id)
 		lark.then(acceptSend{err: errLarkDown}, acceptSend{err: errLarkDown})
 		s.retryAcceptance(a.AskedAt.Add(10 * time.Minute))
-		s.retryAcceptance(a.AskedAt.Add(acceptPostWindow - time.Minute))
+		s.retryAcceptance(a.AskedAt.Add(acceptancetest.PostWindow - time.Minute))
 		waitingForCard(t, s, id)
 		if _, keys := lark.sent(); len(keys) != 3 {
 			t.Fatalf("%d sends within the window, want 3", len(keys))
 		}
-		s.retryAcceptance(a.AskedAt.Add(acceptPostWindow + time.Minute))
-		s.retryAcceptance(a.AskedAt.Add(acceptPostWindow + 11*time.Minute))
+		s.retryAcceptance(a.AskedAt.Add(acceptancetest.PostWindow + time.Minute))
+		s.retryAcceptance(a.AskedAt.Add(acceptancetest.PostWindow + 11*time.Minute))
 		if cards, keys := lark.sent(); len(cards) != 0 || len(keys) != 3 {
 			t.Fatalf("past the window: cards %d, sends %d", len(cards), len(keys))
 		}
@@ -205,7 +207,7 @@ func TestAcceptanceRetryIsBounded(t *testing.T) {
 		if a := askOf(s, id); a.NoCard || a.MessageID != "" {
 			t.Fatalf("an unreadable status gave the ask up within the window: %+v", a)
 		}
-		s.retryAcceptance(a.AskedAt.Add(acceptPostWindow + time.Minute))
+		s.retryAcceptance(a.AskedAt.Add(acceptancetest.PostWindow + time.Minute))
 		if _, keys := lark.sent(); len(keys) != 0 {
 			t.Fatalf("%d sends with the status unreadable", len(keys))
 		}
@@ -319,7 +321,7 @@ func TestAcceptanceRetryRoundGuards(t *testing.T) {
 		if a.MessageID == "" || a.MessageID == first || len(a.Earlier) != 1 || a.Earlier[0] != first {
 			t.Fatalf("after the retry: %+v", a)
 		}
-		if got, earlier := s.acceptFor(first); got != id || !earlier {
+		if got, earlier := s.accept.CardTask(first); got != id || !earlier {
 			t.Fatalf("the first round's card is not dead: %q %v", got, earlier)
 		}
 	})
@@ -350,7 +352,7 @@ func TestAcceptanceRetryRoundGuards(t *testing.T) {
 		if _, keys := lark.sent(); len(keys) != 2 || keys[0] == keys[1] {
 			t.Fatalf("keys %q: want the two rounds' first sends only", keys)
 		}
-		if a := askOf(s, id); !acceptCardDue(a) || !a.AskedAt.After(old.AskedAt) {
+		if a := askOf(s, id); !a.CardDue() || !a.AskedAt.After(old.AskedAt) {
 			t.Fatalf("the new round's ask: %+v", a)
 		}
 		s.retryAcceptance(time.Now())
@@ -362,11 +364,9 @@ func TestAcceptanceRetryRoundGuards(t *testing.T) {
 		s, f, lark, id := retryService(t, acceptSend{err: errLarkDown})
 		deployedCardless(t, s, f, id)
 		old := askOf(s, id)
-		next := &acceptAsk{MessageID: "om_next", Messages: []string{"om_next"}, AskedAt: old.AskedAt.Add(time.Minute)}
+		next := &acceptance.Ask{MessageID: "om_next", Messages: []string{"om_next"}, AskedAt: old.AskedAt.Add(time.Minute)}
 		lark.then(acceptSend{during: func() { // the next round, asked while the card goes out
-			s.accept.mu.Lock()
-			s.accept.asks[id] = next
-			s.accept.mu.Unlock()
+			acceptancetest.Put(s.accept, id, *next)
 		}})
 		s.retryAcceptance(time.Now())
 		cards, _ := lark.sent()
@@ -374,7 +374,7 @@ func TestAcceptanceRetryRoundGuards(t *testing.T) {
 		if len(cards) != 1 || a.MessageID != "om_next" || len(a.Earlier) != 1 || a.Earlier[0] != "om_pv1" {
 			t.Fatalf("cards %d, ask %+v: the landed card must be an earlier round's", len(cards), a)
 		}
-		if got, earlier := s.acceptFor("om_pv1"); got != id || !earlier {
+		if got, earlier := s.accept.CardTask("om_pv1"); got != id || !earlier {
 			t.Fatalf("the landed card is not dead: %q %v", got, earlier)
 		}
 	})
@@ -389,16 +389,16 @@ func TestAcceptanceReloadedAsks(t *testing.T) {
 	st := &memStore{}
 	// Stored before the service starts, as after a restart (since #39257 its first work count reads the book).
 	asked := time.Now().UTC().Add(-5 * time.Minute)
-	stored := map[string]*acceptAsk{
+	stored := map[string]*acceptance.Ask{
 		"todo_nil":   nil,
 		"todo_claim": {Earlier: []string{"om_old"}},
 		"todo_wait":  {MachineID: "box", SessionID: "s1", Changed: "登录页不崩了", How: "横屏打开登录页", AskedAt: asked},
 		"todo_card":  {MessageID: "om_c", Messages: []string{"om_c"}, Changed: "改了", AskedAt: asked.Add(-time.Hour)},
 	}
-	if err := st.PutSetting(ctx, acceptanceKey, stored); err != nil {
+	if err := st.PutSetting(ctx, acceptancetest.Key, stored); err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := st.Raw(acceptanceKey)
+	raw, _ := st.Raw(acceptancetest.Key)
 	if !strings.Contains(string(raw), `"todo_nil":null`) {
 		t.Fatalf("the null entry was not stored: %s", raw)
 	}
@@ -427,12 +427,12 @@ func TestAcceptanceReloadedAsks(t *testing.T) {
 	if askOf(s, "todo_claim") != nil || askOf(s, "todo_nil") != nil {
 		t.Fatal("a claim left in flight or a null entry was kept")
 	}
-	if got, _ := s.acceptFor("om_old"); got != "" {
+	if got, _ := s.accept.CardTask("om_old"); got != "" {
 		t.Fatalf("acceptFor matched a dropped claim: %q", got)
 	}
 	s.retryAcceptance(time.Now())
 	cards, keys := lark.sent()
-	if len(cards) != 1 || len(keys) != 1 || keys[0] != acceptCardKey("todo_wait", asked) {
+	if len(cards) != 1 || len(keys) != 1 || keys[0] != acceptance.CardKey("todo_wait", asked) {
 		t.Fatalf("cards %d, keys %q: want the waiting ask's card under its round's key", len(cards), keys)
 	}
 	if a := askOf(s, "todo_wait"); a.MessageID != "om_pv1" {
@@ -441,8 +441,8 @@ func TestAcceptanceReloadedAsks(t *testing.T) {
 	if a := askOf(s, "todo_card"); a.MessageID != "om_c" || len(a.Messages) != 1 {
 		t.Fatalf("carded ask: %+v", a)
 	}
-	var saved map[string]*acceptAsk
-	if _, err := st.Setting(ctx, acceptanceKey, &saved); err != nil {
+	var saved map[string]*acceptance.Ask
+	if _, err := st.Setting(ctx, acceptancetest.Key, &saved); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := saved["todo_claim"]; ok || len(saved) != 2 {

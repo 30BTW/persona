@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -88,7 +87,7 @@ func NeedsManagedCodexCatalogModel(l proto.ManagedLauncher, env []string) bool {
 	if l.Local || l.Kind == "api" || l.Kind == proto.KindFallback || l.AgentType() != "codex" {
 		return false
 	}
-	if strings.TrimSpace(l.Model) != "" || modelpool.ChoosesProvider(l.Args) || codexstart.HasModelOrProfile(l.Args, codexModelValueFlags) || codexHasLocalProviderFlag(l.Args) {
+	if strings.TrimSpace(l.Model) != "" || codexstart.ChoosesProvider(l.Args) || codexstart.HasModelOrProfile(l.Args, codexModelValueFlags) || codexHasLocalProviderFlag(l.Args) {
 		return false
 	}
 	base, ok := envLookup(env, "OPENAI_BASE_URL")

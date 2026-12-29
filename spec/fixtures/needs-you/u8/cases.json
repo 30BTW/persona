@@ -215,7 +215,8 @@
       "source": [
         "web/src/lib/conversation-subtask-status.ts:503",
         "web/src/lib/conversation-subtask-status.ts:506",
-        "server/internal/assistant/todo/projection/view.go:407"
+        "server/internal/assistant/todo/projection/view.go:407",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:539"
       ],
       "known_differences": [
         {
@@ -236,18 +237,6 @@
           "why": "Android counts supervised interruptions in its Needs You decision path.",
           "source": [
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:322"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U8-P1-3-NATIVE-SUPERVISED",
-          "why": "Harmony counts supervised interruptions in its Needs You decision path.",
-          "source": [
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:344"
           ],
           "replace": {
             "requests.r1.total_count": 1,
@@ -675,7 +664,10 @@
       "source": [
         "server/internal/assistant/task/projection/summary.go:362",
         "server/internal/assistant/todo_projection.go:143",
-        "web/src/views/assistant/Tasks.tsx:746"
+        "web/src/views/assistant/Tasks.tsx:746",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:148",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:173",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:528"
       ],
       "known_differences": [
         {
@@ -700,20 +692,6 @@
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:321",
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:323",
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:330"
-          ],
-          "replace": {
-            "requests.r1.total_count": 0,
-            "surface_totals.main_tray": 0
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U8-P1-2-HARMONY-IGNORES-PIPELINE",
-          "why": "Harmony's Needs You counting ignores role_pipeline owner_action_required.",
-          "source": [
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:338",
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:344",
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:349"
           ],
           "replace": {
             "requests.r1.total_count": 0,
@@ -856,7 +834,8 @@
       ],
       "source": [
         "web/src/views/assistant/role-pipeline-open.ts:43",
-        "server/internal/assistant/task/projection/summary.go:372"
+        "server/internal/assistant/task/projection/summary.go:372",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:173"
       ],
       "known_differences": [
         {
@@ -877,18 +856,6 @@
           "why": "Android ignores role_pipeline owner_action_required.",
           "source": [
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:321"
-          ],
-          "replace": {
-            "requests.r1.total_count": 0,
-            "surface_totals.dock": 0
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U8-P1-2-HARMONY-IGNORES-PIPELINE",
-          "why": "Harmony ignores role_pipeline owner_action_required.",
-          "source": [
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:344"
           ],
           "replace": {
             "requests.r1.total_count": 0,
@@ -1038,7 +1005,9 @@
         "server/internal/assistant/tray/entries.go:210",
         "server/internal/assistant/tray/entries.go:540",
         "web/src/lib/assistant-entries.ts:360",
-        "web/src/lib/conversation-subtask-status.ts:743"
+        "web/src/lib/conversation-subtask-status.ts:743",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:181",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:216"
       ],
       "known_differences": [
         {
@@ -1061,18 +1030,6 @@
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:427",
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:432",
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:438"
-          ],
-          "replace": {
-            "requests.r2.total_count": 1
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U8-P1-5-HARMONY-NO-CARRIER",
-          "why": "Harmony has no visibleWaitingParent carrier, so a carried child is counted beside its parent.",
-          "source": [
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:344",
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:349"
           ],
           "replace": {
             "requests.r2.total_count": 1
@@ -1216,7 +1173,8 @@
       "source": [
         "server/internal/assistant/tray/entries.go:220",
         "web/src/lib/assistant-entries.ts:363",
-        "web/src/lib/assistant-entries.ts:364"
+        "web/src/lib/assistant-entries.ts:364",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:195"
       ],
       "known_differences": [
         {
@@ -1238,17 +1196,6 @@
           "source": [
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:427",
             "apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift:432"
-          ],
-          "replace": {
-            "requests.r2.total_count": 0
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U8-P1-5-HARMONY-NO-CARRIER",
-          "why": "Harmony has no visibleWaitingParent carrier, so a parked parent's child action is not surfaced as its own row.",
-          "source": [
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:344"
           ],
           "replace": {
             "requests.r2.total_count": 0
@@ -1720,22 +1667,9 @@
       "source": [
         "web/src/lib/conversation-subtask-status.ts:497",
         "web/src/lib/conversation-subtask-status.ts:509",
-        "web/src/lib/conversation-subtask-status.ts:510"
-      ],
-      "known_differences": [
-        {
-          "client": "harmony",
-          "decision": "U8-P1-4-HARMONY-DISMISSED",
-          "why": "Harmony's decide path does not apply decisionDismissed, so a dismissed decision still counts.",
-          "source": [
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:338",
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:344"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        }
+        "web/src/lib/conversation-subtask-status.ts:510",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:64",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:525"
       ],
       "expected": {
         "converged": true,
@@ -1869,7 +1803,10 @@
       ],
       "source": [
         "web/src/lib/conversation-subtask-status.ts:497",
-        "web/src/lib/conversation-subtask-status.ts:789"
+        "web/src/lib/conversation-subtask-status.ts:789",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:74",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:525",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:534"
       ],
       "known_differences": [
         {
@@ -1881,20 +1818,6 @@
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:323",
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:329",
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:330"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U8-P1-4-HARMONY-NO-DECISION-LATER",
-          "why": "Harmony's Needs You entry reads no decision_later, so a later-deferred decision stays counted.",
-          "source": [
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:338",
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:344",
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:349"
           ],
           "replace": {
             "requests.r1.total_count": 1,
@@ -2645,7 +2568,9 @@
       "source": [
         "docs/protocol/counts.md:182",
         "docs/protocol/counts.md:183",
-        "spec/fixtures/needs-you/README.md:25"
+        "spec/fixtures/needs-you/README.md:25",
+        "harmony/entry/src/main/ets/models/AgentAttention.ets:98",
+        "harmony/entry/src/main/ets/models/AgentAttention.ets:140"
       ],
       "known_differences": [
         {
@@ -2656,18 +2581,6 @@
             "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:79",
             "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:80",
             "android/core/domain/src/main/kotlin/persona/core/domain/sort/AgentsNeedsYou.kt:86"
-          ],
-          "replace": {
-            "totals.bot_homes": 0
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U8-P2-4-HARMONY-BOT-HOMES",
-          "why": "Harmony's attention view has no bot_homes tally for waiting bot Home Chats.",
-          "source": [
-            "harmony/entry/src/main/ets/models/AgentAttention.ets:104",
-            "harmony/entry/src/main/ets/models/AgentAttention.ets:126"
           ],
           "replace": {
             "totals.bot_homes": 0
@@ -3119,7 +3032,9 @@
         "web/src/lib/todo-triage.ts:370",
         "server/internal/assistant/tray/entries.go:622",
         "docs/protocol/counts.md:190",
-        "spec/fixtures/needs-you/README.md:18"
+        "spec/fixtures/needs-you/README.md:18",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:526",
+        "harmony/entry/src/main/ets/models/AssistantTrays.ets:565"
       ],
       "known_differences": [
         {
@@ -3130,19 +3045,6 @@
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:321",
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:322",
             "android/core/domain/src/main/kotlin/persona/core/domain/tasks/AssistantEntries.kt:323"
-          ],
-          "replace": {
-            "requests.r1.total_count": 1,
-            "surface_totals.main_tray": 1
-          }
-        },
-        {
-          "client": "harmony",
-          "decision": "U8-P2-3-HARMONY-QUIET-SUPERVISOR",
-          "why": "Harmony's Needs You entry does not route a quiet task's owner request to its supervisor conversation, so it still counts on the owner surface.",
-          "source": [
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:344",
-            "harmony/entry/src/main/ets/models/AssistantTrays.ets:349"
           ],
           "replace": {
             "requests.r1.total_count": 1,

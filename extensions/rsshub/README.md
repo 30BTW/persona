@@ -1,6 +1,6 @@
 # RSSHub
 
-Subscribe to [RSSHub](https://docs.rsshub.app) routes or any RSS, Atom or JSON feed in Persona: a navigation page with subscriptions by tag, unread entries, their text and route previews; a background refresh with conditional requests; and assistant tools, whose subscription changes are confirmed on the phone.
+Subscribe to [RSSHub](https://docs.rsshub.app) routes or any RSS, Atom or JSON feed in Persona: a navigation page with subscriptions by tag, unread entries, saved entries that survive refreshes, in-feed search, the all / unread / saved filter, mark-all-read, their text and route previews; a background refresh with conditional requests; and assistant tools, whose subscription changes are confirmed on the phone. The assistant can read saved entries (rsshub_entries with saved_only) and save or unsave entries locally with rsshub_save.
 
 - [Extension guide and configuration](../../docs/extensions/rsshub.md)
 - [Installation](../../docs/installation.md)

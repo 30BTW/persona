@@ -2,8 +2,12 @@
 import copy
 import datetime as dt
 from pathlib import Path
+import re
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
+import manager_idle
 from manager_idle import collect, SnapshotPending
 
 
@@ -154,6 +158,42 @@ class IdleEvidenceTests(unittest.TestCase):
             return result
         with self.assertRaisesRegex(ValueError, 'changed during acquisition'):
             collect(Path('/fixture'), self.target, read)
+
+    def test_rfc3339nano_timestamps_normalize_for_python_39_310_fromisoformat(self):
+        real_datetime = dt.datetime
+
+        class Py39DateTime(real_datetime):
+            @classmethod
+            def fromisoformat(cls, value):
+                match = re.search(r'\.(\d+)', value)
+                if value.endswith('Z') or (match and len(match.group(1)) not in (3, 6)):
+                    raise ValueError(f'Invalid isoformat string: {value!r}')
+                return real_datetime.fromisoformat(value)
+
+        now_base = real_datetime.now(dt.timezone.utc).strftime('%Y-%m-%dT%H:%M:%S')
+        samples = [
+            f'{now_base}Z',
+            f'{now_base}.1Z',
+            f'{now_base}.12Z',
+            f'{now_base}.123Z',
+            f'{now_base}.1234Z',
+            f'{now_base}.12345Z',
+            f'{now_base}.123456Z',
+            f'{now_base}.1234567Z',
+            f'{now_base}.12345678Z',
+            f'{now_base}.123456789Z',
+            f'{now_base}.12345+00:00',
+            f'{now_base}.123456789+00:00',
+        ]
+        py39_dt = SimpleNamespace(datetime=Py39DateTime, timezone=dt.timezone)
+        with patch.object(manager_idle, 'dt', py39_dt):
+            for observed_at in samples:
+                for path in ('assistant?manager=m-fixture&archived=true', 'sessions?machine_id=box'):
+                    self.answers[path]['update_inventory']['observed_at'] = observed_at
+                with self.subTest(observed_at=observed_at):
+                    _, identity, digest = self.collect()
+                    self.assertEqual(identity['main'], 'main')
+                    self.assertEqual(len(digest), 64)
 
 
 if __name__ == '__main__':

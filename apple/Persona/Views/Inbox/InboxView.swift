@@ -575,6 +575,7 @@ struct InboxPage: View {
                 // The chain is cut where its stages end (#25593): unoptimized, each modifier's slot holds all before it,
                 // and the page's first render reached 523 KB of stack (512 KB budget, `MainPagesStackTests`).
                 .stackSegment()
+                .devScreen("inbox")
                 .sheet(item: $composing) { d in ComposeView(draft: d, accounts: d.accounts ?? accounts) }
                 .sheet(item: $editingDraft) { InboxDraftSheet(item: $0, accounts: accounts) }
                 .sheet(item: $answering) { SessionlessCardSheet(interaction: $0) }

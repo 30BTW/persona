@@ -294,6 +294,9 @@ func NodeCode(err error) string {
 		errors.As(err, &ne):
 		return "node_unreachable"
 	case errors.As(err, &re):
+		if re.Code == "deadline" || re.Code == "timeout" || re.Code == "node_rpc_timeout" {
+			return "timeout"
+		}
 		// RPC loses the Go error type; recognize canonical transport messages from older hops.
 		switch re.Message {
 		case context.DeadlineExceeded.Error():
@@ -508,6 +511,20 @@ func NodeSendError(w http.ResponseWriter, err error) (int, map[string]any) {
 	default:
 		return http.StatusBadGateway, CodeBody(w, http.StatusBadGateway, "", err)
 	}
+}
+
+// WriteStartUnavailable handles a reconnect or a timeout proven to precede dispatch.
+// An unanswered in-flight start must keep its own delivery outcome.
+func WriteStartUnavailable(w http.ResponseWriter, err error) bool {
+	if !errors.Is(err, ErrReconnecting) && !(errors.Is(err, rpc.ErrNotSent) && NodeCode(err) == "timeout") {
+		return false
+	}
+	if HasInDoubtEvidence(err) {
+		return false
+	}
+	status, body := NodeSendError(w, err)
+	WriteBody(w, status, body)
+	return true
 }
 
 // CallStatus writes err, a node call's error, as Call does but with status: for a route whose clients already read

@@ -202,14 +202,6 @@ func (b *inboxBook) noteOwnerChatActive(it *InboxItem, at, now time.Time) {
 	b.activeChats.Record(inboxChatCooldownKey(it), at, now)
 }
 
-// ownSend: the source says the newest message of the item is the user's, and it is a reply Persona sent (nothing came
-// in since): not a separate reply the user made in the source. SentOf still proves this after a due check or another
-// wake has temporarily moved handling out of waiting. Under b.mu.
-func ownSend(it *InboxItem, last string) bool {
-	a := it.Agent
-	return a != nil && it.Handling != nil && a.SentOf != "" && a.SentOf == it.Last && (last == "" || it.HoldsLast(last))
-}
-
 // escalate hands the manager its work, under b.mu: a newly triaged Needs you event (recent) gets a processing
 // conversation (queued); new content of an event that has one — being handled, or triaged Needs you again — is sent into
 // that conversation. It returns the items it moved, settled (inbox/ledger/rollback.go).
@@ -234,7 +226,7 @@ func (b *inboxBook) escalateWithPolicyAndDebounce(since, now time.Time, policy r
 			a != nil && (a.Of == it.Last && !a.InterruptedByDisable || a.SavingRetry()) {
 			continue
 		}
-		twin := b.policyTwin(it)
+		twin := b.PolicyTwinLocked(it)
 		var agentOf, agentSID string
 		var agentStarted, agentWake, agentReady bool
 		if a != nil {
@@ -610,14 +602,7 @@ func inboxClosedSessionInteraction(s *Service, ix proto.Interaction) (proto.Reso
 	if ix.SessionID == "" {
 		return proto.Resolution{}, false
 	}
-	b := &s.inbox
-	b.Hold()
-	it := b.itemOfAgent(ix.SessionID)
-	suppressed := (it != nil && !it.Open()) || (it == nil && b.hardBrakes.IsSuppressed(ix.MachineID, ix.SessionID, time.Now()))
-	if it != nil && it.Open() {
-		b.hardBrakes.Unsuppress(ix.MachineID, ix.SessionID)
-	}
-	b.Release()
+	suppressed := s.inbox.ClosedSessionInteraction(ix.MachineID, ix.SessionID, time.Now())
 	if !suppressed {
 		return proto.Resolution{}, false
 	}
@@ -845,11 +830,9 @@ func (s *Service) inboxCoordinationContext(ctx context.Context, itemID, language
 	}
 	var tk approvaldurable.TargetKey
 	var extPath []assistantwire.ExternalRef
-	s.inbox.Hold()
-	if it := s.inbox.Held().Items()[itemID]; it != nil {
-		tk, extPath = inboxItemTargetKey(it), slices.Clone(it.ExternalPath)
+	if item, ok := s.inbox.ItemCopy(itemID); ok {
+		tk, extPath = inboxItemTargetKey(&item), slices.Clone(item.ExternalPath)
 	}
-	s.inbox.Release()
 	if !tk.Valid() {
 		return ""
 	}

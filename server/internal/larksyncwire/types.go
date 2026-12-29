@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
@@ -732,10 +733,52 @@ const (
 type Tenure struct {
 	Owner      Owner
 	Generation int64
+	// Extension is the public id of the extension that has the sync, "" while the built-in does.
+	Extension SuccessorExtensionID
 }
 
 // FirstTenure is the tenure of a sync that never changed hands.
 func FirstTenure() Tenure { return Tenure{Owner: OwnerBuiltin, Generation: 1} }
+
+// CapabilitySync is the capability_owners row the user sync changes hands under.
+const CapabilitySync = "lark.sync"
+
+// ErrNoSuccessor is the refusal when no verified successor extension can take the sync over. The service and the
+// manager share this sentinel so the scheduler can ignore the expected absence.
+var ErrNoSuccessor = errors.New("lark sync: no verified extension can take it over")
+
+// SuccessorExtensionID names the extension that may take a capability over.
+type SuccessorExtensionID string
+
+// SuccessorConnectorID names the hub connector that extension may claim.
+type SuccessorConnectorID string
+
+// SyncSuccessorDecl names the one verified extension that may take a capability over and the hub connector id it may
+// claim. The feature module declares it through the composition port; the core never writes the ids itself.
+type SyncSuccessorDecl struct {
+	Capability  string
+	ExtensionID SuccessorExtensionID
+	ConnectorID SuccessorConnectorID
+}
+
+// SyncRecords is the successor's record storage as one run may use it. A commit is the whole batch, which is stored
+// together or not at all; its guards and operations are held to the rules a commit of the extension's own is.
+type SyncRecords interface {
+	StorageRequest(ctx context.Context) (wire.StorageRequestResult, error)
+	RecordsGet(ctx context.Context, p wire.RecordsGetParams) (wire.RecordsGetResult, error)
+	RecordsScan(ctx context.Context, p wire.RecordsScanParams) (wire.RecordsScanResult, error)
+	RecordsCommit(ctx context.Context, p wire.RecordsCommitParams) (wire.RecordsCommitResult, error)
+}
+
+// SyncSuccessor is the host's verified implementation of the extension side of a handover. VerifyToken is the
+// pre-handover exchange check, and says which verified extension it was made with (its public id); Stop/Start move the
+// process, connector and storage run.
+type SyncSuccessor interface {
+	VerifyToken(ctx context.Context) (SuccessorExtensionID, error)
+	Stop(ctx context.Context) (SyncRecords, error)
+	Start(ctx context.Context) (SyncRecords, error)
+	Records(ctx context.Context) (SyncRecords, error)
+}
 
 // ErrNotOwner refuses a write to the built-in's tables under a tenure that is over or is not the built-in's.
 var ErrNotOwner = errors.New("lark sync: another owner has the sync")
@@ -760,8 +803,9 @@ type SwitchStore interface {
 	// ReadLarkSync gives to all the tables hold, as of one moment.
 	ReadLarkSync(ctx context.Context, to Saved) error
 	// HandOverLarkSync makes the extension the owner, in a new generation. check is given the tables once nothing writes
-	// them any more; its error refuses. ErrNotOwner unless the built-in has the sync under held.
-	HandOverLarkSync(ctx context.Context, held Tenure, check Saved) (Tenure, error)
+	// them any more; its error refuses. ErrNotOwner unless the built-in has the sync under held. to is that extension's
+	// public id, which is saved with the owner; ErrNoSuccessor without one.
+	HandOverLarkSync(ctx context.Context, held Tenure, to SuccessorExtensionID, check Saved) (Tenure, error)
 	// TakeBackLarkSync replaces the tables with what fill gives and makes the built-in the owner, in one transaction.
 	// check is given the new tables before it ends. held is the extension's tenure.
 	TakeBackLarkSync(ctx context.Context, held Tenure, fill func(Saved) error, check Saved) (Tenure, error)

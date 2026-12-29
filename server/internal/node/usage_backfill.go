@@ -129,7 +129,7 @@ func (n *Node) usageScanHorizon(ctx context.Context, files []usageledger.Backfil
 		st, _ := n.state.get(session)
 		return st.Launcher
 	}
-	if dirs := n.usageDirs.get(); dirs != nil {
+	if dirs := n.usageDirs.p.Load(); dirs != nil {
 		m.FileDir = n.usageFileDirs(dirs.Temps)
 		m.RecordDir = func(q usageledger.Query, session string) string {
 			return n.usageSessionDir(session, q.Dir(session), dirs.Temps)

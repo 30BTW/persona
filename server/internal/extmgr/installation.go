@@ -404,3 +404,43 @@ func (slot Installation) CallJSON(ctx context.Context, method, path string, data
 	}
 	return answer.header.Get("ETag"), err
 }
+
+// BindMessaging pins the installed caller and the connector serving GET me.
+// A nil publication only checks ownership, including after a remote read.
+func (slot Installation) BindMessaging(ctx context.Context, id string) (string, func(func() error) error, error) {
+	if !slot.Current(ctx) || slot.runtime.proc.Spec().Wrap == nil || slot.host.connectors == nil {
+		return "", nil, storage.ErrDenied
+	}
+	h, ps := slot.host, slot.host.extensions
+	hp := ps.messagingSource(id)
+	if hp == nil || hp == slot.runtime || hp != ps.ownerOf(h.connectorByID(id)) {
+		return "", nil, storage.ErrDenied
+	}
+	rev, gen := h.connectors.ArchiveRevision(id), hp.proc.Generation()
+	me := messagingIdentity(ctx, hp, id)
+	if strings.TrimSpace(me.UserID) == "" || strings.ContainsAny(me.UserID+me.Account, "\x00") {
+		return "", nil, storage.ErrDenied
+	}
+	return me.Account + "\x00" + me.UserID, func(publish func() error) error {
+		if publish == nil {
+			current := messagingIdentity(ctx, hp, id)
+			if current.UserID != me.UserID || current.Account != me.Account {
+				return storage.ErrStale
+			}
+		}
+		return ps.reg.WithOperationFence(func() error {
+			defer ps.lockRuntime(slot.provider.Record.ID)()
+			if !slot.Current(ctx) || ps.runtimeAt(hp.id) != hp {
+				return storage.ErrStale
+			}
+			return h.connectors.WithArchiveRevision(id, rev, func() error {
+				return hp.proc.WithGeneration(ctx, gen, func() error {
+					if publish == nil {
+						return nil
+					}
+					return slot.runtime.proc.WithGeneration(ctx, slot.generation, publish)
+				})
+			})
+		})
+	}, nil
+}

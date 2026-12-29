@@ -23,7 +23,7 @@ registerHooks({
     }
     if (context.parentURL?.endsWith('/ClientModel.ets')) {
       if ([
-        './Wire', './ClientBootstrap', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
+        './Wire', './ClientBootstrap', './ClientConnectionObserver', './AssistantView', './DemoRepository', './NavigationContext', './ChatDraftStore',
         './HubRepository', './MutationStore', './TaskRouteCompat', './Compatibility', './InteractionDecision',
         '../core/RequestSource', '../core/ClientLocale', '../core/Domain', '../core/AgentEvents', '../core/ConversationPlan',
         '../core/ScopePolicy', '../core/StorageOwnership', '../core/MessageContent',
@@ -127,6 +127,7 @@ registerHooks({
           export class ConfidentialVault { probeCapability(){return {capability:'SystemCapability.Security.ConfidentialSpace',capabilitySupported:false,enclaveAppConfigured:false,assetStoreReady:false,mode:'asset_store_fallback',lastProbeError:''};} async remove(){} async redactForLocalInference(_h,t){return {redactedText:t,redactionCount:0,categories:[],mode:'asset_store_fallback',enclaveUsed:false,fallbackReason:''};} }
           export const nativePushKit = { diagnosticsSnapshot(){return {status:'idle',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, async inspectToken(){return {status:'unavailable',registered:false,hasToken:false,maskedToken:'',tokenLength:0,tokenFingerprint:'',lastCheckedAtMs:0,messageCount:0};}, getTokenForCopy(){return '';} };
           export const hilog = { info() {}, error() {} };
+          export function getCachedVersionCode() { return 1000000; }
           export class HttpFailure extends Error {
             constructor(status = 0, code = 'request_failed', resultUnknown = false, resultPending = false, userMessage = '') {
               super(code || 'request_failed');

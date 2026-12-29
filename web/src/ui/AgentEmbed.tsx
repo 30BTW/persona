@@ -4,7 +4,7 @@
 
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
-import { errorText, fileDownloadURL, isAbort, READ_TIMEOUT_MS } from "../lib/api";
+import { errorText, fileDownloadURL, HubTimeoutError, isAbort, READ_TIMEOUT_MS } from "../lib/api";
 import { fetchWithAuth } from "../lib/url-sign";
 import { AGENT_EMBED_MAX_BYTES, isTrustedAgentEmbedPath } from "../lib/agent-embed";
 import {
@@ -89,9 +89,15 @@ type LoadState =
 export function AgentEmbed({ mid, cwd, path, readOnly }: AgentEmbedProps) {
   const streaming = useContext(ReplyStreaming);
   const trusted = useMemo(() => isTrustedAgentEmbedPath(path), [path]);
-  const [approved, setApproved] = useState(trusted);
+  const targetKey = `${mid}\0${path}`;
+  const [approvedTarget, setApproved] = useState<string | null>(null);
+  const approved = trusted || approvedTarget === targetKey;
   const [reloadCount, setReloadCount] = useState(0);
-  const [state, setState] = useState<LoadState>({ status: "idle" });
+  const [stateEntry, setStateEntry] = useState<{ key: string; state: LoadState }>({
+    key: targetKey,
+    state: { status: "idle" },
+  });
+  const state: LoadState = stateEntry.key === targetKey ? stateEntry.state : { status: "idle" };
   const [measuredHeight, setMeasuredHeight] = useState<number>(160);
   const narrow = useNarrowViewport();
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -101,29 +107,35 @@ export function AgentEmbed({ mid, cwd, path, readOnly }: AgentEmbedProps) {
   const loadedKeyRef = useRef<string>("");
   const latestThemeRef = useRef<ThemeSnapshot>(readPageThemeTokens());
 
-  // Reset approval when the target path changes.
+  // Reset approval and cached fetch key when the target path or machine changes.
   useEffect(() => {
-    setApproved(trusted);
+    setApproved((prev) => (prev === targetKey ? prev : null));
     loadedKeyRef.current = "";
-    setState({ status: "idle" });
-  }, [mid, path, trusted]);
+    setStateEntry((prev) => (prev.key === targetKey ? prev : { key: targetKey, state: { status: "idle" } }));
+  }, [targetKey]);
 
   // Fetch local HTML once streaming completes and the path is trusted or user-approved.
   useEffect(() => {
     if (streaming || !approved) return;
-    const fetchKey = `${mid}\0${path}\0${reloadCount}`;
+    const fetchKey = `${targetKey}\0${reloadCount}`;
     if (loadedKeyRef.current === fetchKey) return;
 
     let alive = true;
     const closed = new AbortController();
-    setState({ status: "loading" });
+    setStateEntry({ key: targetKey, state: { status: "loading" } });
 
     const run = async () => {
-      const timeout = new AbortController();
-      const timer = setTimeout(() => timeout.abort(), READ_TIMEOUT_MS);
-      const signal = typeof AbortSignal.any === "function" ? AbortSignal.any([closed.signal, timeout.signal]) : closed.signal;
+      const attempt = new AbortController();
+      const onClosed = () => attempt.abort();
+      if (closed.signal.aborted) attempt.abort();
+      else closed.signal.addEventListener("abort", onClosed, { once: true });
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        attempt.abort();
+      }, READ_TIMEOUT_MS);
       try {
-        const res = await fetchWithAuth(fileDownloadURL(mid, path, ""), { signal });
+        const res = await fetchWithAuth(fileDownloadURL(mid, path, ""), { signal: attempt.signal });
         if (!res.ok) {
           await res.body?.cancel();
           throw new Error(res.status === 404 ? t("ui-markdown.embed_not_found") : `HTTP ${res.status}`);
@@ -131,19 +143,25 @@ export function AgentEmbed({ mid, cwd, path, readOnly }: AgentEmbedProps) {
         const blob = await boundedBlobReader({
           maxBytes: AGENT_EMBED_MAX_BYTES,
           mimeTypes: ALLOWED_HTML_MIMES,
-        })(res, signal);
+        })(res, attempt.signal);
         const html = await readBlobText(blob);
-        if (!alive) return;
+        if (!alive || closed.signal.aborted) return;
         const snap = readPageThemeTokens();
         latestThemeRef.current = snap;
         loadedKeyRef.current = fetchKey;
         setMeasuredHeight(160);
-        setState({ status: "ready", html, initialTheme: snap });
+        setStateEntry({ key: targetKey, state: { status: "ready", html, initialTheme: snap } });
       } catch (err) {
-        if (!alive || isAbort(err)) return;
-        setState({ status: "error", reason: errorText(err) });
+        if (!alive || closed.signal.aborted) return;
+        if (timedOut) {
+          setStateEntry({ key: targetKey, state: { status: "error", reason: errorText(new HubTimeoutError()) } });
+          return;
+        }
+        if (isAbort(err)) return;
+        setStateEntry({ key: targetKey, state: { status: "error", reason: errorText(err) } });
       } finally {
         clearTimeout(timer);
+        closed.signal.removeEventListener("abort", onClosed);
       }
     };
 
@@ -152,7 +170,7 @@ export function AgentEmbed({ mid, cwd, path, readOnly }: AgentEmbedProps) {
       alive = false;
       closed.abort();
     };
-  }, [mid, path, streaming, approved, reloadCount]);
+  }, [mid, path, targetKey, streaming, approved, reloadCount]);
 
   const doc = useMemo(() => {
     if (state.status !== "ready") return null;
@@ -236,7 +254,7 @@ export function AgentEmbed({ mid, cwd, path, readOnly }: AgentEmbedProps) {
         </div>
         <button
           type="button"
-          onClick={() => setApproved(true)}
+          onClick={() => setApproved(targetKey)}
           className="touch-hit inline-flex h-7 shrink-0 items-center gap-1 rounded-control bg-accent px-2.5 text-label font-medium text-accent-ink transition-opacity hover:opacity-90"
           data-agent-embed-load
         >

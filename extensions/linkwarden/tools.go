@@ -24,6 +24,7 @@ var readTools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{"id": map[string]any{"type": "integer", "minimum": 1}}}},
 	{Name: "linkwarden_collections", Description: "List the user's Linkwarden collections with IDs for filtering and organizing bookmarks. Does not create or change collections.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
+	tagsTool,
 }
 
 var actionTools = []tool{
@@ -35,6 +36,10 @@ var actionTools = []tool{
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
 	c, _, _ := a.snapshot()
+	if name == "linkwarden_tags" {
+		// Validate arguments strictly before checking configuration or issuing a request.
+		return a.callTagsTool(ctx, c, raw)
+	}
 	if c == nil {
 		return "", errors.New("Linkwarden is not configured")
 	}

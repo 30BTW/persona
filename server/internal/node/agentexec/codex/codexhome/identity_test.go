@@ -92,3 +92,15 @@ func TestCodexHomeTag(t *testing.T) {
 		t.Fatalf("CodexHomeTag unexpected: a=%q b=%q", a, b)
 	}
 }
+
+func TestSourceIDDistinguishesHomesSharingThread(t *testing.T) {
+	thread := "11111111-1111-4111-8111-111111111111"
+	first := SourceID("/home/a", thread, "")
+	second := SourceID("/home/b", thread, "")
+	if first == thread || second == thread || first == second {
+		t.Fatalf("same thread id in two homes collapsed: %q %q", first, second)
+	}
+	if got := SourceID("/home/a", thread, "/home/a"); got != thread {
+		t.Fatalf("legacy home keeps the raw id: %q", got)
+	}
+}

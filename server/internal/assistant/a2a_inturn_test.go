@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -114,11 +115,11 @@ func TestConversationRelayReachesRunningTurnInTurn(t *testing.T) {
 		}
 	}
 	r.relays.mu.Lock()
-	r.relays.draining["conv2"] = true
+	markSending(&r.relays, "conv2")
 	r.relays.mu.Unlock()
 	during := r.a2aAttachInTurn(ctx, "conv2", small)
 	r.relays.mu.Lock()
-	delete(r.relays.draining, "conv2")
+	r.relays.sending.Release("conv2")
 	r.relays.mu.Unlock()
 	if len(during.Content) != 1 || r.queuedFor("conv2") != 2 {
 		t.Fatal("ordinary message overtook the draining head")
@@ -311,7 +312,7 @@ func seedWakePermissionCard(s *Service, id, session string) (proto.Interaction, 
 // seedChainCard holds a chain-relayed permission card for parent, its relay queued durably.
 func seedChainCard(t *testing.T, s *Service, id, session, parent string, heldAt time.Time, text string) (proto.Interaction, *pending) {
 	ix, p := seedWakePermissionCard(s, id, session)
-	p.route = &askRoute{ladder: []string{parent}, onChain: true, routedAt: heldAt, since: heldAt, held: heldAt}
+	p.route = cardroute.Chain("", []string{""}, []string{parent}, nil, "", heldAt)
 	msg := routedCardRelay(ix, cardAgentPermission, heldAt, prompts.RoutedCard{})
 	msg.CardRouted = true
 	s.relays.mu.Lock()
@@ -416,7 +417,7 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 		heldAt := time.Now().Add(-2 * time.Minute).UTC()
 		_, chainPending := seedChainCard(t, s, "ix_wake_chain", "child-agent", parent.Session, heldAt, "chain card body")
 		supIX, supPending := seedWakePermissionCard(s, "ix_wake_sup", "child-agent-2")
-		supPending.route = &askRoute{todo: "todo-1", ladder: []string{parent.Session}, routedAt: heldAt, since: heldAt, held: heldAt}
+		supPending.route = cardroute.Ask("todo-1", "", []string{""}, []string{parent.Session}, heldAt)
 		s.a2aInTurn.Hold(parent.Session, "card:"+supIX.ID, time.Now(), inTurnNote{Card: supIX.ID, At: heldAt, Text: "supervisory card body"})
 
 		// 3. Another task triggers an assistant wake that fails with a2aNoDelivery.
@@ -446,7 +447,7 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 		// Both approval cards must be restored to undelivered with original since/inTurn and chain relay intact.
 		for name, p := range map[string]*pending{"chain": chainPending, "supervisory": supPending} {
 			s.fleet.mu.Lock()
-			delivered, inTurn, since := p.route.delivered, p.route.inTurn, p.route.since
+			delivered, inTurn, since := p.route.Delivered(), p.route.InTurn(), p.route.Since()
 			s.fleet.mu.Unlock()
 			if delivered || !inTurn.IsZero() || !since.Equal(heldAt) {
 				t.Fatalf("%s card route not restored: delivered=%v inTurn=%v since=%v want false/zero/%v", name, delivered, inTurn, since, heldAt)
@@ -562,7 +563,7 @@ func TestA2AWakeFailurePreservesPiggybackedReportAndCards(t *testing.T) {
 
 		heldAt := time.Now().Add(-time.Minute).UTC()
 		supIX, supPending := seedWakePermissionCard(s, "ix_sup_inflight", "child-agent")
-		supPending.route = &askRoute{todo: todo.ID, ladder: []string{parent.Session}, routedAt: heldAt, since: heldAt, held: heldAt}
+		supPending.route = cardroute.Ask(todo.ID, "", []string{""}, []string{parent.Session}, heldAt)
 		s.a2aInTurn.Hold(parent.Session, "card:"+supIX.ID, time.Now(), inTurnNote{Card: supIX.ID, At: heldAt, Text: "sup card in flight"})
 
 		sig := superviseSignal{Todo: todo.ID, Kind: sigAsk, To: parent.Session, Key: supIX.ID + "@0"}

@@ -66,7 +66,7 @@ func (s *Service) sweepStaleTodos(ctx context.Context, now time.Time) {
 			s.escalateStaleTodoOwner(ctx, t, key)
 			continue
 		}
-		if _, readable, _ := s.askCopyReadable(t.ID); !readable {
+		if _, readable, _ := s.accept.Read(t.ID); !readable {
 			s.logf("stale todo: acceptance ledger is unreadable; defer scan")
 			return
 		}
@@ -149,7 +149,7 @@ func (s *Service) staleTodoSignalCurrent(ctx context.Context, g superviseSignal,
 	if _, waitingOwner := s.todoAsks(ctx)[t.ID]; waitingOwner {
 		return false, nil
 	}
-	if _, readable, _ := s.askCopyReadable(t.ID); !readable {
+	if _, readable, _ := s.accept.Read(t.ID); !readable {
 		return false, errStaleAcceptanceUnreadable
 	}
 	queued, err := s.staleQueuedTodoIDs(ctx)

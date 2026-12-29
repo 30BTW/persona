@@ -2,7 +2,7 @@ package prompts
 
 // EngineHandoff is the note an Agent session's conversation carries to the other engine when it switches between
 // Claude Code and Codex (agents/engine_handoff, #5054): what came before, put in front of the user's message. The node
-// builds it from the conversation's transcripts (node/engine_handoff_build.go); every value is clipped already.
+// builds it from the conversation's transcripts (node/agentexec/modelswitch/handoff.go); every value is clipped already.
 type EngineHandoff struct {
 	From, To string // the engines as the model reads them ("Claude Code", "Codex")
 	// Delta: To ran this conversation before and is resumed, so it remembers what came before it left; the note is

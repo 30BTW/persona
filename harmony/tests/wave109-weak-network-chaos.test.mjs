@@ -14,7 +14,7 @@ import * as reading from '../entry/src/main/ets/core/ConversationReading.ts';
 // controller. Only the device kits and actual dial are substituted.
 registerHooks({
   resolve(specifier, context, next) {
-    if (/\/(HubTransport|HarmonyNetworkTelemetry)\.ets$/.test(context.parentURL)) {
+    if (/\/(HubTransport|HarmonyNetworkTelemetry)\.ets$/.test(context.parentURL) || context.parentURL?.endsWith('/BundleInfoCache.ts')) {
       if (specifier.startsWith('@kit.') || specifier === './NativeScreenVideo') return { url: 'wave109:kit', shortCircuit: true };
       return resolveArkTSImport(specifier, context.parentURL);
     }

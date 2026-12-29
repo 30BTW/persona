@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/extmgr/botlink"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -56,11 +57,7 @@ func pairStoreWorld(t *testing.T) (*botWorld, *pairWriteStore, FeishuBotSettings
 	h.startBots(ctx)
 	t.Cleanup(func() {
 		cancel()
-		h.bots.mu.Lock()
-		if h.bots.stop != nil {
-			h.bots.stop()
-		}
-		h.bots.mu.Unlock()
+		h.bots.link.Replace(ctx, func() botlink.Target { return botlink.TargetOf(nil, false) })
 	})
 	mux := http.NewServeMux()
 	h.botRoutes(mux)

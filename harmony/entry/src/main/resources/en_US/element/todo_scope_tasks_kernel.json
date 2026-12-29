@@ -79,6 +79,7 @@
     { "name": "core_tasks_blocker_search_empty", "value": "No open task matches" },
     { "name": "core_tasks_blocker_pr_placeholder", "value": "Link to the pull request" },
     { "name": "core_tasks_blocker_manual_placeholder", "value": "What it waits for, such as a sign-off" },
-    { "name": "core_tasks_blocker_open_tasks_hint", "value": "This task starts once the one you pick is done." }
+    { "name": "core_tasks_blocker_open_tasks_hint", "value": "This task starts once the one you pick is done." },
+    { "name": "message_react", "value": "Reactions" }
   ]
 }

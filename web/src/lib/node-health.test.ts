@@ -165,6 +165,9 @@ describe("doctorUnavailable", () => {
     expect(doctorUnavailable({ status: 404, message: "404 page not found", isJson: false })).toBe("old-hub");
     expect(doctorUnavailable({ status: 404, message: "unknown machine", isJson: true })).toBeNull();
     expect(doctorUnavailable({ status: 403, message: "a computer's self-check needs a full device", isJson: true })).toBe("forbidden");
+    expect(doctorUnavailable({ status: 503, code: "deadline" })).toBeNull();
+    expect(doctorUnavailable({ status: 503, code: "assistant_offline" })).toBeNull();
+    expect(doctorUnavailable({ status: 503, code: "machine_offline" })).toBe("offline");
     expect(doctorUnavailable({ status: 503, message: "machine is offline", isJson: true })).toBe("offline");
     expect(doctorUnavailable({ status: 502, message: "timeout", isJson: true })).toBeNull();
     expect(doctorUnavailable({ message: "连不上 hub" })).toBeNull();

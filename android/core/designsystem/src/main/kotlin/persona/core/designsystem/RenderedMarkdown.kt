@@ -95,13 +95,14 @@ private fun rememberDrawn(kind: Kind, source: String, points: Float): Drawn {
 
 /**
  * A fenced block in Markdown ([raw], the block's text): ```math and ```mermaid drawn ([RenderedFence], [code] as the
- * fallback), anything else as [code]. One place for every Markdown surface's `codeFence` component.
+ * fallback), anything else as [code]. One place for every Markdown surface's `codeFence` component. [open]: still being
+ * written, so [code] until it closes.
  */
 @Composable
 fun MarkdownFence(raw: String, color: Color = PersonaTheme.palette.ink, body: TextStyle = PersonaTheme.type.body,
-    code: @Composable (Fence) -> Unit) {
+    open: Boolean = false, code: @Composable (Fence) -> Unit) {
     val fence = remember(raw) { Fence.of(raw) }
-    val kind = renderedFence(fence.language)
+    val kind = if (open) null else renderedFence(fence.language)
     if (kind != null) RenderedFence(kind, fence.code, color, body) { code(fence) } else code(fence)
 }
 

@@ -29,7 +29,7 @@ func (h *Manager) queueDocumentComment(api botport.Client, appID, eventID string
 	allowed := b.acceptBotEventLocked(api, appID) && b.set.Owner != nil &&
 		meta.FromUserID.OpenID != "" && b.set.Owner.OpenID == string(meta.FromUserID.OpenID) &&
 		meta.ToUserID.OpenID != "" && meta.ToUserID.OpenID != meta.FromUserID.OpenID &&
-		(b.info.OpenID == "" || b.info.OpenID == string(meta.ToUserID.OpenID)) &&
+		(h.bots.link.Info().OpenID == "" || h.bots.link.Info().OpenID == string(meta.ToUserID.OpenID)) &&
 		now.Sub(at) <= documentCommentMaxAge && at.Sub(now) <= time.Minute &&
 		b.claimBotEventLocked(larkcommentwire.EventType+":"+eventID)
 	b.mu.Unlock()

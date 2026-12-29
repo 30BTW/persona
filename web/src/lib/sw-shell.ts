@@ -83,9 +83,58 @@ export async function broughtByPage(cache: CacheLike, url: string, patience: num
   }
 }
 
+/** How long the page may go without bringing another of the shell's files before the worker fetches the rest itself. */
+export const PAGE_QUIET_MS = 2_000;
+
+/** The page's own requests for hashed files as the worker sees them (src/sw.ts asset): the download of a file under way,
+ *  and when the page last asked for one. */
+export interface PageRequests {
+  pending(url: string): Promise<unknown> | undefined;
+  lastAsked(): number;
+}
+
+const NO_REQUESTS: PageRequests = { pending: () => undefined, lastAsked: () => 0 };
+
+/** How a shell kept on a page load gets each of its files: the page's own copy when it asks for one (it is loading its
+ *  first files at that very moment, through the worker's cache), else `fetcher`. So the worker neither downloads a file
+ *  twice nor sends the rest beside the page's first ones. A file the page is downloading is waited for however long it
+ *  takes, within `patience` ms. A file the page asks for only after its first screen (`later`, laterIn) is left to it
+ *  for up to `patience` ms; any other once the page has gone `quiet` ms without asking for a file (the files it never
+ *  asks for on this address, another language's catalog), so that a short visit still keeps the shell. With no patience
+ *  (installing, or a page asking to keep the shell), `fetcher` at once. */
+export function pageFirst(
+  cache: CacheLike,
+  patience: number,
+  fetcher: (url: string) => Promise<Response>,
+  later: readonly string[] = [],
+  page: PageRequests = NO_REQUESTS,
+  quiet = PAGE_QUIET_MS,
+): (url: string) => Promise<Response> {
+  const began = Date.now();
+  let arrived = began; // the last time one of the files reached the cache
+  return async (url) => {
+    if (patience <= 0) return fetcher(url);
+    for (let waited = 0; ; waited += 500) {
+      const kept = await cache.match(url, { ignoreVary: true });
+      if (kept) {
+        arrived = Date.now();
+        return kept;
+      }
+      if (waited >= patience) return fetcher(url);
+      const pending = page.pending(url);
+      const idle = Date.now() - Math.max(arrived, page.lastAsked()) >= quiet;
+      if (!pending && !later.includes(url) && idle) return fetcher(url);
+      const tick = new Promise((resolve) => setTimeout(resolve, 500));
+      await (pending ? Promise.race([pending.catch(() => {}), tick]) : tick);
+    }
+  };
+}
+
 /**
  * Keeps a fresh shell only after every startup asset it references is present in `assetCache`.
  * Prevents committing a half-cached shell whose dynamic startup imports would 404 or fail offline.
+ * `extractKept`: files the shell's page asks for later, kept with a kept shell when they can be had (a failure keeps
+ * the shell all the same) and, like the startup assets, never trimmed while it is kept.
  */
 export async function keepCompleteShell(
   res: Response,
@@ -94,6 +143,7 @@ export async function keepCompleteShell(
   fetcher: (url: string) => Promise<Response>,
   limit: number,
   extractAssets: (html: string) => string[],
+  extractKept: (html: string) => string[] = () => [],
 ): Promise<boolean> {
   const html = await res.clone().text();
   const urls = extractAssets(html);
@@ -114,11 +164,27 @@ export async function keepCompleteShell(
   if (complete) await shellCache.put("/", res);
   let keep: ReadonlySet<string> | undefined;
   if (complete) {
-    keep = new Set(urls);
+    // what the kept shell's page asks for after its first render: best effort, a file that fails is left to the page
+    const later = extractKept(html);
+    await Promise.all(
+      later.map(async (u) => {
+        if (await assetCache.match(u, { ignoreVary: true })) return;
+        try {
+          const r = await fetcher(u);
+          if (isCacheableAsset(r)) await assetCache.put(u, r);
+        } catch {
+          // the shell is kept without it
+        }
+      }),
+    );
+    keep = new Set([...urls, ...later]);
   } else {
     try {
       const saved = await shellCache.match("/", { ignoreVary: true });
-      if (saved) keep = new Set(extractAssets(await saved.clone().text()));
+      if (saved) {
+        const text = await saved.clone().text();
+        keep = new Set([...extractAssets(text), ...extractKept(text)]);
+      }
     } catch {
       // trim without protection if the kept shell cannot be read
     }

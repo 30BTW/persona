@@ -16,7 +16,9 @@ test('the Hubs page shows each Hub by its name on this phone, its status, and a 
   const page = source('components/PhoneSettingsDevicePages.ets');
   assert.ok(page.includes('this.info(this.model.workspaceName(profile),tr(this.model.workspaceStatus(profile)))'));
   assert.ok(page.includes("this.model.workspaceStatus(profile)==='workspace_pair_again'"));
-  assert.ok(page.includes('await this.model.renameWorkspace(profile,this.hubDraft)'));
+  assert.ok(page.includes('const ownerModel=this.model;'));
+  assert.ok(page.includes('const draft=this.hubDraft;'));
+  assert.ok(page.includes('await ownerModel.renameWorkspace(profile,draft);'));
   assert.ok(page.includes('.bindContextMenu(this.hubMenu(profile),ResponseType.LongPress)'));
 });
 

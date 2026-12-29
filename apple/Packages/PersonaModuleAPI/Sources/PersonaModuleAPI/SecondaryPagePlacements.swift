@@ -18,6 +18,10 @@ public extension SecondaryPlacementAction {
         scope == .mac && isHostedOnMac ? macDefaultVisibility : defaultVisibility
     }
 
+    /// The position the control occupies before adoption; equals `defaultVisibility` for controls
+    /// that were already governed. Hidden-by-recommendation, visible-native entries override it.
+    var nativeVisibility: UIPlacementVisibility { defaultVisibility }
+
     /// A secondary page follows its native layout until a person chooses a placement for this device.
     func visibility(in projection: UIPlacementProjection?, native: UIPlacementVisibility) -> UIPlacementVisibility {
         projection?.deviceVisibility(of: id) ?? native
@@ -26,9 +30,11 @@ public extension SecondaryPlacementAction {
 
 public enum SecondaryPlacementRegion: String, CaseIterable, Sendable {
     case sidebarConversations = "core/navigation.sidebar-conversations"
+    case conversationMenu = "core/navigation.sidebar-conversation-menu"
     case inboxList = "core/inbox.list-toolbar"
     case inboxDetail = "core/inbox.detail-toolbar"
     case taskBoard = "core/tasks.board-toolbar"
+    case taskList = "core/tasks.list-toolbar"
     case taskDetail = "core/tasks.detail-toolbar"
     case agentDirectory = "core/agents.directory-actions"
     case agentRow = "core/agents.row-menu"
@@ -57,9 +63,11 @@ public enum SecondaryPlacementRegion: String, CaseIterable, Sendable {
     private var allActions: [any SecondaryPlacementAction] {
         switch self {
         case .sidebarConversations: SidebarConversationPlacement.allCases
+        case .conversationMenu: ConversationMenuPlacement.allCases
         case .inboxList: InboxListPlacement.allCases
         case .inboxDetail: InboxDetailPlacement.allCases
         case .taskBoard: TaskBoardPlacement.allCases
+        case .taskList: TaskListPlacement.allCases
         case .taskDetail: TaskDetailPlacement.allCases
         case .agentDirectory: AgentDirectoryPlacement.allCases
         case .agentRow: AgentRowPlacement.allCases
@@ -83,6 +91,37 @@ public enum SidebarConversationPlacement: String, CaseIterable, SecondaryPlaceme
 
     public func shows(in projection: UIPlacementProjection?) -> Bool {
         visibility(in: projection, native: defaultVisibility) == .pinned
+    }
+}
+
+/// Conversation row and chat menu actions that already shipped on iPhone and iPad. The catalog
+/// recommendation starts hidden; until the owner adopts the item the native menu position is kept
+/// (pre-adoption mount, #45619).
+public enum ConversationMenuPlacement: String, CaseIterable, SecondaryPlacementAction {
+    case markRead = "core/navigation.conversation-mark-read"
+    case rename = "core/navigation.conversation-rename"
+    case compact = "core/navigation.conversation-compact"
+    case clear = "core/navigation.conversation-clear"
+    case newMain = "core/navigation.conversation-new-main"
+    case archive = "core/navigation.conversation-archive"
+    case delete = "core/navigation.conversation-delete"
+
+    public static let region = SecondaryPlacementRegion.conversationMenu
+    public var defaultVisibility: UIPlacementVisibility { .hidden }
+
+    /// The position these actions occupy in the native menu before the owner chooses a placement.
+    public var fixedPosition: UIPlacementVisibility { .more }
+
+    public var nativeVisibility: UIPlacementVisibility { fixedPosition }
+
+    public func shows(in projection: UIPlacementProjection?) -> Bool {
+        visibility(in: projection, native: nativeVisibility) != .hidden
+    }
+
+    /// Pure decision used by the sidebar row menu: the host's own availability/state conditions
+    /// stay authoritative, and the placement only hides an action after those conditions pass.
+    public func isShown(in projection: UIPlacementProjection?, available: Bool) -> Bool {
+        available && shows(in: projection)
     }
 }
 
@@ -118,23 +157,62 @@ public enum InboxDetailPlacement: String, CaseIterable, SecondaryPlacementAction
 public enum TaskBoardPlacement: String, CaseIterable, SecondaryPlacementAction {
     case find = "core/tasks.board-find"
     case openDetail = "core/tasks.open-detail"
+    case create = "core/tasks.create"
 
     public static let region = SecondaryPlacementRegion.taskBoard
-    public var defaultVisibility: UIPlacementVisibility { .pinned }
+    public var defaultVisibility: UIPlacementVisibility {
+        switch self {
+        case .find, .openDetail: .pinned
+        case .create: .hidden
+        }
+    }
+
+    /// New Task ships in the board header; its released mount is pinned before adoption (#45619).
+    public var fixedPosition: UIPlacementVisibility? { self == .create ? .pinned : nil }
+    public var nativeVisibility: UIPlacementVisibility { fixedPosition ?? defaultVisibility }
+}
+
+public enum TaskListPlacement: String, CaseIterable, SecondaryPlacementAction {
+    case complete = "core/tasks.list-complete"
+    case delete = "core/tasks.list-delete"
+    case open = "core/tasks.list-open"
+
+    public static let region = SecondaryPlacementRegion.taskList
+    public var defaultVisibility: UIPlacementVisibility { .hidden }
+
+    public var fixedPosition: UIPlacementVisibility { .more }
+
+    public var nativeVisibility: UIPlacementVisibility { fixedPosition }
 }
 
 public enum TaskDetailPlacement: String, CaseIterable, SecondaryPlacementAction {
     case quiet = "core/tasks.quiet"
     case delete = "core/tasks.delete"
     case handoff = "core/tasks.handoff"
+    case edit = "core/tasks.edit"
+    case rename = "core/tasks.rename"
+    case linkAgent = "core/tasks.link-agent"
+    case markSeen = "core/tasks.mark-seen"
+    case addGate = "core/tasks.add-gate"
 
     public static let region = SecondaryPlacementRegion.taskDetail
     public var defaultVisibility: UIPlacementVisibility {
         switch self {
         case .quiet, .delete: .more
         case .handoff: .pinned
+        case .edit, .rename, .linkAgent, .markSeen, .addGate: .hidden
         }
     }
+
+    /// Native menu position before adoption (#45619).
+    public var fixedPosition: UIPlacementVisibility? {
+        switch self {
+        case .edit, .rename, .linkAgent, .markSeen, .addGate: .more
+        default: nil
+        }
+    }
+
+    public var nativeVisibility: UIPlacementVisibility { fixedPosition ?? defaultVisibility }
 }
 
 public enum AgentDirectoryPlacement: String, CaseIterable, SecondaryPlacementAction {

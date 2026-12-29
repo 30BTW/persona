@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -73,16 +74,16 @@ func (s *Service) addExpiredQuestionAsks(ctx context.Context, ids map[string]boo
 }
 
 // openExpiredQuestion returns a's expired ask record and open to-do when asked names its current waiting round.
-// Callers must hold reviewDismissals.actions when committing an answer; read-only callers still get an accurate snapshot.
+// Callers must have the task's turn when committing an answer; read-only callers still get an accurate snapshot.
 func (s *Service) openExpiredQuestion(ctx context.Context, id, asked string) (askTodo, Todo, bool, error) {
 	if err := s.ensureTodosLoaded(ctx); err != nil {
-		return askTodo{}, Todo{}, false, errAcceptStore
+		return askTodo{}, Todo{}, false, acceptance.ErrStore
 	}
 	s.askTodos.Lock()
 	loaded := s.loadAskTodosLocked(ctx)
 	s.askTodos.Unlock()
 	if !loaded {
-		return askTodo{}, Todo{}, false, errAcceptStore
+		return askTodo{}, Todo{}, false, acceptance.ErrStore
 	}
 	a, exists := s.askTodoOf(ctx, id)
 	t, open := s.todoNow(id)
@@ -101,7 +102,7 @@ func (s *Service) answerExpiredQuestionAsk(ctx context.Context, ask ownAsk, in a
 		return err
 	}
 	if !open || len(a.Questions) == 0 {
-		return errAskStale
+		return acceptance.ErrRoundOver
 	}
 	if in.Outcome == answerLater {
 		out.Outcome = assistantwire.TodoAskOutcomeLater
@@ -139,8 +140,8 @@ func (s *Service) answerExpiredQuestionAsk(ctx context.Context, ask ownAsk, in a
 
 // chooseExpiredQuestion uses the same manual-decision ledger and return-to-asker path, not task acceptance.
 func (s *Service) chooseExpiredQuestion(ctx context.Context, id, asked, option string, answers map[string]string) (acceptResult, error) {
-	s.reviewDismissals.actions.acquire(id)
-	defer s.reviewDismissals.actions.release(id)
+	turn := s.accept.BeginTurn(id)
+	defer turn.End()
 	a, t, ok, err := s.openExpiredQuestion(ctx, id, asked)
 	if err != nil || !ok {
 		return acceptResult{}, err
@@ -175,12 +176,12 @@ func (s *Service) chooseExpiredQuestion(ctx context.Context, id, asked, option s
 	}
 	st := s.todoDB()
 	if st == nil {
-		return acceptResult{}, errAcceptStore
+		return acceptResult{}, acceptance.ErrStore
 	}
 	// A close may have claimed the drop while the inline form was being validated.
 	a, claimed, err := s.claimAskTodoChecked(ctx, id, true, true)
 	if err != nil {
-		return acceptResult{}, errors.Join(errAcceptStore, err)
+		return acceptResult{}, errors.Join(acceptance.ErrStore, err)
 	}
 	if !claimed {
 		return acceptResult{}, nil
@@ -233,7 +234,7 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 	msg := relayMsg{From: string(a.TodoID), FromTitle: "待办「" + title + "」", Tool: askAnswerTool, // i18n-ignore: existing relay label
 		Text: askround.AnswerTo(a, s.location(ctx), choices, false, false, false), At: now, QueuedAt: now}
 	askKey := taskapp.DecisionReplyAskKey(a.AskedAt)
-	commitCtx, pendingImgs, needsSave := s.accept.replyImages.BindAnswerCommit(ctx, s.store(), askKey)
+	commitCtx, pendingImgs, needsSave := s.tasks.replyImages.BindAnswerCommit(ctx, s.store(), askKey)
 	if len(pendingImgs) > 0 {
 		msg.DecisionImageRefs = taskapp.EncodeRelayImageRefs([][2]string{{string(a.TodoID), askKey}})
 	}
@@ -249,12 +250,12 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 		s.relays.mu.Lock()
 		defer s.relays.mu.Unlock()
 		if !s.relayLocked(ctx) {
-			return errAcceptStore
+			return acceptance.ErrStore
 		}
 		records := slices.Clone(s.askTodos.List())
 		i := slices.IndexFunc(records, func(r askTodo) bool { return r.TodoID == a.TodoID })
 		if i < 0 {
-			return errAcceptStore
+			return acceptance.ErrStore
 		}
 		records[i].AnsweredAt, records[i].ClaimedAt = now, time.Time{}
 		records[i].ClaimedRun = nil
@@ -264,7 +265,7 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 		relay.Queue[to] = append(slices.Clone(relay.Queue[to]), msg)
 		values, err := s.relays.rows.Values(relayKey, relay)
 		if err != nil {
-			return errors.Join(errAcceptStore, err)
+			return errors.Join(acceptance.ErrStore, err)
 		}
 		values[askTodosKey] = records
 		row, added, err := st.CommitTodoAnswer(commitCtx, string(a.TodoID), decisions, values, now)
@@ -276,11 +277,11 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 			s.todos.mu.Lock()
 			s.todos.loaded = false
 			s.todos.unlockMutated()
-			return errors.Join(errAcceptStore, err)
+			return errors.Join(acceptance.ErrStore, err)
 		}
 		if needsSave {
-			if saveErr := s.accept.replyImages.Save(ctx, s.store(), string(a.TodoID), askKey, pendingImgs); saveErr != nil {
-				return errors.Join(errAcceptStore, saveErr)
+			if saveErr := s.tasks.replyImages.Save(ctx, s.store(), string(a.TodoID), askKey, pendingImgs); saveErr != nil {
+				return errors.Join(acceptance.ErrStore, saveErr)
 			}
 		}
 		s.askTodos.SetList(records)

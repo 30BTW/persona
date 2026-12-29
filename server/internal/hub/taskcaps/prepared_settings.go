@@ -27,7 +27,8 @@ func PreparedSettingAutonomousEligible(ix proto.Interaction) bool {
 	if inner, ok := compat.PersonaMCPTool(tool); ok {
 		tool = inner
 	}
-	switch tool {
+	toolLower := strings.ToLower(tool)
+	switch toolLower {
 	case "", proto.SecretRunTool, proto.SecretHandoffTool, proto.CommandInputTool,
 		"secret_store", "personal_unlock", "auth_relay", "ask_user", "ui_confirm", "urgent_call":
 		return false
@@ -35,7 +36,7 @@ func PreparedSettingAutonomousEligible(ix proto.Interaction) bool {
 	if proto.HasStructuredAuthChallenge(ix) || toolInputHasProtectedOwnerAction(ix.ToolInput) {
 		return false
 	}
-	if tool == "persona_settings" {
+	if toolLower == "persona_settings" {
 		return PersonaSettingsAutonomousEligible(ix.ToolInput)
 	}
 	return true
@@ -48,7 +49,7 @@ func toolInputHasProtectedOwnerAction(raw json.RawMessage) bool {
 	if len(raw) == 0 || json.Unmarshal(raw, &p) != nil {
 		return false
 	}
-	a := strings.TrimSpace(p.OwnerAction)
+	a := strings.ToLower(strings.TrimSpace(p.OwnerAction))
 	return a == "personal_unlock" || a == "login" || a == "second_factor"
 }
 
@@ -71,8 +72,10 @@ func PersonaSettingsAutonomousEligible(raw json.RawMessage) bool {
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return false
 	}
-	check := func(it settingPayload) bool {
-		if it.Redacted || sensitiveSettingKey(it.Key) {
+	const maxBatchDepth = 16
+	var check func(it settingPayload, depth int) bool
+	check = func(it settingPayload, depth int) bool {
+		if depth > maxBatchDepth || it.Redacted || sensitiveSettingKey(it.Key) {
 			return false
 		}
 		key := strings.TrimSpace(it.Key)
@@ -102,20 +105,19 @@ func PersonaSettingsAutonomousEligible(raw json.RawMessage) bool {
 				return false
 			}
 		}
-		return true
-	}
-	if strings.EqualFold(strings.TrimSpace(payload.Action), "batch") || len(payload.Changes) > 0 {
-		if payload.Redacted || len(payload.Changes) == 0 {
-			return false
-		}
-		for _, ch := range payload.Changes {
-			if !check(ch) {
+		if strings.EqualFold(strings.TrimSpace(it.Action), "batch") || len(it.Changes) > 0 {
+			if len(it.Changes) == 0 {
 				return false
+			}
+			for _, ch := range it.Changes {
+				if !check(ch, depth+1) {
+					return false
+				}
 			}
 		}
 		return true
 	}
-	return check(payload)
+	return check(payload, 0)
 }
 
 func sensitiveSettingKey(key string) bool {
@@ -123,13 +125,14 @@ func sensitiveSettingKey(key string) bool {
 	if key == "" {
 		return false
 	}
-	switch key {
+	lower := strings.ToLower(key)
+	switch lower {
 	case "assistant.idle_auto_compact_tokens", "assistant.agy_idle_auto_compact_tokens", "assistant.main_auto_compact_tokens":
 		return false
 	case "mail.accounts":
 		return true
 	}
-	if lower := strings.ToLower(key); strings.HasPrefix(lower, "direction.") &&
+	if strings.HasPrefix(lower, "direction.") &&
 		((strings.HasSuffix(lower, ".prompt") && len(lower) > len("direction..prompt")) ||
 			(strings.HasSuffix(lower, ".auto_review_policy") && len(lower) > len("direction..auto_review_policy"))) {
 		return false

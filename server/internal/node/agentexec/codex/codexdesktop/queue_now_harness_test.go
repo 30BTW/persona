@@ -150,7 +150,7 @@ func (queueFakeWithdrawals) DropTracking(string, string)                        
 func (queueFakeWithdrawals) ObserveSnapshot(string, string, string, []string, int, bool, time.Time, time.Duration, func(string, string) bool) []Candidate {
 	return nil
 }
-func (queueFakeWithdrawals) VerifyDeparture(Candidate, []time.Duration, func(string, string) (bool, bool, bool), func(Candidate) (bool, bool), func(string, string) bool, func(string, string)) {
+func (queueFakeWithdrawals) VerifyDeparture(Candidate, []time.Duration, func(string, string) (bool, bool, bool), func(Candidate) (bool, bool), func(string, string) bool, func(string, string, func(time.Time) bool)) {
 }
 func (queueFakeWithdrawals) MergeWithdrawn(string, map[string]time.Time, func(string, string) bool, time.Time) []wireids.ClientMsgID {
 	return nil

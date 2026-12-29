@@ -174,22 +174,26 @@ func (h *Manager) integrationModuleProvider(ctx context.Context, p *extension.Ex
 		if owner, ok := builtinProgramModule(row.ID); ok {
 			return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(owner)}
 		}
-		switch {
-		case h.extensions.isVoice(p):
-			return assistantwire.IntegrationModuleProvider{Module: "voice"}
-		case row.UsesPublicRuntime():
-			for _, module := range modapi.ExtensionModules() {
-				if string(module.ID) == row.ID {
-					return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(module.ID)}
-				}
-			}
+		if !row.UsesPublicRuntime() && !h.extensions.isVoice(p) {
+			return assistantwire.IntegrationModuleProvider{}
 		}
 	case extension.SourceHubJSON:
-		if row.ID == h.extensions.voiceConfigID {
-			return assistantwire.IntegrationModuleProvider{Module: "voice"}
+		if row.ID != h.extensions.voiceConfigID {
+			return assistantwire.IntegrationModuleProvider{}
 		}
 	case extension.SourceInstalled:
 		return h.installedModuleProvider(ctx, p)
+	default:
+		return assistantwire.IntegrationModuleProvider{}
+	}
+	id := row.ID
+	if id == h.extensions.voiceConfigID {
+		id = p.Full.Runtime.Args[0] // The accepted built-in command, even under a custom configuration ID.
+	}
+	for _, m := range modapi.ExtensionModules() {
+		if string(m.ID) == id {
+			return assistantwire.IntegrationModuleProvider{Module: assistantwire.CapabilityModuleID(m.ID)}
+		}
 	}
 	return assistantwire.IntegrationModuleProvider{}
 }
@@ -436,7 +440,7 @@ func (h *Manager) integrationBotAvailability(ctx context.Context) (assistantwire
 		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateNeedsSetup}, fromConfig
 	case !b.set.Enabled:
 		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateDisabled}, fromConfig
-	case b.conn == nil || !b.conn.State().Connected:
+	case !h.bots.link.Status().Connected():
 		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateUnavailable, Reason: assistantwire.IntegrationReasonNotConnected}, fromConfig
 	default:
 		return assistantwire.IntegrationAvailability{State: assistantwire.IntegrationStateAvailable}, fromConfig

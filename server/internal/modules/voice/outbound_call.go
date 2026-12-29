@@ -1,8 +1,8 @@
 package voice
 
 import (
-	"context"
-	"net/url"
+	"encoding/base64"
+	"encoding/json"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -28,26 +28,22 @@ const (
 	maxOutboundCallAnswerAge = 5 * time.Minute
 )
 
-// outboundCallPacket is the reusable context packet passed in start.context_packet or fetched
-// from GET /api/v1/assistant/calls/{id} when an outbound call enters a realtime duplex session.
+// Only the manager's upgrade headers can supply context for an incoming call.
 type outboundCallPacket struct {
-	Call            string `json:"call_id,omitempty"`
-	Purpose         string `json:"purpose,omitempty"`
-	Rule            string `json:"rule_id,omitempty"`
-	RuleText        string `json:"rule_text,omitempty"`
-	Title           string `json:"title,omitempty"`
-	OpeningLine     string `json:"opening_line,omitempty"`
-	Reason          string `json:"reason,omitempty"`
-	Body            string `json:"body,omitempty"`
-	Severity        string `json:"severity,omitempty"`
-	FallbackAfterMS int    `json:"fallback_after_ms,omitempty"`
+	Call         string    `json:"call_id"`
+	Conversation string    `json:"conversation_id"`
+	AnsweredAt   time.Time `json:"answered_at"`
+	Purpose      string    `json:"purpose"`
+	Title        string    `json:"title"`
+	OpeningLine  string    `json:"opening_line"`
+	Reason       string    `json:"reason"`
+	Body         string    `json:"body"`
+	Severity     string    `json:"severity"`
 }
 
-// outboundCallState tracks an outbound call's context packet inside a realtime voice conversation.
 type outboundCallState struct {
-	callRef string
-	packet  *outboundCallPacket
-	opened  bool
+	packet *outboundCallPacket
+	opened bool
 }
 
 func (o *outboundCallState) promptData(lang i18n.Lang) *prompts.VoiceOutboundCall {
@@ -55,12 +51,9 @@ func (o *outboundCallState) promptData(lang i18n.Lang) *prompts.VoiceOutboundCal
 		return nil
 	}
 	p := o.packet
-	if p == nil {
-		return &prompts.VoiceOutboundCall{Lang: string(lang), Ref: o.callRef}
-	}
 	return &prompts.VoiceOutboundCall{
 		Lang:        string(lang),
-		Ref:         firstNonEmpty(p.Call, o.callRef),
+		Ref:         p.Call,
 		Purpose:     p.Purpose,
 		Title:       clipRunes(oneLine(p.Title), 80),
 		OpeningLine: clipRunes(oneLine(p.OpeningLine), 240),
@@ -71,7 +64,7 @@ func (o *outboundCallState) promptData(lang i18n.Lang) *prompts.VoiceOutboundCal
 }
 
 func (o *outboundCallState) openingLine() string {
-	if o == nil || o.packet == nil {
+	if o == nil {
 		return ""
 	}
 	return strings.TrimSpace(o.packet.OpeningLine)
@@ -92,55 +85,30 @@ func outboundOpeningPrompt(l i18n.Lang, p *outboundCallPacket) words {
 	}))
 }
 
-type urgentCallLookup struct {
-	packet       *outboundCallPacket
-	callState    string
-	conversation string
-	answeredAt   time.Time
-}
-
-// urgentCall fetches and verifies an outbound call's live record and context packet from the hub.
-func (h *hubClient) urgentCall(ctx context.Context, callRef string) (urgentCallLookup, error) {
-	var res struct {
-		Title         string              `json:"title"`
-		Happening     string              `json:"happening"`
-		Body          string              `json:"body"`
-		Why           string              `json:"why"`
-		State         string              `json:"state"`
-		Conversation  string              `json:"conversation_id"`
-		AnsweredAt    string              `json:"answered_at"`
-		ContextPacket *outboundCallPacket `json:"context_packet"`
+// The manager checks live state at upgrade. Check the answer age again at the first start.
+func answerCall(headers []string, id, session string, now time.Time, lang i18n.Lang) (*outboundCallState, error) {
+	unverified := &codedError{code: codeCallInvalid, msg: i18n.T(lang, "voice-session.call_unverified")}
+	if id == "" || len(headers) != 1 || len(headers[0]) > 8192 {
+		return nil, unverified
 	}
-	if err := h.call(ctx, "GET", "/api/v1/assistant/calls/"+url.PathEscape(callRef), nil, &res); err != nil {
-		return urgentCallLookup{}, err
+	b, err := base64.RawURLEncoding.DecodeString(headers[0])
+	var calls []outboundCallPacket
+	if err != nil || json.Unmarshal(b, &calls) != nil {
+		return nil, unverified
 	}
-	var answeredAt time.Time
-	if res.AnsweredAt != "" {
-		answeredAt, _ = time.Parse(time.RFC3339, res.AnsweredAt)
-	}
-	var pkt *outboundCallPacket
-	if res.ContextPacket != nil {
-		cp := *res.ContextPacket
-		if cp.Call == "" {
-			cp.Call = callRef
+	for _, call := range calls {
+		if call.Call != id {
+			continue
 		}
-		pkt = &cp
-	} else if res.Title != "" || res.Happening != "" || res.Body != "" {
-		reason := firstNonEmpty(res.Happening, res.Body)
-		pkt = &outboundCallPacket{
-			Call:        callRef,
-			Title:       res.Title,
-			OpeningLine: firstNonEmpty(reason, res.Title),
-			Reason:      reason,
-			Body:        res.Body,
+		if !call.AnsweredAt.IsZero() && now.Sub(call.AnsweredAt) > maxOutboundCallAnswerAge {
+			return nil, &codedError{code: codeCallInvalid, msg: i18n.T(lang, "voice-session.call_expired")}
 		}
+		if call.Conversation != "" && call.Conversation != session {
+			return nil, &codedError{code: codeCallInvalid, msg: i18n.T(lang, "voice-session.call_wrong_conversation")}
+		}
+		return &outboundCallState{packet: &call}, nil
 	}
-	return urgentCallLookup{
-		packet:       pkt,
-		callState:    strings.TrimSpace(res.State),
-		conversation: strings.TrimSpace(res.Conversation),
-		answeredAt:   answeredAt,
-	}, nil
+	return nil, unverified
 }
 
 // ---- Three-tier spoken approval classification (mode: "call", strict whitelist) ----

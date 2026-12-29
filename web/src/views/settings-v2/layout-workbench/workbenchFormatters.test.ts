@@ -80,20 +80,19 @@ describe("workbenchFormatters", () => {
     }
 
     // Native scopes only expose limits on the audited regions that enforce them:
-    // iOS/macOS -> core/navigation.sidebar-conversations; Android/HarmonyOS -> core/conversation.header.
+    // iOS -> core/navigation.sidebar-conversations; Android/HarmonyOS -> core/conversation.header.
+    // The native macOS client was removed, so the Web workbench no longer offers its scope (the server catalog keeps it).
     const expectedNativeLimits: Record<Exclude<WorkbenchPlatform, "web">, readonly string[]> = {
       ios: ["core/navigation.sidebar-conversations"],
-      macos: ["core/navigation.sidebar-conversations"],
       android: ["core/conversation.header"],
       harmony: ["core/conversation.header"],
     };
     const nativeScopes: Record<Exclude<WorkbenchPlatform, "web">, readonly string[]> = {
       ios: ["ios:compact", "ios:regular"],
-      macos: ["macos:regular"],
       android: ["android:compact", "android:regular"],
       harmony: ["harmony:compact", "harmony:regular"],
     };
-    for (const platform of ["ios", "macos", "android", "harmony"] as const) {
+    for (const platform of ["ios", "android", "harmony"] as const) {
       for (const scope of nativeScopes[platform]) {
         const regionsWithLimit = WORKBENCH_REGIONS
           .filter((region) => Boolean(limitConfigForScope(region, scope)))

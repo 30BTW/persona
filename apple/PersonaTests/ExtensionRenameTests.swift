@@ -3,8 +3,8 @@ import Testing
 @testable import Persona
 import PersonaWire
 
-/// Plugins became extensions (#1844, #1859): a hub that says `extensions` is asked under /api/v1/extensions and answers
-/// with the new keys; an older one keeps its /api/v1/plugins and old keys (docs/extensions/extensions.md「Naming and compatibility」).
+/// Extension routes and response keys are the only supported generation (#1844, #1859); the hello capability still gates
+/// extension UI features.
 @MainActor
 struct ExtensionRenameTests {
     private func newHub(_ hub: FakeHub) -> APIClient {
@@ -13,17 +13,16 @@ struct ExtensionRenameTests {
         return c
     }
 
-    @Test func pathsFollowTheHub() {
+    @Test func pathsUseExtensionsRegardlessOfCachedCapability() {
         let hub = FakeHub()
-        #expect(hub.client.extensionPath("") == "/api/v1/plugins")
-        #expect(hub.client.extensionPath("/-/markets") == "/api/v1/plugins/-/markets")
+        #expect(hub.client.extensionPath("") == "/api/v1/extensions")
+        #expect(hub.client.extensionPath("/-/markets") == "/api/v1/extensions/-/markets")
         #expect(newHub(hub).extensionPath("") == "/api/v1/extensions")
         #expect(newHub(hub).extensionPath("/p/-/ui/u") == "/api/v1/extensions/p/-/ui/u")
     }
 
-    /// Before this launch's hello, requests go where the group's hub took them at its last hello: a hub from #1844 on is
-    /// not asked on its old path at launch.
-    @Test func theLastHelloDecidesUntilTheNextOne() {
+    /// Before this launch's hello, the cached `extensions` capability keeps extension UI state stable.
+    @Test func theLastHelloDecidesTheUICapabilityUntilTheNextOne() {
         let group = "test-ext-" + UUID().uuidString
         defer { UserDefaults.standard.removeObject(forKey: "hubExtensionsAPI." + group) }
         let config = ServerConfig(url: URL(string: "https://fake.invalid")!, token: "t")
@@ -31,7 +30,7 @@ struct ExtensionRenameTests {
             HubLink(group: group, config: config, pins: PinsStore(deps: .init(api: { nil }, report: { _ in }, suffix: group)))
         }
         let first = link()
-        #expect(!first.api.extensionsAPI, "never heard of: the old path, which every hub has")
+        #expect(!first.api.extensionsAPI, "no hello yet: use the last known capability")
         first.received(HubHello(features: ["plugins", "extensions"]))
         #expect(first.api.extensionsAPI)
         let next = link()
@@ -53,18 +52,16 @@ struct ExtensionRenameTests {
         #expect(page.error == nil && page.plugins?.map(\.id) == ["voice"])
         let d = try await c.plugin("voice")
         #expect(d.ui.map(\.owner) == ["voice"] && d.ui.first?.ownerName == "语音")
-        #expect(hub.sent("GET", "/api/v1/plugins").isEmpty, "the old path is not used")
+        #expect(hub.sent("GET", "/api/v1/extensions").count == 1)
     }
 
-    @Test func uiPlacesWithEitherKeys() throws {
-        let new = try JSON.decoder.decode(ExtensionUIPlace.self, from: Data(
+    @Test func uiPlacesUseExtensionKeys() throws {
+        let place = try JSON.decoder.decode(ExtensionUIPlace.self, from: Data(
             #"{"extension":"gw","extension_name":"网关","id":"usage","title":"用量","placement":"nav_page","badge":{"text":"3"}}"#.utf8))
-        let old = try JSON.decoder.decode(ExtensionUIPlace.self, from: Data(
-            #"{"plugin":"gw","plugin_name":"网关","id":"usage","title":"用量","placement":"nav_page","badge":{"text":"3"}}"#.utf8))
-        #expect(new.owner == old.owner && new.owner == "gw" && new.ownerName == "网关" && old.ownerName == "网关" && new.badge == old.badge)
+        #expect(place.owner == "gw" && place.ownerName == "网关" && place.badge == ExtensionBadge(text: "3"))
     }
 
-    @Test func marketsAndCatalogWithEitherKeys() async throws {
+    @Test func marketsAndCatalogUseExtensionKeys() async throws {
         let hub = FakeHub()
         hub.on("GET", "/api/v1/extensions/-/catalog", json: #"""
         {"markets":[{"id":"m1","spec":"github:example/extensions","name":"Example","has_token":false,"extensions":4}],
@@ -79,9 +76,6 @@ struct ExtensionRenameTests {
         let catalog = try await c.pluginCatalog()
         #expect(catalog.markets.first?.plugins == 4 && catalog.plugins.map(\.pluginID) == ["example-calendar"])
         _ = try await c.previewCatalogExtension(market: "m1", plugin: "example-calendar")
-
-        let old = try JSON.decoder.decode(ExtensionMarket.self, from: Data(#"{"id":"m1","spec":"s","name":"n","has_token":true,"plugins":2}"#.utf8))
-        #expect(old.plugins == 2 && old.hasToken)
     }
 
     @Test func featuresUnderEitherName() {

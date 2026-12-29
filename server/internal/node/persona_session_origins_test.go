@@ -250,9 +250,20 @@ func TestPersonaStartedSessionsKeepRuntimeTranscriptHistory(t *testing.T) {
 	}
 	r.mu.Unlock()
 	waitFor(t, "companion launcher", func() bool { return n.runtimes.launcherRuntime("dsh") != nil })
-	if _, err := nodeCall(t, n, "session.start", map[string]any{"launcher": "dsh", "cwd": "/src/app"}); err != nil {
-		t.Fatal(err)
+	recorded := 0
+	n.state.persist = func(string, sessionState) {
+		if recorded++; n.runtimes.mu.TryLock() {
+			n.runtimes.mu.Unlock()
+			t.Error("the start was recorded after the registry let go of the session")
+		}
+		if !n.state.ownsLaunch(transcriptID) {
+			t.Error("the record is sent before its transcript names it")
+		}
 	}
+	if _, err := nodeCall(t, n, "session.start", map[string]any{"launcher": "dsh", "cwd": "/src/app"}); err != nil || recorded != 1 {
+		t.Fatalf("start: %v, recorded %d times", err, recorded)
+	}
+	n.state.persist = nil
 	query := map[string]any{"source": "claude", "since": now.Add(-time.Hour).Format(time.RFC3339Nano)}
 	before := historyCall(t, n, query)
 	t.Logf("unfiltered source=claude history rows=%d", len(before.Rows))

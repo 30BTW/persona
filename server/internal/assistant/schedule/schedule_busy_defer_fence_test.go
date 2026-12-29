@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
@@ -330,6 +331,404 @@ func TestBusyBudgetExhaustedClaimFenceProperty(t *testing.T) {
 			if len(c.sched.Runs) != runsBefore || h.pushCount() != pushesBefore {
 				rt.Fatalf("mode=%d non-active claim settled unexpectedly: runs=%d->%d pushes=%d->%d",
 					mode, runsBefore, len(c.sched.Runs), pushesBefore, h.pushCount())
+			}
+		}
+	})
+}
+
+// ambiguousCASDelayedWaitsStore wraps platform.Store to implement scheduledrun.CASStore and inject
+// lost-reply CompareSetting errors (where the write either committed or rolled back before returning an error)
+// plus optional subsequent read failures and an onAfterCommitFail hook simulating external fencing during an outage.
+type ambiguousCASDelayedWaitsStore struct {
+	platform.Store
+	mu                  sync.Mutex
+	commitThenFail      int
+	failWithoutCommit   int
+	failReadsAfterCAS   int
+	casFailed           bool
+	okReadsAfterCAS     int
+	wantOKReadsAfterCAS int
+	onAfterCommitFail   func()
+	casCalls            int
+	settledReadCh       chan struct{}
+}
+
+func (s *ambiguousCASDelayedWaitsStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if key == DelayedWaitsKey {
+		s.mu.Lock()
+		if s.casFailed && s.failReadsAfterCAS > 0 {
+			s.failReadsAfterCAS--
+			hook := s.onAfterCommitFail
+			s.onAfterCommitFail = nil
+			s.mu.Unlock()
+			if hook != nil {
+				hook()
+			}
+			return false, errors.New("transient delayed_waits read failure after lost CAS reply")
+		}
+		var ch chan struct{}
+		if s.casFailed {
+			s.okReadsAfterCAS++
+			if s.settledReadCh != nil && s.wantOKReadsAfterCAS > 0 && s.okReadsAfterCAS >= s.wantOKReadsAfterCAS {
+				ch = s.settledReadCh
+				s.settledReadCh = nil
+			}
+		}
+		s.mu.Unlock()
+		ok, err := s.Store.Setting(ctx, key, out)
+		if ch != nil {
+			close(ch)
+		}
+		return ok, err
+	}
+	return s.Store.Setting(ctx, key, out)
+}
+
+func (s *ambiguousCASDelayedWaitsStore) CompareSetting(ctx context.Context, key string, expected int64, val any) (bool, error) {
+	if key != DelayedWaitsKey {
+		if cas, ok := s.Store.(scheduledrun.CASStore); ok {
+			return cas.CompareSetting(ctx, key, expected, val)
+		}
+		return true, s.Store.PutSetting(ctx, key, val)
+	}
+	s.mu.Lock()
+	s.casCalls++
+	if s.failWithoutCommit > 0 {
+		s.failWithoutCommit--
+		s.casFailed = true
+		s.mu.Unlock()
+		return false, errors.New("injected non-committed CompareSetting error")
+	}
+	doCommitFail := false
+	if s.commitThenFail > 0 {
+		s.commitThenFail--
+		s.casFailed = true
+		doCommitFail = true
+	}
+	s.mu.Unlock()
+
+	var saved bool
+	var err error
+	if cas, ok := s.Store.(scheduledrun.CASStore); ok {
+		saved, err = cas.CompareSetting(ctx, key, expected, val)
+	} else {
+		var cur DelayedWaitDoc
+		if _, rerr := s.Store.Setting(ctx, key, &cur); rerr != nil {
+			return false, rerr
+		}
+		if cur.Revision != expected {
+			return false, nil
+		}
+		err = s.Store.PutSetting(ctx, key, val)
+		saved = err == nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !saved {
+		return false, nil
+	}
+	if doCommitFail {
+		return false, errors.New("lost reply after CompareSetting committed")
+	}
+	return true, nil
+}
+
+func TestSettleBusyBudgetExhaustedAmbiguousCASReconciles(t *testing.T) {
+	now := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+	started := now.Add(-31 * time.Minute)
+	newWait := func(id, token string, task Task) DelayedWait {
+		return DelayedWait{
+			ID:    id,
+			Kind:  DelayedScheduledDispatch,
+			Claim: token,
+			At:    now.Add(time.Hour),
+			Dispatch: &ScheduledRunDispatch{
+				TaskID:       task.ID,
+				Kind:         task.Kind(),
+				Repeat:       task.Repeat,
+				Title:        task.Title,
+				Due:          started.Add(-time.Minute),
+				StartedAt:    started,
+				MachineID:    "mac",
+				SessionID:    "chat-1",
+				BusySince:    started,
+				BusyAttempts: 3,
+			},
+		}
+	}
+
+	t.Run("lost_reply_after_commit_reconciles_immediately_without_stranding", func(t *testing.T) {
+		task := Task{
+			ID: "fu-lost-reply-imm", Title: "Lost reply follow-up", Prompt: "go", Repeat: RepeatOnce,
+			MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+		}
+		c, h, base := newBusyScheduleHarness(t, task.ID, proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking})
+		amb := &ambiguousCASDelayedWaitsStore{Store: base.Store(), commitThenFail: 1}
+		h.store = amb
+		c.sched.Tasks = []Task{task}
+		c.sched.RecoveryWait = 10 * time.Millisecond
+		c.sched.now = func() time.Time { return now }
+
+		w := newWait("wait-lost-imm", "token-a", task)
+		if err := base.Store().PutSetting(t.Context(), DelayedWaitsKey, DelayedWaitDoc{Waits: []DelayedWait{w}}); err != nil {
+			t.Fatal(err)
+		}
+
+		c.deferBusyScheduledDispatch(t.Context(), task, w, "token-a", errors.New("runner_still_running"), "mac", "chat-1")
+		c.WaitInflight()
+
+		if len(c.sched.Runs) != 1 || h.pushCount() != 1 {
+			t.Fatalf("lost-reply immediate reconcile: runs=%d pushes=%d, want 1/1", len(c.sched.Runs), h.pushCount())
+		}
+		if c.sched.Runs[0].Status != RunFailed || c.sched.Runs[0].DeliveryUnknown {
+			t.Fatalf("unexpected run record: %+v", c.sched.Runs[0])
+		}
+		doc, err := c.ReadDelayedWaits(t.Context())
+		if err != nil || len(doc.Waits) != 0 {
+			t.Fatalf("wait stranded after lost-reply CAS commit: err=%v waits=%+v", err, doc.Waits)
+		}
+	})
+
+	t.Run("lost_reply_after_commit_with_read_outage_reconciles_on_retry", func(t *testing.T) {
+		task := Task{
+			ID: "fu-lost-reply-retry", Title: "Lost reply retry follow-up", Prompt: "go", Repeat: RepeatOnce,
+			MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+		}
+		c, h, base := newBusyScheduleHarness(t, task.ID, proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking})
+		settledRead := make(chan struct{})
+		amb := &ambiguousCASDelayedWaitsStore{
+			Store:               base.Store(),
+			commitThenFail:      1,
+			failReadsAfterCAS:   1, // fail immediate reconciliation read so retryLater() must recover it
+			wantOKReadsAfterCAS: 1,
+			settledReadCh:       settledRead,
+		}
+		h.store = amb
+		c.sched.Tasks = []Task{task}
+		c.sched.RecoveryWait = 10 * time.Millisecond
+		c.sched.now = func() time.Time { return now }
+
+		w := newWait("wait-lost-retry", "token-a", task)
+		if err := base.Store().PutSetting(t.Context(), DelayedWaitsKey, DelayedWaitDoc{Waits: []DelayedWait{w}}); err != nil {
+			t.Fatal(err)
+		}
+
+		c.deferBusyScheduledDispatch(t.Context(), task, w, "token-a", errors.New("runner_still_running"), "mac", "chat-1")
+		select {
+		case <-settledRead:
+		case <-time.After(2 * time.Second):
+			t.Fatal("retry after lost-reply CAS commit + read outage did not run")
+		}
+		c.WaitInflight()
+
+		if len(c.sched.Runs) != 1 || h.pushCount() != 1 {
+			t.Fatalf("lost-reply retry reconcile: runs=%d pushes=%d, want 1/1", len(c.sched.Runs), h.pushCount())
+		}
+		doc, err := c.ReadDelayedWaits(t.Context())
+		if err != nil || len(doc.Waits) != 0 {
+			t.Fatalf("wait stranded after lost-reply CAS retry: err=%v waits=%+v", err, doc.Waits)
+		}
+	})
+
+	t.Run("non_committed_cas_error_retries_and_settles_once", func(t *testing.T) {
+		task := Task{
+			ID: "rt-cas-err", Title: "Non-committed CAS error routine", Prompt: "go", Repeat: RepeatInterval, EveryMinutes: 30,
+			Enabled: true, MachineID: "mac", SessionID: "chat-1", RunMachineID: "mac", RunSessionID: "chat-1",
+		}
+		needsYou := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusDone, State: proto.StateNeedsYou, PendingInteractions: 1}
+		c, h, base := newBusyScheduleHarness(t, task.ID, needsYou)
+		settledRead := make(chan struct{})
+		amb := &ambiguousCASDelayedWaitsStore{
+			Store:               base.Store(),
+			failWithoutCommit:   1,
+			failReadsAfterCAS:   1,
+			wantOKReadsAfterCAS: 1,
+			settledReadCh:       settledRead,
+		}
+		h.store = amb
+		c.sched.Tasks = []Task{task}
+		c.sched.RecoveryWait = 10 * time.Millisecond
+		c.sched.now = func() time.Time { return now }
+
+		w := newWait("wait-noncommit", "token-a", task)
+		if err := base.Store().PutSetting(t.Context(), DelayedWaitsKey, DelayedWaitDoc{Waits: []DelayedWait{w}}); err != nil {
+			t.Fatal(err)
+		}
+
+		c.deferBusyScheduledDispatch(t.Context(), task, w, "token-a", errors.New("runner_still_running"), "mac", "chat-1")
+		select {
+		case <-settledRead:
+		case <-time.After(2 * time.Second):
+			t.Fatal("retry after non-committed CAS error did not run")
+		}
+		c.WaitInflight()
+
+		if len(c.sched.Runs) != 1 || h.pushCount() != 1 {
+			t.Fatalf("non-committed CAS retry: runs=%d pushes=%d, want 1/1", len(c.sched.Runs), h.pushCount())
+		}
+		doc, err := c.ReadDelayedWaits(t.Context())
+		if err != nil || len(doc.Waits) != 0 {
+			t.Fatalf("wait not drained after non-committed CAS retry: err=%v waits=%+v", err, doc.Waits)
+		}
+	})
+
+	t.Run("lost_reply_after_commit_then_fenced_before_retry_aborts", func(t *testing.T) {
+		task := Task{
+			ID: "fu-lost-fenced", Title: "Lost reply fenced follow-up", Prompt: "go", Repeat: RepeatOnce,
+			MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
+		}
+		c, h, base := newBusyScheduleHarness(t, task.ID, proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking})
+		settledRead := make(chan struct{})
+		amb := &ambiguousCASDelayedWaitsStore{
+			Store:               base.Store(),
+			commitThenFail:      1,
+			failReadsAfterCAS:   1,
+			wantOKReadsAfterCAS: 1,
+			settledReadCh:       settledRead,
+			onAfterCommitFail: func() {
+				var doc DelayedWaitDoc
+				_, _ = base.Store().Setting(t.Context(), DelayedWaitsKey, &doc)
+				for i := range doc.Waits {
+					doc.Waits[i].Unknown = true
+				}
+				doc.Revision++
+				_ = base.Store().PutSetting(t.Context(), DelayedWaitsKey, doc)
+			},
+		}
+		h.store = amb
+		c.sched.Tasks = []Task{task}
+		c.sched.RecoveryWait = 10 * time.Millisecond
+		c.sched.now = func() time.Time { return now }
+
+		w := newWait("wait-lost-fenced", "token-a", task)
+		if err := base.Store().PutSetting(t.Context(), DelayedWaitsKey, DelayedWaitDoc{Waits: []DelayedWait{w}}); err != nil {
+			t.Fatal(err)
+		}
+
+		c.deferBusyScheduledDispatch(t.Context(), task, w, "token-a", errors.New("runner_still_running"), "mac", "chat-1")
+		select {
+		case <-settledRead:
+		case <-time.After(2 * time.Second):
+			t.Fatal("retry after lost-reply + outage did not run")
+		}
+		c.WaitInflight()
+
+		if len(c.sched.Runs) != 0 || h.pushCount() != 0 {
+			t.Fatalf("fenced wait after lost-reply CAS settled unexpectedly: runs=%d pushes=%d", len(c.sched.Runs), h.pushCount())
+		}
+	})
+}
+
+func TestBusyBudgetExhaustedAmbiguousCASProperty(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		now := time.Date(2026, 12, 16, 15, 0, 0, 0, time.UTC)
+		started := now.Add(-31 * time.Minute)
+		repeat := rapid.SampledFrom([]string{RepeatOnce, RepeatInterval}).Draw(rt, "repeat")
+		commitOnErr := rapid.Bool().Draw(rt, "commitOnErr")
+		failImmediateRead := rapid.Bool().Draw(rt, "failImmediateRead")
+		// externalAction only applies during a read outage between the failed CAS and retry.
+		externalAction := rapid.SampledFrom([]string{"none", "fence_unknown", "delete_wait", "replace_claim"}).Draw(rt, "externalAction")
+
+		task := Task{
+			ID: "task-cas-prop", Title: "CAS prop task", Prompt: "go", Repeat: repeat, EveryMinutes: 30,
+			Enabled: repeat == RepeatInterval, MachineID: "mac", SessionID: "chat-1",
+			RunMachineID: "mac", RunSessionID: "chat-1", CreatedBy: "assistant",
+		}
+		needsYou := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusDone, State: proto.StateNeedsYou, PendingInteractions: 1}
+		c, h, base := newBusyScheduleHarness(t, task.ID, needsYou)
+
+		settledRead := make(chan struct{})
+		amb := &ambiguousCASDelayedWaitsStore{Store: base.Store()}
+		if commitOnErr {
+			amb.commitThenFail = 1
+		} else {
+			amb.failWithoutCommit = 1
+		}
+		needsRetry := !commitOnErr || failImmediateRead
+		if failImmediateRead {
+			amb.failReadsAfterCAS = 1
+			if externalAction != "none" {
+				amb.onAfterCommitFail = func() {
+					var doc DelayedWaitDoc
+					_, _ = base.Store().Setting(t.Context(), DelayedWaitsKey, &doc)
+					switch externalAction {
+					case "fence_unknown":
+						for i := range doc.Waits {
+							doc.Waits[i].Unknown = true
+						}
+					case "delete_wait":
+						doc.Waits = nil
+					case "replace_claim":
+						for i := range doc.Waits {
+							doc.Waits[i].Claim = "tok-external"
+						}
+					}
+					doc.Revision++
+					_ = base.Store().PutSetting(t.Context(), DelayedWaitsKey, doc)
+				}
+			}
+		}
+		if needsRetry {
+			amb.settledReadCh = settledRead
+			if !commitOnErr && !failImmediateRead {
+				// First post-CAS read is immediate reconciliation (sees old token); second is the retry.
+				amb.wantOKReadsAfterCAS = 2
+			} else {
+				amb.wantOKReadsAfterCAS = 1
+			}
+		}
+		h.store = amb
+		c.sched.Tasks = []Task{task}
+		c.sched.RecoveryWait = 2 * time.Millisecond
+		c.sched.now = func() time.Time { return now }
+
+		w := DelayedWait{
+			ID:    "wait-cas-prop",
+			Kind:  DelayedScheduledDispatch,
+			Claim: "tok-owner",
+			At:    now.Add(time.Hour),
+			Dispatch: &ScheduledRunDispatch{
+				TaskID:       task.ID,
+				Kind:         task.Kind(),
+				Repeat:       task.Repeat,
+				Title:        task.Title,
+				Due:          started.Add(-time.Minute),
+				StartedAt:    started,
+				MachineID:    "mac",
+				SessionID:    "chat-1",
+				BusySince:    started,
+				BusyAttempts: 3,
+			},
+		}
+		if err := base.Store().PutSetting(t.Context(), DelayedWaitsKey, DelayedWaitDoc{Waits: []DelayedWait{w}}); err != nil {
+			rt.Fatal(err)
+		}
+
+		c.deferBusyScheduledDispatch(t.Context(), task, w, "tok-owner", errors.New("runner_still_running"), "mac", "chat-1")
+		if needsRetry {
+			select {
+			case <-settledRead:
+			case <-time.After(2 * time.Second):
+				rt.Fatal("scheduled retry did not run")
+			}
+		}
+		c.WaitInflight()
+
+		fenced := failImmediateRead && externalAction != "none"
+		if fenced {
+			if len(c.sched.Runs) != 0 || h.pushCount() != 0 {
+				rt.Fatalf("fenced externalAction=%s settled unexpectedly: runs=%d pushes=%d",
+					externalAction, len(c.sched.Runs), h.pushCount())
+			}
+		} else {
+			if len(c.sched.Runs) != 1 || h.pushCount() != 1 {
+				rt.Fatalf("commitOnErr=%v failImmediateRead=%v did not settle once: runs=%d pushes=%d",
+					commitOnErr, failImmediateRead, len(c.sched.Runs), h.pushCount())
+			}
+			doc, err := c.ReadDelayedWaits(t.Context())
+			if err != nil || len(doc.Waits) != 0 {
+				rt.Fatalf("wait stranded: err=%v waits=%+v", err, doc.Waits)
 			}
 		}
 	})

@@ -39,6 +39,8 @@ type TodoImage struct {
 }
 
 type TodoRow struct {
+	Terminal *TodoTerminalHeader `json:"-"`
+
 	Appointment *TodoAppointment `json:"-"`
 	ID          string           `json:"id"`
 	Title       string           `json:"title"`
@@ -340,11 +342,16 @@ func todoDest(r *TodoRow) []any {
 // ListTodos returns all todos ordered by created_at DESC, with image metadata but without image bytes.
 func (d *DB) ListTodos(ctx context.Context) ([]TodoRow, error) {
 	sel := selectedTodos(ctx)
-	columns := todoColumns
+	columns, from := todoColumns, todosTable
+	terminal := sel.headers && ctx.Value(terminalHeadersKey{}) == true
+	if terminal {
+		columns += terminalHeaderColumns
+		from += terminalHeaderJoin
+	}
 	if sel.headers {
 		columns = strings.Replace(columns, ", notes,", ", '' AS notes,", 1)
 	}
-	rows, err := d.pool.Query(ctx, `SELECT `+columns+` FROM `+todosTable+` WHERE $1::text[] IS NULL OR id=ANY($1) ORDER BY created_at DESC`, sel.ids)
+	rows, err := d.pool.Query(ctx, `SELECT `+columns+` FROM `+from+` WHERE `+selectedTodoFilter+` ORDER BY created_at DESC`, sel.ids)
 	if err != nil {
 		return nil, err
 	}
@@ -352,9 +359,19 @@ func (d *DB) ListTodos(ctx context.Context) ([]TodoRow, error) {
 	byID := map[string]int{}
 	for rows.Next() {
 		var r TodoRow
-		if err := rows.Scan(todoDest(&r)...); err != nil {
+		dest := todoDest(&r)
+		var h *TodoTerminalHeader
+		if terminal {
+			h = new(TodoTerminalHeader)
+			dest = append(dest, &h.Lifecycle, &h.CloseReason, &h.ExecutionState)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if terminal && ((h.Lifecycle == "" && h.ExecutionState == "") ||
+			((h.Lifecycle == "closed" || h.Lifecycle == "cancelled") && h.ExecutionState == "idle")) {
+			r.Terminal = h
 		}
 		byID[r.ID] = len(out)
 		out = append(out, r)
@@ -364,7 +381,7 @@ func (d *DB) ListTodos(ctx context.Context) ([]TodoRow, error) {
 		return nil, err
 	}
 	images, err := d.pool.Query(ctx, `SELECT todo_id, id, mime, width, height, name, octet_length(data)
-		FROM todo_images WHERE $1::text[] IS NULL OR todo_id=ANY($1) ORDER BY todo_id, position`, selectedTodos(ctx).ids)
+		FROM todo_images WHERE `+selectedTodoLinkFilter+` ORDER BY todo_id, position`, selectedTodos(ctx).ids)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +400,7 @@ func (d *DB) ListTodos(ctx context.Context) ([]TodoRow, error) {
 
 // ListAllTodoSpaces returns all space links.
 func (d *DB) ListAllTodoSpaces(ctx context.Context) ([]TodoSpaceRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT todo_id, machine_id, space, linked_at FROM todo_spaces WHERE $1::text[] IS NULL OR todo_id=ANY($1)`, selectedTodos(ctx).ids)
+	rows, err := d.pool.Query(ctx, `SELECT todo_id, machine_id, space, linked_at FROM todo_spaces WHERE `+selectedTodoLinkFilter, selectedTodos(ctx).ids)
 	if err != nil {
 		return nil, err
 	}
@@ -401,7 +418,7 @@ func (d *DB) ListAllTodoSpaces(ctx context.Context) ([]TodoSpaceRow, error) {
 
 // ListAllTodoAgents returns all agent links.
 func (d *DB) ListAllTodoAgents(ctx context.Context) ([]TodoAgentRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT todo_id, machine_id, session_id, linked_at, released_at, title, cwd, agent, start_error, source, via, dismissed_at FROM todo_agents WHERE $1::text[] IS NULL OR todo_id=ANY($1)`, selectedTodos(ctx).ids)
+	rows, err := d.pool.Query(ctx, `SELECT todo_id, machine_id, session_id, linked_at, released_at, title, cwd, agent, start_error, source, via, dismissed_at FROM todo_agents WHERE `+selectedTodoLinkFilter, selectedTodos(ctx).ids)
 	if err != nil {
 		return nil, err
 	}

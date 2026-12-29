@@ -5,12 +5,11 @@ import (
 	"html"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
-	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/titleguard"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -51,7 +50,6 @@ var titleKinds = titleguard.Kinds
 
 const (
 	maxTitleHint = 80 // characters of an extension's title (titleHinted) the model reads
-	titlesKey    = "assistant.titles"
 	titleTask    = "定时"
 	// titleReview is a weekly review meeting's conversation (#19127): "review | the meeting's name".
 	titleReview = "评审" // i18n-ignore: one of titleKinds, the words a title's kind is written in
@@ -72,10 +70,6 @@ var (
 // left half a topic, #1532).
 const titleMaxTokens = 1024
 
-// maxTitleTries is how many namings a conversation gets when none of them ends with an answer (a gateway that is down,
-// calls that keep timing out): the stand-in title stays after that.
-const maxTitleTries = 3
-
 // The first three exchanges are enough to clarify the opening topic.
 const maxTitleRefinementTurn = 3
 
@@ -88,176 +82,32 @@ const (
 	titleByUser  = "user"
 	// The assistant renamed it (conversation_rename): not replaced by the automatic title, the user's rename wins.
 	titleByAssistant = conversationhistory.TitleByAssistant
-	// An extension named a conversation the hub never noted (titleHinted): shown until someone renames it.
-	titleByExtension = "extension"
 )
-
-type convTitle struct {
-	MachineID string    `json:"machine_id"`
-	Title     string    `json:"title,omitempty"`
-	By        string    `json:"by"`
-	Started   time.Time `json:"started"`
-	// Tries counts the automatic namings that ended for want of an answer: Title is the stand-in, named again after a
-	// later turn until maxTitleTries.
-	Tries int `json:"tries,omitempty"`
-	// Hint is the title the extension that opened it gave (its rename, titleHinted): what the naming reads besides
-	// the first exchange.
-	Hint string `json:"hint,omitempty"`
-	// Refine records the unused early refinement. Older title records have no such opportunity.
-	Refine bool                    `json:"refine,omitempty"`
-	codex  *agentnaming.CodexTitle // transient, only the creating manager follows this title
-}
-
-// awaitsName: the hub names the conversation after its next turn: never named yet, or only given the stand-in.
-func (t *convTitle) awaitsName() bool {
-	return t.By == titlePending || t.By == titleAuto && t.Tries > 0 && t.Tries < maxTitleTries
-}
-
-func (t *convTitle) awaitsRefinement() bool {
-	return t != nil && t.By == titleAuto && t.Refine
-}
-
-type titleNaming struct {
-	endedAgain bool // a turn ended while this naming was reading the history or waiting for the model
-}
-
-type titleBook struct {
-	mu     sync.Mutex
-	loaded bool
-	m      map[string]*convTitle // by session id
-	naming map[string]*titleNaming
-}
 
 // isMain: id is the main conversation (the assistant's machine is not checked: session ids are unique).
 func (s *Service) isMain(ctx context.Context, id string) bool {
 	return id != "" && s.settings(ctx).Main == id
 }
 
-// titlesLocked reads the book once; b.mu is held. A failed read leaves it unloaded (nothing is saved over it).
-func (s *Service) titlesLocked(ctx context.Context) bool {
-	b := &s.titles
-	if b.loaded {
-		return true
-	}
-	m := map[string]*convTitle{}
-	if st := s.store(); st != nil {
-		if _, err := st.Setting(ctx, titlesKey, &m); err != nil {
-			s.logf("load assistant titles: %v", err)
-			return false
-		}
-	}
-	if m == nil {
-		m = map[string]*convTitle{}
-	}
-	b.m, b.loaded = m, true
-	return true
-}
-
-func (s *Service) saveTitlesLocked() bool {
-	st := s.store()
-	if st == nil {
-		return true
-	}
-	// A conversation that never finished its first turn in a day won't: forget it.
-	for id, t := range s.titles.m {
-		if t.By == titlePending && time.Since(t.Started) > 24*time.Hour {
-			delete(s.titles.m, id)
-		}
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := st.PutSetting(ctx, titlesKey, s.titles.m); err != nil {
-		s.logf("save assistant titles: %v", err)
-		return false
-	}
-	return true
-}
-
-// titleNew notes a conversation the hub just started, to name it after its first turn.
+// titleNew notes a conversation the hub just started, to name it after its first turn. A pending title is not
+// published; naming publishes when it finishes.
 func (s *Service) titleNew(machine, id string, started time.Time) {
-	s.noteTitle(machine, id, started, "", "")
+	s.titles.InsertPending(machine, id, started, nil)
 }
 
 // titleFixed names a conversation the hub just started for something that has a name already: "MMDD | kind |
 // topic" now, with no model call (a scheduled task's "scheduled | task name", the inbox's "inbox | the item's title").
 func (s *Service) titleFixed(machine, id string, started time.Time, kind, topic string) {
-	s.noteTitle(machine, id, started, kind, topic)
-}
-
-func (s *Service) noteTitle(machine, id string, started time.Time, kind, topic string) {
-	if id == "" {
-		return
-	}
-	ctx := context.Background()
-	t := &convTitle{MachineID: machine, By: titlePending, Started: started.UTC()}
-	if kind != "" {
-		if topic = titleTopic(topic); topic == "" {
-			topic = "新对话"
-		}
-		t.Title, t.By = titleDay(started, s.location(ctx))+" | "+kind+" | "+topic, titleByTask
-		if kind == titleInbox {
-			t.By = titleByInbox
-		}
-	}
-	s.insertTitle(ctx, id, t)
-}
-
-func (s *Service) insertTitle(ctx context.Context, id string, t *convTitle) {
-	publish := t.By != titlePending
-	b := &s.titles
-	b.mu.Lock()
-	if !s.titlesLocked(ctx) {
-		b.mu.Unlock()
-		return
-	}
-	if _, ok := b.m[id]; !ok {
-		b.m[id] = t
-		s.saveTitlesLocked()
-		t.codex.Start()
-	}
-	b.mu.Unlock()
-	if publish {
-		s.publish(ctx)
+	if s.titles.Fixed(machine, id, started, kind, topic, s.location(context.Background()), kind == titleInbox) {
+		s.publish(context.Background())
 	}
 }
 
-// titleOf is who named a conversation ("" when the hub never noted it) and when it started.
-func (s *Service) titleOf(id string) (by string, started time.Time) {
-	b := &s.titles
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.titlesLocked(context.Background()) {
-		return "", time.Time{}
-	}
-	if t := b.m[id]; t != nil {
-		return t.By, t.Started
-	}
-	return "", time.Time{}
-}
-
-// titleSet records a title someone gave (by: user or assistant); a pending automatic one is not made any more.
+// titleSet records a title someone gave (user or assistant); a pending automatic one is not made any more.
 func (s *Service) titleSet(machine, id, title, by string) {
-	title = strings.Join(strings.Fields(title), " ")
-	if title == "" {
-		return
+	if s.titles.Set(machine, id, title, by) {
+		s.publish(context.Background())
 	}
-	b := &s.titles
-	b.mu.Lock()
-	if !s.titlesLocked(context.Background()) {
-		b.mu.Unlock()
-		return
-	}
-	t := b.m[id]
-	if t == nil {
-		t = &convTitle{MachineID: machine}
-		b.m[id] = t
-	}
-	t.Title, t.By = title, by
-	t.Tries, t.Refine = 0, false
-	s.saveTitlesLocked()
-	t.codex.Update(title, false)
-	b.mu.Unlock()
-	s.publish(context.Background())
 }
 
 // titleHinted records the title an extension gave conversation id (its rename, #3758) as a hint. A conversation the
@@ -265,31 +115,9 @@ func (s *Service) titleSet(machine, id, title, by string) {
 // node shows the hint until then: it renamed the session). One the hub never noted shows the hint, by: extension,
 // until the user, the assistant or the extension again renames it.
 func (s *Service) titleHinted(machine, id, hint string) {
-	hint = strings.Join(strings.Fields(hint), " ")
-	if hint == "" {
-		return
+	if s.titles.Hinted(machine, id, hint) {
+		s.publish(context.Background())
 	}
-	b := &s.titles
-	b.mu.Lock()
-	if !s.titlesLocked(context.Background()) {
-		b.mu.Unlock()
-		return
-	}
-	t := b.m[id]
-	switch {
-	case t == nil:
-		b.m[id] = &convTitle{MachineID: machine, Title: hint, By: titleByExtension, Hint: hint}
-	case t.By == titleByExtension:
-		t.Title, t.Hint = hint, hint
-	case t.Hint == hint:
-		b.mu.Unlock()
-		return
-	default:
-		t.Hint = hint
-	}
-	s.saveTitlesLocked()
-	b.mu.Unlock()
-	s.publish(context.Background())
 }
 
 // renameConversation names an assistant conversation for the assistant's conversation_rename: like the app's "Rename",
@@ -308,40 +136,15 @@ func (s *Service) renameConversation(ctx context.Context, c proto.Session, title
 	return nil
 }
 
-type shownTitle struct{ title, machine string }
-
-// titleMachine returns the computer recorded with conversation id's title record, or "" if unknown.
-func (s *Service) titleMachine(ctx context.Context, id string) string {
-	if id == "" {
-		return ""
-	}
-	b := &s.titles
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.titlesLocked(ctx) {
-		return ""
-	}
-	if t := b.m[id]; t != nil {
-		return t.MachineID
-	}
-	return ""
+// titleMachine adapts the owner query to the sidebar offline-metadata port, which takes a context.
+func (s *Service) titleMachine(_ context.Context, id string) string {
+	return s.titles.Machine(id)
 }
 
-// conversationTitles are the titles to show, by session id; false while they could not be read.
-func (s *Service) conversationTitles() (map[string]shownTitle, bool) {
-	b := &s.titles
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.titlesLocked(context.Background()) {
-		return nil, false
-	}
-	out := make(map[string]shownTitle, len(b.m))
-	for id, t := range b.m {
-		if t.Title != "" {
-			out[id] = shownTitle{t.Title, t.MachineID}
-		}
-	}
-	return out, true
+// titleOf adapts the owner query to the sidebar offline-metadata port, which takes no context and returns the source
+// and start time. It is the boundary conversion the sidebar package declares; direct callers use the owner.
+func (s *Service) titleOf(id string) (string, time.Time) {
+	return s.titles.Of(id)
 }
 
 // titleAfterTurn runs in the background. Recheck once if an early turn ended while naming was in flight.
@@ -352,40 +155,15 @@ func (s *Service) titleAfterTurn(ctx context.Context, machine, id string) {
 }
 
 func (s *Service) titleForEndedTurn(ctx context.Context, machine, id string) (again bool) {
-	b := &s.titles
-	b.mu.Lock()
-	if !s.titlesLocked(context.Background()) {
-		b.mu.Unlock()
-		return
-	}
-	t := b.m[id]
-	if t == nil || !t.awaitsName() && !t.awaitsRefinement() {
-		b.mu.Unlock()
+	turn, began := s.titles.Begin(id, func() bool { return s.isMain(context.Background(), id) })
+	if !began {
 		return false
 	}
-	if running := b.naming[id]; running != nil {
-		running.endedAgain = true
-		b.mu.Unlock()
-		return false
-	}
-	if s.isMain(context.Background(), id) { // it has no title: not worth a model call (#1313)
-		delete(b.m, id)
-		s.saveTitlesLocked()
-		b.mu.Unlock()
-		return false
-	}
-	if b.naming == nil {
-		b.naming = map[string]*titleNaming{}
-	}
-	run := &titleNaming{}
-	b.naming[id] = run
-	started, hint, refining := t.Started, t.Hint, t.awaitsRefinement()
-	b.mu.Unlock()
+	refining := turn.Refining()
+	hint := turn.Hint()
+	started := turn.Started()
 	defer func() {
-		b.mu.Lock()
-		delete(b.naming, id)
-		again = run.endedAgain && b.m[id].awaitsRefinement()
-		b.mu.Unlock()
+		again = s.titles.Finish(turn)
 	}()
 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), titleBudget)
@@ -400,7 +178,7 @@ func (s *Service) titleForEndedTurn(ctx context.Context, machine, id string) (ag
 			return false
 		}
 		if len(exchanges) > maxTitleRefinementTurn {
-			s.consumeTitleRefinement(id, t)
+			s.titles.ConsumeRefinement(turn)
 			return false
 		}
 		last := exchanges[len(exchanges)-1]
@@ -426,34 +204,19 @@ func (s *Service) titleForEndedTurn(ctx context.Context, machine, id string) (ag
 	if refining {
 		if !slices.ContainsFunc(input.Exchanges[1:], titleExchangeHasDetail) {
 			if len(exchanges) == maxTitleRefinementTurn {
-				s.consumeTitleRefinement(id, t)
+				s.titles.ConsumeRefinement(turn)
 			}
 			return false
 		}
-		if !s.consumeTitleRefinement(id, t) {
+		if !s.titles.ConsumeRefinement(turn) {
 			return false
 		}
 	}
 	title, final, provisional := s.makeTitle(ctx, started, input)
 
-	b.mu.Lock()
-	// Recheck under the same lock as titleSet. The user may have renamed it during the model call.
-	if title == "" || b.m[id] != t || refining && (t.By != titleAuto || t.Title == title) || !refining && !t.awaitsName() {
-		b.mu.Unlock()
+	if !s.titles.CommitAuto(turn, title, final, provisional, refining) {
 		return false
 	}
-	t.Title, t.By = title, titleAuto
-	if !refining {
-		t.Refine = provisional
-		if final {
-			t.Tries = 0
-		} else {
-			t.Tries++
-		}
-	}
-	s.saveTitlesLocked()
-	t.codex.Update(title, true)
-	b.mu.Unlock()
 	if final {
 		s.logf("assistant conversation %s: titled %q", short(id), title)
 	} else {
@@ -461,22 +224,6 @@ func (s *Service) titleForEndedTurn(ctx context.Context, machine, id string) (ag
 	}
 	s.publish(context.Background())
 	return false
-}
-
-// Consume the opportunity before the model call, including on failure or restart.
-func (s *Service) consumeTitleRefinement(id string, title *convTitle) bool {
-	b := &s.titles
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.m[id] != title || !title.awaitsRefinement() {
-		return false
-	}
-	title.Refine = false
-	if !s.saveTitlesLocked() {
-		title.Refine = true
-		return false
-	}
-	return true
 }
 
 type titleExchange struct {
@@ -646,7 +393,7 @@ func (s *Service) makeTitle(ctx context.Context, started time.Time, input prompt
 	first := input.Exchanges[0]
 	refining := len(input.Exchanges) > 1
 	thin := !refining && len(first.Contexts) == 0 && genericTitleText.MatchString(first.User) && genericTitleText.MatchString(input.Source)
-	day := titleDay(started, s.location(ctx))
+	day := titles.Day(started, s.location(ctx))
 	fallback := func(final, answered bool) (string, bool, bool) {
 		if refining {
 			return "", true, false
@@ -730,5 +477,11 @@ func (s *Service) makeTitle(ctx context.Context, started time.Time, input prompt
 	}
 }
 
-// titleDay is MMDD of t in the user's time zone (the hub runs in UTC: 00:30 in Shanghai is the day before there).
-func titleDay(t time.Time, loc *time.Location) string { return t.In(loc).Format("0102") }
+// titlesHost adapts the Service to the owner's narrow store/log port; the store is fetched per operation so a
+// swapped store is followed.
+type titlesHost struct{ s *Service }
+
+func (h titlesHost) Store() titles.Store { return h.s.store() }
+func (h titlesHost) Logf(format string, args ...any) {
+	h.s.logf(format, args...)
+}

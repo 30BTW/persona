@@ -246,17 +246,16 @@ func CheckClaudeProbeCallerEnds(t *testing.T, start func(*testing.T, string) Cla
 	}
 }
 
-func CheckClaudeMCPStartupExemptions(t *testing.T, send func(t *testing.T, legacy, disabled bool) string) {
+func CheckClaudeMCPStartupExemptions(t *testing.T, send func(t *testing.T, disabled bool) string) {
 	for _, tc := range []struct {
-		name                        string
-		legacy, disabled, wantProbe bool
+		name                string
+		disabled, wantProbe bool
 	}{
 		{name: "current", wantProbe: true},
-		{name: "legacyMCP", legacy: true},
 		{name: "TurnResumeToolsDisabled", disabled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			input := send(t, tc.legacy, tc.disabled)
+			input := send(t, tc.disabled)
 			if strings.Contains(input, `"subtype":"mcp_status"`) != tc.wantProbe || strings.Count(input, `"type":"user"`) != 1 {
 				t.Fatalf("unexpected startup input: %s", input)
 			}

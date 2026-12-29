@@ -57,13 +57,14 @@ const (
 // Limits is one resolved set of machine admission lines. Its fields stay unexported so the value is built and read
 // through this package, not as a bag of numbers.
 type Limits struct {
-	minMemory     int64
-	sessionMemory *int64
-	maxProcs      int
-	loadPerCore   float64
-	maxSwap       float64 // percent
-	minFreeDisk   int64   // 0 when the setting carries no free-disk line
-	external      assistantwire.ExternalSignalConfig
+	minMemory         int64
+	sessionMemory     *int64
+	maxProcs          int
+	loadPerCore       float64
+	maxSwap           float64 // percent
+	minFreeDisk       int64   // 0 when the setting carries no free-disk line
+	external          assistantwire.ExternalSignalConfig
+	adaptivePlacement assistantwire.AdaptivePlacementConfig
 }
 
 // NewLimits builds a Limits value.
@@ -99,6 +100,22 @@ func (l Limits) MinFreeDisk() int64 { return l.minFreeDisk }
 
 // ExternalSignals is this computer's optional heavy-job and host-memory file configuration.
 func (l Limits) ExternalSignals() assistantwire.ExternalSignalConfig { return l.external }
+
+// AdaptivePlacement is the optional resource-driven adaptive workload matching configuration.
+func (l Limits) AdaptivePlacement() assistantwire.AdaptivePlacementConfig { return l.adaptivePlacement }
+
+// TracksReservations reports whether admitted starts should record startup memory reservations.
+func (l Limits) TracksReservations(dynamicMode string) bool {
+	return dynamicMode == DynamicSlotsOn || l.sessionMemory != nil || l.adaptivePlacement.Enabled
+}
+
+// ResolveAdaptivePlacement returns cfg.AdaptivePlacement as a value, defaulting to disabled when nil.
+func ResolveAdaptivePlacement(cfg assistantwire.AdmissionSettings) assistantwire.AdaptivePlacementConfig {
+	if cfg.AdaptivePlacement == nil {
+		return assistantwire.AdaptivePlacementConfig{}
+	}
+	return *cfg.AdaptivePlacement
+}
 
 // UseExternalSignals replaces the resolved signal policy after canonical machine-id lookup.
 func (l *Limits) UseExternalSignals(cfg assistantwire.ExternalSignalConfig) { l.external = cfg }
@@ -174,6 +191,7 @@ func StaticLimits(osName string, isHub bool, cfg assistantwire.AdmissionSettings
 		PercentOr(cfg.MaxSwapPercent, DefaultMaxSwapPercent),
 		PositiveOr64(cfg.MinFreeDiskBytes, 0))
 	lim.sessionMemory = ResolveSessionMemory(cfg.SessionMemoryBytes, nil)
+	lim.adaptivePlacement = ResolveAdaptivePlacement(cfg)
 	return lim
 }
 
@@ -417,8 +435,25 @@ func validateExternalSignals(signals map[string]assistantwire.ExternalSignalConf
 	return nil
 }
 
+func decodeStrictOptional[T any](raw json.RawMessage, field string) (*T, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil, nil
+	}
+	var strict T
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&strict); err != nil {
+		return nil, fmt.Errorf("%s: %w", field, err)
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, fmt.Errorf("%s: unexpected trailing data", field)
+	}
+	return &strict, nil
+}
+
 // DecodeAdmissionSettings decodes an AdmissionSettings JSON document while preserving outer-object
-// backward compatibility and strictly rejecting unknown fields inside slow_candidate_backoff.
+// backward compatibility and strictly rejecting unknown fields inside slow_candidate_backoff and adaptive_placement.
 func DecodeAdmissionSettings(raw json.RawMessage) (assistantwire.AdmissionSettings, error) {
 	var in assistantwire.AdmissionSettings
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -426,24 +461,45 @@ func DecodeAdmissionSettings(raw json.RawMessage) (assistantwire.AdmissionSettin
 	}
 	var probe struct {
 		SlowCandidateBackoff json.RawMessage `json:"slow_candidate_backoff"`
+		AdaptivePlacement    json.RawMessage `json:"adaptive_placement"`
 	}
 	if err := json.Unmarshal(raw, &probe); err != nil {
 		return assistantwire.AdmissionSettings{}, err
 	}
-	trimmed := bytes.TrimSpace(probe.SlowCandidateBackoff)
-	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		var strict assistantwire.SlowCandidateBackoffConfig
-		dec := json.NewDecoder(bytes.NewReader(trimmed))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&strict); err != nil {
-			return assistantwire.AdmissionSettings{}, fmt.Errorf("slow_candidate_backoff: %w", err)
-		}
-		if err := dec.Decode(&struct{}{}); err != io.EOF {
-			return assistantwire.AdmissionSettings{}, fmt.Errorf("slow_candidate_backoff: unexpected trailing data")
-		}
-		in.SlowCandidateBackoff = &strict
+	scb, err := decodeStrictOptional[assistantwire.SlowCandidateBackoffConfig](probe.SlowCandidateBackoff, "slow_candidate_backoff")
+	if err != nil {
+		return assistantwire.AdmissionSettings{}, err
+	}
+	if scb != nil {
+		in.SlowCandidateBackoff = scb
+	}
+	ap, err := decodeStrictOptional[assistantwire.AdaptivePlacementConfig](probe.AdaptivePlacement, "adaptive_placement")
+	if err != nil {
+		return assistantwire.AdmissionSettings{}, err
+	}
+	if ap != nil {
+		in.AdaptivePlacement = ap
 	}
 	return in, nil
+}
+
+func validateAdaptivePlacement(cfg *assistantwire.AdaptivePlacementConfig) error {
+	if cfg == nil {
+		return nil
+	}
+	if cfg.HeavyMinTotalBytes < 0 {
+		return fmt.Errorf("adaptive_placement.heavy_min_total_bytes must not be negative")
+	}
+	if cfg.HeavyPreferredTotalBytes < 0 {
+		return fmt.Errorf("adaptive_placement.heavy_preferred_total_bytes must not be negative")
+	}
+	if cfg.HeavyMinHeadroomBytes < 0 {
+		return fmt.Errorf("adaptive_placement.heavy_min_headroom_bytes must not be negative")
+	}
+	if cfg.HeavyPreferredTotalBytes > 0 && cfg.HeavyMinTotalBytes > 0 && cfg.HeavyPreferredTotalBytes < cfg.HeavyMinTotalBytes {
+		return fmt.Errorf("adaptive_placement.heavy_preferred_total_bytes must be at least adaptive_placement.heavy_min_total_bytes")
+	}
+	return nil
 }
 
 func validateSlowCandidateBackoff(cfg *assistantwire.SlowCandidateBackoffConfig) error {
@@ -473,6 +529,9 @@ func ValidateSettings(cfg assistantwire.AdmissionSettings) error {
 		return err
 	}
 	if err := validateSlowCandidateBackoff(cfg.SlowCandidateBackoff); err != nil {
+		return err
+	}
+	if err := validateAdaptivePlacement(cfg.AdaptivePlacement); err != nil {
 		return err
 	}
 	bad := func(field string) error { return fmt.Errorf("%s must be a positive number when set", field) }

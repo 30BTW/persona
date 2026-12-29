@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -37,7 +38,7 @@ func (e wordsSent) Unwrap() error { return e.error }
 // when they reached the Agent before what followed failed (the node answered the send or the start OK), "unknown" when
 // the send or the start that carried them may have reached it, "none" when nothing was typed. Besides sendUnknown, any
 // transport failure the API reads as a timeout or a dropped link is unknown (apierr.NodeCode), unless it never went
-// out, its computer was offline, or the asks could not be read or saved (errAcceptStore, which comes before any send,
+// out, its computer was offline, or the asks could not be read or saved (acceptance.ErrStore, which comes before any send,
 // or instead of one).
 func writeDelivered(err error) string {
 	var sent wordsSent
@@ -45,7 +46,7 @@ func writeDelivered(err error) string {
 	switch {
 	case errors.As(err, &sent), errors.As(err, &wrote):
 		return "yes"
-	case errors.Is(err, rpc.ErrNotSent), errors.Is(err, apierr.ErrOffline), errors.Is(err, errAcceptStore):
+	case errors.Is(err, rpc.ErrNotSent), errors.Is(err, apierr.ErrOffline), errors.Is(err, acceptance.ErrStore):
 		return "none"
 	case sendUnknown(err), apierr.NodeCode(err) == "timeout", apierr.NodeCode(err) == "node_unreachable":
 		return "unknown"

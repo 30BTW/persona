@@ -133,7 +133,7 @@ export struct HistoryBranchBanner {
           .alignItems(VerticalAlign.Center)
           .id('chat.branch.loading')
         }
-        if (this.branchError && !this.viewingHistory) {
+        if (this.branchError && !this.branchLoading) {
           Row({ space: Tokens.spaceS }) {
             Text(trError(this.branchError))
               .fontSize(Tokens.typeSize('caption', this.env.isCompactSlab))
@@ -158,15 +158,13 @@ export struct HistoryBranchBanner {
                 maxFontSize: Tokens.typeSize('label', this.env.isCompactSlab),
                 overflow: TextOverflow.Ellipsis,
               })
-              .onClick(() => {
-                Haptics.tap();
-                this.onRetry();
-              })
+              .onClick(() => this.onRetry())
               .id('chat.branch.retry')
           }
           .width('100%')
           .alignItems(VerticalAlign.Center)
-        } else if (this.viewingHistory) {
+        }
+        if (this.viewingHistory) {
           Row({ space: Tokens.spaceS }) {
             Text(
               this.banner !== null

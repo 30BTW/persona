@@ -9101,6 +9101,10 @@
       "value": "First add Water tracking in Health inside Persona."
     },
     {
+      "name": "personal_todos_module_off",
+      "value": "Personal To-dos is turned off on this server."
+    },
+    {
       "name": "xiaoyi_recording_module_off",
       "value": "Meeting recording is off on this hub."
     },

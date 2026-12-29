@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -306,10 +308,7 @@ func TestTopicMessageNeverTakesThePrivateChatsRoad(t *testing.T) {
 	// A reply or a message in the thread of a card the bot is waiting on is not its answer either: the "Please verify"
 	// card of a todo (one word that would accept it), and a card bound to an agent (the private chat's route).
 	s := e.s
-	s.accept.mu.Lock()
-	s.accept.loaded = true
-	s.accept.asks = map[string]*acceptAsk{"todo_other": {MessageID: "om_accept", Messages: []string{"om_accept"}, AskedAt: time.Now()}}
-	s.accept.mu.Unlock()
+	acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{"todo_other": {MessageID: "om_accept", Messages: []string{"om_accept"}, AskedAt: time.Now()}})
 	s.larkModule().RememberThread("om_agent_card", elsewhere, "Agent")
 	for i, parent := range []string{"om_accept", "om_agent_card"} {
 		ev := topicEvent("om_k"+string(rune('1'+i)), "通过")

@@ -614,8 +614,7 @@ nonisolated enum VoiceMessage {
     }
 }
 
-/// Where the call's socket goes: the extension's `/ws` under `/api/v1/extensions` (`/api/v1/plugins` on a hub from before
-/// the rename), through the app's current way to the group's hub (`APIClient.url`: its SSH tunnel when it uses one), with
+/// Where the call's socket goes: the extension's `/ws` under `/api/v1/extensions`, through the app's current way to the group's hub (`APIClient.url`: its SSH tunnel when it uses one), with
 /// the device's token and the manager the client names (`X-Persona-Manager`, `APIClient.voiceManager`: the extension's on
 /// another manager than the default, none for the default's). As `RFBWebSocket` opens the Screen Sharing relay.
 nonisolated enum VoiceEndpoint {

@@ -200,10 +200,10 @@ func TestPaginationDedupLongTokenStateGuardAndEmptySearch(t *testing.T) {
 	if err := wire.CheckView(v1); err != nil {
 		t.Fatalf("page 1 with 2040-byte token failed CheckView: %v", err)
 	}
-	if v1.Sections[0].Title != fmt.Sprintf(textsFor("en").results, 2) {
-		t.Fatalf("page 1 section title = %q, want %q", v1.Sections[0].Title, fmt.Sprintf(textsFor("en").results, 2))
+	if notesSection(v1).Title != fmt.Sprintf(textsFor("en").results, 2) {
+		t.Fatalf("page 1 section title = %q, want %q", notesSection(v1).Title, fmt.Sprintf(textsFor("en").results, 2))
 	}
-	if v1.Sections[0].More == nil {
+	if notesSection(v1).More == nil {
 		t.Fatal("page 1 missing More button")
 	}
 
@@ -213,7 +213,7 @@ func TestPaginationDedupLongTokenStateGuardAndEmptySearch(t *testing.T) {
 		UIVersion: 6,
 		State:     v1.State,
 		Action:    "more",
-		Values:    v1.Sections[0].More.Action.Values,
+		Values:    notesSection(v1).More.Action.Values,
 	}})
 	if err != nil {
 		t.Fatalf("more action: %v", err)
@@ -221,10 +221,10 @@ func TestPaginationDedupLongTokenStateGuardAndEmptySearch(t *testing.T) {
 	if err := wire.CheckView(res2.View); err != nil {
 		t.Fatalf("page 2 CheckView: %v", err)
 	}
-	if len(res2.View.Sections[0].Items) != 3 {
-		t.Fatalf("page 2 items = %d, want 3 deduplicated rows", len(res2.View.Sections[0].Items))
+	if len(notesSection(res2.View).Items) != 3 {
+		t.Fatalf("page 2 items = %d, want 3 deduplicated rows", len(notesSection(res2.View).Items))
 	}
-	if res2.View.Sections[0].Title != fmt.Sprintf(textsFor("en").results, 3) {
-		t.Fatalf("page 2 section title = %q, want %q", res2.View.Sections[0].Title, fmt.Sprintf(textsFor("en").results, 3))
+	if notesSection(res2.View).Title != fmt.Sprintf(textsFor("en").results, 3) {
+		t.Fatalf("page 2 section title = %q, want %q", notesSection(res2.View).Title, fmt.Sprintf(textsFor("en").results, 3))
 	}
 }

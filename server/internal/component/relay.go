@@ -60,7 +60,9 @@ func serveRelay(parent context.Context, handler http.Handler, ws *websocket.Conn
 	relay := websocket.NetConn(ctx, ws, websocket.MessageBinary)
 	server, pipe := net.Pipe()
 	listener := &relayListener{addr: server.LocalAddr(), conn: server, done: make(chan struct{})}
-	stop := context.AfterFunc(ctx, func() {
+	// Bind abrupt teardown to parent cancellation so normal relay completion closes relay
+	// with StatusNormalClosure before defer cancel() tears down ctx.
+	stop := context.AfterFunc(parent, func() {
 		_ = ws.CloseNow()
 		_ = pipe.Close()
 	})
@@ -75,10 +77,12 @@ func serveRelay(parent context.Context, handler http.Handler, ws *websocket.Conn
 	go func() { _, _ = io.Copy(pipe, relay); done <- struct{}{} }()
 	go func() { _, _ = io.Copy(relay, pipe); done <- struct{}{} }()
 	<-done
-	cancel()
 	_ = pipe.Close()
-	_ = relay.Close()
 	_ = listener.Close()
+	// Close the WebSocket with StatusNormalClosure before relay.Close() cancels
+	// netConn's readCtx, which would otherwise race to close the socket abruptly.
+	_ = ws.Close(websocket.StatusNormalClosure, "")
+	_ = relay.Close()
 	<-done
 }
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -126,7 +127,7 @@ func referenceEdges(data []byte) subagentEdge {
 	}
 	seen := map[string]bool{}
 	for _, line := range bytes.Split(data[:end], []byte("\n")) {
-		if len(line)+1 > usageMaxLine { // skipped, as eachLine skips it
+		if len(line)+1 > usageledger.MaxLine { // skipped, as eachLine skips it
 			continue
 		}
 		line = bytes.TrimSpace(line)

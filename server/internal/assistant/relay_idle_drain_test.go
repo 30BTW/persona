@@ -193,7 +193,7 @@ func TestConversationSendTurningIdleDuringEnqueueDrainsImmediately(t *testing.T)
 	})
 }
 
-// When a turn starts and finishes while b.draining[id] is still active for the preceding message, the next queued
+// When a turn starts and finishes while b.sending.Sending(id) is still active for the preceding message, the next queued
 // message must drain immediately once the in-flight drain finishes rather than waiting forever for another list edge.
 func TestFastTurnEndingDuringDrainDrainsNextQueuedMessage(t *testing.T) {
 	s, f := newQuietService(t)

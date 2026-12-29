@@ -540,6 +540,9 @@ func (t *RelayTransport) invoke(ctx context.Context, deviceID string, request re
 	if !validRoutingValue(deviceID, 128) {
 		return nil, ErrNoDevice
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	payload, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
@@ -558,13 +561,7 @@ func (t *RelayTransport) invoke(ctx context.Context, deviceID string, request re
 			timeoutMS = max(1, int(remaining/time.Millisecond))
 		}
 	}
-	callCtx := ctx
-	cancelTimeout := func() {}
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		callCtx, cancel = context.WithTimeout(ctx, timeout)
-		cancelTimeout = cancel
-	}
+	callCtx, cancelTimeout := context.WithTimeout(ctx, timeout)
 	defer cancelTimeout()
 
 	params := wire.DeviceRelayCallParams{

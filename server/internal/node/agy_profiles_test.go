@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -92,7 +93,7 @@ printf '{"status":"SUCCESS","command":{"name":"usage","data":{"buckets":[{"windo
 	for id, used := range map[string]float64{"alpha": 75, "beta": 25} {
 		key := "agy-profile:" + id
 		sample := found[key]
-		if sample.SourceKey != key || sample.AccountKey != agyAccountKey(id+"@example.com") || sample.AccountLabel != id+"@example.com" || len(sample.Windows) != 1 ||
+		if sample.SourceKey != key || sample.AccountKey != usagequota.AgyAccountKey(id+"@example.com") || sample.AccountLabel != id+"@example.com" || len(sample.Windows) != 1 ||
 			sample.Windows[0].UsedPercent != used || !reflect.DeepEqual(sample.Launchers, []string{"agy@" + id}) {
 			t.Errorf("profile %s sample = %+v", id, sample)
 		}

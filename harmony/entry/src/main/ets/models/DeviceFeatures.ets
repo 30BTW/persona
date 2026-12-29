@@ -1,4 +1,5 @@
-import { common, abilityAccessCtrl, bundleManager, Permissions } from '@kit.AbilityKit';
+import { common, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
+import { getCachedBundleInfo } from '../platform/BundleInfoCache';
 import { preferences } from '@kit.ArkData';
 import { util } from '@kit.ArkTS';
 import { audio } from '@kit.AudioKit';
@@ -2501,7 +2502,7 @@ export class DeviceFeatures {
   }
 
   private async deviceInfo(): Promise<DeviceResult> {
-    const bundle = bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_APPLICATION);
+    const bundle = getCachedBundleInfo(true);
     let storageFree: number | undefined;
     let storageTotal: number | undefined;
     try { storageFree = await storageStatistics.getFreeSize(); } catch (_) { }
@@ -2520,10 +2521,10 @@ export class DeviceFeatures {
       batteryInfo.chargingStatus === batteryInfo.BatteryChargeState.FULL ? 'full' :
       batteryInfo.chargingStatus === batteryInfo.BatteryChargeState.DISABLE ? 'unplugged' : 'unknown';
     const profileUrl = this.model?.profile?.baseUrl || '';
-    const appInfo = bundle.appInfo;
+    const appInfo = bundle?.appInfo;
     const isDebug = appInfo ? !!appInfo.debug : false;
     const diagnostics = buildDeviceDiagnostics({
-      bundleId: bundle.name || 'com.example.persona.harmony',
+      bundleId: bundle?.name || 'com.example.persona.harmony',
       configuration: isDebug ? 'debug' : 'release',
       hubUrl: profileUrl,
       hubVersion: '',
@@ -2538,7 +2539,7 @@ export class DeviceFeatures {
       deviceInfo.productModel || deviceInfo.softwareModel || '', deviceInfo.productModelAlias || deviceInfo.productModel || '',
       deviceInfo.osFullName || 'HarmonyOS', deviceInfo.osFullName, batteryInfo.batterySOC, charging, storageFree || 0, storageTotal || 0,
       network, systemDateTime.getTimezoneSync(), -new Date().getTimezoneOffset() * 60, i18n.getSystemLocale(),
-      bundle.versionName || '', String(bundle.versionCode), isDebug ? 'debug' : 'release',
+      bundle?.versionName || '', bundle ? String(bundle.versionCode) : '', isDebug ? 'debug' : 'release',
       diagnostics.build, diagnostics.runtime
     ]);
     return jsonResult(payload);

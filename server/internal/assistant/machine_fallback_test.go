@@ -294,8 +294,7 @@ func TestMachineFallbackWakesOnlyAcceptedItems(t *testing.T) {
 		b.st.Queue[item.ConversationID] = []relayMsg{{Text: "pending"}}
 	}
 	b.st.Queue["neighbor"] = []relayMsg{{Text: "waiting", Due: time.Now().Add(time.Hour)}}
-	b.failedAt["neighbor"], b.placeholderWait["neighbor"] = time.Now(), true
-	b.failedAt["accepted"], b.failedAt["refused"] = time.Now(), time.Now()
+	b.tries.Restore(db.DeliveryTries{Wait: map[string]bool{"neighbor": true}, Failed: map[string]time.Time{"neighbor": time.Now(), "accepted": time.Now(), "refused": time.Now()}}, time.Time{}, 9, 9)
 	b.mu.Unlock()
 	state := convswitch.ConversationSwitchState{Batches: []convswitch.ConversationSwitchBatch{batch}}
 	before, _ := r.s.keptMessages().Views(ctx)
@@ -312,7 +311,7 @@ func TestMachineFallbackWakesOnlyAcceptedItems(t *testing.T) {
 	defer b.mu.Unlock()
 	for _, id := range []string{"accepted", "refused"} {
 		want := id == "accepted"
-		if !b.placeholderWait["neighbor"] || b.failedAt[id].IsZero() != want || after[id][0].NextAt.Before(before[id][0].NextAt) != want {
+		if !relayFacts(r.s).Wait["neighbor"] || relayFacts(r.s).Failed[id].IsZero() != want || after[id][0].NextAt.Before(before[id][0].NextAt) != want {
 			t.Fatalf("incorrect wake for %s", id)
 		}
 	}

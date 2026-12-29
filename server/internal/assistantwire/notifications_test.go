@@ -9,6 +9,7 @@ import (
 
 func TestNotificationRoutesRegistered(t *testing.T) {
 	for _, want := range []string{
+		"GET /api/v1/interactions/metadata",
 		"GET /api/v1/assistant/notifications",
 		"POST /api/v1/assistant/notifications/{id}/ack",
 	} {

@@ -175,7 +175,7 @@ public nonisolated struct ExtensionOperation: Codable, Hashable, Sendable, Ident
 
     public enum CodingKeys: String, CodingKey {
         case id, kind, name, market, version, from, actor, state, step, steps, error, retryable, next
-        case extensionID = "extension", plugin
+        case extensionID = "extension"
         case errorCode = "error_code", previewID = "preview_id"
         case startedAt = "started_at", updatedAt = "updated_at", endedAt = "ended_at"
     }
@@ -206,8 +206,7 @@ public nonisolated struct ExtensionOperation: Codable, Hashable, Sendable, Ident
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         kind = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .install
-        // `plugin` from a hub still on the old names.
-        extensionID = try c.decodeIfPresent(String.self, forKey: .extensionID) ?? c.decodeIfPresent(String.self, forKey: .plugin) ?? ""
+        extensionID = try c.decodeIfPresent(String.self, forKey: .extensionID) ?? ""
         name = try c.decodeIfPresent(String.self, forKey: .name)
         market = try c.decodeIfPresent(String.self, forKey: .market)
         version = try c.decodeIfPresent(String.self, forKey: .version)

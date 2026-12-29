@@ -448,7 +448,7 @@ func TestAskUserExpiringOnTheQueueMovesToTodos(t *testing.T) {
 // race is issued as DELETE /todos/{id} between the answer request's history read and the claim. The pre-lock
 // readTodoRun then returns db.ErrTodoNotFound; claimAskTodoChecked must treat that as "no run identity" and let
 // the locked book guard report the already-dropped ask as not claimed (the route maps claimed=false to 409),
-// instead of returning the not-found error that gets wrapped as errAcceptStore -> HTTP 503.
+// instead of returning the not-found error that gets wrapped as acceptance.ErrStore -> HTTP 503.
 func TestClaimAskTodoCheckedMissingRunAfterInterleavedDelete(t *testing.T) {
 	database := todoTestDB(t)
 	e := newAskTodoEnv(t, database)

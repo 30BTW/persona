@@ -1,9 +1,9 @@
 // A task's collaboration-role stage pipeline (Labs: collaboration_roles): one calm stepper line in the chat header,
 // with progressive disclosure for the contracts, receipts, rework and hot-swap history. Loaded only when the Labs
 // switch is on; off, this component renders nothing and makes no request.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { errorText } from "../../lib/api";
+import { credentialOwner, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { announceRolePipelineChange, ROLE_PIPELINE_CHANGED_EVENT } from "../../lib/role-pipeline";
 import { refreshTodos, useStore } from "../../lib/store";
 import {
@@ -62,50 +62,104 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
     : mid && sid
       ? s.todos.find((todo) => !todo.done_at && todo.agents?.some((agent) => agent.machine_id === mid && agent.session_id === sid && !agent.released_at && !agent.dismissed_at))
       : undefined);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const taskId = todoId ?? storeTodo?.id ?? "";
   const taskManager = manager ?? storeTodo?.manager;
+  const scopeKey = JSON.stringify([owner, taskId, taskManager ?? ""]);
   // The Tasks detail can receive approval before the chat store. Re-read once when
   // its projection changes, including pending_review where polling has stopped.
   // The detail can receive fresh objects with the same projection. Only a change
   // to its bounded contents (including a seat or round change) needs a new GET.
   const summaryKey = JSON.stringify([workflow?.summary, storeTodo?.role_pipeline]);
   const knownNoPipeline = !workflow && storeTodo !== undefined && !storeTodo.role_pipeline;
-  const [pipeline, setPipeline] = useState<RolePipeline | null>(null);
-  const [loaded, setLoaded] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [roles, setRoles] = useState<CollaborationRole[]>([]);
-  const [details, setDetails] = useState(false);
+  const [pipelineState, setPipelineState] = useState<{ scope: string; value: RolePipeline | null }>({ scope: scopeKey, value: null });
+  const [loadedState, setLoadedState] = useState<{ scope: string; value: boolean }>({ scope: scopeKey, value: knownNoPipeline });
+  const [busyState, setBusyState] = useState<{ scope: string; value: boolean }>({ scope: scopeKey, value: false });
+  const [errorState, setErrorState] = useState<{ scope: string; value: string }>({ scope: scopeKey, value: "" });
+  const [rolesState, setRolesState] = useState<{ scope: string; value: CollaborationRole[] }>({ scope: scopeKey, value: [] });
+  const [detailsState, setDetailsState] = useState<{ scope: string; value: boolean }>({ scope: scopeKey, value: false });
+  const pipeline = pipelineState.scope === scopeKey ? pipelineState.value : null;
+  const loaded = loadedState.scope === scopeKey ? loadedState.value : knownNoPipeline;
+  const busy = busyState.scope === scopeKey ? busyState.value : false;
+  const error = errorState.scope === scopeKey ? errorState.value : "";
+  const roles = rolesState.scope === scopeKey ? rolesState.value : [];
+  const details = detailsState.scope === scopeKey ? detailsState.value : false;
   const swap = useMenu();
+  const swapRef = useRef(swap);
+  swapRef.current = swap;
   const reading = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const scopeEpochRef = useRef(0);
+  const readSeqRef = useRef(0);
+  const rolesSeqRef = useRef(0);
+  const mutSeqRef = useRef(0);
+  const busyRef = useRef(false);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      readSeqRef.current += 1;
+      rolesSeqRef.current += 1;
+      busyRef.current = false;
+      reading.current?.abort();
+      reading.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    scopeEpochRef.current += 1;
+    readSeqRef.current += 1;
+    rolesSeqRef.current += 1;
+    busyRef.current = false;
+    reading.current?.abort();
+    reading.current = null;
+    swapRef.current.close();
+  }, [scopeKey]);
 
   const refresh = useCallback(async (poll = false) => {
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
     // A poll can wait for a slow read. A fresh task projection or a local write
     // supersedes it, including late responses from transports that ignore abort.
     if (poll && reading.current) return;
     reading.current?.abort();
     const request = new AbortController();
     reading.current = request;
+    const reqEpoch = scopeEpochRef.current;
+    const reqSeq = ++readSeqRef.current;
+    const reqScope = scopeKey;
+    const isCurrent = () =>
+      mountedRef.current &&
+      !request.signal.aborted &&
+      scopeEpochRef.current === reqEpoch &&
+      readSeqRef.current === reqSeq &&
+      credentialOwner() === reqOwner;
     try {
       const p = await readRolePipeline(taskId, taskManager, request.signal);
-      if (request.signal.aborted || (p && p.todo_id !== taskId)) return;
-      setPipeline((previous) => previous?.revision && p?.revision && previous.created_at === p.created_at &&
-        previous.revision > p.revision ? previous : p);
-      setLoaded(true);
-      setError("");
+      if (!isCurrent() || (p && p.todo_id !== taskId)) return;
+      setPipelineState((prev) => {
+        const previous = prev.scope === reqScope ? prev.value : null;
+        const next = previous?.revision && p?.revision && previous.created_at === p.created_at &&
+          previous.revision > p.revision ? previous : p;
+        return { scope: reqScope, value: next };
+      });
+      setLoadedState({ scope: reqScope, value: true });
+      setErrorState({ scope: reqScope, value: "" });
     } catch (e) {
-      if (!request.signal.aborted) setError(errorText(e));
+      if (!isCurrent() || isAbort(e)) return;
+      setErrorState({ scope: reqScope, value: errorText(e) });
     } finally {
       if (reading.current === request) reading.current = null;
     }
-  }, [taskId, taskManager]);
+  }, [owner, scopeKey, taskId, taskManager]);
 
   useEffect(() => {
-    setPipeline(null);
-    setError("");
-    setLoaded(knownNoPipeline);
+    setPipelineState({ scope: scopeKey, value: null });
+    setErrorState({ scope: scopeKey, value: "" });
+    setLoadedState({ scope: scopeKey, value: knownNoPipeline });
     return () => { reading.current?.abort(); };
-  }, [on, refresh, knownNoPipeline]);
+  }, [on, refresh, scopeKey, knownNoPipeline]);
 
   // Preserve the open receipt and keyboard focus during the approval refresh.
   useEffect(() => {
@@ -125,68 +179,105 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
   useEffect(() => {
     if (!on || !taskId) return;
     const sync = (e: Event) => {
+      if (credentialOwner() !== owner) return;
       if ((e as CustomEvent<{ todoId?: string }>).detail?.todoId === taskId) void refresh();
     };
     window.addEventListener(ROLE_PIPELINE_CHANGED_EVENT, sync);
     return () => window.removeEventListener(ROLE_PIPELINE_CHANGED_EVENT, sync);
-  }, [on, taskId, refresh]);
+  }, [on, owner, taskId, refresh]);
 
   // The hot-swap menu is the only reader of the role catalog, and it exists only while a pipeline runs.
   useEffect(() => {
     if (!on || !pipeline || (pipeline.state !== "running" && pipeline.state !== "rework" && pipeline.state !== "ready")) return;
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
+    const reqEpoch = scopeEpochRef.current;
+    const reqSeq = ++rolesSeqRef.current;
+    const reqScope = scopeKey;
     let cancelled = false;
-    void readCollaborationRoles(taskManager).then((list) => { if (!cancelled) setRoles(list); }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [on, pipeline, taskManager]);
+    void readCollaborationRoles(taskManager).then((list) => {
+      if (
+        cancelled ||
+        !mountedRef.current ||
+        scopeEpochRef.current !== reqEpoch ||
+        rolesSeqRef.current !== reqSeq ||
+        credentialOwner() !== reqOwner
+      ) return;
+      setRolesState({ scope: reqScope, value: list });
+    }).catch(() => {});
+    return () => {
+      cancelled = true;
+      if (rolesSeqRef.current === reqSeq) rolesSeqRef.current += 1;
+    };
+  }, [on, owner, scopeKey, pipeline, taskManager]);
+
+  const runMutation = useCallback(async (
+    work: () => Promise<RolePipeline>,
+    opts: { refreshTodos?: boolean; successToast?: string; recovery?: boolean; refreshOnError?: boolean },
+  ) => {
+    const reqOwner = credentialOwner();
+    if (!mountedRef.current || busyRef.current || reqOwner !== owner) return;
+    const reqEpoch = scopeEpochRef.current;
+    const reqMutSeq = ++mutSeqRef.current;
+    const reqScope = scopeKey;
+    const reqTaskId = taskId;
+    busyRef.current = true;
+    setBusyState({ scope: reqScope, value: true });
+    try {
+      const next = await work();
+      if (credentialOwner() !== reqOwner) return;
+      // Same-owner reconciliation survives local unmounts or task switches; only local UI state is fenced by mount/epoch.
+      announceRolePipelineChange(reqTaskId);
+      if (opts.refreshTodos) void refreshTodos();
+      if (mountedRef.current && scopeEpochRef.current === reqEpoch) {
+        if (!next || next.todo_id === reqTaskId) setPipelineState({ scope: reqScope, value: next });
+        if (opts.successToast) toast(opts.successToast, "ok");
+      }
+    } catch (e) {
+      if (credentialOwner() !== reqOwner) return;
+      if (opts.recovery) {
+        const { text, refresh: shouldRefresh } = rolePipelineRecoveryError(e);
+        if (shouldRefresh) {
+          announceRolePipelineChange(reqTaskId);
+          void refreshTodos();
+        }
+        if (mountedRef.current && scopeEpochRef.current === reqEpoch) toast(text, "error");
+      } else if (mountedRef.current && scopeEpochRef.current === reqEpoch) {
+        toast(errorText(e), "error");
+        if (opts.refreshOnError) void refresh();
+      }
+    } finally {
+      if (mutSeqRef.current === reqMutSeq && scopeEpochRef.current === reqEpoch) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusyState({ scope: reqScope, value: false });
+      }
+    }
+  }, [owner, scopeKey, taskId, refresh]);
 
   const swapTo = useCallback(async (role: CollaborationRole) => {
-    swap.close();
-    setBusy(true);
-    try {
-      setPipeline(await hotSwapRole(taskId, taskManager, role.role, t("role-pipeline.hot_swap_reason"), {
+    swapRef.current.close();
+    await runMutation(
+      () => hotSwapRole(taskId, taskManager, role.role, t("role-pipeline.hot_swap_reason"), {
         runtime: role.runtime, model: role.model, launcher: role.launcher,
         expectedRevision: pipeline?.revision, idempotencyKey: newRolePipelineKey(),
-      }));
-      announceRolePipelineChange(taskId);
-      toast(t("role-pipeline.hot_swapped", { role: role.role }), "ok");
-    } catch (e) {
-      const { text, refresh } = rolePipelineRecoveryError(e);
-      if (refresh) { announceRolePipelineChange(taskId); void refreshTodos(); }
-      toast(text, "error");
-    } finally {
-      setBusy(false);
-    }
-  }, [taskId, taskManager, swap, pipeline?.revision]);
+      }),
+      { recovery: true, successToast: t("role-pipeline.hot_swapped", { role: role.role }) },
+    );
+  }, [runMutation, taskId, taskManager, pipeline?.revision]);
 
   const cancel = useCallback(async () => {
-    setBusy(true);
-    try {
-      setPipeline(await cancelRolePipeline(taskId, taskManager, { expectedRevision: pipeline?.revision, idempotencyKey: newRolePipelineKey() }));
-      announceRolePipelineChange(taskId);
-      void refreshTodos();
-    } catch (e) {
-      const { text, refresh } = rolePipelineRecoveryError(e);
-      if (refresh) { announceRolePipelineChange(taskId); void refreshTodos(); }
-      toast(text, "error");
-    } finally {
-      setBusy(false);
-    }
-  }, [taskId, taskManager, pipeline?.revision]);
+    await runMutation(
+      () => cancelRolePipeline(taskId, taskManager, { expectedRevision: pipeline?.revision, idempotencyKey: newRolePipelineKey() }),
+      { recovery: true, refreshTodos: true },
+    );
+  }, [runMutation, taskId, taskManager, pipeline?.revision]);
 
   const resume = useCallback(async () => {
-    setBusy(true);
-    try {
-      setPipeline(await resumeRolePipeline(taskId, taskManager));
-      announceRolePipelineChange(taskId);
-      void refreshTodos();
-    } catch (e) {
-      const { text, refresh } = rolePipelineRecoveryError(e);
-      if (refresh) { announceRolePipelineChange(taskId); void refreshTodos(); }
-      toast(text, "error");
-    } finally {
-      setBusy(false);
-    }
-  }, [taskId, taskManager]);
+    await runMutation(
+      () => resumeRolePipeline(taskId, taskManager),
+      { recovery: true, refreshTodos: true },
+    );
+  }, [runMutation, taskId, taskManager]);
 
   const attempts = useMemo(() => pipeline?.attempts ?? [], [pipeline]);
   const lastRework = pipeline?.reworks?.at(-1);
@@ -238,17 +329,9 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
   const assigned = pipeline.stages[pipeline.current]?.personal_agent;
   const turn = pipeline.personal_turn;
   const send = async () => {
-    if (!pipeline.revision || busy) return;
-    setBusy(true);
-    try {
-      setPipeline(await dispatchRoleAgent(taskId, taskManager, pipeline.revision));
-      announceRolePipelineChange(taskId);
-    } catch (e) {
-      toast(errorText(e), "error");
-      void refresh();
-    } finally {
-      setBusy(false);
-    }
+    if (!pipeline.revision || busyRef.current) return;
+    const rev = pipeline.revision;
+    await runMutation(() => dispatchRoleAgent(taskId, taskManager, rev), { refreshOnError: true });
   };
   // Older managers put unrestricted diagnostic text in last_finding.
   const attentionFinding = attention ? matchedSummary?.human_reason : undefined;
@@ -301,7 +384,7 @@ export default function RolePipelineRail({ todoId, manager, title, mid, sid, wor
             <Icon name="arrowLeftRight" size={11} />
           </button>
         )}
-        <DisclosureButton kind="details" open={details} onToggle={() => setDetails((v) => !v)}
+        <DisclosureButton kind="details" open={details} onToggle={() => setDetailsState((cur) => ({ scope: scopeKey, value: cur.scope === scopeKey ? !cur.value : true }))}
           data-role-pipeline-details-toggle className="shrink-0" />
       </div>
       {!workflow && matchedSummary && (

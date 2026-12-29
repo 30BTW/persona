@@ -178,6 +178,8 @@ struct HighlightTickRow {
 @ComponentV2
 export struct ChatEdgeScrubOverlay {
   @Require @Param marks: EdgeScrubMark[];
+  @Require @Param gestureScope: string;
+  @Param currentScope: (() => string) | undefined = undefined;
   @Param viewportHeight: number = 0;
   @Param side: EffectiveHandSide = 'right';
   @Param timelineHighlightsEnabled: boolean = false;
@@ -189,6 +191,10 @@ export struct ChatEdgeScrubOverlay {
   @Local private pickedIndex: number = -1;
   @Local private column: EdgeScrubColumn | undefined = undefined;
   @Local private visibleMarkIndices: number[] = [];
+  // The projection publishes a fresh array for each transcript update. Keep the
+  // array that determined this gesture's slots until release, without copying it.
+  @Local private heldMarks: EdgeScrubMark[] = [];
+  private heldScope: string = '';
   private holdTimer: number = -1;
   private startY: number = 0;
   private startX: number = 0;
@@ -197,6 +203,16 @@ export struct ChatEdgeScrubOverlay {
 
   aboutToDisappear(): void {
     this.cancelHold();
+    this.heldMarks = [];
+    this.active = false;
+    this.column = undefined;
+  }
+
+  private heldMark(index: number): EdgeScrubMark {
+    const held = this.heldMarks[index];
+    const refreshed = this.marks[index];
+    // A newly fetched preview may fill this same slot. A reordered row cannot claim it.
+    return held && refreshed && refreshed.id === held.id && refreshed.itemId === held.itemId ? refreshed : held;
   }
 
   private cancelHold(): void {
@@ -227,7 +243,12 @@ export struct ChatEdgeScrubOverlay {
     return edgeScrubYOf(this.column, markIdx);
   }
 
+  private scopeNow(): string {
+    return this.currentScope ? this.currentScope() : this.gestureScope;
+  }
+
   private beginScrub(y: number): void {
+    if (this.heldScope !== this.scopeNow()) return;
     if (this.timelineHighlightsEnabled) {
       const topMargin = 24;
       const bottomMargin = 40;
@@ -246,14 +267,15 @@ export struct ChatEdgeScrubOverlay {
         top: topMargin + (room - span) / 2
       };
       this.visibleMarkIndices = indices;
+      this.heldMarks = this.marks;
       this.column = col;
       const idx = this.slotIndexAt(y);
       this.pickedIndex = idx;
       this.startIndex = idx;
       this.movedEnough = false;
       Haptics.tap();
-      if (idx >= 0 && idx < this.marks.length) {
-        this.onPreviewMark(this.marks[idx]);
+      if (idx >= 0 && idx < this.heldMarks.length) {
+        this.onPreviewMark(this.heldMark(idx));
       }
       Motion.run(this.getUIContext(), Motion.state(this.env.reduceMotion), () => {
         this.active = true;
@@ -264,6 +286,7 @@ export struct ChatEdgeScrubOverlay {
     const col = fitEdgeScrubColumn(this.marks.length, this.viewportHeight, 24, 40);
     if (!col) return;
     this.visibleMarkIndices = [];
+    this.heldMarks = this.marks;
     const idx = edgeScrubIndexAt(col, y);
     this.column = col;
     this.pickedIndex = idx;
@@ -295,7 +318,7 @@ export struct ChatEdgeScrubOverlay {
     }
     if (idx !== this.pickedIndex) {
       this.pickedIndex = idx;
-      const picked = idx >= 0 && idx < this.marks.length ? this.marks[idx] : undefined;
+      const picked = idx >= 0 && idx < this.heldMarks.length ? this.heldMark(idx) : undefined;
       this.emitScrubHaptic(picked);
       if (this.timelineHighlightsEnabled && picked) {
         this.onPreviewMark(picked);
@@ -305,13 +328,16 @@ export struct ChatEdgeScrubOverlay {
 
   private endScrub(commit: boolean): void {
     this.cancelHold();
-    const shouldJump = commit && this.active && this.movedEnough && this.pickedIndex >= 0 && this.pickedIndex < this.marks.length;
-    const chosen = shouldJump ? this.marks[this.pickedIndex] : undefined;
+    if (!this.active) return;
+    const shouldJump = commit && this.heldScope === this.scopeNow() && this.movedEnough &&
+      this.pickedIndex >= 0 && this.pickedIndex < this.heldMarks.length;
+    const chosen = shouldJump ? this.heldMarks[this.pickedIndex] : undefined;
     Motion.run(this.getUIContext(), Motion.conceal(this.env.reduceMotion), () => {
       this.active = false;
     });
     this.column = undefined;
     this.visibleMarkIndices = [];
+    this.heldMarks = [];
     this.pickedIndex = -1;
     this.movedEnough = false;
     if (chosen) this.onJump(chosen);
@@ -424,10 +450,15 @@ export struct ChatEdgeScrubOverlay {
           .height('100%')
           .backgroundColor(Color.Transparent)
           .onTouch((event: TouchEvent) => {
-            const touch = event.touches[0];
+            if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.endScrub(event.type === TouchType.Up);
+              return;
+            }
+            const touch = event.touches[0] ?? event.changedTouches[0];
             if (!touch) return;
             if (event.type === TouchType.Down) {
               this.cancelHold();
+              this.heldScope = this.scopeNow();
               this.startX = touch.x;
               this.startY = touch.y;
               const y = touch.y;
@@ -436,27 +467,25 @@ export struct ChatEdgeScrubOverlay {
                 this.beginScrub(y);
               }, 260);
             } else if (event.type === TouchType.Move) {
-              if (!this.active) {
+              if (this.heldScope !== this.scopeNow()) {
+                this.endScrub(false);
+              } else if (!this.active) {
                 if (Math.hypot(touch.x - this.startX, touch.y - this.startY) > EDGE_SCRUB_SLOP_VP) {
                   this.cancelHold();
                 }
               } else {
                 this.updateScrub(touch.y);
               }
-            } else if (event.type === TouchType.Up) {
-              this.endScrub(true);
-            } else if (event.type === TouchType.Cancel) {
-              this.endScrub(false);
             }
           })
           .id('chat.edgeScrub.band')
 
-        if (this.active && this.column) {
+        if (this.active && this.column && this.heldScope === this.scopeNow()) {
           Stack({ alignContent: this.side === 'left' ? Alignment.TopStart : Alignment.TopEnd }) {
             if (this.timelineHighlightsEnabled) {
               ForEach(this.activeIndices(), (idx: number, slotPos: number) => {
                 HighlightTickRow({
-                  mark: this.marks[idx],
+                  mark: this.heldMark(idx),
                   tickIndex: idx,
                   slotPos: slotPos,
                   pickedIndex: this.pickedIndex,
@@ -479,18 +508,16 @@ export struct ChatEdgeScrubOverlay {
               }, (idx: number) => String(idx))
             }
 
-            if (this.pickedIndex >= 0 && this.pickedIndex < this.marks.length) {
+            if (this.pickedIndex >= 0 && this.pickedIndex < this.heldMarks.length) {
               if (this.timelineHighlightsEnabled) {
                 this.enrichedPreviewCard(
-                  this.marks[this.pickedIndex],
-                  normalizeHighlightMarks(this.marks[this.pickedIndex].marks),
-                  highlightOriginLabelKey(this.marks[this.pickedIndex].origin),
-                  typeof this.marks[this.pickedIndex].changedFiles === 'number' && this.marks[this.pickedIndex].changedFiles! > 0
-                    ? this.marks[this.pickedIndex].changedFiles!
-                    : 0
+                  this.heldMark(this.pickedIndex),
+                  normalizeHighlightMarks(this.heldMark(this.pickedIndex).marks),
+                  highlightOriginLabelKey(this.heldMark(this.pickedIndex).origin),
+                  this.heldMark(this.pickedIndex).changedFiles ?? 0
                 )
               } else {
-                Text(this.marks[this.pickedIndex].preview)
+                Text(this.heldMark(this.pickedIndex).preview)
                   .fontSize(Tokens.cappedFontVp('caption', this.env.fontScale, this.env.isCompactSlab))
                   .lineHeight(Tokens.typeLineHeightVp('caption', this.env.fontScale, this.env.isCompactSlab))
                   .fontWeight(FontWeight.Medium)

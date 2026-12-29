@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdiscovery"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 )
 
@@ -149,7 +150,7 @@ func codexQueueDesktopProcess(pid int, app string) bool {
 				(path == filepath.Join(bundle, "Contents/MacOS/ChatGPT") || path == filepath.Join(bundle, "Contents/MacOS/Codex")) {
 				return true
 			}
-		} else if codexDesktopAppGUI(path) {
+		} else if codexdiscovery.DesktopAppGUI(path) {
 			return true
 		}
 		parent, err := parentPID(pid)

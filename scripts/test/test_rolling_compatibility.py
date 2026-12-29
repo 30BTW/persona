@@ -25,7 +25,7 @@ from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINE = "39a706a338"
+BASELINE = "v0.10.1"
 _spec = importlib.util.spec_from_file_location("rolling_fixtures", Path(__file__).with_name("rolling_compat_fixtures.py"))
 fixtures = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(fixtures)
@@ -153,15 +153,15 @@ def test_case(work, db_tool, old_bin, new_bin, old_node, new_node, hub_version, 
             handshake = wait_for(lambda: json.loads((case / "node-handshake.json").read_text()))
             expected = node_version == "new"
             assert machine.get("node_protocol") == handshake.get("protocol") == (2 if expected else 1), "real node handshake protocol was lost"
-            assert ("persona_contracts_v1" in handshake.get("capabilities", [])) == expected, "real node naming capability does not match its version"
+            assert "persona_contracts_v1" in handshake.get("capabilities", []), "real node naming capability does not match its version"
             assert isinstance(sessions(request(url, token, "/api/v1/sessions")), list)
             print(f"PASS real {hub_version} hub + real {manager_version} manager + real {node_version} node (isolated PID/network/home); handshake and sessions", flush=True)
             return
         listed = wait_for(lambda: sessions(request(url, token, "/api/v1/sessions")), lambda xs: any(x.get("session_id") == "compat-session" for x in xs))
         target = next(x for x in listed if x["session_id"] == "compat-session")
-        assert target.get(fixtures.LEGACY_START_KEY) is True, "pre-cutover client lost session origin"
+        assert target.get("started_by_persona") is True, "session origin is missing"
         if hub_version == "new":
-            assert target.get("started_by_persona") is True, "canonical source field is missing"
+            assert fixtures.LEGACY_START_KEY not in target, "retired source emitted"
             health = request(url, token, "/api/v1/health")
             assert "persona_contracts_v1" in health["features"], "contract capability is missing"
         count_file = case / "sends.log"
@@ -172,7 +172,7 @@ def test_case(work, db_tool, old_bin, new_bin, old_node, new_node, hub_version, 
         for _ in range(2):
             request(url, token, "/api/v1/sessions/compat-machine/compat-session/messages", data, headers)
         receipt = request(url, token, "/api/v1/ops/" + operation)
-        assert receipt.get("state") == "done", "legacy operation header lost its receipt"
+        assert receipt.get("state") == "done", "operation header lost its receipt"
         after = len(count_file.read_text().splitlines())
         assert after == before + 1, "retry executed a second send"
         if args.clients and hub_version == "old":
@@ -230,21 +230,13 @@ def main():
     try:
         if created:
             command(["git", "worktree", "add", "--detach", str(baseline), BASELINE])
-        assert command(["git", "rev-parse", "HEAD"], cwd=baseline).strip() == command(["git", "rev-parse", BASELINE]).strip(), "wrong baseline"
+        assert command(["git", "rev-parse", "HEAD"], cwd=baseline).strip() == command(["git", "rev-parse", BASELINE + "^{commit}"]).strip(), "wrong baseline"
         old_bin, new_bin = args.old_bin or work / "old-hub", args.new_bin or work / "new-hub"
         if args.old_bin is None:
             command(["go", "-C", str(baseline / "server"), "build", "-o", str(old_bin), "./cmd/personad"], timeout=600)
         if args.new_bin is None:
             command(["go", "-C", str(ROOT / "server"), "build", "-o", str(new_bin), "./cmd/personad"], timeout=600)
-        # Build exactly the same test-only fixture against both versions' wire
-        # structs. The baseline checkout receives no product implementation patch.
-        fixture = ROOT / "server/internal/compatprobe/fixture.go"
-        baseline_fixture = baseline / "server/internal/compatprobe"
-        baseline_fixture.mkdir(exist_ok=True)
-        target = baseline_fixture / "fixture.go"
-        if target.exists() and target.read_bytes() != fixture.read_bytes():
-            raise RuntimeError("existing baseline probe differs; inspect it first")
-        target.write_bytes(fixture.read_bytes())
+        # Use each release's own probe. The old node emits both source keys.
         old_node, new_node = work / "old-wire-node", work / "new-wire-node"
         command(["go", "-C", str(baseline / "server"), "build", "-o", str(old_node), "./internal/compatprobe"], timeout=300)
         command(["go", "-C", str(ROOT / "server"), "build", "-o", str(new_node), "./internal/compatprobe"], timeout=300)

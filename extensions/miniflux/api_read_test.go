@@ -17,7 +17,7 @@ func TestReadRejectsBlankAndNullBodies(t *testing.T) {
 			}))
 			defer srv.Close()
 			c := newClient(srv.URL, "tok")
-			if _, err := c.entries(context.Background(), "unread", "", 0); err == nil {
+			if _, err := c.entries(context.Background(), "unread", "", 0, 0); err == nil {
 				t.Fatalf("read accepted blank/null body %q", body)
 			}
 		})
@@ -31,7 +31,7 @@ func TestReadAcceptsRealJSONBody(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := newClient(srv.URL, "tok")
-	page, err := c.entries(context.Background(), "unread", "", 0)
+	page, err := c.entries(context.Background(), "unread", "", 0, 0)
 	if err != nil || len(page.Entries) != 1 || page.Entries[0].ID != 7 {
 		t.Fatalf("valid JSON rejected: page=%+v err=%v", page, err)
 	}

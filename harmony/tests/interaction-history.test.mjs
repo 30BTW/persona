@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 
 registerHooks({
   resolve(specifier, context, next) {
-    if (context.parentURL?.endsWith('.ets') && (specifier === '../core/OutboundSenders' || specifier === '../core/SupervisionFleet' || specifier === '../core/DriverDescriptor'))
+    if (context.parentURL?.endsWith('.ets') && (specifier === '../core/OutboundSenders' || specifier === '../core/SupervisionFleet' || specifier === '../core/DriverDescriptor' || specifier === '../core/QuickApprovalGuard' || specifier === '../core/ScreenNotice'))
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     if (context.parentURL?.endsWith('.ets') && specifier.startsWith('.'))
       return { url: new URL(specifier + '.ets', context.parentURL).href, shortCircuit: true };

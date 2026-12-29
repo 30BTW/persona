@@ -3,9 +3,12 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
+import { credentialOwner, setToken } from "../../lib/api";
 import { getState, patchAssistant } from "../../lib/store";
 import { blankTask, withRepeat, type Task } from "../../lib/routines";
+import { createPrng } from "../../test/mbt-engine";
 import { Toasts } from "../../ui/atoms";
+import { CronScheduleFields } from "./CronScheduleFields";
 import { TaskEditor } from "./TaskEditor";
 
 vi.hoisted(() => {
@@ -51,6 +54,8 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  setToken("");
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -265,5 +270,348 @@ describe("structured Cron editor", () => {
     expect(writes).toHaveLength(1);
     expect(writes[0].cron).toBe("*/15 * * * *");
     expect(onSaved).toHaveBeenCalledWith(expect.objectContaining({ cron: "*/15 * * * *" }));
+  });
+
+  it("restores the time field and clears the required-time block when the original time is re-entered", async () => {
+    await open();
+    const title = document.querySelector<HTMLInputElement>('[role="dialog"] input:not([type])')!;
+    await change(title, "Review edited");
+    expect(save().disabled).toBe(false);
+
+    await change(time(), "");
+    expect(time().value).toBe("");
+    expect(editor().textContent).toContain("Choose a time.");
+    expect(save().disabled).toBe(true);
+
+    // Re-entering the original 09:30 compiles back to the same Cron string; it must clear the empty draft and re-enable Save.
+    await change(time(), "09:30");
+    expect(time().value).toBe("09:30");
+    expect(editor().textContent).not.toContain("Choose a time.");
+    expect(save().disabled).toBe(false);
+  });
+
+  it("preserves prior validation outcome on whitespace-only raw Cron edits instead of sticking on checking", async () => {
+    await open();
+    const title = document.querySelector<HTMLInputElement>('[role="dialog"] input:not([type])')!;
+    await change(title, "Review with spaces");
+    expect(save().disabled).toBe(false);
+
+    await click(advancedHeader());
+    const previewCallsBefore = vi.mocked(fetch).mock.calls.filter(([u]) => String(u).includes("/assistant/tasks/cron")).length;
+
+    // Leading/trailing whitespace leaves the trimmed expression unchanged; Save must stay enabled without hanging on checking.
+    await change(raw(), " 30 9 * * 1-5 ");
+    expect(save().disabled).toBe(false);
+    expect(document.body.textContent).not.toContain("Checking Cron");
+    await flush(40);
+    const previewCallsAfter = vi.mocked(fetch).mock.calls.filter(([u]) => String(u).includes("/assistant/tasks/cron")).length;
+    expect(previewCallsAfter).toBe(previewCallsBefore);
+
+    await click(save());
+    await flush();
+    expect(writes).toHaveLength(1);
+    expect(writes[0].cron).toBe("30 9 * * 1-5");
+
+    // On an invalid expression, whitespace-only edits must keep the validation error rather than switching to checking.
+    await change(raw(), "bad 1 2 3 4");
+    await flush(40);
+    expect(editor().textContent).toContain("Invalid Cron expression");
+    expect(save().disabled).toBe(true);
+
+    await change(raw(), " bad 1 2 3 4 ");
+    expect(editor().textContent).toContain("Invalid Cron expression");
+    expect(document.body.textContent).not.toContain("Checking Cron");
+    expect(save().disabled).toBe(true);
+  });
+
+  it("aborts in-flight preview, clears stale hub preview, and re-validates on credential owner switch", async () => {
+    vi.useFakeTimers();
+    setToken("cron-owner-a");
+    interface Flight {
+      owner: string;
+      cron: string;
+      aborted: boolean;
+      resolve: (r: Response) => void;
+      reject: (e: unknown) => void;
+    }
+    const flights: Flight[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const cron = url.searchParams.get("cron") ?? "";
+      return new Promise<Response>((resolve, reject) => {
+        const entry: Flight = { owner: credentialOwner(), cron, aborted: false, resolve, reject };
+        init?.signal?.addEventListener("abort", () => {
+          entry.aborted = true;
+          reject(new DOMException("aborted", "AbortError"));
+        }, { once: true });
+        flights.push(entry);
+      });
+    }));
+
+    const problems: string[] = [];
+    await act(async () => {
+      root.render(
+        <CronScheduleFields
+          cron="30 9 * * 1-5"
+          zone="UTC"
+          onChange={() => {}}
+          onProblem={(p) => problems.push(p)}
+        />,
+      );
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(310);
+    });
+    expect(flights).toHaveLength(1);
+    await act(async () => {
+      flights[0]!.resolve(json({ cron: "30 9 * * 1-5", text: "Hub-A preview", timezone: "UTC", next_runs: ["2026-12-29T09:30:00Z"] }));
+      await Promise.resolve();
+    });
+
+    await click(advancedHeader());
+    expect(editor().textContent).toContain("Hub-A preview");
+
+    // Start a zone change request on Hub A, then switch to Hub B before it resolves.
+    await act(async () => {
+      root.render(
+        <CronScheduleFields
+          cron="30 9 * * 1-5"
+          zone="Asia/Tokyo"
+          onChange={() => {}}
+          onProblem={(p) => problems.push(p)}
+        />,
+      );
+    });
+    // Zone change must invalidate the cached UTC preview immediately before debounce fires.
+    expect(editor().textContent).not.toContain("Hub-A preview");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(310);
+    });
+    expect(flights).toHaveLength(2);
+    const flightA2 = flights[1]!;
+
+    await act(async () => {
+      setToken("cron-owner-b");
+    });
+    expect(flightA2.aborted).toBe(true);
+
+    // Late resolution from Hub A must never populate Hub B's preview or clear Hub B's checking state.
+    await act(async () => {
+      flightA2.resolve(json({ cron: "30 9 * * 1-5", text: "Stale Hub-A Tokyo", timezone: "Asia/Tokyo", next_runs: [] }));
+      await Promise.resolve();
+    });
+    expect(editor().textContent).not.toContain("Stale Hub-A Tokyo");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(310);
+    });
+    expect(flights).toHaveLength(3);
+    expect(flights[2]!.owner).toBe(credentialOwner());
+    await act(async () => {
+      flights[2]!.resolve(json({ cron: "30 9 * * 1-5", text: "Hub-B preview", timezone: "Asia/Tokyo", next_runs: [] }));
+      await Promise.resolve();
+    });
+    expect(editor().textContent).toContain("Hub-B preview");
+    expect(problems.at(-1)).toBe("");
+  });
+
+  it("seeded MBT: fences Cron preview validation across edits, time clears, zone/owner switches, and unmount", async () => {
+    vi.useFakeTimers();
+    interface Flight {
+      id: number;
+      owner: string;
+      ownerTag: string;
+      zone: string;
+      cron: string;
+      settled: boolean;
+      aborted: boolean;
+      resolve: (r: Response) => void;
+      reject: (e: unknown) => void;
+    }
+    const flights: Flight[] = [];
+    const ownerTags = new Map<string, string>();
+    let currentZone = "UTC";
+    let nextFlightId = 0;
+
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://localhost");
+      const cron = url.searchParams.get("cron") ?? "";
+      const owner = credentialOwner();
+      const ownerTag = ownerTags.get(owner) ?? "unk";
+      const zone = currentZone;
+      return new Promise<Response>((resolve, reject) => {
+        const entry: Flight = {
+          id: ++nextFlightId,
+          owner,
+          ownerTag,
+          zone,
+          cron,
+          settled: false,
+          aborted: false,
+          resolve: (r) => { entry.settled = true; resolve(r); },
+          reject: (e) => { entry.settled = true; reject(e); },
+        };
+        init?.signal?.addEventListener("abort", () => {
+          entry.aborted = true;
+          // Half the flights reject immediately on abort; the other half stay pending to test late stale settlement fencing.
+          if (entry.id % 2 === 1 && !entry.settled) entry.reject(new DOMException("aborted", "AbortError"));
+        }, { once: true });
+        flights.push(entry);
+      });
+    }));
+
+    const stats = {
+      timeClearedAndRestoredSame: 0,
+      cronEdited: 0,
+      zoneSwitched: 0,
+      ownerSwitched: 0,
+      unmounted: 0,
+      abortedFlights: 0,
+      staleResolved: 0,
+      currentResolved: 0,
+      currentRejected: 0,
+      postUnmountProblems: 0,
+    };
+
+    const crons = ["30 9 * * 1-5", "0 10 * * 1-5", "15 14 * * *", "45 8 * * 1-5"];
+    const zones = ["UTC", "Asia/Tokyo", "America/New_York"];
+
+    for (const seed of [17, 43, 79, 109]) {
+      const rng = createPrng(seed);
+      flights.length = 0;
+      ownerTags.clear();
+      let ownerIdx = 0;
+      let mounted = true;
+      let currentCron = crons[0]!;
+      currentZone = zones[0]!;
+      let lastProblem = "";
+
+      const renderField = async () => {
+        await act(async () => {
+          if (!mounted) {
+            root.render(null);
+            return;
+          }
+          root.render(
+            <CronScheduleFields
+              cron={currentCron}
+              zone={currentZone}
+              onChange={(next) => { currentCron = next; }}
+              onProblem={(p) => {
+                if (!mounted) stats.postUnmountProblems++;
+                lastProblem = p;
+              }}
+            />,
+          );
+        });
+      };
+
+      const switchOwner = async () => {
+        ownerIdx++;
+        const tag = `o${seed}_${ownerIdx}`;
+        await act(async () => setToken(`mbt-cron-${tag}`));
+        ownerTags.set(credentialOwner(), tag);
+      };
+
+      await switchOwner();
+      await renderField();
+      await click(advancedHeader());
+
+      for (let step = 0; step < 80; step++) {
+        const curOwner = credentialOwner();
+        const curTag = ownerTags.get(curOwner)!;
+        const pending = flights.filter((f) => !f.settled);
+
+        if (mounted) {
+          const text = editor().textContent ?? "";
+          // Invariant: any rendered hub preview marker MUST belong to the active owner and zone.
+          const marker = text.match(/PREVIEW\[([^|\]]+)\|([^\]]+)\]/);
+          if (marker) {
+            expect(marker[1]).toBe(curTag);
+            expect(marker[2]).toBe(currentZone);
+          }
+        }
+
+        const roll = rng.int(100);
+        if (mounted && roll < 10) {
+          // Clear time then re-enter the exact same time; must never get stuck in Choose a time.
+          const timeEl = editor().querySelector<HTMLInputElement>('input[type="time"]');
+          if (timeEl && timeEl.value) {
+            const orig = timeEl.value;
+            await change(timeEl, "");
+            expect(timeEl.value).toBe("");
+            expect(lastProblem).toContain("Choose a time.");
+            await change(timeEl, orig);
+            expect(timeEl.value).toBe(orig);
+            expect(editor().textContent).not.toContain("Choose a time.");
+            stats.timeClearedAndRestoredSame++;
+          }
+        } else if (mounted && roll < 22) {
+          currentCron = rng.pick(crons.filter((c) => c !== currentCron));
+          stats.cronEdited++;
+          await renderField();
+        } else if (roll < 30) {
+          currentZone = rng.pick(zones.filter((z) => z !== currentZone));
+          stats.zoneSwitched++;
+          await renderField();
+        } else if (roll < 38) {
+          await switchOwner();
+          stats.ownerSwitched++;
+        } else if (roll < 44) {
+          mounted = !mounted;
+          if (!mounted) stats.unmounted++;
+          await renderField();
+          if (mounted && !advancedOpen()) await click(advancedHeader());
+        } else if (roll < 68) {
+          await act(async () => {
+            await vi.advanceTimersByTimeAsync(310);
+          });
+        } else if (pending.length > 0) {
+          const live = pending.filter((f) => !f.aborted && f.owner === curOwner && f.zone === currentZone && f.cron === currentCron.trim());
+          const flight = live.length > 0 && rng.bool(0.7) ? rng.pick(live) : rng.pick(pending);
+          const sameScope = mounted && !flight.aborted && flight.owner === curOwner && flight.zone === currentZone && flight.cron === currentCron.trim();
+          if (rng.bool(0.6)) {
+            await act(async () => {
+              flight.resolve(json({
+                cron: flight.cron,
+                text: `PREVIEW[${flight.ownerTag}|${flight.zone}]`,
+                timezone: flight.zone,
+                next_runs: [],
+              }));
+              await Promise.resolve();
+            });
+            if (sameScope) stats.currentResolved++;
+            else stats.staleResolved++;
+          } else {
+            await act(async () => {
+              flight.reject(new Error(`cron-fail-${flight.id}`));
+              await Promise.resolve();
+            });
+            if (sameScope) stats.currentRejected++;
+            else stats.staleResolved++;
+          }
+        }
+      }
+
+      stats.abortedFlights += flights.filter((f) => f.aborted).length;
+      for (const f of flights.filter((x) => !x.settled)) {
+        await act(async () => {
+          f.resolve(json({ cron: f.cron, text: "", timezone: f.zone, next_runs: [] }));
+          await Promise.resolve();
+        });
+      }
+    }
+
+    expect(stats.postUnmountProblems).toBe(0);
+    expect(stats.timeClearedAndRestoredSame).toBeGreaterThan(5);
+    expect(stats.cronEdited).toBeGreaterThan(5);
+    expect(stats.zoneSwitched).toBeGreaterThan(5);
+    expect(stats.ownerSwitched).toBeGreaterThan(5);
+    expect(stats.unmounted).toBeGreaterThan(2);
+    expect(stats.abortedFlights).toBeGreaterThan(2);
+    expect(stats.currentResolved).toBeGreaterThan(2);
+    expect(stats.currentRejected).toBeGreaterThan(1);
+    expect(stats.staleResolved).toBeGreaterThan(0);
   });
 });

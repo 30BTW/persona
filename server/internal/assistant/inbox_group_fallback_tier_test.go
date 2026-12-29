@@ -374,7 +374,7 @@ func TestInboxGroupFallbackTierRiseAfterEarlierActionTriageAddsEntry(t *testing.
 	it.Tier, it.Reason = TierAction, "Original action reason"
 	it.Chain = []InboxChainEntry{{ID: "c1", Kind: ChainReceived, Text: "Received"}}
 	it.ChainSeq = 1
-	h.Service.inbox.noteTriaged(it)
+	h.Service.inbox.NoteTierLocked(it)
 	it.Tier, it.Reason = TierFYI, "Conversation moved this to FYI"
 	it.Chain = append(it.Chain, InboxChainEntry{Kind: ChainConcluded, Text: "Concluded"})
 	before := fallbackTierKindCount(it, ChainTriaged)
@@ -450,7 +450,7 @@ func TestInboxGroupFallbackTierModelReopenKeepsTriageDedup(t *testing.T) {
 	it.Tier, it.Reason = TierAction, "Earlier model action"
 	it.Chain = []InboxChainEntry{{ID: "c1", Kind: ChainReceived, Text: "Received"}}
 	it.ChainSeq = 1
-	h.Service.inbox.noteTriaged(it)
+	h.Service.inbox.NoteTierLocked(it)
 	it.Tier, it.Reason = TierFYI, "Conversation moved this to FYI"
 	it.Chain = append(it.Chain, InboxChainEntry{Kind: ChainConcluded, Text: "Concluded"})
 	before := fallbackTierKindCount(it, ChainTriaged)

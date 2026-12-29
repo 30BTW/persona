@@ -173,7 +173,7 @@ func (s *Service) toolOwnerActionPrepare(ctx context.Context, machine, self stri
 		return "", errors.New("the approved batch could not be read back")
 	}
 	if !*resolution.Allow {
-		return "The owner denied this exact batch. Do not execute any of its items.", nil
+		return ownercard.DenyInstruction(resolution.Message), nil
 	}
 	return ownercard.ApprovedInstructions(current), nil
 }
@@ -310,14 +310,14 @@ func ownerProposalDefinitiveError(err error) bool {
 	return errors.Is(err, errOwnerActionProof) || errors.Is(err, errOwnerActionConflict)
 }
 
-// decideOwnerProposal reads the effective target state after every decision,
-// including success. Another manager's first decision may have won, and a
-// storage error does not prove that its write was not applied.
-func (s *Service) decideOwnerProposal(ctx context.Context, book *ownerActionBook, ix proto.Interaction, proof ownerReplyProof, allow bool) (proto.Resolution, bool, error) {
+// decideOwnerProposal reads the effective target state after every decision, including success. Another manager's
+// first decision may have won, and a storage error does not prove that its write was not applied. The deny reason
+// follows the event that won (ownercard.DenyMessage); a loser's reason is not attached.
+func (s *Service) decideOwnerProposal(ctx context.Context, book *ownerActionBook, ix proto.Interaction, proof ownerReplyProof, allow bool, message string) (proto.Resolution, bool, error) {
 	_, decisionErr := book.Decide(ctx, proof, allow)
-	effective, settled, outcomeErr := book.ProposalOutcome(ctx, ix.ApprovalBatchID, ix.ApprovalItemID)
+	effective, settled, won, outcomeErr := book.DecisionOutcome(ctx, ix.ApprovalBatchID, ix.ApprovalItemID, proof.EventID)
 	if outcomeErr == nil && settled {
-		r := proto.Resolution{Allow: &effective, Reason: "exact owner-action decision " + ix.ApprovalBatchID}
+		r := proto.Resolution{Allow: &effective, Reason: "exact owner-action decision " + ix.ApprovalBatchID, Message: ownercard.DenyMessage(effective, won, message)}
 		return honest(ix, r), true, nil
 	}
 	if decisionErr != nil {
@@ -332,7 +332,7 @@ func (s *Service) decideOwnerProposal(ctx context.Context, book *ownerActionBook
 // reconcileOwnerProposalClaim keeps an uncertain storage outcome fail-closed.
 // Only a definitive rejection with a still-pending durable target releases the
 // claim for normal expiry/cancellation arbitration.
-func (s *Service) reconcileOwnerProposalClaim(ix proto.Interaction, p *pending, proof ownerReplyProof, allow bool) {
+func (s *Service) reconcileOwnerProposalClaim(ix proto.Interaction, p *pending, proof ownerReplyProof, allow bool, message string) {
 	unlockAdmission := s.lockInteractionAdmission(ix.ID)
 	defer unlockAdmission()
 	runCtx := s.runCtx()
@@ -353,7 +353,7 @@ func (s *Service) reconcileOwnerProposalClaim(ix proto.Interaction, p *pending, 
 		settled := false
 		if reconcileErr == nil {
 			ctx, cancel := context.WithTimeout(runCtx, historyTimeout)
-			r, settled, reconcileErr = s.decideOwnerProposal(ctx, book, ix, proof, allow)
+			r, settled, reconcileErr = s.decideOwnerProposal(ctx, book, ix, proof, allow, message)
 			cancel()
 		}
 		if settled {
@@ -406,12 +406,12 @@ func (s *Service) resolveOwnerProposalAt(ctx context.Context, ix proto.Interacti
 	if err != nil {
 		return err
 	}
-	effective, settled, decisionErr := s.decideOwnerProposal(ctx, book, ix, proof, *r.Allow)
+	effective, settled, decisionErr := s.decideOwnerProposal(ctx, book, ix, proof, *r.Allow, r.Message)
 	if !settled && !ownerProposalDefinitiveError(decisionErr) {
 		// One immediate idempotent retry normally resolves a transient store
 		// error without making the owner wait for background reconciliation.
 		retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), historyTimeout)
-		effective, settled, decisionErr = s.decideOwnerProposal(retryCtx, book, ix, proof, *r.Allow)
+		effective, settled, decisionErr = s.decideOwnerProposal(retryCtx, book, ix, proof, *r.Allow, r.Message)
 		cancel()
 	}
 	if settled {
@@ -424,7 +424,7 @@ func (s *Service) resolveOwnerProposalAt(ctx context.Context, ix proto.Interacti
 		s.releaseOwnerProposalClaim(p, decisionErr, true)
 		return decisionErr
 	}
-	go s.reconcileOwnerProposalClaim(ix, p, proof, *r.Allow)
+	go s.reconcileOwnerProposalClaim(ix, p, proof, *r.Allow, r.Message)
 	return decisionErr
 }
 

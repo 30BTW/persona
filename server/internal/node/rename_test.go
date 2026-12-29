@@ -166,8 +166,9 @@ func TestRenameCodexUsesItsAppServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := f.sent("thread/name/set")
-	if len(got) != 1 || got[0]["threadId"] != remoteRaw || got[0]["name"] != "Review the build" || len(got[0]) != 2 {
-		t.Fatalf("rename params %v", got)
+	st, _ := n.state.get(remoteRaw) // it carries no title, so the rename gives it none
+	if len(got) != 1 || got[0]["threadId"] != remoteRaw || got[0]["name"] != "Review the build" || len(got[0]) != 2 || st.InheritedTitle != "" {
+		t.Fatalf("rename params %v, inherited title %q", got, st.InheritedTitle)
 	}
 	f.mu.Lock()
 	f.reject = "thread/name/set"

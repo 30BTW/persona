@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/shellcmd"
 )
 
 // Resuming a conversation where its launcher is signed in (#11694).
@@ -97,7 +98,7 @@ func (n *Node) isManagedCustomProfile(profile string) bool {
 	}
 	n.managed.mu.Unlock()
 	return nodekit.IsManagedCustomClaudeProfile(profile, entries, func(l proto.ManagedLauncher) string {
-		return literalConfigDir(providerEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"], n.home)
+		return shellcmd.LiteralPath(providerEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"], n.home)
 	}, sameScopePath)
 }
 

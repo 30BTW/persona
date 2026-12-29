@@ -84,6 +84,21 @@ func TestQueuedAnswerLost(t *testing.T) {
 					r.node.restart()
 				}
 				r.start()
+				if tc.unread {
+					// Even after receipt expiry, an unreadable transcript cannot authorize a retry.
+					for range 40 {
+						r.pass(time.Minute)
+					}
+					if q := r.queued("side"); len(q) != 1 || r.node.arrived("side", "MSG-A") != 1 {
+						t.Fatalf("expected one pending delivery while unreadable, queue %v", q)
+					}
+					r.node.set(func() { r.node.unread = false })
+					r.recover("side", 5*time.Minute)
+					if len(r.queued("side")) != 0 || r.node.arrived("side", "MSG-A") != 1 {
+						t.Fatal("restored transcript did not settle the original send exactly once")
+					}
+					return
+				}
 				took := r.recover("side", 40*time.Minute)
 				report(t, r, "MSG-A", took)
 			})

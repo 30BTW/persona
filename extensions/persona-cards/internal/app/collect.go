@@ -131,11 +131,14 @@ type ownerLine struct {
 // provenance the hub could match (sent_origin available, which needs sent.read), without any line a model wrote and
 // Persona sent from the owner's account (sent_by), an agent's reply (its "AI 代答" footer), a forward, a voice
 // message, an attachment, a pasted block or a line copied from someone else that day.
-func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermarks, incremental bool, rep *scanReport) ([]ownerLine, error) {
+// It returns complete false when the chat listing was truncated or any listed chat could not be read completely
+// (a kb.day failure or day-cap stop); callers must not advance global chat scan watermarks unless complete.
+func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermarks, incremental bool, rep *scanReport) ([]ownerLine, bool, error) {
 	listed, err := kbListChats(ctx, s.hub, since, s.cfg.MaxChats, 0)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	complete := !listed.Truncated
 	// Entries that are neither dm nor group never count toward MaxChats: kbListChats pages past them.
 	// chats_skipped_kind counts only rejected entries inspected before the walk stopped (quota met, list end or
 	// the scan cap), not every rejected chat in the whole window: entries past the stopping point are never read.
@@ -148,7 +151,7 @@ func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermark
 	var out []ownerLine
 	for _, c := range listed.Chats {
 		if ctx.Err() != nil {
-			return out, ctx.Err()
+			return out, false, ctx.Err()
 		}
 		kind := chatKind(c)
 		floor := sinceDay
@@ -157,8 +160,11 @@ func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermark
 				floor = d
 			}
 		}
-		lines, newest, ownerDays := readChat(ctx, s, c, kind, floor, incremental, rep)
-		if newest != "" && newest > wm.Chats[c.ID] {
+		lines, newest, ownerDays, chatComplete := readChat(ctx, s, c, kind, floor, incremental, rep)
+		if !chatComplete {
+			complete = false
+		}
+		if chatComplete && newest != "" && newest > wm.Chats[c.ID] {
 			wm.Chats[c.ID] = newest
 		}
 		if len(lines) == 0 {
@@ -172,7 +178,7 @@ func collectAsOwner(ctx context.Context, s state, since time.Time, wm *watermark
 		out = append(out, lines...)
 	}
 	rep.count("owner_lines_kept", len(out))
-	return out, nil
+	return out, complete, nil
 }
 
 // chatKind is dm or group from a chat entry's extra, "" for what is neither (a bot, a channel, mail).
@@ -283,8 +289,10 @@ const maxOwnerDays = 30
 
 // readChat walks one chat's days back from its last message to floor (exclusive when incremental), at most
 // maxChatDays days, and keeps the owner's own lines. ownerDays is how many days in the hub's owner-day window the
-// owner wrote there: today-30 through today+2, keeping at most the newest 30 distinct days.
-func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, incremental bool, rep *scanReport) (lines []ownerLine, newest string, ownerDays int) {
+// owner wrote there: today-30 through today+2, keeping at most the newest 30 distinct days. complete is true only
+// when the walk reached the floor or the archive end without any kb.day failure and without hitting maxChatDays
+// while another day still needed reading; callers must not advance the chat's watermark unless complete.
+func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, incremental bool, rep *scanReport) (lines []ownerLine, newest string, ownerDays int, complete bool) {
 	anchor := c.Updated
 	now := s.nowTime()
 	if anchor.IsZero() {
@@ -298,7 +306,9 @@ func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, 
 	latest := s.day(ownerNow.AddDate(0, 0, 2))
 	needOwnerDays := s.styleOK && s.granted["style.read"]
 	written := map[string]bool{}
-	for n := 0; n < maxChatDays && day != ""; n++ {
+	complete = true
+	n := 0
+	for ; n < maxChatDays && day != ""; n++ {
 		collect := day > floor || !incremental && day == floor
 		if !collect && (!incremental || !needOwnerDays || day < recent || len(lines) == 0) {
 			break
@@ -306,6 +316,7 @@ func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, 
 		res, err := kbDay(ctx, s.hub, c.ID, day)
 		if err != nil {
 			rep.count("days_unreadable", 1)
+			complete = false
 			break
 		}
 		if res.Day != "" {
@@ -340,7 +351,14 @@ func readChat(ctx context.Context, s state, c wire.KBEntry, kind, floor string, 
 		}
 		day = res.Prev
 	}
-	return lines, newest, min(len(written), maxOwnerDays)
+	if complete && n >= maxChatDays && day != "" {
+		// The day cap ended the walk before reaching the floor or archive end.
+		collect := day > floor || !incremental && day == floor
+		if collect || (incremental && needOwnerDays && day >= recent && day <= latest && len(lines) > 0) {
+			complete = false
+		}
+	}
+	return lines, newest, min(len(written), maxOwnerDays), complete
 }
 
 // ownerLines keeps a day's lines the owner typed.

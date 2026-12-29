@@ -181,6 +181,10 @@ away then, say so, and take it back as the same one: "answered elsewhere" would 
 - After a key, wait for its effect and only then decide on the next one; when the effect stays unseen, stop, say the
   outcome is unknown, and take the state from the next screen that shows another one (`modelpool.DriveTuiMode`,
   `SeeMode`). Pressing again is right only for a key that does nothing the second time.
+- The same picture passes a check made before a key: dialog A's revision still matched after A was answered at the
+  computer and B had come up, so the answer went to B. Compare with what the node knows without the screen (the waiting
+  hooks, `hooks.ActiveAsks.Replaced`) and hold the typing lock from the check to the key. A dialog no hook reports has
+  no second source: that risk stays.
 
 ## A terminal with no session row, and a wait with no end (#6327)
 

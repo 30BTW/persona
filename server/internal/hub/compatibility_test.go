@@ -9,31 +9,27 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 )
 
-func TestLegacyHeaderAdmissionAndConflict(t *testing.T) {
-	calls := 0
-	h := compatibilityRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		if r.Header.Get("X-Persona-Op-Id") != "same" {
-			t.Fatal("legacy receipt header was lost")
+// compat.TestCleanHeaders covers the values; this covers that both entry points clean every contract header.
+func TestContractHeaderAdmissionAndConflict(t *testing.T) {
+	for _, name := range contractHeaders {
+		for current, want := range map[string][2]int{"": {http.StatusNoContent, http.StatusLoopDetected}, "new": {http.StatusBadRequest, http.StatusBadRequest}} {
+			r := httptest.NewRequest("POST", "/api/v1/sessions", nil)
+			r.Header = http.Header{http.CanonicalHeaderKey(name): {current}, compat.HeaderName(name): {"1"}}
+			w, peer := httptest.NewRecorder(), httptest.NewRecorder()
+			(&Hub{}).servePeerHTTP(peer, r.Clone(r.Context())) // A TTL under its old name counts as no TTL.
+			compatibilityRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get(name) != "" || r.Header.Get(compat.HeaderName(name)) != "" {
+					t.Errorf("%s reached the handler: %v", name, r.Header)
+				}
+				w.WriteHeader(http.StatusNoContent)
+			})).ServeHTTP(w, r)
+			if got := [2]int{w.Code, peer.Code}; got != want {
+				t.Errorf("%s %q with the old name set: request and peer status %v, want %v", name, current, got, want)
+			}
 		}
-		w.WriteHeader(204)
-	}))
-	r := httptest.NewRequest("POST", "/api/v1/sessions", nil)
-	r.Header.Set("X-Jarvis-Op-Id", "same")
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != 204 || calls != 1 {
-		t.Fatal(w.Code, calls)
-	}
-	r = httptest.NewRequest("POST", "/api/v1/sessions", nil)
-	r.Header.Set("X-Jarvis-Op-Id", "old")
-	r.Header.Set("X-Persona-Op-Id", "new")
-	w = httptest.NewRecorder()
-	h.ServeHTTP(w, r)
-	if w.Code != 400 || calls != 1 {
-		t.Fatal("conflicting identities reached the operation", w.Code, calls)
 	}
 }
+
 func TestPushStartUsesPersistedDeviceCapability(t *testing.T) {
 	p := startPayload(FleetState{NeedsYou: 1}, time.Unix(1, 0), false)
 	old := compatibleStartPayload(Device{}, p)

@@ -21,6 +21,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // memStore is the registry's store in memory.
@@ -494,6 +496,30 @@ func TestPreviewRefuses(t *testing.T) {
 	none := NewRegistry(t.TempDir(), nil, nil, 1)
 	if _, err := none.Preview(ctx, pkg, ""); err == nil {
 		t.Error("no database, no installs")
+	}
+}
+
+func TestPreviewRejectsLocalFileArgsOnOlderHub(t *testing.T) {
+	ctx := context.Background()
+	const floor = 202612281734
+	r := NewRegistry(t.TempDir(), newMemStore(), rot13{}, floor-1)
+	pkg := t.TempDir()
+	writePackage(t, pkg, func(m map[string]any) {
+		m["engines"] = map[string]any{"persona": ">=202612281734", "plugin_protocol": 1}
+		connectors := m["contributes"].(map[string]any)["connectors"].([]any)
+		connector := connectors[0].(map[string]any)
+		connector["local_file_args"] = []any{"image", "file"}
+	})
+	pv, err := r.Preview(ctx, "dir:"+pkg, "")
+	if err == nil {
+		t.Fatalf("an older hub must reject the manifest before install: %+v", pv)
+	}
+	var incompatible *i18n.Message
+	if !errors.As(err, &incompatible) || incompatible.Key != "extension-version.hub_too_old" {
+		t.Fatalf("expected hub_too_old rejection, got %v", err)
+	}
+	if pv != nil {
+		t.Fatalf("a refused preview must not remain installable: %+v", pv)
 	}
 }
 

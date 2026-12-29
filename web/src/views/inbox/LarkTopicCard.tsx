@@ -4,7 +4,7 @@
 // together like a chat's messages: where a bot posts a topic a minute, each one still has its own card, name and time.
 // Reactions (emoji replies) are not drawn (not a second Lark).
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { api, enc, errorText } from "../../lib/api";
+import { api, credentialOwner, enc, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { clock } from "../../lib/format";
 import { mergeMessages, type LarkMessage, type LarkPage, type LarkPart } from "../../lib/inbox";
 import { cardText, emojiLabel } from "../../lib/inbox-page";
@@ -22,11 +22,12 @@ const FOLD = 320;
 const SETTLE_MS = 200;
 const THREAD_PAGE = 60;
 
-/** One queue of reply reads for the chat shown, on its account; closed when the chat changes or the page goes. */
+/** One queue of reply reads for the chat shown, on its account; closed when the chat or credential owner changes or the page goes. */
 export function useTopicReplies(feed: string, account: number | undefined): LarkTopicReplies {
   const manager = useItemManager();
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const queue = useMemo(() => newQueue(account, manager), [feed, account, manager]);
+  const queue = useMemo(() => newQueue(account, manager, owner), [owner, feed, account, manager]);
   useEffect(() => {
     queue.open();
     return () => queue.close();
@@ -34,9 +35,11 @@ export function useTopicReplies(feed: string, account: number | undefined): Lark
   return queue;
 }
 
-function newQueue(account: number | undefined, manager: string | undefined) {
+function newQueue(account: number | undefined, manager: string | undefined, expectedOwner: string) {
   return new LarkTopicReplies(async (id, limit) => {
+    if (credentialOwner() !== expectedOwner) throw new DOMException("aborted", "AbortError");
     const r = await api<LarkPage>(larkPath(`/lark/messages/${enc(id)}/thread?limit=${limit}`, account, manager));
+    if (credentialOwner() !== expectedOwner) throw new DOMException("aborted", "AbortError");
     return mergeMessages([], r.messages ?? []);
   });
 }
@@ -265,41 +268,138 @@ export function LarkTopicDialog({
   renderMessage: (m: LarkMessage) => React.ReactNode;
   onClose: () => void;
 }) {
-  const [page, setPage] = useState<LarkPage | null>(null);
-  const [error, setError] = useState("");
-  const [more, setMore] = useState(false);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const box = useRef<HTMLDivElement>(null);
   const base = `/lark/messages/${enc(topic.id)}/thread?limit=${THREAD_PAGE}`;
   const manager = useItemManager();
+  const scopeKey = JSON.stringify([owner, base, account ?? null, manager ?? ""]);
+  const [pageState, setPageState] = useState<{ scope: string; value: LarkPage | null }>({ scope: scopeKey, value: null });
+  const [errorState, setErrorState] = useState<{ scope: string; value: string }>({ scope: scopeKey, value: "" });
+  const [moreState, setMoreState] = useState<{ scope: string; value: boolean }>({ scope: scopeKey, value: false });
+  const page = pageState.scope === scopeKey ? pageState.value : null;
+  const error = errorState.scope === scopeKey ? errorState.value : "";
+  const more = moreState.scope === scopeKey ? moreState.value : false;
+
+  const mountedRef = useRef(true);
+  const scopeEpochRef = useRef(0);
+  const readSeqRef = useRef(0);
+  const olderSeqRef = useRef(0);
+  const olderBusyRef = useRef(false);
+  const readCtrlRef = useRef<AbortController | null>(null);
+  const olderCtrlRef = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      readSeqRef.current += 1;
+      olderSeqRef.current += 1;
+      olderBusyRef.current = false;
+      readCtrlRef.current?.abort();
+      readCtrlRef.current = null;
+      olderCtrlRef.current?.abort();
+      olderCtrlRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    scopeEpochRef.current += 1;
+    readSeqRef.current += 1;
+    olderSeqRef.current += 1;
+    olderBusyRef.current = false;
+    readCtrlRef.current?.abort();
+    readCtrlRef.current = null;
+    olderCtrlRef.current?.abort();
+    olderCtrlRef.current = null;
+  }, [scopeKey]);
 
   useEffect(() => {
-    let live = true;
-    api<LarkPage>(larkPath(base, account, manager))
-      .then((r) => live && setPage({ ...r, messages: mergeMessages([], r.messages ?? []) }))
-      .catch((e) => live && setError(errorText(e)));
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
+    const reqEpoch = scopeEpochRef.current;
+    const reqSeq = ++readSeqRef.current;
+    const reqScope = scopeKey;
+    readCtrlRef.current?.abort();
+    const ac = new AbortController();
+    readCtrlRef.current = ac;
+    setErrorState((cur) => (cur.scope === reqScope && cur.value === "" ? cur : { scope: reqScope, value: "" }));
+    const isCurrent = () =>
+      mountedRef.current &&
+      !ac.signal.aborted &&
+      scopeEpochRef.current === reqEpoch &&
+      readSeqRef.current === reqSeq &&
+      credentialOwner() === reqOwner;
+    api<LarkPage>(larkPath(base, account, manager), { signal: ac.signal })
+      .then((r) => {
+        if (readCtrlRef.current === ac) readCtrlRef.current = null;
+        if (!isCurrent()) return;
+        setPageState({ scope: reqScope, value: { ...r, messages: mergeMessages([], r.messages ?? []) } });
+        setErrorState({ scope: reqScope, value: "" });
+      })
+      .catch((e) => {
+        if (readCtrlRef.current === ac) readCtrlRef.current = null;
+        if (!isCurrent() || isAbort(e)) return;
+        setErrorState({ scope: reqScope, value: errorText(e) });
+      });
     return () => {
-      live = false;
+      ac.abort();
+      if (readCtrlRef.current === ac) readCtrlRef.current = null;
+      if (readSeqRef.current === reqSeq) readSeqRef.current += 1;
     };
-  }, [base, account, manager]);
+  }, [scopeKey, owner, base, account, manager]);
 
-  // Opened at the newest reply.
-  const placed = useRef(false);
+  // Opened at the newest reply, once per topic/scope.
+  const placedScope = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (!page || placed.current || !box.current) return;
-    placed.current = true;
+    if (!page || placedScope.current === scopeKey || !box.current) return;
+    placedScope.current = scopeKey;
     box.current.scrollTop = box.current.scrollHeight;
-  }, [page]);
+  }, [page, scopeKey]);
 
   const older = async () => {
-    if (!page?.older_cursor) return;
-    setMore(true);
+    const reqOwner = credentialOwner();
+    if (!mountedRef.current || olderBusyRef.current || !page?.older_cursor || reqOwner !== owner) return;
+    const reqEpoch = scopeEpochRef.current;
+    const reqSeq = ++olderSeqRef.current;
+    const reqScope = scopeKey;
+    const cursor = page.older_cursor;
+    olderBusyRef.current = true;
+    olderCtrlRef.current?.abort();
+    const ac = new AbortController();
+    olderCtrlRef.current = ac;
+    setMoreState({ scope: reqScope, value: true });
+    setErrorState({ scope: reqScope, value: "" });
+    const isCurrent = () =>
+      mountedRef.current &&
+      !ac.signal.aborted &&
+      scopeEpochRef.current === reqEpoch &&
+      olderSeqRef.current === reqSeq &&
+      credentialOwner() === reqOwner;
     try {
-      const r = await api<LarkPage>(larkPath(`${base}&before=${enc(page.older_cursor)}`, account, manager));
-      setPage((cur) => cur && { ...cur, messages: mergeMessages(cur.messages, r.messages ?? []), has_older: r.has_older, older_cursor: r.older_cursor });
+      const r = await api<LarkPage>(larkPath(`${base}&before=${enc(cursor)}`, account, manager), { signal: ac.signal });
+      if (!isCurrent()) return;
+      setPageState((cur) => {
+        if (cur.scope !== reqScope || !cur.value) return cur;
+        return {
+          scope: reqScope,
+          value: {
+            ...cur.value,
+            messages: mergeMessages(cur.value.messages, r.messages ?? []),
+            has_older: r.has_older,
+            older_cursor: r.older_cursor,
+          },
+        };
+      });
+      setErrorState({ scope: reqScope, value: "" });
     } catch (e) {
-      setError(errorText(e));
+      if (!isCurrent() || isAbort(e)) return;
+      setErrorState({ scope: reqScope, value: errorText(e) });
     } finally {
-      setMore(false);
+      if (olderCtrlRef.current === ac) olderCtrlRef.current = null;
+      if (scopeEpochRef.current === reqEpoch && olderSeqRef.current === reqSeq) {
+        olderBusyRef.current = false;
+        if (mountedRef.current) setMoreState({ scope: reqScope, value: false });
+      }
     }
   };
 

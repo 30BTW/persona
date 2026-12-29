@@ -556,3 +556,23 @@ describe("memory pages of other chats", () => {
     }
   });
 });
+
+describe("hasImageBody fast check", () => {
+  it("matches JSON.stringify(parsed, withoutImageBodies) !== JSON.stringify(parsed) across image payload shapes", () => {
+    const cases: Array<[string, unknown, boolean]> = [
+      ["clean feed", { items: [{ id: "1", text: "hello" }] }, false],
+      ["lazy image without data", { items: [{ image: { lazy: true, url: "/a.png" } }] }, false],
+      ["image with inline data", { items: [{ image: { data: "AAAA", mime: "image/png" } }] }, true],
+      ["nested data:image URI inside lazy image", { items: [{ image: { lazy: true, preview: "data:image/png;base64,abc" } }] }, true],
+      ["base64 typed payload", { items: [{ part: { type: "base64", data: "AAAA" } }] }, true],
+      ["image mime with data", { items: [{ part: { mime: "image/jpeg", data: "BBBB" } }] }, true],
+      ["image media_type with data", { items: [{ part: { media_type: "image/webp", data: "CCCC" } }] }, true],
+      ["non-image mime with data", { items: [{ part: { mime: "application/pdf", data: "DDDD" } }] }, false],
+      ["array named image containing base64 string", { items: [{ image: ["plain", "data:image/gif;base64,R0lG"] }] }, true],
+      ["array named image with clean entries", { items: [{ image: [{ lazy: true }, "plain"] }] }, false],
+    ];
+    for (const [label, sample, expected] of cases) {
+      expect(cache.hasImageBody(sample), label).toBe(expected);
+    }
+  });
+});

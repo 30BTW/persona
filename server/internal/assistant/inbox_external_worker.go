@@ -119,7 +119,7 @@ func (h externalDispatch) Gate(ctx context.Context, work w.ExternalInboxWork, cf
 	s, store := h.Service, h.store
 	b := &s.inbox
 	id := string(work.InboxID)
-	syncExtRuleVis(inboxcontext.WithBulkVisibility(ctx, cfg, s.inboxVisibilityProviders(cfg)), s) // cfg is fresh: no second read
+	s.inbox.SyncRuleVisibility(inboxcontext.WithBulkVisibility(ctx, cfg, s.inboxVisibilityProviders(cfg))) // cfg is fresh: no second read
 	b.Hold()
 	it := b.Held().Items()[id]
 	if it == nil {
@@ -142,13 +142,13 @@ func (h externalDispatch) Gate(ctx context.Context, work w.ExternalInboxWork, cf
 	}
 	defer b.Release()
 	if it.VisibilityExcluded ||
-		!s.inboxVisibilityProviderAllowed(cfg, it.Source) || inboxVisibilityWithMembersExcludedLocked(b, it, cfg) {
+		!s.inboxVisibilityProviderAllowed(cfg, it.Source) || b.VisibilityWithMembersExcludedLocked(it, cfg) {
 		return TierNoise, nil
 	}
 	if work.ManualTask != "" { // The owner explicitly asked to forward the selected snapshot.
 		return TierAction, nil
 	}
-	if !slices.Equal(it.ExternalPath, work.Path) || b.mutedBy(it) != nil {
+	if !slices.Equal(it.ExternalPath, work.Path) || b.MutedByLocked(it) != nil {
 		return TierNoise, nil
 	}
 	if !it.Open() {
@@ -170,7 +170,7 @@ func (h externalDispatch) Gate(ctx context.Context, work w.ExternalInboxWork, cf
 		return TierAction, nil
 	}
 	// A configured noise/FYI policy holds even before the worker's model pass.
-	if p := b.policyOf(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
+	if p := b.PolicyOfLocked(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
 		if p.Tier == TierNoise && work.EntityState.IsTerminal() {
 			return taskapp.TerminalWatchOnly, nil
 		}

@@ -51,11 +51,14 @@ internal sealed interface ChatMarkdownBlockContent {
         val source: String,
         val layout: MarkdownBlockLayout,
         val links: ResolvedMarkdownLinks,
+        /** The reply is still streaming in and ends in a fence of this block (in a list, a quote) that has not closed. */
+        val openFence: Boolean = false,
     ) : ChatMarkdownBlockContent {
         override val estimatedBytes: Long = 48 + stringBytes(source) + layout.estimatedBytes + links.estimatedBytes
     }
 
-    data class Fenced(val fence: Fence, val pictureMarker: String? = null) : ChatMarkdownBlockContent {
+    /** [open]: the reply is still streaming in and this fence has not closed, so a diagram or formula shows as code. */
+    data class Fenced(val fence: Fence, val pictureMarker: String? = null, val open: Boolean = false) : ChatMarkdownBlockContent {
         override val estimatedBytes: Long =
             64 + stringBytes(fence.language) + stringBytes(fence.code) + (pictureMarker?.let(::stringBytes) ?: 0)
     }
@@ -170,6 +173,7 @@ internal fun compileChatMarkdownBlocks(
     source: String,
     referenceLinkHandler: ReferenceLinkHandler,
     cardIndex: Int = 0,
+    streaming: Boolean = false,
 ): List<ChatMarkdownBlock> {
     if (nodes.isEmpty()) return emptyList()
     val first = nodes.first().startOffset
@@ -181,7 +185,7 @@ internal fun compileChatMarkdownBlocks(
             it.copy(index = if (it.isView) cardIndex + it.index else it.index, start = it.start + from, end = it.end + from)
         }
     } else emptyList()
-    if (cards.isEmpty()) return compileMarkdownSegment(nodes, source, referenceLinkHandler)
+    if (cards.isEmpty()) return compileMarkdownSegment(nodes, source, referenceLinkHandler, streaming)
 
     val blocks = ArrayList<ChatMarkdownBlock>()
     var cursor = 0
@@ -197,7 +201,7 @@ internal fun compileChatMarkdownBlocks(
             MarkdownParser(PersonaGfmFlavourDescriptor(), cancellationToken = CancellationToken.NonCancellable)
                 .buildMarkdownTreeFromString(source.substring(segmentStart, end), segmentStart).children
         } else nodes.subList(startNode, cursor)
-        blocks += compileMarkdownSegment(children, source, referenceLinkHandler)
+        blocks += compileMarkdownSegment(children, source, referenceLinkHandler, streaming)
     }
     for (card in cards) {
         segment(card.start)
@@ -213,6 +217,7 @@ private fun compileMarkdownSegment(
     nodes: List<ASTNode>,
     source: String,
     references: ReferenceLinkHandler,
+    streaming: Boolean,
 ): List<ChatMarkdownBlock> {
     val blocks = ArrayList<ChatMarkdownBlock>()
     var spacers = 0
@@ -228,7 +233,7 @@ private fun compileMarkdownSegment(
             val last = blocks.lastIndex
             blocks[last] = blocks[last].copy(trailingSpacers = spacers)
         }
-        blocks += compileMarkdownBlock(node, source, references).copy(leadingSpacers = leading)
+        blocks += compileMarkdownBlock(node, source, references, streaming).copy(leadingSpacers = leading)
         spacers = 0
     }
     if (blocks.isNotEmpty() && spacers > 0) {
@@ -238,7 +243,15 @@ private fun compileMarkdownSegment(
     return blocks
 }
 
-private fun compileMarkdownBlock(node: ASTNode, source: String, references: ReferenceLinkHandler): ChatMarkdownBlock {
+/** A code fence without its closing line. */
+internal val ASTNode.isOpenFence: Boolean
+    get() = type == MarkdownElementTypes.CODE_FENCE && children.none { it.type == MarkdownTokenTypes.CODE_FENCE_END }
+
+private fun ASTNode.endsInOpenFence(): Boolean = isOpenFence || children.any { it.endsInOpenFence() }
+
+private fun compileMarkdownBlock(node: ASTNode, source: String, references: ReferenceLinkHandler, streaming: Boolean): ChatMarkdownBlock {
+    // The reply goes on in its last block only: what a list or a quote ended without a closing line is as whole as it gets.
+    val writing = streaming && (node.endOffset until source.length).all { source[it].isWhitespace() }
     val text = source.substring(node.startOffset, node.endOffset)
     val payload: ChatMarkdownBlockContent
     val type = when (node.type) {
@@ -248,9 +261,11 @@ private fun compileMarkdownBlock(node: ASTNode, source: String, references: Refe
                 it.startsWith("~~~persona-reply-images") &&
                     fence.language.removePrefix("persona-reply-images").all { suffix -> suffix == 'x' }
             }
-            payload = ChatMarkdownBlockContent.Fenced(fence, pictureMarker)
+            val open = writing && node.isOpenFence
+            payload = ChatMarkdownBlockContent.Fenced(fence, pictureMarker, open)
             when {
                 pictureMarker != null -> ChatMarkdownContentType.Pictures
+                open -> ChatMarkdownContentType.Code
                 else -> when (renderedFence(fence.language)) {
                     Kind.InlineMath, Kind.DisplayMath -> ChatMarkdownContentType.Math
                     Kind.Mermaid -> ChatMarkdownContentType.Diagram
@@ -265,7 +280,8 @@ private fun compileMarkdownBlock(node: ASTNode, source: String, references: Refe
         else -> {
             val links = LinkedHashMap<String, String>()
             val layout = MarkdownBlockLayout.compile(node, links, source, references)
-            payload = ChatMarkdownBlockContent.Formatted(text, layout, if (links.isEmpty()) ResolvedMarkdownLinks.Empty else ResolvedMarkdownLinks(links))
+            payload = ChatMarkdownBlockContent.Formatted(text, layout, if (links.isEmpty()) ResolvedMarkdownLinks.Empty else ResolvedMarkdownLinks(links),
+                openFence = writing && node.endsInOpenFence())
             when (node.type) {
                 MarkdownElementTypes.PARAGRAPH -> ChatMarkdownContentType.Paragraph
                 MarkdownElementTypes.ATX_1, MarkdownElementTypes.ATX_2, MarkdownElementTypes.ATX_3,

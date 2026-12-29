@@ -74,9 +74,9 @@ struct ExtensionUpgradeTests {
 
     @Test func theExtensionsSwitchGoesToTheHub() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/example-gateway/-/", json: Self.gateway)
+        hub.on("GET", "/api/v1/extensions/example-gateway/-/", json: Self.gateway)
         var sent: JSONValue?
-        hub.on("PUT", "/api/v1/plugins/example-gateway/-/auto-upgrade") { req in
+        hub.on("PUT", "/api/v1/extensions/example-gateway/-/auto-upgrade") { req in
             sent = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             return Data(Self.gateway.replacingOccurrences(of: #""auto_upgrade":true"#, with: #""auto_upgrade":false"#).utf8)
         }
@@ -92,9 +92,9 @@ struct ExtensionUpgradeTests {
         let page = ExtensionMarketModel(deps: .init(api: { hub.client }))
         await page.loadAutoUpgrade()
         #expect(page.autoUpgrade == nil, "a hub from before auto-upgrade: no switch")
-        hub.on("GET", "/api/v1/plugins/-/upgrades", json: #"{"auto":true,"upgrades":[],"off":[],"last":{}}"#)
+        hub.on("GET", "/api/v1/extensions/-/upgrades", json: #"{"auto":true,"upgrades":[],"off":[],"last":{}}"#)
         var sent: JSONValue?
-        hub.on("PUT", "/api/v1/plugins/-/upgrades") { req in
+        hub.on("PUT", "/api/v1/extensions/-/upgrades") { req in
             sent = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             return Data(#"{"auto":false,"upgrades":[],"off":[],"last":{}}"#.utf8)
         }

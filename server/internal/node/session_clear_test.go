@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -54,7 +55,7 @@ func TestSessionClearClaude(t *testing.T) {
 	n.state.update(sidA, func(st *sessionState) bool {
 		st.Pane, st.ConfigDir, st.Model, st.ModelEffort, st.AppMode = clearPaneID, filepath.Join(home, ".claude"), "sonnet", "high", proto.ModeBypass
 		st.PendingSwitch = &proto.PendingSwitch{Launcher: "work", At: time.Now()}
-		st.PendingHandoff = &pendingHandoff{Text: "previous context"}
+		st.PendingHandoff = &recordwire.Handoff{Text: "previous context"}
 		st.SideOf = sidB
 		return true
 	})

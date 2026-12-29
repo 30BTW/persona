@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type ComponentProps, type ComponentType } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType } from "react";
 import { t } from "../../i18n";
 import { isPending } from "../../lib/add-computer";
-import { api } from "../../lib/api";
+import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { listChannels } from "../../lib/channel-source";
 import type { Channel } from "../../lib/channels";
 import { connectorOf, type HubConnector } from "../../lib/connectors";
@@ -57,8 +57,11 @@ async function readMobileDevices(signal: AbortSignal): Promise<MobileDevices | n
   };
 }
 
+const EMPTY_READS: AccessReads = {};
+
 /** Only the overview reads these snapshots. Stores already keep computers and Agents up to date. */
 function useAccessReads(online: boolean, managerOnline: boolean, manager: string, readMachines: boolean) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const { hasChannels, hasConnectors, canReadDevices } = useStore((s) => ({
     hasChannels: s.features.includes("channels"),
     hasConnectors: s.features.includes("connectors"),
@@ -66,19 +69,56 @@ function useAccessReads(online: boolean, managerOnline: boolean, manager: string
   }));
   const hasGateway = useLarkOn();
   const hasMail = useMailboxEnabled();
-  const [reads, setReads] = useState<AccessReads>({});
+  const scopeKey = JSON.stringify([owner, manager]);
+  const [readsState, setReadsState] = useState<{ scope: string; data: AccessReads }>({ scope: scopeKey, data: EMPTY_READS });
+  const mountedRef = useRef(true);
+  const scopeEpochRef = useRef(0);
+  const pollSeqRef = useRef(0);
+  const activeCtrlRef = useRef<AbortController | null>(null);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      pollSeqRef.current += 1;
+      activeCtrlRef.current?.abort();
+      activeCtrlRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    scopeEpochRef.current += 1;
+    pollSeqRef.current += 1;
+    activeCtrlRef.current?.abort();
+    activeCtrlRef.current = null;
+  }, [scopeKey]);
 
   useEffect(() => {
-    if (!online) return;
-    let active: AbortController | undefined;
+    const reqOwner = credentialOwner();
+    if (!online || reqOwner !== owner) return;
+    const reqEpoch = scopeEpochRef.current;
+    const reqScope = scopeKey;
     const refresh = () => {
-      active?.abort();
-      active = new AbortController();
+      if (!mountedRef.current || scopeEpochRef.current !== reqEpoch || credentialOwner() !== reqOwner) return;
+      activeCtrlRef.current?.abort();
+      const active = new AbortController();
+      activeCtrlRef.current = active;
       const { signal } = active;
+      const pollSeq = ++pollSeqRef.current;
+      const isCurrent = () =>
+        mountedRef.current &&
+        !signal.aborted &&
+        scopeEpochRef.current === reqEpoch &&
+        pollSeqRef.current === pollSeq &&
+        credentialOwner() === reqOwner;
       const scoped = { signal, headers: itemHeaders(manager) };
       function receive<K extends keyof AccessReads>(key: K, request: Promise<AccessReads[K]>) {
         const publish = (value: AccessReads[K]) => {
-          if (!signal.aborted) setReads((previous) => ({ ...previous, [key]: value }));
+          if (!isCurrent()) return;
+          setReadsState((previous) => ({
+            scope: reqScope,
+            data: { ...(previous.scope === reqScope ? previous.data : {}), [key]: value },
+          }));
         };
         void request.then(publish, () => publish(null));
       }
@@ -101,12 +141,15 @@ function useAccessReads(online: boolean, managerOnline: boolean, manager: string
     const poll = window.setInterval(refreshVisible, 30_000);
     document.addEventListener("visibilitychange", refreshVisible);
     return () => {
-      active?.abort();
+      pollSeqRef.current += 1;
+      activeCtrlRef.current?.abort();
+      activeCtrlRef.current = null;
       window.clearInterval(poll);
       document.removeEventListener("visibilitychange", refreshVisible);
     };
-  }, [online, managerOnline, manager, readMachines, hasChannels, hasConnectors, hasGateway, hasMail, canReadDevices]);
+  }, [online, managerOnline, manager, owner, scopeKey, readMachines, hasChannels, hasConnectors, hasGateway, hasMail, canReadDevices]);
 
+  const reads = online && readsState.scope === scopeKey ? readsState.data : EMPTY_READS;
   return { reads, hasChannels, hasConnectors, canReadDevices, hasGateway, hasMail };
 }
 

@@ -111,20 +111,43 @@ export class HealthHistoryModel {
     this.lastExportRecordCount = 0;
   }
 
+  private sameBinding(
+    client: ClientModel,
+    scope: string,
+    manager: string,
+    machineId: string,
+    defaultManager: string
+  ): boolean {
+    return this.client === client &&
+      this.boundScope === scope &&
+      this.boundManager === manager &&
+      this.boundMachineId === machineId &&
+      this.boundDefaultManager === defaultManager;
+  }
+
+  private sameOwner(
+    client: ClientModel,
+    scope: string,
+    manager: string,
+    machineId: string,
+    defaultManager: string
+  ): boolean {
+    return this.sameBinding(client, scope, manager, machineId, defaultManager) &&
+      !client.demo &&
+      client.scope() === scope;
+  }
+
   private current(
     client: ClientModel,
     generation: number,
     scope: string,
     manager: string,
-    machineId: string
+    machineId: string,
+    defaultManager: string
   ): boolean {
-    return this.client === client &&
-      !client.demo &&
+    return this.sameOwner(client, scope, manager, machineId, defaultManager) &&
       client.connected &&
-      client.owns(generation, scope) &&
-      this.boundScope === scope &&
-      this.boundManager === manager &&
-      this.boundMachineId === machineId;
+      client.owns(generation, scope);
   }
 
   private effectiveHeaders(): Record<string, string> {
@@ -166,14 +189,22 @@ export class HealthHistoryModel {
     const scope = client.scope();
     const manager = this.boundManager;
     const machineId = this.boundMachineId;
+    const defaultManager = this.boundDefaultManager;
     const query: HealthHistoryQuery = { limit, types };
     const path = healthHistoryPath(target, query);
     const headers = this.effectiveHeaders();
+    const admit = (): boolean =>
+      seq === this.readSeq && target === this.dataset &&
+      this.current(client, generation, scope, manager, machineId, defaultManager);
 
     this.loading = true;
     try {
-      const raw = await client.repo().call(path, 'GET', {}, '', undefined, false, undefined, false, undefined, headers);
-      if (seq !== this.readSeq || target !== this.dataset || !this.current(client, generation, scope, manager, machineId)) {
+      const raw = await client.repo().call(path, 'GET', {}, '', admit, false, undefined, false, undefined, headers);
+      if (!admit()) {
+        if (seq === this.readSeq && target === this.dataset &&
+          this.sameOwner(client, scope, manager, machineId, defaultManager) && !client.connected) {
+          this.error = 'offline';
+        }
         return;
       }
       const page = normalizeHealthHistoryPage(target, raw);
@@ -183,12 +214,20 @@ export class HealthHistoryModel {
       this.highWater = page.high_water || '';
       this.error = '';
     } catch (failure) {
-      if (seq !== this.readSeq || target !== this.dataset || !this.current(client, generation, scope, manager, machineId)) {
+      if (seq !== this.readSeq || target !== this.dataset ||
+        !this.sameOwner(client, scope, manager, machineId, defaultManager)) {
+        return;
+      }
+      if (!client.connected) {
+        this.error = 'offline';
+        return;
+      }
+      if (!client.owns(generation, scope)) {
         return;
       }
       this.error = this.errorCode(failure as Error);
     } finally {
-      if (seq === this.readSeq && this.client === client && this.boundScope === scope) {
+      if (seq === this.readSeq && this.sameBinding(client, scope, manager, machineId, defaultManager)) {
         this.loading = false;
       }
     }
@@ -206,14 +245,22 @@ export class HealthHistoryModel {
     const scope = client.scope();
     const manager = this.boundManager;
     const machineId = this.boundMachineId;
+    const defaultManager = this.boundDefaultManager;
     const path = healthHistoryPath(target, { after, limit, types });
     const headers = this.effectiveHeaders();
+    const admit = (): boolean =>
+      seq === this.readSeq && target === this.dataset &&
+      this.current(client, generation, scope, manager, machineId, defaultManager);
 
     this.loadingMore = true;
     this.loadMoreError = '';
     try {
-      const raw = await client.repo().call(path, 'GET', {}, '', undefined, false, undefined, false, undefined, headers);
-      if (seq !== this.readSeq || target !== this.dataset || !this.current(client, generation, scope, manager, machineId)) {
+      const raw = await client.repo().call(path, 'GET', {}, '', admit, false, undefined, false, undefined, headers);
+      if (!admit()) {
+        if (seq === this.readSeq && target === this.dataset &&
+          this.sameOwner(client, scope, manager, machineId, defaultManager) && !client.connected) {
+          this.loadMoreError = 'offline';
+        }
         return;
       }
       const page = normalizeHealthHistoryPage(target, raw, after);
@@ -223,12 +270,20 @@ export class HealthHistoryModel {
       if (page.high_water) this.highWater = page.high_water;
       this.loadMoreError = '';
     } catch (failure) {
-      if (seq !== this.readSeq || target !== this.dataset || !this.current(client, generation, scope, manager, machineId)) {
+      if (seq !== this.readSeq || target !== this.dataset ||
+        !this.sameOwner(client, scope, manager, machineId, defaultManager)) {
+        return;
+      }
+      if (!client.connected) {
+        this.loadMoreError = 'offline';
+        return;
+      }
+      if (!client.owns(generation, scope)) {
         return;
       }
       this.loadMoreError = this.errorCode(failure as Error);
     } finally {
-      if (seq === this.readSeq && this.client === client && this.boundScope === scope) {
+      if (seq === this.readSeq && this.sameBinding(client, scope, manager, machineId, defaultManager)) {
         this.loadingMore = false;
       }
     }
@@ -249,6 +304,7 @@ export class HealthHistoryModel {
     const scope = client.scope();
     const manager = this.boundManager;
     const machineId = this.boundMachineId;
+    const defaultManager = this.boundDefaultManager;
     const path = healthHistoryExportPath(dataset, query);
     const headers = this.effectiveHeaders();
 
@@ -274,7 +330,11 @@ export class HealthHistoryModel {
       } else {
         ndjson = await transport.request(path, 'GET', '', '', undefined, HEALTH_HISTORY_EXPORT_TIMEOUT_MS, headers);
       }
-      if (seq !== this.exportSeq || !this.current(client, generation, scope, manager, machineId)) {
+      if (seq !== this.exportSeq || !this.current(client, generation, scope, manager, machineId, defaultManager)) {
+        if (seq === this.exportSeq &&
+          this.sameOwner(client, scope, manager, machineId, defaultManager) && !client.connected) {
+          this.exportError = 'offline';
+        }
         return undefined;
       }
       const disposition = readResponseHeaderCaseInsensitive(responseHeaders, 'content-disposition');
@@ -286,13 +346,20 @@ export class HealthHistoryModel {
       this.exportError = '';
       return { dataset, filename, ndjson, recordCount, bytes };
     } catch (failure) {
-      if (seq !== this.exportSeq || !this.current(client, generation, scope, manager, machineId)) {
+      if (seq !== this.exportSeq || !this.sameOwner(client, scope, manager, machineId, defaultManager)) {
+        return undefined;
+      }
+      if (!client.connected) {
+        this.exportError = 'offline';
+        return undefined;
+      }
+      if (!client.owns(generation, scope)) {
         return undefined;
       }
       this.exportError = this.errorCode(failure as Error);
       return undefined;
     } finally {
-      if (seq === this.exportSeq && this.client === client && this.boundScope === scope) {
+      if (seq === this.exportSeq && this.sameBinding(client, scope, manager, machineId, defaultManager)) {
         this.exporting = false;
       }
     }

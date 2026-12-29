@@ -121,7 +121,7 @@ func TestWriteStoreProtocolProperty(t *testing.T) {
 
 	// Seeded randomized protocol runs verifying at-most-once execution, singleflight reuse,
 	// non-blocking distinct request IDs, disk-failure rollback, panic safety, and restart parity.
-	for seed := uint64(1); seed <= 12; seed++ {
+	for seed := uint64(1); seed <= 16; seed++ {
 		rng := rand.New(rand.NewPCG(seed, seed*97+13))
 		dir := t.TempDir()
 		store, err := openWriteStore(dir)

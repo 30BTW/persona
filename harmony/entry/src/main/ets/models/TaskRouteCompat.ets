@@ -22,6 +22,22 @@ export const TASK_PREFIX: string = '/api/v1/tasks';
 export const PERSONAL_ITEMS_PREFIX: string = '/api/v1/modules/personal-todos/items';
 
 /**
+ * Which route a personal to-do write uses, as `TaskRouteFallback.swift` decides it on Apple:
+ * the module when it is advertised, the wide `/todos` collection when the target never heard of
+ * modules, and neither when the target reports its modules without Personal To-dos (switched off).
+ */
+export type PersonalTodosRoute = 'module' | 'disabled' | 'legacy';
+
+/** Error code and string key of a personal to-do write refused because the module is off. */
+export const PERSONAL_TODOS_MODULE_OFF: string = 'personal_todos_module_off';
+
+/** Classify one target's advertised features (a manager's `module_features` or the hub hello). */
+export function personalTodosRoute(features: readonly string[]): PersonalTodosRoute {
+  if (features.includes('module.personal-todos')) return 'module';
+  return features.includes('modules') ? 'disabled' : 'legacy';
+}
+
+/**
  * Route-level machine codes that mean no handler is registered at this pattern.
  * Note `method_not_allowed` is deliberately NOT unconditional here: a handler may answer 405 with a
  * custom domain body, and only the router-generated generic signature may trigger the legacy retry
@@ -605,7 +621,7 @@ export async function readLegacyTodoPages(
         (board && e.code === 'invalid_todo_closed_limit')))) {
       return readCompleteCursorPages(path, read);
     }
-    throw error;
+    throw error instanceof Error ? error : new Error(String(error));
   }
   const pages: Record<string, Object>[] = [initial];
   const rows = domainListRows(initial).slice();
@@ -675,11 +691,19 @@ function applyTaskSummaryAttribution(out: Record<string, Object>): void {
   const reviewing = phase === 'working' && !!working && cleanText(working['reason']).trim() === 'reviewing';
   if (asRecord(out['supervision']) !== undefined) return;
   if (phase === 'pending_review') {
-    out['supervision'] = { supervisor: supervisor || direction || '', state: 'user_check' };
+    const sup: Record<string, Object> = {};
+    sup['supervisor'] = supervisor || direction || '';
+    sup['state'] = 'user_check';
+    out['supervision'] = sup;
   } else if (reviewing) {
-    out['supervision'] = { supervisor: supervisor || direction || '', state: 'pending_review' };
+    const sup: Record<string, Object> = {};
+    sup['supervisor'] = supervisor || direction || '';
+    sup['state'] = 'pending_review';
+    out['supervision'] = sup;
   } else if (supervisor) {
-    out['supervision'] = { supervisor };
+    const sup: Record<string, Object> = {};
+    sup['supervisor'] = supervisor;
+    out['supervision'] = sup;
   }
 }
 

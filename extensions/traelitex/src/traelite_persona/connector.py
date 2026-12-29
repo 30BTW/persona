@@ -301,9 +301,12 @@ class Connector:
     def _restore(self):
         try:
             if not self.config_error:
-                saved = self._load_secret()
-                if saved and saved.get("cookie"):
-                    self._begin(saved)
+                with self._login_lock:
+                    if self.session is None:
+                        with self._secret_lock:
+                            saved = self._load_secret()
+                            if saved and saved.get("cookie") and self._running:
+                                self._begin(saved)
         except Exception as e:  # an unreadable secret is not a crash: the user signs in again
             self._log("restoring the sign-in failed: %s" % redact.error(e))
         finally:
@@ -346,7 +349,13 @@ class Connector:
         saved = self._normalize_saved(saved)
         if saved is None:
             return
-        client = self._client(saved["cookie"], on_cookie=self._cookie_renewed)
+        client = None
+
+        def renewed(cookie):
+            if client is not None:
+                self._cookie_renewed(cookie, client)
+
+        client = self._client(saved["cookie"], on_cookie=renewed)
         install_card_observer(client, self.write_store, saved["account_id"], self._log)
         old = self.frontier
         if old is not None:
@@ -369,13 +378,16 @@ class Connector:
             self.frontier = manager
             manager.start()
 
-    def _cookie_renewed(self, cookie):
+    def _cookie_renewed(self, cookie, client=None):
         """Called by the HTTP client after a code=0 answer merged a changed Set-Cookie. Saves only the current
         account's renewed cookie; failures are logged without the cookie value. Serialized with logout so a late
-        renewal cannot recreate a secret after deletion."""
+        renewal cannot recreate a secret after deletion, and fenced to the client that made the call so a response
+        from a client replaced by re-login or an account switch cannot overwrite the new session."""
         with self._secret_lock:
             with self._lock:
                 session = self.session
+                if client is None or self.syncer is None or self.syncer.client is not client:
+                    return
                 if not session or session.get("cookie") == cookie:
                     return
                 saved = dict(session)
@@ -1401,8 +1413,9 @@ class Connector:
         return self._complete_login(saved)
 
     def _complete_login(self, saved):
-        self._save_secret(saved)
-        self._begin(saved)
+        with self._secret_lock:
+            self._save_secret(saved)
+            self._begin(saved)
         self.syncer.circuit.ok()
         self.ever_ok = True
         self._qr = None

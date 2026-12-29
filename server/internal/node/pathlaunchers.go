@@ -14,6 +14,8 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/shellcmd"
@@ -168,7 +170,7 @@ func scanPath(pathVar string, taken map[string]bool) *pathScan {
 				}
 			} else {
 				l.BaseURL = w.shown("ANTHROPIC_BASE_URL")
-				l.ConfigDir = literalConfigDir(w.env["CLAUDE_CONFIG_DIR"], userHome())
+				l.ConfigDir = shellcmd.LiteralPath(w.env["CLAUDE_CONFIG_DIR"], userHome())
 				if w.settings != "" {
 					s.settings[name] = w.settings
 				}
@@ -261,7 +263,7 @@ func agyWrapperChannelEnv(w wrapper) (map[string]string, bool) {
 	if w.agent != agyAgent {
 		return nil, false
 	}
-	return nodekit.AgyWrapperChannelEnv(w.branch, w.envUnknown, w.env, w.args)
+	return agy.WrapperChannelEnv(w.branch, w.envUnknown, w.env, w.args)
 }
 
 // shown is the variable k as the list shows it: "" when the text alone does not say (another variable, a command's
@@ -531,7 +533,7 @@ func wrapperScript(text string) (wrapper, bool) {
 				}
 				if agent == "claude" && !guarded && !varsUnknown {
 					settings := settingsArg(w.args)
-					if !strings.ContainsAny(settings, "$`") || !literalDollar && literalConfigDir(settings, userHome()) != "" {
+					if !strings.ContainsAny(settings, "$`") || !literalDollar && shellcmd.LiteralPath(settings, userHome()) != "" {
 						w.settings = settings
 					}
 				}
@@ -542,10 +544,10 @@ func wrapperScript(text string) (wrapper, bool) {
 	return wrapper{}, false
 }
 
-func envOptions(prefix []string) bool { return nodekit.WrapperEnvOptions(prefix) }
+func envOptions(prefix []string) bool { return shellcmd.WrapperEnvOptions(prefix) }
 
 func normalizeWrapperEnv(cmd []string) []string {
-	return nodekit.NormalizeWrapperEnv(cmd, shellcmd.AssignRe.MatchString)
+	return shellcmd.NormalizeWrapperEnv(cmd, shellcmd.AssignRe.MatchString)
 }
 
 func separators(line string, segs []shellcmd.Segment) []string {
@@ -604,14 +606,14 @@ func scriptProbeIn(path, home string, args []string) (Probe, error) {
 	beforeFP := scriptProbeFingerprint(path, home)
 	head, err := scriptHead(path)
 	if err != nil {
-		return Probe{}, errProbeUnseen
+		return Probe{}, usagequota.ErrProbeUnseen
 	}
 	w, ok := parseCodexWrapper(path, head, home)
 	if !ok {
 		w, ok = wrapperScript(head)
 	}
 	if !ok || w.branch {
-		return Probe{}, errProbeUnseen
+		return Probe{}, usagequota.ErrProbeUnseen
 	}
 	agent := w.agent
 	if agent == "" {
@@ -637,7 +639,7 @@ func scriptProbeIn(path, home string, args []string) (Probe, error) {
 			if v == "" || w.shown(k) != "" {
 				p.Env[k] = v
 			} else if !w.envUnknown && !setsHome {
-				if resolved := literalConfigDir(v, home); resolved != "" {
+				if resolved := shellcmd.LiteralPath(v, home); resolved != "" {
 					p.Env[k] = resolved
 				} else {
 					p.envUnknown = true

@@ -12,6 +12,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"time"
+
 	"github.com/nwverse/persona/server/internal/ai"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
@@ -27,6 +32,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -35,10 +41,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"slices"
-	"strings"
-	"sync/atomic"
-	"time"
 )
 
 // Component construction, Host adapters and approved message-send execution.
@@ -771,18 +773,18 @@ func cloneCompositeBotMessages(in []*compositeBotMessage) []*compositeBotMessage
 	return approvaldurable.CloneCompositeBotMessages(in)
 }
 
-func optionFollowUpMessage(a *acceptAsk, idx int) *compositeBotMessage {
+func optionFollowUpMessage(a *acceptance.Ask, idx int) *compositeBotMessage {
 	if a == nil {
 		return nil
 	}
 	return approvaldurable.OptionFollowUpMessage(a.OptionFollowUps, idx)
 }
 
-func hasOptionFollowUps(a *acceptAsk) bool {
+func hasOptionFollowUps(a *acceptance.Ask) bool {
 	return a != nil && approvaldurable.HasOptionFollowUps(a.OptionFollowUps)
 }
 
-func formatCompositeFollowUpCardNotice(l i18n.Lang, a *acceptAsk, targetDisplay func(*compositeBotMessage) string) string {
+func formatCompositeFollowUpCardNotice(l i18n.Lang, a *acceptance.Ask, targetDisplay func(*compositeBotMessage) string) string {
 	if a == nil {
 		return ""
 	}
@@ -793,7 +795,7 @@ func formatCompositeFollowUpPlainLine(l i18n.Lang, m *compositeBotMessage) strin
 	return approvaldurable.FormatCompositeFollowUpPlainLine(l, m)
 }
 
-func formatCompositeFollowUpsSection(l i18n.Lang, a *acceptAsk, targetDisplay func(*compositeBotMessage) string, markdown bool) string {
+func formatCompositeFollowUpsSection(l i18n.Lang, a *acceptance.Ask, targetDisplay func(*compositeBotMessage) string, markdown bool) string {
 	if a == nil {
 		return ""
 	}
@@ -806,7 +808,7 @@ func (s *Service) oneShotNow() time.Time { return s.oneShot.Now() }
 // issueCompositeOneShot mints a single-use, short-TTL, exact-parameter grant for an
 // option's previewed bot group message. Never issues on auto-take defaults, outside
 // decisions, suppressed non-card paths, or anything outside larkcli/bot/oc_ group.
-func (s *Service) issueCompositeOneShot(ctx context.Context, t Todo, a *acceptAsk, optionIdx int, decisionID string) *compositeOneShotGrant {
+func (s *Service) issueCompositeOneShot(ctx context.Context, t Todo, a *acceptance.Ask, optionIdx int, decisionID string) *compositeOneShotGrant {
 	if compositeOneShotSuppressed(ctx) || a == nil || a.ByDefault || a.OutsideID != "" || t.ID == "" {
 		return nil
 	}

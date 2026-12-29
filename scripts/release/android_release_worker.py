@@ -205,20 +205,35 @@ def signing(config, request, directory):
     queue.mkdir(parents=True, exist_ok=True, mode=0o700)
     signed = queue / "signed.apk"
     receipt = queue / "receipt.json"
+    request_file = queue / "request.json"
+    queued_unsigned = queue / "unsigned.apk"
     # Publish the request last so the remote signer never sees a partial input.
-    existing = json.loads((queue / "request.json").read_text()) if (queue / "request.json").exists() else None
-    if existing != request:
-        (queue / "request.json").unlink(missing_ok=True)
-        shutil.copyfile(directory / "unsigned.apk", queue / "unsigned.tmp")
-        (queue / "unsigned.tmp").replace(queue / "unsigned.apk")
+    existing = None
+    if request_file.exists():
+        try:
+            existing = json.loads(request_file.read_text())
+        except json.JSONDecodeError:
+            existing = None
+    restage = existing != request
+    if not restage and not (receipt.exists() and signed.exists()) and (directory / "unsigned.apk").exists():
+        restage = not queued_unsigned.exists() or digest(queued_unsigned) != request["unsigned_sha256"]
+    if restage:
+        request_file.unlink(missing_ok=True)
         receipt.unlink(missing_ok=True)
-        atomic_json(queue / "request.json", request)
+        signed.unlink(missing_ok=True)
+        unsigned_tmp = queue / "unsigned.tmp"
+        try:
+            shutil.copyfile(directory / "unsigned.apk", unsigned_tmp)
+            unsigned_tmp.replace(queued_unsigned)
+        finally:
+            unsigned_tmp.unlink(missing_ok=True)
+        atomic_json(request_file, request)
     deadline = time.monotonic() + config.get("signing_timeout_seconds", 1200)
     print("Waiting for the configured signing host", flush=True)
     while time.monotonic() < deadline:
         if receipt.exists() and signed.exists():
             result = json.loads(receipt.read_text())
-            if result.get("source_sha") == request["source_sha"]:
+            if isinstance(result, dict) and result.get("source_sha") == request["source_sha"]:
                 for key in ("unsigned_sha256", "package", "version_code"):
                     if result.get(key) != request[key]:
                         raise ValueError("signing receipt identity mismatch")
@@ -226,7 +241,14 @@ def signing(config, request, directory):
                     raise ValueError("signing receipt certificate mismatch")
                 if result.get("signed_sha256") != digest(signed):
                     raise ValueError("signing receipt digest mismatch")
-                shutil.copyfile(signed, directory / "signed.apk")
+                target = directory / "signed.apk"
+                if signed.resolve() != target.resolve():
+                    signed_tmp = directory / "signed.tmp"
+                    try:
+                        shutil.copyfile(signed, signed_tmp)
+                        signed_tmp.replace(target)
+                    finally:
+                        signed_tmp.unlink(missing_ok=True)
                 atomic_json(directory / "signature.json", result)
                 return
         time.sleep(5)

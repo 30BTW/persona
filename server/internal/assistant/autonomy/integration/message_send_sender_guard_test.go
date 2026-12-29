@@ -119,6 +119,42 @@ func TestAutonomousMessageSendSenderGuardE2E(t *testing.T) {
 		}
 	})
 
+	for _, confirm := range []bool{true, false} {
+		name := "unresolved_target_requires_card_for_other_source_bot"
+		if !confirm {
+			name += "_with_user_fallback"
+		}
+		t.Run(name, func(t *testing.T) {
+			svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+			if err := st.PutSetting(ctx, settings.OutboundUserConfirmKey, confirm); err != nil {
+				t.Fatal(err)
+			}
+			hub.mu.Lock()
+			hub.inboxPrepare = func(p assistantwire.InboxOutboundPrepareParams) (assistantwire.InboxOutboundPrepareResult, error) {
+				return assistantwire.InboxOutboundPrepareResult{
+					HasCapOutboundSend: true,
+					Options: []assistantwire.InboxOutboundOption{{
+						Key: "larkcli:bot", Connector: "larkcli", OptionKey: "bot", Label: "Bot",
+						Identity: connectorwire.OutboundIdentityBot, ChatScope: connectorwire.OutboundChatScopeGroup,
+						DispatchTarget: p.Target, ResolvedTarget: "oc_team", ResolvedName: "Team",
+					}},
+				}, nil
+			}
+			hub.mu.Unlock()
+
+			card := toolWantsCard(t, svc, hub, assistant.ToolCall{
+				Name: "message_send", MachineID: "server", SessionID: "main-sess",
+				Arguments: json.RawMessage(`{"channel":"slack","target":"someone@example.com","text":"Status update.","idempotency_key":"unresolved-source"}`),
+			})
+			if card.ToolName != "message_send" || card.DefaultSender != "" || len(card.SenderOptions) != 1 || card.SenderOptions[0].Disabled || card.SenderOptions[0].Key != "larkcli:bot" {
+				t.Fatalf("expected an explicit bot choice, got default %q and options %+v", card.DefaultSender, card.SenderOptions)
+			}
+			if sends := hub.sentOutboundList(); len(sends) != 0 {
+				t.Fatalf("sent before selection: %+v", sends)
+			}
+		})
+	}
+
 	t.Run("bot_identity_disabled_bot_in_group_falls_back_to_card_preserving_non_auto_promotion", func(t *testing.T) {
 		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
 		hub.mu.Lock()

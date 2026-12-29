@@ -109,12 +109,6 @@ func replyPolicyItemApplies(input any, it *InboxItem) bool {
 	return it != nil && replyPolicySourcesApply(cfg, record.ReplyPolicySourceSet(it))
 }
 
-func resetReplyPolicyClassification(it *InboxItem) {
-	it.ReplyCategory, it.ReplyMode, it.ReplyClassifiedOf, it.ReplyPolicyRev = "", "", "", ""
-	it.ReplyReviewed = false
-	it.ReplyPolicy = nil
-}
-
 func replyRoute(category string, input any) string {
 	cfg := replyPolicyConfigOf(input)
 	if cfg == nil || !cfg.Enabled {
@@ -256,26 +250,13 @@ func mirroredLegacyReply(it *InboxItem) *InboxSuggestion {
 // replyInstructionForSuggestion returns the latest owner rewrite instruction not consumed by a later owner decision.
 // Reported progress and other unrelated chain entries do not consume it. A published replacement carries the chain ID,
 // but that ID authorizes only the identical generated text; every changed replacement needs its own classification.
-func chainReplyInstruction(chain []InboxChainEntry) *InboxChainEntry {
-	for i := len(chain) - 1; i >= 0; i-- {
-		switch chain[i].Kind {
-		case ChainConfirmed, ChainRejected:
-			return nil
-		case ChainInstructed:
-			instruction := chain[i]
-			return &instruction
-		}
-	}
-	return nil
-}
-
 func replyInstructionForSuggestion(it *InboxItem, proposedText string, input any) (*InboxChainEntry, bool) {
 	if it == nil {
 		return nil, false
 	}
 	instruction := it.ReplyInstruction
 	if instruction == nil {
-		instruction = chainReplyInstruction(it.Chain)
+		instruction = record.ChainReplyInstruction(it.Chain)
 	}
 	if instruction == nil {
 		return nil, false
@@ -391,7 +372,7 @@ func (s *Service) classifyInboxReplyPolicies(ctx context.Context, input any) {
 		}
 		// Classification runs before escalation. TwinFirst can enqueue an already-tiered FYI item, and an existing
 		// handling session can receive work outside TierAction; both need a snapshot before the queue pass.
-		if it.Tier != TierAction && b.policyTwin(it) != TwinFirst && !it.Handled() {
+		if it.Tier != TierAction && b.PolicyTwinLocked(it) != TwinFirst && !it.Handled() {
 			continue
 		}
 		stale := it.ReplyClassifiedOf != record.ReplyPolicyContentVersion(it) || it.ReplyPolicyRev != cfg.Revision
@@ -945,7 +926,7 @@ func (b *inboxBook) needsReplyPolicyQueueCheckLocked(it *InboxItem, policy reply
 	if a != nil && (a.Of == it.Last && !a.InterruptedByDisable || a.SavingRetry()) {
 		return false
 	}
-	twin := b.policyTwin(it)
+	twin := b.PolicyTwinLocked(it)
 	if !it.HandlesNewMessages() &&
 		(!it.Tiered() || twin == TwinNever || !it.Handled() && it.Tier != TierAction && twin != TwinFirst) {
 		return false

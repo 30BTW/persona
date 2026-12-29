@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"strings"
 	"sync"
 	"time"
@@ -34,9 +35,9 @@ type handoffCandidate struct {
 	main                          bool
 }
 
-func buildHandoffTarget(machineID string, cand handoffCandidate, sess proto.Session, titles map[string]shownTitle, lang i18n.Lang) inboxHandoffTarget {
+func buildHandoffTarget(machineID string, cand handoffCandidate, sess proto.Session, titles map[string]titlebook.View, lang i18n.Lang) inboxHandoffTarget {
 	return inboxHandoffTarget{MachineID: machineID, SessionID: cand.session, Role: cand.role,
-		Title: taskapp.HandoffTargetTitle(cand.main, cand.role == handoffRoleTask, taskapp.MainChatTitle(lang), cand.title, ownTitle(sess), titles[cand.session].title), Main: cand.main}
+		Title: taskapp.HandoffTargetTitle(cand.main, cand.role == handoffRoleTask, taskapp.MainChatTitle(lang), cand.title, ownTitle(sess), titles[cand.session].Title()), Main: cand.main}
 }
 
 func (s *Service) syncInboxMainHandoff(ctx context.Context) {
@@ -118,7 +119,7 @@ func (s *Service) inboxHandoffTargets(ctx context.Context, todoID, selfSid strin
 		return nil
 	}
 	devices, lang := s.devices(ctx), s.inbox.UserLang()
-	titles, _ := s.conversationTitles()
+	titles, _ := s.titles.Snapshot()
 	return taskapp.SelectHandoffTargets(candidates, selfSid, archived, archOK,
 		func(c handoffCandidate) (string, string) { return c.machine, c.session },
 		func(raw string) (string, bool) { m, ok := s.deviceByMachine(devices, raw); return m.ID, ok },
@@ -161,7 +162,7 @@ func (s *Service) validateHandoffTarget(ctx context.Context, todoID, selfSid, ra
 	if reason != "" {
 		return handoffTargetErr("%s", reason)
 	}
-	titles, _ := s.conversationTitles()
+	titles, _ := s.titles.Snapshot()
 	lang, rawSession := s.inbox.UserLang(), strings.TrimSpace(rawSession)
 	for _, cand := range s.handoffCandidates(ctx, s.settings(ctx), todoID) {
 		if cand.session == rawSession {

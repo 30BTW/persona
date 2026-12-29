@@ -40,6 +40,7 @@ registerHooks({
 
 const autoCore = await import('../entry/src/main/ets/core/AutoConversations.ts');
 const { Wire } = await import('../entry/src/main/ets/models/Wire.ets');
+const { observeClientConnection, publishClientConnection } = await import('../entry/src/main/ets/models/ClientConnectionObserver.ets');
 
 function compileSheet(actionsFactory, toastSpy, hapticSpy) {
   const raw = readFileSync(
@@ -68,6 +69,7 @@ function compileSheet(actionsFactory, toastSpy, hapticSpy) {
       replaceAll(next) { this.items = Array.isArray(next) ? next.slice() : []; }
     },
     Wire,
+    observeClientConnection,
     AllChatActions: actionsFactory,
     ChatActionTarget,
     segment: encodeURIComponent,
@@ -157,7 +159,7 @@ function createHarness(actionHandlers) {
     scope: () => scope,
     owns: (g, s) => g === gen && s === scope,
     operationBlocked: () => false,
-    reconnect() { gen++; },
+    reconnect() { gen++; publishClientConnection(model); },
     switchHub(nextHub) {
       gen++;
       scope = `${nextHub}:mgr-1`;

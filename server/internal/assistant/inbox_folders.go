@@ -3,13 +3,14 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
+	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -41,12 +42,6 @@ const (
 	folderWait     = 90 * time.Second
 )
 
-// InboxFolderConfig is the user's folder settings: whether the model files items, and their own folder rules.
-type InboxFolderConfig struct {
-	Enabled bool   `json:"enabled"`
-	Rules   string `json:"rules,omitempty"`
-}
-
 // InboxFolder is one folder in use: items filed exactly there (Count) and how many of them are open.
 type InboxFolder struct {
 	Path  string `json:"path"`
@@ -56,110 +51,28 @@ type InboxFolder struct {
 
 var errBadFolder = i18n.ErrEnglish("inbox-errors.bad_folder")
 
-// normalizeFolder is a folder path as it is kept: segments trimmed, inner spaces collapsed, control characters and
-// empty / "." / ".." segments dropped, each segment clipped, at most folderMaxDepth levels and folderMaxBytes in all.
-// "" is no folder. Case is kept: the user's names stay as typed.
-func normalizeFolder(s string) string {
-	return assistantwire.NormalizeInboxFolder(s)
-}
-
 // loadInboxFolders reads the folder settings; false when the database could not be read.
 func (s *Service) loadInboxFolders(ctx context.Context) bool {
-	st := s.store()
-	if st == nil {
-		return true
-	}
-	var cfg InboxFolderConfig
-	if _, err := st.Setting(ctx, inboxFoldersKey, &cfg); err != nil {
-		s.logf("inbox: folders: %v", err)
-		return false
-	}
-	b := &s.inbox
-	b.Hold()
-	b.folderCfg = cfg
-	b.Release()
-	return true
+	return s.inbox.LoadPathConfig(ctx)
 }
 
 // setFolderConfig changes what is given (nil: as it is), keeping it before memory changes; turning folders on starts
 // a pass.
-func (s *Service) setFolderConfig(ctx context.Context, enabled *bool, rules *string) (InboxFolderConfig, error) {
-	b := &s.inbox
-	b.folderCfgMu.Lock()
-	defer b.folderCfgMu.Unlock()
-	b.Hold()
-	cfg := b.folderCfg
-	b.Release()
-	was := cfg.Enabled
-	if enabled != nil {
-		cfg.Enabled = *enabled
+func (s *Service) setFolderConfig(ctx context.Context, enabled *bool, rules *string) error {
+	_, turnedOn, err := s.inbox.SetPathConfig(ctx, enabled, rules)
+	if err != nil {
+		return err
 	}
-	if rules != nil {
-		cfg.Rules = strings.TrimSpace(*rules)
-	}
-	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, inboxFoldersKey, cfg); err != nil {
-			return cfg, err
-		}
-	}
-	b.Hold()
-	b.folderCfg = cfg
-	b.Release()
-	if cfg.Enabled && !was {
+	if turnedOn {
 		s.fileFoldersSoon(ctx)
 	}
-	return cfg, nil
-}
-
-// folders are the folders the items of the list's window are filed in (open, or done within ledger.KeepDone, though the
-// list carries only the newest of those; connectors' only when all), most used first.
-func (b *inboxBook) folders(all bool) []InboxFolder {
-	return b.folderAggregate(all, nil, nil, false)
-}
-
-// foldersWithVisibility aggregates only items authorized for an AI prompt or tool response. Filtering item rows after
-// aggregation would still disclose an excluded item's folder path and its contribution to folder counts.
-func (b *inboxBook) foldersWithVisibility(all bool, visibility *assistantwire.InboxVisibilityConfig) []InboxFolder {
-	return b.folderAggregate(all, visibility, nil, true)
-}
-
-func (b *inboxBook) folderAggregate(all bool, visibility *assistantwire.InboxVisibilityConfig, allowed map[string]bool, filter bool) []InboxFolder {
-	cutoff := time.Now().Add(-ledger.KeepDone)
-	by := map[string]*InboxFolder{}
-	for _, it := range b.Held().Items() {
-		if it.Folder == "" || it.DoneAt != nil && it.DoneAt.Before(cutoff) || !all && it.Connector != nil ||
-			filter && !inboxVisibilityAllowedLocked(b, it, visibility, allowed) {
-			continue
-		}
-		f := by[it.Folder]
-		if f == nil {
-			f = &InboxFolder{Path: it.Folder}
-			by[it.Folder] = f
-		}
-		f.Count++
-		if it.Open() {
-			f.Open++
-		}
-	}
-	out := make([]InboxFolder, 0, len(by))
-	for _, f := range by {
-		out = append(out, *f)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Count != out[j].Count {
-			return out[i].Count > out[j].Count
-		}
-		return out[i].Path < out[j].Path
-	})
-	return out
+	return nil
 }
 
 // fileFoldersSoon starts a folder pass in the background when folders are on and one is not running already.
 func (s *Service) fileFoldersSoon(ctx context.Context) {
 	b := &s.inbox
-	b.Hold()
-	on := b.folderCfg.Enabled
-	b.Release()
+	on := b.PathConfigSnapshot().Enabled()
 	if !on || !b.foldering.TryLock() {
 		return
 	}
@@ -175,11 +88,10 @@ func (s *Service) fileFoldersSoon(ctx context.Context) {
 // asks again). The caller holds b.foldering.
 func (s *Service) fileFolders(ctx context.Context) {
 	b := &s.inbox
-	b.Hold()
-	if !b.folderCfg.Enabled {
-		b.Release()
+	if !b.PathConfigSnapshot().Enabled() {
 		return
 	}
+	b.Hold()
 	cutoff := time.Now().Add(-ledger.KeepDone)
 	var todo []*InboxItem
 	for _, it := range b.Held().Items() {
@@ -216,12 +128,12 @@ func (s *Service) fileBatch(ctx context.Context, batch []*InboxItem) error {
 	}
 	s.quarantineInboxVisibility(ctx, fullCfg.Visibility)
 	b := &s.inbox
+	cfg := b.PathConfigSnapshot()
 	b.Hold()
-	cfg := b.folderCfg
-	in := prompts.InboxFoldersInput{Folders: b.folderLinesWithVisibility(fullCfg.Visibility), Examples: b.folderExamples(fullCfg.Visibility)}
+	in := prompts.InboxFoldersInput{Folders: folderLinesOf(b.PathAggregateLocked(true, fullCfg.Visibility, nil, true)), Examples: b.folderExamples(fullCfg.Visibility)}
 	asked := make(map[string]string, len(batch))
 	for _, it := range batch {
-		if inboxVisibilityWithMembersExcludedLocked(b, it, fullCfg.Visibility) || !it.Unfiled() || b.Held().Items()[it.ID] != it {
+		if b.VisibilityWithMembersExcludedLocked(it, fullCfg.Visibility) || !it.Unfiled() || b.Held().Items()[it.ID] != it {
 			continue
 		}
 		asked[it.ID] = it.Last
@@ -234,7 +146,7 @@ func (s *Service) fileBatch(ctx context.Context, batch []*InboxItem) error {
 	}
 	hello := s.hello(ctx)
 	in.Language = answerLanguage(hello.Locale)
-	system := prompts.RenderInboxFolders(prompts.InboxFolders{Owner: hello.Owner, FolderRules: cfg.Rules,
+	system := prompts.RenderInboxFolders(prompts.InboxFolders{Owner: hello.Owner, FolderRules: cfg.Rules(),
 		Rules: fullCfg.Rules, Language: answerLanguage(hello.Locale), MaxDepth: 4})
 	var out struct {
 		Folders map[string]string `json:"folders"`
@@ -253,7 +165,7 @@ func (s *Service) fileBatch(ctx context.Context, batch []*InboxItem) error {
 			continue // gone, filed by the user, or new messages came in meanwhile (the next pass asks again)
 		}
 		w := ledger.BeginWrite(it)
-		if f := normalizeFolder(out.Folders[it.ID]); f != "" {
+		if f := record.NormalizePath(out.Folders[it.ID]); f != "" {
 			it.Folder, it.FolderBy = f, FolderByModel
 		}
 		it.FolderOf = last
@@ -265,17 +177,13 @@ func (s *Service) fileBatch(ctx context.Context, batch []*InboxItem) error {
 	return nil
 }
 
-func (b *inboxBook) folderLinesWithVisibility(visibility *assistantwire.InboxVisibilityConfig) []prompts.InboxFolderUse {
-	return folderLinesOf(b.foldersWithVisibility(true, visibility))
-}
-
-func folderLinesOf(all []InboxFolder) []prompts.InboxFolderUse {
+func folderLinesOf(all []ledger.PathStat) []prompts.InboxFolderUse {
 	if len(all) > folderShown {
 		all = all[:folderShown]
 	}
 	out := make([]prompts.InboxFolderUse, len(all))
 	for i, f := range all {
-		out[i] = prompts.InboxFolderUse{Path: f.Path, Count: f.Count}
+		out[i] = prompts.InboxFolderUse{Path: f.Path(), Count: f.Count()}
 	}
 	return out
 }
@@ -286,7 +194,7 @@ func folderLinesOf(all []InboxFolder) []prompts.InboxFolderUse {
 func (b *inboxBook) folderExamples(visibility *assistantwire.InboxVisibilityConfig) []prompts.InboxFolderExample {
 	var mine []*InboxItem
 	for _, it := range b.Held().Items() {
-		if it.FolderBy == FolderByUser && it.Folder != "" && !inboxVisibilityWithMembersExcludedLocked(b, it, visibility) {
+		if it.FolderBy == FolderByUser && it.Folder != "" && !b.VisibilityWithMembersExcludedLocked(it, visibility) {
 			mine = append(mine, it)
 		}
 	}
@@ -304,32 +212,23 @@ func (b *inboxBook) folderExamples(visibility *assistantwire.InboxVisibilityConf
 // setInboxFolder is the user's move: folder files the item there ("" in no folder), nil hands it back to the model.
 // A failed write puts the item back as it was.
 func (s *Service) setInboxFolder(ctx context.Context, id string, folder *string) (InboxItem, int, error) {
-	b := &s.inbox
-	var f string
-	if folder != nil {
-		f = normalizeFolder(*folder)
-		if f == "" && strings.TrimSpace(*folder) != "" {
-			return InboxItem{}, http.StatusBadRequest, errBadFolder
-		}
-	}
-	w, err := b.Mutate(id, func(it *InboxItem) error {
-		if folder != nil {
-			it.Folder, it.FolderBy = f, FolderByUser
-		} else {
-			it.Folder, it.FolderBy, it.FolderOf = "", "", ""
-		}
-		return nil
-	})
+	it, err := s.inbox.MovePath(ctx, id, folder)
 	if err != nil {
-		return InboxItem{}, http.StatusNotFound, err
-	}
-	if failed := s.saveWrites(ctx, []*ledger.Write{w}, "its folder"); failed[id] {
-		return InboxItem{}, http.StatusInternalServerError, errInboxNotPersisted
+		switch {
+		case errors.Is(err, ledger.ErrBadPath):
+			return InboxItem{}, http.StatusBadRequest, errBadFolder
+		case errors.Is(err, ledger.ErrNoItem):
+			return InboxItem{}, http.StatusNotFound, err
+		case errors.Is(err, errInboxNotPersisted):
+			return InboxItem{}, http.StatusInternalServerError, errInboxNotPersisted
+		default:
+			return InboxItem{}, http.StatusInternalServerError, err
+		}
 	}
 	if folder == nil {
 		s.fileFoldersSoon(ctx)
 	}
-	return b.SnapshotListedOf(w.Item()), http.StatusOK, nil
+	return it, http.StatusOK, nil
 }
 
 // ---- the assistant's tools: inbox_folders, inbox_move (prompts/mcp/inbox, #3099) ----
@@ -351,35 +250,26 @@ func (s *Service) toolInboxFolders(ctx context.Context, args json.RawMessage) (s
 	if err != nil {
 		return "", err
 	}
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	rawFolders := b.foldersWithVisibility(true, cfg.Visibility)
-	folders := make([]inboxreconcile.FolderStat, len(rawFolders))
-	for i, x := range rawFolders {
-		folders[i] = inboxreconcile.NewFolderStat(x.Path, x.Count, x.Open)
+	data := s.inbox.PathTool(cfg.Visibility, req.WantsItems())
+	folders := make([]inboxreconcile.FolderStat, len(data.Paths()))
+	for i, x := range data.Paths() {
+		folders[i] = inboxreconcile.NewFolderStat(x.Path(), x.Count(), x.Open())
 	}
-	var items []inboxreconcile.ReadItem
-	if req.WantsItems() {
-		items = s.inboxVisibleReadItemsLocked(cfg.Visibility, false)
-	}
-	return inboxreconcile.FormatFolders(b.folderCfg.Enabled, folders, items, req, folderToolItems), nil
+	return inboxreconcile.FormatFolders(data.Enabled(), folders, data.Items(), req, folderToolItems), nil
 }
 
 func (s *Service) toolInboxMove(ctx context.Context, args json.RawMessage) (string, error) {
-	return inboxreconcile.RunMove(args, func() error { return s.inboxReady(ctx) }, func(fn func(func(string) bool)) {
-		s.inbox.Hold()
-		defer s.inbox.Release()
-		fn(func(id string) bool { return s.inbox.Held().Items()[id] != nil })
-	}, func(id string, f *string) error { _, _, err := s.setInboxFolder(ctx, id, f); return err })
+	return inboxreconcile.RunMove(args, func() error { return s.inboxReady(ctx) }, s.inbox.ExistingIDs, func(id string, f *string) error { _, _, err := s.setInboxFolder(ctx, id, f); return err })
 }
 
 func (s *Service) inboxFolderRoutes() {
 	state := func(all bool, visCfg *assistantwire.InboxVisibilityConfig, allowed map[string]bool, ext bool) map[string]any {
-		b := &s.inbox
-		b.Hold()
-		defer b.Release()
-		return map[string]any{"enabled": b.folderCfg.Enabled, "rules": b.folderCfg.Rules, "folders": b.folderAggregate(all, visCfg, allowed, ext)}
+		cfg, rows := s.inbox.PathState(all, visCfg, allowed, ext)
+		folders := make([]InboxFolder, len(rows))
+		for i, x := range rows {
+			folders[i] = InboxFolder{Path: x.Path(), Count: x.Count(), Open: x.Open()}
+		}
+		return map[string]any{"enabled": cfg.Enabled(), "rules": cfg.Rules(), "folders": folders}
 	}
 	s.handle("GET /api/v1/inbox/folders", func(w http.ResponseWriter, r *http.Request) {
 		inboxcontext.ServeInboxFolders(inboxVisGate(s), w, r, state)
@@ -387,8 +277,7 @@ func (s *Service) inboxFolderRoutes() {
 	// {"enabled"?, "rules"?}: what is given changes.
 	s.handle("PUT /api/v1/inbox/folders", func(w http.ResponseWriter, r *http.Request) {
 		inboxcontext.ServeInboxFoldersPut(inboxVisGate(s), w, r, func(ctx context.Context, enabled *bool, rules *string) error {
-			_, err := s.setFolderConfig(ctx, enabled, rules)
-			return err
+			return s.setFolderConfig(ctx, enabled, rules)
 		}, state)
 	})
 	// {"folder": "a/b"} files the item there by hand, {"folder": ""} in no folder (the model leaves it alone too),

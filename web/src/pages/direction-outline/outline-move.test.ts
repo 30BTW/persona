@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { parseOutlineAnswer, type OutlineSection } from "../../lib/overview-outline";
+import { parseOutlineAnswer, type OutlineNode, type OutlineSection } from "../../lib/overview-outline";
+import { runMbt, type MbtModel } from "../../test/mbt-engine";
 import {
+  addOutlineGroup,
   canDropOutline,
   locateOutlineNode,
   OUTLINE_SORT_STEP,
@@ -185,5 +187,142 @@ describe("planOutlineMergeRest", () => {
   it("moves nothing when Cleared does not hold source", () => {
     const plan = planOutlineMerge(all(), "g1", "g2")!;
     expect(planOutlineMergeRest(plan, sections({ key: "d1", nodes: [] }), "g1", "g2")).toEqual([]);
+  });
+});
+
+describe("addOutlineGroup, multi-section merge, and non-monotonic sortOrder", () => {
+  it("creates a section for empty outlines or missing directions instead of dropping or misplacing the new group", () => {
+    const g2 = parseOutlineAnswer({ sections: [{ key: "d2", nodes: [group("new-d2", 0, [], { direction_id: "d2" })] }] }).sections[0]!.nodes[0]!;
+    const fromEmpty = addOutlineGroup([], g2);
+    expect(fromEmpty).toHaveLength(1);
+    expect(fromEmpty[0]!.key).toBe("d2");
+    expect(fromEmpty[0]!.nodes.map((n) => n.id)).toEqual(["new-d2"]);
+
+    const existing = sections({ key: "d1", nodes: [group("g1", 0, [leaf("a", 0)])] });
+    const added = addOutlineGroup(existing, g2);
+    expect(added.map((s) => s.key)).toEqual(["d1", "d2"]);
+    expect(added[0]!.nodes.map((n) => n.id)).toEqual(["g1"]);
+    expect(added[1]!.nodes.map((n) => n.id)).toEqual(["new-d2"]);
+
+    // One-direction daily feed still appends into the first day section.
+    const dayFeed = sections({ key: "today", nodes: [group("g1", 0, [leaf("a", 0)])] });
+    const g1New = parseOutlineAnswer({ sections: [{ key: "d1", nodes: [group("new-d1", 0, [])] }] }).sections[0]!.nodes[0]!;
+    const addedDay = addOutlineGroup(dayFeed, g1New);
+    expect(addedDay).toHaveLength(1);
+    expect(addedDay[0]!.nodes.map((n) => n.id)).toEqual(["g1", "new-d1"]);
+  });
+
+  it("places merged children after all copies of target across sections", () => {
+    const days = sections(
+      { key: "today", nodes: [group("g2", 0, [leaf("t1", 0)])] },
+      { key: "yesterday", nodes: [group("g1", 0, [leaf("s1", 10)]), group("g2", 1, [leaf("y1", 5000)])] },
+    );
+    const plan = planOutlineMerge(days, "g1", "g2")!;
+    expect(plan.steps).toEqual([{ id: "s1", edit: { parentId: "g2", sortOrder: 5000 + OUTLINE_SORT_STEP } }]);
+
+    const cleared = sections({ key: "d1", nodes: [group("g1", 0, [leaf("z1", 1, { cleared_at: "2026-12-21T10:00:00Z" })])] });
+    const emptyPlan = planOutlineMerge(
+      sections(
+        { key: "today", nodes: [group("g2", 0, [leaf("t1", 0)])] },
+        { key: "yesterday", nodes: [group("g1", 0, []), group("g2", 1, [leaf("y1", 5000)])] },
+      ),
+      "g1",
+      "g2",
+    )!;
+    expect(planOutlineMergeRest(emptyPlan, cleared, "g1", "g2")).toEqual([
+      { id: "z1", edit: { parentId: "g2", sortOrder: 5000 + OUTLINE_SORT_STEP } },
+    ]);
+  });
+
+  it("renumbers non-monotonic siblings so hub ascending sortOrder always matches visual order", () => {
+    const nonMonotonic = sections({
+      key: "d1",
+      nodes: [group("g1", 2048, []), group("g3", 4096, []), group("g2", 0, [])],
+    });
+    const plan = planOutlineMove(nonMonotonic, "g3", { kind: "after", target: "g2" })!;
+    const after = plan.sections[0]!.nodes;
+    expect(after.map((n) => n.id)).toEqual(["g1", "g2", "g3"]);
+    for (let i = 1; i < after.length; i++) {
+      expect(after[i]!.sortOrder).toBeGreaterThan(after[i - 1]!.sortOrder);
+    }
+  });
+
+  it("maintains strict sortOrder consistency and section isolation under bounded seeded MBT moves and group adds", () => {
+    type Action =
+      | { kind: "move"; drag: string; target: string; pos: "before" | "after" }
+      | { kind: "add_group"; dir: "d1" | "d2"; sortOrder: number };
+
+    interface State {
+      sections: OutlineSection[];
+      nextId: number;
+    }
+
+    const collectTop = (secs: readonly OutlineSection[], dir: string): OutlineNode[] =>
+      secs.find((s) => s.key === dir)?.nodes ?? [];
+
+    const model: MbtModel<State, Action, { sections: OutlineSection[]; movedDir?: string }> = {
+      name: "outline-move-order-and-sections",
+      initial: () => ({
+        sections: sections({
+          key: "d1",
+          nodes: [group("g1", 2048, []), group("g2", 0, []), group("g3", 1024, [])],
+        }),
+        nextId: 4,
+      }),
+      actions: (state, rng) => {
+        const list: Action[] = [
+          { kind: "add_group", dir: rng.bool(0.5) ? "d1" : "d2", sortOrder: rng.pick([0, 512, 2048]) },
+        ];
+        for (const dir of ["d1", "d2"] as const) {
+          const nodes = collectTop(state.sections, dir);
+          if (nodes.length >= 2) {
+            const drag = rng.pick(nodes).id;
+            const others = nodes.filter((n) => n.id !== drag);
+            const target = rng.pick(others).id;
+            list.push({ kind: "move", drag, target, pos: rng.bool(0.5) ? "before" : "after" });
+          }
+        }
+        return list;
+      },
+      step: (state, action) => {
+        if (action.kind === "add_group") {
+          const id = `g${state.nextId}`;
+          const node = parseOutlineAnswer({
+            sections: [{ key: action.dir, nodes: [group(id, action.sortOrder, [], { direction_id: action.dir })] }],
+          }).sections[0]!.nodes[0]!;
+          const next = addOutlineGroup(state.sections, node);
+          return { state: { sections: next, nextId: state.nextId + 1 }, observed: { sections: next } };
+        }
+        const plan = planOutlineMove(state.sections, action.drag, { kind: action.pos, target: action.target });
+        if (!plan) return { state, observed: { sections: state.sections } };
+        const movedDir = locateOutlineNode(plan.sections, action.drag)?.node.directionId;
+        return { state: { ...state, sections: plan.sections }, observed: { sections: plan.sections, movedDir } };
+      },
+      invariants: ({ observed }) => {
+        const errors: string[] = [];
+        for (const sec of observed.sections) {
+          for (const node of sec.nodes) {
+            if (node.directionId !== sec.key) {
+              errors.push(`section ${sec.key} holds node ${node.id} of direction ${node.directionId}`);
+            }
+          }
+        }
+        if (observed.movedDir) {
+          const siblings = collectTop(observed.sections, observed.movedDir);
+          for (let i = 1; i < siblings.length; i++) {
+            if (siblings[i]!.sortOrder < siblings[i - 1]!.sortOrder) {
+              errors.push(`non-monotonic sortOrder in ${observed.movedDir}: ${siblings.map((n) => `${n.id}:${n.sortOrder}`).join(",")}`);
+              break;
+            }
+          }
+        }
+        return errors;
+      },
+    };
+
+    for (const seed of [11, 22, 33, 44, 55, 66, 77, 88]) {
+      const result = runMbt(model, seed, { steps: 20 });
+      expect(result.ok, result.violation?.invariant).toBe(true);
+    }
   });
 });

@@ -47,15 +47,10 @@ describe("Settings › Labs copy", () => {
     expect(copy.health_workspace_requires_health).toContain("›");
   });
 
-  it.each([
-    [en, "Off by default", "default assistant", "keeps"],
-    [zhHans, "默认关闭", "默认助手", "保留"],
-    [ja, "初期設定ではオフ", "既定のアシスタント", "保持"],
-  ] as const)("explains the strength trial's default, scope, activation, and rollback", (copy, off, scope, kept) => {
-    expect(copy.health_strength_atlas_hint).toContain(off);
-    expect(copy.health_strength_atlas_scope).toContain(scope);
-    expect(copy.health_strength_atlas_activation).not.toBe("");
-    expect(copy.health_strength_atlas_rollback).toContain(kept);
+  it.each(Object.entries(locales))("%s drops the graduated Health strength muscle maps Labs copy while keeping health_main_chat scope", (_language, copy) => {
+    const keys = Object.keys(copy);
+    expect(keys.some((key) => key.startsWith("health_strength_atlas_"))).toBe(false);
+    expect(copy.health_main_chat_scope.trim()).not.toBe("");
   });
 
   it("keeps settings-labs locale keys identical across en, ja, and zh-Hans", () => {

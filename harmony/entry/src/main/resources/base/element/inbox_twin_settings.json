@@ -1,0 +1,56 @@
+{
+  "string": [
+    {
+      "name": "inbox_twin_title",
+      "value": "Inbox AI Twin"
+    },
+    {
+      "name": "inbox_twin_switch_title",
+      "value": "AI twin"
+    },
+    {
+      "name": "inbox_twin_switch_footer",
+      "value": "Draft replies to new Inbox messages. Turning this off returns unfinished drafts to Needs You."
+    },
+    {
+      "name": "inbox_twin_auto_start_title",
+      "value": "Auto-start Agent"
+    },
+    {
+      "name": "inbox_twin_auto_start_footer",
+      "value": "When the AI twin proposes starting an Agent, start it after the wait time unless you act first."
+    },
+    {
+      "name": "inbox_twin_auto_start_off_footer",
+      "value": "Turn on the AI twin first."
+    },
+    {
+      "name": "inbox_twin_computer_section",
+      "value": "AI twin computer"
+    },
+    {
+      "name": "inbox_twin_computer_default",
+      "value": "Follow assistant default"
+    },
+    {
+      "name": "inbox_twin_unsupported",
+      "value": "Update your Persona server to see and change this setting."
+    },
+    {
+      "name": "inbox_twin_read_only",
+      "value": "This Persona server can only show the current setting."
+    },
+    {
+      "name": "inbox_twin_load_failed",
+      "value": "Couldn’t load the AI twin setting."
+    },
+    {
+      "name": "inbox_twin_save_failed",
+      "value": "Couldn’t save the AI twin setting. Try again."
+    },
+    {
+      "name": "phone_search_alias_inbox_twin",
+      "value": "inbox ai twin computer auto-start agent draft replies"
+    }
+  ]
+}

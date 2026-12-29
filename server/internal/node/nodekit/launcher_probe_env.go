@@ -201,7 +201,7 @@ func (e *fileEnv) forward(words []string, last bool) bool {
 	for name := range after {
 		after[name] = untouched
 	}
-	words = NormalizeWrapperEnv(words, shellcmd.AssignRe.MatchString)
+	words = shellcmd.NormalizeWrapperEnv(words, shellcmd.AssignRe.MatchString)
 	i, _ := shellcmd.CommandEnvironment(words, after)
 	execed := i > 0 && slices.Contains(words[:i], "exec")
 	program := ""

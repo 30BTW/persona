@@ -50,7 +50,7 @@ func (s *Service) agentsHighlightsAt(ctx context.Context, nowTime time.Time, now
 	currentDir := func(id string) bool {
 		return id != "" && id != cfg.Main && slices.Contains(cfg.Leaders, id)
 	}
-	titles, _ := s.conversationTitles()
+	titles, _ := s.titles.Snapshot()
 	dirNames := s.directionNames(ctx, cfg, titles, false)
 	sessionDirs := s.highlightsDirectionSessions(ctx, cfg, currentDir)
 	todosByID, activeTodoBySession := s.highlightsTodoIndex(ctx, nowTime)

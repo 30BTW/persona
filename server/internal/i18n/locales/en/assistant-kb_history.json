@@ -1,4 +1,9 @@
 {
+  "step_review": "The Knowledge History extension will organize this import. It receives temporary chat and message references, message times and positions, whether you sent or were mentioned in a message, page boundaries, import limits and retry status. Confirm this handoff before continuing.",
+  "step_confirmed": "The history handoff is confirmed. Your existing approval, progress and any stop are unchanged.",
+  "step_source_unavailable": "The handoff for {source} cannot be confirmed right now. Check the signed-in account and the import plan.",
+  "step_access": "History import paused. Check the extension’s isolation, the signed-in account and your approved plan. Progress is saved.",
+  "step_update": "Update Persona and the Knowledge History extension to continue. Progress is saved.",
   "stopped_title": "History import stopped",
   "stopped_body": "{source}: {reason}. Nothing more is read until you resume it; ask for its status first.",
   "off": "History import is off: set kb.history.enabled to true in manager.json and list the sources under kb.history.sources.",

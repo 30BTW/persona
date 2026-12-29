@@ -119,4 +119,58 @@ describe("chunk groups", () => {
     expect(() => groupOf({ ...windowsPlan, app: ["C:\\web\\src\\App.tsx"] }, windows)).toThrow(/C:\\web\\src\\App\.tsx is not a module of this build/);
     expect(groupOf(windowsPlan, windows).get("C:/web/src/lib/store.ts")).toBe("app-first");
   });
+
+  it("coalesces only self-contained exclusive lazy buckets so external pages and admin never import them", () => {
+    const modEdges: Record<string, { importedIds: string[]; importers?: string[]; dynamicallyImportedIds?: string[]; dynamicImporters?: string[] }> = {
+      "main": { importedIds: ["lib/boot", "modules/standalone"] },
+      "lib/boot": { importedIds: ["lib/shared"] },
+      "lib/shared": { importedIds: [] },
+      "admin": { importedIds: ["lib/shared", "shared/LoginHelper"] },
+      "sw": { importedIds: [] },
+      "fonts": { importedIds: [] },
+      "theme": { importedIds: [] },
+      "App": { importedIds: ["lib/store"], dynamicallyImportedIds: ["early/A", "early/B", "early/WithShared", "early/Heavy", "rare/R1", "rare/RShared", "views/Login"] },
+      "lib/store": { importedIds: [] },
+      "modules/standalone": { importedIds: [] },
+      "views/Palette": { importedIds: ["lib/store"], dynamicallyImportedIds: ["idle-target/Viewer"] },
+      "idle-target/Viewer": { importedIds: ["early/SharedWithIdle"] },
+      "views/Login": { importedIds: ["shared/LoginHelper"] },
+      "shared/LoginHelper": { importedIds: [], importers: ["views/Login", "admin", "early/WithShared", "rare/RShared"] },
+      "early/SharedWithIdle": { importedIds: [], importers: ["idle-target/Viewer"], dynamicImporters: ["App"] },
+      "early/A": { importedIds: ["early/a-helper", "lib/store"], dynamicImporters: ["App"] },
+      "early/a-helper": { importedIds: [], importers: ["early/A"] },
+      "early/B": { importedIds: ["lib/store"], dynamicImporters: ["App"] },
+      "early/WithShared": { importedIds: ["shared/LoginHelper"], dynamicImporters: ["App"] },
+      "early/Heavy": { importedIds: ["early/heavy-dep"], dynamicImporters: ["App"] },
+      "early/heavy-dep": { importedIds: [], importers: ["early/Heavy"] },
+      "rare/R1": { importedIds: ["rare/r1-helper", "lib/store"], dynamicImporters: ["App"] },
+      "rare/r1-helper": { importedIds: [], importers: ["rare/R1"] },
+      "rare/RShared": { importedIds: ["shared/LoginHelper"], dynamicImporters: ["App"] },
+    };
+    const g: ModuleGraph = { getModuleInfo: (id) => modEdges[id] ?? null };
+    const groups = groupOf({
+      ...plan,
+      coalesced: {
+        "chat-early": { roots: ["early/A", "early/B", "early/WithShared", "early/SharedWithIdle"], excludeRoots: ["early/Heavy"] },
+        "chat-rare": { roots: ["rare/R1", "rare/RShared"], excludeRoots: ["early/A", "early/B"] },
+      },
+    }, g);
+
+    // Self-contained exclusive leaves and their exclusive helpers coalesce cleanly
+    expect(groups.get("early/A")).toBe("chat-early");
+    expect(groups.get("early/a-helper")).toBe("chat-early");
+    expect(groups.get("early/B")).toBe("chat-early");
+    expect(groups.get("rare/R1")).toBe("chat-rare");
+    expect(groups.get("rare/r1-helper")).toBe("chat-rare");
+    // Already in app-first stays in app-first
+    expect(groups.get("lib/store")).toBe("app-first");
+    // Shared helper imported by Login/admin stays out, AND roots depending on it stay out so buckets stay self-contained
+    expect(groups.has("shared/LoginHelper")).toBe(false);
+    expect(groups.has("early/WithShared")).toBe(false);
+    expect(groups.has("rare/RShared")).toBe(false);
+    // Excluded heavy root & idle-dynamic shared module stay out
+    expect(groups.has("early/Heavy")).toBe(false);
+    expect(groups.has("early/heavy-dep")).toBe(false);
+    expect(groups.has("early/SharedWithIdle")).toBe(false);
+  });
 });

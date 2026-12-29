@@ -299,7 +299,7 @@ var Renderer = class {
   pendingEffects = 0;
   pendingLoads = /* @__PURE__ */ new Set();
   dirtyLoads = /* @__PURE__ */ new Set();
-  loadFailed = false;
+  failedLoads = /* @__PURE__ */ new Set();
   readiness;
   readinessGuard;
   limits;
@@ -370,8 +370,9 @@ var Renderer = class {
       ancestors.add(value);
       try {
         if (Array.isArray(value)) {
-          if (value.length > this.limits.props - propCount) throw new Error("UI prop limit exceeded");
-          return Array.from(value, (item, index) => lower(item, key, depth + 1, ancestors, pathPart(slot, "array", String(index))));
+          const length = value.length;
+          if (length > this.limits.props - propCount) throw new Error("UI prop limit exceeded");
+          return Array.from({ length }, (_, index) => lower(value[index], key, depth + 1, ancestors, pathPart(slot, "array", String(index))));
         }
         if (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null) throw new Error("native props must be plain JSON");
         if (elementTag in value) throw new Error("unsupported native prop");
@@ -395,16 +396,18 @@ var Renderer = class {
       if (depth > this.limits.depth) throw new Error("UI depth limit exceeded");
       if (node === null || node === void 0 || node === false) return [];
       if (Array.isArray(node)) {
-        if (node.length > this.limits.props - traversalCount) throw new Error("UI prop limit exceeded: child traversal limit");
+        const length = node.length;
+        if (length > this.limits.props - traversalCount) throw new Error("UI prop limit exceeded: child traversal limit");
+        const children2 = Array.from({ length }, (_, index) => node[index]);
         const siblingKeys = /* @__PURE__ */ new Set();
-        for (const child of node) {
+        for (const child of children2) {
           if (child && !Array.isArray(child) && child.type !== Fragment) {
             if (!child.key || siblingKeys.has(child.key)) throw new Error("missing or duplicate sibling key");
             siblingKeys.add(child.key);
           }
         }
         const items = [];
-        for (const child of node) items.push(...resolve(child, parent, depth + 1));
+        for (const child of children2) items.push(...resolve(child, parent, depth + 1));
         return items;
       }
       const element = node;
@@ -460,6 +463,7 @@ var Renderer = class {
       } else out = lower(props, key, depth + 1, /* @__PURE__ */ new Set(), JSON.stringify([identity, kind]));
       return [{ kind: "component", key, value: { ...out, type: kind, key } }];
     };
+    let published;
     try {
       const roots = resolve(this.tree, "", 0);
       if (roots.length !== 1 || roots[0].kind !== "view") throw new Error("one native View root is required");
@@ -473,6 +477,7 @@ var Renderer = class {
       for (const [controller, id2] of this.activeEvents) if (!registrations.has(id2)) controller.abort();
       for (const instance of this.instances.values()) for (const hook2 of instance.hooks) {
         if (hook2.kind === "effect") {
+          if (!hook2.snapshot || hook2.changed) this.failedLoads.delete(hook2);
           if (hook2.snapshot && hook2.changed) this.dirtyLoads.add(hook2);
           else this.dirtyLoads.delete(hook2);
           if (hook2.changed) hook2.stop?.();
@@ -481,21 +486,22 @@ var Renderer = class {
       this.registrations = registrations;
       this.callbackIDs = new Map([...registrations].map(([id2, registration]) => [registration.identity, id2]));
       this.nativeNodes = nativeNodes;
-      const published = this.snapshot = freeze(snapshot);
-      try {
-        this.options.onRender?.(published);
-      } catch (error) {
-        this.report(error);
-      }
-      this.commitEffects();
-      return published;
+      published = this.snapshot = freeze(snapshot);
     } catch (error) {
       this.dispose();
       throw error;
     } finally {
       this.rendering = false;
-      this.readiness?.();
     }
+    const visibility = this.visibility;
+    try {
+      this.options.onRender?.(published);
+    } catch (error) {
+      this.report(error);
+    }
+    if (this.snapshot === published && this.visibility === visibility) this.commitEffects();
+    this.readiness?.();
+    return published;
   }
   /** Read the latest immutable snapshot without triggering rendering or advancing its version. */
   current() {
@@ -559,7 +565,7 @@ var Renderer = class {
         }
         if (drains > workLimit) throw new Error("snapshot readiness work limit");
         check();
-        if (this.loadFailed) throw new Error("snapshot loading effect failed");
+        if (this.failedLoads.size) throw new Error("snapshot loading effect failed");
         if (!this.pendingLoads.size && !this.dirtyLoads.size && !this.scheduled && !this.activeEvents.size) return this.current();
         if (this.scheduled) continue;
         await waiting;
@@ -594,9 +600,11 @@ var Renderer = class {
     this.readiness?.();
   }
   commitEffects() {
+    const visibility = this.visibility;
+    const snapshot = this.snapshot;
     for (const instance of this.instances.values()) {
       for (const hook2 of instance.hooks) {
-        if (this.disposed || this.suspended) return;
+        if (this.disposed || this.suspended || this.visibility !== visibility || this.snapshot !== snapshot) return;
         if (hook2.kind === "effect" && hook2.changed) this.runEffect(hook2);
       }
     }
@@ -608,6 +616,7 @@ var Renderer = class {
     }
     hook2.changed = false;
     this.dirtyLoads.delete(hook2);
+    this.failedLoads.delete(hook2);
     const snapshot = hook2.snapshot;
     const controller = new AbortController();
     let cleanup;
@@ -639,7 +648,7 @@ var Renderer = class {
       if (stopped) clean();
     };
     const failed = (error) => {
-      if (snapshot && !controller.signal.aborted) this.loadFailed = true;
+      if (snapshot && !controller.signal.aborted) this.failedLoads.add(hook2);
       stop();
       this.report(error);
     };
@@ -676,6 +685,7 @@ var Renderer = class {
     instance.active = false;
     for (const hook2 of instance.hooks) if (hook2.kind === "effect") {
       this.dirtyLoads.delete(hook2);
+      this.failedLoads.delete(hook2);
       hook2.stop?.();
     }
   }
@@ -732,17 +742,18 @@ var Renderer = class {
         return this.options.transformResult ? this.options.transformResult(value) : value;
       }).finally(() => {
         if (invoked && this.snapshot && this.snapshot.version >= 9007199254740991) this.dispose();
-        if (invoked && this.snapshot && !this.disposed) {
+        const notify = invoked && this.snapshot && !this.disposed;
+        if (notify) {
           this.snapshot = freeze({ ...this.snapshot, version: this.snapshot.version + 1 });
-          if (!this.suspended) {
-            try {
-              this.options.onRender?.(this.snapshot);
-            } catch (error) {
-              this.report(error);
-            }
-          }
         }
         this.activeEvents.delete(controller);
+        if (notify && !this.suspended && this.snapshot) {
+          try {
+            this.options.onRender?.(this.snapshot);
+          } catch (error) {
+            this.report(error);
+          }
+        }
         this.readiness?.();
       });
       this.receipts.set(saved.eventId, { fingerprint, result });
@@ -766,8 +777,9 @@ var Renderer = class {
       ancestors.add(item);
       try {
         if (Array.isArray(item)) {
-          if (item.length > this.limits.props - count) throw new Error("UI event value limit exceeded");
-          return Array.from(item, (child) => copy(child, depth + 1));
+          const length = item.length;
+          if (length > this.limits.props - count) throw new Error("UI event value limit exceeded");
+          return Array.from({ length }, (_, index) => copy(item[index], depth + 1));
         }
         if (Object.getPrototypeOf(item) !== Object.prototype && Object.getPrototypeOf(item) !== null) throw new Error("UI event values must be plain JSON");
         const keys = [];
@@ -789,7 +801,7 @@ var Renderer = class {
     if (this.disposed || this.suspended) return;
     this.suspended = true;
     this.visibility++;
-    this.loadFailed = false;
+    this.failedLoads.clear();
     this.readiness?.();
     this.scheduled = false;
     ++this.ticket;
@@ -802,13 +814,14 @@ var Renderer = class {
   }
   /** Publish a new full snapshot before effects/timers restart. Never replay a stale callback table. */
   resume() {
-    if (this.disposed || !this.suspended) throw new Error("renderer cannot resume");
+    if (this.disposed || !this.suspended || this.rendering) throw new Error("renderer cannot resume");
     this.suspended = false;
     return this.render();
   }
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.failedLoads.clear();
     this.readiness?.();
     this.scheduled = false;
     ++this.ticket;
@@ -857,7 +870,7 @@ function withExactParams(handler) {
 }
 
 // persona-extension.json
-var persona_extension_default = { manifest_version: 1, id: "podcasts", name: "Podcasts \u64AD\u5BA2", version: "0.1.8", icon: "assets/icon.png", description: "\u641C\u7D22\u516C\u5F00\u64AD\u5BA2\uFF0C\u67E5\u770B\u8282\u76EE\u548C\u8FD1\u671F\u5355\u96C6\uFF0C\u628A\u60F3\u542C\u7684\u8282\u76EE\u4FDD\u5B58\u5230\u672C\u5730\u6536\u542C\u6E05\u5355\u3002\u901A\u8FC7 Apple \u516C\u5F00\u76EE\u5F55\u83B7\u53D6\u5143\u6570\u636E\uFF0C\u65E0\u9700\u8D26\u53F7\uFF1B\u4E0D\u4E0B\u8F7D\u5A92\u4F53\uFF0C\u4E0D\u63A7\u5236\u64AD\u653E\u3002", publisher: "nwverse", homepage: "https://github.com/nwverse/persona-extensions/blob/main/extensions/podcasts/README.md", tags: ["\u64AD\u5BA2", "\u5355\u96C6", "\u6536\u542C\u6E05\u5355", "Apple Podcasts"], engines: { persona: ">=202611101800", extension_protocol: 1 }, runtime: { mode: "deno", source: { entry: "src/index.ts", bundle: "build/podcasts.mjs", sha256: "" } }, contributes: { connectors: [{ id: "podcasts", name: "Podcasts", capabilities: ["status", "tools"], hosts: ["itunes.apple.com"], agent_tools: ["podcasts_*"] }], ui: [{ id: "podcasts", title: "\u53D1\u73B0\u64AD\u5BA2", placement: "nav_page", icon: "music" }] }, permissions: { network: ["itunes.apple.com"], storage: { keys: ["subscriptions"] } } };
+var persona_extension_default = { manifest_version: 1, id: "podcasts", name: "Podcasts \u64AD\u5BA2", version: "0.2.0", icon: "assets/icon.png", description: "\u641C\u7D22\u516C\u5F00\u64AD\u5BA2\uFF0C\u67E5\u770B\u8282\u76EE\u548C\u8FD1\u671F\u5355\u96C6\uFF0C\u628A\u60F3\u542C\u7684\u8282\u76EE\u4FDD\u5B58\u5230\u672C\u5730\u6536\u542C\u6E05\u5355\uFF0C\u53EF\u6309\u5173\u952E\u8BCD\u7B5B\u9009\u5E76\u5BFC\u51FA OPML 2.0\uFF0C\u4E5F\u53EF\u8BA9\u52A9\u624B\u53EA\u8BFB\u67E5\u8BE2\u672C\u5730\u542C\u5355\u3002\u901A\u8FC7 Apple \u516C\u5F00\u76EE\u5F55\u83B7\u53D6\u5143\u6570\u636E\uFF0C\u65E0\u9700\u8D26\u53F7\uFF1B\u4E0D\u4E0B\u8F7D\u5A92\u4F53\uFF0C\u4E0D\u63A7\u5236\u64AD\u653E\u3002", publisher: "nwverse", homepage: "https://github.com/nwverse/persona-extensions/blob/main/extensions/podcasts/README.md", tags: ["\u64AD\u5BA2", "\u5355\u96C6", "\u6536\u542C\u6E05\u5355", "Apple Podcasts"], engines: { persona: ">=202611101800", extension_protocol: 1 }, runtime: { mode: "deno", source: { entry: "src/index.ts", bundle: "build/podcasts.mjs", sha256: "" } }, contributes: { connectors: [{ id: "podcasts", name: "Podcasts", capabilities: ["status", "tools"], hosts: ["itunes.apple.com"], agent_tools: ["podcasts_*"] }], ui: [{ id: "podcasts", title: "\u53D1\u73B0\u64AD\u5BA2", placement: "nav_page", icon: "music" }] }, permissions: { network: ["itunes.apple.com"], storage: { keys: ["subscriptions"] } } };
 
 // src/model.ts
 var limits = Object.freeze({ request: 12e3, page: 18e3, tool: 18e3, response: 2 << 20, fresh: 15 * 6e4, cache: 48, cacheBytes: 2 << 20, gap: 350 });
@@ -948,6 +961,66 @@ function queryText(value) {
   const text2 = plain(value);
   if (!text2 || Array.from(text2).length > 200 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(value)) throw new ReadError("invalid");
   return text2;
+}
+var FILTER_MAX = 120;
+var OPML_MAX = 2e3;
+var xmlIllegal = /[\p{Cc}\p{Cf}\ud800-\udfff\ufffe\uffff]/gu;
+var utf8 = new TextEncoder();
+function cleanFilter(value) {
+  const cleaned = plain(value.replace(/[\ud800-\udfff]/gu, "").replace(/[\t\n\r]/gu, " ").replace(/[\p{Cc}\p{Cf}]/gu, ""));
+  return Array.from(cleaned).slice(0, FILTER_MAX).join("").trimEnd();
+}
+function filterArg(value) {
+  if (value == null) return "";
+  if (typeof value !== "string") throw new ReadError("invalid");
+  return cleanFilter(value);
+}
+function matchesShow(show, query, genre = "") {
+  const q = query.toLowerCase(), g = genre.toLowerCase();
+  if (g && !show.genre.toLowerCase().includes(g)) return false;
+  if (!q) return true;
+  return show.title.toLowerCase().includes(q) || show.publisher.toLowerCase().includes(q) || show.genre.toLowerCase().includes(q);
+}
+function httpsURL(value, most = 2048) {
+  if (typeof value !== "string" || !value || value.length > most) return void 0;
+  if (/[\u0000-\u0020\u007f-\u009f]/u.test(value)) return void 0;
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    return void 0;
+  }
+  if (url.protocol !== "https:" || url.username || url.password || url.port) return void 0;
+  return url.toString();
+}
+function xmlAttribute(value) {
+  return value.replace(xmlIllegal, "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+}
+function buildOPML(shows, title = "Podcasts") {
+  const head = `<?xml version="1.0" encoding="UTF-8"?><opml version="2.0"><head><title>${xmlAttribute(Array.from(plain(title)).slice(0, 80).join(""))}</title></head><body>`;
+  const tail = "</body></opml>";
+  const fits = (text2) => Array.from(text2).length <= OPML_MAX && utf8.encode(text2).byteLength <= OPML_MAX;
+  const exportable = [];
+  let skipped = 0;
+  for (const show of shows) {
+    const xmlUrl = httpsURL(show.feedURL), htmlUrl = httpsURL(show.url);
+    if (!xmlUrl || !htmlUrl) {
+      skipped++;
+      continue;
+    }
+    const name = xmlAttribute(clip(plain(show.title), 300));
+    exportable.push(`<outline type="rss" text="${name}" title="${name}" xmlUrl="${xmlAttribute(xmlUrl)}" htmlUrl="${xmlAttribute(htmlUrl)}"/>`);
+  }
+  let body = "", included = 0, truncated = false;
+  for (const outline of exportable) {
+    if (!fits(head + body + outline + tail)) {
+      truncated = true;
+      break;
+    }
+    body += outline;
+    included++;
+  }
+  return { xml: head + body + tail, total: shows.length, included, skipped, truncated };
 }
 function searchPath(query, limit2 = 20) {
   if (!Number.isSafeInteger(limit2) || limit2 < 1 || limit2 > 30) throw new ReadError("invalid");
@@ -1081,7 +1154,30 @@ var en_default = {
   network: "The podcast directory could not be reached.",
   http: "The directory returned HTTP {0}.",
   storage: "Your listening list is unavailable. No change was made.",
-  storageUnavailable: "Listening-list storage needs a current Persona hub with installation-owned storage enabled."
+  storageUnavailable: "Listening-list storage needs a current Persona hub with installation-owned storage enabled.",
+  libraryFilterLabel: "Filter listening list",
+  libraryFilterHint: "Show, publisher or category",
+  libraryFilterAction: "Search",
+  libraryClearAction: "Clear",
+  libraryMatchCount: "Matching {matched} of {total} shows",
+  libraryNoMatches: "No saved shows match. Try another name, publisher or category.",
+  opmlShow: "Show OPML export",
+  opmlHide: "Hide OPML export",
+  opmlExport: "OPML 2.0 export",
+  opmlTitle: "Podcasts",
+  opmlHint: "Copy the OPML 2.0 text below to import this listening list into another podcast player.",
+  opmlCount: "Included {included} of {total} shows.",
+  opmlSkipped: "Not included: {count} without a public RSS link.",
+  opmlTruncated: "The OPML text reached the 2000-character display limit; only the first shows are included.",
+  toolSubscriptions: "Read the local listening list of saved podcasts. Optionally filter by show name, publisher or category, and by category. This tool reads local storage only and never uses the network.",
+  subQuery: "Filter by show name, publisher or category, case-insensitive, up to 120 characters",
+  subGenre: "Filter by category, case-insensitive, up to 120 characters",
+  subLimit: "Maximum shows to return, from 1 to 50 (default 50)",
+  subEmpty: "Your listening list is empty. Save a show from Discover to keep it here.",
+  subNoMatches: "No saved shows match these filters.",
+  subTotal: "Listening list \xB7 {total} shows",
+  subMatched: "Listening list \xB7 {matched} of {total} shows match",
+  subShowing: "Showing the first {shown} of {matched} matching shows."
 };
 
 // src/locales/zh-Hans.json
@@ -1129,12 +1225,35 @@ var zh_Hans_default = {
   network: "\u6682\u65F6\u65E0\u6CD5\u8FDE\u63A5\u64AD\u5BA2\u76EE\u5F55\u3002",
   http: "\u76EE\u5F55\u8FD4\u56DE HTTP {0}\u3002",
   storage: "\u6536\u542C\u6E05\u5355\u6682\u65F6\u4E0D\u53EF\u7528\uFF0C\u6CA1\u6709\u4F5C\u51FA\u4FEE\u6539\u3002",
-  storageUnavailable: "\u6536\u542C\u6E05\u5355\u9700\u8981\u652F\u6301\u6269\u5C55\u79C1\u6709\u5B58\u50A8\u7684\u65B0\u7248 Persona hub\uFF0C\u5E76\u6388\u4E88\u76F8\u5E94\u5B58\u50A8\u6743\u9650\u3002"
+  storageUnavailable: "\u6536\u542C\u6E05\u5355\u9700\u8981\u652F\u6301\u6269\u5C55\u79C1\u6709\u5B58\u50A8\u7684\u65B0\u7248 Persona hub\uFF0C\u5E76\u6388\u4E88\u76F8\u5E94\u5B58\u50A8\u6743\u9650\u3002",
+  libraryFilterLabel: "\u7B5B\u9009\u6536\u542C\u6E05\u5355",
+  libraryFilterHint: "\u8282\u76EE\u540D\u3001\u4E3B\u64AD\u6216\u5206\u7C7B",
+  libraryFilterAction: "\u641C\u7D22",
+  libraryClearAction: "\u6E05\u9664",
+  libraryMatchCount: "\u5339\u914D {matched} / \u5171 {total} \u6863",
+  libraryNoMatches: "\u6CA1\u6709\u5339\u914D\u7684\u8282\u76EE\uFF0C\u6362\u4E2A\u8282\u76EE\u540D\u3001\u4E3B\u64AD\u6216\u5206\u7C7B\u8BD5\u8BD5\u3002",
+  opmlShow: "\u663E\u793A OPML \u5BFC\u51FA",
+  opmlHide: "\u6536\u8D77 OPML \u5BFC\u51FA",
+  opmlExport: "OPML 2.0 \u5BFC\u51FA",
+  opmlTitle: "\u64AD\u5BA2",
+  opmlHint: "\u590D\u5236\u4E0B\u9762\u7684 OPML 2.0 \u6587\u672C\uFF0C\u53EF\u628A\u6536\u542C\u6E05\u5355\u5BFC\u5165\u5176\u4ED6\u64AD\u5BA2\u64AD\u653E\u5668\u3002",
+  opmlCount: "\u5DF2\u5305\u542B {included} / {total} \u6863\u8282\u76EE\u3002",
+  opmlSkipped: "\u672A\u5305\u542B {count} \u6863\u6CA1\u6709\u516C\u5F00 RSS \u94FE\u63A5\u7684\u8282\u76EE\u3002",
+  opmlTruncated: "OPML \u6587\u672C\u8FBE\u5230 2000 \u5B57\u7B26\u663E\u793A\u4E0A\u9650\uFF0C\u53EA\u5305\u542B\u524D\u9762\u7684\u8282\u76EE\u3002",
+  toolSubscriptions: "\u8BFB\u53D6\u672C\u5730\u4FDD\u5B58\u7684\u64AD\u5BA2\u6536\u542C\u6E05\u5355\uFF0C\u53EF\u6309\u8282\u76EE\u540D\u3001\u4E3B\u64AD\u6216\u5206\u7C7B\u7B5B\u9009\uFF0C\u4E5F\u53EF\u6309\u5206\u7C7B\u7B5B\u9009\u3002\u53EA\u8BFB\u53D6\u672C\u5730\u5B58\u50A8\uFF0C\u4E0D\u8054\u7F51\u3002",
+  subQuery: "\u6309\u8282\u76EE\u540D\u3001\u4E3B\u64AD\u6216\u5206\u7C7B\u7B5B\u9009\uFF0C\u4E0D\u533A\u5206\u5927\u5C0F\u5199\uFF0C\u6700\u591A 120 \u4E2A\u5B57\u7B26",
+  subGenre: "\u6309\u5206\u7C7B\u7B5B\u9009\uFF0C\u4E0D\u533A\u5206\u5927\u5C0F\u5199\uFF0C\u6700\u591A 120 \u4E2A\u5B57\u7B26",
+  subLimit: "\u6700\u591A\u8FD4\u56DE\u591A\u5C11\u6863\u8282\u76EE\uFF0C1 \u5230 50\uFF0C\u9ED8\u8BA4 50",
+  subEmpty: "\u6536\u542C\u6E05\u5355\u8FD8\u662F\u7A7A\u7684\u3002\u5728\u300C\u53D1\u73B0\u64AD\u5BA2\u300D\u91CC\u4FDD\u5B58\u8282\u76EE\u540E\u4F1A\u51FA\u73B0\u5728\u8FD9\u91CC\u3002",
+  subNoMatches: "\u6536\u542C\u6E05\u5355\u91CC\u6CA1\u6709\u5339\u914D\u7684\u8282\u76EE\u3002",
+  subTotal: "\u6536\u542C\u6E05\u5355 \xB7 \u5171 {total} \u6863\u8282\u76EE",
+  subMatched: "\u6536\u542C\u6E05\u5355 \xB7 \u5339\u914D {matched} / \u5171 {total} \u6863\u8282\u76EE",
+  subShowing: "\u53EA\u663E\u793A\u524D {shown} \u6863\uFF08\u5171\u5339\u914D {matched} \u6863\uFF09\u3002"
 };
 
 // src/locales/ja.json
 var ja_default = {
-  account: "Apple \u516C\u958B\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA \xB7 \u30A2\u30AB\u30A6\u30F3\u30C8\u4E0D\u8981",
+  account: "Apple\u516C\u958B\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA \xB7 \u30A2\u30AB\u30A6\u30F3\u30C8\u4E0D\u8981",
   discover: "\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u3092\u63A2\u3059",
   library: "\u518D\u751F\u30EA\u30B9\u30C8",
   search: "\u756A\u7D44\u3092\u691C\u7D22",
@@ -1143,7 +1262,7 @@ var ja_default = {
   results: "\u300C{query}\u300D\u306E\u691C\u7D22\u7D50\u679C",
   empty: "\u756A\u7D44\u304C\u898B\u3064\u304B\u308A\u307E\u305B\u3093\u3002\u5225\u306E\u540D\u524D\u3084\u8A71\u984C\u3092\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
   episodes: "\u6700\u8FD1\u306E\u30A8\u30D4\u30BD\u30FC\u30C9",
-  episodeCount: "\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306B {count} \u4EF6\u306E\u30A8\u30D4\u30BD\u30FC\u30C9",
+  episodeCount: "\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306B{count}\u4EF6\u306E\u30A8\u30D4\u30BD\u30FC\u30C9",
   noEpisodes: "\u6700\u8FD1\u306E\u30A8\u30D4\u30BD\u30FC\u30C9\u306F\u307E\u3060\u3042\u308A\u307E\u305B\u3093\u3002",
   back: "\u691C\u7D22\u7D50\u679C\u306B\u623B\u308B",
   backDiscover: "\u898B\u3064\u3051\u308B",
@@ -1153,31 +1272,54 @@ var ja_default = {
   savedMessage: "\u518D\u751F\u30EA\u30B9\u30C8\u306B\u4FDD\u5B58\u3057\u307E\u3057\u305F\u3002",
   removedMessage: "\u518D\u751F\u30EA\u30B9\u30C8\u304B\u3089\u524A\u9664\u3057\u307E\u3057\u305F\u3002",
   libraryEmpty: "\u6C17\u306B\u306A\u308B\u756A\u7D44\u3092\u4FDD\u5B58\u3059\u308B\u3068\u3001\u3053\u3053\u304B\u3089\u518D\u958B\u3067\u304D\u307E\u3059\u3002",
-  libraryHint: "\u30EA\u30B9\u30C8\u306F\u3053\u306E Persona \u30A4\u30F3\u30B9\u30C8\u30FC\u30EB\u306B\u306E\u307F\u4FDD\u5B58\u3055\u308C\u307E\u3059\u3002Apple Podcasts \u3067\u8CFC\u8AAD\u3057\u305F\u308A\u3001\u30A8\u30D4\u30BD\u30FC\u30C9\u3092\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9\u3057\u305F\u308A\u3057\u307E\u305B\u3093\u3002",
-  openShow: "Apple Podcasts \u3067\u958B\u304F",
-  openFeed: "\u914D\u4FE1\u8005\u306E RSS \u30D5\u30A3\u30FC\u30C9\u3092\u958B\u304F",
+  libraryHint: "\u30EA\u30B9\u30C8\u306F\u3053\u306EPersona\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB\u306B\u306E\u307F\u4FDD\u5B58\u3055\u308C\u307E\u3059\u3002Apple Podcasts\u3067\u8CFC\u8AAD\u3057\u305F\u308A\u3001\u30A8\u30D4\u30BD\u30FC\u30C9\u3092\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9\u3057\u305F\u308A\u3057\u307E\u305B\u3093\u3002",
+  openShow: "Apple Podcasts\u3067\u958B\u304F",
+  openFeed: "\u914D\u4FE1\u8005\u306ERSS\u30D5\u30A3\u30FC\u30C9\u3092\u958B\u304F",
   feedHint: "\u30D5\u30A3\u30FC\u30C9\u306F\u914D\u4FE1\u8005\u304C\u63D0\u4F9B\u3057\u3066\u3044\u307E\u3059\u3002\u4FE1\u983C\u3067\u304D\u308B\u3053\u3068\u3092\u78BA\u8A8D\u3057\u3001\u666E\u6BB5\u306E\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30D7\u30EC\u30FC\u30E4\u30FC\u306B\u8FFD\u52A0\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
   refresh: "\u66F4\u65B0",
   retry: "\u518D\u8A66\u884C",
   loading: "\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3092\u8AAD\u307F\u8FBC\u3093\u3067\u3044\u307E\u3059\u2026",
   unknownDate: "\u65E5\u4ED8\u306A\u3057",
-  minutes: "{count} \u5206",
-  readAt: "\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u53D6\u5F97\u65E5\u6642 {at}",
-  attribution: "\u756A\u7D44\u3068\u30A8\u30D4\u30BD\u30FC\u30C9\u306E\u30E1\u30BF\u30C7\u30FC\u30BF\u306F Apple \u516C\u958B\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u304B\u3089\u53D6\u5F97\u3057\u307E\u3059\u3002Persona \u306F\u97F3\u58F0\u3092\u30DB\u30B9\u30C8\u307E\u305F\u306F\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9\u3057\u307E\u305B\u3093\u3002",
-  toolSearch: "Apple \u516C\u958B\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3067\u3001\u756A\u7D44\u540D\u3001\u914D\u4FE1\u8005\u3001\u8A71\u984C\u304B\u3089\u756A\u7D44\u3092\u691C\u7D22\u3057\u307E\u3059\u3002",
-  toolEpisodes: "\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u306E\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA ID \u3092\u4F7F\u3044\u3001\u6700\u8FD1\u306E\u30A8\u30D4\u30BD\u30FC\u30C9\u306E\u30BF\u30A4\u30C8\u30EB\u3001\u65E5\u4ED8\u3001\u9577\u3055\u3001\u8AAC\u660E\u3092\u8AAD\u307F\u307E\u3059\u3002",
+  minutes: "{count}\u5206",
+  readAt: "\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u53D6\u5F97\u65E5\u6642{at}",
+  attribution: "\u756A\u7D44\u3068\u30A8\u30D4\u30BD\u30FC\u30C9\u306E\u30E1\u30BF\u30C7\u30FC\u30BF\u306FApple\u516C\u958B\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u304B\u3089\u53D6\u5F97\u3057\u307E\u3059\u3002Persona\u306F\u97F3\u58F0\u3092\u30DB\u30B9\u30C8\u307E\u305F\u306F\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9\u3057\u307E\u305B\u3093\u3002",
+  toolSearch: "Apple\u516C\u958B\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3067\u3001\u756A\u7D44\u540D\u3001\u914D\u4FE1\u8005\u3001\u8A71\u984C\u304B\u3089\u756A\u7D44\u3092\u691C\u7D22\u3057\u307E\u3059\u3002",
+  toolEpisodes: "\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u306E\u30C7\u30A3\u30EC\u30AF\u30C8\u30EAID\u3092\u4F7F\u3044\u3001\u6700\u8FD1\u306E\u30A8\u30D4\u30BD\u30FC\u30C9\u306E\u30BF\u30A4\u30C8\u30EB\u3001\u65E5\u4ED8\u3001\u9577\u3055\u3001\u8AAC\u660E\u3092\u8AAD\u307F\u307E\u3059\u3002",
   query: "\u756A\u7D44\u3001\u914D\u4FE1\u8005\u3001\u8A71\u984C",
   limit: "\u6700\u5927\u7D50\u679C\u6570\uFF081\uFF5E30\uFF09",
-  show: "podcasts_search \u304C\u8FD4\u3059 Apple \u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u306E\u6570\u5024\u30B3\u30EC\u30AF\u30B7\u30E7\u30F3 ID",
-  invalid: "\u691C\u7D22\u8A9E\u307E\u305F\u306F\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8 ID \u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
+  show: "podcasts_search\u304C\u8FD4\u3059Apple\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u306E\u6570\u5024\u30B3\u30EC\u30AF\u30B7\u30E7\u30F3ID",
+  invalid: "\u691C\u7D22\u8A9E\u307E\u305F\u306F\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8ID\u3092\u78BA\u8A8D\u3057\u3066\u304F\u3060\u3055\u3044\u3002",
   bad_answer: "\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u5FDC\u7B54\u304C\u4E0D\u5B8C\u5168\u304B\u3001\u5F62\u5F0F\u304C\u4E0D\u6B63\u3067\u3059\u3002",
   not_found: "\u3053\u306E\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u306F\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306B\u3042\u308A\u307E\u305B\u3093\u3002",
   rate_limited: "\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u304C\u6DF7\u96D1\u3057\u3066\u3044\u307E\u3059\u3002\u3057\u3070\u3089\u304F\u3057\u3066\u304B\u3089\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
   slow: "\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306E\u5FDC\u7B54\u304C\u30BF\u30A4\u30E0\u30A2\u30A6\u30C8\u3057\u307E\u3057\u305F\u3002",
   network: "\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u306B\u63A5\u7D9A\u3067\u304D\u307E\u305B\u3093\u3002",
-  http: "\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u304C HTTP {0} \u3092\u8FD4\u3057\u307E\u3057\u305F\u3002",
+  http: "\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u304CHTTP {0}\u3092\u8FD4\u3057\u307E\u3057\u305F\u3002",
   storage: "\u518D\u751F\u30EA\u30B9\u30C8\u3092\u5229\u7528\u3067\u304D\u306A\u3044\u305F\u3081\u3001\u5909\u66F4\u3057\u307E\u305B\u3093\u3067\u3057\u305F\u3002",
-  storageUnavailable: "\u518D\u751F\u30EA\u30B9\u30C8\u306B\u306F\u3001\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB\u5C02\u7528\u30B9\u30C8\u30EC\u30FC\u30B8\u3092\u5099\u3048\u305F\u6700\u65B0\u306E Persona hub \u3068\u3001\u305D\u306E\u6A29\u9650\u304C\u5FC5\u8981\u3067\u3059\u3002"
+  storageUnavailable: "\u518D\u751F\u30EA\u30B9\u30C8\u306B\u306F\u3001\u30A4\u30F3\u30B9\u30C8\u30FC\u30EB\u5C02\u7528\u30B9\u30C8\u30EC\u30FC\u30B8\u3092\u5099\u3048\u305F\u6700\u65B0\u306EPersona hub\u3068\u3001\u305D\u306E\u6A29\u9650\u304C\u5FC5\u8981\u3067\u3059\u3002",
+  libraryFilterLabel: "\u518D\u751F\u30EA\u30B9\u30C8\u3092\u7D5E\u308A\u8FBC\u3080",
+  libraryFilterHint: "\u756A\u7D44\u540D\u3001\u914D\u4FE1\u8005\u3001\u30AB\u30C6\u30B4\u30EA",
+  libraryFilterAction: "\u691C\u7D22",
+  libraryClearAction: "\u30AF\u30EA\u30A2",
+  libraryMatchCount: "{total}\u4EF6\u4E2D{matched}\u4EF6\u304C\u4E00\u81F4",
+  libraryNoMatches: "\u4E00\u81F4\u3059\u308B\u756A\u7D44\u304C\u3042\u308A\u307E\u305B\u3093\u3002\u5225\u306E\u756A\u7D44\u540D\u3001\u914D\u4FE1\u8005\u3001\u30AB\u30C6\u30B4\u30EA\u3092\u304A\u8A66\u3057\u304F\u3060\u3055\u3044\u3002",
+  opmlShow: "OPML\u3092\u8868\u793A",
+  opmlHide: "OPML\u3092\u96A0\u3059",
+  opmlExport: "OPML\u306E\u66F8\u304D\u51FA\u3057",
+  opmlTitle: "\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8",
+  opmlHint: "\u3053\u306EOPML\u306E\u30C6\u30AD\u30B9\u30C8\u3092\u30B3\u30D4\u30FC\u3059\u308B\u3068\u3001\u518D\u751F\u30EA\u30B9\u30C8\u3092\u307B\u304B\u306E\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u30D7\u30EC\u30FC\u30E4\u30FC\u306B\u8AAD\u307F\u8FBC\u3081\u307E\u3059\u3002",
+  opmlCount: "{total}\u4EF6\u4E2D{included}\u4EF6\u3092\u542B\u3081\u3066\u3044\u307E\u3059\u3002",
+  opmlSkipped: "RSS\u30EA\u30F3\u30AF\u304C\u306A\u3044{count}\u4EF6\u306E\u756A\u7D44\u306F\u542B\u307E\u308C\u3066\u3044\u307E\u305B\u3093\u3002",
+  opmlTruncated: "OPML\u306E\u30C6\u30AD\u30B9\u30C8\u304C2000\u6587\u5B57\u306E\u8868\u793A\u4E0A\u9650\u306B\u9054\u3057\u305F\u305F\u3081\u3001\u5148\u982D\u306E\u756A\u7D44\u306E\u307F\u542B\u307E\u308C\u3066\u3044\u307E\u3059\u3002",
+  toolSubscriptions: "\u4FDD\u5B58\u6E08\u307F\u306E\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u518D\u751F\u30EA\u30B9\u30C8\u3092\u30ED\u30FC\u30AB\u30EB\u30B9\u30C8\u30EC\u30FC\u30B8\u304B\u3089\u8AAD\u307F\u53D6\u308A\u307E\u3059\u3002\u756A\u7D44\u540D\u3001\u914D\u4FE1\u8005\u3001\u30AB\u30C6\u30B4\u30EA\u3067\u7D5E\u308A\u8FBC\u3081\u307E\u3059\u3002\u30CD\u30C3\u30C8\u30EF\u30FC\u30AF\u306F\u4F7F\u3044\u307E\u305B\u3093\u3002",
+  subQuery: "\u756A\u7D44\u540D\u3001\u914D\u4FE1\u8005\u3001\u30AB\u30C6\u30B4\u30EA\u3067\u7D5E\u308A\u8FBC\u307F\u307E\u3059\uFF08\u5927\u6587\u5B57\u3068\u5C0F\u6587\u5B57\u3092\u533A\u5225\u305B\u305A\u3001\u6700\u5927120\u6587\u5B57\uFF09",
+  subGenre: "\u30AB\u30C6\u30B4\u30EA\u3067\u7D5E\u308A\u8FBC\u307F\u307E\u3059\uFF08\u5927\u6587\u5B57\u3068\u5C0F\u6587\u5B57\u3092\u533A\u5225\u305B\u305A\u3001\u6700\u5927120\u6587\u5B57\uFF09",
+  subLimit: "\u8FD4\u3059\u756A\u7D44\u306E\u6700\u5927\u6570\uFF081\uFF5E50\u3001\u65E2\u5B9A\u306F50\uFF09",
+  subEmpty: "\u518D\u751F\u30EA\u30B9\u30C8\u306F\u7A7A\u3067\u3059\u3002\u30DD\u30C3\u30C9\u30AD\u30E3\u30B9\u30C8\u3092\u63A2\u3059\u304B\u3089\u756A\u7D44\u3092\u4FDD\u5B58\u3059\u308B\u3068\u3001\u3053\u3053\u306B\u8868\u793A\u3055\u308C\u307E\u3059\u3002",
+  subNoMatches: "\u6761\u4EF6\u306B\u4E00\u81F4\u3059\u308B\u4FDD\u5B58\u6E08\u307F\u306E\u756A\u7D44\u306F\u3042\u308A\u307E\u305B\u3093\u3002",
+  subTotal: "\u518D\u751F\u30EA\u30B9\u30C8 \xB7 {total}\u4EF6\u306E\u756A\u7D44",
+  subMatched: "\u518D\u751F\u30EA\u30B9\u30C8 \xB7 {total}\u4EF6\u4E2D{matched}\u4EF6\u304C\u4E00\u81F4",
+  subShowing: "\u4E00\u81F4\u3057\u305F{matched}\u4EF6\u306E\u3046\u3061\u5148\u982D\u306E{shown}\u4EF6\u3092\u8868\u793A\u3057\u3066\u3044\u307E\u3059\u3002"
 };
 
 // src/i18n.ts
@@ -1456,7 +1598,8 @@ function toolsFor(locale = "en") {
   const t = textsFor(locale);
   return [
     { name: "podcasts_search", description: t.toolSearch, input_schema: { type: "object", required: ["query"], properties: { query: { type: "string", description: t.query }, limit: { type: "integer", minimum: 1, maximum: 30, description: t.limit } } } },
-    { name: "podcasts_episodes", description: t.toolEpisodes, input_schema: { type: "object", required: ["show"], properties: { show: { type: "integer", minimum: 1, maximum: 2e12, description: t.show }, limit: { type: "integer", minimum: 1, maximum: 30, description: t.limit } } } }
+    { name: "podcasts_episodes", description: t.toolEpisodes, input_schema: { type: "object", required: ["show"], properties: { show: { type: "integer", minimum: 1, maximum: 2e12, description: t.show }, limit: { type: "integer", minimum: 1, maximum: 30, description: t.limit } } } },
+    { name: "podcasts_subscriptions", description: t.toolSubscriptions, input_schema: { type: "object", properties: { query: { type: "string", description: t.subQuery }, genre: { type: "string", description: t.subGenre }, limit: { type: "integer", minimum: 1, maximum: 50, description: t.subLimit } } } }
   ];
 }
 var tools = toolsFor();
@@ -1474,21 +1617,37 @@ function episodeLine(episode, index) {
    Episode ID: ${episode.id}${episode.description ? `
    ${clip(episode.description, 2e3)}` : ""}`;
 }
+function subscriptionLine(show, index) {
+  const id2 = podcastID(show.id);
+  const url = httpsURL(show.url) ?? canonicalShowURL(id2), feed = httpsURL(show.feedURL);
+  return `${index + 1}. ${clip(show.title, 300)}
+   ${[show.publisher, show.genre].filter(Boolean).join(" \xB7 ")}
+   ${url}
+   Podcast ID: ${id2}${feed ? `
+   Publisher RSS: ${feed}` : ""}`;
+}
 function argsFrom(raw, exact) {
   if (exact) {
     const trimmed = exact.raw.trim();
     if (trimmed === "null") return {};
     if (!trimmed.startsWith("{")) throw new ReadError("invalid");
     const args = {};
-    for (const token of exact.fieldValues("query")) {
-      if (token.raw === "null") {
-        delete args.query;
-        continue;
+    for (const field of ["query", "genre"]) {
+      for (const token of exact.fieldValues(field)) {
+        if (token.raw === "null") {
+          delete args[field];
+          continue;
+        }
+        if (!token.raw.startsWith('"')) throw new ReadError("invalid");
+        let value2;
+        try {
+          value2 = JSON.parse(token.raw);
+        } catch {
+          throw new ReadError("invalid");
+        }
+        if (typeof value2 !== "string") throw new ReadError("invalid");
+        args[field] = value2;
       }
-      if (!token.raw.startsWith('"')) throw new ReadError("invalid");
-      const value2 = JSON.parse(token.raw);
-      if (typeof value2 !== "string") throw new ReadError("invalid");
-      args.query = value2;
     }
     for (const field of ["limit", "show"]) {
       let has = false;
@@ -1513,39 +1672,62 @@ function argsFrom(raw, exact) {
   if (raw == null) return {};
   if (typeof raw !== "object" || Array.isArray(raw)) throw new ReadError("invalid");
   const value = raw;
-  if (value.query != null && typeof value.query !== "string") throw new ReadError("invalid");
+  for (const key of ["query", "genre"]) if (value[key] != null && typeof value[key] !== "string") throw new ReadError("invalid");
   for (const key of ["limit", "show"]) if (value[key] != null && (typeof value[key] !== "number" || !Number.isSafeInteger(value[key]))) throw new ReadError("invalid");
   return value;
 }
-function limit(value) {
-  if (value == null) return 10;
+function limit(value, most = 30, fallback = 10) {
+  if (value == null) return fallback;
   if (typeof value === "bigint") {
-    if (value < 1n || value > 30n) throw new ReadError("invalid");
+    if (value < 1n || value > BigInt(most)) throw new ReadError("invalid");
     return Number(value);
   }
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > 30) throw new ReadError("invalid");
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > most) throw new ReadError("invalid");
   return value;
 }
-async function callTool(service, name, raw = {}, signal, exact) {
-  if (name !== "podcasts_search" && name !== "podcasts_episodes") throw unknownMethod(`connector.tools.${name}`);
+async function callTool(service, name, raw = {}, signal, exact, store) {
+  if (name !== "podcasts_search" && name !== "podcasts_episodes" && name !== "podcasts_subscriptions") throw unknownMethod(`connector.tools.${name}`);
   const args = argsFrom(raw, exact), t = textsFor(service.locale), request = budget(signal, service.limits.tool);
   try {
     if (name === "podcasts_search") {
-      const query = queryText(args.query);
-      const result2 = await service.search(query, limit(args.limit), false, request.signal);
-      const stale = result2.stale ? `
-${errorText(result2.stale, service.locale)} \xB7 ${fmt(t.readAt, { at: readTime(result2.at, "Local", service.locale) })}` : "";
-      return clip((result2.shows.length ? result2.shows.map(showLine).join("\n").trim() : fmt(t.results, { query }) + "\n" + t.empty) + stale, 29999);
+      const query2 = queryText(args.query);
+      const result = await service.search(query2, limit(args.limit), false, request.signal);
+      const stale = result.stale ? `
+${errorText(result.stale, service.locale)} \xB7 ${fmt(t.readAt, { at: readTime(result.at, "Local", service.locale) })}` : "";
+      return clip((result.shows.length ? result.shows.map(showLine).join("\n").trim() : fmt(t.results, { query: query2 }) + "\n" + t.empty) + stale, 29999);
     }
-    const rawShow = typeof args.show === "bigint" ? args.show >= 1n && args.show <= 2000000000000n ? Number(args.show) : 0 : args.show;
-    const show = podcastID(rawShow), result = await service.episodes(show, limit(args.limit), false, request.signal);
-    const prefix = `${result.show.title}
+    if (name === "podcasts_episodes") {
+      const rawShow = typeof args.show === "bigint" ? args.show >= 1n && args.show <= 2000000000000n ? Number(args.show) : 0 : args.show;
+      const show = podcastID(rawShow), result = await service.episodes(show, limit(args.limit), false, request.signal);
+      const prefix = `${result.show.title}
 ${result.show.publisher}
 ${result.show.url}
 
 `;
-    return clip(prefix + (result.episodes.length ? result.episodes.map(episodeLine).join("\n") : t.noEpisodes) + (result.stale ? `
+      return clip(prefix + (result.episodes.length ? result.episodes.map(episodeLine).join("\n") : t.noEpisodes) + (result.stale ? `
 ${errorText(result.stale, service.locale)} \xB7 ${fmt(t.readAt, { at: readTime(result.at, "Local", service.locale) })}` : ""), 29999);
+    }
+    if (!store) throw new ReadError("storage");
+    checkSignal(request.signal);
+    const query = filterArg(args.query), genre = filterArg(args.genre), most = limit(args.limit, 50, 50);
+    const list = await store.load();
+    checkSignal(request.signal);
+    const shows = list.shows.filter((show) => {
+      try {
+        podcastID(show.id);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    if (!shows.length) return t.subEmpty;
+    const matched = shows.filter((show) => matchesShow(show, query, genre));
+    if (!matched.length) return t.subNoMatches;
+    const header = query || genre ? fmt(t.subMatched, { matched: matched.length, total: shows.length }) : fmt(t.subTotal, { total: shows.length });
+    const shown = matched.slice(0, most);
+    const lines = shown.map((show, index) => subscriptionLine(show, index));
+    const footer = shown.length < matched.length ? fmt(t.subShowing, { shown: shown.length, matched: matched.length }) : "";
+    return clip([header, lines.join("\n"), footer].filter(Boolean).join("\n"), 29999);
   } catch (error) {
     checkSignal(signal);
     if (!(error instanceof ReadError) && request.signal.aborted && request.signal.reason instanceof ReadError) throw request.signal.reason;
@@ -1554,7 +1736,7 @@ ${errorText(result.stale, service.locale)} \xB7 ${fmt(t.readAt, { at: readTime(r
     request.dispose();
   }
 }
-function connector(getService) {
+function connector(getService, getStore) {
   return withExactParams(async (method, params, call) => {
     const service = getService();
     if (params != null && (typeof params !== "object" || Array.isArray(params))) throw new ExtError(errorText(new ReadError("invalid"), service.locale), "invalid");
@@ -1566,7 +1748,7 @@ function connector(getService) {
     if (method === "tools.call") {
       if (typeof p.name !== "string") throw new ExtError(errorText(new ReadError("invalid"), service.locale), "invalid");
       try {
-        return { text: await callTool(service, p.name, p.args, void 0, call?.params?.field("args")) };
+        return { text: await callTool(service, p.name, p.args, void 0, call?.params?.field("args"), getStore?.()) };
       } catch (error) {
         if (error instanceof ReadError) throw new ExtError(errorText(error, service.locale), error.code === "invalid" ? "invalid" : void 0);
         throw error;
@@ -1587,8 +1769,8 @@ var ITEMS_MAX = 300;
 var STATE_MAX = 16384;
 var FRAME_MAX = 512 * 1024;
 var URL_MAX = 4096;
-var utf8 = new TextEncoder();
-var byteLength = (text2) => utf8.encode(text2).byteLength;
+var utf82 = new TextEncoder();
+var byteLength = (text2) => utf82.encode(text2).byteLength;
 function safeLinkURL(value) {
   if (typeof value !== "string" || !value) return void 0;
   let link;
@@ -1619,6 +1801,8 @@ function readState(raw) {
     const k = value.k === 0 ? 0 : podcastID(value.k);
     const v = ["search", "show", "library"].includes(String(value.v)) ? value.v : "discover";
     const q = typeof value.q === "string" && value.q !== "" ? queryText(value.q) : "";
+    const f = typeof value.f === "string" ? cleanFilter(value.f) : "";
+    const o = value.o === true;
     const b = value.b === void 0 ? void 0 : parseStoredShow(value.b);
     if (value.b !== void 0 && !b) return initialState;
     if (v === "show" && (!k || !b || k !== b.id) || v === "search" && !q) return initialState;
@@ -1626,6 +1810,8 @@ function readState(raw) {
       v,
       q,
       k,
+      ...f ? { f } : {},
+      ...o ? { o: true } : {},
       ...value.from === "library" ? { from: "library" } : {},
       ...b === void 0 ? {} : { b },
       ...typeof value.message === "string" && ["saved", "removed"].includes(value.message) ? { message: value.message } : {}
@@ -1637,7 +1823,8 @@ function readState(raw) {
 var encodeState = (state) => {
   const encoded = JSON.stringify(state);
   if (byteLength(encoded) <= STATE_MAX) return encoded;
-  const slim = JSON.stringify(state.q ? { v: "search", q: state.q, k: 0 } : initialState);
+  const library = state.v === "library" || state.v === "show" && state.from === "library";
+  const slim = JSON.stringify(library ? { v: "library", q: "", k: 0, ...state.f ? { f: state.f } : {}, ...state.o ? { o: true } : {} } : state.q ? { v: "search", q: state.q, k: 0 } : initialState);
   return byteLength(slim) <= STATE_MAX ? slim : JSON.stringify(initialState);
 };
 function safeState(state) {
@@ -1672,8 +1859,24 @@ function transition(state, id2, values = {}) {
       return state;
     }
   }
-  if (kind === "library") return { ...state, v: "library", k: 0, from: void 0, b: void 0 };
-  if (kind === "back") return state.from === "library" ? { v: "library", q: "", k: 0 } : state.q ? { v: "search", q: state.q, k: 0 } : initialState;
+  if (kind === "library-search") {
+    const raw = typeof fields2.filter === "string" ? fields2.filter : void 0;
+    if (raw === void 0) return state;
+    const { f: _f, ...rest } = state;
+    const filter = cleanFilter(raw);
+    return { ...rest, v: "library", q: "", k: 0, from: void 0, b: void 0, message: void 0, ...filter ? { f: filter } : {} };
+  }
+  if (kind === "library-clear") {
+    const { f: _f, ...rest } = state;
+    return { ...rest, v: "library", q: "", k: 0, from: void 0, b: void 0, message: void 0 };
+  }
+  if (kind === "opml") {
+    if (state.v !== "library") return state;
+    const { o: was, ...rest } = state;
+    return was ? rest : { ...rest, o: true };
+  }
+  if (kind === "library") return { ...state, v: "library", q: "", k: 0, from: void 0, b: void 0, message: void 0 };
+  if (kind === "back") return state.from === "library" ? { v: "library", q: "", k: 0, ...state.f ? { f: state.f } : {}, ...state.o ? { o: true } : {} } : state.q ? { v: "search", q: state.q, k: 0 } : initialState;
   if (kind === "home") return initialState;
   return state;
 }
@@ -1766,26 +1969,46 @@ ${episode.description}`, 1800);
   }
   if (state.v === "library") {
     if (loaded.kind !== "library") throw new ReadError("invalid");
-    const usedKeys2 = /* @__PURE__ */ new Set(["podcast-navigation", "podcast-home", "podcast-library", "library-shows", "library-empty", "library-note", "library-note-text"]);
-    let remainingItems2 = Math.max(0, ITEMS_MAX - 3);
-    let remainingBytes2 = FRAME_MAX - byteLength(stateJSON) - 8192;
+    const shows = loaded.shows, filter = state.f ?? "", filtered = filter ? shows.filter((show) => matchesShow(show, filter)) : shows;
+    const hasShows = shows.length > 0, opml = hasShows && state.o ? buildOPML(shows, t.opmlTitle) : void 0;
+    const usedKeys2 = /* @__PURE__ */ new Set(["podcast-navigation", "podcast-home", "podcast-library", "library-controls", "library-filter", "library-filter-submit", "library-filter-clear", "library-match-count", "library-opml-toggle", "library-opml", "library-opml-hint", "library-opml-count", "library-opml-skipped", "library-opml-truncated", "library-opml-code", "library-opml-text", "library-shows", "library-empty", "library-no-matches", "library-note", "library-note-text"]);
+    const controlsItems = hasShows ? 3 + (filter ? 2 : 0) : 0;
+    const opmlItems = opml ? 3 + (opml.skipped > 0 ? 1 : 0) + (opml.truncated ? 1 : 0) : 0;
+    const emptyItems = !hasShows || filtered.length === 0 ? 1 : 0;
+    let remainingItems2 = Math.max(0, ITEMS_MAX - (2 + controlsItems + opmlItems + 1 + emptyItems));
+    let remainingBytes2 = FRAME_MAX - byteLength(stateJSON) - 24576;
     const rows2 = [];
-    for (const show of loaded.shows) {
+    for (const show of filtered) {
       if (remainingItems2 < 1) break;
       const rowKey = uniqueKey(usedKeys2, "library-", String(show.id));
       const title = clip(show.title, TEXT_MAX);
       const subtitle = clip([show.publisher, show.genre].filter(Boolean).join(" \xB7 "), TEXT_MAX);
-      const nextState = { v: "show", q: "", k: show.id, from: "library", b: show };
+      const nextState = { v: "show", q: "", k: show.id, from: "library", b: show, ...filter ? { f: filter } : {}, ...state.o ? { o: true } : {} };
       const nextStateJSON = uiVersion >= 3 ? encodeState(nextState) : "";
       const estimatedBytes = byteLength(rowKey) + byteLength(title) + byteLength(subtitle) + byteLength(nextStateJSON) + 384;
-      if (estimatedBytes > remainingBytes2) break;
+      if (estimatedBytes > remainingBytes2 && rows2.length > 0) break;
       remainingItems2 -= 1;
       remainingBytes2 -= estimatedBytes;
       rows2.push(/* @__PURE__ */ jsx(Row, { title, subtitle, action: act(`show:${show.id}`, nextState, title) }, rowKey));
     }
+    const emptyNode = !hasShows ? uiVersion >= 3 ? /* @__PURE__ */ jsx(Empty, { title: clip(t.libraryEmpty, TEXT_MAX), icon: "music" }, "library-empty") : text2("library-empty", t.libraryEmpty) : filtered.length === 0 ? uiVersion >= 3 ? /* @__PURE__ */ jsx(Empty, { title: clip(t.libraryNoMatches, TEXT_MAX), icon: "search" }, "library-no-matches") : text2("library-no-matches", t.libraryNoMatches) : null;
     return /* @__PURE__ */ jsxs(View, { title: clip(t.library, TEXT_MAX), state: stateJSON, children: [
       navigation,
-      /* @__PURE__ */ jsx(Section, { title: clip(t.library, TEXT_MAX), children: rows2.length ? rows2 : text2("library-empty", t.libraryEmpty) }, "library-shows"),
+      hasShows ? /* @__PURE__ */ jsxs(Section, { title: clip(t.libraryFilterLabel, TEXT_MAX), children: [
+        /* @__PURE__ */ jsx(Field, { name: "filter", label: clip(t.libraryFilterLabel, TEXT_MAX), kind: "text", placeholder: clip(t.libraryFilterHint, TEXT_MAX), value: filter }, "library-filter"),
+        /* @__PURE__ */ jsx(Button, { title: clip(t.libraryFilterAction, TEXT_MAX), action: act("library-search") }, "library-filter-submit"),
+        filter ? /* @__PURE__ */ jsx(Button, { title: clip(t.libraryClearAction, TEXT_MAX), action: act("library-clear") }, "library-filter-clear") : null,
+        filter ? text2("library-match-count", fmt(t.libraryMatchCount, { matched: filtered.length, total: shows.length })) : null,
+        /* @__PURE__ */ jsx(Button, { title: clip(state.o ? t.opmlHide : t.opmlShow, TEXT_MAX), action: act("opml") }, "library-opml-toggle")
+      ] }, "library-controls") : null,
+      opml ? /* @__PURE__ */ jsxs(Section, { title: clip(t.opmlExport, TEXT_MAX), children: [
+        text2("library-opml-hint", t.opmlHint, "caption"),
+        text2("library-opml-count", fmt(t.opmlCount, { included: opml.included, total: opml.total })),
+        opml.skipped > 0 ? text2("library-opml-skipped", fmt(t.opmlSkipped, { count: opml.skipped })) : null,
+        opml.truncated ? text2("library-opml-truncated", t.opmlTruncated) : null,
+        uiVersion >= 4 ? /* @__PURE__ */ jsx(Code, { language: "xml", text: opml.xml }, "library-opml-code") : /* @__PURE__ */ jsx(Text, { text: opml.xml, style: "code" }, "library-opml-text")
+      ] }, "library-opml") : null,
+      /* @__PURE__ */ jsx(Section, { title: clip(t.library, TEXT_MAX), children: rows2.length ? rows2 : emptyNode ?? text2("library-empty", t.libraryEmpty) }, "library-shows"),
       /* @__PURE__ */ jsx(Section, { children: text2("library-note-text", t.libraryHint, "caption") }, "library-note")
     ] }, "podcasts");
   }
@@ -1846,7 +2069,15 @@ function Root(options) {
           const show = loaded.kind === "search" ? loaded.result.shows.find((show2) => show2.id === Number(id2.slice(5))) : loaded.kind === "library" ? loaded.shows.find((show2) => show2.id === Number(id2.slice(5))) : void 0;
           if (show) {
             setRefresh(0);
-            setState({ v: "show", q: state.q, k: show.id, from: state.v === "library" ? "library" : void 0, b: show });
+            setState({
+              v: "show",
+              q: state.v === "library" ? "" : state.q,
+              k: show.id,
+              from: state.v === "library" ? "library" : void 0,
+              b: show,
+              ...state.v === "library" && state.f ? { f: state.f } : {},
+              ...state.v === "library" && state.o ? { o: true } : {}
+            });
           }
           return;
         }
@@ -2059,7 +2290,7 @@ function createProgram(fetch = (input, init) => globalThis.fetch(input, init), o
       listening = store ?? new ListeningStore(hub);
       if (!store) await listening.load();
     },
-    namespaces: { connector: connector(() => current().service) },
+    namespaces: { connector: connector(() => current().service, () => current().store) },
     ui: { podcasts: componentPage((req) => root({ service: current().service, store: current().store, state: req.state, locale: req.locale, tz: req.tz, uiVersion: req.ui_version })) }
   };
 }

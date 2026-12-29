@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -128,7 +129,7 @@ func TestAcceptGuardStructuredContractKeepsOpenDecision(t *testing.T) {
 	if _, err := s.runTool(t.Context(), "server", "conv1", "task_review", wait); err != nil {
 		t.Fatal(err)
 	}
-	if ask, ok := s.askCopy(todo.ID); !ok || !decisionOpen(&ask, todoNow(s, todo.ID)) {
+	if ask, ok := s.accept.Ask(todo.ID); !ok || !ask.Open(taskFacts(todoNow(s, todo.ID))) {
 		t.Fatalf("review did not raise an open owner decision: %+v", ask)
 	}
 	raw := reviewRaw(t, todo.ID, map[string]any{"verdict": reviewAccepted, "checks": checks})
@@ -137,7 +138,7 @@ func TestAcceptGuardStructuredContractKeepsOpenDecision(t *testing.T) {
 		t.Fatalf("accepted with an open owner request: %v", err)
 	}
 	cur := todoNow(s, todo.ID)
-	if ask, ok := s.askCopy(todo.ID); !ok || !decisionOpen(&ask, cur) {
+	if ask, ok := s.accept.Ask(todo.ID); !ok || !ask.Open(taskFacts(cur)) {
 		t.Fatalf("owner decision did not remain open: %+v, %+v", cur.Supervision, ask)
 	}
 }
@@ -204,7 +205,7 @@ func TestCloseoutFollowUpAllowsCannotOutcome(t *testing.T) {
 			s, _, todo := guardedReviewTask(t, "The vendor has retired its API.\n\n### Persona 工作报告\n- Status: blocked\n- Merged: n/a\n- Deployed: n/a\n- Delivery: none\n- "+field+": Pending vendor access\n\n---")
 			raw := reviewRaw(t, todo.ID, map[string]any{
 				"verdict": reviewAccepted,
-				"outcome": outcomeCannot,
+				"outcome": acceptance.OutcomeCannot,
 				"reason":  "The vendor has retired its API.",
 			})
 			if _, err := s.runTool(t.Context(), "server", "conv1", "task_review", raw); err != nil {

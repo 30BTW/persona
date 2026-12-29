@@ -2,8 +2,9 @@
 // space scheduled tasks and space recordings (#13529). The cards are the entries; each opens a dialog with the working
 // panel. Panels load as their own chunks on first open (the Space route chunk stays small; IDLE_TIER_BUDGET is untouched
 // because this is an intent-loaded route, not an idle lazy entry).
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../../i18n";
+import { credentialOwner, subscribeCredentialOwner } from "../../../lib/api";
 import { Dialog, Loading, cx } from "../../../ui/atoms";
 import { Icon, type IconName } from "../../../ui/icons";
 import { Tag } from "../../assistant/parts";
@@ -58,27 +59,71 @@ export function SpaceEntriesSection({ slug, spaceTitle, readOnly, captureTarget 
   /** Whether this track accepts capture space_hint (non-health, not archived, config.capture_target). */
   captureTarget?: boolean;
 }) {
-  const [open, setOpen] = useState<EntryKind | null>(null);
-  const [counts, setCounts] = useState<EntryCounts>(EMPTY_COUNTS);
-
-  const reloadCounts = useCallback(async () => {
-    const [captures, attention, tasks, recordings] = await Promise.allSettled([
-      listCaptures(),
-      getAttention(),
-      listAssistantTasks(),
-      listRecordings(),
-    ]);
-    setCounts({
-      captureNew: captures.status === "fulfilled" ? pendingCaptureCount(captures.value) : 0,
-      attention: attention.status === "fulfilled" ? attention.value.attention ?? null : null,
-      tasksOn: tasks.status === "fulfilled" ? enabledTaskCount(tasksForSpace(tasks.value, slug)) : 0,
-      recordings: recordings.status === "fulfilled" ? recordingsForSpace(recordings.value, slug).length : 0,
-    });
-  }, [slug]);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const scopeKey = JSON.stringify([owner, slug]);
+  const [openState, setOpenState] = useState<{ scope: string; kind: EntryKind | null }>(() => ({ scope: scopeKey, kind: null }));
+  const [countsState, setCountsState] = useState<{ scope: string; counts: EntryCounts }>(() => ({ scope: scopeKey, counts: EMPTY_COUNTS }));
+  const mountedRef = useRef(true);
+  const scopeEpochRef = useRef(0);
+  const reloadSeqRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const reloadCounts = useCallback(async () => {
+    const epoch = scopeEpochRef.current;
+    if (!mountedRef.current || credentialOwner() !== owner) return;
+    abortRef.current?.abort();
+    const ac = new AbortController();
+    abortRef.current = ac;
+    const seq = ++reloadSeqRef.current;
+    const [captures, attention, tasks, recordings] = await Promise.allSettled([
+      listCaptures(undefined, ac.signal),
+      getAttention(ac.signal),
+      listAssistantTasks(ac.signal),
+      listRecordings(ac.signal),
+    ]);
+    if (
+      !mountedRef.current ||
+      epoch !== scopeEpochRef.current ||
+      seq !== reloadSeqRef.current ||
+      ac.signal.aborted ||
+      credentialOwner() !== owner
+    ) {
+      return;
+    }
+    setCountsState({
+      scope: scopeKey,
+      counts: {
+        captureNew: captures.status === "fulfilled" ? pendingCaptureCount(captures.value) : 0,
+        attention: attention.status === "fulfilled" ? attention.value.attention ?? null : null,
+        tasksOn: tasks.status === "fulfilled" ? enabledTaskCount(tasksForSpace(tasks.value, slug)) : 0,
+        recordings: recordings.status === "fulfilled" ? recordingsForSpace(recordings.value, slug).length : 0,
+      },
+    });
+  }, [owner, scopeKey, slug]);
+
+  useEffect(() => {
+    scopeEpochRef.current += 1;
+    setOpenState((prev) => (prev.scope === scopeKey && prev.kind === null ? prev : { scope: scopeKey, kind: null }));
+    setCountsState((prev) => (prev.scope === scopeKey && prev.counts === EMPTY_COUNTS ? prev : { scope: scopeKey, counts: EMPTY_COUNTS }));
     void reloadCounts();
-  }, [reloadCounts]);
+    return () => {
+      scopeEpochRef.current += 1;
+      reloadSeqRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [reloadCounts, scopeKey]);
+
+  const open = openState.scope === scopeKey ? openState.kind : null;
+  const counts = countsState.scope === scopeKey ? countsState.counts : EMPTY_COUNTS;
+  const setOpen = (kind: EntryKind | null) => setOpenState({ scope: scopeKey, kind });
 
   const attentionOn = attentionActive(counts.attention);
 

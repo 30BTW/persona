@@ -24,6 +24,25 @@ interface PausedTimerEntry {
 }
 
 const memoryPausedTimers: Map<string, PausedTimerEntry> = new Map();
+let pausedStoreQueue: Promise<void> = Promise.resolve();
+const perTimerQueues: Map<string, Promise<void>> = new Map();
+
+function withPausedStoreLock<T>(work: () => Promise<T>): Promise<T> {
+  const next = pausedStoreQueue.then(work, work);
+  pausedStoreQueue = next.then((): void => {}, (): void => {});
+  return next;
+}
+
+function withTimerLock<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const previous = perTimerQueues.get(id) || Promise.resolve();
+  const next = previous.then(work, work);
+  const settled = next.then((): void => {}, (): void => {});
+  perTimerQueues.set(id, settled);
+  settled.then((): void => {
+    if (perTimerQueues.get(id) === settled) perTimerQueues.delete(id);
+  });
+  return next;
+}
 
 @ObservedV2
 export class PhoneAlarmChanges { @Trace revision: number = 0; }
@@ -71,7 +90,7 @@ export class PhoneAlarm {
 function pad(value: number): string { return String(value).padStart(2, '0'); }
 function checkCurrent(admit: () => boolean): void { if (!admit()) throw new Error('phone_action_cancelled'); }
 
-async function loadPausedTimers(context?: common.UIAbilityContext): Promise<Map<string, PausedTimerEntry>> {
+async function loadPausedTimersUnlocked(context?: common.UIAbilityContext): Promise<Map<string, PausedTimerEntry>> {
   if (context) {
     try {
       const store = await preferences.getPreferences(context, pausedPrefsName);
@@ -104,7 +123,7 @@ async function loadPausedTimers(context?: common.UIAbilityContext): Promise<Map<
   return new Map<string, PausedTimerEntry>(memoryPausedTimers);
 }
 
-async function savePausedTimers(context: common.UIAbilityContext | undefined, map: Map<string, PausedTimerEntry>): Promise<void> {
+async function savePausedTimersUnlocked(context: common.UIAbilityContext | undefined, map: Map<string, PausedTimerEntry>): Promise<void> {
   memoryPausedTimers.clear();
   map.forEach((value: PausedTimerEntry, key: string) => { memoryPausedTimers.set(key, value); });
   if (!context) return;
@@ -117,6 +136,22 @@ async function savePausedTimers(context: common.UIAbilityContext | undefined, ma
     const code = err ? (err as Object as Record<string, Object>)['code'] : undefined;
     console.warn('wave21:alarm_paused_persist_failed', typeof code === 'number' ? code : 0);
   }
+}
+
+async function loadPausedTimers(context?: common.UIAbilityContext): Promise<Map<string, PausedTimerEntry>> {
+  return await withPausedStoreLock((): Promise<Map<string, PausedTimerEntry>> => loadPausedTimersUnlocked(context));
+}
+
+async function mutatePausedTimers<T>(
+  context: common.UIAbilityContext | undefined,
+  mutator: (map: Map<string, PausedTimerEntry>) => T
+): Promise<T> {
+  return await withPausedStoreLock(async (): Promise<T> => {
+    const map = await loadPausedTimersUnlocked(context);
+    const result = mutator(map);
+    await savePausedTimersUnlocked(context, map);
+    return result;
+  });
 }
 
 export function resetPausedTimersMemory(): void {
@@ -183,18 +218,22 @@ export async function nativeAlarmRows(context?: common.UIAbilityContext): Promis
 }
 
 export async function cancelNativeAlarm(shown: PhoneAlarm, admit: () => boolean, context?: common.UIAbilityContext): Promise<void> {
-  const current = (await nativeAlarmRows(context)).find((row: PhoneAlarm) => row.id === shown.id);
-  checkCurrent(admit);
-  if (!current || current.identity() !== shown.identity()) throw new Error('phone_alarm_changed');
-  if (current.state === 'paused') {
-    const paused = await loadPausedTimers(context);
-    paused.delete(current.id);
-    await savePausedTimers(context, paused);
+  await withTimerLock(shown.id, async (): Promise<void> => {
+    const current = (await nativeAlarmRows(context)).find((row: PhoneAlarm) => row.id === shown.id);
+    checkCurrent(admit);
+    if (!current || current.identity() !== shown.identity()) throw new Error('phone_alarm_changed');
+    if (current.state === 'paused') {
+      await mutatePausedTimers(context, (paused: Map<string, PausedTimerEntry>): void => {
+        checkCurrent(admit);
+        if (!paused.has(current.id)) throw new Error('phone_alarm_changed');
+        paused.delete(current.id);
+      });
+      phoneAlarmChanges.revision++;
+      return;
+    }
+    await reminderAgentManager.cancelReminder(current.nativeId);
     phoneAlarmChanges.revision++;
-    return;
-  }
-  await reminderAgentManager.cancelReminder(current.nativeId);
-  phoneAlarmChanges.revision++;
+  });
 }
 
 function nativeAlarmSpec(args: Record<string, Object>, timer: boolean): PhoneAlarm {
@@ -274,6 +313,10 @@ async function publish(context: common.UIAbilityContext, spec: PhoneAlarm, admit
   request.notificationId = notification;
   checkCurrent(admit);
   spec.nativeId = await reminderAgentManager.publishReminder(request);
+  if (!admit()) {
+    try { await reminderAgentManager.cancelReminder(spec.nativeId); } catch (_) {}
+    throw new Error('phone_action_cancelled');
+  }
   phoneAlarmChanges.revision++;
   const result = spec.wire();
   if (spec.kind === 'timer') result['seconds'] = spec.seconds;
@@ -287,43 +330,51 @@ export async function pauseNativeAlarm(
 ): Promise<Record<string, Object>> {
   const id = Wire.text(args, 'id').trim();
   if (!id || Object.keys(args).length !== 1) throw new Error('invalid_phone_argument');
-  const rows = await nativeAlarmRows(context);
-  const current = rows.find((row: PhoneAlarm) => row.id === id);
-  checkCurrent(admit);
-  if (!current) throw new Error('phone_alarm_not_found');
-  if (current.kind !== 'timer') throw new Error('phone_alarm_pause_timer_only');
-  if (current.state === 'paused') {
-    return Wire.payload(['id', 'state', 'remaining_seconds'], [current.id, 'paused', current.remainingSeconds]);
-  }
-  const endEpoch = current.endsAt ? Date.parse(current.endsAt) : NaN;
-  const nowMs = Date.now();
-  if (Number.isFinite(endEpoch) && endEpoch <= nowMs) {
-    throw new Error('phone_alarm_expired');
-  }
-  const remaining = Number.isFinite(endEpoch)
-    ? Math.max(1, Math.ceil((endEpoch - nowMs) / 1000))
-    : Math.max(1, current.seconds);
-  const paused = await loadPausedTimers(context);
-  const previousEntry = paused.get(current.id);
-  paused.set(current.id, {
-    id: current.id,
-    label: current.label,
-    seconds: current.seconds,
-    remainingSeconds: remaining,
-    pausedAt: new Date(nowMs).toISOString()
+  return await withTimerLock(id, async (): Promise<Record<string, Object>> => {
+    const rows = await nativeAlarmRows(context);
+    const current = rows.find((row: PhoneAlarm) => row.id === id);
+    checkCurrent(admit);
+    if (!current) throw new Error('phone_alarm_not_found');
+    if (current.kind !== 'timer') throw new Error('phone_alarm_pause_timer_only');
+    if (current.state === 'paused') {
+      return Wire.payload(['id', 'state', 'remaining_seconds'], [current.id, 'paused', current.remainingSeconds]);
+    }
+    const endEpoch = current.endsAt ? Date.parse(current.endsAt) : NaN;
+    const nowMs = Date.now();
+    if (Number.isFinite(endEpoch) && endEpoch <= nowMs) {
+      throw new Error('phone_alarm_expired');
+    }
+    const remaining = Number.isFinite(endEpoch)
+      ? Math.max(1, Math.ceil((endEpoch - nowMs) / 1000))
+      : Math.max(1, current.seconds);
+    // Persist paused state BEFORE cancelling the active reminder so a failure never loses the timer.
+    const previousEntry = await mutatePausedTimers<PausedTimerEntry | undefined>(
+      context,
+      (paused: Map<string, PausedTimerEntry>): PausedTimerEntry | undefined => {
+        checkCurrent(admit);
+        const prev = paused.get(current.id);
+        paused.set(current.id, {
+          id: current.id,
+          label: current.label,
+          seconds: current.seconds,
+          remainingSeconds: remaining,
+          pausedAt: new Date(nowMs).toISOString()
+        });
+        return prev;
+      }
+    );
+    try {
+      await reminderAgentManager.cancelReminder(current.nativeId);
+    } catch (err) {
+      await mutatePausedTimers(context, (paused: Map<string, PausedTimerEntry>): void => {
+        if (previousEntry) paused.set(current.id, previousEntry);
+        else paused.delete(current.id);
+      });
+      throw err as Error;
+    }
+    phoneAlarmChanges.revision++;
+    return Wire.payload(['id', 'state', 'remaining_seconds'], [current.id, 'paused', remaining]);
   });
-  // Persist paused state BEFORE cancelling the active reminder so a failure never loses the timer.
-  await savePausedTimers(context, paused);
-  try {
-    await reminderAgentManager.cancelReminder(current.nativeId);
-  } catch (err) {
-    if (previousEntry) paused.set(current.id, previousEntry);
-    else paused.delete(current.id);
-    await savePausedTimers(context, paused);
-    throw err as Error;
-  }
-  phoneAlarmChanges.revision++;
-  return Wire.payload(['id', 'state', 'remaining_seconds'], [current.id, 'paused', remaining]);
 }
 
 export async function resumeNativeAlarm(
@@ -333,23 +384,26 @@ export async function resumeNativeAlarm(
 ): Promise<Record<string, Object>> {
   const id = Wire.text(args, 'id').trim();
   if (!id || Object.keys(args).length !== 1) throw new Error('invalid_phone_argument');
-  const paused = await loadPausedTimers(context);
-  const entry = paused.get(id);
-  checkCurrent(admit);
-  if (!entry) throw new Error('phone_alarm_not_paused');
-  const spec = new PhoneAlarm();
-  spec.id = entry.id;
-  spec.group = groupPrefix + entry.id;
-  spec.kind = 'timer';
-  spec.state = 'countdown';
-  spec.label = entry.label;
-  spec.seconds = Math.max(1, Math.min(86400, Math.round(entry.remainingSeconds)));
-  const published = await publish(context, spec, admit);
-  paused.delete(id);
-  await savePausedTimers(context, paused);
-  const result = Wire.payload(['id', 'state', 'seconds'], [spec.id, 'countdown', spec.seconds]);
-  if (typeof published['ends_at'] === 'string') result['ends_at'] = published['ends_at'];
-  return result;
+  return await withTimerLock(id, async (): Promise<Record<string, Object>> => {
+    const paused = await loadPausedTimers(context);
+    const entry = paused.get(id);
+    checkCurrent(admit);
+    if (!entry) throw new Error('phone_alarm_not_paused');
+    const spec = new PhoneAlarm();
+    spec.id = entry.id;
+    spec.group = groupPrefix + entry.id;
+    spec.kind = 'timer';
+    spec.state = 'countdown';
+    spec.label = entry.label;
+    spec.seconds = Math.max(1, Math.min(86400, Math.round(entry.remainingSeconds)));
+    const published = await publish(context, spec, admit);
+    await mutatePausedTimers(context, (latest: Map<string, PausedTimerEntry>): void => {
+      latest.delete(id);
+    });
+    const result = Wire.payload(['id', 'state', 'seconds'], [spec.id, 'countdown', spec.seconds]);
+    if (typeof published['ends_at'] === 'string') result['ends_at'] = published['ends_at'];
+    return result;
+  });
 }
 
 export async function nativeAlarmPlan(context: common.UIAbilityContext, name: string, args: Record<string, Object>): Promise<NativePhoneWritePlan> {

@@ -894,7 +894,16 @@ test('TodoWorkspacePage.phoneListControls uses wrapping Flex without flexShrink 
   const listControls = pageSrc.slice(listStart, listSearch);
   assert.doesNotMatch(listControls, /Row\(\{\s*space:\s*Tokens\.gap\s*\}\)/);
   assert.doesNotMatch(listControls, /\}\)\.layoutWeight\(1\)/);
-  assert.match(listControls, /\.maxLines\(1\)\.textOverflow\(\{\s*overflow:\s*TextOverflow\.Ellipsis\s*\}\)/);
+  assert.match(listControls, /this\.todoGroupButton\(false\)/);
+  const groupBtnStart = pageSrc.indexOf('  @Builder private todoGroupButton(');
+  const groupBtnEnd = pageSrc.indexOf('  @Builder private dueFilterClearButton(', groupBtnStart);
+  assert.ok(groupBtnStart >= 0 && groupBtnEnd > groupBtnStart);
+  const groupBtn = pageSrc.slice(groupBtnStart, groupBtnEnd);
+  const nonPhoneBranchStart = groupBtn.indexOf('} else {');
+  const nonPhoneBranchEnd = groupBtn.indexOf('.padding(phone ?', nonPhoneBranchStart);
+  assert.ok(nonPhoneBranchStart >= 0 && nonPhoneBranchEnd > nonPhoneBranchStart);
+  const nonPhoneBranch = groupBtn.slice(nonPhoneBranchStart, nonPhoneBranchEnd);
+  assert.match(nonPhoneBranch, /\.maxLines\(1\)\.textOverflow\(\{\s*overflow:\s*TextOverflow\.Ellipsis\s*\}\)/);
 });
 
 test('decision keeps all drop IDs alongside execution permission and removes only exact fallbacks', () => {

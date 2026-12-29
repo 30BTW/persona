@@ -174,6 +174,59 @@ func SelectUninterruptedTurn(
 	}
 }
 
+// EarlierTurnYields has a representative whose last turn closed an earlier round yield to a session that was
+// interrupted within the round (EarlierEndYields, #42817): that session and its turn are returned, for
+// the settlement to take the interruption up and tell it, and last's turn is not taken for the round's end. last's
+// clean end is noted first, as any proof read here. held: the interrupted session's transcript could not be read, or
+// no longer ends with the interruption that was proven: nothing is made of either turn now, and the end is looked at
+// again later. With skip (the end belongs to one session's event), with no such session, or when last's own turn was
+// interrupted or counts for the round, last and items come back as they are.
+func EarlierTurnYields(
+	agents []proto.Session,
+	proofs *RoundProofs,
+	last proto.Session,
+	items []proto.Item,
+	read, skip bool,
+	proofEpoch func(string) (uint64, time.Time),
+	noteProof func(proto.Session, time.Time, uint64, bool, string),
+	readItems func(proto.Session) ([]proto.Item, bool),
+) (proto.Session, []proto.Item, bool, bool) {
+	if skip || !read || taskapp.TurnEndInterrupted(items) {
+		return last, items, read, false
+	}
+	end := RoundEnd(items)
+	peer, yields := EarlierEndYields(agents, proofs, last, end, false, proofEpoch, noteProof, readItems)
+	if !yields {
+		return last, items, read, false
+	}
+	gen, conn := proofEpoch(last.MachineID)
+	noteProof(last, conn, gen, false, end)
+	proofs.Saw(last, false, end)
+	peerItems, peerRead := readItems(peer)
+	if !peerRead || !taskapp.TurnEndInterrupted(peerItems) || RoundEnd(peerItems) != proofs.proofs[[2]string{peer.MachineID, peer.SessionID}].end {
+		return last, items, read, true
+	}
+	return peer, peerItems, true, false
+}
+
+// SelectRoundTurn is SelectUninterruptedTurn and then EarlierTurnYields: the session and the turn that stand for the
+// round once both rules have been asked, and held as EarlierTurnYields reports it.
+func SelectRoundTurn(
+	agents []proto.Session,
+	proofs *RoundProofs,
+	last proto.Session,
+	items []proto.Item,
+	read, skip bool,
+	provenStopped map[[2]string]bool,
+	proofEpoch func(string) (uint64, time.Time),
+	noteProof func(proto.Session, time.Time, uint64, bool, string),
+	readItems func(proto.Session) ([]proto.Item, bool),
+	endKeyOf func(proto.Session, []proto.Item) string,
+) (proto.Session, []proto.Item, bool, bool) {
+	last, items, read = SelectUninterruptedTurn(agents, proofs, last, items, read, skip, provenStopped, proofEpoch, noteProof, readItems, endKeyOf)
+	return EarlierTurnYields(agents, proofs, last, items, read, skip, proofEpoch, noteProof, readItems)
+}
+
 // CollectReplacedAgents collects the earlier active agent records that ReplacedRoundAgents marks
 // as no longer responsible once last finishes the round cleanly.
 func CollectReplacedAgents[A any](

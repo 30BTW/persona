@@ -95,13 +95,23 @@ export function assistantQuestionEvidenceRows(cards: AgentAttentionCard[], conve
   return matches;
 }
 
+function isBotHomeRow(row: ResourceRow): boolean {
+  return Wire.bool(Wire.object(row.readData(), 'bot'), 'home');
+}
+
+export interface AgentAttentionBadgeTally {
+  readonly count: number;
+  readonly botHomes: number;
+}
+
 /**
  * The Agents badge: the Needs you rows of one connected Hub and assistant, independent of active list filters. A
  * session counts when its view says so (`Session.view.counted`, else the core's fallback); a card no session stands
- * for is a row of its own, as AgentsNeedsYou.rows on iPhone (`spec/fixtures/needs-you`).
+ * for is a row of its own, as AgentsNeedsYou.rows on iPhone (`spec/fixtures/needs-you`). A counted bot Home Chat is
+ * reported in `botHomes` without changing `count`.
  */
-export function waitingAgentBadge(rows: ResourceRow[], todos: ResourceRow[], cards: AgentAttentionCard[],
-  group: string, manager: string, muted: (row: ResourceRow, space: string) => boolean, authoritative: boolean): number {
+export function waitingAgentBadgeTally(rows: ResourceRow[], todos: ResourceRow[], cards: AgentAttentionCard[],
+  group: string, manager: string, muted: (row: ResourceRow, space: string) => boolean, authoritative: boolean): AgentAttentionBadgeTally {
   const quietTodos = new Set<string>();
   const quiet = new Set<string>();
   for (const todo of todos) {
@@ -125,10 +135,19 @@ export function waitingAgentBadge(rows: ResourceRow[], todos: ResourceRow[], car
     }) : undefined;
   const views = agentViews(sessions, known, (row: ResourceRow): boolean => muted(row, row.badgeFields().space), quiet);
   let count = views.filter((view: AgentView): boolean => view.counted === true).length;
+  let botHomes: number = 0;
+  for (let i = 0; i < views.length; i++) {
+    if (views[i].counted === true && isBotHomeRow(sessions[i])) botHomes++;
+  }
   const sessionless = new Set<string>();
   for (const card of cards) {
     if (!card.session && !card.held && !card.hidden) sessionless.add(JSON.stringify([card.machine, card.id]));
   }
   count += sessionless.size;
-  return count;
+  return { count: count, botHomes: botHomes };
+}
+
+export function waitingAgentBadge(rows: ResourceRow[], todos: ResourceRow[], cards: AgentAttentionCard[],
+  group: string, manager: string, muted: (row: ResourceRow, space: string) => boolean, authoritative: boolean): number {
+  return waitingAgentBadgeTally(rows, todos, cards, group, manager, muted, authoritative).count;
 }

@@ -911,10 +911,12 @@ export default function wave35MegaE2ETests(): void {
       expect(resolveFoldPostureLabelKey('trifold_unfolded', true)).assertEqual('fold_posture_trifold');
       expect(isAdminSettingsPage('assistant')).assertTrue();
 
-      // 6. ClientBootstrap parallel cold-start stages & fault tolerance
+      // 6. ClientBootstrap parallel cold-start stages & deferred fault tolerance
       let openCount = 0;
       let warmed = false;
+      let archiveOpened = false;
       let tick = 100;
+      const deferredTasks: (() => void)[] = [];
       const bootPhase = await executeColdStartStages({
         openStore: async (): Promise<void> => {
           openCount++;
@@ -927,17 +929,33 @@ export default function wave35MegaE2ETests(): void {
         },
         readProfiles: async (): Promise<string> => '[{"id":"hub-1"}]',
         restoreCleanup: async (): Promise<void> => {},
-        openArchiveStore: async (): Promise<void> => {},
+        openArchiveStore: async (): Promise<void> => { archiveOpened = true; },
         warmBackgroundCaches: (): void => { warmed = true; },
+        scheduleDeferred: (task: () => void): void => { deferredTasks.push(task); },
         nowMs: (): number => tick
       });
       expect(openCount).assertEqual(1);
-      expect(warmed).assertTrue();
+      expect(warmed).assertFalse();
+      expect(archiveOpened).assertFalse();
       expect(bootPhase.questionCardHeight).assertEqual('220');
       expect(bootPhase.profilesRaw).assertEqual('[{"id":"hub-1"}]');
-      expect(bootPhase.failedTasks.length).assertEqual(1);
-      expect(bootPhase.failedTasks[0]).assertEqual('notifications');
-      const bootMetrics = finalizeColdStartMetrics(bootPhase.openMs, bootPhase.parallelStageMs, 5, 25, bootPhase.failedTasks);
+      expect(bootPhase.failedTasks.length).assertEqual(0);
+      expect(deferredTasks.length).assertEqual(3);
+      for (let i = 0; i < deferredTasks.length; i++) {
+        deferredTasks[i]();
+      }
+      const deferredFailed = await bootPhase.deferredDone;
+      expect(warmed).assertTrue();
+      expect(archiveOpened).assertTrue();
+      expect(deferredFailed.length).assertEqual(1);
+      expect(deferredFailed[0]).assertEqual('notifications');
+      const bootMetrics = finalizeColdStartMetrics(
+        bootPhase.openMs,
+        bootPhase.parallelStageMs,
+        5,
+        25,
+        bootPhase.failedTasks.concat(deferredFailed)
+      );
       expect(formatColdStartMetricsSummary(bootMetrics).includes('notifications')).assertTrue();
     });
 

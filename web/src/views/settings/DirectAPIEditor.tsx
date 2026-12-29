@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
-import { api, ApiError, errorText, HubTimeoutError } from "../../lib/api";
+import { api, ApiError, credentialOwner, errorText, HubTimeoutError, subscribeCredentialOwner } from "../../lib/api";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import type { ModelDraft, ModelProvider, ModelPurpose } from "../../lib/model-config";
 import { supportsField } from "../../lib/model-config-execution";
@@ -130,17 +130,32 @@ export function DirectAPIEditor({ manager, purpose, provider, draft, disabled, e
   effortAllowed?: boolean;
   onChange: (patch: Partial<Pick<ModelDraft, "model" | "effort">>) => void;
 }) {
-  const [models, setModels] = useState<ProviderModel[]>([]);
-  const [listing, setListing] = useState(true);
-  const [listError, setListError] = useState("");
-  const [reload, setReload] = useState(0);
-  const [testing, setTesting] = useState(false);
-  const [verified, setVerified] = useState<ProbeResult | null>(null);
-  const [failure, setFailure] = useState<Failure | null>(null);
-  const probe = useRef<AbortController | null>(null);
-  const discovery = useRef<AbortController | null>(null);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   // Model-config IDs wrap saved launcher names, including providers whose kind is API.
   const name = provider.id.startsWith("launcher.") ? provider.id.slice("launcher.".length) : "";
+  const discoveryKey = JSON.stringify([owner, manager, name, provider.api ?? "", draft.provider, purpose.override.provider ?? ""]);
+  const [discoveryState, setDiscoveryState] = useState<{
+    key: string;
+    models: ProviderModel[];
+    listing: boolean;
+    error: string;
+  }>(() => ({
+    key: discoveryKey,
+    models: [],
+    listing: Boolean(name && (draft.provider || !purpose.override.provider)),
+    error: "",
+  }));
+  const [reload, setReload] = useState(0);
+
+  const discoveryMatched = discoveryState.key === discoveryKey;
+  const models = discoveryMatched ? discoveryState.models : [];
+  const listing = !name || (!draft.provider && !!purpose.override.provider)
+    ? false
+    : discoveryMatched
+      ? discoveryState.listing
+      : true;
+  const listError = discoveryMatched ? discoveryState.error : "";
+
   const sameProvider = provider.id === purpose.effective.provider;
   const unresolvedInheritance = (!draft.provider && !!purpose.override.provider)
     || (sameProvider && ((!draft.model && !!purpose.override.model) || (!draft.effort && !!purpose.override.effort)));
@@ -152,57 +167,133 @@ export function DirectAPIEditor({ manager, purpose, provider, draft, disabled, e
   const capabilities = directEffortState(provider, models, model);
   const expectedEffort = expectedDirectProbeEffort(provider, model, effort);
 
+  const probeKey = JSON.stringify([
+    owner,
+    manager,
+    purpose.id,
+    purpose.revision,
+    provider.id,
+    provider.api ?? "",
+    provider.effort ?? "",
+    draft.provider,
+    draft.model,
+    draft.effort,
+    model,
+    effort,
+    expectedEffort ?? "",
+    capabilities.noEffort,
+    unresolvedInheritance,
+  ]);
+  const [probeState, setProbeState] = useState<{
+    key: string;
+    testing: boolean;
+    verified: ProbeResult | null;
+    failure: Failure | null;
+  }>(() => ({ key: probeKey, testing: false, verified: null, failure: null }));
+
+  const probeMatched = probeState.key === probeKey;
+  const testing = probeMatched && probeState.testing;
+  const verified = probeMatched ? probeState.verified : null;
+  const failure = probeMatched ? probeState.failure : null;
+
+  const probe = useRef<AbortController | null>(null);
+  const discovery = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const discoverSeqRef = useRef(0);
+  const probeSeqRef = useRef(0);
+  const discoveryKeyRef = useRef(discoveryKey);
+  discoveryKeyRef.current = discoveryKey;
+  const probeKeyRef = useRef(probeKey);
+  probeKeyRef.current = probeKey;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      discoverSeqRef.current += 1;
+      probeSeqRef.current += 1;
+      probe.current?.abort();
+      probe.current = null;
+      discovery.current?.abort();
+      discovery.current = null;
+    };
+  }, []);
+
   const retire = () => {
+    probeSeqRef.current += 1;
     probe.current?.abort();
     probe.current = null;
   };
   useLayoutEffect(() => {
-    // Retire at commit, including A -> B -> A edits and close/reopen, not only when a response arrives.
+    // Retire at commit, including A -> B -> A edits, owner switches, and close/reopen, not only when a response arrives.
     retire();
-    setTesting(false);
-    setVerified(null);
-    setFailure(null);
+    setProbeState({ key: probeKey, testing: false, verified: null, failure: null });
     return retire;
-  }, [manager, purpose.id, purpose.revision, provider.id, provider.api, provider.effort, draft.provider, draft.model, draft.effort, model, effort, expectedEffort, capabilities.noEffort, unresolvedInheritance]);
-  useLayoutEffect(() => () => discovery.current?.abort(), [manager, provider.id, provider.api, draft.provider]);
+  }, [probeKey]);
+  useLayoutEffect(() => () => {
+    discoverSeqRef.current += 1;
+    discovery.current?.abort();
+    discovery.current = null;
+  }, [discoveryKey]);
 
   useEffect(() => {
-    setModels([]);
-    setListError("");
-    if (!name || (!draft.provider && purpose.override.provider)) { setListing(false); return; }
+    if (!name || (!draft.provider && purpose.override.provider)) {
+      setDiscoveryState({ key: discoveryKey, models: [], listing: false, error: "" });
+      return;
+    }
     const controller = new AbortController();
     discovery.current = controller;
-    setListing(true);
+    const reqKey = discoveryKey;
+    const reqOwner = owner;
+    const reqSeq = ++discoverSeqRef.current;
+    const isCurrent = () =>
+      mountedRef.current &&
+      discovery.current === controller &&
+      !controller.signal.aborted &&
+      discoverSeqRef.current === reqSeq &&
+      discoveryKeyRef.current === reqKey &&
+      credentialOwner() === reqOwner;
+    setDiscoveryState({ key: reqKey, models: [], listing: true, error: "" });
     api<{ models: ProviderModel[]; error?: string }>("/launchers/discover", {
       method: "POST", json: { name }, signal: controller.signal, timeout: 35_000,
-      headers: { [MANAGER_HEADER]: manager }, isAuthContextCurrent: () => !controller.signal.aborted,
+      headers: { [MANAGER_HEADER]: manager }, isAuthContextCurrent: isCurrent,
     }).then((result) => {
-      if (controller.signal.aborted) return;
-      setModels(result.models ?? []);
-      setListError(result.error ?? "");
+      if (!isCurrent()) return;
+      setDiscoveryState({ key: reqKey, models: result.models ?? [], listing: false, error: result.error ?? "" });
     }).catch((error) => {
-      if (!controller.signal.aborted) setListError(errorText(error));
+      if (!isCurrent()) return;
+      setDiscoveryState({ key: reqKey, models: [], listing: false, error: errorText(error) });
     }).finally(() => {
-      if (!controller.signal.aborted) setListing(false);
+      if (discovery.current === controller) discovery.current = null;
     });
-    return () => controller.abort();
-  }, [manager, name, provider.api, reload, draft.provider, purpose.override.provider]);
+    return () => {
+      discoverSeqRef.current += 1;
+      controller.abort();
+      if (discovery.current === controller) discovery.current = null;
+    };
+  }, [owner, manager, name, provider.api, reload, draft.provider, purpose.override.provider, discoveryKey]);
 
   const change = (patch: Partial<Pick<ModelDraft, "model" | "effort">>) => {
     retire();
-    setTesting(false);
-    setVerified(null);
-    setFailure(null);
+    setProbeState({ key: probeKey, testing: false, verified: null, failure: null });
     onChange(patch);
   };
   const test = async () => {
     if (disabled || (chat && listing) || !name || unresolvedInheritance || probe.current) return;
+    const reqKey = probeKey;
+    const reqOwner = owner;
+    if (!mountedRef.current || credentialOwner() !== reqOwner) return;
     const controller = new AbortController();
     probe.current = controller;
-    const current = () => probe.current === controller && !controller.signal.aborted;
-    setTesting(true);
-    setVerified(null);
-    setFailure(null);
+    const reqSeq = ++probeSeqRef.current;
+    const current = () =>
+      mountedRef.current &&
+      probe.current === controller &&
+      !controller.signal.aborted &&
+      probeSeqRef.current === reqSeq &&
+      probeKeyRef.current === reqKey &&
+      credentialOwner() === reqOwner;
+    setProbeState({ key: reqKey, testing: true, verified: null, failure: null });
     try {
       const requestedEffort = effort;
       const result = await api<ProbeResult>("/launchers/test", {
@@ -210,15 +301,23 @@ export function DirectAPIEditor({ manager, purpose, provider, draft, disabled, e
         headers: { [MANAGER_HEADER]: manager }, isAuthContextCurrent: current,
       });
       if (!current()) return;
-      if (!result.ok) setFailure(probeFailure(result.error ?? "", result.code));
-      else if (expectedEffort !== undefined && result.effort !== expectedEffort) setFailure({ kind: "effort" });
-      else setVerified(result);
+      if (!result.ok) setProbeState({ key: reqKey, testing: false, verified: null, failure: probeFailure(result.error ?? "", result.code) });
+      else if (expectedEffort !== undefined && result.effort !== expectedEffort) setProbeState({ key: reqKey, testing: false, verified: null, failure: { kind: "effort" } });
+      else setProbeState({ key: reqKey, testing: false, verified: result, failure: null });
     } catch (error) {
       if (!current()) return;
-      setFailure(error instanceof HubTimeoutError ? { kind: "timeout" }
-        : probeFailure(errorText(error), error instanceof ApiError ? error.code : undefined, error instanceof ApiError ? error.status : undefined));
+      setProbeState({
+        key: reqKey,
+        testing: false,
+        verified: null,
+        failure: error instanceof HubTimeoutError ? { kind: "timeout" }
+          : probeFailure(errorText(error), error instanceof ApiError ? error.code : undefined, error instanceof ApiError ? error.status : undefined),
+      });
     } finally {
-      if (current()) { probe.current = null; setTesting(false); }
+      if (probe.current === controller) probe.current = null;
+      if (mountedRef.current && probeSeqRef.current === reqSeq && probeKeyRef.current === reqKey && credentialOwner() === reqOwner) {
+        setProbeState((s) => (s.key === reqKey && s.testing ? { ...s, testing: false } : s));
+      }
     }
   };
 

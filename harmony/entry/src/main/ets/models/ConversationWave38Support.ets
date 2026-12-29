@@ -97,6 +97,22 @@ export function collectMissingReplyCatalogIds(
   return missing;
 }
 
+interface ReleasablePixelMap {
+  release(): Promise<void> | void;
+}
+
+const activeCatalogFetchOwners: Map<Set<string>, Map<string, number>> = new Map();
+let nextCatalogFetchToken: number = 0;
+
+async function releasePixelMapSafely(pixelMap: Object | undefined): Promise<void> {
+  if (!pixelMap) return;
+  const target = pixelMap as ReleasablePixelMap;
+  if (typeof target.release !== 'function') return;
+  try {
+    await Promise.resolve(target.release());
+  } catch (_) {}
+}
+
 export async function fetchCatalogPricesForIds(
   owner: ClientModel,
   ids: string[],
@@ -105,9 +121,26 @@ export async function fetchCatalogPricesForIds(
   admit: () => boolean,
   onUpdated: () => void
 ): Promise<void> {
-  const toFetch = ids.filter((id: string) => !!id && !cachedPrices.has(id) && !inFlightIds.has(id));
+  if (!admit()) return;
+  const seen = new Set<string>();
+  const toFetch: string[] = [];
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i];
+    if (!id || seen.has(id) || cachedPrices.has(id) || inFlightIds.has(id)) continue;
+    seen.add(id);
+    toFetch.push(id);
+  }
   if (toFetch.length === 0) return;
-  for (let i = 0; i < toFetch.length; i++) inFlightIds.add(toFetch[i]);
+  let owners = activeCatalogFetchOwners.get(inFlightIds);
+  if (!owners) {
+    owners = new Map<string, number>();
+    activeCatalogFetchOwners.set(inFlightIds, owners);
+  }
+  const token = ++nextCatalogFetchToken;
+  for (let i = 0; i < toFetch.length; i++) {
+    inFlightIds.add(toFetch[i]);
+    owners.set(toFetch[i], token);
+  }
   try {
     const resp = await owner.repo().call(
       '/api/v1/launchers/catalog',
@@ -128,7 +161,17 @@ export async function fetchCatalogPricesForIds(
     onUpdated();
   } catch (_) {
   } finally {
-    for (let i = 0; i < toFetch.length; i++) inFlightIds.delete(toFetch[i]);
+    const currentOwners = activeCatalogFetchOwners.get(inFlightIds);
+    for (let i = 0; i < toFetch.length; i++) {
+      const id = toFetch[i];
+      if (currentOwners && currentOwners.get(id) === token) {
+        currentOwners.delete(id);
+        inFlightIds.delete(id);
+      }
+    }
+    if (currentOwners && currentOwners.size === 0) {
+      activeCatalogFetchOwners.delete(inFlightIds);
+    }
   }
 }
 
@@ -143,7 +186,11 @@ export async function executeInlinePasteAction(
   if (!current()) return;
   Haptics.tap();
   const payload = await clipboardOffer.readInlinePasteOnTap();
-  if (!current()) return;
+  if (!payload) return;
+  if (!current()) {
+    await releasePixelMapSafely(payload.pixelMap);
+    return;
+  }
   if (offer.kind === 'image') {
     if (payload.pixelMap) {
       const attached = await attachments.attachPastedPixelMap(payload.pixelMap, current);
@@ -155,6 +202,8 @@ export async function executeInlinePasteAction(
       if (added > 0 && current()) toastCenter.success(tr('composer_paste_pasted_image'));
       return;
     }
+  } else if (payload.pixelMap) {
+    await releasePixelMapSafely(payload.pixelMap);
   }
   if (payload.text) {
     owner.updateDraft(mergeDroppedTextIntoDraft(owner.draft, payload.text, Tokens.maxMessage));
@@ -179,6 +228,7 @@ export async function switchBackFromFallbackAction(
   sessionId: string,
   admit: () => boolean
 ): Promise<FallbackRestoreResult> {
+  if (!admit()) return { succeeded: false, errorMessage: '' };
   const path = restoreModelPath(machine, sessionId);
   if (owner.operationBlocked(path)) {
     return { succeeded: false, errorMessage: tr('pending_action') };

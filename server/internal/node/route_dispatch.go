@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -353,16 +357,22 @@ func (n *Node) codexServes(id string, route proto.SessionRouteRef, hasRoute bool
 }
 
 // turnOwner finds the connection that runs session id's turn: an app-server, else the plugin the manager's route names,
-// else the plugin that has the session. It is nil when the turn is the assistant's or a terminal's, also where a terminal
-// holds a plugin's session (Agy, Cursor). The binding names the session as the owner knows it.
+// else the plugin that has the session, else the terminal. It is nil when the turn is the assistant's or belongs to a
+// session handleMethod has calls of its own for: a work agent's pane, also where it holds a plugin's session (Agy,
+// Cursor), a pane without a reader, a stopped omp and a stored Cursor conversation. The binding names the session as the
+// owner knows it.
 func (n *Node) turnOwner(ctx context.Context, id string, route proto.SessionRouteRef, hasRoute bool) (agentexec.Interrupter, agentexec.Binding, error) {
 	const method = "session.interrupt"
 	none := agentexec.Binding{}
 	if n.codexServes(id, route, hasRoute) {
 		return codexTurn{n}, agentexec.SessionBinding(id), nil
 	}
-	if err := n.awaitStateLoaded(ctx); err != nil || n.runtimeAssistant(id) || hasRoute && route.Kind != proto.SessionRouteRuntime {
+	paneNamed := hasRoute && route.Kind != proto.SessionRouteRuntime // by the manager: no plugin and no work agent is asked
+	if err := n.awaitStateLoaded(ctx); err != nil || n.runtimeAssistant(id) || paneNamed && n.isAssistantSession(id) {
 		return nil, none, err
+	}
+	if paneNamed {
+		return terminalTurn{n}, agentexec.SessionBinding(id), nil
 	}
 	turn, live, err := runtimeTurn{n: n, leased: hasRoute}, true, error(nil)
 	if hasRoute {
@@ -380,8 +390,16 @@ func (n *Node) turnOwner(ctx context.Context, id string, route proto.SessionRout
 		if a, live := n.agent(id); live && a.Agent == cursorAgent {
 			return nil, none, nil
 		}
-		if turn.h, turn.gen, turn.memRev, err = n.runtimeForGen(ctx, method, id); turn.h == nil {
+		if turn.h, turn.gen, turn.memRev, err = n.runtimeForGen(ctx, method, id); err != nil {
 			return nil, none, err
+		}
+		if turn.h == nil {
+			a, _ := n.agent(id)
+			_, work := n.workAgentPaneOwner(a)
+			if _, unread := n.terminalOnly(id); work || unread || n.ompStopped(method, id) || n.cursorStored(method, id) || n.isAssistantSession(id) {
+				return nil, none, nil
+			}
+			return terminalTurn{n}, agentexec.SessionBinding(id), nil
 		}
 	}
 	return turn, agentexec.SessionBinding(id), nil
@@ -436,4 +454,68 @@ func (o runtimeTurn) Interrupt(ctx context.Context, b agentexec.Binding, req age
 		return 0, errRuntimeUnsupported(o.h.label(), "中断")
 	}
 	return o.n.interruptRuntimeTurn(runtimeextras.PreserveRuntimeDispatchCtx(ctx, dispatch, gen), o.h, id, req.Interactive, req.Source, req.Reason)
+}
+
+// terminalTurn interrupts a session in a terminal: one Esc in its pane, unless whoever runs there says that Esc stops
+// nothing now. It does not wait for the session's write lock, so a message on its way in never holds Stop back.
+type terminalTurn struct{ n *Node }
+
+func (o terminalTurn) Interrupt(ctx context.Context, b agentexec.Binding, req agentexec.InterruptRequest) (agentexec.InterruptOutcome, error) {
+	n, id := o.n, string(b.SessionID)
+	if _, live := n.agent(id); !live {
+		// A claude outside Persona's panes (the desktop app's, another terminal's): through its inbox (claudebg.go).
+		if handled, err := n.interruptOutside(ctx, id); err != nil {
+			return 0, err
+		} else if handled {
+			return agentexec.InterruptRequested, nil
+		}
+	}
+	if err := n.switchingRefusal(id); err != nil { // as keys says it, before the turn's state
+		return 0, err
+	}
+	// Resolve once, then judge the agent on that actual route. paneFor may discover a host agent or an outside
+	// tmux Claude that the first lookup did not know; both need the same no-Esc-on-idle guard (#10827).
+	pane, err := n.paneFor(ctx, id)
+	over := n.turnOver(id) // before the key: the Escape itself may end a turn
+	background := over && n.backgroundRuns(id)
+	if err == nil {
+		a, live := n.agent(id)
+		if !n.paneOwner(paneSend{n: n, id: id}, a).escStops(ctx, pane, a, live) {
+			if !live {
+				// There is no host agent for turnOver here: the owner's own word proves the foreground is over. Keep the
+				// background-specific result on this route too, instead of reporting plain not_running (#10828).
+				background = n.backgroundRuns(id)
+			}
+			if background {
+				// No Escape goes into a finished turn's box (#10827), but a background command still running is not a
+				// successful interruption either: keep #10828's explicit outcome and terminal recovery instruction.
+				return 0, refusal(proto.CodeTurnOverBackground, i18n.T(i18n.From(ctx), "rpc-errors."+proto.CodeTurnOverBackground), nil)
+			}
+			return agentexec.InterruptNotRunning, nil
+		}
+	}
+	qPath := n.transcriptPath(id)
+	qStat, _ := os.Stat(qPath) // nil without a transcript
+	n.dropSuggestion(id)
+	if err != nil {
+		return 0, err
+	}
+	n.logf("session %s: sending Esc source=session.interrupt at_ms=%d", id, time.Now().UnixMilli())
+	h, ref, err := n.paneHost(pane)
+	if err != nil {
+		return 0, err
+	}
+	outcome, err := termhost.NewPaneDriver(h, ref).Interrupt(ctx, b, req)
+	if err != nil {
+		return 0, err
+	}
+	n.withdraws.rearm(id)
+	if qPath != "" {
+		n.forgetMeta(qPath)
+		n.notifySessionsSoon()
+		if qStat != nil {
+			n.watchQueueSettle(qPath, qStat.Size(), qStat.ModTime())
+		}
+	}
+	return outcome, nil
 }

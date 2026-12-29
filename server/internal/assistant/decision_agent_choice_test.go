@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -44,8 +46,8 @@ func TestAgentDecisionExactChoiceSettlesWithoutSupervisor(t *testing.T) {
 			if err != nil || len(rows) != 1 || len(sentToAgent(f)) != sent {
 				t.Fatalf("the answer was recorded or sent again: rows %+v, err %v, sends %q", rows, err, sentToAgent(f)[sent:])
 			}
-			var stored map[string]*acceptAsk
-			if _, err := database.Setting(context.Background(), acceptanceKey, &stored); err != nil {
+			var stored map[string]*acceptance.Ask
+			if _, err := database.Setting(context.Background(), acceptancetest.Key, &stored); err != nil {
 				t.Fatal(err)
 			}
 			persisted := stored[todo.ID]
@@ -57,7 +59,7 @@ func TestAgentDecisionExactChoiceSettlesWithoutSupervisor(t *testing.T) {
 				t.Fatal(err)
 			}
 			reloaded.sweepDecisionDeadlines(time.Now().Add(48 * time.Hour))
-			again, ok := reloaded.askCopy(todo.ID)
+			again, ok := reloaded.accept.Ask(todo.ID)
 			if !ok || again.AcceptedAt.IsZero() || again.ByDefault || len(sentToAgent(nextHub)) != 0 {
 				t.Fatalf("the settled choice defaulted after reload: %+v", again)
 			}

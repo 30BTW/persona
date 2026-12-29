@@ -283,11 +283,9 @@ nonisolated struct APIClient: Sendable {
     /// The manager the Persona page shows (its switcher, docs/assistant/managers.md "Clients"), named on the assistant's
     /// own routes only (`assistantRoute`). nil: the default's, and nothing is named, as before.
     var shownManager: String?
-    /// The hub has the extension routes (`features` has `extensions`, #1844): extension requests go to
-    /// /api/v1/extensions and answer with the new keys; an older hub only has /api/v1/plugins (docs/extensions/extensions.md「Naming and compatibility」).
+    /// The hub has the extension routes (`features` has `extensions`): extension requests use
+    /// `/api/v1/extensions` and answer with the new keys.
     var extensionsAPI = false
-    /// Explicitly advertised by this hub's hello; absent/unknown stays compatible with pre-rename hubs.
-    var personaNaming = false
     /// Task and module route features the hub's authenticated hello aggregates (its default target before a manager
     /// roster is read, or an older hub's only answer).
     var helloTaskRouteFeatures = TaskRouteFeatures()
@@ -423,9 +421,8 @@ nonisolated struct APIClient: Sendable {
         return p.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? p
     }
 
-    /// An extension route: `rest` ("", "/-/markets", "/<id>/-/…") under /api/v1/extensions, or under /api/v1/plugins on a
-    /// hub from before the rename.
-    func extensionPath(_ rest: String) -> String { (extensionsAPI ? "/api/v1/extensions" : "/api/v1/plugins") + rest }
+    /// An extension route: `rest` ("", "/-/markets", "/<id>/-/…") under `/api/v1/extensions`.
+    func extensionPath(_ rest: String) -> String { "/api/v1/extensions" + rest }
 
     /// GET /api/v1/extensions/-/notification-categories (#13402): every alert category of every enabled extension,
     /// with localized titles and the owner's switch state (`ExtensionAlertCategories`, generated PersonaWire). The
@@ -565,7 +562,8 @@ nonisolated struct APIClient: Sendable {
                              maxResponseBytes: Int?) async throws -> Data {
         let query = larkScoped(path, query)
         try Self.refuseReplayed(path, query)
-        let headers = clientMetadata.headers.merging(opID.map(HubNaming.operationHeaders) ?? [:]) { _, operation in operation }
+        let operationHeaders = opID.map { [OpRetry.header: $0.uuidString.lowercased()] } ?? [:]
+        let headers = clientMetadata.headers.merging(operationHeaders) { _, operation in operation }
             .merging(routing(path, query)) { _, manager in manager }
             .merging(extraHeaders) { _, extra in extra }
         if let answer = transport ?? (config.isDemo ? Self.local : nil) {
@@ -672,7 +670,8 @@ nonisolated struct APIClient: Sendable {
                                    extraHeaders: [String: String]) async throws -> (status: Int, data: Data) {
         let query = larkScoped(path, [:])
         try Self.refuseReplayed(path, query)
-        let headers = clientMetadata.headers.merging(opID.map(HubNaming.operationHeaders) ?? [:]) { _, operation in operation }
+        let operationHeaders = opID.map { [OpRetry.header: $0.uuidString.lowercased()] } ?? [:]
+        let headers = clientMetadata.headers.merging(operationHeaders) { _, operation in operation }
             .merging(routing(path, query)) { _, manager in manager }
             .merging(extraHeaders) { _, extra in extra }
         if let answer = transport ?? (config.isDemo ? Self.local : nil) {
@@ -1725,7 +1724,7 @@ nonisolated struct APIClient: Sendable {
 
     func start(_ req: StartRequest) async throws -> Session {
         var body = req
-        body.prompt = req.prompt.map { HubNaming.outbound($0, canonical: personaNaming) }
+        body.prompt = req.prompt
         return stamp(try await post("/api/v1/sessions", body: body, timeout: req.async == true ? 20 : 110, as: SessionResponse.self).session)
     }
 
@@ -2065,7 +2064,7 @@ nonisolated struct APIClient: Sendable {
         guard !normalizedClientMsgID.isEmpty else {
             throw APIError(status: 400, message: "client_msg_id is required", fields: ["code": "codex_send_guard", "delivered": "none"])
         }
-        let data = try await post(sp(k) + "/messages", body: SendBody(text: HubNaming.outbound(text, canonical: personaNaming), images: images.isEmpty ? nil : images, launcher: launcher,
+        let data = try await post(sp(k) + "/messages", body: SendBody(text: text, images: images.isEmpty ? nil : images, launcher: launcher,
                                                                       model: model, clientMsgID: normalizedClientMsgID, clearDraft: clearDraft, todoID: todoID, via: via,
                                                                       waitForEffort: waitForEffort ? true : nil, steer: steer,
                                                                       editGroupID: editGroupID, reuseImagesFromItemID: reuseImagesFromItemID),
@@ -3950,7 +3949,7 @@ nonisolated struct APIClient: Sendable {
     /// `opID`: the first message's op id (`AssistantStart`, hub feature `assistant_start_ops`): the hub starts it once.
     func startConversation(prompt: String, images: [ImagePayload] = [], launcher: String? = nil, model: String? = nil, permissionMode: String? = nil,
                            effort: String? = nil, main: Bool = false, space: String? = nil, via: MessageVia? = nil, opID: UUID? = nil) async throws -> Session {
-        let body = NewConversation(prompt: HubNaming.outbound(prompt, canonical: personaNaming), images: images.isEmpty ? nil : images,
+        let body = NewConversation(prompt: prompt, images: images.isEmpty ? nil : images,
                                    launcher: launcher, model: launcher == nil ? nil : model, permissionMode: permissionMode, effort: effort,
                                    main: main ? true : nil, space: space, via: via)
         // The health space is the default manager's (docs/assistant/health.md), whichever the Persona page shows.

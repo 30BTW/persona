@@ -170,9 +170,9 @@ export struct ConversationTranscriptList {
         Text(tr('loading')).fontSize(Tokens.meta).minFontScale(Tokens.typeMinScaleFor(Tokens.meta)).maxFontScale(Tokens.interfaceScaleFor(Tokens.meta)).fontColor(Colors.secondary).padding(Tokens.page).id('chat.history.loading')
       }
       ListItem() { this.notice() }
-      if ((this.model.selected.kind === 'conversation' && this.showWelcome()) || (this.model.selected.kind === 'session' && !this.lines.length &&
+      if (!this.lines.length && ((this.model.selected.kind === 'conversation' && this.showWelcome()) || (this.model.selected.kind === 'session' &&
         !this.model.chatHistoryLoading && !this.model.error && !this.model.itemsPageError && !this.reading.readingFailed &&
-        this.isCodexWaiting())) ListItem() {
+        this.isCodexWaiting()))) ListItem() {
         if (this.model.selected.kind === 'conversation') {
           this.welcome()
         } else {
@@ -429,6 +429,10 @@ export struct ConversationTranscriptList {
       this.transcriptList()
       if (this.active && this.edgeScrubMarks.length >= 2) {
         ChatEdgeScrubOverlay({ marks: this.edgeScrubMarks, viewportHeight: this.reading.transcriptHeight, side: this.handPref.effectiveSide,
+          gestureScope: JSON.stringify([this.model.connectionGeneration(), this.model.scope(), this.model.target(),
+            this.model.transcriptHistory(), this.revisions.selectedBranchId, this.reading.readingEpoch, this.model.timelineHighlights]),
+          currentScope: (): string => JSON.stringify([this.model.connectionGeneration(), this.model.scope(), this.model.target(),
+            this.model.transcriptHistory(), this.revisions.selectedBranchId, this.reading.readingEpoch, this.model.timelineHighlights]),
           timelineHighlightsEnabled: this.model.timelineHighlights, activeLineIndex: Math.max(-1, this.reading.firstVisibleIndex - this.reading.readingPrefix()),
           onJump: (mark: EdgeScrubMark): void => this.jumpToEdgeMark(mark),
           onPreviewMark: (mark: EdgeScrubMark): void => this.onPreviewMark(mark) })

@@ -378,7 +378,7 @@ nonisolated extension APIClient {
             enum CodingKeys: String, CodingKey { case text, verification, todoID = "todo_id", askedAt = "asked_at" }
         }
         struct Answer: Decodable { var item: FeedItem }
-        let body = Body(todoID: todoID, text: HubNaming.outbound(text, canonical: personaNaming),
+        let body = Body(todoID: todoID, text: text,
                         askedAt: askedAt, verification: verification ? true : nil)
         let data = try await request("POST", "/api/v1/assistant/conversations/\(Self.todoPath(conversation))/route", body: body,
                                      timeout: Self.todoRelayWait, opID: opID)

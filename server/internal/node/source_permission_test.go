@@ -98,7 +98,7 @@ func TestSourcePermissionExternalTranscriptAndGeneration(t *testing.T) {
 	processArgv = func(int) ([]string, error) {
 		return []string{"claude", "--allow-dangerously-skip-permissions"}, nil
 	}
-	if peerSessionClass(n, c, sidA) != peerModeBypass {
+	if peerSessionClass(t.Context(), n, c, sidA) != peerModeBypass {
 		t.Fatal("owner delivery no longer recognizes bypass-capable plan mode")
 	}
 	if get().Valid() {

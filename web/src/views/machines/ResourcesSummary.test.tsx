@@ -77,6 +77,14 @@ async function show(machines: Machine[], metrics: MachineMetrics[], sections: Re
 }
 
 describe("computers together", () => {
+  it("keeps a timeout out of the offline group", () => {
+    const f = fleetOf([
+      { id: "slow", name: "Slow", online: false, error_code: "timeout" },
+      { id: "away", name: "Away", online: false, error_code: "link_offline" },
+    ]);
+    expect(f.exceptions.map((e) => e.level)).toEqual(["timeout", "offline"]);
+  });
+
   it("weighs CPU by cores, adds memory up, and lists only the busy and the offline ones", () => {
     const f = fleetOf(
       [machine("a", true, 8), machine("b", true, 24), machine("c", false)],

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -381,7 +382,7 @@ func TestUsageSweepReportMatchesGlobbedFiles(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	n, home := testNode(t)
 	now := time.Now().UTC().Truncate(time.Minute).Add(30 * time.Second)
-	cutoff := now.Add(-usageWindow)
+	cutoff := now.Add(-usageledger.Window)
 	projects := filepath.Join(home, ".claude", "projects")
 	write := func(p, body string, at time.Time) {
 		t.Helper()
@@ -413,7 +414,7 @@ func TestUsageSweepReportMatchesGlobbedFiles(t *testing.T) {
 	for _, r := range rollouts(n.codexHome()) {
 		paths = append(paths, r.path)
 	}
-	before := newUsageMeter()
+	before := usageledger.NewLiveMeter()
 	for _, p := range paths {
 		if st, err := os.Stat(p); err == nil && st.ModTime().After(cutoff) && n.scopedTranscriptAllows(p) {
 			want = append(want, p)
@@ -421,7 +422,7 @@ func TestUsageSweepReportMatchesGlobbedFiles(t *testing.T) {
 		}
 	}
 	var got []string
-	after := newUsageMeter()
+	after := usageledger.NewLiveMeter()
 	for _, f := range n.usageFiles(cutoff) {
 		got = append(got, f.Path)
 		after.Scan(f, cutoff)
@@ -431,7 +432,7 @@ func TestUsageSweepReportMatchesGlobbedFiles(t *testing.T) {
 	}
 	before.Prune(cutoff)
 	after.Prune(cutoff)
-	report := func(m *usageMeter) string { // the buckets in a fixed order: the report lists them in its map's
+	report := func(m *usageledger.Meter) string { // the buckets in a fixed order: the report lists them in its map's
 		t.Helper()
 		params, ok := usageReportMap(m, now)
 		if !ok {

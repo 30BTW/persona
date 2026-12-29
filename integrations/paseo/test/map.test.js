@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import {
   AGENT_NOTICE, AUTO_ACCEPT_ROOTS, CANCELED_NOTE, ERROR_LEAD, ERROR_TEXT, FROM_SESSION, SCHEDULE_NOTICE, agentRoot, agentRow, agyConversationOf,
   archivedUnderOwnId, asksForTool, autoAcceptOf, codexThreadOf, backgroundOf, defaultProvider, effortFor, exitNote, interactionOf, isAgyRoot,
@@ -725,4 +725,27 @@ test('a retained archived conversation no longer belongs to a natively pinned wo
 
 test('effortFor treats null options as empty', () => {
   assert.equal(effortFor('high', null), undefined)
+})
+
+test('projectSpaces does not call canon with undefined for a Paseo-owned stray worktree missing mainRepoRoot', () => {
+  const orphanStray = {
+    projectKey: 'prj_orphan',
+    projectName: 'orphan-wt',
+    checkout: {
+      cwd: '/wt/orphan-wt',
+      isGit: true,
+      worktreeRoot: '/wt/orphan-wt',
+      isPaseoOwnedWorktree: true,
+      mainRepoRoot: null,
+    },
+  }
+  const calls = []
+  const strictCanon = (p) => {
+    calls.push(p)
+    return resolve(p)
+  }
+  const s = projectSpaces([{ project: orphanStray }], strictCanon)
+  assert.equal(s.idOf(orphanStray), 'prj_orphan')
+  assert.equal(s.names.get('prj_orphan'), 'orphan-wt')
+  assert.deepEqual(calls, [])
 })

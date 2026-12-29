@@ -1,4 +1,4 @@
-export interface ReadingAnchor { id: string; offset: number; atEnd: boolean; clearFloorSeq?: number }
+export interface ReadingAnchor { id: string; offset: number; atEnd: boolean; clearFloorSeq?: number; history?: string }
 export interface ReadingBoundary { nextIndex: number; fromBottom: number }
 
 /** The inverted native transcript lays out the next viewport of rows ahead of the reader.
@@ -41,9 +41,11 @@ export function parseReadingAnchor(value: string): ReadingAnchor {
       if (typeof floor === 'number' && Number.isSafeInteger(floor) && floor >= 0) {
         anchor.clearFloorSeq = floor;
       }
+      const history = data['history'];
+      if (typeof history === 'string' && history) anchor.history = history;
       return anchor;
     }
-  } catch (_) {}
+  } catch (_) { return { id: '', offset: 0, atEnd: true }; }
   return { id: '', offset: 0, atEnd: true };
 }
 export function readingAnchorIndex(ids: string[], anchor: ReadingAnchor): number { return anchor.id ? ids.indexOf(anchor.id) : -1; }
@@ -79,8 +81,50 @@ export function shouldCancelReadingReturnForClearFloor(
 
 const MAX_DIRECTION_READING_MEMORY: number = 64;
 
-/** Bounded in-session LRU memory of Direction/conversation reading positions (never stores DOM refs). */
+function copyAnchor(source: ReadingAnchor): ReadingAnchor {
+  const result: ReadingAnchor = { id: source.id, offset: source.offset, atEnd: source.atEnd };
+  if (source.clearFloorSeq !== undefined) result.clearFloorSeq = source.clearFloorSeq;
+  if (source.history) result.history = source.history;
+  return result;
+}
+
+/** Only the user's last settled choice can replace a session checkpoint. Capture its version
+ * with the row, since by the time the host leaves, the client may already own a different chat. */
+export class SessionReadingCheckpoint {
+  private pending?: ReadingAnchor;
+
+  choose(anchor: ReadingAnchor, history: string, clearFloor: number | undefined): ReadingAnchor | undefined {
+    if (anchor.atEnd) {
+      this.pending = { id: '', offset: 0, atEnd: true };
+      return copyAnchor(this.pending);
+    }
+    if (!anchor.id || !Number.isFinite(anchor.offset)) return undefined;
+    const selected = copyAnchor(anchor);
+    if (history) selected.history = history;
+    if (clearFloor !== undefined) selected.clearFloorSeq = clearFloor;
+    this.pending = selected;
+    return copyAnchor(selected);
+  }
+
+  take(): ReadingAnchor | undefined {
+    const chosen = this.pending;
+    this.pending = undefined;
+    return chosen;
+  }
+
+  landing(anchor: ReadingAnchor, history: string, clearFloor: number | undefined, ready: boolean): 'wait' | 'latest' | 'line' {
+    if (anchor.atEnd || !anchor.id) return 'latest';
+    if (!ready) return 'wait';
+    if (anchor.history && anchor.history !== history) return 'latest';
+    if ((anchor.clearFloorSeq || 0) !== (clearFloor || 0)) return 'latest';
+    return 'line';
+  }
+}
+
+/** Bounded in-session LRU memory of reading positions. Storage epochs retire forgotten scopes. */
 export class DirectionReadingMemory {
+  private static readonly stores: WeakMap<Object, number> = new WeakMap<Object, number>();
+  private static storeSequence: number = 0;
   private readonly entries: Map<string, ReadingAnchor> = new Map<string, ReadingAnchor>();
   private readonly revisions: Map<string, number> = new Map<string, number>();
   private rev: number = 0;
@@ -91,8 +135,10 @@ export class DirectionReadingMemory {
     this.maxEntries = Number.isFinite(maxEntries) ? Math.max(1, Math.floor(maxEntries)) : MAX_DIRECTION_READING_MEMORY;
   }
 
-  static key(scope: string, manager: string, target: string): string {
-    return JSON.stringify([scope, manager, target]);
+  static key(scope: string, manager: string, target: string, epoch: number = 0, storage?: Object): string {
+    const stores = DirectionReadingMemory.stores;
+    if (storage && !stores.has(storage)) stores.set(storage, ++DirectionReadingMemory.storeSequence);
+    return JSON.stringify([scope, manager, target, epoch, storage ? stores.get(storage) : 0]);
   }
 
   revision(k: string): number {
@@ -102,10 +148,7 @@ export class DirectionReadingMemory {
 
   peek(k: string): ReadingAnchor | undefined {
     const found = this.entries.get(k);
-    if (!found) return undefined;
-    const out: ReadingAnchor = { id: found.id, offset: found.offset, atEnd: found.atEnd };
-    if (found.clearFloorSeq !== undefined) out.clearFloorSeq = found.clearFloorSeq;
-    return out;
+    return found ? copyAnchor(found) : undefined;
   }
 
   get(k: string): ReadingAnchor | undefined {
@@ -113,13 +156,7 @@ export class DirectionReadingMemory {
     if (!found) return undefined;
     this.entries.delete(k);
     this.entries.set(k, found);
-    const out: ReadingAnchor = {
-      id: found.id,
-      offset: found.offset,
-      atEnd: found.atEnd
-    };
-    if (found.clearFloorSeq !== undefined) out.clearFloorSeq = found.clearFloorSeq;
-    return out;
+    return copyAnchor(found);
   }
 
   set(k: string, anchor: ReadingAnchor): void {
@@ -135,6 +172,7 @@ export class DirectionReadingMemory {
     if (anchor.clearFloorSeq !== undefined && Number.isSafeInteger(anchor.clearFloorSeq) && anchor.clearFloorSeq >= 0) {
       copy.clearFloorSeq = anchor.clearFloorSeq;
     }
+    if (anchor.history) copy.history = anchor.history;
     if (this.entries.has(k)) this.entries.delete(k);
     this.entries.set(k, copy);
     this.revisions.delete(k);
@@ -183,6 +221,8 @@ export interface RelatedReadingPosition extends ReadingAnchor {
 export const sharedDirectionReadingMemory: DirectionReadingMemory = new DirectionReadingMemory();
 
 export class DirectionReadingCoordinator {
+  private visit?: SessionReadingCheckpoint;
+  get session(): SessionReadingCheckpoint | undefined { return this.visit; }
   private readonly memory: DirectionReadingMemory;
   private beginKey: string = '';
   private beginHistory: string = '';
@@ -201,6 +241,7 @@ export class DirectionReadingCoordinator {
   }
 
   reset(): void {
+    this.visit = undefined;
     this.memoryKey = '';
     this.activeFloor = undefined;
     this.beginKey = '';
@@ -211,9 +252,9 @@ export class DirectionReadingCoordinator {
   }
 
   save(base: ReadingAnchor, writeLease?: (payload: string) => void): void {
-    const saved: ReadingAnchor = this.activeFloor !== undefined
-      ? { id: base.id, offset: base.offset, atEnd: base.atEnd, clearFloorSeq: this.activeFloor }
-      : { id: base.id, offset: base.offset, atEnd: base.atEnd };
+    const saved = this.visit ? this.visit.take() : copyAnchor(base);
+    if (!saved) return;
+    if (!this.visit && this.activeFloor !== undefined) saved.clearFloorSeq = this.activeFloor;
     if (this.memoryKey) this.memory.set(this.memoryKey, saved);
     if (writeLease) writeLease(JSON.stringify(saved));
   }
@@ -223,8 +264,10 @@ export class DirectionReadingCoordinator {
     memKey: string,
     skipMemory: boolean,
     nextFloor: number | undefined,
-    nextHistory: string
+    nextHistory: string,
+    session: boolean = false
   ): { remembered?: ReadingAnchor; hasMemory: boolean; cancelled: boolean } {
+    this.visit = session ? new SessionReadingCheckpoint() : undefined;
     this.memoryKey = memKey;
     this.activeFloor = nextFloor;
     this.beginKey = key;
@@ -301,18 +344,14 @@ export class DirectionReadingCoordinator {
         this.clearMemoryIfStale(liveFloor, false);
         return { anchor: { id: '', offset: 0, atEnd: true }, cancelled: true };
       }
-      const memOut: ReadingAnchor = { id: effectiveRemembered.id, offset: effectiveRemembered.offset, atEnd: effectiveRemembered.atEnd };
-      if (effectiveRemembered.clearFloorSeq !== undefined) memOut.clearFloorSeq = effectiveRemembered.clearFloorSeq;
-      return { anchor: memOut, cancelled: false };
+      return { anchor: copyAnchor(effectiveRemembered), cancelled: false };
     }
     const parsed = parseReadingAnchor(value);
     if (isReadingAnchorStaleForClearFloor(parsed, liveFloor)) {
       this.clearMemoryIfStale(liveFloor, false);
       return { anchor: { id: '', offset: 0, atEnd: true }, cancelled: true };
     }
-    const out: ReadingAnchor = { id: parsed.id, offset: parsed.offset, atEnd: parsed.atEnd };
-    if (parsed.clearFloorSeq !== undefined) out.clearFloorSeq = parsed.clearFloorSeq;
-    return { anchor: out, cancelled: false };
+    return { anchor: parsed, cancelled: false };
   }
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"html/template"
 	"net/http"
@@ -92,8 +93,10 @@ func (a *app) getPreview(w http.ResponseWriter, r *http.Request) {
 	saved := savedSet(snap)
 	opt := renderOption{Mode: mode, Locale: "zh-Hans", Saved: saved, Open: open, Lang: "zh-Hans"}
 	if mode == modeTranslation {
+		tctx, cancel := context.WithTimeout(r.Context(), translationBudget)
+		defer cancel()
 		opt.Translate = func(text string) (string, error) {
-			return a.translateCached(r.Context(), text, "zh-CN")
+			return a.translateCached(tctx, text, "zh-CN")
 		}
 		opt.Failed = func(err error) string {
 			if err == nil {
@@ -102,7 +105,8 @@ func (a *app) getPreview(w http.ResponseWriter, r *http.Request) {
 			return strings.TrimSpace(strings.ReplaceAll(t.failed, "%s", oneLine(err)))
 		}
 	}
-	article, hits, err := apply(articleSource(snap.More), opt)
+	src, custom, truncated := articleFor(snap)
+	article, hits, err := apply(src, opt)
 	if err != nil {
 		http.Error(w, "render", http.StatusInternalServerError)
 		return
@@ -136,7 +140,7 @@ func (a *app) getPreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if err := previewTmpl.Execute(w, previewModel{
 		L: labelsOf(t), Mode: mode, Article: template.HTML(article), Popup: pop,
-		SavedN: len(snap.Words), MoreLabel: moreLabel,
+		SavedN: len(snap.Words), MoreLabel: moreLabel, Custom: custom, Truncated: truncated,
 	}); err != nil && a.logf != nil {
 		a.logf("preview: %v", err)
 	}
@@ -146,14 +150,14 @@ func (a *app) getPreview(w http.ResponseWriter, r *http.Request) {
 type labels struct {
 	Title, ModeTranslation, ModeVocabulary string
 	Saved, Save, Close, Attribution        string
-	SavedCount                             string
+	SavedCount, CustomTruncated            string
 }
 
 func labelsOf(t *texts) labels {
 	return labels{
 		Title: t.title, ModeTranslation: t.modeTranslation, ModeVocabulary: t.modeVocabulary,
 		Saved: t.saved, Save: t.save, Close: t.close, Attribution: t.attribution,
-		SavedCount: t.savedCount,
+		SavedCount: t.savedCount, CustomTruncated: t.customTruncated,
 	}
 }
 
@@ -164,6 +168,8 @@ type previewModel struct {
 	Popup     *popupModel
 	SavedN    int
 	MoreLabel string
+	Custom    bool
+	Truncated bool
 }
 
 func (m previewModel) TranslationOn() bool { return m.Mode == modeTranslation }
@@ -238,8 +244,9 @@ var previewTmpl = template.Must(template.New("page").Parse(`<!DOCTYPE html>
     <p><a class="tw-close" href="/">{{$.L.Close}}</a></p>
   </div>
   {{end}}
-  <form method="post" action="/more"><button class="tw-more" type="submit">{{.MoreLabel}}</button></form>
-  <p class="tw-foot">{{.L.Attribution}}</p>
+  {{if and .Custom .Truncated}}<p class="tw-foot">{{.L.CustomTruncated}}</p>{{end}}
+  {{if not .Custom}}<form method="post" action="/more"><button class="tw-more" type="submit">{{.MoreLabel}}</button></form>
+  <p class="tw-foot">{{.L.Attribution}}</p>{{end}}
 </div>
 <script>
 function placePopup(anchorX, anchorY, anchorW, anchorH, popW, popH, viewW, viewH, scrollX, scrollY) {

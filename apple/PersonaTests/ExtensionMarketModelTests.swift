@@ -37,14 +37,14 @@ private final class ExtensionMarketLoadGate {
 @MainActor
 struct ExtensionMarketModelTests {
     private static let markets = #"""
-    [{"id":"m1","spec":"https://plugins.example.com/","name":"Example 插件","has_token":false,"plugins":2,"warnings":[],
+    [{"id":"m1","spec":"https://plugins.example.com/","name":"Example 插件","has_token":false,"extensions":2,"warnings":[],
       "fetched_at":"2026-11-04T06:00:00Z","added_at":"2026-11-01T08:00:00Z"},
-     {"id":"m2","spec":"github:example/team","name":"团队插件","has_token":true,"plugins":1,"warnings":["第 3 个插件：没有 manifest"],
+     {"id":"m2","spec":"github:example/team","name":"团队插件","has_token":true,"extensions":1,"warnings":["第 3 个插件：没有 manifest"],
       "error":"读不到索引"}]
     """#
 
     private static func catalog(_ plugins: String) -> String {
-        #"{"markets":"# + markets + #","plugins":["# + plugins + #"],"platform":"linux-amd64"}"#
+        #"{"markets":"# + markets + #","extensions":["# + plugins + #"],"platform":"linux-amd64"}"#
     }
 
     private static let calendar = #"""
@@ -70,7 +70,7 @@ struct ExtensionMarketModelTests {
 
     @Test func theCatalogDecodesAndSaysHowEachStands() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog([Self.calendar, Self.gateway, Self.windows, Self.notes].joined(separator: ",")))
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog([Self.calendar, Self.gateway, Self.windows, Self.notes].joined(separator: ",")))
         let page = market(hub)
         await page.load()
         let items = try #require(page.items)
@@ -94,10 +94,10 @@ struct ExtensionMarketModelTests {
         let json = #"""
         {"markets":[{"id":"o1","spec":"github:example/extensions","name":"Example 扩展","official":true,"has_token":false},
                     {"id":"m1","spec":"https://plugins.example.com/","name":"Example 插件","has_token":false}],
-         "plugins":[{"market":"o1","market_name":"Example 扩展","id":"a","name":"A","version":"1.0.0"},
+         "extensions":[{"market":"o1","market_name":"Example 扩展","id":"a","name":"A","version":"1.0.0"},
                     {"market":"m1","market_name":"Example 插件","id":"b","name":"B","version":"1.0.0"}]}
         """#
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: json)
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: json)
         let page = market(hub)
         await page.load()
         let items = try #require(page.items)
@@ -107,12 +107,12 @@ struct ExtensionMarketModelTests {
 
     @Test func searchAndMarketGoToTheHub() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog(Self.calendar))
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog(Self.calendar))
         let page = market(hub)
         page.query = "  日历 "
         page.market = "m1"
         await page.load(refresh: true)
-        let q = hub.sent("GET", "/api/v1/plugins/-/catalog").last?.query
+        let q = hub.sent("GET", "/api/v1/extensions/-/catalog").last?.query
         #expect(q == ["q": "日历", "market": "m1", "refresh": "1"])
         // A market that is gone is no longer the filter.
         page.market = "gone"
@@ -123,10 +123,10 @@ struct ExtensionMarketModelTests {
     @Test func addingAMarketSaysWhyTheHubRefused() async throws {
         let hub = FakeHub()
         var sent: JSONValue?
-        hub.on("POST", "/api/v1/plugins/-/markets") { req in
+        hub.on("POST", "/api/v1/extensions/-/markets") { req in
             sent = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             if sent?["token"] == nil { throw APIError(status: 400, message: "private market needs a token", fields: ["code": "market_failed"]) }
-            return Data(#"{"id":"m3","spec":"github:example/private","name":"Private","has_token":true,"plugins":0}"#.utf8)
+            return Data(#"{"id":"m3","spec":"github:example/private","name":"Private","has_token":true,"extensions":0}"#.utf8)
         }
         let page = market(hub)
         #expect(await page.addMarket(spec: " ", token: "") == .failed(String(localized: "Enter the market's address")))
@@ -139,14 +139,14 @@ struct ExtensionMarketModelTests {
 
     @Test func marketsAreRefreshedGivenATokenAndRemoved() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/markets", json: #"{"markets":"# + Self.markets + "}")
-        hub.on("POST", "/api/v1/plugins/-/markets/m2/refresh", json: #"{"id":"m2","spec":"github:example/team","name":"团队插件","has_token":true,"plugins":3}"#)
+        hub.on("GET", "/api/v1/extensions/-/markets", json: #"{"markets":"# + Self.markets + "}")
+        hub.on("POST", "/api/v1/extensions/-/markets/m2/refresh", json: #"{"id":"m2","spec":"github:example/team","name":"团队插件","has_token":true,"extensions":3}"#)
         var token: JSONValue?
-        hub.on("PUT", "/api/v1/plugins/-/markets/m2/token") { req in
+        hub.on("PUT", "/api/v1/extensions/-/markets/m2/token") { req in
             token = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
-            return Data(#"{"id":"m2","spec":"github:example/team","name":"团队插件","has_token":false,"plugins":3}"#.utf8)
+            return Data(#"{"id":"m2","spec":"github:example/team","name":"团队插件","has_token":false,"extensions":3}"#.utf8)
         }
-        hub.on("DELETE", "/api/v1/plugins/-/markets/m1", json: #"{"ok":true}"#)
+        hub.on("DELETE", "/api/v1/extensions/-/markets/m1", json: #"{"ok":true}"#)
         let page = market(hub)
         await page.loadMarkets()
         #expect(page.markets.count == 2)
@@ -161,7 +161,7 @@ struct ExtensionMarketModelTests {
 
     @Test func removalCountsOnlyTheDefaultManagersAffectedExtensions() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[{"id":"a","name":"A","kind":"ui","status":"running","source":"installed","auto_upgrade":true,"market":"m1"},{"id":"b","name":"B","kind":"ui","status":"disabled","source":"installed","auto_upgrade":false,"market":"m1"},{"id":"c","name":"C","kind":"ui","status":"running","source":"installed","auto_upgrade":true,"market":"m2"},{"id":"other","name":"Other","kind":"ui","status":"running","source":"installed","manager":"other","auto_upgrade":true,"market":"m1"}]}"#)
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[{"id":"a","name":"A","kind":"ui","status":"running","source":"installed","auto_upgrade":true,"market":"m1"},{"id":"b","name":"B","kind":"ui","status":"disabled","source":"installed","auto_upgrade":false,"market":"m1"},{"id":"c","name":"C","kind":"ui","status":"running","source":"installed","auto_upgrade":true,"market":"m2"},{"id":"other","name":"Other","kind":"ui","status":"running","source":"installed","manager":"other","auto_upgrade":true,"market":"m1"}]}"#)
         let roster = ManagerRoster(managers: [
             HubManager(id: "assistant", name: "Assistant", online: true),
             HubManager(id: "other", name: "Other", online: true),
@@ -172,11 +172,11 @@ struct ExtensionMarketModelTests {
         #expect(page.error == nil, "counting is explanatory and must not block the market page")
     }
 
-    private static let managerCopies = #"{"plugins":[{"id":"default","name":"Default","kind":"ui","status":"running","manager":"m-2","auto_upgrade":true,"market":"m1"},{"id":"builtin","name":"Built-in assistant","kind":"ui","status":"running","manager":"assistant","auto_upgrade":true,"market":"m1"},{"id":"unstamped","name":"Unstamped","kind":"ui","status":"running","auto_upgrade":true,"market":"m1"}]}"#
+    private static let managerCopies = #"{"extensions":[{"id":"default","name":"Default","kind":"ui","status":"running","manager":"m-2","auto_upgrade":true,"market":"m1"},{"id":"builtin","name":"Built-in assistant","kind":"ui","status":"running","manager":"assistant","auto_upgrade":true,"market":"m1"},{"id":"unstamped","name":"Unstamped","kind":"ui","status":"running","auto_upgrade":true,"market":"m1"}]}"#
 
     @Test func removalCountUsesTheRostersActualDefaultManager() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins", json: Self.managerCopies)
+        hub.on("GET", "/api/v1/extensions", json: Self.managerCopies)
         let roster = ManagerRoster(managers: [
             HubManager(id: "m-2", name: "Second", online: true),
             HubManager(id: "assistant", name: "Assistant", online: true),
@@ -188,7 +188,7 @@ struct ExtensionMarketModelTests {
 
     @Test func removalCountStaysUnknownWhenTheDefaultManagerIsUnknown() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins", json: Self.managerCopies)
+        hub.on("GET", "/api/v1/extensions", json: Self.managerCopies)
         let page = market(hub)
         await page.prepareRemoval(of: "m1")
         #expect(page.removalCount == nil, "without the roster, an explicitly stamped assistant is not necessarily the default")
@@ -196,12 +196,12 @@ struct ExtensionMarketModelTests {
 
     @Test func removalCountDistinguishesAnOldHubFromNoAffectedExtensions() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[{"id":"old","name":"Old","kind":"ui","status":"running","source":"installed","auto_upgrade":true}]}"#)
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[{"id":"old","name":"Old","kind":"ui","status":"running","source":"installed","auto_upgrade":true}]}"#)
         let page = market(hub)
         await page.prepareRemoval(of: "m1")
         #expect(page.removalMarket == "m1" && page.removalCount == nil, "an auto-upgrade item without market means the hub cannot give a trustworthy count")
 
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[{"id":"c","name":"C","kind":"ui","status":"running","source":"installed","auto_upgrade":true,"market":"m2"}]}"#)
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[{"id":"c","name":"C","kind":"ui","status":"running","source":"installed","auto_upgrade":true,"market":"m2"}]}"#)
         await page.prepareRemoval(of: "m1")
         #expect(page.removalCount == 0)
     }
@@ -216,45 +216,45 @@ struct ExtensionMarketModelTests {
     @Test func installingGoesThroughThePreviewsDigest() async throws {
         let hub = FakeHub()
         var installed = false
-        hub.on("GET", "/api/v1/plugins/-/catalog") { _ in
+        hub.on("GET", "/api/v1/extensions/-/catalog") { _ in
             Data(Self.catalog(installed ? #"{"market":"m1","id":"example-calendar","name":"Example 日历","version":"0.9.0","installed":"0.9.0","installed_source":"installed","from_this_market":true}"# : Self.calendar).utf8)
         }
         var previewBody: JSONValue?, installBody: JSONValue?
         let expires = Date.now.addingTimeInterval(3600).ISO8601Format()
-        hub.on("POST", "/api/v1/plugins/-/catalog/preview") { req in
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview") { req in
             previewBody = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             return Data(#"{"preview_id":"pv1","manifest":{"id":"example-calendar","name":"Example 日历","version":"0.9.0"},"permissions":[{"key":"runs_code","title":"在运行 Persona 服务器的电脑上运行程序"}],"permissions_digest":"d1","expires_at":"\#(expires)","market":"m1"}"#.utf8)
         }
-        hub.on("POST", "/api/v1/plugins/-/install") { req in
+        hub.on("POST", "/api/v1/extensions/-/install") { req in
             installBody = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             installed = true
             return Data(Self.detail.utf8)
         }
-        hub.on("DELETE", "/api/v1/plugins/example-calendar/-/", json: #"{"ok":true}"#)
+        hub.on("DELETE", "/api/v1/extensions/example-calendar/-/", json: #"{"ok":true}"#)
         let page = MarketExtensionModel(market: "m1", id: "example-calendar", deps: .init(api: { hub.client }))
         await page.load()
         #expect(page.step == .install && !page.canUninstall)
         #expect(await page.uninstall() == false, "nothing to remove yet")
         await page.prepare()
         let pv = try #require(page.preview)
-        #expect(previewBody == .object(["market": .string("m1"), "plugin": .string("example-calendar")]))
+        #expect(previewBody == .object(["market": .string("m1"), "extension": .string("example-calendar")]))
         #expect(pv.permissions.map(\.key) == ["runs_code"] && pv.upgrade != true)
         #expect(await page.confirm())
         #expect(installBody == .object(["preview_id": .string("pv1"), "permissions_digest": .string("d1")]))
         #expect(page.preview == nil && page.step == .upToDate && page.canUninstall)
         #expect(await page.uninstall())
-        #expect(hub.sent("DELETE", "/api/v1/plugins/example-calendar/-/").count == 1)
+        #expect(hub.sent("DELETE", "/api/v1/extensions/example-calendar/-/").count == 1)
     }
 
     @Test func anUpgradeListsWhatItAsksForInAddition() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog(Self.gateway))
-        hub.on("POST", "/api/v1/plugins/-/catalog/preview", json: #"""
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog(Self.gateway))
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview", json: #"""
         {"preview_id":"pv2","manifest":{"id":"example-gateway","version":"1.1.0"},"permissions":[],"permissions_digest":"d2","upgrade":true,"from":"1.0.0",
          "more_permissions":true,"added_permissions":[{"key":"network","title":"访问网络","detail":"status.example.com"}]}
         """#)
         var upgraded: JSONValue?
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/upgrade") { req in
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/upgrade") { req in
             upgraded = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             return Data(#"{"id":"example-gateway","name":"Example 网关面板","kind":"ui","status":"running"}"#.utf8)
         }
@@ -276,27 +276,27 @@ struct ExtensionMarketModelTests {
         #expect(ExtensionText.upgradeDetail(upgrade) == "ID 从 old-gateway 改为 example-gateway", "the hub's words for the ID change, not a permissions change")
 
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog(#"""
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog(#"""
         {"market":"m1","id":"example-gateway","name":"Example 网关面板","version":"1.1.0","installed":"1.0.0","installed_source":"installed",
          "from_this_market":true,"upgradable":true,"replaces":"old-gateway","rename_from":"old-gateway"}
         """#))
-        hub.on("POST", "/api/v1/plugins/-/catalog/preview", json: #"""
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview", json: #"""
         {"preview_id":"pv3","manifest":{"id":"example-gateway","version":"1.1.0"},"permissions":[],"permissions_digest":"d3","upgrade":true,"from":"1.0.0",
          "rename_from":"old-gateway"}
         """#)
-        hub.on("POST", "/api/v1/plugins/old-gateway/-/upgrade", json: #"{"id":"example-gateway","name":"Example 网关面板","kind":"ui","status":"running"}"#)
+        hub.on("POST", "/api/v1/extensions/old-gateway/-/upgrade", json: #"{"id":"example-gateway","name":"Example 网关面板","kind":"ui","status":"running"}"#)
         let page = MarketExtensionModel(market: "m1", id: "old-gateway", deps: .init(api: { hub.client }))
         await page.load()
         #expect(page.error == nil && page.item?.pluginID == "example-gateway" && page.step == .upgrade)
         await page.prepare()
         #expect(await page.confirm())
-        #expect(hub.sent("POST", "/api/v1/plugins/old-gateway/-/upgrade").count == 1)
+        #expect(hub.sent("POST", "/api/v1/extensions/old-gateway/-/upgrade").count == 1)
     }
 
     @Test func aRefusedPreviewIsSaid() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog(Self.windows))
-        hub.on("POST", "/api/v1/plugins/-/catalog/preview") { _ in
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog(Self.windows))
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview") { _ in
             throw APIError(status: 400, message: "没有这台 hub 能用的包", fields: ["code": "invalid_plugin"])
         }
         let page = MarketExtensionModel(market: "m2", id: "team-windows", deps: .init(api: { hub.client }))
@@ -308,17 +308,17 @@ struct ExtensionMarketModelTests {
 
     @Test func theExtensionListSaysWhetherThereAreMarkets() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[],"can_install":true,"markets":true}"#)
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[],"can_install":true,"markets":true}"#)
         let page = ExtensionsModel(deps: .init(api: { hub.client }))
         await page.load()
         #expect(page.markets && page.plugins?.isEmpty == true)
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[]}"#)
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[]}"#)
         await page.load()
         #expect(!page.markets, "an older hub: no market")
-        hub.on("GET", "/api/v1/plugins/example-gateway/-/", json: #"""
+        hub.on("GET", "/api/v1/extensions/example-gateway/-/", json: #"""
         {"id":"example-gateway","name":"Example 网关面板","kind":"ui","status":"running",
-         "ui":[{"plugin":"example-gateway","id":"home","title":"概况","placement":"plugin_page"},
-               {"plugin":"example-gateway","id":"panel","title":"面板","placement":"launcher_section"}]}
+         "ui":[{"extension":"example-gateway","id":"home","title":"概况","placement":"plugin_page"},
+               {"extension":"example-gateway","id":"panel","title":"面板","placement":"launcher_section"}]}
         """#)
         let detail = ExtensionModel(id: "example-gateway", deps: .init(api: { hub.client }))
         await detail.load()
@@ -329,12 +329,12 @@ struct ExtensionMarketModelTests {
 
     @Test func aCancelledCatalogLoadLeavesTheCatalogAndErrorAlone() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog(Self.calendar))
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog(Self.calendar))
         let page = market(hub)
         await page.load()
         #expect(page.items?.map(\.pluginID) == ["example-calendar"])
 
-        hub.on("GET", "/api/v1/plugins/-/catalog") { _ in throw CancellationError() }
+        hub.on("GET", "/api/v1/extensions/-/catalog") { _ in throw CancellationError() }
         await page.load(refresh: true)
         #expect(page.items?.map(\.pluginID) == ["example-calendar"])
         #expect(page.error == nil)
@@ -345,7 +345,7 @@ struct ExtensionMarketModelTests {
         let hub = FakeHub()
         let gate = ExtensionMarketLoadGate()
         var calls = 0
-        hub.onAsync("GET", "/api/v1/plugins/-/catalog") { _ in
+        hub.onAsync("GET", "/api/v1/extensions/-/catalog") { _ in
             calls += 1
             if calls == 1 {
                 await gate.hold()
@@ -366,15 +366,15 @@ struct ExtensionMarketModelTests {
 
     @Test func aTransportFailureInCatalogOrMarketReadShowsPlainLanguage() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/catalog") { _ in throw URLError(.badServerResponse) }
-        hub.on("GET", "/api/v1/plugins/-/markets") { _ in throw URLError(.badServerResponse) }
+        hub.on("GET", "/api/v1/extensions/-/catalog") { _ in throw URLError(.badServerResponse) }
+        hub.on("GET", "/api/v1/extensions/-/markets") { _ in throw URLError(.badServerResponse) }
         let page = market(hub)
         await page.load()
         let text = try #require(page.error)
         #expect(text == String(localized: "Can't reach the hub"))
         #expect(!text.contains("NSURLErrorDomain") && !text.contains("error -"))
 
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog(Self.calendar))
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog(Self.calendar))
         await page.load()
         #expect(page.error == nil)
         await page.loadMarkets()
@@ -384,8 +384,8 @@ struct ExtensionMarketModelTests {
 
     @Test func aCancelledMarketLoadAndAutoUpgradeToggleWriteNoError() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/markets") { _ in throw CancellationError() }
-        hub.on("PUT", "/api/v1/plugins/-/upgrades") { _ in throw CancellationError() }
+        hub.on("GET", "/api/v1/extensions/-/markets") { _ in throw CancellationError() }
+        hub.on("PUT", "/api/v1/extensions/-/upgrades") { _ in throw CancellationError() }
         let page = market(hub)
         await page.loadMarkets()
         #expect(page.error == nil && page.loading == false)
@@ -396,9 +396,9 @@ struct ExtensionMarketModelTests {
 
     @Test func marketActionsUsePlainLanguageAndStaySilentOnCancellation() async throws {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/-/markets") { _ in throw URLError(.badServerResponse) }
-        hub.on("PUT", "/api/v1/plugins/-/markets/m1/token") { _ in throw URLError(.badServerResponse) }
-        hub.on("POST", "/api/v1/plugins/-/markets/m1/refresh") { _ in throw URLError(.badServerResponse) }
+        hub.on("POST", "/api/v1/extensions/-/markets") { _ in throw URLError(.badServerResponse) }
+        hub.on("PUT", "/api/v1/extensions/-/markets/m1/token") { _ in throw URLError(.badServerResponse) }
+        hub.on("POST", "/api/v1/extensions/-/markets/m1/refresh") { _ in throw URLError(.badServerResponse) }
         let page = market(hub)
         #expect(await page.addMarket(spec: "github:example/repo", token: "") == .failed(String(localized: "Can't reach the hub")))
         #expect(await page.setToken("m1", token: "t") == .failed(String(localized: "Can't reach the hub")))
@@ -407,12 +407,12 @@ struct ExtensionMarketModelTests {
         #expect(busyText == String(localized: "Can't reach the hub"))
         #expect(page.busyMarket == nil)
 
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: Self.catalog(Self.calendar))
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: Self.catalog(Self.calendar))
         await page.load()
         #expect(page.error == nil)
-        hub.on("POST", "/api/v1/plugins/-/markets") { _ in throw CancellationError() }
-        hub.on("PUT", "/api/v1/plugins/-/markets/m1/token") { _ in throw CancellationError() }
-        hub.on("POST", "/api/v1/plugins/-/markets/m1/refresh") { _ in throw CancellationError() }
+        hub.on("POST", "/api/v1/extensions/-/markets") { _ in throw CancellationError() }
+        hub.on("PUT", "/api/v1/extensions/-/markets/m1/token") { _ in throw CancellationError() }
+        hub.on("POST", "/api/v1/extensions/-/markets/m1/refresh") { _ in throw CancellationError() }
         #expect(await page.addMarket(spec: "github:example/repo", token: "") == .cancelled)
         #expect(await page.setToken("m1", token: "t") == .cancelled)
         await page.refreshMarket("m1")
@@ -423,7 +423,7 @@ struct ExtensionMarketModelTests {
     @Test func aCancelledMarketSaveWithATransportErrorIsNotAFailure() async {
         let hub = FakeHub()
         let addGate = ExtensionMarketLoadGate()
-        hub.onAsync("POST", "/api/v1/plugins/-/markets") { _ in
+        hub.onAsync("POST", "/api/v1/extensions/-/markets") { _ in
             await addGate.hold()
             throw URLError(.badServerResponse)
         }
@@ -436,7 +436,7 @@ struct ExtensionMarketModelTests {
 
         let tokenHub = FakeHub()
         let tokenGate = ExtensionMarketLoadGate()
-        tokenHub.onAsync("PUT", "/api/v1/plugins/-/markets/m1/token") { _ in
+        tokenHub.onAsync("PUT", "/api/v1/extensions/-/markets/m1/token") { _ in
             await tokenGate.hold()
             throw URLError(.badServerResponse)
         }
@@ -451,11 +451,11 @@ struct ExtensionMarketModelTests {
     @Test func aStaleMarketListAnswerDoesNotOverwriteMutations() async {
         let hub = FakeHub()
         let gate = ExtensionMarketLoadGate()
-        hub.onAsync("GET", "/api/v1/plugins/-/markets") { _ in
+        hub.onAsync("GET", "/api/v1/extensions/-/markets") { _ in
             await gate.hold()
-            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"plugins":1}]}"#.utf8)
+            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"extensions":1}]}"#.utf8)
         }
-        hub.on("POST", "/api/v1/plugins/-/markets", json: #"{"id":"m3","spec":"github:example/repo","name":"New","has_token":false,"plugins":0}"#)
+        hub.on("POST", "/api/v1/extensions/-/markets", json: #"{"id":"m3","spec":"github:example/repo","name":"New","has_token":false,"extensions":0}"#)
         let page = market(hub)
         let pending = Task { await page.loadMarkets() }
         await gate.waitForEntered()
@@ -469,11 +469,11 @@ struct ExtensionMarketModelTests {
     @Test func aFailedFirstAddKeepsTheMarketsFromTheOpeningRead() async {
         let hub = FakeHub()
         let gate = ExtensionMarketLoadGate()
-        hub.onAsync("GET", "/api/v1/plugins/-/markets") { _ in
+        hub.onAsync("GET", "/api/v1/extensions/-/markets") { _ in
             await gate.hold()
-            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"plugins":1}]}"#.utf8)
+            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"extensions":1}]}"#.utf8)
         }
-        hub.on("POST", "/api/v1/plugins/-/markets") { _ in throw APIError(status: 400, message: "cannot read index") }
+        hub.on("POST", "/api/v1/extensions/-/markets") { _ in throw APIError(status: 400, message: "cannot read index") }
         let page = market(hub)
         let pending = Task { await page.loadMarkets() }
         await gate.waitForEntered()
@@ -488,14 +488,14 @@ struct ExtensionMarketModelTests {
         let hub = FakeHub()
         let gate = ExtensionMarketLoadGate()
         var calls = 0
-        hub.onAsync("GET", "/api/v1/plugins/-/markets") { _ in
+        hub.onAsync("GET", "/api/v1/extensions/-/markets") { _ in
             calls += 1
             if calls == 2 {
                 await gate.hold()
             }
-            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"plugins":1},{"id":"m2","spec":"github:example/team","name":"Team","has_token":false,"plugins":1}]}"#.utf8)
+            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"extensions":1},{"id":"m2","spec":"github:example/team","name":"Team","has_token":false,"extensions":1}]}"#.utf8)
         }
-        hub.on("DELETE", "/api/v1/plugins/-/markets/m1", json: #"{"ok":true}"#)
+        hub.on("DELETE", "/api/v1/extensions/-/markets/m1", json: #"{"ok":true}"#)
         let page = market(hub)
         await page.loadMarkets()
         #expect(page.markets.map(\.id) == ["m1", "m2"])
@@ -511,11 +511,11 @@ struct ExtensionMarketModelTests {
     @Test func deletingAMarketDuringTheFirstReadKeepsItOutOfTheLateSnapshot() async {
         let hub = FakeHub()
         let gate = ExtensionMarketLoadGate()
-        hub.onAsync("GET", "/api/v1/plugins/-/markets") { _ in
+        hub.onAsync("GET", "/api/v1/extensions/-/markets") { _ in
             await gate.hold()
-            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"plugins":1},{"id":"m2","spec":"github:example/team","name":"Team","has_token":false,"plugins":1},{"id":"m3","spec":"github:example/repo","name":"New","has_token":false,"plugins":0}]}"#.utf8)
+            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"extensions":1},{"id":"m2","spec":"github:example/team","name":"Team","has_token":false,"extensions":1},{"id":"m3","spec":"github:example/repo","name":"New","has_token":false,"extensions":0}]}"#.utf8)
         }
-        hub.on("DELETE", "/api/v1/plugins/-/markets/m1", json: #"{"ok":true}"#)
+        hub.on("DELETE", "/api/v1/extensions/-/markets/m1", json: #"{"ok":true}"#)
         let page = market(hub)
         let pending = Task { await page.loadMarkets() }
         await gate.waitForEntered()
@@ -530,12 +530,12 @@ struct ExtensionMarketModelTests {
     @Test func addingThenDeletingAMarketDuringTheFirstReadKeepsItDeleted() async {
         let hub = FakeHub()
         let gate = ExtensionMarketLoadGate()
-        hub.onAsync("GET", "/api/v1/plugins/-/markets") { _ in
+        hub.onAsync("GET", "/api/v1/extensions/-/markets") { _ in
             await gate.hold()
-            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"plugins":1},{"id":"m2","spec":"github:example/team","name":"Team","has_token":false,"plugins":1},{"id":"m3","spec":"github:example/repo","name":"Snapshot Copy","has_token":false,"plugins":1}]}"#.utf8)
+            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"extensions":1},{"id":"m2","spec":"github:example/team","name":"Team","has_token":false,"extensions":1},{"id":"m3","spec":"github:example/repo","name":"Snapshot Copy","has_token":false,"extensions":1}]}"#.utf8)
         }
-        hub.on("POST", "/api/v1/plugins/-/markets", json: #"{"id":"m3","spec":"github:example/repo","name":"New","has_token":false,"plugins":0}"#)
-        hub.on("DELETE", "/api/v1/plugins/-/markets/m3", json: #"{"ok":true}"#)
+        hub.on("POST", "/api/v1/extensions/-/markets", json: #"{"id":"m3","spec":"github:example/repo","name":"New","has_token":false,"extensions":0}"#)
+        hub.on("DELETE", "/api/v1/extensions/-/markets/m3", json: #"{"ok":true}"#)
         let page = market(hub)
         let pending = Task { await page.loadMarkets() }
         await gate.waitForEntered()
@@ -550,19 +550,19 @@ struct ExtensionMarketModelTests {
     @Test func readdingAMarketAfterDeleteSurvivesTheLateFirstSnapshot() async throws {
         let hub = FakeHub()
         let gate = ExtensionMarketLoadGate()
-        hub.onAsync("GET", "/api/v1/plugins/-/markets") { _ in
+        hub.onAsync("GET", "/api/v1/extensions/-/markets") { _ in
             await gate.hold()
-            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"plugins":1},{"id":"m2","spec":"github:example/team","name":"Team","has_token":false,"plugins":1},{"id":"m3","spec":"github:example/repo","name":"Snapshot Copy","has_token":false,"plugins":1}]}"#.utf8)
+            return Data(#"{"markets":[{"id":"m1","spec":"https://old.example.com/","name":"Old","has_token":false,"extensions":1},{"id":"m2","spec":"github:example/team","name":"Team","has_token":false,"extensions":1},{"id":"m3","spec":"github:example/repo","name":"Snapshot Copy","has_token":false,"extensions":1}]}"#.utf8)
         }
         var adds = 0
-        hub.on("POST", "/api/v1/plugins/-/markets") { _ in
+        hub.on("POST", "/api/v1/extensions/-/markets") { _ in
             adds += 1
             if adds == 1 {
-                return Data(#"{"id":"m3","spec":"github:example/repo","name":"First","has_token":false,"plugins":0}"#.utf8)
+                return Data(#"{"id":"m3","spec":"github:example/repo","name":"First","has_token":false,"extensions":0}"#.utf8)
             }
-            return Data(#"{"id":"m3","spec":"github:example/repo","name":"Readded","has_token":true,"plugins":3}"#.utf8)
+            return Data(#"{"id":"m3","spec":"github:example/repo","name":"Readded","has_token":true,"extensions":3}"#.utf8)
         }
-        hub.on("DELETE", "/api/v1/plugins/-/markets/m3", json: #"{"ok":true}"#)
+        hub.on("DELETE", "/api/v1/extensions/-/markets/m3", json: #"{"ok":true}"#)
         let page = market(hub)
         let pending = Task { await page.loadMarkets() }
         await gate.waitForEntered()
@@ -580,11 +580,11 @@ struct ExtensionMarketModelTests {
     @Test func aStaleCatalogAnswerDoesNotOverwriteATokenChange() async {
         let hub = FakeHub()
         let gate = ExtensionMarketLoadGate()
-        hub.onAsync("GET", "/api/v1/plugins/-/catalog") { _ in
+        hub.onAsync("GET", "/api/v1/extensions/-/catalog") { _ in
             await gate.hold()
-            return Data(#"{"markets":[{"id":"m1","spec":"https://plugins.example.com/","name":"Example","has_token":false,"plugins":1}],"plugins":[]}"#.utf8)
+            return Data(#"{"markets":[{"id":"m1","spec":"https://plugins.example.com/","name":"Example","has_token":false,"extensions":1}],"extensions":[]}"#.utf8)
         }
-        hub.on("PUT", "/api/v1/plugins/-/markets/m1/token", json: #"{"id":"m1","spec":"https://plugins.example.com/","name":"Example","has_token":true,"plugins":1}"#)
+        hub.on("PUT", "/api/v1/extensions/-/markets/m1/token", json: #"{"id":"m1","spec":"https://plugins.example.com/","name":"Example","has_token":true,"extensions":1}"#)
         let page = market(hub)
         let pending = Task { await page.load() }
         await gate.waitForEntered()
@@ -614,7 +614,7 @@ struct ExtensionViewModelTests {
 
     @Test func aViewDecodesAndItsFieldsStartAsTheySay() async throws {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/ui/home", json: Self.view)
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/ui/home", json: Self.view)
         let page = ExtensionViewModel(plugin: "example-gateway", ui: "home", deps: .init(api: { hub.client }))
         await page.load()
         let v = try #require(page.view)
@@ -634,7 +634,7 @@ struct ExtensionViewModelTests {
     @Test func submitTakesTheFieldsAndTheStateAlong() async throws {
         let hub = FakeHub()
         var bodies: [JSONValue] = []
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/ui/home") { req in
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/ui/home") { req in
             let b = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             bodies.append(b)
             switch b["action"]?.string {
@@ -660,7 +660,7 @@ struct ExtensionViewModelTests {
         #expect(bodies[2]["values"] == nil, "only a submit sends the fields")
         #expect(await page.perform(ExtensionAction(id: "bad")).url == nil, "only https opens")
         // Nothing in the answer: drawn again.
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/ui/home") { req in
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/ui/home") { req in
             let b = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             bodies.append(b)
             return Data((b["action"] == nil ? Self.view : "{}").utf8)
@@ -672,13 +672,13 @@ struct ExtensionViewModelTests {
 
     @Test func aFailureIsSaidAndCanBeRetried() async {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/ui/home") { _ in
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/ui/home") { _ in
             throw APIError(status: 502, message: "插件没有回答", fields: ["code": "plugin_failed"])
         }
         let page = ExtensionViewModel(plugin: "example-gateway", ui: "home", deps: .init(api: { hub.client }))
         await page.load()
         #expect(page.view == nil && page.error == "插件没有回答" && !page.unsupported)
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/ui/home", json: Self.view)
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/ui/home", json: Self.view)
         await page.load()
         #expect(page.view != nil && page.error == nil)
     }
@@ -687,22 +687,22 @@ struct ExtensionViewModelTests {
     /// plugin says 404 unsupported and the section is not shown — no error either.
     @Test func anUnsupportedLauncherSectionIsHidden() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/-/ui", json: #"""
-        {"ui":[{"plugin":"example-gateway","id":"panel","title":"Example 网关","placement":"launcher_section"},
-               {"plugin":"example-gateway","id":"elsewhere","title":"别的网关","placement":"launcher_section"}]}
+        hub.on("GET", "/api/v1/extensions/-/ui", json: #"""
+        {"ui":[{"extension":"example-gateway","id":"panel","title":"Example 网关","placement":"launcher_section"},
+               {"extension":"example-gateway","id":"elsewhere","title":"别的网关","placement":"launcher_section"}]}
         """#)
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/ui/panel", json: #"{"view":{"sections":[{"items":[{"type":"metric","label":"余额","value":"1"}]}]}}"#)
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/ui/elsewhere") { _ in
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/ui/panel", json: #"{"view":{"sections":[{"items":[{"type":"metric","label":"余额","value":"1"}]}]}}"#)
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/ui/elsewhere") { _ in
             throw APIError(status: 404, message: "not this plugin's gateway", fields: ["code": "unsupported"])
         }
         let page = ExtensionLauncherModel(launcher: "work", deps: .init(api: { hub.client }))
         await page.load()
-        #expect(hub.sent("GET", "/api/v1/plugins/-/ui").last?.query == ["placement": "launcher_section", "launcher": "work"])
+        #expect(hub.sent("GET", "/api/v1/extensions/-/ui").last?.query == ["placement": "launcher_section", "launcher": "work"])
         #expect(page.shown.map(\.place.id) == ["panel"])
         let hidden = try #require(page.models["example-gateway/elsewhere"])
         #expect(hidden.unsupported && hidden.error == nil)
         // Another 404 (the plugin gone) is an error, still shown.
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/ui/elsewhere") { _ in
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/ui/elsewhere") { _ in
             throw APIError(status: 404, message: "no such plugin", fields: ["code": "not_found"])
         }
         let other = ExtensionViewModel(plugin: "example-gateway", ui: "elsewhere", deps: .init(api: { hub.client }))
@@ -829,7 +829,7 @@ struct ExtensionViewModelTests {
         let hub = FakeHub()
         let catalogJSON = #"""
         {"markets":[{"id":"official","spec":"github:nwverse/persona-extensions","name":"Official","official":true,"has_token":false}],
-         "plugins":[{"market":"official","id":"mail","name":"Mail","version":"1.0.0"}]}
+         "extensions":[{"market":"official","id":"mail","name":"Mail","version":"1.0.0"}]}
         """#
         let previewJSON = #"""
         {"preview_id":"pv-1","permissions_digest":"sha256:abc","market":"official",
@@ -837,16 +837,16 @@ struct ExtensionViewModelTests {
          "permissions":[]}
         """#
         let installedJSON = #"{"id":"mail","name":"Mail","kind":"connectors","status":"running"}"#
-        hub.on("GET", "/api/v1/plugins/-/catalog", json: catalogJSON)
-        hub.on("POST", "/api/v1/plugins/-/catalog/preview", json: previewJSON)
-        hub.on("POST", "/api/v1/plugins/-/install", json: installedJSON)
-        hub.on("GET", "/api/v1/plugins/-/operations", json: #"{"operations":[]}"#)
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: catalogJSON)
+        hub.on("POST", "/api/v1/extensions/-/catalog/preview", json: previewJSON)
+        hub.on("POST", "/api/v1/extensions/-/install", json: installedJSON)
+        hub.on("GET", "/api/v1/extensions/-/operations", json: #"{"operations":[]}"#)
 
         // Base API points to "current-assistant", while the opened market/detail page belongs to "work".
         let currentClient = hub.client.manager("current-assistant")
         let market = ExtensionMarketModel(manager: "work", deps: .init(api: { currentClient }))
         await market.load()
-        #expect(hub.sent("GET", "/api/v1/plugins/-/catalog").last?.headers[APIClient.managerHeader] == "work")
+        #expect(hub.sent("GET", "/api/v1/extensions/-/catalog").last?.headers[APIClient.managerHeader] == "work")
 
         let directOps = ExtensionOperations(deps: .init(api: { currentClient }, features: { [] }, hub: { "h1" }))
         let detail = MarketExtensionModel(market: "official", id: "mail", manager: "work", deps: .init(api: { currentClient }), operations: directOps)
@@ -856,14 +856,14 @@ struct ExtensionViewModelTests {
         let agreed = try #require(detail.preview)
         let ok = await detail.confirm(agreed)
         #expect(ok)
-        #expect(!hub.sent("POST", "/api/v1/plugins/-/catalog/preview").isEmpty)
-        #expect(!hub.sent("POST", "/api/v1/plugins/-/install").isEmpty)
+        #expect(!hub.sent("POST", "/api/v1/extensions/-/catalog/preview").isEmpty)
+        #expect(!hub.sent("POST", "/api/v1/extensions/-/install").isEmpty)
 
         // Stepped operations reload also scopes to "work".
         let steppedOps = ExtensionOperations(deps: .init(api: { currentClient }, features: { ["extension_operations"] }, hub: { "h1" }))
         let steppedDetail = MarketExtensionModel(market: "official", id: "mail", manager: "work", deps: .init(api: { currentClient }), operations: steppedOps)
         await steppedDetail.loadOperations()
-        #expect(!hub.sent("GET", "/api/v1/plugins/-/operations").isEmpty)
+        #expect(!hub.sent("GET", "/api/v1/extensions/-/operations").isEmpty)
         #expect(hub.requests.allSatisfy { $0.headers[APIClient.managerHeader] == "work" })
 
         // Without an explicit manager, the page falls back to the current assistant as before.

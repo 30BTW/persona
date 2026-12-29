@@ -11,7 +11,7 @@ import PersonaWire
 struct ExtensionCodeReviewTests {
     private static let snapshot = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appending(path: "schema/extension/examples/showcase/code-review-v5.json")
-    private static let path = "/api/v1/plugins/forge/-/ui/review"
+    private static let path = "/api/v1/extensions/forge/-/ui/review"
 
     private static func view() throws -> ExtensionView {
         try JSONDecoder().decode(ExtensionView.self, from: Data(contentsOf: snapshot))

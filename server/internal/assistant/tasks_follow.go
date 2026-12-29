@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/acceptfeedback"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/codexgoal"
@@ -15,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -784,7 +786,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		last = inboxRecipient // another Agent's newer timestamp cannot choose this event's transcript
 	}
 	var items []proto.Item
-	read := false
+	read, held := false, false
 	missedStart := false
 	if unheard != "" {
 		// Nothing above refuses the end. The turn must still be closed where the node has it now (the sweep's read is
@@ -795,6 +797,11 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			return settleLater
 		}
 		if items, read = s.lastTurnItems(ctx, last.MachineID, last.SessionID); !read {
+			return settleLater
+		}
+		// A turn from before the round yields to an interruption within it (#42817), before any look at the end.
+		if last, items, read, held = roundbind.EarlierTurnYields(agents, &proofs, last, items, read, inboxRecipient.SessionID != "", s.machineProofEpoch, s.noteProofRowAt,
+			s.roundPeerItems(ctx, t.ID)); held {
 			return settleLater
 		}
 		if _, closed := turnEndForSession(last, items); !closed {
@@ -863,16 +870,6 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	}
 	cctx, cancel := s.tasks.turns.judging.Detach(ctx, 30*time.Second)
 	defer cancel()
-	// The computer named is the one of the run the receipt names (#10465), not of the session whose end set this off:
-	// with a task's Agents on two computers the two can differ.
-	run := last
-	if cut.SessionID != "" {
-		run = cut
-	}
-	name := cmp.Or(run.MachineID, machine)
-	if m, ok := s.device(cctx, name); ok {
-		name = m.Name
-	}
 	if !s.taskWorkCurrent(t.ID, since) || !s.taskRuntimeSettled(cctx, t) {
 		s.releaseReceipt(ctx, t.ID, machine, sid, reserved)
 		return settleLater
@@ -887,9 +884,22 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			return settleLater
 		}
 	}
-	last, items, read = roundbind.SelectUninterruptedTurn(agents, &proofs, last, items, read, inboxRecipient.SessionID != "", provenStopped, s.machineProofEpoch, s.noteProofRowAt,
-		func(c proto.Session) ([]proto.Item, bool) { return s.lastTurnItems(cctx, c.MachineID, c.SessionID) },
-		func(c proto.Session, its []proto.Item) string { e, _ := turnEndForSession(c, its); return e.Key })
+	if last, items, read, held = roundbind.SelectRoundTurn(agents, &proofs, last, items, read, inboxRecipient.SessionID != "", provenStopped, s.machineProofEpoch, s.noteProofRowAt,
+		s.roundPeerItems(cctx, t.ID),
+		func(c proto.Session, its []proto.Item) string { e, _ := turnEndForSession(c, its); return e.Key }); held {
+		s.releaseReceipt(ctx, t.ID, machine, sid, reserved)
+		return settleLater
+	}
+	// The computer named is the one of the run the receipt names (#10465), not of the session whose end set this off,
+	// and it is read once the round's turn is chosen (SelectRoundTurn): either may be on another of two computers.
+	run := last
+	if cut.SessionID != "" {
+		run = cut
+	}
+	name := cmp.Or(run.MachineID, machine)
+	if m, ok := s.device(cctx, name); ok {
+		name = m.Name
+	}
 	end, named := turnEndForSession(last, items)
 	nativeInterrupted := read && taskapp.TurnEndInterrupted(items)
 	if unheard == "" && cut.SessionID == "" && (len(provenStopped) > 0 || last.SessionID != sid) && taskapp.RequiresNativeTurnEnd(last) {
@@ -1308,32 +1318,32 @@ func (s *Service) routeToTask(ctx context.Context, conversation, todoID, text st
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return FeedItem{}, err
 	}
-	s.reviewDismissals.actions.acquire(todoID)
+	turn := s.accept.BeginTurn(todoID)
 	var err error
 	var feedItem FeedItem
 	rerouted := false
 	if t, ok := s.todoNow(todoID); ok && t.Origin == conversation && t.StartError == "" {
-		a, _ := s.acceptAskLocked(todoID)
-		if pending := pendingUserCheckFeedback(a); pending != nil {
+		a, _ := s.accept.Ask(todoID)
+		if pending := a.PendingFeedback(); pending != nil {
 			rerouted = true
 			feedItem, err = s.resumeUserCheckFeedbackRound(ctx, t, conversation, *pending)
 			if err == nil {
-				err = s.finishUserCheckFeedbackRound(ctx, todoID, pending.AskedAt)
+				err = s.accept.EndFeedback(ctx, todoID, pending.AskedAt)
 			}
 		} else if t.Supervision.state(t) == reviewUserCheck {
 			now := time.Now()
 			rerouted, err = s.preflightUserCheckFeedbackPipeline(ctx, t, text, now)
 			if err == nil && rerouted {
-				ask, present := s.askCopy(todoID)
+				ask, present := s.accept.Ask(todoID)
 				if !present {
 					err = i18n.Err("assistant-feishu_cards.already_handled")
 				} else {
-					var round *acceptFeedbackRound
-					round, err = s.beginUserCheckFeedbackRound(ctx, todoID, ask, text, text, "", "", now)
+					var round *acceptfeedback.Round
+					round, err = s.accept.BeginFeedback(ctx, todoID, ask.AskedAt, acceptfeedback.Round{At: now.UTC(), Text: text, FeedText: text})
 					if err == nil {
 						feedItem, err = s.resumeUserCheckFeedbackRound(ctx, t, conversation, *round)
 						if err == nil {
-							err = s.finishUserCheckFeedbackRound(ctx, todoID, round.AskedAt)
+							err = s.accept.EndFeedback(ctx, todoID, round.AskedAt)
 						}
 					}
 				}
@@ -1344,7 +1354,7 @@ func (s *Service) routeToTask(ctx context.Context, conversation, todoID, text st
 		}
 	}
 	// Only the round change is serialized: other messages must still join an Agent start in flight.
-	s.reviewDismissals.actions.release(todoID)
+	turn.End()
 	if err != nil {
 		return FeedItem{}, err
 	}
@@ -1360,20 +1370,21 @@ func (s *Service) routeVerificationFeedback(ctx context.Context, conversation, i
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return FeedItem{}, err
 	}
-	if !s.reviewDismissals.actions.take(id, false) {
+	turn, ok := s.accept.TryTurn(id)
+	if !ok {
 		return FeedItem{}, i18n.Err("http-status.unavailable")
 	}
-	defer s.reviewDismissals.actions.release(id)
+	defer turn.End()
 	t, ok := s.todoNow(id)
 	if !ok || t.Origin != conversation || t.Supervision == nil {
 		return FeedItem{}, i18n.Err("assistant-feishu_cards.already_handled")
 	}
-	a, err := s.acceptAskLocked(id)
-	if err != nil {
-		return FeedItem{}, err
+	a, readable, asks := s.accept.Read(id)
+	if !readable {
+		return FeedItem{}, acceptance.ErrStore
 	}
 	at, parseErr := time.Parse(timeKeyLayout, asked)
-	if a == nil || asked == "" || parseErr != nil || !a.AskedAt.Equal(at) || a.Outcome != "" || a.Conclusion || !a.AcceptedAt.IsZero() {
+	if !asks || asked == "" || parseErr != nil || !a.AskedAt.Equal(at) || a.Outcome != "" || a.Conclusion || !a.AcceptedAt.IsZero() {
 		return FeedItem{}, i18n.Err("assistant-feishu_cards.already_handled")
 	}
 	// After admission the node may take the words even if the caller leaves.
@@ -1383,14 +1394,14 @@ func (s *Service) routeVerificationFeedback(ctx context.Context, conversation, i
 	}
 	ctx, cancel := context.WithTimeout(withOwnerDecisionAnswer(context.WithoutCancel(ctx)), taskStartWait()+agentStartTimeout)
 	defer cancel()
-	if pending := pendingUserCheckFeedback(a); pending != nil {
+	if pending := a.PendingFeedback(); pending != nil {
 		item, err := s.resumeUserCheckFeedbackRound(ctx, t, conversation, *pending)
 		if err == nil {
-			err = s.finishUserCheckFeedbackRound(ctx, id, pending.AskedAt)
+			err = s.accept.EndFeedback(ctx, id, pending.AskedAt)
 		}
 		return item, err
 	}
-	if t.Supervision.state(t) != reviewUserCheck || acceptAskStale(a, t) {
+	if t.Supervision.state(t) != reviewUserCheck || a.Stale(taskFacts(t)) {
 		return FeedItem{}, i18n.Err("assistant-feishu_cards.already_handled")
 	}
 	now := time.Now()
@@ -1399,18 +1410,18 @@ func (s *Service) routeVerificationFeedback(ctx context.Context, conversation, i
 		return FeedItem{}, pipelineErr
 	}
 	if rerouted {
-		round, beginErr := s.beginUserCheckFeedbackRound(ctx, id, *a, text, text, "", "", now)
+		round, beginErr := s.accept.BeginFeedback(ctx, id, a.AskedAt, acceptfeedback.Round{At: now.UTC(), Text: text, FeedText: text})
 		if beginErr != nil {
 			return FeedItem{}, beginErr
 		}
 		item, err := s.resumeUserCheckFeedbackRound(ctx, t, conversation, *round)
 		if err == nil {
-			err = s.finishUserCheckFeedbackRound(ctx, id, round.AskedAt)
+			err = s.accept.EndFeedback(ctx, id, round.AskedAt)
 		}
 		return item, err
 	}
 	item, sendErr := s.routeToTaskChecked(ctx, conversation, id, text, func(cur Todo) bool {
-		return cur.DoneAt == nil && cur.Origin == conversation && cur.Supervision != nil && cur.Supervision.state(cur) == reviewUserCheck && !acceptAskStale(a, cur)
+		return cur.DoneAt == nil && cur.Origin == conversation && cur.Supervision != nil && cur.Supervision.state(cur) == reviewUserCheck && !a.Stale(taskFacts(cur))
 	})
 	if sendErr != nil && !sendUnknown(sendErr) && writeDelivered(sendErr) == "none" {
 		return item, sendErr

@@ -27,22 +27,25 @@ const nodeProgram = "persona-node"
 const (
 	// relayArmed is how long a call keeps the relay armed: a manager asks every 10 seconds while it exports traces.
 	relayArmed = time.Minute
-	// relayQueueMost spans wait at most; relayPerMinute are taken into the queue in a minute at most. More are
-	// dropped and counted (proto.RelaySpans.Dropped).
-	relayQueueMost = 512
-	relayPerMinute = 300
+	// relayQueueMost spans wait at most; relayPerMinute are taken into the queue in a minute at most. Non-send
+	// (read RPC) spans take at most relayReadPerMinute of that minute's budget so message.node always keeps
+	// dedicated headroom. More are dropped and counted (proto.RelaySpans.Dropped).
+	relayQueueMost     = 512
+	relayPerMinute     = 300
+	relayReadPerMinute = 200
 	// relayStringMost is the longest string attribute a relayed span carries; a longer one stays behind.
 	relayStringMost = 64
 )
 
 // relay is the node's queue of spans for its manager.
 type relay struct {
-	mu      sync.Mutex
-	now     func() time.Time
-	until   time.Time // armed until then
-	queue   []proto.RelaySpan
-	dropped int
-	queued  []time.Time // when the spans queued in the last minute were
+	mu         sync.Mutex
+	now        func() time.Time
+	until      time.Time // armed until then
+	queue      []proto.RelaySpan
+	dropped    int
+	queued     []time.Time // when the spans queued in the last minute were
+	readQueued []time.Time // when the non-send (read RPC) spans queued in the last minute were
 }
 
 // nodeRelay is the node's: one per process, as its spans are.
@@ -59,11 +62,12 @@ func (r *relay) armedLocked() bool {
 	if r.now().Before(r.until) {
 		return true
 	}
-	r.queue, r.queued = nil, nil
+	r.queue, r.queued, r.readQueued = nil, nil, nil
 	return false
 }
 
-// add queues spans while armed, within relayQueueMost and relayPerMinute; false when unarmed (nothing queued).
+// add queues spans while armed, within relayQueueMost, relayPerMinute, and relayReadPerMinute (for non-send spans);
+// false when unarmed (nothing queued).
 func (r *relay) add(spans []proto.RelaySpan) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -76,13 +80,22 @@ func (r *relay) add(spans []proto.RelaySpan) bool {
 		cut++
 	}
 	r.queued = r.queued[cut:]
+	readCut := 0
+	for readCut < len(r.readQueued) && now.Sub(r.readQueued[readCut]) >= time.Minute {
+		readCut++
+	}
+	r.readQueued = r.readQueued[readCut:]
 	for _, s := range spans {
-		if len(r.queue) >= relayQueueMost || len(r.queued) >= relayPerMinute {
+		isRead := s.Name != spanNode
+		if len(r.queue) >= relayQueueMost || len(r.queued) >= relayPerMinute || (isRead && len(r.readQueued) >= relayReadPerMinute) {
 			r.dropped++
 			continue
 		}
 		r.queue = append(r.queue, s)
 		r.queued = append(r.queued, now)
+		if isRead {
+			r.readQueued = append(r.readQueued, now)
+		}
 	}
 	return true
 }

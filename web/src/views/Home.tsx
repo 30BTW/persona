@@ -64,6 +64,14 @@ const OverviewRequests = lazyPage(() => import("./overview/OverviewRequests").th
 const OverviewNeedsYouDecisions = lazyPage(() => import("./OverviewNeedsYouDecisions").then((m) => m.default));
 const DecisionRevalidationGroup = lazyPage(() => import("./OverviewNeedsYouDecisions").then((m) => m.DecisionRevalidationGroup));
 
+function markOverview(step: "mounted" | "ready") {
+  try {
+    performance.mark(`persona.overview.${step}`);
+  } catch {
+    // timing marks must never break rendering
+  }
+}
+
 function greeting(now: Date) {
   const h = now.getHours();
   return h < 5 ? t("home.greeting_late") : h < 11 ? t("home.greeting_morning") : h < 13 ? t("home.greeting_noon") : h < 18 ? t("home.greeting_afternoon") : t("home.greeting_evening");
@@ -91,6 +99,14 @@ function useRoutines(manager: string, headerManager: string | undefined): Task[]
 export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const overview = useOverviewActions(projection)!;
   const { now: nowMs, sessions, todos, cards, dialogs, current, quiet, recheck, count: needs, loading, error } = overview;
+  const markedReady = useRef(false);
+  useEffect(() => { markOverview("mounted"); }, []);
+  useEffect(() => {
+    if (!loading && !markedReady.current) {
+      markedReady.current = true;
+      markOverview("ready");
+    }
+  }, [loading]);
   const now = new Date(nowMs);
   const machines = useScopedMachines();
   const taskScope = useScope("installed");
@@ -318,6 +334,7 @@ function Headline({ link, greeting, date, done, meetings, follow, failed, needs,
   ].filter((x) => x !== false);
   return (
     <OverviewHeadlineAtom
+      elementTiming="persona-overview-headline"
       eyebrow={<>{greeting} · {formatDate(date, { month: "long", day: "numeric", weekday: "long" })}</>}
       headline={
         parts.length
@@ -342,7 +359,7 @@ function Headline({ link, greeting, date, done, meetings, follow, failed, needs,
  *  then the plain reason from the error text (#3633); else the raw error or "Offline". */
 export function offlineLine(m: Machine): string {
   if (isPending(m)) return t("machines.never_connected");
-  const coded = machineErrorText(m.error_code);
+  const coded = machineErrorText(m.error_code, m);
   if (coded) return coded;
   if (disconnectExpected(m)) return t("machines.waiting_node");
   return classifyConnection(m)?.title ?? (m.error || t("home.offline"));

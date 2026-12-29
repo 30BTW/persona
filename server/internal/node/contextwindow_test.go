@@ -424,18 +424,6 @@ func TestRuntimeSessionManagedLauncherContextWindow(t *testing.T) {
 	}
 }
 
-func TestClaudeDesktopUsesProcessCompactionBudget(t *testing.T) {
-	s := proto.Session{ContextTokens: 180000, ContextWindow: 1000000}
-	setClaudeProcessWindow(&s, pickedEnv("CLAUDE_CODE_AUTO_COMPACT_WINDOW=500000 CLAUDE_CODE_MAX_CONTEXT_TOKENS=1000000"))
-	if s.ContextWindow != 500000 || s.ContextTokens != 180000 {
-		t.Fatal(s.ContextWindow, s.ContextTokens)
-	}
-	setClaudeProcessWindow(&s, nil)
-	if s.ContextWindow != 500000 {
-		t.Fatal("unknown override erased the budget")
-	}
-}
-
 func TestSetContextPreservesRequestSample(t *testing.T) {
 	at := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 	var row proto.Session

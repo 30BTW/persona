@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -434,7 +435,9 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 	// resume of it reads it, and what it got when it started.
 	st, _ = n.state.get(room)
 	_, _, kind, granted, _ := n.guestSessionInfo(room, cwd)
-	roomFlags := n.guestMCPAndTools(room, kind, granted, meetingWebReadAllowed(kind, st.GuestWebRead), !n.hubSupportsPersonaContracts())
+	roomFlags := nodekit.GuestMCPFlags(n.bin, nodekit.AssistantMCPEnv(room, n.dir), kind,
+		meetingGuestDefaultBuiltinTools, meetingGuestWebReadBuiltinTools, granted,
+		meetingWebReadAllowed(kind, st.GuestWebRead), kind == guestMeeting)
 	for _, flag := range []string{"--tools", "--allowedTools"} {
 		want := flagAfter(t, roomFlags, flag)
 		if got := argsLineFlag(t, line, flag); got != want {
@@ -448,7 +451,7 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 	// tool, and none of the assistant's own.
 	builtins := strings.Split(argsLineFlag(t, line, "--tools"), ",")
 	allowed := strings.Split(argsLineFlag(t, line, "--allowedTools"), ",")
-	for _, mcp := range compat.MCPAllowedToolNames(canonicalGuestTools(tools), !n.hubSupportsPersonaContracts()) {
+	for _, mcp := range compat.MCPAllowedToolNames(canonicalGuestTools(tools)) {
 		if !slices.Contains(allowed, mcp) {
 			t.Fatalf("the room's process for its compaction is not allowed %s: %s", mcp, line)
 		}

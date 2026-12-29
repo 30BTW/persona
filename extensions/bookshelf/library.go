@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // maxBookBytes: larger files are listed but not opened.
@@ -21,6 +23,16 @@ const maxBookBytes = 200 << 20
 
 // maxBooks: a folder with more books lists only this many.
 const maxBooks = 2000
+
+// errListTruncated reports a folder holding more books than List can list, so a strict listing cannot be complete.
+var errListTruncated = errors.New("the books folder holds more books than can be listed completely")
+
+// walkDir and lstatFile are filepath.WalkDir and os.Lstat, indirected so tests can simulate an unreadable subfolder or
+// an entry that cannot be checked without depending on filesystem permissions (root or Windows).
+var (
+	walkDir   = filepath.WalkDir
+	lstatFile = os.Lstat
+)
 
 // Entry is one book file on the shelf.
 type Entry struct {
@@ -96,16 +108,27 @@ func formatOf(name string) string {
 	return ""
 }
 
-// List is the books under the folder (and its subfolders), by title.
-func (l *Library) List() ([]Entry, error) {
+// List is the books under the folder (and its subfolders), by title. It is tolerant for the shelf: an unreadable
+// subfolder or an entry that cannot be checked is skipped, and a folder with more than maxBooks books lists the
+// first maxBooks. Decisions that must never act on a partial view of the folder use ListComplete instead.
+func (l *Library) List() ([]Entry, error) { return l.list(false) }
+
+// ListComplete is List for decisions that must not miss a book, such as pruning bookmarks: any traversal error, an
+// entry whose state cannot be checked, or a folder holding more than maxBooks books returns an error instead of a
+// partial list. Hidden entries, non-book files and symbolic links are skipped exactly as List skips them: links are
+// never followed or opened by the library, so they cannot hide a manageable book.
+func (l *Library) ListComplete() ([]Entry, error) { return l.list(true) }
+
+// list is List's scan; strict refuses to return anything but the whole set of books.
+func (l *Library) list(strict bool) ([]Entry, error) {
 	st, err := os.Stat(l.Dir)
 	if err != nil || !st.IsDir() {
 		return nil, ErrNoDir
 	}
 	var out []Entry
-	err = filepath.WalkDir(l.Dir, func(p string, d fs.DirEntry, err error) error {
+	err = walkDir(l.Dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
-			if p == l.Dir {
+			if p == l.Dir || strict {
 				return err
 			}
 			return nil // an unreadable subfolder: skip it
@@ -117,19 +140,38 @@ func (l *Library) List() ([]Entry, error) {
 			}
 			return nil
 		}
+		if strings.HasPrefix(name, ".") {
+			return nil
+		}
 		// Never follow a symbolic link: a link inside the books folder can
-		// point at any file the hub user can read outside it.
+		// point at any file the hub user can read outside it. The library
+		// never lists or opens one, so both scans skip it alike.
 		if d.Type()&fs.ModeSymlink != 0 {
 			return nil
 		}
-		if strings.HasPrefix(name, ".") || formatOf(name) == "" || len(out) >= maxBooks {
+		if formatOf(name) == "" {
 			return nil
 		}
-		info, err := os.Lstat(p) // re-check the entry after the walk, closing the swap race
-		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		info, err := lstatFile(p) // re-check the entry after the walk, closing the swap race
+		if err != nil {
+			if strict {
+				return err
+			}
 			return nil
 		}
-		rel, _ := filepath.Rel(l.Dir, p)
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil
+		}
+		if len(out) >= maxBooks {
+			if strict {
+				return errListTruncated
+			}
+			return nil
+		}
+		rel, rerr := filepath.Rel(l.Dir, p)
+		if rerr != nil && strict {
+			return rerr
+		}
 		e := Entry{ID: bookID(rel), Path: p, Rel: rel, Format: formatOf(name), Size: info.Size(), ModTime: info.ModTime()}
 		e.Title, e.Author = l.meta(e)
 		out = append(out, e)
@@ -269,13 +311,38 @@ func (l *Library) meta(e Entry) (string, string) {
 	return title, author
 }
 
-// trimPartial drops a cut character at the end of a file's first bytes (so UTF-8 stays valid).
+// trimPartial drops an incomplete trailing character from a prefix read of a
+// text file so UTF-8 and UTF-16 encoding detection stays accurate.
 func trimPartial(b []byte) []byte {
-	for i := 0; i < 4 && len(b) > 0; i++ {
-		if b[len(b)-1] < 0x80 {
-			return b
+	if len(b) == 0 {
+		return b
+	}
+	if bytes.HasPrefix(b, []byte{0xFF, 0xFE}) || bytes.HasPrefix(b, []byte{0xFE, 0xFF}) {
+		if len(b)%2 != 0 {
+			b = b[:len(b)-1]
 		}
-		b = b[:len(b)-1]
+		if len(b) >= 4 {
+			var last uint16
+			if b[0] == 0xFF {
+				last = uint16(b[len(b)-2]) | uint16(b[len(b)-1])<<8
+			} else {
+				last = uint16(b[len(b)-2])<<8 | uint16(b[len(b)-1])
+			}
+			if last >= 0xD800 && last <= 0xDBFF {
+				b = b[:len(b)-2]
+			}
+		}
+		return b
+	}
+	if utf8.Valid(b) {
+		return b
+	}
+	for cut := 1; cut <= 3 && cut <= len(b); cut++ {
+		prefix := b[:len(b)-cut]
+		tail := b[len(b)-cut:]
+		if !utf8.FullRune(tail) && utf8.Valid(prefix) {
+			return prefix
+		}
 	}
 	return b
 }

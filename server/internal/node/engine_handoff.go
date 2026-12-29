@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -24,25 +23,25 @@ type handoffSpan = modelswitch.HandoffSpan
 // or "agy"), covering spans, oldest first. delta: the conversation goes back to a session of to that ran it before
 // (resumed), which remembers what came before it left, so spans are only what happened meanwhile.
 //
-// The note (buildHandoff, engine_handoff_build.go) names the transcript files of the spans with items in them, for
+// The note (modelswitch.BuildHandoff) names the transcript files of the spans with items in them, for
 // the details it leaves out. A span whose transcript cannot be read is left out; an error only when none can be.
 func (n *Node) engineHandoff(spans []handoffSpan, from, to string, delta bool) (string, error) {
-	return n.handoffText(spans, handoffNote{From: from, To: to, Delta: delta})
+	return n.handoffText(spans, modelswitch.HandoffNote{From: from, To: to, Delta: delta})
 }
 
 // handoffText is the note for spans, oldest first, framed as note says (an engine switch, or a side chat's record of
 // the session it was opened from, fork_side.go); note's items and transcripts are filled in here.
-func (n *Node) handoffText(spans []handoffSpan, note handoffNote) (string, error) {
+func (n *Node) handoffText(spans []handoffSpan, note modelswitch.HandoffNote) (string, error) {
 	note, err := n.handoffNoteFor(spans, note)
 	if err != nil {
 		return "", err
 	}
-	return buildHandoff(note), nil
+	return modelswitch.BuildHandoff(note), nil
 }
 
 // handoffNoteFor is note with spans' items and transcript files filled in. A span whose transcript cannot be read is
 // left out; an error only when none can be.
-func (n *Node) handoffNoteFor(spans []handoffSpan, note handoffNote) (handoffNote, error) {
+func (n *Node) handoffNoteFor(spans []handoffSpan, note modelswitch.HandoffNote) (modelswitch.HandoffNote, error) {
 	var failed error
 	read := 0
 	for _, sp := range spans {
@@ -202,12 +201,4 @@ func (n *Node) handoffItems(sp handoffSpan) ([]proto.Item, error) {
 	}
 	slices.Reverse(picked)
 	return picked, nil
-}
-
-// handoffMessage is the user's message (message) behind the handoff text, as a switch types it in front of the other
-// engine (prompts.EngineHandoffMessage): from and to are the engines ("claude" / "codex"), model the model the new
-// engine runs ("" when not known), resumed whether the conversation's earlier session of to was resumed.
-func handoffMessage(text, from, to, model string, resumed bool, message string) string {
-	return prompts.RenderEngineHandoffMessage(prompts.EngineHandoffMessage{From: from, To: to, Model: model, Resumed: resumed,
-		Text: strings.TrimSpace(text), Message: message})
 }

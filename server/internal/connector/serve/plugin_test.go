@@ -102,17 +102,24 @@ func TestEventsReachAListener(t *testing.T) {
 type archiving struct{ notes }
 
 func (archiving) Manifest() connector.Manifest {
-	return connector.Manifest{Capabilities: []connector.Capability{connector.CapStatus}, ArchiveSources: []string{"moments"}, CLI: "ex"}
+	return connector.Manifest{
+		Capabilities:   []connector.Capability{connector.CapStatus},
+		ArchiveSources: []string{"moments"},
+		CLI:            "ex",
+		LocalFileArgs:  []string{"image", "file"},
+	}
 }
 
 // The init answer and the initialize contribution carry the connector's archive_sources and cli: a program built on
 // serve says what its Go manifest says.
 func TestManifestKeepsArchiveSourcesAndCLI(t *testing.T) {
 	m := ManifestOf(archiving{})
-	if !slices.Equal(m.ArchiveSources, []string{"moments"}) || m.CLI != "ex" {
+	if !slices.Equal(m.ArchiveSources, []string{"moments"}) || m.CLI != "ex" ||
+		!slices.Equal(m.LocalFileArgs, []string{"image", "file"}) {
 		t.Fatalf("init answer %+v", m)
 	}
-	if back := m.Of(); !slices.Equal(back.ArchiveSources, []string{"moments"}) || back.CLI != "ex" {
+	if back := m.Of(); !slices.Equal(back.ArchiveSources, []string{"moments"}) || back.CLI != "ex" ||
+		!slices.Equal(back.LocalFileArgs, []string{"image", "file"}) {
 		t.Fatalf("round trip %+v", back)
 	}
 	progR, hubW := io.Pipe()
@@ -142,7 +149,8 @@ func TestManifestKeepsArchiveSourcesAndCLI(t *testing.T) {
 	if err := json.Unmarshal(answer.Result.Contributes["connectors"], &items); err != nil || len(items) != 1 {
 		t.Fatalf("initialize answer %s", line)
 	}
-	if !slices.Equal(items[0].ArchiveSources, []string{"moments"}) || items[0].CLI != "ex" {
+	if !slices.Equal(items[0].ArchiveSources, []string{"moments"}) || items[0].CLI != "ex" ||
+		!slices.Equal(items[0].LocalFileArgs, []string{"image", "file"}) {
 		t.Fatalf("contribution %+v", items[0])
 	}
 }

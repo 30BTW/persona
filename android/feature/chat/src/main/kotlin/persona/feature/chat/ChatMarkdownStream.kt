@@ -53,7 +53,7 @@ internal class ChatMarkdownStream(private val whole: (String) -> MarkdownResult)
         val result = whole(markdown) as? MarkdownResult.Success
             ?: return ChatMarkdownStep(ChatMarkdownRenderState(emptyList(), failed = true))
         val nodes = result.node.children
-        val compiled = compileChatMarkdownBlocks(nodes, markdown, result.referenceLinkHandler)
+        val compiled = compileChatMarkdownBlocks(nodes, markdown, result.referenceLinkHandler, streaming = streaming)
         val blocks = reuse(compiled, previous?.render?.blocks.orEmpty())
         val continuation = if (streaming && nodes.none(::definesLinks)) {
             continuation(markdown, nodes, result.referenceLinkHandler).takeUnless { it.cutsCard(blocks) }
@@ -80,7 +80,7 @@ internal class ChatMarkdownStream(private val whole: (String) -> MarkdownResult)
         // settled block even without a reference definition. Rebuild only when a lookup actually changes.
         if (from.references.any { (query, old) -> query.resolve(handler) != old }) return null
         val settled = previous.blocks.take(previous.settledCount)
-        val compiled = compileChatMarkdownBlocks(nodes, markdown, handler, settled.count { it.fence?.isView == true })
+        val compiled = compileChatMarkdownBlocks(nodes, markdown, handler, settled.count { it.fence?.isView == true }, streaming = true)
         val blocks = settled + reuse(compiled, previous.blocks, settled.size)
         val next = continuation(markdown, nodes, handler, from).takeUnless { it.cutsCard(compiled) }
         return ChatMarkdownStep(ChatMarkdownRenderState(blocks, settledCount(blocks, next), whole = false), next)

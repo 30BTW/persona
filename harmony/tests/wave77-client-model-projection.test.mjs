@@ -29,8 +29,11 @@ registerHooks({
       const target = specifier.endsWith('.ts') ? specifier : specifier + '.ts';
       return { url: new URL(target, context.parentURL).href, shortCircuit: true };
     }
+    if (context.parentURL?.endsWith('/ClientConnectionObserver.ets') && specifier === './ClientBootstrap') {
+      return { url: new URL('./ClientBootstrap.ets', context.parentURL).href, shortCircuit: true };
+    }
     if (context.parentURL?.endsWith('/ClientModel.ets')) {
-      if (['./Wire', './ClientBootstrap', './AssistantView', './DemoRepository', './NavigationContext',
+      if (['./Wire', './ClientBootstrap', './ClientConnectionObserver', './AssistantView', './DemoRepository', './NavigationContext',
         './ChatDraftStore', './HubRepository', './MutationStore', './TaskRouteCompat', './Compatibility', './InteractionDecision',
         '../core/RequestSource', '../core/ClientLocale', '../core/Domain', '../core/AgentEvents',
         '../core/ConversationPlan', '../core/ScopePolicy', '../core/StorageOwnership', '../core/MessageContent',
@@ -73,7 +76,7 @@ registerHooks({
       return { url: new URL('../core/ChatForwardWire.ts', context.parentURL).href, shortCircuit: true };
     }
     if (context.parentURL?.endsWith('.ets') &&
-      ['../core/OutboundSenders', '../core/ItemsLoadRecovery', '../core/SupervisionFleet', '../core/ConversationPins', '../core/DriverDescriptor'].includes(specifier)) {
+      ['../core/OutboundSenders', '../core/ItemsLoadRecovery', '../core/SupervisionFleet', '../core/ConversationPins', '../core/DriverDescriptor', '../core/QuickApprovalGuard', '../core/ScreenNotice'].includes(specifier)) {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
     if (context.parentURL?.endsWith('/PhoneAgentSettings.ets') && specifier.startsWith('.')) {
@@ -140,6 +143,7 @@ registerHooks({
             TextDecoder: { create: () => ({ decodeToString: () => '' }) }
           };
           export const bundleManager = { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 }, getBundleInfoForSelfSync: () => ({ versionCode: 1000000 }) };
+          export function getCachedVersionCode() { return 1000000; }
           export const common = {};
           export const preferences = { async getPreferences() { return { getSync: () => '', putSync() {}, async flush() {} }; } };
           export const i18n = { getSystemLanguage: () => 'en-US', System: { getSystemLanguage: () => 'en-US', setAppPreferredLanguage() {} } };

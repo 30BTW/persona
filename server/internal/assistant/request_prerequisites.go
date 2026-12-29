@@ -111,12 +111,9 @@ func (s *Service) requestPrerequisiteAccepted(ctx context.Context, dep Todo, par
 	if !review.UserCheck {
 		return true
 	}
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	loaded := s.loadAcceptLocked(ctx)
-	ask := s.accept.asks[dep.ID]
-	return loaded && ask != nil && !ask.Conclusion && !decideAsk(ask) && !ask.ByAssistant && !ask.BySupervisor && !ask.ByDefault &&
-		!ask.AskedAt.IsZero() && !acceptAskStale(ask, dep) && !ask.AcceptedAt.Before(*dep.DoneAt) && !ask.AcceptedAt.Before(ask.AskedAt)
+	ask, ok := s.accept.Ask(dep.ID)
+	return ok && !ask.Conclusion && !ask.ByAssistant && !ask.BySupervisor && !ask.ByDefault &&
+		!ask.Stale(taskFacts(dep)) && !ask.AcceptedAt.Before(*dep.DoneAt) && !ask.AcceptedAt.Before(ask.AskedAt)
 }
 
 func (s *Service) prerequisiteQueue(ctx context.Context, task PlanTask, blockers []string) *TaskQueue {

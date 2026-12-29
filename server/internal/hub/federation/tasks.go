@@ -4,6 +4,7 @@
 package federation
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -45,7 +47,7 @@ func List(w http.ResponseWriter, request *http.Request, page assistantwire.TaskP
 	// Every manager must prove it honored include=owner_rows; an older peer that
 	// ignores the parameter returns the default-pure set without the marker, in
 	// which case the merged answer stays unmarked so the reader falls back.
-	ownerRowsHonored := page.OwnerRows()
+	ownerRowsHonored := page.OwnerRows() && len(answers) > 0
 	closeGuardHonored := len(answers) > 0
 	for _, reply := range answers {
 		if reply.Status >= http.StatusMultipleChoices && reply.Status != http.StatusNotModified {
@@ -114,15 +116,29 @@ func appendTasks(rows []assistantwire.TaskSummary, manager assistantwire.TaskMan
 }
 
 func mergedRevision(answers []answer) string {
-	digest := sha256.New()
+	if len(answers) == 0 {
+		return ""
+	}
+	type entry struct {
+		manager string
+		tag     string
+	}
+	entries := make([]entry, 0, len(answers))
 	for _, reply := range answers {
 		tag := http.Header(reply.Header).Get(assistantwire.TaskRevisionHeader)
 		if reply.Status != http.StatusOK || tag == "" {
 			return ""
 		}
-		digest.Write([]byte(reply.manager))
+		entries = append(entries, entry{manager: reply.manager.String(), tag: tag})
+	}
+	slices.SortFunc(entries, func(a, b entry) int {
+		return cmp.Or(cmp.Compare(a.manager, b.manager), cmp.Compare(a.tag, b.tag))
+	})
+	digest := sha256.New()
+	for _, e := range entries {
+		digest.Write([]byte(e.manager))
 		digest.Write([]byte{0})
-		digest.Write([]byte(tag))
+		digest.Write([]byte(e.tag))
 		digest.Write([]byte{0})
 	}
 	return `W/"tr-task-v1-hub-` + hex.EncodeToString(digest.Sum(nil)[:16]) + `"`

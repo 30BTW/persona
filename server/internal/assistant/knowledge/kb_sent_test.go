@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
 type kbSentFailure struct{ *kbStore }
@@ -216,5 +217,34 @@ func TestKBDaySentIngestedReference(t *testing.T) {
 	got := out.(assistantwire.KBDayResult)
 	if len(got.Messages) != 2 || got.Messages[0].SentLedgerID != id || got.Messages[1].SentBy != "" {
 		t.Fatalf("ref matching: %+v", got)
+	}
+}
+
+func TestKBDayPlainOmitsUnreconciledOwnerHumanAuthorType(t *testing.T) {
+	st := &kbSentLedgerStore{kbStore: newKBStore()}
+	s := kbServiceOn(t, rootDayHub(), st, t.TempDir(), nil)
+	e := kbEng(t, s)
+	recent := time.Now().In(e.Store.Zone()).AddDate(0, 0, -1)
+	at := time.Date(recent.Year(), recent.Month(), recent.Day(), 12, 0, 0, 0, e.Store.Zone())
+	n, err := e.Ingest(context.Background(), kbSentSource{}, kb.SourceChat{ID: "thread-author", Name: "Example", Kind: "group"}, []kb.SourceMessage{
+		{ID: "m1", SenderID: "alice", SenderName: "alice", AuthorType: kbwire.SourceAuthorHuman, Mine: true, Type: "TEXT", Text: "Owner comment", At: at},
+		{ID: "m2", SenderID: "bob", SenderName: "bob", AuthorType: kbwire.SourceAuthorHuman, Mine: false, Type: "TEXT", Text: "Peer comment", At: at.Add(time.Minute)},
+		{ID: "m3", SenderID: "ci[bot]", SenderName: "ci[bot]", AuthorType: kbwire.SourceAuthorBot, Mine: false, Type: "TEXT", Text: "Bot comment", At: at.Add(2 * time.Minute)},
+	})
+	if err != nil || n != 3 {
+		t.Fatalf("ingest %d: %v", n, err)
+	}
+	params, _ := json.Marshal(assistantwire.KBDayParams{ID: "example-thread-author", Day: at.In(e.Store.Zone()).Format("2006-01-02")})
+	out, ok, err := s.Request(context.Background(), assistantwire.MethodKBDay, params)
+	if err != nil || !ok {
+		t.Fatalf("plain kb.day handled=%v err=%v", ok, err)
+	}
+	plain := out.(assistantwire.KBDayResult)
+	if plain.SentOrigin != "unavailable" || len(plain.Messages) != 3 {
+		t.Fatalf("plain kb.day = %+v", plain)
+	}
+	if plain.Messages[0].AuthorType != "" || plain.Messages[1].AuthorType != kbwire.SourceAuthorHuman || plain.Messages[2].AuthorType != kbwire.SourceAuthorBot {
+		t.Fatalf("plain kb.day author_types = [%q, %q, %q], want [\"\", human, bot]",
+			plain.Messages[0].AuthorType, plain.Messages[1].AuthorType, plain.Messages[2].AuthorType)
 	}
 }

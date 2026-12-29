@@ -161,6 +161,9 @@ export interface UIPlacementOption {
   unboundVisibility?: UIPlacementVisibility;
   fixedOrder?: boolean;
   menuOnly?: boolean;
+  // The control has one fixed native surface (model sheet, detail card, rail):
+  // only shown/hidden is meaningful; position and ordering are disabled.
+  visibilityOnly?: boolean;
 }
 
 export interface UIPlacementRow {
@@ -171,6 +174,9 @@ export interface UIPlacementRow {
   canEdit: boolean;
   canRestore: boolean;
   menuOnly?: boolean;
+  visibilityOnly?: boolean;
+  // Native visibility before adoption; a visibility-only row restores this position.
+  nativeVisibility?: UIPlacementVisibility;
   moveUp?: UIPlacementID;
   moveDown?: UIPlacementID;
 }
@@ -198,7 +204,7 @@ export function nativePlacementActions(read: UIPlacementRead | undefined, region
   }
   const serverResolved = findResolvedRegion(read.resolved, clientScope, region.id);
   if (serverResolved) {
-    // Only core/conversation.header enforces a numeric limit; nativePlacementActions keeps with/without-resolved parity without static limit trimming.
+    // Keep saved visibility intact here. Each mount applies its count rule after checking runtime availability.
     const released: HarmonyReleasedRegion = {
       regionId: region.id,
       countRule: 'none',
@@ -288,11 +294,13 @@ export function harmonyPlacementRows(read: UIPlacementRead | undefined, region: 
   return ordered.map((id: UIPlacementID): UIPlacementRow => {
     const option = byID.get(id)!;
     const canEdit = writable && hasHarmonyBinding(entryIn(recommended, option.id));
-    const visibility = native?.visibility.get(id) ?? entryIn(projected, id)?.visibility ?? option.defaultVisibility;
+    const visibility = native?.visibility.get(id) ?? entryIn(projected, id)?.visibility ?? option.unboundVisibility ?? option.defaultVisibility;
     const row: UIPlacementRow = {
       region, id, label: option.label, visibility, canEdit, canRestore: canEdit && hasVisibilityOverride(override, id),
     };
     if (option.menuOnly) row.menuOnly = true;
+    if (option.visibilityOnly) row.visibilityOnly = true;
+    row.nativeVisibility = option.unboundVisibility ?? option.defaultVisibility;
     if (!option.fixedOrder && (visibility === 'pinned' || (native && visibility === 'more')) &&
       hasHarmonyBinding(entryIn(recommended, id))) {
       const previous = last.get(visibility);
@@ -306,16 +314,41 @@ export function harmonyPlacementRows(read: UIPlacementRead | undefined, region: 
   });
 }
 
+export function visibilityOnlySelectedChoice(visibility: UIPlacementVisibility): UIPlacementChoice {
+  // More/pinned both mean the fixed control is shown; hidden is the off state.
+  return visibility === 'hidden' ? 'hidden' : 'pinned';
+}
+
 export function placementMovePatch(read: UIPlacementRead, formFactor: UIPlacementFormFactor,
-  row: UIPlacementRow, delta: -1 | 1): UIPlacementPatch | undefined {
+  row: UIPlacementRow, delta: -1 | 1, neighborRow?: UIPlacementRow): UIPlacementPatch | undefined {
   const neighbor = delta < 0 ? row.moveUp : row.moveDown;
   if (!row.canEdit || !neighbor) return undefined;
+  const scope = harmonyPlacementScope(formFactor);
   const target: UIPlacementTarget = {
-    scope: harmonyPlacementScope(formFactor), region_id: row.region.id, id: delta < 0 ? row.id : neighbor,
+    scope, region_id: row.region.id, id: delta < 0 ? row.id : neighbor,
   };
   const anchor: UIPlacementTarget = { ...target, id: delta < 0 ? neighbor : row.id };
-  const operations = placementBindingOperations(read, row.region, formFactor, target, row.visibility);
-  operations.push(...placementBindingOperations(read, row.region, formFactor, anchor, row.visibility));
+  const currentVisibility = new Map<UIPlacementID, UIPlacementVisibility>([
+    [row.id, row.visibility],
+    [neighbor, neighborRow?.visibility ?? row.visibility],
+  ]);
+  const accepted = resolveUIPlacementBuckets(row.region, formFactor, read.layout.baseline, read.layout.overrides);
+  const recommended = resolveUIPlacementBuckets(row.region, formFactor, read.recommendation.baseline);
+  const operations: UIPlacementOp[] = [];
+  for (const moveTarget of [target, anchor]) {
+    const moveId = moveTarget.id;
+    if (!moveId) continue;
+    const current = currentVisibility.get(moveId) ?? row.visibility;
+    operations.push(...placementBindingOperations(read, row.region, formFactor, moveTarget, current));
+    // First adoption copies the recommended visibility. Moving a visible native
+    // peer must not hide it when the new entry recommends hidden.
+    const wasBound = hasHarmonyBinding(entryIn(accepted, moveId));
+    const recommendedEntry = entryIn(recommended, moveId);
+    if (!wasBound && hasHarmonyBinding(recommendedEntry) &&
+      current !== 'hidden' && recommendedEntry?.visibility === 'hidden') {
+      operations.push({ op: 'set_visibility', target: moveTarget, visibility: current });
+    }
+  }
   operations.push({ op: 'move_before', target, before_id: anchor.id! });
   return { owner: read.layout.owner, revision: read.layout.revision, operations };
 }

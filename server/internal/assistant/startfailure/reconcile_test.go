@@ -1,6 +1,7 @@
 package startfailure
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -13,6 +14,28 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
+
+func TestStatusReadTimeoutCanWaitForReconnect(t *testing.T) {
+	for _, err := range []error{context.DeadlineExceeded, &rpc.Error{Code: "timeout", Message: "status read failed"}} {
+		_, unsent := PlacementTarget([]assistantwire.Device{{ID: "slow", Reachable: true}}, "slow", err)
+		if !errors.Is(unsent, rpc.ErrNotSent) || apierr.NodeCode(unsent) != "timeout" {
+			t.Fatalf("inventory failure must override a stale target: %v", unsent)
+		}
+		immediate, checkCapability, checkDown := ReconnectStartMatch(unsent, false, false, false)
+		if immediate || !checkCapability || checkDown || AttemptUnconfirmed(unsent, false, "none") {
+			t.Fatalf("expected a definite preflight failure eligible for the reconnect queue: %v", unsent)
+		}
+	}
+	for _, err := range []error{
+		context.DeadlineExceeded,
+		rpc.NotSent(&rpc.Error{Code: devicewire.CodeDeadline, Data: json.RawMessage(`{"delivered":"none","retryable":false}`)}),
+		rpc.NotSent(&rpc.Error{Code: devicewire.CodeDeadline, Data: json.RawMessage(`{"delivered":"unknown"}`)}),
+	} {
+		if _, checkCapability, _ := ReconnectStartMatch(err, false, false, false); checkCapability {
+			t.Fatalf("missing retry evidence: %v", err)
+		}
+	}
+}
 
 func TestDedicatedWorkspaceDir(t *testing.T) {
 	for _, tc := range []struct {

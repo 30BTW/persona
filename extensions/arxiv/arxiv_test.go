@@ -215,6 +215,10 @@ func TestStatus(t *testing.T) {
 		t.Fatal(a.status())
 	}
 	a.record(context.Canceled)
+	if a.status()["state"] != "ok" {
+		t.Fatal(a.status())
+	}
+	a.record(errUnavailable)
 	if a.status()["state"] != "error" {
 		t.Fatal(a.status())
 	}

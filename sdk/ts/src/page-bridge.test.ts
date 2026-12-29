@@ -349,3 +349,141 @@ test("pageResult snapshots array length so a mutating getter cannot expand outpu
  } finally { conn.close(); }
 });
 
+test("mount, resume, and event reject when dispose or suspend lands while snapshot readiness resolves", async () => {
+ const { PageBridge } = await import("./page-bridge.ts");
+ const page = componentPage(() => createElement(View, {
+  key: "root",
+  children: createElement(Section, {
+   key: "main",
+   children: createElement(Button, { key: "act", title: "Act", action: callback(() => ({ toast: "ok" })) }),
+  }),
+ }));
+
+ // 1. Dispose landing in the microtask between snapshot settlement and mount continuation.
+ {
+  const bridge = new PageBridge({ home: page }, { notify() {} } as any);
+  try {
+   const mountPromise = bridge.call("mount", { session: "s-mount", transport: "snapshot", params: { contribution: "home" } });
+   await Promise.resolve();
+   await Promise.resolve();
+   await bridge.call("dispose", { session: "s-mount" });
+   await expect(mountPromise).rejects.toThrow("page operation canceled");
+   await expect(bridge.call("snapshot", { session: "s-mount" })).rejects.toThrow("unknown page session");
+  } finally { bridge.close(); }
+ }
+
+ // 2. Suspend landing right after mount snapshot settles must reject mount and clean up the session.
+ {
+  const bridge = new PageBridge({ home: page }, { notify() {} } as any);
+  try {
+   const mountPromise = bridge.call("mount", { session: "s-mount-sus", transport: "snapshot", params: { contribution: "home" } });
+   await Promise.resolve();
+   await Promise.resolve();
+   await bridge.call("suspend", { session: "s-mount-sus" });
+   await expect(mountPromise).rejects.toThrow("page operation canceled");
+   await expect(bridge.call("snapshot", { session: "s-mount-sus" })).rejects.toThrow("unknown page session");
+  } finally { bridge.close(); }
+ }
+
+ // 3. Dispose or suspend landing while resume's snapshot readiness resolves must reject resume.
+ {
+  const bridge = new PageBridge({ home: page }, { notify() {} } as any);
+  try {
+   await bridge.call("mount", { session: "s-res", transport: "snapshot", params: { contribution: "home" } });
+   await bridge.call("suspend", { session: "s-res" });
+   const resumePromise = bridge.call("resume", { session: "s-res" });
+   await bridge.call("dispose", { session: "s-res" });
+   await expect(resumePromise).rejects.toThrow("inactive page recovery");
+  } finally { bridge.close(); }
+ }
+
+ // 4. Dispose landing right after snapshot event finishes must reject rather than returning a disposed snapshot.
+ {
+  const bridge = new PageBridge({ home: page }, { notify() {} } as any);
+  try {
+   const snap = await bridge.call("mount", { session: "s-ev", transport: "snapshot", params: { contribution: "home" } }) as Snapshot;
+   const actionId = (snap.view.sections[0].items[0] as { action: { id: string } }).action.id;
+   const evPromise = bridge.call("event", {
+    session: "s-ev",
+    ticket: "host",
+    interaction: { generation: snap.generation, version: snap.version, eventId: "ev-1", key: "act", actionId, values: {} },
+   });
+   await Promise.resolve();
+   await Promise.resolve();
+   await bridge.call("dispose", { session: "s-ev" });
+   await expect(evPromise).rejects.toThrow(/canceled/);
+  } finally { bridge.close(); }
+ }
+});
+
+test("seeded interleavings across mount, event, suspend, resume, dispose, and cancel maintain session fencing", async () => {
+ const { PageBridge } = await import("./page-bridge.ts");
+ const nextRng = (seed: number) => {
+  let s = seed;
+  return (bound: number) => {
+   s ^= s << 13;
+   s ^= s >>> 17;
+   s ^= s << 5;
+   return (s >>> 0) % bound;
+  };
+ };
+
+ for (let seed = 1; seed <= 40; seed++) {
+  const rand = nextRng(seed);
+  const transport = seed % 2 === 0 ? "snapshot" : "stream";
+  const page = componentPage(() => createElement(View, {
+   key: "root",
+   children: createElement(Section, {
+    key: "main",
+    children: createElement(Button, { key: "act", title: "Act", action: callback(() => ({ toast: "ok" })) }),
+   }),
+  }));
+  const bridge = new PageBridge({ home: page }, { notify() {} } as any);
+  try {
+   let lastSnap: Snapshot | undefined;
+   let seq = 0;
+   const inFlight: Promise<unknown>[] = [];
+   for (let step = 0; step < 16; step++) {
+    const op = rand(6);
+    if (op === 0) {
+     const ac = new AbortController();
+     const p = bridge.call("mount", { session: "s", transport, params: { contribution: "home" } }, ac.signal)
+      .then(res => { lastSnap = res as Snapshot; }, () => {});
+     if (rand(3) === 0) ac.abort();
+     inFlight.push(p);
+    } else if (op === 1) {
+     inFlight.push(bridge.call("suspend", { session: "s" }).catch(() => {}));
+    } else if (op === 2) {
+     const ac = new AbortController();
+     const p = bridge.call("resume", { session: "s" }, ac.signal)
+      .then(res => { lastSnap = res as Snapshot; }, () => {});
+     if (rand(3) === 0) ac.abort();
+     inFlight.push(p);
+    } else if (op === 3 && lastSnap) {
+     const actionId = (lastSnap.view.sections[0].items[0] as { action: { id: string } }).action.id;
+     const ac = new AbortController();
+     const p = bridge.call("event", {
+      session: "s",
+      ticket: "host",
+      interaction: { generation: lastSnap.generation, version: lastSnap.version, eventId: `e-${++seq}`, key: "act", actionId, values: {} },
+     }, ac.signal).then(res => { lastSnap = (res as { snapshot: Snapshot }).snapshot; }, () => {});
+     if (rand(3) === 0) ac.abort();
+     inFlight.push(p);
+    } else if (op === 4) {
+     inFlight.push(bridge.call("dispose", { session: "s" }).catch(() => {}));
+    } else {
+     await Promise.resolve();
+    }
+   }
+   await Promise.all(inFlight);
+   // After a final dispose, no stale session can survive and a clean remount must always succeed.
+   await bridge.call("dispose", { session: "s" });
+   await expect(bridge.call("snapshot", { session: "s" })).rejects.toThrow("unknown page session");
+   const remounted = await bridge.call("mount", { session: "s", transport, params: { contribution: "home" } }) as Snapshot;
+   expect(remounted.rootKey).toBe("root");
+  } finally {
+   bridge.close();
+  }
+ }
+});
+

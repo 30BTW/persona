@@ -172,7 +172,7 @@ func (pl *Plugin) Handler() http.Handler {
 		// Who is calling, as the hub found it (docs/extensions/extensions.md "The caller on forwarded requests"): the role decides the tools, the
 		// language the words the model is told.
 		lang := i18n.Resolve(r.Header.Get(extwire.HeaderLang))
-		pl.converse(context.WithoutCancel(r.Context()), c, role, lang, r.Header.Get(extwire.HeaderDevice))
+		pl.converse(context.WithoutCancel(r.Context()), c, role, lang, r.Header.Get(extwire.HeaderDevice), r.Header.Values("X-Persona-Answerable-Calls"))
 	})
 	mux.HandleFunc("GET /avatar/ws", pl.serveAvatarVideo)      // a call's avatar video (avatar_stage.go)
 	mux.HandleFunc("GET /avatar/poster", pl.serveAvatarPoster) // the avatar's poster (avatar_poster.go)

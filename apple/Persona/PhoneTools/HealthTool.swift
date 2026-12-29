@@ -106,7 +106,7 @@ enum HealthTool {
         guard let type = HealthSample.type(of: sample.metric), let object = sample.object() else {
             throw ToolFailure(.unavailable, "此设备不能写入 \(sample.metric) / This device cannot save \(sample.metric)") // i18n-ignore
         }
-        let store = HKHealthStore()
+        let store = HealthStoreShared.shared
         if store.authorizationStatus(for: type) == .notDetermined {
             // Health was allowed before the app could write (reading only): the system asks for writing now, right
             // after the user approved this sample on the phone.
@@ -170,7 +170,7 @@ enum HealthTool {
         await requestAdditionalReadAccess(for: requested)
         let start = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -(days - 1), to: end) ?? end)
 
-        let store = HKHealthStore()
+        let store = HealthStoreShared.shared
         var byDay: [String: [String: JSONValue]] = [:]
         for metric in requested {
             let rows: [String: JSONValue]
@@ -293,7 +293,7 @@ enum HealthTool {
         let calendar = Calendar.current
         let end = now
         let start = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -(HealthSnapshotStore.windowDays - 1), to: end) ?? end)
-        let store: HKHealthStore? = readMetric == nil ? HKHealthStore() : nil
+        let store: HKHealthStore? = readMetric == nil ? HealthStoreShared.shared : nil
         var rows: [String: [String: JSONValue]] = [:]
         for metric in metricNames {
             guard isEligible(), isDataAvailable() else { return nil }
@@ -344,7 +344,7 @@ enum HealthTool {
         let calendar = Calendar.current
         let end = Date()
         let start = calendar.startOfDay(for: calendar.date(byAdding: .day, value: -(max(days, 1) - 1), to: end) ?? end)
-        let store = HKHealthStore()
+        let store = HealthStoreShared.shared
         let rows = metric == "sleep"
             ? try await sleepByDay(store, start: start, end: end, calendar: calendar)
             : try await quantityByDay(store, metric: metric, start: start, end: end, calendar: calendar)
@@ -359,7 +359,7 @@ enum HealthTool {
         // Existing steps/sleep trends and widgets must not prompt just because new types were added.
         let addedMetrics: Set<String> = ["weight", "resting_energy", "dietary_energy", "protein", "carbs", "fat"]
         guard metrics.contains(where: addedMetrics.contains) else { return }
-        _ = try? await HKHealthStore().requestAuthorization(toShare: Set<HKSampleType>(), read: readTypes)
+        _ = try? await HealthStoreShared.shared.requestAuthorization(toShare: Set<HKSampleType>(), read: readTypes)
     }
 
     nonisolated static func quantityUnit(for metric: String) -> HKUnit {

@@ -1289,13 +1289,16 @@ func (h launcherListHost) Fetch(ctx context.Context, machine, host string, refre
 
 func (c *Component) InvalidateLauncherListCache(machine string) {
 	c.models.LauncherLists.Invalidate(machine)
+	c.InvalidateLocalDefault(machine, "")
 	if machine != "" {
 		if canon := c.host.Canonical(machine); canon != "" && canon != machine {
 			c.models.LauncherLists.Invalidate(canon)
+			c.InvalidateLocalDefault(canon, "")
 		}
 		if phys := c.host.PhysicalDeviceLayer(); phys != nil {
 			if canon := phys.Canonical(machine); canon != "" && canon != machine {
 				c.models.LauncherLists.Invalidate(canon)
+				c.InvalidateLocalDefault(canon, "")
 			}
 		}
 	}

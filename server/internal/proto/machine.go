@@ -1,6 +1,7 @@
 package proto
 
 import (
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -16,6 +17,14 @@ const CodeNodeUpdating = "node_updating"
 
 // MethodPreviewOpen opens a dev-server preview stream in the computer's headless browser.
 const MethodPreviewOpen = "preview.open"
+
+// MachineStatusTimedOut recognizes the connection errors retained by older managers.
+// A successful live connection takes precedence over any previous error.
+func MachineStatusTimedOut(detail string) bool {
+	text := strings.ToLower(detail)
+	return strings.Contains(text, "timed out") || strings.Contains(text, "timeout") ||
+		strings.Contains(text, "deadline exceeded") || strings.Contains(text, "no pong")
+}
 
 type Machine struct {
 	ID string `json:"id"`

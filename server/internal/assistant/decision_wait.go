@@ -8,11 +8,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Decisions that can wait (#4930, docs/assistant/todos.md "Decisions that can wait"): a supervisor's needs_user review
-// may say its decision can wait (task_review can_wait). It is kept as an acceptAsk with ForBriefing set, listed in the
+// may say its decision can wait (task_review can_wait). It is kept as an acceptance.Ask with ForBriefing set, listed in the
 // next briefing, and pushed by sweepWaitingDecisions when no briefing brought it in time, always before it goes back to
 // its supervisor for its age (sweepDecisionAges); its default and the owner's fixed answers are unchanged. With
 // briefings off it stays in Needs you and ages per the Can wait SLA.
@@ -21,7 +22,7 @@ import (
 // only the owner decides (why), its deadline (zero: none) and whether taking its recommendation at
 // the deadline can be undone. Else why not, in the words task_review answers with.
 func (s *Service) decisionWaits(ctx context.Context, why string, deadline time.Time, reversible bool, now time.Time) (bool, string) {
-	return directionwake.Waits(deadline, reversible, neverDefault(why), s.briefingDue(ctx, now), now)
+	return directionwake.Waits(deadline, reversible, acceptance.NeverDefault(why), s.briefingDue(ctx, now), now)
 }
 
 // briefingDue is when the next daily routine with facts runs after now, zero when none is on: the
@@ -36,33 +37,17 @@ func (s *Service) briefingDue(ctx context.Context, now time.Time) time.Time {
 	return schedule.FirstFactsDailyRun(sc.Tasks, now, loc)
 }
 
-// waitFacts is what the wait rules (directionwake.WaitOver, WithOwner) read of a.
-func waitFacts(a *acceptAsk) directionwake.DecisionFacts {
-	return directionwake.NewDecisionFacts(a.AskedAt, a.Deadline, a.DueAt, a.AcceptedAt, a.MainToldAt, a.AgentReply != nil, a.ForBriefing)
-}
-
 // pushDue says why open decision a is pushed now ("": it is not): held for a briefing that did not bring it to the owner
 // in time, not pushed though it should have been when it was raised, or raised again (sweepDecisionAges) and not pushed
 // since, or not for a while. last is the last push of any decision that was raised again.
-func pushDue(a *acceptAsk, briefed bool, last, now time.Time) string {
+func pushDue(a *acceptance.Ask, briefed bool, last, now time.Time) string {
 	switch {
-	case heldForBriefing(a):
-		return directionwake.WaitOver(waitFacts(a), briefed, now)
+	case a.Held():
+		return directionwake.WaitOver(a.WaitFacts(), briefed, now)
 	case a.Unpushed:
 		return "its push did not reach the owner when it was raised"
 	}
 	return directionwake.RemindDue(a.RaisedAt, a.PushedAt, last, now)
-}
-
-// markUnpushed keeps that the push of task id's decision asked at did not reach the owner when it was raised.
-func (s *Service) markUnpushed(ctx context.Context, id string, asked time.Time) {
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if a := b.asks[id]; a != nil && a.AskedAt.Equal(asked) {
-		a.Unpushed = true
-		s.saveAcceptLocked(ctx)
-	}
 }
 
 // sweepWaitingDecisions pushes each decision whose push is due (pushDue). A hold for a briefing ends once the hub took
@@ -73,22 +58,7 @@ func (s *Service) markUnpushed(ctx context.Context, id string, asked time.Time) 
 func (s *Service) sweepWaitingDecisions(now time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	b := &s.accept
-	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
-		b.mu.Unlock()
-		return
-	}
-	held, last := map[string]acceptAsk{}, time.Time{}
-	for id, a := range b.asks {
-		if heldForBriefing(a) || decideAsk(a) && a.AcceptedAt.IsZero() && a.AgentReply == nil && (a.Unpushed || !a.RaisedAt.IsZero()) {
-			held[id] = *a
-		}
-		if a != nil && !a.RaisedAt.IsZero() {
-			last = maxTime(last, a.PushedAt)
-		}
-	}
-	b.mu.Unlock()
+	held, last := s.accept.PushesDue(ctx)
 	if len(held) == 0 {
 		return // nothing is held: the schedule is not even read
 	}
@@ -101,7 +71,7 @@ func (s *Service) sweepWaitingDecisions(now time.Time) {
 	for _, id := range ids {
 		a := held[id]
 		t, ok := s.todoNow(id)
-		if !ok || acceptAskEnded(&a, t) || acceptAskStale(&a, t) || !a.RecheckAt.IsZero() {
+		if !ok || a.Ended(taskFacts(t), "") || a.Stale(taskFacts(t)) || !a.RecheckAt.IsZero() {
 			continue // it is over, or is back with its supervisor for fresh facts
 		}
 		why := pushDue(&a, briefed, last, now)
@@ -111,29 +81,30 @@ func (s *Service) sweepWaitingDecisions(now time.Time) {
 			}
 			continue
 		}
-		dismissed, err := s.decisionDismissed(ctx, t)
+		dismissed, err := s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t))
 		if err != nil {
 			continue // not known: the next sweep asks again
 		}
 		if dismissed {
-			if a.RaisedAt.IsZero() {
-				s.endWait(ctx, id, a.AskedAt, time.Time{})
+			if a.RaisedAt.IsZero() && s.accept.EndWait(ctx, id, a.AskedAt, time.Time{}) {
+				s.askChanged(ctx)
 			}
 			continue
 		}
 		if unheard || !a.RaisedAt.IsZero() && directionwake.PutOff(t.SomedayUntil, now) {
 			continue // it goes out when the attention mode is over, or once the owner takes up a task they put off
 		}
-		if cur, ok := s.askCopy(id); !ok || !decisionOpen(&cur, t) || pushDue(&cur, briefed, last, now) == "" || !cur.AskedAt.Equal(a.AskedAt) {
+		if cur, ok := s.accept.Ask(id); !ok || !cur.Open(taskFacts(t)) || pushDue(&cur, briefed, last, now) == "" || !cur.AskedAt.Equal(a.AskedAt) {
 			continue // answered, or a briefing brought it to the owner, while the others were pushed
 		}
 		sent, err := s.pushDecisionErr(ctx, id)
 		if err != nil {
 			continue // logged where it failed; tried again on the next sweep
 		}
-		if !sent && !a.RaisedAt.IsZero() || !s.endWait(ctx, id, a.AskedAt, now) {
+		if !sent && !a.RaisedAt.IsZero() || !s.accept.EndWait(ctx, id, a.AskedAt, now) {
 			continue // back in Needs you of a muted conversation: nothing went out, so it is not counted as pushed
 		}
+		s.askChanged(ctx)
 		if !a.RaisedAt.IsZero() {
 			last = now
 		}
@@ -144,7 +115,7 @@ func (s *Service) sweepWaitingDecisions(now time.Time) {
 
 // tellMainOfHeld tells the main conversation of task t's decision a, as it was before its wait ended with a push: held
 // back when it was raised (supervise_review.go), and not told since.
-func (s *Service) tellMainOfHeld(ctx context.Context, t Todo, a *acceptAsk) {
+func (s *Service) tellMainOfHeld(ctx context.Context, t Todo, a *acceptance.Ask) {
 	if a.ForBriefing && s.heldEscalates(ctx, t, a) && a.MainToldAt.IsZero() {
 		s.escalateToMain(ctx, cmp.Or(a.RaisedBy, t.Supervision.Supervisor), t, t.Supervision.Round, a.AskedAt, a.Reason, a.Recommend, false, false)
 	}
@@ -154,46 +125,12 @@ func (s *Service) tellMainOfHeld(ctx context.Context, t Todo, a *acceptAsk) {
 // or the background supervisor raised it (RaisedBy; the background supervisor's tasks name the main conversation in
 // their ledgers, so the ledger alone does not say). One kept by a manager from before RaisedBy is told when its task
 // is a leader's, as it was then.
-func (s *Service) heldEscalates(ctx context.Context, t Todo, a *acceptAsk) bool {
+func (s *Service) heldEscalates(ctx context.Context, t Todo, a *acceptance.Ask) bool {
 	if t.Supervision == nil {
 		return false
 	}
 	role := s.supervisionRoleOf(ctx, cmp.Or(a.RaisedBy, t.Supervision.Supervisor))
 	return role.IsLeader() || role.IsBackground()
-}
-
-// heldForBriefing: a is a decision that waits for a briefing to bring it to the owner.
-func heldForBriefing(a *acceptAsk) bool {
-	return a != nil && decideAsk(a) && a.ForBriefing && !a.AskedAt.IsZero() && a.AcceptedAt.IsZero() && a.AgentReply == nil
-}
-
-// endWait marks task id's decision asked at as no longer held for a briefing, or one whose push was due as pushed; false
-// when it is neither. pushed (zero: none) is when it was pushed, which makes a held one's card due. A failed write stays ended in
-// memory rather than resending every minute.
-func (s *Service) endWait(ctx context.Context, id string, asked, pushed time.Time) bool {
-	b := &s.accept
-	b.mu.Lock()
-	cur := b.asks[id]
-	if cur != nil && cur.AskedAt.Equal(asked) && (heldForBriefing(cur) || cur.Unpushed || !cur.RaisedAt.IsZero()) {
-		if !pushed.IsZero() {
-			cur.PushedAt, cur.NoCard = pushed.UTC(), cur.NoCard && !cur.ForBriefing
-		}
-		cur.ForBriefing, cur.Unpushed, cur.RaisedBy = false, false, ""
-		s.saveAcceptLocked(ctx)
-		b.mu.Unlock()
-		s.askChanged(ctx)
-		return true
-	}
-	b.mu.Unlock()
-	return false
-}
-
-// toldByBriefing: a briefing brought decision a to the owner now, on its card or in its list. It counts as the push that
-// was due: one that waited for a briefing, one whose push did not go out, and one that came back from its supervisor.
-func (a *acceptAsk) toldByBriefing() {
-	if a.ForBriefing || a.Unpushed || !a.RaisedAt.IsZero() {
-		a.ForBriefing, a.Unpushed, a.PushedAt = false, false, time.Now().UTC()
-	}
 }
 
 // briefListed: a briefing reached the owner and listed every row of f; its held decisions were put to the owner,
@@ -202,17 +139,11 @@ func (a *acceptAsk) toldByBriefing() {
 func (s *Service) briefListed(f *briefFacts) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	b := &s.accept
-	b.mu.Lock()
-	if s.loadAcceptLocked(ctx) {
-		for _, r := range f.Accept {
-			if a := b.asks[r.ID]; a != nil && a.AskedAt.Equal(r.Asked) {
-				a.toldByBriefing()
-			}
-		}
-		s.saveAcceptLocked(ctx)
+	listed := map[string]time.Time{}
+	for _, r := range f.Accept {
+		listed[r.ID] = r.Asked
 	}
-	b.mu.Unlock()
+	s.accept.Briefed(ctx, listed, false)
 	s.askChanged(ctx)
 }
 
@@ -242,18 +173,7 @@ func (s *Service) directionWakeCheck(ctx context.Context, leader, excludeTodoID 
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return directionwake.State{}, false
 	}
-	b := &s.accept
-	b.mu.Lock()
-	acceptOK := s.loadAcceptLocked(ctx)
-	asks := make(map[string]acceptAsk, len(b.asks))
-	if acceptOK {
-		for id, a := range b.asks {
-			if a != nil {
-				asks[id] = *a
-			}
-		}
-	}
-	b.mu.Unlock()
+	asks, acceptOK := s.accept.Waiting(ctx, nil, false)
 	leaders, ok := s.directionLeadIDs(ctx)
 	if !ok {
 		return directionwake.State{}, false
@@ -286,9 +206,9 @@ func (s *Service) directionWakeCheck(ctx context.Context, leader, excludeTodoID 
 		heldAsk, ownerAsk := false, false
 		if a, ok := asks[t.ID]; ok {
 			switch {
-			case heldForBriefing(&a):
+			case a.Held():
 				heldAsk = true
-			case decideAsk(&a) && a.AcceptedAt.IsZero() && a.AgentReply == nil:
+			case a.IsDecision() && a.AgentReply == nil:
 				ownerAsk = true
 			}
 		}
@@ -362,47 +282,25 @@ func (s *Service) directionAgentWorking(ctx context.Context, t Todo) bool {
 	return false
 }
 
-// markAskMainTold records that id's held decision was told to main; false when it was already told,
-// is not held, or the ledger cannot be written.
-func (s *Service) markAskMainTold(ctx context.Context, id string) bool {
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(ctx) {
-		return false
-	}
-	a := b.asks[id]
-	if a == nil || !a.MainToldAt.IsZero() {
-		return false
-	}
-	a.MainToldAt = time.Now().UTC()
-	s.saveAcceptLocked(ctx)
-	return true
-}
-
 // heldMainFallbackNotify is the no-briefing fallback (#33596 B): a held leader/background decision
 // that no briefing will bring to the owner is told to main once after directionwake.FallbackAfter, still
 // without a phone push. The held semantics and the owner's Needs-you answer are unchanged.
-func (s *Service) heldMainFallbackNotify(ctx context.Context, id string, a *acceptAsk, t Todo, now time.Time) {
-	if !s.heldEscalates(ctx, t, a) {
+func (s *Service) heldMainFallbackNotify(ctx context.Context, id string, a *acceptance.Ask, t Todo, now time.Time) {
+	if !s.heldEscalates(ctx, t, a) || !directionwake.HeldFallbackDue(a.AskedAt, a.MainToldAt, now, directionwake.FallbackAfter) {
 		return
 	}
-	if !directionwake.HeldFallbackDue(a.AskedAt, a.MainToldAt, now, directionwake.FallbackAfter) {
+	cur, ok := s.accept.Ask(id)
+	if !ok || !cur.Held() || !cur.AskedAt.Equal(a.AskedAt) || !cur.MainToldAt.IsZero() {
 		return
 	}
-	cur, ok := s.askCopy(id)
-	if !ok || !heldForBriefing(&cur) || !cur.AskedAt.Equal(a.AskedAt) || !cur.MainToldAt.IsZero() {
-		return
-	}
-	dismissed, err := s.decisionDismissed(ctx, t)
+	dismissed, err := s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t))
 	if err != nil {
 		return // not known: the next sweep asks again
 	}
-	if dismissed {
-		s.endWait(ctx, id, cur.AskedAt, time.Time{})
-		return
+	if dismissed && s.accept.EndWait(ctx, id, cur.AskedAt, time.Time{}) {
+		s.askChanged(ctx)
 	}
-	if !s.markAskMainTold(ctx, id) {
+	if dismissed || !s.accept.MainTold(ctx, id, cur.AskedAt) {
 		return
 	}
 	s.escalateToMain(ctx, cmp.Or(cur.RaisedBy, t.Supervision.Supervisor), t, t.Supervision.Round, cur.AskedAt, cur.Reason, cur.Recommend, true, true)

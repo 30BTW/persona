@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -234,13 +236,7 @@ func TestUserCheckRecoversAStoredPassBeforeCompletion(t *testing.T) {
 	database := todoTestDB(t)
 	s, f, todo := acceptedForUserCheckOn(t, database)
 	// The process ended after persisting Pass but before completing the task.
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].AcceptedAt = time.Now().UTC()
-	err := s.saveAcceptErrLocked(ctx)
-	s.accept.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AcceptedAt = time.Now().UTC() })
 	restarted := newServiceOn(t, f, database)
 	restarted.verifySupervisedAsks(ctx)
 	if row, err := database.GetTodo(ctx, todo.ID); err != nil || row.DoneAt == nil || row.DoneBy != db.DoneByReview {
@@ -255,13 +251,7 @@ func TestUserCheckRecoversPassAfterCompletionBeforeVerification(t *testing.T) {
 	ctx := context.Background()
 	database := todoTestDB(t)
 	s, f, todo := acceptedForUserCheckOn(t, database)
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].AcceptedAt = time.Now().UTC()
-	err := s.saveAcceptErrLocked(ctx)
-	s.accept.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AcceptedAt = time.Now().UTC() })
 	if _, err := s.reviewDoneTodo(ctx, todo.ID, "Owner passed", true); err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +279,7 @@ func TestUserCheckFailedCompletionLeavesPassRetryable(t *testing.T) {
 	store := &userCheckCloseFailure{DB: todoTestDB(t)}
 	s, _, todo := acceptedForUserCheckOn(t, overrideDB(store.DB, store))
 	store.fail = true
-	if result, err := s.acceptTry(ctx, todo.ID, ""); result.taken || !errors.Is(err, errAcceptStore) {
+	if result, err := s.acceptTry(ctx, todo.ID, ""); result.taken || !errors.Is(err, acceptance.ErrStore) {
 		t.Fatalf("failed completion was reported accepted: %+v, %v", result, err)
 	}
 	if got := todoNow(s, todo.ID); got.DoneAt != nil || got.Supervision.state(got) != "user_check" {
@@ -338,7 +328,7 @@ func TestUserCheckReplacesAnEarlierDecision(t *testing.T) {
 	reviewTask(t, s, todo.ID, map[string]any{
 		"verdict": "accepted", "user_check": true, "checks": completeReviewChecks(todoNow(s, todo.ID)),
 	})
-	if a := askOf(s, todo.ID); a == nil || decideAsk(a) || a.Conclusion || !a.AcceptedAt.IsZero() {
+	if a := askOf(s, todo.ID); a == nil || a.IsDecision() || a.Conclusion || !a.AcceptedAt.IsZero() {
 		t.Fatalf("the earlier decision displaced personal verification: %+v", a)
 	}
 	if result, err := s.acceptTry(context.Background(), todo.ID, ""); err != nil || !result.taken || todoNow(s, todo.ID).DoneAt == nil {

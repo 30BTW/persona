@@ -117,7 +117,7 @@
   "upgrade_split_database": "Persona 服务器和内置管理器仍共用数据库。请先完成内置管理器的分库，再更新。",
   "upgrade_restart_edge": "Persona 服务器的入口进程无法保护此次数据库更新。请用当前程序重启 Persona 服务器的系统服务，再检查更新。",
   "upgrade_split_node": "在运行 Persona 服务器的电脑上，Persona 后台服务与 Persona 服务器使用同一个程序。请将该服务切换到独立的 persona-node 程序，或停止并禁用该服务，再更新。",
-  "upgrade_install_pg_dump": "Persona 服务器找不到 pg_dump。请在 Persona 服务器的运行环境中安装 PostgreSQL 客户端工具，再更新。",
+  "upgrade_install_pg_dump": "Persona 服务器没有可用的 pg_dump。请安装与数据库同主版本或更新、带 zstd 支持的 PostgreSQL 客户端工具；Homebrew 的 libpq 不带 zstd，请改用 postgresql@18 这类完整的 PostgreSQL 安装包，然后再更新。",
   "upgrade_restore_permission": "Persona 服务器无法确认能否恢复备份。请确认已安装 pg_restore 和 psql，并且备份账号能在主数据库服务器上创建和重命名数据库。",
   "upgrade_backup_space": "Persona 服务器无法确认数据库备份有足够空间。请在运行 Persona 服务器的电脑上释放磁盘空间，再检查更新。",
   "upgrade_controlled_runner": "此版本需要停止写入并验证备份后迁移数据库。请使用支持该流程的安装程序。"

@@ -39,7 +39,7 @@ const (
 )
 
 // foldAliasMode reports whether this process is the legacy alias MCP registration
-// (the node injects compat.FoldAliasEnv=1 only on the alias entry, #23568).
+// (older nodes inject compat.FoldAliasEnv=1 only on the alias entry, #23568).
 // In alias mode tools/list advertises exactly the two meta-tools and every
 // permitted tool is kept in the local fold snapshot, so the old namespace never
 // duplicates the full catalog while search/call by original name still work.

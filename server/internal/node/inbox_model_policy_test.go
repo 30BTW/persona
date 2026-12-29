@@ -134,7 +134,7 @@ func TestInboxClaudeReadOnlyLocalResourceRules(t *testing.T) {
 	}
 	const id = "inbox-read-only-resources"
 	n.state.put(id, sessionState{Origin: originInbox})
-	flags := n.claudeAssistantMCPAndTools(id, cwd, true)
+	flags := n.claudeAssistantMCPAndTools(id, cwd)
 	allowed := strings.Split(mcpFlag(t, flags, "--allowedTools"), ",")
 	if !slices.Contains(allowed, "Read") {
 		t.Errorf("Inbox --allowedTools lacks the bare Read rule needed by project files and other installed Skill roots: %q", allowed)
@@ -164,7 +164,7 @@ func TestInboxClaudeReadOnlyLocalResourceRules(t *testing.T) {
 			t.Errorf("Inbox gained a file-write allow rule: %q", rule)
 		}
 	}
-	ordinary := strings.Split(mcpFlag(t, n.claudeAssistantMCPAndTools("ordinary", cwd, true), "--allowedTools"), ",")
+	ordinary := strings.Split(mcpFlag(t, n.claudeAssistantMCPAndTools("ordinary", cwd), "--allowedTools"), ",")
 	if slices.Contains(ordinary, "Read") {
 		t.Errorf("ordinary conversation gained the Inbox-only bare Read rule: %q", ordinary)
 	}

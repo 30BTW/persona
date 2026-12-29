@@ -1313,6 +1313,10 @@ func (d *Devices) heldExpire(ctx context.Context) {
 			ok, err = d.heldStore().SettleHeldOperation(sctx, e.seq, db.HeldWaiting, db.HeldFailed, db.HeldExpired, "")
 		}
 		cancel()
+		if err == nil && !ok {
+			d.heldSync(ctx, e.machine, e.seq)
+			changed[e.machine] = true
+		}
 		h.mu.Lock()
 		if r := h.rowLocked(e.machine, e.seq); r != nil {
 			r.busy = false
@@ -1322,9 +1326,6 @@ func (d *Devices) heldExpire(ctx context.Context) {
 				r.HeldAt = now
 			case ok:
 				r.State, r.Failure, r.Error = db.HeldFailed, db.HeldExpired, ""
-				changed[e.machine] = true
-			case !e.renew: // the store has it otherwise: left to the owner
-				r.State, r.Failure, r.Error = db.HeldFailed, db.HeldUnclear, ""
 				changed[e.machine] = true
 			}
 		}

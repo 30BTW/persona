@@ -9,6 +9,8 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -195,6 +197,29 @@ func (l *DirectionLookup) Parent(machine, session, parent string) func(string) s
 	}
 }
 
+// ReadFailureStanding distinguishes a failed read from the loss of the computer.
+func ReadFailureStanding(err, noDevice error) string {
+	switch {
+	case errors.Is(err, noDevice):
+		return ComputerRemoved
+	case apierr.NodeCode(err) == "timeout" || errors.Is(err, context.Canceled):
+		return ListUnknown
+	default:
+		return ComputerOffline
+	}
+}
+
+// InventoryStanding reports only the evidence available after a successful session miss.
+func InventoryStanding(d assistantwire.Device, found bool, err error) string {
+	if err != nil || found && !d.Reachable && d.StatusTimedOut {
+		return ListUnknown
+	}
+	if found && !d.Online && !d.Reachable {
+		return ComputerOffline
+	}
+	return ""
+}
+
 // Standing resolves the liveness of a placed session. An empty state on a visible row leaves its own state to the caller.
 func (l *DirectionLookup) Standing(ctx context.Context, machine, session string, computer func(string) (string, bool)) (state string, row proto.Session, found, deleted bool) {
 	l.List(ctx, machine)
@@ -207,10 +232,8 @@ func (l *DirectionLookup) Standing(ctx context.Context, machine, session string,
 		return computerState, row, found, false
 	}
 	switch err := l.failed[machine]; {
-	case errors.Is(err, l.noDevice):
-		return ComputerRemoved, row, found, false
 	case err != nil:
-		return ComputerOffline, row, found, false
+		return ReadFailureStanding(err, l.noDevice), row, found, false
 	case !found && !listed:
 		return ListUnknown, row, found, false
 	}

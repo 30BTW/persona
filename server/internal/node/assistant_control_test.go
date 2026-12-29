@@ -356,7 +356,7 @@ func TestAssistantMCPStartupCallerEndsBeforeDelivery(t *testing.T) {
 				`*'"subtype":"mcp_status"'*) continue ;;
     *'"type":"control_request"'*)`, 1))
 		})
-		f.n.hubPersonaContracts.Store(true)
+
 		return testkit.ClaudeProbe{
 			File:   f.file,
 			Handle: f.n.handle,
@@ -389,7 +389,7 @@ func TestAssistantMCPStartupReusedProcessEOF(t *testing.T) {
 			`*'"subtype":"mcp_status"'*) exit 0 ;;
     *'"type":"control_request"'*)`, 1))
 	})
-	f.n.hubPersonaContracts.Store(true)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cwd := t.TempDir()
@@ -412,9 +412,9 @@ func TestAssistantMCPStartupReusedProcessEOF(t *testing.T) {
 }
 
 func TestAssistantMCPStartupExemptions(t *testing.T) {
-	testkit.CheckClaudeMCPStartupExemptions(t, func(t *testing.T, legacy, disabled bool) string {
+	testkit.CheckClaudeMCPStartupExemptions(t, func(t *testing.T, disabled bool) string {
 		f := cliTestBash(t)
-		f.n.hubPersonaContracts.Store(!legacy)
+
 		execution := cliExec()
 		execution.TurnResumeToolsDisabled = disabled
 		id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "", execution)

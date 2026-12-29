@@ -885,6 +885,7 @@ struct RecordingsPage: View {
 
     var body: some View {
         page
+            .devScreen("recording")
             .themedPage()
             #if os(iOS)
             .navigationTitle(MeetingWords.place)

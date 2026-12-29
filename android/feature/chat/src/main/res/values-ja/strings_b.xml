@@ -55,6 +55,7 @@
     <string name="chat_chrome_actions_title">セッションの操作</string>
     <string name="chat_chrome_todo">ToDo · %1$s</string>
     <string name="chat_chrome_terminal">ターミナル</string>
+    <string name="chat_chrome_git">Git</string>
     <string name="chat_chrome_resume_in_terminal">ターミナルで再開</string>
     <string name="chat_chrome_resume_no_engine">%1$s ではターミナルエンジンが有効になっていません</string>
     <string name="chat_chrome_search">検索</string>

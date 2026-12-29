@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -107,7 +108,7 @@ func TestInboxParentPutAndDelete(t *testing.T) {
 // A chain is at most maxParentDepth parents long, the todo or session on top counted.
 func TestInboxParentDepth(t *testing.T) {
 	var ids []string
-	for i := 0; i <= maxParentDepth+1; i++ {
+	for i := 0; i <= ledger.MaxParentDepth+1; i++ {
 		ids = append(ids, fmt.Sprint("i", i))
 	}
 	h := parentHub(t, ids...)
@@ -115,13 +116,13 @@ func TestInboxParentDepth(t *testing.T) {
 	b.Hold()
 	defer b.Release()
 	h.Service.inbox.look().Items()["i0"].Parent = &InboxParent{Kind: ParentTodo, ID: "t1", By: ParentByUser}
-	for i := 1; i < maxParentDepth; i++ { // i1 … i7 under i0: i7 has 8 levels above it (i6 … i0, t1)
-		if err := b.parentFits(ids[i], ids[i-1]); err != nil {
+	for i := 1; i < ledger.MaxParentDepth; i++ { // i1 … i7 under i0: i7 has 8 levels above it (i6 … i0, t1)
+		if err := b.ParentFits(ids[i], ids[i-1]); err != nil {
 			t.Fatalf("%s under %s: %v", ids[i], ids[i-1], err)
 		}
 		h.Service.inbox.look().Items()[ids[i]].Parent = &InboxParent{Kind: ParentInbox, ID: ids[i-1], By: ParentByUser}
 	}
-	if err := b.parentFits(ids[maxParentDepth], ids[maxParentDepth-1]); err != errParentDeep {
+	if err := b.ParentFits(ids[ledger.MaxParentDepth], ids[ledger.MaxParentDepth-1]); err != ledger.ErrParentDeep {
 		t.Fatalf("9 levels: %v", err)
 	}
 }
@@ -133,21 +134,21 @@ func TestInboxParentOffers(t *testing.T) {
 	b.Hold()
 	defer b.Release()
 	it := h.Service.inbox.look().Items()["b"]
-	b.offerParent(it, &InboxParent{Kind: ParentInbox, ID: "a", By: ParentByContinues})
-	b.offerParent(it, thingParent(connector.InboxThing{Parent: &connector.ThingParent{Kind: "todo", ID: "t1"}}))
+	b.OfferParent(it, &InboxParent{Kind: ParentInbox, ID: "a", By: ParentByContinues})
+	b.OfferParent(it, thingParent(connector.InboxThing{Parent: &connector.ThingParent{Kind: "todo", ID: "t1"}}))
 	if *it.Parent != (InboxParent{Kind: ParentTodo, ID: "t1", By: ParentByConnector}) {
 		t.Fatalf("connector's did not replace continues: %+v", it.Parent)
 	}
-	b.offerParent(it, thingParent(connector.InboxThing{Parent: &connector.ThingParent{Kind: "agent", ID: "gateway:agent/key"}}))
+	b.OfferParent(it, thingParent(connector.InboxThing{Parent: &connector.ThingParent{Kind: "agent", ID: "gateway:agent/key"}}))
 	if *it.Parent != (InboxParent{Kind: ParentAgent, ID: "gateway:agent/key", By: ParentByConnector}) {
 		t.Fatalf("connector's personal Agent was not kept: %+v", it.Parent)
 	}
-	b.offerParent(it, &InboxParent{Kind: ParentInbox, ID: "a", By: ParentByContinues})
+	b.OfferParent(it, &InboxParent{Kind: ParentInbox, ID: "a", By: ParentByContinues})
 	if it.Parent.By != ParentByConnector {
 		t.Fatalf("continues replaced the connector's: %+v", it.Parent)
 	}
 	it.Parent = &InboxParent{Kind: ParentSession, ID: "m/s", By: ParentByUser}
-	b.offerParent(it, thingParent(connector.InboxThing{Parent: &connector.ThingParent{Kind: "todo", ID: "t2"}}))
+	b.OfferParent(it, thingParent(connector.InboxThing{Parent: &connector.ThingParent{Kind: "todo", ID: "t2"}}))
 	if it.Parent.By != ParentByUser {
 		t.Fatalf("the user's was replaced: %+v", it.Parent)
 	}
@@ -158,7 +159,7 @@ func TestInboxParentOffers(t *testing.T) {
 	c := h.Service.inbox.look().Items()["a"]
 	c.Parent = nil
 	h.Service.inbox.look().Items()["b"].Parent = &InboxParent{Kind: ParentInbox, ID: "a", By: ParentByContinues}
-	b.offerParent(c, &InboxParent{Kind: ParentInbox, ID: "b", By: ParentByConnector})
+	b.OfferParent(c, &InboxParent{Kind: ParentInbox, ID: "b", By: ParentByConnector})
 	if c.Parent != nil {
 		t.Fatalf("a cycle was offered and kept: %+v", c.Parent)
 	}

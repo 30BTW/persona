@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
+	"github.com/nwverse/persona/server/internal/assistant/loadadmit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -81,6 +82,7 @@ type DispatchHooks struct {
 	directoryStatus    func(context.Context, string, string) string
 	manifestMode       assistantwire.ManifestPlacementMode
 	onManifestObserve  func(machineID string, hits []Hit)
+	adaptivePlacement  assistantwire.AdaptivePlacementConfig
 }
 
 // NewDispatchHooks constructs the operations shared with automatic dispatch. directoryStatus must use the assistant's
@@ -107,6 +109,23 @@ func (h DispatchHooks) WithManifestMode(mode assistantwire.ManifestPlacementMode
 func (h DispatchHooks) WithManifestObserve(fn func(machineID string, hits []Hit)) DispatchHooks {
 	h.onManifestObserve = fn
 	return h
+}
+
+// WithAdaptivePlacement configures optional cluster-relative adaptive workload matching and optional
+// heavy total-memory gating for dispatch recommendations.
+func (h DispatchHooks) WithAdaptivePlacement(cfg assistantwire.AdaptivePlacementConfig) DispatchHooks {
+	h.adaptivePlacement = cfg
+	return h
+}
+
+func candidateTotalMemory(in RecommendationInput, snap ResourceSnapshot) (int64, bool) {
+	if in.headroom != nil && in.headroom.MemoryTotalBytes != nil && *in.headroom.MemoryTotalBytes > 0 {
+		return *in.headroom.MemoryTotalBytes, true
+	}
+	if snap.summary.MemoryTotalBytes != nil && *snap.summary.MemoryTotalBytes > 0 {
+		return *snap.summary.MemoryTotalBytes, true
+	}
+	return 0, false
 }
 
 func manifestConstraintsFromRecommend(req assistantwire.PlacementRecommendRequest) *assistantwire.PlacementConstraints {
@@ -255,6 +274,7 @@ func BuildDispatchRecommendations(ctx context.Context, snaps []ResourceSnapshot,
 		}
 	}
 	base := BuildRecommendationInputs(snaps, excludeSpaces, review)
+	heavyAdaptive := hooks.adaptivePlacement.Enabled && ResolveWorkload(req.Workload) == loadadmit.WorkloadHeavy
 	apply := func(checkPresence bool) ([]RecommendationInput, int) {
 		next := make([]RecommendationInput, len(base))
 		for i, in := range base {
@@ -268,7 +288,21 @@ func BuildDispatchRecommendations(ctx context.Context, snaps []ResourceSnapshot,
 			if !eligible && len(hits) == 0 {
 				next[i].exclusions = append(next[i].exclusions, NewHit("directory_unknown", nil))
 			}
-			if eligible && next[i].score != nil {
+			if heavyAdaptive {
+				memTotal, hasTotal := candidateTotalMemory(in, snaps[i])
+				if hasTotal {
+					if v := loadadmit.HeavyTotalMemoryViolation(memTotal, req.Workload, hooks.adaptivePlacement); v != nil {
+						next[i].exclusions = append(next[i].exclusions, NewHit(v.Key(), v.Args()))
+						next[i].score = nil
+						eligible = false
+					}
+				} else if hooks.adaptivePlacement.HeavyMinTotalBytes > 0 && len(next[i].exclusions) == 0 {
+					next[i].exclusions = append(next[i].exclusions, NewHit("assistant-tasks.admission_memory_ambiguous", nil))
+					next[i].score = nil
+					eligible = false
+				}
+			}
+			if eligible && len(next[i].exclusions) == 0 && next[i].score != nil {
 				if mc := manifestConstraintsFromRecommend(req); mc != nil {
 					mode := hooks.manifestMode
 					if !mode.Valid() {
@@ -289,6 +323,7 @@ func BuildDispatchRecommendations(ctx context.Context, snaps []ResourceSnapshot,
 	if eligible == 0 && allowLauncherSwap {
 		inputs, _ = apply(false)
 	}
+	ApplyAdaptiveRecommendationInputs(inputs, req.Workload, hooks.adaptivePlacement)
 	response := assistantwire.PlacementRecommendResponse{
 		PinnedLocal:     req.RequireHub,
 		Recommendations: BuildScopedRecommendations(inputs, lang, excludeSpaces),

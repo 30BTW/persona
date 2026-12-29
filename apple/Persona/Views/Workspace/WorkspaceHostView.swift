@@ -92,6 +92,7 @@ struct WorkspaceHostView: View {
                 .themedGroupedPage()
                 .refreshable { _ = await store.refresh()?.value }
             }
+            .devScreen("workspace")
             .navigationTitle(Text("Workspace"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

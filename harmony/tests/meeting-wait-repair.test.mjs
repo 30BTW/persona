@@ -1129,3 +1129,71 @@ test('R35 R3-P1-2 peer cancellation during unsaved-wait repair transitions waitR
   assert.equal(winA2.page.canStartJoin(), true, 'Window A must immediately allow new submissions');
   assert.equal(await winB.local.get(h2.key), '');
 });
+
+test('R35 ma-review P2 healthy wait poll in Window A refuses stale waiting after peer cancel or replacement', async t => {
+  // Case 1: Two windows recover the same healthy wait; Window B cancels while Window A's poll GET is in flight.
+  const { h, page: winBPage, model: winBModel, pane, read } = await fixture(t, 'ma-healthy-poll-cancel', 0);
+  assert.equal(winBPage.waitStorageFailed, false);
+  assert.equal(await read(), handle);
+  const winA = await pane(ClientModel);
+  assert.equal(winA.page.activeJoin?.joinId, 'wait-a');
+  assert.equal(winA.page.waitStorageFailed, false);
+
+  const pollStarted = Promise.withResolvers();
+  const pollRelease = Promise.withResolvers();
+  h.reply = () => { pollStarted.resolve(); return pollRelease.promise; };
+  const pollA = winA.page.pollActiveJoin(winA.model);
+  await waitForRequest(pollStarted.promise, pollA);
+
+  // Window B cancels wait-a while Window A's healthy poll GET is in flight.
+  assert.equal(await winBPage.cancelActiveJoin(winBModel), true);
+  await nextTurn();
+  assert.equal(await read(), '');
+
+  // Window A receives a delayed 'waiting' response; must NOT keep the cancelled card or block new joins.
+  pollRelease.resolve(waiting);
+  await pollA;
+  assert.equal(winA.page.activeJoin, null, 'Window A must clear cancelled wait instead of republishing stale waiting');
+  assert.equal(winA.page.waitRecovery, 'idle');
+  assert.equal(winA.page.waitStorageFailed, false);
+  assert.equal(winA.page.canStartJoin(), true, 'Window A must allow new joins after peer cancellation');
+
+  // Case 2: Two windows recover the same healthy wait; Window B cancels AND starts replacement wait-b during Window A's GET.
+  const { h: h2, pane: pane2 } = await calendarFixture(t, 'ma-healthy-poll-replace');
+  const winB2 = await pane2(ClientModel, { pair: true });
+  h2.onPost = () => waiting;
+  assert.equal((await winB2.page.joinByInput(winB2.model, '999000111'))?.joinId, 'wait-a');
+  assert.equal(winB2.page.waitStorageFailed, false);
+  const winA2 = await pane2(ClientModel);
+  assert.equal(winA2.page.activeJoin?.joinId, 'wait-a');
+  assert.equal(winA2.page.waitStorageFailed, false);
+
+  const waitB = { ...waiting, join_id: 'wait-b' };
+  const handleB = JSON.stringify(['feishu', 'wait-b']);
+  const origReqA2 = winA2.model.repository.transport.request.bind(winA2.model.repository.transport);
+  winA2.model.repository.transport.request = async (path, method) => {
+    if (method === 'GET' && path === '/api/v1/meetings/joins/wait-b') return JSON.stringify(waitB);
+    return origReqA2(path, method);
+  };
+  const pollStarted2 = Promise.withResolvers();
+  const pollRelease2 = Promise.withResolvers();
+  h2.onPoll = () => { pollStarted2.resolve(); return pollRelease2.promise; };
+  const pollA2 = winA2.page.pollActiveJoin(winA2.model);
+  await waitForRequest(pollStarted2.promise, pollA2);
+
+  // Window B cancels wait-a and starts replacement wait-b while Window A's GET for wait-a is in flight.
+  assert.equal(await winB2.page.cancelActiveJoin(winB2.model), true);
+  await nextTurn();
+  h2.onPost = () => waitB;
+  assert.equal((await winB2.page.joinByInput(winB2.model, '999000222'))?.joinId, 'wait-b');
+  assert.equal(await winB2.read(), handleB);
+
+  // Window A receives a delayed 'waiting' response for wait-a; must refuse stale wait-a and adopt wait-b.
+  pollRelease2.resolve(waiting);
+  await pollA2;
+  assert.equal(winA2.page.activeJoin?.joinId, 'wait-b', 'Window A must adopt peer replacement wait-b instead of stale wait-a');
+  assert.equal(winA2.page.activeJoin?.state, 'waiting');
+  assert.equal(winA2.page.waitRecovery, 'idle');
+  assert.equal(winA2.page.canStartJoin(), false, 'active replacement wait-b keeps duplicate submissions blocked');
+  assert.equal(await winB2.read(), handleB);
+});

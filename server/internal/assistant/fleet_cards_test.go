@@ -19,6 +19,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/fleetlive"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1425,7 +1426,7 @@ func TestTerminalPermissionWithoutIDClearsBuiltInDenial(t *testing.T) {
 	s := ft.s
 	ix := proto.Interaction{ID: "builtin-denial", MachineID: "mac", SessionID: "session", Kind: proto.IxPermission, OutwardWrite: true,
 		ToolName: "Bash", ToolInput: input, CreatedAt: at, ExpiresAt: at.Add(time.Hour), Resumable: true}
-	p := &pending{ix: ix, done: make(chan proto.Resolution, 1), route: &askRoute{routedAt: at}}
+	p := &pending{ix: ix, done: make(chan proto.Resolution, 1), route: cardroute.Ask("", "", nil, nil, at)}
 	putPending(s, p)
 	ft.d.setSessions("mac", []proto.Session{{MachineID: "mac", SessionID: "session", Status: proto.StatusWorking}})
 	s.checkPlanInteraction("mac", p)
@@ -1458,7 +1459,7 @@ func TestTerminalPermissionWithoutIDKeepsWaitingCard(t *testing.T) {
 	ft := planFleet(t, false, func(int) ([]proto.Item, bool, error) { return items, false, nil })
 	ix := proto.Interaction{ID: "really-waiting", MachineID: "mac", SessionID: "session", Kind: proto.IxPermission, OutwardWrite: true,
 		ToolName: "Bash", ToolInput: input, CreatedAt: at, ExpiresAt: at.Add(time.Hour), Resumable: true}
-	p := &pending{ix: ix, done: make(chan proto.Resolution, 1), route: &askRoute{routedAt: at}}
+	p := &pending{ix: ix, done: make(chan proto.Resolution, 1), route: cardroute.Ask("", "", nil, nil, at)}
 	putPending(ft.s, p)
 	ft.s.checkPlanInteraction("mac", p)
 	if _, ok := ft.s.pendingIx(ix.ID); !ok {

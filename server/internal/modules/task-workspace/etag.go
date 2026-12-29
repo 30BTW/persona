@@ -10,13 +10,16 @@ import (
 )
 
 // Hash the same bytes we send, including any pagination cursor and the encoder's newline.
-func writeWorkspaceJSON(w http.ResponseWriter, r *http.Request, value any) error {
+func encodeWorkspaceJSON(value any) ([]byte, string, error) {
 	var body bytes.Buffer
 	if err := json.NewEncoder(&body).Encode(value); err != nil {
-		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-		return err
+		return nil, "", err
 	}
-	tag := fmt.Sprintf(`"%x"`, sha256.Sum256(body.Bytes()))
+	raw := body.Bytes()
+	return raw, fmt.Sprintf(`"%x"`, sha256.Sum256(raw)), nil
+}
+
+func writeWorkspaceEncoded(w http.ResponseWriter, r *http.Request, raw []byte, tag string) error {
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", "W/"+tag)
 	if matchesWorkspaceETag(r.Header.Values("If-None-Match"), tag) {
@@ -24,8 +27,17 @@ func writeWorkspaceJSON(w http.ResponseWriter, r *http.Request, value any) error
 		return nil
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_, err := w.Write(body.Bytes())
+	_, err := w.Write(raw)
 	return err
+}
+
+func writeWorkspaceJSON(w http.ResponseWriter, r *http.Request, value any) error {
+	raw, tag, err := encodeWorkspaceJSON(value)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+		return err
+	}
+	return writeWorkspaceEncoded(w, r, raw, tag)
 }
 
 // If-None-Match compares weakly. A comma inside a quoted tag is part of the tag.

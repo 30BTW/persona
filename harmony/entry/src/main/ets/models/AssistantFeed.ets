@@ -1,7 +1,7 @@
 import { AssistantPlanController } from './AssistantPlanController';
 import { AssistantTodoController } from './AssistantTodoController';
 import type { AssistantFeedHost, AssistantRouteSnapshot } from './AssistantFeedActions';
-import { feedSnapshot, hasId, segment, timestamp, updated } from './AssistantFeedActions';
+import { feedSnapshot, hasId, segment, updated } from './AssistantFeedActions';
 import type { BriefAction, BriefRoute } from './BriefRowActions';
 import { BriefRowLedger, briefLedgerFor, briefRowPath, briefTake, briefWritable } from './BriefRowActions';
 import { Wire, ResourceRow } from './Wire';
@@ -57,6 +57,13 @@ import {
   advanceTailReadState,
   buildConversationFeedPath,
   buildNextFeedSyncPath,
+  ConversationCausality,
+  ConversationFeedWindow,
+  FeedPageOrder,
+  conversationFeedWindow,
+  forgetConversationFeed,
+  latestFeedInstant,
+  mergeFeedRows,
   createInitialTailReadState,
   DEFAULT_FEED_TAIL_LIMIT,
   hydrateFeedItemsWithPlans,
@@ -103,12 +110,6 @@ function recordedBlocker(error: Record<string, Object>, choice: string, round: s
 
 function makeMessageClientId(counter: number): string {
   return 'msg-' + Date.now().toString(36) + '-' + String(counter) + '-' + Math.random().toString(36).slice(2, 10);
-}
-
-function parseSummaryEntryCount(raw: Object | undefined | null): number {
-  if (typeof raw !== 'number' || !Number.isFinite(raw)) return 0;
-  const n = Math.floor(raw);
-  return n > 0 ? n : 0;
 }
 
 function parseCreatedAtStamp(raw: Object | undefined | null): number {
@@ -362,8 +363,12 @@ export class AssistantFeedModel {
     this.todoController = new AssistantTodoController(this, host);
   }
 
+  private feedWindow: ConversationFeedWindow = new ConversationFeedWindow();
+  private windowKey: string = '';
+  get timeline(): ConversationCausality { return this.feedWindow.timeline; }
   private machineId: string = '';
   private pageRead: number = 0;
+  private pageOrder: FeedPageOrder = new FeedPageOrder();
   private todoRead: number = 0;
   private itemLookupSequence: number = 0;
   private lastPlanPage: number = 0;
@@ -383,6 +388,9 @@ export class AssistantFeedModel {
   private refreshRun: number = -1;
   private offEvents: (() => void) | undefined;
   private eventRefreshTimer: number = -1;
+  private eventRefreshDueAt: number = 0;
+  private refreshAfterFlight?: Promise<void>;
+  private headRecoveryAttempts: number = 0;
   private lastEventRefreshAt: number = 0;
   private lastTodosReadAt: number = 0;
   private todosDirty: boolean = false;
@@ -415,11 +423,11 @@ export class AssistantFeedModel {
     return this.routeIsCurrent(snapshot);
   }
 
-  private clearState(): void {
+  private clearState(rewrite: boolean = false): void {
     this.loading = false; this.loadingMore = false; this.error = ''; this.todoError = ''; this.todosReady = false; this.itemLookupStatus = '';
-    this.machineId = ''; this.planController.reset(); this.pageRead = 0; this.lastPlanPage = 0;
+    this.planController.reset(); this.lastPlanPage = 0;
     this.tailState = createInitialTailReadState(false); this.tailPendingPlanIds = []; this.tailHasPendingPlanIds = false;
-    this.conversationId = ''; this.owner = ''; this.items = []; this.plans = {}; this.freshPlanIds = []; this.loadingPlanIds = []; this.planActionErrors = {}; this.planActionMessages = {}; this.planActionTodoIds = {}; this.taskCards = []; this.todos = []; this.directoryTodos = [];
+    this.items = []; this.plans = {}; this.freshPlanIds = []; this.loadingPlanIds = []; this.planActionErrors = {}; this.planActionMessages = {}; this.planActionTodoIds = {}; this.taskCards = []; this.todos = []; this.directoryTodos = [];
     this.planPermissionPreviews = {}; this.planPermissionLoading = {}; this.planPermissionErrors = {}; this.planPermissionChanged = {}; this.planPermissionOverrides = {}; this.planOwnerConfirmed = {};
     this.views = {}; this.viewActions = {}; this.viewBlocks = []; this.surfaceStore.clear(); this.surfaceRevision++; this.nextCursor = ''; this.hasLoaded = false; this.feedUnavailable = false;
     this.serverTraySnapshot = undefined; this.serverTrayRevision++;
@@ -432,9 +440,12 @@ export class AssistantFeedModel {
     this.acceptingVerifications = false; this.acceptAllError = '';
     this.laterPutAsideKeys = []; this.writeBackLaterIds = [];
     this.decisionOutcomes = {}; this.decisionErrors = {}; this.decisionBlockers = {}; this.decisionArmedKey = '';
-    this.replyOpenKeys = []; this.replyDrafts = {}; this.replyStates = {}; this.replyErrors = {};
-    this.verifyReturnOpenKeys = []; this.verifyReturnDrafts = {}; this.verifyReturnCriterion = {};
-    this.verifyReturnStates = {}; this.verifyReturnErrors = {};
+    // Drafts keyed by task and ask round remain local to this owner on rewind.
+    if (!rewrite) {
+      this.replyDrafts = {}; this.verifyReturnDrafts = {}; this.verifyReturnCriterion = {};
+    }
+    this.replyOpenKeys = []; this.replyStates = {}; this.replyErrors = {};
+    this.verifyReturnOpenKeys = []; this.verifyReturnStates = {}; this.verifyReturnErrors = {};
   }
 
   /** Captures one conversation's generation, scope, selected identity and repository before starting any reads. */
@@ -468,7 +479,14 @@ export class AssistantFeedModel {
       this.serverTrayRevision++;
     }
     if (!this.current(run)) { this.error = 'request_updated'; return; }
-    this.offEvents = model.observeEvents((raw: string): void => this.receiveEvent(raw, run));
+    this.windowKey = JSON.stringify([this.targetKey, model.profile.hubId, model.profile.id, owner, model.pairingRevision?.()]);
+    this.feedWindow = conversationFeedWindow(model, this.windowKey);
+    const unbind = this.feedWindow.bind(repository, this.targetKey, (external: boolean, rewrite: boolean): void => this.advanceWindow(external, rewrite));
+    let mounted = true;
+    const off = model.observeEvents((raw: string): void => {
+      if (mounted) this.receiveEvent(raw, this.generation);
+    });
+    this.offEvents = (): void => { mounted = false; off(); unbind(); };
     if (load) await this.refresh();
   }
 
@@ -484,6 +502,8 @@ export class AssistantFeedModel {
   }
 
   private clearEventRefreshTimer(): void {
+    this.refreshAfterFlight = undefined;
+    this.eventRefreshDueAt = 0;
     if (this.eventRefreshTimer !== -1) {
       clearTimeout(this.eventRefreshTimer);
       this.eventRefreshTimer = -1;
@@ -491,21 +511,68 @@ export class AssistantFeedModel {
   }
 
   private scheduleEventRefresh(run: number, dirtyTodos: boolean, minDelayMs: number = 400): void {
+    if (!this.current(run) || this.feedUnavailable) return;
     if (dirtyTodos) this.todosDirty = true;
-    if (!this.current(run) || this.eventRefreshTimer !== -1) return;
-    const elapsed = this.lastEventRefreshAt > 0 ? Math.max(0, Date.now() - this.lastEventRefreshAt) : 1500;
+    if (this.refreshAfterFlight) return;
+    const now = Date.now();
+    const elapsed = this.lastEventRefreshAt > 0 ? Math.max(0, now - this.lastEventRefreshAt) : 1500;
     const waitMs = Math.max(minDelayMs, elapsed < 1500 ? 1500 - elapsed : 0);
-    this.eventRefreshTimer = setTimeout((): void => {
+    // Keep the earliest deadline. A deferred todo refresh must not hold up a feed head.
+    if (this.eventRefreshTimer !== -1) {
+      if (this.eventRefreshDueAt <= now + waitMs) return;
+      this.clearEventRefreshTimer();
+    }
+    this.eventRefreshDueAt = now + waitMs;
+    const timer: number = setTimeout((): void => {
+      if (this.eventRefreshTimer !== timer) return;
       this.eventRefreshTimer = -1;
+      this.eventRefreshDueAt = 0;
       if (!this.current(run)) return;
-      this.lastEventRefreshAt = Date.now();
-      this.refresh(true).catch((): void => {});
+      if (this.refreshRun === run && this.refreshPromise) {
+        // The active GET predates the delivery. Its owner schedules one trailing read.
+        this.refreshAfterFlight = this.refreshPromise;
+        return;
+      }
+      this.refresh(true).catch((error: Error): void => {
+        if (this.current(run)) this.error = this.errorKey(error);
+      });
     }, waitMs);
+    this.eventRefreshTimer = timer;
+  }
+
+  private scheduleHeadRecovery(run: number): void {
+    if (!this.current(run) || this.feedUnavailable || this.headRecoveryAttempts >= 3 || this.eventRefreshTimer !== -1 || this.refreshAfterFlight) return;
+    this.headRecoveryAttempts++;
+    if (this.refreshRun === run && this.refreshPromise) { this.refreshAfterFlight = this.refreshPromise; return; }
+    this.scheduleEventRefresh(run, false);
+  }
+  private advanceWindow(fromTranscript: boolean, rewrite: boolean): void {
+    if (!this.current(this.generation)) return;
+    // A clear also retires orphaned live views that raced the very first page.
+    // A cold page can continue its own initial read. Retire other requests and
+    // mutations together, then resume the new segment with an unscoped head.
+    const cold = !this.hasLoaded && !this.items.length && !this.pageRead;
+    const first = !fromTranscript && !this.hasLoaded && !this.items.length && this.pageRead === 1;
+    const continuing = !rewrite && (cold || first);
+    const pending = this.loading, tail = this.tailState.tailSupported;
+    const retained = this.feedWindow.retainedNotices(this.items);
+    if (!continuing) { this.clearEventRefreshTimer(); this.headRecoveryAttempts = 0; }
+    if (rewrite) this.pageOrder.stash(this.items, this.messageDrafts);
+    else this.pageOrder = new FeedPageOrder();
+    this.clearState(rewrite);
+    if (retained.length) this.mergeItems(retained);
+    if (continuing) { this.loading = pending; this.tailState = createInitialTailReadState(tail); return; }
+    this.generation++; this.refreshPromise = undefined; this.refreshRun = -1;
+    this.scheduleEventRefresh(this.generation, true);
   }
 
   close(): void {
     this.offEvents?.(); this.offEvents = undefined;
+    this.windowKey = ''; this.feedWindow = new ConversationFeedWindow();
+    this.pageOrder = new FeedPageOrder();
+    this.machineId = ''; this.owner = ''; this.conversationId = ''; this.pageRead = 0;
     this.clearEventRefreshTimer();
+    this.headRecoveryAttempts = 0;
     this.lastEventRefreshAt = 0; this.lastTodosReadAt = 0; this.todosDirty = false;
     this.setRouteAdmission(undefined);
     this.generation++;
@@ -515,83 +582,7 @@ export class AssistantFeedModel {
   }
 
   private mergeViews(views: Record<string, Object>): void {
-    const sectionOrder = (section: Record<string, Object>, index: number): number => {
-      const explicitKey = Wire.text(section, 'key').toLowerCase();
-      if (index === 0 && explicitKey === 'status') return -1;
-      const candidates = [
-        Wire.text(section, 'id').toLowerCase(),
-        explicitKey,
-        Wire.text(section, 'state').toLowerCase(),
-        Wire.text(section, 'status').toLowerCase(),
-        Wire.text(section, 'kind').toLowerCase()
-      ];
-      for (const k of candidates) {
-        if (k === 'needs_you' || k === 'your_call' || k === 'decisions') return 0;
-        if (k === 'no_reply' || k === 'waiting' || k === 'unsure') return 1;
-        if (k === 'in_progress' || k === 'working' || k === 'running') return 2;
-        if (k === 'to_sort' || k === 'confirm') return 3;
-        if (k === 'done' || k === 'completed') return 5;
-      }
-      const color = Wire.text(section, 'color').toLowerCase();
-      const icon = Wire.text(section, 'icon').toLowerCase();
-      if (color === 'accent' || icon === 'bell' || icon === 'questionmark') return 0;
-      if (color === 'caution') return 1;
-      if (color === 'progress' || icon === 'bolt' || icon === 'play') return 2;
-      if (color === 'positive' || icon === 'check' || icon === 'checkmark') return 5;
-      return 4;
-    };
-    const normalizedRecord = (incoming: Record<string, Object>): Record<string, Object> => {
-      const rawSections = incoming['sections'];
-      if (!Array.isArray(rawSections) || rawSections.length <= 1) return incoming;
-      const items = rawSections as Object[];
-      const orderedIndexes: number[] = items.map((_raw: Object, idx: number): number => idx);
-      orderedIndexes.sort((ia: number, ib: number): number => {
-        const ra = sectionOrder(Wire.record(items[ia]), ia);
-        const rb = sectionOrder(Wire.record(items[ib]), ib);
-        return ra !== rb ? ra - rb : ia - ib;
-      });
-      const ordered: Record<string, Object>[] = orderedIndexes.map((idx: number): Record<string, Object> => Wire.record(items[idx]));
-      const copy: Record<string, Object> = {};
-      for (const f of Object.keys(incoming)) copy[f] = incoming[f];
-      copy['sections'] = ordered as Object;
-      return copy;
-    };
-    const next: Record<string, Object> = {};
-    for (const key of Object.keys(this.views)) next[key] = this.views[key];
-    for (const key of Object.keys(views)) {
-      const incoming = Wire.record(views[key]), conversation = Wire.text(incoming, 'conversation'), version = incoming['version'];
-      if (Wire.text(incoming, 'id') !== key || conversation && conversation !== this.conversationId ||
-        typeof version !== 'number' || !Number.isSafeInteger(version) || version <= 0) continue;
-      const previous = Wire.record(next[key]);
-      const prevVersion = Wire.number(previous, 'version');
-      const prevBody = Wire.object(previous, 'view');
-      const nextBody = Wire.object(incoming, 'view');
-      const prevNeedsLook = Wire.bool(previous, 'needs_look') || Wire.bool(prevBody, 'needs_look');
-      const nextNeedsLook = Wire.bool(incoming, 'needs_look') || Wire.bool(nextBody, 'needs_look');
-      const prevEntryCount = parseSummaryEntryCount(prevBody['entry_count'] ?? previous['entry_count']);
-      const nextEntryCount = parseSummaryEntryCount(nextBody['entry_count'] ?? incoming['entry_count']);
-      const pinOrLookChanged = Object.keys(previous).length > 0 && prevVersion === version &&
-        (Wire.text(previous, 'pin') !== Wire.text(incoming, 'pin') ||
-          prevNeedsLook !== nextNeedsLook ||
-          prevEntryCount !== nextEntryCount);
-      if (!Object.keys(previous).length || prevVersion < version || pinOrLookChanged) {
-        if (Wire.text(incoming, 'pin') === 'top') {
-          for (const otherKey of Object.keys(next)) {
-            if (otherKey === key) continue;
-            const other = Wire.record(next[otherKey]);
-            if (Wire.text(other, 'pin') === 'top') {
-              const retired: Record<string, Object> = {};
-              for (const f of Object.keys(other)) {
-                if (f !== 'pin') retired[f] = other[f];
-              }
-              next[otherKey] = retired;
-            }
-          }
-        }
-        next[key] = normalizedRecord(incoming);
-      }
-    }
-    this.views = next;
+    this.views = this.feedWindow.mergeViews(this.views, views, this.conversationId, this.owner);
   }
   private mergeViewActions(actions: Record<string, Object>): void {
     const next: Record<string, Object> = {};
@@ -666,26 +657,34 @@ export class AssistantFeedModel {
       const trayPayload = Wire.has(frame, 'tray') ? (frame['tray'] as Object | undefined) : (Wire.has(frame, 'entries') ? frame : undefined);
       this.acceptServerTray(trayPayload);
     } else if (type === 'conversation_deleted') {
-      this.serverTraySnapshot = undefined;
-      this.serverTrayRevision++;
-      this.items = [];
-      this.views = {};
-      this.planController.reset();
-      this.freshPlanIds = [];
-      this.loadingPlanIds = [];
-      this.plans = {};
-      this.directoryTodos = [];
+      if (this.client) forgetConversationFeed(this.client, this.windowKey);
+      this.close();
       this.error = 'conversation_deleted';
     } else if (type === 'assistant_view') {
-      const view = Wire.object(frame, 'view'), id = Wire.text(view, 'id'); if (id) this.mergeViews(Wire.payload([id], [view]));
+      const view = Wire.object(frame, 'view'), id = Wire.text(view, 'id');
+      if (!id) return;
+      if (this.feedWindow.acceptsProjection(Wire.has(this.views, id))) this.mergeViews(Wire.payload([id], [view]));
+      else this.scheduleEventRefresh(run, false);
     } else if (type === 'assistant_view_action') {
-      const action = Wire.object(frame, 'action'), key = Wire.text(action, 'key'); if (key) this.mergeViewActions(Wire.payload([key], [action]));
-    } else if (type === 'assistant_view_block') this.mergeViewBlocks([Wire.text(frame, 'key')]);
-    else if (type === SURFACE_STREAM_EVENT_TYPE) {
+      const action = Wire.object(frame, 'action'), key = Wire.text(action, 'key');
+      if (!key) return;
+      if (this.feedWindow.acceptsProjection(Wire.has(this.viewActions, key))) this.mergeViewActions(Wire.payload([key], [action]));
+      else this.scheduleEventRefresh(run, false);
+    } else if (type === 'assistant_view_block') {
+      const key = Wire.text(frame, 'key');
+      if (!key) return;
+      if (this.feedWindow.acceptsProjection(this.viewBlocksSetCache.forArray(this.viewBlocks).has(key))) this.mergeViewBlocks([key]);
+      else this.scheduleEventRefresh(run, false);
+    } else if (type === SURFACE_STREAM_EVENT_TYPE) {
       this.applySurfaceStreamEnvelope(frame);
     } else if (type === 'assistant_feed') {
       const item = Wire.object(frame, 'item');
       if (Wire.text(item, 'conversation', this.conversationId) !== this.conversationId || Wire.text(item, 'manager', this.owner) !== this.owner) return;
+      if (!this.feedWindow.acceptsPush(item, this.itemById(Wire.text(item, 'id')))) {
+        if (this.feedWindow.needsHead) this.scheduleEventRefresh(run, false);
+        return;
+      }
+      this.pageOrder.pushed(Wire.text(item, 'id'), this.pageRead);
       this.mergeItems([item]);
       const view = Wire.object(Wire.object(item, 'body'), 'view'), id = Wire.text(view, 'id');
       if (id && Wire.text(item, 'ref') === id) this.mergeViews(Wire.payload([id], [view]));
@@ -825,17 +824,7 @@ export class AssistantFeedModel {
   private ownerPath(path: string): string { return this.owner ? path + '?manager=' + segment(this.owner) : path; }
 
   private mergeItems(incoming: Record<string, Object>[]): void {
-    const byId: Record<string, Record<string, Object>> = {};
-    this.items.forEach((item: Record<string, Object>): void => {
-      const id = Wire.text(item, 'id'); if (id) byId[id] = item;
-    });
-    incoming.forEach((item: Record<string, Object>): void => {
-      const id = Wire.text(item, 'id'); if (id) byId[id] = item;
-    });
-    this.items = Object.keys(byId).map((id: string): Record<string, Object> => byId[id]).sort((left: Record<string, Object>, right: Record<string, Object>): number => {
-      const order = timestamp(Wire.text(left, 'at')) - timestamp(Wire.text(right, 'at'));
-      return order !== 0 ? order : Wire.text(left, 'id').localeCompare(Wire.text(right, 'id'));
-    });
+    this.items = mergeFeedRows(this.items, incoming, this.timeline);
   }
 
   private isMainConversation(): boolean {
@@ -852,33 +841,23 @@ export class AssistantFeedModel {
   }
 
   private mergeTaskCards(incoming: Record<string, Object>[]): void {
-    if (!incoming.length) return; // Empty/null projections are upsert pages, never a deletion snapshot.
-    const byId: Record<string, Record<string, Object>> = {};
-    this.taskCards.forEach((card: Record<string, Object>): void => {
-      const id = Wire.text(card, 'id'); if (id) byId[id] = card;
-    });
-    incoming.forEach((card: Record<string, Object>): void => {
-      const id = Wire.text(card, 'id');
+    if (!incoming.length) return;
+    const scoped = incoming.filter((card: Record<string, Object>): boolean => {
       const planId = Wire.text(card, 'plan_id');
-      if (planId) {
-        const plan = this.plan(planId);
-        if (Wire.text(plan, 'conversation') && Wire.text(plan, 'conversation') !== this.conversationId) return;
-      }
-      if (id) byId[id] = card;
+      const conversation = planId ? Wire.text(this.plan(planId), 'conversation') : '';
+      return !conversation || conversation === this.conversationId;
     });
-    this.taskCards = Object.keys(byId).map((id: string): Record<string, Object> => byId[id]).sort((left: Record<string, Object>, right: Record<string, Object>): number => {
-      const order = timestamp(Wire.text(left, 'at')) - timestamp(Wire.text(right, 'at'));
-      return order !== 0 ? order : Wire.text(left, 'id').localeCompare(Wire.text(right, 'id'));
-    });
+    this.taskCards = mergeFeedRows(this.taskCards, scoped);
   }
 
   private mergePage(
     result: Record<string, Object>,
     sequence: number,
     complete: boolean,
-    lane: TailPageLane = 'since'
-  ): PagedFeedSnapshot {
-    const snapshot = parsePagedFeedSnapshot(result, this.conversationId);
+    lane: TailPageLane,
+    snapshot: PagedFeedSnapshot,
+    scoped: Record<string, Object>[]
+  ): void {
     const nextTailState = advanceTailReadState(this.tailState, snapshot, lane);
     this.tailState = nextTailState;
     if (lane === 'initial') {
@@ -891,9 +870,10 @@ export class AssistantFeedModel {
       }
       if (snapshot.hasPendingPlanIds) this.tailHasPendingPlanIds = true;
     }
-    const hydratedAll = hydrateFeedItemsWithPlans(snapshot.hydratedItems, nextTailState.planIndex, this.conversationId);
-    const incomingItems = this.filterFeedItems(hydratedAll);
+    const incomingItems = hydrateFeedItemsWithPlans(scoped, nextTailState.planIndex, this.conversationId);
+    this.feedWindow.confirm(incomingItems);
     this.mergeItems(incomingItems);
+    this.messageDrafts = this.pageOrder.recover(incomingItems, this.messageDrafts, lane === 'initial' && !snapshot.olderCursor && !snapshot.nextCursor);
     const related: string[] = [];
     incomingItems.forEach((item: Record<string, Object>): void => {
       const ref = Wire.text(item, 'ref');
@@ -922,7 +902,6 @@ export class AssistantFeedModel {
       return !(Wire.text(body, 'sent_at') || Wire.text(body, 'filed_at') || Wire.text(body, 'dismissed_at'));
     });
     this.refreshExpiredMessageSenders();
-    return snapshot;
   }
 
   private async readPage(
@@ -934,52 +913,53 @@ export class AssistantFeedModel {
     publish?: () => boolean
   ): Promise<Record<string, Object> | undefined> {
     if (!this.current(run) || !this.repository) return undefined;
-    const path = this.feedPath(cursor, since, options), sequence=++this.pageRead;
-    const result = await this.repository.call(
-      path,
-      'GET',
-      {},
-      '',
-      undefined,
-      false,
-      undefined,
-      false,
-      undefined,
-      { 'X-Persona-Features': ASSISTANT_FEED_FULL_FEATURE }
-    );
+    const path = this.feedPath(cursor, since, options), sequence = ++this.pageRead;
+    const headIntent = lane === 'initial' ? this.feedWindow.intent : undefined, rewriteEpoch = this.feedWindow.rewriteEpoch;
+    const result = await this.repository.call(path, 'GET', {}, '', undefined, false, undefined, false, undefined, { 'X-Persona-Features': ASSISTANT_FEED_FULL_FEATURE });
     if (!this.current(run)) return undefined;
     const isComplete = !cursor && !since && !(options && options.pendingCursor) && !(options && options.olderCursor);
-    if (!publish || publish()) this.mergePage(result, sequence, isComplete, lane);
+    if (!publish || publish()) {
+      const snapshot = parsePagedFeedSnapshot(result, this.conversationId);
+      const scoped = this.filterFeedItems(snapshot.hydratedItems);
+      if (!this.feedWindow.acceptPage(snapshot, this.repository, this.targetKey, scoped, headIntent, rewriteEpoch)) {
+        this.scheduleHeadRecovery(run);
+        return undefined;
+      }
+      if (!this.current(run)) {
+        if ((lane !== 'initial' && lane !== 'since') || !this.current(run + 1) || (publish && !publish())) return undefined;
+        if (lane === 'since') this.feedWindow.requestHead();
+      }
+      const active = this.pageOrder.select(scoped, sequence, (id: string): Record<string, Object> | undefined => this.itemById(id), this.feedWindow);
+      if (this.current(run)) { if (this.feedWindow.needsHead) this.scheduleHeadRecovery(run); else this.headRecoveryAttempts = 0; }
+      this.mergePage(result, sequence, isComplete, lane, snapshot, active);
+    }
     return result;
-  }
-
-  private latestSeenAt(): string {
-    let newest = '';
-    let newestTime = 0;
-    this.items.forEach((item: Record<string, Object>): void => {
-      const body = Wire.object(item, 'body');
-      const candidates = [Wire.text(item, 'at'), Wire.text(body, 'sent_at'), Wire.text(body, 'filed_at'),
-        Wire.text(body, 'dismissed_at'), Wire.text(body, 'dismissal_updated_at')];
-      candidates.forEach((value: string): void => {
-        const at = timestamp(value);
-        if (at > newestTime) { newestTime = at; newest = value; }
-      });
-    });
-    return newest;
   }
 
   async refresh(fromEvent: boolean = false): Promise<void> {
     const run = this.generation;
     if (!this.current(run) || this.feedUnavailable) return;
-    if (!fromEvent) this.clearEventRefreshTimer();
     if (this.refreshPromise && this.refreshRun === run) return this.refreshPromise;
+    // Joining an older request cannot satisfy a newer delivery. Only the caller
+    // starting a fresh read takes ownership of the queued work.
+    this.clearEventRefreshTimer();
+    if (fromEvent) this.lastEventRefreshAt = Date.now();
+    else this.headRecoveryAttempts = 0;
     this.loading = true; this.error = '';
     const work = this.refreshCurrent(run, fromEvent);
     this.refreshPromise = work; this.refreshRun = run;
     try { await work; }
     finally {
-      if (this.refreshPromise === work) this.refreshPromise = undefined;
-      if (this.current(run)) this.loading = false;
+      if (this.refreshPromise === work) {
+        const trailing = this.refreshAfterFlight === work;
+        this.refreshPromise = undefined;
+        this.refreshRun = -1;
+        this.refreshAfterFlight = undefined;
+        if (this.current(run)) {
+          this.loading = false;
+          if (trailing) this.scheduleEventRefresh(run, false);
+        }
+      }
     }
   }
 
@@ -1000,7 +980,7 @@ export class AssistantFeedModel {
 
   private async refreshCurrent(run: number, fromEvent: boolean = false): Promise<void> {
     try {
-      const initial = !this.hasLoaded;
+      const initial = !this.hasLoaded || this.feedWindow.needsHead;
       const tailSupported = this.supportsTailRead();
       if (initial && tailSupported) {
         this.tailState = createInitialTailReadState(true);
@@ -1053,7 +1033,7 @@ export class AssistantFeedModel {
       }
 
       const usePlansRef = tailSupported && this.tailState.tailSupported;
-      const since = initial ? '' : (usePlansRef && this.tailState.watermark ? this.tailState.watermark : this.latestSeenAt());
+      const since = initial ? '' : (usePlansRef && this.tailState.watermark ? this.tailState.watermark : latestFeedInstant(this.items));
       const sinceOptions: FeedPathOptions | undefined = usePlansRef ? { plansRef: true } : undefined;
       let result: Record<string, Object> | undefined;
       try {
@@ -1416,7 +1396,7 @@ export class AssistantFeedModel {
         return related.rows;
       }
     } catch (error) {
-      if (received || routeAbsenceEvidenceFromError(error as Object)?.status !== 400) throw error;
+      if (received || routeAbsenceEvidenceFromError(error as Object)?.status !== 400) throw error instanceof Error ? error : new Error(String(error));
       // Older hubs may reject the unknown filter parameter; fall through to the unfiltered ledger.
     }
     const wide = await readLegacyTodoPages(

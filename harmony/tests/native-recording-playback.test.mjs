@@ -14,7 +14,7 @@ const modules = {
     stat: async (...args) => globalThis.__playbackSdk().stat(...args),
     readText: async (...args) => globalThis.__playbackSdk().manifest(...args),
     open: async (...args) => globalThis.__playbackSdk().open(...args),
-    readSync: (...args) => globalThis.__playbackSdk().read(...args),
+    read: async (...args) => globalThis.__playbackSdk().read(...args),
     fsync: async (...args) => globalThis.__playbackSdk().fsync?.(...args),
     close: async (...args) => globalThis.__playbackSdk().close(...args)
   };`,
@@ -50,7 +50,7 @@ async function fixture() {
   const renderer = {
     state: 0, started: 0, stopped: 0, drained: 0, released: 0,
     on(name, ...args) {
-      if (name === 'markReach') assert.equal(args[0], 3);
+      if (name === 'markReach') assert.equal(args[0], Math.floor(state.size / 2));
       events.set(name, args.at(-1));
     },
     off(name) { events.delete(name); },
@@ -196,4 +196,58 @@ test('stopping NativeMeetingSpeech before onStart settles finish and open immedi
   assert.equal(engine.shutdownCalls, 1);
   assert.equal(failedCalls, 0);
   await Promise.all([opening, finishing]);
+});
+
+test('stopPlayback waits for an in-flight async prefetch fileIo.read before closing the PCM fd', async () => {
+  const { platform, entry, state, events } = await fixture();
+  const totalBytes = 200 * 1024;
+  state.size = totalBytes;
+  state.entry = { ...entry, audioBytes: totalBytes };
+  const largeEntry = { ...entry, audioBytes: totalBytes };
+
+  let readCallCount = 0;
+  let closeDuringRead = false;
+  let readInFlight = false;
+  const thirdReadEntered = Promise.withResolvers();
+  const thirdReadGate = Promise.withResolvers();
+
+  state.read = async (fd, buffer, { length }) => {
+    assert.equal(fd, 42);
+    readCallCount++;
+    readInFlight = true;
+    try {
+      if (readCallCount === 3) {
+        thirdReadEntered.resolve();
+        await thirdReadGate.promise;
+      }
+      const bytes = new Uint8Array(buffer);
+      bytes.fill(readCallCount & 0xff, 0, length);
+      return length;
+    } finally {
+      readInFlight = false;
+    }
+  };
+  const origClose = state.close.bind(state);
+  state.close = (file) => {
+    if (readInFlight) closeDuringRead = true;
+    return origClose(file);
+  };
+
+  await platform.playLocal(largeEntry, () => true, () => {});
+  // Initial prefetch read chunks 1 & 2 (128KiB). Consuming 64KiB triggers chunk 3 async prefetch.
+  const writeData = events.get('writeData');
+  assert.equal(writeData(new ArrayBuffer(64 * 1024)), 1);
+  await thirdReadEntered.promise;
+
+  // Call stopPlayback while chunk 3 fileIo.read is still in flight.
+  let stopDone = false;
+  const stopping = platform.stopPlayback().then(() => { stopDone = true; });
+  await new Promise((r) => setImmediate(() => setImmediate(r)));
+  assert.equal(stopDone, false, 'stopPlayback must wait for in-flight async fileIo.read');
+  assert.equal(state.closed, 0, 'fd must not be closed while fileIo.read is in flight');
+
+  thirdReadGate.resolve();
+  await stopping;
+  assert.equal(closeDuringRead, false, 'fileIo.close must never race an active fileIo.read');
+  assert.equal(state.closed, 1);
 });

@@ -296,8 +296,13 @@ func (book *ActionBook) Decide(ctx context.Context, proof ReplyProof, allow bool
 			}
 			item.State = ActionDenied
 			if allow {
-				item.State = ActionGranted
-				result.ItemIDs = append(result.ItemIDs, item.ID)
+				if batch.FailedItem != "" {
+					item.State = ActionStopped
+					item.Outcome = "stopped"
+				} else {
+					item.State = ActionGranted
+					result.ItemIDs = append(result.ItemIDs, item.ID)
+				}
 			}
 			item.DecisionEvent = proof.EventID
 			item.DecidedAt = &now
@@ -323,10 +328,23 @@ func (book *ActionBook) Decide(ctx context.Context, proof ReplyProof, allow bool
 	return result, ErrOwnerActionConflict
 }
 
+// ProposalOutcome reads the effective settled outcome without identifying
+// which event decided it. DecisionOutcome is the single state table; the event
+// check is ignored here.
 func (book *ActionBook) ProposalOutcome(ctx context.Context, batchID, itemID string) (allow, settled bool, err error) {
+	allow, settled, _, err = book.DecisionOutcome(ctx, batchID, itemID, "")
+	return
+}
+
+// DecisionOutcome reads the effective settled outcome after a decision and
+// whether eventID is the durable event that settled it. For a batch card
+// (itemID empty), the event wins when it is recorded on any item of the batch.
+// Another event that settled the item first leaves won false, even when this
+// event's own Decide call had no new effect.
+func (book *ActionBook) DecisionOutcome(ctx context.Context, batchID, itemID, eventID string) (allow, settled, won bool, err error) {
 	doc, err := book.Read(ctx)
 	if err != nil {
-		return false, false, err
+		return false, false, false, err
 	}
 	for _, batch := range doc.Batches {
 		if batch.ID != batchID {
@@ -339,25 +357,53 @@ func (book *ActionBook) ProposalOutcome(ctx context.Context, batchID, itemID str
 				}
 				switch item.State {
 				case ActionPending:
-					return false, false, nil
+					return false, false, false, nil
 				case ActionGranted, ActionConsumed, ActionStopped:
-					return true, true, nil
+					return true, true, item.DecisionEvent == eventID, nil
 				case ActionDenied, ownerActionCancelled:
-					return false, true, nil
+					return false, true, item.DecisionEvent == eventID, nil
 				default:
-					return false, false, fmt.Errorf("owner-action item %s has unknown state %q", item.ID, item.State)
+					return false, false, false, fmt.Errorf("owner-action item %s has unknown state %q", item.ID, item.State)
 				}
 			}
-			return false, false, ErrOwnerActionProof
+			return false, false, false, ErrOwnerActionProof
 		}
 		var result ActionDecisionResult
 		batch.FillResult(&result)
 		if !result.Complete {
-			return false, false, nil
+			return false, false, false, nil
 		}
-		return result.Allow, true, nil
+		if strings.TrimSpace(eventID) != "" {
+			for _, item := range batch.Items {
+				if item.DecisionEvent == eventID {
+					won = true
+					break
+				}
+			}
+		}
+		return result.Allow, true, won, nil
 	}
-	return false, false, ErrOwnerActionProof
+	return false, false, false, ErrOwnerActionProof
+}
+
+// DenyMessage returns the owner's reason for a settled denial only when
+// eventID is the decision that won; an allow, a losing event or an empty
+// reason yields "".
+func DenyMessage(allow, won bool, message string) string {
+	if allow || !won {
+		return ""
+	}
+	return strings.TrimSpace(message)
+}
+
+// DenyInstruction is the tool result text for a denied owner-action batch,
+// appending the owner's reason when the decision carried one.
+func DenyInstruction(reason string) string {
+	text := "The owner denied this exact batch. Do not execute any of its items."
+	if reason = strings.TrimSpace(reason); reason != "" {
+		text += " Reason: " + reason
+	}
+	return text
 }
 
 func (batch ActionBatch) FillResult(result *ActionDecisionResult) {
@@ -596,6 +642,7 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 			return nil, err
 		}
 		var execution *ActionExecution
+		var blockedErr error
 		for bi := range doc.Batches {
 			batch := &doc.Batches[bi]
 			if batch.CodeScriptHash != "" || batch.MachineID != machine || batch.SessionID != session {
@@ -608,16 +655,27 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 					continue
 				}
 				if batch.FailedItem != "" {
-					return nil, fmt.Errorf("owner-action batch %s already stopped at %s: %s", batch.ID, batch.FailedItem, batch.Failure)
+					if blockedErr == nil {
+						blockedErr = fmt.Errorf("owner-action batch %s already stopped at %s: %s", batch.ID, batch.FailedItem, batch.Failure)
+					}
+					break
 				}
+				orderBlocked := false
 				for earlier := 0; earlier < ii; earlier++ {
 					if !BuiltinWrite(batch.Items[earlier].Tool) {
 						continue
 					}
 					state := batch.Items[earlier].State
 					if state == ActionGranted || state == ActionConsumed && batch.Items[earlier].Outcome == "running" {
-						return nil, fmt.Errorf("owner-action batch %s must execute item %d before item %d", batch.ID, earlier+1, ii+1)
+						if blockedErr == nil {
+							blockedErr = fmt.Errorf("owner-action batch %s must execute item %d before item %d", batch.ID, earlier+1, ii+1)
+						}
+						orderBlocked = true
+						break
 					}
+				}
+				if orderBlocked {
+					break
 				}
 				now := time.Now().UTC()
 				item.State = ActionConsumed
@@ -631,6 +689,9 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 			}
 		}
 		if execution == nil {
+			if blockedErr != nil {
+				return nil, blockedErr
+			}
 			// A built-in's ordinary direct path may not itself have a card (switch
 			// and rollback). Never let the exact call bypass a pending, denied,
 			// stopped or already consumed durable decision. A fresh batch is a new
@@ -751,6 +812,7 @@ func ownerActionBatchActive(batch ActionBatch) bool {
 // TTL: expiring one would silently undo an owner's recorded decision.
 func pruneOwnerActionDocument(doc *ActionDocument, now time.Time) {
 	kept := doc.Batches[:0]
+	keptBatches := map[string]bool{}
 	liveEvents := map[string]bool{}
 	for _, batch := range doc.Batches {
 		terminal := !ownerActionBatchActive(batch)
@@ -766,6 +828,7 @@ func pruneOwnerActionDocument(doc *ActionDocument, now time.Time) {
 		}
 		if !old {
 			kept = append(kept, batch)
+			keptBatches[batch.ID] = true
 			for _, item := range batch.Items {
 				if item.DecisionEvent != "" {
 					liveEvents[item.DecisionEvent] = true
@@ -774,8 +837,8 @@ func pruneOwnerActionDocument(doc *ActionDocument, now time.Time) {
 		}
 	}
 	doc.Batches = kept
-	for event := range doc.Decisions {
-		if !liveEvents[event] {
+	for event, decision := range doc.Decisions {
+		if !liveEvents[event] && !keptBatches[decision.BatchID] {
 			delete(doc.Decisions, event)
 		}
 	}

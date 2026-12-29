@@ -510,7 +510,7 @@ func (c *Composer) Compose(ctx context.Context, m Message, pack ContextPack, opt
 	// 2. Scoped ActionID + Revision deduplication (Invariants I3 & I6). The wire
 	// contract carries no action id, so the extension path normally skips this.
 	dedupKey := ""
-	if m.actionID != "" {
+	if strings.TrimSpace(m.actionID) != "" {
 		dedupKey = DedupKey(
 			m.accountScope,
 			m.scope,
@@ -957,20 +957,34 @@ var slashlessURISchemes = map[string]struct{}{
 
 func hasDangerousURLScheme(s string) bool {
 	decoded := unescapeStrictHTMLEntities(s)
-	for _, dest := range extractMarkdownLinkDestinations(decoded) {
-		if hasLinkDangerousScheme(dest) {
-			return true
+	check := func(text string) bool {
+		for _, dest := range extractMarkdownLinkDestinations(text) {
+			if hasLinkDangerousScheme(dest) {
+				return true
+			}
 		}
+		for _, dest := range extractMarkdownReferenceLinkDestinations(text) {
+			if hasLinkDangerousScheme(dest) {
+				return true
+			}
+		}
+		for _, dest := range extractHTMLAttrLinkTargets(text) {
+			if hasLinkDangerousScheme(dest) {
+				return true
+			}
+		}
+		for _, dest := range extractAngleAutolinks(text) {
+			if hasLinkDangerousScheme(dest) {
+				return true
+			}
+		}
+		return false
 	}
-	for _, dest := range extractHTMLAttrLinkTargets(decoded) {
-		if hasLinkDangerousScheme(dest) {
-			return true
-		}
+	if check(s) {
+		return true
 	}
-	for _, dest := range extractAngleAutolinks(decoded) {
-		if hasLinkDangerousScheme(dest) {
-			return true
-		}
+	if decoded != s && check(decoded) {
+		return true
 	}
 	cleaned := asciiLower(stripInvisibleAndNonSpaceControl(decoded))
 	for _, scheme := range alwaysDangerousSchemes {
@@ -978,7 +992,7 @@ func hasDangerousURLScheme(s string) bool {
 			return true
 		}
 	}
-	if containsSchemeToken(cleaned, "file:/") {
+	if containsSchemeToken(cleaned, "file:/") || containsSchemeToken(cleaned, `file:\`) {
 		return true
 	}
 	if containsDataURIScheme(cleaned) {
@@ -1039,11 +1053,30 @@ func containsDataURIScheme(lower string) bool {
 
 func hasUnauthorizedNonHTTPLink(draft, candidate string, draftHTTPSet map[string]struct{}) bool {
 	draftTargets := collectLinkTargetSet(draft)
+	var draftDecodedHTTPSet map[string]struct{}
+	if draftDecoded := unescapeStrictHTMLEntities(draft); draftDecoded != draft {
+		for _, u := range extractDraftHTTPURLs(draftDecoded) {
+			if key := normalizeDraftURLKey(u); key != "" {
+				if draftDecodedHTTPSet == nil {
+					draftDecodedHTTPSet = make(map[string]struct{})
+				}
+				draftDecodedHTTPSet[key] = struct{}{}
+			}
+		}
+	}
 	candDecoded := unescapeStrictHTMLEntities(candidate)
 	for _, target := range extractCandidateLinkTargets(candidate, candDecoded) {
-		if isHTTPURLTarget(target) {
-			if key := normalizeDraftURLKey(target); key != "" {
+		unescaped := unescapeStrictHTMLEntities(target)
+		compact := stripAllWhitespaceAndInvisible(unescaped)
+		if isHTTPURLTarget(compact) {
+			if !isHTTPURLTarget(unescaped) {
+				return true
+			}
+			if key := normalizeDraftURLKey(unescaped); key != "" {
 				if _, ok := draftHTTPSet[key]; ok {
+					continue
+				}
+				if _, ok := draftDecodedHTTPSet[key]; ok {
 					continue
 				}
 			}
@@ -1106,6 +1139,11 @@ func extractCandidateLinkTargets(rawText, decodedText string) []string {
 				add(dest)
 			}
 		}
+		for _, dest := range extractMarkdownReferenceLinkDestinations(s) {
+			if isLinkTargetCandidate(dest) {
+				add(dest)
+			}
+		}
 		for _, dest := range extractHTMLAttrLinkTargets(s) {
 			if isLinkTargetCandidate(dest) {
 				add(dest)
@@ -1123,12 +1161,15 @@ func extractCandidateLinkTargets(rawText, decodedText string) []string {
 	scan(rawText)
 	if decodedText != rawText {
 		scan(decodedText)
+		for _, u := range extractDraftHTTPURLs(decodedText) {
+			add(u)
+		}
 	}
 	return out
 }
 
 func isLinkTargetCandidate(dest string) bool {
-	compact := stripAllWhitespaceAndInvisible(dest)
+	compact := stripAllWhitespaceAndInvisible(unescapeStrictHTMLEntities(dest))
 	if compact == "" {
 		return false
 	}
@@ -1171,69 +1212,294 @@ func leadingURIScheme(s string) (string, bool) {
 func extractMarkdownLinkDestinations(s string) []string {
 	var out []string
 	n := len(s)
+	hasOpenBracket := false
+	lineEmpty := true
+	lastLineEnd := -1
+	var lineTable markdownLineStopTable
 	for i := 0; i < n; i++ {
-		if s[i] != ']' || i+1 >= n || s[i+1] != '(' {
+		switch s[i] {
+		case '\n':
+			if lineEmpty {
+				hasOpenBracket = false
+			}
+			lineEmpty = true
+			continue
+		case ' ', '\t', '\r':
+			continue
+		case '[':
+			hasOpenBracket = true
+			lineEmpty = false
+			continue
+		default:
+			lineEmpty = false
+		}
+		if s[i] != ']' || i+1 >= n || s[i+1] != '(' || !hasOpenBracket {
 			continue
 		}
-		// Require an opening '[' earlier on the same line so stray "](" in
-		// prose is ignored.
-		lineStart := strings.LastIndexByte(s[:i], '\n') + 1
-		if strings.LastIndexByte(s[lineStart:i], '[') < 0 {
-			continue
-		}
-		j := i + 2
-		for j < n && (s[j] == ' ' || s[j] == '\t') {
-			j++
-		}
-		if j >= n || s[j] == '\n' {
+		j := skipMarkdownLinkOptSpace(s, i+2)
+		if j >= n {
 			continue
 		}
 		if s[j] == '<' {
-			endRel := strings.IndexAny(s[j+1:], ">\n")
+			endRel := strings.IndexAny(s[j+1:], "><\n")
 			if endRel > 0 && s[j+1+endRel] == '>' {
 				dest := strings.TrimSpace(s[j+1 : j+1+endRel])
 				if dest != "" {
 					out = append(out, dest)
 				}
-				i = j + 1 + endRel
 			}
 			continue
 		}
 		start := j
-		parenDepth := 0
 		destEnd := -1
 		closed := false
-		for j < n && s[j] != '\n' {
-			switch s[j] {
-			case '(':
-				parenDepth++
-			case ')':
-				if parenDepth == 0 {
-					if destEnd < 0 {
-						destEnd = j
-					}
+		if start < lastLineEnd {
+			if lineTable.stopAt == nil || start < lineTable.segStart || start >= lineTable.segEnd {
+				lineTable = buildMarkdownLineStopTable(s, start, lastLineEnd)
+			}
+			if stopRel := lineTable.stopAt[start-lineTable.segStart]; stopRel >= 0 {
+				destEnd = lineTable.segStart + stopRel
+				if destEnd < lineTable.segEnd && s[destEnd] == ')' {
 					closed = true
-				} else {
+				}
+			}
+		} else {
+			parenDepth := 0
+			for j < n && s[j] != '\n' && s[j] != '\r' {
+				switch s[j] {
+				case '(':
+					parenDepth++
+				case ')':
+					if parenDepth == 0 {
+						destEnd = j
+						closed = true
+						goto foundFirstLineStop
+					}
 					parenDepth--
+				case ' ', '\t':
+					if parenDepth == 0 {
+						destEnd = j
+						goto foundFirstLineStop
+					}
 				}
-			case ' ', '\t':
-				if parenDepth == 0 && destEnd < 0 {
-					destEnd = j
+				j++
+			}
+			if parenDepth == 0 && j > start {
+				destEnd = j
+			}
+		foundFirstLineStop:
+			if rel := strings.IndexAny(s[j:], "\n\r"); rel >= 0 {
+				lastLineEnd = j + rel
+			} else {
+				lastLineEnd = n
+			}
+			lineTable = markdownLineStopTable{}
+		}
+		if !closed && destEnd > start {
+			k := skipMarkdownLinkOptSpace(s, destEnd)
+			if k < n {
+				switch s[k] {
+				case ')':
+					closed = true
+				case '"', '\'':
+					q := s[k]
+					k++
+					for k < n && s[k] != q {
+						if s[k] == '\\' && k+1 < n {
+							k += 2
+							continue
+						}
+						if s[k] == '\n' && k+1 < n && s[k+1] == '\n' {
+							break
+						}
+						k++
+					}
+					if k < n && s[k] == q {
+						k = skipMarkdownLinkOptSpace(s, k+1)
+						if k < n && s[k] == ')' {
+							closed = true
+						}
+					}
+				case '(':
+					k++
+					for k < n && s[k] != ')' && s[k] != '(' {
+						if s[k] == '\\' && k+1 < n {
+							k += 2
+							continue
+						}
+						if s[k] == '\n' && k+1 < n && s[k+1] == '\n' {
+							break
+						}
+						k++
+					}
+					if k < n && s[k] == ')' {
+						k = skipMarkdownLinkOptSpace(s, k+1)
+						if k < n && s[k] == ')' {
+							closed = true
+						}
+					}
 				}
 			}
-			if closed {
-				break
-			}
-			j++
 		}
 		if closed && destEnd > start {
 			if dest := strings.TrimSpace(s[start:destEnd]); dest != "" {
 				out = append(out, dest)
 			}
-			i = j
+			i = destEnd - 1
 		}
 	}
 	return out
+}
+
+type markdownLineStopTable struct {
+	segStart int
+	segEnd   int
+	stopAt   []int
+}
+
+// buildMarkdownLineStopTable precomputes, in O(L) time for s[segStart:segEnd]
+// (which contains no '\n' or '\r'), the relative offset within the segment
+// where an unbracketed Markdown link destination scan starting at each offset u
+// stops: the first v >= u at paren depth 0 with s[segStart+v] in {')', ' ', '\t'},
+// L if the scan reaches segEnd at paren depth 0, or -1 if parens remain open.
+func buildMarkdownLineStopTable(s string, segStart, segEnd int) markdownLineStopTable {
+	seg := s[segStart:segEnd]
+	L := len(seg)
+	stopAt := make([]int, L+1)
+	bal := 0
+	minBal, maxBal := 0, 0
+	for k := 0; k < L; k++ {
+		stopAt[k] = bal
+		switch seg[k] {
+		case '(':
+			bal++
+			if bal > maxBal {
+				maxBal = bal
+			}
+		case ')':
+			bal--
+			if bal < minBal {
+				minBal = bal
+			}
+		}
+	}
+	stopAt[L] = bal
+
+	nextAtBal := make([]int, maxBal-minBal+1)
+	for k := range nextAtBal {
+		nextAtBal[k] = -1
+	}
+	nextAtBal[stopAt[L]-minBal] = L
+
+	for v := L - 1; v >= 0; v-- {
+		b := stopAt[v]
+		idx := b - minBal
+		switch seg[v] {
+		case ')', ' ', '\t':
+			nextAtBal[idx] = v
+		}
+		stopAt[v] = nextAtBal[idx]
+	}
+	return markdownLineStopTable{
+		segStart: segStart,
+		segEnd:   segEnd,
+		stopAt:   stopAt[:L],
+	}
+}
+
+// skipMarkdownLinkOptSpace skips horizontal spaces/tabs and at most one line
+// ending plus following horizontal spaces/tabs, matching CommonMark link
+// destination spacing.
+func skipMarkdownLinkOptSpace(s string, j int) int {
+	n := len(s)
+	for j < n && (s[j] == ' ' || s[j] == '\t') {
+		j++
+	}
+	if j < n && (s[j] == '\r' || s[j] == '\n') {
+		if s[j] == '\r' && j+1 < n && s[j+1] == '\n' {
+			j += 2
+		} else {
+			j++
+		}
+		for j < n && (s[j] == ' ' || s[j] == '\t') {
+			j++
+		}
+	}
+	return j
+}
+
+// extractMarkdownReferenceLinkDestinations extracts CommonMark link reference
+// definitions ("[label]: dest", "[label]: <dest>", multiline labels, and
+// next-line destinations). Non-link prose lines such as "[INFO]: started" are
+// harmlessly filtered out by callers via hasLinkDangerousScheme /
+// isLinkTargetCandidate.
+func extractMarkdownReferenceLinkDestinations(s string) []string {
+	lines := strings.Split(normalizeLF(s), "\n")
+	var out []string
+	openLabel := false
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimLeft(lines[i], " \t")
+		if trimmed == "" {
+			openLabel = false
+			continue
+		}
+		var rest string
+		hasDef := false
+		if trimmed[0] == '[' {
+			if closeRel := strings.Index(trimmed[1:], "]:"); closeRel > 0 {
+				label := trimmed[1 : 1+closeRel]
+				if !strings.ContainsAny(label, "[]") {
+					rest = strings.TrimLeft(trimmed[1+closeRel+2:], " \t")
+					hasDef = true
+				}
+				openLabel = false
+			} else if !strings.ContainsAny(trimmed[1:], "[]") {
+				openLabel = true
+			} else {
+				openLabel = false
+			}
+		} else if openLabel {
+			if closeRel := strings.Index(trimmed, "]:"); closeRel >= 0 {
+				if !strings.ContainsAny(trimmed[:closeRel], "[]") {
+					rest = strings.TrimLeft(trimmed[closeRel+2:], " \t")
+					hasDef = true
+				}
+				openLabel = false
+			} else if strings.ContainsAny(trimmed, "[]") {
+				openLabel = false
+			}
+		}
+		if !hasDef {
+			continue
+		}
+		if rest == "" && i+1 < len(lines) {
+			rest = strings.TrimLeft(lines[i+1], " \t")
+		}
+		if rest == "" {
+			continue
+		}
+		if rest[0] == '<' {
+			endRel := strings.IndexAny(rest[1:], "><")
+			if endRel > 0 && rest[1+endRel] == '>' {
+				if dest := strings.TrimSpace(rest[1 : 1+endRel]); dest != "" {
+					out = append(out, dest)
+				}
+			}
+			continue
+		}
+		end := strings.IndexAny(rest, " \t")
+		if end < 0 {
+			end = len(rest)
+		}
+		if dest := strings.TrimSpace(rest[:end]); dest != "" {
+			out = append(out, dest)
+		}
+	}
+	return out
+}
+
+func isHTMLAttrSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
 }
 
 func extractHTMLAttrLinkTargets(s string) []string {
@@ -1251,7 +1517,7 @@ func extractHTMLAttrLinkTargets(s string) []string {
 				continue
 			}
 			j := pos + len(attr)
-			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+			for j < len(s) && isHTMLAttrSpace(s[j]) {
 				j++
 			}
 			if j >= len(s) || s[j] != '=' {
@@ -1259,7 +1525,7 @@ func extractHTMLAttrLinkTargets(s string) []string {
 				continue
 			}
 			j++
-			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
+			for j < len(s) && isHTMLAttrSpace(s[j]) {
 				j++
 			}
 			if j >= len(s) {
@@ -1302,15 +1568,24 @@ func extractAngleAutolinks(s string) []string {
 		if s[i] != '<' {
 			continue
 		}
-		endRel := strings.IndexAny(s[i+1:], ">\n")
-		if endRel <= 0 || s[i+1+endRel] != '>' {
+		endRel := strings.IndexAny(s[i+1:], "><\n")
+		if endRel < 0 {
+			break
+		}
+		stop := i + 1 + endRel
+		if s[stop] != '>' {
+			if s[stop] == '<' {
+				i = stop - 1
+			} else {
+				i = stop
+			}
 			continue
 		}
-		body := strings.TrimSpace(s[i+1 : i+1+endRel])
+		body := strings.TrimSpace(s[i+1 : stop])
 		if body != "" && !strings.ContainsAny(body, " \t<") {
 			out = append(out, body)
 		}
-		i = i + 1 + endRel
+		i = stop
 	}
 	return out
 }
@@ -1585,8 +1860,12 @@ func scanSlotDelimiters(s string) (tokens map[string]int, danglingOpen, dangling
 		if strings.HasPrefix(s[i:], SlotOpenDelim) {
 			after := i + len(SlotOpenDelim)
 			nextOpen := strings.Index(s[after:], SlotOpenDelim)
-			nextClose := strings.Index(s[after:], SlotCloseDelim)
-			if nextClose >= 0 && (nextOpen < 0 || nextClose < nextOpen) {
+			search := s[after:]
+			if nextOpen >= 0 {
+				search = search[:nextOpen]
+			}
+			nextClose := strings.Index(search, SlotCloseDelim)
+			if nextClose >= 0 {
 				if tokens == nil {
 					tokens = make(map[string]int, 4)
 				}

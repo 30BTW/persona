@@ -154,17 +154,14 @@ func (s *Service) allStoppedGroup(ctx context.Context, t Todo, tasks []Todo, lis
 		group.unknown = true
 		return group // no evidence, not "no wakes"
 	}
-	s.accept.mu.Lock()
-	cardsKnown := s.loadAcceptLocked(ctx)
-	s.accept.mu.Unlock()
-	if !cardsKnown {
+	if !s.accept.Ready(ctx) {
 		group.unknown = true
 		return group // a failed card-ledger read is not "no pending answers"
 	}
 	machines, links := map[string]bool{}, make([]map[[2]string]bool, len(group.tasks)) // each task's linked sessions
 	for i, task := range group.tasks {
 		links[i] = map[[2]string]bool{}
-		if a, ok := s.askCopy(task.ID); ok && decideAsk(&a) && !acceptAskStale(&a, task) &&
+		if a, ok := s.accept.Ask(task.ID); ok && a.IsDecision() && !a.Stale(taskFacts(task)) &&
 			a.AcceptedAt.IsZero() && a.Recommend != "" {
 			return group // a current, answerable task-decision card still waits for the owner
 		}

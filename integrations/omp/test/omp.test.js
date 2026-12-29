@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { registerHooks } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
@@ -163,4 +164,118 @@ test('non-object persona.json, blank socket/approve entries, nested tilde paths,
   const reused = host(deps(), env)
   assert.equal(reused, first)
   assert.equal(globalThis.__personaOmpAskUser, true)
+})
+
+test('hot-reloaded host module stops and replaces a stale global host even if old stop() throws', async (t) => {
+  clearSlots()
+  t.after(clearSlots)
+  const dir = ompDir(t, { askUser: false, socket: '/tmp/unused.sock' })
+  const env = { PI_CODING_AGENT_DIR: dir }
+
+  let staleStops = 0
+  globalThis.__personaOmp = {
+    host: {
+      stop() {
+        staleStops++
+        throw new Error('stale stop failed')
+      },
+    },
+  }
+
+  const mod1 = await import('../lib/host.js?hot_reload=1')
+  const h1 = mod1.host(deps(), env)
+  t.after(() => { try { h1.stop() } catch {} })
+  assert.equal(staleStops, 1, 'unmarked stale host must be stopped and replaced')
+  assert.equal(globalThis.__personaOmpAskUser, false)
+
+  // Same module instance reuses the host.
+  assert.equal(mod1.host(deps(), env), h1)
+
+  // Hot-reloaded module instance stops h1 and installs a fresh host.
+  let h1Stops = 0
+  const origStop = h1.stop.bind(h1)
+  h1.stop = () => { h1Stops++; origStop() }
+  const mod2 = await import('../lib/host.js?hot_reload=2')
+  const h2 = mod2.host(deps(), env)
+  t.after(() => { try { h2.stop() } catch {} })
+  assert.equal(h1Stops, 1, 'previous module host must be stopped on reload')
+  assert.notEqual(h2, h1)
+})
+
+test('index.js reload stops previous entry host and failed host creation never resurrects a stopped host', async (t) => {
+  clearSlots()
+  const dir = ompDir(t, { askUser: true, socket: '/tmp/unused.sock' })
+  const prevDir = process.env.PI_CODING_AGENT_DIR
+  process.env.PI_CODING_AGENT_DIR = dir
+
+  const typeboxStubUrl = new URL('../../pi/test/typebox-stub.js', import.meta.url).href
+  const indexUrl = new URL('../index.js', import.meta.url).href
+  const hostUrl = new URL('../lib/host.js', import.meta.url).href
+  let createCalls = 0
+  let createImpl = () => { throw new Error('unconfigured') }
+  globalThis.__testOmpCreatePiHost = (...args) => {
+    createCalls++
+    return createImpl(...args)
+  }
+
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier === '@earendil-works/pi-coding-agent') {
+        return { shortCircuit: true, url: 'data:text/javascript,export const SessionManager = {};' }
+      }
+      if (specifier === 'typebox') {
+        return { shortCircuit: true, url: typeboxStubUrl }
+      }
+      if (specifier === '../pi/lib/pi.js' && context.parentURL?.startsWith(indexUrl)) {
+        return { shortCircuit: true, url: 'data:text/javascript,export const herdrPaneOf = () => undefined;' }
+      }
+      if (specifier === './lib/host.js' && context.parentURL?.startsWith(indexUrl)) {
+        return { shortCircuit: true, url: `${hostUrl}?mock_pi=1` }
+      }
+      if (specifier === '../../pi/lib/pi.js' && context.parentURL?.startsWith(`${hostUrl}?mock_pi=1`)) {
+        return {
+          shortCircuit: true,
+          url: 'data:text/javascript,export function createPiHost(...args) { return globalThis.__testOmpCreatePiHost(...args); }',
+        }
+      }
+      return nextResolve(specifier, context)
+    },
+  })
+
+  t.after(() => {
+    hooks.deregister()
+    delete globalThis.__testOmpCreatePiHost
+    if (prevDir === undefined) delete process.env.PI_CODING_AGENT_DIR
+    else process.env.PI_CODING_AGENT_DIR = prevDir
+    clearSlots()
+  })
+
+  let host1Stops = 0
+  let host1Regs = 0
+  const host1 = { stop() { host1Stops++ }, register() { host1Regs++ } }
+  let host2Regs = 0
+  const host2 = { stop() {}, register() { host2Regs++ } }
+
+  createImpl = () => host1
+  const entry1 = await import(`${indexUrl}?entry_reload=1`)
+  entry1.default({})
+  assert.equal(host1Regs, 1)
+  assert.equal(createCalls, 1)
+
+  // Reloading index.js must replace host1 even when lib/host.js is shared in cache;
+  // if createPiHost throws on the first attempt, host1 must stay cleared and not be resurrected.
+  let attempts = 0
+  createImpl = () => {
+    if (++attempts === 1) throw new Error('transient createPiHost failure')
+    return host2
+  }
+  const entry2 = await import(`${indexUrl}?entry_reload=2`)
+  assert.throws(() => entry2.default({}), /transient createPiHost failure/)
+  assert.equal(host1Stops, 1)
+  assert.equal(host1Regs, 1)
+
+  entry2.default({})
+  assert.equal(host1Regs, 1, 'stopped host from prior reload must not be resurrected')
+  assert.equal(host2Regs, 1, 'retry after failed reload must construct and register fresh host')
+  assert.equal(createCalls, 3)
 })

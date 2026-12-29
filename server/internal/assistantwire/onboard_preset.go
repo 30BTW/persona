@@ -7,10 +7,19 @@ const (
 	RouteOnboardPresetPreview = "POST /api/v1/assistant/onboard-presets/preview"
 	RouteOnboardPresetApply   = "POST /api/v1/assistant/onboard-presets/apply"
 	OnboardPresetsFeatureKey  = "assistant.onboard_presets"
+
+	RouteOnboardPresetConditionalProbe = "GET /api/v1/assistant/onboard-presets/conditional-apply"
+	RouteOnboardPresetConditionalApply = "POST /api/v1/assistant/onboard-presets/conditional-apply"
+	OnboardPresetSettingsConflict      = "settings_conflict"
+
+	// Version 1 was recognized by clients that still posted to the
+	// unconditional apply route. Only advertise the checked-write contract.
+	OnboardPresetConditionalVersion = 2
 )
 
 func init() {
-	Routes = append(Routes, RouteOnboardPresets, RouteOnboardPresetPreview, RouteOnboardPresetApply)
+	Routes = append(Routes, RouteOnboardPresets, RouteOnboardPresetPreview, RouteOnboardPresetApply,
+		RouteOnboardPresetConditionalProbe, RouteOnboardPresetConditionalApply)
 }
 
 // OnboardPresetID identifies one built-in first-run scenario.
@@ -140,4 +149,44 @@ type OnboardPresetPreview struct {
 type OnboardPresetApplyResponse struct {
 	Preview OnboardPresetPreview `json:"preview"`
 	Applied bool                 `json:"applied"`
+}
+
+// OnboardPresetValueUnset is only valid in the conditional contract. The old
+// apply request still accepts text and boolean values only.
+const OnboardPresetValueUnset OnboardPresetValueKind = "unset"
+
+// OnboardPresetUnset represents a missing field, distinct from boolean false.
+func OnboardPresetUnset() OnboardPresetValue {
+	return OnboardPresetValue{Kind: OnboardPresetValueUnset}
+}
+
+// OnboardPresetConditionalCapability is the read-only availability response.
+type OnboardPresetConditionalCapability struct {
+	Version int `json:"version"`
+}
+
+// OnboardPresetChange compares Before with the stored value before writing After.
+// Both values are required. An unset After removes the profile field.
+type OnboardPresetChange struct {
+	Key    OnboardPresetKey   `json:"key"`
+	Before OnboardPresetValue `json:"before"`
+	After  OnboardPresetValue `json:"after"`
+}
+
+type OnboardPresetConditionalRequest struct {
+	Changes []OnboardPresetChange `json:"changes"`
+}
+
+// OnboardPresetConditionalResponse returns only the changes needed to undo the
+// write. Undo is itself a request to the same conditional endpoint.
+type OnboardPresetConditionalResponse struct {
+	Applied bool                            `json:"applied"`
+	Undo    OnboardPresetConditionalRequest `json:"undo"`
+}
+
+// OnboardPresetConflict identifies one mismatched field in a rejected batch.
+type OnboardPresetConflict struct {
+	Key      OnboardPresetKey   `json:"key"`
+	Expected OnboardPresetValue `json:"expected"`
+	Actual   OnboardPresetValue `json:"actual"`
 }

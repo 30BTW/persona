@@ -97,7 +97,6 @@ struct CapabilitiesCatalogTests {
 
         let client = IntegrationsClient(
             baseURL: URL(string: "https://example.com")!,
-            usesExtensionRoutes: true,
             language: { "zh-Hans" }
         ) { request in
             try await hub.respond(request)
@@ -194,7 +193,6 @@ struct CapabilitiesCatalogTests {
         ])
         let client = IntegrationsClient(
             baseURL: URL(string: "https://example.com")!,
-            usesExtensionRoutes: true,
             language: { "ja" }
         ) { request in
             try await hub.respond(request)

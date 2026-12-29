@@ -7,10 +7,10 @@ import { createHash } from "node:crypto";
 import { connect, type Program } from "@persona/extension";
 import type { Snapshot } from "@persona/extension/ui";
 import { Fixture, interaction, until } from "./fixtures.ts";
-async function setup(initialize = true) {
+async function setup(initialize = true, store?: any) {
   const bundle = await import(pathToFileURL(resolve("build/podcasts.mjs")).href);
   const fixture = new Fixture(), frames: any[] = [];
-  const p = connect(bundle.createProgram(fixture.fetch, { now: () => fixture.clock, monotonic: () => fixture.clock, limits: { gap: 0 } }, new bundle.MemoryStore()) as Program, line => frames.push(JSON.parse(line)));
+  const p = connect(bundle.createProgram(fixture.fetch, { now: () => fixture.clock, monotonic: () => fixture.clock, limits: { gap: 0 } }, store ?? new bundle.MemoryStore()) as Program, line => frames.push(JSON.parse(line)));
   let id = 0;
   const call = async (method: string, params: unknown = {}) => {
     const request = String(++id); p.line(JSON.stringify({ id: request, method, params })); await p.drain();
@@ -157,5 +157,116 @@ test("ExactJSON rejects limit: 0 and show: 0, unknown tool checks before args, a
     await h.call("ui.page.event", { session: "refresh-reset", ticket: "host-ticket", interaction: interaction(snap, "show-back") });
     await settled(h, "refresh-reset", "Another Show");
     assert.equal(h.fixture.hits.get(searchPath), hitsBeforeBack, "refresh must reset after navigating back");
+  } finally { h.p.close(); }
+});
+
+test("assistant subscriptions tool reads the local listening list without network", async () => {
+  const bundle = await import(pathToFileURL(resolve("build/podcasts.mjs")).href);
+  const store = new bundle.MemoryStore();
+  const showA = { id: 1860072717, title: "Example Engineering", publisher: "Alpha Studio", genre: "Technology", url: "https://podcasts.apple.com/us/podcast/id1860072717", feedURL: "https://feeds.example.com/show.xml" };
+  const showB = { id: 42, title: "Another Show", publisher: "Beta Media", genre: "Comedy", url: "https://podcasts.apple.com/us/podcast/id42" };
+  await store.save(showA); await store.save(showB);
+  const h = await setup(true, store);
+  try {
+    const listed = (await h.call("connector.tools.list", {})).result.tools.map((tool: any) => tool.name);
+    assert.ok(listed.includes("podcasts_subscriptions"));
+    const all = (await h.call("connector.tools.call", { name: "podcasts_subscriptions" })).result.text;
+    assert.ok(all.includes("Listening list · 2 shows"));
+    assert.ok(all.includes("Example Engineering") && all.includes("Another Show"));
+    assert.ok(all.includes("Publisher RSS: https://feeds.example.com/show.xml"));
+    assert.ok(!all.includes("Publisher RSS: undefined"));
+    const filtered = (await h.call("connector.tools.call", { name: "podcasts_subscriptions", args: { query: "studio", genre: "technology" } })).result.text;
+    assert.ok(filtered.includes("Example Engineering") && !filtered.includes("Another Show"));
+    assert.equal((await h.call("connector.tools.call", { name: "podcasts_subscriptions", args: { limit: 0 } })).error.code, "invalid");
+    assert.equal((await h.call("connector.tools.call", { name: "podcasts_subscriptions", args: { query: 2 } })).error.code, "invalid");
+    assert.equal((await h.call("connector.tools.call", { name: "podcasts_subscriptions", args: { genre: 2 } })).error.code, "invalid");
+    assert.equal((await h.call("connector.tools.call", { name: "podcasts_subscriptions", args: { limit: 9223372036854775808 } })).error.code, "invalid");
+    assert.equal(h.fixture.requests.length, 0);
+  } finally { h.p.close(); }
+});
+
+test("library filter, detail return and OPML export work across UI versions without network", async () => {
+  const bundle = await import(pathToFileURL(resolve("build/podcasts.mjs")).href);
+  const store = new bundle.MemoryStore();
+  await store.save({ id: 1860072717, title: "Example Engineering", publisher: "Alpha Studio", genre: "Technology", url: "https://podcasts.apple.com/us/podcast/id1860072717", feedURL: "https://feeds.example.com/show.xml" });
+  await store.save({ id: 42, title: "Another Show", publisher: "Beta Media", genre: "Comedy", url: "https://podcasts.apple.com/us/podcast/id42" });
+  const h = await setup(true, store);
+  try {
+    for (const version of [1, 5]) {
+      const session = `library-${version}`, requestsBefore = h.fixture.requests.length;
+      await h.call("ui.page.mount", { session, params: { contribution: "podcasts", locale: "en", ui_version: version, state: JSON.stringify({ v: "library", q: "", k: 0 }) } });
+      let snapshot = await settled(h, session, "Example Engineering");
+      assert.equal(h.fixture.requests.length, requestsBefore);
+      await h.call("ui.page.event", { session, ticket: "host-ticket", interaction: interaction(snapshot, "library-filter-submit", { filter: "alpha" }) });
+      snapshot = await settled(h, session, "Matching 1 of 2 shows");
+      assert.ok(body(snapshot).includes("Example Engineering"));
+      assert.ok(!body(snapshot).includes("Another Show"));
+      assert.ok(body(snapshot).includes("Clear"));
+      assert.equal(h.fixture.requests.length, requestsBefore);
+      await h.call("ui.page.event", { session, ticket: "host-ticket", interaction: interaction(snapshot, "library-opml-toggle") });
+      snapshot = await settled(h, session, "opml version=");
+      assert.ok(body(snapshot).includes(version >= 4 ? '"type":"code"' : '"style":"code"'));
+      assert.ok(body(snapshot).includes("Not included: 1 without a public RSS link."));
+      assert.equal(h.fixture.requests.length, requestsBefore);
+      const opened = await h.call("ui.page.event", { session, ticket: "host-ticket", interaction: interaction(snapshot, "library-1860072717") });
+      if (version >= 3) {
+        assert.equal(opened.result.result.push.ui, "podcasts");
+        const pushed = JSON.parse(opened.result.result.push.state);
+        assert.equal(pushed.f, "alpha");
+        assert.equal(pushed.o, true);
+        assert.equal(pushed.from, "library");
+        const child = `library-detail-${version}`;
+        await h.call("ui.page.mount", { session: child, params: { contribution: "podcasts", locale: "en", ui_version: version, state: opened.result.result.push.state } });
+        const detail = await settled(h, child, "A useful conversation");
+        const back = await h.call("ui.page.event", { session: child, ticket: "host-ticket", interaction: interaction(detail, "show-back") });
+        assert.equal(back.result.result.pop, true);
+        await h.call("ui.page.dispose", { session: child });
+        snapshot = await settled(h, session, "Matching 1 of 2 shows");
+        assert.ok(body(snapshot).includes("opml version="));
+      } else {
+        const detail = await settled(h, session, "A useful conversation");
+        await h.call("ui.page.event", { session, ticket: "host-ticket", interaction: interaction(detail, "show-back") });
+        snapshot = await settled(h, session, "Matching 1 of 2 shows");
+        assert.ok(body(snapshot).includes("Example Engineering"));
+        assert.ok(!body(snapshot).includes("Another Show"));
+        assert.ok(body(snapshot).includes("opml version="));
+      }
+      await h.call("ui.page.event", { session, ticket: "host-ticket", interaction: interaction(snapshot, "library-opml-toggle") });
+      const hiddenFrame = await until(() => h.call("ui.page.snapshot", { session }), frame => !JSON.stringify(frame.result).includes("opml version="));
+      const hiddenSnapshot: Snapshot = hiddenFrame.result;
+      await h.call("ui.page.event", { session, ticket: "host-ticket", interaction: interaction(hiddenSnapshot, "library-filter-clear") });
+      snapshot = await settled(h, session, "Another Show");
+      assert.ok(!body(snapshot).includes("Matching 1 of 2 shows"));
+      await h.call("ui.page.dispose", { session });
+    }
+  } finally { h.p.close(); }
+});
+
+test("library detail navigation drops residual search query in page state", async () => {
+  const bundle = await import(pathToFileURL(resolve("build/podcasts.mjs")).href);
+  const store = new bundle.MemoryStore();
+  await store.save({ id: 1860072717, title: "Example Engineering", publisher: "Alpha Studio", genre: "Technology", url: "https://podcasts.apple.com/us/podcast/id1860072717", feedURL: "https://feeds.example.com/show.xml" });
+  const h = await setup(true, store);
+  try {
+    for (const version of [1, 5]) {
+      const session = `q-clear-${version}`;
+      await h.call("ui.page.mount", { session, params: { contribution: "podcasts", locale: "en", ui_version: version, state: JSON.stringify({ v: "library", q: "synthetic", k: 0, message: "saved" }) } });
+      const snapshot = await settled(h, session, "Example Engineering");
+      const opened = await h.call("ui.page.event", { session, ticket: "host-ticket", interaction: interaction(snapshot, "library-1860072717") });
+      if (version >= 3) {
+        const pushed = JSON.parse(opened.result.result.push.state);
+        assert.equal(pushed.v, "show");
+        assert.equal(pushed.q, "");
+        assert.equal(pushed.message, undefined);
+        assert.equal(pushed.from, "library");
+      } else {
+        const detail = await settled(h, session, "A useful conversation");
+        const detailState = JSON.parse(detail.view.state ?? "{}");
+        assert.equal(detailState.v, "show");
+        assert.equal(detailState.q, "");
+        assert.equal(detailState.message, undefined);
+      }
+      await h.call("ui.page.dispose", { session });
+    }
   } finally { h.p.close(); }
 });

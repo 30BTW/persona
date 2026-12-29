@@ -248,31 +248,59 @@ func (r *run) readChat(ctx context.Context, c chatInfo) error {
 			return r.settle(ctx, resource, err)
 		}
 
-		// When a page contains threaded messages, check which roots are already in the dedup index so already-synced
-		// overlap roots do not consume the thread quota ahead of unseen threads on the same page.
-		var threadRootKeys []string
-		for _, am := range items {
-			if am.MessageID != "" && !am.Deleted && am.ThreadID != "" {
-				threadRootKeys = append(threadRootKeys, wire.KeyMessage+am.MessageID)
-			}
-		}
-		hasUnseenThreads := false
-		if len(threadRootKeys) > 0 && r.idx != nil {
-			if err := r.lookup(ctx, threadRootKeys...); err != nil {
-				return r.settle(ctx, resource, err)
-			}
-			for _, k := range threadRootKeys {
-				if !r.known[k].ok {
-					hasUnseenThreads = true
-					break
+		// When a per-chat thread cap is active (ModeIM), check which threaded roots on
+		// this page are already indexed so known overlap roots only yield when the
+		// remaining thread budget cannot cover both overlap roots and pending work
+		// (unseen/resuming threads on this page or subsequent pages). In ModeFull
+		// (maxThreads == 0), never skip known overlap threads.
+		pageThreadKnownOverlap := map[string]bool{}
+		overlapBudget := 0
+		if maxThreads > 0 && old > 0 && r.idx != nil {
+			var threadRootKeys []string
+			for _, am := range items {
+				if am.MessageID != "" && !am.Deleted && am.ThreadID != "" {
+					threadRootKeys = append(threadRootKeys, wire.KeyMessage+am.MessageID)
 				}
 			}
+			if len(threadRootKeys) > 0 {
+				if err := r.lookup(ctx, threadRootKeys...); err != nil {
+					return r.settle(ctx, resource, err)
+				}
+			}
+			for _, am := range items {
+				if am.MessageID == "" || am.Deleted || am.ThreadID == "" || seenThreads[am.ThreadID] {
+					continue
+				}
+				thCur := r.cursors[threadCursorStem+am.ThreadID]
+				resumingThread := thCur != "" && thCur != "done"
+				knownOverlap := !resumingThread && parseUnix(am.CreateTime) <= old && r.known[wire.KeyMessage+am.MessageID].ok
+				if prev, seenOnPage := pageThreadKnownOverlap[am.ThreadID]; !seenOnPage {
+					pageThreadKnownOverlap[am.ThreadID] = knownOverlap
+				} else if prev && !knownOverlap {
+					pageThreadKnownOverlap[am.ThreadID] = false
+				}
+			}
+			priorityThreads := 0
+			for _, isKnownOverlap := range pageThreadKnownOverlap {
+				if !isKnownOverlap {
+					priorityThreads++
+				}
+			}
+			usable := maxThreads - threadsRead - priorityThreads
+			if more && next != "" {
+				// Reserve at least one thread slot for subsequent pages so known
+				// overlap roots on earlier pages cannot exhaust the budget before
+				// later pages can make progress.
+				usable--
+			}
+			overlapBudget = max(0, usable)
 		}
 
 		var pageMsgs []wire.Message
 		var pageThreadCursors []threadCursorMove
 		var pageLast int64
 		stoppedMidPage := false
+		overlapReadOnPage := 0
 		for _, am := range items {
 			itemTime := parseUnix(am.CreateTime)
 			if am.MessageID == "" || am.Deleted {
@@ -280,10 +308,8 @@ func (r *run) readChat(ctx context.Context, c chatInfo) error {
 				continue
 			}
 			if am.ThreadID != "" && !seenThreads[am.ThreadID] {
-				thCur := r.cursors[threadCursorStem+am.ThreadID]
-				resumingThread := thCur != "" && thCur != "done"
-				knownOverlap := !resumingThread && old > 0 && itemTime <= old && r.known[wire.KeyMessage+am.MessageID].ok
-				if knownOverlap && hasUnseenThreads {
+				knownOverlap := pageThreadKnownOverlap[am.ThreadID]
+				if knownOverlap && overlapReadOnPage >= overlapBudget {
 					seenThreads[am.ThreadID] = true
 				} else {
 					if maxThreads > 0 && threadsRead >= maxThreads {
@@ -309,6 +335,9 @@ func (r *run) readChat(ctx context.Context, c chatInfo) error {
 					}
 					seenThreads[am.ThreadID] = true
 					threadsRead++
+					if knownOverlap {
+						overlapReadOnPage++
+					}
 					pageMsgs = append(pageMsgs, thMsgs...)
 					if thCursor.cursor != "" {
 						pageThreadCursors = append(pageThreadCursors, thCursor)

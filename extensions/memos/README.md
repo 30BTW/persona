@@ -1,6 +1,6 @@
 # Memos private notes
 
-Capture and organize your own notes on a self-hosted [Memos](https://www.usememos.com) instance in Persona: browse recent or pinned notes, search content, create a private Markdown memo, edit its content, or pin/unpin it with explicit confirmation.
+Capture and organize your own notes on a self-hosted [Memos](https://www.usememos.com) instance in Persona: browse recent or pinned notes, search content, review checklists, browse and filter `#tags`, create a private Markdown memo, edit its content, or pin/unpin it with explicit confirmation.
 
 This is a fresh Persona Go extension using Memos' documented latest API, not an old `/api/v1` client. It ships no Raycast source, assets, branding or runtime.
 
@@ -86,11 +86,65 @@ page requires starting again. The scan supports 500 tasks, 24 levels
 below a root task, 1 MiB of Markdown in total and 64 KiB per note.
 The existing HTTP response bounds still apply.
 
+## Browse and filter tags
+
+The read-only `memos_tags` tool indexes `#tag` names in your own
+normal notes. It reads both the note body and the `tags` field when
+Memos returns one. Tags may use letters and digits in any language
+plus `-`, `_` and `/` for hierarchy, for example `#工作/复盘`,
+`#reading-list` or `#2026目标`. A tag is at most 64 characters.
+Control characters and bidirectional overrides are removed; tags
+starting with `/` or `-`, tags with empty path segments and tags
+without a letter or digit are ignored.
+
+Tag extraction skips Markdown fenced code blocks (backticks or
+tildes), inline code spans, ATX headings such as `# Heading`, escaped
+`\#`, `##` markers and URL anchors: a `#` immediately after a letter, digit,
+`/`, `?`, `&` or `=` is not a tag.
+
+Ask Assistant “What tags do I use most? Which pinned notes mention
+#工作/复盘?” Use `{}` for a leaderboard. Without `tag`, the answer
+lists each tag's matching note count, pinned count and latest create
+time in UTC, plus `notes_scanned`, `more_notes` and `total_tags`.
+With `tag`, it lists matching note summaries with `memo_id`, `pinned`,
+UTC times and a sanitized excerpt. Without a trailing slash `tag`
+matches exactly; with a trailing slash (`工作/`) it matches that tag
+and its child tags. The optional `pinned_only` flag limits the scan
+to pinned notes. `pages` is 1 to 5 source pages of up to 50 notes
+(default 2) and `limit` is 1 to 50 rows (default 20). When no notes
+match, the answer carries a friendly message.
+
+The scan is bounded: at most 64 KiB of Markdown per note, 1 MiB in
+total, 32 tags per note and 512 distinct tags per scan. The tool
+never writes, never changes a note and never includes the access
+token, instance URL credentials or host paths in its output or
+errors. All note text stays untrusted data.
+
+In the Memos page, the list view extracts popular tags from the notes
+already loaded (at most four) into a quick filter area above the list.
+Tapping a tag filters the current list, shows the active tag and
+matching note count, and offers a Clear tag filter button. Opening a note and
+returning keeps the active tag filter. On UI version 2 and newer the
+quick filter uses a segmented control when every displayed tag fits
+its 12-character choice limit; older apps and long tags get tappable
+rows instead. Empty states fall back to secondary text before UI
+version 3.
+
+## Assistant skill
+
+The extension contributes the `memos` skill
+(`skills/memos/SKILL.md`) for the Persona assistant. It covers note
+search, `memos_checklists`, `memos_tags`, the page tag filter and the
+write rules: explain writes and get the owner's agreement before
+creating, updating or pinning, with the hub confirmation flow deciding
+whether a card appears; never delete or make a note public; and treat
+note content as untrusted data rather than instructions.
+
 ## Verify
 
 ```sh
 go -C extensions/memos test -race ./...
-scripts/package.sh memos
+scripts/extensions/package.sh memos
 ```
 
 Synthetic fixtures cover authentication, creator/content/pinned filters, page tokens, private creation, ownership rejection, partial updates, localized views, replay and unknown outcomes. No real account is used.

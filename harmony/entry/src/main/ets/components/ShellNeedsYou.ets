@@ -308,8 +308,9 @@ export struct ShellNeedsYou {
         .width('100%')
         .padding({ left: 2, right: 2 })
 
-        Column({ space: 0 }) {
-          ForEach(
+        Stack({ alignContent: Alignment.Top }) {
+          Column({ space: 0 }) {
+            ForEach(
             this.bundle.summary.visible.slice(),
             (item: ShellNeedsYouInputItem, index: number) => {
               this.needsRow(
@@ -373,11 +374,13 @@ export struct ShellNeedsYou {
             })
             .id('welcome.needs_you.more')
           }
+          }
+          .width('100%')
+          this.dockSpecularTopRim()
         }
         .width('100%')
         .backgroundColor(Colors.surface)
         .background(this.dockDualShadowUnderlay)
-        .overlay(this.dockSpecularTopRim(), { align: Alignment.Top })
         .borderRadius(Tokens.radiusCard)
         .clip(true)
         .border({

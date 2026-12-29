@@ -25,6 +25,7 @@ import type { ShareSelectionInput } from "../../lib/share-image";
 import { starrable, type StarOrigin } from "../../lib/starred-rows";
 import { getSession, getState, useStore } from "../../lib/store";
 import { useMessageActions } from "../shell/chat/message-action-model";
+import { useFixedPlacements } from "../../lib/ui-placements-fixed";
 import { mediaMatches, NARROW, PHONE, useMedia } from "../../lib/viewport";
 import { cx, Menu, toast, type MenuItem } from "../../ui/atoms";
 import { copySelection } from "../../lib/selection-snapshot";
@@ -40,6 +41,7 @@ import { LazyReplyFiles } from "./LazyFileCards";
 import { LazyReplyPorts } from "./LazyTurnExtras";
 import { MessageActions } from "../shell/chat/MessageActions";
 import { replyTranslationId } from "../../lib/reply-translation-memory";
+import { pinnedMessagePlacementBinding } from "./pinned-message-placements";
 import { resolveSelectionToolbarPlacements } from "./selection-toolbar-placements";
 
 export type MessagePanel = Extract<Panel, { kind: "message" }>;
@@ -406,6 +408,8 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
     [shareRangeAsImage],
   );
 
+  const canShareBlock = useFixedPlacements(pinnedMessagePlacementBinding)["core/conversation.pins-share"];
+
   const handleLocate = useCallback(() => {
     jumpToConversationMessage(mid, sid, { id, lineId });
     if (mediaMatches(NARROW)) onClose();
@@ -545,7 +549,7 @@ export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePane
                     data-source-fingerprint={sourceItem?.source_fingerprint}
                     className="min-w-0 text-ink [overflow-wrap:anywhere]"
                   >
-                    <BlockShareContext.Provider value={handleShareBlock}>
+                    <BlockShareContext.Provider value={canShareBlock ? handleShareBlock : null}>
                       <CardConversation.Provider value={isAssistant ? sid : ""}>
                         <CardItem.Provider value={id ? { id, text } : null}>
                           <Markdown

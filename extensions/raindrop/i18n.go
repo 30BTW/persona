@@ -9,6 +9,10 @@ type texts struct {
 	open, back, missingToken, none, unavailable, writeDenied, savedHere string
 	review, confirmSave, titleOptional, noteOptional                    string
 	listTruncated, collectionsTruncated, listFiltered                   string
+	tagFilter, allTags, activeTag, clearTag, noTagBookmarks             string
+	showMarkdown, hideMarkdown, markdownTitle, markdownTruncated        string
+	markdownNoteTruncated, markdownNotePrefix                           string
+	noHighlights                                                        string
 	placeholders                                                        struct{ search, url, tags, title, note string }
 }
 
@@ -23,17 +27,31 @@ var locales = map[string]*texts{
 		listTruncated:        "Only the first %d bookmarks are shown. Search or narrow the view to see the rest.",
 		collectionsTruncated: "Only the first %d collections are listed. Search by exact name to find another.",
 		listFiltered:         "Some bookmarks were hidden because they were invalid or duplicated. Search or narrow the view to find them.",
+		tagFilter:            "Filter by tag", allTags: "All tags", activeTag: "Tag: %s · %d matching loaded bookmarks",
+		clearTag: "Clear tag filter", noTagBookmarks: "No loaded bookmarks match this tag.",
+		showMarkdown: "Show Markdown highlights", hideMarkdown: "Hide Markdown highlights", markdownTitle: "Markdown highlights",
+		markdownTruncated:     "Showing %d of %d highlights; the Markdown export stops at the 2000-character and 2000-byte limit.",
+		markdownNoteTruncated: "The personal note was shortened to fit the 2000-character and 2000-byte export limit.",
+		markdownNotePrefix:    "Note: ",
+		noHighlights:          "No highlights.",
 	},
 	"ja": {
 		recent: "最近のブックマーク", all: "すべてのブックマーク", unsorted: "未分類", search: "ブックマークを検索",
-		collection: "コレクション", results: "%d 件のブックマーク", more: "さらに読み込む", tags: "タグ",
+		collection: "コレクション", results: "%d件のブックマーク", more: "さらに読み込む", tags: "タグ",
 		save: "リンクを保存", saved: "保存しました", detail: "ブックマーク", note: "メモ", highlights: "ハイライト", favorite: "お気に入り",
-		open: "リンクを開く", back: "戻る", missingToken: "設定 › 拡張機能で Raindrop アクセストークンを追加してください。",
-		none: "ブックマークが見つかりません。", unavailable: "Raindrop に接続できません。しばらくしてから再試行してください。", writeDenied: "保存は承認されませんでした。",
-		savedHere: "%s に保存しました。", review: "確認して保存", confirmSave: "保存を確認", titleOptional: "タイトル（任意）", noteOptional: "メモ（任意）",
-		listTruncated:        "先頭の %d 件のブックマークのみ表示しています。検索や絞り込みで残りを表示できます。",
-		collectionsTruncated: "コレクションは先頭の %d 件のみ表示しています。正確な名前で検索してください。",
+		open: "リンクを開く", back: "戻る", missingToken: "設定 › 拡張機能でRaindropアクセストークンを追加してください。",
+		none: "ブックマークが見つかりません。", unavailable: "Raindropに接続できません。しばらくしてから再試行してください。", writeDenied: "保存は承認されませんでした。",
+		savedHere: "%sに保存しました。", review: "確認して保存", confirmSave: "保存を確認", titleOptional: "タイトル（任意）", noteOptional: "メモ（任意）",
+		listTruncated:        "先頭の%d件のブックマークのみ表示しています。検索や絞り込みで残りを表示できます。",
+		collectionsTruncated: "コレクションは先頭の%d件のみ表示しています。正確な名前で検索してください。",
 		listFiltered:         "無効または重複したブックマークは非表示になっています。検索や絞り込みで探してください。",
+		tagFilter:            "タグで絞り込む", allTags: "すべてのタグ", activeTag: "タグ：%s・読み込み済みブックマーク%d件一致",
+		clearTag: "タグの絞り込みを解除", noTagBookmarks: "このタグに一致する読み込み済みブックマークはありません。",
+		showMarkdown: "Markdownハイライトを表示", hideMarkdown: "Markdownハイライトを隠す", markdownTitle: "Markdownハイライト",
+		markdownTruncated:     "%d/%d件のハイライトのみエクスポートしました。Markdownの上限は2000文字・2000バイトです。",
+		markdownNoteTruncated: "メモはMarkdownの上限2000文字・2000バイトに収まるよう短縮されました。",
+		markdownNotePrefix:    "メモ：",
+		noHighlights:          "ハイライトはありません。",
 	},
 	"zh-Hans": {
 		recent: "最近收藏", all: "全部书签", unsorted: "未分类", search: "搜索书签",
@@ -45,6 +63,13 @@ var locales = map[string]*texts{
 		listTruncated:        "仅显示前 %d 条书签；可搜索或缩小范围查看其余内容。",
 		collectionsTruncated: "仅列出前 %d 个集合；可按完整名称搜索其他集合。",
 		listFiltered:         "部分书签因无效或重复未显示；可搜索或缩小范围查找。",
+		tagFilter:            "按标签筛选", allTags: "全部标签", activeTag: "当前标签：%s · 匹配 %d 条已加载书签",
+		clearTag: "清除标签筛选", noTagBookmarks: "已加载书签中没有符合这个标签的书签。",
+		showMarkdown: "显示 Markdown 划线笔记", hideMarkdown: "收起 Markdown 划线笔记", markdownTitle: "Markdown 划线笔记",
+		markdownTruncated:     "仅导出 %d/%d 条划线：Markdown 导出上限为 2000 字符与 2000 字节。",
+		markdownNoteTruncated: "个人笔记已缩短，以符合 Markdown 导出 2000 字符与 2000 字节上限。",
+		markdownNotePrefix:    "笔记：",
+		noHighlights:          "暂无划线。",
 	},
 }
 

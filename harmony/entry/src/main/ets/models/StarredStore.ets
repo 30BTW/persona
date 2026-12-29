@@ -49,6 +49,7 @@ export class StarredStore {
   private boundOffered: boolean = false;
   private boundStarredRev: number = -1;
   private indexSeq: number = 0;
+  private activeIndexSeq: number = 0;
   private pageSeq: number = 0;
   private activePageSeq: number = 0;
   private readers: number = 0;
@@ -69,6 +70,7 @@ export class StarredStore {
     if (identityChanged) {
       this.scopeEpoch++;
       this.indexSeq++;
+      this.activeIndexSeq = 0;
       this.pageSeq++;
       this.activePageSeq = 0;
       this.boundScope = scope;
@@ -95,6 +97,7 @@ export class StarredStore {
 
     if (starredRev !== this.boundStarredRev) {
       this.boundStarredRev = starredRev;
+      this.loadedIndexForScope = false;
       if (offered) {
         void this.loadIndex(model);
         if (this.readers > 0) void this.loadPage(model);
@@ -102,8 +105,7 @@ export class StarredStore {
       return true;
     }
 
-    if (offered && !this.loadedIndexForScope) {
-      this.loadedIndexForScope = true;
+    if (offered && !this.loadedIndexForScope && this.activeIndexSeq === 0) {
       void this.loadIndex(model);
     }
     return false;
@@ -123,8 +125,10 @@ export class StarredStore {
 
   private clearUnavailable(): void {
     this.indexSeq++;
+    this.activeIndexSeq = 0;
     this.pageSeq++;
     this.activePageSeq = 0;
+    this.loadedIndexForScope = true;
     this.canWrite = false;
     this.indexMap = new Map();
     this.seqMap = new Map();
@@ -136,9 +140,9 @@ export class StarredStore {
   async loadIndex(model: ClientModel): Promise<void> {
     this.configureIfNeeded(model);
     if (!this.isOffered(model)) return;
-    this.loadedIndexForScope = true;
     const epoch = this.scopeEpoch;
     const seq = ++this.indexSeq;
+    this.activeIndexSeq = seq;
     const generation = model.connectionGeneration();
     const scope = model.scope();
     try {
@@ -151,6 +155,7 @@ export class StarredStore {
       );
       if (!this.matchesBound(model, epoch) || seq !== this.indexSeq) return;
       const parsed = parseStarredIndexResponse(result);
+      this.loadedIndexForScope = true;
       this.canWrite = parsed.canWrite;
       this.indexMap = buildStarredIndexMap(parsed.refs);
       const nextSeqs = new Map<string, number>();
@@ -166,6 +171,10 @@ export class StarredStore {
       if (!this.matchesBound(model, epoch) || seq !== this.indexSeq) return;
       if (this.isOldHubError(error as Object)) {
         this.clearUnavailable();
+      }
+    } finally {
+      if (this.activeIndexSeq === seq) {
+        this.activeIndexSeq = 0;
       }
     }
   }
@@ -205,6 +214,9 @@ export class StarredStore {
     } finally {
       if (this.activePageSeq === seq) {
         this.activePageSeq = 0;
+        if (epoch === this.scopeEpoch && this.state === 'loading' && !this.matchesBound(model, epoch)) {
+          this.state = this.isOffered(model) ? 'idle' : 'unsupported';
+        }
       }
     }
   }
@@ -334,6 +346,7 @@ export class StarredStore {
         toastCenter.error(tr('failed'));
         return false;
       }
+      const invalidatedIndexLoad = this.activeIndexSeq !== 0 && this.activeIndexSeq === this.indexSeq;
       const invalidatedPageLoad = this.activePageSeq !== 0 && this.activePageSeq === this.pageSeq;
       this.indexSeq++;
       this.pageSeq++;
@@ -354,6 +367,9 @@ export class StarredStore {
         this.snapshots = [saved, ...this.snapshots];
       }
       this.indexRevision++;
+      if (invalidatedIndexLoad || !this.loadedIndexForScope) {
+        void this.loadIndex(model);
+      }
       if (this.readers > 0 && (invalidatedPageLoad || this.state === 'loading')) {
         void this.loadPage(model);
       }
@@ -412,6 +428,7 @@ export class StarredStore {
         () => model.owns(generation, scope)
       );
       if (!this.matchesBound(model, epoch)) return false;
+      const invalidatedIndexLoad = this.activeIndexSeq !== 0 && this.activeIndexSeq === this.indexSeq;
       const invalidatedPageLoad = this.activePageSeq !== 0 && this.activePageSeq === this.pageSeq;
       this.indexSeq++;
       this.pageSeq++;
@@ -427,6 +444,9 @@ export class StarredStore {
       }
       this.snapshots = this.snapshots.filter((item: StarredSnapshot) => item.id !== id);
       this.indexRevision++;
+      if (invalidatedIndexLoad || !this.loadedIndexForScope) {
+        void this.loadIndex(model);
+      }
       if (this.readers > 0 && (invalidatedPageLoad || this.state === 'loading')) {
         void this.loadPage(model);
       }

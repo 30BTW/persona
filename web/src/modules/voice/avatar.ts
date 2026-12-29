@@ -497,6 +497,7 @@ export class VoiceAvatarController {
 
     if (this.showing && (this.pictureAt === null || now - this.pictureAt > AVATAR_STALL_MS)) {
       this.log(`[voice] avatar stall >${AVATAR_STALL_MS}ms`);
+      this.markStall();
       this.setShowing(false);
     }
   }
@@ -727,9 +728,18 @@ export class VoiceAvatarController {
       const now = this.deps.now();
       if (this.pictureAt === null || now - this.pictureAt > AVATAR_STALL_MS) {
         this.log(`[voice] avatar stall >${AVATAR_STALL_MS}ms`);
+        this.markStall();
         this.setShowing(false);
       }
     }, AVATAR_STALL_MS + 40);
+  }
+
+  private markStall(): void {
+    try {
+      performance.mark("persona.health.avatar_stall", { detail: { stall_ms: AVATAR_STALL_MS } });
+    } catch {
+      try { performance.mark("persona.health.avatar_stall"); } catch {}
+    }
   }
 
   private activeWindow(): Window | null {

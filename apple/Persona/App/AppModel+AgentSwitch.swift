@@ -277,7 +277,7 @@ extension AppModel {
         let holds = false
         #endif
         let sendBody = APIClient.SendBody(
-            text: HubNaming.outbound(msg.text, canonical: api.personaNaming),
+            text: msg.text,
             images: msg.images.isEmpty ? nil : msg.images,
             launcher: assistantLaunchers[key],
             model: assistantModels[key],

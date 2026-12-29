@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -175,7 +176,7 @@ func TestTodosV2AttentionPrefsAutoSeenModesAndUndo(t *testing.T) {
 
 	autoSee := func(id string) {
 		completed, _ := s.todoNow(id)
-		s.autoSeeAcceptedTodo(ctx, completionOf(completed), outcomeDone, false)
+		s.autoSeeAcceptedTodo(ctx, completionOf(completed), acceptance.OutcomeDone, false)
 	}
 	parentID := makeDoneTodo("Parent goal", "", db.AudienceHuman)
 
@@ -306,7 +307,7 @@ func TestTodosV2AttentionPrefsCanWaitSLA(t *testing.T) {
 	rows := []listedTodo{{
 		Todo: td,
 		Ask: &todoAsk{TodoDecisionAsk: assistantwire.TodoDecisionAsk{
-			Outcome:     outcomeDecide,
+			Outcome:     acceptance.OutcomeDecide,
 			Verdict:     "Needs your decision",
 			AskedAt:     askedAt,
 			Question:    "Optional style choice?",

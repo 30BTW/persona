@@ -336,7 +336,7 @@ func pkRect(v any, field string, wCanvas, hCanvas int) ([4]int, error) {
 		r[i] = n
 	}
 	x, y, w, h := r[0], r[1], r[2], r[3]
-	if w < 1 || h < 1 || x < 0 || y < 0 || x+w > wCanvas || y+h > hCanvas {
+	if w < 1 || h < 1 || x < 0 || y < 0 || w > wCanvas || h > hCanvas || x > wCanvas-w || y > hCanvas-h {
 		return [4]int{}, pkFail(field,
 			fmt.Sprintf("[x, y, w, h] with w, h >= 1 inside the %dx%d canvas", wCanvas, hCanvas), v)
 	}
@@ -1472,6 +1472,16 @@ func pkJoinNames(names Doc, empty string) string {
 	return strings.Join(keys, ", ")
 }
 
+// Bounds for idle values: they keep periods positive and scalars finite so
+// the animator cannot divide by a subnormal or overflow to infinity.
+const (
+	pkIdlePeriodMin = 0.001
+	pkIdlePeriodMax = 1e6
+	pkIdleTimeMax   = 1e6
+	pkIdleGazeMax   = 100.0
+	pkIdleScalarMax = 10000.0
+)
+
 func pkParseIdle(v any) (Doc, error) {
 	m, ok := v.(Doc)
 	if !ok {
@@ -1494,7 +1504,95 @@ func pkParseIdle(v any) (Doc, error) {
 				"[min, max] seconds, 0 < min <= max <= 60", idle["blink_every_s"])
 		}
 	}
+	pair := func(key, what string, lo, hi float64, ordered bool) error {
+		val, ok := idle[key]
+		if !ok {
+			return nil
+		}
+		nums, err := pkNumbers(val, "idle."+key, 2, what)
+		if err != nil {
+			return err
+		}
+		a, b := nums[0], nums[1]
+		if a < lo || a > hi || b < lo || b > hi || (ordered && a > b) {
+			return pkFail("idle."+key, what, val)
+		}
+		return nil
+	}
+	for _, c := range []struct {
+		key     string
+		what    string
+		lo, hi  float64
+		ordered bool
+	}{
+		{"first_blink_s", "[min, max] seconds, 0 <= min <= max <= 1000000", 0, pkIdleTimeMax, true},
+		{"blink_after_reply_s", "[min, max] seconds, 0 <= min <= max <= 1000000", 0, pkIdleTimeMax, true},
+		{"breath_period_s", "[min, max] seconds, 0.001 <= min <= max <= 1000000", pkIdlePeriodMin, pkIdlePeriodMax, true},
+		{"sway_periods_s", "[min, max] seconds, 0.001 <= min <= max <= 1000000", pkIdlePeriodMin, pkIdlePeriodMax, true},
+		{"gaze_hold_s", "[min, max] seconds, 0 <= min <= max <= 1000000", 0, pkIdleTimeMax, true},
+		{"gaze_idle", "[x, y] in [-100, 100]", -pkIdleGazeMax, pkIdleGazeMax, false},
+		{"gaze_speech", "[x, y] in [-100, 100]", -pkIdleGazeMax, pkIdleGazeMax, false},
+	} {
+		if err := pair(c.key, c.what, c.lo, c.hi, c.ordered); err != nil {
+			return nil, err
+		}
+	}
+	if val, ok := idle["double_blink"]; ok {
+		if _, err := pkNum(val, "idle.double_blink", 0, 1, "a number in [0, 1]"); err != nil {
+			return nil, err
+		}
+	}
+	if val, ok := idle["drift_period_s"]; ok {
+		f, ok := pkFiniteNumber(val)
+		if !ok || f < pkIdlePeriodMin || f > pkIdlePeriodMax {
+			return nil, pkFail("idle.drift_period_s", "a number in [0.001, 1000000]", val)
+		}
+	}
+	if val, ok := idle["hair_lag_frames"]; ok {
+		if _, err := pkNum(val, "idle.hair_lag_frames", 0, 100000, "a number of frames"); err != nil {
+			return nil, err
+		}
+	}
+	for _, key := range []string{"breath_speech", "sway_roll_deg", "drift_px", "yaw_idle", "yaw_speech", "roll_speech_deg", "bob_px", "hair_gain"} {
+		if val, ok := idle[key]; ok {
+			if _, err := pkNum(val, "idle."+key, -pkIdleScalarMax, pkIdleScalarMax, "a number"); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, key := range pkSortedKeys(idle) {
+		if !pkFiniteJSON(idle[key]) {
+			return nil, pkFail("idle."+key, "finite JSON values", idle[key])
+		}
+	}
 	return pkNormalize(idle).(Doc), nil
+}
+
+// pkFiniteJSON reports whether every number in v is finite, so an overflowed
+// JSON literal such as 1e309 cannot reach the renderer or json.Marshal.
+func pkFiniteJSON(v any) bool {
+	switch x := v.(type) {
+	case json.Number:
+		f, err := x.Float64()
+		return err == nil && !math.IsNaN(f) && !math.IsInf(f, 0)
+	case float64:
+		return !math.IsNaN(x) && !math.IsInf(x, 0)
+	case float32:
+		return !math.IsNaN(float64(x)) && !math.IsInf(float64(x), 0)
+	case Doc:
+		for _, val := range x {
+			if !pkFiniteJSON(val) {
+				return false
+			}
+		}
+	case []any:
+		for _, val := range x {
+			if !pkFiniteJSON(val) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // pkParseListen reads the optional listen object, how readily the character

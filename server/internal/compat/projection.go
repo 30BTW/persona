@@ -39,13 +39,8 @@ func project(raw []byte) (any, bool) {
 		if !bytes.Contains(raw, []byte("persona")) {
 			return nil, false
 		}
-		// Large session lists contain the canonical boolean key, but usually no
-		// aliasable scalar. Avoid decoding those snapshots solely for that key.
-		// Every rename below needs one of these four in raw unless it is escaped
-		// (a look rename too: LegacyLook renames only persona-* names), so a
-		// "type" member alone, which every pushed message has, is no reason to decode.
-		if !bytes.Contains(raw, []byte("persona-")) && !bytes.Contains(raw, []byte("persona://")) &&
-			!bytes.Contains(raw, []byte("target_kind")) && !bytes.Contains(raw, []byte("tool_name")) {
+		// Tool and target names stay canonical even without a feature announcement.
+		if !bytes.Contains(raw, []byte("persona-")) && !bytes.Contains(raw, []byte("persona://")) {
 			return nil, false
 		}
 	}
@@ -72,12 +67,6 @@ func project(raw []byte) (any, bool) {
 				if ok {
 					out := s
 					switch key {
-					case "target_kind":
-						if s == "persona" {
-							out = MCPServer
-						}
-					case "tool_name":
-						out = LegacyTool(s)
 					case "id", "effective":
 						if x["type"] == "look" {
 							out = LegacyLook(s)

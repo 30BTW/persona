@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -322,7 +323,7 @@ func TestCardReadersOutsideTheCardFiles(t *testing.T) {
 		"claimed":           {pending{claimed: true}, "false true 0 0 false 0 false"},
 		"prepared, waiting": {pending{prepared: &approvaldurable.Prepared{Waiting: true}}, "true true 1 1 true 0 false"},
 		"native question":   {pending{codex: true, ix: proto.Interaction{Kind: proto.IxQuestion, ToolName: "request_user_input"}}, "true true 1 0 true 0 false"},
-		"with a supervisor": {pending{route: &askRoute{todo: "t1"}}, "true true 0 0 false 0 false"},
+		"with a supervisor": {pending{route: cardroute.Ask("t1", "", nil, nil, time.Now())}, "true true 0 0 false 0 false"},
 		"the manager's":     {pending{ix: proto.Interaction{Kind: proto.IxQuestion, ToolName: "persona_triage"}}, "true true 1 0 true 1 true"},
 	} {
 		p := &tc.p

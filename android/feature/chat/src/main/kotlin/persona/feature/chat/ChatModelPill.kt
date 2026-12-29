@@ -34,6 +34,7 @@ import persona.core.contracts.PendingSwitch
 import persona.core.contracts.Session
 import persona.core.contracts.api.AgentCreationService
 import persona.core.contracts.api.AgentLauncher
+import persona.core.contracts.api.AgentModel
 import persona.core.contracts.api.AssistantLaunchers
 import persona.core.contracts.api.AssistantManagement
 import persona.core.contracts.api.ChatAction
@@ -45,6 +46,7 @@ import persona.core.contracts.api.hubCodedFailure
 import persona.core.contracts.isTraeCliId
 import persona.core.contracts.unknownAgentName
 import persona.core.designsystem.*
+import persona.core.designsystem.icons.PhIcons
 import persona.core.designsystem.R as DesignR
 import persona.core.domain.models.AgentModelPanel
 import persona.core.domain.models.ModeStep
@@ -60,6 +62,7 @@ import persona.core.domain.models.PanelScope
 import persona.core.domain.models.PersonaModelPanel
 import persona.core.domain.models.PillSetup
 import persona.core.domain.models.PillView
+import persona.core.domain.models.QueuedModelView
 import persona.core.domain.models.SessionSpeed
 import persona.core.domain.models.SpeedOption
 import persona.core.domain.sort.isStoppedAgent
@@ -291,7 +294,7 @@ internal fun panelWords(res: Resources, names: Map<String, String> = emptyMap())
  * runtimes) in the pill and in its spoken words.
  */
 internal fun pillContent(view: PillView, pending: PillSetup?, ultracode: Boolean, res: Resources,
-    names: Map<String, String> = emptyMap(), runtime: Boolean = false): Pair<ModelPillContent, String> {
+    names: Map<String, String> = emptyMap(), runtime: Boolean = false, queued: Boolean = false): Pair<ModelPillContent, String> {
     val shown = pending ?: view.setup
     val runtimeName = shown.provider.takeIf { runtime && it.isNotBlank() }
     val normalizedEffort = persona.core.domain.models.ModelPanel.normalizeEffort(shown.effort)
@@ -310,6 +313,8 @@ internal fun pillContent(view: PillView, pending: PillSetup?, ultracode: Boolean
     val baseSpoken = when {
         loading != null -> loading
         content.failed -> res.getString(R.string.chat_modelpill_failed)
+        pending != null && queued -> if (effort != null) res.getString(R.string.chat_modelpill_spoken_queued_effort, provider, model.orEmpty(), effort)
+            else res.getString(R.string.chat_modelpill_spoken_queued, provider, model.orEmpty())
         pending != null -> if (effort != null) res.getString(R.string.chat_modelpill_spoken_pending_effort, provider, model.orEmpty(), effort)
             else res.getString(R.string.chat_modelpill_spoken_pending, provider, model.orEmpty())
         effort != null -> res.getString(R.string.chat_modelpill_spoken_effort, spokenModel ?: shown.provider, effort)
@@ -393,11 +398,16 @@ internal fun AgentModelPill(
     // A Paseo provider is named and marked as itself, never as Paseo (#8143): its own by its label, the others by their launcher's.
     val names = remember(session.agent, session.agentLabelHint, session.launcher, launchers) { AgentModelPanel.engineNames(session, launchers) }
     val view = AgentModelPanel.pill(session, listFor(own), launchers)
-    val pending = AgentModelPanel.pendingPill(session, ::listFor, launchers, res.getString(R.string.chat_modelpill_default_model))
-    val (content, spoken) = pillContent(view, pending, Ultracode.on(session), res, names)
+    val defaultModelName = res.getString(R.string.chat_modelpill_default_model)
+    val pendingSwitch = AgentModelPanel.pendingPill(session, ::listFor, launchers, defaultModelName)
+    val queuedPending = if (pendingSwitch == null) AgentModelPanel.queuedPill(session, ::listFor, launchers, defaultModelName) else null
+    val pending = pendingSwitch ?: queuedPending
+    val (content, spoken) = pillContent(view, pending, Ultracode.on(session), res, names,
+        queued = queuedPending != null && AgentModelPanel.engine(session) != "codex")
+    val queuedModel = AgentModelPanel.queuedModel(session)
     val (model, effort) = AgentModelPanel.switches(session)
     val canSpeed = AgentModelPanel.canSwitchSpeed(session)
-    val canOpen = model || effort || canSpeed || pending != null || AgentModelPanel.switchesEngine(session, features)
+    val canOpen = model || effort || canSpeed || pending != null || queuedModel != null || AgentModelPanel.switchesEngine(session, features)
     val editable = online && state.available && canOpen
     val placement = LocalComposerModelAccess.current
     LaunchedEffect(placement?.openRequested) {
@@ -412,12 +422,7 @@ internal fun AgentModelPill(
     }
     if (!open) return
     val panel = AgentModelPanel.panel(session, launchers, ::listFor, features)
-    fun step(s: ModeStep) = when (s) {
-        is ModeStep.Model -> ChatAction.Modes(model = s.model)
-        is ModeStep.Effort -> ChatAction.Modes(effort = s.effort)
-        is ModeStep.Speed -> ChatAction.Modes(serviceTier = s.serviceTier)
-        is ModeStep.Launcher -> ChatAction.Modes(launcher = s.launcher, from = s.from, model = s.model, effort = s.effort)
-    }
+    fun step(s: ModeStep): ChatAction.Modes = AgentModelPanel.modesAction(s)
     val latest by rememberUpdatedState(session)
     fun run(steps: List<ModeStep>, done: (Boolean) -> Unit) {
         if (steps.isEmpty()) return done(true)
@@ -466,6 +471,22 @@ internal fun AgentModelPill(
         },
         onDismiss = { open = false }, picking = picking,
         header = {
+            val switchPending = session.pendingSwitch?.launcher?.let { it.isNotEmpty() && it != own } == true
+            if (!switchPending && queuedModel != null) {
+                val ownModels = listFor(own).list?.models.orEmpty()
+                val targetName = queuedModelName(queuedModel.model, ownModels, defaultModelName) +
+                    (queuedModel.effort?.takeIf(String::isNotBlank)?.let { " \u00B7 ${SessionModes.effortLabel(it, res) ?: it}" } ?: "")
+                QueuedModelBanner(
+                    queued = queuedModel,
+                    targetName = targetName,
+                    currentName = queuedModelName(panel.state.current?.model, ownModels, defaultModelName),
+                    nextMessage = AgentModelPanel.engine(session) == "codex",
+                )
+            } else if (!switchPending && queuedModel == null && AgentModelPanel.queuesModelNow(session)) {
+                Text(stringResource(R.string.chat_modelpanel_queued_note), style = PersonaTheme.type.caption,
+                    color = PersonaTheme.palette.ink2,
+                    modifier = Modifier.padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.xs).testTag("model-panel-queued-note"))
+            }
             if (pending != null && pending.engine != view.setup.engine) {
                 JTextButton(stringResource(R.string.chat_engine_switch_cancel_pending),
                     onClick = {
@@ -557,6 +578,47 @@ internal fun EngineSwitchConfirmation(onDismiss: () -> Unit, confirmEnabled: Boo
 /** Whether [session] is an active running chat whose effort carry-over notice applies (#26575 #5). */
 internal fun isRunningSession(session: Session?): Boolean =
     session != null && session.isLive && !session.isStoppedAgent && !session.isArchivedAgent && (!session.assistant || !session.agent.isNullOrBlank())
+
+/** A model id as the queued status names it: the own list's label, else [AgentModelPanel.modelLabel], default word. */
+private fun queuedModelName(id: String?, models: List<AgentModel>, defaultName: String): String {
+    val trimmed = id?.trim().orEmpty()
+    if (trimmed.isEmpty() || trimmed == AgentModelPanel.LAUNCHER_DEFAULT_MODEL_ID) return defaultName
+    return AgentModelPanel.currentModelRow(models, trimmed)?.label ?: AgentModelPanel.modelLabel(trimmed)
+}
+
+/** The model waiting for the turn to end, or the failed pick's reason. Picking the running model cancels the queue. */
+@Composable
+private fun QueuedModelBanner(queued: QueuedModelView, targetName: String, currentName: String, nextMessage: Boolean) {
+    val palette = PersonaTheme.palette
+    val failed = queued.error != null
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = Tokens.Space.m, vertical = Tokens.Space.xs)
+            .testTag(if (failed) "model-panel-queued-failed" else "model-panel-queued-pending"),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
+        JIcon(if (failed) PhIcons.Warning else PhIcons.Clock, null, size = Tokens.Size.markXS,
+            tint = if (failed) palette.cautionText else palette.ink3)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
+            Text(
+                text = when {
+                    failed -> stringResource(R.string.chat_modelpanel_queued_failed, targetName, currentName)
+                    nextMessage -> stringResource(R.string.chat_modelpanel_queued_next_pending, targetName)
+                    else -> stringResource(R.string.chat_modelpanel_queued_pending, targetName)
+                },
+                style = PersonaTheme.type.caption,
+                color = if (failed) palette.cautionText else palette.ink2,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            Text(
+                text = stringResource(R.string.chat_modelpanel_queued_cancel_hint),
+                style = PersonaTheme.type.caption,
+                color = palette.ink3,
+                modifier = Modifier.testTag("model-panel-queued-cancel-hint"),
+            )
+        }
+    }
+}
 
 /** Localized effort-not-kept notice for an actually applied switch on a running chat; null otherwise. */
 private fun effortNotKeptMessage(

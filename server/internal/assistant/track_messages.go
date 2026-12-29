@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -48,4 +49,9 @@ func (s *Service) TrackMessageItems(ctx context.Context, c proto.Session, limit 
 // SendTrackMessage sends the user's message into a space conversation once per client operation id.
 func (s *Service) SendTrackMessage(ctx context.Context, c proto.Session, text, op string) error {
 	return s.sendHandoffTo(ctx, SessionRef{MachineID: c.MachineID, SessionID: c.SessionID}, text, op)
+}
+
+// TrackOwnerReceipts loads durable owner-direct send receipts for a space conversation read.
+func (s *Service) TrackOwnerReceipts(ctx context.Context, c proto.Session) conversationhistory.OwnerReceipts {
+	return s.conversationHistoryOptions(ctx, true).LoadOwnerReceipts(ctx, s.store(), c.MachineID, c.SessionID)
 }

@@ -225,6 +225,9 @@ func (a *app) storyPage(ctx context.Context, r *ext.UIRequest, st pageState, ref
 
 // chunks cuts s into pieces of at most n characters, at a line break when there is one.
 func chunks(s string, n int) []string {
+	if n <= 0 {
+		return nil
+	}
 	var out []string
 	r := []rune(s)
 	for len(r) > n {

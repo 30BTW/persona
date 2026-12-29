@@ -2,7 +2,6 @@ package node
 
 import (
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +11,7 @@ import (
 )
 
 // session.interrupt must not send Esc to an idle or done Claude pane when no turn or dialog is active (#10827),
-// while preserving Esc for working, blocked, unknown, dialog-blocked, open-transcript, and stat-error states.
+// while preserving Esc for working, blocked, unknown, dialog-blocked and open-transcript states. claude.TestEscStops has the rule itself.
 func TestInterruptIdleClaudeGuard(t *testing.T) {
 	dialog := screenFixture(t, "claude-2.1.316-danger-rm-120.txt")
 	empty := screenFixture(t, "claude-2.1.312-empty-162.txt")
@@ -86,7 +85,7 @@ func TestInterruptIdleClaudeGuard(t *testing.T) {
 	t.Run("stale idle host with open transcript turn still sends Esc", func(t *testing.T) {
 		n, f, home := herdrNode(t)
 		seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
-		// Written more than claudeFresh ago so liveStatus keeps host's idle, yet the turn has no turn_duration.
+		// Written more than hooks.ClaudeFresh ago so liveStatus keeps host's idle, yet the turn has no turn_duration.
 		old := time.Now().Add(-5 * time.Minute)
 		writeTranscript(t, home, "/tmp/m", sidA, old,
 			`{"type":"user","uuid":"u1","timestamp":"`+old.UTC().Format(time.RFC3339)+`","cwd":"/tmp/m","message":{"role":"user","content":"run long test"}}`,
@@ -104,29 +103,6 @@ func TestInterruptIdleClaudeGuard(t *testing.T) {
 		keys := f.trace("pane.send_keys", "pane.send_input")
 		if len(keys) != 1 || !strings.Contains(keys[0], "esc") {
 			t.Fatalf("keys = %v, want Esc for open transcript turn", keys)
-		}
-	})
-
-	t.Run("transcript stat error other than ErrNotExist still sends Esc", func(t *testing.T) {
-		n, f, home := herdrNode(t)
-		seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))
-		writeTranscript(t, home, "/tmp/m", sidA, time.Now(), finishedTurn("/tmp/m")...)
-		f.setScreen("w1:p1", empty)
-		origStat := interruptStat
-		interruptStat = func(string) (os.FileInfo, error) { return nil, os.ErrPermission }
-		t.Cleanup(func() { interruptStat = origStat })
-		f.reset()
-
-		res, err := request(t, n, "session.interrupt", map[string]any{"session_id": sidA})
-		if err != nil {
-			t.Fatalf("err = %v", err)
-		}
-		if res["not_running"] == true {
-			t.Fatalf("res = %v, stat error should keep Esc", res)
-		}
-		keys := f.trace("pane.send_keys", "pane.send_input")
-		if len(keys) != 1 || !strings.Contains(keys[0], "esc") {
-			t.Fatalf("keys = %v, want Esc on stat error", keys)
 		}
 	})
 

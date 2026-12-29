@@ -2,6 +2,9 @@ package persona.core.hub
 
 import persona.core.contracts.*
 import persona.core.contracts.api.*
+import persona.core.domain.models.AgentModelPanel
+import persona.core.domain.models.ModeStep
+import persona.core.domain.models.PanelConfig
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
@@ -835,5 +838,164 @@ class HttpChatActionsTest {
         assertFalse(modesApplied(savedStopped.copy(bypassPending = true), ChatAction.Modes(permissionMode = "plan")))
         assertTrue(modesApplied(savedStopped.copy(requestedModel = ""), ChatAction.Modes(model = "default")))
         assertFalse(modesApplied(savedStopped, ChatAction.Modes(model = "default")))
+    }
+
+    /**
+     * A queued model pick (`{model, effort?, queue: true}`) and its cancel (`{cancel_queued_model: true}`) travel alone
+     * in their own `POST .../modes` request; any combined field is refused before sending, and verification reads the
+     * row's `pending_model`.
+     */
+    @Test fun queuedModelAndCancelAreSentAloneAndVerified() = runBlocking {
+        MockWebServer().use { server ->
+            val actions = actions(server)
+            val session = Session("m", "s1", launcher = "example", model = "opus", effort = "high")
+            server.enqueue(MockResponse().setBody("{}"))
+            assertEquals(ChatActionResult.Done, actions.execute(session, ChatAction.Modes(model = "haiku", effort = "low", queue = true)))
+            val queued = server.takeRequest()
+            assertEquals("/api/v1/sessions/m/s1/modes", queued.path)
+            assertEquals(buildJsonObject { put("model", "haiku"); put("effort", "low"); put("queue", true) },
+                JsonCodec.parseToJsonElement(queued.body.readUtf8()))
+
+            server.enqueue(MockResponse().setBody("""{"ok":true,"queued":true}"""))
+            assertEquals(ChatActionResult.Done, actions.execute(session, ChatAction.Modes(model = "sonnet", queue = true)))
+            assertEquals(buildJsonObject { put("model", "sonnet"); put("queue", true) },
+                JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()))
+
+            server.enqueue(MockResponse().setBody("""{"ok":true,"cancelled":true}"""))
+            assertEquals(ChatActionResult.Done, actions.execute(session, ChatAction.Modes(cancelQueuedModel = true)))
+            assertEquals(buildJsonObject { put("cancel_queued_model", true) },
+                JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()))
+            assertEquals(3, server.requestCount)
+
+            // Any field beside a queued pick or its cancel, or a missing model, is refused without sending.
+            val refused = listOf(
+                ChatAction.Modes(queue = true),
+                ChatAction.Modes(model = "  ", queue = true),
+                ChatAction.Modes(model = "haiku", launcher = "work", from = "example", queue = true),
+                ChatAction.Modes(model = "haiku", permissionMode = "plan", queue = true),
+                ChatAction.Modes(model = "haiku", ultracode = true, queue = true),
+                ChatAction.Modes(model = "haiku", dismissUltracodeLost = true, queue = true),
+                ChatAction.Modes(model = "haiku", serviceTier = "priority", queue = true),
+                ChatAction.Modes(model = "haiku", queue = true, cancelQueuedModel = true),
+                ChatAction.Modes(model = "haiku", cancelQueuedModel = true),
+                ChatAction.Modes(effort = "low", cancelQueuedModel = true),
+                ChatAction.Modes(launcher = "work", from = "example", cancelQueuedModel = true),
+                ChatAction.Modes(permissionMode = "plan", cancelQueuedModel = true),
+                ChatAction.Modes(ultracode = true, cancelQueuedModel = true),
+                ChatAction.Modes(serviceTier = "priority", cancelQueuedModel = true),
+            )
+            for (action in refused) {
+                val result = actions.execute(session, action)
+                assertTrue("expected refusal for $action", result is ChatActionResult.Failed)
+                assertTrue("expected IllegalArgumentException for $action", (result as ChatActionResult.Failed).cause is IllegalArgumentException)
+            }
+            assertEquals("refused requests never reach the hub", 3, server.requestCount)
+
+            // Verification: the row's pending_model matches the queued model and effort; an error or another pick is not ours.
+            val pending = JsonCodec.decodeFromString<Session>(
+                """{"machine_id":"m","session_id":"s1","launcher":"example","model":"opus","effort":"high",
+                    "pending_model":{"model":"haiku","effort":"low","at":"2026-12-29T10:00:00Z"}}""")
+            assertTrue(modesApplied(pending, ChatAction.Modes(model = "haiku", effort = "low", queue = true)))
+            assertTrue(modesApplied(pending, ChatAction.Modes(model = "HAIKU", queue = true)))
+            assertFalse(modesApplied(pending, ChatAction.Modes(model = "haiku", effort = "high", queue = true)))
+            assertFalse(modesApplied(pending, ChatAction.Modes(model = "sonnet", queue = true)))
+            assertFalse(modesApplied(pending, ChatAction.Modes(cancelQueuedModel = true)))
+            val failed = pending.copy(pendingModel = pending.pendingModel!!.copy(error = "model unavailable"))
+            assertFalse(modesApplied(failed, ChatAction.Modes(model = "haiku", queue = true)))
+            // The turn ended before the pick was seen: the row runs the requested setup already.
+            val already = pending.copy(model = "haiku", effort = "low", pendingModel = null)
+            assertTrue(modesApplied(already, ChatAction.Modes(model = "haiku", effort = "low", queue = true)))
+            assertTrue(modesApplied(already, ChatAction.Modes(model = "haiku", queue = true)))
+            assertFalse(modesApplied(already, ChatAction.Modes(model = "haiku", effort = "high", queue = true)))
+            assertFalse(modesApplied(already, ChatAction.Modes(model = "sonnet", queue = true)))
+            assertTrue(modesApplied(already, ChatAction.Modes(cancelQueuedModel = true)))
+            assertFalse(modesApplied(pending, ChatAction.Modes(queue = true)))
+        }
+    }
+
+    @Test fun staleQueuedModelOnIdleOrBackgroundWaitingIsCancelledOrReplaced() = runBlocking {
+        MockWebServer().use { server ->
+            val actions = actions(server)
+            val listFor: (String) -> LauncherModels? = { provider ->
+                if (provider == "example") LauncherModels("claude", listOf(
+                    AgentModel("opus", "Opus 5.5", efforts = listOf("low", "high"), defaultEffort = "high"),
+                    AgentModel("sonnet", "Sonnet 4.5", efforts = listOf("low", "high"), defaultEffort = "high"),
+                    AgentModel("haiku", "Haiku 4.5"),
+                )) else null
+            }
+            val idle = Session("m", "s1", agent = "claude", launcher = "example", model = "opus", effort = "high",
+                status = "idle", state = "idle",
+                capabilities = SessionCapabilities(model = true, modelQueue = true))
+            val background = idle.copy(status = "working", state = "working", backgroundWaiting = true)
+            for (base in listOf(idle, background)) for (failed in listOf(false, true)) {
+                val stale = base.copy(pendingModel = QueuedModel("sonnet", "low", "2026-12-29T10:00:00Z",
+                    error = if (failed) "model unavailable" else null))
+                // Picking the running model cancels the leftover pending_model through the panel's own plan.
+                val cancelSteps = AgentModelPanel.pickPlan(stale, PanelConfig("example", "opus", "high"), listFor, emptySet())
+                assertEquals(listOf(ModeStep.Model("", cancelQueued = true)), cancelSteps)
+                val cancelAction = AgentModelPanel.modesAction(cancelSteps!!.single())
+                assertEquals(ChatAction.Modes(cancelQueuedModel = true), cancelAction)
+                server.enqueue(MockResponse().setBody("""{"ok":true,"cancelled":true}"""))
+                assertEquals(ChatActionResult.Done, actions.execute(stale, cancelAction))
+                assertEquals(buildJsonObject { put("cancel_queued_model", true) },
+                    JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()))
+                assertFalse(modesApplied(stale, cancelAction))
+                assertTrue(modesApplied(stale.copy(pendingModel = null), cancelAction))
+
+                // Another model replaces it with a queued pick, clearing the old record and any error.
+                val replaceSteps = AgentModelPanel.pickPlan(stale, PanelConfig("example", "haiku"), listFor, emptySet())
+                assertEquals(listOf(ModeStep.Model("haiku", queue = true)), replaceSteps)
+                val replaceAction = AgentModelPanel.modesAction(replaceSteps!!.single())
+                assertEquals(ChatAction.Modes(model = "haiku", queue = true), replaceAction)
+                server.enqueue(MockResponse().setBody("""{"ok":true,"queued":true}"""))
+                assertEquals(ChatActionResult.Done, actions.execute(stale, replaceAction))
+                assertEquals(buildJsonObject { put("model", "haiku"); put("queue", true) },
+                    JsonCodec.parseToJsonElement(server.takeRequest().body.readUtf8()))
+                assertFalse(modesApplied(stale, replaceAction))
+                assertTrue(modesApplied(stale.copy(pendingModel = QueuedModel("haiku", null, "2026-12-29T10:01:00Z")), replaceAction))
+
+                // Picking the same waiting setup with no error keeps it; after an error it queues again.
+                val samePending = AgentModelPanel.pickPlan(stale, PanelConfig("example", "sonnet", "low"), listFor, emptySet())
+                assertEquals(if (failed) listOf(ModeStep.Model("sonnet", effort = "low", queue = true)) else emptyList(), samePending)
+            }
+            // Old hubs and nodes that say false never produce queue or cancel fields even with a leftover pending_model.
+            for (cap in listOf(SessionCapabilities(model = true), SessionCapabilities(model = true, modelQueue = false))) {
+                val old = idle.copy(capabilities = cap, pendingModel = QueuedModel("sonnet", "low", error = "model unavailable"))
+                val steps = AgentModelPanel.pickPlan(old, PanelConfig("example", "haiku"), listFor, emptySet()).orEmpty()
+                assertTrue(steps.isNotEmpty())
+                for (step in steps) {
+                    val action = AgentModelPanel.modesAction(step)
+                    assertNull(action.queue)
+                    assertNull(action.cancelQueuedModel)
+                }
+            }
+            assertEquals(2 * 2 * 2, server.requestCount)
+        }
+    }
+
+    @Test fun modelQueueCapabilityAndPendingModelDecodeTolerantly() {
+        val old = JsonCodec.decodeFromString<Session>("""{"machine_id":"m","session_id":"s1"}""")
+        assertNull(old.capabilities?.modelQueue)
+        assertNull(old.pendingModel)
+        val enabled = JsonCodec.decodeFromString<Session>(
+            """{"machine_id":"m","session_id":"s1","capabilities":{"model_queue":true,"future":1},
+                "pending_model":{"model":"haiku","effort":"low","at":"2026-12-29T10:00:00Z","error":"","future":2}}""")
+        assertEquals(true, enabled.capabilities?.modelQueue)
+        assertEquals(QueuedModel("haiku", "low", "2026-12-29T10:00:00Z", null), enabled.pendingModel)
+        val disabled = JsonCodec.decodeFromString<Session>(
+            """{"machine_id":"m","session_id":"s1","capabilities":{"model_queue":false},"pending_model":{"model":"sonnet","error":"model unavailable"}}""")
+        assertEquals(false, disabled.capabilities?.modelQueue)
+        assertEquals(QueuedModel("sonnet", null, null, "model unavailable"), disabled.pendingModel)
+        // Malformed optional fields drop alone; unknown fields are ignored; a blank model drops the whole pending pick.
+        val malformed = JsonCodec.decodeFromString<Session>(
+            """{"machine_id":"m","session_id":"s1","pending_model":{"model":" haiku ","effort":12,"at":"not-a-time","error":true,"extra":[]}}""")
+        assertEquals(QueuedModel("haiku", null, null, null), malformed.pendingModel)
+        for (raw in listOf("""{"model":"  "}""", """{"model":7,"error":"x"}""", "{}", "null")) {
+            assertNull("blank or invalid pending_model: $raw",
+                JsonCodec.decodeFromString<Session>("""{"machine_id":"m","session_id":"s1","pending_model":$raw}""").pendingModel)
+        }
+        val trimmed = JsonCodec.decodeFromString<Session>(
+            """{"machine_id":"m","session_id":"s1","pending_model":{"model":" haiku ","effort":" low ","error":"  "}}""")
+        assertEquals(QueuedModel("haiku", "low", null, null), trimmed.pendingModel)
     }
 }

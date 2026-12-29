@@ -14,7 +14,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/acceptlanding"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -33,11 +35,11 @@ func (s *Service) noteAlreadyHandled(c context.Context, m string, l i18n.Lang, i
 // conclusionQuestion handles discussion on a conclusion. A displayed option or bare confirmation continues through the reply path, as do answers in the owner's own words to a recurring check. Discussion goes to the supervisor and leaves the card, its deadline and the task's decisions untouched.
 func (s *Service) conclusionQuestion(ctx context.Context, ev *botcard.MessageEvent, content *botcard.Content, features FeishuFeatures) bool {
 	msg := ev.Message
-	id, earlier := s.acceptFor(msg.ParentID, msg.RootID)
+	id, earlier := s.accept.CardTask(msg.ParentID, msg.RootID)
 	if id == "" || earlier {
 		return false
 	}
-	ask, _ := s.askCopy(id)
+	ask, _ := s.accept.Ask(id)
 	text := strings.TrimSpace(content.Text)
 	if !ask.Conclusion || text == "" {
 		return false
@@ -45,14 +47,14 @@ func (s *Service) conclusionQuestion(ctx context.Context, ev *botcard.MessageEve
 	todo, ok := s.todoNow(id)
 	literal := unquoteOption(text)
 	question := strings.ContainsAny(text, "?？") // i18n-ignore: question marks in the owner's reply, never shown
-	if ask.manualTerminalAnswer(text, todo.Agents) && (!question || literal == ask.Recommend || slices.ContainsFunc(ask.Options, func(o DecisionOption) bool { return o.Label == literal })) {
+	if manualTerminalAnswer(&ask, text, todo.Agents) && (!question || literal == ask.Recommend || slices.ContainsFunc(ask.Options, func(o DecisionOption) bool { return o.Label == literal })) {
 		return false // acceptReply refuses the option; a question must repeat the displayed label verbatim
 	}
 	if !question {
-		if passWords.MatchString(text) && (!decideAsk(&ask) || ask.Recommend != "") {
+		if passWords.MatchString(text) && (!ask.IsDecision() || ask.Recommend != "") {
 			return false
 		}
-		if decideAsk(&ask) {
+		if ask.IsDecision() {
 			if option := exactDecisionOption(text, ask.Options); option != "" {
 				content.Text = option
 				return false
@@ -92,7 +94,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 	// This is an explicit owner reply to a card, including OK/pass words and option text. Mark every branch once;
 	// automatic deadline/default paths never call acceptReply (#24559).
 	ctx = withOwnerDecisionAnswer(ctx)
-	id, earlier := s.acceptFor(ids...)
+	id, earlier := s.accept.CardTask(ids...)
 	if id == "" {
 		return false
 	}
@@ -112,36 +114,36 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		return true
 	}
 	t, ok := s.todoNow(id)
-	ask, _ := s.askCopy(id)
+	ask, _ := s.accept.Ask(id)
 	card := slices.IndexFunc(ids, func(mid string) bool { return mid != "" && slices.Contains(ask.Messages, mid) })
 	if card < 0 {
 		s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
 		return true
 	}
-	if decideAsk(&ask) && !ask.AcceptedAt.IsZero() { // taken, or its review moved on: over
+	if ask.IsDecision() && !ask.AcceptedAt.IsZero() { // taken, or its review moved on: over
 		s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
 		return true
 	}
-	if decideAsk(&ask) && (!ask.RecheckAt.IsZero() || ok && ownerDecisionReturned(t.Supervision)) {
+	if ask.IsDecision() && (!ask.RecheckAt.IsZero() || ok && ownerDecisionReturned(t.Supervision)) {
 		s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
 		return true
 	}
-	if findingDropCard(ask.Reason, ask.Options) && ask.OutsideID == "" {
+	if ask.IsFindingDrop() && ask.OutsideID == "" {
 		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(errFindingDropOwnerRequired, l))
 		return true
 	}
 	// "OK" to a decision with nothing recommended takes nothing: it is their answer, and goes on as one.
-	if passWords.MatchString(text) && !(decideAsk(&ask) && ask.Recommend == "") {
+	if passWords.MatchString(text) && !(ask.IsDecision() && ask.Recommend == "") {
 		// Approval on a pre-reopen card is answered but neither accepts nor reopens; a gone todo keeps old behavior.
 		if ok {
-			if a, _ := s.acceptAskLocked(id); a != nil && acceptAskStale(a, t) { // acceptFor read the asks
+			if a, asks := s.accept.Ask(id); asks && a.Stale(taskFacts(t)) { // CardTask read the asks
 				s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
 				return true
 			}
 		}
 		// Free-text pass words ("ok"/"好的"/thumbs-up) do not inspect a button's
 		// outbound preview; fail closed and never mint a composite one-shot grant.
-		if result, err := s.acceptTry(ownerPassContext(s, withoutCompositeOneShot(ctx), id, ids[card], ""), id, ids[card]); errors.Is(err, errAcceptStore) {
+		if result, err := s.acceptTry(ownerPassContext(s, withoutCompositeOneShot(ctx), id, ids[card], ""), id, ids[card]); errors.Is(err, acceptance.ErrStore) {
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
 		} else if errors.Is(err, errAcceptDeliveryHost) || errors.Is(err, errAcceptDeliveryQuery) {
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(err, l))
@@ -159,12 +161,12 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		}
 		return true
 	}
-	if decideAsk(&ask) && ask.Check != "" {
+	if ask.IsDecision() && ask.Check != "" {
 		if option := exactDecisionOption(text, ask.Options); option != "" {
 			// Chat-text option replies do not inspect a card's outbound preview; fail closed.
 			result, err := s.chooseOption(withoutCompositeOneShot(ctx), id, ask.AskedAt.UTC().Format(timeKeyLayout), option)
 			switch {
-			case errors.Is(err, errAcceptStore):
+			case errors.Is(err, acceptance.ErrStore):
 				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
 			case err != nil:
 				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.accept_not_taken", i18n.Args{"error": clip(oneLine(i18n.Localize(err, l)), 120)}))
@@ -180,10 +182,10 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		}
 	}
 	// The shared text path locks the task and records replies that need no Agent relay.
-	if decideAsk(&ask) && (ask.OutsideID != "" || ask.Check != "") {
+	if ask.IsDecision() && (ask.OutsideID != "" || ask.Check != "") {
 		result, err := s.answerDecisionText(ctx, id, ask.AskedAt.UTC().Format(timeKeyLayout), text)
 		switch {
-		case errors.Is(err, errAcceptStore):
+		case errors.Is(err, acceptance.ErrStore):
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "http-status.unavailable"))
 		case err != nil:
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.accept_not_taken", i18n.Args{"error": clip(oneLine(i18n.Localize(err, l)), 120)}))
@@ -197,33 +199,33 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		}
 		return true
 	}
-	s.reviewDismissals.actions.acquire(id)
+	turn := s.accept.BeginTurn(id)
 	t, ok = s.todoNow(id)
 	if !ok {
-		s.reviewDismissals.actions.release(id)
+		turn.End()
 		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.accept_gone"))
 		return true
 	}
-	current, present := s.askCopy(id)
-	if !present || !current.AskedAt.Equal(ask.AskedAt) || acceptAskStale(&current, t) ||
-		decideAsk(&current) && (!current.AcceptedAt.IsZero() || acceptAskEnded(&current, t) || !current.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision)) {
-		s.reviewDismissals.actions.release(id)
+	current, present := s.accept.Ask(id)
+	if !present || !current.AskedAt.Equal(ask.AskedAt) || current.Stale(taskFacts(t)) ||
+		current.IsDecision() && (!current.AcceptedAt.IsZero() || current.Ended(taskFacts(t), "") || !current.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision)) {
+		turn.End()
 		s.noteAlreadyHandled(ctx, messageID, l, id, ids...)
 		return true
 	}
-	if decideAsk(&current) {
+	if current.IsDecision() {
 		err := s.checkDecisionID(ctx, id, current)
 		if err == nil {
 			err = s.requireUnrecordedDecision(ctx, id, current.AskedAt)
 		}
 		if err != nil {
-			s.reviewDismissals.actions.release(id)
+			turn.End()
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.Localize(err, l))
 			return true
 		}
 	}
-	if current.manualTerminalAnswer(text, t.Agents) {
-		s.reviewDismissals.actions.release(id)
+	if manualTerminalAnswer(&current, text, t.Agents) {
+		turn.End()
 		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.manual_terminal_resume"))
 		return true
 	}
@@ -233,13 +235,13 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 	// pipeline or feed write retryable in the same acceptance round without duplicating any of them.
 	question, msg := i18n.T(l, "assistant-reports.accept_question"), i18n.T(l, "assistant-reports.accept_to_agent", i18n.Args{"feedback": text})
 	switch {
-	case decideAsk(&ask):
+	case ask.IsDecision():
 		question = cmp.Or(ask.Reason, i18n.T(l, "assistant-reports.verdict_decide"))
 		msg = i18n.T(l, "assistant-reports.verdict_decided_to_agent", i18n.Args{"question": cmp.Or(ask.Headline, ask.Reason), "decision": text})
 	case ask.Conclusion:
 		msg = i18n.T(l, "assistant-reports.verdict_to_agent", i18n.Args{"feedback": text})
 	}
-	feedback := pendingUserCheckFeedback(&current)
+	feedback := current.PendingFeedback()
 	if feedback != nil {
 		text = feedback.Text
 	}
@@ -250,7 +252,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		if feedback == nil && t.Supervision.state(t) == reviewUserCheck {
 			rerouted, reopenErr = s.preflightUserCheckFeedbackPipeline(ctx, t, text, now)
 			if reopenErr == nil && rerouted {
-				feedback, reopenErr = s.beginUserCheckFeedbackRound(ctx, id, current, text, msg, routedRelay, text, now)
+				feedback, reopenErr = s.accept.BeginFeedback(ctx, id, current.AskedAt, acceptfeedback.Round{At: now.UTC(), Text: text, FeedText: msg, Relay: routedRelay, Answer: text})
 			}
 		}
 		if reopenErr == nil && feedback != nil {
@@ -260,10 +262,10 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 			reopenErr = s.reopenTodo(ctx, id)
 		}
 	}
-	if decideAsk(&current) {
-		defer s.reviewDismissals.actions.release(id)
+	if current.IsDecision() {
+		defer turn.End()
 	} else {
-		s.reviewDismissals.actions.release(id)
+		turn.End()
 	}
 	if reopenErr != nil {
 		s.logf("task %s: acceptance reopen: %v", id, reopenErr)
@@ -272,21 +274,21 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		return true
 	}
 	row := db.TodoDecisionRow{TodoID: id, Question: question, Choice: decisionText(text), Source: db.DecisionManual, SourceMessage: "feishu-" + messageID}
-	if decideAsk(&ask) {
-		s.deadlineAnswered(ctx, id, ask.AskedAt)
+	if ask.IsDecision() {
+		s.accept.AnsweredElsewhere(ctx, id, ask.AskedAt)
 	}
 	note := i18n.T(l, "assistant-reports.accept_sent")
-	if decideAsk(&ask) && !rerouted {
+	if ask.IsDecision() && !rerouted {
 		// Preserve the chat message as the source and the wrapped relay as the
 		// only payload. Reuse the card's durable handoff before acknowledging it.
 		result, _, err := s.takeRecordedDecisionAnswer(withOwnerDecisionAnswer(withoutCompositeOneShot(ctx)), id, t, &ask, row, msg, row.Choice)
 		switch {
-		case errors.Is(err, errAcceptStore):
+		case errors.Is(err, acceptance.ErrStore):
 			note = i18n.T(l, "http-status.unavailable")
 		case err != nil:
 			note = i18n.T(l, "assistant-reports.accept_not_sent", i18n.Args{"error": decisionNotDeliveredReason(err, l)})
 		case result.delivery == decisionAnswerPending:
-			if cur, ok := s.askCopy(id); ok {
+			if cur, ok := s.accept.Ask(id); ok {
 				note = acceptedNote(l, &cur)
 			}
 		case result.undelivered != nil:
@@ -304,11 +306,11 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		var err error
 		if !rerouted {
 			_, err = s.relayToTask(ctx, t.Origin, id, msg, text, nil)
-		} else if decideAsk(&ask) {
+		} else if ask.IsDecision() {
 			err = s.userDecided(ctx, id, ask.AskedAt)
 		}
 		if err == nil {
-			err = s.answeredInWordsErr(ctx, id, ask.AskedAt)
+			err = s.answeredInWords(ctx, id, ask.AskedAt)
 		}
 		if err != nil {
 			s.logf("task %s: acceptance answer: %v", id, err)
@@ -319,33 +321,8 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 	return true
 }
 
-// beginUserCheckFeedbackRound persists the round's feedback intent before reopening the task or writing the pipeline.
-func (s *Service) beginUserCheckFeedbackRound(ctx context.Context, id string, ask acceptAsk, text, feedText, relay, answer string, now time.Time) (*acceptFeedbackRound, error) {
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(ctx) {
-		return nil, errAcceptStore
-	}
-	a := b.asks[id]
-	if a == nil || !a.AskedAt.Equal(ask.AskedAt) {
-		return nil, errors.New("the verification round changed; the feedback was not sent")
-	}
-	if pending := pendingUserCheckFeedback(a); pending != nil {
-		return pending, nil
-	}
-	round := &acceptFeedbackRound{AskedAt: a.AskedAt, At: now.UTC(), Text: text, FeedText: feedText, Relay: relay, Answer: answer}
-	a.Feedback = round
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		a.Feedback = nil
-		return nil, fmt.Errorf("%w: %w", errAcceptStore, err)
-	}
-	out := *round
-	return &out, nil
-}
-
 // resumeUserCheckFeedbackRound recovers one persisted owner feedback round: reopen the task, apply the pipeline rework under the round's operation key (or recognize it already applied), then append its feed item once.
-func (s *Service) resumeUserCheckFeedbackRound(ctx context.Context, t Todo, conversation string, round acceptFeedbackRound) (FeedItem, error) {
+func (s *Service) resumeUserCheckFeedbackRound(ctx context.Context, t Todo, conversation string, round acceptfeedback.Round) (FeedItem, error) {
 	key := acceptfeedback.Key(t.ID, round.AskedAt)
 	rerouted, err := s.preflightUserCheckFeedbackPipelineRequest(ctx, t, round.Text, key, round.At)
 	if err != nil {
@@ -371,24 +348,7 @@ func (s *Service) resumeUserCheckFeedbackRound(ctx context.Context, t Todo, conv
 	return s.appendUserCheckFeedbackFeedOnce(ctx, conversation, t.ID, round, key)
 }
 
-// finishUserCheckFeedbackRound clears the persisted feedback marker once the round's pipeline rework, feed and delivery completed, so the reopened task's old verification card becomes stale again.
-func (s *Service) finishUserCheckFeedbackRound(ctx context.Context, id string, askedAt time.Time) error {
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	a := b.asks[id]
-	if a == nil || !a.AskedAt.Equal(askedAt) || a.Feedback == nil {
-		return nil
-	}
-	previous := a.Feedback
-	a.Feedback = nil
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		a.Feedback = previous
-		return fmt.Errorf("%w: %w", errAcceptStore, err)
-	}
-	return nil
-}
-func (s *Service) appendUserCheckFeedbackFeedOnce(ctx context.Context, conversation, todoID string, round acceptFeedbackRound, key string) (FeedItem, error) {
+func (s *Service) appendUserCheckFeedbackFeedOnce(ctx context.Context, conversation, todoID string, round acceptfeedback.Round, key string) (FeedItem, error) {
 	if conversation == "" {
 		return FeedItem{}, nil
 	}
@@ -411,37 +371,16 @@ func (s *Service) appendUserCheckFeedbackFeedOnce(ctx context.Context, conversat
 	return FeedItem{ID: id, Conversation: conversation, At: round.At.UTC(), Kind: feedRouted, Ref: todoID, Body: raw}, nil
 }
 
-// answeredInWordsErr is answeredInWords returning a failed acceptance save, restoring the ask in memory so the same round can retry. It clears the round's feedback marker together with the ask.
-func (s *Service) answeredInWordsErr(ctx context.Context, id string, askedAt time.Time) error {
-	b := &s.accept
-	b.mu.Lock()
-	a := b.asks[id]
-	if a == nil || !a.AskedAt.Equal(askedAt) {
-		b.mu.Unlock()
-		return nil
+// answeredInWords ends the round asked at once the owner's words reached the task.
+func (s *Service) answeredInWords(ctx context.Context, id string, askedAt time.Time) error {
+	ended, decision, err := s.accept.AnsweredInWords(ctx, id, askedAt)
+	if ended {
+		s.askChanged(ctx) // answered: no longer held for a briefing
 	}
-	decision := decideAsk(a)
-	previousAccepted := a.AcceptedAt
-	if decision {
-		a.AcceptedAt = time.Now().UTC()
-	} else {
-		delete(b.asks, id)
-	}
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		if decision {
-			a.AcceptedAt = previousAccepted
-		} else {
-			b.asks[id] = a
-		}
-		b.mu.Unlock()
-		return fmt.Errorf("%w: %w", errAcceptStore, err)
-	}
-	b.mu.Unlock()
-	s.askChanged(ctx) // answered: no longer held for a briefing
 	if decision {
 		s.todoPushOver(id) // answered: its next push may ring
 	}
-	return nil
+	return err
 }
 
 // acceptResult is what came of one accept operation. The zero value means the round was not taken. undelivered is
@@ -462,7 +401,7 @@ func (s *Service) decisionNotDelivered(ctx context.Context, id string, askedAt t
 		return acceptResult{}, err
 	}
 	if !s.handUndeliveredDecision(ctx, id, askedAt, choice, cause) {
-		return acceptResult{}, errAcceptStore
+		return acceptResult{}, acceptance.ErrStore
 	}
 	return acceptResult{taken: true, undelivered: cause}, nil
 }
@@ -521,25 +460,16 @@ func (s *Service) handoffSuppressedOrTold(ctx context.Context, g superviseSignal
 	return err == nil && ok && history[key].Key == "" && history[key].Hash == hash
 }
 
-// acceptTry marks task id verified; result.taken is false when already handled, never asked, or asked before the latest card-less ask (NoCard) can be accepted too, from the web app. card is the message pressed ("" from a reply, which acceptFor already matched, from the web app, or when Feishu does not say): a card that is not this round's (an earlier round's, once the next one has its own) accepts nothing (#4853). A decision (a conclusion that needs the owner) is accepted by taking the option it recommends, which goes to the task's agent (takeRecommendation); one with nothing recommended, or no longer waiting, takes nothing. The error is a decision's whose recommendation did not reach the task's agent, or errAcceptStore when the asks cannot be read or the acceptance cannot be saved: either way nothing was taken, the ask still waits, and the owner can try again.
+// acceptTry marks task id verified; result.taken is false when already handled, never asked, or asked before the latest card-less ask (NoCard) can be accepted too, from the web app. card is the message pressed ("" from a reply, which CardTask already matched, from the web app, or when Feishu does not say): a card that is not this round's (an earlier round's, once the next one has its own) accepts nothing (#4853). A decision (a conclusion that needs the owner) is accepted by taking the option it recommends, which goes to the task's agent (takeRecommendation); one with nothing recommended, or no longer waiting, takes nothing. The error is a decision's whose recommendation did not reach the task's agent, or acceptance.ErrStore when the asks cannot be read or the acceptance cannot be saved: either way nothing was taken, the ask still waits, and the owner can try again.
 func (s *Service) acceptTry(ctx context.Context, id, card string) (acceptResult, error) {
 	return s.acceptTryAs(ctx, id, card, false)
 }
 
 // acceptTryAs is acceptTry; byDefault: nobody answered decision id by its deadline and the hub takes its recommendation (sweepTaskDeadlines), which only a reversible decision past its deadline allows.
 func (s *Service) acceptTryAs(ctx context.Context, id, card string, byDefault bool) (acceptResult, error) {
-	s.reviewDismissals.actions.acquire(id)
-	defer s.reviewDismissals.actions.release(id)
+	turn := s.accept.BeginTurn(id)
+	defer turn.End()
 	return s.acceptTryAsDismissalLocked(ctx, id, card, time.Time{}, byDefault)
-}
-
-// ownerPassPending follows this round's durable owner Pass through completion, ledger and verification writes.
-func ownerPassPending(a *acceptAsk, t Todo) bool {
-	return a != nil && !a.AskedAt.IsZero() && !a.AcceptedAt.IsZero() &&
-		!decideAsk(a) && !a.Conclusion && !a.ByAssistant && !a.BySupervisor &&
-		userCheckAsked(t) && !acceptAskStale(a, t) &&
-		(t.Supervision.State == reviewUserCheck ||
-			t.Supervision.State == reviewAccepted && t.DoneAt != nil && !t.stageVerified)
 }
 
 // acceptTryAsDismissalLocked holds only this task's action lock across its send, not the book mutex.
@@ -547,303 +477,214 @@ func (s *Service) acceptTryAsDismissalLocked(ctx context.Context, id, card strin
 	result, err := s.applyAcceptanceLocked(ctx, id, card, askedAt, byDefault)
 	if errors.Is(err, db.ErrTodoDeliveryChanged) || errors.Is(err, db.ErrTodoRepositoryRevision) {
 		if retryErr := s.requestAcceptanceRecheck(ctx, id); retryErr != nil {
-			return acceptResult{}, fmt.Errorf("%w: request acceptance recheck: %v", errAcceptStore, retryErr)
+			return acceptResult{}, fmt.Errorf("%w: request acceptance recheck: %v", acceptance.ErrStore, retryErr)
 		}
 	}
 	return result, err
 }
 func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, askedAt time.Time, byDefault bool) (acceptResult, error) {
 	if !byDefault && !askedAt.IsZero() {
-		if asked := askedAt.Format(timeKeyLayout); asked != "" {
-			if result, found, err := s.replayDecisionAnswer(ctx, id, asked, ""); found {
-				return result, err
-			}
+		if result, found, err := s.replayDecisionAnswer(ctx, id, askedAt.Format(timeKeyLayout), ""); found {
+			return result, err
 		}
 	}
-	t, todoOK, loadErr := s.todo(ctx, id)
+	t, _, loadErr := s.todo(ctx, id)
 	if loadErr != nil {
-		return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, loadErr)
+		return acceptResult{}, fmt.Errorf("%w: %w", acceptance.ErrStore, loadErr)
 	}
-	if todoOK && byDefault { // Hidden is not answered: no default is taken for a dismissed round
-		if dismissed, err := s.decisionDismissed(ctx, t); err != nil || dismissed {
+	if byDefault { // Hidden is not answered: no default is taken for a dismissed round
+		if dismissed, err := s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t)); err != nil || dismissed {
 			return acceptResult{}, err
 		}
 	}
 	// A finding can refer to another card from the same acceptance book.
 	var findingErr error
-	if todoOK && t.Supervision != nil && (t.Supervision.State == reviewUserCheck ||
+	if t.Supervision != nil && (t.Supervision.State == reviewUserCheck ||
 		t.Supervision.State == reviewAccepted && t.DoneAt != nil && !t.stageVerified) {
 		findingErr = s.investigationCloseError(ctx, t)
 	}
-	b := &s.accept
-	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
-		b.mu.Unlock()
-		return acceptResult{}, errAcceptStore
+	a, ok, err := s.accept.Passable(ctx, id, askedAt, card, byDefault, taskFacts(t))
+	if err != nil || !ok {
+		return acceptResult{}, err
 	}
-	a, ok := b.asks[id]
-	findingDrop := a != nil && findingDropCard(a.Reason, a.Options)
-	resumeOwnerPass := ok && todoOK && ownerPassPending(a, t)
-	ownerCheck := todoOK && t.Supervision != nil && (t.Supervision.State == reviewUserCheck || resumeOwnerPass)
-	if !ok || a.AskedAt.IsZero() || !askedAt.IsZero() && !a.AskedAt.Equal(askedAt) ||
-		!a.AcceptedAt.IsZero() && !resumeOwnerPass || (todoOK && acceptAskStale(a, t)) || (card != "" && card != a.MessageID && !slices.Contains(a.Messages, card)) ||
-		decideAsk(a) && (a.Recommend == "" || todoOK && acceptAskEnded(a, t) || !a.RecheckAt.IsZero() || todoOK && ownerDecisionReturned(t.Supervision)) ||
-		byDefault && (findingDrop || grantsByPress(a.Options, a.Recommend) || !(decideAsk(a) && a.Reversible && !a.Deadline.IsZero() && a.DueAt.IsZero() && !time.Now().Before(a.Deadline))) {
-		b.mu.Unlock()
-		return acceptResult{}, nil
+	verifying := func() bool {
+		return t.Supervision != nil && (t.Supervision.State == reviewUserCheck || a.PassPending(taskFacts(t)))
+	}
+	ownerCheck := func() bool { return verifying() && !a.Conclusion } // the owner's Pass is what accepts the task
+	deliverable := func() *TaskReview {                               // the delivery the Pass is for; nil: it cannot be passed as it is
+		if r := ownerDeliveryReview(t.Supervision); r != nil && !r.Cannot && a.Outcome != acceptance.OutcomeCannot && r.DeliveryRecheck == nil {
+			return r
+		}
+		return nil
 	}
 	var delivery *reviewDelivery
-	if ownerCheck && !decideAsk(a) && !a.Conclusion && t.DoneAt == nil {
-		review := ownerDeliveryReview(t.Supervision)
-		if review == nil || review.Cannot || a.Outcome == outcomeCannot || review.DeliveryRecheck != nil {
-			b.mu.Unlock()
+	if ownerCheck() && t.DoneAt == nil {
+		review := deliverable()
+		if review == nil {
 			return acceptResult{}, db.ErrTodoDeliveryChanged
 		}
-		askedSnapshot := a.AskedAt
-		reviewAt := review.At
-		savedDelivery := review.VerifiedDelivery
-		b.mu.Unlock()
-		resolved, resolveErr := s.resolveOwnerPassDelivery(ctx, t, savedDelivery)
-		if resolveErr != nil {
-			return acceptResult{}, resolveErr
+		if delivery, err = s.resolveOwnerPassDelivery(ctx, t, review.VerifiedDelivery); err != nil {
+			return acceptResult{}, err
 		}
-		t, todoOK = s.todoNow(id)
-		b.mu.Lock()
-		if !s.loadAcceptLocked(ctx) {
-			b.mu.Unlock()
-			return acceptResult{}, errAcceptStore
+		t, _ = s.todoNow(id)
+		if a, ok, err = s.accept.Passable(ctx, id, a.AskedAt, card, byDefault, taskFacts(t)); err != nil || !ok {
+			return acceptResult{}, err
 		}
-		a, ok = b.asks[id]
-		resumeOwnerPass = ok && todoOK && ownerPassPending(a, t)
-		ownerCheck = todoOK && t.Supervision != nil && (t.Supervision.State == reviewUserCheck || resumeOwnerPass)
-		if !ok || !a.AskedAt.Equal(askedSnapshot) ||
-			!a.AcceptedAt.IsZero() && !resumeOwnerPass || (todoOK && acceptAskStale(a, t)) ||
-			(card != "" && card != a.MessageID && !slices.Contains(a.Messages, card)) {
-			b.mu.Unlock()
-			return acceptResult{}, nil
-		}
-		if ownerCheck && !decideAsk(a) && !a.Conclusion && t.DoneAt == nil {
-			curReview := ownerDeliveryReview(t.Supervision)
-			if curReview == nil || !curReview.At.Equal(reviewAt) || curReview.Cannot || a.Outcome == outcomeCannot || curReview.DeliveryRecheck != nil {
-				b.mu.Unlock()
+		if ownerCheck() && t.DoneAt == nil {
+			if now := deliverable(); now == nil || !now.At.Equal(review.At) {
 				return acceptResult{}, db.ErrTodoDeliveryChanged
 			}
 		}
-		delivery = resolved
 	}
-	if findingErr != nil && ownerCheck && !decideAsk(a) && !a.Conclusion {
-		b.mu.Unlock()
+	if findingErr != nil && ownerCheck() {
 		if !byDefault {
 			s.notifySupervisorInvestigationReviewBlocked(ctx, t, findingErr)
 		}
 		return acceptResult{}, findingErr
 	}
-	completeDismissal := func() {}
 	if a.OutsideID != "" {
-		asked := a.AskedAt.UTC().Format(timeKeyLayout)
-		recommend := a.Recommend
-		b.mu.Unlock()
-		return s.answerOutside(ctx, id, asked, outsideAnswer{Option: recommend}, byDefault)
+		return s.answerOutside(ctx, id, a.AskedAt.UTC().Format(timeKeyLayout), assistantwire.OutsideDecisionAnswer{Option: a.Recommend}, byDefault)
 	}
-	if decideAsk(a) {
-		if err := s.checkDecisionID(ctx, id, *a); err != nil {
-			b.mu.Unlock()
+	if a.IsDecision() {
+		if err := s.checkDecisionID(ctx, id, a); err != nil {
 			return acceptResult{}, err
 		}
 	}
-	if a.manualTerminalRecommendation(t.Agents) {
-		b.mu.Unlock()
+	if manualTerminalRecommendation(&a, t.Agents) {
 		return acceptResult{}, i18n.Err("assistant-reports.manual_terminal_resume")
 	}
-	if findingDrop && decideAsk(a) {
-		cp := *a
-		b.mu.Unlock()
-		if !todoOK {
+	if a.IsDecision() && a.IsFindingDrop() {
+		if t.ID == "" {
 			return acceptResult{}, db.ErrTodoNotFound
 		}
 		leadsTo := ""
-		if option := slices.IndexFunc(cp.Options, func(o DecisionOption) bool { return o.Label == cp.Recommend }); option >= 0 {
-			leadsTo = fullOptionLeadsTo(&cp, option)
+		if option := slices.IndexFunc(a.Options, func(o DecisionOption) bool { return o.Label == a.Recommend }); option >= 0 {
+			leadsTo = fullOptionLeadsTo(&a, option)
 		}
-		return s.settleFindingDrop(ctx, t, &cp, cp.Recommend, leadsTo)
+		return s.settleFindingDrop(ctx, t, &a, a.Recommend, leadsTo)
 	}
-	if ownerCheck && !resumeOwnerPass {
-		if work := s.unconfirmedTaskClose(ctx, t); work != nil {
-			b.mu.Unlock()
-			return acceptResult{}, errCloseNotConfirmed
-		}
-	}
-	if resumeOwnerPass {
+	if a.PassPending(taskFacts(t)) {
 		// The accepted ask already records the owner's approval. Recovery may
 		// finish its partial write without issuing a second confirmation.
 		ctx = context.WithValue(ctx, ownerCloseKey{}, ownerCloseConfirmation{todo: t.ID, reopened: t.ReopenedAt, recovering: true})
+	} else if verifying() && s.unconfirmedTaskClose(ctx, t) != nil {
+		return acceptResult{}, errCloseNotConfirmed
 	}
-	if todoOK && !byDefault {
-		var err error
-		completeDismissal, err = s.prepareDismissalForAnswer(ctx, t)
-		if err != nil {
-			b.mu.Unlock()
+	completeDismissal := func() {}
+	if !byDefault {
+		if completeDismissal, err = s.dismissals.Answering(ctx, t.ID, currentDecisionReview(t)); err != nil {
 			return acceptResult{}, err
 		}
 	}
-	if !decideAsk(a) {
-		previousDueAt, previousAcceptedAt := a.DueAt, a.AcceptedAt
-		if a.AcceptedAt.IsZero() {
-			a.AcceptedAt = time.Now().UTC()
-		}
-		if byDefault {
-			a.ByDefault, a.DueAt = true, a.AcceptedAt
-		}
-		if !resumeOwnerPass {
-			if err := s.saveAcceptErrLocked(ctx); err != nil {
-				// Kept only in memory, it would wait again after a restart: not accepted, and nothing that follows one runs.
-				a.AcceptedAt, a.ByDefault, a.DueAt = previousAcceptedAt, false, previousDueAt
-				b.mu.Unlock()
-				s.logf("task %s: acceptance: save: %v", id, err)
-				return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, err)
-			}
-		}
-		cp := *a
-		b.mu.Unlock()
-		s.askChanged(ctx) // it no longer waits
-		if !cp.Conclusion {
-			if ownerCheck {
-				closed := false
-				if t.DoneAt == nil {
-					close := &taskReviewClose{reason: acceptedNote(s.botLang(ctx), &cp), accepted: true,
-						expected: delivery.guard(db.TodoReviewGuard{OwnerPassAt: &cp.AskedAt})}
-					err := s.checkLocalDelivery(ctx, id, delivery)
-					if err == nil {
-						var row *db.TodoRow
-						row, err = s.commitReviewedTodo(ctx, id, close, nil, true)
-						closed = row != nil
-					}
-					if err != nil {
-						s.logf("task %s: owner verification: commit reviewed todo: %v", id, err)
-						b.mu.Lock()
-						if a := b.asks[id]; a != nil && a.AskedAt.Equal(cp.AskedAt) {
-							a.AcceptedAt = previousAcceptedAt
-							s.saveAcceptLocked(ctx)
-						}
-						b.mu.Unlock()
-						s.askChanged(ctx)
-						if isInvestigationGuardError(err) {
-							if !byDefault {
-								if cur, ok := s.todoNow(id); ok {
-									s.notifySupervisorInvestigationReviewBlocked(ctx, cur, err)
-								}
-							}
-							return acceptResult{}, err
-						}
-						return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, err)
-					}
-				} else if cur, ok := s.todoNow(id); ok {
-					if err := s.investigationCloseError(ctx, cur); err != nil {
-						if !resumeOwnerPass {
-							b.mu.Lock()
-							if a := b.asks[id]; a != nil && a.AskedAt.Equal(cp.AskedAt) {
-								a.AcceptedAt = previousAcceptedAt
-								s.saveAcceptLocked(ctx)
-							}
-							b.mu.Unlock()
-							s.askChanged(ctx)
-						}
-						return acceptResult{}, err
-					}
-				}
-				v, changed, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
-					if v.State != reviewUserCheck {
-						return false
-					}
-					v.State = reviewAccepted
-					return true
-				})
-				if err != nil {
-					s.logf("task %s: owner verification: %v", id, err)
-					return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, err)
-				}
-				if cur, ok := s.todoNow(id); ok {
-					if pipelineErr := s.syncOwnerPassPipeline(ctx, cur); pipelineErr != nil {
-						s.logf("task %s: owner Pass collaboration pipeline: %v", id, pipelineErr)
-						s.askChanged(ctx)
-						return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, pipelineErr)
-					}
-				}
-				if closed || changed {
-					s.taskReviewed(ctx, v.Supervisor, id, reviewAccepted, "", v)
-					// The owner's Pass is the acceptance task_review(user_check) deferred: the terminal cleanup the owner
-					// opted into at Start follows it, under the same checks as a direct acceptance (#16948).
-					s.goFinishTaskTerminal(ctx, t)
-				}
-			}
-			completeDismissal()
-			if !ownerCheck || !t.stageVerified {
-				s.taskVerified(ctx, id, cp)
-			}
-			return acceptSucceeded(), nil
-		}
-		// Seen: the review already closed the task and told where it came from; "verified" is for deployed work.
-		completeDismissal()
-		s.updateAskCards(ctx, id, cp)
-		return acceptSucceeded(), nil
+	if a.IsDecision() {
+		return s.takeDecision(ctx, id, t, a, byDefault, completeDismissal)
 	}
+	return s.passRound(ctx, id, t, a, ownerCheck(), delivery, completeDismissal)
+}
 
-	// Keep the open decision ask visible while takeRecommendation is in flight so clients never fall back to legacy
-	// missing-options copy during slow or ambiguous delivery; verify store writability and persist byDefault DueAt first.
-	previousDueAt := a.DueAt
-	if byDefault {
-		a.DueAt = time.Now().UTC()
+// takeDecision sends the recommendation of decision a of task id (t, as last read) and ends it once that is on its way. The decision stays
+// visible while it is sent, so that clients never fall back to legacy missing-options copy during a slow delivery.
+func (s *Service) takeDecision(ctx context.Context, id string, t Todo, a acceptance.Ask, byDefault bool, completeDismissal func()) (acceptResult, error) {
+	asked := a.AskedAt
+	a, ok, err := s.accept.Take(ctx, id, asked, byDefault, taskFacts(t))
+	if err != nil || !ok {
+		return acceptResult{}, err
 	}
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		// Kept only in memory, it would wait again after a restart: nothing is sent before the store write succeeds.
-		a.DueAt = previousDueAt
-		b.mu.Unlock()
-		s.logf("task %s: acceptance: save: %v", id, err)
-		return acceptResult{}, fmt.Errorf("%w: %w", errAcceptStore, err)
-	}
-	cp := *a
-	if byDefault {
-		cp.ByDefault = true
-	}
-	b.mu.Unlock()
-	result, err := s.takeRecommendation(ctx, id, cp)
+	result, err := s.takeRecommendation(ctx, id, a)
 	if err != nil {
-		// Not taken after all: keep the ask open so the owner can retry, and persist DueAt if the recommendation may be with the agent.
-		b.mu.Lock()
-		changed := byDefault
-		if cur := b.asks[id]; cur != nil && cur.AskedAt.Equal(cp.AskedAt) {
-			if !byDefault && !cur.Deadline.IsZero() && cur.DueAt.IsZero() && writeDelivered(err) != "none" {
-				cur.DueAt = time.Now().UTC()
-				s.saveAcceptLocked(ctx)
-				changed = true
-			}
-		}
-		b.mu.Unlock()
-		if changed {
+		// Not taken after all: the ask stays open for the owner to retry, without a default if it may be with the Agent.
+		if byDefault || writeDelivered(err) != "none" && s.accept.AnsweredElsewhere(ctx, id, asked) {
 			s.askChanged(ctx)
 		}
 		return acceptResult{}, err
 	}
-	b.mu.Lock()
-	if cur := b.asks[id]; cur != nil && cur.AskedAt.Equal(cp.AskedAt) {
-		if cur.AcceptedAt.IsZero() {
-			cur.AcceptedAt = time.Now().UTC()
-		}
-		if byDefault {
-			cur.ByDefault = true
-			if cur.DueAt.IsZero() {
-				cur.DueAt = cur.AcceptedAt
-			}
-		}
-		s.saveAcceptLocked(ctx)
-		cp = *cur
+	if taken, ok := s.accept.Taken(ctx, id, asked, byDefault); ok {
+		a = taken
 	}
-	b.mu.Unlock()
 	s.askChanged(ctx)
 	s.todoPushOver(id) // taken: its next push may ring
 	completeDismissal()
-	s.updateAskCards(ctx, id, cp)
+	s.updateAskCards(ctx, id, a)
 	return result, nil
+}
+
+// passRound accepts round a of task id, which is no decision and whose to-do t may be gone, and does what follows: for one the owner was to verify
+// (ownerCheck) the task closes on delivery, or its round waits again.
+func (s *Service) passRound(ctx context.Context, id string, t Todo, a acceptance.Ask, ownerCheck bool, delivery *reviewDelivery, completeDismissal func()) (acceptResult, error) {
+	before := a.AcceptedAt // before: set when an interrupted Pass is followed through
+	a, ok, err := s.accept.Pass(ctx, id, a.AskedAt, taskFacts(t))
+	if err != nil || !ok {
+		return acceptResult{}, err
+	}
+	s.askChanged(ctx) // it no longer waits
+	if a.Conclusion {
+		// Seen: the review already closed the task and told where it came from; "verified" is for deployed work.
+		completeDismissal()
+		s.updateAskCards(ctx, id, a)
+		return acceptSucceeded(), nil
+	}
+	if ownerCheck {
+		closed := false
+		if t.DoneAt == nil {
+			close := &taskReviewClose{reason: acceptedNote(s.botLang(ctx), &a), accepted: true,
+				expected: delivery.guard(db.TodoReviewGuard{OwnerPassAt: &a.AskedAt})}
+			err := s.checkLocalDelivery(ctx, id, delivery)
+			if err == nil {
+				var row *db.TodoRow
+				row, err = s.commitReviewedTodo(ctx, id, close, nil, true)
+				closed = row != nil
+			}
+			if err != nil {
+				s.logf("task %s: owner verification: commit reviewed todo: %v", id, err)
+				s.accept.TakePassBack(ctx, id, a.AskedAt, before)
+				s.askChanged(ctx)
+				if isInvestigationGuardError(err) {
+					if cur, ok := s.todoNow(id); ok {
+						s.notifySupervisorInvestigationReviewBlocked(ctx, cur, err)
+					}
+					return acceptResult{}, err
+				}
+				return acceptResult{}, fmt.Errorf("%w: %w", acceptance.ErrStore, err)
+			}
+		} else if cur, ok := s.todoNow(id); ok {
+			if err := s.investigationCloseError(ctx, cur); err != nil {
+				if before.IsZero() {
+					s.accept.TakePassBack(ctx, id, a.AskedAt, before)
+					s.askChanged(ctx)
+				}
+				return acceptResult{}, err
+			}
+		}
+		v, changed, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
+			if v.State != reviewUserCheck {
+				return false
+			}
+			v.State = reviewAccepted
+			return true
+		})
+		if err != nil {
+			s.logf("task %s: owner verification: %v", id, err)
+			return acceptResult{}, fmt.Errorf("%w: %w", acceptance.ErrStore, err)
+		}
+		if cur, ok := s.todoNow(id); ok {
+			if pipelineErr := s.syncOwnerPassPipeline(ctx, cur); pipelineErr != nil {
+				s.logf("task %s: owner Pass collaboration pipeline: %v", id, pipelineErr)
+				s.askChanged(ctx)
+				return acceptResult{}, fmt.Errorf("%w: %w", acceptance.ErrStore, pipelineErr)
+			}
+		}
+		if closed || changed {
+			s.taskReviewed(ctx, v.Supervisor, id, reviewAccepted, "", v)
+			// The owner's Pass is the acceptance task_review(user_check) deferred: the terminal cleanup the owner
+			// opted into at Start follows it, under the same checks as a direct acceptance (#16948).
+			s.goFinishTaskTerminal(ctx, t)
+		}
+	}
+	completeDismissal()
+	if !ownerCheck || !t.stageVerified {
+		s.taskVerified(ctx, id, a)
+	}
+	return acceptSucceeded(), nil
 }
 
 // syncOwnerPassPipeline completes an owner Pass's collaboration pipeline and returns any save failure, so the owner is never told the Pass succeeded before the pipeline accepted it. A retry of the same acceptance round reruns this idempotently.
@@ -856,7 +697,7 @@ func (s *Service) syncOwnerPassPipeline(ctx context.Context, t Todo) error {
 }
 
 // taskVerified is what follows deployed task id's "Please verify" a passed (by the owner or its supervisor): the task is verified, its todo's chat thread and where the request came from hear it, and its cards say so.
-func (s *Service) taskVerified(ctx context.Context, id string, a acceptAsk) {
+func (s *Service) taskVerified(ctx context.Context, id string, a acceptance.Ask) {
 	s.setTaskStageKind(ctx, id, "verify", "", "", true)
 	s.postThreadEvent(ctx, id, "", "", larkhost.ThreadEvent{Kind: larkhost.ThreadTodoAccepted}) // and the todo's chat thread
 	s.sourceReportSoon(id, sourceReportWait)                                                    // and where the request came from (todo_source.go)
@@ -865,13 +706,13 @@ func (s *Service) taskVerified(ctx context.Context, id string, a acceptAsk) {
 
 // redrawAskCards draws the cards of task id's round again as the round stands now.
 func (s *Service) redrawAskCards(ctx context.Context, id string) {
-	if a, ok := s.askCopy(id); ok {
+	if a, ok := s.accept.Ask(id); ok {
 		s.updateAskCards(ctx, id, a)
 	}
 }
 
 // updateAskCards redraws every card of task id's ask a as it is now and reports any failed update.
-func (s *Service) updateAskCards(ctx context.Context, id string, a acceptAsk) error {
+func (s *Service) updateAskCards(ctx context.Context, id string, a acceptance.Ask) error {
 	t, ok := s.todoNow(id)
 	if !ok {
 		return db.ErrTodoNotFound

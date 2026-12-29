@@ -108,7 +108,7 @@ func (rc entityReconCtx) itemExcludedLocked(b *inboxBook, it *InboxItem) bool {
 	if !rc.ok || it == nil || it.VisibilityExcluded {
 		return true
 	}
-	return rc.providerAllowed == nil || !rc.providerAllowed(it.Source) || inboxVisibilityWithMembersExcludedLocked(b, it, rc.visCfg)
+	return rc.providerAllowed == nil || !rc.providerAllowed(it.Source) || b.VisibilityWithMembersExcludedLocked(it, rc.visCfg)
 }
 
 func extractItemTerminalState(it *InboxItem) (assistantwire.ExternalRef, assistantwire.ExternalEntityState, bool) {
@@ -160,7 +160,7 @@ func (b *inboxBook) reconcileExternalEntityStateLocked(excludeIDs map[string]boo
 			it.Follow != nil && !isExtFollow && (it.Follow.CheckAt != nil || it.Follow.Due || it.Handling != nil && it.Handling.State == HandlingWaiting)
 		fKind, fRef, fPending := inboxview.EntityFollowState(it.Follow, now)
 		cands = append(cands, inboxview.NewEntityCandidate(
-			it.ID, it.Kind, it.Tier, true, rc.itemExcludedLocked(b, it), b.mutedBy(it) != nil,
+			it.ID, it.Kind, it.Tier, true, rc.itemExcludedLocked(b, it), b.MutedByLocked(it) != nil,
 			hasUnsentReply, activeHandling, it.ExternalPath, fKind, fRef, fPending, taskEventKey(it, string(markID)) == string(state),
 		))
 	}
@@ -244,7 +244,7 @@ func (b *inboxBook) reconcileExternalEntityStateItemsLocked(changed []*InboxItem
 		rc.index = b.entityIndex()
 	}
 	for _, it := range slices.Clone(changed) {
-		if it == nil || b.Held().Items()[it.ID] != it || rc.itemExcludedLocked(b, it) || b.mutedBy(it) != nil {
+		if it == nil || b.Held().Items()[it.ID] != it || rc.itemExcludedLocked(b, it) || b.MutedByLocked(it) != nil {
 			continue
 		}
 		if ref, st, ok := extractItemTerminalState(it); ok {
@@ -276,7 +276,7 @@ func (b *inboxBook) reconcileAdmittedExternalEntityStateLocked(in []*ledger.Writ
 	}
 	for _, w := range slices.Clone(in) {
 		it := w.Item()
-		if it == nil || !it.Open() || b.Held().Items()[it.ID] != it || rc.itemExcludedLocked(b, it) || b.mutedBy(it) != nil {
+		if it == nil || !it.Open() || b.Held().Items()[it.ID] != it || rc.itemExcludedLocked(b, it) || b.MutedByLocked(it) != nil {
 			continue
 		}
 		if ref, st, ok := extractItemTerminalState(it); ok {
@@ -298,7 +298,7 @@ func (s *Service) reconcileItemExternalEntityState(ctx context.Context, it *Inbo
 	b := &s.inbox
 	b.Hold()
 	var writes []*ledger.Write
-	if b.Held().Items()[it.ID] == it && !rc.itemExcludedLocked(b, it) && b.mutedBy(it) == nil {
+	if b.Held().Items()[it.ID] == it && !rc.itemExcludedLocked(b, it) && b.MutedByLocked(it) == nil {
 		if ref, st, ok := extractItemTerminalState(it); ok {
 			_, writes = b.reconcileExternalEntityStateLocked(map[string]bool{it.ID: true}, ref, st, time.Now(), false, rc, nil)
 		}

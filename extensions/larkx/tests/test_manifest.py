@@ -14,6 +14,15 @@ class ManifestTest(unittest.TestCase):
         self.assertRegex(requirement, r"\A>=[0-9]{12}\Z")
         self.assertGreaterEqual(int(requirement[2:]), 202611250000)
 
+    def test_local_file_args_require_a_supporting_hub(self):
+        items = self.manifest["contributes"]["connectors"]
+        self.assertEqual(
+            [arg for item in items for arg in item.get("local_file_args", [])],
+            ["image", "file"],
+        )
+        requirement = int(self.manifest["engines"]["persona"][2:])
+        self.assertGreaterEqual(requirement, 202612281734)
+
     def test_every_configuration_property_has_the_expected_section(self):
         properties = self.manifest["configuration"]["properties"]
         actual = {name: field.get("section") for name, field in properties.items()}

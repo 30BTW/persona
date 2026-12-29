@@ -1,5 +1,6 @@
 import { i18n } from '@kit.LocalizationKit';
 import { supportedInterfaceLocale } from '../core/ClientLocale';
+import { hasExtensionManagerFeature } from '../core/HubModules';
 import { phoneHubUpdateMessage } from '../core/PhoneSettingsNavigation';
 import type { OnboardingPersistenceState, OnboardingStepAction } from '../core/OnboardingReadiness';
 import {
@@ -200,6 +201,7 @@ function entryIcon(id: string): Resource {
     case 'ssh':
       return $r('sys.symbol.link');
     case 'phone_agent_followup':
+    case 'inbox_twin':
       return Symbols.inbox;
     case 'phone_live_screen':
     case 'machines':
@@ -273,6 +275,7 @@ function entryTint(id: string): ResourceColor {
       return Colors.positive;
     case 'phone_meeting_options':
     case 'schedules':
+    case 'inbox_twin':
     case 'phone_knowledge_selection':
     case 'memory':
     case 'about_me':
@@ -318,6 +321,7 @@ function entryLabel(id: string, labelResolver: (page: string) => string): string
   if (id === 'about_me') return tr('settings_v2_about_me_title');
   if (id === 'standing_authorizations') return tr('standing_auth_title');
   if (id === 'assistant_watches') return tr('assistant_watches_title');
+  if (id === 'inbox_twin') return tr('inbox_twin_title');
   if (id === 'owner_approval') return tr('owner_approval_title');
   if (id === 'saved_prompts') return tr('saved_prompts_title');
   if (id === 'weekly_review') return tr('weekly_review_title');
@@ -347,6 +351,8 @@ function buildVisibilityContext(model: ClientModel): SettingsV2VisibilityContext
     pairedHub: !!model.profile.id && !model.demo,
     connected: model.connected && !!model.profile.id && !model.demo,
     features: model.features,
+    hasExtensionManager: hasExtensionManagerFeature(model.features),
+    isDemo: model.demo,
     hasScreenSharing: screenSharing,
     hasAlarms: canIUse('SystemCapability.Notification.ReminderAgent')
   };

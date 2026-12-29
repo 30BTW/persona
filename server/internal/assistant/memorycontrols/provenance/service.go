@@ -1155,7 +1155,7 @@ func spaceForScope(scope string) string {
 }
 
 func isOfflineError(err error) bool {
-	if err == nil {
+	if err == nil || apierr.NodeCode(err) == "timeout" || errors.Is(err, context.Canceled) {
 		return false
 	}
 	if errors.Is(err, apierr.ErrOffline) || errors.Is(err, apierr.ErrReconnecting) ||

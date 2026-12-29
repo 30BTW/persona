@@ -47,6 +47,7 @@ type webAuthnCeremony struct {
 	rpID      string
 	origin    string
 	name      string
+	seq       uint64
 	createdAt time.Time
 	expiresAt time.Time
 }
@@ -54,57 +55,73 @@ type webAuthnCeremony struct {
 type webAuthnCeremonyBook struct {
 	mu      sync.Mutex
 	now     func() time.Time
-	entries map[string]webAuthnCeremony
+	nextSeq uint64
+	byKind  map[string]map[string]webAuthnCeremony
 }
 
 func newWebAuthnCeremonyBook(now func() time.Time) *webAuthnCeremonyBook {
 	if now == nil {
 		now = time.Now
 	}
-	return &webAuthnCeremonyBook{now: now, entries: map[string]webAuthnCeremony{}}
+	return &webAuthnCeremonyBook{
+		now:    now,
+		byKind: map[string]map[string]webAuthnCeremony{},
+	}
 }
 
 func (b *webAuthnCeremonyBook) Put(c webAuthnCeremony) string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	now := b.now()
-	for id, e := range b.entries {
+	pool := b.byKind[c.kind]
+	if pool == nil {
+		pool = map[string]webAuthnCeremony{}
+		b.byKind[c.kind] = pool
+	}
+	for id, e := range pool {
 		if !now.Before(e.expiresAt) {
-			delete(b.entries, id)
+			delete(pool, id)
 		}
 	}
-	for len(b.entries) >= webAuthnCeremonyLimit {
+	for len(pool) >= webAuthnCeremonyLimit {
 		var oldestID string
 		var oldestAt time.Time
-		for id, e := range b.entries {
-			if oldestID == "" || e.createdAt.Before(oldestAt) {
+		var oldestSeq uint64
+		for id, e := range pool {
+			if oldestID == "" || e.createdAt.Before(oldestAt) ||
+				(e.createdAt.Equal(oldestAt) && e.seq < oldestSeq) {
 				oldestID = id
 				oldestAt = e.createdAt
+				oldestSeq = e.seq
 			}
 		}
 		if oldestID == "" {
 			break
 		}
-		delete(b.entries, oldestID)
+		delete(pool, oldestID)
 	}
+	b.nextSeq++
+	c.seq = b.nextSeq
 	c.createdAt = now
 	c.expiresAt = now.Add(webAuthnCeremonyTTL)
 	id := RandomToken()
-	b.entries[id] = c
+	pool[id] = c
 	return id
 }
 
-// Take atomically removes and returns the ceremony when it exists, matches kind and has not expired.
-// Single-use removal before cryptographic verification prevents challenge replay.
+// Take atomically removes and returns the ceremony when it exists in kind's pool and has not expired.
+// Single-use removal before cryptographic verification prevents challenge replay, while per-kind pools
+// prevent wrong-kind requests or unauthenticated login floods from disrupting another ceremony kind.
 func (b *webAuthnCeremonyBook) Take(id, kind string) (webAuthnCeremony, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	c, ok := b.entries[id]
+	pool := b.byKind[kind]
+	c, ok := pool[id]
 	if !ok {
 		return webAuthnCeremony{}, false
 	}
-	delete(b.entries, id)
-	if c.kind != kind || !b.now().Before(c.expiresAt) {
+	delete(pool, id)
+	if !b.now().Before(c.expiresAt) {
 		return webAuthnCeremony{}, false
 	}
 	return c, true
@@ -143,8 +160,13 @@ func webAuthnOriginForRequest(r *http.Request) (rpID, origin string, ok bool) {
 		hostPort = net.JoinHostPort(host, port)
 	}
 	origin = scheme + "://" + hostPort
-	if hdr := strings.TrimSpace(r.Header.Get("Origin")); hdr != "" {
-		if !strings.EqualFold(hdr, origin) {
+	origins := r.Header.Values("Origin")
+	if len(origins) > 1 {
+		return "", "", false
+	}
+	if len(origins) == 1 {
+		hdr := strings.TrimSpace(origins[0])
+		if hdr == "" || !strings.EqualFold(hdr, origin) {
 			return "", "", false
 		}
 	}

@@ -45,6 +45,7 @@ struct HealthPlacePage: View {
 
     var body: some View {
         content
+            .devScreen("health")
             .tabActiveTask(id: probeScope) {
                 await extensionProbe.probe(scope: probeScope)
             }

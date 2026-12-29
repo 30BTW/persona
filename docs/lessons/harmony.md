@@ -174,3 +174,7 @@ so the next write replaces it. Measure on the device: `hdc file recv -b <bundle>
 event handler adds the paired one before the layout step checks the owner. When the owner leaves, the event still names it
 but lists no view: `UIPlacementReads` then only marks the carrier away, because a lookup by the empty view would clear the
 layout on screen. Run what only a new socket needs (`client_hello`, the outbox, the session list) on the hello alone.
+
+A missing `module.personal-todos` flag has two meanings. Next to the `modules` marker the module is switched off; without
+the marker the manager predates modules. Only the second may use `/api/v1/todos`, so keep three states
+(`personalTodosRoute`) instead of a yes/no check. An absent route alone does not tell them apart (#34278).

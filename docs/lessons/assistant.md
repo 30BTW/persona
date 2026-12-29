@@ -595,6 +595,11 @@ Pitfalls, unusual behavior, and decisions at the time (formerly `CLAUDE.md`; ind
 
 - **`confirmOutbound` is not a general confirmation**: it asks on the phone only in the health space and returns true at once everywhere else (`assistant/health.go`). A tool that must always ask the user (closing an Agent with `agent_archive` and `close`, changing an assistant setting) builds its own permission card through `s.ask`, as `ownSettingAction` and `archiveAndCloseTool` do. A dismissed, expired or unanswered card changes nothing, but it is no decline: only the user's own answer counts (`Resolution.UserAllowed` / `UserDenied`; one with `AnsweredBy` set was given for them), and the tool says nobody answered. Reporting an expired card as "the user declined" made a leader conversation tell its supervisor the user had refused a change they never saw (#3722).
 
+- Test history replay with the live archive on both sides of the crash (#45673). Replaying a page twice hides
+  two failures. A daily batch can repeat its rows, and two different IDs can render as one line in a minute.
+  Check the receipt again after a download under the chat lock. Keep source identity separate from its display
+  name and account selector, which can be empty for a signed-in single-account source.
+
 - **A selection that does not read is not the defaults** (#1523): the knowledge base's default selection stops writing plain group messages, so falling back
   to it while the settings table is unavailable would silently drop what chats send (the connectors' cursors move on regardless). `kbSelectionNow` keeps
   everything (every rule on, days null: the behaviour before the selection) until the document reads again, and keeps the last document read while the
@@ -2189,3 +2194,10 @@ after a restart read the stored row.
 - An operation that is done again after a crash first asks whether its result is already there, and then only finishes.
 - To reproduce it the receiver has to be busy when the second manager starts. If it is idle, the first copy leaves
   before the wake runs again and nothing looks wrong.
+
+## A missing calendar can outlive the timeout (#48551)
+
+The Today card is stored on first open. A date-only row used to turn a slow calendar into an all-day claim that
+nothing was scheduled. Preserve an explicit empty meeting list across JSON, keep a missing list unknown, and
+complete the existing feed row under its date lock. Test a second open during the read and a reload from Postgres.
+Personal deadlines also need their own selection because a manually created to-do has no task origin.

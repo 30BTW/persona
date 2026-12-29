@@ -206,14 +206,6 @@ func TestContinuationHelpersAndRetrySave(t *testing.T) {
 	if permconfirm.ContinuationPermissionAllowed("plan", proto.ModeBypass, true, false, false, "box", "box", true, rows[0]) {
 		t.Fatal("escalated continuation allowed")
 	}
-	attempts := 0
-	saved, err := permconfirm.RetrySavePlan(3, func() (bool, error) {
-		attempts++
-		return attempts == 2, nil
-	})
-	if err != nil || !saved || attempts != 2 {
-		t.Fatalf("RetrySavePlan = %v %v %d", saved, err, attempts)
-	}
 }
 
 func TestResumedUnchanged(t *testing.T) {

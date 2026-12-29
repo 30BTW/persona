@@ -847,6 +847,28 @@ func (h *Host) remember(sessionID, windowID, blockID string) {
 	h.failErr = nil
 }
 
+// invalidate drops stale remembered mappings for closed targets and bumps gen so an in-flight look cannot
+// publish a pre-mutation view into the reuse cache.
+func (h *Host) invalidate(destroyedSession string, ids ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range ids {
+		if id != "" {
+			delete(h.remembered, id)
+		}
+	}
+	if destroyedSession != "" {
+		for k, v := range h.remembered {
+			if v == destroyedSession {
+				delete(h.remembered, k)
+			}
+		}
+	}
+	h.gen++
+	h.viewAt = time.Time{}
+	h.failErr = nil
+}
+
 // Run types command into a block and presses enter.
 func (h *Host) Run(ctx context.Context, pane host.PaneRef, command string) error {
 	if command == "" {
@@ -866,7 +888,11 @@ func (h *Host) NameAgent(context.Context, host.PaneRef, string) error { return n
 
 // RenameSpace renames a Rex session.
 func (h *Host) RenameSpace(ctx context.Context, space, name string) error {
-	return rexErr(h.c.SetSessionLabel(ctx, space, name))
+	if err := h.c.SetSessionLabel(ctx, space, name); err != nil {
+		return rexErr(err)
+	}
+	h.invalidate("")
+	return nil
 }
 
 // RenameSlot renames a Rex window (tab).
@@ -874,7 +900,11 @@ func (h *Host) RenameSlot(ctx context.Context, slot, name string) error {
 	_, _, err := doWithSession(ctx, h, slot, func(sid string) (struct{}, error) {
 		return struct{}{}, h.c.SetWindowLabel(ctx, sid, slot, name)
 	})
-	return rexErr(err)
+	if err != nil {
+		return rexErr(err)
+	}
+	h.invalidate("")
+	return nil
 }
 
 // Close closes a block. If the session is left empty and has no clients attached, it is destroyed so Persona does not
@@ -902,6 +932,7 @@ func (h *Host) Close(ctx context.Context, pane host.PaneRef, space, _ string) er
 	if err != nil && !errors.Is(err, rexcli.ErrNotFound) {
 		return rexErr(err)
 	}
+	h.invalidate("", pane.ID)
 	if sid == "" {
 		return nil
 	}
@@ -913,6 +944,8 @@ func (h *Host) Close(ctx context.Context, pane host.PaneRef, space, _ string) er
 	if err == nil && clients == 0 {
 		if err := h.c.DestroySession(ctx, sid); err != nil && !errors.Is(err, rexcli.ErrNotFound) {
 			h.c.Logf("rex: destroying empty session %s: %v", sid, err)
+		} else {
+			h.invalidate(sid, pane.ID)
 		}
 	}
 	return nil
@@ -926,6 +959,7 @@ func (h *Host) CloseSlot(ctx context.Context, slot string) error {
 	if err != nil && !errors.Is(err, rexcli.ErrNotFound) {
 		return rexErr(err)
 	}
+	h.invalidate("", slot)
 	return nil
 }
 

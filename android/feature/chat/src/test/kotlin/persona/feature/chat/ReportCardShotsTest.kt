@@ -5,12 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -155,6 +158,64 @@ class ReportCardShotsTest {
             rule.waitForIdle()
             assertOriginalBodyWithoutEvidence()
             rule.onNodeWithText("Task").assertIsDisplayed()
+        }
+    }
+
+    @Test fun todayCardShowsAvailableRows() {
+        fun today(data: String) = JsonCodec.decodeFromString<FeedItem>(
+            """{"id":"today","conversation":"main","kind":"today","ref":"2026-04-07","body":{$data}}"""
+        )
+        var item by mutableStateOf(today(""""date":"2026-04-07""""))
+        val host = host(Api(item))
+        var fontScale by mutableStateOf(1f)
+        var style by mutableStateOf(AppStyle.Glass)
+        var dark by mutableStateOf(false)
+        rule.setContent {
+            PersonaTheme(style = style, darkTheme = dark, reduceMotion = true) {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                    Column(Modifier.testTag("today").width(400.dp).background(PersonaTheme.palette.background).padding(Tokens.Space.l)) {
+                        AssistantExtraLine(AssistantExtra.Feed(item), host)
+                    }
+                }
+            }
+        }
+        val output = File("build/today-card-shots").also { it.mkdirs() }
+        fun capture(name: String) {
+            Snapshot.sendApplyNotifications()
+            rule.waitForIdle()
+            val bitmap = rule.onNodeWithTag("today").captureToImage().asAndroidBitmap()
+            File(output, "$name-${style.name.lowercase()}-${if (dark) "dark" else "light"}.png").outputStream()
+                .use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+        for (s in AppStyle.entries) for (d in listOf(false, true)) {
+            style = s
+            dark = d
+            item = today(""""date":"2026-04-07"""")
+            capture("legacy")
+            rule.onNodeWithText("No items to show.").assertIsDisplayed()
+            item = today(""""calendar":"ready"""")
+            rule.onNodeWithText("No items or upcoming meetings to show.").assertIsDisplayed()
+            val due = """"due_today":[{"id":"errand","title":"Return library books"}]"""
+            item = today("""$due,"calendar":"reading"""")
+            rule.onNodeWithText("Checking your calendar…").assertIsDisplayed()
+            rule.onNodeWithText("Return library books").assertIsDisplayed()
+            item = today("""$due,"calendar":"unavailable"""")
+            capture("unavailable")
+            rule.onNodeWithText("Couldn’t load your calendar.").assertIsDisplayed()
+            rule.onNodeWithText("Due today").assertIsDisplayed()
+            item = today("""$due,"calendar":"ready","meetings":[
+                {"title":"Planning","start":"2026-04-07T10:00:00Z"},
+                {"title":"Design review","start":"2026-04-07T12:00:00Z"},
+                {"title":"Project sync","start":"2026-04-07T14:00:00Z"},
+                {"title":"Retrospective","start":"2026-04-07T16:00:00Z"}]""")
+            capture("ready")
+            rule.onNodeWithText("1 more meeting").assertIsDisplayed()
+            rule.onNodeWithText("Planning", substring = true).assertIsDisplayed()
+            rule.onNodeWithText("Return library books").assertIsDisplayed()
+            rule.onNodeWithText("Couldn’t load your calendar.").assertDoesNotExist()
+            fontScale = 2f
+            capture("large")
+            fontScale = 1f
         }
     }
 }

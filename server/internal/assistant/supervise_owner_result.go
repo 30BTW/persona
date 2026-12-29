@@ -81,8 +81,8 @@ func (s *Service) checkOwnerResultBeforeAccept(ctx context.Context, self string,
 	// A selected option in the current review is an owner action. An expired, superseded or previous
 	// decision does not establish that the owner settled the current result.
 	if r := triageLatestReview(t.Supervision); r != nil && r.Verdict == reviewNeedsUser {
-		if a, ok := s.askCopy(t.ID); ok && decideAsk(&a) && a.OutsideID == "" && !a.ByDefault &&
-			!a.Superseded && !a.AcceptedAt.IsZero() && !a.AskedAt.Before(r.At) && !acceptAskStale(&a, t) &&
+		if a, ok := s.accept.Ask(t.ID); ok && a.IsDecision() && a.OutsideID == "" && !a.ByDefault &&
+			!a.Superseded && !a.AcceptedAt.IsZero() && !a.AskedAt.Before(r.At) && !a.Stale(taskFacts(t)) &&
 			(a.OptionTaken || a.Chosen == "" && a.Response == "" && a.AgentReply == nil) {
 			return nil, nil
 		}

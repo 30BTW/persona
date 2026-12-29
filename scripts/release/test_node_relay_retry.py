@@ -245,21 +245,23 @@ class NodeReconnectTests(unittest.TestCase):
                 promoter.install(self.root, self.payload['target'], one_byte, self.manifest, 60)
 
         (self.root / 'hub.json').write_text(json.dumps({'listen': ':18660', 'token': 'tok'}))
-        def fake_open(payload):
+        def fake_opener(payload):
             resp = MagicMock()
             resp.__enter__.return_value = io.BytesIO(payload)
-            return resp
+            opener = MagicMock()
+            opener.open.return_value = resp
+            return opener
 
-        with patch.object(promoter.urllib.request, 'urlopen', return_value=fake_open(b'[]')):
+        with patch.object(promoter.urllib.request, 'build_opener', return_value=fake_opener(b'[]')):
             with self.assertRaises(ValueError):
                 promoter.relay(self.root, self.payload['target'], 'info')
 
-        with patch.object(promoter.urllib.request, 'urlopen', return_value=fake_open(b'{"machines": null}')):
+        with patch.object(promoter.urllib.request, 'build_opener', return_value=fake_opener(b'{"machines": null}')):
             self.assertEqual(promoter.machine_inventory(self.root), [])
 
         for bad_inv in (b'[]', b'{"machines": "bad"}', b'{"machines": [null]}'):
             with self.subTest(inv=bad_inv), \
-                    patch.object(promoter.urllib.request, 'urlopen', return_value=fake_open(bad_inv)), \
+                    patch.object(promoter.urllib.request, 'build_opener', return_value=fake_opener(bad_inv)), \
                     self.assertRaises(ValueError):
                 promoter.machine_inventory(self.root)
 

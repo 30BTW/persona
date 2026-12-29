@@ -266,14 +266,14 @@ func TestInboxForgetDeletesTheHistory(t *testing.T) {
 	if n, err := h.Service.InboxForget(ctx, "example"); !errors.Is(err, down) || n != 0 {
 		t.Fatalf("forget with the database down: %d %v", n, err)
 	}
-	if _, kept := h.Service.inboxItemCopy("example:open"); !kept || len(h.st.rows) != 3 || h.in.pushes() != before {
+	if _, kept := h.Service.inbox.ItemCopy("example:open"); !kept || len(h.st.rows) != 3 || h.in.pushes() != before {
 		t.Fatalf("after a refused deletion: item kept %v, %d rows, %d pushes", kept, len(h.st.rows), h.in.pushes()-before)
 	}
 	down = nil
 	if n, err := h.Service.InboxForget(ctx, "example"); err != nil || n != 2 {
 		t.Fatalf("forget: %d %v", n, err)
 	}
-	if _, kept := h.Service.inboxItemCopy("example:open"); kept || h.st.rows["example:open"] != nil || h.st.rows["example:old"] != nil || h.st.rows["mail:old"] == nil || h.in.pushes() != before+1 {
+	if _, kept := h.Service.inbox.ItemCopy("example:open"); kept || h.st.rows["example:open"] != nil || h.st.rows["example:old"] != nil || h.st.rows["mail:old"] == nil || h.in.pushes() != before+1 {
 		t.Fatalf("after forgetting: rows %v, %d pushes", h.st.rows, h.in.pushes()-before)
 	}
 	if n, err := h.Service.InboxForget(ctx, "example"); err != nil || n != 0 || h.in.pushes() != before+1 {

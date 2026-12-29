@@ -46,7 +46,7 @@ export function normalizeLanguage(raw: string | null | undefined): string {
   if (!clean || clean === "plaintext" || clean === "text" || clean === "txt" || clean === "nohighlight" || clean === "no-highlight") {
     return "";
   }
-  return LANG_ALIASES[clean] ?? clean;
+  return Object.hasOwn(LANG_ALIASES, clean) ? LANG_ALIASES[clean]! : clean;
 }
 
 export function loadHighlighter(): Promise<Lowlight> {
@@ -109,31 +109,40 @@ interface PendingBlock {
   codeEl: HTMLElement;
   lang: string;
   source: string;
+  gen: number;
 }
 
 const pending = new WeakMap<Element, PendingBlock>();
 const queuedTargets = new Set<Element>();
 let observer: IntersectionObserver | null = null;
+let generation = 0;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
-function flushQueued(lowlight: Lowlight): void {
+function flushQueued(lowlight: Lowlight, gen: number): void {
+  flushTimer = null;
+  if (gen !== generation) return;
   const targets = [...queuedTargets];
   queuedTargets.clear();
   for (const target of targets) {
     observer?.unobserve(target);
     const block = pending.get(target);
     pending.delete(target);
-    if (block && block.codeEl.isConnected) {
+    if (block && block.gen === generation && block.codeEl.isConnected) {
       applyHighlight(block.codeEl, lowlight, block.lang, block.source);
     }
   }
 }
 
 function highlightBlock(block: PendingBlock): void {
+  if (block.gen !== generation) return;
   if (!block.codeEl.isConnected && typeof IntersectionObserver !== "undefined") return;
   const run = (lowlight: Lowlight) => {
+    if (block.gen !== generation) return;
+    if (!block.codeEl.isConnected && typeof IntersectionObserver !== "undefined") return;
     applyHighlight(block.codeEl, lowlight, block.lang, block.source);
-    if (queuedTargets.size > 0) {
-      setTimeout(() => flushQueued(lowlight), 0);
+    if (queuedTargets.size > 0 && flushTimer === null) {
+      const timerGen = generation;
+      flushTimer = setTimeout(() => flushQueued(lowlight, timerGen), 0);
     }
   };
   if (loadedLowlight) {
@@ -171,20 +180,29 @@ export function scheduleHighlight(codeEl: HTMLElement, lang: string | null | und
     applyHighlight(codeEl, loadedLowlight, normalized, source);
     return;
   }
+  const gen = generation;
   const io = ensureObserver();
   if (!io) {
     void loadHighlighter()
-      .then((lowlight) => applyHighlight(codeEl, lowlight, normalized, source))
+      .then((lowlight) => {
+        if (gen !== generation) return;
+        applyHighlight(codeEl, lowlight, normalized, source);
+      })
       .catch(() => {});
     return;
   }
   const target = codeEl.parentElement ?? codeEl;
-  pending.set(target, { codeEl, lang: normalized, source });
+  pending.set(target, { codeEl, lang: normalized, source, gen });
   queuedTargets.add(target);
   io.observe(target);
 }
 
 export function disconnectHighlighter(): void {
+  generation += 1;
+  if (flushTimer !== null) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
   observer?.disconnect();
   observer = null;
   queuedTargets.clear();

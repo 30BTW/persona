@@ -20,6 +20,7 @@ import (
 const (
 	standingComputerOffline = sidebar.ComputerOffline
 	standingComputerRemoved = sidebar.ComputerRemoved
+	standingListUnknown     = sidebar.ListUnknown
 )
 
 // How a session got into a direction: the owner filed it, or the direction's leader conversation opened it.
@@ -69,7 +70,7 @@ func (s *Service) serveDirectionRead(w http.ResponseWriter, r *http.Request) {
 		directionFilingRefusal(w, r, http.StatusNotFound, "direction_not_found", errDirectionNotFound)
 		return
 	}
-	titles, titlesOK := s.conversationTitles()
+	titles, titlesOK := s.titles.Snapshot()
 	if !titlesOK {
 		directionFilingRefusal(w, r, http.StatusServiceUnavailable, "direction_unavailable", errDirectionUnavailable)
 		return
@@ -87,7 +88,7 @@ func (s *Service) serveDirectionRead(w http.ResponseWriter, r *http.Request) {
 	}
 	tb := s.directionOwners(all)
 	dirs := tb.resolveEffectiveDirections(all, s.directionNames(ctx, cfg, titles, true))
-	out := convpins.NewDirectionRead(id, nameOf(&record, titles[id].title, projects, projectsOK), record.Project, record.EndedAt, record.Notes, record.NotesAt, record.AutoReviewPolicy, record.Progress, []directionSession{})
+	out := convpins.NewDirectionRead(id, nameOf(&record, titles[id].Title(), projects, projectsOK), record.Project, record.EndedAt, record.Notes, record.NotesAt, record.AutoReviewPolicy, record.Progress, []directionSession{})
 	for _, row := range tb.todos {
 		if dirs[row.ID] == id && (row.CancelledAt != nil || row.DoneAt != nil && row.closedForGood()) {
 			out.AddEnded(row.ID, row.Title, row.DoneAt, row.CancelledAt, row.Cancelled())
@@ -199,10 +200,10 @@ func (tb *treeBuild) treeConversationNames(ctx context.Context, cfg Settings, or
 			delete(wanted, id)
 		}
 	}
-	titles, _ := tb.s.conversationTitles()
+	titles, _ := tb.s.titles.Snapshot()
 	machines := []string{cfg.MachineID, cfg.MainMachineID}
 	for _, id := range slices.Sorted(maps.Keys(wanted)) {
-		machines = append(machines, origins[id].MachineID, titles[id].machine)
+		machines = append(machines, origins[id].MachineID, titles[id].MachineID())
 	}
 	for _, id := range tb.leads {
 		if d := tb.s.directionOf(id); d != nil && d.Outside == nil {
@@ -214,7 +215,7 @@ func (tb *treeBuild) treeConversationNames(ctx context.Context, cfg Settings, or
 		machines = append(machines, m.ID)
 	}
 	return look.ConversationNames(ctx, wanted, machines, tb.s.canonical,
-		func(machine string) { look.computerState(machine) }, func(id string) string { return titles[id].title })
+		func(machine string) { look.computerState(machine) }, func(id string) string { return titles[id].Title() })
 }
 
 // directionRules is what places sessions besides the book and the recorded openers, read once per answer: the
@@ -306,14 +307,10 @@ func directionKeyOrder(a, b [2]string) int { return convpins.DirectionKeyOrder(a
 // directionDeleted are the deleted assistant conversations, by canonical computer and id: the deletion record read
 // once, whichever computer a conversation was on.
 func (s *Service) directionDeleted(ctx context.Context) (map[[2]string]bool, error) {
-	b := &s.deletedConversations
-	b.mu.Lock()
-	if err := s.loadDeletedConversations(ctx); err != nil {
-		b.mu.Unlock()
+	rows, err := s.deletedConversationRows(ctx)
+	if err != nil {
 		return nil, err
 	}
-	rows := slices.Collect(maps.Values(b.rows))
-	b.mu.Unlock()
 	out := make(map[[2]string]bool, len(rows))
 	for _, row := range rows {
 		out[[2]string{s.canonical(row.Machine), row.ID}] = true
@@ -402,6 +399,8 @@ func (s *Service) computerState(machine string) directionComputer {
 		switch {
 		case !ok:
 			c.state = standingComputerRemoved
+		case d.StatusTimedOut && !d.Reachable:
+			c.state = sidebar.ListUnknown
 		case !d.Online && !d.Reachable:
 			c.state = standingComputerOffline
 		}
@@ -414,7 +413,7 @@ func (s *Service) computerState(machine string) directionComputer {
 
 // sessionRows are the placed sessions' rows by direction, in computer and session order.
 func (l *directionLook) sessionRows(ctx context.Context, placed []directionCandidate) map[string][]directionSession {
-	titles, _ := l.s.conversationTitles()
+	titles, _ := l.s.titles.Snapshot()
 	groups := map[string][]directionSession{}
 	for _, c := range placed {
 		state, live, found, deleted := l.Standing(ctx, c.machine, c.session, func(machine string) (string, bool) {
@@ -437,7 +436,7 @@ func (l *directionLook) sessionRows(ctx context.Context, placed []directionCandi
 			row.Title = live.Title
 		}
 		if row.Title == "" {
-			row.Title = titles[c.session].title
+			row.Title = titles[c.session].Title()
 		}
 		groups[c.direction] = append(groups[c.direction], row)
 	}

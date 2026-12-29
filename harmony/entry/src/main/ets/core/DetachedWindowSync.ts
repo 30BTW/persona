@@ -213,7 +213,11 @@ export async function runReconcileScopeLifecycle<T>(
     if (!isEpochCurrent()) return;
     const target = targetsToClose[i];
     if (!isTargetStillStale(target)) continue;
-    await closeTarget(target);
+    try {
+      await closeTarget(target);
+    } catch (_) {
+      // Continue tearing down remaining stale subwindows even if one window was already destroyed.
+    }
   }
 }
 
@@ -237,11 +241,19 @@ export async function runForgetProfileLifecycle<T>(
   for (let i = 0; i < targetsToClose.length; i++) {
     const target = targetsToClose[i];
     if (isTargetStillOwned(target)) {
-      await closeTarget(target);
+      try {
+        await closeTarget(target);
+      } catch (_) {
+        // Continue closing remaining forgotten-profile windows and the float window.
+      }
     }
   }
   if (shouldCloseFloat && isFloatStillOwned()) {
-    await closeFloat();
+    try {
+      await closeFloat();
+    } catch (_) {
+      // Ignore float window teardown errors after clearing ownership state.
+    }
   }
 }
 

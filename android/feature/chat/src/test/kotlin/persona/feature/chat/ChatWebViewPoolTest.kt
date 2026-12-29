@@ -1,10 +1,12 @@
 package persona.feature.chat
 
 import android.content.Context
+import android.os.Looper
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebSettings
+import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -444,6 +446,41 @@ class ChatWebViewPoolTest {
         assertEquals(1, fresh.pauseCalls)
         pool.resume()
         assertEquals(1, fresh.resumeCalls)
+    }
+
+    private fun openPage(): RecordingWebView = (pool.acquire(link) as RecordingWebView).also(pool::activate)
+    private fun WebView.isDestroyed(): Boolean {
+        shadowOf(Looper.getMainLooper()).idle()
+        return shadowOf(this).wasDestroyCalled()
+    }
+
+    @Test fun aLinkForANewWindowOpensInItsPageAndTheWindowIsDestroyed() {
+        val page = openPage()
+        val windows = (1..3).map { n -> simulateNewWindow(page).also { simulateWindowAddress(it, "$next/$n") } }
+        assertEquals(listOf("$next/1", "$next/2", "$next/3"), page.loads.takeLast(3))
+        assertEquals(listOf(true, true, true), windows.map { it.isDestroyed() })
+    }
+
+    @Test fun aWindowThatNeverNamesAnAddressIsDestroyedWithTheNextOneOrWithItsPage() {
+        val page = openPage()
+        val first = simulateNewWindow(page)
+        assertFalse(first.isDestroyed())
+        val second = simulateNewWindow(page)
+        assertTrue(first.isDestroyed())
+        assertFalse(second.isDestroyed())
+        pool.release(page)
+        assertTrue(second.isDestroyed())
+    }
+
+    @Test fun aWindowThatClosesItselfOrLosesItsRendererIsDestroyed() {
+        val page = openPage()
+        val closed = simulateNewWindow(page)
+        shadowOf(closed).webChromeClient.onCloseWindow(closed)
+        assertTrue(closed.isDestroyed())
+        val gone = simulateNewWindow(page)
+        assertTrue(simulateRendererGone(gone))
+        assertTrue(gone.isDestroyed())
+        assertSame(page, pool.existing(link))
     }
 
     @Test fun customViewLifecycleRejectsInactiveViewsHandlesHideReplaceAndCleansUpOnReleaseAndDestroy() {

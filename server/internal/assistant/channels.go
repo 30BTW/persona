@@ -296,21 +296,6 @@ func (s *Service) saveChannelStateLocked() error {
 	return nil
 }
 
-func (s *Service) setChannelTarget(ctx context.Context, binding threadBindingRef, target channel.Target) error {
-	c := &s.chans
-	c.routingMu.Lock()
-	defer c.routingMu.Unlock()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.bindingCurrent(binding) {
-		return nil
-	}
-	s.loadChannelsLocked(ctx)
-	p := c.prefsForUpdate(binding.channel)
-	p.Target = &target
-	return s.saveChannelsLocked(binding.channel, p)
-}
-
 // noteChannelConversation remembers that channel id's message went to a conversation (the detail's recent list, the
 // conversation's source marks).
 func (s *Service) noteChannelConversation(id, machine, session string) {

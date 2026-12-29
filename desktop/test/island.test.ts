@@ -555,3 +555,142 @@ test("answering or declining a ringing call cancels hover-close and collapses th
     assert.equal((w.views.at(-1) as ReturnType<typeof islandViewOf> | undefined)?.open, false);
   }
 });
+
+test("island rejects open and ring actions when no live rows are rendered", async t => {
+  const { island, windows, ipcMain, ownEvent, actions } = await createIslandHarness(t);
+  island.setState({ needsYou: 1, rows: [row(1)] }, 1);
+  island.applyPreference(islandChoice(true));
+  const w = windows[0];
+  assert.ok(w);
+  const event = ownEvent(w);
+
+  // Even if a ring was registered before liveWords were configured, no live row is rendered.
+  island.setRings([ringing]);
+  ipcMain.emit("island:live", event, "answer");
+  ipcMain.emit("island:live", event, "decline");
+  ipcMain.emit("island:live", event, "open");
+  assert.deepEqual(actions, [], "ring and open actions must be ignored when liveWords are not loaded");
+
+  // With liveWords configured but no active call, recording, or ring, open without kind must also be ignored.
+  island.setLiveWords(liveWords);
+  island.setRings([]);
+  island.setLive({ offers: { call: true, meeting: true } });
+  ipcMain.emit("island:hover", event, true);
+  ipcMain.emit("island:live", event, "open");
+  ipcMain.emit("island:live", event, "open", "call");
+  assert.deepEqual(actions, [], "open must not dispatch when no live rows exist");
+  assert.equal((w.views.at(-1) as ReturnType<typeof islandViewOf> | undefined)?.open, true, "ignored live action must not collapse the open list");
+});
+
+test("NotchIsland cancels pending hover-close timers when render() hides or collapses, and maintains timer/live invariants across seeded interleavings", async t => {
+  const timers: Array<{ fn: () => void; cleared: boolean; fired: boolean }> = [];
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  t.mock.method(globalThis, "setTimeout", ((fn: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
+    if (ms === 250) {
+      const entry = { fn: () => fn(...args), cleared: false, fired: false, unref() { return entry; } };
+      timers.push(entry);
+      return entry as unknown as ReturnType<typeof setTimeout>;
+    }
+    return origSetTimeout(fn, ms, ...args);
+  }) as typeof setTimeout);
+  t.mock.method(globalThis, "clearTimeout", ((handle: unknown) => {
+    if (handle && typeof handle === "object" && "cleared" in handle) {
+      (handle as { cleared: boolean }).cleared = true;
+      return;
+    }
+    origClearTimeout(handle as ReturnType<typeof setTimeout>);
+  }) as typeof clearTimeout);
+
+  const { island, windows, ipcMain, ownEvent, actions } = await createIslandHarness(t);
+  island.setLiveWords(liveWords);
+  island.applyPreference(islandChoice(true));
+  const w = windows[0];
+  assert.ok(w);
+  const event = ownEvent(w);
+
+  // 1. Hiding the island when all counts and live rows clear must cancel any pending hover-close timer.
+  island.setState({ needsYou: 1, rows: [row(1)] }, 1);
+  ipcMain.emit("island:hover", event, true);
+  ipcMain.emit("island:hover", event, false);
+  const hideTimer = timers.at(-1);
+  assert.ok(hideTimer && !hideTimer.cleared);
+  island.setState({ needsYou: 0, working: 0, unread: 0, rows: [] }, 1);
+  assert.equal(w.visible, false);
+  assert.equal(hideTimer.cleared, true, "hiding the island must clear pending hover-close timer");
+
+  // 2. Collapsing the list when rows disappear (while pill count remains) must also clear any pending hover-close timer.
+  island.setState({ needsYou: 1, rows: [row(1)] }, 1);
+  ipcMain.emit("island:hover", event, true);
+  ipcMain.emit("island:hover", event, false);
+  const collapseTimer = timers.at(-1);
+  assert.ok(collapseTimer && !collapseTimer.cleared);
+  island.setState({ needsYou: 1, rows: [] }, 1);
+  assert.equal(w.visible, true);
+  assert.equal(collapseTimer.cleared, true, "collapsing an empty list in render() must clear pending hover-close timer");
+
+  // 3. Hovering off while closed must not arm a stray close timer.
+  const beforeClosedLeave = timers.length;
+  ipcMain.emit("island:hover", event, false);
+  assert.equal(timers.length, beforeClosedLeave, "mouseleave while closed must not arm a close timer");
+
+  // 4. Deterministic 40-seed interleaving of hover, timer expiry, state transitions, and live IPC actions.
+  const activeTimers = () => timers.filter(entry => !entry.cleared && !entry.fired);
+  for (let seed = 1; seed <= 40; seed += 1) {
+    let rng = seed >>> 0;
+    const nextInt = (max: number) => {
+      rng = (Math.imul(rng, 1664525) + 1013904223) >>> 0;
+      return rng % max;
+    };
+    let hasCall = false;
+    let hasRing = false;
+    island.setState({ needsYou: 0, working: 0, unread: 0, rows: [] }, 1);
+    island.setLive({ offers: { call: true, meeting: true } });
+    island.setRings([]);
+    actions.length = 0;
+
+    for (let step = 0; step < 30; step += 1) {
+      const op = nextInt(9);
+      if (op === 0) {
+        island.setState({ needsYou: 1, rows: [row(1)] }, 1);
+      } else if (op === 1) {
+        island.setState({ needsYou: 1, rows: [] }, 1);
+      } else if (op === 2) {
+        island.setState({ needsYou: 0, working: 0, unread: 0, rows: [] }, 1);
+      } else if (op === 3) {
+        hasCall = !hasCall;
+        island.setLive({ offers: { call: true, meeting: true }, ...(hasCall ? { call: { name: "Persona", muted: false } } : {}) });
+      } else if (op === 4) {
+        hasRing = !hasRing;
+        island.setRings(hasRing ? [ringing] : []);
+      } else if (op === 5) {
+        ipcMain.emit("island:hover", event, true);
+      } else if (op === 6) {
+        ipcMain.emit("island:hover", event, false);
+      } else if (op === 7) {
+        const pending = activeTimers()[0];
+        if (pending) {
+          pending.fired = true;
+          pending.fn();
+        }
+      } else {
+        const before = actions.length;
+        const kinds: Array<string | undefined> = [undefined, "call", "ring", "recording"];
+        const kind = kinds[nextInt(kinds.length)];
+        ipcMain.emit("island:live", event, "open", kind);
+        const expectedDispatch = (hasCall || hasRing) && (kind === undefined || (kind === "call" && hasCall) || (kind === "ring" && hasRing));
+        assert.equal(actions.length, before + (expectedDispatch ? 1 : 0), `seed=${seed} step=${step} kind=${String(kind)}`);
+      }
+
+      const liveTimers = activeTimers();
+      assert.ok(liveTimers.length <= 1, `seed=${seed} step=${step}: at most one hover-close timer may be active`);
+      if (!w.visible) {
+        assert.equal(liveTimers.length, 0, `seed=${seed} step=${step}: hidden island must not retain an active hover-close timer`);
+      }
+      const lastView = w.views.at(-1) as ReturnType<typeof islandViewOf> | undefined;
+      if (w.visible && lastView && !lastView.open) {
+        assert.equal(liveTimers.length, 0, `seed=${seed} step=${step}: collapsed island must not retain an active hover-close timer`);
+      }
+    }
+  }
+});

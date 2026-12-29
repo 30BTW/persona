@@ -9,6 +9,7 @@ vi.hoisted(() => {
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 import { MacBayTools, MacMainContour } from "../views/shell/overlays/MacChrome";
+import { placeEntries } from "../test/placed-entries";
 import { getLayout, setSidebarCollapsed, toggleMaximized } from "./layout";
 import { appleG2Contour, appleG2ContourAt, macHeaderInset, sidebarBayCutout, useMacChrome, useMacChromeMode } from "./mac-chrome";
 
@@ -153,6 +154,18 @@ describe("macOS unified titlebar bridge & Apple G2 contour", () => {
     expect(getLayout().sidebarCollapsed).toBe(true);
     act(() => expandedButtons[1]!.click());
     expect(onSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves only the collapse button when the layout hides search", () => {
+    const names = () => [...host.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
+    const draw = () => act(() => root.render(<MacBayTools bay="expanded" onSearch={() => {}} />));
+    setSidebarCollapsed(false);
+    const read = placeEntries({ "core/shell.desktop-search": "hidden" });
+    draw();
+    expect(names()).toEqual(["收起侧边栏"]);
+    read.mockReturnValue(undefined);
+    draw();
+    expect(names()).toEqual(["收起侧边栏", "搜索会话"]);
   });
 
   it("expands from rail and exits maximized hidden state when MacBayTools expand button is clicked", () => {

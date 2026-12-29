@@ -45,7 +45,7 @@ func TestReview12036InboxBareReadHasNoSecretDeny(t *testing.T) {
 	cwd := filepath.Join(n.dir, "assistant")
 	const id = "review-12036"
 	n.state.put(id, sessionState{Origin: originInbox})
-	flags := n.claudeAssistantMCPAndTools(id, cwd, true)
+	flags := n.claudeAssistantMCPAndTools(id, cwd)
 	allowed := strings.Split(mcpFlag(t, flags, "--allowedTools"), ",")
 	if !slices.Contains(allowed, "Read") {
 		t.Fatalf("precondition: bare Read not allowed: %q", allowed)
@@ -81,7 +81,7 @@ func TestInboxSecretDenyRulesCoverSharedLists(t *testing.T) {
 	cwd := filepath.Join(n.dir, "assistant")
 	const id = "inbox-secret-list"
 	n.state.put(id, sessionState{Origin: originInbox})
-	flags := n.claudeAssistantMCPAndTools(id, cwd, true)
+	flags := n.claudeAssistantMCPAndTools(id, cwd)
 	denied := inboxDeniedRules(flags)
 	var expected []string
 	for _, name := range identity.DataSecrets {
@@ -115,7 +115,7 @@ func TestInboxSecretDenyRulesCoverSharedLists(t *testing.T) {
 
 	const ordinaryID = "ordinary-secret-list"
 	n.state.put(ordinaryID, sessionState{Origin: "user"})
-	ordinary := inboxDeniedRules(n.claudeAssistantMCPAndTools(ordinaryID, cwd, true))
+	ordinary := inboxDeniedRules(n.claudeAssistantMCPAndTools(ordinaryID, cwd))
 	for _, rule := range expected {
 		if slices.Contains(ordinary, rule) {
 			t.Errorf("ordinary conversation gained Inbox-only deny %q", rule)
@@ -129,7 +129,7 @@ func TestInboxSecretDenyRulesPreserveCommaPaths(t *testing.T) {
 	n.dir = filepath.Join(home, ".persona,instance")
 	const id = "inbox-comma-secret"
 	n.state.put(id, sessionState{Origin: originInbox})
-	flags := n.claudeAssistantMCPAndTools(id, filepath.Join(n.dir, "assistant"), true)
+	flags := n.claudeAssistantMCPAndTools(id, filepath.Join(n.dir, "assistant"))
 	rule := inboxTestReadRule(filepath.Join(n.dir, "hub.json"), false)
 	if denied := inboxDeniedRules(flags); !slices.Contains(denied, rule) {
 		t.Fatalf("comma-containing path was split or lost: rule=%q denied=%q", rule, denied)

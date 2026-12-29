@@ -313,6 +313,7 @@ function Storage({ machine, focus }: { machine?: Machine; focus?: StorageFocus }
 
   const scanHotspots = useCallback(async (preserveCleanupResult = false) => {
     if (!machine || !machine.online) return;
+    if (!preserveCleanupResult && (hotspotsCtrlRef.current || cleanupCtrlRef.current)) return;
     const mid = machine.id;
     hotspotsCtrlRef.current?.abort();
     previewCtrlRef.current?.abort();
@@ -370,6 +371,7 @@ function Storage({ machine, focus }: { machine?: Machine; focus?: StorageFocus }
   );
 
   const toggleTarget = (targetId: string) => {
+    if (cleanupCtrlRef.current) return;
     previewCtrlRef.current?.abort();
     previewCtrlRef.current = null;
     setPreviewBusy(false);
@@ -383,10 +385,9 @@ function Storage({ machine, focus }: { machine?: Machine; focus?: StorageFocus }
   };
 
   const requestPreview = async () => {
-    if (!machine?.online || chosenTargetIds.length === 0) return;
+    if (!machine?.online || chosenTargetIds.length === 0 || previewCtrlRef.current || cleanupCtrlRef.current) return;
     const mid = machine.id;
     const targets = [...chosenTargetIds];
-    previewCtrlRef.current?.abort();
     const ctrl = new AbortController();
     previewCtrlRef.current = ctrl;
     setPreviewBusy(true);
@@ -412,10 +413,9 @@ function Storage({ machine, focus }: { machine?: Machine; focus?: StorageFocus }
   };
 
   const confirmCleanup = async () => {
-    if (!machine?.online || !confirmState || confirmState.targets.length === 0) return;
+    if (!machine?.online || !confirmState || confirmState.targets.length === 0 || cleanupCtrlRef.current) return;
     const mid = machine.id;
     const targets = [...confirmState.targets];
-    cleanupCtrlRef.current?.abort();
     const ctrl = new AbortController();
     cleanupCtrlRef.current = ctrl;
     setCleanupBusy(true);

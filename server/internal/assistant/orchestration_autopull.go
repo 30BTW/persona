@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -215,16 +216,9 @@ func (s *Service) IdleCapacityTick(ctx context.Context) int { return s.direction
 
 // Recovery follows existing supervised work even when idle-backlog dispatch is disabled.
 func (s *Service) recoverSupervisor(ctx context.Context, cfg Settings, now time.Time) int {
-	s.accept.mu.Lock()
-	if s.loadAcceptLocked(ctx) {
-		for id, a := range s.accept.asks {
-			if a != nil && decideAsk(a) && !a.Superseded && !a.BySupervisor && !a.ByAssistant &&
-				!a.AcceptedAt.IsZero() && now.Sub(a.AcceptedAt) <= autopull.RecoveryHorizon {
-				s.autopull.ObserveDecision(id, acceptCardKey(id, a.AskedAt), a.AskedAt, a.AcceptedAt, a.WithdrawnAt, a.ByDefault)
-			}
-		}
+	for id, a := range s.accept.Decided(ctx, now.Add(-autopull.RecoveryHorizon)) {
+		s.autopull.ObserveDecision(id, acceptance.CardKey(id, a.AskedAt), a.AskedAt, a.AcceptedAt, a.WithdrawnAt, a.ByDefault)
 	}
-	s.accept.mu.Unlock()
 	recipient := func(id string) (string, proto.Session, bool) {
 		if id == cfg.Main && cfg.mainBackgroundHoldsTurn() {
 			return "", proto.Session{}, false
@@ -256,7 +250,7 @@ func (s *Service) recoverSupervisor(ctx context.Context, cfg Settings, now time.
 		if v.Waits != nil && !r.MatchesCard(v.Waits.InteractionID) || r.HoldsWait(t.Phase, t.WaitState) || s.tasks.workspaces.Dispatching(t.ID) {
 			return "", ""
 		}
-		if a, readable, has := s.askCopyReadable(t.ID); !readable || has && !acceptAskStale(&a, t) &&
+		if a, readable, has := s.accept.Read(t.ID); !readable || has && !a.Stale(taskFacts(t)) &&
 			r.HeldByDecision(a.AskedAt, a.AcceptedAt, a.Superseded, a.Answer != nil && a.Answer.Delivery != decisionAnswerNone) {
 			return "", ""
 		}

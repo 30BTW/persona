@@ -34,7 +34,7 @@ import {
 import { machineSessionCacheKey, managerHeaderMap } from './ClientBootstrap';
 import type { CachedComputerStatus, OptimisticArchiveState, SidebarChatTotal } from './ClientBootstrap';
 import type { BotmuxDisplayMode } from '../core/BotmuxPresentation';
-import { type ActivePendingSignals } from '../core/BackgroundActivity';
+import { type ActivePendingSignals, compareIsoNano } from '../core/BackgroundActivity';
 import { BoundedLruMap } from '../core/RuntimeMemoryBudget';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import {
@@ -57,7 +57,6 @@ import {
 import type { UnreadQuietDisplayState } from '../core/UnreadQuietRules';
 import { ChatSendFeedback } from '../core/ChatSendFeedback';
 import { DemoRepository } from './DemoRepository';
-import { NavigationContext } from './NavigationContext';
 import { decodeSessionSnapshot, sanitizeSnapshotSidebarConfig } from '../core/SessionSnapshot';
 import type { OutboxTargetIdPair } from './ChatDraftStore';
 import { ChatDraftStore, ChatOutboxEntry } from './ChatDraftStore';
@@ -94,7 +93,7 @@ import {
 import type { CountsManagerRosterEntry } from '../core/CountsView';
 import { scheduleWidgetSnapshotSync } from '../platform/NativeFormSync';
 import { todayTokensFromMetrics, todayTokensFromUsageDays } from '../core/TokenUsage';
-import { ARCHIVE_SEARCH_FEATURE, isShortArchivedSessionPrefix, runtimeSessionExactLookupPath } from '../core/AssistantSearch';
+import { ARCHIVE_SEARCH_FEATURE, isShortArchivedSessionPrefix, readSessionDetail } from '../core/AssistantSearch';
 import type { RuntimeSessionSearchItem } from '../core/AssistantSearch';
 import {
   SIDEBAR_VISIBILITY_V1_FEATURE,
@@ -119,6 +118,14 @@ import type { ArchiveSearchHit } from '../core/OfflineArchiveSearch';
 import { toAlphanumericVisionScope } from '../core/LocalRagEngine';
 import type { LocalRagCitation, VisualSearchHit } from '../core/LocalRagEngine';
 import type { ClientModel } from './ClientModel';
+
+const FRESH_MANAGERS_PROBE_TTL_MS: number = 5000;
+
+interface ManagersFetchOutcome {
+  readonly rows: ResourceRow[] | undefined;
+  readonly ok: boolean;
+  readonly defaultId: string | undefined;
+}
 
 /** Retain the first eligible row when a legacy conversation omits the machine. */
 class ConversationRowIndex {
@@ -158,12 +165,19 @@ interface DirectoryCopy { row: ResourceRow; key: string; assistant: boolean; }
 export interface HeldActionReceipt { scope: string; pairing: number; target: string; expected: HeldAgentMessage; deleted: boolean; }
 
 interface PendingComputerStatus {
-  repo: HubRepository;
+  readonly current: () => boolean;
   work: Promise<Record<string, Object> | undefined>;
+}
+
+interface QueuedRosterRefresh {
+  readonly current: () => boolean;
+  canWait: boolean;
+  dueAt: number;
 }
 
 interface DeletedConversation {
   scope: string;
+  machine: string;
   id: string;
   session: string;
   epoch: number;
@@ -180,6 +194,23 @@ interface PlanAliasReconciliation {
   origCanonicalSet: ReadonlySet<string> | undefined;
   baseSet: Set<string>;
   changed: boolean;
+}
+
+interface PendingSessionRead {
+  source: ResourceRow;
+  provisional?: ResourceRow;
+  timer: number;
+  current: () => boolean;
+  cancel: () => void;
+}
+
+// The switch belongs to a Hub. Each manager still owns its own receipt requests and row snapshots.
+class HubReadPolicy {
+  manual: boolean = false;
+  deferred: boolean = false;
+  loading?: () => boolean;
+  readonly waiting = new Map<ClientSessionStore, () => void>();
+  readonly active = new Set<PendingSessionRead>();
 }
 
 /** Live access to model-owned state; detached views can replace their repository and storage. */
@@ -268,10 +299,9 @@ export class ClientSessionStore {
   private savedConversationOrder: string[] = [];
   private conversationArrange: ConversationOrderCoordinator = new ConversationOrderCoordinator();
   private botmuxDisplayModeRevision: number = 0;
-  private initialSessionsListHydrated: boolean = false;
-  private initialHydratedKey: string = '';
+  private hydratedRoster?: () => boolean;
   private refreshStartedWithSessionsList: boolean = false;
-  private helloHydrationKey: string = '';
+  private helloHydrationOwner?: () => boolean;
   private helloHydrationPromise: Promise<void> | undefined = undefined;
   private openPlanIdsByConversation: Map<string, Set<string>> = new Map();
   private planAuthoritySeq: number = 0;
@@ -280,7 +310,7 @@ export class ClientSessionStore {
   private optimisticArchivedSessions: Map<string, OptimisticArchiveState> = new Map();
   private optimisticArchiveEpoch: number = 0;
   private settlingWithdrawnQueued: Set<string> = new Set<string>();
-  private directoryOwner: string = '';
+  private directoryOwner?: () => boolean;
   private launchDisplayModels: Map<string, string> = new Map();
   private chatTotalSequence: number = 0;
   private chatTotalApplied: number = 0;
@@ -299,9 +329,11 @@ export class ClientSessionStore {
   private readonly sessionByMachineSessionCache: SnapshotIndexCache<ResourceRow> = new SnapshotIndexCache<ResourceRow>();
   private directoryCopies = new WeakMap<ResourceRow, DirectoryCopy>();
   private refreshTask: Promise<void> | undefined;
-  private refreshOwner: string = '';
-  private queuedRefreshCanWait: boolean = false;
-  heldRefresh: boolean = false;
+  private refreshOwner?: () => boolean;
+  private queuedRefresh?: QueuedRosterRefresh;
+  private heldRefreshOwner?: () => boolean;
+  get heldRefresh(): boolean { return this.heldRefreshOwner?.() === true; }
+  set heldRefresh(value: boolean) { this.heldRefreshOwner = value ? this.captureRosterOwner() : undefined; }
   private syncedGeneration: number = -1;
   private savedSnapshotStamp: string = '';
   private lastSnapshotSaveAt: number = 0;
@@ -314,20 +346,31 @@ export class ClientSessionStore {
   private lastSettingsRefreshAt: number = 0;
   private lastInteractionsRefreshAt: number = 0;
   private rosterRefreshDirty: boolean = true;
+  private rosterRefreshDirtyEpoch: number = 0;
+  private managerRosterRequestSeq: number = 0;
+  private managerRosterCommittedSeq: number = 0;
+  private managersProbeGeneration: number = -1;
+  private managersProbeScope: string = '';
+  private managersProbeTransport: Object | undefined = undefined;
+  private managersProbeAtMs: number = 0;
+  private managersProbeRequestSeq: number = 0;
   private todoRefreshDirty: boolean = true;
   private inboxRefreshDirty: boolean = true;
   private settingsRefreshDirty: boolean = true;
   private interactionsRefreshDirty: boolean = true;
   private directoryRefreshOnly: boolean = false;
-  private pendingSeenTimers: Map<string, number> = new Map();
+  private readonly readPolicies = new BoundedLruMap<string, HubReadPolicy>(64);
+  private readonly pendingReads = new Map<string, PendingSessionRead>();
+  private recordedReads = new WeakMap<ResourceRow, string>();
   private rosterSlots: WeakMap<ResourceRow[], number> = new WeakMap<ResourceRow[], number>();
   private lastMachineRaw: string | undefined;
   private lastMachineOnline: boolean = true;
-  private seenPending = new Set<string>();
-  private detailRefreshPending = new Set<string>();
+  private readonly detailRefreshPending = new Map<string, () => boolean>();
+  private rosterPublicationEpoch: number = 0;
   private computerStatusPending: Map<string, PendingComputerStatus> = new Map();
   private deletedConversationTombstones: Map<string, DeletedConversation> = new Map();
   private deletionEpoch: number = 0;
+  private openingConversation?: ResourceRow;
 
   constructor(model: ClientModel, host: ClientSessionStoreHost) {
     this.model = model;
@@ -353,15 +396,17 @@ export class ClientSessionStore {
   private set localMessages(value: ChatOutboxEntry[]) { this.host.setLocalMessages(value); }
 
   resetArchives(): void {
+    this.clearManagersProbe();
     this.model.archives = new SessionArchive();
     this.model.conversationTrays.clear();
     this.model.conversationTrayRevision++;
     this.optimisticArchivedSessions.clear();
     this.deletedConversationTombstones.clear();
+    this.detailRefreshPending.clear();
     this.computerStatusPending.clear();
   }
 
-  resetRefreshThrottles(): void {
+  resetRefreshThrottles(preserveGeneration?: number, preserveScope?: string, preserveTransport?: Object): void {
     this.lastBackgroundRefreshAt = 0;
     this.backgroundBurstCount = 0;
     this.lastRosterRefreshAt = 0;
@@ -372,6 +417,15 @@ export class ClientSessionStore {
     this.lastSnapshotSaveAt = 0;
     this.lastArchiveIndexAt = 0;
     this.rosterRefreshDirty = true;
+    this.rosterRefreshDirtyEpoch++;
+    const keepProbe = preserveGeneration !== undefined &&
+      preserveScope !== undefined &&
+      this.managersProbeGeneration === preserveGeneration &&
+      this.managersProbeScope === preserveScope &&
+      (this.managersProbeTransport === undefined || this.managersProbeTransport === preserveTransport);
+    if (!keepProbe) {
+      this.clearManagersProbe();
+    }
     this.todoRefreshDirty = true;
     this.inboxRefreshDirty = true;
     this.settingsRefreshDirty = true;
@@ -380,7 +434,45 @@ export class ClientSessionStore {
 
   markTodoRefreshDirty(): void { this.todoRefreshDirty = true; }
   markInboxRefreshDirty(): void { this.inboxRefreshDirty = true; }
-  markRosterRefreshDirty(): void { this.rosterRefreshDirty = true; }
+  markRosterRefreshDirty(): void {
+    this.rosterRefreshDirty = true;
+    this.rosterRefreshDirtyEpoch++;
+    this.clearManagersProbe();
+  }
+
+  /** Record a fresh `/api/v1/managers` probe from `selectProfile()` so the immediate post-hello sync skips a duplicate fetch. */
+  recordManagersProbe(generation: number, scope: string, transport?: Object, atMs: number = Date.now()): void {
+    const seq = ++this.managerRosterRequestSeq;
+    this.managerRosterCommittedSeq = Math.max(this.managerRosterCommittedSeq, seq);
+    this.managersProbeGeneration = generation;
+    this.managersProbeScope = scope;
+    this.managersProbeTransport = transport;
+    this.managersProbeAtMs = Number.isFinite(atMs) && atMs > 0 ? atMs : 0;
+    this.managersProbeRequestSeq = seq;
+  }
+
+  clearManagersProbe(): void {
+    this.managersProbeGeneration = -1;
+    this.managersProbeScope = '';
+    this.managersProbeTransport = undefined;
+    this.managersProbeAtMs = 0;
+    this.managersProbeRequestSeq = 0;
+  }
+
+  private consumeFreshManagersProbe(generation: number, scope: string, transport: Object | undefined, nowMs: number): number {
+    const transportMatches = this.managersProbeTransport === undefined || this.managersProbeTransport === transport;
+    const matched = this.managersProbeGeneration === generation &&
+      this.managersProbeScope === scope &&
+      transportMatches &&
+      this.managersProbeRequestSeq > 0 &&
+      this.managersProbeAtMs > 0 &&
+      nowMs >= this.managersProbeAtMs &&
+      (nowMs - this.managersProbeAtMs) <= FRESH_MANAGERS_PROBE_TTL_MS;
+    if (!matched) return 0;
+    const seq = this.managersProbeRequestSeq;
+    this.clearManagersProbe();
+    return seq;
+  }
   markSettingsRefreshDirty(): void { this.settingsRefreshDirty = true; }
   markInteractionsRefreshDirty(): void { this.interactionsRefreshDirty = true; }
 
@@ -434,11 +526,14 @@ export class ClientSessionStore {
     this.model.conversationOrder = [];
     this.savedConversationOrder = [];
     this.conversationArrange.resetPending();
-    this.initialSessionsListHydrated = false;
-    this.initialHydratedKey = '';
+    this.hydratedRoster = undefined;
     this.refreshStartedWithSessionsList = false;
-    this.helloHydrationKey = '';
+    this.helloHydrationOwner = undefined;
     this.helloHydrationPromise = undefined;
+    if (this.feedTimer !== -1) clearTimeout(this.feedTimer);
+    this.feedTimer = -1;
+    this.queuedRefresh = undefined;
+    this.heldRefreshOwner = undefined;
   }
 
   resetPlanAuthority(): void {
@@ -541,10 +636,11 @@ export class ClientSessionStore {
   // Directory and settings reads overlap. A newer push wins even if it repeats the same number.
   beginChatTotalRead(): (snapshot: Record<string, Object>) => void {
     const sequence = ++this.chatTotalSequence, owner = this.chatTotalOwner();
-    const repo = this.repository, transport = repo?.transport;
+    const current = this.captureRosterOwner();
     return (snapshot: Record<string, Object>): void => {
-      if (owner === this.chatTotalOwner() && this.repository === repo && repo?.transport === transport &&
-          sequence > this.chatTotalApplied) this.acceptChatTotal(snapshot, sequence, false);
+      if (current() && owner === this.chatTotalOwner() && sequence > this.chatTotalApplied) {
+        this.acceptChatTotal(snapshot, sequence, false);
+      }
     };
   }
 
@@ -997,12 +1093,20 @@ export class ClientSessionStore {
   }
   async refreshDirectory(): Promise<void> {
     if (this.model.isDetached() || this.model.demo) { this.host.publishDirectory(); return; }
-    const generation = this.model.connectionGeneration(), scope = this.model.scope(), owner = JSON.stringify([generation, scope]);
-    if (this.directoryTask && this.directoryOwner === owner) return this.directoryTask;
-    const task = this.loadDirectory(generation, scope); this.directoryTask = task; this.directoryOwner = owner;
-    try { await task; } finally { if (this.directoryTask === task) this.directoryTask = undefined; }
+    if (this.directoryTask && this.directoryOwner?.()) return this.directoryTask;
+    const current = this.captureRosterOwner();
+    const task = this.loadDirectory(current);
+    this.directoryTask = task;
+    this.directoryOwner = current;
+    try { await task; } finally {
+      if (this.directoryTask === task) {
+        this.directoryTask = undefined;
+        this.directoryOwner = undefined;
+        this.model.directoryLoading = false;
+      }
+    }
   }
-  private async loadDirectory(generation: number, scope: string): Promise<void> {
+  private async loadDirectory(current: () => boolean): Promise<void> {
     this.model.directoryLoading = true; let unavailable = 0;
     const failedHubs: ResourceRow[] = [];
     const seenFailedProfileIds = new Set<string>();
@@ -1020,23 +1124,35 @@ export class ClientSessionStore {
     const profiles = this.model.profiles.slice();
     try {
       for (const profile of profiles) {
-        if (!this.model.owns(generation, scope)) return;
+        if (!current()) return;
         if (this.host.forgettingProfiles().has(profile.id)) continue;
         const target = new ResourceRow(); target.group = profile.id; target.manager = profile.manager;
         let view: ClientModel;
-        try { view = await this.model.viewFor(target); if (view.connected) await view.refresh(); else noteUnavailable(profile); }
-        catch (_) { noteUnavailable(profile); continue; }
-        if (!this.model.owns(generation, scope)) return;
+        try {
+          view = await this.model.viewFor(target);
+          if (!current()) return;
+          if (view.connected) await view.refresh(); else noteUnavailable(profile);
+        } catch (_) { if (current()) noteUnavailable(profile); continue; }
+        if (!current()) return;
         const managers = view.managers.slice();
         for (const manager of managers) {
-          if (!this.model.owns(generation, scope)) return;
+          if (!current()) return;
           if (manager.id === view.profile.manager) continue;
           const scoped = new ResourceRow(); scoped.group = profile.id; scoped.manager = manager.id;
-          try { const child = await this.model.viewFor(scoped); if (child.connected) await child.refresh(); else noteUnavailable(profile); } catch (_) { noteUnavailable(profile); }
+          try {
+            const child = await this.model.viewFor(scoped);
+            if (!current()) return;
+            if (child.connected) await child.refresh(); else noteUnavailable(profile);
+          } catch (_) { if (current()) noteUnavailable(profile); }
         }
       }
     } finally {
-      if (this.model.owns(generation, scope)) { this.model.directoryLoading = false; this.model.directoryUnavailable = unavailable; this.model.directoryUnavailableHubs = failedHubs; this.model.directoryReady = true; this.host.publishDirectory(); }
+      if (current()) {
+        this.model.directoryUnavailable = unavailable;
+        this.model.directoryUnavailableHubs = failedHubs;
+        this.model.directoryReady = true;
+        this.host.publishDirectory();
+      }
     }
   }
   private directoryRow(row: ResourceRow, view: ClientModel): DirectoryCopy {
@@ -1132,9 +1248,10 @@ export class ClientSessionStore {
   async restoreSnapshot(generation: number, scope: string): Promise<void> {
     try {
       const owner = this.host.heldOwner(), heldRevision = this.host.heldRevision(scope, owner);
+      const deletion = this.deletionEpoch;
       const snapshot = decodeSessionSnapshot(await new ChatDraftStore(this.host.local()).readSessionSnapshot(scope));
       // An unreadable snapshot (one stored before it was bounded was cut at 8 MiB) is no snapshot; the next sync replaces it.
-      if (!this.model.owns(generation, scope) || heldRevision !== this.host.heldRevision(scope, owner) || !snapshot) return;
+      if (deletion !== this.deletionEpoch || !this.model.owns(generation, scope) || heldRevision !== this.host.heldRevision(scope, owner) || !snapshot) return;
       const restored = this.host.heldReceipts(owner).filter((receipt: HeldActionReceipt): boolean => receipt.scope !== scope);
       for (const saved of Wire.rows(snapshot, 'heldActions')) {
         const target = Wire.text(saved, 'target'), expected = new HeldAgentMessage();
@@ -1146,7 +1263,8 @@ export class ClientSessionStore {
       }
       this.host.replaceHeldReceipts(owner, restored);
       this.model.sessionsReady = Wire.has(snapshot, 'sessions');
-      this.model.sessions = Wire.rows(snapshot, 'sessions').map((data: Record<string, Object>): ResourceRow => this.cachedRow(data, 'session')).filter((row: ResourceRow): boolean => !Wire.bool(row.data(), 'deleted'));
+      this.model.sessions = Wire.rows(snapshot, 'sessions').map((data: Record<string, Object>): ResourceRow => this.cachedRow(data, 'session')).filter((row: ResourceRow): boolean => !Wire.bool(row.readData(), 'deleted'));
+      this.rosterPublicationEpoch++;
       const restoredSidebar = sanitizeSnapshotSidebarConfig(Wire.text(snapshot, 'sidebarConfig')) || '';
       this.model.sidebarConfig = restoredSidebar;
       if (this.model.sidebarConfig) {
@@ -1154,12 +1272,12 @@ export class ClientSessionStore {
         this.model.mainId=Wire.text(config,'main'); this.model.mainMachineId=Wire.text(config,'main_machine_id');
         this.model.startPageKey = typeof config['start'] === 'string' ? (config['start'] as string) : '';
       }
-      this.model.conversations = Wire.rows(snapshot, 'conversations').map((data: Record<string, Object>): ResourceRow => this.cachedRow(data, 'conversation')).filter((row: ResourceRow): boolean => !Wire.bool(row.data(), 'deleted')); this.host.publishDirectory();
+      this.model.conversations = Wire.rows(snapshot, 'conversations').map((data: Record<string, Object>): ResourceRow => this.cachedRow(data, 'conversation')).filter((row: ResourceRow): boolean => !Wire.bool(row.readData(), 'deleted')); this.host.publishDirectory();
     } catch (_) { if (this.model.owns(generation, scope)) this.model.error = 'cache_unavailable'; }
   }
   managerCapabilitiesRoster(): HarmonyManagerCapabilitiesEntry[] {
     return this.model.managers.map((row: ResourceRow): HarmonyManagerCapabilitiesEntry =>
-      extractHarmonyManagerCapabilitiesEntry(row.id, row.data())
+      extractHarmonyManagerCapabilitiesEntry(row.id, row.readData())
     );
   }
   managerSupportsCapabilitiesCatalog(managerId?: string): boolean {
@@ -1170,25 +1288,27 @@ export class ClientSessionStore {
     const target = ((managerId !== undefined ? managerId : '') || this.model.profile.manager || this.model.rosterDefaultId || '').trim();
     const row = this.model.managers.find((item: ResourceRow): boolean => item.id.trim() === target);
     if (row) {
-      const title = (row.title || Wire.text(row.data(), 'name')).trim();
+      const title = (row.title || Wire.text(row.readData(), 'name')).trim();
       if (title) return title;
     }
     return target;
   }
   async refreshManagerRoster(): Promise<void> {
     if (!this.model.connected && !this.model.demo) return;
-    const generation = this.model.connectionGeneration();
-    const scope = this.model.scope();
+    const current = this.captureRosterOwner();
     const repo = this.model.repo();
-    let rosterDefault = this.model.rosterDefaultId;
+    const requestSeq = ++this.managerRosterRequestSeq;
+    let rosterDefault: string = '';
     try {
       const managers = await repo.list('/api/v1/managers', 'managers', 'manager', false, (roster: Record<string, Object>): void => {
         const def = Wire.text(roster, 'default');
         if (def) rosterDefault = def;
       });
-      if (!this.model.owns(generation, scope)) return;
+      if (!current() || requestSeq < this.managerRosterCommittedSeq) return;
+      this.clearManagersProbe();
+      this.managerRosterCommittedSeq = requestSeq;
       this.model.managers = ResourceRow.reconcile(this.model.managers, managers);
-      this.model.rosterDefaultId = rosterDefault;
+      if (rosterDefault) this.model.rosterDefaultId = rosterDefault;
       this.rememberRunningModules();
       this.host.updatePrivatePlacementAvailability();
       this.host.applyCountsRosterReconcile(this.activeHubKey());
@@ -1223,15 +1343,30 @@ export class ClientSessionStore {
       this.host.notifyStatusHooks(target);
     }
   }
-  queueRefresh(background: boolean = false): void {
-    // Never let background streaming events push back an already-scheduled urgent (non-background) refresh.
-    if (this.feedTimer !== -1 && !this.queuedRefreshCanWait && background) return;
-    const canWait = background && (this.feedTimer === -1 || this.queuedRefreshCanWait);
-    this.queuedRefreshCanWait = canWait;
-    if (this.feedTimer !== -1) clearTimeout(this.feedTimer);
+  // Socket handoff retains the repository, generation and scope. All readers
+  // of the directory, including timers and hello dedupe, share this lifetime.
+  private captureRosterOwner(): () => boolean {
     const generation = this.model.connectionGeneration(), scope = this.model.scope();
+    const repo = this.repository, transport = repo?.transport, epoch = repo?.sessionReadEpoch;
+    return (): boolean => this.model.owns(generation, scope) && this.repository === repo &&
+      repo?.transport === transport && repo?.sessionReadEpoch === epoch;
+  }
+
+  queueRefresh(background: boolean = false): void {
+    const pending = this.queuedRefresh;
+    if (pending && pending.current()) {
+      // Keep the first deadline. An urgent push can advance a throttled
+      // deadline, including while we wait for the previous read to finish.
+      if (background || !pending.canWait) return;
+      pending.canWait = false;
+      if (this.feedTimer === -1 || pending.dueAt <= Date.now() + 100) return;
+      clearTimeout(this.feedTimer);
+      this.armRosterRefresh(pending, 100);
+      return;
+    }
+    if (this.feedTimer !== -1) clearTimeout(this.feedTimer);
     let delayMs = 100;
-    if (canWait && this.lastBackgroundRefreshAt > 0) {
+    if (background && this.lastBackgroundRefreshAt > 0) {
       const elapsed = Date.now() - this.lastBackgroundRefreshAt;
       if (elapsed > 10000) {
         this.backgroundBurstCount = 0;
@@ -1241,43 +1376,70 @@ export class ClientSessionStore {
         delayMs = Math.max(100, minIntervalMs - elapsed);
       }
     }
-    this.feedTimer = setTimeout((): void => {
+    const queued: QueuedRosterRefresh = { current: this.captureRosterOwner(), canWait: background, dueAt: 0 };
+    this.queuedRefresh = queued;
+    this.armRosterRefresh(queued, delayMs);
+  }
+
+  private armRosterRefresh(queued: QueuedRosterRefresh, delayMs: number): void {
+    queued.dueAt = Date.now() + delayMs;
+    const timer: number = setTimeout((): void => {
+      if (this.queuedRefresh !== queued || this.feedTimer !== timer) return;
       this.feedTimer = -1;
-      // A push may arrive after an in-flight GET already read the previous row.
-      Promise.resolve(this.refreshTask).then(async (): Promise<void> => {
-        if (!this.model.owns(generation, scope)) return;
-        if (canWait && this.transcript?.readingHistory) { this.heldRefresh = true; return; }
-        if (canWait) {
-          const now = Date.now();
-          if (this.lastBackgroundRefreshAt > 0 && now - this.lastBackgroundRefreshAt <= 10000) {
-            this.backgroundBurstCount = Math.min(10, this.backgroundBurstCount + 1);
-          } else {
-            this.backgroundBurstCount = 1;
-          }
-          this.lastBackgroundRefreshAt = now;
-        }
-        this.heldRefresh = false; await this.model.refresh(canWait);
-      }).catch((error: Error): void => { if (this.model.owns(generation, scope)) this.host.failure(error); });
+      void this.runRosterRefresh(queued);
     }, delayMs);
+    this.feedTimer = timer;
+  }
+
+  private async runRosterRefresh(queued: QueuedRosterRefresh): Promise<void> {
+    try {
+      // One trailing read covers every push that arrived after the in-flight
+      // GET. Never join a previous route's promise, even for the same Hub.
+      if (!queued.current()) return;
+      if (this.refreshTask && this.refreshOwner?.()) await this.refreshTask;
+      if (this.queuedRefresh !== queued || !queued.current()) return;
+      this.queuedRefresh = undefined;
+      if (queued.canWait && this.transcript?.readingHistory) { this.heldRefreshOwner = queued.current; return; }
+      if (queued.canWait) {
+        const now = Date.now();
+        this.backgroundBurstCount = this.lastBackgroundRefreshAt > 0 && now - this.lastBackgroundRefreshAt <= 10000 ?
+          Math.min(10, this.backgroundBurstCount + 1) : 1;
+        this.lastBackgroundRefreshAt = now;
+      }
+      this.heldRefreshOwner = undefined;
+      await this.model.refresh(queued.canWait);
+    } catch (error) {
+      if (queued.current()) this.host.failure(error as Error);
+    } finally {
+      if (this.queuedRefresh === queued) this.queuedRefresh = undefined;
+    }
   }
   async refresh(directoryEvent: boolean = false): Promise<void> {
-    const owner = JSON.stringify([this.model.connectionGeneration(), this.model.scope()]);
-    if (this.refreshTask && this.refreshOwner === owner) {
+    const owner = this.refreshOwner;
+    if (this.refreshTask && owner && owner()) {
       if (directoryEvent || !this.directoryRefreshOnly) return this.refreshTask;
       await this.refreshTask;
-      if (owner === JSON.stringify([this.model.connectionGeneration(),this.model.scope()])) await this.model.refresh();
+      if (owner()) await this.refresh(false);
       return;
     }
     this.directoryRefreshOnly = directoryEvent;
-    const task = this.host.refreshCurrent(directoryEvent); this.refreshTask = task; this.refreshOwner = owner;
-    try { await task; } finally { if (this.refreshTask === task) this.refreshTask = undefined; }
+    this.refreshOwner = this.captureRosterOwner();
+    const task = this.host.refreshCurrent(directoryEvent);
+    this.refreshTask = task;
+    try { await task; } finally {
+      if (this.refreshTask === task) {
+        this.refreshTask = undefined;
+        this.refreshOwner = undefined;
+      }
+    }
   }
   async refreshCurrent(directoryEvent: boolean = false): Promise<void> {
-    if (this.model.demo && this.demoRepository) { this.host.refreshDemo(); if (this.model.isChat() && this.host.chatVisible()) await this.model.loadChat(this.model.selected); return; }
+    if (this.model.demo && this.demoRepository) { this.host.refreshDemo(); if (this.model.isForegroundChat()) await this.model.loadChat(this.model.selected); return; }
     if (!this.model.connected || !this.repository) return;
     const generation = this.model.connectionGeneration(), scope = this.model.scope(), repo = this.repository, owner = this.host.heldOwner(), heldRevision = this.host.heldRevision(scope, owner);
-    const transport = repo.transport, membership = new RosterMembershipRead();
-    const ownsRead = (): boolean => this.model.owns(generation, scope) && this.repository === repo;
+    const membership = new RosterMembershipRead();
+    const currentRoute = this.captureRosterOwner();
+    const ownsRead = (): boolean => this.model.connected && currentRoute();
     this.model.rosterMembershipRead = membership;
     let directoryDone = false, assistantDone = false;
     const retireRead = (): void => {
@@ -1294,27 +1456,64 @@ export class ClientSessionStore {
       const acceptTotal = this.beginChatTotalRead();
       const assistantPromise = repo.call('/api/v1/assistant').then((snapshot: Record<string, Object>): Record<string, Object> => {
         acceptTotal(snapshot);
-        if (this.model.rosterMembershipRead === membership && ownsRead() && this.model.connected && repo.transport === transport &&
+        if (this.model.rosterMembershipRead === membership && ownsRead() &&
             (paged || !this.model.sessionsReady || this.model.conversations.length === 0)) {
           this.landAssistantSnapshot(snapshot, true, this.host.assistantSettingsReadRev() === startAssistantRev, membership);
         }
         return snapshot;
       }).finally((): void => { assistantDone = true; retireRead(); });
       const fetched = await Promise.all([sessionsPromise, assistantPromise]);
+      if (!ownsRead() || this.model.rosterMembershipRead !== membership) return;
       const sessions = fetched[0], assistant = fetched[1];
       const nowMs = Date.now();
+      const dirtyEpochAtStart = this.rosterRefreshDirtyEpoch;
       const shouldFetchRoster = !directoryEvent || this.rosterRefreshDirty || !this.model.machines.length || (nowMs - this.lastRosterRefreshAt >= 30000);
-      if (shouldFetchRoster) this.rosterRefreshDirty = false;
-      const machines = shouldFetchRoster ? await repo.machines() : this.model.machines;
-      let managers: ResourceRow[] = this.model.managers;
-      let managersReadOk = false;
-      let rosterDefault = this.model.rosterDefaultId;
-      if (shouldFetchRoster && (this.model.managers.length || this.model.features.includes('sessions_manager') || this.model.features.includes('managers'))) {
-        try { managers = await repo.list('/api/v1/managers', 'managers', 'manager', false, (roster: Record<string,Object>): void => { rosterDefault = Wire.text(roster,'default'); }); managersReadOk = true; }
-        catch (error) { if (!(error instanceof HttpFailure) || ![404,501].includes(error.status)) throw error as Error; }
-      }
+      const probeSeq = (shouldFetchRoster && !directoryEvent && this.model.managers.length > 0)
+        ? this.consumeFreshManagersProbe(generation, scope, repo.transport, nowMs)
+        : 0;
+      const canReuseProbeManagers = probeSeq > 0;
+      const shouldFetchManagers = shouldFetchRoster && !canReuseProbeManagers &&
+        (this.model.managers.length > 0 || this.model.features.includes('sessions_manager') || this.model.features.includes('managers'));
+      const managersRequestSeq = shouldFetchManagers ? ++this.managerRosterRequestSeq : probeSeq;
+      const machinesPromise: Promise<ResourceRow[] | undefined> = shouldFetchRoster ? repo.machines() : Promise.resolve(undefined);
+      let fetchedRosterDefault: string | undefined = undefined;
+      const managersPromise: Promise<ManagersFetchOutcome | undefined> = shouldFetchManagers
+        ? repo.list('/api/v1/managers', 'managers', 'manager', false, (roster: Record<string, Object>): void => {
+            fetchedRosterDefault = Wire.text(roster, 'default');
+          }).then((rows: ResourceRow[]): ManagersFetchOutcome => ({
+            rows: rows,
+            ok: true,
+            defaultId: fetchedRosterDefault
+          })).catch((error: Error): ManagersFetchOutcome => {
+            if (error instanceof HttpFailure && (error.status === 404 || error.status === 501)) {
+              return { rows: undefined, ok: false, defaultId: undefined };
+            }
+            throw error;
+          })
+        : Promise.resolve(undefined);
+      const rosterFetched = await Promise.all([machinesPromise, managersPromise]);
       if (!ownsRead() || this.model.rosterMembershipRead !== membership) return;
-      if (shouldFetchRoster) this.lastRosterRefreshAt = nowMs;
+      const machines: ResourceRow[] = rosterFetched[0] ?? this.model.machines;
+      const managersOutcome = rosterFetched[1];
+      // Symmetric Lamport request ordering: commit managers only when no newer managers request
+      // (from either `refreshManagerRoster()` or a later `refreshCurrent()`) has already committed.
+      const managersFresh = managersRequestSeq > 0 && managersRequestSeq >= this.managerRosterCommittedSeq;
+      const fetchedRows = managersOutcome?.rows;
+      const applyFetchedManagers = managersFresh && managersOutcome !== undefined && managersOutcome.ok && fetchedRows !== undefined;
+      if (applyFetchedManagers) {
+        this.managerRosterCommittedSeq = managersRequestSeq;
+      }
+      const managers: ResourceRow[] = applyFetchedManagers ? fetchedRows : this.model.managers;
+      const managersReadOk: boolean = applyFetchedManagers || (canReuseProbeManagers && managersFresh);
+      const rosterDefault: string = (applyFetchedManagers && managersOutcome.defaultId !== undefined)
+        ? managersOutcome.defaultId
+        : this.model.rosterDefaultId;
+      if (shouldFetchRoster) {
+        if (this.rosterRefreshDirtyEpoch === dirtyEpochAtStart) {
+          this.rosterRefreshDirty = false;
+        }
+        this.lastRosterRefreshAt = nowMs;
+      }
       if (heldRevision !== this.host.heldRevision(scope, owner)) { this.host.queueRefresh(); return; }
       const rawSessions = sessions.filter((row: ResourceRow): boolean => !Wire.bool(row.readData(), 'deleted'));
       const deleted = this.deletedConversationIds(assistant);
@@ -1324,11 +1523,9 @@ export class ClientSessionStore {
       );
       liveSessions.forEach((row: ResourceRow): string => row.group = this.model.profile.id); machines.forEach((row: ResourceRow): string => row.group = this.model.profile.id);
       this.model.sessions = ResourceRow.reconcile(this.model.sessions, liveSessions);
+      this.rosterPublicationEpoch++;
       this.model.sessionsReady = true;
-      if (paged) {
-        this.initialSessionsListHydrated = true;
-        this.initialHydratedKey = JSON.stringify([generation, scope]);
-      }
+      if (paged) this.hydratedRoster = currentRoute;
       this.model.machines = ResourceRow.reconcile(this.model.machines, machines);
       this.model.managers = ResourceRow.reconcile(this.model.managers, managers);
       this.model.rosterDefaultId = rosterDefault;
@@ -1336,9 +1533,9 @@ export class ClientSessionStore {
         this.rememberRunningModules();
         this.host.applyCountsRosterReconcile(this.activeHubKey());
       }
-      if (managersReadOk && repo.transport === transport) {
+      if (managersReadOk && ownsRead()) {
         const carrier = this.model.managers.find((row: ResourceRow): boolean => row.id === this.host.placementReads().carrier);
-        if (carrier) void this.host.placementReads().setCarrierAvailable(carrier.id, Wire.bool(carrier.data(), UI_PLACEMENTS_FEATURE));
+        if (carrier) void this.host.placementReads().setCarrierAvailable(carrier.id, Wire.bool(carrier.readData(), UI_PLACEMENTS_FEATURE));
         this.host.updatePrivatePlacementAvailability();
       }
       if (!this.model.isDetached() && this.syncedGeneration !== generation) {
@@ -1355,7 +1552,7 @@ export class ClientSessionStore {
       if (!this.model.isDetached()) nativeLiveView.syncFromModel(this.model).catch((): void => {});
       const beforeSelection = this.model.selected, beforeRaw = beforeSelection.raw, beforeState = beforeSelection.state;
       if (this.model.selected.kind === 'session') {
-        const archived = Wire.bool(this.model.selected.data(), 'archived');
+        const archived = Wire.bool(this.model.selected.readData(), 'archived');
         const selected = this.cachedSessionByTarget(this.model.target(this.model.selected)) ||
           (archived || this.model.selected.session.includes('@') ? this.model.sessionFamily(this.model.selected).find(this.model.selected) : undefined);
         if (selected) {
@@ -1363,7 +1560,13 @@ export class ClientSessionStore {
           this.host.settleWithdrawnQueuedForSessions([selected]);
         }
         else if (archived) this.host.clearPendingDecisions();
-        else { this.model.selected.raw = JSON.stringify(Wire.payload(['read_only'], [true])); this.model.selected.state = 'unknown'; this.host.clearPendingDecisions(); }
+        else {
+          // The directory can still share this row with a detached window. Publish a new snapshot.
+          const missing = beforeSelection.copy(beforeSelection.group, 'unknown');
+          missing.raw = JSON.stringify(Wire.payload(['read_only'], [true]));
+          if (!beforeSelection.matches(missing)) this.model.selected = missing;
+          this.host.clearPendingDecisions();
+        }
         this.host.reconcileMessageCopies();
       }
       const rawConversations = this.landAssistantSnapshot(assistant, false,
@@ -1407,8 +1610,10 @@ export class ClientSessionStore {
         this.model.selected === beforeSelection &&
         this.model.selected.raw === beforeRaw && this.model.selected.state === beforeState;
       const subscribed = directoryEvent && sameChat && this.host.transcriptKey() === this.model.target() && this.transcript?.canDeferDirectoryRead();
-      if (this.model.isChat() && this.host.chatVisible() && !subscribed) await this.model.loadChat(this.model.selected);
-      else if (this.model.isChat() && (this.host.decisionsVisible() || this.host.chatVisible())) {
+      // Retained transports may refresh the directory while the window is hidden.
+      // A selected route alone does not mean its new messages have been viewed.
+      if (this.model.isForegroundChat() && !subscribed) await this.model.loadChat(this.model.selected);
+      else if (this.model.isAppInForeground() && this.model.isChat() && (this.host.decisionsVisible() || this.host.chatVisible())) {
         const ixNow = Date.now();
         if (!directoryEvent || this.interactionsRefreshDirty || this.lastInteractionsRefreshAt === 0 || (ixNow - this.lastInteractionsRefreshAt >= 30000)) {
           this.interactionsRefreshDirty = false;
@@ -1476,8 +1681,12 @@ export class ClientSessionStore {
       }
     } catch (error) { if (ownsRead()) this.host.failure(error as Error); }
     finally {
+      // Closing a route can retire this result without starting another
+      // request. Release only our own indicator, independently of publishing.
+      const latest = this.model.rosterMembershipRead === membership;
       directoryDone = true; retireRead();
-      if (ownsRead()) { this.model.busy = false; this.host.publishDirectory(); this.host.syncSideViews(); }
+      if (latest) this.model.busy = false;
+      if (latest && ownsRead()) { this.host.publishDirectory(); this.host.syncSideViews(); }
     }
   }
   private syncViewsAgentsDisplay(profileId: string, supported: boolean, enabled: boolean, keepSeenSupported: boolean = this.model.keepSeenUnreadSupported, keepSeen: boolean = this.model.keepSeenUnread): void {
@@ -2030,16 +2239,18 @@ export class ClientSessionStore {
         if (!row.session) row.session = row.id;
         return membership.apply(this.model.profile.id, this.model.profile.manager || this.model.rosterDefaultId, row);
       });
-    const visible = deleted.size ? conversations.filter((row: ResourceRow): boolean =>
-      !deleted.has(row.id) && !deleted.has(row.session)) : conversations;
+    let visible = conversations;
+    if (deleted.size) {
+      const isDeleted = this.deletedRowMatcher(deleted);
+      visible = conversations.filter((row: ResourceRow): boolean => !isDeleted(row));
+    }
     if (immediate && visible.length === 0 && this.model.conversations.length > 0) return conversations;
     this.model.conversations = ResourceRow.reconcile(this.model.conversations, this.applyOptimisticArchiveState(visible));
     membership.publishedRows(this.model.conversations);
     return conversations;
   }
   isHydratingSessionList(): boolean {
-    return !!this.helloHydrationPromise &&
-      this.helloHydrationKey === JSON.stringify([this.model.connectionGeneration(), this.model.scope()]);
+    return !!this.helloHydrationPromise && this.helloHydrationOwner?.() === true;
   }
 
   async hydrateSessionListAfterHello(generation: number, scope: string): Promise<void> {
@@ -2049,24 +2260,25 @@ export class ClientSessionStore {
       await this.model.refresh();
       return;
     }
-    const key = JSON.stringify([generation, scope]);
-    if (this.initialSessionsListHydrated && this.initialHydratedKey === key) return;
-    if (this.helloHydrationPromise && this.helloHydrationKey === key) {
-      return this.helloHydrationPromise;
-    }
+    if (this.hydratedRoster?.()) return;
+    if (this.helloHydrationPromise && this.helloHydrationOwner?.()) return this.helloHydrationPromise;
+    const current = this.captureRosterOwner();
     const task = (async (): Promise<void> => {
-      if (this.refreshTask && this.refreshOwner === key && !this.refreshStartedWithSessionsList) {
-        await this.refreshTask.catch((): void => {});
+      if (this.refreshTask && this.refreshOwner?.() && !this.refreshStartedWithSessionsList) {
+        await this.refreshTask;
       }
-      if (!this.model.owns(generation, scope)) return;
+      if (!current() || !this.model.connected) return;
       await this.model.refresh();
     })();
-    this.helloHydrationKey = key;
+    this.helloHydrationOwner = current;
     this.helloHydrationPromise = task;
     try {
       await task;
     } finally {
-      if (this.helloHydrationPromise === task) this.helloHydrationPromise = undefined;
+      if (this.helloHydrationPromise === task) {
+        this.helloHydrationPromise = undefined;
+        this.helloHydrationOwner = undefined;
+      }
     }
   }
   async loadBotmuxDisplayMode(): Promise<void> {
@@ -2119,7 +2331,7 @@ export class ClientSessionStore {
   }
   showsTurnChanges(): boolean {
     const row = this.sessionRow();
-    const data: Record<string, Object> = row.kind ? row.data() : Wire.parse('{}');
+    const data: Record<string, Object> = row.kind ? row.readData() : Wire.parse('{}');
     return canShowTurnChangesCard(
       this.model.turnChangesShown,
       this.model.demo,
@@ -2521,7 +2733,7 @@ export class ClientSessionStore {
   activePendingSignalsFor(row: ResourceRow): ActivePendingSignals {
     const convId = (row.id || '').trim();
     const sid = row.session || row.id;
-    const rowMgr = this.resolveAssistantManager(row.manager || Wire.text(row.data(), 'manager'));
+    const rowMgr = this.resolveAssistantManager(row.manager || Wire.text(row.readData(), 'manager'));
     const activeToolUseIds = new Set<string>();
     const activeInteractionIds = new Set<string>();
     const activePlanIds = new Set<string>();
@@ -2607,7 +2819,7 @@ export class ClientSessionStore {
     for (let i = 0; i < aliases.length; i++) matchedPlanConvs.add(aliases[i]);
     for (let i = 0; i < this.model.todos.length; i++) {
       const todo = this.model.todos[i];
-      const tData = todo.data();
+      const tData = todo.readData();
       const tMgr = todo.manager || Wire.text(tData, 'manager');
       if (tMgr && rowMgr && tMgr !== rowMgr) continue;
       const tSid = Wire.text(tData, 'conversation', Wire.text(tData, 'session_id'));
@@ -2615,7 +2827,7 @@ export class ClientSessionStore {
       const pid = Wire.text(tData, 'plan_id');
       if (pid && !resolvedPlanIds.has(pid) && Wire.text(tData, 'plan_state') === 'open') activePlanIds.add(pid);
     }
-    const rowData = row.data();
+    const rowData = row.readData();
     const pendingStateUnknown = !this.model.demo && (
       !this.rawPendingInteractionsLoaded ||
       ((Wire.number(rowData, 'pending_interactions') > 0 || row.state === 'needs_you') &&
@@ -2630,7 +2842,7 @@ export class ClientSessionStore {
     const canonical = canonicalTodosNeedsYouCount(auth.countsViews, hub, auth.features, this.host.peerSessionStore(auth).countsRosterEntries(), this.model.profile.manager);
     if (canonical !== undefined) return canonical;
     return this.model.todos.filter((row: ResourceRow): boolean =>
-      (!row.manager || row.manager === this.model.profile.manager) && !row.isDone() && !Wire.bool(row.data(), 'quiet')).length;
+      (!row.manager || row.manager === this.model.profile.manager) && !row.isDone() && !Wire.bool(row.readData(), 'quiet')).length;
   }
   private newOperationId(): string {
     try { return util.generateRandomUUID(); }
@@ -2661,7 +2873,7 @@ export class ClientSessionStore {
   eligibleLaunchComputers(): AssistantLaunchComputer[] {
     const pool = this.model.machines.length > 0 ? this.model.machines : this.model.directoryMachines;
     const mapped: RawMachineRecordLike[] = pool.map((row: ResourceRow): RawMachineRecordLike => {
-      const data = row.data();
+      const data = row.readData();
       const pending = Wire.text(data, 'trust') === 'pending' ||
         Wire.bool(data, 'pending_confirm') || Wire.bool(data, 'pending');
       return {
@@ -2727,36 +2939,32 @@ export class ClientSessionStore {
     if (inMemory) return inMemory;
     if (!this.model.connected || !this.repository || this.model.demo) return undefined;
 
-    const generation = this.model.connectionGeneration(), scope = this.model.scope(), repo = this.repository;
+    const repo = this.repository, owner = this.captureRosterOwner();
+    const current = (): boolean => this.model.connected && owner();
     const includeArchived = this.model.features.includes(ARCHIVE_SEARCH_FEATURE);
     if (this.model.features.includes('sessions_lookup') || includeArchived) {
       try {
-        const lookupPath = runtimeSessionExactLookupPath(machine, session, includeArchived);
-        const page = await repo.call(lookupPath);
-        if (!this.model.owns(generation, scope)) return undefined;
-        if (Array.isArray(page['sessions']) && Array.isArray(page['remove']) &&
-          (page['remove'] as Object[]).length === 0 && page['has_more'] === false &&
-          typeof page['revision'] === 'string' && !!(page['revision'] as string)) {
-          const rows = Wire.rows(page, 'sessions');
-          if (rows.length === 1) {
-            const first = rows[0];
-            const firstMid = Wire.text(first, 'machine_id', Wire.text(first, 'machine'));
-            const firstSid = Wire.text(first, 'session_id', Wire.text(first, 'id'));
-            if (firstMid === machine && firstSid === session && typeof first['waiting'] !== 'boolean') {
-              return this.makeResolvedSessionRow(first);
-            }
-          }
-        }
-      } catch (_) {}
+        const detail = await readSessionDetail({
+          machine, session, manager: this.model.profile.manager, title: '', exact: true, includeArchived
+        }, current, (path: string): Promise<Record<string, Object>> => repo.call(path, 'GET', {}, '', current));
+        if (!current()) return undefined;
+        if (detail) return this.makeResolvedSessionRow(detail);
+      } catch (_) {
+        // Archive-capable Hubs can still resolve an exact key via /info.
+        if (!current() || !includeArchived) return undefined;
+      }
     }
 
-    if (!includeArchived || !this.model.owns(generation, scope)) return undefined;
+    if (!includeArchived || !current()) return undefined;
     let infoMissing = false;
     try {
       const infoPath = '/api/v1/sessions/' + segment(machine) + '/' + segment(session) + '/info';
-      const info = await repo.call(infoPath);
-      if (!this.model.owns(generation, scope)) return undefined;
-      if (Wire.bool(info, 'archived') || (Wire.text(info, 'session_id') === session && Wire.text(info, 'machine_id', machine) === machine)) {
+      const info = await repo.call(infoPath, 'GET', {}, '', current);
+      if (!current()) return undefined;
+      const actualMachine = Wire.text(info, 'machine_id', Wire.text(info, 'machine'));
+      const actualId = Wire.text(info, 'session_id', Wire.text(info, 'id'));
+      if ((actualMachine && actualMachine !== machine) || (actualId && actualId !== session)) return undefined;
+      if (Wire.bool(info, 'archived') || actualId === session) {
         if (!Wire.text(info, 'machine_id')) info['machine_id'] = machine;
         if (!Wire.text(info, 'session_id')) info['session_id'] = session;
         return this.makeResolvedSessionRow(info);
@@ -2765,10 +2973,10 @@ export class ClientSessionStore {
       if (error instanceof HttpFailure && error.status === 404) infoMissing = true;
     }
 
-    if (infoMissing && allowPrefix && isShortArchivedSessionPrefix(session) && this.model.owns(generation, scope)) {
+    if (infoMissing && allowPrefix && isShortArchivedSessionPrefix(session) && current()) {
       try {
-        const res = await repo.call('/api/v1/sessions/archived?machine_id=' + segment(machine));
-        if (!this.model.owns(generation, scope)) return undefined;
+        const res = await repo.call('/api/v1/sessions/archived?machine_id=' + segment(machine), 'GET', {}, '', current);
+        if (!current()) return undefined;
         const rows = Wire.rows(res, 'sessions').filter((entry: Record<string, Object>): boolean =>
           !Wire.bool(entry, 'assistant') &&
           Wire.text(entry, 'machine_id') === machine &&
@@ -2776,128 +2984,205 @@ export class ClientSessionStore {
         if (rows.length === 1) {
           return this.makeResolvedSessionRow(rows[0], true);
         }
-      } catch (_) {}
+      } catch (_) {
+        // The prefix is never a valid substitute for a confirmed identity.
+        return undefined;
+      }
     }
     return undefined;
   }
   private cachedRow(data: Record<string, Object>, kind: string): ResourceRow {
     const row = ResourceRow.from(data, kind); row.group = this.model.profile.id; row.raw = Wire.text(data, 'raw', '{}'); row.session = Wire.text(data, 'session', row.id); return row;
   }
-  clearPendingSeen(key?: string): void {
-    if (key !== undefined) {
-      const timer = this.pendingSeenTimers.get(key);
-      if (timer !== undefined) { clearTimeout(timer); this.pendingSeenTimers.delete(key); }
+  private readPolicy(): HubReadPolicy {
+    let store: ClientSessionStore = this;
+    const seen = new Set<ClientSessionStore>([store]);
+    while (true) {
+      const parent = store.host.directoryParent();
+      if (!parent) break;
+      const next = store.host.peerSessionStore(parent);
+      if (seen.has(next)) break;
+      seen.add(next);
+      store = next;
+    }
+    const policies = store.readPolicies;
+    const hub = this.activeHubKey();
+    const known = policies.get(hub);
+    if (known) return known;
+    const policy = new HubReadPolicy();
+    policies.set(hub, policy);
+    return policy;
+  }
+
+  async refreshReadSettings(forLook: boolean = false): Promise<void> {
+    const repo = this.repository;
+    if (!repo || this.model.demo || !this.model.connected) return;
+    const policy = this.readPolicy();
+    if (policy.loading?.()) return;
+    // Background directory sockets need no settings request until their first automatic look.
+    policy.deferred = !forLook && !this.model.isForegroundChat();
+    if (policy.deferred) return;
+    const owner = this.captureRosterOwner();
+    policy.loading = owner;
+    let manual = policy.manual;
+    try {
+      const response = await repo.call('/api/v1/read-settings', 'GET', {}, '', owner);
+      if (typeof response['manual'] === 'boolean') manual = Wire.bool(response, 'manual');
+    } catch (error) {
+      // Old Hubs have no switch. A transient failure keeps the previous policy until the next hello.
+      if (error instanceof HttpFailure && error.status === 404) manual = false;
+    }
+    if (policy.loading !== owner) return; // A newer socket event or handshake won.
+    if (owner() && this.model.connected) this.applyReadPolicy(policy, manual);
+    else policy.loading = undefined;
+  }
+
+  acceptReadSettings(data: Record<string, Object>): void {
+    if (typeof data['manual'] === 'boolean') this.applyReadPolicy(this.readPolicy(), Wire.bool(data, 'manual'));
+  }
+
+  private applyReadPolicy(policy: HubReadPolicy, manual: boolean): void {
+    const wasManual = policy.manual;
+    policy.deferred = false;
+    policy.loading = undefined;
+    policy.manual = manual;
+    const waiting = Array.from(policy.waiting.values());
+    policy.waiting.clear();
+    if (manual) {
+      policy.active.forEach((mark: PendingSessionRead): void => mark.cancel());
       return;
     }
-    this.pendingSeenTimers.forEach((timer: number): void => clearTimeout(timer));
-    this.pendingSeenTimers.clear();
+    waiting.forEach((resume: () => void): void => resume());
+    if (wasManual && this.model.isForegroundChat()) void this.acknowledgeVisibleSession(this.model.selected);
+  }
+
+  clearPendingSeen(key?: string): void {
+    if (key !== undefined) {
+      this.pendingReads.get(key)?.cancel();
+      return;
+    }
+    this.readPolicy().waiting.delete(this);
+    this.pendingReads.forEach((mark: PendingSessionRead): void => mark.cancel());
+    this.recordedReads = new WeakMap<ResourceRow, string>();
   }
   private sessionNeedsSeen(row: ResourceRow): boolean {
     if (row.kind !== 'session') return false;
-    if (row.state === 'unread') return true;
-    const data = row.data();
-    if (row.state === 'idle' && Wire.bool(Wire.object(data, 'work'), 'just_finished')) return true;
-    const view = Wire.object(data, 'view');
-    const reason = Wire.object(view, 'reason');
-    const kind = Wire.text(reason, 'kind');
-    if (kind === 'unseen' || kind === 'just_finished') return true;
-    return kind === 'asks' && Wire.bool(reason, 'unseen');
+    const view = row.badgeFields().view;
+    if (view) {
+      if (Wire.text(view, 'phase') !== 'done') return false;
+      const reason = Wire.object(view, 'reason'), kind = Wire.text(reason, 'kind');
+      return kind === 'unseen' || kind === 'just_finished' || (kind === 'asks' && Wire.bool(reason, 'unseen'));
+    }
+    return row.state === 'unread' || (row.state === 'idle' && Wire.bool(Wire.object(row.readData(), 'work'), 'just_finished'));
   }
-  private cloneSeenRow(item: ResourceRow): ResourceRow {
-    const next = NavigationContext.rowFrom(JSON.stringify(item));
-    const data = next.data();
+  // Only legacy rows lack a Hub-authored view. Never invent a reason or rank for a projected row.
+  private legacySeenRow(row: ResourceRow): ResourceRow | undefined {
+    if (row.badgeFields().view) return undefined;
+    const next = row.copy(row.group, 'idle'), data = row.data();
     data['state'] = 'idle';
+    if (Wire.has(data, 'unread')) data['unread'] = false;
     const work = Wire.object(data, 'work');
     if (Wire.bool(work, 'just_finished')) { work['just_finished'] = false; data['work'] = work; }
-    const view = Wire.object(data, 'view');
-    if (Wire.text(view, 'phase') === 'done') {
-      const reason = Wire.object(view, 'reason');
-      const kind = Wire.text(reason, 'kind');
-      if (kind === 'unseen' || kind === 'just_finished') {
-        data['view'] = Wire.payload(['phase', 'reason', 'rank'], ['idle', Wire.payload(['kind'], ['seen']), 40]);
-      } else if (kind === 'asks' && Wire.bool(reason, 'unseen')) {
-        reason['unseen'] = false;
-        view['reason'] = reason;
-        data['view'] = view;
-      }
-    }
     next.raw = JSON.stringify(data);
-    next.state = 'idle';
     return next;
   }
-  private applyOptimisticSeen(row: ResourceRow): void {
-    const machine = row.machine || Wire.text(row.data(), 'machine_id');
-    const session = row.session || Wire.text(row.data(), 'session_id') || row.id;
-    const matches = (item: ResourceRow): boolean => item.kind === 'session' &&
-      (item.machine || Wire.text(item.data(), 'machine_id')) === machine &&
-      (item.session || Wire.text(item.data(), 'session_id') || item.id) === session;
-    let changed = false;
-    this.model.sessions = this.model.sessions.map((item: ResourceRow): ResourceRow => {
-      if (!matches(item)) return item;
-      changed = true;
-      return this.cloneSeenRow(item);
-    });
-    if (matches(this.model.selected)) { this.model.selected = this.cloneSeenRow(this.model.selected); }
-    if (changed) this.host.publishDirectory();
+  private replaceSeenRow(before: ResourceRow, after: ResourceRow, rollback: boolean = false): void {
+    // Roll back our provisional objects only. A similar-looking new snapshot wins.
+    const slot = this.model.sessions.indexOf(before);
+    if (this.model.selected === before || (!rollback && this.model.selected.matches(before))) this.model.selected = after;
+    if (slot < 0) return;
+    const rows = this.model.sessions.slice();
+    rows[slot] = after;
+    this.model.sessions = rows;
+    this.rosterPublicationEpoch++;
+    this.host.publishDirectory();
   }
-  /** Marks a session seen when opened: optimistic local update, WS `seen` frame first, HTTP `/seen` fallback (#12583). */
   markSessionSeenOnOpen(row: ResourceRow): void {
-    if (!this.sessionNeedsSeen(row)) return;
-    const data = row.readData();
-    const machine = row.machine || Wire.text(data, 'machine_id');
-    const session = row.session || Wire.text(data, 'session_id') || row.id;
-    if (!machine || !session) return;
-    const generation = this.model.connectionGeneration(), scope = this.model.scope(), repo = this.repository, demo = this.model.demo, demoRepo = this.demoRepository;
-    // Capture observed_at from the exact same row snapshot before optimistic seen mutates local state.
-    const observedAt = Wire.text(data, 'updated_at');
-    this.applyOptimisticSeen(row);
-    const seenKey = scope + ':' + machine + '/' + session;
-    this.host.clearPendingSeen(seenKey);
-    const path = '/api/v1/sessions/' + encodeURIComponent(machine) + '/' + encodeURIComponent(session) + '/seen';
-    const sendHttp = (): void => {
-      if (!this.model.owns(generation, scope)) return;
-      if (demo && demoRepo) {
-        demoRepo.call(path, 'POST', buildHttpSeenBody(observedAt)).catch((): void => {});
-        return;
-      }
-      if (!this.model.connected || !repo) return;
-      repo.call(path, 'POST', buildHttpSeenBody(observedAt)).then((res: Record<string, Object>): void => {
-        if (res && res['recorded'] === false && this.model.owns(generation, scope) && this.repository === repo) {
-          this.model.refresh().catch((): void => {});
-        }
-      }).catch((): void => {});
-    };
-    let wsSent = false;
-    if (!demo && this.model.connected && repo) {
-      try {
-        wsSent = repo.transport.send(JSON.stringify(
-          buildSeenReceiptPayload(machine, session, observedAt)
-        ));
-      } catch (_) { wsSent = false; }
-    }
-    if (!wsSent) {
-      sendHttp();
+    void this.recordSessionLook(row, true);
+  }
+  private async recordSessionLook(row: ResourceRow, socketFirst: boolean): Promise<void> {
+    if (!this.model.isAppInForeground()) return;
+    const repo = this.model.demo ? this.demoRepository : this.repository;
+    if (!repo || (!this.model.connected && !this.model.demo) || row.kind !== 'session') return;
+    if (row.group && row.group !== this.model.profile.id && row.group !== this.activeHubKey()) return;
+    if (row.manager && this.model.profile.manager && row.manager !== this.model.profile.manager) return;
+    const source = this.sessionRow(row);
+    if (!this.sessionNeedsSeen(source) || this.recordedReads.get(source) === source.raw) return;
+    const data = source.readData();
+    const observedAt = Wire.text(data, 'updated_at'), seenBefore = Wire.text(data, 'seen_at');
+    // A delayed loadChat callback can still name this target after the directory has advanced.
+    if (row !== source && Wire.text(row.readData(), 'updated_at') !== observedAt) return;
+    const machine = source.machine || Wire.text(data, 'machine_id');
+    const session = source.session || Wire.text(data, 'session_id') || source.id;
+    if (!machine || !session || session.includes('@')) return;
+    const path = '/api/v1/sessions/' + segment(machine) + '/' + segment(session) + '/seen';
+    if (this.model.operationBlocked(path)) return;
+    const policy = this.readPolicy(), owner = this.captureRosterOwner();
+    if (policy.deferred) void this.refreshReadSettings(true);
+    if (policy.loading?.()) {
+      // Defer one visible look per view until hello resolves the Hub switch.
+      policy.waiting.set(this, (): void => {
+        if (owner() && this.model.isForegroundChat() && this.model.target() === this.model.target(source) &&
+          this.sessionRow(source).matches(source)) void this.recordSessionLook(source, socketFirst);
+      });
       return;
     }
-    const timer = setTimeout((): void => {
-      this.pendingSeenTimers.delete(seenKey);
-      if (!this.model.owns(generation, scope)) return;
-      const current = this.model.sessions.find((item: ResourceRow): boolean =>
-        (item.machine || Wire.text(item.data(), 'machine_id')) === machine &&
-        (item.session || Wire.text(item.data(), 'session_id') || item.id) === session);
-      if (current) {
-        const obsMs = Date.parse(observedAt);
-        const curMs = Date.parse(Wire.text(current.readData(), 'updated_at'));
-        if (Number.isFinite(obsMs) && Number.isFinite(curMs) && curMs > obsMs) return;
+    if (policy.manual || !owner()) return;
+    const key = JSON.stringify([this.model.scope(), machine, session]);
+    const previous = this.pendingReads.get(key);
+    if (previous?.current() && (previous.provisional || previous.source).matches(source)) return;
+    previous?.cancel();
+    const target = this.model.target(source);
+    const current = (): boolean => owner() && this.model.isAppInForeground() && (this.model.connected || this.model.demo) &&
+      !policy.manual && this.pendingReads.get(key) === mark;
+    const finish = (accepted: boolean): void => {
+      if (this.pendingReads.get(key) !== mark) return;
+      this.pendingReads.delete(key);
+      policy.active.delete(mark);
+      if (mark.timer !== -1) clearTimeout(mark.timer);
+      if (!accepted && mark.provisional) this.replaceSeenRow(mark.provisional, source, true);
+      if (accepted && !mark.provisional) {
+        const read = this.legacySeenRow(source);
+        if (read) this.replaceSeenRow(source, read);
+        else this.recordedReads.set(source, source.raw);
       }
-      if (current && !this.sessionNeedsSeen(current) && this.model.connected && this.model.owns(generation, scope)) {
-        // Optimistic update already cleared local state; confirm over HTTP once if hub hasn't pushed a seen_at yet.
-        if (!Wire.text(current.data(), 'seen_at')) sendHttp();
-      } else {
-        sendHttp();
+    };
+    const mark: PendingSessionRead = { source, timer: -1, current, cancel: (): void => finish(false) };
+    this.pendingReads.set(key, mark);
+    policy.active.add(mark);
+    if (socketFirst) {
+      mark.provisional = this.legacySeenRow(source);
+      if (mark.provisional) this.replaceSeenRow(source, mark.provisional);
+    }
+    const confirm = async (): Promise<void> => {
+      if (!current()) { finish(false); return; }
+      const latest = this.sessionRow(source), snapshot = latest.readData();
+      const seen = Wire.text(snapshot, 'seen_at'), updated = Wire.text(snapshot, 'updated_at');
+      if (Date.parse(seen) > 0 && compareIsoNano(seen, seenBefore) > 0) { finish(true); return; }
+      if (updated !== observedAt || latest.state === 'working' || latest.state === 'needs_you') { finish(false); return; }
+      // The mutation journal can defer dispatch. Recheck the exact result as well as its owner.
+      const raw = latest.raw, state = latest.state;
+      const admit = (): boolean => current() && this.sessionRow(source).raw === raw && this.sessionRow(source).state === state;
+      try {
+        const reply = await repo.call(path, 'POST', buildHttpSeenBody(observedAt), '', admit);
+        const accepted = !Wire.has(reply, 'recorded') || reply['recorded'] === true;
+        const repair = admit() && !accepted && mark.provisional !== undefined;
+        finish(admit() && accepted);
+        if (repair) await this.model.refresh();
+      } catch (error) {
+        const visible = owner() && this.model.isForegroundChat() && this.model.target() === target;
+        finish(false);
+        if (visible && !policy.manual) this.host.failure(error as Error);
       }
-    }, 4000) as number;
-    this.pendingSeenTimers.set(seenKey, timer);
+    };
+    let sent = false;
+    if (socketFirst && !this.model.demo) {
+      try {
+        sent = repo.transport.send(JSON.stringify(buildSeenReceiptPayload(machine, session, observedAt)));
+      } catch (_) { sent = false; }
+    }
+    if (sent && current()) mark.timer = setTimeout((): void => { void confirm(); }, 4000) as number;
+    else await confirm();
   }
   private currentRosterRow(rows: ResourceRow[], matches: (row: ResourceRow) => boolean): ResourceRow | undefined {
     const slot = this.rosterSlots.get(rows);
@@ -2919,7 +3204,7 @@ export class ClientSessionStore {
   }
   inputMachineOnline(machine: ResourceRow): boolean {
     if (machine.raw !== this.lastMachineRaw) {
-      this.lastMachineOnline = Wire.bool(machine.data(), 'online', true);
+      this.lastMachineOnline = Wire.bool(machine.readData(), 'online', true);
       this.lastMachineRaw = machine.raw;
     }
     return this.lastMachineOnline;
@@ -2931,13 +3216,13 @@ export class ClientSessionStore {
     for (let i = 0; i < previous.length; i++) {
       const row = previous[i];
       if (row.kind !== 'session') continue;
-      priorByTarget.set(this.model.target(row), row.data());
+      priorByTarget.set(this.model.target(row), row.readData());
     }
     return incoming.map((row: ResourceRow): ResourceRow => {
       if (row.kind !== 'session') return row;
       const prevData = priorByTarget.get(this.model.target(row));
       if (!prevData) return row;
-      const nextData = row.data();
+      const nextData = row.readData();
       if (Wire.has(nextData, 'withdrawn_queued_ids') && Array.isArray(nextData['withdrawn_queued_ids'])) return row;
       const merged = mergeWithdrawnQueuedIdsIntoSummary(prevData, nextData);
       if (!merged || !merged.length) return row;
@@ -2964,7 +3249,7 @@ export class ClientSessionStore {
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       if (row.kind !== 'session') continue;
-      const withdrawn = withdrawnQueuedIdSet(row.data());
+      const withdrawn = withdrawnQueuedIdSet(row.readData());
       if (!withdrawn.size) continue;
       const rowTarget = this.model.target(row);
       const feedback = this.host.sendAttempts().get(rowTarget);
@@ -3038,26 +3323,34 @@ export class ClientSessionStore {
   }
 
   async refreshSessionDetail(row: ResourceRow = this.model.selected): Promise<boolean> {
-    if (row.kind !== 'session' || !this.model.connected || !row.machine) return false;
+    if (row.kind !== 'session' || !this.model.connected || !this.repository || !row.machine) return false;
     const sid = row.session || row.id;
-    if (!sid || sid.includes('@')) return false;
-    const target = this.model.target(row), repo = this.model.repo(), generation = this.model.connectionGeneration(), scope = this.model.scope();
-    const key = JSON.stringify([generation, scope, target]);
-    if (this.detailRefreshPending.has(key)) return false;
+    if (!sid || (row.group && row.group !== this.model.profile.id)) return false;
+    const target = this.model.target(row), repo = this.repository;
+    if (this.detailRefreshPending.get(target)?.()) return false;
+    const owner = this.captureRosterOwner();
+    const rosterEpoch = this.rosterPublicationEpoch;
+    const current = (): boolean => this.model.connected && owner() &&
+      this.detailRefreshPending.get(target) === owner && this.rosterPublicationEpoch === rosterEpoch;
     const archiveKey = this.optimisticArchiveKey(row.machine, sid);
     const pendingAtStart = this.optimisticArchivedSessions.has(archiveKey);
     const archivedAtStart = Wire.bool(this.sessionRow(row).readData(), 'archived');
     const withdrawnAtStart = withdrawnQueuedIdSet(this.sessionRow(row).readData());
-    this.detailRefreshPending.add(key);
+    this.detailRefreshPending.set(target, owner);
     try {
-      const path = '/api/v1/sessions/' + segment(row.machine) + '/' + segment(sid);
-      const result = await repo.call(path, 'GET', {}, '', (): boolean => this.model.owns(generation, scope) && this.repository === repo);
-      if (!this.model.owns(generation, scope) || this.repository !== repo) return false;
-      const detail = Wire.object(result, 'session');
-      if (!Object.keys(detail).length) return false;
+      const detail = await readSessionDetail({
+        machine: row.machine, session: sid, manager: row.manager || this.model.profile.manager, title: row.title,
+        exact: this.model.features.includes('sessions_lookup'),
+        includeArchived: archivedAtStart && this.model.features.includes(ARCHIVE_SEARCH_FEATURE)
+      }, current, (path: string): Promise<Record<string, Object>> => repo.call(path, 'GET', {}, '', current));
+      if (!current() || !detail) return false;
+      const latestData = this.sessionRow(row).readData();
+      const latestUpdated = Wire.text(latestData, 'updated_at');
+      const detailUpdated = Wire.text(detail, 'updated_at');
+      if (latestUpdated && detailUpdated && compareIsoNano(detailUpdated, latestUpdated) < 0) return false;
       const applyDetail = (item: ResourceRow): ResourceRow => {
         if (this.model.target(item) !== target) return item;
-        const copy = item.copy(item.group, Wire.text(detail, 'state', item.state));
+        const copy = item.copy(item.group, Wire.text(detail, 'state', Wire.text(detail, 'status', item.state)));
         copy.title = Wire.text(detail, 'title', copy.title);
         copy.path = Wire.text(detail, 'cwd', copy.path);
         const previous = item.readData(), merged: Record<string, Object> = {};
@@ -3091,44 +3384,18 @@ export class ClientSessionStore {
     } catch (_) {
       return false;
     } finally {
-      this.detailRefreshPending.delete(key);
+      if (this.detailRefreshPending.get(target) === owner) this.detailRefreshPending.delete(target);
     }
   }
 
   async acknowledgeVisibleSession(row: ResourceRow): Promise<void> {
-    if (row.kind !== 'session' || (row.session || row.id).includes('@') || !this.host.chatVisible() || !this.model.connected || this.model.target(row) !== this.model.target()) return;
-    const session = this.sessionRow(row), raw = session.data();
-    if (session.state !== 'unread' && !(session.state === 'idle' && Wire.bool(Wire.object(raw, 'work'), 'just_finished'))) return;
-    const target = this.model.target(row), repo = this.model.repo(), generation = this.model.connectionGeneration(), scope = this.model.scope();
-    const path = '/api/v1/sessions/' + segment(row.machine) + '/' + segment(row.session || row.id) + '/seen';
-    const key = JSON.stringify([generation, scope, target]);
-    if (!row.machine || this.seenPending.has(key) || this.model.operationBlocked(path)) return;
-    const owner = (): boolean => this.model.owns(generation, scope) && this.repository === repo;
-    const visible = (): boolean => owner() && this.host.chatVisible() && target === this.model.target();
-    this.seenPending.add(key);
-    try {
-      // Opening the chat counts as reading even if the user goes back before the journal dispatches.
-      const sameResult = (): boolean => owner() && this.sessionRow(row).raw === session.raw && this.sessionRow(row).state === session.state;
-      await repo.call(path, 'POST', {}, '', sameResult);
-      if (!owner()) return;
-      const update = (item: ResourceRow): ResourceRow => {
-        if (this.model.target(item) !== target || item.raw !== session.raw || item.state !== session.state) return item;
-        const read = item.copy(item.group, 'idle'), data = read.data();
-        data['state'] = 'idle'; data['unread'] = false;
-        const work = Wire.object(data, 'work');
-        if (Wire.has(work, 'just_finished')) { work['just_finished'] = false; data['work'] = work; }
-        read.raw = JSON.stringify(data); return read;
-      };
-      this.model.sessions = this.model.sessions.map(update);
-      if (this.model.target() === target) this.model.selected = update(this.model.selected);
-      this.host.publishDirectory();
-    } catch (error) { if (visible()) this.host.failure(error as Error); }
-    finally { this.seenPending.delete(key); }
+    if (!this.model.isForegroundChat() || this.model.target(row) !== this.model.target()) return;
+    await this.recordSessionLook(row, false);
   }
 
   sessionFamily(row: ResourceRow): SessionRelations {
     const foldGroups = this.model.features.includes('sessions_side_fold') ? new Set<string>([this.model.profile.id, row.group].filter((v: string): boolean => !!v)) : new Set<string>();
-    return sessionRelations(Wire.bool(row.data(), 'archived') ? this.model.archives.rows : this.model.sessions, unavailableSessionSources([this.model]), undefined, foldGroups);
+    return sessionRelations(Wire.bool(row.readData(), 'archived') ? this.model.archives.rows : this.model.sessions, unavailableSessionSources([this.model]), undefined, foldGroups);
   }
   // An accepted Retry follows the manager's instruction even if the displayed message changes.
   matchingHeldInstruction(expected: HeldAgentMessage, row: ResourceRow): HeldAgentMessage | undefined {
@@ -3241,8 +3508,9 @@ export class ClientSessionStore {
     return JSON.stringify([this.model.scope(), this.model.connectionGeneration(), row.machine, sid]);
   }
   canAutoRenameAgent(row: ResourceRow): boolean {
-    if (!this.model.connected || row.kind !== 'session' || Wire.bool(row.data(), 'assistant')) return false;
-    const data = row.data();
+    if (!this.model.connected || row.kind !== 'session') return false;
+    const data = row.readData();
+    if (Wire.bool(data, 'assistant')) return false;
     const sid = row.session || row.id;
     if (sid.includes('@') || Wire.bool(data, 'is_subagent') || Wire.text(data, 'source_kind') === 'subagent_transcript') return false;
     if (!this.model.demo && !this.model.features.includes('agent_autoname')) return false;
@@ -3288,7 +3556,7 @@ export class ClientSessionStore {
     const _rev = this.model.launchDisplayRevision;
     void _rev;
     if (!row || !row.id) return '';
-    const data = row.data();
+    const data = row.readData();
     const key = this.launchDisplayKey(row.machine, row.session || row.id);
     const cached = this.launchDisplayModels.get(key) || '';
     if (Wire.text(data, 'model').trim() || Wire.has(data, 'requested_model')) {
@@ -3317,6 +3585,7 @@ export class ClientSessionStore {
   updateComputerStatusCache(row: ResourceRow, data: Record<string, Object>): void {
     if (!row || !row.id) return;
     const key = (row.isLinuxDesktop() ? 'desktop:' : 'computer:') + row.id;
+    this.computerStatusPending.delete(key);
     this.host.computerStatusCache().set(key, {
       data,
       fetchedAt: Date.now(),
@@ -3326,6 +3595,8 @@ export class ClientSessionStore {
   }
 
   invalidateComputerStatus(machineId: string): void {
+    this.computerStatusPending.delete('computer:' + machineId);
+    this.computerStatusPending.delete('desktop:' + machineId);
     this.host.computerStatusCache().delete('computer:' + machineId);
     this.host.computerStatusCache().delete('desktop:' + machineId);
   }
@@ -3334,33 +3605,34 @@ export class ClientSessionStore {
     if (!row || !row.id || this.model.demo || !this.model.connected) return undefined;
     const generation = this.model.connectionGeneration(), scope = this.model.scope(), repo = this.model.repo();
     const cacheKey = (row.isLinuxDesktop() ? 'desktop:' : 'computer:') + row.id;
-    const key = JSON.stringify([generation, scope, cacheKey]);
     if (!force) {
       const cached = this.model.cachedComputerStatus(row);
       if (cached) return cached;
-      const inflight = this.computerStatusPending.get(key);
-      if (inflight && inflight.repo === repo) return inflight.work;
+      const inflight = this.computerStatusPending.get(cacheKey);
+      if (inflight?.current()) return inflight.work;
     }
+    const current = this.captureRosterOwner();
+    const ownsSlot = (): boolean => this.computerStatusPending.get(cacheKey)?.current === current;
     const encId = segment((row.id || '').trim());
     const path = row.isLinuxDesktop()
       ? '/api/v1/machines/' + encId + '/desktop'
       : '/api/v1/machines/' + encId + '/computer';
-    const work = repo.call(path).then((res: Record<string, Object>): Record<string, Object> | undefined => {
-      if (!this.model.owns(generation, scope) || this.repository !== repo) return undefined;
+    const work = repo.call(path, 'GET', {}, '', current).then((res: Record<string, Object>): Record<string, Object> | undefined => {
+      if (!current() || !ownsSlot() || !this.model.connected) return undefined;
       this.host.computerStatusCache().set(cacheKey, { data: res, fetchedAt: Date.now(), generation, scope });
       return res;
     }, (error: Object): Promise<Record<string, Object> | undefined> => {
-      if (!this.model.owns(generation, scope) || this.repository !== repo) return Promise.resolve(undefined);
+      if (!current() || !ownsSlot() || !this.model.connected) return Promise.resolve(undefined);
       return Promise.reject(error);
     }).finally((): void => {
-      if (this.computerStatusPending.get(key)?.work === work) this.computerStatusPending.delete(key);
+      if (ownsSlot()) this.computerStatusPending.delete(cacheKey);
     });
-    this.computerStatusPending.set(key, { repo, work });
+    this.computerStatusPending.set(cacheKey, { current, work });
     return work;
   }
 
   rowUpdatedTimestamp(row: ResourceRow): number {
-    const data = row.data();
+    const data = row.readData();
     const raw = Wire.text(data, 'updated_at', Wire.text(data, 'last_at', Wire.text(data, 'created_at')));
     const parsed = raw ? Date.parse(raw) : NaN;
     return Number.isFinite(parsed) ? parsed : Date.now();
@@ -3376,7 +3648,7 @@ export class ClientSessionStore {
       const row = combined[i];
       const sid = row.session || row.id;
       if (!sid) continue;
-      const data = row.data();
+      const data = row.readData();
       const chatKey = encodeArchiveChatKey(row.kind || 'conversation', row.machine || '', sid);
       const summary = Wire.text(data, 'last_text') || row.detail || Wire.text(data, 'cwd') || '';
       const title = row.title || sid;
@@ -3509,55 +3781,227 @@ export class ClientSessionStore {
     const ids = new Set<string>();
     if (!this.deletedConversationTombstones.size) return ids;
     const scope = this.model.scope();
-    // A delete can arrive before the first roster reveals the backing session ID.
-    for (const data of Wire.rows(assistant, 'conversations')) {
-      const entry = this.deletedConversationTombstones.get(this.conversationTrayKey(Wire.text(data, 'id')));
-      if (entry) entry.session = Wire.text(data, 'session_id') || entry.session;
+    const incoming = Wire.rows(assistant, 'conversations');
+    const defaultMachine = Wire.text(assistant, 'machine_id');
+    const byIdAny = new Map<string, number>();
+    const bySidAny = new Map<string, number>();
+    const byIdWildcard = new Map<string, number>();
+    const bySidWildcard = new Map<string, number>();
+    const byMachineId = new Map<string, number>();
+    const byMachineSid = new Map<string, number>();
+    for (let i = 0; i < incoming.length; i++) {
+      const data = incoming[i];
+      const machine = Wire.text(data, 'machine_id', defaultMachine);
+      const cid = Wire.text(data, 'id'), sid = Wire.text(data, 'session_id');
+      if (cid) {
+        if (!byIdAny.has(cid)) byIdAny.set(cid, i);
+        if (!machine) {
+          if (!byIdWildcard.has(cid)) byIdWildcard.set(cid, i);
+        } else {
+          const mk = machine + '\0' + cid;
+          if (!byMachineId.has(mk)) byMachineId.set(mk, i);
+        }
+      }
+      if (sid) {
+        if (!bySidAny.has(sid)) bySidAny.set(sid, i);
+        if (!machine) {
+          if (!bySidWildcard.has(sid)) bySidWildcard.set(sid, i);
+        } else {
+          const mk = machine + '\0' + sid;
+          if (!byMachineSid.has(mk)) byMachineSid.set(mk, i);
+        }
+      }
     }
+    const earliestIndex = (a: number | undefined, b: number | undefined): number => {
+      if (a === undefined) return b === undefined ? -1 : b;
+      if (b === undefined) return a;
+      return a < b ? a : b;
+    };
     this.deletedConversationTombstones.forEach((entry: DeletedConversation): void => {
       if (entry.scope !== scope) return;
+      // An early tombstone can name only the backing session or only the public id.
+      let idx = -1;
+      if (!entry.machine) {
+        idx = earliestIndex(
+          entry.id ? byIdAny.get(entry.id) : undefined,
+          entry.session ? bySidAny.get(entry.session) : undefined
+        );
+      } else {
+        const exactIdx = earliestIndex(
+          entry.id ? byMachineId.get(entry.machine + '\0' + entry.id) : undefined,
+          entry.session ? byMachineSid.get(entry.machine + '\0' + entry.session) : undefined
+        );
+        const wildIdx = earliestIndex(
+          entry.id ? byIdWildcard.get(entry.id) : undefined,
+          entry.session ? bySidWildcard.get(entry.session) : undefined
+        );
+        idx = earliestIndex(exactIdx >= 0 ? exactIdx : undefined, wildIdx >= 0 ? wildIdx : undefined);
+      }
+      const record = idx >= 0 ? incoming[idx] : undefined;
+      if (record) {
+        entry.session = Wire.text(record, 'session_id') || entry.session;
+        entry.id = Wire.text(record, 'id') || entry.id;
+      }
       ids.add(entry.id);
       ids.add(entry.session);
     });
     return ids;
   }
 
+  private deletionMatches(entry: DeletedConversation, row: ResourceRow): boolean {
+    if (entry.machine && row.machine && entry.machine !== row.machine) return false;
+    if (row.manager && row.manager !== this.model.profile.manager) return false;
+    return row.id === entry.id || row.id === entry.session || row.session === entry.session || row.session === entry.id;
+  }
+
+  private deletedRowMatcher(ids: Set<string>): (row: ResourceRow) => boolean {
+    const scope = this.model.scope(), manager = this.model.profile.manager;
+    const wildcardIds = new Set<string>(), allIds = new Set<string>(), machineIds = new Set<string>();
+    this.deletedConversationTombstones.forEach((entry: DeletedConversation): void => {
+      if (entry.scope !== scope) return;
+      const tokens: string[] = entry.session && entry.session !== entry.id ? [entry.id, entry.session] : [entry.id];
+      for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (!tok || !ids.has(tok)) continue;
+        if (!entry.machine) wildcardIds.add(tok);
+        else {
+          allIds.add(tok);
+          machineIds.add(entry.machine + '\0' + tok);
+        }
+      }
+    });
+    const matchesToken = (machine: string, tok: string): boolean => {
+      if (!tok) return false;
+      if (wildcardIds.has(tok)) return true;
+      return !machine ? allIds.has(tok) : machineIds.has(machine + '\0' + tok);
+    };
+    return (row: ResourceRow): boolean => {
+      if (row.manager && row.manager !== manager) return false;
+      return matchesToken(row.machine, row.id) || (row.session !== row.id && matchesToken(row.machine, row.session));
+    };
+  }
+
+  private deletedRow(row: ResourceRow, ids: Set<string>): boolean {
+    if (!ids.has(row.id) && !ids.has(row.session)) return false;
+    return this.deletedRowMatcher(ids)(row);
+  }
+
   private withoutDeletedSessions(rows: ResourceRow[], ids: Set<string>): ResourceRow[] {
     if (!ids.size) return rows;
+    const isDeleted = this.deletedRowMatcher(ids);
     // An unrelated Agent session can share the conversation's ID.
     return rows.filter((row: ResourceRow): boolean =>
-      !Wire.bool(row.readData(), 'assistant') || (!ids.has(row.id) && !ids.has(row.session)));
+      !Wire.bool(row.readData(), 'assistant') || !isDeleted(row));
   }
 
   private reconcileDeletedConversations(startEpoch: number, sessions: ResourceRow[], conversations: ResourceRow[]): void {
     if (!this.deletedConversationTombstones.size) return;
-    const scope = this.model.scope(), present = new Set<string>();
-    for (const row of conversations) { present.add(row.id); present.add(row.session); }
-    for (const row of sessions) {
-      if (Wire.bool(row.readData(), 'assistant')) { present.add(row.id); present.add(row.session); }
-    }
-    this.deletedConversationTombstones.forEach((entry: DeletedConversation, key: string): void => {
-      if (entry.scope === scope && entry.epoch <= startEpoch && !present.has(entry.id) && !present.has(entry.session)) {
-        this.deletedConversationTombstones.delete(key);
+    const scope = this.model.scope(), manager = this.model.profile.manager;
+    const liveAny = new Set<string>(), liveWildcard = new Set<string>(), liveByMachine = new Set<string>();
+    const indexRow = (row: ResourceRow): void => {
+      if (row.manager && row.manager !== manager) return;
+      const tokens: string[] = row.session && row.session !== row.id ? [row.id, row.session] : [row.id];
+      for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (!tok) continue;
+        liveAny.add(tok);
+        if (!row.machine) liveWildcard.add(tok);
+        else liveByMachine.add(row.machine + '\0' + tok);
       }
+    };
+    for (let i = 0; i < conversations.length; i++) indexRow(conversations[i]);
+    for (let i = 0; i < sessions.length; i++) {
+      if (Wire.bool(sessions[i].readData(), 'assistant')) indexRow(sessions[i]);
+    }
+    const stillPresent = (entry: DeletedConversation): boolean => {
+      const tokens: string[] = entry.session && entry.session !== entry.id ? [entry.id, entry.session] : [entry.id];
+      for (let i = 0; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if (!tok) continue;
+        if (!entry.machine ? liveAny.has(tok) : (liveWildcard.has(tok) || liveByMachine.has(entry.machine + '\0' + tok))) {
+          return true;
+        }
+      }
+      return false;
+    };
+    this.deletedConversationTombstones.forEach((entry: DeletedConversation, key: string): void => {
+      if (entry.scope !== scope || entry.epoch > startEpoch) return;
+      if (stillPresent(entry)) return;
+      this.deletedConversationTombstones.delete(key);
     });
   }
 
-  removeConversation(convId: string): void {
-    if (!convId) return;
-    const key = this.conversationTrayKey(convId);
-    const session = this.conversationById(convId, '')?.session || this.deletedConversationTombstones.get(key)?.session || convId;
-    this.deletedConversationTombstones.set(key, { scope: this.model.scope(), id: convId, session, epoch: ++this.deletionEpoch });
-    this.model.conversationTrays.delete(key);
-    this.model.conversationTrayRevision++;
-    const deleted = new Set<string>([convId, session]);
-    this.model.conversations = this.model.conversations.filter((row: ResourceRow): boolean => !deleted.has(row.id) && !deleted.has(row.session));
-    this.model.sessions = this.withoutDeletedSessions(this.model.sessions, deleted);
-    if (this.model.sidebarConfig) {
-      const cleaned = JSON.stringify(removeConversationFromSidebarConfig(Wire.parse(this.model.sidebarConfig), convId));
-      if (cleaned !== this.model.sidebarConfig) this.model.sidebarConfig = cleaned;
-    }
-    this.host.publishDirectory();
+  /** A pending select cannot commit an identity retired during its outgoing draft write. */
+  selectionFence(row: ResourceRow): () => boolean {
+    const assistant = row.kind === 'conversation' || (row.kind === 'session' && Wire.bool(row.data(), 'assistant'));
+    if (!assistant) return (): boolean => true;
+    const listed = row.kind === 'conversation' ? this.model.conversations : this.model.sessions;
+    const retired = !listed.includes(row) && this.deletedRow(row, new Set<string>([row.id, row.session]));
+    this.openingConversation = retired ? undefined : row;
+    return (): boolean => this.openingConversation === row;
   }
 
+  /** Session aliases are eligible only when the roster actually identifies an assistant. */
+  deletionAliases(machine: string, id: string, session: string): string[] {
+    const aliases: string[] = [];
+    const scope = this.model.scope();
+    for (const row of this.model.sessions) {
+      if (Wire.bool(row.readData(), 'assistant') && this.deletionMatches({ scope, machine, id, session, epoch: 0 }, row)) {
+        aliases.push(this.model.target(row));
+      }
+    }
+    return aliases;
+  }
+
+  async persistDeletion(scope: string, id: string, session: string, machine: string, keys: Set<string>): Promise<void> {
+    const owner = this.host.heldOwner();
+    this.host.replaceHeldReceipts(owner, this.host.heldReceipts(owner).filter((receipt: HeldActionReceipt): boolean =>
+      receipt.scope !== scope || !keys.has(receipt.target)));
+    const matches = (row: Record<string, Object>): boolean => {
+      const mid = Wire.text(row, 'machine');
+      if (machine && mid && machine !== mid) return false;
+      return Wire.text(row, 'id') === id || (Wire.text(row, 'session') || Wire.text(row, 'id')) === session;
+    };
+    await new ChatDraftStore(this.host.local()).pruneSessionSnapshot(scope, (snapshot: Record<string, Object>): void => {
+      snapshot['conversations'] = Wire.rows(snapshot, 'conversations').filter((row: Record<string, Object>): boolean => !matches(row));
+      snapshot['sessions'] = Wire.rows(snapshot, 'sessions').filter((row: Record<string, Object>): boolean =>
+        !matches(row) || !Wire.bool(Wire.parse(Wire.text(row, 'raw', '{}')), 'assistant'));
+      snapshot['heldActions'] = Wire.rows(snapshot, 'heldActions').filter((action: Record<string, Object>): boolean =>
+        !keys.has(Wire.text(action, 'target')));
+      const sidebar = Wire.text(snapshot, 'sidebarConfig');
+      if (sidebar) snapshot['sidebarConfig'] = JSON.stringify(removeConversationFromSidebarConfig(Wire.parse(sidebar), id));
+    });
+  }
+
+  /** Apply exactly once until an authoritative post-delete roster confirms absence. */
+  removeConversation(convId: string, machine: string = '', sessionId: string = ''): boolean {
+    if (!convId) return false;
+    const row = this.conversationById(convId, machine);
+    const session = sessionId || row?.session || convId;
+    const owner = machine || row?.machine || '';
+    const scope = this.model.scope();
+    const key = JSON.stringify([scope, owner, session]);
+    if (this.deletedConversationTombstones.has(key)) return false;
+    const removed: DeletedConversation = { scope, id: convId, machine: owner, session, epoch: ++this.deletionEpoch };
+    this.deletedConversationTombstones.set(key, removed);
+    if (this.openingConversation && this.deletionMatches(removed, this.openingConversation)) this.openingConversation = undefined;
+    this.savedSnapshotStamp = '';
+    this.lastSnapshotSaveAt = 0;
+    const deleted = new Set<string>([convId, session]);
+    const isDeleted = this.deletedRowMatcher(deleted);
+    this.model.conversations = this.model.conversations.filter((item: ResourceRow): boolean => !isDeleted(item));
+    this.model.sessions = this.withoutDeletedSessions(this.model.sessions, deleted);
+    this.rosterPublicationEpoch++;
+    // The tray and sidebar are keyed by public ID, not by machine.
+    if (!this.conversationById(convId, '')) {
+      this.model.conversationTrays.delete(this.conversationTrayKey(convId));
+      this.model.conversationTrayRevision++;
+      if (this.model.sidebarConfig) {
+        const cleaned = JSON.stringify(removeConversationFromSidebarConfig(Wire.parse(this.model.sidebarConfig), convId));
+        if (cleaned !== this.model.sidebarConfig) this.model.sidebarConfig = cleaned;
+      }
+    }
+    this.host.publishDirectory();
+    return true;
+  }
 }

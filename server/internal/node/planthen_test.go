@@ -119,9 +119,8 @@ func TestDispatchReadonlyPreToolExecutionGuard(t *testing.T) {
 		}
 	}
 	var cleared sessionState
-	keepClearMetadata(context.WithValue(context.Background(), sessionClearKey{}, &sessionClearLaunch{previous: sessionState{DispatchReadonly: true}}), &cleared)
-	if !cleared.DispatchReadonly {
-		t.Fatal("keepClearMetadata dropped DispatchReadonly")
+	if cleared.inheritCleared(&sessionClearLaunch{previous: sessionState{DispatchReadonly: true}}); !cleared.DispatchReadonly {
+		t.Fatal("Clear Context dropped DispatchReadonly")
 	}
 }
 

@@ -329,7 +329,7 @@ func TestAutoSupervisionOffDrainSuppressesQueuedMessage(t *testing.T) {
 		t.Fatalf("still queued: %d", n)
 	}
 	s.relays.mu.Lock()
-	stuck, failed := len(s.relays.stuck), len(s.relays.failedAt)
+	stuck, failed := len(relayFacts(s).MsgFail), len(relayFacts(s).Failed)
 	s.relays.mu.Unlock()
 	failSupervisionIf(t, stuck != 0 || failed != 0, "suppressed counted as a failed try: stuck=%d failedAt=%d", stuck, failed)
 	if mem, durable, timer := gatheredSignals(s); mem != 0 || durable != 0 || timer {
@@ -342,14 +342,14 @@ func TestAutoSupervisionOffDrainSuppressesQueuedMessage(t *testing.T) {
 func TestAutoSupervisionOffMarksTheInFlightHeadWithdrawn(t *testing.T) {
 	s, f, _ := queuedDigestFixture(t, "In flight")
 	s.relays.mu.Lock()
-	s.relays.draining["conv1"] = true // a drain's send is on its way
+	markSending(&s.relays, "conv1") // a drain's send is on its way
 	s.relays.mu.Unlock()
 	putAutoSupervision(t, s, false)
 	n, withdrawn := queuedSupervise(s, "conv1")
 	failSupervisionIf(t, n != 1 || withdrawn != 1, "the in-flight head: %d queued, %d withdrawn", n, withdrawn)
 	s.relays.mu.Lock()
 	head := s.relays.st.Queue["conv1"][0]
-	delete(s.relays.draining, "conv1")
+	s.relays.sending.Release("conv1")
 	s.relays.mu.Unlock()
 	if got, structured := decodeDigestSignals(head.Signals); !structured || len(got) != 0 {
 		t.Fatalf("withdrawn head signals = %q, want an empty structured list", head.Signals)
@@ -889,14 +889,14 @@ func TestAutoSupervisionOutcomesKeepsMixedAndMarksInFlightRoutine(t *testing.T) 
 	signals, _ := decodeDigestSignals(head.Signals)
 	head.Signals = encodeDigestSignals(append(signals, superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "m-stalled"}))
 	s.relays.st.Queue["conv1"][0] = head
-	s.relays.draining["conv3"] = true
+	markSending(&s.relays, "conv3")
 	s.relays.mu.Unlock()
 	queueRoutineOnly(t, s, "conv3", superviseSignal{Todo: todo.ID, Kind: sigStalled, Key: "m-inflight"})
 	putSupervisionMode(t, s, "outcomes")
 	s.relays.mu.Lock()
 	mixed := s.relays.st.Queue["conv1"]
 	inflight := s.relays.st.Queue["conv3"]
-	delete(s.relays.draining, "conv3")
+	s.relays.sending.Release("conv3")
 	s.relays.mu.Unlock()
 	failSupervisionIf(t, len(mixed) != 1 || mixed[0].Withdrawn || mixed[0].Signals != head.Signals, "the mixed message changed: %+v", mixed)
 	failSupervisionIf(t, len(inflight) != 1 || !inflight[0].Withdrawn, "the in-flight routine head: %+v", inflight)

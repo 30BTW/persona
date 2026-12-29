@@ -441,7 +441,7 @@ func TestCountsViewRecountsOneReadAtATime(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var once sync.Once
 	slow := &fleetOver{fleetMem: ft.st, setting: func(ctx context.Context, key string, out any) (bool, error) {
-		if key == taskReviewDismissalsKey {
+		if key == "assistant.task_review_dismissals" {
 			once.Do(func() { close(entered) })
 			select {
 			case <-release:

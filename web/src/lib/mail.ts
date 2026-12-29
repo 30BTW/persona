@@ -1,5 +1,6 @@
 // Inbox and Settings reach the live mailbox only through its enabled provider.
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { credentialOwner, onCredentialChange, subscribeCredentialOwner } from "./api";
 import { enabledModules, loadedModule, loadModule, subscribeModules, useModuleStates, type ModuleMailboxSettingsProps } from "../core/module-host";
 import type { MailAccount } from "./agent-settings";
 import { itemHeaders, useItemManager } from "./manager-choice";
@@ -57,29 +58,48 @@ export function mailItemReadOnly(reading: MailReading, item?: { source: string; 
   return reading.kind === "stored" && Boolean(item && (item.mail || item.source === "mail"));
 }
 
-// by manager ("": the default's): each manager keeps its own mail accounts
+// by credential owner and manager ("": the default's): each owner+manager keeps its own mail accounts
+const EMPTY_ACCOUNTS: MailAccount[] = [];
 const known = new Map<string, MailAccount[]>();
 const inFlight = new Map<string, Promise<MailAccount[]>>();
-const accountsKey = (manager?: string) => (itemHeaders(manager) ? manager! : "");
+const subscribeOwner = (listener: () => void) =>
+  typeof window === "undefined"
+    ? onCredentialChange(listener)
+    : subscribeCredentialOwner(listener);
+const accountsKey = (manager?: string, owner = credentialOwner()) =>
+  `${owner}\u0000${itemHeaders(manager) ? manager! : ""}`;
+
+subscribeOwner(() => {
+  known.clear();
+  inFlight.clear();
+});
 
 /** The mail accounts of manager (none: the default's), read again on every call (calls while one is out share it);
  *  the last answer is kept. */
 export function loadMailAccounts(manager?: string): Promise<MailAccount[]> {
   const module = provider();
   if (!module) return Promise.resolve([]);
-  const key = accountsKey(manager);
+  const owner = credentialOwner();
+  const key = accountsKey(manager, owner);
   let p = inFlight.get(key);
   if (!p) {
     const mailbox = loadedModule(module.id)?.mailbox;
-    const request = mailbox ? mailbox.accounts(manager) : loadModule(module.id)
-      .then((code) => provider() === module ? code.mailbox!.accounts(manager) : []);
-    p = request
+    const request = mailbox
+      ? mailbox.accounts(manager)
+      : loadModule(module.id).then((code) =>
+          provider() === module && credentialOwner() === owner ? code.mailbox!.accounts(manager) : [],
+        );
+    const flight = request
       .then((list) => {
+        if (provider() !== module || credentialOwner() !== owner) return [];
         known.set(key, list);
         return list;
       })
-      .finally(() => inFlight.delete(key));
-    inFlight.set(key, p);
+      .finally(() => {
+        if (inFlight.get(key) === flight) inFlight.delete(key);
+      });
+    p = flight;
+    inFlight.set(key, flight);
   }
   return p;
 }
@@ -90,21 +110,25 @@ export function loadMailAccounts(manager?: string): Promise<MailAccount[]> {
 export function useMailAccounts(owner?: { manager: string | undefined }): MailAccount[] {
   const enabled = useMailboxEnabled();
   const shown = useItemManager();
+  const credential = useSyncExternalStore(subscribeOwner, credentialOwner, credentialOwner);
   const manager = owner ? owner.manager : shown;
-  const key = accountsKey(manager);
-  const [state, setState] = useState(() => ({ key, list: known.get(key) ?? [] }));
+  const key = accountsKey(manager, credential);
+  const [state, setState] = useState(() => ({ key, list: known.get(key) ?? EMPTY_ACCOUNTS }));
   useEffect(() => {
+    if (!enabled) return;
     let live = true;
     loadMailAccounts(manager)
-      .then((list) => live && setState({ key, list }))
+      .then((list) => {
+        if (live && credentialOwner() === credential) setState({ key, list });
+      })
       .catch(() => {});
     return () => {
       live = false;
     };
-  }, [manager, key, enabled]);
-  if (!enabled) return [];
-  // A same-id account under another manager is not evidence of this item's receiving address.
-  return state.key === key ? state.list : known.get(key) ?? [];
+  }, [manager, key, enabled, credential]);
+  if (!enabled) return EMPTY_ACCOUNTS;
+  // A same-id account under another manager or credential is not evidence of this item's receiving address.
+  return state.key === key ? state.list : known.get(key) ?? EMPTY_ACCOUNTS;
 }
 
 /** Tests only. */

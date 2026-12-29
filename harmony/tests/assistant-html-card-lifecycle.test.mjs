@@ -58,7 +58,8 @@ function loadHTMLCardHarness({ performHTMLAction } = {}) {
   const helperSrc = source.slice(helperStart, structStart);
   const methodsSrc = source
     .slice(bodyStart, firstBuilder)
-    .replace(/@Monitor\([^\n]*\)\s*/g, '');
+    .replace(/@Monitor\([^\n]*\)\s*/g, '')
+    .replace(/@Computed\s+/g, '');
 
   const inlineController = makeFakeController();
   const modalController = makeFakeController();

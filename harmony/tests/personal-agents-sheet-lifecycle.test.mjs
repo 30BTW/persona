@@ -46,6 +46,8 @@ registerHooks({
 
 const personalAgents = await import('../entry/src/main/ets/core/PersonalAgents.ts');
 const chatForwardWire = await import('../entry/src/main/ets/core/ChatForwardWire.ts');
+const editorRevision = await import('../entry/src/main/ets/core/EditorRevision.ts');
+const personalAgentReply = await import('../entry/src/main/ets/core/PersonalAgentReply.ts');
 const wireMod = await import('../entry/src/main/ets/models/Wire.ets');
 
 function compilePersonalAgentsSheet() {
@@ -79,6 +81,8 @@ function compilePersonalAgentsSheet() {
   const env = {
     ...personalAgents,
     ...chatForwardWire,
+    ...editorRevision,
+    ...personalAgentReply,
     ...wireMod,
     util: { generateRandomUUID: () => `uuid-${++uuidSeq}` },
     pasteboard: { MIMETYPE_TEXT_PLAIN: 'text/plain', createData: () => ({}), getSystemPasteboard: () => ({ setDataSync() {} }) },

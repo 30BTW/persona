@@ -52,6 +52,7 @@ struct WeeklyReviewSettingsView: View {
                 if active, let error = model.saveError { Text(error) }
             }
         }
+        .devScreen("weekly_review")
         .navigationTitle(String(localized: "Weekly Review"))
         .task(id: active) {
             await model.load(active: active)

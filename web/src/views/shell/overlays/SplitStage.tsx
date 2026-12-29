@@ -70,6 +70,7 @@ import {
 } from "../../../lib/split-drag";
 import { getSession, getState, useStore } from "../../../lib/store";
 import type { Machine, Session } from "../../../lib/types";
+import { useFixedPlacements } from "../../../lib/ui-placements-fixed";
 import { Button, cx, IconButton, Menu, useMenu } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { SEARCH_FOCUS } from "../../../ui/SearchField";
@@ -78,9 +79,10 @@ import { When } from "../../../ui/When";
 import { ChatView } from "../chat/ChatView";
 import { SwarmBoardSlot } from "../../chat/SwarmBoardSlot";
 import { sidebarConversations } from "../../SidebarDirections";
+import { desktopChromePlacementBinding } from "./desktop-chrome-placements";
 import { useSplitPickerSearch, type PickerHit } from "./split-picker-search";
 
-const PRESETS: readonly { id: SplitPresetId; key: string }[] = [
+const ALL_PRESETS: readonly { id: SplitPresetId; key: string }[] = [
   { id: "auto", key: "split-stage.preset_auto" },
   { id: "cols-2", key: "split-stage.preset_cols_2" },
   { id: "cols-3", key: "split-stage.preset_cols_3" },
@@ -945,6 +947,8 @@ function SplitBranchView({
 
 export function SplitStage({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const stage = useSplitStageState();
+  const showPresets = useFixedPlacements(desktopChromePlacementBinding)["core/shell.split-stage-presets"];
+  const PRESETS = showPresets ? ALL_PRESETS : [];
   const rawSessions = useAgentSessions();
   const assistant = useStore((s) => s.assistant);
   const personaMachine = assistant?.machine_id;
@@ -1029,7 +1033,7 @@ export function SplitStage({ onToggleSidebar }: { onToggleSidebar: () => void })
         </div>
 
         {/* Below sm the layouts, Equalize and Smart fill go into ⋯; the way back (Exit split) always stays in sight. */}
-        <div className="hidden shrink-0 items-center gap-0.5 rounded-control border border-line bg-inset p-0.5 sm:flex">
+        {showPresets && <div className="hidden shrink-0 items-center gap-0.5 rounded-control border border-line bg-inset p-0.5 sm:flex">
           {PRESETS.map((preset) => {
             const active = stage.activePreset === preset.id;
             return (
@@ -1048,7 +1052,7 @@ export function SplitStage({ onToggleSidebar }: { onToggleSidebar: () => void })
               </button>
             );
           })}
-        </div>
+        </div>}
 
         <div className="flex shrink-0 items-center gap-1">
           {totalPanes < MAX_SPLIT_PANES && (
@@ -1097,9 +1101,9 @@ export function SplitStage({ onToggleSidebar }: { onToggleSidebar: () => void })
                   onSelect: () => applySplitPreset(preset.id, sortedSessions),
                 })),
                 ...(totalPanes > 1
-                  ? [{ key: "equalize", label: t("split-stage.equalize"), divider: true, onSelect: () => equalizeAllSplitBranches() }]
+                  ? [{ key: "equalize", label: t("split-stage.equalize"), divider: showPresets, onSelect: () => equalizeAllSplitBranches() }]
                   : []),
-                { key: "autofill", label: t("split-stage.auto_fill"), divider: totalPanes <= 1, onSelect: () => autoFillSplitPanes(sortedSessions, true) },
+                { key: "autofill", label: t("split-stage.auto_fill"), divider: showPresets && totalPanes <= 1, onSelect: () => autoFillSplitPanes(sortedSessions, true) },
               ]}
             />
           )}

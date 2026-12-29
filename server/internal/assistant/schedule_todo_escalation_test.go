@@ -107,7 +107,7 @@ func TestScheduledTodoTaskLeaderEscalation(t *testing.T) {
 				t.Fatalf("expected one review by the supervising conversation, got %d", reviews)
 			}
 			ask := askOf(s, worker.ID)
-			if ask == nil || !decideAsk(ask) || len(ask.Options) != 2 {
+			if ask == nil || !ask.IsDecision() || len(ask.Options) != 2 {
 				t.Fatalf("the worker lacks the existing actionable owner decision: %+v", ask)
 			}
 			assessTodoRun(t, s, task.ID, nil)
@@ -154,9 +154,6 @@ func TestScheduledTodoEscalationMarkerRecovery(t *testing.T) {
 				t.Fatalf("the review was not created before the failed marker write: %+v", original.Supervision)
 			}
 			review := original.Supervision.Reviews[0]
-			s.accept.mu.Lock()
-			s.loadAcceptLocked(ctx)
-			s.accept.mu.Unlock()
 			ask := askOf(s, task.TodoID)
 			if ask == nil || len(ask.Options) != 2 {
 				t.Fatal("the original decision was not saved")
@@ -231,9 +228,6 @@ func TestScheduledTodoEscalationMarkerRecovery(t *testing.T) {
 				tc.other && cur.Supervision.Reviews[1].Note != "An unrelated owner question" {
 				t.Fatal("marker recovery duplicated or replaced its existing owner review")
 			}
-			s.accept.mu.Lock()
-			s.loadAcceptLocked(ctx)
-			s.accept.mu.Unlock()
 			recoveredAsk := askOf(s, task.TodoID)
 			if recoveredAsk == nil || !recoveredAsk.AskedAt.Equal(ask.AskedAt) {
 				t.Fatal("marker recovery replaced its existing owner decision")

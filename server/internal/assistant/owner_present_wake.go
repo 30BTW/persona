@@ -153,21 +153,7 @@ func (s *Service) hasPendingOwnerOnlyCard(todo *Todo, sessionID string) bool {
 
 // The acceptance book and fleet track different kinds of pending owner cards.
 func (s *Service) ownerCardAlreadyPending(t Todo) bool {
-	return s.currentDecisionCardPending(t) || s.hasPendingOwnerOnlyCard(&t, t.Supervision.Supervisor)
-}
-
-func (s *Service) currentDecisionCardPending(t Todo) bool {
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.loadAcceptLocked(context.Background()) {
-		return true // Cannot establish that the task needs a new card.
-	}
-	a := b.asks[t.ID]
-	if a != nil && a.prepared != nil {
-		a = a.prepared
-	}
-	return a != nil && decisionOpen(a, t) && !acceptAskEnded(a, t)
+	return s.accept.DecisionPending(t.ID, taskFacts(t)) || s.hasPendingOwnerOnlyCard(&t, t.Supervision.Supervisor)
 }
 
 // ownerAppeared is called when the hub observes that the user is present (an app came online or

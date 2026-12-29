@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apns"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	pushapp "github.com/nwverse/persona/server/internal/hub/push/app"
 	"github.com/nwverse/persona/server/internal/hub/pushburst"
 )
 
@@ -21,6 +22,7 @@ const (
 // pushTrackMeta binds one alert push's logical hub_push_sent.push_id to its transport outcome aggregation and optional
 // zero-acceptance failure callback to the originating manager.
 type pushTrackMeta struct {
+	cardLog        pushapp.CardLog
 	pushID         string
 	notificationID string
 	manager        string

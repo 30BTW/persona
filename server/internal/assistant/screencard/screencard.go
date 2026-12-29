@@ -130,7 +130,7 @@ func Answer(session string, d *screen.Dialog, r proto.Resolution) (map[string]an
 		return nil, err
 	}
 	if picked := d.Option(r.Option); d.Multi && !(len(r.Options) == 0 && picked != nil && picked.Kind == screen.KindChat) {
-		// Checked and sent by the node one key at a time (node/dialogmulti.go); "Chat about this" is pressed as it is.
+		// Checked and sent by the node one key at a time (node/agentexec/claude/dialoganswer.go); "Chat about this" is pressed as it is.
 		// An app from before multi-select cards names one option: that one alone (the free-text field: the text alone).
 		options := r.Options
 		if len(options) == 0 && r.Option != "" {

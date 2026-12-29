@@ -45,6 +45,7 @@ struct CoreTasksListView: View {
     }
 
     private var layout: SecondaryLayout<TaskBoardPlacement> { SecondaryLayout(model.hub) }
+    private var listLayout: SecondaryLayout<TaskListPlacement> { SecondaryLayout(model.hub) }
     private var activeQuery: String {
         if layout.shows(.find) || (layout.choice(.find) == .more && searchPresented) { return query }
         return ""
@@ -114,7 +115,8 @@ struct CoreTasksListView: View {
                                 }
                             }
                         }
-                        if session.canWriteCore {
+                        if session.canWriteCore,
+                           layout.shows(.create, at: .pinned, native: .pinned) {
                             DuoGlassCircleButton(
                                 symbol: Theme.Icon.add,
                                 label: String(localized: "New Task [Tasks Kernel]"),
@@ -383,11 +385,14 @@ struct CoreTasksListView: View {
                         let isDone = TasksKernelFormat.isTerminal(row.phase)
                         let writable = session.canWriteCoreTask(at: row.taskAddress)
                         let isRegular = horizontalSizeClass == .regular
+                        let completeVisible = listLayout.isVisible(.complete)
+                        let deleteVisible = listLayout.isVisible(.delete)
+                        let openVisible = listLayout.isVisible(.open)
                         taskRow(row, placement: layout.choice(.openDetail) ?? .pinned)
                             .themedRow()
                             .listRowBackground(isSelected ? Theme.accent.opacity(0.12) : nil)
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
-                                if isRegular && writable {
+                                if isRegular && writable && completeVisible {
                                     Button {
                                         Task { await quickToggleDone(row, done: !isDone) }
                                     } label: {
@@ -398,7 +403,7 @@ struct CoreTasksListView: View {
                                 }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                if isRegular && writable {
+                                if isRegular && writable && deleteVisible {
                                     Button(role: .destructive) {
                                         deletingRow = row
                                     } label: {
@@ -407,22 +412,24 @@ struct CoreTasksListView: View {
                                 }
                             }
                             .contextMenu {
-                                if isRegular {
+                                if isRegular && openVisible {
                                     Button { openDetail(row.taskAddress) } label: {
                                         Label(String(localized: "Open Task [Tasks Kernel]"), systemImage: Theme.Icon.open)
                                     }
-                                    if writable {
-                                        Button {
-                                            Task { await quickToggleDone(row, done: !isDone) }
-                                        } label: {
-                                            Label(isDone ? String(localized: "Reopen") : String(localized: "Complete"),
-                                                  systemImage: isDone ? Theme.Icon.reload : Theme.Icon.done)
-                                        }
-                                        Button(role: .destructive) {
-                                            deletingRow = row
-                                        } label: {
-                                            Label(String(localized: "Delete"), systemImage: Theme.Icon.delete)
-                                        }
+                                }
+                                if isRegular && writable && completeVisible {
+                                    Button {
+                                        Task { await quickToggleDone(row, done: !isDone) }
+                                    } label: {
+                                        Label(isDone ? String(localized: "Reopen") : String(localized: "Complete"),
+                                              systemImage: isDone ? Theme.Icon.reload : Theme.Icon.done)
+                                    }
+                                }
+                                if isRegular && writable && deleteVisible {
+                                    Button(role: .destructive) {
+                                        deletingRow = row
+                                    } label: {
+                                        Label(String(localized: "Delete"), systemImage: Theme.Icon.delete)
                                     }
                                 }
                             }

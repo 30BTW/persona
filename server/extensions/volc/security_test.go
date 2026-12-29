@@ -789,3 +789,131 @@ func TestStatusActionAttributesToStartGeneration(t *testing.T) {
 		t.Fatalf("late A probe overwrote generation C status file: %+v", kept)
 	}
 }
+
+// In-flight speak and transcription requests from an older generation must not
+// stamp their failure onto a newer valid key's board or status.json (which
+// would mark the new key key_rejected).
+func TestSpeakAndTranscribeFenceStatusBoardByGeneration(t *testing.T) {
+	seedHealthyB := func(t *testing.T, dir string) (Form, string) {
+		t.Helper()
+		formB := Form{Voice: Voices[1]}
+		printB := fingerprint(formB.cred("key-b"), formB)
+		seed := board{}
+		seed.load(dir, printB)
+		seed.put(printB, serviceASR, &serviceState{OK: true, Source: sourceUse})
+		seed.put(printB, serviceTTS, &serviceState{OK: true, Source: sourceUse})
+		return formB, printB
+	}
+	reinitToB := func(t *testing.T, pl *Plugin, dir string, formB Form) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		if err := pl.start(ctx, wire.InitializeParams{
+			Config:  mustJSON(formB),
+			Secrets: map[string]string{SecretKey: "key-b"},
+		}, dir); err != nil {
+			t.Fatalf("re-init to generation B failed: %v", err)
+		}
+		select {
+		case <-pl.selfTested:
+		case <-time.After(5 * time.Second):
+			t.Fatal("startupTest for seeded generation B did not finish")
+		}
+	}
+	assertHealthyB := func(t *testing.T, pl *Plugin, dir, printB string) {
+		t.Helper()
+		if pl.keyRejected(serviceASR) || pl.keyRejected(serviceTTS) {
+			t.Fatalf("valid generation B marked key_rejected: asr=%v tts=%v", pl.keyRejected(serviceASR), pl.keyRejected(serviceTTS))
+		}
+		asr, tts := pl.board.get()
+		if asr == nil || !asr.OK || asr.Source != sourceUse || tts == nil || !tts.OK || tts.Source != sourceUse {
+			t.Fatalf("generation B memory corrupted by stale A request: asr=%+v tts=%+v", asr, tts)
+		}
+		kept := readStatusFor(t, dir)
+		if kept.Print != printB || kept.ASR == nil || !kept.ASR.OK || kept.ASR.Source != sourceUse ||
+			kept.TTS == nil || !kept.TTS.OK || kept.TTS.Source != sourceUse {
+			t.Fatalf("generation B status.json corrupted by stale A request: %+v", kept)
+		}
+	}
+
+	t.Run("serveSpeak", func(t *testing.T) {
+		fast(t)
+		dir := t.TempDir()
+		formB, printB := seedHealthyB(t, dir)
+
+		oldTTS := ttsURL
+		t.Cleanup(func() { ttsURL = oldTTS })
+		entered := make(chan struct{})
+		var once, releaseOnce sync.Once
+		release := make(chan struct{})
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			once.Do(func() { close(entered) })
+			<-release
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"code":45000010,"message":"invalid api key"}`)
+		}))
+		defer srv.Close()
+		defer unblock()
+		ttsURL = srv.URL + "/api/v3/tts/unidirectional"
+
+		pl := testPlugin(t, Form{Voice: Voices[0]}, "key-a")
+		pl.board.load(dir, fingerprint(pl.cred, pl.form))
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/speech/volc/speak", strings.NewReader(`{"text":"hi"}`))
+			pl.Handler().ServeHTTP(rec, req)
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("speak never reached upstream")
+		}
+		reinitToB(t, pl, dir, formB)
+		unblock()
+		<-done
+		assertHealthyB(t, pl, dir, printB)
+	})
+
+	t.Run("transcription", func(t *testing.T) {
+		fast(t)
+		dir := t.TempDir()
+		formB, printB := seedHealthyB(t, dir)
+
+		oldASR := asrBase
+		t.Cleanup(func() { asrBase = oldASR })
+		entered := make(chan struct{})
+		var once, releaseOnce sync.Once
+		release := make(chan struct{})
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			once.Do(func() { close(entered) })
+			<-release
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"code":45000010,"message":"invalid api key"}`)
+		}))
+		defer srv.Close()
+		defer unblock()
+		asrBase = "ws" + strings.TrimPrefix(srv.URL, "http") + "/"
+
+		pl := testPlugin(t, Form{Voice: Voices[0]}, "key-a")
+		pl.board.load(dir, fingerprint(pl.cred, pl.form))
+
+		m := dialJob(t, pl)
+		m.send(wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive})
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			t.Fatal("ASR dial never reached upstream")
+		}
+		reinitToB(t, pl, dir, formB)
+		unblock()
+		if _, errFrame := m.until(wire.TFError); !errFrame.Fatal || errFrame.Code != wire.TEUpstreamForbidden {
+			t.Fatalf("expected fatal upstream_forbidden from stale dial, got %+v", errFrame)
+		}
+		assertHealthyB(t, pl, dir, printB)
+	})
+}

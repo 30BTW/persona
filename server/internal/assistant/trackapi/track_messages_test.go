@@ -10,7 +10,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
+	"github.com/nwverse/persona/server/internal/assistantshare"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -102,4 +105,72 @@ func TestMessageRoutesRequireExplicitWithMessages(t *testing.T) {
 			t.Fatalf("sends = %d, want 4 (%v)", len(mh.sends), mh.sends)
 		}
 	})
+}
+
+type receiptMessageHost struct {
+	*fakeMessageHost
+	items    []proto.Item
+	receipts conversationhistory.OwnerReceipts
+}
+
+func (m *receiptMessageHost) TrackMessageItems(context.Context, proto.Session, int) ([]proto.Item, error) {
+	return m.items, nil
+}
+
+func (m *receiptMessageHost) TrackOwnerReceipts(context.Context, proto.Session) conversationhistory.OwnerReceipts {
+	return m.receipts
+}
+
+func TestTrackMessagesProjectsDurableOwnerReceipts(t *testing.T) {
+	firstClean, firstDigest, ok := assistantshare.PrepareOwnerTypedReceipt("Book the hotel")
+	if !ok {
+		t.Fatal("PrepareOwnerTypedReceipt failed for first turn")
+	}
+	followClean, followDigest, ok := assistantshare.PrepareOwnerTypedReceipt("Add breakfast")
+	if !ok {
+		t.Fatal("PrepareOwnerTypedReceipt failed for follow-up")
+	}
+
+	base := &fakeHost{mux: http.NewServeMux()}
+	mh := &receiptMessageHost{
+		fakeMessageHost: &fakeMessageHost{fakeHost: base},
+		items: []proto.Item{
+			{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Book the hotel"},
+			{ID: "a1#0", Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "Booked for Friday."},
+			{ID: "u2#0", Seq: 3, Role: "user", Kind: proto.KindText, ClientMsgID: "op-2", Text: "Add breakfast"},
+			{ID: "u3#0", Seq: 4, Role: "user", Kind: proto.KindText, ClientMsgID: "op-unverified", Text: "Unverified turn"},
+		},
+		receipts: conversationhistory.NewOwnerReceipts([]db.AssistantShareReceipt{
+			{MachineID: "mac", SessionID: "sess-1", ClientMsgID: assistantshare.FirstTurnReceiptKey, OwnerTypedText: firstClean, ContentDigest: firstDigest},
+			{MachineID: "mac", SessionID: "sess-1", ClientMsgID: "op-2", OwnerTypedText: followClean, ContentDigest: followDigest},
+		}),
+	}
+	New(base, WithMessages(mh)).Routes()
+
+	w := httptest.NewRecorder()
+	base.mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/tracks/trip/conversations/sess-1/messages?limit=10", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET messages = %d %s", w.Code, w.Body.String())
+	}
+	var got assistantwire.TrackMessages
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(got.Messages) != 4 {
+		t.Fatalf("len(Messages) = %d, want 4", len(got.Messages))
+	}
+	want := []struct {
+		origin assistantwire.AssistantMessageOrigin
+		kind   assistantwire.AssistantMessageSenderKind
+	}{
+		{assistantwire.AssistantMessageOriginHumanDirect, assistantwire.AssistantMessageSenderHuman},
+		{"", assistantwire.AssistantMessageSenderAgent},
+		{assistantwire.AssistantMessageOriginHumanDirect, assistantwire.AssistantMessageSenderHuman},
+		{"", ""},
+	}
+	for i, w := range want {
+		if got.Messages[i].Origin != w.origin || got.Messages[i].SenderKind != w.kind {
+			t.Errorf("msg[%d] (%q) = (%q, %q), want (%q, %q)", i, got.Messages[i].Text, got.Messages[i].Origin, got.Messages[i].SenderKind, w.origin, w.kind)
+		}
+	}
 }

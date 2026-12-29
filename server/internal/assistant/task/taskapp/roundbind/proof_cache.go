@@ -67,11 +67,16 @@ func (p *ProofCache) OpenCached(c proto.Session, conn time.Time, gen uint64, now
 	return cached
 }
 
-// RowStatus returns whether c matches a cached closed or aborted proof for (conn, gen) and its end.
+// RowStatus returns whether c matches a cached closed or aborted proof for (conn, gen) and the end that proof was
+// read with: the interrupted end of an aborted one, so that it can be told from an earlier round's (RoundStart).
 func (p *ProofCache) RowStatus(c proto.Session, conn time.Time, gen uint64) (closed, aborted bool, end string) {
 	ref := [2]string{c.MachineID, c.SessionID}
 	look := makeProofLook(c, conn, gen)
-	return p.closed[ref].look == look, p.aborted[ref].look == look, p.closed[ref].end
+	closed, aborted, end = p.closed[ref].look == look, p.aborted[ref].look == look, p.closed[ref].end
+	if aborted && !closed {
+		end = p.aborted[ref].end
+	}
+	return closed, aborted, end
 }
 
 // Aborted reports whether c matches a cached aborted proof for (conn, gen).

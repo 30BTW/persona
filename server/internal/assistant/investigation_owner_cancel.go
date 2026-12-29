@@ -29,10 +29,10 @@ func (s *Service) ownerCancellationDecision(ctx context.Context, t Todo, id stri
 	if d, ok := taskapp.FindOwnerCancellationDecision(rows, t.ID, id, askDecisionPrefix, timeKeyLayout, t.CreatedAt, t.ReopenedAt,
 		func(d db.TodoDecisionRow) bool { return s.verifiedChatCancellation(ctx, t, d) },
 		func(d db.TodoDecisionRow) bool {
-			ask, ok := s.askCopy(t.ID)
+			ask, ok := s.accept.Ask(t.ID)
 			return ok && taskapp.OwnerCancelAskMatches(ask.Conclusion, ask.Outcome, ask.AskedAt, ask.AcceptedAt,
 				ask.ByDefault, ask.ByAssistant, ask.BySupervisor, ask.Superseded,
-				ask.Chosen, ask.Response, string(ask.TextDelivery), ask.Recommend, ask.Reason, acceptAskStale(&ask, t), d)
+				ask.Chosen, ask.Response, string(ask.TextDelivery), ask.Recommend, ask.Reason, ask.Stale(taskFacts(t)), d)
 		}); ok {
 		return d, nil
 	}
@@ -192,7 +192,7 @@ func recoverOwnerCancelTodo(ctx context.Context, s *Service, id, reason string, 
 			if err != nil {
 				return db.TodoRow{}, nil, nil, nil, nil, err
 			}
-			ask, askOK := s.askCopy(id)
+			ask, askOK := s.accept.Ask(id)
 			askRaw, err := lifecycleapi.MarshalOptionalJSON(ask, askOK)
 			if err != nil {
 				return db.TodoRow{}, nil, nil, nil, nil, err

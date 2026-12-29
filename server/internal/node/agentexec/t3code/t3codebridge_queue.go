@@ -309,6 +309,34 @@ func t3codeNotQueuedErr(err error) bool {
 	return strings.Contains(lower, "not queued") || strings.Contains(lower, "no longer queued")
 }
 
+// cancelHeldRuns cancels each run in queue in order via runOnThread (which may retry the callback on a full-access
+// session after an escalation denial), preserving cursor progress across retries so already-cancelled runs are never
+// retried or dropped and skipping runs already removed in T3 Code so later held runs are still cancelled.
+func cancelHeldRuns(
+	queue []t3codeQueued,
+	texts []string,
+	runOnThread func(func(cancel func(runID string) error) error) error,
+) (canceledTexts []string, failedAt int, err error) {
+	nextIdx := 0
+	canceledTexts = make([]string, 0, len(queue))
+	err = runOnThread(func(cancel func(runID string) error) error {
+		for nextIdx < len(queue) {
+			q := queue[nextIdx]
+			if cerr := cancel(q.RunID); cerr != nil {
+				if t3codeNotQueuedErr(cerr) {
+					nextIdx++
+					continue
+				}
+				return cerr
+			}
+			canceledTexts = append(canceledTexts, texts[nextIdx])
+			nextIdx++
+		}
+		return nil
+	})
+	return canceledTexts, nextIdx, err
+}
+
 // sendNow sends threadID's queued messages now (see above). It answers {sent: true}, or refuses: nothing_queued, a held
 // queue it cannot move, a thread it may not act in.
 func (b *t3codeBridge) sendNow(ctx context.Context, threadID string) (any, error) {
@@ -355,35 +383,30 @@ func (b *t3codeBridge) sendNow(ctx context.Context, threadID string) (any, error
 	if err != nil {
 		return nil, err
 	}
-	moved := 0
-	err = b.onThread(ctx, threadID, "send-now", func(m *t3codeMCP) error {
-		moved = 0
-		for _, q := range queue {
-			if err := m.call(ctx, "t3_queue", agentjson.Object{"action": "cancel", "threadId": threadID, "queuedRunId": q.RunID}, nil); err != nil {
-				return err
-			}
-			moved++
-		}
-		return nil
+	canceledTexts, failedAt, err := cancelHeldRuns(queue, texts, func(do func(func(string) error) error) error {
+		return b.onThread(ctx, threadID, "send-now", func(m *t3codeMCP) error {
+			return do(func(runID string) error {
+				return m.call(ctx, "t3_queue", agentjson.Object{"action": "cancel", "threadId": threadID, "queuedRunId": runID}, nil)
+			})
+		})
 	})
-	if err != nil && moved == 0 {
-		return nil, t3codeSendNowRefusal(threadID, err, b.logf)
-	}
 	if err != nil {
-		b.logf("t3code bridge: taking queued message %d of %d out of thread %s: %v", moved+1, len(queue), threadID, err)
-		if !t3codeNotQueuedErr(err) {
-			// A transport/timeout failure mid-cancel may have left later held runs in the queue; re-sending behind
-			// them would reorder messages and still stay held. Leave delivery uncertain so the user checks T3 Code.
-			return nil, t3codeSendNowInDoubt(fmt.Sprintf("%d of %d queued messages were taken out of T3 Code's queue before cancelling the rest failed: %v",
-				moved, len(queue), err))
+		if len(canceledTexts) == 0 {
+			return nil, t3codeSendNowRefusal(threadID, err, b.logf)
 		}
+		b.logf("t3code bridge: taking queued message %d of %d out of thread %s: %v", failedAt+1, len(queue), threadID, err)
+		return nil, t3codeSendNowInDoubt(fmt.Sprintf("%d of %d queued messages were taken out of T3 Code's queue before cancelling the rest failed: %v",
+			len(canceledTexts), len(queue), err))
+	}
+	if len(canceledTexts) == 0 {
+		return nil, refusal("nothing_queued", i18n.T(i18n.Default, "rpc-errors.nothing_queued"), nil)
 	}
 	firstQueued := false
-	for i, text := range texts[:moved] {
+	for i, text := range canceledTexts {
 		q, err := b.send(ctx, threadID, text, nil, false)
 		if err != nil {
 			return nil, t3codeSendNowInDoubt(fmt.Sprintf("re-sending queued message %d of %d after taking it out of T3 Code's queue failed: %v",
-				i+1, moved, err))
+				i+1, len(canceledTexts), err))
 		}
 		if i == 0 {
 			firstQueued = q

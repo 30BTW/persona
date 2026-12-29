@@ -310,6 +310,10 @@ func TestBriefTaskWaitUsesLatestAgentActivity(t *testing.T) {
 		now, waits, nil, nil); stopped {
 		t.Fatalf("an old agent hid the newer agent's activity: %+v", w)
 	}
+	task := Todo{ID: "unknown", Agents: []TodoAgent{{MachineID: "box", SessionID: "session"}}}
+	if w, _ := s.briefTaskWait(context.Background(), task, nil, nil, nil, now, waits, nil, nil); w.Kind != "status_unknown" {
+		t.Fatalf("missing inventory must leave status unknown: %+v", w)
+	}
 	agents[1].UpdatedAt = now.Add(-2 * time.Hour)
 	w, stopped := s.briefTaskWait(context.Background(), Todo{ID: "todo-stopped", Title: "Both stopped"}, agents, nil, nil,
 		now, waits, nil, nil)

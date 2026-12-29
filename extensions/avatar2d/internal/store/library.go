@@ -607,6 +607,40 @@ func (s *Store) Usage() map[string]any {
 	}
 }
 
+// PruneActive trims a pack's kept versions after a successful activation,
+// never removing the active version. It returns the removed version numbers
+// and the same pruned warning the importer reports.
+func (s *Store) PruneActive(id string) ([]int, []Problem) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	real := s.findID(id)
+	if real == "" {
+		return []int{}, nil
+	}
+	st := s.loadState()
+	removed := s.prune(real, st)
+	if removed == nil {
+		removed = []int{}
+	}
+	var warnings []Problem
+	if len(removed) > 0 {
+		versionsText := []string{}
+		for _, v := range removed {
+			versionsText = append(versionsText, "第 "+strconv.Itoa(v)+" 版")
+		}
+		warnings = append(warnings, problem("pruned", nil, map[string]any{
+			"keep": s.limits.Keep, "versions": strings.Join(versionsText, "、"),
+		}))
+	}
+	usedAfter := dirBytes(s.packsDir)
+	if usedAfter >= s.limits.WarnTotal {
+		warnings = append(warnings, problem("library_near_full", nil, map[string]any{
+			"used": sizeText(usedAfter), "limit": sizeText(s.limits.Total),
+		}))
+	}
+	return removed, warnings
+}
+
 // prune deletes versions beyond the newest Keep, never the active one.
 // Caller holds s.mu.
 func (s *Store) prune(pid string, st map[string]any) []int {

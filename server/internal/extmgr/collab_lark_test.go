@@ -3,6 +3,7 @@ package extmgr
 import (
 	"context"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"net/http"
 	"slices"
 	"strings"
@@ -990,7 +991,7 @@ func TestCollabLarkSkipsBotInfoForOffAndUnboundOrdinaryMessages(t *testing.T) {
 	lw := newLarkWorld(t, false)
 	lw.h.bots.mu.Lock()
 	lw.h.bots.set.TopicChats = []BotChat{{ChatID: larkRoundChat}}
-	lw.h.bots.info.OpenID = ""
+	lw.h.bots.link.SetInfo(botcard.BotInfo{OpenID: ""})
 	lw.h.bots.mu.Unlock()
 	infos := lw.api.count("/open-apis/bot/v3/info")
 

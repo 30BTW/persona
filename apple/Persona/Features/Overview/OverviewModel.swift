@@ -681,6 +681,7 @@ struct OverviewDeps {
                 id: m.ref.path,
                 name: m.name,
                 online: m.online,
+                timedOut: NodeHealth.connectionTimedOut(m),
                 cores: m.system?.cores,
                 memory: m.system?.memory,
                 metrics: latestMetrics[m.ref]

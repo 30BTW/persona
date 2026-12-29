@@ -247,12 +247,12 @@ func TestRedactSecretsAmbientProxyAndQuotedHeaders(t *testing.T) {
 
 func TestReinitWriteStoreRapidProperty(t *testing.T) {
 	var (
-		totalSaves        int
-		totalReplays      int
-		totalReinits      int
-		totalEmptyIDHL    int
-		totalForeignHL    int
-		totalRedactions   int
+		totalSaves      int
+		totalReplays    int
+		totalReinits    int
+		totalEmptyIDHL  int
+		totalForeignHL  int
+		totalRedactions int
 	)
 
 	rapid.Check(t, func(rt *rapid.T) {

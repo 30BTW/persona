@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyplan"
-	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
@@ -750,9 +749,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			}
 		}
 	}
-	port := bgw9bPort{n: n, pass: pass}
-	flow, procs := claude.NewBgFlow(port), port.LiveClaudes()
-	for _, s := range flow.SessionsIn(procs, out, seen, livePanes, outsidePaneGrace, paneClaudeForget) { // claudes outside Persona's panes (claudebg.go)
+	for _, s := range n.claudeSessions(n.liveClaudesIn(pass), out, seen, livePanes, pass) { // claudes outside Persona's panes (claudebg.go)
 		out = append(out, s)
 		seen[s.SessionID] = true
 	}
@@ -1096,38 +1093,6 @@ func (n *Node) applySubagentState(s *proto.Session, parentSID, parentMID, origin
 		s.A2ATaskID(),
 		cmp.Or(s.SubagentOrigin(), origin),
 	)
-}
-
-func (n *Node) recordStartSubagent(s *proto.Session, parentSID, parentMID, origin string) {
-	if s == nil || s.SessionID == "" {
-		return
-	}
-	if n.state != nil {
-		found := false
-		n.state.update(s.SessionID, func(st *sessionState) bool {
-			found = true
-			if st.IsSubagent && st.ParentSessionID == parentSID && st.ParentMachineID == parentMID && st.SubagentOrigin == origin {
-				return false
-			}
-			st.IsSubagent = true
-			st.ParentSessionID = parentSID
-			st.ParentMachineID = parentMID
-			st.SubagentOrigin = origin
-			return true
-		})
-		if !found {
-			n.state.put(s.SessionID, sessionState{
-				Launcher:        s.Launcher,
-				Cwd:             s.Cwd,
-				StartedAt:       time.Now().UTC(),
-				IsSubagent:      true,
-				ParentSessionID: parentSID,
-				ParentMachineID: parentMID,
-				SubagentOrigin:  origin,
-			})
-		}
-	}
-	n.applySubagentState(s, parentSID, parentMID, origin)
 }
 
 func snippet(s string) string {

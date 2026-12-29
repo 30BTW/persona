@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -133,7 +134,7 @@ func testAskEscalateDropsDeferredReviewerRetry(t *testing.T, legacy bool) {
 	ctx := t.Context()
 	ix := askPermission("ix_deferred_retry", "worker-1")
 	now := time.Now()
-	route := &askRoute{ladder: []string{"side-chat"}, routedAt: now, standaloneUntil: ix.ExpiresAt}
+	route := cardroute.Internal("", "", "side-chat", ix.ExpiresAt, now)
 	s.fleet.mu.Lock()
 	s.ixMapLocked()[ix.ID] = &pending{ix: ix, route: route}
 	s.fleet.mu.Unlock()
@@ -184,7 +185,7 @@ func TestOwnerApprovalRefusalNamesStandaloneInteraction(t *testing.T) {
 	// A retained route can reach the owner-only answer check even though current
 	// internal-card admission filters out this kind of permission.
 	e.s.fleet.mu.Lock()
-	e.s.ixMapLocked()[ix.ID] = &pending{ix: ix, route: &askRoute{ladder: []string{"lead1"}}}
+	e.s.ixMapLocked()[ix.ID] = &pending{ix: ix, route: cardroute.Ask("", "", nil, []string{"lead1"}, time.Now())}
 	e.s.fleet.mu.Unlock()
 	_, err := runJSON(t, e.s, "lead1", "interaction_answer", map[string]any{
 		"machine": ix.MachineID, "session_id": ix.SessionID, "interaction_id": ix.ID, "allow": true,
@@ -213,7 +214,7 @@ func TestAskEscalateCardChecksCurrentReviewer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ix := askPermission("ix_candidate", "worker-1")
 			ix.Delegating = true
-			p := &pending{ix: ix, claimed: tc.claimed, told: tc.told, route: &askRoute{ladder: []string{tc.holder}}}
+			p := &pending{ix: ix, claimed: tc.claimed, told: tc.told, route: cardroute.Ask("", "", nil, []string{tc.holder}, time.Now())}
 			want := "not a pending card held by you"
 			switch tc.name {
 			case "expired":
@@ -221,7 +222,7 @@ func TestAskEscalateCardChecksCurrentReviewer(t *testing.T) {
 			case "unrouted":
 				p.route = nil
 			case "task card":
-				p.route.todo = e.todo.ID
+				p.route.BindTodo(e.todo.ID)
 				want = "escalate with todo_id " + e.todo.ID
 			}
 			e.s.fleet.mu.Lock()

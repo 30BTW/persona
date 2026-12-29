@@ -71,24 +71,14 @@ func TestStandbyKeepsBuiltinVoiceExtensionWarm(t *testing.T) {
 	}
 	procBefore := h.extensions.get("voice").proc
 
-	// Entering member standby keeps the enabled voice process warm and serving /info for fallback.
-	h.Hello(standbyHello(t, true))
-	hp := h.extensions.get("voice")
-	if hp == nil || hp.proc != procBefore || !hp.proc.Ready() {
-		t.Fatalf("built-in voice extension disturbed on standby: %+v", hp)
-	}
-	if code, out := call(t, mux, "GET", "/api/v1/extensions/voice/info", master, ""); code != http.StatusOK {
-		t.Fatalf("GET /info while standby = %d %v, want 200", code, out)
-	}
-
-	// Leaving standby keeps it running cleanly.
-	h.Hello(standbyHello(t, false))
-	hp = h.extensions.get("voice")
-	if hp == nil || hp.proc != procBefore || !hp.proc.Ready() {
-		t.Fatalf("built-in voice extension disturbed after leaving standby: %+v", hp)
-	}
-	if code, out := call(t, mux, "GET", "/api/v1/extensions/voice/info", master, ""); code != http.StatusOK {
-		t.Fatalf("GET /info after leaving standby = %d %v, want 200", code, out)
+	for _, standby := range []bool{true, false} {
+		h.Hello(standbyHello(t, standby))
+		if hp := h.extensions.get("voice"); hp == nil || hp.proc != procBefore || !hp.proc.Ready() {
+			t.Fatalf("voice process changed in standby=%t", standby)
+		}
+		if code, out := call(t, mux, "GET", "/api/v1/extensions/voice/info", master, ""); code != http.StatusOK {
+			t.Fatalf("GET /info = %d %v", code, out)
+		}
 	}
 }
 
@@ -110,23 +100,17 @@ func TestStandbyKeepsHubJSONVoiceExtensionWarm(t *testing.T) {
 		return hp != nil && hp.proc != nil && hp.proc.Ready() && healthHits.Load() > 0
 	})
 
-	h.Hello(standbyHello(t, true))
-	if hp := h.extensions.get("voice"); hp == nil || hp.proc == nil || !hp.proc.Ready() {
-		t.Fatalf("hub.json voice extension not ready in standby: %+v", hp)
-	}
-	if code, out := call(t, mux, "GET", "/api/v1/extensions/voice/info", master, ""); code != http.StatusOK {
-		t.Fatalf("GET /info while standby = %d %v, want 200", code, out)
-	}
-	if off := h.extensions.get("off"); off == nil || off.proc != nil || off.status != extensionDisabled {
-		t.Fatalf("disabled voice extension while standby = %+v, want disabled with nil proc", off)
-	}
-
-	h.Hello(standbyHello(t, false))
-	if hp := h.extensions.get("voice"); hp == nil || hp.proc == nil || !hp.proc.Ready() {
-		t.Fatalf("hub.json voice extension not ready after standby: %+v", hp)
-	}
-	if off := h.extensions.get("off"); off == nil || off.proc != nil || off.status != extensionDisabled {
-		t.Fatalf("disabled voice extension after standby = %+v, want disabled with nil proc", off)
+	for _, standby := range []bool{true, false} {
+		h.Hello(standbyHello(t, standby))
+		if hp := h.extensions.get("voice"); hp == nil || hp.proc == nil || !hp.proc.Ready() {
+			t.Fatalf("not ready in standby=%t", standby)
+		}
+		if code, out := call(t, mux, "GET", "/api/v1/extensions/voice/info", master, ""); code != http.StatusOK {
+			t.Fatalf("GET /info = %d %v", code, out)
+		}
+		if off := h.extensions.get("off"); off == nil || off.proc != nil || off.status != extensionDisabled {
+			t.Fatalf("disabled voice in standby=%t: %+v", standby, off)
+		}
 	}
 }
 

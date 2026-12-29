@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistant/todo/journey"
 	"github.com/nwverse/persona/server/internal/assistant/todo/mergetrain"
@@ -56,7 +57,7 @@ func (h taskWorkspaceHost) RunSessions(ctx context.Context, machine string, want
 }
 
 // decisionStoryNoticeFor projects a's just-prepared round as the owner's list does (projectTodoAsk), so the card's story and the Web's keep one revision before and after the round's claim is saved.
-func (s *Service) decisionStoryNoticeFor(ctx context.Context, t Todo, a *acceptAsk) *workspace.StoryNotice {
+func (s *Service) decisionStoryNoticeFor(ctx context.Context, t Todo, a *acceptance.Ask) *workspace.StoryNotice {
 	round := awaitingAccept{todo: t.ID, title: t.Title, machine: a.MachineID, session: a.SessionID,
 		since: a.AskedAt, ask: *a, delivery: currentDelivery(t)}
 	if r := triageLatestReview(t.Supervision); t.Supervision.state(t) == reviewUserCheck && r != nil && r.Verdict == reviewAccepted {
@@ -67,61 +68,25 @@ func (s *Service) decisionStoryNoticeFor(ctx context.Context, t Todo, a *acceptA
 }
 
 // prepareAskCard persists the current story before the privacy gate can permit any visual read or upload.
-func (s *Service) prepareAskCard(ctx context.Context, t Todo, a *acceptAsk) (bool, error) {
+func (s *Service) prepareAskCard(ctx context.Context, t Todo, a *acceptance.Ask) (bool, error) {
 	s.prepareDecisionTodoImages(t, a)
-	if decideAsk(a) {
+	if a.IsDecision() {
 		a.Story = s.decisionStoryNoticeFor(ctx, t, a)
-		if err := s.persistPreparedStory(ctx, t, a); err != nil {
+		if err := s.accept.SaveStory(ctx, t.ID, a, taskFacts(s.withReviewsNow(t))); err != nil {
 			return false, err
 		}
 	}
 	return s.prepareVisualEvidence(ctx, t, a), nil
 }
 
-// persistPreparedStory saves a's story on its prepared initial claim or matching open retry; a failed save rolls memory back.
-func (s *Service) persistPreparedStory(ctx context.Context, t Todo, a *acceptAsk) error {
-	if s.currentStore() == nil {
-		return nil // a storeless service has no durable ledger; keep its existing in-memory behavior
-	}
-	t = s.withReviewsNow(t)
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	cur := b.asks[t.ID]
-	target := cur
-	if cur != nil && cur.AskedAt.IsZero() {
-		target = cur.prepared
-	}
-	if target == nil || !sameDecisionState(target, a) || !decisionOpen(target, t) {
-		return db.ErrTodoStateConflict
-	}
-	previous := target.Story
-	target.Story = a.Story
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		target.Story = previous
-		return err
-	}
-	return nil
-}
-
 // withReviewsNow is t with its reviews as they stand. Who raises a decision read t before the review that raised it, and
-// by an old park still on top there the new question would be stale (acceptAskStale). The reviews alone: a question of a
-// to-do closed or reopened meanwhile is kept, and over for whoever reads it (acceptAskEnded, acceptAskStale).
+// by an old park still on top there the new question would be stale (acceptance.Ask.Stale). The reviews alone: a question of a
+// to-do closed or reopened meanwhile is kept, and over for whoever reads it (its Ended and Stale).
 func (s *Service) withReviewsNow(t Todo) Todo {
 	if cur, ok := s.todoNow(t.ID); ok {
 		t.Supervision = cur.Supervision
 	}
 	return t
-}
-
-// keepPrepared keeps on the ledger's ask what prepareAskCard readied on its copy, whether or not the card went out.
-func (a *acceptAsk) keepPrepared(prepared *acceptAsk, visualUpdated bool) {
-	if visualUpdated {
-		a.VisualEvidence = prepared.VisualEvidence.Clone()
-	}
-	if decideAsk(prepared) {
-		a.Story = prepared.Story
-	}
 }
 
 type mergeTrainTiming struct {
@@ -321,11 +286,11 @@ func (h taskWorkspaceHost) AskWaiting(ctx context.Context, task workspace.TraceT
 		return false, time.Time{}, nil, full, false
 	}
 	s := h.s
-	ask, readable, found := s.askCopyReadable(todo.ID)
+	ask, readable, found := s.accept.Read(todo.ID)
 	question, questionFound, questionErr := askround.FindAskTodoRecordChecked(ctx, s, &s.askTodos, todo.ID)
 	waiting, cannotWaiting, since := false, false, time.Time{}
-	if found && (decisionOpen(&ask, todo) || ask.Conclusion && ask.Outcome == outcomeCannot && ask.AcceptedAt.IsZero() && acceptRoundWaits(&ask, todo, false, s.settings(ctx).OrchestrationPolicy) || answerBlocked(&ask) && todo.DoneAt == nil && !acceptAskStale(&ask, todo) || s.outsideBackingPending(todo.ID)) {
-		waiting, since, cannotWaiting = true, ask.AskedAt, found && ask.Conclusion && ask.Outcome == outcomeCannot
+	if found && (ask.Open(taskFacts(todo)) || ask.Conclusion && ask.Outcome == acceptance.OutcomeCannot && ask.AcceptedAt.IsZero() && ask.Waits(taskFacts(todo), s.settings(ctx).OrchestrationPolicy, false) || ask.Blocked() && todo.DoneAt == nil && !ask.Stale(taskFacts(todo)) || s.accept.OutsideWaits(todo.ID)) {
+		waiting, since, cannotWaiting = true, ask.AskedAt, found && ask.Conclusion && ask.Outcome == acceptance.OutcomeCannot
 	}
 	if !waiting && questionErr == nil && questionFound && todo.DoneAt == nil && !question.ByDefault && question.AnsweredAt.IsZero() && question.DroppedAt.IsZero() && !question.Held(time.Now()) {
 		waiting, since = true, question.AskedAt

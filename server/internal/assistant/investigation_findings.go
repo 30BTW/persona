@@ -112,12 +112,6 @@ func hasFindingDropOption(options []DecisionOption) bool {
 	return slices.ContainsFunc(options, func(o DecisionOption) bool { return len(o.DropsFindings) > 0 })
 }
 
-// Treat every answer on a drop card (including Keep) as owner-only.
-func findingDropCard(question string, options []DecisionOption) bool {
-	_, legacy := taskapp.FindingDropIDs(question)
-	return hasFindingDropOption(options) || legacy
-}
-
 // Recheck at settlement too. A new report can reuse an ID while a card is open.
 func validateFindingDropOptions(t Todo, options []DecisionOption, asked time.Time) error {
 	v := t.Supervision
@@ -153,8 +147,8 @@ func (r *investigationFindings) current(t Todo, v *Supervision) bool {
 // Successive reports add and update findings by id; omitting an earlier finding
 // never removes it. A changed finding has to be disposed of again.
 func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worker SessionRef, in []investigationFinding, now time.Time) (uint64, error) {
-	s.reviewDismissals.actions.acquire(t.ID)
-	defer s.reviewDismissals.actions.release(t.ID)
+	turn := s.accept.BeginTurn(t.ID)
+	defer turn.End()
 	readonly, readErr := s.readonlyStage(ctx, t.ID)
 	if readErr != nil {
 		return 0, readErr
@@ -432,12 +426,12 @@ func (s *Service) investigationDecisionMatches(ctx context.Context, parent Todo,
 	if !ok || target.ID == parent.ID || target.PartOf != parent.ID || target.Cancelled() {
 		return false
 	}
-	ask, ok := s.askCopy(target.ID)
-	if !ok || !decideAsk(&ask) || ask.Superseded || acceptAskStale(&ask, target) ||
+	ask, ok := s.accept.Ask(target.ID)
+	if !ok || !ask.IsDecision() || ask.Superseded || ask.Stale(taskFacts(target)) ||
 		(ask.Reason != f.Next && ask.Headline != f.Next) || ask.AskedAt.Before(f.ReportedAt.Truncate(time.Microsecond)) {
 		return false
 	}
-	if allowOpen && target.Supervision.state(target) == reviewNeedsUser && decisionOpen(&ask, target) {
+	if allowOpen && target.Supervision.state(target) == reviewNeedsUser && ask.Open(taskFacts(target)) {
 		return true
 	}
 	if ask.AcceptedAt.IsZero() {
@@ -641,8 +635,8 @@ func (s *Service) investigationSupervisorName(ctx context.Context, v *Supervisio
 		}
 		return nil
 	}
-	titles, _ := s.conversationTitles()
-	name := oneLine(cmp.Or(s.directionNames(ctx, cfg, titles, true)[id], titles[id].title))
+	titles, _ := s.titles.Snapshot()
+	name := oneLine(cmp.Or(s.directionNames(ctx, cfg, titles, true)[id], titles[id].Title()))
 	if name == "" || name == id {
 		if c, ok := s.session(ctx, cmp.Or(d.MachineID, cfg.MachineID), id); ok && c.Assistant && !c.IsDeleted() {
 			name = oneLine(searchTitleOf(c, cfg.Main))
@@ -1105,7 +1099,7 @@ func (s *Service) markCloseBlockers(ctx context.Context, f *projection.Facts, li
 	if live.closedForGood() {
 		return
 	}
-	if !lifecycleapi.HasOwnerOutsideWithdraw(ctx) && s.outsideBackingPending(live.ID) {
+	if !lifecycleapi.HasOwnerOutsideWithdraw(ctx) && s.accept.OutsideWaits(live.ID) {
 		f.OutsideDecisionPending = true
 		return
 	}
@@ -1143,7 +1137,7 @@ const (
 // notifySupervisorInvestigationReviewBlocked emits a deduped supervisor handoff wake
 // when an owner Pass/close/delete is legitimately blocked by unconfirmed or stale
 // investigation findings, since only the supervisor can confirm findings via task_review.
-// Callers must NOT hold s.accept.mu, s.todos.writing, s.todos.mu, or s.supervise.mu.
+// Callers must NOT hold s.todos.writing, s.todos.mu, or s.supervise.mu.
 func (s *Service) notifySupervisorInvestigationReviewBlocked(ctx context.Context, t Todo, err error) {
 	if !isInvestigationReviewRequiredError(err) || t.DoneAt != nil || t.Supervision == nil || t.Supervision.Investigation == nil {
 		return

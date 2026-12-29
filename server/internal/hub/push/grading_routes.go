@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -704,11 +705,11 @@ func CheckUniqueObjectKeys(raw []byte) error {
 				continue
 			}
 			k, _ := tok.(string)
-			lower := strings.ToLower(k)
-			if stack[n-1].keys[lower] {
+			folded := foldObjectKey(k)
+			if stack[n-1].keys[folded] {
 				return fmt.Errorf("duplicate key %q", textfmt.Clip(k, 64))
 			}
-			stack[n-1].keys[lower] = true
+			stack[n-1].keys[folded] = true
 			stack[n-1].wantKey = false
 			continue
 		}
@@ -728,4 +729,35 @@ func CheckUniqueObjectKeys(raw []byte) error {
 		return errors.New("request body must be a JSON object")
 	}
 	return nil
+}
+
+// foldObjectKey maps s to its canonical Unicode simple-case-folding key so two
+// keys produce the same map key if and only if strings.EqualFold(a, b) is true
+// (matching Go's encoding/json struct-field matching).
+func foldObjectKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		b.WriteRune(canonicalFoldRune(r))
+	}
+	return b.String()
+}
+
+func canonicalFoldRune(r rune) rune {
+	if r < utf8.RuneSelf {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}
+	minR := r
+	for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+		if f < minR {
+			minR = f
+		}
+	}
+	if 'A' <= minR && minR <= 'Z' {
+		return minR + ('a' - 'A')
+	}
+	return minR
 }

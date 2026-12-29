@@ -42,10 +42,10 @@ import PersonaWire
         #expect(s.startedAt != nil)
         #expect(s.children?.total == 3 && s.children?.sides == 2 && s.children?.sidesNeedsYou == 1 && s.children?.sidesUnread == 1)
         // The snapshot and the watch's envelope keep them.
-        let again = try JSON.decoder.decode(Session.self, from: JSON.encoder.encode(s))
+        let encoded = try JSON.encoder.encode(s)
+        let again = try JSON.decoder.decode(Session.self, from: encoded)
         #expect(again == s)
-        let enveloped = try JSON.decoder.decode(Session.self, from: JSON.encoder.encode(NativeSessionEnvelope(session: s)))
-        #expect(enveloped.foldedUnder == "p" && enveloped.foldedAs == "side" && enveloped.children == s.children)
+        #expect(again.foldedUnder == "p" && again.foldedAs == "side" && again.children == s.children)
     }
 
     @Test func oddValuesNeverDropTheRowOrTheCard() throws {

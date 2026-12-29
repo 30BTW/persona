@@ -5,7 +5,9 @@
 package phonefallback
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -13,31 +15,32 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/hub/taskcaps"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // DeviceRecord is one candidate device credential observed by the Hub for offline Health fallback filtering.
 // Fields stay unexported to satisfy library domain rules; construct via NewDeviceRecord.
 type DeviceRecord struct {
-	credentialID     string
-	role             string
-	revoked          bool
-	expired          bool
-	osName           string
-	pushIPad         bool
-	offersHealthTool bool
+	credentialID         string
+	role                 string
+	revoked              bool
+	expired              bool
+	osName               string
+	pushIPad             bool
+	offersIPhoneOnlyTool bool
 }
 
 // NewDeviceRecord constructs a DeviceRecord from Hub device metadata.
-func NewDeviceRecord(credentialID, role string, revoked, expired bool, osName string, pushIPad, offersHealthTool bool) DeviceRecord {
+func NewDeviceRecord(credentialID, role string, revoked, expired bool, osName string, pushIPad, offersIPhoneOnlyTool bool) DeviceRecord {
 	return DeviceRecord{
-		credentialID:     credentialID,
-		role:             role,
-		revoked:          revoked,
-		expired:          expired,
-		osName:           osName,
-		pushIPad:         pushIPad,
-		offersHealthTool: offersHealthTool,
+		credentialID:         credentialID,
+		role:                 role,
+		revoked:              revoked,
+		expired:              expired,
+		osName:               osName,
+		pushIPad:             pushIPad,
+		offersIPhoneOnlyTool: offersIPhoneOnlyTool,
 	}
 }
 
@@ -61,7 +64,7 @@ func ActiveIOSFallbackCreds(records []DeviceRecord) []string {
 		if taskcaps.IsIPadOSName(r.osName) || taskcaps.IsAndroidOSName(r.osName) {
 			continue
 		}
-		if !taskcaps.IsIOSPhoneOSName(r.osName) && !(strings.TrimSpace(r.osName) == "" && r.offersHealthTool) {
+		if !taskcaps.IsIOSPhoneOSName(r.osName) && !(strings.TrimSpace(r.osName) == "" && r.offersIPhoneOnlyTool) {
 			continue
 		}
 		seen[cred] = true
@@ -83,7 +86,7 @@ func CollectDeviceRecords(
 	regs []db.PhoneToolRegistration,
 	connectedClients []DeviceRecord,
 ) []DeviceRecord {
-	regHealth := make(map[string]bool, len(regs))
+	regIPhoneOnly := make(map[string]bool, len(regs))
 	regPushPad := make(map[string]bool)
 	for _, r := range regs {
 		if r.CredentialID == "" {
@@ -93,8 +96,8 @@ func CollectDeviceRecords(
 			regPushPad[r.CredentialID] = true
 		}
 		for _, t := range r.Tools {
-			if taskcaps.IsPhoneHealthTool(t.Name) {
-				regHealth[r.CredentialID] = true
+			if taskcaps.PhoneToolSkipsIPad(t.Name) {
+				regIPhoneOnly[r.CredentialID] = true
 				break
 			}
 		}
@@ -110,7 +113,7 @@ func CollectDeviceRecords(
 			prev.osName = c.osName
 		}
 		prev.pushIPad = prev.pushIPad || c.pushIPad
-		prev.offersHealthTool = prev.offersHealthTool || c.offersHealthTool
+		prev.offersIPhoneOnlyTool = prev.offersIPhoneOnlyTool || c.offersIPhoneOnlyTool
 		connByCred[c.credentialID] = prev
 	}
 
@@ -135,15 +138,15 @@ func CollectDeviceRecords(
 		for _, tok := range tokens {
 			revoked := tok.RevokedAt != nil || (isRevoked != nil && isRevoked(tok.ID))
 			expired := tok.ExpiresAt != nil && !tok.ExpiresAt.After(now)
-			offersHealth := regHealth[tok.ID] || connByCred[tok.ID].offersHealthTool
+			offersIPhoneOnly := regIPhoneOnly[tok.ID] || connByCred[tok.ID].offersIPhoneOnlyTool
 			out = append(out, DeviceRecord{
-				credentialID:     tok.ID,
-				role:             tok.Role,
-				revoked:          revoked,
-				expired:          expired,
-				osName:           resolveOS(tok.ID),
-				pushIPad:         isPad(tok.ID),
-				offersHealthTool: offersHealth,
+				credentialID:         tok.ID,
+				role:                 tok.Role,
+				revoked:              revoked,
+				expired:              expired,
+				osName:               resolveOS(tok.ID),
+				pushIPad:             isPad(tok.ID),
+				offersIPhoneOnlyTool: offersIPhoneOnly,
 			})
 		}
 		return out
@@ -154,7 +157,7 @@ func CollectDeviceRecords(
 	for cred := range connByCred {
 		creds[cred] = true
 	}
-	for cred := range regHealth {
+	for cred := range regIPhoneOnly {
 		creds[cred] = true
 	}
 	for cred := range clientOS {
@@ -166,12 +169,12 @@ func CollectDeviceRecords(
 	out := make([]DeviceRecord, 0, len(creds))
 	for cred := range creds {
 		out = append(out, DeviceRecord{
-			credentialID:     cred,
-			role:             "full",
-			revoked:          isRevoked != nil && isRevoked(cred),
-			osName:           resolveOS(cred),
-			pushIPad:         isPad(cred),
-			offersHealthTool: regHealth[cred] || connByCred[cred].offersHealthTool,
+			credentialID:         cred,
+			role:                 "full",
+			revoked:              isRevoked != nil && isRevoked(cred),
+			osName:               resolveOS(cred),
+			pushIPad:             isPad(cred),
+			offersIPhoneOnlyTool: regIPhoneOnly[cred] || connByCred[cred].offersIPhoneOnlyTool,
 		})
 	}
 	return out
@@ -192,7 +195,7 @@ func Response(result proto.ToolResult, meta *assistantwire.PhoneFallbackMeta) as
 	return assistantwire.PhoneCallResponse{Result: result, Fallback: meta}
 }
 
-// DisabledResponse builds the PhoneCallResponse when the Health module is disabled.
+// DisabledResponse builds the PhoneCallResponse when a tool family's module switch is off.
 func DisabledResponse(text string) assistantwire.PhoneCallResponse {
 	return Response(proto.TextResult(text, true), Meta(assistantwire.PhoneFallbackDisabled, "", nil, false))
 }
@@ -205,6 +208,15 @@ func NotOfferedResponse(text string) assistantwire.PhoneCallResponse {
 // NoIOSDeviceResponse builds the PhoneCallResponse when only an iPad is connected and no paired iPhone exists.
 func NoIOSDeviceResponse(text string) assistantwire.PhoneCallResponse {
 	return Response(proto.TextResult(text, true), Meta(assistantwire.PhoneFallbackNoIOSDevice, "", nil, false))
+}
+
+// IPadOnlyResponse builds the tool family's declared iPad-only hint. handled is false when the policy does not skip
+// iPad, names no hint template, or another phone exists.
+func IPadOnlyResponse(policy taskcaps.PhoneToolPolicy, tool, ipad string, onlyIPad bool) (assistantwire.PhoneCallResponse, bool) {
+	if !onlyIPad || !policy.SkipIPad() || policy.IPadOnlyHintTemplate() == "" {
+		return assistantwire.PhoneCallResponse{}, false
+	}
+	return NoIOSDeviceResponse(prompts.RenderPhoneToolNoIOSDevice(policy.IPadOnlyHintTemplate(), ipad, tool)), true
 }
 
 // PrimaryOfflineResponse builds the PhoneCallResponse when the configured primary device is unreachable.
@@ -239,9 +251,14 @@ func TimeoutToolResult(name string, args json.RawMessage, confirmed bool) proto.
 
 // PhoneMediaActs reports whether a phone media call changes playback state rather than only reading status.
 func PhoneMediaActs(name string, args json.RawMessage) bool {
-	var in struct{ Action string }
-	_ = json.Unmarshal(args, &in)
-	return name == "phone_media_play" || name == "phone_media_control" && in.Action != "status"
+	if name == "phone_media_play" {
+		return true
+	}
+	if name != "phone_media_control" {
+		return false
+	}
+	action, present, ok := strictObjectStringField(args, "action", false)
+	return !ok || !present || action != "status"
 }
 
 // ConfirmedTools are the phone tools that wait for owner confirmation on the phone before completing.
@@ -287,7 +304,6 @@ const NotConnectedMessage = "The user's iPhone is not connected and did not wake
 
 // AutonomousEligible is the hub's independent secondary check for autonomous phone writes.
 func AutonomousEligible(name string, args json.RawMessage, confirmedTools map[string]bool) bool {
-	read := func(in any) bool { return len(args) == 0 || json.Unmarshal(args, in) == nil }
 	switch name {
 	case "phone_health_request_access",
 		"phone_photos_favorite",
@@ -298,15 +314,70 @@ func AutonomousEligible(name string, args json.RawMessage, confirmedTools map[st
 		"phone_photos_review_create":
 		return false
 	case "phone_clipboard_set":
-		var in struct{ File string }
-		return read(&in) && strings.TrimSpace(in.File) == ""
+		file, _, ok := strictObjectStringField(args, "file", true)
+		return ok && strings.TrimSpace(file) == ""
 	case "phone_home_control":
-		var in struct{ Control string }
+		control, _, ok := strictObjectStringField(args, "control", false)
 		guarded := []string{"lock", "door", "garage_door", "security_system"}
-		return read(&in) && !slices.Contains(guarded, strings.ToLower(strings.TrimSpace(in.Control)))
+		return ok && !slices.Contains(guarded, strings.ToLower(strings.TrimSpace(control)))
 	}
 	if strings.HasPrefix(name, "phone_photos_") {
 		return false
 	}
 	return confirmedTools[name]
+}
+
+// strictObjectStringField parses args as a single top-level JSON object and extracts field.
+// It fails closed (ok=false) on non-object or malformed payloads, trailing tokens, non-canonical
+// key casing, duplicate or case-colliding keys matching field, or non-string field values (except
+// JSON null when allowNull is true).
+func strictObjectStringField(args json.RawMessage, field string, allowNull bool) (val string, present bool, ok bool) {
+	if len(args) == 0 {
+		return "", false, true
+	}
+	dec := json.NewDecoder(bytes.NewReader(args))
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('{') {
+		return "", false, false
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return "", false, false
+		}
+		key, isStr := keyTok.(string)
+		if !isStr {
+			return "", false, false
+		}
+		var rawVal json.RawMessage
+		if err := dec.Decode(&rawVal); err != nil {
+			return "", false, false
+		}
+		if strings.EqualFold(key, field) {
+			if key != field || present {
+				return "", false, false
+			}
+			present = true
+			if bytes.Equal(bytes.TrimSpace(rawVal), []byte("null")) {
+				if !allowNull {
+					return "", false, false
+				}
+				val = ""
+				continue
+			}
+			var s string
+			if err := json.Unmarshal(rawVal, &s); err != nil {
+				return "", false, false
+			}
+			val = s
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil || endTok != json.Delim('}') {
+		return "", false, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return "", false, false
+	}
+	return val, present, true
 }

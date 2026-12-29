@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -268,7 +269,7 @@ func TestTodosV2BoardFilesUnseenDeliveriesUnderDone(t *testing.T) {
 			Supervision: accepted, Canonical: display("todo_old", db.TodoStateRow{Legacy: db.TodoStateLegacy{DoneAt: &old, DoneBy: db.DoneByReview}})},
 		{ID: "todo_decision", CreatedAt: old, UpdatedAt: askedAt,
 			Supervision: &projection.Supervision{State: reviewNeedsUser},
-			Ask:         &projection.Ask{AskedAt: askedAt, Outcome: outcomeDecide, Question: "Which date works?", Verdict: "Confirm the workshop date"},
+			Ask:         &projection.Ask{AskedAt: askedAt, Outcome: acceptance.OutcomeDecide, Question: "Which date works?", Verdict: "Confirm the workshop date"},
 			Canonical: display("todo_decision", db.TodoStateRow{State: db.TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_owner",
 				AskID: projection.DecisionAskID(askedAt), CanWait: &canWait}})},
 	}

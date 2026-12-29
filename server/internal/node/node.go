@@ -78,6 +78,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/quota"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/spacedoc/spacedocadapt"
 	"github.com/nwverse/persona/server/internal/stoploss"
 	"github.com/nwverse/persona/server/internal/streams"
@@ -227,9 +228,9 @@ type Node struct {
 	// externalStarts contains cancelable initialization only, never the lifetime of an established conversation.
 	externalStarts externalStarts
 	// startOps tracks in-flight and completed op_ids for new-Agent starts (start_op.go, #10674).
-	startOps startOpLog
+	startOps sessionexec.StartOps
 	// workspaceStarts serializes concurrent exclusive task starts per normalized workspace directory (#21106).
-	workspaceStarts workspaceStartGuard
+	workspaceStarts sessionexec.Queue
 
 	hosts          *host.Registry // the terminal hosts, by kind (hosts.go): the one of the machine's engine
 	eng            engineState    // which engine, and its change stream (engine.go)
@@ -241,12 +242,10 @@ type Node struct {
 	toolVisibility toolVisibilityCache
 	// missingPersonaMCP bounds the zero-Persona-tool startup rebuild fallback per conversation.
 	missingPersonaMCP mcpcatalog.MissingGuard
-	// hubPersonaContracts is connection-local: Attach makes a fresh Node on each reconnect.
-	hubPersonaContracts atomic.Bool
 	// hubMCPWait gates the opt-in interim local-socket lines on the authenticated hub's advertised feature.
 	hubMCPWait atomic.Bool
 	// managerOwnerLines: the manager named assistantwire.ManagerFeatureOwnerLines in node.configure, so the node reads
-	// its Agents' new lines and reports them to it (ownerlines.go). Connection-local, like hubPersonaContracts.
+	// its Agents' new lines and reports them to it (ownerlines.go). Connection-local, like hubMCPWait.
 	managerOwnerLines atomic.Bool
 	// ownerLines is the report (ownerlines.go): a resident node's, carried from connection to connection (attach.go),
 	// else made on first use (n.mu).
@@ -545,7 +544,7 @@ type Node struct {
 
 	// paneClaudes: when the outside-claude list first saw each claude whose environment names an engine pane, by pid
 	// (claudeInPane's grace while its engine has not reported it yet).
-	paneClaudes map[int]paneClaudeSeen
+	paneClaudes map[int]claude.PaneGraceSeen
 	// workspaceDirs avoids resolving every listed session directory every second.
 	workspaceDirs workspaceDirectoryCache
 
@@ -758,10 +757,6 @@ func New(version string, args ...any) (*Node, error) {
 	}
 	n.sessionScope = scope
 	n.codices.index.logf = n.logf
-	// Seed the hub-capability snapshot from the node-local cache so a HUP/deploy
-	// process replacement's startup mcp.json write keeps the confirmed namespace
-	// policy instead of briefly rewriting the dual legacy registration.
-	n.seedHubPersonaContracts()
 	// The write boundary last recorded on this computer, until a fetch succeeds (write_boundary_seed.go): a main
 	// conversation started before the manager answers does not start without it.
 	n.seedWriteBoundaryPolicy()
@@ -1766,9 +1761,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if err != nil {
 				return nil, err
 			}
-			return sessionexec.InterruptReply(outcome == agentexec.InterruptCancelling, outcome == agentexec.InterruptSettled), nil
+			return sessionexec.InterruptReply(outcome == agentexec.InterruptCancelling, outcome == agentexec.InterruptSettled, outcome == agentexec.InterruptNotRunning), nil
 		}
-		runtimeMethod = "" // no connection has the turn: that is settled, and only the terminals and the assistant are left
+		runtimeMethod = "" // no connection has the turn: only the assistant and the panes with calls of their own are left
 	}
 	forceAppServer := hasRoute && route.Kind == proto.SessionRouteAppServer
 	if n.codexServes(p.SessionID, route, hasRoute) {
@@ -2242,7 +2237,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.applyHubModules(*c.HubFeatures) // Tern/Rex hosts follow the engines-extra switch at once (engine.go)
 		}
 		if c.HubFeatures != nil || c.MachineID != "" {
-			n.applyHubCapabilities(c.HubFeatures)
+			n.hubMCPWait.Store(c.HubFeatures != nil && slices.Contains(*c.HubFeatures, nodeproto.MCPWait))
 		}
 		if c.ManagerFeatures != nil || c.MachineID != "" {
 			n.managerOwnerLines.Store(c.ManagerFeatures != nil && slices.Contains(*c.ManagerFeatures, assistantwire.ManagerFeatureOwnerLines))
@@ -2436,7 +2431,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		partial, err := agentexec.ResolveLauncherListOutcome(err, shellListMissing, forced, overlay)
 		shell, rcFile := launcherShell()
-		launchers := typedLaunchers(launcherQuotaScopes(cursor.WithAssistantCap(n.withManagedCodexReadonly(ls), n.cursorAssistantCapable())), n.driverRegistry)
+		launchers := typedLaunchers(usagequota.LauncherQuotaScopes(cursor.WithAssistantCap(n.withManagedCodexReadonly(ls), n.cursorAssistantCapable()), realPath), n.driverRegistry)
 		return agentexec.LauncherListReply{Launchers: launchers, Shell: shell, RCFile: rcFile, Host: p.Host, Partial: partial}, err
 	case "launchers.managed", "launchers.catalog": // the providers added in Persona (managed.go): all with their secrets, or this computer's scope
 		var c struct {
@@ -2860,9 +2855,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		ctx = withSupervisionDelivery(ctx, p.MessageSource)
 		// claudepeer.go: who wrote it, for the relay head of an outside Claude's inbox and the card of a message it holds
 		ctx = withRelayFrom(ctx, dialogwire.HeldSend{From: opts.RelayFrom, FromRuntime: opts.RelayFromRuntime, FromSession: opts.RelayFromSession}, opts.RelayFromMachine)
-		ctx, waits := withComputerWait(ctx)    // claudebg.go: an outside Claude took it behind a dialog
-		ctx, queued := withSendQueued(ctx)     // codex_desktop_queue.go: it waits behind the turn under way
-		ctx, compacted := withCompactNote(ctx) // compact_before_send.go: compacted first, or held for it (#11137)
+		ctx, waits := claude.WithComputerWait(ctx) // claudebg.go: an outside Claude took it behind a dialog
+		ctx, queued := withSendQueued(ctx)         // codex_desktop_queue.go: it waits behind the turn under way
+		ctx, compacted := withCompactNote(ctx)     // compact_before_send.go: compacted first, or held for it (#11137)
 		var owner *ownerDelivery
 		if opts.OwnerInput && ownerInputExact(params) {
 			ctx, owner = withOwnerDelivery(ctx) // ccplugin.go: which way the owner's message went in
@@ -3009,12 +3004,24 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if a, ok := n.agent(p.SessionID); ok {
 			defer n.forgetDialog(a.PaneID) // the dialog it showed may be gone (dialogstatus.go)
 		}
-		if dl.Multi {
-			return ok(n.dialogMulti(ctx, p.SessionID, dl.Rev, dl.Options, dl.FreeText))
-		}
-		if dl.Rev != "" { // an answer to a dialog card: only into that same dialog (sendsafe.go)
-			keys, pre, err := n.dialogKeys(ctx, p.SessionID, dl.Rev, dl.Option)
+		until := time.Now().Add(claude.AnswerWait)
+		if dl.Multi || dl.Rev != "" { // no key lands in a message being typed, nor a message between the check and the key
+			if err := n.switchingRefusal(p.SessionID); err != nil { // a launcher switch, maybe on the last connection's Node
+				return nil, err
+			}
+			unlock, err := n.execution().Writes().Enter(ctx, p.SessionID)
 			if err != nil {
+				return nil, err
+			}
+			defer unlock()
+		}
+		if dl.Multi {
+			return ok(n.dialogMulti(ctx, p.SessionID, dl.Rev, dl.Options, dl.FreeText, until))
+		}
+		var d *screen.Dialog
+		if dl.Rev != "" { // an answer to a dialog card: only into that same dialog (sendsafe.go)
+			var keys, pre []string
+			if d, keys, pre, err = n.dialogKeys(ctx, p.SessionID, dl.Rev, dl.Option); err != nil {
 				return nil, err
 			}
 			if keys != nil {
@@ -3030,14 +3037,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}
 			time.Sleep(150 * time.Millisecond) // the TUI opens the field the keys picked before the text arrives
 		}
-		if err := n.keys(ctx, p.SessionID, p.Keys, p.Text); err != nil || dl.Option == "" {
+		if err := n.keys(ctx, p.SessionID, p.Keys, p.Text); err != nil || dl.Option == "" || d == nil {
 			return ok(err)
 		}
-		// The last question of several answered: the review tab that follows is submitted (dialogmulti.go).
-		if pane, err := n.paneFor(ctx, p.SessionID); err == nil {
-			return ok(n.submitReview(ctx, pane))
+		// The last question of several answered: the review tab that follows is submitted.
+		pane, err := n.paneFor(ctx, p.SessionID)
+		if err != nil {
+			return ok(nil)
 		}
-		return ok(nil)
+		return ok(uncertain(claude.AfterAnswer(ctx, pane, d, dl.Option, until, n.dialogPorts(p.SessionID))))
 	case "session.rewind": // Claude Code's /rewind, driven on the screen (rewind.go)
 		var o rewindOpts
 		if err := json.Unmarshal(params, &o); err != nil {
@@ -3074,64 +3082,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "assistant.permissions.reset":
 		restart, err := n.resetAssistantPermissions(ctx, p.SessionID)
 		return map[string]any{"ok": err == nil, "restart_required": restart}, err
-	case "session.interrupt":
-		if n.isAssistantSession(p.SessionID) {
-			return ok(n.assistantInterruptAt(p.SessionID, p.HubInputAt))
+	case "session.interrupt": // the assistant's: turnOwner found whoever has any other turn
+		if !n.isAssistantSession(p.SessionID) { // its pane closed after turnOwner left it to a branch above
+			return nil, fmt.Errorf("session %s is not running", p.SessionID)
 		}
-		if _, live := n.agent(p.SessionID); !live {
-			// A claude outside Persona's panes (the desktop app's, another terminal's): through its inbox (claudebg.go).
-			if handled, err := n.interruptOutside(ctx, p.SessionID); handled {
-				return ok(err)
-			}
-		}
-		if err := n.switchingRefusal(p.SessionID); err != nil { // as keys says it, before the turn's state
-			return nil, err
-		}
-		// Resolve once, then judge the agent on that actual route. paneFor may discover a host agent or an outside
-		// tmux Claude that the first lookup did not know; both need the same no-Esc-on-idle guard (#10827).
-		pane, err := n.paneFor(ctx, p.SessionID)
-		over := n.turnOver(p.SessionID) // before the key: the Escape itself may end a turn
-		background := over && n.backgroundRuns(p.SessionID)
-		settled := false
-		if err == nil {
-			if a, ok := n.agent(p.SessionID); ok {
-				settled = !n.escStops(ctx, p.SessionID, a)
-			} else if c, ok := n.outsideClaude(p.SessionID); ok && outsidePane(c) == pane {
-				settled = !n.outsideEscStops(ctx, pane, c)
-				// There is no host agent for turnOver here: Claude's own idle/shell status proves the foreground is over.
-				// Keep the background-specific result on this route too, instead of reporting plain not_running (#10828).
-				background = settled && n.backgroundRuns(p.SessionID)
-			}
-		}
-		if settled {
-			if background {
-				// No Escape goes into a finished turn's box (#10827), but a background command still running is not a
-				// successful interruption either: keep #10828's explicit outcome and terminal recovery instruction.
-				return ok(refusal(proto.CodeTurnOverBackground, i18n.T(i18n.From(ctx), "rpc-errors."+proto.CodeTurnOverBackground), nil))
-			}
-			return map[string]any{"ok": true, "settled": true, "not_running": true}, nil
-		}
-		var qPath string
-		var qStat os.FileInfo
-		if qPath = n.transcriptPath(p.SessionID); qPath != "" {
-			qStat, _ = os.Stat(qPath)
-		}
-		n.dropSuggestion(p.SessionID)
-		if err == nil {
-			n.logf("session %s: sending Esc source=session.interrupt at_ms=%d", p.SessionID, time.Now().UnixMilli())
-			err = n.sendKeys(ctx, pane, "esc")
-			if err == nil {
-				n.withdraws.rearm(p.SessionID)
-			}
-		}
-		if err == nil && qPath != "" {
-			n.forgetMeta(qPath)
-			n.notifySessionsSoon()
-			if qStat != nil {
-				n.watchQueueSettle(qPath, qStat.Size(), qStat.ModTime())
-			}
-		}
-		return ok(err)
+		return ok(n.assistantInterruptAt(p.SessionID, p.HubInputAt))
 	case "session.screen.before":
 		var a struct {
 			SessionID string   `json:"session_id"`

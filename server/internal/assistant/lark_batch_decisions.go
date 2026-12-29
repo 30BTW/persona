@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/visualevidence"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -21,7 +22,7 @@ import (
 // Feishu / Lark grouped batch decision cards: surfaces pending decisions grouped by shared cause
 // (pendingDecisionGroups) on a mobile-first card using M2's decisionHeadlineAndDetail and
 // botcard.Panel, with two-step botcard.Confirm one-click confirmation ONLY for reversible,
-// non-P0 decisions that have a concrete recommended option. Every P0, neverDefault (irreversible or
+// non-P0 decisions that have a concrete recommended option. Every P0, acceptance.NeverDefault (irreversible or
 // visible_to_others), only_owner_knows, acceptance, non-reversible, or unrecommended decision is
 // strictly excluded from batch payloads (both at render time and server-side under the action lock)
 // and shown separately for individual review.
@@ -56,12 +57,12 @@ const (
 //   - Open, unanswered needs_user decision on an open to-do (not paused on an agent reply,
 //     explain_first response, recheck, or supervisor hand-back).
 //   - Concrete non-empty recommended option matching one of the decision's option labels.
-//   - Not neverDefault (irreversible / visible_to_others), not only_owner_knows, not P0
+//   - Not acceptance.NeverDefault (irreversible / visible_to_others), not only_owner_knows, not P0
 //     (decisionPushLevel != P0, failing closed on empty/unknown/acceptance/owner_action).
 //   - Reversible (a.Reversible == true), safe askRisk, not a manual terminal resume, and not
 //     an investigation finding-drop decision.
-func batchRecommendEligible(t Todo, a *acceptAsk) bool {
-	if a == nil || t.DoneAt != nil || !decideAsk(a) || !a.AcceptedAt.IsZero() {
+func batchRecommendEligible(t Todo, a *acceptance.Ask) bool {
+	if a == nil || t.DoneAt != nil || !a.IsDecision() || !a.AcceptedAt.IsZero() {
 		return false
 	}
 	if a.AgentReply != nil || a.Response != "" || !a.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision) {
@@ -75,13 +76,13 @@ func batchRecommendEligible(t Todo, a *acceptAsk) bool {
 		return false
 	}
 	why := strings.TrimSpace(a.WhyOwner)
-	if neverDefault(why) || why == whyOnlyOwnerKnow || decisionPushLevel(why) == assistantwire.LevelP0 {
+	if acceptance.NeverDefault(why) || why == whyOnlyOwnerKnow || decisionPushLevel(why) == assistantwire.LevelP0 {
 		return false
 	}
-	if !a.Reversible || a.manualTerminalRecommendation(t.Agents) {
+	if !a.Reversible || manualTerminalRecommendation(a, t.Agents) {
 		return false
 	}
-	if findingDropCard(a.Reason, a.Options) {
+	if a.IsFindingDrop() {
 		return false
 	}
 	if a.VisualEvidence.HasAny() || len(a.Links) > 1 {
@@ -92,7 +93,7 @@ func batchRecommendEligible(t Todo, a *acceptAsk) bool {
 
 // batchIneligibleReasonKey returns the localized explanation key for why an open decision is
 // excluded from one-click batch confirmation and shown for individual review instead.
-func batchIneligibleReasonKey(t Todo, a *acceptAsk) string {
+func batchIneligibleReasonKey(t Todo, a *acceptance.Ask) string {
 	if a == nil {
 		return "assistant-reports.batch_reason_manual"
 	}
@@ -112,7 +113,7 @@ func batchIneligibleReasonKey(t Todo, a *acceptAsk) string {
 		return "assistant-reports.batch_reason_not_reversible"
 	case a.VisualEvidence.HasAny():
 		return "assistant-reports.batch_reason_visual_evidence"
-	case a.manualTerminalRecommendation(t.Agents):
+	case manualTerminalRecommendation(a, t.Agents):
 		return "assistant-reports.batch_reason_manual"
 	default:
 		return "assistant-reports.batch_reason_manual"
@@ -121,7 +122,7 @@ func batchIneligibleReasonKey(t Todo, a *acceptAsk) string {
 
 type batchDecisionEntry struct {
 	todo         Todo
-	ask          acceptAsk
+	ask          acceptance.Ask
 	headline     string
 	detail       string
 	askID        string
@@ -146,7 +147,7 @@ type batchDecisionSection struct {
 // batchTodoPolicyBlocked reports whether task t (and optionally its pending ask a) is blocked
 // or redacted from Feishu batch decision cards under track/space isolation, private ("Just me")
 // turns, or content-level exitPolicy inspection (matching visual_evidence.go / todo_ask.go / briefing.go).
-func (s *Service) batchTodoPolicyBlocked(ctx context.Context, t Todo, a *acceptAsk) bool {
+func (s *Service) batchTodoPolicyBlocked(ctx context.Context, t Todo, a *acceptance.Ask) bool {
 	return s.askPolicyBlocked(ctx, t, a)
 }
 
@@ -701,15 +702,15 @@ func (s *Service) batchDecisionAction(ctx context.Context, a *botcard.CardAction
 		titles[it.TodoID] = it.TodoID
 	}
 
-	guard := func(ctx context.Context, t Todo, ask *acceptAsk, item batchDecisionItem) error {
+	guard := func(ctx context.Context, t Todo, ask *acceptance.Ask, item batchDecisionItem) error {
 		if s.batchTodoPolicyBlocked(ctx, t, ask) {
 			titles[item.TodoID] = redactedLabel
 			return errBatchDecisionIneligible
 		}
-		if dismissed, err := s.decisionDismissed(ctx, t); err != nil {
+		if dismissed, err := s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t)); err != nil {
 			return err
 		} else if dismissed {
-			return errAskStale
+			return acceptance.ErrRoundOver
 		}
 		if !batchRecommendEligible(t, ask) {
 			return errBatchDecisionIneligible

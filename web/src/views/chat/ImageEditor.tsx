@@ -16,6 +16,7 @@ import {
   type EditState,
   type Ink,
 } from "../../lib/image-edit";
+import { useFixedPlacements } from "../../lib/ui-placements-fixed";
 import { cx, Spinner, toast } from "../../ui/atoms";
 import { useModalFocus } from "../../ui/overlay";
 import { t } from "../../i18n";
@@ -34,6 +35,7 @@ import {
   type EditorMenuState,
   type EditorTool,
 } from "./image-editor-shared";
+import { attachmentPreviewToolsPlacementBinding } from "./attachment-tools-placements";
 
 export function ImageEditor({
   src,
@@ -50,7 +52,14 @@ export function ImageEditor({
   onDone: (img: DraftImage, state: EditState, fullBlob?: Blob) => void;
   onCancel: () => void;
 }) {
-  const [tool, setTool] = useState<EditorTool>("box");
+  const placed = useFixedPlacements(attachmentPreviewToolsPlacementBinding);
+  const tools: Record<EditorTool, boolean> = {
+    box: placed["core/composer.attachment-annotate-box"],
+    pen: placed["core/composer.attachment-annotate-pen"],
+    crop: placed["core/composer.attachment-crop"],
+  };
+  // Box, unless the layout hides it: then the first tool the person kept.
+  const [tool, setTool] = useState<EditorTool>(() => (["box", "pen", "crop"] as const).find((name) => tools[name]) ?? "box");
   const [ink, setInk] = useState<Ink>("red");
   const [lineWidth, setLineWidth] = useState<number>(IMAGE_EDIT.defaultLineWidth);
   const [menu, setMenu] = useState<EditorMenuState>(null);
@@ -189,9 +198,9 @@ export function ImageEditor({
           </div>
         )}
         <div ref={toolsRow} className="flex min-w-0 items-center gap-2 overflow-hidden">
-          <ToolButton icon="square" label={t("chat-imageeditor.box")} words={toolWords} active={tool === "box"} onClick={() => setTool("box")} />
-          <ToolButton icon="write" label={t("chat-imageeditor.pen")} words={toolWords} active={tool === "pen"} onClick={() => setTool("pen")} />
-          <ToolButton icon="crop" label={t("chat-imageeditor.crop")} words={toolWords} active={tool === "crop"} disabled={!img} onClick={() => setTool("crop")} />
+          {tools.box && <ToolButton icon="square" label={t("chat-imageeditor.box")} words={toolWords} active={tool === "box"} onClick={() => setTool("box")} />}
+          {tools.pen && <ToolButton icon="write" label={t("chat-imageeditor.pen")} words={toolWords} active={tool === "pen"} onClick={() => setTool("pen")} />}
+          {tools.crop && <ToolButton icon="crop" label={t("chat-imageeditor.crop")} words={toolWords} active={tool === "crop"} disabled={!img} onClick={() => setTool("crop")} />}
           <div className="flex-1" />
           {tool !== "crop" && <IconAction icon="trash" label={t("chat-imageeditor.clear")} disabled={off || !edits.marks.length} onClick={() => change((e) => ({ ...e, marks: [] }))} />}
         </div>

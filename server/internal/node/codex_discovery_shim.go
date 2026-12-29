@@ -66,10 +66,6 @@ func codexProcessArgs(pid int, args []string, env string) (codexProcess, bool) {
 	return mapCodexDiscoveryProcess(p), ok
 }
 
-func codexDesktopAppGUI(exe string) bool { return codexdiscovery.DesktopAppGUI(exe) }
-
-func isRegularFile(path string) bool { return codexdiscovery.IsRegularFile(path) }
-
 func scanCodexProcesses() []codexProcess {
 	out, _ := scanCodexProcessesChecked()
 	return out

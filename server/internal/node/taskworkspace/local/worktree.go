@@ -433,14 +433,20 @@ func gitCause(lines []string) string {
 	return cause
 }
 
-// clip keeps the end of long output (where git says why it stopped).
+// ClipGitOutput keeps the end of long output (where git says why it stopped) as valid UTF-8.
 func ClipGitOutput(s string) string {
 	if len(s) <= maxGitOutput {
-		return s
+		if utf8.ValidString(s) {
+			return s
+		}
+		return strings.ToValidUTF8(s, "\uFFFD")
 	}
 	s = s[len(s)-maxGitOutput:]
-	for !utf8.ValidString(s) && len(s) > 0 {
+	for skipped := 0; len(s) > 0 && skipped < utf8.UTFMax-1 && !utf8.RuneStart(s[0]); skipped++ {
 		s = s[1:]
+	}
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "\uFFFD")
 	}
 	return "…" + s
 }

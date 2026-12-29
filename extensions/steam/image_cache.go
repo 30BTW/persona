@@ -13,52 +13,57 @@ import (
 )
 
 func (p *imageProxy) serve(ctx context.Context, ref string) (*wire.UIImage, error) {
-	candidates, ok := p.resolveCandidates(ref)
-	if !ok {
-		return nil, invalid("Invalid Steam image reference.")
-	}
-	key := candidates.cacheKey(candidates.urls[0])
-	name := cache.KeyedName(imageCacheDir, key)
-	p.mu.Lock()
-	p.syncLocked()
-	if entry, ok := p.cachedLocked(key); ok && candidates.epoch == p.epoch {
-		p.refreshImageLocked(key, candidates, entry)
-		p.mu.Unlock()
-		p.disk.Touch(name, candidates.epoch)
-		return p.imageAnswer(entry)
-	}
-	if flight := p.inFlight[key]; flight != nil {
-		p.mu.Unlock()
-		select {
-		case <-flight.done:
-			return flight.img, flight.err
-		case <-ctx.Done():
-			return nil, &ext.Error{Code: string(sanitizeError(ctx.Err())), Message: "Steam artwork request was canceled."}
+	for {
+		candidates, ok := p.resolveCandidates(ref)
+		if !ok {
+			return nil, invalid("Invalid Steam image reference.")
 		}
-	}
-	flight := &imageFlight{done: make(chan struct{})}
-	if candidates.epoch == p.epoch {
-		p.inFlight[key] = flight
-	}
-	p.mu.Unlock()
-
-	entry := p.readDiskImage(name, candidates.epoch)
-	if len(entry.data) == 0 {
-		entry = p.loadImage(ctx, candidates)
-	} else {
+		key := candidates.cacheKey(candidates.urls[0])
+		name := cache.KeyedName(imageCacheDir, key)
 		p.mu.Lock()
+		p.syncLocked()
+		if entry, ok := p.cachedLocked(key); ok && candidates.epoch == p.epoch {
+			p.refreshImageLocked(key, candidates, entry)
+			p.mu.Unlock()
+			p.disk.Touch(name, candidates.epoch)
+			return p.imageAnswer(entry)
+		}
+		if flight := p.inFlight[key]; flight != nil {
+			p.mu.Unlock()
+			select {
+			case <-flight.done:
+				if flight.canceled && ctx.Err() == nil {
+					continue
+				}
+				return flight.img, flight.err
+			case <-ctx.Done():
+				return nil, &ext.Error{Code: string(sanitizeError(ctx.Err())), Message: "Steam artwork request was canceled."}
+			}
+		}
+		flight := &imageFlight{done: make(chan struct{})}
 		if candidates.epoch == p.epoch {
-			p.putCachedLocked(key, entry)
+			p.inFlight[key] = flight
 		}
 		p.mu.Unlock()
+
+		entry := p.readDiskImage(name, candidates.epoch)
+		if len(entry.data) == 0 {
+			entry = p.loadImage(ctx, candidates)
+		} else {
+			p.mu.Lock()
+			if candidates.epoch == p.epoch {
+				p.putCachedLocked(key, entry)
+			}
+			p.mu.Unlock()
+		}
+		img, err := p.finishImage(key, flight, entry, entry.miss != nil && ctx.Err() != nil)
+		p.mu.Lock()
+		if cached, ok := p.cache[key]; ok && p.epoch == candidates.epoch {
+			p.refreshImageLocked(key, candidates, cached)
+		}
+		p.mu.Unlock()
+		return img, err
 	}
-	img, err := p.finishImage(key, flight, entry)
-	p.mu.Lock()
-	if cached, ok := p.cache[key]; ok && p.epoch == candidates.epoch {
-		p.refreshImageLocked(key, candidates, cached)
-	}
-	p.mu.Unlock()
-	return img, err
 }
 
 func (p *imageProxy) imageAnswer(entry cachedImage) (*wire.UIImage, error) {
@@ -69,10 +74,10 @@ func (p *imageProxy) imageAnswer(entry cachedImage) (*wire.UIImage, error) {
 	return ext.Image(entry.mime, entry.data, min(remaining, imageMaxAge)), nil
 }
 
-func (p *imageProxy) finishImage(key string, flight *imageFlight, entry cachedImage) (*wire.UIImage, error) {
+func (p *imageProxy) finishImage(key string, flight *imageFlight, entry cachedImage, canceled bool) (*wire.UIImage, error) {
 	img, err := p.imageAnswer(entry)
 	p.mu.Lock()
-	flight.img, flight.err = img, err
+	flight.img, flight.err, flight.canceled = img, err, canceled
 	if p.inFlight[key] == flight {
 		delete(p.inFlight, key)
 	}
@@ -103,7 +108,7 @@ func (p *imageProxy) refreshImageLocked(key string, candidates imageCandidates, 
 			p.mu.Unlock()
 			entry = old
 		}
-		p.finishImage(key, flight, entry)
+		p.finishImage(key, flight, entry, false)
 	}) {
 		p.inFlight[key] = flight
 	}

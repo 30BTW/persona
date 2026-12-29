@@ -16,6 +16,8 @@ type channelSink interface {
 	answer(ctx context.Context, r *channel.Run, answer, note string, took time.Duration, final, quiet bool, end channel.End) error
 }
 type channelProgress interface {
+	// draws: the channel shows r's progress; one that cannot only has "typing".
+	draws(ctx context.Context, r *channel.Run) bool
 	progress(ctx context.Context, r *channel.Run, took time.Duration, steps []string, live string)
 	// folded reports o went into a later run; owner is its detached live state.
 	folded(ctx context.Context, o *channel.Run, owner *chanLive)

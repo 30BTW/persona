@@ -8,15 +8,11 @@ nonisolated enum LegacyNames {
     static let capitalizedProduct = "Jarvis"
     static let urlScheme = product
     static let conversationPath = "j"
-    static let operationIDHeader = "X-\(capitalizedProduct)-Op-Id"
-    static let clientHeader = "X-\(capitalizedProduct)-Client"
     static let contextTag = "\(product)-context"
     static let fileTag = "\(product)-file"
     static let pushRelayInfoKey = "\(capitalizedProduct)PushRelay"
-    static let wakeKey = "\(product)_wake"
     static let prefsKey = "jarvis.agents.prefs"
     static let pushService = "jarvis.push"
-    static let startedByField = "started_by_jarvis"
     static let recordingKey = "jarvisRecording"
     static let recordingReceiptKey = "jarvisRecordingReceipt"
     static let pushInfo = "jarvis push v1"
@@ -184,27 +180,6 @@ nonisolated struct NativeMigrationKeychain {
         }, add: { SecItemAdd($0 as CFDictionary, nil) }, delete: { SecItemDelete($0 as CFDictionary) })
     }
 }
-
-// Share › Persona compiles all of Shared (Session included), so it has the envelope too.
-#if !WIDGET_EXTENSION && (!NATIVE_MIGRATION_STORAGE_ONLY || SHARE_EXTENSION)
-/// Keep the canonical synthesized session encoder, adding only the previous marker for old readers.
-nonisolated struct NativeSessionEnvelope: Encodable {
-    var session: Session
-
-    func encode(to encoder: Encoder) throws {
-        try session.encode(to: encoder)
-        var fields = encoder.container(keyedBy: Field.self)
-        try fields.encode(session.startedByPersona, forKey: Field(stringValue: LegacyNames.startedByField)!)
-    }
-
-    private struct Field: CodingKey {
-        var stringValue: String
-        var intValue: Int? { nil }
-        init?(stringValue: String) { self.stringValue = stringValue }
-        init?(intValue: Int) { return nil }
-    }
-}
-#endif
 
 #if os(iOS) && !NATIVE_MIGRATION_STORAGE_ONLY
 import ActivityKit

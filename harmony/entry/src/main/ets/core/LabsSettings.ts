@@ -10,6 +10,12 @@
  * Pure TypeScript with zero ArkUI imports so host tests can import directly.
  */
 
+import {
+  formatInboxTwinSettingsRoute,
+  isInboxTwinSettingsRoute,
+  parseInboxTwinRouteManager
+} from './InboxTwinSettings.ts';
+
 export type TodosV2AutoSeen = 'off' | 'subtasks' | 'all_autonomous';
 export type VisualAnswersDensity = 'auto' | 'compact' | 'text_only';
 
@@ -883,26 +889,275 @@ export interface LegacySettingsRedirect {
   readonly anchor: string;
 }
 
-/** Maps legacy `?tab=task-workspace#workspace-naming|workspace-preference` redirects onto unified Persona settings (`#25975`). */
+export interface ParsedSettingsRouteTarget {
+  readonly page: string;
+  readonly manager?: string;
+}
+
+interface ParsedHttpOriginPath {
+  readonly scheme: string;
+  readonly host: string;
+  readonly port: number;
+  readonly pathname: string;
+  readonly query: string;
+  readonly fragment: string;
+}
+
+function parseHttpUrlStrict(raw: string): ParsedHttpOriginPath | null {
+  const clean = (raw || '').trim();
+  if (!clean || clean.length > 4096 || /[\u0000-\u001f\u007f\\]/.test(clean)) return null;
+  const schemeMatch = /^(https?):\/\//i.exec(clean);
+  if (!schemeMatch) return null;
+  const scheme = schemeMatch[1].toLowerCase();
+  const rest = clean.slice(schemeMatch[0].length);
+  const hashIdx = rest.indexOf('#');
+  const beforeHash = hashIdx >= 0 ? rest.slice(0, hashIdx) : rest;
+  const fragment = hashIdx >= 0 ? rest.slice(hashIdx + 1) : '';
+  const queryIdx = beforeHash.indexOf('?');
+  const authAndPath = queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash;
+  const query = queryIdx >= 0 ? beforeHash.slice(queryIdx + 1) : '';
+  const slashIdx = authAndPath.indexOf('/');
+  const authority = slashIdx >= 0 ? authAndPath.slice(0, slashIdx) : authAndPath;
+  const pathname = slashIdx >= 0 ? authAndPath.slice(slashIdx) : '/';
+  if (!authority || authority.includes('@')) return null;
+
+  let host = '';
+  let portStr = '';
+  if (authority.startsWith('[')) {
+    const close = authority.indexOf(']');
+    if (close <= 1) return null;
+    host = authority.slice(1, close).toLowerCase();
+    const tail = authority.slice(close + 1);
+    if (tail) {
+      if (!tail.startsWith(':')) return null;
+      portStr = tail.slice(1);
+    }
+  } else {
+    const colon = authority.lastIndexOf(':');
+    if (colon >= 0) {
+      host = authority.slice(0, colon).toLowerCase();
+      portStr = authority.slice(colon + 1);
+    } else {
+      host = authority.toLowerCase();
+    }
+  }
+  if (!host || /[\s/?#]/.test(host)) return null;
+
+  let port = scheme === 'https' ? 443 : 80;
+  if (portStr) {
+    if (!/^\d{1,5}$/.test(portStr)) return null;
+    port = Number(portStr);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  }
+
+  const segments = pathname.split('/');
+  for (let i = 0; i < segments.length; i++) {
+    let decoded = segments[i];
+    try {
+      decoded = decodeURIComponent(decoded);
+    } catch (_) {
+      return null;
+    }
+    if (decoded === '.' || decoded === '..' || decoded.includes('\\') || decoded.includes('/')) {
+      return null;
+    }
+  }
+  return { scheme, host, port, pathname, query, fragment };
+}
+
+function decodeQueryValue(raw: string): string {
+  try {
+    return decodeURIComponent(raw.replace(/\+/g, '%20')).trim();
+  } catch (_) {
+    return raw.trim();
+  }
+}
+
+function readQueryParam(queryString: string, name: string): string {
+  const clean = (queryString || '').replace(/^\?/, '');
+  if (!clean) return '';
+  const parts = clean.split('&');
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (!part) continue;
+    const eq = part.indexOf('=');
+    const key = eq >= 0 ? part.slice(0, eq) : part;
+    if (key === name) {
+      return eq >= 0 ? decodeQueryValue(part.slice(eq + 1)) : '';
+    }
+  }
+  return '';
+}
+
+function isSettingsPathname(prefix: string): boolean {
+  if (!prefix) return true;
+  let pathOnly = prefix;
+  if (/^https?:\/\//i.test(pathOnly)) {
+    const schemeEnd = pathOnly.indexOf('://') + 3;
+    const slashIdx = pathOnly.indexOf('/', schemeEnd);
+    pathOnly = slashIdx >= 0 ? pathOnly.slice(slashIdx) : '';
+  }
+  const normalized = pathOnly.replace(/\/+$/, '');
+  return normalized === 'settings' || normalized === '/settings' || normalized.endsWith('/settings');
+}
+
+/**
+ * Maps legacy `?tab=task-workspace#workspace-naming|workspace-preference` redirects onto unified
+ * Persona settings (`#25975`), and `?tab=persona#inbox-twin` onto the native Inbox AI Twin page (`#46884`).
+ */
 export function resolveLegacySettingsRedirect(tab: string, anchor: string): LegacySettingsRedirect | null {
   const cleanTab = (tab || '').trim();
   const cleanAnchor = (anchor || '').trim().replace(/^#/, '');
   if (cleanTab === 'task-workspace' && (cleanAnchor === 'workspace-naming' || cleanAnchor === 'workspace-preference')) {
     return { tab: 'persona', anchor: cleanAnchor };
   }
+  if (cleanTab === 'persona' && cleanAnchor === 'inbox-twin') {
+    return { tab: 'inbox-twin', anchor: cleanAnchor };
+  }
   return null;
 }
 
-/** Resolves Harmony settings route strings (including legacy `task-workspace#workspace-*` links) via `resolveLegacySettingsRedirect`. */
-export function resolveSettingsRouteTarget(rawPage: string): string {
+/**
+ * Parses Harmony settings route strings (including `/settings?tab=persona#inbox-twin` with optional
+ * `manager` query parameter and legacy `task-workspace#workspace-*` links) into a page + optional manager.
+ */
+export function parseSettingsRouteTarget(rawPage: string): ParsedSettingsRouteTarget {
   const clean = (rawPage || '').trim();
-  if (!clean) return clean;
+  if (!clean) return { page: clean };
+  if (isInboxTwinSettingsRoute(clean)) {
+    const manager: string = parseInboxTwinRouteManager(clean);
+    return manager ? { page: 'inbox_twin', manager } : { page: 'inbox_twin' };
+  }
+
   const hashIndex = clean.indexOf('#');
-  const queryTab = clean.startsWith('?tab=') ? clean.slice(5) : clean;
-  const tabPart = hashIndex >= 0 ? queryTab.slice(0, queryTab.indexOf('#')) : queryTab;
+  const beforeHash = hashIndex >= 0 ? clean.slice(0, hashIndex) : clean;
   const anchorPart = hashIndex >= 0 ? clean.slice(hashIndex + 1) : '';
+  const queryIndex = beforeHash.indexOf('?');
+
+  let tabPart = '';
+  let managerPart = '';
+  if (queryIndex >= 0) {
+    const pathPrefix = beforeHash.slice(0, queryIndex);
+    if (!isSettingsPathname(pathPrefix)) {
+      return { page: clean };
+    }
+    const queryStr = beforeHash.slice(queryIndex + 1);
+    tabPart = readQueryParam(queryStr, 'tab');
+    managerPart = readQueryParam(queryStr, 'manager');
+  } else {
+    tabPart = beforeHash;
+  }
+
   const redirect = resolveLegacySettingsRedirect(tabPart, anchorPart);
-  if (redirect && redirect.tab === 'persona') return 'assistant';
-  return clean;
+  if (redirect) {
+    if (redirect.tab === 'persona') {
+      return { page: 'assistant' };
+    }
+    if (redirect.tab === 'inbox-twin') {
+      return managerPart ? { page: 'inbox_twin', manager: managerPart } : { page: 'inbox_twin' };
+    }
+  }
+  return { page: clean };
+}
+
+/**
+ * Resolves Harmony settings route strings (including `/settings?tab=persona#inbox-twin` and legacy
+ * `task-workspace#workspace-*` links). When `hubUrls` is provided (from `ShellRoutes.openReader()`),
+ * delegates strictly to `resolveHubSettingsDeepLink` and returns `''` for non-Hub or unrecognized links.
+ */
+export function resolveSettingsRouteTarget(
+  rawPage: string,
+  hubUrls?: readonly string[],
+  fallbackManager: string = ''
+): string {
+  if (hubUrls !== undefined) {
+    return resolveHubSettingsDeepLink(rawPage, hubUrls, fallbackManager) || '';
+  }
+  const parsed = parseSettingsRouteTarget(rawPage);
+  if (parsed.page === 'inbox_twin') {
+    return formatInboxTwinSettingsRoute(parsed.manager);
+  }
+  return parsed.page;
+}
+
+/**
+ * Resolves incoming relative (`/settings?tab=persona#inbox-twin`) or same-origin Hub absolute
+ * settings deep links entering `ShellRoutes.openReader()` into native settings targets.
+ * External websites, mismatched ports, userinfo URLs, protocol-relative URLs, and unrecognized
+ * settings paths always return `null` so non-Hub links are never hijacked.
+ */
+export function resolveHubSettingsDeepLink(
+  address: string,
+  hubUrls: readonly string[],
+  fallbackManager: string = ''
+): string | null {
+  const clean = (address || '').trim();
+  if (!clean || clean.length > 4096 || /[\u0000-\u001f\u007f\\]/.test(clean)) return null;
+  if (clean.startsWith('//')) return null;
+
+  let relativeSettings = '';
+  if (clean.startsWith('/')) {
+    const hashIdx = clean.indexOf('#');
+    const beforeHash = hashIdx >= 0 ? clean.slice(0, hashIdx) : clean;
+    const fragment = hashIdx >= 0 ? clean.slice(hashIdx + 1) : '';
+    const queryIdx = beforeHash.indexOf('?');
+    const pathname = (queryIdx >= 0 ? beforeHash.slice(0, queryIdx) : beforeHash).replace(/\/+$/, '');
+    const query = queryIdx >= 0 ? beforeHash.slice(queryIdx + 1) : '';
+    const segments = pathname.split('/');
+    for (let i = 0; i < segments.length; i++) {
+      let decoded = segments[i];
+      try {
+        decoded = decodeURIComponent(decoded);
+      } catch (_) {
+        return null;
+      }
+      if (decoded === '.' || decoded === '..' || decoded.includes('\\') || decoded.includes('/')) {
+        return null;
+      }
+    }
+    let pathMatches = pathname === '/settings';
+    if (!pathMatches) {
+      for (let i = 0; i < hubUrls.length; i++) {
+        const hub = parseHttpUrlStrict(hubUrls[i]);
+        if (!hub) continue;
+        const hubPrefix = hub.pathname.replace(/\/+$/, '');
+        if (pathname === hubPrefix + '/settings') {
+          pathMatches = true;
+          break;
+        }
+      }
+    }
+    if (!pathMatches) return null;
+    relativeSettings = '/settings' + (query ? '?' + query : '') + (fragment ? '#' + fragment : '');
+  } else if (/^https?:\/\//i.test(clean)) {
+    const target = parseHttpUrlStrict(clean);
+    if (!target) return null;
+    const targetPath = target.pathname.replace(/\/+$/, '');
+    let matchedOrigin = false;
+    for (let i = 0; i < hubUrls.length; i++) {
+      const hub = parseHttpUrlStrict(hubUrls[i]);
+      if (!hub) continue;
+      if (hub.scheme !== target.scheme || hub.host !== target.host || hub.port !== target.port) continue;
+      const hubPrefix = hub.pathname.replace(/\/+$/, '');
+      if (targetPath === hubPrefix + '/settings') {
+        matchedOrigin = true;
+        break;
+      }
+    }
+    if (!matchedOrigin) return null;
+    relativeSettings = '/settings' + (target.query ? '?' + target.query : '') + (target.fragment ? '#' + target.fragment : '');
+  } else {
+    return null;
+  }
+
+  const parsed = parseSettingsRouteTarget(relativeSettings);
+  if (parsed.page === 'inbox_twin') {
+    const resolvedManager = (parsed.manager || fallbackManager || '').trim();
+    return formatInboxTwinSettingsRoute(resolvedManager);
+  }
+  if (parsed.page === 'assistant') {
+    return 'assistant';
+  }
+  return null;
 }
 

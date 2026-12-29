@@ -135,6 +135,18 @@ function makeFixture(options = {}) {
         } else {
           shared.views.set(state.scope + ':' + key, value);
         }
+      },
+      captureView: (key) => {
+        const scope = state.scope;
+        const valid = () => state.scope === scope;
+        return {
+          epoch: 1, storageOwner: shared.views, storageKey: scope + ':' + key, valid,
+          read: () => client.loadView(key),
+          compareAndWrite: async (expected, next) => {
+            if (!valid() || (shared.views.get(scope + ':' + key) || '') !== expected) throw new Error('request_updated');
+            await client.saveView(key, next);
+          }
+        };
       }
     };
     return { client, state, repo };
@@ -167,7 +179,21 @@ function makeFixture(options = {}) {
     connectionGeneration: () => rootState.generation,
     owns: (g, s) => rootState.connected && g === rootState.generation && s === rootState.scope,
     repo: () => rootRepo,
-    viewFor: async (row) => children.get(row.manager).client
+    viewFor: async (row) => children.get(row.manager).client,
+    loadView: async (key) => shared.views.get(rootState.scope + ':' + key) || '',
+    saveView: async (key, value) => { shared.views.set(rootState.scope + ':' + key, value); },
+    captureView: (key) => {
+      const scope = rootState.scope;
+      const valid = () => rootState.scope === scope;
+      return {
+        epoch: 1, storageOwner: shared.views, storageKey: scope + ':' + key, valid,
+        read: () => root.loadView(key),
+        compareAndWrite: async (expected, next) => {
+          if (!valid() || (shared.views.get(scope + ':' + key) || '') !== expected) throw new Error('request_updated');
+          await root.saveView(key, next);
+        }
+      };
+    }
   };
   return { root, rootState, shared, children };
 }
@@ -332,6 +358,137 @@ test('clearMemoryDraft serializes behind pending setMemoryDraft saves so deleted
   const stored = env.shared.views.get('hub-1:mgr-a:health-memory-draft:["mgr-a","sleep.md"]');
   assert.equal(stored, '', 'clearMemoryDraft must run after pending memoryWrite so deleted draft is not resurrected');
   ws.hide();
+});
+
+test('reopening the same manager preserves per-record memory draft serialization across bindings', async () => {
+  const slowWriteGate = Promise.withResolvers();
+  const writeOrder = [];
+  let slowFirst = true;
+  const env = makeFixture({
+    onSaveView: async (key, value, views) => {
+      if (key.includes('health-memory-draft')) {
+        if (slowFirst) {
+          slowFirst = false;
+          await slowWriteGate.promise;
+        }
+        writeOrder.push(value);
+      }
+      views.set(key, value);
+    }
+  });
+
+  const ws = new HealthWorkspace();
+  await ws.open(env.root);
+  ws.openMemory(ws.memories[0]);
+  // Start a slow draft save on binding #1.
+  ws.setMemoryDraft('stale edit from binding 1');
+  await flushMicrotasks();
+
+  // Hide and reopen the SAME manager while binding #1's saveView is still in flight.
+  ws.hide();
+  await ws.open(env.root);
+  ws.openMemory(ws.memories[0]);
+  ws.setMemoryDraft('fresh edit from binding 2');
+
+  // Release binding #1's slow write: binding #2's write must run strictly AFTER it!
+  slowWriteGate.resolve();
+  await flushMicrotasks(20);
+
+  assert.deepEqual(
+    writeOrder.map((raw) => JSON.parse(raw).content),
+    ['stale edit from binding 1', 'fresh edit from binding 2'],
+    'same-manager reopen must serialize new draft writes behind pending writes for the same record'
+  );
+  const key = 'hub-1:mgr-a:health-memory-draft:["mgr-a","sleep.md"]';
+  assert.equal(JSON.parse(env.shared.views.get(key)).content, 'fresh edit from binding 2');
+
+  // Also verify deleteMemory + clearMemoryDraft after reopen serializes behind an older slow draft write.
+  const slowDeleteRaceGate = Promise.withResolvers();
+  slowFirst = true;
+  env.shared.onSaveView = async (k, value, views) => {
+    if (k.includes('health-memory-draft') && slowFirst) {
+      slowFirst = false;
+      await slowDeleteRaceGate.promise;
+    }
+    views.set(k, value);
+  };
+  ws.setMemoryDraft('ghost edit before reopen');
+  await flushMicrotasks();
+  ws.hide();
+  await ws.open(env.root);
+  ws.openMemory(ws.memories[0]);
+  const deleting = ws.deleteMemory();
+  await flushMicrotasks();
+  slowDeleteRaceGate.resolve();
+  assert.equal(await deleting, true);
+  await flushMicrotasks(20);
+  assert.equal(env.shared.views.get(key), '', 'deleteMemory after reopen must not resurrect pre-reopen draft');
+  ws.hide();
+});
+
+test('completed saveMemory PUT preserves a newer draft saved by another window', async () => {
+  const putGate = Promise.withResolvers();
+  const env = makeFixture({
+    onCall: async ({ path, method }) => {
+      if (path.startsWith('/api/v1/assistant/memory/') && method === 'PUT') {
+        return putGate.promise;
+      }
+      return undefined;
+    }
+  });
+
+  const wsA = new HealthWorkspace();
+  const wsB = new HealthWorkspace();
+  await wsA.open(env.root);
+  await wsB.open(env.root);
+  wsA.openMemory(wsA.memories[0]);
+  wsB.openMemory(wsB.memories[0]);
+
+  wsA.setMemoryDraft('window A submitted content');
+  await wsA.memoryWrite;
+  const saving = wsA.saveMemory();
+  await flushMicrotasks();
+
+  // While window A's PUT is in flight, window B saves a newer draft to shared storage.
+  wsB.setMemoryDraft('window B newer draft');
+  await wsB.memoryWrite;
+
+  putGate.resolve({ ok: true });
+  assert.equal(await saving, true);
+  await wsA.memoryWrite;
+  await flushMicrotasks(15);
+
+  const key = 'hub-1:mgr-a:health-memory-draft:["mgr-a","sleep.md"]';
+  assert.equal(
+    JSON.parse(env.shared.views.get(key)).content,
+    'window B newer draft',
+    'completed saveMemory PUT must not clear a newer draft written by another window'
+  );
+
+  // Also verify A -> B -> A revision protection: rewriting the same content in window B gets a new revision stamp.
+  const putGate2 = Promise.withResolvers();
+  env.shared.onCall = async ({ path, method }) => {
+    if (path.startsWith('/api/v1/assistant/memory/') && method === 'PUT') return putGate2.promise;
+    return undefined;
+  };
+  wsA.setMemoryDraft('same text');
+  await wsA.memoryWrite;
+  const saving2 = wsA.saveMemory();
+  await flushMicrotasks();
+  wsB.setMemoryDraft('intermediate');
+  wsB.setMemoryDraft('same text');
+  await wsB.memoryWrite;
+  putGate2.resolve({ ok: true });
+  assert.equal(await saving2, true);
+  await wsA.memoryWrite;
+  await flushMicrotasks(15);
+  assert.equal(
+    JSON.parse(env.shared.views.get(key)).content,
+    'same text',
+    'A -> B -> A edit in another window must survive an earlier PUT cleanup'
+  );
+  wsA.hide();
+  wsB.hide();
 });
 
 test('seeded interleaving property: concurrent open/refresh/hide, default-manager switches, and mutations never wedge loading or busy', async () => {

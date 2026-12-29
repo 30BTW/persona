@@ -54,7 +54,7 @@ func (w *botWorld) topicsOn(t *testing.T, chats ...string) {
 	}
 }
 
-// botStarted waits for the two calls each bot start makes in the background (restartBotLocked: turning the bot on, new
+// botStarted waits for the two calls each bot start makes in the background (restartBot: turning the bot on, new
 // credentials, a restart; pairing and other settings changes do not start it): the read of its own identity (GET
 // /bot/v3/info, #14219) and the long connection's first attempt (POST /callback/ws/endpoint, which fails in tests,
 // #14986). A count of the calls the bot makes taken before they end would count them as calls a message caused; where
@@ -64,7 +64,7 @@ func (w *botWorld) botStarted(t *testing.T) {
 	t.Helper()
 	eventually(t, 5*time.Second, "the bot's start-up calls", func() bool {
 		w.h.bots.mu.Lock()
-		read, conn := w.h.bots.info.OpenID != "", w.h.bots.conn
+		read, conn := w.h.bots.link.Info().OpenID != "", w.h.bots.link.Current()
 		w.h.bots.mu.Unlock()
 		return read && conn != nil && !conn.State().Since.IsZero()
 	})
@@ -665,7 +665,7 @@ func TestTopicsCommandIsInForceForTheNextMessage(t *testing.T) {
 	needsLarkModule(t)
 	w := newBotWorld(t)
 	w.pair(t)
-	api := w.h.bots.api
+	api := w.h.bots.link.Client()
 	at := func(id, text, thread string) []string { // the list at the moment the next message is let go
 		var seen []string
 		ev := groupEvent(id, "ou_me", text, topicChat, thread)

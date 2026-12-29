@@ -306,7 +306,7 @@ registerHooks({
         './ChatAttachments': `export class ChatAttachments { static allowHub() {} static async forgetHub() {} static suppressStoredSnapshot() {} static async commitStoredSnapshot() {} }`,
         './SessionWorkspace': `export class SessionWorkspace {}`,
         './TranscriptModel': `export class TranscriptModel { async open() {} close() {} }`,
-        './MutationStore': `export class MutationRecord {} export class MutationStore { static shared() { return new MutationStore(); } static forgetHub() {} async load() {} blocked() { return []; } }`,
+        './MutationStore': `export class MutationRecord {} export class MutationStore { static shared() { return new MutationStore(); } static forgetHub() {} async load() {} blocked() { return []; } observeChanged() { return () => {}; } }`,
         './ReplyTranslationStore': `export const replyTranslationStore = { pauseAll() {}, resumeAll() {}, resetAll() {}, async loadLocalPrefs() {}, toggle() {}, retry() {}, async setDefaultReplyMode() {}, async fetchRemotePrefs() { return {}; }, async saveRemotePrefs() { return true; } }; export class ReplyTranslationOwner {}`,
         '../core/ContinuationState': `export function decodeContinuationState() { return undefined; }`,
         '../formability/PersonaFormAbility': `export {};`
@@ -372,6 +372,7 @@ async function createRouteModel(addresses = [], viaAddresses = []) {
   globalThis.__w31bVault = new Map([[HUB_ID, { token: 'fixture-device-token' }]]);
   const model = createClient();
   await model.initialize({});
+  model.foreground = true;
   const profile = new HubProfile(HUB_ID, 'Test Hub', PRIMARY_HTTPS);
   profile.hubId = HUB_ID;
   profile.pin = PRIMARY_PIN;

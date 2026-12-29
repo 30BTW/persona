@@ -13,7 +13,6 @@ import (
 // The words of the item's states that only the root still names; the tests below are the root's, moved unchanged.
 const (
 	DoneByMuted            = "muted"
-	KindGroup              = "group"
 	NowCheckDue            = "check_due"
 	NowConfirmAgent        = "confirm_agent"
 	NowConfirmReply        = "confirm_reply"

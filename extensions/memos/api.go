@@ -143,18 +143,18 @@ func quoteCEL(value string) string {
 
 const maxQueryChars = 200
 
-func (c *client) memos(ctx context.Context, creator, view, query, token string) (memoPage, error) {
+func memosQuery(creator, view, query, token string) (url.Values, error) {
 	if creator == "" || !strings.HasPrefix(creator, "users/") || validUsername(strings.TrimPrefix(creator, "users/")) != nil {
-		return memoPage{}, inputError{msg: "invalid creator"}
+		return nil, inputError{msg: "invalid creator"}
 	}
 	if view != "recent" && view != "pinned" && view != "search" {
-		return memoPage{}, inputError{msg: "view must be recent, pinned or search"}
+		return nil, inputError{msg: "view must be recent, pinned or search"}
 	}
 	if err := validPageToken(token); err != nil {
-		return memoPage{}, err
+		return nil, err
 	}
 	if err := validQuery(query); err != nil {
-		return memoPage{}, err
+		return nil, err
 	}
 	filter := "creator == " + quoteCEL(creator)
 	switch view {
@@ -162,7 +162,7 @@ func (c *client) memos(ctx context.Context, creator, view, query, token string) 
 		filter += " && pinned == true"
 	case "search":
 		if strings.TrimSpace(query) == "" {
-			return memoPage{}, inputError{msg: "search text is required"}
+			return nil, inputError{msg: "search text is required"}
 		}
 		filter += " && content.contains(" + quoteCEL(query) + ")"
 	}
@@ -170,8 +170,16 @@ func (c *client) memos(ctx context.Context, creator, view, query, token string) 
 	if token != "" {
 		q.Set("pageToken", token)
 	}
+	return q, nil
+}
+
+func (c *client) memos(ctx context.Context, creator, view, query, token string) (memoPage, error) {
+	q, err := memosQuery(creator, view, query, token)
+	if err != nil {
+		return memoPage{}, err
+	}
 	var out memoPage
-	err := c.do(ctx, http.MethodGet, "/api/memos", q, nil, &out)
+	err = c.do(ctx, http.MethodGet, "/api/memos", q, nil, &out)
 	return out, err
 }
 

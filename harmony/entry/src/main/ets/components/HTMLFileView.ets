@@ -30,59 +30,106 @@ export struct HTMLFileView {
   @Local private webGeneration: number = 0;
 
   private controller: webview.WebviewController = new webview.WebviewController();
+  private mounted: boolean = false;
+  private unmounted: boolean = false;
   private attached: boolean = false;
   private allowBlankLoad: boolean = true;
   private docPending: boolean = false;
   private ticket: number = 0;
 
   aboutToAppear(): void {
+    this.mounted = true;
+    this.unmounted = false;
     void this.prepareHTML();
   }
 
   aboutToDisappear(): void {
+    this.mounted = false;
+    this.unmounted = true;
     this.ticket++;
     this.attached = false;
+    this.docPending = false;
+    this.allowBlankLoad = false;
+    this.stopController();
+  }
+
+  private stopController(): void {
     try {
       this.controller.stop();
     } catch (_) {}
   }
 
+  private resetWebView(): void {
+    this.attached = false;
+    this.docPending = false;
+    this.allowBlankLoad = true;
+    this.controller = new webview.WebviewController();
+    this.webGeneration++;
+  }
+
+  private rebuildWebView(): void {
+    this.stopController();
+    this.resetWebView();
+  }
+
   @Monitor('html', 'dir')
   sourceChanged(): void {
+    this.scriptsEnabled = false;
+    this.networkEnabled = false;
+    if (!this.mounted) return;
+    this.rebuildWebView();
     void this.prepareHTML();
   }
 
   @Monitor('env.dark')
   themeChanged(): void {
-    this.webGeneration++;
-    this.loadDocument();
+    if (!this.mounted || !this.inlined) return;
+    this.rebuildWebView();
+  }
+
+  private handleControllerAttached(gen: number): void {
+    if (!this.mounted || gen !== this.webGeneration) return;
+    this.attached = true;
+    this.loadDocument(gen);
+  }
+
+  private handlePageEnd(gen: number, rawUrl: string): void {
+    if (!this.mounted || gen !== this.webGeneration) return;
+    const url = (rawUrl || '').trim().toLowerCase();
+    if (!url || url === 'about:blank') return;
+    if (this.docPending) {
+      this.docPending = false;
+      this.allowBlankLoad = false;
+    }
   }
 
   private async prepareHTML(): Promise<void> {
+    if (!this.mounted) return;
     const ticket = ++this.ticket;
     this.inlined = undefined;
     try {
       const result = await inlineHTMLFileResources(this.html, this.dir, this.fetchResource);
-      if (ticket !== this.ticket) return;
+      if (!this.mounted || ticket !== this.ticket) return;
       this.inlined = result;
-      this.webGeneration++;
-      this.loadDocument();
+      this.rebuildWebView();
     } catch (_) {
-      if (ticket !== this.ticket) return;
+      if (!this.mounted || ticket !== this.ticket) return;
       this.inlined = { html: this.html, loaded: 0, missing: 0 };
-      this.webGeneration++;
-      this.loadDocument();
+      this.rebuildWebView();
     }
   }
 
-  private loadDocument(): void {
-    if (!this.attached || !this.inlined) return;
+  private loadDocument(gen: number = this.webGeneration): void {
+    if (!this.mounted || !this.attached || !this.inlined || gen !== this.webGeneration) return;
     this.allowBlankLoad = true;
     this.docPending = true;
     const doc = wrapIsolatedHTMLFile(this.inlined.html, this.scriptsEnabled, this.networkEnabled, this.env.dark);
     try {
       this.controller.loadData(encodeHtmlUtf8Base64(doc), 'text/html', 'base64');
-    } catch (_) {}
+    } catch (_) {
+      this.docPending = false;
+      this.allowBlankLoad = false;
+    }
   }
 
   private statusText(): string {
@@ -120,6 +167,9 @@ export struct HTMLFileView {
   }
 
   private handleLoadIntercept(reqUrl: string, isMainFrame: boolean, isGesture: boolean = false): boolean {
+    if (this.unmounted) {
+      return true;
+    }
     if (isMainFrame && this.allowBlankLoad && isSandboxInitialLoadUrl(reqUrl)) {
       return false;
     }
@@ -155,9 +205,10 @@ export struct HTMLFileView {
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .constraintSize({ minHeight: 34 })
           .onClick((): void => {
+            if (!this.mounted) return;
             this.scriptsEnabled = !this.scriptsEnabled;
-            this.attached = false;
-            this.webGeneration++;
+            this.stopController();
+            this.resetWebView();
           })
           .id('file.html.scripts')
 
@@ -169,9 +220,10 @@ export struct HTMLFileView {
           .maxFontScale(Tokens.typeMaxScale('caption'))
           .constraintSize({ minHeight: 34 })
           .onClick((): void => {
+            if (!this.mounted) return;
             this.networkEnabled = !this.networkEnabled;
-            this.attached = false;
-            this.webGeneration++;
+            this.stopController();
+            this.resetWebView();
           })
           .id('file.html.network')
       }
@@ -186,7 +238,7 @@ export struct HTMLFileView {
         .width('100%')
         .justifyContent(FlexAlign.Center)
       } else {
-        ForEach([this.webGeneration], (_gen: number) => {
+        ForEach([this.webGeneration], (gen: number) => {
           Web({ src: '', controller: this.controller, incognitoMode: true })
             .javaScriptAccess(this.scriptsEnabled)
             .fileAccess(false)
@@ -201,8 +253,7 @@ export struct HTMLFileView {
             .multiWindowAccess(false)
             .allowWindowOpenMethod(false)
             .onControllerAttached((): void => {
-              this.attached = true;
-              this.loadDocument();
+              this.handleControllerAttached(gen);
             })
             .onLoadIntercept((event): boolean => {
               return this.handleLoadIntercept(
@@ -212,12 +263,7 @@ export struct HTMLFileView {
               );
             })
             .onPageEnd((event): void => {
-              const url = (event?.url || '').trim().toLowerCase();
-              if (!url || url === 'about:blank') return;
-              if (this.docPending) {
-                this.docPending = false;
-                this.allowBlankLoad = false;
-              }
+              this.handlePageEnd(gen, event?.url || '');
             })
             .onInterceptRequest((event): WebResourceResponse => {
               return this.handleInterceptRequest(event.request.getRequestUrl());

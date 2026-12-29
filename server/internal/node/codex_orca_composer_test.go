@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -61,7 +62,7 @@ func TestRefreshHostsDropsStaleOutOfOrderOrcaSnapshot(t *testing.T) {
 	writeOrcaCodexRollout(t, home, orcaCwd, cxUserLine("hello"))
 
 	codexTerm := orcaTerm("term_1", "tab1", "leaf1", "codex")
-	procs.set("tab1:leaf1", orcaProc{pid: 5151, agent: "codex"})
+	procs.set("tab1:leaf1", orca.NewProc(5151, "codex", "", time.Time{}, ""))
 	n.mu.Lock()
 	n.panes.Bind(n.paneGrantsLocked(), "orca:tab1:leaf1", cxID)
 	n.mu.Unlock()
@@ -141,7 +142,7 @@ func TestRefreshHostForPaneStrictDropsStaleSnapshot(t *testing.T) {
 	writeOrcaCodexRollout(t, home, orcaCwd, cxUserLine("hello"))
 
 	codexTerm := orcaTerm("term_1", "tab1", "leaf1", "codex")
-	procs.set("tab1:leaf1", orcaProc{pid: 5152, agent: "codex"})
+	procs.set("tab1:leaf1", orca.NewProc(5152, "codex", "", time.Time{}, ""))
 	n.mu.Lock()
 	n.panes.Bind(n.paneGrantsLocked(), "orca:tab1:leaf1", cxID)
 	n.mu.Unlock()
@@ -250,7 +251,7 @@ func TestRefreshHostsSupersededSnapshotListsTheNewerOne(t *testing.T) {
 	ctx := context.Background()
 	n, _, o, procs, home := orcaNode(t)
 	writeOrcaCodexRollout(t, home, orcaCwd, cxUserLine("hello"))
-	procs.set("tab1:leaf1", orcaProc{pid: 5153, agent: "codex"})
+	procs.set("tab1:leaf1", orca.NewProc(5153, "codex", "", time.Time{}, ""))
 	n.mu.Lock()
 	n.panes.Bind(n.paneGrantsLocked(), "orca:tab1:leaf1", cxID)
 	n.mu.Unlock()
@@ -339,7 +340,7 @@ func TestOrcaCodexAsyncQuestionActiveFooterAndPasteConfirmation(t *testing.T) {
 			o.SetTerminals(orcaTerm("term_1", "tab1", "leaf1", "codex"))
 			o.SetWorktrees(orcarttest.Worktree("repo::"+orcaCwd, orcaCwd, "refs/heads/feature-x",
 				orcarttest.Agent("tab1:leaf1", "codex", state)))
-			procs.set("tab1:leaf1", orcaProc{pid: 5153, agent: "codex"})
+			procs.set("tab1:leaf1", orca.NewProc(5153, "codex", "", time.Time{}, ""))
 			n.mu.Lock()
 			n.panes.Bind(n.paneGrantsLocked(), "orca:tab1:leaf1", cxID)
 			n.mu.Unlock()

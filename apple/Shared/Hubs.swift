@@ -932,12 +932,22 @@ nonisolated enum HubRoute {
         return (obj["ok"] as? Bool == true ? .answers : .unreachable, identity)
     }
 
+    /// Shorter probe timeout for private/LAN/link-local addresses so unreachable home IPs off-LAN fail fast,
+    /// while preserving the 3s budget for public/tunnel endpoints.
+    static let privateProbeTimeout: TimeInterval = 0.9
+    static let publicProbeTimeout: TimeInterval = 3.0
+
+    static func probeTimeout(for url: URL) -> TimeInterval {
+        HubAddressScope.isPrivate(url) ? privateProbeTimeout : publicProbeTimeout
+    }
+
     /// Runs `GET /api/v1/health` for `candidate`, returning both its `HubOutcome` and parsed `HealthIdentity`.
     static func healthInspect(_ candidate: Candidate, direct: Bool = true, session: URLSession = .shared)
         async -> (outcome: HubOutcome, identity: HealthIdentity?) {
         let config = candidate.config
         var req = URLRequest(url: APIClient(config: config).url("/api/v1/health", direct: direct),
-                             cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+                             cachePolicy: .reloadIgnoringLocalCacheData,
+                             timeoutInterval: Self.probeTimeout(for: candidate.url))
         req.httpMethod = "GET"
         RequestClientMetadata.current.apply(to: &req)
         CloudflareAccess.apply(config.access, to: &req, hub: config.url) // Access in front would answer with its login

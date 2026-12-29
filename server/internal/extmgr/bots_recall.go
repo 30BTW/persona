@@ -12,7 +12,7 @@ type botMessageRef = botguard.MessageRef
 // is optional in older events, but when supplied must agree with that source.
 // Message references themselves remain stable across same-app refreshes.
 func (b *botHub) acceptBotEventLocked(api botport.Client, appID string) bool {
-	return api != nil && b.set.Enabled && b.api == api && (appID == "" || appID == api.AppID())
+	return api != nil && b.set.Enabled && b.link.Client() == api && (appID == "" || appID == api.AppID())
 }
 
 // Credentials may be refreshed without changing the bot. Keep the identity
@@ -39,11 +39,11 @@ func (b *botHub) messageInOtherContextLocked(ref botMessageRef) bool {
 // policy after the wait, including topic commands and required mentions.
 func (b *botHub) queueMessageLocked(ev botcard.MessageEvent) *botQueuedMessage {
 	msg := ev.Message
-	if b.api == nil || b.set.Owner == nil || ev.Sender.SenderID.OpenID != b.set.Owner.OpenID ||
-		!botguard.ShouldQueueOwnerMessage(ev, b.info.OpenID, botChatAllowed(b.set, msg.ChatID), msg.ChatType != "p2p" && b.set.groupChatBlocked(msg.ChatID)) {
+	if b.link.Client() == nil || b.set.Owner == nil || ev.Sender.SenderID.OpenID != b.set.Owner.OpenID ||
+		!botguard.ShouldQueueOwnerMessage(ev, b.link.Info().OpenID, botChatAllowed(b.set, msg.ChatID), msg.ChatType != "p2p" && b.set.groupChatBlocked(msg.ChatID)) {
 		return nil
 	}
-	ref := botMessageReference(b.api, b.set.Owner.OpenID, msg.ChatID, msg.MessageID)
+	ref := botMessageReference(b.link.Client(), b.set.Owner.OpenID, msg.ChatID, msg.MessageID)
 	queued := &botQueuedMessage{ref: ref}
 	if b.queuedMessages == nil {
 		b.queuedMessages = make(map[botMessageRef]*botQueuedMessage)
@@ -58,9 +58,9 @@ func (b *botHub) allowPostAwaitLocked(queued *botQueuedMessage, orig botport.Cli
 		ownerID = b.set.Owner.OpenID
 	}
 	if queued == nil {
-		return botguard.PostAwaitAllowed(false, false, false, botMessageRef{}, b.api, orig, ownerID, chatID, messageID)
+		return botguard.PostAwaitAllowed(false, false, false, botMessageRef{}, b.link.Client(), orig, ownerID, chatID, messageID)
 	}
-	return botguard.PostAwaitAllowed(true, queued.recalled, b.recentMessages[queued.ref] == botMessageCanceled, queued.ref, b.api, orig, ownerID, chatID, messageID)
+	return botguard.PostAwaitAllowed(true, queued.recalled, b.recentMessages[queued.ref] == botMessageCanceled, queued.ref, b.link.Client(), orig, ownerID, chatID, messageID)
 }
 
 // beginBotHandoff and botRecalled share the lock: a recall either cancels a
@@ -70,7 +70,7 @@ func (h *Manager) beginBotHandoff(api botport.Client, ev botcard.MessageEvent, i
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ref := botMessageReference(api, ev.Sender.SenderID.OpenID, ev.Message.ChatID, ev.Message.MessageID)
-	if b.api == nil || b.set.Owner == nil || ref != botMessageReference(b.api, b.set.Owner.OpenID, ev.Message.ChatID, ev.Message.MessageID) || b.recentMessages[ref] == botMessageCanceled {
+	if b.link.Client() == nil || b.set.Owner == nil || ref != botMessageReference(h.bots.link.Client(), b.set.Owner.OpenID, ev.Message.ChatID, ev.Message.MessageID) || b.recentMessages[ref] == botMessageCanceled {
 		return false
 	}
 	if queued := b.queuedMessages[ref]; queued != nil {

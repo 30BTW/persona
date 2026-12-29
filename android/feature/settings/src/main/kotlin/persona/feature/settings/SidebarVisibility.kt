@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import kotlinx.coroutines.launch
 import persona.core.domain.navigation.isSidebarPageVisible
+import persona.core.domain.navigation.sidebarDisplay
 import persona.core.domain.navigation.withTurnedOnSidebarPage
 import persona.core.contracts.api.NavigationSyncStatus
 import persona.core.contracts.api.SidebarNavigationState
@@ -56,9 +57,10 @@ internal fun rememberSidebarVisibility(
     val scope = rememberCoroutineScope()
     val resources = LocalResources.current
     var saving by remember(store) { mutableStateOf<String?>(null) }
-    val hidden = remember(pages, state.sidebarOmitted, state.sidebarEnabled) {
-        val omittedSet = state.sidebarOmitted.mapTo(HashSet(), ::canonicalSidebarPageKey)
-        val enabledSet = state.sidebarEnabled.mapTo(HashSet(), ::canonicalSidebarPageKey)
+    val hidden = remember(pages, state) {
+        val display = state.sidebarDisplay()
+        val omittedSet = display.omitted.mapTo(HashSet(), ::canonicalSidebarPageKey)
+        val enabledSet = display.enabled.mapTo(HashSet(), ::canonicalSidebarPageKey)
         pages.filter { page ->
             val key = canonicalSidebarPageKey(page.key)
             canOmitSidebarPage(key) && !isSidebarPageVisible(key, enabledSet, omittedSet)

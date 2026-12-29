@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strconv"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -42,7 +41,7 @@ func TestEngineReleaseBeforeCompletion(t *testing.T) {
 		}
 		f, err := os.OpenFile(filepath.Join(dir, ".backup.lock"), os.O_RDWR, 0)
 		if err == nil {
-			err = syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+			err = lockFileExclusive(f)
 			f.Close()
 		}
 		idle <- err

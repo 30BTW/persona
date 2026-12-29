@@ -12,15 +12,19 @@ import (
 )
 
 func TestChannelNewSaveFailurePreservesThread(t *testing.T) {
-	s, _, sent := threadsChannelService(t, true)
+	s, f, sent := threadsChannelService(t, true)
 	const thread = "oc_group:omt_topic"
 	s.seedThreadBinding("examplechat", thread, "server", "existing")
 	s.store().(*memStore).FailPuts(errors.New("synthetic thread reset write failure"))
 
 	ctx := context.Background()
-	message := channel.Message{ID: "reset", Thread: thread}
-	if handled, rest := s.channelCommand(ctx, "examplechat", message, "/new next message"); !handled || rest != "" {
-		t.Fatalf("failed reset forwarded follow-up text: handled=%t rest=%q", handled, rest)
+	message := channel.Message{ID: "reset", Thread: thread, Text: "/new next message"}
+	binding, _, err := s.threadBindingForTest(ctx, "examplechat", message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run, err := s.receiveChannelMessage(ctx, binding, message, "", nil); run != nil || err == nil || f.sent() != 0 {
+		t.Fatalf("failed reset forwarded follow-up text: run=%+v err=%v", run, err)
 	}
 	if got := boundThread(s, thread); got != "existing" {
 		t.Fatalf("failed reset changed thread binding to %q", got)

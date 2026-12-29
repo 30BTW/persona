@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import type { ArtifactDTO } from "../../lib/artifacts";
 import { PublishedPages } from "./PublishedPages";
+import { placedEntries, placeEntries } from "../../test/placed-entries";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1198,4 +1199,35 @@ describe("PublishedPages", () => {
     expect(pubCall?.body).toMatchObject({ confirmed: true, expires_in_days: 30 });
     expect(document.body.textContent).toContain("https://pages.example.com/s/direct_live/");
   });
+});
+
+it("hides only the chosen Published pages control, and shows every page while the filter is hidden", async () => {
+  vi.stubGlobal("fetch", vi.fn((input: string) => {
+    const url = new URL(input, "http://hub.example.com");
+    if (url.pathname === "/api/v1/artifacts/config") return jsonResponse(BASE_CONFIG);
+    if (url.pathname === "/api/v1/artifacts") return jsonResponse({ artifacts: [ACTIVE_ARTIFACT, REVOKED_BY_ADMIN], globally_paused: false });
+    return jsonResponse({ drafts: [] });
+  }));
+  const read = placeEntries({});
+  const draw = async () => { act(() => root.render(<PublishedPages />)); await flush(); };
+  const parts: Record<string, string> = {
+    "core/extensions.published-refresh": `button[aria-label="${t("artifacts.refresh")}"]`,
+    "core/extensions.published-filter": "[data-filter-status]",
+    "core/extensions.published-sign-out": '[data-action^="revoke-all-sessions"]',
+    "core/extensions.published-delete": '[data-action="permanent-delete"]',
+  };
+  const shown = () => Object.keys(parts).filter((id) => host.querySelector(parts[id]!));
+  await draw();
+  expect(shown()).toEqual(Object.keys(parts));
+  act(() => host.querySelector<HTMLButtonElement>('[data-filter-status="revoked"]')!.click());
+  expect(host.textContent).not.toContain(ACTIVE_ARTIFACT.title);
+  for (const id of Object.keys(parts)) {
+    read.mockReturnValue(placedEntries({ [id]: "hidden" }));
+    await draw();
+    expect(shown(), id).toEqual(Object.keys(parts).filter((other) => other !== id));
+    if (id === "core/extensions.published-filter") expect(host.textContent).toContain(ACTIVE_ARTIFACT.title);
+    read.mockReturnValue(undefined);
+    await draw();
+    expect(shown(), id).toEqual(Object.keys(parts));
+  }
 });

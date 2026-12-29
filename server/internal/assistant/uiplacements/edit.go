@@ -404,7 +404,9 @@ func adoptLeaf(l *Layout, r Recommendation, c Confirmation) Fail {
 		entry := bucket.entry(id)
 		source := recommended.entry(id)
 		entry.binding = source.binding
-		if before.entry(id).presentation.visibility.IsNone() {
+		// Without a stored visibility the entry keeps its released place at every mount, and the plan can tell it from
+		// one whose visibility somebody confirmed.
+		if before.entry(id).presentation.visibility.IsNone() && !r.hidesShipped(t) {
 			if !source.presentation.visibility.IsNone() && !r.choicesFor(t).allowsVisibility(visibilityOf(source.presentation.visibility)) {
 				return bad("visibility")
 			}

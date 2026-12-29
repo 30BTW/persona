@@ -8,6 +8,8 @@ import type { Breadcrumb, BreadcrumbHint, BrowserOptions, ErrorEvent, Event as S
 
 /** A span as the SDK streams it (the argument of beforeSendSpan). */
 export type StreamedSpan = Parameters<NonNullable<BrowserOptions["beforeSendSpan"]>>[0];
+/** A metric as the SDK emits it (the argument of beforeSendMetric). */
+export type SentryMetric = Parameters<NonNullable<BrowserOptions["beforeSendMetric"]>>[0];
 
 export interface Scrubbers {
   /** An API path as a pattern (lib/error-reports.ts pathPattern). */
@@ -41,6 +43,17 @@ export function urlTemplate(raw: string, s: Scrubbers): string {
   return s.pathPattern(path);
 }
 
+/** Vite emits every built chunk under `/assets/<name>-<8-char-hash>.<ext>` (lib/rum/names.ts entryBuild). Strip the
+ *  content hash when naming `resource.*` spans so deploys aggregate under one low-cardinality asset name instead of
+ *  creating a new span name per build, while frameFile / url.full keep the hash for source-map resolution. */
+// Require the 8-char hash segment not to be a pure lowercase English word (e.g. icon-settings.svg)
+// while matching all Vite base64url content hashes (including ones containing uppercase, digits, `_`, or `-`).
+const HASHED_ASSET = /^(\/assets\/[A-Za-z0-9_.-]+?)-(?![a-z]{8}\.)[A-Za-z0-9_-]{8}(\.[A-Za-z0-9]+)$/;
+
+export function assetTemplate(path: string): string {
+  return path.replace(HASHED_ASSET, "$1$2");
+}
+
 /** A stack frame's file as it may leave: the app's own scripts as `app:///assets/<file>` (the path the uploaded source
  *  maps are found by), anything else `other`. */
 export function frameFile(raw: string | undefined, s: Scrubbers): string | undefined {
@@ -63,6 +76,33 @@ export const RESPONSE_HEADERS = ["content-type", "content-length", "content-enco
  *  own, named `persona.` (the Inbox's, lib/inbox.ts `markInbox`). A page's others are its browser extensions', and
  *  would say which the person has installed, with whatever detail they attach. */
 export const FOREIGN_USER_TIMING = /^(?!persona\.)/;
+/** Prefix for runtime health anomaly marks bridged from local monitors (freeze-watch, worker, avatar, screen-share). */
+export const HEALTH_MARK_PREFIX = "persona.health.";
+const HEALTH_MARK_NAME = /^persona\.health\.[a-z0-9_.-]{1,48}$/i;
+const HEALTH_TOKEN = /^[a-z0-9_-]{1,32}$/i;
+const SAFE_METRIC_TOKEN = /^[a-z0-9_.-]{1,64}$/i;
+const HEALTH_STRING_KEYS = new Set(["mechanism", "reason"]);
+const HEALTH_NUMBER_KEYS = new Set(["duration_ms", "stall_ms"]);
+
+/** Strict allowlist filter for `performance.mark("persona.health.*", { detail })` payloads: no paths, IDs, or free text. */
+export function safeHealthDetail(raw: unknown): Record<string, string | number> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (HEALTH_STRING_KEYS.has(k) && typeof v === "string" && HEALTH_TOKEN.test(v)) out[k] = v;
+    else if (HEALTH_NUMBER_KEYS.has(k) && typeof v === "number" && Number.isFinite(v)) out[k] = Math.round(v);
+  }
+  return out;
+}
+
+/** Low-cardinality enum subset (`mechanism`, `reason`) of a health detail payload, safe for metric tags. */
+export function safeHealthEnum(detail: Record<string, string | number>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(detail)) {
+    if (HEALTH_STRING_KEYS.has(k) && typeof v === "string") out[k] = v;
+  }
+  return out;
+}
 
 /** headers with only the listed names (any case), each value a short line of printable ASCII; undefined for none. */
 export function keptHeaders(headers: unknown, listed: readonly string[]): Record<string, string> | undefined {
@@ -117,6 +157,11 @@ export function scrubBreadcrumb(crumb: Breadcrumb, hint: BreadcrumbHint | undefi
       if (typeof data.from === "string") out.from = s.page(data.from);
       if (typeof data.to === "string") out.to = s.page(data.to);
       return { ...base, data: out };
+    }
+    case "persona.health": {
+      const data = safeHealthDetail(crumb.data);
+      const message = typeof crumb.message === "string" && HEALTH_MARK_NAME.test(crumb.message) ? crumb.message : "persona.health";
+      return Object.keys(data).length ? { ...base, message, data } : { ...base, message };
     }
   }
   return typeof crumb.message === "string" ? { ...base, message: s.scrubText(crumb.message) } : base;
@@ -187,11 +232,72 @@ export function scrubSpan(span: StreamedSpan, s: Scrubbers): StreamedSpan {
   if (op === "http.client") span.name = `${method} ${urlTemplate(url, s)}`;
   else if (op === "pageload" || op === "navigation") span.name = PAGE.test(span.name) ? span.name : s.page(span.name);
   else if (op.startsWith("ui.interaction") || op.startsWith("ui.action")) span.name = op;
-  else if (op.startsWith("resource.")) span.name = urlTemplate(url || span.name, s);
+  else if (op.startsWith("resource.")) span.name = assetTemplate(urlTemplate(url || span.name, s));
   else span.name = hostless(s.scrubText(span.name), s);
   // a segment is named as its root span now is (the SDK names a request's by its method and the server's host)
   if (span.is_segment && "sentry.segment.name" in attrs) attrs["sentry.segment.name"] = span.name;
   return span;
+}
+
+const KEPT_METRIC_META = new Set([
+  "sentry.release",
+  "sentry.environment",
+  "sentry.sdk.name",
+  "sentry.sdk.version",
+  "sentry.origin",
+  "sentry._internal.replay_is_buffering",
+]);
+const KEPT_METRIC_ENUM = new Set([
+  "ui.element.identifier",
+  "ui.element.paint_type",
+  "ui.element.type",
+  "browser.bfcache.outcome",
+  "browser.bfcache.reason",
+  "browser.bfcache.frame",
+  "mechanism",
+  "reason",
+]);
+const KEPT_METRIC_NUMBER = new Set([
+  "ui.element.width",
+  "ui.element.height",
+  "browser.bfcache.not_restored_reason_count",
+]);
+
+/** A metric as it may leave (beforeSendMetric): drops `sentry.replay_id`, `user.*`, DOM ids (`ui.element.id`) and any
+ *  unlisted dynamic attributes; templates `ui.element.url`; keeps only safe low-cardinality dimensions and metadata. */
+export function scrubMetric(metric: SentryMetric, s: Scrubbers): SentryMetric | null {
+  const attrs = metric.attributes;
+  if (!attrs || typeof attrs !== "object") return metric;
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(attrs)) {
+    if (DROPPED_ATTRIBUTE.test(k)) continue;
+    if (k === "ui.element.url") {
+      if (typeof v === "string") clean[k] = assetTemplate(urlTemplate(v, s));
+      continue;
+    }
+    if (k === "sentry.segment.name") {
+      if (typeof v === "string") clean[k] = PAGE.test(v) ? v : s.page(v);
+      continue;
+    }
+    if (KEPT_METRIC_META.has(k)) {
+      if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") clean[k] = v;
+      continue;
+    }
+    if (KEPT_METRIC_ENUM.has(k)) {
+      if (typeof v === "string" && SAFE_METRIC_TOKEN.test(v)) clean[k] = v;
+      continue;
+    }
+    if (KEPT_METRIC_NUMBER.has(k)) {
+      if (typeof v === "number" && Number.isFinite(v)) clean[k] = v;
+      continue;
+    }
+    if (k.startsWith("persona.")) {
+      if (typeof v === "number" && Number.isFinite(v)) clean[k] = v;
+      else if (typeof v === "boolean") clean[k] = v;
+      else if (typeof v === "string" && SAFE_METRIC_TOKEN.test(v)) clean[k] = v;
+    }
+  }
+  return { ...metric, attributes: clean };
 }
 
 /** An origin's host with and without its port, worked out once for the last one asked: a recording asks for every
@@ -210,10 +316,15 @@ function hostsOf(origin: string): string[] {
   return hosts;
 }
 
+const IPV4_IN_TEXT = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g;
+const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+
 /** text without the page's own host or any IPv4 address in it. */
 function hostless(text: string, s: Scrubbers): string {
-  for (const h of hostsOf(s.origin)) if (h) text = text.split(h).join("<host>");
-  return text.replace(/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g, "<host>");
+  if (!text) return text;
+  for (const h of hostsOf(s.origin)) if (h && text.includes(h)) text = text.replaceAll(h, "<host>");
+  return text.includes(".") ? text.replace(IPV4_IN_TEXT, "<host>") : text;
 }
 
 /** A page's type as lib/rum/names.ts names it ("assistant", "session.chat", "settings/labs"). */
@@ -226,7 +337,9 @@ const URL_IN_TEXT = /\b[a-z][a-z0-9+.-]*:\/\/[^\s'"<>()]+|\/api\/v1\/[^\s'"<>()]
 
 /** text with every URL in it as its template and no host or address left (an attribute's value, a style). */
 export function scrubUrls(text: string, s: Scrubbers): string {
-  return hostless(text.replace(URL_IN_TEXT, (u) => urlTemplate(u, s)), s);
+  if (!text) return text;
+  const replaced = text.includes("/") ? text.replace(URL_IN_TEXT, (u) => urlTemplate(u, s)) : text;
+  return hostless(replaced, s);
 }
 
 type Recorded = { type?: number; data?: Record<string, unknown> };
@@ -350,8 +463,8 @@ export function scrubProfile(payload: Record<string, unknown>, s: Scrubbers): Re
  *  for this) has every event pass scrubRecordingEvent; a profile's frames name its scripts' URLs, so it passes
  *  scrubProfile. Each item's length is set again. null when the envelope cannot be read: it is not sent. */
 export function scrubEnvelope(envelope: string, s: Scrubbers): string | null {
-  const bytes = new TextEncoder().encode(envelope);
-  const decoder = new TextDecoder();
+  const bytes = TEXT_ENCODER.encode(envelope);
+  const decoder = TEXT_DECODER;
   const NL = 10;
   let at = bytes.indexOf(NL);
   if (at < 0) return null;
@@ -390,14 +503,14 @@ export function scrubEnvelope(envelope: string, s: Scrubbers): string | null {
       } catch {
         return null; // compressed or unreadable: never sent unscrubbed
       }
-      envelopeOut += `${JSON.stringify({ ...header, length: new TextEncoder().encode(text).length })}\n${text}\n`;
+      envelopeOut += `${JSON.stringify({ ...header, length: TEXT_ENCODER.encode(text).length })}\n${text}\n`;
     } else if (header.type === "profile_chunk" || header.type === "profile") {
       try {
         text = JSON.stringify(scrubProfile(JSON.parse(text) as Record<string, unknown>, s));
       } catch {
         return null;
       }
-      envelopeOut += `${JSON.stringify({ ...header, ...(typeof header.length === "number" ? { length: new TextEncoder().encode(text).length } : {}) })}\n${text}\n`;
+      envelopeOut += `${JSON.stringify({ ...header, ...(typeof header.length === "number" ? { length: TEXT_ENCODER.encode(text).length } : {}) })}\n${text}\n`;
     } else {
       envelopeOut += `${headerText}\n${text}\n`;
     }

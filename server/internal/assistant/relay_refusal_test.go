@@ -119,7 +119,7 @@ func TestQueuedNotNowRefusalWaitsForTheGap(t *testing.T) {
 }
 
 // A role-change refusal holds the whole conversation, not only the message that happened to be picked. Otherwise two
-// queued messages take turns being b.stuck and every drain finds a different one to send before relayRetryGap (#13918).
+// queued messages take turns being passed over and every drain finds a different one to send before relayRetryGap (#13918).
 func TestQueuedRoleChangeRefusalDoesNotRotateAroundRetryGap(t *testing.T) {
 	s, f := newQuietService(t)
 	gap := relayRetryGap
@@ -207,7 +207,7 @@ func TestQueuedRoleChangeRefusalWaitsForWorkCompletion(t *testing.T) {
 			for i, text := range got {
 				got[i] = relayWords(text)
 			}
-			slices.Sort(got) // pickLocked deliberately takes the message that was not stuck first
+			slices.Sort(got) // the pick deliberately takes the message that was not stuck first
 			if !slices.Equal(got, []string{"first", "second"}) {
 				t.Fatalf("delivered texts %q, want first and second once each", got)
 			}

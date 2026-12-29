@@ -29,8 +29,6 @@ const (
 	agyUsageParallel  = 3
 )
 
-var agyLocalUserStatus = probeLocalAgyUserStatus
-
 type agyUsageProbe struct {
 	next   time.Time
 	failed bool
@@ -57,10 +55,6 @@ func (l agyUsageLauncher) sourceKey() string {
 
 func agyWrapperStateKey(launcher agyUsageLauncher) string {
 	return launcher.name + "\x00" + launcher.path
-}
-
-func isAgyWrapperLauncher(l proto.Launcher) bool {
-	return usagequota.IsAgyWrapperLauncher(l)
 }
 
 // agyUsageLaunchers uses the existing launcher discovery. A cached list without wrappers needs no background shell scan.
@@ -275,10 +269,8 @@ func collidingAgyWrapperTargets(
 	return out
 }
 
-func (n *Node) backfillAgyWrapperLaunchers(view map[string]proto.UsageNodeAccount) {
-	usagequota.BackfillAgyWrapperLaunchers(view, n.cachedLaunchers)
-}
-
+// agyUsageDeps binds the orchestrator driver's narrow host ports to the node
+// clock and process seams; both wrapper probe entry points share it.
 func (n *Node) agyUsageDeps(launcher agyUsageLauncher) orchestrator.AgyUsageDeps {
 	return orchestrator.NewAgyUsageDeps(
 		n.usageNow,
@@ -390,9 +382,6 @@ func agyWrapperCommand(ctx context.Context, launcher agyUsageLauncher, dir strin
 	return cmd
 }
 
-// agyUserIdentity is the exported account identity owned by usagequota; the root keeps the white-box name.
-type agyUserIdentity = usagequota.AgyIdentity
-
 type agyUsageOrigin struct {
 	companion, worker int
 }
@@ -400,7 +389,7 @@ type agyUsageOrigin struct {
 type agyUsageIdentity struct {
 	origin agyUsageOrigin
 	at     time.Time
-	value  agyUserIdentity
+	value  usagequota.AgyIdentity
 }
 
 // Bind this lookup to the exact anonymous report. A newer report, account switch
@@ -408,7 +397,11 @@ type agyUsageIdentity struct {
 func (n *Node) backfillAgyUsage(probe *agyUsageIdentity, sampledAt time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), agyStatusTimeout)
 	defer cancel()
-	id, ok := agyLocalUserStatus(ctx, probe.origin)
+	status := n.usageWin.agyLocalStatus
+	if status == nil {
+		status = probeLocalAgyUserStatus
+	}
+	id, ok := status(ctx, probe.origin)
 	if !ok || ctx.Err() != nil || id.Name == "" && id.AccountKey == "" {
 		return
 	}
@@ -434,14 +427,14 @@ func (n *Node) backfillAgyUsage(probe *agyUsageIdentity, sampledAt time.Time) {
 	n.persistUsageWindows()
 }
 
-func probeLocalAgyUserStatus(ctx context.Context, origin agyUsageOrigin) (agyUserIdentity, bool) {
+func probeLocalAgyUserStatus(ctx context.Context, origin agyUsageOrigin) (usagequota.AgyIdentity, bool) {
 	procs, err := agyListProcs(ctx)
 	if err != nil || procs[origin.worker].cmd != agyAgent || !procUnder(procs, origin.worker, origin.companion) {
-		return agyUserIdentity{}, false
+		return usagequota.AgyIdentity{}, false
 	}
 	for pid, process := range procs {
 		if pid != origin.worker && process.cmd == agyAgent && procUnder(procs, pid, origin.companion) {
-			return agyUserIdentity{}, false
+			return usagequota.AgyIdentity{}, false
 		}
 	}
 	token := agyServerToken(ctx, origin.worker)
@@ -454,24 +447,20 @@ func probeLocalAgyUserStatus(ctx context.Context, origin agyUsageOrigin) (agyUse
 			continue
 		}
 		if us, ok := quota.QueryUserStatusPort(ctx, client, l.port, token); ok {
-			return agyUserIdentity{
+			return usagequota.AgyIdentity{
 				Name: us.Name, Plan: us.Plan, AccountKey: usagequota.AgyAccountKey(us.Email),
 			}, true
 		}
 	}
-	return agyUserIdentity{}, false
+	return usagequota.AgyIdentity{}, false
 }
 
-func parseAgyUserStatusJSON(payload []byte) (agyUserIdentity, bool) {
+func parseAgyUserStatusJSON(payload []byte) (usagequota.AgyIdentity, bool) {
 	us, ok := quota.ParseUserStatusJSON(payload)
 	if !ok {
-		return agyUserIdentity{}, false
+		return usagequota.AgyIdentity{}, false
 	}
-	return agyUserIdentity{
+	return usagequota.AgyIdentity{
 		Name: us.Name, Plan: us.Plan, AccountKey: usagequota.AgyAccountKey(us.Email),
 	}, true
-}
-
-func agyAccountKey(cleanEmail string) string {
-	return usagequota.AgyAccountKey(cleanEmail)
 }

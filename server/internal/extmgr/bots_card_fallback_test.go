@@ -235,7 +235,7 @@ func TestFeishuUpdateCardStripsLinkButtonsOnRejection(t *testing.T) {
 		h := newTestManager(t)
 		h.bots.mu.Lock()
 		h.bots.loaded = true
-		h.bots.api = botport.New("cli", "sec", f.srv.URL)
+		h.bots.link.SetClient(botport.New("cli", "sec", f.srv.URL))
 		h.bots.set.Enabled = true
 		h.bots.set.Owner = &BotOwner{OpenID: "ou_1", ChatID: "oc_dm"}
 		h.bots.mu.Unlock()
@@ -260,7 +260,7 @@ func TestFeishuUpdateCardStripsLinkButtonsOnRejection(t *testing.T) {
 		h := newTestManager(t)
 		h.bots.mu.Lock()
 		h.bots.loaded = true
-		h.bots.api = botport.New("cli", "sec", f.srv.URL)
+		h.bots.link.SetClient(botport.New("cli", "sec", f.srv.URL))
 		h.bots.set.Enabled = true
 		h.bots.set.Owner = &BotOwner{OpenID: "ou_1", ChatID: "oc_dm"}
 		h.bots.mu.Unlock()
@@ -288,7 +288,7 @@ func TestFeishuUpdateCardNotCardWordingHasNoContentRetries(t *testing.T) {
 	h := newTestManager(t)
 	h.bots.mu.Lock()
 	h.bots.loaded = true
-	h.bots.api = botport.New("cli", "sec", f.srv.URL)
+	h.bots.link.SetClient(botport.New("cli", "sec", f.srv.URL))
 	h.bots.set.Enabled = true
 	h.bots.set.Owner = &BotOwner{OpenID: "ou_1", ChatID: "oc_dm"}
 	h.bots.mu.Unlock()
@@ -340,7 +340,7 @@ func TestFeishuUpdateCardKnownFallbackKindNeverPatched(t *testing.T) {
 
 	h.bots.mu.Lock()
 	h.bots.loaded = true
-	h.bots.api = api
+	h.bots.link.SetClient(api)
 	h.bots.set.Enabled = true
 	h.bots.set.Owner = &BotOwner{OpenID: "ou_1", ChatID: "oc_dm"}
 	h.bots.mu.Unlock()
@@ -403,7 +403,7 @@ func TestFeishuMessagesUserCardContentOptIn(t *testing.T) {
 	h := newTestManager(t)
 	h.bots.mu.Lock()
 	h.bots.loaded = true
-	h.bots.api = botport.New("cli", "sec", srv.URL)
+	h.bots.link.SetClient(botport.New("cli", "sec", srv.URL))
 	h.bots.set.Enabled = true
 	h.bots.set.Owner = &BotOwner{OpenID: "ou_1", ChatID: "oc_dm"}
 	h.bots.mu.Unlock()

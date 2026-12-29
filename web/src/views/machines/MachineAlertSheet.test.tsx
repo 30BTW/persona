@@ -416,7 +416,7 @@ describe("the offline sheet", () => {
   it("says why with a numbered checklist, keeps the raw error under Details, and reconnects", async () => {
     const reconnect = vi.fn();
     const nas: Machine = { id: "nas", name: "Garage NAS", online: false, kind: "ssh", error: "ssh: connect to host nas port 22: Operation timed out", last_seen: new Date(Date.now() - 3 * 3600_000).toISOString() };
-    render({ machine: nas, kind: "offline", alerts: [{ kind: "offline", severity: "critical", reason: "timeout" }], onReconnect: reconnect });
+    render({ machine: nas, kind: "timeout", alerts: [{ kind: "timeout", severity: "warning", reason: "timeout" }], onReconnect: reconnect });
     await flush();
     expect($("[data-reason]")?.getAttribute("data-reason")).toBe("timeout");
     expect($("[data-reason]")?.textContent).toBe("连接超时");

@@ -44,30 +44,69 @@ export struct WeeklyReviewCallSheet {
   @Local private timeDraft: string = '17:00';
 
   private swiperController: SwiperController = new SwiperController();
+  private mounted: boolean = false;
+  private loadSeq: number = 0;
+  private lastScopeKey: string = '';
 
   private loadForInputs(): void {
+    if (!this.mounted) return;
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const scopeKey = scope + '|' + String(generation) + '|' + String(owner.demo);
+    if (this.lastScopeKey && this.lastScopeKey !== scopeKey) {
+      this.commandDraft = '';
+      this.timeDraft = '17:00';
+    }
+    this.lastScopeKey = scopeKey;
+    const seq = ++this.loadSeq;
+    const reviewId = this.initialReviewId;
+    const callId = this.initialCallId;
+    const shouldAutoWalk = this.autoWalk;
     const host = this.getUIContext().getHostContext() as common.UIAbilityContext | undefined;
-    this.store.bind(this.model, host);
-    this.store.loadAll(this.model, this.initialReviewId).then(() => {
+    this.store.bind(owner, host);
+    if (!owner.connected && !owner.demo) return;
+    this.store.loadAll(owner, reviewId).then(() => {
+      if (!this.mounted || seq !== this.loadSeq || this.model !== owner || !owner.owns(generation, scope)) return;
       if (this.store.settings) this.timeDraft = this.store.settings.time;
-      if (this.autoWalk && this.store.selected && this.store.selected.pages.length > 0) {
+      if (
+        shouldAutoWalk &&
+        this.store.selected &&
+        this.store.selected.pages.length > 0 &&
+        (!reviewId || this.store.selected.id === reviewId)
+      ) {
         this.activeTab = 'walkthrough';
-        this.store.startWalkthrough(this.model, this.store.selected, this.initialCallId);
+        this.store.startWalkthrough(owner, this.store.selected, callId);
       }
     }).catch(() => {});
   }
 
+  private openHistoryReview(reviewId: string): void {
+    if (!this.mounted) return;
+    const owner = this.model;
+    const generation = owner.connectionGeneration();
+    const scope = owner.scope();
+    const seq = ++this.loadSeq;
+    this.store.loadReview(owner, reviewId).then((loaded: WeeklyReviewEntry | undefined) => {
+      if (!this.mounted || seq !== this.loadSeq || this.model !== owner || !owner.owns(generation, scope)) return;
+      if (loaded) this.activeTab = 'walkthrough';
+    }).catch(() => {});
+  }
+
   aboutToAppear(): void {
+    this.mounted = true;
     this.loadForInputs();
   }
 
-  @Monitor('initialReviewId', 'initialCallId', 'autoWalk')
+  @Monitor('initialReviewId', 'initialCallId', 'autoWalk', 'model', 'model.profile', 'model.connected', 'model.demo')
   onLaunchInputsChanged(): void {
     this.loadForInputs();
   }
 
   aboutToDisappear(): void {
-    if (this.store.walkthroughActive) {
+    this.mounted = false;
+    this.loadSeq++;
+    if (this.store.walkthroughActive || this.store.voiceListening || this.store.voicePlaying) {
       this.store.stopWalkthrough().catch(() => {});
     }
   }
@@ -714,9 +753,7 @@ export struct WeeklyReviewCallSheet {
             .width('100%')
             .onClick(() => {
               Haptics.selection();
-              this.store.loadReview(this.model, rev.id).then(() => {
-                this.activeTab = 'walkthrough';
-              }).catch(() => {});
+              this.openHistoryReview(rev.id);
             })
             .id('weekly.review.row.' + rev.id)
           }

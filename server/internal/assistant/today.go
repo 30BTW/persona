@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -11,11 +10,13 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -40,55 +41,72 @@ func (s *Service) ensureToday(ctx context.Context, conversation string) (FeedIte
 }
 
 func (s *Service) ensureTodayAt(ctx context.Context, conversation string, now time.Time) (FeedItem, bool, error) {
-	day := dayStart(now)
 	date := now.Format("2006-01-02")
 	// Let an in-flight read of the previous main finish before checking its feed.
 	s.tasks.todayLocks.acquire(date)
 	defer s.tasks.todayLocks.release(date)
 	conversations := []string{conversation}
-	if cfg := s.settings(ctx); cfg.Main == conversation {
+	cfg := s.settings(ctx)
+	main := cfg.Main == conversation && conversation != ""
+	if main {
 		for _, f := range cfg.Former {
 			if f.SessionID != "" && f.SessionID != conversation {
 				conversations = append(conversations, f.SessionID)
 			}
 		}
 	}
-	if item, err := s.findToday(ctx, conversations, date, day); err != nil || item.ID != "" {
-		return item, false, err
+	return feed.EnsureToday(ctx, todayHost{s, s}, conversations, main, now)
+}
+
+type todayHost struct {
+	platform.Base
+	s *Service
+}
+
+func (h todayHost) LockToday(key string, wait bool) func() {
+	if !h.s.tasks.todayLocks.take(key, wait) {
+		return nil
 	}
-	body := todayBody{Date: date}
-	since := day.Add(-6 * time.Hour) // yesterday from 18:00: what finished overnight
+	return func() { h.s.tasks.todayLocks.release(key) }
+}
+
+func (h todayHost) ReadTodayFeed(ctx context.Context, id string, since time.Time) ([]FeedItem, error) {
+	if h.s.conversationIDAvailable(ctx, id) != nil {
+		return nil, nil
+	}
+	return h.s.rawFeed(ctx, id, since)
+}
+
+func (h todayHost) AppendToday(ctx context.Context, id string, body todayBody, at time.Time) (FeedItem, error) {
+	return h.s.appendFeedAt(ctx, id, feedToday, body.Date, body, at)
+}
+
+func (h todayHost) PublishToday(ctx context.Context, item FeedItem) {
+	h.s.broadcastFeedItem(ctx, item.Conversation, item)
+}
+
+func (h todayHost) ReplaceKeptToday(before, after FeedItem) bool {
+	h.s.tasks.mu.Lock()
+	defer h.s.tasks.mu.Unlock()
+	items := h.s.tasks.feed[before.Conversation]
+	for i, item := range items {
+		if item.ID == before.ID && slices.Equal(item.Body, before.Body) {
+			items[i] = after
+			return true
+		}
+	}
+	return false
+}
+
+func (h todayHost) TodayLocal(ctx context.Context, conversation string, now time.Time) todayBody {
+	s := h.s
+	body := todayBody{Date: now.Format(dayLayout)}
+	since := dayStart(now).Add(-6 * time.Hour)
 	if done, err := s.feedItems(ctx, conversation, since); err == nil {
-		// A task gets a receipt per stretch of work: it is listed once, by its latest one (done, not cut off after).
-		var order []string
-		latest, at := map[string]receiptBody{}, map[string]time.Time{}
-		for _, it := range done {
-			if it.Kind != feedReceipt {
-				continue
-			}
-			var rb receiptBody
-			if json.Unmarshal(it.Body, &rb) != nil {
-				continue
-			}
-			if _, seen := latest[it.Ref]; !seen {
-				order = append(order, it.Ref)
-			}
-			latest[it.Ref], at[it.Ref] = rb, it.At
-		}
-		for _, id := range order {
-			rb := latest[id]
-			if rb.State != "done" {
-				continue
-			}
-			// A done receipt is the end of a stretch of work, not of the task: one still open is not done (#6153).
-			// One gone from the list stands on its receipt, its time too (#25119).
-			if t, ok, err := s.todo(ctx, id); err == nil && ok && t.DoneAt == nil {
-				continue
-			} else if err == nil && ok {
-				at[id] = *t.DoneAt
-			}
-			body.Done = append(body.Done, todayTask{ID: wireids.TodoID(id), Title: rb.Title, At: at[id].In(now.Location())})
-		}
+		body.Done = feed.ClosedReceipts(done, now.Location(), func(id string) (*time.Time, bool) {
+			t, ok, err := s.todo(ctx, id)
+			return t.DoneAt, err == nil && ok
+		})
 	}
 	if s.ensureTodosLoaded(ctx) == nil {
 		mine := s.todosWhere(ctx, conversation, func(t *Todo) bool { return t.Origin == conversation && t.DoneAt == nil })
@@ -107,48 +125,36 @@ func (s *Service) ensureTodayAt(ctx context.Context, conversation string, now ti
 			}
 		}
 	}
-	live := s.connectorSnapshots(ctx) // one ask for the meetings and the chats
-	if cal := snapshotCalendar(live, now); cal != nil {
-		for _, e := range cal.Events {
-			body.Meetings = append(body.Meetings, todayMeeting{Start: e.Start, End: e.End, Title: e.Title})
-		}
-	}
-	if chats := snapshotChats(live); chats != nil {
-		for _, c := range chats.AtMe {
-			body.AtMe = append(body.AtMe, todayChat{Name: c.Name, Unread: c.Unread, Preview: c.Preview})
-		}
-		body.Unread = len(chats.Other)
-	}
 	body.Failed, body.FailedTotal = s.todayFailures(ctx, conversation, since, now.Location())
-	it, err := s.appendFeedAt(ctx, conversation, feedToday, date, body, day)
-	return it, true, err
+	return body
 }
 
-func (s *Service) findToday(ctx context.Context, conversations []string, date string, day time.Time) (FeedItem, error) {
-	if st, ok := s.store().(interface {
-		TodayFeed(context.Context, []string, string) (*db.FeedRow, error)
-	}); ok {
-		row, err := st.TodayFeed(ctx, conversations, date)
-		if err != nil || row == nil {
-			return FeedItem{}, err
-		}
-		return feedwindow.FeedItemOfRow(*row), nil
+// Only the main chat gets the owner's personal deadlines. They have no task origin,
+// and a due date alone does not schedule a notification.
+func (h todayHost) TodayDue(ctx context.Context, conversation string, now time.Time) ([]todayTask, error) {
+	s := h.s
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return nil, err
 	}
-	for _, id := range conversations {
-		if s.conversationIDAvailable(ctx, id) != nil {
+	date := now.Format(dayLayout)
+	rows, err := s.todos.read(records.ForLiveWork(ctx), nil, func(t *Todo) bool {
+		if t.DoneAt != nil || t.Origin != "" || t.DueDate == "" && t.DueAt == nil || isAskTodo(t.ID) || t.isConcern() ||
+			t.ConversationID != "" && t.ConversationID != conversation || workspaceHasTaskWork(*t, false) {
+			return false
+		}
+		return t.DueDate == date || t.DueAt != nil && t.DueAt.In(now.Location()).Format(dayLayout) == date
+	})
+	if err != nil {
+		return nil, err
+	}
+	var due []todayTask
+	for _, t := range rows {
+		if s.todoPolicyBlocked(ctx, "", t, true) {
 			continue
 		}
-		items, err := s.rawFeed(ctx, id, day.Add(-time.Second))
-		if err != nil {
-			return FeedItem{}, err
-		}
-		for _, it := range items {
-			if it.Kind == feedToday && it.Ref == date {
-				return it, nil
-			}
-		}
+		due = append(due, feed.TodayDeadline(wireids.TodoID(t.ID), t.Title, t.DueAt, now.Location()))
 	}
-	return FeedItem{}, nil
+	return due, nil
 }
 
 func dayStart(now time.Time) time.Time { return feedwindow.DayStart(now) }

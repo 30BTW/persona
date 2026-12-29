@@ -138,6 +138,29 @@ func TestTaskExecutionDeviceQueryErrorsAreTransientNotOffline(t *testing.T) {
 	}
 }
 
+func TestScheduledInputPreservesStatusTimeout(t *testing.T) {
+	_, fh := newFallbackHarness(t, false, context.Background())
+	for _, tc := range []struct {
+		name string
+		dev  assistantwire.Device
+		err  error
+	}{
+		{"inventory deadline", assistantwire.Device{}, context.DeadlineExceeded},
+		{"connection timeout", assistantwire.Device{ID: "box", StatusTimedOut: true}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &deviceErrTestHost{fallbackHost: fh, deviceWithErr: func(context.Context, string) (assistantwire.Device, bool, error) {
+				return tc.dev, tc.err == nil, tc.err
+			}}
+			c := NewWithFeatures(h, nil, nil, h.PushRoutine)
+			_, err := c.taskInputDefaultDirectory(context.Background(), "box", "")
+			if isOfflineMessage(err) || !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected a status deadline, got %v", err)
+			}
+		})
+	}
+}
+
 func TestTaskExecutionGenuineOfflineOrMissingStillReturnsOffline(t *testing.T) {
 	runCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()

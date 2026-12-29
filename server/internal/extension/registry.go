@@ -241,6 +241,9 @@ type Registry struct {
 	// (HoldModule), nil when it may; the host then turns the module on before it commits. official: the official market
 	// signed the package. Nil refuses every one with ErrIdentity.
 	HeldInstall func(ctx context.Context, m *Manifest, official bool) error
+	// InitialInstallEnabled decides a genuinely new install record's Enabled
+	// value; nil keeps the default on. An error fails the install before write.
+	InitialInstallEnabled func(ctx context.Context, id string) (bool, error)
 	// BoundSecrets names the secrets of p that hold only for its configuration old, so changing it to next deletes
 	// them (a direct usage source's key goes with its HTTPS address, docs/extensions/extensions.md "Usage extensions").
 	// Both are the configurations with the schema's defaults. SetConfig deletes them before it saves next, in the same
@@ -262,13 +265,16 @@ type Registry struct {
 	// shape alone never prove its source. The composition root owns the product-specific shape; nil keeps the
 	// generic gate for every package.
 	TriageRulesExempt func(m *Manifest, source Source, verifiedOfficial bool) bool
-	// HostManagedTool reports that the host composition owns a reserved mcp_tools
-	// name for extensionID (its definition and execution are offered through the
-	// host-managed seam). Such an extension may still declare the same name in its
-	// manifest for older managers that lack the host offer; the manager deduplicates
-	// the two declarations at listing. Any other extension remains refused by the
-	// exact-name and family reservations. Nil keeps the strict hub-ownership rule.
-	HostManagedTool func(extensionID, toolID string) bool
+	// HostClaim reports whether package m (with its install source and the market's
+	// verifiedOfficial signature) may declare contribution id under point even though
+	// the hub reserves that id, because the composition has a host-managed offer or a
+	// verified successor for the slot. The composition owns the product-specific rule;
+	// the manifest id alone never proves the source. Nil keeps the strict hub-ownership
+	// rule for every point.
+	HostClaim func(m *Manifest, source Source, verifiedOfficial bool, point, id string) bool
+	// MayRemove says why the installed extension of rec may not leave now, nil when it may: asked before it is uninstalled,
+	// whether its data stays or not, and before an upgrade or a rollback gives its slot another id. Nil: any may.
+	MayRemove func(ctx context.Context, rec Record) error
 
 	operationMu sync.Mutex // serializes package/record changes, including plan recovery and cleanup
 	planProblem error      // while a commit confirmation or package recovery is unresolved, no new writes; wait for a reload
@@ -309,12 +315,25 @@ type keptOff struct {
 	row bool // the row's switch; the default AddBuiltin was given while there is no row
 }
 
+// RegistryOption sets a host-owned hook on a new registry.
+type RegistryOption func(*Registry)
+
+// WithInitialInstallEnabled supplies InitialInstallEnabled for a host that
+// decides a fresh alias install's initial state from its saved module switch.
+func WithInitialInstallEnabled(enabled func(ctx context.Context, id string) (bool, error)) RegistryOption {
+	return func(r *Registry) { r.InitialInstallEnabled = enabled }
+}
+
 // NewRegistry is a registry for the hub of build, keeping packages under dir.
-func NewRegistry(dir string, store Store, seal Sealer, build int64) *Registry {
-	return &Registry{dir: dir, store: store, seal: seal, build: build, platform: runtime.GOOS + "-" + runtime.GOARCH,
+func NewRegistry(dir string, store Store, seal Sealer, build int64, options ...RegistryOption) *Registry {
+	r := &Registry{dir: dir, store: store, seal: seal, build: build, platform: runtime.GOOS + "-" + runtime.GOARCH,
 		extensions: map[string]*Extension{}, reserved: map[string]map[string]string{}, previews: map[string]*Preview{}, now: time.Now,
 		handoffs: map[string]bool{}, autoHandoffs: map[string]bool{}, yields: map[string]bool{}, yielded: map[string]*Extension{},
 		moduleHolds: map[string]moduleHold{}, dormant: map[string]Record{}}
+	for _, option := range options {
+		option(r)
+	}
+	return r
 }
 
 // Yields marks the built-in plugin id as one an installed plugin of the same id takes the place of, while it moves out
@@ -403,7 +422,7 @@ func (r *Registry) addBuiltin(m *Manifest, dir string, enabled bool, translation
 	}
 	var disabled []string
 	if standard {
-		if err := r.conflicts(m); err != nil {
+		if err := r.conflictsBuiltin(m); err != nil {
 			return err
 		}
 		disabled = m.StartsOff(nil, nil)
@@ -450,6 +469,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	}
 	defer unlock()
 	r.bootstrapBuiltins(ctx)
+	defer r.isolateConflicts()
 	if r.store == nil {
 		return nil
 	}
@@ -470,6 +490,7 @@ func (r *Registry) Load(ctx context.Context) error {
 	r.mu.Lock()
 	r.dropStalePreviews()
 	clear(r.dormant)
+	clear(r.refSchemes)
 	persisted := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		persisted[row.ID] = true
@@ -511,7 +532,33 @@ func (r *Registry) Load(ctx context.Context) error {
 		}
 	}
 	r.mu.Unlock()
-	return r.prepareStandardBuiltins(ctx, rows)
+	err = r.prepareStandardBuiltins(ctx, rows)
+	r.refreshAllReferences(ctx)
+	return err
+}
+
+// Older hubs preferred a slot registered on this boot, then the lowest ID.
+// A past handoff alone does not give an installed package that priority.
+// Turning off the incumbent and restarting releases the other enabled row.
+func (r *Registry) isolateConflicts() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := sortedKeys(r.extensions)
+	admitted := make(map[string]*Extension)
+	for _, compiled := range []bool{true, false} {
+		for _, id := range ids {
+			p := r.extensions[id]
+			inSlot := p.Record.Source == SourceBuiltin || r.yielded[id] != nil
+			if !p.Record.Enabled || p.Problem != "" || inSlot != compiled {
+				continue
+			}
+			if err := exclusiveConflict(admitted, p.Manifest); err != nil {
+				p.Problem, p.problemErr = err.Error(), err
+			} else {
+				admitted[id] = p
+			}
+		}
+	}
 }
 
 // markMemoryOnlyLocked gives a rowless compiled standard built-in its stable runtime generation. Called with

@@ -226,6 +226,39 @@ class SidebarPagesSettingsPageTest {
         assertTrue(store.enabledEdits.isEmpty())
     }
 
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [35], qualifiers = "en-w400dp-h940dp-xhdpi")
+    fun legacyOrganizerDisplaysTheSameMainAndMoreChoicesWithoutSavingDefaults() {
+        val store = FakeStore(SidebarNavigationState(
+            syncStatus = NavigationSyncStatus.Synced, sidebarVisibilityAvailable = true,
+            legacySidebar = true, locallyHidden = listOf("settings"), sidebarOmitted = listOf("todos"),
+        ))
+        val pages = listOf(SidebarOrganizerPage("home", "Overview", PersonaIcons.home)) + samplePages()
+        val night = mutableStateOf(false)
+        rule.setContent {
+            PersonaTheme(reduceMotion = true, darkTheme = night.value) { SidebarPagesSettingsPage(store, pages, {}) }
+        }
+        for (dark in listOf(false, true)) {
+            rule.runOnIdle { night.value = dark }
+            rule.onNodeWithTag("sidebar-organizer-toggle-home").assertIsOn()
+            rule.onNodeWithTag("sidebar-organizer-toggle-inbox").assertIsOn()
+            rule.onNodeWithTag("sidebar-organizer-toggle-routines").assertIsOff()
+            rule.onNodeWithContentDescription("Restore To-dos to its previous location").assertExists()
+            rule.onNodeWithContentDescription("Restore Settings to its previous location").assertExists()
+            val folder = File("build/sidebar-upgrade").apply { mkdirs() }
+            File(folder, "organizer-$dark.png").outputStream().use {
+                rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        assertTrue(store.updates.isEmpty())
+        rule.onNodeWithTag("sidebar-organizer-toggle-home").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("sidebar-organizer-toggle-home").assertIsOff()
+        assertEquals(listOf("home"), store.state.value.prefs.hidden)
+        assertTrue(store.state.value.prefs.shown.isEmpty())
+    }
+
     @Test fun v1OnlyHubAllowsLocalBuiltInOptInAndClearsRemoteOmission() {
         val store = FakeStore(
             SidebarNavigationState(

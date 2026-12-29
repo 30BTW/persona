@@ -59,7 +59,7 @@ func TestAgentAllowsTheGrantedOfficeProgram(t *testing.T) {
 	if !filepath.IsAbs(program) {
 		t.Fatalf("the program's path %s is not absolute", program)
 	}
-	want := append(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools, true), "Bash("+program+" *)")
+	want := append(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools), "Bash("+program+" *)")
 	for _, got := range []string{n.agentAllowedTools(true), n.agentAllowedToolsWith(plugin)} {
 		if tools := strings.Split(got, ","); !slices.Equal(tools, want) {
 			t.Fatalf("allowed %q\nwant %q", tools, want)
@@ -96,7 +96,7 @@ func TestAgentKeepsTheOfficeScriptWithoutTheGrant(t *testing.T) {
 				t.Fatalf("an ungranted persona-office moved the plugin to %s", got)
 			}
 			script := filepath.Join(before, "skills", "persona-office", "scripts", "office.sh")
-			want := append(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools, true), noAskRule(script))
+			want := append(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools), noAskRule(script))
 			if got := strings.Split(n.agentAllowedTools(true), ","); !slices.Equal(got, want) {
 				t.Fatalf("allowed %q\nwant %q", got, want)
 			}
@@ -134,13 +134,13 @@ func TestAssistantAllowsTheGrantedOfficeProgram(t *testing.T) {
 		t.Fatalf("the assistant's persona-office is not the granted one: %q", got)
 	}
 	want := assistantAllowedTools + ",Bash(" + program + " *)"
-	if got := n.assistantTools(false); got != want {
+	if got := n.assistantTools(); got != want {
 		t.Fatalf("%s\nwant %s", got, want)
 	}
 
 	// The copy changed on disk is no longer the one granted.
 	writeFile(t, program, "not the program granted")
-	if got := n.assistantTools(false); got != assistantAllowedTools {
+	if got := n.assistantTools(); got != assistantAllowedTools {
 		t.Fatalf("a changed copy keeps the rule: %s", got)
 	}
 
@@ -152,7 +152,7 @@ func TestAssistantAllowsTheGrantedOfficeProgram(t *testing.T) {
 	if err := assistantskills.Sync(skills, user, assistantskills.Selection{}, t.Logf); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := n.assistantTools(false), assistantAllowedTools+",Bash(sh "+script+" *)"; got != want {
+	if got, want := n.assistantTools(), assistantAllowedTools+",Bash(sh "+script+" *)"; got != want {
 		t.Fatalf("after the revoke: %s\nwant %s", got, want)
 	}
 	if _, err := os.Lstat(program); !os.IsNotExist(err) {

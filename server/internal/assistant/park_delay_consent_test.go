@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -31,7 +32,7 @@ func externalDateParkArgs() map[string]any {
 	return a
 }
 
-func parkDelayAsk(t *testing.T, s *Service, id string) *acceptAsk {
+func parkDelayAsk(t *testing.T, s *Service, id string) *acceptance.Ask {
 	t.Helper()
 	a := askOf(s, id)
 	if a == nil || a.Check != parkDelayCheck || len(a.Options) != 2 {

@@ -204,31 +204,33 @@ export struct AssistantWelcome {
   }
   @Builder question(item: WelcomeSuggestion) {
     Button({type:ButtonType.Normal}) {
-      Column({space:12}) {
-        Row() {
-          Stack({ alignContent: Alignment.Center }) {
-            SymbolGlyph(this.questionSymbol(item.id)).fontSize('18vp').fontColor([this.questionTint(item.id)])
-          }
-            .width(Tokens.controlCompact)
-            .height(Tokens.controlCompact)
-            .borderRadius(Tokens.radiusControl)
-            .backgroundColor(this.questionWell(item.id))
-            .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: Tokens.radiusControl })
-          Blank().layoutWeight(1)
-          SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize('12vp').fontColor([Colors.tertiary]).accessibilityLevel('no')
-        }.width('100%').alignItems(VerticalAlign.Top)
-        Text(item.title)
-          .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
-          .minFontScale(Tokens.typeMinScale('secondary'))
-          .maxFontScale(Tokens.typeMaxScale('secondary'))
-          .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.environment.isCompactSlab))
-          .fontWeight(FontWeight.Medium).fontColor(Colors.ink)
-          .width('100%').textAlign(TextAlign.Start).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
-      }.width('100%').constraintSize({ minHeight: this.environment.isCompactSlab ? 96 : 106 }).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.SpaceBetween).padding(14)
+      Stack({ alignContent: Alignment.Top }) {
+        Column({space:12}) {
+          Row() {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph(this.questionSymbol(item.id)).fontSize('18vp').fontColor([this.questionTint(item.id)])
+            }
+              .width(Tokens.controlCompact)
+              .height(Tokens.controlCompact)
+              .borderRadius(Tokens.radiusControl)
+              .backgroundColor(this.questionWell(item.id))
+              .border({ width: PhoneStyle.surfaceEdgeWidth(0.5), color: PhoneStyle.cardBorder(this.environment.dark), radius: Tokens.radiusControl })
+            Blank().layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.arrow_up_right')).fontSize('12vp').fontColor([Colors.tertiary]).accessibilityLevel('no')
+          }.width('100%').alignItems(VerticalAlign.Top)
+          Text(item.title)
+            .fontSize(Tokens.typeSize('secondary', this.environment.isCompactSlab))
+            .minFontScale(Tokens.typeMinScale('secondary'))
+            .maxFontScale(Tokens.typeMaxScale('secondary'))
+            .lineHeight(Tokens.typeLineHeightVp('secondary', this.environment.fontScale, this.environment.isCompactSlab))
+            .fontWeight(FontWeight.Medium).fontColor(Colors.ink)
+            .width('100%').textAlign(TextAlign.Start).maxLines(3).textOverflow({ overflow: TextOverflow.Ellipsis })
+        }.width('100%').constraintSize({ minHeight: this.environment.isCompactSlab ? 96 : 106 }).alignItems(HorizontalAlign.Start).justifyContent(FlexAlign.SpaceBetween).padding(14)
+        this.suggestionSpecularTopRim()
+      }.width('100%')
     }.width('100%').padding(0)
       .backgroundColor(Colors.styleCard || Colors.codeSurface)
       .background(this.suggestionDualShadowUnderlay)
-      .overlay(this.suggestionSpecularTopRim(), { align: Alignment.Top })
       .borderRadius(Tokens.radiusCard)
       .border({
         width: PhoneStyle.surfaceEdgeWidth(0.5),

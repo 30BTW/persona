@@ -193,7 +193,7 @@ func (s *Engine) A2ATargetMachineOffline(ctx context.Context, to a2aRef) bool {
 		return s.computerState(machine).state == standingComputerOffline
 	}
 	dev, ok := s.machineByName(ctx, machine)
-	return ok && !dev.Online && !dev.Reachable
+	return ok && !dev.Online && !dev.Reachable && !dev.StatusTimedOut
 }
 
 // a2aEndpointRefusal returns errA2AUnavailable with a truthful reason when to was explicitly

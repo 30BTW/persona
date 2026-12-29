@@ -24,56 +24,111 @@ export struct ConversationSpaceCategoriesStrip {
   @Local private spaceCats: ConversationCategories | null = null;
   @Local private spaceCatsTarget: string = '';
   @Local private spaceCatsBusy: boolean = false;
+  private mounted: boolean = false;
   private spaceCatsSeq: number = 0;
+  private mutateSeq: number = 0;
 
   aboutToAppear(): void {
+    this.mounted = true;
     this.syncSpaceCategories();
   }
 
-  @Monitor('model', 'model.selected', 'model.connected', 'active')
+  aboutToDisappear(): void {
+    this.mounted = false;
+    this.spaceCatsSeq++;
+    this.mutateSeq++;
+    this.spaceCatsBusy = false;
+  }
+
+  @Monitor('model', 'model.selected', 'model.connected', 'model.profile', 'model.demo', 'active')
   contextChanged(): void {
     this.syncSpaceCategories();
   }
 
+  private resetSpaceCategories(): void {
+    this.spaceCatsSeq++;
+    this.mutateSeq++;
+    this.spaceCats = null;
+    this.spaceCatsTarget = '';
+    this.spaceCatsBusy = false;
+  }
+
   private syncSpaceCategories(): void {
+    if (!this.mounted) return;
     const space = Wire.text(this.model.selected.data(), 'space');
     const convId = this.model.selected.session || this.model.selected.id;
     if (!this.active || this.model.selected.kind !== 'conversation' || !space || !convId) {
-      this.spaceCats = null;
-      this.spaceCatsTarget = '';
+      this.resetSpaceCategories();
       return;
     }
-    if (!this.model.connected && !this.model.demo) return;
-    const scopeKey = this.model.scope() + '|' + convId;
-    if (this.spaceCatsTarget === scopeKey && this.spaceCats !== null) return;
-    this.spaceCatsTarget = scopeKey;
-    const seq = ++this.spaceCatsSeq;
     const owner = this.model;
     const gen = owner.connectionGeneration();
     const scope = owner.scope();
-    owner.repo().call(conversationCategoriesPath(convId)).then((raw: Record<string, Object>) => {
-      if (this.active && seq === this.spaceCatsSeq && this.model === owner && owner.owns(gen, scope)) {
+    const scopeKey = scope + '|' + String(gen) + '|' + convId;
+    if (this.spaceCatsTarget !== scopeKey) {
+      this.resetSpaceCategories();
+    }
+    if (!owner.connected && !owner.demo) return;
+    if (this.spaceCatsTarget === scopeKey && this.spaceCats !== null) return;
+    this.spaceCatsTarget = scopeKey;
+    const seq = ++this.spaceCatsSeq;
+    const admit = (): boolean => (
+      this.mounted &&
+      this.active &&
+      seq === this.spaceCatsSeq &&
+      this.model === owner &&
+      owner.owns(gen, scope) &&
+      this.spaceCatsTarget === scopeKey
+    );
+    owner.repo().call(conversationCategoriesPath(convId), 'GET', {}, '', admit).then((raw: Record<string, Object>) => {
+      if (admit()) {
         this.spaceCats = parseConversationCategories(raw);
       }
     }).catch(() => {});
   }
 
   private async mutateSpaceCategory(add: string[], remove: string[]): Promise<void> {
-    if (this.spaceCatsBusy) return;
+    if (!this.mounted || !this.active || this.spaceCatsBusy) return;
+    const space = Wire.text(this.model.selected.data(), 'space');
     const convId = this.model.selected.session || this.model.selected.id;
-    if (!convId || (!this.model.connected && !this.model.demo)) return;
+    if (this.model.selected.kind !== 'conversation' || !space || !convId) return;
+    const owner = this.model;
+    if (!owner.connected && !owner.demo) return;
+    const gen = owner.connectionGeneration();
+    const scope = owner.scope();
+    const scopeKey = scope + '|' + String(gen) + '|' + convId;
+    if (this.spaceCatsTarget !== scopeKey) {
+      this.spaceCatsTarget = scopeKey;
+    }
+    const seq = ++this.spaceCatsSeq;
+    const mSeq = ++this.mutateSeq;
+    const admit = (): boolean => (
+      this.mounted &&
+      this.active &&
+      seq === this.spaceCatsSeq &&
+      mSeq === this.mutateSeq &&
+      this.model === owner &&
+      owner.owns(gen, scope) &&
+      this.spaceCatsTarget === scopeKey
+    );
     this.spaceCatsBusy = true;
     try {
-      const raw = await this.model.repo().call(
+      const raw = await owner.repo().call(
         conversationCategoriesPath(convId),
         'PUT',
-        buildConversationCategoriesPayload(add, remove)
+        buildConversationCategoriesPayload(add, remove),
+        '',
+        admit
       );
-      this.spaceCats = parseConversationCategories(raw);
-      Haptics.selection();
+      if (admit()) {
+        this.spaceCats = parseConversationCategories(raw);
+        Haptics.selection();
+      }
     } catch (_) {
     } finally {
-      this.spaceCatsBusy = false;
+      if (this.mounted && mSeq === this.mutateSeq) {
+        this.spaceCatsBusy = false;
+      }
     }
   }
 
@@ -83,6 +138,7 @@ export struct ConversationSpaceCategoriesStrip {
       if (this.spaceCats) {
         ForEach(this.spaceCats.removed, (cat: string) => {
           MenuItem({ content: tr(infoCategoryLabelKey(cat) || cat) || cat })
+            .enabled(!this.spaceCatsBusy)
             .onClick(() => { void this.mutateSpaceCategory([cat], []); })
             .id('chat.space.cat.restore.' + cat)
         }, (cat: string) => cat)

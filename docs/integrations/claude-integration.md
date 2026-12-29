@@ -420,16 +420,12 @@ below its own task, its `task_review` reaches only its direct workers), and a ca
 the Agent's own bookkeeping.
 
 - **How**: the start and herdr's resume command of every Claude Agent Persona starts carry `--allowedTools` with exactly
-  these tools under the namespace(s) the shared `~/.persona/mcp.json` registers for the current hub negotiation
-  (`node/agentplugin.go` `agentAllowedToolsWith`, beside the office skill's rule). The Agent and the headless
-  assistant share one rule: when the hub announces `persona_contracts_v1`, the start boundary rewrites the shared
-  `mcp.json` to the single `persona` server and the allow list names only `mcp__persona__<tool>`; with an old or
-  unknown hub, or before the capabilities arrive, both the `persona` and the pre-rename namespace (`compat.MCPServer`) stay registered and
-  both spellings are allowed, preserving rolling-upgrade compatibility. The file path is unchanged, so OffLauncher
+  these tools under the `persona` namespace in the shared `~/.persona/mcp.json` (`node/agentplugin.go`,
+  `agentAllowedToolsWith`). Every launch uses `mcp__persona__<tool>`. The file path is unchanged, so OffLauncher
   detection and automatic resumes are unaffected. The `--allowedTools` list is Claude Code's own rule for that process only: it is not written to the machine's Claude settings, so Claude sessions the user starts themselves ask as before, and a deny rule
   of the user's still wins. The Paseo bridge is given the Agent's own tool names (`--allow-tools`) and answers them itself for the
   Agents it created, whatever their provider (#8141, `docs/integrations/paseo.md` "Mapping"); it reads the same
-  shared `mcp.json`, and its allow list keeps both spellings, which is inert when only `persona` is registered; an agent made in Paseo's own
+  shared `mcp.json`, and uses the same current names. An agent made in Paseo's own
   app still asks.
 - **Still asked**: the phone's tools (`phone_*`) and the connectors' (mail and others), which act outside Persona, and
   `dispatch_start` / `dispatch_read`, which start an Agent on another computer on its model and read that computer's
@@ -479,13 +475,9 @@ usage record is bypassed — the MCP server unpacks the envelope and runs the or
   bounded, and is cleared when the session is cleared/retired or by stale eviction; it dies with the node process.
   The assistant conversation is unchanged: its `--allowedTools mcp__persona` already allows the whole Persona
   server and its "Always" choices stay the hub-remembered `AlwaysKeys` governed by revocation.
-- **Legacy alias namespace is fold-only.** For an old or not-yet-negotiated hub the shared `mcp.json` still
-  registers both `persona` and the pre-rename server whose wire name is the `compat.MCPServer` constant; that alias
-  entry's process environment carries
-  `PERSONA_MCP_ALIAS=1`, and that `personad mcp` process advertises exactly the two meta-tools instead of duplicating
-  the full catalog under the old namespace. The canonical `persona` entry is never marked. A SIGHUP/deploy restart
-  seeds the namespace snapshot from the node-local `~/.persona/hub-capabilities.json` cache so the startup rewrite
-  of `mcp.json` does not briefly revert to the dual file; the fresh handshake refreshes the cache. See
+- **Older alias processes remain fold-only.** An existing registration can launch `personad mcp` with
+  `PERSONA_MCP_ALIAS=1`. That process advertises only the two meta-tools. Current nodes write a single
+  built-in registration from startup and leave any old capability cache untouched. See
   [rolling-upgrade-compatibility.md](../protocol/rolling-upgrade-compatibility.md), "MCP namespace / tools".
 
 ## Independent ultracode switch (#3427)
@@ -1282,15 +1274,8 @@ Test results:
 Hooks, MCP, and skill-plugin files are generated at node startup; damage gives no warning (hook cannot connect to node and falls back to TUI; see the deleted `node.sock` entry in `docs/lessons/server.md`).
 
 The generated `mcp.json` is the shared `~/.persona/mcp.json` that every Claude Agent start and herdr resume loads.
-It follows the same `persona_contracts_v1` negotiation as the headless assistant's per-process configuration: a
-Claude Agent start rewrites this file from the node's current hub-capability snapshot and builds `--allowedTools`
-from the same selection, so a hub that announced the capability yields one `persona` namespace while an old or
-unknown hub keeps both `persona` and the pre-rename namespace; the legacy alias entry carries
-`PERSONA_MCP_ALIAS=1` and its server advertises only the two fold meta-tools (see "Folded MCP tools and their
-approval cards" above). A cold Node startup writes the dual file before the hub handshake; across a SIGHUP/deploy
-restart the replacement seeds the snapshot from `~/.persona/hub-capabilities.json` so the startup rewrite keeps the
-confirmed policy. The in-node doctor check and `--fix` use the live snapshot. Standalone `personad node doctor` accepts
-either generated form byte for byte. Its `--fix` writes the dual form when `mcp.json` is missing or matches neither.
+Claude Agent starts, resumes and the headless assistant use the same `persona` namespace and matching grants.
+Both forms of doctor check a single expected file. Repair writes that file if missing or stale.
 The namespace rule is
 documented in [rolling-upgrade-compatibility.md](../protocol/rolling-upgrade-compatibility.md), "MCP namespace / tools".
 
@@ -1461,7 +1446,7 @@ Multiselect example (`server/internal/screen/testdata/claude-2.1.316-*`, recorde
 - Single-choice among multiple questions: no checkboxes, `Type something.` has a period, number selects and advances. Revisiting an answered question shows ` ✔` after selected option.
 - One single-choice question has no tab bar, with ` ☐ 环境` (“environment”) at top. Custom text replaces `Type something.`; Enter submits.
 
-Node answers (`node/dialogmulti.go`) by rereading screen at each step and computing exactly one key: toggle mismatched choices by number (first move Up to an option if cursor is on custom answer / Submit), then clear custom answer (`ctrl+e`, `ctrl+u`), type text, move to Submit / Next and Enter. On review, submit only if all questions answered and confirm review closes.
+Node answers (`node/agentexec/claude/dialoganswer.go`) by rereading screen at each step and computing exactly one key, pressed only once the screen shows the effect of the one before (#45688): toggle mismatched choices by number (first move Up to an option if cursor is on custom answer / Submit), then clear custom answer (`ctrl+e`, `ctrl+u`), type text, move to Submit / Next and Enter. On review, submit only if all questions answered and confirm review closes. A review page that does not show up within the answer's 14 s is an error with `delivered: "unknown"`, never success.
 Respect existing computer selections and mid-list / Submit cursor positions. Multiple-question single-choice still uses numbers; final review is submitted too.
 
 ## Questions with previews (2026-11-04, tested 2.1.303)
@@ -1509,7 +1494,7 @@ Assistant does not enter herdr: node directly launches `zsh -ic 'CLAUDE_CONFIG_D
   A new explicit choice does not end the old hold or marker until its input is actually delivered, so preflight rejection leaves the old chain intact. Each busy process also retains its own chain when a newer request cancels or replaces the conversation-map entry: an explicit pick gets its first same-model retry, while an older `from` or `to` turn keeps its original used and retry budgets, including when newer input joins the busy process. Completing or exhausting the old chain releases that per-process ownership before a queued turn can inherit it. Returning, reset and probe return rules stay unchanged, and releasing unavailable-model evidence is scoped to the recovery's launcher.
 - Hooks trigger normally, but **AskUserQuestion is unavailable in -p mode** (No such tool available … nobody in this session can answer it; PreToolUse cannot run). Assistant uses MCP `ask_user` (`docs/assistant/assistant.md`).
 - Per-process inline MCP JSON (`--mcp-config '{…}'`), carrying `PERSONA_ASSISTANT=1` and PERSONA_SESSION_ID. `personad mcp` marks the Persona tools the manager did not defer `_meta: {"anthropic/alwaysLoad": true}` for assistant processes, so they load up front while the rarely used ones (with `assistant.tool_folding` off, all but `toolfold.LegacyCoreTools`, `server/internal/toolfold/core.go`; none while `assistant.load_all_tools` is on) and other MCP servers keep normal ToolSearch deferral (#5838, #7317); `ToolSearch` is in the built-in `--tools` list, which filters it too, so those deferred tools can still be loaded (#5839); the process carries `ENABLE_TOOL_SEARCH=true` on Anthropic's own API, which lifts Claude Code's hold-off for a conversation that ran without ToolSearch, `false` behind a gateway, where `true` would lift Claude Code's own rule that keeps tool search off there, and nothing where the start cannot tell ([Tool search behind a gateway](#tool-search-behind-a-gateway-10365)); `--append-system-prompt` is hub's live snapshot.
-- New assistant and guest sessions register only the `persona` MCP namespace when the hub advertises `persona_contracts_v1`; old or unknown hubs and resumed sessions keep both compatibility namespaces. The allow list uses the same selection. Claude Code Agents share the identical negotiation for the shared `~/.persona/mcp.json` and their `--allowedTools` (see "Persona tools Agents call without a card" and the doctor self-check above; #23568). Historical tool-name readers continue accepting both names ([rolling-upgrade-compatibility.md](../protocol/rolling-upgrade-compatibility.md), "MCP namespace / tools"). Folded-call card equivalence: meta-call cards show the unpacked original tool, "Always" grants that original name per session in node memory without any meta-tool `addRules`, and the legacy alias entry runs `PERSONA_MCP_ALIAS=1` with exactly the two meta-tools advertised; a `hub-capabilities.json` seed prevents a HUP restart from briefly rewriting the dual file.
+- Assistant, guest and Agent launches and resumes register the built-in server only as `persona`. Historical tool names remain readable ([rolling-upgrade-compatibility.md](../protocol/rolling-upgrade-compatibility.md), "MCP namespace / tools"). Folded cards still show the inner tool. An "Always" grant names that tool within one session and never grants a meta-tool rule.
 - Spare: Claude waits on stdin for first message, so can launch ahead; new chats use its session ID.
 - Launcher change kills process and resumes with new launcher. Idle 20-minute processes are reclaimed; next message resumes automatically.
 - Interrupt: no stdin interrupt in -p; terminate process, resume next message.

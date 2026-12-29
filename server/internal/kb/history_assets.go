@@ -33,12 +33,14 @@ func (a historyAssets) ReadStop() (assistantwire.KBHistoryStop, bool) {
 	return ReadHistoryStop(a.DataDir())
 }
 func (a historyAssets) WriteStop(st assistantwire.KBHistoryStop) error {
+	defer a.e.Store.ChangeHistoryConsent()()
 	if a.ReadOnly() {
 		return ErrReadOnly
 	}
 	return WriteHistoryStop(a.DataDir(), st)
 }
 func (a historyAssets) RemoveStop() error {
+	defer a.e.Store.ChangeHistoryConsent()()
 	if a.ReadOnly() {
 		return ErrReadOnly
 	}
@@ -90,6 +92,7 @@ func (l historyListing) Regenerate(chats []connectorwire.HistoryChat, now time.T
 	return l.p.Regenerate(chats, now)
 }
 func (l historyListing) RecordChats(chats []connectorwire.HistoryChat, now time.Time) error {
+	defer l.e.Store.ChangeHistoryConsent()()
 	if l.e.Store.ReadOnly() {
 		return ErrReadOnly
 	}
@@ -99,6 +102,7 @@ func (l historyListing) Check() (assistantwire.KBHistoryWidening, error) {
 	return l.p.Check(l.e.HistorySelection())
 }
 func (l historyListing) RevokeIfWidened() (int, error) {
+	defer l.e.Store.ChangeHistoryConsent()()
 	if l.e.Store.ReadOnly() {
 		return 0, ErrReadOnly
 	}
@@ -106,6 +110,7 @@ func (l historyListing) RevokeIfWidened() (int, error) {
 	return l.p.RevokeIfWidened(l.e.Store.Dir, s, r)
 }
 func (l historyListing) Review(refreshed bool) (int, error) {
+	defer l.e.Store.ChangeHistoryConsent()()
 	if l.e.Store.ReadOnly() {
 		return 0, ErrReadOnly
 	}
@@ -113,6 +118,7 @@ func (l historyListing) Review(refreshed bool) (int, error) {
 	return l.p.Review(l.e.Store.Dir, s, r, refreshed)
 }
 func (l historyListing) Approve(now time.Time) (assistantwire.KBHistoryRules, error) {
+	defer l.e.Store.ChangeHistoryConsent()()
 	s, r, err := l.e.ApproveHistory(l.p, now)
 	return historyRules{s, r}, err
 }
@@ -158,7 +164,7 @@ func (r historyRules) Anchors(source, filing string) assistantwire.KBHistoryAnch
 }
 
 func (a historyAssets) approved(ctx context.Context, r assistantwire.KBHistoryRead, media bool) (*HistoryPlan, *Selection, error) {
-	if a.ReadOnly() || !a.active(ctx, r.Source, media) {
+	if _, stopped := a.ReadStop(); stopped || a.ReadOnly() || !a.active(ctx, r.Source, media) {
 		return nil, nil, ErrHistoryNotApproved
 	}
 	p, ok, err := LoadHistoryPlan(a.DataDir(), r.Source)
@@ -188,6 +194,10 @@ func (a historyAssets) Authorize(ctx context.Context, r assistantwire.KBHistoryR
 }
 
 func (a historyAssets) WriteHistory(ctx context.Context, r assistantwire.KBHistoryRead, msgs []SourceMessage, window assistantwire.KBHistoryWindow) (int, error) {
+	return a.writeHistory(ctx, r, msgs, window, nil)
+}
+
+func (a historyAssets) writeHistory(ctx context.Context, r assistantwire.KBHistoryRead, msgs []SourceMessage, window assistantwire.KBHistoryWindow, commit func(func() (int, error)) (int, error)) (int, error) {
 	p, sel, err := a.approved(ctx, r, window.Download != nil)
 	if err != nil {
 		return 0, err
@@ -204,7 +214,7 @@ func (a historyAssets) WriteHistory(ctx context.Context, r assistantwire.KBHisto
 		chat.Kind = connectorwire.HistoryKindGroup
 	}
 	view := sel.HistoryView(r.Source)
-	opt := HistoryWrite{Mode: HistoryAnchor, Chat: &facts, Selection: &view, NearMine: window.NearMine, NearMention: window.NearMention}
+	opt := HistoryWrite{commit: commit, Mode: HistoryAnchor, Chat: &facts, Selection: &view, NearMine: window.NearMine, NearMention: window.NearMention}
 	if r.Need.Whole {
 		opt.Mode = HistoryFull
 	}

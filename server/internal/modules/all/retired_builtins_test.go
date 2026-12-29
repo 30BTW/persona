@@ -42,13 +42,40 @@ func TestRetiredBuiltinListIsWellFormed(t *testing.T) {
 		if len(m.Contributions()) == 0 {
 			t.Fatalf("%s: frozen manifest declares no contribution the takeover can verify", id)
 		}
+		evidence, ok := extension.RetiredBuiltinEvidence(id)
+		if !ok || len(evidence) == 0 {
+			t.Fatalf("%s: retired entry has no prior-use evidence", id)
+		}
+		for _, proof := range evidence {
+			switch proof.Kind() {
+			case extension.RetiredEvidenceDefaultOnReceipt,
+				extension.RetiredEvidenceSettingKey,
+				extension.RetiredEvidenceConnectorSecret,
+				extension.RetiredEvidenceAccountTable:
+			default:
+				t.Fatalf("%s: unknown evidence kind %q", id, proof.Kind())
+			}
+		}
 	}
 	// The first retirement wave is the default-on set that left the
-	// default_on_builtin receipt in v0.26/v0.27.
-	for _, id := range []string{"briefing", "second-opinion", "web-publishing", "knowledge-history"} {
+	// default_on_builtin receipt in v0.26/v0.27; mail and GitHub carry their
+	// own mainline-code proofs instead.
+	for _, id := range []string{
+		"briefing", "second-opinion", "web-publishing", "knowledge-history",
+		"mail", "github",
+	} {
 		if !known[id] {
 			t.Fatalf("retired list missing %s", id)
 		}
+	}
+	mailEvidence, _ := extension.RetiredBuiltinEvidence("mail")
+	if len(mailEvidence) != 1 || mailEvidence[0].Kind() != extension.RetiredEvidenceAccountTable ||
+		mailEvidence[0].Ref() != "mail_accounts" {
+		t.Fatalf("mail evidence = %+v, want the mail_accounts table proof", mailEvidence)
+	}
+	githubEvidence, _ := extension.RetiredBuiltinEvidence("github")
+	if len(githubEvidence) != 2 {
+		t.Fatalf("github evidence = %+v, want setting key or connector proof", githubEvidence)
 	}
 }
 

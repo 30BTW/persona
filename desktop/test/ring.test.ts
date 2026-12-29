@@ -150,3 +150,93 @@ test("stale and duplicate notification callbacks after stop, action, or replacem
   assert.equal(h3.ringer.size, 0);
   assert.deepEqual(h3.log.slice(afterReplace), ["close", "attention off", "focus", "send call_ring answer"]);
 });
+
+test("throwing notification close or attention stop does not leak Dock attention, island state, or remaining rings", () => {
+  const log: string[] = [];
+  const snapshots: string[][] = [];
+  let notifyCount = 0;
+  let attentionCount = 0;
+  const ringer = new DesktopRinger({
+    notify: n => {
+      const idx = ++notifyCount;
+      log.push(`notify:${idx}:${n.title}`);
+      return {
+        close: () => {
+          log.push(`close:${idx}`);
+          if (idx === 1) throw new Error("native notification already invalidated");
+        },
+      };
+    },
+    attention: () => {
+      const idx = ++attentionCount;
+      return () => {
+        log.push(`attention-off:${idx}`);
+        if (idx === 2) throw new Error("window destroyed");
+      };
+    },
+    showInactive: () => {},
+    focus: () => {},
+    send: () => {},
+  }, rings => void snapshots.push(rings.map(r => r.id)));
+
+  ringer.ring({ ...ring, id: "call_1" });
+  ringer.ring({ ...ring, id: "call_2" });
+  ringer.ring({ ...ring, id: "call_3" });
+  snapshots.length = 0;
+
+  assert.doesNotThrow(() => ringer.stopAll());
+  assert.equal(ringer.size, 0);
+  assert.deepEqual(log.filter(entry => entry.startsWith("attention-off:")), [
+    "attention-off:1",
+    "attention-off:2",
+    "attention-off:3",
+  ], "attention must be cancelled for every ring even when close() or an earlier attention stop throws");
+  assert.deepEqual(snapshots.at(-1), [], "changed() must publish empty ring list so the island clears");
+});
+
+test("ring rolls back notification and attention when notify, attention, or showInactive throws", () => {
+  // 1. notify() throws: no uncaught error and prior ring for the same id is cleanly stopped.
+  const log1: string[] = [];
+  let failNotify = false;
+  const r1 = new DesktopRinger({
+    notify: () => {
+      if (failNotify) throw new Error("notification rejected");
+      return { close: () => void log1.push("close") };
+    },
+    attention: () => () => void log1.push("attention-off"),
+    showInactive: () => {},
+    focus: () => {},
+    send: () => {},
+  });
+  r1.ring(ring);
+  failNotify = true;
+  assert.doesNotThrow(() => r1.ring(ring));
+  assert.equal(r1.size, 0);
+  assert.deepEqual(log1, ["close", "attention-off"]);
+
+  // 2. attention() throws after notify() succeeded: notification must be closed.
+  const log2: string[] = [];
+  const r2 = new DesktopRinger({
+    notify: () => ({ close: () => void log2.push("close") }),
+    attention: () => { throw new Error("bounce failed"); },
+    showInactive: () => void log2.push("showInactive"),
+    focus: () => {},
+    send: () => {},
+  });
+  assert.doesNotThrow(() => r2.ring(ring));
+  assert.equal(r2.size, 0);
+  assert.deepEqual(log2, ["close"]);
+
+  // 3. showInactive() throws after notify() and attention() succeeded: both must be rolled back.
+  const log3: string[] = [];
+  const r3 = new DesktopRinger({
+    notify: () => ({ close: () => void log3.push("close") }),
+    attention: () => () => void log3.push("attention-off"),
+    showInactive: () => { throw new TypeError("Object has been destroyed"); },
+    focus: () => {},
+    send: () => {},
+  });
+  assert.doesNotThrow(() => r3.ring(ring));
+  assert.equal(r3.size, 0);
+  assert.deepEqual(log3, ["close", "attention-off"]);
+});

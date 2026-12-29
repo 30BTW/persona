@@ -238,6 +238,69 @@ func ItemSource(it proto.Item) *proto.MessageSource {
 	return proto.SourceFromInjected(ParseInjected(it.Text))
 }
 
+// StructuredItemSource returns only structured provenance carried on it.Source or in a verified leading
+// <persona-context kind="message-source"> JSON envelope, honoring the owner-authored sentinel and delivery-ID bindings.
+// Unlike ItemSource, it never falls back to matching prose templates or body text heuristics.
+func StructuredItemSource(it proto.Item) *proto.MessageSource {
+	if it.Source != nil && it.Source.Kind != "" {
+		return it.Source
+	}
+	if it.Role != "user" || it.Kind != proto.KindText || it.From != "" {
+		return nil
+	}
+	if strings.HasPrefix(it.ClientMsgID, proto.A2ADeliveryPrefix) && RelayMessageID(it.Text) == it.ClientMsgID {
+		if source, found := sourceMetadata(it.Text); found && source != nil && source.Kind == proto.SourceConversation {
+			return source
+		}
+		return nil
+	}
+	if strings.HasPrefix(it.ClientMsgID, proto.SegmentOnceIDPrefix+"relay-") {
+		relayID := RelayMessageID(it.Text)
+		if source, _ := sourceMetadata(it.Text); source != nil {
+			if relayID == "" {
+				if source.Kind == proto.SourceSupervision {
+					return source
+				}
+				return nil
+			}
+			if it.ClientMsgID == proto.SegmentOnceIDPrefix+relayID {
+				switch source.Kind {
+				case proto.SourceSupervision, proto.SourceConversation, proto.SourceExtension, proto.SourceNotice:
+					return source
+				case proto.SourceReaction:
+					if string(source.ReactionID) == relayID {
+						return source
+					}
+				}
+			}
+		}
+		return nil
+	}
+	if strings.HasPrefix(it.ClientMsgID, proto.SegmentOnceIDPrefix+"sched-") {
+		relayID := RelayMessageID(it.Text)
+		if relayID == "" || it.ClientMsgID == proto.SegmentOnceIDPrefix+relayID {
+			if source, _ := sourceMetadata(it.Text); source != nil {
+				switch source.Kind {
+				case proto.SourcePatrol, proto.SourceFollowup, proto.SourceScheduledTask:
+					return source
+				}
+			}
+		}
+		return nil
+	}
+	if it.ClientMsgID == "" {
+		if source, found := sourceMetadata(it.Text); found {
+			if source != nil && source.Kind == proto.SourceReaction {
+				if id := RelayMessageID(it.Text); id != "" && id != string(source.ReactionID) {
+					return nil
+				}
+			}
+			return source
+		}
+	}
+	return nil
+}
+
 // DeliveredSource is the provenance a message's text carries in front of it when Persona delivered it for someone
 // else (#22046): a message-source block that is not the owner's mark, or the canonical relay envelope. Unlike ItemSource
 // it reads no ids and none of Persona's templates (a message the owner wrote that merely looks like one stays theirs),

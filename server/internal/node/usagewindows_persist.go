@@ -16,8 +16,6 @@ import (
 // and the restore-once/persist sequencing; these wrappers preserve the
 // historical method names and white-box call sites.
 
-const usageWindowsMaxAge = orchestrator.MaxAge
-
 func (n *Node) usageWindowsStore() *orchestrator.Store {
 	st := orchestrator.NewStore(n.dir)
 	// Keep the historical mkdir-then-atomic-write sequence and root writer.

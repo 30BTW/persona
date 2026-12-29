@@ -52,7 +52,7 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 	}
 	switch r.Action {
 	case "search":
-		q := strings.ReplaceAll(r.Values["q"], "\x00", "")
+		q := strings.TrimSpace(strings.ReplaceAll(r.Values["q"], "\x00", ""))
 		st.Query, st.Start, st.Mode = clipText(q, maxQueryChars), 0, ""
 	case "recent":
 		st.Query, st.Start, st.Mode = "", 0, "recent"
@@ -94,7 +94,7 @@ func (a *app) page(ctx context.Context, r *ext.UIRequest, st pageState) (*wire.V
 	// Load more answers the whole view, longer: one request for everything from the first paper through the
 	// requested batch, capped at the most entries the client accepts in a response.
 	count := min(st.Start+20, maxViewPapers)
-	feed, err := a.client.queryRange(ctx, st.Query, st.Mode == "recent" || st.Query == "", 0, count)
+	feed, err := a.client.queryRange(ctx, st.Query, st.Mode == "recent" || strings.TrimSpace(st.Query) == "", 0, count)
 	a.record(err)
 	if err != nil {
 		return nil, err

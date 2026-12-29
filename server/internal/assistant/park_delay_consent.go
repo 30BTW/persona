@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/parkconsent"
 	"github.com/nwverse/persona/server/internal/assistant/parkwaitguard"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/db"
@@ -177,7 +178,7 @@ func pendingParkDelay(v *Supervision) (*TaskReview, *parkDelayState) {
 }
 
 // parkDelayOptionID maps the label chosen on this ask to its stable option id.
-func parkDelayOptionID(a *acceptAsk, label string) string {
+func parkDelayOptionID(a *acceptance.Ask, label string) string {
 	for i := 0; a != nil && i < len(a.Options); i++ {
 		if a.Options[i].Label == label {
 			return string(a.Options[i].ID)
@@ -189,7 +190,7 @@ func parkDelayOptionID(a *acceptAsk, label string) string {
 // decideParkDelay handles an explicit answer to the internal-delay consent. The decision row and answered ask are
 // already committed by the ordinary option/text path. Unlike an ordinary needs_user answer, nothing is relayed to
 // the worker: agreeing appends the requested park, and every other answer returns the task to its supervisor now.
-func (s *Service) decideParkDelay(ctx context.Context, t Todo, a *acceptAsk, label string, told bool) error {
+func (s *Service) decideParkDelay(ctx context.Context, t Todo, a *acceptance.Ask, label string, told bool) error {
 	r, pending := pendingParkDelay(t.Supervision)
 	if r == nil || !r.At.Equal(a.AskedAt) {
 		return errParkDelayNotPending

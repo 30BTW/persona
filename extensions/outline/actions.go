@@ -8,7 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
+
+const detachedWriteTimeout = 30 * time.Second
 
 type createArgs struct {
 	CollectionID string `json:"collection_id"`
@@ -85,23 +88,23 @@ func (a *app) doAction(ctx context.Context, requestID, name string, raw json.Raw
 	if err != nil {
 		return nil, err
 	}
-	executed := false
 	text, err := store.commit(ctx, requestID, canonicalKey, legacyKey, func() (string, error) {
-		item, err := c.create(ctx, in.CollectionID, in.Title, in.Text)
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), detachedWriteTimeout)
+		defer cancel()
+		item, err := c.create(writeCtx, in.CollectionID, in.Title, in.Text)
 		a.record(c, err)
 		if err != nil {
 			return "", err
 		}
-		executed = true
+		if hub != nil {
+			_ = hub.Invalidate(pageUI)
+		}
 		id := clipText(sanitizeSingleLine(item.ID), 128)
 		title := clipText(sanitizeSingleLine(item.Title), 200)
 		return "Created unpublished Outline document " + id + ": " + title, nil
 	})
 	if err != nil {
 		return nil, err
-	}
-	if executed && hub != nil {
-		_ = hub.Invalidate(pageUI)
 	}
 	return map[string]any{"text": text}, nil
 }

@@ -97,6 +97,12 @@ type HTTPError struct {
 }
 
 func (e *HTTPError) Error() string {
+	if e.Status >= http.StatusInternalServerError || e.Message == "" {
+		if text := http.StatusText(e.Status); text != "" {
+			return fmt.Sprintf("Hub 返回 HTTP %d：%s", e.Status, text)
+		}
+		return fmt.Sprintf("Hub 返回 HTTP %d", e.Status)
+	}
 	return fmt.Sprintf("Hub 返回 HTTP %d：%s", e.Status, e.Message)
 }
 
@@ -155,10 +161,35 @@ func NewClient(base, token string) *Client {
 	return &Client{base: strings.TrimRight(base, "/"), token: token, http: httpClient}
 }
 
-const maxResponseBytes = 2 << 20
+const (
+	maxResponseBytes         = 2 << 20
+	maxHTTPErrorMessageRunes = 512
+)
+
+type transportError struct {
+	cause error
+	msg   string
+}
+
+func (e *transportError) Error() string { return e.msg }
+func (e *transportError) Unwrap() error { return e.cause }
+
+func sanitizeTransportErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return &transportError{cause: err, msg: "空间对话：连接 Hub 超时"}
+	case errors.Is(err, context.Canceled):
+		return &transportError{cause: err, msg: "空间对话：请求已取消"}
+	default:
+		return &transportError{cause: err, msg: "空间对话：无法连接 Hub"}
+	}
+}
 
 func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
-	if c == nil || c.base == "" || c.token == "" {
+	if c == nil || c.base == "" || c.token == "" || c.http == nil {
 		return errors.New("空间对话：Hub 尚未提供访问凭据")
 	}
 	var body io.Reader
@@ -171,7 +202,7 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
-		return err
+		return sanitizeTransportErr(err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if in != nil {
@@ -179,12 +210,12 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return sanitizeTransportErr(err)
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
-		return err
+		return sanitizeTransportErr(err)
 	}
 	if len(raw) > maxResponseBytes {
 		return errors.New("空间对话：Hub 返回数据过大")
@@ -196,11 +227,15 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 			Scope   string `json:"scope"`
 		}
 		_ = json.Unmarshal(raw, &e)
-		msg := e.Error
-		if msg == "" {
-			msg = e.Message
+		msg := ""
+		if resp.StatusCode < http.StatusInternalServerError {
+			msg = e.Error
+			if msg == "" {
+				msg = e.Message
+			}
+			msg = clipRunes(strings.TrimSpace(msg), maxHTTPErrorMessageRunes)
 		}
-		return &HTTPError{Status: resp.StatusCode, Message: msg, Scope: e.Scope}
+		return &HTTPError{Status: resp.StatusCode, Message: msg, Scope: strings.TrimSpace(e.Scope)}
 	}
 	if out != nil && len(raw) > 0 {
 		return json.Unmarshal(raw, out)
@@ -222,6 +257,7 @@ func filterSpaceConversations(slug string, list []Conversation) ([]Conversation,
 	if len(list) == 0 {
 		return list, false
 	}
+	slug = strings.TrimSpace(slug)
 	out := make([]Conversation, 0, len(list))
 	dropped := false
 	for _, conv := range list {

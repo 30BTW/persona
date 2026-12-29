@@ -42,13 +42,28 @@ export const holdLazyImports = {
       const target = chunks.get(posix.join(posix.dirname(chunk.fileName), spec));
       if (!target) return whole; // not a chunk of this build (an asset, a URL)
       const importer = spans.find((s) => offset >= s.start && offset < s.end)?.id ?? chunk.fileName;
+      let gate: ReturnType<typeof holdGate>;
       if (!target.facadeModuleId) {
-        // A chunk that is not one module's: its lazy imports all wait for the rest of the strings, which is right
-        // unless it holds a module that must load otherwise.
-        const special = target.moduleIds.find((id) => holdGate(importer, id) !== "__personaI18nRest");
-        if (special) this.error(`hold-lazy-imports: ${chunk.fileName} imports ${target.fileName}, which holds ${special} but is not its chunk alone, so the strings it waits for are unknown (src/chunk-groups.ts)`);
+        // A merged chunk with no single facade: every module must have a catalog gate (never null), and all lazy
+        // entries inside it must agree on one gate (all __personaI18nEarly for chat-early, or all __personaI18nRest
+        // for chat-rare). Mixing gates stops the build.
+        const entryGates = new Set<ReturnType<typeof holdGate>>();
+        for (const id of target.moduleIds) {
+          const g = holdGate(importer, id);
+          if (g === null) {
+            this.error(`hold-lazy-imports: ${chunk.fileName} imports ${target.fileName}, which holds ${id} but is not its chunk alone, so the strings it waits for are unknown (src/chunk-groups.ts)`);
+          }
+          if (earlyEntryIds.has(id) || (this.getModuleInfo(id)?.dynamicImporters.length ?? 0) > 0) {
+            entryGates.add(g);
+          }
+        }
+        if (entryGates.size > 1) {
+          this.error(`hold-lazy-imports: ${chunk.fileName} imports ${target.fileName}, which mixes early and rest lazy entries (${[...entryGates].join(", ")}) (src/chunk-groups.ts)`);
+        }
+        gate = entryGates.size === 1 ? [...entryGates][0] : "__personaI18nRest";
+      } else {
+        gate = holdGate(importer, target.facadeModuleId);
       }
-      const gate = holdGate(importer, target.facadeModuleId);
       if (!gate) return whole;
       changed = true;
       return `Promise.resolve(globalThis.${gate}?.()).then(()=>${whole})`;

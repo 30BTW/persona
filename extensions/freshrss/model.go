@@ -29,11 +29,17 @@ type articlePage struct {
 	Continuation string    `json:"continuation"`
 }
 
+type subscriptionCategory struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
 type subscription struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	URL     string `json:"url"`
-	HTMLURL string `json:"htmlUrl"`
+	ID         string                 `json:"id"`
+	Title      string                 `json:"title"`
+	URL        string                 `json:"url"`
+	HTMLURL    string                 `json:"htmlUrl"`
+	Categories []subscriptionCategory `json:"categories"`
 }
 
 var itemIDPattern = regexp.MustCompile(`^tag:google\.com,2005:reader/item/[0-9a-fA-F]{1,32}$`)

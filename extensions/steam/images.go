@@ -285,8 +285,9 @@ type cachedArtwork struct {
 }
 
 type artworkFlight struct {
-	done chan struct{}
-	art  appArtwork
+	done     chan struct{}
+	art      appArtwork
+	canceled bool
 }
 
 type cachedImage struct {
@@ -298,9 +299,10 @@ type cachedImage struct {
 }
 
 type imageFlight struct {
-	done chan struct{}
-	img  *wire.UIImage
-	err  error
+	done     chan struct{}
+	img      *wire.UIImage
+	err      error
+	canceled bool
 }
 
 func newImageProxy(baseClient *http.Client, now func() time.Time) *imageProxy {

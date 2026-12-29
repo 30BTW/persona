@@ -51,7 +51,7 @@ func Plan(
 	if err != nil {
 		return assistantwire.UIPlacementPlan{}, nil, err
 	}
-	rec, err := readRecommendation(recommendation)
+	rec, err := current.recommendation(recommendation)
 	if err != nil {
 		return assistantwire.UIPlacementPlan{}, nil, err
 	}
@@ -129,7 +129,7 @@ func ApplyPlan(
 		return Record{Rejection: &assistantwire.UIPlacementRejection{Code: assistantwire.UIPlacementRejectCodeInvalidOperation}}, nil
 	}
 
-	rec, err := readRecommendation(recommendation)
+	rec, err := current.recommendation(recommendation)
 	if err != nil {
 		return Record{}, err
 	}

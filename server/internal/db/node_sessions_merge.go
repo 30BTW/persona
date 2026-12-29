@@ -11,8 +11,8 @@ import (
 // project: it is the in-memory half of the writer's state coalescing. PutNodeSession keeps its own SQL for the
 // store-side projections, so the two must stay in lockstep.
 func MergeNodeSession(newer *NodeSession, older NodeSession) {
-	if len(newer.CodexGoalPause) == 0 {
-		newer.CodexGoalPause = older.CodexGoalPause
+	if len(jsonOrNil(newer.CodexGoalPause)) == 0 {
+		newer.CodexGoalPause = jsonOrNil(older.CodexGoalPause)
 	}
 	if old := discussionRevision(older.DiscussionLedger); newer.DiscussionLedger == "" || old > 0 && old >= discussionRevision(newer.DiscussionLedger) {
 		newer.DiscussionLedger = older.DiscussionLedger
@@ -64,6 +64,12 @@ func MergeNodeSession(newer *NodeSession, older NodeSession) {
 	newer.IsSubagent = newer.IsSubagent || older.IsSubagent
 	newer.Visitor = newer.Visitor || older.Visitor
 	newer.DispatchReadonly = newer.DispatchReadonly || older.DispatchReadonly
+	newer.SidePromoted = newer.SidePromoted || older.SidePromoted
+	if newer.SidePromoted {
+		newer.SideOf = ""
+	} else {
+		newer.SideOf = lastNonEmpty(newer.SideOf, older.SideOf)
+	}
 	// Match the node's PreserveReadonlyBinding. Only the same runtime can narrow its sandbox evidence.
 	if older.EnforceReadonlyRuntime != "" {
 		newer.EnforceReadonlyOSSandbox = older.EnforceReadonlyOSSandbox &&

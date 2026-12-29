@@ -88,7 +88,6 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		return todoProjection{err: err}
 	}
 	populateTodoRepoGates(list, reposByTodo)
-	populateTodoItemTypes(list, reposByTodo)
 	targets := s.populateTodoReadiness(ctx, list, states, bounded, queueIDs)
 	if err := s.populateTodoStartWaits(ctx, list, states, now, bounded, queueIDs); err != nil {
 		return todoProjection{err: err}
@@ -128,24 +127,23 @@ func (s *Service) projectTodoReads(ctx context.Context, list []listedTodo, now t
 		}
 		row := &list[i]
 		p.tasks[i].summary.RolePipeline = row.RolePipeline
-		p.tasks[i].listed, p.tasks[i].own = assistantwire.ListedTaskRow(row.hasChildren,
-			workspaceHasTaskWork(row.Todo, len(reposByTodo[row.ID]) > 0), checklist, row.isConcern(), isAskTodo(row.ID), assistantwire.OwnerRowsEnabled(ctx)), row.isConcern() || isAskTodo(row.ID)
 		var mode assistantwire.CompletionMode
 		id := b.links[f.ID].Brief
 		brief := b.briefs[id]
 		head, known := b.history.Header(id)
 		if h := row.historical; h != nil && id == "" {
-			brief, head, known = h.brief, h.head, h.link.BriefID != ""
-			p.tasks[i].historical = true
+			brief, head, known, p.tasks[i].historical = h.brief, h.head, h.link.BriefID != "", true
 		}
 		if brief != nil {
 			contract := brief.contract()
 			f.WorkModeNow, mode = contract.WorkMode, contract.CompletionMode
-			p.tasks[i].listed = p.tasks[i].listed || len(brief.rec.DoneWhen) > 0
+			head.HasCriteria = len(brief.rec.DoneWhen) > 0
 		} else if known {
 			f.WorkModeNow, mode = assistantwire.WorkMode(head.WorkMode), assistantwire.CompletionMode(head.CompletionMode)
-			p.tasks[i].listed = p.tasks[i].listed || head.HasCriteria
 		}
+		work := row.classifyTask(head.HasCriteria || len(reposByTodo[row.ID]) > 0)
+		p.tasks[i].listed = assistantwire.ListedTaskRow(row.hasChildren, work, checklist, row.isConcern(), isAskTodo(row.ID), assistantwire.OwnerRowsEnabled(ctx))
+		p.tasks[i].own = row.isConcern() || isAskTodo(row.ID)
 		f.RequiresDeployment = taskapp.EffectiveDeliveryGate(deliveryGateOf(cfg), mode) == deliveryGateLive
 	}
 	b.mu.Unlock()
@@ -238,12 +236,14 @@ func (s *Service) readTodoDisplays(ctx context.Context, list []listedTodo, now t
 	if !ok || len(list) == 0 {
 		return nil, nil
 	}
-	states, err := records.States(ctx, &s.todos.mu, &s.todos.history, st, todoQueuedPlanIDs(list))
-	if err != nil {
-		return nil, err
-	}
 	inputs, _ := todolist.InputsFromContext(ctx)
-	return statestore.DisplayStates(states, now, func(row db.TodoStateRow) {
+	cutoff := now.Add(-records.ResidentAge)
+	return statestore.ListDisplays(len(list), now, func(i int) (string, *db.TodoTerminalHeader, bool) {
+		row := &list[i]
+		return row.ID, row.terminal, row.historical != nil && row.closedForGood() && row.DoneAt.Before(cutoff)
+	}, func(ids []string) (map[string]db.TodoStateRow, error) {
+		return records.States(ctx, &s.todos.mu, &s.todos.history, st, ids)
+	}, func(row db.TodoStateRow) {
 		if inputs != nil && row.Legacy.SomedayUntil != nil {
 			inputs.Deadline(*row.Legacy.SomedayUntil)
 		}
@@ -1020,9 +1020,7 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 			f.Ask.Options = append(f.Ask.Options, assistantwire.OwnerAskOption{Label: o.Label, LeadsTo: o.LeadsTo, ExecutionPermission: o.ExecutionPermission})
 		}
 	}
-	if r := t.DecisionReview; r != nil {
-		f.DecisionReview = &projection.DecisionReview{ReviewAt: r.ReviewAt, DismissalID: r.DismissalID}
-	}
+	f.DecisionReview = t.DecisionReview
 	if later := t.DecisionLater; later != nil {
 		f.DecisionLaterUntil = later.LaterUntil
 	}

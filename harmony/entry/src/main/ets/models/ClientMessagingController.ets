@@ -1,8 +1,10 @@
 import { HUB_DICTATION_PATH, isHubDictationAvailable } from '../core/HubDictationWire';
 import type { HubDictationSocket } from '../core/HubDictationSession';
 import { ChatSendFeedback } from '../core/ChatSendFeedback';
+import { sideReplyDrafts } from '../core/SideReplyDrafts';
 import { utf8Bytes } from '../core/TranscriptCache';
 import { ChatDraftStore, ChatDraft, ChatOutboxEntry, draftForwardRows } from './ChatDraftStore';
+import type { OutboxTargetIdPair } from './ChatDraftStore';
 import { ChatAttachments } from './ChatAttachments';
 import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
@@ -83,6 +85,8 @@ export class ClientMessagingController {
   private readonly model: ClientModel;
   private readonly host: ClientMessagingHost;
   private static readonly ownSendsLanes: WeakMap<LocalStore, Map<string, OwnSendsLane>> = new WeakMap();
+  private static readonly liveDeliveries: WeakMap<Object, Map<string, ChatOutboxEntry>> = new WeakMap();
+  private static readonly outboxVersions: WeakMap<Object, Map<string, number>> = new WeakMap();
   private ownSendsLane?: OwnSendsLane;
   private ownSendsVersion: number = -1;
   private ownSends: OwnSendsBook = new OwnSendsBook();
@@ -90,6 +94,10 @@ export class ClientMessagingController {
   private drainingRepository: HubRepository | undefined;
   private offlineOperation: number = 0;
   private readonly stagingDrafts: Set<string> = new Set<string>();
+  private readonly settlingEchoes: Set<ChatOutboxEntry> = new Set();
+  private pendingDraftBaseTarget: string = '';
+  private pendingDraftBaseRevision: string | undefined = undefined;
+  private pendingDraftBaseText: string = '';
   private readonly deferredWithdrawnRestores: Map<string, DeferredWithdrawnRestore[]> = new Map<string, DeferredWithdrawnRestore[]>();
 
   constructor(model: ClientModel, host: ClientMessagingHost) {
@@ -183,12 +191,18 @@ export class ClientMessagingController {
       this.model.error = 'chat_attachment_text_too_large';
       return;
     }
+    const target = this.model.target();
+    if (this.pendingDraftBaseTarget !== target || this.pendingDraftBaseRevision === undefined) {
+      this.pendingDraftBaseTarget = target;
+      this.pendingDraftBaseRevision = this.model.draftRevision;
+      this.pendingDraftBaseText = this.model.draft;
+    }
     this.model.draft = text;
     // Never leave newly typed text attached to a revision an older acknowledgement can clear.
     try { this.model.draftRevision = this.newId(); }
     catch (_) { this.model.draftRevision = ''; this.model.error = 'cache_unavailable'; }
     if (this.draftTimer !== -1) clearTimeout(this.draftTimer);
-    const generation = this.model.connectionGeneration(), scope = this.model.scope(), target = this.model.target();
+    const generation = this.model.connectionGeneration(), scope = this.model.scope();
     const current = (): boolean => this.model.owns(generation, scope) && this.model.target() === target;
     const timer = setTimeout((): void => {
       if (this.draftTimer !== timer) return;
@@ -200,9 +214,60 @@ export class ClientMessagingController {
   async persistDraft(): Promise<void> {
     if (!this.model.profile.id || !this.model.selected.id || this.model.draftLoading) return;
     if (!this.model.draftRevision && (this.model.draft || this.model.sourceContext)) this.model.draftRevision = this.newId();
+    const target = this.model.target();
     const draft = new ChatDraft(); draft.text = this.model.draft; draft.context = this.model.sourceContext; draft.revision = this.model.draftRevision;
-    await new ChatDraftStore(this.local).save(this.model.target(), draft);
+    await new ChatDraftStore(this.local).save(target, draft);
+    if (this.model.target() === target && this.model.draftRevision === draft.revision && this.pendingDraftBaseTarget === target) {
+      this.pendingDraftBaseTarget = '';
+      this.pendingDraftBaseRevision = undefined;
+      this.pendingDraftBaseText = '';
+    }
   }
+  // A second window can restore the same ordinary outbox while either a direct
+  // or a queued POST is in progress. Only an orphaned pending entry is unknown.
+  private deliveryLane(): Map<string, ChatOutboxEntry> {
+    const owner = this.local.storageSession?.() || this.local.storageOwner?.() || this.local;
+    let deliveries = ClientMessagingController.liveDeliveries.get(owner);
+    if (!deliveries) {
+      deliveries = new Map<string, ChatOutboxEntry>();
+      ClientMessagingController.liveDeliveries.set(owner, deliveries);
+    }
+    return deliveries;
+  }
+
+  private outboxVersionMap(): Map<string, number> {
+    const owner = this.local.storageSession?.() || this.local.storageOwner?.() || this.local;
+    let versions = ClientMessagingController.outboxVersions.get(owner);
+    if (!versions) {
+      versions = new Map<string, number>();
+      ClientMessagingController.outboxVersions.set(owner, versions);
+    }
+    return versions;
+  }
+
+  private outboxVersion(scope: string): number {
+    return this.outboxVersionMap().get(scope) || 0;
+  }
+
+  private bumpOutboxVersion(scope: string): void {
+    const map = this.outboxVersionMap();
+    map.set(scope, (map.get(scope) || 0) + 1);
+  }
+
+  private pairingRevisionForScope(scope: string): number {
+    if (scope.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(scope) as Object;
+        if (Array.isArray(parsed) && parsed.length >= 1 && typeof parsed[0] === 'string' && parsed[0]) {
+          return this.model.pairingRevision(parsed[0] as string);
+        }
+      } catch (_) {
+        return this.model.pairingRevision();
+      }
+    }
+    return this.model.pairingRevision();
+  }
+
   async restoreLocalDelivery(): Promise<void> { await this.restoreOutbox(this.model.connectionGeneration(), this.model.scope()); }
   async restoreOutbox(generation: number, scope: string): Promise<void> {
     void this.restoreOwnSendsForScope(scope);
@@ -210,30 +275,120 @@ export class ClientMessagingController {
     const current = (): boolean => this.model.owns(generation, scope) && this.repository === repository &&
       target === this.model.target() && this.local.accepts('outbox:' + scope, epoch);
     const store = new ChatDraftStore(this.local);
-    const entries = await store.list(scope);
-    if (!current()) return;
-    this.localMessages = entries;
-    if (!this.sendAttempts.has(target)) {
-      const now = Date.now(), last = entries.filter((entry: ChatOutboxEntry): boolean => entry.target === target).pop();
-      if (last && last.state === 'done' && last.acceptedAt > 0 && now < last.acceptedAt + ChatSendFeedback.acceptedWindow) {
-        const attempt = this.makeSendFeedback(this.model.selected,last); attempt.accept(last.acceptedAt);
-        this.sendAttempts.set(target,attempt); this.feedbackChanged();
-      }
-    }
-    for (const entry of entries) {
+    const maxPasses = 8;
+    for (let pass = 0; pass < maxPasses; pass++) {
+      let expectedVersion = this.outboxVersion(scope);
+      const entries = await store.list(scope);
       if (!current()) return;
-      if (entry.state === 'pending' && !entry.confirmedPending && !this.activeMessages.has(entry.id) &&
-        !this.model.unresolvedWrites.some((record: MutationRecord): boolean => record.id === entry.id)) {
-        entry.state = 'unknown';
-        await store.settle(scope, entry.id, 'unknown');
+      if (this.outboxVersion(scope) !== expectedVersion) {
+        if (pass + 1 < maxPasses) continue;
+        return;
       }
-    }
-    for (const entry of entries) {
+      // A restore can race the pending POST. Keep its operation object so both
+      // transcript and transport observe the same terminal transition.
+      if (this.activeMessages.size || this.settlingEchoes.size) {
+        const live = new Map<string, ChatOutboxEntry>();
+        for (const item of this.localMessages) {
+          if (this.activeMessages.has(item.id) || this.settlingEchoes.has(item)) live.set(item.id, item);
+        }
+        for (let i = 0; i < entries.length; i++) {
+          const stored = entries[i], item = live.get(stored.id);
+          if (item && item.target === stored.target && item.localEpoch === epoch &&
+            item.revision === stored.revision && (stored.state === 'pending' || this.settlingEchoes.has(item))) entries[i] = item;
+        }
+      }
+      const deliveries = this.deliveryLane();
+      let retry = false;
+      for (const entry of entries) {
+        if (!current()) return;
+        const live = deliveries.get(entry.id);
+        if (live && live.target === entry.target && live.localEpoch === epoch && live.revision === entry.revision) continue;
+        if (entry.state === 'pending' && !entry.confirmedPending && !this.activeMessages.has(entry.id) &&
+          !this.model.unresolvedWrites.some((record: MutationRecord): boolean => record.id === entry.id)) {
+          if (this.outboxVersion(scope) !== expectedVersion) {
+            if (pass + 1 < maxPasses) {
+              retry = true;
+              break;
+            }
+            return;
+          }
+          entry.state = 'unknown';
+          await store.settle(scope, entry.id, 'unknown');
+          if (!current()) return;
+          if (this.outboxVersion(scope) !== expectedVersion) {
+            if (pass + 1 < maxPasses) {
+              retry = true;
+              break;
+            }
+            return;
+          }
+          this.bumpOutboxVersion(scope);
+          expectedVersion = this.outboxVersion(scope);
+          if (this.local.accepts('outbox:' + scope, epoch) && !repository?.mutations?.scopeRetired) {
+            sideReplyDrafts.settled(entry.target, this.pairingRevisionForScope(scope), entry.id, this.model, 'unknown');
+          }
+        }
+      }
+      if (retry) continue;
+      for (const entry of entries) {
+        if (!current()) return;
+        if (entry.target === target && entry.state === 'done' && !this.settlingEchoes.has(entry) &&
+          !this.host.echoedMessageIdsLower().has(entry.id.toLowerCase())) {
+          await this.completeLocalDelivery(entry, scope, repository, generation, true);
+        }
+      }
       if (!current()) return;
-      if (entry.target === target && entry.state === 'done') await this.completeLocalDelivery(entry, scope, repository, generation);
+      // A concurrent settlement can finish while older completed rows are cleaning up.
+      // Never publish a mismatched snapshot, even on retry exhaustion.
+      if (this.outboxVersion(scope) !== expectedVersion) {
+        if (pass + 1 < maxPasses) continue;
+        return;
+      }
+      this.localMessages = entries;
+      if (!this.sendAttempts.has(target)) {
+        const now = Date.now(), last = entries.filter((entry: ChatOutboxEntry): boolean => entry.target === target).pop();
+        if (last && last.state === 'done' && last.acceptedAt > 0 && now < last.acceptedAt + ChatSendFeedback.acceptedWindow) {
+          const attempt = this.makeSendFeedback(this.model.selected,last); attempt.accept(last.acceptedAt);
+          // On cold navigation the cached transcript can precede the outbox read.
+          attempt.observeItems(this.revisionItems);
+          this.sendAttempts.set(target,attempt); this.feedbackChanged();
+        }
+      }
+      this.syncOutboxState();
+      if (this.model.offlineQueueItems.length) {
+        await this.reconcileOfflineReceipts(scope, target);
+        if (!current()) return;
+        if (this.outboxVersion(scope) !== expectedVersion) {
+          if (pass + 1 < maxPasses) continue;
+          return;
+        }
+      }
+      break;
     }
     if (!current()) return;
-    this.syncOutboxState(); this.host.reconcileMessageCopies();
+    this.host.reconcileMessageCopies();
+  }
+
+  async settleReconciledDelivery(entry: ChatOutboxEntry, scope: string, state: string, repo: HubRepository | undefined,
+    generation: number, current: () => boolean, allowedStates?: readonly string[]): Promise<void> {
+    if (state === 'done') {
+      await this.completeLocalDelivery(entry, scope, repo, generation);
+      return;
+    }
+    if (!current() || (allowedStates && !allowedStates.includes(state)) || entry.state === 'done') return;
+    await new ChatDraftStore(this.local).settle(scope, entry.id, state);
+    this.bumpOutboxVersion(scope);
+    const settledState = state === 'checked' ? 'failed' : state;
+    if (this.local.accepts('outbox:' + scope, entry.localEpoch) && !repo?.mutations?.scopeRetired) {
+      sideReplyDrafts.settled(entry.target, this.pairingRevisionForScope(scope), entry.id, this.model, settledState);
+    }
+  }
+
+  async settleReconciledDeliveryById(scope: string, id: string, state: string, repo: HubRepository | undefined,
+    generation: number, current: () => boolean, allowedStates?: readonly string[]): Promise<void> {
+    const entry = (await new ChatDraftStore(this.local).list(scope)).find((item: ChatOutboxEntry): boolean => item.id === id);
+    if (!entry) return;
+    await this.settleReconciledDelivery(entry, scope, state, repo, generation, current, allowedStates);
   }
   syncOutboxState(): void {
     const target = this.model.target();
@@ -352,24 +507,98 @@ export class ClientMessagingController {
     this.host.cancelDraftTimer(); this.model.draft = entry.draft; this.model.sourceContext = entry.context; this.model.draftRevision = this.newId();
     try { await this.model.persistDraft(); } catch (_) { if (this.model.owns(generation, scope) && this.model.target() === target) this.model.error = 'cache_unavailable'; }
   }
+  reconcileMessageCopies(held: HeldAgentMessage[],
+    complete: (entry: ChatOutboxEntry, scope: string, repo: HubRepository | undefined, generation: number) => Promise<void>): void {
+    const target = this.model.target(), scope = this.model.scope(), generation = this.model.connectionGeneration();
+    const repository = this.repository, echoed = this.host.echoedMessageIdsLower();
+    const heldIds = new Set<string>(held.map((item: HeldAgentMessage): string => item.id));
+    const matched = this.localMessages.filter((entry: ChatOutboxEntry): boolean =>
+      entry.target === target && !this.settlingEchoes.has(entry) &&
+      (echoed.has(entry.id.trim().toLowerCase()) || heldIds.has(entry.id)));
+    this.host.publishMessages();
+    if (this.model.offlineQueueItems.length) void this.reconcileOfflineReceipts(scope, target, echoed, heldIds);
+    if (!matched.length) return;
+    const current = (): boolean => this.model.owns(generation, scope) && this.model.target() === target &&
+      this.repository === repository && !repository?.mutations?.scopeRetired;
+    for (const entry of matched) this.settlingEchoes.add(entry);
+    // Streaming snapshots can repeat the same echo while the draft or attachments are being committed.
+    Promise.allSettled(matched.map((entry: ChatOutboxEntry): Promise<void> => complete(entry, scope, repository, generation)))
+      .then(async (results: PromiseSettledResult<void>[]): Promise<void> => {
+        if (!current()) return;
+        const pairs: OutboxTargetIdPair[] = [];
+        const ids = new Set<string>();
+        for (let i = 0; i < matched.length; i++) {
+          const entry = matched[i];
+          if (results[i].status === 'rejected' || !this.local.accepts('outbox:' + scope, entry.localEpoch)) continue;
+          pairs.push({ target: entry.target, id: entry.id });
+          ids.add(entry.id);
+        }
+        if (pairs.length !== matched.length) this.model.error = 'cache_unavailable';
+        if (!pairs.length) return;
+        await new ChatDraftStore(this.local).discardEchoedForTargets(scope, pairs);
+        this.bumpOutboxVersion(scope);
+        if (!current()) return;
+        this.localMessages = this.localMessages.filter((entry: ChatOutboxEntry): boolean =>
+          entry.target !== target || !ids.has(entry.id));
+        this.syncOutboxState();
+        this.host.publishMessages();
+      }).catch((): void => { if (current()) this.model.error = 'cache_unavailable'; })
+      .finally((): void => { for (const entry of matched) this.settlingEchoes.delete(entry); });
+  }
+
   async completeLocalDelivery(entry: ChatOutboxEntry, scope: string, repository: HubRepository | undefined = this.repository,
-    generation: number = this.model.connectionGeneration()): Promise<void> {
+    generation: number = this.model.connectionGeneration(), restoredDone: boolean = false, pairingOverride?: number): Promise<void> {
     const valid = (): boolean => !repository?.mutations?.scopeRetired && this.local.accepts('outbox:' + scope, entry.localEpoch);
     if (!valid()) return;
+    const pairing = pairingOverride !== undefined ? pairingOverride : this.pairingRevisionForScope(scope);
     if (entry.attachmentSnapshot) ChatAttachments.suppressStoredSnapshot(entry.attachmentSnapshot, entry.target);
+    const previous = entry.state;
     entry.state = 'done';
+    const liveDelivery = this.deliveryLane().get(entry.id);
+    if (liveDelivery && liveDelivery.target === entry.target && liveDelivery.localEpoch === entry.localEpoch &&
+      liveDelivery.revision === entry.revision) {
+      liveDelivery.state = 'done';
+    }
+    sideReplyDrafts.acknowledge(entry.target, pairing, entry.id);
     // A late receipt still settles its captured storage, never a replacement view.
     if (this.model.owns(generation, scope) && this.repository === repository && this.model.target() === entry.target) {
-      this.model.operationState = 'done';
+      const attempt = this.sendAttempts.get(entry.target);
+      if (attempt?.id === entry.id && this.model.operationState === previous &&
+        ((previous === 'pending' && this.model.error === 'pending') ||
+        (previous === 'unknown' && this.model.error === 'result_unknown'))) this.model.error = '';
+      // A late HTTP reply may refer to an entry already retired by a transcript echo.
+      const visible = this.localMessages.find((item: ChatOutboxEntry): boolean => item.target === entry.target && item.id === entry.id);
+      if (visible && !restoredDone) {
+        visible.state = 'done';
+        this.syncOutboxState();
+      }
       if (entry.revision && this.model.draftRevision === entry.revision) { this.host.cancelDraftTimer(); this.model.draft = ''; this.model.sourceContext = ''; this.model.draftRevision = ''; }
-      this.host.publishMessages();
+      if (!restoredDone) this.host.publishMessages();
     }
     const store = new ChatDraftStore(this.local);
-    const journal = repository?.mutations?.blocked().find((record: MutationRecord): boolean => record.id === entry.id);
-    if (journal) await repository?.mutations?.finish(journal, 'done');
+    const mutations = repository?.mutations;
+    const journal = mutations?.blocked().find((record: MutationRecord): boolean => record.id === entry.id);
+    if (mutations && journal) {
+      await mutations.finish(journal, 'done');
+      if (valid() && this.model.owns(generation, scope) && this.repository === repository) {
+        this.model.unresolvedWrites = mutations.blocked();
+      }
+    }
     if (!valid()) return;
-    await store.settle(scope, entry.id, 'done', entry.acceptedAt);
+    // A restored terminal row is durable already. Still repair its original
+    // draft and attachment snapshot if a prior process stopped mid-cleanup.
+    if (!restoredDone) {
+      await store.settle(scope, entry.id, 'done', entry.acceptedAt);
+      this.bumpOutboxVersion(scope);
+    }
     if (!valid()) return;
+    if (!restoredDone) sideReplyDrafts.settled(entry.target, pairing, entry.id, this.model, 'done');
+    // Offline text sends do not own a composer revision. Settle their durable
+    // counterpart before an echo discards the last local record of this receipt.
+    if (!entry.revision && !entry.attachmentSnapshot && !entry.context && !entry.imageCount) {
+      await this.retireOfflineCopies(scope, entry.target, new Set<string>([entry.id.toLowerCase()]));
+      if (!valid()) return;
+    }
     await store.acknowledge(entry.target, entry.revision);
     if (!valid()) return;
     if (entry.attachmentSnapshot) {
@@ -410,6 +639,8 @@ export class ClientMessagingController {
     const publishFeedback = (): void => {
       if (owns() && this.sendAttempts.get(target) === feedback) this.feedbackChanged();
     };
+    const deliveries = this.deliveryLane();
+    deliveries.set(entry.id, entry);
     this.activeMessages.add(entry.id); this.model.operationState = 'pending'; this.model.error = ''; let dispatched = false, staged = false;
     try {
       if (draft !== undefined) {
@@ -431,15 +662,19 @@ export class ClientMessagingController {
         }
       }
       await store.stage(scope, entry); staged = true;
+      this.bumpOutboxVersion(scope);
       if (!current() || (admit && !admit()) || !draftCurrent() || this.model.decisionBlocksMessage() || !this.model.canSend()) {
         feedback.finish(); publishFeedback();
         await store.settle(scope, entry.id, 'failed');
+        this.bumpOutboxVersion(scope);
         this.activeMessages.delete(entry.id); entry.state = 'failed';
         if (current()) { this.model.operationState = 'failed'; this.model.error = 'request_updated'; this.host.publishMessages(); }
+        if (paired()) sideReplyDrafts.settled(target, pairing, entry.id, this.model, 'failed');
         return false;
       }
       this.localMessages = this.localMessages.filter((old: ChatOutboxEntry): boolean => old.id !== entry.id).concat([entry]); this.host.publishMessages();
       // Notify the originating view once the local row exists, before waiting for transport.
+      sideReplyDrafts.staged(this.model, target, pairing, entry.id);
       this.notifyMessageStaged(onStaged);
       const ownImageData = images.map((img: Object): string => {
         const rec = img as Record<string, Object>;
@@ -469,7 +704,8 @@ export class ClientMessagingController {
       const isAssistant = row.kind === 'conversation' || Wire.bool(currentRow.data(), 'assistant');
       const applySwitch = !isAssistant && (!!Wire.text(Wire.object(currentRow.data(), 'pending_switch'), 'launcher') || !!Wire.text(Wire.object(row.data(), 'pending_switch'), 'launcher'));
       const followUpPlan = this.model.followUpSendPlanFor(row, text);
-      const reply = await repo.send(row, text, entry.id, '', images, (): boolean => (!admit || admit()) && current() && draftCurrent() && !this.model.decisionBlocksMessage() && this.model.canSend(), this.model.imageLimits(row).requestBytes, '', '', '', applySwitch, followUpPlan.steer);
+      const assistantHeld = this.host.allowsAssistantHeld(row);
+      const reply = await repo.send(row, text, entry.id, '', images, (): boolean => (!admit || admit()) && current() && draftCurrent() && !this.model.decisionBlocksMessage() && this.model.canSend(), this.model.imageLimits(row).requestBytes, '', '', '', applySwitch, followUpPlan.steer, undefined, assistantHeld ? 'assistant' : 'agent');
       if (reply && Wire.text(reply,'delivered') === 'later') feedback.finish();
       else if (paired()) {
         const now = Date.now(); feedback.accept(now);
@@ -478,7 +714,7 @@ export class ClientMessagingController {
       publishFeedback();
       if (reply && (row.kind === 'session' || row.kind === 'conversation') && Wire.text(reply, 'delivered') === 'later') {
         const raw = Wire.object(reply, 'undelivered'), held = HeldAgentMessage.from(raw);
-        if (held?.id === entry.id && (this.host.allowsAssistantHeld(row) || !!held.computer.trim())) {
+        if (held?.id === entry.id && (assistantHeld || !!held.computer.trim())) {
           if (!paired()) { this.activeMessages.delete(entry.id); return true; }
           this.host.heldChanged(scope);
           if (entry.state !== 'done' && owns()) {
@@ -495,8 +731,11 @@ export class ClientMessagingController {
           try { await store.cacheHeldMessage(scope, target, row, entry.id, raw, paired); }
           catch (_) { cached = false; if (owns()) this.model.error = 'cache_unavailable'; }
           try {
-            await this.completeLocalDelivery(entry, scope, repo, generation);
-            if (cached && owns() && paired()) await store.discardEchoed(scope, [entry.id]);
+            await this.completeLocalDelivery(entry, scope, repo, generation, false, pairing);
+            if (cached && owns() && paired()) {
+              await store.discardEchoed(scope, [entry.id]);
+              this.bumpOutboxVersion(scope);
+            }
             if (current()) {
               this.localMessages = this.localMessages.filter((item: ChatOutboxEntry): boolean => item.id !== entry.id);
               this.syncOutboxState(); this.host.publishMessages();
@@ -505,27 +744,46 @@ export class ClientMessagingController {
           return true;
         }
       }
+      this.activeMessages.delete(entry.id);
+      // Keep the live delivery registered until the durable acknowledgement lands.
+      try { await this.completeLocalDelivery(entry, scope, repo, generation, false, pairing); }
+      catch (_) { if (current()) this.model.error = 'cache_unavailable'; }
     } catch (error) {
       feedback.finish(); publishFeedback();
-      if (entry.state === 'done') {
+      const alreadyDelivered = (): boolean => entry.state === 'done';
+      if (alreadyDelivered()) {
         this.activeMessages.delete(entry.id);
-        try { await this.completeLocalDelivery(entry, scope, repo, generation); } catch (_) { if (current()) this.model.error = 'cache_unavailable'; }
+        try { await this.completeLocalDelivery(entry, scope, repo, generation, false, pairing); } catch (_) { if (current()) this.model.error = 'cache_unavailable'; }
         return true;
       }
       const preDispatchPendingAction = error instanceof HttpFailure && error.code === 'pending_action';
       const pending = !preDispatchPendingAction && error instanceof HttpFailure && error.resultPending;
       const uncertain = !preDispatchPendingAction && (error instanceof HttpFailure ? error.resultUnknown : dispatched);
-      if (pending || uncertain) onUncertain?.();
       this.activeMessages.delete(entry.id); entry.state = pending ? 'pending' : uncertain ? 'unknown' : 'failed'; entry.confirmedPending = pending;
-      if (staged) { try { await store.settle(scope, entry.id, entry.state); } catch (_) {} }
+      let storageFailed = false;
+      if (staged) {
+        try {
+          await store.settle(scope, entry.id, entry.state);
+          this.bumpOutboxVersion(scope);
+        } catch (_) { storageFailed = true; }
+        // An echo can win while the ambiguous transport outcome is being persisted.
+        if (alreadyDelivered()) return true;
+      }
+      if (pending || uncertain) onUncertain?.();
       if (current()) {
-        this.model.operationState = entry.state; this.host.failure(error as Error); if (uncertain) this.model.error = pending ? 'pending' : 'result_unknown'; this.host.publishMessages();
+        this.model.operationState = entry.state;
+        this.host.failure(error as Error);
+        if (storageFailed) this.model.error = 'cache_unavailable';
+        else if (uncertain) this.model.error = pending ? 'pending' : 'result_unknown';
+        this.host.publishMessages();
+      }
+      if (staged && !storageFailed && paired() && (entry.state === 'failed' || entry.state === 'unknown' || entry.state === 'pending')) {
+        sideReplyDrafts.settled(target, pairing, entry.id, this.model, entry.state);
       }
       return false;
+    } finally {
+      if (deliveries.get(entry.id) === entry) deliveries.delete(entry.id);
     }
-    this.activeMessages.delete(entry.id);
-    // The acknowledgement belongs to the captured draft even if its destination is no longer on screen.
-    try { await this.completeLocalDelivery(entry, scope, repo, generation); } catch (_) { if (current()) this.model.error = 'cache_unavailable'; }
     if (current()) {
       try { await this.model.loadChat(row); } catch (error) { if (current()) this.host.failure(error as Error); }
     }
@@ -534,6 +792,61 @@ export class ClientMessagingController {
 
   private ownedItems(items: OfflineOutboxItem[], scope: string, target: string): OfflineOutboxItem[] {
     return items.filter((item: OfflineOutboxItem): boolean => item.scope === scope && item.targetKey === target);
+  }
+
+  private async retireOfflineCopies(scope: string, target: string, idsLower: Set<string>): Promise<void> {
+    const generation = this.model.connectionGeneration();
+    const state = await this.offlineOutbox.applyConfirmedReceipts(scope, target, idsLower);
+    if (this.model.owns(generation, scope) && this.model.target() === target) {
+      this.model.offlineQueueItems = this.ownedItems(state.items, scope, target);
+    }
+  }
+
+  private readonly settlingOffline: Set<string> = new Set<string>();
+
+  async reconcileOfflineReceipts(scope: string, target: string, echoed?: Set<string>, held?: Set<string>): Promise<void> {
+    const repo = this.repository, journal = repo?.mutations, generation = this.model.connectionGeneration();
+    const current = (): boolean => this.model.owns(generation, scope) && this.model.target() === target &&
+      this.repository === repo && !journal?.scopeRetired;
+    if (!current()) return;
+    const delivered = new Set<string>(), failed = new Set<string>(), records: MutationRecord[] = [];
+    const path = this.offlineMessagePath(this.model.selected);
+    for (const item of this.model.offlineQueueItems) {
+      if (item.scope !== scope || item.targetKey !== target || !item.dispatchedBefore) continue;
+      const dispatchId = item.dispatchId || item.id, id = dispatchId.toLowerCase();
+      if (this.settlingOffline.has(id)) continue;
+      const record = journal?.record(dispatchId);
+      if (record && (record.method !== 'POST' || record.path !== path)) continue;
+      if (echoed?.has(id) || held?.has(dispatchId)) {
+        // The ordinary receipt path settles its own journal and media. A drain
+        // outside the selected chat has only a queue item and a mutation record.
+        if (this.localMessages.some((entry: ChatOutboxEntry): boolean => entry.target === target && entry.id === dispatchId)) continue;
+        if (record && record.state !== 'done') records.push(record);
+        delivered.add(id);
+      } else if (item.receiptState === 'unknown') {
+        if (record?.state === 'done') delivered.add(id);
+        else if (record?.state === 'failed') failed.add(id);
+      }
+    }
+    if (!delivered.size && !failed.size) return;
+    for (const id of delivered) this.settlingOffline.add(id);
+    for (const id of failed) this.settlingOffline.add(id);
+    try {
+      if (journal && records.length) {
+        for (const record of records) {
+          await journal.finish(record, 'done', current);
+          if (!current() || record.state !== 'done') return;
+        }
+        this.model.unresolvedWrites = journal.blocked();
+      }
+      const state = await this.offlineOutbox.applyConfirmedReceipts(scope, target, delivered, failed);
+      if (current()) this.model.offlineQueueItems = this.ownedItems(state.items, scope, target);
+    } catch (_) {
+      if (current()) this.model.error = 'cache_unavailable';
+    } finally {
+      for (const id of delivered) this.settlingOffline.delete(id);
+      for (const id of failed) this.settlingOffline.delete(id);
+    }
   }
 
   async loadOfflineQueueForCurrentChat(generation: number, scope: string, target: string): Promise<void> {
@@ -549,7 +862,10 @@ export class ClientMessagingController {
       if (!this.model.owns(generation, scope) || this.model.target() !== target) return;
       this.model.offlineQueueItems = this.ownedItems(state.items, scope, target);
       this.model.offlineQueueOptIn = state.optIn;
-    } catch (_) {}
+      if (this.model.offlineQueueItems.length) await this.reconcileOfflineReceipts(scope, target, this.host.echoedMessageIdsLower());
+    } catch (_) {
+      if (this.model.owns(generation, scope) && this.model.target() === target) this.model.error = 'cache_unavailable';
+    }
   }
 
   async setOfflineQueueOptIn(enabled: boolean): Promise<void> {
@@ -583,27 +899,135 @@ export class ClientMessagingController {
     }
     if (this.model.offlineQueueBusy || this.model.draftLoading) return false;
     const generation = this.model.connectionGeneration(), scope = this.model.scope(), target = this.model.target();
+    const local = this.local, hub = this.model.profile.id, pairing = this.model.pairingRevision();
+    const draftKey = 'draft:' + target, epoch = local.revision(draftKey);
+    const paired = (): boolean => this.local === local && local.accepts(draftKey, epoch) && this.model.pairingRevision(hub) === pairing;
+    const bound = (): boolean => paired() && this.model.scope() === scope && this.model.target() === target;
+    const capturesDraft = !this.model.sourceContext && this.model.draft.trim() === text;
+    if (capturesDraft && !this.model.draftRevision) {
+      try { this.model.draftRevision = this.newId(); }
+      catch (_) { this.model.error = 'cache_unavailable'; return false; }
+    }
     const revision = this.model.draftRevision;
+    const sameDraft = (): boolean => bound() && !this.model.draftLoading && !this.model.sourceContext &&
+      this.model.draftRevision === revision && this.model.draft.trim() === text;
     // Re-selecting this chat can reset the UI busy flag while the same revision is still staging.
-    const key = target + '\0' + this.model.pairingRevision() + '\0' + (revision || text);
+    const key = target + '\0' + pairing + '\0' + (revision || text);
     if (this.stagingDrafts.has(key)) return false;
     this.stagingDrafts.add(key);
+    const hadPendingDraftTimer = capturesDraft && this.draftTimer !== -1;
+    const hasPendingBase = hadPendingDraftTimer && this.pendingDraftBaseTarget === target &&
+      this.pendingDraftBaseRevision !== undefined;
+    const baseRevision = hasPendingBase ? (this.pendingDraftBaseRevision as string) : '';
+    const baseText = hasPendingBase ? this.pendingDraftBaseText : '';
     const current = this.beginOfflineOperation(generation, scope, target);
     try {
       try {
+        if (hadPendingDraftTimer) {
+          this.host.cancelDraftTimer();
+          // Guard the pre-staging draft flush with CAS against the last known base revision
+          // so a pending debounce timer can never overwrite a newer draft saved by another window.
+          if (hasPendingBase) {
+            const store = new ChatDraftStore(local);
+            await store.read(target);
+            if (!paired()) return false;
+            const raw = await local.get(draftKey);
+            if (!paired()) return false;
+            let matchesBase = false;
+            if (!raw) {
+              matchesBase = !baseRevision && !baseText;
+            } else {
+              const parsed = Wire.parse(raw);
+              const storedRevision = Wire.text(parsed, 'revision');
+              const storedContext = Wire.text(parsed, 'context');
+              const storedText = Wire.text(parsed, 'text');
+              matchesBase = !storedContext && (baseRevision
+                ? storedRevision === baseRevision
+                : (!storedRevision && storedText === baseText));
+            }
+            if (matchesBase && sameDraft()) {
+              const nextDraft = new ChatDraft();
+              nextDraft.text = this.model.draft;
+              nextDraft.context = '';
+              nextDraft.revision = revision;
+              if (typeof local.updateRecords === 'function') {
+                const values = new Map<string, string>();
+                values.set(draftKey, JSON.stringify(nextDraft));
+                const expected = new Map<string, string>();
+                expected.set(draftKey, raw);
+                try {
+                  await local.updateRecords(draftKey, epoch, values, [], paired, expected);
+                } catch (err) {
+                  if (!(err instanceof Error && err.message === 'request_updated')) throw err as Error;
+                }
+              } else {
+                await store.save(target, nextDraft);
+              }
+              if (!paired()) return false;
+            }
+          }
+        }
         await this.offlineOutbox.stage(scope, target, this.newId(), text, autoSendOnReconnect);
       } catch (error) {
         if (current()) this.model.error = error instanceof Error ? error.message : 'cache_unavailable';
         return false;
       }
-      // Staging is the commit point. Cleanup and presentation failures must not invite another send.
-      if (current() && revision === this.model.draftRevision && this.model.draft.trim() === text) {
-        this.host.cancelDraftTimer();
-        this.model.draft = '';
-        this.model.draftRevision = '';
-        try { await this.model.persistDraft(); } catch (_) { if (current()) this.model.error = 'cache_unavailable'; }
+      // Staging commits the queue. A reconnect retires a socket, not the captured
+      // draft revision. Serialize its cleanup with outgoing saves and other windows.
+      if (capturesDraft && paired()) {
+        const cleared = sameDraft();
+        if (cleared) {
+          this.host.cancelDraftTimer();
+          this.model.draft = '';
+          this.model.draftRevision = '';
+          if (this.pendingDraftBaseTarget === target) {
+            this.pendingDraftBaseTarget = '';
+            this.pendingDraftBaseRevision = undefined;
+            this.pendingDraftBaseText = '';
+          }
+        }
+        try {
+          const store = new ChatDraftStore(local);
+          let clearedStored = false;
+          if (typeof local.updateRecords === 'function') {
+            await store.read(target);
+            if (paired()) {
+              const raw = await local.get(draftKey);
+              if (paired() && raw) {
+                const parsed = Wire.parse(raw);
+                if (Wire.text(parsed, 'revision') === revision && !Wire.text(parsed, 'context') &&
+                  Wire.text(parsed, 'text').trim() === text) {
+                  const values = new Map<string, string>();
+                  values.set(draftKey, JSON.stringify(new ChatDraft()));
+                  const expected = new Map<string, string>();
+                  expected.set(draftKey, raw);
+                  try {
+                    await local.updateRecords(draftKey, epoch, values, [], paired, expected);
+                    clearedStored = true;
+                  } catch (err) {
+                    if (!(err instanceof Error && err.message === 'request_updated')) throw err as Error;
+                  }
+                }
+              }
+            }
+          } else {
+            clearedStored = await store.acknowledge(target, revision);
+          }
+          // A peer has already saved a successor. Keep a later hide/autosave
+          // from overwriting it with the empty editor left by this handoff.
+          if (!clearedStored && cleared && bound() && !this.model.draftLoading && !this.model.draftRevision &&
+            !this.model.draft && !this.model.sourceContext) {
+            const saved = await store.read(target);
+            if (cleared && bound() && !this.model.draftLoading && !this.model.draftRevision &&
+              !this.model.draft && !this.model.sourceContext && (saved.text || saved.context || saved.revision)) {
+              this.model.draft = saved.text;
+              this.model.sourceContext = saved.context;
+              this.model.draftRevision = saved.revision;
+            }
+          }
+        } catch (_) { if (bound()) this.model.error = 'cache_unavailable'; }
       }
-      if (current()) await this.loadOfflineQueueForCurrentChat(generation, scope, target);
+      if (bound()) await this.loadOfflineQueueForCurrentChat(this.model.connectionGeneration(), scope, target);
       return true;
     } finally {
       this.stagingDrafts.delete(key);
@@ -756,26 +1180,31 @@ export class ClientMessagingController {
       return false;
     }
 
-    const hasFailedAttempt =
-      draftEntries.some((entry: ChatOutboxEntry): boolean => entry.id === item.id && entry.state === 'failed') ||
-      repo.mutations?.record(item.id)?.state === 'failed';
-    const dispatchId = hasFailedAttempt ? this.newId() : item.id;
-    if (hasFailedAttempt) {
-      await draftStore.discardEchoed(scope, [item.id]).catch((): void => {});
-      if (current()) {
-        this.localMessages = this.localMessages.filter((entry: ChatOutboxEntry): boolean => entry.id !== item.id);
-      }
-    }
-
+    const previousId = item.dispatchId || item.id;
+    const failedCopy = draftEntries.some((entry: ChatOutboxEntry): boolean =>
+      entry.target === target && entry.id === previousId && entry.state === 'failed');
+    const retry = !!item.dispatchId || item.receiptState === 'failed' || failedCopy ||
+      repo.mutations?.record(previousId)?.state === 'failed';
+    const dispatchId = retry ? this.newId() : item.id;
     if (!owns()) return false;
     let marked: OfflineOutboxItem | undefined;
     try {
-      marked = await this.offlineOutbox.claimForDispatch(scope, target, item.id, mode);
+      marked = await this.offlineOutbox.claimForDispatch(scope, target, item.id, mode, Date.now(), dispatchId, item);
     } catch (_) {
       if (current()) this.model.error = 'cache_unavailable';
       return false;
     }
     if (!marked) return false;
+    if (failedCopy) {
+      try {
+        await draftStore.discardEchoedForTargets(scope, [{ target, id: previousId }]);
+        this.bumpOutboxVersion(scope);
+        if (current()) this.localMessages = this.localMessages.filter((entry: ChatOutboxEntry): boolean =>
+          entry.target !== target || entry.id !== previousId);
+      } catch (_) {
+        if (current()) this.model.error = 'cache_unavailable';
+      }
+    }
     // A failed UI read cannot strand a committed sending marker before transport.
     if (current()) {
       try {
@@ -829,7 +1258,10 @@ export class ClientMessagingController {
           '',
           '',
           '',
-          applySwitch
+          applySwitch,
+          undefined,
+          undefined,
+          this.host.allowsAssistantHeld(row) ? 'assistant' : 'agent'
         );
         ok = true;
       } catch (error) {
@@ -848,7 +1280,7 @@ export class ClientMessagingController {
         target,
         item.id,
         ok ? 'sent' : (unknownOutcome ? 'failed_unknown' : 'failed_pre_dispatch'),
-        errorCode
+        errorCode, Date.now(), dispatchId
       );
       if (current()) {
         this.model.offlineQueueItems = this.ownedItems(nextState.items, scope, target);

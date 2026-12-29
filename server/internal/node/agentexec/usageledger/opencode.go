@@ -85,7 +85,6 @@ type Query interface {
 
 // QueryEnv is the host side of a database query.
 type QueryEnv interface {
-	DBPath() string
 	SQL(ctx context.Context, query string, into any) error
 	FileStamp(path string) string
 	Loggerf(format string, args ...any)
@@ -93,6 +92,7 @@ type QueryEnv interface {
 
 // opencodeQuery reads opencode's SQLite steps.
 type opencodeQuery struct {
+	dbPath     string
 	Stamp      string
 	Last       int64
 	Pending    map[int64]int64
@@ -104,7 +104,7 @@ type opencodeQuery struct {
 }
 
 // NewOpencodeQuery returns an empty opencode database query.
-func NewOpencodeQuery() Query { return &opencodeQuery{} }
+func NewOpencodeQuery(dbPath string) Query { return &opencodeQuery{dbPath: dbPath} }
 
 // Dir returns the session's recorded directory.
 func (o *opencodeQuery) Dir(session string) string {
@@ -139,7 +139,7 @@ func (o *opencodeQuery) readDirs(ctx context.Context, env QueryEnv, recs []token
 			ids = append(ids, r.Session)
 		}
 	}
-	if len(ids) == 0 || env.DBPath() == "" {
+	if len(ids) == 0 || o.dbPath == "" {
 		return
 	}
 	var rows []struct {
@@ -160,7 +160,7 @@ func (o *opencodeQuery) readDirs(ctx context.Context, env QueryEnv, recs []token
 }
 
 func (o *opencodeQuery) querySQL(ctx context.Context, env QueryEnv, sql string) ([]opencodeRow, bool) {
-	db := env.DBPath()
+	db := o.dbPath
 	if db == "" {
 		return nil, false
 	}
@@ -197,7 +197,7 @@ func (o *opencodeQuery) Poll(ctx context.Context, env QueryEnv, cutoff time.Time
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	db := env.DBPath()
+	db := o.dbPath
 	if db == "" {
 		return nil
 	}
@@ -280,7 +280,7 @@ func (o *opencodeQuery) First(ctx context.Context, env QueryEnv) time.Time {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	db := env.DBPath()
+	db := o.dbPath
 	if db == "" {
 		return time.Time{}
 	}

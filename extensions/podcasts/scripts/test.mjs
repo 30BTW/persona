@@ -9,7 +9,7 @@ for (const jsx of ["react-jsx", "react-jsxdev"]) {
 }
 const source = spawnSync(process.execPath, ["scripts/build-source.mjs"], { cwd: root, stdio: "inherit", timeout: 60_000 });
 if (source.error || source.status !== 0) throw source.error ?? new Error("source build failed");
-const entries = ["tests/model.test.ts", "tests/service.test.ts", "tests/store.test.ts", "tests/program.test.tsx"];
+const entries = ["tests/model.test.ts", "tests/service.test.ts", "tests/store.test.ts", "tests/program.test.tsx", "tests/subscriptions-tool.test.ts", "tests/library-filter-opml.test.ts", "tests/library-opml-property.test.ts", "tests/locales.test.ts"];
 await build({ absWorkingDir: root, entryPoints: entries, bundle: true, platform: "node", format: "esm", target: "es2022",
   jsx: "automatic", jsxImportSource: "@persona/extension", outdir: "build/tests", outExtension: { ".js": ".mjs" } });
 const result = spawnSync(process.execPath, ["--test", "--test-reporter=tap", ...entries.map(path => path.replace("tests/", "build/tests/").replace(/\.tsx?$/, ".mjs"))], { cwd: root, encoding: "utf8", timeout: 90_000 });

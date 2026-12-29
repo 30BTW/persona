@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -580,7 +581,7 @@ func TestDeliveredOwnerAnswerLetsWaiterSendToResumedSession(t *testing.T) {
 func TestAnswerResumeTakeOverClassification(t *testing.T) {
 	if answerResumeCanTakeOver(nil) || answerResumeCanTakeOver(nodeAfterWrite) ||
 		answerResumeCanTakeOver(db.ErrTodoCompleted) || answerResumeCanTakeOver(db.ErrTodoNotFound) ||
-		answerResumeCanTakeOver(errAcceptStore) || answerResumeCanTakeOver(errSendNotKept{}) {
+		answerResumeCanTakeOver(acceptance.ErrStore) || answerResumeCanTakeOver(errSendNotKept{}) {
 		t.Fatal("uncertain or task-state failure was eligible for a second recovery path")
 	}
 	if !answerResumeCanTakeOver(errors.New("launcher unavailable")) {

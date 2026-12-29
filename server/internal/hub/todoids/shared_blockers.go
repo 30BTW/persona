@@ -46,11 +46,8 @@ func MergeSharedBlockers(all []json.RawMessage) (json.RawMessage, bool) {
 			if g == nil {
 				g = &group{entry: item, todos: map[wireids.TodoID]bool{}}
 				groups[item.Key] = g
-			} else if item.TargetTodoID != "" && g.entry.TargetTodoID == "" {
+			} else if compareSharedBlockerMeta(item, g.entry) < 0 {
 				g.entry = item
-			} else if (item.TargetTodoID != "") == (g.entry.TargetTodoID != "") &&
-				item.Label != "" && (g.entry.Label == "" || item.Label < g.entry.Label) {
-				g.entry.Label, g.entry.TargetStatus = item.Label, item.TargetStatus
 			}
 			for _, id := range item.TodoIds {
 				if id != "" {
@@ -81,4 +78,38 @@ func MergeSharedBlockers(all []json.RawMessage) (json.RawMessage, bool) {
 	})
 	b, err := json.Marshal(merged)
 	return b, err == nil
+}
+
+// compareSharedBlockerMeta defines a deterministic total order over blocker
+// metadata so MergeSharedBlockers selects one coherent entry regardless of
+// manager iteration order. Resolved targets (TargetTodoID != "") win first,
+// then populated/lexicographically smaller Label, TargetTodoID, TargetStatus,
+// Kind, and URL.
+func compareSharedBlockerMeta(a, b assistantwire.TodoSharedBlocker) int {
+	return cmp.Or(
+		comparePresent(a.TargetTodoID != "", b.TargetTodoID != ""),
+		compareNonEmpty(a.Label, b.Label),
+		compareNonEmpty(string(a.TargetTodoID), string(b.TargetTodoID)),
+		compareNonEmpty(string(a.TargetStatus), string(b.TargetStatus)),
+		compareNonEmpty(string(a.Kind), string(b.Kind)),
+		compareNonEmpty(a.URL, b.URL),
+	)
+}
+
+func comparePresent(a, b bool) int {
+	switch {
+	case a && !b:
+		return -1
+	case !a && b:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func compareNonEmpty(a, b string) int {
+	if p := comparePresent(a != "", b != ""); p != 0 {
+		return p
+	}
+	return cmp.Compare(a, b)
 }

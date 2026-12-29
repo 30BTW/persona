@@ -257,7 +257,7 @@ func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 // conversation (#18759): the record's own book and the to-do's state, the owner's decisions, the asking conversation's
 // relay, and the drop notice the root already knows how to send. Eight methods, all of them things the root does anyway.
 type AskerCloseHost interface {
-	// LookupAskTodo is the record of to-do id (errAcceptStore's kind of error when the book can't be read).
+	// LookupAskTodo is the record of to-do id (acceptance.ErrStore's kind of error when the book can't be read).
 	LookupAskTodo(ctx context.Context, id string) (AskTodo, bool, error)
 	// ClaimAnswer claims to-do id's question for an answer (an asker's close is one); false when it is claimed or over.
 	ClaimAnswer(ctx context.Context, id string) (claimed bool, err error)

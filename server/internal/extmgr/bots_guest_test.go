@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -62,7 +63,7 @@ func TestGuestNeedsAStructuredMention(t *testing.T) {
 		w.send(t, ev)
 	}
 	w.h.bots.mu.Lock()
-	w.h.bots.info.OpenID = ""
+	w.h.bots.link.SetInfo(botcard.BotInfo{OpenID: ""})
 	w.h.bots.mu.Unlock()
 	w.api.mu.Lock()
 	w.api.botInfoFail = true
@@ -80,7 +81,7 @@ func TestGuestNeedsAStructuredMention(t *testing.T) {
 	w.api.botInfoFail = false
 	w.api.mu.Unlock()
 	w.h.bots.mu.Lock()
-	w.h.bots.info.OpenID = "ou_bot"
+	w.h.bots.link.SetInfo(botcard.BotInfo{OpenID: "ou_bot"})
 	w.h.bots.mu.Unlock()
 	if turn := w.takeGuest(t, "om_g4", "ou_s", "hello there", topicChat, "omt_1"); turn.Question != "hello there" {
 		t.Fatalf("taken question: %q", turn.Question)

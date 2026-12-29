@@ -8,6 +8,7 @@ import persona.core.contracts.PaseoAgent
 import persona.core.contracts.Session
 import persona.core.contracts.api.AgentLauncher
 import persona.core.contracts.api.AgentModel
+import persona.core.contracts.api.ChatAction
 import persona.core.contracts.api.LauncherModels
 import persona.core.contracts.api.launcherExplicitModel
 import persona.core.contracts.generated.ReasonBackground
@@ -49,14 +50,134 @@ data class PillView(val setup: PillSetup, val loading: Boolean = false, val fail
 /** A panel's providers and state. */
 data class PanelData(val providers: List<PanelProvider>, val state: PanelState)
 
-/** One `POST …/modes` of a pick, in the order [AgentModelPanel.pickPlan] gives. */
+/** One `POST .../modes` of a pick, in the order [AgentModelPanel.pickPlan] gives. */
 sealed interface ModeStep {
-    data class Model(val model: String) : ModeStep
+    /**
+     * A model pick: [effort] rides with the model in the same request for a queued pick or Codex's next-turn target;
+     * [queue] sends `queue: true` (a pick while the Agent works waits for the turn to end); [cancelQueued] sends
+     * `cancel_queued_model: true` alone ([model] is empty) to drop the pick that waits or failed.
+     */
+    data class Model(
+        val model: String,
+        val effort: String? = null,
+        val queue: Boolean = false,
+        val cancelQueued: Boolean = false,
+    ) : ModeStep
     data class Effort(val effort: String) : ModeStep
-    /** A standalone `POST …/modes {service_tier}` request (`session.speed`, #14495). */
+    /** A standalone `POST .../modes {service_tier}` request (`session.speed`, #14495). */
     data class Speed(val serviceTier: String) : ModeStep
     /** A switch to another launcher with the user's next message, or the session's own to drop one that waits. */
     data class Launcher(val launcher: String, val from: String, val model: String? = null, val effort: String? = null, val agent: String? = null) : ModeStep
+}
+
+/** What a pick on the session's own launcher sends while the Agent works. */
+sealed interface QueueDecision {
+    /** Queue [model] (with [effort] when picked) for the turn's end: one `{model, effort?, queue: true}` request. */
+    data class Queue(val model: String, val effort: String? = null) : QueueDecision
+    /** Drop the pick that waits (`{cancel_queued_model: true}`) because the running model was picked back. */
+    data object Cancel : QueueDecision
+    /** The very pick waits already: nothing to send. */
+    data object Keep : QueueDecision
+}
+
+/** The `pending_model` a session shows: the model picked while it works, the effort, and why it failed. */
+data class QueuedModelView(val model: String, val effort: String? = null, val error: String? = null)
+
+/**
+ * The model-queue rules of an Agent chat (docs/protocol/protocol.md "Queuing a model change", the web's
+ * `lib/session-panel.ts` `queuesModel`, `modelQueuedNow`, `modelBusy`, the queue branch of `pickPlan` and the panel's
+ * `pending_model`), extracted as an injectable production policy so tests can run the state machine against
+ * alternative policies (REVIEW.md "New-FSM anti-rot").
+ */
+interface ModelQueuePolicy {
+    /** Whether the node keeps a model picked while the Agent works (`capabilities.model_queue`). */
+    fun queuesModel(s: Session): Boolean
+
+    /** Whether a pick now waits for the turn to end: [queuesModel] and working (not only background work) or needs you. */
+    fun queuedNow(s: Session): Boolean
+
+    /** Why the panel's rows are off: foreground work or waiting on the user, unless the node queues picks. */
+    fun busy(s: Session): PanelReason?
+
+    /**
+     * The queued branch of `pickPlan` on the session's own launcher, after the model and [same] were resolved: null when
+     * the regular plan applies; [QueueDecision.Cancel] continues with the running model's effort and speed steps. An
+     * idle or background-waiting session still carrying a `pending_model` cancels or replaces it while [queuesModel];
+     * Codex keeps its next-turn target out of this branch.
+     */
+    fun pick(s: Session, model: String, effort: String?, same: Boolean, listFor: (String) -> LauncherModels?): QueueDecision?
+
+    /** The `POST .../modes` body of [step]; a queued or cancelled pick stays alone in its request. */
+    fun action(step: ModeStep): ChatAction.Modes
+
+    /** The `pending_model` the panel and the pill show; null: none waits. */
+    fun pending(s: Session): QueuedModelView?
+}
+
+/**
+ * The production model-queue policy. [queuesModel] reads only `capabilities.model_queue`, so an older hub (null) or a
+ * node that says false keeps the previous busy rule and never receives `queue`.
+ */
+open class DefaultModelQueuePolicy : ModelQueuePolicy {
+    override fun queuesModel(s: Session): Boolean = s.capabilities?.modelQueue == true
+
+    override fun queuedNow(s: Session): Boolean = queuesModel(s) &&
+        ((s.agentState == AgentState.Working && !backgroundWaiting(s)) || s.agentState == AgentState.NeedsYou)
+
+    override fun busy(s: Session): PanelReason? = PanelReason.Busy.takeIf {
+        !queuesModel(s) && ((s.agentState == AgentState.Working && !backgroundWaiting(s)) || s.agentState == AgentState.NeedsYou)
+    }
+
+    override fun pick(
+        s: Session, model: String, effort: String?, same: Boolean, listFor: (String) -> LauncherModels?,
+    ): QueueDecision? {
+        val waiting = pending(s)
+        // A pending_model left on an idle or background-waiting row is still the node's queue record: selecting the
+        // running model cancels it and selecting another replaces it with a queued pick, never leaving an orphan error.
+        val cleaningPending = queuesModel(s) && waiting != null && AgentModelPanel.engine(s) != "codex"
+        if (!queuedNow(s) && !cleaningPending) return null
+        if (!same) {
+            if (waiting != null && waiting.error == null) {
+                val models = listFor(AgentModelPanel.launcher(s))?.models.orEmpty()
+                val row = AgentModelPanel.currentModelRow(models, model)
+                val sameModel = if (row != null) {
+                    ModelPanel.isCurrentModel(row.id, row.resolved, waiting.model, row.aliases)
+                } else {
+                    waiting.model.equals(model, ignoreCase = true)
+                }
+                if (sameModel && waiting.effort.orEmpty() == effort.orEmpty()) return QueueDecision.Keep
+            }
+            return QueueDecision.Queue(model, effort)
+        }
+        return if (waiting != null) QueueDecision.Cancel else null
+    }
+
+    override fun action(step: ModeStep): ChatAction.Modes = modesAction(step)
+
+    override fun pending(s: Session): QueuedModelView? = s.pendingModel?.let { QueuedModelView(it.model, it.effort, it.error) }
+}
+
+/** The `POST .../modes` action of a pick step: a queued or cancelled pick carries no launcher, permission mode or ultracode. */
+internal fun modesAction(step: ModeStep): ChatAction.Modes = when (step) {
+    is ModeStep.Model -> when {
+        step.cancelQueued -> ChatAction.Modes(cancelQueuedModel = true)
+        step.queue -> ChatAction.Modes(model = step.model, effort = step.effort, queue = true)
+        else -> ChatAction.Modes(model = step.model, effort = step.effort)
+    }
+    is ModeStep.Effort -> ChatAction.Modes(effort = step.effort)
+    is ModeStep.Speed -> ChatAction.Modes(serviceTier = step.serviceTier)
+    is ModeStep.Launcher -> ChatAction.Modes(launcher = step.launcher, from = step.from, model = step.model, effort = step.effort)
+}
+
+/** Working only because background commands wait (the web's `backgroundWaiting`, `web/src/lib/format.ts`). */
+private fun backgroundWaiting(s: Session): Boolean {
+    if (s.agentState != AgentState.Working) return false
+    val view = s.view
+    if (view != null) {
+        val reason = view.reason
+        return reason is ReasonBackground && reason.waiting == true
+    }
+    return s.backgroundWaiting && s.backgroundWorking != false
 }
 
 /**
@@ -177,7 +298,7 @@ object AgentModelPanel {
 
     /**
      * Its model can be switched while it runs and takes messages. The node's capabilities.model wins where it says (a
-     * runtime that takes a model through `POST …/modes`, #6294; the web's `canSwitchModel`); without it, Claude Code of
+     * runtime that takes a model through `POST .../modes`, #6294; the web's `canSwitchModel`); without it, Claude Code of
      * the user's own (the node types `/model`).
      */
     fun canSwitchModel(s: Session): Boolean {
@@ -193,26 +314,26 @@ object AgentModelPanel {
         return canSwitchModel(s) to (s.isLive && (s.canChangeModes || s.canChangeEffortOnly))
     }
 
-    /**
-     * Working only because background commands wait (aligned with Web `backgroundWaiting` in `web/src/lib/format.ts`):
-     * honors `view.reason` when present; otherwise treats `background_waiting: true` as waiting even when
-     * `background_working` is omitted (e.g. node/runtime rows), while explicit `background_working: false` stays busy.
-     */
-    private fun isBackgroundWaiting(s: Session): Boolean {
-        if (s.agentState != AgentState.Working) return false
-        val view = s.view
-        if (view != null) {
-            val reason = view.reason
-            return reason is ReasonBackground && reason.waiting == true
-        }
-        return s.backgroundWaiting && s.backgroundWorking != false
-    }
+    /** The model-queue policy in force; a pick's queue rules read it through this, tests may pass another. */
+    val queuePolicy: ModelQueuePolicy = DefaultModelQueuePolicy()
 
-    /** Why the model can't be switched right now: active foreground work or waiting on the user (#14889 allows background-waiting). */
-    fun busy(s: Session): PanelReason? = PanelReason.Busy.takeIf {
-        (s.agentState == AgentState.Working && !isBackgroundWaiting(s)) ||
-            s.agentState == AgentState.NeedsYou
-    }
+    /** Whether [s] advertises keeping a model picked while it works (`capabilities.model_queue`). */
+    fun queuesModel(s: Session, policy: ModelQueuePolicy = queuePolicy): Boolean = policy.queuesModel(s)
+
+    /** Whether a pick on [s] now waits for the turn to end ([queuesModel] and working, not background-waiting, or needs_you). */
+    fun queuesModelNow(s: Session, policy: ModelQueuePolicy = queuePolicy): Boolean = policy.queuedNow(s)
+
+    /** The `pending_model` [s] carries, or null when none waits. */
+    fun queuedModel(s: Session, policy: ModelQueuePolicy = queuePolicy): QueuedModelView? = policy.pending(s)
+
+    /** The `POST .../modes` action of a pick step. */
+    fun modesAction(step: ModeStep, policy: ModelQueuePolicy = queuePolicy): ChatAction.Modes = policy.action(step)
+
+    /**
+     * Why the model can't be switched right now: active foreground work or waiting on the user (#14889 allows
+     * background-waiting; a node with `model_queue` keeps the pick instead, so its rows stay open).
+     */
+    fun busy(s: Session, policy: ModelQueuePolicy = queuePolicy): PanelReason? = policy.busy(s)
 
     /**
      * Whether [s] may move to another launcher of its engine: on a hub that does it, a Claude Code Agent whose model the app
@@ -356,7 +477,10 @@ object AgentModelPanel {
      * The panel's providers and state for [s]: [launchers] the computer's (null before they are read), [listOf] what was
      * read for each, [features] the hub's. The session's own launcher is always there, at its place in the list or first.
      */
-    fun panel(s: Session, launchers: List<AgentLauncher>?, listFor: (String) -> ModelList, features: Set<String>): PanelData {
+    fun panel(
+        s: Session, launchers: List<AgentLauncher>?, listFor: (String) -> ModelList, features: Set<String>,
+        policy: ModelQueuePolicy = queuePolicy,
+    ): PanelData {
         val own = launcher(s)
         val engine = engine(s)
         val modelSwitch = canSwitchModel(s)
@@ -412,14 +536,17 @@ object AgentModelPanel {
             ModelVariantGroups.effortOfModel(row, active) ?: ModelPanel.normalizeEffort(s.effort)
         }
         val ps = s.pendingSwitch?.takeIf { it.launcher.isNotEmpty() && it.launcher != own }
+        val queued = policy.pending(s)?.takeIf { ps == null && it.error == null && it.model.isNotBlank() }
         val state = PanelState(
             current = model?.takeIf(String::isNotEmpty)?.let {
                 PanelConfig(own, it, currentEffort, speed = SessionSpeed.current(s)).clean()
             },
-            pending = ps?.let { PanelConfig(it.launcher, it.model?.takeIf(String::isNotEmpty) ?: defaultModel(listFor(it.launcher).list?.models.orEmpty())?.id.orEmpty(), it.effort).clean() },
+            // a waiting launcher switch first, else the model picked while the Agent works (the web's `state.pending`)
+            pending = ps?.let { PanelConfig(it.launcher, it.model?.takeIf(String::isNotEmpty) ?: defaultModel(listFor(it.launcher).list?.models.orEmpty())?.id.orEmpty(), it.effort).clean() }
+                ?: queued?.let { PanelConfig(own, it.model, it.effort).clean() },
             // the models that switch at once: the session's own launcher's
             recommended = if (modelSwitch) listOf(own) else emptyList(),
-            busy = if (modelSwitch || switching) busy(s) else null,
+            busy = if (modelSwitch || switching) policy.busy(s) else null,
             note = ps?.let { if (!it.agent.isNullOrEmpty() && engineId(it.agent) != engine) PanelNote.Engine else PanelNote.Pending(providerName(it.launcher, all)) }
                 ?: PanelNote.NextStart.takeIf { s.stoppedClaudeModes },
         )
@@ -437,7 +564,7 @@ object AgentModelPanel {
      */
     fun pickPlan(
         s: Session, config: PanelConfig, listFor: (String) -> LauncherModels?, features: Set<String>,
-        providers: List<AgentLauncher>? = null,
+        providers: List<AgentLauncher>? = null, policy: ModelQueuePolicy = queuePolicy,
     ): List<ModeStep>? {
         val own = launcher(s)
         if (config.provider != own) {
@@ -468,9 +595,28 @@ object AgentModelPanel {
         if (!same && (!canSwitchModel(s) || (row == null && ModelPanel.typedModelId(effectiveModel) == null))) return null
         val currentEffort = ModelPanel.normalizeEffort(s.effort)
         val effortAfterModel = (if (!same && isAgy) row?.defaultEffort else null) ?: currentEffort
+        val pickedModel = row?.id ?: effectiveModel
+        val decision = policy.pick(s, pickedModel, effectiveEffort, same, listFor)
+        val codexNextTurn = engine(s) == "codex" && (!same || policy.pending(s) != null)
+        if (decision !is QueueDecision.Queue && decision !is QueueDecision.Keep && codexNextTurn && !canSwitchModel(s)) return null
         return buildList {
             if (s.pendingSwitch?.launcher?.let { it.isNotEmpty() && it != own } == true) add(ModeStep.Launcher(own, own))
-            if (!same) add(ModeStep.Model(row?.id ?: effectiveModel))
+            when (decision) {
+                is QueueDecision.Queue -> {
+                    add(ModeStep.Model(decision.model, effort = decision.effort, queue = true))
+                    return@buildList
+                }
+                QueueDecision.Keep -> return@buildList
+                QueueDecision.Cancel -> add(ModeStep.Model("", cancelQueued = true))
+                null -> {}
+            }
+            // An older Codex holds the next turn's target: picking a model replaces it in one plain request (the
+            // terminal cancel_queued_model action does not apply to an app-server thread).
+            if (codexNextTurn) {
+                add(ModeStep.Model(effectiveModel, effort = effectiveEffort))
+                return@buildList
+            }
+            if (!same) add(ModeStep.Model(pickedModel))
             effectiveEffort?.takeIf { it != effortAfterModel }?.let { add(ModeStep.Effort(it)) }
             if (same) SessionSpeed.step(s, config.effectiveSpeed)?.let { add(it) }
         }
@@ -566,6 +712,35 @@ object AgentModelPanel {
             ?: ModelPanel.normalizeEffort(if (engine != engine(s)) row?.defaultEffort else s.effort)
         val model = ModelVariantGroups.pillDisplayName(rawModel, effort, engine)
         return PillSetup(engine, providerName(ps.launcher, launchers.orEmpty()), model, effort)
+    }
+
+    /**
+     * The model picked while the Agent works (`pending_model`), as the pill draws it waiting for the turn to end: its
+     * own launcher, the row's or model's name (the launcher's default named by [defaultModelName]), the effort picked.
+     * null when none waits or the pick failed (its error is shown in the panel, never as a waiting setup).
+     */
+    fun queuedPill(
+        s: Session, listFor: (String) -> ModelList, launchers: List<AgentLauncher>?, defaultModelName: String,
+        policy: ModelQueuePolicy = queuePolicy,
+    ): PillSetup? {
+        val queued = policy.pending(s)?.takeIf { it.error == null && it.model.isNotBlank() } ?: return null
+        val own = launcher(s)
+        val list = listFor(own).list
+        val row = currentModelRow(list?.models.orEmpty(), queued.model)
+        val eng = engine(s)
+        val (rowModel, variantEffort) = when {
+            row != null -> ModelVariantGroups.pillModel(row, queued.model)
+            eng == "agy" -> {
+                val agyParts = ModelVariantGroups.splitAgyEffortVariant(queued.model)
+                if (agyParts != null) modelLabel(agyParts.base + agyParts.window) to agyParts.effort
+                else modelLabel(queued.model) to null
+            }
+            else -> modelLabel(queued.model) to null
+        }
+        val rawModel = if (queued.model == LAUNCHER_DEFAULT_MODEL_ID) defaultModelName else rowModel
+        val effort = ModelPanel.normalizeEffort(queued.effort) ?: variantEffort
+        val model = ModelVariantGroups.pillDisplayName(rawModel, effort, eng)
+        return PillSetup(eng, providerName(own, launchers.orEmpty()), model, effort)
     }
 
     /** A message refused because the switch it was to carry out first could not be (409 with a `switch_*` code): the switch is dropped. */

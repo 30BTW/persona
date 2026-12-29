@@ -156,7 +156,7 @@ func (s *Service) dropQueuedChatReplies(ctx context.Context, feed string, before
 	for to, q := range b.st.Queue {
 		kept := q[:0:0]
 		for i, m := range q {
-			if m.Tool == chatReplyTool && !(i == 0 && b.draining[to]) && chatReplyMatchesDrop(m, feed, before) {
+			if m.Tool == chatReplyTool && !(i == 0 && b.sending.Sending(to)) && chatReplyMatchesDrop(m, feed, before) {
 				changed = true
 				continue
 			}
@@ -872,7 +872,7 @@ func (s *Service) mergeChatReply(to string, c *chatReply, batch []string, loc *t
 	q := b.st.Queue[to]
 	for i := range q {
 		old := q[i].Chat
-		if q[i].Tool != chatReplyTool || old == nil || old.Thread != c.Thread || i == 0 && b.draining[to] {
+		if q[i].Tool != chatReplyTool || old == nil || old.Thread != c.Thread || i == 0 && b.sending.Sending(to) {
 			continue
 		}
 		m := *c
@@ -910,7 +910,7 @@ func (s *Service) chatReplyGoing(to, thread string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	q := b.st.Queue[to]
-	return len(q) > 0 && b.draining[to] && q[0].Tool == chatReplyTool && q[0].Chat != nil && q[0].Chat.Thread == thread
+	return len(q) > 0 && b.sending.Sending(to) && q[0].Tool == chatReplyTool && q[0].Chat != nil && q[0].Chat.Thread == thread
 }
 
 // chatReplyDelivered: a chat_reply went into conversation to; the next one about that chat waits chatReplyGap. Its

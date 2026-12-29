@@ -516,6 +516,23 @@ func (w *writes) do(id string, run func() (CallResult, error)) (CallResult, erro
 	cur := &write{done: make(chan struct{})}
 	w.runs[id] = cur
 	w.mu.Unlock()
+
+	completed := false
+	defer func() {
+		if completed {
+			return
+		}
+		cur.err = errors.New("action panicked")
+		w.mu.Lock()
+		w.order = append(w.order, id)
+		if len(w.order) > doneMost {
+			delete(w.runs, w.order[0])
+			w.order = w.order[1:]
+		}
+		w.mu.Unlock()
+		close(cur.done)
+	}()
+
 	cur.res, cur.err = run()
 	// Count the write toward doneMost only once it finished, so a write still running is never forgotten.
 	w.mu.Lock()
@@ -525,6 +542,7 @@ func (w *writes) do(id string, run func() (CallResult, error)) (CallResult, erro
 		w.order = w.order[1:]
 	}
 	w.mu.Unlock()
+	completed = true
 	close(cur.done)
 	return cur.res, cur.err
 }

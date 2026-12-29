@@ -137,6 +137,7 @@ export function InboxBar({ entries, chosen, onPick, grouping, groupable, onGroup
         tabIndex={on ? 0 : -1}
         // the count is part of the name ("Needs you, 12"); the badge itself is not read twice
         aria-label={n > 0 ? t("inbox-inboxlist.bar_count", { name, count: n }) : undefined}
+        elementtiming={i === 0 ? "persona-inbox-bar" : undefined}
         data-bar-choice={e.id}
         onClick={() => onPick(e.id)}
         onKeyDown={(ev) => {

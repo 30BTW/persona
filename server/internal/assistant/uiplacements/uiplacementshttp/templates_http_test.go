@@ -125,7 +125,7 @@ func TestTemplateModeOfExistingData(t *testing.T) {
 			// Accepting the whole recommendation took it to be hidden, unlike what Web released.
 			closeEntry := w.UIPlacementTarget{Scope: "global", RegionID: "core/conversation.header-overflow", ID: "core/conversation.close"}
 			state := f.get(webView)
-			f.patch(state, adoptLeaves(state, closeEntry, w.UIPlacementLeafBinding))
+			f.patch(state, adoptLeaves(state, closeEntry, w.UIPlacementLeafBinding, w.UIPlacementLeafVisibility))
 		}, w.UIPlacementTemplateCustom, true},
 		{"one changed control", func(f *templateFixture) {
 			state := f.get(webView)

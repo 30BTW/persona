@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
@@ -1229,7 +1230,7 @@ func (s *Service) executionOffer(ctx context.Context, todo Todo) *assistantwire.
 	}
 	return permconfirm.BuildExecutionOffer(preview, pred.agent.SessionID, pred.agent.LinkedAt, scope)
 }
-func (s *Service) checkExecutionMode(ctx context.Context, todo Todo, ask *acceptAsk, index int) (context.Context, error) {
+func (s *Service) checkExecutionMode(ctx context.Context, todo Todo, ask *acceptance.Ask, index int) (context.Context, error) {
 	var grants bool
 	var offer *assistantwire.TodoExecutionPermission
 	if index >= 0 {

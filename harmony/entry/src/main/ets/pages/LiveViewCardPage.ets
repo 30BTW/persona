@@ -1,4 +1,6 @@
 import type { common } from '@kit.AbilityKit';
+import { fleetItemActionButtons } from '../core/FleetLiveState';
+import type { FleetActionButtons, FleetItem, FleetItemKind } from '../core/FleetLiveState';
 import { Colors } from '../design/Colors';
 import { Strings, tr } from '../design/Strings';
 import { Tokens } from '../design/Tokens';
@@ -21,6 +23,16 @@ struct LiveViewCardPage {
   @Local unread: string = '0';
   @Local item0: string = '';
   @Local item1: string = '';
+  @Local itemKind0: string = '';
+  @Local itemKind1: string = '';
+  @Local itemAction0: string = '';
+  @Local itemAction1: string = '';
+  @Local itemAllowBlocked0: string = '';
+  @Local itemAllowBlocked1: string = '';
+  @Local itemInteraction0: string = '';
+  @Local itemInteraction1: string = '';
+  @Local itemCreatedAt0: string = '';
+  @Local itemCreatedAt1: string = '';
   @Local topic: string = '';
   @Local status: string = '';
   @Local total: string = '0';
@@ -46,6 +58,16 @@ struct LiveViewCardPage {
       this.unread = readStorageString(storage, 'unread', '0');
       this.item0 = readStorageString(storage, 'item0', '');
       this.item1 = readStorageString(storage, 'item1', '');
+      this.itemKind0 = readStorageString(storage, 'itemKind0', '');
+      this.itemKind1 = readStorageString(storage, 'itemKind1', '');
+      this.itemAction0 = readStorageString(storage, 'itemAction0', '');
+      this.itemAction1 = readStorageString(storage, 'itemAction1', '');
+      this.itemAllowBlocked0 = readStorageString(storage, 'itemAllowBlocked0', '');
+      this.itemAllowBlocked1 = readStorageString(storage, 'itemAllowBlocked1', '');
+      this.itemInteraction0 = readStorageString(storage, 'itemInteraction0', '');
+      this.itemInteraction1 = readStorageString(storage, 'itemInteraction1', '');
+      this.itemCreatedAt0 = readStorageString(storage, 'itemCreatedAt0', '');
+      this.itemCreatedAt1 = readStorageString(storage, 'itemCreatedAt1', '');
       this.topic = readStorageString(storage, 'topic', '');
       this.status = readStorageString(storage, 'status', '');
       this.total = readStorageString(storage, 'total', '0');
@@ -156,6 +178,116 @@ struct LiveViewCardPage {
     .borderRadius(Tokens.radiusControl)
     .backgroundColor(accentBg)
     .margin({ right: Tokens.spaceXs, bottom: Tokens.fine })
+  }
+
+  private resolvedFleetItemAction(
+    kind: string,
+    interaction: string,
+    createdAt: string,
+    allowBlocked: string,
+    storedAction: string
+  ): FleetActionButtons {
+    const normalizedKind: FleetItemKind =
+      kind === 'permission' || kind === 'plan' || kind === 'question' ||
+      kind === 'screen' || kind === 'working' || kind === 'unread'
+        ? kind as FleetItemKind
+        : 'screen';
+    const expectedUnblockedAction: FleetActionButtons =
+      normalizedKind === 'permission'
+        ? 'permissionAllowDeny'
+        : normalizedKind === 'plan'
+          ? 'planViewApprove'
+          : null;
+    const explicitlyUnblocked = (allowBlocked === '0' || allowBlocked === 'false') &&
+      expectedUnblockedAction !== null &&
+      storedAction === expectedUnblockedAction;
+    const blocked = !explicitlyUnblocked;
+    const projected: FleetItem = {
+      id: '',
+      title: '',
+      place: '',
+      kind: normalizedKind,
+      detail: '',
+      interaction: interaction,
+      interactionCreatedAt: createdAt,
+      allowBlocked: blocked,
+      since: 0,
+      background: false,
+      progress: undefined
+    };
+    const resolved = fleetItemActionButtons(projected);
+    if (blocked && (resolved === 'permissionAllowDeny' || resolved === 'planViewApprove')) {
+      return normalizedKind === 'permission' ? 'permissionDenyOnly' : null;
+    }
+    return resolved;
+  }
+
+  private fleetItemNeedsCardReview(kind: string, allowBlocked: string, storedAction: string): boolean {
+    const explicitlyBlocked = allowBlocked === '1' || allowBlocked === 'true' || storedAction === 'permissionDenyOnly';
+    return explicitlyBlocked && (kind === 'permission' || kind === 'plan');
+  }
+
+  @Builder
+  private fleetActionBadge(label: string, accentText: ResourceColor, accentBg: ResourceColor) {
+    Text(label)
+      .fontSize(Tokens.typeSize('badge'))
+      .minFontScale(Tokens.typeMinScale('badge'))
+      .maxFontScale(Tokens.typeMaxScale('badge'))
+      .fontWeight(FontWeight.Medium)
+      .fontColor(accentText)
+      .padding({ left: Tokens.spaceXs, right: Tokens.spaceXs, top: Tokens.hairline, bottom: Tokens.hairline })
+      .borderRadius(Tokens.radiusBadge)
+      .backgroundColor(accentBg)
+      .maxLines(1)
+  }
+
+  @Builder
+  private fleetItemRow(
+    text: string,
+    kind: string,
+    interaction: string,
+    createdAt: string,
+    allowBlocked: string,
+    storedAction: string,
+    primary: boolean
+  ) {
+    Column({ space: Tokens.hairline }) {
+      Text(text)
+        .fontSize(Tokens.typeSize(primary ? 'caption' : 'label'))
+        .minFontScale(Tokens.typeMinScale(primary ? 'caption' : 'label'))
+        .maxFontScale(Tokens.typeMaxScale(primary ? 'caption' : 'label'))
+        .fontWeight(primary ? FontWeight.Medium : FontWeight.Regular)
+        .fontColor(primary ? this.primaryTextColor() : Colors.secondary)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+
+      if (this.resolvedFleetItemAction(kind, interaction, createdAt, allowBlocked, storedAction) === 'permissionAllowDeny') {
+        Row({ space: Tokens.fine }) {
+          this.fleetActionBadge(tr('allow'), Colors.positive, Colors.positiveWash)
+          this.fleetActionBadge(tr('deny'), Colors.danger, Colors.dangerWash)
+        }
+        .width('100%')
+      } else if (this.resolvedFleetItemAction(kind, interaction, createdAt, allowBlocked, storedAction) === 'permissionDenyOnly') {
+        Row({ space: Tokens.fine }) {
+          this.fleetActionBadge(tr('deny'), Colors.danger, Colors.dangerWash)
+          this.fleetActionBadge(tr('interaction_open_to_review'), Colors.action, Colors.accentWell)
+        }
+        .width('100%')
+      } else if (this.resolvedFleetItemAction(kind, interaction, createdAt, allowBlocked, storedAction) === 'planViewApprove') {
+        Row({ space: Tokens.fine }) {
+          this.fleetActionBadge(tr('approve'), Colors.positive, Colors.positiveWash)
+        }
+        .width('100%')
+      } else if (this.fleetItemNeedsCardReview(kind, allowBlocked, storedAction)) {
+        Row({ space: Tokens.fine }) {
+          this.fleetActionBadge(tr('interaction_open_to_review'), Colors.action, Colors.accentWell)
+        }
+        .width('100%')
+      }
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
   }
 
   build() {
@@ -302,15 +434,15 @@ struct LiveViewCardPage {
         .width('100%')
 
         if (this.item0) {
-          Text(this.item0)
-            .fontSize(Tokens.typeSize('caption'))
-            .minFontScale(Tokens.typeMinScale('caption'))
-            .maxFontScale(Tokens.typeMaxScale('caption'))
-            .fontWeight(FontWeight.Medium)
-            .fontColor(this.primaryTextColor())
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
+          this.fleetItemRow(
+            this.item0,
+            this.itemKind0,
+            this.itemInteraction0,
+            this.itemCreatedAt0,
+            this.itemAllowBlocked0,
+            this.itemAction0,
+            true
+          )
         } else if (this.subtitle) {
           Text(this.subtitle)
             .fontSize(Tokens.typeSize('caption'))
@@ -323,14 +455,15 @@ struct LiveViewCardPage {
         }
 
         if (this.item1) {
-          Text(this.item1)
-            .fontSize(Tokens.typeSize('label'))
-            .minFontScale(Tokens.typeMinScale('label'))
-            .maxFontScale(Tokens.typeMaxScale('label'))
-            .fontColor(Colors.secondary)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
+          this.fleetItemRow(
+            this.item1,
+            this.itemKind1,
+            this.itemInteraction1,
+            this.itemCreatedAt1,
+            this.itemAllowBlocked1,
+            this.itemAction1,
+            false
+          )
         }
       }
     }

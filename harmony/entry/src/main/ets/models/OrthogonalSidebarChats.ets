@@ -5,7 +5,7 @@ import {
   AllChatGroup,
   allAssistantChatGroups,
   assistantChatSource,
-  assistantChatState,
+  visibleSidebarRecents,
   ScheduledChatOrigins,
   SidebarChats
 } from './AssistantRecentChats';
@@ -49,7 +49,8 @@ export function orthogonalSidebarChats(
   manager: string,
   order: readonly string[] = [],
   runningIds?: ReadonlySet<string>,
-  groupedIds?: ReadonlySet<string>
+  groupedIds?: ReadonlySet<string>,
+  limit?: number
 ): SidebarChats {
   const result = new SidebarChats();
   const background = Wire.text(options, 'background_supervisor');
@@ -83,10 +84,7 @@ export function orthogonalSidebarChats(
     }
   }
   const ordered = sortByConversationOrder(newestFirst(result.recent), order, (row: ResourceRow): string => row.session || row.id);
-  result.recent = runningIds ? ordered.filter((row: ResourceRow, index: number) => {
-    const state = assistantChatState(row);
-    return index < 5 || runningIds.has(row.session || row.id) || state === 'working' || state === 'running';
-  }) : ordered.slice(0, 5);
+  result.recent = visibleSidebarRecents(ordered, runningIds, limit);
   return result;
 }
 

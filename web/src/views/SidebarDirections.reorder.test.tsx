@@ -226,6 +226,23 @@ describe("SidebarDirectionsSection direct drag-and-drop reordering", () => {
     expect(host.querySelector("[data-direction-drop-line]")).toBeNull();
   });
 
+  it("does not leave a row stuck dimmed when a capture-phase dragstart listener prevents the native drag", () => {
+    const onReorder = vi.fn();
+    renderControlled({ onReorder });
+    const itemA = host.querySelector<HTMLElement>('[data-direction-drag-item="lead-a"]')!;
+    const handleA = host.querySelector<HTMLElement>('[data-direction-drag-handle="lead-a"]')!;
+    const cancelDrag = (e: Event) => { e.preventDefault(); };
+    window.addEventListener("dragstart", cancelDrag, { capture: true });
+    try {
+      act(() => { handleA.dispatchEvent(dragEvent("dragstart")); });
+    } finally {
+      window.removeEventListener("dragstart", cancelDrag, { capture: true });
+    }
+    expect(itemA.hasAttribute("data-direction-dragging")).toBe(false);
+    expect(itemA.className).not.toContain("opacity-50");
+    expect(onReorder).not.toHaveBeenCalled();
+  });
+
   it("preserves normal row click and chevron disclosure, and ignores dragging inside expanded sub-todo rows", async () => {
     const onReorder = vi.fn();
     const onClickRow = vi.fn();

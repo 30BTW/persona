@@ -40,6 +40,7 @@ const MaxOwnerRunes = 500
 var (
 	fenceRe      = regexp.MustCompile("(?s)```.*?(```|$)")
 	urlRe        = regexp.MustCompile(`(?i)\b(?:https?://|file://|www\.)[^\s<>"'）)】]+`)
+	httpURLRe    = regexp.MustCompile(`(?i)\b(?:https?://|www\.)[^\s<>"'）)】]+`)
 	emailRe      = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
 	dateRe       = regexp.MustCompile(`[0-9０-９]{4}[-/.年][0-9０-９]{1,2}[-/.月][0-9０-９]{1,2}日?`)
 	phoneRe      = regexp.MustCompile(`\+?[0-9０-９][0-9０-９ \-]{6,}[0-9０-９]`)
@@ -354,7 +355,8 @@ func (s *Scrubber) scrub(in string, numbers *regexp.Regexp) string {
 		return ""
 	}
 	segs := []scrubSegment{{text: in}}
-	segs = replaceRegexpSegments(segs, urlRe, s.ph.Link)
+	segs = replaceHTTPURLSegments(segs, s.ph.Link)
+	segs = replaceFileURLSegments(segs, s.ph.Link)
 	segs = replaceHostPathSegments(segs, s.ph.Path)
 	segs = replaceRegexpSegments(segs, emailRe, s.ph.Email)
 	segs = replaceRegexpSegments(segs, mentionRe, "@"+s.ph.Person)
@@ -566,11 +568,13 @@ func matchHostPathAt(s string, pos int) (int, bool) {
 	case s[pos] == '%' && len(s)-pos >= len(userProfilePrefix) && strings.EqualFold(s[pos:pos+len(userProfilePrefix)], userProfilePrefix):
 		return consumeHostPath(s, pos+len(userProfilePrefix)), true
 	case s[pos] == '\\' && pos+1 < len(s) && s[pos+1] == '\\':
+		if pos+3 < len(s) && (s[pos+2] == '?' || s[pos+2] == '.') && s[pos+3] == '\\' {
+			if end, ok := consumeDevicePath(s, pos+4); ok {
+				return end, true
+			}
+		}
 		if pos+2 < len(s) && isHostPathByte(s[pos+2]) && hasPathSeparatorBeforeTerminator(s, pos+2, '\\') {
 			return consumeHostPath(s, pos+2), true
-		}
-		if pos+3 < len(s) && (s[pos+2] == '?' || s[pos+2] == '.') && s[pos+3] == '\\' {
-			return consumeHostPath(s, pos+4), true
 		}
 	case s[pos] == '\\' && len(s)-pos >= len(windowsUsersPrefix) && strings.EqualFold(s[pos:pos+len(windowsUsersPrefix)], windowsUsersPrefix):
 		return consumeHostPath(s, pos+len(windowsUsersPrefix)), true
@@ -578,6 +582,135 @@ func matchHostPathAt(s string, pos int) (int, bool) {
 		return consumeHostPath(s, pos+3), true
 	}
 	return pos, false
+}
+
+// consumeDevicePath consumes a Windows device-prefixed path after the leading \\?\ or \\.\ marker: a drive
+// prefix (C:\ or C:/), a UNC share (UNC\server\share), or another device name such as pipe\name.
+func consumeDevicePath(s string, j int) (int, bool) {
+	if len(s)-j >= 4 && strings.EqualFold(s[j:j+4], `UNC\`) {
+		return consumeHostPath(s, j+4), true
+	}
+	if len(s)-j >= 2 && isASCIILetterByte(s[j]) && s[j+1] == ':' {
+		if len(s)-j >= 3 && (s[j+2] == '\\' || s[j+2] == '/') {
+			return consumeHostPath(s, j+3), true
+		}
+		return consumeHostPath(s, j+2), true
+	}
+	if j < len(s) && isHostPathByte(s[j]) {
+		return consumeHostPath(s, j), true
+	}
+	return j, false
+}
+
+// replaceHTTPURLSegments replaces HTTP and www links in unprotected segments with a placeholder. A link whose match
+// embeds a file:// URL consumes the same spaced path continuation as a standalone file URL, so a nested file path with
+// spaces is scrubbed as one link and never leaks its tail.
+func replaceHTTPURLSegments(segs []scrubSegment, with string) []scrubSegment {
+	var out []scrubSegment
+	for _, seg := range segs {
+		if seg.protected || seg.text == "" {
+			out = append(out, seg)
+			continue
+		}
+		s := seg.text
+		copied := 0
+		for _, m := range httpURLRe.FindAllStringIndex(s, -1) {
+			start, end := m[0], m[1]
+			if start < copied {
+				continue
+			}
+			if containsFileURL(s[start:end]) {
+				end = consumeFileURL(s, end)
+			}
+			if start > copied {
+				out = append(out, scrubSegment{text: s[copied:start]})
+			}
+			out = append(out, scrubSegment{text: with, protected: true})
+			copied = end
+		}
+		if copied < len(s) {
+			out = append(out, scrubSegment{text: s[copied:]})
+		}
+	}
+	return out
+}
+
+// containsFileURL says whether token embeds a file:// URL on a word boundary.
+func containsFileURL(token string) bool {
+	for i := 0; i < len(token); i++ {
+		if matchFileURLAt(token, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// replaceFileURLSegments replaces file:// URLs with a placeholder, allowing the same safe horizontal-space path
+// continuation as host paths so a URL with spaces in a directory name is scrubbed whole without crossing lines or
+// swallowing following ordinary words.
+func replaceFileURLSegments(segs []scrubSegment, with string) []scrubSegment {
+	var out []scrubSegment
+	for _, seg := range segs {
+		if seg.protected || seg.text == "" {
+			out = append(out, seg)
+			continue
+		}
+		s := seg.text
+		copied := 0
+		for i := 0; i < len(s); {
+			if !matchFileURLAt(s, i) {
+				i++
+				continue
+			}
+			end := consumeFileURL(s, i+len("file://"))
+			if i > copied {
+				out = append(out, scrubSegment{text: s[copied:i]})
+			}
+			out = append(out, scrubSegment{text: with, protected: true})
+			copied = end
+			i = end
+		}
+		if copied < len(s) {
+			out = append(out, scrubSegment{text: s[copied:]})
+		}
+	}
+	return out
+}
+
+func matchFileURLAt(s string, pos int) bool {
+	const scheme = "file://"
+	if len(s)-pos < len(scheme) || !strings.EqualFold(s[pos:pos+len(scheme)], scheme) {
+		return false
+	}
+	if pos > 0 {
+		if prev, _ := utf8.DecodeLastRuneInString(s[:pos]); prev < utf8.RuneSelf && isASCIIWordByte(byte(prev)) {
+			return false
+		}
+	}
+	return true
+}
+
+func consumeFileURL(s string, j int) int {
+	end := j
+	for j < len(s) {
+		r, size := utf8.DecodeRuneInString(s[j:])
+		if unicode.IsSpace(r) || strings.ContainsRune("<>\"'）)】", r) {
+			if r == ' ' || r == '\t' {
+				k := j
+				for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
+					k++
+				}
+				if k < len(s) && continuesHostPath(s[k:]) {
+					j = k
+					continue
+				}
+			}
+			break
+		}
+		j += size
+		end = j
+	}
+	return end
 }
 
 func consumeHostPath(s string, j int) int {
@@ -603,9 +736,16 @@ func consumeHostPath(s string, j int) int {
 	return end
 }
 
+// slashPhrases are ordinary English slash phrases and connectors that are not path continuations.
+var slashPhrases = map[string]bool{
+	"and/or": true, "or/and": true, "yes/no": true, "true/false": true, "on/off": true, "in/out": true,
+	"up/down": true, "he/she": true, "his/her": true, "her/his": true, "him/her": true, "she/he": true,
+	"s/he": true, "w/o": true, "n/a": true, "i/o": true, "either/or": true, "neither/nor": true,
+}
+
 // continuesHostPath says whether the token after horizontal whitespace is still part of a path with spaces: it
-// contains a path separator, or is a final file name with a plain extension. Ordinary words after a path
-// ("Please", "Next Monday") and any newline end the path.
+// contains a path separator and is not a common English slash phrase, or is a final file name with a plain extension.
+// Ordinary words after a path ("Please", "Next Monday") and any newline end the path.
 func continuesHostPath(rest string) bool {
 	end := 0
 	sep := false
@@ -622,10 +762,23 @@ func continuesHostPath(rest string) bool {
 	if end == 0 {
 		return false
 	}
-	if sep {
+	token := rest[:end]
+	if token[0] == '/' || token[0] == '\\' {
+		return false
+	}
+	// A real path continuation never contains a URL scheme separator, so a separate URL after a space ends the path.
+	if strings.Contains(token, "://") {
+		return false
+	}
+	if sep && !slashPhrases[strings.ToLower(token)] {
 		return true
 	}
-	token := rest[:end]
+	return hasPlainExtension(token)
+}
+
+// hasPlainExtension says whether token ends with a plain lowercase or numeric file extension (for example .txt or
+// .7z), not sentence punctuation such as "Please.".
+func hasPlainExtension(token string) bool {
 	dot := strings.LastIndexByte(token, '.')
 	if dot <= 0 || dot == len(token)-1 || len(token)-dot-1 > 8 {
 		return false

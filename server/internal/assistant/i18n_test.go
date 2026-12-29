@@ -28,7 +28,7 @@ func TestLangFollowsHello(t *testing.T) {
 	if got := s.lang(ctx); got != i18n.Ja {
 		t.Fatalf("ja: %q", got)
 	}
-	if got := s.inbox.mutedReason("dev"); got != "ミュート中：dev" {
+	if got := s.inbox.MutedReasonText("dev"); got != "ミュート中：dev" {
 		t.Fatalf("muted = %q", got)
 	}
 	f.mu.Lock()

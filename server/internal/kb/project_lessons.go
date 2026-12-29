@@ -172,6 +172,13 @@ func (e *Engine) UpdateProjectLessons(slug string, plan func(ProjectLessons) ([]
 	if s.readOnly {
 		return nil, ErrReadOnly
 	}
+	memoryChanged := false
+	// Registered before the unlock defers so the observer runs after both locks are released.
+	defer func() {
+		if memoryChanged {
+			s.notify(KindProject, slug, "memory")
+		}
+	}()
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
 	if err := s.checkProjectDetailWrite(slug, "project lessons"); err != nil {
@@ -227,6 +234,7 @@ func (e *Engine) UpdateProjectLessons(slug string, plan func(ProjectLessons) ([]
 	if err := appendProjectMemoryFile(s.path(KindProject, slug, "memory.jsonl"), payload.Bytes()); err != nil {
 		return nil, err
 	}
+	memoryChanged = true
 	return records, nil
 }
 

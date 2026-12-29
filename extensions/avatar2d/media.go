@@ -98,6 +98,7 @@ type session struct {
 	stats     *counters
 	started   time.Time
 	swaps     chan change
+	swapMu    sync.Mutex // serializes replacing a pending appearance switch
 	limiter   *rate.Limiter
 	// the CPU estimate when it was over the budget at launch
 	overBudget float64
@@ -194,6 +195,29 @@ func (s *session) interrupt(d lk.RpcInvocationData) (string, error) {
 	s.metrics.clears.Add(1)
 	s.mu.Unlock()
 	return "", nil
+}
+
+// queueSwap hands the media loop the latest appearance switch, replacing an
+// older pending one so a session that has not drawn a frame between two
+// switches still lands on the active pack.
+func (s *session) queueSwap(ch change) bool {
+	s.swapMu.Lock()
+	defer s.swapMu.Unlock()
+	select {
+	case s.swaps <- ch:
+		return true
+	default:
+	}
+	select {
+	case <-s.swaps:
+	default:
+	}
+	select {
+	case s.swaps <- ch:
+		return true
+	default:
+		return false
+	}
 }
 
 // push queues commands for the media loop: anchored ones at the end of the

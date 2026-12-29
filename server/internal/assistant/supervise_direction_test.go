@@ -113,7 +113,7 @@ func TestPlanningLeadReceivesItsCardsWithoutMain(t *testing.T) {
 			}
 			s.fleet.mu.Lock()
 			p := s.fleet.interactions[ix.ID]
-			ok := p != nil && p.route != nil && p.route.at() == "lead1" && len(p.route.ladder) == 1
+			ok := p != nil && p.route != nil && p.route.IsRung("lead1") && p.route.Len() == 1
 			s.fleet.mu.Unlock()
 			if !ok {
 				t.Fatal("the card can silently hand worker supervision to main")

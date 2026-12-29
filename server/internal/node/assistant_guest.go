@@ -481,13 +481,6 @@ func (n *Node) findGuestRoomSession(roomID string) string {
 	return nodeassistant.W122GuestFindRoomSession(w122GuestDeps{n: n}, roomID)
 }
 
-// guestMCPAndTools are a guest conversation's process flags: Persona's MCP server alone, told it is a guest's, and
-// only its tools allowed. Meeting rooms expose WebSearch by default and add WebFetch only when the hub
-// explicitly requests web_read=true; ordinary guests always keep --tools empty, and local shell, file, edit,
-// agent, and skill tools always remain stripped.
-func (n *Node) guestMCPAndTools(id, kind string, tools []string, webRead bool, legacyMCP bool) []string {
-	return nodekit.GuestMCPFlags(n.bin, nodekit.AssistantMCPEnv(id, n.dir), kind, meetingGuestDefaultBuiltinTools, meetingGuestWebReadBuiltinTools, tools, webRead, kind == guestMeeting, legacyMCP)
-}
 func (n *Node) logVisitorWithoutIsolation(id, runtime string) {
 	n.logf("%s", nodekit.VisitorUnisolatedLog(id, runtime))
 }

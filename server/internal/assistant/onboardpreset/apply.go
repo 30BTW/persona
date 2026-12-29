@@ -68,6 +68,66 @@ func Apply(ctx context.Context, store Store, request assistantwire.OnboardPreset
 	return response, nil
 }
 
+// ConditionalStore never falls back to Store.Put. EditConditional reads one
+// profile snapshot, gives decide the requested values (including unset), and
+// checks the profile and feature revisions together with the returned writes.
+// An empty list checks the revisions without writing. Only a proven stale
+// revision returns false, nil, so a write with an unknown outcome is not retried.
+// CheckConditional probes availability without making any writes.
+type ConditionalStore interface {
+	CheckConditional(context.Context) error
+	EditConditional(ctx context.Context, keys []assistantwire.OnboardPresetKey,
+		decide func(map[assistantwire.OnboardPresetKey]assistantwire.OnboardPresetValue) []assistantwire.OnboardPresetSetting) (bool, error)
+}
+
+const conditionalAttempts = 8
+
+func applyConditional(ctx context.Context, store ConditionalStore, request assistantwire.OnboardPresetConditionalRequest) (assistantwire.OnboardPresetConditionalResponse, []assistantwire.OnboardPresetConflict, error) {
+	if err := validateConditionalChanges(request.Changes); err != nil {
+		return assistantwire.OnboardPresetConditionalResponse{}, nil, err
+	}
+	keys := make([]assistantwire.OnboardPresetKey, 0, len(request.Changes))
+	for _, change := range request.Changes {
+		keys = append(keys, change.Key)
+	}
+	for range conditionalAttempts {
+		var conflicts []assistantwire.OnboardPresetConflict
+		undo := make([]assistantwire.OnboardPresetChange, 0, len(keys))
+		matched, err := store.EditConditional(ctx, keys, func(current map[assistantwire.OnboardPresetKey]assistantwire.OnboardPresetValue) []assistantwire.OnboardPresetSetting {
+			var writes []assistantwire.OnboardPresetSetting
+			for _, change := range request.Changes {
+				actual := current[change.Key]
+				if actual != change.Before {
+					conflicts = append(conflicts, assistantwire.OnboardPresetConflict{Key: change.Key, Expected: change.Before, Actual: actual})
+				} else if actual != change.After {
+					writes = append(writes, assistantwire.OnboardPresetSetting{Key: change.Key, Value: change.After})
+					undo = append(undo, assistantwire.OnboardPresetChange{Key: change.Key, Before: change.After, After: actual})
+				}
+			}
+			if len(conflicts) > 0 {
+				return nil
+			}
+			return writes
+		})
+		if err != nil {
+			return assistantwire.OnboardPresetConditionalResponse{}, nil, err
+		}
+		if !matched {
+			// An unrelated edit can move the revision. Only report a conflict
+			// if the requested fields differ in the newly checked snapshot.
+			continue
+		}
+		if len(conflicts) > 0 {
+			return assistantwire.OnboardPresetConditionalResponse{}, conflicts, nil
+		}
+		return assistantwire.OnboardPresetConditionalResponse{
+			Applied: len(undo) > 0,
+			Undo:    assistantwire.OnboardPresetConditionalRequest{Changes: undo},
+		}, nil, nil
+	}
+	return assistantwire.OnboardPresetConditionalResponse{}, nil, ErrUnavailable
+}
+
 func available(ctx context.Context, store Store) error {
 	if store == nil {
 		return ErrUnavailable

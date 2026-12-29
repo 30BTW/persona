@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -84,18 +86,15 @@ func TestTodoBoardPendingDecisionsFencePersistedRoundPostgres(t *testing.T) {
 	e, st := topologyPostgres(t)
 	id := e.create("Choose a release date").ID
 	at := e.s.todoViewNow().UTC().Add(-time.Minute)
-	ask := &acceptAsk{Conclusion: true, Outcome: outcomeDecide, AskedAt: at, Reason: "When should we ship?",
+	ask := &acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, AskedAt: at, Reason: "When should we ship?",
 		Options: []DecisionOption{{Label: "Friday"}, {Label: "Monday"}}}
 	e.s.todos.mu.Lock()
 	e.s.todos.todos[id].Supervision = &Supervision{State: reviewNeedsUser}
 	e.s.todos.mu.Unlock()
-	e.s.accept.mu.Lock()
-	if !e.s.loadAcceptLocked(t.Context()) {
-		e.s.accept.mu.Unlock()
+	if !e.s.accept.Ready(context.Background()) {
 		t.Fatal("load acceptance book")
 	}
-	e.s.accept.asks[id] = ask
-	e.s.accept.mu.Unlock()
+	acceptancetest.Put(e.s.accept, id, *ask)
 
 	record := db.TodoStateRecord{Lifecycle: "open", ExecutionState: "waiting_owner", CanWait: new(bool), AskID: projection.DecisionAskID(at)}
 	storeTodoViewState(t, st.DB, id, record)

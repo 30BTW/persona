@@ -311,10 +311,30 @@ export const register: Register = on => {
         }
 
         const startedAt = await io.now().catch(() => now)
+        if (entry.cancelled || isToolCompleted(preToolCache, toolUseId)) {
+          return passthrough()
+        }
+        if (coreHasDecision) {
+          return coreResult
+        }
         let connected = false
         let disconnectStartedAt: number | undefined
         while (!entry.cancelled) {
           const currentNow = await io.now().catch(() => startedAt)
+          if (entry.cancelled || isToolCompleted(preToolCache, toolUseId)) {
+            return passthrough()
+          }
+          if (coreHasDecision) {
+            if (connected) {
+              void io.done(entry.sock, {
+                session_id: sessionId,
+                req_id: reqId,
+                ...(toolUseId !== '' ? { tool_use_id: toolUseId } : {}),
+                reason: 'local_hook',
+              })
+            }
+            return coreResult
+          }
           if (!connected && (permissionAuth?.session !== sessionId ||
             (elicitation && !permissionAuth.elicitation) ||
             currentNow - permissionAuth.authorizedAt >= AUTH_GRACE_MS)) return passthrough()
@@ -405,7 +425,10 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     observed = undefined
+    const previousWake = wakePoll
+    wakePoll = undefined
     const mine = ++loop
+    void previousWake?.()
     void run(
       $,
       () => mine === loop,
@@ -416,7 +439,10 @@ export const register: Register = on => {
       session => observed?.session === session ? observed.effort : undefined,
       () => classicHooks.passedOver,
       wake => {
-        wakePoll = wake
+        if (mine === loop) wakePoll = wake
+      },
+      wake => {
+        if (wakePoll === wake) wakePoll = undefined
       },
       async (session, update) => {
         const sessionModel = update.model !== undefined ? await $.session.model().catch(() => undefined) : undefined
@@ -469,7 +495,9 @@ export const register: Register = on => {
       // aborting the request from the plugin is not available; the server-side release is the
       // deterministic path.
       loop++
-      void wakePoll?.()
+      const wake = wakePoll
+      wakePoll = undefined
+      void wake?.()
     }
     return next(e)
   })
@@ -602,6 +630,7 @@ async function run(
   observedEffort: (session: string) => StepEffort | undefined,
   classicPassedOver: () => boolean,
   setWakePoll: (wake: () => Promise<void>) => void,
+  clearWakePoll: (wake: () => Promise<void>) => void,
   onSettings: (session: string, update: SettingsUpdate) => Promise<void>,
   updatePermissionAuth: (sock: string, session: string, answer: PollAnswer, now: number | undefined) => void,
 ): Promise<void> {
@@ -677,19 +706,25 @@ async function run(
     for (const m of answer.messages) await deliver($, sock, session, m)
     if (fresh && waitMs === POLL_WAIT_MS && answer.retryMs > 0) await sleep($, answer.retryMs)
   }
-  setWakePoll(() => {
+  if (!current()) return
+  const myWake = () => {
     // A response from the previous hook state can still carry messages, but its authorization is stale.
     wakeRevision++
     return poll(1).catch(() => {})
-  })
-  while (current()) {
-    try {
-      await poll(POLL_WAIT_MS)
-    } catch {
-      if (!current()) return
-      backoff = nextBackoff(backoff)
-      await sleep($, backoff)
+  }
+  setWakePoll(myWake)
+  try {
+    while (current()) {
+      try {
+        await poll(POLL_WAIT_MS)
+      } catch {
+        if (!current()) return
+        backoff = nextBackoff(backoff)
+        await sleep($, backoff)
+      }
     }
+  } finally {
+    clearWakePoll(myWake)
   }
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -368,7 +369,7 @@ func ruleOwnAnswer(row db.TodoDecisionRow, passed map[string]ruleEscalation, dec
 		return !up || e.question
 	case db.DecisionManual:
 		why, chosen := decided[row.ID]
-		return chosen && !neverDefault(why)
+		return chosen && !acceptance.NeverDefault(why)
 	}
 	return false
 }
@@ -668,8 +669,8 @@ func (s *Service) planWithSuggestion(ctx context.Context, p *TaskPlan, l i18n.La
 
 // askSuggestion is the suggestion on task id's decision a: one of its options is the go-ahead the owner gave
 // ruleSuggestAfter times for this directory. Never for a decision that cannot be undone or that others will see.
-func (s *Service) askSuggestion(ctx context.Context, id string, a *acceptAsk, l i18n.Lang) *proto.RuleSuggestion {
-	if !decideAsk(a) || neverDefault(a.WhyOwner) || a.Response != "" {
+func (s *Service) askSuggestion(ctx context.Context, id string, a *acceptance.Ask, l i18n.Lang) *proto.RuleSuggestion {
+	if !a.IsDecision() || acceptance.NeverDefault(a.WhyOwner) || a.Response != "" {
 		return nil
 	}
 	for _, o := range a.Options {

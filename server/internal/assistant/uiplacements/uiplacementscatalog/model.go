@@ -428,6 +428,7 @@ func allRegionDecls() []regionDecl {
 		workspaceRegionDecls(),
 		secondaryPageRegionDecls(),
 		linkPreviewRegionDecls(),
+		webFixedRegionDecls(),
 	)
 }
 

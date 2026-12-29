@@ -247,4 +247,15 @@
     <string name="knowledge_ui_point_copied">コピーしました</string>
     <string name="knowledge_ui_point_close">閉じる</string>
     <string name="knowledge_ui_demo_unavailable">体験モードにはナレッジのデータがありません</string>
+    <string name="knowledge_ui_memory_search_label">記憶の本文を検索</string>
+    <string name="knowledge_ui_memory_search_placeholder">本文を検索</string>
+    <string name="knowledge_ui_memory_filter_label">種類で記憶を絞り込む</string>
+    <string name="knowledge_ui_memory_showing_count">%2$d件中%1$d件を表示</string>
+    <string name="knowledge_ui_memory_no_results_title">条件に合う記憶はありません</string>
+    <string name="knowledge_ui_memory_no_results_body">種類やキーワードを変えてみてください。</string>
+    <string name="knowledge_ui_memory_clear_filters">絞り込みを解除</string>
+    <string name="knowledge_ui_memory_reader_title">記憶の全文</string>
+    <string name="knowledge_ui_memory_reader_back">一覧に戻る</string>
+    <string name="knowledge_ui_memory_reader_source">このプロジェクトの記憶から</string>
+    <string name="knowledge_ui_memory_reader_note">Persona はこの記憶をこのプロジェクトのために保存し、新しい Agent や後続のタスクに渡します。</string>
 </resources>

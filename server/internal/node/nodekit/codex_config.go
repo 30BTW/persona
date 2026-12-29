@@ -334,14 +334,6 @@ func CodexInteractionID(session, method, item, approval, server string) string {
 	return "ix_" + hex.EncodeToString(sum[:])[:16]
 }
 
-func CodexAssistantServers(canonicalOnly bool) []string {
-	names := []string{"persona"}
-	if !canonicalOnly {
-		names = append(names, compat.MCPServer)
-	}
-	return names
-}
-
 func CodexAssistantConfig(config map[string]any, servers []string, binary string, env map[string]string, timeout int, routine string) map[string]any {
 	for _, server := range servers {
 		prefix := "mcp_servers." + server + "."

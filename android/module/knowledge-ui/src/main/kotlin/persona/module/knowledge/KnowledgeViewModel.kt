@@ -256,6 +256,7 @@ internal class KnowledgeDetailViewModel(
     internal val namespace: String? = null,
     private val hierarchy: () -> Boolean = { false },
     val query: String? = null,
+    private val memoryGate: ProjectMemorySyncGate = ProjectMemorySyncGate(),
 ) : ViewModel() {
     private val activeQuery: String? = query?.trim()?.takeIf { it.isNotEmpty() }
     // The hub this page was opened on: its pin names nothing on another one.
@@ -270,8 +271,9 @@ internal class KnowledgeDetailViewModel(
     private var lessonsLoadJob: Job? = null
     private var lessonsMutateJob: Job? = null
     private var memoryLoadJob: Job? = null
+    private var memoryLoadScope: Long = -1L
+    private var memoryLoadRepository: KnowledgeRepository? = null
     private var memoryRetireJob: Job? = null
-    private var memoryLoadSeq: Long = 0L
     private var treeJob: Job? = null
     private var treeTargetsJob: Job? = null
     private var attempt: Pair<String, String>? = null
@@ -388,9 +390,11 @@ internal class KnowledgeDetailViewModel(
                 allowJob?.cancel()
                 lessonsLoadJob?.cancel()
                 lessonsMutateJob?.cancel()
-                memoryLoadSeq++
+                memoryGate.resetScope()
                 memoryLoadJob?.cancel()
                 memoryLoadJob = null
+                memoryLoadScope = -1L
+                memoryLoadRepository = null
                 memoryRetireJob?.cancel()
                 memoryRetireJob = null
                 treeJob?.cancel()
@@ -452,6 +456,16 @@ internal class KnowledgeDetailViewModel(
                 }
             }
         }
+        if (kind == KnowledgeKind.Projects) {
+            viewModelScope.launch {
+                connection.events.collect { event ->
+                    if (event is Hello) {
+                        if (memoryGate.allowsVisibleRefresh()) refreshProjectMemory()
+                        else memoryGate.markVisibleRefreshPending()
+                    }
+                }
+            }
+        }
     }
 
     fun refresh() {
@@ -463,9 +477,21 @@ internal class KnowledgeDetailViewModel(
         }
     }
 
-    /** Called when the screen or app returns to the foreground so remote attendance changes arrive promptly. */
+    /**
+     * Binds the real resumed visibility of the page. State lives in the gate so a back-stack page
+     * that leaves composition still catches up once when it becomes visible again.
+     */
+    fun setPageVisible(visible: Boolean) {
+        val missed = memoryGate.setPageVisible(visible)
+        if (!visible || !missed) return
+        if (kind == KnowledgeKind.Recordings) refreshMeetingAttendance()
+        if (kind == KnowledgeKind.Projects) refreshProjectMemory()
+    }
+
+    /** Called when the screen or app returns to the foreground so remote changes arrive promptly. */
     fun onForegroundResume() {
         if (kind == KnowledgeKind.Recordings) refreshMeetingAttendance()
+        if (kind == KnowledgeKind.Projects && memoryGate.allowsVisibleRefresh()) refreshProjectMemory()
     }
 
     /**
@@ -1164,18 +1190,36 @@ internal class KnowledgeDetailViewModel(
 
     fun refreshProjectMemory() {
         if (kind != KnowledgeKind.Projects) return
-        if (_projectMemory.value.retireBusy) return
+        if (memoryGate.shouldQueueRefresh(_projectMemory.value.retireBusy)) {
+            memoryGate.queueRefresh()
+            return
+        }
         val repository = connection.current.value ?: return
+        val scope = memoryGate.scopeGeneration
+        val sameScopeLoad = memoryLoadJob?.isActive == true &&
+            memoryLoadScope == scope &&
+            memoryLoadRepository === repository
+        if (memoryGate.shouldCoalesceLoad(sameScopeLoad)) {
+            memoryGate.queueTailRefresh()
+            return
+        }
         memoryLoadJob?.cancel()
-        val seq = ++memoryLoadSeq
-        memoryLoadJob = viewModelScope.launch {
+        val seq = memoryGate.beginLoad()
+        memoryLoadScope = scope
+        memoryLoadRepository = repository
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            val self = coroutineContext[Job]
             try {
                 checkCurrent(repository)
                 val loaded = withContext(pins) { repository.projectMemory(id) }
                 checkCurrent(repository)
-                if (seq != memoryLoadSeq || _projectMemory.value.retireBusy) return@launch
+                if (!memoryGate.loadIsLive(scope, seq, connection.current.value === repository, _projectMemory.value.retireBusy)) {
+                    return@launch
+                }
                 _projectMemory.update { current ->
-                    if (seq != memoryLoadSeq || current.retireBusy) return@update current
+                    if (!memoryGate.loadIsLive(scope, seq, connection.current.value === repository, current.retireBusy)) {
+                        return@update current
+                    }
                     val retiringTarget = current.retiring
                     val retiringAlive = retiringTarget?.let { target ->
                         loaded.records.firstOrNull { it.id == target.id }
@@ -1193,16 +1237,16 @@ internal class KnowledgeDetailViewModel(
                         notice = if (retiredRemotely) {
                             UiText.Res(R.string.knowledge_ui_memory_already_retired)
                         } else current.notice,
-                    )
+                    ).alignedToRecords(loaded.records)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: UnsupportedOperationException) {
-                if (connection.current.value === repository && seq == memoryLoadSeq && !_projectMemory.value.retireBusy) {
+                if (memoryGate.loadIsLive(scope, seq, connection.current.value === repository, _projectMemory.value.retireBusy)) {
                     _projectMemory.value = ProjectMemoryState(phase = ProjectMemoryPhase.Unavailable)
                 }
             } catch (error: Exception) {
-                if (connection.current.value !== repository || seq != memoryLoadSeq || _projectMemory.value.retireBusy) {
+                if (!memoryGate.loadIsLive(scope, seq, connection.current.value === repository, _projectMemory.value.retireBusy)) {
                     return@launch
                 }
                 val status = hubCodedFailure(error)?.status
@@ -1212,7 +1256,9 @@ internal class KnowledgeDetailViewModel(
                 }
                 val errText = UiText.Res(loadMessage(error))
                 _projectMemory.update { current ->
-                    if (seq != memoryLoadSeq || current.retireBusy) return@update current
+                    if (!memoryGate.loadIsLive(scope, seq, connection.current.value === repository, current.retireBusy)) {
+                        return@update current
+                    }
                     if (current.phase == ProjectMemoryPhase.Ready) {
                         current.copy(refreshError = errText)
                     } else {
@@ -1221,11 +1267,58 @@ internal class KnowledgeDetailViewModel(
                             records = emptyList(),
                             loadError = errText,
                             refreshError = null,
-                        )
+                        ).alignedToRecords(emptyList())
+                    }
+                }
+            } finally {
+                if (memoryLoadJob === self) {
+                    memoryLoadJob = null
+                    memoryLoadScope = -1L
+                    memoryLoadRepository = null
+                    val live = memoryGate.loadIsLive(
+                        scope,
+                        seq,
+                        connection.current.value === repository,
+                        _projectMemory.value.retireBusy,
+                    )
+                    if (live) {
+                        if (memoryGate.takeTailRefresh()) {
+                            if (memoryGate.allowsVisibleRefresh()) {
+                                refreshProjectMemory()
+                            } else {
+                                memoryGate.markVisibleRefreshPending()
+                            }
+                        }
+                    } else {
+                        memoryGate.takeTailRefresh()
                     }
                 }
             }
         }
+        memoryLoadJob = job
+        job.start()
+    }
+
+    fun updateMemoryQuery(value: String) {
+        _projectMemory.update { it.copy(query = value) }
+    }
+
+    fun updateMemoryTypeFilter(filter: ProjectMemoryTypeFilter) {
+        _projectMemory.update { it.copy(typeFilter = filter) }
+    }
+
+    fun clearMemoryFilters() {
+        _projectMemory.update { it.copy(typeFilter = ProjectMemoryTypeFilter.All, query = "") }
+    }
+
+    fun openMemoryRecord(record: ProjectMemoryRecord) {
+        if (_projectMemory.value.retireBusy) return
+        _projectMemory.update { it.copy(selectedId = record.id) }
+    }
+
+    fun closeMemoryRecord() {
+        if (_projectMemory.value.retireBusy) return
+        _projectMemory.update { it.copy(selectedId = null) }
     }
 
     fun openRetireMemory(record: ProjectMemoryRecord) {
@@ -1259,13 +1352,18 @@ internal class KnowledgeDetailViewModel(
         val target = state.retiring ?: return
         if (!state.canConfirmRetire) return
         val repository = connection.current.value ?: return
+        val scope = memoryGate.scopeGeneration
         val reason = state.retireReason
         val snapshot = state.records
 
         // Fence out any in-flight GET before starting DELETE so a slow response cannot resurrect the retired item.
-        memoryLoadSeq++
+        // A fenced GET may have carried an external write, so the gate queues one catch-up read after settle.
+        val hadPendingLoad = memoryLoadJob?.isActive == true
         memoryLoadJob?.cancel()
         memoryLoadJob = null
+        memoryLoadScope = -1L
+        memoryLoadRepository = null
+        memoryGate.retireStarted(hadPendingLoad)
 
         _projectMemory.update {
             it.copy(
@@ -1281,58 +1379,52 @@ internal class KnowledgeDetailViewModel(
                 checkCurrent(repository)
                 val outcome = withContext(pins) { repository.retireProjectMemory(id, target.id, reason) }
                 checkCurrent(repository)
-                memoryLoadSeq++
+                if (!memoryGate.retireIsLive(scope, connection.current.value === repository)) return@launch
+                memoryGate.invalidateLoads()
                 memoryLoadJob?.cancel()
                 memoryLoadJob = null
+                memoryLoadScope = -1L
+                memoryLoadRepository = null
                 when (outcome) {
                     is ProjectMemoryRetireResult.Retired -> {
                         val notice = if (outcome.alreadyRetired) {
                             UiText.Res(R.string.knowledge_ui_memory_already_retired)
                         } else null
-                        _projectMemory.update {
-                            it.copy(
-                                phase = ProjectMemoryPhase.Ready,
-                                records = outcome.records,
-                                loadError = null,
-                                refreshError = null,
-                                retiring = null,
-                                retireReason = "",
-                                retireBusy = false,
-                                retireError = null,
-                                notice = notice,
-                            )
+                        _projectMemory.update { current ->
+                            if (!memoryGate.retireIsLive(scope, connection.current.value === repository)) return@update current
+                            current.reconciledAfterRetire(outcome.records, target.id, notice)
                         }
                     }
                     is ProjectMemoryRetireResult.NotFound -> {
-                        _projectMemory.update {
-                            it.copy(
-                                phase = ProjectMemoryPhase.Ready,
-                                records = snapshot.filterNot { record -> record.id == target.id },
-                                loadError = null,
-                                refreshError = null,
-                                retiring = null,
-                                retireReason = "",
-                                retireBusy = false,
-                                retireError = null,
-                                notice = UiText.Res(R.string.knowledge_ui_memory_already_retired),
+                        _projectMemory.update { current ->
+                            if (!memoryGate.retireIsLive(scope, connection.current.value === repository)) return@update current
+                            current.reconciledAfterRetire(
+                                snapshot.filterNot { record -> record.id == target.id },
+                                target.id,
+                                UiText.Res(R.string.knowledge_ui_memory_already_retired),
                             )
                         }
-                        refreshProjectMemory()
+                        // Re-read the authoritative list after the 404 settles; the catch-up runs once in finally.
+                        memoryGate.queueRefresh()
                     }
                 }
             } catch (cancelled: CancellationException) {
-                if (connection.current.value === repository) {
-                    memoryLoadSeq++
+                if (memoryGate.retireIsLive(scope, connection.current.value === repository)) {
+                    memoryGate.invalidateLoads()
                     memoryLoadJob?.cancel()
                     memoryLoadJob = null
+                    memoryLoadScope = -1L
+                    memoryLoadRepository = null
                     _projectMemory.update { it.copy(records = snapshot, retireBusy = false) }
                 }
                 throw cancelled
             } catch (error: Exception) {
-                if (connection.current.value === repository) {
-                    memoryLoadSeq++
+                if (memoryGate.retireIsLive(scope, connection.current.value === repository)) {
+                    memoryGate.invalidateLoads()
                     memoryLoadJob?.cancel()
                     memoryLoadJob = null
+                    memoryLoadScope = -1L
+                    memoryLoadRepository = null
                     _projectMemory.update {
                         it.copy(
                             records = snapshot,
@@ -1343,6 +1435,12 @@ internal class KnowledgeDetailViewModel(
                             ),
                         )
                     }
+                }
+            } finally {
+                if (memoryGate.retireIsLive(scope, connection.current.value === repository)) {
+                    if (memoryGate.takeQueuedRefresh()) refreshProjectMemory()
+                } else {
+                    memoryGate.takeQueuedRefresh()
                 }
             }
         }

@@ -86,11 +86,28 @@ export class HealthRelayService {
   private readonly cache: HealthRelayCache | undefined;
   private readonly now: () => number;
   private readonly cursors: HealthRelayCursorStore = new HealthRelayCursorStore();
+  private accountEpoch: number = 0;
+  private readonly installationEpochs: Map<string, number> = new Map<string, number>();
 
   constructor(source: HealthRelayDataSource, cache?: HealthRelayCache, now?: () => number) {
     this.source = source;
     this.cache = cache;
     this.now = now || ((): number => Date.now());
+  }
+
+  private installationEpochKey(origin: DeviceRelayOriginBinding): string {
+    return origin.installation_id + '\u0000' + String(origin.installation_generation);
+  }
+
+  private isCallStale(
+    accountEpoch: number,
+    instKey: string,
+    instEpoch: number,
+    isCancelled?: () => boolean
+  ): boolean {
+    if (isCancelled && isCancelled()) return true;
+    if (this.accountEpoch !== accountEpoch) return true;
+    return (this.installationEpochs.get(instKey) ?? 0) !== instEpoch;
   }
 
   async handle(
@@ -99,15 +116,19 @@ export class HealthRelayService {
     isCancelled?: () => boolean
   ): Promise<Record<string, Object>> {
     const query = parseHealthRelayQuery(raw, this.now());
-    if (isCancelled && isCancelled()) throw relayError('cancelled', 'relay call cancelled');
-    if (query.op === 'capabilities') return await this.capabilities();
+    const startAccountEpoch = this.accountEpoch;
+    const instKey = this.installationEpochKey(origin);
+    const startInstEpoch = this.installationEpochs.get(instKey) ?? 0;
+    const checkActive = (): boolean => !this.isCallStale(startAccountEpoch, instKey, startInstEpoch, isCancelled);
+    if (!checkActive()) throw relayError('cancelled', 'relay call cancelled');
+    if (query.op === 'capabilities') return await this.capabilities(checkActive);
 
     const previous = query.cursor
       ? decodeHealthCursor(query.cursor, origin, query.queryKey)
       : { endMs: 0, id: '' };
     let nativePage: HealthRelayNativePage;
     try {
-      nativePage = await this.source.read(query, isCancelled);
+      nativePage = await this.source.read(query, () => !checkActive());
     } catch (error) {
       const relayFailure = asRelayError(error as Object);
       if (relayFailure.code === 'permission_denied' || relayFailure.code === 'permission_required') {
@@ -115,7 +136,7 @@ export class HealthRelayService {
       }
       throw relayFailure;
     }
-    if (isCancelled && isCancelled()) throw relayError('cancelled', 'relay call cancelled');
+    if (!checkActive()) throw relayError('cancelled', 'relay call cancelled');
 
     const snapshotAtMs = Number.isSafeInteger(nativePage.snapshotAtMs) && nativePage.snapshotAtMs > 0
       ? nativePage.snapshotAtMs : this.now();
@@ -126,6 +147,7 @@ export class HealthRelayService {
       } catch (_) {
         // A cache write failure never changes the authoritative read or its snapshot time.
       }
+      if (!checkActive()) throw relayError('cancelled', 'relay call cancelled');
     }
 
     // A fresh query without a cursor starts at the beginning of its requested window. The
@@ -165,6 +187,8 @@ export class HealthRelayService {
   }
 
   async clearInstallation(origin: DeviceRelayOriginBinding): Promise<void> {
+    const key = this.installationEpochKey(origin);
+    this.installationEpochs.set(key, (this.installationEpochs.get(key) ?? 0) + 1);
     this.cursors.clearInstallation(origin);
     if (this.cache) {
       try { await this.cache.clearInstallation(origin); } catch (_) { }
@@ -172,6 +196,8 @@ export class HealthRelayService {
   }
 
   async clearAccount(accountKey?: string, retiredBacking?: Object): Promise<void> {
+    this.accountEpoch++;
+    this.installationEpochs.clear();
     this.cursors.clearAccount();
     if (this.cache) {
       try { await this.cache.clearAccount(accountKey, retiredBacking); } catch (_) { }
@@ -182,11 +208,12 @@ export class HealthRelayService {
     await this.clearInstallation(origin);
   }
 
-  private async capabilities(): Promise<Record<string, Object>> {
+  private async capabilities(checkActive: () => boolean): Promise<Record<string, Object>> {
     let capabilities: HealthRelayCapabilities;
     try {
       capabilities = await this.source.capabilities();
     } catch (error) {
+      if (!checkActive()) throw relayError('cancelled', 'relay call cancelled');
       const failure = asRelayError(error as Object);
       if (failure.code !== 'unavailable') throw failure;
       capabilities = {
@@ -195,6 +222,7 @@ export class HealthRelayService {
         types: []
       };
     }
+    if (!checkActive()) throw relayError('cancelled', 'relay call cancelled');
     return {
       protocol_version: 1,
       protocol_versions: [1],

@@ -30,6 +30,23 @@ struct SyncEventTests {
         #expect(ids == ["lark-bridge:agent:grok_bot:a:b/"])
     }
 
+    @Test func decodesAgentsPrefsDistinctFromNamedAgents() throws {
+        let event = try #require(ServerEvent.decode(Data(#"{"type":"agents.prefs"}"#.utf8)))
+        guard case .agentsPrefs = event else {
+            Issue.record("expected .agentsPrefs, got \(event)")
+            return
+        }
+        guard case .agentsPrefs = event.stamped("other") else {
+            Issue.record("stamped .agentsPrefs changed case")
+            return
+        }
+        guard case .agents(let emptyIDs) = try #require(ServerEvent.decode(Data(#"{"type":"agents"}"#.utf8))) else {
+            Issue.record("expected empty .agents")
+            return
+        }
+        #expect(emptyIDs.isEmpty)
+    }
+
     /// A tiered look moved to another tier (docs/apple/persona.md): the app lists the personas again.
     @Test func decodesPersonas() throws {
         guard case .personas = try #require(ServerEvent.decode(Data(#"{"type":"personas"}"#.utf8))) else {

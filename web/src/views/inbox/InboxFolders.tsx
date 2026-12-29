@@ -1,7 +1,7 @@
 // Inbox folders (docs/assistant/inbox.md "Folders", #2463): the folder bar under the filters (crumbs down to the folder
 // picked, the folders under it as chips), "Move to folder…" from an item's menu, and the folder settings from the ⋯
 // menu (the model files items when on; the user's folder rules guide it).
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useInbox, type InboxItem } from "../../lib/inbox";
 import { moveToFolder } from "../../lib/inbox-writes";
 import { childFolders, folderCrumbs, knownFolders, normalizeFolder, saveFolderSettings, unfiledCount, UNFILED, useFolderSettings } from "../../lib/inbox-folders";
@@ -102,7 +102,8 @@ export function openFolderDialog(it: InboxItem) {
   emit();
 }
 
-function closeFolderDialog() {
+function closeFolderDialog(expected?: InboxItem) {
+  if (expected !== undefined && moving !== expected) return;
   moving = null;
   emit();
 }
@@ -110,7 +111,7 @@ function closeFolderDialog() {
 /** Mounted once on the Inbox page: "Move to folder…" when it is open. */
 export function FolderDialogHost() {
   const it = useSyncExternalStore((l) => (listeners.add(l), () => void listeners.delete(l)), () => moving, () => moving);
-  return it ? <MoveFolderDialog key={`${it.manager ?? ""}:${it.id}`} item={it} onClose={closeFolderDialog} /> : null;
+  return it ? <MoveFolderDialog key={`${it.manager ?? ""}:${it.id}`} item={it} onClose={() => closeFolderDialog(it)} /> : null;
 }
 
 /** The path field with the folders in use to pick from, "No folder" and "Let AI decide". */
@@ -119,15 +120,27 @@ export function MoveFolderDialog({ item, onClose }: { item: InboxItem; onClose: 
   const known = useMemo(() => knownFolders(items), [items]);
   const [text, setText] = useState(item.folder ?? "");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
   const listId = useId();
   const path = normalizeFolder(text);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const move = async (folder: string | null) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
-    const ok = await moveToFolder(item, folder);
-    setBusy(false);
-    if (!ok) return;
-    toast(folder === null ? t("inbox-folders.moved_auto") : folder ? t("inbox-folders.moved", { folder }) : t("inbox-folders.moved_none"), "ok");
-    onClose();
+    try {
+      const ok = await moveToFolder(item, folder);
+      if (!ok) return;
+      toast(folder === null ? t("inbox-folders.moved_auto") : folder ? t("inbox-folders.moved", { folder }) : t("inbox-folders.moved_none"), "ok");
+      if (mountedRef.current) onClose();
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
+    }
   };
   const suggestions = known.filter((f) => f !== path && (!path || f.toLowerCase().includes(path.toLowerCase()))).slice(0, 8);
   return (
@@ -178,22 +191,37 @@ export function FolderSettingsDialog({ onClose }: { onClose: () => void }) {
   const [enabled, setEnabled] = useState(false);
   const [rules, setRules] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const seededRef = useRef(false);
   const id = useId();
   useEffect(() => {
-    if (!settings) return;
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+  useEffect(() => {
+    if (!settings) {
+      seededRef.current = false;
+      return;
+    }
+    if (seededRef.current) return;
+    seededRef.current = true;
     setEnabled(settings.enabled);
     setRules(settings.rules);
   }, [settings]);
   const save = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       await saveFolderSettings({ enabled, rules });
       toast(t("inbox-folders.saved"), "ok");
-      onClose();
+      if (mountedRef.current) onClose();
     } catch (e) {
       toast(t("inbox-folders.save_failed", { error: errorText(e) }), "error");
     } finally {
-      setBusy(false);
+      busyRef.current = false;
+      if (mountedRef.current) setBusy(false);
     }
   };
   return (

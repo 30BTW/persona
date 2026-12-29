@@ -18,12 +18,21 @@ export const WEB_PREVIEW_COPY_LINK =
   "core/web-and-document-preview.copy-link" satisfies WebUIPlacementEntryID;
 export const WEB_PREVIEW_OPEN_TAB =
   "core/web-and-document-preview.open-tab" satisfies WebUIPlacementEntryID;
+export const WEB_PREVIEW_RELOAD =
+  "core/web-and-document-preview.reload" satisfies WebUIPlacementEntryID;
+export const WEB_PREVIEW_OUTLINE =
+  "core/web-and-document-preview.outline" satisfies WebUIPlacementEntryID;
+export const WEB_PREVIEW_COMMENTS =
+  "core/web-and-document-preview.comments" satisfies WebUIPlacementEntryID;
 
 export const webPreviewToolbarPlacementBinding = {
   region: WEB_PREVIEW_TOOLBAR_REGION,
   entries: {
     [WEB_PREVIEW_COPY_LINK]: { defaultVisibility: "more" as UIPlacementVisibility },
     [WEB_PREVIEW_OPEN_TAB]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [WEB_PREVIEW_RELOAD]: { defaultVisibility: "hidden" as UIPlacementVisibility },
+    [WEB_PREVIEW_OUTLINE]: { defaultVisibility: "hidden" as UIPlacementVisibility },
+    [WEB_PREVIEW_COMMENTS]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
@@ -34,11 +43,16 @@ const ALL_ENTRIES = Object.keys(
 ) as WebPreviewToolbarEntryID[];
 const KNOWN_ENTRIES = new Set<string>(ALL_ENTRIES);
 
-const BUNDLED_PINNED: readonly WebPreviewToolbarEntryID[] = [WEB_PREVIEW_OPEN_TAB];
-const BUNDLED_MORE: readonly WebPreviewToolbarEntryID[] = [WEB_PREVIEW_COPY_LINK];
+const BUNDLED_PINNED: readonly WebPreviewToolbarEntryID[] = [
+  WEB_PREVIEW_OPEN_TAB, WEB_PREVIEW_OUTLINE, WEB_PREVIEW_COMMENTS,
+];
+const BUNDLED_MORE: readonly WebPreviewToolbarEntryID[] = [WEB_PREVIEW_COPY_LINK, WEB_PREVIEW_RELOAD];
 const BUNDLED_VISIBILITY: Readonly<Record<WebPreviewToolbarEntryID, UIPlacementVisibility>> = {
   [WEB_PREVIEW_COPY_LINK]: "more",
   [WEB_PREVIEW_OPEN_TAB]: "pinned",
+  [WEB_PREVIEW_RELOAD]: "more",
+  [WEB_PREVIEW_OUTLINE]: "pinned",
+  [WEB_PREVIEW_COMMENTS]: "pinned",
 };
 const EMPTY_HIDDEN: ReadonlySet<WebPreviewToolbarEntryID> = new Set<WebPreviewToolbarEntryID>();
 

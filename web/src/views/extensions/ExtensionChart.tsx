@@ -11,7 +11,7 @@
 // usually shows only the first and last labels. A week of daily bars shows dates wherever they fit.
 // The geometry is in lib/extension-ui.ts, lib/extension-ui-v6.ts and
 // lib/extension-chart-shape.ts.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { barPath, centerLines, curvePath, dotsFit, glide, readoutOrder, tipTransform, tipWidth } from "../../lib/extension-chart-shape";
 import { barSpans, chartExtent, chartLabels, compactNumber, edgeLabels, labelWidth, linear, niceTicks, pointText, valueAxis, seriesColors, sliceColors, stackedShare, thinLabels, type SharePart } from "../../lib/extension-ui-presentation";
 import type { ChartPoint, UIItem } from "../../lib/extension-ui";
@@ -23,7 +23,12 @@ import { useTween } from "../../ui/motion";
 import { useWidth } from "../../lib/use-width";
 import { dragAxis } from "../../lib/drawer";
 import { annotationText, isV17Chart } from "../../lib/extension-chart-v17";
-import { ExtensionChartV17 } from "./ExtensionChartV17";
+import { lazyPage } from "../../lib/lazy-page";
+
+// UI v17's engine (reference bands and lines, mixed kinds, a right axis, gaps) draws only the charts that use one of
+// those fields, which few do: a chunk of its own, fetched when the first such chart draws, so the idle tier
+// (src/startup-preload.ts IDLE_TIER_BUDGET) does not carry it for every chart.
+const ExtensionChartV17 = lazyPage(() => import("./ExtensionChartV17").then((m) => m.ExtensionChartV17));
 
 const FONT = 10.5; // axis text, px
 const TOP = 6;
@@ -52,7 +57,14 @@ function summaryOf(item: UIItem, kind: string, n: number): string {
 }
 
 export function ExtensionChart({ item, compact }: { item: UIItem; compact?: boolean }) {
-  if (isV17Chart(item)) return <ExtensionChartV17 item={item} compact={compact} />;
+  if (isV17Chart(item)) {
+    return (
+      // the frame around an empty plot of the chart's height while its chunk loads, as ViewBody's chart placeholder
+      <Suspense fallback={<ChartFrame item={item} compact={compact}><div aria-hidden data-chart-placeholder style={{ height: plotHeight(compact) + LABEL_H }} /></ChartFrame>}>
+        <ExtensionChartV17 item={item} compact={compact} />
+      </Suspense>
+    );
+  }
   if (item.kind === "donut" || item.kind === "pie") return <RoundChart item={item} compact={compact} />;
   // A stacked bar of one category (a persona-card's single day) is a horizontal segmented bar, not a lone column.
   const share = stackedShare(item);

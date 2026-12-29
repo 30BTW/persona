@@ -8,7 +8,8 @@ import (
 )
 
 // Project evaluates one scope. The recommendation supplies current availability. Accepted group, variant and host
-// applicability come from the baseline and explicit overrides.
+// applicability come from the baseline and explicit overrides. An accepted entry without a stored visibility shows at
+// its released place, as in Resolve.
 func Project(layout Layout, recommendation Recommendation, scope Scope) (out outcome.Of[Sheet, Fail]) {
 	layout.known()
 	recommendation.known()
@@ -28,6 +29,12 @@ func Project(layout Layout, recommendation Recommendation, scope Scope) (out out
 			where.scope = scope
 			bucket := layout.effective(where)
 			active := combine(where, recommendation.baseline.layers(where))
+			released := defaultReleasedRegion(recommendation.releasedCatalog, where)
+			for i, entry := range bucket.entries {
+				if entry.presentation.visibility.IsNone() && scope.accepted(entry.key, bucket, active) {
+					bucket.entries[i].presentation.visibility = released.visibilityOf(entry.key)
+				}
+			}
 			bucket.entries = slices.DeleteFunc(bucket.entries, func(entry Entry) bool {
 				return !visibilityOf(entry.presentation.visibility).editable() ||
 					entry.binding.IsNone() || active.entry(entry.key).binding.IsNone()
@@ -250,6 +257,15 @@ type ReleasedRegion struct {
 	style          Style
 	entries        []ReleasedEntry
 	orderGroups    OrderGroups
+}
+
+func (r ReleasedRegion) visibilityOf(id Key) opt.Option[Visibility] {
+	for _, entry := range r.entries {
+		if entry.key == id {
+			return entry.presentation.visibility
+		}
+	}
+	return opt.None[Visibility]()
 }
 
 // RestoreReleasedRegion validates entry uniqueness for one released region declaration.

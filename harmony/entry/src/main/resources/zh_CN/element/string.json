@@ -9105,6 +9105,10 @@
       "value": "请先在 Persona 的健康空间中添加饮水记录项。"
     },
     {
+      "name": "personal_todos_module_off",
+      "value": "此服务器上的个人待办已关闭。"
+    },
+    {
       "name": "xiaoyi_recording_module_off",
       "value": "这台 hub 关闭了会议录音。"
     },

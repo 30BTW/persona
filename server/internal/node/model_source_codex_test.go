@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/modelhttp"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -19,7 +20,7 @@ import (
 // (source_codex_rules_test.go). This file retains the node-coupled suites:
 // the test-binary launch guard, the real zsh shell path, the codex-start
 // re-exec helper, and the managed-launcher provider naming that needs the
-// root-only codexProviderArgs seam.
+// codexstart.ManagedProviderArgs is the provider-args seam.
 
 func TestModelSourceLaunchKeepsCodexGuard(t *testing.T) {
 	const childEnv = "PERSONA_TEST_SOURCE_LAUNCH_GUARD"
@@ -162,7 +163,7 @@ func TestCodexModelSourceKeepsTheLaunchersProviderNamed(t *testing.T) {
 	t.Setenv(modelhttp.SourceHostsEnv, "*.example.com")
 	home, cwd, env := sourceCodexFixture(t, "")
 	launcher := []string{"OPENAI_BASE_URL=https://gw.example.com/v1", "OPENAI_API_KEY=example"}
-	input := append([]string{"codex"}, codexProviderArgs(nil, launcher, "")...)
+	input := append([]string{"codex"}, codexstart.ManagedProviderArgs(nil, launcher, "")...)
 	input = append(input, "-m", "example-model", "--", "prompt")
 	argv, outEnv := codexModelSource(input, append(env, launcher...), cwd, home)
 	if reflect.DeepEqual(argv, input) {

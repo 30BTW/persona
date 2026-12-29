@@ -18,8 +18,11 @@ var errStoreJSON = errors.New("invalid progress file")
 // Unicode-folded spelling is rejected instead of silently binding to a field.
 var progressFields = map[string]struct{}{
 	"title": {}, "rel": {}, "chapter": {}, "offset": {}, "page": {},
-	"chapter_title": {}, "percent": {}, "updated": {},
+	"chapter_title": {}, "percent": {}, "updated": {}, "bookmarks": {},
 }
+
+// bookmarkFields are the exact JSON keys a Bookmark accepts, for the same reason.
+var bookmarkFields = map[string]struct{}{"chapter": {}, "offset": {}}
 
 type jsonFrame struct {
 	isObject  bool
@@ -150,6 +153,7 @@ func decodeStoreFile(raw []byte, maxBytes int, books map[string]Progress, prefs 
 		if err := json.Unmarshal(rawBooks, &entries); err != nil {
 			return errStoreJSON
 		}
+		totalBookmarksInFile := 0
 		for id, rawProgress := range entries {
 			if id == "" || isJSONNull(rawProgress) {
 				return errStoreJSON
@@ -166,6 +170,14 @@ func decodeStoreFile(raw []byte, maxBytes int, books map[string]Progress, prefs 
 			if p.Chapter < 0 || p.Offset < 0 || p.Page < 0 || !validPercent(p.Percent) {
 				return errStoreJSON
 			}
+			bookmarks, err := decodeBookmarks(rawProgress)
+			if err != nil {
+				return err
+			}
+			totalBookmarksInFile += len(bookmarks)
+			if totalBookmarksInFile > maxBookmarksTotal {
+				return errTooManyBookmarksTotal
+			}
 			books[id] = Progress{
 				Title:        cleanTitle(p.Title),
 				Rel:          p.Rel,
@@ -175,6 +187,7 @@ func decodeStoreFile(raw []byte, maxBytes int, books map[string]Progress, prefs 
 				ChapterTitle: cleanTitle(p.ChapterTitle),
 				Percent:      p.Percent,
 				Updated:      p.Updated,
+				Bookmarks:    bookmarks,
 			}
 		}
 	}
@@ -194,6 +207,69 @@ func decodeStoreFile(raw []byte, maxBytes int, books map[string]Progress, prefs 
 		}
 	}
 	return nil
+}
+
+// decodeBookmarks strictly reads a progress object's optional "bookmarks" field: an array of {chapter, offset}
+// objects with no unknown or folded keys, non-negative positions, no duplicate place and at most
+// maxBookmarksPerBook entries. Absent or empty means nil, matching the omitempty writer.
+func decodeBookmarks(rawProgress json.RawMessage) ([]Bookmark, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(rawProgress, &obj); err != nil {
+		return nil, errStoreJSON
+	}
+	raw, ok := obj["bookmarks"]
+	if !ok {
+		return nil, nil
+	}
+	if isJSONNull(raw) {
+		return nil, errStoreJSON
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, errStoreJSON
+	}
+	if len(entries) == 0 {
+		return nil, nil
+	}
+	if len(entries) > maxBookmarksPerBook {
+		return nil, errTooManyBookmarksPerBook
+	}
+	out := make([]Bookmark, 0, len(entries))
+	seen := make(map[Bookmark]struct{}, len(entries))
+	for _, entry := range entries {
+		if isJSONNull(entry) {
+			return nil, errStoreJSON
+		}
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(entry, &fields); err != nil {
+			return nil, errStoreJSON
+		}
+		_, hasChapter := fields["chapter"]
+		_, hasOffset := fields["offset"]
+		if !hasChapter || !hasOffset {
+			return nil, errStoreJSON
+		}
+		for key, val := range fields {
+			if _, ok := bookmarkFields[key]; !ok || isJSONNull(val) {
+				return nil, errStoreJSON
+			}
+		}
+		var bm Bookmark
+		dec := json.NewDecoder(bytes.NewReader(entry))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&bm); err != nil {
+			return nil, errStoreJSON
+		}
+		if bm.Chapter < 0 || bm.Offset < 0 {
+			return nil, errStoreJSON
+		}
+		if _, dup := seen[bm]; dup {
+			return nil, errStoreJSON
+		}
+		seen[bm] = struct{}{}
+		out = append(out, bm)
+	}
+	return out, nil
 }
 
 // isJSONNull reports whether raw is exactly the JSON null token.

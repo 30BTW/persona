@@ -23,6 +23,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/orcart"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
@@ -277,10 +278,10 @@ func TestOrcaListsClaudeTerminals(t *testing.T) {
 		orcarttest.Agent("tab1:leaf2", "claude", "waiting"),
 		orcarttest.Agent("tab2:leaf4", "claude", "done"),
 	))
-	procs.set("tab1:leaf1", orcaProc{pid: 4242, agent: "claude"})
-	procs.set("tab1:leaf2", orcaProc{pid: 4343, agent: "claude"})
-	procs.set("tab2:leaf3", orcaProc{pid: 4444, agent: "claude"})
-	procs.set("tabR:leafR", orcaProc{pid: 4545, agent: "claude"}) // cannot happen, but must not matter
+	procs.set("tab1:leaf1", orca.NewProc(4242, "claude", "", time.Time{}, ""))
+	procs.set("tab1:leaf2", orca.NewProc(4343, "claude", "", time.Time{}, ""))
+	procs.set("tab2:leaf3", orca.NewProc(4444, "claude", "", time.Time{}, ""))
+	procs.set("tabR:leafR", orca.NewProc(4545, "claude", "", time.Time{}, "")) // cannot happen, but must not matter
 
 	list := listSessions(t, n)
 	m := byID(list)
@@ -380,7 +381,7 @@ func TestOrcaSendsToForegroundTraeCLI(t *testing.T) {
 			setProcess := func(state string) {
 				args := fmt.Sprintf("%d %s 01:00 %s", pid, state, command)
 				env := fmt.Sprintf("%d %s ORCA_PANE_KEY=%s", pid, command, pane)
-				procs.set(pane, parseOrcaPSEnv(env, parseOrcaPSArgs(args, time.Now()), nil)[pane]...)
+				procs.set(pane, orca.ParsePSEnv(env, orca.ParsePSArgs(args, time.Now()), nil)[pane]...)
 			}
 			setProcess("S+")
 			if s := byID(listSessions(t, n))[threadMain]; s.Agent != traexAgent || s.PaneID != "orca:"+pane {
@@ -439,7 +440,7 @@ func TestOrcaSendsToForegroundAgy(t *testing.T) {
 	setProcess := func(state string) {
 		args := fmt.Sprintf("%d %s 01:00 %s", pid, state, command)
 		env := fmt.Sprintf("%d %s ORCA_PANE_KEY=%s", pid, command, pane)
-		procs.set(pane, parseOrcaPSEnv(env, parseOrcaPSArgs(args, time.Now()), nil)[pane]...)
+		procs.set(pane, orca.ParsePSEnv(env, orca.ParsePSArgs(args, time.Now()), nil)[pane]...)
 	}
 	setProcess("S+")
 	if r := n.hookReport(paneID, "PreInvocation", agyTestID); r["ok"] != true {
@@ -698,7 +699,7 @@ func TestOrcaAbsentOrGone(t *testing.T) {
 	writeClaudePID(t, home, 4242, sidB)
 	writeTranscript(t, home, orcaCwd, sidB, time.Now().Add(-time.Minute), `{"type":"custom-title","customTitle":"x"}`)
 	o.SetTerminals(orcaTerm("term_1", "tab1", "leaf1", "claude"))
-	procs.set("tab1:leaf1", orcaProc{pid: 4242, agent: "claude"})
+	procs.set("tab1:leaf1", orca.NewProc(4242, "claude", "", time.Time{}, ""))
 	if err := n.refreshHosts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -768,7 +769,7 @@ func TestOrcaEngineUse(t *testing.T) {
 	o.SetTerminals(orcaTerm("term_1", "tab1", "leaf1", "claude"))
 	o.SetWorktrees(orcarttest.Worktree("repo::"+orcaCwd, orcaCwd, "", orcarttest.Agent("tab1:leaf1", "claude", "working")))
 	procs := &fakeProcs{}
-	procs.set("tab1:leaf1", orcaProc{pid: 4242, agent: "claude"})
+	procs.set("tab1:leaf1", orca.NewProc(4242, "claude", "", time.Time{}, ""))
 	old := orcaScan
 	orcaScan = procs.scan
 	t.Cleanup(func() { orcaScan = old })
@@ -1025,8 +1026,8 @@ func TestOrcaStatusFallbackAndStaleRows(t *testing.T) {
 	o.SetWorktrees(orcarttest.Worktree("repo::"+orcaCwd, orcaCwd, "", old))
 	o.SetAgentStatus("term_1", true, "permission")
 	o.SetAgentStatus("term_2", true, "idle")
-	procs.set("tab1:leaf1", orcaProc{pid: 4242, agent: "claude", start: time.Now().Add(-time.Minute)})
-	procs.set("tab2:leaf2", orcaProc{pid: 4343, agent: "claude", start: time.Now().Add(-time.Minute)})
+	procs.set("tab1:leaf1", orca.NewProc(4242, "claude", "", time.Now().Add(-time.Minute), ""))
+	procs.set("tab2:leaf2", orca.NewProc(4343, "claude", "", time.Now().Add(-time.Minute), ""))
 	m := byID(listSessions(t, n))
 	if m[sidA].Status != proto.StatusBlocked || m[sidB].Status != proto.StatusDone {
 		t.Errorf("states %s %s", m[sidA].Status, m[sidB].Status)
@@ -1119,7 +1120,7 @@ func TestOrcaChildWorktreeNamesItsParent(t *testing.T) {
 	self := orcarttest.Worktree("repo::/code/self", "/code/self", "refs/heads/self")
 	self["parentWorktreeId"] = "repo::/code/self"
 	o.SetWorktrees(parent, child, self)
-	procs.set("tab1:leaf1", orcaProc{pid: 4242, agent: "claude"})
+	procs.set("tab1:leaf1", orca.NewProc(4242, "claude", "", time.Time{}, ""))
 
 	if s := byID(listSessions(t, n))[sidA]; s.SpaceID != "repo::"+orcaCwd || s.ParentSpaceID != "repo::/code/main" {
 		t.Errorf("child session: space %q parent %q", s.SpaceID, s.ParentSpaceID)
@@ -1190,10 +1191,10 @@ func TestOrcaWorkersFoldUnderTheirCoordinator(t *testing.T) {
 		stale,
 	))
 	for i, pane := range []string{"tab1:leaf1", "tab2:leaf2", "tab2:leaf3", "tab3:leaf4", "tab4:leaf5"} {
-		procs.set(pane, orcaProc{pid: 5000 + i, agent: "claude"})
+		procs.set(pane, orca.NewProc(5000+i, "claude", "", time.Time{}, ""))
 	}
 	// Started after the row was last updated (updatedAt 1): the row is the earlier agent's.
-	procs.set("tab5:leaf6", orcaProc{pid: 5005, agent: "claude", start: time.Now()})
+	procs.set("tab5:leaf6", orca.NewProc(5005, "claude", "", time.Now(), ""))
 
 	m := byID(listSessions(t, n))
 	type place struct {

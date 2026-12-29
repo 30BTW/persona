@@ -5,12 +5,15 @@ package assistant
 import (
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/proto"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A source is counted with its kind, a push no source was named for as untagged (none of the six); the pushes
@@ -149,13 +152,7 @@ func seedDecisionForLedgerTest(s *Service, id, whyOwner string) {
 	}
 	s.todos.todos[id] = &Todo{ID: id, Title: "Decision " + id, Origin: "lead1", CreatedAt: now}
 	s.todos.mu.Unlock()
-	s.accept.mu.Lock()
-	s.accept.loaded = true
-	if s.accept.asks == nil {
-		s.accept.asks = map[string]*acceptAsk{}
-	}
-	s.accept.asks[id] = &acceptAsk{Conclusion: true, Outcome: outcomeDecide, Reason: "Choose the next step", Recommend: "Option A", WhyOwner: whyOwner, AskedAt: now}
-	s.accept.mu.Unlock()
+	acceptancetest.Put(s.accept, id, acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "Choose the next step", Recommend: "Option A", WhyOwner: whyOwner, AskedAt: now})
 }
 
 // Pushes count only after NotifyRequest succeeds: held (Held==true) raise the separate Held tally, not totals/Bugs; failed count in neither; legacy zero-value result (Held==false) counts as pushed.

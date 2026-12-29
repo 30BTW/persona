@@ -73,6 +73,11 @@ nonisolated final class ExtensionSurfaceSession: NSObject, URLSessionTaskDelegat
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) { decide(challenge, completionHandler) }
 
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        HubRedirects.finished?(task, metrics)
+        HubRedirects.measured?(task, metrics)
+    }
+
     private func decide(_ challenge: URLAuthenticationChallenge,
                         _ completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         guard let pinSet else { completionHandler(.performDefaultHandling, nil); return }

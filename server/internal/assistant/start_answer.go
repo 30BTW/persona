@@ -116,6 +116,8 @@ func (s *Service) postTaskStartAnswer(w http.ResponseWriter, r *http.Request) {
 		apierr.Write(w, http.StatusNotFound, err)
 	case errors.As(err, &refused):
 		apierr.WriteCode(w, refused.status, refused.code, refused.error)
+	case apierr.WriteStartUnavailable(w, err):
+		return
 	case errors.Is(err, errTaskNotRetryable), errors.Is(err, errTaskNotInPlan), errors.Is(err, errMachineOffline):
 		apierr.Write(w, http.StatusConflict, err)
 	case errors.As(err, &re) && re.Code != "":

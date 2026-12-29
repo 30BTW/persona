@@ -100,6 +100,7 @@ struct HomeTerminalView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .themedPage()
+        .devScreen("terminal")
         .navigationTitle(String(localized: "Terminal"))
         #if os(iOS) || os(visionOS)
         .navigationBarTitleDisplayMode(.inline)

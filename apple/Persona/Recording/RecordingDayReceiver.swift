@@ -259,6 +259,9 @@ import UIKit
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { @Sendable _ in
             MainActor.assumeIsolated { self.flushInBackground() }
         }
+        center.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { @Sendable [store] _ in
+            store.flushAllSync()
+        }
         center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { @Sendable _ in
             MainActor.assumeIsolated {
                 self.readSummaries()

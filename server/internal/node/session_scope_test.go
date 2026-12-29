@@ -217,7 +217,7 @@ func TestNodeSessionScopePinsMCPEnvironment(t *testing.T) {
 		if guest {
 			n.state.put(id, sessionState{Guest: []string{"ask_user"}})
 		}
-		raw := mcpFlag(t, n.claudeAssistantMCPAndTools(id, n.sessionScope.dir, true), "--mcp-config")
+		raw := mcpFlag(t, n.claudeAssistantMCPAndTools(id, n.sessionScope.dir), "--mcp-config")
 		var config map[string]any
 		if err := json.Unmarshal([]byte(raw), &config); err != nil {
 			t.Fatal(err)
@@ -230,7 +230,7 @@ func TestNodeSessionScopePinsMCPEnvironment(t *testing.T) {
 			}
 		}
 	}
-	config := n.codexAssistantConfig("proc-work", []string{"persona"}, codexThreadOptions{})
+	config := n.codexAssistantConfig("proc-work", codexThreadOptions{})
 	env := config["mcp_servers.persona.env"].(map[string]string)
 	if env["PERSONA_HOME"] != n.dir || env["PERSONA_SESSION_ID"] != "proc-work" {
 		t.Fatalf("Codex MCP environment: %v", env)

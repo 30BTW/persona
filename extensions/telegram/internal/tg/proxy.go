@@ -118,14 +118,29 @@ func connectTunnel(ctx context.Context, d *net.Dialer, p *url.URL, addr string) 
 	}
 	c, err := dialer.DialContext(ctx, "tcp", host)
 	if err != nil {
-		return nil, fmt.Errorf("proxy %s: %w", host, err)
+		return nil, fmt.Errorf("proxy %s: %w", sanitizeInline(host), err)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Now()) })
+	return connectTunnelOnConn(ctx, c, host, p, addr, dialer.Timeout)
+}
+
+func connectTunnelOnConn(ctx context.Context, c net.Conn, host string, p *url.URL, addr string, timeout time.Duration) (net.Conn, error) {
+	safeHost := sanitizeInline(host)
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
+	}
+	// Set the handshake deadline before registering AfterFunc so an immediate
+	// or concurrent cancellation deadline cannot be overwritten by a future
+	// handshake deadline.
+	_ = c.SetDeadline(deadline)
+	stop := context.AfterFunc(ctx, func() { _ = c.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = c.SetDeadline(dl)
-	} else {
-		_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+	if err := ctx.Err(); err != nil {
+		c.Close()
+		return nil, fmt.Errorf("proxy %s: %w", safeHost, err)
 	}
 	req := "CONNECT " + addr + " HTTP/1.1\r\nHost: " + addr + "\r\n"
 	if u := p.User; u != nil {
@@ -134,32 +149,41 @@ func connectTunnel(ctx context.Context, d *net.Dialer, p *url.URL, addr string) 
 	}
 	if _, err := c.Write([]byte(req + "\r\n")); err != nil {
 		c.Close()
-		return nil, fmt.Errorf("proxy %s: %w", host, err)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("proxy %s: %w", safeHost, ctxErr)
+		}
+		return nil, fmt.Errorf("proxy %s: %w", safeHost, err)
 	}
 	br := bufio.NewReader(&cappedReader{r: c, left: maxProxyHeaderBytes})
 	res, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 	if err != nil {
 		c.Close()
-		return nil, fmt.Errorf("proxy %s: %w", host, err)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("proxy %s: %w", safeHost, ctxErr)
+		}
+		return nil, fmt.Errorf("proxy %s: %w", safeHost, err)
 	}
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		c.Close()
-		return nil, fmt.Errorf("proxy %s: CONNECT %s: %s", host, addr, clip(sanitizeInline(res.Status), 120))
+		return nil, fmt.Errorf("proxy %s: CONNECT %s: %s", safeHost, addr, clip(sanitizeInline(res.Status), 120))
 	}
 	if !stop() {
 		c.Close()
 		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("proxy %s: %w", host, err)
+			return nil, fmt.Errorf("proxy %s: %w", safeHost, err)
 		}
-		return nil, fmt.Errorf("proxy %s: canceled", host)
+		return nil, fmt.Errorf("proxy %s: canceled", safeHost)
 	}
 	_ = c.SetDeadline(time.Time{})
 	if n := br.Buffered(); n > 0 { // the proxy sent bytes past its answer: keep them without carrying the header cap
 		extra := make([]byte, n)
 		if _, err := io.ReadFull(br, extra); err != nil {
 			c.Close()
-			return nil, fmt.Errorf("proxy %s: %w", host, err)
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, fmt.Errorf("proxy %s: %w", safeHost, ctxErr)
+			}
+			return nil, fmt.Errorf("proxy %s: %w", safeHost, err)
 		}
 		return &bufferedConn{Conn: c, r: io.MultiReader(bytes.NewReader(extra), c)}, nil
 	}

@@ -83,6 +83,8 @@ struct ShellComposerBar<Attach: View, Modes: View & Equatable, Top: View>: View 
     /// The visible new-assistant starter takes this control request before entering the mic's own start path below.
     var dictationRequest: DictationRequest? = nil
     var takeDictation: ((DictationRequest) -> Bool)? = nil
+    /// Reports whether the inline dictation bar or hold-to-dictate overlay is currently active.
+    var onDictationActiveChange: ((Bool) -> Void)? = nil
     /// Attaches an image pasted from the inline clipboard placeholder prompt.
     var pasteImage: ((UIImage) -> Void)? = nil
     var send: () -> Void
@@ -301,7 +303,10 @@ struct ShellComposerBar<Attach: View, Modes: View & Equatable, Top: View>: View 
                          cancel: { dictationBar.cancel(dictation, reduceMotion: reduceMotion) },
                          stop: { dictationBar.end(.stop, dictation, text: $text, reduceMotion: reduceMotion, send: { false }) },
                          send: { dictationBar.end(.send, dictation, text: $text, reduceMotion: reduceMotion, send: sendDictated) })
-                .onChange(of: barOn) { _, on in if !on { barClosedAt = .now } }
+                .onChange(of: barOn) { _, on in
+                    if !on { barClosedAt = .now }
+                    onDictationActiveChange?(on)
+                }
                 .task(id: DictationBarOrder(micEndsRow: micEndsRow, barOn: barOn)) { await followMicPlace() }
         }
         let erased = AnyView(layered)

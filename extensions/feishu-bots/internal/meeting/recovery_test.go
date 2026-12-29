@@ -214,14 +214,14 @@ func TestRecoverActiveMeetingsConvergesExpiredDisabledAndDuplicateRecords(t *tes
 
 	now := time.Date(2026, 12, 25, 14, 0, 0, 0, time.UTC)
 
-	// 1. Expired active meeting (>4h) with persisted transcript -> should converge to ended + backfill summary.
+	// 1. Expired active meeting (>24h) with persisted transcript -> should converge to ended + backfill summary.
 	expiredRec := store.MeetingRecord{
 		ID:        "mt_expired",
 		BotID:     "bot_ok",
 		MeetingID: "vc_expired",
 		Topic:     "Long Expired Sync",
 		Status:    "active",
-		JoinedAt:  now.Add(-5 * time.Hour),
+		JoinedAt:  now.Add(-25 * time.Hour),
 	}
 	if err := st.SaveMeeting(expiredRec); err != nil {
 		t.Fatal(err)
@@ -229,7 +229,7 @@ func TestRecoverActiveMeetingsConvergesExpiredDisabledAndDuplicateRecords(t *tes
 	if err := st.AppendMeetingTranscript(expiredRec.ID, store.TranscriptEntry{
 		Speaker: "Alice",
 		Text:    "Shipped v1",
-		At:      now.Add(-4*time.Hour - 30*time.Minute),
+		At:      now.Add(-24*time.Hour - 30*time.Minute),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -689,7 +689,7 @@ func TestRecoverDoesNotLeaveOrEndLiveMeetingAndFlushesFirstRecoveredActivityWith
 		MeetingID: "vc_shared",
 		MeetingNo: "777888999",
 		Status:    "active",
-		JoinedAt:  now.Add(-5 * time.Hour),
+		JoinedAt:  now.Add(-25 * time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1130,7 +1130,7 @@ func TestRecoverActiveMeetingsSkipsConvergenceWhenContextAlreadyCanceled(t *test
 		BotID:     "bot1",
 		MeetingID: "vc_pre_canceled",
 		Status:    "active",
-		JoinedAt:  now.Add(-5 * time.Hour),
+		JoinedAt:  now.Add(-25 * time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1177,7 +1177,7 @@ func TestRecoveredMeetingStillFinalizesOnExplicitLeaveOnMeetingEndedAndMaxDeadli
 			now := time.Date(2026, 12, 25, 13, 0, 0, 0, time.UTC)
 			joinedAt := now.Add(-15 * time.Minute)
 			if name == "maxDeadline" {
-				// Leave only 40ms remaining in the 4-hour meeting window.
+				// Leave only 40ms remaining in the 24-hour meeting window.
 				joinedAt = now.Add(-(maxMeetingDuration - 40*time.Millisecond))
 			}
 			rec := store.MeetingRecord{
@@ -1287,5 +1287,163 @@ func TestRecoveredMeetingStillFinalizesOnExplicitLeaveOnMeetingEndedAndMaxDeadli
 	})
 	runCase(t, "maxDeadline", func(mgr *Manager, rec store.MeetingRecord) {
 		// Driven purely by remaining maxMeetingDuration timer (~40ms).
+	})
+}
+
+func TestMaxMeetingDurationIs24HoursAndExceeding4HoursStaysActive(t *testing.T) {
+	if maxMeetingDuration != 24*time.Hour {
+		t.Fatalf("expected maxMeetingDuration to be 24h, got %s", maxMeetingDuration)
+	}
+
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	// 1. Meeting running for 5 hours (> old 4h cap, well within 24h) must resume and NOT exit with max_duration.
+	over4hRec := store.MeetingRecord{
+		ID:        "mt_over_4h",
+		BotID:     "bot1",
+		MeetingID: "vc_over_4h",
+		MeetingNo: "111222333",
+		Topic:     "Long Workshop 5h",
+		Status:    "active",
+		JoinedAt:  now.Add(-5 * time.Hour),
+	}
+	// 2. Meeting running for 23h59m59.95s (~50ms remaining in 24h cap) must resume and then finalize with max_duration.
+	near24hRec := store.MeetingRecord{
+		ID:        "mt_near_24h",
+		BotID:     "bot1",
+		MeetingID: "vc_near_24h",
+		MeetingNo: "444555666",
+		Topic:     "Marathon Near 24h",
+		Status:    "active",
+		JoinedAt:  now.Add(-(24*time.Hour - 50*time.Millisecond)),
+	}
+	// 3. Meeting at exactly 24h elapsed (remaining == 0) must converge to ended with recover_stale:expired.
+	at24hRec := store.MeetingRecord{
+		ID:        "mt_at_24h",
+		BotID:     "bot1",
+		MeetingID: "vc_at_24h",
+		MeetingNo: "777888999",
+		Topic:     "Reached 24h Cap",
+		Status:    "active",
+		JoinedAt:  now.Add(-24 * time.Hour),
+	}
+	for _, rec := range []store.MeetingRecord{over4hRec, near24hRec, at24hRec} {
+		if err := st.SaveMeeting(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var (
+		leaveMu    sync.Mutex
+		leftByID   = map[string]int{}
+		polledOver atomic.Int32
+	)
+	fakeFeishu := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/open-apis/auth/v3/tenant_access_token/internal":
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "tenant_access_token": "tok", "expire": 7200})
+		case "/open-apis/vc/v1/bots/events":
+			if r.URL.Query().Get("meeting_id") == over4hRec.MeetingID {
+				polledOver.Add(1)
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0, "data": map[string]any{"items": []any{}}})
+		case "/open-apis/vc/v1/bots/leave":
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			leaveMu.Lock()
+			leftByID[body["meeting_id"]]++
+			leaveMu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 0})
+		}
+	}))
+	defer fakeFeishu.Close()
+
+	var (
+		logMu sync.Mutex
+		logs  []string
+	)
+	mgr := NewManager(st, nil, func(format string, args ...any) {
+		logMu.Lock()
+		logs = append(logs, fmt.Sprintf(format, args...))
+		logMu.Unlock()
+	})
+	mgr.now = func() time.Time { return now }
+	mgr.pollInterval = 25 * time.Millisecond
+
+	shutdownCtx, shutdownCancel := context.WithCancel(context.Background())
+	defer shutdownCancel()
+	mgr.SetShutdownContext(shutdownCtx)
+
+	bot := store.BotConfig{ID: "bot1", Name: "Bot 1", Enabled: true, AppID: "cli_1", AppSecret: "sec_1"}
+	client := feishu.NewClient("cli_1", "sec_1", "feishu").WithBaseURL(fakeFeishu.URL)
+
+	resumed := mgr.RecoverActiveMeetings(shutdownCtx, []store.BotConfig{bot}, func(store.BotConfig) *feishu.Client { return client })
+	if resumed != 2 {
+		t.Fatalf("expected 2 resumed meetings (5h and near-24h), got %d", resumed)
+	}
+
+	// Verify the at-24h record converged immediately as expired.
+	gotAt24h, ok := st.FindMeeting("bot1", at24hRec.ID)
+	if !ok || gotAt24h.Status != "ended" || gotAt24h.EndReason != "recover_stale:expired" {
+		t.Fatalf("expected at-24h record ended with recover_stale:expired, got ok=%v rec=%+v", ok, gotAt24h)
+	}
+
+	// Wait for the near-24h session's remaining ~50ms deadline to fire max_duration.
+	waitUntil(t, 2*time.Second, func() bool {
+		cur, ok := st.FindMeeting("bot1", near24hRec.ID)
+		return ok && cur.Status == "ended"
+	})
+	gotNear24h, _ := st.FindMeeting("bot1", near24hRec.ID)
+	if gotNear24h.EndReason != "max_duration" {
+		t.Fatalf("expected near-24h record to end with max_duration, got %q", gotNear24h.EndReason)
+	}
+
+	// Confirm the 5h meeting polled multiple times and remains active (no max_duration exit).
+	waitUntil(t, 2*time.Second, func() bool {
+		return polledOver.Load() >= 3
+	})
+	gotOver4h, ok := st.FindMeeting("bot1", over4hRec.ID)
+	if !ok || gotOver4h.Status != "active" || gotOver4h.EndReason != "" {
+		t.Fatalf("expected >4h meeting to remain active without max_duration exit, got ok=%v rec=%+v", ok, gotOver4h)
+	}
+	active := mgr.ActiveMeetings("bot1")
+	if len(active) != 1 || active[0].ID != over4hRec.ID {
+		t.Fatalf("expected only >4h meeting to remain active, got %+v", active)
+	}
+
+	leaveMu.Lock()
+	leftOver4h := leftByID[over4hRec.MeetingID]
+	leftNear24h := leftByID[near24hRec.MeetingID]
+	leftAt24h := leftByID[at24hRec.MeetingID]
+	leaveMu.Unlock()
+	if leftOver4h != 0 {
+		t.Fatalf("expected >4h meeting not to call BotLeaveMeeting, got %d calls", leftOver4h)
+	}
+	if leftNear24h == 0 {
+		t.Fatal("expected near-24h meeting to call BotLeaveMeeting on max_duration")
+	}
+	if leftAt24h == 0 {
+		t.Fatal("expected at-24h meeting to call BotLeaveMeeting on stale expiration")
+	}
+
+	// Verify recovery log reported remaining budget of 19h0m0s for the 5h-old meeting.
+	logMu.Lock()
+	joinedLogs := strings.Join(logs, "\n")
+	logMu.Unlock()
+	if !strings.Contains(joinedLogs, "remaining=19h0m0s") {
+		t.Fatalf("expected recovery log to report remaining=19h0m0s for 5h-old meeting, got:\n%s", joinedLogs)
+	}
+
+	// Cleanly detach the still-active 5h meeting on shutdown.
+	shutdownCancel()
+	waitUntil(t, 2*time.Second, func() bool {
+		return len(mgr.ActiveMeetings("bot1")) == 0
 	})
 }

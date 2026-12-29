@@ -6,9 +6,10 @@
 // The shell keeps drawing it when the recording module turns off under a meeting (#22594: the hub's or the selected
 // assistant's module list changed, or the browser's switch): the meeting goes on, and this is the only place left to end
 // it. Back to Meeting has no page to go to then, so it offers End, with the page's own question.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { moduleOn, useModuleStates, type ShellLivePlace } from "../../../core/module-host";
 import { t } from "../../../i18n";
+import { credentialOwner, onCredentialChange, subscribeCredentialOwner } from "../../../lib/api";
 import { navigate, useRoute } from "../../../lib/router";
 import { Button, Dialog } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
@@ -17,36 +18,78 @@ import { MeetingReminder } from "./MeetingReminder";
 import { liveClock } from "./meeting-parts";
 import { useRecording } from "./MeetingsPage";
 
+const subscribeAuthOwner = (listener: () => void) =>
+  typeof window !== "undefined" ? subscribeCredentialOwner(listener) : onCredentialChange(listener);
+
 export function LiveRecording({ place }: { place: ShellLivePlace }) {
   const rec = useRecording();
   const route = useRoute();
+  const owner = useSyncExternalStore(subscribeAuthOwner, credentialOwner, credentialOwner);
   useModuleStates();
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<{ owner: string; recId: string } | null>(null);
+  const stoppingScopeRef = useRef<string | null>(null);
+  const activeRecId =
+    rec && (rec.phase === "recording" || rec.phase === "paused") && !(route.name === "module" && route.base === "meetings")
+      ? rec.id
+      : null;
+  const activeScope = activeRecId ? `${owner}:${activeRecId}` : null;
+  const askOpen = Boolean(activeRecId && asking && asking.owner === owner && asking.recId === activeRecId);
+
   // the module's code is in: a meeting this browser did not finish goes up now, on whichever page
-  useEffect(() => void finishKeptMeetings(), []);
-  if (!rec || (rec.phase !== "recording" && rec.phase !== "paused")) return null;
-  if (route.name === "module" && route.base === "meetings") return null;
+  useEffect(() => void finishKeptMeetings(), [owner]);
+  useEffect(() => {
+    setAsking((prev) => (prev && prev.owner === owner && prev.recId === activeRecId ? prev : null));
+    if (stoppingScopeRef.current !== activeScope) stoppingScopeRef.current = null;
+  }, [owner, activeRecId, activeScope]);
+
+  if (!rec || !activeRecId || !activeScope) return null;
   const paused = rec.phase === "paused";
   const words = `${rec.title || t("recording.meet_meeting_now")} · ${paused ? t("recording.meet_paused") : t("recording.meet_recording_now")} ${liveClock(rec.seconds * 1000)}`;
   // the module turned off under the meeting: no page to go back to, End here instead
   const off = !moduleOn("recording");
-  const back = () => (off ? setAsking(true) : navigate("/meetings"));
+  const openAsk = () => {
+    if (credentialOwner() !== owner) return;
+    setAsking({ owner, recId: activeRecId });
+  };
+  const back = () => {
+    if (credentialOwner() !== owner) return;
+    if (off) openAsk();
+    else navigate("/meetings");
+  };
+  const togglePause = () => {
+    if (credentialOwner() !== owner) return;
+    pauseRecording(!paused);
+  };
+  const confirmStop = () => {
+    setAsking(null);
+    if (credentialOwner() !== owner) return;
+    if (stoppingScopeRef.current === activeScope) return;
+    const scope = activeScope;
+    stoppingScopeRef.current = scope;
+    let pending: Promise<void>;
+    try {
+      pending = Promise.resolve(stopRecording());
+    } catch {
+      if (stoppingScopeRef.current === scope) stoppingScopeRef.current = null;
+      return;
+    }
+    void pending.catch(() => {}).finally(() => {
+      if (stoppingScopeRef.current === scope) stoppingScopeRef.current = null;
+    });
+  };
   const ask = (
     <Dialog
-      open={asking}
-      onClose={() => setAsking(false)}
+      open={askOpen}
+      onClose={() => setAsking(null)}
       title={t("recording.meet_stop_title")}
       width={380}
       footer={
         <>
-          <Button tone="quiet" onClick={() => setAsking(false)}>{t("recording.meet_keep_recording")}</Button>
+          <Button tone="quiet" onClick={() => setAsking(null)}>{t("recording.meet_keep_recording")}</Button>
           <Button
             tone="danger"
             testId="meeting-live-end-confirm"
-            onClick={() => {
-              setAsking(false);
-              void stopRecording();
-            }}
+            onClick={confirmStop}
           >
             {t("recording.meet_stop")}
           </Button>
@@ -89,13 +132,13 @@ export function LiveRecording({ place }: { place: ShellLivePlace }) {
           <span className="min-w-0 truncate font-semibold text-ink">{rec.title || t("recording.meet_meeting_now")}</span>
           <span className="ml-auto shrink-0 text-ink-2 tabular-nums">{liveClock(rec.seconds * 1000)}</span>
         </div>
-        <MeetingReminder rec={rec} compact onEnd={() => setAsking(true)} />
+        <MeetingReminder rec={rec} compact onEnd={openAsk} />
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             aria-label={paused ? t("recording.meet_resume") : t("recording.meet_pause")}
             title={paused ? t("recording.meet_resume") : t("recording.meet_pause")}
-            onClick={() => pauseRecording(!paused)}
+            onClick={togglePause}
             className="touch-hit flex size-7 shrink-0 items-center justify-center rounded-full text-ink-2 shadow-hairline hover:bg-hover hover:text-ink"
           >
             <Icon name={paused ? "play" : "pause"} size={13} stroke={2.2} />

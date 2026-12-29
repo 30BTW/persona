@@ -1,0 +1,558 @@
+package recordinghost
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/jobrelay"
+	"github.com/nwverse/persona/server/internal/osproc"
+)
+
+// Wave C2c runtime-instance-scoped transcription stream seam (Tracking #36339,
+// recording-wave-c architecture design section 3/5).
+//
+// The recording standard extension is the single approved consumer of the
+// host's long transcription stream. Rather than expose provider credentials or
+// a new public SDK/RPC surface for one domain, the manager runs a local Unix
+// socket and grants one high-entropy bearer token per authorized extension run
+// (bound to the extension id and that run's generation). The extension speaks
+// the frozen wire transcription protocol to the seam; the bridge resolves the
+// owner's current choice and its pinned installation, verifies the pin, and
+// proxies to the existing Manager.TranscriptionInfo / TranscriptionDial over the
+// provider's own socket. The extension never names a provider and never sees an
+// upstream key.
+//
+// This is a controlled single-domain wiring, not a generic capability: a second
+// independent production consumer is required before it becomes a public
+// contract (docs/extensions/extensions.md).
+
+// Bridge environment variables, kept as literals matching
+// server/extensions/recording/transcribeport (production core must not import
+// the extension module).
+const (
+	transcriptionBridgeSocketEnv = "PERSONA_TRANSCRIPTION_BRIDGE_SOCKET"
+	transcriptionBridgeTokenEnv  = "PERSONA_TRANSCRIPTION_BRIDGE_TOKEN"
+)
+
+// Limits. The frame read limit mirrors transcriptionReadMost.
+const (
+	transcriptionBridgeReadMost      = 1 << 20
+	transcriptionBridgeHandshakeWait = 10 * time.Second
+)
+
+// ErrBridgeTargetUnavailable says the owner's transcription choice cannot be
+// resolved (no assistant / no answer). The seam fails closed.
+var ErrBridgeTargetUnavailable = errors.New("transcription bridge: no transcription target configured")
+
+// ErrBridgeInstallMismatch says the chosen contribution is not the installation
+// the owner's choice is pinned to.
+var ErrBridgeInstallMismatch = errors.New("transcription bridge: chosen transcription installation does not match the pinned one")
+
+// transcriptionBridge is the host side of the seam. Its HTTP server listens on a
+// 0600 Unix socket; every request presents a live per-run token.
+type transcriptionBridge struct {
+	h         Host
+	target    func(ctx context.Context) (ref, pinnedInstall string, err error)
+	path      string
+	ln        net.Listener
+	srv       *http.Server
+	consumers bridgeConsumers
+
+	mu       sync.Mutex
+	grants   map[string]*bridgeGrant // token hash -> live grant
+	seqByExt map[string]uint64       // latest run sequence per extension id
+	closed   bool
+}
+
+// bridgeConsumers is the set of extension ids a local bridge may serve. The
+// composition root supplies it at construction; an empty set denies everyone.
+type bridgeConsumers map[string]struct{}
+
+func newBridgeConsumers(allowed ...string) bridgeConsumers {
+	consumers := make(bridgeConsumers, len(allowed))
+	for _, id := range allowed {
+		if id = strings.TrimSpace(id); id != "" {
+			consumers[id] = struct{}{}
+		}
+	}
+	return consumers
+}
+
+func (c bridgeConsumers) allows(extID string) bool {
+	_, ok := c[extID]
+	return ok
+}
+
+// bridgeGrant is one authorized run instance. Revoking it closes every session
+// that run opened.
+type bridgeGrant struct {
+	extID string
+	seq   uint64
+	hash  string
+	// runGeneration is the process generation whose Start event bound this grant. Reads and writes are under the
+	// owning bridge's mutex.
+	runGeneration uint64
+
+	mu       sync.Mutex
+	revoked  bool
+	sessions map[*jobrelay.Session]struct{}
+}
+
+// add registers a live session. It returns false when the grant was revoked
+// before registration, closing the revocation window between authentication
+// and publication; the caller must tear the fresh session down in that case.
+func (g *bridgeGrant) add(s *jobrelay.Session) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.revoked {
+		return false
+	}
+	if g.sessions == nil {
+		g.sessions = map[*jobrelay.Session]struct{}{}
+	}
+	g.sessions[s] = struct{}{}
+	return true
+}
+
+func (g *bridgeGrant) remove(s *jobrelay.Session) {
+	g.mu.Lock()
+	delete(g.sessions, s)
+	g.mu.Unlock()
+}
+
+// revoke marks the grant dead and closes all its streams. It is safe to call
+// repeatedly and concurrently.
+func (g *bridgeGrant) revoke() {
+	g.mu.Lock()
+	if g.revoked {
+		g.mu.Unlock()
+		return
+	}
+	g.revoked = true
+	sessions := make([]*jobrelay.Session, 0, len(g.sessions))
+	for s := range g.sessions {
+		sessions = append(sessions, s)
+	}
+	g.mu.Unlock()
+	for _, s := range sessions {
+		s.Close()
+	}
+}
+
+func (g *bridgeGrant) isRevoked() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.revoked
+}
+
+// startTranscriptionBridge listens on path (empty: the host data directory).
+func startTranscriptionBridge(path string, h Host, target func(context.Context) (string, string, error), allowedConsumers ...string) (*transcriptionBridge, error) {
+	if path == "" {
+		path = filepath.Join(h.DataDir(), "transcription-bridge.sock")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	_ = os.Remove(path)
+	// osproc seals accepted connections close-on-exec so a recording run the
+	// manager starts cannot inherit a bridge connection (archguard listen rule).
+	ln, err := osproc.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	_ = os.Chmod(path, 0o600)
+	b := &transcriptionBridge{
+		h:         h,
+		target:    target,
+		path:      path,
+		ln:        ln,
+		consumers: newBridgeConsumers(allowedConsumers...),
+		grants:    map[string]*bridgeGrant{},
+		seqByExt:  map[string]uint64{},
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/transcription/info", b.handleInfo)
+	mux.HandleFunc("/transcription/ws", b.handleWS)
+	b.srv = &http.Server{Handler: mux}
+	go func() {
+		if err := b.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			h.Logf("transcription bridge: %v", err)
+		}
+	}()
+	return b, nil
+}
+
+// Close stops the seam and revokes every grant and in-flight session.
+func (b *transcriptionBridge) Close() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
+	b.closed = true
+	grants := make([]*bridgeGrant, 0, len(b.grants))
+	for _, g := range b.grants {
+		grants = append(grants, g)
+	}
+	b.grants = map[string]*bridgeGrant{}
+	b.mu.Unlock()
+	for _, g := range grants {
+		g.revoke()
+	}
+	_ = b.srv.Close()
+	_ = b.ln.Close()
+	_ = os.Remove(b.path)
+}
+
+// issue grants a fresh token for one run of extID, rotating (revoking) the
+// extension's previous generation. It returns the socket path and the raw
+// token to inject into the child environment.
+func (b *transcriptionBridge) issue(extID string) (socketPath, token string) {
+	raw := randomBridgeToken()
+	hash := hashToken(raw)
+	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return b.path, ""
+	}
+	seq := b.seqByExt[extID] + 1
+	b.seqByExt[extID] = seq
+	// A new run replaces the prior generation: its token and streams die now.
+	for oldHash, g := range b.grants {
+		if g.extID == extID {
+			delete(b.grants, oldHash)
+			g.revoke()
+		}
+	}
+	g := &bridgeGrant{extID: extID, seq: seq, hash: hash}
+	b.grants[hash] = g
+	b.mu.Unlock()
+	return b.path, raw
+}
+
+// bindRunGeneration tags the grants issued for the run that just started. A later old exit can then revoke only its
+// own generation instead of the replacement's rotated grant.
+func (b *transcriptionBridge) bindRunGeneration(extID string, generation uint64) {
+	if b == nil || generation == 0 {
+		return
+	}
+	b.mu.Lock()
+	for _, g := range b.grants {
+		if g.extID == extID {
+			g.runGeneration = generation
+		}
+	}
+	b.mu.Unlock()
+}
+
+func (b *transcriptionBridge) revokeExtensionRun(extID string, generation uint64) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	var dead []*bridgeGrant
+	for hash, g := range b.grants {
+		if g.extID == extID && g.runGeneration == generation {
+			delete(b.grants, hash)
+			dead = append(dead, g)
+		}
+	}
+	b.mu.Unlock()
+	for _, g := range dead {
+		g.revoke()
+	}
+}
+
+// revokeExtension revokes every live grant for one extension id (process exit,
+// stop, disable, upgrade or uninstall).
+func (b *transcriptionBridge) revokeExtension(extID string) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	var dead []*bridgeGrant
+	for hash, g := range b.grants {
+		if g.extID == extID {
+			delete(b.grants, hash)
+			dead = append(dead, g)
+		}
+	}
+	b.mu.Unlock()
+	for _, g := range dead {
+		g.revoke()
+	}
+}
+
+// authenticate validates a bearer token and returns its live grant.
+func (b *transcriptionBridge) authenticate(header string) (*bridgeGrant, bool) {
+	const prefix = "Bearer "
+	if len(header) <= len(prefix) || !strings.EqualFold(header[:len(prefix)], prefix) {
+		return nil, false
+	}
+	token := strings.TrimSpace(header[len(prefix):])
+	if token == "" {
+		return nil, false
+	}
+	b.mu.Lock()
+	g := b.grants[hashToken(token)]
+	b.mu.Unlock()
+	if g == nil || g.isRevoked() {
+		return nil, false
+	}
+	return g, true
+}
+
+// bindRun injects the grant environment and exit revocation into a run spec.
+// No-op when the bridge is absent or the id is not an approved consumer.
+func (b *transcriptionBridge) bindRun(id string, spec *host.Spec) {
+	if b == nil {
+		return
+	}
+	if !b.consumers.allows(id) {
+		return
+	}
+	prevStart := spec.StartEnv
+	spec.StartEnv = func() []string {
+		socketPath, token := b.issue(id)
+		env := []string{transcriptionBridgeSocketEnv + "=" + socketPath,
+			transcriptionBridgeTokenEnv + "=" + token}
+		if prevStart != nil {
+			env = append(env, prevStart()...)
+		}
+		return env
+	}
+	prevObserve := spec.Observe
+	spec.Observe = &bridgeRunObserver{next: prevObserve, bridge: b, id: id}
+}
+
+// bridgeRevoker is the per-run grant revocation both the transcription and
+// audio bridges implement.
+type bridgeRevoker interface {
+	revokeExtension(extID string)
+}
+
+// bridgeRunObserver revokes the run's grant when its process ends (crash, idle
+// stop or restart). Explicit stop/disable is covered by the manager's reconcile
+// path calling revokeTranscriptionBridge directly. It implements host.Observer
+// explicitly so a nil next observer can never be promoted to a nil-method call.
+type bridgeRunObserver struct {
+	next   host.Observer
+	bridge bridgeRevoker
+	id     string
+}
+
+func (o *bridgeRunObserver) Run(event, detail string) {
+	o.run(event, detail, 0)
+}
+
+func (o *bridgeRunObserver) RunGeneration(event, detail string, generation uint64) {
+	o.run(event, detail, generation)
+}
+
+func (o *bridgeRunObserver) run(event, detail string, generation uint64) {
+	if event == host.RunStart && generation != 0 {
+		if binder, ok := o.bridge.(interface {
+			bindRunGeneration(id string, generation uint64)
+		}); ok {
+			binder.bindRunGeneration(o.id, generation)
+		}
+	}
+	if event == host.RunExit || event == host.RunStop {
+		if generation != 0 {
+			if revoker, ok := o.bridge.(interface {
+				revokeExtensionRun(id string, generation uint64)
+			}); ok {
+				revoker.revokeExtensionRun(o.id, generation)
+			} else {
+				o.bridge.revokeExtension(o.id)
+			}
+		} else {
+			o.bridge.revokeExtension(o.id)
+		}
+	}
+	if o.next != nil {
+		if next, ok := o.next.(interface {
+			RunGeneration(event, detail string, generation uint64)
+		}); ok {
+			next.RunGeneration(event, detail, generation)
+		} else {
+			o.next.Run(event, detail)
+		}
+	}
+}
+
+func (o *bridgeRunObserver) Call(method string, took time.Duration, code string) {
+	if o.next != nil {
+		o.next.Call(method, took, code)
+	}
+}
+
+func (o *bridgeRunObserver) Log(source, line string) {
+	if o.next != nil {
+		o.next.Log(source, line)
+	}
+}
+
+// resolveTarget returns the owner's chosen ref and its pinned install. The
+// injected resolver is the production seam to the assistant, which supplies the
+// installation identity the owner's choice is stored against. When it is absent
+// the bus wire choice carries only the ref, never the persisted pin; resolving
+// that pin from the live registry would self-stamp the current installation
+// identity and let an uninstall/reinstall of the same id inherit the owner's
+// choice without re-selection, violating install isolation (extmgr AGENTS.md).
+// A non-empty external ref therefore fails closed and must arrive through the
+// authoritative injected target. The empty ref is the built-in/device-default
+// choice and stays unpinned.
+func (b *transcriptionBridge) resolveTarget(ctx context.Context) (ref, pinnedInstall string, err error) {
+	if b.target != nil {
+		return b.target(ctx)
+	}
+	return "", "", ErrBridgeTargetUnavailable
+}
+
+// checkInstall enforces the pinned installation identity. An empty pin means
+// the unpinned (built-in/device-default) choice, accepted as-is; a non-empty
+// pin must equal the manager's current installation identity.
+func (b *transcriptionBridge) checkInstall(ref, pinned string) error {
+	if pinned == "" {
+		return nil
+	}
+	if got := b.h.TranscriptionInstall(ref); got != pinned {
+		return fmt.Errorf("%w: ref=%q pinned=%q current=%q", ErrBridgeInstallMismatch, ref, pinned, got)
+	}
+	return nil
+}
+
+func (b *transcriptionBridge) handleInfo(w http.ResponseWriter, r *http.Request) {
+	if _, ok := b.authenticate(r.Header.Get("Authorization")); !ok {
+		writeBridgeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid instance token")
+		return
+	}
+	ref, pinned, err := b.resolveTarget(r.Context())
+	if err != nil {
+		writeBridgeError(w, http.StatusServiceUnavailable, "target_unavailable", err.Error())
+		return
+	}
+	if err := b.checkInstall(ref, pinned); err != nil {
+		writeBridgeError(w, http.StatusConflict, "install_mismatch", err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), transcriptionBridgeHandshakeWait)
+	defer cancel()
+	info, err := b.h.TranscriptionInfo(ctx, ref)
+	if err != nil {
+		writeBridgeError(w, http.StatusServiceUnavailable, "transcription_unavailable", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(info)
+}
+
+func (b *transcriptionBridge) handleWS(w http.ResponseWriter, r *http.Request) {
+	g, ok := b.authenticate(r.Header.Get("Authorization"))
+	if !ok {
+		writeBridgeError(w, http.StatusUnauthorized, "unauthorized", "missing or invalid instance token")
+		return
+	}
+	ref, pinned, err := b.resolveTarget(r.Context())
+	if err != nil {
+		writeBridgeError(w, http.StatusServiceUnavailable, "target_unavailable", err.Error())
+		return
+	}
+	if err := b.checkInstall(ref, pinned); err != nil {
+		writeBridgeError(w, http.StatusConflict, "install_mismatch", err.Error())
+		return
+	}
+
+	// Dial the provider before upgrading the client, so a refused/disabled
+	// provider is an explicit HTTP error the extension handles rather than a
+	// post-upgrade close.
+	dialCtx, dialCancel := context.WithTimeout(r.Context(), transcriptionBridgeHandshakeWait)
+	up, doneUp, err := b.h.TranscriptionDial(dialCtx, ref)
+	dialCancel()
+	if err != nil {
+		writeBridgeError(w, http.StatusServiceUnavailable, "transcription_unavailable", err.Error())
+		return
+	}
+
+	down, err := websocket.Accept(w, r, &websocket.AcceptOptions{})
+	if err != nil {
+		// The client upgrade failed, but the upstream job is already dialed: close
+		// it immediately so the provider does not hold the transcription session
+		// open until its own timeout, then release the dial accounting.
+		_ = up.CloseNow()
+		doneUp()
+		return
+	}
+	down.SetReadLimit(transcriptionBridgeReadMost)
+	up.SetReadLimit(transcriptionBridgeReadMost)
+
+	sess := jobrelay.New(r.Context(), down, up, func(ctx context.Context) bool { return b.chooses(ctx, ref, pinned) }, jobrelay.FrameWait, jobrelay.EndWait)
+	// Revocation can land between authenticate and add. add reports it
+	// atomically; tear the fresh session down and release the upstream dial
+	// without ever counting it as active or running its pumps.
+	if !g.add(sess) {
+		sess.Close()
+		doneUp()
+		return
+	}
+	defer func() {
+		doneUp()
+		g.remove(sess)
+	}()
+	sess.Run()
+}
+
+// choiceChanged ends the live jobs of a transcription contribution no longer
+// chosen. It does not wait for them.
+func (b *transcriptionBridge) choiceChanged() {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, g := range b.grants {
+		g.mu.Lock()
+		for s := range g.sessions {
+			go s.EndIfUnchosen() // each by itself: one slow service holds up no other
+		}
+		g.mu.Unlock()
+	}
+}
+
+// chooses reports whether ref, installed as pinned, is the owner's choice now.
+func (b *transcriptionBridge) chooses(ctx context.Context, ref, pinned string) bool {
+	nowRef, nowPinned, err := b.resolveTarget(ctx)
+	return err == nil && nowRef == ref && nowPinned == pinned && b.checkInstall(ref, pinned) == nil
+}
+
+func writeBridgeError(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": code, "message": msg})
+}
+
+func randomBridgeToken() string {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return randomHex(32)
+	}
+	return hex.EncodeToString(b[:])
+}

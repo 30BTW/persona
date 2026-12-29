@@ -32,7 +32,7 @@ The pages are drawn in Chinese or English, following the app's language; book ti
 
 ### Reading
 
-- The **Previous / Next** bar sits above the text in the same place on every page, so it does not move with the length of the page.
+- The **Previous / Next** bar sits above the text in the same place on every page, so it does not move with the length of the page; beside them, **Add bookmark** saves the current page and **Remove bookmark** removes the bookmark on it (one bookmark per page, whichever page length or layout is in use).
 - **Next** at the end of a chapter goes on to the first page of the next chapter; **Previous** at the start of a chapter goes back to the last page of the previous one. At either end of the book the app says so, and the last page ends with "The end".
 - Under the bar: the chapter title with a **Contents** link, the text, and where you are (`Page 3 of 16 in this chapter · 5% of the book`; in the side panel, `3/16 · 5%`).
 - Pages are filled line by line: a long paragraph is split across pages (at a full stop or a comma where possible) and short paragraphs share a page, so every page except a chapter's last takes the same number of lines. Chinese paragraphs are indented two characters; the continuation of a split paragraph is not.
@@ -40,6 +40,8 @@ The pages are drawn in Chinese or English, following the app's language; book ti
 ### Contents
 
 - At the top: **Continue reading**, **Previous chapter**, **Next chapter** and the shelf. The chapter being read is marked **Reading** with the page you are on; tap a chapter to open it at its start.
+- **Search in book**: type a word or phrase (Chinese, English or mixed, upper or lower case; up to 120 characters) and tap **Search**. Up to 25 matches are listed in reading order with the chapter title, an excerpt around the match and the percentage into the book; a note says how many matches there are or that only the first 25 are shown. Tap a match to open the page holding it in the current layout (full page or side panel) and page length, and reading progress moves there too. The phrase stays with the page, so **Contents** brings the results back.
+- **Bookmarks**: every bookmark in the book is listed in reading order with the chapter title, the text at its exact position and the percentage. Tap one to jump to the page holding that place, or **Delete** to remove it. Bookmarks are kept by character offset, so changing the page length or switching between the full page and the side panel still lands on the exact text.
 - **Page length**: **Less text** and **More text** change the page by 4 lines (from 8 to 40), and **Default** goes back to the setting. The full page and the side panel each keep their own choice, which survives restarts. After a change the page holding the same text opens, so you do not lose your place.
 
 ### The side panel
@@ -56,7 +58,7 @@ The card shows the book read last, its chapter and progress. On apps with UI ver
 
 ### Progress
 
-Every page turn saves the chapter and the character offset in it to `progress.json` in the extension's data directory, so a changed page length, layout (full page or side panel) or version opens on the page holding the same text. A book is known by its path in the folder.
+Every page turn saves the chapter and the character offset in it to `progress.json` in the extension's data directory, so a changed page length, layout (full page or side panel) or version opens on the page holding the same text. Bookmarks are saved beside it in an optional `bookmarks` field (at most 50 per book and 2000 in all), so a progress file written before bookmarks still reads unchanged. A book is known by its path in the folder.
 
 ## Settings
 
@@ -78,8 +80,8 @@ Change these in **Settings › Extensions › Bookshelf**:
 ## Limits
 
 - No PDF, MOBI / AZW3 or DRM-protected EPUB. Images in an EPUB are not shown (their alt text is), and tables and notes are plain text.
-- Text is laid out by each app's native components: font size, line spacing and page-turn style follow the app. There are no bookmarks, search or highlights.
-- Declarative views (Persona v0.19.0) have no keyboard shortcuts, no tapping the text to turn a page, no primary button style and no pinned bottom bar. The hub says that a page is in the side panel but not how wide it is, so characters per line are estimated; a very wide or narrow panel changes the page height a little.
+- Text is laid out by each app's native components: font size, line spacing and page-turn style follow the app. There are no highlights.
+- Declarative views (Persona v0.19.0) have no keyboard shortcuts, no tapping the text to turn a page and no pinned bottom bar. The hub says that a page is in the side panel but not how wide it is, so characters per line are estimated; a very wide or narrow panel changes the page height a little.
 - A renamed or moved book counts as a new one and starts from the beginning. Books are at most 200 MB each.
 - Only books on the hub's machine can be read, not books stored on a phone.
 - Labels the parser makes up for books without them (front matter before the first chapter, numbered parts of a text without headings, image placeholders) are in Chinese.

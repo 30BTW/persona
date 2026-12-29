@@ -125,8 +125,13 @@ type Conn struct {
 	sent        bool
 	sentLinkGen uint64
 	// auth is the user's choice of where the sign-in comes from (SetAuth), given again at each start: the program
-	// does not keep it.
-	auth *serve.AuthSource
+	// does not keep it. authSent tracks whether the current run (gen + peer/linkGen) already received c.auth so
+	// an options update before startup replay cannot mark c.sent=true and skip MAuthSet.
+	auth            *serve.AuthSource
+	authSent        bool
+	authSentGen     uint64
+	authSentPeer    *rpc.Peer
+	authSentLinkGen uint64
 	// trouble is what failed in the last refresh ("" nothing), so the same failure is logged once (noteTrouble).
 	trouble string
 	// refreshing is the round of fetch running (nil when none); again is the round asked for while it runs, which
@@ -243,6 +248,7 @@ func (c *Conn) setState(state, why string) {
 	}
 	c.gen++
 	c.peer = nil
+	c.clearAuthSentLocked()
 	c.status = connector.Status{State: state, Error: why}
 	c.mu.Unlock()
 }
@@ -280,6 +286,7 @@ func (c *Conn) Run(ctx context.Context) {
 		if err == nil {
 			c.mu.Lock()
 			c.peer, c.sent = ch.peer, false
+			c.clearAuthSentLocked()
 			c.mu.Unlock()
 			c.refresh(ctx)
 			c.keepUp(ctx, ch)
@@ -379,6 +386,7 @@ func (c *Conn) runLinked(ctx context.Context) {
 			lastGen = gen
 			c.mu.Lock()
 			c.sent, c.sentLinkGen = false, 0
+			c.clearAuthSentLocked()
 			c.mu.Unlock()
 			c.refresh(ctx)
 			t.Reset(c.statusPollInterval())

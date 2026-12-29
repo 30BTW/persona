@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -189,33 +190,38 @@ func (p *imageProxy) runArtworkBatch(ctx context.Context) {
 }
 
 func (p *imageProxy) fallbackArtwork(ctx context.Context, c imageCandidates) appArtwork {
-	p.mu.Lock()
-	p.syncLocked()
-	entry := p.artwork[c.appID]
-	if c.epoch != p.epoch || p.now().Before(entry.retryAt) {
-		p.mu.Unlock()
-		return entry.art
-	}
-	if path := entry.art.path(c.capsule); path != "" && !slices.Contains(c.urls, assetCDNBase+"/"+path) {
-		p.mu.Unlock()
-		return entry.art
-	}
-	flight := p.artworkInFlight[c.appID]
-	if flight != nil {
-		p.mu.Unlock()
-		select {
-		case <-flight.done:
-			return flight.art
-		case <-ctx.Done():
-			return appArtwork{}
+	for {
+		p.mu.Lock()
+		p.syncLocked()
+		entry := p.artwork[c.appID]
+		if c.epoch != p.epoch || p.now().Before(entry.retryAt) {
+			p.mu.Unlock()
+			return entry.art
 		}
-	}
-	flight = &artworkFlight{done: make(chan struct{})}
-	p.artworkInFlight[c.appID] = flight
-	p.mu.Unlock()
+		if path := entry.art.path(c.capsule); path != "" && !slices.Contains(c.urls, assetCDNBase+"/"+path) {
+			p.mu.Unlock()
+			return entry.art
+		}
+		flight := p.artworkInFlight[c.appID]
+		if flight != nil {
+			p.mu.Unlock()
+			select {
+			case <-flight.done:
+				if flight.canceled && ctx.Err() == nil {
+					continue
+				}
+				return flight.art
+			case <-ctx.Done():
+				return appArtwork{}
+			}
+		}
+		flight = &artworkFlight{done: make(chan struct{})}
+		p.artworkInFlight[c.appID] = flight
+		p.mu.Unlock()
 
-	p.fetchArtwork(ctx, c.epoch, map[uint32]*artworkFlight{c.appID: flight})
-	return flight.art
+		p.fetchArtwork(ctx, c.epoch, map[uint32]*artworkFlight{c.appID: flight})
+		return flight.art
+	}
 }
 
 func (p *imageProxy) fetchArtwork(ctx context.Context, epoch uint64, flights map[uint32]*artworkFlight) {
@@ -233,6 +239,7 @@ func (p *imageProxy) fetchArtwork(ctx context.Context, epoch uint64, flights map
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.syncLocked()
+	canceled := items == nil && errors.Is(ctx.Err(), context.Canceled)
 	for id, flight := range flights {
 		if epoch == p.epoch {
 			if item := items[id]; item.Success == 1 && !item.Restricted {
@@ -241,12 +248,15 @@ func (p *imageProxy) fetchArtwork(ctx context.Context, epoch uint64, flights map
 				}
 			}
 			entry := p.artwork[id]
-			if ctx.Err() != context.Canceled {
+			if !canceled {
 				entry.retryAt = p.now().Add(coverMissTTL)
 				p.putArtworkLocked(id, entry)
 			}
 			flight.art = entry.art
-			delete(p.artworkInFlight, id)
+			flight.canceled = canceled
+			if p.artworkInFlight[id] == flight {
+				delete(p.artworkInFlight, id)
+			}
 		}
 		close(flight.done)
 	}

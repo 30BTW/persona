@@ -5,23 +5,22 @@ import Testing
 import PersonaWire
 
 @MainActor struct ExtensionArtworkTests {
-    @Test func optionalMetadataDecodesOnBothAPIPathsAndRanksDeterministically() async throws {
-        for key in ["extensions", "plugins"] {
-            let json = #"{"markets":[],"downloads_updated_at":"2026-11-11T12:00:00Z","\#(key)":[{"market":"m","id":"a","name":"Alpha","version":"1","downloads":3},{"market":"m","id":"z","name":"Zulu","version":"1","downloads":20,"icon_url":"https://images.example.com/z.png"},{"market":"m","id":"b","name":"alpha","version":"1","downloads":3},{"market":"m","id":"n","name":"Missing","version":"1"},{"market":"m","id":"zero","name":"Beta","version":"1","downloads":0}]}"#
-            let catalog = try JSON.decoder.decode(ExtensionCatalog.self, from: Data(json.utf8))
-            #expect(catalog.plugins.map(\.pluginID) == ["z", "a", "b", "zero", "n"])
-            #expect(catalog.plugins.first?.iconURL == "https://images.example.com/z.png")
-            #expect(catalog.downloadsUpdatedAt != nil)
-            let hub = FakeHub()
-            hub.on("GET", "/api/v1/plugins/-/catalog", json: json)
-            let page = ExtensionMarketModel(deps: .init(api: { hub.client }))
-            await page.load()
-            #expect(page.items?.map(\.pluginID) == ["z", "a", "b", "zero", "n"])
-        }
+    @Test func optionalMetadataDecodesAndRanksDeterministically() async throws {
+        let key = "extensions"
+        let json = #"{"markets":[],"downloads_updated_at":"2026-11-11T12:00:00Z","\#(key)":[{"market":"m","id":"a","name":"Alpha","version":"1","downloads":3},{"market":"m","id":"z","name":"Zulu","version":"1","downloads":20,"icon_url":"https://images.example.com/z.png"},{"market":"m","id":"b","name":"alpha","version":"1","downloads":3},{"market":"m","id":"n","name":"Missing","version":"1"},{"market":"m","id":"zero","name":"Beta","version":"1","downloads":0}]}"#
+        let catalog = try JSON.decoder.decode(ExtensionCatalog.self, from: Data(json.utf8))
+        #expect(catalog.plugins.map(\.pluginID) == ["z", "a", "b", "zero", "n"])
+        #expect(catalog.plugins.first?.iconURL == "https://images.example.com/z.png")
+        #expect(catalog.downloadsUpdatedAt != nil)
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/extensions/-/catalog", json: json)
+        let page = ExtensionMarketModel(deps: .init(api: { hub.client }))
+        await page.load()
+        #expect(page.items?.map(\.pluginID) == ["z", "a", "b", "zero", "n"])
     }
 
     @Test func legacyCatalogUsesNamesAndOptionalArtworkDoesNotBecomeRequired() throws {
-        let json = #"{"plugins":[{"market":"m","id":"z","name":"Zulu","version":"1"},{"market":"m","id":"a","name":"Alpha","version":"1"}]}"#
+        let json = #"{"extensions":[{"market":"m","id":"z","name":"Zulu","version":"1"},{"market":"m","id":"a","name":"Alpha","version":"1"}]}"#
         let catalog = try JSON.decoder.decode(ExtensionCatalog.self, from: Data(json.utf8))
         #expect(catalog.plugins.map(\.pluginID) == ["a", "z"])
         #expect(catalog.plugins.allSatisfy { $0.iconURL == nil && $0.downloads == nil })
@@ -46,7 +45,7 @@ import PersonaWire
 
     @Test func installedListUsesTheSamePopularityDefinitionAndRetainsArtwork() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins", json: #"{"plugins":[{"id":"a","name":"Alpha","kind":"ui","status":"running"},{"id":"z","name":"Zulu","kind":"ui","status":"running","downloads":10,"icon_url":"https://images.example.com/z.png"}],"markets":true}"#)
+        hub.on("GET", "/api/v1/extensions", json: #"{"extensions":[{"id":"a","name":"Alpha","kind":"ui","status":"running"},{"id":"z","name":"Zulu","kind":"ui","status":"running","downloads":10,"icon_url":"https://images.example.com/z.png"}],"markets":true}"#)
         let page = ExtensionsModel(deps: .init(api: { hub.client }))
         await page.load()
         #expect(page.plugins?.map(\.id) == ["z", "a"])

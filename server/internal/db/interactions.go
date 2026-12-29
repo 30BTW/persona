@@ -52,9 +52,27 @@ func (d *DB) insertInteraction(ctx context.Context, ix proto.Interaction, replac
 	if !replacePending {
 		differentOccurrence = `(` + differentOccurrence + ` AND interactions.status <> 'pending')`
 	}
-	return d.fencedWrite(ctx, "interactions", func(ctx context.Context, q writerFenceQuerier) error {
-		_, err := q.Exec(ctx, `INSERT INTO interactions (id, machine_id, session_id, kind, payload, created_at)
-			VALUES ($1, $2, $3, $4, $5, $6)
+	const insert = `INSERT INTO interactions (id, machine_id, session_id, kind, payload, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6)`
+	return d.fencedWriteTx(ctx, "interactions", func(ctx context.Context, q pgx.Tx) error {
+		// A conflicting insert waits for a concurrent creator before the archival read.
+		tag, err := q.Exec(ctx, insert+` ON CONFLICT (id) DO NOTHING`, ix.ID, ix.MachineID, ix.SessionID, ix.Kind, payload, ix.CreatedAt)
+		if err != nil || tag.RowsAffected() != 0 {
+			return err
+		}
+		// Lock the exact predecessor until its replacement and metadata commit together.
+		if _, err := q.Exec(ctx, `WITH prior AS MATERIALIZED (
+				SELECT `+cardMetadataColumns+`
+				FROM interactions WHERE id=$1 FOR UPDATE
+			)
+			INSERT INTO interaction_prior_metadata
+			(id, occurrence_time, created_at, kind, status, resolved_at, todo_id)
+			SELECT * FROM prior WHERE `+interactionOccurrenceTimeSQL("occurrence_time")+` < `+
+			interactionOccurrenceTimeSQL("$2::text")+` AND ($3 OR status <> 'pending')
+			ON CONFLICT DO NOTHING`, ix.ID, ix.CreatedAt.Format(time.RFC3339Nano), replacePending); err != nil {
+			return err
+		}
+		_, err = q.Exec(ctx, insert+`
 			ON CONFLICT (id) DO UPDATE SET
 				machine_id = EXCLUDED.machine_id,
 				session_id = EXCLUDED.session_id,

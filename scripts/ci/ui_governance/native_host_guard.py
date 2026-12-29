@@ -843,24 +843,457 @@ def in_type_position(words, index):
     return prev in _TYPE_ANNOTATION_PREV and following != '('
 
 
-def page_actions(source, covered, strict=False):
-    """Continue through the rest of a registered file. Exact slots own controls they already inspected."""
+_GUARD_IDENT = re.compile(r'^[A-Za-z_$][\w$]*$')
+_GUARD_INT = re.compile(r'^\d+$')
+_FORBIDDEN_GUARD_KEYWORDS = frozenset({
+    'as', 'async', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue',
+    'debugger', 'default', 'delete', 'do', 'else', 'enum', 'export', 'extends',
+    'finally', 'for', 'fun', 'func', 'function', 'guard', 'if', 'implements',
+    'import', 'in', 'instanceof', 'interface', 'is', 'let', 'new', 'of', 'package',
+    'private', 'protected', 'public', 'return', 'static', 'struct', 'super', 'switch',
+    'throw', 'try', 'type', 'typeof', 'val', 'var', 'void', 'when', 'where', 'while',
+    'with', 'yield',
+})
+
+
+_ETS_TYPE_BODY_KEYWORDS = frozenset({'struct', 'class', 'interface', 'enum', 'namespace'})
+_ETS_LOOP_OR_CALLBACK_CALLS = frozenset({
+    'ForEach', 'LazyForEach', 'Repeat', 'forEach', 'map', 'flatMap',
+})
+_ETS_STMT_START_KEYWORDS = frozenset({
+    'if', 'else', 'for', 'while', 'do', 'return', 'const', 'let', 'var',
+    'switch', 'try', 'throw', 'break', 'continue',
+})
+_MODIFIER_KEYWORDS = frozenset({
+    'private', 'public', 'protected', 'static', 'readonly', 'abstract', 'override', 'async',
+})
+_STMT_CONT_TOKENS = frozenset({
+    '.', '(', '[', '{', '?', ':', '==', '!=', '=', '+', '-', '*', '/', '%', '&', '|', '^', '<', '>', ',', '=>',
+    'as', 'in', 'instanceof', 'is', 'of',
+})
+_TWO_WAY_BINDING_DECORATORS = frozenset({
+    'Link', 'ObjectLink', 'Consume', 'Consumer', 'Provide', 'Provider',
+})
+_DEFERRED_UI_CALLBACK_MODIFIERS = frozenset({
+    'onClick', 'onChange', 'onFocus', 'onBlur', 'onSubmit', 'onAreaChange',
+    'onSizeChange', 'onTouch', 'onHover', 'onKeyEvent', 'onScrollStart',
+    'onScrollStop', 'onDragStart', 'onDrop', 'onSelect', 'onCancel', 'onDelete',
+    'onVisibleAreaChange',
+})
+_ARKUI_DEFERRED_MODIFIER_COMPONENTS = frozenset({
+    'Row', 'Column', 'Stack', 'Flex', 'Button', 'TextInput', 'TextArea', 'Search',
+    'List', 'ListItem', 'Scroll', 'Grid', 'GridItem', 'GridRow', 'GridCol',
+    'Tabs', 'TabContent', 'Navigation', 'NavDestination', 'SideBarContainer',
+    'RelativeContainer', 'Text', 'Image', 'SymbolGlyph', 'Toggle', 'Checkbox',
+    'Radio', 'Slider', 'Refresh', 'Swiper', 'Blank', 'Divider', 'Progress',
+    'LoadingProgress', 'Badge', 'Menu', 'MenuItem',
+})
+
+
+def _format_guard_chain(chain):
+    parts = []
+    for frame_kind, tokens in chain:
+        if frame_kind in ('if', 'if_braceless'):
+            parts.append(''.join(tokens))
+        elif frame_kind in ('not', 'not_braceless'):
+            parts.append('!(' + ''.join(tokens) + ')')
+        elif frame_kind == 'else':
+            parts.append('else')
+    return ' && '.join(parts)
+
+
+def _skip_optional_type_args(w, pos, hi):
+    """If `w[pos] == '<'` starts a balanced generic type-argument list `<T, ...>`, return the index
+    immediately after matching `'>'`, else `pos`."""
+    if pos >= hi or w[pos] != '<':
+        return pos
+    depth = 0
+    j = pos
+    while j < hi:
+        tok = w[j]
+        if tok == '<':
+            depth += 1
+        elif tok == '>':
+            depth -= 1
+            if depth == 0:
+                return j + 1
+        elif (tok in (';', '{', '}', '=', '==', '!=', '+', '-', '*', '/', '%', '^', '!')
+                or w[j:j + 2] in (['&', '&'], ['|', '|'])):
+            return pos
+        j += 1
+    return pos
+
+
+def _preceded_by_conditional_op(source, idx, *, walk_call_head=False):
+    """True when the expression/block at `idx` sits on an arm of `? :`, `&&`, `||`, or `??`."""
     w = source.words
+    starts = _source_starts(source)
+    pos = idx - 1
+    if walk_call_head:
+        # Walk backwards over a component header such as `Row({ space: 6 })` before `{`.
+        while pos >= 0:
+            if w[pos] == ')' and pos in starts:
+                pos = starts[pos] - 1
+                continue
+            if _GUARD_IDENT.fullmatch(w[pos]) and w[pos] not in _FORBIDDEN_GUARD_KEYWORDS:
+                pos -= 1
+                if pos >= 0 and w[pos] == '.':
+                    pos -= 1
+                    continue
+                break
+            break
+    saw_unary = False
+    while pos >= 0 and w[pos] in ('(', '!', '+', '-', '~', 'typeof', 'void', 'await', 'new'):
+        if w[pos] != '(':
+            saw_unary = True
+        pos -= 1
+    if saw_unary:
+        return True
+    if pos < 0:
+        return False
+    if w[pos] in ('?', ':', '=>', ',', '=', '+', '-', '*', '/', '%', '&', '|', '^', '<', '>', '==', '!='):
+        return True
+    if pos >= 1 and w[pos - 1:pos + 1] in (['&', '&'], ['|', '|'], ['?', '?']):
+        return True
+    return False
+
+
+def _ets_member_name(source, brace_index):
+    """Return the enclosing method/`@Builder` name for a member body `{` at `brace_index`, or ''."""
+    w = source.words
+    starts = _source_starts(source)
+    pos = brace_index - 1
+    while pos >= 0 and w[pos] != ')':
+        if w[pos] in (';', '{', '}', '=', '=>'):
+            return ''
+        if pos in starts:
+            pos = starts[pos] - 1
+            continue
+        pos -= 1
+    if pos < 0 or pos not in starts:
+        return ''
+    pos = starts[pos] - 1
+    if pos >= 0 and w[pos] == '>':
+        depth = 0
+        while pos >= 0:
+            if w[pos] == '>':
+                depth += 1
+            elif w[pos] == '<':
+                depth -= 1
+                if depth == 0:
+                    pos -= 1
+                    break
+            elif w[pos] in (';', '{', '}', '='):
+                return ''
+            pos -= 1
+    if pos < 0 or not _GUARD_IDENT.fullmatch(w[pos]):
+        return ''
+    name = w[pos]
+    if name in _NON_METHOD_HEADS or name in _FORBIDDEN_GUARD_KEYWORDS:
+        return ''
+    if pos > 0 and w[pos - 1] in ('get', 'set', '.', ':', '='):
+        return ''
+    return name
+
+
+def _source_starts(source):
+    starts = getattr(source, '_starts', None)
+    if starts is None:
+        starts = {end: start for start, end in source.ends.items()}
+        source._starts = starts
+    return starts
+
+
+def _skip_chained_modifiers(source, pos):
+    """Advance past chained `.modifier(...)` suffixes."""
+    w = source.words
+    while pos + 2 < len(w) and w[pos] == '.' and _GUARD_IDENT.fullmatch(w[pos + 1]):
+        if w[pos + 2] == '(' and pos + 2 in source.ends:
+            pos = source.ends[pos + 2] + 1
+        else:
+            break
+    return pos
+
+
+def _ets_branch_block_end(source, start):
+    """Return `(guard_end, after_branch)` for an ArkTS braced `{ ... }`, nested `if`/`else`,
+    or brace-less statement following `if`/`for`/`while`/`do`/`switch`/`try`/`catch`/`finally`."""
+    w = source.words
+    n = len(w)
+    if start >= n:
+        return None, None
+    if w[start] == '{' and start in source.ends:
+        end = source.ends[start]
+        return end, end + 1
+    if w[start] == 'if':
+        body = source.after(start + 1, '(')
+        if body == start + 1:
+            return None, None
+        _, after_if = _ets_branch_block_end(source, body)
+        if after_if is None:
+            return None, None
+        if after_if < n and w[after_if] == 'else':
+            _, after_else = _ets_branch_block_end(source, after_if + 1)
+            if after_else is None:
+                return None, None
+            return after_else, after_else
+        return after_if, after_if
+    pos = start
+    while pos < n:
+        token = w[pos]
+        if token == ';':
+            return pos, pos + 1
+        if token in ('}', 'else'):
+            return (pos, pos) if pos > start else (None, None)
+        if pos in source.ends:
+            end = source.ends[pos]
+            if token == '{':
+                after = _skip_chained_modifiers(source, end + 1)
+                if after < n and w[after] in _STMT_CONT_TOKENS:
+                    pos = after
+                    continue
+                return after, after
+            pos = end + 1
+            continue
+        if pos > start:
+            prev = w[pos - 1]
+            if (prev in (')', ']') or _GUARD_IDENT.fullmatch(prev) or _GUARD_INT.fullmatch(prev)
+                    or prev[:1] in ("'", '"', '`')) and token not in _STMT_CONT_TOKENS:
+                return pos, pos
+        pos += 1
+    return (n, n) if pos > start else (None, None)
+
+
+def _ets_type_body_info(source, brace_index):
+    """Return `(keyword, type_name, has_extends)` when `{` opens an ArkTS type body."""
+    w = source.words
+    starts = _source_starts(source)
+    pos = brace_index - 1
+    has_extends = False
+    while pos >= 0:
+        token = w[pos]
+        if token in (';', '{', '}', '=>'):
+            return None
+        if token == 'extends':
+            has_extends = True
+            pos -= 1
+            continue
+        if token in _ETS_TYPE_BODY_KEYWORDS:
+            type_name = w[pos + 1] if pos + 1 < brace_index and _GUARD_IDENT.fullmatch(w[pos + 1]) else ''
+            return token, type_name, has_extends
+        if token in ('function', 'var', 'let', 'const', 'if', 'else', 'for', 'while', 'do', 'switch', 'try', 'catch', 'finally', 'return'):
+            return None
+        if pos in starts:
+            pos = starts[pos] - 1
+            continue
+        pos -= 1
+    return None
+
+
+def _simple_ets_braceless_else_end(source, start):
+    """Return end index ONLY for a single leaf call chain with `(...)`, zero `{` blocks,
+    and an unambiguous statement boundary immediately after (e.g. `else Blank().layoutWeight(1)`).
+    Any complex brace-less `else` (such as `else fallback ? Row() {} : Column() {}`) returns None."""
+    w = source.words
+    n = len(w)
+    if start >= n or not _GUARD_IDENT.fullmatch(w[start]) or w[start] in _FORBIDDEN_GUARD_KEYWORDS:
+        return None
+    pos = start + 1
+    saw_call = False
+    while pos < n:
+        token = w[pos]
+        if token == '{':
+            return None
+        if token in ('(', '[') and pos in source.ends:
+            if token == '(':
+                saw_call = True
+            end = source.ends[pos]
+            if any(w[k] == '{' for k in range(pos + 1, end)):
+                return None
+            pos = end + 1
+            continue
+        if token == '.' and pos + 1 < n and _GUARD_IDENT.fullmatch(w[pos + 1]):
+            pos += 2
+            continue
+        if token == '?' and pos + 2 < n and w[pos + 1] == '.' and _GUARD_IDENT.fullmatch(w[pos + 2]):
+            pos += 3
+            continue
+        break
+    if not saw_call:
+        return None
+    if pos >= n:
+        return n
+    stop = w[pos]
+    if stop in (';', '}') or stop in _ETS_STMT_START_KEYWORDS:
+        return pos
+    if stop[0].isupper() and _GUARD_IDENT.fullmatch(stop) and pos + 1 < n and w[pos + 1] == '(':
+        return pos
+    return None
+
+
+def _page_action_entries(source, covered, strict=False):
+    """Yield `(surface, kind, name, guard_chain, meta)` with exact scanned guard token tuples."""
+    w = source.words
+    if source.language != 'ets':
+        guards = []
+        for i, word in enumerate(w[:-1]):
+            if word != 'if' and w[i + 1] not in ('(', '{'):
+                continue
+            while guards and guards[-1][0] <= i:
+                guards.pop()
+            if word == 'if':
+                body = source.after(i + 1, '(')
+                if body == i + 1 and w[body:body + 2] and w[body + 1:body + 2] == ['{']:
+                    body += 1
+                if w[body:body + 1] == ['{']:
+                    guards.append((source.ends[body], ('if', tuple(w[i + 1:body]))))
+            if w[i + 1] not in ('(', '{') or w[i - 1] in ('fun', 'func', 'class', 'struct'):
+                continue
+            if source.language in JS_LANGUAGES and in_type_position(w, i):
+                continue
+            if word in CONTROLS:
+                if i in covered:
+                    continue
+            elif not extra_control(word):
+                continue
+            _, name = control(source, i, strict)
+            if name is not None:
+                yield 'page', word, name, tuple(frame for _, frame in guards), None
+        return
+
     guards = []
+    scopes = []
+    scope_blocks = []
+    branch_braces = set()
+    else_chains = {}
+    barrier_keywords = frozenset({'for', 'while', 'do', 'switch', 'try', 'catch', 'finally'})
     for i, word in enumerate(w[:-1]):
-        if word != 'if' and w[i + 1] not in ('(', '{'):
+        if (word not in ('if', 'else', '{', '(', '[', 'function') and word not in barrier_keywords
+                and word not in _ETS_LOOP_OR_CALLBACK_CALLS and w[i + 1] not in ('(', '{')):
             continue
         while guards and guards[-1][0] <= i:
             guards.pop()
-        if word == 'if':
-            body = source.after(i + 1, '(')
-            if body == i + 1 and w[body:body + 2] and w[body + 1:body + 2] == ['{']:
-                body += 1
-            if w[body:body + 1] == ['{']:
-                guards.append((source.ends[body], ''.join(w[i + 1:body])))
-        if w[i + 1] not in ('(', '{') or w[i - 1] in ('fun', 'func', 'class', 'struct'):
+        while scopes and scopes[-1][0] <= i:
+            scopes.pop()
+        while scope_blocks and scope_blocks[-1][0] <= i:
+            scope_blocks.pop()
+        if word in ('(', '[') and i in source.ends:
+            if any(skind == 'member' for _, skind, _, _, _ in scopes):
+                end = source.ends[i]
+                guards.append((end, ('scope', ()), -1))
+                scope_blocks.append((end, i))
             continue
-        if source.language in JS_LANGUAGES and in_type_position(w, i):
+        if word == '{':
+            if i in source.ends:
+                if i > 0 and w[i - 1] in ('=>', '(', ',', '=', ':'):
+                    end = source.ends[i]
+                    guards.append((end, ('scope', ()), -1))
+                    scope_blocks.append((end, i))
+                    branch_braces.add(i)
+                    continue
+                if i not in branch_braces:
+                    type_info = _ets_type_body_info(source, i)
+                    if type_info is not None:
+                        if any(skind == 'member' for _, skind, _, _, _ in scopes):
+                            end = source.ends[i]
+                            guards.append((end, ('scope', ()), -1))
+                            scope_blocks.append((end, i))
+                        scopes.append((source.ends[i], 'type', i, type_info[1], type_info[2]))
+                    elif not scopes or scopes[-1][1] == 'type':
+                        scopes.append((source.ends[i], 'member', i, _ets_member_name(source, i), False))
+                    elif _preceded_by_conditional_op(source, i, walk_call_head=True):
+                        end = source.ends[i]
+                        guards.append((end, ('scope', ()), -1))
+                        scope_blocks.append((end, i))
+                        branch_braces.add(i)
+            continue
+        if word == 'function':
+            pos = i + 1
+            if pos < len(w) and _GUARD_IDENT.fullmatch(w[pos]):
+                pos += 1
+            if pos < len(w) and w[pos] == '(' and pos in source.ends:
+                pos = source.ends[pos] + 1
+                while pos < len(w) and w[pos] not in ('{', ';', '}'):
+                    pos = source.ends.get(pos, pos) + 1
+                if pos < len(w) and w[pos] == '{' and pos in source.ends:
+                    if any(skind == 'member' for _, skind, _, _, _ in scopes):
+                        end = source.ends[pos]
+                        guards.append((end, ('scope', ()), -1))
+                        scope_blocks.append((end, pos))
+                        branch_braces.add(pos)
+            continue
+        if word == 'if':
+            inherited = else_chains.pop(i, [])
+            body = source.after(i + 1, '(')
+            cond_tokens = tuple(w[i + 1:body]) if body > i + 1 else ()
+            if cond_tokens:
+                is_braced = body < len(w) and w[body] == '{' and body in source.ends
+                guard_end, after_branch = _ets_branch_block_end(source, body)
+                if guard_end is None:
+                    guard_end = scopes[-1][0] if scopes else len(w)
+                    after_branch = guard_end
+                if is_braced:
+                    branch_braces.add(body)
+                for frame, origin_if in inherited:
+                    guards.append((guard_end, frame, origin_if))
+                if_kind = 'if' if is_braced else 'if_braceless'
+                not_kind = 'not' if is_braced else 'not_braceless'
+                guards.append((guard_end, (if_kind, cond_tokens), i))
+                if after_branch < len(w) and w[after_branch] == 'else':
+                    else_chains[after_branch] = inherited + [((not_kind, cond_tokens), i)]
+            continue
+        if word == 'else':
+            inherited = else_chains.pop(i, None)
+            nxt = i + 1
+            if nxt < len(w) and w[nxt] == 'if':
+                else_chains[nxt] = inherited if inherited is not None else [(('else', ()), -1)]
+            elif nxt < len(w) and w[nxt] == '{' and nxt in source.ends:
+                guard_end = source.ends[nxt]
+                branch_braces.add(nxt)
+                frames = inherited if inherited is not None else [(('else', ()), -1)]
+                for frame, origin_if in frames:
+                    guards.append((guard_end, frame, origin_if))
+            else:
+                guard_end = _simple_ets_braceless_else_end(source, nxt)
+                if guard_end is None:
+                    guard_end = scopes[-1][0] if scopes else len(w)
+                    guards.append((guard_end, ('else', ()), -1))
+                else:
+                    frames = inherited if inherited is not None else [(('else', ()), -1)]
+                    for frame, origin_if in frames:
+                        fk, ft = frame
+                        if fk == 'not':
+                            frame = ('not_braceless', ft)
+                        guards.append((guard_end, frame, origin_if))
+            continue
+        if word in barrier_keywords:
+            if word in ('do', 'try', 'finally'):
+                body = i + 1
+            elif word == 'catch':
+                body = source.after(i + 1, '(')
+            else:
+                body = source.after(i + 1, '(')
+                if body == i + 1:
+                    body = None
+            if body is not None:
+                block_end, _ = _ets_branch_block_end(source, body)
+                if block_end is None:
+                    block_end = scopes[-1][0] if scopes else len(w)
+                if body < len(w) and w[body] == '{':
+                    branch_braces.add(body)
+                guards.append((block_end, ('scope', ()), -1))
+                scope_blocks.append((block_end, i))
+            continue
+        if word in _ETS_LOOP_OR_CALLBACK_CALLS and (i == 0 or w[i - 1] not in ('function', 'class', 'struct')):
+            after = source.after(i + 1, '(')
+            if after < len(w) and w[after] == '{' and after in source.ends:
+                end = source.ends[after]
+                branch_braces.add(after)
+                guards.append((end, ('scope', ()), -1))
+                scope_blocks.append((end, after))
+        if w[i + 1] not in ('(', '{') or w[i - 1] in ('function', 'class', 'struct'):
+            continue
+        if in_type_position(w, i):
             continue
         if word in CONTROLS:
             if i in covered:
@@ -869,7 +1302,30 @@ def page_actions(source, covered, strict=False):
             continue
         _, name = control(source, i, strict)
         if name is not None:
-            yield 'page', word, name, ' && '.join(g for _, g in guards)
+            owner_start, owner_end, owner_name = 0, len(w), ''
+            type_start, type_end, type_name, has_extends = -1, -1, '', False
+            for sc_end, skind, sc_start, sc_name, sc_ext in reversed(scopes):
+                if skind == 'member' and owner_start == 0 and owner_end == len(w):
+                    owner_start, owner_end, owner_name = sc_start, sc_end, sc_name
+                elif skind == 'type':
+                    type_start, type_end, type_name, has_extends = sc_start, sc_end, sc_name, sc_ext
+                    break
+            scope_id = scope_blocks[-1][1] if scope_blocks else -1
+            last_if_idx = guards[-1][2] if guards else -1
+            branch_end = guards[-1][0] if guards else owner_end
+            chain = tuple(frame for _, frame, _ in guards)
+            if _preceded_by_conditional_op(source, i):
+                chain = chain + (('scope', ()),)
+            yield (
+                'page', word, name, chain,
+                (owner_start, owner_end, owner_name, type_start, type_end, type_name, has_extends, scope_id, last_if_idx, branch_end),
+            )
+
+
+def page_actions(source, covered, strict=False):
+    """Continue through the rest of a registered file. Exact slots own controls they already inspected."""
+    for surface, word, name, guard_chain, _ in _page_action_entries(source, covered, strict=strict):
+        yield surface, word, name, _format_guard_chain(guard_chain)
 
 
 def row_marks(source, block, visibility, condition=''):
@@ -929,7 +1385,7 @@ def row_entries(path, source, hosts):
             yield name, view, guard
 
 
-def snapshot(files, catalog, parse, discover):
+def _snapshot(files, catalog, parse, discover, *, structured_page_guards=False, page_meta=None, parsed_sources=None):
     entries = Counter()
     hidden = set()
     offered = set()
@@ -940,6 +1396,8 @@ def snapshot(files, catalog, parse, discover):
         platform = next((client for client, hosts in consumers.items() if path in hosts), None)
         try:
             source = parse(files[path], path.rsplit('.', 1)[1])
+            if parsed_sources is not None:
+                parsed_sources[path] = source
             # Registered core shell hosts reject the broad verb-name exemption; ordinary discover
             # pages keep it because their bodies are covered by the page policy/page_roots.
             strict = path in catalog.native_paths
@@ -979,11 +1437,1207 @@ def snapshot(files, catalog, parse, discover):
                     location = catalog.location(path, scope)
                     entries[path, f'{location} {surface}', kind, name, binding] += 1
             if path in discover:
-                for surface, kind, name, binding in page_actions(source, inspected, strict=strict):
-                    entries[path, surface, kind, name, binding] += 1
+                use_structured = structured_page_guards and path.endswith('.ets')
+                for surface, kind, name, guard_chain, meta in _page_action_entries(source, inspected, strict=strict):
+                    binding = guard_chain if use_structured else _format_guard_chain(guard_chain)
+                    key = (path, surface, kind, name, binding)
+                    entries[key] += 1
+                    if page_meta is not None and use_structured:
+                        page_meta.setdefault(key, []).append(meta)
         except (IndexError, KeyError, ValueError, StopIteration) as error:
             raise ValueError(f'{path}: cannot verify native host: {error}') from error
     return entries
+
+
+def snapshot(files, catalog, parse, discover):
+    return _snapshot(files, catalog, parse, discover, structured_page_guards=False)
+
+
+def _strip_outer_parens(tokens):
+    """Strip balanced outer parentheses enclosing the entire token sequence."""
+    start, end = 0, len(tokens)
+    while end - start >= 2 and tokens[start] == '(' and tokens[end - 1] == ')':
+        depth = 0
+        matched_whole = True
+        for idx in range(start, end):
+            token = tokens[idx]
+            if token == '(':
+                depth += 1
+            elif token == ')':
+                depth -= 1
+                if depth == 0 and idx != end - 1:
+                    matched_whole = False
+                    break
+        if not matched_whole or depth != 0:
+            break
+        start += 1
+        end -= 1
+    return tuple(tokens[start:end])
+
+
+def _is_plain_string_literal(token):
+    """Allow only non-interpolated single/double-quoted string literals."""
+    if len(token) < 2:
+        return False
+    if token[0] == "'" and token[-1] == "'" and not token.startswith("'''"):
+        return True
+    if token[0] == '"' and token[-1] == '"' and not token.startswith('"""'):
+        # Reject Kotlin `$x` / `${...}`, JS/TS `${...}`, and Swift `\(...` interpolations.
+        return '$' not in token and '\\(' not in token
+    return False
+
+
+def _is_pure_member_chain(tokens):
+    """Match `ident ( ('.' | '?.' | '::') ident )*` with no calls, indexing, or operators."""
+    if not tokens:
+        return False
+    first = tokens[0]
+    if not _GUARD_IDENT.fullmatch(first) or first in _FORBIDDEN_GUARD_KEYWORDS:
+        return False
+    pos = 1
+    n = len(tokens)
+    while pos < n:
+        if tokens[pos] in ('.', '::'):
+            pos += 1
+        elif tokens[pos:pos + 2] == ('?', '.'):
+            pos += 2
+        else:
+            return False
+        if pos >= n or not _GUARD_IDENT.fullmatch(tokens[pos]):
+            return False
+        pos += 1
+    return True
+
+
+def _is_atomic_negation_target(tokens):
+    """True only when leading `!` applies to the entire token sequence, not a binary prefix."""
+    if not tokens:
+        return False
+    # Case 1: whole expression is wrapped in one balanced `(...)` group, e.g. `!(a && b)`.
+    if tokens[0] == '(' and tokens[-1] == ')':
+        depth = 0
+        for idx, token in enumerate(tokens):
+            if token == '(':
+                depth += 1
+            elif token == ')':
+                depth -= 1
+                if depth == 0:
+                    if idx == len(tokens) - 1:
+                        return True
+                    break
+    # Case 2: pure member chain with no calls, indexing, or top-level operators.
+    return _is_pure_member_chain(tokens)
+
+
+def _is_pure_guard_expr(tokens):
+    """Strict recursive-descent allowlist for side-effect-free boolean/comparison guard expressions.
+
+    Grammar:
+      expr        := or_expr
+      or_expr     := and_expr ( ('|' '|') and_expr )*
+      and_expr    := cmp_expr ( ('&' '&') cmp_expr )*
+      cmp_expr    := unary_expr ( cmp_op unary_expr )?
+      cmp_op      := '===' | '!==' | '==' | '!=' | '<=' | '>=' | '<' | '>'
+      unary_expr  := '!' unary_expr | primary
+      primary     := '(' expr ')' | pure_member_chain | plain_number | plain_string
+    """
+    n = len(tokens)
+    if n == 0 or n > 256:
+        return False
+    pos = 0
+
+    def parse_primary():
+        nonlocal pos
+        if pos >= n:
+            return False
+        token = tokens[pos]
+        if token == '(':
+            pos += 1
+            if not parse_or():
+                return False
+            if pos >= n or tokens[pos] != ')':
+                return False
+            pos += 1
+            return True
+        if _is_plain_string_literal(token):
+            pos += 1
+            return True
+        if _GUARD_INT.fullmatch(token):
+            pos += 1
+            if pos + 1 < n and tokens[pos] == '.' and _GUARD_INT.fullmatch(tokens[pos + 1]):
+                pos += 2
+            return True
+        if _GUARD_IDENT.fullmatch(token) and token not in _FORBIDDEN_GUARD_KEYWORDS:
+            pos += 1
+            while pos < n:
+                if tokens[pos] in ('.', '::'):
+                    step = 1
+                elif tokens[pos:pos + 2] == ('?', '.'):
+                    step = 2
+                else:
+                    break
+                if pos + step >= n or not _GUARD_IDENT.fullmatch(tokens[pos + step]):
+                    return False
+                pos += step + 1
+            return True
+        return False
+
+    def parse_unary():
+        nonlocal pos
+        if pos < n and tokens[pos] == '!':
+            pos += 1
+            return parse_unary()
+        return parse_primary()
+
+    def parse_cmp():
+        nonlocal pos
+        if not parse_unary():
+            return False
+        if pos < n:
+            if tokens[pos:pos + 2] in (('==', '='), ('!=', '='), ('<', '='), ('>', '=')):
+                pos += 2
+                return parse_unary()
+            if tokens[pos] in ('==', '!=', '<', '>'):
+                pos += 1
+                return parse_unary()
+        return True
+
+    def parse_and():
+        nonlocal pos
+        if not parse_cmp():
+            return False
+        while pos + 1 < n and tokens[pos:pos + 2] == ('&', '&'):
+            pos += 2
+            if not parse_cmp():
+                return False
+        return True
+
+    def parse_or():
+        nonlocal pos
+        if not parse_and():
+            return False
+        while pos + 1 < n and tokens[pos:pos + 2] == ('|', '|'):
+            pos += 2
+            if not parse_and():
+                return False
+        return True
+
+    return parse_or() and pos == n
+
+
+def _frame_polarity(frame):
+    """Return `(is_negated, canonical_base_tokens)` for a pure guard frame, or None."""
+    frame_kind, tokens = frame
+    if frame_kind not in ('if', 'not') or not tokens:
+        return None
+    inner = _strip_outer_parens(tokens)
+    if not inner:
+        return None
+    if inner[0] == '!':
+        operand = inner[1:]
+        if not _is_atomic_negation_target(operand):
+            return None
+        base = _strip_outer_parens(operand)
+        if not base or base[0] == '!' or not _is_pure_guard_expr(base):
+            return None
+        negated = True
+    else:
+        if not _is_pure_guard_expr(inner):
+            return None
+        base = inner
+        negated = False
+    if frame_kind == 'not':
+        negated = not negated
+    return negated, base
+
+
+_NON_SYMBOL_IDENTS = frozenset({'this', 'self', 'true', 'false', 'null', 'undefined', 'nil'})
+_COMPOUND_ASSIGN_PREFIX = frozenset({'+', '-', '*', '/', '%', '&', '|', '^', '<', '>', '?'})
+
+
+def _expr_identifiers(tokens):
+    """Extract referenced identifier and property names from a pure guard expression."""
+    return frozenset(
+        token for token in tokens
+        if _GUARD_IDENT.fullmatch(token) and token not in _NON_SYMBOL_IDENTS
+    )
+
+
+def _direct_this_props(tokens):
+    """Return frozenset of property names if EVERY identifier reference in pure `tokens` is
+    strictly depth-1 `this.<prop>` (no bare identifiers, no `this.a.b`, no `this.a?.b`), else None."""
+    props = set()
+    n = len(tokens)
+    i = 0
+    while i < n:
+        tok = tokens[i]
+        if tok == 'this':
+            if i + 2 >= n or tokens[i + 1] != '.' or not _GUARD_IDENT.fullmatch(tokens[i + 2]):
+                return None
+            if tokens[i + 2] in _NON_SYMBOL_IDENTS:
+                return None
+            if i + 3 < n and (tokens[i + 3] == '.' or tokens[i + 3:i + 5] == ('?', '.')):
+                return None
+            props.add(tokens[i + 2])
+            i += 3
+            continue
+        if _GUARD_IDENT.fullmatch(tok) and tok not in ('true', 'false', 'null', 'undefined'):
+            return None
+        i += 1
+    return frozenset(props) if props else None
+
+
+_NON_METHOD_HEADS = frozenset({
+    'if', 'else', 'for', 'while', 'do', 'switch', 'when', 'catch',
+    'guard', 'return', 'throw', 'new', 'typeof', 'delete', 'void', 'constructor',
+})
+_FIELD_BLOCKED_PREV = frozenset({
+    '@', 'get', 'set', ':', '=', '.', ',', '|', '&', '?', '!', '+', '-', '*', '/', '%', '<',
+    'return', 'throw', 'new', 'as', 'in', 'of', 'typeof', 'delete', 'class', 'struct', 'interface',
+})
+
+
+def _preceding_member_attrs(source, type_start, idx):
+    """Return `(modifiers, decorators)` directly preceding a member name at `idx` inside `type_start`."""
+    w = source.words
+    starts = _source_starts(source)
+    modifiers = set()
+    decorators = set()
+    pos = idx - 1
+    while pos > type_start:
+        tok = w[pos]
+        if tok in _MODIFIER_KEYWORDS:
+            modifiers.add(tok)
+            pos -= 1
+            continue
+        if tok == ')' and pos in starts:
+            open_p = starts[pos]
+            if open_p >= type_start + 3 and w[open_p - 2] == '@' and _GUARD_IDENT.fullmatch(w[open_p - 1]):
+                decorators.add(w[open_p - 1])
+                pos = open_p - 3
+                continue
+        if pos >= type_start + 2 and w[pos - 1] == '@' and _GUARD_IDENT.fullmatch(tok):
+            decorators.add(tok)
+            pos -= 2
+            continue
+        break
+    return modifiers, decorators
+
+
+def _ets_decl_body_brace(source, after_paren, type_end):
+    """Return the opening `{` index of an ArkTS method/accessor body immediately following `)`
+    (with optional `: ReturnType`), or None if `after_paren` does not introduce a body."""
+    w = source.words
+    if after_paren >= type_end or w[after_paren] not in (':', '{'):
+        return None
+    if w[after_paren] == '{':
+        return after_paren if after_paren in source.ends else None
+    pos = after_paren + 1
+    while pos < type_end:
+        tok = w[pos]
+        if tok == '{':
+            return pos if pos in source.ends else None
+        if tok in (';', '}', '=', '@') or tok in _MODIFIER_KEYWORDS:
+            return None
+        if _GUARD_IDENT.fullmatch(tok) and pos + 1 < type_end and w[pos + 1] == '(':
+            return None
+        pos = source.ends.get(pos, pos) + 1
+    return None
+
+
+def _scan_ets_type_members(source, type_start):
+    """Scan ONLY direct members of the ArkTS `struct`/`class` body at `type_start`.
+
+    Returns `(getters, accessor_spans, methods, fields, two_way_fields, direct_field_assign_eqs)`.
+    """
+    cache = getattr(source, '_ets_type_members', None)
+    if cache is None:
+        cache = {}
+        source._ets_type_members = cache
+    if type_start in cache:
+        return cache[type_start]
+    w = source.words
+    type_end = source.ends[type_start]
+    getters = {}
+    accessor_spans = {}
+    methods = {}
+    fields = set()
+    two_way_fields = set()
+    direct_field_assign_eqs = set()
+
+    def record_getter(name, kind, deps=()):
+        if name in getters and getters[name][0] == 'impure':
+            return
+        if kind == 'impure':
+            getters[name] = ('impure', ())
+        elif name in getters:
+            getters[name] = ('computed_pure', getters[name][1] | frozenset(deps))
+        else:
+            getters[name] = ('computed_pure', frozenset(deps))
+
+    for i in source.direct(type_start):
+        word = w[i]
+        if (word in ('get', 'set') and i + 2 < type_end
+                and (i == type_start + 1 or w[i - 1] not in _FIELD_BLOCKED_PREV)
+                and _GUARD_IDENT.fullmatch(w[i + 1]) and w[i + 2] == '(' and i + 2 in source.ends):
+            name = w[i + 1]
+            pos = _ets_decl_body_brace(source, source.ends[i + 2] + 1, type_end)
+            if pos is not None:
+                modifiers, decorators = _preceding_member_attrs(source, type_start, i)
+                if 'static' not in modifiers:
+                    accessor_spans.setdefault(name, []).append((i + 2, pos, source.ends[pos]))
+                if word == 'get':
+                    body = tuple(w[pos + 1:source.ends[pos]])
+                    if body and body[-1] == ';':
+                        body = body[:-1]
+                    if ('static' not in modifiers and 'Computed' in decorators
+                            and len(body) >= 2 and body[0] == 'return' and _is_pure_guard_expr(body[1:])):
+                        props = _direct_this_props(body[1:])
+                        if props is not None:
+                            record_getter(name, 'computed_pure', props)
+                        else:
+                            record_getter(name, 'impure')
+                    else:
+                        record_getter(name, 'impure')
+            continue
+        if (not _GUARD_IDENT.fullmatch(word) or word in _NON_METHOD_HEADS
+                or word in _MODIFIER_KEYWORDS or word in _FORBIDDEN_GUARD_KEYWORDS):
+            continue
+        if i > type_start + 1 and w[i - 1] in _FIELD_BLOCKED_PREV:
+            continue
+        modifiers, decorators = _preceding_member_attrs(source, type_start, i)
+        if 'static' in modifiers:
+            continue
+        # Method / `@Builder` declaration (with optional `<...>` type parameters).
+        p = i + 1
+        if p < type_end and w[p] == '<':
+            depth = 0
+            while p < type_end:
+                if w[p] == '<':
+                    depth += 1
+                elif w[p] == '>':
+                    depth -= 1
+                    if depth == 0:
+                        p += 1
+                        break
+                elif w[p] in ('{', '}', ';', '='):
+                    p = type_end
+                    break
+                p += 1
+        if p < type_end and w[p] == '(' and p in source.ends:
+            pos = _ets_decl_body_brace(source, source.ends[p] + 1, type_end)
+            if pos is not None:
+                methods.setdefault(word, []).append((
+                    p, pos, source.ends[pos], 'private' in modifiers, 'Builder' in decorators,
+                ))
+                continue
+        # Instance field declaration (`name: T`, `name?: T`, `name!: T`, or `name = init`).
+        if (i == type_start + 1 or w[i - 1] != '>') and i + 1 < type_end and (
+            w[i + 1] == ':'
+            or (w[i + 1] in ('?', '!') and i + 2 < type_end and w[i + 2] == ':')
+            or (w[i + 1] == '=' and (i + 2 >= type_end or w[i + 2] != '='))
+        ):
+            fields.add(word)
+            if decorators & _TWO_WAY_BINDING_DECORATORS:
+                two_way_fields.add(word)
+            if w[i + 1] == '=':
+                direct_field_assign_eqs.add(i + 1)
+    result = (
+        getters, accessor_spans, methods, frozenset(fields),
+        frozenset(two_way_fields), frozenset(direct_field_assign_eqs),
+    )
+    cache[type_start] = result
+    return result
+
+
+def _shadowed_arkui_names(source):
+    """Return built-in ArkUI component names shadowed by any declaration/import/binding in `source`."""
+    cached = getattr(source, '_shadowed_arkui', None)
+    if cached is not None:
+        return cached
+    w = source.words
+    n = len(w)
+    shadowed = set()
+    i = 0
+    while i < n:
+        tok = w[i]
+        if tok == 'import':
+            j = i + 1
+            while j < n and w[j] not in (';', 'from'):
+                if w[j] in _ARKUI_DEFERRED_MODIFIER_COMPONENTS:
+                    shadowed.add(w[j])
+                j += 1
+            i = j + 1
+            continue
+        if tok in ('function', 'class', 'struct', 'const', 'let', 'var', 'as') and i + 1 < n:
+            if w[i + 1] in _ARKUI_DEFERRED_MODIFIER_COMPONENTS:
+                shadowed.add(w[i + 1])
+            elif tok in ('const', 'let', 'var') and w[i + 1] in ('{', '[') and (i + 1) in source.ends:
+                for k in range(i + 2, source.ends[i + 1]):
+                    if w[k] in _ARKUI_DEFERRED_MODIFIER_COMPONENTS:
+                        shadowed.add(w[k])
+        elif tok in _ARKUI_DEFERRED_MODIFIER_COMPONENTS and (i + 1 >= n or w[i + 1] != '('):
+            if i == 0 or w[i - 1] not in (':', 'as', 'extends', 'implements', '.', 'interface', 'type', '<', '|', '&'):
+                shadowed.add(tok)
+        i += 1
+    source._shadowed_arkui = frozenset(shadowed)
+    return source._shadowed_arkui
+
+
+def _is_arrow_literal(source, start, end):
+    """True only when `[start, end)` is an arrow-function literal `(...) => ...` or `ident => ...`."""
+    w = source.words
+    if start >= end:
+        return False
+    pos = start
+    if w[pos] == 'async':
+        pos += 1
+        if pos >= end:
+            return False
+    if w[pos] == '(' and pos in source.ends and source.ends[pos] < end:
+        pos = source.ends[pos] + 1
+        if pos < end and w[pos] == ':':
+            pos += 1
+            while pos < end and w[pos] != '=>':
+                if w[pos] in ('(', '?', ',', ';', '='):
+                    return False
+                pos = source.ends.get(pos, pos) + 1
+        return pos < end and w[pos] == '=>'
+    return bool(_GUARD_IDENT.fullmatch(w[pos]) and pos + 1 < end and w[pos + 1] == '=>')
+
+
+def _builtin_arkui_chain_root(source, dot_idx):
+    """Return the built-in ArkUI component name at the root of a `.modifier(...)` fluent chain, or None."""
+    w = source.words
+    starts = _source_starts(source)
+    pos = dot_idx - 1
+    while pos >= 0:
+        if w[pos] == ')' and pos in starts:
+            open_p = starts[pos]
+            if open_p >= 2 and w[open_p - 2] == '.' and _GUARD_IDENT.fullmatch(w[open_p - 1]):
+                pos = open_p - 3
+                continue
+            if open_p >= 1 and w[open_p - 1] in _ARKUI_DEFERRED_MODIFIER_COMPONENTS:
+                comp_idx = open_p - 1
+                if comp_idx == 0 or w[comp_idx - 1] not in ('.', '::', 'new', 'function', 'class', 'struct'):
+                    return w[comp_idx]
+            return None
+        if w[pos] == '}' and pos in starts:
+            open_b = starts[pos]
+            if open_b >= 1 and w[open_b - 1] == ')' and (open_b - 1) in starts:
+                open_p = starts[open_b - 1]
+                if open_p >= 1 and w[open_p - 1] in _ARKUI_DEFERRED_MODIFIER_COMPONENTS:
+                    comp_idx = open_p - 1
+                    if comp_idx == 0 or w[comp_idx - 1] not in ('.', '::', 'new', 'function', 'class', 'struct'):
+                        return w[comp_idx]
+            return None
+        return None
+    return None
+
+
+def _deferred_arkui_arrow_ranges(source, start, end):
+    """Return sorted disjoint `(arg_start, arg_end)` spans of arrow-function literals passed to
+    unshadowed built-in ArkUI deferred event/layout modifiers inside `[start, end)`."""
+    cache = getattr(source, '_deferred_arrow_cache', None)
+    if cache is None:
+        cache = {}
+        source._deferred_arrow_cache = cache
+    key = (start, end)
+    if key in cache:
+        return cache[key]
+    w = source.words
+    hi = min(end, len(w))
+    shadowed = _shadowed_arkui_names(source)
+    ranges = []
+    k = max(0, start)
+    while k < hi:
+        if (w[k] == '.' and k + 2 < hi and w[k + 1] in _DEFERRED_UI_CALLBACK_MODIFIERS
+                and w[k + 2] == '(' and k + 2 in source.ends):
+            root = _builtin_arkui_chain_root(source, k)
+            if root is not None and root not in shadowed:
+                for arg_s, arg_e in source.arguments(k + 2):
+                    if _is_arrow_literal(source, arg_s, arg_e):
+                        ranges.append((arg_s, min(arg_e, hi)))
+                k = source.ends[k + 2] + 1
+                continue
+        k += 1
+    result = tuple(ranges)
+    cache[key] = result
+    return result
+
+
+def _type_escapes_this(source, type_start, type_end):
+    """True when any `this` / `$$this` inside `(type_start, type_end)` is NOT immediately followed
+    by `.ident` or `?.ident`, or when any interpolated template literal `${...}` appears in the type."""
+    cache = getattr(source, '_ets_escapes_this', None)
+    if cache is None:
+        cache = {}
+        source._ets_escapes_this = cache
+    if type_start in cache:
+        return cache[type_start]
+    w = source.words
+    hi = min(type_end, len(w))
+    escaped = False
+    for k in range(type_start + 1, hi):
+        tok = w[k]
+        if tok.startswith('`') and '${' in tok:
+            escaped = True
+            break
+        if tok == 'this':
+            if k + 2 < hi and w[k + 1] == '.' and _GUARD_IDENT.fullmatch(w[k + 2]):
+                continue
+            if k + 3 < hi and w[k + 1:k + 3] == ['?', '.'] and _GUARD_IDENT.fullmatch(w[k + 3]):
+                continue
+            escaped = True
+            break
+        if tok == '$$this':
+            if k + 2 < hi and w[k + 1] == '.' and _GUARD_IDENT.fullmatch(w[k + 2]):
+                continue
+            escaped = True
+            break
+    cache[type_start] = escaped
+    return escaped
+
+
+def _type_mutates_symbols(source, start, end, symbols, deferred_ranges, direct_field_assign_eqs):
+    """True when `(start, end)` contains any mutation of `symbols` or interpolated template literal
+    outside `deferred_ranges` and direct untyped field initializers (`direct_field_assign_eqs`)."""
+    if not symbols:
+        return False
+    w = source.words
+    starts = _source_starts(source)
+    hi = min(end, len(w))
+    dr = 0
+    k = max(0, start) + 1
+    while k < hi:
+        while dr < len(deferred_ranges) and deferred_ranges[dr][1] <= k:
+            dr += 1
+        if dr < len(deferred_ranges) and deferred_ranges[dr][0] <= k < deferred_ranges[dr][1]:
+            k = deferred_ranges[dr][1]
+            continue
+        token = w[k]
+        if token.startswith('`') and '${' in token:
+            return True
+        if token == '=':
+            if k in direct_field_assign_eqs:
+                k += 1
+                continue
+            # Skip equality/comparison operators (`===`, `!==`, `<=`, `>=`) but NOT shifts (`<<=`, `>>=`).
+            if k > 0 and w[k - 1] in ('==', '!='):
+                k += 1
+                continue
+            if k > 0 and w[k - 1] in ('<', '>') and (k < 2 or w[k - 2] != w[k - 1]):
+                k += 1
+                continue
+            lhs = k - 1
+            while lhs > start and (w[lhs] in _COMPOUND_ASSIGN_PREFIX or w[lhs] == '!'):
+                lhs -= 1
+            if lhs > start:
+                if w[lhs] in symbols:
+                    if not (k == lhs + 1 and lhs > start + 1 and w[lhs - 1] == 'const'):
+                        return True
+                elif w[lhs] in (']', '}', ')') and lhs in starts:
+                    if any(t in symbols for t in w[starts[lhs]:lhs + 1]):
+                        return True
+        elif token == '$$this' and k + 2 < hi and w[k + 1] == '.' and w[k + 2] in symbols:
+            return True
+        elif token == 'delete':
+            j = k + 1
+            while j < hi and (_GUARD_IDENT.fullmatch(w[j]) or w[j] in ('.', '?', '[', ']')):
+                if w[j] in symbols:
+                    return True
+                j += 1
+        elif token == 'for' and k + 1 < hi and w[k + 1] == '(' and k + 1 in source.ends:
+            header = w[k + 2:source.ends[k + 1]]
+            for kw in ('of', 'in'):
+                if kw in header and any(t in symbols for t in header[:header.index(kw)]):
+                    return True
+        elif token in ('+', '-') and k + 1 < hi and w[k + 1] == token:
+            if k > start + 1 and w[k - 1] in symbols:
+                return True
+            if k > start + 1 and w[k - 1] == ')' and (k - 1) in starts:
+                if any(t in symbols for t in w[starts[k - 1]:k]):
+                    return True
+            j = k + 2
+            while j < hi and (_GUARD_IDENT.fullmatch(w[j]) or w[j] in ('.', '?', '(', ')')):
+                if w[j] in symbols:
+                    return True
+                j += 1
+        elif token == 'this' and k + 2 < hi and w[k + 1] == '.' and w[k + 2] in symbols:
+            j = k + 3
+            while j < hi:
+                if w[j] == '.' and j + 1 < hi and _GUARD_IDENT.fullmatch(w[j + 1]):
+                    j += 2
+                elif w[j:j + 2] == ['?', '.'] and j + 2 < hi and _GUARD_IDENT.fullmatch(w[j + 2]):
+                    j += 3
+                else:
+                    break
+            j = _skip_optional_type_args(w, j, hi)
+            if j < hi and (w[j] == '(' or w[j].startswith('`')):
+                return True
+        k += 1
+    return False
+
+
+def _range_has_tokens(source, start, end, forbidden_tokens, deferred_ranges):
+    """True when `[start, end)` contains any token in `forbidden_tokens` or any interpolated
+    template literal `${...}` outside `deferred_ranges`."""
+    w = source.words
+    hi = min(end, len(w))
+    dr = 0
+    k = max(0, start)
+    while k < hi:
+        while dr < len(deferred_ranges) and deferred_ranges[dr][1] <= k:
+            dr += 1
+        if dr < len(deferred_ranges) and deferred_ranges[dr][0] <= k < deferred_ranges[dr][1]:
+            k = deferred_ranges[dr][1]
+            continue
+        tok = w[k]
+        if tok in forbidden_tokens or (tok.startswith('`') and '${' in tok):
+            return True
+        k += 1
+    return False
+
+
+def _owner_has_abrupt_exit(source, owner_start, owner_end):
+    """True when `(owner_start, owner_end)` has any `return`/`throw`/`break`/`continue` or
+    interpolated template literal outside deferred ArkUI event/layout callback arrows."""
+    hi = min(owner_end, len(source.words))
+    deferred_ranges = _deferred_arkui_arrow_ranges(source, owner_start, hi)
+    return _range_has_tokens(source, owner_start + 1, hi, ('return', 'throw', 'break', 'continue'), deferred_ranges)
+
+
+def _is_deferred_builder_ref_arg(source, this_idx, name, methods, shadowed):
+    """True only when `this.<name>` is a bare `@Builder` reference passed directly to an unshadowed
+    built-in ArkUI `.bindMenu(...)` or `.bindContextMenu(...)` modifier."""
+    w = source.words
+    if this_idx < 3 or w[this_idx - 1] != '(' or w[this_idx - 2] not in ('bindMenu', 'bindContextMenu') or w[this_idx - 3] != '.':
+        return False
+    if this_idx + 3 >= len(w) or w[this_idx + 1] != '.' or w[this_idx + 3] not in (')', ','):
+        return False
+    spans = methods.get(name)
+    if not spans or len(spans) != 1 or not spans[0][4]:
+        return False
+    root = _builtin_arkui_chain_root(source, this_idx - 3)
+    return root is not None and root not in shadowed
+
+
+def _synchronous_ets_this_calls(source, start, end, methods, deferred_ranges, accessor_spans=None):
+    """Return `[('method', name) | ('accessor', name), ...]` invoked synchronously via `this.<name>`
+    inside `[start, end)` outside `deferred_ranges`. Returns `None` if a declared method is
+    referenced without a direct call (e.g. `const fn = this.fail; fn()`, `(this.fail)()`) outside
+    a built-in ArkUI `.bindMenu(this.<@Builder>)` / `.bindContextMenu(this.<@Builder>, ...)`."""
+    w = source.words
+    hi = min(end, len(w))
+    shadowed = _shadowed_arkui_names(source)
+    calls = []
+    dr = 0
+    k = max(0, start)
+    while k < hi:
+        while dr < len(deferred_ranges) and deferred_ranges[dr][1] <= k:
+            dr += 1
+        if dr < len(deferred_ranges) and deferred_ranges[dr][0] <= k < deferred_ranges[dr][1]:
+            k = deferred_ranges[dr][1]
+            continue
+        if w[k] == 'this':
+            name_idx = -1
+            if k + 2 < hi and w[k + 1] == '.' and _GUARD_IDENT.fullmatch(w[k + 2]):
+                name_idx = k + 2
+            elif k + 3 < hi and w[k + 1:k + 3] == ['?', '.'] and _GUARD_IDENT.fullmatch(w[k + 3]):
+                name_idx = k + 3
+            if name_idx >= 0:
+                name = w[name_idx]
+                after_t = _skip_optional_type_args(w, name_idx + 1, hi)
+                is_direct_call = (
+                    (after_t < hi and (w[after_t] == '(' or w[after_t].startswith('`')))
+                    or (after_t + 2 < hi and w[after_t:after_t + 3] == ['?', '.', '('])
+                )
+                if is_direct_call:
+                    calls.append(('method', name))
+                    k = after_t
+                    continue
+                # Parenthesized indirect invocation like `(this.fail)()` or `((this.fail))?.()`.
+                close_p = after_t
+                while close_p < hi and w[close_p] == ')':
+                    close_p += 1
+                if close_p > after_t and (
+                    (close_p < hi and (w[close_p] == '(' or w[close_p].startswith('`')))
+                    or (close_p + 2 < hi and w[close_p:close_p + 3] == ['?', '.', '('])
+                ):
+                    return None
+                if name in methods and not _is_deferred_builder_ref_arg(source, k, name, methods, shadowed):
+                    return None
+                if accessor_spans and name in accessor_spans:
+                    calls.append(('accessor', name))
+        k += 1
+    return calls
+
+
+def _callees_resolve_without_throw(source, start, end, methods, deferred_ranges, accessor_spans=None, fields=None):
+    """True when every transitive synchronous `this.<callee>()` and `this.<accessor>` in `[start, end)`
+    resolves inside the enclosing type with zero `throw`, zero interpolated template literal, and
+    zero non-call method tear-off outside `deferred_ranges`."""
+    call_queue = _synchronous_ets_this_calls(source, start, end, methods, deferred_ranges, accessor_spans)
+    if call_queue is None:
+        return False
+    visited = set()
+    while call_queue:
+        item = call_queue.pop()
+        if item in visited:
+            continue
+        visited.add(item)
+        kind, callee = item
+        if kind == 'method':
+            if fields and callee in fields:
+                return False
+            spans = methods.get(callee)
+            if not spans or len(spans) != 1:
+                return False
+            scan_spans = ((spans[0][0], spans[0][2]),)
+        else:
+            aspans = accessor_spans.get(callee) if accessor_spans else None
+            if not aspans:
+                return False
+            scan_spans = tuple((a_param, a_end) for a_param, _, a_end in aspans)
+        for s_start, s_end in scan_spans:
+            if _range_has_tokens(source, s_start, s_end, ('throw',), deferred_ranges):
+                return False
+            sub_calls = _synchronous_ets_this_calls(source, s_start, s_end, methods, deferred_ranges, accessor_spans)
+            if sub_calls is None:
+                return False
+            for nxt in sub_calls:
+                if nxt not in visited:
+                    call_queue.append(nxt)
+    return True
+
+
+def _owner_scan_start(methods, owner_name, owner_start):
+    spans = methods.get(owner_name)
+    if spans and len(spans) == 1 and spans[0][1] == owner_start:
+        return spans[0][0]
+    return owner_start
+
+
+def _same_if_else_is_sound(source, base_tokens, type_start, type_end, has_extends, owner_name, owner_start, branch_end):
+    """Verify a single `if (cond) { ... } else { ... }` pair has no inherited `this`, no impure
+    getter in `base_tokens`, and no throwing/unknown/indirect synchronous `this.<callee>()` or
+    `this.<accessor>` from `owner_start` (including parameter initializers) through `branch_end`."""
+    if 'this' in base_tokens and (type_start < 0 or has_extends):
+        return False
+    if type_start >= 0:
+        if _type_escapes_this(source, type_start, type_end):
+            return False
+        getters, accessor_spans, methods, fields, _, _ = _scan_ets_type_members(source, type_start)
+        check_q = list(_expr_identifiers(base_tokens))
+        checked = set()
+        while check_q:
+            sym = check_q.pop()
+            if sym in checked:
+                continue
+            checked.add(sym)
+            if sym in getters:
+                gkind, deps = getters[sym]
+                if gkind != 'computed_pure':
+                    return False
+                check_q.extend(deps)
+        deferred_ranges = _deferred_arkui_arrow_ranges(source, type_start, type_end)
+        scan_start = _owner_scan_start(methods, owner_name, owner_start)
+        if scan_start >= 0 and branch_end > scan_start:
+            if _range_has_tokens(source, scan_start, owner_start, ('throw',), deferred_ranges):
+                return False
+            if not _callees_resolve_without_throw(
+                source, scan_start, branch_end, methods, deferred_ranges, accessor_spans, fields
+            ):
+                return False
+    return True
+
+
+def _separate_if_pair_is_pure(source, base_tokens, type_start, type_end, has_extends, owner_name, owner_start, max_branch_end):
+    """Verify two separate ArkTS `if (cond)` / `if (!cond)` blocks inside `(type_start, type_end)`
+    depend solely on declared depth-1 `this.<prop>` / pure `@Computed` state with zero `this` escape,
+    zero non-deferred mutations anywhere in the enclosing type, and uniquely resolved non-throwing
+    synchronous `this.<callee>()` / `this.<accessor>` accesses across `[owner_scan_start, max_branch_end)`."""
+    if type_start < 0 or has_extends or owner_start < 0 or max_branch_end <= owner_start:
+        return False
+    direct_props = _direct_this_props(base_tokens)
+    if direct_props is None:
+        return False
+    if _type_escapes_this(source, type_start, type_end):
+        return False
+    getters, accessor_spans, methods, fields, two_way_fields, direct_field_assign_eqs = _scan_ets_type_members(source, type_start)
+    symbols = set(direct_props)
+    queue = list(symbols)
+    seen = set()
+    while queue:
+        sym = queue.pop()
+        if sym in seen:
+            continue
+        seen.add(sym)
+        if sym in two_way_fields:
+            return False
+        if sym in getters:
+            gkind, deps = getters[sym]
+            if gkind != 'computed_pure':
+                return False
+            for dep in deps:
+                symbols.add(dep)
+                if dep not in seen:
+                    queue.append(dep)
+        elif sym not in fields:
+            return False
+    deferred_ranges = _deferred_arkui_arrow_ranges(source, type_start, type_end)
+    if _type_mutates_symbols(source, type_start, type_end, symbols, deferred_ranges, direct_field_assign_eqs):
+        return False
+    scan_start = _owner_scan_start(methods, owner_name, owner_start)
+    if _range_has_tokens(source, scan_start, owner_start, ('throw',), deferred_ranges):
+        return False
+    return _callees_resolve_without_throw(
+        source, scan_start, max_branch_end, methods, deferred_ranges, accessor_spans, fields
+    )
+
+
+def _ets_type_name_count(source, type_name):
+    """Count how many top-level/nested `struct`/`class`/`interface`/`enum`/`namespace` declarations
+    in `source` share `type_name`."""
+    if not type_name:
+        return 0
+    cache = getattr(source, '_ets_type_counts', None)
+    if cache is None:
+        counts = Counter()
+        for idx, tok in enumerate(source.words):
+            if tok == '{' and idx in source.ends:
+                info = _ets_type_body_info(source, idx)
+                if info is not None and info[1]:
+                    counts[info[1]] += 1
+        source._ets_type_counts = counts
+        cache = counts
+    return cache[type_name]
+
+
+def _ets_find_helper_calls(source, type_start, helper_name):
+    """Return list of `(member_start, member_end, guard_chain, last_if_idx, branch_end)` for every
+    call to `this.<helper_name>(...)` inside `(type_start, type_end)`, or `None` if `helper_name`
+    is referenced outside `(type_start, type_end)` or used without an immediate `(` call."""
+    w = source.words
+    type_end = source.ends[type_start]
+    # Fail closed if `helper_name` appears anywhere outside the enclosing type body.
+    if any(w[k] == helper_name for k in range(0, type_start)) or any(w[k] == helper_name for k in range(type_end + 1, len(w))):
+        return None
+    decl_indices = []
+    for idx in source.direct(type_start):
+        if w[idx] == helper_name and (idx == type_start + 1 or w[idx - 1] not in _FIELD_BLOCKED_PREV):
+            after_t = _skip_optional_type_args(w, idx + 1, type_end)
+            if after_t < type_end and w[after_t] == '(' and after_t in source.ends:
+                decl_indices.append(idx)
+    if len(decl_indices) != 1:
+        return None
+    decl_idx = decl_indices[0]
+
+    guards = []
+    scopes = [(type_end, 'type', type_start)]
+    branch_braces = set()
+    else_chains = {}
+    barrier_keywords = frozenset({'for', 'while', 'do', 'switch', 'try', 'catch', 'finally'})
+    calls = []
+    for i in range(type_start + 1, type_end):
+        word = w[i]
+        while guards and guards[-1][0] <= i:
+            guards.pop()
+        while scopes and scopes[-1][0] <= i:
+            scopes.pop()
+        if word in ('(', '[') and i in source.ends:
+            if any(skind == 'member' for _, skind, _ in scopes):
+                guards.append((source.ends[i], ('scope', ()), -1))
+            continue
+        if word == '{' and i in source.ends:
+            if i > 0 and w[i - 1] in ('=>', '(', ',', '=', ':'):
+                guards.append((source.ends[i], ('scope', ()), -1))
+                branch_braces.add(i)
+                continue
+            if i not in branch_braces:
+                if _ets_type_body_info(source, i) is not None:
+                    guards.append((source.ends[i], ('scope', ()), -1))
+                    scopes.append((source.ends[i], 'type', i))
+                elif scopes[-1][1] == 'type':
+                    scopes.append((source.ends[i], 'member', i))
+                elif _preceded_by_conditional_op(source, i, walk_call_head=True):
+                    guards.append((source.ends[i], ('scope', ()), -1))
+                    branch_braces.add(i)
+            continue
+        if word == 'function':
+            pos = i + 1
+            if pos < type_end and _GUARD_IDENT.fullmatch(w[pos]):
+                pos += 1
+            if pos < type_end and w[pos] == '(' and pos in source.ends:
+                pos = source.ends[pos] + 1
+                while pos < type_end and w[pos] not in ('{', ';', '}'):
+                    pos = source.ends.get(pos, pos) + 1
+                if pos < type_end and w[pos] == '{' and pos in source.ends:
+                    guards.append((source.ends[pos], ('scope', ()), -1))
+                    branch_braces.add(pos)
+            continue
+        if word == 'if':
+            inherited = else_chains.pop(i, [])
+            body = source.after(i + 1, '(')
+            cond_tokens = tuple(w[i + 1:body]) if body > i + 1 else ()
+            if cond_tokens:
+                is_braced = body < type_end and w[body] == '{' and body in source.ends
+                guard_end, after_branch = _ets_branch_block_end(source, body)
+                if guard_end is None:
+                    guard_end = scopes[-1][0]
+                    after_branch = guard_end
+                if is_braced:
+                    branch_braces.add(body)
+                for frame, origin_if in inherited:
+                    guards.append((guard_end, frame, origin_if))
+                if_kind = 'if' if is_braced else 'if_braceless'
+                not_kind = 'not' if is_braced else 'not_braceless'
+                guards.append((guard_end, (if_kind, cond_tokens), i))
+                if after_branch < type_end and w[after_branch] == 'else':
+                    else_chains[after_branch] = inherited + [((not_kind, cond_tokens), i)]
+            continue
+        if word == 'else':
+            inherited = else_chains.pop(i, None)
+            nxt = i + 1
+            if nxt < type_end and w[nxt] == 'if':
+                else_chains[nxt] = inherited if inherited is not None else [(('else', ()), -1)]
+            elif nxt < type_end and w[nxt] == '{' and nxt in source.ends:
+                guard_end = source.ends[nxt]
+                branch_braces.add(nxt)
+                frames = inherited if inherited is not None else [(('else', ()), -1)]
+                for frame, origin_if in frames:
+                    guards.append((guard_end, frame, origin_if))
+            else:
+                guard_end = _simple_ets_braceless_else_end(source, nxt)
+                if guard_end is None:
+                    guard_end = scopes[-1][0]
+                    guards.append((guard_end, ('else', ()), -1))
+                else:
+                    frames = inherited if inherited is not None else [(('else', ()), -1)]
+                    for frame, origin_if in frames:
+                        fk, ft = frame
+                        if fk == 'not':
+                            frame = ('not_braceless', ft)
+                        guards.append((guard_end, frame, origin_if))
+            continue
+        if word in barrier_keywords:
+            if word in ('do', 'try', 'finally'):
+                body = i + 1
+            elif word == 'catch':
+                body = source.after(i + 1, '(')
+            else:
+                body = source.after(i + 1, '(')
+                if body == i + 1:
+                    body = None
+            if body is not None:
+                block_end, _ = _ets_branch_block_end(source, body)
+                if block_end is None:
+                    block_end = scopes[-1][0]
+                if body < type_end and w[body] == '{':
+                    branch_braces.add(body)
+                guards.append((block_end, ('scope', ()), -1))
+            continue
+        if word in _ETS_LOOP_OR_CALLBACK_CALLS and (i == type_start + 1 or w[i - 1] not in ('function', 'class', 'struct')):
+            after = source.after(i + 1, '(')
+            if after < type_end and w[after] == '{' and after in source.ends:
+                branch_braces.add(after)
+                guards.append((source.ends[after], ('scope', ()), -1))
+        if word == helper_name and i != decl_idx:
+            is_this_dot = i >= type_start + 2 and w[i - 1] == '.' and w[i - 2] == 'this'
+            is_this_opt = i >= type_start + 3 and w[i - 2:i] == ['?', '.'] and w[i - 3] == 'this'
+            if not (is_this_dot or is_this_opt):
+                return None
+            after_t = _skip_optional_type_args(w, i + 1, type_end)
+            if after_t >= type_end or w[after_t] != '(':
+                return None
+            this_idx = i - 2 if is_this_dot else i - 3
+            member = next(((sc_start, sc_end) for sc_end, skind, sc_start in reversed(scopes) if skind == 'member'), None)
+            if member is None:
+                return None
+            chain = tuple(frame for _, frame, _ in guards)
+            if _preceded_by_conditional_op(source, this_idx):
+                chain = chain + (('scope', ()),)
+            last_if_idx = guards[-1][2] if guards else -1
+            branch_end = guards[-1][0] if guards else member[1]
+            calls.append((member[0], member[1], chain, last_if_idx, branch_end))
+    return calls
+
+
+def _validate_head_destination(head_src, head_m, base_type_name, base_owner_name, binding, pair_base):
+    """Verify an added `.ets` control in `head` is either inline in the exact same `(type, member)`
+    or extracted into a helper `@Builder` inside the same type called once unconditionally (or twice
+    under the exact same complementary guard pair) exclusively from `base_owner_name`."""
+    h_owner_start, h_owner_end, h_owner_name, h_type_start, h_type_end, h_type_name, h_has_extends, _, _, _ = head_m
+    if h_type_start < 0 or h_has_extends or not h_type_name or h_type_name != base_type_name or not h_owner_name:
+        return False
+    if _ets_type_name_count(head_src, h_type_name) != 1:
+        return False
+    if _owner_has_abrupt_exit(head_src, h_owner_start, h_owner_end):
+        return False
+    # Case A: Inline consolidation inside the same member block.
+    if h_owner_name == base_owner_name:
+        return True
+    # Case B: Extracted into a `private @Builder` helper in the same enclosing type.
+    if _type_escapes_this(head_src, h_type_start, h_type_end):
+        return False
+    _, h_accessor_spans, h_methods, h_fields, _, _ = _scan_ets_type_members(head_src, h_type_start)
+    h_helper_spans = h_methods.get(h_owner_name, ())
+    h_base_spans = h_methods.get(base_owner_name, ())
+    if len(h_helper_spans) != 1 or len(h_base_spans) != 1:
+        return False
+    h_helper_param, h_helper_start, h_helper_end, h_is_private, h_is_builder = h_helper_spans[0]
+    if not (h_is_private and h_is_builder):
+        return False
+    h_base_param, h_base_start, h_base_end, _, _ = h_base_spans[0]
+    if _owner_has_abrupt_exit(head_src, h_base_start, h_base_end):
+        return False
+    h_deferred = _deferred_arkui_arrow_ranges(head_src, h_type_start, h_type_end)
+    if _range_has_tokens(head_src, h_helper_param, h_helper_end, ('throw',), h_deferred):
+        return False
+    if _range_has_tokens(head_src, h_base_param, h_base_start, ('throw',), h_deferred):
+        return False
+    if not _callees_resolve_without_throw(
+        head_src, h_helper_param, h_helper_end, h_methods, h_deferred, h_accessor_spans, h_fields
+    ):
+        return False
+    calls = _ets_find_helper_calls(head_src, h_type_start, h_owner_name)
+    if calls is None or not (1 <= len(calls) <= 2):
+        return False
+    for cm_start, cm_end, c_chain, _, _ in calls:
+        if (cm_start, cm_end) != (h_base_start, h_base_end):
+            return False
+        if any(fk in ('else', 'scope', 'if_braceless', 'not_braceless') for fk, _ in c_chain):
+            return False
+    if len(calls) == 1:
+        return calls[0][2] == ()
+    # Two calls: only valid when the helper control itself is unconditional (`binding == ()`) and
+    # the two call sites in `base_owner_name` form the exact complementary guard pair `pair_base`.
+    if binding != ():
+        return False
+    c0, c1 = calls[0], calls[1]
+    if len(c0[2]) != 1 or len(c1[2]) != 1:
+        return False
+    p0 = _frame_polarity(c0[2][0])
+    p1 = _frame_polarity(c1[2][0])
+    if p0 is None or p1 is None or p0[0] == p1[0] or p0[1] != pair_base or p1[1] != pair_base:
+        return False
+    head_same_if_else = (c0[3] == c1[3] >= 0 and c0[2][0][0] != c1[2][0][0])
+    if head_same_if_else:
+        return _same_if_else_is_sound(
+            head_src, pair_base, h_type_start, h_type_end, h_has_extends, base_owner_name, h_base_start, max(c0[4], c1[4])
+        )
+    if min(c0[3], c1[3]) < 0:
+        return False
+    return _separate_if_pair_is_pure(
+        head_src, pair_base, h_type_start, h_type_end, h_has_extends, base_owner_name, h_base_start, max(c0[4], c1[4])
+    )
+
+
+def _consume_complementary_guards(
+    removed, before_meta, after_meta, base_sources, head_sources, path, scope, kind, name, guard_chain, count
+):
+    """Offset an added ArkTS (`.ets`) `page` control when base removed a complementary braced
+    `(cond)` / `(!cond)` pair in the same enclosing member block and head places the consolidated
+    control inline in that member or in a helper called once (or under the same complementary pair)."""
+    if not path.endswith('.ets') or not isinstance(guard_chain, tuple):
+        return count
+    if any(frame[0] in ('else', 'scope', 'if_braceless', 'not_braceless') for frame in guard_chain):
+        return count
+    src = base_sources.get(path)
+    head_src = head_sources.get(path)
+    if src is None or head_src is None:
+        return count
+    added_key = (path, scope, kind, name, guard_chain)
+    # Identify the exact `count` newly added destination occurrences in `head`.
+    existing_slots = Counter(
+        (m[5], m[2]) for m in before_meta.get(added_key, []) if m is not None
+    )
+    remaining_head = []
+    for hm in after_meta.get(added_key, []):
+        if hm is None:
+            return count
+        slot = (hm[5], hm[2])
+        if existing_slots[slot] > 0:
+            existing_slots[slot] -= 1
+        else:
+            remaining_head.append(hm)
+    if len(remaining_head) != count:
+        return count
+
+    positives = {}
+    negatives = {}
+    for key, qty in sorted(removed.items()):
+        if qty <= 0:
+            continue
+        r_path, r_scope, r_kind, r_name, r_chain = key
+        if (r_path, r_scope, r_kind, r_name) != (path, scope, kind, name):
+            continue
+        if not isinstance(r_chain, tuple) or len(r_chain) != len(guard_chain) + 1 or r_chain[:-1] != guard_chain:
+            continue
+        polarity = _frame_polarity(r_chain[-1])
+        if polarity is None:
+            continue
+        negated, base = polarity
+        (negatives if negated else positives).setdefault(base, []).append(key)
+    for base in sorted(positives.keys() & negatives.keys()):
+        for pos_key in positives[base]:
+            pos_metas = before_meta.get(pos_key, [])
+            pos_scopes = {
+                (m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7])
+                for m in pos_metas if m is not None
+            }
+            if len(pos_scopes) != 1 or len(pos_metas) != sum(1 for m in pos_metas if m is not None):
+                continue
+            owner_start, owner_end, owner_name, type_start, type_end, type_name, has_extends, _ = next(iter(pos_scopes))
+            if not owner_name or not type_name or _ets_type_name_count(src, type_name) != 1:
+                continue
+            if _owner_has_abrupt_exit(src, owner_start, owner_end):
+                continue
+            pos_ifs = {m[8] for m in pos_metas}
+            pos_ends = {m[9] for m in pos_metas}
+            for neg_key in negatives[base]:
+                if not count:
+                    return 0
+                neg_metas = before_meta.get(neg_key, [])
+                if any(m is None for m in neg_metas):
+                    continue
+                if {(m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7]) for m in neg_metas} != pos_scopes:
+                    continue
+                neg_ifs = {m[8] for m in neg_metas}
+                neg_ends = {m[9] for m in neg_metas}
+                max_branch_end = max(pos_ends | neg_ends)
+                same_if_else = (
+                    len(pos_ifs) == 1 and pos_ifs == neg_ifs and next(iter(pos_ifs)) >= 0
+                    and pos_key[4][-1][0] != neg_key[4][-1][0]
+                )
+                if same_if_else:
+                    if not _same_if_else_is_sound(
+                        src, base, type_start, type_end, has_extends, owner_name, owner_start, max_branch_end
+                    ):
+                        continue
+                else:
+                    all_ifs = pos_ifs | neg_ifs
+                    if not all_ifs or min(all_ifs) < 0:
+                        continue
+                    if not _separate_if_pair_is_pure(
+                        src, base, type_start, type_end, has_extends, owner_name, owner_start, max_branch_end
+                    ):
+                        continue
+                avail = min(count, removed[pos_key], removed[neg_key])
+                matched_indices = []
+                for idx_hm, hm in enumerate(remaining_head):
+                    if len(matched_indices) >= avail:
+                        break
+                    if _validate_head_destination(head_src, hm, type_name, owner_name, guard_chain, base):
+                        matched_indices.append(idx_hm)
+                used = len(matched_indices)
+                if used:
+                    for idx_hm in reversed(matched_indices):
+                        remaining_head.pop(idx_hm)
+                    removed[pos_key] -= used
+                    removed[neg_key] -= used
+                    count -= used
+    return count
 
 
 def compare(base, head, catalog=None, discover=None, *, moved=()):
@@ -1003,14 +2657,23 @@ def compare(base, head, catalog=None, discover=None, *, moved=()):
             return [f'{path}: migration changes header placement bindings']
     if base == head:
         # Validate the catalog anchors once even when the trees are identical.
-        snapshot(base, catalog, parse, discover)
+        _snapshot(base, catalog, parse, discover, structured_page_guards=True)
         return []
-    after_entries = snapshot(head, catalog, parse, discover)
-    before_entries = snapshot(base, catalog, parse, discover)
+    after_meta = {}
+    head_sources = {}
+    after_entries = _snapshot(head, catalog, parse, discover, structured_page_guards=True,
+                              page_meta=after_meta, parsed_sources=head_sources)
+    before_meta = {}
+    base_sources = {}
+    before_entries = _snapshot(base, catalog, parse, discover, structured_page_guards=True,
+                               page_meta=before_meta, parsed_sources=base_sources)
     added = after_entries - before_entries
     removed = before_entries - after_entries
-    failures = [f'{path}: migration loses {kind} {name} {binding} in {scope}'
-                for path, scope, kind, name, binding in sorted(removed) if path in moved]
+    failures = [
+        f'{path}: migration loses {kind} {name} '
+        f'{_format_guard_chain(binding) if scope == "page" and isinstance(binding, tuple) else binding} in {scope}'
+        for path, scope, kind, name, binding in sorted(removed) if path in moved
+    ]
     for path in sorted((base.keys() & head.keys()) & (catalog.native_paths | discover)):
         if base[path] == head[path]:
             continue
@@ -1031,14 +2694,22 @@ def compare(base, head, catalog=None, discover=None, *, moved=()):
         if kind == 'null to JAction' and is_atomic(name):
             if not any(p == path and k.endswith(' to JAction') and n == name for p, _, k, n, _ in removed):
                 continue
-        if scope == 'page' and binding:
-            old = path, scope, kind, name, ''
-            used = min(count, removed[old])
-            removed[old] -= used
-            count -= used
+        if scope == 'page':
+            if binding:
+                old = path, scope, kind, name, (() if isinstance(binding, tuple) else '')
+                used = min(count, removed[old])
+                removed[old] -= used
+                count -= used
+                if not count:
+                    continue
+            count = _consume_complementary_guards(
+                removed, before_meta, after_meta, base_sources, head_sources,
+                path, scope, kind, name, binding, count,
+            )
             if not count:
                 continue
-        entry = ' '.join(dict.fromkeys(filter(None, (kind, name, binding))))
+        display_binding = _format_guard_chain(binding) if scope == 'page' and isinstance(binding, tuple) else binding
+        entry = ' '.join(dict.fromkeys(filter(None, (kind, name, display_binding))))
         failures.append(f'{path}: {scope}: {count} new {entry}. Check the native placement binding.')
     return failures
 

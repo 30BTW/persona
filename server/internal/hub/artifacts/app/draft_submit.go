@@ -131,8 +131,10 @@ func SubmitDraft(
 		suggestedDays = assistantwire.ArtifactExpiryKeepCurrent
 	}
 	if p.SuggestedExpiryDays != nil {
-		if _, valid := artifactrules.ParseExpiryDays(*p.SuggestedExpiryDays, now); !valid {
-			return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_expiry", Message: "invalid suggested_expiry_days"}
+		if !(target != nil && *p.SuggestedExpiryDays == assistantwire.ArtifactExpiryKeepCurrent) {
+			if _, valid := artifactrules.ParseExpiryDays(*p.SuggestedExpiryDays, now); !valid {
+				return assistantwire.ArtifactDraftSubmitResult{}, &rpc.Error{Code: "invalid_expiry", Message: "invalid suggested_expiry_days"}
+			}
 		}
 		suggestedDays = *p.SuggestedExpiryDays
 	}

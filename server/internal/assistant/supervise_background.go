@@ -285,7 +285,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 			}
 		}
 		// Sample EVERY draining head, ordinary card=="" relays included: the same instance is deferred so the in-flight send is not double-migrated. Cards pin CreatedAt for occurrence matching.
-		if r.draining[old] && len(r.st.Queue[old]) > 0 {
+		if r.sending.Sending(old) && len(r.st.Queue[old]) > 0 {
 			head := r.st.Queue[old][0]
 			deferOcc = goneCardOccurrence{sampled: true, card: head.Card, at: head.At, routed: head.CardRouted, createdAt: head.CardCreatedAt}
 			if head.Card != "" && head.CardCreatedAt.IsZero() {
@@ -355,7 +355,7 @@ func (s *Service) backgroundLostWithOpts(ctx context.Context, old, to, web strin
 			deferHead := false
 			if len(r.st.Queue[old]) > 0 {
 				oldQ := r.st.Queue[old]
-				if deferOcc.sampled && r.draining[old] {
+				if deferOcc.sampled && r.sending.Sending(old) {
 					head := oldQ[0]
 					deferHead = head.Card == deferOcc.card && head.At.Equal(deferOcc.at) && head.CardRouted == deferOcc.routed
 				}

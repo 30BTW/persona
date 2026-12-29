@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -63,8 +65,8 @@ func TestAcceptStoreFailureIsNotAccepted(t *testing.T) {
 	}
 
 	failPut(errors.New("database unavailable"))
-	if ok, err := e.s.acceptTry(ctx, "todo_v1", ""); ok.taken || !errors.Is(err, errAcceptStore) {
-		t.Fatalf("acceptTry with the save failing = %v, %v; want errAcceptStore", ok, err)
+	if ok, err := e.s.acceptTry(ctx, "todo_v1", ""); ok.taken || !errors.Is(err, acceptance.ErrStore) {
+		t.Fatalf("acceptTry with the save failing = %v, %v; want acceptance.ErrStore", ok, err)
 	}
 	notAccepted("acceptTry")
 	if r := press(""); r == nil || r.Toast == nil || r.Toast.Type != "error" || r.Toast.Content != unavailable {
@@ -92,7 +94,7 @@ func TestAcceptStoreFailureIsNotAccepted(t *testing.T) {
 	// A hub that just restarted, with the asks unreadable: the button of the round that waits is not "already handled".
 	st := &memStore{}
 	at := time.Now().Add(-30 * time.Hour).UTC()
-	if err := st.PutSetting(ctx, acceptanceKey, map[string]*acceptAsk{"todo_v1": {MessageID: "om_v1", Messages: []string{"om_v1"}, AskedAt: at}}); err != nil {
+	if err := st.PutSetting(ctx, acceptancetest.Key, map[string]*acceptance.Ask{"todo_v1": {MessageID: "om_v1", Messages: []string{"om_v1"}, AskedAt: at}}); err != nil {
 		t.Fatal(err)
 	}
 	r := newBoardEnvOn(t, st)
@@ -101,8 +103,8 @@ func TestAcceptStoreFailureIsNotAccepted(t *testing.T) {
 	r.s.todos.mu.Unlock()
 	asked = at.Format(timeKeyLayout)
 	st.FailSettings(errors.New("database unavailable"))
-	if ok, err := r.s.acceptReviewRound(ctx, "todo_v1", asked); ok.taken || !errors.Is(err, errAcceptStore) {
-		t.Fatalf("acceptReviewRound with the asks unreadable = %v, %v; want errAcceptStore", ok, err)
+	if ok, err := r.s.acceptReviewRound(ctx, "todo_v1", asked); ok.taken || !errors.Is(err, acceptance.ErrStore) {
+		t.Fatalf("acceptReviewRound with the asks unreadable = %v, %v; want acceptance.ErrStore", ok, err)
 	}
 	if code := route(r.s); code != http.StatusServiceUnavailable {
 		t.Fatalf("the web button with the asks unreadable: %d, want 503", code)

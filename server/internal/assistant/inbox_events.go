@@ -29,7 +29,7 @@ const (
 
 // Chain entry kinds (InboxChainEntry.Kind).
 const (
-	ChainMerged = "merged" // rows merged by hand, or split again (inbox_merge.go)
+	ChainMerged = record.ChainMerged // rows merged by hand, or split again (inbox_merge.go)
 
 	ChainHandling   = "handling"
 	ChainSent       = record.ChainSent
@@ -75,15 +75,6 @@ const (
 
 // InboxChainMessage is one message of a received batch.
 type InboxChainMessage = assistantwire.InboxChainMessage
-
-// noteTriaged records that the item was sorted at its current content. A re-triage that lands on the same tier (and
-// urgency) adds nothing: the chain holds key calls, not every pass. Under b.mu.
-func (b *inboxBook) noteTriaged(it *InboxItem) {
-	e := record.TriagedEntry(b.UserLang(), it)
-	if inboxcontext.NeedsTriagedEntry(it.Chain, ChainTriaged, e.Text, func(c InboxChainEntry) string { return c.Kind }, func(c InboxChainEntry) string { return c.Text }) {
-		b.ChainAdd(it, e)
-	}
-}
 
 // inboxSeen is what an item held before a collection moved it: received entries say what came in since.
 type inboxSeen struct {
@@ -202,30 +193,6 @@ func (b *inboxBook) noteHandling(it *InboxItem, machineID, sessionID string, reu
 	}
 	b.ChainAdd(it, InboxChainEntry{Kind: ChainHandling, Detail: machineID, Text: i18n.T(b.UserLang(), inboxcontext.HandlingChainKey(reused)),
 		Link: &InboxChainLink{Type: LinkSession, MachineID: machineID, SessionID: sessionID}})
-}
-
-// atomOf is the item's atom: the source's stable key of the thing (a chat, a mail thread, a PR), with its source.
-func atomOf(it *InboxItem) string {
-	switch {
-	case it.Group != nil:
-		return it.Group.Connector + "\x00" + it.Group.Thread
-	case it.Connector != nil:
-		return it.Source + "\x00" + it.Connector.Thread
-	case it.Mail != nil:
-		return "mail\x00" + it.Mail.FolderKey() + "\x00" + it.Mail.Thread
-	}
-	return it.Source + "\x00" + record.MigratedThread(it)
-}
-
-// relate records that a and c are related across atoms (each lists the other); same-atom pairs are not. Under b.mu.
-func relate(a, c *InboxItem) bool {
-	if a == nil || c == nil || a == c || atomOf(a) == atomOf(c) {
-		return false
-	}
-	var one, two bool
-	a.Related, one = inboxcontext.AppendUniqueCapped(a.Related, 10, func(r InboxRelated) bool { return r.ID == c.ID }, InboxRelated{ID: c.ID, Title: c.Title, Source: c.Source})
-	c.Related, two = inboxcontext.AppendUniqueCapped(c.Related, 10, func(r InboxRelated) bool { return r.ID == a.ID }, InboxRelated{ID: a.ID, Title: a.Title, Source: a.Source})
-	return one || two
 }
 
 // InboxMention binds an exact @name in a reply suggestion or reply attempt to a verified external user ID.

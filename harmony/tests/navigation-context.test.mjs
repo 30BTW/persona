@@ -348,7 +348,7 @@ test('opening assistant detail restores decision authorization for its captured 
 
 test('a new owner receives a fresh stack before async hydration and merges only its own new intent',async()=>{
  class Stack { routes=[];size(){return this.routes.length;}pushPath(route){this.routes.push(route);}getAllPathName(){return this.routes.map(r=>r.name);}getParamByIndex(i){return this.routes[i]?.param;} }
- const NativeScope=new Function('Wire','NavPathStack','NavigationContext',sectionTable+'return '+stripTypeScriptTypes('class NativeScope {'+['routeRow','syncPhonePath','restoreScope','savePath','changeSection'].map(method).join('\n')+'}'))(Wire,Stack,NavigationContext);
+ const NativeScope=new Function('Wire','NavPathStack','NavigationContext','ShellRoutes',sectionTable+'return '+stripTypeScriptTypes('class NativeScope {'+['routeRow','syncPhonePath','restoreScope','savePath','changeSection'].map(method).join('\n')+'}'))(Wire,Stack,NavigationContext,{inFlightNavWrites:new Map()});
  const s=new NativeScope(),gate=deferred(),saved=[];
  s.projectCatalog={createdSelection:{key:'old-owner-worktree'}};s.meetingServices={pendingOpen:false};s.model={section:0,scope:()=> 'B',loadView:()=>gate.promise,saveView:async(k,v)=>saved.push(JSON.parse(v)),releaseTerminal(){},sessions:[]};
  s.stack=new Stack();s.stack.pushPath({name:'conversation',param:'private-A'});s.paths=new Map();s.activeScope='A';s.restoring=0;s.navigationIntent=0;s.rowVisibility=new Map();s.routeRevision=0;s.detailModel={hideConversation(){}};s.wide=()=>false;s.ensureMainDestination=()=>{};

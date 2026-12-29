@@ -231,21 +231,11 @@ func outboundRegressionCall(t *testing.T, up *fakeUpstream) (*fakeHub, *app) {
 	t.Helper()
 	hub := agentHub(t)
 	hub.sessions["a1"].status = "working"
-	hub.calls = map[string]map[string]any{
-		"call_reg_1": {
-			"id": "call_reg_1", "state": "answered", "conversation_id": "a1", "title": "P0 oncall: Example",
-			"happening": "Example 5xx spike",
-			"context_packet": map[string]any{
-				"call_id": "call_reg_1", "purpose": "oncall", "title": "P0 oncall: Example",
-				"opening_line": "Calling about a P0 oncall notice in Example.", "severity": "P0", "fallback_after_ms": 2000,
-			},
-		},
-	}
 	pl := testPlugin(t, liveProvider(up), hub.server(t))
 	a := dialApp(t, pl, map[string]any{
 		"type": "start", "protocol": 2, "mode": "call", "call_id": "call_reg_1",
 		"target": map[string]any{"machine_id": "m", "session_id": "a1"},
-	})
+	}, answerHeaders("call_reg_1", "Calling about a P0 oncall notice in Example."))
 	a.until(ofType("ready"))
 	up.nextMatch(saying("Example"))
 	hub.subscribed("a1")
@@ -365,7 +355,6 @@ func TestOutboundCallInvalidErrorsLocalized(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		for _, key := range []string{
 			"voice-session.call_unverified",
-			"voice-session.call_inactive",
 			"voice-session.call_expired",
 			"voice-session.call_wrong_conversation",
 		} {

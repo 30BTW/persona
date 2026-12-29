@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -704,13 +706,7 @@ func TestSourceReportWhenAccepted(t *testing.T) {
 			t.Fatal("not applied")
 		}
 		s := e.s
-		s.accept.mu.Lock()
-		s.loadAcceptLocked(ctx)
-		if s.accept.asks == nil {
-			s.accept.asks = map[string]*acceptAsk{}
-		}
-		s.accept.asks[id] = &acceptAsk{MessageID: "om_card", Messages: []string{"om_card"}, AskedAt: time.Now()}
-		s.accept.mu.Unlock()
+		acceptancetest.Put(s.accept, id, acceptance.Ask{MessageID: "om_card", Messages: []string{"om_card"}, AskedAt: time.Now()})
 		if !s.accepted(ctx, id, "om_card") {
 			t.Fatal("not accepted")
 		}

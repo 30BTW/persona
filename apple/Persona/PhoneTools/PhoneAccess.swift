@@ -175,7 +175,7 @@ final class LocationAuthorizationWaiter: NSObject, CLLocationManagerDelegate {
 /// permission shows up later as empty results, not as an error.
 enum HealthAccess {
     nonisolated private static let askedKey = "phoneAuth.health.asked"
-    private static let store = HKHealthStore()
+    private static var store: HKHealthStore { HealthStoreShared.shared }
     private static let recoveryLock = OSAllocatedUnfairLock(initialState: false)
     private static var recoveryTask: Task<Void, Never>?
 
@@ -238,7 +238,7 @@ enum HealthAccess {
                 if let probe {
                     continuation.resume(returning: probe())
                 } else {
-                    let healthStore = HKHealthStore()
+                    let healthStore = HealthStoreShared.shared
                     continuation.resume(
                         returning: writeTypes.contains { healthStore.authorizationStatus(for: $0) != .notDetermined }
                     )

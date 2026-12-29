@@ -713,8 +713,8 @@ test('7. Review regression: Blocking #1-#4 and Polish #1-#7 invariants', async (
   const kwSrc = readEts('components/KnowledgeWorkspacePage.ets');
   const activeRecCalls = kwSrc.match(/this\.activeRecordings\.(configure|refresh)\(/g) || [];
   assert.equal(activeRecCalls.length, 5);
-  assert.equal((kwSrc.match(/if \(!this\.row \|\| this\.initialKind === 'recordings'\)/g) || []).length, 4);
-  assert.match(kwSrc, /if \(this\.initialKind === 'recordings' && !this\.row\) \{\s*this\.loadRecordings\(\)\.catch\(\(\) => undefined\);\s*this\.activeRecordings\.refresh\(this\.model\)/);
+  assert.equal((kwSrc.match(/if \(!this\.row \|\| this\.initialKind === 'recordings'\)/g) || []).length, 5);
+  assert.match(kwSrc, /if \(this\.initialKind === 'recordings' && !this\.row\) \{\s*this\.loadRecordings\(\)\.catch\(\(\) => undefined\);\s*\}/);
   const stopBtnIdx = kwSrc.indexOf("recordings.active.stop.");
   assert.ok(stopBtnIdx > 0);
   const stopBtnSlice = kwSrc.slice(Math.max(0, stopBtnIdx - 700), stopBtnIdx + 30);

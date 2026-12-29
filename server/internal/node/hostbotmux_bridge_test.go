@@ -542,11 +542,16 @@ func TestBotmuxSendRoutesThroughPort(t *testing.T) {
 	for _, c := range []struct {
 		status string
 		opts   sendOpts
-	}{{proto.StatusIdle, sendOpts{}}, {proto.StatusIdle, sendOpts{Steer: true}}, {proto.StatusWorking, sendOpts{Steer: true}}} {
+		asks   bool // a question of the session waits: botmux queues the message behind it, no dialog takes it
+	}{{proto.StatusIdle, sendOpts{}, false}, {proto.StatusIdle, sendOpts{Steer: true}, false}, {proto.StatusWorking, sendOpts{Steer: true}, false},
+		{proto.StatusWorking, sendOpts{}, true}} {
 		n, stub, _, home := bmxBridgeNode(t)
 		stub.agents = []host.Agent{bmxAgent(sidA, "claude", c.status)}
 		writeTranscript(t, home, bmxCwd, sidA, time.Now().Add(-time.Minute), `{"type":"user","message":{"role":"user","content":"hi"}}`)
 		listSessions(t, n)
+		if c.asks {
+			n.activeAskTable().Enter(t.Context(), proto.Interaction{SessionID: sidA})
+		}
 		if err := n.send(context.Background(), sidA, "继续", nil, c.opts); err != nil {
 			t.Fatalf("%s steer=%v: %v", c.status, c.opts.Steer, err)
 		}

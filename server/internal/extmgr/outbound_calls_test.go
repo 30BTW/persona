@@ -52,7 +52,7 @@ func TestExtmgrOutboundPrepareFanoutOrderTimeoutAndSanitization(t *testing.T) {
 
 	reg := connector.NewRegistry(nil)
 
-	// Add in deliberately unsorted order to verify deterministic output ordering.
+	// The source IDs are out of order. Each source owns its internal order.
 	zeta := &testOutboundConnector{
 		id:   "zeta",
 		name: "Zeta",
@@ -162,8 +162,8 @@ func TestExtmgrOutboundPrepareFanoutOrderTimeoutAndSanitization(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Expected deterministic order: larkcli:bot, larkcli:user, alpha:unavailable, zeta:acct:2, zeta:acct:1.
-	wantKeys := []string{"larkcli:bot", "larkcli:user", "alpha:unavailable", "zeta:acct:2", "zeta:acct:1"}
+	// Keep source order within each offering, even if a user precedes a bot.
+	wantKeys := []string{"alpha:unavailable", "larkcli:user", "larkcli:bot", "zeta:acct:2", "zeta:acct:1"}
 	if len(res.Options) != len(wantKeys) {
 		t.Fatalf("options = %+v, want %d entries", res.Options, len(wantKeys))
 	}
@@ -174,8 +174,8 @@ func TestExtmgrOutboundPrepareFanoutOrderTimeoutAndSanitization(t *testing.T) {
 	}
 
 	// Timed-out connector degraded ONLY its own option.
-	if !res.Options[2].Disabled || !strings.Contains(res.Options[2].UnavailableReason, "timed out") {
-		t.Fatalf("slow option = %+v, want disabled timeout", res.Options[2])
+	if !res.Options[0].Disabled || !strings.Contains(res.Options[0].UnavailableReason, "timed out") {
+		t.Fatalf("slow option = %+v, want disabled timeout", res.Options[0])
 	}
 
 	// Sanitization stripped ANSI/CSI/OSC/BiDi/C0/C1 and bounded lengths.
@@ -190,6 +190,28 @@ func TestExtmgrOutboundPrepareFanoutOrderTimeoutAndSanitization(t *testing.T) {
 	}
 	if len([]rune(z.Hint)) > maxOutboundHintRunes+1 {
 		t.Fatalf("hint rune len = %d, want <= %d", len([]rune(z.Hint)), maxOutboundHintRunes+1)
+	}
+}
+
+func TestExtmgrOutboundPrepareStableAfterReplacement(t *testing.T) {
+	reg := connector.NewRegistry(nil)
+	m := &Manager{connectors: reg}
+	source := func(id string) *testOutboundConnector {
+		return &testOutboundConnector{id: id, name: id, caps: []connector.Capability{connector.CapOutboundSend}, prepareFn: func(context.Context, connector.OutboundPrepare) (connector.OutboundPrepareResult, error) {
+			return connector.OutboundPrepareResult{Supported: true, Options: []connector.OutboundOption{{OptionKey: "bot", Identity: connector.OutboundIdentityBot, Label: "Bot"}}}, nil
+		}}
+	}
+	for i, id := range []string{"alpha", "zeta", "alpha"} {
+		if _, err := reg.Replace(source(id)); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			continue
+		}
+		res, err := m.outboundPrepare(context.Background(), assistantwire.InboxOutboundPrepareParams{Channel: "im", Target: "room", Text: "hello"})
+		if err != nil || len(res.Options) != 2 || res.Options[0].Key != "alpha:bot" || res.Options[1].Key != "zeta:bot" {
+			t.Fatalf("unstable prepare order: %+v %v", res.Options, err)
+		}
 	}
 }
 
@@ -1215,6 +1237,10 @@ func TestExtmgrOutboundPreparePass1Hardening(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &Manager{connectors: reg}
+	forged := connector.OutboundOption{OptionKey: "bot:builtin:" + strings.Repeat("0", 32), Identity: connector.OutboundIdentityBot}
+	if got := sanitizePreparedOptions(plugA, []connector.OutboundOption{forged}, "chat"); len(got) != 0 {
+		t.Fatal("connector supplied a host-owned paired sender")
+	}
 
 	for _, bad := range []assistantwire.InboxOutboundPrepareParams{
 		{Channel: "lark", Target: "--chat-id=oc_evil", Text: "hi"},
@@ -1304,7 +1330,7 @@ func TestExtmgrOutboundPreparePass1Hardening(t *testing.T) {
 	for _, opt := range res2.Options {
 		if opt.Connector == "larkcli" {
 			foundDegraded = true
-			if !opt.Disabled || opt.DispatchTarget != "oc_phase2_fail" {
+			if !opt.Disabled || opt.DispatchTarget != "oc_phase2_fail" || opt.OptionKey != "unavailable" || opt.Identity.Valid() {
 				t.Fatalf("phase-2 degraded option lost DispatchTarget: %+v", opt)
 			}
 		}

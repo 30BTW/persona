@@ -120,7 +120,7 @@ else
     exit 1
   fi
   umask 077
-  NEW_DATABASE_URL="postgres://persona:$PW@127.0.0.1:$PORT/persona?sslmode=disable" python3 - "$CFG" <<'PY'
+  if NEW_DATABASE_URL="postgres://persona:$PW@127.0.0.1:$PORT/persona?sslmode=disable" python3 - "$CFG" <<'PY'
 import json, os, sys, tempfile
 path = sys.argv[1]
 url = os.environ["NEW_DATABASE_URL"]
@@ -130,7 +130,7 @@ if os.path.exists(path):
 else:
     cfg = {}
 if cfg.get("database_url"):
-    sys.exit("hub.json got a database_url meanwhile; it is not rewritten")
+    sys.exit(3)
 cfg["database_url"] = url
 directory = os.path.dirname(os.path.abspath(path))
 fd, temporary = tempfile.mkstemp(prefix=".hub.json.", dir=directory)
@@ -151,8 +151,20 @@ finally:
     if os.path.exists(temporary):
         os.unlink(temporary)
 PY
-  chmod 600 "$CFG"
-  echo "created $NAME"
+  then
+    chmod 600 "$CFG"
+    echo "created $NAME"
+  else
+    write_status=$?
+    if [ "$write_status" -eq 3 ]; then
+      echo "hub.json got a database_url meanwhile; it is not rewritten" >&2
+      exit 1
+    fi
+    docker rm -f "$NAME" >/dev/null 2>&1 || true
+    docker volume rm "$VOLUME" >/dev/null 2>&1 || true
+    echo "failed to write database_url to hub.json: $NAME and its volume were removed, so running this again starts clean" >&2
+    exit 1
+  fi
 fi
 docker start "$NAME" >/dev/null
 # The user and database to ask as: database_url's (jarvis on a hub set up before the rename, persona on a new one).

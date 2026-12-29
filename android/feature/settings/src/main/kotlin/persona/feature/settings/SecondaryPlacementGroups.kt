@@ -48,6 +48,12 @@ val secondaryPlacementGroups = listOf(
     SecondaryPlacementGroup(R.string.settings_layout_page_delivery, listOf(
         SecondaryPlacementRegion.Delivery to R.string.settings_layout_page_delivery,
     )),
+    SecondaryPlacementGroup(R.string.settings_layout_header_actions, listOf(
+        SecondaryPlacementRegion.HeaderOverflow to R.string.settings_layout_header_actions,
+    )),
+    SecondaryPlacementGroup(R.string.settings_layout_spaces_actions, listOf(
+        SecondaryPlacementRegion.SpacesActions to R.string.settings_layout_spaces_actions,
+    )),
 )
 
 /** Drawn at their own place in the page or not at all: there is no menu for More to move them to. */
@@ -151,4 +157,16 @@ val SecondaryAction.layoutLabel: Int get() = when (this) {
     SecondaryAction.FilePreviewShare -> R.string.settings_layout_action_files_share
     SecondaryAction.LinkOpenApp -> R.string.settings_layout_action_chat_link_lark_app
     SecondaryAction.LinkShare -> R.string.settings_layout_action_chat_link_share
+    SecondaryAction.OverflowTodo -> R.string.settings_layout_action_overflow_todo
+    SecondaryAction.TakeOver -> R.string.settings_layout_action_take_over
+    SecondaryAction.ContinueTakeover -> R.string.settings_layout_action_continue_takeover
+    SecondaryAction.ReviewSession -> R.string.settings_layout_action_review_session
+    SecondaryAction.ReviewSessionWith -> R.string.settings_layout_action_review_session_with
+    SecondaryAction.AttachLive -> R.string.settings_layout_action_attach_live
+    SecondaryAction.SideSessionsMenu -> R.string.settings_layout_action_side_sessions
+    SecondaryAction.ResumeTerminal -> R.string.settings_layout_action_resume_terminal
+    SecondaryAction.Peers -> R.string.settings_layout_action_peers
+    SecondaryAction.ForkSession -> R.string.settings_layout_action_fork_session
+    SecondaryAction.SpaceEditReadme -> R.string.settings_layout_action_space_edit
+    SecondaryAction.SpaceArchive -> R.string.settings_layout_action_space_archive
 }

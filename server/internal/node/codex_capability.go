@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -42,7 +43,7 @@ func codexReadOnlyNetworkConfigBit(raw string) uint8 {
 // independent model/effort overrides. Permission selectors or conflicting
 // permission overrides cannot be mistaken for that profile.
 func codexHasReadOnlyNetworkArgs(argv []string) bool {
-	return codex.HasReadOnlyNetworkArgs(argv, codexValueFlags)
+	return codex.HasReadOnlyNetworkArgs(argv, codexstart.ValueFlags)
 }
 
 func (c *codexRemote) checkPermissionSupport(ctx context.Context, t remoteThread) {

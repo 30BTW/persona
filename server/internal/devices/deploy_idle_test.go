@@ -479,6 +479,45 @@ func TestAutoUpdateGoesPastStoppedTerminalAgents(t *testing.T) {
 	})
 }
 
+// #47641: a restart-interrupted assistant row attested with RestartGone does not hold
+// stdioRestartHolders (while an unattested legacy assistant row still does), and in-flight
+// putsAgentUp calls still hold the restart.
+func TestStdioRestartHoldersRestartGoneAssistant(t *testing.T) {
+	legacyAsst := proto.Session{SessionID: "0123456789abcdef", Agent: "claude", Status: proto.StatusInterrupted, Assistant: true}
+	t.Run("legacy assistant row holds restart", func(t *testing.T) {
+		_, mOld, _, _ := stdioMachineWith(t, t.Context(), false, []proto.Session{legacyAsst})
+		if holders, err := mOld.stdioRestartHolders(t.Context()); err != nil || !holders.busy() || holders.interrupted != 1 {
+			t.Fatalf("legacy assistant interrupted row: holders=%+v err=%v, want interrupted=1", holders, err)
+		}
+	})
+
+	t.Run("restart_gone assistant row is idle unless putsAgentUp is in flight", func(t *testing.T) {
+		settledAsst := legacyAsst
+		settledAsst.SetRestartGone(true)
+		answer := make(chan struct{})
+		_, mNew, nNew, _ := stdioMachineWith(t, t.Context(), false, []proto.Session{settledAsst})
+		if holders, err := mNew.stdioRestartHolders(t.Context()); err != nil || holders.busy() {
+			t.Fatalf("RestartGone assistant row should be idle: holders=%+v err=%v", holders, err)
+		}
+		// In-flight putsAgentUp still blocks the restart even when the listed row has RestartGone.
+		nNew.mu.Lock()
+		nNew.onStart = func() { <-answer }
+		nNew.mu.Unlock()
+		done := make(chan error, 1)
+		go func() {
+			done <- mNew.call(t.Context(), "session.start", map[string]any{"resume_session_id": settledAsst.SessionID}, nil)
+		}()
+		eventually(t, 5*time.Second, "session.start reached node", func() bool { return nNew.seen("session.start") > 0 })
+		if holders, err := mNew.stdioRestartHolders(t.Context()); err != nil || !holders.busy() || holders.starts == 0 {
+			t.Fatalf("in-flight start on RestartGone row must hold restart: holders=%+v err=%v", holders, err)
+		}
+		close(answer)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
 // Whatever leaves a doubt still counts as busy: only the row above is let past, and only while nothing else is on it.
 func TestAutoUpdateWaitsWhileAnInterruptedRowIsInDoubt(t *testing.T) {
 	const doubt = "1 interrupted session shows no proof that it ended"

@@ -50,7 +50,17 @@ internal object AppConversationPlacements : ConversationPlacements {
     override fun header(state: UIPlacementEditorState, form: UIPlacementFormFactor): PlacementSection {
         val layout = remember(state, form) { ConversationShell(state, form) }.header
         val rows = ConversationHeaderAction.entries.map { action ->
-            PlacementRow(action.id, stringResource(action.label), layout.choice(action), layout.target(action))
+            val fixedMenuOnly = action == ConversationHeaderAction.Git ||
+                action == ConversationHeaderAction.BackgroundTasks
+            PlacementRow(
+                action.id, stringResource(action.label), layout.choice(action), layout.target(action),
+                choices = if (fixedMenuOnly) {
+                    listOf(UIPlacementVisibility.More, UIPlacementVisibility.Hidden)
+                } else {
+                    null
+                },
+                fixedPosition = fixedMenuOnly,
+            )
         }
         return PlacementSection(rows, layout.restore())
     }

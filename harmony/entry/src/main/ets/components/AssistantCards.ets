@@ -1,5 +1,7 @@
 import {
   askHasExecutionOffer,
+  BlockedOfferGuidanceItem,
+  collectBlockedOfferGuidance,
   ExecutionPermissionChoice,
   parseExecutionPermission,
   permissionModeKey,
@@ -27,6 +29,7 @@ import {
   resolveBlockedDecisionRound,
   resolveDecisionCardActions
 } from '../core/CardActions';
+import { sharedMinuteTicker } from '../core/SharedMinuteTicker';
 import { assistantCardResource } from '../models/AssistantCardLinks';
 import { ComposeListItemV2, ContentItemV2, LengthMetrics } from '@kit.ArkUI';
 import {
@@ -83,6 +86,7 @@ import type { ConversationTray } from '../models/ConversationTrayWire';
 import {
   acceptConversationTray,
   assistantBoardRows,
+  needsTrayCount,
   parseConversationTray,
   projectTrayWithServerEntries,
   TaskTrayRow,
@@ -812,7 +816,7 @@ export struct AssistantCards {
     if (!this.active || !this.trayOpen || this.trayBucket!=='needs' ||
       this.trayOwner!==this.trayScope() || !this.expandedEntry.startsWith('plan:')) return undefined;
     return this.trayRows.find((row: TaskTrayRow) => row.kind==='plan' && row.bucket==='needs' &&
-      row.key()===this.expandedEntry && this.feed.planState(row.id)==='open');
+      row.key()===this.expandedEntry && this.feed.planIsPendingStart(row.id));
   }
   private alignOpenedTrayPlan(entry:TaskTrayRow, area:Area): void {
     if (!this.planScrollKey || this.planScrollKey!==entry.key() || this.pinnedTrayPlan?.id!==entry.id) return;
@@ -955,16 +959,20 @@ export struct AssistantCards {
 
   @Local private editorReady: boolean = false;
   @Local private needsTimeNow: number = Date.now();
-  private needsTickTimer: number = -1;
+  private stopNeedsTicker: (() => void) | undefined = undefined;
   aboutToAppear(): void {
     this.images.decisionImagesUnmounted = false;
     this.syncRequests();
     if (this.dockOnly) this.onDockVisibility(this.visibleDock);
     this.needsTimeNow = Date.now();
-    this.needsTickTimer = setInterval(() => { this.needsTimeNow = Date.now(); }, 60000);
+    this.stopNeedsTicker?.();
+    this.stopNeedsTicker = sharedMinuteTicker.subscribe((nowMs: number): void => {
+      this.needsTimeNow = nowMs;
+    });
   }
   aboutToDisappear():void {
-    if (this.needsTickTimer !== -1) { clearInterval(this.needsTickTimer); this.needsTickTimer = -1; }
+    this.stopNeedsTicker?.();
+    this.stopNeedsTicker = undefined;
     this.images.decisionImagesUnmounted = true;
     this.setWaveTrayInputFocus(false);
     this.images.releaseDecisionImages();
@@ -1441,6 +1449,19 @@ export struct AssistantCards {
         .id('tray.decision.option.' + String(idx) + '.' + entry.id)
     }, (opt: Record<string, Object>, idx: number) => String(idx) + ':' + Wire.text(opt, 'label'))
 
+    ForEach(collectBlockedOfferGuidance(todoDecisionOptions(todo), (machine: string): string => this.machineLabel(machine), tr), (note: BlockedOfferGuidanceItem) => {
+      Column({ space: Tokens.spaceXxs }) {
+        Text(note.why)
+          .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+          .fontColor(note.unverified ? Colors.working : Colors.danger).wordBreak(WordBreak.BREAK_WORD).width('100%')
+        if (note.next) {
+          Text(note.next)
+            .fontSize(Tokens.typeSize('caption', this.environment.isCompactSlab)).minFontScale(Tokens.typeMinScale('caption')).maxFontScale(Tokens.typeMaxScale('caption'))
+            .fontColor(Colors.secondary).wordBreak(WordBreak.BREAK_WORD).width('100%')
+        }
+      }.width('100%').alignItems(HorizontalAlign.Start)
+    }, (note: BlockedOfferGuidanceItem) => note.key)
+
     if (this.decisionActionsFor(todo, true).writeOther &&
       !this.feed.isDecisionReplyOpen(this.feed.decisionRoundKey(entry.id, Wire.text(Wire.object(todo, 'ask'), 'asked_at')))) {
       Button(tr('card_action_other'), { type: ButtonType.Capsule })
@@ -1869,6 +1890,7 @@ export struct AssistantCards {
     await presentation.performPageAction(found.key, spec.id, found.page, false).catch(() => {});
   }
   private trayCount(bucket: string): number {
+    if (bucket === 'needs') return needsTrayCount(this.trayRows);
     if (bucket === 'progress' && this.trayProjection.running.fromServer) return this.trayProjection.running.n;
     if (bucket === 'verify' && this.trayProjection.verify.fromServer) return this.trayProjection.verify.n;
     if (bucket === 'parked' && this.trayProjection.parked.fromServer) return this.trayProjection.parked.n;

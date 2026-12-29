@@ -429,7 +429,18 @@
     <string name="chat_today_review">確認</string>
     <string name="chat_today_review_prompt">Larkで私がメンションされたメッセージを確認してください：返信が必要なものを挙げ、下書きできるものは先に下書きしてください</string>
     <string name="chat_today_title">今日知っておくこと</string>
-    <string name="chat_today_empty">要対応のものはなく、予定も空いています。</string>
+    <string name="chat_today_empty">表示できる項目や今後の会議はありません。</string>
+    <string name="chat_today_no_items">表示できる項目はありません。</string>
+    <string name="chat_today_due">今日が期限</string>
+    <string name="chat_today_due_time">今日 %1$s が期限</string>
+    <string name="chat_today_calendar_reading">カレンダーを確認中…</string>
+    <string name="chat_today_calendar_unavailable">カレンダーを読み込めませんでした。</string>
+    <plurals name="chat_today_more_due">
+        <item quantity="other">今日が期限のタスクがほかに%1$d件</item>
+    </plurals>
+    <plurals name="chat_today_more_meetings">
+        <item quantity="other">ほかに会議が%1$d件</item>
+    </plurals>
     <string name="chat_tasks_message_replied">あなたとして返信しました</string>
     <string name="chat_tasks_message_drafted">タスクの進捗をもとにした返信の下書き</string>
     <string name="chat_tasks_message_blank">下書きに未入力の「%1$s」があります。修正するか削除してから送信してください</string>

@@ -991,6 +991,8 @@ func TestAnOlderManagerTellsAWaitingRewoundSignalOnce(t *testing.T) {
 
 // busy has the supervising conversation in a turn, so that what it is told waits in its queue.
 func (w *rewoundWorld) busy(in bool) {
+	w.hub.mu.Lock()
+	defer w.hub.mu.Unlock()
 	w.hub.sessions[0].Status, w.hub.sessions[0].State = proto.StatusIdle, proto.StateIdle
 	if in {
 		w.hub.sessions[0].Status, w.hub.sessions[0].State = proto.StatusWorking, proto.StateWorking

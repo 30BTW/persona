@@ -102,7 +102,7 @@ func TestInboxMergeAndUndo(t *testing.T) {
 	m.UpdatedAt, m.Preview, m.Tier = time.Now(), "one more", TierAction
 	sv := h.Service.inbox.look().Items()["b"]
 	sv.Done(time.Now().Add(-time.Minute), "user")
-	changed := h.Service.inbox.followMerged([]*InboxItem{m}, time.Now())
+	changed := h.Service.inbox.FollowMerged([]*InboxItem{m}, time.Now())
 	h.Service.inbox.Release()
 	if len(changed) != 2 || !sv.Open() || sv.Preview != "one more" || sv.Count != 5 {
 		t.Fatalf("follow: %d %v %q %d", len(changed), sv.Open(), sv.Preview, sv.Count)
@@ -394,7 +394,7 @@ func TestMergedRowTitle(t *testing.T) {
 		// a late answer: the row was undone meanwhile
 		h.Service.inbox.Hold()
 		sv := h.Service.inbox.look().Items()["b"]
-		h.Service.inbox.unmerge(sv, time.Now())
+		h.Service.inbox.Unmerge(sv, time.Now())
 		h.Service.inbox.Release()
 		h.Service.rewriteMergedTitle(context.Background(), "b")
 		if sv.Title != "Budget deadline" || sv.MergeTitle != "" {

@@ -7,8 +7,8 @@
 // Opened from an import link (#5420, lib/import-link.ts), the view holds the link instead of a box: a line says where
 // it came from, it is read at once, and "Paste something else" leaves it for an empty box. The link is never shown: it
 // may hold a key. A hub that can't read links (no `launcher_import_link`) says so instead of reading it.
-import { useEffect, useId, useRef, useState } from "react";
-import { api, ApiError, errorText } from "../../lib/api";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { api, ApiError, credentialOwner, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { providerTitle } from "../../lib/provider-names";
 import { IMPORT_LINK_FEATURE } from "../../lib/provider-link";
 import { answered, draftModels, headerLines, newPaste, noteText, pasteActions, pasteChoice, sameAction, type PasteAction, type PasteDraft, type PasteNote, type PasteResult, type PasteState } from "../../lib/provider-paste";
@@ -24,6 +24,7 @@ import { t } from "../../i18n";
 /** The edits that put a whole text in at once. */
 const PASTED = new Set(["insertFromPaste", "insertFromDrop"]);
 const EXAMPLE = "export ANTHROPIC_BASE_URL=https://…\nexport ANTHROPIC_AUTH_TOKEN=…";
+const resultOwners = new WeakMap<PasteResult, string>();
 
 const FORMAT: Record<string, () => string> = {
   shell: () => t("settings-providerpaste.format_shell"),
@@ -36,58 +37,139 @@ const FORMAT: Record<string, () => string> = {
 export function ProviderPaste({ paste, setPaste }: { paste: PasteState; setPaste: React.Dispatch<React.SetStateAction<PasteState>> }) {
   const id = useId();
   const hintId = useId();
-  const [reading, setReading] = useState(false);
-  const [error, setError] = useState<{ text: string; retry: boolean } | null>(null);
-  // one per text: an answer for an older one is dropped
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const [readingState, setReadingState] = useState<{ owner: string; active: boolean }>({ owner, active: false });
+  const [errorState, setErrorState] = useState<{ owner: string; value: { text: string; retry: boolean } | null }>({ owner, value: null });
+  const reading = readingState.owner === owner && readingState.active;
+  const error = errorState.owner === owner ? errorState.value : null;
+  // one per text/owner: an answer for an older one is dropped
   const seq = useRef(0);
   // the latest change was a paste (or a drop): read it without waiting
   const now = useRef(false);
+  const mountedRef = useRef(true);
+  const readingRef = useRef(false);
+  const ctrlRef = useRef<AbortController | null>(null);
+  const setPasteRef = useRef(setPaste);
+  setPasteRef.current = setPaste;
   // a link this hub can't read: said instead of sent (an unknown hub is tried, and a 404 says the same)
   const linksRead = useStore((s) => hubHas(s.features, IMPORT_LINK_FEATURE, true));
   const linkOld = !!paste.link && !linksRead;
 
-  const read = async (text: string, mine: number) => {
-    setReading(true);
-    setError(null);
+  const resultOwner = paste.result ? resultOwners.get(paste.result.answer) : undefined;
+  const wrongOwnerResult = Boolean(paste.result && resultOwner !== undefined && resultOwner !== owner);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      seq.current += 1;
+      readingRef.current = false;
+      ctrlRef.current?.abort();
+      ctrlRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    seq.current += 1;
+    readingRef.current = false;
+    ctrlRef.current?.abort();
+    ctrlRef.current = null;
+  }, [owner]);
+
+  const read = async (text: string, mine: number, isLink: boolean, reqOwner: string) => {
+    if (!mountedRef.current || mine !== seq.current || credentialOwner() !== reqOwner) return;
+    ctrlRef.current?.abort();
+    const ac = new AbortController();
+    ctrlRef.current = ac;
+    readingRef.current = true;
+    setReadingState({ owner: reqOwner, active: true });
+    setErrorState({ owner: reqOwner, value: null });
+    const isCurrent = () =>
+      mountedRef.current &&
+      !ac.signal.aborted &&
+      mine === seq.current &&
+      credentialOwner() === reqOwner;
     try {
-      const answer = await api<PasteResult>("/launchers/import/parse", { method: "POST", json: { text } });
-      if (mine === seq.current) setPaste((s) => answered(s, text, answer));
+      const answer = await api<PasteResult>("/launchers/import/parse", { method: "POST", json: { text }, signal: ac.signal });
+      if (ctrlRef.current === ac) ctrlRef.current = null;
+      if (!isCurrent()) return;
+      setPasteRef.current((s) => {
+        const next = answered(s, text, answer);
+        if (next !== s && next.result) resultOwners.set(next.result.answer, reqOwner);
+        return next;
+      });
     } catch (e) {
-      if (mine !== seq.current) return;
+      if (ctrlRef.current === ac) ctrlRef.current = null;
+      if (!isCurrent() || isAbort(e)) return;
       // an older hub has no such route
       const old = e instanceof ApiError && e.status === 404;
       const why = errorText(e);
-      const text = paste.link
+      const message = isLink
         ? old ? t("settings-providerpaste.link_hub_old") : t("settings-providerpaste.link_read_failed", { error: why })
         : old ? t("settings-providerpaste.hub_old") : t("settings-providerpaste.read_failed", { error: why });
-      setError({ text, retry: !old });
+      setErrorState({ owner: reqOwner, value: { text: message, retry: !old } });
     } finally {
-      if (mine === seq.current) setReading(false);
+      if (ctrlRef.current === ac) ctrlRef.current = null;
+      if (mine === seq.current) {
+        readingRef.current = false;
+        if (mountedRef.current) setReadingState({ owner: reqOwner, active: false });
+      }
     }
   };
 
   useEffect(() => {
+    const reqOwner = credentialOwner();
+    if (reqOwner !== owner) return;
     const mine = ++seq.current;
+    ctrlRef.current?.abort();
+    ctrlRef.current = null;
+    readingRef.current = false;
     // a link is all there is to read: at once
     const at = now.current || !!paste.link;
     now.current = false;
-    setReading(false);
-    setError(null);
+    setReadingState({ owner: reqOwner, active: false });
+    setErrorState({ owner: reqOwner, value: null });
     if (!paste.text.trim()) {
-      setPaste((s) => (s.result ? { ...s, result: null, draft: -1, action: null } : s));
+      setPasteRef.current((s) => (s.result ? { ...s, result: null, draft: -1, action: null } : s));
       return;
     }
-    // read already (back from "Connect")
-    if (paste.result?.text === paste.text || linkOld) return;
-    if (at) return void read(paste.text, mine);
-    const timer = setTimeout(() => void read(paste.text, mine), AUTO_TEST_MS);
-    return () => clearTimeout(timer);
-  }, [paste.text, linkOld]);
+    if (wrongOwnerResult) {
+      setPasteRef.current((s) => (s.result ? { ...s, result: null, draft: -1, action: null } : s));
+    }
+    // read already on this hub (back from "Connect")
+    if (!wrongOwnerResult && paste.result?.text === paste.text) return;
+    if (linkOld) return;
+    if (at) {
+      void read(paste.text, mine, !!paste.link, reqOwner);
+      return () => {
+        if (seq.current === mine) seq.current += 1;
+        ctrlRef.current?.abort();
+        ctrlRef.current = null;
+        readingRef.current = false;
+      };
+    }
+    const timer = setTimeout(() => void read(paste.text, mine, !!paste.link, reqOwner), AUTO_TEST_MS);
+    return () => {
+      clearTimeout(timer);
+      if (seq.current === mine) seq.current += 1;
+      ctrlRef.current?.abort();
+      ctrlRef.current = null;
+      readingRef.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paste.text, linkOld, owner]);
 
-  const answer = linkOld ? undefined : paste.result?.answer;
-  const stale = !!paste.result && paste.result.text !== paste.text;
+  const retry = () => {
+    const reqOwner = credentialOwner();
+    if (!mountedRef.current || readingRef.current || reqOwner !== owner || !paste.text.trim() || linkOld) return;
+    void read(paste.text, ++seq.current, !!paste.link, reqOwner);
+  };
+
+  const validResult = wrongOwnerResult ? null : paste.result;
+  const answer = linkOld ? undefined : validResult?.answer;
+  const stale = !!validResult && validResult.text !== paste.text;
   const drafts = answer?.drafts ?? [];
-  const chosen = pasteChoice(paste);
+  const chosen = wrongOwnerResult ? null : pasteChoice(paste);
   const pick = (i: number) => setPaste((s) => ({ ...s, draft: i, action: null }));
   return (
     <div className="flex flex-col gap-3">
@@ -124,7 +206,7 @@ export function ProviderPaste({ paste, setPaste }: { paste: PasteState; setPaste
         <div role="alert" className="flex items-start gap-1.5 text-[12px] text-red">
           <Icon name="warning" size={12} stroke={2.4} className="mt-0.5 shrink-0" />
           <span className="min-w-0 flex-1 break-words">{error.text}</span>
-          {error.retry && <LineAction onClick={() => void read(paste.text, ++seq.current)}>{t("settings-providerwizard.retry")}</LineAction>}
+          {error.retry && <LineAction onClick={retry}>{t("settings-providerwizard.retry")}</LineAction>}
         </div>
       ) : (
         // a link's own line above already says what it is

@@ -604,7 +604,7 @@ func TestFeishuConfigurePairedThenUnpairedThroughRoutes(t *testing.T) {
 	configureAwait(t, entered, "configuration not reached")
 	// Install the fake transport client as the running bot; redemption still enters the real botEvent handler.
 	w.h.bots.mu.Lock()
-	w.h.bots.api = botport.New("cli_example", "fake-secret", "feishu")
+	w.h.bots.link.SetClient(botport.New("cli_example", "fake-secret", "feishu"))
 	w.h.bots.mu.Unlock()
 	if _, err := w.h.botEvent(context.Background(), botMessageEvent("om_configure_pair_cycle", "ou_owner", "text", textContent(original["user_code"].(string)), nil)); err != nil {
 		t.Fatal(err)

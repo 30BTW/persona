@@ -246,12 +246,11 @@ func TestHerdrTaskResumeDoesNotAdoptAUserWorkspace(t *testing.T) {
 	if _, err := n.newTab(ctx, h, cwd, "", "", startID); err != nil {
 		t.Fatal(err)
 	}
-	state, _ := n.state.get(startID)
 	if resumed := n.fillResume(startID, resumed{taskID: "todo-1", workspaceID: "w-user"}); resumed.workspaceID != "w-task" {
 		t.Fatalf("conflicting resume request replaced the recorded task workspace: %+v", resumed)
 	}
-	n.putAgentState(ctx, h, startID, state)
-	state, _ = n.state.get(startID)
+	n.state.startOtherAgent(ctx, startID, n.resolveAlias, startPlaceOf(ctx, h, "w-user:p1", startID), "claude", cwd, "", "", true)
+	state, _ := n.state.get(startID)
 	if state.TaskID != "todo-1" || state.WorkspaceID != "w-task" {
 		t.Fatalf("adopted shell transferred task ownership to a user workspace: %+v", state)
 	}
@@ -262,6 +261,12 @@ func TestHerdrTaskResumeDoesNotAdoptAUserWorkspace(t *testing.T) {
 		if strings.Contains(call, "w-user") {
 			t.Fatalf("user workspace reached herdr close: %v", call)
 		}
+	}
+	other, place := withTaskSpace(ctx, "todo-2", "", "Another change")
+	place.adopted = true
+	n.state.startOtherAgent(other, startID, n.resolveAlias, startPlaceOf(other, h, "w-user:p1", startID), "claude", cwd, "", "", true)
+	if state, _ = n.state.get(startID); state.TaskID != "todo-2" || state.WorkspaceID != "" || state.WorkspaceLabel != "Another change" {
+		t.Fatalf("another task took over the workspace of the one before: %+v", state)
 	}
 }
 

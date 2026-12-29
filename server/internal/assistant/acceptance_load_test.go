@@ -6,6 +6,9 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 )
 
 // A failed read of the "Please verify" asks leaves them unloaded: the next look reads them again, and nothing is written over
@@ -13,29 +16,27 @@ import (
 func TestAcceptanceFailedReadIsRetriedNotSavedOver(t *testing.T) {
 	s, _, st := modelService(t)
 	ctx := context.Background()
-	stored := map[string]*acceptAsk{"a": {MessageID: "m1", Messages: []string{"m1"}, AskedAt: time.Now().UTC().Add(-time.Hour)}}
-	if err := st.memStore.PutSetting(ctx, acceptanceKey, stored); err != nil {
+	stored := map[string]*acceptance.Ask{"a": {MessageID: "m1", Messages: []string{"m1"}, AskedAt: time.Now().UTC().Add(-time.Hour)}}
+	if err := st.memStore.PutSetting(ctx, acceptancetest.Key, stored); err != nil {
 		t.Fatal(err)
 	}
-	storedAsks := func() map[string]*acceptAsk {
+	storedAsks := func() map[string]*acceptance.Ask {
 		t.Helper()
-		var got map[string]*acceptAsk
-		if _, err := st.memStore.Setting(ctx, acceptanceKey, &got); err != nil {
+		var got map[string]*acceptance.Ask
+		if _, err := st.memStore.Setting(ctx, acceptancetest.Key, &got); err != nil {
 			t.Fatal(err)
 		}
 		return got
 	}
 
 	st.failing(true)
-	s.accept.mu.Lock()
-	if s.loadAcceptLocked(ctx) {
+	if s.accept.Ready(context.Background()) {
 		t.Error("a failed read reported the asks as loaded")
 	}
-	if s.accept.loaded {
+	if s.accept.Loaded() {
 		t.Error("a failed read marked the asks loaded")
 	}
-	s.accept.mu.Unlock()
-	if id, _ := s.acceptFor("m1"); id != "" {
+	if id, _ := s.accept.CardTask("m1"); id != "" {
 		t.Errorf("acceptFor while unreadable = %q, want none", id)
 	}
 	if s.accepted(ctx, "a", "") {
@@ -45,25 +46,17 @@ func TestAcceptanceFailedReadIsRetriedNotSavedOver(t *testing.T) {
 		t.Errorf("snapshotUnaccepted while unreadable = %v, %d", list, n)
 	}
 
-	// The store answers again, but memory still holds nothing: a save now must not write it over the cards.
+	// A write meant for a book that cannot be read must not put the little this process knows over the stored cards.
+	s.accept.Briefed(ctx, map[string]time.Time{"a": stored["a"].AskedAt}, true)
 	st.failing(false)
-	s.accept.mu.Lock()
-	s.saveAcceptLocked(ctx)
-	s.accept.mu.Unlock()
 	if got := storedAsks(); got["a"] == nil || got["a"].MessageID != "m1" {
 		t.Fatalf("stored asks after a save while unloaded = %v, want a: m1", got)
 	}
 
-	s.accept.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
+	if !s.accept.Ready(context.Background()) {
 		t.Error("the read after recovery failed")
 	}
-	n := len(s.accept.asks)
-	s.accept.mu.Unlock()
-	if n != 1 {
-		t.Fatalf("asks in memory after recovery = %d, want 1", n)
-	}
-	if id, _ := s.acceptFor("m1"); id != "a" {
+	if id, _ := s.accept.CardTask("m1"); id != "a" {
 		t.Errorf("acceptFor after recovery = %q, want a", id)
 	}
 	if a := askOf(s, "a"); a == nil || a.MessageID != "m1" {

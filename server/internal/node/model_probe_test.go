@@ -5,6 +5,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,7 +76,7 @@ func TestModelCheckOfALauncherThroughAScript(t *testing.T) {
 	home := scriptLauncherHome(t)
 	n, _ := testNode(t)
 	n.home = home
-	if _, err := n.launcherProbe(context.Background(), "scriptcc"); !errors.Is(err, errProbeUnseen) {
+	if _, err := n.launcherProbe(context.Background(), "scriptcc"); !errors.Is(err, usagequota.ErrProbeUnseen) {
 		t.Fatalf("probe: %v", err)
 	}
 	if agent, err := n.launcherModelCheck(context.Background(), "scriptcc", "m-1"); err == nil || agent != "" || !strings.Contains(err.Error(), "probe did not answer") {

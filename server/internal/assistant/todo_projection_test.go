@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -194,10 +196,10 @@ func TestProjectionReadsTheManagersWords(t *testing.T) {
 		{listedTodo{Todo: formatTodo(auto)}, assistantwire.TodoReasonClosedUnseen, "completed"},
 		{listedTodo{Todo: formatTodo(concern)}, assistantwire.TodoReasonRest, ""},
 		{listedTodo{Todo: formatTodo(deployed)}, assistantwire.TodoReasonFinishedUnseen, "deployed"},
-		{asked("decide", outcomeDecide, false), assistantwire.TodoReasonOwnerDecides, "decision"},
-		{asked("cannot", outcomeCannot, false), assistantwire.TodoReasonOwnerDecides, "cannot"},
-		{asked("done", outcomeDone, false), assistantwire.TodoReasonFinishedUnseen, "finished"},
-		{asked("briefing", outcomeDecide, true), assistantwire.TodoReasonCanWait, "decision_default"},
+		{asked("decide", acceptance.OutcomeDecide, false), assistantwire.TodoReasonOwnerDecides, "decision"},
+		{asked("cannot", acceptance.OutcomeCannot, false), assistantwire.TodoReasonOwnerDecides, "cannot"},
+		{asked("done", acceptance.OutcomeDone, false), assistantwire.TodoReasonFinishedUnseen, "finished"},
+		{asked("briefing", acceptance.OutcomeDecide, true), assistantwire.TodoReasonCanWait, "decision_default"},
 	}
 	for _, r := range rows {
 		v := projection.View(projectionFacts(r.row, nil, nil), now)
@@ -608,7 +610,7 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 	deadline := now.Add(24 * time.Hour)
 	reversible := true
 	options := []DecisionOption{{Label: "Option A", LeadsTo: "Fast"}, {Label: "Option B", LeadsTo: "Slow"}}
-	decisions := map[string]*acceptAsk{}
+	decisions := map[string]*acceptance.Ask{}
 	decision := func(title string, at time.Time, forBriefing bool) string {
 		id := e.task(title, lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
 			td.Supervision.State = reviewNeedsUser
@@ -617,8 +619,8 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 				Options: options, Deadline: &deadline, Reversible: &reversible,
 			}}
 		}))
-		decisions[id] = &acceptAsk{
-			Conclusion: true, Outcome: outcomeDecide, Reason: "Pick later", Recommend: "Option A", Options: options,
+		decisions[id] = &acceptance.Ask{
+			Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "Pick later", Recommend: "Option A", Options: options,
 			AskedAt: at, Deadline: deadline, Reversible: true, ForBriefing: forBriefing,
 		}
 		return id
@@ -680,9 +682,7 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 		td.PRURL = "https://github.com/example/app/pull/100"
 	}))
 
-	e.s.accept.mu.Lock()
-	e.s.accept.loaded, e.s.accept.asks = true, decisions
-	e.s.accept.mu.Unlock()
+	acceptancetest.PutAll(e.s.accept, decisions)
 
 	listed, err := e.s.listedTodos(ctx, false)
 	if err != nil {
@@ -772,15 +772,9 @@ func TestTodosWireBackwardCompatibilityContract(t *testing.T) {
 		UpdatedAt: asked,
 	}
 	e.s.todos.mu.Unlock()
-	e.s.accept.mu.Lock()
-	e.s.accept.loaded = true
-	if e.s.accept.asks == nil {
-		e.s.accept.asks = map[string]*acceptAsk{}
-	}
-	e.s.accept.asks[openRow.ID] = &acceptAsk{
-		Conclusion: true, Outcome: outcomeDecide, Reason: "Ship now?", Recommend: "Yes", AskedAt: asked,
-	}
-	e.s.accept.mu.Unlock()
+	acceptancetest.Put(e.s.accept, openRow.ID, acceptance.Ask{
+		Conclusion: true, Outcome: acceptance.OutcomeDecide, Reason: "Ship now?", Recommend: "Yes", AskedAt: asked,
+	})
 
 	doneRow := e.create("Completed task")
 	e.s.todos.mu.Lock()

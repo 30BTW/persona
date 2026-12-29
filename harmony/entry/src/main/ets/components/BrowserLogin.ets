@@ -28,7 +28,7 @@ export struct BrowserLogin {
   private pairing: number = -1;
 
   aboutToDisappear(): void { this.stopScan(); this.closeSheet(); }
-  @Monitor('active', 'model', 'model.connected', 'model.profile.id', 'model.profile.manager')
+  @Monitor('active', 'model', 'model.connected', 'model.profile')
   ownerChanged(): void {
     // Scan Kit hides the destination and the existing Hub may reconnect before returning.
     if (this.scanning && !this.ownsScan(this.scanRevision)) this.stopScan();

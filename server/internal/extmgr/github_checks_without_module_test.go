@@ -234,14 +234,14 @@ func TestGitHubCutoverRollbackWithoutModuleKeepsAuthorizationAndEnablement(t *te
 		}
 	}
 
-	if err := h.addExtensionConnector(ctx, withoutModuleInstalledConnector(), false); err != nil {
+	if err := h.addExtensionConnector(ctx, "", withoutModuleInstalledConnector(), false); err != nil {
 		t.Fatal(err)
 	}
 	assertKept("takeover with the saved switch off", true, false)
 	h.removeExtensionConnector("github")
 	assertKept("rollback with the saved switch off", false, false)
 
-	if err := h.addExtensionConnector(ctx, withoutModuleInstalledConnector(), false); err != nil {
+	if err := h.addExtensionConnector(ctx, "", withoutModuleInstalledConnector(), false); err != nil {
 		t.Fatal(err)
 	}
 	assertKept("reinstall with the saved switch off", true, false)

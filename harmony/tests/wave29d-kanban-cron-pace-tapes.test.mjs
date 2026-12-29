@@ -299,6 +299,7 @@ test('CronSchedule enforces strict 5-field server rules, rejects forbidden synta
   });
   assert.equal(payload.repeat, 'cron');
   assert.equal(payload.cron, '*/15 9-17 * * 1-5');
+  assert.equal('id' in payload, false, 'the Hub selects an edited task from the URL');
   assert.equal('schedule_kind' in payload, false, 'MUST NEVER emit schedule_kind');
   assert.equal('tz' in payload, false, 'MUST NEVER emit tz');
 });
@@ -1389,8 +1390,8 @@ test('Blocking #6, #7, #8, #9 & Polish #2–#6: phone board tab, Kanban ForEach 
   // Polish #2 & #3: ManagementModel.setScheduleEnabled preserves cron; CronScheduleEditor removes dead branch; CronSchedule rejects impossible calendar dates
   const mgmtSrc = readEts('models/ManagementModel.ets');
   const setEnBlock = mgmtSrc.slice(mgmtSrc.indexOf('async setScheduleEnabled('), mgmtSrc.indexOf('beginSchedule('));
-  assert.match(setEnBlock, /buildScheduleTaskPayload\(/);
-  assert.match(setEnBlock, /cron:\s*draft\.cron/);
+  assert.match(setEnBlock, /Wire\.payload\(\['enabled'\], \[enabled\]\)/);
+  assert.doesNotMatch(setEnBlock, /buildScheduleTaskPayload\(|draft\.cron/);
   const cronEditorSrc = readEts('components/CronScheduleEditor.ets');
   assert.doesNotMatch(cronEditorSrc, /parseVisualCron\(this\.cron\) === null\)\s*\{[\s\S]{0,160}const parsed = parseVisualCron\(this\.cron\)/);
   assert.equal(validateCronExpression('0 9 31 2 *').errorCode, 'cron_err_never');

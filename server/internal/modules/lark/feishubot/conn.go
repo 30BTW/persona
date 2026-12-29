@@ -489,8 +489,14 @@ func (c *Conn) onceWithWait(ctx context.Context) (time.Duration, error) {
 					select {
 					case <-prev:
 					case <-t.C:
+					case <-cctx.Done():
+						t.Stop()
+						return
 					}
 					t.Stop()
+				}
+				if cctx.Err() != nil {
+					return
 				}
 				c.data(cctx, f, write)
 			}()
@@ -500,6 +506,9 @@ func (c *Conn) onceWithWait(ctx context.Context) (time.Duration, error) {
 
 // data handles one data frame (or a part of one) and answers it.
 func (c *Conn) data(ctx context.Context, f *Frame, write func(*Frame) error) {
+	if ctx.Err() != nil {
+		return
+	}
 	typ := f.Header("type")
 	if typ != "event" && typ != "card" {
 		return
@@ -520,8 +529,11 @@ func (c *Conn) data(ctx context.Context, f *Frame, write func(*Frame) error) {
 			}
 		}
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	c.mu.Lock()
-	c.state.LastEvent = time.Now()
+	c.state.LastEvent = c.clock()
 	c.mu.Unlock()
 	start := time.Now()
 	var res any
@@ -537,10 +549,15 @@ func (c *Conn) data(ctx context.Context, f *Frame, write func(*Frame) error) {
 	code := http.StatusOK
 	var body []byte
 	if err != nil {
-		c.logf("feishu bot: event: %v", err)
+		if c.logf != nil {
+			c.logf("feishu bot: event: %v", err)
+		}
 		code = http.StatusInternalServerError
 	} else if res != nil {
 		body, _ = json.Marshal(res)
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	resp, _ := json.Marshal(struct {
 		Code    int               `json:"code"`
@@ -550,7 +567,7 @@ func (c *Conn) data(ctx context.Context, f *Frame, write func(*Frame) error) {
 	out := *f
 	out.Headers = append(append([]Header{}, f.Headers...), Header{Key: "biz_rt", Value: strconv.FormatInt(time.Since(start).Milliseconds(), 10)})
 	out.Payload = resp
-	if err := write(&out); err != nil {
+	if err := write(&out); err != nil && c.logf != nil {
 		c.logf("feishu bot: answer an event: %v", err)
 	}
 }
@@ -559,11 +576,14 @@ func (c *Conn) data(ctx context.Context, f *Frame, write func(*Frame) error) {
 // The idle clock restarts with every accepted part, so a slow link can cross partsLifetime. A hard
 // absolute age and per-message / aggregate budgets keep retransmissions from retaining state forever.
 func (c *Conn) combine(ctx context.Context, id string, sum, seq int, b []byte) []byte {
-	now := c.now()
+	now := c.clock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if ctx.Err() != nil || id == "" || sum < 2 || sum > maxParts || seq < 0 || seq >= sum {
 		return nil
+	}
+	if c.parts == nil {
+		c.parts = map[string]*partial{}
 	}
 	if p := c.parts[id]; p != nil && now.Sub(p.createdAt) > maxPartialAge {
 		c.dropPartial(id)
@@ -627,7 +647,7 @@ func (c *Conn) dropPartial(id string) {
 // sweepParts drops partials whose last part arrived more than partsLifetime ago or whose absolute
 // age passed maxPartialAge. The ping tick calls it so abandoned partials are reaped with no data frames.
 func (c *Conn) sweepParts() {
-	now := c.now()
+	now := c.clock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for k, p := range c.parts {

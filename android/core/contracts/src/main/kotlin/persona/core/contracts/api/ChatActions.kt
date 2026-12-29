@@ -25,7 +25,14 @@ sealed interface ChatAction {
         val launcher: String? = null,
         val from: String? = null,
         /** Native speed tier sent in its own standalone `POST …/modes` request (`session.speed`, #14495). */
-        val serviceTier: String? = null) : ChatAction
+        val serviceTier: String? = null,
+        /**
+         * Queue a model picked while the Agent works (`docs/protocol/protocol.md` "Queuing a model change"): sent alone
+         * with [model] and its optional [effort]; the model waits for the turn to end.
+         */
+        val queue: Boolean? = null,
+        /** Drop the model waiting for the turn to end (`cancel_queued_model`): sent alone, with no other field. */
+        val cancelQueuedModel: Boolean? = null) : ChatAction
     data object Close : ChatAction
     /** Join a Codex app-server thread live (POST …/attach); only for a session whose capabilities offer it. */
     data object Attach : ChatAction

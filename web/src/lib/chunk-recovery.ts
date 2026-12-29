@@ -51,7 +51,48 @@ export function reloadClearingShell(reload: () => void = reloadPage): void {
   else reload();
 }
 
-/** Reloads once when a hashed chunk fails to load (e.g. after a hub redeploy); returns true when a reload was started. */
+/** How long the server gets to say whether the build is gone before the reload goes ahead without clearing. */
+const ASK_MS = 4000;
+
+/** Whether to drop the cached shell before the reload: only when this page's build is gone from the server (a redeploy:
+ *  the file the error names, else the page's entry script, answers 404 or 410). When the file cannot be had at all (the
+ *  server out of reach while the browser reports itself online) the reload must find the service worker's copy, so the
+ *  shell stays. index.html's boot guard asks the same way (askServer). */
+export async function staleBuild(error: unknown): Promise<boolean> {
+  const msg = error instanceof Error ? error.message : String(error);
+  const named = /(?:https?:\/\/[^\s'")]+)?\/assets\/[^\s'"?#)]+/.exec(msg)?.[0];
+  const page = typeof document === "undefined" ? undefined : document;
+  const target = named ?? page?.querySelector<HTMLScriptElement>('script[type="module"][src*="assets/"]')?.src;
+  let url: URL;
+  try {
+    url = new URL(target ?? "", page?.baseURI);
+  } catch {
+    return false;
+  }
+  if (!target || typeof fetch !== "function") return false;
+  // A timer of its own, not AbortSignal.timeout, which older browsers lack (Safari before 16): the reload waits at most
+  // ASK_MS for the answer wherever it runs.
+  const abort = typeof AbortController === "function" ? new AbortController() : undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<boolean>((resolve) => {
+    timer = setTimeout(() => {
+      abort?.abort();
+      resolve(false);
+    }, ASK_MS);
+  });
+  const ask = fetch(url, { method: "HEAD", cache: "no-store", credentials: "same-origin", signal: abort?.signal }).then(
+    (r) => r.status === 404 || r.status === 410,
+    () => false,
+  );
+  try {
+    return await Promise.race([ask, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Reloads once when a hashed chunk fails to load (e.g. after a hub redeploy); returns true when a reload was started.
+ *  The cached shell is dropped first only when the server says the build is gone (staleBuild). */
 export function reloadForStaleChunk(
   error: unknown,
   reload: () => void = reloadPage,
@@ -73,6 +114,10 @@ export function reloadForStaleChunk(
       : undefined;
     if (nav?.type === "reload") return false;
   }
-  reloadClearingShell(reload);
+  // The reload follows the server's answer (at most ASK_MS) whatever the address does meanwhile: the app rewrites it on
+  // the same page (?at=, ?session=, a conversation's tab address), so it cannot tell a new page from the same one.
+  void staleBuild(error)
+    .then((stale) => (stale ? clearShellCache() : undefined))
+    .finally(reload);
   return true;
 }

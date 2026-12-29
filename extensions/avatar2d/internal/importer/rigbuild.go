@@ -63,7 +63,10 @@ func buildRig(b *impBuilder, src *impSources, doc Doc, o Options, eyeParts []*im
 	regions := rigDoc["regions"].(Doc)
 	for nameAny, regionAny := range regions {
 		name := nameAny
-		if !impStringInList(name, impRegionNames) && !impIsExtensionKey(name) {
+		if impIsExtensionKey(name) {
+			continue
+		}
+		if !impStringInList(name, impRegionNames) {
 			return nil, impFail("rig.regions (RECTS.json or --rig): expected region names %s, got %q",
 				strings.Join(impRegionNames, ", "), name)
 		}

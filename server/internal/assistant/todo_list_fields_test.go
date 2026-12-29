@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -166,11 +168,8 @@ func TestTodosListFieldsProjectsRowsAfterRead(t *testing.T) {
 	decisionBrief.rec.Goal, decisionBrief.rec.DoneWhen, decisionBrief.rec.Request = "Deliver the report", nil, nil
 	delete(s.tbriefs.links, plainID)
 	s.tbriefs.mu.Unlock()
-	s.accept.mu.Lock()
-	s.accept.loaded = true
-	s.accept.asks = map[string]*acceptAsk{decisionID: {AskedAt: at, Conclusion: true, Outcome: outcomeDecide,
-		Reason: "Where should the report go?", Recommend: "Inbox", Options: []DecisionOption{{Label: "Inbox"}, {Label: "Archive"}}}}
-	s.accept.mu.Unlock()
+	acceptancetest.PutAll(s.accept, map[string]*acceptance.Ask{decisionID: {AskedAt: at, Conclusion: true, Outcome: acceptance.OutcomeDecide,
+		Reason: "Where should the report go?", Recommend: "Inbox", Options: []DecisionOption{{Label: "Inbox"}, {Label: "Archive"}}}})
 
 	full, fullEnvelope := readTodoListJSON(t, s, "")
 	projected, projectedEnvelope := readTodoListJSON(t, s, "?fields=list")

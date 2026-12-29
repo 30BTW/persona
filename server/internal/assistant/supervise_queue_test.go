@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -25,9 +27,7 @@ func TestQueuedLeaderDecisionFreshness(t *testing.T) {
 	stuck := superviseSignal{Todo: task.ID, Kind: sigLeaderStuck, To: "conv1", Key: "stuck"}
 	msg := digestRelayMsg([]superviseSignal{decision, stuck}, time.Now())
 	failSupervisionIf(t, s.queueRelay("conv1", msg) != 1, "decision did not enter the queue")
-	s.accept.mu.Lock()
-	s.accept.asks[task.ID].AcceptedAt = time.Now()
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, task.ID, func(a *acceptance.Ask) { a.AcceptedAt = time.Now() })
 	drainQueuedDigest(t, s, f)
 	failSupervisionIf(t, s.queuedFor("conv1") != 0, "completed decision still queued")
 	got := f.noticesTo("conv1")[before:]
@@ -322,10 +322,13 @@ func TestQueuedDigestUncertainDeliveryKeepsIdentity(t *testing.T) {
 
 func TestQueuedDigestDoesNotRememberDrainedSignals(t *testing.T) {
 	s, f, _ := queuedDigestFixture(t, "Reviewed example")
-	draining := func(on bool) { s.relays.mu.Lock(); s.relays.draining["conv1"] = on; s.relays.mu.Unlock() }
-	draining(true)
+	s.relays.mu.Lock()
+	markSending(&s.relays, "conv1")
+	s.relays.mu.Unlock()
 	failSupervisionIf(t, len(s.queuedDigestSignals("conv1")) != 0, "signals on their way could go into a later digest too")
-	draining(false)
+	s.relays.mu.Lock()
+	s.relays.sending.Release("conv1")
+	s.relays.mu.Unlock()
 	drainQueuedDigest(t, s, f)
 	failSupervisionIf(t, len(s.queuedDigestSignals("conv1")) != 0, "already delivered signals could be merged into a later digest")
 }

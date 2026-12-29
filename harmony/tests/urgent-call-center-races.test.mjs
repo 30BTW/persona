@@ -5,12 +5,14 @@ import test from 'node:test';
 import { resolveArkTSImport } from './support/arkts-import.mjs';
 
 globalThis.__uccRSpoken = [];
+globalThis.__uccRSeq = 0;
 globalThis.__uccRStops = 0;
 globalThis.__uccRVoipStates = [];
 globalThis.__uccRReportIncomingImpl = null;
 globalThis.__uccRReportStateImpl = null;
 
 const stubs = new Map([
+  ['@kit.ArkTS', 'export const util = { generateRandomUUID: () => "race-op-" + (++globalThis.__uccRSeq) };'],
   ['@kit.AbilityKit', 'export const common = {};'],
   ['@kit.LocalizationKit', 'export const i18n = { getSystemLanguage: () => "en-US" };'],
   ['../design/Strings', 'export const tr = (k) => k;'],

@@ -650,6 +650,21 @@ func (h *Host) remember(window string, ids ...string) {
 	h.failErr = nil
 }
 
+// invalidate drops stale remembered mappings for closed targets and bumps gen so an in-flight look cannot
+// publish a pre-mutation view into the reuse cache.
+func (h *Host) invalidate(ids ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, id := range ids {
+		if id != "" {
+			delete(h.remembered, id)
+		}
+	}
+	h.gen++
+	h.viewAt = time.Time{}
+	h.failErr = nil
+}
+
 // Run types command into a block and presses enter.
 func (h *Host) Run(ctx context.Context, pane host.PaneRef, command string) error {
 	_, _, err := doWithWindow(ctx, h, pane.ID, func(w string) (struct{}, error) {
@@ -666,7 +681,11 @@ func (h *Host) RenameSpace(ctx context.Context, space, name string) error {
 	_, _, err := doWithWindow(ctx, h, space, func(w string) (struct{}, error) {
 		return struct{}{}, h.c.Rename(ctx, w, space, name)
 	})
-	return ternErr(err)
+	if err != nil {
+		return ternErr(err)
+	}
+	h.invalidate()
+	return nil
 }
 
 // RenameSlot names a tab, through one of its blocks (tern renames a block's tab).
@@ -703,7 +722,11 @@ func (h *Host) RenameSlot(ctx context.Context, slot, name string) error {
 			err = h.c.Rename(ctx, v2.window[slot], b2, name)
 		}
 	}
-	return ternErr(err)
+	if err != nil {
+		return ternErr(err)
+	}
+	h.invalidate()
+	return nil
 }
 
 // Close closes a block (its tab with it when it was the only one). A session left with no blocks that no window shows
@@ -715,6 +738,7 @@ func (h *Host) Close(ctx context.Context, pane host.PaneRef, space, _ string) er
 	if err != nil && !errors.Is(err, terncli.ErrNotFound) {
 		return ternErr(err)
 	}
+	h.invalidate(pane.ID)
 	if space == "" {
 		return nil
 	}
@@ -725,6 +749,8 @@ func (h *Host) Close(ctx context.Context, pane host.PaneRef, space, _ string) er
 	if s, ok := v.sessions[space]; ok && !s.Shown() && ternEmpty(s) {
 		if err := h.c.KillSession(ctx, v.window[space], s.ID()); err != nil && !errors.Is(err, terncli.ErrNotFound) {
 			h.c.Logf("tern: ending empty session %s: %v", space, err)
+		} else {
+			h.invalidate(pane.ID, space)
 		}
 	}
 	return nil

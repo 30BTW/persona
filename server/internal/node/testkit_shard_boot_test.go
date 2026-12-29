@@ -117,7 +117,7 @@ var externalAdapterStageDir string
 // ownToolsRule is the --allowedTools of a Claude Agent Persona starts without its plugin: the Agent's own Persona tools
 // under both registered names (agentAllowedTools); with the plugin the no-ask rule of the current version's office
 // script follows (pluginToolsRule).
-var ownToolsRule = strings.Join(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools, true), ",")
+var ownToolsRule = strings.Join(compat.MCPAllowedToolNames(assistantwire.AgentOwnTools), ",")
 
 // effectMethods are the herdr calls that change what the user's terminal shows or runs.
 var effectMethods = []string{"workspace.create", "tab.create", "pane.send_input", "pane.send_text", "pane.send_keys",

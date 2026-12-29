@@ -303,7 +303,7 @@ func TestBoundsAndNoConfig(t *testing.T) {
 		t.Fatal(a.status())
 	}
 	v, err := a.render(t.Context(), &ext.UIRequest{})
-	if err != nil || !strings.Contains(v.Sections[0].Items[0].Title, "instance URL") {
+	if err != nil || !strings.Contains(v.Sections[0].Items[0].Title+"\n"+v.Sections[0].Items[0].Text, "instance URL") {
 		t.Fatalf("%v %+v", err, v)
 	}
 }

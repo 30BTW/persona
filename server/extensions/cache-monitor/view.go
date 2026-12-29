@@ -124,14 +124,14 @@ func view(params wire.UIParams, data *wire.MachineUsageSnapshot, problem string)
 }
 
 func summary(words labels, m metrics) wire.Section {
-	hit, hasInput := m.hit()
+	_, hasInput := m.hit()
 	label := words["hit"]
 	value := wire.Component{Type: wire.ComponentMetric, Label: label, Value: percent(m)}
 	steps := wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: words.format("summary", "{steps}", count(m.steps), "{cold}", count(m.cold))}
 	items := []wire.Component{value, steps}
 	if hasInput {
 		badge, tone := words["at_target"], wire.TonePositive
-		if hit < 0.9 {
+		if !m.atTarget() {
 			badge, tone = words["below_target"], wire.ToneDanger
 		}
 		items[0].Tone = tone
@@ -165,7 +165,7 @@ func progress(words labels, label string, m metrics) wire.Component {
 		return wire.Component{Type: wire.ComponentMetric, Label: label, Value: "—", Detail: detail}
 	}
 	tone := wire.TonePositive
-	if ratio < 0.9 {
+	if !m.atTarget() {
 		tone = wire.ToneDanger
 	}
 	detail = words.format("progress", "{hit}", percent(m), "{steps}", count(m.steps))

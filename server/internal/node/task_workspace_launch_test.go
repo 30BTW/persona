@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orca"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -70,7 +71,7 @@ func TestOrcaBackendWorkspaceLaunchCwd(t *testing.T) {
 				} else if tc.mismatch {
 					cwd = other
 				}
-				procs.set(pane, orcaProc{pid: pid, agent: "claude", cwd: cwd})
+				procs.set(pane, orca.NewProc(pid, "claude", cwd, time.Time{}, ""))
 				h.mu.Lock()
 				h.procsAt = time.Time{}
 				h.mu.Unlock()

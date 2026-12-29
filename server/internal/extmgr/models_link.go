@@ -42,21 +42,17 @@ func (h *Manager) modelsAppCall(ctx context.Context, p assistantwire.AppCall) (j
 		out = h.extensions.modelChannels(ctx, a)
 	case assistantwire.PluginsVoice:
 		list := []assistantwire.VoicePlugin{}
-		if h.extensions != nil {
-			for _, x := range h.extensions.list() {
-				if x.Kind != "voice" || !x.Enabled { // a switched-off one has no models to pick (the built-in is off until set up)
-					continue
-				}
-				models, err := h.extensionModelChoices(ctx, "plugin."+x.ID)
-				v := assistantwire.VoicePlugin{ID: x.ID, Name: x.Name, Models: models.Models, Default: models.Default}
-				if v.Models == nil {
-					v.Models = []assistantwire.ModelChoice{}
-				}
-				if err != nil {
-					v.Error = i18n.Localize(err, h.contextLang(ctx))
-				}
-				list = append(list, v)
+		if p := h.extensions.voiceProvider(); p != nil && p.Record.Enabled {
+			x := h.extensions.summaryView(ctx, p)
+			models, err := h.extensionModelChoices(ctx, "plugin."+x.ID)
+			v := assistantwire.VoicePlugin{ID: x.ID, Name: x.Name, Models: models.Models, Default: models.Default}
+			if v.Models == nil {
+				v.Models = []assistantwire.ModelChoice{}
 			}
+			if err != nil {
+				v.Error = i18n.Localize(err, h.contextLang(ctx))
+			}
+			list = append(list, v)
 		}
 		out = map[string]any{"plugins": list}
 	case assistantwire.PluginsQuota:

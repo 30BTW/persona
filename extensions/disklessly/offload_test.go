@@ -715,8 +715,8 @@ func TestOffloadScriptsUnderSh(t *testing.T) {
 	write(ph, "{\n  \"kind\" : \"folder\",\n  \"originalPath\" : \""+home+"/Movies/Raw\",\n  \"storedSize\" : 8000000\n}\n")
 	write(filepath.Join(repo, "manifests", "img1.json"), "{\n  \"imageId\" : \"img1\", \"bundleId\" : \"com.example.Tool\", \"name\" : \"Tool\",\n  \"image\" : {\"size\" : 4000000}, \"app\" : {\"originalPath\" : \"\\/Applications\\/Tool.app\"}, \"createdAt\" : \"2026-09-01T00:00:00Z\"\n}\n")
 	write(filepath.Join(home, "Movies", "big.mov"), "movie")
-	if err := os.Symlink(filepath.Join(home, "Movies"), filepath.Join(home, "link")); err != nil {
-		t.Fatal(err)
+	if !createSymlink(t, filepath.Join(home, "Movies"), filepath.Join(home, "link")) {
+		t.Skip("symlinks are unavailable on this platform")
 	}
 	cli := filepath.Join(home, "disklessly")
 	write(cli, `#!/bin/sh

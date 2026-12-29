@@ -479,8 +479,7 @@ func (m *outboundSettingsMem) FinishSettingInteraction(context.Context, string, 
 // every outward-message settings card (scope, identity, privacy) so none fall back to category-0 settings_change.
 func TestOutboundSettingsApprovalStampsDecisionClass(t *testing.T) {
 	s, _ := newTaskServiceOn(t, &outboundSettingsMem{fleetMem: newFleetMem()})
-	s.titles.loaded = false
-	_ = s.store().PutSetting(t.Context(), titlesKey, map[string]*convTitle{"conv_known": {MachineID: "server", Title: "Project review"}})
+	s.titleSet("server", "conv_known", "Project review", titleByUser)
 	cases := []struct {
 		name      string
 		body      string

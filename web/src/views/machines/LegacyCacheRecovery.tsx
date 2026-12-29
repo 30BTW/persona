@@ -2,8 +2,9 @@
 // scan was cut short), and the rebuildable caches it found, each with a checkbox: the ones nothing uses are picked, one
 // a running tool uses can't be. Clean selected → a confirmation naming every folder and the total → POST …/cleanup →
 // what the volume really gained (freed_bytes, measured by the node) and each item's outcome; then the diagnosis again.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
+import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { bytesBin, percent } from "../../lib/machine-detail";
 import { cleanup, diagnosisFailure, type CleanupResult, type DiagnosisCache, type DiagnosisFailure } from "../../lib/machine-diagnosis";
 import type { Machine } from "../../lib/types";
@@ -54,39 +55,116 @@ export function cleanupStatusText(status: string, error?: string): string {
   }
 }
 
+interface RecoveryState {
+  scope: string;
+  picked: Set<string>;
+  asking: DiagnosisCache[] | null;
+  busy: boolean;
+  result: CleanupResult | null;
+  failure: DiagnosisFailure | null;
+}
+
+const initialRecoveryState = (scope: string, caches: readonly DiagnosisCache[]): RecoveryState => ({
+  scope,
+  picked: new Set(caches.filter((c) => !c.in_use).map((c) => c.id)),
+  asking: null,
+  busy: false,
+  result: null,
+  failure: null,
+});
+
 export function LegacyCacheRecovery({ machine }: { machine: Machine }) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const scopeKey = `${owner}\0${machine.id}`;
   const { read, reload } = useDiagnosis(machine.id, SECTIONS, machine.online);
   const data = read.state === "ok" ? read.data.disk : undefined;
   const caches = useMemo(() => data?.caches ?? [], [data]);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<CleanupResult | null>(null);
-  const [failure, setFailure] = useState<DiagnosisFailure | null>(null);
+  const [state, setState] = useState<RecoveryState>(() => initialRecoveryState(scopeKey, caches));
+  const active = state.scope === scopeKey ? state : initialRecoveryState(scopeKey, caches);
+  if (state.scope !== scopeKey) {
+    setState(active);
+  }
+  const { picked, asking, busy, result, failure } = active;
+
+  const mountedRef = useRef(true);
+  const prevScopeRef = useRef(scopeKey);
+  const scopeEpochRef = useRef(0);
+  const busyRef = useRef(false);
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      busyRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      scopeEpochRef.current += 1;
+      busyRef.current = false;
+    }
+  }, [scopeKey]);
+
+  const patch = (next: Partial<RecoveryState>) => {
+    setState((cur) => ({
+      ...(cur.scope === scopeKey ? cur : initialRecoveryState(scopeKey, caches)),
+      ...next,
+    }));
+  };
+
   // each new read: the caches nothing uses are picked, in-use ones never
-  useEffect(() => setPicked(new Set(caches.filter((c) => !c.in_use).map((c) => c.id))), [caches]);
+  useEffect(() => {
+    setState((cur) => ({
+      ...(cur.scope === scopeKey ? cur : initialRecoveryState(scopeKey, caches)),
+      picked: new Set(caches.filter((c) => !c.in_use).map((c) => c.id)),
+    }));
+  }, [caches, scopeKey]);
   const chosen = caches.filter((c) => picked.has(c.id) && !c.in_use);
   const total = chosen.reduce((n, c) => n + c.bytes, 0);
+  const confirmList = asking ?? [];
+  const confirmTotal = confirmList.reduce((n, c) => n + c.bytes, 0);
 
   const run = async () => {
-    setBusy(true);
-    setFailure(null);
+    const reqOwner = credentialOwner();
+    const reqScope = scopeKey;
+    const reqMachineId = machine.id;
+    const list = asking ?? [];
+    if (!list.length || busyRef.current || busy || reqOwner !== owner || prevScopeRef.current !== reqScope) return;
+    const reqEpoch = scopeEpochRef.current;
+    busyRef.current = true;
+    patch({ busy: true, failure: null });
+    const isScopeCurrent = () =>
+      prevScopeRef.current === reqScope &&
+      scopeEpochRef.current === reqEpoch &&
+      credentialOwner() === reqOwner;
+    const isLocalCurrent = () => mountedRef.current && isScopeCurrent();
     try {
-      setResult(await cleanup(machine.id, chosen.map((c) => c.id)));
-      setAsking(false);
-      reload();
+      const cleaned = await cleanup(reqMachineId, list.map((c) => c.id));
+      if (!isLocalCurrent()) return;
+      setState((cur) => (cur.scope === reqScope ? { ...cur, result: cleaned, asking: null } : cur));
+      reloadRef.current();
     } catch (e) {
-      setFailure(diagnosisFailure(e));
-      setAsking(false);
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.scope === reqScope ? { ...cur, failure: diagnosisFailure(e), asking: null } : cur));
+      }
     } finally {
-      setBusy(false);
+      if (isScopeCurrent()) {
+        busyRef.current = false;
+      }
+      if (isLocalCurrent()) {
+        setState((cur) => (cur.scope === reqScope && cur.busy ? { ...cur, busy: false } : cur));
+      }
     }
   };
   const toggle = (c: DiagnosisCache) => {
     const next = new Set(picked);
     if (next.has(c.id)) next.delete(c.id);
     else next.add(c.id);
-    setPicked(next);
+    patch({ picked: next });
   };
 
   return (
@@ -158,7 +236,7 @@ export function LegacyCacheRecovery({ machine }: { machine: Machine }) {
               <p className="text-meta text-ink-3">{t("machines-alerts.caches_none")}</p>
             )}
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Button tone="secondary" icon="trash" disabled={!chosen.length || busy} onClick={() => setAsking(true)} testId="clean-selected">
+              <Button tone="secondary" icon="trash" disabled={!chosen.length || busy} onClick={() => chosen.length && patch({ asking: [...chosen] })} testId="clean-selected">
                 {t("machines-alerts.clean_selected")}
               </Button>
               {chosen.length > 0 && <span className="text-submeta text-ink-3 tabular-nums">{t("machines-alerts.clean_total", { count: chosen.length, size: bytesBin(total) })}</span>}
@@ -166,27 +244,27 @@ export function LegacyCacheRecovery({ machine }: { machine: Machine }) {
             <p className="mt-1.5 text-submeta text-ink-3">{t("machines-alerts.clean_note")}</p>
           </>
         )}
-        {failure && <div className="mt-2"><DiagnosisNote failure={failure} onRetry={() => setAsking(true)} /></div>}
+        {failure && <div className="mt-2"><DiagnosisNote failure={failure} onRetry={() => chosen.length && patch({ asking: [...chosen] })} /></div>}
         {result && <CleanupOutcome result={result} />}
       </SheetPart>
       <Dialog
-        open={asking}
-        onClose={() => !busy && setAsking(false)}
+        open={!!asking}
+        onClose={() => !busy && !busyRef.current && patch({ asking: null })}
         title={t("machines-alerts.clean_confirm_title")}
         footer={
           <>
-            <Button tone="quiet" disabled={busy} onClick={() => setAsking(false)}>
+            <Button tone="quiet" disabled={busy} onClick={() => patch({ asking: null })}>
               {t("common.cancel")}
             </Button>
             <Button tone="danger" busy={busy} onClick={() => void run()} testId="clean-confirm">
-              {t("machines-alerts.clean_confirm", { size: bytesBin(total) })}
+              {t("machines-alerts.clean_confirm", { size: bytesBin(confirmTotal) })}
             </Button>
           </>
         }
       >
-        <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.clean_confirm_body", { machine: machine.name, size: bytesBin(total) })}</p>
+        <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.clean_confirm_body", { machine: machine.name, size: bytesBin(confirmTotal) })}</p>
         <ul className="mt-2 space-y-1" data-testid="clean-list">
-          {chosen.map((c) => (
+          {confirmList.map((c) => (
             <li key={c.id} className="text-meta">
               <div className="flex items-baseline gap-2">
                 <span className="min-w-0 flex-1 truncate text-ink">{cacheTitle(c.id)}</span>

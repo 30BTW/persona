@@ -16,6 +16,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import persona.core.contracts.api.ProjectMemoryKind
 import persona.core.contracts.api.ProjectMemoryRecord
@@ -27,6 +30,10 @@ internal fun LazyListScope.projectMemorySection(
     showAll: Boolean,
     onToggleAll: () -> Unit,
     onRetry: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onTypeFilterChange: (ProjectMemoryTypeFilter) -> Unit,
+    onClearFilters: () -> Unit,
+    onOpenRecord: (ProjectMemoryRecord) -> Unit,
     onOpenRetire: (ProjectMemoryRecord) -> Unit,
     onDismissNotice: () -> Unit,
 ) {
@@ -99,31 +106,72 @@ internal fun LazyListScope.projectMemorySection(
             }
         }
     } else {
-        val more = records.size > MEMORY_SHOWN
-        val shown = if (showAll) records else records.take(MEMORY_SHOWN)
-        val count = shown.size + if (more) 1 else 0
-        itemsIndexed(
-            shown,
-            key = { _, record -> "memory/${record.id}" },
-            contentType = { _, _ -> "memory" },
-        ) { index, record ->
-            JGroupItem(GroupPosition.of(index, count)) {
-                ProjectMemoryRow(
-                    record = record,
-                    onRetire = { onOpenRetire(record) },
-                )
-            }
+        item("project-memory-controls", contentType = "controls") {
+            ProjectMemoryControls(
+                state = state,
+                onQueryChange = onQueryChange,
+                onTypeFilterChange = onTypeFilterChange,
+            )
         }
-        if (more) {
-            item("project-memory-more", contentType = "row") {
-                JGroupItem(GroupPosition(first = false, last = true)) {
-                    JRow(
-                        if (showAll) stringResource(R.string.knowledge_ui_collapse)
-                        else pluralStringResource(R.plurals.knowledge_ui_memory_show_all, records.size, records.size),
-                        modifier = Modifier.testTag("knowledge-memory-more"),
-                        onClick = onToggleAll,
-                        chevron = false,
+        val visible = state.filteredRecords
+        if (visible.isEmpty()) {
+            item("project-memory-no-results", contentType = "note") {
+                JGroupItem(GroupPosition.Single) {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = rowPadding, vertical = Tokens.Space.m)
+                            .testTag("knowledge-memory-no-results"),
+                        verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                    ) {
+                        Text(
+                            stringResource(R.string.knowledge_ui_memory_no_results_title),
+                            style = PersonaTheme.type.body,
+                            color = PersonaTheme.palette.ink,
+                        )
+                        Text(
+                            stringResource(R.string.knowledge_ui_memory_no_results_body),
+                            style = PersonaTheme.type.callout,
+                            color = PersonaTheme.palette.ink2,
+                        )
+                        JButton(
+                            stringResource(R.string.knowledge_ui_memory_clear_filters),
+                            onClearFilters,
+                            modifier = Modifier.testTag("knowledge-memory-clear-filters"),
+                            kind = JButtonKind.Quiet,
+                            size = JButtonSize.Small,
+                        )
+                    }
+                }
+            }
+        } else {
+            val more = visible.size > MEMORY_SHOWN
+            val shown = if (showAll) visible else visible.take(MEMORY_SHOWN)
+            val count = shown.size + if (more) 1 else 0
+            itemsIndexed(
+                shown,
+                key = { _, record -> "memory/${record.id}" },
+                contentType = { _, _ -> "memory" },
+            ) { index, record ->
+                JGroupItem(GroupPosition.of(index, count)) {
+                    ProjectMemoryRow(
+                        record = record,
+                        onOpen = { onOpenRecord(record) },
+                        onRetire = { onOpenRetire(record) },
                     )
+                }
+            }
+            if (more) {
+                item("project-memory-more", contentType = "row") {
+                    JGroupItem(GroupPosition(first = false, last = true)) {
+                        JRow(
+                            if (showAll) stringResource(R.string.knowledge_ui_collapse)
+                            else pluralStringResource(R.plurals.knowledge_ui_memory_show_all, visible.size, visible.size),
+                            modifier = Modifier.testTag("knowledge-memory-more"),
+                            onClick = onToggleAll,
+                            chevron = false,
+                        )
+                    }
                 }
             }
         }
@@ -137,8 +185,62 @@ internal fun LazyListScope.projectMemorySection(
 }
 
 @Composable
+private fun ProjectMemoryControls(
+    state: ProjectMemoryState,
+    onQueryChange: (String) -> Unit,
+    onTypeFilterChange: (ProjectMemoryTypeFilter) -> Unit,
+) {
+    val searchLabel = stringResource(R.string.knowledge_ui_memory_search_label)
+    val filterLabel = stringResource(R.string.knowledge_ui_memory_filter_label)
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = rowPadding, vertical = Tokens.Space.xs),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+    ) {
+        JSearchField(
+            query = state.query,
+            onQueryChange = onQueryChange,
+            placeholder = stringResource(R.string.knowledge_ui_memory_search_placeholder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = searchLabel }
+                .testTag("knowledge-memory-search"),
+        )
+        FlowRow(
+            Modifier
+                .fillMaxWidth()
+                .semantics { contentDescription = filterLabel },
+            horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+        ) {
+            ProjectMemoryTypeFilter.entries.forEach { filter ->
+                JChip(
+                    text = stringResource(filter.labelRes()),
+                    modifier = Modifier.testTag("knowledge-memory-filter-${filter.wire}"),
+                    selected = state.typeFilter == filter,
+                    onClick = { onTypeFilterChange(filter) },
+                    count = state.typeCount(filter),
+                )
+            }
+        }
+        Text(
+            stringResource(
+                R.string.knowledge_ui_memory_showing_count,
+                state.filteredRecords.size,
+                state.records.size,
+            ),
+            style = PersonaTheme.type.micro,
+            color = PersonaTheme.palette.ink3,
+            modifier = Modifier.testTag("knowledge-memory-count"),
+        )
+    }
+}
+
+@Composable
 private fun ProjectMemoryRow(
     record: ProjectMemoryRecord,
+    onOpen: () -> Unit,
     onRetire: () -> Unit,
 ) {
     val palette = PersonaTheme.palette
@@ -148,6 +250,7 @@ private fun ProjectMemoryRow(
     Column(
         Modifier
             .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onOpen)
             .padding(horizontal = rowPadding, vertical = Tokens.Space.m)
             .testTag("knowledge-memory-${record.id}"),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
@@ -172,9 +275,7 @@ private fun ProjectMemoryRow(
             }
         }
         if (record.text.isNotBlank()) {
-            SelectionContainer {
-                Text(record.text, style = PersonaTheme.type.body, color = palette.ink)
-            }
+            Text(record.text, style = PersonaTheme.type.body, color = palette.ink)
         }
         if (summary != null) {
             Text(summary, style = PersonaTheme.type.callout, color = palette.ink2)
@@ -197,6 +298,94 @@ private fun ProjectMemoryRow(
                 kind = JButtonKind.Quiet,
                 size = JButtonSize.Small,
             )
+        }
+    }
+}
+
+/** Full text of one memory record with its metadata and the retire action, opened from a list row. */
+@Composable
+internal fun ProjectMemoryReaderSheet(
+    record: ProjectMemoryRecord,
+    onRetire: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = PersonaTheme.palette
+    val recorded = formatMemoryTimestamp(record.recordedAt)
+    val summary = record.summary?.takeIf { it.isNotBlank() && it != record.text }
+    val source = record.source?.takeIf { it.isNotBlank() }
+    JSheet(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.knowledge_ui_memory_reader_title),
+        scrollable = true,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .testTag("knowledge-memory-reader"),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Space.s),
+        ) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.xs),
+            ) {
+                JTag(
+                    text = stringResource(record.type.labelRes()),
+                    status = if (record.type == ProjectMemoryKind.Pitfall) Status.NeedsYou else null,
+                )
+                Text(
+                    stringResource(R.string.knowledge_ui_memory_reader_source),
+                    style = PersonaTheme.type.micro,
+                    color = palette.ink3,
+                )
+            }
+            if (recorded != null) {
+                Text(recorded, style = PersonaTheme.type.micro, color = palette.ink3)
+            }
+            if (source != null) {
+                Text(
+                    stringResource(R.string.knowledge_ui_memory_source, source),
+                    style = PersonaTheme.type.micro,
+                    color = palette.ink3,
+                )
+            }
+            if (record.text.isNotBlank()) {
+                SelectionContainer {
+                    Text(
+                        record.text,
+                        style = PersonaTheme.type.body,
+                        color = palette.ink,
+                        modifier = Modifier.testTag("knowledge-memory-reader-text"),
+                    )
+                }
+            }
+            if (summary != null) {
+                Text(summary, style = PersonaTheme.type.callout, color = palette.ink2)
+            }
+            Text(
+                stringResource(R.string.knowledge_ui_memory_reader_note),
+                style = PersonaTheme.type.callout,
+                color = palette.ink2,
+            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(Tokens.Space.s, Alignment.End),
+            ) {
+                JButton(
+                    stringResource(R.string.knowledge_ui_memory_reader_back),
+                    onDismiss,
+                    modifier = Modifier.testTag("knowledge-memory-reader-back"),
+                    kind = JButtonKind.Quiet,
+                    size = JButtonSize.Small,
+                )
+                JButton(
+                    stringResource(R.string.knowledge_ui_memory_retire),
+                    onRetire,
+                    modifier = Modifier.testTag("knowledge-memory-reader-retire"),
+                    kind = JButtonKind.Quiet,
+                    size = JButtonSize.Small,
+                )
+            }
         }
     }
 }
@@ -306,4 +495,12 @@ private fun ProjectMemoryKind.labelRes(): Int = when (this) {
     ProjectMemoryKind.Decision -> R.string.knowledge_ui_memory_kind_decision
     ProjectMemoryKind.Pitfall -> R.string.knowledge_ui_memory_kind_pitfall
     ProjectMemoryKind.Unknown -> R.string.knowledge_ui_memory_kind_other
+}
+
+@StringRes
+private fun ProjectMemoryTypeFilter.labelRes(): Int = when (this) {
+    ProjectMemoryTypeFilter.All -> R.string.knowledge_ui_all
+    ProjectMemoryTypeFilter.Decision -> R.string.knowledge_ui_memory_kind_decision
+    ProjectMemoryTypeFilter.Outcome -> R.string.knowledge_ui_memory_kind_outcome
+    ProjectMemoryTypeFilter.Pitfall -> R.string.knowledge_ui_memory_kind_pitfall
 }

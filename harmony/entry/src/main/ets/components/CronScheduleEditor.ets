@@ -66,9 +66,15 @@ export struct CronScheduleEditor {
   private debounceTimer: number = -1;
   private previewSeq: number = 0;
   private mounted: boolean = false;
+  private lastScopeKey: string = '';
+
+  private scopeKeyFor(model: ClientModel): string {
+    return model.scope() + '|' + String(model.connectionGeneration()) + '|' + String(model.demo);
+  }
 
   aboutToAppear(): void {
     this.mounted = true;
+    this.lastScopeKey = this.scopeKeyFor(this.model);
     this.syncModeFromCron(this.cron, true);
     this.schedulePreview(this.cron);
   }
@@ -76,6 +82,7 @@ export struct CronScheduleEditor {
   aboutToDisappear(): void {
     this.mounted = false;
     this.previewSeq++;
+    this.previewChecking = false;
     if (this.debounceTimer !== -1) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = -1;
@@ -85,6 +92,18 @@ export struct CronScheduleEditor {
   @Monitor('cron')
   onExternalCronChanged(): void {
     this.syncModeFromCron(this.cron, false);
+    this.schedulePreview(this.cron);
+  }
+
+  @Monitor('model', 'model.profile', 'model.connected', 'model.demo')
+  onOwnerOrConnectionChanged(): void {
+    if (!this.mounted) return;
+    const nextScope = this.scopeKeyFor(this.model);
+    if (nextScope !== this.lastScopeKey) {
+      this.lastScopeKey = nextScope;
+      this.preview = undefined;
+      this.previewError = '';
+    }
     this.schedulePreview(this.cron);
   }
 
@@ -106,6 +125,11 @@ export struct CronScheduleEditor {
     if (this.debounceTimer !== -1) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = -1;
+    }
+    if (!this.mounted) {
+      this.previewSeq++;
+      this.previewChecking = false;
+      return;
     }
     const clean = (expr || '').trim();
     const localCheck = validateCronExpression(clean);
@@ -140,6 +164,15 @@ export struct CronScheduleEditor {
     const isCurrent = (): boolean =>
       this.mounted && seq === this.previewSeq && owner === this.model && owner.owns(generation, scope);
 
+    if (!isCurrent()) {
+      if (this.mounted && seq === this.previewSeq) {
+        this.preview = undefined;
+        this.previewChecking = false;
+        this.schedulePreview(this.cron);
+      }
+      return;
+    }
+
     if (!owner.connected && !owner.demo) {
       if (isCurrent()) {
         this.preview = buildLocalCronPreview(expr) || undefined;
@@ -149,7 +182,7 @@ export struct CronScheduleEditor {
     }
 
     try {
-      const raw = await owner.repo().call(buildCronPreviewPath(expr));
+      const raw = await owner.repo().call(buildCronPreviewPath(expr), 'GET', {}, '', isCurrent);
       if (!isCurrent()) return;
       const parsed = parseCronPreviewResponse(raw);
       if (parsed) {
@@ -176,6 +209,10 @@ export struct CronScheduleEditor {
     } finally {
       if (isCurrent()) {
         this.previewChecking = false;
+      } else if (this.mounted && seq === this.previewSeq) {
+        this.preview = undefined;
+        this.previewChecking = false;
+        this.schedulePreview(this.cron);
       }
     }
   }

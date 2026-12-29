@@ -3,11 +3,31 @@
 import json
 from pathlib import Path
 import os
+import select
 import shlex
 import shutil
 import string
 import subprocess
 import tempfile
+import time
+
+HOOK_TIMEOUT = 120
+HOOK_OUTPUT_LIMIT = 65536
+
+
+def _make_private_parents(path):
+    missing = []
+    current = path
+    while not current.exists():
+        missing.append(current)
+        if current.parent == current:
+            break
+        current = current.parent
+    for folder in reversed(missing):
+        try:
+            folder.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
 
 
 class Directory:
@@ -17,12 +37,11 @@ class Directory:
             raise ValueError("Choose an absolute archive directory")
 
     def put(self, bundle, key):
-        self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _make_private_parents(self.path.parent)
+        self.path.mkdir(mode=0o700, exist_ok=True)
         destination = self.path / key
         if destination.is_symlink():
             raise ValueError("Archive destination is a symlink")
-        if destination.is_dir():
-            return
         with tempfile.TemporaryDirectory(prefix=".rsi-", dir=self.path) as staging:
             staged = Path(staging) / "bundle"
             shutil.copytree(bundle, staged)
@@ -49,15 +68,43 @@ class Hook:
         values = dict(src=str(bundle), dst="hook://custom/" + key, prefix=key, op="put")
         argv = [arg.format_map(values) for arg in self.argv]
         env = {**os.environ, **{"RSI_" + k.upper(): v for k, v in values.items()}}
-        with tempfile.TemporaryFile() as output:
-            result = subprocess.run(argv, shell=False, env=env, stdin=subprocess.DEVNULL,
-                                    stdout=output, stderr=subprocess.DEVNULL, timeout=120)
-            output.seek(0)
-            raw = output.read(65537)
-        if len(raw) > 65536:
-            raise ValueError("Hook response exceeds the size limit")
-        answer = json.loads(raw) if raw.strip() else {}
-        if (result.returncode or not isinstance(answer, dict)
+        deadline = time.monotonic() + HOOK_TIMEOUT
+        process = subprocess.Popen(argv, shell=False, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        try:
+            raw = b""
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+                    raise subprocess.TimeoutExpired(argv, HOOK_TIMEOUT)
+                chunk = os.read(process.stdout.fileno(), HOOK_OUTPUT_LIMIT + 1 - len(raw))
+                if not chunk:
+                    break
+                raw += chunk
+                if len(raw) > HOOK_OUTPUT_LIMIT:
+                    raise ValueError("Hook response exceeds the size limit")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(argv, HOOK_TIMEOUT)
+            returncode = process.wait(timeout=remaining)
+        except BaseException:
+            process.kill()
+            raise
+        finally:
+            process.stdout.close()
+            try:
+                process.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        if raw.strip():
+            try:
+                answer = json.loads(raw)
+            except (ValueError, RecursionError):
+                raise ValueError("Hook rejected archive") from None
+        else:
+            answer = {}
+        if (returncode or not isinstance(answer, dict)
                 or answer.get("status", "success") not in ("ok", "success")
                 or answer.get("error") or answer.get("ok") is False):
             raise ValueError("Hook rejected archive")

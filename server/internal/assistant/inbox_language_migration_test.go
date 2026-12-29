@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -69,7 +70,7 @@ func TestGoldenInboxMigrationModelRoutes(t *testing.T) {
 			save("settled", onlyCall(t, calls()))
 
 			h, calls = makeHub(`{"folders":{}}`)
-			h.Service.inbox.folderCfg = InboxFolderConfig{Enabled: true, Rules: "既存のルール"}
+			h.Service.inbox.SetPathCfg(ledger.NewPathConfig(true, "既存のルール"))
 			it = &InboxItem{ID: "mail:1", Kind: KindMail, Title: "原題 #42", Context: "original", Summary: "元の要約", Preview: "原文", Last: "9", UpdatedAt: time.Now()}
 			h.Service.inbox.look().Items()[it.ID] = it
 			if err := h.Service.fileBatch(ctx, []*InboxItem{it}); err != nil {

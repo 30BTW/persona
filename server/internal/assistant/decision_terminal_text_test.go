@@ -8,18 +8,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // Old decisions can still have a terminal action among the choices. New reviews reject such options.
 func setLegacyResumeOption(s *Service, id string, index int, label string) {
-	s.accept.mu.Lock()
-	defer s.accept.mu.Unlock()
-	a := s.accept.asks[id]
-	a.Options[index].Label = label
-	if index == 0 {
-		a.Recommend = label
-	}
+	acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) {
+		a.Options[index].Label = label
+		if index == 0 {
+			a.Recommend = label
+		}
+	})
 }
 
 func TestTerminalResumeLegacyBindingInEveryLanguage(t *testing.T) {
@@ -207,13 +208,11 @@ func TestTerminalResumeFeishuReplyQueuedBehindSettlement(t *testing.T) {
 			before := len(notes())
 			recognized := make(chan bool, 1)
 			func() {
-				actions := &s.reviewDismissals.actions
-				actions.acquire(todo.ID)
-				defer actions.release(todo.ID)
+				defer s.accept.BeginTurn(todo.ID).End()
 				go func() {
 					recognized <- s.acceptReply(t.Context(), "om_racing", legacyTerminalOption, false, a.MessageID)
 				}()
-				waitFor(t, "Feishu reply waiting for the task lock", func() bool { return actions.waiting(todo.ID) == 2 })
+				waitFor(t, "Feishu reply waiting for the task lock", func() bool { return acceptancetest.WaitsForTurn("acceptReply") })
 				at := time.Now().UTC()
 				switch state {
 				case "superseded":
@@ -223,9 +222,7 @@ func TestTerminalResumeFeishuReplyQueuedBehindSettlement(t *testing.T) {
 					s.todos.todos[todo.ID].DoneAt = &at
 					s.todos.mu.Unlock()
 				case "recheck":
-					s.accept.mu.Lock()
-					s.accept.asks[todo.ID].RecheckAt = at
-					s.accept.mu.Unlock()
+					acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.RecheckAt = at })
 				case "returned":
 					s.todos.mu.Lock()
 					reviews := s.todos.todos[todo.ID].Supervision.Reviews

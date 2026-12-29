@@ -1,12 +1,14 @@
 package hub
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -297,4 +299,31 @@ func TestFeaturesChangedWaitsForTheDefaultManager(t *testing.T) {
 	<-time.After(200 * time.Millisecond) // many tries: a list without test-flag would be the next one read
 	requireNoError(t, store.PutSetting(t.Context(), managerDefaultKey, "work"))
 	nextFeatures(t, page, []string{"test-flag", "test-new"}, nil)
+}
+
+// ownerStallStore never answers who the default manager is: it holds the read until the caller gives up.
+type ownerStallStore struct{ *memManagerStore }
+
+func (s ownerStallStore) Setting(ctx context.Context, _ string, _ any) (bool, error) {
+	<-ctx.Done()
+	return false, ctx.Err()
+}
+
+// A stalled store holds neither an app's hello nor a phone call for good: once the kept owner expires, each read ends
+// after 3 seconds with the default manager offline. Without that deadline the bubble deadlocks.
+func TestDefaultManagerReadEndsWhenTheStoreStalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newTestHub(t)
+		setDefaultManagerFeatures(h, []string{"modules"}, "phone_health", assistantwire.CapabilityHealthIntake)
+		requireThat(t, slices.Contains(h.features(), assistantwire.CapabilityHealthIntake), "a live manager's feature is missing")
+		h.bus.idents = ownerStallStore{newMemManagerStore()}
+		h.owners.mu.Lock()
+		h.owners.until = time.Time{} // the kept owner has expired
+		h.owners.mu.Unlock()
+		start := time.Now()
+		res := h.callPhone(t.Context(), "phone_health_summary", nil)
+		requireThat(t, res.IsError && strings.Contains(textOf(res), "disabled"), "the health tool was not refused")
+		requireEqual(t, time.Since(start), 3*time.Second, "the phone gate's wait")
+		requireThat(t, !slices.Contains(h.features(), assistantwire.CapabilityHealthIntake), "an unread manager's feature is listed")
+	})
 }

@@ -47,6 +47,45 @@ func probeCaches(t *testing.T, home string) *Scan {
 	return ParseProbeOutput(m, "@@SECTION:HOME\n"+home+"\n"+out, t0)
 }
 
+// isolatedGoEnv puts a stand-in go first on PATH so the probe's go env lookups never reach the
+// host Go toolchain (an older system go could try to download a toolchain into the test HOME).
+func isolatedGoEnv(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	script := "#!/bin/sh\ncase \"$1 $2\" in\n  \"env GOMODCACHE\") echo \"$HOME/go/pkg/mod\" ;;\n  *) echo \"$HOME/.cache/go-build\" ;;\nesac\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return bin
+}
+
+func TestProbeScriptGoEnvUsesLocalToolchain(t *testing.T) {
+	home := t.TempDir()
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "go.log")
+	script := "#!/bin/sh\nprintf '%s %s\\n' \"$GOTOOLCHAIN\" \"$*\" >> " + shellQuote(logPath) +
+		"\ncase \"$*\" in *GOMODCACHE*) echo \"$HOME/go/pkg/mod\" ;; *) echo \"$HOME/.cache/go-build\" ;; esac\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	_ = probeCaches(t, home)
+	logRaw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatalf("probe did not consult go env: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(logRaw)), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("go env calls = %q, want GOCACHE and GOMODCACHE", lines)
+	}
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "local ") {
+			t.Fatalf("probe ran go with GOTOOLCHAIN=%q, want local", line)
+		}
+	}
+}
+
 func TestProbeRejectsRedirectedCaches(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -60,8 +99,8 @@ func TestProbeRejectsRedirectedCaches(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "Documents", "yarn", "file"), []byte("fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("Documents", filepath.Join(home, ".cache")); err != nil {
-		t.Fatal(err)
+	if !createSymlink(t, "Documents", filepath.Join(home, ".cache")) {
+		t.Skip("symlinks are unavailable on this platform")
 	}
 	if items := probeCaches(t, home).Items; len(items) != 0 {
 		t.Errorf("probe reported redirected caches: %v", items)
@@ -78,11 +117,11 @@ func TestProbeRejectsHomeResolvingIntoCredentials(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(protected, ".npm", "file"), []byte("fixture"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(protected, home); err != nil {
-		t.Fatal(err)
+	if !createSymlink(t, protected, home) {
+		t.Skip("symlinks are unavailable on this platform")
 	}
 	t.Setenv("HOME", home)
-	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("PATH", isolatedGoEnv(t)+":/usr/bin:/bin")
 	if len(probeCaches(t, home).Items) != 0 {
 		t.Error("accepted a cache under the physical credentials directory")
 	}
@@ -97,7 +136,7 @@ func TestCleanChecksPhysicalTargetAfterScan(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(home, "sudo"), []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("PATH", home+":/usr/bin:/bin")
+			t.Setenv("PATH", isolatedGoEnv(t)+":"+home+":/usr/bin:/bin")
 			cache := filepath.Join(home, ".cache", "yarn")
 			if err := os.MkdirAll(cache, 0700); err != nil {
 				t.Fatal(err)
@@ -130,8 +169,8 @@ func TestCleanChecksPhysicalTargetAfterScan(t *testing.T) {
 					if err := os.MkdirAll(secret, 0700); err != nil {
 						t.Fatal(err)
 					}
-					if err := os.Symlink(secret, swapped); err != nil {
-						t.Fatal(err)
+					if !createSymlink(t, secret, swapped) {
+						t.Skip("symlinks are unavailable on this platform")
 					}
 				}
 				if err := os.MkdirAll(cache, 0700); err != nil {

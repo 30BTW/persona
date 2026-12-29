@@ -17,6 +17,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -399,7 +402,7 @@ func mergeLaunchers(out string) (list []proto.Launcher, codex map[string][]strin
 	return list, codex, settings, scripts
 }
 
-func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[string][]string, settings, scripts map[string]string, agyEnvs map[string]map[string]string) {
+func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codexWords map[string][]string, settings, scripts map[string]string, agyEnvs map[string]map[string]string) {
 	body, _ := launcherOutput(out)
 	helper, rest, _ := strings.Cut(body, "\x1d")
 	aliases, rest, _ := strings.Cut(rest, "\x1d")
@@ -458,15 +461,15 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 	}
 	maps.Copy(settings, pathSettings)
 	if strings.TrimSpace(claudePath) != "" && !slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Agent == "" || l.Agent == "claude" }) {
-		list = append(list, proto.Launcher{Name: "claude", DisplayName: "Claude Code"})
+		list = append(list, proto.Launcher{Name: claude.AgentName, DisplayName: "Claude Code"})
 	}
-	codex = map[string][]string{}
+	codexWords = map[string][]string{}
 	ls, words := parseCodexAliases(aliases)
 	codexWord := ""
-	_, helperCodex := helperRows["codex"]
+	_, helperCodex := helperRows[codex.AgentName]
 	if strings.TrimSpace(codexPath) != "" {
-		codexWord = "codex"
-	} else if !taken["codex"] && !helperCodex {
+		codexWord = codex.AgentName
+	} else if !taken[codex.AgentName] && !helperCodex {
 		codexWord = bundledCodexCLI() // the ChatGPT app's own, by its path: the shell would not find it
 	}
 	canonicalReadonlyUnsupported := false
@@ -475,21 +478,21 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 		if w, ok := codexScriptWrapper(p); ok {
 			canonicalReadonlyUnsupported = w.codexReadonlyUnsupported()
 			if dir := w.env["CODEX_HOME"]; filepath.IsAbs(dir) {
-				canonicalQuotaScope = quotaProfileScope("codex", filepath.Clean(dir))
+				canonicalQuotaScope = quotaProfileScope(codex.AgentName, filepath.Clean(dir))
 			}
 		} else if !codexCLIExecutable(p) {
 			roConflict, hasRemote, _, unverified := codexScriptStaticAudit(p, userHome())
 			canonicalReadonlyUnsupported = roConflict || hasRemote || unverified
 		}
 	}
-	if codexWord != "" && words["codex"] == nil && !slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == "codex" }) {
-		l := proto.Launcher{Name: "codex", Agent: "codex", Source: "zshrc", DisplayName: "Codex", PromptOptional: true, RunHere: true}
-		if !taken["codex"] {
+	if codexWord != "" && words[codex.AgentName] == nil && !slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == "codex" }) {
+		l := proto.Launcher{Name: codex.AgentName, Agent: codex.AgentName, Source: "zshrc", DisplayName: "Codex", PromptOptional: true, RunHere: true}
+		if !taken[codex.AgentName] {
 			l.ReadonlyUnsupported = canonicalReadonlyUnsupported
 			l.QuotaScope = canonicalQuotaScope
 		}
 		list = append(list, l)
-		codex["codex"] = []string{codexWord}
+		codexWords[codex.AgentName] = []string{codexWord}
 	}
 	for _, l := range ls {
 		if _, listed := helperRows[l.Name]; !listed {
@@ -497,15 +500,15 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 				l.ReadonlyUnsupported = true
 			}
 			list = append(list, l)
-			codex[l.Name] = words[l.Name]
+			codexWords[l.Name] = words[l.Name]
 		}
 	}
 	for _, l := range pathList {
 		if _, listed := helperRows[l.Name]; l.Agent == "codex" && !listed {
-			codex[l.Name] = []string{scripts[l.Name]}
+			codexWords[l.Name] = []string{scripts[l.Name]}
 		}
 	}
-	if _, listed := helperRows["omp"]; strings.TrimSpace(ompPath) != "" && !listed && codex["omp"] == nil {
+	if _, listed := helperRows["omp"]; strings.TrimSpace(ompPath) != "" && !listed && codexWords["omp"] == nil {
 		list = append(list, proto.Launcher{Name: "omp", Agent: "omp", Source: "zshrc", DisplayName: "Oh My Pi"})
 	}
 	for _, bin := range []struct{ name, agent, displayName, path string }{
@@ -513,7 +516,7 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 		{"cursor", cursorAgent, "Cursor", cursorPath},
 		{"agy", agyAgent, "Antigravity CLI", agyPath},
 	} {
-		if _, listed := helperRows[bin.name]; strings.TrimSpace(bin.path) != "" && !listed && codex[bin.name] == nil {
+		if _, listed := helperRows[bin.name]; strings.TrimSpace(bin.path) != "" && !listed && codexWords[bin.name] == nil {
 			l := proto.Launcher{Name: bin.name, Agent: bin.agent, Source: "zshrc",
 				DisplayName: bin.displayName, RuntimeFallback: bin.agent == agyAgent && !taken[bin.name], RunHere: bin.agent == agyAgent}
 			if bin.agent == cursorAgent {
@@ -521,7 +524,7 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 			}
 			list = append(list, l)
 			if bin.agent == agyAgent && taken[bin.name] {
-				if proxyEnv, ok := parseAgyProxyShellOverride(aliases, agyFuncDef); ok {
+				if proxyEnv, ok := agy.ParseProxyOverride(aliases, agyFuncDef); ok {
 					agyEnvs[agyAgent] = proxyEnv
 				}
 			}
@@ -531,7 +534,7 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 	for _, l := range agyAliases {
 		if !slices.ContainsFunc(list, func(existing proto.Launcher) bool { return existing.Name == l.Name }) {
 			list = append(list, l)
-			if env, ok := agyAliasEnvs[l.Name]; ok && !taken[agyAgent] {
+			if env, ok := agyAliasEnvs[l.Name]; ok && !taken[agy.AgentName] {
 				agyEnvs[l.Name] = env
 			}
 		}
@@ -542,12 +545,12 @@ func mergeLaunchersWithAgyEnv(out string) (list []proto.Launcher, codex map[stri
 	// it starts: an interactive pane would run `agy --remote-agent` through it.
 	if !taken[agyAgent] &&
 		slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Name == agyAgent && l.Agent == agyAgent && l.Source == "zshrc" }) &&
-		codex[agyRemoteCLILauncher] == nil &&
+		codexWords[agyRemoteCLILauncher] == nil &&
 		!slices.ContainsFunc(list, func(existing proto.Launcher) bool { return existing.Name == agyRemoteCLILauncher }) {
 		list = append(list, proto.Launcher{Name: agyRemoteCLILauncher, Agent: agyAgent, Source: "zshrc",
 			DisplayName: agyRemoteCLIDisplayName, RemoteAgent: true, RunHere: true})
 	}
-	return list, codex, settings, scripts, agyEnvs
+	return list, codexWords, settings, scripts, agyEnvs
 }
 
 func discoveredAgyBin(out string) string {
@@ -720,36 +723,11 @@ func buildManagedInferLaunchers(byID map[string]proto.ManagedLauncher) []proto.L
 			Name:      l.Name,
 			BaseURL:   managedBaseURL(l),
 			Model:     sdkModel(l, l.Model, pm),
-			ConfigDir: literalConfigDir(providerEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"], home),
+			ConfigDir: shellcmd.LiteralPath(providerEnv(l, "", "", false)["CLAUDE_CONFIG_DIR"], home),
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
-}
-
-// literalConfigDir resolves a literal CLAUDE_CONFIG_DIR value from a launcher definition (expanding a leading
-// $HOME, ${HOME} or ~ against home). Returns "" when the value still depends on shell expansion (other
-// variables or command substitution).
-func literalConfigDir(v, home string) string {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return ""
-	}
-	rest := v
-	for _, h := range []string{"${HOME}", "$HOME"} {
-		if v == h || strings.HasPrefix(v, h+"/") {
-			rest = v[len(h):]
-			break
-		}
-	}
-	if strings.ContainsAny(rest, "$`") {
-		return ""
-	}
-	p := shellPath(v, home)
-	if p == "" {
-		return ""
-	}
-	return filepath.Clean(p)
 }
 
 // normalizeConfigDir canonicalizes a config directory path for comparison, expanding ~ / $HOME and resolving
@@ -877,11 +855,8 @@ func matchLauncher(list []proto.Launcher, baseURL, model string, configDir ...st
 	return ""
 }
 
-// parseAliasLaunchers reads launcherScript's alias records and keeps the aliases that start claude: after the
-// variables set in front of it (`A=1 B=2 claude …`), through env / command / exec / noglob, by path or not, with
-// `export A=1;` before it in the same alias. Their gateway and model come from ANTHROPIC_BASE_URL and ANTHROPIC_MODEL
-// (or --model). Codex's are parseCodexAliases'. Sorted by name: the shell keeps no order. settings: the ones that
-// bring their own --settings, by name (launcher_settings.go).
+// parseAliasLaunchers keeps the alias records Claude owns: the common scan splits and validates the shell records,
+// claude.ParseAlias reads what each alias says. Sorted by name: the shell keeps no order.
 func parseAliasLaunchers(out string) (list []proto.Launcher, settings map[string]string) {
 	settings = map[string]string{}
 	for _, rec := range strings.Split(out, "\x1e") {
@@ -893,11 +868,11 @@ func parseAliasLaunchers(out string) (list []proto.Launcher, settings map[string
 		if !shellcmd.NameRe.MatchString(name) || name == "claude" {
 			continue
 		}
-		if l, s, ok := aliasLauncher(words[1 : len(words)-1]); ok {
+		if l, set, ok := claude.ParseAlias(words[1:len(words)-1], userHome()); ok {
 			l.Name = name
 			list = append(list, l)
-			if s != "" {
-				settings[name] = s
+			if set != "" {
+				settings[name] = set
 			}
 		}
 	}
@@ -905,9 +880,8 @@ func parseAliasLaunchers(out string) (list []proto.Launcher, settings map[string
 	return list, settings
 }
 
-// parseCodexAliases keeps the aliases that run Codex: `export` statements and one codex command (through env /
-// command / exec / noglob, with variables set in front). How each runs is its words for codex-start: the variables,
-// then the command and its arguments. Its model is -m / --model or -c model=…; an alias that does more (`cd x && codex`)
+// parseCodexAliases keeps the alias records Codex owns; codex.ParseAlias reads each command. How each runs is its
+// words for codex-start: the variables, then the command and its arguments. An alias that does more (`cd x && codex`)
 // is left out.
 func parseCodexAliases(out string) ([]proto.Launcher, map[string][]string) {
 	var list []proto.Launcher
@@ -917,20 +891,21 @@ func parseCodexAliases(out string) ([]proto.Launcher, map[string][]string) {
 		if len(w) < 2 || !shellcmd.NameRe.MatchString(w[0]) {
 			continue
 		}
-		argv, model, ok := codexAliasArgv(w[1 : len(w)-1])
+		l, argv, home, ok := codex.ParseAlias(w[1:len(w)-1], userHome())
 		if !ok {
 			continue
 		}
-		scope := quotaProfileScope("codex", literalConfigDir(envValue(argv, "CODEX_HOME"), userHome()))
-		list = append(list, proto.Launcher{Name: w[0], Model: model, Agent: "codex", Source: "zshrc", PromptOptional: true, RunHere: true,
-			QuotaScope: scope, ReadonlyUnsupported: codexReadonlyConflict(argv)})
+		l.Name = w[0]
+		l.QuotaScope = quotaProfileScope(codex.AgentName, home)
+		l.ReadonlyUnsupported = codexReadonlyConflict(argv)
+		list = append(list, l)
 		words[w[0]] = argv
 	}
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
 	return list, words
 }
 
-// parseAgyAliases lists aliases that expand to an interactive agy command, optionally preceded by exports.
+// parseAgyAliases lists the aliases Antigravity owns; agy.ParseAlias reads each command and its channel environment.
 func parseAgyAliases(out string) ([]proto.Launcher, map[string]map[string]string) {
 	var list []proto.Launcher
 	envs := map[string]map[string]string{}
@@ -940,170 +915,18 @@ func parseAgyAliases(out string) ([]proto.Launcher, map[string]map[string]string
 		if len(fields) < 2 || name == agyAgent || !shellcmd.NameRe.MatchString(name) {
 			continue
 		}
-		args, env, envUnknown, ok := agyAliasArgs(fields[1 : len(fields)-1])
-		if ok {
-			w := wrapper{agent: agyAgent, env: env, args: args, envUnknown: envUnknown}
-			list = append(list, proto.Launcher{Name: name, Agent: agyAgent, Model: w.model(), Source: "zshrc",
-				RunHere: true, RemoteAgent: slices.Contains(args, agyRemoteAgentFlag)})
-			if chEnv, ok := agyWrapperChannelEnv(w); ok {
-				envs[name] = chEnv
-			}
+		l, env, ok := agy.ParseAlias(fields[1 : len(fields)-1])
+		if !ok {
+			continue
+		}
+		l.Name = name
+		list = append(list, l)
+		if env != nil {
+			envs[name] = env
 		}
 	}
 	slices.SortFunc(list, func(a, b proto.Launcher) int { return strings.Compare(a.Name, b.Name) })
 	return list, envs
-}
-
-// agyAliasArgs accepts exports followed by a single agy command so arguments appended to the alias reach agy.
-func agyAliasArgs(words []string) ([]string, map[string]string, bool, bool) {
-	env := map[string]string{}
-	envUnknown := false
-	for len(words) > 0 && words[0] == "export" {
-		end := slices.Index(words, ";")
-		if end < 2 || slices.ContainsFunc(words[1:end], func(w string) bool {
-			return !shellcmd.AssignRe.MatchString(w) && !shellcmd.NameRe.MatchString(w)
-		}) {
-			return nil, nil, false, false
-		}
-		for _, w := range words[1:end] {
-			if k, v, ok := strings.Cut(w, "="); ok {
-				env[k] = v
-			} else {
-				envUnknown = true
-			}
-		}
-		words = words[end+1:]
-	}
-	if slices.ContainsFunc(words, func(w string) bool {
-		return slices.Contains([]string{";", "&&", "||", "|", "|&", "&"}, w)
-	}) {
-		return nil, nil, false, false
-	}
-	words = normalizeWrapperEnv(words)
-	i, reset := shellcmd.CommandEnvironment(words, env)
-	if i < 0 || filepath.Base(words[i]) != agyAgent || !fixedAgyArgs(words[i+1:], false) {
-		return nil, nil, false, false
-	}
-	return words[i+1:], env, envUnknown || reset || envOptions(words[:i]), true
-}
-
-// codexAliasArgv reads an alias's words as one codex command; ok false when it is anything else.
-func codexAliasArgv(words []string) (argv []string, model string, ok bool) {
-	var exported []string
-	found := false
-	for len(words) > 0 {
-		end := len(words)
-		for i, w := range words {
-			if w == ";" || w == "&&" || w == "||" || w == "|" || w == "&" {
-				end = i
-				break
-			}
-		}
-		cmd := words[:end]
-		if end < len(words) {
-			words = words[end+1:]
-		} else {
-			words = nil
-		}
-		if len(cmd) == 0 {
-			continue
-		}
-		if cmd[0] == "export" {
-			for _, w := range cmd[1:] {
-				if shellcmd.AssignRe.MatchString(w) {
-					exported = append(exported, w)
-				}
-			}
-			continue
-		}
-		if found {
-			return nil, "", false // more than one command
-		}
-		env := map[string]string{}
-		i := shellcmd.CommandIndex(cmd, env)
-		if i < 0 || filepath.Base(cmd[i]) != "codex" {
-			return nil, "", false
-		}
-		found = true
-		argv = append([]string(nil), exported...)
-		for _, w := range cmd[:i] {
-			if shellcmd.AssignRe.MatchString(w) {
-				argv = append(argv, w)
-			}
-		}
-		argv = append(argv, cmd[i:]...)
-		for j := i + 1; j < len(cmd); j++ {
-			switch {
-			case (cmd[j] == "-m" || cmd[j] == "--model") && j+1 < len(cmd):
-				model = cmd[j+1]
-			case strings.HasPrefix(cmd[j], "--model="):
-				model = strings.TrimPrefix(cmd[j], "--model=")
-			case (cmd[j] == "-c" || cmd[j] == "--config") && j+1 < len(cmd) && strings.HasPrefix(cmd[j+1], "model="):
-				model = strings.Trim(strings.TrimPrefix(cmd[j+1], "model="), `"'`)
-			}
-		}
-	}
-	return argv, model, found
-}
-
-// aliasLauncher finds the claude command in an alias's words and what it is started with; settings is its own
-// --settings (the last one, as Claude Code takes it), "" for none: launcher_settings.go.
-func aliasLauncher(words []string) (l proto.Launcher, settings string, ok bool) {
-	exported := map[string]string{}
-	for len(words) > 0 {
-		end := len(words)
-		for i, w := range words {
-			if w == ";" || w == "&&" || w == "||" || w == "|" || w == "&" {
-				end = i
-				break
-			}
-		}
-		cmd := words[:end]
-		if end < len(words) {
-			words = words[end+1:]
-		} else {
-			words = nil
-		}
-		if len(cmd) > 0 && cmd[0] == "export" {
-			for _, w := range cmd[1:] {
-				if k, v, ok := strings.Cut(w, "="); ok && shellcmd.AssignRe.MatchString(w) {
-					exported[k] = v
-				}
-			}
-			continue
-		}
-		env := map[string]string{}
-		for k, v := range exported {
-			env[k] = v
-		}
-		i := shellcmd.CommandIndex(cmd, env)
-		if i < 0 {
-			continue
-		}
-		if filepath.Base(cmd[i]) != "claude" {
-			continue
-		}
-		l = proto.Launcher{
-			BaseURL:   env["ANTHROPIC_BASE_URL"],
-			Model:     env["ANTHROPIC_MODEL"],
-			ConfigDir: literalConfigDir(env["CLAUDE_CONFIG_DIR"], userHome()),
-			Source:    "zshrc",
-		}
-		for j := i + 1; j < len(cmd); j++ {
-			if cmd[j] == "--model" && j+1 < len(cmd) && l.Model == "" {
-				l.Model = cmd[j+1]
-			} else if m, ok := strings.CutPrefix(cmd[j], "--model="); ok && l.Model == "" {
-				l.Model = m
-			}
-			if cmd[j] == "--settings" && j+1 < len(cmd) {
-				settings = cmd[j+1]
-			} else if s, ok := strings.CutPrefix(cmd[j], "--settings="); ok {
-				settings = s
-			}
-		}
-		return l, settings, true
-	}
-	return proto.Launcher{}, "", false
 }
 
 // parseLaunchers parses `_claude_launchers` output: name padded to 26, base URL padded to 40, then model.

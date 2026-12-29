@@ -23,8 +23,8 @@ func switchAllConversation(s *Service, ctx context.Context, machine, sid string)
 			title = n
 		}
 	default:
-		if titles, ok := s.conversationTitles(); ok {
-			title = strings.TrimSpace(titles[sid].title)
+		if titles, ok := s.titles.Snapshot(); ok {
+			title = strings.TrimSpace(titles[sid].Title())
 		}
 	}
 	if title == "" {

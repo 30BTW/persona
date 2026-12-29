@@ -47,13 +47,13 @@ func TestCodex175RateLimitRestingRefusalAndStaleAnswer(t *testing.T) {
 			}
 			d := screen.ParseDialog(text)
 			for _, o := range d.Options {
-				keys, _, err := n.dialogKeys(t.Context(), cxID, d.Rev, o.Key)
+				_, keys, _, err := n.dialogKeys(t.Context(), cxID, d.Rev, o.Key)
 				if err != nil || strings.Join(keys, ",") != o.Key {
 					t.Fatalf("choice %s: %v %v", o.Key, keys, err)
 				}
 			}
 			f.setScreen(cxPane, strings.ReplaceAll(text, "example-mini", "different-model"))
-			if _, _, err := n.dialogKeys(t.Context(), cxID, d.Rev, "3"); refusalCode(err) != screen.PromptChanged {
+			if _, _, _, err := n.dialogKeys(t.Context(), cxID, d.Rev, "3"); refusalCode(err) != screen.PromptChanged {
 				t.Fatalf("stale answer: %v", err)
 			}
 			f.setScreen(cxPane, cxBox(screen.CodexPlaceholder))

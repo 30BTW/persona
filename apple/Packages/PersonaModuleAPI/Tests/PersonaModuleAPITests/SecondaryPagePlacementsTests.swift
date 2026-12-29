@@ -3,13 +3,18 @@ import Testing
 @testable import PersonaModuleAPI
 
 struct SecondaryPagePlacementsTests {
+    private static func wireRegion(_ region: SecondaryPlacementRegion,
+                                  scope: AppleUIPlacementScope) throws -> UIPlacementRegion {
+        try #require(SecondaryPlacementRegion.registrations(on: scope).first { $0.id == region.id })
+    }
+
     @Test func registersOnlyTheNativeControlsInEachRegion() throws {
         let compact = SecondaryPlacementRegion.registrations(on: .iPhone)
         let regular = SecondaryPlacementRegion.registrations(on: .iPad)
         #expect(compact.map(\.id) == regular.map(\.id))
         #expect(compact.map(\.entries) == regular.map(\.entries))
-        #expect(compact.map { $0.entries.count } == [1, 6, 5, 2, 3, 9, 13, 8, 1, 8, 10, 6, 6, 2])
-        #expect(Set(compact.flatMap(\.entries)).count == 80)
+        #expect(compact.map { $0.entries.count } == [1, 7, 6, 5, 3, 3, 8, 9, 13, 8, 1, 8, 10, 6, 6, 2])
+        #expect(Set(compact.flatMap(\.entries)).count == 96)
 
         let mac = SecondaryPlacementRegion.registrations(on: .mac)
         #expect(mac.map(\.id) == [SecondaryPlacementRegion.sidebarConversations.id,
@@ -18,6 +23,110 @@ struct SecondaryPagePlacementsTests {
                                                 AgentDirectoryPlacement.search.id, AgentDirectoryPlacement.filters.id])
         #expect(AgentDirectoryPlacement.search.defaultVisibility(on: .mac) == .pinned)
         #expect(AgentDirectoryPlacement.search.defaultVisibility(on: .iPad) == .hidden)
+    }
+
+    @Test func conversationMenuKeepsShippedNativePositionUntilAdoption() throws {
+        for action in ConversationMenuPlacement.allCases {
+            #expect(action.defaultVisibility == .hidden)
+            #expect(action.nativeVisibility == .more)
+            #expect(action.shows(in: nil))
+        }
+
+        let region = try Self.wireRegion(.conversationMenu, scope: .iPhone)
+        let baseline = UIPlacementBucket(scope: .init("ios:compact"), regionId: region.id, entries: [
+            UIPlacementEntry(id: ConversationMenuPlacement.markRead.id, binding: .init(hosts: ["ios"]), visibility: .hidden),
+        ])
+        func projection(_ visibility: UIPlacementVisibility?) -> UIPlacementProjection {
+            let overrides = visibility.map {
+                [UIPlacementBucket(scope: UIPlacementScope(AppleUIPlacementScope.iPhone.rawValue), regionId: region.id,
+                                   entries: [.init(id: ConversationMenuPlacement.markRead.id,
+                                                  binding: .init(hosts: ["ios"]), visibility: $0)])]
+            } ?? []
+            return UIPlacementProjection(layout: .init(baseline: [baseline], overrides: overrides),
+                                         recommendation: .init(baseline: [baseline]), scope: .iPhone, region: region)
+        }
+        #expect(ConversationMenuPlacement.markRead.shows(in: projection(nil)))
+        #expect(ConversationMenuPlacement.markRead.shows(in: projection(.more)))
+        #expect(!ConversationMenuPlacement.markRead.shows(in: projection(.hidden)))
+    }
+
+    @Test func newTaskAndMenuEntriesKeepNativePositions() {
+        for action in TaskDetailPlacement.allCases where action.fixedPosition != nil {
+            #expect(action.defaultVisibility == .hidden)
+            #expect(action.nativeVisibility == action.fixedPosition)
+            #expect(action.visibility(in: nil, native: action.nativeVisibility) != .hidden)
+        }
+        for action in TaskListPlacement.allCases {
+            #expect(action.defaultVisibility == .hidden)
+            #expect(action.nativeVisibility == action.fixedPosition)
+            #expect(action.visibility(in: nil, native: action.nativeVisibility) != .hidden)
+        }
+        for action in TaskBoardPlacement.allCases where action.defaultVisibility == .hidden {
+            #expect(action.id == TaskBoardPlacement.create.id)
+            #expect(action.nativeVisibility == .pinned)
+            #expect(action.visibility(in: nil, native: action.nativeVisibility) != .hidden)
+        }
+    }
+
+    @Test func webChoiceDoesNotAffectIOSMenu() throws {
+        for scope in [AppleUIPlacementScope.iPhone, .iPad] {
+            let region = try Self.wireRegion(.conversationMenu, scope: scope)
+            let webHidden = UIPlacementBucket(
+                scope: UIPlacementScope("web:regular"), regionId: region.id,
+                entries: [UIPlacementEntry(id: ConversationMenuPlacement.delete.id,
+                                           binding: .init(hosts: ["web"]), visibility: .hidden)])
+            let iosRec = UIPlacementBucket(
+                scope: UIPlacementScope(scope.rawValue), regionId: region.id,
+                entries: [
+                    UIPlacementEntry(id: ConversationMenuPlacement.archive.id,
+                                    binding: .init(hosts: ["ios"]), visibility: .hidden),
+                    UIPlacementEntry(id: ConversationMenuPlacement.delete.id,
+                                    binding: .init(hosts: ["ios"]), visibility: .more),
+                ])
+            // An adoption of a different item on iOS must also leave this item on its native position.
+            let iosOther = UIPlacementBucket(
+                scope: UIPlacementScope(scope.rawValue), regionId: region.id,
+                entries: [UIPlacementEntry(id: ConversationMenuPlacement.archive.id,
+                                           binding: .init(hosts: ["ios"]), visibility: .hidden)])
+            let projection = UIPlacementProjection(
+                layout: .init(baseline: [], overrides: [iosOther]),
+                recommendation: .init(baseline: [iosRec, webHidden]), scope: scope, region: region)
+            #expect(ConversationMenuPlacement.delete.shows(in: projection))
+            #expect(!ConversationMenuPlacement.archive.shows(in: projection))
+        }
+    }
+
+    @Test func taskPlacementsHideRestoreAndIgnoreWebChoice() throws {
+        let groups: [(region: SecondaryPlacementRegion, actions: [(any SecondaryPlacementAction, UIPlacementVisibility)])] = [
+            (.taskBoard, TaskBoardPlacement.allCases.map { ($0, $0.fixedPosition ?? .pinned) }),
+            (.taskDetail, TaskDetailPlacement.allCases.map { ($0, $0.fixedPosition ?? .more) }),
+            (.taskList, TaskListPlacement.allCases.map { ($0, $0.fixedPosition) }),
+        ]
+        for group in groups {
+            let region = try Self.wireRegion(group.region, scope: .iPhone)
+            for (action, native) in group.actions where action.defaultVisibility == .hidden {
+                let hidden = UIPlacementBucket(
+                    scope: UIPlacementScope(AppleUIPlacementScope.iPhone.rawValue), regionId: region.id,
+                    entries: [UIPlacementEntry(id: action.id,
+                                               binding: .init(hosts: ["ios"]), visibility: .hidden)])
+                let webHidden = UIPlacementBucket(
+                    scope: UIPlacementScope("web:regular"), regionId: region.id,
+                    entries: [UIPlacementEntry(id: action.id,
+                                               binding: .init(hosts: ["web"]), visibility: .hidden)])
+                let hiddenProjection = UIPlacementProjection(
+                    layout: .init(baseline: [], overrides: [hidden]),
+                    recommendation: .init(baseline: [hidden]), scope: .iPhone, region: region)
+                let restoredProjection = UIPlacementProjection(
+                    layout: .init(baseline: [], overrides: []),
+                    recommendation: .init(baseline: [hidden]), scope: .iPhone, region: region)
+                let webOnlyProjection = UIPlacementProjection(
+                    layout: .init(baseline: [], overrides: [webHidden]),
+                    recommendation: .init(baseline: [webHidden]), scope: .iPhone, region: region)
+                #expect(action.visibility(in: hiddenProjection, native: native) == .hidden)
+                #expect(action.visibility(in: restoredProjection, native: native) != .hidden)
+                #expect(action.visibility(in: webOnlyProjection, native: native) != .hidden)
+            }
+        }
     }
 
     @Test(arguments: AppleUIPlacementScope.allCases)
@@ -64,5 +173,35 @@ struct SecondaryPagePlacementsTests {
                                                    scope: scope, region: region)
             #expect(action.visibility(in: projection, native: .pinned) == (scope == .iPad ? .more : .pinned))
         }
+    }
+
+    @Test func iPadOnlyHeaderExtrasIgnoreAdoptedHiddenBaselineAndStayIndependent() {
+        let region = ConversationHeaderPlacement.region
+        let adoptedHidden = UIPlacementBucket(
+            scope: UIPlacementScope("ios:regular"), regionId: region.id,
+            entries: [
+                UIPlacementEntry(id: ConversationHeaderPlacement.find.id,
+                                 binding: .init(hosts: ["ios"]), visibility: .hidden),
+                UIPlacementEntry(id: ConversationHeaderPlacement.contextDetails.id,
+                                 binding: .init(hosts: ["ios"]), visibility: .hidden),
+            ])
+        let projection = UIPlacementProjection(
+            layout: .init(baseline: [adoptedHidden], overrides: []),
+            recommendation: .init(baseline: [adoptedHidden]), scope: .iPad, region: region)
+        // Adopted recommendation value is hidden, but there is no device choice: native More position stays.
+        #expect(ConversationHeaderPlacement.find.visibility(in: projection, on: .iPad) == .more)
+        #expect(ConversationHeaderPlacement.contextDetails.visibility(in: projection, on: .iPad) == .more)
+
+        let findHidden = UIPlacementBucket(
+            scope: UIPlacementScope("ios:regular"), regionId: region.id,
+            entries: [UIPlacementEntry(id: ConversationHeaderPlacement.find.id,
+                                        binding: .init(hosts: ["ios"]), visibility: .hidden)])
+        let edited = UIPlacementProjection(
+            layout: .init(baseline: [adoptedHidden], overrides: [findHidden]),
+            recommendation: .init(baseline: [adoptedHidden]), scope: .iPad, region: region)
+        #expect(ConversationHeaderPlacement.find.visibility(in: edited, on: .iPad) == .hidden)
+        #expect(ConversationHeaderPlacement.contextDetails.visibility(in: edited, on: .iPad) == .more)
+        #expect(ConversationHeaderPlacement.find.isHosted(on: .iPhone) == false)
+        #expect(ConversationHeaderPlacement.contextDetails.isHosted(on: .iPhone) == false)
     }
 }

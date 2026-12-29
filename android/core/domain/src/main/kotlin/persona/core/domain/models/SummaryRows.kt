@@ -6,9 +6,10 @@ import persona.core.contracts.Session
  * [this] row with what a summary row leaves out taken from [old], the same session's row held before (iOS
  * `preservingDetails`; docs/protocol/protocol.md "Summary rows"): a summary (one with `waiting`) carries the list's
  * fields and a Persona chat's `model_pick`, but not the launcher, the permission mode, the compaction, the waiting
- * launcher switch and the other chat-only details. Without them the model pill would read "Following the default" while
- * the hub runs the chat's own pick on its launcher. A complete row, or no row held, is taken as it is; what the summary
- * does carry (the model, the effort, `model_pick`) is the summary's.
+ * launcher switch, the queued `pending_model` and the other chat-only details. Without them the model pill would read
+ * "Following the default" while the hub runs the chat's own pick on its launcher, or lose a model picked while it works.
+ * A complete row, or no row held, is taken as it is; what the summary does carry (the model, the effort, `model_pick`,
+ * a new `pending_model`) is the summary's.
  */
 fun Session.keepingDetails(old: Session?): Session {
     if (waiting == null || old == null || old.unlisted || old.key != key) return this
@@ -40,6 +41,7 @@ fun Session.keepingDetails(old: Session?): Session {
         compaction = compaction ?: old.compaction,
         asks = asks ?: old.asks,
         pendingSwitch = pendingSwitch ?: old.pendingSwitch,
+        pendingModel = pendingModel ?: old.pendingModel,
         // Summary rows omit the coded start details. Keep the pair only while the failure they explain is unchanged;
         // a row carrying a new code must never inherit the previous code's arguments.
         startErrorCode = startErrorCode ?: old.startErrorCode.takeIf { startError == old.startError },

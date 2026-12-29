@@ -154,13 +154,17 @@ func (app *vaultApp) reloadLocked(ctx context.Context) openResult {
 	return app.state
 }
 
+func (app *vaultApp) sessionExpiredLocked() bool {
+	return !app.lastActive.IsZero() && app.currentTime().Sub(app.lastActive) >= app.lockTimeout()
+}
+
 func (app *vaultApp) snapshot() (openResult, string) {
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	if app.state.status == vaultReady && app.state.store != nil && app.state.store.KeyMode() == store.KeyModePassphrase {
 		if app.state.store.IsLocked() {
 			app.endSessionLocked(false)
-		} else if !app.lastActive.IsZero() && app.currentTime().Sub(app.lastActive) >= app.lockTimeout() {
+		} else if app.sessionExpiredLocked() {
 			app.endSessionLocked(true)
 		}
 	}
@@ -252,15 +256,35 @@ func (app *vaultApp) changePassphrase(curPass, newPass string) error {
 
 func (app *vaultApp) disablePassphrase(ctx context.Context, curPass string) error {
 	app.mu.Lock()
-	defer app.mu.Unlock()
 	if app.state.status != vaultReady || app.state.store == nil || app.state.store.KeyMode() != store.KeyModePassphrase || app.state.store.IsLocked() {
+		app.mu.Unlock()
 		return store.ErrLocked
 	}
-	key := resolveKey(ctx, app.vaultKey, app.hub, true)
+	if app.sessionExpiredLocked() {
+		app.endSessionLocked(true)
+		app.mu.Unlock()
+		return store.ErrLocked
+	}
+	st := app.state.store
+	manualKey := app.vaultKey
+	hub := app.hub
+	app.mu.Unlock()
+
+	key := resolveKey(ctx, manualKey, hub, true)
 	if checkKey(key) != keyReady {
 		return errVaultKeyNotConfigured
 	}
-	_, err := app.state.store.DisablePassphrase(curPass, key)
+
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	if app.state.store != st || app.state.status != vaultReady || st.KeyMode() != store.KeyModePassphrase || st.IsLocked() {
+		return store.ErrLocked
+	}
+	if app.sessionExpiredLocked() {
+		app.endSessionLocked(true)
+		return store.ErrLocked
+	}
+	_, err := st.DisablePassphrase(curPass, key)
 	return app.finishRotationLocked(err)
 }
 
@@ -1540,6 +1564,9 @@ func expiryAlertsSection(owner vault.OwnerState, alerts []vault.ExpiryAlert, l u
 		if title == "" {
 			recTitle := strings.TrimSpace(recTitles[a.RecordID])
 			alertTitle := strings.TrimSpace(a.Title)
+			if a.TemplateID != "document" {
+				alertTitle = l.fieldLabelFor(a.TemplateID, a.FieldKey, alertTitle)
+			}
 			switch {
 			case a.TemplateID == "document":
 				title = l.t("个人证件", "Personal Document")

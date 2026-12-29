@@ -679,7 +679,7 @@ test('known plans open as checklists and refill their rows immediately on a seco
     (_previous,values) => values.map(value=>({value})));
   const plan = {sourceId:'p',at:1,done:1,total:2,current:'Verify',complete:true,steps:[
     {id:'1',title:'Read',status:'completed'}, {id:'2',title:'Verify',status:'in_progress'}]};
-  const card = Object.assign(new Card(),{scope:'chat',plan,shown:plan,expanded:false,active:true,request:0,
+  const card = Object.assign(new Card(),{mounted:true,scope:'chat',plan,shown:plan,expanded:false,active:true,request:0,
     hold:change=>change(),onExpansion:()=>{}});
   // ArkUI may still return the previous @Computed value during a state mutation.
   card.receivePlan();assert.deepEqual(card.rows.map(r=>r.value.id),['1','2']);

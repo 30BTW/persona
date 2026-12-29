@@ -5,6 +5,7 @@
 // when no call is live. Each browser API is used only where it is there: an action a browser does not know is skipped.
 // The desktop app is told too (its tray's Mute and Hang Up, lib/desktop-live.ts, #21379).
 import { t } from "../../i18n";
+import { credentialOwner, onCredentialChange } from "../../lib/api";
 import { setTitleLead } from "../../lib/attention-signals";
 import { setDesktopCall } from "../../lib/desktop-live";
 import { avatarAspect, pipAvatarWindow } from "./avatar-layout";
@@ -20,6 +21,8 @@ export interface Outside {
   since: number;
   /** Hangs up, as the bar's End. */
   end: () => void;
+  /** Credential owner that started this call, when known; mismatched calls are ignored instead of republished. */
+  authOwner?: string;
 }
 
 const ACTIONS = ["hangup", "togglemicrophone", "enterpictureinpicture"] as const;
@@ -28,13 +31,68 @@ type Action = (typeof ACTIONS)[number];
 const PIP_COMPACT_SIZE = { width: 340, height: 96 } as const;
 
 let shown: Outside | null = null;
+let shownOwner: string | null = null;
 let tick: ReturnType<typeof setInterval> | null = null;
 let micActive: boolean | null = null;
 let pipWindow: Window | null = null;
+let pipUnmount: (() => void) | null = null;
 /** The size the window was opened at or last asked for ("WxH"), so it is asked again only on a change. */
 let pipAvatarMode: string | null = null;
 let pipOpening = false;
 let pipGen = 0;
+const callOwners = new WeakMap<VoiceConversation, string>();
+let authBound = false;
+let storageBound = false;
+let authChangeCount = 0;
+
+function hasOutsideState(): boolean {
+  return shown !== null || pipOpening || pipWindow !== null || tick !== null || pipUnmount !== null;
+}
+
+function ensureAuthSubscription(): void {
+  if (!authBound) {
+    authBound = true;
+    onCredentialChange(() => {
+      authChangeCount++;
+      if (hasOutsideState()) {
+        clearOutside();
+      }
+    });
+  }
+  if (!storageBound && typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    storageBound = true;
+    window.addEventListener("storage", () => {
+      credentialOwner();
+    });
+  }
+}
+
+function clearOutside(): void {
+  const hadShown = shown !== null;
+  shown = null;
+  shownOwner = null;
+  setDesktopCall(null);
+  if (tick !== null) clearInterval(tick);
+  tick = null;
+  setTitleLead("");
+  if (hadShown) clearMediaSession();
+  micActive = null;
+  closeCallPip();
+}
+
+function activeShown(): Outside | null {
+  const current = shown;
+  const currentOwner = shownOwner;
+  if (!current || !currentOwner) return null;
+  const owner = credentialOwner();
+  if (shown !== current || shownOwner !== owner || currentOwner !== owner) {
+    if (shown === current) clearOutside();
+    return null;
+  }
+  return current;
+}
+
+ensureAuthSubscription();
 
 /** The PiP window's size: a portrait window of the avatar's shape when it shows the avatar (the same rule as PipCall's
  *  picture: under Reduce Motion only with a poster, which it shows still; docs/assistant/voice.md 5.13 "Poster"), else
@@ -62,23 +120,35 @@ function resizePipWindow(w: Window, target: { width: number; height: number }): 
 
 /** Shows `o`, the live call, outside the tab; null takes it all away. Cheap to call on every change of the call. */
 export function showOutside(o: Outside | null): void {
-  const changed = o?.call !== shown?.call;
-  shown = o;
-  // the desktop app's tray: who, muted, and Mute / Unmute / Hang Up (#21379; sent only on a change)
-  setDesktopCall(o && { name: o.label, muted: o.call.getSnapshot().muted, since: o.since }, {
-    mute: () => shown?.call.setMuted(true),
-    unmute: () => shown?.call.setMuted(false),
-    "hang-up": () => shown?.end(),
-  });
+  ensureAuthSubscription();
   if (!o) {
-    if (tick !== null) clearInterval(tick);
-    tick = null;
-    setTitleLead("");
-    if (changed) clearMediaSession();
-    micActive = null;
-    closeCallPip();
+    clearOutside();
     return;
   }
+  const hadShown = shown !== null;
+  const authBefore = authChangeCount;
+  const owner = credentialOwner();
+  const priorCallOwner = callOwners.get(o.call);
+  // Drop stale calls instead of republishing them under the new owner when credentialOwner() just
+  // invalidated an active call synchronously or when this call belongs to a different owner.
+  if (
+    (o.authOwner !== undefined && o.authOwner !== owner) ||
+    (priorCallOwner !== undefined && priorCallOwner !== owner) ||
+    (hadShown && authChangeCount !== authBefore)
+  ) {
+    if (shownOwner !== owner && hasOutsideState()) clearOutside();
+    return;
+  }
+  callOwners.set(o.call, owner);
+  const changed = o.call !== shown?.call || shownOwner !== owner;
+  shown = o;
+  shownOwner = owner;
+  // the desktop app's tray: who, muted, and Mute / Unmute / Hang Up (#21379; sent only on a change)
+  setDesktopCall({ name: o.label, muted: o.call.getSnapshot().muted, since: o.since }, {
+    mute: () => activeShown()?.call.setMuted(true),
+    unmute: () => activeShown()?.call.setMuted(false),
+    "hang-up": () => activeShown()?.end(),
+  });
   if (changed) {
     closeCallPip();
     setMediaSession(o);
@@ -96,7 +166,8 @@ export function showOutside(o: Outside | null): void {
 }
 
 function lead() {
-  if (shown) setTitleLead(`● ${t("voice.live_on_call", { time: liveClock(Date.now() - shown.since) })}`);
+  const current = activeShown();
+  if (current) setTitleLead(`● ${t("voice.live_on_call", { time: liveClock(Date.now() - current.since) })}`);
 }
 
 function session(): MediaSession | undefined {
@@ -119,8 +190,11 @@ function setMediaSession(o: Outside) {
   } catch {
     // no MediaMetadata here
   }
-  setAction(ms, "hangup", () => shown?.end());
-  setAction(ms, "togglemicrophone", () => shown && shown.call.setMuted(!shown.call.getSnapshot().muted));
+  setAction(ms, "hangup", () => activeShown()?.end());
+  setAction(ms, "togglemicrophone", () => {
+    const current = activeShown();
+    if (current) current.call.setMuted(!current.call.getSnapshot().muted);
+  });
   if (pipSupported()) setAction(ms, "enterpictureinpicture", openCallPip);
 }
 
@@ -152,8 +226,11 @@ export function pipSupported(): boolean {
 
 /** Opens the small call window (inside a click, or the browser's own enterpictureinpicture); once is enough. */
 export function openCallPip(): void {
-  const o = shown;
+  ensureAuthSubscription();
+  const o = activeShown();
   if (!o || !pipSupported() || pipOpening || (pipWindow && !pipWindow.closed)) return;
+  const requestOwner = shownOwner;
+  if (!requestOwner) return;
   const opened = pipWindowSize(o);
   let request: Promise<Window>;
   try {
@@ -165,25 +242,47 @@ export function openCallPip(): void {
   pipOpening = true;
   void request.then(
     async (w) => {
-      if (gen !== pipGen || w.closed || shown?.call !== o.call) {
+      const isStale = () =>
+        gen !== pipGen || w.closed || shown?.call !== o.call || shownOwner !== requestOwner || credentialOwner() !== requestOwner;
+      if (isStale()) {
         if (gen === pipGen) pipOpening = false;
         if (!w.closed) w.close();
         return;
       }
       let unmount: (() => void) | null = null;
+      let unmounted = false;
+      const runUnmount = () => {
+        if (unmounted) return;
+        unmounted = true;
+        const fn = unmount;
+        unmount = null;
+        if (pipUnmount === runUnmount) pipUnmount = null;
+        try {
+          fn?.();
+        } catch {
+          // Ignore teardown errors when the PiP document is already closing.
+        }
+      };
       try {
         copyLook(w.document, o.label);
         const { mountPipCall } = await import("./chat/PipCall");
-        if (gen !== pipGen || w.closed || shown?.call !== o.call) {
+        if (isStale()) {
           if (gen === pipGen) pipOpening = false;
           if (!w.closed) w.close();
           return;
         }
         unmount = mountPipCall(w, o);
+        if (isStale()) {
+          runUnmount();
+          if (gen === pipGen) pipOpening = false;
+          if (!w.closed) w.close();
+          return;
+        }
+        pipUnmount = runUnmount;
         w.addEventListener(
           "pagehide",
           () => {
-            unmount?.();
+            runUnmount();
             if (pipWindow === w) {
               pipWindow = null;
               pipAvatarMode = null;
@@ -197,7 +296,7 @@ export function openCallPip(): void {
         pipAvatarMode = sizeKey(now);
         if (sizeKey(now) !== sizeKey(opened)) resizePipWindow(w, now);
       } catch {
-        unmount?.();
+        runUnmount();
         if (gen === pipGen) {
           pipOpening = false;
           if (pipWindow === w) {
@@ -218,8 +317,11 @@ function closeCallPip() {
   pipGen++;
   pipOpening = false;
   pipAvatarMode = null;
+  const stop = pipUnmount;
+  pipUnmount = null;
   const w = pipWindow;
   pipWindow = null;
+  stop?.();
   if (w && !w.closed) w.close();
 }
 

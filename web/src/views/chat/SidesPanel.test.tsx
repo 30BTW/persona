@@ -29,6 +29,7 @@ import { closeSideQuestion, openSideQuestion, sideQuestionTabs } from "../../lib
 import type { Session } from "../../lib/types";
 import { sideHint } from "./TeamPanel";
 import { SidesPanel } from "./SideQuestionPanel";
+import { placedEntries, placeEntries } from "../../test/placed-entries";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const row = (id: string, extra: Partial<Session> = {}): Session => ({ machine_id: "mac", session_id: id, title: id, cwd: "/code", status: "idle", state: "idle", ...extra }) as Session;
 const parent = () => row("review", { title: "Review example", children: { total: 3, sides: 3 } });
@@ -209,4 +210,27 @@ describe("Side question tabs", () => {
     expect(getPanel()).toMatchObject({ kind: "sides", side: "btw" });
     expect(host.querySelector("[data-side-chat]")?.getAttribute("data-side-chat")).toBe("btw");
   });
+});
+
+it("hides New and the list on their own, and brings them back", () => {
+  const read = placeEntries({});
+  const agentParent = row("review", { title: "Review example", agent: "codex" });
+  act(() => { applyCompleteSessions([agentParent], [], { loaded: true, features: [SIDE_CHAT_FEATURE] }); root.render(<Harness />); });
+  const shown = () => [t("side-question.new"), t("side-question.history")].filter((name) => button(name));
+  const both = [t("side-question.new"), t("side-question.history")];
+  expect(shown()).toEqual(both);
+  act(() => button(t("side-question.history")).click());
+  const list = () => host.querySelector('div[aria-label="' + t("side-question.history") + '"]');
+  expect(list()).not.toBeNull();
+  read.mockReturnValue(placedEntries({ "core/conversation.side-chat-history": "hidden" }));
+  act(() => root.render(<Harness />));
+  expect(shown()).toEqual([t("side-question.new")]);
+  expect(list()).toBeNull();
+  read.mockReturnValue(placedEntries({ "core/conversation.side-chat-new": "hidden" }));
+  act(() => root.render(<Harness />));
+  expect(shown()).toEqual([t("side-question.history")]);
+  expect(byText(t("side-question.new"))).toBeUndefined();
+  read.mockReturnValue(undefined);
+  act(() => root.render(<Harness />));
+  expect(shown()).toEqual(both);
 });

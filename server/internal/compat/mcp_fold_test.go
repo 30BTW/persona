@@ -123,58 +123,6 @@ func TestFoldCanonicalNamePreservesQualification(t *testing.T) {
 	}
 }
 
-// The alias registration golden: legacy policy marks exactly the alias env with
-// PERSONA_MCP_ALIAS=1 and keeps the canonical entry clean; negotiated policy
-// registers only persona with no marker anywhere.
-func TestMCPRegistrationAliasMarkerGolden(t *testing.T) {
-	env := map[string]string{"PERSONA_HOME": "/node/dir"}
-	legacy := MCPRegistrationServers(map[string]any{"persona": map[string]any{"command": "personad", "args": []string{"mcp"}, "env": env}}, true)
-	if len(legacy) != 2 {
-		t.Fatalf("legacy servers = %v", legacy)
-	}
-	persona := legacy["persona"].(map[string]any)
-	alias := legacy[MCPServer].(map[string]any)
-	personaEnv := persona["env"].(map[string]string)
-	aliasEnv := alias["env"].(map[string]string)
-	if personaEnv[FoldAliasEnv] != "" {
-		t.Fatalf("canonical env must not be marked: %v", personaEnv)
-	}
-	if aliasEnv[FoldAliasEnv] != "1" {
-		t.Fatalf("alias env golden mismatch: %v", aliasEnv)
-	}
-	if personaEnv["PERSONA_HOME"] != "/node/dir" || aliasEnv["PERSONA_HOME"] != "/node/dir" {
-		t.Fatalf("PERSONA_HOME lost: persona=%v alias=%v", personaEnv, aliasEnv)
-	}
-	// The marker must survive JSON round-tripping as the generated mcp.json emits it.
-	wrapped, err := json.Marshal(map[string]any{"mcpServers": legacy})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var round struct {
-		Servers map[string]struct {
-			Env map[string]string `json:"env"`
-		} `json:"mcpServers"`
-	}
-	if err := json.Unmarshal(wrapped, &round); err != nil {
-		t.Fatal(err)
-	}
-	if round.Servers["persona"].Env[FoldAliasEnv] != "" {
-		t.Fatalf("golden JSON: persona unexpectedly marked: %s", wrapped)
-	}
-	if round.Servers[MCPServer].Env[FoldAliasEnv] != "1" {
-		t.Fatalf("golden JSON: alias missing marker: %s", wrapped)
-	}
-
-	negotiated := MCPRegistrationServers(map[string]any{"persona": map[string]any{"command": "personad", "args": []string{"mcp"}, "env": map[string]string{"PERSONA_HOME": "/node/dir"}}}, false)
-	if len(negotiated) != 1 || negotiated[MCPServer] != nil {
-		t.Fatalf("negotiated policy must register only persona: %v", negotiated)
-	}
-	negotiatedEnv := negotiated["persona"].(map[string]any)["env"].(map[string]string)
-	if negotiatedEnv[FoldAliasEnv] != "" {
-		t.Fatalf("negotiated persona must not carry the alias marker: %v", negotiatedEnv)
-	}
-}
-
 func TestIsFoldMetaToolRecognizesAliases(t *testing.T) {
 	for _, name := range []string{
 		FoldCallTool, FoldCallAlias,

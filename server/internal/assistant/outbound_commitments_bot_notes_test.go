@@ -54,7 +54,7 @@ func TestOutboundPromiseAutomaticBotNoteDoesNotFulfill(t *testing.T) {
 			if task := todoNow(h.Service, promise.Reply.TodoID); task.Supervision.State != reviewNeedsUser {
 				t.Fatalf("automatic note cleared Needs you: %+v", task.Supervision)
 			}
-			if _, ok := h.Service.askCopy(promise.Reply.TodoID); !ok {
+			if _, ok := h.Service.accept.Ask(promise.Reply.TodoID); !ok {
 				t.Fatal("automatic note removed the owner's decision")
 			}
 			// Real reply content still fulfills across the two sending paths.

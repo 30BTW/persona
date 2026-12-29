@@ -494,6 +494,17 @@ describe("Machines", () => {
     expect(buttons("重新连接")).toHaveLength(0);
   });
 
+  it.each(["timeout", "link_offline"])("shows timeout guidance on the card for %s", async (error_code) => {
+    fake.machines = [{ id: "sample", name: "Example", online: false, kind: "link", error_code, error: "context deadline exceeded" }];
+    act(() => root.render(<Machines onToggleSidebar={() => {}} />));
+    await flush();
+    expect(host.querySelector('[data-machine-status="timeout"]')?.classList.contains("text-orange")).toBe(true);
+    expect(host.querySelector('[data-failure="timeout"]')?.textContent).toContain(t("node-health.timeout_next"));
+    expect(host.querySelector("[data-error-code]")).toBeNull();
+    expect(host.querySelector('[data-alert="timeout"]')?.getAttribute("data-severity")).toBe("warning");
+    expect(host.querySelector('[data-alert="offline"]')).toBeNull();
+  });
+
   it("says a machine's error_code in words instead of its raw error", async () => {
     fake.machines = [{ id: "mac", name: "电脑 A", online: false, kind: "link", error_code: "link_offline", error: "link closed: failed to get reader" }];
     act(() => root.render(<Machines onToggleSidebar={() => {}} />));

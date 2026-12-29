@@ -67,7 +67,7 @@ struct SettingsFollowAssistantTests {
     @Test func anExtensionFormsLaunchersAreItsAssistants() async {
         for manager in ["work", nil] as [String?] {
             let hub = FakeHub()
-            hub.on("GET", "/api/v1/plugins/example-chat/-/", json: Self.chat)
+            hub.on("GET", "/api/v1/extensions/example-chat/-/", json: Self.chat)
             hub.on("GET", "/api/v1/launchers", json: #"{"launchers":[{"name":"claude","source":"builtin"}]}"#)
             let page = ExtensionModel(id: "example-chat", manager: manager, deps: .init(api: { hub.client }))
             await page.load()

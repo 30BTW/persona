@@ -130,7 +130,8 @@ export struct OnboardingChecklist {
   }
 
   @Builder stepRow(step: OnboardingChecklistStep) {
-    Row({ space: Tokens.spaceM }) {
+    Stack({ alignContent: Alignment.Top }) {
+      Row({ space: Tokens.spaceM }) {
       Stack({ alignContent: Alignment.Center }) {
         SymbolGlyph(this.stepSymbol(step))
           .fontSize('20vp')
@@ -202,9 +203,11 @@ export struct OnboardingChecklist {
     .width('100%')
     .padding(Tokens.spaceM)
     .alignItems(VerticalAlign.Top)
+    this.stepSpecularTopRim()
+    }
+    .width('100%')
     .backgroundColor(Colors.card(this.fromSettings))
     .background(this.stepDualShadowUnderlay)
-    .overlay(this.stepSpecularTopRim(), { align: Alignment.Top })
     .borderRadius(Tokens.radiusCard)
     .border({
       width: PhoneStyle.surfaceEdgeWidth(0.5),
@@ -430,54 +433,57 @@ export struct ChecklistSettingsRow {
   build() {
     if (this.state.showSettingsRow) {
       Button({ type: ButtonType.Normal }) {
-        Row({ space: Tokens.spaceM }) {
-          Stack({ alignContent: Alignment.Center }) {
-            SymbolGlyph($r('sys.symbol.list_checkmark'))
-              .fontSize('18vp')
-              .fontColor([Colors.working])
+        Stack({ alignContent: Alignment.Top }) {
+          Row({ space: Tokens.spaceM }) {
+            Stack({ alignContent: Alignment.Center }) {
+              SymbolGlyph($r('sys.symbol.list_checkmark'))
+                .fontSize('18vp')
+                .fontColor([Colors.working])
+                .accessibilityLevel('no')
+            }
+            .width(34)
+            .height(34)
+            .borderRadius(Tokens.radiusControl)
+            .backgroundColor(Colors.workingWash)
+            .flexShrink(0)
+
+            Column({ space: Tokens.spaceXxs }) {
+              Text(formatCount(tr, 'wave117_craft_onboarding_steps_left_one', 'craft_onboarding_steps_left', this.state.remainingCount))
+                .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('cardTitle'))
+                .maxFontScale(Tokens.typeMaxScale('cardTitle'))
+                .fontWeight(600)
+                .fontColor(Colors.ink)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+              Text(this.summaryText())
+                .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
+                .minFontScale(Tokens.typeMinScale('label'))
+                .maxFontScale(Tokens.typeMaxScale('label'))
+                .fontColor(Colors.secondary)
+                .maxLines(2)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+            }
+            .layoutWeight(1)
+            .alignItems(HorizontalAlign.Start)
+
+            SymbolGlyph(Symbols.expand)
+              .fontSize(String(PhoneStyle.scaledMetric(14, 17, this.env.fontScale)) + 'vp')
+              .fontColor([Colors.secondary])
               .accessibilityLevel('no')
           }
-          .width(34)
-          .height(34)
-          .borderRadius(Tokens.radiusControl)
-          .backgroundColor(Colors.workingWash)
-          .flexShrink(0)
-
-          Column({ space: Tokens.spaceXxs }) {
-            Text(formatCount(tr, 'wave117_craft_onboarding_steps_left_one', 'craft_onboarding_steps_left', this.state.remainingCount))
-              .fontSize(Tokens.typeSize('cardTitle', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('cardTitle'))
-              .maxFontScale(Tokens.typeMaxScale('cardTitle'))
-              .fontWeight(600)
-              .fontColor(Colors.ink)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Text(this.summaryText())
-              .fontSize(Tokens.typeSize('label', this.env.isCompactSlab))
-              .minFontScale(Tokens.typeMinScale('label'))
-              .maxFontScale(Tokens.typeMaxScale('label'))
-              .fontColor(Colors.secondary)
-              .maxLines(2)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-          }
-          .layoutWeight(1)
-          .alignItems(HorizontalAlign.Start)
-
-          SymbolGlyph(Symbols.expand)
-            .fontSize(String(PhoneStyle.scaledMetric(14, 17, this.env.fontScale)) + 'vp')
-            .fontColor([Colors.secondary])
-            .accessibilityLevel('no')
+          .width('100%')
+          .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+          .constraintSize({ minHeight: PhoneStyle.groupedRowHeight(this.env.fontScale) })
+          this.rowSpecularTopRim()
         }
         .width('100%')
-        .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-        .constraintSize({ minHeight: PhoneStyle.groupedRowHeight(this.env.fontScale) })
       }
       .width('100%')
       .padding(0)
       .margin({ bottom: 12 })
       .backgroundColor(this.pressed ? Colors.pressOverlay : Colors.card(this.elevated))
       .background(this.rowDualShadowUnderlay)
-      .overlay(this.rowSpecularTopRim(), { align: Alignment.Top })
       .borderRadius(PhoneStyle.cardRadius)
       .border({
         width: PhoneStyle.surfaceEdgeWidth(0.5),

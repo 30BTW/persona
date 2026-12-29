@@ -907,6 +907,68 @@ class AutoreleaseTests(unittest.TestCase):
         self.assertEqual(len(self.actions()), 1)
         self.assertEqual(self.state()["targets"]["hub"]["failures"], 0)
 
+    def test_execute_timeout_bounds_post_kill_communicate_and_wait(self):
+        # After SIGKILL, neither communicate() nor finally: wait() may block without a timeout.
+        closed = []
+
+        class StubbornStdout:
+            def close(self):
+                closed.append(True)
+
+        class StubbornProcess:
+            pid = 999999
+            returncode = None
+            stdout = StubbornStdout()
+
+            def __init__(self):
+                self.communicate_timeouts = []
+                self.wait_timeouts = []
+
+            def communicate(self, timeout=None):
+                self.communicate_timeouts.append(timeout)
+                if timeout is None:
+                    raise AssertionError("execute() called process.communicate() without a timeout")
+                raise subprocess.TimeoutExpired(["stubborn"], timeout)
+
+            def wait(self, timeout=None):
+                self.wait_timeouts.append(timeout)
+                if timeout is None:
+                    raise AssertionError("execute() called process.wait() without a timeout")
+                raise subprocess.TimeoutExpired(["stubborn"], timeout)
+
+        fake = StubbornProcess()
+        with patch.object(autorelease.subprocess, "Popen", return_value=fake), \
+                patch.object(autorelease, "kill_group"), \
+                patch.object(autorelease, "KILL_WAIT_SECONDS", 0.2, create=True):
+            with self.assertRaisesRegex(autorelease.WorkerError, "^timeout$"):
+                autorelease.execute(["stubborn"], self.root, self.env, 0.2, capture=True)
+        self.assertTrue(closed, "execute() must close stdout pipe after bounded drain timeout")
+        self.assertTrue(all(t is not None for t in fake.communicate_timeouts))
+        self.assertTrue(all(t is not None for t in fake.wait_timeouts))
+
+    def test_execute_timeout_does_not_hang_when_detached_helper_holds_stdout(self):
+        # A detached helper (such as an SSH control master) inheriting stdout must not wedge autorelease forever.
+        helper_pid_file = self.root / "helper.pid"
+        driver = (
+            "import subprocess, sys, time\n"
+            "helper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(3)'], start_new_session=True)\n"
+            f"open({str(helper_pid_file)!r}, 'w').write(str(helper.pid))\n"
+            "time.sleep(30)\n"
+        )
+        started = time.monotonic()
+        try:
+            with patch.object(autorelease, "KILL_WAIT_SECONDS", 0.2, create=True):
+                with self.assertRaisesRegex(autorelease.WorkerError, "^timeout$"):
+                    autorelease.execute([sys.executable, "-c", driver], self.root, self.env, 0.3, capture=True)
+            elapsed = time.monotonic() - started
+            self.assertLess(elapsed, 2.0, f"execute() blocked on detached stdout holder for {elapsed:.2f}s")
+        finally:
+            if helper_pid_file.exists():
+                try:
+                    os.kill(int(helper_pid_file.read_text().strip()), signal.SIGKILL)
+                except (ValueError, ProcessLookupError):
+                    pass
+
 
 if __name__ == "__main__":
     unittest.main()

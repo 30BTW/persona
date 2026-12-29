@@ -148,7 +148,12 @@ func (s *Service) startLiveRun(ctx context.Context, id string, from int64) (*Liv
 		if lt != nil && lt.waitDone(prepare) != nil {
 			return nil, errLiveWaits // the broken connection is closed first
 		}
-		lt = nil
+		if lt != nil {
+			lt = lt.before
+		}
+	}
+	for lt != nil && lt.doneClosed() {
+		lt = lt.before
 	}
 	start := wire.TranscriptionFrame{Type: wire.TFStart, Mode: wire.TranscriptionLive, At: sampleSeconds(from)}
 	if s.liveHints != nil {
@@ -182,7 +187,7 @@ func (s *Service) startLiveRun(ctx context.Context, id string, from int64) (*Liv
 
 	go lt.readLoop(runCtx)
 	if s.liveMarkOf(id).gone != nil { // DropLiveTranscription marks first: it closes this run, or it is seen here
-		_ = lt.Close()
+		_ = lt.closeAll()
 		return nil, errLiveWaits
 	}
 	return lt, nil
@@ -458,24 +463,28 @@ func (s *Service) closeLiveRun(ctx context.Context, id string) error {
 	s.liveMu.Lock()
 	lt := s.liveRuns[id]
 	s.liveMu.Unlock()
-	if lt == nil {
+	return s.closeLiveRunRef(ctx, liveRunRef{id: id, lt: lt})
+}
+
+func (s *Service) closeLiveRunRef(ctx context.Context, run liveRunRef) error {
+	if run.lt == nil {
 		return nil
 	}
-	lt.end(ctx, s.liveEndWait)
+	run.lt.end(ctx, s.liveEndWait)
 
 	var errs []error
-	if err := lt.Close(); err != nil {
-		errs = append(errs, fmt.Errorf("close transcription %s: %w", id, err))
+	if err := run.lt.closeAll(); err != nil {
+		errs = append(errs, fmt.Errorf("close transcription %s: %w", run.id, err))
 	}
 	ctx, cancel := context.WithTimeout(ctx, liveCloseWait)
 	defer cancel()
-	if err := lt.waitDone(ctx); err != nil {
-		errs = append(errs, fmt.Errorf("wait for transcription %s: %w", id, err))
+	if err := run.lt.waitAllDone(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("wait for transcription %s: %w", run.id, err))
 	}
-	if lt.doneClosed() {
+	if run.lt.allDoneClosed() {
 		s.liveMu.Lock()
-		if s.liveRuns[id] == lt {
-			delete(s.liveRuns, id)
+		if s.liveRuns[run.id] == run.lt {
+			delete(s.liveRuns, run.id)
 		}
 		s.liveMu.Unlock()
 	}
@@ -511,7 +520,7 @@ func (s *Service) closeDropped(id string) {
 		lt := s.liveRuns[id]
 		s.liveMu.Unlock()
 		if lt != nil {
-			_ = lt.Close()
+			_ = lt.closeAll()
 		}
 	}
 	drop()
@@ -519,7 +528,7 @@ func (s *Service) closeDropped(id string) {
 	defer unlock()
 	drop()
 	s.liveMu.Lock()
-	if lt := s.liveRuns[id]; lt != nil && lt.doneClosed() {
+	if lt := s.liveRuns[id]; lt != nil && lt.allDoneClosed() {
 		delete(s.liveRuns, id)
 	}
 	s.liveMu.Unlock()
@@ -531,7 +540,7 @@ func (lt *LiveTranscriber) end(ctx context.Context, wait time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	if lt.before != nil {
-		defer func() { _ = lt.before.waitDone(ctx) }()
+		defer func() { _ = lt.before.waitAllDone(ctx) }()
 	}
 	lt.mu.Lock()
 	if lt.closed || lt.degraded || lt.session == nil {
@@ -582,12 +591,12 @@ func (s *Service) EndLiveTranscriptions(ctx context.Context) error {
 	// Trigger every upstream close before waiting on any read pump, so one
 	// blocked session cannot prevent the others from being closed.
 	for _, run := range runs {
-		if err := run.lt.Close(); err != nil {
+		if err := run.lt.closeAll(); err != nil {
 			errs = append(errs, fmt.Errorf("close transcription %s: %w", run.id, err))
 		}
 	}
 	for _, run := range runs {
-		if err := run.lt.waitDone(ctx); err != nil {
+		if err := run.lt.waitAllDone(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("wait for transcription %s: %w", run.id, err))
 		}
 		s.restoreLiveRunIfRunning(run.id, run.lt)
@@ -602,7 +611,7 @@ func (s *Service) EndLiveTranscriptions(ctx context.Context) error {
 // Resume or CloseLiveTranscription. A newer run for the same recording wins;
 // the old one is never overwritten.
 func (s *Service) restoreLiveRunIfRunning(id string, lt *LiveTranscriber) {
-	if lt.doneClosed() {
+	if lt.allDoneClosed() {
 		return
 	}
 	s.liveMu.Lock()
@@ -610,6 +619,35 @@ func (s *Service) restoreLiveRunIfRunning(id string, lt *LiveTranscriber) {
 	if _, exists := s.liveRuns[id]; !exists {
 		s.liveRuns[id] = lt
 	}
+}
+
+func (lt *LiveTranscriber) closeAll() error {
+	var errs []error
+	for cur := lt; cur != nil; cur = cur.before {
+		if err := cur.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (lt *LiveTranscriber) waitAllDone(ctx context.Context) error {
+	var errs []error
+	for cur := lt; cur != nil; cur = cur.before {
+		if err := cur.waitDone(ctx); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (lt *LiveTranscriber) allDoneClosed() bool {
+	for cur := lt; cur != nil; cur = cur.before {
+		if !cur.doneClosed() {
+			return false
+		}
+	}
+	return true
 }
 
 func (lt *LiveTranscriber) doneClosed() bool {
@@ -693,7 +731,7 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 	isAttached := func(id string) bool { return s.hasActiveFeed(id) || (hasAttached != nil && hasAttached(id)) }
 	var wg sync.WaitGroup // side by side: one slow service holds up no other recording
 	s.liveMu.Lock()
-	var expired []string
+	var expired []liveRunRef
 	for id, lt := range s.liveRuns {
 		if lt == nil {
 			continue
@@ -703,7 +741,7 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 		closed := lt.closed
 		lt.mu.Unlock()
 		if closed {
-			expired = append(expired, id)
+			expired = append(expired, liveRunRef{id: id, lt: lt})
 			continue
 		}
 		limit := awayIdleLimit
@@ -711,7 +749,7 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 			limit = idleLimit
 		}
 		if !last.IsZero() && now.Sub(last) >= limit {
-			expired = append(expired, id)
+			expired = append(expired, liveRunRef{id: id, lt: lt})
 			continue
 		}
 		if code, redialAt := lt.hung(now); code != "" {
@@ -724,8 +762,11 @@ func (s *Service) SweepIdleLiveTranscriptions(ctx context.Context, now time.Time
 		}
 	}
 	s.liveMu.Unlock()
-	for _, id := range expired {
-		wg.Go(func() { _ = s.closeLiveRun(ctx, id) })
+	if s.beforeIdleSweepClose != nil {
+		s.beforeIdleSweepClose()
+	}
+	for _, run := range expired {
+		wg.Go(func() { _ = s.closeLiveRunRef(ctx, run) })
 	}
 	wg.Wait()
 	s.checkSpeaking(now)

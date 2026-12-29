@@ -4,6 +4,8 @@
     <string name="chat_modelpill_spoken_effort">选择模型。当前：%1$s，思考强度：%2$s</string>
     <string name="chat_modelpill_spoken_pending">选择模型。下条消息：%1$s · %2$s</string>
     <string name="chat_modelpill_spoken_pending_effort">选择模型。下条消息：%1$s · %2$s，思考强度：%3$s</string>
+    <string name="chat_modelpill_spoken_queued">选择模型。这次回复结束后：%1$s · %2$s</string>
+    <string name="chat_modelpill_spoken_queued_effort">选择模型。这次回复结束后：%1$s · %2$s，思考强度：%3$s</string>
     <string name="chat_modelpill_loading">正在加载模型…</string>
     <string name="chat_modelpill_failed">模型加载失败</string>
     <string name="chat_modelpill_default_model">默认模型</string>
@@ -22,6 +24,11 @@
     <string name="chat_modelpanel_locked">此启动器已固定使用其自带模型，在此切换模型不会生效。</string>
     <string name="chat_modelpanel_busy">Agent 正在处理中，请在本轮结束后再切换模型。</string>
     <string name="chat_modelpanel_pending_note">将在发送下一条消息时切换：Agent 会在 %1$s 上重启，当前对话记录会保留。</string>
+    <string name="chat_modelpanel_queued_note">这次回复结束后生效</string>
+    <string name="chat_modelpanel_queued_pending">这次回复结束后：%1$s</string>
+    <string name="chat_modelpanel_queued_next_pending">下一条消息：%1$s</string>
+    <string name="chat_modelpanel_queued_failed">没能换成 %1$s，还在用 %2$s</string>
+    <string name="chat_modelpanel_queued_cancel_hint">选回当前模型即可取消。</string>
     <string name="chat_engine_history_missing">有些早期消息已无法查看。</string>
     <string name="chat_engine_history_failed">无法加载早期消息。</string>
     <string name="chat_engine_history_retry">重试</string>

@@ -348,6 +348,7 @@ test('P1 #6b: EntryBackupAbility.writeFileAtomically never double-closes fd when
     '@kit.AbilityKit': 'export const bundleManager = { BundleFlag: { GET_BUNDLE_INFO_DEFAULT: 0 }, getBundleInfoForSelfSync: () => ({ versionCode: 1 }) };',
     '@kit.ArkTS': 'export const util = { TextEncoder: class { encodeInto(s) { return new globalThis.TextEncoder().encode(s); } }, TextDecoder: { create: () => ({ decodeToString: b => new globalThis.TextDecoder().decode(b) }) } };',
     '@kit.PerformanceAnalysisKit': 'export const hilog = { info() {}, warn() {}, error() {} };',
+    '../platform/BundleInfoCache': 'export const getCachedVersionCode = () => 1;',
     '../core/BackupMigrationPolicy': 'export const BACKUP_MANIFEST_FILENAME = "m.json"; export const BACKUP_MANIFEST_MAX_BYTES = 1048576; export const BACKUP_MANIFEST_TMP_FILENAME = "m.json.tmp"; export const BACKUP_SAFE_PREF_STORES = []; export function buildBackupExtensionResultJson() { return "{}"; } export function parseAndValidateBackupManifestForRestore() { return { ok: false }; } export function resolveSafeBackupFilePath(_d, f) { return f; } export function sanitizeBackupManifestForExport() { return { json: "{}" }; }'
   };
 

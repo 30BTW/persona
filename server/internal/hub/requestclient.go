@@ -24,7 +24,7 @@ type requestClient struct {
 
 func headerClient(r *http.Request) (client requestClient) {
 	if !compat.HeaderConflict(r.Header, "X-Persona-Client") {
-		client = parseRequestClient(compat.Header(r.Header, "X-Persona-Client"))
+		client = parseRequestClient(r.Header.Get("X-Persona-Client"))
 	}
 	client.Instance = compat.ParseClientInstance(r.Header.Get("X-Persona-Client-Instance"))
 	return client
@@ -38,7 +38,7 @@ func declaredClient(r *http.Request) requestClient {
 	var query url.Values
 	if r.URL.Path == "/api/v1/ws" {
 		query = r.URL.Query()
-		if compat.Header(r.Header, "X-Persona-Client") == "" && strings.EqualFold(query.Get("platform"), "web") {
+		if r.Header.Get("X-Persona-Client") == "" && strings.EqualFold(query.Get("platform"), "web") {
 			client.Platform = "web"
 		}
 	}

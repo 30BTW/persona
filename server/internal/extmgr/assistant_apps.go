@@ -115,7 +115,7 @@ func (h *Manager) signedInConnectors(ctx context.Context) []string {
 }
 
 // connectorSnapshots are the live states of the signed-in connectors that keep one (connector.Snapshot: a chat service
-// through a plugin), asked at once and waited for 3 seconds; those that do not answer in time are left out
+// through a plugin), asked together within the caller's deadline (3s for live prompts, longer for Today)
 // (connectors.snapshots; tz is the user's zone, "" this machine's guess).
 func (h *Manager) connectorSnapshots(ctx context.Context, tz string) []connector.SnapshotData {
 	out := []connector.SnapshotData{}
@@ -125,7 +125,7 @@ func (h *Manager) connectorSnapshots(ctx context.Context, tz string) []connector
 	if tz == "" {
 		tz = h.userLocation().String()
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var mu sync.Mutex
 	var wg sync.WaitGroup

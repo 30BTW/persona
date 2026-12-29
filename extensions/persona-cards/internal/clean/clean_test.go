@@ -223,3 +223,106 @@ func TestHostPathScrubDoesNotCrossLinesOrSwallowWords(t *testing.T) {
 		t.Errorf("spaced path scrub = %q, want 2 placeholders and surrounding words kept", spaced)
 	}
 }
+
+func TestScrubberRemovesWindowsDevicePaths(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	for _, in := range []string{
+		`\\?\C:\work\secret.txt`,
+		`\\.\C:\work\secret.txt`,
+		`\\?\C:\My Documents\secret.txt`,
+		`\\.\C:\My Documents\secret.txt`,
+		`\\?\UNC\server\share\secret.txt`,
+		`\\?\UNC\server\share\My Docs\secret.txt`,
+	} {
+		if got := s.Text(in); got != "[path]" {
+			t.Errorf("Text(%q) = %q, want [path]", in, got)
+		}
+	}
+	if got := s.Text("See " + `\\?\C:\work\secret.txt` + " Please check"); got != "See [path] Please check" {
+		t.Errorf("device path swallowed surrounding words: %q", got)
+	}
+	if got := s.Text("See " + `\\.\C:\work\secret.txt` + "\nNext Monday"); got != "See [path]\nNext Monday" {
+		t.Errorf("device path crossed newline: %q", got)
+	}
+}
+
+func TestScrubberKeepsNestedFileURLSingleLink(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"see https://example.com/file://x", "see [link]"},
+		{"see https://example.com/?u=file:///tmp/a", "see [link]"},
+		{"see www.example.com/file://x", "see [link]"},
+		{"file:///Users/alice/My Documents/notes.txt", "[link]"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestScrubberRemovesFileURLsWithSpaces(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"open file:///C:/Users/alice/My Documents/secret.txt now", "open [link] now"},
+		{"open file:///Users/Jane Smith/My Documents/report.pdf now", "open [link] now"},
+		{"file:///tmp/report.txt\nPlease review this", "[link]\nPlease review this"},
+		{"See file:///tmp/a.txt Please check", "See [link] Please check"},
+		{"open file:///tmp/a.txt and/or /agent now", "open [link] and/or /agent now"},
+		{"open file:///tmp/a.txt /Users/alice/x now", "open [link] [path] now"},
+		{"file:///tmp/a.txt file:///tmp/b.txt", "[link] [link]"},
+		{"file:///home/alice/my documents/notes", "[link]"},
+		{"see file:///home/alice/my documents/notes\nNext", "see [link]\nNext"},
+		{"(file:///home/alice/my documents/notes)", "([link])"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
+func TestScrubberConsumesNestedSpacedFileURL(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"https://example.com/?u=file:///tmp/My Documents/secret.txt", "[link]"},
+		{"https://example.com/?u=file:///home/alice/my documents/notes", "[link]"},
+		{"https://example.com/?u=file:///tmp/a.txt and/or https://b.com", "[link] and/or [link]"},
+		{"(https://example.com/?u=file:///tmp/My Documents/secret.txt)", "([link])"},
+		{"https://example.com/?u=file:///tmp/My Documents/secret.txt\nNext", "[link]\nNext"},
+		{"see https://example.com/?u=file:///tmp/My Documents/secret.txt now", "see [link] now"},
+		{"https://example.com/?u=file:///tmp/a.txt https://b.com/x", "[link] [link]"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if got := s.Rule("Rule https://example.com/?u=file:///tmp/My Documents/secret.txt and file:///home/alice/my documents/notes"); got != "Rule [link] and [link]" {
+		t.Errorf("Rule nested spaced file URL = %q, want Rule [link] and [link]", got)
+	}
+	if got := s.Text("see https://example.com/?u=file:///tmp/My Documents/secret.txt"); strings.Contains(got, "Documents") || strings.Contains(got, "secret") {
+		t.Errorf("nested spaced file path leaked: %q", got)
+	}
+}
+
+func TestScrubberKeepsLowercaseSpacedPaths(t *testing.T) {
+	s := NewScrubber("en", nil, nil, nil)
+	cases := []struct{ in, want string }{
+		{"/home/alice/my documents/notes", "[path]"},
+		{"see /home/alice/my documents/notes now", "see [path] now"},
+		{"see /tmp/a.txt and/or /tmp/b.txt", "see [path] and/or [path]"},
+		{"see /tmp/a.txt /agent", "see [path] /agent"},
+		{"see /tmp/a.txt yes/no /tmp/b.txt", "see [path] yes/no [path]"},
+		{"see /tmp/a.txt w/o /tmp/b.txt", "see [path] w/o [path]"},
+		{"see /tmp/a.txt And/Or /tmp/b.txt", "see [path] And/Or [path]"},
+	}
+	for _, c := range cases {
+		if got := s.Text(c.in); got != c.want {
+			t.Errorf("Text(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+	if got := s.Rule("Rule /home/alice/my documents/notes and /tmp/a.txt and/or /tmp/b.txt"); got != "Rule [path] and [path] and/or [path]" {
+		t.Errorf("Rule lowercase spaced paths = %q", got)
+	}
+}

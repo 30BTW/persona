@@ -235,6 +235,30 @@ class VoicePackageRecordTest(unittest.TestCase):
         head = self.commit("bad")
         self.assertEqual(vpr.main(["--root", str(self.root), "--base", self.base, "--head", head]), 2)
 
+    def test_worktree_fallback_ignores_repo_hooks_and_gpg_signing(self):
+        marker = self.root / "hook-executed.log"
+        self.main_with_record()
+        post_checkout = self.root / "scripts/hooks/post-checkout"
+        post_checkout.parent.mkdir(parents=True, exist_ok=True)
+        post_checkout.write_text(f"#!/bin/sh\necho post-checkout >> {marker}\nexit 0\n", encoding="utf-8")
+        post_checkout.chmod(0o755)
+        self.base = self.commit("main with post-checkout hook")
+        self.branch(self.base)
+        self.write(SESSION, "package voice\n\nfunc f() {}\n")
+        self.record("1.0.3")
+        for name in ("pre-merge-commit", "post-merge"):
+            hook = self.root / "scripts/hooks" / name
+            hook.write_text(f"#!/bin/sh\necho {name} >> {marker}\nexit 1\n", encoding="utf-8")
+            hook.chmod(0o755)
+        head = self.commit("change with hooks")
+        self.git("config", "core.hooksPath", "scripts/hooks")
+        self.git("config", "commit.gpgSign", "true")
+        self.git("config", "merge.verifySignatures", "true")
+        self.git("config", "gpg.program", str(self.root / "missing-gpg"))
+        with self.old_git():
+            self.assertEqual(vpr.check(self.root, self.base, head), [])
+        self.assertFalse(marker.exists(), marker.read_text(encoding="utf-8") if marker.exists() else "")
+
 
 if __name__ == "__main__":
     unittest.main()

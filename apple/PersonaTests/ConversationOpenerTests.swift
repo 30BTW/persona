@@ -129,8 +129,6 @@ struct ConversationOpenerTests {
         let items = try JSON.decoder.decode(OpenerListings.self, from: Data(json.utf8)).items
         #expect(items == [OpenerListing(id: "chat-bridge", name: "Chat Bridge", manager: "work", iconURL: Self.route, brings: ["examplenotes", "lark"]),
                           OpenerListing(id: "odd")])
-        let old = try JSON.decoder.decode(OpenerListings.self, from: Data(#"{"plugins": [{"id": "chat-bridge"}]}"#.utf8)).items
-        #expect(old.map(\.id) == ["chat-bridge"])
     }
 
     // MARK: The words
@@ -279,7 +277,7 @@ struct ConversationOpenerTests {
         #expect(!none.icons.hubListsExtensions)
 
         var clock = Date(timeIntervalSince1970: 1_800_000_000)
-        let h = try hub(Self.bridgeJSON, picture: nil, features: ["plugins"], now: { clock })
+        let h = try hub(Self.bridgeJSON, picture: nil, features: ["extensions"], now: { clock })
         #expect(h.icons.hubListsExtensions)
         h.icons.ensure()
         h.icons.ensure()

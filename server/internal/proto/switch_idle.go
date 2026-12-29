@@ -21,6 +21,11 @@ func BlocksHubSwitch(s Session) bool {
 	return BlocksPlannedSwitch(s) && !IndependentRuntimeTurn(s)
 }
 
+// InterruptedSettled reports whether an interrupted session has explicit node proof that no agent remains.
+func InterruptedSettled(s Session) bool {
+	return s.Status == StatusInterrupted && (s.State == StateOffline || s.RestartGone())
+}
+
 // BlocksPlannedSwitch uses the raw status. State can be absent before the
 // manager derives it. Any supplied state must also be conclusively quiet.
 func BlocksPlannedSwitch(s Session) bool {
@@ -28,8 +33,9 @@ func BlocksPlannedSwitch(s Session) bool {
 	case StatusIdle, StatusDone, StatusOffline:
 	case StatusInterrupted:
 		// The manager derives unknown from an interrupted row without an
-		// explicit offline state. A fresh node check must agree with it.
-		if s.State != StateOffline {
+		// explicit offline state. A fresh node check must agree with it unless
+		// the node explicitly proved no agent remains after the restart.
+		if !InterruptedSettled(s) {
 			return true
 		}
 	default:
@@ -37,6 +43,13 @@ func BlocksPlannedSwitch(s Session) bool {
 	}
 	switch s.State {
 	case "", StateIdle, StateUnread, StateOffline:
+	case StateUnknown:
+		// Manager decoration projects a restart-interrupted row (StatusInterrupted
+		// with empty node state) to StateUnknown for legacy client compatibility.
+		// Allow it only when the node explicitly attested RestartGone.
+		if !InterruptedSettled(s) {
+			return true
+		}
 	default:
 		return true
 	}

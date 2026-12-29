@@ -180,3 +180,43 @@ test("parseHubAddress supports schemeless host:port, inHub matches slashless sub
   }
 });
 
+test("parseHubAddress and externalBrowserURL reject port 0, bare fragments, and empty userinfo authority", () => {
+  for (const bad of [
+    "https://hub.example:0/",
+    "hub.example:0",
+    "https://hub.example/#",
+    "https://hub.example/persona#",
+    "https://@hub.example/",
+    "@hub.example",
+  ]) {
+    assert.throws(() => parseHubAddress(bad), bad);
+  }
+  assert.equal(externalBrowserURL("https://@example.com/a"), undefined);
+  assert.equal(externalBrowserURL("https://example.com:0/a"), undefined);
+});
+
+test("parseDeepLink accepts mixed-case non-special hosts and rejects bare fragments and empty authority markers", () => {
+  assert.deepEqual(parseDeepLink("persona://OPEN/inbox/i-1?manager=m2"), {
+    kind: "open",
+    url: "persona://OPEN/inbox/i-1?manager=m2",
+    route: "/inbox/i-1?manager=m2",
+  });
+  assert.equal(parseDeepLink("PERSONA://PAIR?token=temporary")?.kind, "pair-app");
+  assert.equal(parseDeepLink("JARVIS://LINK?url=https%3A%2F%2Fhub.example")?.kind, "pair-link");
+  assert.deepEqual(parseDeepLink("persona://TEMPLATE?template=default"), {
+    kind: "open",
+    url: "persona://TEMPLATE?template=default",
+    route: "/settings?tab=general&template=default",
+  });
+
+  for (const bad of [
+    "persona://open/inbox#",
+    "persona://pair?token=abc#",
+    "persona://link?url=https%3A%2F%2Fhub.example#",
+    "persona://@open/inbox",
+    "persona://open:/inbox",
+  ]) {
+    assert.equal(parseDeepLink(bad), undefined, bad);
+  }
+});
+

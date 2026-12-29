@@ -5,12 +5,15 @@ import { SecondaryMore } from './SecondaryPlacementActions';
 import {
   askHasExecutionOffer,
   ExecutionPermissionChoice,
+  ExecutionPermissionOffer,
+  formatPermissionGuidanceText,
   parseExecutionPermission,
   permissionBlockedReasonKey,
   permissionDescriptionKey,
   permissionModeKey,
   permissionSourceKey,
-  resolveExecutionChoice
+  resolveExecutionChoice,
+  unverifiedOfferCopy
 } from '../core/ExecutionPermission';
 import { LengthMetrics } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
@@ -1307,11 +1310,38 @@ export struct CoreTasksView {
   @Local private execOverrides: Record<string, string> = {};
   @Local private execAdjusting: Record<string, boolean> = {};
 
+  private execMachineLabel(id: string): string {
+    return id ? (this.model.machineName(id) || id) : '';
+  }
+
+  private execOffer(opt: TasksKernelAskOption): ExecutionPermissionOffer | null {
+    return parseExecutionPermission(opt.execution_permission);
+  }
+
   private execChoice(opt: TasksKernelAskOption): ExecutionPermissionChoice | null {
-    const offer = parseExecutionPermission(opt.execution_permission);
+    const offer = this.execOffer(opt);
     if (!offer) return null;
     const override = this.execOverrides[offer.revision] || '';
-    return resolveExecutionChoice(offer, offer.machine, override);
+    return resolveExecutionChoice(offer, this.execMachineLabel(offer.machine), override);
+  }
+
+  private execBlockedWhy(opt: TasksKernelAskOption): string {
+    const offer = this.execOffer(opt);
+    const choice = this.execChoice(opt);
+    if (!offer || !choice || !choice.isBlocked) return '';
+    if (choice.reason === 'unverified') {
+      const copy = unverifiedOfferCopy(offer);
+      return formatPermissionGuidanceText(tr(copy.why), this.execMachineLabel(offer.machine) || offer.machine, offer.launcher);
+    }
+    const key = permissionBlockedReasonKey(choice.reason);
+    return key ? tr(key) : '';
+  }
+
+  private execBlockedNext(opt: TasksKernelAskOption): string {
+    const offer = this.execOffer(opt);
+    const choice = this.execChoice(opt);
+    if (!offer || !choice || !choice.isBlocked || choice.reason !== 'unverified') return '';
+    return tr(unverifiedOfferCopy(offer).next);
   }
 
   private setExecOverride(revision: string, mode: string): void {
@@ -1739,6 +1769,7 @@ export struct CoreTasksView {
             void this.loadList(true);
           })
           .id('core_tasks.refresh')
+            .visibility(this.boardPlacement.visibility.get('core/tasks.board-refresh') !== 'hidden' ? Visibility.Visible : Visibility.None)
 
           if (this.canWriteTasks()) {
             Button({ type: ButtonType.Circle }) {
@@ -1751,6 +1782,7 @@ export struct CoreTasksView {
               this.composerOpen = true;
             })
             .id('core_tasks.add')
+            .visibility(this.boardPlacement.visibility.get('core/tasks.create') !== 'hidden' ? Visibility.Visible : Visibility.None)
           }
         }
       }
@@ -2263,12 +2295,23 @@ export struct CoreTasksView {
                             }, (m: string) => m)
                           }.width('100%')
                         }
-                        if (this.execChoice(opt)!.isBlocked && permissionBlockedReasonKey(this.execChoice(opt)!.reason)) {
-                          Text(tr(permissionBlockedReasonKey(this.execChoice(opt)!.reason)))
+                        if (this.execChoice(opt)!.isBlocked && this.execBlockedWhy(opt)) {
+                          Text(this.execBlockedWhy(opt))
                             .fontSize(Tokens.typeSize('caption', this.isCompact))
                             .minFontScale(Tokens.typeMinScale('caption'))
                             .maxFontScale(Tokens.typeMaxScale('caption'))
-                            .fontColor(Colors.danger).width('100%')
+                            .fontColor(this.execChoice(opt)!.reason === 'unverified' ? Colors.working : Colors.danger)
+                            .wordBreak(WordBreak.BREAK_WORD)
+                            .width('100%')
+                        }
+                        if (this.execChoice(opt)!.isBlocked && this.execBlockedNext(opt)) {
+                          Text(this.execBlockedNext(opt))
+                            .fontSize(Tokens.typeSize('caption', this.isCompact))
+                            .minFontScale(Tokens.typeMinScale('caption'))
+                            .maxFontScale(Tokens.typeMaxScale('caption'))
+                            .fontColor(Colors.secondary)
+                            .wordBreak(WordBreak.BREAK_WORD)
+                            .width('100%')
                         }
                         if (this.execChoice(opt)!.isBlocked && this.execChoice(opt)!.canFallbackToDefault) {
                           Button(tr('perm_use_default_once'), { type: ButtonType.Capsule })
@@ -2381,6 +2424,7 @@ export struct CoreTasksView {
                 .maxFontScale(Tokens.typeMaxScale('caption'))
                 .onClick(() => { this.openTaskLink(d.task.external_run?.url || '', d.task.manager); })
                 .id('core_tasks.detail.external_url')
+            .visibility(this.taskPlacement.visibility.get('core/tasks.external-run') !== 'hidden' ? Visibility.Visible : Visibility.None)
             }
           }
           .width('100%')
@@ -2512,6 +2556,7 @@ export struct CoreTasksView {
                 .enabled(!this.actionBusy)
                 .onClick(() => { this.openAddBlockerSheet(d); })
                 .id('core_tasks.detail.add_blocker')
+            .visibility(this.taskPlacement.visibility.get('core/tasks.add-gate') !== 'hidden' ? Visibility.Visible : Visibility.None)
             }
 
             Button(tr('core_tasks_mark_seen'), { type: ButtonType.Capsule })
@@ -2525,6 +2570,7 @@ export struct CoreTasksView {
               .enabled(!this.actionBusy)
               .onClick(() => { void this.markSeen(d); })
               .id('core_tasks.detail.seen')
+            .visibility(this.taskPlacement.visibility.get('core/tasks.mark-seen') !== 'hidden' ? Visibility.Visible : Visibility.None)
 
             if (d.task.start_error) {
               Button(tr('retry'), { type: ButtonType.Capsule })
@@ -2797,6 +2843,7 @@ export struct CoreTasksView {
             .enabled(!this.actionBusy)
             .onClick(() => { this.openAddBlockerSheet(d); })
             .id('core_tasks.detail.blockers.add')
+            .visibility(this.taskPlacement.visibility.get('core/tasks.add-gate') !== 'hidden' ? Visibility.Visible : Visibility.None)
         }
       }
       .width('100%')

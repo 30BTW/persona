@@ -11,7 +11,6 @@ struct RequestClientMetadataTests {
                 let metadata = RequestClientMetadata(platform: platform, surface: surface, version: "1.2.3+4")
                 #expect(metadata.value == "\(platform.rawValue)-\(surface.rawValue)/1.2.3+4")
                 #expect(metadata.headers[RequestClientMetadata.headerName] == metadata.value)
-                #expect(metadata.headers[LegacyNames.clientHeader] == metadata.value)
                 #expect(metadata.headers[RequestClientMetadata.clientProtocolHeader] == "3")
                 #expect(metadata.headers[RequestClientMetadata.minHubProtocolHeader] == "1")
                 #expect(metadata.headers[RequestClientMetadata.appBuildHeader] == "4")
@@ -52,7 +51,6 @@ struct RequestClientMetadataTests {
         metadata.apply(to: &request)
         for (key, value) in preserved { #expect(request.value(forHTTPHeaderField: key) == value) }
         #expect(request.value(forHTTPHeaderField: RequestClientMetadata.headerName) == metadata.value)
-        #expect(request.value(forHTTPHeaderField: LegacyNames.clientHeader) == metadata.value)
         #expect(request.value(forHTTPHeaderField: RequestClientMetadata.clientProtocolHeader) == "3")
         #expect(request.value(forHTTPHeaderField: RequestClientMetadata.minHubProtocolHeader) == "1")
         #expect(request.value(forHTTPHeaderField: RequestClientMetadata.appBuildHeader) == "42")
@@ -66,7 +64,6 @@ struct RequestClientMetadataTests {
         _ = try await client.todos()
         let request = try #require(hub.sent("GET", "/api/v1/todos").first)
         #expect(request.headers[RequestClientMetadata.headerName] == "ios-intent/1.2+9")
-        #expect(request.headers[LegacyNames.clientHeader] == "ios-intent/1.2+9")
         #expect(request.headers[RequestClientMetadata.clientProtocolHeader] == "3")
         #expect(request.headers[RequestClientMetadata.minHubProtocolHeader] == "1")
         #expect(request.headers[RequestClientMetadata.appBuildHeader] == "9")

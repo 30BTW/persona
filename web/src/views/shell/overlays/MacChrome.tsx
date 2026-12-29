@@ -5,12 +5,15 @@ import { appleG2Contour, appleG2ContourAt } from "../../../lib/mac-chrome";
 import { jumpHint, useBindings } from "../../../lib/shortcuts";
 import type { MacContourDriver } from "../../../lib/sidebar-transition";
 export type { MacContourDriver } from "../../../lib/sidebar-transition";
+import { useFixedPlacements } from "../../../lib/ui-placements-fixed";
 import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
+import { desktopChromePlacementBinding } from "./desktop-chrome-placements";
 import { CollapseButton, SIDEBAR_CONTROL } from "../navigation/SidebarRail";
 
 /** Controls parked inside the 44 px Apple G2 bay beside the macOS traffic lights across expanded, rail, and hidden sidebar states. */
 export function MacBayTools({ bay, onSearch }: { bay: "expanded" | "rail" | "hidden"; onSearch: () => void }) {
+  const placed = useFixedPlacements(desktopChromePlacementBinding);
   const bindings = useBindings();
   const collapsed = bay !== "expanded";
   return (
@@ -29,7 +32,7 @@ export function MacBayTools({ bay, onSearch }: { bay: "expanded" | "rail" | "hid
           toggleMaximized();
         } : undefined}
       />
-      <button
+      {placed["core/shell.desktop-search"] && <button
         type="button"
         onClick={onSearch}
         aria-label={t("sidebar.search_sessions")}
@@ -37,7 +40,7 @@ export function MacBayTools({ bay, onSearch }: { bay: "expanded" | "rail" | "hid
         className={cx(SIDEBAR_CONTROL, "size-7")}
       >
         <Icon name="search" size={15} stroke={1.8} />
-      </button>
+      </button>}
     </div>
   );
 }

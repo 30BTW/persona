@@ -35,6 +35,7 @@ private data class CachedSidebarNavigation(
     val sidebarOmitted: List<String> = emptyList(),
     val sidebarEnabled: List<String> = emptyList(),
     val pendingUpload: Boolean = false,
+    val locallyHidden: List<String> = emptyList(),
 )
 
 /**
@@ -71,6 +72,7 @@ class SidebarNavigationRepository(
                 prefs = if (editSeq.get() == 0L) cached.prefs else it.prefs,
                 sidebarOmitted = normalizedSidebarPageKeys(cached.sidebarOmitted),
                 sidebarEnabled = normalizedSidebarPageKeys(cached.sidebarEnabled),
+                locallyHidden = normalizedSidebarPageKeys(cached.locallyHidden),
             )
         }
     }
@@ -89,6 +91,10 @@ class SidebarNavigationRepository(
                         it.copy(
                             sidebarVisibilityAvailable = available,
                             sidebarVisibilityV2Available = availableV2,
+                            // A brief disconnect removes edit permissions, but is not a protocol change.
+                            legacySidebar = if (hello == null) it.legacySidebar else
+                                "navigation_sidebar_visibility_v1" in hello.features &&
+                                    "navigation_sidebar_visibility_v2" !in hello.features,
                         )
                     }
                 }
@@ -260,7 +266,10 @@ class SidebarNavigationRepository(
             val nextOmitted = if (enabled && !hasRemoteV1 && key in currentState.sidebarOmitted) {
                 currentState.sidebarOmitted.filterNot { it == key }
             } else null
-            acceptVisibility(sidebarOmitted = nextOmitted, sidebarEnabled = nextEnabled)
+            // On v1, removing a default page from an empty opt-in list cannot express a hide.
+            val hidden = if (enabled) currentState.locallyHidden - key
+                else normalizedSidebarPageKeys(currentState.locallyHidden + key)
+            acceptVisibility(sidebarOmitted = nextOmitted, sidebarEnabled = nextEnabled, locallyHidden = hidden)
             return@withLock true
         }
         val result = try {
@@ -296,7 +305,7 @@ class SidebarNavigationRepository(
         val canPutV2 = remoteApi != null && currentState.canEditEnabled && hello?.canEditSidebarVisibilityV2() == true
         val canPutV1 = remoteApi != null && currentState.canEditVisibility && hello?.canEditSidebarVisibility() == true
         if (!canPutV2 && !canPutV1) {
-            acceptVisibility(sidebarOmitted = emptyList(), sidebarEnabled = emptyList())
+            acceptVisibility(sidebarOmitted = emptyList(), sidebarEnabled = emptyList(), locallyHidden = emptyList())
             return@withLock true
         }
         val result = try {
@@ -313,7 +322,7 @@ class SidebarNavigationRepository(
             is NavigationSaveResult.Saved -> {
                 val nextOmitted = result.sidebarOmitted ?: if (canPutV1) emptyList() else currentState.sidebarOmitted
                 val nextEnabled = result.sidebarEnabled ?: emptyList()
-                acceptVisibility(sidebarOmitted = nextOmitted, sidebarEnabled = nextEnabled)
+                acceptVisibility(sidebarOmitted = nextOmitted, sidebarEnabled = nextEnabled, locallyHidden = emptyList())
                 true
             }
             NavigationSaveResult.ReadOnly -> {
@@ -335,6 +344,7 @@ class SidebarNavigationRepository(
     private suspend fun acceptVisibility(
         sidebarOmitted: List<String>? = null,
         sidebarEnabled: List<String>? = null,
+        locallyHidden: List<String> = state.value.locallyHidden,
     ) {
         val current = state.value
         val nextOmitted = sidebarOmitted ?: current.sidebarOmitted
@@ -344,8 +354,11 @@ class SidebarNavigationRepository(
             pending = pendingUpload || current.saving,
             sidebarOmitted = nextOmitted,
             sidebarEnabled = nextEnabled,
+            locallyHidden = locallyHidden,
         )
-        mutableState.update { it.copy(sidebarOmitted = nextOmitted, sidebarEnabled = nextEnabled) }
+        mutableState.update {
+            it.copy(sidebarOmitted = nextOmitted, sidebarEnabled = nextEnabled, locallyHidden = locallyHidden)
+        }
     }
 
     override fun clearError() {
@@ -471,8 +484,9 @@ class SidebarNavigationRepository(
         pending: Boolean,
         sidebarOmitted: List<String> = mutableState.value.sidebarOmitted,
         sidebarEnabled: List<String> = mutableState.value.sidebarEnabled,
+        locallyHidden: List<String> = mutableState.value.locallyHidden,
     ) {
-        snapshots.save(SNAPSHOT_KEY, CachedSidebarNavigation(prefs, sidebarOmitted, sidebarEnabled, pending))
+        snapshots.save(SNAPSHOT_KEY, CachedSidebarNavigation(prefs, sidebarOmitted, sidebarEnabled, pending, locallyHidden))
     }
 
     private companion object {

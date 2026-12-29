@@ -1,14 +1,19 @@
 package placement
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/admissionline"
+	"github.com/nwverse/persona/server/internal/assistant/loadadmit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"pgregory.net/rapid"
 )
 
 func i64(v int64) *int64     { return &v }
@@ -266,4 +271,535 @@ func TestBuildScopedRecommendationsRedactsAdmissionProcsCount(t *testing.T) {
 	if got := ResolveWorkingCount(nil, 0, false, intPtr(5), false); got == nil || *got != 5 {
 		t.Fatalf("ResolveWorkingCount(excludeSpaces=false, claudeProcs=5) = %v, want 5", got)
 	}
+}
+
+func adaptiveScore(t *testing.T, id string, totalGiB, availGiB int64, diskGiB int64, active, cores int, load1, swapFactor float64, osName string, freeSlots int) CandidateScore {
+	t.Helper()
+	s, ok := ScoreCandidate(id, availGiB*giB, i64(diskGiB*giB), active, f64(load1), cores)
+	if !ok {
+		t.Fatalf("unexpected invalid score for %s", id)
+	}
+	return s.WithFreeSlots(freeSlots).WithAdaptiveFacts(totalGiB*giB, swapFactor, osName)
+}
+
+func rankAdaptiveIDs(scores []CandidateScore, mode, workload string, cfg assistantwire.AdaptivePlacementConfig) []string {
+	cp := slices.Clone(scores)
+	SortRankedCandidates(cp, mode, workload, cfg, func(s *CandidateScore) *CandidateScore { return s })
+	out := make([]string, len(cp))
+	for i := range cp {
+		out[i] = cp[i].MachineID()
+	}
+	return out
+}
+
+func TestAdaptivePlacementHeterogeneousClusters(t *testing.T) {
+	zeroCfg := assistantwire.AdaptivePlacementConfig{Enabled: true}
+	modes := []string{admissionline.DynamicSlotsShadow, admissionline.DynamicSlotsOn}
+
+	// 1. Single-host clusters (8G Linux, 16G Linux, 48G Mac): never deadlocked across heavy, standard, light.
+	for _, host := range []struct {
+		name      string
+		osName    string
+		totalGiB  int64
+		availGiB  int64
+		freeSlots int
+	}{
+		{"single-8g", "linux", 8, 6, 1},
+		{"single-16g", "linux", 16, 12, 2},
+		{"single-48g-mac", "darwin", 48, 36, 4},
+	} {
+		for _, wl := range []string{loadadmit.WorkloadHeavy, loadadmit.WorkloadStandard, loadadmit.WorkloadLight} {
+			s := []CandidateScore{adaptiveScore(t, host.name, host.totalGiB, host.availGiB, 200, 0, 8, 0.5, 1.0, host.osName, host.freeSlots)}
+			ApplyAdaptiveScores(s, wl, zeroCfg)
+			if s[0].AdaptiveTier() != 0 {
+				t.Fatalf("%s (%s) adaptiveTier = %d, want 0", host.name, wl, s[0].AdaptiveTier())
+			}
+			for _, mode := range modes {
+				if got := rankAdaptiveIDs(s, mode, wl, zeroCfg); len(got) != 1 || got[0] != host.name {
+					t.Fatalf("%s (%s, %s) ranked = %v, want [%s]", host.name, wl, mode, got, host.name)
+				}
+			}
+		}
+	}
+
+	// 2. Heterogeneous clusters: 8G+16G, 16G+32G, 16G+64G, and 16G Linux + 48G Mac.
+	for _, cluster := range []struct {
+		name       string
+		smallID    string
+		smallOS    string
+		smallTotal int64
+		smallAvail int64
+		smallSlots int
+		largeID    string
+		largeOS    string
+		largeTotal int64
+		largeAvail int64
+		largeSlots int
+		largeLoad  float64
+	}{
+		{"8G+16G", "host-8g", "linux", 8, 6, 1, "host-16g", "linux", 16, 12, 2, 1.0},
+		{"16G+32G", "host-16g", "linux", 16, 11, 2, "host-32g", "linux", 32, 24, 3, 1.5},
+		{"16G+64G", "host-16g", "linux", 16, 12, 2, "host-64g", "linux", 64, 48, 5, 2.0},
+		{"16G-Linux+48G-Mac", "linux-16g", "linux", 16, 12, 2, "mac-48g", "darwin", 48, 36, 4, 9.6}, // 9.6/8 = 1.2 <= 1.5 macOS target
+	} {
+		t.Run(cluster.name, func(t *testing.T) {
+			small := adaptiveScore(t, cluster.smallID, cluster.smallTotal, cluster.smallAvail, 200, 0, 8, 0.4, 1.0, cluster.smallOS, cluster.smallSlots)
+			large := adaptiveScore(t, cluster.largeID, cluster.largeTotal, cluster.largeAvail, 200, 1, 8, cluster.largeLoad, 1.0, cluster.largeOS, cluster.largeSlots)
+			pair := []CandidateScore{small, large}
+
+			for _, mode := range modes {
+				// heavy prefers the larger roomy host even when it has 1 active agent.
+				if got := rankAdaptiveIDs(pair, mode, loadadmit.WorkloadHeavy, zeroCfg); got[0] != cluster.largeID {
+					t.Fatalf("%s heavy (%s) = %v, want %s first", cluster.name, mode, got, cluster.largeID)
+				}
+				// light prefers the healthy smaller host, preserving the larger host's headroom.
+				if got := rankAdaptiveIDs(pair, mode, loadadmit.WorkloadLight, zeroCfg); got[0] != cluster.smallID {
+					t.Fatalf("%s light (%s) = %v, want %s first", cluster.name, mode, got, cluster.smallID)
+				}
+				// standard matches exact disabled/legacy ordering.
+				stdOn := rankAdaptiveIDs(pair, mode, loadadmit.WorkloadStandard, zeroCfg)
+				stdOff := rankAdaptiveIDs(pair, mode, loadadmit.WorkloadStandard, assistantwire.AdaptivePlacementConfig{})
+				if !slices.Equal(stdOn, stdOff) {
+					t.Fatalf("%s standard (%s) changed legacy order: on=%v off=%v", cluster.name, mode, stdOn, stdOff)
+				}
+			}
+
+			// When large host is pressured (high load / swap / 0 free slots), heavy falls back cleanly to healthy small host.
+			largeBusy := adaptiveScore(t, cluster.largeID, cluster.largeTotal, cluster.largeAvail, 200, 2, 8, 16.0, 0.6, cluster.largeOS, 0)
+			for _, mode := range modes {
+				if got := rankAdaptiveIDs([]CandidateScore{largeBusy, small}, mode, loadadmit.WorkloadHeavy, zeroCfg); got[0] != cluster.smallID {
+					t.Fatalf("%s heavy fallback (%s) = %v, want healthy %s first", cluster.name, mode, got, cluster.smallID)
+				}
+			}
+
+			// When small host is pressured (memory < 1/3 total, high load, swap pressure, or saturated ratio),
+			// light falls back cleanly to the healthy large host.
+			pressuredSmalls := []struct {
+				reason string
+				cand   CandidateScore
+			}{
+				{"low_memory_ratio", adaptiveScore(t, cluster.smallID, cluster.smallTotal, cluster.smallTotal/4, 200, 0, 8, 0.4, 1.0, cluster.smallOS, cluster.smallSlots)},
+				{"high_load", adaptiveScore(t, cluster.smallID, cluster.smallTotal, cluster.smallAvail, 200, 0, 8, 12.0, 1.0, cluster.smallOS, cluster.smallSlots)},
+				{"swap_pressure", adaptiveScore(t, cluster.smallID, cluster.smallTotal, cluster.smallAvail, 200, 0, 8, 0.4, 0.7, cluster.smallOS, cluster.smallSlots)},
+				{"saturated_ratio", adaptiveScore(t, cluster.smallID, cluster.smallTotal, cluster.smallAvail, 200, 20, 8, 0.4, 1.0, cluster.smallOS, cluster.smallSlots)},
+				{"zero_slots", adaptiveScore(t, cluster.smallID, cluster.smallTotal, cluster.smallAvail, 200, 0, 8, 0.4, 1.0, cluster.smallOS, 0)},
+			}
+			for _, p := range pressuredSmalls {
+				for _, mode := range modes {
+					if got := rankAdaptiveIDs([]CandidateScore{p.cand, large}, mode, loadadmit.WorkloadLight, zeroCfg); got[0] != cluster.largeID {
+						t.Fatalf("%s light fallback on %s (%s) = %v, want %s first", cluster.name, p.reason, mode, got, cluster.largeID)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestAdaptivePlacementOverridesBoundariesAndDisabledCompat(t *testing.T) {
+	cfg := assistantwire.AdaptivePlacementConfig{
+		Enabled:                  true,
+		HeavyMinTotalBytes:       16 * giB,
+		HeavyPreferredTotalBytes: 32 * giB,
+	}
+
+	// 1. 1-byte boundary on explicit heavy_preferred_total_bytes even when fleet RAM difference is < 25%.
+	belowPref, ok := ScoreCandidate("below-pref", 16*giB, i64(200*giB), 0, f64(0.2), 8)
+	if !ok {
+		t.Fatal("expected valid candidate score")
+	}
+	belowPref = belowPref.WithFreeSlots(2).WithTotalMemory(32*giB - 1)
+	exactPref, _ := ScoreCandidate("exact-pref", 14*giB, i64(200*giB), 1, f64(0.5), 8)
+	exactPref = exactPref.WithFreeSlots(2).WithTotalMemory(32 * giB)
+	gotBoundary := rankAdaptiveIDs([]CandidateScore{belowPref, exactPref}, admissionline.DynamicSlotsShadow, loadadmit.WorkloadHeavy, cfg)
+	if gotBoundary[0] != "exact-pref" {
+		t.Fatalf("explicit preferred_total 1-byte boundary order = %v, want exact-pref first", gotBoundary)
+	}
+
+	// 2. Switch disabled keeps 100% identical legacy order across all workloads.
+	hNext, sNext := BuildHeadroomAndScore("tier-next", 14*giB, 16*giB, i64(200*giB), i64(500*giB), "/", intPtr(0), 0, 8, f64(0.2))
+	hPref, sPref := BuildHeadroomAndScore("tier-pref", 12*giB, 32*giB, i64(200*giB), i64(500*giB), "/", intPtr(2), 0, 8, f64(1.0))
+	disabledCfg := cfg
+	disabledCfg.Enabled = false
+	for _, wl := range []string{"", loadadmit.WorkloadLight, loadadmit.WorkloadStandard, loadadmit.WorkloadHeavy} {
+		inputs := []RecommendationInput{
+			NewRecommendationInput("tier-pref", "Pref", false, hPref, sPref, nil),
+			NewRecommendationInput("tier-next", "Next", false, hNext, sNext, nil),
+		}
+		ApplyAdaptiveRecommendationInputs(inputs, wl, disabledCfg)
+		recsOff := BuildRecommendations(inputs, i18n.En)
+		if recsOff[0].MachineID != "tier-next" || recsOff[1].MachineID != "tier-pref" {
+			t.Fatalf("disabled switch altered legacy order for %q: %+v", wl, recsOff)
+		}
+	}
+
+	// 3. Preserve disk headroom tier (#1) and #36235 capability manifest match (#2) ahead of adaptive tier (#3)
+	// for both heavy and light workloads.
+	for _, wl := range []string{loadadmit.WorkloadHeavy, loadadmit.WorkloadLight} {
+		lowDiskBig := adaptiveScore(t, "low-disk-big", 64, 32, 6, 0, 8, 0.1, 1.0, "linux", 4)
+		healthySmall := adaptiveScore(t, "healthy-small", 16, 12, 200, 0, 8, 0.5, 1.0, "linux", 2)
+		if got := rankAdaptiveIDs([]CandidateScore{lowDiskBig, healthySmall}, admissionline.DynamicSlotsOn, wl, cfg); got[0] != "healthy-small" {
+			t.Fatalf("disk tier must outrank adaptive tier for %s: got %v", wl, got)
+		}
+
+		// Manifest-matched host must outrank unmatched host even when unmatched host is in preferred adaptive tier.
+		matchedSmall := adaptiveScore(t, "matched-small", 16, 12, 200, 0, 8, 0.5, 1.0, "linux", 2).WithManifestMatch(true)
+		unmatchedBig := adaptiveScore(t, "unmatched-big", 64, 48, 200, 0, 8, 0.1, 1.0, "linux", 4)
+		if got := rankAdaptiveIDs([]CandidateScore{unmatchedBig, matchedSmall}, admissionline.DynamicSlotsOn, wl, cfg); got[0] != "matched-small" {
+			t.Fatalf("manifest match (#36235) must outrank adaptive tier for %s: got %v", wl, got)
+		}
+		matchedBig := adaptiveScore(t, "matched-big", 64, 48, 200, 0, 8, 0.1, 1.0, "linux", 4).WithManifestMatch(true)
+		unmatchedSmall := adaptiveScore(t, "unmatched-small", 16, 12, 200, 0, 8, 0.1, 1.0, "linux", 2)
+		if got := rankAdaptiveIDs([]CandidateScore{unmatchedSmall, matchedBig}, admissionline.DynamicSlotsShadow, wl, cfg); got[0] != "matched-big" {
+			t.Fatalf("manifest match (#36235) must outrank light small-host preference for %s: got %v", wl, got)
+		}
+	}
+
+	// 4. Fallback: when preferred host is excluded for current headroom, eligible next-tier host wins.
+	inputsFallback := []RecommendationInput{
+		NewRecommendationInput("tier-pref", "Pref", false, hPref, nil, []Hit{NewHit(loadadmit.MemoryReserveKey, i18n.Args{
+			"available": "7.0 GiB", "limit": "2.0 GiB", "reserved": "0 B", "budget": "8.0 GiB",
+		})}),
+		NewRecommendationInput("tier-next", "Next", false, hNext, sNext, nil),
+	}
+	ApplyAdaptiveRecommendationInputs(inputsFallback, loadadmit.WorkloadHeavy, cfg)
+	recsFallback := BuildRecommendations(inputsFallback, i18n.En)
+	if !recsFallback[0].Eligible || recsFallback[0].MachineID != "tier-next" {
+		t.Fatalf("fallback must select next tier when preferred tier lacks headroom: %+v", recsFallback)
+	}
+	if recsFallback[1].Eligible || recsFallback[1].MachineID != "tier-pref" || recsFallback[1].Exclusions[0].Key != loadadmit.MemoryReserveKey {
+		t.Fatalf("excluded preferred host = %+v, want %s", recsFallback[1], loadadmit.MemoryReserveKey)
+	}
+}
+
+func TestBuildDispatchRecommendationsAdaptiveWhitelistAndStaleSample(t *testing.T) {
+	zeroCfg := assistantwire.AdaptivePlacementConfig{Enabled: true}
+	minCfg := assistantwire.AdaptivePlacementConfig{
+		Enabled:                  true,
+		HeavyMinTotalBytes:       24 * giB,
+		HeavyPreferredTotalBytes: 48 * giB,
+	}
+	snaps := []ResourceSnapshot{
+		dispatchSnapshot("small-host", false, "online", "linux", "amd64"),
+		dispatchSnapshot("mid-host", false, "online", "linux", "amd64"),
+		dispatchSnapshot("big-host", false, "online", "linux", "amd64"),
+		dispatchSnapshot("stale-host", false, "online", "linux", "amd64"),
+	}
+
+	makeReview := func(bigAvail int64, cfg assistantwire.AdaptivePlacementConfig, workload string) ResourceReviewFunc {
+		return func(id string, _ *int, _ bool) ResourceReview {
+			switch id {
+			case "stale-host":
+				return NewResourceReview(nil, nil, []Hit{NewHit("assistant-tasks.admission_stale", nil)})
+			case "small-host":
+				h, s := BuildHeadroomAndScore(id, 12*giB, 24*giB-1, i64(200*giB), i64(500*giB), "/", intPtr(0), 0, 8, f64(0.2))
+				return NewResourceReview(h, s, nil)
+			case "mid-host":
+				h, s := BuildHeadroomAndScore(id, 16*giB, 24*giB, i64(200*giB), i64(500*giB), "/", intPtr(0), 0, 8, f64(0.3))
+				return NewResourceReview(h, s, nil)
+			case "big-host":
+				h, s := BuildHeadroomAndScore(id, bigAvail, 64*giB, i64(200*giB), i64(500*giB), "/", intPtr(2), 0, 16, f64(1.0))
+				pol := loadadmit.NewMemoryPolicy(2*giB, workload, nil, 0, 0).WithAdaptivePlacement(cfg)
+				facts, _ := loadadmit.AssembleResourceFacts("linux", 16, &proto.MetricSample{MemTotal: 64 * giB, MemUsed: 64*giB - bigAvail}, i64(200*giB), i64(500*giB), "/")
+				vs := loadadmit.CoreViolations(facts, 2*giB, 20, 4.0, 80.0, 0, 2, true, pol)
+				if len(vs) > 0 {
+					var hits []Hit
+					for _, v := range vs {
+						hits = append(hits, NewHit(v.Key(), v.Args()))
+					}
+					return NewResourceReview(h, nil, hits)
+				}
+				return NewResourceReview(h, s, nil)
+			default:
+				return NewResourceReview(nil, nil, []Hit{NewHit("no_resources", nil)})
+			}
+		}
+	}
+
+	// 1. Zero-config adaptive placement: heavy picks big-host (64 GiB); light picks healthy smaller host (mid-host,
+	// preserving big-host headroom); stale-host keeps exact admission_stale.
+	hooksZero := dispatchHooks().WithAdaptivePlacement(zeroCfg)
+	respHeavyZero := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{Workload: "heavy"}, i18n.En, false, makeReview(24*giB, zeroCfg, "heavy"), hooksZero)
+	if respHeavyZero.AutoMachineID != "big-host" {
+		t.Fatalf("zero-config adaptive heavy auto = %q, want big-host (%+v)", respHeavyZero.AutoMachineID, respHeavyZero)
+	}
+	respLightZero := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{Workload: "light"}, i18n.En, false, makeReview(48*giB, zeroCfg, "light"), hooksZero)
+	if respLightZero.AutoMachineID == "big-host" || respLightZero.AutoMachineID == "" {
+		t.Fatalf("zero-config adaptive light auto = %q, want healthy non-large host (%+v)", respLightZero.AutoMachineID, respLightZero)
+	}
+	staleRec := dispatchRec(t, respHeavyZero, "stale-host")
+	if staleRec.Eligible || len(staleRec.Exclusions) != 1 || staleRec.Exclusions[0].Key != "assistant-tasks.admission_stale" {
+		t.Fatalf("stale-host must keep exact admission_stale exclusion: %+v", staleRec)
+	}
+
+	// 2. Explicit min_total_bytes 1-byte boundary + proportional heavy headroom 1-byte boundary (2 GiB floor + 8 GiB = 10 GiB).
+	hooksMin := dispatchHooks().WithAdaptivePlacement(minCfg)
+	respMin := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{Workload: "heavy"}, i18n.En, false, makeReview(10*giB, minCfg, "heavy"), hooksMin)
+	if respMin.AutoMachineID != "big-host" {
+		t.Fatalf("heavy at exact 10 GiB headroom auto = %q, want big-host (%+v)", respMin.AutoMachineID, respMin)
+	}
+	dispatchExclusion(t, dispatchRec(t, respMin, "small-host"), loadadmit.MemoryTotalKey)
+
+	respFallback := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{Workload: "heavy"}, i18n.En, false, makeReview(10*giB-1, minCfg, "heavy"), hooksMin)
+	if respFallback.AutoMachineID != "mid-host" {
+		t.Fatalf("fallback heavy auto = %q, want mid-host (%+v)", respFallback.AutoMachineID, respFallback)
+	}
+	dispatchExclusion(t, dispatchRec(t, respFallback, "big-host"), loadadmit.MemoryReserveKey)
+	dispatchExclusion(t, dispatchRec(t, respFallback, "small-host"), loadadmit.MemoryTotalKey)
+
+	// 3. Explicit candidate_machines whitelist MUST NOT bypass admission or downgrade heavy to standard.
+	respWhitelist := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{
+		Workload:          "heavy",
+		CandidateMachines: []string{"small-host", "stale-host", "big-host"},
+	}, i18n.En, false, makeReview(10*giB-1, minCfg, "heavy"), hooksMin)
+	if respWhitelist.AutoMachineID != "" {
+		t.Fatalf("candidate_machines must not bypass admission or downgrade heavy: got %+v", respWhitelist)
+	}
+	dispatchExclusion(t, dispatchRec(t, respWhitelist, "small-host"), loadadmit.MemoryTotalKey)
+	dispatchExclusion(t, dispatchRec(t, respWhitelist, "big-host"), loadadmit.MemoryReserveKey)
+	dispatchExclusion(t, dispatchRec(t, respWhitelist, "stale-host"), "assistant-tasks.admission_stale")
+	dispatchExclusion(t, dispatchRec(t, respWhitelist, "mid-host"), "not_candidate")
+
+	// 4. Switch disabled keeps exact legacy ordering and allows small-host without heavy total-memory rejection.
+	disabled := minCfg
+	disabled.Enabled = false
+	hooksOff := dispatchHooks().WithAdaptivePlacement(disabled)
+	respOff := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{Workload: "heavy"}, i18n.En, false, makeReview(24*giB, disabled, "heavy"), hooksOff)
+	if respOff.AutoMachineID != "mid-host" {
+		t.Fatalf("disabled switch auto = %q, want legacy mid-host (%+v)", respOff.AutoMachineID, respOff)
+	}
+	if !dispatchRec(t, respOff, "small-host").Eligible {
+		t.Fatalf("disabled switch must not apply heavy_min_total_bytes to small-host: %+v", dispatchRec(t, respOff, "small-host"))
+	}
+}
+
+func TestRapidAdaptiveRankingPermutationInvariant(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		n := rapid.IntRange(2, 10).Draw(rt, "n")
+		workloads := []string{loadadmit.WorkloadLight, loadadmit.WorkloadStandard, loadadmit.WorkloadHeavy}
+		workload := workloads[rapid.IntRange(0, len(workloads)-1).Draw(rt, "workload")]
+		modes := []string{admissionline.DynamicSlotsShadow, admissionline.DynamicSlotsOn}
+		mode := modes[rapid.IntRange(0, len(modes)-1).Draw(rt, "mode")]
+
+		var minTotal, prefTotal, minHeadroom int64
+		if rapid.Bool().Draw(rt, "has_min_total") {
+			minTotal = rapid.Int64Range(1*giB, 32*giB).Draw(rt, "min_total")
+		}
+		if rapid.Bool().Draw(rt, "has_pref") {
+			prefTotal = rapid.Int64Range(minTotal, max(minTotal, 64*giB)).Draw(rt, "pref_total")
+		}
+		if rapid.Bool().Draw(rt, "has_headroom") {
+			minHeadroom = rapid.Int64Range(1*giB, 12*giB).Draw(rt, "min_headroom")
+		}
+		cfg := assistantwire.AdaptivePlacementConfig{
+			Enabled:                  rapid.Bool().Draw(rt, "enabled"),
+			HeavyMinTotalBytes:       minTotal,
+			HeavyPreferredTotalBytes: prefTotal,
+			HeavyMinHeadroomBytes:    minHeadroom,
+		}
+
+		baseScores := make([]CandidateScore, 0, n)
+		recInputs := make([]RecommendationInput, 0, n)
+		osChoices := []string{"linux", "darwin"}
+		for i := range n {
+			id := fmt.Sprintf("node-%02d", i)
+			memTotal := rapid.Int64Range(8*giB, 128*giB).Draw(rt, fmt.Sprintf("total_%d", i))
+			avail := rapid.Int64Range(1*giB, memTotal).Draw(rt, fmt.Sprintf("avail_%d", i))
+			var diskFree *int64
+			if rapid.Bool().Draw(rt, fmt.Sprintf("has_disk_%d", i)) {
+				df := rapid.Int64Range(1*giB, 500*giB).Draw(rt, fmt.Sprintf("disk_%d", i))
+				diskFree = &df
+			}
+			active := rapid.IntRange(0, 12).Draw(rt, fmt.Sprintf("active_%d", i))
+			cores := rapid.IntRange(2, 64).Draw(rt, fmt.Sprintf("cores_%d", i))
+			load := rapid.Float64Range(0, float64(cores)*2).Draw(rt, fmt.Sprintf("load_%d", i))
+			freeSlots := rapid.IntRange(0, 16).Draw(rt, fmt.Sprintf("slots_%d", i))
+			swapFactor := rapid.Float64Range(0, 1).Draw(rt, fmt.Sprintf("swap_%d", i))
+			osName := osChoices[rapid.IntRange(0, 1).Draw(rt, fmt.Sprintf("os_%d", i))]
+			manifestOK := rapid.Bool().Draw(rt, fmt.Sprintf("manifest_%d", i))
+
+			base, ok := ScoreCandidate(id, avail, diskFree, active, &load, cores)
+			if !ok {
+				rt.Fatalf("unexpected invalid score for %s", id)
+			}
+			base = base.WithFreeSlots(freeSlots).WithAdaptiveFacts(memTotal, swapFactor, osName).WithManifestMatch(manifestOK)
+			baseScores = append(baseScores, base)
+
+			h := &assistantwire.MachinePlacementHeadroom{
+				MemoryAvailableBytes: &avail,
+				MemoryTotalBytes:     &memTotal,
+				DiskFreeBytes:        diskFree,
+			}
+			cp := base
+			recInputs = append(recInputs, NewRecommendationInput(id, id, i == 0, h, &cp, nil))
+		}
+
+		// Score original and verify strict weak ordering (reflexivity, antisymmetry, transitivity).
+		scoredOrig := slices.Clone(baseScores)
+		ApplyAdaptiveScores(scoredOrig, workload, cfg)
+		for i := range scoredOrig {
+			if CompareScoresForMode(mode, scoredOrig[i], scoredOrig[i]) != 0 {
+				rt.Fatalf("non-reflexive comparison for %+v", scoredOrig[i])
+			}
+			for j := i + 1; j < len(scoredOrig); j++ {
+				ab := CompareScoresForMode(mode, scoredOrig[i], scoredOrig[j])
+				ba := CompareScoresForMode(mode, scoredOrig[j], scoredOrig[i])
+				if ab != -ba {
+					rt.Fatalf("antisymmetry violated: cmp(%s,%s)=%d cmp(%s,%s)=%d",
+						scoredOrig[i].MachineID(), scoredOrig[j].MachineID(), ab, scoredOrig[j].MachineID(), scoredOrig[i].MachineID(), ba)
+				}
+				for k := j + 1; k < len(scoredOrig); k++ {
+					bc := CompareScoresForMode(mode, scoredOrig[j], scoredOrig[k])
+					ac := CompareScoresForMode(mode, scoredOrig[i], scoredOrig[k])
+					if ab < 0 && bc < 0 && ac >= 0 {
+						rt.Fatalf("transitivity violated for (%s,%s,%s)", scoredOrig[i].MachineID(), scoredOrig[j].MachineID(), scoredOrig[k].MachineID())
+					}
+					if ab > 0 && bc > 0 && ac <= 0 {
+						rt.Fatalf("reverse transitivity violated for (%s,%s,%s)", scoredOrig[i].MachineID(), scoredOrig[j].MachineID(), scoredOrig[k].MachineID())
+					}
+				}
+			}
+		}
+
+		// Permute raw inputs with Fisher-Yates BEFORE adaptive scoring and assert identical sorted order.
+		permBase := slices.Clone(baseScores)
+		permRecs := slices.Clone(recInputs)
+		for i := len(permBase) - 1; i > 0; i-- {
+			j := rapid.IntRange(0, i).Draw(rt, fmt.Sprintf("swap_%d", i))
+			permBase[i], permBase[j] = permBase[j], permBase[i]
+			permRecs[i], permRecs[j] = permRecs[j], permRecs[i]
+		}
+
+		sortedOrig := slices.Clone(baseScores)
+		SortRankedCandidates(sortedOrig, mode, workload, cfg, func(s *CandidateScore) *CandidateScore { return s })
+		SortRankedCandidates(permBase, mode, workload, cfg, func(s *CandidateScore) *CandidateScore { return s })
+		for i := range sortedOrig {
+			if sortedOrig[i].MachineID() != permBase[i].MachineID() {
+				rt.Fatalf("permutation changed sorted order at %d: orig=%s perm=%s", i, sortedOrig[i].MachineID(), permBase[i].MachineID())
+			}
+		}
+
+		recsInA := slices.Clone(recInputs)
+		recsInB := slices.Clone(permRecs)
+		ApplyAdaptiveRecommendationInputs(recsInA, workload, cfg)
+		ApplyAdaptiveRecommendationInputs(recsInB, workload, cfg)
+		recsA := BuildRecommendations(recsInA, i18n.En)
+		recsB := BuildRecommendations(recsInB, i18n.En)
+		for i := range recsA {
+			if recsA[i].MachineID != recsB[i].MachineID {
+				rt.Fatalf("permutation changed BuildRecommendations order at %d: %s vs %s", i, recsA[i].MachineID, recsB[i].MachineID)
+			}
+		}
+
+		// When disabled or standard workload, order must match exact legacy ranking.
+		if !cfg.Enabled || workload == loadadmit.WorkloadStandard {
+			legacy := slices.Clone(baseScores)
+			slices.SortFunc(legacy, func(a, b CandidateScore) int { return CompareScoresForMode(mode, a, b) })
+			for i := range sortedOrig {
+				if sortedOrig[i].MachineID() != legacy[i].MachineID() {
+					rt.Fatalf("disabled/standard adaptive placement altered legacy ranking at %d: got=%s want=%s",
+						i, sortedOrig[i].MachineID(), legacy[i].MachineID())
+				}
+			}
+		}
+	})
+}
+
+func TestRapidAdaptiveLightPreservesLargeHostHeadroom(t *testing.T) {
+	zeroCfg := assistantwire.AdaptivePlacementConfig{Enabled: true}
+	modes := []string{admissionline.DynamicSlotsShadow, admissionline.DynamicSlotsOn}
+	osChoices := []string{"linux", "darwin"}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		mode := modes[rapid.IntRange(0, len(modes)-1).Draw(rt, "mode")]
+		manifestMatched := rapid.Bool().Draw(rt, "manifest_matched")
+		// Build a guaranteed heterogeneous fleet: minTotal in [8..32] GiB, maxTotal >= 2*minTotal.
+		minTotal := rapid.Int64Range(8*giB, 32*giB).Draw(rt, "min_total")
+		maxTotal := rapid.Int64Range(minTotal*2, 128*giB).Draw(rt, "max_total")
+		upperThreshold := minTotal + (maxTotal-minTotal)/2
+
+		nSmall := rapid.IntRange(1, 4).Draw(rt, "n_small")
+		nLarge := rapid.IntRange(1, 4).Draw(rt, "n_large")
+		allSmallPressured := rapid.Bool().Draw(rt, "all_small_pressured")
+
+		scores := make([]CandidateScore, 0, nSmall+nLarge)
+		healthySmallIDs := map[string]bool{}
+		healthyLargeIDs := map[string]bool{}
+
+		for i := range nSmall {
+			id := fmt.Sprintf("small-%02d", i)
+			tot := minTotal
+			if i > 0 && upperThreshold-1 > minTotal {
+				tot = rapid.Int64Range(minTotal, upperThreshold-1).Draw(rt, fmt.Sprintf("small_tot_%d", i))
+			}
+			osName := osChoices[rapid.IntRange(0, 1).Draw(rt, fmt.Sprintf("small_os_%d", i))]
+			cores := rapid.IntRange(4, 16).Draw(rt, fmt.Sprintf("small_cores_%d", i))
+			disk := int64(200 * giB)
+			healthy := !allSmallPressured && (i == 0 || rapid.Bool().Draw(rt, fmt.Sprintf("small_healthy_%d", i)))
+			var avail int64
+			var active, freeSlots int
+			var load1, swapFactor float64
+			if healthy {
+				minHealthyAvail := tot/3 + 1
+				avail = rapid.Int64Range(minHealthyAvail, tot).Draw(rt, fmt.Sprintf("small_avail_%d", i))
+				active = 0
+				freeSlots = rapid.IntRange(1, 4).Draw(rt, fmt.Sprintf("small_slots_%d", i))
+				load1 = rapid.Float64Range(0, float64(cores)*0.8).Draw(rt, fmt.Sprintf("small_load_%d", i))
+				swapFactor = 1.0
+				healthySmallIDs[id] = true
+			} else {
+				// Inject at least one concrete pressure condition.
+				avail = rapid.Int64Range(1*giB, max(1*giB, tot/4)).Draw(rt, fmt.Sprintf("small_low_avail_%d", i))
+				active = rapid.IntRange(0, 8).Draw(rt, fmt.Sprintf("small_act_%d", i))
+				freeSlots = rapid.IntRange(0, 2).Draw(rt, fmt.Sprintf("small_pslots_%d", i))
+				load1 = rapid.Float64Range(0, float64(cores)*2).Draw(rt, fmt.Sprintf("small_pload_%d", i))
+				swapFactor = rapid.Float64Range(0.2, 0.9).Draw(rt, fmt.Sprintf("small_pswap_%d", i))
+			}
+			s, ok := ScoreCandidate(id, avail, &disk, active, &load1, cores)
+			if !ok {
+				rt.Fatalf("invalid small score for %s", id)
+			}
+			scores = append(scores, s.WithFreeSlots(freeSlots).WithAdaptiveFacts(tot, swapFactor, osName).WithManifestMatch(manifestMatched))
+		}
+
+		for i := range nLarge {
+			id := fmt.Sprintf("large-%02d", i)
+			tot := maxTotal
+			if i > 0 && maxTotal > upperThreshold {
+				tot = rapid.Int64Range(upperThreshold, maxTotal).Draw(rt, fmt.Sprintf("large_tot_%d", i))
+			}
+			osName := osChoices[rapid.IntRange(0, 1).Draw(rt, fmt.Sprintf("large_os_%d", i))]
+			cores := rapid.IntRange(8, 64).Draw(rt, fmt.Sprintf("large_cores_%d", i))
+			disk := int64(500 * giB)
+			// At least large-0 is guaranteed healthy and roomy so fallback always has a valid large host.
+			avail := rapid.Int64Range(tot/2, tot).Draw(rt, fmt.Sprintf("large_avail_%d", i))
+			freeSlots := rapid.IntRange(2, 16).Draw(rt, fmt.Sprintf("large_slots_%d", i))
+			load1 := rapid.Float64Range(0, float64(cores)*0.5).Draw(rt, fmt.Sprintf("large_load_%d", i))
+			s, ok := ScoreCandidate(id, avail, &disk, 0, &load1, cores)
+			if !ok {
+				rt.Fatalf("invalid large score for %s", id)
+			}
+			healthyLargeIDs[id] = true
+			scores = append(scores, s.WithFreeSlots(freeSlots).WithAdaptiveFacts(tot, 1.0, osName).WithManifestMatch(manifestMatched))
+		}
+
+		// Shuffle candidate order before sorting to verify order independence simultaneously.
+		for i := len(scores) - 1; i > 0; i-- {
+			j := rapid.IntRange(0, i).Draw(rt, fmt.Sprintf("perm_%d", i))
+			scores[i], scores[j] = scores[j], scores[i]
+		}
+
+		SortRankedCandidates(scores, mode, loadadmit.WorkloadLight, zeroCfg, func(s *CandidateScore) *CandidateScore { return s })
+		winner := scores[0].MachineID()
+		if len(healthySmallIDs) > 0 {
+			if !healthySmallIDs[winner] {
+				rt.Fatalf("light workload (%s) picked %s instead of preserving large host headroom via healthy small host (winner=%+v)",
+					mode, winner, scores[0])
+			}
+		} else {
+			if !healthyLargeIDs[winner] {
+				rt.Fatalf("light workload (%s) failed to fall back to healthy large host when all small hosts pressured: winner=%+v",
+					mode, scores[0])
+			}
+		}
+	})
 }

@@ -4,10 +4,10 @@
    server/internal/assistant/supervisequeue:
 
      hold.go        Hold.Defer / Release / Pending / Due / Notable / InTurn
-     relay_policy.go HoldForSessionAt gate, PickRelayIndex selection
+     relay_policy.go HoldForSessionAt gate, relay.Pick selection
      hold_timer.go  HoldTimers / HoldCallbacks schedule, fire, stale, close
      queue_order.go InsertQueued / OrderQueued stable priority ordering
-     drain_turns.go DrainTurns Begin / Settling / Observe / End / Remaining
+     relay.Occupancy Begin / Settling / Observe / TurnEnded / TurnWait
      held_back.go   HeldBack Add / Take conservation
      parked_queue.go IdleParkedRuntimeQueue, SelectForParkedRuntimeQueue,
                     ParkedDeliveryQueuedRecheckWait
@@ -46,7 +46,7 @@ VARIABLES
   everClosed, staleDrained,
   (* queue: queue_order.go *)
   queueSeq, pinHead, pinnedHeadId, queueReorders,
-  (* drain: drain_turns.go and held_back.go *)
+  (* drain: relay/turns.go and held_back.go *)
   drainPhase, drainRetry, settling, drainStarted, drainWaitSettled,
   drainRegressed, drainSettlingExpired,
   heldBackState, heldBackIssued, heldBackReturned,
@@ -54,7 +54,7 @@ VARIABLES
   parkedMode, parkedPickKind, parkedIndex, parkedWaitStep, parkedDone,
   sessionStatus, starting, queueSendNow, waitingQueued, parkedSession,
   lookGap, maxWait, recheckWait,
-  (* select: relay_policy.go PickRelayIndex *)
+  (* select: relay/pick.go Pick *)
   selectMode, selectDone, selectIdx, selectWait,
   (* delivered: delivered.go *)
   deliveredState, deliveredAged, deliveredPruned, deliveredLiveK1,
@@ -700,7 +700,7 @@ QueueReorder ==
     /\ FramesExceptQueue
 
 (* ---------------------------------------------------------------------------
-   Drain component (drain_turns.go and held_back.go)
+   Drain component (relay/turns.go and held_back.go)
    --------------------------------------------------------------------------- *)
 
 DrainBegin ==
@@ -878,7 +878,7 @@ SelectParkedIndex ==
   /\ FramesExceptParked
 
 (* ---------------------------------------------------------------------------
-   Select component (PickRelayIndex in relay_policy.go)
+   Select component (Pick in relay/pick.go)
    --------------------------------------------------------------------------- *)
 
 PickRelay ==

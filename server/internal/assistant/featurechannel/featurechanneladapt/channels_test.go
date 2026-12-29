@@ -38,8 +38,8 @@ func TestChannelsListsTheFeaturesTheManagerDecides(t *testing.T) {
 		if d.Stage == "stable" && !d.Effective {
 			t.Errorf("%s %+v, want a stable feature that stable turns on", d.Feature, d)
 		}
-		// removed features (terminal_webgl graduated, todo_detail_layout withdrawn #36568, sidebar_derived_nav graduated #41320) are not listed
-		if slices.Contains([]string{"tasks_kernel", "terminal_webgl", "todo_detail_layout", "sidebar_derived_nav", "memory_dreaming", "sota_tool_surface", "attention_decay"}, d.Feature) {
+		// removed features (terminal_webgl graduated, todo_detail_layout withdrawn #36568, sidebar_derived_nav graduated #41320, health_strength_atlas graduated #47663) are not listed
+		if slices.Contains([]string{"tasks_kernel", "terminal_webgl", "todo_detail_layout", "sidebar_derived_nav", "health_strength_atlas", "memory_dreaming", "sota_tool_surface", "attention_decay"}, d.Feature) {
 			t.Errorf("Channels lists %s", d.Feature)
 		}
 	}

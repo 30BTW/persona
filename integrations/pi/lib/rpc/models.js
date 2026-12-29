@@ -1,5 +1,18 @@
-import { mkdirSync, writeFileSync, renameSync, chmodSync, unlinkSync, existsSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  existsSync,
+  fchmodSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 
@@ -386,6 +399,37 @@ export function loadProviderConfig({
   return readModelsFile(defaultFile)
 }
 
+function unsafeAgentDir(message) {
+  const error = new Error(message)
+  error.code = 'unsafe_agent_dir'
+  return error
+}
+
+function lstatOrNull(path) {
+  try {
+    return lstatSync(path)
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null
+    throw error
+  }
+}
+
+function assertSafeAgentDirTarget(agentDir) {
+  let cursor = resolve(agentDir)
+  while (true) {
+    const st = lstatOrNull(cursor)
+    if (st) {
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw unsafeAgentDir(`refusing to write runtime agent directory through symlink or non-directory: ${cursor}`)
+      }
+      return
+    }
+    const up = dirname(cursor)
+    if (up === cursor) return
+    cursor = up
+  }
+}
+
 export function writeRuntimeAgentDir({ agentDir, providerConfig } = {}) {
   if (typeof agentDir !== 'string' || agentDir.length === 0) {
     throw new TypeError('writeRuntimeAgentDir requires an agentDir path')
@@ -393,23 +437,44 @@ export function writeRuntimeAgentDir({ agentDir, providerConfig } = {}) {
   assertSafeProviderConfig(providerConfig)
   const normalizedConfig = normalizeProviderConfig(providerConfig)
 
+  assertSafeAgentDirTarget(agentDir)
   mkdirSync(agentDir, { recursive: true, mode: 0o700 })
+  const dirStat = lstatOrNull(agentDir)
+  if (!dirStat || dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    throw unsafeAgentDir(`refusing to use symlink or non-directory agentDir: ${agentDir}`)
+  }
   chmodSync(agentDir, 0o700)
 
   const target = join(agentDir, 'models.json')
+  const targetStat = lstatOrNull(target)
+  if (targetStat && (targetStat.isSymbolicLink() || !targetStat.isFile() || targetStat.nlink > 1)) {
+    throw unsafeAgentDir(`refusing to overwrite symlink, hardlink, or non-regular file: ${target}`)
+  }
+
   const tmp = join(
     agentDir,
     `.models.json.${process.pid}.${randomBytes(6).toString('hex')}.tmp`,
   )
+  let fd
   try {
-    writeFileSync(tmp, `${JSON.stringify(normalizedConfig, null, 2)}\n`, {
-      mode: 0o600,
-      flag: 'wx',
-    })
-    chmodSync(tmp, 0o600)
+    fd = openSync(
+      tmp,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0),
+      0o600,
+    )
+    writeFileSync(fd, `${JSON.stringify(normalizedConfig, null, 2)}\n`, 'utf8')
+    fchmodSync(fd, 0o600)
+    closeSync(fd)
+    fd = undefined
     renameSync(tmp, target)
-    chmodSync(target, 0o600)
   } catch (error) {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd)
+      } catch {
+        // ignore close failure during cleanup
+      }
+    }
     try {
       unlinkSync(tmp)
     } catch {

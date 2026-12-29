@@ -227,7 +227,7 @@ func (s *Service) groupEventsWithVisibility(connectorID, thread, query string, v
 	defer b.Release()
 	selected := inboxreconcile.SelectGroupEventCandidates(b.Held().Items(), query, time.Now().Add(-groupDoneFor), TierNoise, KindDM, groupDoneCountMax, groupOpenMax, groupDoneMax,
 		func(it *InboxItem) (bool, *time.Time, string, string, int, string) {
-			ok := it.Group != nil && it.Group.Connector == connectorID && sameConversation(it.Group.Thread, thread) && it.MergedInto == "" && !inboxVisibilityWithMembersExcludedLocked(b, it, visibility)
+			ok := it.Group != nil && it.Group.Connector == connectorID && sameConversation(it.Group.Thread, thread) && it.MergedInto == "" && !b.VisibilityWithMembersExcludedLocked(it, visibility)
 			return ok, it.DoneAt, it.Tier, it.Kind, it.Count, it.Title + "\n" + it.Summary + "\n" + string(it.Meta)
 		}, ledger.NewerItem)
 	out := make([]groupEvent, 0, len(selected))
@@ -358,7 +358,7 @@ func (s *Service) groupTool(ctx context.Context, connectorID, thread, name strin
 		}
 		return jsonText(events)
 	case connector.GroupMessagesBefore, connector.GroupMessagesAround, connector.GroupSearch:
-		if inboxVisibilityExcluded(inboxVisibilityThingItem(connectorID, connector.InboxThing{Thread: thread}), fullCfg.Visibility) {
+		if inboxVisibilityThingItem(connectorID, connector.InboxThing{Thread: thread}).IsVisibilityExcluded(fullCfg.Visibility) {
 			return jsonText(map[string]string{"error": "This chat is excluded from AI conversation reads"})
 		}
 		if len(args) == 0 || string(args) == "null" {
@@ -468,7 +468,7 @@ func (s *Service) fallbackGroup(ctx context.Context, c assistantwire.InboxSource
 // the append with its current meta whether it is open or done; only one that no longer exists gets a new event that
 // continues it instead. It says whether an event could not be written (the model's word on it is lost).
 func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t connector.InboxThing, plan *groupPlan) (failed bool) {
-	syncExtRuleVis(ctx, s)
+	s.inbox.SyncRuleVisibility(ctx)
 	twinDisabled := !s.inboxConfig(ctx).Agent.Enabled // read before taking b.mu below
 	b := &s.inbox
 	b.Hold()
@@ -513,7 +513,7 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 	rc := s.entityReconContext(ctx)
 	b.Hold()
 	now := time.Now()
-	saved = b.followMerged(saved, now)
+	saved = b.FollowMerged(saved, now)
 	savedIDs := make(map[string]bool, len(saved))
 	for _, it := range saved {
 		savedIDs[it.ID] = true
@@ -531,7 +531,7 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 		}
 		setInboxExternalPath(ti, c.Via, t)
 		if ref, st, ok := inboxview.ExtractTerminalEntityState(ti.ExternalPath, t.ThreadState, t.Tags); ok &&
-			rc.providerAllowed != nil && rc.providerAllowed(c.ID) && !inboxVisibilityExcluded(ti, rc.visCfg) && b.mutedBy(ti) == nil {
+			rc.providerAllowed != nil && rc.providerAllowed(c.ID) && !ti.IsVisibilityExcluded(rc.visCfg) && b.MutedByLocked(ti) == nil {
 			extra, _ := b.reconcileExternalEntityStateLocked(savedIDs, ref, st, now, false, rc, nil)
 			for _, x := range extra {
 				if !containsItem(saved, x) {
@@ -653,7 +653,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	// The hub assigns the messages, so it keeps the count (the connector's meta may hold only the newest ones): the
 	// event had count, it takes these. Its start is set once, when it is made.
 	it.Count, it.StartedAt = count+len(e.messages), started
-	m := b.mutedBy(it)
+	m := b.MutedByLocked(it)
 	reopened := wasDone && (e.reopen == nil || *e.reopen) && m == nil
 	keepDone := wasDone && !reopened
 	it.Meta, it.Group = thing.Meta, &InboxGroup{Connector: c.ID, Thread: thread}
@@ -731,7 +731,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	}
 	policyChanged := false
 	if !keepDone && !owned && (byModel || !it.Handled()) {
-		policyChanged = b.applyPolicyTier(it)
+		policyChanged = b.ApplyPolicyTierLocked(it)
 	}
 	it.TriagedAt, it.RuleOf = it.Last, ""
 	switch {
@@ -740,24 +740,24 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 		// conversation may since have concluded at a lower tier, making this a new decision despite the earlier text.
 		b.ChainAdd(it, record.TriagedEntry(b.UserLang(), it))
 	case !keepDone && (tierBefore != it.Tier || prev.last == ""):
-		b.noteTriaged(it)
+		b.NoteTierLocked(it)
 	}
 	if e.continues != "" && e.continues != it.ID {
-		b.offerParent(it, &InboxParent{Kind: ParentInbox, ID: e.continues, By: ParentByContinues})
+		b.OfferParent(it, &InboxParent{Kind: ParentInbox, ID: e.continues, By: ParentByContinues})
 	}
-	b.offerParent(it, thingParent(thing))
+	b.OfferParent(it, thingParent(thing))
 	now := time.Now()
 	if reopened && it.Agent != nil {
 		// A close note belongs to the filing that just ended, not to the conversation's new turn.
 		it.Agent.Pending = slices.DeleteFunc(it.Agent.Pending, func(n inboxNote) bool { return n.Name == prompts.NoteClosed })
-		if inboxreconcile.ShouldReopenIntoLooking(e.twinDisabled, b.policyTwin(it) == TwinNever, it.Source, it.Kind,
+		if inboxreconcile.ShouldReopenIntoLooking(e.twinDisabled, b.PolicyTwinLocked(it) == TwinNever, it.Source, it.Kind,
 			it.Agent.SessionID, it.Context, it.ExternallyRouted(), it.VisibilityExcluded, it.Agent.Of, it.Last) {
 			it.Agent.StartedAt, it.Agent.Back = nil, ""
 			it.SetHandling(HandlingLooking, "", now)
 		}
 	}
 	if m != nil && it.Open() {
-		b.fileMuted(it, now, m.Name)
+		b.FileMutedLocked(it, now, m.Name)
 	}
 	if byModel && e.settled != "" && !keepDone && it.Open() && it.Tier != TierAction && !owned && record.CurrentSuggestion(it) == nil {
 		b.settleItem(it, e.settled, clip(oneLine(e.reason), 30), "", "", now)

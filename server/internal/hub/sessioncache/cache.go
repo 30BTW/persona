@@ -18,6 +18,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -323,14 +324,19 @@ func (q Query) backgroundFoldQuery() bool {
 	return q.foldBackground && q.turns > 0 && !q.after && q.beforeSeq == 0 && !q.foldRange && !q.strict
 }
 
-// atoi matches the hub's query parsing: leading decimal digits, zero when there are none.
+// atoi matches the hub's query parsing: non-negative decimal digits, zero on empty, non-digit, or int overflow.
 func atoi(s string) int {
-	n := 0
-	for _, c := range s {
-		if c < '0' || c > '9' {
+	if s == "" {
+		return 0
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
 			return 0
 		}
-		n = n*10 + int(c-'0')
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0
 	}
 	return n
 }
@@ -1031,6 +1037,10 @@ func (c *Cache) storeLatestLocked(key Key, session Session, q Query, p Page, ite
 			if e.folded || e.foldBackground {
 				return
 			}
+			// Do not let an older in-flight lazy-image read overwrite a newer full-image tail with placeholders.
+			if !e.imagesLazy && next.imagesLazy {
+				return
+			}
 			// A push advanced the cache while this read was in flight: keep the newer tail and refresh
 			// the items this page covers, without splicing a disjoint older window across a gap.
 			if next.coveredTo < e.coveredFrom {
@@ -1050,7 +1060,8 @@ func (c *Cache) storeLatestLocked(key Key, session Session, q Query, p Page, ite
 		} else if e.coveredTo >= next.coveredFrom {
 			// Overlapping coverage: keep the older cached items the new page did not carry and extend.
 			// Folded responses are authoritative for their exact window; replacing them avoids mixing
-			// windows folded for different pages.
+			// windows folded for different pages. Avoid splicing lazy older placeholders into a full-image
+			// page, which would re-mark the entry imagesLazy and force repeated AnswerImages misses.
 			if !e.folded && !e.foldBackground && e.coveredFrom < next.coveredFrom && e.newPageCoversPendingProjection(next) {
 				olderItems := make([]proto.Item, 0)
 				for _, it := range e.items {
@@ -1058,9 +1069,11 @@ func (c *Cache) storeLatestLocked(key Key, session Session, q Query, p Page, ite
 						olderItems = append(olderItems, it)
 					}
 				}
-				next.items = mergeItems(olderItems, items, next.coveredTo)
-				next.coveredFrom = e.coveredFrom
-				next.older = e.older
+				if next.imagesLazy || imagesComplete(olderItems) {
+					next.items = mergeItems(olderItems, items, next.coveredTo)
+					next.coveredFrom = e.coveredFrom
+					next.older = e.older
+				}
 			}
 			// When the new page does not re-cover the old entry's unreplaced projected interval, keep only the
 			// new window (next already carries its own paging frontier: coveredFrom and older from hasMore).

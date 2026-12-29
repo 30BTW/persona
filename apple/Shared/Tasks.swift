@@ -2212,6 +2212,8 @@ nonisolated extension APIClient {
     struct FeedResponse: Decodable, Sendable {
         var items: [FeedItem]
         var plans: [String: TaskPlan]?
+        var pendingPlanIDs: [String]?
+        var pendingCursor: String?
         var views: [String: ExtensionAssistantView]?
         var viewActions: [String: ExtensionViewAction]?
         var viewBlocks: [String]?
@@ -2227,6 +2229,7 @@ nonisolated extension APIClient {
 
         enum CodingKeys: String, CodingKey {
             case items, plans, views
+            case pendingPlanIDs = "pending_plan_ids", pendingCursor = "pending_cursor"
             case nextCursor = "next_cursor", clearFloorAt = "clear_floor_at"
             case clearFloorSeq = "clear_floor_seq"
             case viewActions = "view_actions"
@@ -2841,7 +2844,7 @@ nonisolated extension APIClient {
             enum CodingKeys: String, CodingKey { case text, todoID = "todo_id" }
         }
         let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? conversation
-        return try await post("/api/v1/assistant/conversations/\(id)/route", body: Body(todoID: todoID, text: HubNaming.outbound(text, canonical: personaNaming)), as: ItemResponse.self).item
+        return try await post("/api/v1/assistant/conversations/\(id)/route", body: Body(todoID: todoID, text: text), as: ItemResponse.self).item
     }
 
     nonisolated(unsafe) private static let feedTime: ISO8601DateFormatter = {

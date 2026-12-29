@@ -113,7 +113,6 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	}
 	startup := codexThreadOptions{mode: mode}
 	var writePolicy proto.AssistantWriteBoundary
-	personaMCPOnly := n.hubSupportsPersonaContracts()
 	var cmd *exec.Cmd
 	startup.compactLimit = n.assistantCompactionPolicy(launcher, cwd, "", execution).codexLimit()
 	startup.compactPrompt = n.assistantCompactInstructions(id)
@@ -178,7 +177,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 		codexRoutine: processExecution.codexRoutineScope(firstNonEmpty(mode, n.codexPermissionMode(id))),
 		stderrDone:   make(chan struct{}),
 		born:         time.Now(), lastActive: time.Now(), model: processExecution, fingerprint: n.executionFingerprint(launcher, processExecution), procKey: n.processKey(launcher, processExecution),
-		catalogDigest: catalog, personaMCPOnly: personaMCPOnly, categories: categories, origin: procOrigin, visitor: visitor,
+		catalogDigest: catalog, categories: categories, origin: procOrigin, visitor: visitor,
 		pidStart: assistantPIDStart(cmd), writeLaunchPolicy: writePolicy}
 	proc.Store(p)
 	c := &codexConn{n: n, p: p, key: key, visitorID: visitorID, memDir: memDir, pending: map[int64]chan codexReply{}, asks: map[string]context.CancelFunc{}, files: map[string][]string{},

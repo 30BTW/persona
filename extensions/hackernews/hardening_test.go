@@ -4,15 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
+	"pgregory.net/rapid"
 )
 
 func TestConcurrentInitAndReadsNoRace(t *testing.T) {
@@ -165,4 +170,520 @@ func TestWhitespaceNullAndBadShapeDoNotPoisonCache(t *testing.T) {
 	if err != nil || len(l.stories) != 1 || l.stories[0].ID != 77 {
 		t.Fatalf("second stories call failed due to poisoned cache: l=%+v err=%v", l, err)
 	}
+}
+
+type staticErrTransport struct{ err error }
+
+func (tr staticErrTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, tr.err
+}
+
+func TestTransportErrorRedactsProxyCredentialsAcrossLogsStatusAndUI(t *testing.T) {
+	const proxyPass = "hn_proxy_secret_98765"
+	var logged []string
+	a := newApp()
+	a.logf = func(format string, args ...any) {
+		logged = append(logged, fmt.Sprintf(format, args...))
+	}
+	a.site = newSite("https://hacker-news.firebaseio.com/v0")
+	a.site.http.Transport = staticErrTransport{
+		err: fmt.Errorf(`proxyconnect tcp: dial tcp: proxy http://proxyuser:%s@proxy.example.com:8080: connection refused`, proxyPass),
+	}
+
+	_, toolErr := a.callTool(t.Context(), "hn_stories", json.RawMessage(`{"list":"top"}`))
+	if toolErr == nil {
+		t.Fatal("expected tool error on proxy failure")
+	}
+	v, renderErr := a.render(t.Context(), req("en", 3, nil, "", nil))
+	if renderErr != nil {
+		t.Fatalf("render failed: %v", renderErr)
+	}
+	st := a.status()
+
+	surfaces := []string{
+		toolErr.Error(),
+		st.Error,
+		joined(v),
+		strings.Join(logged, "\n"),
+	}
+	for _, s := range surfaces {
+		for _, leaked := range []string{proxyPass, "proxyuser:"} {
+			if strings.Contains(s, leaked) {
+				t.Fatalf("leaked proxy credential %q in %q", leaked, s)
+			}
+		}
+	}
+}
+
+func TestTransportErrorRedactsProxyPasswordsWithUserinfoPunctuation(t *testing.T) {
+	cases := []struct {
+		name     string
+		user     string
+		pass     string
+		rawErr   string
+		wantHost string
+	}{
+		{
+			name:     "closing_paren_in_password",
+			user:     "proxyuser",
+			pass:     "sec)ret_1234",
+			rawErr:   "proxyconnect tcp: dial tcp: proxy http://proxyuser:sec)ret_1234@proxy.example.com:8080: connection refused",
+			wantHost: "proxy.example.com:8080",
+		},
+		{
+			name:     "opening_paren_and_single_quote",
+			user:     "proxyuser",
+			pass:     "p(a's)s_5678",
+			rawErr:   "Get \"https://hacker-news.firebaseio.com/v0/topstories.json\": proxyconnect tcp: http://proxyuser:p(a's)s_5678@proxy.example.com:8080/connect",
+			wantHost: "proxy.example.com:8080",
+		},
+		{
+			name:     "brackets_and_ipv6_host",
+			user:     "proxyuser",
+			pass:     "br[a]ck_9012",
+			rawErr:   "proxyconnect tcp: http://proxyuser:br[a]ck_9012@[::1]:8080: refused",
+			wantHost: "[::1]:8080",
+		},
+		{
+			name:     "adjacent_url_before_proxy_url",
+			user:     "proxyuser",
+			pass:     "adj)pass_3456",
+			rawErr:   "upstream=https://hn.example.com,proxy=http://proxyuser:adj)pass_3456@proxy.example.com:8080",
+			wantHost: "proxy.example.com:8080",
+		},
+		{
+			name:     "two_adjacent_credentialed_urls",
+			user:     "proxyuser",
+			pass:     "two)pass_7890",
+			rawErr:   "first=https://u1:p1@a.example.com,proxy=http://proxyuser:two)pass_7890@proxy.example.com:8080",
+			wantHost: "proxy.example.com:8080",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var logged []string
+			a := newApp()
+			a.logf = func(format string, args ...any) {
+				logged = append(logged, fmt.Sprintf(format, args...))
+			}
+			a.site = newSite("https://hacker-news.firebaseio.com/v0")
+			a.site.http.Transport = staticErrTransport{err: errors.New(tc.rawErr)}
+
+			_, toolErr := a.callTool(t.Context(), "hn_stories", json.RawMessage(`{"list":"top"}`))
+			if toolErr == nil {
+				t.Fatal("expected tool error")
+			}
+			v, renderErr := a.render(t.Context(), req("en", 3, nil, "", nil))
+			if renderErr != nil {
+				t.Fatalf("render failed: %v", renderErr)
+			}
+			st := a.status()
+
+			surfaces := []string{
+				toolErr.Error(),
+				st.Error,
+				joined(v),
+				strings.Join(logged, "\n"),
+			}
+			for _, s := range surfaces {
+				for _, leaked := range []string{tc.pass, tc.user + ":"} {
+					if strings.Contains(s, leaked) {
+						t.Fatalf("leaked proxy credential %q in %q", leaked, s)
+					}
+				}
+			}
+			if !strings.Contains(toolErr.Error(), "[redacted]@"+tc.wantHost) {
+				t.Fatalf("expected redacted host %q in %q", tc.wantHost, toolErr.Error())
+			}
+		})
+	}
+}
+
+func TestScrubTransportTextProxyPunctuation_RapidProperty(t *testing.T) {
+	// RFC 3986 userinfo sub-delims plus colon and brackets that may appear in proxy passwords.
+	punct := []rune{'\'', '(', ')', '!', '$', '&', '*', '+', ',', ';', '=', ':', '[', ']', '@'}
+	rapid.Check(t, func(rt *rapid.T) {
+		user := rapid.StringMatching(`[a-z]{4,10}`).Draw(rt, "user")
+		prefix := rapid.StringMatching(`[A-Za-z0-9]{4,8}`).Draw(rt, "prefix")
+		mid := punct[rapid.IntRange(0, len(punct)-1).Draw(rt, "punct1")]
+		mid2 := punct[rapid.IntRange(0, len(punct)-1).Draw(rt, "punct2")]
+		suffix := rapid.StringMatching(`[A-Za-z0-9]{4,8}`).Draw(rt, "suffix")
+		pass := prefix + string(mid) + string(mid2) + suffix
+
+		scheme := rapid.SampledFrom([]string{"http", "https", "socks5"}).Draw(rt, "scheme")
+		host := rapid.SampledFrom([]string{"proxy.example.com:8080", "127.0.0.1:3128", "[::1]:8080"}).Draw(rt, "host")
+		wrap := rapid.IntRange(0, 3).Draw(rt, "wrap")
+
+		rawURL := fmt.Sprintf("%s://%s:%s@%s", scheme, user, pass, host)
+		var rawErr string
+		switch wrap {
+		case 0:
+			rawErr = "proxyconnect tcp: dial tcp: proxy " + rawURL + ": connection refused"
+		case 1:
+			rawErr = `Get "https://hacker-news.firebaseio.com/v0/topstories.json": proxy "` + rawURL + `/tunnel": eof`
+		case 2:
+			rawErr = "failed via (" + rawURL + "): timeout"
+		default:
+			rawErr = "origin=https://hacker-news.firebaseio.com,proxy=" + rawURL + "?x=1"
+		}
+
+		got := requestError(errors.New(rawErr)).Error()
+		for _, secret := range []string{pass, prefix, suffix, user + ":"} {
+			if strings.Contains(got, secret) {
+				rt.Fatalf("leaked secret fragment %q from raw=%q in scrubbed=%q", secret, rawErr, got)
+			}
+		}
+		if !strings.Contains(got, scheme+"://[redacted]@"+host) {
+			rt.Fatalf("missing redacted proxy URL for host=%q in scrubbed=%q (raw=%q)", host, got, rawErr)
+		}
+	})
+}
+
+type cancelAfterDoTransport struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+func (tr cancelAfterDoTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	tr.cancel()
+	return nil, tr.err
+}
+
+func TestFetchClassifiesCallerCancelEvenWhenTransportReturnsUnwrappedError(t *testing.T) {
+	a := newApp()
+	a.logf = t.Logf
+	a.site = newSite("https://hacker-news.firebaseio.com/v0")
+	// Seed an expired cache entry so s.get must attempt a live fetch.
+	a.site.store("/topstories.json", []byte("[1]"), time.Now().Add(-time.Hour))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	a.site.http.Transport = cancelAfterDoTransport{
+		cancel: cancel,
+		err:    errors.New("use of closed network connection"),
+	}
+
+	_, err := a.read(ctx, "/topstories.json", listFor, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("read err = %v, want context.Canceled when caller canceled mid-request", err)
+	}
+	if st := a.status(); st.State != "ok" {
+		t.Fatalf("caller cancellation poisoned connector status: %+v", st)
+	}
+
+	// Also verify body read error while ctx is canceled maps to context.Canceled.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	a.site.http.Transport = staticBodyErrTransport{
+		cancel: cancel2,
+		err:    io.ErrUnexpectedEOF,
+	}
+	_, err = a.read(ctx2, "/topstories.json", listFor, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("body read cancel err = %v, want context.Canceled", err)
+	}
+	if st := a.status(); st.State != "ok" {
+		t.Fatalf("body read cancellation poisoned connector status: %+v", st)
+	}
+
+	// Verify a body reader that cancels ctx and returns io.EOF (which ReadBounded treats
+	// as a clean EOF) still classifies as context.Canceled rather than errBadAnswer/stale.
+	ctx3, cancel3 := context.WithCancel(context.Background())
+	a.site.http.Transport = staticBodyErrTransport{
+		cancel: cancel3,
+		err:    io.EOF,
+	}
+	if rd, err := a.read(ctx3, "/topstories.json", listFor, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("body EOF cancel err = %v (rd.stale=%v), want context.Canceled", err, rd.stale)
+	}
+	if st := a.status(); st.State != "ok" {
+		t.Fatalf("body EOF cancellation poisoned connector status: %+v", st)
+	}
+}
+
+type staticBodyErrTransport struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+type errBodyReader struct {
+	cancel context.CancelFunc
+	err    error
+}
+
+func (r errBodyReader) Read([]byte) (int, error) {
+	r.cancel()
+	return 0, r.err
+}
+
+func (r errBodyReader) Close() error { return nil }
+
+func (tr staticBodyErrTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       errBodyReader{cancel: tr.cancel, err: tr.err},
+	}, nil
+}
+
+func TestStoriesAndThreadPropagateMidBatchCancelAndTimeout(t *testing.T) {
+	t.Run("stories_cancel_mid_batch", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/topstories.json":
+				_, _ = w.Write([]byte("[1,2]"))
+			case "/item/1.json":
+				cancel()
+				<-r.Context().Done()
+			case "/item/2.json":
+				<-r.Context().Done()
+			default:
+				_, _ = w.Write([]byte("null"))
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		a := newApp()
+		a.logf = t.Logf
+		a.site = newSite(srv.URL)
+
+		if _, err := a.stories(ctx, "top", 5, false); !errors.Is(err, context.Canceled) {
+			t.Fatalf("stories mid-batch cancel err = %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("stories_timeout_mid_batch", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		defer cancel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/topstories.json":
+				_, _ = w.Write([]byte("[1,2]"))
+			default:
+				<-r.Context().Done()
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		a := newApp()
+		a.logf = t.Logf
+		a.site = newSite(srv.URL)
+
+		if _, err := a.stories(ctx, "top", 5, false); !errors.Is(err, errSlow) {
+			t.Fatalf("stories mid-batch timeout err = %v, want errSlow", err)
+		}
+	})
+
+	t.Run("thread_cancel_mid_batch", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/item/1.json":
+				_, _ = w.Write([]byte(`{"id":1,"type":"story","by":"alice","title":"Story","kids":[11,12]}`))
+			case "/item/11.json":
+				cancel()
+				<-r.Context().Done()
+			default:
+				<-r.Context().Done()
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		a := newApp()
+		a.logf = t.Logf
+		a.site = newSite(srv.URL)
+
+		if _, err := a.thread(ctx, 1, 5, false); !errors.Is(err, context.Canceled) {
+			t.Fatalf("thread mid-batch cancel err = %v, want context.Canceled", err)
+		}
+	})
+
+	t.Run("thread_timeout_mid_batch", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		defer cancel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/item/1.json":
+				_, _ = w.Write([]byte(`{"id":1,"type":"story","by":"alice","title":"Story","kids":[11,12]}`))
+			default:
+				<-r.Context().Done()
+			}
+		}))
+		t.Cleanup(srv.Close)
+
+		a := newApp()
+		a.logf = t.Logf
+		a.site = newSite(srv.URL)
+
+		if _, err := a.thread(ctx, 1, 5, false); !errors.Is(err, errSlow) {
+			t.Fatalf("thread mid-batch timeout err = %v, want errSlow", err)
+		}
+	})
+
+	t.Run("negative_limits_do_not_panic", func(t *testing.T) {
+		f := newFakeSite(t)
+		sample(f)
+		a := testApp(t, f, Config{})
+		l, err := a.stories(context.Background(), "top", -5, false)
+		if err != nil || len(l.stories) != 0 {
+			t.Fatalf("stories with negative n: l=%+v err=%v", l, err)
+		}
+		th, err := a.thread(context.Background(), 1, -5, false)
+		if err != nil || len(th.comments) != 0 {
+			t.Fatalf("thread with negative comments: th=%+v err=%v", th, err)
+		}
+	})
+}
+
+func TestReadLastOKIsMonotonicAndPreservesMonotonicClock(t *testing.T) {
+	a := newApp()
+	a.logf = t.Logf
+	t1 := time.Now()
+	t2 := t1.Add(10 * time.Millisecond)
+	t3 := t1.Add(20 * time.Millisecond)
+
+	// Simulate an error at t2 followed by a newer live success at t3, then a late goroutine
+	// arriving with an older live success timestamp t1.
+	a.mu.Lock()
+	a.lastErr = errors.New("HTTP 500")
+	a.lastErrAt = t2
+	a.lastOK = t3
+	a.mu.Unlock()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"id":1,"type":"story","title":"ok"}`))
+	}))
+	t.Cleanup(srv.Close)
+	a.site = newSite(srv.URL)
+
+	// Directly invoke read via a fake older live reading by checking a.recordRead / a.read monotonic update:
+	// First force a newer live read at tFuture, then perform a live read at current time.Now() (< tFuture).
+	a.mu.Lock()
+	a.lastErr = errors.New("HTTP 500")
+	a.lastErrAt = time.Now().Add(5 * time.Minute)
+	a.lastOK = time.Now().Add(10 * time.Minute)
+	a.mu.Unlock()
+
+	if _, err := a.read(context.Background(), "/item/1.json", 0, nil); err != nil {
+		t.Fatalf("read failed: %v", err)
+	}
+	if st := a.status(); st.State != "ok" {
+		t.Fatalf("older live read regressed lastOK behind lastErrAt, flipping status to error: %+v", st)
+	}
+	a.mu.Lock()
+	// Check monotonic clock preserved on lastOK after a fresh read from zero state.
+	a.lastOK = time.Time{}
+	a.lastErr = nil
+	a.lastErrAt = time.Time{}
+	a.mu.Unlock()
+	if _, err := a.read(context.Background(), "/item/1.json", 0, nil); err != nil {
+		t.Fatalf("fresh read failed: %v", err)
+	}
+	a.mu.Lock()
+	gotLastOK := a.lastOK
+	a.mu.Unlock()
+	if !strings.Contains(gotLastOK.String(), "m=") {
+		t.Fatalf("a.lastOK stripped monotonic clock reading: %s", gotLastOK.String())
+	}
+	if st := a.status(); st.LastSync == nil || st.LastSync.Location() != time.UTC {
+		t.Fatalf("status().LastSync should still be UTC: %+v", st.LastSync)
+	}
+}
+
+func TestToolsReuseDisplayTitleForUntitledItems(t *testing.T) {
+	f := newFakeSite(t)
+	f.set("/topstories.json", "[201,202]")
+	f.item(map[string]any{"id": 201, "type": "story", "by": "alice", "time": testNow - 60, "title": "   ", "score": 10})
+	f.item(map[string]any{"id": 202, "type": "comment", "by": "", "time": testNow - 60, "title": "", "text": "hello"})
+	a := testApp(t, f, Config{})
+
+	out, err := a.callTool(context.Background(), "hn_stories", json.RawMessage(`{"filtered":false}`))
+	if err != nil {
+		t.Fatalf("hn_stories failed: %v", err)
+	}
+	if !strings.Contains(out, "1. story by alice (id 201)") || !strings.Contains(out, "2. Item 202 (id 202)") {
+		t.Fatalf("hn_stories did not use displayTitle fallback:\n%s", out)
+	}
+
+	out, err = a.callTool(context.Background(), "hn_item", json.RawMessage(`{"item":202}`))
+	if err != nil {
+		t.Fatalf("hn_item failed: %v", err)
+	}
+	if !strings.Contains(out, `"Item 202"`) {
+		t.Fatalf("hn_item did not use displayTitle fallback:\n%s", out)
+	}
+}
+
+func TestClipAndChunksNonPositiveLimitGuard(t *testing.T) {
+	if got := clip("hello", 0); got != "" {
+		t.Fatalf("clip(hello, 0) = %q, want empty", got)
+	}
+	if got := clip("hello", -3); got != "" {
+		t.Fatalf("clip(hello, -3) = %q, want empty", got)
+	}
+	if got := clip("hello", 1); got != "…" {
+		t.Fatalf("clip(hello, 1) = %q, want ellipsis", got)
+	}
+	if got := chunks("hello\nworld", 0); len(got) != 0 {
+		t.Fatalf("chunks(hello, 0) = %q, want empty", got)
+	}
+	if got := chunks("hello\nworld", -1); len(got) != 0 {
+		t.Fatalf("chunks(hello, -1) = %q, want empty", got)
+	}
+	if got := utf8.RuneCountInString(clip("hello world", 5)); got > 5 {
+		t.Fatalf("clipped rune count = %d, want <= 5", got)
+	}
+
+	// Verify site.store also preserves monotonic cache timestamps against older concurrent writes.
+	s := newSite("https://example.invalid")
+	newer := time.Now()
+	older := newer.Add(-time.Minute)
+	s.store("/item/1.json", []byte(`{"id":1,"title":"new"}`), newer)
+	s.store("/item/1.json", []byte(`{"id":1,"title":"old"}`), older)
+	gotCache, ok := s.lookup("/item/1.json")
+	if !ok || string(gotCache.body) != `{"id":1,"title":"new"}` {
+		t.Fatalf("site.store overwrote newer entry with older timestamp: %q", string(gotCache.body))
+	}
+}
+
+func TestClipChunksDisplayTitleRapid(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		s := rapid.String().Draw(rt, "s")
+		n := rapid.IntRange(-10, 40).Draw(rt, "n")
+
+		clipped := clip(s, n)
+		if n <= 0 {
+			if clipped != "" {
+				rt.Fatalf("clip(%q, %d) = %q, want empty", s, n, clipped)
+			}
+		} else if got := utf8.RuneCountInString(clipped); got > n {
+			rt.Fatalf("clip(%q, %d) rune count %d > %d: %q", s, n, got, n, clipped)
+		}
+
+		parts := chunks(s, n)
+		if n <= 0 {
+			if len(parts) != 0 {
+				rt.Fatalf("chunks(%q, %d) = %q, want empty", s, n, parts)
+			}
+		} else {
+			for _, part := range parts {
+				if strings.TrimSpace(part) == "" {
+					rt.Fatalf("chunks(%q, %d) emitted blank chunk: %q", s, n, parts)
+				}
+				if got := utf8.RuneCountInString(part); got > n {
+					rt.Fatalf("chunks(%q, %d) emitted chunk longer than %d (%d): %q", s, n, n, got, part)
+				}
+			}
+		}
+
+		it := item{
+			ID:    rapid.Int64Range(1, 1_000_000).Draw(rt, "id"),
+			Type:  rapid.SampledFrom([]string{"", "story", "comment", "poll"}).Draw(rt, "type"),
+			By:    rapid.SampledFrom([]string{"", "alice", "bob"}).Draw(rt, "by"),
+			Title: rapid.SampledFrom([]string{"", "   \n\t ", "Hello\nWorld", "Normal Title"}).Draw(rt, "title"),
+		}
+		dt := it.displayTitle()
+		if strings.TrimSpace(dt) == "" || strings.ContainsAny(dt, "\r\n") {
+			rt.Fatalf("displayTitle(%+v) = %q, want non-empty single-line title", it, dt)
+		}
+	})
 }

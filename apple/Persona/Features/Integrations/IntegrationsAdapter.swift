@@ -12,7 +12,6 @@ nonisolated struct IntegrationsHubScope: Equatable, Sendable {
     var group: String
     var config: ServerConfig
     var routedBaseURL: URL
-    var usesExtensionRoutes: Bool
     var isDemo: Bool
 
     /// Canonical hub base for building Integration API requests.
@@ -48,7 +47,6 @@ nonisolated struct IntegrationsHubScope: Equatable, Sendable {
             group: api.group,
             config: api.config,
             routedBaseURL: routedBaseURL(for: api.config),
-            usesExtensionRoutes: api.extensionsAPI,
             isDemo: api.config.isDemo
         )
     }
@@ -85,6 +83,7 @@ nonisolated final class IntegrationsNoRedirectDelegate: NSObject, URLSessionTask
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
         HubRedirects.finished?(task, metrics)
+        HubRedirects.measured?(task, metrics)
     }
 }
 
@@ -291,7 +290,6 @@ final class IntegrationsHost {
                 let transport = IntegrationsTransport.make(scope: newScope, activeConfig: activeConfig, localTransport: localTransport)
                 let client = IntegrationsClient(
                     baseURL: newScope.routedBaseURL,
-                    usesExtensionRoutes: newScope.usesExtensionRoutes,
                     language: { LanguageStore.shared.launched },
                     transport: transport
                 )

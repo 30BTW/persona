@@ -34,6 +34,8 @@ export class ActiveRecordingsStore {
   private pendingReload: boolean = false;
   private pollTimer: number = -1;
   private recheckTimer: number = -1;
+  private foreground: boolean = true;
+  private activeViewCount: number = 0;
   private recordingsUnsupported: boolean = false;
   private recoveryEpoch: number = 0;
   private lastLiveProbeById: Map<string, number> = new Map<string, number>();
@@ -110,7 +112,38 @@ export class ActiveRecordingsStore {
   }
 
   dispose(): void {
+    this.activeViewCount = 0;
     this.reset(undefined);
+  }
+
+  setForeground(foreground: boolean): void {
+    if (this.foreground === foreground) return;
+    this.foreground = foreground;
+    const model = this.boundModel;
+    if (foreground && model && model.profile.id && (model.connected || model.demo) && !this.recordingsUnsupported) {
+      void this.refresh(model);
+    }
+    this.syncPollTimer();
+  }
+
+  enterRecordingView(): () => void {
+    this.activeViewCount++;
+    const model = this.boundModel;
+    if (this.foreground && model && model.profile.id && (model.connected || model.demo) && !this.recordingsUnsupported) {
+      void this.refresh(model);
+    }
+    this.syncPollTimer();
+    let released = false;
+    return (): void => {
+      if (released) return;
+      released = true;
+      if (this.activeViewCount > 0) this.activeViewCount--;
+      this.syncPollTimer();
+    };
+  }
+
+  isPollingActive(): boolean {
+    return this.pollTimer !== -1;
   }
 
   otherThan(localRecordingId: string): ActiveHubRecording[] {
@@ -183,6 +216,7 @@ export class ActiveRecordingsStore {
               }
               this.lastLiveProbeById.delete('__live__');
               this.stoppingIds = this.stoppingIds.filter((id: string) => activeSet.has(id));
+              this.syncPollTimer();
             }
           } catch (err) {
             // Hubs with the recording module disabled or older hubs without /api/v1/recordings return 404/405;
@@ -266,8 +300,10 @@ export class ActiveRecordingsStore {
         this.readSeq++;
         this.recordings = this.recordings.filter((item: ActiveHubRecording) => item.id !== id);
         this.stoppingIds = this.stoppingIds.filter((item: string) => item !== id);
+        this.syncPollTimer();
         void this.refresh(model);
       } else {
+        this.syncPollTimer();
         this.scheduleRecheck(model, STOPPING_RECHECK_MS);
       }
       return state;
@@ -377,16 +413,26 @@ export class ActiveRecordingsStore {
     }, delayMs);
   }
 
-  private syncPollTimer(): void {
-    if (this.pollTimer !== -1) {
-      clearInterval(this.pollTimer);
-      this.pollTimer = -1;
-    }
+  private shouldPoll(): boolean {
     const model = this.boundModel;
-    if (!model || !model.profile.id || (!model.connected && !model.demo) || this.recordingsUnsupported) return;
+    if (!model || !model.profile.id || (!model.connected && !model.demo) || this.recordingsUnsupported) return false;
+    if (!this.foreground) return false;
+    return this.recordings.length > 0 || this.stoppingIds.length > 0 || this.activeViewCount > 0;
+  }
+
+  private syncPollTimer(): void {
+    const needed = this.shouldPoll();
+    if (!needed) {
+      if (this.pollTimer !== -1) {
+        clearInterval(this.pollTimer);
+        this.pollTimer = -1;
+      }
+      return;
+    }
+    if (this.pollTimer !== -1) return;
     const epoch = this.scopeEpoch;
     this.pollTimer = setInterval(() => {
-      if (epoch === this.scopeEpoch && this.boundModel && (this.boundModel.connected || this.boundModel.demo)) {
+      if (epoch === this.scopeEpoch && this.shouldPoll() && this.boundModel) {
         void this.refresh(this.boundModel);
       }
     }, ACTIVE_RECORDINGS_POLL_MS);

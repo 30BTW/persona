@@ -12,6 +12,7 @@ const readyTitle = / - (?:✅ )?Ready$/u
 const emptyPrompt = /^→\s+(?:Plan, search, build anything|Add a follow-up(?: — \/plan to review and build)?)$/u
 const composerMode = /^(?:(?:Agent|Ask|Plan|Debug) \(shift\+tab to cycle\)|\? for shortcuts)$/u
 const composerModel = /^(?:Auto|Composer|Claude|GPT|Codex|Gemini|Grok)(?:[\w .+()/-])*(?: · (?:MAX|\d+(?:\.\d+)?%|\d+ files? edited))*$/iu
+const definitiveRefusalKinds = new Set(['blocked', 'status_mismatch', 'not_found', 'finished', 'cancelled'])
 
 function refused(message, code) {
   return new RpcError(message, code, { delivered: 'none' })
@@ -95,7 +96,12 @@ export function cursorHerdrCoreTerminal(socketPath) {
   }
 
   async function canCancelSend() {
-    const { methods } = await call('rpc.discover')
+    let methods
+    try {
+      ({ methods } = await call('rpc.discover'))
+    } catch {
+      throw refused('Persona could not check Herdr Core send capabilities', 'cursor_terminal_unavailable')
+    }
     return Array.isArray(methods) && methods.some(method => method.name === 'terminal.send' &&
       method.errors?.some(error => error.data?.kind === 'cancelled'))
   }
@@ -106,7 +112,12 @@ export function cursorHerdrCoreTerminal(socketPath) {
 
   async function inspectComposer(target, current, signal) {
     if (!usesTitle(current)) return false
-    const view = await call('terminal.read', { terminal: target.address, lines: 0 }, undefined, signal)
+    let view
+    try {
+      view = await call('terminal.read', { terminal: target.address, lines: 0 }, undefined, signal)
+    } catch {
+      throw refused('Persona could not inspect the Cursor terminal', 'cursor_terminal_unavailable')
+    }
     if (!hasEmptyComposer(view, current.foreground.cwd)) return false
     const after = await get(target.address, signal)
     return stillOwns(after, target) && usesTitle(after) &&
@@ -137,7 +148,8 @@ export function cursorHerdrCoreTerminal(socketPath) {
       // submitting later. Closing the dedicated socket cancels a queued send.
       await call('terminal.send', { terminal: target.address, text }, 4500, signal)
     } catch (error) {
-      if (!signal.aborted && error.code !== 'timeout') throw error
+      if (definitiveRefusalKinds.has(error?.data?.kind)) throw error
+      if (!signal.aborted && error?.code !== 'timeout') throw error
       // The guard may notice Cursor's own response just after submission.
       // Let the original transcript decide whether it received the message.
     } finally {
@@ -228,7 +240,7 @@ export function cursorHerdrCoreTerminal(socketPath) {
           await sendFromComposer(target, current.title, text, submitted)
         }
       } catch (error) {
-        if (['blocked', 'status_mismatch', 'not_found', 'finished'].includes(error.data?.kind)) {
+        if (definitiveRefusalKinds.has(error?.data?.kind)) {
           throw refused('Herdr Core stopped the send because Cursor was no longer ready', 'cursor_terminal_blocked')
         }
         throw error

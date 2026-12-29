@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -143,9 +145,7 @@ func TestBriefAcceptButtonIsForItsRoundOnly(t *testing.T) {
 	ctx := context.Background()
 
 	// The task is asked again: this card's button is an old round's.
-	e.s.accept.mu.Lock()
-	e.s.accept.asks["todo_v1"].AskedAt = time.Now().Add(-time.Minute)
-	e.s.accept.mu.Unlock()
+	acceptancetest.Edit(e.s.accept, "todo_v1", func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-time.Minute) })
 	if r := e.s.larkModule().Action(ctx, press(value), ""); r == nil || r.Toast == nil || !strings.Contains(r.Toast.Content, "已经处理过了") {
 		t.Fatalf("an old round's button was not answered as handled: %+v", r)
 	}

@@ -40,7 +40,7 @@ struct VoiceManagerRoutingTests {
     /// hello picked): the merged list, and `/info` and `/models` answered only for requests that name `owner`.
     private static func serve(_ hub: FakeHub, owner: String) {
         hub.on("GET", "/api/v1/assistant", json: assistantJSON)
-        for prefix in ["/api/v1/extensions", "/api/v1/plugins"] {
+        for prefix in ["/api/v1/extensions", "/api/v1/extensions"] {
             hub.on("GET", prefix, json: extensions(manager: owner))
             hub.on("GET", prefix + "/voice/info") { req in
                 guard req.headers[header] == owner else { throw APIError(status: 404, message: "extension not found") }
@@ -55,7 +55,7 @@ struct VoiceManagerRoutingTests {
 
     /// What `hub` was asked under either extension prefix for `rest` ("/voice/models"), by the manager each named.
     private static func named(_ hub: FakeHub, _ rest: String) -> [String?] {
-        (hub.sent("GET", "/api/v1/extensions" + rest) + hub.sent("GET", "/api/v1/plugins" + rest)).map { $0.headers[header] }
+        (hub.sent("GET", "/api/v1/extensions" + rest) + hub.sent("GET", "/api/v1/extensions" + rest)).map { $0.headers[header] }
     }
 
     private func makeModel(_ hubs: [PairedHub]) -> AppModel {

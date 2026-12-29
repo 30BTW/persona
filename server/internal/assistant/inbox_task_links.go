@@ -295,7 +295,7 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 		candidates  []taskapp.URLCandidate
 	)
 	itemVisExcludedLocked := func(it *InboxItem) bool {
-		return providerAllowed != nil && !providerAllowed[it.Source] || inboxVisibilityWithMembersExcludedLocked(b, it, visCfg)
+		return providerAllowed != nil && !providerAllowed[it.Source] || b.VisibilityWithMembersExcludedLocked(it, visCfg)
 	}
 	b.Hold()
 	b.taskLinkCache.Prune(func(id string) bool { return b.Held().Items()[id] != nil })
@@ -606,7 +606,7 @@ func loadTodoForTaskEvent(ctx context.Context, s *Service, taskID string) (Todo,
 }
 
 func inboxItemVisExcludedLocked(b *inboxBook, it *InboxItem, visCfg *assistantwire.InboxVisibilityConfig, providerAllowed map[string]bool) bool {
-	return it.VisibilityExcluded || providerAllowed != nil && !providerAllowed[it.Source] || inboxVisibilityWithMembersExcludedLocked(b, it, visCfg)
+	return it.VisibilityExcluded || providerAllowed != nil && !providerAllowed[it.Source] || b.VisibilityWithMembersExcludedLocked(it, visCfg)
 }
 
 func (s *Service) reconcileInboxTaskProgress(ctx context.Context, ev taskapp.TerminalEvent) {
@@ -754,7 +754,7 @@ func (s *Service) applyInboxTaskEvent(ctx context.Context, ev taskapp.TerminalEv
 			var chk inboxfollowadapt.TaskTerminalCheck
 			chk.Event(ev.EventKind(), assistantwire.TaskID(t.ID), instant.At(ev.EventAt()))
 			chk.Item(it.Open(), visExcluded, it.ExternallyRouted(), record.CurrentSuggestion(it) != nil, otherOpen[id], ev.IsDone() && followAcceptedPRs && acceptedPRFeedback(t, inboxOpenPR(it)), inFlight)
-			chk.Reply(canReply, it.Kind, it.Source, it.Tier, it.Lark != nil && it.Lark.AtMe, it.RepliedOf != "" && it.RepliedOf == it.Last || ownSend(it, ""))
+			chk.Reply(canReply, it.Kind, it.Source, it.Tier, it.Lark != nil && it.Lark.AtMe, it.RepliedOf != "" && it.RepliedOf == it.Last || it.OwnSend(""))
 			if it.Follow != nil {
 				chk.Follow(it.Follow.TargetKind, it.Follow.TaskID, it.Follow.Next)
 			}

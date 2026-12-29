@@ -123,8 +123,7 @@ func (c *Conn) refreshRounds(r *round) {
 // fetch asks the running program for its status and tools. A tools or actions list whose call fails keeps the
 // last one; a status call that fails puts the connector in error, so a hung program is not shown as healthy.
 func (c *Conn) fetch(parent context.Context) {
-	ctx, cancel := context.WithTimeout(parent, callTimeout)
-	defer cancel()
+	ctx := parent
 	var call func(method string, params, out any) error
 	var peer *rpc.Peer // the child's run asked; nil for a linked program
 	var linkGen uint64 // the linked plugin run asked; 0 for a standalone program
@@ -137,11 +136,17 @@ func (c *Conn) fetch(parent context.Context) {
 		if linkGen == 0 {
 			return
 		}
-		call = func(method string, params, out any) error { return l.call(ctx, method, params, out) }
+		// Match Conn.call: host.Proc.call already bounds each linked RPC with Spec.CallTimeout.
+		// Stacking an outer callTimeout here causes host.Proc to see ctx.Err() != nil on timeout,
+		// skipping extension.CodeTimeout attribution and strike-based restarts of hung plugins.
+		call = func(method string, params, out any) error { return l.call(parent, method, params, out) }
 	} else {
 		if peer == nil {
 			return
 		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parent, callTimeout)
+		defer cancel()
 		call = func(method string, params, out any) error { return peer.Call(ctx, method, params, out) }
 	}
 	sameRunLocked := func() bool {

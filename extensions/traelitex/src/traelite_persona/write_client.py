@@ -6,6 +6,7 @@ certain code=0 answer or an ambiguous/failed result.  Observation is best effort
 import json
 
 from . import attachments as att
+from . import json_depth
 from . import normalizer as norm
 from .trae_http import UpstreamError
 
@@ -314,8 +315,8 @@ def _json(value):
         return value
     if isinstance(value, str) and value[:1] in ("{", "["):
         try:
-            return json.loads(value)
-        except ValueError:
+            return json_depth.loads(value)
+        except (ValueError, RecursionError):
             return None
     return None
 

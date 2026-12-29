@@ -7,6 +7,8 @@ import (
 	"maps"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona-extensions/extensions/personal-profile/internal/store"
 )
 
 var (
@@ -128,6 +130,22 @@ type Receipt struct {
 	Version  uint64
 }
 
+// commitNotWritten reports errors returned by commit/store.Save before any
+// atomic rename onto the vault file is attempted, so the write outcome is
+// known not to have persisted rather than uncertain.
+func commitNotWritten(err error) bool {
+	return errors.Is(err, ErrConflict) ||
+		errors.Is(err, ErrInvalid) ||
+		errors.Is(err, store.ErrVersionConflict) ||
+		errors.Is(err, store.ErrLocked) ||
+		errors.Is(err, store.ErrCorruptedVault) ||
+		errors.Is(err, store.ErrKeyMode) ||
+		errors.Is(err, store.ErrMissingKey) ||
+		errors.Is(err, store.ErrInvalidKey) ||
+		errors.Is(err, store.ErrPassphraseRequired) ||
+		errors.Is(err, store.ErrUnsupportedFormat)
+}
+
 func (service *Service) CommitDraft(id string, expectedVersion uint64, requestID string) (Receipt, error) {
 	if strings.TrimSpace(requestID) == "" {
 		return Receipt{}, ErrInvalid
@@ -152,6 +170,9 @@ func (service *Service) CommitDraft(id string, expectedVersion uint64, requestID
 	state.AppliedRequests[requestID] = true
 	version, err := service.commit(state, expectedVersion, ActorAssistant, action)
 	if err != nil {
+		if commitNotWritten(err) {
+			return Receipt{}, err
+		}
 		if service.uncertain == nil {
 			service.uncertain = make(map[string]bool)
 		}

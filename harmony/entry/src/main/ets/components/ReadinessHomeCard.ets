@@ -42,7 +42,8 @@ export struct ReadinessHomeCard {
 
   build() {
     if (this.state.showHomeCard && this.state.primaryNextStep) {
-      Column({ space: Tokens.spaceM }) {
+      Stack({ alignContent: Alignment.Top }) {
+        Column({ space: Tokens.spaceM }) {
         Row({ space: Tokens.spaceS }) {
           Stack({ alignContent: Alignment.Center }) {
             SymbolGlyph(this.state.primaryNextStep!.status === 'problem'
@@ -178,12 +179,14 @@ export struct ReadinessHomeCard {
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .padding(14)
+        this.cardSpecularTopRim()
       }
       .width('100%')
-      .padding(14)
       .backgroundColor(Colors.readinessSurface)
       .background(this.cardDualShadowUnderlay)
-      .overlay(this.cardSpecularTopRim(), { align: Alignment.Top })
       .borderRadius(Tokens.radiusCard)
       .border({
         width: PhoneStyle.surfaceEdgeWidth(0.5),

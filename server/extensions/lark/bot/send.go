@@ -69,9 +69,23 @@ func newSegmentDocs(plans []plannedSegment) []segmentDoc {
 	return segs
 }
 
+// storedCardText is the question body kept for an ask card so an over click can
+// take the buttons off without losing the text. Only button cards store it; it is
+// clipped to the host's takeDown bound to keep the record within its value cap.
+func storedCardText(p wire.ChannelSendParams) string {
+	if p.Ask == nil || len(p.Ask.Actions) == 0 {
+		return ""
+	}
+	return clipOverCardText(p.Text)
+}
+
 // send is the channel.send implementation. In-process singleflight plus the durable per-segment receipt
 // guarantee each segment is actually sent at most once, including concurrent calls and restart.
 func (s *Service) send(ctx context.Context, p wire.ChannelSendParams) (wire.ChannelSendResult, error) {
+	if strings.TrimSpace(p.Ref) == "" {
+		// The host requires a non-empty ref; reject before deriving the receipt key or touching storage.
+		return wire.ChannelSendResult{}, &ext.Error{Code: "invalid_params", Message: "channel.send requires a ref"}
+	}
 	key := receiptKeyOf(p.Ref)
 
 	s.sendMu.Lock()
@@ -128,20 +142,36 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 		segs = doc.Segments
 		for _, seg := range segs {
 			switch seg.State {
-			case segUnknown:
-				return wire.ChannelSendResult{}, errors.New("send outcome unknown; not resending")
-			case segPending, segSending:
-				// The previous process or attempt may have dispatched this after persisting the claim.
+			case segUnknown, segSending:
+				// sending is persisted immediately before dispatch, so it may have reached the platform;
+				// never resume it. pending means the claim was stored but the request was never sent.
 				return wire.ChannelSendResult{}, errors.New("send segment outcome unknown; not resending")
 			}
 		}
 	} else {
 		segs = newSegmentDocs(plans)
-		doc = &receiptDoc{Ref: p.Ref, Fingerprint: fp, State: segSending, Segments: segs, At: s.cfg.now()}
+		doc = &receiptDoc{
+			Ref: p.Ref, Fingerprint: fp, State: segSending, Segments: segs, At: s.cfg.now(),
+			CardText: storedCardText(p),
+		}
 		if err := s.putReceipt(ctx, key, 0, doc); err != nil {
 			return wire.ChannelSendResult{}, err
 		}
 		rev = 1 // the claim is revision 1
+	}
+
+	primaryID := ""
+	allSent := true
+	for _, seg := range segs {
+		if seg.State != segSent {
+			allSent = false
+		} else if primaryID == "" {
+			primaryID = seg.MessageID
+		}
+	}
+	if allSent {
+		// Completed replay: return the stored id without any platform call.
+		return wire.ChannelSendResult{MessageID: primaryID}, nil
 	}
 
 	persist := func() error {
@@ -182,7 +212,6 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 	}
 
 	// Phase 2: send segments in order; earlier sent segments are never repeated.
-	var primaryID string
 	for i, pl := range plans {
 		if segs[i].State == segSent {
 			if primaryID == "" {
@@ -222,18 +251,26 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 			}
 			doc.Err = clip(reason, 300)
 			_ = persist()
+			if pl.kind == "card" && state == segFailed && primaryID == "" {
+				// The question card was definitively refused and nothing was sent: the hub asks in text.
+				return wire.ChannelSendResult{}, ext.NoButtons(reason)
+			}
 			return wire.ChannelSendResult{}, err
 		}
 
 		segs[i].State = segSent
 		segs[i].MessageID = mid
-		if err := persist(); err != nil {
+		if primaryID == "" {
+			// Receipt and reverse index commit together so a crash cannot leave edit without a kind.
+			if err := s.commitReceiptAndIndex(ctx, key, rev, doc, mid); err != nil {
+				s.cfg.logf("lark bot: record receipt with index: %v", err)
+			} else {
+				rev++
+			}
+			primaryID = mid
+		} else if err := persist(); err != nil {
 			// The message was sent; a stale claim only blocks a later resend, which is safe.
 			s.cfg.logf("lark bot: record segment receipt: %v", err)
-		}
-		if primaryID == "" {
-			primaryID = mid
-			_ = s.indexMessage(ctx, mid, key)
 		}
 	}
 
@@ -247,6 +284,9 @@ func (s *Service) sendOnce(ctx context.Context, p wire.ChannelSendParams, key st
 func (s *Service) dispatchSegment(ctx context.Context, p wire.ChannelSendParams, pl plannedSegment, content string) (string, error) {
 	api := s.api()
 	if p.ReplyTo != "" {
+		// Do not set reply_in_thread: when the anchor is already a topic message, Feishu replies in
+		// that topic by default. This keeps replies working with send-only scopes; the default was
+		// verified against the official reply API documentation, not against a live tenant.
 		return api.replyMessage(ctx, p.ReplyTo, pl.msgType, content, pl.uuid)
 	}
 	owner := s.cfg.identity.OwnerOpenID()
@@ -275,29 +315,36 @@ func (s *Service) edit(ctx context.Context, p wire.ChannelEditParams) error {
 	}
 	api := s.api()
 	if card {
-		return api.updateCardMessage(ctx, p.MessageID, content)
+		if err := api.updateCardMessage(ctx, p.MessageID, content); err != nil {
+			return err
+		}
+	} else {
+		if err := api.updateTextMessage(ctx, p.MessageID, content); err != nil {
+			return err
+		}
 	}
-	return api.updateTextMessage(ctx, p.MessageID, content)
+	// The edit replaces the card text, so the stored question body is no longer needed.
+	if card {
+		s.clearCardText(ctx, p.MessageID)
+	}
+	return nil
 }
 
 func (s *Service) editContent(ctx context.Context, messageID, text string) (content string, card bool, err error) {
-	key, err := s.receiptForMessage(ctx, messageID)
+	kind, found, err := s.segmentKindForMessage(ctx, messageID)
 	if err != nil {
 		return "", false, err
 	}
-	if key != "" {
-		doc, _, found, err := s.loadReceipt(ctx, key)
-		if err != nil {
-			return "", false, err
+	if !found {
+		// The kind is unknown (older/missing receipt); never guess text and PATCH the wrong API.
+		return "", false, errors.New("cannot determine sent message kind for edit")
+	}
+	if kind == "card" {
+		rendered, rerr := renderCard(text, nil)
+		if rerr != nil {
+			return "", false, rerr
 		}
-		if found {
-			for _, seg := range doc.Segments {
-				if seg.MessageID == messageID && seg.Kind == "card" {
-					rendered, rerr := renderCard(text, nil)
-					return rendered, true, rerr
-				}
-			}
-		}
+		return rendered, true, nil
 	}
 	b, _ := json.Marshal(map[string]string{"text": text})
 	return string(b), false, nil
@@ -445,7 +492,7 @@ func (a *feishuAPI) sendMessage(ctx context.Context, idType, receiveID, msgType,
 }
 
 func (a *feishuAPI) replyMessage(ctx context.Context, messageID, msgType, content, uuid string) (string, error) {
-	in := map[string]any{"msg_type": msgType, "content": content, "reply_in_thread": false, "uuid": uuid}
+	in := map[string]string{"msg_type": msgType, "content": content, "uuid": uuid}
 	body, _ := json.Marshal(in)
 	path := "/open-apis/im/v1/messages/" + url.PathEscape(messageID) + "/reply"
 	data, err := a.do(ctx, http.MethodPost, path, nil, body, "application/json; charset=utf-8")

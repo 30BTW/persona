@@ -104,7 +104,7 @@ struct WebBundleTests {
         _ = try await api.plugin("books")
         _ = try await api.setExtension("books", enabled: true)
         #expect(hub.requests.allSatisfy { $0.headers["X-Persona-UI-Capabilities"] == "web_bundle" })
-        hub.on("GET", "/api/v1/plugins/-/ui", json: #"{"ui":[]}"#)
+        hub.on("GET", "/api/v1/extensions/-/ui", json: #"{"ui":[]}"#)
         _ = try await hub.client.pluginUI(placement: nil)
         #expect(hub.requests.last?.headers["X-Persona-UI-Capabilities"] == nil)
     }

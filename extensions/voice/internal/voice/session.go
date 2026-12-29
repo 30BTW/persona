@@ -120,7 +120,7 @@ type conversation struct {
 	ttsCutReply     string
 	ttsCutAt        time.Time
 	ttsTurns        []*ttsCallTurn
-	ttsDone         *ttsCallTurn // the last turn spoken out, which the app may still be playing (tellHeardLocked)
+	ttsDone         []*ttsCallTurn // finished turns whose audio the app may still be playing (tellHeardLocked)
 	// down is the last session the service said it cannot serve (error upstream_unavailable, its model's backend is
 	// down) with its words, clipped: it closes that session right after (docs/lessons/voice.md "Errors"), so the
 	// session's loss is the service's, not the network's.
@@ -255,7 +255,7 @@ type outFrame struct {
 	done  bool // the conversation is over: stop after what was queued before
 }
 
-func (pl *Plugin) converse(ctx context.Context, app *websocket.Conn, role string, lang i18n.Lang, device string) {
+func (pl *Plugin) converse(ctx context.Context, app *websocket.Conn, role string, lang i18n.Lang, device string, calls []string) {
 	ctx, cancel := context.WithCancel(ctx)
 	c := &conversation{pl: pl, app: app, ctx: ctx, cancel: cancel, out: make(chan outFrame, 2048), outSpace: make(chan struct{}, 1),
 		closedCh: make(chan struct{}), role: role, lang: lang, device: device,
@@ -290,7 +290,7 @@ func (pl *Plugin) converse(ctx context.Context, app *websocket.Conn, role string
 		<-loopsDone // the conversation is over once its runs and what it says are (GET /health counts it till then)
 		<-loopsDone
 	}()
-	if err := c.begin(); err != nil {
+	if err := c.begin(calls); err != nil {
 		c.logf("start failed after %v: %s", logDur(time.Since(c.log.opened)), failure(err))
 		c.ending("start failed: " + firstNonEmpty(errCode(err), "no code"))
 		var ce *codedError
@@ -387,7 +387,7 @@ func (c *conversation) failCode(code, msg string, fatal bool) {
 }
 
 // begin reads the app's start and opens the upstream session.
-func (c *conversation) begin() error {
+func (c *conversation) begin(calls []string) error {
 	rctx, cancel := context.WithTimeout(c.ctx, 30*time.Second)
 	typ, b, err := c.app.Read(rctx)
 	cancel()
@@ -398,15 +398,14 @@ func (c *conversation) begin() error {
 	if typ != websocket.MessageText || json.Unmarshal(b, &start) != nil || start.Type != "start" {
 		return errors.New("the first frame must be start")
 	}
-	if err := c.negotiate(&start); err != nil {
+	if err := c.negotiate(&start, calls); err != nil {
 		return err
 	}
 	p, model, err := c.pl.cat.resolve(c.ctx, start.Model)
-	gone := errors.Is(err, errNoProvider)
-	if gone {
-		// The app's model is of an upstream no longer configured (its address cleared, hub.json changed): the default
-		// one, rather than no conversation.
-		p, model, err = c.pl.cat.resolve(c.ctx, "")
+	if errors.Is(err, errNoProvider) && strings.TrimSpace(start.Model) != "" {
+		// The chosen upstream is no longer configured. Never fall back to the default provider: that may be another
+		// service and would send the caller's audio there without authorization. End the call before connecting.
+		return &codedError{code: codeModelUnavailable, msg: "选的模型 " + start.Model + " 对应的语音服务已经不可用，请重新选择服务"}
 	}
 	if err != nil {
 		return err
@@ -447,7 +446,7 @@ func (c *conversation) begin() error {
 		c.tts = ttsBridgeInst
 		c.ttsOutRate = ttsOutRate
 		c.voice = resolvedVoice
-	} else if voicePattern.MatchString(start.Voice) && !gone { // a voice of the other upstream's may not exist here
+	} else if voicePattern.MatchString(start.Voice) {
 		c.voice = start.Voice
 	}
 	c.avatarBeginLocked() // in parallel with the upstream's connect (avatar_stage.go)
@@ -456,17 +455,13 @@ func (c *conversation) begin() error {
 	if err := c.connect(false); err != nil {
 		return err
 	}
-	if gone {
-		c.logf("model %q is gone: %s instead", start.Model, c.modelID)
-		c.failCode(codeModelUnavailable, "选的模型 "+start.Model+" 已经不在了，这次用默认模型 "+c.modelID, false)
-	}
 	return nil
 }
 
 // negotiate reads what the app's start asks for: the protocol, the conversation to bind (protocol 2: its binding starts
 // now, while the upstream connects), what it hands back of a call it picks up again. Another extension calling has
 // protocol 1 only (docs/assistant/voice.md "Permissions"): the main conversation, never a target of its choosing.
-func (c *conversation) negotiate(s *startFrame) error {
+func (c *conversation) negotiate(s *startFrame, calls []string) error {
 	c.asked = s.Protocol
 	full := c.role == "" || c.role == roleFull
 	if s.Target != nil && !full {
@@ -488,18 +483,14 @@ func (c *conversation) negotiate(s *startFrame) error {
 		return &codedError{code: codeNotMeetingRoom, msg: i18n.T(c.language(), "voice-meeting.not_meeting_room")}
 	}
 	if s.Mode == modeCall {
-		if !full || s.Protocol < 2 || s.Target == nil || s.Target.MachineID == "" || s.Target.SessionID == "" || strings.TrimSpace(s.CallRef) == "" {
+		if !full || s.Protocol < 2 || s.Target == nil || s.Target.MachineID == "" || s.Target.SessionID == "" {
 			return errors.New("outbound call mode starts with protocol 2, target, and call_id")
 		}
-		var pkt *outboundCallPacket
-		if s.ContextPacket != nil {
-			cp := *s.ContextPacket
-			if cp.Call == "" {
-				cp.Call = strings.TrimSpace(s.CallRef)
-			}
-			pkt = &cp
+		call, err := answerCall(calls, strings.TrimSpace(s.CallRef), s.Target.SessionID, time.Now(), c.language())
+		if err != nil {
+			return err
 		}
-		c.outboundCall = &outboundCallState{callRef: strings.TrimSpace(s.CallRef), packet: pkt}
+		c.outboundCall = call
 	}
 	if s.Protocol < 2 || !full {
 		return nil // protocol 1: its frames, the main conversation
@@ -573,12 +564,6 @@ func (c *conversation) bind(ctx context.Context) func() (online bool, err error)
 			}
 			c.mu.Lock()
 			c.target, c.snap = p.target, p.snap
-			if c.meeting != nil && len(p.artifacts) > 0 && len(c.meeting.artifacts) == 0 {
-				c.meeting.artifacts = p.artifacts
-			}
-			if c.outboundCall != nil && c.outboundCall.packet == nil && p.packet != nil {
-				c.outboundCall.packet = p.packet
-			}
 			c.mu.Unlock()
 			online := "online"
 			if !p.online {

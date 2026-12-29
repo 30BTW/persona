@@ -449,17 +449,17 @@ func TestMCPToolsHostManagedOwnerMayDeclareReservedName(t *testing.T) {
 		return err
 	}
 
-	newRegistry := func(t *testing.T, owner func(string, string) bool) *Registry {
+	newRegistry := func(t *testing.T, owner func(*Manifest, Source, bool, string, string) bool) *Registry {
 		t.Helper()
 		r, _, _ := newTestRegistry(t)
 		r.Reserve("mcp_tools", "health_devices_query", "health_intake")
-		r.HostManagedTool = owner
+		r.HostClaim = owner
 		return r
 	}
 
 	t.Run("owner declaration accepted", func(t *testing.T) {
-		r := newRegistry(t, func(extensionID, toolID string) bool {
-			return extensionID == "health" && toolID == "health_devices_query"
+		r := newRegistry(t, func(m *Manifest, _ Source, _ bool, point, id string) bool {
+			return point == "mcp_tools" && m.ID == "health" && id == "health_devices_query"
 		})
 		if err := previewPackage(t, r, "health", "health_devices_query"); err != nil {
 			t.Fatalf("the host-managed owner's legacy manifest declaration must preview: %v", err)
@@ -467,8 +467,8 @@ func TestMCPToolsHostManagedOwnerMayDeclareReservedName(t *testing.T) {
 	})
 
 	t.Run("same extension without ownership of the name refused", func(t *testing.T) {
-		r := newRegistry(t, func(extensionID, toolID string) bool {
-			return extensionID == "health" && toolID == "health_tell_list"
+		r := newRegistry(t, func(m *Manifest, _ Source, _ bool, point, id string) bool {
+			return point == "mcp_tools" && m.ID == "health" && id == "health_tell_list"
 		})
 		err := previewPackage(t, r, "health", "health_devices_query")
 		if err == nil || !strings.Contains(err.Error(), `"health_devices_query"`) {
@@ -477,8 +477,8 @@ func TestMCPToolsHostManagedOwnerMayDeclareReservedName(t *testing.T) {
 	})
 
 	t.Run("owner non-owned sibling refused", func(t *testing.T) {
-		r := newRegistry(t, func(extensionID, toolID string) bool {
-			return extensionID == "health" && toolID == "health_devices_query"
+		r := newRegistry(t, func(m *Manifest, _ Source, _ bool, point, id string) bool {
+			return point == "mcp_tools" && m.ID == "health" && id == "health_devices_query"
 		})
 		err := previewPackage(t, r, "health", "health_evil")
 		if err == nil || !strings.Contains(err.Error(), `starts like the hub's own tools`) {
@@ -515,8 +515,8 @@ func TestPublishedHealthManifestPassesOnHubsWithoutOwnerSeam(t *testing.T) {
 	// The assistant reserves the device family before installation discovery.
 	r.Reserve("mcp_tools", "health_devices_query", "health_tell_list", "health_tell_receive",
 		"health_workout_receipt", "health_workout_report", "health_intake")
-	r.HostManagedTool = nil // an older hub has no owner exemption callback
-	if err := r.conflictsCandidates(m, nil); err != nil {
+	r.HostClaim = nil // an older hub has no owner exemption callback
+	if err := r.conflictsCandidates(m, nil, Source{}, false); err != nil {
 		t.Fatalf("the host-managed Health release must pass conflict checks on a pre-exemption hub: %v", err)
 	}
 }

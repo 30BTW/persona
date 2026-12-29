@@ -290,12 +290,11 @@ func (e *Engine) CreateGroupWithMembers(ctx context.Context, req collabwire.Crea
 			return collabwire.Group{}, nil, fmt.Errorf("%w: %v", ErrInvalidInput, err)
 		}
 	}
-	events, messaging := len(e.pendingEvents), len(e.pendingMessaging)
 	var (
 		g   collabwire.Group
 		out []collabwire.GroupMember
 	)
-	err := e.atomically(func() error {
+	err := e.commitTurnChange(func() error {
 		var err error
 		if g, err = e.createGroupLocked(ctx, req); err != nil {
 			return err
@@ -310,7 +309,6 @@ func (e *Engine) CreateGroupWithMembers(ctx context.Context, req collabwire.Crea
 		return nil
 	})
 	if err != nil {
-		e.pendingEvents, e.pendingMessaging = e.pendingEvents[:events], e.pendingMessaging[:messaging]
 		return collabwire.Group{}, nil, err
 	}
 	return g, out, nil
@@ -582,11 +580,19 @@ func (e *Engine) commitPostLocked(ctx context.Context, req collabwire.PostMessag
 // Publish no claim, delivery or follow-up event until the matching snapshot is durable.
 func (e *Engine) commitTurnChange(change func() error) error {
 	events, messaging := len(e.pendingEvents), len(e.pendingMessaging)
+	committed := false
+	defer func() {
+		if !committed {
+			clear(e.pendingEvents[events:])
+			clear(e.pendingMessaging[messaging:])
+			e.pendingEvents = e.pendingEvents[:events]
+			e.pendingMessaging = e.pendingMessaging[:messaging]
+		}
+	}()
 	if err := e.atomically(change); err != nil {
-		e.pendingEvents = e.pendingEvents[:events]
-		e.pendingMessaging = e.pendingMessaging[:messaging]
 		return err
 	}
+	committed = true
 	return nil
 }
 

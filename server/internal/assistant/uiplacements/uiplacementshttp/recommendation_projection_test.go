@@ -217,6 +217,11 @@ func TestLegacyPublicProjectionKeepsOrderAndScopedOverrides(t *testing.T) {
 		if scope == "web:compact" {
 			want[1], want[2] = activity+"=pinned", direction+"=hidden"
 		}
+		if strings.HasPrefix(scope.String(), "harmony:") {
+			// activity is now a Harmony catalog leaf; this legacy web-only binding is
+			// dormant for Harmony and must not be projected as a web-hosted entry.
+			want = want[:2]
+		}
 		view := projectPublic(t, legacy, scope)
 		if got := placementsOn(view, scope, ConversationHeader, "web"); len(view) != 1 || !slices.Equal(got, want) {
 			t.Errorf("%s: got %v, want %v", scope, got, want)

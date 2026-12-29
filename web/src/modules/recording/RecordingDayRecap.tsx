@@ -195,6 +195,8 @@ async function settled(own: Promise<boolean>, parts: Promise<void>): Promise<boo
  *  says the last search listed the parts and read every one, `failed` that it did not (the page says so and tries again).
  *  Answers after the page's route, credential or assistant changed, or after a newer read began, are dropped: the
  *  page's requests are cancelled when it goes, and a late 401 is not the current page's to act on. */
+const DAY_PART_READ_CONCURRENCY = 4;
+
 function useDayParts(detail: KBDetail, rec: RecordingView, auth: RecordingAuth, current: () => boolean) {
   const own = detail.id;
   const day = rec.allDay?.day ?? "";
@@ -243,11 +245,28 @@ function useDayParts(detail: KBDetail, rec: RecordingView, auth: RecordingAuth, 
   );
 
   const read = useCallback(async (ids: string[], n: number, forScope: string, signal?: AbortSignal) => {
-    const readResults = await Promise.allSettled(ids.map((id) => api<KBDetailResponse>(`/kb/recordings/${enc(id)}`, options(n, forScope, signal)).then((r) => r.detail, (err) => {
-      if (err instanceof ApiError && err.status === 404) return null; // deleted since: the day goes on without it
-      throw err;
-    })));
+    const effectiveSignal = signal ?? scopeAbort.current?.signal;
+    const readResults = new Array<PromiseSettledResult<KBDetail | null>>(ids.length);
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < ids.length) {
+        if (effectiveSignal?.aborted || !latest(n, forScope)) return;
+        const i = cursor++;
+        try {
+          const r = await api<KBDetailResponse>(`/kb/recordings/${enc(ids[i])}`, options(n, forScope, signal));
+          readResults[i] = { status: "fulfilled", value: r.detail };
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) {
+            readResults[i] = { status: "fulfilled", value: null }; // deleted since: the day goes on without it
+          } else {
+            readResults[i] = { status: "rejected", reason: err };
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(DAY_PART_READ_CONCURRENCY, ids.length) }, worker));
     if (!latest(n, forScope)) return;
+    if (effectiveSignal?.aborted) throw effectiveSignal.reason ?? new DOMException("aborted", "AbortError");
     // A part read is shown as it is now; one that failed as it was shown, if it was.
     const prevShown = shown.current.scope === forScope ? shown.current.list : [];
     const parts = readResults.flatMap((r, i) => {

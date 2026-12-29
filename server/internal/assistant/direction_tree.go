@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -196,11 +197,13 @@ func (s *Service) directionTreeRoutes() {
 }
 
 // directionTreeSoon schedules a settled rebuild after snapshot, to-do, or session changes.
-func (s *Service) directionTreeSoon() {
+func (s *Service) directionTreeSoon() { s.refreshDirectionTree(true) }
+
+func (s *Service) refreshDirectionTree(priority bool) {
 	b := &s.dtree
 	b.mu.Lock()
 	b.gen++
-	fleetinventory.PrepareDirectionTreeSoonLocked(&b.mu, directionTreeSettle, &b.timer, b.armed)
+	fleetinventory.PrepareDirectionTreeSoonLocked(&b.mu, directionTreeSettle, &b.timer, b.armed, priority)
 	s.directionTreeScheduleLocked()
 	b.mu.Unlock()
 	b.flight.Invalidate()
@@ -229,14 +232,11 @@ func (s *Service) directionTreeStop() {
 }
 
 func (s *Service) directionTreeSessions(d DeviceSessions) {
-	if !s.dtree.sessionFilter.Changed(s.canonical(d.MachineID), d.Sessions) {
-		return
-	}
-	if s.todoRunsOn(d.MachineID) || s.directionSessionsOn(context.Background(), d.MachineID, d.Sessions) {
-		if fleetinventory.TreeSessionsChanged(&s.dtree.mu, s.canonical(d.MachineID), d.Sessions) {
-			fleetinventory.NoteSessionTreeTrigger(&s.dtree.mu)
-			s.directionTreeSoon()
-		}
+	machine := s.canonical(d.MachineID)
+	if s.dtree.sessionFilter.Changed(machine, d.Sessions) &&
+		(s.todoRunsOn(d.MachineID) || s.directionSessionsOn(context.Background(), d.MachineID, d.Sessions)) &&
+		fleetinventory.TreeSessionsChanged(&s.dtree.mu, machine, d.Sessions) {
+		s.refreshDirectionTree(false)
 	}
 }
 
@@ -486,7 +486,7 @@ func (s *Service) currentLeaders(ctx context.Context, cfg Settings) ([]string, m
 }
 
 func (s *Service) currentLeadersNamed(ctx context.Context, cfg Settings, pnames map[string]string, pok bool) ([]string, map[string]string) {
-	titles, _ := s.conversationTitles()
+	titles, _ := s.titles.Snapshot()
 	ids := make([]string, 0, len(cfg.Leaders))
 	names := make(map[string]string, len(cfg.Leaders))
 	b := &s.directions
@@ -499,9 +499,9 @@ func (s *Service) currentLeadersNamed(ctx context.Context, cfg Settings, pnames 
 		if _, seen := names[id]; seen {
 			continue
 		}
-		name := directionName(nil, titles[id].title, "")
+		name := directionName(nil, titles[id].Title(), "")
 		if d := b.m[id]; loaded && d != nil {
-			name = nameOf(d, titles[id].title, pnames, pok)
+			name = nameOf(d, titles[id].Title(), pnames, pok)
 		}
 		ids = append(ids, id)
 		names[id] = name
@@ -854,12 +854,7 @@ func (tb *treeBuild) treeDeadlines() {
 		}
 	}
 	asks.Unlock()
-	tb.s.accept.mu.Lock()
-	tb.result.partial = tb.result.partial || !tb.s.accept.loaded
-	tb.s.accept.mu.Unlock()
-	tb.s.titles.mu.Lock()
-	tb.result.partial = tb.result.partial || !tb.s.titles.loaded
-	tb.s.titles.mu.Unlock()
+	tb.result.partial = tb.result.partial || !tb.s.accept.Loaded() || !tb.s.titles.Loaded()
 }
 
 func visitTreeAgents(agents []treeAgent, fn func(string) bool) bool {
@@ -1282,7 +1277,7 @@ func (tb *treeBuild) stateWithRunning(t listedTodo, running bool) string {
 		}
 	}
 	ask := triageOpenAsk(t.Ask)
-	verifyAsk := ask != nil && (ask.Outcome == "" || ask.Outcome == outcomeDone)
+	verifyAsk := ask != nil && (ask.Outcome == "" || ask.Outcome == acceptance.OutcomeDone)
 	switch {
 	case needsYou:
 		return treeNeedsYou

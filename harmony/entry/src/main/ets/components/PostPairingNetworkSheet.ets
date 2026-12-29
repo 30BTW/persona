@@ -78,6 +78,7 @@ export struct PostPairingNetworkSheet {
   private mounted: boolean = false;
   private qrSerial: number = 0;
   private accessSerial: number = 0;
+  private addressSerial: number = 0;
   private cfSeq: number = 0;
   private reachabilitySeq: Record<string, number> = {};
   private profileEpoch: number = 0;
@@ -109,6 +110,7 @@ export struct PostPairingNetworkSheet {
     this.profileEpoch++;
     this.qrSerial++;
     this.accessSerial++;
+    this.addressSerial++;
     this.cfSeq++;
     this.reachabilitySeq = {};
     this.pairCode = undefined;
@@ -155,6 +157,7 @@ export struct PostPairingNetworkSheet {
     this.profileEpoch++;
     this.qrSerial++;
     this.accessSerial++;
+    this.addressSerial++;
     this.cfSeq++;
     this.reachabilitySeq = {};
     this.qrLoading = false;
@@ -260,69 +263,50 @@ export struct PostPairingNetworkSheet {
     return validateHubAddressInput(this.draftAddress, existing, candidates.length).status;
   }
 
-  private async addCandidateAddress(): Promise<void> {
+  private async saveCandidates(next: string[], action: 'add' | 'move' | 'remove'): Promise<void> {
     if (!this.mounted || this.savingAddresses) return;
+    const serial = ++this.addressSerial;
     const owner = this.model;
     const epoch = this.profileEpoch;
     const hubKey = this.hubProfileKey();
-    const hubId = owner.profile.id;
+    const draft = this.draftAddress;
+    const current = (): boolean => this.isCurrentHub(epoch, owner, hubKey) && serial === this.addressSerial;
+    this.savingAddresses = true;
+    try {
+      const ok = await owner.updateHubAddresses(owner.profile.id, next);
+      if (!current()) return;
+      if (!ok) {
+        toastCenter.error(tr('storage_unavailable'));
+        return;
+      }
+      if (action === 'add') {
+        if (this.draftAddress === draft) this.draftAddress = '';
+        Haptics.success();
+      } else if (action === 'move') Haptics.selection();
+      else Haptics.tick();
+      toastCenter.success(tr('net_pair_saved_toast'));
+    } catch (_) {
+      if (current()) toastCenter.error(tr('storage_unavailable'));
+    } finally {
+      if (this.mounted && serial === this.addressSerial) this.savingAddresses = false;
+    }
+  }
+
+  private async addCandidateAddress(): Promise<void> {
     const candidates = this.candidateUrls();
     const existing = [this.primaryHubUrl()].concat(candidates);
     const validation = validateHubAddressInput(this.draftAddress, existing, candidates.length);
-    if (validation.status !== 'ready') return;
-    this.savingAddresses = true;
-    try {
-      const next = candidates.concat([validation.normalizedUrl]);
-      const ok = await owner.updateHubAddresses(hubId, next);
-      if (this.isCurrentHub(epoch, owner, hubKey) && ok) {
-        this.draftAddress = '';
-        Haptics.success();
-        toastCenter.success(tr('net_pair_saved_toast'));
-      }
-    } finally {
-      if (this.isCurrentHub(epoch, owner, hubKey)) this.savingAddresses = false;
-    }
+    if (validation.status === 'ready') await this.saveCandidates(candidates.concat([validation.normalizedUrl]), 'add');
   }
 
   private async moveCandidate(url: string, delta: number): Promise<void> {
-    if (!this.mounted || this.savingAddresses) return;
-    const owner = this.model;
-    const epoch = this.profileEpoch;
-    const hubKey = this.hubProfileKey();
-    const hubId = owner.profile.id;
     const list = this.candidateUrls();
     const idx = findAddressIndex(list, url);
-    if (idx < 0) return;
-    const reordered = reorderAddressList(list, idx, delta);
-    this.savingAddresses = true;
-    try {
-      const ok = await owner.updateHubAddresses(hubId, reordered);
-      if (this.isCurrentHub(epoch, owner, hubKey) && ok) {
-        Haptics.selection();
-        toastCenter.success(tr('net_pair_saved_toast'));
-      }
-    } finally {
-      if (this.isCurrentHub(epoch, owner, hubKey)) this.savingAddresses = false;
-    }
+    if (idx >= 0) await this.saveCandidates(reorderAddressList(list, idx, delta), 'move');
   }
 
   private async removeCandidate(url: string): Promise<void> {
-    if (!this.mounted || this.savingAddresses) return;
-    const owner = this.model;
-    const epoch = this.profileEpoch;
-    const hubKey = this.hubProfileKey();
-    const hubId = owner.profile.id;
-    const next = removeAddressMatching(this.candidateUrls(), url);
-    this.savingAddresses = true;
-    try {
-      const ok = await owner.updateHubAddresses(hubId, next);
-      if (this.isCurrentHub(epoch, owner, hubKey) && ok) {
-        Haptics.tick();
-        toastCenter.success(tr('net_pair_saved_toast'));
-      }
-    } finally {
-      if (this.isCurrentHub(epoch, owner, hubKey)) this.savingAddresses = false;
-    }
+    await this.saveCandidates(removeAddressMatching(this.candidateUrls(), url), 'remove');
   }
 
   private async saveCloudflareAccess(): Promise<void> {

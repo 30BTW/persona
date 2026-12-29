@@ -146,14 +146,14 @@ const sites = {
   "content.js": [
     "ensureUI", "ensureUI", "ensureUI", // toast, popover and selection
     "start picker", "startAnnotationFromPage", "startAnnotationFromPage", "startAnnotationFromPage",
-    "openPopover", "openPopover", "onMessage", "shadow", "window:scroll",
+    "openPopover", "openPopover", "onMessage", "shadow", "window:scroll", "globalThis:pagehide",
     "document:mouseup", "document:keyup", "document:mousedown", "document:keydown",
     "floatingBtn:click", "addDraftBtn:click", "closeBtn:click", "disableSiteBtn:click", "querySelector:click",
     "cancelBtn:click", "sendBtn:click", "commentInput:keydown",
   ],
   "annotation-mode.js": [
     "shadow", "document:mousemove", "document:mousedown", "document:mouseup", "document:wheel",
-    "document:keydown", "document:keyup", "document:visibilitychange", "globalThis:blur",
+    "document:keydown", "document:keyup", "document:visibilitychange", "globalThis:blur", "globalThis:pagehide",
     "modeBtn:click", "cancel:click", "querySelector:click", "addBtn:click",
     "sendBtn:click", "ta:keydown",
   ],

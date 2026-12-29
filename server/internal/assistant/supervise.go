@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/nwverse/persona/server/internal/assistant/closeoutgate"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -18,9 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
-	"slices"
-	"strings"
-	"time"
 )
 
 // Supervised tasks (#3124, docs/assistant/unified-entry.md"Supervision"). A task the main conversation hands out (task_plan, or an
@@ -179,15 +181,15 @@ type TaskReview struct {
 	AutoReviewDisposition *assistantwire.AutoReviewDisposition `json:"auto_review_disposition,omitempty"`
 	// A needs_user review's decision (#3804, decision.go): why only the owner can decide, what is to be decided, the
 	// option recommended, the options (the recommended first) and what waiting costs.
-	WhyOwner       string           `json:"why_owner,omitempty"`
-	Headline       string           `json:"headline,omitempty"`
-	Reason         string           `json:"reason,omitempty"`
-	EvidenceDetail string           `json:"evidence_detail,omitempty"`
-	VisualEvidence *visualEvidence  `json:"visual_evidence,omitempty"`
-	Recommend      string           `json:"recommend,omitempty"`
-	Options        []DecisionOption `json:"options,omitempty"`
-	CostOfWaiting  string           `json:"cost_of_waiting,omitempty"`
-	CanWait        bool             `json:"can_wait,omitempty"`
+	WhyOwner       string                     `json:"why_owner,omitempty"`
+	Headline       string                     `json:"headline,omitempty"`
+	Reason         string                     `json:"reason,omitempty"`
+	EvidenceDetail string                     `json:"evidence_detail,omitempty"`
+	VisualEvidence *acceptance.VisualEvidence `json:"visual_evidence,omitempty"`
+	Recommend      string                     `json:"recommend,omitempty"`
+	Options        []DecisionOption           `json:"options,omitempty"`
+	CostOfWaiting  string                     `json:"cost_of_waiting,omitempty"`
+	CanWait        bool                       `json:"can_wait,omitempty"`
 	// ParkDelay is the original park held on an internal-delay consent decision (#24561). It is nil for an ordinary
 	// needs_user review. ConsumedAt is set when the owner answers; only an explicit "agree" appends the park below.
 	ParkDelay *parkDelayState `json:"park_delay,omitempty"`

@@ -24,7 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/textfmt"
+	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -532,11 +532,8 @@ func (n *Node) runtimeAway(ctx context.Context, label string) error {
 	return runtimeextras.Away(i18n.From(ctx), label, coming)
 }
 
-// errRuntimeUnsupported: a session.* call the session's runtime has nothing for (no terminal, no TUI modes, a cap it
-// did not declare). Like a terminal host lacking a capability (host.ErrUnsupported), the text starts with
-// "unsupported": the hub reads that prefix (a terminal stream it cannot open falls back to reading the screen).
 func errRuntimeUnsupported(label, what string) error {
-	return &rpc.Error{Message: fmt.Sprintf("unsupported: %s 的会话不支持%s", label, what), Code: "unsupported"}
+	return runtimeextras.ErrRuntimeUnsupported(label, what)
 }
 func runtimeModesUnsupported(ctx context.Context) error {
 	return refusal(proto.CodeModesUnsupported, i18n.T(i18n.From(ctx), "rpc-errors.session_modes_unavailable"), map[string]any{"delivered": "none", "reason": "session_modes_unavailable"})
@@ -804,6 +801,11 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		_, err := call("session.unwatch", map[string]any{"session_id": p.SessionID})
 		return okResult(err), err, true
 	case "session.send", proto.MethodSessionSendUnseen:
+		var opts sendOpts
+		_ = json.Unmarshal(params, &opts)
+		var timing telemetry.NodeSendTiming
+		ctx, timing = runtimeextras.BeginNodeSend(ctx, n.logf, opts.ClientMsgID, "runtime")
+		defer func() { timing.End(err) }()
 		if err := n.awaitStateLoaded(ctx); err != nil {
 			return nil, err, true
 		}
@@ -833,8 +835,6 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			return res, err, true
 		}
 		orch := p.Orchestrator.Normalized()
-		var opts sendOpts
-		_ = json.Unmarshal(params, &opts)
 		var retry *echoRecord
 		var previous *sessionexec.Receipt
 		if method == proto.MethodSessionSendUnseen {
@@ -983,9 +983,12 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 				sentAt := time.Now()
 				n.ttft.armOwned(scopeKey, h.serial, expectGen, sentAt, "")
 				finishAgy := n.runtimes.agyWorkBegin(h, method, p.SessionID)
-				err = reach(runtimeSendCallTimeout(h), func(ctx context.Context) (err error) {
-					said, err = h.sender().Send(ctx, agentexec.SessionBinding(p.SessionID), input)
-					return err
+				err = reach(runtimeSendCallTimeout(h), func(ctx context.Context) error {
+					return telemetry.NodeSendOf(ctx).Runtime(func() (map[string]float64, error) {
+						var serr error
+						said, serr = h.sender().Send(ctx, agentexec.SessionBinding(p.SessionID), input)
+						return said.Timing, serr
+					})
 				})
 				if sendPendingGuest != nil {
 					n.runtimes.releaseGuestStartRecForCall(sendPendingGuest, err == nil && said.Queued(), err)
@@ -1046,6 +1049,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			res, err := n.handOver(ctx, h, p.SessionID, params)
 			return res, err, true
 		}
+		timing.Handed(err)
 		runtimeextras.QueuedAnswer(n.peer, p.SessionID, runtimeextras.InputNamed(opts.ClientMsgID, opts.OnceID), said.Queued(), err) // autonomy/taint
 		if err == nil && compactGeneration != "" && !said.Queued() {
 			return map[string]any{"ok": true, "compacted": true}, nil, true
@@ -1522,11 +1526,9 @@ func isRPCError(err error) bool               { return runtimeextras.IsRPCError(
 func unexpectedRuntimeSendErr(err error) bool { return runtimeextras.UnexpectedRuntimeSendErr(err) }
 
 func (n *Node) logRuntimeSendErr(h *runtimeConn, method, sessionID string, err error) {
-	if h == nil || !unexpectedRuntimeSendErr(err) {
-		return
+	if h != nil {
+		runtimeextras.LogRuntimeSendErr(n.logf, h.id(), method, sessionID, err, redactSecrets)
 	}
-	msg := textfmt.Clip(textfmt.OneLine(redactSecrets(err.Error())), 400)
-	n.logf("runtime %s %s failed (session=%s): %s", h.id(), method, sessionID, msg)
 }
 
 type runtimeItemsFlightKey struct {

@@ -33,7 +33,7 @@ func settingsWith(t *testing.T, name, choice string) (assistantwire.UILabs, Reco
 // manager read these settings before featurechannel: no choice and off are off. A feature that needs a module is off
 // while the manager says it runs none.
 func TestOnTheStableChannelAChoiceIsWhatTheSettingSays(t *testing.T) {
-	needsModule := map[string]bool{"health_main_chat": true, "health_strength_atlas": true}
+	needsModule := map[string]bool{"health_main_chat": true}
 	for _, field := range managerFields() {
 		for _, tc := range []struct {
 			choice string
@@ -69,13 +69,13 @@ func TestTheChannelDecidesWhatTheOwnerDidNotChoose(t *testing.T) {
 	}
 }
 
-// The retired hide_leader_view_bar, sidebar_derived_nav and todo_detail_layout keys still decode from
-// old stored profiles and old clients may send them, but they no longer back a feature: every historical
+// The retired health_strength_atlas, hide_leader_view_bar, sidebar_derived_nav and todo_detail_layout keys still
+// decode from old stored profiles and old clients may send them, but they no longer back a feature: every historical
 // value is ignored without tripping the settings/spec drift defect, and the listed feature set is
-// unchanged (#35466, #36568, #41320).
+// unchanged (#35466, #36568, #41320, #47663).
 func TestRetiredLabsChoiceIsToleratedAndIgnored(t *testing.T) {
 	wantCount := len(managerFields()) + len(deviceFeatures())
-	for _, name := range []string{"hide_leader_view_bar", "sidebar_derived_nav", "todo_detail_layout"} {
+	for _, name := range []string{"health_strength_atlas", "hide_leader_view_bar", "sidebar_derived_nav", "todo_detail_layout"} {
 		for _, choice := range []string{"null", "false", "true"} {
 			labs, r := settingsWith(t, name, choice)
 			r.FeatureChannel = "stable"
@@ -88,6 +88,9 @@ func TestRetiredLabsChoiceIsToleratedAndIgnored(t *testing.T) {
 				view := Channels(labs, r, true)
 				if got := len(view.Features); got != wantCount {
 					t.Fatalf("%s=%s listed %d features, want %d", name, choice, got, wantCount)
+				}
+				if name == "health_strength_atlas" && !FromSettings(featurechannel.ChannelStable(), labs, r).On(featurechannel.FeatureHealthStrengthAtlas()) {
+					t.Fatalf("health_strength_atlas=%s: graduated feature must stay on", choice)
 				}
 			}()
 		}

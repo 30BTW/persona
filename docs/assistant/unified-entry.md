@@ -618,7 +618,7 @@ page one setting away (#5424):
 ### Chat structure
 
 - Group by day, with a date line above each day's first entry.
-- The morning briefing (scheduled task "Morning briefing") posts to the main chat as a Today card: tasks completed overnight, calendar events, messages needing replies, reminders, with an action per row.
+- The first main-chat open creates the daily Today card. A scheduled morning briefing posts a separate brief and follows the owner's routine instructions.
 - For Inbox messages related to active tasks, Persona drafts replies using task progress and shows a message card in the chat (quoted original, linked task, draft, Send).
 
 ### Quiet tasks (#1731)
@@ -1996,11 +1996,18 @@ Table `task_plans`: `id`, `conversation`, `tasks` (JSON: each item's `title`, `n
   With `remember: true`, record this kind (`machine|<repository or folder>|read-or-edit`, "Start These Directly" above) in `tasks.trust`.
   With `schedule_grant: true` on a plan a scheduled task's round made, add the same kind to that scheduled task's start grant (below).
   Both options are ignored for plans with an irreversible step. `POST …/dismiss` closes an unstarted plan.
-- MCP tool `task_plan_withdraw` (assistant only, #6739): the conversation that put up an `open` plan takes it down with a
-  one-sentence `reason`: `dismissed` as `POST …/dismiss` leaves it (the apps are told), with a `task_plan_withdrawn`
-  work event (plan, conversation, reason, task titles). Another conversation's plan, a plan not `open`, and an empty
-  reason are refused. A withdrawn plan is no answer of the owner's: the "Start These Directly" count and the setup
-  suggestions leave it out. The snapshot's plans waiting to start give each plan's id for it.
+- The proposing conversation can use `task_plan_withdraw` with a one-sentence reason (#6739). An open plan becomes
+  `dismissed`. Both withdrawal and owner dismissal on a partially started plan skip only the remaining
+  `permission_deferred` tasks. The plan stays `started` and keeps its existing assignments. The withdrawal event
+  records only the withdrawn titles. A fully withdrawn proposal does not count as an owner refusal.
+- Main reconciles deferred tasks when listing pending plans. A directly linked to-do closed elsewhere or a newly
+  linked working Agent can resolve a row. Continuations, ambiguous links and missing session data stay pending.
+  The row records that to-do in `covered_by`, so later tasks in the plan keep waiting for it. The feed response that
+  settles a row already carries the settled plan.
+- A dismissal rereads the plan under the edit lock and retries when only other tasks changed. It is refused when a
+  deferred task it would skip was started or edited meanwhile. Refresh the card if it still has pending work.
+- When the last deferred task is skipped, by dismissal, withdrawal or reconciliation, the plan's second-opinion
+  review records one `edited` outcome.
 - A plan made in a round the hub started for a scheduled task names it: each task's `schedule` (its id) and `schedule_title`, the hub's alone (a tool call's or an edit's are dropped). Never in the health space.
 - `ultracode` (#12): the assistant sets it per task, as on `agent_start`, rather than writing the word into the prompt; the Agent starts with Claude Code's ultracode on (`session.start` `ultracode: true`). On start, `true` / `false` from the card overrides it and leaving it out keeps the assistant's choice.
 
@@ -2164,7 +2171,11 @@ Agents started manually in Agents have no to-do, or a to-do with empty `origin`,
     Directions `phone_maps_navigate` handed to Apple Maps (`opened: maps`) render there too (#5545): the destination on the same map, with Maps' icon,
     the mode and "Opened in Maps", and a button that opens the same directions again; Maps does the navigating.
   - **Today**: first main-chat display each day calls `POST …/today` (`TasksStore.loadToday`), placing the card at midnight: completed tasks, waiting tasks, working count,
-    Lark meetings (Prepare sends a message for you), chats mentioning you (Review); if the App already has reminder permission, also include reminders due today (no permission prompt for this).
+    meetings (Prepare sends a message for you) and chats mentioning you (Review). Android also shows open personal to-dos due on the owner's local day.
+    A date-only deadline schedules no push. The main-chat request refreshes personal deadlines and retries a missing calendar on the same card.
+    After one second the server can return the local rows while the connector finishes its bounded read. It publishes the result in place.
+    Android shows a read in progress or a failed read separately from a confirmed empty calendar. Older cards without calendar evidence use a neutral empty state.
+    Apple also includes reminders due today if it already has permission.
   - **Direct-start tasks**: Persona profile's Proactive work section lists remembered kinds, with swipe-left deletion.
 - **Message cards link to tasks** (hub). A PR's own Inbox item (its address, tags or a PR mail's Message-ID) matches its saved delivery link or a stage PR, whatever else the task is bound to. Earlier stage PRs are kept as `prs` next to `pr` in `assistant.todo_stages`, up to 20. Saved references override stage history and PR mentions in task text carry no delivery binding (#18165). Issue and other items also match URLs in their connector link, title, preview, and context. Comment fragments and query parameters are ignored. On github.com a PR and an issue share one numbering sequence. A task can name an issue with `owner/repo#N` or a bare `#N` scoped to that task's repository (#6424, #6507). An issue can also link through a delivery PR whose own Inbox item says it closes the issue, without a GitHub request. The pass links a unique task and checks that existing automatic links still qualify; an item forwarded to a task keeps its link, an item about a PR only while the task delivers that PR or still waits on it. A closed task's link moves to the one open task that continues it, including handled items that raise no signal (#6423, #6546). This step works with the AI twin off. Linking old content respects the twin's age limit. With the twin on, its judge can resolve ambiguous matches with a `task_id` it was shown and `evidence` copied from the task's title or notes. PR matches still require a delivery binding or legacy stage PR.
   Before the judge, the candidates are narrowed deterministically (`inbox_task_scope.go`): a GitHub item (its `repo` tag or an `owner/repo#N` thread) is offered only tasks whose title, notes or PR URL name that `owner/repo`, or whose Agent's working directory or space has a directory named after the repository (`repo` or `repo-…`); with none, the judge is not called and the item stays unlinked. A chat-thread item (`…:chat:<id>:thread:<id>`, its `chat` tag) is offered only the tasks that name its thread or chat id when any does, and every task otherwise. On every pass, an existing link of an open GitHub item to an open task that does not name its repository is cleared and persisted (logged, nothing sent); a link to a closed task is left alone.

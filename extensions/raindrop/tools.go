@@ -31,6 +31,7 @@ var tools = []tool{
 		InputSchema: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{"id": idSchema}}},
 	{Name: "raindrop_collections", Description: "List the user's Raindrop collections with full parent paths and IDs. Use this before saving into a collection named in words.",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}}},
+	tagsTool,
 }
 
 type saveArgs struct {
@@ -134,6 +135,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			fmt.Fprintf(&b, "%d. %s\n", item.ID, clipText(item.Title, 300))
 		}
 		return clipText(b.String(), 90000), nil
+	case "raindrop_tags":
+		return a.callTagsTool(ctx, c, raw)
 	}
 	return "", fmt.Errorf("no tool %s", name)
 }

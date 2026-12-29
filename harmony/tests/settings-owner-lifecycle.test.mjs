@@ -13,6 +13,7 @@ const hooks = registerHooks({
   }
 });
 const { isCompactPairingSheet } = await import('../entry/src/main/ets/core/ShellRouteState.ts');
+const { isInboxTwinSettingsRoute } = await import('../entry/src/main/ets/core/InboxTwinSettings.ts');
 const { isSettingsV2CategoryPage } = await import('../entry/src/main/ets/core/SettingsV2Registry.ts');
 const { INTEGRATIONS_MANAGER_HEADER } = await import('../entry/src/main/ets/core/IntegrationsV2.ts');
 const explanation = await import('../entry/src/main/ets/core/ApprovalExplanation.ts');
@@ -126,7 +127,7 @@ const noop = () => {};
 const SettingsPage = pageClass('components/SettingsPage',
   /^(scheduleOwnerChanged|settingsConnectionChanged|loadSettingsPage|basePage|aboutToDisappear|extensionTrustHeaders|\w+ApprovalPlainExplain)$/, {
     ...operationSlot, ...explanation, INTEGRATIONS_MANAGER_HEADER, Haptics: { success: noop, error: noop },
-    isSettingsV2CategoryPage, ManagementRow: class {}, Wire: { text: (obj, key) => obj[key] || '' },
+    isSettingsV2CategoryPage, isInboxTwinSettingsRoute, ManagementRow: class {}, Wire: { text: (obj, key) => obj[key] || '' },
     HttpFailure: class extends Error {}, trError: key => key, toastCenter: { error: noop }
   });
 

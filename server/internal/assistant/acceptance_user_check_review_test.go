@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -159,14 +161,11 @@ func TestUserCheckFeedbackDoesNotHoldActionLockWhileSending(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	a := &acceptAsk{AskedAt: at, MessageID: "om_verify", Messages: []string{"om_verify"}}
-	s.accept.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
-		s.accept.mu.Unlock()
+	a := &acceptance.Ask{AskedAt: at, MessageID: "om_verify", Messages: []string{"om_verify"}}
+	if !s.accept.Ready(context.Background()) {
 		t.Fatal("acceptance book could not be loaded")
 	}
-	s.accept.asks[todo.ID] = a
-	s.accept.mu.Unlock()
+	acceptancetest.Put(s.accept, todo.ID, *a)
 	replied := make(chan bool, 1)
 	go func() {
 		replied <- s.acceptReply(ctx, "om_feedback", "Please fix the spacing.", false, a.MessageID)
@@ -196,10 +195,8 @@ func TestUserCheckFeedbackDoesNotHoldActionLockWhileSending(t *testing.T) {
 		t.Error("feedback kept Pass waiting for Agent delivery")
 	}
 	// A review can post a newer ask while delivery waits; the old reply must not consume that ask.
-	fresh := &acceptAsk{AskedAt: at.Add(time.Second), MessageID: "om_fresh", Messages: []string{"om_fresh"}}
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID] = fresh
-	s.accept.mu.Unlock()
+	fresh := &acceptance.Ask{AskedAt: at.Add(time.Second), MessageID: "om_fresh", Messages: []string{"om_fresh"}}
+	acceptancetest.Put(s.accept, todo.ID, *fresh)
 	close(h.gate)
 	select {
 	case recognized := <-replied:

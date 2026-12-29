@@ -35,7 +35,9 @@ enum class SecondaryPlacementRegion(private val surface: String) {
     MessageFooter("message.footer"),
     TodoCalendar("todos.calendar-options"),
     PublishedCard("published.card-actions"),
-    Delivery("conversation.delivery-actions");
+    Delivery("conversation.delivery-actions"),
+    HeaderOverflow("conversation.header-overflow"),
+    SpacesActions("projects.spaces-actions");
 
     val namespace = surface.substringBefore('.')
     val actions by lazy { SecondaryAction.entries.filter { it.surface == this } }
@@ -154,7 +156,21 @@ enum class SecondaryAction(
     FileBrowserShare(SecondaryPlacementRegion.FileBrowser, "browser-share", Hidden),
     FilePreviewShare(SecondaryPlacementRegion.FilePreview, "preview-share", Hidden),
     LinkOpenApp(SecondaryPlacementRegion.LinkPreview, "open-app", Hidden),
-    LinkShare(SecondaryPlacementRegion.LinkPreview, "share", Hidden);
+    LinkShare(SecondaryPlacementRegion.LinkPreview, "share", Hidden),
+    // Previously shipped conversation header / spaces actions (#45619). Hidden in the catalog with an
+    // Android pre_adoption mount; nativeVisibility keeps their existing position until the binding is accepted.
+    OverflowTodo(SecondaryPlacementRegion.HeaderOverflow, "todo-detail", Hidden),
+    TakeOver(SecondaryPlacementRegion.HeaderOverflow, "take-over", Hidden),
+    ContinueTakeover(SecondaryPlacementRegion.HeaderOverflow, "continue-takeover", Hidden),
+    ReviewSession(SecondaryPlacementRegion.HeaderOverflow, "review-session", Hidden),
+    ReviewSessionWith(SecondaryPlacementRegion.HeaderOverflow, "review-session-with", Hidden),
+    AttachLive(SecondaryPlacementRegion.HeaderOverflow, "attach-live", Hidden),
+    SideSessionsMenu(SecondaryPlacementRegion.HeaderOverflow, "side-sessions", Hidden),
+    ResumeTerminal(SecondaryPlacementRegion.HeaderOverflow, "resume-terminal", Hidden),
+    Peers(SecondaryPlacementRegion.HeaderOverflow, "peers", Hidden),
+    ForkSession(SecondaryPlacementRegion.HeaderOverflow, "fork-session", Hidden),
+    SpaceEditReadme(SecondaryPlacementRegion.SpacesActions, "space-edit-readme", Hidden),
+    SpaceArchive(SecondaryPlacementRegion.SpacesActions, "space-archive", Hidden);
 
     override val id = UIPlacementID("core/${surface.namespace}.$name")
 
@@ -162,7 +178,9 @@ enum class SecondaryAction(
     // Preserve only those original native positions while the window has no accepted binding.
     internal val nativeVisibility: UIPlacementVisibility get() = when (this) {
         AgentShare, AgentFork, FileTerminalHere, FileFolderZip, FileCompress, FileBrowserShare,
-        FilePreviewShare, LinkOpenApp, LinkShare -> More
+        FilePreviewShare, LinkOpenApp, LinkShare,
+        OverflowTodo, TakeOver, ContinueTakeover, ReviewSession, ReviewSessionWith, AttachLive,
+        SideSessionsMenu, ResumeTerminal, Peers, ForkSession, SpaceEditReadme, SpaceArchive -> More
         else -> defaultVisibility
     }
 }

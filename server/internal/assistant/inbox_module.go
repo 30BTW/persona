@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
@@ -37,14 +38,20 @@ func newInboxModule(s *Service) inboxModule {
 // (Load, Configure, Adopt, Forgotten and the rest of the ledger's flows), and what follows a save.
 type inboxHost struct{ s *Service }
 
-func (h inboxHost) Store() Store                    { return h.s.store() }
-func (h inboxHost) Now() time.Time                  { return time.Now() }
-func (h inboxHost) Lang() i18n.Lang                 { return h.s.lang(context.Background()) }
-func (h inboxHost) Logf(format string, args ...any) { h.s.logf(format, args...) }
-func (h inboxHost) Handoffs(ctx context.Context)    { h.s.refreshInboxMainHandoff(ctx) }
-func (h inboxHost) ItemsLoaded(ctx context.Context) { syncExtRuleVis(ctx, h.s) } // extension-created rules are judged by a live snapshot from the start, not an empty one
-func (h inboxHost) Adopt(it *InboxItem)             { h.s.inbox.larkRequestAccount(it) }
-func (h inboxHost) Forgotten(id string)             { h.s.inbox.forgotten(id) }
+func (h inboxHost) Store() Store                       { return h.s.store() }
+func (h inboxHost) Now() time.Time                     { return time.Now() }
+func (h inboxHost) Lang() i18n.Lang                    { return h.s.lang(context.Background()) }
+func (h inboxHost) Logf(format string, args ...any)    { h.s.logf(format, args...) }
+func (h inboxHost) SameMachine(a, b string) bool       { return h.s.sameMachine(a, b) }
+func (h inboxHost) SourceName(source string) string    { return h.s.inbox.sourceName(source) }
+func (h inboxHost) MessageTarget(thread string) string { return messageTarget(thread) }
+func (h inboxHost) Handoffs(ctx context.Context)       { h.s.refreshInboxMainHandoff(ctx) }
+func (h inboxHost) ItemsLoaded(ctx context.Context)    { h.s.inbox.SyncRuleVisibility(ctx) } // extension-created rules are judged by a live snapshot from the start, not an empty one
+func (h inboxHost) Adopt(it *InboxItem)                { h.s.inbox.larkRequestAccount(it) }
+func (h inboxHost) Forgotten(id string)                { h.s.inbox.forgotten(id) }
+func (h inboxHost) RuleVisibility(ctx context.Context, hasExt bool) (inboxcontext.RuleVisSnapshot, bool) {
+	return resolveExtRuleVis(ctx, h.s, hasExt)
+}
 func (h inboxHost) LoadBeside(ctx context.Context) bool {
 	return h.s.loadInboxFolders(ctx) && h.s.loadMailBaselines(ctx)
 }
@@ -171,21 +178,10 @@ func (s *Service) inboxTurnSettled(ctx context.Context, agent agentref.Ref) {
 // inboxAgentLinkTo is the session link of an open item's agent entry that names agent, if one does. A link whose ids
 // name no session never matches. Callers have checked inboxReady.
 func (s *Service) inboxAgentLinkTo(agent agentref.Ref) (InboxChainLink, bool) {
-	b := &s.inbox
-	b.Hold()
-	defer b.Release()
-	for _, it := range b.Held().Items() {
-		if !it.Open() {
-			continue
-		}
-		for _, e := range it.Chain {
-			if e.Kind != ChainAgent || e.Link == nil || e.Link.Type != LinkSession {
-				continue
-			}
-			linked, f := kitoutcome.Unpack(agentrefadapt.FromWire(SessionRef{MachineID: e.Link.MachineID, SessionID: e.Link.SessionID}))
-			if f == nil && linked.IsSame(agent) {
-				return *e.Link, true
-			}
+	for _, link := range s.inbox.OpenAgentLinks() {
+		linked, f := kitoutcome.Unpack(agentrefadapt.FromWire(SessionRef{MachineID: link.MachineID, SessionID: link.SessionID}))
+		if f == nil && linked.IsSame(agent) {
+			return link, true
 		}
 	}
 	return InboxChainLink{}, false

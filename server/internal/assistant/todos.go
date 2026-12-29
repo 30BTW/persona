@@ -98,6 +98,7 @@ type historicalTodo struct {
 }
 
 type Todo struct {
+	terminal                             *db.TodoTerminalHeader
 	historyHeader                        bool
 	historical                           *historicalTodo
 	assistantwire.TodoCategoryAssignment // legacy To-dos read metadata, filled in only for the owner
@@ -1010,6 +1011,7 @@ func (s *Service) putNewTodo(ctx context.Context, row db.TodoRow, bindings ...*r
 func todoFromRow(tr db.TodoRow) *Todo {
 	images, imageData := todoImageMetadata(tr.ID, tr.Images)
 	t := &Todo{
+		terminal:    tr.Terminal,
 		ID:          tr.ID,
 		Title:       tr.Title,
 		Notes:       tr.Notes,
@@ -1934,6 +1936,12 @@ func (s *Service) todoRoutes() {
 				case standingComputerRemoved:
 					if extension {
 						apierr.WriteCode(w, http.StatusNotFound, "machine_not_found", i18n.Err("assistant-todos.machine_not_found"))
+						return
+					}
+				case standingListUnknown:
+					if extension {
+						w.Header().Set("Retry-After", strconv.Itoa(todoTakeRetrySeconds))
+						apierr.WriteCode(w, http.StatusServiceUnavailable, "status_unavailable", i18n.Err("http-status.unavailable"))
 						return
 					}
 				case standingComputerOffline:
@@ -2945,7 +2953,7 @@ func (s *Service) reopenTodo(ctx context.Context, id string) error {
 		if userCheckAsked(cur) {
 			anchors = append(anchors, cur.Supervision.Reviews[len(cur.Supervision.Reviews)-1].At)
 		}
-		if ask, ok := s.askCopy(id); ok {
+		if ask, ok := s.accept.Ask(id); ok {
 			anchors = append(anchors, ask.AskedAt)
 		}
 		restart := taskapp.RestartWorkTime(time.Now().UTC(), anchors...)
@@ -3142,7 +3150,7 @@ func (h projectTodoHost) CompletionBlocked(ctx context.Context, id string) error
 		return db.ErrTodoNotFound
 	case t.isConcern() || t.Supervision != nil || len(t.Agents) > 0 || len(t.Spaces) > 0 || t.PlanID != "" || t.StartError != "":
 		return errProjectTodoNotPlain // the mainline's close path has work here the integration does not do
-	case h.s.outsideBackingPending(id):
+	case h.s.accept.OutsideWaits(id):
 		return errOutsideDecisionPending
 	}
 	if err := h.s.investigationCloseErrorWithProbe(ctx, t, nil, false); err != nil {

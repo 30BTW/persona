@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -513,7 +514,7 @@ func TestRunLifecycleValidationAndStaleSocket(t *testing.T) {
 	}
 
 	// Stale Unix socket is safely replaced and serves both HTTP (/health, /prepare) and RPC.
-	sock := filepath.Join(dir, "briefing.sock")
+	sock := filepath.Join(shortTempSocketDir(t), "briefing.sock")
 	staleLn, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -521,23 +522,14 @@ func TestRunLifecycleValidationAndStaleSocket(t *testing.T) {
 	staleLn.(*net.UnixListener).SetUnlinkOnClose(false)
 	_ = staleLn.Close()
 
-	progIn, hubOut := io.Pipe()
-	hubIn, progOut := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		done <- run(context.Background(), progIn, progOut, sock, Program())
-		_ = progOut.Close()
-	}()
+	hubOut, hubIn, done := startRunPipe(context.Background(), sock, Program())
 	defer func() {
 		_ = hubOut.Close()
 		_ = hubIn.Close()
 	}()
 
 	// Handshake proves BindHTTP already succeeded before RPC started.
-	if _, err := io.WriteString(hubOut, `{"id":"1","method":"initialize","params":{"protocol":1,"extension":{"id":"briefing","version":"1.0.0"}}}`+"\n"); err != nil {
-		t.Fatal(err)
-	}
-	line, err := bufio.NewReader(hubIn).ReadString('\n')
+	line, err := initializeOverPipe(hubOut, hubIn, `{"id":"1","method":"initialize","params":{"protocol":1,"extension":{"id":"briefing","version":"1.0.0"}}}`+"\n")
 	if err != nil || !strings.Contains(line, `"version":"1.0.0"`) {
 		t.Fatalf("initialize over run() failed: line=%q err=%v", line, err)
 	}
@@ -585,9 +577,72 @@ func TestRunLifecycleValidationAndStaleSocket(t *testing.T) {
 	}
 }
 
+func shortTempSocketDir(t *testing.T) string {
+	t.Helper()
+	base := "/tmp"
+	if runtime.GOOS == "windows" {
+		base = ""
+	}
+	dir, err := os.MkdirTemp(base, "bf-")
+	if err != nil {
+		t.Fatalf("MkdirTemp: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
+func startRunPipe(ctx context.Context, sock string, prog ext.Program) (*io.PipeWriter, *io.PipeReader, <-chan error) {
+	progIn, hubOut := io.Pipe()
+	hubIn, progOut := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := run(ctx, progIn, progOut, sock, prog)
+		done <- err
+		if err != nil {
+			_ = progIn.CloseWithError(err)
+			_ = progOut.CloseWithError(err)
+			return
+		}
+		_ = progIn.Close()
+		_ = progOut.Close()
+	}()
+	return hubOut, hubIn, done
+}
+
+func initializeOverPipe(hubOut *io.PipeWriter, hubIn *io.PipeReader, payload string) (string, error) {
+	if _, err := io.WriteString(hubOut, payload); err != nil {
+		return "", fmt.Errorf("write initialize (server exited before reading): %w", err)
+	}
+	line, err := bufio.NewReader(hubIn).ReadString('\n')
+	if err != nil {
+		return "", fmt.Errorf("read initialize response: %w", err)
+	}
+	return line, nil
+}
+
+func TestRunInitializeFailsPromptlyWhenServerExitsBeforeReading(t *testing.T) {
+	badSock := filepath.Join(t.TempDir(), "missing", "briefing.sock")
+	hubOut, hubIn, done := startRunPipe(context.Background(), badSock, Program())
+	defer func() {
+		_ = hubOut.Close()
+		_ = hubIn.Close()
+	}()
+
+	_, err := initializeOverPipe(hubOut, hubIn, `{"id":"1","method":"initialize","params":{"protocol":1}}`+"\n")
+	if err == nil {
+		t.Fatal("initialize unexpectedly succeeded with unbindable socket path")
+	}
+	runErr := <-done
+	if runErr == nil {
+		t.Fatal("run() unexpectedly returned nil for unbindable socket path")
+	}
+	if !errors.Is(err, runErr) {
+		t.Fatalf("initialize error %v does not wrap run() error %v", err, runErr)
+	}
+}
+
 func TestRunPreservesSignalContextDuringHTTPDrain(t *testing.T) {
-	dir := t.TempDir()
-	sock := filepath.Join(dir, "drain.sock")
+	sock := filepath.Join(shortTempSocketDir(t), "drain.sock")
 
 	entered := make(chan struct{})
 	release := make(chan struct{})
@@ -603,23 +658,14 @@ func TestRunPreservesSignalContextDuringHTTPDrain(t *testing.T) {
 	sigCtx, stopSig := context.WithCancel(context.Background())
 	defer stopSig()
 
-	progIn, hubOut := io.Pipe()
-	hubIn, progOut := io.Pipe()
-	runDone := make(chan error, 1)
-	go func() {
-		runDone <- run(sigCtx, progIn, progOut, sock, prog)
-		_ = progOut.Close()
-	}()
+	hubOut, hubIn, runDone := startRunPipe(sigCtx, sock, prog)
 	defer func() {
 		_ = hubOut.Close()
 		_ = hubIn.Close()
 	}()
 
 	// Complete initialize so we know the socket is bound and serving.
-	if _, err := io.WriteString(hubOut, `{"id":"1","method":"initialize","params":{"protocol":1}}`+"\n"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := bufio.NewReader(hubIn).ReadString('\n'); err != nil {
+	if _, err := initializeOverPipe(hubOut, hubIn, `{"id":"1","method":"initialize","params":{"protocol":1}}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
 

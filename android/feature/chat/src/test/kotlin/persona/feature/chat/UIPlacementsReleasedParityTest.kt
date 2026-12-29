@@ -45,6 +45,8 @@ class UIPlacementsReleasedParityTest {
         "core/published.card-actions" to UIPlacementCountRule.None,
         "core/conversation.delivery-actions" to UIPlacementCountRule.None,
         "core/web-and-document-preview.toolbar" to UIPlacementCountRule.Overflow,
+        "core/conversation.header-overflow" to UIPlacementCountRule.None,
+        "core/projects.spaces-actions" to UIPlacementCountRule.Overflow,
     )
 
     /**
@@ -233,7 +235,7 @@ class UIPlacementsReleasedParityTest {
 
         // Assert 100% coverage of UIPlacementsReleasedGen.regions (either checked or skipped with reason).
         assertEquals(UIPlacementsReleasedGen.regions.keys, checked + skippedRegions.keys)
-        assertEquals(23, checked.size)
+        assertEquals(25, checked.size)
     }
 
     private fun assertRegionMetadata(regionId: String, gen: UIPlacementReleasedRegion) {

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 const (
@@ -119,6 +120,10 @@ func BudgetFor(workload string) Budget {
 	}
 }
 
+func isHeavyWorkload(workload string) bool {
+	return strings.EqualFold(strings.TrimSpace(workload), WorkloadHeavy)
+}
+
 // SessionBudget resolves the memory estimated for one session. A positive override replaces the light and standard
 // defaults; heavy sessions keep their six-gibibyte floor even when the operator configures a smaller override. A nil
 // or non-positive override selects the workload's built-in budget and preserves legacy behavior.
@@ -127,10 +132,82 @@ func SessionBudget(workload string, override *int64) int64 {
 	if override == nil || *override <= 0 {
 		return base
 	}
-	if strings.EqualFold(strings.TrimSpace(workload), WorkloadHeavy) {
+	if isHeavyWorkload(workload) {
 		return max(*override, MemoryHeavyBytes)
 	}
 	return *override
+}
+
+// AdaptiveHeavyBudget computes the per-session memory safety budget for a heavy workload when
+// adaptive placement is enabled. Explicit positive heavy_min_headroom_bytes overrides the adaptive
+// formula (still honoring a larger configured session_memory_bytes override). Otherwise the safety
+// budget scales proportionally with physical RAM (total / SwapFreeShare), bounded below by
+// MemoryStandardBytes (so heavy never reserves less than standard) and capped at 8*MemoryLightBytes
+// so large hosts reserve ample OOM headroom without starving concurrent sessions or hardcoding fixed
+// machine sizes.
+func AdaptiveHeavyBudget(memTotal int64, override *int64, cfg assistantwire.AdaptivePlacementConfig) int64 {
+	if cfg.HeavyMinHeadroomBytes > 0 {
+		if override != nil && *override > cfg.HeavyMinHeadroomBytes {
+			return *override
+		}
+		return cfg.HeavyMinHeadroomBytes
+	}
+	prop := adaptiveHeavyProportionalBudget(memTotal)
+	if override != nil && *override > prop {
+		return *override
+	}
+	return prop
+}
+
+func adaptiveHeavyProportionalBudget(memTotal int64) int64 {
+	const maxAdaptiveBudget = 8 * MemoryLightBytes
+	if memTotal <= 0 {
+		return 2 * MemoryStandardBytes
+	}
+	prop := memTotal / SwapFreeShare
+	if prop < MemoryStandardBytes {
+		return MemoryStandardBytes
+	}
+	if prop > maxAdaptiveBudget {
+		return maxAdaptiveBudget
+	}
+	return prop
+}
+
+// EffectiveSessionBudget resolves the per-session memory budget for workload. When adaptive placement
+// is enabled for a heavy workload, it uses AdaptiveHeavyBudget; otherwise it preserves SessionBudget.
+func EffectiveSessionBudget(workload string, override *int64, cfg assistantwire.AdaptivePlacementConfig, memTotal int64) int64 {
+	if cfg.Enabled && isHeavyWorkload(workload) {
+		return AdaptiveHeavyBudget(memTotal, override, cfg)
+	}
+	return SessionBudget(workload, override)
+}
+
+// HeadroomBytes returns max(available - max(floor, 0) - max(reserved, 0), 0) without signed overflow.
+func HeadroomBytes(available, floor, reserved int64) int64 {
+	floor = max(floor, 0)
+	if available <= floor {
+		return 0
+	}
+	rem := available - floor
+	reserved = max(reserved, 0)
+	if rem <= reserved {
+		return 0
+	}
+	return rem - reserved
+}
+
+// HeavyPreferredMatch reports whether a host with memTotal bytes of physical memory qualifies for an
+// explicit opt-in preferred total-memory threshold for workload. Disabled placement, non-heavy workloads,
+// an unset preferred threshold, or hosts below heavy_min_total_bytes always return false.
+func HeavyPreferredMatch(memTotal int64, workload string, cfg assistantwire.AdaptivePlacementConfig) bool {
+	if !cfg.Enabled || !isHeavyWorkload(workload) || cfg.HeavyPreferredTotalBytes <= 0 || memTotal <= 0 {
+		return false
+	}
+	if cfg.HeavyMinTotalBytes > 0 && memTotal < cfg.HeavyMinTotalBytes {
+		return false
+	}
+	return memTotal >= cfg.HeavyPreferredTotalBytes
 }
 
 // DefaultMemoryFloor returns the built-in available-memory floor for an OS and whether the
@@ -169,6 +246,7 @@ type Input struct {
 	diskFree        *int64
 	workload        string
 	external        ExternalReading
+	adaptive        assistantwire.AdaptivePlacementConfig
 }
 
 // WithOS sets the lowercase OS name ("darwin" selects the 1.5 macOS load target and swap budget).
@@ -218,6 +296,12 @@ func (in Input) WithDiskFree(v *int64) Input { in.diskFree = v; return in }
 
 // WithWorkload selects light, standard or heavy budgets.
 func (in Input) WithWorkload(v string) Input { in.workload = v; return in }
+
+// WithAdaptivePlacement attaches the optional resource-driven adaptive placement policy.
+func (in Input) WithAdaptivePlacement(v assistantwire.AdaptivePlacementConfig) Input {
+	in.adaptive = v
+	return in
+}
 
 // Result is the slot calculation's intermediate values. Unlimited is used for an unknown CPU or
 // disk reading; Total is the number of slots that may newly start.
@@ -275,7 +359,13 @@ func Evaluate(in Input) Result {
 		floor = 0
 	}
 	reserved := saturatingAdd(max(in.inFlightMemory, in.reservedMemory, 0), in.external.HeavyReservedBytes())
-	mem := MemorySlots(in.available, floor, reserved, SessionBudget(in.workload, in.sessionMemory))
+	perSession := EffectiveSessionBudget(in.workload, in.sessionMemory, in.adaptive, in.totalMemory)
+	mem := MemorySlots(in.available, floor, reserved, perSession)
+	totalMemBlocked := in.adaptive.Enabled && isHeavyWorkload(in.workload) &&
+		in.adaptive.HeavyMinTotalBytes > 0 && in.totalMemory < in.adaptive.HeavyMinTotalBytes
+	if totalMemBlocked {
+		mem = 0
+	}
 
 	load, hasLoad := smoothedLoad(in)
 	cpu := UnlimitedSlots
@@ -311,6 +401,8 @@ func Evaluate(in Input) Result {
 	hostBlocked := in.external.HostBlocked()
 	if hostBlocked {
 		total, limited = 0, "host"
+	} else if totalMemBlocked {
+		total, limited = 0, "memory_total"
 	}
 	return Result{memorySlots: mem, cpuSlots: cpu, diskSlots: disk, swapFactor: factor,
 		load1: load, total: total, limitedBy: limited, externalReserved: in.external.HeavyReservedBytes(),
@@ -324,15 +416,10 @@ const UnlimitedSlots = 1 << 20
 // positive; an invalid budget yields zero rather than a division by zero. Subtraction is staged so extreme
 // reservations or a negative available reading can never underflow into a huge positive slot count.
 func MemorySlots(available, floor, reserved, perSlot int64) int {
-	if perSlot <= 0 || available <= max(floor, 0) {
+	if perSlot <= 0 {
 		return 0
 	}
-	rem := available - max(floor, 0)
-	reserved = max(reserved, 0)
-	if rem <= reserved {
-		return 0
-	}
-	return int((rem - reserved) / perSlot)
+	return int(HeadroomBytes(available, floor, reserved) / perSlot)
 }
 
 func isFinite(v float64) bool {

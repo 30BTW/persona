@@ -1,5 +1,12 @@
 # Lessons: hub / node and networking
 
+## Partial outbox acknowledgments during a write pause (#45608)
+
+A hub can return a successful reply for a prefix of a batch. Use the acknowledged IDs to distinguish a missing
+receipt from an item the hub never attempted. Keep audit failures separate from receipt settlement so a database
+error cannot force a fresh replay. Exercise the transport writer with a blocked store and a full queue to prove
+that one slow write leaves other devices free to receive alerts.
+
 ## An ordered queue of whole snapshots needs a limit of its own (2026-12-28)
 
 `sessions.changed` was projected on the device worker, whose queue is held to 16 MiB per machine. Moving the projection

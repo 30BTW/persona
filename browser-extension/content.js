@@ -407,6 +407,8 @@
   let sending = false;
   let disablingSite = false;
   let popoverSeq = 0;
+  let popoverNavigated = false;
+  let lastKnownUrl = location.href;
   let disableSiteSeq = 0;
   let selectionTimer = null;
   let toastTimer = null;
@@ -499,7 +501,7 @@
     addDraftBtn = popoverEl.querySelector(".draft-btn");
     addDraftBtn.textContent = msg("draftAdd");
     addDraftBtn.addEventListener("click", (event) => {
-      if (!event.isTrusted || quickSend.locked() || popoverBusy()) return;
+      if (!event.isTrusted || quickSend.locked() || popoverBusy() || popoverNavigated) return;
       const range = activeRange;
       const selection = currentSelection;
       const live = () => range?.commonAncestorContainer.isConnected && range.toString().trim() === selection;
@@ -569,6 +571,7 @@
 
   function closePopover() {
     popoverSeq += 1;
+    popoverNavigated = false;
     if (popoverEl) popoverEl.hidden = true;
     if (errorBox) {
       errorBox.hidden = true;
@@ -621,7 +624,9 @@
     currentSelection = cleanText;
     currentPageTitle = String(pageTitle || document.title || "").trim();
     currentPageUrl = String(pageUrl || location.href || "").trim();
+    lastKnownUrl = location.href;
     popoverSeq += 1;
+    popoverNavigated = false;
     quickSend = drafts.sender();
     activeRange = range;
     targetControl?.dispose();
@@ -703,11 +708,15 @@
       if (reqSeq === disableSiteSeq) {
         disablingSite = false;
         if (!closed && seq === popoverSeq && !sending && popoverEl && !popoverEl.hidden) {
+          const locked = quickSend.locked();
+          if (popoverNavigated && !locked) {
+            closePopover();
+            return;
+          }
           if (btn) btn.disabled = false;
           if (sendBtn) sendBtn.disabled = false;
           if (cancelBtn) cancelBtn.disabled = false;
           if (pickElementBtn) pickElementBtn.disabled = false;
-          const locked = quickSend.locked();
           targetControl?.setDisabled(locked);
           if (addDraftBtn) addDraftBtn.disabled = locked;
           if (commentInput) commentInput.disabled = locked;
@@ -743,6 +752,11 @@
       return;
     }
     sending = false;
+    const locked = sender.locked();
+    if (popoverNavigated && !locked) {
+      closePopover();
+      return;
+    }
     errorBox.textContent = response?.error || msg("errorSendUncertain");
     errorBox.hidden = false;
     sendBtn.disabled = false;
@@ -750,10 +764,9 @@
     cancelBtn.disabled = false;
     if (disableSiteBtn) disableSiteBtn.disabled = false;
     if (pickElementBtn) pickElementBtn.disabled = false;
-    const locked = sender.locked();
     targetControl.setDisabled(locked);
     addDraftBtn.disabled = commentInput.disabled = locked;
-    if (!sender.locked()) commentInput.focus();
+    if (!locked) commentInput.focus();
   }
 
   // Detects a first-party Persona Web page independently of the configured hub
@@ -810,6 +823,7 @@
         return;
       }
       ensureUI();
+      lastKnownUrl = location.href;
       currentSelection = snap.text;
       currentRect = snap.rect;
       currentRange = snap.range;
@@ -847,11 +861,42 @@
     hideFloatingButton();
   }, { passive: true });
 
+  function onPageTransition(isPageHide) {
+    if (!isPageHide) {
+      const nextUrl = location.href;
+      if (nextUrl === lastKnownUrl) return;
+      lastKnownUrl = nextUrl;
+    }
+    clearTimeout(selectionTimer);
+    hideFloatingButton();
+    if (isPageHide) {
+      clearTimeout(toastTimer);
+      if (toastEl) toastEl.hidden = true;
+      closePopover();
+      globalThis.__personaStopAnnotation?.();
+      return;
+    }
+    if (popoverEl && !popoverEl.hidden) {
+      if (!popoverBusy() && !quickSend.locked()) {
+        closePopover();
+      } else {
+        popoverNavigated = true;
+      }
+    }
+    const allowPicker = annotationAllowedOnPage();
+    if (popoverEl) popoverEl.querySelector(".pick-element-btn").hidden = !allowPicker;
+    if (!allowPicker) globalThis.__personaStopAnnotation?.();
+  }
+
+  globalThis.navigation?.addEventListener("currententrychange", () => onPageTransition(false));
+  globalThis.addEventListener("pagehide", () => onPageTransition(true));
+
   // Only the isolated extension scripts can announce a successful send.
   globalThis.__personaAnnotationSent = () => showToast(msg("popoverSentToast"));
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!message || typeof message.type !== "string") return false;
+    if (chrome.runtime?.id && sender?.id !== chrome.runtime.id) return false;
 
     if (message.type === shortcuts.annotate.message || message.type === popup.pickElementBtn.message) {
       const shortcutOff = message.type === shortcuts.annotate.message && !shortcuts.annotate.enabled(settings);
@@ -909,6 +954,7 @@
     if (!settings) return { ok: false, reason: "unavailable" };
     const gate = annotationGateState();
     if (!gate.allowed) return { ok: false, blocked: true, reason: gate.reason };
+    lastKnownUrl = location.href;
     if (!globalThis.__personaStartAnnotation?.()) return { ok: false, reason: "unavailable" };
     return { ok: true };
   }

@@ -45,19 +45,36 @@ export function options(env = process.env, pid = process.pid) {
   }
 }
 
+const moduleMarker = Symbol('persona-omp-host')
+
 // host is this process's host: omp loads the extension once per session but there is one runtime connection per
 // process. Its slot is its own (globalThis.__personaOmp), so a pi extension in the same process keeps __personaPi.
+// A hot-reloaded module instance carries a fresh marker and stops and replaces the previous module's host.
 export function host(deps, env = process.env) {
   const slot = (globalThis.__personaOmp ??= {})
-  if (slot.host) {
+  const marker = deps?.marker ?? moduleMarker
+  if (slot.host && slot.marker === marker) {
     if (slot.host.retired) slot.host.revive()
-    if (typeof slot.askUser !== 'boolean') slot.askUser = options(env, deps.pid ?? process.pid).askUser
+    if (typeof slot.askUser !== 'boolean') slot.askUser = options(env, deps?.pid ?? process.pid).askUser
     globalThis.__personaOmpAskUser = slot.askUser
     return slot.host
   }
-  const { askUser, ...hostOptions } = options(env, deps.pid ?? process.pid)
-  slot.host = createPiHost(deps, hostOptions)
+  if (slot.host) {
+    const previous = slot.host
+    slot.host = undefined
+    slot.marker = undefined
+    slot.askUser = undefined
+    globalThis.__personaOmpAskUser = undefined
+    try {
+      previous.stop?.()
+    } catch {}
+  }
+  const { askUser, ...hostOptions } = options(env, deps?.pid ?? process.pid)
+  const { marker: _marker, ...piDeps } = deps ?? {}
+  const created = createPiHost(piDeps, hostOptions)
+  slot.host = created
+  slot.marker = marker
   slot.askUser = askUser
   globalThis.__personaOmpAskUser = askUser
-  return slot.host
+  return created
 }

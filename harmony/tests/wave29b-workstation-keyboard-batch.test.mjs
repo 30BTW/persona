@@ -447,7 +447,8 @@ test('Wave 29B UI components wire splitter, hover approvals, keyboard HUD, palet
   const convControllers = readEts('components/ConversationControllers.ets');
   assert.match(conv + '\n' + convControllers, /normalizeExternalDropToComposer\(/);
   assert.match(readEts('core/DragDropPayload.ts'), /extractCrossPanePayloads\(/);
-  assert.match(conv + '\n' + convControllers, /formatCrossPaneComposerSnippet\(/);
+  assert.match(readEts('core/DragDropPayload.ts'), /formatCrossPaneComposerSnippet\(payload\)/);
+  assert.match(convControllers, /host\.publish\(selection\.append\(applied\)\)/);
   assert.match(conv, /id\('chat\.composer\.drop_chips'\)/);
   assert.match(conv, /id\('chat\.composer\.drop_hint'\)/);
 
@@ -579,7 +580,8 @@ test('Wave 29B review regressions B1-B7 & P1-P8: text focus guard, hover safety,
   assert.match(readEts('models/ConversationDecisionDockModel.ets'), /this\.environment\.leaveTextInput\(\)/);
   assert.match(convControllers, /const totalRejected = norm\.rejectedCount;/);
   assert.match(readEts('core/DragDropPayload.ts'), /extracted\.rejectedCount \+ sanitized\.rejectedCount/);
-  assert.match(conv, /droppedChipsTargetKey/);
+  assert.match(conv, /this\.dropSelection\.current\(JSON\.stringify\(\[this\.model\.target\(\), this\.model\.pairingRevision\(\)\]\)/);
+  assert.match(convControllers, /host\.selection\.current\(owner, host\.model\.draft\)/);
 
   // B2: ShellHoverDeck ownerApprovalPhrase / secret guard + unified target + TOCTOU re-verify
   const hoverDeckSrc = readEts('components/ShellHoverDeck.ets');
@@ -638,7 +640,7 @@ test('Wave 29B review regressions B1-B7 & P1-P8: text focus guard, hover safety,
   assert.match(batchHandoffFn, /this\.detailModel\.canCompose\(\)/);
   assert.doesNotMatch(batchHandoffFn, /this\.detailModel\.canSend\(\)/);
   assert.match(batchHandoffFn, /this\.host\.shownName\(\) !== 'resources'/);
-  assert.match(batchHandoffFn, /this\.host\.ensureMainDestination\(\)/);
+  assert.match(batchHandoffFn, /this\.host\.ensureMainDestination(?:\?\.)?\(\)/);
   assert.match(index, /scopeChanged\(\): void \{[^\n]*this\.workstation\.clearPendingDrop\(\)/);
   assert.match(workstation, /clearPendingDrop\(\): void \{\s*this\.pendingDropTargetKey = '';\s*this\.pendingDropSnippet = '';\s*this\.pendingDropNotice = '';/);
   assert.match(agents, /setAgentInputFocus\('rename_title'/);

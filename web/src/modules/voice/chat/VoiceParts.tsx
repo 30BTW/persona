@@ -4,8 +4,9 @@
 // That chunk loads with the call's code when the page's first call starts (voiceCalls.start waits for both, so the bar
 // takes the composer's place at once), or as soon as the composer's button explains instead of starting; a first screen
 // without a call never draws any of them.
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../../i18n";
+import { credentialOwner, onCredentialChange, subscribeCredentialOwner } from "../../../lib/api";
 import { BASE } from "../../../lib/base";
 import { lazyPage, type LazyPageComponent } from "../../../lib/lazy-page";
 import { onVoiceRequest, takeVoiceCallRequest, type OutboundVoiceRequest } from "../../../lib/voice-request";
@@ -56,17 +57,21 @@ export const VoiceEnded = callPart(Ended);
 /** Every part the page draws for a call, loaded with the call's code (voiceCalls.start `ui`). */
 const preloadCall = () => Promise.all([Bar.preload(), Tail.preload(), Ended.preload(), UnavailableDialog.preload(), ReplaceDialog.preload()]);
 
+const subscribeAuthOwner = (listener: () => void): (() => void) =>
+  typeof window !== "undefined" ? subscribeCredentialOwner(listener) : onCredentialChange(listener);
+
 /**
  * The composer's voice entry for this page, and the dialog that explains why it cannot start (docs/assistant/voice.md 6.1).
  * `items`: the transcript as the page has it, read when the call starts (`start.recent`). `opens`: the page has no
  * conversation yet and opens one for the call (the new-conversation page, 6.14): the press dials (dialing.ts) instead.
  */
 export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; items: () => readonly Item[]; label: string; off?: boolean; opens?: StarterPageProps["open"] }): { offer: VoiceOffer | undefined; dialog: React.ReactNode } {
+  const authOwner = useSyncExternalStore(subscribeAuthOwner, credentialOwner, credentialOwner);
   const probe = useVoiceProbe();
-  const [why, setWhy] = useState<VoiceUnavailableWhy | null>(null);
+  const [why, setWhy] = useState<{ scope: string; value: VoiceUnavailableWhy } | null>(null);
   // a call is live with another conversation, or on another of the owner's devices (#21320): who or where it is, and
   // the start the question's confirm makes (inside its click)
-  const [replace, setReplace] = useState<{ other: string; start: () => void; elsewhere?: boolean } | null>(null);
+  const [replace, setReplace] = useState<{ scope: string; other: string; start: () => void; elsewhere?: boolean } | null>(null);
   const items = useRef(o.items);
   items.current = o.items;
   // whether it can send, and whether it is a meeting's room, is all that matters of the session here: the object changes
@@ -86,6 +91,15 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
   const extensionID = availability.kind === "available" ? availability.extensionID : "";
   const manager = availability.kind === "available" ? availability.manager : undefined;
   const { mid, sid, owner, label } = o;
+  const entryScope = `${authOwner}\u0000${mid}\u0000${sid}\u0000${owner}\u0000${starter ? "1" : "0"}`;
+  const activeWhy = why?.scope === entryScope ? why.value : null;
+  const activeReplace = replace?.scope === entryScope ? replace : null;
+
+  useEffect(() => {
+    setWhy((cur) => (cur?.scope === entryScope ? cur : null));
+    setReplace((cur) => (cur?.scope === entryScope ? cur : null));
+  }, [entryScope]);
+
   const offer = useMemo<VoiceOffer | undefined>(() => {
     if (!mode) return undefined;
     if (mode === "start") {
@@ -93,11 +107,13 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
       // no conversation yet, the press dials: the page opens the conversation, whose page starts the call with this audio
       const start = starter
         ? () => {
+            if (credentialOwner() !== authOwner) return;
             voiceCalls.end(); // a call live elsewhere ends now ("End and Call"), not when the conversation is open
             dial(label, (wanted) => opens.current?.(wanted) ?? Promise.resolve(null));
             voiceCalls.preload(preloadCall);
           }
         : () => {
+            if (credentialOwner() !== authOwner) return;
             // a call still on its way to a conversation being opened (dialing.ts) ends: this one replaces it, as a new
             // press does, so that start neither moves the page away nor takes this call's place when it opens
             hangUp();
@@ -109,10 +125,11 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
         // a call live with another conversation, or on another device, is not ended by a tap here: the question first,
         // as on the iPhone; confirmed, this call starts inside the click and the other device is asked to hang up
         onClick: () => {
+          if (credentialOwner() !== authOwner) return;
           const other = voiceCalls.callOn({ mid, sid, owner }) ? null : voiceCalls.liveLabel;
           const away = callsElsewhere().find((c) => !c.ending);
-          if (other !== null) setReplace({ other, start });
-          else if (away) setReplace({ other: deviceLabel(away), elsewhere: true, start: () => { start(); void endCallElsewhere(away); } });
+          if (other !== null) setReplace({ scope: entryScope, other, start });
+          else if (away) setReplace({ scope: entryScope, other: deviceLabel(away), elsewhere: true, start: () => { if (credentialOwner() !== authOwner) return; start(); void endCallElsewhere(away); } });
           else start();
         },
       };
@@ -120,9 +137,12 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
     return {
       mode,
       label: t("voice.voice_unavailable_hint"),
-      onClick: () => setWhy({ availability, https: httpsAddress(helloAddresses(), location, BASE) }),
+      onClick: () => {
+        if (credentialOwner() !== authOwner) return;
+        setWhy({ scope: entryScope, value: { availability, https: httpsAddress(helloAddresses(), location, BASE) } });
+      },
     };
-  }, [mode, starter, extensionID, manager, mid, sid, owner, label, availability]);
+  }, [authOwner, entryScope, mode, starter, extensionID, manager, mid, sid, owner, label, availability]);
   // a call asked for from outside this page (an urgent call answered, a missed one called back: lib/voice-request.ts)
   // starts once the page can call; the click that asked was the gesture
   const startHere = useRef<((outbound?: OutboundVoiceRequest) => void) | null>(null);
@@ -134,15 +154,16 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
   useEffect(() => {
     if (!cannot || !waiting) return;
     hangUp(waiting);
-    if (mode === "explain") setWhy({ availability, https: httpsAddress(helloAddresses(), location, BASE) });
+    if (mode === "explain") setWhy({ scope: entryScope, value: { availability, https: httpsAddress(helloAddresses(), location, BASE) } });
     else toast(t("voice.end_target"), "error");
-  }, [cannot, waiting, mode, availability]);
+  }, [cannot, waiting, mode, availability, entryScope]);
   // a call pressed on the new-conversation page brings the audio that press made (dialing.ts); one asked for from
   // elsewhere (an urgent call answered, a missed one called back) ends a call still on its way, as a new press does, so
   // that start neither moves the page away nor takes this call's place when it opens
   startHere.current = mode === "start" && !starter ? (outbound?: OutboundVoiceRequest) => {
-    if (outbound?.signal?.aborted) {
-      outbound.onOutcome?.("fallback");
+    const requestOwner = authOwner;
+    if (credentialOwner() !== requestOwner || outbound?.signal?.aborted) {
+      outbound?.onOutcome?.("fallback");
       return;
     }
     const contexts = takeDialing(mid, sid);
@@ -151,6 +172,11 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
       mid, sid, owner, extensionID, ...(manager ? { manager } : {}), label, recent: recentLines(items.current()),
       ui: preloadCall, contexts, callID: outbound?.callID, contextPacket: outbound?.contextPacket,
     }).then((call) => {
+      if (credentialOwner() !== requestOwner) {
+        if (call && !call.over) call.end({ kind: "left" });
+        outbound?.onOutcome?.("fallback");
+        return;
+      }
       if (!outbound?.onOutcome) {
         if (outbound?.signal?.aborted && call && !call.over) call.end({ kind: "user" });
         return;
@@ -167,12 +193,13 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
         settled = true;
         clearTimeout(timer);
         unsub();
+        unsubCred();
         outbound.signal?.removeEventListener("abort", onAbort);
         if (outcome === "fallback" && !call.over) call.end({ kind: "user" });
         outbound.onOutcome?.(outcome);
       };
       const check = () => {
-        if (outbound.signal?.aborted) {
+        if (outbound.signal?.aborted || credentialOwner() !== requestOwner) {
           finish("fallback");
           return;
         }
@@ -181,6 +208,9 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
         else if (phase.kind === "ended") finish("fallback");
       };
       const unsub = call.subscribe(check);
+      const unsubCred = subscribeAuthOwner(() => {
+        if (credentialOwner() !== requestOwner) finish("fallback");
+      });
       outbound.signal?.addEventListener("abort", onAbort, { once: true });
       const timer = setTimeout(() => finish("fallback"), outbound.fallbackAfterMs ?? 2_000);
       check();
@@ -209,14 +239,14 @@ export function useVoiceEntry(o: VoiceOwner & { session: Session | undefined; it
   }, [explains]);
   const dialog = (
     <>
-      <UnavailableDialog open={Boolean(why)} why={why} onClose={() => setWhy(null)} />
+      <UnavailableDialog open={Boolean(activeWhy)} why={activeWhy} onClose={() => setWhy(null)} />
       <ReplaceDialog
-        open={Boolean(replace)}
-        other={replace?.other ?? ""}
-        elsewhere={replace?.elsewhere}
+        open={Boolean(activeReplace)}
+        other={activeReplace?.other ?? ""}
+        elsewhere={activeReplace?.elsewhere}
         name={label}
         onConfirm={() => {
-          replace?.start();
+          if (activeReplace && credentialOwner() === authOwner) activeReplace.start();
           setReplace(null);
         }}
         onClose={() => setReplace(null)}

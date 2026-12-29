@@ -55,6 +55,8 @@ func TestRoutesAreBoundAndSwitchesAreReversible(t *testing.T) {
 		assistantwire.RouteOnboardPresets,
 		assistantwire.RouteOnboardPresetPreview,
 		assistantwire.RouteOnboardPresetApply,
+		assistantwire.RouteOnboardPresetConditionalProbe,
+		assistantwire.RouteOnboardPresetConditionalApply,
 		assistantwire.RouteSettingsPrefScopeResolve,
 		assistantwire.RouteSettingsPrefScopeDrift,
 		assistantwire.RouteCapabilityMatrix,

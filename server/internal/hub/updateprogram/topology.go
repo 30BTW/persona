@@ -96,6 +96,24 @@ type assistantTopologyConfig struct {
 // BreakingTopology runs the controlled-topology probes for a planned cutover and returns the blocking reason.
 func BreakingTopology(ctx context.Context, plan installupgrade.CutoverPlan, split bool, d TopologyDeps) string {
 	var budget int64
+	// Resolve the affected databases once: the dump client probe and the restore-permission/space probes share them.
+	var targets []backup.Target
+	targetsResolved := false
+	var targetsErr error
+	resolveTargets := func() ([]backup.Target, error) {
+		if !targetsResolved {
+			for _, part := range plan.Parts() {
+				database, err := ControlledDatabaseTarget(d.DatabaseURL, d.ConfigDir, d.Assistant, part)
+				if err != nil {
+					targetsErr = err
+					break
+				}
+				targets = append(targets, database)
+			}
+			targetsResolved = true
+		}
+		return targets, targetsErr
+	}
 	return CheckControlledTopology(!plan.Empty(), TopologyProbes{
 		Split: func() bool { return split },
 		Edge: func() bool {
@@ -110,23 +128,24 @@ func BreakingTopology(ctx context.Context, plan installupgrade.CutoverPlan, spli
 			return err == nil && ExclusiveHubProgram(ctx, d.Services, binary)
 		},
 		Dump: func() bool {
-			_, err := exec.LookPath("pg_dump")
-			return err == nil
+			if _, err := exec.LookPath("pg_dump"); err != nil {
+				return false
+			}
+			databases, err := resolveTargets()
+			if err != nil {
+				return false
+			}
+			return backup.CheckControlledDump(ctx, databases...) == nil
 		},
 		Restore: func() bool {
 			if backup.CheckControlledClients() != nil {
 				return false
 			}
-			var targets []backup.Target
-			for _, part := range plan.Parts() {
-				database, err := ControlledDatabaseTarget(d.DatabaseURL, d.ConfigDir, d.Assistant, part)
-				if err != nil {
-					return false
-				}
-				targets = append(targets, database)
+			databases, err := resolveTargets()
+			if err != nil {
+				return false
 			}
-			var err error
-			budget, err = backup.ControlledRestoreBudget(ctx, targets...)
+			budget, err = backup.ControlledRestoreBudget(ctx, databases...)
 			return err == nil
 		},
 		Space: func() bool {

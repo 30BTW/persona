@@ -77,17 +77,6 @@ type recordingProxyRun struct {
 	token      string
 }
 
-type recordingProxyRunContext struct{}
-
-func withRecordingProxyRun(r *http.Request, run recordingProxyRun) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), recordingProxyRunContext{}, run))
-}
-
-func recordingProxyRunFrom(r *http.Request) (recordingProxyRun, bool) {
-	run, ok := r.Context().Value(recordingProxyRunContext{}).(recordingProxyRun)
-	return run, ok
-}
-
 func (h *Manager) recordingRuntime() *meetingbook.RecordingRuntime {
 	if h == nil {
 		return nil
@@ -99,27 +88,19 @@ func (h *Manager) recordingRuntime() *meetingbook.RecordingRuntime {
 // carries the Capture token so ReverseProxy rewriting cannot look up a newer credential later.
 func (h *Manager) recordingRequestRun(hp *hubExtension) (recordingProxyRun, bool) {
 	runtime := h.recordingRuntime()
-	if !h.recordingCandidateSelected() || hp == nil || hp.id != recordingExtensionID || hp.proc == nil {
+	if !h.recordingCandidateSelected() || hp == nil || hp.id != recordingExtensionID || hp.proc == nil || h.opts.Runtime == nil {
 		return recordingProxyRun{}, false
 	}
-	runIDPtr := hp.recordingRunID.Load()
-	if runIDPtr == nil || *runIDPtr == "" {
-		return recordingProxyRun{}, false
-	}
-	runID := *runIDPtr
 	generation := hp.proc.Generation()
 	if generation == 0 || h.extensions.get(recordingExtensionID) != hp || !runtime.Ready() {
 		return recordingProxyRun{}, false
 	}
 	boundRun, boundGeneration := runtime.RunIdentity()
-	if boundRun != runID || boundGeneration != generation {
+	runID, token, ok := h.opts.Runtime.RunCredential(recordingExtensionID, generation)
+	if !ok || runID == "" || token == "" || boundRun != runID || boundGeneration != generation {
 		return recordingProxyRun{}, false
 	}
-	tokenPtr := hp.recordingCaptureToken.Load()
-	if tokenPtr == nil || *tokenPtr == "" {
-		return recordingProxyRun{}, false
-	}
-	return recordingProxyRun{runID: runID, generation: generation, token: *tokenPtr}, true
+	return recordingProxyRun{runID: runID, generation: generation, token: token}, true
 }
 
 func (h *Manager) admitRecordingRequest(w http.ResponseWriter, r *http.Request, hp *hubExtension) (*http.Request, func(), bool) {
@@ -133,7 +114,7 @@ func (h *Manager) admitRecordingRequest(w http.ResponseWriter, r *http.Request, 
 		writeErr(w, http.StatusServiceUnavailable, err)
 		return r, func() {}, false
 	}
-	return r.WithContext(context.WithValue(r.Context(), recordingProxyRunContext{}, run)), release, true
+	return r.WithContext(host.WithProxyCredential(r.Context(), run.token)), release, true
 }
 
 // recordingSlot is what a package needs to supply recording.
@@ -225,8 +206,8 @@ func (h *Manager) activateRecordingRun(hp *hubExtension, runID string) {
 		h.logf("recording candidate activation: provenance, grants or route set did not verify")
 		return
 	}
-	if h.sessionBridge == nil || h.audioBridge == nil || h.transcriptionBridge == nil {
-		h.logf("recording candidate activation: required host bridges are unavailable")
+	if h.opts.Runtime == nil {
+		h.logf("recording candidate activation: private runtime is unavailable")
 		return
 	}
 	runtime := h.recordingRuntime()
@@ -234,12 +215,12 @@ func (h *Manager) activateRecordingRun(hp *hubExtension, runID string) {
 	runtime.SetEnhancementTransport(&recordingEnhancementTransport{h: h})
 	runtime.SetRoomToolTransport(&recordingRoomToolTransport{h: h})
 	runtime.BindCandidateRun(runID, generation)
-	tokenPtr := hp.recordingCaptureToken.Load()
-	if tokenPtr == nil || *tokenPtr == "" {
+	_, token, ok := h.opts.Runtime.RunCredential(recordingExtensionID, generation)
+	if !ok || token == "" {
 		h.logf("recording candidate activation: run capture token is missing")
 		return
 	}
-	capture, err := meetingbook.NewCaptureBridge(hp.socket, *tokenPtr,
+	capture, err := meetingbook.NewCaptureBridge(hp.socket, token,
 		meetingbook.WithCaptureAskFromCaptions(), meetingbook.WithCaptureMarkOwnerAsked())
 	if err != nil {
 		h.logf("recording candidate activation: capture bridge: %v", err)
@@ -300,15 +281,18 @@ func (c *recordingCandidateControl) current() (*hubExtension, string, uint64, er
 	if hp == nil || hp.proc == nil {
 		return nil, "", 0, errors.New("candidate process is offline")
 	}
-	runPtr := hp.recordingRunID.Load()
-	if runPtr == nil || *runPtr == "" {
-		return nil, "", 0, errors.New("candidate run identity is missing")
-	}
 	generation := hp.proc.Generation()
 	if generation == 0 {
 		return nil, "", 0, errors.New("candidate generation is unavailable")
 	}
-	return hp, *runPtr, generation, nil
+	if c.h.opts.Runtime == nil {
+		return nil, "", 0, errors.New("candidate runtime is unavailable")
+	}
+	runID, _, ok := c.h.opts.Runtime.RunCredential(recordingExtensionID, generation)
+	if !ok || runID == "" {
+		return nil, "", 0, errors.New("candidate run identity is missing")
+	}
+	return hp, runID, generation, nil
 }
 
 func (c *recordingCandidateControl) readStatus(ctx context.Context, drain bool) (wire.DrainResult, c5dDrainDetail, error) {
@@ -398,9 +382,9 @@ func (c *recordingCandidateControl) StopWriter(_ context.Context, receipt meetin
 }
 
 func (c *recordingCandidateControl) RevokeWriter(context.Context) error {
-	c.h.revokeSessionBridge(recordingExtensionID)
-	c.h.revokeAudioBridge(recordingExtensionID)
-	c.h.revokeTranscriptionBridge(recordingExtensionID)
+	if c.h.opts.Runtime != nil {
+		c.h.opts.Runtime.RevokeRun(recordingExtensionID, 0)
+	}
 	return nil
 }
 
@@ -421,8 +405,8 @@ func postRecordingCandidate(ctx context.Context, h *Manager, path string, query 
 	if err != nil {
 		return err
 	}
-	tokenPtr := hp.recordingCaptureToken.Load()
-	if tokenPtr == nil || *tokenPtr == "" {
+	_, token, ok := h.opts.Runtime.RunCredential(hp.id, generation)
+	if !ok || token == "" {
 		return errors.New("candidate run credential is missing")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -431,7 +415,7 @@ func postRecordingCandidate(ctx context.Context, h *Manager, path string, query 
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+*tokenPtr)
+	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	res, err := hp.client.Do(req)
 	if err != nil {

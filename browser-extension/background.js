@@ -309,32 +309,38 @@ async function captureDocument(sender) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || typeof message.type !== "string") return false;
+  if (chrome.runtime?.id && sender?.id !== chrome.runtime.id) {
+    if (message.type.startsWith("persona.")) {
+      safeSendResponse(sendResponse, { ok: false, error: "Unauthorized" });
+    }
+    return false;
+  }
 
   if (message.type === "persona.getSettings") {
     readState()
       .then(({ showSelectionButton, annotateEnabled, inPageHotkeys, contextMenusEnabled, urlRulesMode, urlRules, hubUrl }) =>
-        sendResponse({ showSelectionButton, annotateEnabled, inPageHotkeys, contextMenusEnabled, urlRulesMode, urlRules, hubUrl }))
-      .catch(() => sendResponse(null));
+        safeSendResponse(sendResponse, { showSelectionButton, annotateEnabled, inPageHotkeys, contextMenusEnabled, urlRulesMode, urlRules, hubUrl }))
+      .catch(() => safeSendResponse(sendResponse, null));
     return true;
   }
 
   if (message.type === shortcuts.toggle.message) {
     runTogglePersona()
-      .then((enabled) => sendResponse({ ok: true, enabled }))
-      .catch((err) => sendResponse({ ok: false, error: err?.message || "toggle failed" }));
+      .then((enabled) => safeSendResponse(sendResponse, { ok: true, enabled }))
+      .catch((err) => safeSendResponse(sendResponse, { ok: false, error: err?.message || "toggle failed" }));
     return true;
   }
 
   if (message.type === "persona.getCommandBindings") {
     if (!chrome.commands?.getAll) {
-      sendResponse({ ok: false, commands: [] });
+      safeSendResponse(sendResponse, { ok: false, commands: [] });
       return false;
     }
     chrome.commands.getAll((commands) => {
       if (chrome.runtime.lastError) {
-        sendResponse({ ok: false, commands: [], error: chrome.runtime.lastError.message });
+        safeSendResponse(sendResponse, { ok: false, commands: [], error: chrome.runtime.lastError.message });
       } else {
-        sendResponse({ ok: true, commands: commands || [] });
+        safeSendResponse(sendResponse, { ok: true, commands: commands || [] });
       }
     });
     return true;
@@ -342,21 +348,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === "persona.captureScreenshot") {
     captureDocument(sender)
-      .then((dataUrl) => sendResponse(dataUrl ? { ok: true, dataUrl } : { ok: false }))
-      .catch(() => sendResponse({ ok: false }));
+      .then((dataUrl) => safeSendResponse(sendResponse, dataUrl ? { ok: true, dataUrl } : { ok: false }))
+      .catch(() => safeSendResponse(sendResponse, { ok: false }));
     return true;
   }
 
   if (message.type === "persona.listDestinations") {
     readState().then(async (state) => ({ ok: true, targets: await listAnnotationDestinations(state) }))
-      .then(sendResponse).catch((err) => sendResponse({ ...sendError(err), preserveOpId: false }));
+      .then((res) => safeSendResponse(sendResponse, res))
+      .catch((err) => safeSendResponse(sendResponse, { ...sendError(err), preserveOpId: false }));
     return true;
   }
 
   if (message.type === contextMenu.disableSite.message) {
     disableOnSite(message.url || "")
-      .then((res) => sendResponse(res))
-      .catch((err) => sendResponse({ ok: false, reason: "error", error: err?.message || "Unexpected error" }));
+      .then((res) => safeSendResponse(sendResponse, res))
+      .catch((err) => safeSendResponse(sendResponse, { ok: false, reason: "error", error: err?.message || "Unexpected error" }));
     return true;
   }
 
@@ -396,7 +403,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message.type === "persona.prepareComment" || message.type === "persona.submitComment") {
     const prepare = message.type === "persona.prepareComment";
     const operation = prepare ? prepareComment(message) : submitComment(message);
-    operation.then(sendResponse).catch((err) => sendResponse(sendError(err, !prepare)));
+    operation
+      .then((res) => safeSendResponse(sendResponse, res))
+      .catch((err) => safeSendResponse(sendResponse, sendError(err, !prepare)));
     return true;
   }
 

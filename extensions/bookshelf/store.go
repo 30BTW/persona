@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -23,9 +24,21 @@ const maxStoreFile = 4 << 20
 // the limit only rejects an empty or abusive client-supplied id.
 const maxStoreIDBytes = 256
 
+// Bookmark limits. They are enforced identically when saving (Put, PutProgress,
+// ToggleBookmark, save) and when loading (decodeStoreFile), so a file that reads
+// is one the store would write again, and an over-limit change is refused before
+// the existing progress file is touched.
+const (
+	maxBookmarksPerBook = 50
+	maxBookmarksTotal   = 2000
+)
+
 var (
-	errInvalidProgress = errors.New("invalid book progress")
-	errInvalidPref     = errors.New("invalid page length preference")
+	errInvalidProgress         = errors.New("invalid book progress")
+	errInvalidPref             = errors.New("invalid page length preference")
+	errInvalidBookmark         = errors.New("invalid bookmark")
+	errTooManyBookmarksPerBook = errors.New("too many bookmarks in this book")
+	errTooManyBookmarksTotal   = errors.New("too many bookmarks saved")
 )
 
 // validStoreKey reports whether a progress or preference key is a nonempty,
@@ -34,17 +47,26 @@ func validStoreKey(id string) bool {
 	return id != "" && len(id) <= maxStoreIDBytes && utf8.ValidString(id)
 }
 
+// Bookmark is a place in a book: a chapter and a rune offset in it, stored the way progress is, so a changed page
+// length or layout still jumps to the page holding the same text. Bookmarks live in the book's progress entry.
+type Bookmark struct {
+	Chapter int `json:"chapter"`
+	Offset  int `json:"offset"`
+}
+
 // Progress is where a book was left: the chapter and the rune offset in it (the page is derived from the offset, so
-// a changed page size still opens at the same text), with what was shown then for the shelf and the card.
+// a changed page size still opens at the same text), with what was shown then for the shelf and the card. Bookmarks
+// are optional and omitted when a book has none, so progress files written before bookmarks read unchanged.
 type Progress struct {
-	Title        string    `json:"title"`
-	Rel          string    `json:"rel"`
-	Chapter      int       `json:"chapter"`
-	Offset       int       `json:"offset"`
-	Page         int       `json:"page"`
-	ChapterTitle string    `json:"chapter_title"`
-	Percent      float64   `json:"percent"`
-	Updated      time.Time `json:"updated"`
+	Title        string     `json:"title"`
+	Rel          string     `json:"rel"`
+	Chapter      int        `json:"chapter"`
+	Offset       int        `json:"offset"`
+	Page         int        `json:"page"`
+	ChapterTitle string     `json:"chapter_title"`
+	Percent      float64    `json:"percent"`
+	Updated      time.Time  `json:"updated"`
+	Bookmarks    []Bookmark `json:"bookmarks,omitempty"`
 }
 
 // Store keeps every book's progress in one JSON file in the extension's own data directory (never next to the books).
@@ -150,27 +172,87 @@ func (s *Store) SetPref(name string, v int) error {
 	return nil
 }
 
-// Get is a book's progress.
+// Get is a book's progress. The bookmarks slice is a copy, so a caller cannot mutate the store's state.
 func (s *Store) Get(id string) (Progress, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.load()
 	p, ok := s.data[id]
+	if ok {
+		p.Bookmarks = cloneBookmarks(p.Bookmarks)
+	}
 	return p, ok
 }
 
-// Put saves a book's progress (written to a temporary file, then renamed over the old one).
-func (s *Store) Put(id string, p Progress) error {
-	if !validStoreKey(id) || p.Chapter < 0 || p.Offset < 0 || p.Page < 0 || !validPercent(p.Percent) {
+// cloneBookmarks copies a bookmark list; an empty list becomes nil so the JSON field stays omitted.
+func cloneBookmarks(in []Bookmark) []Bookmark {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]Bookmark, len(in))
+	copy(out, in)
+	return out
+}
+
+// checkBookmarks validates one book's bookmark list: non-negative positions, no duplicate place, within the per-book
+// limit. The same rules hold on load and on save.
+func checkBookmarks(bms []Bookmark) error {
+	if len(bms) > maxBookmarksPerBook {
+		return errTooManyBookmarksPerBook
+	}
+	seen := make(map[Bookmark]struct{}, len(bms))
+	for _, bm := range bms {
+		if bm.Chapter < 0 || bm.Offset < 0 {
+			return errInvalidBookmark
+		}
+		if _, dup := seen[bm]; dup {
+			return errInvalidBookmark
+		}
+		seen[bm] = struct{}{}
+	}
+	return nil
+}
+
+// totalBookmarks counts every bookmark stored in data.
+func totalBookmarks(data map[string]Progress) int {
+	n := 0
+	for _, p := range data {
+		n += len(p.Bookmarks)
+	}
+	return n
+}
+
+// prepareProgress validates a progress record's own fields (bookmarks excluded) and cleans its titles so memory and a
+// restarted load agree.
+func prepareProgress(p *Progress) error {
+	if p.Chapter < 0 || p.Offset < 0 || p.Page < 0 || !validPercent(p.Percent) {
 		return errInvalidProgress
 	}
-	// Clean before storing so the in-memory value and a restarted load agree.
 	p.Title = cleanTitle(p.Title)
 	p.ChapterTitle = cleanTitle(p.ChapterTitle)
+	return nil
+}
+
+// Put saves a book's progress, bookmarks included (written to a temporary file, then renamed over the old one). The
+// per-book and global bookmark limits are checked before memory or disk changes.
+func (s *Store) Put(id string, p Progress) error {
+	if !validStoreKey(id) {
+		return errInvalidProgress
+	}
+	if err := prepareProgress(&p); err != nil {
+		return err
+	}
+	p.Bookmarks = cloneBookmarks(p.Bookmarks)
+	if err := checkBookmarks(p.Bookmarks); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.load()
 	old, existed := s.data[id]
+	if total := totalBookmarks(s.data) - len(old.Bookmarks) + len(p.Bookmarks); total > maxBookmarksTotal {
+		return errTooManyBookmarksTotal
+	}
 	s.data[id] = p
 	if err := s.save(); err != nil {
 		if existed {
@@ -183,8 +265,172 @@ func (s *Store) Put(id string, p Progress) error {
 	return nil
 }
 
+// PutProgress saves where a book was left and keeps whatever bookmarks the book already has, so turning a page can
+// never race away a bookmark added meanwhile.
+func (s *Store) PutProgress(id string, p Progress) error {
+	if !validStoreKey(id) {
+		return errInvalidProgress
+	}
+	if err := prepareProgress(&p); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	old, existed := s.data[id]
+	p.Bookmarks = cloneBookmarks(old.Bookmarks)
+	s.data[id] = p
+	if err := s.save(); err != nil {
+		if existed {
+			s.data[id] = old
+		} else {
+			delete(s.data, id)
+		}
+		return err
+	}
+	return nil
+}
+
+// Bookmarks is a copy of a book's bookmarks in stored order.
+func (s *Store) Bookmarks(id string) []Bookmark {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	return cloneBookmarks(s.data[id].Bookmarks)
+}
+
+// ToggleBookmark adds a bookmark at (chapter, offset) or, when the page range [pageStart, pageEnd) of that chapter
+// already holds one, removes every bookmark in that range. lastChapter is the book's last chapter: on that chapter's
+// last page (pageEnd == math.MaxInt) bookmarks whose chapter is past it (left by a longer edition) belong to the page
+// too and are removed with it. It returns whether a bookmark was added. The check, the change and the atomic save
+// happen under one lock, so the same page never stacks duplicates and limits are symmetric with the loader's.
+func (s *Store) ToggleBookmark(id string, chapter, offset, pageStart, pageEnd, lastChapter int) (bool, error) {
+	if !validStoreKey(id) || chapter < 0 || offset < 0 || pageStart < 0 || pageEnd <= pageStart || offset < pageStart || offset >= pageEnd || lastChapter < 0 {
+		return false, errInvalidBookmark
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	old, existed := s.data[id]
+	var kept []Bookmark
+	removed := false
+	lastPageOfLastChapter := chapter == lastChapter && pageEnd == math.MaxInt
+	for _, bm := range old.Bookmarks {
+		if bm.Chapter == chapter && bm.Offset >= pageStart && bm.Offset < pageEnd {
+			removed = true
+			continue
+		}
+		if lastPageOfLastChapter && bm.Chapter > lastChapter {
+			removed = true
+			continue
+		}
+		kept = append(kept, bm)
+	}
+	p := old
+	if removed {
+		p.Bookmarks = cloneBookmarks(kept)
+	} else {
+		if len(old.Bookmarks) >= maxBookmarksPerBook {
+			return false, errTooManyBookmarksPerBook
+		}
+		if totalBookmarks(s.data) >= maxBookmarksTotal {
+			return false, errTooManyBookmarksTotal
+		}
+		p.Bookmarks = append(cloneBookmarks(old.Bookmarks), Bookmark{Chapter: chapter, Offset: offset})
+	}
+	s.data[id] = p
+	if err := s.save(); err != nil {
+		if existed {
+			s.data[id] = old
+		} else {
+			delete(s.data, id)
+		}
+		return false, err
+	}
+	return !removed, nil
+}
+
+// RemoveBookmark deletes the bookmark at exactly (chapter, offset); a bookmark that is not there is left alone.
+func (s *Store) RemoveBookmark(id string, chapter, offset int) error {
+	if !validStoreKey(id) || chapter < 0 || offset < 0 {
+		return errInvalidBookmark
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	old, existed := s.data[id]
+	if !existed {
+		return nil
+	}
+	kept := make([]Bookmark, 0, len(old.Bookmarks))
+	removed := false
+	for _, bm := range old.Bookmarks {
+		if bm.Chapter == chapter && bm.Offset == offset {
+			removed = true
+			continue
+		}
+		kept = append(kept, bm)
+	}
+	if !removed {
+		return nil
+	}
+	p := old
+	p.Bookmarks = cloneBookmarks(kept)
+	s.data[id] = p
+	if err := s.save(); err != nil {
+		s.data[id] = old
+		return err
+	}
+	return nil
+}
+
+// PruneUnreachableBookmarks drops the bookmarks of every book not in reachable (books the shelf can no longer list
+// or open), keeping those books' reading progress. A nil set is a no-op. The change is saved atomically under the
+// store lock; when nothing is pruned the file is not written, and a failed save restores memory exactly.
+func (s *Store) PruneUnreachableBookmarks(reachable map[string]struct{}) error {
+	if reachable == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.load()
+	type undo struct {
+		id  string
+		bms []Bookmark
+	}
+	var undone []undo
+	for id, p := range s.data {
+		if _, ok := reachable[id]; ok || len(p.Bookmarks) == 0 {
+			continue
+		}
+		undone = append(undone, undo{id: id, bms: cloneBookmarks(p.Bookmarks)})
+		p.Bookmarks = nil
+		s.data[id] = p
+	}
+	if len(undone) == 0 {
+		return nil
+	}
+	if err := s.save(); err != nil {
+		for _, u := range undone {
+			p := s.data[u.id]
+			p.Bookmarks = u.bms
+			s.data[u.id] = p
+		}
+		return err
+	}
+	return nil
+}
+
 // save writes the file (to a temporary file, then renamed over the old one); the caller holds mu.
 func (s *Store) save() error {
+	for _, p := range s.data {
+		if err := checkBookmarks(p.Bookmarks); err != nil {
+			return err
+		}
+	}
+	if totalBookmarks(s.data) > maxBookmarksTotal {
+		return errTooManyBookmarksTotal
+	}
 	raw, err := json.MarshalIndent(file{Books: s.data, Prefs: s.prefs}, "", " ")
 	if err != nil {
 		return err

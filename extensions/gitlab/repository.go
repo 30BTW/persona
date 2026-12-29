@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
 	"net/url"
 	"regexp"
 	"slices"
@@ -60,7 +61,11 @@ func webHost(u *url.URL) string { return strings.ToLower(strings.TrimSuffix(u.Ho
 
 // webOrigin is where a web address is served, over https: its host, and its port unless it is the scheme's own.
 func webOrigin(u *url.URL) string {
-	origin := "https://" + webHost(u)
+	host := webHost(u)
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	origin := "https://" + host
 	if port := u.Port(); port != "" && !(u.Scheme == "https" && port == "443") && !(u.Scheme == "http" && port == "80") {
 		origin += ":" + port
 	}
@@ -106,7 +111,7 @@ func (a *app) projectAt(raw string) (p project, page []string, ssh bool, err err
 	}
 	if rest, ok := strings.CutPrefix(raw, "git@"); ok && !strings.Contains(raw, "://") {
 		host, path, ok := strings.Cut(rest, ":")
-		if !ok {
+		if !ok || host == "" || strings.ContainsAny(host, "/@[]") {
 			return p, nil, false, errAddress
 		}
 		raw = "ssh://git@" + host + "/" + strings.TrimPrefix(path, "/")
@@ -115,8 +120,12 @@ func (a *app) projectAt(raw string) (p project, page []string, ssh bool, err err
 	if err != nil || u.Opaque != "" || u.Hostname() == "" || hasDotSegment(u.Path) {
 		return p, nil, false, errAddress
 	}
+	ssh = u.Scheme == "ssh"
+	if ssh && (u.User == nil || u.User.String() != "git" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(raw, "?#")) {
+		return p, nil, false, errAddress
+	}
 	host := webHost(u)
-	switch ssh = u.Scheme == "ssh"; {
+	switch {
 	case ssh && host == publicSSHHost:
 		host = publicHost
 	case ssh:
@@ -151,7 +160,35 @@ func (a *app) projectAt(raw string) (p project, page []string, ssh bool, err err
 			return p, nil, ssh, errAddress
 		}
 	}
-	return project{instance: in, path: strings.ToLower(strings.Join(parts, "/"))}, page, ssh, nil
+	path := strings.ToLower(strings.Join(parts, "/"))
+	if _, ok := answerPath(in, path); !ok {
+		return p, nil, ssh, errAddress
+	}
+	return project{instance: in, path: path}, page, ssh, nil
+}
+
+// answerPath is the path repo.parse answers with, the instance's own root included when it has one, held to the
+// protocol's plain path: at most 20 segments, at most 512 bytes, and URL-unreserved characters only.
+func answerPath(in instance, path string) (string, bool) {
+	full := path
+	if in.root != "" {
+		full = in.root + "/" + path
+	}
+	parts := strings.Split(full, "/")
+	if full == "" || len(full) > 512 || len(parts) > 20 {
+		return "", false
+	}
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." {
+			return "", false
+		}
+		for _, r := range part {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-._~", r)) {
+				return "", false
+			}
+		}
+	}
+	return full, true
 }
 
 // hasDotSegment says whether a segment of a decoded path is . or .., so that an encoded one counts too. It is asked of
@@ -199,16 +236,54 @@ func (a *app) parseRepository(_ context.Context, in wire.RepoParseParams) (wire.
 	out := wire.RepoParseResult{InstanceURL: p.origin, Path: p.webPath(), CanonicalURL: p.canonicalURL(),
 		DisplayName: p.path[strings.LastIndex(p.path, "/")+1:]}
 	if ssh { // the user clones it over ssh: a private project has no other way without a password
-		out.CloneURL = in.URL
+		clone, ok := sshCloneURL(in.URL)
+		if !ok {
+			return wire.RepoParseResult{}, errAddress
+		}
+		out.CloneURL = clone
 	}
 	return out, nil
+}
+
+// sshCloneURL is the canonical clone address of an ssh address: the git user only, the host in lower case without a
+// trailing dot, and the path without empty leading or trailing segments.
+func sshCloneURL(raw string) (string, bool) {
+	if rest, ok := strings.CutPrefix(raw, "git@"); ok && !strings.Contains(raw, "://") {
+		host, path, ok := strings.Cut(rest, ":")
+		if !ok {
+			return "", false
+		}
+		path = strings.Trim(path, "/")
+		if host == "" || path == "" || len(path) > 512 {
+			return "", false
+		}
+		return "git@" + strings.ToLower(strings.TrimSuffix(host, ".")) + ":" + path, true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "ssh" {
+		return "", false
+	}
+	host := webHost(u)
+	if port := u.Port(); port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	path := strings.Trim(u.EscapedPath(), "/")
+	if host == "" || path == "" || len(path) > 512 {
+		return "", false
+	}
+	return "ssh://git@" + host + "/" + path, true
 }
 
 // clientFor is the API client for p's instance. The token goes to the instance it was given for and to no other.
 func (a *app) clientFor(p project) (*client, error) {
 	c, _, _ := a.deps()
-	if set, ok := instanceOf(c.base); ok && set.origin != p.origin {
-		return nil, refused("the extension is set to another GitLab instance; its token is not used for this one")
+	if c.base != "" {
+		set, ok := instanceOf(c.base)
+		if !ok || set.origin != p.origin {
+			return nil, refused("the extension is set to another GitLab instance; its token is not used for this one")
+		}
 	}
 	if c.token == "" || c.base == "" {
 		return nil, repoError(wire.RepoErrorCodeNotSignedIn, "set the GitLab personal access token in the extension's settings")
@@ -217,13 +292,13 @@ func (a *app) clientFor(p project) (*client, error) {
 }
 
 // answered records what a call says about the connection and gives its error the protocol's code.
-func (a *app) answered(err error) error {
+func (a *app) answered(c *client, err error) error {
 	switch {
 	case err == nil:
-		a.record(nil)
+		a.recordFor(c, nil)
 		return nil
 	case errors.Is(err, errToken):
-		a.record(err)
+		a.recordFor(c, err)
 		return repoError(wire.RepoErrorCodeNotSignedIn, err.Error())
 	case errors.Is(err, errNotFound):
 		return repoError(wire.RepoErrorCodeNotFound, "GitLab has no such project or link, or this account cannot see it")
@@ -241,7 +316,7 @@ func (a *app) checkRepository(ctx context.Context, in wire.RepoCheckParams) (wir
 		return wire.Empty{}, err
 	}
 	found, err := c.project(ctx, p.path)
-	if err = a.answered(err); err != nil {
+	if err = a.answered(c, err); err != nil {
 		return wire.Empty{}, err
 	}
 	if found.ID <= 0 || !strings.EqualFold(found.PathWithNamespace, p.path) {
@@ -322,7 +397,7 @@ func (a *app) describeLink(ctx context.Context, in wire.RepoDescribeParams) (wir
 		item, callErr := c.mergeRequest(ctx, l.path, l.number)
 		title, state, iid, err = item.Title, item.State, item.IID, callErr
 	}
-	if err = a.answered(err); err != nil {
+	if err = a.answered(c, err); err != nil {
 		return wire.RepoDescribeResult{}, err
 	}
 	if iid != l.number {
@@ -359,7 +434,7 @@ func (a *app) mergeRequestStatus(ctx context.Context, in wire.RepoPRStatusParams
 		return wire.RepoPRStatusResult{}, err
 	}
 	mr, err := c.mergeRequest(ctx, l.path, l.number)
-	if err = a.answered(err); err != nil {
+	if err = a.answered(c, err); err != nil {
 		return wire.RepoPRStatusResult{}, err
 	}
 	if mr.IID != l.number {

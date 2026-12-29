@@ -115,14 +115,14 @@ func officialMarketID() string {
 	return MarketID(spec)
 }
 
-// previousPackageOfficial reports whether the version a rollback would restore came from the official market.
-// A missing fingerprint for one of these rows fails closed instead of trusting an unverified directory.
+// previousPackageOfficial reports whether the version a rollback would restore says it came from the official market,
+// with its key saved or not. It only asks for more: a missing fingerprint for one of these rows fails closed instead of
+// trusting an unverified directory. What an official package may do needs the key (Record.hasOfficialMarketKey).
 func previousPackageOfficial(row Record) bool {
 	if id := FromMarket(row.PreviousOrigin); id != "" && id == officialMarketID() {
 		return true
 	}
-	return row.PreviousMarketKey != "" && (row.PreviousMarketKey == Official.SigningKey ||
-		slices.Contains(Official.PreviousSigningKeys, row.PreviousMarketKey))
+	return officialKey(row.PreviousMarketKey)
 }
 
 // verifyPreviousPackage binds the directory a rollback would restore to the fingerprint captured by the upgrade.
@@ -189,6 +189,11 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 	if m.ID != previousID || m.Version != prev {
 		return nil, ErrIdentity
 	}
+	if previousID != id {
+		if err := r.mayRemove(ctx, old.Record); err != nil {
+			return nil, err
+		}
+	}
 	sealed, err := verifyWebPackage(ctx, m, previousDir, r.platform)
 	if err != nil {
 		return nil, err
@@ -222,9 +227,6 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 				}
 			}()
 		}
-		if err := r.conflicts(m); err != nil {
-			return err
-		}
 		if err := r.checkDependencyGraph(m); err != nil {
 			return err
 		}
@@ -250,6 +252,10 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 			row.Origin, row.MarketKey = row.PreviousOrigin, row.PreviousMarketKey
 		}
 		row.PreviousOrigin, row.PreviousMarketKey, row.PreviousPackageDigest = "", "", ""
+		source, official := ProvenanceOf(&Extension{Record: row}) // the target's own, which row has by now
+		if err := r.conflictsCandidates(m, nil, source, official); err != nil {
+			return err
+		}
 		if row.BuiltinPredecessor {
 			if !row.VerifiedBuiltinPredecessor() {
 				return ErrIdentity
@@ -259,6 +265,11 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 			}
 			if back := r.yielded[id]; back != nil {
 				row.PreviousVersion, row.PreviousOrigin = back.Record.Version, builtinOrigin(id)
+			}
+		}
+		if row.Enabled {
+			if err := exclusiveConflict(r.extensions, m.Without(row.DisabledContributions)); err != nil {
+				return err
 			}
 		}
 		row.Manifest, _ = json.Marshal(m)
@@ -286,6 +297,13 @@ func (r *Registry) Rollback(ctx context.Context, id, actor string) (*Extension, 
 	previousMutation.finish()
 	mutation.changed(Change{ID: p.Record.ID, Kind: "rolled_back", Old: old})
 	return p, nil
+}
+
+func (r *Registry) mayRemove(ctx context.Context, rec Record) error {
+	if r.MayRemove == nil {
+		return nil
+	}
+	return r.MayRemove(ctx, rec)
 }
 
 // Uninstall removes an installed plugin: its row and secrets, its packages and (unless keepData) its data.
@@ -317,6 +335,9 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 	if keepData && errors.Is(old.problemErr, ErrIdentity) {
 		return ErrIdentity
 	}
+	if err := r.mayRemove(ctx, old.Record); err != nil {
+		return err
+	}
 	mutation := r.settingsWrite(id)
 	defer mutation.finish()
 	var trash string
@@ -345,6 +366,13 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		if !keepData {
 			dirs = append(dirs, filepath.Join("data", slot), filepath.Join("backups", slot)) // its snapshots are its data too
 		}
+		back := r.yielded[id]
+		stoppedShell := back != nil && r.handoffs[id] && (back.Record.standardBuiltin || old.Record.VerifiedBuiltinPredecessor())
+		if back != nil && !stoppedShell && back.Record.Enabled {
+			if err := exclusiveConflict(r.extensions, back.Manifest); err != nil {
+				return err
+			}
+		}
 		// Its directories move aside before the row goes: one that cannot move fails the uninstall with nothing
 		// changed, rather than leaving data behind an uninstall that said it worked. Load finishes or undoes a move
 		// a crash interrupted (recoverUninstalls).
@@ -352,8 +380,6 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		if err != nil {
 			return err
 		}
-		back := r.yielded[id]
-		stoppedShell := back != nil && r.handoffs[id] && (back.Record.standardBuiltin || old.Record.VerifiedBuiltinPredecessor())
 		if stoppedShell {
 			back = snapshotExtension(back)
 			back.Record.Enabled, back.Record.Config = false, json.RawMessage(`{}`)
@@ -397,6 +423,7 @@ func (r *Registry) Uninstall(ctx context.Context, id string, keepData bool, acto
 		}
 		trash = aside
 		delete(r.extensions, id)
+		delete(r.refSchemes, id)
 		if back != nil {
 			delete(r.yielded, id)
 			r.extensions[id] = back

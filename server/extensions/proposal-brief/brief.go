@@ -51,6 +51,7 @@ var knownPurposes = map[string]bool{
 	"ask":             true,
 	"review":          true,
 	"signoff":         true,
+	"handoff":         true,
 	"proposal_review": true,
 }
 

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { existsSync, readFileSync, utimesSync } from 'node:fs'
+import { linkSync, symlinkSync, existsSync, readFileSync, utimesSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
-import { ensureReadonlyAgent, READONLY_TOOLS, readonlyAgentName, sweepReadonlyAgents } from '../lib/readonly.js'
+import { ensureReadonlyAgent, READONLY_TOOLS, readonlyAgentName, removeReadonlyAgent, sweepReadonlyAgents } from '../lib/readonly.js'
 import { createKiroRuntime } from '../lib/runtime.js'
 
 const fixture = fileURLToPath(new URL('./acp-fixture.mjs', import.meta.url))
@@ -193,4 +193,62 @@ test('read-only agent names are checked and unused agents are swept', async (t) 
   utimesSync(join(dir, 'guarded.json'), old, old)
   assert.deepEqual(sweepReadonlyAgents({ env, activeNames: new Set(['persona-ro-live']) }), ['persona-ro-old'])
   assert.deepEqual((await readdir(dir)).sort(), ['guarded.json', 'persona-ro-fresh.json', 'persona-ro-live.json'])
+})
+
+test('ensureReadonlyAgent, removeReadonlyAgent, and sweepReadonlyAgents refuse symlinked .kiro/agents dirs and hardlinks', {
+  skip: process.platform === 'win32',
+}, async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'kiro-readonly-sym-'))
+  t.after(() => removeRoot(root))
+
+  // 1. Symlinked .kiro directory must block ensureReadonlyAgent, removeReadonlyAgent, and sweepReadonlyAgents.
+  const homeA = join(root, 'homeA')
+  const victimA = join(root, 'victimA')
+  await mkdir(homeA, { recursive: true })
+  await mkdir(join(victimA, 'agents'), { recursive: true })
+  const victimFileA = join(victimA, 'agents', 'persona-ro-escape.json')
+  await writeFile(victimFileA, '{"keep":true}')
+  const old = (Date.now() - 40 * 24 * 60 * 60_000) / 1000
+  utimesSync(victimFileA, old, old)
+  symlinkSync(victimA, join(homeA, '.kiro'))
+  const envA = { HOME: homeA, USERPROFILE: homeA }
+
+  assert.throws(
+    () => ensureReadonlyAgent({ env: envA, name: 'persona-ro-new' }),
+    { code: 'readonly_unsupported' },
+  )
+  assert.equal(existsSync(join(victimA, 'agents', 'persona-ro-new.json')), false)
+
+  removeReadonlyAgent({ env: envA, name: 'persona-ro-escape' })
+  assert.equal(existsSync(victimFileA), true, 'removeReadonlyAgent must not delete through symlinked .kiro')
+
+  assert.deepEqual(sweepReadonlyAgents({ env: envA }), [])
+  assert.equal(existsSync(victimFileA), true, 'sweepReadonlyAgents must not delete through symlinked .kiro')
+
+  // 2. Symlinked .kiro/agents directory must block removeReadonlyAgent.
+  const homeB = join(root, 'homeB')
+  const victimB = join(root, 'victimB')
+  await mkdir(join(homeB, '.kiro'), { recursive: true })
+  await mkdir(victimB, { recursive: true })
+  const victimFileB = join(victimB, 'persona-ro-escape.json')
+  await writeFile(victimFileB, '{"keep":true}')
+  symlinkSync(victimB, join(homeB, '.kiro', 'agents'))
+  const envB = { HOME: homeB, USERPROFILE: homeB }
+
+  removeReadonlyAgent({ env: envB, name: 'persona-ro-escape' })
+  assert.equal(existsSync(victimFileB), true, 'removeReadonlyAgent must not delete through symlinked agents dir')
+
+  // 3. Hardlinked agent config file must be rejected by ensureReadonlyAgent.
+  const homeC = join(root, 'homeC')
+  const dirC = join(homeC, '.kiro', 'agents')
+  await mkdir(dirC, { recursive: true })
+  const outside = join(root, 'outside.json')
+  await writeFile(outside, '{"shared":true}')
+  linkSync(outside, join(dirC, 'persona-ro-hard.json'))
+  const envC = { HOME: homeC, USERPROFILE: homeC }
+
+  assert.throws(
+    () => ensureReadonlyAgent({ env: envC, name: 'persona-ro-hard' }),
+    { code: 'readonly_unsupported' },
+  )
 })

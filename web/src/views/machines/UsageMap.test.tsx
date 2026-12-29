@@ -414,6 +414,714 @@ describe("UsageMap", () => {
     click(chips[0]);
     expect(testId("usage-selection-rows")!.textContent).toContain("Movies");
   });
+
+  it("drops late trash settlement from a previous machine and keeps the new machine clean", async () => {
+    const mac2: Machine = { id: "mac2", name: "Mini", online: true, os: "darwin" };
+    let resolveTrash!: (resp: Response) => void;
+    const mac2Overview = (): UsageReport => ({ ...overview(), machine_id: "mac2" });
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ method, url, body });
+        if (method === "GET" && /^\/api\/v1\/machines\/mac\/storage\/usage\?path=(&|$)/.test(url)) return Promise.resolve(json(overview()));
+        if (method === "GET" && /^\/api\/v1\/machines\/mac2\/storage\/usage\?path=(&|$)/.test(url)) return Promise.resolve(json(mac2Overview()));
+        if (url.startsWith("/api/v1/extensions/-/offload")) return Promise.resolve(json({ providers: [] }));
+        if (method === "POST" && url === "/api/v1/machines/mac/storage/trash") {
+          return new Promise<Response>((resolve) => {
+            resolveTrash = resolve;
+          });
+        }
+        return Promise.resolve(new Response("not found", { status: 404 }));
+      }),
+    );
+
+    render(<UsageMap machine={mac} pollMs={1} />);
+    click(testId("usage-start"));
+    await flush();
+
+    key(box("/Users/me/Movies"), "Delete");
+    click(testId("usage-trash-confirm"));
+    await flush(2);
+    expect(resolveTrash).toBeTypeOf("function");
+
+    // Switch to mac2 while mac's trash POST is still in flight.
+    render(<UsageMap machine={mac2} pollMs={1} />);
+    click(testId("usage-start"));
+    await flush();
+    expect(box("/Users/me/Movies")).toBeTruthy();
+
+    // Late trash response from mac must not attach mac's trash banner or remove mac2's files.
+    act(() => {
+      resolveTrash(
+        json({
+          dry_run: false,
+          freed_bytes: 0,
+          pending_bytes: 60 * GB,
+          items: [{ path: "/Users/me/Movies", display: "~/Movies", bytes: 60 * GB, status: "trashed", trash_id: "t-mac1" }],
+        }),
+      );
+    });
+    await flush();
+
+    expect(testId("usage-notice")).toBeNull();
+    expect(box("/Users/me/Movies")).toBeTruthy();
+    expect(calls.some((c) => c.url.includes("/machines/mac2/storage/trash"))).toBe(false);
+  });
+
+  it("drops late offload run responses after switching machines and never polls the old job on the new machine", async () => {
+    const mac2: Machine = { id: "mac2", name: "Mini", online: true, os: "darwin" };
+    let resolveRun!: (resp: Response) => void;
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+        calls.push({ method, url, body });
+        if (method === "GET" && /^\/api\/v1\/machines\/mac\/storage\/usage\?path=(&|$)/.test(url)) return Promise.resolve(json(overview()));
+        if (method === "GET" && /^\/api\/v1\/machines\/mac2\/storage\/usage\?path=(&|$)/.test(url)) return Promise.resolve(json({ ...overview(), machine_id: "mac2" }));
+        if (url.startsWith("/api/v1/extensions/-/offload")) return Promise.resolve(json({ providers: [provider] }));
+        if (url.startsWith("/api/v1/extensions/example/-/offload/cloud/inventory")) return Promise.resolve(json(inventory));
+        if (method === "POST" && url.endsWith("/offload/cloud/run")) {
+          return new Promise<Response>((resolve) => {
+            resolveRun = resolve;
+          });
+        }
+        return Promise.resolve(new Response("not found", { status: 404 }));
+      }),
+    );
+
+    render(<UsageMap machine={mac} pollMs={1} />);
+    click(testId("usage-start"));
+    await flush();
+
+    key(box("/Users/me/Movies"), " ");
+    click(testId("usage-tray-offload"));
+    click(testId("usage-offload-confirm"));
+    await flush(2);
+    expect(resolveRun).toBeTypeOf("function");
+
+    render(<UsageMap machine={mac2} pollMs={1} />);
+    click(testId("usage-start"));
+    await flush();
+
+    act(() => resolveRun(json({ job: "j-mac1" }, 202)));
+    await flush();
+
+    expect(testId("usage-job")).toBeNull();
+    expect(calls.some((c) => c.url.includes("/jobs/j-mac1"))).toBe(false);
+  });
+
+  it("closes open context menus when switching machines", async () => {
+    const mac2: Machine = { id: "mac2", name: "Mini", online: true, os: "darwin" };
+    await mapReady([usage([overview()]), providers([]), folder]);
+    contextMenu(box("/Users/me/Movies"));
+    expect(document.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(0);
+
+    render(<UsageMap machine={mac2} pollMs={1} />);
+    await flush(2);
+    expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
+  });
+
+  it("prevents duplicate destructive trash and purge requests on rapid double-click before re-render", async () => {
+    let resolveTrash!: (resp: Response) => void;
+    let resolvePurge!: (resp: Response) => void;
+    let trashCount = 0;
+    let purgeCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method === "GET" && /^\/api\/v1\/machines\/mac\/storage\/usage\?path=(&|$)/.test(url)) return Promise.resolve(json(overview()));
+        if (url.startsWith("/api/v1/extensions/-/offload")) return Promise.resolve(json({ providers: [] }));
+        if (method === "POST" && url === "/api/v1/machines/mac/storage/trash") {
+          trashCount++;
+          return new Promise<Response>((resolve) => {
+            resolveTrash = resolve;
+          });
+        }
+        if (method === "POST" && url === "/api/v1/machines/mac/storage/trash/purge") {
+          purgeCount++;
+          return new Promise<Response>((resolve) => {
+            resolvePurge = resolve;
+          });
+        }
+        return Promise.resolve(new Response("not found", { status: 404 }));
+      }),
+    );
+
+    render(<UsageMap machine={mac} pollMs={1} />);
+    click(testId("usage-start"));
+    await flush();
+
+    key(box("/Users/me/Movies"), "Delete");
+    const trashBtn = testId("usage-trash-confirm") as HTMLButtonElement;
+    act(() => {
+      trashBtn.click();
+      trashBtn.click();
+    });
+    expect(trashCount).toBe(1);
+
+    act(() => {
+      resolveTrash(
+        json({
+          dry_run: false,
+          freed_bytes: 0,
+          pending_bytes: 60 * GB,
+          items: [{ path: "/Users/me/Movies", display: "~/Movies", bytes: 60 * GB, status: "trashed", trash_id: "t1" }],
+        }),
+      );
+    });
+    await flush();
+
+    click(testId("usage-purge"));
+    const purgeBtn = testId("usage-purge-confirm") as HTMLButtonElement;
+    act(() => {
+      purgeBtn.click();
+      purgeBtn.click();
+    });
+    expect(purgeCount).toBe(1);
+
+    act(() => {
+      resolvePurge(json({ freed_bytes: 60 * GB, available_after: 84 * GB, items: [{ trash_id: "t1", status: "purged" }] }));
+    });
+    await flush();
+  });
+
+  it("preserves scope, sequence, and busy invariants across seeded machine switches, overlapping polls, duplicate submits, and late settlements", async () => {
+    const mulberry32 = (seed: number) => {
+      let state = seed >>> 0;
+      return () => {
+        state = (state + 0x6d2b79f5) >>> 0;
+        let value = state;
+        value = Math.imul(value ^ (value >>> 15), value | 1);
+        value ^= value + Math.imul(value ^ (value >>> 7), value | 61);
+        return ((value ^ (value >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+
+    const tick = async (n = 2) => {
+      for (let i = 0; i < n; i++) {
+        await act(async () => {
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      }
+    };
+
+    const machines: Machine[] = [
+      { id: "mac-a", name: "Alpha", online: true, os: "darwin" },
+      { id: "mac-b", name: "Beta", online: true, os: "darwin" },
+      { id: "mac-c", name: "Gamma", online: true, os: "darwin" },
+    ];
+    const machineMap = new Map(machines.map((m) => [m.id, m]));
+
+    const makeReport = (mid: string, version: number): UsageReport => ({
+      machine_id: mid,
+      at: NOW_S + version,
+      os: "darwin",
+      path: "",
+      state: "ready",
+      partial: false,
+      cached: false,
+      home: `/Users/${mid}`,
+      volume: { mount: "/", total_bytes: 245 * GB, used_bytes: 221 * GB, free_bytes: 24 * GB },
+      node: {
+        id: "group:root",
+        name: "",
+        kind: "root",
+        category: "other",
+        bytes: 245 * GB,
+        has_children: true,
+        children: [
+          {
+            id: "group:home",
+            name: "",
+            key: "home",
+            kind: "group",
+            category: "personal",
+            bytes: 120 * GB,
+            has_children: true,
+            children: [
+              {
+                id: `/Users/${mid}/Movies-v${version}`,
+                name: `Movies-${mid}-v${version}`,
+                path: `/Users/${mid}/Movies-v${version}`,
+                display: `~/Movies-${mid}-v${version}`,
+                kind: "dir",
+                category: "personal",
+                bytes: 60 * GB,
+                used_at: NOW_S - 400 * DAYS,
+                has_children: false,
+                can_trash: true,
+                can_offload: true,
+              },
+              {
+                id: `/Users/${mid}/Caches/go-build`,
+                name: `go-build-${mid}`,
+                path: `/Users/${mid}/Caches/go-build`,
+                display: `~/Caches/go-build`,
+                kind: "dir",
+                category: "cache",
+                bytes: 6 * GB,
+                has_children: false,
+                can_trash: true,
+                cache_id: "go-build",
+                cache_in_use: false,
+              },
+            ],
+          },
+          { id: "group:free", name: "", key: "free", kind: "free", category: "free", bytes: 24 * GB, has_children: false },
+        ],
+      },
+    });
+
+    const makeInventory = (mid: string, version: number): OffloadInventory => ({
+      state: "ready",
+      at: NOW_S + version,
+      total_bytes: 30 * GB,
+      items: [
+        {
+          id: `${mid}-inv-v${version}`,
+          name: `Trip-${mid}-v${version}`,
+          kind: "dir",
+          bytes: 30 * GB,
+          origin_path: `/Users/${mid}/Movies-v1/Trip`,
+          restorable: true,
+          offloaded_at: NOW_S - 30 * DAYS,
+        },
+      ],
+    });
+
+    type PendingKind = "overview" | "providers" | "inventory" | "trash" | "offload" | "job";
+    interface PendingReq {
+      id: number;
+      kind: PendingKind;
+      machineId: string;
+      epoch: number;
+      version: number;
+      path?: string;
+      jobId?: string;
+      resolve: (resp: Response) => void;
+      reject: (err: unknown) => void;
+    }
+
+    const hits = {
+      machineSwitchWhileMutationPending: 0,
+      abaMachineSwitch: 0,
+      lateStaleEpochMutationSettle: 0,
+      staleFinallyWhileNewEpochBusy: 0,
+      duplicateSubmitBlocked: 0,
+      overlappingOverviewOutOfOrder: 0,
+      overlappingInventoryOutOfOrder: 0,
+      lateStaleJobSettle: 0,
+      menuClosedOnSwitch: 0,
+    };
+
+    for (let seed = 1; seed <= 24; seed++) {
+      const rng = mulberry32(seed * 2654435761);
+      const pending: PendingReq[] = [];
+      let nextReqId = 1;
+      let currentMid = machines[seed % machines.length]!.id;
+      let prevMid = "";
+      let currentEpoch = 1;
+      let overviewSeqByEpoch = 0;
+      let inventorySeqByEpoch = 0;
+      let highestAppliedOverviewVer = 0;
+      let highestAppliedInventoryVer = 0;
+      let currentEpochMutationInFlight: PendingReq | null = null;
+      let trashPostCountInEpoch = 0;
+      let offloadPostCountInEpoch = 0;
+      let activeJobId: string | null = null;
+
+      vi.stubGlobal(
+        "fetch",
+        vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method ?? "GET").toUpperCase();
+          const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+
+          const enqueue = (req: Omit<PendingReq, "id" | "resolve" | "reject">) =>
+            new Promise<Response>((resolve, reject) => {
+              pending.push({ ...req, id: nextReqId++, resolve, reject });
+            });
+
+          const usageMatch = url.match(/^\/api\/v1\/machines\/([^/]+)\/storage\/usage\?path=(.*)$/);
+          if (method === "GET" && usageMatch) {
+            const reqMid = decodeURIComponent(usageMatch[1]!);
+            const ver = reqMid === currentMid ? ++overviewSeqByEpoch : 99;
+            return enqueue({ kind: "overview", machineId: reqMid, epoch: currentEpoch, version: ver });
+          }
+
+          const provMatch = url.match(/^\/api\/v1\/extensions\/-\/offload\?machine=([^&]+)/);
+          if (method === "GET" && provMatch) {
+            const reqMid = decodeURIComponent(provMatch[1]!);
+            return enqueue({ kind: "providers", machineId: reqMid, epoch: currentEpoch, version: 1 });
+          }
+
+          const invMatch = url.match(/^\/api\/v1\/extensions\/example\/-\/offload\/cloud\/inventory\?machine=([^&]+)/);
+          if (method === "GET" && invMatch) {
+            const reqMid = decodeURIComponent(invMatch[1]!);
+            const ver = reqMid === currentMid ? ++inventorySeqByEpoch : 99;
+            return enqueue({ kind: "inventory", machineId: reqMid, epoch: currentEpoch, version: ver });
+          }
+
+          const trashMatch = url.match(/^\/api\/v1\/machines\/([^/]+)\/storage\/trash$/);
+          if (method === "POST" && trashMatch) {
+            const reqMid = decodeURIComponent(trashMatch[1]!);
+            const paths = Array.isArray(body?.paths) ? (body.paths as string[]) : [];
+            if (reqMid === currentMid) trashPostCountInEpoch++;
+            return enqueue({ kind: "trash", machineId: reqMid, epoch: currentEpoch, version: trashPostCountInEpoch, path: paths[0] });
+          }
+
+          if (method === "POST" && url.endsWith("/offload/cloud/run")) {
+            const reqMid = String(body?.machine ?? "");
+            if (reqMid === currentMid) offloadPostCountInEpoch++;
+            return enqueue({
+              kind: "offload",
+              machineId: reqMid,
+              epoch: currentEpoch,
+              version: offloadPostCountInEpoch,
+              jobId: `job-${reqMid}-e${currentEpoch}-${offloadPostCountInEpoch}`,
+            });
+          }
+
+          const jobMatch = url.match(/^\/api\/v1\/extensions\/example\/-\/offload\/cloud\/jobs\/([^?]+)\?machine=([^&]+)/);
+          if (method === "GET" && jobMatch) {
+            const reqJobId = decodeURIComponent(jobMatch[1]!);
+            const reqMid = decodeURIComponent(jobMatch[2]!);
+            return enqueue({ kind: "job", machineId: reqMid, epoch: currentEpoch, version: 1, jobId: reqJobId });
+          }
+
+          return Promise.resolve(new Response("not found", { status: 404 }));
+        }),
+      );
+
+      const assertInvariants = (stepLabel: string) => {
+        const localBoxes = [...document.querySelectorAll<HTMLElement>('[data-usage-side="local"] [data-box]')].map((el) => el.dataset.box ?? "");
+        const cloudBoxes = [...document.querySelectorAll<HTMLElement>('[data-usage-side="cloud"] [data-box]')].map((el) => el.dataset.box ?? "");
+
+        for (const id of localBoxes) {
+          if (id.startsWith("/Users/")) {
+            expect(id, `seed=${seed} ${stepLabel}: stale local box ${id} on ${currentMid}`).toContain(`/Users/${currentMid}/`);
+            const m = id.match(/Movies-v(\d+)$/);
+            if (m) {
+              const ver = Number(m[1]);
+              expect(ver, `seed=${seed} ${stepLabel}: overview regressed from v${highestAppliedOverviewVer} to v${ver}`).toBeGreaterThanOrEqual(
+                highestAppliedOverviewVer,
+              );
+              highestAppliedOverviewVer = Math.max(highestAppliedOverviewVer, ver);
+            }
+          }
+        }
+
+        for (const id of cloudBoxes) {
+          const m = id.match(/^(?:cloud:)?example\/cloud\u0001(.+)-inv-v(\d+)$/);
+          if (m) {
+            expect(m[1], `seed=${seed} ${stepLabel}: stale cloud item ${id} on ${currentMid}`).toBe(currentMid);
+            const ver = Number(m[2]);
+            expect(ver, `seed=${seed} ${stepLabel}: inventory regressed from v${highestAppliedInventoryVer} to v${ver}`).toBeGreaterThanOrEqual(
+              highestAppliedInventoryVer,
+            );
+            highestAppliedInventoryVer = Math.max(highestAppliedInventoryVer, ver);
+          }
+        }
+
+        const noticeText = testId("usage-notice")?.textContent ?? "";
+        for (const other of machines) {
+          if (other.id !== currentMid) {
+            expect(noticeText, `seed=${seed} ${stepLabel}: foreign machine notice leaked`).not.toContain(other.name);
+          }
+        }
+
+        const jobEl = testId("usage-job");
+        if (!activeJobId) {
+          expect(jobEl, `seed=${seed} ${stepLabel}: unexpected stale job banner`).toBeNull();
+        }
+      };
+
+      const settleReq = async (idx: number, fail: boolean) => {
+        const [req] = pending.splice(idx, 1);
+        if (!req) return;
+        const staleEpoch = req.epoch !== currentEpoch;
+        const isCurrentLatestOverview =
+          !staleEpoch && req.kind === "overview" && req.version === overviewSeqByEpoch;
+        const isCurrentLatestInventory =
+          !staleEpoch && req.kind === "inventory" && req.version === inventorySeqByEpoch;
+
+        if (staleEpoch && (req.kind === "trash" || req.kind === "offload")) {
+          hits.lateStaleEpochMutationSettle++;
+          if (currentEpochMutationInFlight) hits.staleFinallyWhileNewEpochBusy++;
+        }
+        if (staleEpoch && req.kind === "job") {
+          hits.lateStaleJobSettle++;
+        }
+        if (!staleEpoch && req.kind === "overview" && req.version < highestAppliedOverviewVer) {
+          hits.overlappingOverviewOutOfOrder++;
+        }
+        if (!staleEpoch && req.kind === "inventory" && req.version < highestAppliedInventoryVer) {
+          hits.overlappingInventoryOutOfOrder++;
+        }
+
+        act(() => {
+          if (fail) {
+            req.resolve(json({ error: `boom-${req.machineId}-e${req.epoch}` }, 500));
+            return;
+          }
+          if (req.kind === "overview") {
+            req.resolve(json(makeReport(req.machineId, req.version)));
+          } else if (req.kind === "providers") {
+            req.resolve(json({ providers: [provider] }));
+          } else if (req.kind === "inventory") {
+            req.resolve(json(makeInventory(req.machineId, req.version)));
+          } else if (req.kind === "trash") {
+            req.resolve(
+              json({
+                dry_run: false,
+                freed_bytes: 0,
+                pending_bytes: 60 * GB,
+                items: [
+                  {
+                    path: req.path ?? `/Users/${req.machineId}/Movies-v1`,
+                    display: `~/Movies-${req.machineId}`,
+                    bytes: 60 * GB,
+                    status: "trashed",
+                    trash_id: `t-${req.machineId}-e${req.epoch}`,
+                  },
+                ],
+              }),
+            );
+          } else if (req.kind === "offload") {
+            req.resolve(json({ job: req.jobId! }, 202));
+          } else if (req.kind === "job") {
+            req.resolve(json({ state: "done", done_bytes: 60 * GB, total_bytes: 60 * GB, freed_bytes: 60 * GB, items: [] }));
+          }
+        });
+        await tick(3);
+
+        if (!staleEpoch && req === currentEpochMutationInFlight) {
+          if (!fail && req.kind === "offload") {
+            activeJobId = req.jobId ?? null;
+          }
+          currentEpochMutationInFlight = null;
+        }
+        if (!fail && isCurrentLatestOverview) {
+          highestAppliedOverviewVer = Math.max(highestAppliedOverviewVer, req.version);
+        }
+        if (!fail && isCurrentLatestInventory) {
+          highestAppliedInventoryVer = Math.max(highestAppliedInventoryVer, req.version);
+        }
+
+        // If a stale mutation just settled while a current-epoch mutation is STILL pending,
+        // verify the current-epoch busy guard was NOT cleared by the stale finally block.
+        if (staleEpoch && (req.kind === "trash" || req.kind === "offload") && currentEpochMutationInFlight) {
+          const confirmBtn =
+            (testId("usage-trash-confirm") as HTMLButtonElement | null) ??
+            (testId("usage-offload-confirm") as HTMLButtonElement | null);
+          if (confirmBtn) {
+            const beforeTrash = trashPostCountInEpoch;
+            const beforeOffload = offloadPostCountInEpoch;
+            act(() => {
+              confirmBtn.click();
+            });
+            await tick(1);
+            expect(trashPostCountInEpoch).toBe(beforeTrash);
+            expect(offloadPostCountInEpoch).toBe(beforeOffload);
+            hits.duplicateSubmitBlocked++;
+          }
+        }
+
+        assertInvariants(`after-settle-${req.kind}-id${req.id}`);
+      };
+
+      const switchMachine = async (targetId: string) => {
+        const hadMenu = document.querySelectorAll('[role="menuitem"]').length > 0;
+        if (currentEpochMutationInFlight) hits.machineSwitchWhileMutationPending++;
+        if (targetId === prevMid) hits.abaMachineSwitch++;
+        prevMid = currentMid;
+        currentMid = targetId;
+        currentEpoch++;
+        overviewSeqByEpoch = 0;
+        inventorySeqByEpoch = 0;
+        highestAppliedOverviewVer = 0;
+        highestAppliedInventoryVer = 0;
+        currentEpochMutationInFlight = null;
+        trashPostCountInEpoch = 0;
+        offloadPostCountInEpoch = 0;
+        activeJobId = null;
+
+        render(<UsageMap machine={machineMap.get(currentMid)!} pollMs={1} />);
+        await tick(2);
+
+        if (hadMenu) {
+          expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(0);
+          hits.menuClosedOnSwitch++;
+        }
+        expect(testId("usage-notice")).toBeNull();
+        expect(testId("usage-job")).toBeNull();
+        assertInvariants(`after-switch-${currentMid}`);
+      };
+
+      const ensureLoadedCurrent = async () => {
+        if (testId("usage-start")) {
+          click(testId("usage-start"));
+          await tick(2);
+        }
+        // Resolve latest providers & overview for current epoch if no movies box yet
+        const ovIdx = pending.findIndex((p) => p.epoch === currentEpoch && p.kind === "overview");
+        if (ovIdx >= 0 && ![...document.querySelectorAll<HTMLElement>("[data-box]")].some((b) => b.dataset.box?.includes("Movies-v"))) {
+          await settleReq(ovIdx, false);
+        }
+        const prIdx = pending.findIndex((p) => p.epoch === currentEpoch && p.kind === "providers");
+        if (prIdx >= 0) {
+          await settleReq(prIdx, false);
+        }
+      };
+
+      // Mount initial machine and start
+      render(<UsageMap machine={machineMap.get(currentMid)!} pollMs={1} />);
+      await ensureLoadedCurrent();
+
+      // Run 16 bounded randomized interleaving steps per seed
+      for (let step = 0; step < 16; step++) {
+        const roll = rng();
+
+        const hasCurrentPendingOverview = pending.some((r) => r.epoch === currentEpoch && r.kind === "overview");
+        const hasCurrentPendingInventory = pending.some((r) => r.epoch === currentEpoch && r.kind === "inventory");
+        const hasCurrentPendingJob = pending.some((r) => r.epoch === currentEpoch && r.kind === "job");
+
+        if (hasCurrentPendingJob && rng() < 0.6) {
+          // Switch machines while a job poll is pending so late stale job settlement is exercised.
+          const others = machines.map((m) => m.id).filter((id) => id !== currentMid);
+          await switchMachine(others[Math.floor(rng() * others.length)]!);
+        } else if (
+          ((hasCurrentPendingOverview && rng() < 0.85) || (hasCurrentPendingInventory && roll < 0.55)) &&
+          testId("usage-rescan") &&
+          !(testId("usage-rescan") as HTMLButtonElement).disabled
+        ) {
+          // Overlapping poll: a refreshAfter overview or initial inventory is in flight while Rescan is enabled.
+          // Click Rescan to start a newer overlapping request, then settle NEWER before OLDER.
+          click(testId("usage-rescan"));
+          await tick(2);
+          const curOverviews = pending
+            .map((req, idx) => ({ req, idx }))
+            .filter((x) => x.req.epoch === currentEpoch && x.req.kind === "overview")
+            .sort((a, b) => b.req.version - a.req.version);
+          if (curOverviews.length >= 2) {
+            await settleReq(curOverviews[0]!.idx, false);
+            const olderIdx = pending.findIndex(
+              (r) => r.epoch === currentEpoch && r.kind === "overview" && r.version < highestAppliedOverviewVer,
+            );
+            if (olderIdx >= 0) await settleReq(olderIdx, false);
+          }
+          const curInvs = pending
+            .map((req, idx) => ({ req, idx }))
+            .filter((x) => x.req.epoch === currentEpoch && x.req.kind === "inventory")
+            .sort((a, b) => b.req.version - a.req.version);
+          if (curInvs.length >= 2) {
+            await settleReq(curInvs[0]!.idx, false);
+            const olderInvIdx = pending.findIndex(
+              (r) => r.epoch === currentEpoch && r.kind === "inventory" && r.version < highestAppliedInventoryVer,
+            );
+            if (olderInvIdx >= 0) await settleReq(olderInvIdx, false);
+          }
+        } else if (roll < 0.45) {
+          // Trigger trash or offload mutation with synchronous duplicate click
+          await ensureLoadedCurrent();
+          const movieBox = [...document.querySelectorAll<HTMLElement>('[data-usage-side="local"] [data-box]')].find((b) =>
+            b.dataset.box?.includes(`/Users/${currentMid}/Movies-v`),
+          );
+          if (movieBox && !currentEpochMutationInFlight) {
+            if (rng() < 0.55) {
+              key(movieBox, "Delete");
+              await tick(1);
+              const btn = testId("usage-trash-confirm") as HTMLButtonElement | null;
+              if (btn) {
+                const before = trashPostCountInEpoch;
+                act(() => {
+                  btn.click();
+                  btn.click();
+                });
+                await tick(1);
+                expect(trashPostCountInEpoch).toBe(before + 1);
+                hits.duplicateSubmitBlocked++;
+                currentEpochMutationInFlight =
+                  [...pending].reverse().find((r) => r.epoch === currentEpoch && r.kind === "trash") ?? null;
+              }
+            } else {
+              contextMenu(movieBox);
+              await tick(1);
+              const offloadItem = menuItem(t("machines-usagemap.menu_offload", { provider: "Example Cloud" }));
+              if (offloadItem && !offloadItem.disabled) {
+                click(offloadItem);
+                await tick(1);
+                const btn = testId("usage-offload-confirm") as HTMLButtonElement | null;
+                if (btn) {
+                  const before = offloadPostCountInEpoch;
+                  act(() => {
+                    btn.click();
+                    btn.click();
+                  });
+                  await tick(1);
+                  expect(offloadPostCountInEpoch).toBe(before + 1);
+                  hits.duplicateSubmitBlocked++;
+                  currentEpochMutationInFlight =
+                    [...pending].reverse().find((r) => r.epoch === currentEpoch && r.kind === "offload") ?? null;
+                }
+              }
+            }
+          }
+        } else if (roll < 0.68) {
+          // Open context menu occasionally before switching machines
+          const movieBox = [...document.querySelectorAll<HTMLElement>('[data-usage-side="local"] [data-box]')].find((b) =>
+            b.dataset.box?.includes(`/Users/${currentMid}/Movies-v`),
+          );
+          if (movieBox && !testId("usage-trash-confirm") && !testId("usage-offload-confirm") && rng() < 0.5) {
+            contextMenu(movieBox);
+            await tick(1);
+          }
+          // Switch to another machine (bias toward ABA back to prevMid half the time)
+          const others = machines.map((m) => m.id).filter((id) => id !== currentMid);
+          const nextId = prevMid && prevMid !== currentMid && rng() < 0.5 ? prevMid : others[Math.floor(rng() * others.length)]!;
+          await switchMachine(nextId);
+        } else if (pending.length > 0) {
+          // Settle a random pending request (favoring stale-epoch requests when present so late settlements are thoroughly explored)
+          const staleIndices = pending.map((r, i) => (r.epoch !== currentEpoch ? i : -1)).filter((i) => i >= 0);
+          const pickIdx =
+            staleIndices.length > 0 && rng() < 0.65
+              ? staleIndices[Math.floor(rng() * staleIndices.length)]!
+              : Math.floor(rng() * pending.length);
+          await settleReq(pickIdx, rng() < 0.2);
+        } else {
+          await ensureLoadedCurrent();
+        }
+      }
+
+      // Drain remaining pending settlements in random order and verify no corruption on the active machine
+      while (pending.length > 0) {
+        const idx = Math.floor(rng() * pending.length);
+        await settleReq(idx, rng() < 0.25);
+      }
+
+      act(() => root.unmount());
+      root = createRoot(host);
+    }
+
+    expect(hits.machineSwitchWhileMutationPending).toBeGreaterThanOrEqual(5);
+    expect(hits.abaMachineSwitch).toBeGreaterThanOrEqual(3);
+    expect(hits.lateStaleEpochMutationSettle).toBeGreaterThanOrEqual(5);
+    expect(hits.staleFinallyWhileNewEpochBusy).toBeGreaterThanOrEqual(2);
+    expect(hits.duplicateSubmitBlocked).toBeGreaterThanOrEqual(5);
+    expect(hits.overlappingOverviewOutOfOrder).toBeGreaterThanOrEqual(4);
+    expect(hits.overlappingInventoryOutOfOrder).toBeGreaterThanOrEqual(4);
+    expect(hits.lateStaleJobSettle).toBeGreaterThanOrEqual(1);
+    expect(hits.menuClosedOnSwitch).toBeGreaterThanOrEqual(3);
+  });
 });
 
 describe("the map's menu rules", () => {

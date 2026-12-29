@@ -386,9 +386,9 @@ func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRouted
 
 	if len(live) > 0 {
 		c := pickTaskAgent(live)
-		am, ok := s.device(ctx, c.MachineID)
-		if !ok || !am.Reachable {
-			return todoNodeReceipt{}, machineOffline(cmp.Or(am.Name, c.MachineID))
+		am, lookupErr := s.taskDevice(ctx, c.MachineID)
+		if lookupErr != nil {
+			return todoNodeReceipt{}, lookupErr
 		}
 		params := map[string]any{
 			"session_id":    c.SessionID,
@@ -439,9 +439,9 @@ func (s *Service) deliverPREventToAgent(ctx context.Context, t Todo, ev prRouted
 	if ev.ParkAt.IsZero() && (ev.isFeedback() || ev.Kind == prEventKindReview && !strings.EqualFold(ev.ReviewState, "CHANGES_REQUESTED")) {
 		return todoNodeReceipt{}, errors.New("stopped agent is not resumed for PR discussion feedback")
 	}
-	am, ok := s.device(ctx, lastStopped.MachineID)
-	if !ok || !am.Reachable {
-		return todoNodeReceipt{}, machineOffline(cmp.Or(am.Name, lastStopped.MachineID))
+	am, lookupErr := s.taskDevice(ctx, lastStopped.MachineID)
+	if lookupErr != nil {
+		return todoNodeReceipt{}, lookupErr
 	}
 	self := cur.Origin
 	if self == "" && cur.Supervision != nil {

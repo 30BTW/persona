@@ -262,7 +262,7 @@ func compareBacklogItems[M any, S any](a, b indexedBacklogItem[M, S]) int {
 }
 
 // CollectBacklog gathers queue[0] together with all eligible untried supervision siblings in
-// queue[1:], sorts them chronologically so frontLocked priority promotion cannot let an older
+// queue[1:], sorts them chronologically so relay.Begin's priority promotion cannot let an older
 // snapshot overwrite a newer one, compacts their signals with CompactSignals, and returns:
 //   - the compacted signal list,
 //   - snapshots of the absorbed sibling messages from queue[1:] in queue order,

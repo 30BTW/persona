@@ -24,7 +24,7 @@ type TodoThread struct {
 
 // ListTodoThreads returns the bindings of all todos that have one, by todo id.
 func (d *DB) ListTodoThreads(ctx context.Context) (map[string]TodoThread, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, thread FROM `+todosTable+` WHERE thread IS NOT NULL AND ($1::text[] IS NULL OR id=ANY($1))`, selectedTodos(ctx).ids)
+	rows, err := d.pool.Query(ctx, `SELECT id, thread FROM `+todosTable+` WHERE thread IS NOT NULL AND (`+selectedTodoFilter+`)`, selectedTodos(ctx).ids)
 	if err != nil {
 		return nil, err
 	}

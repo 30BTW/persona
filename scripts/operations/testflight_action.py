@@ -72,16 +72,23 @@ def prepare(repo, worktree, commit):
     if not worktree.exists():
         run(["git", "worktree", "add", "--detach", str(worktree), commit], repo)
     else:
+        toplevel = Path(run(["git", "rev-parse", "--show-toplevel"], worktree, True)).resolve()
+        if toplevel != worktree:
+            raise ValueError("release worktree must be a repository worktree root")
         common = run(["git", "rev-parse", "--git-common-dir"], worktree, True)
         source = run(["git", "rev-parse", "--git-common-dir"], repo, True)
         if (worktree / common).resolve() != (repo / source).resolve():
             raise ValueError("release worktree belongs to another repository")
         if subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=worktree, stdout=subprocess.DEVNULL).returncode == 0:
             raise ValueError("release worktree must be detached")
-        untracked = run(["git", "ls-files", "--others", "--exclude-standard"], worktree, True).splitlines()
+        raw_untracked = subprocess.check_output(
+            ["git", "ls-files", "--others", "--exclude-standard", "-z"], cwd=worktree, text=True
+        )
+        untracked = [path for path in raw_untracked.split("\0") if path]
         if untracked and not discard_generated_project(worktree, untracked):
             raise ValueError("release worktree is not clean; refusing to discard changes")
         run(["git", "diff", "--quiet", "HEAD", "--"], worktree)
+        run(["git", "diff", "--cached", "--quiet", "HEAD", "--"], worktree)
         run(["git", "checkout", "--detach", commit], worktree)
     if run(["git", "rev-parse", "HEAD"], worktree, True) != commit:
         raise ValueError("release worktree revision does not match the requested commit")

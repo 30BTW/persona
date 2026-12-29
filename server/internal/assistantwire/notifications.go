@@ -9,6 +9,7 @@ import (
 // notificationRoutes are the assistant's unified notification log routes: full-access clients
 // read durable notify_user and scheduled-task push records and mark them handled or unhandled.
 var notificationRoutes = []string{
+	CardMetadataRoute,
 	"GET /api/v1/assistant/notifications",
 	"POST /api/v1/assistant/notifications/{id}/ack",
 }

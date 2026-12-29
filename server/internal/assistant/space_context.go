@@ -95,13 +95,12 @@ func (s *Service) spaceContext(ctx context.Context, slug, sessionID string) stri
 	var name string
 	c.Role, c.SpaceSupervisorID, name = s.supervisors(ctx).SpaceContextRole(ctx, slug, sessionID)
 	if c.SpaceSupervisorID != "" {
-		titles, _ := s.conversationTitles()
-		c.SpaceSupervisorTitle = textfmt.Cut(cmp.Or(oneLine(titles[c.SpaceSupervisorID].title), oneLine(name)), spaceOwnerMax)
+		titles, _ := s.titles.Snapshot()
+		c.SpaceSupervisorTitle = textfmt.Cut(cmp.Or(oneLine(titles[c.SpaceSupervisorID].Title()), oneLine(name)), spaceOwnerMax)
 	}
-	s.live.mu.Lock()
-	snap, at := s.live.snap, s.live.at
-	s.live.mu.Unlock()
-	if time.Since(at) > snapshotStale {
+	last := s.live.cache.Read()
+	snap := last.Snapshot()
+	if time.Since(last.At()) > snapshotStale {
 		snap = nil
 	}
 	return livesnapshot.Space(c, slug, sessionID, profile.ContextMode, profile.Projects, snap, spaceContextMax)

@@ -111,22 +111,6 @@ nonisolated struct LarkAccount: Codable, Identifiable, Hashable, Sendable {
     var title: String { name?.isEmpty == false ? name! : String(localized: "Account \(String(id))") }
 }
 
-/// A flagged message in Flagged, with the chat it belongs to.
-nonisolated struct LarkFlaggedMessage: Codable, Identifiable, Hashable, Sendable {
-    var feedID: String
-    var chatName: String
-    var chatAvatar: String?
-    var chatAvatarURL: String?
-    var flaggedAt: Date?
-    var message: LarkMessage
-    var id: String { message.id }
-
-    enum CodingKeys: String, CodingKey {
-        case message, chatAvatarURL = "chat_avatar_url"
-        case feedID = "feed_id", chatName = "chat_name", chatAvatar = "chat_avatar", flaggedAt = "flagged_at"
-    }
-}
-
 /// One element of a message as the Lark gateway projects it (`MessagePart`): text runs, mentions, links, images,
 /// emoji, files, media, code and cards. `metadata` stays raw JSON: cards carry their whole element tree there.
 nonisolated struct LarkPart: Codable, Hashable, Sendable {
@@ -289,10 +273,6 @@ extension APIClient {
         var emojis: [String: Emoji]
         var groups: [Group]?
     }
-    struct LarkFlags: Decodable {
-        var conversations: [LarkConversation]
-        var messages: [LarkFlaggedMessage]
-    }
     struct LarkReadReport: Encodable {
         var position: String
         var badgeCount: Int?
@@ -338,7 +318,6 @@ extension APIClient {
         if let source = messagingSource { return try await messagingConversations(source, cursor: nil, pinned: true).conversations }
         return try await get("/api/v1/lark/pinned", as: LarkConversations.self).conversations
     }
-    func larkFlags() async throws -> LarkFlags { try await get("/api/v1/lark/flags") }
     /// A page of a chat: the latest (no cursor), older than `before`, newer than `after`, or around `around`;
     /// a topic group's threads with `topic`.
     /// Decoded off the main thread: an open chat asks again on every change in it, and a page of cards takes a few ms.

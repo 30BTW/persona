@@ -240,8 +240,7 @@
         "jarvis.push",
         "jarvisRecording",
         "jarvisRecordingReceipt",
-        "jarvis_group",
-        "started_by_jarvis"
+        "jarvis_group"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -487,6 +486,7 @@
         "X-Jarvis-Client",
         "X-Jarvis-Op-Id",
         "X-Jarvis-Peer-",
+        "X-Jarvis-Source",
         "__jarvisPi",
         "__jarvisPiAskUser",
         "__jarvisPiHost",
@@ -911,7 +911,6 @@
       "tokens": [
         ".jarvis",
         "JARVIS_",
-        "X-Jarvis-Op-Id",
         "com.jarvis.hub",
         "com.jarvis.link",
         "com.jarvis.node",
@@ -998,8 +997,6 @@
       "tokens": [
         ".jarvis",
         "JARVIS_",
-        "X-Jarvis-Client",
-        "X-Jarvis-Op-Id",
         "jarvis-context",
         "started_by_jarvis"
       ],
@@ -1253,14 +1250,6 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "server/internal/assistant/testdata/session_reads_apps_list.json": {
-      "reason": "Baseline regression fixture or generated carrier asserting an exact versioned contract.",
-      "tokens": [
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
     "server/internal/assistant/titles_specificity_test.go": {
       "reason": "Title excerpt regression fixture retains the legacy context tag to prove it is stripped from model input.",
       "tokens": [
@@ -1313,10 +1302,8 @@
         "jarvis_admin",
         "jarvis_admin_tls",
         "jarvis_settings",
-        "jarvis_wake",
         "jarvisd",
-        "jarvisd.socket",
-        "started_by_jarvis"
+        "jarvisd.socket"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -1337,8 +1324,7 @@
         "jarvis-pi-runtime",
         "jarvis-ports",
         "jarvis-user-package",
-        "mcp__jarvis__ask_user",
-        "mcp__jarvis__lark_agent_reply"
+        "mcp__jarvis__ask_user"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -1351,14 +1337,6 @@
         "jarvis-circuit",
         "jarvis-facet",
         "jarvis-pixel"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "server/internal/compatprobe/fixture.go": {
-      "reason": "Dedicated adapter for a versioned runtime, protocol or persisted identity.",
-      "tokens": [
-        "started_by_jarvis"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -1382,8 +1360,7 @@
     "server/internal/hub/compatibility_test.go": {
       "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
       "tokens": [
-        "JarvisActivityAttributes",
-        "X-Jarvis-Op-Id"
+        "JarvisActivityAttributes"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -1452,22 +1429,6 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "server/internal/node/testdata/session_list_keep.json": {
-      "reason": "Baseline regression fixture or generated carrier asserting an exact versioned contract.",
-      "tokens": [
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "server/internal/nodeproto/testdata/session_list_patch.json": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
     "server/internal/pgdocker/pgdocker.go": {
       "reason": "Existing storage identity or generated protocol carrier required across upgrades.",
       "tokens": [
@@ -1496,8 +1457,7 @@
     "server/internal/proto/compatibility.go": {
       "reason": "Dedicated adapter for a versioned runtime, protocol or persisted identity.",
       "tokens": [
-        "jarvis",
-        "started_by_jarvis"
+        "jarvis"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -1554,22 +1514,6 @@
         "jarvisd",
         "jarvisd-linux-amd64.gz",
         "jarvisd-wechat-linux-amd64.gz"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "spec/fixtures/wire/compatibility.json": {
-      "reason": "Baseline regression fixture or generated carrier asserting an exact versioned contract.",
-      "tokens": [
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "spec/fixtures/wire/sessions.json": {
-      "reason": "Baseline regression fixture or generated carrier asserting an exact versioned contract.",
-      "tokens": [
-        "started_by_jarvis"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -1967,6 +1911,14 @@
       "reason": "Regression fixture retaining a pre-rename compatibility identifier.",
       "tokens": [
         "jarvisd"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
+    "server/internal/sessionlist/origin_compat_root_test.go": {
+      "reason": "Regression test that verifies the retired wire name is ignored or absent.",
+      "tokens": [
+        "started_by_jarvis"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -2426,10 +2378,39 @@
       "path_tokens": [],
       "external_refs": []
     },
+    "server/internal/hub/push_relay_test.go": {
+      "reason": "Regression test that verifies the retired wire name is ignored or absent.",
+      "tokens": [
+        "jarvis_wake"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
     "server/internal/node/larkgateport/doc_write_intercept_test.go": {
       "reason": "Regression fixture verifying document write interception still matches the legacy MCP server prefix.",
       "tokens": [
         "mcp__jarvis__outbound_doc_prepare"
+      ],
+      "path_tokens": [],
+      "external_refs": []
+    },
+    "server/internal/upgrade/testdata/retirements.json": {
+      "reason": "Retirement ledger naming removed wire identifiers so that a new use of them fails the retirement guard.",
+      "tokens": [
+        "X-Jarvis-CSRF",
+        "X-Jarvis-Client",
+        "X-Jarvis-Op-Id",
+        "X-Jarvis-Peer-Auth",
+        "X-Jarvis-Peer-Client",
+        "X-Jarvis-Peer-From",
+        "X-Jarvis-Peer-Local",
+        "X-Jarvis-Peer-Node",
+        "X-Jarvis-Peer-Source",
+        "X-Jarvis-Peer-Ttl",
+        "X-Jarvis-Peer-Tunnel",
+        "X-Jarvis-Source",
+        "jarvis_wake",
+        "started_by_jarvis"
       ],
       "path_tokens": [],
       "external_refs": []

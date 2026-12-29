@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
@@ -145,20 +146,11 @@ func (s *Service) briefAsked(f *briefFacts, shown []string) {
 	s.setupTold(fromBriefSetup(f.Setup), f.At) // the card carried the week's block
 	asked := map[string]time.Time{}
 	for _, r := range f.Accept {
-		asked[r.ID] = r.Asked
-	}
-	b := &s.accept
-	b.mu.Lock()
-	if s.loadAcceptLocked(ctx) {
-		for _, id := range shown {
-			if a := b.asks[id]; a != nil && a.AskedAt.Equal(asked[id]) {
-				a.RemindedAt = time.Now().UTC()
-				a.toldByBriefing()
-			}
+		if slices.Contains(shown, r.ID) {
+			asked[r.ID] = r.Asked
 		}
-		s.saveAcceptLocked(ctx)
 	}
-	b.mu.Unlock()
+	s.accept.Briefed(ctx, asked, true)
 	s.askChanged(ctx)
 }
 
@@ -180,7 +172,7 @@ func (s *Service) presentBriefAcceptance(ctx context.Context, it FeedItem) FeedI
 		if json.Unmarshal(raw, &row) != nil || row.ID == "" || row.AskedAt.IsZero() {
 			continue
 		}
-		a, readable, hasAsk := s.askCopyReadable(row.ID)
+		a, readable, hasAsk := s.accept.Read(row.ID)
 		if !readable {
 			break
 		}
@@ -189,7 +181,7 @@ func (s *Service) presentBriefAcceptance(ctx context.Context, it FeedItem) FeedI
 			if err != nil {
 				continue
 			}
-			if found && (ownerPassPending(&a, todo) || a.AcceptedAt.IsZero() && acceptRoundWaits(&a, todo, false, policy)) {
+			if found && (a.PassPending(taskFacts(todo)) || a.AcceptedAt.IsZero() && a.Waits(taskFacts(todo), policy, false)) {
 				continue
 			}
 		}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -138,7 +139,7 @@ func (s *Service) claimAskTodoChecked(ctx context.Context, id string, answered, 
 	// snapshotStale: the turn the answer starts must not read "still waiting for the user's call".
 	prev, claimed, err := askround.Claim(ctx, s, &s.askTodos, id, answered, inline, s.readTodoRun, s.snapshotStale, s.directionTreeSoon)
 	if errors.Is(err, askround.ErrUnreadable) {
-		return askTodo{}, false, errAcceptStore
+		return askTodo{}, false, acceptance.ErrStore
 	}
 	return prev, claimed, err
 }
@@ -153,13 +154,9 @@ func (s *Service) settleAskClaim(ctx context.Context, id string, sent bool) {
 // askChoice is one call of the owner's as the message gives it.
 type askChoice = prompts.AskTodoChoice
 
-// askTarget is where a's message goes: the conversation that asked, else (its node says it is gone) the main
-// conversation of now. A node that can't be reached is no answer: the message waits in that conversation's queue.
+// askTarget falls back to main only when the node confirms the original conversation is gone.
 func (s *Service) askTarget(ctx context.Context, a askTodo) (machine, to string, err error) {
-	var res struct {
-		OK bool `json:"ok"`
-	}
-	if err := s.call(ctx, string(a.MachineID), DeviceSessionGet, map[string]any{"session_id": string(a.SessionID)}, &res); err != nil || res.OK {
+	if _, ok, err := fetchSession(ctx, s, string(a.MachineID), string(a.SessionID)); err != nil || ok {
 		return string(a.MachineID), string(a.SessionID), nil
 	}
 	if here := s.settings(ctx); here.Main != "" && here.MachineID != "" {
@@ -177,8 +174,7 @@ func (s *Service) tellAsker(ctx context.Context, a askTodo, title, text string) 
 	return s.relayToAskerMsg(ctx, a, askTodoMsg(a, title, text), s.queueRelaySaved)
 }
 
-// relayToAskerMsg puts msg into the conversation a came from, now or behind its turn once queue took it. After ErrNotSaved
-// the caller may try again: the same words about a question keep one id, so a save committed unheard is not queued twice.
+// relayToAskerMsg keeps one ID across retries after ErrNotSaved so a lost save receipt cannot duplicate an answer.
 func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg, queue func(to string, msg relayMsg) bool) error {
 	machine, to, err := s.askTarget(ctx, a)
 	if err != nil {
@@ -186,30 +182,28 @@ func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg, 
 	}
 	msg.OnceID = relayMsgIDText(to, relayMsg{From: msg.From, Tool: msg.Tool}, msg.Text) // without the time of the try
 	c, ok := s.session(ctx, machine, to)
-	if !ok || c.Status == proto.StatusWorking || c.Starting || s.relayWaits(to, msg) {
-		if !queue(to, msg) {
-			return askround.ErrNotSaved
+	idle := ok && c.Status != proto.StatusWorking && !c.Starting
+	if idle && !s.relayWaits(to, msg) {
+		err = s.tryDirectRelay(ctx, machine, to, &msg)
+		if err == nil || s.refusedDirect(ctx, machine, to, msg, err) {
+			return nil
 		}
-		s.publish(ctx) // shown waiting above the composer
-		if ok {
-			if c.Status != proto.StatusWorking && !c.Starting {
-				s.drainRelays(machine, []proto.Session{c})
-			} else {
-				s.drainIfIdle(ctx, machine, to)
-			}
-		}
-		return nil
 	}
-	if err := s.tryDirectRelay(ctx, machine, to, &msg); err != nil {
-		if s.refusedDirect(ctx, machine, to, msg, err) {
-			return nil // refused for good: it went to the main conversation (relayRefused)
-		}
-		if !queue(to, msg) {
+	if !queue(to, msg) {
+		if err != nil {
 			return fmt.Errorf("%w (the send: %v)", askround.ErrNotSaved, err)
 		}
+		return askround.ErrNotSaved
+	}
+	s.publish(ctx)
+	switch {
+	case err != nil:
 		s.logf("ask_user %s: %v; queued", a.TodoID, err)
-		s.publish(ctx)
 		s.scheduleQueuedRetry(machine, to, err)
+	case idle:
+		s.drainRelays(machine, []proto.Session{c})
+	case ok:
+		s.drainIfIdle(ctx, machine, to)
 	}
 	return nil
 }
@@ -337,7 +331,7 @@ type askerCloseHost struct{ s *Service }
 func (h askerCloseHost) LookupAskTodo(ctx context.Context, id string) (askround.AskTodo, bool, error) {
 	a, ok, err := askround.FindAskTodoRecordChecked(ctx, h.s, &h.s.askTodos, id)
 	if errors.Is(err, askround.ErrUnreadable) {
-		return askround.AskTodo{}, false, errAcceptStore
+		return askround.AskTodo{}, false, acceptance.ErrStore
 	}
 	return a, ok, err
 }

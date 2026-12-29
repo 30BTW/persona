@@ -186,7 +186,7 @@ func (p *Plugin) findProposals(ctx context.Context, s state) (int, error) {
 		for id, day := range wm.Chats {
 			chatWM.Chats[id] = day
 		}
-		lines, err := collectAsOwner(ctx, s, chatSince, &chatWM, true, rep)
+		lines, _, err := collectAsOwner(ctx, s, chatSince, &chatWM, true, rep) // weekly commits only complete per-chat reads
 		if err != nil {
 			return added, err
 		}

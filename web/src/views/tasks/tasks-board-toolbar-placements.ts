@@ -1,6 +1,7 @@
 // Pure runtime projection for Core entries of `core/tasks.board-toolbar` (#28869 Phase 5-3).
 // Governs `core/tasks.board-find` and `core/tasks.open-detail` under Option A per-client scopes
-// (`web:regular` / `web:compact`). Module-owned `module/task-workspace/*` controls stay untouched.
+// (`web:regular` / `web:compact`). `module/task-workspace/board-mode` is drawn by the `tasks.page` module slot
+// (`lib/ui-placements-module-slots.ts`), which reads the same entry.
 import type { PublicPlacements } from "../../lib/ui-placements-client";
 import type { UIPlacementFormFactor } from "../../lib/ui-placements-projection";
 import { resolveRegionPlacements, type ReleasedRegionSpec } from "../../lib/ui-placements-resolve";
@@ -11,12 +12,14 @@ export const TASKS_BOARD_TOOLBAR_REGION = "core/tasks.board-toolbar" satisfies W
 
 export const TASKS_BOARD_FIND = "core/tasks.board-find" satisfies WebUIPlacementEntryID;
 export const TASKS_OPEN_DETAIL = "core/tasks.open-detail" satisfies WebUIPlacementEntryID;
+export const TASKS_BOARD_MODE = "module/task-workspace/board-mode" satisfies WebUIPlacementEntryID;
 
 export const tasksBoardToolbarPlacementBinding = {
   region: TASKS_BOARD_TOOLBAR_REGION,
   entries: {
     [TASKS_BOARD_FIND]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [TASKS_OPEN_DETAIL]: { defaultVisibility: "pinned" as UIPlacementVisibility },
+    [TASKS_BOARD_MODE]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
@@ -27,28 +30,28 @@ const KNOWN_IDS = new Set<string>(Object.keys(tasksBoardToolbarPlacementBinding.
 const BUNDLED_VISIBLE: readonly TasksBoardToolbarEntryID[] = [
   TASKS_BOARD_FIND,
   TASKS_OPEN_DETAIL,
+  TASKS_BOARD_MODE,
 ];
 
 export interface ProjectedTasksBoardToolbar {
   visible: readonly TasksBoardToolbarEntryID[];
   showBoardFind: boolean;
   showOpenDetail: boolean;
+  showBoardMode: boolean;
 }
 
 const BUNDLED_FALLBACK: ProjectedTasksBoardToolbar = {
   visible: BUNDLED_VISIBLE,
   showBoardFind: true,
   showOpenDetail: true,
+  showBoardMode: true,
 };
 
 export function releasedTasksBoardToolbarSpec(): ReleasedRegionSpec<TasksBoardToolbarEntryID> {
   return {
     regionId: TASKS_BOARD_TOOLBAR_REGION,
     countRule: "none",
-    entries: BUNDLED_VISIBLE.map((id) => ({
-      id,
-      visibility: tasksBoardToolbarPlacementBinding.entries[id].defaultVisibility,
-    })),
+    entries: BUNDLED_VISIBLE.map((id) => ({ id, visibility: "pinned" })),
   };
 }
 
@@ -81,5 +84,6 @@ export function projectTasksBoardToolbar(
     visible,
     showBoardFind: isShown(TASKS_BOARD_FIND),
     showOpenDetail: isShown(TASKS_OPEN_DETAIL),
+    showBoardMode: isShown(TASKS_BOARD_MODE),
   };
 }

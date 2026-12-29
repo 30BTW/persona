@@ -90,20 +90,31 @@ function isValidDisplayMode(mode: string): boolean {
   return mode === '' || mode === 'inline' || mode === 'side_panel' || mode === 'fullscreen';
 }
 
-function itemContainsSecretField(item: Record<string, Object>, depth: number = 0): boolean {
-  if (depth > 16) return false;
-  if (text(item, 'type') === 'field' && text(item, 'kind') === 'secret') return true;
-  const nestedKeys: readonly string[] = ['items', 'children'];
-  for (let k = 0; k < nestedKeys.length; k++) {
-    const rawNested = item[nestedKeys[k]];
-    if (!Array.isArray(rawNested)) continue;
-    const list = rawNested as Object[];
+function valueContainsSecretField(value: Object | null | undefined, depth: number): boolean {
+  if (value === null || value === undefined || typeof value !== 'object') return false;
+  // Fail closed when nesting exceeds the recursion bound so secret fields cannot hide behind deep wrappers.
+  if (depth > 16) return true;
+  if (Array.isArray(value)) {
+    const list = value as Object[];
     for (let i = 0; i < list.length; i++) {
-      const child = asRecord(list[i]);
-      if (child && itemContainsSecretField(child, depth + 1)) return true;
+      if (valueContainsSecretField(list[i], depth + 1)) return true;
+    }
+    return false;
+  }
+  const rec = value as Record<string, Object>;
+  if (text(rec, 'type') === 'field' && text(rec, 'kind') === 'secret') return true;
+  const keys = Object.keys(rec);
+  for (let i = 0; i < keys.length; i++) {
+    const child = rec[keys[i]];
+    if (child !== null && child !== undefined && typeof child === 'object') {
+      if (valueContainsSecretField(child, depth + 1)) return true;
     }
   }
   return false;
+}
+
+function itemContainsSecretField(item: Record<string, Object>, depth: number = 0): boolean {
+  return valueContainsSecretField(item, depth);
 }
 
 function containsSecretField(items: Record<string, Object>[]): boolean {
@@ -554,14 +565,14 @@ export class SurfaceStreamStore {
         version: 0
       };
     }
-    let reducer = this.reducers.get(surfaceId);
-    if (!reducer) {
-      reducer = new SurfaceStreamReducer(surfaceId);
-      this.reducers.set(surfaceId, reducer);
-    }
+    const existing = this.reducers.get(surfaceId);
+    const reducer = existing ?? new SurfaceStreamReducer(surfaceId);
     // Fail-closed: unless envelope explicitly sets `readonly: false`, stay read-only.
     const envReadonly = envelope['readonly'] !== false;
     const applied = reducer.applyFrame(frame, envReadonly);
+    if (!existing && applied.ok) {
+      this.reducers.set(surfaceId, reducer);
+    }
     if (applied.ok && reducer.registered && reducer.viewKey) {
       this.viewKeyToSurfaceId.set(reducer.viewKey, surfaceId);
     }

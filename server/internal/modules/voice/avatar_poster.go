@@ -69,10 +69,10 @@ type avatarPosters struct {
 	// base is the context a request lives in (the extension's own: it ends when the extension stops).
 	base func() context.Context
 
-	mu       sync.Mutex
-	cur      *avatarPoster
-	asking   bool // a request is under way: another refresh takes its answer
-	answered bool // the service answered once (a first "no poster" is logged; later ones only when one goes)
+	mu            sync.Mutex
+	cur           *avatarPoster
+	asking, again bool // asking: request under way; again: a refresh arrived during it
+	answered      bool // the service answered once (a first "no poster" is logged; later ones only when one goes)
 }
 
 // newAvatarPosters is the poster of ep's service (nil when there is no avatar).
@@ -108,19 +108,18 @@ func (p *avatarPosters) hasETag(etag string) bool {
 	return c != nil && c.etag != "" && c.etag == etag
 }
 
-// refresh asks the service again in the background unless a request is under way; it never waits.
+// refresh asks the service in the background, coalescing into one follow-up if a request is under way; it never waits.
 func (p *avatarPosters) refresh() {
 	if p == nil {
 		return
 	}
 	p.mu.Lock()
-	if p.asking {
-		p.mu.Unlock()
-		return
-	}
-	p.asking = true
+	start := !p.asking
+	p.asking, p.again = true, !start
 	p.mu.Unlock()
-	go p.ask()
+	if start {
+		go p.ask()
+	}
 }
 
 // What an answer of the service does to the poster.
@@ -131,43 +130,47 @@ const (
 	posterNew         // this picture
 )
 
-// ask makes one request and takes its answer (refresh's goroutine; p.asking is set).
+// ask makes requests until no coalesced refresh remains (refresh's goroutine; p.asking is set).
 func (p *avatarPosters) ask() {
-	ctx, cancel := context.WithTimeout(p.base(), avatarPosterWait)
-	defer cancel()
-	p.mu.Lock()
-	etag := ""
-	if p.cur != nil {
-		etag = p.cur.etag
-	}
-	p.mu.Unlock()
-	what, img, why := p.fetch(ctx, etag)
-	p.mu.Lock()
-	p.asking = false
-	before := p.cur
-	first := !p.answered
-	switch what {
-	case posterNone:
-		p.cur, p.answered = nil, true
-	case posterNew:
-		p.cur, p.answered = img, true
-	case posterSame:
-		p.answered = true
-	}
-	after := p.cur
-	p.mu.Unlock()
-	switch {
-	case what == posterKeep && before != nil:
-		p.logf("avatar: poster kept (%s)", why)
-	case what == posterKeep:
-		p.logf("avatar: no poster yet (%s)", why)
-	case what == posterNone && (before != nil || first):
-		p.logf("avatar: no poster (%s)", why)
-	case what == posterNew && (before == nil || before.version != after.version):
-		p.logf("avatar: poster %s (%s)", after.version, why)
-	}
-	if before.versionOr() != after.versionOr() && p.changed != nil {
-		p.changed()
+	for again := true; again; {
+		ctx, cancel := context.WithTimeout(p.base(), avatarPosterWait)
+		p.mu.Lock()
+		p.again = false
+		etag := ""
+		if p.cur != nil {
+			etag = p.cur.etag
+		}
+		p.mu.Unlock()
+		what, img, why := p.fetch(ctx, etag)
+		cancel()
+		p.mu.Lock()
+		before, first := p.cur, !p.answered
+		switch what {
+		case posterNone:
+			p.cur, p.answered = nil, true
+		case posterNew:
+			p.cur, p.answered = img, true
+		case posterSame:
+			p.answered = true
+		}
+		after := p.cur
+		if again = p.again && p.base().Err() == nil; !again {
+			p.asking, p.again = false, false
+		}
+		p.mu.Unlock()
+		switch {
+		case what == posterKeep && before != nil:
+			p.logf("avatar: poster kept (%s)", why)
+		case what == posterKeep:
+			p.logf("avatar: no poster yet (%s)", why)
+		case what == posterNone && (before != nil || first):
+			p.logf("avatar: no poster (%s)", why)
+		case what == posterNew && (before == nil || before.version != after.version):
+			p.logf("avatar: poster %s (%s)", after.version, why)
+		}
+		if before.versionOr() != after.versionOr() && p.changed != nil {
+			p.changed()
+		}
 	}
 }
 

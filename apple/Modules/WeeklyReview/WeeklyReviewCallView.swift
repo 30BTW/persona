@@ -50,6 +50,7 @@ struct WeeklyReviewCallView: View {
         }
         .themedPage()
         .accessibilityAction(.escape) { UrgentCallCenter.shared.hangUp() }
+        .devScreen("weekly_review")
         .accessibilityIdentifier("weekly-review-call")
     }
 }

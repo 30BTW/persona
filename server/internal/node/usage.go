@@ -13,17 +13,7 @@ import (
 
 // The token-usage ledger state machine (meter aggregation, fork dedupe,
 // backfill scanning) lives in node/agentexec/usageledger. The *Node lifecycle
-// and peer reporting stay here; these few aliases remain only for cross-domain
-// root callers outside usage*.go.
-
-const (
-	usageWindow  = usageledger.Window
-	usageMaxLine = usageledger.MaxLine
-)
-
-type usageMeter = usageledger.Meter
-
-func newUsageMeter() *usageMeter { return usageledger.NewLiveMeter() }
+// and peer reporting stay here.
 
 // usageReportMap renders the typed leaf report as the historical "usage"
 // notification map. It keeps white-box tests and the wire payload identical.

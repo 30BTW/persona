@@ -26,6 +26,7 @@
   let releaseActiveCapture = null;
   let composerSeq = 0;
   let composerSending = false;
+  let composerLocked = false;
   let barModeBtn = null;
   let barCancelBtn = null;
   const captureHideCounts = new WeakMap();
@@ -216,7 +217,7 @@
   }
 
   function onMove(e) {
-    if (composerSending || spaceDown) return;
+    if (composerSending || composerLocked || spaceDown) return;
     // Never retarget the highlight onto our own bar/composer/shadow nodes.
     if (e.composedPath?.().some((n) => n === host || (shadow && n.getRootNode && n.getRootNode() === shadow))) return;
     if (mode === "region") {
@@ -237,14 +238,14 @@
 
   function onWheel(e) {
     // Alt + wheel = walk the DOM tree without moving the pointer (Atlas/DevTools-like).
-    if (composerSending || mode !== "inspect" || !e.altKey || spaceDown) return;
+    if (composerSending || composerLocked || mode !== "inspect" || !e.altKey || spaceDown) return;
     e.preventDefault();
     e.stopPropagation();
     navigateTree(e.deltaY < 0 ? "parent" : "child");
   }
 
   function onDown(e) {
-    if (composerSending || spaceDown || e.button !== 0) return;
+    if (composerSending || composerLocked || spaceDown || e.button !== 0) return;
     if (e.composedPath().some((n) => n === host)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -252,7 +253,7 @@
   }
 
   function onUp(e) {
-    if (composerSending || spaceDown || e.button !== 0) return;
+    if (composerSending || composerLocked || spaceDown || e.button !== 0) return;
     if (e.composedPath().some((n) => n === host)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -323,7 +324,7 @@
       stopAnnotation();
       return;
     }
-    if (mode !== "inspect") return;
+    if (composerLocked || mode !== "inspect") return;
     // Arrow keys walk the DOM tree: ↑ parent, ↓ first child, ←/→ siblings.
     const map = { ArrowUp: "parent", ArrowDown: "child", ArrowLeft: "prev", ArrowRight: "next" };
     if (map[e.key]) {
@@ -345,6 +346,9 @@
   }
   function onWindowBlur() {
     clearSpacePassthrough();
+  }
+  function onPageHide() {
+    stopAnnotation();
   }
   function onVisibilityChange() {
     if (document.hidden || document.visibilityState === "hidden") clearSpacePassthrough();
@@ -373,7 +377,7 @@
   }
 
   function setMode(next) {
-    if (composerSending) return;
+    if (composerSending || composerLocked) return;
     mode = next === "region" ? "region" : "inspect";
     setHit(null);
     setBadge("", null);
@@ -433,6 +437,7 @@
     document.addEventListener("visibilitychange", onVisibilityChange, true);
     if (typeof globalThis.addEventListener === "function") {
       globalThis.addEventListener("blur", onWindowBlur);
+      globalThis.addEventListener("pagehide", onPageHide);
     }
     return true;
   }
@@ -451,12 +456,14 @@
     document.removeEventListener("visibilitychange", onVisibilityChange, true);
     if (typeof globalThis.removeEventListener === "function") {
       globalThis.removeEventListener("blur", onWindowBlur);
+      globalThis.removeEventListener("pagehide", onPageHide);
     }
     currentEl = null;
     picked = [];
     drag = null;
     composerSeq += 1;
     composerSending = false;
+    composerLocked = false;
     barModeBtn = null;
     barCancelBtn = null;
     captureSeq += 1;
@@ -586,6 +593,7 @@
     // Replace any prior composer.
     const seq = ++composerSeq;
     composerSending = false;
+    composerLocked = false;
     setBarSending(false);
     shadow?.querySelector(".composer")?.remove();
     const box = document.createElement("div");
@@ -605,13 +613,13 @@
     box.innerHTML = `
       <h4></h4>
       <div class="meta"></div>
-      <textarea placeholder="${i18n("annotationPlaceholder", "Add a note about this annotation…")}"></textarea>
+      <textarea></textarea>
       <div class="destination"></div>
       <div class="err" role="alert" hidden></div>
       <div class="row">
-        <button type="button" class="cancel">${i18n("annotationCancel2", "Cancel")}</button>
+        <button type="button" class="cancel"></button>
         <button type="button" class="draft"></button>
-        <button type="button" class="send">${i18n("annotationSend", "Send")}</button>
+        <button type="button" class="send"></button>
       </div>`;
     box.querySelector("h4").textContent = title;
     box.querySelector(".destination").append(destination.section);
@@ -619,6 +627,7 @@
     let resolvedShot = null;
     let shotSettled = !shotPromise;
     const ta = box.querySelector("textarea");
+    ta.placeholder = i18n("annotationPlaceholder", "Add a note about this annotation…");
     const err = box.querySelector(".err");
     const placeNear = () => {
       if (!box.isConnected) return;
@@ -664,6 +673,7 @@
     }
 
     const cancelBtn = box.querySelector(".cancel");
+    cancelBtn.textContent = i18n("annotationCancel2", "Cancel");
     box.querySelector(".cancel").addEventListener("click", () => {
       if (composerSending) return;
       box.remove();
@@ -671,6 +681,7 @@
     });
     const sender = drafts.sender();
     const sendBtn = box.querySelector(".send");
+    sendBtn.textContent = i18n("annotationSend", "Send");
     const addBtn = box.querySelector(".draft");
     const image = () => resolvedShot ? [{ mime: resolvedShot.mime, data: base64FromDataUrl(resolvedShot.dataUrl) }] : [];
     const error = (message) => { err.hidden = false; err.textContent = message; };
@@ -767,6 +778,7 @@
         sendBtn.disabled = false;
         sendBtn.textContent = i18n("popoverRetry", "Retry");
         const locked = sender.locked();
+        composerLocked = locked;
         destination.setDisabled(locked);
         addBtn.disabled = ta.disabled = locked;
         error(res?.error || i18n("annotationSendFailed", "Couldn't send annotation"));

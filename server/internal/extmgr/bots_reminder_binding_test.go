@@ -21,7 +21,7 @@ func TestFeishuReminderBindingAtActualRoute(t *testing.T) {
 			api := newFakeOpenAPI(t)
 			h := newTestManager(t)
 			h.bots.loaded = true
-			h.bots.api = botport.New("cli_test", "synthetic", api.srv.URL)
+			h.bots.link.SetClient(botport.New("cli_test", "synthetic", api.srv.URL))
 			h.bots.set = FeishuBotSettings{Enabled: true, Owner: &BotOwner{OpenID: "ou_a", ChatID: "oc_a", At: time.Unix(100, 0)}, Features: BotFeatures{Pushes: true}}
 			status, err := h.feishuCall(context.Background(), assistantwire.FeishuStatusGet, nil)
 			if err != nil {

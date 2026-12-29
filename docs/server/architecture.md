@@ -3202,10 +3202,10 @@ does not count, so the ratchets measure state, not only files:
   session compare something with one CLI, launcher or terminal host, or call into one CLI's package. The counts are in
   `session_op_branches.txt` and only fall. A CLI joins an operation through `agentexec`'s interface for it (`Starter`,
   `Sender`, `Interrupter`, `Stopper`): the connection that runs the session holds the driver, and the node looks up the
-  session's owner, not its CLI. `session.interrupt` works this way for plugins and Codex app-servers (`turnOwner`,
-  `sessionexec.InterruptReply`). The check reads `handleMethod`, the functions its own code was split into (a start's
-  `prepareSessionStart` and `startSession`, listed in the test) and one level of calls below an operation's branch; its
-  comment says what it does not see.
+  session's owner, not its CLI. `session.interrupt` works this way for plugins, Codex app-servers and terminals
+  (`turnOwner`, `sessionexec.InterruptReply`). The check reads `handleMethod`, the functions its own code was split into
+  (a start's `prepareSessionStart` and `startSession`, listed in the test) and one level of calls below an operation's
+  branch; its comment says what it does not see.
 - **Session records**: `TestSessionRecordAccess` (`server/internal/archguard/record_access_test.go`) lists in
   `record_access.txt` each function outside `session_state.go` that touches a field of the record store, its locks among
   them. The list only gets shorter. Other code reads records through named queries there, which return copies, and

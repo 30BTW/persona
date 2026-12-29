@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/telemetry"
 )
 
 // The apps' routes on the interactions and the sessions' states that are the manager's, relayed by the hub (as
@@ -188,12 +189,16 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 		apierr.WriteJSON(w, map[string]any{"ok": true, "recorded": recorded})
 	})
 	mux.Handle("/", next)
+	serve := func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r)
+		telemetry.RelayedRoute(r.Context(), r.Pattern)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/v1/interactions/") {
-			s.serveTold(w, r, mux.ServeHTTP) // the rest is a run's own words, or next's, which does so itself
+			s.serveTold(w, r, serve) // the rest is a run's own words, or next's, which does so itself
 			return
 		}
-		mux.ServeHTTP(w, r)
+		serve(w, r)
 	})
 }
 
@@ -263,7 +268,7 @@ func (s *Service) localSessionsComplete(machine string) (list []proto.Session, m
 		if list, _, aerr = s.archiveInventory(context.Background(), m.ID, raw, mark); aerr != nil {
 			s.logf("load agent archives: %v", aerr)
 		}
-		list = s.withoutHubDeleted(m.ID, list)
+		list = s.filterHubDeletedInPlace(m.ID, list)
 	}
 	muted = map[string]bool{}
 	for i := range list {

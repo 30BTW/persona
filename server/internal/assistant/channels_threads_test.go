@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -23,15 +24,6 @@ func (s *Service) setChannelTestClock(now func() time.Time) {
 	s.chans.mu.Lock()
 	defer s.chans.mu.Unlock()
 	s.chans.now = now
-}
-
-func (s *Service) channelCommand(ctx context.Context, id string, m channel.Message, text string) (bool, string) {
-	binding, v, err := s.threadBindingForTest(ctx, id, m)
-	if err != nil {
-		panic(err)
-	}
-	handled, rest, _ := s.handleChannelCommand(ctx, &binding, m.ID, text, func() channel.View { return v }, nil)
-	return handled, rest
 }
 
 // A thread's first message starts a conversation of its own and later ones continue it; another thread gets another,
@@ -279,7 +271,8 @@ func TestChannelThreadCommands(t *testing.T) {
 	}
 
 	s.channelReceive("examplechat", channel.Message{ID: "om_2", Text: "/stop", Thread: "chat_a:om_1"}, "")
-	if !strings.Contains(notes(), say("stopped")) {
+	label := conversationName(proto.Session{SessionID: "s_topic", MachineID: "server", Assistant: true}, "m1")
+	if _, want := channelpace.StopNotice(s.botLang(ctx), label, nil); !strings.Contains(notes(), want) {
 		t.Fatal("/stop in a thread did not stop its conversation")
 	}
 	f.mu.Lock()

@@ -53,9 +53,9 @@ test('one persistent dock model serves two single-root surfaces, with host-bound
   assert.doesNotMatch(model, /@(?:Builder|Component)|\bstruct\b|from ['"][^'"]*(?:components|pages|modules|features)\//);
 });
 
-test('all Conversation id expressions, including both fallback anchors, stay in the host', () => {
+test('all Conversation id expressions stay in the host without duplicate fallback anchors', () => {
   const ids = [...host.matchAll(/\.id\((.+?)\)(?=\s*(?:\.|$))/gm)].map(m => m[1]);
-  assert.equal(host.match(/\.(?:bindSheet|bindContextMenu|bindMenu|bindPopup|bindSelectionMenu|bindTips|showAlertDialog)\(/g)?.length, 39);
+  assert.equal(host.match(/\.(?:bindSheet|bindContextMenu|bindMenu|bindPopup|bindSelectionMenu|bindTips|showAlertDialog)\(/g)?.length, 38);
   assert.deepEqual(ids, [
     'this.attachmentNodeId', 'this.messageMenuItemID(action)', "'chat.turn.process.' + entry.item.processReply!.itemId",
     "'chat.sentTime.' + message.id", "'chat.attachmentTime.' + message.id", "'chat.pick.'+(entry.item.message!.itemId || entry.item.message!.id)",
@@ -66,9 +66,10 @@ test('all Conversation id expressions, including both fallback anchors, stay in 
     "'chat.editor.input'", "'chat.editor.send'", "'chat.editor'", 'this.pageSheetNodeId', "'chat.composer.identity'", "'chat.expand'",
     "'chat.slash.' + cmd.name.slice(1)", "'chat.slash.overlay'", "'chat.composer.drop_chip.remove.' + String(index)",
     "'chat.composer.drop_chip.' + String(index)", "'chat.composer.drop_chips'", "'chat.composer.drop_hint'", "'chat.input'",
-    "'chat.composer.hold_catcher'", 'this.editorAnchorId', "'chat.send'", "'chat.composer'", "'chat.more.fallback'", "'chat.more.fallback'",
+    "'chat.composer.hold_catcher'", 'this.editorAnchorId', "'chat.send'", "'chat.composer'", "'chat.more.fallback'",
     "'chat.takeover'", "'chat.continue'", "'chat.side.split_pane'", "'chat.latest'", "'chat.diagnostics.screen'", "'chat.turn.prev'", "'chat.turn.next'"
   ]);
+  assert.match(host, /@LocalBuilder interactionContent\(\) \{\s*if \(this\.model\.decision \|\| !this\.model\.canCompose\(\)\) this\.blockingContent\(\)/);
   assert.match(host, /\.bindSheet\(this\.questions\.shown, this\.questionContent\(\)/);
   assert.match(host, /\.bindSheet\(\$\$this\.dock\.draftEditorOpen,this\.draftPage\(\)/);
   assert.match(host, /\.bindPopup\(this\.chooser\.shown && this\.chooser\.session\?\.preserveInput === true/);
@@ -79,7 +80,7 @@ test('all Conversation id expressions, including both fallback anchors, stay in 
 });
 
 test('the queue remains inside the measured composer, outside the transcript and latest FAB clearance', () => {
-  assert.match(host, /@Builder composerContent\(\) \{\s*Column\([^\n]*\{\s*if \(hasVisibleComposerQueue\(this\.dock\.composerQueueState\)\) \{\s*ComposerTopStrip\(/);
+  assert.match(host, /@Builder composerContent\(\) \{\s*Stack\(\{\s*alignContent:\s*Alignment\.Top\s*\}\)\s*\{\s*Column\([^\n]*\{\s*if \(hasVisibleComposerQueue\(this\.dock\.composerQueueState\)\) \{\s*ComposerTopStrip\(/);
   assert.match(host, /onSendNow: \(\) => \{ void this\.sendQueuedNow\(\); \}/);
   assert.match(host, /this\.queueSendNowTarget = v;\s*if \(v\) this\.reading\.jumpToLatest\(\)/);
   for (const id of ['strip', 'send_now', 'toggle', 'list', 'move_up.', 'move_down.', 'edit.', 'delete.']) {
@@ -94,8 +95,9 @@ test('the queue remains inside the measured composer, outside the transcript and
 // Exercise the full observed model with replaceable host inputs, not copied formulas.
 const Tokens = new Function('return (' + stripTypeScriptTypes(read('design/Tokens').replace('export class', 'class')) + ')')();
 const paste = read('models/ConversationWave38Support').match(/export (async function executeInlinePasteAction\([\s\S]*?^})/m)[1];
-const executeInlinePasteAction = new Function('Haptics', 'Tokens', 'mergeDroppedTextIntoDraft', 'toastCenter', 'tr',
-  'return ' + stripTypeScriptTypes(paste))({ tap() {} }, Tokens, mergeDroppedTextIntoDraft, { success() {} }, key => key);
+const releasePixelMapSafely = async (pixelMap) => { if (pixelMap && typeof pixelMap.release === 'function') { try { await Promise.resolve(pixelMap.release()); } catch (_) {} } };
+const executeInlinePasteAction = new Function('Haptics', 'Tokens', 'mergeDroppedTextIntoDraft', 'toastCenter', 'tr', 'releasePixelMapSafely',
+  'return ' + stripTypeScriptTypes(paste))({ tap() {} }, Tokens, mergeDroppedTextIntoDraft, { success() {} }, key => key, releasePixelMapSafely);
 const store = read('models/ChatAttachments');
 const attachmentDeps = { util: { generateRandomUUID: () => 'paste-id' }, fileUri: { getUriFromPath: path => path },
   image: { createImagePacker: () => ({ packToData: pixels => pixels.bytes, release() {} }) },

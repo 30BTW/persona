@@ -398,6 +398,11 @@
       "client": "harmony",
       "root": "harmony/entry/src/main/ets/components/rewind/",
       "rationale": "Body of the HarmonyOS rewind sheet (the confirmation of what a rewind removes and the list of turns to choose from), matching Web's web/src/pages/rewind/ under web/src/pages/ and Apple's apple/Persona/Views/Rewind/ (#41771). The directory holds only that sheet: the message menu (Conversation.ets) and the stuck-turn recovery action that open it stay outside in governed conversation files, no file under it carries a protected shell or conversation symbol, and slots.json registers no host under it."
+    },
+    {
+      "client": "harmony",
+      "root": "harmony/entry/src/main/ets/components/settings/",
+      "rationale": "Standalone secondary HarmonyOS leaf settings page bodies (starting with InboxTwinSettingsPage.ets for #46884), matching Web's web/src/views/settings/, Apple's apple/Persona/Views/Settings/, and Android's android/feature/settings/ roots. The directory holds only leaf settings page bodies: settings categories, routing, and directory hosts (SettingsPage.ets, SettingsV2View.ets, SettingsDirectory.ets, Index.ets, ShellRoutes.ets) stay outside in governed files, no file under it carries a protected shell or conversation symbol, and slots.json registers no host under it."
     }
   ]
 }

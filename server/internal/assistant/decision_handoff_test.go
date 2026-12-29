@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -45,13 +46,13 @@ func TestDecisionAnswerSurvivesAgentHandoff(t *testing.T) {
 }
 
 // handoffDecisionTask raises a decision and performs a real continues handoff, returning the replacement session.
-func handoffDecisionTask(t *testing.T) (*db.DB, *Service, *fakeHub, Todo, acceptAsk, string, int) {
+func handoffDecisionTask(t *testing.T) (*db.DB, *Service, *fakeHub, Todo, acceptance.Ask, string, int) {
 	t.Helper()
 	st := todoTestDB(t)
 	s, f, todos := newBatchDecisionEnvForStore(t, st)
 	todo := todos[0]
 	raiseDecision(t, s, f, todo, todos, releaseDecision())
-	asked, ok := s.askCopy(todo.ID)
+	asked, ok := s.accept.Ask(todo.ID)
 	if !ok || asked.AskedAt.IsZero() {
 		t.Fatal("the decision ask did not open")
 	}
@@ -113,7 +114,7 @@ func TestStaleDecisionAcceptReturnsConflictWithRow(t *testing.T) {
 	s, f, todos := newBatchDecisionEnvForStore(t, st)
 	todo := todos[0]
 	raiseDecision(t, s, f, todo, todos, releaseDecision())
-	asked, _ := s.askCopy(todo.ID)
+	asked, _ := s.accept.Ask(todo.ID)
 	if _, _, err := s.updateSupervision(context.Background(), todo.ID, func(v *Supervision) bool {
 		v.State = reviewRework
 		v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewRework, Note: "new work"})

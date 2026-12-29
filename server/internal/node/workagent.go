@@ -22,13 +22,16 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy/panebind"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	"github.com/nwverse/persona/server/internal/node/agentexec/light"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/telemetry"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -53,11 +56,8 @@ const (
 	agyRemoteAgentFlag      = "--remote-agent"
 )
 
-// isAgyRemoteCLIRow: l is the node's own agy-remote-cli row (mergeLaunchers), not a launcher of the user's that took
-// the name. Only that row is turned into `agy --remote-agent`.
 func isAgyRemoteCLIRow(l proto.Launcher) bool {
-	return l.Name == agyRemoteCLILauncher && l.Agent == agyAgent && l.Source == "zshrc" && l.RemoteAgent &&
-		l.DisplayName == agyRemoteCLIDisplayName
+	return runtimeextras.IsAgyRemoteCLIRow(l, agyRemoteCLILauncher, agyAgent, agyRemoteCLIDisplayName)
 }
 
 // isAgyRemoteCLI: name runs as the built-in remote row. Never for a managed or external launcher of that name, nor
@@ -119,26 +119,11 @@ func workAgent(kind string) (herdrName, program string, ok bool) {
 	return string(w.Herdr), w.Program, ok
 }
 
-// workAgentKind is the work agent a launcher starts: the agent the hub named, else the launcher's own name when that
-// name is the agent (pi, cursor, agy). "" for a launcher that starts Claude, Codex or another agent.
 func workAgentKind(launcher, agentType string) string {
-	if _, _, ok := workAgent(agentType); ok {
-		return agentType
-	}
-	if agentType == "" {
-		if _, _, ok := workAgent(launcher); ok {
-			return launcher
-		}
-	}
-	return ""
+	return runtimeextras.WorkAgentKind(launcher, agentType)
 }
 
-// workAgentFamily returns the typed start facts for a work-agent family; the zero value answers false for unknown
-// families, matching the historical name gates that only admitted pi, cursor and agy.
-func workAgentFamily(kind string) agentexec.WorkAgent {
-	w, _ := agentexec.WorkAgentForFamily(agentexec.Family(kind))
-	return w
-}
+func workAgentFamily(kind string) agentexec.WorkAgent { return runtimeextras.WorkAgentFamily(kind) }
 
 // workAgentPlanStartAllowed reports whether the family can start in --mode plan with this launcher and argv.
 // Antigravity additionally refuses launchers carrying conflicting permission flags; Cursor always maps plan.
@@ -393,13 +378,14 @@ func (n *Node) startWorkAgentWithConfig(ctx context.Context, launch host.Launche
 		start.beforeFirstMessage(ctx, pane)
 		// Typed once, then checked in the background until the agent is seen taking it (workagent_first.go, #11345).
 		if err := n.workAgentFirst(ctx, pane, id, herdrName, prompt); err != nil {
-			if _, ok := engineHistoryOf(ctx); ok && !maybeDelivered(err) {
-				n.state.setEngineHistory(id, nil)
+			if _, ok := modelswitch.EngineHistoryOf(ctx); ok && !maybeDelivered(err) {
+				n.state.transferEngineHistory(id, nil)
 			}
 			return nil, fmt.Errorf("send first message: %w", err)
 		}
 	}
-	session := n.sessionFor(id, agent)
+	var session *proto.Session
+	panes.WriteCurrent(id, n.resolveAlias, func(id string) { session = n.sessionFor(id, agent) }) // the look may be the scan that names it
 	session.Agent = herdrName
 	if autoDegraded {
 		session.AutoDegraded = true
@@ -478,15 +464,12 @@ func (n *Node) noteWorkAgent(ctx context.Context, launch host.Launcher, pane, id
 	if len(startTitle) > 0 {
 		title = startTitle[0]
 	}
-	st := sessionState{ModelSource: sourceproxy.SafeIfSet(sourceproxy.SourceFrom(ctx)), Pane: pane, Launcher: launcher, Cwd: cwd, Model: model, ModelEffort: effort, AppMode: mode, StartTitle: title, StartedAt: time.Now().UTC()}
-	if legs, ok := engineHistoryOf(ctx); ok {
-		st.EngineHistory = legs
-	}
-	id = n.putAgentState(ctx, launch, id, st)
+	id = n.state.startWorkAgent(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, model, effort, mode, title, sourceproxy.SafeIfSet(sourceproxy.SourceFrom(ctx)))
 	n.bindPane(pane, id)
 	n.namePersonaTab(ctx, pane, id) // the tab was marked before the session was known (personatab.go)
-	n.holdResume(ctx, launch, pane, id, agentLaunch{Agent: kind, Launcher: launcher, Model: model, Effort: effort, Mode: mode, ID: id})
-	return id
+	return panes.WriteCurrent(id, n.resolveAlias, func(id string) {
+		n.holdResume(ctx, launch, pane, id, agentLaunch{Agent: kind, Launcher: launcher, Model: model, Effort: effort, Mode: mode, ID: id})
+	})
 }
 
 // workAgentRegisterWait bounds how long a start waits for herdr to report the work agent in its pane. A slow Windows
@@ -701,22 +684,32 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 	case "session.watch", "session.unwatch":
 		return okResult(nil), nil, true
 	case "session.send":
+		var opts sendOpts
+		_ = json.Unmarshal(params, &opts)
+		owner, hasOwner := n.workAgentPaneOwner(a)
+		var timing telemetry.NodeSendTiming
+		var sendErr error
+		if hasOwner {
+			ctx, timing = runtimeextras.BeginNodeSend(ctx, n.logf, opts.ClientMsgID, "terminal")
+			defer func() { timing.End(sendErr) }()
+		}
 		// After the check of a start's first message (workAgentFirst): a message typed meanwhile could meet the first
 		// one typed again.
 		unlock := n.execution().Writes().Take(id)
 		defer unlock()
-		var opts sendOpts
-		_ = json.Unmarshal(params, &opts)
+		timing.Mark("typing_locked", true)
 		if err := opts.checkTerminalCompact(ctx); err != nil {
+			sendErr = err
 			return nil, err, true
 		}
-		owner, ok := n.workAgentPaneOwner(a)
-		if !ok {
+		if !hasOwner {
 			return nil, nil, false
 		}
 		if sw, isSwitcher := owner.(workAgentSwitchOwner); isSwitcher && opts.ApplySwitch {
 			handled, err := sw.ApplySwitch(ctx, id, opts, msg)
 			if handled {
+				sendErr = err
+				timing.Handed(err)
 				return okResult(nil), err, true
 			}
 		}
@@ -728,12 +721,14 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 			},
 			OnceID:      opts.OnceID,
 			Steer:       opts.Steer,
-			EchoSession: msg.EchoSession,
+			EchoSession: wireids.SessionID(msg.EchoSession),
 			Source:      msg.Source,
 		})
 		if err != nil {
+			sendErr = err
 			return nil, err, true
 		}
+		timing.Handed(nil)
 		n.finishWorkAgentSend(id, a.PaneID, opts, answer.Queued())
 		res := map[string]any{"ok": true}
 		if answer.Queued() {
@@ -824,19 +819,21 @@ func (o agyPaneOwner) Send(ctx context.Context, b agentexec.Binding, req agentex
 				beforeQueued = len(nodekit.ParseAgyQueuedLines(screen))
 			}
 		}
-		if req.EchoSession != "" && req.EchoSession != agyAgent+"-"+n.agyConversation(id, a.PaneID) {
+		if req.EchoSession != "" && string(req.EchoSession) != agyAgent+"-"+n.agyConversation(id, a.PaneID) {
 			return refusal(proto.CodeStaleRoute, i18n.T(i18n.From(ctx), "rpc-errors.agent_stopped"), map[string]any{"delivered": "none"})
 		}
 		if err := n.promptWorkAgent(ctx, id, a.PaneID, text, beforeScreen); err != nil {
 			return err
 		}
+		telemetry.NodeSendOf(ctx).Wrote(true)
 		queued, err = n.confirmAgySend(ctx, id, a.PaneID, text, typedAt, delivery, beforeQueued)
+		telemetry.NodeSendOf(ctx).Confirmed(err == nil, err)
 		return err
 	}
 	clientMsgID := string(req.ClientMsgID)
 	if clientMsgID != "" && !nodeassistant.IsSyntheticSegmentMsgID(clientMsgID) {
 		after := n.agyEchoBase(id, a.PaneID)
-		if err := n.sendWithEcho(cmp.Or(req.EchoSession, id), clientMsgID, rawText, len(req.Images), after, req.Source, nil, send); err != nil {
+		if err := n.sendWithEcho(cmp.Or(string(req.EchoSession), id), clientMsgID, rawText, len(req.Images), after, req.Source, nil, send); err != nil {
 			return agentexec.SendAnswer{}, err
 		}
 	} else if err := send(); err != nil {

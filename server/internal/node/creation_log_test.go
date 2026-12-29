@@ -33,7 +33,7 @@ func TestShareCreationLogActualNotification(t *testing.T) {
 			if mode == "failed" {
 				n.peer = rpc.New("synthetic", creationLogFailedWriter{})
 			}
-			out, err := n.creationResult(&proto.Session{SessionID: id}, nil, "", "private-creation-id", "private-incarnation")
+			out, err := n.creationResultWithTodo(&proto.Session{SessionID: id}, nil, "", "private-creation-id", "private-incarnation", "")
 			if err != nil || out.(map[string]any)["creation_id"] != "private-creation-id" {
 				t.Fatal("diagnostics changed start behavior")
 			}
@@ -71,9 +71,11 @@ func TestShareCreationLogSkippedReceipt(t *testing.T) {
 			case "failed":
 				startErr = errors.New("token=must-not-be-logged")
 			}
-			out, err := n.creationResult(s, startErr, resume, creation, incarnation)
-			if err != startErr || out.(map[string]any)["creation_id"] != nil {
-				t.Fatal("skip behavior changed")
+			out, err := n.creationResultWithTodo(s, startErr, resume, creation, incarnation, "todo_1")
+			st, recorded := n.state.get(s.SessionID)
+			skipped := (startErr == nil && resume == "" || !recorded) && (mode != "conflict" || st.CreationID == "private-old" && st.TodoCreationID == "")
+			if err != startErr || out.(map[string]any)["creation_id"] != nil || !skipped {
+				t.Fatalf("skip behavior changed: %+v", st)
 			}
 			if !strings.Contains(logs.String(), `"step":"node_receipt"`) || strings.Contains(logs.String(), "private-") || strings.Contains(logs.String(), "must-not-be-logged") {
 				t.Fatal("missing or unsafe skip log")
@@ -102,7 +104,7 @@ func TestShareCreationLogStartFailureReasonsStayStaticAndSafe(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
 			n := &Node{state: newState(), logger: log.New(&logs, "", 0)}
-			_, err := n.creationResult(nil, tc.err, "", "", "")
+			_, err := n.creationResultWithTodo(nil, tc.err, "", "", "", "")
 			if err != tc.err {
 				t.Fatalf("err = %v, want %v", err, tc.err)
 			}

@@ -1349,7 +1349,7 @@ export struct SessionTools {
         .layoutWeight(1).height(this.fileNavigationHeight)
         .onAreaChange((_:Area,area:Area) => this.placeCurrentFolder(owner,area))
         .onDisAppear(() => { if (owner===this.filePathIdentity) this.folderPlacement=''; })
-        .bindContextMenu(this.pathMenu,ResponseType.LongPress).id('session.files.path')
+        .bindContextMenu(this.pathMenu,ResponseType.LongPress).id('session.files.path.breadcrumbs')
     },(owner:string) => owner)
   }
   @Builder compactFolderBreadcrumbBar() {
@@ -1431,18 +1431,21 @@ export struct SessionTools {
       .enabled(parentFolder(this.workspace.currentPath) !== this.workspace.currentPath && !!parentFolder(this.workspace.currentPath))
       .accessibilityText(parentFolder(this.workspace.currentPath)).onClick(() => { Haptics.tap(); this.goFolder(parentFolder(this.workspace.currentPath)); }).id('session.files.up')
   }
+  @Builder private fileMoreButton(compact: boolean) {
+    Button({type:ButtonType.Circle}) { this.horizontalMenuGlyph() }
+      .width(compact ? 36 : 44).height(compact ? 36 : 44).padding(0).backgroundColor(Colors.control)
+      .responseRegion(ButtonStyles.touchRegion(compact ? 36 : 44))
+      .border(compact ? {width:0.5,color:this.cardRim(),radius:Tokens.radiusCapsule} : {width:0})
+      .bindMenu(this.fileMenu).accessibilityText(tr('more')).id('session.files.more')
+      .bindSheet($$this.transferOpen,this.fileTransferForm(),{title:{title:tr('file_transfer_title')},height:SheetSize.LARGE,showClose:true})
+  }
   @Builder folderBar() {
     Column({space:5}) {
       if (this.isCompactPane) {
         Row({space:6}) {
           this.folderNavButtons(36, 36, '14vp')
           Blank().layoutWeight(1)
-          Button({type:ButtonType.Circle}) { this.horizontalMenuGlyph() }
-            .width(36).height(36).padding(0).backgroundColor(Colors.control)
-            .responseRegion(ButtonStyles.touchRegion(36))
-            .border({width:0.5,color:this.cardRim(),radius:Tokens.radiusCapsule})
-            .bindMenu(this.fileMenu).accessibilityText(tr('more')).id('session.files.more')
-            .bindSheet($$this.transferOpen,this.fileTransferForm(),{title:{title:tr('file_transfer_title')},height:SheetSize.LARGE,showClose:true})
+          this.fileMoreButton(true)
         }.width('100%').alignItems(VerticalAlign.Center)
         this.compactFolderBreadcrumbBar()
       } else {
@@ -1484,9 +1487,7 @@ export struct SessionTools {
           .layoutWeight(1).backgroundColor(Colors.tertiaryFill).borderRadius(Tokens.radiusPanel)
         else Blank().layoutWeight(1)
         if (!this.isCompactPane) {
-          Button({type:ButtonType.Circle}) { this.horizontalMenuGlyph() }
-            .width(44).height(44).padding(0).backgroundColor(Colors.control).bindMenu(this.fileMenu).accessibilityText(tr('more')).id('session.files.more')
-            .bindSheet($$this.transferOpen,this.fileTransferForm(),{title:{title:tr('file_transfer_title')},height:SheetSize.LARGE,showClose:true})
+          this.fileMoreButton(false)
         }
       }.width('100%').id('session.files.find')
       SecondaryPinned({ items: this.fileToolbarActions('pinned'), run: (item: SecondaryAction) => this.runFileToolbarAction(item, 'pinned') })
@@ -3122,6 +3123,8 @@ export struct SessionTools {
             }.padding({ top: 1, bottom: 2 })
           }.scrollable(ScrollDirection.Horizontal).scrollBar(BarState.Off).width('100%').align(Alignment.Start)
         }.width('100%')
+        .visibility(this.workspace.terminalControlRequested && this.workspace.terminalControlState !== 'unsupported' ?
+          Visibility.Visible : Visibility.None)
       }
     }.width('100%').height('100%').padding({ left: this.paneHorizontalPadding(), right: this.paneHorizontalPadding(), top: this.paneTopPadding(10), bottom: 12 }).backgroundColor(Colors.grouped)
   }

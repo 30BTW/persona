@@ -27,15 +27,15 @@ func TestSearchQueryOf200CharactersLoadsMore(t *testing.T) {
 			a := f.app()
 			r := &ext.UIRequest{UIParams: wire.UIParams{Locale: "zh-Hans", UIVersion: 6, Action: "search", Values: map[string]string{"q": tc.query}}}
 			result, err := a.action(t.Context(), r)
-			if err != nil || result.View == nil || result.View.Sections[0].More == nil || wire.CheckView(result.View) != nil {
+			if err != nil || result.View == nil || notesSection(result.View).More == nil || wire.CheckView(result.View) != nil {
 				t.Fatalf("search: %+v, %v", result, err)
 			}
 			var st pageState
 			if err := (&ext.UIRequest{UIParams: wire.UIParams{State: result.View.State}}).DecodeState(&st); err != nil || utf8.RuneCountInString(st.Query) > 200 {
 				t.Fatalf("the state holds %d characters: %v", utf8.RuneCountInString(st.Query), err)
 			}
-			r.Action, r.Values, r.State = "more", result.View.Sections[0].More.Action.Values, result.View.State
-			if result, err = a.action(t.Context(), r); err != nil || result.View == nil || len(result.View.Sections[0].Items) != 51 || wire.CheckView(result.View) != nil {
+			r.Action, r.Values, r.State = "more", notesSection(result.View).More.Action.Values, result.View.State
+			if result, err = a.action(t.Context(), r); err != nil || result.View == nil || len(notesSection(result.View).Items) != 51 || wire.CheckView(result.View) != nil {
 				t.Fatalf("more: %+v, %v", result, err)
 			}
 		})

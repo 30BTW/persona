@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/answerlang"
 	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/instprep"
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
@@ -964,7 +965,7 @@ func (s *Service) startUserWith(ctx context.Context, p StartParams, start func(c
 			space := runSpace(sess)
 			text, _ := titleMessageExcerpts(p.Text, 0)
 			native := s.agentNaming().NewCodexTitle(sess, text, len(p.Images) > 0, p.Public, func() bool { return s.cachedSpaceBlocked(space) })
-			s.insertTitle(context.Background(), sess.SessionID, &convTitle{MachineID: sess.MachineID, By: titlePending, Started: time.Now().UTC(), codex: native})
+			s.titles.InsertPending(sess.MachineID, sess.SessionID, time.Now(), native)
 		} else {
 			s.titleNew(sess.MachineID, sess.SessionID, time.Now())
 		}
@@ -1330,8 +1331,7 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 	}
 	delete(p.Params, assistantwire.DefaultPermissionModeParam)
 	delete(p.Params, assistantwire.PermissionModeExplicitParam)
-	delete(p.Params, "source") // app input cannot claim an automated author
-	delete(p.Params, "message_source")
+	conversationhistory.StripUntrustedParams(p.Params) // app input cannot claim an automated or verified origin
 	s.autonomyEngine().StripContentTaintParams(p.Params)
 	approvalTarget, _ := p.Params["approval_reply_to"].(string)
 	delete(p.Params, "approval_reply_to") // approval metadata is never model input, including on a failed send

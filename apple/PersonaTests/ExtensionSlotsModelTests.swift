@@ -8,17 +8,17 @@ import PersonaWire
 /// the new items (chart, stat_grid), refresh_after, and the plugin_ui event.
 @MainActor struct ExtensionSlotsModelTests {
     private static let all = #"""
-    {"ui":[{"plugin":"example-gateway","plugin_name":"Example 网关面板","id":"usage","title":"用量","placement":"nav_page","size":"full",
+    {"ui":[{"extension":"example-gateway","extension_name":"Example 网关面板","id":"usage","title":"用量","placement":"nav_page","size":"full",
             "icon":"chart","badge":{"text":"3","tone":"danger"}},
-           {"plugin":"example-gateway","id":"alerts","title":"提醒","placement":"nav_page","icon":"sparkles"},
-           {"plugin":"other","id":"future","title":"以后的位置","placement":"toolbar_action"},
-           {"plugin":"example-gateway","id":"home","title":"概况","placement":"plugin_page"},
-           {"plugin":"example-gateway","id":"today","title":"今天的用量","placement":"overview_card","size":"compact","opens":"usage"},
-           {"plugin":"example-gateway","id":"plain","title":"不能点的卡片","placement":"overview_card","size":"compact"}]}
+           {"extension":"example-gateway","id":"alerts","title":"提醒","placement":"nav_page","icon":"sparkles"},
+           {"extension":"other","id":"future","title":"以后的位置","placement":"toolbar_action"},
+           {"extension":"example-gateway","id":"home","title":"概况","placement":"plugin_page"},
+           {"extension":"example-gateway","id":"today","title":"今天的用量","placement":"overview_card","size":"compact","opens":"usage"},
+           {"extension":"example-gateway","id":"plain","title":"不能点的卡片","placement":"overview_card","size":"compact"}]}
     """#
 
     private func slots(_ hub: FakeHub, features: Set<String> = ["plugin_ui_slots"]) -> ExtensionSlots {
-        hub.on("GET", "/api/v1/plugins/-/ui") { req in
+        hub.on("GET", "/api/v1/extensions/-/ui") { req in
             #expect(req.query["placement"] == nil, "one list of every slot")
             return Data(Self.all.utf8)
         }
@@ -30,7 +30,7 @@ import PersonaWire
         let s = slots(hub)
         await s.reload()
         #expect(s.pages.map(\.id) == ["usage", "alerts"], "a placement this app does not know is left out")
-        #expect(s.pages[0].pluginName == "Example 网关面板" && s.pages[0].badge == ExtensionBadge(text: "3", tone: "danger"))
+        #expect(s.pages[0].ownerName == "Example 网关面板" && s.pages[0].badge == ExtensionBadge(text: "3", tone: "danger"))
         #expect(s.cards.map(\.id) == ["today", "plain"])
         #expect(ExtensionSlots.icon("chart") == Theme.Icon.pluginChart && ExtensionSlots.icon("sparkles") == Theme.Icon.plugins)
         #expect(s.opened(by: s.cards[0])! == ("usage", "用量") && s.opened(by: s.cards[1]) == nil)
@@ -53,7 +53,7 @@ import PersonaWire
 
     @Test func slotsWithTheSameLocalIDHaveDistinctListIdentities() throws {
         let slots = try JSON.decoder.decode([ExtensionUIPlace].self, from: Data(
-            #"[{"extension":"example-a","id":"status","title":"A","placement":"overview_card"},{"plugin":"example-b","id":"status","title":"B","placement":"overview_card"}]"#.utf8
+            #"[{"extension":"example-a","id":"status","title":"A","placement":"overview_card"},{"extension":"example-b","id":"status","title":"B","placement":"overview_card"}]"#.utf8
         ))
         #expect(slots.map(\.id) == ["status", "status"])
         #expect(slots.map(\.scopedID) == ["example-a/status", "example-b/status"])
@@ -115,7 +115,7 @@ import PersonaWire
         let hub = FakeHub()
         let s = slots(hub, features: ["plugins", "plugin_manager"])
         await s.reload()
-        #expect(s.pages.isEmpty && s.cards.isEmpty && hub.sent("GET", "/api/v1/plugins/-/ui").isEmpty)
+        #expect(s.pages.isEmpty && s.cards.isEmpty && hub.sent("GET", "/api/v1/extensions/-/ui").isEmpty)
     }
 
     @MainActor private final class PendingReply {
@@ -143,7 +143,7 @@ import PersonaWire
 
     @Test func theCurrentExtensionRoutesAndBadgeEvents() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/extensions/-/ui", json: Self.all.replacingOccurrences(of: "plugin", with: "extension"))
+        hub.on("GET", "/api/v1/extensions/-/ui", json: Self.all)
         var api = hub.client
         api.extensionsAPI = true
         let client = api
@@ -152,7 +152,6 @@ import PersonaWire
         #expect(s.pages.map(\.owner) == ["example-gateway", "example-gateway"])
         #expect(s.cards.map(\.id) == ["today", "plain"])
         #expect(hub.sent("GET", "/api/v1/extensions/-/ui").count == 1)
-        #expect(hub.sent("GET", "/api/v1/plugins/-/ui").isEmpty)
         let data = Data(#"{"type":"extension_ui","extension":"example-gateway","id":"usage","badge":{"text":"4","tone":"positive"}}"#.utf8)
         guard case .pluginBadge(let owner, let id, let badge, _)? = ServerEvent.decode(data) else {
             Issue.record("The extension badge event was not decoded"); return
@@ -295,7 +294,7 @@ import PersonaWire
         var old = FakeHub().client
         old.transport = { _ in await pending.response() }
         let newer = FakeHub(url: "https://second.example")
-        newer.on("GET", "/api/v1/plugins/-/ui", json: #"{"ui":[{"plugin":"new-owner","id":"new-page","title":"New page","placement":"nav_page"}]}"#)
+        newer.on("GET", "/api/v1/extensions/-/ui", json: #"{"ui":[{"extension":"new-owner","id":"new-page","title":"New page","placement":"nav_page"}]}"#)
         var current = old
         let s = ExtensionSlots(deps: .init(api: { current }), features: { ["extension_ui_slots"] })
         let first = Task { await s.reload() }
@@ -330,7 +329,7 @@ import PersonaWire
         var slow = FakeHub().client
         slow.transport = { _ in await pending.response() }
         let fresh = FakeHub()
-        fresh.on("GET", "/api/v1/plugins/-/ui", json: #"{"ui":[]}"#)
+        fresh.on("GET", "/api/v1/extensions/-/ui", json: #"{"ui":[]}"#)
         var current = slow
         let s = ExtensionSlots(deps: .init(api: { current }), features: { ["extension_ui_slots"] })
         let first = Task { await s.reload() }
@@ -355,7 +354,7 @@ import PersonaWire
     @Test func chartsStatsAndItemsThisAppDoesNotKnow() async throws {
         let hub = FakeHub()
         var draws = 0
-        hub.on("POST", "/api/v1/plugins/example-gateway/-/ui/today") { _ in draws += 1; return Data(Self.chartView.utf8) }
+        hub.on("POST", "/api/v1/extensions/example-gateway/-/ui/today") { _ in draws += 1; return Data(Self.chartView.utf8) }
         let page = ExtensionViewModel(plugin: "example-gateway", ui: "today", context: ExtensionUIContext.here(machine: "macbook", size: "compact"),
                                    deps: .init(api: { hub.client }))
         await page.load()
@@ -371,7 +370,7 @@ import PersonaWire
         #expect(ExtensionUIStyle.series("bogus") == ExtensionUIStyle.series("neutral"), "a tone this app does not know is neutral")
 
         // The context: the machine, the card's size, the app's time zone, platform and UI version.
-        let body = try JSON.decoder.decode(JSONValue.self, from: hub.sent("POST", "/api/v1/plugins/example-gateway/-/ui/today")[0].body ?? Data())
+        let body = try JSON.decoder.decode(JSONValue.self, from: hub.sent("POST", "/api/v1/extensions/example-gateway/-/ui/today")[0].body ?? Data())
         #expect(body["context"]?["machine"] == .string("macbook") && body["context"]?["size"] == .string("compact"))
         #expect(body["context"]?["ui_version"] == .number(18), "a card is drawn by the app's renderer (cardVersion)")
 
@@ -386,11 +385,11 @@ import PersonaWire
 
     @Test func refreshAfterHasAFloor() async throws {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/p/-/ui/u", json: #"{"view":{"refresh_after":5,"sections":[]}}"#)
+        hub.on("POST", "/api/v1/extensions/p/-/ui/u", json: #"{"view":{"refresh_after":5,"sections":[]}}"#)
         let page = ExtensionViewModel(plugin: "p", ui: "u", deps: .init(api: { hub.client }))
         await page.load()
         #expect(abs(try #require(page.refreshDue).timeIntervalSince(try #require(page.drawnAt)) - 30) < 0.01, "never sooner than 30 s")
-        hub.on("POST", "/api/v1/plugins/p/-/ui/u", json: #"{"view":{"sections":[]}}"#)
+        hub.on("POST", "/api/v1/extensions/p/-/ui/u", json: #"{"view":{"sections":[]}}"#)
         await page.load()
         #expect(page.refreshDue == nil, "no refresh_after: never by itself")
     }
@@ -419,7 +418,7 @@ import PersonaWire
     @Test func segmentedSendsItsPickAtOnce() async throws {
         let hub = FakeHub()
         var bodies: [JSONValue] = []
-        hub.on("POST", "/api/v1/plugins/p/-/ui/u") { req in
+        hub.on("POST", "/api/v1/extensions/p/-/ui/u") { req in
             let b = try JSON.decoder.decode(JSONValue.self, from: req.body ?? Data())
             bodies.append(b)
             guard let picked = b["values"]?["range"]?.string else { return Data(Self.segmentedView.utf8) }
@@ -439,12 +438,38 @@ import PersonaWire
 
     @Test func aMachineTheHubDoesNotHaveDrawsNothing() async throws {
         let hub = FakeHub()
-        hub.on("POST", "/api/v1/plugins/p/-/ui/gpu") { _ in throw APIError(status: 404, message: "没有这台机器") }
+        hub.on("POST", "/api/v1/extensions/p/-/ui/gpu") { _ in throw APIError(status: 404, message: "没有这台机器") }
         let section = ExtensionViewModel(plugin: "p", ui: "gpu", context: ExtensionUIContext.here(machine: "gone"), deps: .init(api: { hub.client }))
         await section.load()
         #expect(section.unsupported && section.error == nil)
         let page = ExtensionViewModel(plugin: "p", ui: "gpu", deps: .init(api: { hub.client }))
         await page.load()
         #expect(!page.unsupported && page.error != nil, "elsewhere a 404 is an error to show")
+    }
+
+    @Test func loadedOwnerIsHiddenWhenSourceChangesAndStaleReloadIsDiscarded() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/extensions/-/ui") { _ in Data(Self.all.utf8) }
+        var defaultManagerID: String? = "mgr-a"
+        let slots = ExtensionSlots(deps: .init(api: { hub.client }), source: {
+            ExtensionSlots.Source(
+                scope: ExtensionSlots.Scope(hub: hub.url.absoluteString, group: "home", manager: nil),
+                defaultManagerID: defaultManagerID,
+                slots: true
+            )
+        })
+        await slots.reload()
+        #expect(slots.loadedCatalog?.defaultManagerID == "mgr-a")
+        #expect(slots.pages.isEmpty == false)
+
+        // Default manager switches A -> C: the source identity changes (owner fact), but the page/inbox `scope`
+        // (hub/group/manager) is unchanged. The old catalog and its owner are no longer current immediately.
+        defaultManagerID = "mgr-c"
+        #expect(slots.loadedCatalog == nil)
+        #expect(slots.pages.isEmpty, "the previous default's catalog must not stay visible")
+
+        await slots.reload()
+        #expect(slots.loadedCatalog?.defaultManagerID == "mgr-c")
+        #expect(slots.pages.isEmpty == false)
     }
 }

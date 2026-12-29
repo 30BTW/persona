@@ -61,6 +61,9 @@ type echoRecord struct {
 	// version reads: docs/protocol/rolling-upgrade-compatibility.md) and hands it back to a node that started again,
 	// which marks the message again without another look.
 	Withdrawn time.Time `json:"withdrawn,omitzero"`
+	// Consumed: when Send-now steered a queued message into the active turn before it matched a transcript line.
+	// Supersedes any racing unmatched withdrawal durably until the message matches a transcript line.
+	Consumed time.Time `json:"consumed,omitzero"`
 	// scanned: lines through this seq were looked at for it and did not fit (a line stays as it was parsed).
 	scanned     int
 	ownerSerial int
@@ -177,17 +180,16 @@ func (l *echoLog) expectKey(key string, r echoRecord) bool {
 	for _, o := range list {
 		if o.ClientMsgID == r.ClientMsgID && o.ownedBy(r.ownerSerial, r.ownerGen) {
 			if o.Line == "" && r.Line != "" {
-				o.Line, o.In, o.Parts, o.Withdrawn = r.Line, r.In, r.Parts, r.Withdrawn
+				o.Line, o.In, o.Parts, o.Withdrawn, o.Consumed = r.Line, r.In, r.Parts, r.Withdrawn, time.Time{}
 			}
-			if o.Withdrawn.IsZero() && !r.Withdrawn.IsZero() && (o.Line == "" || r.Line != "") {
-				o.Withdrawn = r.Withdrawn
-			}
+			o.Withdrawn, o.Consumed = echomatch.MergeQueuedStatus(o.Line, o.Withdrawn, o.Consumed, r.Line, r.Withdrawn, r.Consumed)
 			if o.SentAt.Equal(r.SentAt) {
 				o.Accepted = o.Accepted || r.Accepted
 			}
 			return false
 		}
 	}
+	r.Withdrawn = echomatch.NormalizeQueuedWithdrawn(r.Line, r.Withdrawn, r.Consumed)
 	list = append(list, &r)
 	sort.SliceStable(list, func(i, j int) bool { return list[i].SentAt.Before(list[j].SentAt) })
 	now := time.Now()
@@ -219,7 +221,7 @@ func (l *echoLog) retryKey(key string, previous, next echoRecord) proto.SessionE
 		if r.Line != "" {
 			return proto.EchoSeen
 		}
-		if r.StartInput || r.Accepted || !r.Withdrawn.IsZero() || !r.SentAt.Equal(previous.SentAt) || time.Since(r.SentAt) > echoWithin || next.History != r.History {
+		if r.StartInput || r.Accepted || !r.Withdrawn.IsZero() || !r.Consumed.IsZero() || !r.SentAt.Equal(previous.SentAt) || time.Since(r.SentAt) > echoWithin || next.History != r.History {
 			break
 		}
 		copy(list[i:], list[i+1:])
@@ -287,31 +289,23 @@ func (l *echoLog) markWithdrawn(id, line string, at time.Time) (echoRecord, bool
 	return echoRecord{}, false
 }
 
-// markQueuedWithdrawn marks an unmatched queued send as withdrawn before entering the transcript (#32509).
-// Returns marked=true if newly withdrawn and matchedLine=true if the send already matched a transcript line.
-func (l *echoLog) markQueuedWithdrawn(id, clientMsgID string, at time.Time) (rec echoRecord, marked, matchedLine bool) {
+// markQueuedStatus transitions an unmatched queued send to withdrawn or Send-now consumed (#32509).
+func (l *echoLog) markQueuedStatus(id, clientMsgID string, consumed bool, at time.Time) (rec echoRecord, changed, matchedLine bool) {
 	if id == "" || clientMsgID == "" {
 		return echoRecord{}, false, false
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, r := range l.recs[id] {
-		if r.ClientMsgID != clientMsgID {
-			continue
+		if r.ClientMsgID == clientMsgID {
+			r.Withdrawn, r.Consumed, changed, matchedLine = echomatch.ApplyQueuedStatus(r.Line, r.Withdrawn, r.Consumed, consumed, at)
+			return *r, changed, matchedLine
 		}
-		if r.Line != "" {
-			return *r, false, true
-		}
-		if !r.Withdrawn.IsZero() {
-			return *r, false, false
-		}
-		r.Withdrawn = at
-		return *r, true, false
 	}
 	return echoRecord{}, false, false
 }
 
-// hasExpected reports whether clientMsgID is an unmatched, non-withdrawn send Persona still expects.
+// hasExpected reports whether clientMsgID is an unmatched, non-withdrawn, non-consumed send Persona still expects.
 func (l *echoLog) hasExpected(id, clientMsgID string) bool {
 	if id == "" || clientMsgID == "" {
 		return false
@@ -320,7 +314,7 @@ func (l *echoLog) hasExpected(id, clientMsgID string) bool {
 	defer l.mu.Unlock()
 	for _, r := range l.recs[id] {
 		if r.ClientMsgID == clientMsgID {
-			return r.Line == "" && r.Withdrawn.IsZero() && time.Since(r.SentAt) <= echoWithin
+			return r.Line == "" && r.Withdrawn.IsZero() && r.Consumed.IsZero() && time.Since(r.SentAt) <= echoWithin
 		}
 	}
 	return false
@@ -335,7 +329,7 @@ func (l *echoLog) withdrawnQueuedMap(id string, now time.Time, maxAge time.Durat
 	defer l.mu.Unlock()
 	var out map[string]time.Time
 	for _, r := range l.recs[id] {
-		if r.Line != "" || r.Withdrawn.IsZero() || (maxAge > 0 && now.Sub(r.Withdrawn) > maxAge) {
+		if r.Line != "" || !r.Consumed.IsZero() || r.Withdrawn.IsZero() || (maxAge > 0 && now.Sub(r.Withdrawn) > maxAge) {
 			continue
 		}
 		if out == nil {
@@ -427,7 +421,7 @@ func (l *echoLog) matchIfOwned(id string, serial int, gen uint64, in string, ite
 					slices.ContainsFunc(lines, func(other echomatch.Line) bool { return other.Key() == r.Line })) {
 					continue
 				}
-				r.Line, r.In, r.Parts, r.Withdrawn = ln.Key(), in, nil, time.Time{}
+				r.Line, r.In, r.Parts, r.Withdrawn, r.Consumed = ln.Key(), in, nil, time.Time{}, time.Time{}
 				found = append(found, *r)
 			}
 		}
@@ -452,7 +446,7 @@ func (l *echoLog) matchIfOwned(id string, serial int, gen uint64, in string, ite
 				if !withdrawnPass {
 					if spans := echoSpans(ln, r, recs[i+1:]); len(spans) > 1 {
 						for _, s := range spans {
-							s.rec.Line, s.rec.In, s.rec.Parts = ln.Key(), in, s.ids
+							s.rec.Line, s.rec.In, s.rec.Parts, s.rec.Consumed = ln.Key(), in, s.ids, time.Time{}
 							found = append(found, *s.rec)
 						}
 						taken[ln.Key()] = true
@@ -460,7 +454,7 @@ func (l *echoLog) matchIfOwned(id string, serial int, gen uint64, in string, ite
 					}
 				}
 				if echoFits(r, ln.Items()) {
-					r.Line, r.In, r.Parts, r.Withdrawn, taken[ln.Key()] = ln.Key(), in, nil, time.Time{}, true
+					r.Line, r.In, r.Parts, r.Withdrawn, r.Consumed, taken[ln.Key()] = ln.Key(), in, nil, time.Time{}, time.Time{}, true
 					found = append(found, *r)
 					break
 				}

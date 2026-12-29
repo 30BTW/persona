@@ -211,9 +211,38 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
   const folders = useRef(new Map<string, UsageNode>());
   const midRef = useRef(mid);
   midRef.current = mid;
+  const mountedRef = useRef(true);
+  const scopeEpochRef = useRef(0);
+  const busyRef = useRef(false);
+  const overviewSeqRef = useRef(0);
+  const folderSeqRef = useRef(new Map<string, number>());
+  const inventorySeqRef = useRef(new Map<string, number>());
+
+  const isScopeCurrent = useCallback(
+    (epoch: number, targetMid: string) => mountedRef.current && scopeEpochRef.current === epoch && midRef.current === targetMid,
+    [],
+  );
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      scopeEpochRef.current += 1;
+      overviewSeqRef.current += 1;
+      folderSeqRef.current.clear();
+      inventorySeqRef.current.clear();
+      busyRef.current = false;
+      ctrl.current?.abort();
+    };
+  }, []);
 
   // another computer: everything starts over
   useEffect(() => {
+    scopeEpochRef.current += 1;
+    overviewSeqRef.current += 1;
+    folderSeqRef.current.clear();
+    inventorySeqRef.current.clear();
+    busyRef.current = false;
     ctrl.current?.abort();
     ctrl.current = new AbortController();
     folders.current = new Map();
@@ -232,11 +261,18 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
     setCloudFilter(null);
     setSelection([]);
     setCloudSelection([]);
+    setHover(null);
+    setGoal(0);
     setDialog(null);
+    setBusy(false);
+    setDialogError("");
     setTrashed(null);
     setNotice(null);
     setJob(null);
+    setMenu(null);
+    setDragging(null);
     setReclaim(false);
+    setStatus("");
     return () => ctrl.current?.abort();
   }, [mid]);
 
@@ -253,22 +289,36 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
     setTree(next);
   }, []);
 
-  const loadOverview = useCallback(async () => {
+  const loadOverview = useCallback(async (rescan = false) => {
+    const epoch = scopeEpochRef.current;
+    const seq = ++overviewSeqRef.current;
+    if (rescan) folders.current = new Map();
     setScanning(true);
     setFailure(null);
     try {
-      await pollUsage(mid, "", { signal: signal(), intervalMs: pollMs, onReport: mergeOverview });
+      await pollUsage(mid, "", {
+        rescan,
+        signal: signal(),
+        intervalMs: pollMs,
+        onReport: (r) => {
+          if (!isScopeCurrent(epoch, mid) || overviewSeqRef.current !== seq) return;
+          mergeOverview(r);
+        },
+      });
     } catch (e) {
-      if (isAbort(e) || midRef.current !== mid) return;
+      if (isAbort(e) || !isScopeCurrent(epoch, mid) || overviewSeqRef.current !== seq) return;
       setFailure(usageFailure(e));
     } finally {
-      if (midRef.current === mid) setScanning(false);
+      if (isScopeCurrent(epoch, mid) && overviewSeqRef.current === seq) setScanning(false);
     }
-  }, [mid, mergeOverview, pollMs]);
+  }, [mid, mergeOverview, pollMs, isScopeCurrent]);
 
   /** One folder (opened, or asked again after a change), spliced into the map as its answers come. */
   const loadFolder = useCallback(
     async (id: string, path: string, rescan = false) => {
+      const epoch = scopeEpochRef.current;
+      const seq = (folderSeqRef.current.get(id) ?? 0) + 1;
+      folderSeqRef.current.set(id, seq);
       setLoading((s) => new Set(s).add(id));
       try {
         await pollUsage(mid, path, {
@@ -276,6 +326,7 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
           signal: signal(),
           intervalMs: pollMs,
           onReport: (r) => {
+            if (!isScopeCurrent(epoch, mid) || folderSeqRef.current.get(id) !== seq) return;
             if (r.volume) setVolume(r.volume);
             const fresh = { ...r.node, id };
             folders.current.set(id, fresh);
@@ -283,53 +334,59 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
           },
         });
       } catch (e) {
-        if (isAbort(e)) return;
+        if (isAbort(e) || !isScopeCurrent(epoch, mid) || folderSeqRef.current.get(id) !== seq) return;
         setStatus(usageFailure(e).text);
       } finally {
-        setLoading((s) => {
-          const n = new Set(s);
-          n.delete(id);
-          return n;
-        });
+        if (isScopeCurrent(epoch, mid) && folderSeqRef.current.get(id) === seq) {
+          setLoading((s) => {
+            const n = new Set(s);
+            n.delete(id);
+            return n;
+          });
+        }
       }
     },
-    [mid, pollMs],
+    [mid, pollMs, isScopeCurrent],
   );
 
   const loadInventories = useCallback(
     async (list: readonly OffloadProvider[], refresh = false) => {
+      const epoch = scopeEpochRef.current;
       for (const p of list) {
         const key = providerKey(p);
+        const seq = (inventorySeqRef.current.get(key) ?? 0) + 1;
+        inventorySeqRef.current.set(key, seq);
         setInventories((m) => new Map(m).set(key, { state: m.get(key)?.inv ? "ok" : "loading", inv: m.get(key)?.inv }));
         fetchInventory(p, mid, { refresh, signal: signal() })
           .then((inv) => {
-            if (midRef.current !== mid) return;
+            if (!isScopeCurrent(epoch, mid) || inventorySeqRef.current.get(key) !== seq) return;
             setInventories((m) => new Map(m).set(key, { state: "ok", inv: { ...inv, items: inv.items ?? [] } }));
           })
           .catch((e) => {
-            if (isAbort(e) || midRef.current !== mid) return;
+            if (isAbort(e) || !isScopeCurrent(epoch, mid) || inventorySeqRef.current.get(key) !== seq) return;
             setInventories((m) => new Map(m).set(key, { state: "failed", text: usageFailure(e).text, inv: m.get(key)?.inv }));
           });
       }
     },
-    [mid],
+    [mid, isScopeCurrent],
   );
 
   const start = useCallback(() => {
     if (!machine.online) return;
+    const epoch = scopeEpochRef.current;
     setStarted(true);
     void loadOverview();
     fetchProviders(mid, signal())
       .then((list) => {
-        if (midRef.current !== mid) return;
+        if (!isScopeCurrent(epoch, mid)) return;
         setProviders(list);
         void loadInventories(list);
       })
       .catch((e) => {
-        if (isAbort(e) || midRef.current !== mid) return;
+        if (isAbort(e) || !isScopeCurrent(epoch, mid)) return;
         setProviders([]);
       });
-  }, [machine.online, mid, loadOverview, loadInventories]);
+  }, [machine.online, mid, loadOverview, loadInventories, isScopeCurrent]);
 
   // focus=reclaim: start at once and mark what to free
   useEffect(() => {
@@ -584,6 +641,7 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
   /** After a change: the affected folders are asked again (rescan on the parent), the zoom and selection stay. */
   const refreshAfter = useCallback(
     async (paths: readonly string[], removed: boolean) => {
+      const epoch = scopeEpochRef.current;
       if (removed) {
         for (const [id] of folders.current) if (paths.some((p) => id === p || id.startsWith(p + "/"))) folders.current.delete(id);
         setTree((t) => (t ? removePaths(t, paths) : t));
@@ -597,23 +655,35 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
         else overview = true;
       }
       if (overview) {
+        const seq = ++overviewSeqRef.current;
         try {
-          await pollUsage(mid, "", { signal: signal(), intervalMs: pollMs, onReport: mergeOverview });
+          await pollUsage(mid, "", {
+            signal: signal(),
+            intervalMs: pollMs,
+            onReport: (r) => {
+              if (isScopeCurrent(epoch, mid) && overviewSeqRef.current === seq) mergeOverview(r);
+            },
+          });
         } catch {
           // the map keeps what it shows
         }
       }
     },
-    [tree, loadFolder, mid, pollMs, mergeOverview],
+    [tree, loadFolder, mid, pollMs, mergeOverview, isScopeCurrent],
   );
 
   const machineName = machine.name;
 
   const confirmTrash = async (nodes: UsageNode[]) => {
+    if (busyRef.current) return;
+    const targetMid = mid;
+    const epoch = scopeEpochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setDialogError("");
     try {
-      const r = await trashPaths(mid, nodes.map((n) => n.path!), { confirm: true });
+      const r = await trashPaths(targetMid, nodes.map((n) => n.path!), { confirm: true });
+      if (!isScopeCurrent(epoch, targetMid)) return;
       const items = r.items ?? [];
       const done = items.filter((i) => i.status === "trashed");
       setDialog(null);
@@ -621,54 +691,84 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
       setNotice(null);
       if (done.length) void refreshAfter(done.map((i) => i.path), true);
     } catch (e) {
+      if (!isScopeCurrent(epoch, targetMid)) return;
       setDialogError(usageFailure(e).text);
     } finally {
-      setBusy(false);
+      if (scopeEpochRef.current === epoch) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
 
   const undo = async () => {
-    if (!trashed) return;
+    if (!trashed || busyRef.current) return;
+    const targetMid = mid;
+    const epoch = scopeEpochRef.current;
+    const snapshot = trashed;
+    busyRef.current = true;
     setBusy(true);
     try {
-      const r = await undoTrash(mid, trashed.ids);
+      const r = await undoTrash(targetMid, snapshot.ids);
+      if (!isScopeCurrent(epoch, targetMid)) return;
       const back = (r.restored ?? []).map((x) => x.path);
       setTrashed(null);
       setNotice({ text: t("machines-usagemap.trash_undone", { count: back.length }) });
-      void refreshAfter(back.length ? back : trashed.result.items.map((i) => i.path), false);
+      void refreshAfter(back.length ? back : snapshot.result.items.map((i) => i.path), false);
     } catch (e) {
+      if (!isScopeCurrent(epoch, targetMid)) return;
       setNotice({ text: usageFailure(e).text });
     } finally {
-      setBusy(false);
+      if (scopeEpochRef.current === epoch) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
 
   const purge = async () => {
-    if (!trashed) return;
+    if (!trashed || busyRef.current) return;
+    const targetMid = mid;
+    const epoch = scopeEpochRef.current;
+    const trashIds = trashed.ids;
+    busyRef.current = true;
     setBusy(true);
     setDialogError("");
     try {
-      const r = await purgeTrash(mid, trashed.ids);
+      const r = await purgeTrash(targetMid, trashIds);
+      if (!isScopeCurrent(epoch, targetMid)) return;
       const unsupported = (r.items ?? []).some((i) => i.status === "unsupported");
       setDialog(null);
       setTrashed(null);
       setNotice({ text: unsupported ? t("machines-usagemap.trash_purge_unsupported") : t("machines-usagemap.trash_purged", { size: bytesBin(r.freed_bytes) }) });
       void refreshAfter([], false);
-      if (volume && r.available_after !== undefined) setVolume({ ...volume, free_bytes: r.available_after, used_bytes: Math.max(0, volume.total_bytes - r.available_after) });
+      if (r.available_after !== undefined) {
+        const available = r.available_after;
+        setVolume((v) => (v ? { ...v, free_bytes: available, used_bytes: Math.max(0, v.total_bytes - available) } : v));
+      }
     } catch (e) {
+      if (!isScopeCurrent(epoch, targetMid)) return;
       setDialogError(usageFailure(e).text);
     } finally {
-      setBusy(false);
+      if (scopeEpochRef.current === epoch) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
 
   const startRun = async (provider: OffloadProvider, action: "offload" | "restore", nodes: UsageNode[], install = false) => {
+    if (busyRef.current) return;
+    const targetMid = mid;
+    const epoch = scopeEpochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setDialogError("");
     const paths = action === "offload" ? nodes.map((n) => n.path!) : undefined;
     const items = action === "restore" ? nodes.map((n) => itemProvider.get(n.cloud!.id)?.item.id ?? n.cloud!.id) : undefined;
     try {
-      const r = await runOffload(provider, { machine: mid, action, ...(paths ? { paths } : {}), ...(items ? { items } : {}), ...(install ? { install: true } : {}) });
+      const r = await runOffload(provider, { machine: targetMid, action, ...(paths ? { paths } : {}), ...(items ? { items } : {}), ...(install ? { install: true } : {}) });
+      if (!isScopeCurrent(epoch, targetMid)) return;
       if (r.kind === "needs_install") {
         setDialog({ kind: "install", action, provider, tool: r.tool, paths, items, nodes });
         return;
@@ -687,9 +787,13 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
       else setCloudSelection((s) => s.filter((id) => !nodes.some((n) => n.id === id)));
       setJob({ provider, id: r.job, action, paths: paths ?? nodes.map((n) => n.cloud?.origin_path ?? "").filter(Boolean), state: null });
     } catch (e) {
+      if (!isScopeCurrent(epoch, targetMid)) return;
       setDialogError(usageFailure(e).text);
     } finally {
-      setBusy(false);
+      if (scopeEpochRef.current === epoch) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
 
@@ -697,17 +801,19 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
   useEffect(() => {
     if (!job || (job.state && job.state.state !== "running") || job.error) return;
     let dead = false;
+    const epoch = scopeEpochRef.current;
+    const targetMid = mid;
     const timer = setTimeout(async () => {
       try {
-        const s = await fetchJob(job.provider, mid, job.id, signal());
-        if (dead) return;
+        const s = await fetchJob(job.provider, targetMid, job.id, signal());
+        if (dead || !isScopeCurrent(epoch, targetMid)) return;
         setJob((j) => (j && j.id === job.id ? { ...j, state: { ...s, items: s.items ?? [] } } : j));
         if (s.state !== "running") {
           void loadInventories(provList, true);
           if (job.paths.length) void refreshAfter(job.paths, job.action === "offload" && s.state === "done");
         }
       } catch (e) {
-        if (dead || isAbort(e)) return;
+        if (dead || isAbort(e) || !isScopeCurrent(epoch, targetMid)) return;
         // lost track (a redeploy): ask the inventory again
         setJob((j) => (j && j.id === job.id ? { ...j, error: t("machines-usagemap.offload_job_lost") } : j));
         void loadInventories(provList, true);
@@ -717,13 +823,18 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
       dead = true;
       clearTimeout(timer);
     };
-  }, [job, mid, pollMs, provList, loadInventories, refreshAfter]);
+  }, [job, mid, pollMs, provList, loadInventories, refreshAfter, isScopeCurrent]);
 
   const confirmClean = async (nodes: UsageNode[]) => {
+    if (busyRef.current) return;
+    const targetMid = mid;
+    const epoch = scopeEpochRef.current;
+    busyRef.current = true;
     setBusy(true);
     setDialogError("");
     try {
-      const r = await cleanup(mid, nodes.map((n) => n.cache_id!));
+      const r = await cleanup(targetMid, nodes.map((n) => n.cache_id!));
+      if (!isScopeCurrent(epoch, targetMid)) return;
       setDialog(null);
       setSelection((s) => s.filter((id) => !nodes.some((n) => n.id === id)));
       setNotice({
@@ -733,9 +844,13 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
       });
       void refreshAfter(nodes.map((n) => n.path!), false);
     } catch (e) {
+      if (!isScopeCurrent(epoch, targetMid)) return;
       setDialogError(usageFailure(e).text);
     } finally {
-      setBusy(false);
+      if (scopeEpochRef.current === epoch) {
+        busyRef.current = false;
+        if (mountedRef.current) setBusy(false);
+      }
     }
   };
 
@@ -865,7 +980,15 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
           done: s?.done_bytes ?? 0,
           total: s?.total_bytes ?? 0,
           state: job.error ? "failed" : (s?.state ?? "running"),
-          onCancel: running ? () => void cancelJob(job.provider, mid, job.id).then(() => setJob((j) => (j ? { ...j, state: { ...(j.state ?? { done_bytes: 0, total_bytes: 0, items: [] }), state: "canceled" } } : j))).catch(() => {}) : undefined,
+          onCancel: running ? () => {
+            const epoch = scopeEpochRef.current;
+            const targetMid = mid;
+            const jobId = job.id;
+            void cancelJob(job.provider, targetMid, jobId).then(() => {
+              if (!isScopeCurrent(epoch, targetMid)) return;
+              setJob((j) => (j && j.id === jobId && (!j.state || j.state.state === "running") ? { ...j, state: { ...(j.state ?? { done_bytes: 0, total_bytes: 0, items: [] }), state: "canceled" } } : j));
+            }).catch(() => {});
+          } : undefined,
           onDismiss: running ? undefined : () => setJob(null),
         };
       })()
@@ -935,13 +1058,7 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
               onClick={() => {
                 const f = focusNode;
                 if (f?.path) void loadFolder(f.id, f.path, true);
-                else {
-                  folders.current = new Map();
-                  setScanning(true);
-                  void pollUsage(mid, "", { rescan: true, signal: signal(), intervalMs: pollMs, onReport: mergeOverview })
-                    .catch((e) => !isAbort(e) && setFailure(usageFailure(e)))
-                    .finally(() => setScanning(false));
-                }
+                else void loadOverview(true);
                 if (provList.length) void loadInventories(provList, true);
               }}
               testId="usage-rescan"

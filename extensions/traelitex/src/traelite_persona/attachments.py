@@ -10,6 +10,7 @@ one download at a time and at most 60 real downloads per account and hour.
 """
 import base64
 import hashlib
+import http.client
 import ipaddress
 import os
 import re
@@ -415,10 +416,17 @@ class Manager:
             last = 0
         if last and now - last < BACKCHECK_EVERY_MS:
             return "", ""
-        self.store.set_meta(mark, str(now))
         from . import normalizer as norm
-        raw = client.find_message_by_time(attachment["group_id"], mid, attachment["sent_at_ms"],
-                                          conversation_id=attachment["thread_id"])
+        from .trae_http import UpstreamError
+        try:
+            raw = client.find_message_by_time(attachment["group_id"], mid, attachment["sent_at_ms"],
+                                              conversation_id=attachment["thread_id"])
+        except UpstreamError as e:
+            if e.kind in ("api", "changed"):
+                self.store.set_meta(mark, str(now))
+                return "", ""
+            raise _map_upstream(e)
+        self.store.set_meta(mark, str(now))
         if not isinstance(raw, dict) or norm.sid(raw.get("id")) != mid:
             return "", ""
         parsed = norm.parse_message(raw, keep_locators=True)
@@ -536,7 +544,7 @@ class Manager:
         except urllib.error.HTTPError as e:
             try:
                 error_body = e.read(65536)
-            except (OSError, ValueError):
+            except (OSError, ValueError, http.client.HTTPException):
                 error_body = b""
             try:
                 from .trae_http import _is_challenge
@@ -566,7 +574,7 @@ class Manager:
             if isinstance(getattr(e, "reason", None), AttachmentError):
                 raise e.reason
             raise AttachmentError("offline")
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             raise AttachmentError("offline")
         tmp = ""
         try:
@@ -592,7 +600,10 @@ class Manager:
             head = b""
             with os.fdopen(fd, "wb") as f:
                 while True:
-                    chunk = resp.read(CHUNK)
+                    try:
+                        chunk = resp.read(CHUNK)
+                    except (OSError, ValueError, http.client.HTTPException):
+                        raise AttachmentError("offline")
                     if not chunk:
                         break
                     total += len(chunk)
@@ -616,6 +627,8 @@ class Manager:
             self.store.upsert_cache(ref_hash, os.path.basename(final), total, mime, sha, self.clock())
             return {"path": final, "size": total, "mime": mime, "sha256": sha, "cached": False,
                     "attachment": a}
+        except (OSError, sqlite3.Error):
+            raise AttachmentError("cache_error")
         finally:
             try:
                 resp.close()
@@ -629,8 +642,7 @@ class Manager:
 
     def media(self, ref, most):
         result = self.ensure(ref, most)
-        with open(result["path"], "rb") as f:
-            raw = f.read(most + 1)
+        raw = _read_cached(result["path"], most + 1)
         if len(raw) > most:
             raise AttachmentError("too_large")
         return result["mime"], base64.b64encode(raw).decode("ascii")
@@ -652,8 +664,7 @@ class Manager:
         images = []
         if a["kind"] == "image" and result["mime"] in ("image/jpeg", "image/png", "image/webp"):
             if result["size"] <= INLINE_IMAGE_BYTES:
-                with open(result["path"], "rb") as f:
-                    raw = f.read(INLINE_IMAGE_BYTES + 1)
+                raw = _read_cached(result["path"], INLINE_IMAGE_BYTES + 1)
                 images.append({"mime": result["mime"], "data": base64.b64encode(raw).decode("ascii"),
                                "caption": a["name"][:200]})
                 out["image_inline"] = True
@@ -661,8 +672,7 @@ class Manager:
                 out["image_inline"] = False
                 out["image_note"] = "图片超过 1 MiB，只返回缓存路径与 ref。"
         if want_text and is_textual(a["name"]):
-            with open(result["path"], "rb") as f:
-                raw = f.read(MAX_FILE_BYTES + 1)
+            raw = _read_cached(result["path"], MAX_FILE_BYTES + 1)
             text = raw.decode("utf-8-sig", "replace")
             text = text[:TEXT_EXCERPT_MOST]
             out["excerpt"] = TEXT_NOTICE + "\n" + text
@@ -672,6 +682,14 @@ class Manager:
 
 class _Expired(Exception):
     pass
+
+
+def _read_cached(path, most):
+    try:
+        with open(path, "rb") as f:
+            return f.read(most)
+    except OSError:
+        raise AttachmentError("cache_error")
 
 
 def _challenge_headers(headers):

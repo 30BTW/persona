@@ -1794,6 +1794,11 @@ class RealInboxRepository(
         val pinnedManager = previous?.manager ?: inboxAppId?.let(InboxItemKey::managerOf) ?: requestedManager
         val inboxItem = inboxAppId?.let(::exactInboxRecord)?.takeIf { it.belongsToReplyManager(pinnedManager) }
         val inboxManager = pinnedManager ?: inboxItem?.manager
+        // Whom a chat is written to as, recorded as it is queued: its page's pin, else the manager it is open as here. A retry
+        // has neither. The default is recorded as none named, as its page names none.
+        val replyManager = inboxManager ?: (actualTarget as? ReplyTarget.Lark)?.takeIf { previous == null }?.let {
+            (currentCoroutineContext()[ManagerPins]?.manager(sendPath(it.feedId)) ?: openedManager(it.feedId))?.ifEmpty { null }
+        }
         if (previous != null && ambiguousLegacyInboxReply(actualTarget, inboxManager)) throw ReplyUnconfirmed()
         val feed = previous?.feedId ?: when (actualTarget) {
             is ReplyTarget.Lark -> actualTarget.feedId.takeUnless { it.startsWith("thread:") }
@@ -1805,7 +1810,7 @@ class RealInboxRepository(
                 val linked = journal.update(transport.scope) { it.enqueue(previous.copy(feedId = feed)) }
                 if (owns(transport)) publishLocal(linked)
             }
-            reconcileReplyEchoes(transport, feed, inboxManager)
+            reconcileReplyEchoes(transport, feed, replyManager)
             if (journal.read(transport.scope).outbox.any { it.request.clientId == request.clientId && it.state == "sent" })
                 return@withLock
         }
@@ -1815,7 +1820,7 @@ class RealInboxRepository(
             throw ReplyUnconfirmed()
         }
         val pending = InboxPendingReply(actualTarget, request, feed, state = if (online()) "sending" else "waitingForNetwork",
-            serverId = previous?.serverId, manager = inboxManager)
+            serverId = previous?.serverId, manager = replyManager)
         val saved = journal.update(transport.scope) {
             it.enqueue(pending)
         }
@@ -1826,7 +1831,8 @@ class RealInboxRepository(
         try {
             val mailTarget = request.mailTarget
             // the item replied to; a chat's send, the one record of that chat. Two managers' copies of one chat, or a
-            // thread: the sending page's pins name its copy; without them (the outbox's retry), the manager it is open as here.
+            // thread: the manager recorded with the reply names its copy; without one, the sending page's pins, else the manager
+            // it is open as here.
             val replied = when (actualTarget) {
                 is ReplyTarget.Inbox -> inboxItem
                 is ReplyTarget.Lark -> current.value.records.filter { it.feedId == actualTarget.feedId }.singleOrNull()
@@ -1835,7 +1841,7 @@ class RealInboxRepository(
             val opened = (actualTarget as? ReplyTarget.Lark)?.takeIf { replied == null && !paged }?.let { openedManager(it.feedId) }
             suspend fun <T> named(block: suspend () -> T): T = when {
                 // A queued reply can outlive the list that showed the row. The app id keeps its owner.
-                inboxManager != null -> asStamped(inboxManager, block)
+                replyManager != null -> asStamped(replyManager, block)
                 opened != null -> asManager(opened, block)
                 else -> asItem(replied, block)
             }
@@ -1950,8 +1956,10 @@ class RealInboxRepository(
 
     suspend fun acceptLarkWindow(feedId: String, raw: List<JsonObject>, manager: String? = null) {
         val transport = requireTransport()
+        // The page that read [raw] holds a window of its own: this copy has no reader whose leaving would trim it.
         val window = synchronized(windowsLock) {
-            windows[feedId]?.takeIf { it.manager == manager } ?: Window(transport, feedId, null, manager).also { windows[feedId] = it }
+            windows[feedId]?.takeIf { it.manager == manager }
+                ?: Window(transport, feedId, null, manager).also { windows[feedId] = it; trimWindows() }
         }
         window.raw = raw
         window.state.value = window.state.value.copy(messages = raw.map { message(it, window) })
@@ -2001,6 +2009,9 @@ class RealInboxRepository(
         val idle = windows.entries.filter { it.value.users == 0 }
         idle.take((idle.size - limit).coerceAtLeast(0)).forEach { windows.remove(it.key) }
     }
+
+    /** The chats whose messages are held here, least recently used first (tests). */
+    internal fun heldLarkWindows(): List<String> = synchronized(windowsLock) { windows.keys.toList() }
 
     private fun windowKey(window: Window) = "${window.source.scope}:lark:${window.feedId}:${window.around}"
     private suspend fun restoreWindow(window: Window) = window.lock.withLock {
@@ -2292,7 +2303,8 @@ class RealInboxRepository(
 
     private suspend fun reconcileReplies(window: Window, raw: List<JsonObject>) {
         val manager = window.manager ?: AssistantManagerChoice.current.value.defaultId
-        fun inWindow(reply: InboxPendingReply) = reply.feedId == window.feedId && (reply.manager == null || reply.manager == manager)
+        fun inWindow(reply: InboxPendingReply) = reply.feedId == window.feedId &&
+            (reply.target is ReplyTarget.Lark || reply.manager == null || reply.manager == manager)
         val saved = journal.update(window.transport.scope) { document ->
             var confirmed = document
             for (local in document.outbox.filter(::inWindow)) {

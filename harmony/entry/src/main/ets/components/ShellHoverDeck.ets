@@ -19,8 +19,12 @@ import {
   interactionOwnerApprovalPhrase,
   interactionRawData,
   interactionRequiresCardInput,
+  interactionRequiresFullCardReview,
+  interactionRequiresNonReviewCardInput,
+  interactionSupervisorHeld,
   interactionToolName
 } from '../models/InteractionDecision';
+import { payloadRequiresReview } from '../core/QuickApprovalGuard';
 import { Decision, ResourceRow, Wire } from '../models/Wire';
 import { toastCenter } from '../models/ToastCenter';
 import { resolveHoverFlexContext } from '../core/HoverFlexContinuity';
@@ -45,6 +49,7 @@ export interface HoverPendingTarget {
   decision?: Decision;
   card?: AgentDecisionCard;
   canQuickDecide: boolean;
+  canQuickDeny?: boolean;
 }
 
 @ComponentV2
@@ -131,11 +136,16 @@ export struct ShellHoverDeck {
     return this.hoverFleetRows().filter((r: ResourceRow) => this.hoverRowState(r) === 'working').length;
   }
 
-  private isSafeHoverQuickDecision(dec: Decision): boolean {
+  private isHoverDecisionStatusActionable(dec: Decision, allowInFlightPending: boolean): boolean {
+    if (!allowInFlightPending) return interactionCanSubmit(dec);
+    return !!dec.id && (dec.status === 'open' || dec.status === 'pending') && !interactionSupervisorHeld(dec);
+  }
+
+  private isSafeHoverQuickDecision(dec: Decision, allowInFlightPending: boolean = false): boolean {
     if (
       dec.kind !== 'permission' ||
       dec.fields.length > 0 ||
-      !interactionCanSubmit(dec) ||
+      !this.isHoverDecisionStatusActionable(dec, allowInFlightPending) ||
       interactionRequiresCardInput(dec) ||
       !!interactionOwnerApprovalPhrase(dec) ||
       interactionIsSecretHandoff(dec) ||
@@ -158,26 +168,45 @@ export struct ShellHoverDeck {
       'larkcli'
     ];
     if (outwardChannels.includes(tool)) return false;
-    if (Wire.bool(raw, 'requires_review') || Wire.bool(raw, 'truncated')) return false;
+    if (interactionRequiresFullCardReview(dec) || payloadRequiresReview(raw) || Wire.bool(raw, 'truncated')) return false;
     if (Object.keys(Wire.object(raw, 'message_preview')).length > 0 || Wire.text(raw, 'message_preview').trim().length > 0) {
       return false;
     }
     return true;
   }
 
+  private isSafeHoverQuickDeny(dec: Decision, allowInFlightPending: boolean = false): boolean {
+    if (this.isSafeHoverQuickDecision(dec, allowInFlightPending)) return true;
+    return (
+      dec.kind === 'permission' &&
+      dec.fields.length === 0 &&
+      this.isHoverDecisionStatusActionable(dec, allowInFlightPending) &&
+      !interactionRequiresNonReviewCardInput(dec) &&
+      (interactionRequiresFullCardReview(dec) || payloadRequiresReview(interactionRawData(dec))) &&
+      !interactionIsSecretHandoff(dec) &&
+      !interactionIsSecretRun(dec) &&
+      !interactionIsActionBatchProposal(dec)
+    );
+  }
+
   private resolveHoverPendingTarget(): HoverPendingTarget | undefined {
     const activeDec = this.detailModel.decision || this.detailModel.pendingDecisions[0];
     if (activeDec && interactionCanSubmit(activeDec) && this.detailModel.selected?.id) {
       const row = this.detailModel.selected;
+      const canApproveActive = !this.hoverApprovalBusy &&
+        this.detailModel.canApprove() &&
+        this.isSafeHoverQuickDecision(activeDec);
+      const canDenyActive = !this.hoverApprovalBusy &&
+        this.detailModel.canApprove() &&
+        this.isSafeHoverQuickDeny(activeDec);
       return {
         source: 'active',
         row: row,
         title: sessionDisplayTitle(row.title, row.data(), this.detailModel.useHerdrTabName) || tr('agent_untitled'),
         preview: (activeDec.prompt || activeDec.fields[0]?.title || tr('needs_you')).split('\n')[0],
         decision: activeDec,
-        canQuickDecide: !this.hoverApprovalBusy &&
-          this.detailModel.canApprove() &&
-          this.isSafeHoverQuickDecision(activeDec)
+        canQuickDecide: canApproveActive,
+        canQuickDeny: canDenyActive
       };
     }
     const fleet = this.hoverFleetRows();
@@ -187,17 +216,24 @@ export struct ShellHoverDeck {
         r.machine === card.machine && (r.session || r.id) === card.session && (!card.manager || r.manager === card.manager)
       );
       if (!row) continue;
+      const options = card.quickOptions();
+      const canApproveQueue = !this.hoverApprovalBusy &&
+        this.hoverDecisions.enabled(this.model, row, card) &&
+        this.isSafeHoverQuickDecision(card.request) &&
+        options.includes('allow') &&
+        options.includes('deny');
+      const canDenyQueue = !this.hoverApprovalBusy &&
+        this.hoverDecisions.enabled(this.model, row, card) &&
+        this.isSafeHoverQuickDeny(card.request) &&
+        options.includes('deny');
       return {
         source: 'queue',
         row: row,
         title: sessionDisplayTitle(row.title, row.data(), this.model.useHerdrTabName) || tr('agent_untitled'),
         preview: card.preview || tr('needs_you'),
         card: card,
-        canQuickDecide: !this.hoverApprovalBusy &&
-          this.hoverDecisions.enabled(this.model, row, card) &&
-          this.isSafeHoverQuickDecision(card.request) &&
-          card.quickOptions().includes('allow') &&
-          card.quickOptions().includes('deny')
+        canQuickDecide: canApproveQueue,
+        canQuickDeny: canDenyQueue
       };
     }
     const fallbackRow = fleet.find((r: ResourceRow) => this.hoverRowState(r) === 'needs_you');
@@ -207,14 +243,16 @@ export struct ShellHoverDeck {
         row: fallbackRow,
         title: sessionDisplayTitle(fallbackRow.title, fallbackRow.data(), this.model.useHerdrTabName) || tr('agent_untitled'),
         preview: fallbackRow.detail || tr('needs_you'),
-        canQuickDecide: false
+        canQuickDecide: false,
+        canQuickDeny: false
       };
     }
     return undefined;
   }
 
   private confirmHoverQuickApproval(approve: boolean, snapshot: HoverPendingTarget): void {
-    if (!this.mounted || !this.hoverActive || !snapshot.canQuickDecide || this.hoverApprovalBusy || this.confirmDialogOpen) return;
+    const allowed = approve ? snapshot.canQuickDecide : (snapshot.canQuickDecide || snapshot.canQuickDeny === true);
+    if (!this.mounted || !this.hoverActive || !allowed || this.hoverApprovalBusy || this.confirmDialogOpen) return;
     const pinned: HoverPendingTarget = {
       source: snapshot.source,
       row: snapshot.row,
@@ -222,7 +260,8 @@ export struct ShellHoverDeck {
       preview: snapshot.preview,
       decision: snapshot.decision,
       card: snapshot.card,
-      canQuickDecide: snapshot.canQuickDecide
+      canQuickDecide: snapshot.canQuickDecide,
+      canQuickDeny: snapshot.canQuickDeny
     };
     const epoch = this.approvalEpoch;
     const ownerModel = this.model;
@@ -303,7 +342,7 @@ export struct ShellHoverDeck {
           !live ||
           live.raw !== expected.raw ||
           !ownerDetail.canApprove() ||
-          !this.isSafeHoverQuickDecision(live)
+          !(approve ? this.isSafeHoverQuickDecision(live) : this.isSafeHoverQuickDeny(live))
         ) {
           if (this.mounted && seq === this.approvalSeq) {
             Haptics.error();
@@ -314,7 +353,9 @@ export struct ShellHoverDeck {
         let admitFailed = false;
         const admit = (): boolean => {
           const current = activeOwned() ? findLiveDecision() : undefined;
-          const ok = !!current && current.raw === expected.raw && ownerDetail.canApprove() && this.isSafeHoverQuickDecision(current);
+          // ClientInteractionController marks `decision.status = 'pending'` before invoking `admit()`.
+          const ok = !!current && current.raw === expected.raw && ownerDetail.canApprove() &&
+            (approve ? this.isSafeHoverQuickDecision(current, true) : this.isSafeHoverQuickDeny(current, true));
           if (!ok) admitFailed = true;
           return ok;
         };
@@ -347,7 +388,7 @@ export struct ShellHoverDeck {
         if (
           !liveCard ||
           !ownerQueue.enabled(ownerModel, snapshot.row, liveCard) ||
-          !this.isSafeHoverQuickDecision(liveCard.request) ||
+          !(approve ? this.isSafeHoverQuickDecision(liveCard.request) : this.isSafeHoverQuickDeny(liveCard.request)) ||
           !liveCard.quickOptions().includes(choice)
         ) {
           if (this.mounted && seq === this.approvalSeq) {
@@ -358,10 +399,30 @@ export struct ShellHoverDeck {
         }
         let admitFailed = false;
         const visible = (): boolean => {
-          const current = queueOwned() ? findLiveCard() : undefined;
+          if (!queueOwned()) {
+            admitFailed = true;
+            return false;
+          }
+          // After `AgentDecisionQueue.answerForm` resolves this card, its `finally` block re-checks
+          // `current()` before calling `this.reload(...)`. Keep returning true while scope-owned so
+          // post-resolve reload runs and the success toast is not falsely suppressed.
+          if (liveCard.request.status === 'resolved' && liveCard.request.raw === expectedCard.request.raw) {
+            return true;
+          }
+          const current = findLiveCard();
+          // Do not call `ownerQueue.enabled()` here: `AgentDecisionQueue.answerForm` adds `card.key`
+          // to `submitted` before re-invoking `visible()` inside its async `current()` guard.
+          const inSession = !!current && (typeof ownerQueue.forSession === 'function'
+            ? ownerQueue.forSession(ownerModel, snapshot.row).some((c: AgentDecisionCard): boolean =>
+                c.key === current.key && c.request.raw === current.request.raw)
+            : true);
+          const ownerCanApprove = !!current && (current.owner && typeof current.owner.canApproveSession === 'function'
+            ? current.owner.canApproveSession(snapshot.row)
+            : ownerModel.canApprove());
           const ok = !!current &&
-            ownerQueue.enabled(ownerModel, snapshot.row, current) &&
-            this.isSafeHoverQuickDecision(current.request) &&
+            inSession &&
+            ownerCanApprove &&
+            (approve ? this.isSafeHoverQuickDecision(current.request) : this.isSafeHoverQuickDeny(current.request)) &&
             current.quickOptions().includes(choice);
           if (!ok) admitFailed = true;
           return ok;
@@ -500,7 +561,7 @@ export struct ShellHoverDeck {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
 
-      if (target.canQuickDecide) {
+      if (target.canQuickDecide || target.canQuickDeny) {
         Button(tr('hover_deck_quick_deny'), { type: ButtonType.Capsule })
           .constraintSize({ minHeight: Tokens.controlBar })
           .padding({ left: Tokens.spaceM, right: Tokens.spaceM })
@@ -517,6 +578,8 @@ export struct ShellHoverDeck {
             this.confirmHoverQuickApproval(false, target);
           })
           .id('fold.hover.approval.deny')
+      }
+      if (target.canQuickDecide) {
         Button(tr('hover_deck_quick_approve'), { type: ButtonType.Capsule })
           .constraintSize({ minHeight: Tokens.controlBar })
           .padding({ left: Tokens.spaceM, right: Tokens.spaceM })

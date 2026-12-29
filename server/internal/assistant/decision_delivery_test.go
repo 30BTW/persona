@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -204,18 +206,15 @@ func TestDecisionTextCardDelivery(t *testing.T) {
 			}
 			// Reload through the acceptance book's normal reader, as a restarted service does.
 			if a.Check == "" {
-				s.accept.mu.Lock()
-				var rawSettings map[string]acceptAsk
-				_, _ = database.Setting(ctx, acceptanceKey, &rawSettings)
+				var rawSettings map[string]acceptance.Ask
+				_, _ = database.Setting(ctx, acceptancetest.Key, &rawSettings)
 				persisted := rawSettings[todo.ID]
-				s.accept.asks = nil
-				s.accept.loaded = false
-				s.accept.mu.Unlock()
+				rereadAsks(s)
 				if persisted.Answer == nil {
 					t.Fatalf("persisted ask lost answer_receipt: %+v", persisted)
 				}
 			}
-			restored, ok := s.askCopy(todo.ID)
+			restored, ok := s.accept.Ask(todo.ID)
 			if !ok {
 				t.Fatal("stored ask was lost")
 			}

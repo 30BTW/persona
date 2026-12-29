@@ -62,6 +62,18 @@ class UxInvariantsU6GovernanceTest {
         SecondaryAction.FilePreviewShare,
         SecondaryAction.LinkOpenApp,
         SecondaryAction.LinkShare,
+        SecondaryAction.OverflowTodo,
+        SecondaryAction.TakeOver,
+        SecondaryAction.ContinueTakeover,
+        SecondaryAction.ReviewSession,
+        SecondaryAction.ReviewSessionWith,
+        SecondaryAction.AttachLive,
+        SecondaryAction.SideSessionsMenu,
+        SecondaryAction.ResumeTerminal,
+        SecondaryAction.Peers,
+        SecondaryAction.ForkSession,
+        SecondaryAction.SpaceEditReadme,
+        SecondaryAction.SpaceArchive,
     )
 
     private val nonLegacyDefaultVisible = setOf(

@@ -51,6 +51,7 @@ type usageWindowsState struct {
 	agyCLIProbe        func(context.Context, agyUsageLauncher) (proto.UsageNodeAccount, int)
 	agyACPProbe        func(context.Context, agyUsageLauncher) (proto.UsageNodeAccount, usagequota.AgyIdentity, bool)
 	agyAfterUseProbe   func(context.Context, agyUsageLauncher) proto.UsageNodeAccount
+	agyLocalStatus     func(context.Context, agyUsageOrigin) (usagequota.AgyIdentity, bool)
 	cursorProbe        cursor.UsageProbe // local cursor-agent CLI probe state
 	afterUseOnce       sync.Once
 	afterUse           *orchestrator.AfterUseQueue  // profile after-use queue + due wake state (usagewindows_agy_afteruse.go)
@@ -217,7 +218,7 @@ func (n *Node) refreshUsageWindowsMode(ctx context.Context, mode orchestrator.Re
 			}
 			maps.Copy(st.agyProbes, agyUpdates)
 		}
-		accounts := mergeUsage(st.accounts, found, at)
+		accounts := usagequota.MergeUsage(st.accounts, found, at)
 		if cursorCtx.Err() != nil || cursor.UsageProbeDisabled(n.dir, st.disabledProviders) {
 			st.cursorProbe = cursor.UsageProbe{}
 			accounts = usagequota.WithoutCursorCLIUsage(accounts)
@@ -245,7 +246,7 @@ func (n *Node) usageSnapshot() proto.UsageSnapshot {
 		view := maps.Clone(st.accounts)
 		at := st.at
 		st.mu.Unlock()
-		n.backfillAgyWrapperLaunchers(view)
+		usagequota.BackfillAgyWrapperLaunchers(view, n.cachedLaunchers)
 		n.filterAgyProfileUsage(view)
 		return usagequota.FormatSnapshot(view, at, n.usageNow().UTC())
 	}
@@ -262,7 +263,7 @@ func (n *Node) usageSnapshot() proto.UsageSnapshot {
 	}
 	scanned := false
 	if st.scanGen == gen {
-		st.setAccounts(mergeUsage(st.accounts, found, now), now)
+		st.setAccounts(usagequota.MergeUsage(st.accounts, found, now), now)
 		st.scanRestored = false
 		st.scanGen++
 		scanned = true
@@ -273,12 +274,9 @@ func (n *Node) usageSnapshot() proto.UsageSnapshot {
 	if scanned {
 		n.persistUsageWindows()
 	}
-	n.backfillAgyWrapperLaunchers(view)
+	usagequota.BackfillAgyWrapperLaunchers(view, n.cachedLaunchers)
 	n.filterAgyProfileUsage(view)
 	return usagequota.FormatSnapshot(view, at, n.usageNow().UTC())
-}
-func mergeUsage(kept, found map[string]proto.UsageNodeAccount, now time.Time) map[string]proto.UsageNodeAccount {
-	return usagequota.MergeUsage(kept, found, now)
 }
 
 // runtimeUsageWindows stores a local runtime's subscription snapshot by runtime id and, when known, account key.
@@ -449,7 +447,7 @@ func (n *Node) collectUsageWindowsWithClaudeDirs(now time.Time, homes, claudeDir
 	}
 	for _, home := range n.readableUsageCodexHomes(homes) {
 		if a, ok := codexUsageAccountIn(home, now, pass); ok {
-			source := codexUsageKey(usageRealPath(home))
+			source := usagequota.HashKey(usageRealPath(home))
 			out["codex:"+source] = proto.UsageNodeAccount{UsageAccount: a, SourceKey: source}
 		}
 	}
@@ -457,7 +455,7 @@ func (n *Node) collectUsageWindowsWithClaudeDirs(now time.Time, homes, claudeDir
 	var statusKeys []string
 	for _, p := range files {
 		st, err := os.Stat(p)
-		if err != nil || !st.Mode().IsRegular() || st.Size() > 1<<20 || now.Sub(st.ModTime()) > usageWindowsMaxAge {
+		if err != nil || !st.Mode().IsRegular() || st.Size() > 1<<20 || now.Sub(st.ModTime()) > orchestrator.MaxAge {
 			continue
 		}
 		data, err := os.ReadFile(p)
@@ -525,14 +523,13 @@ func (n *Node) usageCodexHomes() []string {
 	return homes
 }
 
-func codexUsageKey(value string) string { return usagequota.HashKey(value) }
 func codexUsageAccountIn(home string, now time.Time, pass *codexListPass) (proto.UsageAccount, bool) {
 	list, ok := rolloutsIn(home, pass)
 	if !ok {
 		return proto.UsageAccount{}, false
 	}
 	for i, r := range list {
-		if i >= usageWindowsScan || now.Sub(r.mtime) > usageWindowsMaxAge {
+		if i >= usageWindowsScan || now.Sub(r.mtime) > orchestrator.MaxAge {
 			break
 		}
 		if account, ok := orchestrator.CodexRolloutUsageAccount(r.path, now); ok {

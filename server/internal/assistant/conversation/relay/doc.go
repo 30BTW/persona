@@ -6,6 +6,11 @@
 // A message enters a queue by Enqueue, Receiver.EnqueueOnce or EnqueueNoted, which differ in what a failed save leaves and in
 // what is saved with it. Outbox is what a feature still has to say, saved together with the queues its messages wait in.
 //
+// One message of a queue goes in at a time. Pick says which, by what its feature knows of each message and by Attempts, what
+// is remembered of their tries. Begin makes it the head, and Occupancy keeps it there while it is sent, without the lock.
+// Then Retire takes it out, only if it still is what was sent and in one save with what its feature notes of it, or it stays
+// and Attempts knows how long. Take, PutBack, Sift and Join move messages that are not being sent.
+//
 // Two operations move quiet messages, kept for a receiver without waking it, into its queue, and they fail differently:
 //
 //   - Wake, when their time comes. Where quiet messages have rows of their own, the queue is saved first and the rows go
@@ -13,8 +18,8 @@
 //     in the queue and only finishes: a second copy under the same ID could not be told from the first when it leaves.
 //   - Release, when the owner asks for them now. The queue, the rows and their wakes change in one transaction or not at all.
 //
-// The state itself and its lock are still the assistant root's, behind Book (#43445). They come here last, after the
-// other writers have become operations; archguard's TestRelayStateAccess lists who still touches them.
+// Attempts and Occupancy hold what they say. The queues and the lock over all of it are still the assistant root's, behind
+// Book (#43445). They come here after the other writers have become operations; archguard's TestRelayStateAccess lists who still touches them.
 //
 //persona:layer application
 package relay

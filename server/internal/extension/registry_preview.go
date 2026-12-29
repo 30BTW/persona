@@ -53,6 +53,7 @@ type Preview struct {
 	replaces              string    // source declaration pinned at preview
 	previous              *Manifest // immutable consent baseline captured when the preview was staged
 	source                Source
+	official              bool // the market signed this package with an official key
 	marketSpec, marketKey string
 	builtinHandoff        bool
 	marketRebind          bool         // same-version upgrade rebinding a non-market install to a market
@@ -206,14 +207,15 @@ func (r *Registry) PreviewMarket(ctx context.Context, mk *Market, marketID strin
 func MorePermissions(cur *Extension, m *Manifest) bool {
 	was := cur.Full
 	return !cur.Record.Granted.Covers(m.Permissions) || (m.Runtime != nil && was.Runtime == nil) || NodeAdds(was, m) ||
-		len(NewTools(was, m)) > 0 || len(newSecrets(was, m)) > 0 ||
+		len(NewTools(was, m)) > 0 || len(newHostIntegrations(was, m)) > 0 || len(newSecrets(was, m)) > 0 ||
 		slices.ContainsFunc(m.Topics(), func(t string) bool { return !slices.Contains(was.Topics(), t) }) ||
 		slices.ContainsFunc(m.Surfaces(), func(t string) bool { return !slices.Contains(was.Surfaces(), t) }) ||
 		len(quickActionNames(m, was)) > 0 ||
-		len(newChannels(was, m)) > 0 || len(newSendsAsUser(was, m)) > 0 || len(newOutboundSenders(was, m)) > 0 || len(newRepositoryHosts(was, m)) > 0 ||
+		len(newChannels(was, m)) > 0 || len(newSendsAsUser(was, m)) > 0 || len(newOutboundSenders(was, m)) > 0 ||
+		len(newSecretSchemes(was, m)) > 0 || len(newRepositoryHosts(was, m)) > 0 ||
 		len(newDeploymentVerifierScopes(was, m)) > 0 ||
 		len(newLarkTokenKinds(was, m)) > 0 ||
-		len(expandedWebBundles(was, m)) > 0 || len(newWebShells(was, m)) > 0 || len(newAgentSkills(was, m)) > 0 ||
+		len(expandedWebBundles(was, m)) > 0 || len(newWebShells(was, m)) > 0 || len(uploadItems(m, was)) > 0 || len(newAgentSkills(was, m)) > 0 ||
 		len(newMCPTools(was, m)) > 0 || len(newAgentMCPTools(was, m)) > 0 ||
 		len(newSchedules(was, m)) > 0 ||
 		slices.ContainsFunc(m.ContributesTo(), func(t string) bool { return !slices.Contains(was.ContributesTo(), t) })
@@ -281,7 +283,7 @@ func (r *Registry) preview(ctx context.Context, src Source, upgrade string, stag
 func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, renameFrom string, verifiedOfficial bool, stage func(dir string) (string, error), candidates ...*Manifest) (*Preview, error) {
 	upgrade = r.CanonicalID(upgrade)
 	r.expire()
-	pv := &Preview{ID: newID(), source: src, ExpiresAt: r.now().Add(previewFor)}
+	pv := &Preview{ID: newID(), source: src, official: verifiedOfficial, ExpiresAt: r.now().Add(previewFor)}
 	var m *Manifest
 	var err error
 	if src.Kind == "remote" {
@@ -426,8 +428,13 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 		candidates = joint
 	}
 	candidates = previewCandidates(m, candidates)
-	if err := r.conflictsCandidates(m, candidates); err != nil {
+	if err := r.conflictsCandidates(m, candidates, src, verifiedOfficial); err != nil {
 		return fail(err)
+	}
+	if upgrade == "" {
+		if err := exclusiveConflict(r.extensions, m.Without(m.StartsOff(nil, nil))); err != nil {
+			return fail(err)
+		}
 	}
 	if err := r.checkDependencyGraph(candidates...); err != nil {
 		return fail(err)
@@ -549,12 +556,67 @@ func checkProgram(root, at, cmd string) error {
 	return nil
 }
 
-// conflicts says which contribution of m another plugin or the hub has already. Called with r.mu held.
-func (r *Registry) conflicts(m *Manifest) error {
-	return r.conflictsCandidates(m, nil)
+// exclusiveConflict checks the effective contributions after a change. The
+// caller holds the registry lock and supplies the final set for a batch.
+func exclusiveConflict(all map[string]*Extension, candidate *Manifest) error {
+	for point := range candidate.Contributes {
+		if !Points[point].exclusive || len(candidate.Items(point)) == 0 {
+			continue
+		}
+		owners := []string{candidate.ID}
+		for id, p := range all {
+			if id != candidate.ID && p.Record.Enabled && p.Manifest != nil && len(p.Manifest.Items(point)) != 0 {
+				owners = append(owners, id)
+			}
+		}
+		if len(owners) > 1 {
+			slices.Sort(owners)
+			return i18n.Err("extension-status.exclusive_conflict", i18n.Args{"point": point, "ids": strings.Join(owners, ", ")})
+		}
+	}
+	return nil
 }
 
-func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest) error {
+// conflicts says which contribution of m another plugin or the hub has already. Called with r.mu held. Provenance comes
+// from the installed row when the package is an upgrade, settings change or rollback; a new package passes its preview
+// source through conflictsCandidates.
+func (r *Registry) conflicts(m *Manifest) error {
+	source, official := r.provenance(m.ID)
+	return r.conflictsCandidates(m, nil, source, official)
+}
+
+// conflictsBuiltin checks a package compiled into personad, whose provenance is the built-in build.
+func (r *Registry) conflictsBuiltin(m *Manifest) error {
+	return r.conflictsCandidates(m, nil, Source{Kind: SourceBuiltin}, true)
+}
+
+// provenance is the source a conflict check uses for an installed or upgrading extension.
+func (r *Registry) provenance(id string) (Source, bool) {
+	return ProvenanceOf(r.extensions[id])
+}
+
+// ProvenanceOf is the install source and official-signature provenance of an installed extension, for host rules
+// that must tell a verified package from a same-id local one. A package that only names the official market, without its
+// key saved, is not official.
+func ProvenanceOf(p *Extension) (Source, bool) {
+	if p == nil {
+		return Source{}, false
+	}
+	row := p.Record
+	switch row.Source {
+	case SourceBuiltin:
+		return Source{Kind: SourceBuiltin}, true
+	case SourceInstalled:
+		if market := FromMarket(row.Origin); market != "" {
+			return Source{Kind: "market", Path: market}, row.hasOfficialMarketKey()
+		}
+		return Source{Kind: "installed", Path: row.Origin}, false
+	default:
+		return Source{Kind: row.Source}, false
+	}
+}
+
+func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest, source Source, official bool) error {
 	if hold := r.moduleHolds[m.ID]; hold.off || hold.builtin != nil {
 		return ErrIdentity
 	}
@@ -569,9 +631,9 @@ func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest) erro
 	for point, ids := range m.Contributions() {
 		for _, id := range ids {
 			if who, ok := r.reserved[point][id]; ok {
-				// The host-managed implementation owner may carry the declaration for
-				// older managers; extmgr deduplicates it against the host offer.
-				if point != "mcp_tools" || !r.hostManagedTool(m.ID, id) {
+				// The composition's verified successor or host-managed offer may carry the
+				// reserved declaration; extmgr deduplicates the host-managed tool at listing.
+				if !r.hostClaims(m, source, official, point, id) {
 					errs = append(errs, fmt.Errorf("%s 里的 %q 已经是 %s 的", point, id, who))
 				}
 			}
@@ -601,7 +663,7 @@ func (r *Registry) conflictsCandidates(m *Manifest, candidates []*Manifest) erro
 	if err := checkRepositoryHostClash(m, saved(m.ID), held); err != nil {
 		errs = append(errs, err)
 	}
-	errs = append(errs, r.mcpToolFamilyClashes(m)...)
+	errs = append(errs, r.mcpToolFamilyClashes(m, source, official)...)
 	return errors.Join(errs...)
 }
 

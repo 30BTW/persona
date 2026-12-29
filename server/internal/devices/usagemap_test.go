@@ -3,7 +3,6 @@ package devices
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -27,12 +26,8 @@ type usageNode struct {
 
 func usageMachine(t *testing.T, h *Devices, id string, caps []string) (*Machine, *usageNode) {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	h2nR, h2nW := io.Pipe()
-	n2hR, n2hW := io.Pipe()
-	hubSide, nodeSide := rpc.New("h", h2nW), rpc.New("n", n2hW)
 	n := &usageNode{}
-	nodeSide.OnRequest = func(_ context.Context, method string, params json.RawMessage) (any, error) {
+	handle := func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		switch method {
@@ -48,14 +43,7 @@ func usageMachine(t *testing.T, h *Devices, id string, caps []string) (*Machine,
 		}
 		return nil, &rpc.Error{Message: "unknown method " + method}
 	}
-	go func() { _ = hubSide.Serve(ctx, n2hR) }()
-	go func() { _ = nodeSide.Serve(ctx, h2nR) }()
-	t.Cleanup(func() { cancel(); _ = h2nW.Close(); _ = n2hW.Close() })
-	m := newMachine(h, MachineConfig{ID: id, Name: id})
-	m.peer, m.online = hubSide, true
-	m.info = proto.NodeInfo{OS: "darwin", Version: "test", Protocol: nodeproto.Version, Capabilities: caps}
-	h.addEntry(m)
-	return m, n
+	return readTestMachine(t, h, id, caps, "darwin", handle), n
 }
 
 func TestUsageMapPassesThrough(t *testing.T) {
@@ -105,6 +93,8 @@ func TestUsageMapRefusals(t *testing.T) {
 	_, oldN := usageMachine(t, h, "old", slices.DeleteFunc(slices.Clone(nodeproto.Announced), func(c string) bool { return c == nodeproto.MachineStorageUsage }))
 	off, _ := usageMachine(t, h, "off", nodeproto.Announced)
 	off.online = false
+	slow, _ := usageMachine(t, h, "slow", nodeproto.Announced)
+	slow.online, slow.err = false, "context deadline exceeded"
 	mux := h.Handler(http.NotFoundHandler())
 	many := `{"confirm":true,"paths":["` + strings.Repeat(`/a","`, proto.StoragePathsMost) + `/a"]}`
 	huge := `{"confirm":true,"paths":["` + strings.Repeat("x", usageMapBodyMost) + `"]}`
@@ -123,6 +113,7 @@ func TestUsageMapRefusals(t *testing.T) {
 		{"GET", "/api/v1/machines/mac/storage/usage?wait_ms=soon", "", "full", http.StatusBadRequest, "bad_request"},
 		{"GET", "/api/v1/machines/old/storage/usage", "", "full", http.StatusConflict, proto.CodeNodeOutdated},
 		{"POST", "/api/v1/machines/old/storage/trash", `{"paths":["/a"],"confirm":true}`, "full", http.StatusConflict, proto.CodeNodeOutdated},
+		{"GET", "/api/v1/machines/slow/storage/usage", "", "full", http.StatusGatewayTimeout, devicewire.CodeDeadline},
 		{"GET", "/api/v1/machines/off/storage/usage", "", "full", http.StatusServiceUnavailable, devicewire.CodeMachineOffline},
 		{"GET", "/api/v1/machines/mac/storage/usage", "", "answer", http.StatusForbidden, proto.CodeReadOnly},
 		{"POST", "/api/v1/machines/mac/storage/trash", `{"paths":["/a"],"confirm":true}`, "extension", http.StatusForbidden, proto.CodeReadOnly},

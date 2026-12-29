@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -272,8 +274,8 @@ func TestTodosV2ProjectionUnifyTasksSnapshot(t *testing.T) {
 	}
 
 	// Can-wait decisions are visible before and after their urgency SLA.
-	canWaitFresh := &todoAsk{TodoDecisionAsk: assistantwire.TodoDecisionAsk{Outcome: outcomeDecide, Verdict: "Choose option", AskedAt: now.Add(-6 * time.Hour), ForBriefing: true}}
-	canWaitAged := &todoAsk{TodoDecisionAsk: assistantwire.TodoDecisionAsk{Outcome: outcomeDecide, Verdict: "Choose option", AskedAt: now.Add(-30 * time.Hour), ForBriefing: true}}
+	canWaitFresh := &todoAsk{TodoDecisionAsk: assistantwire.TodoDecisionAsk{Outcome: acceptance.OutcomeDecide, Verdict: "Choose option", AskedAt: now.Add(-6 * time.Hour), ForBriefing: true}}
+	canWaitAged := &todoAsk{TodoDecisionAsk: assistantwire.TodoDecisionAsk{Outcome: acceptance.OutcomeDecide, Verdict: "Choose option", AskedAt: now.Add(-30 * time.Hour), ForBriefing: true}}
 	plainTodo := Todo{ID: "todo_cw", Title: "Can wait task", CreatedAt: now.Add(-40 * time.Hour), UpdatedAt: now.Add(-6 * time.Hour)}
 	if rule, _ := snapshotDoneRuleWithConfig(plainTodo, nil, canWaitFresh, nil, nil, now, time.UTC, cfgV2); rule != ruleOwnerDecides {
 		t.Fatalf("todos_v2=true can_wait within 24h SLA must be visible as %q", ruleOwnerDecides)
@@ -300,14 +302,8 @@ func TestTodosV2TasksSnapshotUsesProjectedCanWait(t *testing.T) {
 			Supervision: &Supervision{State: reviewNeedsUser, Supervisor: "conv_main", UpdatedAt: at,
 				Reviews: []TaskReview{{At: at, Verdict: reviewNeedsUser, Reason: "Choose a rollout option"}}}}
 		s.todos.mu.Unlock()
-		s.accept.mu.Lock()
-		if s.accept.asks == nil {
-			s.accept.asks = map[string]*acceptAsk{}
-		}
-		s.accept.loaded = true
-		s.accept.asks[decision.id] = &acceptAsk{AskedAt: at, Conclusion: true, Outcome: outcomeDecide,
-			Reason: "Choose a rollout option", Recommend: "Start with a pilot", ForBriefing: true}
-		s.accept.mu.Unlock()
+		acceptancetest.Put(s.accept, decision.id, acceptance.Ask{AskedAt: at, Conclusion: true, Outcome: acceptance.OutcomeDecide,
+			Reason: "Choose a rollout option", Recommend: "Start with a pilot", ForBriefing: true})
 	}
 	for _, v2 := range []bool{true, false} {
 		setSettings(t, s, func(v *Settings) {

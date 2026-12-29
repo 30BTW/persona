@@ -87,7 +87,7 @@ final class MeetingTranscriptionSettings {
         var saved: (APIClient) async -> Void = { _ in }
         /// The Wi-Fi rule changed: the uplink follows it at once.
         var wifiOnlyChanged: (Bool) -> Void = { _ in }
-        /// The hub's extensions (`GET /api/v1/plugins`), for the contributions that can transcribe (`choices`).
+        /// The hub's extensions (`GET /api/v1/extensions`), for the contributions that can transcribe (`choices`).
         var plugins: (APIClient) async throws -> [HubExtension] = { _ in [] }
         /// The speech service's name as read (`service`): the meeting page's privacy line names it too.
         var serviceRead: (String?) -> Void = { _ in }

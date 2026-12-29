@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 
 const rfbs = vi.hoisted(() => [] as EventTarget[]);
+const layout = vi.hoisted(() => ({ answer: undefined as unknown }));
 vi.mock("@novnc/novnc", () => ({
   default: class extends EventTarget {
     viewOnly = true;
@@ -25,10 +26,12 @@ vi.mock("../../lib/api", async (actual) => {
     ...(await actual<typeof import("../../lib/api")>()),
     api: async (path: string, init?: { json?: unknown }) =>
       path === "/auth/url-sign" ? mockUrlSignResponse(init)
+      : path === "/navigation/placements" ? layout.answer
       : path === "/machines" ? { machines: [{ id: "mac", name: "Mac", online: true }] } : { enabled: true, screen_sharing: true },
   };
 });
 import { ScreenView } from "./ScreenView";
+import { placedEntries } from "../../test/placed-entries";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -88,5 +91,35 @@ describe("ScreenView in the side panel", () => {
     expect(back()).toBeUndefined();
     expect(host.querySelector("header")?.textContent).not.toContain(title);
     expect(host.querySelector("header")?.textContent).not.toBe("");
+  });
+});
+
+describe("the View only / Take control switch", () => {
+  const target = { mid: "mac", token: "tok", embedded: false, name: "Mac", keep: "", unlock: false } as const;
+  const mode = () => host.querySelector(`[role="group"][aria-label="${t("screen-share-screenview.mode_label")}"]`);
+  const connect = async (extra = {}) => {
+    act(() => root.render(<ScreenView target={{ ...target, ...extra }} />));
+    await flush();
+    fire("connect");
+    await flush();
+  };
+  afterEach(() => { layout.answer = undefined; });
+
+  it("stays on a hub without placements and when something else was hidden", async () => {
+    layout.answer = Promise.reject(new Error("not found"));
+    await connect();
+    expect(mode()).not.toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    layout.answer = placedEntries({ "core/conversation.tasks": "hidden" });
+    await connect();
+    expect(mode()).not.toBeNull();
+  });
+
+  it("goes when hidden, and the panel then says the screen is view only", async () => {
+    layout.answer = placedEntries({ "core/devices.screen-share-mode": "hidden" });
+    await connect({ panel: true });
+    expect(mode()).toBeNull();
+    expect(host.querySelector("header")?.textContent).toContain(t("screen-share-screenview.view_only"));
   });
 });

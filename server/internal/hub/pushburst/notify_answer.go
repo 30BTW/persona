@@ -6,6 +6,8 @@ import "github.com/nwverse/persona/server/internal/assistantwire"
 const (
 	DropReasonMuted          = "muted"
 	DropReasonNotifyCooldown = "ln_notify_cooldown_10m"
+	// DropReasonModuleDisabled drops a notification whose module switch is authoritatively off.
+	DropReasonModuleDisabled = "module_disabled"
 )
 
 // notifyOutcome is the transport result that notify.request reports. Reported is represented by a non-nil pointer:

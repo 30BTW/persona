@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -34,15 +33,7 @@ func DefaultRunner(ctx context.Context, m *Machine, script string, timeout time.
 		return "", err
 	}
 	if m == nil || m.IsLocal || isLocalConnection(m.Host, m.Port) {
-		// Put local probes in their own process group so a timeout kills child du/find processes
-		// instead of leaving them running against disk I/O after the shell exits.
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-		cmd.Cancel = func() error {
-			if cmd.Process == nil {
-				return nil
-			}
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
+		prepareLocalProcess(cmd)
 	}
 	cmd.Stdin = strings.NewReader(script)
 	var stdout, stderr bytes.Buffer
@@ -272,8 +263,8 @@ run_du_kb() {
     fi
   fi
 }
-GOCACHE_DIR=$(go env GOCACHE 2>/dev/null || printf '%s' "$HOME/.cache/go-build")
-GOMOD_DIR=$(go env GOMODCACHE 2>/dev/null || printf '%s' "$HOME/go/pkg/mod")
+GOCACHE_DIR=$(GOTOOLCHAIN=local go env GOCACHE 2>/dev/null || printf '%s' "$HOME/.cache/go-build")
+GOMOD_DIR=$(GOTOOLCHAIN=local go env GOMODCACHE 2>/dev/null || printf '%s' "$HOME/go/pkg/mod")
 [ -z "$GOCACHE_DIR" ] && GOCACHE_DIR="$HOME/.cache/go-build"
 [ -z "$GOMOD_DIR" ] && GOMOD_DIR="$HOME/go/pkg/mod"
 case "$GOCACHE_DIR" in "$HOME/.cache/go-build"|"$HOME/Library/Caches/go-build") ;; *) GOCACHE_DIR="" ;; esac

@@ -30,10 +30,19 @@ export function filter(items: Item[], f: Filter): Item[] {
 }
 export const active = (f: Filter) => !!(words(f.keywords).length || words(f.exclude_keywords).length || f.min_score > 0);
 export const oneLine = (s: string) => s.trim().replace(/\s+/g, " ");
+export function displayTitle(item: Item): string {
+  const title = oneLine(item.title);
+  if (title) return title;
+  if (item.type && item.by) return `${item.type} by ${item.by}`;
+  if (item.by) return `Item by ${item.by}`;
+  return `Item ${item.id}`;
+}
 export function clip(s: string, n: number): string {
+  if (n <= 0) return "";
   const chars = Array.from(s); return chars.length <= n ? s : chars.slice(0, n - 1).join("").trimEnd() + "…";
 }
 export function chunks(s: string, n = 1800): string[] {
+  if (n <= 0) return [];
   const chars = Array.from(s), out: string[] = [];
   while (chars.length > n) {
     let cut = n;

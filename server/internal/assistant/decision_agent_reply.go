@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/closeout"
@@ -41,24 +42,9 @@ func (s *Service) hookPromptAllowsDecision(ctx context.Context, r SessionRef, at
 	return owner || !seen, seen
 }
 
-type decisionAgentReply struct {
-	MachineID string    `json:"machine_id"`
-	SessionID string    `json:"session_id"`
-	At        time.Time `json:"at"`
-	ToldAt    time.Time `json:"told_at,omitzero"`
-	Text      string    `json:"text,omitempty"`
-	Handled   bool      `json:"handled,omitempty"`
-	Closeout  string    `json:"closeout,omitempty"`
-	// FromSupervisor marks a reply the owner wrote in a supervisor / direction conversation's
-	// reverse-lookup path, rather than in the task's worker Agent chat. The restart sweep uses it
-	// to rebuild the supervisor-specific routing (an explicit leader destination); records
-	// written before this field existed stay false and keep the legacy no-To route.
-	FromSupervisor bool `json:"from_supervisor,omitempty"`
-}
-
 // priorDecisionReply anchors the scan to the Agent's actual question, within this task's current round.
 // The reviewer can quote it when the card's reason paraphrases it.
-func (s *Service) priorDecisionReply(ctx context.Context, t Todo, question string) *decisionAgentReply {
+func (s *Service) priorDecisionReply(ctx context.Context, t Todo, question string) *acceptance.DecisionAgentReply {
 	ag := lastAgent(t)
 	if ag.SessionID == "" || ag.ReleasedAt != nil || ag.DismissedAt != nil || t.AgentAborted(ag.MachineID, ag.SessionID) {
 		return nil
@@ -96,7 +82,7 @@ func (s *Service) priorDecisionReply(ctx context.Context, t Todo, question strin
 }
 
 // decisionTranscriptReply retains the latest human text from a strictly newer transcript entry.
-func decisionTranscriptReply(items []proto.Item, since time.Time) *decisionAgentReply {
+func decisionTranscriptReply(items []proto.Item, since time.Time) *acceptance.DecisionAgentReply {
 	inputs := transcript.UserInputPositions(items)
 	for i := len(inputs) - 1; i >= 0; i-- {
 		id, _, _ := strings.Cut(inputs[i].ID, "#")
@@ -116,7 +102,7 @@ func decisionTranscriptReply(items []proto.Item, since time.Time) *decisionAgent
 			}
 		}
 		if len(text) > 0 {
-			return &decisionAgentReply{At: at, Text: strings.Join(text, "\n")}
+			return &acceptance.DecisionAgentReply{At: at, Text: strings.Join(text, "\n")}
 		}
 	}
 	return nil
@@ -131,17 +117,17 @@ func (s *Service) decisionReplyTurnEnded(ctx context.Context, t Todo, last proto
 		return false
 	}
 	id := t.ID
-	s.reviewDismissals.actions.acquire(id)
-	defer s.reviewDismissals.actions.release(id)
+	turn := s.accept.BeginTurn(id)
+	defer turn.End()
 	t, ok = s.todoNow(id)
 	if !ok || t.DoneAt != nil || s.activeTodoOf(last.MachineID, last.SessionID) != id {
 		return false
 	}
-	a, ok := s.askCopy(id)
-	if !ok || acceptAskStale(&a, t) {
+	a, ok := s.accept.Ask(id)
+	if !ok || a.Stale(taskFacts(t)) {
 		return false
 	}
-	if findingDropCard(a.Reason, a.Options) {
+	if a.IsFindingDrop() {
 		return false
 	}
 	reply := decisionTranscriptReply(items, a.AskedAt)
@@ -151,7 +137,7 @@ func (s *Service) decisionReplyTurnEnded(ctx context.Context, t Todo, last proto
 	if r := a.AgentReply; r != nil && r.Handled {
 		return r.MachineID == last.MachineID && r.SessionID == last.SessionID && r.At.Equal(reply.At)
 	}
-	if !decisionOpen(&a, t) || acceptAskEnded(&a, t) || !a.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision) {
+	if !a.Open(taskFacts(t)) || a.Ended(taskFacts(t), "") || !a.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision) {
 		return false
 	}
 	if r := triageLatestReview(t.Supervision); r == nil || r.At.After(a.AskedAt) {
@@ -159,22 +145,13 @@ func (s *Service) decisionReplyTurnEnded(ctx context.Context, t Todo, last proto
 	}
 	reply.MachineID, reply.SessionID = last.MachineID, last.SessionID
 	reply.Handled, reply.Closeout = true, clip(block, 3000)
-	a.AgentReply, a.AcceptedAt, a.DueAt = reply, time.Now().UTC(), reply.At
-	b := &s.accept
-	b.mu.Lock()
-	prev := b.asks[id]
-	if prev == nil || !prev.AskedAt.Equal(a.AskedAt) || !prev.AcceptedAt.IsZero() || !prev.RecheckAt.IsZero() {
-		b.mu.Unlock()
-		return false
-	}
-	b.asks[id] = &a
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		b.asks[id] = prev
-		b.mu.Unlock()
+	a, ok, err := s.accept.HandledInChat(ctx, id, a.AskedAt, *reply)
+	if err != nil {
 		s.logf("task %s: save decision handled in Agent chat: %v", id, err)
+	}
+	if !ok {
 		return false
 	}
-	b.mu.Unlock()
 	s.askChanged(ctx) // handled in the Agent chat: no longer held for a briefing
 	s.handBackAgentDecision(ctx, id, a)
 	go func() {
@@ -185,7 +162,7 @@ func (s *Service) decisionReplyTurnEnded(ctx context.Context, t Todo, last proto
 	return true
 }
 
-func (s *Service) handBackAgentDecision(ctx context.Context, id string, a acceptAsk) {
+func (s *Service) handBackAgentDecision(ctx context.Context, id string, a acceptance.Ask) {
 	_, _, err := s.updateSupervision(ctx, id, func(v *Supervision) bool {
 		r := triageLatestReview(v)
 		if v.State != reviewNeedsUser || r == nil || r.At.After(a.AskedAt) || r.Verdict != reviewNeedsUser {
@@ -202,36 +179,23 @@ func (s *Service) handBackAgentDecision(ctx context.Context, id string, a accept
 }
 
 // keepPriorDecisionReply records a resolved round without posting an owner ask, under the caller's action lock.
-func (s *Service) keepPriorDecisionReply(ctx context.Context, t Todo, decision reviewDecision, reply *decisionAgentReply, asked time.Time) (string, error) {
+func (s *Service) keepPriorDecisionReply(ctx context.Context, t Todo, decision reviewDecision, reply *acceptance.DecisionAgentReply, asked time.Time) (string, error) {
 	id := t.ID
 	cur, ok := s.todoNow(id)
 	r := triageLatestReview(cur.Supervision)
-	if !ok || cur.DoneAt != nil || r == nil || !r.At.Equal(asked) || acceptAskStale(&acceptAsk{AskedAt: asked}, cur) {
+	if !ok || cur.DoneAt != nil || r == nil || !r.At.Equal(asked) || (&acceptance.Ask{AskedAt: asked}).Stale(taskFacts(cur)) {
 		return "", fmt.Errorf("the task's review changed while checking the Agent conversation")
 	}
-	b := &s.accept
-	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
-		b.mu.Unlock()
-		return "", errAcceptStore
-	}
-	prev := b.asks[id]
-	a := acceptAsk{Conclusion: true, Outcome: outcomeDecide, Headline: decision.Headline, Reason: decision.Reason,
+	a := acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDecide, Headline: decision.Headline, Reason: decision.Reason,
 		EvidenceDetail: decision.EvidenceDetail, WhyOwner: decision.WhyOwner,
 		Options: decision.Options, OptionLeadsFull: decision.OptionLeadsFull,
 		CostOfWaiting: decision.CostOfWaiting, CostOfWaitingFull: decision.CostOfWaitingFull,
 		Recommend: decision.Recommend, AskedAt: asked, AcceptedAt: asked, NoCard: true,
 		AgentReply: reply}
-	if prev != nil {
-		a.Earlier = lastOf(append(append([]string(nil), prev.Earlier...), prev.Messages...), acceptEarlierMost)
-	}
-	b.asks[id] = &a
-	if err := s.saveAcceptErrLocked(ctx); err != nil {
-		b.asks[id] = prev
-		b.mu.Unlock()
+	a, err := s.accept.KeepHandled(ctx, id, a)
+	if err != nil {
 		return "", err
 	}
-	b.mu.Unlock()
 	s.askChanged(ctx) // the Agent conversation's reply ends any hold for a briefing
 	// A letter typed before the card cannot refer to the card's displayed order.
 	label := matchDecisionOption(reply.Text, decision.Options, false)
@@ -266,12 +230,11 @@ func (s *Service) agentDecisionSpoke(ctx context.Context, r SessionRef, at time.
 	if !ok || t.DoneAt != nil || state != reviewUserCheck && state != reviewNeedsUser {
 		return // input can only answer a round that is already waiting on the owner
 	}
-	s.reviewDismissals.actions.acquire(id)
-	defer s.reviewDismissals.actions.release(id)
+	turn := s.accept.BeginTurn(id)
+	defer turn.End()
 	t, ok = s.todoNow(id)
 	if ok && t.Supervision.state(t) == reviewUserCheck {
-		a, err := s.acceptAskLocked(id)
-		if err != nil || a == nil || !at.After(a.AskedAt) || acceptAskStale(a, t) {
+		if !s.accept.Concerns(ctx, id, at, taskFacts(t)) {
 			return
 		}
 		// The owner is asking the same Agent for more, not passing the verification card.
@@ -290,37 +253,15 @@ func (s *Service) agentDecisionSpoke(ctx context.Context, r SessionRef, at time.
 	if allow, _ := s.hookPromptAllowsDecision(ctx, r, at); text == "" && !allow {
 		return
 	}
-	b := &s.accept
-	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
-		b.mu.Unlock()
+	cp, first, waiting, err := s.accept.Replied(ctx, id, acceptance.DecisionAgentReply{MachineID: r.MachineID, SessionID: r.SessionID, At: at.UTC()}, taskFacts(t))
+	if !waiting {
 		return
 	}
-	a := b.asks[id]
-	if a == nil || !decideAsk(a) || a.AskedAt.IsZero() || !a.AcceptedAt.IsZero() ||
-		!at.After(a.AskedAt) || acceptAskStale(a, t) || acceptAskEnded(a, t) || !a.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision) {
-		b.mu.Unlock()
+	label := exactDecisionOption(text, cp.Options)
+	if !first && label == "" {
 		return
 	}
-	if findingDropCard(a.Reason, a.Options) {
-		b.mu.Unlock()
-		return
-	}
-	label := exactDecisionOption(text, a.Options)
-	if a.AgentReply != nil && label == "" {
-		b.mu.Unlock()
-		return
-	}
-	var err error
-	if a.AgentReply == nil {
-		a.AgentReply = &decisionAgentReply{MachineID: r.MachineID, SessionID: r.SessionID, At: at.UTC()}
-		a.DueAt = at.UTC()
-		// Even a failed write must not let this process take the default. The sweep retries persistence.
-		err = s.saveAcceptErrLocked(ctx)
-	}
-	cp := *a
-	b.mu.Unlock()
-	if err != nil {
+	if err != nil { // the pause holds in this process all the same
 		s.logf("task %s: decision: persist agent reply: %v", id, err)
 	}
 	if label != "" && err == nil {
@@ -359,20 +300,12 @@ func matchDecisionOption(text string, options []DecisionOption, allowLetters boo
 	return ""
 }
 
-func agentDecisionReplyKey(a acceptAsk) string {
-	key := "agent-reply@" + a.AskedAt.UTC().Format(time.RFC3339Nano)
-	if a.AgentReply != nil && a.AgentReply.Handled {
-		key += "/handled"
-	}
-	return key
-}
-
-func (s *Service) signalAgentDecisionReply(id string, a acceptAsk) {
+func (s *Service) signalAgentDecisionReply(id string, a acceptance.Ask) {
 	r := a.AgentReply
 	if r == nil || !r.ToldAt.IsZero() || !r.Handled && !a.AcceptedAt.IsZero() {
 		return
 	}
-	s.signal(superviseSignal{Todo: id, Kind: sigDecisionReply, Key: agentDecisionReplyKey(a),
+	s.signal(superviseSignal{Todo: id, Kind: sigDecisionReply, Key: a.ReplyKey(),
 		At: r.At, Machine: r.MachineID, Session: r.SessionID})
 }
 
@@ -382,12 +315,12 @@ func (s *Service) signalAgentDecisionReply(id string, a acceptAsk) {
 // needs_user escalation to the main conversation and digestTarget's runtime-policy handling).
 // A leader distinct from Main is named explicitly so the reverse-lookup hand-back reaches the
 // direction that raised the card; a main-conversation card keeps the legacy no-To route.
-func (s *Service) signalSupervisorDecisionReply(ctx context.Context, id string, a acceptAsk) {
+func (s *Service) signalSupervisorDecisionReply(ctx context.Context, id string, a acceptance.Ask) {
 	r := a.AgentReply
 	if r == nil || !r.ToldAt.IsZero() || !r.Handled && !a.AcceptedAt.IsZero() {
 		return
 	}
-	g := superviseSignal{Todo: id, Kind: sigDecisionReply, Key: agentDecisionReplyKey(a),
+	g := superviseSignal{Todo: id, Kind: sigDecisionReply, Key: a.ReplyKey(),
 		At: r.At, Machine: r.MachineID, Session: r.SessionID}
 	if t, ok := s.todoNow(id); ok && t.Supervision != nil {
 		lead := t.Supervision.Supervisor
@@ -402,25 +335,7 @@ func (s *Service) signalSupervisorDecisionReply(ctx context.Context, id string, 
 func (s *Service) sweepAgentDecisionReplies() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	b := &s.accept
-	b.mu.Lock()
-	if !s.loadAcceptLocked(ctx) {
-		b.mu.Unlock()
-		return
-	}
-	pending := map[string]acceptAsk{}
-	for id, a := range b.asks {
-		if a.AgentReply != nil && a.AgentReply.ToldAt.IsZero() && (a.AgentReply.Handled || a.AcceptedAt.IsZero()) {
-			pending[id] = *a
-		}
-	}
-	if len(pending) > 0 {
-		if err := s.saveAcceptErrLocked(ctx); err != nil {
-			s.logf("decision: persist pending agent replies: %v", err)
-		}
-	}
-	b.mu.Unlock()
-	for id, a := range pending {
+	for id, a := range s.accept.RepliesUntold(ctx) {
 		if a.AgentReply.Handled {
 			s.handBackAgentDecision(ctx, id, a)
 		} else if a.AgentReply.FromSupervisor {
@@ -435,23 +350,11 @@ func (s *Service) sweepAgentDecisionReplies() {
 }
 
 func (s *Service) agentDecisionRepliesTold(ctx context.Context, signals []superviseSignal) {
-	b := &s.accept
-	b.mu.Lock()
-	defer b.mu.Unlock()
 	for _, g := range signals {
 		if g.Kind != sigDecisionReply {
 			continue
 		}
-		a := b.asks[g.Todo]
-		if a == nil || a.AgentReply == nil || agentDecisionReplyKey(*a) != g.Key || !a.AgentReply.ToldAt.IsZero() {
-			continue
-		}
-		cp := *a.AgentReply
-		cp.ToldAt = time.Now().UTC()
-		prev := a.AgentReply
-		a.AgentReply = &cp
-		if err := s.saveAcceptErrLocked(ctx); err != nil {
-			a.AgentReply = prev
+		if err := s.accept.ReplyTold(ctx, g.Todo, g.Key); err != nil {
 			s.logf("task %s: decision: save supervisor handoff: %v", g.Todo, err)
 		}
 	}

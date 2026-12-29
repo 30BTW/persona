@@ -1,12 +1,15 @@
 package voice
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/coder/websocket"
 
@@ -30,7 +33,7 @@ func TestOutboundCallPromptAndOpening(t *testing.T) {
 		Reason:      "IndexService error rate spiked",
 		Severity:    "P0",
 	}
-	st := &outboundCallState{callRef: pkt.Call, packet: pkt}
+	st := &outboundCallState{packet: pkt}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		out := prompts.RenderVoiceInstructions(prompts.VoiceInstructions{
 			Lang:         string(lang),
@@ -220,27 +223,50 @@ func callReplyUpstream(t *testing.T) *fakeUpstream {
 	})
 }
 
+func answerHeaders(id, opening string) http.Header {
+	b, _ := json.Marshal([]map[string]string{{"call_id": id, "conversation_id": "a1", "purpose": "oncall", "opening_line": opening, "severity": "P0"}})
+	return http.Header{"X-Persona-Answerable-Calls": {base64.RawURLEncoding.EncodeToString(b)}, "X-Persona-Role": {"full"}}
+}
+
+func TestAnswerCallAtFirstStart(t *testing.T) {
+	now := time.Now().UTC()
+	calls := []outboundCallPacket{
+		{Call: "another", Conversation: "a1"},
+		{Call: "picked", Conversation: "a1", AnsweredAt: now.Add(-5 * time.Minute)},
+	}
+	raw, _ := json.Marshal(calls)
+	header := base64.RawURLEncoding.EncodeToString(raw)
+	got, err := answerCall([]string{header}, "picked", "a1", now, i18n.En)
+	if err != nil || got.packet.Call != "picked" {
+		t.Fatalf("exactly five minutes is still eligible: %v, %v", got, err)
+	}
+	for _, tc := range []struct {
+		name    string
+		headers []string
+		session string
+		at      time.Time
+		key     string
+	}{
+		{"missing", nil, "a1", now, "voice-session.call_unverified"},
+		{"malformed", []string{"!"}, "a1", now, "voice-session.call_unverified"},
+		{"duplicate", []string{header, header}, "a1", now, "voice-session.call_unverified"},
+		{"over budget", []string{base64.RawURLEncoding.EncodeToString(append(raw, strings.Repeat(" ", 6144)...))}, "a1", now, "voice-session.call_unverified"},
+		{"expired during handshake", []string{header}, "a1", now.Add(time.Nanosecond), "voice-session.call_expired"},
+		{"wrong target", []string{header}, "a2", now, "voice-session.call_wrong_conversation"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := answerCall(tc.headers, "picked", tc.session, tc.at, i18n.En)
+			if e, ok := err.(*codedError); !ok || e.code != codeCallInvalid || e.msg != i18n.T(i18n.En, tc.key) {
+				t.Fatalf("want call_invalid (%s), got %v", tc.key, err)
+			}
+		})
+	}
+}
+
 func TestOutboundCallRealtimeSessionAndApprovalTiers(t *testing.T) {
 	hub := agentHub(t)
 	hub.sessions["a1"].status = "working"
-	hub.calls = map[string]map[string]any{
-		"call_e2e_1": {
-			"id":              "call_e2e_1",
-			"state":           "answered",
-			"conversation_id": "a1",
-			"title":           "P0 oncall: IndexService",
-			"happening":       "IndexService 5xx error spike",
-			"context_packet": map[string]any{
-				"call_id":           "call_e2e_1",
-				"purpose":           "oncall",
-				"title":             "P0 oncall: IndexService",
-				"opening_line":      "Calling about a P0 oncall notice in IndexService. Error rate spiked.",
-				"reason":            "IndexService 5xx error spike",
-				"severity":          "P0",
-				"fallback_after_ms": 2000,
-			},
-		},
-	}
+	headers := answerHeaders("call_e2e_1", "Calling about a P0 oncall notice in IndexService. Error rate spiked.")
 	up := callReplyUpstream(t)
 	pl := testPlugin(t, liveProvider(up), hub.server(t))
 
@@ -251,7 +277,7 @@ func TestOutboundCallRealtimeSessionAndApprovalTiers(t *testing.T) {
 		"mode":     "call",
 		"call_id":  "call_spoofed",
 		"target":   map[string]any{"machine_id": "m", "session_id": "a1"},
-	})
+	}, headers)
 	badErr := bad.until(ofType("error"))
 	if badErr["code"] != codeCallInvalid || badErr["fatal"] != true {
 		t.Fatalf("expected fatal %s for spoofed call_id, got %v", codeCallInvalid, badErr)
@@ -261,22 +287,14 @@ func TestOutboundCallRealtimeSessionAndApprovalTiers(t *testing.T) {
 	}
 
 	start := map[string]any{
-		"type":     "start",
-		"protocol": 2,
-		"mode":     "call",
-		"call_id":  "call_e2e_1",
-		"target":   map[string]any{"machine_id": "m", "session_id": "a1"},
-		"context_packet": map[string]any{
-			"call_id":           "call_e2e_1",
-			"purpose":           "oncall",
-			"title":             "P0 oncall: IndexService",
-			"opening_line":      "Calling about a P0 oncall notice in IndexService. Error rate spiked.",
-			"reason":            "IndexService 5xx error spike",
-			"severity":          "P0",
-			"fallback_after_ms": 2000,
-		},
+		"type":           "start",
+		"protocol":       2,
+		"mode":           "call",
+		"call_id":        "call_e2e_1",
+		"target":         map[string]any{"machine_id": "m", "session_id": "a1"},
+		"context_packet": map[string]any{"call_id": "forged", "opening_line": "Client supplied text"},
 	}
-	a := dialApp(t, pl, start)
+	a := dialApp(t, pl, start, headers)
 	ready := a.until(ofType("ready"))
 	if ready["call_id"] != "call_e2e_1" {
 		t.Fatalf("ready call_id = %v, want call_e2e_1", ready["call_id"])

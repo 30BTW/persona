@@ -7,7 +7,7 @@ scripts/hooks/merge-pr.sh runs this while holding persona-pr-merge.lock:
 
 It sweeps stale merge-verify-* worktrees whose owner PID is dead (skipping live owners and killing orphan child
 process groups recorded by dead owners), creates a detached temporary worktree at <base>, merges <head> into it
-(with commit signing and signature verification disabled), and verifies what the PR touches with credential
+(with git hooks, commit signing, and signature verification disabled), and verifies what the PR touches with credential
 environment variables stripped (reusing scripts/test/server_test_env.py's isolation rules, POSIX umask 0022,
 isolated HOME/TMPDIR under resolved /tmp or resolved PERSONA_MERGE_VERIFY_TMPDIR, GOWORK=off, GOTOOLCHAIN=local,
 and controlled GOFLAGS):
@@ -89,6 +89,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import go_failure_compare as gfc  # noqa: E402
 
 WINDOWS = os.name == "nt"
+# No git hook runs: a relative core.hooksPath (scripts/hooks) would run the hooks of the tree git works in, the merge's.
+NO_HOOKS = ("-c", "core.hooksPath=" + os.devnull)
 
 SKIP_ENV = "PERSONA_MERGE_SKIP_VERIFY"
 BUILD_TIMEOUT_ENV = "PERSONA_MERGE_VERIFY_BUILD_TIMEOUT"
@@ -532,9 +534,10 @@ def _git_subcommand(args):
 
 def git(cwd, *args, timeout=DEFAULT_GIT_TIMEOUT, check=True):
     subcmd = _git_subcommand(args)
+    cmd = ["git", *NO_HOOKS, "-C", str(cwd), *args]
     try:
         code, stdout, stderr = run_bounded(
-            ["git", "-C", str(cwd), *args],
+            cmd,
             cwd=cwd,
             timeout=timeout,
             label=f"git {subcmd}",
@@ -542,7 +545,7 @@ def git(cwd, *args, timeout=DEFAULT_GIT_TIMEOUT, check=True):
         )
     except TimeoutError:
         raise VerifyError(f"merge verify: git {subcmd} timed out after {timeout:.0f}s") from None
-    result = subprocess.CompletedProcess(["git", "-C", str(cwd), *args], code, stdout, stderr)
+    result = subprocess.CompletedProcess(cmd, code, stdout, stderr)
     if check and code != 0:
         detail = (stderr or stdout).strip()
         raise VerifyError(f"merge verify: git {subcmd} failed: {detail}")

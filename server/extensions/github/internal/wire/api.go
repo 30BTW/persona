@@ -44,8 +44,21 @@ type (
 
 type user struct {
 	Login     string `json:"login"`
-	Type      string `json:"type"` // User | Bot
+	Type      string `json:"type"` // User | Bot | App
 	AvatarURL string `json:"avatar_url"`
+}
+
+// GitHubApp is the structured performed_via_github_app payload GitHub attaches when an issue, comment,
+// or review was created through a GitHub App.
+type GitHubApp struct {
+	ID   int64  `json:"id,omitempty"`
+	Slug string `json:"slug,omitempty"`
+	Name string `json:"name,omitempty"`
+}
+
+// Present reports whether GitHub recorded non-empty app identity fields.
+func (a *GitHubApp) Present() bool {
+	return a != nil && (a.ID != 0 || a.Slug != "" || a.Name != "")
 }
 
 func (u user) String() string {
@@ -58,21 +71,22 @@ func (u user) String() string {
 func (u user) IsBot() bool { return u.Type == "Bot" || strings.HasSuffix(u.Login, "[bot]") }
 
 type issue struct {
-	Number      int                     `json:"number"`
-	Title       string                  `json:"title"`
-	State       string                  `json:"state"`
-	User        User                    `json:"user"`
-	Body        string                  `json:"body"`
-	HTMLURL     string                  `json:"html_url"`
-	RepoURL     string                  `json:"repository_url"`
-	CreatedAt   time.Time               `json:"created_at"`
-	UpdatedAt   time.Time               `json:"updated_at"`
-	ClosedAt    *time.Time              `json:"closed_at"`
-	Comments    int                     `json:"comments"`
-	Draft       bool                    `json:"draft"`
-	Labels      []struct{ Name string } `json:"labels"`
-	Assignees   []User                  `json:"assignees"`
-	PullRequest *struct {
+	Number                int                     `json:"number"`
+	Title                 string                  `json:"title"`
+	State                 string                  `json:"state"`
+	User                  User                    `json:"user"`
+	PerformedViaGitHubApp *GitHubApp              `json:"performed_via_github_app,omitempty"`
+	Body                  string                  `json:"body"`
+	HTMLURL               string                  `json:"html_url"`
+	RepoURL               string                  `json:"repository_url"`
+	CreatedAt             time.Time               `json:"created_at"`
+	UpdatedAt             time.Time               `json:"updated_at"`
+	ClosedAt              *time.Time              `json:"closed_at"`
+	Comments              int                     `json:"comments"`
+	Draft                 bool                    `json:"draft"`
+	Labels                []struct{ Name string } `json:"labels"`
+	Assignees             []User                  `json:"assignees"`
+	PullRequest           *struct {
 		MergedAt *time.Time `json:"merged_at"`
 	} `json:"pull_request"`
 }
@@ -106,9 +120,10 @@ type codeHit struct {
 }
 
 type comment struct {
-	User      User      `json:"user"`
-	Body      string    `json:"body"`
-	CreatedAt time.Time `json:"created_at"`
+	User                  User       `json:"user"`
+	PerformedViaGitHubApp *GitHubApp `json:"performed_via_github_app,omitempty"`
+	Body                  string     `json:"body"`
+	CreatedAt             time.Time  `json:"created_at"`
 	// reviews
 	State       string    `json:"state"`
 	SubmittedAt time.Time `json:"submitted_at"`

@@ -54,6 +54,8 @@ func TestRouteHelperBindsExactTypedRoutes(t *testing.T) {
 		assistantwire.RouteOnboardPresets,
 		assistantwire.RouteOnboardPresetPreview,
 		assistantwire.RouteOnboardPresetApply,
+		assistantwire.RouteOnboardPresetConditionalProbe,
+		assistantwire.RouteOnboardPresetConditionalApply,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("bound routes %q, want %q", got, want)

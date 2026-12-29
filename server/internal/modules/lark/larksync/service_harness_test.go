@@ -162,6 +162,9 @@ func (s *memSyncStore) changeOwner(to larksyncwire.Owner) {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
 	s.tenure = larksyncwire.Tenure{Owner: to, Generation: s.tenureLocked().Generation + 1}
+	if to == larksyncwire.OwnerExtension {
+		s.tenure.Extension = standInID
+	}
 }
 
 func (s *memSyncStore) LarkSyncCursors(_ context.Context, binding string) (map[string]string, error) {
@@ -300,7 +303,7 @@ func (s *memSyncStore) readLocked(to larksyncwire.Saved) error {
 	return to.Seq(s.seq)
 }
 
-func (s *memSyncStore) HandOverLarkSync(_ context.Context, held larksyncwire.Tenure, check larksyncwire.Saved) (larksyncwire.Tenure, error) {
+func (s *memSyncStore) HandOverLarkSync(_ context.Context, held larksyncwire.Tenure, to larksyncwire.SuccessorExtensionID, check larksyncwire.Saved) (larksyncwire.Tenure, error) {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
 	if s.refuses(held) {
@@ -309,7 +312,7 @@ func (s *memSyncStore) HandOverLarkSync(_ context.Context, held larksyncwire.Ten
 	if err := s.readLocked(check); err != nil {
 		return larksyncwire.Tenure{}, err
 	}
-	s.tenure = larksyncwire.Tenure{Owner: larksyncwire.OwnerExtension, Generation: held.Generation + 1}
+	s.tenure = larksyncwire.Tenure{Owner: larksyncwire.OwnerExtension, Generation: held.Generation + 1, Extension: to}
 	return s.tenure, nil
 }
 

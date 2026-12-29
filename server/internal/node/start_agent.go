@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -204,22 +205,18 @@ func (n *Node) startOtherAgent(ctx context.Context, launch host.Launcher, cwd, l
 				continue
 			}
 		}
-		st := sessionState{Pane: pane, Launcher: launcher, Cwd: cwd, Model: model, ModelEffort: effort, StartedAt: time.Now().UTC()}
-		st.ExternalResume = resume != "" && !n.state.ownsLaunch(id)
-		if resume != "" {
-			if previous, ok := n.state.get(id); ok {
-				st.Cwd = keepSpaceCwd(previous.Cwd, st.Cwd)
-			}
-		}
-		id = n.putAgentState(ctx, launch, id, st)
+		id = n.state.startOtherAgent(ctx, id, n.resolveAlias, startPlaceOf(ctx, launch, pane, id), launcher, cwd, model, effort, resume != "")
 		if effort != "" {
 			n.noteModes(id, "", effort)
 		}
 		n.bindPane(pane, id)
 		n.namePersonaTab(ctx, pane, id) // the tab was marked before the session was known (personatab.go)
-		session := n.sessionFor(id, agent)
-		session.Agent = kind
-		n.holdResume(ctx, launch, pane, id, agentLaunch{Agent: kind, Launcher: launcher, ID: id, Model: model, Effort: effort})
+		var session *proto.Session
+		panes.WriteCurrent(id, n.resolveAlias, func(id string) { // this look at the pane may be the scan that names it
+			session = n.sessionFor(id, agent)
+			session.Agent = kind
+			n.holdResume(ctx, launch, pane, id, agentLaunch{Agent: kind, Launcher: launcher, ID: id, Model: model, Effort: effort})
+		})
 		return session, nil
 	}
 }

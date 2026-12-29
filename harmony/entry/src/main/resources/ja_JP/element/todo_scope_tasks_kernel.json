@@ -79,6 +79,7 @@
     { "name": "core_tasks_blocker_search_empty", "value": "一致する進行中のタスクはありません" },
     { "name": "core_tasks_blocker_pr_placeholder", "value": "プルリクエストのリンク" },
     { "name": "core_tasks_blocker_manual_placeholder", "value": "待つこと（例：承認）" },
-    { "name": "core_tasks_blocker_open_tasks_hint", "value": "選んだタスクが完了すると、このタスクが開始されます。" }
+    { "name": "core_tasks_blocker_open_tasks_hint", "value": "選んだタスクが完了すると、このタスクが開始されます。" },
+    { "name": "message_react", "value": "リアクション" }
   ]
 }

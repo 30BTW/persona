@@ -84,3 +84,20 @@ func TestMachineCandidatesNameAndID(t *testing.T) {
 		t.Fatal("no devices should have no candidates")
 	}
 }
+
+func TestConnectionStateRequiresEvidenceOfDisconnection(t *testing.T) {
+	for _, tc := range []struct {
+		device Device
+		want   string
+	}{
+		{Device{StatusTimedOut: true}, "unresponsive"},
+		{Device{Online: true, StatusTimedOut: true}, "unresponsive"},
+		{Device{Reachable: true, StatusTimedOut: true}, "online"},
+		{Device{Online: true}, "online"},
+		{Device{}, "offline"},
+	} {
+		if got := ConnectionState(tc.device); got != tc.want {
+			t.Errorf("ConnectionState(%+v) = %q, want %q", tc.device, got, tc.want)
+		}
+	}
+}

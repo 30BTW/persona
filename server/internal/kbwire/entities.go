@@ -21,8 +21,13 @@ type DayMessage struct {
 	Authored        proto.SentAuthored    `json:"authored,omitempty"`
 	ToneCard        proto.ToneCardID      `json:"tone_card,omitempty"`
 	ToneCardVersion proto.ToneCardVersion `json:"tone_card_version,omitempty"`
-	N               int                   `json:"n"`
-	Text            string                `json:"text"`
+	// AuthorType is the verified author class of the archived record (human, bot, app, agent_on_behalf).
+	// "human" identifies a human account, not necessarily the owner (in shared threads, issues, or PRs it may be
+	// another person). agent_on_behalf is set only when the platform's own sent-as-user ledger recorded the action.
+	// When sent_origin is not "available", owner-account records omit author_type rather than claiming "human". Empty means unknown.
+	AuthorType SourceAuthorType `json:"author_type,omitempty"`
+	N          int              `json:"n"`
+	Text       string           `json:"text"`
 }
 
 // Detail is everything about one entity: its metadata, compressed context, a project's timeline, a chat's latest text.

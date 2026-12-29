@@ -399,6 +399,20 @@ func renderSubjectForm(owner vault.OwnerState, st *pageState, l uiLang) (string,
 	if existing.Kind == vault.Organization {
 		kindVal = string(vault.Organization)
 	}
+	if editing && utf8.RuneCountInString(existing.Title) > wire.StringMost {
+		return title, []wire.Section{{
+			Key:  "subject-edit-too-long",
+			Pane: wire.PaneMain,
+			Link: &wire.SectionLink{Title: l.t("返回归属人", "Back"), Action: wire.Action{ID: "nav:subjects"}},
+			Items: []wire.Component{{
+				Type:     wire.ComponentHeader,
+				Key:      "subject-edit-too-long-head",
+				Title:    l.t("名称超过 2000 字，请使用完整工作台编辑", "Name exceeds declarative editor limit"),
+				Subtitle: l.t("为避免截断已有资料，超过 2000 字的名称请在主导航「个人档案」完整页面中编辑。", "To prevent truncating existing content, edit names longer than 2000 characters in the full Personal Profile page."),
+				Badges:   []wire.Badge{{Text: l.t("已防截断", "Protected"), Tone: wire.ToneCaution}},
+			}},
+		}}
+	}
 
 	var sections []wire.Section
 	if st.Notice != "" {
@@ -601,6 +615,9 @@ func renderRecordForm(svc *vault.Service, request *ext.UIRequest, owner vault.Ow
 	}
 
 	titleVal := existing.Title
+	if existing.AutoTitle {
+		titleVal = ""
+	}
 	keywordsVal := joinKeywords(existing.Alias, existing.Tags)
 	pinnedVal := existing.Pinned
 	subjectVal := existing.SubjectID
@@ -676,10 +693,16 @@ func renderRecordForm(svc *vault.Service, request *ext.UIRequest, owner vault.Ow
 	} else if isTrustedDevice(string(request.ViewerDeviceID)) {
 		// Smart prefills from My Card on create (never overwriting existing or user-entered values).
 		cardName := card.Name
+		if f, ok := cardField(owner, card, "name"); !ok || f.EffectiveSensitivity == vault.L3 {
+			cardName = ""
+		}
 		if utf8.RuneCountInString(cardName) > wire.StringMost {
 			cardName = ""
 		}
 		cardPhone := card.Phone
+		if f, ok := cardField(owner, card, "phone"); !ok || f.EffectiveSensitivity == vault.L3 {
+			cardPhone = ""
+		}
 		if utf8.RuneCountInString(cardPhone) > wire.StringMost {
 			cardPhone = ""
 		}

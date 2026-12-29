@@ -36,7 +36,10 @@ import {
 } from "../views/inbox/inbox-detail-toolbar-placements";
 import {
   projectWebPreviewToolbar,
+  WEB_PREVIEW_COMMENTS,
   WEB_PREVIEW_COPY_LINK,
+  WEB_PREVIEW_OUTLINE,
+  WEB_PREVIEW_RELOAD,
   WEB_PREVIEW_OPEN_TAB,
   WEB_PREVIEW_TOOLBAR_REGION,
 } from "../views/link/web-preview-toolbar-placements";
@@ -287,7 +290,9 @@ describe("Limit-only overflow runtime parity across 10 Web regions", () => {
   it("core/web-and-document-preview.toolbar keeps defaults and spills overflow on limit-only", () => {
     const res = projectWebPreviewToolbar(makeLimitOnly(WEB_PREVIEW_TOOLBAR_REGION, "web:regular", 0), "regular");
     expect(res.pinned).toEqual([]);
-    expect(res.more).toEqual([WEB_PREVIEW_OPEN_TAB, WEB_PREVIEW_COPY_LINK]);
+    expect(res.more).toEqual([
+      WEB_PREVIEW_OPEN_TAB, WEB_PREVIEW_OUTLINE, WEB_PREVIEW_COMMENTS, WEB_PREVIEW_COPY_LINK, WEB_PREVIEW_RELOAD,
+    ]);
     expect(res.hidden.size).toBe(0);
     expect(res.limit).toBe(0);
   });

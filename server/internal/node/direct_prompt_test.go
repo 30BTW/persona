@@ -69,8 +69,8 @@ func TestDirectPromptPrepareTracksTheProfile(t *testing.T) {
 func TestDirectPromptMainBuiltinTools(t *testing.T) {
 	n, _ := testNode(t)
 	cwd := t.TempDir()
-	standard := n.claudeAssistantMCPAndToolsWith("main", cwd, false, "", false)
-	direct := n.claudeAssistantMCPAndToolsWith("main", cwd, false, "", true)
+	standard := n.claudeAssistantMCPAndToolsWith("main", cwd, "", false)
+	direct := n.claudeAssistantMCPAndToolsWith("main", cwd, "", true)
 	if argAfter(direct, "--tools") != directBuiltinTools || argAfter(standard, "--tools") == directBuiltinTools ||
 		!slices.Contains(strings.Split(argAfter(standard, "--tools"), ","), "Bash") {
 		t.Fatalf("--tools standard %q direct %q", argAfter(standard, "--tools"), argAfter(direct, "--tools"))
@@ -80,11 +80,11 @@ func TestDirectPromptMainBuiltinTools(t *testing.T) {
 			t.Errorf("%s differs: %q / %q", flag, argAfter(standard, flag), argAfter(direct, flag))
 		}
 	}
-	if round := n.claudeAssistantMCPAndToolsWith("main", cwd, false, "round", true); argAfter(round, "--tools") != claudeShellBuiltins(runtime.GOOS, roundBuiltinTools) {
+	if round := n.claudeAssistantMCPAndToolsWith("main", cwd, "round", true); argAfter(round, "--tools") != claudeShellBuiltins(runtime.GOOS, roundBuiltinTools) {
 		t.Errorf("a supervision round got %q", argAfter(round, "--tools"))
 	}
 	n.state.put("inbox", sessionState{Origin: originInbox, OriginKnown: true})
-	if inbox := n.claudeAssistantMCPAndToolsWith("inbox", cwd, false, "", true); argAfter(inbox, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantInboxBuiltinTools) {
+	if inbox := n.claudeAssistantMCPAndToolsWith("inbox", cwd, "", true); argAfter(inbox, "--tools") != claudeShellBuiltins(runtime.GOOS, assistantInboxBuiltinTools) {
 		t.Errorf("an Inbox conversation got %q", argAfter(inbox, "--tools"))
 	}
 }
@@ -116,9 +116,9 @@ func TestDirectPromptKeepsBundledSkills(t *testing.T) {
 	}
 }
 
-// claudeAssistantMCPAndToolsWith is claudeAssistantMCPAndToolsFor with the direct prompt profile's built-ins when direct.
-func (n *Node) claudeAssistantMCPAndToolsWith(id, cwd string, legacyMCP bool, toolSet string, direct bool) []string {
-	flags, _ := n.claudeAssistantMCPFlags(id, cwd, legacyMCP, toolSet, n.assistantOrigin(id) == originInbox, n.preparedMCPMounts(cwd), direct)
+// claudeAssistantMCPAndToolsWith is claudeAssistantMCPAndTools with the direct prompt profile's built-ins when direct.
+func (n *Node) claudeAssistantMCPAndToolsWith(id, cwd string, toolSet string, direct bool) []string {
+	flags, _ := n.claudeAssistantMCPFlags(id, cwd, toolSet, n.assistantOrigin(id) == originInbox, n.preparedMCPMounts(cwd), direct)
 	return flags
 }
 

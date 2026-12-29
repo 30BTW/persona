@@ -1,7 +1,10 @@
 package persona.feature.chat
 
 import persona.core.moduleapi.ConversationMenuSlots
+import persona.core.moduleapi.SecondaryAction
+import persona.core.moduleapi.SecondaryPlacementRegion
 import persona.core.moduleapi.asMenuActions
+import persona.core.moduleapi.rememberSecondaryPlacement
 import persona.core.designsystem.dense
 import persona.core.designsystem.text
 import androidx.annotation.StringRes
@@ -36,6 +39,7 @@ import persona.core.domain.sort.SessionRename
 import persona.core.domain.sort.SideRollup
 import persona.core.domain.sort.childRollup
 import persona.core.domain.sort.canAttach
+import persona.core.domain.sort.canTakeover
 import persona.core.domain.sort.canClose
 import persona.core.domain.sort.canInterrupt
 import persona.core.domain.sort.isBackgroundOnly
@@ -213,6 +217,7 @@ internal fun ChatHeader(
         if (m < 60) stringResource(R.string.chat_chrome_worked_minutes, m) else stringResource(R.string.chat_chrome_worked_hours, m / 60, m % 60)
     }
     val header = currentConversationShell().header
+    val overflow = rememberSecondaryPlacement(SecondaryPlacementRegion.HeaderOverflow)
     val sidesShown = sideRollup.count > 0 && onOpenSide != null
     val subagentsShown = subagentRollup != null && session?.assistant != true
     val swarmPresent = (swarmProbe as? SwarmProbeState.Present)?.takeIf { onOpenSwarmBoard != null }
@@ -238,6 +243,11 @@ internal fun ChatHeader(
         })
         if (session?.assistant == true && topicsBadge.shown) {
             put(HeaderAction.Topics, JAction(stringResource(HeaderAction.Topics.label), HeaderAction.Topics.icon, onClick = openOverview))
+        }
+        onGit?.let { put(HeaderAction.Git, JAction(gitLabel, onClick = it)) }
+        onBackgroundTasks?.let {
+            put(HeaderAction.BackgroundTasks, JAction(stringResource(HeaderAction.BackgroundTasks.label),
+                HeaderAction.BackgroundTasks.icon, onClick = it))
         }
     }
     val pinned = header.pinned(
@@ -326,7 +336,7 @@ internal fun ChatHeader(
     val developerActions = chatDeveloperActions(session, readOnly, copy, onDetails)
     if (menu) ChatActionsSheet(title = stringResource(R.string.chat_chrome_actions_title), onDismiss = { menu = false }, actions = buildList {
         more(HeaderAction.Share)?.let(::add)
-        session?.todo?.let { todo ->
+        if (overflow.shown(SecondaryAction.OverflowTodo)) session?.todo?.let { todo ->
             add(JAction(stringResource(R.string.chat_chrome_todo, todo.title), PhIcons.ListChecks) { onOpenTodo?.invoke(todo.id) })
         }
         // iOS's first item after the to-do: the terminal comes up over the chat.
@@ -334,7 +344,7 @@ internal fun ChatHeader(
             add(JAction(stringResource(HeaderAction.Terminal.label), HeaderAction.Terminal.icon, onClick = onTerminal))
         }
         // Resume in Terminal (#5565): offered for a stopped Agent; disabled with why where its computer has no terminal engine.
-        when (terminalResume(session, machine)) {
+        if (overflow.shown(SecondaryAction.ResumeTerminal)) when (terminalResume(session, machine)) {
             TerminalResume.Available -> onResumeInTerminal?.let {
                 add(JAction(stringResource(R.string.chat_chrome_resume_in_terminal), PersonaIcons.run, onClick = it))
             }
@@ -352,28 +362,37 @@ internal fun ChatHeader(
             TerminalResume.Hidden -> Unit
         }
         if (session != null && takeover != null && !session.archived) {
-            addAll(codexTakeoverMenuActions(session, takeover, enabled = online && machine?.online != false))
+            val takeoverActions = codexTakeoverMenuActions(session, takeover, enabled = online && machine?.online != false)
+            val takeoverBound = buildList {
+                if (session.canTakeover && takeoverActions.isNotEmpty()) add(SecondaryAction.TakeOver to takeoverActions.first())
+                val continueIndex = if (session.canTakeover) 1 else 0
+                if (continueIndex < takeoverActions.size) add(SecondaryAction.ContinueTakeover to takeoverActions[continueIndex])
+            }
+            addAll(overflow.menu(takeoverBound))
         }
         more(HeaderAction.Find)?.let(::add)
         more(HeaderAction.Files)?.let(::add)
-        onGit?.let { add(JAction(gitLabel, onClick = it)) }
-        onBackgroundTasks?.let { add(JAction(stringResource(R.string.chat_background_title), PersonaIcons.backgroundTasks, onClick = it)) }
+        more(HeaderAction.Git)?.let(::add)
+        more(HeaderAction.BackgroundTasks)?.let(::add)
         more(HeaderAction.Overview)?.let(::add)
         more(HeaderAction.Topics)?.let(::add)
-        addAll(sessionReviewMenuActions(
+        val reviewActions = sessionReviewMenuActions(
             session = session, controller = reviewController, pendingInteractions = pendingInteractions,
             online = online && machine?.online != false, onNotice = { state.notice = it }, onOpenPicker = { reviewPickerOpen = true },
-        ))
+        )
+        addAll(overflow.menu(reviewActions.mapIndexed { index, action ->
+            (if (index == 0) SecondaryAction.ReviewSession else SecondaryAction.ReviewSessionWith) to action
+        }))
         // A Codex app-server thread the phone may join live (iOS "Join live"); joined, it can answer its approvals.
-        session?.takeIf { it.canAttach }?.let { target ->
+        if (overflow.shown(SecondaryAction.AttachLive)) session?.takeIf { it.canAttach }?.let { target ->
             add(JAction(stringResource(R.string.chat_chrome_attach), PhIcons.PlugsConnected, enabled = canAct) { state.run(target, ChatAction.Attach) })
         }
-        add(JAction(pluralStringResource(R.plurals.chat_chrome_peers, peers.size, peers.size), PersonaIcons.agents, enabled = session != null) { dialog = "peers" })
-        if (sideRollup.count > 0 && onOpenSide != null) add(JAction(stringResource(R.string.chat_side_sessions_count, sideRollup.count),
+        if (overflow.shown(SecondaryAction.Peers)) add(JAction(pluralStringResource(R.plurals.chat_chrome_peers, peers.size, peers.size), PersonaIcons.agents, enabled = session != null) { dialog = "peers" })
+        if (overflow.shown(SecondaryAction.SideSessionsMenu) && sideRollup.count > 0 && onOpenSide != null) add(JAction(stringResource(R.string.chat_side_sessions_count, sideRollup.count),
             PersonaIcons.sideSessions, subtitle = if (sideRollup.needsYou) stringResource(R.string.chat_side_sessions_needs_you) else null) {
             dialog = "sides"
         })
-        if (onForkSession != null && session != null && !session.unlisted) {
+        if (overflow.shown(SecondaryAction.ForkSession) && onForkSession != null && session != null && !session.unlisted) {
             val turnRunning = session.agentState == AgentState.Working || session.agentState == AgentState.NeedsYou
             add(JAction(
                 stringResource(R.string.chat_menu_fork),

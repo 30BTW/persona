@@ -200,13 +200,17 @@ func (c *connector) methods(manifest wire.Manifest) ext.Methods {
 			return wire.ConnectorDescribeResult{Action: wire.ConnectorAction{Name: p.Name, Visible: visible, Format: "markdown"}, Summary: summary}, nil
 		}),
 		"actions.do": ext.Method(func(ctx context.Context, p wire.ConnectorDoParams) (wire.ConnectorCallResult, error) {
-			return actions.do(p.RequestID, func() (wire.ConnectorCallResult, error) { return c.post(ctx, p.Name, p.Args) })
+			return actions.doContext(ctx, p.RequestID, actionFingerprint(p.Name, p.Args), func() (wire.ConnectorCallResult, error) {
+				return c.post(ctx, p.Name, p.Args)
+			})
 		}),
 		"recall.can": ext.Method(func(_ context.Context, p wire.ConnectorRecallCanParams) (wire.ConnectorRecallCanResult, error) {
 			return wire.ConnectorRecallCanResult{Can: gh.CanRecall(p.Action) && c.canWrite(c.current())}, nil
 		}),
 		"recall.do": ext.Method(func(ctx context.Context, p wire.ConnectorRecallDoParams) (wire.ConnectorRecallDoResult, error) {
-			return recalls.do(p.RequestID, func() (wire.ConnectorRecallDoResult, error) { return c.recall(ctx, p) })
+			return recalls.doContextKeep(ctx, p.RequestID, recallFingerprint(p.Action, p.MessageRef, p.Target), func() (wire.ConnectorRecallDoResult, error) {
+				return c.recall(ctx, p)
+			}, cacheRecallResult)
 		}),
 	}
 }

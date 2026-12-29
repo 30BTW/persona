@@ -216,7 +216,7 @@ func TestStoreDoesNotFollowDanglingLinks(t *testing.T) {
 	store := openStore(t, dir, keyHex)
 	path := filepath.Join(dir, "vault.pv")
 	if err := os.Symlink("missing", path); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlinks are not available in this environment: %v", err)
 	}
 	_, err := Open(dir, keyHex)
 	requireError(t, err, ErrCorruptedVault, keyHex)

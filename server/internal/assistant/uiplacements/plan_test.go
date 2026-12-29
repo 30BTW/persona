@@ -1,6 +1,7 @@
 package uiplacements_test
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -1809,4 +1810,116 @@ func TestDecidePlanAdoptedLegacyFoldExecutesBeforeTimelineChanges(t *testing.T) 
 			}
 		}
 	})
+}
+
+// TestBindingAloneKeepsTheReleasedPlace covers every combination the rule reads: what the clients released, what the
+// recommendation says and what is already stored.
+func TestBindingAloneKeepsTheReleasedPlace(t *testing.T) {
+	const region, id = "core/message.more", "core/message.send-to-parent"
+	owner := domaintest.Ok(t, uiplacements.ParseOwner("hub_public", "hub", "mgr"))
+	rev, fresh := domaintest.Ok(t, uiplacements.ParseRevision("rev-1")), domaintest.Ok(t, uiplacements.ParseRevision("rev-2"))
+	digest := domaintest.Ok(t, uiplacements.ParseDigest("rec-1"))
+	web := domaintest.Ok(t, uiplacements.ParseHost("web"))
+	var style uiplacements.Style
+	var noChoices uiplacements.Choices
+	var empty uiplacements.Sheet
+	visibility := func(raw string) opt.Option[uiplacements.Visibility] {
+		if raw == "" {
+			return opt.None[uiplacements.Visibility]()
+		}
+		return opt.Some(uiplacements.ParseVisibility(raw))
+	}
+	recommend := func(vis string) uiplacements.Recommendation {
+		return uiplacements.NewRecommendation(digest, mustSheet(t, mustBucket(t, "global", region, []uiplacements.Entry{boundEntry(t, id, vis, "g1", "web")}, nil, style)), noChoices)
+	}
+	release := func(scope, vis string) uiplacements.ReleasedCatalog {
+		target := domaintest.Ok(t, uiplacements.NewReleasedTarget(uiplacements.NewLocation(uiplacements.ParseScope(scope), mustKey(t, region)),
+			opt.None[uiplacements.Label](), domaintest.Ok(t, uiplacements.ParseCountRule("none"))))
+		return domaintest.Ok(t, uiplacements.RestoreReleasedCatalog([]uiplacements.ReleasedRegion{
+			domaintest.Ok(t, uiplacements.RestoreReleasedRegion(target, style, []uiplacements.ReleasedEntry{mustReleasedEntry(t, id, vis)})),
+		}))
+	}
+	for _, tc := range []struct {
+		name, scope                              string
+		releasedAt, released, recommended, saved string
+		stored, resolved                         string
+	}{
+		{"shipped visible", "web:regular", "web:regular", "pinned", "hidden", "", "", "pinned"},
+		{"shipped in More", "web:regular", "web:regular", "more", "hidden", "", "", "more"},
+		{"shared scope", "global", "web:regular", "pinned", "hidden", "", "", "pinned"},
+		{"shipped hidden", "web:regular", "web:regular", "hidden", "hidden", "", "hidden", "hidden"},
+		{"recommended visible", "web:regular", "web:regular", "pinned", "more", "", "more", "more"},
+		{"another width ships it", "web:regular", "web:compact", "pinned", "hidden", "", "hidden", ""},
+		{"a client outside the binding ships it", "global", "android:regular", "pinned", "hidden", "", "hidden", ""},
+		{"already stored", "web:regular", "web:regular", "pinned", "hidden", "more", "more", "more"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := empty
+			if tc.saved != "" {
+				base = mustSheet(t, mustBucket(t, tc.scope, region, []uiplacements.Entry{unboundEntry(t, id, tc.saved)}, nil, style))
+			}
+			released := release(tc.releasedAt, tc.released)
+			rec := recommend(tc.recommended).WithReleased(released)
+			target := uiplacements.NewTarget(uiplacements.NewLocation(uiplacements.ParseScope(tc.scope), mustKey(t, region)), opt.Some(mustKey(t, id)))
+			adopt := uiplacements.NewAdoption(rev, digest, []uiplacements.Confirmation{uiplacements.NewConfirmation(target, uiplacements.ParseLeaf("binding"))})
+			next := domaintest.Ok(t, uiplacements.Decide(uiplacements.NewLayout(owner, rev, base, empty), rec, uiplacements.NewBatch(owner, rev, []uiplacements.Command{adopt}), fresh))
+
+			var got layoutSnapshot
+			next.Accept(&got)
+			want := layoutSnapshot{}
+			uiplacements.NewLayout(owner, fresh, mustSheet(t, mustBucket(t, tc.scope, region, []uiplacements.Entry{boundEntry(t, id, tc.stored, "g1", "web")}, nil, style)), empty).Accept(&want)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("stored %+v, want %+v", got, want)
+			}
+			if tc.resolved == "" {
+				return
+			}
+			var shown captureResolvedVisibility
+			domaintest.Ok(t, uiplacements.Resolve(next, rec, released, web)).Accept(&shown)
+			if shown.visibility != visibility(tc.resolved) {
+				t.Fatalf("resolves to %v, want %q", shown.visibility, tc.resolved)
+			}
+		})
+	}
+
+	// The plan leaves a control at its released place alone, and speaks up once the recommendation is about something else
+	// or the person had confirmed the visibility themselves.
+	input := uiplacements.NewPlanInput(uiplacements.ParseScope("web:regular"), uiplacements.NewRecommendationSource(), uiplacements.NewPlanView().WithEntryPresentation(), opt.None[uiplacements.TimelinePosition]())
+	for _, tc := range []struct{ name, stored, recommended, offered string }{
+		{"bound only, still recommended hidden", "", "hidden", ""},
+		{"bound only, now recommended in More", "", "more", "more"},
+		{"confirmed visible, now recommended hidden", "pinned", "hidden", "hidden"},
+		{"confirmed hidden, now recommended visible", "hidden", "pinned", "pinned"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			layout := uiplacements.NewLayout(owner, rev, mustSheet(t, mustBucket(t, "web:regular", region, []uiplacements.Entry{boundEntry(t, id, tc.stored, "g1", "web")}, nil, style)), empty)
+			plan := readPlan(domaintest.Ok(t, uiplacements.ProjectPlan(layout, recommend(tc.recommended), release("web:regular", "pinned"), input)))
+			change, found := plan.find(t, region+":"+id+":visibility")
+			if found != (tc.offered != "") || found && (change.target.vis != visibility(tc.offered) || change.state != uiplacements.PlanStateUpdate()) {
+				t.Fatalf("offered %+v (%v), want %q", change, found, tc.offered)
+			}
+		})
+	}
+}
+
+type captureResolvedVisibility struct {
+	visibility opt.Option[uiplacements.Visibility]
+}
+
+func (c *captureResolvedVisibility) VisitResolvedBucket(bucket uiplacements.ResolvedBucket) {
+	bucket.Accept(c)
+}
+func (c *captureResolvedVisibility) VisitResolvedTarget(uiplacements.Scope, uiplacements.Key, opt.Option[uiplacements.Label], uiplacements.CountRule) {
+}
+func (c *captureResolvedVisibility) VisitResolvedStyle(opt.Option[uiplacements.Limit], opt.Option[uiplacements.Label]) {
+}
+func (c *captureResolvedVisibility) VisitResolvedIndent(opt.Option[uiplacements.HeadingUnits], opt.Option[uiplacements.RowUnits], uiplacements.IndentAnchor) {
+}
+func (c *captureResolvedVisibility) VisitResolvedEntryItem(entry uiplacements.ResolvedEntry) {
+	entry.Accept(c)
+}
+func (c *captureResolvedVisibility) VisitResolvedEntry(uiplacements.Key, uiplacements.ResolvedSource) {
+}
+func (c *captureResolvedVisibility) VisitResolvedPresentation(visibility opt.Option[uiplacements.Visibility], _ opt.Option[uiplacements.Slot], _ opt.Option[uiplacements.EntryVariant]) {
+	c.visibility = visibility
 }

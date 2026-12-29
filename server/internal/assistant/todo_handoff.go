@@ -92,8 +92,8 @@ func (s *Service) handoffOwnerWait(t Todo) bool {
 	if t.Supervision.Waits != nil || t.Supervision.State == reviewNeedsUser {
 		return true
 	}
-	a, ok := s.askCopy(t.ID)
-	return ok && !a.AskedAt.IsZero() && a.AcceptedAt.IsZero() && !acceptAskStale(&a, t) && !acceptAskEnded(&a, t)
+	a, ok := s.accept.Ask(t.ID)
+	return ok && !a.AskedAt.IsZero() && a.AcceptedAt.IsZero() && !a.Stale(taskFacts(t)) && !a.Ended(taskFacts(t), "")
 }
 
 func (s *Service) prepareTaskHandoff(ctx context.Context, self, machine, session string, req taskHandoffRequest) (*preparedHandoff, error) {

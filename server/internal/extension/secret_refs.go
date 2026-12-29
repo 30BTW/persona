@@ -2,6 +2,7 @@ package extension
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -67,6 +68,9 @@ func (r *Registry) ReferenceHolders(schemes []string) []string {
 	defer r.mu.Unlock()
 	var out []string
 	for id, held := range r.refSchemes {
+		if r.extensions[id] == nil {
+			continue
+		}
 		for _, s := range held {
 			if slices.Contains(schemes, s) {
 				out = append(out, id)
@@ -76,6 +80,65 @@ func (r *Registry) ReferenceHolders(schemes []string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// refreshReferences refreshes r.refSchemes for id from persisted or dev secrets so ReferenceHolders and
+// DependencyOrder stay accurate immediately after Load and after secret mutations without waiting for a Secrets read.
+func (r *Registry) refreshReferences(ctx context.Context, id string) {
+	r.mu.Lock()
+	id = r.canonicalID(id)
+	p := snapshotExtension(r.extensions[id])
+	dev, isDev := r.devSecrets[id]
+	if isDev {
+		dev = maps.Clone(dev)
+	}
+	r.mu.Unlock()
+	if p == nil || p.PendingSpeechPermission() || !p.SpeechAllowed() {
+		r.noteReferences(id, nil)
+		return
+	}
+	allowed := activeSecretNames(p, p.Record.Config)
+	if len(allowed) == 0 {
+		r.noteReferences(id, nil)
+		return
+	}
+	if isDev {
+		out := make(map[string]string, len(dev))
+		for name, value := range dev {
+			if allowed[name] {
+				out[name] = value
+			}
+		}
+		r.noteReferences(id, out)
+		return
+	}
+	if r.store == nil || r.seal == nil || p.Record.MemoryOnlyBuiltin() {
+		r.noteReferences(id, nil)
+		return
+	}
+	sealed, err := r.store.ExtensionSecrets(ctx, p.Record.StorageKey())
+	if err != nil {
+		return
+	}
+	out := make(map[string]string, len(sealed))
+	for name, s := range sealed {
+		if !allowed[name] {
+			continue
+		}
+		if plain, err := r.seal.Open(s); err == nil {
+			out[name] = plain
+		}
+	}
+	r.noteReferences(id, out)
+}
+
+func (r *Registry) refreshAllReferences(ctx context.Context) {
+	r.mu.Lock()
+	ids := slices.Sorted(maps.Keys(r.extensions))
+	r.mu.Unlock()
+	for _, id := range ids {
+		r.refreshReferences(ctx, id)
+	}
 }
 
 // SecretReference is one of an extension's secrets that holds a reference, as its provider lists it.

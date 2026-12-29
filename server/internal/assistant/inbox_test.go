@@ -178,7 +178,7 @@ func TestInboxKeptAcrossRestarts(t *testing.T) {
 	h.Service.inbox.look().Items()[it.ID] = it
 	h.Service.inbox.Release()
 	h.Service.saveInbox(ctx, []*InboxItem{it})
-	if _, _, err := h.Service.addMute(ctx, InboxMute{Source: "example", Tag: "repo", Value: "x", Name: "x"}); err != nil {
+	if _, _, err := h.Service.inbox.AddMute(ctx, InboxMute{Source: "example", Tag: "repo", Value: "x", Name: "x"}); err != nil {
 		t.Fatal(err)
 	}
 

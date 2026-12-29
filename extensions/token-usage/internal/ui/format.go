@@ -7,6 +7,28 @@ import (
 	"strconv"
 )
 
+// satAddInt64 adds two signed 64-bit counts, clamping at the range instead of wrapping.
+func satAddInt64(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	if b < 0 && a < math.MinInt64-b {
+		return math.MinInt64
+	}
+	return a + b
+}
+
+// satAddInt adds two signed counts, clamping at the int range instead of wrapping.
+func satAddInt(a, b int) int {
+	if b > 0 && a > math.MaxInt-b {
+		return math.MaxInt
+	}
+	if b < 0 && a < math.MinInt-b {
+		return math.MinInt
+	}
+	return a + b
+}
+
 // formatTokens follows spec/fixtures/token-count. Counts below 1,000 stay as is.
 // A count that rounds to 1,000 of a unit steps up to the next unit (999,500 is 1M).
 func formatTokens(n int64) string {

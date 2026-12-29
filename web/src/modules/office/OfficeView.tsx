@@ -55,6 +55,7 @@ export function OfficeView({ mid, cwd, file, onDownload }: ModuleFilePreviewProp
   const state = scopedState.key === loadKey ? scopedState.value : loadingState();
 
   useEffect(() => {
+    try { performance.mark("persona.office.start"); } catch {}
     const ac = new AbortController();
     const requestOwner = owner;
     const isCurrent = () => !ac.signal.aborted && credentialOwner() === requestOwner;
@@ -109,9 +110,15 @@ export function OfficeView({ mid, cwd, file, onDownload }: ModuleFilePreviewProp
     return () => ac.abort();
   }, [mid, cwd, file, ext, want, fileKey, loadKey, owner]);
 
+  useEffect(() => {
+    if (state.kind === "preview" || state.kind === "rendered" || state.kind === "pdf") {
+      try { performance.mark("persona.office.ready"); } catch {}
+    }
+  }, [state.kind, loadKey]);
+
   const bar = (left: React.ReactNode, right?: React.ReactNode) => (
     <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-line px-3 py-1 text-submeta whitespace-nowrap text-ink-3 tabular-nums">
-      <span className="min-w-0 flex-1 truncate">{left}</span>
+      <span elementtiming="persona-office-bar" className="min-w-0 flex-1 truncate">{left}</span>
       {right}
     </div>
   );

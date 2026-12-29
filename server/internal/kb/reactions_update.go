@@ -559,7 +559,7 @@ func (e *Engine) updateMessageReactions(src Source, sc SourceChat, cut time.Time
 				if updatedReceiptLines == nil {
 					updatedReceiptLines = make(map[string]messageReceiptLine)
 				}
-				updatedReceiptLines[mid] = messageReceiptLine{Hash: receiptBodyHash(newMS[0].text[6:]), Mine: lr.Mine}
+				updatedReceiptLines[mid] = messageReceiptLine{Hash: receiptBodyHash(newMS[0].text[6:]), Mine: lr.Mine, AuthorType: lr.AuthorType}
 				if !ledgerLoaded {
 					ledger, hasLedger, lerr = s.readLedgerView(id)
 					ledgerLoaded = true

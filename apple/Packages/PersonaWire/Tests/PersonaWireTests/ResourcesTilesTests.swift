@@ -78,6 +78,16 @@ import Testing
 
     // MARK: - Computers counts
 
+    @Test func timeoutIsNeitherBusyNorOffline() {
+        let summary = ResourcesFleetSummary.compute([
+            ResourcesFleetMachine(id: "slow", name: "Slow", online: false, timedOut: true),
+            ResourcesFleetMachine(id: "away", name: "Away", online: false),
+        ])
+        #expect(summary.offlineCount == 1)
+        #expect(summary.timeoutCount == 1)
+        #expect(summary.busyCount == 0)
+    }
+
     @Test func fleetCountsBusyAndOfflineFromTheExceptions() {
         let summary = ResourcesFleetSummary(online: 3, total: 5, cpuPercent: 50, cores: 40, memPercent: 60,
                                             memUsed: 6, memTotal: 10, exceptions: [

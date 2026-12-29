@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/runtimebusy"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -29,6 +30,9 @@ func violation(key string, args i18n.Args) Violation { return Violation{key: key
 // would leave less than one session budget.
 const MemoryReserveKey = "assistant-tasks.admission_memory_reserve"
 
+// MemoryTotalKey refuses a heavy start when the computer's physical total memory is below the configured minimum.
+const MemoryTotalKey = "assistant-tasks.admission_memory_total"
+
 // HostMemoryKey refuses a start when a fresh optional host/parent memory sample is below its threshold.
 const HostMemoryKey = "assistant-tasks.admission_host_memory"
 
@@ -37,6 +41,11 @@ type MemoryPolicy struct {
 	floor         int64
 	reserved      int64
 	perSession    int64
+	workload      string
+	override      *int64
+	ledger        int64
+	claims        int
+	adaptive      assistantwire.AdaptivePlacementConfig
 	hardReserve   bool
 	hostBlocked   bool
 	hostAvailable int64
@@ -56,11 +65,46 @@ func NewMemoryPolicy(floor int64, workload string, override *int64, ledger int64
 	}
 	heavy := reading.HeavyReservedBytes()
 	return MemoryPolicy{floor: floor, perSession: perSession,
+		workload:      workload,
+		override:      override,
+		ledger:        ledger,
+		claims:        claims,
 		hardReserve:   (override != nil && *override > 0) || heavy > 0,
 		reserved:      saturatingAdd(ReservedMemory(ledger, claims, perSession), heavy),
 		hostBlocked:   reading.HostBlocked(),
 		hostAvailable: reading.HostAvailableBytes(), hostThreshold: reading.HostThresholdBytes(),
 		external: reading}
+}
+
+// WithAdaptivePlacement enables opt-in adaptive heavy safety headroom and optional total-memory floor
+// checks. Disabled placement or non-heavy workloads return p unchanged.
+func (p MemoryPolicy) WithAdaptivePlacement(cfg assistantwire.AdaptivePlacementConfig) MemoryPolicy {
+	if !cfg.Enabled || !isHeavyWorkload(p.workload) {
+		return p
+	}
+	p.adaptive = cfg
+	p.hardReserve = true
+	return p
+}
+
+// HeavyTotalMemoryViolation returns a MemoryTotalKey violation when opt-in adaptive placement sets a
+// positive heavy_min_total_bytes floor for a heavy workload and memTotal is strictly below it.
+func HeavyTotalMemoryViolation(memTotal int64, workload string, cfg assistantwire.AdaptivePlacementConfig) *Violation {
+	if !cfg.Enabled || !isHeavyWorkload(workload) || cfg.HeavyMinTotalBytes <= 0 {
+		return nil
+	}
+	if memTotal >= cfg.HeavyMinTotalBytes {
+		return nil
+	}
+	v := violation(MemoryTotalKey, i18n.Args{
+		"total": admissionline.HumanBytes(max(memTotal, 0)),
+		"limit": admissionline.HumanBytes(cfg.HeavyMinTotalBytes),
+	})
+	return &v
+}
+
+func (p MemoryPolicy) totalMemoryViolation(memTotal int64) *Violation {
+	return HeavyTotalMemoryViolation(memTotal, p.workload, p.adaptive)
 }
 
 // ExternalReading is the single snapshot policy this decision resolved for the hard and dynamic lines.
@@ -86,6 +130,10 @@ func (p MemoryPolicy) Slots(available int64) int {
 }
 
 func (p MemoryPolicy) reserveViolation(available int64) *Violation {
+	return p.reserveViolationFor(available, 0)
+}
+
+func (p MemoryPolicy) reserveViolationFor(available, memTotal int64) *Violation {
 	if p.hostBlocked {
 		v := violation(HostMemoryKey, i18n.Args{
 			"available": admissionline.HumanBytes(p.hostAvailable),
@@ -93,14 +141,23 @@ func (p MemoryPolicy) reserveViolation(available int64) *Violation {
 		})
 		return &v
 	}
-	if !p.hardReserve || available < p.floor || p.Slots(available) > 0 {
+	if !p.hardReserve || available < p.floor {
+		return nil
+	}
+	perSession := p.perSession
+	reserved := p.reserved
+	if p.adaptive.Enabled && isHeavyWorkload(p.workload) {
+		perSession = AdaptiveHeavyBudget(memTotal, p.override, p.adaptive)
+		reserved = saturatingAdd(ReservedMemory(p.ledger, p.claims, perSession), p.external.HeavyReservedBytes())
+	}
+	if MemorySlots(available, p.floor, reserved, perSession) > 0 {
 		return nil
 	}
 	v := violation(MemoryReserveKey, i18n.Args{
 		"available": admissionline.HumanBytes(available),
 		"limit":     admissionline.HumanBytes(p.floor),
-		"reserved":  admissionline.HumanBytes(p.reserved),
-		"budget":    admissionline.HumanBytes(p.perSession),
+		"reserved":  admissionline.HumanBytes(reserved),
+		"budget":    admissionline.HumanBytes(perSession),
 	})
 	return &v
 }
@@ -113,12 +170,17 @@ func (p MemoryPolicy) reserveViolation(available int64) *Violation {
 func CoreViolations(f ResourceFacts, minMemory int64, maxProcs int, loadPerCore, maxSwap float64,
 	claims, working int, hasWorking bool, memory ...MemoryPolicy) []Violation {
 	var out []Violation
+	if len(memory) > 0 {
+		if v := memory[0].totalMemoryViolation(f.memTotal); v != nil {
+			out = append(out, *v)
+		}
+	}
 	if f.available < minMemory {
 		out = append(out, violation("assistant-tasks.admission_memory", i18n.Args{
 			"available": admissionline.HumanBytes(f.available), "limit": admissionline.HumanBytes(minMemory)}))
 	}
 	if len(memory) > 0 {
-		if v := memory[0].reserveViolation(f.available); v != nil {
+		if v := memory[0].reserveViolationFor(f.available, f.memTotal); v != nil {
 			out = append(out, *v)
 		}
 	}

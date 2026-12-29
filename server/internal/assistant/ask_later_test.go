@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -25,53 +26,39 @@ const askLaterBody = "**Rollout draft**\n\nPilot one region."
 
 var askLaterWithBody = strings.Replace(askLaterWithContext, `"header":`, `"body":"**Rollout draft**\n\nPilot one region.","body_format":"markdown","header":`, 1)
 
+func checkAskMessages(t *testing.T, e *askTodoEnv, count int, want string) {
+	t.Helper()
+	got := e.told("c1x1x1")
+	failSupervisionIf(t, len(got) != count || want != "" && !strings.Contains(got[0], want), "got %q, want %d messages containing %q", got, count, want)
+}
+
 // With wait false the card keeps its usual expiry and sends exactly one answer back to the conversation (#4928).
 func TestAskUserNoWaitReturnsAtOnceAndTheAnswerComesAsAMessage(t *testing.T) {
 	e := newAskTodoEnv(t, nil)
 	ix, text := e.askLater(askLaterArgs)
-	for _, want := range []string{ix.ID, "did not wait", "new message", "end this turn"} {
-		if !strings.Contains(text, want) {
-			t.Errorf("tool result lacks %q: %q", want, text)
-		}
-	}
+	mustContain(t, "tool result", text, ix.ID, "did not wait", "new message", "end this turn")
 	if ix.ToolName != "ask_user" || ix.Kind != proto.IxQuestion || !ix.CanCancel || !ix.NoHandBack || !ix.Resumable || len(ix.Questions) != 1 ||
 		ix.SessionID != "c1x1x1" || ix.SessionTitle != "Release chat" {
 		t.Fatalf("card %+v", ix)
 	}
-	if wait := ix.ExpiresAt.Sub(ix.CreatedAt); wait != askUserWait {
-		t.Errorf("the card waits %v, want %v as a waiting ask_user's", wait, askUserWait)
-	}
-	if got := e.told("c1x1x1"); len(got) != 0 {
-		t.Fatalf("told before any answer: %q", got)
-	}
+	wait := ix.ExpiresAt.Sub(ix.CreatedAt)
+	failSupervisionIf(t, wait != askUserWait, "the card waits %v, want %v as a waiting ask_user's", wait, askUserWait)
+	checkAskMessages(t, e, 0, "")
 	e.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)
 	got := e.told("c1x1x1")
-	if len(got) != 1 {
-		t.Fatalf("%d messages to the conversation, want 1: %q", len(got), got)
-	}
+	failSupervisionIf(t, len(got) != 1, "%d messages to the conversation, want 1: %q", len(got), got)
 	src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: got[0]})
-	if src == nil || src.Kind != proto.SourceNotice || !src.OwnerSubscribed || src.OwnerQuoted {
-		t.Fatalf("owner answer lost its provenance in the transcript: %+v", src)
-	}
+	failSupervisionIf(t, src == nil || src.Kind != proto.SourceNotice || !src.OwnerSubscribed || src.OwnerQuoted, "owner answer lost its provenance in the transcript: %+v", src)
 	when := ix.CreatedAt.In(e.s.location(context.Background())).Format("01-02 15:04")
-	for _, want := range []string{when, "Merge the release PR now? → Wait", "wait: false"} {
-		if !strings.Contains(got[0], want) {
-			t.Errorf("message lacks %q:\n%s", want, got[0])
-		}
-	}
-	if qs := e.s.pendingQuestions(); len(qs) != 0 {
-		t.Fatalf("the question is still out: %+v", qs)
-	}
+	mustContain(t, "answer", got[0], when, "Merge the release PR now? → Wait", "wait: false")
+	failSupervisionIf(t, len(e.s.pendingQuestions()) != 0, "the question is still out")
 	var re *rpc.Error
 	if err := e.end(ix.ID, `{"answers":{"Merge the release PR now?":"Merge (Recommended)"}}`); !errors.As(err, &re) || re.Code != assistantwire.CodeGone {
 		t.Fatalf("a second answer: %v, want gone", err)
 	}
-	if got := e.told("c1x1x1"); len(got) != 1 {
-		t.Fatalf("a second answer was sent too: %q", got)
-	}
-	if list := e.askTodos(); len(list) != 0 {
-		t.Fatalf("an answered question made a to-do: %+v", list)
-	}
+	checkAskMessages(t, e, 1, "")
+	list := e.askTodos()
+	failSupervisionIf(t, len(list) != 0, "an answered question made a to-do: %+v", list)
 }
 
 func TestAskUserWaitTrueStillHoldsTheTurn(t *testing.T) {
@@ -100,12 +87,8 @@ func TestAskUserWaitTrueStillHoldsTheTurn(t *testing.T) {
 		t.Errorf("waiting card is resumable or its evidence is missing or duplicated: %+v", ix)
 	}
 	e.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)
-	if text := <-done; !strings.Contains(text, "The user answered") {
-		t.Fatalf("tool result %q", text)
-	}
-	if got := e.told("c1x1x1"); len(got) != 0 {
-		t.Fatalf("a waiting question's answer was sent as a message too: %q", got)
-	}
+	mustContain(t, "tool result", <-done, "The user answered")
+	checkAskMessages(t, e, 0, "")
 }
 
 // An answer that comes while the conversation is on a turn waits in its queue and goes when the turn ends.
@@ -115,21 +98,15 @@ func TestAskUserNoWaitAnswerQueuesBehindARunningTurn(t *testing.T) {
 	e.sessions("server", proto.Session{SessionID: "m1", Assistant: true, Status: proto.StatusIdle},
 		proto.Session{SessionID: "c1x1x1", Title: "Release chat", Assistant: true, Status: proto.StatusWorking})
 	e.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)
-	if got := e.told("c1x1x1"); len(got) != 0 {
-		t.Fatalf("sent into a running turn: %q", got)
-	}
+	checkAskMessages(t, e, 0, "")
 	if n := e.s.queuedFor("c1x1x1"); n != 1 {
 		t.Fatalf("%d queued, want 1", n)
 	}
-	if qs := e.s.pendingQuestions(); len(qs) != 0 {
-		t.Fatalf("the question is still out while its answer waits in the queue: %+v", qs)
-	}
+	failSupervisionIf(t, len(e.s.pendingQuestions()) != 0, "the question is still out while its answer waits in the queue")
 	e.sessions("server", proto.Session{SessionID: "m1", Assistant: true, Status: proto.StatusIdle},
 		proto.Session{SessionID: "c1x1x1", Title: "Release chat", Assistant: true, Status: proto.StatusIdle})
 	waitFor(t, "the answer delivered", func() bool { return len(e.told("c1x1x1")) == 1 })
-	if got := e.told("c1x1x1"); !strings.Contains(got[0], "→ Wait") {
-		t.Fatalf("delivered %q", got)
-	}
+	checkAskMessages(t, e, 1, "→ Wait")
 }
 
 // A card closed without an answer (dismissed, or cancelled with its close button) is told once, as closed, and makes
@@ -145,12 +122,8 @@ func TestAskUserNoWaitClosedCardIsToldOnce(t *testing.T) {
 			e.mustEnd(ix.ID, c.answer)
 			_ = e.end(ix.ID, c.answer) // handed over again: gone
 			got := e.told("c1x1x1")
-			if len(got) != 1 {
-				t.Fatalf("%d messages, want 1: %q", len(got), got)
-			}
-			if !strings.Contains(got[0], "Merge the release PR now?") || !strings.Contains(got[0], "没有得到回答") || strings.Contains(got[0], "→") {
-				t.Fatalf("message:\n%s", got[0])
-			}
+			failSupervisionIf(t, len(got) != 1, "%d messages, want 1: %q", len(got), got)
+			failSupervisionIf(t, !strings.Contains(got[0], "Merge the release PR now?") || !strings.Contains(got[0], "没有得到回答") || strings.Contains(got[0], "→"), "message:\n%s", got[0])
 			if src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: got[0]}); src != nil && src.OwnerSubscribed {
 				t.Fatalf("unanswered close marked as owner-visible: %+v", src)
 			}
@@ -166,13 +139,9 @@ func TestAskUserNoWaitExpiredCardBecomesATodoAndSaysSo(t *testing.T) {
 	ix, _ := e.askLater(askLaterWithContext)
 	e.mustEnd(ix.ID, `{"dismiss":true,"reason":"`+proto.DismissedExpired+`"}`)
 	todo := e.onlyAskTodo()
-	if todo.ID != askTodoID(ix) || todo.Title != "Merge the release PR now?" || !strings.Contains(todo.Notes, "Canary covers one region.") {
-		t.Fatalf("to-do %+v", todo)
-	}
+	failSupervisionIf(t, todo.ID != askTodoID(ix) || todo.Title != "Merge the release PR now?" || !strings.Contains(todo.Notes, "Canary covers one region."), "to-do %+v", todo)
 	got := e.told("c1x1x1")
-	if len(got) != 1 || !strings.Contains(got[0], todo.ID) || !strings.Contains(got[0], "Merge the release PR now?") {
-		t.Fatalf("told %q", got)
-	}
+	failSupervisionIf(t, len(got) != 1 || !strings.Contains(got[0], todo.ID) || !strings.Contains(got[0], "Merge the release PR now?"), "told %q", got)
 	if src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: got[0]}); src != nil && src.OwnerSubscribed {
 		t.Fatalf("expiry marked as owner-visible: %+v", src)
 	}
@@ -185,16 +154,11 @@ func TestAskUserNoWaitCardStaysWhenTheUserWritesInTheChat(t *testing.T) {
 	e := newAskTodoEnv(t, nil)
 	ix, _ := e.askLater(askLaterArgs)
 	e.s.UserSpoke(context.Background(), SessionRef{MachineID: "server", SessionID: "c1x1x1"})
-	if qs := e.s.pendingQuestions(); len(qs) != 1 || qs[0].ID != ix.ID {
-		t.Fatalf("the question was taken back: %+v", qs)
-	}
-	if got := e.told("c1x1x1"); len(got) != 0 {
-		t.Fatalf("told %q", got)
-	}
+	qs := e.s.pendingQuestions()
+	failSupervisionIf(t, len(qs) != 1 || qs[0].ID != ix.ID, "the question was taken back: %+v", qs)
+	checkAskMessages(t, e, 0, "")
 	e.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)
-	if got := e.told("c1x1x1"); len(got) != 1 || !strings.Contains(got[0], "→ Wait") {
-		t.Fatalf("told %q", got)
-	}
+	checkAskMessages(t, e, 1, "→ Wait")
 }
 
 // With several questions, the message lists each answer given and says the others got none.
@@ -204,9 +168,7 @@ func TestAskUserNoWaitSaysWhichQuestionsGotNoAnswer(t *testing.T) {
 		`{"question":"Tag it?","recommend":"Yes","options":[{"label":"Yes"},{"label":"No"}]}]}`)
 	e.mustEnd(ix.ID, `{"answers":{"Tag it?":"No"}}`)
 	got := e.told("c1x1x1")
-	if len(got) != 1 || !strings.Contains(got[0], "Tag it? → No") || strings.Contains(got[0], "Merge? →") || !strings.Contains(got[0], "没有答") {
-		t.Fatalf("told %q", got)
-	}
+	failSupervisionIf(t, len(got) != 1 || !strings.Contains(got[0], "Tag it? → No") || strings.Contains(got[0], "Merge? →") || !strings.Contains(got[0], "没有答"), "told %q", got)
 }
 
 // A manager restart does not lose a no-wait question: the next manager reads it back from the assistant's settings,
@@ -225,21 +187,13 @@ func TestAskUserNoWaitSurvivesAManagerRestart(t *testing.T) {
 		}
 		again := newAskTodoEnv(t, st)
 		qs := again.s.pendingQuestions()
-		if len(qs) != 1 || qs[0].ID != ix.ID || !qs[0].Resumable || !qs[0].ExpiresAt.Equal(ix.ExpiresAt) || len(qs[0].Questions) != 1 {
-			t.Fatalf("the restarted manager reports %+v, want card %s back", qs, ix.ID)
-		}
+		failSupervisionIf(t, len(qs) != 1 || qs[0].ID != ix.ID || !qs[0].Resumable || !qs[0].ExpiresAt.Equal(ix.ExpiresAt) || len(qs[0].Questions) != 1, "the restarted manager reports %+v, want card %s back", qs, ix.ID)
 		q := qs[0].Questions[0]
-		if q.Question != "Merge the release PR now?" || !strings.HasPrefix(q.Body, askLaterBody) || q.BodyFormat != "markdown" {
-			t.Fatalf("restored question = %+v", q)
-		}
+		failSupervisionIf(t, q.Question != "Merge the release PR now?" || !strings.HasPrefix(q.Body, askLaterBody) || q.BodyFormat != "markdown", "restored question = %+v", q)
 		view, _, err := wire.ParseContextView(qs[0].ContextView)
-		if err != nil || view.Fallback != "Canary covers one region." {
-			t.Fatalf("restored context_view = %s, %v", qs[0].ContextView, err)
-		}
+		failSupervisionIf(t, err != nil || view.Fallback != "Canary covers one region.", "restored context_view = %s, %v", qs[0].ContextView, err)
 		again.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)
-		if got := again.told("c1x1x1"); len(got) != 1 || !strings.Contains(got[0], "Merge the release PR now? → Wait") {
-			t.Fatalf("told %q", got)
-		}
+		checkAskMessages(t, again, 1, "Merge the release PR now? → Wait")
 		if qs := newAskTodoEnv(t, st).s.pendingQuestions(); len(qs) != 0 {
 			t.Fatalf("an answered question is back after another restart: %+v", qs)
 		}
@@ -264,9 +218,7 @@ func TestAskUserNoWaitExpiredAcrossARestartIsResolved(t *testing.T) {
 	}
 	again.mustEnd(ix.ID, `{"dismiss":true}`)
 	todo := again.onlyAskTodo()
-	if got := again.told("c1x1x1"); len(got) != 1 || !strings.Contains(got[0], todo.ID) {
-		t.Fatalf("told %q, want one message naming %s", got, todo.ID)
-	}
+	checkAskMessages(t, again, 1, todo.ID)
 }
 
 // An end that cannot be told (the conversation is gone and there is no main one) is not lost: the question stays out,
@@ -320,14 +272,8 @@ func TestAskUserNoWaitCardOnTheQueueIsAnsweredFromAnywhere(t *testing.T) {
 	a := newAskRig(t)
 	// The rig's hub reaches no node, so the message waits in the conversation's queue: queued is what waits there.
 	queued := func(s *Service) string {
-		b := &s.relays
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if !s.relayLocked(context.Background()) {
-			return ""
-		}
 		var out []string
-		for _, m := range b.st.Queue["s1"] {
+		for _, m := range queuedRelays(s, "s1") {
 			if m.Tool == askAnswerTool {
 				out = append(out, m.Text)
 			}
@@ -339,12 +285,9 @@ func TestAskUserNoWaitCardOnTheQueueIsAnsweredFromAnywhere(t *testing.T) {
 		t.Fatalf("history status %q, want pending", status)
 	}
 	a.s.NodeDetached("mac")
-	if _, up := a.s.pendingIx(ix.ID); !up {
-		t.Fatal("the node's connection ending took the card down")
-	}
-	if err := a.s.resolve(ix.ID, proto.Resolution{Answers: map[string]string{"Push it to beta?": "Yes"}}); err != nil {
-		t.Fatal(err)
-	}
+	_, up := a.s.pendingIx(ix.ID)
+	failSupervisionIf(t, !up, "the node's connection ending took the card down")
+	requireSupervisionOK(t, a.s.resolve(ix.ID, proto.Resolution{Answers: map[string]string{"Push it to beta?": "Yes"}}))
 	waitFor(t, "the answer on its way to the conversation", func() bool { return strings.Contains(queued(a.s), "Push it to beta? → Yes") })
 	waitFor(t, "the question gone", func() bool { return len(a.s.pendingQuestions()) == 0 })
 	if n := strings.Count(queued(a.s), "Push it to beta? → Yes"); n != 1 {
@@ -358,9 +301,7 @@ func TestAskUserNoWaitCardOnTheQueueIsAnsweredFromAnywhere(t *testing.T) {
 	next.fleet.interactions = map[string]*pending{}
 	next.publish(context.Background())
 	waitFor(t, "the card back on the new manager's queue", func() bool { _, up := next.pendingIx(ix.ID); return up })
-	if err := next.resolve(ix.ID, proto.Resolution{Answers: map[string]string{"Push it to beta?": "No"}}); err != nil {
-		t.Fatal(err)
-	}
+	requireSupervisionOK(t, next.resolve(ix.ID, proto.Resolution{Answers: map[string]string{"Push it to beta?": "No"}}))
 	waitFor(t, "the second answer on its way", func() bool { return strings.Contains(queued(next), "Push it to beta? → No") })
 }
 
@@ -382,12 +323,9 @@ func TestAskUserNoWaitCardIsClaimedBackAfterARestart(t *testing.T) {
 		defer next.fleet.mu.Unlock()
 		return p.orphaned == nil
 	})
-	if _, up := next.pendingIx(ix.ID); !up {
-		t.Fatal("the card is gone though its question claimed it")
-	}
-	if err := next.resolve(ix.ID, proto.Resolution{Answers: map[string]string{"Push it to beta?": "Yes"}}); err != nil {
-		t.Fatal(err)
-	}
+	_, up := next.pendingIx(ix.ID)
+	failSupervisionIf(t, !up, "the card is gone though its question claimed it")
+	requireSupervisionOK(t, next.resolve(ix.ID, proto.Resolution{Answers: map[string]string{"Push it to beta?": "Yes"}}))
 	waitFor(t, "the question gone once its answer went", func() bool { return len(next.pendingQuestions()) == 0 })
 }
 
@@ -400,4 +338,65 @@ func TestGoldenAskLater(t *testing.T) {
 	golden(t, "ask_later.answered", e.s.renderAskLater(ctx, ix, proto.Resolution{Answers: map[string]string{"Merge the release PR now?": "Merge", "Tag it?": "No"}}))
 	golden(t, "ask_later.answered_in_part", e.s.renderAskLater(ctx, ix, proto.Resolution{Answers: map[string]string{"Tag it?": "No"}}))
 	golden(t, "ask_later.closed", e.s.renderAskLater(ctx, ix, proto.Resolution{Dismiss: true}))
+}
+
+func refuseAssistantAnswer(context.Context, DeviceCall) error {
+	return &rpc.Error{Code: assistantwire.CodeAssistantStartFailed, Data: json.RawMessage(`{"reason":"origin_attestation_unavailable","delivered":"none"}`)}
+}
+
+func TestAskAnswerAgentDelivery(t *testing.T) {
+	e := &askTodoEnv{&threadEnv{todoEnv: newTodoEnv(t, nil)}}
+	c := proto.Session{SessionID: "c1x1x1", Agent: "codex", Cwd: "/code/app", Status: proto.StatusIdle}
+	e.sessions("server", c)
+	e.f.beforeNodeCall(DeviceAssistantSend, refuseAssistantAnswer)
+	ix, _ := e.askLater(askLaterArgs)
+	e.mustEnd(ix.ID, `{"answers":{"Merge the release PR now?":"Wait"}}`)
+	got := sendOnces(e.f)
+	failSupervisionIf(t, len(got) != 1 || e.s.queuedFor(c.SessionID) != 0, "session sends = %d, queued = %d", len(got), e.s.queuedFor(c.SessionID))
+	p := got[0]
+	text, _ := p["text"].(string)
+	src := prompts.ItemSource(proto.Item{Role: "user", Kind: proto.KindText, Text: text})
+	failSupervisionIf(t, p["session_id"] != c.SessionID || p["client_msg_id"] == nil || p["origin_known"] == true || !strings.Contains(text, "→ Wait") || src == nil || !src.OwnerSubscribed, "wrong answer envelope: %v", p)
+}
+
+func TestAskAnswerAgentRestart(t *testing.T) {
+	t.Run("delivered", func(t *testing.T) { checkAgentAnswer(t, "", false, 1) })
+	t.Run("unconfirmed", func(t *testing.T) { checkAgentAnswer(t, assistantwire.CodeChannelSendInDoubt, false, 2) })
+	t.Run("stopped", func(t *testing.T) { checkAgentAnswer(t, proto.CodeAgentStopped, false, 1) })
+	t.Run("stopped approval", func(t *testing.T) { checkAgentAnswer(t, proto.CodeAgentStopped, true, 1) })
+}
+
+func checkAgentAnswer(t *testing.T, code string, approval bool, want int) {
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	c := reviewWorker(proto.StatusIdle)
+	msg := relayMsg{Tool: askAnswerTool, From: "question", Text: "answer", Owner: true, OnceID: "saved-answer", At: time.Now().UTC().Add(-48 * time.Hour)}
+	if approval {
+		msg.From, msg.Owner = approvalResultFrom+"watch", false
+		msg.ApprovalResultMarker = prompts.ApprovalResultMarker("watch", "approved", "approval", "park_watch")
+	}
+	requireSupervisionOK(t, st.PutSetting(t.Context(), relayKey, relayState{Queue: map[string][]relayMsg{c.SessionID: {msg}}}))
+	s, f, todo := newSupervisedServiceOn(t, st)
+	f.setSessions(c.MachineID, c)
+	f.beforeNodeCall(DeviceAssistantSend, refuseAssistantAnswer)
+	if code != "" {
+		f.answerNode(DeviceSessionSendOnce, func(string, json.RawMessage) (any, error) { return nil, &rpc.Error{Code: code} })
+	}
+	park := func() error { _, err := reviewErr(s, todo.ID, waitingPark()); return err }
+	settled := func() bool {
+		return s.taskAgentSettledIn(todo, []proto.Session{c}, c) && !sessionBlocksResumed(t.Context(), s, c, time.Now())
+	}
+	failSupervisionIf(t, s.queuedFor(c.SessionID) != 1 || settled() || park() == nil, "pending answer did not block settlement and parking")
+	drainRelayTest(t, s, c)
+	for look := 1; code == assistantwire.CodeChannelSendInDoubt && look < relayLookLimit; look++ {
+		advanceRelayLook(t, s, c.SessionID, look)
+		drainRelayTest(t, s, c)
+	}
+	got := sendOnces(f)
+	failSupervisionIf(t, len(got) != want || got[0]["client_msg_id"] != msg.OnceID || got[want-1]["client_msg_id"] != msg.OnceID, "unexpected delivery attempts: %v", got)
+	ready, parked := settled(), park()
+	failSupervisionIf(t, s.queuedFor(c.SessionID) != 0 || !ready || parked != nil, "queued=%d, settled=%t, park=%v", s.queuedFor(c.SessionID), ready, parked)
+	var saved relayState
+	_, err := st.Setting(t.Context(), relayKey, &saved)
+	requireSupervisionOK(t, err)
+	failSupervisionIf(t, len(saved.Queue[c.SessionID]) != 0, "answer survived retirement")
 }

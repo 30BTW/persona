@@ -74,16 +74,32 @@ func normalizeRects(doc map[string]any) map[string]any {
 	return out
 }
 
-var rectsNameKeys = map[string]bool{"id": true, "label": true, "name": true}
 var rectsSkipSections = map[string]bool{"expressions": true, "idle": true, "listen": true}
+var rectsEyePartPathRe = regexp.MustCompile(`(?:^|\.)eyes(?:\[\d+\])?$`)
+var rectsVariantPathRe = regexp.MustCompile(`^variants\[\d+\]$`)
+
+// rectsMetadataKey reports whether key at path is a document label rather
+// than a file reference. Only the known metadata positions are excluded: a
+// state, shape or overlay named "name", "id" or "label" still names a file.
+func rectsMetadataKey(path, key string) bool {
+	switch key {
+	case "id", "label":
+		return path == "" || rectsVariantPathRe.MatchString(path)
+	case "name":
+		return rectsEyePartPathRe.MatchString(path)
+	}
+	return false
+}
 
 // rectsRefs yields (field path, string) for every string that can name a
-// file in a rects document (labels, ids and names excluded).
+// file in a rects document. Labels, ids and eye-part names are excluded, and
+// so are extension keys ("_" or "x-"), which the importer ignores.
 func rectsRefs(doc any, path string, yield func(field, value string)) {
 	switch d := doc.(type) {
 	case map[string]any:
 		for k, v := range d {
-			if !strings.HasPrefix(k, "?") && (rectsNameKeys[k] || (path == "" && rectsSkipSections[k])) {
+			if strings.HasPrefix(k, "?") || strings.HasPrefix(k, "_") || strings.HasPrefix(k, "x-") ||
+				rectsMetadataKey(path, k) || (path == "" && rectsSkipSections[k]) {
 				continue
 			}
 			child := k
@@ -95,6 +111,37 @@ func rectsRefs(doc any, path string, yield func(field, value string)) {
 	case []any:
 		for i, v := range d {
 			rectsRefs(v, path+"["+strconv.Itoa(i)+"]", yield)
+		}
+	case string:
+		yield(path, d)
+	}
+}
+
+var packSkipSections = map[string]bool{
+	"format": true, "version": true, "size": true, "background": true,
+	"expressions": true, "idle": true, "listen": true, "poster": true,
+}
+
+// packRefs yields (field path, string) for every string in a pack.json that
+// can name a file. Labels, ids, eye-part names, metadata sections and
+// extension keys are skipped.
+func packRefs(doc any, path string, yield func(field, value string)) {
+	switch d := doc.(type) {
+	case map[string]any:
+		for k, v := range d {
+			if strings.HasPrefix(k, "?") || strings.HasPrefix(k, "_") || strings.HasPrefix(k, "x-") ||
+				rectsMetadataKey(path, k) || (path == "" && packSkipSections[k]) {
+				continue
+			}
+			child := k
+			if path != "" {
+				child = path + "." + k
+			}
+			packRefs(v, child, yield)
+		}
+	case []any:
+		for i, v := range d {
+			packRefs(v, path+"["+strconv.Itoa(i)+"]", yield)
 		}
 	case string:
 		yield(path, d)

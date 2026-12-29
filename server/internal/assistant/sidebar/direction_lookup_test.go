@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -119,5 +120,34 @@ func TestDirectionLookupConversationNamesResolvesAliases(t *testing.T) {
 	wantRemaining := map[string]bool{"arch-old": true, "plain-old": true, "missing": true}
 	if !maps.Equal(wanted, wantRemaining) {
 		t.Fatalf("remaining wanted = %v, want %v", wanted, wantRemaining)
+	}
+}
+
+func TestStandingDoesNotInferDisconnectFromDeadline(t *testing.T) {
+	lookup := sidebar.NewDirectionLookup(nil, nil, func(context.Context, string) ([]proto.Session, error) {
+		return nil, context.DeadlineExceeded
+	}, nil, nil, errors.New("no device"))
+	for _, state := range []string{"", sidebar.ComputerOffline} {
+		got, _, _, _ := lookup.Standing(context.Background(), "box", "session", func(string) (string, bool) { return state, false })
+		if got != sidebar.ListUnknown && state == "" || state != "" && got != state {
+			t.Fatalf("computer state %q produced %q", state, got)
+		}
+	}
+}
+
+func TestInventoryStandingAfterSessionMiss(t *testing.T) {
+	for _, tc := range []struct {
+		device assistantwire.Device
+		err    error
+		want   string
+	}{
+		{assistantwire.Device{}, context.DeadlineExceeded, sidebar.ListUnknown},
+		{assistantwire.Device{StatusTimedOut: true}, nil, sidebar.ListUnknown},
+		{assistantwire.Device{}, nil, sidebar.ComputerOffline},
+		{assistantwire.Device{Reachable: true}, nil, ""},
+	} {
+		if got := sidebar.InventoryStanding(tc.device, true, tc.err); got != tc.want {
+			t.Errorf("got %q, want %q", got, tc.want)
+		}
 	}
 }

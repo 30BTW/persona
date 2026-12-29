@@ -192,9 +192,9 @@ func (s *Service) writeDirectionProgress(ctx context.Context, id string, in dire
 		view.ID, view.Title, view.Name = id, id, id
 		return &view, nil
 	}
-	titles, _ := s.conversationTitles()
+	titles, _ := s.titles.Snapshot()
 	pnames, pok := s.projectNames(ctx, d.Project)
-	view := directionLeaderView(id, d, titles[id].title, pnames, pok, "", "")
+	view := directionLeaderView(id, d, titles[id].Title(), pnames, pok, "", "")
 	s.directionsSoon()
 	return &view, nil
 }

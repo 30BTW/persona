@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -116,15 +119,12 @@ func todoAskScene(t *testing.T, state string) askScene {
 	sc := askScene{s: s, f: f, db: database, row: todo.ID, values: map[string]string{}}
 	if state == "cannot" {
 		setTodosV2Enabled(t, s, false)
-		if _, err := s.acceptAskLocked(todo.ID); err != nil { // the book is read before it is written
-			t.Fatal(err)
+		if !s.accept.Ready(context.Background()) { // the book is read before it is written
+			t.Fatal("the book could not be read")
 		}
 		asked := time.Now().UTC()
-		s.accept.mu.Lock()
-		s.accept.asks[todo.ID] = &acceptAsk{Conclusion: true, Outcome: outcomeCannot, NoCard: true, AskedAt: asked,
-			Reason: "The ryokan takes no bookings from abroad"}
-		s.saveAcceptLocked(ctx)
-		s.accept.mu.Unlock()
+		acceptancetest.Put(s.accept, todo.ID, acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeCannot, NoCard: true, AskedAt: asked,
+			Reason: "The ryokan takes no bookings from abroad"})
 		storeCannotAskState(t, database, todo.ID, asked)
 		sc.values[fixtureRound] = viewRound(t, s, todo.ID, askDecisionPrefix)
 		sc.own = askDecisionPrefix + sc.values[fixtureRound]
@@ -427,7 +427,7 @@ func TestTodoAskDeclineNewerReview(t *testing.T) {
 		!strings.Contains(rec.Body.String(), "ask_stale") {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
-	if dismissed, err := sc.s.decisionDismissed(ctx, todoNow(sc.s, sc.row)); err != nil || dismissed {
+	if dismissed, err := sc.s.dismissals.Dismissed(ctx, sc.row, currentDecisionReview(todoNow(sc.s, sc.row))); err != nil || dismissed {
 		t.Fatalf("the newer review was dismissed: %v, %v", dismissed, err)
 	}
 	drainAskScene(t, sc.s)
@@ -440,12 +440,9 @@ func TestTodoAskDeclineCannotWithReview(t *testing.T) {
 	sc := todoAskScene(t, "decision")
 	s := sc.s
 	setTodosV2Enabled(t, s, false)
-	s.accept.mu.Lock()
 	asked := time.Now().UTC()
-	s.accept.asks[sc.row] = &acceptAsk{Conclusion: true, Outcome: outcomeCannot, NoCard: true, AskedAt: asked,
-		Reason: "The ryokan takes no bookings from abroad"}
-	s.saveAcceptLocked(context.Background())
-	s.accept.mu.Unlock()
+	acceptancetest.Put(s.accept, sc.row, acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeCannot, NoCard: true, AskedAt: asked,
+		Reason: "The ryokan takes no bookings from abroad"})
 	storeCannotAskState(t, sc.db, sc.row, asked)
 	own := askDecisionPrefix + viewRound(t, s, sc.row, askDecisionPrefix)
 	if own == sc.own {
@@ -585,7 +582,7 @@ func TestTodoAskClosedWhileSendingIsStale(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out assistantwire.TodoAskAnswered
-	if err := sc.s.answerDecision(listHooked(context.Background()), ask, assistantwire.TodoAskAnswer{Text: "Tsuki, please"}, &out); !errors.Is(err, errAskStale) {
+	if err := sc.s.answerDecision(listHooked(context.Background()), ask, assistantwire.TodoAskAnswer{Text: "Tsuki, please"}, &out); !errors.Is(err, acceptance.ErrRoundOver) {
 		t.Fatalf("closed during the send: %v", err)
 	}
 	if got := len(sentToAgent(sc.f)) - sent; got != 0 {
@@ -614,11 +611,11 @@ func TestTodoAskAnswerErrorCodes(t *testing.T) {
 		{startNotRetried{context.DeadlineExceeded}, http.StatusBadGateway, "accept_not_taken", "none"},
 		{&rpc.Error{Code: "dialog_open", Message: "a dialog is open"}, http.StatusLocked, "dialog_open", "none"},
 		{&rpc.Error{Code: "held_full", Message: "too many held"}, http.StatusLocked, "held_full", "none"},
-		{errAcceptStore, http.StatusServiceUnavailable, "", "none"},
-		{fmt.Errorf("%w: %w", errAcceptStore, context.DeadlineExceeded), http.StatusServiceUnavailable, "", "none"},
-		{errAskStale, http.StatusConflict, "ask_stale", "none"},
+		{acceptance.ErrStore, http.StatusServiceUnavailable, "", "none"},
+		{fmt.Errorf("%w: %w", acceptance.ErrStore, context.DeadlineExceeded), http.StatusServiceUnavailable, "", "none"},
+		{acceptance.ErrRoundOver, http.StatusConflict, "ask_stale", "none"},
 		{errNotDeclinable, http.StatusConflict, "not_declinable", "none"},
-		{errAnswerRecorded(&acceptAsk{Answer: &decisionAnswerReceipt{Choice: "Kaede"}}), http.StatusConflict, "answer_recorded", "none"},
+		{errAnswerRecorded(&acceptance.Ask{Answer: &agentdelivery.DecisionAnswerReceipt{Choice: "Kaede"}}), http.StatusConflict, "answer_recorded", "none"},
 		{errAnswerNeeded, http.StatusBadRequest, "", "none"},
 		{db.ErrTodoNotFound, http.StatusNotFound, "todo_not_found", "none"},
 		{errors.New("the link dropped"), http.StatusBadGateway, "accept_not_taken", "none"},

@@ -329,8 +329,10 @@ func (a ControlledBackup) dump(ctx context.Context, b *postgresBackend, d Contro
 			return err
 		}
 		// pg_dump must import this snapshot, so a different server selected by libpq cannot produce the archive.
+		// Explicit zstd: default gzip saturates one core during the stopped window.
 		return writeControlledFile(filepath.Join(staging, dump), func(w io.Writer) error {
-			return b.runClient(ctx, d.target, d.target.Database, nil, w, "pg_dump", "--no-password", "--format=custom", "--snapshot="+snapshot)
+			return b.runClient(ctx, d.target, d.target.Database, nil, w, "pg_dump",
+				"--no-password", "--format=custom", "--compress="+controlledDumpCompression, "--snapshot="+snapshot)
 		})
 	})
 	closeConn(ctx, conn)
@@ -436,11 +438,32 @@ func writeControlledFile(path string, write func(io.Writer) error) error {
 	return errors.Join(err, secretkey.SyncDir(dir))
 }
 
+// controlledDumpCompression is the explicit fast compression used by the
+// controlled dump and by the pre-stop client capability probe.
+const controlledDumpCompression = "zstd:1"
+
 // CheckControlledClients requires local tools. A container fallback could address a different database server.
 func CheckControlledClients() error {
 	for _, name := range []string{"pg_dump", "pg_restore", "psql"} {
 		if _, err := exec.LookPath(name); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// CheckControlledDump runs a metadata-only dump with the same compression the
+// controlled backup uses, against every target, before writers stop. It does
+// not dump table data, but it connects to each database, so it also catches a
+// pg_dump that is too old or built without zstd. Output is discarded.
+func CheckControlledDump(ctx context.Context, targets ...Target) error {
+	b := newPostgresBackend()
+	for _, target := range targets {
+		err := b.runClient(ctx, target, target.Database, nil, io.Discard, "pg_dump",
+			"--no-password", "--format=custom", "--compress="+controlledDumpCompression,
+			"--schema-only", "--exclude-schema=*")
+		if err != nil {
+			return targetError(target, "check the controlled pg_dump client", err)
 		}
 	}
 	return nil

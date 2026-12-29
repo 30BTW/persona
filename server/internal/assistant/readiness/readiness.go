@@ -378,7 +378,7 @@ func (c *Component) Assess(ctx context.Context, probe bool, wait time.Duration) 
 		computer = c.readinessStep(lang, StepComputer, StepTodo, proto.CodeMachinePending, d.Name, launcher, "confirm_computer")
 	case !has:
 		computer = c.readinessStep(lang, StepComputer, StepTodo, proto.CodeNoMachine, "", launcher, "add_computer")
-	case !d.Online && !d.Reachable:
+	case !d.Online && !d.Reachable && !d.StatusTimedOut:
 		computer = c.readinessStep(lang, StepComputer, StepProblem, CodeNodeUnreachable, d.Name, launcher, "wake_computer")
 	case !d.Online: // reachable but not online (e.g. reconnecting or handing over): never misreport launcher_missing
 		computer = c.readinessStep(lang, StepComputer, StepChecking, CodeNodeReconnecting, d.Name, launcher, "")

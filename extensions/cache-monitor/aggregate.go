@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"math"
+	"math/bits"
 	"slices"
 	"strings"
 	"time"
@@ -63,6 +64,25 @@ func (m metrics) hit() (float64, bool) {
 		return 0, false
 	}
 	return float64(m.read) / total, true
+}
+
+// atTarget reports whether the cache hit rate reaches the 90% target. It compares
+// read/(input+write+read) with 9/10 using exact integer arithmetic so large token
+// totals cannot round across the threshold.
+func (m metrics) atTarget() bool {
+	if m.input < 0 || m.write < 0 || m.read < 0 {
+		return false
+	}
+	totalLo, carry := bits.Add64(uint64(m.input), uint64(m.write), 0)
+	totalLo, carry2 := bits.Add64(totalLo, uint64(m.read), carry)
+	totalHi := carry + carry2
+	if totalHi == 0 && totalLo == 0 {
+		return false
+	}
+	readHi, readLo := bits.Mul64(uint64(m.read), 10)
+	scaledHi, scaledLo := bits.Mul64(totalLo, 9)
+	scaledHi += totalHi * 9
+	return readHi > scaledHi || (readHi == scaledHi && readLo >= scaledLo)
 }
 
 type group struct{ engine, model string }

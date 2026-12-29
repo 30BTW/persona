@@ -3,6 +3,8 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from . import json_depth
+
 
 class RpcError(Exception):
     """An error answer. message is for people and never carries a secret, a cookie or a message body."""
@@ -35,8 +37,8 @@ class Peer:
             if not line:
                 continue
             try:
-                msg = json.loads(line)
-            except ValueError:
+                msg = json_depth.loads(line)
+            except (ValueError, RecursionError):
                 continue
             if not isinstance(msg, dict):
                 continue

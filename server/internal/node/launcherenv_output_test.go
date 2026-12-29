@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -81,7 +82,7 @@ func TestLauncherEnvEffortAndLaunchArgv(t *testing.T) {
 		args []string
 		want bool
 	}{{nil, false}, {[]string{"--model", "deep"}, true}} {
-		argv := launchArgv("claude", c.args, nil, modelswitch.LaunchEffort("high", nil, ids, modelswitch.SessionModel(c.args, nil, launchEnv)), "flat", nil, "")
+		argv := claude.ManagedArgv(c.args, nil, "flat", modelswitch.LaunchEffort("high", nil, ids, modelswitch.SessionModel(c.args, nil, launchEnv)))
 		if got := slices.Contains(argv, "--effort"); got != c.want {
 			t.Errorf("argv %q: --effort %v, want %v", argv, got, c.want)
 		}

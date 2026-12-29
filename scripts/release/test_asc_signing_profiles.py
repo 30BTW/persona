@@ -91,6 +91,26 @@ class SigningProfileTests(unittest.TestCase):
         profile.assert_called_once_with('share-resource', 'Share Production', 'certificate',
                                         check_only=True, group=None)
 
+    def test_unknown_or_disabled_only_target_exits_nonzero_without_api_calls(self):
+        bid = 'com.example.persona'
+        signing, _, asc = self.signing({'app': {'bundle_id': bid}})
+        for target in (bid + '.typo', bid + '.callintents'):
+            for flags in (['--only', target], ['--check', '--only', target]):
+                with self.subTest(target=target, flags=flags), \
+                        patch.object(signing, 'certificate',
+                                     side_effect=AssertionError('must not call API for unknown --only target')), \
+                        patch.object(signing, 'profile',
+                                     side_effect=AssertionError('must not check/create profile for unknown target')), \
+                        patch.object(sys, 'argv', ['asc_signing.py', *flags]), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(SystemExit) as raised:
+                        signing.main()
+                    self.assertNotEqual(raised.exception.code, 0)
+                    self.assertIn(target, str(raised.exception.code))
+        asc.create.assert_not_called()
+        asc.request.assert_not_called()
+        asc.get_all.assert_not_called()
+
     def test_only_watch_widget_checks_its_separate_group(self):
         bid = 'com.example.persona'
         widget = bid + '.watchkitapp.complication'

@@ -7,6 +7,7 @@ export interface AssistantCardSpan {
   complete: boolean;
   valid: boolean;
   fallback: string;
+  recoveredTail?: string;
 }
 
 export class AssistantMessagePart {
@@ -26,6 +27,7 @@ export function assistantMessageParts(text: string, spans: AssistantCardSpan[], 
     if (span.start > cursor) result.push(new AssistantMessagePart('text:' + String(cursor), text.slice(cursor, span.start)));
     if (span.complete && span.valid) result.push(new AssistantMessagePart('card:' + span.key, '', span.key));
     else result.push(new AssistantMessagePart('fallback:' + span.key, span.fallback || unavailable));
+    if (!span.complete && span.recoveredTail) result.push(new AssistantMessagePart('tail:' + span.key, span.recoveredTail));
     cursor = span.end;
   }
   if (cursor < text.length) result.push(new AssistantMessagePart('text:' + String(cursor), text.slice(cursor)));

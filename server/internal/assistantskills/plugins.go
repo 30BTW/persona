@@ -501,10 +501,12 @@ func installPlugins(dir, plugins string, mine []string) error {
 	var want []string
 	wantNames := make(map[string]bool)
 	wantKeys := make(map[string]bool)
+	grantedNames := make(map[string]bool)
 	for _, n := range pluginNames(plugins) {
 		key := foldPathKey(n)
+		granted := grantedPlugin(plugins, n)
 		// The granted extension's skill takes a built-in's place, whatever the user has of the name (skillgrants.go).
-		if !grantedPlugin(plugins, n) && (containsFolded(mine, n) || (!yieldsToExtension(n) && containsFolded(builtins, n))) {
+		if !granted && (containsFolded(mine, n) || (!yieldsToExtension(n) && containsFolded(builtins, n))) {
 			continue
 		}
 		if wantKeys[key] {
@@ -512,6 +514,9 @@ func installPlugins(dir, plugins string, mine []string) error {
 		}
 		wantNames[n] = true
 		wantKeys[key] = true
+		if granted {
+			grantedNames[n] = true
+		}
 		stamp, _ := readPluginStamp(filepath.Join(plugins, n))
 		want = append(want, n+"="+safeStampValue(stamp))
 	}
@@ -547,7 +552,7 @@ func installPlugins(dir, plugins string, mine []string) error {
 	var copied []string
 	for _, w := range want {
 		n, _, _ := strings.Cut(w, "=")
-		if err := copyDir(filepath.Join(plugins, n), filepath.Join(dir, n)); err != nil {
+		if err := copyDirReplacingLink(filepath.Join(plugins, n), filepath.Join(dir, n), grantedNames[n]); err != nil {
 			return err
 		}
 		if isCopy(filepath.Join(dir, n)) { // not when a user's link holds the name
@@ -563,8 +568,14 @@ func isCopy(p string) bool {
 	return err == nil && st.IsDir()
 }
 
-// copyDir replaces to with a copy of from.
+// copyDir replaces to with a copy of from, preserving an existing live symlink.
 func copyDir(from, to string) error {
+	return copyDirReplacingLink(from, to, false)
+}
+
+// copyDirReplacingLink replaces to with a copy of from. When replaceLink is false, a live symlink at to is left in
+// place so the user's own skill wins; granted skills pass true so they replace reserved symlinks just like built-ins.
+func copyDirReplacingLink(from, to string, replaceLink bool) error {
 	tmp, err := os.MkdirTemp(filepath.Dir(to), ".stage-*")
 	if err != nil {
 		return err
@@ -603,11 +614,13 @@ func copyDir(from, to string) error {
 	if err != nil {
 		return err
 	}
-	if st, err := os.Lstat(to); err == nil && st.Mode()&os.ModeSymlink != 0 {
-		if _, err := os.Stat(to); err == nil {
-			return nil // the user's link: theirs wins
+	if !replaceLink {
+		if st, err := os.Lstat(to); err == nil && st.Mode()&os.ModeSymlink != 0 {
+			if _, err := os.Stat(to); err == nil {
+				return nil // the user's link: theirs wins
+			}
+			_ = os.Remove(to) // a link to a user's skill that is gone: the plugin's takes the name
 		}
-		_ = os.Remove(to) // a link to a user's skill that is gone: the plugin's takes the name
 	}
 	_ = os.RemoveAll(to)
 	if err := os.Rename(tmp, to); err != nil {

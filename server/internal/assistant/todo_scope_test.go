@@ -862,10 +862,13 @@ func TestTodoTakeOfAnExtensionByComputer(t *testing.T) {
 	e := newTodoEnv(t, nil)
 	e.sessions("server", scopeListed()...)
 	e.f.mu.Lock()
-	e.f.sessions["laptop"], e.f.sessions["desk"] = nil, nil
+	e.f.sessions["laptop"], e.f.sessions["desk"], e.f.sessions["slow"] = nil, nil, nil
 	e.f.down = map[string]bool{"laptop": true}
 	// desk's read fails as the hub answers a computer that is not connected; every other is read as the fake does.
 	e.f.nodes = map[string]nodeAnswer{DeviceSessionGet: func(machine string, params json.RawMessage) (any, error) {
+		if machine == "slow" {
+			return nil, context.DeadlineExceeded
+		}
 		if machine == "desk" {
 			return nil, apierr.ErrOffline
 		}
@@ -894,6 +897,7 @@ func TestTodoTakeOfAnExtensionByComputer(t *testing.T) {
 		{"nowhere", "machine_not_found", http.StatusNotFound, false},
 		{"laptop", "machine_offline", http.StatusServiceUnavailable, true},
 		{"desk", "machine_offline", http.StatusServiceUnavailable, true},
+		{"slow", "status_unavailable", http.StatusServiceUnavailable, true},
 		{"server", "agent_not_listed", http.StatusConflict, true},
 	} {
 		w := e.doAs(roleExtension, "PUT", "/api/v1/todos/"+own.Todo.ID+"/agents/"+c.machine+"/gone", "")

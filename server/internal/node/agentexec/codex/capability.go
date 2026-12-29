@@ -83,6 +83,19 @@ func ModeIsReadOnly(mode string) bool {
 	return ok && level == CapabilityReadOnly
 }
 
+// KeptStartMode is what a start in mode leaves on its record: the mode, and the one its plan goes on in. Bypass is kept so
+// that Clear Context restarts it the same way, its flag being on Codex's command line. Any other mode leaves the launcher's
+// own permissions, so none is kept, as on a resume.
+func KeptStartMode(mode, planThen string) (kept, then string) {
+	switch {
+	case ModeIsReadOnly(mode):
+		return proto.ModePlan, proto.PlanAfterMode(planThen)
+	case mode == proto.ModeBypass:
+		return mode, ""
+	}
+	return "", ""
+}
+
 // WorktreeArgs adds git metadata roots only for a locally selected writable
 // sandbox. Persona's default leaves Codex to decide from its own config and
 // folder trust. An approval policy alone says nothing about write access.

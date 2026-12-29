@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/testkit"
@@ -358,8 +359,8 @@ func TestCodexBypassArgsShapes(t *testing.T) {
 		{[]string{"codex", "--model", "--yolo"}, []string{"codex", "--model", "--yolo", bypass}},
 	} {
 		args := slices.Clone(c.args)
-		if got := codexBypassArgs(args); !slices.Equal(got, c.want) || !slices.Equal(args, c.args) {
-			t.Errorf("codexBypassArgs(%q) = %q (argv now %q), want %q", c.args, got, args, c.want)
+		if got := codexstart.BypassArgs(args, codexstart.ValueFlags); !slices.Equal(got, c.want) || !slices.Equal(args, c.args) {
+			t.Errorf("codexstart.BypassArgs(%q, codexstart.ValueFlags) = %q (argv now %q), want %q", c.args, got, args, c.want)
 		}
 	}
 }

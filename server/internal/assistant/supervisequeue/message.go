@@ -150,15 +150,3 @@ func NormalizeTimes[R, C any](m *db.RelayMessage[R, C]) {
 	m.LookAfter = m.LookAfter.Round(0).UTC()
 	m.DoubtedAt = m.DoubtedAt.Round(0).UTC()
 }
-
-// FirstDoubt pins the start of the verification window across attempts.
-func FirstDoubt(times *map[string]time.Time, id string, at time.Time) time.Time {
-	if *times == nil {
-		*times = make(map[string]time.Time)
-	}
-	if first, ok := (*times)[id]; ok {
-		return first
-	}
-	(*times)[id] = at
-	return at
-}

@@ -202,14 +202,14 @@ import UserNotifications
         let now = Date.now
         let payload: [String: Any] = ["iat": now.timeIntervalSince1970,
                                       "aps": ["alert": ["title": "Compatibility fixture"]],
-                                      LegacyNames.wakeKey: true, PushCrypto.groupKey: "forged", LegacyNames.pushGroupKey: "forged"]
+                                      "persona_wake": true, PushCrypto.groupKey: "forged", LegacyNames.pushGroupKey: "forged"]
         var sender = try HPKE.Sender(recipientKey: key.publicKey, ciphersuite: PushCrypto.suite,
                                     info: previous ? Data(LegacyNames.pushInfo.utf8) : PushCrypto.info)
         let ciphertext = try sender.seal(JSONSerialization.data(withJSONObject: payload))
         let info: [AnyHashable: Any] = ["e": (sender.encapsulatedKey + ciphertext).base64EncodedString(),
                                       "resolved_interaction_ids": ["untrusted"], PushCrypto.groupKey: "untrusted"]
         let opened = try #require(PushCrypto.notificationInfo(info, keys: { [("", key)] }))
-        #expect(opened[LegacyNames.wakeKey] as? Bool == true)
+        #expect(opened["persona_wake"] as? Bool == true)
         #expect(opened[PushCrypto.groupKey] as? String == "")
         #expect(opened[LegacyNames.pushGroupKey] as? String == "")
         #expect(opened["resolved_interaction_ids"] == nil)

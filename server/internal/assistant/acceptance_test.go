@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -93,9 +95,7 @@ func TestAcceptanceReminderNextMorning(t *testing.T) {
 	turnWithRecordedDeployment(t, s, f)
 	waitAcceptCard(t, s, todo.ID, posts)
 	loc := s.location(context.Background())
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].AskedAt = time.Now().Add(-30 * time.Hour)
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-30 * time.Hour) })
 	now := time.Now().In(loc)
 	morning := time.Date(now.Year(), now.Month(), now.Day(), 10, 0, 0, 0, loc)
 	waitReportQueue(t, s) // report cards go out on their own timer: count only after them (#14138)
@@ -135,9 +135,7 @@ func TestUnacceptedInTheMorningBriefing(t *testing.T) {
 	if hh, mm := s.briefingClock(ctx); hh != 8 || mm != 30 {
 		t.Fatalf("briefing at %d:%02d", hh, mm)
 	}
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].AskedAt = time.Now().Add(-30 * time.Hour)
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-30 * time.Hour) })
 	now := time.Now().In(loc)
 	waitReportQueue(t, s) // report cards go out on their own timer: count only after them (#14138)
 	n := len(posts())
@@ -250,9 +248,7 @@ func TestAcceptanceAskEndedElsewhere(t *testing.T) {
 			ctx := context.Background()
 			s, _, posts, id := setup(t)
 			c.end(ctx, s, id)
-			s.accept.mu.Lock()
-			s.accept.asks[id].AskedAt = time.Now().Add(-30 * time.Hour)
-			s.accept.mu.Unlock()
+			acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-30 * time.Hour) })
 			now := time.Now().In(s.location(ctx))
 			waitReportQueue(t, s) // report cards go out on their own timer: count only after them (#14138)
 			n := len(posts())
@@ -454,9 +450,7 @@ func TestAcceptanceReopenRound(t *testing.T) {
 		t.Run("reminder", func(t *testing.T) {
 			s, _, posts, _, id := setup(t)
 			closeReopen(s, id)
-			s.accept.mu.Lock()
-			s.accept.asks[id].AskedAt = time.Now().Add(-30 * time.Hour)
-			s.accept.mu.Unlock()
+			acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-30 * time.Hour) })
 			now := time.Now().In(s.location(ctx))
 			waitReportQueue(t, s) // report cards go out on their own timer: count only after them (#14138)
 			n := len(posts())
@@ -491,11 +485,9 @@ func TestAcceptanceReopenRound(t *testing.T) {
 				loop(func() { s.acceptReply(ctx, "om_race", "通过", false, mid) })
 			}
 			loop(func() {
-				s.accept.mu.Lock()
-				if s.accept.asks[id] == nil {
-					s.accept.asks[id] = &acceptAsk{MessageID: mid, Messages: []string{mid}, AskedAt: time.Now().Add(-time.Hour)}
+				if askOf(s, id) == nil {
+					acceptancetest.Put(s.accept, id, acceptance.Ask{MessageID: mid, Messages: []string{mid}, AskedAt: time.Now().Add(-time.Hour)})
 				}
-				s.accept.mu.Unlock()
 				s.snapshotUnaccepted(ctx, s.location(ctx))
 			})
 			time.Sleep(150 * time.Millisecond)
@@ -554,9 +546,7 @@ func TestAcceptanceSweepKeepsANewRound(t *testing.T) {
 		s.todos.mu.Lock()
 		s.todos.todos[id].DoneAt, s.todos.todos[id].DoneBy, s.todos.todos[id].DoneReason = &done, "", ""
 		s.todos.mu.Unlock()
-		s.accept.mu.Lock()
-		s.accept.asks[id].AskedAt = time.Now().Add(-30 * time.Hour)
-		s.accept.mu.Unlock()
+		acceptancetest.Edit(s.accept, id, func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-30 * time.Hour) })
 		s.acceptSweepHook = hook
 		start := time.Now()
 		now := time.Now().In(s.location(ctx))
@@ -637,9 +627,7 @@ func TestSupervisorAcceptedPassesPleaseVerify(t *testing.T) {
 		t.Fatalf("the card is not redrawn as passed by the supervisor: %q", updated())
 	}
 	// Reminded the next morning: nothing, it is passed.
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].AskedAt = time.Now().Add(-30 * time.Hour)
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-30 * time.Hour) })
 	waitReportQueue(t, s) // report cards go out on their own timer: count only after them (#14138)
 	n := len(posts())
 	ctx := context.Background()
@@ -656,9 +644,7 @@ func TestSupervisedBacklogIsPassedBySweep(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	deployedForReview(t, s, f, todo.ID)
 	reviewTask(t, s, todo.ID, map[string]any{"verdict": "accepted", "note": "上线了", "checks": completeReviewChecks(todoNow(s, todo.ID))})
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].AcceptedAt, s.accept.asks[todo.ID].BySupervisor = time.Time{}, false // as the old hub left it
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AcceptedAt, a.BySupervisor = time.Time{}, false }) // as the old hub left it
 	if n := waitingForOwner(s); n != 1 {
 		t.Fatalf("%d waiting before the sweep", n)
 	}
@@ -881,9 +867,7 @@ func TestRemindAcceptanceSkipsAskAcceptedBeforePost(t *testing.T) {
 	waitReportQueue(t, s)
 
 	loc := s.location(ctx)
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].AskedAt = time.Now().Add(-30 * time.Hour)
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-30 * time.Hour) })
 
 	acceptedInHook := false
 	s.acceptSweepHook = func(id string) {
@@ -917,9 +901,7 @@ func TestRemindAcceptanceReplacedRoundDuringPostRecordsEarlier(t *testing.T) {
 	waitReportQueue(t, s)
 
 	round1 := askOf(s, todo.ID)
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].AskedAt = time.Now().Add(-30 * time.Hour).UTC()
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.AskedAt = time.Now().Add(-30 * time.Hour).UTC() })
 
 	const staleRemID, round2ID = "om_stale_reminder", "om_round2_card"
 	round2At := time.Now().UTC()
@@ -931,10 +913,8 @@ func TestRemindAcceptanceReplacedRoundDuringPostRecordsEarlier(t *testing.T) {
 			if err := s.reopenTodo(ctx, todo.ID); err != nil {
 				t.Errorf("reopenTodo: %v", err)
 			}
-			s.accept.mu.Lock()
-			s.accept.asks[todo.ID] = &acceptAsk{MessageID: round2ID, Messages: []string{round2ID}, Earlier: []string{round1.MessageID},
-				MachineID: round1.MachineID, SessionID: round1.SessionID, Changed: "round 2 change", How: "check round 2", AskedAt: round2At}
-			s.accept.mu.Unlock()
+			acceptancetest.Put(s.accept, todo.ID, acceptance.Ask{MessageID: round2ID, Messages: []string{round2ID}, Earlier: []string{round1.MessageID},
+				MachineID: round1.MachineID, SessionID: round1.SessionID, Changed: "round 2 change", How: "check round 2", AskedAt: round2At})
 			return map[string]any{"message_id": staleRemID}, nil
 		}
 		return map[string]any{"message_id": "om_other"}, nil

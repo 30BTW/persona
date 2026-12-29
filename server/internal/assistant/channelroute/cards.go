@@ -17,7 +17,7 @@ type ChannelsCall func(ctx context.Context, method string, params, result any) e
 // editTimeout bounds one channels.edit with the hub's retries, as a send is bounded.
 const editTimeout = 30 * time.Second
 
-// SendCard sends text with ask's buttons as one message and answers its id. channel.ErrNoButtons says that nothing was
+// SendCard sends text with ask's buttons (a note when it is nil) as one message and answers its id. channel.ErrNoButtons says that nothing was
 // sent: the chat app took no buttons, or text needs more than one message. Of several the last could be turned down with
 // the others in the chat already.
 func SendCard(ctx context.Context, call ChannelsCall, view channel.View, ref, text, replyTo string, ask *wire.ChannelAsk) (string, error) {
@@ -25,7 +25,11 @@ func SendCard(ctx context.Context, call ChannelsCall, view channel.View, ref, te
 	if len(pieces) != 1 {
 		return "", channel.ErrNoButtons
 	}
-	sent, err := sendOne(ctx, call, view.ID, channel.SendParams{Ref: ref, Text: pieces[0], Kind: channel.OutAsk, ReplyTo: replyTo, Ask: ask})
+	kind := channel.OutAsk
+	if ask == nil {
+		kind = channel.OutNote
+	}
+	sent, err := sendOne(ctx, call, view.ID, channel.SendParams{Ref: ref, Text: pieces[0], Kind: kind, ReplyTo: replyTo, Ask: ask})
 	return sent.MessageID, err
 }
 
@@ -40,12 +44,16 @@ func sendOne(ctx context.Context, call ChannelsCall, id string, p channel.SendPa
 	return sent, err
 }
 
-// EditCard replaces the text of message messageID in channel id and takes its buttons off, logging a failure (never the
-// text).
+// EditMessage replaces the text of message messageID in channel id and takes its buttons off.
+func EditMessage(ctx context.Context, call ChannelsCall, id, messageID, text string) error {
+	return call(ctx, assistantwire.ChannelsEdit, map[string]any{"channel": id, "message_id": messageID, "text": text}, nil)
+}
+
+// EditCard is EditMessage with a time of its own, logging a failure (never the text).
 func EditCard(call ChannelsCall, logf func(string, ...any), id, messageID, text string) {
 	ctx, cancel := context.WithTimeout(context.Background(), editTimeout)
 	defer cancel()
-	if err := call(ctx, assistantwire.ChannelsEdit, map[string]any{"channel": id, "message_id": messageID, "text": text}, nil); err != nil {
+	if err := EditMessage(ctx, call, id, messageID, text); err != nil {
 		logf("channels: %s: edit: %v", id, err)
 	}
 }

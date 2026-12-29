@@ -61,7 +61,7 @@ func TestToolVisibilityFiltersLocalWorkSearch(t *testing.T) {
 		t.Fatal("the local search restriction altered unrelated work tools")
 	}
 	out, rpcErr := handle(t.Context(), "test", request{Method: "tools/call", Params: json.RawMessage(
-		`{"name":"` + compat.MCPAllowedToolNames([]string{workSearchName}, true)[1] + `","arguments":{"query":"todo"}}`,
+		`{"name":"` + compat.MCPToolNames([]string{workSearchName})[1] + `","arguments":{"query":"todo"}}`,
 	)})
 	raw, _ := json.Marshal(out)
 	if rpcErr != nil || forwarded != 1 || !strings.Contains(string(raw), "visibility refused") {

@@ -4,16 +4,27 @@ export interface HubAddress {
   readonly prefix: string;
 }
 
+function authorityOf(raw: string): string {
+  const schemeEnd = raw.indexOf("://");
+  if (schemeEnd === -1) return "";
+  const rest = raw.slice(schemeEnd + 3);
+  const end = rest.search(/[/?#]/);
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
 /** The hub address a person entered. Never accepts a credential, fragment, non-network scheme or opaque URL. */
 export function parseHubAddress(input: string): HubAddress {
   const trimmed = input.trim();
   if (!trimmed || trimmed.length > 2048 || /[\u0000- \u007f]/.test(trimmed)) throw new Error("Enter the hub's web address.");
+  if (trimmed.includes("#")) throw new Error("The hub address cannot contain credentials or a fragment.");
   const hasScheme = /^[a-z][a-z\d+.-]*:\/\//i.test(trimmed)
     || (/^[a-z][a-z\d+.-]*:/i.test(trimmed) && !/^[a-z][a-z\d.-]*:\d{1,5}(?:[/?#]|$)/i.test(trimmed));
   const withScheme = hasScheme ? trimmed : `https://${trimmed}`;
+  if (authorityOf(withScheme).includes("@")) throw new Error("The hub address cannot contain credentials or a fragment.");
   const url = new URL(withScheme);
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("The hub address must use HTTP or HTTPS.");
   if (!url.hostname || url.username || url.password || url.hash) throw new Error("The hub address cannot contain credentials or a fragment.");
+  if (url.port === "0") throw new Error("Enter the hub's web address.");
   url.pathname = `${url.pathname.replace(/\/+$/, "")}/`;
   url.search = "";
   return { url, prefix: url.pathname === "/" ? "" : url.pathname };
@@ -47,8 +58,10 @@ export function allowHubPermission(
 /** An external link is opened only by the system browser, never given a new Electron window. */
 export function externalBrowserURL(candidate: string): string | undefined {
   try {
-    const url = new URL(candidate);
-    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password ? url.href : undefined;
+    const trimmed = candidate.trim();
+    if (authorityOf(trimmed).includes("@")) return undefined;
+    const url = new URL(trimmed);
+    return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password && url.port !== "0" ? url.href : undefined;
   } catch { return undefined; }
 }
 
@@ -111,21 +124,24 @@ function validSegment(value: string | null): value is string {
  *  persona://open<path> (the route table's app link: the hub's web path after persona://open) or the first form,
  *  persona://open?route=<path>; the web app in the window opens the path (and refuses what is no page of it). */
 export function parseDeepLink(raw: string): DesktopDeepLink | undefined {
-  if (!raw || /[\u0000-\u001f\u007f\s]/.test(raw)) return undefined;
+  if (!raw || /[\u0000-\u001f\u007f\s#]/.test(raw)) return undefined;
+  const authority = authorityOf(raw);
+  if (authority.includes("@") || authority.includes(":")) return undefined;
   let url: URL;
   try { url = new URL(raw); } catch { return undefined; }
   if (url.protocol !== "persona:" && url.protocol !== "jarvis:") return undefined;
   if (url.username || url.password || url.port || url.hash) return undefined;
-  if (url.host === "link") return (!url.pathname || url.pathname === "/") && url.search ? { kind: "pair-link", url: raw } : undefined;
-  if (url.host === "pair") return (!url.pathname || url.pathname === "/") && url.search ? { kind: "pair-app", url: raw } : undefined;
-  if (url.host === "template") {
+  const host = url.host.toLowerCase();
+  if (host === "link") return (!url.pathname || url.pathname === "/") && url.search ? { kind: "pair-link", url: raw } : undefined;
+  if (host === "pair") return (!url.pathname || url.pathname === "/") && url.search ? { kind: "pair-app", url: raw } : undefined;
+  if (host === "template") {
     if (url.pathname && url.pathname !== "/") return undefined;
     const tpl = url.searchParams.get("template");
     if (!tpl || tpl.length > TEMPLATE_CARRY_MAX) return undefined;
     const route = pageRoute("/settings", new URLSearchParams({ tab: "general", template: tpl }));
     return route ? { kind: "open", url: raw, route } : undefined;
   }
-  if (url.host !== "open") return undefined;
+  if (host !== "open") return undefined;
   if (url.pathname && url.pathname !== "/") {
     const route = pageRoute(url.pathname, url.searchParams);
     return route ? { kind: "open", url: raw, route } : undefined;

@@ -32,16 +32,6 @@ const doneByTodo = "todo"
 
 const inboxTodoTitleMax = 200 // characters of a to-do's title taken from a row
 
-// fileTodo files an item as turned into todoID and records it on the chain. Under b.mu.
-func (b *inboxBook) fileTodo(it *InboxItem, at time.Time, todoID string) {
-	it.Done(at, doneByTodo)
-	e := InboxChainEntry{Kind: ChainDone, At: at.UTC(), Text: i18n.T(b.UserLang(), "assistant-inbox_chain.done_todo"), By: doneByTodo}
-	if todoID != "" {
-		e.Link = &InboxChainLink{Type: LinkTodo, ID: todoID}
-	}
-	b.ChainAdd(it, e)
-}
-
 type inboxTodoTarget struct {
 	ID      string `json:"id"`
 	Version string `json:"version,omitempty"`

@@ -1,6 +1,16 @@
 import { requestHome } from '../core/RequestSource';
+import {
+  canQuickAnswerCard,
+  establishesReviewState,
+  guardQuickApproval,
+  isQuickApprovePayload,
+  QUICK_APPROVAL_NEEDS_CONFIRMATION,
+  quickApprovalSnapshotFromWire,
+  resolveStrictWireOwnership
+} from '../core/QuickApprovalGuard';
+import type { QuickApprovalCardSnapshot } from '../core/QuickApprovalGuard';
 import type { DemoRepository } from './DemoRepository';
-import { DELEGATED_KEPT_MAX, buildOwnerApprovalReplyBody, decodeInteractionDecision, extractOwnerApprovalPhrase, firstBlockingDecision, interactionCanSubmit, interactionCanUseOwnerApprovalPhrase, interactionRawData, interactionResolution, isPersonaAskUserQuestion, parseDelegatedQuestions, parseResolutionInfo, reanswerErrorKey } from './InteractionDecision';
+import { DELEGATED_KEPT_MAX, buildOwnerApprovalReplyBody, decodeInteractionDecision, extractOwnerApprovalPhrase, firstBlockingDecision, interactionCanSubmit, interactionCanUseOwnerApprovalPhrase, interactionCreatedAt, interactionRawData, interactionRequiresFullCardReview, interactionResolution, isPersonaAskUserQuestion, parseDelegatedQuestions, parseResolutionInfo, reanswerErrorKey } from './InteractionDecision';
 import type { DelegatedAnswer, DelegatedQuestion } from '../core/DelegateDecisions';
 import { answeredViaToWire, parseAnsweredVia } from '../core/SupervisionFleet';
 import { type AgentAttentionCard, agentAttentionCards } from './AgentAttention';
@@ -13,6 +23,7 @@ import type { TranscriptModel } from './TranscriptModel';
 import type { EffectiveSessionCapabilities } from '../core/Domain';
 import type { QuestionReadsSnapshot } from '../core/QuestionReads';
 import type { ClientModel } from './ClientModel';
+export type { QuickApprovalCardSnapshot };
 
 // Statuses that already settled locally or on the hub. A stale snapshot still listing the request as open never reopens them.
 const SETTLED_DECISION_STATUSES: ReadonlySet<string> = new Set<string>([
@@ -145,16 +156,268 @@ export interface ClientInteractionHost {
   refreshDemo: () => void;
 }
 
+interface LiveObservedEntry {
+  snapshot: QuickApprovalCardSnapshot;
+  homeMachine: string;
+  homeSession: string;
+}
+
+interface ReadSnapshotOrderTag {
+  rows: Record<string, Object>[];
+  readOrder: number;
+}
+
 export class ClientInteractionController {
   private readonly model: ClientModel;
   private readonly host: ClientInteractionHost;
   private delegatedScope: string = '';
   private delegatedAnswersList: DelegatedAnswer[] = [];
   private reansweredAnswers: Map<string, Record<string, string>> = new Map();
+  private liveObservedScope: string = '';
+  private liveObservedGeneration: number = -1;
+  private liveSnapshotRevision: number = 0;
+  private liveReadOrder: number = 0;
+  private liveCommittedReadOrder: number = 0;
+  private lastAppliedAttentionRevision: number = -1;
+  private discardedReadSnapshots: Record<string, Object>[][] = [];
+  private readSnapshotOrders: ReadSnapshotOrderTag[] = [];
+  private liveObservedEntries: Map<string, LiveObservedEntry> = new Map();
+  private liveObservedById: Map<string, LiveObservedEntry[]> = new Map();
+  private pendingDecisionsIndexRef: Decision[] | undefined = undefined;
+  private pendingDecisionsIndexLen: number = -1;
+  private pendingDecisionsById: Map<string, Decision[]> = new Map();
+
+  private rebuildPendingDecisionsIndex(decisions: Decision[]): void {
+    this.pendingDecisionsById.clear();
+    for (let i = 0; i < decisions.length; i++) {
+      const dec = decisions[i];
+      if (!dec) continue;
+      const id = (dec.id || '').trim();
+      if (!id) continue;
+      const bucket = this.pendingDecisionsById.get(id);
+      if (bucket) {
+        bucket.push(dec);
+      } else {
+        this.pendingDecisionsById.set(id, [dec]);
+      }
+    }
+    this.pendingDecisionsIndexRef = decisions;
+    this.pendingDecisionsIndexLen = decisions.length;
+  }
+
+  private ensurePendingDecisionsIndex(): Map<string, Decision[]> {
+    const decisions = this.model.pendingDecisions;
+    if (this.pendingDecisionsIndexRef !== decisions || this.pendingDecisionsIndexLen !== decisions.length) {
+      this.rebuildPendingDecisionsIndex(decisions);
+    }
+    return this.pendingDecisionsById;
+  }
+
+  private addLiveObservedToIndex(entry: LiveObservedEntry): void {
+    const id = entry.snapshot.id;
+    const bucket = this.liveObservedById.get(id);
+    if (bucket) {
+      bucket.push(entry);
+    } else {
+      this.liveObservedById.set(id, [entry]);
+    }
+  }
+
+  private rebuildLiveObservedIndex(): void {
+    this.liveObservedById.clear();
+    this.liveObservedEntries.forEach((entry: LiveObservedEntry): void => {
+      this.addLiveObservedToIndex(entry);
+    });
+  }
 
   constructor(model: ClientModel, host: ClientInteractionHost) {
     this.model = model;
     this.host = host;
+  }
+
+  private activeManager(): string {
+    return this.model.profile.manager || this.model.rosterDefaultId || '';
+  }
+
+  private liveEntryKey(snap: QuickApprovalCardSnapshot): string {
+    return [
+      snap.manager || this.activeManager(),
+      snap.machine || '',
+      snap.session || '',
+      snap.id,
+      snap.createdAt || ''
+    ].join('|');
+  }
+
+  private syncLiveObservedEpoch(): void {
+    const scope = this.model.scope();
+    const generation = this.model.connectionGeneration();
+    if (this.liveObservedScope !== scope || this.liveObservedGeneration !== generation) {
+      this.liveObservedScope = scope;
+      this.liveObservedGeneration = generation;
+      this.liveSnapshotRevision++;
+      this.liveCommittedReadOrder = ++this.liveReadOrder;
+      this.lastAppliedAttentionRevision = -1;
+      this.liveObservedEntries.clear();
+      this.liveObservedById.clear();
+    }
+  }
+
+  private makeLiveObservedEntry(row: Record<string, Object>, scope: string): LiveObservedEntry | undefined {
+    const snap = quickApprovalSnapshotFromWire(row, { group: scope, authoritativeLive: true });
+    if (!snap) return undefined;
+    const expectedManager = this.activeManager();
+    if (snap.manager && expectedManager && snap.manager !== expectedManager) return undefined;
+    const home = requestHome(row, this.model.features.includes('sessions_side_fold'));
+    return {
+      snapshot: snap,
+      homeMachine: home.machine || snap.machine || '',
+      homeSession: home.session || snap.session || ''
+    };
+  }
+
+  private recordLiveObservedInteractions(interactions: Record<string, Object>[], readOrder?: number): void {
+    this.syncLiveObservedEpoch();
+    const effectiveOrder = readOrder !== undefined ? readOrder : ++this.liveReadOrder;
+    if (effectiveOrder < this.liveCommittedReadOrder) return;
+    this.liveCommittedReadOrder = effectiveOrder;
+    this.liveSnapshotRevision++;
+    const scope = this.model.scope();
+    this.liveObservedEntries.clear();
+    for (const row of interactions) {
+      const entry = this.makeLiveObservedEntry(row, scope);
+      if (!entry) continue;
+      this.liveObservedEntries.set(this.liveEntryKey(entry.snapshot), entry);
+    }
+    this.rebuildLiveObservedIndex();
+  }
+
+  private recordSessionLiveObservedInteractions(
+    interactions: Record<string, Object>[],
+    row: ResourceRow,
+    sourceReadOrder?: number
+  ): void {
+    this.syncLiveObservedEpoch();
+    if (sourceReadOrder !== undefined) {
+      if (sourceReadOrder < this.liveCommittedReadOrder) return;
+      this.liveCommittedReadOrder = Math.max(this.liveCommittedReadOrder, sourceReadOrder);
+    } else {
+      this.liveCommittedReadOrder = ++this.liveReadOrder;
+    }
+    this.liveSnapshotRevision++;
+    const scope = this.model.scope();
+    const selectedSession = row.session || row.id;
+    const toDelete: string[] = [];
+    this.liveObservedEntries.forEach((entry: LiveObservedEntry, key: string): void => {
+      if (
+        (entry.snapshot.machine === row.machine && entry.snapshot.session === selectedSession) ||
+        (entry.homeMachine === row.machine && entry.homeSession === selectedSession)
+      ) {
+        toDelete.push(key);
+      }
+    });
+    for (const key of toDelete) {
+      this.liveObservedEntries.delete(key);
+    }
+    for (const data of interactions) {
+      const ownership = resolveStrictWireOwnership(data);
+      if (!ownership) continue;
+      if (!this.requestAtHome(row, ownership.machine, ownership.session, data)) continue;
+      const entry = this.makeLiveObservedEntry(data, scope);
+      if (!entry) continue;
+      this.liveObservedEntries.set(this.liveEntryKey(entry.snapshot), entry);
+    }
+    this.rebuildLiveObservedIndex();
+  }
+
+  clearLiveObservedInteractions(): void {
+    this.liveObservedScope = '';
+    this.liveObservedGeneration = -1;
+    this.liveCommittedReadOrder = ++this.liveReadOrder;
+    this.lastAppliedAttentionRevision = -1;
+    this.liveSnapshotRevision++;
+    this.liveObservedEntries.clear();
+    this.liveObservedById.clear();
+  }
+
+  liveObservedCardSnapshots(): QuickApprovalCardSnapshot[] {
+    this.syncLiveObservedEpoch();
+    const out: QuickApprovalCardSnapshot[] = [];
+    this.liveObservedEntries.forEach((entry: LiveObservedEntry): void => {
+      out.push(entry.snapshot);
+    });
+    return out;
+  }
+
+  liveObservedCardSnapshotsForIds(ids: ReadonlySet<string>): QuickApprovalCardSnapshot[] {
+    this.syncLiveObservedEpoch();
+    const out: QuickApprovalCardSnapshot[] = [];
+    if (ids.size === 0 || this.liveObservedById.size === 0) return out;
+    ids.forEach((id: string): void => {
+      const bucket = this.liveObservedById.get(id);
+      if (!bucket) return;
+      for (let i = 0; i < bucket.length; i++) {
+        out.push(bucket[i].snapshot);
+      }
+    });
+    return out;
+  }
+
+  pendingDecisionsForIds(ids: ReadonlySet<string>): Decision[] {
+    const out: Decision[] = [];
+    if (ids.size === 0) return out;
+    const index = this.ensurePendingDecisionsIndex();
+    if (index.size === 0) return out;
+    ids.forEach((id: string): void => {
+      const bucket = index.get(id);
+      if (!bucket) return;
+      for (let i = 0; i < bucket.length; i++) {
+        out.push(bucket[i]);
+      }
+    });
+    return out;
+  }
+
+  private matchingLiveSnapshotsFor(
+    id: string,
+    occurrence: string | undefined,
+    manager: string,
+    machine: string,
+    session: string
+  ): QuickApprovalCardSnapshot[] {
+    this.syncLiveObservedEpoch();
+    const out: QuickApprovalCardSnapshot[] = [];
+    const bucket = this.liveObservedById.get(id);
+    if (!bucket) return out;
+    for (let i = 0; i < bucket.length; i++) {
+      const snap = bucket[i].snapshot;
+      if (occurrence !== undefined && snap.createdAt !== occurrence) continue;
+      if (manager && snap.manager && snap.manager !== manager) continue;
+      if (machine && snap.machine !== machine) continue;
+      if (session && snap.session !== session) continue;
+      out.push(snap);
+    }
+    return out;
+  }
+
+  isLiveObservedDecision(decision: Decision): boolean {
+    this.syncLiveObservedEpoch();
+    if (!decision.id) return false;
+    const createdAt = interactionCreatedAt(decision);
+    const manager = this.activeManager();
+    const matches = this.matchingLiveSnapshotsFor(
+      decision.id,
+      createdAt || undefined,
+      manager,
+      decision.machine || '',
+      decision.session || ''
+    );
+    return matches.length > 0;
+  }
+
+  livePendingDecisions(): Decision[] {
+    this.syncLiveObservedEpoch();
+    return this.model.pendingDecisions.filter((decision: Decision): boolean => this.isLiveObservedDecision(decision));
   }
 
   private get repository(): HubRepository | undefined { return this.host.repository(); }
@@ -207,6 +470,7 @@ export class ClientInteractionController {
     this.delegatedScope = this.model.scope();
     this.delegatedAnswersList = [];
     this.reansweredAnswers.clear();
+    this.clearLiveObservedInteractions();
     this.model.delegatedRevision++;
   }
 
@@ -296,11 +560,20 @@ export class ClientInteractionController {
     }
   }
   async readInteractionSnapshot(): Promise<Record<string, Object>[]> {
+    this.syncLiveObservedEpoch();
     const generation = this.model.connectionGeneration(), scope = this.model.scope(), revision = ++this.attentionReadRevision;
+    const readOrder = ++this.liveReadOrder;
     const owner = this.repository;
     try {
       const values = await this.model.repo().decisions();
-      if (revision === this.attentionReadRevision && owner === this.repository && this.model.owns(generation, scope)) {
+      if (
+        revision === this.attentionReadRevision &&
+        readOrder >= this.liveCommittedReadOrder &&
+        owner === this.repository &&
+        this.model.owns(generation, scope)
+      ) {
+        this.recordLiveObservedInteractions(values, readOrder);
+        this.lastAppliedAttentionRevision = revision;
         this.attentionCards = agentAttentionCards(values, this.model.profile.manager);
         this.attentionOwner = JSON.stringify([generation, scope]);
         this.rawPendingInteractions = values.slice();
@@ -308,9 +581,18 @@ export class ClientInteractionController {
         this.model.pendingSignalsRev++;
         this.host.refreshMainBackgroundProjection();
         this.host.notifyStatusHooks();
+        if (this.readSnapshotOrders.length >= 32) {
+          this.readSnapshotOrders.shift();
+        }
+        this.readSnapshotOrders.push({ rows: values, readOrder: readOrder });
         return values;
       }
-      return [];
+      const discarded: Record<string, Object>[] = [];
+      if (this.discardedReadSnapshots.length >= 32) {
+        this.discardedReadSnapshots.shift();
+      }
+      this.discardedReadSnapshots.push(discarded);
+      return discarded;
     } catch (error) {
       if (revision === this.attentionReadRevision && owner === this.repository && this.model.owns(generation, scope)) {
         this.rawPendingInteractionsLoaded = false;
@@ -330,13 +612,29 @@ export class ClientInteractionController {
 
   replacePendingDecisions(interactions: Record<string, Object>[], row: ResourceRow, target: string,
     generation: number, scope: string, sequence: number): void {
+    const discardedIndex = this.discardedReadSnapshots.indexOf(interactions);
+    if (discardedIndex >= 0) {
+      this.discardedReadSnapshots.splice(discardedIndex, 1);
+      return;
+    }
+    let sourceReadOrder: number | undefined = undefined;
+    for (let i = this.readSnapshotOrders.length - 1; i >= 0; i--) {
+      if (this.readSnapshotOrders[i].rows === interactions) {
+        sourceReadOrder = this.readSnapshotOrders[i].readOrder;
+        this.readSnapshotOrders.splice(i, 1);
+        break;
+      }
+    }
     if (!this.model.owns(generation, scope) || this.model.target() !== target || sequence !== this.decisionRefreshSequence) return;
+    if (sourceReadOrder !== undefined && sourceReadOrder < this.liveCommittedReadOrder) return;
+    this.recordSessionLiveObservedInteractions(interactions, row, sourceReadOrder);
     const next: Decision[] = [], seen = new Set<string>(), previous = this.model.pendingDecisions;
     for (const data of interactions) {
-      const nested = Wire.object(data, 'interaction');
-      const machine = Wire.text(data, 'machine_id', Wire.text(nested, 'machine_id'));
-      const sessionId = Wire.text(data, 'session_id', Wire.text(nested, 'session_id'));
-      const manager = Wire.text(data, 'manager') || Wire.text(data, 'manager_id') || Wire.text(nested, 'manager') || Wire.text(nested, 'manager_id');
+      const ownership = resolveStrictWireOwnership(data);
+      if (!ownership) continue;
+      const machine = ownership.machine;
+      const sessionId = ownership.session;
+      const manager = ownership.manager;
       if (!this.requestAtHome(row, machine, sessionId, data) || manager && manager !== (this.model.profile.manager || this.model.rosterDefaultId)) continue;
       let request = this.decodeDecision(data);
       request.machine = machine; request.session = sessionId;
@@ -358,6 +656,7 @@ export class ClientInteractionController {
     }
     this.pendingDecisionTarget = target;
     this.model.pendingDecisions = next;
+    this.rebuildPendingDecisionsIndex(next);
     this.model.personaQuestions = next.filter((request: Decision): boolean => isPersonaAskUserQuestion(request, this.model.selected.kind));
     this.model.decision = firstBlockingDecision(next, this.model.selected.kind);
     this.decisionReadyTarget = target;
@@ -374,7 +673,9 @@ export class ClientInteractionController {
       this.model.target() === target && sequence === this.decisionRefreshSequence && revision === this.attentionReadRevision;
     try {
       const interactions = await pending;
-      if (current()) this.replacePendingDecisions(interactions, row, target, generation, scope, sequence);
+      if (current() && this.lastAppliedAttentionRevision === revision) {
+        this.replacePendingDecisions(interactions, row, target, generation, scope, sequence);
+      }
     } catch (error) {
       if (!current()) return;
       this.host.failure(error as Error);
@@ -487,6 +788,7 @@ export class ClientInteractionController {
       }
       if (matches(decision)) decision.status = 'resolved';
       this.model.pendingDecisions = this.model.pendingDecisions.filter((item: Decision): boolean => !matches(item));
+      this.rebuildPendingDecisionsIndex(this.model.pendingDecisions);
       if (this.model.decision && matches(this.model.decision)) this.model.decision = undefined;
       this.host.queueRefresh();
       return true;
@@ -541,14 +843,21 @@ export class ClientInteractionController {
     request.machine = decision.machine; request.session = decision.session; request.prompt = decision.prompt;
     request.options = decision.options.slice(); request.fields = decision.fields.slice(); request.status = decision.status;
     const generation = this.model.connectionGeneration(), scope = this.model.scope(), repo = this.model.repo();
-    const current = (): boolean => this.model.owns(generation, scope) && this.model.target() === target && this.repository === repo &&
+    const sameSessionOwned = (): boolean =>
+      this.model.owns(generation, scope) && this.model.target() === target && this.repository === repo;
+    const current = (): boolean => sameSessionOwned() &&
       (this.pendingDecisionTarget === target ? this.model.pendingDecisions.some((item: Decision): boolean => item === decision) :
         !this.pendingDecisionTarget && this.model.pendingDecisions.length === 0 && this.model.decision === decision);
-    const ownedDecision = decision, previousState = this.model.operationState; let retiredBeforeSend = false;
+    const ownedDecision = decision, previousState = this.model.operationState;
+    let retiredBeforeSend = false;
+    let snapshotRevisionRetired = false;
+    let expectedResolveRevision: number | undefined = undefined;
     const dispatch = (): boolean => {
+      const revisionMatch = expectedResolveRevision === undefined || this.liveSnapshotRevision === expectedResolveRevision;
+      if (!revisionMatch) snapshotRevisionRetired = true;
       const allowed = current() && ownedDecision.status === 'pending' && ownedDecision.raw === request.raw &&
         (!this.pendingDecisionTarget || this.requestAtHome(this.model.selected, request.machine, request.session, envelope)) &&
-        this.model.canApprove() && (!admit || admit());
+        this.model.canApprove() && revisionMatch && (!admit || admit());
       if (!allowed) retiredBeforeSend = true;
       return allowed;
     };
@@ -605,17 +914,119 @@ export class ClientInteractionController {
     }
     let submittedResolution: Record<string, Object> | undefined = undefined;
     try { submittedResolution = interactionResolution(request, option, values); } catch (_) {}
+    const needsQuickGuard = !fromCard && submittedResolution !== undefined && isQuickApprovePayload(submittedResolution);
+    const activeManager = this.activeManager();
+    const expectedMachine = request.machine || row.machine;
+    const expectedSession = request.session || session;
+    const occurrence = interactionCreatedAt(request) || undefined;
+    if (needsQuickGuard) {
+      if (interactionRequiresFullCardReview(request)) {
+        this.model.error = 'request_updated';
+        return;
+      }
+      const matchingLoaded = this.matchingLiveSnapshotsFor(
+        request.id,
+        occurrence,
+        activeManager,
+        expectedMachine,
+        expectedSession
+      );
+      if (matchingLoaded.length > 0 && !canQuickAnswerCard(request.id, occurrence, true, false, matchingLoaded)) {
+        this.model.error = 'request_updated';
+        return;
+      }
+      if (!establishesReviewState(matchingLoaded) && typeof repo.decisions !== 'function') {
+        this.model.error = 'request_updated';
+        return;
+      }
+    }
     decision.status = 'pending';
     if (!personaQuestion) this.model.operationState = 'pending';
     let resolveResult: Record<string, Object> = {};
     try {
-      resolveResult = await repo.resolve(request, option, values, util.generateRandomUUID(), dispatch, fromCard);
+      if (needsQuickGuard) {
+        const startSnapshotRevision = this.liveSnapshotRevision;
+        expectedResolveRevision = startSnapshotRevision;
+        resolveResult = await guardQuickApproval<Record<string, Object>>({
+          id: request.id,
+          group: scope,
+          manager: activeManager,
+          machine: expectedMachine,
+          session: expectedSession,
+          occurrence: occurrence,
+          body: submittedResolution!,
+          payloadRequiresReview: interactionRequiresFullCardReview(request),
+          liveLoaded: this.liveObservedCardSnapshots(),
+          fetchLiveCards: async (): Promise<readonly QuickApprovalCardSnapshot[]> => {
+            if (typeof repo.decisions !== 'function') {
+              throw new Error(QUICK_APPROVAL_NEEDS_CONFIRMATION);
+            }
+            const readOrder = ++this.liveReadOrder;
+            const rows = await repo.decisions();
+            const stillOwned = this.model.owns(generation, scope) && this.repository === repo;
+            if (!stillOwned) throw new Error('request_updated');
+            const activeRows: Record<string, Object>[] = [];
+            const snapshots: QuickApprovalCardSnapshot[] = [];
+            for (const rowData of rows) {
+              const snap = quickApprovalSnapshotFromWire(rowData, { group: scope, authoritativeLive: true });
+              if (!snap) continue;
+              if (snap.manager && activeManager && snap.manager !== activeManager) continue;
+              activeRows.push(rowData);
+              snapshots.push(snap);
+            }
+            // Decouple cache commit from pending-approval admission:
+            // If this live fetch is still newer than the last committed read order on the same
+            // (generation, scope, repo), ALWAYS commit its authoritative rows (e.g. requires_review=true)
+            // even when an older ordinary GET moved liveSnapshotRevision while we were in flight.
+            const revisionMovedBeforeCommit = this.liveSnapshotRevision !== startSnapshotRevision;
+            if (readOrder >= this.liveCommittedReadOrder) {
+              this.recordLiveObservedInteractions(activeRows, readOrder);
+            } else {
+              throw new Error(QUICK_APPROVAL_NEEDS_CONFIRMATION);
+            }
+            if (!current() || revisionMovedBeforeCommit) {
+              throw new Error(QUICK_APPROVAL_NEEDS_CONFIRMATION);
+            }
+            expectedResolveRevision = this.liveSnapshotRevision;
+            return snapshots;
+          },
+          resolve: async (): Promise<Record<string, Object>> => {
+            if (!current() || this.liveSnapshotRevision !== expectedResolveRevision) {
+              throw new Error(QUICK_APPROVAL_NEEDS_CONFIRMATION);
+            }
+            return await repo.resolve(request, option, values, util.generateRandomUUID(), dispatch, fromCard);
+          }
+        });
+      } else {
+        resolveResult = await repo.resolve(request, option, values, util.generateRandomUUID(), dispatch, fromCard);
+      }
     } catch (error) {
-      if (!current()) return;
+      const stillCurrentDecision = current();
+      if (!stillCurrentDecision) {
+        if (sameSessionOwned() && (snapshotRevisionRetired || retiredBeforeSend ||
+          (error instanceof Error && error.message === QUICK_APPROVAL_NEEDS_CONFIRMATION))) {
+          if (!personaQuestion && this.model.operationState === 'pending') {
+            this.model.operationState = previousState;
+          }
+          this.model.error = 'request_updated';
+        }
+        return;
+      }
+      if (error instanceof Error && error.message === QUICK_APPROVAL_NEEDS_CONFIRMATION) {
+        if (decision.status === 'pending' && decision.raw === request.raw) {
+          decision.status = 'open';
+          if (!personaQuestion && this.model.operationState === 'pending') this.model.operationState = previousState;
+        }
+        this.model.error = 'request_updated';
+        return;
+      }
       if (retiredBeforeSend) {
         if (decision.status === 'pending' && decision.raw === request.raw) {
           decision.status = 'open';
           if (!personaQuestion && this.model.operationState === 'pending') this.model.operationState = previousState;
+        }
+        if (snapshotRevisionRetired || needsQuickGuard) {
+          this.model.error = 'request_updated';
         }
         return;
       }

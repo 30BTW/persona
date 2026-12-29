@@ -290,6 +290,14 @@ test('source/target normalization, draft keys, recipient labels, timestamps, tie
     'inbox:reply:["g1","m1","mail","a1","i1"]'
   );
   assert.equal(
+    buildInboxDraftStorageKey({ groupId: 'g1', manager: 'm1', kind: 'inbox', id: 'i2', session: '', data: { source: 'mail', mail: { account_id: 'mail-acct' } }, currentAccount: '' }),
+    'inbox:reply:["g1","m1","mail","mail-acct","i2"]'
+  );
+  assert.equal(
+    buildInboxDraftStorageKey({ groupId: 'g1', manager: 'm1', kind: 'inbox', id: 'i3', session: '', data: { source: 'slack', conversation: { account: 'conv-acct' } }, currentAccount: '' }),
+    'inbox:reply:["g1","m1","slack","conv-acct","i3"]'
+  );
+  assert.equal(
     buildInboxDraftStorageKey({ groupId: 'g1', manager: 'm1', kind: 'todo_thread', id: 'chat1', session: 'thr1', data: { channel: 'feishu' }, currentAccount: 'accX' }),
     'inbox:reply:todo-reference:["g1","m1","todo_thread","lark","accX","chat1","","","thr1"]'
   );

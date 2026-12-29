@@ -89,11 +89,13 @@ export struct BeautifulSendStatus {
       if (this.workHeader) this.runIcon()
       else if (this.phase === 'queued') SymbolGlyph($r('sys.symbol.clock')).fontSize('13vp').fontColor([$r('sys.color.font_secondary')]).accessibilityLevel('no')
       else PhoneOutlineIcon({name:'beautifulSparkle',iconScale:13/24,color:Colors.ai})
-      Text(tr('chat_feedback_'+this.phase)).feedbackType(this.workHeader, this.env.fontScale, this.env.isCompactSlab).fontColor($r('sys.color.font_secondary'))
-        .onAreaChange((_old:Area,area:Area) => {
-          this.textWidth = Number(area.width); this.textHeight = Number(area.height);
-        })
-        .overlay(this.band(),{align:Alignment.TopStart})
+      Stack({alignContent:Alignment.TopStart}) {
+        Text(tr('chat_feedback_'+this.phase)).feedbackType(this.workHeader, this.env.fontScale, this.env.isCompactSlab).fontColor($r('sys.color.font_secondary'))
+          .onAreaChange((_old:Area,area:Area) => {
+            this.textWidth = Number(area.width); this.textHeight = Number(area.height);
+          })
+        this.band()
+      }
     }.width('100%').padding({left:Tokens.page,right:Tokens.page,top:2,bottom:3})
       .accessibilityGroup(true).accessibilityText(tr('chat_feedback_'+this.phase)).id('chat.sendFeedback.'+this.phase)
       .onVisibleAreaChange([0],(visible:boolean,ratio:number) => { this.visible = visible || ratio > 0; })

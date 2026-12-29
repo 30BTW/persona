@@ -41,6 +41,7 @@ type RecordInfo struct {
 	SubjectID        string      `json:"subject_id"`
 	SubjectTitle     string      `json:"subject_title,omitempty"`
 	Title            string      `json:"title"`
+	AutoTitle        bool        `json:"auto_title,omitempty"`
 	Alias            string      `json:"alias,omitempty"`
 	Tags             []string    `json:"tags,omitempty"`
 	Pinned           bool        `json:"pinned,omitempty"`
@@ -194,6 +195,7 @@ func buildRecordInfo(record Record, types map[string]CustomType, subjectTitle st
 		SubjectID:    record.SubjectID,
 		SubjectTitle: subjectTitle,
 		Title:        record.ownerTitle(types, reveal),
+		AutoTitle:    record.AutoTitle,
 		Alias:        record.Alias,
 		Tags:         slices.Clone(record.Tags),
 		Pinned:       record.Pinned,

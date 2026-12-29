@@ -1188,7 +1188,7 @@ func TestInboxReplyPolicyMergedContextInvalidatesDraftLegacySchema(t *testing.T)
 	member.Context = "Synthetic request to approve access and authorize a restricted permission change"
 	h.Service.inbox.Hold()
 	h.Service.inbox.look().Items()[member.ID] = member
-	survivor, _ := h.Service.inbox.merge([]*InboxItem{it, member}, time.Now())
+	survivor, _ := h.Service.inbox.Merge([]*InboxItem{it, member}, time.Now())
 	h.Service.inbox.Release()
 	if survivor != it || it.Last != oldLast {
 		t.Fatalf("test merge unexpectedly changed the survivor or Last: %+v", it)
@@ -1227,7 +1227,7 @@ func TestInboxReplyPolicyMergePropagatesTruncationLegacySchema(t *testing.T) {
 		member.ReplyContextTruncated = true
 		h.Service.inbox.Hold()
 		h.Service.inbox.look().Items()[member.ID] = member
-		h.Service.inbox.merge([]*InboxItem{it, member}, time.Now())
+		h.Service.inbox.Merge([]*InboxItem{it, member}, time.Now())
 		h.Service.inbox.Release()
 		if !it.ReplyContextTruncated {
 			t.Error("merging an already-truncated member with identical context dropped its truncation boundary")
@@ -1256,7 +1256,7 @@ func TestInboxReplyPolicyMergePropagatesTruncationLegacySchema(t *testing.T) {
 			t.Fatalf("pre-upgrade clipped row was authorized from its retained prefix: category=%q mode=%q calls=%d", it.ReplyCategory, it.ReplyMode, len(calls()))
 		}
 		h.Service.inbox.Hold()
-		h.Service.inbox.unmerge(it, time.Now())
+		h.Service.inbox.Unmerge(it, time.Now())
 		h.Service.inbox.Release()
 		if !it.ReplyContextTruncated {
 			t.Fatal("undo discarded the inferred pre-upgrade truncation boundary")
@@ -1288,7 +1288,7 @@ func checkCrossSourceMergeKeepsMemberScope(t *testing.T, v replyPolicySchema) {
 		member.Context = "Synthetic request to approve access and authorize a restricted permission change"
 		h.Service.inbox.Hold()
 		h.Service.inbox.look().Items()[member.ID] = member
-		survivor, _ := h.Service.inbox.merge([]*InboxItem{it, member}, time.Now())
+		survivor, _ := h.Service.inbox.Merge([]*InboxItem{it, member}, time.Now())
 		h.Service.inbox.Release()
 		if survivor != it || survivor.Source != "lark" || len(survivor.MergedFrom) != 1 || survivor.MergedFrom[0].Source != "mail" {
 			t.Fatalf("test did not build a cross-source merge: %+v", survivor)
@@ -1316,7 +1316,7 @@ func checkCrossSourceMergeKeepsMemberScope(t *testing.T, v replyPolicySchema) {
 	t.Run("undo retains the source boundary for retained member text", func(t *testing.T) {
 		h, lark, it := newMerged(t)
 		h.Service.inbox.Hold()
-		h.Service.inbox.unmerge(it, time.Now())
+		h.Service.inbox.Unmerge(it, time.Now())
 		h.Service.inbox.Release()
 		if !strings.Contains(it.Context, "restricted permission change") {
 			t.Fatal("test undo unexpectedly removed the member's retained context")
@@ -1343,7 +1343,7 @@ func checkCrossSourceMergeKeepsMemberScope(t *testing.T, v replyPolicySchema) {
 		it.Context += "\n\n" + member.Context
 		h.Service.inbox.Hold()
 		h.Service.inbox.look().Items()[member.ID] = member
-		h.Service.inbox.unmerge(it, time.Now())
+		h.Service.inbox.Unmerge(it, time.Now())
 		h.Service.inbox.Release()
 		if _, err := v.suggest(t, h, `{"kind":"reply","text":"Post-upgrade undo owner draft"}`); !v.denied(err) {
 			t.Fatalf("pre-upgrade member text lost its policy scope on undo: %v", err)
@@ -3011,7 +3011,7 @@ func replyPolicyRefreshedMailSurvivor(t *testing.T, readBody bool) *InboxItem {
 		Date: message.Date, Snippet: "Ordinary survivor-only snippet"}
 	changed := h.Service.inbox.applyMail(account, []assistantwire.InboxMailSummary{summary}, now)
 	h.Service.inbox.Hold()
-	h.Service.inbox.followMerged(changed, now)
+	h.Service.inbox.FollowMerged(changed, now)
 	h.Service.inbox.Release()
 	if survivor.Last != "9" {
 		t.Fatalf("mail fixture did not refresh the survivor: last=%q", survivor.Last)
@@ -3122,7 +3122,7 @@ func TestInboxReplyPolicyMetadataOnlyMemberUpdateDoesNotReopenSurvivor(t *testin
 		h.Service.inbox.Release()
 		t.Fatalf("test setup did not create a metadata-only update for both rows: changed=%+v", changed)
 	}
-	h.Service.inbox.followMerged(changed, time.Now())
+	h.Service.inbox.FollowMerged(changed, time.Now())
 	h.Service.inbox.Release()
 	if survivor.Count != 2 || survivor.DoneAt == nil || survivor.Context != "Original survivor context" || len(survivor.Chain) != 1 {
 		t.Fatalf("metadata-only member update fabricated a received event and reopened its survivor: count=%d done_at=%v context=%q chain=%+v",

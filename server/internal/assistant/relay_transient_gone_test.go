@@ -162,7 +162,7 @@ func TestDrainRelaysNotifiesSenderWhenGoneBecomesTerminal(t *testing.T) {
 						timer.Stop()
 						delete(s.relays.holds, "lead1")
 					}
-					s.relays.failedAt["lead1"] = time.Now().Add(-2 * relayRetryGap)
+					s.relays.tries.ReceiverMissed("lead1", time.Now().Add(-2*relayRetryGap))
 					s.relays.mu.Unlock()
 				}
 				drainSettled(t, s, target)

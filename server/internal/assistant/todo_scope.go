@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/routes"
@@ -643,22 +644,15 @@ func (s *Service) todoTakeRefused(ctx context.Context, mid string, c proto.Sessi
 // manager's own fleet answers a computer that left from what it last listed, so its connection is read, never only
 // the read's error.
 func (s *Service) takeComputer(ctx context.Context, mid string, getErr error) string {
-	switch {
-	case errors.Is(getErr, ErrNoDevice):
-		return standingComputerRemoved
-	case getErr != nil:
-		return standingComputerOffline
-	case s.fleetOn():
+	if getErr != nil {
+		return sidebar.ReadFailureStanding(getErr, ErrNoDevice)
+	}
+	if s.fleetOn() {
 		return s.computerState(mid).state
 	}
 	ctx, cancel := context.WithTimeout(ctx, agentStartListTimeout)
 	defer cancel()
-	for _, d := range s.devices(ctx) {
-		if d.ID == mid && !d.Online && !d.Reachable {
-			return standingComputerOffline
-		}
-	}
-	return ""
+	return sidebar.InventoryStanding(s.deviceWithErr(ctx, mid))
 }
 
 // spaceTakeRefused says whether an extension's token may not link space mid/space to to-do id: the space is another

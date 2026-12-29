@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/kbdoc"
 	"github.com/nwverse/persona/sdk/go/wire"
+	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/extensions/recording/docwriter"
 	"github.com/nwverse/persona/server/extensions/recording/kbport"
@@ -159,6 +160,15 @@ func (r *hangRig) wantState(t *testing.T, when, problem string, fallback bool, d
 	}
 }
 
+// standing reads the stored problem/fallback without failing the test.
+func (r *hangRig) standing() (problem string, fallback bool) {
+	st, err := r.docs.ReadRecordingState(context.Background(), "rec")
+	if err != nil || st.Transcription == nil {
+		return "", false
+	}
+	return st.Transcription.Problem, st.Transcription.Fallback
+}
+
 func (r *hangRig) wantLog(t *testing.T, want ...string) {
 	t.Helper()
 	l, err := r.docs.ReadLiveDoc(context.Background(), "rec")
@@ -236,4 +246,359 @@ func TestAServiceThatHangsIsAProblemAtTheSpeedOfSpeech(t *testing.T) {
 			r.wantLog(t, append(log, "hub: the hub is back")...)
 		})
 	}
+}
+
+// A job that keeps its connection and acknowledges every frame but sends no
+// content is judged from the phone's text: once the audio sent since the last
+// service content runs liveFallbackAfter, and the phone's segments starting
+// after that content position total a full window of speech, the job ends as
+// failed and the phone's text fills the log in the same sweep.
+func TestAConnectedJobThatStopsProducingContentFallsBackFromPhoneText(t *testing.T) {
+	r := newHangRig(t)
+	r.live(t, 10)
+	say := func(n int, start, end float64, text string) {
+		sg := segmentWire{Start: start, End: end, Text: text}
+		r.p.session(t, n).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+	}
+	say(0, 8, 10, "hub sentence")
+	r.w.waitEvent(t, "line")
+
+	// 20 s more audio with no content: the age gate is not met yet.
+	r.live(t, 20)
+	r.upload(t, segmentWire{Start: 11, End: 21, Text: "phone one"}, segmentWire{Start: 21, End: 31, Text: "phone two"})
+	r.pass(time.Second)
+	r.wantState(t, "20 s without content", "", false, 1)
+
+	// 10 s more: the sent audio is 30 s past the last content, and the segments
+	// after that position total 30 s of speech. The next sweep ends the job and
+	// starts the fallback in the same moment.
+	r.live(t, 10)
+	r.upload(t, segmentWire{Start: 31, End: 41, Text: "phone three"})
+	r.pass(time.Second)
+	r.wantState(t, "30 s without content", problemFailed, true, 1)
+	waitClosed(t, r.p.session(t, 0))
+	r.wantLog(t,
+		"hub: hub sentence",
+		"device: phone one",
+		"device: phone two",
+		"device: phone three",
+	)
+	if r.docs.starts != 1 {
+		t.Fatalf("the fallback started %d times, want once", r.docs.starts)
+	}
+
+	// The redial wait is unchanged: no second job before liveRedialWait after
+	// the first job was opened.
+	redialAt := r.s.liveMarkOf("rec").redialAt
+	for r.s.now().Add(time.Second).Before(redialAt) {
+		r.clock.add(time.Second)
+		r.hear(1)
+	}
+	r.pass(time.Second) // a sweep at the wait closes the old run, but dials nothing
+	if dials, _, _ := r.p.counts(); dials != 1 {
+		t.Fatalf("jobs opened = %d before the redial wait, want 1", dials)
+	}
+	r.hear(1) // exactly at the wait: the next audio opens the chosen service
+	r.job(t, 1)
+	r.dials = append(r.dials, r.s.now())
+
+	// The hub's sentence clears the problem and the fallback. One already
+	// covered by the phone's text joins no duplicate line; a later one does.
+	say(1, 33, 39, "phone three, as the hub heard it")
+	r.wantProblem(t, problemFailed)
+	r.wantProblem(t, "")
+	r.wantLog(t,
+		"hub: hub sentence",
+		"device: phone one",
+		"device: phone two",
+		"device: phone three",
+	)
+	say(1, 42, 44, "hub is back")
+	ev := r.w.waitEvent(t, "line")
+	if ev.N != 4 || ev.Text != "hub is back" {
+		t.Fatalf("line = %+v, want the hub's new sentence at 4", ev)
+	}
+	r.pass(time.Second)
+	r.wantState(t, "recovered", "", false, 2)
+}
+
+// Nobody speaks and the phone uploads no new text: a connected, acknowledging
+// job is not given up, and an echo segment (Persona's own answer heard again)
+// is not evidence of the meeting's text either.
+func TestNoPhoneTextMeansNoSilentJobFailure(t *testing.T) {
+	r := newHangRig(t)
+	r.live(t, 40)
+	r.upload(t, segmentWire{Start: 30, End: 40, Text: "Persona said it", Echo: true})
+	r.live(t, 50)
+	r.wantState(t, "no phone text", "", false, 1)
+	if dials, open, _ := r.p.counts(); dials != 1 || open != 1 {
+		t.Fatalf("dials = %d, open = %d, want the one job still connected", dials, open)
+	}
+}
+
+// A service that keeps receiving audio and sending captions keeps the job
+// healthy even when every caption carries the same fixed start: the rule
+// measures content events against the audio sent since, not the caption's own
+// start position.
+func TestContinuousSpeechWithAFixedCaptionStartIsNotGivenUp(t *testing.T) {
+	r := newHangRig(t)
+	for i := range 45 {
+		r.live(t, 1)
+		start, text := 1.0, "caption"
+		r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFInterim, Start: &start, Text: &text}
+		r.w.waitEvent(t, "interim")
+		switch i {
+		case 30: // 31 s: the phone's 15 s segment ends at 31
+			r.upload(t, segmentWire{Start: 16, End: 31, Text: "phone one"})
+		case 44:
+			r.upload(t, segmentWire{Start: 31, End: 45, Text: "phone two"})
+		}
+	}
+	r.wantState(t, "captions keep coming", "", false, 1)
+}
+
+// After a long silence, a short phone segment arriving before the service's
+// first caption of new speech must not trigger: duration is summed, and a gap
+// between the phone position and the last content position is not speech.
+func TestShortSegmentAfterALongGapIsNotGivenUp(t *testing.T) {
+	r := newHangRig(t)
+	r.live(t, 10)
+	sg := segmentWire{Start: 8, End: 10, Text: "hub sentence"}
+	r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+	r.w.waitEvent(t, "line")
+
+	r.live(t, 58) // the room is silent; audio still goes out to 68 s
+	r.upload(t, segmentWire{Start: 68, End: 70, Text: "first words back"})
+	r.pass(time.Second)
+	r.wantState(t, "only 2 s of new speech", "", false, 1)
+
+	// The service's caption arrives a second or two late; it advances the
+	// content position again.
+	start, text := 68.0, "first words back"
+	r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFInterim, Start: &start, Text: &text}
+	r.w.waitEvent(t, "interim")
+	r.pass(time.Second)
+	r.wantState(t, "caption caught up", "", false, 1)
+}
+
+// A service that lags the live edge by 40 s but keeps emitting sentences is
+// not given up: each sentence counts as content at the audio edge reached.
+func TestALaggingJobThatKeepsSentencesIsNotGivenUp(t *testing.T) {
+	r := newHangRig(t)
+	r.live(t, 60) // silent for a minute; no phone text yet, so nothing can trigger
+	for i := range 12 {
+		r.live(t, 5)
+		end := float64(60 + (i+1)*5 - 40)
+		sg := segmentWire{Start: end - 2, End: end, Text: "lagging hub sentence"}
+		r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+		r.w.waitEvent(t, "line")
+		r.upload(t, segmentWire{Start: end + 35, End: end + 40, Text: "phone text"})
+	}
+	r.pass(time.Second)
+	r.wantState(t, "sentences keep coming", "", false, 1)
+}
+
+// A service switch opens a new job whose content position starts at the audio
+// edge then: old phone text is not new speech for it. The new job can still
+// be given up once it goes silent and new phone segments total 30 s.
+func TestANewJobIgnoresOldPhoneTextButCanStillHang(t *testing.T) {
+	r := newHangRig(t)
+	r.live(t, 30)
+	sg := segmentWire{Start: 28, End: 30, Text: "hub sentence"}
+	r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+	r.w.waitEvent(t, "line")
+	r.upload(t, segmentWire{Start: 5, End: 35, Text: "old phone text"})
+
+	// The host ends the job to choose another service (TFEnd, no failure).
+	if err := r.s.CloseLiveTranscription(context.Background(), "rec"); err != nil {
+		t.Fatal(err)
+	}
+	r.live(t, 30) // opens job 1 from the edge; it stays silent
+	r.wantState(t, "new job, old text", "", false, 2)
+	if at := r.p.session(t, 1).frame(t, wire.TFStart).At; at == nil || *at != 30 {
+		t.Fatalf("new job start = %v, want 30 s at the recording edge", at)
+	}
+
+	// Continue silent audio until the new job is a full window past its own
+	// content position; the old segment still starts before that position.
+	lt := storedLiveRun(r.s, "rec")
+	for range 35 {
+		if float64(lt.sentTo-lt.contentAt)/audioRate >= 31 {
+			break
+		}
+		r.hear(1)
+		r.pass(time.Second)
+		if p, on := r.standing(); p != "" || on {
+			break
+		}
+	}
+	r.wantState(t, "old text still excluded", "", false, 2)
+
+	pos := float64(lt.contentAt) / audioRate
+	r.upload(t, segmentWire{Start: pos + 1, End: pos + 31, Text: "new phone speech"})
+	r.pass(time.Second)
+	r.wantState(t, "new job silent", problemFailed, true, 2)
+}
+
+// Pausing the uplink does not move the recording coordinate, and reconnecting
+// opens the new job at the edge the phone resumes from: segments already
+// uploaded stay behind the content position.
+func TestPauseAndReconnectKeepTheRecordingCoordinates(t *testing.T) {
+	t.Run("pause and resume", func(t *testing.T) {
+		r := newHangRig(t)
+		r.live(t, 10)
+		sg := segmentWire{Start: 8, End: 10, Text: "hub sentence"}
+		r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+		r.w.waitEvent(t, "line")
+
+		r.pass(5 * time.Second) // paused: no audio is sent, the edge does not move
+		r.live(t, 30)           // resumed at the same recording clock, now 40 s
+		r.upload(t, segmentWire{Start: 11, End: 41, Text: "after the pause"})
+		r.pass(time.Second)
+		r.wantState(t, "resumed speech", problemFailed, true, 1)
+	})
+
+	t.Run("reconnect opens at the edge", func(t *testing.T) {
+		r := newHangRig(t)
+		r.live(t, 10)
+		sg := segmentWire{Start: 8, End: 10, Text: "hub sentence"}
+		r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+		r.w.waitEvent(t, "line")
+
+		// The phone is gone past the away idle limit: the job is closed as idle.
+		r.clock.add(11 * time.Second)
+		if closed := r.s.SweepIdleLiveTranscriptions(context.Background(), r.s.now(), func(string) bool { return false }, time.Minute, 10*time.Second); closed != 1 {
+			t.Fatalf("closed = %d idle runs, want 1", closed)
+		}
+		r.live(t, 30) // reconnect: a new job starts at the 10 s edge
+		if at := r.p.session(t, 1).frame(t, wire.TFStart).At; at == nil || *at != 10 {
+			t.Fatalf("reconnected job start = %v, want 10 s", at)
+		}
+		lt := storedLiveRun(r.s, "rec")
+		for range 35 {
+			if float64(lt.sentTo-lt.contentAt)/audioRate >= 31 {
+				break
+			}
+			r.hear(1)
+			r.pass(time.Second)
+			if p, on := r.standing(); p != "" || on {
+				break
+			}
+		}
+		pos := float64(lt.contentAt) / audioRate
+		r.upload(t,
+			segmentWire{Start: 5, End: 15, Text: "old before reconnect"},
+			segmentWire{Start: pos + 1, End: pos + 31, Text: "new after reconnect"},
+		)
+		r.pass(time.Second)
+		r.wantState(t, "reconnected", problemFailed, true, 2)
+	})
+}
+
+// A disconnected uplink keeps its own waiting path: phone text ahead does not
+// make the silent-job rule end the run while nothing is attached.
+func TestDisconnectedUplinkKeepsItsDownFallbackPath(t *testing.T) {
+	r := newHangRig(t)
+	r.live(t, 10)
+	sg := segmentWire{Start: 8, End: 10, Text: "hub sentence"}
+	r.p.session(t, 0).frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+	r.w.waitEvent(t, "line")
+
+	r.away = true
+	r.upload(t, segmentWire{Start: 12, End: 40, Text: "phone text"})
+	r.pass(0) // anchor downAt now
+	r.pass(29 * time.Second)
+	r.wantState(t, "uplink down 29 s", "", false, 1)
+	r.pass(time.Second)
+	r.wantState(t, "uplink down 30 s", "", true, 1)
+	if dials, open, _ := r.p.counts(); dials != 1 || open != 1 {
+		t.Fatalf("dials = %d, open = %d; the down path must not end the connected job", dials, open)
+	}
+}
+
+// The rule is driven by the real sweep with random phone segments, captions,
+// sentences, cold audio and service switches. The oracle is the recording
+// clock and the segments the test itself uploaded: content within the last
+// 30 sent seconds, or no new speech, must never trip it; continuous speech
+// with no content and 30 s of new segments must trip it.
+func TestSilentJobRulePropertyThroughTheSweep(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		r := newLiveRig(t, &liveProvider{})
+		r.hear(1)
+		r.job(t, 0)
+		docs := r.docs
+		var segs []docwriter.Segment
+		edge := 0 // seconds of audio sent
+		contentAt := 0.0
+		newJob := func() {
+			if err := r.s.CloseLiveTranscription(context.Background(), "rec"); err != nil {
+				rt.Fatalf("close: %v", err)
+			}
+			r.hear(1)
+			edge++
+			r.job(t, len(r.p.sessions)-1)
+			contentAt = float64(edge) // ready initializes the content position
+		}
+		upload := func() {
+			n := rapid.IntRange(1, 3).Draw(rt, "segments")
+			for range n {
+				start := float64(rapid.IntRange(0, edge).Draw(rt, "start"))
+				dur := float64(rapid.IntRange(1, 20).Draw(rt, "duration"))
+				text := "speech"
+				segs = append(segs, docwriter.Segment{Start: start, End: start + dur, Text: text})
+			}
+			docs.segments = slices.Clone(segs)
+			r.s.DeviceUploaded(context.Background(), "rec")
+		}
+		sendContent := func(interim bool) {
+			sess := r.p.session(t, len(r.p.sessions)-1)
+			sg := segmentWire{Start: 1, End: 2, Text: "content"}
+			if interim {
+				sess.frames <- wire.TranscriptionFrame{Type: wire.TFInterim, Start: &sg.Start, Text: &sg.Text}
+			} else {
+				sess.frames <- wire.TranscriptionFrame{Type: wire.TFSentence, Start: &sg.Start, End: &sg.End, Text: &sg.Text}
+			}
+			r.w.waitEvent(t, map[bool]string{true: "interim", false: "line"}[interim])
+			contentAt = float64(edge)
+		}
+
+		upload() // create the mark and the first phone text
+		for step := range 60 {
+			action := rapid.IntRange(0, 4).Draw(rt, "action")
+			switch action {
+			case 0, 1: // audio of a cold room, or simply the next second
+				r.hear(1)
+				edge++
+			case 2:
+				sendContent(true)
+			case 3:
+				sendContent(false)
+			default:
+				if step > 0 {
+					newJob()
+				}
+				upload()
+			}
+			r.pass(time.Second)
+
+			age := float64(edge) - contentAt
+			newSpeech := 0.0
+			for _, sg := range segs {
+				if sg.Text != "" && !sg.Echo && sg.Start > contentAt && sg.End > sg.Start {
+					newSpeech += sg.End - sg.Start
+				}
+			}
+			problem, fallback, _ := docs.standing()
+			due := age >= liveFallbackAfter.Seconds() && newSpeech >= liveFallbackAfter.Seconds()
+			if fallback || problem == problemFailed {
+				if !due {
+					rt.Fatalf("tripped with age %.0f s and new speech %.0f s (step %d)", age, newSpeech, step)
+				}
+				return // the rule fired exactly when due; recovery is covered elsewhere
+			}
+			if due {
+				rt.Fatalf("not tripped although age %.0f s and new speech %.0f s (step %d)", age, newSpeech, step)
+			}
+		}
+	})
 }

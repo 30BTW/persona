@@ -737,7 +737,7 @@ export struct AgentCommunicationScopesCard {
                 .onClick(() => {
                   Haptics.tap();
                   if (this.pendingApprovalId) {
-                    void this.pollApprovalOnce(this.pendingApprovalId, this.pollSeq);
+                    void this.pollApprovalOnce(this.pendingApprovalId, this.pollSeq, this.scopeGuard());
                   } else {
                     void this.reloadAll();
                   }

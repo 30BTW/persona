@@ -6,7 +6,7 @@ import UIKit
 @testable import Persona
 
 @MainActor @Suite(.serialized) struct ExtensionFormV18Tests {
-    private let route = "/api/v1/plugins/workshop/-/ui/form"
+    private let route = "/api/v1/extensions/workshop/-/ui/form"
 
     private func model(_ hub: FakeHub) -> ExtensionViewModel {
         .init(plugin: "workshop", ui: "form", context: .here().forPage(), deps: .init(api: { hub.client }))

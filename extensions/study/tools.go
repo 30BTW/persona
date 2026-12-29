@@ -76,6 +76,7 @@ var readTools = []tool{
 	sheetPreviewDefinition(),
 	deckReviewDefinition(),
 	historyDefinition(),
+	exportDefinition(),
 }
 
 var actionTools = []tool{
@@ -198,6 +199,8 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		return "", err
 	}
 	switch name {
+	case exportTool:
+		return a.export(ctx, raw)
 	case historyTool:
 		return a.reviewHistory(ctx, raw)
 	case deckReviewTool:

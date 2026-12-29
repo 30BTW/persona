@@ -2,6 +2,7 @@
 """Check or apply one explicit manager target through the original publisher transport."""
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -15,6 +16,9 @@ from publisher_io import collect_output
 
 MODULES = ('hub_release_paths', 'node_artifacts', 'manager_artifacts', 'node_package_mirror', 'promote_hub_release',
            'manager_idle', 'promote_manager_release')
+CHECK_TIMEOUT = 600
+# Controlled launchd activation in promote_manager_release allows up to 840s after staging, inventory and start.
+APPLY_TIMEOUT = 1320
 
 
 def remote_program(payload):
@@ -41,6 +45,11 @@ def publish(cfg, artifact_dir, manager_id, run_id, apply=False):
         raise ValueError('A formal same-source manager manifest is required')
     if apply and (target.get('freeze', True) or target.get('activation_enabled') is not True):
         raise ValueError('Manager activation remains frozen or disabled')
+    default_timeout = APPLY_TIMEOUT if apply else CHECK_TIMEOUT
+    timeout = cfg.get('timeout', default_timeout)
+    if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+            or not math.isfinite(timeout) or timeout <= 0):
+        raise ValueError('Publisher timeout must be a positive finite number')
     payload = dict(root=cfg['remote_root'], target=target, run_id=run_id, apply=apply,
                    source=manifest['commit'], release_namespace=cfg.get('release_namespace', 'hub'),
                    target_source=Path(__file__).with_name('manager_target.py').read_text())
@@ -58,11 +67,11 @@ def publish(cfg, artifact_dir, manager_id, run_id, apply=False):
                 for name in dict.fromkeys(names):
                     destination = validate_remote_upload(sftp, cfg['remote_root'], payload['release_namespace'], staged, name)
                     sftp.put(str(artifact_dir / name), destination)
-        stdin, stdout, stderr = client.exec_command(interpreter, timeout=600)
+        stdin, stdout, stderr = client.exec_command(interpreter, timeout=timeout)
         stdin.write(remote_program(payload))
         stdin.flush()
         stdin.channel.shutdown_write()
-        output, errors, code = collect_output(stdout, stderr, 600)
+        output, errors, code = collect_output(stdout, stderr, timeout)
         if code:
             raise RuntimeError(f'Manager publisher failed ({code}): {errors[-2000:]}')
         lines = [line for line in output.splitlines() if line.strip()]
@@ -94,12 +103,15 @@ def main():
     # A checked receipt must never satisfy the worker's overall success condition.
     path = args.artifact_dir / 'manager-receipt.json'
     temporary = path.with_suffix('.tmp')
-    with temporary.open('w') as writer:
-        json.dump(receipt, writer, indent=2)
-        writer.write('\n')
-        writer.flush()
-        os.fsync(writer.fileno())
-    os.replace(temporary, path)
+    try:
+        with temporary.open('w') as writer:
+            json.dump(receipt, writer, indent=2)
+            writer.write('\n')
+            writer.flush()
+            os.fsync(writer.fileno())
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
     print(json.dumps(receipt))
 
 

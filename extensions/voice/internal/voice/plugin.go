@@ -203,7 +203,7 @@ func (pl *Plugin) Handler() http.Handler {
 		defer cancel()
 		// The paired device the call came in on (X-Persona-Device), so the registry of calls going on now shows it
 		// and the owner's live delegation is attributed to it (live_call.go, session.go originDevice).
-		pl.converse(ctx, c, role, lang, r.Header.Get(headerDevice))
+		pl.converse(ctx, c, role, lang, r.Header.Get(headerDevice), r.Header.Values("X-Persona-Answerable-Calls"))
 	})
 	mux.HandleFunc("GET /avatar/ws", pl.serveAvatarVideo)      // a call's avatar video (avatar_stage.go)
 	mux.HandleFunc("GET /avatar/poster", pl.serveAvatarPoster) // the avatar's poster (avatar_poster.go)
@@ -335,8 +335,10 @@ func (s *server) start(ctx context.Context, p extwire.InitializeParams) error {
 	for _, w := range cfg.Warnings {
 		logger.Printf("config: %s", w)
 	}
-	if tts := cfg.TTS(); tts.Configured() {
-		logger.Printf("tts: enabled (model %s, key set: %t)", tts.Model(), tts.Key() != "")
+	for _, up := range cfg.Providers {
+		if up.TTSURL != "" {
+			logger.Printf("tts: enabled for %s (model %s, key set: %t)", up.ID, up.TTSModel, up.ttsCredential != "")
+		}
 	}
 	if av := cfg.Avatar(); av.Configured() {
 		logger.Printf("avatar: enabled (%s dialect, %s, key set: %t)", av.dialect, av.video(), av.key != "")

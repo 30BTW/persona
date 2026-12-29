@@ -282,10 +282,13 @@ func TestPressHasTimeout(t *testing.T) {
 	host := &blockingPressHost{started: make(chan struct{})}
 	s := buildService(t, newFeishuFake(t), newFakeRecords(), host)
 	s.cfg.pressTimeout = 30 * time.Millisecond
-	_, err := s.handlePayload(context.Background(), cardEvent(
+	data, err := s.handlePayload(context.Background(), cardEvent(
 		map[string]any{"token": "t", "action": "allow"}, testOwnerOpenID, "om_1"))
-	if err == nil {
-		t.Fatal("timed-out press must return an error so the frame is retried")
+	if err != nil {
+		t.Fatalf("timed-out press must be acked normally, got error %v", err)
+	}
+	if !strings.Contains(string(data), "Persona App") {
+		t.Fatalf("expected App-check toast, got %s", data)
 	}
 	select {
 	case <-host.started:

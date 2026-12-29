@@ -66,7 +66,9 @@ type laterTries struct {
 
 func asksOf(m *Meta) int { return m.MinutesAsks + m.RecapAsks }
 
-// made returns the minutes of recording id that only wait to be saved, or nil. They are m's from now on.
+// made returns a copy of the cached minutes for recording id that only wait to
+// be saved, bound to m, or nil. The stored entry is kept immutable so concurrent
+// or repeated save attempts cannot race on it.
 func (l *laterTries) made(id kbdoc.DomainID, m *Meta, text string) *madeMinutes {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -74,8 +76,9 @@ func (l *laterTries) made(id kbdoc.DomainID, m *Meta, text string) *madeMinutes 
 	if !t.fits(m, text) || t.made == nil {
 		return nil
 	}
-	t.made.from = m
-	return t.made
+	cp := *t.made
+	cp.from = m
+	return &cp
 }
 
 // waiting reports whether recording id is not to be tried yet.

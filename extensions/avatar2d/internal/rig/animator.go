@@ -434,63 +434,82 @@ func (a *Animator) anApplyIdle() {
 	if idle == nil {
 		return
 	}
-	if v, ok := idle["blink_every_s"]; ok {
-		a.p.blinkEvery = anPair(v)
+	// Only finite values within the pack's idle bounds are applied, so a
+	// malformed pack cannot feed NaN or infinity into the renderer.
+	pair := func(key string, dst *[2]float64, lo, hi float64, ordered bool) {
+		v, ok := idle[key]
+		if !ok {
+			return
+		}
+		p, ok := anIdlePair(v)
+		if !ok || p[0] < lo || p[0] > hi || p[1] < lo || p[1] > hi || (ordered && p[0] > p[1]) {
+			return
+		}
+		*dst = p
 	}
-	if v, ok := idle["double_blink"]; ok {
-		a.p.doubleBlink = anNum(v)
+	scalar := func(key string, dst *float64, lo, hi float64) {
+		v, ok := idle[key]
+		if !ok {
+			return
+		}
+		if n, ok := anFiniteNum(v); ok && n >= lo && n <= hi {
+			*dst = n
+		}
 	}
-	if v, ok := idle["first_blink_s"]; ok {
-		a.p.firstBlink = anPair(v)
+	pair("blink_every_s", &a.p.blinkEvery, pkIdlePeriodMin, 60, true)
+	scalar("double_blink", &a.p.doubleBlink, 0, 1)
+	pair("first_blink_s", &a.p.firstBlink, 0, pkIdleTimeMax, true)
+	pair("blink_after_reply_s", &a.p.blinkAfterReply, 0, pkIdleTimeMax, true)
+	pair("breath_period_s", &a.p.breathPeriod, pkIdlePeriodMin, pkIdlePeriodMax, true)
+	scalar("breath_speech", &a.p.breathSpeech, -pkIdleScalarMax, pkIdleScalarMax)
+	scalar("sway_roll_deg", &a.p.swayRollDeg, -pkIdleScalarMax, pkIdleScalarMax)
+	pair("sway_periods_s", &a.p.swayPeriods, pkIdlePeriodMin, pkIdlePeriodMax, true)
+	scalar("drift_px", &a.p.driftPx, -pkIdleScalarMax, pkIdleScalarMax)
+	scalar("drift_period_s", &a.p.driftPeriodS, pkIdlePeriodMin, pkIdlePeriodMax)
+	scalar("yaw_idle", &a.p.yawIdle, -pkIdleScalarMax, pkIdleScalarMax)
+	scalar("yaw_speech", &a.p.yawSpeech, -pkIdleScalarMax, pkIdleScalarMax)
+	scalar("roll_speech_deg", &a.p.rollSpeechDeg, -pkIdleScalarMax, pkIdleScalarMax)
+	scalar("bob_px", &a.p.bobPx, -pkIdleScalarMax, pkIdleScalarMax)
+	pair("gaze_hold_s", &a.p.gazeHold, 0, pkIdleTimeMax, true)
+	pair("gaze_idle", &a.p.gazeIdle, -pkIdleGazeMax, pkIdleGazeMax, false)
+	pair("gaze_speech", &a.p.gazeSpeech, -pkIdleGazeMax, pkIdleGazeMax, false)
+	scalar("hair_lag_frames", &a.p.hairLagFrames, 0, 100000)
+	scalar("hair_gain", &a.p.hairGain, -pkIdleScalarMax, pkIdleScalarMax)
+}
+
+func anFiniteNum(v any) (float64, bool) {
+	var n float64
+	switch x := v.(type) {
+	case float64:
+		n = x
+	case float32:
+		n = float64(x)
+	case int:
+		n = float64(x)
+	case int64:
+		n = float64(x)
+	case int32:
+		n = float64(x)
+	default:
+		return 0, false
 	}
-	if v, ok := idle["blink_after_reply_s"]; ok {
-		a.p.blinkAfterReply = anPair(v)
+	if math.IsNaN(n) || math.IsInf(n, 0) {
+		return 0, false
 	}
-	if v, ok := idle["breath_period_s"]; ok {
-		a.p.breathPeriod = anPair(v)
+	return n, true
+}
+
+func anIdlePair(v any) ([2]float64, bool) {
+	l := anList(v)
+	if len(l) != 2 {
+		return [2]float64{}, false
 	}
-	if v, ok := idle["breath_speech"]; ok {
-		a.p.breathSpeech = anNum(v)
+	a, okA := anFiniteNum(l[0])
+	b, okB := anFiniteNum(l[1])
+	if !okA || !okB {
+		return [2]float64{}, false
 	}
-	if v, ok := idle["sway_roll_deg"]; ok {
-		a.p.swayRollDeg = anNum(v)
-	}
-	if v, ok := idle["sway_periods_s"]; ok {
-		a.p.swayPeriods = anPair(v)
-	}
-	if v, ok := idle["drift_px"]; ok {
-		a.p.driftPx = anNum(v)
-	}
-	if v, ok := idle["drift_period_s"]; ok {
-		a.p.driftPeriodS = anNum(v)
-	}
-	if v, ok := idle["yaw_idle"]; ok {
-		a.p.yawIdle = anNum(v)
-	}
-	if v, ok := idle["yaw_speech"]; ok {
-		a.p.yawSpeech = anNum(v)
-	}
-	if v, ok := idle["roll_speech_deg"]; ok {
-		a.p.rollSpeechDeg = anNum(v)
-	}
-	if v, ok := idle["bob_px"]; ok {
-		a.p.bobPx = anNum(v)
-	}
-	if v, ok := idle["gaze_hold_s"]; ok {
-		a.p.gazeHold = anPair(v)
-	}
-	if v, ok := idle["gaze_idle"]; ok {
-		a.p.gazeIdle = anPair(v)
-	}
-	if v, ok := idle["gaze_speech"]; ok {
-		a.p.gazeSpeech = anPair(v)
-	}
-	if v, ok := idle["hair_lag_frames"]; ok {
-		a.p.hairLagFrames = anNum(v)
-	}
-	if v, ok := idle["hair_gain"]; ok {
-		a.p.hairGain = anNum(v)
-	}
+	return [2]float64{a, b}, true
 }
 
 // anLook returns the pack's look for a name or a default built from the
@@ -983,6 +1002,9 @@ func (a *Animator) Step(mouth string, level float64) State {
 		hy := st.HeadPitch - st.HeadLift
 		a.hairHist = append(a.hairHist, [2]float64{hx, hy})
 		lag := int(p.hairLagFrames)
+		if lag < 0 {
+			lag = 0
+		}
 		if len(a.hairHist) > lag+1 {
 			a.hairHist = a.hairHist[1:]
 		}

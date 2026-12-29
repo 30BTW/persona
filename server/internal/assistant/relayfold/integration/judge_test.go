@@ -17,7 +17,6 @@ const (
 var today = map[string]int{
 	"TestQueuedAnswerLost/node_restarted,_transcript_25s_late":                                     2,
 	"TestQueuedAnswerLost/node_restarted,_transcript_60s_late":                                     2,
-	"TestQueuedAnswerLost/node_restarted,_transcript_unreadable":                                   2,
 	"TestQueuedApprovalAnswerLost/node_restarted,_transcript_1m0s_late":                            2,
 	"approval result never confirmed/taken each time":                                              1,
 	"approval result/2c answer lost, node restarted, transcript 60s late":                          2,

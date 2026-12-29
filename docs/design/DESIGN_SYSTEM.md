@@ -3365,6 +3365,12 @@ background model calls immediately.
 
 ### 4.8 Pending requests
 
+For people reviewing a burst of password or key requests, the first alert goes out immediately.
+For 30 seconds, further secret forms from the same manager, computer, session, task and urgency
+share that alert. Each pending card, approval and expiry stays independent in Needs You.
+An alert with no selected device releases the reservation. Requests due within the window
+and ordinary forms retain their usual alerts.
+
 Settings approvals use the existing permission card. Each profile and tier has an ordered candidate list with the model,
 launcher, effort, and permission on each row. A replacement shows adjacent removal and addition rows. An unchanged
 candidate appears once in secondary ink, and a move names both positions. Marks and accessible labels accompany the shared

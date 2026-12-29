@@ -1,0 +1,13 @@
+# The second agent is interrupted on another computer and its runtime ends ("bk" on box2): before #42817 the round stayed open but nobody was told, and on the first agent's computer the round was judged on its earlier turn.
+v0.4.8#7104109418056003886
+0x0
+0x0
+0x38e38e38e38e4
+0x3
+0x5d1745d1745d2
+0x0
+0x1a5539abc5f518
+0x6
+0x50a7d3fe884af
+0x1b5a4cc7f6fd2
+0x1

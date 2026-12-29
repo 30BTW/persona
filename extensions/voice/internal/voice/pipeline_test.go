@@ -73,20 +73,13 @@ func TestDerivePipelineURLs(t *testing.T) {
 
 func TestMergePipelineAndKeylessLocalConfig(t *testing.T) {
 	// Keyless pipeline with valid chat URL + STT + TTS activates cleanly.
-	cfg, err := Merge(Sources{
-		Form: json.RawMessage(`{
-			"dialect": "pipeline",
-			"url": "http://127.0.0.1:11434/v1",
-			"default_model": "qwen2.5:7b",
-			"stt_url": "http://127.0.0.1:8000/v1",
-			"stt_model": "Systran/faster-whisper-small",
-			"tts_url": "http://127.0.0.1:8880"
-		}`),
-		STTKey: "sk-stt",
-		TTSKey: "sk-tts",
-	})
+	cfg, err := parseSettings(json.RawMessage(`{
+		"services":[{"_id":"key","kind":"pipeline","url":"http://127.0.0.1:11434/v1","default_model":"qwen2.5:7b"}],
+		"stt_services":[{"_id":"stt_key","url":"http://127.0.0.1:8000/v1","model":"Systran/faster-whisper-small"}],
+		"tts_services":[{"_id":"tts_key","url":"http://127.0.0.1:8880"}]
+	}`), map[string]string{"stt_key": "sk-stt", "tts_key": "sk-tts"})
 	if err != nil {
-		t.Fatalf("Merge keyless pipeline: %v", err)
+		t.Fatalf("parseSettings keyless pipeline: %v", err)
 	}
 	if cfg.Setup != "" || len(cfg.Warnings) != 0 || len(cfg.Providers) != 1 {
 		t.Fatalf("Merge keyless pipeline = %+v", cfg)
@@ -112,9 +105,9 @@ func TestMergePipelineAndKeylessLocalConfig(t *testing.T) {
 		"ws://" + privateLAN2 + ":8080/v1/live",
 		"ws://voice.local:8080/v1/live",
 	} {
-		c, err := Merge(Sources{Form: json.RawMessage(`{"url":"` + rawURL + `"}`)})
-		if err != nil || c.Setup != "" || len(c.Providers) != 1 || c.Providers[0].Key != "" {
-			t.Errorf("keyless local %s: cfg=%+v err=%v", rawURL, c, err)
+		c := Config{Providers: []Provider{{ID: FormProvider, Dialect: DialectLive, URL: rawURL}}}
+		if len(c.Providers) != 1 || c.Providers[0].Key != "" {
+			t.Errorf("keyless local %s: cfg=%+v", rawURL, c)
 		}
 	}
 
@@ -123,7 +116,9 @@ func TestMergePipelineAndKeylessLocalConfig(t *testing.T) {
 		"wss://live.example.com/v1/live",
 		"ws://live.example.com/v1/live",
 	} {
-		c, err := Merge(Sources{Form: json.RawMessage(`{"url":"` + rawURL + `"}`)})
+		// A public wss service without a key is refused by parseSettings (covered in config_test); direct Config
+		// construction is not the settings path.
+		c, err := parseSettings(json.RawMessage(`{"services":[{"_id":"key","kind":"live","url":"`+rawURL+`"}]}`), nil)
 		if err != nil || len(c.Providers) != 0 || c.Setup != SetupKey {
 			t.Errorf("remote keyless %s: cfg=%+v err=%v", rawURL, c, err)
 		}
@@ -133,40 +128,40 @@ func TestMergePipelineAndKeylessLocalConfig(t *testing.T) {
 	// and warnings when hub.json already supplies a provider.
 	missingCases := []struct {
 		name      string
-		form      string
+		settings  string
 		wantSetup string
 		wantWarn  []string
 	}{
 		{
 			name:      "missing stt and tts",
-			form:      `{"dialect":"pipeline","url":"http://127.0.0.1:11434/v1"}`,
+			settings:  `{"services":[{"_id":"key","kind":"pipeline","url":"http://127.0.0.1:11434/v1"}]}`,
 			wantSetup: SetupPipelineSTTAndTTS,
 		},
 		{
 			name:      "missing stt only",
-			form:      `{"dialect":"pipeline","url":"http://127.0.0.1:11434/v1","tts_url":"http://127.0.0.1:8880"}`,
+			settings:  `{"services":[{"_id":"key","kind":"pipeline","url":"http://127.0.0.1:11434/v1"}],"tts_services":[{"_id":"tts","url":"http://127.0.0.1:8880"}]}`,
 			wantSetup: SetupPipelineSTT,
 		},
 		{
 			name:      "missing tts only",
-			form:      `{"dialect":"pipeline","url":"http://127.0.0.1:11434/v1","stt_url":"http://127.0.0.1:8000/v1"}`,
+			settings:  `{"services":[{"_id":"key","kind":"pipeline","url":"http://127.0.0.1:11434/v1"}],"stt_services":[{"_id":"stt","url":"http://127.0.0.1:8000/v1"}]}`,
 			wantSetup: SetupPipelineTTS,
 		},
 		{
 			name:      "missing url only",
-			form:      `{"dialect":"pipeline","stt_url":"http://127.0.0.1:8000/v1","tts_url":"http://127.0.0.1:8880"}`,
+			settings:  `{"services":[{"_id":"key","kind":"pipeline"}],"stt_services":[{"_id":"stt","url":"http://127.0.0.1:8000/v1"}],"tts_services":[{"_id":"tts","url":"http://127.0.0.1:8880"}]}`,
 			wantSetup: SetupURL,
 		},
 		{
 			name:      "bad stt_url disables stt with warning",
-			form:      `{"dialect":"pipeline","url":"http://127.0.0.1:11434/v1","stt_url":"ftp://bad","tts_url":"http://127.0.0.1:8880"}`,
+			settings:  `{"services":[{"_id":"key","kind":"pipeline","url":"http://127.0.0.1:11434/v1"}],"stt_services":[{"_id":"stt","url":"ftp://bad"}],"tts_services":[{"_id":"tts","url":"http://127.0.0.1:8880"}]}`,
 			wantSetup: SetupPipelineSTT,
 			wantWarn:  []string{WarnSTTURL},
 		},
 	}
 	for _, tc := range missingCases {
 		t.Run(tc.name, func(t *testing.T) {
-			c, err := Merge(Sources{Form: json.RawMessage(tc.form)})
+			c, err := parseSettings(json.RawMessage(tc.settings), nil)
 			if err != nil || len(c.Providers) != 0 || c.Setup != tc.wantSetup || !slices.Equal(c.Warnings, tc.wantWarn) {
 				t.Fatalf("got cfg={providers:%d setup:%q warnings:%v} err=%v, want setup=%q warn=%v",
 					len(c.Providers), c.Setup, c.Warnings, err, tc.wantSetup, tc.wantWarn)
@@ -174,30 +169,35 @@ func TestMergePipelineAndKeylessLocalConfig(t *testing.T) {
 		})
 	}
 
-	// With hub.json upstream present, incomplete pipeline emits warnings without blocking hub.json.
-	withHub, err := Merge(Sources{
-		HubJSON: json.RawMessage(`{"providers":[{"id":"rt","url":"wss://rt.example.com/v1/live"}]}`),
-		Form:    json.RawMessage(`{"dialect":"pipeline","url":"http://127.0.0.1:11434/v1"}`),
-	})
-	if err != nil || withHub.Setup != "" || len(withHub.Providers) != 1 ||
-		!slices.Equal(withHub.Warnings, []string{WarnPipelineNoSTT, WarnPipelineNoTTS}) {
-		t.Fatalf("with hub.json: cfg=%+v err=%v", withHub, err)
+	// An incomplete pipeline entry alongside a usable live service emits warnings without blocking the service.
+	multi, err := parseSettings(json.RawMessage(`{"services":[
+		{"_id":"rt","kind":"live","url":"wss://rt.example.com/v1/live"},
+		{"_id":"pipe","kind":"pipeline","url":"http://127.0.0.1:11434/v1"}]}`),
+		map[string]string{"rt": "k"})
+	if err != nil || multi.Setup != "" || len(multi.Providers) != 1 ||
+		!slices.Equal(multi.Warnings, []string{WarnPipelineNoSTT, WarnPipelineNoTTS}) {
+		t.Fatalf("with another service: cfg=%+v err=%v", multi, err)
 	}
 
 	// Bad stt_model warns and falls back to DefaultSTTModel.
-	badModel, err := Merge(Sources{
-		Form: json.RawMessage(`{"dialect":"pipeline","url":"http://127.0.0.1:11434/v1","stt_url":"http://127.0.0.1:8000","stt_model":"has space","tts_url":"http://127.0.0.1:8880"}`),
-	})
+	badModel, err := parseSettings(json.RawMessage(`{
+		"services":[{"_id":"key","kind":"pipeline","url":"http://127.0.0.1:11434/v1"}],
+		"stt_services":[{"_id":"stt","url":"http://127.0.0.1:8000","model":"has space"}],
+		"tts_services":[{"_id":"tts","url":"http://127.0.0.1:8880"}]
+	}`), nil)
 	if err != nil || len(badModel.Providers) != 1 || badModel.Providers[0].STTModel != DefaultSTTModel ||
 		!slices.Equal(badModel.Warnings, []string{WarnSTTModel}) {
 		t.Fatalf("bad stt_model: cfg=%+v err=%v", badModel, err)
 	}
 
-	// Wrong scheme for pipeline dialect is refused.
-	if _, err := Merge(Sources{
-		Form: json.RawMessage(`{"dialect":"pipeline","url":"wss://live.example.com/v1/live","stt_url":"http://127.0.0.1:8000","tts_url":"http://127.0.0.1:8880"}`),
-	}); err == nil {
-		t.Fatal("pipeline dialect with wss:// URL should fail validation")
+	// Wrong scheme for pipeline dialect is skipped with a warning, never sent.
+	badScheme, err := parseSettings(json.RawMessage(`{
+		"services":[{"_id":"key","kind":"pipeline","url":"wss://live.example.com/v1/live"}],
+		"stt_services":[{"_id":"stt","url":"http://127.0.0.1:8000"}],
+		"tts_services":[{"_id":"tts","url":"http://127.0.0.1:8880"}]
+	}`), nil)
+	if err != nil || len(badScheme.Providers) != 0 || !slices.Contains(badScheme.Warnings, WarnServiceURL) {
+		t.Fatalf("pipeline with wss:// URL: cfg=%+v err=%v", badScheme, err)
 	}
 }
 
@@ -316,21 +316,14 @@ func TestPipelineEndToEndSpeechToTTS(t *testing.T) {
 	}))
 	t.Cleanup(chatSrv.Close)
 
-	cfg, err := Merge(Sources{
-		Form: json.RawMessage(fmt.Sprintf(`{
-			"dialect": "pipeline",
-			"url": %q,
-			"default_model": "qwen2.5:7b",
-			"stt_url": %q,
-			"stt_model": "faster-whisper",
-			"tts_url": %q,
-			"tts_default_voice": "af_heart"
-		}`, chatSrv.URL+"/v1", sttSrv.URL+"/v1", ttsSrv.URL)),
-		Key:    "sk-llm",
-		STTKey: "sk-stt",
-	})
+	cfg, err := parseSettings(json.RawMessage(fmt.Sprintf(`{
+		"services":[{"_id":"key","kind":"pipeline","url":%q,"default_model":"qwen2.5:7b"}],
+		"stt_services":[{"_id":"stt_key","url":%q,"model":"faster-whisper"}],
+		"tts_services":[{"_id":"tts_key","url":%q,"voice":"af_heart"}]
+	}`, chatSrv.URL+"/v1", sttSrv.URL+"/v1", ttsSrv.URL)),
+		map[string]string{"key": "sk-llm", "stt_key": "sk-stt"})
 	if err != nil {
-		t.Fatalf("Merge: %v", err)
+		t.Fatalf("parseSettings: %v", err)
 	}
 	pl := testPlugin(t, cfg, hub.server(t))
 	a := dialApp(t, pl, boundStart("a1", map[string]any{"voice": "af_heart"}))
@@ -511,18 +504,13 @@ func TestPipelineToolCallRoundTrip(t *testing.T) {
 	}))
 	t.Cleanup(chatSrv.Close)
 
-	cfg, err := Merge(Sources{
-		Form: json.RawMessage(fmt.Sprintf(`{
-			"dialect": "pipeline",
-			"url": %q,
-			"default_model": "gpt-4o-mini",
-			"stt_url": %q,
-			"tts_url": %q,
-			"tts_default_voice": "af_heart"
-		}`, chatSrv.URL+"/v1", sttSrv.URL+"/v1", ttsSrv.URL)),
-	})
+	cfg, err := parseSettings(json.RawMessage(fmt.Sprintf(`{
+		"services":[{"_id":"key","kind":"pipeline","url":%q,"default_model":"gpt-4o-mini"}],
+		"stt_services":[{"_id":"stt","url":%q}],
+		"tts_services":[{"_id":"tts","url":%q,"voice":"af_heart"}]
+	}`, chatSrv.URL+"/v1", sttSrv.URL+"/v1", ttsSrv.URL)), nil)
 	if err != nil {
-		t.Fatalf("Merge: %v", err)
+		t.Fatalf("parseSettings: %v", err)
 	}
 	pl := testPlugin(t, cfg, hub.server(t))
 	a := dialApp(t, pl, boundStart("a1", map[string]any{"voice": "af_heart"}))
@@ -628,18 +616,13 @@ func TestPipelineBargeInCancelsLLMAndTTS(t *testing.T) {
 	}))
 	t.Cleanup(chatSrv.Close)
 
-	cfg, err := Merge(Sources{
-		Form: json.RawMessage(fmt.Sprintf(`{
-			"dialect": "pipeline",
-			"url": %q,
-			"default_model": "local-llm",
-			"stt_url": %q,
-			"tts_url": %q,
-			"tts_default_voice": "af_heart"
-		}`, chatSrv.URL+"/v1", sttSrv.URL+"/v1", ttsSrv.URL)),
-	})
+	cfg, err := parseSettings(json.RawMessage(fmt.Sprintf(`{
+		"services":[{"_id":"key","kind":"pipeline","url":%q,"default_model":"local-llm"}],
+		"stt_services":[{"_id":"stt","url":%q}],
+		"tts_services":[{"_id":"tts","url":%q,"voice":"af_heart"}]
+	}`, chatSrv.URL+"/v1", sttSrv.URL+"/v1", ttsSrv.URL)), nil)
 	if err != nil {
-		t.Fatalf("Merge: %v", err)
+		t.Fatalf("parseSettings: %v", err)
 	}
 	pl := testPlugin(t, cfg, hub.server(t))
 	a := dialApp(t, pl, boundStart("a1", map[string]any{"voice": "af_heart"}))

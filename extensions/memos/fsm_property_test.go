@@ -564,9 +564,9 @@ func TestUIStateMachineAndViewBoundsSeededProperty(t *testing.T) {
 
 		switch i % 5 {
 		case 0: // Load more pagination.
-			if v.Sections[0].More != nil {
+			if notesSection(v).More != nil {
 				res, err := a.action(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{
-					Locale: loc, UIVersion: ver, Action: "more", State: v.State, Values: v.Sections[0].More.Action.Values,
+					Locale: loc, UIVersion: ver, Action: "more", State: v.State, Values: notesSection(v).More.Action.Values,
 				}})
 				if err != nil {
 					t.Fatalf("iter %d more: %v", i, err)

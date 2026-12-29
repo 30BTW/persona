@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/visualevidence"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -104,15 +105,15 @@ func (s *Service) todoImageHandler(notFound func(http.ResponseWriter)) http.Hand
 func (s *Service) decisionImageContent(ctx context.Context, todoID, imageID string) (db.TodoImage, error) {
 	if at, index, ok := taskapp.ParseDecisionReplyImageID(imageID); ok {
 		task, exists := s.todoNow(todoID)
-		policyAsk, readable, has := s.askCopyReadable(todoID)
-		var askPtr *acceptAsk
+		policyAsk, readable, has := s.accept.Read(todoID)
+		var askPtr *acceptance.Ask
 		if has && policyAsk.AskedAt.Equal(at) {
 			askPtr = &policyAsk
 		}
 		if !exists || !readable || s.askPolicyBlocked(ctx, task, askPtr) {
 			return db.TodoImage{}, db.ErrTodoImageNotFound
 		}
-		return s.accept.replyImages.ReadOne(ctx, s.store(), todoID, taskapp.DecisionReplyAskKey(at), index)
+		return s.tasks.replyImages.ReadOne(ctx, s.store(), todoID, taskapp.DecisionReplyAskKey(at), index)
 	}
 	at, index, validID := taskapp.ParseDecisionScreenshotID(imageID)
 	task, ok := s.todoNow(todoID)
@@ -120,7 +121,7 @@ func (s *Service) decisionImageContent(ctx context.Context, todoID, imageID stri
 		return db.TodoImage{}, db.ErrTodoImageNotFound
 	}
 	// Privacy gate precedes the direct committed-byte read (the accepted ask leaves the open-round scan).
-	if policyAsk, ok := s.askCopy(todoID); ok && policyAsk.AskedAt.Equal(at) && s.askPolicyBlocked(ctx, task, &policyAsk) {
+	if policyAsk, ok := s.accept.Ask(todoID); ok && policyAsk.AskedAt.Equal(at) && s.askPolicyBlocked(ctx, task, &policyAsk) {
 		return db.TodoImage{}, db.ErrTodoImageNotFound
 	}
 	if data := visualevidence.ReadCommittedImage(ctx, s.store(), todoID, at, index); len(data) > 0 {
@@ -129,7 +130,7 @@ func (s *Service) decisionImageContent(ctx context.Context, todoID, imageID stri
 	}
 	for _, round := range s.acceptanceRoundsOf(ctx, true, map[string]bool{todoID: true}, false) {
 		ask := &round.ask
-		if round.todo != todoID || !decideAsk(ask) || !ask.AskedAt.Equal(at) ||
+		if round.todo != todoID || !ask.IsDecision() || !ask.AskedAt.Equal(at) ||
 			ask.VisualEvidence == nil || index >= len(ask.VisualEvidence.Screenshots) || s.askPolicyBlocked(ctx, task, ask) {
 			continue
 		}
@@ -188,10 +189,10 @@ func (s *Service) toolTodoEvidenceAdd(ctx context.Context, self string, raw json
 	if !s.canReviewLedger(ctx, self, t, t.Supervision) {
 		return "", fmt.Errorf("task %s was not handed out from this conversation", t.ID)
 	}
-	if s.askPolicyBlocked(ctx, t, &acceptAsk{}) {
+	if s.askPolicyBlocked(ctx, t, &acceptance.Ask{}) {
 		return "", errors.New("task privacy/isolation policy blocks importing evidence")
 	}
-	name, data, code, err := s.readVisualScreenshotBytes(ctx, t, visualScreenshot{Label: label, Path: p, MachineID: machine})
+	name, data, code, err := s.readVisualScreenshotBytes(ctx, t, acceptance.VisualScreenshot{Label: label, Path: p, MachineID: machine})
 	if err != nil {
 		return "", fmt.Errorf("evidence import rejected (%s): %s", code, visualevidence.FixEnglish(code))
 	}

@@ -24,6 +24,7 @@ import { ArrayDataSource } from '../models/ArrayDataSource';
 import { AllChatActions, ChatActionTarget, FilingUndo, UndoOutcome } from '../models/AllChatActions';
 import { assistantChatState, sidebarConversationTitle, SidebarTaskHistory } from '../models/AssistantRecentChats';
 import { ClientModel } from '../models/ClientModel';
+import { observeClientConnection } from '../models/ClientConnectionObserver';
 import { segment } from '../models/HubRepository';
 import { toastCenter } from '../models/ToastCenter';
 import { ResourceRow, Wire } from '../models/Wire';
@@ -53,6 +54,9 @@ export struct AutoConversationsSheet {
   private archiveUndoEntry: FilingUndo | undefined = undefined;
   private archiveUndoAction: (() => void) | undefined = undefined;
   private clockTimer: number = -1;
+  @Local private connectionRevision: number = 0;
+  private observedModel: ClientModel | undefined = undefined;
+  private releaseConnection: (() => void) | undefined = undefined;
   private itemsDataSource: ArrayDataSource<BoundAutoConversation> = new ArrayDataSource<BoundAutoConversation>();
   private mounted: boolean = false;
   private scopeEpoch: number = 0;
@@ -80,20 +84,19 @@ export struct AutoConversationsSheet {
 
   aboutToAppear(): void {
     this.mounted = true;
-    this.scopeEpoch++;
+    this.onModelReset();
     this.filter = this.initialFilter;
-    this.actions.bind(this.model);
     this.syncItemsDataSource(false);
     if (this.clockTimer !== -1) clearInterval(this.clockTimer);
     this.clockTimer = setInterval(() => { this.clock = Date.now(); }, 60000);
-    if (this.history) {
-      this.history.refresh(this.model, true).catch(() => undefined);
-    }
   }
 
   aboutToDisappear(): void {
     this.mounted = false;
     this.scopeEpoch++;
+    this.releaseConnection?.();
+    this.releaseConnection = undefined;
+    this.observedModel = undefined;
     this.busyKeys = [];
     if (this.clockTimer !== -1) {
       clearInterval(this.clockTimer);
@@ -103,13 +106,21 @@ export struct AutoConversationsSheet {
     this.clearArchiveUndoToast();
   }
 
-  @Monitor('model', 'model.profile')
+  @Monitor('model', 'model.profile', 'connectionRevision')
   onModelReset(): void {
+    if (!this.mounted) return;
+    if (this.observedModel !== this.model) {
+      this.releaseConnection?.();
+      const owner = this.model;
+      this.observedModel = owner;
+      this.releaseConnection = observeClientConnection(owner, (): void => {
+        if (this.mounted && this.model === owner) this.connectionRevision++;
+      });
+    }
     this.scopeEpoch++;
     this.filter = 'all';
     this.busyKeys = [];
     this.clearArchiveUndoToast();
-    if (!this.mounted) return;
     this.actions.bind(this.model);
     if (this.history) {
       this.history.refresh(this.model, true).catch(() => undefined);

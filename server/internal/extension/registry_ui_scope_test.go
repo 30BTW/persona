@@ -67,7 +67,7 @@ func TestUIIDsBelongToTheirExtension(t *testing.T) {
 func TestUIPreviewCandidatesKeepSeparateNamespaces(t *testing.T) {
 	r, _, _ := newTestRegistry(t)
 	first, second := uiScopeManifest(t, "first"), uiScopeManifest(t, "second")
-	if err := r.conflictsCandidates(first, []*Manifest{first, second}); err != nil {
+	if err := r.conflictsCandidates(first, []*Manifest{first, second}, Source{}, false); err != nil {
 		t.Fatalf("a batch can contain first/status and second/status: %v", err)
 	}
 	// UI IDs remain unique inside one extension, across all placements.
@@ -88,7 +88,7 @@ func TestUIPreviewCandidatesKeepSeparateNamespaces(t *testing.T) {
 	for _, m := range []*Manifest{first, second} {
 		m.Contributes["connectors"] = json.RawMessage(`[{"id":"example","name":"Example","capabilities":["status"]}]`)
 	}
-	if err := r.conflictsCandidates(first, []*Manifest{second}); err == nil || !strings.Contains(err.Error(), "connectors") {
+	if err := r.conflictsCandidates(first, []*Manifest{second}, Source{}, false); err == nil || !strings.Contains(err.Error(), "connectors") {
 		t.Fatalf("connector IDs must still be globally unique: %v", err)
 	}
 }

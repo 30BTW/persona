@@ -367,8 +367,10 @@ func (d *DB) TakeSetting(ctx context.Context, key string, out any) (bool, error)
 		if key == ManagerWriterLeaseKey {
 			return false, ErrWriterLeaseLost
 		}
-		if found, handled, err := d.overlayTakeSetting(ctx, key, out); handled && !HealthSettingProtected(key) {
-			return found, err
+		if !HealthSettingProtected(key) {
+			if found, handled, err := d.overlayTakeSetting(ctx, key, out); handled {
+				return found, err
+			}
 		}
 	}
 	var raw []byte

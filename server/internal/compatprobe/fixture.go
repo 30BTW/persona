@@ -1,5 +1,4 @@
-// This test-only executable builds against both the frozen baseline and the
-// current modules. It uses their actual wire structs, never starts a resident
+// This test-only executable uses its own release's wire structs. It never starts a resident
 // node, scans processes, launches an agent or contacts an external service.
 package main
 
@@ -53,7 +52,7 @@ func run() error {
 		return nil
 	}
 	var session proto.Session
-	if err := json.Unmarshal([]byte(`{"session_id":"compat-session","machine_id":"compat-machine","title":"Compatibility fixture","cwd":"/workspace/example","agent":"claude","status":"idle","state":"done","started_by_jarvis":true,"started_by_persona":true,"permission_mode":"default"}`), &session); err != nil {
+	if err := json.Unmarshal([]byte(`{"session_id":"compat-session","machine_id":"compat-machine","title":"Compatibility fixture","cwd":"/workspace/example","agent":"claude","status":"idle","state":"done","started_by_persona":true,"permission_mode":"default"}`), &session); err != nil {
 		return err
 	}
 	scanner := bufio.NewScanner(os.Stdin)

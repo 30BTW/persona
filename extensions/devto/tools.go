@@ -84,6 +84,7 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 			return "", err
 		}
 		comments, err := c.comments(ctx, in.ID)
+		a.record(gen, err)
 		if err != nil {
 			return "", err
 		}

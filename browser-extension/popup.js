@@ -1140,6 +1140,14 @@ signOutYesBtn.addEventListener("click", async () => {
 });
 
 window.addEventListener("unload", () => {
+  if (!popupUnloaded && !signingOut && urlRulesSaveTimer && !viewConnected.hidden && urlRulesList) {
+    cancelPendingUrlRulesSave();
+    const pendingText = urlRulesList.value;
+    void dispatchBackgroundWrite(
+      { type: "persona.saveUrlRules", patch: { rulesText: pendingText } },
+      () => persistUrlRules({ rulesText: pendingText }),
+    ).catch(() => {});
+  }
   popupUnloaded = true;
   destinationPicker?.dispose();
   flowSeq++;

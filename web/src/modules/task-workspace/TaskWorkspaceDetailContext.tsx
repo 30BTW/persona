@@ -19,7 +19,7 @@ import {
   type TaskSummary,
 } from "../../features/tasks";
 import { t } from "../../i18n";
-import { credentialOwner, errorText, subscribeCredentialOwner } from "../../lib/api";
+import { credentialOwner, errorText, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
 import { composing } from "../../lib/send-history";
 import type { TodoBoardProjection } from "../../lib/todo-board-wire";
 import { safeWebURL } from "../../lib/format";
@@ -51,6 +51,12 @@ import { TaskWorkspaceOrchestration, type OrchestrationTool, type CandidateTaskO
 import { useTaskTitleHydration } from "./useTaskTitleHydration";
 import { useWorkspaceScope } from "./WorkspaceScopeContext";
 
+function subscribeCredentialOwnerSafe(listener: () => void): () => void {
+  return typeof window !== "undefined" && typeof window.addEventListener === "function"
+    ? subscribeCredentialOwner(listener)
+    : onCredentialChange(listener);
+}
+
 interface SubtaskRowData {
   id: string;
   manager?: string;
@@ -75,27 +81,88 @@ export function TaskWorkspaceDetailContext({
   onOpenTask,
   onMutated,
 }: TaskDetailSlotProps) {
-  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const owner = useSyncExternalStore(subscribeCredentialOwnerSafe, credentialOwner, credentialOwner);
   const headerBridge = useTaskDetailHeaderBridge();
   const setTools = headerBridge?.setTools;
-  const [tool, setTool] = useState<OrchestrationTool | null>(null);
   const workspaceScope = useWorkspaceScope();
-  const initialSnap = getCachedWorkspaceSnapshot(owner, manager);
+  const wsScopeKey = `${owner}\0${manager ?? ""}`;
+  const scopeKey = `${wsScopeKey}\0${taskId}`;
+  const cachedSnap = getCachedWorkspaceSnapshot(owner, manager);
 
-  const [board, setBoard] = useState<TodoBoardProjection | null>(() => initialSnap?.board ?? null);
-  const [directions, setDirections] = useState<WorkspaceDirectionItem[]>(() => initialSnap?.directions ?? []);
-  const [repositories, setRepositories] = useState<WorkspaceRepositoryItem[]>(() => initialSnap?.repositories ?? []);
-  const [hierarchy, setHierarchy] = useState<WorkspaceHierarchy | null>(null);
-  const [moduleUnavailable, setModuleUnavailable] = useState(false);
-  const [doneOverride, setDoneOverride] = useState<{ taskId: string; open: boolean } | null>(null);
-  const [quickAddOpen, setQuickAddOpen] = useState(false);
-  const [quickAddTitle, setQuickAddTitle] = useState("");
-  const [quickAddBusy, setQuickAddBusy] = useState(false);
+  const [wsState, setWsState] = useState<{
+    key: string;
+    board: TodoBoardProjection | null;
+    directions: WorkspaceDirectionItem[];
+    repositories: WorkspaceRepositoryItem[];
+    moduleUnavailable: boolean;
+  }>(() => ({
+    key: wsScopeKey,
+    board: cachedSnap?.board ?? null,
+    directions: cachedSnap?.directions ?? [],
+    repositories: cachedSnap?.repositories ?? [],
+    moduleUnavailable: false,
+  }));
+
+  const [taskState, setTaskState] = useState<{
+    key: string;
+    hierarchy: WorkspaceHierarchy | null;
+    moduleUnavailable: boolean;
+    tool: OrchestrationTool | null;
+    quickAddOpen: boolean;
+    quickAddTitle: string;
+    quickAddBusy: boolean;
+  }>(() => ({
+    key: scopeKey,
+    hierarchy: null,
+    moduleUnavailable: false,
+    tool: null,
+    quickAddOpen: false,
+    quickAddTitle: "",
+    quickAddBusy: false,
+  }));
+
+  const board = wsState.key === wsScopeKey ? wsState.board : (cachedSnap?.board ?? null);
+  const directions = wsState.key === wsScopeKey ? wsState.directions : (cachedSnap?.directions ?? []);
+  const repositories = wsState.key === wsScopeKey ? wsState.repositories : (cachedSnap?.repositories ?? []);
+  const hierarchy = taskState.key === scopeKey ? taskState.hierarchy : null;
+  const moduleUnavailable =
+    (wsState.key === wsScopeKey && wsState.moduleUnavailable) ||
+    (taskState.key === scopeKey && taskState.moduleUnavailable);
+  const tool = taskState.key === scopeKey ? taskState.tool : null;
+  const quickAddOpen = taskState.key === scopeKey ? taskState.quickAddOpen : false;
+  const quickAddTitle = taskState.key === scopeKey ? taskState.quickAddTitle : "";
+  const quickAddBusy = taskState.key === scopeKey ? taskState.quickAddBusy : false;
+
+  const setTool = (next: OrchestrationTool | null) => {
+    setTaskState((prev) =>
+      prev.key === scopeKey
+        ? { ...prev, tool: next }
+        : {
+            key: scopeKey,
+            hierarchy: null,
+            moduleUnavailable: false,
+            tool: next,
+            quickAddOpen: false,
+            quickAddTitle: "",
+            quickAddBusy: false,
+          },
+    );
+  };
+
+  const [doneOverride, setDoneOverride] = useState<{ scopeKey: string; open: boolean } | null>(null);
   const quickAddInputRef = useRef<HTMLInputElement>(null);
   const quickAddRetry = useRef<TaskCreateRetry>({});
   const scopeEpochRef = useRef(0);
   const quickAddBusyRef = useRef(false);
   const quickAddRefreshAbortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -105,48 +172,63 @@ export function TaskWorkspaceDetailContext({
     quickAddBusyRef.current = false;
     quickAddRetry.current = {};
     const snap = getCachedWorkspaceSnapshot(owner, manager);
-    setBoard(snap?.board ?? null);
-    setDirections(snap?.directions ?? []);
-    setRepositories(snap?.repositories ?? []);
-    setHierarchy(null);
-    setModuleUnavailable(false);
-    setTool(null);
-    setQuickAddOpen(false);
-    setQuickAddTitle("");
-    setQuickAddBusy(false);
+    setWsState({
+      key: wsScopeKey,
+      board: snap?.board ?? null,
+      directions: snap?.directions ?? [],
+      repositories: snap?.repositories ?? [],
+      moduleUnavailable: false,
+    });
+    setTaskState({
+      key: scopeKey,
+      hierarchy: null,
+      moduleUnavailable: false,
+      tool: null,
+      quickAddOpen: false,
+      quickAddTitle: "",
+      quickAddBusy: false,
+    });
 
     if (!snap?.board) {
       fetchWorkspaceBoard({ manager, signal: ac.signal, owner })
         .then((next) => {
-          if (!ac.signal.aborted && credentialOwner() === owner) setBoard(next);
+          if (!ac.signal.aborted && credentialOwner() === owner) {
+            setWsState((prev) => (prev.key === wsScopeKey ? { ...prev, board: next } : prev));
+          }
         })
         .catch((err) => {
           if (!ac.signal.aborted && credentialOwner() === owner && isWorkspaceModuleUnavailableError(err)) {
-            setModuleUnavailable(true);
+            setWsState((prev) => (prev.key === wsScopeKey ? { ...prev, moduleUnavailable: true } : prev));
           }
         });
     }
     if (!snap?.directions) {
       fetchWorkspaceDirections({ manager, signal: ac.signal, owner })
         .then((list) => {
-          if (!ac.signal.aborted && credentialOwner() === owner) setDirections(list);
+          if (!ac.signal.aborted && credentialOwner() === owner) {
+            setWsState((prev) => (prev.key === wsScopeKey ? { ...prev, directions: list } : prev));
+          }
         })
         .catch(() => {});
     }
     if (!snap?.repositories) {
       fetchWorkspaceRepositories({ manager, signal: ac.signal, owner })
         .then((list) => {
-          if (!ac.signal.aborted && credentialOwner() === owner) setRepositories(list);
+          if (!ac.signal.aborted && credentialOwner() === owner) {
+            setWsState((prev) => (prev.key === wsScopeKey ? { ...prev, repositories: list } : prev));
+          }
         })
         .catch(() => {});
     }
     fetchWorkspaceHierarchy(taskId, { manager, signal: ac.signal, owner })
       .then((h) => {
-        if (!ac.signal.aborted && credentialOwner() === owner) setHierarchy(h);
+        if (!ac.signal.aborted && credentialOwner() === owner) {
+          setTaskState((prev) => (prev.key === scopeKey ? { ...prev, hierarchy: h } : prev));
+        }
       })
       .catch((err) => {
         if (!ac.signal.aborted && credentialOwner() === owner && isWorkspaceModuleUnavailableError(err)) {
-          setModuleUnavailable(true);
+          setTaskState((prev) => (prev.key === scopeKey ? { ...prev, moduleUnavailable: true } : prev));
         }
       });
 
@@ -157,7 +239,7 @@ export function TaskWorkspaceDetailContext({
       quickAddRefreshAbortRef.current = null;
       quickAddBusyRef.current = false;
     };
-  }, [taskId, manager, owner]);
+  }, [taskId, manager, owner, wsScopeKey, scopeKey]);
 
   const context = useMemo(
     () => resolveTaskWorkspaceContext(taskId, board, directions, repositories),
@@ -259,7 +341,7 @@ export function TaskWorkspaceDetailContext({
   // Exact todos_v2 collapse rule (TodoDetailHierarchy.tsx): expand completed subtasks by default
   // ONLY when there are no open children and at most 3 completed children; otherwise fold them.
   const defaultDoneOpen = openChildren.length === 0 && doneChildren.length <= 3;
-  const doneOpen = doneOverride?.taskId === taskId ? doneOverride.open : defaultDoneOpen;
+  const doneOpen = doneOverride?.scopeKey === scopeKey ? doneOverride.open : defaultDoneOpen;
 
   const parentLabel =
     hierarchy?.parent?.title?.trim() ||
@@ -364,22 +446,44 @@ export function TaskWorkspaceDetailContext({
   );
 
   const openQuickAddSubtask = () => {
-    setQuickAddOpen(true);
-    setQuickAddTitle("");
-    requestAnimationFrame(() => quickAddInputRef.current?.focus());
+    const epoch = scopeEpochRef.current;
+    setTaskState((prev) =>
+      prev.key === scopeKey
+        ? { ...prev, quickAddOpen: true, quickAddTitle: "" }
+        : {
+            key: scopeKey,
+            hierarchy: null,
+            moduleUnavailable: false,
+            tool: null,
+            quickAddOpen: true,
+            quickAddTitle: "",
+            quickAddBusy: false,
+          },
+    );
+    requestAnimationFrame(() => {
+      if (mountedRef.current && scopeEpochRef.current === epoch) quickAddInputRef.current?.focus();
+    });
   };
 
   const closeQuickAddSubtask = () => {
-    setQuickAddOpen(false);
-    setQuickAddTitle("");
+    if (quickAddBusyRef.current) return;
+    setTaskState((prev) => (prev.key === scopeKey ? { ...prev, quickAddOpen: false, quickAddTitle: "" } : prev));
   };
+
+  const handleHierarchyChanged = useCallback(
+    (next: WorkspaceHierarchy) => {
+      if (credentialOwner() !== owner || next.task_id !== taskId) return;
+      setTaskState((prev) => (prev.key === scopeKey ? { ...prev, hierarchy: next } : prev));
+    },
+    [owner, taskId, scopeKey],
+  );
 
   const submitQuickAddSubtask = async () => {
     const title = quickAddTitle.trim();
-    if (!title || quickAddBusyRef.current || !canWrite) return;
+    if (!title || quickAddBusyRef.current || !canWrite || credentialOwner() !== owner) return;
     const epoch = scopeEpochRef.current;
     quickAddBusyRef.current = true;
-    setQuickAddBusy(true);
+    setTaskState((prev) => (prev.key === scopeKey ? { ...prev, quickAddBusy: true } : prev));
     try {
       const created = await createTask({ title }, manager, undefined, quickAddRetry.current);
       if (credentialOwner() !== owner) return;
@@ -389,15 +493,15 @@ export function TaskWorkspaceDetailContext({
       try {
         await setWorkspaceTaskParent(childId, taskId, { manager: childMgr, owner });
       } catch (err) {
-        if (scopeEpochRef.current === epoch && credentialOwner() === owner) {
+        if (mountedRef.current && scopeEpochRef.current === epoch && credentialOwner() === owner) {
           toast(t("task-workspace.subtask_quick_link_failed", { error: errorText(err) }), "error");
         }
-        if (credentialOwner() === owner) onMutated();
+        if (mountedRef.current && credentialOwner() === owner) onMutated();
         return;
       }
 
       if (scopeEpochRef.current !== epoch || credentialOwner() !== owner) {
-        if (credentialOwner() === owner) onMutated();
+        if (mountedRef.current && credentialOwner() === owner) onMutated();
         return;
       }
 
@@ -409,8 +513,9 @@ export function TaskWorkspaceDetailContext({
         updated_at: created.task.updated_at || new Date().toISOString(),
       };
 
-      setHierarchy((prev) => {
-        const base: WorkspaceHierarchy = prev ?? {
+      setTaskState((prev) => {
+        if (prev.key !== scopeKey) return prev;
+        const base: WorkspaceHierarchy = prev.hierarchy ?? {
           task_id: taskId,
           part_of: "",
           children: [],
@@ -426,15 +531,18 @@ export function TaskWorkspaceDetailContext({
             : [...existingItems, newSummary]
           : undefined;
         return {
-          ...base,
-          children: nextChildren,
-          ...(nextChildItems ? { child_items: nextChildItems } : {}),
+          ...prev,
+          hierarchy: {
+            ...base,
+            children: nextChildren,
+            ...(nextChildItems ? { child_items: nextChildItems } : {}),
+          },
+          quickAddTitle: "",
         };
       });
 
-      setQuickAddTitle("");
       toast(t("task-workspace.subtask_quick_created"), "ok");
-      onMutated();
+      if (mountedRef.current) onMutated();
 
       // Re-fetch authoritative hierarchy in the background.
       quickAddRefreshAbortRef.current?.abort();
@@ -443,22 +551,22 @@ export function TaskWorkspaceDetailContext({
       fetchWorkspaceHierarchy(taskId, { manager, signal: refreshAc.signal, owner })
         .then((fresh) => {
           if (!refreshAc.signal.aborted && scopeEpochRef.current === epoch && credentialOwner() === owner) {
-            setHierarchy(fresh);
+            setTaskState((prev) => (prev.key === scopeKey ? { ...prev, hierarchy: fresh } : prev));
           }
         })
         .catch(() => {});
 
       requestAnimationFrame(() => {
-        if (scopeEpochRef.current === epoch) quickAddInputRef.current?.focus();
+        if (mountedRef.current && scopeEpochRef.current === epoch) quickAddInputRef.current?.focus();
       });
     } catch (err) {
-      if (scopeEpochRef.current === epoch && credentialOwner() === owner) {
+      if (mountedRef.current && scopeEpochRef.current === epoch && credentialOwner() === owner) {
         toast(t("task-workspace.subtask_quick_create_failed", { error: errorText(err) }), "error");
       }
     } finally {
       if (scopeEpochRef.current === epoch) {
         quickAddBusyRef.current = false;
-        setQuickAddBusy(false);
+        setTaskState((prev) => (prev.key === scopeKey ? { ...prev, quickAddBusy: false } : prev));
       }
     }
   };
@@ -496,7 +604,7 @@ export function TaskWorkspaceDetailContext({
     items.push({ placementId: "core/tasks.trace", label: labels.trace, icon: "git", onSelect: () => setTool("trace") });
     setTools(items);
     return () => setTools([]);
-  }, [setTools, available, canWrite, totalChildren, taskId, manager]);
+  }, [setTools, available, canWrite, totalChildren, taskId, manager, owner]);
 
   // Stay completely absent when this Manager does not serve task-workspace routes (404).
   if (moduleUnavailable && !hasContext) return null;
@@ -561,7 +669,10 @@ export function TaskWorkspaceDetailContext({
               data-testid="tw-subtask-quick-add-input"
               aria-label={t("task-workspace.subtask_quick_add")}
               placeholder={t("task-workspace.subtask_quick_add_placeholder")}
-              onChange={(e) => setQuickAddTitle(e.target.value)}
+              onChange={(e) => {
+                const nextTitle = e.target.value;
+                setTaskState((prev) => (prev.key === scopeKey ? { ...prev, quickAddTitle: nextTitle } : prev));
+              }}
               onKeyDown={(e) => {
                 if (composing(e.nativeEvent)) return;
                 if (e.key === "Enter") {
@@ -623,7 +734,7 @@ export function TaskWorkspaceDetailContext({
           <DisclosureHeader
             testId="tw-detail-children-done-toggle"
             open={doneOpen}
-            onToggle={() => setDoneOverride({ taskId, open: !doneOpen })}
+            onToggle={() => setDoneOverride({ scopeKey, open: !doneOpen })}
             className="tw-subtask-done-toggle"
             chevronSize={11}
           >
@@ -670,7 +781,7 @@ export function TaskWorkspaceDetailContext({
         subtasksBranch={subtasksBranch}
         resolveTitle={resolveTaskTitle}
         onOpenTask={onOpenTask}
-        onHierarchyChanged={setHierarchy}
+        onHierarchyChanged={handleHierarchyChanged}
         onMutated={onMutated}
       />
   );

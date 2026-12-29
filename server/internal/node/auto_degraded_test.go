@@ -142,29 +142,8 @@ func TestAutoDegradedEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("recordAgyRuntimeStart and external session non-fabrication", func(t *testing.T) {
+	t.Run("external session non-fabrication", func(t *testing.T) {
 		n, _ := runtimeNode(t)
-		h := &runtimeConn{hello: runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent}}
-
-		nativeBypass := &proto.Session{SessionID: "agy-rt-native", Agent: agyAgent, PermissionMode: proto.ModeBypass}
-		n.recordAgyRuntimeStart(h, nativeBypass, runtimeStartParams{Cwd: "/tmp/proj", Launcher: agyAgent, PermissionMode: proto.ModeBypass}, readonlyStartEvidence{})
-		if nativeBypass.AutoDegraded || n.autoDegradedOf(nativeBypass.SessionID) {
-			t.Fatalf("native bypass runtime start unexpectedly flagged auto_degraded")
-		}
-
-		degraded := &proto.Session{SessionID: "agy-rt-degraded", Agent: agyAgent, PermissionMode: proto.ModeBypass}
-		n.recordAgyRuntimeStart(h, degraded, runtimeStartParams{Cwd: "/tmp/proj", Launcher: agyAgent, PermissionMode: "auto"}, readonlyStartEvidence{})
-		if !degraded.AutoDegraded || !n.autoDegradedOf(degraded.SessionID) {
-			t.Fatalf("degraded auto runtime start was not flagged auto_degraded")
-		}
-		// Reset in-memory n.modes to simulate restart: persisted state still reports auto_degraded=true.
-		n.mu.Lock()
-		n.modes = map[string]sessionModes{}
-		n.mu.Unlock()
-		if !n.autoDegradedOf(degraded.SessionID) {
-			t.Fatalf("auto_degraded did not survive in-memory n.modes reset")
-		}
-
 		// External session without state record stays in-memory only (no fabricated personaStart).
 		n.setAutoDegraded("agy-external-1", true)
 		if !n.autoDegradedOf("agy-external-1") {

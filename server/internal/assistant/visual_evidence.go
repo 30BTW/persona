@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardreport"
 	"github.com/nwverse/persona/server/internal/assistant/localimage"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/visualevidence"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
@@ -47,59 +48,15 @@ var (
 	visualEvidenceTotalTimeout = 10 * time.Second
 )
 
-// visualEvidence carries structured visual acceptance artifacts for a needs_user decision.
-type visualEvidence struct {
-	Screenshots []visualScreenshot `json:"screenshots,omitempty"`
-	Metrics     []visualMetricRow  `json:"metrics,omitempty"`
-	Links       []visualLink       `json:"links,omitempty"`
-}
-
-// visualScreenshot is one visual capture attached to a decision.
-// ImgKey renders directly as a Feishu Card JSON 2.0 img element inside the collapsed panel;
-// Path triggers a bounded, fail-open upload to Feishu before card send; PreviewURL serves as
-// both an optional web preview link and the graceful fallback link when upload is unavailable.
-// Rejection policy/path hygiene live in internal/assistant/visualevidence (#28548).
-type visualScreenshot struct {
-	Label       string `json:"label,omitempty"`
-	Caption     string `json:"caption,omitempty"`
-	ImgKey      string `json:"img_key,omitempty"`
-	Path        string `json:"path,omitempty"`
-	MachineID   string `json:"machine_id,omitempty"`
-	PreviewURL  string `json:"preview_url,omitempty"`
-	UploadError string `json:"upload_error,omitempty"`
-	// TodoImage is the to-do image id to read from private storage and upload. It is persisted with
-	// the manager's private acceptance book for retries, but task_review validation drops it and the
-	// client view omits it; readTodoImageScreenshot requires the id on this to-do. The card carries
-	// only the resulting Feishu img_key or a text label, never the id as a local path.
-	TodoImage string `json:"todo_image,omitempty"`
-	// EvidenceID references a pending task-scoped import (todo_evidence_add). It is accepted
-	// only from the review tool and only for the same task; committed bytes use the ask time
-	// and screenshot position, so this id never becomes a client path or URL.
-	EvidenceID string `json:"evidence_id,omitempty"`
-	// Bytes validated by this review's preflight, reused by the immediate card send. Never
-	// serialized: a restart retries from durable ask/review state or the legacy source.
-	preflightName string
-	preflightData []byte
-}
-
-// visualMetricRow is one before/after verification metric comparison row.
-type visualMetricRow struct {
-	Metric string `json:"metric"`
-	Before string `json:"before"`
-	After  string `json:"after"`
-	Delta  string `json:"delta,omitempty"`
-	Status string `json:"status,omitempty"`
-}
-
 // visualLink is one preview, recording, dashboard, diff, or report direct link (http/https only).
 type visualLink = proto.TodoCardLink
 
 // todoVisualEvidence is the sanitized client-facing visual evidence payload exposed on todoAsk.
 // It deliberately omits raw local filesystem paths, machine IDs, and internal upload error markers.
 type todoVisualEvidence struct {
-	Screenshots []todoVisualScreenshot `json:"screenshots,omitempty"`
-	Metrics     []visualMetricRow      `json:"metrics,omitempty"`
-	Links       []visualLink           `json:"links,omitempty"`
+	Screenshots []todoVisualScreenshot       `json:"screenshots,omitempty"`
+	Metrics     []acceptance.VisualMetricRow `json:"metrics,omitempty"`
+	Links       []visualLink                 `json:"links,omitempty"`
 }
 
 // todoVisualScreenshot is one sanitized screenshot entry exposed to Web/App clients.
@@ -117,10 +74,10 @@ type todoVisualScreenshot struct {
 }
 
 // taskReviewVisualRejectionNotice names deterministic rejects; the stored ask wins, and an unprepared clone is classified read-only.
-func (s *Service) taskReviewVisualRejectionNotice(ctx context.Context, t Todo, fallback *visualEvidence) string {
+func (s *Service) taskReviewVisualRejectionNotice(ctx context.Context, t Todo, fallback *acceptance.VisualEvidence) string {
 	ve := fallback
 	var askedAt time.Time
-	if a, ok := s.askCopy(t.ID); ok && a.VisualEvidence != nil {
+	if a, ok := s.accept.Ask(t.ID); ok && a.VisualEvidence != nil {
 		ve = a.VisualEvidence
 		askedAt = a.AskedAt
 	}
@@ -142,14 +99,14 @@ func (s *Service) taskReviewVisualRejectionNotice(ctx context.Context, t Todo, f
 }
 
 // classifyUnresolvedVisualEvidence runs the component classifier behind the privacy gate.
-func (s *Service) classifyUnresolvedVisualEvidence(ctx context.Context, t Todo, ve *visualEvidence, askedAt time.Time) bool {
-	if ve == nil || len(ve.Screenshots) == 0 || s.askPolicyBlocked(ctx, t, &acceptAsk{VisualEvidence: ve}) {
+func (s *Service) classifyUnresolvedVisualEvidence(ctx context.Context, t Todo, ve *acceptance.VisualEvidence, askedAt time.Time) bool {
+	if ve == nil || len(ve.Screenshots) == 0 || s.askPolicyBlocked(ctx, t, &acceptance.Ask{VisualEvidence: ve}) {
 		return false
 	}
 	return visualevidence.ClassifyUnresolved(ctx, len(ve.Screenshots),
 		func(i int) (string, string, string) {
 			ss := ve.Screenshots[i]
-			if len(ss.preflightData) > 0 {
+			if _, data := ss.Preflight(); len(data) > 0 {
 				return ss.ImgKey, "", ss.UploadError
 			}
 			return ss.ImgKey, ss.Path, ss.UploadError
@@ -165,61 +122,9 @@ func (s *Service) classifyUnresolvedVisualEvidence(ctx context.Context, t Todo, 
 		visualEvidencePerImageTimeout, visualEvidenceTotalTimeout)
 }
 
-// HasAny reports whether ve carries at least one screenshot, metric comparison row, or valid link.
-func (ve *visualEvidence) HasAny() bool {
-	if ve == nil {
-		return false
-	}
-	return len(ve.Screenshots) > 0 || len(ve.Metrics) > 0 || len(ve.Links) > 0
-}
-
-// Clone returns a deep copy of ve (nil when ve is nil).
-func (ve *visualEvidence) Clone() *visualEvidence {
-	if ve == nil {
-		return nil
-	}
-	cp := &visualEvidence{}
-	if len(ve.Screenshots) > 0 {
-		cp.Screenshots = append([]visualScreenshot(nil), ve.Screenshots...)
-	}
-	if len(ve.Metrics) > 0 {
-		cp.Metrics = append([]visualMetricRow(nil), ve.Metrics...)
-	}
-	if len(ve.Links) > 0 {
-		cp.Links = append([]visualLink(nil), ve.Links...)
-	}
-	return cp
-}
-
-// PolicyText returns all user-visible text carried by ve for exitPolicy / redaction checks.
-func (ve *visualEvidence) PolicyText() string {
-	if !ve.HasAny() {
-		return ""
-	}
-	var parts []string
-	for _, ss := range ve.Screenshots {
-		if ss.Label != "" {
-			parts = append(parts, ss.Label)
-		}
-		if ss.Caption != "" {
-			parts = append(parts, ss.Caption)
-		}
-		if ss.PreviewURL != "" {
-			parts = append(parts, ss.PreviewURL)
-		}
-	}
-	for _, m := range ve.Metrics {
-		parts = append(parts, m.Metric, m.Before, m.After, m.Delta)
-	}
-	for _, lk := range ve.Links {
-		parts = append(parts, lk.Label, lk.URL)
-	}
-	return strings.TrimSpace(strings.Join(parts, "\n"))
-}
-
 // ToTodoView converts ve into a sanitized client-facing todoVisualEvidence (omitting raw local
 // paths, machine IDs, and unsafe URLs). Returns nil when nothing safe remains.
-func (ve *visualEvidence) ToTodoView() *todoVisualEvidence {
+func visualEvidenceView(ve *acceptance.VisualEvidence) *todoVisualEvidence {
 	if !ve.HasAny() {
 		return nil
 	}
@@ -255,7 +160,7 @@ func (ve *visualEvidence) ToTodoView() *todoVisualEvidence {
 		if i >= visualEvidenceMaxMetrics {
 			break
 		}
-		row := visualMetricRow{
+		row := acceptance.VisualMetricRow{
 			Metric: clipWordSafe(oneLine(m.Metric), visualEvidenceMetricMaxRunes),
 			Before: clipWordSafe(oneLine(m.Before), visualEvidenceValueMaxRunes),
 			After:  clipWordSafe(oneLine(m.After), visualEvidenceValueMaxRunes),
@@ -277,16 +182,16 @@ func (ve *visualEvidence) ToTodoView() *todoVisualEvidence {
 // Security-sensitive fields (URL schemes, img_key format, path traversal, closed enums) fail fast
 // with actionable errors; excess items beyond card budgets are capped cleanly and long strings are
 // clipped word-safe.
-func validateVisualEvidence(in *visualEvidence) (*visualEvidence, error) {
+func validateVisualEvidence(in *acceptance.VisualEvidence) (*acceptance.VisualEvidence, error) {
 	if in == nil {
 		return nil, nil
 	}
-	out := &visualEvidence{}
+	out := &acceptance.VisualEvidence{}
 	for idx, ss := range in.Screenshots {
 		if len(out.Screenshots) >= visualEvidenceMaxScreenshots {
 			break
 		}
-		item := visualScreenshot{
+		item := acceptance.VisualScreenshot{
 			Label:      clipWordSafe(oneLine(ss.Label), visualEvidenceLabelMaxRunes),
 			Caption:    clipWordSafe(oneLine(ss.Caption), visualEvidenceCaptionMaxRunes),
 			ImgKey:     strings.TrimSpace(ss.ImgKey),
@@ -333,7 +238,7 @@ func validateVisualEvidence(in *visualEvidence) (*visualEvidence, error) {
 		if metric == "" || (before == "" && after == "") {
 			return nil, fmt.Errorf("visual_evidence.metrics[%d]: metric and at least one of before/after are required", idx)
 		}
-		out.Metrics = append(out.Metrics, visualMetricRow{
+		out.Metrics = append(out.Metrics, acceptance.VisualMetricRow{
 			Metric: metric,
 			Before: before,
 			After:  after,
@@ -367,7 +272,7 @@ func (s *Service) preflightTaskVisualEvidence(ctx context.Context, t Todo, decis
 	if ve == nil || len(ve.Screenshots) == 0 {
 		return nil, "", nil
 	}
-	privacyAsk := &acceptAsk{VisualEvidence: ve, Headline: decision.Headline, Reason: decision.Reason,
+	privacyAsk := &acceptance.Ask{VisualEvidence: ve, Headline: decision.Headline, Reason: decision.Reason,
 		EvidenceDetail: decision.EvidenceDetail, CostOfWaiting: decision.CostOfWaiting, Options: decision.Options}
 	if ag := lastAgent(t); ag.SessionID != "" {
 		privacyAsk.MachineID, privacyAsk.SessionID = ag.MachineID, ag.SessionID
@@ -436,7 +341,7 @@ func (s *Service) maybeRedirectTaskAcceptanceAsk(ctx context.Context, self strin
 // private "Just me" turns across the ask and all bound agents/conversations, and content-level
 // exitPolicy matches (including the story and text inside a.VisualEvidence). The structural checks come
 // first and run live on every redraw: only infotag's successful content tags are ever reused.
-func (s *Service) askPolicyBlocked(ctx context.Context, t Todo, a *acceptAsk) bool {
+func (s *Service) askPolicyBlocked(ctx context.Context, t Todo, a *acceptance.Ask) bool {
 	hintMachine := ""
 	if a != nil && strings.TrimSpace(a.MachineID) != "" {
 		hintMachine = strings.TrimSpace(a.MachineID)
@@ -561,12 +466,12 @@ func (s *Service) askPolicyBlocked(ctx context.Context, t Todo, a *acceptAsk) bo
 // before upload. They are manager-private references (TodoImage); the Web/API view never receives the
 // id as a path and the card only ever shows the uploaded img_key or a text fallback. Existing
 // task_review screenshots come first, and the same four-image cap applies.
-func (s *Service) prepareDecisionTodoImages(t Todo, a *acceptAsk) {
-	if a == nil || !decideAsk(a) || len(t.Images) == 0 {
+func (s *Service) prepareDecisionTodoImages(t Todo, a *acceptance.Ask) {
+	if a == nil || !a.IsDecision() || len(t.Images) == 0 {
 		return
 	}
 	if a.VisualEvidence == nil {
-		a.VisualEvidence = &visualEvidence{}
+		a.VisualEvidence = &acceptance.VisualEvidence{}
 	}
 	have := len(a.VisualEvidence.Screenshots)
 	if have >= visualEvidenceMaxScreenshots {
@@ -583,7 +488,7 @@ func (s *Service) prepareDecisionTodoImages(t Todo, a *acceptAsk) {
 		if im.ID == "" || existing[im.ID] {
 			continue
 		}
-		a.VisualEvidence.Screenshots = append(a.VisualEvidence.Screenshots, visualScreenshot{
+		a.VisualEvidence.Screenshots = append(a.VisualEvidence.Screenshots, acceptance.VisualScreenshot{
 			Label:     clipWordSafe(oneLine(sanitizeAttachmentName(im.Name)), visualEvidenceLabelMaxRunes),
 			TodoImage: im.ID,
 		})
@@ -597,7 +502,7 @@ func (s *Service) prepareDecisionTodoImages(t Todo, a *acceptAsk) {
 // privacy gate BEFORE any local file read, node file.chunk RPC, or Feishu upload, operates on a deep
 // clone to avoid sharing mutable pointers across goroutines, and degrades strictly fail-open per
 // screenshot so upload or file errors NEVER block or fail sending the decision card.
-func (s *Service) prepareVisualEvidence(ctx context.Context, t Todo, a *acceptAsk) bool {
+func (s *Service) prepareVisualEvidence(ctx context.Context, t Todo, a *acceptance.Ask) bool {
 	if a == nil || a.VisualEvidence == nil || len(a.VisualEvidence.Screenshots) == 0 {
 		return false
 	}
@@ -637,10 +542,9 @@ func (s *Service) prepareVisualEvidence(ctx context.Context, t Todo, a *acceptAs
 			continue
 		}
 		imgCtx, imgCancel := context.WithTimeout(totalCtx, visualEvidencePerImageTimeout)
-		var name string
-		var data []byte
-		if len(ss.preflightData) > 0 {
-			name, data = ss.preflightName, ss.preflightData
+		name, data := ss.Preflight()
+		if len(data) > 0 {
+			// read and checked by this review
 		} else if stored := visualevidence.ReadCommittedImage(imgCtx, s.store(), t.ID, a.AskedAt, i); len(stored) > 0 {
 			name, data = "evidence", stored
 		} else {
@@ -730,7 +634,7 @@ func (s *Service) readTodoImageScreenshot(ctx context.Context, t Todo, imageID s
 	return name, img.Data, nil
 }
 
-func (s *Service) readVisualScreenshotBytes(ctx context.Context, t Todo, ss visualScreenshot) (name string, data []byte, errCode string, err error) {
+func (s *Service) readVisualScreenshotBytes(ctx context.Context, t Todo, ss acceptance.VisualScreenshot) (name string, data []byte, errCode string, err error) {
 	if ss.EvidenceID != "" {
 		st, ok := s.store().(interface {
 			PendingDecisionImageContent(context.Context, string, string) (db.DecisionImage, error)
@@ -827,7 +731,7 @@ func (s *Service) visualEvidenceRemoteTarget(t Todo, requested string) (machine 
 }
 
 // visualHandoffHint builds the advisory missing-images suffix from the Agent's latest turn.
-func (s *Service) visualHandoffHint(ctx context.Context, t Todo, ve *visualEvidence, check bool) string {
+func (s *Service) visualHandoffHint(ctx context.Context, t Todo, ve *acceptance.VisualEvidence, check bool) string {
 	ag := lastAgent(t)
 	if ag.SessionID == "" {
 		return ""
@@ -856,7 +760,7 @@ func (s *Service) readTaskMachineImage(ctx context.Context, machine, p string) (
 
 // ---- Card & Plain-Text Rendering ----
 
-func visualEvidenceSummary(l i18n.Lang, ve *visualEvidence) string {
+func visualEvidenceSummary(l i18n.Lang, ve *acceptance.VisualEvidence) string {
 	if !ve.HasAny() {
 		return ""
 	}
@@ -868,11 +772,11 @@ func visualEvidenceSummary(l i18n.Lang, ve *visualEvidence) string {
 		len(visualMetricRowsFiltered(ve)), visualevidence.UniqueLinkCount(links, visualEvidenceMaxLinks))
 }
 
-func visualMetricRowsFiltered(ve *visualEvidence) []visualMetricRow {
+func visualMetricRowsFiltered(ve *acceptance.VisualEvidence) []acceptance.VisualMetricRow {
 	if ve == nil || len(ve.Metrics) == 0 {
 		return nil
 	}
-	rows := make([]visualMetricRow, 0, min(len(ve.Metrics), visualEvidenceMaxMetrics))
+	rows := make([]acceptance.VisualMetricRow, 0, min(len(ve.Metrics), visualEvidenceMaxMetrics))
 	for _, m := range ve.Metrics {
 		if len(rows) >= visualEvidenceMaxMetrics {
 			break
@@ -883,7 +787,7 @@ func visualMetricRowsFiltered(ve *visualEvidence) []visualMetricRow {
 		if metric == "" || (before == "" && after == "") {
 			continue
 		}
-		rows = append(rows, visualMetricRow{
+		rows = append(rows, acceptance.VisualMetricRow{
 			Metric: metric,
 			Before: before,
 			After:  after,
@@ -896,7 +800,7 @@ func visualMetricRowsFiltered(ve *visualEvidence) []visualMetricRow {
 
 // visualMetricsColumnElements renders before/after metric comparisons as Card JSON 2.0 weighted
 // column_set rows legal inside a collapsible_panel (where tag="table" is forbidden by Feishu).
-func visualMetricsColumnElements(l i18n.Lang, rows []visualMetricRow) []map[string]any {
+func visualMetricsColumnElements(l i18n.Lang, rows []acceptance.VisualMetricRow) []map[string]any {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -933,7 +837,7 @@ func visualMetricsColumnElements(l i18n.Lang, rows []visualMetricRow) []map[stri
 	return out
 }
 
-func visualMetricsBulletMarkdown(l i18n.Lang, rows []visualMetricRow) string {
+func visualMetricsBulletMarkdown(l i18n.Lang, rows []acceptance.VisualMetricRow) string {
 	if len(rows) == 0 {
 		return ""
 	}
@@ -950,7 +854,7 @@ func visualMetricsBulletMarkdown(l i18n.Lang, rows []visualMetricRow) string {
 }
 
 // visualScreenshotElements renders the labeled screenshots and their fail-open text fallbacks.
-func visualScreenshotElements(l i18n.Lang, ve *visualEvidence, withHeading bool) []map[string]any {
+func visualScreenshotElements(l i18n.Lang, ve *acceptance.VisualEvidence, withHeading bool) []map[string]any {
 	if ve == nil {
 		return nil
 	}
@@ -965,7 +869,7 @@ func visualScreenshotElements(l i18n.Lang, ve *visualEvidence, withHeading bool)
 // rows legal inside collapsible_panel, degrading to bullet markdown when component/byte budget is
 // tight), screenshots (native img blocks when a valid img_key is available, or graceful
 // preview-link / plain-text notes on degradation), and direct preview/recording links.
-func visualEvidencePanelElements(l i18n.Lang, ve *visualEvidence, useColumns bool) []map[string]any {
+func visualEvidencePanelElements(l i18n.Lang, ve *acceptance.VisualEvidence, useColumns bool) []map[string]any {
 	if !ve.HasAny() {
 		return nil
 	}
@@ -1021,7 +925,7 @@ func visualEvidencePanelElements(l i18n.Lang, ve *visualEvidence, useColumns boo
 // (including its actual trailing note, link buttons measured dynamically via buildTail, and
 // workbench stamp headroom) stays strictly within botcard.MaxFeishuCardComponents (200) and
 // botcard.MaxBytes (24000).
-func appendBoundedDecisionPanel(c *botcard.Card, l i18n.Lang, title string, ve *visualEvidence, detailSections []string, buildTail func(*botcard.Card)) {
+func appendBoundedDecisionPanel(c *botcard.Card, l i18n.Lang, title string, ve *acceptance.VisualEvidence, detailSections []string, buildTail func(*botcard.Card)) {
 	var tailComps, tailBytes int
 	if buildTail != nil {
 		tailProbe := botcard.NewCard("", "", "")
@@ -1041,7 +945,7 @@ func appendBoundedDecisionPanel(c *botcard.Card, l i18n.Lang, title string, ve *
 		// expanded group below the action row. Metrics, links and long text stay in the collapsed
 		// details panel. The byte/component budget decides whether the group fits; otherwise the
 		// bounded details path keeps the labels and safe links.
-		shots := &visualEvidence{Screenshots: ve.Screenshots}
+		shots := &acceptance.VisualEvidence{Screenshots: ve.Screenshots}
 		shotElems := visualScreenshotElements(l, shots, false)
 		shotTitle := strings.Trim(i18n.T(l, "assistant-reports.decision_visual_screenshots_heading"), "*")
 		probe := botcard.NewCard("", "", "")
@@ -1124,7 +1028,7 @@ func appendBoundedDecisionPanel(c *botcard.Card, l i18n.Lang, title string, ve *
 
 // formatVisualEvidencePlain renders a concise plain-text summary of ve for Web/App question
 // views (todoAsk.Question) and push notifications (decisionLines), without leaking local paths.
-func formatVisualEvidencePlain(l i18n.Lang, ve *visualEvidence) string {
+func formatVisualEvidencePlain(l i18n.Lang, ve *acceptance.VisualEvidence) string {
 	if !ve.HasAny() {
 		return ""
 	}

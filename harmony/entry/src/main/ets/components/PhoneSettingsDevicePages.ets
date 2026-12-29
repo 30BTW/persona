@@ -1,4 +1,5 @@
-import { bundleManager, common } from '@kit.AbilityKit';
+import { common } from '@kit.AbilityKit';
+import { getCachedBundleInfo } from '../platform/BundleInfoCache';
 import { Colors } from '../design/Colors';
 import { PhoneStyle } from '../design/PhoneStyle';
 import { Symbols } from '../design/Symbols';
@@ -142,10 +143,9 @@ export struct PhoneSettingsDevicePages {
     }
     if (this.page==='phone_live_screen') this.screenScroll.load(this.hostContext());
     if (this.page==='about') {
-      try {
-        const info=bundleManager.getBundleInfoForSelfSync(bundleManager.BundleFlag.GET_BUNDLE_INFO_DEFAULT);
-        this.version=info.versionName;this.buildNumber=String(info.versionCode);
-      } catch (_) { this.version='';this.buildNumber=''; }
+      const info = getCachedBundleInfo(false);
+      this.version = info?.versionName || '';
+      this.buildNumber = info ? String(info.versionCode) : '';
     }
     if (this.page==='storage') {
       this.storageError=false;

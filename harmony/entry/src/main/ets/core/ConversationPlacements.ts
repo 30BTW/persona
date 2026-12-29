@@ -4,19 +4,22 @@ import type { NativePlacementActions, UIPlacementChoice, UIPlacementFormFactor, 
 import type { UIPlacementRead } from './UIPlacementsLegacyCompat';
 import { applyResolvedCountRule, findResolvedRegion, resolveRegionWithFallback } from './UIPlacementResolve';
 import type { HarmonyReleasedEntry, HarmonyReleasedRegion } from './UIPlacementResolve';
-import type { UIPlacementEditorStatus } from './UIPlacementReads';
-import type { UIPlacementEntryChoices, UIPlacementID, UIPlacementOp, UIPlacementPatch, UIPlacementTarget, UIPlacementVisibility } from '../models/UIPlacementsWire';
+import type { UIPlacementEditorStatus, UIPlacementReads } from './UIPlacementReads';
+import type { UIPlacementEntryChoices, UIPlacementID, UIPlacementOp, UIPlacementPatch, UIPlacementRegionID, UIPlacementTarget, UIPlacementVisibility } from '../models/UIPlacementsWire';
 
 export type ConversationHeaderAction = 'core/conversation.new-chat' | 'core/conversation.share' |
   'core/conversation.ask-on-side' | 'core/conversation.export' | 'core/conversation.topics' |
-  'core/conversation.files' | 'core/conversation.terminal';
+  'core/conversation.files' | 'core/conversation.terminal' | 'core/conversation.pin' |
+  'core/conversation.delete' | 'core/conversation.background-activity' | 'core/conversation.developer-share';
 
 export interface ConversationHeaderBinding {
   id: ConversationHeaderAction;
-  menuID: string;
+  menuID?: string;
+  menuIDs?: readonly string[];
   label: string;
   compactOnly: boolean;
   defaultVisibility: UIPlacementVisibility;
+  unboundVisibility?: UIPlacementVisibility;
 }
 
 export const NEW_CHAT_PLACEMENT: ConversationHeaderAction = 'core/conversation.new-chat';
@@ -31,10 +34,20 @@ const HEADER_ACTIONS: readonly ConversationHeaderBinding[] = [
   { id: TOPICS_PLACEMENT, menuID: 'chat.actions.topics', label: 'topics_title', compactOnly: false, defaultVisibility: 'more' },
   { id: 'core/conversation.files', menuID: 'session.mode.files', label: 'files', compactOnly: true, defaultVisibility: 'more' },
   { id: 'core/conversation.terminal', menuID: 'session.mode.terminal', label: 'terminal', compactOnly: true, defaultVisibility: 'more' },
+  { id: 'core/conversation.pin', menuID: 'chat.actions.pin_ordinary',
+    menuIDs: ['chat.actions.pin_ordinary', 'chat.actions.unpin_ordinary'],
+    label: 'phone_chat_pin_ordinary', compactOnly: false, defaultVisibility: 'hidden', unboundVisibility: 'more' },
+  { id: 'core/conversation.delete', menuID: 'chat.actions.delete', label: 'removal_delete_conversation_action',
+    compactOnly: false, defaultVisibility: 'hidden', unboundVisibility: 'more' },
+  { id: 'core/conversation.background-activity', menuID: 'background-activity-menu', label: 'background_activity',
+    compactOnly: false, defaultVisibility: 'hidden', unboundVisibility: 'more' },
+  { id: 'core/conversation.developer-share', menuID: 'chat.actions.developer', label: 'sharing_developer',
+    compactOnly: false, defaultVisibility: 'hidden', unboundVisibility: 'more' },
 ];
 
 export function conversationHeaderBinding(menuID: string): ConversationHeaderBinding | undefined {
-  return HEADER_ACTIONS.find((action: ConversationHeaderBinding) => action.menuID === menuID);
+  return HEADER_ACTIONS.find((action: ConversationHeaderBinding) =>
+    action.menuID === menuID || action.menuIDs?.includes(menuID) === true);
 }
 
 function headerActions(formFactor: UIPlacementFormFactor): ConversationHeaderBinding[] {
@@ -63,7 +76,7 @@ export function conversationHeaderLayout(read: UIPlacementRead | undefined,
     limit: capacity,
     entries: actions.map((action: ConversationHeaderBinding): HarmonyReleasedEntry => ({
       id: action.id,
-      visibility: action.defaultVisibility,
+      visibility: action.unboundVisibility ?? action.defaultVisibility,
     })),
   };
   const serverResolved = findResolvedRegion(read?.resolved, scope, headerID);
@@ -83,7 +96,7 @@ export function conversationHeaderLayout(read: UIPlacementRead | undefined,
   }
   const projection = read ? projectUIPlacements(read.layout, read.recommendation, headerRegion(actions), formFactor) : undefined;
   const visibility = new Map<ConversationHeaderAction, UIPlacementVisibility>();
-  for (const action of actions) visibility.set(action.id, action.defaultVisibility);
+  for (const action of actions) visibility.set(action.id, action.unboundVisibility ?? action.defaultVisibility);
   const pinned: ConversationHeaderAction[] = [];
   for (const entry of projection?.entries ?? []) {
     const action = actions.find((candidate: ConversationHeaderBinding) => candidate.id === entry.id);
@@ -104,13 +117,52 @@ export function conversationHeaderRows(read: UIPlacementRead | undefined, formFa
   const actions = headerActions(formFactor);
   return harmonyPlacementRows(read, headerRegion(actions), formFactor, status,
     actions.map((entry: ConversationHeaderBinding) => ({
-      id: entry.id, label: entry.label, defaultVisibility: entry.defaultVisibility, fixedOrder: entry.id === NEW_CHAT_PLACEMENT,
+      id: entry.id, label: entry.label, defaultVisibility: entry.defaultVisibility,
+      unboundVisibility: entry.unboundVisibility, fixedOrder: entry.id === NEW_CHAT_PLACEMENT,
     })));
 }
 
 export function conversationHeaderPatch(read: UIPlacementRead, formFactor: UIPlacementFormFactor,
   id: ConversationHeaderAction, choice: UIPlacementChoice): UIPlacementPatch | undefined {
   return placementVisibilityPatch(read, headerRegion(headerActions(formFactor)), formFactor, id, choice);
+}
+
+/**
+ * Visibility of an action in a managed region that has no dedicated layout
+ * reader (header-overflow, header-actions, task detail, ...). An unadopted
+ * `released` leaf preserves the native visibility; only an adopted or
+ * overridden leaf governs. An unknown Hub or missing read leaves it unmanaged.
+ */
+export function regionActionVisibility(
+  read: UIPlacementRead | undefined,
+  formFactor: UIPlacementFormFactor,
+  regionId: string,
+  id: string,
+): UIPlacementVisibility | undefined {
+  const serverResolved = findResolvedRegion(read?.resolved, harmonyPlacementScope(formFactor),
+    regionId as UIPlacementRegionID);
+  if (serverResolved) {
+    const entry = serverResolved.entries.find((candidate) => candidate.id === id);
+    if (entry) return entry.source === 'released' ? undefined : entry.visibility;
+    return undefined;
+  }
+  if (!read) return undefined;
+  const region: UIPlacementRegion = {
+    id: regionId as UIPlacementRegionID, entries: [id as UIPlacementID], variants: [],
+  };
+  return entryIn(projectUIPlacements(read.layout, read.recommendation, region, formFactor),
+    id as UIPlacementID)?.visibility;
+}
+
+/** Visibility for a native chat title/peer menu identity bound to the header region. */
+export function headerMenuActionVisible(
+  read: UIPlacementRead | undefined,
+  formFactor: UIPlacementFormFactor,
+  menuID: string,
+): boolean {
+  const binding = conversationHeaderBinding(menuID);
+  if (!binding) return true;
+  return regionActionVisibility(read, formFactor, headerID, binding.id) !== 'hidden';
 }
 
 export type ConversationPlacementSection = 'header' | 'messages' | 'composer';
@@ -130,6 +182,7 @@ const messageActions: readonly UIPlacementOption[] = [
   { id: 'core/message.select-text', label: 'chat_lift_select', defaultVisibility: 'more' },
   { id: 'core/message.ask-on-side', label: 'side_question_action', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true },
   { id: 'core/message.send-to-main', label: 'side_send_to_main', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true },
+  { id: 'core/message.react', label: 'message_react', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true, visibilityOnly: true },
 ];
 
 // Process blocks share the core/message.process-blocks region. The background-activity leaf is the unified
@@ -197,6 +250,31 @@ export function backgroundActivityFoldPatch(
     BACKGROUND_ACTIVITY_PLACEMENT_ID, folded ? 'hidden' : 'pinned');
 }
 
+/** A local preview is scoped to the session that owns the edit. Only a confirmed
+ * response may update the profile value used after a reconnect or downgrade. */
+export interface BackgroundFoldEdit {
+  readonly folded: boolean;
+  readonly patch?: UIPlacementPatch;
+  readonly current: () => boolean;
+}
+
+export function beginBackgroundFoldEdit(reads: UIPlacementReads, read: UIPlacementRead | undefined,
+  formFactor: UIPlacementFormFactor, folded: boolean, owns: () => boolean): BackgroundFoldEdit | undefined {
+  const active = reads.captureWriteOwner(read);
+  if (!active || !owns()) return undefined;
+  const patch = read ? backgroundActivityFoldPatch(read, formFactor, folded) : undefined;
+  if (!patch && backgroundActivityPlacementVisibility(read, formFactor) !== undefined) return undefined;
+  return { folded, patch, current: (): boolean => active() && owns() };
+}
+
+/** Older Hubs omit `main_background_folded` only for the default folded (`true`) state.
+ * An omitted field must never confirm expansion (`false`), nor may another manager confirm this edit. */
+export function matchesLegacyFoldReply(reply: Record<string, Object>, manager: string, folded: boolean): boolean {
+  const owner = reply['manager'], value = reply['main_background_folded'];
+  return (!manager || owner === undefined || owner === '' || owner === manager) &&
+    (value === folded || (value === undefined && folded === true));
+}
+
 export const modelID = 'core/composer.model';
 const composerActions: readonly UIPlacementOption[] = [
   { id: 'core/composer.open-attachments', label: 'attach', defaultVisibility: 'pinned' },
@@ -211,7 +289,7 @@ const composerActions: readonly UIPlacementOption[] = [
   { id: 'core/composer.reference-inbox', label: 'inbox', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true, menuOnly: true },
   { id: 'core/composer.ask-on-side', label: 'ask_on_side', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true, menuOnly: true },
   { id: 'core/composer.mention', label: 'mention_menu_action', defaultVisibility: 'hidden', unboundVisibility: 'more', fixedOrder: true, menuOnly: true },
-  { id: 'core/composer.pin-conversation-model', label: 'wave61_pick_pin_label', defaultVisibility: 'hidden', unboundVisibility: 'pinned' },
+  { id: 'core/composer.pin-conversation-model', label: 'wave61_pick_pin_label', defaultVisibility: 'hidden', unboundVisibility: 'pinned', fixedOrder: true, visibilityOnly: true },
 ];
 
 function actionOptions(section: 'messages' | 'composer'): readonly UIPlacementOption[] {

@@ -1,8 +1,6 @@
 package kb
 
 import (
-	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"time"
@@ -10,115 +8,17 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
-// MergeMessages writes lines into a chat's day files at their place in time, for messages that may be older than
-// what the files hold (imported history; AppendMessages only appends, so an older message would land out of order).
-// It returns how many lines it added.
-//
-// Each day file it touches is read whole and written back atomically (writeFile: a temporary file renamed over it),
-// and the rewrite never changes what was there: every existing line stays byte for byte, in its order, including
-// headers, blank lines, lines it cannot parse, lines out of time order and duplicates already present
-// (TestMergeKeepsEveryLine). A new line goes in front of the first existing message line of a later minute ("- 15:04 …"
-// as Line.Format writes them), after every line before it: a line it cannot read, or a message's continuation, stays
-// with the line above it. A new line without a later one goes at the end. New lines going to the same place keep
-// their time order, and lines of one minute the order they came in.
-//
-// Day files hold no message ids, so a duplicate is a line that formats the same: the same minute, sender and text
-// (a message the live archive already has, the same page read twice after a restart). The attachments at the end of
-// a line count the same however they were written (dupKey): the live archive links what it saved, history writes a
-// placeholder naming the kind. A duplicate is dropped, against the file and within lines.
-func (s *Store) MergeMessages(c *Chat, lines []Line) (added int, err error) {
-	ruled := make([]ingestLine, len(lines))
-	for i, l := range lines {
-		ruled[i] = ingestLine{Line: l}
-	}
-	return s.mergeMessages(c, ruled, false, "")
+// Without IDs, count equal lines in the same batch as one message.
+func (l Line) repeatedInDay(have map[string]bool, zone *time.Location) bool {
+	key := dupKey(strings.TrimSuffix(l.Format(zone), "\n"))
+	seen := have[key]
+	have[key] = true
+	return seen
 }
 
-// mergeMessages is MergeMessages; selected: the lines went through the selection, and the chat's retention ledger
-// (begun with usual) records those another rule decided, written before the day files. A line dropped as a
-// duplicate still notes its rule: the line there is kept as long as the longer of both.
-func (s *Store) mergeMessages(c *Chat, ruled []ingestLine, selected bool, usual string) (added int, err error) {
-	if s.readOnly {
-		return 0, ErrReadOnly
-	}
-	s.mu.Lock()
-	defer func() {
-		s.mu.Unlock()
-		if added > 0 {
-			s.notify(KindChat, c.ID, "messages")
-		}
-	}()
-	if _, err := s.settleChatLocked(c.ID); err != nil {
-		return 0, err
-	}
-	zone := s.zoneLocked()
-	byDay := map[string][]Line{}
-	rules := map[string][]string{}
-	var days []string
-	for _, l := range ruled {
-		d := l.At.In(zone).Format("2006-01-02")
-		if _, ok := byDay[d]; !ok {
-			days = append(days, d)
-		}
-		byDay[d] = append(byDay[d], l.Line)
-		rules[d] = append(rules[d], l.rule)
-	}
-	sort.Strings(days)
-	olds := map[string][]byte{}
-	var notes []ledgerNote
-	for _, d := range days {
-		p := s.path(KindChat, c.ID, "messages", d+".md")
-		old, err := os.ReadFile(p)
-		if err != nil && !os.IsNotExist(err) {
-			return added, err
-		}
-		if len(old) == 0 {
-			old = fmt.Appendf(nil, "# %s · %s\n\n", c.Name, d)
-		}
-		olds[d] = old
-		if !selected {
-			continue
-		}
-		have := map[string]bool{}
-		_, _, lines := dayLines(string(old))
-		for _, l := range lines {
-			have[l.key] = true
-		}
-		for i, l := range byDay[d] {
-			key := lineKey(strings.TrimSuffix(l.Format(zone), "\n"))
-			notes = append(notes, ledgerNote{day: d, key: key, rule: rules[d][i], existed: have[key]})
-			have[key] = true
-		}
-	}
-	if selected {
-		if update := s.applyLedger(c.ID, usual, notes); update != nil {
-			if err := s.writeLedgerDeltaBaseline(c.ID, update); err != nil {
-				return 0, err
-			}
-		}
-	}
-	for _, d := range days {
-		p := s.path(KindChat, c.ID, "messages", d+".md")
-		out, n := mergeDay(string(olds[d]), byDay[d], zone)
-		if n == 0 {
-			continue
-		}
-		if err := archiveWrite(p, []byte(out)); err != nil {
-			return added, err
-		}
-		added += n
-	}
-	return added, nil
-}
-
-// mergeDay is MergeMessages for one day file: its text and the lines of that day. It returns the new text and how
-// many lines went in (0: the text is unchanged).
-func mergeDay(text string, lines []Line, zone *time.Location) (string, int) {
-	return mergeDayLines(text, lines, zone, true)
-}
-
-// mergeDayLines is mergeDay; without dedupe a line that formats like one there goes in too (Ingest: distinct ids).
-func mergeDayLines(text string, lines []Line, zone *time.Location, dedupe bool) (string, int) {
+// Insert late messages before the first later minute, leaving existing rows
+// and continuations in order. The writer already checked message identities.
+func mergeDayLines(text string, lines []Line, zone *time.Location) string {
 	var rows []string
 	if text != "" {
 		rows = strings.Split(text, "\n")
@@ -127,7 +27,6 @@ func mergeDayLines(text string, lines []Line, zone *time.Location, dedupe bool) 
 	if endsNL {
 		rows = rows[:len(rows)-1] // the empty string after the last "\n"
 	}
-	have := dayKeys(rows)
 	// The minute of every message line that has one ("" for the others): where new lines may go.
 	clock := make([]string, len(rows))
 	for i, r := range rows {
@@ -142,11 +41,6 @@ func mergeDayLines(text string, lines []Line, zone *time.Location, dedupe bool) 
 	var ins []insert
 	for _, l := range lines {
 		f := strings.TrimSuffix(l.Format(zone), "\n")
-		key := dupKey(f)
-		if have[key] && dedupe {
-			continue
-		}
-		have[key] = true
 		hhmm := l.At.In(zone).Format("15:04")
 		at := len(rows)
 		for i, c := range clock {
@@ -158,7 +52,7 @@ func mergeDayLines(text string, lines []Line, zone *time.Location, dedupe bool) 
 		ins = append(ins, insert{at: at, hhmm: hhmm, text: f})
 	}
 	if len(ins) == 0 {
-		return text, 0
+		return text
 	}
 	sort.SliceStable(ins, func(i, j int) bool {
 		if ins[i].at != ins[j].at {
@@ -182,7 +76,7 @@ func mergeDayLines(text string, lines []Line, zone *time.Location, dedupe bool) 
 		b.WriteString(ins[k].text)
 		b.WriteByte('\n')
 	}
-	return b.String(), len(ins)
+	return b.String()
 }
 
 // dayKeys is what a day file's rows hold already: the dupKey of every message with its continuation lines, as

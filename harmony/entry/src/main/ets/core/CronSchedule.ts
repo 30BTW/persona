@@ -687,7 +687,8 @@ export function buildLocalCronPreview(expr: string, nowMs: number = Date.now()):
 }
 
 /**
- * Builds the exact wire JSON payload for POST/PUT /api/v1/assistant/tasks.
+ * Projects a complete form for validation and comparison. ManagementModel
+ * sends only the sparse ScheduleEdit patch when updating a saved task.
  * Strictly omits forbidden fields (`schedule_kind`, `tz`).
  */
 export function buildScheduleTaskPayload(input: SchedulePayloadInput): Record<string, Object> {
@@ -706,9 +707,7 @@ export function buildScheduleTaskPayload(input: SchedulePayloadInput): Record<st
   } else {
     payload['cron'] = '';
   }
-  if (input.id) {
-    payload['id'] = input.id;
-  }
+  // The task ID belongs in the request path and is never an editable field.
   if (input.includePush) {
     payload['push'] = input.push;
   }

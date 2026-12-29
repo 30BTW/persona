@@ -8,7 +8,11 @@
 // and a waiting join across a reload (localStorage). What a failed join offers is the hub's to say (`retryable`,
 // `action`, kept as the view's `offer`): the page never reads it from the reason. No flow here depends on a provider:
 // providerName only maps a provider's id to its display label (an unknown one shows as its id).
-import { api, ApiError } from "../../../lib/api";
+import { api, ApiError, credentialOwner, getToken, onCredentialChange, subscribeCredentialOwner } from "../../../lib/api";
+import { BASE } from "../../../lib/base";
+import { storedCredentials } from "../../../lib/compatibility";
+import { credentialEpoch } from "../../../lib/credential-epoch";
+import { fingerprint } from "../../../lib/feed-cache";
 import { formatDate, t } from "../../../i18n";
 import { safeWebURL } from "../../../lib/format";
 import { calendarGrantRedirect, parseManualGrant, readKeptJoin, refusalWords, writeKeptJoin, type ManualGrant } from "./meeting-parts";
@@ -90,10 +94,18 @@ export interface MeetingsState {
   manualGrants: Record<string, ManualGrant>;
 }
 
+// Establish the initial owner before restoring persisted state and subscribing so the realm's first
+// credentialOwner() publication never wipes a restored waiting join, while every subsequent owner
+// retirement (including forced same-token setPairedToken() when epoch storage is blocked) resets.
+credentialOwner();
+let persistedOwner = persistedJoinOwner();
+
 const fresh = (): MeetingsState => ({ off: false, upcoming: { state: "loading" }, bookings: null, bookingsFailed: false, join: restore(), busy: {}, manualGrants: {} });
 
 let state: MeetingsState = fresh();
 const listeners = new Set<() => void>();
+/** Moves on with every credential-owner change or test reset: responses and busy locks from an earlier owner are dropped. */
+let ownerEpoch = 0;
 /** Moves on with every join asked or left: an answer that comes after is not this join's. */
 let joinGen = 0;
 /** Moves on with every read of the upcoming meetings: an older answer is dropped. */
@@ -101,6 +113,46 @@ let readGen = 0;
 /** Moves on with every read of the bookings, and with a cancel's answer taken as the list: an answer to a read sent
  *  before is dropped (a slow first read never brings back a booking cancelled meanwhile). */
 let bookingsGen = 0;
+
+function sameScope(epoch: number, owner: string): boolean {
+  return epoch === ownerEpoch && credentialOwner() === owner;
+}
+
+function persistedJoinOwner(): string {
+  const token = getToken();
+  const epoch = credentialEpoch();
+  const hub = (globalThis.location?.origin ?? "") + BASE;
+  const deviceId = storedCredentials().tokenId;
+  return fingerprint(JSON.stringify([hub, token, deviceId, epoch]));
+}
+
+function resetOnCredentialChange() {
+  ownerEpoch++;
+  joinGen++;
+  readGen++;
+  bookingsGen++;
+  const nextPersistedOwner = persistedJoinOwner();
+  const samePersistedOwner = nextPersistedOwner === persistedOwner;
+  persistedOwner = nextPersistedOwner;
+  let restoredJoin: JoinView | null = null;
+  if (samePersistedOwner) {
+    // Forced same-token retirement when epoch storage is blocked: persistedJoinOwner() could not advance,
+    // so any record under this fingerprint belongs to the retired owner and must be purged.
+    writeKeptJoin(KEPT_KEY, null);
+  } else {
+    // Keep and hydrate a waiting join already persisted by the incoming owner (for example from another tab),
+    // while purging any stale, foreign, or unscoped record left behind by the outgoing owner.
+    restoredJoin = restore();
+  }
+  state = { off: false, upcoming: { state: "loading" }, bookings: null, bookingsFailed: false, join: restoredJoin, busy: {}, manualGrants: {} };
+  listeners.forEach((l) => l());
+}
+
+if (typeof window !== "undefined") {
+  subscribeCredentialOwner(resetOnCredentialChange);
+} else {
+  onCredentialChange(resetOnCredentialChange);
+}
 
 export const meetingsState = () => state;
 export function subscribeMeetings(l: () => void): () => void {
@@ -125,13 +177,15 @@ function busy(key: string, on: boolean) {
 /** Sends a write under `key`, busy until it is answered. A second one under the same key meanwhile (a button pressed
  *  twice before it shows busy) sends nothing and comes to null: the first one's answer is the one said. The check and
  *  the mark happen before anything is awaited, so two presses in the same tick still send one. */
-async function once<T>(key: string, write: () => Promise<T>): Promise<T | null> {
+async function once<T>(key: string, write: (epoch: number, owner: string) => Promise<T>): Promise<T | null> {
+  const owner = credentialOwner();
   if (state.busy[key]) return null;
+  const epoch = ownerEpoch;
   busy(key, true);
   try {
-    return await write();
+    return await write(epoch, owner);
   } finally {
-    busy(key, false);
+    if (sameScope(epoch, owner)) busy(key, false);
   }
 }
 
@@ -142,19 +196,58 @@ export const TYPED_KEY = "book:typed";
 /** The key a provider's calendar Allow goes busy under. */
 export const grantKey = (provider: string) => `grant:${provider}`;
 
+export interface KeptJoinRecord {
+  request: MeetingJoinRequest;
+  title: string;
+  provider: string;
+  join_id: string;
+  give_up_at?: string;
+}
+
+/** Persists a waiting-join record bound to a non-secret fingerprint of the active credential, or clears it when null. */
+export function storeKeptJoin(record: KeptJoinRecord | null): void {
+  if (!record) {
+    writeKeptJoin(KEPT_KEY, null);
+    return;
+  }
+  const { passcode: _passcode, ...request } = record.request;
+  writeKeptJoin(KEPT_KEY, {
+    owner: persistedJoinOwner(),
+    request,
+    title: record.title,
+    provider: record.provider,
+    join_id: record.join_id,
+    give_up_at: record.give_up_at,
+  });
+}
+
 /** A waiting join outlives a reload: until its meeting starts the hub lists no recording for it. */
 function keep(join: JoinView | null) {
   if (join?.phase === "waiting" && join.joinId) {
-    const { passcode: _passcode, ...request } = join.request;
-    writeKeptJoin(KEPT_KEY, { request, title: join.title, provider: join.provider, join_id: join.joinId, give_up_at: join.giveUpAt });
+    storeKeptJoin({
+      request: join.request,
+      title: join.title,
+      provider: join.provider,
+      join_id: join.joinId,
+      give_up_at: join.giveUpAt,
+    });
   } else {
-    writeKeptJoin(KEPT_KEY, null);
+    storeKeptJoin(null);
   }
 }
 
 function restore(): JoinView | null {
   const raw = readKeptJoin(KEPT_KEY);
-  if (!raw || typeof raw.join_id !== "string" || !raw.join_id || typeof raw.request !== "object" || !raw.request) return null;
+  if (!raw || typeof raw.join_id !== "string" || !raw.join_id || typeof raw.request !== "object" || !raw.request || Array.isArray(raw.request)) {
+    if (raw) writeKeptJoin(KEPT_KEY, null);
+    return null;
+  }
+  // Fail closed when ownership is missing or belongs to another credential so a lazy-loaded module never
+  // restores or polls a previous account's waiting join after sign-out or account switch.
+  if (typeof raw.owner !== "string" || raw.owner !== persistedJoinOwner()) {
+    writeKeptJoin(KEPT_KEY, null);
+    return null;
+  }
   return {
     phase: "waiting", request: raw.request as MeetingJoinRequest, title: typeof raw.title === "string" ? raw.title : "",
     provider: typeof raw.provider === "string" ? raw.provider : "", joinId: raw.join_id, message: "", retryable: false, offer: "none",
@@ -233,13 +326,15 @@ async function readPages(pages: number) {
 /** GET …/upcoming, as many pages as show. `quiet`: a read again behind what shows (after a booking, the page shown
  *  again), which keeps what shows when it fails. */
 export async function readUpcoming(quiet = false): Promise<void> {
+  const owner = credentialOwner();
+  const epoch = ownerEpoch;
   const mine = ++readGen;
   const cur = state.upcoming;
   const pages = cur.state === "ready" ? cur.pages : 1;
   if (!quiet || cur.state !== "ready") set({ upcoming: { state: "loading" } });
   try {
     const got = await readPages(pages);
-    if (mine === readGen) {
+    if (sameScope(epoch, owner) && mine === readGen) {
       const now = Date.now();
       const manualGrants = { ...state.manualGrants };
       for (const p of got.providers) {
@@ -251,7 +346,7 @@ export async function readUpcoming(quiet = false): Promise<void> {
       set({ upcoming: { state: "ready", ...got, pages, more: false }, manualGrants });
     }
   } catch (e) {
-    if (mine !== readGen || goneOff(e)) return;
+    if (!sameScope(epoch, owner) || mine !== readGen || goneOff(e)) return;
     const now = state.upcoming;
     if (!quiet || now.state !== "ready") set({ upcoming: { state: "failed" } });
     else if (now.more) set({ upcoming: { ...now, more: false } }); // a Show more this read overtook is over too
@@ -260,18 +355,22 @@ export async function readUpcoming(quiet = false): Promise<void> {
 
 /** Show more: the next 14 days, after the ones that show. */
 export async function readMore(): Promise<void> {
+  const owner = credentialOwner();
   const cur = state.upcoming;
   if (cur.state !== "ready" || cur.more || !cur.until || cur.pages >= MAX_PAGES) return;
+  const epoch = ownerEpoch;
   const mine = ++readGen;
   set({ upcoming: { ...cur, more: true } });
   try {
     const next = await readPage(cur.until);
-    if (mine !== readGen) return;
-    const seen = new Set(cur.events.map((e) => `${e.provider}\n${e.event_id}`));
+    if (!sameScope(epoch, owner) || mine !== readGen) return;
+    const live = state.upcoming;
+    if (live.state !== "ready") return;
+    const seen = new Set(live.events.map((e) => `${e.provider}\n${e.event_id}`));
     const added = (Array.isArray(next?.events) ? next.events : []).filter((e) => usable(e) && !seen.has(`${e.provider}\n${e.event_id}`)).map(kept);
-    set({ upcoming: { ...cur, events: [...cur.events, ...added], until: typeof next?.until === "string" ? next.until : cur.until, pages: cur.pages + 1, more: false } });
+    set({ upcoming: { ...live, events: [...live.events, ...added], until: typeof next?.until === "string" ? next.until : live.until, pages: live.pages + 1, more: false } });
   } catch (e) {
-    if (mine !== readGen || goneOff(e)) return;
+    if (!sameScope(epoch, owner) || mine !== readGen || goneOff(e)) return;
     const now = state.upcoming;
     if (now.state === "ready") set({ upcoming: { ...now, more: false } });
     throw e;
@@ -282,10 +381,11 @@ export async function readMore(): Promise<void> {
  *  owner taps (a tab opened after the answer comes is one Safari blocks). "unavailable": the hub doesn't offer it;
  *  null: meetings went off, or one is being asked for already (nothing is sent). Throws otherwise. */
 export function askCalendarGrant(provider: string): Promise<string | "manual" | "unavailable" | null> {
-  return once(grantKey(provider), async (): Promise<string | "manual" | "unavailable" | null> => {
+  return once(grantKey(provider), async (epoch, owner): Promise<string | "manual" | "unavailable" | null> => {
     try {
       const redirect_uri = calendarGrantRedirect(provider);
       const r = await api<MeetingCalendarGrant>("/meetings/calendar-grant", { method: "POST", json: redirect_uri ? { provider, redirect_uri } : { provider } });
+      if (!sameScope(epoch, owner)) return null;
       const link = safeWebURL(r?.link, true);
       if (!link) throw new Error("no link");
       // the hub has one open now; its next read says so too, with the same page
@@ -295,6 +395,7 @@ export function askCalendarGrant(provider: string): Promise<string | "manual" | 
       patchProvider(provider, { grant_pending: true, grant_link: link });
       return link;
     } catch (e) {
+      if (!sameScope(epoch, owner)) return null;
       if (goneOff(e)) return null;
       const manual = parseManualGrant(e);
       if (manual) {
@@ -328,12 +429,14 @@ function patchProvider(provider: string, patch: Partial<MeetingProviderStatus>) 
 
 /** GET …/bookings; an answer to an earlier read, or to one sent before a cancel was answered, is dropped. */
 export async function readBookings(): Promise<void> {
+  const owner = credentialOwner();
+  const epoch = ownerEpoch;
   const mine = ++bookingsGen;
   try {
     const r = await api<MeetingBookings>("/meetings/bookings");
-    if (mine === bookingsGen) set({ bookings: Array.isArray(r?.bookings) ? r.bookings : [], bookingsFailed: false });
+    if (sameScope(epoch, owner) && mine === bookingsGen) set({ bookings: Array.isArray(r?.bookings) ? r.bookings : [], bookingsFailed: false });
   } catch (e) {
-    if (mine !== bookingsGen || goneOff(e)) return;
+    if (!sameScope(epoch, owner) || mine !== bookingsGen || goneOff(e)) return;
     set({ bookingsFailed: true }); // never shown as an empty list: what shows stays, and nothing in it may be cancelled
   }
 }
@@ -345,13 +448,16 @@ export type BookResult = { ok: true; booking: MeetingBooking } | { ok: false; in
 /** POST …/bookings; the bookings and the meetings are read again after it. Null: one under `key` is being asked for
  *  already, and nothing is sent. */
 export function book(request: MeetingBookingRequest, key: string): Promise<BookResult | null> {
-  return once(key, async (): Promise<BookResult> => {
+  return once(key, async (epoch, owner): Promise<BookResult> => {
     try {
       const booking = await api<MeetingBooking>("/meetings/bookings", { method: "POST", json: request });
-      void readBookings();
-      void readUpcoming(true);
+      if (sameScope(epoch, owner)) {
+        void readBookings();
+        void readUpcoming(true);
+      }
       return { ok: true, booking };
     } catch (e) {
+      if (!sameScope(epoch, owner)) return { ok: false, input: false, words: refusalWords(e) };
       if (goneOff(e)) return { ok: false, input: false, words: refusalWords(e) };
       return { ok: false, input: refusal(e) === "invalid_request" && Boolean(request.input), words: refusalWords(e) };
     }
@@ -377,10 +483,11 @@ function dropBooking(id: MeetingBookingID) {
  *  cancels answered out of order, a booking made meanwhile and its read), so only this booking leaves the list shown,
  *  and the list is read again. */
 export function cancelBooking(id: MeetingBookingID, repeat: MeetingBookingRepeat): Promise<CancelResult | null> {
-  return once(id, async (): Promise<CancelResult> => {
+  return once(id, async (epoch, owner): Promise<CancelResult> => {
     const sent = bookingsGen;
     try {
       const r = await api<MeetingBookings>(`/meetings/bookings/${encodeURIComponent(id)}?repeat=${encodeURIComponent(repeat)}`, { method: "DELETE" });
+      if (!sameScope(epoch, owner)) return "ok";
       if (Array.isArray(r?.bookings) && sent === bookingsGen) {
         bookingsGen++; // the hub's list after the cancel: a read sent before it is older
         set({ bookings: r.bookings, bookingsFailed: false });
@@ -390,6 +497,7 @@ export function cancelBooking(id: MeetingBookingID, repeat: MeetingBookingRepeat
       void readUpcoming(true);
       return "ok";
     } catch (e) {
+      if (!sameScope(epoch, owner)) return "failed";
       const code = refusal(e);
       if (code === "not_found") {
         dropBooking(id);
@@ -412,14 +520,16 @@ export function cancelBooking(id: MeetingBookingID, repeat: MeetingBookingRepeat
  *  it is asked). Without one, the hub skips the booking's next. Null: a skip or a cancel of it is being asked for
  *  already, and nothing is sent. */
 export function skipBooking(id: MeetingBookingID, event?: MeetingEventID): Promise<boolean | null> {
-  return once(id, async () => {
+  return once(id, async (epoch, owner) => {
     try {
       await api<MeetingBooking>(`/meetings/bookings/${encodeURIComponent(id)}/skip`, { method: "POST", json: event ? { event_id: event } : {} });
-      void readBookings();
-      void readUpcoming(true);
+      if (sameScope(epoch, owner)) {
+        void readBookings();
+        void readUpcoming(true);
+      }
       return true;
     } catch (e) {
-      goneOff(e);
+      if (sameScope(epoch, owner)) goneOff(e);
       return false;
     }
   });
@@ -478,17 +588,19 @@ export function assistantHeld(s: MeetingsState): boolean {
  *  no meeting in what was typed (the field says so, and the card stays as it was); "busy": a join already holds the
  *  assistant (asked, waiting or in), and nothing is asked. */
 export async function joinNow(request: MeetingJoinRequest, title: string, provider = ""): Promise<"input" | "busy" | void> {
+  const owner = credentialOwner();
   if (joinActive(state.join)) return "busy";
+  const epoch = ownerEpoch;
   const before = state.join;
   const mine = ++joinGen;
   set({ join: { phase: "joining", request, title, provider: request.provider ?? provider, message: "", retryable: false, offer: "none", readAt: Date.now() } });
   try {
     const answer = await api<MeetingJoin>("/meetings/join", { method: "POST", json: request });
-    if (mine !== joinGen) return;
+    if (!sameScope(epoch, owner) || mine !== joinGen) return;
     take(answer, Date.now());
     joinMoved(request);
   } catch (e) {
-    if (mine !== joinGen) return;
+    if (!sameScope(epoch, owner) || mine !== joinGen) return;
     if (refusal(e) === "invalid_request" && request.input) {
       set({ join: before }); // the card as it was: a failed join's card comes back, never a wait lost
       return "input";
@@ -499,6 +611,9 @@ export async function joinNow(request: MeetingJoinRequest, title: string, provid
 
 /** Asks again, with the passcode the owner typed for a meeting that asks for one. */
 export function retryJoin(passcode?: string): Promise<"input" | "busy" | void> {
+  const beforeEpoch = ownerEpoch;
+  credentialOwner();
+  if (ownerEpoch !== beforeEpoch) return Promise.resolve();
   const cur = state.join;
   if (!cur) return Promise.resolve();
   const typed = passcode?.trim();
@@ -511,11 +626,13 @@ export function retryJoin(passcode?: string): Promise<"input" | "busy" | void> {
  *  and Cancel stays busy until then (one DELETE however often it is pressed). Nor is one that comes after the card
  *  left waiting (a cancel answered joined, or a later read answered joined or failed): it is older than what shows. */
 export async function pollJoin(): Promise<void> {
+  const owner = credentialOwner();
   const cur = state.join;
   if (!cur || cur.phase !== "waiting" || !cur.joinId || cur.cancelling) return;
+  const epoch = ownerEpoch;
   const mine = joinGen;
   const stale = () =>
-    mine !== joinGen || state.join?.phase !== "waiting" || state.join.joinId !== cur.joinId || state.join.cancelling === true;
+    !sameScope(epoch, owner) || mine !== joinGen || state.join?.phase !== "waiting" || state.join.joinId !== cur.joinId || state.join.cancelling === true;
   try {
     const answer = await api<MeetingJoin>(`/meetings/joins/${encodeURIComponent(cur.joinId)}`);
     if (stale()) return;
@@ -536,6 +653,9 @@ export async function pollJoin(): Promise<void> {
  *  the meeting had started first, and its notes) when it lost that race. False: the hub refused or could not be
  *  reached, or still waits, and the card stays. Null: a cancel of it is being asked for already, and nothing is sent. */
 export async function cancelJoin(): Promise<boolean | null> {
+  const beforeEpoch = ownerEpoch;
+  const owner = credentialOwner();
+  if (ownerEpoch !== beforeEpoch) return true;
   const cur = state.join;
   if (!cur) return true;
   if (cur.cancelling) return null;
@@ -543,17 +663,23 @@ export async function cancelJoin(): Promise<boolean | null> {
     leaveJoin();
     return true;
   }
+  const epoch = ownerEpoch;
+  const mine = joinGen;
   set({ join: { ...cur, cancelling: true } });
   let answer: MeetingJoin | null = null;
   try {
     answer = await api<MeetingJoin>(`/meetings/joins/${encodeURIComponent(cur.joinId)}`, { method: "DELETE" });
   } catch (e) {
-    if (refusal(e) !== "not_found") {
-      if (state.join?.joinId === cur.joinId) set({ join: { ...state.join, cancelling: false } });
+    const code = refusal(e);
+    if (code !== "not_found") {
+      if (sameScope(epoch, owner) && mine === joinGen && state.join?.joinId === cur.joinId) {
+        if (hides(code)) set({ join: null, off: true });
+        else set({ join: { ...state.join, cancelling: false } });
+      }
       return false;
     }
   }
-  if (state.join?.joinId !== cur.joinId) return true;
+  if (!sameScope(epoch, owner) || mine !== joinGen || state.join?.joinId !== cur.joinId) return true;
   const phase = answer ? parseMeetingJoinState(String(answer.state ?? "")) : "cancelled";
   if (phase === "joined") {
     take(answer, Date.now());
@@ -596,6 +722,9 @@ function joinMoved(request: MeetingJoinRequest) {
 
 /** The card goes; the meetings show again. */
 export function leaveJoin() {
+  const beforeEpoch = ownerEpoch;
+  credentialOwner();
+  if (ownerEpoch !== beforeEpoch) return;
   joinGen++;
   set({ join: null });
 }
@@ -674,9 +803,12 @@ export function typedStart(local: string): string | null {
 
 /** For tests: a fresh page. */
 export function resetMeetingsForTest() {
+  ownerEpoch++;
   joinGen++;
   readGen++;
   bookingsGen++;
+  credentialOwner();
+  persistedOwner = persistedJoinOwner();
   state = fresh();
   listeners.forEach((l) => l());
 }

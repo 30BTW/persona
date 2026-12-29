@@ -10,6 +10,9 @@ import (
 	"github.com/nwverse/persona/server/internal/botport"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extension/host"
+	"github.com/nwverse/persona/server/internal/extmgr/syncsucc"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
@@ -174,4 +177,108 @@ func (a larkSyncHost) BodylessKBItems(ctx context.Context, excludeSource string,
 		})
 	}
 	return out, nil
+}
+
+// SyncSuccessor implements the sync service's successor port. The manager supplies the runtime; the handover
+// orchestration, source check and records handle live in extmgr/syncsucc.
+func (a larkSyncHost) SyncSuccessor(context.Context) (larksyncwire.SyncSuccessor, error) {
+	decl, ok := botport.SyncSuccessorDeclaration()
+	if !ok || !botport.Available(a.h.modules()) || a.h.extensions == nil {
+		return nil, larksyncwire.ErrNoSuccessor
+	}
+	successor := syncsucc.New(&syncRuntime{h: a.h}, string(decl.ExtensionID), larksyncwire.ErrNoSuccessor)
+	return wireSuccessor{successor}, nil
+}
+
+// successorRule builds the generic connector rule from the module declaration.
+func (h *Manager) successorRule() syncsucc.Rule {
+	decl, _ := botport.SyncSuccessorDeclaration() // without one the rule matches nothing
+	return syncsucc.NewRule(string(decl.ExtensionID), string(decl.ConnectorID))
+}
+
+// wireSuccessor presents the subpackage successor through the pure wire contract the sync module consumes.
+type wireSuccessor struct{ s *syncsucc.Successor }
+
+func (w wireSuccessor) VerifyToken(ctx context.Context) (larksyncwire.SuccessorExtensionID, error) {
+	id, err := w.s.VerifyToken(ctx)
+	return larksyncwire.SuccessorExtensionID(id), err
+}
+func (w wireSuccessor) Stop(ctx context.Context) (larksyncwire.SyncRecords, error) {
+	return w.s.Stop(ctx)
+}
+func (w wireSuccessor) Start(ctx context.Context) (larksyncwire.SyncRecords, error) {
+	return w.s.Start(ctx)
+}
+func (w wireSuccessor) Records(ctx context.Context) (larksyncwire.SyncRecords, error) {
+	return w.s.Records(ctx)
+}
+
+// savedSyncOwner is the saved owner and its extension, for the registration and removal rules. No such store: nobody.
+func (h *Manager) savedSyncOwner(ctx context.Context) (owner, extensionID string, err error) {
+	st, ok := h.store.(larksyncwire.Store)
+	if !ok {
+		return "", "", nil
+	}
+	tenure, err := st.LarkSyncTenure(ctx)
+	return string(tenure.Owner), string(tenure.Extension), err
+}
+
+// syncRuntime adapts the Manager to the successor runtime port.
+type syncRuntime struct{ h *Manager }
+
+func (r *syncRuntime) Record(_ context.Context, id string) (extension.Record, bool) {
+	if r.h.extensions == nil || r.h.extensions.reg == nil {
+		return extension.Record{}, false
+	}
+	p := r.h.extensions.reg.SnapshotExact(id)
+	if p == nil {
+		return extension.Record{}, false
+	}
+	return p.Record, true
+}
+
+func (r *syncRuntime) Proc(id string) *host.Proc {
+	hp := r.h.extensions.get(id)
+	if hp == nil {
+		return nil
+	}
+	return hp.proc
+}
+
+func (r *syncRuntime) Apply(ctx context.Context, id string) error {
+	r.h.extensions.apply(ctx, id)
+	return nil
+}
+
+func (r *syncRuntime) StopRuntime(_ context.Context, id string) error {
+	r.h.stopSyncSuccessor(id)
+	return nil
+}
+
+func (r *syncRuntime) Backend() syncsucc.Backend {
+	b, _ := r.h.opts.Store.(syncsucc.Backend)
+	return b
+}
+
+func (r *syncRuntime) VerifyToken(ctx context.Context) error {
+	_, err := r.h.testBotTokenSource(ctx)
+	return err
+}
+
+// stopSyncSuccessor removes the extension's connectors through the gated removal and stops its process, matching
+// applyRuntime's teardown. The connector gate leaves the hub's own connector in place before handover.
+func (h *Manager) stopSyncSuccessor(id string) {
+	if h.extensions == nil {
+		return
+	}
+	h.extensions.mu.Lock()
+	hp := h.extensions.byID[id]
+	h.extensions.mu.Unlock()
+	if hp == nil {
+		return
+	}
+	for _, c := range hp.conns {
+		h.removeExtensionConnector(c.ID())
+	}
+	hp.stop()
 }

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { api, enc, errorText } from "../../lib/api";
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { api, credentialOwner, enc, errorText, onCredentialChange, subscribeCredentialOwner } from "../../lib/api";
 import { machineDeployment } from "../../lib/machine-deploy";
 import type { Manager } from "../../lib/managers";
 import { getState, refresh } from "../../lib/store";
@@ -7,33 +7,82 @@ import type { Machine } from "../../lib/types";
 import { Button, cx, toast } from "../../ui/atoms";
 import { formatList, t } from "../../i18n";
 
-// The card, detail and alert sheet share admission while a request is out, before the hub's phase is published.
+// The card, detail and alert sheet share admission per (credential owner, machine) while a request is out.
 const deployRequests = new Set<string>();
+const deployListeners = new Set<() => void>();
+const emitDeploy = () => deployListeners.forEach((listener) => listener());
+const subscribeDeploy = (listener: () => void) => {
+  deployListeners.add(listener);
+  return () => {
+    deployListeners.delete(listener);
+  };
+};
+onCredentialChange(() => {
+  if (deployRequests.size > 0) {
+    deployRequests.clear();
+    emitDeploy();
+  }
+});
 
 /** The update action both the deployment strip and the node self-check use: the same request, the same capability checks. */
 export function useDeploy(machine: Machine) {
-  const [pending, setPending] = useState(false);
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const scopeKey = `${owner}\0${machine.id}`;
+  const pending = useSyncExternalStore(subscribeDeploy, () => deployRequests.has(scopeKey), () => false);
   // why the last request was refused (the alert sheet's stepper says it in place); "" when it went or none was made
-  const [error, setError] = useState("");
+  const [errorState, setErrorState] = useState<{ scope: string; text: string }>({ scope: scopeKey, text: "" });
+  const error = errorState.scope === scopeKey ? errorState.text : "";
   const deployment = machineDeployment(machine);
 
+  const mountedRef = useRef(true);
+  const prevScopeRef = useRef(scopeKey);
+  const scopeEpochRef = useRef(0);
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      scopeEpochRef.current += 1;
+    }
+  }, [scopeKey]);
+
   const deploy = async () => {
-    const current = getState().machines.find((m) => m.id === machine.id) ?? machine;
-    if (deployRequests.has(machine.id) || !machineDeployment(current).canDeploy) return false;
-    deployRequests.add(machine.id);
-    setPending(true);
-    setError("");
+    const reqOwner = credentialOwner();
+    const reqMachineId = machine.id;
+    const reqScope = `${reqOwner}\0${reqMachineId}`;
+    if (reqOwner !== owner || prevScopeRef.current !== reqScope) return false;
+    const current = getState().machines.find((m) => m.id === reqMachineId) ?? machine;
+    if (deployRequests.has(reqScope) || !machineDeployment(current).canDeploy) return false;
+    const reqEpoch = scopeEpochRef.current;
+    deployRequests.add(reqScope);
+    emitDeploy();
+    setErrorState({ scope: reqScope, text: "" });
+    const isLocalCurrent = () =>
+      mountedRef.current &&
+      prevScopeRef.current === reqScope &&
+      scopeEpochRef.current === reqEpoch &&
+      credentialOwner() === reqOwner;
     try {
-      await api(`/machines/${enc(machine.id)}/deploy`, { method: "POST" });
+      await api(`/machines/${enc(reqMachineId)}/deploy`, { method: "POST" });
+      // Local unmount or switching to another machine on the same hub still reconciles the store via refresh().
+      if (credentialOwner() !== reqOwner) return false;
       await refresh().catch(() => {});
       return true;
     } catch (e) {
-      setError(errorText(e));
-      toast(t("machines-machinedeploy.failed", { error: errorText(e) }), "error");
+      if (isLocalCurrent()) {
+        const msg = errorText(e);
+        setErrorState({ scope: reqScope, text: msg });
+        toast(t("machines-machinedeploy.failed", { error: msg }), "error");
+      }
       return false;
     } finally {
-      deployRequests.delete(machine.id);
-      setPending(false);
+      if (deployRequests.delete(reqScope)) emitDeploy();
     }
   };
   return { deployment, pending, deploy, error };

@@ -33,11 +33,26 @@ export class ChatSendFeedback {
 
   finish(): void { this.phase = ''; }
 
+  // The Hub can bind a command to a system notice (e.g. /compact). Only the
+  // top-level tie identifies the originating send, independent of role or text.
+  private static echoId(item: TranscriptItem): string {
+    return typeof item.client_msg_id === 'string' ? item.client_msg_id.toLowerCase() : '';
+  }
+
+  static echoIds(items: readonly TranscriptItem[]): Set<string> {
+    const ids = new Set<string>();
+    for (const item of items) {
+      const id = ChatSendFeedback.echoId(item);
+      if (id) ids.add(id);
+    }
+    return ids;
+  }
+
   observeItems(items: readonly TranscriptItem[]): void {
     if (!this.phase) return;
-    if (this.echoSequence < 0) {
-      const echo = items.find((item: TranscriptItem) => item.seq > this.afterSequence && item.role === 'user' &&
-        typeof item.client_msg_id === 'string' && item.client_msg_id.toLowerCase() === this.id.toLowerCase());
+    if (this.echoSequence < 0 && this.id) {
+      const id = this.id.toLowerCase();
+      const echo = items.find((item: TranscriptItem) => item.seq > this.afterSequence && ChatSendFeedback.echoId(item) === id);
       if (echo) this.echoSequence = echo.seq;
     }
     if (this.echoSequence >= 0 && items.some((item: TranscriptItem) => item.seq > this.echoSequence && item.role === 'assistant' && item.kind === 'text')) this.finish();

@@ -475,7 +475,8 @@ export function projectSpaces(placed, canon = (p) => p) {
   const idOf = (project) => {
     const id = spaceIdOf(project)
     if (!id || !strayRecord(project)) return id
-    return byRepo.get(canon(repoRootOf(project))) ?? id
+    const repo = repoRootOf(project)
+    return (repo ? byRepo.get(canon(repo)) : undefined) ?? id
   }
   const votes = new Map() // space id → Map(name → count)
   const names = new Map()

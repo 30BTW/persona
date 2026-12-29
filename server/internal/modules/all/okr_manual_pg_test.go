@@ -18,7 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -26,18 +25,6 @@ import (
 	"github.com/nwverse/persona/server/internal/modules/task-workspace/okr"
 	"github.com/nwverse/persona/server/internal/modules/task-workspace/okr/okrwire"
 )
-
-func TestMain(m *testing.M) {
-	if len(os.Args) > 1 { // a manager in a test starts a built-in as personad does: this binary with its subcommand
-		if run, ok := builtinext.LookupProgram(os.Args[1]); ok {
-			if err := run(context.Background(), "test"); err != nil {
-				panic(err)
-			}
-			return
-		}
-	}
-	os.Exit(dbtest.Main(m))
-}
 
 var pgOkrTemplate = sync.OnceValues(func() (string, error) {
 	ctx := context.Background()

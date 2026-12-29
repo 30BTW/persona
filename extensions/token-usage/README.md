@@ -6,7 +6,7 @@ The page has three tabs:
 
 - **总览** — today's, 7-day and 30-day totals, each against the period before it; a daily bar chart for 7, 30 or 90 days; the top models, machines and launchers, with the rest folded into 其他.
 - **明细** — the same ranges filtered by machine, model or launcher, one row per day. 「显示 CSV 文本」 shows the rows as CSV text in a code block on the page, to copy into a spreadsheet: the extension protocol has no way to hand the apps a file (an action answers with a view, a toast, a link, a page or lines).
-- **预算** — a daily or weekly limit, for one model or for everything, with the share used so far.
+- **预算** — a daily or weekly limit, for one model or for everything, with the share used so far and a one-line pace forecast or cold-start note under each row that is not already over budget.
 
 The overview card, titled 「Token 用量 · 概况」 so that the hub's settings page does not list it as a second 「Token 用量」, shows today's total against the 7-day daily average and the model that used the most today.
 
@@ -32,6 +32,16 @@ If the budget file contains unknown fields or more than one limit for the same m
 ## Budgets and alerts
 
 A budget alerts through `POST /api/v1/notify` (the `notify` scope) at 80% and at 100%, each once per day. A model whose current hour is more than five times its average for that same hour over the past seven days alerts once that day too. Alerts already sent are remembered, so the same one is not sent again the same day.
+
+## Budget pace forecast
+
+Every budget also reports how the current period is going at the average pace so far. The forecast uses the real length of the local calendar period in the reporting time zone, so a one-hour spring-forward day is 23 hours, a fall-back day is 25 hours, a week that crosses a clock change is 167 or 169 hours, and zones with other clock shifts get their exact calendar length. Budget entries keep only the model, span and limit; the forecast is computed on each read and adds no stored fields.
+
+- A daily budget needs at least 30 minutes elapsed and a weekly budget at least 6 hours before forecasting, so usage just after midnight or on Monday is not extrapolated into a wild number. Until then a budget below its limit reports `insufficient_data` and no projection is shown; a budget already at or over its limit reports `exceeded`. A period ending within the next nanosecond has no representable exhaustion time, so if the projection would exceed the limit there the forecast is withheld as `insufficient_data` instead.
+- `on_track` means the projected total for the period is at or below the limit. With no usage yet after the observation window it reports zero.
+- `at_risk` means the projected total exceeds the limit; `projected_exhaustion_at` is the local time the limit would be reached at the current pace, strictly before the period resets.
+- `exceeded` means the limit is already reached or passed; no future exhaustion time is projected.
+- `tokens_per_hour` is whole tokens per hour rounded up and `projected_total` is whole tokens rounded up. Calculations use exact rational arithmetic and saturate at the largest 64-bit count, so very large limits and usage never wrap around. The status is decided from the exact projection before saturation, so a budget whose limit is MaxInt64 still reports `at_risk` with an exhaustion time when the exact projection exceeds it, while `projected_total` saturates at MaxInt64. The projection is an average over the elapsed period, not a promise: recorded usage can lag and spending can change.
 
 ## The assistant
 
@@ -74,6 +84,14 @@ The next period starts on `resets_on` in the reported `time_zone`, tomorrow for 
 budgets and next Monday for weekly budgets. Missing balances mean the command is older
 or the underlying numbers are invalid. Recorded usage can lag behind activity, and these
 limits do not measure remaining provider credit.
+
+For “Will my daily or weekly budget last at this pace, and when would it run out?”,
+call `budget_status` with `{}`. Each budget includes `pace_status` and, when applicable,
+`period_elapsed_ratio`, `tokens_per_hour`, `projected_total` and `projected_exhaustion_at`.
+Report them as estimates from the recorded usage in `time_zone`. `insufficient_data`
+means the period is too young to forecast, `exceeded` means the limit is already reached
+and has no exhaustion time, and `on_track` carries no `projected_exhaustion_at`.
+Fields that do not apply are omitted.
 
 For budget changes, omit `model` to target the global budget. For a single model, pass its name in `model`.
 Unknown fields and null arguments return a tool error before any budget changes.

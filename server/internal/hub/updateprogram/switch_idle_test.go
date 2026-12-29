@@ -146,6 +146,58 @@ func TestPlannedSwitchRequiresAdvertisedIdleProbe(t *testing.T) {
 	}
 }
 
+// #47641: restart-interrupted rows attested with RestartGone settle both NewIdleSource and AppendSwitchBlockers,
+// including after manager decoration projects empty node state to StateUnknown; legacy rows without RestartGone
+// remain conservatively blocked.
+func TestPlannedSwitchRestartGone(t *testing.T) {
+	settled := func(state string, change func(*proto.Session)) proto.Session {
+		s := proto.Session{SessionID: "s", Status: proto.StatusInterrupted, State: state}
+		s.SetRestartGone(true)
+		if change != nil {
+			change(&s)
+		}
+		return s
+	}
+	for _, tc := range []struct {
+		name  string
+		row   proto.Session
+		cards map[[2]string][2]int
+		busy  bool
+	}{
+		{"raw restart_gone", settled("", nil), nil, false},
+		{"manager-projected unknown restart_gone", settled(proto.StateUnknown, nil), nil, false},
+		{"assistant restart_gone", settled(proto.StateUnknown, func(s *proto.Session) { s.Assistant = true }), nil, false},
+		{"archived restart_gone", settled(proto.StateUnknown, func(s *proto.Session) { s.Archived = true }), nil, false},
+		{"unwaited card on restart_gone", settled(proto.StateNeedsYou, func(s *proto.Session) { s.PendingInteractions = 1 }),
+			map[[2]string][2]int{{"box", "s"}: {1, 1}}, false},
+		{"waited card on restart_gone", settled(proto.StateNeedsYou, func(s *proto.Session) { s.PendingInteractions = 1 }),
+			map[[2]string][2]int{{"box", "s"}: {1, 0}}, true},
+		{"legacy raw interrupted without restart_gone", proto.Session{SessionID: "s", Status: proto.StatusInterrupted}, nil, true},
+		{"legacy manager-projected interrupted without restart_gone", proto.Session{SessionID: "s", Status: proto.StatusInterrupted, State: proto.StateUnknown}, nil, true},
+		{"restart_gone with queued input", settled(proto.StateUnknown, func(s *proto.Session) { s.Queued = []string{"next"} }), nil, true},
+		{"restart_gone with starting", settled(proto.StateUnknown, func(s *proto.Session) { s.Starting = true }), nil, true},
+		{"restart_gone with background", settled(proto.StateUnknown, func(s *proto.Session) { s.Background = []proto.BackgroundTask{{ID: "b1"}} }), nil, true},
+		{"restart_gone with running subagent", settled(proto.StateUnknown, func(s *proto.Session) { s.Subagents = []proto.Subagent{{Running: true}} }), nil, true},
+		{"restart_gone with running compaction", settled(proto.StateUnknown, func(s *proto.Session) { s.Compaction = &proto.Compaction{State: proto.CompactionRunning} }), nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := []proto.Session{tc.row}
+			peer := &switchProbePeer{check: func(map[string]string) map[string]any { return nil }}
+			source := NewIdleSource(peer, time.Time{}, idleNodeInfo(), "owner", "box", rows, tc.cards, true, true)
+			if busy := source.refusal == "session_busy_or_unknown"; busy != tc.busy {
+				t.Errorf("NewIdleSource refusal=%q, want busy=%t", source.refusal, tc.busy)
+			}
+			if !tc.busy && source.refusal != "" {
+				t.Errorf("unexpected refusal=%q", source.refusal)
+			}
+			listed := AppendSwitchBlockers(nil, "box", "Box", rows, tc.cards, func(proto.Session) string { return "title" })
+			if (len(listed) != 0) != tc.busy {
+				t.Errorf("AppendSwitchBlockers=%+v, want busy=%t", listed, tc.busy)
+			}
+		})
+	}
+}
+
 // The manager keeps relayed messages and delivers them after a restart, so the ones shown in a row hold no switch back
 // (#42059). The runtime's own queue still does, with or without relayed messages behind it.
 func TestPlannedSwitchIgnoresOnlyRelayedQueue(t *testing.T) {

@@ -95,6 +95,22 @@ struct ConversationLayoutSettingsPage: View {
                 }
                 .accessibilityIdentifier("conversation-layout-saved-prompts")
             }
+            if let reader {
+                Section("Account Menu [Interface Layout]") {
+                    LayoutPlacementRow(
+                        title: String(localized: "Manage Accounts [Interface Layout]"),
+                        id: AgyAccountsPlacement.manageAccounts.id,
+                        reader: reader,
+                        defaultVisibility: .pinned,
+                        region: AgyAccountsPlacement.region.id,
+                        showsDeviceChoice: false,
+                        fixedPosition: false,
+                        showsNativeDefault: true,
+                        nativePosition: .pinned,
+                        isCurrent: { model.hub?.uiPlacementEditor === reader }
+                    )
+                }
+            }
             Section {
                 if scope == .iPhone { group(.phoneTabs) }
                 #if canImport(PersonaNavigationSchedules)
@@ -302,13 +318,16 @@ private enum PublicLayoutGroup: String {
         let title: LocalizedStringResource
         let defaultVisibility: UIPlacementVisibility
         var fixedPosition = false
+        var nativePosition: UIPlacementVisibility? = nil
     }
 
     func actions(on scope: AppleUIPlacementScope) -> [Action] {
         switch self {
         case .header:
             ConversationHeaderPlacement.actions(on: scope).map {
-                Action(id: $0.id, title: $0.title, defaultVisibility: $0.defaultVisibility(on: scope))
+                Action(id: $0.id, title: $0.title,
+                       defaultVisibility: $0.defaultVisibility(on: scope),
+                       nativePosition: $0.fixedPosition)
             }
         case .messages:
             MessageFooterPlacement.allCases.map {
@@ -340,8 +359,9 @@ private struct PublicLayoutSettings: View {
             Section("Visibility [Interface Layout]") {
                 ForEach(group.actions(on: HubLink.placementScope)) { action in
                     LayoutPlacementRow(title: String(localized: action.title), id: action.id, reader: reader,
-                                       defaultVisibility: action.defaultVisibility, region: group.region,
+                                       defaultVisibility: action.nativePosition ?? action.defaultVisibility, region: group.region,
                                        showsDeviceChoice: group != .header, fixedPosition: action.fixedPosition,
+                                       nativePosition: action.nativePosition,
                                        isCurrent: { model.hub?.uiPlacementEditor === reader })
                 }
             }
@@ -528,12 +548,43 @@ struct LayoutPlacementRow: View {
     var showsDeviceChoice = false
     var fixedPosition = false
     var showsNativeDefault = false
+    /// When set, the picker offers only `hidden` and this shipped position (menu-only entries,
+    /// or a pinned-only toolbar action).
+    var nativePosition: UIPlacementVisibility? = nil
     var unavailableReason: String? = nil
     var isCurrent: () -> Bool = { true }
 
+    static func displayVisibility(
+        nativePosition: UIPlacementVisibility?,
+        hasOverride: Bool,
+        showsDeviceChoice: Bool,
+        editorVisibility: UIPlacementVisibility?,
+        defaultVisibility: UIPlacementVisibility
+    ) -> UIPlacementVisibility {
+        if let nativePosition, !hasOverride { return nativePosition }
+        if showsDeviceChoice && !hasOverride { return defaultVisibility }
+        return editorVisibility ?? defaultVisibility
+    }
+
+    private func allows(_ visibility: UIPlacementVisibility) -> Bool {
+        if let nativePosition {
+            return visibility == .hidden || visibility == nativePosition
+        }
+        if fixedPosition {
+            let retained: UIPlacementVisibility = defaultVisibility == .more ? .more : .pinned
+            return visibility == .hidden || visibility == retained
+        }
+        return true
+    }
+
     var body: some View {
         let editor = reader?.editor(for: id, in: region)
-        let value = showsDeviceChoice && editor?.hasOverride != true ? defaultVisibility : editor?.visibility ?? defaultVisibility
+        let value = LayoutPlacementRow.displayVisibility(
+            nativePosition: nativePosition,
+            hasOverride: editor?.hasOverride ?? false,
+            showsDeviceChoice: showsDeviceChoice,
+            editorVisibility: editor?.visibility,
+            defaultVisibility: defaultVisibility)
         let native = showsNativeDefault && editor?.hasOverride != true
         let current = native ? Text("Default") : state(value)
         let rowDisabled = unavailableReason != nil
@@ -541,7 +592,7 @@ struct LayoutPlacementRow: View {
             || (editor?.visibilities.isEmpty == true && editor?.hasOverride != true)
         let menu = Menu {
             ForEach(editor?.visibilities ?? [], id: \.self) { visibility in
-                if !fixedPosition || visibility == .hidden || visibility == (defaultVisibility == .more ? .more : .pinned) {
+                if allows(visibility) {
                     Button {
                         edit(.setVisibility(visibility))
                     } label: {
@@ -657,6 +708,8 @@ extension ConversationHeaderPlacement {
         case .knowledge: "Knowledge"
         case .rename: "Rename Agent"
         case .terminal: "Terminal Shortcut"
+        case .find: "Find in Chat"
+        case .contextDetails: "Context Details [Context Inspector]"
         }
     }
 }

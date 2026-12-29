@@ -48,7 +48,6 @@ type BuildDeps interface {
 	PSPane(shells ...string) bool
 
 	ValidModes(mode, effort string) error
-	ModeFlags(mode, effort string) string
 	PlanThenFlags(mode, then string) string
 
 	OmpKnownFile(id string) string
@@ -181,7 +180,7 @@ func ClaudeResumeArgv(d BuildDeps, spec Launch, id string) (argv []string, ok bo
 	if !ValidID(id) || d.ValidModes(spec.Mode, spec.Effort) != nil || d.ValidModes(spec.PlanThen, "") != nil {
 		return nil, false
 	}
-	args := "--resume " + id + d.ModeFlags(spec.Mode, spec.Effort) + d.PlanThenFlags(spec.Mode, spec.PlanThen)
+	args := "--resume " + id + ModeFlags(spec.Mode, spec.Effort) + d.PlanThenFlags(spec.Mode, spec.PlanThen)
 	return ResumeArgv(d, func(q func(string) string) string {
 		return d.WithHerdrAgent(ResumeHerdrAgent(d, "claude"),
 			WithVisitorEnv(d, WithDispatchReadonlyEnv(d, ClaudeCommandLine(d, spec, args, q), spec.DispatchReadonly), spec.Visitor))

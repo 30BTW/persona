@@ -183,6 +183,16 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
   const kernelUnavailable = isTasksContractsUnavailableError(listError);
   const managerOffline = isTaskManagerOfflineError(listError);
   const isInitialLoading = !cachedList && !listError && (loading || settledScope !== requestScope);
+  const markedReady = useRef(false);
+  useEffect(() => {
+    try { performance.mark("persona.tasks.mounted"); } catch {}
+  }, []);
+  useEffect(() => {
+    if (!isInitialLoading && !markedReady.current) {
+      markedReady.current = true;
+      try { performance.mark("persona.tasks.ready"); } catch {}
+    }
+  }, [isInitialLoading]);
 
   const [quickTitle, setQuickTitle] = useState("");
   const [quickCreating, setQuickCreating] = useState(false);
@@ -735,7 +745,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, standalone, 
               // keeps the sidebar reachable on narrow Tasks screens
               <IconButton icon="sidebar" label={t("app.sidebar")} onClick={onToggleSidebar} className="lg:hidden" />
             )}
-            <h1 className="truncate text-card-title font-semibold tracking-[-0.01em] text-ink">
+            <h1 elementtiming="persona-tasks-heading" className="truncate text-card-title font-semibold tracking-[-0.01em] text-ink">
               {t("tasks-core.title")}
             </h1>
           </div>

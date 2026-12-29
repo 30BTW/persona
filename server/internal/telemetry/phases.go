@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"sync/atomic"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -62,8 +63,8 @@ var (
 	keyListCache = listed(key{name: "persona.list.cache", kind: kindEnum, values: []string{LookupBuilt, LookupCancelled, LookupHit}})
 	// a query's operation and its first table as the caller parsed them from the statement ("unknown" when it could
 	// not), never the statement; the rows it returned or changed
-	keyDBOperation = listed(key{name: "db.operation.name", kind: kindEnum, values: []string{"delete", "insert", "other",
-		"select", "update", "with"}})
+	keyDBOperation = listed(key{name: "db.operation.name", kind: kindEnum, values: []string{"begin", "commit", "copy",
+		"delete", "insert", "lock", "other", "pragma", "rollback", "savepoint", "select", "set", "truncate", "update", "with"}})
 	keyDBTable = listed(key{name: "db.collection.name", kind: kindToken})
 	keyDBRows  = listed(key{name: "db.response.returned_rows", kind: kindInt})
 )
@@ -81,6 +82,12 @@ func SampledSpanID(ctx context.Context) string {
 // relayedKey marks the context of a Relayed span, so RelayedRoute names that span and no other.
 type relayedKey struct{}
 
+// relayedSpan holds the Relayed span and whether an inner route already named it (first-writer-wins).
+type relayedSpan struct {
+	span  trace.Span
+	named atomic.Bool
+}
+
 // Relayed starts the manager's span for a request it answers for the hub: a server span, the child of the span
 // traceparent names (the hub's call's, rpc.CallerTrace), when traces are sent and it names a sampled one. It is
 // relayed.unmatched until
@@ -97,7 +104,7 @@ func Relayed(ctx context.Context, traceparent string) (context.Context, func(sta
 	}
 	ctx, span := run.tracer.Start(trace.ContextWithRemoteSpanContext(ctx, parent), spanRelayedUnmatched,
 		trace.WithSpanKind(trace.SpanKindServer))
-	return context.WithValue(ctx, relayedKey{}, span), func(status int) {
+	return context.WithValue(ctx, relayedKey{}, &relayedSpan{span: span}), func(status int) {
 		span.SetAttributes(attribute.Int(keyStatus.name, status))
 		if status >= 500 {
 			span.SetStatus(codes.Error, "")
@@ -106,16 +113,17 @@ func Relayed(ctx context.Context, traceparent string) (context.Context, func(sta
 	}
 }
 
-// RelayedRoute names ctx's Relayed span by the route pattern that answered it ("GET /api/v1/todos", a ServeMux
-// pattern with its method); a pattern without a method names none.
+// RelayedRoute names ctx's Relayed span by the first valid route pattern that answered it ("GET /api/v1/todos", a
+// ServeMux pattern with its method); a pattern without a method names none, and later outer calls do not overwrite
+// an inner handler's route name.
 func RelayedRoute(ctx context.Context, pattern string) {
-	span, ok := ctx.Value(relayedKey{}).(trace.Span)
+	rs, ok := ctx.Value(relayedKey{}).(*relayedSpan)
 	method, route, found := cutMethod(pattern)
-	if !ok || !found || !span.IsRecording() {
+	if !ok || !found || !rs.span.IsRecording() || rs.named.Swap(true) {
 		return
 	}
-	span.SetName(method + " " + route)
-	span.SetAttributes(attribute.String(keyRoute.name, route))
+	rs.span.SetName(method + " " + route)
+	rs.span.SetAttributes(attribute.String(keyRoute.name, route))
 }
 
 // cutMethod splits a ServeMux pattern into its method and its path ("GET", "/api/v1/todos").

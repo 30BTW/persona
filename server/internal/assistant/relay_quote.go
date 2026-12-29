@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
 	"slices"
 	"strings"
 	"time"
@@ -219,7 +220,7 @@ func quoteExcerpt(text, words string) string { return relayfold.QuoteExcerpt(tex
 // that line (the card audit's P6, the owner 2026-12-06). The zero value names no conversation and reads UTC in
 // Chinese.
 type quoteWords struct {
-	titles  map[string]shownTitle
+	titles  map[string]titlebook.View
 	main    string
 	zone    *time.Location
 	lang    string // answerLanguage: "" Chinese, "English", "日本語"
@@ -234,7 +235,7 @@ func (s *Service) quoteWords(ctx context.Context, quote *relayRequest) quoteWord
 	profile := s.settings(ctx)
 	words := quoteWords{maxHops: profile.relayHopLimit()}
 	if quote != nil {
-		words.titles, _ = s.conversationTitles()
+		words.titles, _ = s.titles.Snapshot()
 		words.main, words.zone, words.lang = profile.Main, s.location(ctx), answerLanguage(s.hello(ctx).Locale)
 	}
 	return words
@@ -245,7 +246,7 @@ func relayQuoteOf(req *relayRequest, w quoteWords) *prompts.RelayQuote {
 	if req == nil {
 		return nil
 	}
-	name, main := relayfold.QuotePlaceName(req.Conversation, w.main, w.titles[req.Conversation].title)
+	name, main := relayfold.QuotePlaceName(req.Conversation, w.main, w.titles[req.Conversation].Title())
 	return &prompts.RelayQuote{ID: req.reference(), Part: req.Part, At: relayfold.QuoteTime(req.At, w.zone),
 		Conversation: name, Main: main, Text: req.Text}
 }

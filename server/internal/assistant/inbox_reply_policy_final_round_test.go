@@ -236,7 +236,7 @@ func TestInboxReplyPolicyFollowMergedTruncationInvalidatesDraftLegacySchema(t *t
 	h.Service.inbox.Hold()
 	it.MergedFrom = append(it.MergedFrom, InboxMergeRef{ID: member.ID, Source: member.Source})
 	h.Service.inbox.look().Items()[member.ID] = member
-	h.Service.inbox.followMerged([]*InboxItem{member}, time.Now())
+	h.Service.inbox.FollowMerged([]*InboxItem{member}, time.Now())
 	h.Service.inbox.Release()
 	if !it.ReplyContextTruncated {
 		t.Fatal("followMerged discarded the member update's truncation boundary")
@@ -460,7 +460,7 @@ func TestInboxReplyPolicyFollowMergedTruncationInvalidatesDraft(t *testing.T) {
 	h.Service.inbox.Hold()
 	it.MergedFrom = append(it.MergedFrom, InboxMergeRef{ID: member.ID, Source: member.Source})
 	h.Service.inbox.look().Items()[member.ID] = member
-	h.Service.inbox.followMerged([]*InboxItem{member}, time.Now())
+	h.Service.inbox.FollowMerged([]*InboxItem{member}, time.Now())
 	h.Service.inbox.Release()
 	if !it.ReplyContextTruncated {
 		t.Fatal("followMerged discarded the member update's truncation boundary")

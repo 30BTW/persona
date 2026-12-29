@@ -451,12 +451,11 @@ The server draws the following pages with existing declarative components, under
   A record requires an earlier non-warm-up set and exceeds its best weight or estimated one-rep max
   (`weight × (1 + reps / 30)`).
 
-**Settings › Labs › Strength training muscle maps** is off by default and applies to the current default assistant's
-Health module. Enabling it refreshes the strength training pages on connected devices. Home shows recorded sets
+Strength training muscle maps are enabled by default when Health is enabled on the current default assistant (the former
+**Settings › Labs › Strength training muscle maps** switch was graduated in #47663). Home shows recorded sets
 (including warm-ups) alongside a compact front and back muscle map. The overview highlights this week's working sets
 by primary muscle. One set can count for several muscles. Exercise details place the primary and secondary map after
-personal settings. A primary highlight takes precedence when the same muscle has both roles. Turning the trial off
-restores the original pages and keeps all stored links and personal records.
+personal settings. A primary highlight takes precedence when the same muscle has both roles.
 
 A standard exercise link belongs to a personal exercise. Health first finds personal exercises by their own names and
 aliases. The reference picker then suggests standard exercises using English and Chinese names and equipment. The owner
@@ -465,7 +464,7 @@ while keeping their own IDs, weight rules, settings and history. Linked exercise
 reference and statistics. Other exercises use their personal muscle labels. The catalog and MuscleMap geometry are local.
 View version 14 and later can draw the map, while earlier clients retain the muscle text and history.
 
-With the trial on, the overview offers an optional **Offline exercise library**. A download requests one pinned
+The overview also offers an optional **Offline exercise library**. A download requests one pinned
 [Free Exercise DB archive](https://github.com/yuhonas/free-exercise-db/tree/583f22e9361376e76762d4bb95129254717a6cb5)
 (99,776,481 bytes). The default Manager checks the archive hash and installs the exercise index and JPEGs under
 `health-assets/catalog/` in its own data directory. The original [Unlicense text](https://github.com/yuhonas/free-exercise-db/blob/583f22e9361376e76762d4bb95129254717a6cb5/LICENSE.md)
@@ -476,9 +475,9 @@ A matched exercise can show two static demonstration frames and the source's Eng
 settings. View version 15 supports a local frame switch and collapsible steps. Older clients have a server action
 to show the text steps. Viewing details and photos works through the paired Hub after the Manager loses public
 internet access. The Hub relays the reserved image path only to the current default Manager for a full device,
-and every read also checks Health, Labs and the current short-lived reference. If the images are missing or damaged,
+and every read also checks Health and the current short-lived reference. If the images are missing or damaged,
 the existing muscle information and training history remain available. A cancelled or failed update leaves the previous
-version available. Uninstalling removes the public files only. Turning off Labs keeps them for later use.
+version available. Uninstalling removes the public files only.
 
 `health_strength` broadcasts contain no health data and make open pages refresh. Removing the item retains its data
 and pages and permits existing cards to settle; new tool writes ask to add the item again. Workout reports fall back

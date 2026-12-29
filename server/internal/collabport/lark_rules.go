@@ -270,12 +270,12 @@ func LarkCommand(text string) (topic string, names []string, ok bool) {
 // larkMemberLabels mark where a roundtable command's member list starts.
 var larkMemberLabels = []string{"成员：", "成员:", "members:", "members："} // i18n-ignore: the command's own words
 
-// splitLarkMembers cuts the member list off the end of a topic.
+// splitLarkMembers cuts the member list off the end of a topic using direct byte offsets in s
+// so Unicode case-folding length changes (such as İ or Ⱥ) never shift indices or split UTF-8 runes.
 func splitLarkMembers(s string) (topic string, names []string) {
-	lower := strings.ToLower(s)
 	at, label := -1, ""
 	for _, l := range larkMemberLabels {
-		if i := strings.LastIndex(lower, strings.ToLower(l)); i > at {
+		if i := lastIndexFoldASCII(s, l); i > at {
 			at, label = i, l
 		}
 	}
@@ -292,6 +292,45 @@ func splitLarkMembers(s string) (topic string, names []string) {
 	return s[:at], names
 }
 
+func asciiLower(b byte) byte {
+	if 'A' <= b && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+func equalFoldASCII(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range len(a) {
+		if asciiLower(a[i]) != asciiLower(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func cutPrefixFoldASCII(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !equalFoldASCII(s[:len(prefix)], prefix) {
+		return s, false
+	}
+	return s[len(prefix):], true
+}
+
+func lastIndexFoldASCII(s, needle string) int {
+	n := len(needle)
+	if n == 0 || len(s) < n {
+		return -1
+	}
+	for i := len(s) - n; i >= 0; i-- {
+		if equalFoldASCII(s[i:i+n], needle) {
+			return i
+		}
+	}
+	return -1
+}
+
 var larkAskRe = lazyre.New(`^让\s*(\S+?)\s*再看一下[\s,，。.:：]*(.*)$`) // i18n-ignore: the command's own words
 
 // LarkInterjection reads the owner's words in a bound topic: stop the run, have
@@ -305,7 +344,7 @@ func LarkInterjection(text string) (kind, name, extra string) {
 	case "/summary", "总结", "/总结": // i18n-ignore: the command's own words
 		return LarkKindSummary, "", ""
 	}
-	if rest, ok := strings.CutPrefix(t, "/ask"); ok && (rest == "" || unicode.IsSpace([]rune(rest)[0])) {
+	if rest, ok := cutPrefixFoldASCII(t, "/ask"); ok && (rest == "" || unicode.IsSpace([]rune(rest)[0])) {
 		f := strings.Fields(rest)
 		if len(f) > 0 {
 			return LarkKindAsk, f[0], strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rest), f[0]))

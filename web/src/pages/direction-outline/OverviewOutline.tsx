@@ -1,6 +1,6 @@
 // The Overview's outline (#38708): every active direction, grouped by direction by default, each header leading to its
 // direction's detail page (which opens on the daily feed), each row to its source conversation.
-import { useChosenManager, useKnownDefault } from "../../lib/manager-choice";
+import { sameManager, useChosenManager, useKnownDefault } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { DirectionOutline } from "./DirectionOutline";
 import { openOutlineDirection, openOutlineRow } from "./outline-routes";
@@ -15,11 +15,16 @@ export function useOutlineManager(): string | undefined {
   return picked ?? (known || undefined);
 }
 
+/** Main conversation id only when the store's assistant snapshot belongs to `manager`. */
+function useScopedMain(manager: string | undefined): string | undefined {
+  return useStore((s) => (s.assistant && sameManager(s.assistant.manager, manager) ? s.assistant.main : undefined));
+}
+
 // The Overview shows the current assistant's outline: its reads and changes name that manager, a switch to another
 // reads afresh, and a row or header opens that manager's conversation or direction (not the default's).
 export default function OverviewOutline() {
-  const main = useStore((s) => s.assistant?.main);
   const manager = useOutlineManager();
+  const main = useScopedMain(manager);
   return (
     <DirectionOutline place="overview" manager={manager}
       onOpen={(target) => openOutlineRow(target, main, manager)} onOpenDirection={(d) => openOutlineDirection(d, main, manager)} />
@@ -28,10 +33,10 @@ export default function OverviewOutline() {
 
 /** A direction's detail page embeds its outline as the daily feed (today / yesterday / earlier). */
 export function DirectionDetailOutline({ direction, manager }: { direction: string; manager?: string }) {
-  const main = useStore((s) => s.assistant?.main);
   // the page's manager (`?manager=`, else the current assistant), never just the switcher's pick, nor the placeholder
   // default before the roster names the real one
   const shown = useOutlineManager();
   const owner = manager || shown;
+  const main = useScopedMain(owner);
   return <DirectionOutline place="direction-detail" direction={direction} manager={owner} onOpen={(target) => openOutlineRow(target, main, owner)} />;
 }

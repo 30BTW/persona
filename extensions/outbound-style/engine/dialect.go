@@ -399,26 +399,9 @@ func stripCodeBlocksAndSpans(s string) string {
 					continue
 				}
 			}
-			// Strip inline backtick spans on this line.
-			for j := 0; j < len(line); {
-				if line[j] != '`' {
-					out.WriteByte(line[j])
-					j++
-					continue
-				}
-				start := j
-				for j < len(line) && line[j] == '`' {
-					j++
-				}
-				delim := line[start:j]
-				closeIdx := strings.Index(line[j:], delim)
-				if closeIdx < 0 {
-					out.WriteString(line[start:])
-					break
-				}
-				out.WriteByte(' ')
-				j += closeIdx + len(delim)
-			}
+			// Strip inline backtick spans on this line using CommonMark exact-length
+			// backtick run matching in O(N) time.
+			stripInlineCodeSpans(line, &out)
 			continue
 		}
 		if len(trimmed) >= fenceLen && trimmed[0] == fenceChar {
@@ -436,25 +419,63 @@ func stripCodeBlocksAndSpans(s string) string {
 	return out.String()
 }
 
-func stripPlaceholders(s string) string {
-	if !strings.Contains(s, SlotOpenDelim) {
-		return s
+type backtickRun struct {
+	start int
+	end   int
+}
+
+// stripInlineCodeSpans strips inline CommonMark code spans on a single line by
+// matching each opening backtick run only against a closing run of the exact
+// same length. Unmatched backtick runs stay literal so they never flip parity
+// and swallow surrounding prose.
+func stripInlineCodeSpans(line string, out *strings.Builder) {
+	if !strings.ContainsRune(line, '`') {
+		out.WriteString(line)
+		return
 	}
-	var b strings.Builder
-	b.Grow(len(s))
-	for i := 0; i < len(s); {
-		if strings.HasPrefix(s[i:], SlotOpenDelim) {
-			afterOpen := i + len(SlotOpenDelim)
-			if closeIdx := strings.Index(s[afterOpen:], SlotCloseDelim); closeIdx > 0 && closeIdx <= 16 {
-				b.WriteByte(' ')
-				i = afterOpen + closeIdx + len(SlotCloseDelim)
-				continue
-			}
+	byLen := make(map[int][]backtickRun, 4)
+	for j := 0; j < len(line); {
+		if line[j] != '`' {
+			j++
+			continue
 		}
-		b.WriteByte(s[i])
-		i++
+		start := j
+		for j < len(line) && line[j] == '`' {
+			j++
+		}
+		runLen := j - start
+		byLen[runLen] = append(byLen[runLen], backtickRun{start: start, end: j})
 	}
-	return b.String()
+	cursors := make(map[int]int, len(byLen))
+	for j := 0; j < len(line); {
+		if line[j] != '`' {
+			out.WriteByte(line[j])
+			j++
+			continue
+		}
+		start := j
+		for j < len(line) && line[j] == '`' {
+			j++
+		}
+		runLen := j - start
+		runs := byLen[runLen]
+		idx := cursors[runLen]
+		for idx < len(runs) && runs[idx].start < j {
+			idx++
+		}
+		cursors[runLen] = idx
+		if idx < len(runs) {
+			cursors[runLen] = idx + 1
+			out.WriteByte(' ')
+			j = runs[idx].end
+			continue
+		}
+		out.WriteString(line[start:j])
+	}
+}
+
+func stripPlaceholders(s string) string {
+	return stripSlotPlaceholders(s)
 }
 
 func stripURLsAndMentions(s string) string {

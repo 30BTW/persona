@@ -76,9 +76,9 @@ func (s *Service) triageInbox(ctx context.Context) {
 				}
 				continue
 			}
-			q := b.policyOf(it) // a policy of the owner's has the last word: the model sorts a tier it would change, and at once Needs you
-			p := tierPolicy(it, q)
-			move := triagepace.NewMove(it.Kind, it.Preview, it.Context, it.Last, it.TriagedAt).Lark(it.Lark).MailDirect(it.Mail != nil && it.Mail.Direct).Graded(it.Tier, rules || strings.TrimSpace(it.Rules) != "" || p != nil && p.Tier != it.Tier || policyTwinOf(it, q) == TwinFirst).Policy(p != nil && p.Tier == TierAction)
+			q := b.PolicyOfLocked(it) // a policy of the owner's has the last word: the model sorts a tier it would change, and at once Needs you
+			p := ledger.TierPolicyLocked(it, q)
+			move := triagepace.NewMove(it.Kind, it.Preview, it.Context, it.Last, it.TriagedAt).Lark(it.Lark).MailDirect(it.Mail != nil && it.Mail.Direct).Graded(it.Tier, rules || strings.TrimSpace(it.Rules) != "" || p != nil && p.Tier != it.Tier || b.PolicyTwinLocked(it) == TwinFirst).Policy(p != nil && p.Tier == TierAction)
 			if step := b.pace.Triage(it.ID, move.Rule(b.ruleTier(it), it.Connector != nil && it.Connector.RuleTier == "").Pending(it.RuleOf != ""), owner, cooldown, now); step.Keeps() {
 				w := ledger.BeginWrite(it) // a group's FYI or noise: the grade stands by rule, saved as a sort is, with no model
 				it.TriagedAt, it.RuleOf = it.Last, ""
@@ -153,7 +153,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 	if ctx.Err() != nil || v.state == triageExcluded || (len(onlyLast) > 0 && last != onlyLast[0]) {
 		return nil
 	}
-	syncExtRuleVis(ctx, s)
+	s.inbox.SyncRuleVisibility(ctx)
 	b := &s.inbox
 	b.Hold()
 	defer b.Release()
@@ -185,7 +185,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 		// Meanwhile an untriaged item sits in its rule tier rather than in "Needs you".
 		if it.Tier == "" && fallback != "" {
 			it.Tier, it.Reason, it.TriageRev, it.ResponseTier = fallback, b.byRules(), inboxTriageRev, ""
-			b.applyPolicyTier(it)
+			b.ApplyPolicyTierLocked(it)
 			return settled()
 		}
 		return nil
@@ -214,8 +214,8 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 		}
 		it.Tier, it.Reason, it.ResponseTier = fallback, b.byRules(), ""
 	}
-	b.applyPolicyTier(it) // the user's policy has the last word on the tier (inbox_policies.go)
-	b.liftMerged(it)      // a merged row stays at its rows' highest tier (inbox_merge.go, #7230)
+	b.ApplyPolicyTierLocked(it) // the user's policy has the last word on the tier (inbox_policies.go)
+	b.LiftMerged(it)            // a merged row stays at its rows' highest tier (inbox_merge.go, #7230)
 	it.TriageRev, it.RuleOf, it.GroupSummaryPending = inboxTriageRev, "", false
 	if v.state == triageFailed || v.state == triageTimeout {
 		// The model was asked and did not answer: the rule tier stands in until it does (retryRuled). Not "no model"
@@ -227,7 +227,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 		it.TriagedAt = last
 	}
 	it.Timing().Triaged(last, started)
-	b.noteTriaged(it)
+	b.NoteTierLocked(it)
 	// Triage can settle an item read elsewhere while it was still untriaged (not one filed while the model thought).
 	if it.Read && it.Tier != TierAction && it.Open() && record.CurrentSuggestion(it) == nil {
 		b.File(it, time.Now(), "read")
@@ -247,7 +247,7 @@ func (b *inboxBook) retryRuled(it *InboxItem) bool {
 // suggestion, a due check, its agent record: their Needs you is theirs), a tier a policy sets (it would set it again),
 // and items without text. Under b.mu.
 func (b *inboxBook) retriageStale(it *InboxItem, asked bool) bool {
-	p := b.policyOf(it)
+	p := b.PolicyOfLocked(it)
 	return inboxcontext.ShouldRetriageStale(it.Open(), it.Tier, it.TriageRev, inboxTriageRev, it.Context, it.TriagedAt, it.Last,
 		it.Handled(), record.CurrentSuggestion(it) != nil, it.Handling != nil, it.Follow != nil, it.Agent != nil,
 		!asked && b.retriaged[it.ID], it.Connector != nil, it.Group != nil, p != nil && p.Tier != "")
@@ -541,7 +541,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	}
 	b.Hold()
 	live := b.Held().Items()[id]
-	visExcluded := live != nil && (!inboxVisibilityAllowedLocked(b, live, freshCfg.Visibility, nil) || !s.inboxVisibilityProviderAllowed(freshCfg.Visibility, live.Source))
+	visExcluded := live != nil && (!b.VisibilityAllowedLocked(live, freshCfg.Visibility, nil) || !s.inboxVisibilityProviderAllowed(freshCfg.Visibility, live.Source))
 	b.Release()
 	if live == nil {
 		return "", ledger.ErrNoItem
@@ -603,7 +603,7 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 					b.Release()
 					return "", ledger.ErrNoItem
 				}
-				if inboxVisibilityWithMembersExcludedLocked(b, live, liveCfg.Visibility) {
+				if b.VisibilityWithMembersExcludedLocked(live, liveCfg.Visibility) {
 					b.Release()
 					return "", errCannotReply
 				}
@@ -688,7 +688,7 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 	if it == nil {
 		return unlockErr(ledger.ErrNoItem)
 	}
-	if !inboxVisibilityAllowedLocked(b, it, cfg.Visibility, nil) || !s.inboxVisibilityProviderAllowed(cfg.Visibility, it.Source) {
+	if !b.VisibilityAllowedLocked(it, cfg.Visibility, nil) || !s.inboxVisibilityProviderAllowed(cfg.Visibility, it.Source) {
 		b.Release()
 		s.quarantineInboxVisibility(ctx, cfg.Visibility)
 		return "", errCannotReply
@@ -780,10 +780,10 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		composeAnnotated = authorization.composeApplied || missingDec || dialectRes
 	}
 	g := &InboxSuggestion{Version: nextSeq + 1, Kind: SuggestReply, Text: text, Note: composeNote, At: now,
-		SourceOf: record.SuggestionReplyTarget(it), MailTarget: record.MailTargetOf(it.Mail), OnDemand: publishedBy == "",
-		PublishedByExtension: publishedBy, PublishedByExtensionName: publishedByName,
+		SourceOf: record.SuggestionReplyTarget(it), MailTarget: record.MailTargetOf(it.Mail),
 		ReplyPublicationPending: true, LintReport: wireLint, TelemetryLintReport: rawLint, ComposeAnnotated: composeAnnotated, ToneCard: authorization.card,
 		DraftSeq: authorization.draftSeq, DraftSeqKnown: authorization.draftSeqKnown}
+	g.SetDraftAttribution(publish, publishedBy, publishedByName)
 	if it.Agent != nil {
 		g.Owner = &SessionRef{MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}
 	}
@@ -1040,8 +1040,8 @@ func guardReply(ctx context.Context, s *Service, g *inboxcontext.ReplyGuard, id 
 	}
 	b, providers := &s.inbox, s.inboxVisibilityProviders(cfg.Visibility)
 	return b.Judge(id, func(it *InboxItem) error {
-		return g.Check(record.ReplyGuardState(it), it != nil && (inboxVisibilityWithMembersExcludedLocked(b, it, cfg.Visibility) ||
-			g.Extension() && !inboxVisibilityAllowedLocked(b, it, cfg.Visibility, providers)))
+		return g.Check(record.ReplyGuardState(it), it != nil && (b.VisibilityWithMembersExcludedLocked(it, cfg.Visibility) ||
+			g.Extension() && !b.VisibilityAllowedLocked(it, cfg.Visibility, providers)))
 	})
 }
 
@@ -1243,7 +1243,7 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 		}
 		b.Hold()
 		live := b.Held().Items()[id]
-		visibilityDenied := live != nil && inboxVisibilityWithMembersExcludedLocked(b, live, vetoCfg.Visibility)
+		visibilityDenied := live != nil && b.VisibilityWithMembersExcludedLocked(live, vetoCfg.Visibility)
 		b.Release()
 		if visibilityDenied {
 			return InboxItem{}, errCannotReply
@@ -1282,7 +1282,7 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 			if live == it && !configChanged {
 				attemptErr = b.replyAttemptConflict(it, attempt)
 				current = attemptErr == nil && replyPolicySendGate(it, attempt.Proposal, freshCfg.ReplyPolicy) == nil &&
-					!inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility)
+					!b.VisibilityWithMembersExcludedLocked(it, freshCfg.Visibility)
 				if current {
 					policyErr = verifyReplyPolicySendAttemptLocked(it, attempt, freshPolicy)
 				}
@@ -1293,7 +1293,7 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 				current = live == it && !configChanged && g.Version == legacyMirrorVersion && g.Text == legacyMirrorText &&
 					(!workbenchSend || expectedVersion == 0 || g.Version == expectedVersion) &&
 					replyPolicySendGate(live, g, freshCfg.ReplyPolicy) == nil &&
-					!inboxVisibilityWithMembersExcludedLocked(b, live, freshCfg.Visibility)
+					!b.VisibilityWithMembersExcludedLocked(live, freshCfg.Visibility)
 				if current {
 					policyErr = verifyReplyPolicySuggestionLocked(live, g, record.SuggestionAttempt(live, g.Version), freshPolicy)
 				}
@@ -1301,7 +1301,7 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 				// Explicit zero is a transient legacy draft. It remains sendable only while both schemas stayed out of scope.
 				current = live == it && !configChanged && !freshApplies && !vetoApplies &&
 					(!beforePolicyRead || !replyPolicyItemApplies(beforePolicy, live)) &&
-					!inboxVisibilityWithMembersExcludedLocked(b, live, freshCfg.Visibility)
+					!b.VisibilityWithMembersExcludedLocked(live, freshCfg.Visibility)
 			}
 		}
 		b.Release()

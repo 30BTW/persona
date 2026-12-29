@@ -40,7 +40,6 @@ func TestReadOnlyStoreRefusesWritesAndUsesArchivedZone(t *testing.T) {
 		func() error { return s.AppendLog("new", time.Now(), "source", "line") },
 		func() error { return s.WriteLog("new", []string{"line"}) },
 		func() error { return s.AppendMessages(&Chat{ID: "chat"}, nil) },
-		func() error { _, err := s.MergeMessages(&Chat{ID: "chat"}, nil); return err },
 		func() error { return s.PutHistoryState("chat", HistoryState{Mode: HistoryFull}) },
 		func() error {
 			_, err := (&Engine{Store: s}).WriteHistory(context.Background(), &Chat{ID: "chat"}, nil, HistoryWrite{})

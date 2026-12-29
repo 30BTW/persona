@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/directionwake"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -320,11 +322,7 @@ func TestOwnersOwnAnswerEndsTheDeadline(t *testing.T) {
 			f.failSend = nil
 			f.mu.Unlock()
 			sent := len(sentToAgent(f))
-			s.accept.mu.Lock()
-			if cur := s.accept.asks[todo.ID]; cur != nil {
-				cur.Deadline = time.Now().Add(-time.Minute)
-			}
-			s.accept.mu.Unlock()
+			acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.Deadline = time.Now().Add(-time.Minute) })
 			s.sweepDecisionDeadlines(time.Now())
 			for _, m := range sentToAgent(f)[sent:] {
 				if strings.Contains(m, "先灰度 10%") {
@@ -341,9 +339,7 @@ func TestFailedDefaultRemindsInsteadOfRetrying(t *testing.T) {
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
 	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%", "deadline": "2h", "reversible": true})
 	pastDeadline(t, s, todo.ID)
-	s.accept.mu.Lock()
-	s.accept.asks[todo.ID].ForBriefing, s.accept.asks[todo.ID].AskedAt = true, time.Now().Add(-directionwake.WaitFor)
-	s.accept.mu.Unlock()
+	acceptancetest.Edit(s.accept, todo.ID, func(a *acceptance.Ask) { a.ForBriefing, a.AskedAt = true, time.Now().Add(-directionwake.WaitFor) })
 	pushes := deadlinePushes(f, todo.ID)
 	f.mu.Lock()
 	f.failSend = errors.New("node down")
@@ -474,7 +470,7 @@ func TestTimeoutAutoDefaultNeverGrantsExecute(t *testing.T) {
 		t.Fatal(err)
 	}
 	raised := askOf(e.s, todo.ID)
-	e.s.accept.asks[todo.ID].Deadline, e.s.accept.asks[todo.ID].Reversible = time.Now().Add(-time.Minute), true // as an earlier server saved it
+	acceptancetest.Edit(e.s.accept, todo.ID, func(a *acceptance.Ask) { a.Deadline, a.Reversible = time.Now().Add(-time.Minute), true }) // as an earlier server saved it
 	e.s.sweepDecisionDeadlines(time.Now())
 	if a := askOf(e.s, todo.ID); !raised.Deadline.IsZero() || raised.Reversible || !a.AcceptedAt.IsZero() || a.ByDefault || a.DueAt.IsZero() {
 		t.Fatalf("a card only the owner's press answers: raised %+v, past an earlier server's deadline %+v; want no default either time", raised, a)
@@ -483,7 +479,7 @@ func TestTimeoutAutoDefaultNeverGrantsExecute(t *testing.T) {
 	if _, err := store.InsertTodoDecision(ctx, row); err != nil {
 		t.Fatal(err)
 	}
-	if got := ownerDecisionProvenance(context.WithValue(ctx, ownerDecisionCardKey{}, true), todo, acceptAsk{ByDefault: true, Conclusion: true, Outcome: outcomeDecide}, DecisionOption{Label: "Execute fix", GrantsExecute: true}, db.TodoDecisionRow{Source: db.DecisionAgent}); got.GrantsExecute || got.Source != db.DecisionAgent {
+	if got := ownerDecisionProvenance(context.WithValue(ctx, ownerDecisionCardKey{}, true), todo, acceptance.Ask{ByDefault: true, Conclusion: true, Outcome: acceptance.OutcomeDecide}, DecisionOption{Label: "Execute fix", GrantsExecute: true}, db.TodoDecisionRow{Source: db.DecisionAgent}); got.GrantsExecute || got.Source != db.DecisionAgent {
 		t.Fatalf("ownerDecisionProvenance did not reject ByDefault: %+v", got)
 	}
 	scopeArgs := mustJSON(map[string]any{"todo_id": todo.ID, "work_mode": "execute", "decision_id": row.ID, "change": "Switch mode", "why": "Test"})

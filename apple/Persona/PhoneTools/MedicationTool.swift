@@ -211,7 +211,7 @@ nonisolated struct HealthKitMedicationStore: MedicationStore {
         for item in try await fetch() { ids[item.medication.identifier] = Self.id(of: item.medication.identifier) }
 
         let names = ids
-        return try await HealthQueryExecution<[DoseRecord]>(store: HKHealthStore()).result { gate in
+        return try await HealthQueryExecution<[DoseRecord]>(store: HealthStoreShared.shared).result { gate in
             let predicate = HKQuery.predicateForSamples(withStart: start, end: end, options: [])
             return HKSampleQuery(sampleType: HKObjectType.medicationDoseEventType(), predicate: predicate, limit: HKObjectQueryNoLimit,
                                  sortDescriptors: nil) { @Sendable _, samples, error in
@@ -239,7 +239,7 @@ nonisolated struct HealthKitMedicationStore: MedicationStore {
     /// HealthKit may answer with an authorization error instead of an empty list: either way nothing is shared.
     private func fetch() async throws -> [HKUserAnnotatedMedication] {
         do {
-            return try await HKUserAnnotatedMedicationQueryDescriptor().result(for: HKHealthStore())
+            return try await HKUserAnnotatedMedicationQueryDescriptor().result(for: HealthStoreShared.shared)
         } catch where Self.meansNothingShared(error) {
             return []
         }
@@ -333,7 +333,7 @@ enum MedicationAccess {
         guard #available(iOS 26.0, *), HKHealthStore.isHealthDataAvailable() else {
             return Reply(success: false, error: ToolFailure(.unavailable, "Medications are not available on this device"))
         }
-        let store = HKHealthStore()
+        let store = HealthStoreShared.shared
         let reply = await withCheckedContinuation { continuation in
             store.requestPerObjectReadAuthorization(for: HKObjectType.userAnnotatedMedicationType(), predicate: nil) { success, error in
                 continuation.resume(returning: Reply(success: success, error: error))

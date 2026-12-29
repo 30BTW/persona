@@ -112,7 +112,7 @@ struct MachinesView: View {
         let tallies = Dictionary(machines.map { ($0.ref, AgentTally(agents[$0.ref] ?? [])) }, uniquingKeysWith: { a, _ in a })
         let alerts = Dictionary(machines.map { ($0.ref, alertLevel($0)) }, uniquingKeysWith: { a, _ in a })
         let fleet = ResourcesFleetSummary.compute(machines.map { m in
-            ResourcesFleetMachine(id: m.ref.path, name: m.name, online: m.online,
+            ResourcesFleetMachine(id: m.ref.path, name: m.name, online: m.online, timedOut: NodeHealth.connectionTimedOut(m),
                                   cores: m.system?.cores, memory: m.system?.memory, metrics: metrics[m.ref])
         })
         let usageCards = machines.compactMap { metrics[$0.ref]?.usage }
@@ -180,6 +180,7 @@ struct MachinesView: View {
             let mm = metrics[item.ref]
             MachineLimitSheet(machineName: item.name, alert: item.live(mm, cores: (mm?.system ?? model.machine(item.ref)?.system)?.cores))
         }
+        .devScreen("machines")
         .navigationTitle(String(localized: "Resources"))
         // Large wherever it is pushed (the Agents list's stack would make it inline, and the principal item below would
         // then hide the title); the bar's middle is only for Connecting… and the like.
@@ -541,6 +542,8 @@ struct MachineCard: View {
         if machine.isPending {
             Text("Waiting for you [Chat View 99e510]").font(Theme.Font.labelStrong).foregroundStyle(Theme.cautionText).lineLimit(1).fixedSize()
                 .accessibilityIdentifier("machine.pending")
+        } else if NodeHealth.connectionTimedOut(machine) {
+            Text(String(localized: "Timed out")).font(Theme.Font.labelStrong).foregroundStyle(Theme.cautionText).lineLimit(1)
         } else if machine.neverConnected {
             Text("Not connected yet").font(Theme.Font.labelStrong).foregroundStyle(Color.secondary).lineLimit(1).fixedSize()
         } else if machine.online {

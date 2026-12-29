@@ -151,7 +151,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 					itemData = snapshotItemForReplyPolicyLocked(it)
 					instruction := it.ReplyInstruction
 					if instruction == nil {
-						instruction = chainReplyInstruction(it.Chain)
+						instruction = record.ChainReplyInstruction(it.Chain)
 					}
 					itemData = replyPolicyItemWithInstruction(itemData, instruction)
 				}
@@ -168,7 +168,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 				return fallback
 			}
 			checkVisLocked := func(live *InboxItem, vis *assistantwire.InboxVisibilityConfig) (InboxItem, bool) {
-				if live != nil && inboxVisibilityWithMembersExcludedLocked(b, live, vis) {
+				if live != nil && b.VisibilityWithMembersExcludedLocked(live, vis) {
 					return live.Listed(), true
 				}
 				return InboxItem{}, false
@@ -280,7 +280,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 	case g == nil && (in.Version != 0 || in.Action != suggestInstruct), g != nil && g.Version != in.Version:
 		return unlockListed(errSuggestionStale)
 	}
-	if inboxVisibilityWithMembersExcludedLocked(b, it, inboxCfg.Visibility) && in.Action != suggestReject {
+	if b.VisibilityWithMembersExcludedLocked(it, inboxCfg.Visibility) && in.Action != suggestReject {
 		return unlockListed(errCannotReply)
 	}
 	text := ""
@@ -544,7 +544,7 @@ func executeInboxAgentConfirm(ctx context.Context, s *Service, it *InboxItem, g 
 	} else {
 		b.Hold()
 		if auto {
-			allowed, pauseReason := inboxautoagent.AllowsAutoStartForTierAt(freshCfg.Agent, b.policyAutoAgent(it), it.ResponseTier, time.Now(), loc)
+			allowed, pauseReason := inboxautoagent.AllowsAutoStartForTierAt(freshCfg.Agent, b.PolicyAutoAgentLocked(it), it.ResponseTier, time.Now(), loc)
 			abortedNow, saveNow := inboxautoagent.CheckAutoConfirmGuard(b.Held().Items()[it.ID] == it, it.Open(), freshCfg.Agent.Enabled, allowed, pauseReason,
 				func() {
 					if it.Agent != nil {
@@ -578,9 +578,9 @@ func executeInboxAgentConfirm(ctx context.Context, s *Service, it *InboxItem, g 
 			legacyErr = replyPolicyActionGate(it, g, freshCfg.ReplyPolicy)
 		}
 		switch {
-		case inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility):
+		case b.VisibilityWithMembersExcludedLocked(it, freshCfg.Visibility):
 			err = errCannotReply
-		case auto && b.policyTwin(it) == TwinNever:
+		case auto && b.PolicyTwinLocked(it) == TwinNever:
 			err = errCannotReply
 		case legacyErr != nil:
 			err = legacyErr
@@ -713,9 +713,9 @@ func reconcileInboxAutoStarts(ctx context.Context, s *Service) {
 		if it == nil || it.Suggestion == nil || it.Suggestion.Kind != SuggestAgent || it.Suggestion.Handback || it.Suggestion.Conversation != nil {
 			return nil, false
 		}
-		allowed, pause := inboxautoagent.AllowsAutoStartForTierAt(cfg.Agent, b.policyAutoAgent(it), it.ResponseTier, now, loc)
+		allowed, pause := inboxautoagent.AllowsAutoStartForTierAt(cfg.Agent, b.PolicyAutoAgentLocked(it), it.ResponseTier, now, loc)
 		clearDeadline, nextPaused, changed := inboxautoagent.ReconcileSuggestionAutoStart(
-			allowed, b.policyTwin(it) == TwinNever, pause, it.Suggestion.AutoStartAt != nil, it.Suggestion.AutoStartPaused)
+			allowed, b.PolicyTwinLocked(it) == TwinNever, pause, it.Suggestion.AutoStartAt != nil, it.Suggestion.AutoStartPaused)
 		if !changed {
 			return nil, false
 		}
@@ -850,13 +850,13 @@ func checkInboxAutoAgents(ctx context.Context, s *Service, now time.Time, wakeDe
 					if g == nil || g.Version != cand.version || g.Kind != SuggestAgent || g.Handback || g.Conversation != nil || g.AutoStartAt == nil || g.AutoStartAt.After(now) {
 						return nil, nil, false, false
 					}
-					allowed, pauseReason := inboxautoagent.AllowsAutoStartForTierAt(stepCfg.Agent, b.policyAutoAgent(live), live.ResponseTier, now, loc)
+					allowed, pauseReason := inboxautoagent.AllowsAutoStartForTierAt(stepCfg.Agent, b.PolicyAutoAgentLocked(live), live.ResponseTier, now, loc)
 					lastAuto := ""
 					if live.Agent != nil {
 						lastAuto = live.Agent.AutoStartOf
 					}
-					if blocked, paused := inboxautoagent.EvaluateAutoStartBlocked(allowed, b.policyTwin(live) == TwinNever,
-						inboxVisibilityWithMembersExcludedLocked(b, live, stepCfg.Visibility),
+					if blocked, paused := inboxautoagent.EvaluateAutoStartBlocked(allowed, b.PolicyTwinLocked(live) == TwinNever,
+						b.VisibilityWithMembersExcludedLocked(live, stepCfg.Visibility),
 						legacyReplyPolicyConfig(stepCfg.ReplyPolicy) && replyPolicyActionGate(live, g, stepCfg.ReplyPolicy) != nil,
 						verifyReplyPolicySuggestionLocked(live, g, nil, policy) != nil, pauseReason, live.Last, lastAuto); blocked {
 						cw := ledger.BeginWrite(live)

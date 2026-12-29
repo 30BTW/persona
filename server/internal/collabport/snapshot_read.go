@@ -14,11 +14,13 @@ package collabport
 import (
 	"bytes"
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/collabwire"
@@ -179,6 +181,59 @@ func (s *ReadOnlySnapshot) VisibleGroups(ownerID collabwire.ParticipantID, pinne
 	return out
 }
 
+// EncodeConversationCursor encodes a URL-query-safe keyset cursor matching the (UpdatedAt DESC, ID ASC)
+// order used by conversation pagination in both ReadOnlySnapshot and MessagingAdapter.
+func EncodeConversationCursor(g collabwire.Group) string {
+	ts := g.UpdatedAt.UTC()
+	return fmt.Sprintf("v1.%d.%d.%s", ts.Unix(), ts.Nanosecond(), base64.RawURLEncoding.EncodeToString([]byte(g.ID)))
+}
+
+func decodeConversationCursor(cursor string) (time.Time, collabwire.GroupID, bool) {
+	if !strings.HasPrefix(cursor, "v1.") {
+		return time.Time{}, "", false
+	}
+	parts := strings.SplitN(cursor[len("v1."):], ".", 3)
+	if len(parts) != 3 {
+		return time.Time{}, "", false
+	}
+	sec, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return time.Time{}, "", false
+	}
+	nsec, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || nsec < 0 || nsec >= int64(time.Second) {
+		return time.Time{}, "", false
+	}
+	rawID, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil || len(rawID) == 0 {
+		return time.Time{}, "", false
+	}
+	return time.Unix(sec, nsec).UTC(), collabwire.GroupID(rawID), true
+}
+
+// ConversationCursorStartIndex returns the first index in groups (ordered UpdatedAt DESC, ID ASC) strictly after
+// cursor. Keyset cursors survive boundary group removal or concurrent UpdatedAt updates; legacy bare-ID or
+// unrecognized cursors advance past a matching ID or terminate at len(groups) instead of restarting at index 0.
+func ConversationCursorStartIndex(groups []collabwire.Group, cursor string) int {
+	if cursor == "" {
+		return 0
+	}
+	if cursorAt, cursorID, ok := decodeConversationCursor(cursor); ok {
+		for i, g := range groups {
+			if g.UpdatedAt.Before(cursorAt) || (g.UpdatedAt.Equal(cursorAt) && g.ID > cursorID) {
+				return i
+			}
+		}
+		return len(groups)
+	}
+	for i, g := range groups {
+		if string(g.ID) == cursor {
+			return i + 1
+		}
+	}
+	return len(groups)
+}
+
 // Conversations projects one page of conversations exactly as MessagingAdapter.Conversations does, including the
 // default page size (60), the 1..100 clamp, cursor semantics and the next-cursor rule.
 func (s *ReadOnlySnapshot) Conversations(ownerID collabwire.ParticipantID, account, cursor string, limit int) wire.MessagingConversationPage {
@@ -186,15 +241,7 @@ func (s *ReadOnlySnapshot) Conversations(ownerID collabwire.ParticipantID, accou
 	if limit <= 0 || limit > 100 {
 		limit = 60
 	}
-	startIdx := 0
-	if cursor != "" {
-		for i, g := range groups {
-			if string(g.ID) == cursor {
-				startIdx = i + 1
-				break
-			}
-		}
-	}
+	startIdx := ConversationCursorStartIndex(groups, cursor)
 	if startIdx > len(groups) {
 		startIdx = len(groups)
 	}
@@ -207,7 +254,7 @@ func (s *ReadOnlySnapshot) Conversations(ownerID collabwire.ParticipantID, accou
 	}
 	var nextCursor string
 	if endIdx < len(groups) && len(slice) > 0 {
-		nextCursor = string(slice[len(slice)-1].ID)
+		nextCursor = EncodeConversationCursor(slice[len(slice)-1])
 	}
 	return wire.MessagingConversationPage{
 		Account:       account,

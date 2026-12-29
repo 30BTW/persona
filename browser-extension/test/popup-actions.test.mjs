@@ -1513,6 +1513,198 @@ test("popup transfers preference writes immediately to background so queued writ
   globalThis.window.unload();
 });
 
+test("closing popup within 350ms of typing URL rules flushes the pending edit to background", async t => {
+  const data = {
+    "persona.hubUrl": "https://hub.example.com",
+    "persona.deviceToken": "tok-1",
+    "persona.deviceId": "dev-1",
+    "persona.urlRulesMode": "blacklist",
+    "persona.urlRulesList": "alpha.example",
+  };
+  let bgOnMessage;
+  const bgChrome = {
+    storage: {
+      local: {
+        get: async () => ({ ...data }),
+        set: async (patch) => { Object.assign(data, patch); },
+        remove: async (keys) => { for (const k of [].concat(keys)) delete data[k]; },
+      },
+      onChanged: { addListener() {} },
+    },
+    runtime: {
+      id: "ext-flush-debounced",
+      getURL: (path) => `chrome-extension://ext-flush-debounced/${path}`,
+      onInstalled: { addListener() {} },
+      onStartup: { addListener() {} },
+      onMessage: { addListener(fn) { bgOnMessage = fn; } },
+    },
+    contextMenus: { removeAll(cb) { cb?.(); }, create() {}, onClicked: { addListener() {} } },
+    commands: { onCommand: { addListener() {} }, getAll: cb => cb([]) },
+    tabs: { query: async () => [], sendMessage() {} },
+  };
+  globalThis.chrome = bgChrome;
+  await import("../background.js?popup-unload-flush-debounced");
+  assert.ok(bgOnMessage);
+
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      hidden: id === "url-rules-saved", disabled: false, checked: false, value: "", textContent: "",
+      classList: { toggle() {} }, dataset: {}, closest: () => element(id + "-line"),
+      replaceChildren() {}, appendChild() {},
+      addEventListener(event, handler) { this[event] = handler; },
+    });
+    return elements.get(id);
+  };
+  globalThis.document = {
+    getElementById: element, querySelector: element, querySelectorAll: () => [],
+    head: { append() {} },
+    createElement: () => ({ className: "", textContent: "", setAttribute() {}, addEventListener() {}, append() {} }),
+  };
+  globalThis.window = { addEventListener(event, handler) { this[event] = handler; }, close() {} };
+  globalThis.chrome = {
+    ...bgChrome,
+    i18n: { getUILanguage: () => "en", getMessage: key => key },
+    runtime: {
+      id: "ext-flush-debounced",
+      getURL: bgChrome.runtime.getURL,
+      sendMessage(message, cb) {
+        const sender = { id: "ext-flush-debounced", frameId: 0, url: "chrome-extension://ext-flush-debounced/popup.html" };
+        bgOnMessage(message, sender, response => cb?.(response));
+      },
+    },
+    tabs: {
+      create() {},
+      query: (_, callback) => {
+        const tabs = [{ id: 1, url: "https://example.com" }];
+        return callback ? callback(tabs) : Promise.resolve(tabs);
+      },
+      sendMessage: () => ({ ok: true }),
+    },
+  };
+  t.mock.method(globalThis.PersonaDestinationPicker, "create", () => ({ setSelected() {}, setDisabled() {}, dispose() {} }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    delete globalThis.chrome;
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+
+  await import("../popup.js?popup-unload-flush-debounced");
+  await setImmediate();
+
+  // Type a rule and immediately close the popup before the 350ms debounce fires,
+  // simulating a destroyed popup port whose reply callback throws.
+  let saveMessages = 0;
+  const origSend = globalThis.chrome.runtime.sendMessage;
+  globalThis.chrome.runtime.sendMessage = (message, cb) => {
+    if (message?.type === "persona.saveUrlRules") saveMessages++;
+    return origSend(message, () => { throw new Error("port closed"); });
+  };
+  element("url-rules-list").value = "alpha.example\nnewly-typed.example";
+  element("url-rules-list").input();
+  assert.equal(data["persona.urlRulesList"], "alpha.example", "debounced save has not fired yet");
+
+  globalThis.window.unload();
+  await setImmediate();
+  await setImmediate();
+  assert.equal(saveMessages, 1, "closing popup during debounce window must send exactly one flush");
+  assert.equal(
+    data["persona.urlRulesList"],
+    "alpha.example\nnewly-typed.example",
+    "closing popup during debounce window must flush pending URL rules to background",
+  );
+
+  // Unloading a second time or unloading while signing out must NOT emit another URL-rules write.
+  globalThis.window.unload();
+  await setImmediate();
+  assert.equal(saveMessages, 1, "repeat unload must not re-flush URL rules");
+});
+
+test("closing popup while sign-out is in flight or without pending edits does not flush URL rules", async t => {
+  const data = {
+    "persona.hubUrl": "https://hub.example.com",
+    "persona.deviceToken": "tok-1",
+    "persona.deviceId": "dev-1",
+    "persona.urlRulesMode": "blacklist",
+    "persona.urlRulesList": "alpha.example",
+  };
+  let saveCalls = 0;
+  let resolveRevoke;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = () => new Promise(resolve => {
+    resolveRevoke = resolve;
+  });
+  const elements = new Map();
+  const element = id => {
+    if (!elements.has(id)) elements.set(id, {
+      hidden: id === "url-rules-saved", disabled: false, checked: false, value: "", textContent: "",
+      classList: { toggle() {} }, dataset: {}, closest: () => element(id + "-line"),
+      replaceChildren() {}, appendChild() {},
+      addEventListener(event, handler) { this[event] = handler; },
+    });
+    return elements.get(id);
+  };
+  globalThis.document = {
+    getElementById: element, querySelector: element, querySelectorAll: () => [],
+    head: { append() {} },
+    createElement: () => ({ className: "", textContent: "", setAttribute() {}, addEventListener() {}, append() {} }),
+  };
+  globalThis.window = { addEventListener(event, handler) { this[event] = handler; }, close() {} };
+  globalThis.chrome = {
+    storage: {
+      local: {
+        get: async () => ({ ...data }),
+        set: async (patch) => { Object.assign(data, patch); },
+        remove: async (keys) => { for (const k of [].concat(keys)) delete data[k]; },
+      },
+      onChanged: { addListener() {} },
+    },
+    i18n: { getUILanguage: () => "en", getMessage: key => key },
+    runtime: {
+      id: "ext-no-flush",
+      sendMessage(message, cb) {
+        if (message?.type === "persona.saveUrlRules") saveCalls++;
+        cb?.({ ok: true });
+      },
+    },
+    commands: { getAll: cb => cb([]) },
+    tabs: {
+      create() {},
+      query: (_, callback) => {
+        const tabs = [{ id: 1, url: "https://example.com" }];
+        return callback ? callback(tabs) : Promise.resolve(tabs);
+      },
+      sendMessage: () => ({ ok: true }),
+    },
+  };
+  t.mock.method(globalThis.PersonaDestinationPicker, "create", () => ({ setSelected() {}, setDisabled() {}, dispose() {} }));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => {
+    resolveRevoke?.({ ok: true, status: 200, text: async () => "{}" });
+    globalThis.fetch = origFetch;
+    delete globalThis.chrome;
+    delete globalThis.document;
+    delete globalThis.window;
+  });
+
+  await import("../popup.js?popup-unload-no-flush-signout");
+  await setImmediate();
+
+  // Type a pending URL rule, then start sign-out (revoke in flight), then close popup.
+  element("url-rules-list").value = "alpha.example\nshould-not-flush.example";
+  element("url-rules-list").input();
+  element(popup.signOutBtn.elementId).click();
+  const signOutPromise = element(popup.signOutYesBtn.elementId).click();
+  await setImmediate();
+  globalThis.window.unload();
+  await setImmediate();
+  assert.equal(saveCalls, 0, "unload during in-flight sign-out must not flush pending URL rules");
+
+  resolveRevoke?.({ ok: true, status: 200, text: async () => "{}" });
+  await signOutPromise;
+});
+
 test("saveUrlRules rolls back failed fields to committed state, suppresses premature saved flashes, and recovers cleanly", async t => {
   const elements = new Map();
   const pendingSets = [];

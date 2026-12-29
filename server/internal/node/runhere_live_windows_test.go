@@ -263,7 +263,7 @@ func newRunHereNode(t *testing.T, dir, bin string, c *herdr.Client) *Node {
 		cancel()
 		n.firstWait.Wait()
 	})
-	if err := writeGeneratedConfig(dir, bin, true); err != nil {
+	if err := (&Node{dir: dir, bin: bin}).writeClaudeConfig(); err != nil {
 		t.Fatal(err)
 	}
 	return n

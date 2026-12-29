@@ -50,9 +50,9 @@ type successorRuntimeKey struct{}
 // startTaskSuccessor starts a new agent for task t after its stopped agent last, with the user's text as its first
 // message, and links it to t.
 func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Session, text string) (proto.Session, error) {
-	m, ok := s.device(ctx, last.MachineID)
-	if !ok || !m.Reachable {
-		return proto.Session{}, machineOffline(cmp.Or(m.Name, last.MachineID))
+	m, lookupErr := s.taskDevice(ctx, last.MachineID)
+	if lookupErr != nil {
+		return proto.Session{}, lookupErr
 	}
 	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentStartTimeout)
 	defer cancel()

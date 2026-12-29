@@ -60,6 +60,7 @@ vi.mock("../../lib/new-agent", async (original) => ({
 }));
 
 import { StagedNewAgentPage } from "./StagedNewAgentPage";
+import { storeFirstMessageDraft } from "./useFirstMessageDraft";
 import {
   AGENTS_LAUNCH_BAR_REGION,
   AGENTS_LAUNCH_COMPARE_RUNS,
@@ -200,7 +201,7 @@ describe("Staged /agents/new page, quick empty start, and sidebar preset handoff
   });
 
   it("puts the message before configuration and sends the draft once", async () => {
-    localStorage.setItem("draft:new-agent", "Review the latest changes");
+    storeFirstMessageDraft("Review the latest changes");
     act(() => root.render(<StagedNewAgentPage open />));
     await flush();
     const input = q<HTMLTextAreaElement>("textarea[data-composer-input]")!;
@@ -563,7 +564,7 @@ describe("Staged /agents/new page, quick empty start, and sidebar preset handoff
       if (url.endsWith("/worktree/add")) return new Promise<Response>((r) => { added = r; });
       return reply(input, init);
     }));
-    localStorage.setItem("draft:new-agent", "Start here");
+    storeFirstMessageDraft("Start here");
     await act(async () => root.render(<StagedNewAgentPage open onClose={() => {}} />));
     await act(async () => { await new Promise((r) => setTimeout(r, 450)); }); // the folder's repository is looked up
     await flush();
@@ -585,7 +586,7 @@ describe("Staged /agents/new page, quick empty start, and sidebar preset handoff
     let answer!: (r: Response) => void;
     vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
       String(input).includes("/assistant/placement/recommend") ? new Promise<Response>((r) => { answer = r; }) : reply(input, init)));
-    localStorage.setItem("draft:new-agent", "Start here");
+    storeFirstMessageDraft("Start here");
     await act(async () => root.render(<StagedNewAgentPage open onClose={() => {}} />));
     await flush();
     act(() => q<HTMLButtonElement>('[data-testid="new-agent-host-pill"]')!.click());

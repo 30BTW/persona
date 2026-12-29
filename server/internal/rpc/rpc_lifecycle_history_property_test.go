@@ -86,6 +86,7 @@ func TestLifecycleHistory(t *testing.T) {
 		} else if !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
+		synctest.Wait() // the waiter is retired once the cancel's write returns, which can be after the call does
 		if p.Pending() != 0 || len(sent) != 0 {
 			t.Fatal("duplicate dispatch or retained waiter")
 		}

@@ -8,11 +8,16 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/idna"
+
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/linkwire"
 )
 
-var sharedCarrierPrefix = netip.MustParsePrefix("100.64.0.0/10")
+var (
+	sharedCarrierPrefix = netip.MustParsePrefix("100.64.0.0/10")
+	thisNetworkPrefix   = netip.MustParsePrefix("0.0.0.0/8")
+)
 
 // PairViaMember describes one online mesh member eligible for app pairing `via` / `via_fp` / `via_fp_next` selection.
 type PairViaMember struct {
@@ -48,6 +53,9 @@ func SelectPairVia(members []PairViaMember, perMember, maxTotal int) (via []stri
 
 // SelectPairViaWithNext also returns aligned `via_fp_next` slots (omitted/nil unless any selected endpoint has one).
 func SelectPairViaWithNext(members []PairViaMember, perMember, maxTotal int) (via, viaFP, viaFPNext []string) {
+	if perMember <= 0 || maxTotal <= 0 {
+		return nil, nil, nil
+	}
 	seen := map[string]bool{}
 	hasPin, hasPinNext := false, false
 	finish := func() ([]string, []string, []string) {
@@ -142,37 +150,106 @@ func PublicHTTPSVia(raw string) (string, int, bool) {
 		}
 	}
 	host := strings.ToLower(u.Hostname())
-	rank := 0
-	if ip, err := netip.ParseAddr(host); err == nil {
-		ip = ip.Unmap()
-		if !ip.IsGlobalUnicast() || ip.Zone() != "" || ip.IsPrivate() || sharedCarrierPrefix.Contains(ip) {
+	wireHost := host
+	if !isASCIIHost(host) || strings.Contains(host, "xn--") {
+		ascii, err := idna.Lookup.ToASCII(host)
+		if err != nil {
 			return "", 0, false
 		}
-		host = ip.String()
+		wireHost = strings.ToLower(ascii)
+		host = wireHost
+		if decoded, err := idna.Lookup.ToUnicode(ascii); err == nil {
+			host = strings.ToLower(decoded)
+		}
+	}
+	if strings.Contains(host, "..") {
+		return "", 0, false
+	}
+	trimmed := strings.TrimSuffix(host, ".")
+	if trimmed == "" {
+		return "", 0, false
+	}
+	rank := 0
+	if ip, err := netip.ParseAddr(trimmed); err == nil {
+		ip = ip.Unmap()
+		if !ip.IsGlobalUnicast() || ip.Zone() != "" || ip.IsPrivate() || sharedCarrierPrefix.Contains(ip) || thisNetworkPrefix.Contains(ip) {
+			return "", 0, false
+		}
+		wireHost = ip.String()
 		if ip.Is6() {
 			rank = 1
 		} else {
 			rank = 2
 		}
 	} else {
-		trimmed := strings.TrimSuffix(host, ".")
-		if trimmed == "" || trimmed == "localhost" || !strings.Contains(trimmed, ".") ||
+		if isAmbiguousIPv4Literal(trimmed) ||
+			trimmed == "localhost" || !strings.Contains(trimmed, ".") ||
 			strings.HasPrefix(trimmed, ".") || strings.Contains(trimmed, "..") ||
 			strings.HasSuffix(trimmed, ".localhost") || strings.HasSuffix(trimmed, ".local") ||
-			strings.HasSuffix(trimmed, ".home.arpa") || strings.HasSuffix(trimmed, ".internal") {
+			strings.HasSuffix(trimmed, ".home.arpa") || strings.HasSuffix(trimmed, ".internal") ||
+			strings.HasSuffix(trimmed, ".lan") || strings.HasSuffix(trimmed, ".localdomain") ||
+			strings.HasSuffix(trimmed, ".invalid") {
 			return "", 0, false
 		}
 	}
 	u.Scheme = "https"
 	if rawPort != "" {
-		u.Host = net.JoinHostPort(host, rawPort)
-	} else if strings.Contains(host, ":") {
-		u.Host = "[" + host + "]"
+		u.Host = net.JoinHostPort(wireHost, rawPort)
+	} else if strings.Contains(wireHost, ":") {
+		u.Host = "[" + wireHost + "]"
 	} else {
-		u.Host = host
+		u.Host = wireHost
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
 	return u.String(), rank, true
+}
+
+func isASCIIHost(host string) bool {
+	for i := 0; i < len(host); i++ {
+		if host[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// isAmbiguousIPv4Literal reports whether host is a dotted all-numeric literal
+// (decimal shorthand, octal, or hexadecimal) that netip.ParseAddr rejects but
+// URL parsers and resolvers may still interpret as an IPv4 address.
+func isAmbiguousIPv4Literal(host string) bool {
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if !isNumericIPv4Label(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func isNumericIPv4Label(label string) bool {
+	if label == "" {
+		return false
+	}
+	if hex, ok := strings.CutPrefix(strings.ToLower(label), "0x"); ok {
+		if hex == "" {
+			return false
+		}
+		for _, c := range hex {
+			if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, c := range label {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // MemberViaPin returns the member's SPKI pin for IP literals and hostnames on the member's direct TLS port,

@@ -312,3 +312,31 @@ func TestIsAppServerProcess(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexDesktopProcessDetection(t *testing.T) {
+	cases := []struct {
+		name        string
+		args        []string
+		wantOK      bool
+		wantDesktop bool
+	}{
+		{"macOS Codex App GUI", []string{"/Applications/Codex.app/Contents/MacOS/Codex"}, true, true},
+		{"macOS Codex App bundled stdio app-server", []string{"/Applications/Codex.app/Contents/Resources/codex", "app-server"}, true, true},
+		{"macOS ChatGPT bundled stdio app-server", []string{"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex", "app-server"}, true, true},
+		{"Linux codex-desktop GUI", []string{"/usr/bin/codex-desktop"}, true, true},
+		{"Windows OpenAI.Codex GUI", []string{`C:\Program Files\WindowsApps\OpenAI.Codex_1.0\Codex.exe`}, true, true},
+		{"unrelated CLI stdio app-server", []string{"/usr/local/bin/codex", "app-server"}, true, false},
+		{"shared listening daemon", []string{"/Applications/Codex.app/Contents/Resources/codex", "app-server", "--listen", "unix:///tmp/c.sock"}, true, false},
+		{"bundled CLI used in terminal", []string{"/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex"}, true, false},
+		{"ordinary CLI", []string{"codex"}, true, false},
+		{"unrelated process", []string{"/usr/bin/vim", "notes.md"}, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p, ok := codexdiscovery.ParseArgs(1234, tc.args, "")
+			if ok != tc.wantOK || (ok && p.Desktop != tc.wantDesktop) {
+				t.Fatalf("ParseArgs(%v) = (%+v, %v), want ok=%v desktop=%v", tc.args, p, ok, tc.wantOK, tc.wantDesktop)
+			}
+		})
+	}
+}

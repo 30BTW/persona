@@ -20,7 +20,7 @@ registerHooks({
     if (specifier === '@kit.ArkTS') return { url: 'fix-test:arkts', shortCircuit: true };
     if (specifier.endsWith('/platform/LocalStore')) return { url: 'fix-test:local', shortCircuit: true };
     if (specifier.endsWith('/platform/HubTransport')) return { url: 'fix-test:transport', shortCircuit: true };
-    if (context.parentURL?.endsWith('.ets') && ['../core/OutboundSenders', '../core/ChatDiagnostics', '../core/TransportPolicy', '../core/SurfaceStream', '../core/DecisionEvidenceState', '../core/ViewExpr', '../core/FeedTailProtocol', '../core/ExecutionPermission'].includes(specifier)) {
+    if (context.parentURL?.endsWith('.ets') && ['../core/OutboundSenders', '../core/QuickApprovalGuard', '../core/ScreenNotice', '../core/ChatDiagnostics', '../core/TransportPolicy', '../core/SurfaceStream', '../core/DecisionEvidenceState', '../core/ViewExpr', '../core/FeedTailProtocol', '../core/ExecutionPermission'].includes(specifier)) {
       return { url: new URL(specifier + '.ts', context.parentURL).href, shortCircuit: true };
     }
     if (specifier.startsWith('.') && context.parentURL) {

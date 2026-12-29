@@ -34,8 +34,8 @@ struct ExtensionSettingsCheckTests {
     /// The extension's check said no: its words come back for the sheet, the page shows no error, nothing changed.
     @Test func aRefusedSecretComesBackWithTheExtensionsWords() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/quota-gate/-/", json: Self.detail(secret: #"{"name":"gateway_key","title":"Key","set":false}"#))
-        hub.on("PUT", "/api/v1/plugins/quota-gate/-/secrets/gateway_key") { _ in
+        hub.on("GET", "/api/v1/extensions/quota-gate/-/", json: Self.detail(secret: #"{"name":"gateway_key","title":"Key","set":false}"#))
+        hub.on("PUT", "/api/v1/extensions/quota-gate/-/secrets/gateway_key") { _ in
             throw APIError(status: 400, message: "网关不认这个 Key", fields: ["code": "check_failed", "error": "网关不认这个 Key"])
         }
         let page = make(hub)
@@ -71,13 +71,13 @@ struct ExtensionSettingsCheckTests {
     /// through. Before, the sheet's Save did nothing and the words were only on the page under the sheet.
     @Test func aKeyBeforeItsAddressComesBackWithTheHubsWords() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/voice/-/", json: Self.voice())
+        hub.on("GET", "/api/v1/extensions/voice/-/", json: Self.voice())
         var addresses: Set<String> = []
         var keys: Set<String> = []
         let words = ["key": "先填服务地址，再设置 Key：Key 只发给这个地址", // i18n-ignore: hub output
                      "tts_key": "先填 TTS 服务地址，再设置 TTS Key：Key 只发给这个地址"] // i18n-ignore: hub output
         for (name, field) in [("key", "url"), ("tts_key", "tts_url")] {
-            hub.on("PUT", "/api/v1/plugins/voice/-/secrets/\(name)") { _ in
+            hub.on("PUT", "/api/v1/extensions/voice/-/secrets/\(name)") { _ in
                 guard addresses.contains(field) else {
                     throw APIError(status: 400, message: words[name]!, fields: ["code": "needs_url", "error": words[name]!])
                 }
@@ -164,8 +164,8 @@ struct ExtensionSettingsCheckTests {
     /// Any other failure is the page's error, as before.
     @Test func anotherFailureIsThePagesError() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/plugins/quota-gate/-/", json: Self.detail(secret: #"{"name":"gateway_key","title":"Key","set":false}"#))
-        hub.on("PUT", "/api/v1/plugins/quota-gate/-/secrets/gateway_key") { _ in throw APIError(status: 502, message: "hub 出错了") }
+        hub.on("GET", "/api/v1/extensions/quota-gate/-/", json: Self.detail(secret: #"{"name":"gateway_key","title":"Key","set":false}"#))
+        hub.on("PUT", "/api/v1/extensions/quota-gate/-/secrets/gateway_key") { _ in throw APIError(status: 502, message: "hub 出错了") }
         let page = make(hub)
         await page.load()
         #expect(await page.setSecret("gateway_key", value: "ag-demo-key") == .failed)
@@ -177,9 +177,9 @@ struct ExtensionSettingsCheckTests {
     @Test func refusedSettingsShowUnderTheForm() async {
         let hub = FakeHub()
         let detail = Self.detail(secret: #"{"name":"gateway_key","title":"Key","set":false}"#)
-        hub.on("GET", "/api/v1/plugins/quota-gate/-/", json: detail)
+        hub.on("GET", "/api/v1/extensions/quota-gate/-/", json: detail)
         var refuse = true
-        hub.on("PUT", "/api/v1/plugins/quota-gate/-/config") { _ in
+        hub.on("PUT", "/api/v1/extensions/quota-gate/-/config") { _ in
             if refuse { throw APIError(status: 400, message: "连不上这个网关", fields: ["code": "check_failed"]) }
             return Data(detail.replacingOccurrences(of: #""config":{}"#, with: #""config":{"gateway_url":"https://gateway.example.com"}"#).utf8)
         }

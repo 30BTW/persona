@@ -66,7 +66,55 @@ export const OP_BY_TESTID: Readonly<Record<string, string>> = {
   "chat-locate-in-sidebar": "chat.locate",
   "panel-pin-toggle": "panel.pin",
   "draft-agent-submit": "agent.new",
+  // Inbox & assistant tray
   "inbox-create-task-submit": "inbox.create_task",
+  "inbox-add-todo-trigger": "inbox.add_todo",
+  "inbox-hand-off-trigger": "inbox.handoff",
+  "inbox-link-task-trigger": "inbox.link_task",
+  "inbox-link-task-submit": "inbox.link_task",
+  "inbox-bulk-link-task": "inbox.bulk_link",
+  "inbox-retry": "inbox.retry",
+  "tray-open-inbox": "inbox.open",
+  "tray-accept-all": "tasks.accept_all",
+  "tray-all-tasks": "tasks.open",
+  // Tasks, personal to-dos & workspace board
+  "tasks-new-btn": "tasks.new",
+  "task-toggle-done": "tasks.toggle_done",
+  "task-done-check-btn": "tasks.done_check",
+  "task-refresh-btn": "tasks.refresh",
+  "task-hand-over": "tasks.handover",
+  "task-delete-btn": "tasks.delete",
+  "task-open-active-agent": "tasks.open_agent",
+  "tasks-switch-workspace": "tasks.switch_board",
+  "tw-switch-basic": "tasks.switch_list",
+  "board-select-cards": "board.select",
+  "personal-todos-add-submit": "todos.add",
+  "personal-todo-checkbox": "todos.toggle",
+  "board-card-checkbox": "todos.toggle",
+  "personal-todo-handoff-send": "todos.handoff",
+  // Knowledge, recordings & meetings
+  "recording-delete": "recording.delete",
+  "handoff-send": "recording.handoff",
+  "meeting-start": "recording.start",
+  "meeting-quick-start": "recording.start",
+  "meeting-stop": "recording.stop",
+  "meeting-stop-confirm": "recording.stop",
+  "meeting-pause": "recording.pause",
+  "meeting-bookmark": "recording.bookmark",
+  "meeting-join": "meeting.join",
+  "meeting-ask-send": "meeting.ask",
+  "lark-join": "meeting.join",
+  // Command palette
+  "palette-agent-filter": "palette.filter",
+  "runtime-search-retry": "palette.retry",
+  "saved-search-save": "palette.save_search",
+  // Machines & live screen
+  "reconnect": "machine.reconnect",
+  "redeploy-confirm": "machine.redeploy",
+  "services-refresh": "machine.services_refresh",
+  "storage-scan-hotspots": "machine.storage_scan",
+  "machine-file-download": "machine.file_download",
+  "screen-stats-toggle": "screen.stats",
 };
 
 /** Operations named by the first request they make: the method and the path's pattern (error-reports.ts pathPattern). */
@@ -78,6 +126,48 @@ export const OP_BY_REQUEST: Readonly<Record<string, string>> = {
   "POST /sessions/:id/:id/rewind": "chat.rewind",
   "POST /sessions/:id/:id/close": "chat.close",
   "POST /interactions/:id/resolve": "card.answer",
+  // Overview
+  "POST /assistant/conversations/:id/today": "overview.load",
+  "POST /assistant/feed/:id/dismiss": "overview.dismiss",
+  "POST /assistant/notifications/seen": "overview.seen",
+  // Inbox
+  "POST /inbox/done": "inbox.done",
+  "POST /inbox/bulk": "inbox.bulk",
+  "POST /inbox/refresh": "inbox.refresh",
+  "POST /inbox/merge": "inbox.merge",
+  "POST /inbox/todo": "inbox.add_todo",
+  // Tasks, personal to-dos & workspace board
+  "GET /modules/task-workspace/board": "board.load",
+  "GET /tasks/revision": "tasks.sync",
+  "POST /tasks": "tasks.create",
+  "PATCH /tasks/:id": "tasks.update",
+  "POST /tasks/from-inbox": "inbox.create_task",
+  "POST /tasks/:id/accept": "tasks.accept",
+  "POST /modules/personal-todos/items": "todos.add",
+  "PATCH /modules/personal-todos/items/:id": "todos.update",
+  "DELETE /modules/personal-todos/items/:id": "todos.delete",
+  "POST /todos": "todos.add",
+  "PATCH /todos/:id": "todos.update",
+  // Knowledge
+  "GET /kb-search": "kb.search",
+  "GET /kb/stats": "kb.stats",
+  "PUT /kb/projects/:id": "kb.save_project",
+  // Recordings & meetings
+  "GET /recordings": "recording.list",
+  "POST /recordings/:id/stop": "recording.stop",
+  "POST /recordings/:id/handoff": "recording.handoff",
+  "POST /meetings/join": "meeting.join",
+  "POST /meetings/bookings": "meeting.book",
+  // Command palette
+  "GET /assistant/search": "palette.search",
+  "POST /assistant/ai-search": "palette.ai_search",
+  // Files & office
+  "GET /machines/:id/fs/find": "files.find",
+  "GET /machines/:id/file/convert": "office.convert",
+  // Machines metrics & panes
+  "GET /machines/:id/metrics": "machine.metrics",
+  "GET /machines/:id/panes": "machine.panes",
+  "POST /machines/:id/reconnect": "machine.reconnect",
 };
 
 /** An operation a request starts when no table names it. */

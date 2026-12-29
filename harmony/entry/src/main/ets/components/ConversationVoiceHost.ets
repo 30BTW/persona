@@ -41,8 +41,6 @@ export class ConversationVoiceCoordinator {
   @Trace talkOverlayPulse: number = 0;
   @Trace fieldHoldActive: boolean = false;
   readonly fieldHoldCatcher: ComposerFieldHoldCatcher = new ComposerFieldHoldCatcher();
-  fieldHoldTouchX: number = 0;
-  fieldHoldTouchY: number = 0;
 
   reset(): void {
     this.talkMode = false;
@@ -116,11 +114,14 @@ export class ConversationVoiceCoordinator {
     isMounted: () => boolean,
     getHostContext: () => Object | undefined,
     onSendDraft: () => void,
-    onRequestInputFocus: () => void
+    onRequestInputFocus: () => void,
+    hasAttachments: () => boolean = (): boolean => true
   ): ComposerFieldHoldCallbacks {
     return {
       owner: (): string => this.dictationOwner(model),
       draft: (): string => model.draft,
+      draftRevision: (): string => model.draftRevision,
+      reviewOnRelease: (): boolean => !!model.sourceContext || hasAttachments(),
       active: isActive,
       demo: (): boolean => model.demo,
       language: (): string => model.language,
@@ -138,13 +139,11 @@ export class ConversationVoiceCoordinator {
       },
       onSendText: (text: string, owner: string): void => {
         if (owner !== this.dictationOwner(model) || !isSendCurrent() || !isComposerAvailable()) return;
-        model.updateDraft(text);
-        onSendDraft();
+        if (this.installHoldDraft(model, text)) onSendDraft();
       },
       onEditText: (text: string, owner: string): void => {
         if (owner !== this.dictationOwner(model) || !isSendCurrent() || !isComposerAvailable()) return;
-        model.updateDraft(text);
-        onRequestInputFocus();
+        if (this.installHoldDraft(model, text)) onRequestInputFocus();
       },
       onAbandonText: (text: string, owner: string): void => {
         if (!isMounted() || owner !== this.dictationOwner(model) || !isAdmitted() || !isComposerAvailable()) return;
@@ -157,34 +156,11 @@ export class ConversationVoiceCoordinator {
     };
   }
 
-  handleFieldLongPress(
-    expandedComposer: boolean,
-    composerAvailable: boolean,
-    draft: string,
-    stopEditing: () => void,
-    makeCallbacks: () => ComposerFieldHoldCallbacks
-  ): void {
-    if (!expandedComposer && !this.talkMode && composerAvailable && !draft.trim()) {
-      stopEditing();
-      this.fieldHoldCatcher.begin(this.fieldHoldTouchX, this.fieldHoldTouchY, makeCallbacks());
-    }
-  }
-
-  handleFieldTouch(event: TouchEvent, makeCallbacks: () => ComposerFieldHoldCallbacks): void {
-    const t = event.touches[0];
-    if (!t) return;
-    if (event.type === TouchType.Down) {
-      this.fieldHoldTouchX = t.windowX;
-      this.fieldHoldTouchY = t.windowY;
-    } else if (this.fieldHoldCatcher.isActive()) {
-      if (event.type === TouchType.Move) {
-        this.fieldHoldCatcher.move(t.windowX, t.windowY, makeCallbacks());
-      } else if (event.type === TouchType.Up) {
-        this.fieldHoldCatcher.end(makeCallbacks());
-      } else if (event.type === TouchType.Cancel) {
-        this.fieldHoldCatcher.cancel(makeCallbacks());
-      }
-    }
+  installHoldDraft(model: ClientModel, text: string): boolean {
+    if (!text.trim() || model.draftLoading || model.draft === text) return false;
+    model.updateDraft(text);
+    // updateDraft can refuse the write, in particular when UTF-8 bytes exceed the limit.
+    return model.draft === text;
   }
 
   insertDictationText(
@@ -219,6 +195,7 @@ export struct ConversationVoiceHost {
   }
 
   aboutToDisappear(): void {
+    this.coordinator.cancelFieldHold();
     this.releaseAudioHost?.();
     this.releaseAudioHost = undefined;
   }
@@ -364,12 +341,15 @@ export struct ConversationTalkCapsuleStrip {
   @Event isMounted: () => boolean = (): boolean => false;
   @Event isComposerAvailable: () => boolean = (): boolean => false;
   @Event onSendDraft: () => void = () => {};
+  @Event hasAttachments: () => boolean = () => true;
   @Event onRequestInputFocus: () => void = () => {};
 
   build() {
     ComposerTalkCapsuleButton({
       owner: this.coordinator.dictationOwner(this.model),
       draft: this.model.draft,
+      draftRevision: (): string => this.model.draftRevision,
+      reviewOnRelease: (): boolean => !!this.model.sourceContext || this.hasAttachments(),
       queued: this.model.agentQueuesMessages(),
       active: this.controlsActive,
       demo: this.model.demo,
@@ -389,14 +369,12 @@ export struct ConversationTalkCapsuleStrip {
       onSendText: (text: string, owner: string) => {
         if (owner !== this.coordinator.dictationOwner(this.model) || !this.canSendCurrent() || !this.isComposerAvailable()) return;
         this.coordinator.talkMode = false;
-        this.model.updateDraft(text);
-        this.onSendDraft();
+        if (this.coordinator.installHoldDraft(this.model, text)) this.onSendDraft();
       },
       onEditText: (text: string, owner: string) => {
         if (owner !== this.coordinator.dictationOwner(this.model) || !this.canSendCurrent() || !this.isComposerAvailable()) return;
         this.coordinator.talkMode = false;
-        this.model.updateDraft(text);
-        this.onRequestInputFocus();
+        if (this.coordinator.installHoldDraft(this.model, text)) this.onRequestInputFocus();
       },
       onAbandonText: (text: string, owner: string) => {
         if (!this.isMounted() || owner !== this.coordinator.dictationOwner(this.model) || !this.canAdmission() || !this.isComposerAvailable()) return;

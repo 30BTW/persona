@@ -20,6 +20,56 @@ func testTitleOrDoneStatus(_ context.Context, p host.Agent) string {
 	return proto.StatusDone
 }
 
+// snapshotFixture builds the read-once evidence and the late-step readers the
+// pure recognition needs. Tests stay in package traex and only replace setup;
+// the assertions below are unchanged from the port-based version.
+type snapshotFixture struct {
+	home      string
+	threads   map[string]Thread
+	ownerDeps OwnerDeps
+	paneOf    func(pid int) string
+	parent    func(pid int) (int, error)
+	argv      func(pid int) ([]string, error)
+	paneProcs func(context.Context, string) ([]int, error)
+	rollout   func(home, id string) string
+	meta      func(home, path string) Meta
+	isManaged func(name string) bool
+}
+
+// evidence is what the node collects before recognition: the writers and the pane each names.
+func (f snapshotFixture) evidence() (OwnerSet, map[int]string) {
+	owners := ReadOwners(f.ownerDeps, f.threads)
+	paneByPID := map[int]string{}
+	for pid := range owners.Direct {
+		paneByPID[pid] = f.paneOf(pid)
+	}
+	for pid := range owners.Shared {
+		paneByPID[pid] = f.paneOf(pid)
+	}
+	return owners, paneByPID
+}
+
+func (f snapshotFixture) run(ctx context.Context, panes, agents []host.Agent) []host.Agent {
+	parent := f.parent
+	if parent == nil {
+		parent = func(int) (int, error) { return 1, nil }
+	}
+	rollout := f.rollout
+	if rollout == nil {
+		rollout = func(string, string) string { return "" }
+	}
+	meta := f.meta
+	if meta == nil {
+		meta = func(string, string) Meta { return Meta{} }
+	}
+	cwdOf := func(home, id string) string {
+		return meta(home, rollout(home, id)).Cwd
+	}
+	owners, paneByPID := f.evidence()
+	return SnapshotAgents(ctx, f.home, f.threads, owners, paneByPID, panes, agents,
+		parent, f.argv, f.paneProcs, f.isManaged, testIsShell, cwdOf, testTitleOrDoneStatus)
+}
+
 // An Orca terminal can use an unrelated workspace as a container, then cd into
 // the requested directory. The conversation directory is not that container.
 func TestTraexConversationDirectoryDiffersFromTerminalContainer(t *testing.T) {
@@ -29,52 +79,39 @@ func TestTraexConversationDirectoryDiffersFromTerminalContainer(t *testing.T) {
 	home := t.TempDir()
 	writeOwnerFile(t, home, testThreadMain, pid, "TRAE CLI", time.Now())
 
-	deps := SnapshotDeps{
-		Home:    home,
-		Threads: func() map[string]Thread { return nil },
-		ReadOwners: func(tt map[string]Thread) OwnerSet {
-			return ReadOwners(OwnerDeps{
-				Home:        home,
-				Alive:       func(p int) bool { return p == pid },
-				ProcessArgv: func(int) ([]string, error) { return []string{"traex"}, nil },
-				RolloutPath: func(_, id string) string {
-					if id == testThreadMain {
-						return "/rollout/" + id
-					}
-					return ""
-				},
-				MetaOf: func(_, p string) Meta {
-					if p == "/rollout/"+testThreadMain {
-						return Meta{Root: testThreadMain, Cwd: cwd, Sub: false}
-					}
-					return Meta{}
-				},
-			}, tt)
+	rollout := func(_, id string) string {
+		if id == testThreadMain {
+			return "/rollout/" + id
+		}
+		return ""
+	}
+	metaOf := func(_, p string) Meta {
+		if p == "/rollout/"+testThreadMain {
+			return Meta{Root: testThreadMain, Cwd: cwd, Sub: false}
+		}
+		return Meta{}
+	}
+	f := snapshotFixture{
+		home:    home,
+		threads: nil,
+		ownerDeps: OwnerDeps{
+			Home:        home,
+			Alive:       func(p int) bool { return p == pid },
+			ProcessArgv: func(int) ([]string, error) { return []string{"traex"}, nil },
+			RolloutPath: rollout,
+			MetaOf:      metaOf,
 		},
-		PaneOfPID: func(p int) string {
+		paneOf: func(p int) string {
 			if p == pid {
 				return pane
 			}
 			return ""
 		},
-		IsShell: testIsShell,
-		Status:  testTitleOrDoneStatus,
-		RolloutPath: func(_, id string) string {
-			if id == testThreadMain {
-				return "/rollout/" + id
-			}
-			return ""
-		},
-		MetaOf: func(_, p string) Meta {
-			if p == "/rollout/"+testThreadMain {
-				return Meta{Root: testThreadMain, Cwd: cwd, Sub: false}
-			}
-			return Meta{}
-		},
-		ParentPID: func(int) (int, error) { return 1, nil },
+		rollout: rollout,
+		meta:    metaOf,
 	}
 	panes := []host.Agent{{PaneID: pane, Cwd: "/work/unrelated-project", WorkspaceID: "container", RawTitle: "⠸ running"}}
-	agents := SnapshotAgents(deps, context.Background(), panes, nil)
+	agents := f.run(context.Background(), panes, nil)
 	if len(agents) != 1 || agents[0].SessionID() != testThreadMain {
 		t.Fatalf("conversation identity = %+v", agents)
 	}
@@ -94,39 +131,32 @@ func TestTraexPaginatedConversationDirectoryDiffersFromContainer(t *testing.T) {
 		testThreadMain:     {ID: testThreadMain, Source: "cli", Cwd: "/work/app"},
 		testThreadGuardian: {ID: testThreadGuardian, Source: `{"subagent":{"other":"guardian"}}`, Cwd: "/work/app"},
 	}
-	deps := SnapshotDeps{
-		Home:    home,
-		Threads: func() map[string]Thread { return threads },
-		ReadOwners: func(tt map[string]Thread) OwnerSet {
-			return ReadOwners(OwnerDeps{
-				Home:        home,
-				Alive:       func(p int) bool { return p == pid },
-				ProcessArgv: func(int) ([]string, error) { return []string{"traex"}, nil },
-				RolloutPath: func(string, string) string { return "" },
-				MetaOf:      func(string, string) Meta { return Meta{} },
-				Paginated:   true,
-			}, tt)
+	f := snapshotFixture{
+		home:    home,
+		threads: threads,
+		ownerDeps: OwnerDeps{
+			Home:        home,
+			Alive:       func(p int) bool { return p == pid },
+			ProcessArgv: func(int) ([]string, error) { return []string{"traex"}, nil },
+			RolloutPath: func(string, string) string { return "" },
+			MetaOf:      func(string, string) Meta { return Meta{} },
+			Paginated:   true,
 		},
-		PaneOfPID: func(p int) string {
+		paneOf: func(p int) string {
 			if p == pid {
 				return testOwnerPane
 			}
 			return ""
 		},
-		IsShell:     testIsShell,
-		Status:      testTitleOrDoneStatus,
-		RolloutPath: func(string, string) string { return "" },
-		MetaOf:      func(string, string) Meta { return Meta{} },
-		ParentPID:   func(int) (int, error) { return 1, nil },
 	}
 	panes := []host.Agent{{PaneID: testOwnerPane, Cwd: "/work/unrelated-project", WorkspaceID: "container", RawTitle: "⠸ running"}}
-	got := SnapshotAgents(deps, context.Background(), panes, nil)
+	got := f.run(context.Background(), panes, nil)
 	if len(got) != 1 || got[0].Cwd != "/work/app" || got[0].WorkspaceID != "container" {
 		t.Fatalf("paginated conversation directory or terminal placement is wrong: %+v", got)
 	}
 }
 
-func newNestedOwnerFixture(t *testing.T) (string, int, int, SnapshotDeps) {
+func newNestedOwnerFixture(t *testing.T) (string, int, int, snapshotFixture) {
 	t.Helper()
 	const ancestorPID = 7001
 	const nestedPID = 7002
@@ -139,30 +169,24 @@ func newNestedOwnerFixture(t *testing.T) (string, int, int, SnapshotDeps) {
 		testThreadNew:      {ID: testThreadNew, Source: "cli", Cwd: "/work/app"},
 		testThreadGuardian: {ID: testThreadGuardian, Source: `{"subagent":{"other":"guardian"}}`, Cwd: "/work/app"},
 	}
-	deps := SnapshotDeps{
-		Home:    home,
-		Threads: func() map[string]Thread { return threads },
-		ReadOwners: func(tt map[string]Thread) OwnerSet {
-			return ReadOwners(OwnerDeps{
-				Home:        home,
-				Alive:       func(p int) bool { return p == ancestorPID || p == nestedPID },
-				ProcessArgv: func(int) ([]string, error) { return []string{"traex"}, nil },
-				RolloutPath: func(string, string) string { return "" },
-				MetaOf:      func(string, string) Meta { return Meta{} },
-				Paginated:   true,
-			}, tt)
+	f := snapshotFixture{
+		home:    home,
+		threads: threads,
+		ownerDeps: OwnerDeps{
+			Home:        home,
+			Alive:       func(p int) bool { return p == ancestorPID || p == nestedPID },
+			ProcessArgv: func(int) ([]string, error) { return []string{"traex"}, nil },
+			RolloutPath: func(string, string) string { return "" },
+			MetaOf:      func(string, string) Meta { return Meta{} },
+			Paginated:   true,
 		},
-		PaneOfPID: func(p int) string {
+		paneOf: func(p int) string {
 			if p == ancestorPID || p == nestedPID {
 				return testOwnerPane
 			}
 			return ""
 		},
-		IsShell:     testIsShell,
-		Status:      testTitleOrDoneStatus,
-		RolloutPath: func(string, string) string { return "" },
-		MetaOf:      func(string, string) Meta { return Meta{} },
-		ParentPID: func(p int) (int, error) {
+		parent: func(p int) (int, error) {
 			switch p {
 			case nestedPID:
 				return ancestorPID, nil
@@ -173,16 +197,16 @@ func newNestedOwnerFixture(t *testing.T) (string, int, int, SnapshotDeps) {
 			}
 		},
 	}
-	return home, ancestorPID, nestedPID, deps
+	return home, ancestorPID, nestedPID, f
 }
 
 func TestTraexPaneOwnersKeepConfirmedHostSession(t *testing.T) {
-	_, _, _, deps := newNestedOwnerFixture(t)
+	_, _, _, f := newNestedOwnerFixture(t)
 	panes := []host.Agent{{PaneID: testOwnerPane, RawTitle: "⠸ running"}}
 	for range 64 {
 		agents := []host.Agent{{Agent: agent, PaneID: testOwnerPane,
 			AgentSession: &host.AgentSession{Kind: "id", Value: testThreadMain}}}
-		if added := SnapshotAgents(deps, context.Background(), panes, agents); len(added) != 0 {
+		if added := f.run(context.Background(), panes, agents); len(added) != 0 {
 			t.Fatalf("the same pane was added again: %+v", added)
 		}
 		if got := agents[0]; got.SessionID() != testThreadMain || got.AgentStatus != proto.StatusWorking {
@@ -203,7 +227,7 @@ func TestTraexPaneOwnersChooseAncestorOncePerPane(t *testing.T) {
 		{name: "nested host claim", reported: true, id: testThreadNew},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, _, deps := newNestedOwnerFixture(t)
+			_, _, _, f := newNestedOwnerFixture(t)
 			panes := []host.Agent{{PaneID: testOwnerPane, RawTitle: "⠸ running"}}
 			for range 32 {
 				var agents []host.Agent
@@ -211,7 +235,7 @@ func TestTraexPaneOwnersChooseAncestorOncePerPane(t *testing.T) {
 					agents = []host.Agent{{Agent: agent, PaneID: testOwnerPane,
 						AgentSession: &host.AgentSession{Kind: "id", Value: tc.id}}}
 				}
-				added := SnapshotAgents(deps, context.Background(), panes, agents)
+				added := f.run(context.Background(), panes, agents)
 				all := append(agents, added...)
 				if len(all) != 1 || all[0].SessionID() != testThreadMain || all[0].AgentStatus != proto.StatusWorking {
 					t.Fatalf("expected only the ancestor's terminal conversation, got %+v", all)
@@ -222,7 +246,7 @@ func TestTraexPaneOwnersChooseAncestorOncePerPane(t *testing.T) {
 }
 
 func TestTraexPaneOwnersKeepOlderMainWriterForSameProcess(t *testing.T) {
-	home, ancestorPID, _, deps := newNestedOwnerFixture(t)
+	home, ancestorPID, _, f := newNestedOwnerFixture(t)
 	now := time.Now()
 	writeOwnerFile(t, home, testThreadNew, ancestorPID, "TRAE CLI", now)
 	old := now.Add(-time.Hour)
@@ -232,7 +256,7 @@ func TestTraexPaneOwnersKeepOlderMainWriterForSameProcess(t *testing.T) {
 	}
 	agents := []host.Agent{{Agent: agent, PaneID: testOwnerPane,
 		AgentSession: &host.AgentSession{Kind: "id", Value: testThreadMain}}}
-	added := SnapshotAgents(deps, context.Background(), []host.Agent{{PaneID: testOwnerPane, RawTitle: "⠸ running"}}, agents)
+	added := f.run(context.Background(), []host.Agent{{PaneID: testOwnerPane, RawTitle: "⠸ running"}}, agents)
 	if len(added) != 0 || agents[0].SessionID() != testThreadMain {
 		t.Fatalf("the newer main thread displaced a still-owned host session: %+v, %+v", agents, added)
 	}
@@ -257,21 +281,16 @@ func TestTraexPaneOwnersDoNotPromotePaginatedGuardian(t *testing.T) {
 	if got := ReadOwners(ownerDeps, threads).Direct; len(got) != 0 {
 		t.Fatalf("a guardian without rollout ancestry became a main owner: %v", got)
 	}
-	deps := SnapshotDeps{
-		Home:       home,
-		Threads:    func() map[string]Thread { return threads },
-		ReadOwners: func(tt map[string]Thread) OwnerSet { return ReadOwners(ownerDeps, tt) },
-		PaneOfPID: func(p int) string {
+	f := snapshotFixture{
+		home:      home,
+		threads:   threads,
+		ownerDeps: ownerDeps,
+		paneOf: func(p int) string {
 			if p == pid {
 				return testOwnerPane
 			}
 			return ""
 		},
-		IsShell:     testIsShell,
-		Status:      testTitleOrDoneStatus,
-		RolloutPath: func(string, string) string { return "" },
-		MetaOf:      func(string, string) Meta { return Meta{} },
-		ParentPID:   func(int) (int, error) { return 1, nil },
 	}
 	for _, reported := range []bool{false, true} {
 		var agents []host.Agent
@@ -279,7 +298,7 @@ func TestTraexPaneOwnersDoNotPromotePaginatedGuardian(t *testing.T) {
 			agents = []host.Agent{{Agent: agent, PaneID: testOwnerPane,
 				AgentSession: &host.AgentSession{Kind: "id", Value: testThreadGuardian}}}
 		}
-		added := SnapshotAgents(deps, context.Background(), []host.Agent{{PaneID: testOwnerPane}}, agents)
+		added := f.run(context.Background(), []host.Agent{{PaneID: testOwnerPane}}, agents)
 		if len(added) != 0 || reported && agents[0].SessionID() != "" {
 			t.Fatalf("a known guardian surfaced as a root conversation: %+v, %+v", agents, added)
 		}
@@ -306,32 +325,27 @@ func TestTraexPaginatedGuardianRolloutIdentifiesPane(t *testing.T) {
 		}
 		return Meta{}
 	}
-	deps := SnapshotDeps{
-		Home:    home,
-		Threads: func() map[string]Thread { return threads },
-		ReadOwners: func(tt map[string]Thread) OwnerSet {
-			return ReadOwners(OwnerDeps{
-				Home:        home,
-				Alive:       func(p int) bool { return p == pid },
-				ProcessArgv: func(int) ([]string, error) { return []string{"traex"}, nil },
-				RolloutPath: rolloutPath,
-				MetaOf:      metaOf,
-				Paginated:   true,
-			}, tt)
+	f := snapshotFixture{
+		home:    home,
+		threads: threads,
+		ownerDeps: OwnerDeps{
+			Home:        home,
+			Alive:       func(p int) bool { return p == pid },
+			ProcessArgv: func(int) ([]string, error) { return []string{"traex"}, nil },
+			RolloutPath: rolloutPath,
+			MetaOf:      metaOf,
+			Paginated:   true,
 		},
-		PaneOfPID: func(p int) string {
+		paneOf: func(p int) string {
 			if p == pid {
 				return testOwnerPane
 			}
 			return ""
 		},
-		IsShell:     testIsShell,
-		Status:      testTitleOrDoneStatus,
-		RolloutPath: rolloutPath,
-		MetaOf:      metaOf,
-		ParentPID:   func(int) (int, error) { return 1, nil },
+		rollout: rolloutPath,
+		meta:    metaOf,
 	}
-	got := SnapshotAgents(deps, context.Background(), []host.Agent{{PaneID: testOwnerPane}}, nil)
+	got := f.run(context.Background(), []host.Agent{{PaneID: testOwnerPane}}, nil)
 	if len(got) != 1 || got[0].SessionID() != testThreadMain {
 		t.Fatalf("pane with only the guardian's lock: %+v, want its parent", got)
 	}
@@ -367,28 +381,25 @@ func TestSnapshotAgentsSharedWriterIsolationAndForegroundResolution(t *testing.T
 			return nil, os.ErrNotExist
 		}
 	}
-	deps := SnapshotDeps{
-		Home:    home,
-		Threads: func() map[string]Thread { return threads },
-		ReadOwners: func(tt map[string]Thread) OwnerSet {
-			return ReadOwners(OwnerDeps{
-				Home:        home,
-				Alive:       func(p int) bool { return p == daemonPID },
-				ProcessArgv: procArgv,
-				RolloutPath: func(string, string) string { return "" },
-				MetaOf:      func(string, string) Meta { return Meta{} },
-				Paginated:   true,
-			}, tt)
+	f := snapshotFixture{
+		home:    home,
+		threads: threads,
+		ownerDeps: OwnerDeps{
+			Home:        home,
+			Alive:       func(p int) bool { return p == daemonPID },
+			ProcessArgv: procArgv,
+			RolloutPath: func(string, string) string { return "" },
+			MetaOf:      func(string, string) Meta { return Meta{} },
+			Paginated:   true,
 		},
-		PaneOfPID: func(p int) string {
+		paneOf: func(p int) string {
 			if p == daemonPID {
 				return "w1:p1"
 			}
 			return ""
 		},
-		IsShell:     testIsShell,
-		ProcessArgv: procArgv,
-		PaneProcesses: func(_ context.Context, pane string) ([]int, error) {
+		argv: procArgv,
+		paneProcs: func(_ context.Context, pane string) ([]int, error) {
 			if pane == "w1:p1" {
 				return []int{fgPID1}, nil
 			}
@@ -397,17 +408,13 @@ func TestSnapshotAgentsSharedWriterIsolationAndForegroundResolution(t *testing.T
 			}
 			return nil, nil
 		},
-		Status:      testTitleOrDoneStatus,
-		RolloutPath: func(string, string) string { return "" },
-		MetaOf:      func(string, string) Meta { return Meta{} },
-		ParentPID:   func(int) (int, error) { return 1, nil },
 	}
 	panes := []host.Agent{
 		{PaneID: "w1:p1", Cwd: "/work/container"},
 		{PaneID: "w1:p2", Cwd: "/work/container"},
 		{PaneID: "w1:p3", Cwd: "/work/container", ForegroundArgv: []string{"traecli", "resume", testThreadGuardian}},
 	}
-	added := SnapshotAgents(deps, context.Background(), panes, nil)
+	added := f.run(context.Background(), panes, nil)
 	if len(added) != 1 {
 		t.Fatalf("expected only pane w1:p2 (w1:p1 must not inherit cross-pane daemon thread, w1:p3 guardian must be ignored), got %+v", added)
 	}

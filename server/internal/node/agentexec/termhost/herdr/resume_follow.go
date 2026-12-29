@@ -29,8 +29,6 @@ type FollowDeps interface {
 	UpdateClaudeStoredMode(id, storedMode string)
 	// StateView reads one persisted session state.
 	StateView(id string) (BackfillState, bool)
-	// PutAgyCompanion writes the agy-<conversation> companion row.
-	PutAgyCompanion(convID string, st BackfillState, mode string)
 }
 
 // FollowClaudeResumeMode keeps the resume command of a Claude Persona started
@@ -72,20 +70,17 @@ func FollowClaudeResumeMode(d FollowDeps, id, mode string, pick bool) {
 	}()
 }
 
-// NoteAgyConversationMode mirrors a Persona-started agy pane's permission mode
-// to its verified companion row (agy-<conversation>) so continuing through the
-// companion keeps the same mode.
-func NoteAgyConversationMode(d FollowDeps, paneSessionID, conversation, mode string) {
+// AgyCompanion is the companion row (agy-<conversation>) a Persona-started agy pane in mode still needs, so continuing
+// through the companion keeps that mode: its id and what the pane was started with. ok is false when there is none to make.
+func AgyCompanion(d FollowDeps, paneSessionID, conversation, mode string) (convID string, st BackfillState, ok bool) {
 	if conversation == "" || mode == "" {
-		return
+		return "", BackfillState{}, false
 	}
-	st, ok := d.StateView(paneSessionID)
+	st, ok = d.StateView(paneSessionID)
 	if !ok || st.Launcher == "" || st.AppMode == "" {
-		return
+		return "", BackfillState{}, false
 	}
-	convID := AgyAgent + "-" + conversation
-	if _, exists := d.StateView(convID); exists {
-		return
-	}
-	d.PutAgyCompanion(convID, st, mode)
+	convID = AgyAgent + "-" + conversation
+	_, exists := d.StateView(convID)
+	return convID, st, !exists
 }

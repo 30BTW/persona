@@ -161,7 +161,12 @@ func Finish(st *State, a Account, mode string, now time.Time, out Outcome) Repor
 		st.Health, st.LastError = health, NewFailure(cutText(text))
 	}
 	if !failed {
-		st.SkippedScopes = skipped
+		if imOnly {
+			// A chat run never walks Drive or Wiki, so it keeps a full run's skipped scopes until the next full run clears them.
+			st.SkippedScopes = mergeSkippedScopes(a.Tier, st.SkippedScopes, skipped)
+		} else {
+			st.SkippedScopes = skipped
+		}
 		st.UnreadableChats = mergeUnreadableChats(st.UnreadableChats, unreadable, res.Cursors)
 		if found := len(res.Messages) > 0 || len(res.Docs) > 0; !imOnly || found {
 			st.LastRunAt = now
@@ -241,6 +246,28 @@ func splitScopeGaps(a Account, all []syncread.ResourceError) (errs []syncread.Re
 		}
 	}
 	return errs, skipped
+}
+
+// mergeSkippedScopes combines previously recorded skipped scopes with any gaps seen during an IM-only run,
+// returning canonical deduplicated scopes ordered by ScopesFor(tier).
+func mergeSkippedScopes(tier string, prev, found []string) []string {
+	if len(prev) == 0 && len(found) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(prev)+len(found))
+	for _, sc := range prev {
+		seen[sc] = true
+	}
+	for _, sc := range found {
+		seen[sc] = true
+	}
+	var out []string
+	for _, sc := range syncalgo.ScopesFor(tier) {
+		if seen[sc] {
+			out = append(out, sc)
+		}
+	}
+	return out
 }
 
 // splitUnreadable separates a run's unreadable resources (ErrKindUnreadable: content the platform never hands out,

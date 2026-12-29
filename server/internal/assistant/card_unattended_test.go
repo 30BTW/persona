@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/cardroute"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -432,9 +433,9 @@ func boundGoneCardMsg(t *testing.T, e *routeEnv, cardID string) relayMsg {
 	var at, created time.Time
 	cardRouted := false
 	if p != nil && p.route != nil {
-		at = p.route.routedAt
+		at = p.route.RoutedAt()
 		created = p.ix.CreatedAt
-		cardRouted = p.route.held.Equal(at) // supervisory routes bind on held
+		cardRouted = p.route.Held().Equal(at) // supervisory routes bind on held
 	}
 	e.s.fleet.mu.Unlock()
 	return relayMsg{Card: cardID, At: at, CardCreatedAt: created, CardRouted: cardRouted}
@@ -526,14 +527,14 @@ func TestDrainCardRelaySessionNotFoundRepointsToMain(t *testing.T) {
 }
 func seedGoneRoute(e *routeEnv, ix proto.Interaction, now time.Time) {
 	e.s.fleet.mu.Lock()
-	e.s.fleet.interactions[ix.ID] = &pending{ix: ix, route: &askRoute{ladder: []string{"bg1"}, machine: "server", machines: []string{"server"}, routedAt: now, held: now, standaloneUntil: now.Add(time.Hour)}}
+	e.s.fleet.interactions[ix.ID] = &pending{ix: ix, route: cardroute.Internal("", "server", "bg1", now.Add(time.Hour), now)}
 	e.s.fleet.mu.Unlock()
 }
 func goneRouteAt(e *routeEnv, id string) string {
 	e.s.fleet.mu.Lock()
 	defer e.s.fleet.mu.Unlock()
 	if p := e.s.fleet.interactions[id]; p != nil && p.route != nil {
-		return p.route.at()
+		return p.route.At()
 	}
 	return ""
 }
@@ -578,12 +579,9 @@ func setBg1Draining(t testing.TB, e *routeEnv, head relayMsg, extra ...relayMsg)
 	if !e.s.relayLocked(context.Background()) {
 		t.Fatal("relay book did not load")
 	}
-	if b.drainActive == nil {
-		b.drainActive = map[string]int{}
-	}
 	b.st.Queue["bg1"] = append([]relayMsg{head}, extra...)
-	b.draining["bg1"], b.drainActive["bg1"] = true, 1
-	t.Cleanup(func() { b.mu.Lock(); defer b.mu.Unlock(); delete(b.draining, "bg1"); delete(b.drainActive, "bg1") })
+	markSending(b, "bg1")
+	t.Cleanup(func() { b.mu.Lock(); defer b.mu.Unlock(); b.sending.Release("bg1") })
 }
 func runBgLost(e *routeEnv) <-chan struct{} {
 	done := make(chan struct{})
@@ -638,9 +636,9 @@ func TestBackgroundLostGoneRouteCoordination(t *testing.T) {
 			}
 			failIf(t, goneRouteAt(e, ix.ID) != "conv1", "route=%q want conv1", goneRouteAt(e, ix.ID))
 			e.s.fleet.mu.Lock()
-			machines := append([]string(nil), e.s.fleet.interactions[ix.ID].route.machines...)
+			machine := e.s.fleet.interactions[ix.ID].route.MachineAt()
 			e.s.fleet.mu.Unlock()
-			failIf(t, len(machines) != 1 || machines[0] != "server", "machines=%v want [server]", machines)
+			failIf(t, machine != "server", "machine=%q want server", machine)
 			failIf(t, !slices.ContainsFunc(queuedRelays(e.s, "conv1"), func(m relayMsg) bool { return m.Card == ix.ID }), "Main lacks the card replacement relay")
 			if !drain {
 				_, staleOK := e.s.pendingStandalonePermission("conv1", head, time.Now())
@@ -765,7 +763,7 @@ func TestDrainHeldRelaysKeepsReservedCardRelay(t *testing.T) {
 		<-gate.entered
 		e.s.fleet.mu.Lock() // mimic sync repointing to Main while the relay is still in bg1
 		if p := e.s.fleet.interactions[ix.ID]; p != nil && p.route != nil {
-			moveRouteRung(p.route, "conv1", "server")
+			p.route.MoveRung("conv1", "server")
 		}
 		e.s.fleet.mu.Unlock()
 		e.s.drainHeldRelays(context.Background(), now)
@@ -792,8 +790,7 @@ func TestBackgroundLostRetryableRequeueMovesRouteWithHead(t *testing.T) {
 	done := runBgLost(e)
 	<-gate.entered
 	e.s.relays.mu.Lock() // retryable attempt ends: draining clears, head stays with the same At
-	delete(e.s.relays.draining, "bg1")
-	delete(e.s.relays.drainActive, "bg1")
+	e.s.relays.sending.Release("bg1")
 	e.s.relays.mu.Unlock()
 	gate.open()
 	<-done
@@ -812,7 +809,7 @@ func TestBackgroundLostSameCardIDDifferentOccurrence(t *testing.T) {
 	e.s.fleet.mu.Lock()
 	p := e.s.fleet.interactions[ix.ID]
 	p.ix.CreatedAt = ix.CreatedAt.Add(time.Hour)
-	p.route.routedAt, p.route.held = newAt, newAt
+	p.route = cardroute.Internal("", "server", "bg1", newAt.Add(time.Hour), newAt)
 	e.s.fleet.mu.Unlock()
 	newHead := head
 	newHead.At, newHead.CardRouted, newHead.CardCreatedAt = newAt, true, ix.CreatedAt.Add(time.Hour)
@@ -1042,8 +1039,7 @@ func TestMigrationFollowsChangedSupervisor(t *testing.T) {
 	<-gate.entered
 	mustDo(t, e.s.linkTodoAgent(context.Background(), e.todo.ID, "server", ix.SessionID, "Daily report", assistantHome, "claude"))
 	e.s.relays.mu.Lock() // retryable offline end: draining clears, head keeps its At
-	delete(e.s.relays.draining, "bg1")
-	delete(e.s.relays.drainActive, "bg1")
+	e.s.relays.sending.Release("bg1")
 	e.s.relays.mu.Unlock()
 	gate.open()
 	<-done
@@ -1085,7 +1081,7 @@ func quietMigrationEnv(t *testing.T, link bool) (*routeEnv, proto.Interaction, r
 func seedRouteAtRung(e *routeEnv, ix proto.Interaction, rung string) {
 	now := time.Now().UTC()
 	e.s.fleet.mu.Lock()
-	e.s.fleet.interactions[ix.ID] = &pending{ix: ix, route: &askRoute{ladder: []string{rung}, machine: "server", machines: []string{"server"}, routedAt: now, held: now, standaloneUntil: now.Add(time.Hour)}}
+	e.s.fleet.interactions[ix.ID] = &pending{ix: ix, route: cardroute.Internal("", "server", rung, now.Add(time.Hour), now)}
 	e.s.fleet.mu.Unlock()
 }
 func transferForTest(t *testing.T, e *routeEnv, to string) {
@@ -1143,7 +1139,7 @@ func TestSweepWindowMigratesLiveWake(t *testing.T) {
 	queueRelayTo(e, "bg1", head)
 	e.s.fleet.mu.Lock()
 	if p := e.s.fleet.interactions[ix.ID]; p != nil && p.route != nil {
-		moveRouteRung(p.route, "conv1", "server") // reconcile moved the route but the unique wake is still on bg1
+		p.route.MoveRung("conv1", "server") // reconcile moved the route but the unique wake is still on bg1
 	}
 	e.s.fleet.mu.Unlock()
 	e.s.drainHeldRelays(context.Background(), now)
@@ -1232,7 +1228,7 @@ func ownGuardSeedRoute(e *routeEnv, ix proto.Interaction, rung, todo string, at 
 	if e.s.fleet.interactions == nil { // made by the first card or read, which may still be on its way
 		e.s.fleet.interactions = map[string]*pending{}
 	}
-	e.s.fleet.interactions[ix.ID] = &pending{ix: ix, route: &askRoute{todo: todo, ladder: []string{rung}, machine: "server", machines: []string{"server"}, routedAt: at, held: at, standaloneUntil: at.Add(time.Hour)}}
+	e.s.fleet.interactions[ix.ID] = &pending{ix: ix, route: cardroute.Internal(todo, "server", rung, at.Add(time.Hour), at)}
 	e.s.fleet.mu.Unlock()
 }
 func ownGuardHead(ix proto.Interaction, at time.Time) relayMsg {
@@ -1281,7 +1277,7 @@ func TestOwnGuardIdentityAndGenerationGuards(t *testing.T) {
 	e2 := newRouteEnv(t, nil, true)
 	ix2 := ownGuardPerm("ix_machine_empty_route", "conv1")
 	e2.s.fleet.mu.Lock()
-	e2.s.fleet.interactions[ix2.ID] = &pending{ix: ix2, route: &askRoute{ladder: []string{"bg1"}, machines: []string{""}, routedAt: now, held: now}}
+	e2.s.fleet.interactions[ix2.ID] = &pending{ix: ix2, route: cardroute.Ask("", "", []string{""}, []string{"bg1"}, now)}
 	e2.s.fleet.mu.Unlock()
 	if o := e2.s.fallbackGoneCardReviewerCurrentOutcome(context.Background(), "server", "bg1", ownGuardHead(ix2, now)); o.committed {
 		t.Fatal("server matched empty route machine")
@@ -1361,7 +1357,7 @@ func (w *ownGuardSwapStore) PutSetting(ctx context.Context, key string, v any) e
 		old := w.s.fleet.interactions[w.id]
 		nx := old.ix
 		nx.CreatedAt = now.Add(3 * time.Second)
-		w.s.fleet.interactions[w.id] = &pending{ix: nx, route: &askRoute{ladder: []string{"conv1"}, machine: "server", machines: []string{"server"}, routedAt: now, held: now, standaloneUntil: now.Add(time.Hour)}}
+		w.s.fleet.interactions[w.id] = &pending{ix: nx, route: cardroute.Internal("", "server", "conv1", now.Add(time.Hour), now)}
 		w.s.fleet.mu.Unlock()
 		return errors.New("relay write down")
 	}
@@ -1383,7 +1379,7 @@ func TestOwnGuardRollbackKeepsNewInstance(t *testing.T) {
 		t.Fatalf("rollback clobbered new instance route %q, want conv1", got)
 	}
 	e.s.fleet.mu.Lock()
-	todo := e.s.fleet.interactions[ix.ID].route.todo
+	todo := e.s.fleet.interactions[ix.ID].route.Todo()
 	e.s.fleet.mu.Unlock()
 	if todo != "" {
 		t.Fatalf("new instance inherited stale todo %q", todo)
@@ -1423,7 +1419,7 @@ func TestOwnGuardTerminalLegacyNeverClosesReplacement(t *testing.T) {
 		cur.CreatedAt = old.CreatedAt.Add(time.Hour)
 		ownGuardSeedRoute(e, cur, "bg1", "", at)
 		e.s.fleet.mu.Lock()
-		e.s.fleet.interactions[cur.ID].route.standaloneUntil = time.Now().Add(time.Hour)
+		e.s.fleet.interactions[cur.ID].route.BecomeStandalone(time.Now().Add(time.Hour))
 		e.s.fleet.mu.Unlock()
 		head := ownGuardHead(old, at)
 		head.CardCreatedAt = time.Time{}
@@ -1443,7 +1439,7 @@ func TestOwnGuardTransferRollbackKeepsAdvancedRung(t *testing.T) {
 	st.beforeFailure = func() {
 		e.s.fleet.mu.Lock()
 		if p := e.s.fleet.interactions[ix.ID]; p != nil && p.route != nil {
-			moveRouteRung(p.route, "next", "server")
+			p.route.MoveRung("next", "server")
 		}
 		e.s.fleet.mu.Unlock()
 	}

@@ -320,6 +320,22 @@ class DbShTestCase(unittest.TestCase):
                          "a failed write must not truncate or corrupt existing hub.json")
         self.assertEqual([p.name for p in self.state.iterdir()], ["hub.json"],
                          "a failed write must not leave temporary files behind")
+        calls = self.calls()
+        self.assertIn("rm -f persona-postgres", calls)
+        self.assertIn("volume rm persona-pgdata", calls)
+
+    def test_corrupt_hub_json_during_new_hub_removes_new_container_and_volume(self):
+        hub = self.state / "hub.json"
+        hub.write_text("{corrupt", encoding="utf-8")
+        hub.chmod(0o600)
+        result = self.run_with(None)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(hub.read_text(encoding="utf-8"), "{corrupt")
+        calls = self.calls()
+        self.assertIn("volume create persona-pgdata", calls)
+        self.assertIn("run -d --name persona-postgres", calls)
+        self.assertIn("rm -f persona-postgres", calls)
+        self.assertIn("volume rm persona-pgdata", calls)
 
 
 if __name__ == "__main__":

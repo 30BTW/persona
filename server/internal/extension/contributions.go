@@ -203,7 +203,14 @@ func (r *Registry) SetContribution(ctx context.Context, id, point, cid string, o
 	}
 	same := slices.Equal(off, row.DisabledContributions)
 	row.DisabledContributions = off
+	effective := p.Full.Without(off)
+	if !same && on && row.Enabled {
+		err = exclusiveConflict(r.extensions, effective)
+	}
 	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
 	if same {
 		return nil
 	}
@@ -216,7 +223,7 @@ func (r *Registry) SetContribution(ctx context.Context, id, point, cid string, o
 	r.mu.Lock()
 	p.Record.DisabledContributions = off
 	p.Record.UpdatedAt = revision
-	p.Manifest = p.Full.Without(off)
+	p.Manifest = effective
 	r.mu.Unlock()
 	unlock()
 	r.audit(ctx, id, "contribution", actor, map[string]any{"contribution": key, "enabled": on})

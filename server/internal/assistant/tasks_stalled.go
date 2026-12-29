@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -289,9 +288,8 @@ func (s *Service) continueTimedOut(ctx context.Context, task Todo) (json.RawMess
 		if c, found := byID[[2]string{a.MachineID, a.SessionID}]; found && !stoppedAgent(c) {
 			continue // already resumed through another path; its next turn also clears the timeout
 		}
-		m, ok := s.device(ctx, a.MachineID)
-		if !ok || !m.Reachable {
-			return nil, machineOffline(cmp.Or(m.Name, a.MachineID))
+		if _, lookupErr := s.taskDevice(ctx, a.MachineID); lookupErr != nil {
+			return nil, lookupErr
 		}
 		sctx, cancel := context.WithTimeout(ctx, agentStartTimeout)
 		sctx = context.WithValue(sctx, placementTaskKey{}, task.ID)

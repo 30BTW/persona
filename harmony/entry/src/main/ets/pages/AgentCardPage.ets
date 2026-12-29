@@ -69,6 +69,7 @@ export struct AgentCardView {
     return [
       this.card.variant,
       this.card.decisionId,
+      this.card.createdAt || '',
       this.card.questionKey,
       this.card.watchId,
       this.card.profileId,
@@ -147,6 +148,8 @@ export struct AgentCardView {
     const decisionId = this.card.decisionId;
     const profileId = this.card.profileId;
     const managerId = this.card.managerId || undefined;
+    const occurrence = this.card.createdAt || undefined;
+    const payloadHasRequiresReview = this.card.requiresReview === true;
     this.confirmStep = nextInlineConfirmStep(this.confirmStep, 'confirm');
     this.feedbackMessage = '';
     const hub = new HeadlessHubService(host);
@@ -156,7 +159,9 @@ export struct AgentCardView {
         payload,
         undefined,
         profileId,
-        managerId
+        managerId,
+        occurrence,
+        payloadHasRequiresReview
       );
       if (!this.mounted || this.cardEpoch !== epoch) return;
       this.confirmStep = nextInlineConfirmStep(this.confirmStep, 'ok');
@@ -187,6 +192,8 @@ export struct AgentCardView {
     const decisionId = this.card.decisionId;
     const profileId = this.card.profileId;
     const managerId = this.card.managerId || undefined;
+    const occurrence = this.card.createdAt || undefined;
+    const payloadHasRequiresReview = this.card.requiresReview === true;
     this.questionStep = nextQuestionConfirmStep(this.questionStep, 'confirm');
     this.feedbackMessage = '';
     const hub = new HeadlessHubService(host);
@@ -196,7 +203,9 @@ export struct AgentCardView {
         payload,
         undefined,
         profileId,
-        managerId
+        managerId,
+        occurrence,
+        payloadHasRequiresReview
       );
       if (!this.mounted || this.cardEpoch !== epoch) return;
       this.questionStep = nextQuestionConfirmStep(this.questionStep, 'ok');
@@ -279,6 +288,7 @@ export struct AgentCardView {
       case 'secret_handoff':
       case 'secret_token': return tr('xy2_card_safety_secret');
       case 'owner_approval_phrase': return tr('xy2_card_safety_owner_phrase');
+      case 'requires_review': return tr('interaction_review_required_notice');
       default: return tr('xy2_card_safety_review');
     }
   }
@@ -426,6 +436,20 @@ export struct AgentCardView {
           .fontColor(Colors.ink)
           .lineHeight(Tokens.typeLineHeightVp('bodyUi', this.env.fontScale, this.env.isCompactSlab))
           .width('100%')
+      }
+
+      if (!this.card.canApproveInline && this.card.requiresAppHandoff) {
+        Text(this.safetyNoticeText())
+          .fontSize(Tokens.typeSize('secondary', this.env.isCompactSlab))
+          .minFontScale(Tokens.typeMinScale('secondary'))
+          .maxFontScale(Tokens.typeMaxScale('secondary'))
+          .lineHeight(Tokens.typeLineHeightVp('secondary', this.env.fontScale, this.env.isCompactSlab))
+          .fontColor(Colors.danger)
+          .padding(Tokens.spaceS)
+          .backgroundColor(Colors.dangerWash)
+          .borderRadius(Tokens.radiusControl)
+          .width('100%')
+          .id('xiaoyi.card.approval.safety_notice')
       }
 
       if (this.feedbackMessage) {

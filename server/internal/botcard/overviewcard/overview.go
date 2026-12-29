@@ -95,7 +95,56 @@ func fits(card *botcard.Card) bool {
 	raw := card.JSON()
 	return len(raw) <= assistantwire.AnswerCardMaxBytes-chromeBytes &&
 		botcard.CountComponents(card.Body.Elements) <= botcard.MaxFeishuCardComponents-chromeComponents &&
-		botcard.ValidateCardNesting(raw) == nil
+		botcard.ValidateCardNesting(raw) == nil &&
+		countCardTables(raw) <= botcard.MaxCardTables
+}
+
+// countCardTables counts every Feishu-rendered table in the serialized card JSON: native table
+// elements and GFM pipe tables inside markdown elements, including those nested inside
+// collapsible_panel, column_set, form, or interactive_container containers.
+func countCardTables(raw string) int {
+	var doc struct {
+		Body struct {
+			Elements []any `json:"elements"`
+		} `json:"body"`
+	}
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return botcard.MaxCardTables + 1
+	}
+	return countElementTables(doc.Body.Elements)
+}
+
+func countElementTables(els []any) int {
+	total := 0
+	for _, item := range els {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch m["tag"] {
+		case "table":
+			total++
+		case "markdown":
+			if content, ok := m["content"].(string); ok {
+				total += botcard.CountMarkdownTables(content)
+			}
+		case "column_set":
+			if cols, ok := m["columns"].([]any); ok {
+				for _, rawCol := range cols {
+					if col, ok := rawCol.(map[string]any); ok {
+						if inner, ok := col["elements"].([]any); ok {
+							total += countElementTables(inner)
+						}
+					}
+				}
+			}
+		case "collapsible_panel", "form", "interactive_container":
+			if inner, ok := m["elements"].([]any); ok {
+				total += countElementTables(inner)
+			}
+		}
+	}
+	return total
 }
 
 func appendReview(card *botcard.Card, lang i18n.Lang, webBase string, items []assistantwire.OverviewPriorityItem, compact bool) {

@@ -109,6 +109,26 @@ func (v receiptView) lookupLine(mid string) (messageReceiptLine, bool) {
 	return lr, ok
 }
 
+func (v receiptView) hasLines() bool {
+	return len(v.baseLines) > 0 || len(v.overlayLines) > 0
+}
+
+func (v receiptView) eachLine(fn func(ref string, at time.Time, line messageReceiptLine)) {
+	for ref, line := range v.overlayLines {
+		if at, ok := v.lookupID(ref); ok {
+			fn(ref, at, line)
+		}
+	}
+	for ref, line := range v.baseLines {
+		if _, overridden := v.overlayLines[ref]; overridden {
+			continue
+		}
+		if at, ok := v.lookupID(ref); ok {
+			fn(ref, at, line)
+		}
+	}
+}
+
 type receiptCacheEntry struct {
 	baseBytes int64 // includes the key and fixed entry cost; reused across log refreshes
 	baseStamp archiveFileStamp
@@ -153,15 +173,17 @@ func (c *receiptCache) byteLimit() int64 {
 	return defaultReceiptCacheBytes
 }
 
-// Each map slot holds a string header and either a time or a hash header
-// plus a padded flag (40 bytes total on 64-bit systems). Allow for group
-// control bytes, alignment, the 7/8 load limit and power-of-two growth.
-func receiptMapBytes(n int) int64 {
+// Each ID map slot holds a string header (16B) plus a time.Time (24B) = 40 bytes
+// (~352 bytes per 8-slot group with control bytes and alignment); each line map slot
+// holds a string header (16B) plus messageReceiptLine (Hash 16B, Mine 1B+7B pad,
+// AuthorType 16B = 40B) = 56 bytes (~464 bytes per 8-slot group). Allow for the
+// 7/8 load limit and power-of-two growth.
+func receiptMapBytes(n int, groupBytes int64) int64 {
 	groups := int64(1)
 	if n > 8 {
 		groups <<= bits.Len64((uint64(n) - 1) / 7)
 	}
-	return 64 + groups*352
+	return 64 + groups*groupBytes
 }
 
 func receiptStringBytes(s string) int64 {
@@ -171,15 +193,15 @@ func receiptStringBytes(s string) int64 {
 func receiptPayloadBytes(ids map[string]time.Time, lines map[string]messageReceiptLine) int64 {
 	var n int64
 	if ids != nil {
-		n += receiptMapBytes(len(ids))
+		n += receiptMapBytes(len(ids), 352)
 		for id := range ids {
 			n += receiptStringBytes(id)
 		}
 	}
 	if lines != nil {
-		n += receiptMapBytes(len(lines))
+		n += receiptMapBytes(len(lines), 464)
 		for id, line := range lines {
-			n += receiptStringBytes(id) + receiptStringBytes(line.Hash)
+			n += receiptStringBytes(id) + receiptStringBytes(line.Hash) + receiptStringBytes(string(line.AuthorType))
 		}
 	}
 	return n

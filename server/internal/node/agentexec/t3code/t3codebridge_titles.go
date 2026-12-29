@@ -104,6 +104,11 @@ func (b *t3codeBridge) rename(ctx context.Context, threadID, title string) error
 	if err != nil {
 		return err
 	}
+	b.mu.Lock()
+	if st := b.started[threadID]; st != nil {
+		st.thread.Title = title
+	}
+	b.mu.Unlock()
 	b.wakeSoon()
 	return nil
 }

@@ -254,36 +254,48 @@ def reap_group(process, grace=GROUP_TERM_GRACE_SECONDS):
     """Terminate a process started by spawn_group together with its whole group.
 
     POSIX: SIGTERM the group, then wait until EVERY group member is gone up to grace (not just the direct child);
-    if members remain, SIGKILL the group and poll until the group is confirmed empty. Non-POSIX hosts degrade to
-    terminate()/kill() on the direct child. Returns the direct child exit code and is safe to call on an
-    already-reaped process.
+    if members remain, SIGKILL the group and poll until the group is confirmed empty. Safe even when the direct child
+    already exited while descendants remain in its group. Non-POSIX hosts degrade to terminate()/kill() on the direct
+    child. Returns the direct child exit code and is safe to call on an already-reaped process.
     """
     try:
-        if process.poll() is not None:
-            return process.returncode
         if os.name == "posix":
-            pgid = process.pid  # start_new_session makes the direct child the group leader with PGID == PID
-            try:
-                os.killpg(pgid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            if not _wait_group_empty(process, pgid, time.monotonic() + grace):
+            pgid = getattr(process, "pid", None)  # start_new_session makes the direct child group leader (PGID == PID)
+            if process.poll() is not None and (pgid is None or not group_has_members(pgid)):
+                return process.returncode
+            if pgid is not None:
                 try:
-                    os.killpg(pgid, signal.SIGKILL)
-                except ProcessLookupError:
+                    os.killpg(pgid, signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
                     pass
-                _wait_group_empty(process, pgid, time.monotonic() + GROUP_KILL_CONFIRM_SECONDS)
+                if not _wait_group_empty(process, pgid, time.monotonic() + grace):
+                    try:
+                        os.killpg(pgid, signal.SIGKILL)
+                    except (ProcessLookupError, PermissionError):
+                        pass
+                    _wait_group_empty(process, pgid, time.monotonic() + GROUP_KILL_CONFIRM_SECONDS)
             try:
-                process.wait()
+                process.wait(timeout=GROUP_KILL_CONFIRM_SECONDS)
             except subprocess.TimeoutExpired:
                 pass
             return process.returncode
-        process.terminate()
+        if process.poll() is not None:
+            return process.returncode
+        try:
+            process.terminate()
+        except (ProcessLookupError, PermissionError):
+            pass
         try:
             return process.wait(timeout=grace)
         except subprocess.TimeoutExpired:
-            process.kill()
-            return process.wait()
+            try:
+                process.kill()
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                return process.wait(timeout=GROUP_KILL_CONFIRM_SECONDS)
+            except subprocess.TimeoutExpired:
+                return process.returncode
     finally:
         _unregister_process(process)
 

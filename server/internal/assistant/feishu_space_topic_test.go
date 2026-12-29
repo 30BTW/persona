@@ -195,7 +195,7 @@ func TestFeishuUnboundTopicWithoutSpaceKeepsMainChatRouting(t *testing.T) {
 func TestFeishuModelTopicStart(t *testing.T) {
 	needsLarkLayer(t)
 	e, _ := newSpaceThreadEnv(t, "research")
-	ctx, h := t.Context(), larkHost{s: e.s}
+	ctx, h := t.Context(), larkHost{channelData: channelData{s: e.s}}
 	putLaunchers(t, e.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gw", BaseURL: "https://gw.example", Model: "m1"}})
 	target := botTarget{Kind: targetPersona, Space: "research"}
 	rt, err := h.ResolveTarget(ctx, target)

@@ -53,6 +53,14 @@ import { tasksDirectionOkrPlacementBinding } from "../views/tasks/tasks-directio
 import { terminalActionsPlacementBinding } from "../views/terminal/terminal-actions-placements";
 import { workspaceBoardPlacementBinding } from "../views/workspace-board/workspace-board-placements";
 import { worktreeActionsPlacementBinding } from "../views/worktree-actions-placements";
+import { attachmentActionsPlacementBinding, attachmentPreviewToolsPlacementBinding } from "../views/chat/attachment-tools-placements";
+import { sideChatActionsPlacementBinding } from "../views/chat/side-chat-placements";
+import { pinnedMessagePlacementBinding } from "../views/chat/pinned-message-placements";
+import { publishedPagesPlacementBinding } from "../views/artifacts/published-pages-placements";
+import { knowledgeToolbarPlacementBinding } from "../views/knowledge/knowledge-toolbar-placements";
+import { poolStudioPlacementBinding } from "../views/settings/pool-studio-placements";
+import { screenSharingPlacementBinding } from "../views/machines/screen-sharing-placements";
+import { desktopChromePlacementBinding } from "../views/shell/overlays/desktop-chrome-placements";
 import { WEB_UI_PLACEMENT_REGISTRY, type WebUIPlacementRegion } from "./ui-placements-registry";
 
 const repoRoot = new URL("../../../", import.meta.url);
@@ -205,6 +213,18 @@ const boundHosts: Readonly<Record<string, { region: string; entries: Readonly<Re
   "core/terminal.history-and-pane-actions:web/src/views/terminal/ShellTabs.tsx": terminalActionsPlacementBinding,
   "core/terminal.history-and-pane-actions:web/src/views/terminal/TerminalPage.tsx": terminalActionsPlacementBinding,
   "core/web-and-document-preview.toolbar:web/src/views/link/LinkPanel.tsx": webPreviewToolbarPlacementBinding,
+  "core/composer.attachment-preview-tools:web/src/views/chat/ImageEditor.tsx": attachmentPreviewToolsPlacementBinding,
+  "core/message.attachment-actions:web/src/views/chat/ImageViewer.tsx": attachmentActionsPlacementBinding,
+  "core/conversation.side-chat-actions:web/src/views/chat/SideQuestionPanel.tsx": sideChatActionsPlacementBinding,
+  "core/conversation.side-chat-actions:web/src/views/assistant/DerivedChatsPopover.tsx": sideChatActionsPlacementBinding,
+  "core/conversation.search-topics-and-pins:web/src/views/chat/PinnedMessagePanel.tsx": pinnedMessagePlacementBinding,
+  "core/extensions.published-pages-toolbar:web/src/views/artifacts/PublishedPages.tsx": publishedPagesPlacementBinding,
+  "core/knowledge.toolbar:web/src/views/knowledge/KBList.tsx": knowledgeToolbarPlacementBinding,
+  "core/execution.pool-studio-actions:web/src/modules/execution-pools/PoolsStudioView.tsx": poolStudioPlacementBinding,
+  "core/execution.pool-studio-actions:web/src/modules/execution-pools/TopologyZonesCard.tsx": poolStudioPlacementBinding,
+  "core/devices.screen-sharing-toolbar:web/src/modules/screen-share/ScreenView.tsx": screenSharingPlacementBinding,
+  "core/shell.desktop-and-spatial-chrome:web/src/views/shell/overlays/MacChrome.tsx": desktopChromePlacementBinding,
+  "core/shell.desktop-and-spatial-chrome:web/src/views/shell/overlays/SplitStage.tsx": desktopChromePlacementBinding,
 };
 
 describe("Web placement composition root", () => {
@@ -220,6 +240,23 @@ describe("Web placement composition root", () => {
       verify(region.id, regionIDPattern);
       if ("entries" in region) region.entries.forEach((entry) => verify(entryID(entry), entryIDPattern));
       if ("pendingEntries" in region) region.pendingEntries.forEach((entry) => verify(entryID(entry), entryIDPattern));
+    }
+  });
+
+  it("does not reserve health intake IDs owned by the extension UI", () => {
+    const ids = new Set<string>();
+    for (const region of regions) {
+      if ("entries" in region) for (const entry of region.entries) ids.add(entryID(entry));
+      if ("pendingEntries" in region) for (const entry of region.pendingEntries) ids.add(entryID(entry));
+    }
+    // These controls live in the health extension UI, not in Web placement bindings.
+    for (const id of [
+      "core/media.health-refresh",
+      "core/media.health-edit-items",
+      "core/media.health-chat-history",
+      "core/media.health-new-chat",
+    ]) {
+      expect(ids.has(id), `${id} should not be reserved in the Web registry`).toBe(false);
     }
   });
 

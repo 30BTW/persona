@@ -16,8 +16,8 @@ import (
 // Imported history: a chat's messages from before the live archive began, read backwards from a chat source and
 // written into the day files where they belong (docs/assistant/knowledge.md "History import"). It is archive only: the
 // lines are searchable, but they add nothing to Pending (no compression, tagging or project links), never move the
-// live archive's Cursor or LastAt, and reach no inbox or reminder. What drives an import (which chats, how fast,
-// when to stop) is the assistant's; this file is how its pages are written and how far it got is kept.
+// live archive's Cursor or LastAt, and reach no inbox or reminder. This file holds the archive writer and the chat
+// checkpoints. The caller decides which page to request.
 
 const (
 	HistoryFull       = kbwire.HistoryFull
@@ -53,7 +53,21 @@ func (s *Store) historyStatePath(chatID string) string {
 // "none": the import would start over and read the whole chat again.
 func (s *Store) HistoryState(chatID string) (HistoryState, bool, error) {
 	var st HistoryState
-	ok, err := readJSON(s.historyStatePath(chatID), &st)
+	path := s.historyStatePath(chatID)
+	if stamp, regular, err := statArchiveFile(path); err == nil && regular {
+		if !stamp.exists {
+			s.meta.drop(path)
+			return st, false, nil
+		}
+		if s.meta.get(path, stamp.meta, &st) {
+			return st, true, nil
+		}
+	}
+	s.meta.misses.Add(1)
+	stamp, ok, stable, err := readJSONWithStamp(path, &st)
+	if ok && stable && err == nil {
+		s.meta.put(path, stamp.meta, &st)
+	}
 	if err != nil {
 		return HistoryState{}, false, fmt.Errorf("history state of %s: %w", chatID, err)
 	}
@@ -76,7 +90,10 @@ func (s *Store) PutHistoryState(chatID string, st HistoryState) error {
 		f := st.Filter.Clean()
 		st.Filter = &f
 	}
-	return writeJSON(s.historyStatePath(chatID), st)
+	path := s.historyStatePath(chatID)
+	err := writeJSON(path, st)
+	s.meta.drop(path)
+	return err
 }
 
 // forgetHistory removes the import states of a source's chats (ForgetSource): the files named like one of its chats
@@ -104,6 +121,7 @@ func (s *Store) forgetHistory(source string) error {
 		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 			return err
 		}
+		s.meta.drop(p)
 	}
 	return nil
 }
@@ -115,7 +133,8 @@ var ErrDownloadAborted = kbwire.ErrDownloadAborted
 
 // HistoryWrite is how WriteHistory writes one batch.
 type HistoryWrite struct {
-	Mode string // HistoryFull or HistoryAnchor, recorded as the chat's HistoryMode ("": left as it is)
+	commit func(func() (int, error)) (int, error)
+	Mode   string // HistoryFull or HistoryAnchor, recorded as the chat's HistoryMode ("": left as it is)
 	// Download saves an image (nil: none are). Only images are downloaded, and only within the message's attachment
 	// days (the selection's decision, else Engine.AttachmentDaysFor); other attachments become a placeholder naming
 	// their kind.
@@ -142,7 +161,7 @@ const omissionSender = "·"
 
 func OmissionLine(at time.Time, n int) SourceMessage { return kbwire.OmissionLine(at, n) }
 
-// WriteHistory writes imported messages of a chat into its day files (MergeMessages), returning how many lines were
+// WriteHistory writes imported messages of a chat into its day files with their archive receipts, returning how many lines were
 // new. msgs may come in any order and may repeat what is there (duplicates are dropped). With a selection
 // (Engine.Selection, or opt.Selection for a history run's per-source view) only what it stores is written
 // (Selection.Evaluate, with opt.NearMine and opt.NearMention for the personal rules' context), each line recorded
@@ -163,6 +182,9 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 		id = ChatID(c.Source, c.SourceID)
 	}
 	if len(msgs) == 0 {
+		if opt.commit != nil {
+			return opt.commit(func() (int, error) { return 0, nil })
+		}
 		return 0, nil
 	}
 	// Whether the chat can be written at all, before anything is downloaded into its directory.
@@ -230,12 +252,7 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 			return err
 		}
 	}
-	type keptHistory struct {
-		m SourceMessage
-		l Line
-	}
-	var lines []ingestLine
-	var kept []keptHistory
+	var page []historyLine
 	for _, m := range msgs {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
@@ -252,77 +269,163 @@ func (e *Engine) WriteHistory(ctx context.Context, c *Chat, msgs []SourceMessage
 			l = Line{At: m.At, Sender: omissionSender, Text: strings.TrimSpace(m.Text)}
 		} else {
 			l = e.buildLine(ctx, download, probe, m, true, d.AttachmentDays)
-			kept = append(kept, keptHistory{m: m, l: l})
 		}
 		if l.Text != "" {
-			lines = append(lines, ingestLine{Line: l, rule: d.Rule})
+			page = append(page, historyLine{ingestLine{Line: l, rule: d.Rule, late: true}, m})
 		}
 	}
 	if aborted != nil {
 		return 0, aborted
 	}
-	sort.SliceStable(lines, func(i, j int) bool { return lines[i].At.Before(lines[j].At) })
+	sort.SliceStable(page, func(i, j int) bool { return page[i].At.Before(page[j].At) })
 
-	syncIndex := false
-	defer func() {
-		if syncIndex {
-			e.Store.syncIndexIfExists()
+	publish := func() (added int, err error) {
+		syncIndex := false
+		defer func() {
+			if syncIndex {
+				e.Store.syncIndexIfExists()
+			}
+		}()
+		e.Store.chatMu.Lock()
+		defer e.Store.chatMu.Unlock()
+		if err := e.Store.recoverIngest(id); err != nil {
+			return 0, err
 		}
-	}()
-	e.Store.chatMu.Lock()
-	defer e.Store.chatMu.Unlock()
-	if err := e.Store.recoverIngest(id); err != nil {
-		return 0, err
-	}
-	cur, ok := e.Store.Chat(id)
-	if !ok {
-		if len(lines) == 0 {
-			return 0, nil // nothing to keep: no empty chat
+		cur, ok := e.Store.Chat(id)
+		if !ok {
+			if len(page) == 0 {
+				return 0, nil // nothing to keep: no empty chat
+			}
+			if c.Source == "" {
+				return 0, fmt.Errorf("history: %s is a new chat without its source", id)
+			}
+			cur = &Chat{ID: id, Source: c.Source, SourceID: c.SourceID, Connector: c.Connector, Kind: c.Kind, Name: c.Name, Created: time.Now().UTC()}
 		}
-		if c.Source == "" {
-			return 0, fmt.Errorf("history: %s is a new chat without its source", id)
+		// An existing archive owns this path. A normalized ID alone cannot establish
+		// that a differently named conversation or another connector owns its contents.
+		if c.SourceID != "" && (cur.SourceID != c.SourceID || cur.Source != c.Source ||
+			c.Connector != "" && cur.Connector != "" && cur.Connector != c.Connector) {
+			return 0, errors.New("history: archived conversation identity changed")
 		}
-		cur = &Chat{ID: id, Source: c.Source, SourceID: c.SourceID, Connector: c.Connector, Kind: c.Kind, Name: c.Name, Created: time.Now().UTC()}
-	}
-	// An existing archive owns this path. A normalized ID alone cannot establish
-	// that a differently named conversation or another connector owns its contents.
-	if c.SourceID != "" && (cur.SourceID != c.SourceID || cur.Source != c.Source ||
-		c.Connector != "" && cur.Connector != "" && cur.Connector != c.Connector) {
-		return 0, errors.New("history: archived conversation identity changed")
-	}
-	if added, err = e.Store.mergeMessages(cur, lines, selecting, usual); err != nil {
-		return added, err
-	}
-	allowRefAdd := !selecting || sel.EffectiveMessageRule(facts.Source, RuleMine).On
-	for _, k := range kept {
-		m := k.m
-		e.notePerson(cur, cur.Source, m)
-		cur.Mine = cur.Mine || m.Mine
-		if allowRefAdd && m.ID != "" && k.l.Text != "" {
-			if keys := ownerReactionKeys(m); len(keys) > 0 {
-				ref := reactionRefFromLine(m.ID, m.At, k.l.Sender, k.l.Text, keys)
-				if nextRefs, changed := upsertChatReactionRef(cur.ReactionRefs, ref); changed {
-					cur.ReactionRefs = nextRefs
-					syncIndex = true
+		rv, err := e.Store.receiptView(cur.Source, cur.SourceID, id)
+		if err != nil {
+			return 0, err
+		}
+		lines, duplicates, delta, err := e.Store.historyLines(cur, page, rv)
+		if err != nil {
+			return 0, err
+		}
+		added = len(lines)
+		allowRefAdd := !selecting || sel.EffectiveMessageRule(facts.Source, RuleMine).On
+		for _, k := range page {
+			if k.m.Type == TypeOmitted {
+				continue
+			}
+			m := k.m
+			e.notePerson(cur, cur.Source, m)
+			cur.Mine = cur.Mine || m.Mine
+			if allowRefAdd && m.ID != "" && k.Line.Text != "" {
+				if keys := ownerReactionKeys(m); len(keys) > 0 {
+					ref := reactionRefFromLine(m.ID, m.At, k.Line.Sender, k.Line.Text, keys)
+					if nextRefs, changed := upsertChatReactionRef(cur.ReactionRefs, ref); changed {
+						cur.ReactionRefs = nextRefs
+						syncIndex = true
+					}
 				}
 			}
 		}
+		cur.Messages += added
+		if opt.Mode != "" {
+			cur.HistoryMode = opt.Mode
+		}
+		if selecting {
+			cur.Rule = usual
+		}
+		if err := e.Store.commitIngest(cur, lines, delta, selecting, usual, duplicates...); err != nil {
+			return 0, err
+		}
+		if added > 0 {
+			updated := cur.LastAt
+			if updated.IsZero() { // only history so far: the newest line it has
+				updated = lines[len(lines)-1].At
+			}
+			e.index(KindChat, cur.ID, cur.Name, cur.Tagging, cur.OneLine, updated)
+		}
+		*c = *cur
+		return added, nil
 	}
-	cur.Messages += added
-	if opt.Mode != "" {
-		cur.HistoryMode = opt.Mode
+	if opt.commit != nil {
+		return opt.commit(publish)
 	}
-	if selecting {
-		cur.Rule = usual
+	return publish()
+}
+
+type historyLine struct {
+	ingestLine
+	m SourceMessage
+}
+
+// Under chatMu, share daily ingestion's first-write-wins identity. Only
+// anonymous or pre-receipt lines need the original rendered-line comparison.
+func (s *Store) historyLines(c *Chat, page []historyLine, rv receiptView) ([]ingestLine, []ingestLine, archiveDelta[messageReceiptEntries], error) {
+	delta := archiveDelta[messageReceiptEntries]{Gen: rv.gen, Entries: messageReceiptEntries{IDs: map[string]time.Time{}, Lines: map[string]messageReceiptLine{}}}
+	var lines, duplicates []ingestLine
+	zone := s.Zone()
+	var day string
+	var have map[string]bool
+	var identified map[string]bool
+	for _, l := range page {
+		id := l.m.ID
+		if id != "" {
+			_, stored := rv.lookupID(id)
+			_, repeated := delta.Entries.IDs[id]
+			if stored || repeated {
+				duplicates = append(duplicates, l.ingestLine)
+				continue
+			}
+		}
+		d := l.At.In(zone).Format(time.DateOnly)
+		if day != d {
+			day = d
+			raw, err := os.ReadFile(s.path(KindChat, c.ID, "messages", day+".md"))
+			if err != nil && !os.IsNotExist(err) {
+				return nil, nil, delta, err
+			}
+			have = dayKeys(strings.Split(string(raw), "\n"))
+		}
+		if id != "" {
+			hash := receiptLineHash(l.Line)
+			delta.Entries.IDs[id] = l.At
+			delta.Entries.Lines[id] = messageReceiptLine{Hash: hash, Mine: l.m.Mine, AuthorType: sourceArchivedAuthorType(l.m.AuthorType)}
+			if have[dupKey(strings.TrimSuffix(l.Format(zone), "\n"))] {
+				if identified == nil {
+					identified = rv.identifiedMinutes()
+				}
+				if !identified[receiptMinute(l.At, hash)] {
+					duplicates = append(duplicates, l.ingestLine)
+					continue
+				}
+			}
+		} else if l.repeatedInDay(have, zone) {
+			duplicates = append(duplicates, l.ingestLine)
+			continue
+		}
+		lines = append(lines, l.ingestLine)
 	}
-	if err := e.Store.putArchivedChat(cur); err != nil {
-		return added, err
+	return lines, duplicates, delta, nil
+}
+
+func receiptMinute(at time.Time, hash string) string { return at.UTC().Format("200601021504") + hash }
+
+// Build only on a collision with a previously rendered line.
+func (v receiptView) identifiedMinutes() map[string]bool {
+	known := make(map[string]bool)
+	for _, ids := range []map[string]time.Time{v.baseIDs, v.overlayIDs} {
+		for id, at := range ids {
+			if line, ok := v.lookupLine(id); ok {
+				known[receiptMinute(at, line.Hash)] = true
+			}
+		}
 	}
-	updated := cur.LastAt
-	if updated.IsZero() && len(lines) > 0 { // only history so far: the newest line it has
-		updated = lines[len(lines)-1].At
-	}
-	e.index(KindChat, cur.ID, cur.Name, cur.Tagging, cur.OneLine, updated)
-	*c = *cur
-	return added, nil
+	return known
 }

@@ -137,7 +137,7 @@ class ChatMarkdownCacheTest {
         for (end in 40..text.length step 40) {
             val prefix = text.substring(0, end)
             val parsed = cache.parse("a1#0/0", prefix, streaming = true)
-            assertEquals("the first $end characters", ChatMarkdownStreamTest.compileWhole(chatMarkdown(prefix)), parsed.blocks)
+            assertEquals("the first $end characters", ChatMarkdownStreamTest.compileWhole(chatMarkdown(prefix), streaming = true), parsed.blocks)
         }
         cache.parse("a1#0/0", text, streaming = true)
         cache.parse("a1#0/0", text) // the page's prewarm goes with the row

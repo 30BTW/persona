@@ -104,7 +104,7 @@ func TestListStartedBoundsListPushWait(t *testing.T) {
 	})
 
 	start := time.Now()
-	started, err := n.listStarted(h, proto.Session{
+	started, err := n.listStartedAtGen(h, h.currentProfileGen(), proto.Session{
 		SessionID: agyAgent + "-" + listID(300),
 		Agent:     agyAgent,
 		Status:    proto.StatusIdle,

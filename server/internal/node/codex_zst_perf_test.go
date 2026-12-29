@@ -5,6 +5,8 @@ package node
 import (
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
+	"github.com/nwverse/persona/server/internal/node/usagezst"
 	"io"
 	"os"
 	"path/filepath"
@@ -321,7 +323,7 @@ func TestAuditedCodexZstReaders(t *testing.T) {
 	}
 
 	// 7. headCwd on .jsonl.zst.
-	if got := headCwd(zstPath); got != workDir {
+	if got := usagezst.HeadCwd(zstPath, usageledger.Host.Open, usageledger.DirHeadMost); got != workDir {
 		t.Fatalf("headCwd(.zst) = %q, want %q", got, workDir)
 	}
 }
@@ -659,7 +661,7 @@ func TestCodexZstHeadBoundedStepsAndStrictExt(t *testing.T) {
 	if !qm.codex || qm.cwd != workDir || qm.first != "Step-bounded zst prompt" {
 		t.Fatalf("step-bounded quickMeta = %+v", qm)
 	}
-	if got := headCwd(zstPath); got != workDir {
+	if got := usagezst.HeadCwd(zstPath, usageledger.Host.Open, usageledger.DirHeadMost); got != workDir {
 		t.Fatalf("step-bounded headCwd = %q, want %q", got, workDir)
 	}
 

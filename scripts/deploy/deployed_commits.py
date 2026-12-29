@@ -128,9 +128,17 @@ def deployed_by(commit, head, base, ancestors=None, known_commits=None):
         return head
     if not base:
         return ""
-    own = git("rev-list", "--no-merges", head, f"^{base}", check=False).stdout.split()
-    missing = git("rev-list", "--no-merges", head, f"^{base}", f"^{commit}", check=False).stdout.split()
-    return own[0] if own and not missing else ""
+    own_run = git("rev-list", "--no-merges", head, f"^{base}", check=False)
+    if own_run.returncode != 0:
+        return ""
+    own = own_run.stdout.split()
+    if not own:
+        return ""
+    missing_run = git("rev-list", "--no-merges", head, f"^{base}", f"^{commit}", check=False)
+    if missing_run.returncode != 0:
+        return ""
+    missing = missing_run.stdout.split()
+    return own[0] if not missing else ""
 
 
 def gh_json(*args):
@@ -200,9 +208,12 @@ def main():
     # froze its integration; its tip then is not an ancestor of the deployed commit and cannot be listed or anchored.
     base = git("rev-parse", "--verify", "--quiet", f"{a.base}^{{commit}}", check=False).stdout.strip()
     # The "# base:" proof anchor must itself be in the listed history. A criss-cross history can yield several
-    # merge-bases; pick one the log lists, falling back to the first (the hub still verifies containment).
-    candidates = git("merge-base", "--all", commit, a.base, check=False).stdout.split() if base else []
-    anchor = next((s for s in candidates if s in listed), candidates[0] if candidates else base)
+    # merge-bases; pick one the log lists, falling back to the first (the hub still verifies containment). When
+    # commit and --base share no local merge-base (e.g. shallow or unrelated history), omit "# base:" rather than
+    # anchoring an uncontained ref tip.
+    mb_run = git("merge-base", "--all", commit, base, check=False) if base else None
+    candidates = mb_run.stdout.split() if mb_run and mb_run.returncode == 0 else []
+    anchor = next((s for s in candidates if s in listed), candidates[0] if candidates else "")
     named_heads = pr_heads(repo, a.pr, False)
     open_heads = pr_heads(repo, [], not a.no_open_prs)
     all_heads = {**open_heads, **named_heads}

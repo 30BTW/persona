@@ -93,7 +93,11 @@ func (x *Executor) send(ctx context.Context, req collabwire.TurnDispatchRequest)
 		expired := ctx.Err() == nil && errors.Is(waitCtx.Err(), context.DeadlineExceeded)
 		stop()
 		// However the wait ended: a chair whose suggestion was declined leaves the run going.
-		approved, ended := x.engine.endOwnerWait(ctx, permit, since)
+		// Detach cancellation with a bounded timeout so a canceled turn context (shutdown, takeover,
+		// or caller abort) still reclaims the unused approval window from a context-honoring store.
+		endCtx, endCancel := context.WithTimeout(context.WithoutCancel(ctx), cancelTimeout)
+		approved, ended := x.engine.endOwnerWait(endCtx, permit, since)
+		endCancel()
 		if expired {
 			return none, context.DeadlineExceeded
 		}

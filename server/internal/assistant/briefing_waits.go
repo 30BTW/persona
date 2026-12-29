@@ -90,10 +90,7 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 	}
 	showStale := staleTodoEnabled(cfg) && err == nil
 	lists := machineSessions{}
-	reachable := map[string]bool{}
-	for _, d := range s.devices(ctx) {
-		reachable[d.ID] = d.Reachable
-	}
+	reachable := s.machineReachability(ctx)
 	orphanCache := taskapp.NewOrphanSessionCache()
 	for _, t := range todos {
 		if isAskTodo(t.ID) { // Questions have their own rows, including legacy ones with an origin.
@@ -224,7 +221,12 @@ func (s *Service) briefTaskWait(ctx context.Context, t Todo, agents []proto.Sess
 		}
 	}
 	if len(t.Agents) > 0 {
-		if oa, known := s.orphanAgents(ctx, t, now, reachable, orphanCache); known {
+		oa, known := s.orphanAgents(ctx, t, now, reachable, orphanCache)
+		if !known && len(agents) == 0 {
+			base.Kind, base.WaitingOn, base.Since = "status_unknown", "technical", now
+			return base, true
+		}
+		if known {
 			if o, orphan := taskOrphan(t, oa, now); orphan {
 				since := now
 				if old, ok := s.orphanOf(t.ID); ok && !old.Since.IsZero() {

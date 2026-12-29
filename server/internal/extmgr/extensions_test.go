@@ -70,8 +70,8 @@ func TestMain(m *testing.M) {
 		serveTranscriptionExtensionForTest()
 		return
 	}
-	// Wave C2c bridge fixtures: the real transcribeport client in a separate process, and scripted providers
-	// (transcription_bridge_test.go).
+	// Wave C2c bridge fixtures: the wire-format transcription client in a separate process, and scripted
+	// providers (transcription_bridge_test.go).
 	switch os.Getenv("PERSONA_TEST_PLUGIN") {
 	case "c2ctranscript":
 		serveC2CTranscriptForTest()
@@ -81,9 +81,6 @@ func TestMain(m *testing.M) {
 		return
 	case "c2cclosewatch":
 		serveC2CCloseWatchProviderForTest()
-		return
-	case "audioclient":
-		serveAudioClientForTest()
 		return
 	case "quick":
 		serveQuickExtensionForTest()
@@ -421,7 +418,7 @@ func TestExtensionElsewhere(t *testing.T) {
 	h.startExtensions(ctx)
 	status := func() string {
 		for i := 0; i < 100; i++ {
-			if s := h.extensions.list()[0].Status; s != "starting" {
+			if s := h.extensions.listCtx(t.Context())[0].Status; s != "starting" {
 				return s
 			}
 			time.Sleep(20 * time.Millisecond)

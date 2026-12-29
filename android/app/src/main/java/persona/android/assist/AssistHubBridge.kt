@@ -203,7 +203,7 @@ internal class AssistHubBridge(
                     if (key == null || tasks == null) {
                         flowOf(emptyList())
                     } else {
-                        tasks.feeds
+                        tasks.feedsFor(key.sessionId)
                             .map { feeds -> overlayFeedViews(feeds[key.sessionId].orEmpty()) }
                             .distinctUntilChanged()
                             // Pull the conversation's feed and its full card snapshot, as the chat page does on open.

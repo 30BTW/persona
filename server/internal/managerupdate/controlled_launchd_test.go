@@ -5,6 +5,7 @@ package managerupdate
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -677,5 +678,66 @@ func TestManagerAuthorityAndSelectionRespectSchema(t *testing.T) {
 		if _, _, err := selectManagerCutover(ctx, p.Dir, 2, current); err == nil || !strings.Contains(err.Error(), "separate database") {
 			t.Fatalf("admitted a shared database: %v", err)
 		}
+	}
+}
+
+// TestStandaloneManagerPreflightRejectsZstdLessClient verifies that a
+// pg_dump without zstd support blocks the Manager preflight before writers stop
+// and before any backup root or cutover attempt is created.
+func TestStandaloneManagerPreflightRejectsZstdLessClient(t *testing.T) {
+	base := os.Getenv(dbtest.Env)
+	if base == "" {
+		t.Skip("requires a disposable PostgreSQL cluster")
+	}
+	requireManagerDrillClients(t, base)
+	dir := t.TempDir()
+	url := prepareManagerDrillDB(t, base)
+	if err := writeJSON(filepath.Join(dir, "manager.json"), map[string]string{"database_url": url}); err != nil {
+		t.Fatal(err)
+	}
+	active, err := db.Attach(t.Context(), url, db.ManagerSet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer active.Close()
+	image := DevelopmentImage{FromGeneration: 1, SHA256: strings.Repeat("a", 64)}
+	if err := image.preflightStandalone(t.Context(), dir, active); err != nil {
+		t.Fatalf("real client must pass preflight: %v", err)
+	}
+
+	tools := t.TempDir()
+	marker := filepath.Join(tools, "dump-called")
+	pgDump := fmt.Sprintf(`#!/bin/sh
+printf '%%s\n' "$@" > %q
+for arg in "$@"; do
+  case "$arg" in
+    --compress=zstd*) echo "compression algorithm zstd is unsupported" >&2; exit 1 ;;
+  esac
+done
+exit 0
+`, marker)
+	for name, content := range map[string]string{
+		"pg_dump":    pgDump,
+		"pg_restore": "#!/bin/sh\nexit 0\n",
+		"psql":       "#!/bin/sh\nexit 0\n",
+	} {
+		if err := os.WriteFile(filepath.Join(tools, name), []byte(content), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", tools)
+	ok, err := image.PreflightStandalone(t.Context(), dir, active)
+	if ok || err == nil || !strings.Contains(err.Error(), "pg_dump") || !strings.Contains(err.Error(), "zstd") {
+		t.Fatalf("zstd-less pg_dump was admitted: ok=%v err=%v", ok, err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("probe did not invoke pg_dump: %v", err)
+	}
+	root := managerInstallState(dir).BackupRoot()
+	if _, err := os.Stat(root); !os.IsNotExist(err) {
+		t.Fatalf("preflight created the backup root %s: %v", root, err)
+	}
+	if status, err := managerInstallState(dir).Inspect(); err != nil || status.Phase() != upgrade.NoAttempt() {
+		t.Fatalf("preflight opened a cutover attempt: phase=%s err=%v", status.Phase(), err)
 	}
 }

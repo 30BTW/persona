@@ -64,7 +64,11 @@ func TestAllFilteredPagesTruncationNoticeHasNoFakeCount(t *testing.T) {
 				if c.Action != nil {
 					rows++
 				}
-				if c.Type == wire.ComponentEmpty {
+				if uiVersion >= minEmptyUIVersion {
+					if c.Type == wire.ComponentEmpty && c.Title == textsFor(locale).noBookmarks {
+						hasEmpty = true
+					}
+				} else if c.Type == wire.ComponentText && c.Text == textsFor(locale).noBookmarks {
 					hasEmpty = true
 				}
 			}

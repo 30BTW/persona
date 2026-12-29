@@ -872,7 +872,7 @@ func startHarnessWithSeed(t *testing.T, opts harnessOpts, seed func(*harness) (i
 	if err := os.MkdirAll(personaHome, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	fakeexe.WriteMode(t, filepath.Join(binDir, "claude"), signInCLIBody, 0o700)
+	fakeexe.WriteMode(t, filepath.Join(binDir, "claude"), fakeexe.ClaudeToolsReady(signInCLIBody), 0o700)
 	for name, extName := range opts.wrappers {
 		script := "#!/bin/sh\nexport CLAUDE_CONFIG_DIR=\"$HOME/" + extName + "\"\nexec claude \"$@\"\n"
 		fakeexe.WriteMode(t, filepath.Join(binDir, name), script, 0o700)

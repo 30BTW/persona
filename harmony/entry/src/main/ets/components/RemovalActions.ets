@@ -265,20 +265,31 @@ export function confirmAndDeleteAssistantConversation(
   const owner = model;
   const scope = owner.scope();
   const generation = owner.connectionGeneration();
+  const target = new ResourceRow(row.id, title, row.kind);
+  target.machine = row.machine;
+  target.session = row.session;
+  target.manager = row.manager;
+  target.group = row.group;
+  const placement = owner.composerPlacementTarget();
+  const issuedForSelection = owner.target(row) === owner.target();
+  let consumed = false;
   ui.showAlertDialog({
     title: tr('removal_delete_conversation_title'),
     message: tr('removal_delete_conversation_body').replace('{name}', title),
-    primaryButton: { value: tr('cancel'), action: () => {} },
+    primaryButton: { value: tr('cancel'), action: () => { consumed = true; } },
     secondaryButton: {
       value: tr('removal_delete_conversation_action'),
       fontColor: Colors.danger,
       action: () => {
-        if (!owner.owns(generation, scope)) return;
+        if (consumed) return;
+        consumed = true;
+        if (!owner.owns(generation, scope) || row.key() !== target.key() || row.session !== target.session ||
+          (issuedForSelection && owner.composerPlacementTarget() !== placement)) return;
         callbacks?.onBusyChange?.(true);
-        const manager = (row.manager || owner.profile.manager || '').trim();
-        owner.repo().deleteAssistantConversation(convId, row.machine || '', manager).then((res: Record<string, Object>) => {
+        owner.deleteAssistantConversation(target).then((res: Record<string, Object> | undefined) => {
+          if (!res || !owner.owns(generation, scope)) return;
           const parsed = parseConversationDeleteResult(res);
-          if (!owner.owns(generation, scope)) return;
+          if (!parsed.deleted) return;
           Haptics.success();
           toastCenter.success(tr(parsed.alreadyDeleted ? 'conversation_deleted_notice' : 'conversation_deleted_toast'));
           callbacks?.onDeleted?.(convId, parsed.alreadyDeleted);
@@ -286,14 +297,8 @@ export function confirmAndDeleteAssistantConversation(
         }).catch((err: Object) => {
           if (!owner.owns(generation, scope)) return;
           const mapped = mapRemovalError(err, 'conversation');
-          if (mapped.isIdempotentSuccess) {
-            toastCenter.info(tr(mapped.messageKey));
-            callbacks?.onDeleted?.(convId, true);
-            owner.refresh().catch(() => {});
-          } else {
-            Haptics.error();
-            toastCenter.error(tr(mapped.messageKey));
-          }
+          Haptics.error();
+          toastCenter.error(tr(mapped.messageKey));
         }).finally(() => {
           if (owner.owns(generation, scope)) callbacks?.onBusyChange?.(false);
         });

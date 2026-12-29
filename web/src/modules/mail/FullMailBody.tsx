@@ -20,21 +20,22 @@ import { keepHandoffMail } from "../../views/inbox/handoff-content";
 import { StoredMailBody } from "../../views/inbox/StoredMailBody";
 
 export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: () => void }) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const m = item.mail!;
   const uids = m.uids;
   const defaultUid = uids.length ? uids[uids.length - 1] : undefined;
   const [selectedUid, setSelectedUid] = useState<number | null>(null);
-  const [threadKey, setThreadKey] = useState(item.id);
-  if (threadKey !== item.id) {
-    setThreadKey(item.id);
+  const threadScope = `${owner}\u0000${item.id}`;
+  const [threadKey, setThreadKey] = useState(threadScope);
+  if (threadKey !== threadScope) {
+    setThreadKey(threadScope);
     setSelectedUid(null);
   }
   const uid = selectedUid !== null && uids.includes(selectedUid) ? selectedUid : defaultUid;
   const uidIndex = uid !== undefined ? uids.indexOf(uid) : -1;
   const mailbox = m.mailbox || "INBOX";
   const manager = useItemManager();
-  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
-  const msgKey = uid !== undefined ? `${m.account_id}\u0000${mailbox}\u0000${uid}\u0000${manager ?? ""}` : "";
+  const msgKey = uid !== undefined ? `${owner}\u0000${m.account_id}\u0000${mailbox}\u0000${uid}\u0000${manager ?? ""}` : "";
   const [loaded, setLoaded] = useState<{ key: string; msg: MailMessage } | null>(null);
   const [fetchError, setFetchError] = useState<{ key: string; text: string } | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
@@ -64,16 +65,32 @@ export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: (
   }, []);
 
   useEffect(() => {
+    markingSeenRef.current.clear();
+    markedSeenRef.current.clear();
+    setMarkingSeenKeys({});
+    setMarkedSeenKeys({});
+    setLoaded(null);
+    setFetchError(null);
+    setTranslation(null);
+    setTranslatingKey(null);
+    setTranslateError(null);
+    setPreferPlainByKey({});
+    setShowOriginalByKey({});
+    setReplying((current) => (current?.owner === owner ? current : null));
+  }, [owner]);
+
+  useEffect(() => {
     if (uid === undefined || !path) return;
     let live = true;
     let releaseBody: (() => void) | undefined;
     const abort = new AbortController();
     const requestKey = msgKey;
+    const requestOwner = owner;
     const isLatest = uid === defaultUid;
     setFetchError((prev) => (prev?.key === requestKey ? null : prev));
     api<{ message: MailMessage }>(`${path}?mailbox=${enc(mailbox)}`, { headers: itemHeaders(manager), signal: abort.signal })
       .then((r) => {
-        if (!live) return;
+        if (!live || credentialOwner() !== requestOwner) return;
         setLoaded({ key: requestKey, msg: r.message });
         if (typeof r.message?.seen === "boolean") {
           if (r.message.seen) markedSeenRef.current.add(requestKey);
@@ -83,14 +100,14 @@ export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: (
         // Only register the newest thread UID for AI handoff (handoff-content indexes by item.mail.uids.at(-1)).
         if (r.message && isLatest) releaseBody = keepHandoffMail(item, r.message);
       })
-      .catch((e) => { if (live && !isAbort(e)) setFetchError({ key: requestKey, text: errorText(e) }); });
+      .catch((e) => { if (live && !isAbort(e) && credentialOwner() === requestOwner) setFetchError({ key: requestKey, text: errorText(e) }); });
     return () => {
       live = false;
       releaseBody?.();
       abort.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [msgKey, path, mailbox, manager, reloadTick]);
+  }, [msgKey, path, mailbox, manager, owner, reloadTick]);
 
   // Settings › Translation: a mail in another language than the target is asked of the hub once it is here.
   const wants = translatesMail(prefs);
@@ -98,25 +115,22 @@ export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: (
   useEffect(() => {
     if (!msg || !wants || uid === undefined) return;
     const requestKey = translationKey;
+    const requestOwner = owner;
     const body = msg.text?.trim() ? msg.text : strippedHTML(msg.html ?? "");
     if (!isForeignCached(`${msg.subject ?? ""}\n${body}`, prefs.target)) return;
     let live = true;
     setTranslatingKey(requestKey);
     setTranslateError((prev) => (prev?.key === requestKey ? null : prev));
     translateMail(m.account_id, uid, mailbox, prefs.target, manager)
-      .then((tr) => { if (live) setTranslation({ key: requestKey, value: tr }); })
+      .then((tr) => { if (live && credentialOwner() === requestOwner) setTranslation({ key: requestKey, value: tr }); })
       // Translation switched off for this assistant: the original, as with Auto-translate off here.
-      .catch((e) => { if (live && !(e instanceof ApiError && e.code === TRANSLATION_OFF)) setTranslateError({ key: requestKey, text: errorText(e) }); })
-      .finally(() => { if (live) setTranslatingKey((cur) => (cur === requestKey ? null : cur)); });
+      .catch((e) => { if (live && credentialOwner() === requestOwner && !(e instanceof ApiError && e.code === TRANSLATION_OFF)) setTranslateError({ key: requestKey, text: errorText(e) }); })
+      .finally(() => { if (live && credentialOwner() === requestOwner) setTranslatingKey((cur) => (cur === requestKey ? null : cur)); });
     return () => {
       live = false;
       setTranslatingKey((cur) => (cur === requestKey ? null : cur));
     };
-  }, [msg, wants, prefs.target, m.account_id, uid, mailbox, manager, translationKey]);
-
-  useEffect(() => {
-    setReplying((current) => (current?.owner === owner ? current : null));
-  }, [owner]);
+  }, [msg, wants, prefs.target, m.account_id, uid, mailbox, manager, owner, translationKey]);
 
   const replyItem = itemKey({ id: item.id, manager: item.manager || defaultManager() });
   const dialog = replying?.owner === owner && replying.item === replyItem && (
@@ -210,21 +224,23 @@ export function FullMailBody({ item, onLatest }: { item: InboxItem; onLatest?: (
   const markRead = async () => {
     const targetKey = msgKey;
     const targetUid = uid;
-    if (!targetKey || targetUid === undefined || markingSeenRef.current.has(targetKey) || markedSeenRef.current.has(targetKey)) return;
+    const requestOwner = owner;
+    if (!targetKey || targetUid === undefined || credentialOwner() !== requestOwner || markingSeenRef.current.has(targetKey) || markedSeenRef.current.has(targetKey)) return;
     markingSeenRef.current.add(targetKey);
     setMarkingSeenKeys((prev) => (prev[targetKey] ? prev : { ...prev, [targetKey]: true }));
     try {
       await setMailSeen(m.account_id, targetUid, mailbox, true, manager);
+      if (credentialOwner() !== requestOwner) return;
       markedSeenRef.current.add(targetKey);
       if (!mountedRef.current) return;
       setMarkedSeenKeys((prev) => ({ ...prev, [targetKey]: true }));
       toast(t("inbox-inboxbodies.marked_read"), "ok");
     } catch (e) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || credentialOwner() !== requestOwner) return;
       toast(t("inbox-inboxbodies.mark_read_failed", { error: errorText(e) }), "error");
     } finally {
       markingSeenRef.current.delete(targetKey);
-      if (mountedRef.current) {
+      if (mountedRef.current && credentialOwner() === requestOwner) {
         setMarkingSeenKeys((prev) => {
           if (!prev[targetKey]) return prev;
           const next = { ...prev };

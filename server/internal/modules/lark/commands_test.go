@@ -2,9 +2,14 @@ package lark
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -118,5 +123,65 @@ func TestAgentRowMarkdown(t *testing.T) {
 	row = agentRowMarkdown(i18n.ZhHans, "登录", "修登录的测试", "box", sess, 70)
 	if row != "<text_tag color='blue'>工作中</text_tag> **登录** · box\n修登录的测试\n<font color='grey'>在跑测试</font>" {
 		t.Fatalf("agent row with a secondary name %q", row)
+	}
+}
+
+// The bot's own words where a command cannot do its work: a chat that is off, a conversation that is gone. /status still
+// draws its card for the latter.
+func TestBotCommandRefusals(t *testing.T) {
+	f, posts := feishuHub("ou_a", time.Unix(100, 0))
+	s := newTestService(t, f)
+	s.ch().resolve = func(assistantwire.ChatTarget) (assistantwire.ChatResolved, error) {
+		return assistantwire.ChatResolved{}, errors.New("closed")
+	}
+	var note struct{ Text string }
+	f.answerApp(AppFeishu, FeishuText, func(raw json.RawMessage) (any, error) { return map[string]any{}, json.Unmarshal(raw, &note) })
+	l := s.chat().botLang(t.Context())
+	for _, c := range []struct {
+		f         FeishuFeatures
+		text, key string
+	}{
+		{FeishuFeatures{Agents: true}, "/modellist", "main_off"},
+		{FeishuFeatures{Agents: true}, "/modelchange m1", "main_off"},
+		{FeishuFeatures{Agents: true}, "/new --task", "main_off"},
+		{FeishuFeatures{Main: true}, "/modellist", "model_unavailable"},
+		{FeishuFeatures{Main: true}, "/stop", "nothing_running"},
+		{FeishuFeatures{Main: true}, "/main", "now_to_main"},
+		{FeishuFeatures{Main: true}, "/new", "next_is_new"},
+	} {
+		note.Text = ""
+		if handled, _ := s.chat().botCommand(t.Context(), c.f, "om", c.text, "", ""); !handled || note.Text != i18n.T(l, "assistant-feishu_cards."+c.key) {
+			t.Errorf("%s: handled=%v note=%q", c.text, handled, note.Text)
+		}
+	}
+	if len(*posts) != 0 {
+		t.Fatalf("cards: %v", *posts)
+	}
+	s.chat().botCommand(t.Context(), FeishuFeatures{Main: true}, "om", "/status", "", "")
+	if len(*posts) != 1 || !strings.Contains((*posts)[0]["fallback"].(string), i18n.T(l, "assistant-feishu.not_found")) {
+		t.Fatalf("/status of a conversation that is gone: %v", *posts)
+	}
+}
+
+// The bot's form has the agent's first turn answered once, under the card that says it started. The typed command only
+// opens the form.
+func TestStartFormFollowsTheTurnOnce(t *testing.T) {
+	f, _ := feishuHub("ou_a", time.Unix(100, 0))
+	s := newTestService(t, f)
+	s.ch().devices = []assistantwire.Device{{ID: "box", Name: "Box", Online: true}}
+	s.ch().agent = proto.Session{SessionID: "agent01", MachineID: "box"}
+	runs := func() []*channel.Run { s.chans.mu.Lock(); defer s.chans.mu.Unlock(); return s.chans.st.Runs }
+	if handled, _ := s.chat().botCommand(t.Context(), FeishuFeatures{Agents: true}, "om", "/start fix it", "", ""); !handled || len(runs()) != 0 {
+		t.Fatalf("/start: handled=%v, waits for %d turns", handled, len(runs()))
+	}
+	if err := s.chat().botStartAgent("box", "/work", "fix it", ""); err != nil {
+		t.Fatal(err)
+	}
+	got := runs()
+	if len(got) != 1 {
+		t.Fatalf("waits for %d turns", len(got))
+	}
+	if r := got[0]; r.ID != "fb_om_card" || r.Channel != channel.Feishu || r.ReplyTo != "om_card" || r.MachineID != "box" || r.SessionID != "agent01" || r.TargetKind != targetAgent {
+		t.Fatalf("run %+v", r)
 	}
 }

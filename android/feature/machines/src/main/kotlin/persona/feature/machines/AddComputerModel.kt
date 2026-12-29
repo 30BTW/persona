@@ -141,6 +141,7 @@ internal fun pendingToConfirm(machines: List<Machine>, preferred: String?): Mach
 @StringRes
 internal fun machineErrorText(code: String?): Int? = when (code) {
     "node_service_down" -> R.string.machines_onb_code_node_service_down
+    "timeout" -> R.string.machines_offline_timeout
     "link_offline" -> R.string.machines_onb_code_link_offline
     "never_connected" -> R.string.machines_onb_code_never_connected
     "node_outdated" -> R.string.machines_onb_code_node_outdated

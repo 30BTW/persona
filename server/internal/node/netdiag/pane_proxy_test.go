@@ -3,6 +3,8 @@
 package netdiag
 
 import (
+	"github.com/nwverse/persona/server/internal/netproxy"
+
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +41,7 @@ printf '%s\n' "$*" "$HTTP_PROXY" "$https_proxy" "$NO_PROXY" "$no_proxy" "$HERDR_
 				t.Fatal("node proxy in a terminal start script")
 			}
 			for _, tc := range []struct{ setup, want string }{
-				{"", "--mode plan\n" + proxy + "\n" + proxy + "\nupper,lower," + LoopbackNoProxy + ",example.test\nupper,lower," + LoopbackNoProxy + ",example.test\nagy"},
+				{"", "--mode plan\n" + proxy + "\n" + proxy + "\nupper,lower," + netproxy.LoopbackNoProxy + ",example.test\nupper,lower," + netproxy.LoopbackNoProxy + ",example.test\nagy"},
 				{"export https_proxy=explicit", "--mode plan\n\nexplicit\nupper\nlower\nagy"},
 				{"export ALL_PROXY=''", "--mode plan\n\n\nupper\nlower\nagy"},
 				{"agy() { printf 'wrapper %s %s\\n' \"$*\" \"${HTTP_PROXY-unset}\"; }", "wrapper --mode plan unset"},
