@@ -349,8 +349,25 @@ func TestWeeklyWindowPropertiesAcrossZonesAndDST(t *testing.T) {
 	}
 }
 
+func findFallbackEnd(loc *time.Location, year int) (time.Time, bool) {
+	t := time.Date(year, time.January, 1, 0, 0, 0, 0, loc)
+	for range 366 {
+		_, end := t.ZoneBounds()
+		if end.IsZero() || end.Year() > year {
+			return time.Time{}, false
+		}
+		_, beforeOff := end.Add(-time.Second).In(loc).Zone()
+		_, afterOff := end.In(loc).Zone()
+		if beforeOff > afterOff {
+			return end.In(loc), true
+		}
+		t = end.Add(time.Hour)
+	}
+	return time.Time{}, false
+}
+
 func TestScheduleDSTAndWindowEndProperties(t *testing.T) {
-	const seeds = 20
+	const seeds = 30
 	midnightZones := []string{"America/Havana", "America/Santiago", "Asia/Beirut", "Africa/Cairo", "Atlantic/Azores"}
 	nonMidnightGapZones := []struct {
 		zone    string
@@ -361,28 +378,30 @@ func TestScheduleDSTAndWindowEndProperties(t *testing.T) {
 		{"Australia/Lord_Howe", 2*60 + 15},
 		{"Pacific/Auckland", 2*60 + 45},
 	}
-	var midnightEnds, nonMidnightGaps, noiseFiltered int
+	fallbackZones := []string{"America/New_York", "Europe/Berlin", "America/Santiago", "America/Havana", "Australia/Lord_Howe"}
+	var midnightEnds, nonMidnightGaps, fallbackRepeated, noiseFiltered int
 	for seed := range seeds {
 		r := rand.New(rand.NewPCG(uint64(6101+seed), uint64(3301+seed)))
 		var loc *time.Location
 		var end time.Time
-		if seed%2 == 0 {
+		switch seed % 3 {
+		case 0:
 			var err error
-			loc, err = time.LoadLocation(midnightZones[(seed/2)%len(midnightZones)])
+			loc, err = time.LoadLocation(midnightZones[(seed/3)%len(midnightZones)])
 			must(t, err)
 			gap, ok := findMidnightGap(loc, 2024+seed%5)
 			if !ok {
 				t.Fatalf("seed %d: no midnight gap in %s", seed, loc)
 			}
-			weekday := (int(gap.Weekday()) + 6)%7 + 1
+			weekday := (int(gap.Weekday())+6)%7 + 1
 			probe := dayStart(gap.Year(), gap.Month(), gap.Day(), loc).Add(10 * time.Minute)
 			end = dueIn(probe, loc, weekday, 0)
 			if end.In(loc).Day() != gap.Day() || end.In(loc).Hour() != 1 {
 				t.Fatalf("seed %d %s: dueIn midnight gap = %s", seed, loc, end.Format(time.RFC3339))
 			}
 			midnightEnds++
-		} else {
-			spec := nonMidnightGapZones[(seed/2)%len(nonMidnightGapZones)]
+		case 1:
+			spec := nonMidnightGapZones[(seed/3)%len(nonMidnightGapZones)]
 			var err error
 			loc, err = time.LoadLocation(spec.zone)
 			must(t, err)
@@ -390,29 +409,45 @@ func TestScheduleDSTAndWindowEndProperties(t *testing.T) {
 			if !ok {
 				t.Fatalf("seed %d: no offset change in %s", seed, loc)
 			}
-			weekday := (int(change.Weekday()) + 6)%7 + 1
+			weekday := (int(change.Weekday())+6)%7 + 1
 			end = dueIn(change, loc, weekday, spec.minutes)
 			if end.In(loc).Day() != change.Day() || end.In(loc).Hour()*60+end.In(loc).Minute() < spec.minutes {
 				t.Fatalf("seed %d %s: dueIn fired before scheduled minute: %s", seed, loc, end.Format(time.RFC3339))
 			}
 			nonMidnightGaps++
+		default:
+			var err error
+			loc, err = time.LoadLocation(fallbackZones[(seed/3)%len(fallbackZones)])
+			must(t, err)
+			fb, ok := findFallbackEnd(loc, 2024+seed%5)
+			if !ok {
+				t.Fatalf("seed %d: no fallback transition in %s", seed, loc)
+			}
+			end = fb
+			fallbackRepeated++
 		}
 		from, to, id, _ := windowAt(end, loc)
-		lastDay := civilDate(to.Add(-time.Nanosecond).In(loc))
+		lastInstant := to.Add(-time.Nanosecond).In(loc)
+		lastDay := civilDate(lastInstant)
 		cutoff := to.In(loc).Hour()*60 + to.In(loc).Minute()
-		if cutoff == 0 || civilDate(to.In(loc)).After(lastDay) {
+		if civilDate(to.In(loc)).After(lastDay) {
 			cutoff = 1440
 		}
+		_, _, firstHour, lastHour, _, _ := activityWindowBounds(loc, from, to)
 		var msgs []wire.ActivityHour
 		expectedTotal := 0
 		for day := range windowDays {
 			date := civilDate(from.In(loc)).AddDate(0, 0, day)
 			hour := 1 + r.IntN(22)
-			if day == windowDays-1 && hour*60 >= cutoff {
-				hour = 0
+			if day == windowDays-1 {
+				if seed%3 == 2 {
+					hour = lastHour // explicitly exercise the repeated fall-back hour
+				} else if hour > lastHour {
+					hour = 0
+				}
 			}
-			if day == 0 && hour < from.In(loc).Hour() {
-				hour = from.In(loc).Hour()
+			if day == 0 && hour < firstHour {
+				hour = firstHour
 			}
 			count := 1 + r.IntN(4)
 			msgs = append(msgs, wire.ActivityHour{Date: date.Format(time.DateOnly), Hour: hour, Count: count})
@@ -420,7 +455,7 @@ func TestScheduleDSTAndWindowEndProperties(t *testing.T) {
 		}
 		// Inject out-of-window noise; pagesOf must keep summary/sources/rhythm consistent and filterWindowMessages must detect it.
 		msgs = append(msgs, wire.ActivityHour{Date: lastDay.AddDate(0, 0, 2).Format(time.DateOnly), Hour: 10, Count: 9})
-		if postHour := (cutoff + 59) / 60; postHour < 24 {
+		if postHour := lastHour + 1; postHour < 24 {
 			msgs = append(msgs, wire.ActivityHour{Date: lastDay.Format(time.DateOnly), Hour: postHour, Count: 7})
 		}
 		kept, outOfWindow := filterWindowMessages(loc, from, to, msgs)
@@ -451,7 +486,7 @@ func TestScheduleDSTAndWindowEndProperties(t *testing.T) {
 			t.Fatalf("seed %d: weekOf drifted across zones for %s", seed, rev.ID)
 		}
 	}
-	if midnightEnds < 8 || nonMidnightGaps < 8 || noiseFiltered != seeds {
-		t.Fatalf("insufficient coverage: midnightEnds=%d nonMidnightGaps=%d noiseFiltered=%d", midnightEnds, nonMidnightGaps, noiseFiltered)
+	if midnightEnds < 8 || nonMidnightGaps < 8 || fallbackRepeated < 8 || noiseFiltered != seeds {
+		t.Fatalf("insufficient coverage: midnightEnds=%d nonMidnightGaps=%d fallbackRepeated=%d noiseFiltered=%d", midnightEnds, nonMidnightGaps, fallbackRepeated, noiseFiltered)
 	}
 }

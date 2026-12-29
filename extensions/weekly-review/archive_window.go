@@ -76,6 +76,8 @@ func civilDate(at time.Time) time.Time {
 // A midnight spring-forward gap starts the civil day at 01:00 local instead
 // of 00:00, so the first instant may be 01:00, and a week ending at that
 // spring-forward transition closes the preceding civil day at cutoff 1440.
+// Conversely, a week ending at the repeated 00:00 of a midnight fall-back
+// closes the first hour of that seventh civil day with cutoff 0.
 func savedWindow(data reviewData) (weekWindow, bool) {
 	from, fromErr := time.Parse(time.RFC3339, data.From)
 	to, toErr := time.Parse(time.RFC3339, data.To)
@@ -86,15 +88,17 @@ func savedWindow(data reviewData) (weekWindow, bool) {
 	first := civilDate(from)
 	last := civilDate(to.Add(-time.Nanosecond))
 	cutoff := to.Hour()*60 + to.Minute()
+	_, fromOffset := from.Zone()
+	_, toOffset := to.Zone()
 	if cutoff == 0 {
-		cutoff = 1440
-	} else if from.Hour() == 0 && to.Hour() == 1 && to.Minute() == 0 && first.AddDate(0, 0, windowDays).Equal(last) {
-		_, fromOffset := from.Zone()
-		_, toOffset := to.Zone()
-		if toOffset-fromOffset == 3600 {
-			last = last.AddDate(0, 0, -1)
+		if from.Hour() == 0 && first.AddDate(0, 0, windowDays-2).Equal(last) && fromOffset-toOffset == 3600 {
+			last = civilDate(to)
+		} else {
 			cutoff = 1440
 		}
+	} else if from.Hour() == 0 && to.Hour() == 1 && to.Minute() == 0 && first.AddDate(0, 0, windowDays).Equal(last) && toOffset-fromOffset == 3600 {
+		last = last.AddDate(0, 0, -1)
+		cutoff = 1440
 	}
 	if !first.AddDate(0, 0, windowDays-1).Equal(last) || isoWeek(last) != data.ID {
 		return weekWindow{}, false

@@ -78,7 +78,7 @@ func preparedWindow(data reviewData, loc *time.Location) (from, to time.Time, mo
 	first := civilDate(expectedFrom.In(loc))
 	last := civilDate(expectedTo.Add(-time.Nanosecond).In(loc))
 	cutoff := expectedTo.In(loc).Hour()*60 + expectedTo.In(loc).Minute()
-	if cutoff == 0 || civilDate(expectedTo.In(loc)).After(last) {
+	if civilDate(expectedTo.In(loc)).After(last) {
 		cutoff = 1440
 	}
 	if expectedFrom.Equal(from) && first.Equal(stored.first) && last.Equal(stored.last) && cutoff == stored.cutoff {

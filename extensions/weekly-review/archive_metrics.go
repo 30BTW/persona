@@ -281,6 +281,14 @@ func rhythmOf(days []reviewDay, w weekWindow, total int) (active, weekend int, p
 	if len(days) != windowDays {
 		return
 	}
+	limitSeconds := w.cutoff * 60
+	if w.cutoff < 1440 {
+		_, fromOffset := w.from.Zone()
+		_, toOffset := w.to.Zone()
+		if delta := fromOffset - toOffset; delta > 0 && delta <= 2*3600 {
+			limitSeconds += delta
+		}
+	}
 	var byHour [24]int
 	observedTotal := 0
 	for i, day := range days {
@@ -293,7 +301,7 @@ func rhythmOf(days []reviewDay, w weekWindow, total int) (active, weekend int, p
 			if count < 0 || count > total-observedTotal {
 				return
 			}
-			if i == windowDays-1 && hour*60 >= w.cutoff && count > 0 {
+			if i == windowDays-1 && hour*3600 >= limitSeconds && count > 0 {
 				return
 			}
 			byHour[hour] += count

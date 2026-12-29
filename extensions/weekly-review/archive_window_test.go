@@ -114,7 +114,7 @@ func TestMidnightDSTWindowEndsRemainPreparableAndArchivable(t *testing.T) {
 					}
 					checked++
 					// Confirm dueIn for midnight on this weekday lands on ds.
-					weekday := (int(civil.Weekday()) + 6)%7 + 1
+					weekday := (int(civil.Weekday())+6)%7 + 1
 					due := dueIn(ds.Add(5*time.Minute), loc, weekday, 0)
 					if !due.Equal(ds) {
 						t.Fatalf("%s %04d-%02d-%02d: dueIn=%s want %s", name, year, month, day, due.Format(time.RFC3339), ds.Format(time.RFC3339))
@@ -181,7 +181,11 @@ func TestSavedWindowRejectsInvalidMidnightDSTEndShapes(t *testing.T) {
 		want     bool
 	}{
 		{"valid havana midnight dst end", weekID("2026-W10"), "2026-03-01T00:00:00-05:00", "2026-03-08T01:00:00-04:00", true},
+		{"valid havana midnight fallback end", weekID("2026-W44"), "2026-10-26T00:00:00-04:00", "2026-11-01T00:00:00-05:00", true},
 		{"same offset 7d+1h is 8 days", weekID("2026-W10"), "2026-03-01T00:00:00Z", "2026-03-08T01:00:00Z", false},
+		{"same offset 6d midnight is 6 days", weekID("2026-W44"), "2026-10-26T00:00:00-05:00", "2026-11-01T00:00:00-05:00", false},
+		{"wrong direction 6d midnight", weekID("2026-W44"), "2026-10-26T00:00:00-05:00", "2026-11-01T00:00:00-04:00", false},
+		{"from 01:00 with 6d midnight fallback", weekID("2026-W44"), "2026-10-26T01:00:00-04:00", "2026-11-01T00:00:00-05:00", false},
 		{"offset jumped wrong direction", weekID("2026-W10"), "2026-03-01T00:00:00-04:00", "2026-03-08T01:00:00-05:00", false},
 		{"arbitrary offset jump +8h", weekID("2026-W10"), "2026-03-01T00:00:00-05:00", "2026-03-08T01:00:00+03:00", false},
 		{"both ends at 01:00", weekID("2026-W10"), "2026-03-01T01:00:00-05:00", "2026-03-08T01:00:00-04:00", false},

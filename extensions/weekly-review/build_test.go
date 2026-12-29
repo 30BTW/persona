@@ -487,3 +487,106 @@ func TestActivityHoursWindowConsistencyAndOutOfWindowRejection(test *testing.T) 
 		})
 	}
 }
+
+func TestRepeatedFallbackDSTHourPreservedInBuildGatherAndArchive(t *testing.T) {
+	cases := []struct {
+		name           string
+		zone           string
+		firstInstant   func(*time.Location) time.Time
+		repeatedHour   int
+		postCutoffHour int
+	}{
+		{
+			name: "America/New_York second 01:00",
+			zone: "America/New_York",
+			// 2026-11-01T01:00:00-04:00 (05:00Z) + 1h = 2026-11-01T01:00:00-05:00 (06:00Z).
+			firstInstant:   func(loc *time.Location) time.Time { return time.Date(2026, 11, 1, 6, 0, 0, 0, time.UTC).In(loc) },
+			repeatedHour:   1,
+			postCutoffHour: 2,
+		},
+		{
+			name: "America/Santiago second 23:00",
+			zone: "America/Santiago",
+			// 2026-04-04T23:00:00-03:00 (2026-04-05T02:00Z) + 1h = 2026-04-04T23:00:00-04:00 (2026-04-05T03:00Z).
+			firstInstant:   func(loc *time.Location) time.Time { return time.Date(2026, 4, 5, 3, 0, 0, 0, time.UTC).In(loc) },
+			repeatedHour:   23,
+			postCutoffHour: -1,
+		},
+		{
+			name: "America/Havana second 00:00",
+			zone: "America/Havana",
+			// 2026-11-01T00:00:00-04:00 (04:00Z) + 1h = 2026-11-01T00:00:00-05:00 (05:00Z).
+			firstInstant:   func(loc *time.Location) time.Time { return time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(loc) },
+			repeatedHour:   0,
+			postCutoffHour: 1,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			must(t, err)
+			end := tc.firstInstant(loc)
+			from, to, id, _ := windowAt(end, loc)
+			lastDate := to.Add(-time.Nanosecond).In(loc).Format(time.DateOnly)
+			validHours := []wire.ActivityHour{
+				{Date: from.In(loc).Format(time.DateOnly), Hour: 9, Count: 3},
+				{Date: lastDate, Hour: tc.repeatedHour, Count: 5},
+			}
+
+			// filterWindowMessages and gather must accept the repeated first occurrence as in-window.
+			kept, outOfWindow := filterWindowMessages(loc, from, to, validHours)
+			if outOfWindow || messageCount(kept) != 8 {
+				t.Fatalf("filterWindowMessages dropped repeated DST hour: out=%v kept=%+v", outOfWindow, kept)
+			}
+
+			fixture := testService(t, end)
+			answer(fixture.host, "activity.read", func(query wire.ActivityReadParams) (wire.ActivityReadResult, error) {
+				res := activityResult(query)
+				res.Hours = validHours
+				return res, nil
+			})
+			got := fixture.gather(t.Context(), reviewSettingsSources{Assistant: true}, from, to)
+			if got.messagesErr != nil || messageCount(got.messages) != 8 {
+				t.Fatalf("gather rejected repeated DST hour: err=%v hours=%+v", got.messagesErr, got.messages)
+			}
+
+			// Built review must stay consistent through preparedWindow, savedWindow, and extractPoint.
+			pages, sources := pagesOf("en", loc, from, to, got)
+			rev := reviewData{
+				ID: id, State: reviewStateReady, Version: 1,
+				From: stamp(from, loc), To: stamp(to, loc),
+				Title: "Week", UpdatedAt: stamp(to, loc),
+				Pages: pages, Sources: sources,
+			}
+			pFrom, pTo, moved, pOK := preparedWindow(rev, loc)
+			if !pOK || moved || !pFrom.Equal(from) || !pTo.Equal(to) {
+				t.Fatalf("preparedWindow failed: ok=%v moved=%v from=%s to=%s", pOK, moved, pFrom, pTo)
+			}
+			point := extractPoint(rev)
+			if point.state != "ready" || point.value(ownerMessages) != observed(8) || point.value(activeDays) != observed(2) || point.hours == nil {
+				t.Fatalf("extractPoint failed for repeated DST hour: state=%s msgs=%v active=%v hours=%v", point.state, point.value(ownerMessages), point.value(activeDays), point.hours != nil)
+			}
+			if point.hours[windowDays-1][tc.repeatedHour] != 5 {
+				t.Fatalf("missing repeated DST hour count in archive grid: %+v", point.hours[windowDays-1])
+			}
+
+			// Post-cutoff hour on the same final day must still be rejected.
+			if tc.postCutoffHour >= 0 {
+				bad := append(append([]wire.ActivityHour(nil), validHours...), wire.ActivityHour{Date: lastDate, Hour: tc.postCutoffHour, Count: 1})
+				if _, badOut := filterWindowMessages(loc, from, to, bad); !badOut {
+					t.Fatalf("expected post-cutoff hour %d to be flagged out-of-window", tc.postCutoffHour)
+				}
+			}
+		})
+	}
+
+	// First occurrence of the fall-back hour (before the clock turns back) still excludes Hour=1.
+	ny, err := time.LoadLocation("America/New_York")
+	must(t, err)
+	firstOne := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC).In(ny) // 01:00-04:00 (EDT)
+	from, to, _, _ := windowAt(firstOne, ny)
+	if _, out := filterWindowMessages(ny, from, to, []wire.ActivityHour{{Date: "2026-11-01", Hour: 1, Count: 1}}); !out {
+		t.Fatal("first 01:00-04:00 boundary should still reject Hour=1")
+	}
+}
