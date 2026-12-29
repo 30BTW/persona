@@ -48,12 +48,32 @@ func (p SavedPrerequisites) Of(ctx context.Context, st interface {
 	return st.ListTodoBlockersByTodo(ctx, piece)
 }
 
+func inAfter(edge db.TodoBlockerRow) bool {
+	return edge.LegacyAfter && edge.State != db.TodoBlockerStateCancelled
+}
+
+// IndexPrerequisites keeps active waits for display and the prerequisites PATCH
+// replaces in database order. Satisfied prerequisites remain editable.
+func IndexPrerequisites(rows []db.TodoBlockerRow) (active map[string][]db.TodoBlockerRow, after map[string][]string) {
+	active = make(map[string][]db.TodoBlockerRow)
+	after = make(map[string][]string)
+	for _, edge := range rows {
+		if edge.State == db.TodoBlockerStateActive {
+			active[edge.TodoID] = append(active[edge.TodoID], edge)
+		}
+		if inAfter(edge) {
+			after[edge.TodoID] = append(after[edge.TodoID], edge.TargetRef)
+		}
+	}
+	return active, after
+}
+
 // ReviewedPrerequisites are the to-dos that rows say to wait for in the older way (after), but for the cancelled ones. A
 // saved approval still requires the prerequisites that were reviewed with it (after): changed has the first of them that
 // rows no longer name, nil for none. Edits invalidate that approval without rebuilding a row from the plan.
 func ReviewedPrerequisites(after []string, rows []db.TodoBlockerRow) (ids, changed []string) {
 	for _, edge := range rows {
-		if edge.LegacyAfter && edge.State != db.TodoBlockerStateCancelled {
+		if inAfter(edge) {
 			ids = append(ids, edge.TargetRef)
 		}
 	}

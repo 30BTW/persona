@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -94,6 +95,7 @@ type runsStore struct {
 	workspaceReadStore
 	during   *buildHook
 	building atomic.Bool
+	versions atomic.Int32
 }
 
 func (s *runsStore) ListTodoStateChanges(ctx context.Context, ids []string, known map[string]string) (map[string]db.TodoStateRow, map[string]string, error) {
@@ -104,6 +106,7 @@ func (s *runsStore) ListTodoStateChanges(ctx context.Context, ids []string, know
 
 // TodoListSourceVersion is read once more after a build, before its list is kept.
 func (s *runsStore) TodoListSourceVersion(ctx context.Context) (string, error) {
+	s.versions.Add(1)
 	if s.building.Swap(false) {
 		s.during.at("the list is built")
 	}
@@ -223,6 +226,92 @@ func (r *runsReader) refresh() string {
 		return r.store.builds.Load() - before
 	}
 	return fmt.Sprintf("%d+%d", built(openTasksRead), built(closedTasksRead))
+}
+
+func TestTaskListPlanningEarly304(t *testing.T) {
+	withRuns(t, func(r *runsReader) {
+		t := r.t
+		const plain, planned = "/api/v1/tasks", "/api/v1/tasks?include=planning"
+		read := func(path, tag string, status int) *httptest.ResponseRecorder {
+			t.Helper()
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set(w.RoleHeader, "full")
+			if tag != "" {
+				req.Header.Set("If-None-Match", tag)
+			}
+			res := httptest.NewRecorder()
+			before := r.store.versions.Load()
+			r.svc.ServeHTTP(res, req)
+			reads := r.store.versions.Load() - before
+			got := res.Header().Get("ETag")
+			if res.Code != status || got == "" {
+				t.Fatalf("%s: status %d, tag %q, want %d: %.250s", path, res.Code, got, status, res.Body)
+			}
+			if status == http.StatusNotModified {
+				// Only the early validator reads the store version once. A snapshot lookup reads it again.
+				if got != tag || res.Body.Len() != 0 || reads != 1 {
+					t.Fatalf("early 304: tag %q, body %d bytes, %d version reads", got, res.Body.Len(), reads)
+				}
+			} else if got == tag || got != w.TaskListETag(res.Body.Bytes()) {
+				t.Fatalf("%s: expected a fresh ETag for the body, got %q", path, got)
+			}
+			t.Logf("%s: %d, store version reads %d", path, res.Code, reads)
+			return res
+		}
+		var tag string
+		planning := func() *w.TaskPlanning {
+			t.Helper()
+			res := read(planned, tag, http.StatusOK)
+			tag = res.Header().Get("ETag")
+			read(planned, tag, http.StatusNotModified)
+			var list w.TaskList
+			if err := json.Unmarshal(res.Body.Bytes(), &list); err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range list.Tasks {
+				if row.ID == "todo_003" && row.Planning != nil {
+					return row.Planning
+				}
+			}
+			t.Fatal("missing planning for the task linked to run_1")
+			return nil
+		}
+		p := planning()
+		if len(p.After) != 0 || p.Notes == "Revised notes" || len(p.Agents) != 1 || p.Agents[0].Title != "Agent run_1" {
+			t.Fatalf("unexpected initial planning: %+v", p)
+		}
+		ordinary := read(plain, "", http.StatusOK).Header().Get("ETag")
+		if read(planned, ordinary, http.StatusOK).Header().Get("ETag") != tag ||
+			read(plain, tag, http.StatusOK).Header().Get("ETag") != ordinary {
+			t.Fatal("ordinary and planning requests did not keep their own validators")
+		}
+
+		patch := func(body string) {
+			t.Helper()
+			if res := r.do(http.MethodPatch, "/api/v1/tasks/todo_003", body, "full"); res.Code != http.StatusOK {
+				t.Fatalf("patch %s: %d %s", body, res.Code, res.Body)
+			}
+			synctest.Wait()
+		}
+		patch(`{"notes":"Revised notes"}`)
+		if p = planning(); p.Notes != "Revised notes" {
+			t.Fatalf("stale notes: %q", p.Notes)
+		}
+		patch(`{"after":["todo_004"]}`)
+		if p = planning(); !slices.Equal(p.After, []w.TaskID{"todo_004"}) {
+			t.Fatalf("stale prerequisites: %v", p.After)
+		}
+		r.node.mu.Lock()
+		session := r.node.rows["run_1"]
+		session.Title = "Revised session title"
+		r.node.rows["run_1"] = session
+		r.node.mu.Unlock()
+		r.tell()
+		synctest.Wait()
+		if p = planning(); len(p.Agents) != 1 || p.Agents[0].Title != session.Title {
+			t.Fatalf("stale session: %+v", p.Agents)
+		}
+	})
 }
 
 // A refresh of the page builds the list once also while an Agent works, which changes the runs most seconds. The list is

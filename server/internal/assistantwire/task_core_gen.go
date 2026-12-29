@@ -403,6 +403,68 @@ type TaskStoryProgress struct {
 	Verification TaskProgressVerification `json:"verification"`
 }
 
+// TaskStartError: the recorded reason a task or session could not start.
+// It is free text, not a closed set of values.
+type TaskStartError string
+
+// TaskStageKind: the stored stage vocabulary, such as code or general.
+// It is free text, not a closed set of values.
+type TaskStageKind string
+
+// TaskChatID: the chat within the task's bound channel.
+type TaskChatID string
+
+// String returns the ID as it is on the wire.
+func (v TaskChatID) String() string { return string(v) }
+
+// TaskPrerequisiteID: the blocking task ID, or an empty string when the reader cannot see it.
+type TaskPrerequisiteID string
+
+// String returns the ID as it is on the wire.
+func (v TaskPrerequisiteID) String() string { return string(v) }
+
+type TaskPlanningAgent struct {
+	MachineID   wireids.MachineID `json:"machine_id"`
+	SessionID   wireids.SessionID `json:"session_id"`
+	Title       string            `json:"title"`
+	Cwd         string            `json:"cwd"`
+	LinkedAt    time.Time         `json:"linked_at"`
+	ReleasedAt  time.Time         `json:"released_at,omitzero"`
+	DismissedAt time.Time         `json:"dismissed_at,omitzero"`
+	StartError  TaskStartError    `json:"start_error,omitempty"`
+}
+
+type TaskPlanningThread struct {
+	Channel string     `json:"channel"`
+	ChatID  TaskChatID `json:"chat_id"`
+}
+
+type TaskPlanningLink struct {
+	TodoID       TaskID `json:"todo_id"`
+	Continues    TaskID `json:"continues,omitempty"`
+	SupersededBy TaskID `json:"superseded_by,omitempty"`
+}
+
+type TaskPlanning struct {
+	Notes  string              `json:"notes"`
+	After  []TaskID            `json:"after"`
+	Agents []TaskPlanningAgent `json:"agents"`
+	// A hidden blocker keeps its position as an empty string.
+	PrerequisiteBlockers []TaskPrerequisiteID `json:"prerequisite_blockers"`
+	RequireAcceptedAfter bool                 `json:"require_accepted_after"`
+	// False when the reader cannot see all dependencies. Do not start dependent work or replace the dependency list in
+	// that case.
+	DependenciesComplete bool           `json:"dependencies_complete"`
+	StartError           TaskStartError `json:"start_error,omitempty"`
+	Stage                string         `json:"stage,omitempty"`
+	StageKind            TaskStageKind  `json:"stage_kind,omitempty"`
+	PrURL                string         `json:"pr_url,omitempty"`
+	// A previously stored date without a time.
+	DueDate string              `json:"due_date,omitempty"`
+	Thread  *TaskPlanningThread `json:"thread,omitempty"`
+	Lineage []TaskPlanningLink  `json:"lineage,omitempty"`
+}
+
 type TaskSummary struct {
 	ID        TaskID        `json:"id"`
 	Manager   TaskManagerID `json:"manager"`
@@ -499,6 +561,8 @@ type TaskSummary struct {
 	FailedStartSuperseded FailedStartSuperseded `json:"failed_start_superseded,omitzero"`
 	// Server close blocker; absent when completion is allowed or the task is closed.
 	CloseGuard *TodoCloseGuard `json:"close_guard,omitempty"`
+	// Present on every row only when the list request includes planning.
+	Planning *TaskPlanning `json:"planning,omitempty"`
 }
 
 // TaskListCounts: server-computed counts over the matching, visible tasks before pagination. Needs you is part of
@@ -958,6 +1022,10 @@ var taskCoreDefs = map[string]func() any{
 	"CoreTaskWorking":          func() any { return new(CoreTaskWorking) },
 	"CoreTaskNeeds":            func() any { return new(CoreTaskNeeds) },
 	"TaskStoryProgress":        func() any { return new(TaskStoryProgress) },
+	"TaskPlanningAgent":        func() any { return new(TaskPlanningAgent) },
+	"TaskPlanningThread":       func() any { return new(TaskPlanningThread) },
+	"TaskPlanningLink":         func() any { return new(TaskPlanningLink) },
+	"TaskPlanning":             func() any { return new(TaskPlanning) },
 	"TaskSummary":              func() any { return new(TaskSummary) },
 	"TaskListCounts":           func() any { return new(TaskListCounts) },
 	"TaskList":                 func() any { return new(TaskList) },

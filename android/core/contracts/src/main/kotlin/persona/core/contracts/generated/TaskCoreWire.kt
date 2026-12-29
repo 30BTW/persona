@@ -442,6 +442,94 @@ data class TaskStoryProgress(
     val verification: TaskProgressVerification,
 )
 
+/**
+ * The recorded reason a task or session could not start. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class TaskStartError(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * The stored stage vocabulary, such as code or general. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class TaskStageKind(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * The chat within the task's bound channel. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class TaskChatID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+/**
+ * The blocking task ID, or an empty string when the reader cannot see it. It encodes as the bare string.
+ */
+@Serializable
+@JvmInline
+value class TaskPrerequisiteID(val raw: String) {
+    override fun toString(): String = raw
+}
+
+@Serializable
+data class TaskPlanningAgent(
+    @SerialName("machine_id") val machineId: MachineID,
+    @SerialName("session_id") val sessionId: SessionID,
+    val title: String,
+    val cwd: String,
+    @SerialName("linked_at") val linkedAt: String,
+    @SerialName("released_at") val releasedAt: String? = null,
+    @SerialName("dismissed_at") val dismissedAt: String? = null,
+    @SerialName("start_error") val startError: TaskStartError? = null,
+)
+
+@Serializable
+data class TaskPlanningThread(
+    val channel: String,
+    @SerialName("chat_id") val chatId: TaskChatID,
+)
+
+@Serializable
+data class TaskPlanningLink(
+    @SerialName("todo_id") val todoId: TaskID,
+    val continues: TaskID? = null,
+    @SerialName("superseded_by") val supersededBy: TaskID? = null,
+)
+
+@Serializable
+data class TaskPlanning(
+    val notes: String,
+    val after: List<TaskID>,
+    val agents: List<TaskPlanningAgent>,
+    /**
+     * A hidden blocker keeps its position as an empty string.
+     */
+    @SerialName("prerequisite_blockers") val prerequisiteBlockers: List<TaskPrerequisiteID>,
+    @SerialName("require_accepted_after") val requireAcceptedAfter: Boolean,
+    /**
+     * False when the reader cannot see all dependencies. Do not start dependent work or replace the dependency list
+     * in that case.
+     */
+    @SerialName("dependencies_complete") val dependenciesComplete: Boolean,
+    @SerialName("start_error") val startError: TaskStartError? = null,
+    val stage: String? = null,
+    @SerialName("stage_kind") val stageKind: TaskStageKind? = null,
+    @SerialName("pr_url") val prUrl: String? = null,
+    /**
+     * A previously stored date without a time.
+     */
+    @SerialName("due_date") val dueDate: String? = null,
+    val thread: TaskPlanningThread? = null,
+    val lineage: List<TaskPlanningLink>? = null,
+)
+
 @Serializable
 data class TaskSummary(
     val id: TaskID,
@@ -607,6 +695,10 @@ data class TaskSummary(
      * Server close blocker; absent when completion is allowed or the task is closed.
      */
     @SerialName("close_guard") val closeGuard: TodoCloseGuard? = null,
+    /**
+     * Present on every row only when the list request includes planning.
+     */
+    val planning: TaskPlanning? = null,
 )
 
 /**

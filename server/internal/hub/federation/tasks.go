@@ -67,6 +67,19 @@ func List(w http.ResponseWriter, request *http.Request, page assistantwire.TaskP
 			apierr.Write(w, http.StatusBadGateway, errors.New("the manager returned an invalid task page"))
 			return
 		}
+		if page.Planning() {
+			if list.NextCursor != "" && len(list.Tasks) == 0 || slices.ContainsFunc(list.Tasks, func(row assistantwire.TaskSummary) bool {
+				return row.Planning == nil
+			}) {
+				apierr.Write(w, http.StatusBadGateway, errors.New("the manager returned an incomplete planning page"))
+				return
+			}
+			if list.NextCursor != "" {
+				last := list.Tasks[len(list.Tasks)-1]
+				last.Manager = reply.manager
+				page = page.Through(last)
+			}
+		}
 		result.Tasks = appendTasks(result.Tasks, reply.manager, list.Tasks)
 		for _, card := range list.Cards { // an older manager sends none: its tasks' details are read one by one
 			card.Manager = reply.manager
@@ -83,7 +96,16 @@ func List(w http.ResponseWriter, request *http.Request, page assistantwire.TaskP
 	if singleSnap != "" {
 		page = page.WithSnapshot(singleSnap)
 	}
-	result.Tasks, result.NextCursor = page.SliceFiltered(result.Tasks, more)
+	var err error
+	result.Tasks, result.NextCursor, err = page.ListPage(result.Tasks, more)
+	if err != nil {
+		if errors.Is(err, assistantwire.ErrTaskPlanningTooLarge) {
+			apierr.Write(w, http.StatusRequestEntityTooLarge, err)
+		} else {
+			apierr.Write(w, http.StatusBadGateway, err)
+		}
+		return
+	}
 	result.Cards = assistantwire.CardsOf(result.Tasks, result.Cards)
 	if ownerRowsHonored {
 		w.Header().Set(assistantwire.TaskOwnerRowsHeader, "1")

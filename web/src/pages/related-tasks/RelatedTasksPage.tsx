@@ -78,6 +78,7 @@ const FROM_SUMMARY: Record<Exclude<keyof TaskSummary, "id" | "manager">, boolean
   ask_pending: true, idle: true, working: true, needs: true, freshness: false, freshness_reason: false, freshness_checked_at: false,
   role_pipeline: true, failed_start_superseded: true,
   story_progress: false, // An omitted claim after reopening must clear the previous one too.
+  planning: false,
   seen_at: true, part_of: true, close_guard: true,
   // the summary's wait is the narrower Core wait (no waiting_on, no wake condition): handled in withLive
   wait: false,

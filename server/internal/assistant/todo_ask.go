@@ -70,6 +70,7 @@ type listedTodo struct {
 	stateSection           string
 	taskSummary            *assistantwire.TaskSummary
 	hasChildren            bool
+	planningAfter          []string // Editable prerequisites before After is narrowed to active waits.
 	blockerReadFailed      bool
 	cachedPlan             *TaskPlan
 	cachedPlanKnown        bool

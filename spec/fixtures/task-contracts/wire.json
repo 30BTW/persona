@@ -80,6 +80,66 @@
       }
     },
     {
+      "name": "planning page with an anonymous blocker and a visible continuation",
+      "schema": "task-core",
+      "expected": {
+        "definition": "TaskList",
+        "value": {
+          "tasks": [
+            {
+              "id": "task-1",
+              "manager": "assistant",
+              "title": "Review the draft",
+              "phase": "waiting",
+              "updated_at": "2026-01-12T08:00:00Z",
+              "state_revision": 7,
+              "part_of": "task-root",
+              "planning": {
+                "notes": "",
+                "after": [],
+                "agents": [],
+                "prerequisite_blockers": [""],
+                "require_accepted_after": false,
+                "dependencies_complete": false
+              }
+            },
+            {
+              "id": "task-2",
+              "manager": "assistant",
+              "title": "Publish the draft",
+              "phase": "waiting",
+              "updated_at": "2026-01-12T07:00:00Z",
+              "planning": {
+                "notes": "Check the review first.",
+                "after": ["task-1"],
+                "agents": [
+                  {
+                    "machine_id": "computer",
+                    "session_id": "session",
+                    "title": "Draft",
+                    "cwd": "work",
+                    "linked_at": "2026-01-12T06:00:00Z",
+                    "start_error": "Session unavailable"
+                  }
+                ],
+                "prerequisite_blockers": ["task-1"],
+                "require_accepted_after": true,
+                "dependencies_complete": true,
+                "stage": "review",
+                "stage_kind": "code",
+                "thread": {"channel": "chat", "chat_id": "room"},
+                "lineage": [
+                  {"todo_id": "task-1", "superseded_by": "task-2"},
+                  {"todo_id": "task-2", "continues": "task-1"}
+                ]
+              }
+            }
+          ],
+          "counts": {"open": 2, "closed": 0, "needs_you": 0}
+        }
+      }
+    },
+    {
       "name": "idle tasks that say why (#24266)",
       "schema": "task-core",
       "expected": {

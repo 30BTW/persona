@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -325,4 +326,69 @@ func TestMergedRevisionPermutationProperties(t *testing.T) {
 			rt.Fatalf("mergedRevision not permutation-invariant: %q != %q", tagA, tagB)
 		}
 	})
+}
+
+// The first manager can only send its newest row. An older, small row from
+// the other manager would fit beside it but would skip the next large row.
+func TestPlanningMergeStopsAtUnfinishedManager(t *testing.T) {
+	row := func(manager assistantwire.TaskManagerID, id assistantwire.TaskID, at int64, size int) assistantwire.TaskSummary {
+		return assistantwire.TaskSummary{ID: id, Manager: manager, Title: "Draft", UpdatedAt: time.Unix(at, 0).UTC(), Phase: assistantwire.CoreTaskPhaseDone,
+			Planning: &assistantwire.TaskPlanning{Notes: strings.Repeat("a", size), After: []assistantwire.TaskID{}, Agents: []assistantwire.TaskPlanningAgent{}, PrerequisiteBlockers: []assistantwire.TaskPrerequisiteID{}, DependenciesComplete: true}}
+	}
+	a := []assistantwire.TaskSummary{row("a", "same", 4, 2<<20), row("a", "next", 3, 2<<20)}
+	b := []assistantwire.TaskSummary{row("b", "same", 2, 10), row("b", "tail", 1, 2<<20)}
+	q := url.Values{"include": {"planning"}, "limit": {"200"}}
+	for i, want := range [][]string{{"a/same"}, {"a/next", "b/same"}, {"b/tail"}} {
+		page, err := assistantwire.ReadTaskPage(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		part := func(rows []assistantwire.TaskSummary) Reader {
+			tasks, next, err := page.ListPage(slices.Clone(rows), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return healthy(t, rows[0].Manager, assistantwire.TaskList{Tasks: tasks, NextCursor: next, Counts: assistantwire.TaskListCounts{Closed: len(rows)}})
+		}
+		list, _ := readList(t, q, part(b), part(a))
+		var got []string
+		for _, r := range list.Tasks {
+			if r.Planning == nil || !r.Planning.DependenciesComplete || r.Planning.Agents == nil {
+				t.Fatal("planning lost in merge")
+			}
+			got = append(got, r.Manager.String()+"/"+r.ID.String())
+		}
+		if !slices.Equal(got, want) || list.Counts.Closed != 4 || (list.NextCursor == "") != (i == 2) {
+			t.Fatalf("page %d: %v, cursor=%s", i, got, list.NextCursor)
+		}
+		q.Set("cursor", list.NextCursor.String())
+	}
+}
+
+func TestPlanningMergeRejectsInvalidRows(t *testing.T) {
+	page, _ := assistantwire.ReadTaskPage(url.Values{"include": {"planning"}})
+	for _, tc := range []struct {
+		planning *assistantwire.TaskPlanning
+		status   int
+	}{
+		{nil, http.StatusBadGateway},
+		{&assistantwire.TaskPlanning{Notes: strings.Repeat("a", 3<<20), After: []assistantwire.TaskID{}, Agents: []assistantwire.TaskPlanningAgent{}, PrerequisiteBlockers: []assistantwire.TaskPrerequisiteID{}}, http.StatusRequestEntityTooLarge},
+	} {
+		row := assistantwire.TaskSummary{ID: "task", Manager: "a", Phase: assistantwire.CoreTaskPhaseDone, UpdatedAt: time.Unix(1, 0).UTC(), Planning: tc.planning}
+		rec := httptest.NewRecorder()
+		List(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tasks?include=planning", nil), page, []Reader{healthy(t, "a", assistantwire.TaskList{Tasks: []assistantwire.TaskSummary{row}})})
+		if rec.Code != tc.status {
+			t.Fatalf("invalid row: %d %.200s", rec.Code, rec.Body)
+		}
+	}
+}
+
+func TestPlanningMergeDoesNotInventMissingFlags(t *testing.T) {
+	page, _ := assistantwire.ReadTaskPage(url.Values{"include": {"planning"}})
+	broken := manager("a", assistantwire.HTTPResponse{Status: 200, Body: []byte(`{"tasks":[{"manager":"a","id":"one","title":"Review","phase":"done","updated_at":"2026-01-01T00:00:00Z","planning":{"notes":"","after":[],"agents":[],"prerequisite_blockers":[],"dependencies_complete":true}}],"counts":{"open":0,"closed":1,"needs_you":0}}`)})
+	rec := httptest.NewRecorder()
+	List(rec, httptest.NewRequest(http.MethodGet, "/api/v1/tasks?include=planning", nil), page, []Reader{broken})
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("missing boolean: %d %s", rec.Code, rec.Body)
+	}
 }

@@ -131,6 +131,64 @@
         "verification": {"$ref": "#/$defs/TaskProgressVerification"}
       }
     },
+    "TaskStartError": {"type": "string", "x-text": "TaskStartError", "description": "The recorded reason a task or session could not start."},
+    "TaskStageKind": {"type": "string", "x-text": "TaskStageKind", "description": "The stored stage vocabulary, such as code or general."},
+    "TaskChatID": {"type": "string", "x-id": "TaskChatID", "description": "The chat within the task's bound channel."},
+    "TaskPrerequisiteID": {"type": "string", "x-id": "TaskPrerequisiteID", "description": "The blocking task ID, or an empty string when the reader cannot see it."},
+    "TaskPlanningAgent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["machine_id", "session_id", "title", "cwd", "linked_at"],
+      "properties": {
+        "machine_id": {"type": "string", "x-id": "MachineID"},
+        "session_id": {"type": "string", "x-id": "SessionID"},
+        "title": {"type": "string"},
+        "cwd": {"type": "string"},
+        "linked_at": {"type": "string", "format": "date-time"},
+        "released_at": {"type": "string", "format": "date-time"},
+        "dismissed_at": {"type": "string", "format": "date-time"},
+        "start_error": {"$ref": "#/$defs/TaskStartError"}
+      }
+    },
+    "TaskPlanningThread": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel", "chat_id"],
+      "properties": {
+        "channel": {"type": "string"},
+        "chat_id": {"$ref": "#/$defs/TaskChatID"}
+      }
+    },
+    "TaskPlanningLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["todo_id"],
+      "properties": {
+        "todo_id": {"$ref": "#/$defs/TaskID"},
+        "continues": {"$ref": "#/$defs/TaskID"},
+        "superseded_by": {"$ref": "#/$defs/TaskID"}
+      }
+    },
+    "TaskPlanning": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["notes", "after", "agents", "prerequisite_blockers", "require_accepted_after", "dependencies_complete"],
+      "properties": {
+        "notes": {"type": "string"},
+        "after": {"type": "array", "items": {"$ref": "#/$defs/TaskID"}},
+        "agents": {"type": "array", "items": {"$ref": "#/$defs/TaskPlanningAgent"}},
+        "prerequisite_blockers": {"type": "array", "items": {"$ref": "#/$defs/TaskPrerequisiteID"}, "description": "A hidden blocker keeps its position as an empty string."},
+        "require_accepted_after": {"type": "boolean"},
+        "dependencies_complete": {"type": "boolean", "description": "False when the reader cannot see all dependencies. Do not start dependent work or replace the dependency list in that case."},
+        "start_error": {"$ref": "#/$defs/TaskStartError"},
+        "stage": {"type": "string"},
+        "stage_kind": {"$ref": "#/$defs/TaskStageKind"},
+        "pr_url": {"type": "string"},
+        "due_date": {"type": "string", "description": "A previously stored date without a time."},
+        "thread": {"$ref": "#/$defs/TaskPlanningThread"},
+        "lineage": {"type": "array", "items": {"$ref": "#/$defs/TaskPlanningLink"}}
+      }
+    },
     "TaskSummary": {
       "type": "object",
       "additionalProperties": false,
@@ -176,7 +234,8 @@
         "quiet": {"type": "boolean", "description": "Whether the task is muted from supervision and digest nudges, aligned with PUT /api/v1/tasks/{id}/quiet and the committed TaskWritten.Quiet; absent when the task is not quiet."},
         "priority": {"$ref": "#/$defs/CoreTaskPriority", "description": "The task's priority level; absent when no priority is stored (the normal default is the empty stored value). The projection maps the stored vocabulary to the closed CoreTaskPriority set instead of passing a bare string through."},
         "failed_start_superseded": {"$ref": "#/$defs/FailedStartSuperseded", "description": "Authoritative superseded state for an uncancelled failed-start row, including a cold row with both done_at and start_error. Present only when start_error is present; absent from older managers, whose clients must retain the legacy detail fallback."},
-        "close_guard": {"$ref": "todo-view.schema.json#/$defs/TodoCloseGuard", "description": "Server close blocker; absent when completion is allowed or the task is closed."}
+        "close_guard": {"$ref": "todo-view.schema.json#/$defs/TodoCloseGuard", "description": "Server close blocker; absent when completion is allowed or the task is closed."},
+        "planning": {"$ref": "#/$defs/TaskPlanning", "description": "Present on every row only when the list request includes planning."}
       }
     },
     "TaskListCounts": {

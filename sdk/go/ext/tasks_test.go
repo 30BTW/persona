@@ -437,3 +437,66 @@ func TestTaskClientConcurrentRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestListTasksPlanning(t *testing.T) {
+	const plan = `{"notes":"","after":[],"agents":[],"prerequisite_blockers":[""],"require_accepted_after":false,"dependencies_complete":false}`
+	read := func(t *testing.T, owner bool, planning string) (TaskListResult, error) {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			include := "planning"
+			if owner {
+				include = "owner_rows,planning"
+				w.Header().Set(TaskOwnerRowsHeader, "1")
+			}
+			if r.URL.Query().Get("include") != include {
+				t.Errorf("query = %v, want include=%s", r.URL.Query(), include)
+			}
+			_, _ = io.WriteString(w, `{"tasks":[{"id":"task-1","manager":"assistant","title":"Review","phase":"done","updated_at":"2026-01-01T00:00:00Z","done_by":"review","done_reason":"Verified","part_of":"root"`+planning+`}],"counts":{"open":0,"closed":1,"needs_you":0}}`)
+		}))
+		defer srv.Close()
+		client, err := NewHubHTTPClient(srv.URL, "pext_fixture")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client.ListTasks(t.Context(), ListTasksOptions{OwnerRows: owner, Planning: true})
+	}
+	for _, owner := range []bool{false, true} {
+		res, err := read(t, owner, `,"planning":`+plan)
+		if err != nil || len(res.Tasks) != 1 || res.OwnerRowsIncluded != owner {
+			t.Fatalf("owner=%v: %+v, %v", owner, res, err)
+		}
+		row := res.Tasks[0]
+		p := row.Planning
+		if row.PartOf != "root" || row.DoneBy != "review" || row.DoneReason != "Verified" || p == nil ||
+			p.Notes != "" || p.After == nil || p.Agents == nil || len(p.PrerequisiteBlockers) != 1 ||
+			p.PrerequisiteBlockers[0] != "" || p.DependenciesComplete || p.RequireAcceptedAfter {
+			t.Fatalf("planning = %+v, row = %+v", p, row)
+		}
+	}
+	res, err := read(t, true, `,"planning":{"notes":"Draft","after":["draft"],"agents":[{"machine_id":"box","session_id":"run","title":"Session","cwd":"work","linked_at":"2026-01-01T00:00:00Z"}],"prerequisite_blockers":["draft"],"require_accepted_after":true,"dependencies_complete":true,"thread":{"channel":"chat","chat_id":"room"},"lineage":[{"todo_id":"task-1","continues":"draft"}]}`)
+	if err != nil || len(res.Tasks) != 1 {
+		t.Fatalf("populated page: %+v, %v", res, err)
+	}
+	if p := res.Tasks[0].Planning; p == nil || p.Notes != "Draft" || !p.DependenciesComplete || !p.RequireAcceptedAfter ||
+		len(p.After) != 1 || p.After[0] != "draft" || len(p.Agents) != 1 || p.Agents[0].SessionID != "run" ||
+		len(p.Lineage) != 1 || p.Lineage[0].Continues != "draft" || p.Thread == nil || p.Thread.ChatID != "room" {
+		t.Fatalf("populated planning: %+v", p)
+	}
+	bad := []string{"", `,"planning":null`}
+	for _, key := range []string{"notes", "after", "agents", "prerequisite_blockers", "require_accepted_after", "dependencies_complete"} {
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(plan), &obj); err != nil {
+			t.Fatal(err)
+		}
+		delete(obj, key)
+		missing, _ := json.Marshal(obj)
+		obj[key] = nil
+		null, _ := json.Marshal(obj)
+		bad = append(bad, `,"planning":`+string(missing), `,"planning":`+string(null))
+	}
+	for _, fragment := range bad {
+		if res, err := read(t, true, fragment); err == nil || len(res.Tasks) != 0 {
+			t.Errorf("accepted incomplete page %q: %+v, %v", fragment, res, err)
+		}
+	}
+}

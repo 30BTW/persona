@@ -565,7 +565,8 @@ func (n Names) object(key string, v *object) *object {
 			out.set(field, held) // the reader named it itself
 			continue
 		}
-		if hidden && !always[field] {
+		// Required planning notes become empty when the entire value is a hidden id.
+		if hidden && !always[field] && !(key == "planning" && field == "notes") {
 			continue
 		}
 		if !hidden && (own(v, field) || n.sent(v, field)) {

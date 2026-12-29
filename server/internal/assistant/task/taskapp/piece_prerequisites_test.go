@@ -3,11 +3,15 @@ package taskapp_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"testing"
 
+	"pgregory.net/rapid"
+
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -75,4 +79,50 @@ func TestReviewedPrerequisites(t *testing.T) {
 			t.Errorf("after %q: %q, changed %q, want %q", tc.after, ids, changed, tc.changed)
 		}
 	}
+}
+
+// SetAfter must not attempt any mutation when given the planning list it would replace.
+type unchangedEdges []db.TodoBlockerRow
+
+func (rows unchangedEdges) Blockers(context.Context, string) ([]db.TodoBlockerRow, error) {
+	return rows, nil
+}
+
+func (unchangedEdges) Bind(context.Context, db.TodoBlockerRow) (*db.TodoBlockerRow, error) {
+	return nil, errors.New("unexpected dependency bind")
+}
+
+func (unchangedEdges) Remove(context.Context, db.TodoBlockerRow, bool) (*db.TodoBlockerRow, error) {
+	return nil, errors.New("unexpected dependency removal")
+}
+
+func TestPlanningAfterRoundTrip(t *testing.T) {
+	rapid.Check(t, func(t *rapid.T) {
+		var batch []db.TodoBlockerRow
+		var own unchangedEdges
+		var want []string
+		states := rapid.SampledFrom([]string{db.TodoBlockerStateActive, db.TodoBlockerStateSatisfied, db.TodoBlockerStateCancelled})
+		for i := range rapid.IntRange(0, 40).Draw(t, "edges") {
+			row := db.TodoBlockerRow{
+				TodoID: rapid.SampledFrom([]string{"piece", "other"}).Draw(t, "owner"),
+				Kind:   topology.TodoDone, TargetRef: fmt.Sprintf("todo_%d", 40-i),
+				LegacyAfter: rapid.Bool().Draw(t, "legacy"), State: states.Draw(t, "state"),
+			}
+			batch = append(batch, row)
+			if row.TodoID == "piece" {
+				own = append(own, row)
+				if row.LegacyAfter && row.State != db.TodoBlockerStateCancelled {
+					want = append(want, row.TargetRef)
+				}
+			}
+		}
+		_, after := taskapp.IndexPrerequisites(batch)
+		got := after["piece"]
+		if !slices.Equal(got, want) {
+			t.Fatalf("planning.after = %v, want %v in read order", got, want)
+		}
+		if err := topology.SetAfter(context.Background(), own, "piece", got, func() string { return "new" }); err != nil {
+			t.Fatalf("writing back %v: %v", got, err)
+		}
+	})
 }

@@ -52,6 +52,9 @@ const (
 	// TaskIncludeOwnerRows is the closed value of the `include` query parameter that adds owner-only interaction rows
 	// (standalone concerns and expired ask questions) to the Core Task list. The default list stays pure.
 	TaskIncludeOwnerRows = "owner_rows"
+	// TaskIncludePlanning adds planning data without changing list membership.
+	TaskIncludePlanning   = "planning"
+	TaskPlanningPageBytes = 3 << 20
 
 	CodeTaskNotFound             = "task_not_found"
 	CodeTaskContractsUnavailable = "tasks_contracts_unavailable"
@@ -138,6 +141,8 @@ type TaskPage struct {
 	conversation string
 	// ownerRows is the include=owner_rows opt-in for standalone concern/ask rows.
 	ownerRows bool
+	planning  bool
+	through   *taskPageKey
 	// cards is the cards=waiting opt-in (TaskCardsQuery). It adds to the answer and never changes the page's rows, so a
 	// cursor does not name it.
 	cards bool
@@ -150,6 +155,9 @@ func (p TaskPage) Cards() bool { return p.cards }
 
 // OwnerRows reports whether the page explicitly opts into owner-only interaction rows.
 func (p TaskPage) OwnerRows() bool { return p.ownerRows }
+
+// Planning reports whether each returned summary must carry planning data.
+func (p TaskPage) Planning() bool { return p.planning }
 
 // HasCursor reports whether the page continues from a caller-supplied cursor.
 func (p TaskPage) HasCursor() bool { return p.after != nil }
@@ -171,15 +179,18 @@ func (p TaskPage) WithSnapshot(token string) TaskPage {
 // RelatedConversationID reports the requested related-conversation scope.
 func (p TaskPage) RelatedConversationID() string { return p.conversation }
 
-// BaseCacheKey separates cached snapshots of conversation scopes and owner-row projections
+// BaseCacheKey separates cached snapshots of conversation scopes and include options
 // without splitting search queries that can share a full-notes snapshot.
 func (p TaskPage) BaseCacheKey() string {
-	keys := make([]string, 0, 2)
+	keys := make([]string, 0, 3)
 	if p.conversation != "" {
 		keys = append(keys, "conversation:"+taskSearchKey(p.conversation))
 	}
 	if p.ownerRows {
 		keys = append(keys, TaskIncludeOwnerRows)
+	}
+	if p.planning {
+		keys = append(keys, TaskIncludePlanning)
 	}
 	return strings.Join(keys, "/")
 }
@@ -208,10 +219,9 @@ func (p TaskPage) ownerKey() string {
 // HasSearch reports whether the request includes a non-empty search query (?q=).
 func (p TaskPage) HasSearch() bool { return p.words != "" }
 
-// NeedsColdDetails reports whether a search query can return closed tasks and therefore
-// requires cold closed task notes to be hydrated from TodoDetailsByID.
+// NeedsColdDetails reports whether planning or a search needs stored details for historical tasks.
 func (p TaskPage) NeedsColdDetails() bool {
-	return p.words != "" && (p.Matches(CoreTaskPhaseDone) || p.Matches(CoreTaskPhaseCancelled))
+	return p.planning || p.words != "" && (p.Matches(CoreTaskPhaseDone) || p.Matches(CoreTaskPhaseCancelled))
 }
 
 type ownerRowsCtxKey struct{}
@@ -245,6 +255,7 @@ type taskPageKey struct {
 	RelatedConversation string `json:"related_conversation,omitempty"`
 	// OwnerRows records the include=owner_rows projection the cursor was made from; pages never mix the two set.
 	OwnerRows string `json:"owner,omitempty"`
+	Planning  bool   `json:"planning,omitempty"`
 	// Snapshot binds continuation pages to a short-lived server-side pagination snapshot; absent on legacy cursors.
 	Snapshot string `json:"snap,omitempty"`
 }
@@ -283,7 +294,7 @@ var errTaskCursor = errors.New("cursor is invalid")
 
 var errTaskSearch = errors.New("q must be at most 200 characters")
 
-var errTaskInclude = errors.New("include must be owner_rows")
+var errTaskInclude = errors.New("include must be owner_rows, planning or both")
 
 // The API localizes the standard status text and identifies the field in the error code.
 var errTaskFilter = errors.New(http.StatusText(http.StatusBadRequest))
@@ -299,6 +310,8 @@ func ReadTaskPage(q url.Values) (TaskPage, error) {
 			switch strings.TrimSpace(token) {
 			case TaskIncludeOwnerRows:
 				page.ownerRows = true
+			case TaskIncludePlanning:
+				page.planning = true
 			case "":
 			default:
 				return TaskPage{}, errTaskInclude
@@ -328,7 +341,7 @@ func ReadTaskPage(q url.Values) (TaskPage, error) {
 		if err != nil || json.Unmarshal(raw, &key) != nil || key.ID == "" || key.Manager == "" || key.UpdatedAt.IsZero() ||
 			len(key.Snapshot) > 64 ||
 			key.Search != taskSearchKey(page.words) || key.RelatedConversation != taskSearchKey(page.conversation) ||
-			key.OwnerRows != page.ownerKey() {
+			key.OwnerRows != page.ownerKey() || key.Planning != page.planning {
 			return TaskPage{}, errTaskCursor
 		}
 		page.after = &key
@@ -373,15 +386,84 @@ func (p TaskPage) Slice(rows []TaskSummary, more bool) ([]TaskSummary, TaskPageC
 	more = more || len(rows) > p.limit
 	rows = rows[:min(len(rows), p.limit)]
 	if more && len(rows) != 0 {
-		last := taskKey(rows[len(rows)-1])
-		last.Search = taskSearchKey(p.words)
-		last.RelatedConversation = taskSearchKey(p.conversation)
-		last.OwnerRows = p.ownerKey()
-		last.Snapshot = p.snapshot
-		key, _ := json.Marshal(last)
-		return rows, TaskPageCursor(base64.RawURLEncoding.EncodeToString(key))
+		return rows, p.cursor(rows[len(rows)-1])
 	}
 	return rows, ""
+}
+
+func (p TaskPage) cursor(row TaskSummary) TaskPageCursor {
+	last := taskKey(row)
+	last.Search = taskSearchKey(p.words)
+	last.RelatedConversation = taskSearchKey(p.conversation)
+	last.OwnerRows = p.ownerKey()
+	last.Planning = p.planning
+	last.Snapshot = p.snapshot
+	key, _ := json.Marshal(last)
+	return TaskPageCursor(base64.RawURLEncoding.EncodeToString(key))
+}
+
+// Through limits a merge to the earliest last row of any unfinished manager.
+// The next row from that manager could sort before every later candidate.
+func (p TaskPage) Through(last TaskSummary) TaskPage {
+	key := taskKey(last)
+	if p.through == nil || compareTaskKeys(key, *p.through) < 0 {
+		p.through = &key
+	}
+	return p
+}
+
+var ErrTaskPlanningTooLarge = errors.New("one task planning row exceeds 3 MiB")
+
+// ListPage applies the same encoded row budget at the manager and after merging.
+// The cursor always identifies the last whole row sent to the reader.
+func (p TaskPage) ListPage(rows []TaskSummary, more bool) ([]TaskSummary, TaskPageCursor, error) {
+	if !p.planning {
+		rows, next := p.SliceFiltered(rows, more)
+		return rows, next, nil
+	}
+	rows, next := p.Slice(rows, more)
+	remaining := TaskPlanningPageBytes
+	for i := range rows {
+		if p.through != nil && compareTaskKeys(taskKey(rows[i]), *p.through) > 0 {
+			if i == 0 {
+				return nil, "", errTaskCursor
+			}
+			return rows[:i], p.cursor(rows[i-1]), nil
+		}
+		raw, err := json.Marshal(&rows[i])
+		if err != nil {
+			return nil, "", err
+		}
+		if len(raw) > TaskPlanningPageBytes {
+			return nil, "", ErrTaskPlanningTooLarge
+		}
+		if len(raw) > remaining {
+			return rows[:i], p.cursor(rows[i-1]), nil
+		}
+		remaining -= len(raw) + 1 // reserve the separator before another row
+	}
+	return rows, next, nil
+}
+
+// UnmarshalJSON keeps a manager's missing or null required fields from
+// becoming empty strings or false when the hub re-encodes the merged page.
+func (p *TaskPlanning) UnmarshalJSON(data []byte) error {
+	type fields TaskPlanning
+	var in struct {
+		fields
+		Notes    *string `json:"notes"`
+		Accepted *bool   `json:"require_accepted_after"`
+		Complete *bool   `json:"dependencies_complete"`
+	}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	if in.Notes == nil || in.Accepted == nil || in.Complete == nil || in.After == nil || in.Agents == nil || in.PrerequisiteBlockers == nil {
+		return errors.New("incomplete task planning data")
+	}
+	*p = TaskPlanning(in.fields)
+	p.Notes, p.RequireAcceptedAfter, p.DependenciesComplete = *in.Notes, *in.Accepted, *in.Complete
+	return nil
 }
 
 // AttachCursorSnapshot returns cursor with its opaque snapshot token set to token.
