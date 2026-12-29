@@ -1353,6 +1353,10 @@ private fun ChatPage(inputs: ChatPageInputs) {
         onRevealWithheld = actions.onRevealWithheldTimeline,
         onJumpToRow = onQuestionReadJump,
         onExpandFold = actions.onExpand,
+        projectedSnapshot = pageProjection.projectedSnapshot,
+        projectedCurrent = flags.projectedFrom.value === viewSnapshot.items,
+        viewingHistory = rewindEdit.branchView.viewingHistory,
+        engineWindows = windows,
     )
     ChatPageBodyHost(ctx)
 }

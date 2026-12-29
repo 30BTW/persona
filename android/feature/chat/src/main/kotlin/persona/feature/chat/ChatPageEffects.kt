@@ -143,6 +143,10 @@ internal fun ChatPageListEffects(
     onRevealWithheld: (() -> Unit)? = null,
     onJumpToRow: ((String) -> Unit)? = null,
     onExpandFold: ((Item) -> Unit)? = null,
+    projectedSnapshot: ChatSnapshot? = null,
+    projectedCurrent: Boolean = true,
+    viewingHistory: Boolean = false,
+    engineWindows: List<persona.core.domain.lines.EngineHistoryWindow> = emptyList(),
 ) {
     val busy by rememberUpdatedState(headerBusy)
     LaunchedEffect(headerFold, foldsHeader, reduceMotion) {
@@ -176,7 +180,9 @@ internal fun ChatPageListEffects(
     JumpToDecisionSource(key, decisionSource, repository, offline = offline)
     ChatMessageJump(key, repository, chatList, lines, hasOlder, loading || loadingOlder, search,
         onItem = { jumpItem.value = it }, onNotice = { notice.value = it }, canonicalItemIds = canonicalItemIds,
-        navigationKey = navigationKey, onJumpToRow = onJumpToRow)
+        navigationKey = navigationKey, onJumpToRow = onJumpToRow, listKeys = listKeys,
+        projectedSnapshot = projectedSnapshot, projectedCurrent = projectedCurrent, viewingHistory = viewingHistory,
+        engineWindows = engineWindows)
     val linesByKey by currentLinesByKey
     var seen by reportedSeen
     LaunchedEffect(list, seenBlocked) {
