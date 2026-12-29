@@ -34,6 +34,7 @@ type backfillState struct {
 	AppModeExplicit        bool
 	DispatchReadonly       bool
 	Visitor                bool
+	SkipLiveReplies        bool
 	PlanThen               string
 	ConfigDir              string
 	Cwd                    string
@@ -251,7 +252,7 @@ func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID 
 		d.Launches()[a.PaneID] = Launch{
 			Agent: kind, Launcher: st.Launcher, Model: st.Model, Effort: st.ModelEffort,
 			Mode:     backfillModeDeps(d, kind, st.AppMode, st.AppModeExplicit, st.DispatchReadonly, d.ValidModes(st.AppMode, "") == nil),
-			PlanThen: BackfillPlanThen(kind, st.PlanThen, st.DispatchReadonly), DispatchReadonly: st.DispatchReadonly, Visitor: st.Visitor,
+			PlanThen: BackfillPlanThen(kind, st.PlanThen, st.DispatchReadonly), DispatchReadonly: st.DispatchReadonly, Visitor: st.Visitor, SkipLiveReplies: st.SkipLiveReplies,
 			ID: id, AgyConversation: agy, TaskInstructions: CodexKeptTaskInstructions(st.TaskInstructionChannel, st.TaskInstructions),
 			TaskInstructionFile: st.TaskInstructionFile, Cwd: st.Cwd, MCPPolicy: recordwire.CloneMCPPolicy(st.MCPPolicy),
 		} // claimed: once
@@ -357,9 +358,13 @@ func Backfill(d BackfillDeps, agents []host.Agent, h ResumeReporter, isCursorID 
 					refuse("Claude shell policy could not be prepared", policyErr)
 					continue
 				}
+				display := ""
+				if !w.st.SkipLiveReplies {
+					display = d.LiveRepliesPlugin(hooks)
+				}
 				spec = Launch{
 					Agent: w.kind, Launcher: w.st.Launcher, ConfigDir: configDir, Settings: settings, Hooks: hooks,
-					Display: d.LiveRepliesPlugin(hooks), TaskInstructionFile: w.st.TaskInstructionFile,
+					Display: display, SkipLiveReplies: w.st.SkipLiveReplies, TaskInstructionFile: w.st.TaskInstructionFile,
 					Model: d.ClaudeModelArg(w.st.Launcher, w.st.Model), Effort: w.st.ModelEffort, Plugins: d.ClaudeLoadsPlugins(ctx) && !w.st.Visitor,
 					ID: w.id, Mode: backfillModeDeps(d, w.kind, w.st.AppMode, w.st.AppModeExplicit, w.st.DispatchReadonly, d.ValidModes(w.st.AppMode, "") == nil),
 					PlanThen: BackfillPlanThen(w.kind, w.st.PlanThen, w.st.DispatchReadonly), DispatchReadonly: w.st.DispatchReadonly, Visitor: w.st.Visitor,

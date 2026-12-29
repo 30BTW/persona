@@ -41,18 +41,11 @@ func liveRepliesPluginFiles(bin, dir string) (map[string][]byte, error) {
 		map[string]any{"MessageDisplay": secgate.DisplayHooks(bin, dir, nodeclient.HomeFlag)}, marshalJSON)
 }
 
-// liveRepliesPlugin is the --plugin-dir of the live replies for an Agent's start whose hooks plugin is hooks ("" when
-// it has none: a claude that loads no plugins gets its hooks in --settings, and the event is newer than that): "" while
-// the setting is off or the plugin is not written.
 func (n *Node) liveRepliesPlugin(hooks string) string {
-	if hooks == "" || n.live.off.Load() {
+	if hooks == "" {
 		return ""
 	}
-	dir := filepath.Join(n.dir, liveRepliesDir)
-	if _, err := os.Stat(filepath.Join(dir, "hooks", "hooks.json")); err != nil {
-		return ""
-	}
-	return dir
+	return secgate.LiveRepliesPluginDir(n.dir, liveRepliesDir, hooks, n.live.off.Load(), false, os.Stat)
 }
 
 // setLiveReplies is node.configure claude_live_replies. The Claude sessions Persona started in herdr get their resume
@@ -78,7 +71,7 @@ func (n *Node) setLiveReplies(on bool) {
 		if spec.Agent != "" && spec.Agent != "claude" {
 			continue
 		}
-		if d := n.liveRepliesPlugin(spec.Hooks); d != spec.Display {
+		if d := secgate.LiveRepliesPluginDir(n.dir, liveRepliesDir, spec.Hooks, n.live.off.Load(), spec.SkipLiveReplies, os.Stat); d != spec.Display {
 			spec.Display = d
 			n.launches[pane] = spec
 			work = append(work, todo{pane, spec})

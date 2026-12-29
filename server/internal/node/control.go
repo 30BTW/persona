@@ -604,7 +604,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 		mcpPolicy = n.agentMCPolicyForStart(id, resume, launcher, cwd)
 		mcpPolicy = n.withResolvedConfigFile(ctx, mcpPolicy, launcher, execution.ConfigDir)
 	}
-	spec := claudeLaunch{Source: execution.Source, Launcher: launcher, ConfigDir: execution.ConfigDir, Settings: settings, Hooks: hooks, Display: n.liveRepliesPlugin(hooks), Model: modelArg, Effort: effort, Managed: managedRestart,
+	spec := claudeLaunch{Source: execution.Source, Launcher: launcher, ConfigDir: execution.ConfigDir, Settings: settings, Hooks: hooks, Model: modelArg, Effort: effort, Managed: managedRestart,
 		Plugins: n.claudeLoadsPlugins(ctx) && !visitor, Visitor: visitor, TaskInstructionFile: instructionFile, Cwd: cwd, MCPPolicy: mcpPolicy}
 	// A managed Space task runs in a sibling isolation directory: authorize its Space data root and exclude the
 	// Space assistant instructions and control tree. Ordinary cwds return unchanged.
@@ -638,6 +638,8 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	prev, hasPrev := n.state.get(id)
 	visitor = visitor || (hasPrev && prev.Visitor)
 	enforceReadonly := execution.EnforceReadonly || (resume != "" && hasPrev && prev.DispatchReadonly)
+	skipLive := secgate.SkipLiveRepliesForStart(execution.SkipLiveReplies, resume != "", hasPrev && prev.SkipLiveReplies)
+	spec.Display, spec.SkipLiveReplies = secgate.LiveRepliesPluginDir(n.dir, liveRepliesDir, hooks, n.live.off.Load(), skipLive, os.Stat), skipLive
 	effectiveMode, storedMode, planThen, resumeMode, explicitMode, acceptBypass := secgate.ResolveClaudeStart(mode, execution.PlanThen, enforceReadonly, resume == "", func() string {
 		return n.claudeGatewayDefaultMode(ctx, launcher, cwd, execution.ConfigDir, managed, managedHere)
 	}, proto.PermissionModes)
@@ -654,7 +656,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 			return nil, err
 		}
 	}
-	lineSpec.Mode, lineSpec.DispatchReadonly, lineSpec.Visitor = effectiveMode, enforceReadonly, visitor
+	lineSpec.Mode, lineSpec.DispatchReadonly, lineSpec.Visitor, lineSpec.Display, lineSpec.SkipLiveReplies = effectiveMode, enforceReadonly, visitor, spec.Display, skipLive
 	line := termherdr.ClaudeCommandLine(resumeBuildDeps{n: n}, lineSpec, args+modelpool.ModeFlags(effectiveMode, effort)+planThenFlags(effectiveMode, planThen), localShellQuote)
 	if execution.SecretTicket != "" {
 		line = n.withSecretTicket(line, launcher, execution.SecretTicket, localShellQuote)
@@ -676,7 +678,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 
 	n.notePaneStart(launcher) // not in the agent sandbox unless a managed launcher (agentsandbox.go)
 	c := claudeStartFacts{effort: effort, mode: storedMode, planThen: planThen, instructionFile: instructionFile, instructionChannel: instructionChannel,
-		explicitMode: explicitMode, readonly: enforceReadonly, visitor: visitor, resumed: resume != "", policy: mcpPolicy, prev: prev}
+		explicitMode: explicitMode, readonly: enforceReadonly, visitor: visitor, resumed: resume != "", skipLiveReplies: skipLive, policy: mcpPolicy, prev: prev}
 	if c.resumed {
 		if old := n.queuedModelOf(id); old != nil {
 			c.queued = old.Failed(errQueuedModelGone.Error())

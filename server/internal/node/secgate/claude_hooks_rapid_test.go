@@ -1,7 +1,9 @@
 package secgate
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -60,7 +62,7 @@ func TestRapidPluginHooksNativeVsShellInvariants(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		goos := rapid.SampledFrom([]string{"linux", "darwin", "windows"}).Draw(rt, "goos")
 		native := rapid.Bool().Draw(rt, "native")
-		bin := rapid.StringMatching(`/[A-Za-z0-9_ .'"$;|&` + "`" + `-]{1,28}/personad`).Draw(rt, "bin")
+		bin := rapid.StringMatching(`/[A-Za-z0-9_ .'"$;|&`+"`"+`-]{1,28}/personad`).Draw(rt, "bin")
 		dir := rapid.OneOf(
 			rapid.Just(""),
 			rapid.StringMatching(`/[A-Za-z0-9_ .'"$;|&`+"`"+`-]{1,28}`),
@@ -145,7 +147,7 @@ func TestRapidReadonlyEntryPreservesFailClosedBlock(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		goos := rapid.SampledFrom([]string{"linux", "darwin", "windows"}).Draw(rt, "goos")
 		native := rapid.Bool().Draw(rt, "native")
-		bin := rapid.StringMatching(`/[A-Za-z0-9_ .'"$;|&` + "`" + `-]{1,24}/personad`).Draw(rt, "bin")
+		bin := rapid.StringMatching(`/[A-Za-z0-9_ .'"$;|&`+"`"+`-]{1,24}/personad`).Draw(rt, "bin")
 		dir := rapid.OneOf(
 			rapid.Just(""),
 			rapid.StringMatching(`/[A-Za-z0-9_ .'"$;|&`+"`"+`-]{1,24}`),
@@ -197,6 +199,66 @@ func TestRapidReadonlyEntryPreservesFailClosedBlock(t *testing.T) {
 			}
 		} else if gotDir != filepath.Join(base, "readonly") || !gotNative {
 			rt.Fatalf("native ReadonlyPluginTarget = (%q, %v)", gotDir, gotNative)
+		}
+	})
+}
+
+func TestRapidLiveRepliesPluginDirInvariants(t *testing.T) {
+	rapid.Check(t, func(rt *rapid.T) {
+		nodeDir := rapid.OneOf(
+			rapid.Just(""),
+			rapid.StringMatching(`/[a-z0-9_-]{1,12}/[a-z0-9_-]{1,12}`),
+		).Draw(rt, "nodeDir")
+		liveDir := rapid.OneOf(
+			rapid.Just(""),
+			rapid.Just("claude-live-replies"),
+			rapid.StringMatching(`[a-z0-9_-]{1,16}`),
+		).Draw(rt, "liveDir")
+		hooksDir := rapid.OneOf(
+			rapid.Just(""),
+			rapid.Just("/var/persona/claude-hooks"),
+			rapid.Just("/var/persona/claude-hooks/shell"),
+		).Draw(rt, "hooksDir")
+		machineOff := rapid.Bool().Draw(rt, "machineOff")
+		requested := rapid.Bool().Draw(rt, "requested")
+		resumed := rapid.Bool().Draw(rt, "resumed")
+		prevSkipped := rapid.Bool().Draw(rt, "prevSkipped")
+		manifestPresent := rapid.Bool().Draw(rt, "manifestPresent")
+
+		skip := SkipLiveRepliesForStart(requested, resumed, prevSkipped)
+		if !requested && !(resumed && prevSkipped) && skip {
+			rt.Fatalf("default start unexpectedly skipped live replies")
+		}
+		if (requested || (resumed && prevSkipped)) && !skip {
+			rt.Fatalf("explicit or inherited lightweight session failed to skip live replies")
+		}
+
+		statCalls := 0
+		stat := func(path string) (os.FileInfo, error) {
+			statCalls++
+			wantPath := filepath.Join(nodeDir, liveDir, "hooks", "hooks.json")
+			if path != wantPath {
+				rt.Fatalf("stat path = %q, want %q", path, wantPath)
+			}
+			if !manifestPresent {
+				return nil, errors.New("not found")
+			}
+			return nil, nil
+		}
+
+		got := LiveRepliesPluginDir(nodeDir, liveDir, hooksDir, machineOff, skip, stat)
+		if skip {
+			if got != "" || statCalls != 0 {
+				rt.Fatalf("skip=true must return empty without stat, got (%q, calls=%d)", got, statCalls)
+			}
+			return
+		}
+		want := ""
+		if hooksDir != "" && !machineOff && nodeDir != "" && liveDir != "" && manifestPresent {
+			want = filepath.Join(nodeDir, liveDir)
+		}
+		if got != want {
+			rt.Fatalf("LiveRepliesPluginDir = %q, want %q", got, want)
 		}
 	})
 }

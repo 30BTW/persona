@@ -46,6 +46,7 @@ type execution struct {
 	// part of a fingerprint.
 	PlanThen        string `json:"-"`
 	EnforceReadonly bool   `json:"-"` // hub-resolved readonly capability; enforced in PreToolUse regardless of mode
+	SkipLiveReplies bool   `json:"-"` // per-session opt-in: omit the MessageDisplay live replies plugin
 	// Runtime preserves an external request's raw value for admission only. Ordinary conversations always use the CLI.
 	Runtime string `json:"-"`
 	// StartupContext belongs to the current send's startup only and is cleared before recording a process model.

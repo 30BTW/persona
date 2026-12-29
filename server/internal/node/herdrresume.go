@@ -224,7 +224,9 @@ func (d resumeBuildDeps) VisitorAllowedTools() string {
 func (d resumeBuildDeps) VisitorClaudeSettings(id, cwd, configDir, settings string, personaHooks bool) (string, error) {
 	return d.n.visitorSettingsFile(id, cwd, configDir, settings, personaHooks)
 }
-func (d resumeBuildDeps) ReadonlyHooksPlugin(hooksDir string) string { return d.n.readonlyHooksPlugin(hooksDir) }
+func (d resumeBuildDeps) ReadonlyHooksPlugin(hooksDir string) string {
+	return d.n.readonlyHooksPlugin(hooksDir)
+}
 func (d resumeBuildDeps) MCPSuffix(spec herdr.Launch, q func(string) string) string {
 	return d.n.agentMCPCommandSuffix(spec, q)
 }
@@ -359,7 +361,7 @@ func (d resumeBuildDeps) StateView(id string) (herdr.BackfillState, bool) {
 	return herdr.BackfillState{
 		PersonaTab: st.PersonaTab, Pane: st.Pane, Launcher: st.Launcher, Model: st.Model,
 		ModelEffort: st.ModelEffort, AppMode: st.AppMode, AppModeExplicit: st.AppModeExplicit,
-		DispatchReadonly: st.DispatchReadonly, Visitor: st.Visitor, PlanThen: st.PlanThen, ConfigDir: st.ConfigDir,
+		DispatchReadonly: st.DispatchReadonly, Visitor: st.Visitor, SkipLiveReplies: st.SkipLiveReplies, PlanThen: st.PlanThen, ConfigDir: st.ConfigDir,
 		Cwd: st.Cwd, TaskInstructionFile: st.TaskInstructionFile, TaskInstructions: st.TaskInstructions,
 		TaskInstructionChannel: st.TaskInstructionChannel, MCPPolicy: st.MCPPolicy, StartedAt: st.StartedAt,
 	}, true

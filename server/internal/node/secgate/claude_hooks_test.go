@@ -287,3 +287,82 @@ func TestEnsureHooksPluginWritesAndFailsSafe(t *testing.T) {
 		}
 	}
 }
+
+func TestSkipLiveRepliesForStartTruthTable(t *testing.T) {
+	cases := []struct {
+		requested, resumed, prevSkipped bool
+		want                            bool
+	}{
+		{false, false, false, false},
+		{false, false, true, false}, // new session ignores unrelated previous state
+		{false, true, false, false},
+		{false, true, true, true}, // resumed lightweight session stays lightweight
+		{true, false, false, true},
+		{true, false, true, true},
+		{true, true, false, true},
+		{true, true, true, true},
+	}
+	for _, tc := range cases {
+		if got := SkipLiveRepliesForStart(tc.requested, tc.resumed, tc.prevSkipped); got != tc.want {
+			t.Errorf("SkipLiveRepliesForStart(%v, %v, %v) = %v, want %v", tc.requested, tc.resumed, tc.prevSkipped, got, tc.want)
+		}
+	}
+}
+
+func TestLiveRepliesPluginDirGating(t *testing.T) {
+	root := t.TempDir()
+	liveDir := filepath.Join(root, "claude-live-replies")
+	manifest := filepath.Join(liveDir, "hooks", "hooks.json")
+	if err := os.MkdirAll(filepath.Dir(manifest), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(manifest, []byte(`{"hooks":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	statCalls := 0
+	countingStat := func(p string) (os.FileInfo, error) {
+		statCalls++
+		return os.Stat(p)
+	}
+
+	// Default: hooks plugin active, machine toggle on, session did not opt out -> returns live replies dir.
+	if got := LiveRepliesPluginDir(root, "claude-live-replies", filepath.Join(root, "claude-hooks"), false, false, countingStat); got != liveDir {
+		t.Fatalf("default LiveRepliesPluginDir = %q, want %q", got, liveDir)
+	}
+	if statCalls != 1 {
+		t.Fatalf("default statCalls = %d, want 1", statCalls)
+	}
+
+	// Session opt-out suppresses MessageDisplay plugin without touching filesystem stat.
+	statCalls = 0
+	if got := LiveRepliesPluginDir(root, "claude-live-replies", filepath.Join(root, "claude-hooks"), false, true, countingStat); got != "" {
+		t.Fatalf("sessionSkip LiveRepliesPluginDir = %q, want empty", got)
+	}
+	if statCalls != 0 {
+		t.Fatalf("sessionSkip must short-circuit before stat, got %d calls", statCalls)
+	}
+
+	// Machine toggle off, missing hooks plugin, empty nodeDir/liveDir, nil stat, or missing manifest all return empty.
+	if got := LiveRepliesPluginDir(root, "claude-live-replies", filepath.Join(root, "claude-hooks"), true, false, countingStat); got != "" {
+		t.Fatalf("machineOff = %q, want empty", got)
+	}
+	if got := LiveRepliesPluginDir(root, "claude-live-replies", "", false, false, countingStat); got != "" {
+		t.Fatalf("empty hooks = %q, want empty", got)
+	}
+	if got := LiveRepliesPluginDir("", "claude-live-replies", "/hooks", false, false, countingStat); got != "" {
+		t.Fatalf("empty nodeDir = %q, want empty", got)
+	}
+	if got := LiveRepliesPluginDir(root, "", "/hooks", false, false, countingStat); got != "" {
+		t.Fatalf("empty liveDir = %q, want empty", got)
+	}
+	if got := LiveRepliesPluginDir(root, "claude-live-replies", "/hooks", false, false, nil); got != "" {
+		t.Fatalf("nil stat = %q, want empty", got)
+	}
+	if err := os.Remove(manifest); err != nil {
+		t.Fatal(err)
+	}
+	if got := LiveRepliesPluginDir(root, "claude-live-replies", filepath.Join(root, "claude-hooks"), false, false, os.Stat); got != "" {
+		t.Fatalf("missing manifest = %q, want empty", got)
+	}
+}

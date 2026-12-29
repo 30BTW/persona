@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -138,6 +139,28 @@ func DisplayHooks(bin, dir, homeFlag string) []any {
 		args = append(args, homeFlag, dir)
 	}
 	return []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": bin, "args": args, "async": true, "timeout": 1}}}}
+}
+
+// SkipLiveRepliesForStart reports whether a Claude start should omit the
+// MessageDisplay live replies plugin: true when explicitly requested for this
+// start or inherited from a resumed session that was started without it.
+func SkipLiveRepliesForStart(requested, resumed, prevSkipped bool) bool {
+	return requested || (resumed && prevSkipped)
+}
+
+// LiveRepliesPluginDir resolves the live replies --plugin-dir for a Claude
+// start. It returns "" when hooks plugins are inactive (hooks == ""), the
+// machine-level claude_live_replies toggle is off, this session explicitly
+// opted out (sessionSkip), or the plugin manifest is absent on disk.
+func LiveRepliesPluginDir(nodeDir, liveDir, hooks string, machineOff, sessionSkip bool, stat func(string) (os.FileInfo, error)) string {
+	if hooks == "" || machineOff || sessionSkip || nodeDir == "" || liveDir == "" || stat == nil {
+		return ""
+	}
+	dir := filepath.Join(nodeDir, liveDir)
+	if _, err := stat(filepath.Join(dir, "hooks", "hooks.json")); err != nil {
+		return ""
+	}
+	return dir
 }
 
 // ReadonlyPreToolEntryFor builds the wildcard fail-closed PreToolUse hook block,

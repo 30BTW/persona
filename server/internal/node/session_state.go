@@ -168,6 +168,7 @@ type sessionState struct {
 	PlanThen                 string `json:"plan_then"`
 	PlanSelfEntered          bool   `json:"plan_self_entered,omitempty"`
 	DispatchReadonly         bool   `json:"dispatch_readonly,omitempty"` // hub-resolved readonly capability; survives resume/switch
+	SkipLiveReplies          bool   `json:"skip_live_replies,omitempty"`
 	EnforceReadonlyRuntime   string `json:"enforce_readonly_runtime,omitempty"`
 	EnforceReadonlyOSSandbox bool   `json:"enforce_readonly_os_sandbox,omitempty"`
 	AppMode                  string `json:"app_mode,omitempty"`
@@ -641,7 +642,7 @@ func (v *sessionState) inheritCleared(p *sessionClearLaunch) {
 		return
 	}
 	old := p.previous
-	v.InheritedTitle, v.PersonaTab, v.DispatchReadonly = p.title, old.PersonaTab, v.DispatchReadonly || old.DispatchReadonly
+	v.InheritedTitle, v.PersonaTab, v.DispatchReadonly, v.SkipLiveReplies = p.title, old.PersonaTab, v.DispatchReadonly || old.DispatchReadonly, v.SkipLiveReplies || old.SkipLiveReplies
 	v.BoundaryConstraints = proto.MergeBoundaryConstraints(v.BoundaryConstraints, old.BoundaryConstraints)
 	v.TaskID, v.WorkspaceID, v.WorkspaceHost, v.WorkspaceLabel = old.TaskID, old.WorkspaceID, old.WorkspaceHost, old.WorkspaceLabel
 	v.SideOf, v.IsSubagent = old.SideOf, old.IsSubagent
@@ -652,7 +653,7 @@ func (v *sessionState) inheritCleared(p *sessionClearLaunch) {
 // queued is the model pick the stop ended.
 type claudeStartFacts struct {
 	effort, mode, planThen, instructionFile, instructionChannel string
-	explicitMode, readonly, visitor, resumed                    bool
+	explicitMode, readonly, visitor, resumed, skipLiveReplies   bool
 	policy                                                      *recordwire.MCPPolicy
 	queued                                                      *recordwire.QueuedModel
 	prev                                                        sessionState
@@ -660,7 +661,7 @@ type claudeStartFacts struct {
 
 func (s *stateFile) startClaude(ctx context.Context, id string, current func(string) string, at startPlace, launcher, cwd string, e modelExecution, c claudeStartFacts) {
 	v := sessionState{ModelSource: e.Source, Launcher: launcher, ConfigDir: e.ConfigDir, Cwd: cwd, MCPPolicy: recordwire.CloneMCPPolicy(c.policy), StartedAt: time.Now().UTC(), Model: e.Model, ModelEffort: c.effort, ModelFingerprint: e.Fingerprint,
-		PlanThen: c.planThen, DispatchReadonly: c.readonly, Visitor: c.visitor, AppMode: c.mode, AppModeExplicit: c.explicitMode, TaskInstructions: e.TaskInstructions, TaskInstructionFile: c.instructionFile, TaskInstructionChannel: c.instructionChannel}
+		PlanThen: c.planThen, DispatchReadonly: c.readonly, SkipLiveReplies: c.skipLiveReplies, Visitor: c.visitor, AppMode: c.mode, AppModeExplicit: c.explicitMode, TaskInstructions: e.TaskInstructions, TaskInstructionFile: c.instructionFile, TaskInstructionChannel: c.instructionChannel}
 	if prev := c.prev; c.resumed {
 		v.ExternalResume = !s.ownsLaunch(id)
 		if !prev.StartedAt.IsZero() { // a branch (fork.go) has none: it starts now

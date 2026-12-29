@@ -934,7 +934,7 @@ func (n *Node) resumeWith(id string, opts sendOpts) resumed {
 		r.taskID, r.workspaceID, r.workspaceLabel = opts.TaskID, opts.WorkspaceID, opts.WorkspaceLabel
 	}
 	r.launcher, r.execution = n.resumeLauncher(st, id, opts)
-	r.execution.Source, r.execution.EnforceReadonly, r.execution.Visitor = st.ModelSource, st.DispatchReadonly, r.execution.Visitor || st.Visitor
+	r.execution.Source, r.execution.EnforceReadonly, r.execution.Visitor, r.execution.SkipLiveReplies = st.ModelSource, st.DispatchReadonly, r.execution.Visitor || st.Visitor, st.SkipLiveReplies
 	if filepath.IsAbs(st.ConfigDir) && !n.isAssistantSession(id) {
 		r.execution.ConfigDir = st.ConfigDir
 	}
@@ -971,7 +971,7 @@ func (n *Node) fillResume(id string, asked resumed) resumed {
 	out.execution.ConfigDir = agentexec.KeepConfigDirOnSwitch(out.launcher, r.launcher, out.execution.ConfigDir, r.execution.ConfigDir, n.claudePinsOtherProfile)
 	// Plain claude the start did not ask for is resumeLauncher's guess; the sign-in gate says so if it refuses.
 	out.execution.launcherGuessed = asked.launcher == "" && r.execution.launcherGuessed
-	out.execution.EnforceReadonly = asked.execution.EnforceReadonly || r.execution.EnforceReadonly
+	out.execution.EnforceReadonly, out.execution.SkipLiveReplies = asked.execution.EnforceReadonly || r.execution.EnforceReadonly, asked.execution.SkipLiveReplies || r.execution.SkipLiveReplies
 	out.cwd, out.mode, out.effort, out.tab, out.taskID = cmp.Or(asked.cwd, r.cwd), cmp.Or(asked.mode, r.mode), cmp.Or(asked.effort, r.effort), cmp.Or(asked.tab, r.tab), cmp.Or(asked.taskID, r.taskID)
 	out.workspaceID, out.workspaceLabel = agentexec.MergeResumeWorkspace(out.taskID, r.taskID, asked.workspaceID, r.workspaceID, asked.workspaceLabel, r.workspaceLabel)
 	return out

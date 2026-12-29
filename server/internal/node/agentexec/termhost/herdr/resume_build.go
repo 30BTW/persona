@@ -165,7 +165,7 @@ func ClaudeCommandLine(d BuildDeps, spec Launch, args string, q func(string) str
 			cmd += " --plugin-dir " + q(d.ReadonlyHooksPlugin(spec.Hooks))
 		}
 	}
-	if spec.Display != "" {
+	if spec.Display != "" && !spec.SkipLiveReplies {
 		cmd += " --plugin-dir " + q(spec.Display)
 	}
 	if spec.Visitor {
