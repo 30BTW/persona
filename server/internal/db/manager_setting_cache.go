@@ -52,6 +52,16 @@ type managerSettingEntry struct {
 	valid    bool
 }
 
+// managerSettingFlightRole groups cold reads by the pool bulkhead they borrow from.
+// PoolPrimary is the manager's primary pool, which serves foreground requests, so a
+// background-pool read never blocks a foreground cold read of the same key.
+func managerSettingFlightRole(ctx context.Context) PoolRole {
+	if r := PoolRoleFromContext(ctx); r != PoolPrimary {
+		return r
+	}
+	return PoolForeground
+}
+
 type managerSettingResult struct {
 	raw      []byte
 	revision int64
@@ -234,14 +244,17 @@ func (c *managerSettingCache) read(ctx context.Context, key string, load manager
 		entry = &managerSettingEntry{}
 		c.entries[key] = entry
 	}
+	role := managerSettingFlightRole(ctx)
 	genBefore := c.writeGen.Load()
-	result := entry.flight.DoChan(key, func() (any, error) {
+	result := entry.flight.DoChan(string(role.name), func() (any, error) {
 		queryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), managerSettingTimeout)
 		defer cancel()
 		raw, rev, xmin, found, err := load(queryCtx, key, 0, "")
 		if err != nil {
 			c.mu.Lock()
-			if c.entries[key] == entry {
+			// Another role may have published a valid value while this query waited.
+			// Only remove the entry when this role's flight is the one still owning it.
+			if c.entries[key] == entry && !entry.valid {
 				delete(c.entries, key)
 			}
 			c.mu.Unlock()
@@ -249,7 +262,7 @@ func (c *managerSettingCache) read(ctx context.Context, key string, load manager
 		}
 		c.misses.Add(1)
 		c.mu.Lock()
-		if c.entries[key] == entry {
+		if c.entries[key] == entry && !entry.valid {
 			if !found || rev <= 0 || xmin == "" || raw == nil || len(raw) > managerSettingMaxBytes || c.writeGen.Load() != genBefore {
 				delete(c.entries, key)
 			} else {

@@ -23,14 +23,28 @@ type ProfileCache[P any] struct {
 	writeGen     uint64
 	confirmed    uint64 // accepted reads and local writes (excludes Expire and Invalidate)
 	confirmedGen uint64 // generation of the last accepted read or local write
-	loading      chan struct{}
-	loadMark     profileReadMark[P]
+	loading      map[profileLoadKey[P]]chan struct{}
 }
 
 type profileReadMark[P any] struct {
 	cached *P
 	gen    uint64 // saves and store changes
 	reads  uint64 // accepted reads and invalidations, including repeated expiry
+}
+
+// profileLoadKey coalesces only reads borrowing the same database pool bulkhead and
+// observing the same profile mark, so a background-pool read never makes a foreground
+// read wait behind it. PoolPrimary is the manager's primary pool, which serves requests.
+type profileLoadKey[P any] struct {
+	role db.PoolRole
+	mark profileReadMark[P]
+}
+
+func profileFlightRole(ctx context.Context) db.PoolRole {
+	if r := db.PoolRoleFromContext(ctx); r != db.PoolPrimary {
+		return r
+	}
+	return db.PoolForeground
 }
 
 const profileFresh = 5 * time.Second
@@ -219,6 +233,7 @@ func (b *ProfileCache[P]) load(ctx context.Context, store func() platform.Store,
 func (b *ProfileCache[P]) loadWithGen(ctx context.Context, store func() platform.Store, withDigest func(P, *int) P, logf func(string, ...any), retry bool) ProfileSnapshotLoad[P] {
 	var firstGen, lastGen, genConfirmed uint64
 	var hasFirstGen bool
+	role := profileFlightRole(ctx)
 	for {
 		st := store()
 		b.mu.Lock()
@@ -235,20 +250,25 @@ func (b *ProfileCache[P]) loadWithGen(ctx context.Context, store func() platform
 			genConfirmed = b.confirmed
 		}
 		lastGen = mark.gen
-		if !retry && b.loading != nil && b.loadMark == mark {
-			wait := b.loading
-			b.mu.Unlock()
-			select {
-			case <-wait:
-				continue
-			case <-ctx.Done():
-				return ProfileSnapshotLoad[P]{gen: mark.gen, confirmed: genConfirmed}
+		key := profileLoadKey[P]{role: role, mark: mark}
+		if !retry {
+			if wait := b.loading[key]; wait != nil {
+				b.mu.Unlock()
+				select {
+				case <-wait:
+					continue
+				case <-ctx.Done():
+					return ProfileSnapshotLoad[P]{gen: mark.gen, confirmed: genConfirmed}
+				}
 			}
 		}
 		done := make(chan struct{})
-		b.loading, b.loadMark = done, mark
+		if b.loading == nil {
+			b.loading = make(map[profileLoadKey[P]]chan struct{})
+		}
+		b.loading[key] = done
 		b.mu.Unlock()
-		p, repeat := b.loadOnce(ctx, st, mark, pending, firstGen, genConfirmed, done, withDigest, logf)
+		p, repeat := b.loadOnce(ctx, st, mark, pending, firstGen, genConfirmed, key, done, withDigest, logf)
 		if !repeat {
 			return p
 		}
@@ -263,14 +283,15 @@ func (b *ProfileCache[P]) loadOnce(
 	pending *int64,
 	firstGen uint64,
 	genConfirmed uint64,
+	key profileLoadKey[P],
 	done chan struct{},
 	withDigest func(P, *int) P,
 	logf func(string, ...any),
 ) (ProfileSnapshotLoad[P], bool) {
 	defer func() {
 		b.mu.Lock()
-		if b.loading == done {
-			b.loading = nil
+		if b.loading[key] == done {
+			delete(b.loading, key)
 		}
 		b.mu.Unlock()
 		close(done)
@@ -306,6 +327,16 @@ func (b *ProfileCache[P]) loadOnce(
 	if ctx.Err() != nil {
 		return ProfileSnapshotLoad[P]{gen: mark.gen, confirmed: genConfirmed}, false
 	}
+	// Another role published while this read ran. Its read began no earlier than this
+	// one, so it is at least as new as a reread would need to be; rereading could lose
+	// the same race again for as long as this pool is slow.
+	b.mu.Lock()
+	if b.gen == mark.gen && b.pending == nil && b.cached != nil && !b.at.Before(started) {
+		v := ProfileSnapshotLoad[P]{b.cached, b.gen, b.confirmed}
+		b.mu.Unlock()
+		return v, false
+	}
+	b.mu.Unlock()
 	return ProfileSnapshotLoad[P]{gen: mark.gen, confirmed: genConfirmed}, true
 }
 

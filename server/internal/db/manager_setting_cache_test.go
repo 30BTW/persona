@@ -3,12 +3,14 @@ package db
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgproto3"
@@ -101,6 +103,313 @@ func TestManagerSettingCacheHitAndCrossWriterRefresh(t *testing.T) {
 	raw, rev, found, err = cache.read(t.Context(), "assistant.acceptance", load)
 	if err != nil || !found || rev != 1 || string(raw) != `{"k":"recreated"}` {
 		t.Fatalf("recreated read = (%q, %d, %v, %v)", raw, rev, found, err)
+	}
+}
+
+func TestManagerSettingCachePoolIsolation(t *testing.T) {
+	const key = "assistant.pool-isolation"
+	raw := func(v string) []byte { return []byte(`{"k":"` + v + `"}`) }
+
+	// load blocks each role's first cold read on its own gate and records calls by role.
+	type blocker struct {
+		calls     atomic.Int32
+		mu        sync.Mutex
+		roles     []PoolRole
+		bgEntered chan struct{}
+		fgEntered chan struct{}
+		bgGate    chan struct{}
+		fgGate    chan struct{}
+		bgErr     error
+		fgErr     error
+		fgFailed  atomic.Bool
+		fgRev     int64
+		fgXmin    string
+		bgRev     int64
+		bgXmin    string
+	}
+	newBlocker := func() *blocker {
+		return &blocker{
+			bgEntered: make(chan struct{}), fgEntered: make(chan struct{}),
+			bgGate: make(chan struct{}), fgGate: make(chan struct{}),
+			fgRev: 1, fgXmin: "50", bgRev: 1, bgXmin: "50",
+		}
+	}
+	load := func(b *blocker, fgRaw, bgRaw []byte) managerSettingLoadFunc {
+		return func(ctx context.Context, _ string, knownRev int64, knownXmin string) ([]byte, int64, string, bool, error) {
+			if knownRev > 0 {
+				return nil, knownRev, knownXmin, true, nil
+			}
+			role := PoolRoleFromContext(ctx)
+			b.calls.Add(1)
+			b.mu.Lock()
+			b.roles = append(b.roles, role)
+			b.mu.Unlock()
+			switch role {
+			case PoolBackground:
+				closeOnce(b.bgEntered)
+				select {
+				case <-b.bgGate:
+				case <-ctx.Done():
+					return nil, 0, "", false, ctx.Err()
+				}
+				if b.bgErr != nil {
+					return nil, 0, "", false, b.bgErr
+				}
+				return append([]byte(nil), bgRaw...), b.bgRev, b.bgXmin, true, nil
+			default: // PoolPrimary is the foreground pool for the manager DB
+				closeOnce(b.fgEntered)
+				select {
+				case <-b.fgGate:
+				case <-ctx.Done():
+					return nil, 0, "", false, ctx.Err()
+				}
+				if b.fgErr != nil && !b.fgFailed.Swap(true) {
+					return nil, 0, "", false, b.fgErr
+				}
+				return append([]byte(nil), fgRaw...), b.fgRev, b.fgXmin, true, nil
+			}
+		}
+	}
+
+	t.Run("same_role_coalesces_different_roles_load_separately", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var cache managerSettingCache
+			b := newBlocker()
+			l := load(b, raw("fg"), raw("bg"))
+
+			bgDone := make(chan struct{})
+			go func() { _, _, _, _ = cache.read(Background(t.Context()), key, l); close(bgDone) }()
+			<-b.bgEntered
+			for range 4 {
+				go func() { _, _, _, _ = cache.read(Background(t.Context()), key, l) }()
+			}
+			synctest.Wait()
+
+			fgDone := make(chan struct{})
+			var fgRaw []byte
+			var fgOK bool
+			go func() {
+				var err error
+				fgRaw, _, fgOK, err = cache.read(t.Context(), key, l)
+				if err != nil {
+					t.Errorf("foreground read: %v", err)
+				}
+				close(fgDone)
+			}()
+			synctest.Wait()
+			select {
+			case <-b.fgEntered:
+				close(b.fgGate)
+				synctest.Wait()
+			default:
+				close(b.bgGate)
+				<-bgDone
+				close(b.fgGate)
+				synctest.Wait()
+				<-fgDone
+				t.Fatal("foreground cold read waited behind the blocked background read")
+			}
+			select {
+			case <-fgDone:
+			default:
+				t.Fatal("foreground read did not finish after its own pool was released")
+			}
+			if !fgOK || string(fgRaw) != `{"k":"fg"}` {
+				t.Fatalf("foreground read = %q ok=%v", fgRaw, fgOK)
+			}
+
+			close(b.bgGate)
+			<-bgDone
+			if got := b.calls.Load(); got != 2 {
+				t.Fatalf("cold loads = %d, want one per pool role (background followers coalesced)", got)
+			}
+		})
+	})
+
+	t.Run("late_background_error_keeps_foreground_cache", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var cache managerSettingCache
+			b := newBlocker()
+			b.bgErr = errors.New("background pool query failed")
+			l := load(b, raw("fg"), raw("bg"))
+
+			bgDone := make(chan error, 1)
+			go func() {
+				_, _, _, err := cache.read(Background(t.Context()), key, l)
+				bgDone <- err
+			}()
+			<-b.bgEntered
+
+			fgDone := make(chan struct{})
+			go func() {
+				got, _, ok, _ := cache.read(t.Context(), key, l)
+				if !ok || string(got) != `{"k":"fg"}` {
+					t.Errorf("foreground read = %q ok=%v", got, ok)
+				}
+				close(fgDone)
+			}()
+			synctest.Wait()
+			select {
+			case <-b.fgEntered:
+				close(b.fgGate)
+				synctest.Wait()
+			default:
+				close(b.bgGate)
+				<-bgDone
+				close(b.fgGate)
+				synctest.Wait()
+				<-fgDone
+				t.Fatal("foreground read waited behind the blocked background read")
+			}
+			select {
+			case <-fgDone:
+			default:
+				t.Fatal("foreground read did not finish after its own pool was released")
+			}
+			if p := cache.peek(key); !p.ok || string(p.raw) != `{"k":"fg"}` {
+				t.Fatalf("foreground cache missing after its read: %+v", p)
+			}
+
+			close(b.bgGate)
+			if err := <-bgDone; err == nil {
+				t.Fatal("background read expected its stored error")
+			}
+			if p := cache.peek(key); !p.ok || string(p.raw) != `{"k":"fg"}` {
+				t.Fatalf("late background error removed the valid foreground cache: %+v", p)
+			}
+			if cache.totalBytes != len(raw("fg")) {
+				t.Fatalf("totalBytes = %d, want %d", cache.totalBytes, len(raw("fg")))
+			}
+		})
+	})
+
+	t.Run("later_role_success_keeps_first_published_value", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var cache managerSettingCache
+			b := newBlocker()
+			// The foreground read publishes revision 1; the background read, which
+			// started first but finishes later, would return a different value/revision.
+			b.fgRev, b.fgXmin = 1, "50"
+			b.bgRev, b.bgXmin = 2, "51"
+			l := load(b, raw("fg-v1"), raw("bg-v2"))
+
+			bgDone := make(chan struct{})
+			go func() {
+				got, _, ok, _ := cache.read(Background(t.Context()), key, l)
+				if !ok || string(got) != `{"k":"bg-v2"}` {
+					t.Errorf("background caller = %q ok=%v, want its own result", got, ok)
+				}
+				close(bgDone)
+			}()
+			<-b.bgEntered
+
+			fgDone := make(chan struct{})
+			go func() {
+				got, _, ok, _ := cache.read(t.Context(), key, l)
+				if !ok || string(got) != `{"k":"fg-v1"}` {
+					t.Errorf("foreground caller = %q ok=%v", got, ok)
+				}
+				close(fgDone)
+			}()
+			<-b.fgEntered
+			close(b.fgGate)
+			<-fgDone
+
+			close(b.bgGate)
+			<-bgDone
+
+			// The published value stays the first one; the later result must neither
+			// overwrite it nor add its bytes a second time.
+			if p := cache.peek(key); !p.ok || string(p.raw) != `{"k":"fg-v1"}` {
+				t.Fatalf("cache = %+v, want the foreground value", p)
+			}
+			if cache.totalBytes != len(raw("fg-v1")) {
+				t.Fatalf("totalBytes = %d, want %d", cache.totalBytes, len(raw("fg-v1")))
+			}
+			if got := b.calls.Load(); got != 2 {
+				t.Fatalf("cold loads = %d, want 2", got)
+			}
+		})
+	})
+
+	t.Run("foreground_error_then_background_success_recovers", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var cache managerSettingCache
+			b := newBlocker()
+			b.fgErr = errors.New("foreground pool query failed")
+			l := load(b, raw("fg"), raw("bg"))
+
+			fgDone := make(chan error, 1)
+			go func() {
+				_, _, _, err := cache.read(t.Context(), key, l)
+				fgDone <- err
+			}()
+			<-b.fgEntered
+
+			// The background read starts while the foreground error is still being
+			// finalized, on its own role flight.
+			bgDone := make(chan struct{})
+			var bgGot []byte
+			var bgOK bool
+			go func() {
+				bgGot, _, bgOK, _ = cache.read(Background(t.Context()), key, l)
+				close(bgDone)
+			}()
+			<-b.bgEntered
+
+			close(b.fgGate)
+			if err := <-fgDone; err == nil {
+				t.Fatal("foreground read expected its stored error")
+			}
+			// The failed foreground flight removes the never-published entry once;
+			// the background flight must still deliver its own result.
+			close(b.bgGate)
+			<-bgDone
+			if !bgOK || string(bgGot) != `{"k":"bg"}` {
+				t.Fatalf("background caller = %q ok=%v, want bg", bgGot, bgOK)
+			}
+
+			// The later successful read reloads and caches the value; no invalid entry
+			// is left behind.
+			got, _, ok, err := cache.read(t.Context(), key, l)
+			if err != nil || !ok || string(got) != `{"k":"fg"}` {
+				t.Fatalf("read after recovery = %q ok=%v err=%v", got, ok, err)
+			}
+			if p := cache.peek(key); !p.ok || string(p.raw) != `{"k":"fg"}` {
+				t.Fatalf("cache after recovery = %+v", p)
+			}
+			if cache.totalBytes != len(raw("fg")) {
+				t.Fatalf("totalBytes = %d, want %d", cache.totalBytes, len(raw("fg")))
+			}
+		})
+	})
+
+	t.Run("invalidation_during_flight_blocks_republish", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var cache managerSettingCache
+			b := newBlocker()
+			l := load(b, raw("fg"), raw("bg"))
+
+			bgDone := make(chan struct{})
+			go func() { _, _, _, _ = cache.read(Background(t.Context()), key, l); close(bgDone) }()
+			<-b.bgEntered
+
+			cache.invalidate(key)
+			close(b.bgGate)
+			<-bgDone
+
+			if p := cache.peek(key); p.ok {
+				t.Fatalf("stale flight republished after invalidation: %+v", p)
+			}
+		})
+	})
+}
+
+func closeOnce(ch chan struct{}) {
+	select {
+	case <-ch:
+	default:
+		close(ch)
 	}
 }
 
