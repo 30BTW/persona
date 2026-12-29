@@ -126,15 +126,25 @@ func ensureSafeDir(dir string) error {
 	return nil
 }
 
-func openWriteStore(dir string) (*writeStore, error) {
+func resolveWriteStorePath(dir string) (string, error) {
 	if dir == "" {
-		return newWriteStore(""), nil
+		return "", nil
 	}
 	cleanDir := filepath.Clean(dir)
 	if err := ensureSafeDir(cleanDir); err != nil {
+		return "", err
+	}
+	return filepath.Join(cleanDir, "write-receipts.json"), nil
+}
+
+func openWriteStore(dir string) (*writeStore, error) {
+	path, err := resolveWriteStorePath(dir)
+	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(cleanDir, "write-receipts.json")
+	if path == "" {
+		return newWriteStore(""), nil
+	}
 
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {

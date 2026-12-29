@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/sdk/go/ext"
 )
 
 var (
@@ -48,7 +50,10 @@ func newClient(base, token string) *client {
 // on an empty/null/204 body; write calls pass out=nil and may legitimately
 // return an empty 200/204.
 func (c *client) do(ctx context.Context, method, path string, query url.Values, out any) error {
-	if c.token == "" {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if c == nil || c.token == "" {
 		return errNotConfigured
 	}
 	if strings.ContainsAny(c.token, `",`+"\r\n") {
@@ -56,7 +61,7 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, nil)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %s", errUnavailable, redactSecrets(err.Error(), c.token))
 	}
 	// Jellyfin reads the token from this header; X-Emby-Token only counts when its legacy authorization option is on,
 	// which is off by default.
@@ -68,6 +73,11 @@ func (c *client) do(ctx context.Context, method, path string, query url.Values, 
 	doer := c.doer
 	if doer == nil {
 		doer = c.http
+	}
+	if doer == nil {
+		doer = ext.NewSafeHTTPClient(20 * time.Second)
+	} else if hc, ok := doer.(*http.Client); ok {
+		doer = ext.CloneNoRedirectClient(hc)
 	}
 	res, err := doer.Do(req)
 	if err != nil {
