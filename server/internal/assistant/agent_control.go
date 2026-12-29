@@ -394,7 +394,7 @@ func (s *Service) toolAgentSupervise(ctx context.Context, self string, args json
 		return fmt.Sprintf("%s already works for your task %s (%q): you supervise it, done_when %s.", agentLabel(c), todo.ID, todo.Title, criteriaWords(nil, todo.Supervision)), nil
 	}
 	sup := cmp.Or(supervisorOf(todo), self)
-	return fmt.Sprintf("%s on %s is now your task %s (%q, its card is in the conversation): %s. done_when %s. The agent was not told: "+"if it should work to these criteria or report to its supervisor (report_to_supervisor), tell it with agent_send.", agentLabel(c), am.Name, todo.ID, todo.Title, s.followUpWords(ctx, self, sup), criteriaWords(nil, todo.Supervision)), nil
+	return fmt.Sprintf("%s on %s is now your task %s (%q, its card is in the conversation): %s. done_when %s. The agent was not told: "+"if it should work to these criteria or report to its supervisor (report_to_supervisor), tell it with agent_send.", agentLabel(c), am.Name, todo.ID, todo.Title, s.followUpWords(ctx, self, sup, todo.ID), criteriaWords(nil, todo.Supervision)), nil
 }
 
 // Space authority follows the dispatching conversation even when its worker runs elsewhere.
@@ -824,7 +824,7 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 		return fmt.Sprintf(" It already works for your task %s (%q): no new task was made, done_when %s.", h.todo.ID, h.todo.Title, criteriaWords(nil, h.todo.Supervision)) + refused + h.otherWorkNote
 	}
 	sup := cmp.Or(supervisorOf(h.todo), h.supervisor)
-	return fmt.Sprintf(" It is now your task %s (%q, its card is in the conversation): %s. done_when %s.", h.todo.ID, h.todo.Title, s.followUpWords(ctx, h.self, sup), criteriaWords(nil, h.todo.Supervision))
+	return fmt.Sprintf(" It is now your task %s (%q, its card is in the conversation): %s. done_when %s.", h.todo.ID, h.todo.Title, s.followUpWords(ctx, h.self, sup, h.todo.ID), criteriaWords(nil, h.todo.Supervision))
 }
 
 // sendFailed: the send did not go, so a task made for it is taken back (deleted, its link with it: a closed task's

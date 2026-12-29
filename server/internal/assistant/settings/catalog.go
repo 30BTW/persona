@@ -899,11 +899,10 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.main_supervises_own_tasks": {
 			Title: "The main chat supervises its own tasks",
-			About: "compatibility only, whether off (the default) or on: the main conversation supervises every new task no leader " +
-				"supervises and receives its supervision messages. The main conversation still hears of failed starts with no current " +
-				"leader and of what an already configured background conversation hands to the user; that background only finishes its " +
-				"previously assigned supervision notices, and no background conversation is created or selected for new work. Changing " +
-				"the setting does not move existing notices or stop tasks",
+			About: "On by default. Turn off to have an independent background conversation follow up and review new tasks " +
+				"dispatched by Main. It starts on demand and uses the Background supervisor model. Main keeps the task record " +
+				"and hears of failed starts with no current leader and of what needs the owner. Existing assignments and tasks " +
+				"created before opting in stay with their supervisors. Turn on to return ordinary follow-up to Main.",
 			Value: "true or false",
 		},
 		"assistant.supervision_batch_minutes": {

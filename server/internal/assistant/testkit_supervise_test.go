@@ -867,7 +867,7 @@ func reviewWorkerTurn(s *Service, f *fakeHub, status, text string) {
 	}
 }
 
-// newBackgroundService is newSupervisedService with the background supervisor on, as it is by default: the main conversation conv1 handed out one task (agent s1 on box). The conversations the fake starts get ids from s101 on, so the background supervisor's is not the agent's.
+// newBackgroundService permits legacy background review. Independent review still needs an explicit opt-in.
 func newBackgroundService(t *testing.T) (*Service, *fakeHub, Todo) {
 	t.Helper()
 	return newBackgroundServiceOn(t, nil)
@@ -898,13 +898,10 @@ func tellLegacyBackground(t *testing.T, s *Service, f *fakeHub, todoID, backgrou
 func conversationStarts(f *fakeHub) []map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var out []map[string]any
-	for _, a := range f.sends {
-		if id, _ := a["session_id"].(string); id == "" {
-			out = append(out, a)
-		}
-	}
-	return out
+	return slices.DeleteFunc(slices.Clone(f.sends), func(a map[string]any) bool {
+		id, _ := a["session_id"].(string)
+		return id != ""
+	})
 }
 
 // cardlessRuns holds, for each manager runCardlessManager started, what cancels its run context.
@@ -2094,17 +2091,19 @@ func newSupervisedServiceOn(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 // newSupervisedServiceWithOpts is newSupervisedServiceOn with caller-supplied Options (such as Logf) installed before New starts any background work.
 func newSupervisedServiceWithOpts(t *testing.T, st Store, opts Options) (*Service, *fakeHub, Todo) {
 	t.Helper()
-	f := newFakeHub()
-	f.sessions["box"] = nil
-	f.settings = &Settings{Timezone: "Asia/Shanghai"}
-	s, todo := newSupervisedServiceOnHub(t, f, st, opts)
-	return s, f, todo
+	s, f := newQuietServiceWithOpts(t, st, shortSuperviseTimings, opts)
+	return s, f, dispatchReviewTask(t, s, f)
 }
 
 // newSupervisedServiceOnHub is newSupervisedServiceWithOpts on a caller-constructed fakeHub f (for tests that wrap f in opts.Hub).
 func newSupervisedServiceOnHub(t *testing.T, f *fakeHub, st Store, opts Options) (*Service, Todo) {
 	t.Helper()
 	s := newQuietServiceOnHub(t, f, st, shortSuperviseTimings, opts)
+	return s, dispatchReviewTask(t, s, f)
+}
+
+func dispatchReviewTask(t *testing.T, s *Service, f *fakeHub) Todo {
+	t.Helper()
 	t.Cleanup(func() { todosTold(t, s) })
 	f.mu.Lock()
 	f.judge = `{"verdict":"done","reason":"PR 已合并"}`
@@ -2122,7 +2121,7 @@ func newSupervisedServiceOnHub(t *testing.T, f *fakeHub, st Store, opts Options)
 	if v := todo.Supervision; v == nil || len(v.DoneWhen) != 2 || v.ExpectMinutes != 30 || v.Supervisor != "conv1" {
 		t.Fatalf("supervision = %+v", todo.Supervision)
 	}
-	return s, todo
+	return todo
 }
 
 // sentToAgent: the words each send gave an Agent (agentWords); sentSources: the source each carried.

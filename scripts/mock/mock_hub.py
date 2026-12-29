@@ -3121,9 +3121,8 @@ ASSISTANT_CONFIG = {"machine_id": "server", "launcher": "claude", "timezone": "A
                     # Claude chats in interactive Claude Code (#10058), off by default; MOCK_CLAUDE_INTERACTIVE=on starts on,
                     # =fallback also has the main chat's report say it fell back to print mode. Left out with MOCK_LEGACY_HUB.
                     "claude_interactive": os.environ.get("MOCK_CLAUDE_INTERACTIVE", "") in ("on", "fallback"),
-                    # The main chat follows up its own tasks instead of the background supervisor (#4927), off by
-                    # default. Left out with MOCK_LEGACY_HUB.
-                    "main_supervises_own_tasks": False,
+                    # Main supervises by default. The background fixture represents an explicit opt-in.
+                    "main_supervises_own_tasks": not bool(BACKGROUND_SUPERVISOR),
                     # idle Agents stop after this many hours, their terminal kept (#4754); 0 is never
                     "idle_close_hours": 12,
                     # done Agents with no running work stop after this many quiet minutes; 0 is never

@@ -324,7 +324,7 @@
   "restore_default": "恢复默认",
   "restore_unconfirmed": "助手的默认设置未能确认，请重新加载后再试。",
   "main_supervises": "由主对话直接督办派发的任务",
-  "main_supervises_hint": "开启后，主对话会跟进并检查它派出的任务。关闭时（默认），由单独的对话跟进任务，你可以继续使用主对话。",
+  "main_supervises_hint": "主对话默认跟进自己派出的任务。关闭后，单独的对话会跟进并验收新派出的任务。需要你决定的事仍会交给你。",
   "auto_supervision_mode": "自动督办消息",
   "auto_supervision_mode_hint": "选「全部」会发送例行进展、任务结果和需要你决定的事项。选「仅发送结果与待决定」会跳过例行进展。关闭后停止自动跟进，你仍可主动询问和批准。更改只影响之后发生的事项。",
   "auto_supervision_mode_all": "全部（默认）",

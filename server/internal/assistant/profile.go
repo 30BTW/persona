@@ -500,9 +500,10 @@ type Settings struct {
 	// runtimes) get the next message suggested by the suggest.next model after a turn (#4644, suggest_next.go). nil is
 	// off (the default).
 	NextSuggestions *bool `json:"next_suggestions,omitempty"`
-	// MainSupervisesOwnTasks: the main conversation follows up the tasks no leader supervises itself. nil is off (the
-	// default, #4927): the background supervisor does (supervise_background.go).
-	MainSupervisesOwnTasks *bool `json:"main_supervises_own_tasks,omitempty"`
+	// IndependentSupervisionSince is set only by an explicit choice on a manager that can route new work.
+	// Older profiles also stored false while Main handled every new task. Preserve that behavior on upgrade.
+	MainSupervisesOwnTasks      *bool      `json:"main_supervises_own_tasks,omitempty"`
+	IndependentSupervisionSince *time.Time `json:"independent_supervision_since,omitempty"`
 	// AutoSupervisionMessages is the older on/off form of AutoSupervisionMode, read only while the mode is unset: nil
 	// or true is all, false is off. A write of the mode keeps it in step (mode != off) for older readers and downgrades.
 	AutoSupervisionMessages *bool `json:"auto_supervision_messages,omitempty"`
@@ -1754,7 +1755,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		InboxSignals:                   v.InboxSignals != nil && *v.InboxSignals,
 		InboxTodoForward:               v.InboxTodoForward != nil && *v.InboxTodoForward,
 		PREventsRouteToAgent:           autonomy.BoolSetting(v.OrchestrationPolicy, "assistant.pr_events_route_to_agent", v.PREventsRouteToAgent),
-		MainSupervisesOwnTasks:         !s.backgroundOn(v),
+		MainSupervisesOwnTasks:         !s.independentSupervision(v),
 		SupervisionBatchMinutes:        supervisionBatchViewMinutes(v, policy),
 		SupervisionDigestEnabled:       supervisionDigestSwitchOn(v),
 		SupervisionTodoIntervalMinutes: supervisionTodoIntervalMinutesOf(v),

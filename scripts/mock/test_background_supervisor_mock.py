@@ -100,7 +100,7 @@ class BackgroundSupervisorMockTests(unittest.TestCase):
         self.addCleanup(stop, process, log)
         a = call(base, "/api/v1/assistant")
         self.assertNotIn("background_supervisor", a)
-        self.assertIs(a["main_supervises_own_tasks"], False)
+        self.assertIs(a["main_supervises_own_tasks"], True)
         old, process2, log2 = start({"MOCK_LEGACY_HUB": "1", "MOCK_BACKGROUND_SUPERVISOR": "1"})
         self.addCleanup(stop, process2, log2)
         self.assertNotIn("main_supervises_own_tasks", call(old, "/api/v1/assistant"))

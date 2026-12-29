@@ -4,12 +4,15 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/relay"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -17,44 +20,11 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The legacy background supervisor (#4927, docs/assistant/unified-entry.md "Background supervisor"). Since #5732 the
+// The independent reviewer and the legacy notices it may finish share one built-in conversation.
 type backgroundBook struct {
-	mu     sync.Mutex
-	rounds superviseRounds
-	// startFlight shares one cold start among concurrent reviewers; lastStartFail bounds retries.
-	startFlight   *backgroundStartCall
-	lastStartFail time.Time
-	// retired is the in-memory set of CONCRETELY retired/replaced background reviewer ids. The backstop
-	// sweep may migrate only ids evidenced here (or an explicit oldBG), never every non-main rung. retiredMu guards
-	// retired separately from mu because markBackgroundRetired is called from backgroundOutgrown while ensureBackground
-	// already holds mu (a non-reentrant mu would self-deadlock).
-	retiredMu sync.Mutex
-	retired   map[string]struct{}
-}
-
-// markBackgroundRetired records id as a concretely retired/replaced background reviewer.
-func (b *backgroundBook) markBackgroundRetired(id string) {
-	if id == "" {
-		return
-	}
-	b.retiredMu.Lock()
-	if b.retired == nil {
-		b.retired = map[string]struct{}{}
-	}
-	b.retired[id] = struct{}{}
-	b.retiredMu.Unlock()
-}
-
-// backgroundRetiredIDs returns a snapshot of evidenced retired background ids.
-func (b *backgroundBook) backgroundRetiredIDs() []string {
-	b.retiredMu.Lock()
-	out := make([]string, 0, len(b.retired))
-	for id := range b.retired {
-		out = append(out, id)
-	}
-	b.retiredMu.Unlock()
-	slices.Sort(out)
-	return out
+	mu       sync.Mutex
+	rounds   superviseRounds
+	reviewer supervisequeue.Reviewer
 }
 
 // backgroundOutgrownIDs snapshots the explicit outgrown marks (rounds.outgrown): a reviewer that cannot start another
@@ -62,13 +32,8 @@ func (b *backgroundBook) backgroundRetiredIDs() []string {
 func (b *backgroundBook) backgroundOutgrownIDs() []string {
 	r := &b.rounds
 	r.mu.Lock()
-	out := make([]string, 0, len(r.outgrown))
-	for id := range r.outgrown {
-		out = append(out, id)
-	}
-	r.mu.Unlock()
-	slices.Sort(out)
-	return out
+	defer r.mu.Unlock()
+	return slices.Sorted(maps.Keys(r.outgrown))
 }
 
 // backgroundGrace is how long after its start a legacy background conversation counts as there without its machine
@@ -78,17 +43,78 @@ var backgroundGrace = 2 * time.Minute
 const bgLostMigrateAttempts = 8
 const handDispatchGenAttempts = 8
 
-// backgroundOn reports whether the legacy background setting is enabled. New supervision stays with main regardless.
+// backgroundOn preserves the legacy availability policy for internal cards and previously addressed notices.
 func (s *Service) backgroundOn(cfg Settings) bool {
 	return !s.noBackground && (cfg.MainSupervisesOwnTasks == nil || !*cfg.MainSupervisesOwnTasks)
 }
 
-// mainSupervisesOwnTasks is the compatibility projection of assistant.main_supervises_own_tasks. Since #5732 main
-func (s *Service) mainSupervisesOwnTasks(ctx context.Context) bool {
-	return !s.backgroundOn(s.settings(ctx))
+// Unlike the legacy card fallback, ordinary follow-up requires an explicit opt-in.
+func (s *Service) independentSupervision(cfg Settings) bool {
+	return s.backgroundOn(cfg) && cfg.MainSupervisesOwnTasks != nil && cfg.IndependentSupervisionSince != nil && !cfg.IndependentSupervisionSince.IsZero()
 }
 
-// ownSupervisor is the main conversation for task supervision (#5732). The background supervisor remains available
+func (v *Settings) selectMainSupervision(on bool, now time.Time) {
+	v.IndependentSupervisionSince = settings.IndependentSince(v.MainSupervisesOwnTasks, v.IndependentSupervisionSince, on, now)
+	v.MainSupervisesOwnTasks = &on
+}
+
+func (s *Service) mainSupervisesOwnTasks(ctx context.Context) bool {
+	return !s.independentSupervision(s.settings(ctx))
+}
+
+// independentFollowup delegates only unaddressed, ordinary work. A stored assignment, a card,
+// a decision or a start remedy must never gain a second recipient. Keep the task's stable owner
+// and origin on Main. Only a real delivery grants the reviewer access to that task.
+func (s *Service) independentFollowup(cfg Settings, g superviseSignal) bool {
+	if !s.independentSupervision(cfg) || cfg.Main == "" || g.Todo == "" || g.To != "" || g.Recipient != "" ||
+		g.P0 || g.Handoff || g.Breaker != nil || g.TaskResultID != "" || g.BgJob != nil || g.OriginOnly {
+		return false
+	}
+	switch g.Kind {
+	case sigReport:
+		if g.Report == upReportBlocked || g.Report == upReportQuestion {
+			return false
+		}
+	case sigReview, sigIdle, sigUnjudged, sigAllStopped, sigReviewNudge, sigEstimateDue, sigOverdue,
+		sigPRConflict, sigDraftPR, sigPREvent, sigPRMerged, sigParkedDue:
+	default:
+		return false
+	}
+	t, ok := s.todoNow(g.Todo)
+	return ok && t.DoneAt == nil && !t.Cancelled() && t.Origin == cfg.Main && t.Supervision != nil && t.Supervision.Supervisor == cfg.Main &&
+		!t.Supervision.assigned() && !t.isConcern() && t.DirectionID == "" && (t.PlanID != "" || len(t.Agents) != 0) &&
+		t.CreatedAt.After(*cfg.IndependentSupervisionSince) && t.Supervision.state(t) != reviewNeedsUser
+}
+
+// Prepare outside the delivery locks. A shared cold start can migrate the old reviewer's
+// queue and needs dedupMu itself. Recheck the task and the recipient again at dispatch.
+func (s *Service) prepareIndependentReviewer(ctx context.Context) string {
+	cfg := s.settings(ctx)
+	if !s.independentSupervision(cfg) || cfg.Main == "" || cfg.MachineID == "" || supervisionModeOf(cfg) == supervisionModeOff {
+		return ""
+	}
+	b := &s.supervise
+	b.mu.Lock()
+	pending := slices.Collect(maps.Values(b.pending))
+	b.mu.Unlock()
+	now := time.Now()
+	for _, g := range pending {
+		if signalNotBeforePending(g, now) || !supervisionSignalAllowed(supervisionModeOf(cfg), g) || !s.independentFollowup(cfg, g) {
+			continue
+		}
+		// A slow launch can complete in the shared flight while the durable signal waits.
+		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		id, machine, ok := s.resolveBackgroundReviewer(probe, cfg.Main)
+		if ok && s.sameMachine(machine, cfg.MachineID) {
+			return id
+		}
+		break
+	}
+	return ""
+}
+
+// Main retains ownership and the decision ladder even when it delegates routine review.
 func (s *Service) ownSupervisor(cfg Settings) string {
 	return cfg.Main
 }
@@ -109,7 +135,14 @@ func (s *Service) backgroundSupervises(ctx context.Context, self string, t Todo)
 		return false
 	}
 	sup := t.Supervision.Supervisor
-	if sup == self || s.legacyBackgroundNotice(ctx, self, t.ID) {
+	if sup == self {
+		return true
+	}
+	// A later transfer supersedes the grant from an earlier delivery.
+	if t.Supervision.assigned() {
+		return false
+	}
+	if s.legacyBackgroundNotice(ctx, self, t.ID) {
 		return true
 	}
 	// A leader conversation on a runtime without supervision_policy cannot be told anything (digestTarget): its tasks are this route's to review.
@@ -186,14 +219,17 @@ func (s *Service) rememberLegacyBackground(conversation string, list []supervise
 }
 
 // followUpWords tells the caller who follows a newly handed-out task: the caller when it supervises the task itself
-func (s *Service) followUpWords(ctx context.Context, self, supervisor string) string {
+func (s *Service) followUpWords(ctx context.Context, self, supervisor, task string) string {
+	if s.independentFollowup(s.settings(ctx), superviseSignal{Todo: task, Kind: sigReview}) {
+		return "the background supervisor reviews this task and Main receives escalations"
+	}
 	if supervisor != "" && supervisor != self {
 		return "the main conversation gets a supervision message (📋) when it needs review, and closes it with task_review"
 	}
 	return "you get a supervision message (📋) when it needs you, and close it with task_review"
 }
 
-// ensureBackground returns the already registered background conversation when it can still finish old work. Since
+// ensureBackground confirms the selected reviewer can start another round.
 func (s *Service) ensureBackground(ctx context.Context) (id, gone string) {
 	b := &s.background
 	b.mu.Lock()
@@ -629,7 +665,7 @@ func (s *Service) backgroundReviewerAvailable(ctx context.Context, cfg Settings,
 	if id == "" || id == cfg.Main || s.archive().Has(id) {
 		return false
 	}
-	if !s.backgroundOn(cfg) || slices.Contains(s.background.backgroundRetiredIDs(), id) {
+	if !s.backgroundOn(cfg) || slices.Contains(s.background.reviewer.Retired(), id) {
 		return false
 	}
 	home := s.canonical(cfg.MachineID)
@@ -638,6 +674,9 @@ func (s *Service) backgroundReviewerAvailable(ctx context.Context, cfg Settings,
 		return false
 	}
 	onHome := home == "" || bgMachine == home
+	if !onHome && s.independentSupervision(cfg) {
+		return false
+	}
 	if s.backgroundFresh(cfg, id) && onHome {
 		return true
 	}
@@ -704,6 +743,7 @@ func (s *Service) startBackground(ctx context.Context) (string, error) {
 	s.availStartedBy(c.MachineID, c.SessionID, proto.SourceSupervision, now) // its first round, as every later one (availability.go)
 	if _, err := s.updateSettings(sctx, func(v *Settings) error {
 		v.BackgroundSupervisor, v.BackgroundSupervisorMachineID, v.BackgroundSupervisorAt = c.SessionID, c.MachineID, &now
+		v.BackgroundSupervisorAnnounced = false
 		return nil
 	}); err != nil {
 		return "", err
@@ -748,8 +788,8 @@ const backgroundAnnounceReceipt = "background_supervisor"
 // announceBackground: the main conversation is told that the background supervisor follows up its tasks (a default
 func (s *Service) announceBackground(ctx context.Context) string {
 	cfg := s.settings(ctx)
-	id := s.ownSupervisor(cfg)
-	if id == cfg.Main || cfg.BackgroundSupervisorAnnounced {
+	id := cfg.BackgroundSupervisor
+	if !s.independentSupervision(cfg) || id == cfg.Main || cfg.BackgroundSupervisorAnnounced {
 		return ""
 	}
 	return id

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -378,4 +379,16 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// IndependentSince marks the first deliberate opt-in on a supporting manager.
+// Replaying a sparse settings write must not move the boundary past in-flight work.
+func IndependentSince(previous *bool, since *time.Time, main bool, now time.Time) *time.Time {
+	if main {
+		return nil
+	}
+	if previous != nil && !*previous && since != nil && !since.IsZero() {
+		return since
+	}
+	return &now
 }

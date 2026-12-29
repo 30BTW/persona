@@ -83,9 +83,10 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 		b.mu.Unlock()
 		return
 	}
+	s.restoreSupervisePending(ctx)
+	reviewer := s.prepareIndependentReviewer(ctx)
 	b.routingMu.RLock()
 	defer b.routingMu.RUnlock()
-	s.restoreSupervisePending(ctx)
 	digestPolicy := s.supervisionDigestPolicy(ctx)
 	batch := digestPolicy.Batch
 	cooldown := s.superviseTimings().routineCooldown()
@@ -282,9 +283,11 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 	var wait []superviseSignal     // with no main conversation, what nobody else can be told either (routeTo)
 	s.rehomeLeaderlessWorkers(ctx) // a worker whose leader's task closed gets a supervisor that can act, before routing
 	if s.backgroundNeeded(ctx, here, list) {
-		// Only an explicitly addressed legacy notice selects the existing background conversation. One that is gone or
-		// cannot start another clean round leaves here as it was: the gone check below moves its unread work to main.
+		// A missing or outgrown reviewer cannot take new work. Recover its queue before retrying.
 		id, was := s.ensureBackground(ctx)
+		if id != reviewer {
+			reviewer = ""
+		}
 		if id != "" {
 			here = s.settings(ctx)
 		}
@@ -356,6 +359,12 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 			}
 			g.Deliveries = worker.Deliveries
 			s.replaceSupervisePending(original, g)
+		}
+		if s.independentFollowup(here, g) && (reviewer == "" || reviewer != here.BackgroundSupervisor || !there(reviewer)) {
+			// Leave this exact signal in the durable outbox. Never run a routine review on Main's
+			// model just because the independent launch is slow, unavailable, or being replaced.
+			wait = append(wait, g)
+			continue
 		}
 		to := s.routeTo(ctx, here, g, there)
 		if to == "" { // no main conversation, and the one that dispatched it cannot be told either: it waits (#10126)
@@ -642,7 +651,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		b.mu.Unlock()
 		return false
 	}
-	background := to != here.Main && to == here.BackgroundSupervisor // old work only; also scopes its closeout grant
+	background := to != here.Main && to == here.BackgroundSupervisor // also scopes the per-task closeout grant
 	delivered := kept
 	ackKeys := map[[2]string]string{}
 	for i, g := range kept {

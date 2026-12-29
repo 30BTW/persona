@@ -126,7 +126,7 @@ func (s *Service) recheckDigestTo(ctx context.Context, cfg Settings, g supervise
 	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil && t.Supervision.assigned() {
 		return s.digestTo(ctx, cfg, g)
 	}
-	if g.To != "" {
+	if g.To != "" || s.independentFollowup(cfg, g) {
 		return s.digestTo(ctx, cfg, g)
 	}
 	switch g.Kind {

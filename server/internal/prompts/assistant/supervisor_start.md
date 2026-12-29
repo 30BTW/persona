@@ -1,2 +1,1 @@
-（这是 Persona 发的，不是用户发的。）这是后台督办对话：主对话和别的对话派出去、没有主管的任务由本对话跟进，让主对话专心回答{{.Owner}}。
-这是首次角色说明，当前没有任务事件。
+Persona started this background supervisor for {{.Owner}}. Review only tasks sent here and leave other supervisors' work to them. Main receives escalations. No task has arrived yet. Use the owner's language for any user-facing text.

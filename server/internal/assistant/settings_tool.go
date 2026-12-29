@@ -2343,10 +2343,14 @@ func (s *Service) setPREventsRouteToAgent(ctx context.Context, v json.RawMessage
 }
 
 func (s *Service) setMainSupervisesOwnTasks(ctx context.Context, v json.RawMessage) (*ownChange, error) {
-	return s.setBoolSetting(ctx, v, s.mainSupervisesOwnTasks, "assistant.main_supervises_own_tasks is unchanged",
-		settings.BoolChangeCard("change_main_supervises_own_tasks"), func(v *Settings) **bool { return &v.MainSupervisesOwnTasks },
-		"assistant.main_supervises_own_tasks is %v for the signals raised from now on (open tasks keep running; what the "+
-			"background supervisor was already sent it finishes).")
+	if string(bytes.TrimSpace(v)) == "null" {
+		return nil, errors.New("value must be true or false")
+	}
+	return s.setBoolSettingWith(ctx, v, s.mainSupervisesOwnTasks, "assistant.main_supervises_own_tasks is unchanged",
+		settings.BoolChangeCard("change_main_supervises_own_tasks"),
+		func(v Settings) any { return !s.independentSupervision(v) },
+		func(v *Settings, on bool) { v.selectMainSupervision(on, time.Now().UTC()) },
+		"assistant.main_supervises_own_tasks is %v. Independent review applies only to tasks Main dispatches after opting in.")
 }
 
 func (s *Service) setParkWatchAutoApprove(ctx context.Context, v json.RawMessage) (*ownChange, error) {

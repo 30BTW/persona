@@ -69,7 +69,7 @@ class AgentFollowUpMockTests(unittest.TestCase):
         base = self.serve()
         a = call(base, "/api/v1/assistant")
         self.assertEqual({k: a[k] for k in FIELDS}, {
-            "start_requested_tasks": True, "task_workspace_preference": "prefer-existing", "main_supervises_own_tasks": False,
+            "start_requested_tasks": True, "task_workspace_preference": "prefer-existing", "main_supervises_own_tasks": True,
             "agent_tasks": False, "close_ended_terminals": False, "idle_close_hours": 12, "done_close_minutes": 30, "archive_closed_days": 3, "agent_auto_naming": True,
             "agent_auto_naming_max": 1, "agent_auto_naming_interval_hours": 0})
         self.assertEqual(a["manager"], "assistant")

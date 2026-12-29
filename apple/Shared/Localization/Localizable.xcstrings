@@ -339425,25 +339425,25 @@
         }
       }
     },
-    "These follow-up and waiting options are off by default. With main-chat supervision off, the background supervisor follows up tasks Persona hands out. Following every Agent also covers Agents started outside the main chat and uses extra model calls. Allowing durable waits lets an opted-in execution Agent yield on an external condition instead of polling. The reply-wake choice is Persona's default for ordinary replies of an Agent it messages on a supervised task; completion, failure, blocked and questions still wake Persona at once.": {
+    "The main chat follows up its own tasks by default. Turn this off to have a separate chat follow up and review new tasks. Following every Agent also covers Agents started outside the main chat and uses extra model calls. Allowing durable waits lets an opted-in execution Agent yield on an external condition instead of polling. The reply-wake choice is Persona's default for ordinary replies of an Agent it messages on a supervised task; completion, failure, blocked and questions still wake Persona at once.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "These follow-up and waiting options are off by default. With main-chat supervision off, the background supervisor follows up tasks Persona hands out. Following every Agent also covers Agents started outside the main chat and uses extra model calls. Allowing durable waits lets an opted-in execution Agent yield on an external condition instead of polling. The reply-wake choice is Persona's default for ordinary replies of an Agent it messages on a supervised task; completion, failure, blocked and questions still wake Persona at once."
+            "value": "The main chat follows up its own tasks by default. Turn this off to have a separate chat follow up and review new tasks. Following every Agent also covers Agents started outside the main chat and uses extra model calls. Allowing durable waits lets an opted-in execution Agent yield on an external condition instead of polling. The reply-wake choice is Persona's default for ordinary replies of an Agent it messages on a supervised task; completion, failure, blocked and questions still wake Persona at once."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "这些跟进和等待选项默认关闭。主对话督办关闭时，后台主管跟进 Persona 派出的任务。跟进每个 Agent 也覆盖主对话之外启动的 Agent，会产生额外模型调用。允许持久等待后，开启该功能的执行 Agent 可以等待外部条件而不是轮询。回复叫醒选项是 Persona 给督办任务的 Agent 补发消息后，对其普通回复采用的默认策略；完成、失败、卡住和提问仍会立刻叫醒 Persona。"
+            "value": "主对话默认跟进自己派出的任务。关闭后，单独的对话会跟进并验收新派出的任务。跟进每个 Agent 也覆盖主对话之外启动的 Agent，会产生额外模型调用。允许持久等待后，开启该功能的执行 Agent 可以等待外部条件而不是轮询。回复叫醒选项是 Persona 给督办任务的 Agent 补发消息后，对其普通回复采用的默认策略；完成、失败、卡住和提问仍会立刻叫醒 Persona。"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "これらのフォローアップと待機オプションは既定でオフです。メインチャットの監督がオフの場合、バックグラウンドの監督者が Persona が割り当てたタスクをフォローします。すべての Agent をフォローすると、メインチャット外で開始した Agent も対象になり、追加のモデル呼び出しが発生します。永続待機を許可すると、対象の実行 Agent はポーリングせずに外部条件を待てます。返信の通知設定は、監督対象タスクの Agent に Persona が追加メッセージを送った後の通常返信に対する既定です。完了・失敗・停止・質問は引き続きすぐに Persona を起こします。"
+            "value": "通常はメインチャットが自分で依頼したタスクを確認します。オフにすると、別のチャットが新しいタスクの進捗と結果を確認します。すべての Agent をフォローすると、メインチャット外で開始した Agent も対象になり、追加のモデル呼び出しが発生します。永続待機を許可すると、対象の実行 Agent はポーリングせずに外部条件を待てます。返信の通知設定は、監督対象タスクの Agent に Persona が追加メッセージを送った後の通常返信に対する既定です。完了・失敗・停止・質問は引き続きすぐに Persona を起こします。"
           }
         }
       }

@@ -395,7 +395,7 @@ func (s *Service) backgroundOutgrown(ctx context.Context, cfg Settings, id strin
 		return ""
 	}
 	// Confirmed outgrown retirement: record concrete evidence so the evidence-only backstop may migrate this id.
-	s.background.markBackgroundRetired(id)
+	s.background.reviewer.Retire(id)
 	return why
 }
 

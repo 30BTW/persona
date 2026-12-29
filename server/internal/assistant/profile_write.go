@@ -915,7 +915,9 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		v.PREventsRouteToAgent = cmp.Or(in.PREventsRouteToAgent, v.PREventsRouteToAgent)
 		v.InboxPost = cmp.Or(in.InboxPost, v.InboxPost)
 		v.NextSuggestions = cmp.Or(in.NextSuggestions, v.NextSuggestions)
-		v.MainSupervisesOwnTasks = cmp.Or(in.MainSupervisesOwnTasks, v.MainSupervisesOwnTasks)
+		if in.MainSupervisesOwnTasks != nil {
+			v.selectMainSupervision(*in.MainSupervisesOwnTasks, time.Now().UTC())
+		}
 		if in.SupervisionBatchMinutes != nil {
 			v.SupervisionBatchMinutes = in.SupervisionBatchMinutes
 		}

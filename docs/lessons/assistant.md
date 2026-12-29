@@ -802,6 +802,10 @@ skipped compaction when JSON escaping (`<` becomes six bytes) made it long, and 
 key the owner confirmed for one unreadable path was confirmed against the revocations of that moment: a later
 revocation of a directory containing the path needs its own key, or the old card starts inside it.
 
+## Check the actual recipient of a supervision round (#48764)
+
+A model preview can resolve correctly even when no message reaches that conversation. Exercise a real plan through the digest, queue recheck and review. Verify the recipient and model at the node boundary and check that Main received no duplicate. Prepare the shared reviewer before taking the delivery locks because replacement may need those same locks to recover the queue.
+
 ## Supervisor assignment must respect the policy channel (#10338)
 
 A runtime-backed chat can plan work and receive owner replies. A task reviewer needs a separate policy channel on every supervised turn. Check the session's execution source when dispatch assigns the reviewer, including plans that waited for approval and scheduled chats listed as leaders. A permanent policy refusal ends that relay. The task and its worker reports stay available for review. Routing only at dispatch is not enough: tasks a runtime chat supervised before that, and digests already queued for it, must route around it when they are delivered (`digestTarget`), and the node must never shut the owner out because a policy came with an ordinary message: it refuses only the manager's supervision message (#11121).

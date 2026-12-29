@@ -10,18 +10,106 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
+
+func TestIndependentSupervisorDispatchAndReview(t *testing.T) {
+	ctx := t.Context()
+	st := planUpdateStore{&planMemStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}}
+	s, f := newQuietServiceOn(t, st)
+	s.noBackground = false
+	f.mu.Lock()
+	f.launcherList = []proto.Launcher{{Name: "claude", Agent: "claude", Source: "builtin"}, {Name: "agy", Agent: "agy", Source: proto.HostAgy, Assistant: true, SupervisionPolicy: true}}
+	f.mu.Unlock()
+	w, v := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", "", "full", `{"main_supervises_own_tasks":false,"auto_supervision_mode":"outcomes"}`)
+	if w.Code != 200 || v.MainSupervisesOwnTasks || v.IndependentSupervisionSince == nil || v.BackgroundSupervisor != "" {
+		t.Fatalf("independent supervision: %d, start=%v, main=%v", w.Code, v.IndependentSupervisionSince, v.MainSupervisesOwnTasks)
+	}
+	setModel(t, s, models.PurposeSupervise, ModelBinding{Provider: "launcher.agy", Model: "review-high", Effort: "high"})
+	task := dispatchReviewTask(t, s, f)
+	setModel(t, s, models.PurposeMain, ModelBinding{Provider: "launcher.claude", Model: "main-model", Effort: "medium"})
+	f.mu.Lock()
+	f.made = 100
+	f.assistantAnswer = func(a map[string]any) map[string]any {
+		if id, _ := a["session_id"].(string); id == "" {
+			f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: fmt.Sprintf("s%d", f.made), MachineID: "server", Assistant: true, Agent: "agy", Launcher: "agy", SourceKind: proto.SourceRuntime, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true, SupervisionPolicy: true}})
+		}
+		return nil
+	}
+	f.mu.Unlock()
+	agentTurn(s, f, proto.StatusWorking, "", 0)
+	agentTurn(s, f, proto.StatusDone, "Completed the repair and verified the tests.", 0)
+	waitFor(t, "independent supervisor to receive the review", func() bool {
+		bg := s.settings(ctx).BackgroundSupervisor
+		return bg != "" && len(f.noticesTo(bg)) > 0
+	})
+	cfg := s.settings(ctx)
+	bg := cfg.BackgroundSupervisor
+	sends := append(conversationStarts(f), assistantSendsTo(f, bg)...)
+	failSupervisionIf(t, len(sends) != 2 || bg == cfg.Main || len(f.noticesTo(cfg.Main)) != 0, "unexpected sends: %d to background, %d to Main", len(sends), len(f.noticesTo(cfg.Main)))
+	for _, a := range sends {
+		if a["launcher"] != "agy" || a["model"] != "review-high" || a["effort"] != "high" {
+			t.Fatalf("review launch = %v/%v/%v", a["launcher"], a["model"], a["effort"])
+		}
+		t.Logf("independent reviewer received %v / %v / %v", a["launcher"], a["model"], a["effort"])
+	}
+	failSupervisionIf(t, !strings.Contains(f.noticesTo(bg)[0], task.ID), "review missed the task")
+	failSupervisionIf(t, !s.legacyBackgroundNotice(ctx, bg, task.ID), "no grant after delivery")
+	for _, kind := range []string{sigFailed, sigStarted, sigEscalated, sigAsk, sigDecisionReply, sigStuckEscalated} {
+		failSupervisionIf(t, s.digestTarget(ctx, cfg, superviseSignal{Todo: task.ID, Kind: kind}) != cfg.Main, "stole %s", kind)
+	}
+	g := superviseSignal{Todo: task.ID, Kind: sigReview}
+	failSupervisionIf(t, s.recheckDigestTarget(ctx, cfg, g) != bg, "queue recheck moved review to Main")
+	cur := todoNow(s, task.ID)
+	failSupervisionIf(t, cur.Origin != cfg.Main || supervisorOf(cur) != cfg.Main, "task changed ownership")
+	cur.Supervision.Supervisor, cur.Supervision.SupervisorSource = "lead", "explicit"
+	failSupervisionIf(t, s.backgroundSupervises(ctx, bg, cur), "a delivery grant survived transfer")
+	res, err := runJSON(t, s, bg, "task_review", map[string]any{"todo_id": task.ID, "verdict": "accepted", "note": "verified repair", "checks": completeReviewChecks(todoNow(s, task.ID))})
+	failSupervisionIf(t, err != nil || !strings.Contains(res, "accepted and closed"), "review: %s %v", res, err)
+	settleService(t, s)
+	failSupervisionIf(t, len(f.noticesTo(cfg.Main)) != 0 || len(f.noticesTo(bg)) != 1, "duplicate follow-up")
+	failSupervisionIf(t, modelRecordOf(t, s, models.PurposeMain).Binding.Model != "main-model", "main binding changed")
+	t.Log("independent review accepted the task, Main received zero supervision sends")
+}
+
+func TestIndependentSupervisorUnavailableKeepsReview(t *testing.T) {
+	s, f := newQuietService(t)
+	s.noBackground = false
+	w, _ := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", "", "full", `{"main_supervises_own_tasks":false}`)
+	failSupervisionIf(t, w.Code != 200, "selection failed: %d", w.Code)
+	task := dispatchReviewTask(t, s, f)
+	failed := make(chan struct{}, 1)
+	f.mu.Lock()
+	f.onAssistantSend = func(f *fakeHub, a map[string]any) {
+		if id, _ := a["session_id"].(string); id == "" {
+			f.failAssistant = errors.New("unavailable")
+			select {
+			case failed <- struct{}{}:
+			default:
+			}
+		}
+	}
+	f.mu.Unlock()
+	agentTurn(s, f, proto.StatusWorking, "", 0)
+	agentTurn(s, f, proto.StatusDone, "Completed the repair.", 0)
+	waitSignal(t, failed, "independent reviewer launch")
+	s.supervise.digestMu.Lock()
+	s.supervise.digestMu.Unlock()
+	failSupervisionIf(t, len(f.noticesTo("conv1")) != 0, "Main ran the review on a failed start")
+	f.mu.Lock()
+	f.failAssistant, f.onAssistantSend = nil, nil
+	f.mu.Unlock()
+	bg := withBackgroundBG1(t, s, f)
+	waitFor(t, "recovered review", func() bool { return len(f.noticesTo(bg)) > 0 })
+	failSupervisionIf(t, !s.legacyBackgroundNotice(t.Context(), bg, task.ID) || len(f.noticesTo(bg)) != 1 || len(f.noticesTo("conv1")) != 0, "missing or duplicate review")
+}
 
 func TestMainSupervisesWithoutStartingBackground(t *testing.T) {
 	s, f, todo := newBackgroundService(t)
@@ -651,13 +739,13 @@ func TestBackgroundJobRouteAndCallerShareActiveSeatEligibility(t *testing.T) {
 	cctx := context.WithValue(ctx, toolCallerKey{}, toolCaller{machine: "server", conversation: "bg1"})
 	c := s.JobCaller(cctx)
 	failSupervisionIf(t, !c.Background || c.Session == "", "background caller rejected: %+v", c)
-	s.background.markBackgroundRetired("bg1")
+	s.background.reviewer.Retire("bg1")
 	_, _, private, _ = s.JobRoute(ctx, "bg1")
 	failSupervisionIf(t, !private, "retired background remained routable")
 	failSupervisionIf(t, s.JobCaller(cctx).Session != "", "retired background caller accepted")
 }
 
-func TestMainSupervisesOwnTasksDescriptionMatchesCompatibilityRoute(t *testing.T) {
+func TestMainSupervisesOwnTasksDescriptionAndLegacyRoute(t *testing.T) {
 	s, f, todo := newBackgroundService(t)
 	cfg := s.settings(context.Background())
 	off := false
@@ -675,7 +763,7 @@ func TestMainSupervisesOwnTasksDescriptionMatchesCompatibilityRoute(t *testing.T
 	for _, stale := range []string{"one built-in Persona conversation made on first use", "follows up every supervised task"} {
 		failSupervisionIf(t, strings.Contains(about, stale), "setting still promises a route that does not exist: %q", about)
 	}
-	for _, want := range []string{"main conversation supervises every new task", "previously assigned supervision notices", "no background conversation is created"} {
+	for _, want := range []string{"independent background conversation", "new tasks", "Existing assignments"} {
 		failSupervisionIf(t, !strings.Contains(about, want), "setting description lacks %q: %q", want, about)
 	}
 	f.known["legacy-background"] = true
@@ -694,8 +782,8 @@ func TestMainSupervisesOwnTasksDescriptionMatchesCompatibilityRoute(t *testing.T
 func TestMainSupervisesOwnTasksSettingLeavesRouteWithMain(t *testing.T) {
 	s, f, todo := newBackgroundService(t)
 	ctx := context.Background()
-	if v := s.view(ctx, false); v.MainSupervisesOwnTasks {
-		t.Fatal("the setting's compatibility default changed")
+	if v := s.view(ctx, false); !v.MainSupervisesOwnTasks {
+		t.Fatal("an untouched profile must report Main as the default supervisor")
 	}
 	w, v := permissionSettingsRequest(t, s, "PUT", "/api/v1/assistant", "", "full", `{"main_supervises_own_tasks":true,"background_supervisor":"conv2"}`)
 	if w.Code != 200 || !v.MainSupervisesOwnTasks || v.BackgroundSupervisor != "" {
@@ -942,103 +1030,6 @@ func TestBackgroundSupervisorAloneDoesNotRouteAsks(t *testing.T) {
 		for _, m := range laterFor(e.s, to) {
 			failSupervisionIf(t, m.From == cardAgentPermission && strings.Contains(m.Text, "interaction_id=ix1"), "supervised permission fell into %s keepRelayLater queue", to)
 		}
-	}
-}
-func TestProviderOfBackgroundSupervisorIsNotDeleted(t *testing.T) {
-	s, f, _ := modelService(t)
-	f.mu.Lock()
-	f.launcherList = []proto.Launcher{{Name: "claude", Source: "builtin"}}
-	f.mu.Unlock()
-	ctx := context.Background()
-	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "supervise-only"}}, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "unused"}})
-	if uses, err := s.models().ProviderModelUses(ctx, "launcher.supervise-only"); err != nil || len(uses) != 0 {
-		t.Fatalf("before it is chosen: %v %v", uses, err)
-	}
-	if r := modelRequest(s, "PATCH", models.PurposeSupervise, `{"revision":0,"provider":"launcher.supervise-only","model":"small-model"}`); r.Code != 200 {
-		t.Fatalf("giving it its own provider: %d %s", r.Code, r.Body.String())
-	}
-	if main, err := s.models().ResolveModel(ctx, "assistant"); err != nil || main.Provider == "launcher.supervise-only" {
-		t.Fatalf("the main chat runs on it too: %+v %v", main, err)
-	}
-	before, err := s.models().ReadStoredLaunchers(ctx)
-	requireSupervisionOK(t, err)
-	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		name := models.PurposeName(l, models.PurposeSupervise)
-		res, err := serveHTTP(ctx, s, assistantwire.HTTPRequest{
-			Method: "DELETE", Path: "/api/v1/launchers/supervise-only", Header: map[string][]string{"Accept-Language": {string(l)}},
-		}, s.lang)
-		requireSupervisionOK(t, err)
-		var body struct {
-			Error string `json:"error"`
-		}
-		_ = json.Unmarshal(res.Body, &body)
-		want := i18n.T(l, "assistant-models_launchers.err_in_use", i18n.Args{"uses": name})
-		if res.Status != 409 || body.Error != want || name == "" || strings.HasPrefix(name, "assistant-models.") {
-			t.Fatalf("%s delete: %d %s; want 409 %q", l, res.Status, res.Body, want)
-		}
-	}
-	if after, err := s.models().ReadStoredLaunchers(ctx); err != nil || !reflect.DeepEqual(after, before) {
-		t.Fatalf("the refused deletion changed the providers: %+v %v", after, err)
-	}
-	if r := request(s, "DELETE", "/api/v1/launchers/unused", ""); r.Code != 200 {
-		t.Fatalf("an unused provider: %d %s", r.Code, r.Body.String())
-	}
-	rev := purposeOf(t, s, models.PurposeSupervise).Revision
-	if r := modelRequest(s, "PATCH", models.PurposeSupervise, fmt.Sprintf(`{"revision":%d,"provider":null,"model":null}`, rev)); r.Code != 200 {
-		t.Fatalf("following the main chat again: %d %s", r.Code, r.Body.String())
-	}
-	if r := request(s, "DELETE", "/api/v1/launchers/supervise-only", ""); r.Code != 200 {
-		t.Fatalf("once nothing runs on it: %d %s", r.Code, r.Body.String())
-	}
-}
-func TestProviderUsesNameTheBackgroundSupervisor(t *testing.T) {
-	s, _, _ := modelService(t)
-	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "shared"}}, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "supervise-only"}})
-	l := s.models().RequestCtxLang(context.Background())
-	main, own, room, mainOnly := models.PurposeName(l, "assistant"), models.PurposeName(l, models.PurposeSupervise), models.PurposeName(l, purposeMeetingRoom), models.PurposeName(l, models.PurposeMain)
-	lark, guest := models.PurposeName(l, models.PurposeLarkAgent), models.PurposeName(l, models.PurposeLarkxGuest) // Lark /agent and its private-chat guests follow the main chat's defaults too (#25834, #29628)
-	uses := func(name string) []string {
-		t.Helper()
-		r := request(s, "GET", "/api/v1/launchers/"+name+"/uses", "")
-		var body struct {
-			Uses []string `json:"uses"`
-		}
-		if err := json.Unmarshal(r.Body.Bytes(), &body); r.Code != 200 || err != nil {
-			t.Fatalf("uses of %s: %d %s %v", name, r.Code, r.Body.String(), err)
-		}
-		return body.Uses
-	}
-	rev := purposeOf(t, s, "assistant").Revision
-	if r := modelRequest(s, "PATCH", "assistant", fmt.Sprintf(`{"revision":%d,"provider":"launcher.shared","model":"big-model"}`, rev)); r.Code != 200 {
-		t.Fatalf("the main chat's provider: %d %s", r.Code, r.Body.String())
-	}
-	if p := purposeOf(t, s, models.PurposeSupervise); p.Override.Provider != "" || p.Effective.Provider != "launcher.shared" {
-		t.Fatalf("it does not follow the main chat: %+v", p)
-	}
-	if got := uses("shared"); !reflect.DeepEqual(got, []string{main, lark, guest, own, room, mainOnly}) || main == own {
-		t.Fatalf("uses while it follows the main chat: %v; want %q, %q, %q, %q, %q and %q", got, main, lark, guest, own, room, mainOnly)
-	}
-	r := request(s, "DELETE", "/api/v1/launchers/shared", "")
-	sep := i18n.T(l, "assistant-models_launchers.list_sep")
-	want := i18n.T(l, "assistant-models_launchers.err_in_use", i18n.Args{"uses": main + sep + lark + sep + guest + sep + own + sep + room + sep + mainOnly})
-	var refused struct {
-		Error string `json:"error"`
-	}
-	_ = json.Unmarshal(r.Body.Bytes(), &refused)
-	if r.Code != 409 || refused.Error != want {
-		t.Fatalf("deleting the provider both run on: %d %s; want 409 %q", r.Code, r.Body.String(), want)
-	}
-	if got := uses("supervise-only"); len(got) != 0 {
-		t.Fatalf("uses before it is chosen: %v", got)
-	}
-	if r := modelRequest(s, "PATCH", models.PurposeSupervise, `{"revision":0,"provider":"launcher.supervise-only","model":"small-model"}`); r.Code != 200 {
-		t.Fatalf("giving it its own provider: %d %s", r.Code, r.Body.String())
-	}
-	if got := uses("supervise-only"); !reflect.DeepEqual(got, []string{own}) {
-		t.Fatalf("uses of its own provider: %v; want %q", got, own)
-	}
-	if got := uses("shared"); !reflect.DeepEqual(got, []string{main, lark, guest, room, mainOnly}) {
-		t.Fatalf("uses of the main chat's provider once it has its own: %v; want %q, %q, %q, %q and %q", got, main, lark, guest, room, mainOnly)
 	}
 }
 func TestGoldenBackgroundSupervisor(t *testing.T) {

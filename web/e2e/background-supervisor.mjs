@@ -52,9 +52,9 @@ const bg = assistant.background_supervisor;
 if (!before && !bg) fail("the fake hub has no background supervisor (start it with MOCK_BACKGROUND_SUPERVISOR=1)");
 
 const WORDS = {
-  en: { name: "Background supervisor", builtIn: "Built-in", scheduled: "Scheduled", setting: "The main chat supervises its own tasks", hint: "Off by default", follows: "Follows ", copy: "Copy session ID", accepted: "Accepted", more: "More" },
-  "zh-Hans": { name: "后台督办", builtIn: "内置", scheduled: "定时任务", setting: "主对话自己督办它派出的任务", hint: "默认关闭", follows: "跟随 ", copy: "复制会话 ID", accepted: "已验收", more: "更多" },
-  ja: { name: "バックグラウンド監督", builtIn: "内蔵", scheduled: "定期タスク", setting: "メインチャットが自分のタスクを監督する", hint: "既定はオフ", follows: "に従う", copy: "セッションIDをコピー", accepted: "検収済み", more: "その他" },
+  en: { name: "Background supervisor", builtIn: "Built-in", scheduled: "Scheduled", setting: "The main chat supervises its own tasks", hint: "Turn this off to have a separate chat", follows: "Follows ", copy: "Copy session ID", accepted: "Accepted", more: "More" },
+  "zh-Hans": { name: "后台督办", builtIn: "内置", scheduled: "定时任务", setting: "由主对话直接督办派发的任务", hint: "关闭后，单独的对话", follows: "跟随 ", copy: "复制会话 ID", accepted: "已验收", more: "更多" },
+  ja: { name: "バックグラウンド監督", builtIn: "内蔵", scheduled: "定期タスク", setting: "メインチャットが自分のタスクを監督する", hint: "オフにすると、別のチャット", follows: "に従う", copy: "セッションIDをコピー", accepted: "検収済み", more: "その他" },
 };
 
 async function open(browser, theme, lang) {
@@ -110,13 +110,13 @@ try {
     }
 
     // 2. Settings › Assistant: the switch
-    await page.goto(`${base}/settings?tab=persona`);
+    await page.goto(`${base}/settings?tab=automation#main-supervises`);
     await page.waitForSelector("main", { timeout: 15000 });
     const sw = page.getByRole("switch", { name: w.setting });
     if (!before) {
       await sw.waitFor({ state: "visible", timeout: 10000 }).catch(() => fail(`${where}: Settings › Assistant has no switch “${w.setting}”`));
       await sw.scrollIntoViewIfNeeded();
-      check((await sw.getAttribute("aria-checked")) === "false", `${where}: the switch is not off by default`);
+      check((await sw.getAttribute("aria-checked")) === "false", `${where}: the fixture did not select independent review`);
       check((await page.locator("main").textContent()).includes(w.hint), `${where}: no sentence under the switch (${w.hint}…)`);
       await shot(page, `setting-off-${theme}-${lang}`);
       await sw.click();
@@ -126,7 +126,7 @@ try {
       await sw.click();
       await page.waitForFunction((name) => document.querySelector(`[role="switch"][aria-label="${name}"]`)?.getAttribute("aria-checked") === "false", w.setting, { timeout: 5000 }).catch(() => fail(`${where}: the switch did not turn back off`));
       check((await hub("/assistant")).main_supervises_own_tasks === false, `${where}: the hub did not take the switch back`);
-      ok(`${where}: Settings › Assistant has the switch, off by default with its sentence; it saves on the hub and goes back`);
+      ok(`${where}: Settings › Assistant has the switch, set to independent review with its sentence; it saves on the hub and goes back`);
     } else {
       await page.getByText(/Agent follow-up|Agent 跟进|エージェントのフォロー/).first().scrollIntoViewIfNeeded().catch(() => {});
       await shot(page, `setting-off-${theme}-${lang}`);

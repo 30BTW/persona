@@ -924,7 +924,8 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		return "", err
 	}
 	var b strings.Builder
-	supervisor := ""
+	supervisor, independent := "", false
+	cfg := s.settings(ctx)
 	fmt.Fprintf(&b, "Queued %d task(s) for dispatch without asking (plan %s):\n", len(started.Tasks), started.ID)
 	seat, _ := s.activeSupervisor(ctx, sessionID)
 	for i, t := range started.Tasks {
@@ -943,18 +944,18 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 		} else if t.Queue != nil {
 			b.WriteString(s.queuedPlanReceipt(t))
 			fmt.Fprintf(&b, " Automatic release: %s; todo %s on %s.%s\n", reason, t.TodoID, t.Machine, dispatchcap.EchoTask(t.Resolved, t.Permission))
-			if todo, ok := s.todoNow(t.TodoID); ok && todo.Supervision != nil {
-				supervisor = todo.Supervision.Supervisor
-			}
 		} else {
 			fmt.Fprintf(&b, "- %s: automatic start initiated (%s) → todo %s on %s (dispatching)%s\n", t.Title, reason, t.TodoID, t.Machine, dispatchcap.EchoTask(t.Resolved, t.Permission))
-			if todo, ok := s.todoNow(t.TodoID); ok && todo.Supervision != nil {
-				supervisor = todo.Supervision.Supervisor
-			}
+		}
+		if todo, ok := s.todoNow(t.TodoID); t.Error == "" && ok && todo.Supervision != nil {
+			supervisor = todo.Supervision.Supervisor
+			independent = independent || s.independentFollowup(cfg, superviseSignal{Todo: t.TodoID, Kind: sigReview})
 		}
 	}
 	b.WriteString("This is not confirmation that any agent started. Startup can still fail; the task cards and context snapshot show the outcome.")
 	switch {
+	case independent:
+		b.WriteString(" The background supervisor reviews new Main tasks without an explicit assignment. Main receives escalations.")
 	case supervisor == "":
 	case supervisor == sessionID:
 		b.WriteString(" You supervise them: a supervision message comes when one needs you (review it with task_review).")

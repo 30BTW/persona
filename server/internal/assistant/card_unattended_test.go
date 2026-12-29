@@ -875,7 +875,7 @@ func TestResolveBackgroundReviewerCancelKeepsFlight(t *testing.T) {
 		t.Fatal("cancelled caller did not return")
 	}
 	e.s.background.mu.Lock()
-	flightAlive := e.s.background.startFlight != nil
+	flightAlive := e.s.background.reviewer.StartingLocked()
 	e.s.background.mu.Unlock()
 	failIf(t, !flightAlive, "cancelling the waiter killed the shared start flight")
 	resB := make(chan reviewer, 1)

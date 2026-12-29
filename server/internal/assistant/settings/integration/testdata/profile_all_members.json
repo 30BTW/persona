@@ -239,6 +239,7 @@
     "session_id": "x"
   },
   "main_selection": "x",
+  "independent_supervision_since": "2026-01-02T03:04:05Z",
   "main_supervises_own_tasks": true,
   "main_tasks_quiet": true,
   "max_rework_rounds": 7,

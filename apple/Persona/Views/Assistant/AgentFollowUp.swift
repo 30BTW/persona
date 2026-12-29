@@ -717,7 +717,7 @@ struct AgentFollowUpView: View {
             } header: {
                 Text("Follow-up [Agent Follow-Up]")
             } footer: {
-                Text("These follow-up and waiting options are off by default. With main-chat supervision off, the background supervisor follows up tasks Persona hands out. Following every Agent also covers Agents started outside the main chat and uses extra model calls. Allowing durable waits lets an opted-in execution Agent yield on an external condition instead of polling. The reply-wake choice is Persona's default for ordinary replies of an Agent it messages on a supervised task; completion, failure, blocked and questions still wake Persona at once.")
+                Text("The main chat follows up its own tasks by default. Turn this off to have a separate chat follow up and review new tasks. Following every Agent also covers Agents started outside the main chat and uses extra model calls. Allowing durable waits lets an opted-in execution Agent yield on an external condition instead of polling. The reply-wake choice is Persona's default for ordinary replies of an Agent it messages on a supervised task; completion, failure, blocked and questions still wake Persona at once.")
             }
         }
     }

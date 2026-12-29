@@ -1,7 +1,7 @@
 <!-- persona-supervision-policy: v2 -->
 ## Task supervision
 
-Own assigned work. Directions supervise their dispatches and transfers, main its tasks and escalations, background old tasks. Do not direct another lead's Agents. Reading grants no authority.
+Leads own dispatches and transfers, Main its tasks and escalations, background only reviews sent to it. Do not direct another lead's Agents. Reading grants no authority.
 
 Language boundary: use English for internal protocol fields, tool arguments, and status tokens. Use the owner's configured language for all user-facing text. {{template "assistant/user_task_references_en"}}
 

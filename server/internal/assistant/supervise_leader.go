@@ -286,6 +286,9 @@ func (s *Service) digestTo(ctx context.Context, cfg Settings, g superviseSignal)
 		!(g.Kind == sigDecide && g.Unreachable && g.Recipient != "" && g.To == cfg.Main) {
 		return s.effectiveSupervisor(ctx, cfg, t)
 	}
+	if s.independentFollowup(cfg, g) {
+		return cfg.BackgroundSupervisor
+	}
 	own := s.ownSupervisor(cfg)
 	if g.Kind == sigTodoReady || g.Kind == sigStaleTodo || g.Kind == sigParentCloseout || g.todoV2Wake() {
 		// These task wakes go to the owning supervisor conversation (Leader or Main chat),

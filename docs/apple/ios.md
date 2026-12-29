@@ -3240,7 +3240,7 @@ hub sends (`GET /api/v1/assistant`, the value in effect). Who it is for: people 
 | | New Tasks Prefer | `task_workspace_preference` (`prefer-existing`) | menu: Existing / New Workspaces |
 | Task orchestration | Task Orchestration | `orchestration_policy` (`guided`) | menu: Guided (default), Full Autonomy |
 | | Shorter Assistant Instructions, Fewer Repeated Context, Shorter Task Worker Instructions | `prompt_runtime_slim`, `prompt_context_dedup`, `prompt_worker_slim` (effective values) | switch each; read-only while on under Full Autonomy |
-| Follow-up | Main Chat Supervises Its Own Tasks | `main_supervises_own_tasks` (off) | switch |
+| Follow-up | Main Chat Supervises Its Own Tasks | `main_supervises_own_tasks` (on) | switch |
 | | Follow Up Every Agent Persona Starts | `agent_tasks` (off) | switch |
 | Tidying up | Stop Idle Agents After | `idle_close_hours` (12; 0 never; at most 8760) | menu: Never, 1, 2, 4, 8, 12, 24, 48 hours, 1 week, Custom… |
 | | Archive Closed Sessions After | `archive_closed_days` (3; 0 never; at most 3650) | menu: Never, 1, 3, 7, 14, 30, 90 days, Custom… |
@@ -3310,8 +3310,8 @@ Mac and Vision Pro. Nothing here shows on a hub from before it.
   `origin: "task"` that the settings held do not list has them read again, once for a conversation
   (`AppModel.unreadTaskConversations`), so the row has the three actions no longer than that request takes.
 - **The switch**: Assistant Profile › Agent Follow-Up › **Main Chat Supervises Its Own Tasks** (on the profile itself
-  before #7005) is the hub's `main_supervises_own_tasks` (`GET` / `PUT /api/v1/assistant`), off by default: while it is
-  off the background supervisor follows up the tasks Persona hands out. The page writes it like its other rows
+  before #7005) is the hub's `main_supervises_own_tasks` (`GET` / `PUT /api/v1/assistant`), on by default.
+  Turning it off delegates routine follow-up and review for new tasks dispatched by Main. The page writes it like its other rows
   ("Agent follow-up settings" below) and hands the hub's answer to `AppModel.assistantConfig`. A hub that omits the
   field has no switch.
 - **Its model**: Settings › Models lists the use `assistant.supervise` after the categories and the other uses set

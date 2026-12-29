@@ -332,7 +332,7 @@
   "restore_default": "Restore default",
   "restore_unconfirmed": "The default assistant setting was not confirmed. Reload before trying again.",
   "main_supervises": "The main chat supervises its own tasks",
-  "main_supervises_hint": "On: The main chat checks progress and reviews the tasks it hands out. Off (default): A separate chat follows the tasks while the main chat stays available to you.",
+  "main_supervises_hint": "By default, the main chat checks the tasks it hands out. Turn this off to have a separate chat follow up and review new tasks. Decisions still come to you.",
   "auto_supervision_mode": "Automatic supervision messages",
   "auto_supervision_mode_hint": "All sends routine progress updates, results and requests for your decision. Results and decisions only skips routine updates. Off stops automatic follow-ups. You can still ask about a task and approve actions. Changes apply to new events.",
   "auto_supervision_mode_all": "All (default)",

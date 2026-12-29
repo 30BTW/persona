@@ -37,15 +37,7 @@ revision-checked `PATCH /api/v1/model-config/purposes/assistant.supervise`. Its 
 The background conversation uses this default unless the owner has picked a model for that chat.
 See [Background supervisor](unified-entry.md#background-supervisor-4927).
 
-For an automatic supervision message, an explicit supervision provider, model, pool or backup chain takes priority
-for that turn, even when the main chat or a leader receives it. Without one, the recipient keeps its own choice.
-A custom role prompt alone never selects a different model. The owner's next message retains the conversation's pick.
-If the dedicated model is incompatible with the receiving conversation, Persona keeps the message queued
-and notifies the owner once per affected conversation. Change or clear the Background supervisor model in
-Settings, or switch the conversation to a compatible engine. Retries back off from 30 seconds to one hour.
-A settings change can wake the queue early. Ordinary relays can still use the conversation's own model.
-Successful supervision delivery clears the notice so a later mismatch can be reported again. The node also
-waits if a busy process would have to run the message on a different model.
+Only the independent background conversation and its verified round forks use `assistant.supervise` (#48764). Its own saved conversation pick takes priority. Main, direction leads and other recipients use their own settings for supervision. Changing the model alone leaves task routing unchanged. An incompatible independent binding keeps the message queued until setup is corrected.
 
 The manager checks the selected account and model before dispatch. During a known quota wait, a queued message
 keeps its delivery ID and a pending decision stays available for revalidation. Both wait until the reset.
