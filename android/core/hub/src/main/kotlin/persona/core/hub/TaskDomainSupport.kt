@@ -12,6 +12,8 @@ import persona.core.contracts.JsonCodec
 import persona.core.contracts.Supervision
 import persona.core.contracts.Todo
 import persona.core.contracts.parseTime
+import persona.core.contracts.generated.CoreTaskNeeds
+import persona.core.contracts.generated.CoreTaskNeedsKind
 import persona.core.contracts.generated.CoreTaskPhase
 import persona.core.contracts.generated.CoreTaskPriority
 import persona.core.contracts.generated.CoreTaskWorking
@@ -80,6 +82,8 @@ internal data class CoreTaskRowWire(
     @SerialName("direction_id") val directionId: String? = null,
     @SerialName("effective_direction_id") val effectiveDirectionId: String? = null,
     val needs: CoreTaskNeedsWire? = null,
+    /** Server-owned decision freshness group (`current` or `recheck`); absent from older hubs. */
+    val freshness: String? = null,
     /** The conversation that started the task, when it has one; absent from older managers. */
     val origin: String? = null,
     /** The conversation supervising the task, when one is set; absent from older managers. */
@@ -146,6 +150,9 @@ internal fun CoreTaskRowWire.needsBoundedDetail(previous: Todo?, detailed: Boole
  * `needs.since`; the latter is the open ask's `asked_at` (#42750).
  */
 private fun CoreTaskRowWire.waitingStateAdvanced(previous: Todo): Boolean {
+    // A decision freshness group can move between current and recheck while updated_at, phase and needs.since stay
+    // frozen (a clock boundary, not a task edit), so confirm the change with a bounded detail read.
+    if (freshness != null && freshness != previous.freshness) return true
     // The first pending ask with no known ask is handled before the timestamp check; here a cleared pending flag
     // means the ask was answered while updated_at stayed frozen.
     if (askPending == false && previous.ask != null) return true
@@ -189,6 +196,10 @@ internal fun CoreTaskRowWire.mergeInto(previous: Todo?, owner: String?): Todo {
     val closed = phase == TodoPhase.Done
     val cancelled = this.phase == CoreTaskPhase.Cancelled || cancelledAt != null
     val staleCancellation = !cancelled && base.doneBy == "cancelled"
+    val summaryNeeds = needs?.kind?.let { kind -> CoreTaskNeeds(CoreTaskNeedsKind.of(kind), needs.since) }
+    val activeNeedsYou = this.phase == CoreTaskPhase.NeedsYou && askPending != false
+    val nextNeeds = if (activeNeedsYou) summaryNeeds ?: base.needs else null
+    val nextFreshness = freshness ?: base.freshness.takeIf { activeNeedsYou }
     return base.copy(
         id = id,
         title = title,
@@ -212,6 +223,10 @@ internal fun CoreTaskRowWire.mergeInto(previous: Todo?, owner: String?): Todo {
         manager = owner ?: base.manager,
         itemType = "task",
         ask = if (askPending == false) null else base.ask,
+        askPending = askPending ?: base.askPending,
+        phase = this.phase,
+        freshness = nextFreshness,
+        needs = nextNeeds,
         view = view,
     )
 }

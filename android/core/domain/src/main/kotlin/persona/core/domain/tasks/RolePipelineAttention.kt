@@ -137,7 +137,7 @@ fun Todo.ownerDeliveryApproval(): Boolean = hold?.unblock == HoldUnblock.User
 fun Todo.recheckDecision(): Boolean {
     if (freshness != "recheck") return false
     val projected = view
-    if (projected != null) {
+    if (projected != null && isKnownTodoView(projected)) {
         if (projected.reason != TodoReason.OwnerDecides && projected.reason != TodoReason.CanWait) return false
         if (projected.asks.orEmpty().any { it.kind != "decision" || it.home != "todo" }) return false
     } else if (needs != null) {

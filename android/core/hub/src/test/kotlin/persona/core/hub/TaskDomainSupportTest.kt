@@ -1,5 +1,6 @@
 package persona.core.hub
 
+import java.time.Instant
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -8,9 +9,12 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.Supervision
 import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
 import persona.core.contracts.TodoAsk
+import persona.core.contracts.generated.CoreTaskNeeds
+import persona.core.contracts.generated.CoreTaskNeedsKind
 import persona.core.contracts.generated.CoreTaskPhase
 import persona.core.contracts.generated.CoreTaskPriority
 import persona.core.contracts.generated.OwnerAsk
@@ -21,8 +25,12 @@ import persona.core.contracts.generated.TodoBoardDueGroup
 import persona.core.contracts.generated.TodoBoardDueKey
 import persona.core.contracts.generated.TodoListSection
 import persona.core.contracts.generated.TodoPhase
+import persona.core.contracts.generated.TodoReason
 import persona.core.contracts.generated.TodoSummary
 import persona.core.contracts.generated.TodoID
+import persona.core.domain.tasks.assistantEntries
+import persona.core.domain.tasks.recheckDecision
+import persona.core.domain.tasks.trayNeedsYou
 
 class TaskDomainSupportTest {
     private fun raw(json: String) = JsonCodec.parseToJsonElement(json).jsonObject
@@ -186,6 +194,201 @@ class TaskDomainSupportTest {
         )
 
         assertTrue(wire.needsBoundedDetail(previous))
+    }
+
+    @Test fun freshnessWireDecodesCurrentAndRecheck() {
+        val recheck = JsonCodec.decodeFromJsonElement(
+            CoreTaskRowWire.serializer(),
+            raw(
+                """{"id":"t1","phase":"needs_you","ask_pending":true,"freshness":"recheck","needs":{"kind":"decision","since":"2026-12-26T07:35:22Z"}}""",
+            ),
+        )
+        assertEquals("recheck", recheck.freshness)
+        assertEquals("decision", recheck.needs?.kind)
+
+        val current = JsonCodec.decodeFromJsonElement(
+            CoreTaskRowWire.serializer(),
+            raw("""{"id":"t1","phase":"needs_you","freshness":"current"}"""),
+        )
+        assertEquals("current", current.freshness)
+    }
+
+    private val decisionUpdatedAt = "2026-12-26T01:00:00Z"
+    private val decisionSince = "2026-12-26T07:35:22Z"
+    private val decisionNow = Instant.parse("2026-12-26T08:00:00Z").toEpochMilli()
+
+    private fun decisionTodo(
+        id: String = "t1",
+        freshness: String? = "current",
+        askPending: Boolean? = true,
+        needs: CoreTaskNeeds? = CoreTaskNeeds(CoreTaskNeedsKind.Decision, decisionSince),
+    ) = Todo(
+        id = id,
+        title = "Decision",
+        origin = "main",
+        directionId = "main",
+        effectiveDirectionId = "main",
+        createdAt = decisionUpdatedAt,
+        updatedAt = decisionUpdatedAt,
+        phase = CoreTaskPhase.NeedsYou,
+        freshness = freshness,
+        askPending = askPending,
+        needs = needs,
+        ask = TodoAsk(outcome = "decide", verdict = "Choose", askedAt = decisionSince, question = "Continue?"),
+        supervision = Supervision(supervisor = "main", state = "needs_user"),
+        view = TodoSummary(
+            phase = TodoPhase.NeedsYou,
+            section = TodoListSection.NeedsYou,
+            reason = TodoReason.OwnerDecides,
+            since = decisionSince,
+            rank = 0,
+            asks = listOf(OwnerAsk(id = "ask-1", kind = "decision", home = "todo")),
+        ),
+    )
+
+    @Test fun mergeIntoCarriesFreshnessNeedsAskPendingAndPhase() {
+        val narrow = CoreTaskRowWire(
+            id = "t_narrow",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = decisionUpdatedAt,
+            askPending = true,
+            freshness = "recheck",
+            needs = CoreTaskNeedsWire(kind = "decision", since = decisionSince),
+            origin = "main",
+            effectiveDirectionId = "main",
+        ).mergeInto(null, "assistant")
+        assertEquals("recheck", narrow.freshness)
+        assertEquals(true, narrow.askPending)
+        assertEquals(CoreTaskPhase.NeedsYou, narrow.phase)
+        assertEquals(CoreTaskNeeds(CoreTaskNeedsKind.Decision, decisionSince), narrow.needs)
+        assertTrue(narrow.view?.reason is TodoReason.Unknown)
+
+        val previous = decisionTodo()
+        val detailed = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = decisionUpdatedAt,
+            askPending = true,
+            freshness = "recheck",
+            needs = CoreTaskNeedsWire(kind = "decision", since = decisionSince),
+        ).mergeInto(previous, "assistant")
+        assertEquals("recheck", detailed.freshness)
+        assertEquals(true, detailed.askPending)
+        assertEquals(CoreTaskPhase.NeedsYou, detailed.phase)
+        assertEquals(CoreTaskNeeds(CoreTaskNeedsKind.Decision, decisionSince), detailed.needs)
+        assertEquals(TodoReason.OwnerDecides, detailed.view?.reason)
+        assertSame(previous.ask, detailed.ask)
+        assertSame(previous.supervision, detailed.supervision)
+
+        // An older hub's omitted freshness keeps the known group; other phases and cleared asks clear needs.
+        val omitted = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.NeedsYou).mergeInto(detailed, null)
+        assertEquals("recheck", omitted.freshness)
+        assertEquals(true, omitted.askPending)
+        assertEquals(detailed.needs, omitted.needs)
+
+        val working = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.Working).mergeInto(detailed, null)
+        assertEquals(CoreTaskPhase.Working, working.phase)
+        assertNull(working.freshness)
+        assertNull(working.needs)
+
+        val clearedSummary = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.NeedsYou, askPending = false)
+            .mergeInto(detailed, null)
+        assertEquals(false, clearedSummary.askPending)
+        assertNull(clearedSummary.freshness)
+        assertNull(clearedSummary.ask)
+        assertNull(clearedSummary.needs)
+
+        val cleared = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            askPending = false,
+            freshness = "recheck",
+            needs = CoreTaskNeedsWire(kind = "decision"),
+        ).mergeInto(detailed, null)
+        assertEquals("recheck", cleared.freshness)
+        assertEquals(false, cleared.askPending)
+        assertNull(cleared.ask)
+        assertNull(cleared.needs)
+    }
+
+    @Test fun omittedFreshnessClearsOutsideActiveNeedsYou() {
+        val previous = decisionTodo(freshness = "recheck")
+
+        val active = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.NeedsYou).mergeInto(previous, null)
+        assertEquals("recheck", active.freshness)
+
+        val notNeedsYou = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.Working).mergeInto(previous, null)
+        assertNull(notNeedsYou.freshness)
+
+        val clearedAsk = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.NeedsYou, askPending = false)
+            .mergeInto(previous, null)
+        assertNull(clearedAsk.freshness)
+
+        val explicit = CoreTaskRowWire(id = "t1", phase = CoreTaskPhase.NeedsYou, freshness = "current")
+            .mergeInto(previous, null)
+        assertEquals("current", explicit.freshness)
+    }
+
+    @Test fun agedDecisionFreshnessRecheckRefreshesDetailAndSuppressesCounting() {
+        val previous = decisionTodo()
+        val wire = CoreTaskRowWire(
+            id = "t1",
+            phase = CoreTaskPhase.NeedsYou,
+            updatedAt = decisionUpdatedAt,
+            askPending = true,
+            freshness = "recheck",
+            needs = CoreTaskNeedsWire(kind = "decision", since = decisionSince),
+        )
+
+        assertTrue(wire.needsBoundedDetail(previous, detailed = true))
+        val merged = wire.mergeInto(previous, "assistant")
+        assertEquals("recheck", merged.freshness)
+        assertTrue(merged.recheckDecision())
+        val entries = assistantEntries("main", "main", listOf(merged), emptyList(), emptyList(), emptyList(), emptyList(), decisionNow)
+        assertTrue(entries.needsYou.none { it.key == "task:t1" })
+        assertEquals(0, trayNeedsYou("main", entries, emptyList(), emptyList(), groupByOrigin = false).count)
+
+        // Recovery to current refreshes again and restores counting.
+        val recoveredWire = wire.copy(freshness = "current")
+        assertTrue(recoveredWire.needsBoundedDetail(merged, detailed = true))
+        val recovered = recoveredWire.mergeInto(merged, "assistant")
+        assertEquals("current", recovered.freshness)
+        assertFalse(recovered.recheckDecision())
+        val recoveredEntries = assistantEntries(
+            "main", "main", listOf(recovered), emptyList(), emptyList(), emptyList(), emptyList(), decisionNow,
+        )
+        assertEquals(1, trayNeedsYou("main", recoveredEntries, emptyList(), emptyList(), groupByOrigin = false).count)
+    }
+
+    @Test fun narrowSummaryFreshnessRecheckUsesNeedsFallback() {
+        val decision = CoreTaskRowWire(
+            id = "t_narrow_decision",
+            phase = CoreTaskPhase.NeedsYou,
+            origin = "main",
+            effectiveDirectionId = "main",
+            askPending = true,
+            freshness = "recheck",
+            needs = CoreTaskNeedsWire(kind = "decision", since = decisionSince),
+        ).mergeInto(null, "assistant")
+        assertTrue(decision.view?.reason is TodoReason.Unknown)
+        assertEquals(CoreTaskNeedsKind.Decision, decision.needs?.kind)
+        assertTrue(decision.recheckDecision())
+        val entries = assistantEntries(
+            "main", "main", listOf(decision), emptyList(), emptyList(), emptyList(), emptyList(), decisionNow,
+        )
+        assertTrue(entries.needsYou.none { it.key == "task:t_narrow_decision" })
+        assertEquals(0, trayNeedsYou("main", entries, emptyList(), emptyList(), groupByOrigin = false).count)
+
+        val nonDecision = CoreTaskRowWire(
+            id = "t_narrow_retry",
+            phase = CoreTaskPhase.NeedsYou,
+            origin = "main",
+            effectiveDirectionId = "main",
+            freshness = "recheck",
+            needs = CoreTaskNeedsWire(kind = "failed_start", since = decisionSince),
+        ).mergeInto(null, "assistant")
+        assertEquals(CoreTaskNeedsKind.Unknown("failed_start"), nonDecision.needs?.kind)
+        assertFalse(nonDecision.recheckDecision())
     }
 
     @Test fun pendingReviewIsJustFinishedAndSomedaySurvivesASummaryRefresh() {
