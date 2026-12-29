@@ -148,8 +148,15 @@ class SurfaceStreamReducer(initialSurfaceId: String = "") {
                     return true
                 }
                 if (idx >= 0) {
-                    sections[idx].title = frame.title
-                    sections[idx].footer = frame.footer
+                    val sec = sections[idx]
+                    frame.title?.takeIf { it.isNotEmpty() }?.let { sec.title = it }
+                    frame.footer?.takeIf { it.isNotEmpty() }?.let { sec.footer = it }
+                    val before = frame.beforeSection?.takeIf { it.isNotEmpty() && it != frame.sectionKey }
+                    if (before != null && sections.any { it.key == before }) {
+                        sections.removeAt(idx)
+                        val pos = sections.indexOfFirst { it.key == before }
+                        if (pos >= 0) sections.add(pos, sec) else sections.add(sec)
+                    }
                 } else {
                     val entry = SectionEntry(frame.sectionKey, frame.title, frame.footer)
                     val before = frame.beforeSection?.takeIf { it.isNotEmpty() }
@@ -185,12 +192,20 @@ class SurfaceStreamReducer(initialSurfaceId: String = "") {
                 val declaredKey = (rawItem["key"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                 if (declaredKey.isNotEmpty() && declaredKey != frame.itemKey) return false
                 val stamped = JsonObject(rawItem + ("key" to JsonPrimitive(frame.itemKey)))
+                val entry = frame.itemKey to stamped
                 if (itemIdx >= 0) {
-                    sec.items[itemIdx] = frame.itemKey to stamped
+                    val before = frame.beforeItem?.takeIf { it.isNotEmpty() && it != frame.itemKey }
+                    if (before != null && sec.items.any { it.first == before }) {
+                        sec.items.removeAt(itemIdx)
+                        val pos = sec.items.indexOfFirst { it.first == before }
+                        if (pos >= 0) sec.items.add(pos, entry) else sec.items.add(entry)
+                    } else {
+                        sec.items[itemIdx] = entry
+                    }
                 } else {
                     val before = frame.beforeItem?.takeIf { it.isNotEmpty() }
                     val pos = before?.let { b -> sec.items.indexOfFirst { it.first == b } } ?: -1
-                    if (pos >= 0) sec.items.add(pos, frame.itemKey to stamped) else sec.items.add(frame.itemKey to stamped)
+                    if (pos >= 0) sec.items.add(pos, entry) else sec.items.add(entry)
                 }
                 lastSeq = seq
                 true
@@ -217,6 +232,7 @@ class SurfaceStreamReducer(initialSurfaceId: String = "") {
             }
 
             is ExtensionSurfaceAbortFrame -> {
+                if (state == SurfaceStreamState.Committed || state == SurfaceStreamState.Aborted) return false
                 abortInternal(seq, frame.reason, frame.fallback)
                 true
             }

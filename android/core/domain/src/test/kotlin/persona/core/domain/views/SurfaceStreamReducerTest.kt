@@ -10,6 +10,7 @@ import persona.core.contracts.generated.ExtensionGraphStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.AssistantSurfaceStreamEvent
@@ -253,5 +254,336 @@ class SurfaceStreamReducerTest {
         assertEquals(SurfaceStreamState.Aborted, aborted.state)
         assertTrue(aborted.readOnly)
         assertEquals("Safe fallback after abort", aborted.fallback)
+    }
+
+    @Test fun ignoresAbortAfterCommitAndAfterAbort() {
+        val committedId = ExtensionSurfaceID("surf-committed")
+        val committedReducer = SurfaceStreamReducer("surf-committed")
+        assertTrue(
+            committedReducer.apply(
+                ExtensionSurfaceBeginFrame(
+                    protocol = 2,
+                    surfaceId = committedId,
+                    seq = 1,
+                    uiVersion = 14,
+                    fallback = "Initial fallback",
+                ),
+            ),
+        )
+        assertTrue(
+            committedReducer.apply(
+                ExtensionSurfacePatchItemFrame(
+                    protocol = 2,
+                    surfaceId = committedId,
+                    seq = 2,
+                    sectionKey = "main",
+                    itemKey = "t1",
+                    item = ExtensionTextComponent(key = "t1", text = "Committed text"),
+                ),
+            ),
+        )
+        assertTrue(
+            committedReducer.apply(
+                ExtensionSurfaceCommitFrame(
+                    protocol = 2,
+                    surfaceId = committedId,
+                    seq = 3,
+                    registered = true,
+                    viewKey = "view_committed",
+                    version = 3,
+                ),
+                hubReadonly = false,
+            ),
+        )
+        assertFalse(
+            committedReducer.apply(
+                ExtensionSurfaceAbortFrame(
+                    protocol = 2,
+                    surfaceId = committedId,
+                    seq = 4,
+                    reason = "late abort",
+                    fallback = "Should not overwrite",
+                ),
+            ),
+        )
+        val committed = committedReducer.snapshot()
+        assertEquals(SurfaceStreamState.Committed, committed.state)
+        assertEquals(3L, committed.lastSeq)
+        assertTrue(committed.registered)
+        assertFalse(committed.readOnly)
+        assertEquals("view_committed", committed.viewKey)
+        assertEquals(3L, committed.version)
+        assertEquals("Initial fallback", committed.fallback)
+        assertNull(committed.abortReason)
+        assertNotNull(committed.card)
+        assertEquals(
+            "Committed text",
+            committed.card!!.root.sections.single().items.single().text,
+        )
+
+        val abortedId = ExtensionSurfaceID("surf-aborted")
+        val abortedReducer = SurfaceStreamReducer("surf-aborted")
+        assertTrue(
+            abortedReducer.apply(
+                ExtensionSurfaceBeginFrame(
+                    protocol = 2,
+                    surfaceId = abortedId,
+                    seq = 1,
+                    uiVersion = 14,
+                    fallback = "Initial fallback",
+                ),
+            ),
+        )
+        assertTrue(
+            abortedReducer.apply(
+                ExtensionSurfaceAbortFrame(
+                    protocol = 2,
+                    surfaceId = abortedId,
+                    seq = 2,
+                    reason = "first abort",
+                    fallback = "First fallback",
+                ),
+            ),
+        )
+        assertFalse(
+            abortedReducer.apply(
+                ExtensionSurfaceAbortFrame(
+                    protocol = 2,
+                    surfaceId = abortedId,
+                    seq = 3,
+                    reason = "second abort",
+                    fallback = "Second fallback",
+                ),
+            ),
+        )
+        val aborted = abortedReducer.snapshot()
+        assertEquals(SurfaceStreamState.Aborted, aborted.state)
+        assertEquals(2L, aborted.lastSeq)
+        assertEquals("first abort", aborted.abortReason)
+        assertEquals("First fallback", aborted.fallback)
+    }
+
+    @Test fun patchSectionPreservesOmittedFieldsAndReordersBeforeSection() {
+        val sid = ExtensionSurfaceID("surf-sections")
+        val reducer = SurfaceStreamReducer("surf-sections")
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfaceBeginFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 1,
+                    uiVersion = 14,
+                    fallback = "Section order test",
+                ),
+            ),
+        )
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchSectionFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 2,
+                    sectionKey = "a",
+                    title = "Alpha",
+                    footer = "Foot A",
+                ),
+            ),
+        )
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchSectionFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 3,
+                    sectionKey = "b",
+                    title = "Beta",
+                    footer = "Foot B",
+                ),
+            ),
+        )
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchSectionFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 4,
+                    sectionKey = "c",
+                    title = "Gamma",
+                    footer = "Foot C",
+                ),
+            ),
+        )
+        // Reorder-only patch on existing section c (omitting title/footer) moves c before a and preserves fields.
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchSectionFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 5,
+                    sectionKey = "c",
+                    beforeSection = "a",
+                ),
+            ),
+        )
+        // Self-reference beforeSection and empty strings must be safe no-ops and preserve title/footer.
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchSectionFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 6,
+                    sectionKey = "c",
+                    title = "",
+                    footer = "",
+                    beforeSection = "c",
+                ),
+            ),
+        )
+        // Nonexistent beforeSection must be a safe no-op and preserve title/footer.
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchSectionFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 7,
+                    sectionKey = "a",
+                    beforeSection = "nonexistent",
+                ),
+            ),
+        )
+        // Forward reorder: move c (index 0) before b (index 2) while updating only footer.
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchSectionFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 8,
+                    sectionKey = "c",
+                    footer = "Foot C2",
+                    beforeSection = "b",
+                ),
+            ),
+        )
+
+        val sections = requireNotNull(reducer.snapshot().card).root.sections
+        assertEquals(listOf("a", "c", "b"), sections.map { it.key })
+        assertEquals("Alpha", sections[0].title)
+        assertEquals("Foot A", sections[0].footer)
+        assertEquals("Gamma", sections[1].title)
+        assertEquals("Foot C2", sections[1].footer)
+        assertEquals("Beta", sections[2].title)
+        assertEquals("Foot B", sections[2].footer)
+    }
+
+    @Test fun patchExistingItemUpdatesAndReordersBeforeItem() {
+        val sid = ExtensionSurfaceID("surf-items")
+        val reducer = SurfaceStreamReducer("surf-items")
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfaceBeginFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 1,
+                    uiVersion = 14,
+                    fallback = "Item order test",
+                ),
+            ),
+        )
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchItemFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 2,
+                    sectionKey = "main",
+                    itemKey = "i1",
+                    item = ExtensionTextComponent(key = "i1", text = "one"),
+                ),
+            ),
+        )
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchItemFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 3,
+                    sectionKey = "main",
+                    itemKey = "i2",
+                    item = ExtensionTextComponent(key = "i2", text = "two"),
+                ),
+            ),
+        )
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchItemFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 4,
+                    sectionKey = "main",
+                    itemKey = "i3",
+                    item = ExtensionTextComponent(key = "i3", text = "three"),
+                ),
+            ),
+        )
+        // Backward reorder: move existing i3 before i1 while updating its content.
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchItemFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 5,
+                    sectionKey = "main",
+                    itemKey = "i3",
+                    beforeItem = "i1",
+                    item = ExtensionTextComponent(key = "i3", text = "three-moved"),
+                ),
+            ),
+        )
+        // Self-reference beforeItem updates in place without changing order.
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchItemFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 6,
+                    sectionKey = "main",
+                    itemKey = "i3",
+                    beforeItem = "i3",
+                    item = ExtensionTextComponent(key = "i3", text = "three-self"),
+                ),
+            ),
+        )
+        // Missing beforeItem updates in place without changing order.
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchItemFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 7,
+                    sectionKey = "main",
+                    itemKey = "i1",
+                    beforeItem = "missing",
+                    item = ExtensionTextComponent(key = "i1", text = "one-updated"),
+                ),
+            ),
+        )
+        // Forward reorder: move existing i3 (index 0) before i2 (index 2).
+        assertTrue(
+            reducer.apply(
+                ExtensionSurfacePatchItemFrame(
+                    protocol = 2,
+                    surfaceId = sid,
+                    seq = 8,
+                    sectionKey = "main",
+                    itemKey = "i3",
+                    beforeItem = "i2",
+                    item = ExtensionTextComponent(key = "i3", text = "three-forward"),
+                ),
+            ),
+        )
+
+        val items = requireNotNull(reducer.snapshot().card).root.sections.single().items
+        assertEquals(listOf("i1", "i3", "i2"), items.map { it.key })
+        assertEquals(listOf("one-updated", "three-forward", "two"), items.map { it.text })
     }
 }
