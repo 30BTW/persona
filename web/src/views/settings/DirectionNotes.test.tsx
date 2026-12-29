@@ -856,4 +856,306 @@ describe("DirectionNotes", () => {
     expect(area("conv_a").value).toBe("Local edit");
     expect(button("conv_a", t("common.save")).disabled).toBe(true);
   });
+
+  it("fences list Retry reconciliation against note and policy PUTs completed after Retry captured an older leaders snapshot", async () => {
+    const { ApiError } = await import("../../lib/api");
+    let leadersCalls = 0;
+    let assistantCalls = 0;
+    const retryPinnedDetail = deferred<{
+      name?: string;
+      project?: string;
+      notes?: string;
+      notes_at?: string;
+      auto_review_policy?: "" | "off" | "on_demand" | "before_leader";
+    }>();
+    const putCalls: { path: string; json?: unknown }[] = [];
+
+    const fake = (async (path: string, init?: { method?: string; json?: unknown }) => {
+      if (init?.method === "PUT") {
+        putCalls.push({ path, json: init.json });
+        if (path === "/assistant/directions/conv_a/notes") {
+          return { notes: String((init.json as { notes?: string })?.notes ?? "") };
+        }
+        if (path === "/assistant/directions/conv_a/auto-review-policy") {
+          return { auto_review_policy: (init.json as { auto_review_policy?: string })?.auto_review_policy ?? "" };
+        }
+      }
+      if (path === "/assistant/leaders") {
+        leadersCalls += 1;
+        if (leadersCalls === 1) {
+          return {
+            leaders: [
+              { id: "conv_a", name: "Weather", project: "weather-app", notes: "Original A", auto_review_policy: "on_demand" },
+              { id: "conv_b", title: "Infra", notes: "Original B", auto_review_policy: "off" },
+              { id: "conv_c", title: "Release", notes: "Original C", auto_review_policy: "on_demand" },
+            ],
+          };
+        }
+        // Retry's /leaders snapshot predates the user's completed PUTs on conv_a, while carrying newer server data for conv_b/conv_c.
+        return {
+          leaders: [
+            { id: "conv_a", name: "Weather", project: "weather-v2", notes: "Original A", auto_review_policy: "on_demand" },
+            { id: "conv_b", title: "Infra", notes: "Server updated B", auto_review_policy: "before_leader" },
+            { id: "conv_c", title: "Release", notes: "Server updated C", auto_review_policy: "off" },
+          ],
+        };
+      }
+      if (path === "/assistant") {
+        assistantCalls += 1;
+        if (assistantCalls === 1) {
+          throw new ApiError(500, "assistant store unavailable", {});
+        }
+        return {
+          main: "main-1",
+          background_supervisor: "bg-1",
+          pinned_conversations: [{ conversation_id: "pin_ops", machine_id: "hub" }],
+          conversations: [
+            { session_id: "pin_ops", machine_id: "hub", title: "Ops pin", status: "idle", assistant: true },
+          ],
+        };
+      }
+      if (path === "/assistant/directions/pin_ops") {
+        return retryPinnedDetail.promise;
+      }
+      throw new ApiError(404, "not found", {});
+    }) as unknown as Parameters<typeof directionNotesDeps>[0];
+
+    await mount(directionNotesDeps(fake));
+
+    // Leave an unsaved draft on conv_c before clicking Retry.
+    await act(async () => setValue(area("conv_c"), "Unsaved draft C"));
+
+    const retryBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="alert"] button')].find(
+      (b) => b.textContent?.trim() === t("sidebar.retry"),
+    )!;
+    expect(retryBtn).toBeDefined();
+
+    // Start Retry: /assistant/leaders resolves with the older snapshot, then blocks on pinned detail.
+    await act(async () => {
+      retryBtn.click();
+    });
+    expect(leadersCalls).toBe(2);
+    expect(assistantCalls).toBe(2);
+
+    // While Retry is still awaiting pinned details, complete BOTH a note PUT and a policy PUT on conv_a.
+    await act(async () => setValue(area("conv_a"), "Acknowledged A"));
+    await act(async () => {
+      button("conv_a", t("common.save")).click();
+    });
+    const policyA = host.querySelector<HTMLSelectElement>('[data-direction="conv_a"] select')!;
+    await act(async () => {
+      policyA.value = "before_leader";
+      policyA.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    // Both PUTs are already completed (busyRef/policyBusyRef are both false).
+    expect(button("conv_a", t("common.save")).disabled).toBe(true);
+    expect(policyA.disabled).toBe(false);
+    expect(area("conv_a").value).toBe("Acknowledged A");
+    expect(policyA.value).toBe("before_leader");
+    expect(putCalls).toHaveLength(2);
+
+    // Now finish Retry so the older leaders snapshot reconciles into the mounted rows.
+    await act(async () => {
+      retryPinnedDetail.resolve({ name: "Ops pin", notes: "Pinned note", auto_review_policy: "on_demand" });
+      await retryPinnedDetail.promise;
+    });
+
+    // Acknowledged note and policy on conv_a must NOT be overwritten by the older leaders snapshot.
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(area("conv_a").value).toBe("Acknowledged A");
+    expect(button("conv_a", t("common.save")).disabled).toBe(true);
+    expect(host.querySelector<HTMLSelectElement>('[data-direction="conv_a"] select')!.value).toBe("before_leader");
+    expect(host.querySelector('[data-direction="conv_a"]')!.textContent).toContain("weather-v2");
+
+    // Verify conv_a's baseline (not just textarea text) remained "Acknowledged A" by editing and reverting.
+    await act(async () => setValue(area("conv_a"), "Temporary edit"));
+    await act(async () => button("conv_a", t("settings-assistantsettings.revert")).click());
+    expect(area("conv_a").value).toBe("Acknowledged A");
+
+    // Unmodified conv_b merged cleanly, conv_c kept its unsaved draft while updating policy & baseline, and pin_ops mounted.
+    expect(area("conv_b").value).toBe("Server updated B");
+    expect(host.querySelector<HTMLSelectElement>('[data-direction="conv_b"] select')!.value).toBe("before_leader");
+    expect(area("conv_c").value).toBe("Unsaved draft C");
+    expect(host.querySelector<HTMLSelectElement>('[data-direction="conv_c"] select')!.value).toBe("off");
+    await act(async () => button("conv_c", t("settings-assistantsettings.revert")).click());
+    expect(area("conv_c").value).toBe("Server updated C");
+    expect(area("pin_ops").value).toBe("Pinned note");
+  });
+
+  it("fences writes started before Retry that complete before Retry applies, keeps per-field fencing independent, and lets a later Retry sync", async () => {
+    const noteSaveA = deferred<string>();
+    const policySaveB = deferred<"" | "off" | "on_demand" | "before_leader">();
+    const retry1 = deferred<{ entries: DirectionNotesEntry[]; error?: string }>();
+    const retry2 = deferred<{ entries: DirectionNotesEntry[]; error?: string }>();
+    let listCalls = 0;
+
+    const listDetailed = vi.fn(() => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        return Promise.resolve({
+          entries: [
+            { id: "conv_a", name: "Alpha", notes: "A0", auto_review_policy: "off" as const },
+            { id: "conv_b", name: "Beta", notes: "B0", auto_review_policy: "off" as const },
+            { id: "conv_err", name: "Gamma", notes: "G0", auto_review_policy: "off" as const },
+          ],
+          error: "partial 1",
+        });
+      }
+      if (listCalls === 2) return retry1.promise;
+      return retry2.promise;
+    });
+
+    const save = vi.fn((id: string, notes: string) => {
+      if (id === "conv_a") return noteSaveA.promise;
+      return Promise.resolve(notes);
+    });
+    const savePolicy = vi.fn((id: string, policy: "" | "off" | "on_demand" | "before_leader") => {
+      if (id === "conv_b") return policySaveB.promise;
+      return Promise.resolve(policy);
+    });
+
+    await mount({ list: vi.fn(), listDetailed, save, savePolicy });
+
+    // Start conv_a note PUT and conv_b policy PUT BEFORE clicking Retry.
+    await act(async () => setValue(area("conv_a"), "A1 saved"));
+    await act(async () => {
+      button("conv_a", t("common.save")).click();
+      const selB = host.querySelector<HTMLSelectElement>('[data-direction="conv_b"] select')!;
+      selB.value = "on_demand";
+      selB.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const getRetryBtn = () =>
+      [...host.querySelectorAll<HTMLButtonElement>('[role="alert"] button')].find(
+        (b) => b.textContent?.trim() === t("sidebar.retry"),
+      )!;
+
+    // Start Retry 1 while both writes are still in flight.
+    await act(async () => {
+      getRetryBtn().click();
+    });
+
+    // Complete conv_a note PUT, conv_b policy PUT, and a conv_err note PUT BEFORE Retry 1 resolves.
+    await act(async () => {
+      noteSaveA.resolve("A1 saved");
+      policySaveB.resolve("on_demand");
+      await Promise.all([noteSaveA.promise, policySaveB.promise]);
+    });
+    // Start a follow-up unsaved draft on conv_a after A1 saved, and complete a save on conv_err.
+    await act(async () => {
+      setValue(area("conv_a"), "A1 saved + draft 2");
+      setValue(area("conv_err"), "G1 saved");
+    });
+    await act(async () => {
+      button("conv_err", t("common.save")).click();
+    });
+
+    // Retry 1 resolves with older snapshot for conv_a/conv_b and a stale load_error for conv_err.
+    await act(async () => {
+      retry1.resolve({
+        entries: [
+          { id: "conv_a", name: "Alpha", notes: "A0", auto_review_policy: "before_leader" },
+          { id: "conv_b", name: "Beta", notes: "B1 server", auto_review_policy: "off" },
+          { id: "conv_err", name: "Gamma", load_error: "stale row 500" },
+        ],
+        error: "partial 2",
+      });
+      await retry1.promise;
+    });
+
+    // conv_a: note fenced (draft kept AND base stays "A1 saved"), while unfenced policy syncs to "before_leader".
+    expect(area("conv_a").value).toBe("A1 saved + draft 2");
+    expect(host.querySelector<HTMLSelectElement>('[data-direction="conv_a"] select')!.value).toBe("before_leader");
+    await act(async () => button("conv_a", t("settings-assistantsettings.revert")).click());
+    expect(area("conv_a").value).toBe("A1 saved");
+
+    // conv_b: policy fenced ("on_demand"), while unfenced note syncs to "B1 server".
+    expect(host.querySelector<HTMLSelectElement>('[data-direction="conv_b"] select')!.value).toBe("on_demand");
+    expect(area("conv_b").value).toBe("B1 server");
+
+    // conv_err: stale load_error does not clobber a row whose write completed after Retry 1 began.
+    expect(host.querySelector('[data-direction-load-error="conv_err"]')).toBeNull();
+    expect(area("conv_err").value).toBe("G1 saved");
+
+    // Retry 2 starts AFTER all prior writes completed, so fresh server values from another client apply cleanly.
+    await act(async () => {
+      getRetryBtn().click();
+    });
+    await act(async () => {
+      retry2.resolve({
+        entries: [
+          { id: "conv_a", name: "Alpha", notes: "A2 remote", auto_review_policy: "off" },
+          { id: "conv_b", name: "Beta", notes: "B2 remote", auto_review_policy: "before_leader" },
+          { id: "conv_err", name: "Gamma", notes: "G2 remote", auto_review_policy: "on_demand" },
+        ],
+      });
+      await retry2.promise;
+    });
+
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(area("conv_a").value).toBe("A2 remote");
+    expect(host.querySelector<HTMLSelectElement>('[data-direction="conv_a"] select')!.value).toBe("off");
+    expect(area("conv_b").value).toBe("B2 remote");
+    expect(host.querySelector<HTMLSelectElement>('[data-direction="conv_b"] select')!.value).toBe("before_leader");
+    expect(area("conv_err").value).toBe("G2 remote");
+  });
+
+  it("does not fence Retry reconciliation after a failed note or policy PUT", async () => {
+    const retryPending = deferred<{ entries: DirectionNotesEntry[]; error?: string }>();
+    let listCalls = 0;
+    const listDetailed = vi.fn(() => {
+      listCalls += 1;
+      if (listCalls === 1) {
+        return Promise.resolve({
+          entries: [
+            { id: "conv_a", name: "Alpha", notes: "A0", auto_review_policy: "off" as const },
+            { id: "conv_b", name: "Beta", notes: "B0", auto_review_policy: "off" as const },
+          ],
+          error: "partial",
+        });
+      }
+      return retryPending.promise;
+    });
+
+    await mount({
+      list: vi.fn(),
+      listDetailed,
+      save: async () => { throw new Error("save 500"); },
+      savePolicy: async () => { throw new Error("policy 500"); },
+    });
+
+    const retryBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="alert"] button')].find(
+      (b) => b.textContent?.trim() === t("sidebar.retry"),
+    )!;
+    await act(async () => {
+      retryBtn.click();
+    });
+
+    // Both PUTs fail while Retry is in flight.
+    await act(async () => setValue(area("conv_a"), "Unsaved failed draft"));
+    await act(async () => {
+      button("conv_a", t("common.save")).click();
+      const selB = host.querySelector<HTMLSelectElement>('[data-direction="conv_b"] select')!;
+      selB.value = "before_leader";
+      selB.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(host.querySelector<HTMLSelectElement>('[data-direction="conv_b"] select')!.value).toBe("off");
+
+    await act(async () => {
+      retryPending.resolve({
+        entries: [
+          { id: "conv_a", name: "Alpha", notes: "A1 server", auto_review_policy: "on_demand" },
+          { id: "conv_b", name: "Beta", notes: "B1 server", auto_review_policy: "on_demand" },
+        ],
+      });
+      await retryPending.promise;
+    });
+
+    // conv_a preserves the failed draft in textarea, while updating baseline to "A1 server".
+    expect(area("conv_a").value).toBe("Unsaved failed draft");
+    await act(async () => button("conv_a", t("settings-assistantsettings.revert")).click());
+    expect(area("conv_a").value).toBe("A1 server");
+    // conv_b's policy was rolled back on failure, so Retry's server policy applies cleanly.
+    expect(host.querySelector<HTMLSelectElement>('[data-direction="conv_b"] select')!.value).toBe("on_demand");
+  });
 });

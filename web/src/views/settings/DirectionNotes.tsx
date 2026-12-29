@@ -4,7 +4,7 @@
 // other chat sees them. The list combines GET /api/v1/assistant/leaders with pinned ordinary conversations
 // (`pinned_conversations`), deduplicated, reading each pinned chat's notes via GET /assistant/directions/{id} (falling
 // back to empty notes on legacy 404); a save PUTs …/directions/{id}/notes, one conversation at a time.
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText, isAbort } from "../../lib/api";
 import { parseConversationPins } from "../../lib/assistant-conversation-pins";
@@ -156,15 +156,26 @@ export function DirectionNotes({
   onOpenPermissions?: () => void;
   readOnly?: boolean;
 }) {
-  const [state, setState] = useState<{ deps: DirectionNotesDeps; tick: number; list: DirectionNotesEntry[] | null; error: string }>({
+  const [state, setState] = useState<{
+    deps: DirectionNotesDeps;
+    tick: number;
+    seq: number;
+    snapshotEpoch: number;
+    list: DirectionNotesEntry[] | null;
+    error: string;
+  }>({
     deps,
     tick: 0,
+    seq: 0,
+    snapshotEpoch: 0,
     list: null,
     error: "",
   });
   const [reloadTick, setReloadTick] = useState(0);
   const loadingRef = useRef(false);
   const loadSeqRef = useRef(0);
+  const writeEpochRef = useRef(0);
+  const recordWriteCompleted = useCallback(() => ++writeEpochRef.current, []);
   const sameScope = state.deps === deps;
   const list = sameScope ? state.list : null;
   const error = sameScope ? state.error : "";
@@ -177,6 +188,7 @@ export function DirectionNotes({
   useEffect(() => {
     const controller = new AbortController();
     const seq = ++loadSeqRef.current;
+    const snapshotEpoch = writeEpochRef.current;
     let live = true;
     loadingRef.current = true;
     const load = deps.listDetailed
@@ -189,6 +201,8 @@ export function DirectionNotes({
         setState({
           deps,
           tick: reloadTick,
+          seq,
+          snapshotEpoch,
           list: entries.filter((d) => d.id && !d.ended),
           error: partialError ?? "",
         });
@@ -199,6 +213,8 @@ export function DirectionNotes({
         setState((prev) => ({
           deps,
           tick: reloadTick,
+          seq: prev.deps === deps && prev.list !== null ? prev.seq : seq,
+          snapshotEpoch: prev.deps === deps && prev.list !== null ? prev.snapshotEpoch : snapshotEpoch,
           list: prev.deps === deps && prev.list !== null ? prev.list : [],
           error: errorText(e),
         }));
@@ -236,7 +252,19 @@ export function DirectionNotes({
               </p>
             )
           ) : (
-            list.map((d) => <DirectionNotesRow key={d.id} entry={d} deps={deps} readOnly={readOnly} listRetrying={retrying} onRetryAll={retryList} />)
+            list.map((d) => (
+              <DirectionNotesRow
+                key={d.id}
+                entry={d}
+                loadSeq={state.seq}
+                snapshotEpoch={state.snapshotEpoch}
+                deps={deps}
+                readOnly={readOnly}
+                listRetrying={retrying}
+                onRetryAll={retryList}
+                onWriteCompleted={recordWriteCompleted}
+              />
+            ))
           )}
         </>
       )}
@@ -246,16 +274,22 @@ export function DirectionNotes({
 
 function DirectionNotesRow({
   entry,
+  loadSeq,
+  snapshotEpoch,
   deps,
   readOnly = false,
   listRetrying = false,
   onRetryAll,
+  onWriteCompleted,
 }: {
   entry: DirectionNotesEntry;
+  loadSeq: number;
+  snapshotEpoch: number;
   deps: DirectionNotesDeps;
   readOnly?: boolean;
   listRetrying?: boolean;
   onRetryAll: () => void;
+  onWriteCompleted: () => number;
 }) {
   const [current, setCurrent] = useState(entry);
   const name = current.name?.trim() || current.title?.trim() || current.id;
@@ -271,6 +305,7 @@ function DirectionNotesRow({
   readOnlyRef.current = readOnly;
   const depsRef = useRef(deps);
   depsRef.current = deps;
+  const prevLoadSeqRef = useRef(loadSeq);
   const prevEntryRef = useRef(entry);
   const currentRef = useRef(current);
   const baseRef = useRef(base);
@@ -282,6 +317,8 @@ function DirectionNotesRow({
   const saveSeqRef = useRef(0);
   const policySeqRef = useRef(0);
   const reloadSeqRef = useRef(0);
+  const noteWriteEpochRef = useRef(0);
+  const policyWriteEpochRef = useRef(0);
   const reloadAbortRef = useRef<AbortController | null>(null);
   useEffect(() => {
     mountedRef.current = true;
@@ -293,13 +330,21 @@ function DirectionNotesRow({
     };
   }, []);
   useEffect(() => {
-    if (prevEntryRef.current === entry) return;
+    if (prevLoadSeqRef.current === loadSeq && prevEntryRef.current === entry) return;
+    prevLoadSeqRef.current = loadSeq;
     prevEntryRef.current = entry;
     const prevLoadError = currentRef.current.load_error ?? "";
     const dirty = !prevLoadError && (busyRef.current || textRef.current !== baseRef.current);
-    if (entry.load_error && dirty) return;
-    currentRef.current = entry;
-    setCurrent(entry);
+    const noteFenced = busyRef.current || noteWriteEpochRef.current > snapshotEpoch;
+    const policyFenced = policyBusyRef.current || policyWriteEpochRef.current > snapshotEpoch;
+    if (entry.load_error && (dirty || noteFenced || policyFenced)) return;
+    const nextCurrent: DirectionNotesEntry = {
+      ...entry,
+      ...(noteFenced ? { notes: baseRef.current, notes_at: currentRef.current.notes_at } : {}),
+      ...(policyFenced ? { auto_review_policy: policyRef.current } : {}),
+    };
+    currentRef.current = nextCurrent;
+    setCurrent(nextCurrent);
     if (entry.load_error) return;
     if (reloadAbortRef.current || reloadingRef.current) {
       reloadAbortRef.current?.abort();
@@ -308,8 +353,8 @@ function DirectionNotesRow({
       reloadingRef.current = false;
       setReloading(false);
     }
-    const loaded = entry.notes ?? "";
-    if (!busyRef.current) {
+    if (!noteFenced) {
+      const loaded = entry.notes ?? "";
       baseRef.current = loaded;
       setBase(loaded);
       setAt(entry.notes_at);
@@ -318,12 +363,12 @@ function DirectionNotesRow({
         setText(loaded);
       }
     }
-    if (!policyBusyRef.current) {
+    if (!policyFenced) {
       const nextPolicy = entry.auto_review_policy ?? "";
       policyRef.current = nextPolicy;
       setPolicy(nextPolicy);
     }
-  }, [entry]);
+  }, [entry, loadSeq, snapshotEpoch]);
   const loadError = current.load_error ?? "";
   const changed = !loadError && text !== base;
   const over = [...text].length > DIRECTION_NOTES_MAX;
@@ -386,7 +431,9 @@ function DirectionNotesRow({
     try {
       const kept = await savePolicy(current.id, next);
       if (!mountedRef.current || depsRef.current !== activeDeps || seq !== policySeqRef.current) return;
+      policyWriteEpochRef.current = onWriteCompleted();
       policyRef.current = kept;
+      currentRef.current = { ...currentRef.current, auto_review_policy: kept };
       setPolicy(kept);
       toast(t("settings-directionnotes.policy_saved", { name }), "ok");
     } catch (e) {
@@ -411,13 +458,16 @@ function DirectionNotesRow({
     try {
       const kept = await activeDeps.save(current.id, submitted);
       if (!mountedRef.current || depsRef.current !== activeDeps || seq !== saveSeqRef.current) return;
+      noteWriteEpochRef.current = onWriteCompleted();
       baseRef.current = kept;
       setBase(kept);
       if (textRef.current === submitted) {
         textRef.current = kept;
         setText(kept);
       }
-      setAt(kept ? new Date().toISOString() : undefined);
+      const nextAt = kept ? new Date().toISOString() : undefined;
+      currentRef.current = { ...currentRef.current, notes: kept, notes_at: nextAt };
+      setAt(nextAt);
       toast(t("settings-directionnotes.saved", { name }), "ok");
     } catch (e) {
       if (!mountedRef.current || depsRef.current !== activeDeps || seq !== saveSeqRef.current) return;
