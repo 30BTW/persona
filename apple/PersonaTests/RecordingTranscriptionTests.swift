@@ -67,7 +67,9 @@ import PersonaWire
         for _ in 0..<100 where lib.entry(entry.id)?.transcribedAll != true { try await Task.sleep(for: .milliseconds(10)) }
         #expect(lib.entry(entry.id)?.sentences.map(\.text) == ["已保存", "继续"])
         #expect(lib.entry(entry.id)?.sentences.last?.start == 32)
-        #expect(RecordingLibrary(root: root).entry(entry.id)?.transcribedAll == true)
+        let reloaded = RecordingLibrary(root: root)
+        await reloaded.waitForLoad()
+        #expect(reloaded.entry(entry.id)?.transcribedAll == true)
     }
 
     // MARK: Hub transcription and the phone's failures (#9491)
@@ -108,7 +110,9 @@ import PersonaWire
         #expect(runner.errors[entry.id] == nil)
         #expect(RecordingUpload(done).complete)
         #expect(MeetingTranscription.needsGaps(done, meeting: nil, expired: false, synced: true, done: false))
-        #expect(RecordingLibrary(root: root).entry(entry.id)?.transcribedAll == true)
+        let reloaded = RecordingLibrary(root: root)
+        await reloaded.waitForLoad()
+        #expect(reloaded.entry(entry.id)?.transcribedAll == true)
     }
 
     /// A device-mode meeting needs the phone's text for every segment: the failure is the recording's, nothing completes,

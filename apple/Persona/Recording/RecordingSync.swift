@@ -286,6 +286,17 @@ final class RecordingSync {
     /// `GET /api/v1/recordings` settings under a remembered grant while still withholding meeting uploads.
     @ObservationIgnored private var catchUpReconcileRequested = false
     @ObservationIgnored private var started = false
+    /// True once the initial off-main-actor `sync.json` read has completed and hydrated `store`.
+    private(set) var isLoaded = false
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    /// Mutations recorded before `sync.json` finishes loading so background hydration never clobbers them.
+    @ObservationIgnored private var pendingDeletesAdded: Set<UUID> = []
+    @ObservationIgnored private var pendingDeletesRemoved: Set<UUID> = []
+    @ObservationIgnored private var pendingDeletedDays: Set<UUID> = []
+    @ObservationIgnored private var pendingClearedSynced: Set<UUID> = []
+    @ObservationIgnored private var pendingClearedRejected: Set<UUID> = []
+    @ObservationIgnored private var pendingDayParts: [UUID: [UUID]] = [:]
+    @ObservationIgnored private var pendingSaveAfterLoad = false
 
     init(library: RecordingLibrary = .shared, api: @escaping () -> APIClient? = { AppModel.shared.api },
          now: @escaping () -> Date = { .now }, daySync: @escaping () -> RecordingDaySync = { RecordingDaySync.shared },
@@ -300,7 +311,55 @@ final class RecordingSync {
         self.audioDaysChanged = audioDaysChanged
         self.dayAudioStagingChanged = dayAudioStagingChanged
         file = library.root.appendingPathComponent("sync.json")
-        store = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(Store.self, from: $0) } ?? Store()
+        store = Store()
+        let syncFile = file
+        loadTask = Task { [weak self] in
+            let loaded = await Task.detached(priority: .userInitiated) {
+                RecordingSync.loadStore(from: syncFile)
+            }.value
+            self?.applyDiskStore(loaded)
+        }
+    }
+
+    /// Awaits completion of the initial off-main-actor `sync.json` load.
+    func waitForLoad() async {
+        await loadTask?.value
+    }
+
+    private nonisolated static func loadStore(from file: URL) -> Store? {
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return try? JSONDecoder().decode(Store.self, from: data)
+    }
+
+    private func applyDiskStore(_ loaded: Store?) {
+        isLoaded = true
+        if var disk = loaded {
+            for id in pendingClearedSynced { disk.synced[id] = nil }
+            for id in pendingClearedRejected { disk.rejected[id] = nil }
+            for id in pendingDeletedDays {
+                disk.deletes.formUnion(disk.dayParts?[id] ?? [])
+                disk.dayParts?[id] = nil
+            }
+            disk.deletes.formUnion(pendingDeletesAdded)
+            disk.deletes.subtract(pendingDeletesRemoved)
+            if !pendingDayParts.isEmpty {
+                var parts = disk.dayParts ?? [:]
+                for (day, hubIDs) in pendingDayParts where !pendingDeletedDays.contains(day) {
+                    parts[day] = hubIDs
+                }
+                disk.dayParts = parts
+            }
+            store = disk
+        }
+        let shouldSave = pendingSaveAfterLoad
+        pendingDeletesAdded.removeAll()
+        pendingDeletesRemoved.removeAll()
+        pendingDeletedDays.removeAll()
+        pendingClearedSynced.removeAll()
+        pendingClearedRejected.removeAll()
+        pendingDayParts.removeAll()
+        pendingSaveAfterLoad = false
+        if shouldSave { save() }
     }
 
     /// From `PhoneRecordingReceiver.start`: every save is a reason to sync, and so is coming back to the foreground.
@@ -321,8 +380,13 @@ final class RecordingSync {
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { @Sendable _ in
             Task { @MainActor in RecordingSync.shared.kick(reconcile: true) }
         }
-        purgeExpired()
-        kick(reconcile: true)
+        Task { [weak self] in
+            guard let self else { return }
+            await self.waitForLoad()
+            await self.library.waitForLoad()
+            self.purgeExpired()
+            self.kick(reconcile: true)
+        }
     }
 
     func status(_ entry: RecordingEntry) -> Status {
@@ -372,6 +436,7 @@ final class RecordingSync {
     /// The hub doesn't have this recording with its attendance (`recording_not_found`, `not_attending`): it goes again now,
     /// even if this phone thinks it was stored.
     func reupload(_ id: UUID) {
+        if !isLoaded { pendingClearedSynced.insert(id) }
         store.synced[id] = nil
         attendanceStored[id] = nil
         attendanceChanged(id)
@@ -395,6 +460,10 @@ final class RecordingSync {
         // would leave the hub a tombstone that later deletes every replay while it plays.
         if ReplayedMeeting.holds(id) {
             try library.remove(id)
+            if !isLoaded {
+                pendingDeletesRemoved.insert(id)
+                pendingDeletesAdded.remove(id)
+            }
             store.deletes.remove(id)
             forget(id)
             save()
@@ -402,6 +471,11 @@ final class RecordingSync {
         }
         let day = isDay || library.entry(id)?.isDay == true
         try library.remove(id)
+        if !isLoaded {
+            pendingDeletesAdded.insert(id)
+            pendingDeletesRemoved.remove(id)
+            if day { pendingDeletedDays.insert(id) }
+        }
         store.deletes.insert(id)
         if day {
             store.deletes.formUnion(store.dayParts?[id] ?? [])
@@ -416,6 +490,7 @@ final class RecordingSync {
     /// A day's hub ids past its first part (`RecordingDaySync` starts one on `413 day_full`), kept for `delete`.
     func noteDayParts(_ day: UUID, _ hubIDs: [UUID]) {
         guard store.dayParts?[day] != hubIDs else { return }
+        if !isLoaded { pendingDayParts[day] = hubIDs }
         var parts = store.dayParts ?? [:]
         parts[day] = hubIDs
         store.dayParts = parts
@@ -496,6 +571,8 @@ final class RecordingSync {
     }
 
     private func pass() async {
+        await waitForLoad()
+        await library.waitForLoad()
         guard !automaticRetryPaused else { return }
         purgeExpired()
         guard let api = api(), !api.config.isDemo else {
@@ -912,6 +989,10 @@ final class RecordingSync {
     }
 
     private func forget(_ id: UUID) {
+        if !isLoaded {
+            pendingClearedSynced.insert(id)
+            pendingClearedRejected.insert(id)
+        }
         store.synced[id] = nil
         store.rejected[id] = nil
         attendanceStored[id] = nil
@@ -945,6 +1026,15 @@ final class RecordingSync {
     }
 
     private func save() {
-        do { try JSONEncoder().encode(store).write(to: file, options: .atomic) } catch { lastProblem = String(localized: "Sync record wasn't saved") }
+        guard isLoaded else {
+            pendingSaveAfterLoad = true
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(store).write(to: file, options: .atomic)
+        } catch {
+            lastProblem = String(localized: "Sync record wasn't saved")
+        }
     }
 }

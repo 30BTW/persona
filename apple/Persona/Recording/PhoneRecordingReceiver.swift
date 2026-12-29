@@ -13,21 +13,25 @@ final class PhoneRecordingReceiver {
         RecordingDayReceiver.shared.start()
         RecordingCapture.shared.allowsRecording = { RecordingModule.allowance.offersWrites }
         WatchSync.shared.onRecording = { transfer in
-            do {
-                let first = RecordingLibrary.shared.entry(transfer.id) == nil
-                try RecordingLibrary.shared.receive(transfer)
-                #if os(iOS)
-                // A day recording is never a meeting, whatever the calendar says.
-                if first, transfer.kind != .day { MeetingRecorder.tagWatchRecording(transfer.id, at: transfer.createdAt) }
-                #endif
-                WatchSync.shared.confirmRecording(RecordingReceipt(id: transfer.id, index: transfer.segment?.index, total: transfer.total))
-                RecordingTranscription.shared.enqueue(transfer.id)
-                if RecordingLibrary.shared.entry(transfer.id)?.isRolling == true { RecordingRollingKeeper.shared.schedule() }
-            } catch { /* No ack: the watch keeps the original and retries. */ }
+            RecordingLibrary.shared.whenLoaded {
+                do {
+                    let first = RecordingLibrary.shared.entry(transfer.id) == nil
+                    try RecordingLibrary.shared.receive(transfer)
+                    #if os(iOS)
+                    // A day recording is never a meeting, whatever the calendar says.
+                    if first, transfer.kind != .day { MeetingRecorder.tagWatchRecording(transfer.id, at: transfer.createdAt) }
+                    #endif
+                    WatchSync.shared.confirmRecording(RecordingReceipt(id: transfer.id, index: transfer.segment?.index, total: transfer.total))
+                    RecordingTranscription.shared.enqueue(transfer.id)
+                    if RecordingLibrary.shared.entry(transfer.id)?.isRolling == true { RecordingRollingKeeper.shared.schedule() }
+                } catch { /* No ack: the watch keeps the original and retries. */ }
+            }
         }
         RecordingCapture.shared.onSaved = { RecordingTranscription.shared.enqueue($0) }
-        RecordingTranscription.shared.resumePending()
-        RecordingRollingKeeper.shared.schedule()
+        RecordingLibrary.shared.whenLoaded {
+            RecordingTranscription.shared.resumePending()
+            RecordingRollingKeeper.shared.schedule()
+        }
         // Each transcribed segment is saved, and each save syncs the text to the knowledge base (docs/apple/recording.md).
         RecordingSync.shared.start()
         #if os(iOS)

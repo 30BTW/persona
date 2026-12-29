@@ -70,7 +70,7 @@ import PersonaWire
         #expect(!decoded.isMeeting)
     }
 
-    @Test func aMeetingIsKeptAndNamed() throws {
+    @Test func aMeetingIsKeptAndNamed() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         let lib = RecordingLibrary(root: root)
@@ -78,7 +78,9 @@ import PersonaWire
         #expect(untitled.isMeeting)
         #expect(untitled.displayTitle == String(localized: "Meeting · \(untitled.createdAt.formatted(date: .abbreviated, time: .shortened))"))
         let named = try lib.create(source: .phone, title: "Weekly", meeting: RecordingMeeting(eventID: "e1", title: "Weekly", attendees: ["Alex"]))
-        let reread = RecordingLibrary(root: root).entry(named.id)
+        let reloaded = RecordingLibrary(root: root)
+        await reloaded.waitForLoad()
+        let reread = reloaded.entry(named.id)
         #expect(reread?.title == "Weekly")
         #expect(reread?.meeting?.eventID == "e1")
         #expect(reread?.meeting?.attendees == ["Alex"])

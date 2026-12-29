@@ -8,7 +8,7 @@ import Testing
         return RecordingLibrary(root: root)
     }
 
-    @Test func persistedAndRecovered() throws {
+    @Test func persistedAndRecovered() async throws {
         let lib = try library()
         defer { try? FileManager.default.removeItem(at: lib.root) }
         let entry = try lib.create(source: .phone)
@@ -16,6 +16,7 @@ import Testing
         try Data([2]).write(to: lib.audio(entry.id, 1))
         lib.addSegment(entry.id, RecordingSegment(index: 0, start: 0, duration: 30))
         let restored = RecordingLibrary(root: lib.root)
+        await restored.waitForLoad()
         restored.recover(source: .phone)
         #expect(restored.entry(entry.id)?.active == false)
         #expect(restored.entry(entry.id)?.duration == 30)
@@ -50,12 +51,13 @@ import Testing
         #expect(transfer.valid)
     }
 
-    @Test func deletedRecordingCannotReturnFromLateWatchTransfer() throws {
+    @Test func deletedRecordingCannotReturnFromLateWatchTransfer() async throws {
         let lib = try library()
         defer { try? FileManager.default.removeItem(at: lib.root) }
         let entry = try lib.create(source: .watch)
         try lib.remove(entry.id)
         let restored = RecordingLibrary(root: lib.root)
+        await restored.waitForLoad()
         try restored.receive(RecordingTransfer(entry: entry, segment: RecordingSegment(index: 0, start: 0, duration: 30)))
         #expect(restored.entry(entry.id) == nil)
     }

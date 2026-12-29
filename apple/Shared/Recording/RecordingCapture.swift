@@ -153,11 +153,14 @@ final class RecordingCapture {
 
     private init() {
         // Before any seq is taken: a day recording's chunks cut short by the last exit become `lost` events here, and
-        // its counter stays (docs/assistant/day-recap.md「The day recording on the watch」).
-        let recovered = RecordingLibrary.shared.recover(source: Self.source)
-        // Here rather than as a callback: nothing can have installed `onDayHalted` this early (capture is made on first use).
-        haltedOnLaunch = Self.launchHalt(recovered: recovered, entries: RecordingLibrary.shared.entries,
-                                         intent: UserDefaults.standard.bool(forKey: Self.allDayIntentKey))
+        // its counter stays (docs/assistant/day-recap.md「The day recording on the watch」). Defer until the library's
+        // off-main-actor directory scan finishes so cold launch does not block `@MainActor` (P1 / P10).
+        RecordingLibrary.shared.whenLoaded { [weak self] in
+            guard let self else { return }
+            let recovered = RecordingLibrary.shared.recover(source: Self.source)
+            self.haltedOnLaunch = Self.launchHalt(recovered: recovered, entries: RecordingLibrary.shared.entries,
+                                                  intent: UserDefaults.standard.bool(forKey: Self.allDayIntentKey))
+        }
         sessionObserver = RecordingSessionObserver { [weak self] event in self?.handle(event) }
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: .main) { @Sendable [weak self] note in

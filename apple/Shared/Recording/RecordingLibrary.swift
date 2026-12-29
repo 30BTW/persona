@@ -26,21 +26,64 @@ final class RecordingLibrary {
     /// The launch's removal of day folders an exit left without their entry (`removeOrphanedDays`), off the main actor;
     /// nil when there were none.
     @ObservationIgnored private(set) var orphanCleanup: Task<Void, Never>?
+    /// True once the initial off-main-actor directory scan and `recording.json` hydration have completed.
+    private(set) var isLoaded = false
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
+    @ObservationIgnored private var onLoadedCallbacks: [@MainActor () -> Void] = []
+    /// Mutations recorded before the initial background disk scan completes so late hydration never clobbers them.
+    @ObservationIgnored private var pendingTouchedIDs: Set<UUID> = []
+    @ObservationIgnored private var pendingRemovedIDs: Set<UUID> = []
+    @ObservationIgnored private var pendingRestoredIDs: Set<UUID> = []
+
+    private nonisolated struct DiskSnapshot: Sendable {
+        let deleted: Set<UUID>
+        let entries: [RecordingEntry]
+        let dayCounters: [UUID: Int]
+        let unnamed: [URL]
+        let loadFailed: Bool
+    }
 
     init(root: URL = RecordingLibrary.directory) {
         self.root = root
+        let rootURL = root
+        loadTask = Task { [weak self] in
+            let snapshot = await Task.detached(priority: .userInitiated) {
+                RecordingLibrary.loadFromDisk(root: rootURL)
+            }.value
+            self?.applyDiskSnapshot(snapshot)
+        }
+    }
+
+    /// Awaits completion of the initial off-main-actor directory scan and `recording.json` load.
+    func waitForLoad() async {
+        await loadTask?.value
+    }
+
+    /// Runs `action` immediately if the initial disk scan has finished, or as soon as it hydrates on `@MainActor`.
+    func whenLoaded(_ action: @escaping @MainActor () -> Void) {
+        if isLoaded {
+            action()
+        } else {
+            onLoadedCallbacks.append(action)
+        }
+    }
+
+    private nonisolated static func loadFromDisk(root: URL) -> DiskSnapshot {
         do {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let deleted: Set<UUID>
             if let data = try? Data(contentsOf: root.appendingPathComponent("deleted.json")),
-               let ids = try? JSON.plainDecoder.decode(Set<UUID>.self, from: data) { deleted = ids }
-            let tombstoned = deleted
-            tombstones.withLock { $0 = tombstoned }
+               let ids = try? JSON.plainDecoder.decode(Set<UUID>.self, from: data) {
+                deleted = ids
+            } else {
+                deleted = []
+            }
             let dirs = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             var unnamed: [URL] = []
-            entries = dirs.compactMap { dir in
+            let entries = dirs.compactMap { dir -> RecordingEntry? in
                 guard let id = UUID(uuidString: dir.lastPathComponent) else { return nil }
                 // A deleted recording whose folder came back (a write already under way when it was deleted).
-                guard !tombstoned.contains(id) else {
+                guard !deleted.contains(id) else {
                     try? FileManager.default.removeItem(at: dir)
                     return nil
                 }
@@ -53,13 +96,82 @@ final class RecordingLibrary {
                       entry.id.uuidString == dir.lastPathComponent else { return nil }
                 return entry
             }.sorted { $0.createdAt > $1.createdAt }
-            let counters = entries.filter(\.isDay).map { ($0.id, $0.nextIndex) }
-            daySeqs.withLock { $0 = Dictionary(counters, uniquingKeysWith: max).mapValues { DaySeqCounter(next: $0) } }
-            if !unnamed.isEmpty {
-                let folders = unnamed
-                orphanCleanup = Task.detached(priority: .utility) { RecordingLibrary.removeOrphanedDays(folders) }
+            let dayCounters = Dictionary(entries.filter(\.isDay).map { ($0.id, $0.nextIndex) }, uniquingKeysWith: max)
+            return DiskSnapshot(deleted: deleted, entries: entries, dayCounters: dayCounters, unnamed: unnamed, loadFailed: false)
+        } catch {
+            return DiskSnapshot(deleted: [], entries: [], dayCounters: [:], unnamed: [], loadFailed: true)
+        }
+    }
+
+    private func applyDiskSnapshot(_ snapshot: DiskSnapshot) {
+        isLoaded = true
+        let callbacks = onLoadedCallbacks
+        onLoadedCallbacks.removeAll()
+        if snapshot.loadFailed {
+            if entries.isEmpty {
+                self.error = String(localized: "Can't read the recordings folder")
             }
-        } catch { self.error = String(localized: "Can't read the recordings folder") }
+            for callback in callbacks { callback() }
+            return
+        }
+        let mergedDeleted = snapshot.deleted.union(pendingRemovedIDs).subtracting(pendingRestoredIDs)
+        let hadTombstoneMutations = !pendingRemovedIDs.isEmpty || !pendingRestoredIDs.isEmpty
+        deleted = mergedDeleted
+        if hadTombstoneMutations, mergedDeleted != snapshot.deleted {
+            let rootURL = root
+            let snapshotToWrite = mergedDeleted
+            Task.detached(priority: .utility) {
+                try? FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
+                try? JSON.plainEncoder.encode(snapshotToWrite).write(
+                    to: rootURL.appendingPathComponent("deleted.json"), options: .atomic
+                )
+            }
+        }
+        daySeqs.withLock { counters in
+            for (id, next) in snapshot.dayCounters where !mergedDeleted.contains(id) {
+                var counter = counters[id] ?? DaySeqCounter(next: 0)
+                counter.next = max(counter.next, next)
+                counters[id] = counter
+            }
+        }
+        var merged: [UUID: RecordingEntry] = [:]
+        var doomedFolders: [URL] = []
+        for existing in entries {
+            if mergedDeleted.contains(existing.id) {
+                doomedFolders.append(folder(existing.id))
+            } else {
+                merged[existing.id] = existing
+            }
+        }
+        for diskEntry in snapshot.entries {
+            if mergedDeleted.contains(diskEntry.id) {
+                doomedFolders.append(folder(diskEntry.id))
+                continue
+            }
+            if pendingTouchedIDs.contains(diskEntry.id) || merged[diskEntry.id] != nil {
+                continue
+            }
+            merged[diskEntry.id] = diskEntry
+        }
+        entries = merged.values.sorted { $0.createdAt > $1.createdAt }
+        pendingTouchedIDs.removeAll()
+        pendingRemovedIDs.removeAll()
+        pendingRestoredIDs.removeAll()
+        if !doomedFolders.isEmpty {
+            let folders = doomedFolders
+            Task.detached(priority: .utility) {
+                for folder in folders { try? FileManager.default.removeItem(at: folder) }
+            }
+        }
+        let activeIDs = Set(entries.map(\.id))
+        let unnamed = snapshot.unnamed.filter { url in
+            guard let id = UUID(uuidString: url.lastPathComponent) else { return true }
+            return !activeIDs.contains(id)
+        }
+        if !unnamed.isEmpty {
+            orphanCleanup = Task.detached(priority: .utility) { RecordingLibrary.removeOrphanedDays(unnamed) }
+        }
+        for callback in callbacks { callback() }
     }
 
     /// Each recording's info in its folder.
@@ -103,6 +215,7 @@ final class RecordingLibrary {
         entries.removeAll { $0.id == entry.id }
         entries.append(entry)
         entries.sort { $0.createdAt > $1.createdAt }
+        if !isLoaded { pendingTouchedIDs.insert(entry.id) }
         error = nil
         didChange?(entry.id)
     }
@@ -110,8 +223,15 @@ final class RecordingLibrary {
     /// The same made-up recording back after a run deleted it: a replayed meeting tape's (`ReplayedMeeting`, #10589), and
     /// in DEBUG the screenshots' and UI tests'.
     func restore(_ id: UUID) {
+        if !isLoaded {
+            pendingRestoredIDs.insert(id)
+            pendingRemovedIDs.remove(id)
+        }
         guard deleted.remove(id) != nil else { return }
-        try? JSON.plainEncoder.encode(deleted).write(to: root.appendingPathComponent("deleted.json"), options: .atomic)
+        if isLoaded {
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try? JSON.plainEncoder.encode(deleted).write(to: root.appendingPathComponent("deleted.json"), options: .atomic)
+        }
     }
 
     /// Whether this id was deleted here (its tombstone stops late watch segments from recreating it).
@@ -130,6 +250,7 @@ final class RecordingLibrary {
         guard (try? JSON.plainEncoder.encode(entry).write(to: folder(id).appendingPathComponent(Self.entryFileName), options: .atomic)) != nil
         else { return }
         entries[index] = entry
+        if !isLoaded { pendingTouchedIDs.insert(id) }
     }
 
     /// The owner's own title (#8873): from now on it comes before every name the hub gives, and goes to the hub with the
@@ -208,7 +329,16 @@ final class RecordingLibrary {
 
     func remove(_ id: UUID) throws {
         var next = deleted; next.insert(id)
-        try JSON.plainEncoder.encode(next).write(to: root.appendingPathComponent("deleted.json"), options: .atomic)
+        if !isLoaded {
+            pendingRemovedIDs.insert(id)
+            pendingRestoredIDs.remove(id)
+            pendingTouchedIDs.remove(id)
+        }
+        let deletedFile = root.appendingPathComponent("deleted.json")
+        if isLoaded || !FileManager.default.fileExists(atPath: deletedFile.path) {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try JSON.plainEncoder.encode(next).write(to: deletedFile, options: .atomic)
+        }
         deleted = next
         if FileManager.default.fileExists(atPath: folder(id).path) { try FileManager.default.removeItem(at: folder(id)) }
         entries.removeAll { $0.id == id }

@@ -708,7 +708,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         FileManager.default.fileExists(atPath: lib.audio(id, seq).path)
     }
 
-    @Test func createStartsTheCountersAndKeepsAudioAlreadyThere() throws {
+    @Test func createStartsTheCountersAndKeepsAudioAlreadyThere() async throws {
         let lib = library()
         defer { try? FileManager.default.removeItem(at: lib.root) }
         // The writer of the next day's recording can put audio in its folder before the entry exists.
@@ -721,7 +721,9 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         #expect(entry.createdAt == anchor && entry.active && entry.source == .watch)
         #expect(entry.nextSeq == 0 && entry.nextEvent == 0 && entry.closedAt == nil && entry.dayEvents == nil)
         #expect(hasAudio(lib, id, 0))
-        #expect(RecordingLibrary(root: lib.root).entry(id)?.kind == .day, "the kind is saved")
+        let reloaded = RecordingLibrary(root: lib.root)
+        await reloaded.waitForLoad()
+        #expect(reloaded.entry(id)?.kind == .day, "the kind is saved")
         // Asking again for the same id changes nothing.
         let again = try lib.create(source: .watch, title: "Other", kind: .day, id: id, createdAt: anchor.addingTimeInterval(60))
         #expect(again.title.isEmpty && again.createdAt == anchor)
@@ -746,7 +748,9 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         // Every save keeps the counter, so a relaunch goes on from it.
         lib.appendDayEvent(id) { .mark($0, at: anchor, label: RecordingDayEvent.Label.bookmark) }
         #expect(lib.entry(id)?.nextSeq == 50 && lib.entry(id)?.nextIndex == 50)
-        #expect(RecordingLibrary(root: lib.root).allocateSeq(id) == 50)
+        let relaunched = RecordingLibrary(root: lib.root)
+        await relaunched.waitForLoad()
+        #expect(relaunched.allocateSeq(id) == 50)
 
         // The next day's recording, named before midnight: its seqs start at 0, and its entry made later keeps them.
         let tomorrow = UUID()
@@ -755,16 +759,19 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         #expect(lib.entry(tomorrow)?.nextSeq == 2 && lib.allocateSeq(tomorrow) == 2)
     }
 
-    @Test func aSeqTakenRightBeforeACrashIsNeverTakenAgain() throws {
+    @Test func aSeqTakenRightBeforeACrashIsNeverTakenAgain() async throws {
         let lib = library()
         defer { try? FileManager.default.removeItem(at: lib.root) }
         let id = try day(lib)
         lib.appendDayEvent(id) { .started($0, at: anchor) }
         // The writer took seqs 0 and 1, and the app ended before either file opened or any save counted them.
         #expect(lib.allocateSeq(id) == 0 && lib.allocateSeq(id) == 1)
-        #expect(RecordingLibrary(root: lib.root).entry(id)?.nextSeq == 0, "no save counted them")
+        let beforeRecover = RecordingLibrary(root: lib.root)
+        await beforeRecover.waitForLoad()
+        #expect(beforeRecover.entry(id)?.nextSeq == 0, "no save counted them")
 
         let restored = RecordingLibrary(root: lib.root)
+        await restored.waitForLoad()
         restored.recover(source: .watch)
         let entry = try #require(restored.entry(id))
         let lost = try #require(entry.dayEvents?.first { $0.type == .lost })
@@ -774,12 +781,13 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
                 "the record holds the counter now")
         // Reported once, and the counter goes on past them.
         let again = RecordingLibrary(root: lib.root)
+        await again.waitForLoad()
         again.recover(source: .watch)
         #expect(again.entry(id)?.dayEvents?.map(\.n) == entry.dayEvents?.map(\.n))
         #expect(again.allocateSeq(id) == 2)
     }
 
-    @Test func eventsAreNumberedSavedAndKeptUntilAcknowledged() throws {
+    @Test func eventsAreNumberedSavedAndKeptUntilAcknowledged() async throws {
         let lib = library()
         defer { try? FileManager.default.removeItem(at: lib.root) }
         let id = try day(lib)
@@ -792,6 +800,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         #expect(lib.entry(id)?.gapReason == RecordingDayContract.Reason.interrupted, "a pause keeps its reason")
 
         let reloaded = RecordingLibrary(root: lib.root)
+        await reloaded.waitForLoad()
         #expect(reloaded.entry(id)?.dayEvents == [started, mark, paused].compactMap { $0 } && reloaded.entry(id)?.nextEvent == 3)
 
         lib.ackDayEvents(id, ns: [0, 2])
@@ -854,7 +863,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         #expect(lib.entry(rolling.id)?.segments.count == 1, "rolling recordings erase with `erase`")
     }
 
-    @Test func aRepeatedPhoneEraseGetsTheSameAnswer() throws {
+    @Test func aRepeatedPhoneEraseGetsTheSameAnswer() async throws {
         let lib = library()
         defer { try? FileManager.default.removeItem(at: lib.root) }
         let id = try day(lib)
@@ -864,7 +873,9 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         let now = anchor.addingTimeInterval(60)
         #expect(lib.eraseDayChunks(id, from: anchor, to: anchor.addingTimeInterval(15), request: request, now: now) == [0, 1])
         let done = RecordingDayEraseDone(id: request, seqs: [[0, 1]], at: now)
-        #expect(RecordingLibrary(root: lib.root).entry(id)?.dayErases == [done], "saved with the erase")
+        let reloaded = RecordingLibrary(root: lib.root)
+        await reloaded.waitForLoad()
+        #expect(reloaded.entry(id)?.dayErases == [done], "saved with the erase")
         // The answer was lost and the phone asks again: the same seqs, and nothing erased a second time.
         try chunk(lib, id, 2, at: 12)
         #expect(lib.eraseDayChunks(id, from: anchor, to: anchor.addingTimeInterval(15), request: request, now: now) == [0, 1])
@@ -920,7 +931,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         #expect(lib.loseDayChunks(id, seqs: [1, 2, 4]).isEmpty, "reported once")
     }
 
-    @Test func recoverReportsWhatTheExitCutShort() throws {
+    @Test func recoverReportsWhatTheExitCutShort() async throws {
         let lib = library()
         defer { try? FileManager.default.removeItem(at: lib.root) }
         // Recording: chunk 0 is registered; chunk 1 was being written; seq 2 was taken and a save counted it, but its
@@ -943,6 +954,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         let lastSave = try #require(lib.entry(recording)?.updatedAt)
 
         let restored = RecordingLibrary(root: lib.root)
+        await restored.waitForLoad()
         #expect(Set(restored.recover(source: .watch)) == [recording, paused], "open days stay open")
         let entry = try #require(restored.entry(recording))
         let added = try #require(entry.dayEvents?.suffix(2))
@@ -964,6 +976,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
 
         // Nothing is reported twice.
         let again = RecordingLibrary(root: lib.root)
+        await again.waitForLoad()
         again.recover(source: .watch)
         #expect(again.entry(recording)?.dayEvents?.map(\.n) == entry.dayEvents?.map(\.n))
         #expect(again.entry(closed)?.dayEvents?.map(\.n) == closedEvents.map(\.n))
@@ -985,6 +998,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         try JSONEncoder().encode(RecordingEntry(id: id, createdAt: anchor, source: .watch, kind: .day))
             .write(to: lib.folder(id).appendingPathComponent("recording.json"))
         let restored = RecordingLibrary(root: lib.root)
+        await restored.waitForLoad()
         #expect(restored.entry(id) == nil && restored.entry(kept) != nil)
         #expect(!FileManager.default.fileExists(atPath: lib.folder(id).path), "its folder is gone")
         #expect(restored.isDeletedSnapshot(id) && restored.isDeleted(id))
@@ -1012,6 +1026,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         #expect(FileManager.default.fileExists(atPath: lib.folder(orphan).path))
 
         let relaunched = RecordingLibrary(root: lib.root)
+        await relaunched.waitForLoad()
         await relaunched.orphanCleanup?.value
         #expect(!FileManager.default.fileExists(atPath: lib.folder(orphan).path), "its audio doesn't outlive every limit")
         #expect(FileManager.default.fileExists(atPath: lib.audio(unnamed, 0).path))
@@ -1019,6 +1034,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         #expect(relaunched.entry(orphan) == nil && !relaunched.isDeleted(orphan))
         // Nothing to do at a launch without such folders.
         let removedFolder = RecordingLibrary(root: lib.root)
+        await removedFolder.waitForLoad()
         await removedFolder.orphanCleanup?.value
         #expect(FileManager.default.fileExists(atPath: lib.audio(unnamed, 0).path))
     }
@@ -1033,7 +1049,7 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         return (result.main, result.deleted)
     }
 
-    @Test func phoneIndexRowIsWrittenOnlyWhenItChanges() throws {
+    @Test func phoneIndexRowIsWrittenOnlyWhenItChanges() async throws {
         let lib = library()
         defer { try? FileManager.default.removeItem(at: lib.root) }
         let id = UUID()
@@ -1051,7 +1067,9 @@ private final class CountingDefaults: UserDefaults, @unchecked Sendable {
         lib.adoptDay(id: id, day: "2027-01-15", timeZone: shanghai, createdAt: anchor, closed: true)
         lib.adoptDay(id: id, day: "2027-01-15", timeZone: shanghai, createdAt: anchor)
         #expect(lib.entry(id)?.active == false, "an ended day is never reopened")
-        #expect(RecordingLibrary(root: lib.root).entry(id)?.createdAt == anchor)
+        let reloaded = RecordingLibrary(root: lib.root)
+        await reloaded.waitForLoad()
+        #expect(reloaded.entry(id)?.createdAt == anchor)
 
         try lib.remove(id)
         #expect(lib.adoptDay(id: id, day: "2027-01-15", timeZone: shanghai, createdAt: anchor) == nil)

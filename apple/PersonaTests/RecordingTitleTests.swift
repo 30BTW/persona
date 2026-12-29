@@ -49,7 +49,7 @@ import PersonaWire
 
     /// The hub's name is kept without moving the revision or telling sync, so it never uploads the recording again; a
     /// rename is a change of the recording's own, uploaded with it.
-    @Test func hubNameIsNotAChangeButARenameIs() throws {
+    @Test func hubNameIsNotAChangeButARenameIs() async throws {
         let lib = library()
         var changed: [UUID] = []
         lib.didChange = { changed.append($0) }
@@ -61,7 +61,9 @@ import PersonaWire
         #expect(lib.entry(made.id)?.revision == revision)
         #expect(changed.isEmpty)
         // Kept on disk: a later launch reads it back.
-        #expect(RecordingLibrary(root: lib.root).entry(made.id)?.hubName == "Export cap")
+        let reloaded = RecordingLibrary(root: lib.root)
+        await reloaded.waitForLoad()
+        #expect(reloaded.entry(made.id)?.hubName == "Export cap")
         // The same name again writes nothing.
         lib.noteHubName(made.id, "Export cap")
         #expect(changed.isEmpty)

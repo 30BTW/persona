@@ -832,7 +832,7 @@ struct RecordingDayCaptureRulesTests {
     /// The watch's own erase (docs/assistant/day-recap.md「Erasing」): an `erase` event with its id, the range and the
     /// seqs of the chunks it deleted before the phone had them, saved before those chunks go. A chunk the phone already
     /// acknowledged is gone already and is not named.
-    @Test func aWatchEraseSavesItsEventThenDeletesTheChunksItNames() throws {
+    @Test func aWatchEraseSavesItsEventThenDeletesTheChunksItNames() async throws {
         let lib = library()
         defer { try? FileManager.default.removeItem(at: lib.root) }
         let id = try day(lib)
@@ -849,7 +849,9 @@ struct RecordingDayCaptureRulesTests {
         #expect(entry.segments.map(\.index) == [3] && hasAudio(lib, id, 3), "the chunk after the range stays")
         #expect(!hasAudio(lib, id, 1) && !hasAudio(lib, id, 2))
         #expect(entry.isPruned(1) && entry.isPruned(2), "erased seqs are never used again")
-        #expect(RecordingLibrary(root: lib.root).entry(id)?.dayEvents?.last == event, "on disk")
+        let reloaded = RecordingLibrary(root: lib.root)
+        await reloaded.waitForLoad()
+        #expect(reloaded.entry(id)?.dayEvents?.last == event, "on disk")
 
         // A range with nothing held left still tells the phone, which may hold chunks there.
         #expect(RecordingCapture.erase(range, ofDay: id, in: lib))
