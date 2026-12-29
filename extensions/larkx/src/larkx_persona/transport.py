@@ -50,6 +50,16 @@ def _is_open_chat(p):
             and re.fullmatch(r"oc_[A-Za-z0-9_-]{1,253}", target) is not None)
 
 
+def _source_chat(p, preparing):
+    # A verified second probe is for a chat, never a numeric person ID. The
+    # host removes the marker before dispatch, so bind this mode to the option.
+    if p.get("channel") != "lark" or p.get("source_account"):
+        return False
+    if preparing:
+        return p.get("reply_to") == "source-chat-reply"
+    return str(p.get("option_key", "")).startswith("owner-chat:")
+
+
 def _open_chat_target(c, target):
     # Lark CLI uses open ids. Local rows are candidates only. Do not search by
     # name or let a stale id, a missing match or an ambiguous match pick a chat.
@@ -68,11 +78,14 @@ def _option(c, p, *, preparing=False):
     if not isinstance(target, str) or not target or len(target) > 256 or target != target.strip() or any(ord(x) < 32 for x in target) or (target.isnumeric() and not re.fullmatch(r"[1-9][0-9]*", target)):
         raise RpcError("An exact recipient or conversation id is required.", "invalid_params")
     open_chat = _is_open_chat(p)
+    source_chat = _source_chat(p, preparing)
+    if source_chat and not re.fullmatch(r"[1-9][0-9]*", target):
+        raise RpcError("The original conversation could not be verified.", "cannot_send")
     # Inbox includes the source reference in prepare but drops it for a plain
     # cross-connector send. Never drop a reference on an actual send ourselves.
     reply = p.get("reply_to")
     plain = preparing and open_chat and isinstance(reply, str) and re.fullmatch(r"om_[A-Za-z0-9_-]{1,197}", reply)
-    if p.get("reply_in_thread") or (reply and not plain):
+    if p.get("reply_in_thread") or (reply and not plain and not (preparing and source_chat)):
         raise RpcError("Quoted and thread replies are not supported by this transport.", "cannot_send")
     if not c._signed_in or not c._account_id:
         raise RpcError("Sign in before using the owner sender.", "cannot_send")
@@ -80,10 +93,10 @@ def _option(c, p, *, preparing=False):
     dispatch = _open_chat_target(c, target) if open_chat else target
     info = c.backend.outbound_chat(dispatch)
     scope = info.get("scope")
-    if open_chat:
+    if open_chat or source_chat:
         kind = "dm" if scope == "owner_dm" else "group"
-        if (info.get("open_chat_id") != target or c._is_excluded(dispatch, kind)
-                or c.backend.is_thread_chat(dispatch)):
+        verified = info.get("plain_chat") is True if source_chat else info.get("open_chat_id") == target
+        if not verified or c._is_excluded(dispatch, kind) or c.backend.is_thread_chat(dispatch):
             raise RpcError("The original conversation could not be verified.", "cannot_send")
     elif scope == "unknown" and re.fullmatch(r"[1-9][0-9]*", target) and hasattr(c.backend, "outbound_user_dm"):
         # A delegated recipient may be a user id. CheckP2PChatsExistByUser is
@@ -101,7 +114,8 @@ def _option(c, p, *, preparing=False):
         raise RpcError("The destination could not be verified as an existing direct or group conversation.", "cannot_send")
 
     binding = json.dumps([str(c._account_id), target, dispatch, scope], separators=(",", ":"))
-    return {"option_key": "owner:" + hashlib.sha256(binding.encode()).hexdigest(),
+    prefix = "owner-chat:" if source_chat else "owner:"
+    return {"option_key": prefix + hashlib.sha256(binding.encode()).hexdigest(),
             "identity": "user", "label": "Feishu — your account", "chat_scope": scope,
             "resolved_target": dispatch, "resolved_name": info.get("name") or ""}
 
@@ -111,7 +125,7 @@ def prepare(c, p):
         return {"supported": False}
     try:
         # The sender picker can run before a draft exists. Send still requires text.
-        if not _is_open_chat(p) or p.get("text", "") != "" or p.get("mentions"):
+        if p.get("text", "") != "" or p.get("mentions") or not (_is_open_chat(p) or _source_chat(p, True)):
             _text(p)
         option = _option(c, p, preparing=True)
         if p.get("reply_to"):
@@ -124,7 +138,7 @@ def prepare(c, p):
     result = {"supported": True, "options": [option]}
     # The numeric chat id is private to this connector, not a shared alias
     # for other senders to probe in place of the original open id.
-    if not _is_open_chat(p):
+    if not _is_open_chat(p) and not _source_chat(p, True):
         result["canonical_target"] = option["resolved_target"]
     return result
 

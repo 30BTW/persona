@@ -248,7 +248,7 @@ func ChooseMessageSendDefaultSenderWithUserFallback(options []assistantwire.Inbo
 	users := make(map[string][]proto.SenderKey)
 	for _, opt := range options {
 		if IsBotInviteOption(opt) || opt.DispatchTarget != "" && opt.DispatchTarget != target ||
-			replyTo != "" && !OptionSupportsNativeReply(opt, target, replyTo) {
+			replyTo != "" && !OptionSupportsNativeReply(opt, channel, target, replyTo) {
 			continue
 		}
 		// An explicit account scopes both identities to the requested source.
@@ -356,11 +356,17 @@ func HasVerifiedName(opt assistantwire.InboxOutboundOption, rawTarget string, sa
 }
 
 // OptionSupportsNativeReply reports whether opt can natively reply to replyTo in rawTarget.
-func OptionSupportsNativeReply(opt assistantwire.InboxOutboundOption, rawTarget, replyTo string) bool {
+func OptionSupportsNativeReply(opt assistantwire.InboxOutboundOption, channel, rawTarget, replyTo string) bool {
 	if opt.Disabled || replyTo == "" {
 		return false
 	}
 	if opt.DispatchTarget != "" && opt.DispatchTarget != rawTarget {
+		return false
+	}
+	// A peer that resolved an open chat to a different address cannot use
+	// the original chat's message ID. Freeze and deliver the same plain post.
+	if opt.Connector != channel && ValidMessageChat(rawTarget) && ValidLarkReplyMessageID(replyTo) &&
+		opt.ResolvedTarget != "" && opt.ResolvedTarget != rawTarget {
 		return false
 	}
 	return !ValidMessageChat(cmp.Or(opt.ResolvedTarget, rawTarget)) || ValidLarkReplyMessageID(replyTo)

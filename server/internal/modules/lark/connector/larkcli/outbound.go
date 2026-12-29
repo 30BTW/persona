@@ -261,6 +261,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 	}
 
 	replyPreview := ""
+	checkedReply, confirmedSameChat := false, false
 	if (replyTo != "" || req.ReplyInThread) && !validLarkReplyMessageID(replyTo) {
 		if req.ReplyInThread {
 			// Fail closed: never allow posting a top-level message when a
@@ -287,7 +288,6 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		if botReplyPrefetch != nil && !prefetchCanceled.Load() {
 			replyCache["bot"] = *botReplyPrefetch
 		}
-		confirmedSameChat := false
 		enabledRemaining := false
 		for i := range options {
 			if options[i].Disabled {
@@ -301,6 +301,7 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 			if lookupIdentity == "bot_invite" {
 				lookupIdentity = "user"
 			}
+			checkedReply = true
 			preview, confirmed, failRes := c.verifyAndPreviewReplyTargetWithCache(ctx, lang, lookupIdentity, target, replyTo, replyCache)
 			if failRes != nil {
 				options[i].Disabled = true
@@ -348,11 +349,29 @@ func (c *Connector) PrepareOutbound(ctx context.Context, req connectorwire.Outbo
 		}
 	}
 
+	// The source can still identify the original conversation when its bot is
+	// absent. Never publish an alias on a name match or an unverified quote.
+	var canonical string
+	if !req.ReplyInThread && req.SourceAccount == "" && validLarkReplyMessageID(replyTo) &&
+		(userScope == connectorwire.OutboundChatScopeOwnerDM || userScope == connectorwire.OutboundChatScopeGroup) {
+		lookup, cancel := context.WithTimeout(ctx, 3*time.Second)
+		if !checkedReply && authErr == nil && auth.LoggedIn && !auth.Expired {
+			// A user session is needed only for this fallback read. A verified
+			// bot lookup already established the source message's chat.
+			chat, found, err := c.MessageChat(lookup, "user", replyTo)
+			confirmedSameChat = err == nil && found && chat == target
+		}
+		if confirmedSameChat {
+			canonical = c.runner.VerifiedChatID(lookup, target)
+		}
+		cancel()
+	}
 	return connectorwire.OutboundPrepareResult{
-		Supported:    true,
-		Options:      options,
-		ReplyPreview: replyPreview,
-		InlineTags:   true, PlainMentions: plain,
+		Supported:       true,
+		CanonicalTarget: canonical,
+		Options:         options,
+		ReplyPreview:    replyPreview,
+		InlineTags:      true, PlainMentions: plain,
 	}, nil
 }
 

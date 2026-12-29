@@ -108,7 +108,7 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 	replyTo := strings.TrimSpace(p.ReplyTo)
 	if replyTo != "" {
 		replyTo = sanitizeOutboundReplyTo(replyTo)
-		if replyTo == "" {
+		if replyTo == "" || replyTo == outboundvoice.SourceChatReplyMarker {
 			return assistantwire.InboxOutboundPrepareResult{}, errors.New("outbound prepare received invalid reply_to")
 		}
 	}
@@ -183,17 +183,20 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 	}
 	var phase2Idx []int
 	if filterConn == "" && !conflict && canonicalTarget != "" && canonicalTarget != target && prepCtx.Err() == nil {
+		phase2Req := req
+		phase2Req.Target = canonicalTarget
+		if replyTo != "" {
+			phase2Req.ReplyTo = outboundCrossChannelReplyMarker
+		}
 		for i, r := range results {
+			if r.canonicalTarget == canonicalTarget && outboundvoice.IsReplySource(p, r.connectorID, candidates[i].conn.Manifest().Proxy, r.options) {
+				phase2Req.ReplyTo = outboundvoice.SourceChatReplyMarker
+			}
 			if r.supported && r.canonicalTarget == "" && !hasEnabledOrResolvedOption(r.options) {
 				phase2Idx = append(phase2Idx, i)
 			}
 		}
 		if len(phase2Idx) > 0 {
-			phase2Req := req
-			phase2Req.Target = canonicalTarget
-			if phase2Req.ReplyTo != "" {
-				phase2Req.ReplyTo = outboundCrossChannelReplyMarker
-			}
 			var wg2 sync.WaitGroup
 			for _, idx := range phase2Idx {
 				wg2.Add(1)
@@ -202,19 +205,13 @@ func (h *Manager) outboundPrepare(ctx context.Context, p assistantwire.InboxOutb
 					res2 := invokeOutboundPrepare(prepCtx, candidates[i], phase2Req, canonicalTarget, false)
 					res2.canonicalTarget = ""
 					res2.replyPreview = ""
-					if req.ReplyInThread {
-						for j := range res2.options {
-							if !res2.options[j].Disabled {
-								res2.options[j].Disabled = true
-								res2.options[j].UnavailableReason = "cannot reply inside the original thread across channels"
-								res2.options[j].Hint = ""
-							}
-						}
-					}
 					results[i] = res2
 				}(idx)
 			}
 			wg2.Wait()
+		}
+		for _, r := range results {
+			outboundvoice.BindPeerReply(r.options, phase2Req, req)
 		}
 	}
 	h.capturePrepareTargetAliases(ctx, target, sourceAccount, canonicalTarget, conflict, results, phase2Idx)
@@ -561,21 +558,7 @@ func resolveConnectorTargetKind(opts []assistantwire.InboxOutboundOption, accoun
 }
 
 func isNativePhase1Target(opts []assistantwire.InboxOutboundOption, accountScope, target string) bool {
-	matched := filterConnectorOptionsForAccount(opts, accountScope)
-	found := false
-	for _, opt := range matched {
-		if opt.Disabled && opt.ResolvedTarget == "" {
-			continue
-		}
-		found = true
-		if opt.DispatchTarget != "" && opt.DispatchTarget != target {
-			return false
-		}
-		if opt.ResolvedTarget != "" && opt.ResolvedTarget != target {
-			return false
-		}
-	}
-	return found
+	return outboundvoice.NativeChatTarget(filterConnectorOptionsForAccount(opts, accountScope), target)
 }
 
 func resolveConnectorResolvedTarget(opts []assistantwire.InboxOutboundOption, accountScope, target string) (string, bool) {

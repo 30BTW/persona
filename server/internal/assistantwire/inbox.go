@@ -277,6 +277,9 @@ type InboxOutboundPrepareParams struct {
 // target or a phase-2 canonical_target) and must never be trusted from clients.
 type InboxOutboundOption struct {
 	// These local preparation results never enter the client or plugin protocol.
+	// The source checked this message against the peer conversation before the approval card was built.
+	VerifiedPlainReplyTo string `json:"-"`
+
 	InlineTags        bool                            `json:"-"`
 	PlainMentions     []connectorwire.OutboundMention `json:"-"`
 	Key               proto.SenderKey                 `json:"key"`

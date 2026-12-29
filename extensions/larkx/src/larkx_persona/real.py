@@ -2446,11 +2446,13 @@ class RealBackend:
             scope = "group"
         proof = {"scope": scope, "name": info.get("name") or ""}
         # Only a regular group or a direct chat can receive a plain cross-connector post.
-        if scope != "unknown" and info.get("openChatId"):
+        if scope != "unknown":
             from .feed import classify_chat
             chat_kind, _, topic = classify_chat(info)
             if chat_kind in ("dm", "group") and not topic and info.get("chatMode") in (None, 0, 1, "0", "1", "DEFAULT"):
-                proof["open_chat_id"] = info["openChatId"]
+                proof["plain_chat"] = True
+                if info.get("openChatId"):
+                    proof["open_chat_id"] = info["openChatId"]
         return proof
 
     def outbound_user_dm(self, user):

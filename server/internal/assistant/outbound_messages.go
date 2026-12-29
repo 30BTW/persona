@@ -710,7 +710,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 					// in.Target. Positively verify outside standingMu that reply_to
 					// belongs to in.Target; any mismatch or lookup failure fails closed
 					// into manual approval (never auto-send, never drop reply_to).
-					if !outboundvoice.OptionSupportsNativeReply(*chosenBot, in.Target, in.ReplyTo) ||
+					if !outboundvoice.OptionSupportsNativeReply(*chosenBot, in.Channel, in.Target, in.ReplyTo) ||
 						!s.verifyOutboundReplyTarget(ctx, in.Channel, "bot", in.Target, in.ReplyTo) {
 						break
 					}

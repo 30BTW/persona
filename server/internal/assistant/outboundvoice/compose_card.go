@@ -772,7 +772,7 @@ func ResolvePreparedMessageSendDelivery(
 	approvedOptions []FrozenOptionPayload,
 ) (sendReplyTo string, sendReplyInThread bool, dispatchTarget, sendText, auditText, editedFrom string, sendMentions []connectorwire.OutboundMention, rendererVer, approvedHash string, editedUnresolved int, err error) {
 	if replyTo != "" {
-		if OptionSupportsNativeReply(*chosen, target, replyTo) {
+		if OptionSupportsNativeReply(*chosen, channel, target, replyTo) {
 			sendReplyTo = replyTo
 			sendReplyInThread = replyInThread
 		} else if replyInThread {

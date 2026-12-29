@@ -544,7 +544,7 @@ func TestChooseMessageSendDefaultSenderWithUserFallbackPropertyInvariants(t *tes
 			if chosen.DispatchTarget != "" && chosen.DispatchTarget != target {
 				continue
 			}
-			if replyTo != "" && !OptionSupportsNativeReply(chosen, target, replyTo) {
+			if replyTo != "" && !OptionSupportsNativeReply(chosen, channel, target, replyTo) {
 				continue
 			}
 			if sourceAccount != "" {
@@ -641,7 +641,7 @@ func TestReplyUsesPreparedAddress(t *testing.T) {
 		target := "oc_team"
 		native := assistantwire.InboxOutboundOption{Connector: source, OptionKey: "bot", Identity: connectorwire.OutboundIdentityBot, Key: proto.SenderKey(source + ":bot"), ResolvedTarget: target, DispatchTarget: target}
 		peer := assistantwire.InboxOutboundOption{Connector: "peer", Key: "peer:acct:1:user", OptionKey: "acct:1:user", Identity: connectorwire.OutboundIdentityUser, DispatchTarget: target, ResolvedTarget: "700123456"}
-		if OptionSupportsNativeReply(native, target, "700999") || !OptionSupportsNativeReply(peer, target, "700999") {
+		if OptionSupportsNativeReply(native, source, target, "700999") || !OptionSupportsNativeReply(peer, source, target, "700999") {
 			t.Fatal("reply validation ignored the prepared conversation")
 		}
 		if _, err := FilterAndCheckMessageSendOptions(nil, source, target, "700999", false, i18n.En, false, nil, []assistantwire.InboxOutboundOption{native, peer}); err != nil {
@@ -831,7 +831,7 @@ func TestPreparedDefaultOnlyWidensForRequestedIdentity(t *testing.T) {
 				chosen = o
 			}
 			if IsBotInviteOption(o) || o.DispatchTarget != "" && o.DispatchTarget != target ||
-				reply != "" && !OptionSupportsNativeReply(o, target, reply) ||
+				reply != "" && !OptionSupportsNativeReply(o, channel, target, reply) ||
 				account != "" && (!OptionMatchesSourceAccount(o.OptionKey, account) || channel != "" && o.Connector != channel) ||
 				o.Disabled && (fallback || o.Connector != channel || !ValidMessageChat(target)) {
 				continue

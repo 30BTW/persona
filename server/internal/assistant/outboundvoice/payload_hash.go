@@ -317,7 +317,7 @@ func FreezeMessageSendOptionPayloads(
 		}
 		sendReplyTo, sendReplyInThread := "", false
 		if replyTo != "" {
-			if OptionSupportsNativeReply(opt, target, replyTo) {
+			if OptionSupportsNativeReply(opt, channel, target, replyTo) {
 				sendReplyTo = replyTo
 				sendReplyInThread = replyInThread
 			} else if replyInThread {
@@ -786,19 +786,34 @@ func FilterMessageSendOptions(
 		if replyInThread {
 			threadReason := i18n.T(lang, "assistant-outbound.larkcli_cross_channel_thread_unsupported")
 			for i := range prepOptions {
-				if !prepOptions[i].Disabled && !OptionSupportsNativeReply(prepOptions[i], target, replyTo) {
+				if !prepOptions[i].Disabled && !OptionSupportsNativeReply(prepOptions[i], channel, target, replyTo) {
 					prepOptions[i].Disabled = true
 					prepOptions[i].UnavailableReason = threadReason
 					prepOptions[i].Hint = ""
 				}
 			}
 		}
-		hasNativeReply := false
+		hasNativeReply, hasPlainReply := false, false
 		for _, opt := range prepOptions {
-			if OptionSupportsNativeReply(opt, target, replyTo) {
+			if OptionSupportsNativeReply(opt, channel, target, replyTo) {
 				hasNativeReply = true
 				break
 			}
+			if !replyInThread && !opt.Disabled && opt.VerifiedPlainReplyTo == replyTo {
+				hasPlainReply = true
+			}
+		}
+		if !hasNativeReply && hasPlainReply {
+			// Source proof belongs to one route. It must not make unrelated
+			// fallbacks selectable or give a plain post a native quote preview.
+			for i := range prepOptions {
+				o := &prepOptions[i]
+				if !o.Disabled && o.VerifiedPlainReplyTo != replyTo {
+					o.Disabled, o.Hint = true, ""
+					o.UnavailableReason = i18n.T(lang, "assistant-outbound.reply_target_unverified")
+				}
+			}
+			return true, nil
 		}
 		if !hasNativeReply {
 			if reason := FirstDisabledReason(prepOptions, channel, outboundtext.SanitizeDisplay); reason != "" {
