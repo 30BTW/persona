@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -212,23 +213,40 @@ func TestSnapshotStrictPlanningValidation(t *testing.T) {
 	}
 }
 
-func TestSnapshotMarkerMissingIsIncompleteNotFallback(t *testing.T) {
+// Servers from v0.18 to v0.22 ignore include and answer core summaries without the marker or planning.
+func TestSnapshotMarkerMissingFallsBackToLegacy(t *testing.T) {
 	c, calls := newTaskHub(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == tasksPath {
-			writeJSON(w, map[string]any{"tasks": []map[string]any{planningRow("x", nil)}}) // no marker
-			return
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == tasksPath:
+			writeJSON(w, map[string]any{
+				"tasks":  []map[string]any{{"id": "core", "manager": "assistant", "title": "任务", "phase": "idle"}},
+				"counts": map[string]int{"open": 1},
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/todos":
+			writeJSON(w, map[string]any{
+				"todos":  []map[string]any{{"id": "core", "after": []string{"concern"}}, {"id": "concern"}},
+				"counts": map[string]int{"open": 2},
+			})
+		case r.Method == http.MethodPatch && r.URL.Path == "/api/v1/todos/core":
+			writeJSON(w, map[string]any{"todo": map[string]any{"id": "core", "title": "新标题"}})
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/v1/todos") {
-			t.Fatal("marker-less answer must not trigger legacy fallback")
-		}
-		http.NotFound(w, r)
 	})
-	_, err := c.Snapshot(t.Context())
-	if !isIncompleteErr(err) {
-		t.Fatalf("err=%v want incomplete", err)
+	snap, err := c.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(*calls) != 1 {
-		t.Fatalf("calls=%+v", *calls)
+	if len(snap.Todos) != 2 || snap.Todos[0].ID != "core" || !slices.Equal(snap.Todos[0].After, []string{"concern"}) || snap.Todos[1].ID != "concern" {
+		t.Fatalf("legacy ledger not used: %+v", snap.Todos)
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("calls=%+v, want one task read and one legacy read", *calls)
+	}
+	title := "新标题"
+	if _, _, err := c.UpdateTodo(t.Context(), "core", snap.Domains["core"], ext.UpdateTodoRequest{Title: &title}, nil); err != nil {
+		t.Fatalf("write after fallback: %v", err)
 	}
 }
 

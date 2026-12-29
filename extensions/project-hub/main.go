@@ -31,7 +31,7 @@ var manifest = packagedManifest(authorManifest)
 const watchEvery = 2 * time.Second
 
 // usage help output must include all tokens listed in manifest contributes.mcp_servers[].requires (mcp).
-const usage = `project-hub: Persona 项目工作台扩展程序（0.9.1）。
+const usage = `project-hub: Persona 项目工作台扩展程序（0.9.2）。
 
 Usage:
   project-hub mcp [--data DIR]   以 stdio JSON-RPC 2.0 提供纯本地非破坏性 MCP 工具（无 Hub 凭据）

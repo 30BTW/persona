@@ -26,7 +26,7 @@ func TestManifestWebBundleFilesMatchDisk(t *testing.T) {
 	if e := json.Unmarshal(manifest, &m); e != nil {
 		t.Fatal(e)
 	}
-	if m.Version != "0.9.1" || len(m.Contributes.Schedules) != 1 || m.Contributes.Schedules[0].ID != "pulse" {
+	if m.Version != "0.9.2" || len(m.Contributes.Schedules) != 1 || m.Contributes.Schedules[0].ID != "pulse" {
 		t.Fatal("版本或调度不符")
 	}
 	if !slices.Equal(m.Permissions.Hub, strings.Fields("kb.read kb.write todos.read todos.write leaders.read leaders.write assistant.ask agents.read agents.control machines.read launchers.read notify models lark.messages.read")) {
