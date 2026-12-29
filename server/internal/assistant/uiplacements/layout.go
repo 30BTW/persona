@@ -265,10 +265,11 @@ func NewChoices(variants []VariantChoices, entries []EntryChoices, indents []Ind
 
 // Recommendation is the current offered layout and native choices for an owner. The zero Recommendation is unset.
 type Recommendation struct {
-	digest   Digest
-	baseline Sheet
-	choices  Choices
-	timeline TimelineRecommendation
+	digest          Digest
+	baseline        Sheet
+	choices         Choices
+	timeline        TimelineRecommendation
+	releasedCatalog ReleasedCatalog
 }
 
 // NewRecommendation binds the current recommendations and choices to their digest.
@@ -277,6 +278,26 @@ func NewRecommendation(digest Digest, baseline Sheet, choices Choices) Recommend
 		defect.Raise("uiplacements.NewRecommendation", "the zero Digest")
 	}
 	return Recommendation{digest: digest, baseline: baseline, choices: choices}
+}
+
+// WithReleased adds what the clients show for an entry whose visibility nobody confirmed.
+func (r Recommendation) WithReleased(released ReleasedCatalog) Recommendation {
+	r.known()
+	r.releasedCatalog = released
+	return r
+}
+
+// hidesShipped reports whether accepting only the target's binding would hide an entry that a client in the target's
+// scope released visible.
+func (r Recommendation) hidesShipped(t Target) bool {
+	id, hidden := t.entryID(), opt.Some(ParseVisibility("hidden"))
+	recommended := t.active(r).entry(id)
+	return recommended.presentation.visibility == hidden &&
+		slices.ContainsFunc(r.releasedCatalog.releasedCatalog, func(region ReleasedRegion) bool {
+			where, visibility := region.releasedTarget.location, region.visibilityOf(id)
+			return where.key == t.location.key && slices.Contains(where.scope.layers(), t.location.scope) &&
+				where.scope.allowsBinding(recommended.binding) && !visibility.IsNone() && visibility != hidden
+		})
 }
 
 func (r Recommendation) choicesFor(target Target) EntryChoices {

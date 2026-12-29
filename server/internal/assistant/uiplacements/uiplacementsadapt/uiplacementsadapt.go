@@ -42,7 +42,8 @@ type Record struct {
 	// FoldChanged reports whether the committed batch or undo changed the effective fold boolean relative to the
 	// pre-batch row, so non-checked store bridges only write the profile when the derived fold actually moved.
 	FoldChanged bool
-	// Templates supplies the built-in Web templates. A row that has one on cannot be read or edited without it.
+	// Templates supplies the built-in Web templates and what every client released. A row that has a template on cannot
+	// be read or edited without it. Without it, accepting a binding always stores the recommended visibility.
 	Templates TemplateSource
 	// BotsListed reports whether any computer currently lists a bot's chat, activating Android's
 	// non-stored default visibility for core/agents.directory-bots when the user has not chosen Show or Hide.
@@ -104,7 +105,7 @@ func Patch(current Record, recommendation assistantwire.UIPlacementRecommendatio
 	if err != nil {
 		return Record{}, err
 	}
-	rec, err := readRecommendation(recommendation)
+	rec, err := current.recommendation(recommendation)
 	if err != nil {
 		return Record{}, err
 	}
@@ -338,7 +339,7 @@ func Project(current Record, recommendation assistantwire.UIPlacementRecommendat
 	if err != nil {
 		return nil, err
 	}
-	rec, err := readRecommendation(recommendation)
+	rec, err := current.recommendation(recommendation)
 	if err != nil {
 		return nil, err
 	}

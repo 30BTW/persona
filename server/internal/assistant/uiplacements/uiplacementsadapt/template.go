@@ -243,7 +243,7 @@ func webView(current Record, recommendation assistantwire.UIPlacementRecommendat
 		return nil, view, err
 	}
 	recommendation.Baseline = ComposerBaseline(recommendation.Baseline)
-	rec, err := readRecommendation(recommendation)
+	rec, err := current.recommendation(recommendation)
 	if err != nil {
 		return nil, view, err
 	}
