@@ -302,16 +302,59 @@ func TestMarkdownBriefLineTruncationBoundaries(t *testing.T) {
 			t.Fatalf("multibyte truncation: shown=%d total=%d truncated=%v", md.Shown, md.Total, md.Truncated)
 		}
 	})
-	t.Run("long title clipped and marked truncated", func(t *testing.T) {
+	t.Run("long title clipped separately from line truncation", func(t *testing.T) {
 		item := focusIssue("2-1", "READ-1", strings.Repeat("题", 2500), "0-7", "Reading", "READ", now.UnixMilli(), 0)
 		md := buildMarkdownBrief(item, nil, textsFor("en"), "")
-		if !md.Truncated || utf8.RuneCountInString(md.Text) > maxMarkdownRunes || len(md.Text) > maxMarkdownBytes {
-			t.Fatalf("long title: truncated=%v runes=%d bytes=%d", md.Truncated, utf8.RuneCountInString(md.Text), len(md.Text))
+		if !md.TitleClipped || md.Truncated || md.Shown != md.Total || utf8.RuneCountInString(md.Text) > maxMarkdownRunes || len(md.Text) > maxMarkdownBytes {
+			t.Fatalf("long title: titleClipped=%v truncated=%v shown=%d total=%d runes=%d bytes=%d", md.TitleClipped, md.Truncated, md.Shown, md.Total, utf8.RuneCountInString(md.Text), len(md.Text))
 		}
 		if !strings.HasSuffix(strings.Split(md.Text, "\n")[0], "…") {
 			t.Fatalf("clipped title header = %q", strings.Split(md.Text, "\n")[0])
 		}
 	})
+}
+
+func TestMarkdownBriefTitleClippedNotice(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		tx := textsFor(locale)
+		item := focusIssue("2-1", "READ-1", strings.Repeat("a", 1801), "0-7", "Reading", "READ", now.UnixMilli(), 0)
+		item.Description = "body"
+		md := buildMarkdownBrief(item, nil, tx, "")
+		if !md.TitleClipped || md.Truncated || md.Shown != md.Total {
+			t.Fatalf("%s 1801 title: titleClipped=%v truncated=%v shown=%d total=%d", locale, md.TitleClipped, md.Truncated, md.Shown, md.Total)
+		}
+		f := newFocusPageYouTrack(t, nil, map[string]issue{"2-1": item}, nil, nil)
+		v, err := f.app(now).page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: locale, UIVersion: 6}}, pageState{Mode: "detail", IssueID: "2-1", ShowMarkdown: true})
+		if err != nil {
+			t.Fatalf("%s: %v", locale, err)
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatalf("%s CheckView: %v", locale, err)
+		}
+		sec := markdownBriefSection(v, tx.markdownTitle)
+		if sec == nil || len(sec.Items) != 2 {
+			t.Fatalf("%s title-clipped section = %+v", locale, sec)
+		}
+		notice := sec.Items[1].Text
+		if notice != tx.markdownTitleTruncated || !strings.Contains(notice, "1800") || strings.Contains(notice, "2000") || strings.Contains(notice, "Showing") {
+			t.Fatalf("%s title notice = %q", locale, notice)
+		}
+	}
+	// A title at the 1800-character limit is not clipped and has no notice.
+	item := focusIssue("2-1", "READ-1", strings.Repeat("a", 1800), "0-7", "Reading", "READ", now.UnixMilli(), 0)
+	md := buildMarkdownBrief(item, nil, textsFor("en"), "")
+	if md.TitleClipped || md.Truncated || md.Shown != md.Total {
+		t.Fatalf("1800 title: titleClipped=%v truncated=%v shown=%d total=%d", md.TitleClipped, md.Truncated, md.Shown, md.Total)
+	}
+	f := newFocusPageYouTrack(t, nil, map[string]issue{"2-1": item}, nil, nil)
+	v, err := f.app(now).page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: "en", UIVersion: 6}}, pageState{Mode: "detail", IssueID: "2-1", ShowMarkdown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sec := markdownBriefSection(v, textsFor("en").markdownTitle); sec == nil || len(sec.Items) != 1 {
+		t.Fatalf("1800 title section = %+v, want only code component", sec)
+	}
 }
 
 func TestMarkdownToggleActionAndTruncationNotice(t *testing.T) {
@@ -368,5 +411,47 @@ func TestMarkdownToggleActionAndTruncationNotice(t *testing.T) {
 	}
 	if markdownBriefSection(hidden.View, tx.markdownTitle) != nil {
 		t.Fatal("markdown section remained after hide")
+	}
+}
+
+func TestMarkdownBriefTitleAndLineTruncationNoticesCoexist(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	var desc strings.Builder
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&desc, "line %02d %s\n", i, strings.Repeat("x", 80))
+	}
+	for _, locale := range []string{"en", "zh-Hans", "ja"} {
+		tx := textsFor(locale)
+		item := focusIssue("2-1", "READ-1", strings.Repeat("a", 1801), "0-7", "Reading", "READ", now.UnixMilli(), 0)
+		item.Description = desc.String()
+		md := buildMarkdownBrief(item, nil, tx, "")
+		if !md.TitleClipped || !md.Truncated || md.Shown >= md.Total {
+			t.Fatalf("%s both-truncated brief: titleClipped=%v truncated=%v shown=%d total=%d", locale, md.TitleClipped, md.Truncated, md.Shown, md.Total)
+		}
+		f := newFocusPageYouTrack(t, nil, map[string]issue{"2-1": item}, nil, nil)
+		v, err := f.app(now).page(t.Context(), &ext.UIRequest{UIParams: wire.UIParams{Locale: locale, UIVersion: 6}}, pageState{Mode: "detail", IssueID: "2-1", ShowMarkdown: true})
+		if err != nil {
+			t.Fatalf("%s: %v", locale, err)
+		}
+		if err := wire.CheckView(v); err != nil {
+			t.Fatalf("%s CheckView: %v", locale, err)
+		}
+		sec := markdownBriefSection(v, tx.markdownTitle)
+		if sec == nil || len(sec.Items) != 3 {
+			t.Fatalf("%s both-truncated section = %+v, want code and two notices", locale, sec)
+		}
+		lineNotice := sec.Items[1].Text
+		titleNotice := sec.Items[2].Text
+		if lineNotice != fmt.Sprintf(tx.markdownTruncated, md.Shown, md.Total) || !strings.Contains(lineNotice, "2000") {
+			t.Fatalf("%s line notice = %q", locale, lineNotice)
+		}
+		if titleNotice != tx.markdownTitleTruncated || !strings.Contains(titleNotice, "1800") {
+			t.Fatalf("%s title notice = %q", locale, titleNotice)
+		}
+		for _, banned := range []string{"all brief lines", "全部包含", "すべて含まれています"} {
+			if strings.Contains(titleNotice, banned) {
+				t.Fatalf("%s title notice keeps contradictory wording %q: %q", locale, banned, titleNotice)
+			}
+		}
 	}
 }

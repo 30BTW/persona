@@ -671,9 +671,11 @@ func collectAuthHeaderSpans(spans *[]redactSpan, text string) {
 		valueOnLine := strings.TrimSpace(text[valueStart:lineEnd])
 		spanStart, spanEnd := valueStart, lineEnd
 		quoted := false
+		unclosedQuote := false
 		if valueStart < lineEnd && (text[valueStart] == '"' || text[valueStart] == '\'') {
 			quote := text[valueStart]
 			p := valueStart + 1
+			closed := false
 			for p < lineEnd {
 				if text[p] == '\\' && p+1 < lineEnd {
 					p += 2
@@ -682,6 +684,7 @@ func collectAuthHeaderSpans(spans *[]redactSpan, text string) {
 				if text[p] == quote {
 					spanEnd = p + 1
 					quoted = true
+					closed = true
 					break
 				}
 				p++
@@ -695,9 +698,16 @@ func collectAuthHeaderSpans(spans *[]redactSpan, text string) {
 					quoted = false
 				}
 			}
+			if !closed {
+				unclosedQuote = true
+				spanEnd = valueStart
+				for spanEnd < lineEnd && !strings.ContainsRune(",}])", rune(text[spanEnd])) {
+					spanEnd++
+				}
+			}
 		}
 		switch {
-		case quoted:
+		case quoted, unclosedQuote:
 		case valueOnLine == "":
 			if lineEnd < len(text) {
 				nextStart := lineEnd + 1

@@ -160,6 +160,11 @@ func TestAuthHeadersSameLineCrossLineQuotedAndBoundary(t *testing.T) {
 		{"X-API-Key:\nsecretvalue", "X-API-Key:\n[REDACTED]"},
 		{"Authorization: Digest username=\"a\",\n  nonce=\"secret\"", "Authorization: [REDACTED]"},
 		{"Authorization: Digest username=\"a\",\nnonce=\"secret\"", "Authorization: [REDACTED]"},
+		{`Authorization: "Bearer secret, other=1`, "Authorization: [REDACTED], other=1"},
+		{`Authorization: "Bearer secret}`, "Authorization: [REDACTED]}"},
+		{`{"Authorization":"Bearer secret}`, `{"Authorization":[REDACTED]}`},
+		{`X-API-Key: 'unclosed secret, next`, "X-API-Key: [REDACTED], next"},
+		{"Authorization: \"Bearer secret\n other=1", "Authorization: [REDACTED]\n other=1"},
 	}
 	for _, tc := range cases {
 		if got := redactSecretsMultiline(tc.in, ""); got != tc.want {

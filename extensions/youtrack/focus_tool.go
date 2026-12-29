@@ -226,7 +226,8 @@ func decodeFocusArgs(raw json.RawMessage) (focusRequest, error) {
 			return focusRequest{}, errors.New("invalid arguments: project must be nonempty")
 		}
 		if !utf8.ValidString(in.Project.val) || utf8.RuneCountInString(in.Project.val) > maxFocusProjectRunes ||
-			strings.TrimSpace(in.Project.val) == "" || containsControlOrBiDi(in.Project.val) {
+			strings.TrimSpace(in.Project.val) == "" || strings.TrimSpace(cleanInlineText(in.Project.val)) == "" ||
+			containsControlOrBiDi(in.Project.val) {
 			return focusRequest{}, errors.New("invalid arguments: project must be a clean project ID or ShortName")
 		}
 		args.Project = in.Project.val

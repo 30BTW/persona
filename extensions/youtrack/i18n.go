@@ -10,7 +10,7 @@ type texts struct {
 	activeFocusFilter, clearFocusFilter                                                     string
 	noFocusMatches, noFocusMatchesMorePages, noFocusMatchesMore, filteredTruncated          string
 	nextPageUnavailable                                                                     string
-	showMarkdown, hideMarkdown, markdownTitle, markdownTruncated                            string
+	showMarkdown, hideMarkdown, markdownTitle, markdownTruncated, markdownTitleTruncated    string
 	markdownHeader, markdownHeaderUntitled                                                  string
 	markdownProject, markdownUpdated, markdownStatus, markdownComments                      string
 	markdownDescription, markdownCommentsSection, markdownCommentsHeader, markdownCommentBy string
@@ -32,8 +32,9 @@ var locales = map[string]*texts{
 		filteredTruncated:       "Only the first %d loaded issues are checked; narrow the filter or load more to check any remaining issues.",
 		nextPageUnavailable:     "The next page state exceeds the page state limit; narrow the list before loading more.",
 		showMarkdown:            "Show Markdown brief", hideMarkdown: "Hide Markdown brief", markdownTitle: "Markdown issue brief",
-		markdownTruncated: "Showing %d of %d lines; the Markdown brief stops at the 2000-character and 2000-byte limit.",
-		markdownHeader:    "# %s: %s", markdownHeaderUntitled: "# %s",
+		markdownTruncated:      "Showing %d of %d lines; the Markdown brief stops at the 2000-character and 2000-byte limit.",
+		markdownTitleTruncated: "The issue title was shortened at the 1800-character and 1800-byte limit.",
+		markdownHeader:         "# %s: %s", markdownHeaderUntitled: "# %s",
 		markdownProject: "Project: %s", markdownUpdated: "Updated: %s", markdownStatus: "Status: %s", markdownComments: "Comments: %d",
 		markdownDescription: "## Description", markdownCommentsSection: "## Comments", markdownCommentsHeader: "## Comments", markdownCommentBy: "### Comment by %s",
 		markdownOpen: "unresolved", markdownResolved: "resolved", markdownNone: "none",
@@ -52,8 +53,9 @@ var locales = map[string]*texts{
 		filteredTruncated:       "読み込み済み課題の先頭%d件までを確認しています。絞り込みを狭めるか、さらに読み込んで残りを確認してください。",
 		nextPageUnavailable:     "次のページの状態がページ状態の上限を超えています。さらに読み込む前に一覧を絞り込んでください。",
 		showMarkdown:            "Markdown課題概要を表示", hideMarkdown: "Markdown課題概要を隠す", markdownTitle: "Markdown課題概要",
-		markdownTruncated: "%d/%d行のみエクスポートしました。Markdownの上限は2000文字・2000バイトです。",
-		markdownHeader:    "# %s：%s", markdownHeaderUntitled: "# %s",
+		markdownTruncated:      "%d/%d行のみエクスポートしました。Markdownの上限は2000文字・2000バイトです。",
+		markdownTitleTruncated: "タイトルは1800文字・1800バイトの上限で短縮しました。",
+		markdownHeader:         "# %s：%s", markdownHeaderUntitled: "# %s",
 		markdownProject: "プロジェクト：%s", markdownUpdated: "更新日時：%s", markdownStatus: "ステータス：%s", markdownComments: "コメント数：%d",
 		markdownDescription: "## 説明", markdownCommentsSection: "## コメント", markdownCommentsHeader: "## コメント", markdownCommentBy: "### コメント：%s",
 		markdownOpen: "未解決", markdownResolved: "解決済み", markdownNone: "なし",
@@ -72,8 +74,9 @@ var locales = map[string]*texts{
 		filteredTruncated:       "当前已加载工作项中仅检查前 %d 条；请缩小筛选范围或加载更多以检查其余工作项。",
 		nextPageUnavailable:     "下一页状态超过页面状态上限；请先缩小列表范围再加载更多。",
 		showMarkdown:            "显示 Markdown 工作项简报", hideMarkdown: "收起 Markdown 工作项简报", markdownTitle: "Markdown 工作项简报",
-		markdownTruncated: "仅导出 %d/%d 行：Markdown 工作项简报上限为 2000 字符与 2000 字节。",
-		markdownHeader:    "# %s：%s", markdownHeaderUntitled: "# %s",
+		markdownTruncated:      "仅导出 %d/%d 行：Markdown 工作项简报上限为 2000 字符与 2000 字节。",
+		markdownTitleTruncated: "标题已按 1800 字符与 1800 字节上限缩短。",
+		markdownHeader:         "# %s：%s", markdownHeaderUntitled: "# %s",
 		markdownProject: "项目：%s", markdownUpdated: "更新时间：%s", markdownStatus: "状态：%s", markdownComments: "评论数：%d",
 		markdownDescription: "## 描述", markdownCommentsSection: "## 评论", markdownCommentsHeader: "## 评论", markdownCommentBy: "### 评论：%s",
 		markdownOpen: "未解决", markdownResolved: "已解决", markdownNone: "无",

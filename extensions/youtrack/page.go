@@ -365,6 +365,11 @@ func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult,
 		}
 		st.ProjectID, st.Summary, st.Description, st.Mode = in.ProjectID, in.Summary, in.Description, "review-create"
 		st.ShowMarkdown = false
+		bounded, _ := boundStateForView(st)
+		if bounded.Mode != "review-create" {
+			return nil, errors.New("issue draft exceeds page state limit")
+		}
+		st = bounded
 	case "confirm-create":
 		if err := validDraftID(st.DraftID); err != nil {
 			return nil, err
@@ -716,7 +721,7 @@ func (a *app) createView(ctx context.Context, r *ext.UIRequest, st pageState) (*
 		if err := in.validate(); err != nil {
 			return nil, err
 		}
-		_, encodedState := boundStateForView(st)
+		bounded, encodedState := boundStateForView(st)
 		headline := clipText(redactedInline(st.Summary, token), 1800)
 		if headline == "" {
 			headline = "…"
@@ -727,11 +732,17 @@ func (a *app) createView(ctx context.Context, r *ext.UIRequest, st pageState) (*
 				items = append(items, capComponents(textComponents(clipText(desc, 60000)), max(1, wire.ItemsMost-len(items)-2))...)
 			}
 		}
-		confirmText := clipText(t.create+"\n"+redactedInline(st.Summary, token), wire.StringMost)
-		items = append(items,
-			wire.Component{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "confirm-create", Confirm: confirmText}},
-			wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "create"}},
-		)
+		if bounded.Mode == "review-create" {
+			confirmText := clipText(t.create+"\n"+redactedInline(st.Summary, token), wire.StringMost)
+			items = append(items,
+				wire.Component{Type: wire.ComponentButton, Title: t.create, Action: &wire.Action{ID: "confirm-create", Confirm: confirmText}},
+				wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "create"}},
+			)
+		} else {
+			// The draft core cannot fit the page state: never mount actions
+			// whose confirm/create flow would depend on a lost draft.
+			items = append(items, wire.Component{Type: wire.ComponentButton, Title: t.back, Action: &wire.Action{ID: "back"}})
+		}
 		return &wire.View{Title: t.review, State: encodedState, Sections: []wire.Section{{Title: t.create, Items: items}}}, nil
 	}
 	if err := validResourceID(st.ProjectID); err != nil {
@@ -803,6 +814,9 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, item issue, comments []
 		if md.Truncated {
 			mdItems = append(mdItems, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(fmt.Sprintf(t.markdownTruncated, md.Shown, md.Total), 1800)})
 		}
+		if md.TitleClipped {
+			mdItems = append(mdItems, wire.Component{Type: wire.ComponentText, Style: wire.TextStyleSecondary, Text: clipText(t.markdownTitleTruncated, 1800)})
+		}
 		v.Sections = append(v.Sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
 	}
 	if item.Description != "" {
@@ -846,11 +860,12 @@ func markdownComponent(r *ext.UIRequest, text string) wire.Component {
 }
 
 type markdownBrief struct {
-	Text       string
-	Shown      int
-	Total      int
-	Truncated  bool
-	HasContent bool
+	Text         string
+	Shown        int
+	Total        int
+	Truncated    bool
+	TitleClipped bool
+	HasContent   bool
 }
 
 func hasVisibleBriefText(s string) bool {
@@ -1028,11 +1043,12 @@ func buildMarkdownBrief(item issue, comments []comment, t *texts, token string) 
 		}
 	}
 	return markdownBrief{
-		Text:       w.b.String(),
-		Shown:      w.shown,
-		Total:      w.total,
-		Truncated:  w.shown < w.total || titleClipped,
-		HasContent: true,
+		Text:         w.b.String(),
+		Shown:        w.shown,
+		Total:        w.total,
+		Truncated:    w.shown < w.total,
+		TitleClipped: titleClipped,
+		HasContent:   true,
 	}
 }
 

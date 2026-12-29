@@ -165,6 +165,7 @@ func sortFocusIssues(items []issue) {
 func scanFocusIssues(ctx context.Context, c *client, pages int) (focusScan, error) {
 	var scan focusScan
 	seenID := map[string]bool{}
+	lastFull := false
 	for page := 0; page < pages; page++ {
 		if err := ctx.Err(); err != nil {
 			return focusScan{}, err
@@ -185,7 +186,26 @@ func scanFocusIssues(ctx context.Context, c *client, pages int) (focusScan, erro
 			scan.HasMore = false
 			return scan, nil
 		}
-		scan.HasMore = true
+		lastFull = true
+	}
+	scan.HasMore = false
+	if lastFull && pages > 0 {
+		// The last allowed page was full: probe one further page to tell an
+		// exact pages*50 total apart from unseen issues. The probe is not
+		// counted in Pages or Issues.
+		if err := ctx.Err(); err != nil {
+			return focusScan{}, err
+		}
+		probe, err := c.issues(ctx, pages*focusPageSize)
+		if err != nil {
+			return focusScan{}, err
+		}
+		for _, item := range probe {
+			if item.ID != "" && !seenID[item.ID] {
+				scan.HasMore = true
+				break
+			}
+		}
 	}
 	return scan, nil
 }

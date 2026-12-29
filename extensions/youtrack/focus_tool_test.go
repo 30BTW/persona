@@ -160,6 +160,9 @@ func TestFocusStrictArgumentValidationBeforeConfig(t *testing.T) {
 		`{"query":"   "}`,
 		`{"query":"\u200b"}`,
 		`{"project":"   "}`,
+		`{"project":"\u200b"}`,
+		`{"project":"\u200b\u034f\ufeff\u00ad"}`,
+		`{"project":" \u200b "}`,
 		`{"project":"a\u0000b"}`,
 	}
 	for _, raw := range bad {
@@ -220,6 +223,58 @@ func TestFocusScanPaginationDedupAndHasMore(t *testing.T) {
 		}
 		if !strings.Contains(text, "More pages remain unscanned; increase pages (up to 5)") {
 			t.Fatalf("missing more footer:\n%s", text)
+		}
+	})
+	t.Run("exactly pages times 50 has no more pages", func(t *testing.T) {
+		page0 := focusBatch(1, 50, now.UnixMilli())
+		page1 := focusBatch(51, 50, now.UnixMilli())
+		f := newFocusYouTrack(t, map[int][]issue{0: page0, 50: page1})
+		a := f.app(now)
+		text, err := a.callTool(t.Context(), "youtrack_focus", json.RawMessage(`{"pages":2,"limit":50}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(text, "issues scanned: 100") || !strings.Contains(text, "pages scanned: 2") || !strings.Contains(text, "has more pages: no") {
+			t.Fatalf("header:\n%s", text)
+		}
+		if strings.Contains(text, "More pages remain") {
+			t.Fatalf("exact pages*50 reported more pages:\n%s", text)
+		}
+		paths := strings.Join(f.requests(), "\n")
+		if strings.Count(paths, "%24skip=100") != 1 || strings.Contains(paths, "%24skip=150") {
+			t.Fatalf("probe requests = %v", f.requests())
+		}
+	})
+	t.Run("probe with only seen IDs has no more pages", func(t *testing.T) {
+		page0 := focusBatch(1, 50, now.UnixMilli())
+		page1 := focusBatch(51, 50, now.UnixMilli())
+		f := newFocusYouTrack(t, map[int][]issue{0: page0, 50: page1, 100: []issue{page0[0], page0[1]}})
+		a := f.app(now)
+		text, err := a.callTool(t.Context(), "youtrack_focus", json.RawMessage(`{"pages":2,"limit":50}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(text, "issues scanned: 100") || !strings.Contains(text, "pages scanned: 2") || !strings.Contains(text, "has more pages: no") {
+			t.Fatalf("header:\n%s", text)
+		}
+	})
+	t.Run("probe with unseen issue sets has more pages without counting probe", func(t *testing.T) {
+		page0 := focusBatch(1, 50, now.UnixMilli())
+		f := newFocusYouTrack(t, map[int][]issue{0: page0, 50: focusBatch(51, 1, now.UnixMilli())})
+		a := f.app(now)
+		text, err := a.callTool(t.Context(), "youtrack_focus", json.RawMessage(`{"pages":1,"limit":50}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(text, "issues scanned: 50") || !strings.Contains(text, "pages scanned: 1") || !strings.Contains(text, "has more pages: yes") {
+			t.Fatalf("header:\n%s", text)
+		}
+		if !strings.Contains(text, "More pages remain unscanned; increase pages (up to 5)") {
+			t.Fatalf("missing more footer:\n%s", text)
+		}
+		paths := strings.Join(f.requests(), "\n")
+		if strings.Count(paths, "%24skip=50") != 1 || strings.Contains(paths, "%24skip=100") {
+			t.Fatalf("probe requests = %v", f.requests())
 		}
 	})
 	t.Run("duplicate IDs deduplicated across pages", func(t *testing.T) {
