@@ -23,6 +23,16 @@ const (
 	// FindingOwnerDecisionPrefix, followed by the decision's own ID, is the source the manager
 	// writes only on a finding-drop decision a verified owner made.
 	FindingOwnerDecisionPrefix = "owner-finding-drop:"
+	// OwnerCancelIntentPrefix, followed by "<id>:scope:<sha256>" (and optional ":key:<sha256>"),
+	// is the server-minted provenance marker written only when one of the owner's signed-in full
+	// devices explicitly issues an owner_cancel_intent decision on a received investigation follow-up.
+	OwnerCancelIntentPrefix = "owner-cancel-intent:"
+	// DefaultOwnerCancelIntentQuestion and DefaultOwnerCancelIntentChoice are language-neutral
+	// stable audit tokens recorded when a full device issues owner_cancel_intent without custom text.
+	DefaultOwnerCancelIntentQuestion = "owner_cancel_intent"
+	DefaultOwnerCancelIntentChoice   = "cancel_follow_up"
+	ownerCancelIntentScopeMarker     = ":scope:"
+	ownerCancelIntentKeyMarker       = ":key:"
 	// maxFindingDropIDs is the most findings one investigation report records.
 	maxFindingDropIDs = 30
 )
@@ -482,9 +492,73 @@ func OwnerCancellationCard(d db.TodoDecisionRow, askPrefix, timeLayout string) b
 	return askedAt.Equal(messageAt)
 }
 
-// LatestOwnerDecisionID returns the ID of the most recent owner-authored decision in rows.
+func isLowerHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func parseOwnerCancelIntentRecord(d db.TodoDecisionRow) (scopeHash, keyHash string, ok bool) {
+	if d.ID == "" ||
+		d.Source != db.DecisionManual ||
+		d.SourceMachine != "" ||
+		d.SourceSession != "" ||
+		d.AskID != "" ||
+		len(d.DropsFindings) != 0 ||
+		d.GrantsExecute ||
+		strings.TrimSpace(d.Question) == "" ||
+		strings.TrimSpace(d.Choice) == "" {
+		return "", "", false
+	}
+	rest, found := strings.CutPrefix(d.SourceMessage, OwnerCancelIntentPrefix+d.ID+ownerCancelIntentScopeMarker)
+	if !found {
+		return "", "", false
+	}
+	if isLowerHex64(rest) {
+		return rest, "", true
+	}
+	if len(rest) == 64+len(ownerCancelIntentKeyMarker)+64 &&
+		rest[64:64+len(ownerCancelIntentKeyMarker)] == ownerCancelIntentKeyMarker {
+		scope := rest[:64]
+		key := rest[64+len(ownerCancelIntentKeyMarker):]
+		if isLowerHex64(scope) && isLowerHex64(key) {
+			return scope, key, true
+		}
+	}
+	return "", "", false
+}
+
+// HasOwnerCancelIntentPrefix reports whether d claims the server-reserved
+// owner-cancel-intent provenance namespace. Any record carrying this prefix that
+// fails strict parsing or scope verification must fail closed and never fall back
+// to an ordinary manual or ask-based cancellation branch.
+func HasOwnerCancelIntentPrefix(d db.TodoDecisionRow) bool {
+	return strings.HasPrefix(strings.TrimSpace(d.SourceMessage), OwnerCancelIntentPrefix)
+}
+
+// OwnerCancelIntentDecision reports whether d is an active, server-minted, scope-bound
+// direct owner-cancel intent decision issued from one of the owner's signed-in full devices.
+func OwnerCancelIntentDecision(d db.TodoDecisionRow) bool {
+	if d.SupersededBy != "" {
+		return false
+	}
+	_, _, ok := parseOwnerCancelIntentRecord(d)
+	return ok
+}
+
+// LatestOwnerDecisionID returns the ID of the most recent active owner-authored decision in rows.
 func LatestOwnerDecisionID(rows []db.TodoDecisionRow) string {
 	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].SupersededBy != "" {
+			continue
+		}
 		if rows[i].Source == db.DecisionManual || rows[i].Source == db.DecisionCard || rows[i].Source == db.DecisionThread {
 			return rows[i].ID
 		}
@@ -494,11 +568,17 @@ func LatestOwnerDecisionID(rows []db.TodoDecisionRow) string {
 
 // OwnerAbandonedDecisionActive reports whether recorded abandonment decision d still matches
 // a current, non-superseded decision in rows after reportedAt and any reopen timestamp.
+// Ordinary newer non-superseding decisions do not revoke an already-recorded card or
+// owner_cancel_intent abandonment credential; only reopen, explicit supersession, or source
+// change invalidates it.
 func OwnerAbandonedDecisionActive(d db.TodoDecisionRow, rows []db.TodoDecisionRow, reportedAt time.Time, reopenedAt *time.Time) bool {
 	if d.ID == "" || d.CreatedAt.Before(reportedAt.Truncate(time.Microsecond)) {
 		return false
 	}
 	if reopenedAt != nil && d.CreatedAt.Before(reopenedAt.Truncate(time.Microsecond)) {
+		return false
+	}
+	if HasOwnerCancelIntentPrefix(d) && !OwnerCancelIntentDecision(d) {
 		return false
 	}
 	if d.Source == db.DecisionManual && d.SourceMachine != "" && d.SourceSession != "" && LatestOwnerDecisionID(rows) != d.ID {
@@ -514,6 +594,9 @@ func OwnerAbandonedDecisionActive(d db.TodoDecisionRow, rows []db.TodoDecisionRo
 // DeletedOwnerAbandonmentValid reports whether an archived abandonment marker matches the
 // recorded owner decision snapshot after the cancelled follow-up was deleted.
 func DeletedOwnerAbandonmentValid(d db.TodoDecisionRow, deletedDecisionID string, reportedAt time.Time) bool {
+	if HasOwnerCancelIntentPrefix(d) && !OwnerCancelIntentDecision(d) {
+		return false
+	}
 	return deletedDecisionID != "" && d.ID == deletedDecisionID && d.SupersededBy == "" &&
 		strings.TrimSpace(d.Choice) != "" && !d.CreatedAt.Before(reportedAt.Truncate(time.Microsecond))
 }
@@ -578,8 +661,17 @@ func FindOwnerCancellationDecision(
 			d.CreatedAt.Before(createdAt.Truncate(time.Microsecond)) || reopenedAt != nil && d.CreatedAt.Before(reopenedAt.Truncate(time.Microsecond)) {
 			continue
 		}
+		if HasOwnerCancelIntentPrefix(d) {
+			if OwnerCancelIntentDecision(d) && LatestOwnerDecisionID(rows) == d.ID {
+				return d, true
+			}
+			continue
+		}
 		if OwnerCancellationCard(d, askPrefix, timeLayout) {
-			return d, true
+			if LatestOwnerDecisionID(rows) == d.ID {
+				return d, true
+			}
+			continue
 		}
 		if d.Source == db.DecisionManual && d.SourceMachine != "" && d.SourceSession != "" {
 			if LatestOwnerDecisionID(rows) == d.ID && verifiedChat != nil && verifiedChat(d) {

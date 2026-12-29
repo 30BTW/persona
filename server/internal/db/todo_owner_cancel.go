@@ -13,6 +13,50 @@ import (
 	"github.com/nwverse/persona/server/internal/db/settingmap"
 )
 
+func checkOwnerCancelTargetState(cur *TodoRow, edit todoStateEdit) error {
+	if cur.Kind == KindConcern {
+		if cur.DoneAt == nil {
+			return ErrConcernUnreported
+		}
+		return ErrTodoStateConflict
+	}
+	if edit.completed() && cur.DoneBy != DoneByCancelled {
+		return ErrTodoStateConflict
+	}
+	return nil
+}
+
+// MonotonicTodoRecoveryTimestamp returns a UTC microsecond-precision write timestamp computed
+// inside the lock after verification. When candidate is zero, time.Now().UTC() is sampled in
+// place. The result is strictly later than cur.CreatedAt, cur.UpdatedAt, cur.ReopenedAt, every
+// locked decision's CreatedAt, and verified.CreatedAt so wall-clock rollbacks never move
+// UpdatedAt backward or record DoneAt earlier than the authorizing decision.
+func MonotonicTodoRecoveryTimestamp(candidate time.Time, cur TodoRow, decisions []TodoDecisionRow, verified TodoDecisionRow) time.Time {
+	if candidate.IsZero() {
+		candidate = time.Now().UTC()
+	}
+	stamp := candidate.UTC().Truncate(time.Microsecond)
+	bump := func(floor time.Time) {
+		if floor.IsZero() {
+			return
+		}
+		f := floor.UTC().Truncate(time.Microsecond)
+		if !stamp.After(f) {
+			stamp = f.Add(time.Microsecond)
+		}
+	}
+	bump(cur.CreatedAt)
+	bump(cur.UpdatedAt)
+	if cur.ReopenedAt != nil {
+		bump(*cur.ReopenedAt)
+	}
+	bump(verified.CreatedAt)
+	for _, d := range decisions {
+		bump(d.CreatedAt)
+	}
+	return stamp
+}
+
 // RecoverTodoCancellation locks the follow-up, its supervision ledger, active decisions,
 // acceptance ask, and all source supervision ledgers referencing it in one transaction.
 // The pure verify callback validates the explicit owner cancellation decision and returns
@@ -46,14 +90,8 @@ func (d *DB) RecoverTodoCancellation(
 		if err := CheckExpectedVersion(version, cur.StateRevision); err != nil {
 			return err
 		}
-		if cur.Kind == KindConcern {
-			if cur.DoneAt == nil {
-				return ErrConcernUnreported
-			}
-			return ErrTodoStateConflict
-		}
-		if edit.completed() && cur.DoneBy != DoneByCancelled {
-			return ErrTodoStateConflict
+		if err := checkOwnerCancelTargetState(cur, edit); err != nil {
+			return err
 		}
 		child, ok, xmin, err := getTodoSupervisionLockedTx(ctx, tx, id)
 		if err != nil {
@@ -71,21 +109,24 @@ func (d *DB) RecoverTodoCancellation(
 		if _, err := tx.Exec(ctx, "SELECT id FROM todo_decisions WHERE todo_id=$1 ORDER BY id FOR SHARE", id); err != nil {
 			return err
 		}
-		decisions, err := ListTodoDecisionsTx(ctx, tx, id)
+		allDecisions, err := listTodoDecisions(ctx, tx, id, true)
 		if err != nil {
 			return err
+		}
+		decisions := make([]TodoDecisionRow, 0, len(allDecisions))
+		for _, dec := range allDecisions {
+			if dec.SupersededBy == "" {
+				decisions = append(decisions, dec)
+			}
 		}
 		if err := lockAcceptanceTx(ctx, tx); err != nil {
 			return err
 		}
 		var ask json.RawMessage
-		if err := settingmap.LockedEntry(ctx, tx, "assistant.acceptance", id, true, &ask); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return ErrTodoStateConflict
-			}
+		if err := settingmap.LockedEntry(ctx, tx, "assistant.acceptance", id, true, &ask); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
 		}
-		sources, err := lockFollowUpSources(ctx, tx, id)
+		sources, err := lockFollowUpSources(ctx, tx, id, true)
 		if err != nil {
 			return err
 		}
@@ -101,7 +142,7 @@ func (d *DB) RecoverTodoCancellation(
 		if err != nil {
 			return err
 		}
-		stamp := at.UTC().Truncate(time.Microsecond)
+		stamp := MonotonicTodoRecoveryTimestamp(at, *cur, allDecisions, decision)
 		updated = make([]TodoSupervisionRow, 0, len(sources))
 		for _, src := range sources {
 			indexes := items[src.TodoID]
@@ -136,12 +177,84 @@ func (d *DB) RecoverTodoCancellation(
 	return row, updated, nil
 }
 
-func lockFollowUpSources(ctx context.Context, tx pgx.Tx, id string) ([]TodoSupervisionRow, error) {
+// IssueOwnerCancelIntent locks the follow-up and its canonical state edit, fences decisions,
+// locks source supervision ledgers in sorted order, and executes plan inside one transaction.
+// It passes all decisions (active and superseded) to plan so stale idempotency keys are
+// rejected fail-closed. When plan returns insert=true, the server-minted manual cancel-intent
+// row is written atomically with updated_at strictly after cur.UpdatedAt and without advancing
+// state_revision; when insert=false, the existing active matching row is returned idempotently.
+func (d *DB) IssueOwnerCancelIntent(
+	ctx context.Context,
+	id string,
+	version *int64,
+	plan func(TodoRow, []TodoDecisionRow, []TodoSupervisionRow) (TodoDecisionRow, bool, error),
+) (TodoDecisionRow, bool, error) {
+	var saved TodoDecisionRow
+	var inserted bool
+	err := d.Transaction(ctx, func(tx pgx.Tx) error {
+		cur, edit, err := lockTodoStateEdit(ctx, tx, id, d.todoState)
+		if err != nil {
+			return err
+		}
+		if err := checkAppointment(ctx, cur); err != nil {
+			return err
+		}
+		if err := CheckExpectedVersion(version, cur.StateRevision); err != nil {
+			return err
+		}
+		if err := checkOwnerCancelTargetState(cur, edit); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "SELECT id FROM todo_decisions WHERE todo_id=$1 ORDER BY id FOR SHARE", id); err != nil {
+			return err
+		}
+		decisions, err := listTodoDecisions(ctx, tx, id, true)
+		if err != nil {
+			return err
+		}
+		sources, err := lockFollowUpSources(ctx, tx, id, false)
+		if err != nil {
+			return err
+		}
+		decision, shouldInsert, err := plan(*cur, decisions, sources)
+		if err != nil {
+			return err
+		}
+		if !shouldInsert {
+			saved = decision
+			return nil
+		}
+		if decision.TodoID != id || decision.ID == "" || decision.Source != DecisionManual {
+			return ErrTodoStateConflict
+		}
+		decision.CreatedAt = MonotonicTodoRecoveryTimestamp(decision.CreatedAt, *cur, decisions, TodoDecisionRow{})
+		written, err := InsertTodoDecisionTx(ctx, tx, decision)
+		if err != nil {
+			return err
+		}
+		if !written {
+			return ErrTodoStateConflict
+		}
+		saved = decision
+		inserted = true
+		return nil
+	})
+	if err != nil {
+		return TodoDecisionRow{}, false, err
+	}
+	return saved, inserted, nil
+}
+
+func lockFollowUpSources(ctx context.Context, tx pgx.Tx, id string, forUpdate bool) ([]TodoSupervisionRow, error) {
+	lockClause := "FOR SHARE"
+	if forUpdate {
+		lockClause = "FOR UPDATE"
+	}
 	rows, err := tx.Query(ctx, `SELECT todo_id, supervisor, round, updated_at, investigation_findings
 		FROM todo_supervision WHERE investigation_findings IS NOT NULL AND (
 			investigation_findings->'items' @> jsonb_build_array(jsonb_build_object('disposition',jsonb_build_object('follow_up_todo_id',$1::text)))
 			OR investigation_findings->'items' @> jsonb_build_array(jsonb_build_object('disposition',jsonb_build_object('follow_up_todo_ids',jsonb_build_array($1::text)))))
-		ORDER BY todo_id FOR UPDATE`, id)
+		ORDER BY todo_id `+lockClause, id)
 	if err != nil {
 		return nil, err
 	}

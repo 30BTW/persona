@@ -9,14 +9,12 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
-	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -71,63 +69,38 @@ func (s *Service) todoDecisionRoutes() {
 		apierr.WriteJSON(w, map[string]any{"decisions": views})
 	})
 
-	// POST /api/v1/todos/{id}/decisions: write one {question, choice, reason?, supersedes_id?, source?, ref?}. A device
-	// writes one by hand (source manual, the default), an outcome, or on a concern the report of its outcome to the owner
-	// (source reported: choice is what they were told; question defaults to the concern's title; it closes the concern,
-	// concerns.go); an extension (todos.write) writes only outcomes,
-	// such as a scheduler's acceptance evidence, never the user's decisions and never superseding one. ref (an
-	// extension's, at most decisionRefMax runes, no '#') makes the write idempotent: the same ref and question is
-	// written once, and a replay answers inserted false.
-	s.handleTodoAndTask("POST /api/v1/todos/{id}/decisions", assistantwire.RouteTaskRecordDecision, func(w http.ResponseWriter, r *http.Request) {
-		if !todoWriter(r) {
-			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot modify todos"))
-			return
-		}
-		st, id, ok := s.decisionTodo(w, r)
-		if !ok {
-			return
-		}
-		var in struct {
-			Question     string `json:"question"`
-			Choice       string `json:"choice"`
-			Reason       string `json:"reason"`
-			SupersedesID string `json:"supersedes_id"`
-			Source       string `json:"source"`
-			Ref          string `json:"ref"`
-		}
-		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&in); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		if strings.TrimSpace(in.Source) == db.DecisionReported {
-			s.reportConcernRoute(w, r, id, in.Choice)
-			return
-		}
-		row := db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id, Question: decisionText(in.Question),
-			Choice: decisionText(in.Choice), Reason: decisionText(in.Reason), Source: db.DecisionManual,
-			SupersedesID: strings.TrimSpace(in.SupersedesID), CreatedAt: decisionNow()}
-		if err := decisionOrigin(r, &row, strings.TrimSpace(in.Source), strings.TrimSpace(in.Ref)); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		// This legacy manual route has no trusted card options. Never accept a scope from the request.
-		if acceptance.IsFindingDrop(row.Question, nil) && ownerFindingDropRequest(r) &&
-			row.Source == db.DecisionManual && row.SourceMachine == "" && row.Choice == "Drop" {
-			// A model can relay an answer and write a manual decision, but this
-			// provenance is minted only for a direct owner-app decision.
-			row.SourceMessage = findingOwnerDecisionPrefix + row.ID
-		}
-		if row.Question == "" || row.Choice == "" {
-			apierr.Write(w, http.StatusBadRequest, errors.New("question and choice cannot be empty"))
-			return
-		}
-		inserted, err := s.saveTodoDecision(r.Context(), st, row)
-		if err != nil {
-			decisionErr(w, err)
-			return
-		}
-		apierr.WriteJSON(w, map[string]any{"decision": row, "inserted": inserted})
-	})
+	// POST /api/v1/todos/{id}/decisions: write one {question, choice, reason?, supersedes_id?, source?, ref?,
+	// owner_cancel_intent?, expected_version?}. A device writes manual (default), outcome, reported (concerns.go),
+	// or a full-device owner_cancel_intent decision; an extension (todos.write) writes outcomes only with optional ref.
+	s.handleTodoAndTask("POST /api/v1/todos/{id}/decisions", assistantwire.RouteTaskRecordDecision, lifecycleapi.ServeTodoDecisionCreate(
+		todoWriter,
+		func(ctx context.Context, w http.ResponseWriter) (any, bool) {
+			st := s.todoDB()
+			if st == nil {
+				apierr.Write(w, http.StatusServiceUnavailable, errNoDecisionStore)
+				return nil, false
+			}
+			if err := s.ensureTodosLoaded(ctx); err != nil {
+				apierr.Write(w, http.StatusServiceUnavailable, errTodosUnavailable)
+				return nil, false
+			}
+			return st, true
+		},
+		func(id string) bool { _, ok := s.todoNow(id); return ok },
+		s.reportConcernRoute,
+		func() string { return "dec_" + randomHex(8) },
+		decisionNow,
+		decisionText,
+		func(ctx context.Context, store any, row db.TodoDecisionRow) (bool, error) {
+			return s.saveTodoDecision(ctx, store.(todoStore), row)
+		},
+		func(ctx context.Context, row db.TodoDecisionRow) {
+			s.bridgeTodoDecision(ctx, bridgeEventTodoDecisionCreated, row)
+			s.todoDecisionEvent(row)
+			s.decisionsChanged(ctx, row.TodoID, row.CreatedAt)
+		},
+		decisionErr,
+	))
 
 	// PATCH /api/v1/todos/{id}/decisions/{did}: {supersedes_id}: mark it as replacing an earlier decision ("" undoes it).
 	s.handleTodoAndTask("PATCH /api/v1/todos/{id}/decisions/{did}", assistantwire.RouteTaskEditDecision, func(w http.ResponseWriter, r *http.Request) {
@@ -227,52 +200,11 @@ func decisionErr(w http.ResponseWriter, err error) {
 }
 
 // decisionRefMax bounds an extension's ref.
-const decisionRefMax = 200
+const decisionRefMax = lifecycleapi.DecisionRefMax
 
 // ownerFindingDropRequest reports whether r is a validated non-extension owner-app
 // request allowed to mint owner-finding-drop provenance.
 func ownerFindingDropRequest(r *http.Request) bool { return lifecycleapi.OwnPersonFullDevice(r) }
-
-// decisionOrigin sets row's source and provenance from who asks: a device's source is manual (the default) or outcome;
-// an extension's is outcome only, its machine "extension:<id>", and with a ref its message "ext:<id>:<ref>" (the key
-// that keeps a replay from writing twice). An extension may not supersede.
-func decisionOrigin(r *http.Request, row *db.TodoDecisionRow, source, ref string) error {
-	ext := strings.TrimSpace(r.Header.Get(ExtensionHeader))
-	if r.Header.Get(RoleHeader) == roleExtension {
-		if ext == "" {
-			return errors.New("extension unknown")
-		}
-	} else if ext != "" {
-		return errors.New("extension identity requires extension role")
-	}
-	switch {
-	case source == "" && ext != "", source == db.DecisionOutcome:
-		row.Source = db.DecisionOutcome
-	case source == "" || source == db.DecisionManual:
-		if ext != "" {
-			return errors.New("an extension writes outcomes only")
-		}
-	default:
-		return errors.New("source must be manual or outcome")
-	}
-	if ext == "" {
-		if ref != "" {
-			return errors.New("ref is an extension's")
-		}
-		return nil
-	}
-	if row.SupersedesID != "" {
-		return errors.New("an extension cannot supersede a decision")
-	}
-	if strings.Contains(ref, "#") || utf8.RuneCountInString(ref) > decisionRefMax {
-		return fmt.Errorf("ref must be at most %d characters without '#'", decisionRefMax)
-	}
-	row.SourceMachine = "extension:" + ext
-	if ref != "" {
-		row.SourceMessage = "ext:" + ext + ":" + ref
-	}
-	return nil
-}
 
 // decisionNow is now as Postgres keeps it (microseconds), so the order checks compare what was stored.
 func decisionNow() time.Time { return time.Now().UTC().Truncate(time.Microsecond) }

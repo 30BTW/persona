@@ -1645,6 +1645,7 @@ func (r *TodoRow) ProjectMerged(target string, at time.Time) {
 
 // ProjectCancelled records a direct cancellation in store-less memory mode matching CancelTodoTx (#39867).
 func (r *TodoRow) ProjectCancelled(reason string, at time.Time) {
+	at = at.UTC().Truncate(time.Microsecond)
 	r.projectCompletion(&at, DoneByCancelled, strings.TrimSpace(reason), "")
 	r.UpdatedAt = at
 	r.StateRevision++

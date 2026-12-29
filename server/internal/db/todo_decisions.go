@@ -409,11 +409,18 @@ func (d *DB) ReportConcern(ctx context.Context, r TodoDecisionRow, reason string
 
 // SetTodoDecisionSupersedes marks decision id of todoID as superseding the earlier decision supersedesID ("" clears
 // it), and returns it as listed. ErrDecisionNotFound when id is not the todo's, ErrDecisionSupersede as for
-// InsertTodoDecision.
+// InsertTodoDecision. Locks the parent to-do before todo_decisions to match every other decision writer.
 func (d *DB) SetTodoDecisionSupersedes(ctx context.Context, todoID, id, supersedesID string, at time.Time) (*TodoDecisionRow, error) {
 	err := d.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		cur, err := LockTodoTx(ctx, tx, todoID)
+		if errors.Is(err, ErrTodoNotFound) {
+			return ErrDecisionNotFound
+		}
+		if err != nil {
+			return err
+		}
 		var createdAt time.Time
-		err := tx.QueryRow(ctx, `SELECT created_at FROM todo_decisions WHERE id = $1 AND todo_id = $2 FOR UPDATE`, id, todoID).Scan(&createdAt)
+		err = tx.QueryRow(ctx, `SELECT created_at FROM todo_decisions WHERE id = $1 AND todo_id = $2 FOR UPDATE`, id, todoID).Scan(&createdAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrDecisionNotFound
 		}
@@ -431,7 +438,11 @@ func (d *DB) SetTodoDecisionSupersedes(ctx context.Context, todoID, id, supersed
 		if _, err := tx.Exec(ctx, `UPDATE todo_decisions SET supersedes_id = NULLIF($2, '') WHERE id = $1`, id, supersedesID); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, todoID, at)
+		stamp := at.UTC().Truncate(time.Microsecond)
+		if curUpdated := cur.UpdatedAt.UTC().Truncate(time.Microsecond); !curUpdated.IsZero() && !stamp.After(curUpdated) {
+			stamp = curUpdated.Add(time.Microsecond)
+		}
+		_, err = tx.Exec(ctx, `UPDATE `+todosTable+` SET updated_at = $2 WHERE id = $1`, todoID, stamp)
 		return err
 	})
 	if err != nil {

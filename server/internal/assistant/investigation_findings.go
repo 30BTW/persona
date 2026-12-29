@@ -61,6 +61,7 @@ type recordedFinding struct {
 	investigationFinding
 	Disposition         findingDisposition            `json:"disposition,omitempty"`
 	ReportedAt          time.Time                     `json:"reported_at"`
+	BindingVersion      uint64                        `json:"binding_version,omitempty"`
 	OwnerAbandonments   map[string]db.TodoDecisionRow `json:"owner_abandoned_follow_ups,omitempty"`
 	DeletedAbandonments map[string]string             `json:"deleted_abandoned_follow_ups,omitempty"`
 }
@@ -189,6 +190,7 @@ func (s *Service) recordInvestigationFindings(ctx context.Context, t Todo, worke
 			}
 			next := recordedFinding{investigationFinding: f, ReportedAt: now.UTC()}
 			if i >= 0 {
+				next.BindingVersion = r.Items[i].BindingVersion + 1
 				r.Items[i] = next
 			} else {
 				r.Items = append(r.Items, next)
@@ -239,7 +241,19 @@ func (r *investigationFindings) review(t Todo, v *Supervision, in findingReview,
 			return d.ID, d.FollowUp, d.FollowUps, d.WaitTarget, d.Done, d.Drop, d.NeedsUser
 		},
 		func(idx int, followUp string, followUps []string, waitTarget, done, drop, needsUser string) {
-			r.Items[idx].Disposition = findingDisposition{ID: ids[idx], FollowUp: followUp, FollowUps: followUps, WaitTarget: waitTarget, Done: done, Drop: drop, NeedsUser: needsUser}
+			prevIDs := r.Items[idx].Disposition.followUpIDs()
+			nextDisp := findingDisposition{ID: ids[idx], FollowUp: followUp, FollowUps: followUps, WaitTarget: waitTarget, Done: done, Drop: drop, NeedsUser: needsUser}
+			nextIDs := nextDisp.followUpIDs()
+			if !slices.Equal(prevIDs, nextIDs) {
+				r.Items[idx].BindingVersion++
+				for _, oldID := range prevIDs {
+					if !slices.Contains(nextIDs, oldID) {
+						delete(r.Items[idx].OwnerAbandonments, oldID)
+						delete(r.Items[idx].DeletedAbandonments, oldID)
+					}
+				}
+			}
+			r.Items[idx].Disposition = nextDisp
 		})
 	if err != nil {
 		return err
@@ -948,7 +962,7 @@ func (v *Supervision) handoffOnly() *Supervision {
 	if len(items) == 0 {
 		return nil
 	}
-	return &Supervision{Investigation: &investigationFindings{Items: items}}
+	return &Supervision{Investigation: &investigationFindings{Version: v.Investigation.Version, Confirmed: v.Investigation.Confirmed, Items: items}}
 }
 func (s *Service) visitInvestigationFindingsLocked(fn func(parentID string, items []recordedFinding)) {
 	for _, t := range s.todos.todos {

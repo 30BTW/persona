@@ -18,6 +18,37 @@ func listTodoDecisions(ctx context.Context, s *Service, id string) ([]db.TodoDec
 	return lifecycleapi.LiveDecisions(ctx, s.todoDB(), id, errNoDecisionStore)
 }
 
+func followUpSourceRows(s *Service, id string) ([]db.TodoSupervisionRow, bool) {
+	received := s.investigationReceivedFindings(id)
+	if len(received) == 0 {
+		return nil, false
+	}
+	pids := make([]string, 0, len(received))
+	for _, r := range received {
+		pids = append(pids, r.ParentID)
+	}
+	missing := false
+	sources := lifecycleapi.CollectUniqueSourceRows(pids, func(pid string) (db.TodoSupervisionRow, bool) {
+		if p, ok := s.todoNow(pid); ok && p.Supervision != nil {
+			return p.Supervision.row(p.ID), true
+		}
+		missing = true
+		return db.TodoSupervisionRow{}, false
+	})
+	return sources, !missing && len(sources) > 0
+}
+
+func verifyOwnerCancelIntentScope(s *Service, childID string, d db.TodoDecisionRow) error {
+	if !taskapp.HasOwnerCancelIntentPrefix(d) {
+		return nil
+	}
+	sources, ok := followUpSourceRows(s, childID)
+	if !ok {
+		return taskapp.ErrOwnerCancelRecovery
+	}
+	return taskapp.VerifyOwnerCancelIntentScope(d, childID, sources)
+}
+
 // ownerCancellationDecision verifies an existing owner answer. The supervisor
 // supplies the exact decision it interprets as cancelling this follow-up; notes
 // and agent-created decisions cannot substitute for the owner's recorded choice.
@@ -34,6 +65,9 @@ func (s *Service) ownerCancellationDecision(ctx context.Context, t Todo, id stri
 				ask.ByDefault, ask.ByAssistant, ask.BySupervisor, ask.Superseded,
 				ask.Chosen, ask.Response, string(ask.TextDelivery), ask.Recommend, ask.Reason, ask.Stale(taskFacts(t)), d)
 		}); ok {
+		if err := verifyOwnerCancelIntentScope(s, t.ID, d); err != nil {
+			return db.TodoDecisionRow{}, err
+		}
 		return d, nil
 	}
 	return db.TodoDecisionRow{}, errors.New("owner_cancel_decision_id needs a current owner answer on this follow-up; an agent note or an unverified manual entry is not an owner cancellation")
@@ -89,19 +123,30 @@ func (s *Service) recordFollowUpAbandonment(ctx context.Context, self string, t 
 	if len(received) == 0 {
 		return errors.New("owner_cancel_decision_id applies to a received investigation follow-up")
 	}
+	if t.Cancelled() {
+		var recorded db.TodoDecisionRow
+		allRecorded := true
+		for _, r := range received {
+			existing := r.Finding.OwnerAbandonments[t.ID]
+			if existing.ID == "" {
+				allRecorded = false
+				continue
+			}
+			if existing.ID != decisionID || !s.ownerAbandonedFollowUp(ctx, t, r.Finding) {
+				return errors.New("the recorded owner cancellation no longer matches this follow-up")
+			}
+			recorded = existing
+		}
+		if allRecorded && recorded.ID == decisionID {
+			if err := verifyOwnerCancelIntentScope(s, t.ID, recorded); err != nil {
+				return err
+			}
+			return nil
+		}
+	}
 	d, err := s.ownerCancellationDecision(ctx, t, decisionID)
 	if err != nil {
 		return err
-	}
-	if t.Cancelled() {
-		for _, r := range received {
-			if id := r.Finding.OwnerAbandonments[t.ID].ID; id != "" && (id != decisionID || !s.ownerAbandonedFollowUp(ctx, t, r.Finding)) {
-				return errors.New("the recorded owner cancellation no longer matches this follow-up")
-			}
-		}
-		if !slices.ContainsFunc(received, func(r receivedFinding) bool { return r.Finding.OwnerAbandonments[t.ID].ID == "" }) {
-			return nil
-		}
 	}
 	takeoverParents := map[string]string{}
 	for _, r := range received {
@@ -125,6 +170,9 @@ func (s *Service) recordFollowUpAbandonment(ctx context.Context, self string, t 
 		takeoverSup := takeoverParents[r.ParentID]
 		_, _, err := s.updateSupervisionGuarded(ctx, r.ParentID, func(parent Todo) bool {
 			child, ok := s.todoNow(t.ID)
+			if verifyOwnerCancelIntentScope(s, t.ID, d) != nil {
+				return false
+			}
 			parentAllowed := s.canReviewLedger(ctx, self, parent, parent.Supervision) || parent.DoneAt != nil && s.canReviewLedger(ctx, self, child, child.Supervision) ||
 				takeoverSup != "" && s.isMain(ctx, self) && parent.Supervision != nil && parent.Supervision.Supervisor == takeoverSup
 			return ok && s.canReviewLedger(ctx, self, child, child.Supervision) && (child.ReopenedAt == nil || !d.CreatedAt.Before(child.ReopenedAt.Truncate(time.Microsecond))) && parentAllowed
@@ -133,7 +181,7 @@ func (s *Service) recordFollowUpAbandonment(ctx context.Context, self string, t 
 				return false
 			}
 			for i := range v.Investigation.Items {
-				if f := &v.Investigation.Items[i]; f.ID == r.Finding.ID && f.ReportedAt.Equal(r.Finding.ReportedAt) && f.investigationFinding == r.Finding.investigationFinding && slices.Contains(f.Disposition.followUpIDs(), t.ID) {
+				if f := &v.Investigation.Items[i]; f.ID == r.Finding.ID && f.ReportedAt.Equal(r.Finding.ReportedAt) && f.BindingVersion == r.Finding.BindingVersion && f.investigationFinding == r.Finding.investigationFinding && slices.Equal(f.Disposition.followUpIDs(), r.Finding.Disposition.followUpIDs()) {
 					if f.OwnerAbandonments == nil {
 						f.OwnerAbandonments = map[string]db.TodoDecisionRow{}
 					}
@@ -202,16 +250,10 @@ func recoverOwnerCancelTodo(ctx context.Context, s *Service, id, reason string, 
 				r := base.Supervision.row(id)
 				childSup = &r
 			}
-			var pids []string
-			for _, r := range s.investigationReceivedFindings(id) {
-				pids = append(pids, r.ParentID)
+			sources, ok := followUpSourceRows(s, id)
+			if !ok {
+				return db.TodoRow{}, nil, nil, nil, nil, db.ErrTodoSupervisionChanged
 			}
-			sources := lifecycleapi.CollectUniqueSourceRows(pids, func(pid string) (db.TodoSupervisionRow, bool) {
-				if p, ok := s.todoNow(pid); ok && p.Supervision != nil {
-					return p.Supervision.row(p.ID), true
-				}
-				return db.TodoSupervisionRow{}, false
-			})
 			return todoRowOf(base), childSup, decisions, askRaw, sources, nil
 		},
 		func(cur Todo, row *db.TodoRow, updatedSources []db.TodoSupervisionRow, finalReason string, now time.Time, unlockSup, unlockWrite func()) (Todo, error) {

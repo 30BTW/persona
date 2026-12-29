@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,6 +56,47 @@ func TestOwnPersonFullDeviceGate(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("rejects_multi_header_smuggling", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			edit func(*http.Request)
+		}{
+			{
+				name: "duplicate_role_header",
+				edit: func(r *http.Request) {
+					r.Header.Add(assistantwire.RoleHeader, "full")
+					r.Header.Add(assistantwire.RoleHeader, "readonly")
+					r.Header.Set(assistantwire.PersonHeader, "1")
+				},
+			},
+			{
+				name: "duplicate_person_header",
+				edit: func(r *http.Request) {
+					r.Header.Set(assistantwire.RoleHeader, "full")
+					r.Header.Add(assistantwire.PersonHeader, "1")
+					r.Header.Add(assistantwire.PersonHeader, "0")
+				},
+			},
+			{
+				name: "second_extension_value_non_empty",
+				edit: func(r *http.Request) {
+					r.Header.Set(assistantwire.RoleHeader, "full")
+					r.Header.Set(assistantwire.PersonHeader, "1")
+					r.Header.Add(assistantwire.ExtensionHeader, "")
+					r.Header.Add(assistantwire.ExtensionHeader, "ext-a")
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", nil)
+				tc.edit(req)
+				if lifecycleapi.OwnPersonFullDevice(req) {
+					t.Fatalf("%s: OwnPersonFullDevice unexpectedly returned true", tc.name)
+				}
+			})
+		}
+	})
 }
 
 type captureCancelHost struct {
@@ -262,11 +305,93 @@ func TestServeDeleteOwnerCancelContract(t *testing.T) {
 	})
 }
 
+func waitGroupBoundedLifecycle(t *testing.T, wg *sync.WaitGroup, timeout time.Duration, label string) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+		t.Fatalf("%s timed out after %v", label, timeout)
+	}
+}
+
 func TestExecuteAndPatchOwnerCancelRecovery(t *testing.T) {
 	t.Run("db_backed_store_without_atomic_interface_fails_closed", func(t *testing.T) {
 		_, _, err := lifecycleapi.ExecuteOwnerCancelRecovery(context.Background(), struct{}{}, true, "todo_child", "", nil, time.Now(), false, "dec_1", "todo:decision@", time.RFC3339Nano, nil)
 		if err == nil || !strings.Contains(err.Error(), "atomic owner-cancellation recovery") {
 			t.Fatalf("expected fail-closed error, got %v", err)
+		}
+	})
+
+	t.Run("storeless_clock_rollback_and_zero_time_share_monotonic_timestamp", func(t *testing.T) {
+		base := time.Date(2026, 12, 28, 7, 0, 0, 0, time.UTC)
+		invRaw, _ := json.Marshal(map[string]any{
+			"version": 1, "confirmed": 1,
+			"items": []map[string]any{{
+				"id":          "f1",
+				"summary":     "Finding 1",
+				"next":        "Action 1",
+				"source":      "audit#1",
+				"reported_at": base.Add(time.Second),
+				"disposition": map[string]any{"id": "f1", "follow_up_todo_id": "todo_child"},
+			}},
+		})
+		sources := []db.TodoSupervisionRow{{TodoID: "todo_parent", InvestigationFindings: invRaw, UpdatedAt: base.Add(3 * time.Second)}}
+		scopeHash, err := taskapp.OwnerCancelIntentScopeHash("todo_child", sources)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cur := db.TodoRow{
+			ID: "todo_child", StateRevision: 4, CreatedAt: base, UpdatedAt: base.Add(20 * time.Second),
+		}
+		dec := db.TodoDecisionRow{
+			ID: "dec_intent_1", TodoID: "todo_child",
+			Question: taskapp.DefaultOwnerCancelIntentQuestion, Choice: taskapp.DefaultOwnerCancelIntentChoice,
+			Source: db.DecisionManual, SourceMessage: taskapp.OwnerCancelIntentSourceMessage("dec_intent_1", scopeHash, ""),
+			CreatedAt: base.Add(30 * time.Second),
+		}
+		decisions := []db.TodoDecisionRow{dec}
+
+		// Rolled-back request timestamp must advance strictly past cur.UpdatedAt and decision.CreatedAt.
+		rolledBack := base.Add(-time.Hour)
+		ver := cur.StateRevision
+		row, updated, err := lifecycleapi.ExecuteOwnerCancelRecovery(context.Background(), nil, false, "todo_child", "Owner stopped", &ver, rolledBack, false, dec.ID, "todo:decision@", time.RFC3339Nano,
+			func() (db.TodoRow, *db.TodoSupervisionRow, []db.TodoDecisionRow, json.RawMessage, []db.TodoSupervisionRow, error) {
+				return cur, nil, decisions, nil, sources, nil
+			})
+		if err != nil {
+			t.Fatalf("store-less recovery with rolled-back clock failed: %v", err)
+		}
+		wantStamp := db.MonotonicTodoRecoveryTimestamp(rolledBack, cur, decisions, dec)
+		if row.DoneAt == nil || !row.DoneAt.Equal(wantStamp) || !row.UpdatedAt.Equal(wantStamp) {
+			t.Fatalf("store-less stamp mismatch: done_at=%v updated_at=%v want=%v", row.DoneAt, row.UpdatedAt, wantStamp)
+		}
+		if !row.DoneAt.After(dec.CreatedAt) || !row.UpdatedAt.After(cur.UpdatedAt) {
+			t.Fatalf("store-less clock regressed: done_at=%v updated_at=%v dec=%v cur=%v", row.DoneAt, row.UpdatedAt, dec.CreatedAt, cur.UpdatedAt)
+		}
+		if len(updated) != 1 || !updated[0].UpdatedAt.Equal(wantStamp) {
+			t.Fatalf("store-less parent updated_at=%v want=%v", updated[0].UpdatedAt, wantStamp)
+		}
+
+		// Zero timestamp samples in-lock time and still advances past a future-skewed decision timestamp.
+		future := time.Now().UTC().Truncate(time.Microsecond).Add(2 * time.Hour)
+		futureDec := dec
+		futureDec.CreatedAt = future
+		row2, _, err := lifecycleapi.ExecuteOwnerCancelRecovery(context.Background(), nil, false, "todo_child", "Owner stopped", &ver, time.Time{}, false, futureDec.ID, "todo:decision@", time.RFC3339Nano,
+			func() (db.TodoRow, *db.TodoSupervisionRow, []db.TodoDecisionRow, json.RawMessage, []db.TodoSupervisionRow, error) {
+				return cur, nil, []db.TodoDecisionRow{futureDec}, nil, sources, nil
+			})
+		if err != nil {
+			t.Fatalf("store-less recovery with zero time failed: %v", err)
+		}
+		if row2.DoneAt == nil || !row2.DoneAt.Equal(future.Add(time.Microsecond)) || !row2.UpdatedAt.Equal(future.Add(time.Microsecond)) {
+			t.Fatalf("zero-time future-skew stamp mismatch: done_at=%v updated_at=%v want=%v", row2.DoneAt, row2.UpdatedAt, future.Add(time.Microsecond))
 		}
 	})
 
@@ -339,11 +464,16 @@ func TestExecuteAndPatchOwnerCancelRecovery(t *testing.T) {
 	})
 
 	t.Run("concurrent_http_serve_cancel_and_delete_race", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
 		h := &captureCancelHost{}
 		cancelHandler := lifecycleapi.ServeCancel(h)
 		deleteHandler := lifecycleapi.ServeDelete(
 			func(context.Context, http.ResponseWriter) bool { return true },
 			func(ctx context.Context, w http.ResponseWriter, _ *http.Request, _ string) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				if lifecycleapi.OwnerCancelDecision(ctx) == "dec_bad" {
 					return errors.Join(taskapp.ErrOwnerCancelRecovery)
 				}
@@ -359,7 +489,7 @@ func TestExecuteAndPatchOwnerCancelRecovery(t *testing.T) {
 			wg.Add(2)
 			go func() {
 				defer wg.Done()
-				req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/cancel", strings.NewReader(`{"owner_cancel_decision_id":"dec_1"}`))
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/cancel", strings.NewReader(`{"owner_cancel_decision_id":"dec_1"}`)).WithContext(ctx)
 				setOwnerDeviceHeaders(req)
 				req.SetPathValue("id", "t1")
 				rec := httptest.NewRecorder()
@@ -376,7 +506,7 @@ func TestExecuteAndPatchOwnerCancelRecovery(t *testing.T) {
 					dec = "dec_bad"
 					want = http.StatusConflict
 				}
-				req := httptest.NewRequest(http.MethodDelete, "/api/v1/todos/t1?owner_cancel_decision_id="+dec, nil)
+				req := httptest.NewRequest(http.MethodDelete, "/api/v1/todos/t1?owner_cancel_decision_id="+dec, nil).WithContext(ctx)
 				setOwnerDeviceHeaders(req)
 				req.SetPathValue("id", "t1")
 				rec := httptest.NewRecorder()
@@ -386,8 +516,375 @@ func TestExecuteAndPatchOwnerCancelRecovery(t *testing.T) {
 				}
 			}(i)
 		}
-		wg.Wait()
+		waitGroupBoundedLifecycle(t, &wg, 10*time.Second, "concurrent http serve cancel and delete")
 	})
 }
 
 func ptrInt64(v int64) *int64 { return &v }
+
+type memIntentStore struct {
+	mu           sync.Mutex
+	cur          db.TodoRow
+	decisions    []db.TodoDecisionRow
+	sources      []db.TodoSupervisionRow
+	onLockBefore func()
+}
+
+func (s *memIntentStore) IssueOwnerCancelIntent(
+	ctx context.Context,
+	id string,
+	version *int64,
+	plan func(db.TodoRow, []db.TodoDecisionRow, []db.TodoSupervisionRow) (db.TodoDecisionRow, bool, error),
+) (db.TodoDecisionRow, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return db.TodoDecisionRow{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return db.TodoDecisionRow{}, false, err
+	}
+	if s.onLockBefore != nil {
+		s.onLockBefore()
+	}
+	if s.cur.ID != id {
+		return db.TodoDecisionRow{}, false, db.ErrTodoNotFound
+	}
+	if err := db.CheckExpectedVersion(version, s.cur.StateRevision); err != nil {
+		return db.TodoDecisionRow{}, false, err
+	}
+	all := make([]db.TodoDecisionRow, 0, len(s.decisions))
+	for _, d := range s.decisions {
+		if d.TodoID == id {
+			all = append(all, d)
+		}
+	}
+	row, insert, err := plan(s.cur, all, s.sources)
+	if err != nil || !insert {
+		return row, false, err
+	}
+	if row.SupersedesID != "" {
+		for i := range s.decisions {
+			if s.decisions[i].ID == row.SupersedesID {
+				s.decisions[i].SupersededBy = row.ID
+			}
+		}
+	}
+	s.decisions = append(s.decisions, row)
+	s.cur.UpdatedAt = row.CreatedAt
+	return row, true, nil
+}
+
+func TestServeTodoDecisionCreateOwnerCancelIntent(t *testing.T) {
+	base := time.Date(2026, 12, 28, 3, 0, 0, 0, time.UTC)
+	invRaw, _ := json.Marshal(map[string]any{
+		"version": 1, "confirmed": 1,
+		"items": []map[string]any{{
+			"id":          "f1",
+			"reported_at": base.Add(time.Second),
+			"disposition": map[string]any{"id": "f1", "follow_up_todo_id": "t1"},
+		}},
+	})
+
+	newHandler := func(store any) (http.HandlerFunc, *atomic.Int64) {
+		var seq atomic.Int64
+		var notifies atomic.Int64
+		h := lifecycleapi.ServeTodoDecisionCreate(
+			func(r *http.Request) bool {
+				role := r.Header.Get(assistantwire.RoleHeader)
+				return role == "" || role == "full" || role == "extension"
+			},
+			func(_ context.Context, _ http.ResponseWriter) (any, bool) { return store, true },
+			func(id string) bool { return id == "t1" },
+			func(w http.ResponseWriter, _ *http.Request, _, _ string) { w.WriteHeader(http.StatusOK) },
+			func() string { return fmt.Sprintf("dec_%d", seq.Add(1)) },
+			func() time.Time { return base.Add(10 * time.Second) },
+			func(s string) string { return strings.TrimSpace(s) },
+			func(_ context.Context, _ any, _ db.TodoDecisionRow) (bool, error) { return true, nil },
+			func(_ context.Context, _ db.TodoDecisionRow) { notifies.Add(1) },
+			func(w http.ResponseWriter, err error) { http.Error(w, err.Error(), http.StatusInternalServerError) },
+		)
+		return h, &notifies
+	}
+
+	t.Run("identity_and_validation_gates", func(t *testing.T) {
+		st := &memIntentStore{
+			cur:     db.TodoRow{ID: "t1", StateRevision: 2, CreatedAt: base},
+			sources: []db.TodoSupervisionRow{{TodoID: "p1", InvestigationFindings: invRaw}},
+		}
+		h, notifies := newHandler(st)
+
+		// Non-full-device callers rejected with 403.
+		for _, tc := range []struct {
+			name string
+			hdrs map[string]string
+		}{
+			{name: "anonymous_no_headers", hdrs: map[string]string{}},
+			{name: "full_without_person", hdrs: map[string]string{assistantwire.RoleHeader: "full"}},
+			{name: "full_person_zero", hdrs: map[string]string{assistantwire.RoleHeader: "full", assistantwire.PersonHeader: "0"}},
+			{name: "readonly", hdrs: map[string]string{assistantwire.RoleHeader: "readonly", assistantwire.PersonHeader: "1"}},
+			{name: "answer_only", hdrs: map[string]string{assistantwire.RoleHeader: "answer", assistantwire.PersonHeader: "1"}},
+			{name: "extension_role", hdrs: map[string]string{assistantwire.RoleHeader: "extension", assistantwire.ExtensionHeader: "ext-1", assistantwire.PersonHeader: "1"}},
+			{name: "full_with_extension_header", hdrs: map[string]string{assistantwire.RoleHeader: "full", assistantwire.PersonHeader: "1", assistantwire.ExtensionHeader: "ext-1"}},
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(`{"owner_cancel_intent":true,"expected_version":2}`))
+			for k, v := range tc.hdrs {
+				req.Header.Set(k, v)
+			}
+			req.SetPathValue("id", "t1")
+			rec := httptest.NewRecorder()
+			h(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("%s: status=%d body=%s, want 403", tc.name, rec.Code, rec.Body.String())
+			}
+		}
+
+		// Invalid field combinations rejected with 400.
+		for _, body := range []string{
+			`{"owner_cancel_intent":true,"expected_version":-1}`,
+			`{"owner_cancel_intent":true,"source":"card"}`,
+			`{"owner_cancel_intent":true,"source":"outcome"}`,
+			`{"owner_cancel_intent":true,"source":"reported"}`,
+			`{"owner_cancel_intent":true,"ref":"ext-ref"}`,
+			`{"owner_cancel_intent":true,"idempotency_key":"bad\nkey"}`,
+			`{"owner_cancel_intent":true,"idempotency_key":"` + strings.Repeat("k", lifecycleapi.DecisionRefMax+1) + `"}`,
+			`{"question":"Q","choice":"C","expected_version":2}`,
+			`{"question":"Q","choice":"C","expected_version":-1}`,
+			`{"question":"Q","choice":"C","idempotency_key":"k1"}`,
+		} {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(body))
+			setOwnerDeviceHeaders(req)
+			req.SetPathValue("id", "t1")
+			rec := httptest.NewRecorder()
+			h(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("body=%s: status=%d body=%s, want 400", body, rec.Code, rec.Body.String())
+			}
+		}
+
+		// Stale or non-existent supersedes_id on owner_cancel_intent fails closed with 409 state_conflict.
+		supReq := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(`{"owner_cancel_intent":true,"expected_version":2,"supersedes_id":"dec_old"}`))
+		setOwnerDeviceHeaders(supReq)
+		supReq.SetPathValue("id", "t1")
+		supRec := httptest.NewRecorder()
+		h(supRec, supReq)
+		if supRec.Code != http.StatusConflict || !strings.Contains(supRec.Body.String(), `"state_conflict"`) {
+			t.Fatalf("stale supersedes_id: status=%d body=%s, want 409 state_conflict", supRec.Code, supRec.Body.String())
+		}
+
+		// Missing target returns 404 before body decode (preserving regular POST /decisions 404 compatibility).
+		for _, body := range []string{`{invalid-json`, `{"question":"","choice":""}`, `{"owner_cancel_intent":true}`} {
+			missReq := httptest.NewRequest(http.MethodPost, "/api/v1/todos/missing/decisions", strings.NewReader(body))
+			setOwnerDeviceHeaders(missReq)
+			missReq.SetPathValue("id", "missing")
+			missRec := httptest.NewRecorder()
+			h(missRec, missReq)
+			if missRec.Code != http.StatusNotFound {
+				t.Fatalf("missing todo body=%s: status=%d body=%s, want 404", body, missRec.Code, missRec.Body.String())
+			}
+		}
+
+		// Version conflict returns 409 version_conflict with current_version=2 and inserts nothing.
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(`{"owner_cancel_intent":true,"expected_version":1}`))
+		setOwnerDeviceHeaders(req)
+		req.SetPathValue("id", "t1")
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), `"version_conflict"`) || !strings.Contains(rec.Body.String(), `"current_version":2`) {
+			t.Fatalf("version conflict: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if notifies.Load() != 0 || len(st.decisions) != 0 {
+			t.Fatalf("rejected calls mutated state: notifies=%d decisions=%d", notifies.Load(), len(st.decisions))
+		}
+	})
+
+	t.Run("timestamp_sampled_inside_lock_and_clamped_past_updated_at", func(t *testing.T) {
+		var clockMu sync.Mutex
+		clock := base.Add(2 * time.Second)
+		st := &memIntentStore{
+			cur:     db.TodoRow{ID: "t1", StateRevision: 2, CreatedAt: base, UpdatedAt: base.Add(20 * time.Second)},
+			sources: []db.TodoSupervisionRow{{TodoID: "p1", InvestigationFindings: invRaw}},
+			onLockBefore: func() {
+				clockMu.Lock()
+				clock = base.Add(25 * time.Second)
+				clockMu.Unlock()
+			},
+		}
+		var seq atomic.Int64
+		h := lifecycleapi.ServeTodoDecisionCreate(
+			func(*http.Request) bool { return true },
+			func(context.Context, http.ResponseWriter) (any, bool) { return st, true },
+			func(id string) bool { return id == "t1" },
+			func(http.ResponseWriter, *http.Request, string, string) {},
+			func() string { return fmt.Sprintf("dec_%d", seq.Add(1)) },
+			func() time.Time {
+				clockMu.Lock()
+				defer clockMu.Unlock()
+				return clock
+			},
+			func(s string) string { return strings.TrimSpace(s) },
+			func(context.Context, any, db.TodoDecisionRow) (bool, error) { return true, nil },
+			nil,
+			func(w http.ResponseWriter, err error) { http.Error(w, err.Error(), http.StatusInternalServerError) },
+		)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(`{"owner_cancel_intent":true,"expected_version":2}`))
+		setOwnerDeviceHeaders(req)
+		req.SetPathValue("id", "t1")
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("issue status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			Decision db.TodoDecisionRow `json:"decision"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if !out.Decision.CreatedAt.Equal(base.Add(25 * time.Second)) {
+			t.Fatalf("CreatedAt=%v, want in-lock clock %v", out.Decision.CreatedAt, base.Add(25*time.Second))
+		}
+	})
+
+	t.Run("store_without_atomic_intent_interface_fails_closed_503", func(t *testing.T) {
+		h, _ := newHandler(struct{}{})
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(`{"owner_cancel_intent":true,"expected_version":0}`))
+		setOwnerDeviceHeaders(req)
+		req.SetPathValue("id", "t1")
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if rec.Code != http.StatusServiceUnavailable || !strings.Contains(rec.Body.String(), `"store_unavailable"`) {
+			t.Fatalf("unsupported store: status=%d body=%s, want 503 store_unavailable", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("cancelled_context_fails_promptly_without_mutation", func(t *testing.T) {
+		st := &memIntentStore{
+			cur:     db.TodoRow{ID: "t1", StateRevision: 4, CreatedAt: base, UpdatedAt: base.Add(time.Second)},
+			sources: []db.TodoSupervisionRow{{TodoID: "p1", InvestigationFindings: invRaw}},
+		}
+		h, notifies := newHandler(st)
+		canceledCtx, cancel := context.WithCancel(t.Context())
+		cancel()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(`{"owner_cancel_intent":true,"expected_version":4}`)).WithContext(canceledCtx)
+		setOwnerDeviceHeaders(req)
+		req.SetPathValue("id", "t1")
+		rec := httptest.NewRecorder()
+		h(rec, req)
+		if rec.Code == http.StatusOK || len(st.decisions) != 0 || notifies.Load() != 0 {
+			t.Fatalf("cancelled ctx unexpectedly mutated state: status=%d decisions=%d notifies=%d", rec.Code, len(st.decisions), notifies.Load())
+		}
+	})
+
+	t.Run("concurrent_duplicate_issuance_and_late_retry_race", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+
+		st := &memIntentStore{
+			cur:     db.TodoRow{ID: "t1", StateRevision: 4, CreatedAt: base, UpdatedAt: base.Add(time.Second)},
+			sources: []db.TodoSupervisionRow{{TodoID: "p1", InvestigationFindings: invRaw}},
+		}
+		h, notifies := newHandler(st)
+
+		const workers = 16
+		var wg sync.WaitGroup
+		ids := make([]string, workers)
+		var insertedCount atomic.Int64
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(`{"owner_cancel_intent":true,"expected_version":4,"reason":"Stop follow-up","idempotency_key":"idem-key-alpha"}`)).WithContext(ctx)
+				setOwnerDeviceHeaders(req)
+				req.SetPathValue("id", "t1")
+				rec := httptest.NewRecorder()
+				h(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Errorf("worker %d: status=%d body=%s", idx, rec.Code, rec.Body.String())
+					return
+				}
+				var out struct {
+					Decision db.TodoDecisionRow `json:"decision"`
+					Inserted bool               `json:"inserted"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+					t.Errorf("worker %d decode: %v", idx, err)
+					return
+				}
+				ids[idx] = out.Decision.ID
+				if out.Inserted {
+					insertedCount.Add(1)
+				}
+			}(i)
+		}
+		waitGroupBoundedLifecycle(t, &wg, 10*time.Second, "concurrent duplicate issuance phase 1")
+
+		if insertedCount.Load() != 1 || notifies.Load() != 1 || len(st.decisions) != 1 {
+			t.Fatalf("inserted=%d notifies=%d stored=%d, want 1/1/1", insertedCount.Load(), notifies.Load(), len(st.decisions))
+		}
+		firstID := ids[0]
+		for i := range workers {
+			if ids[i] == "" || ids[i] != firstID {
+				t.Fatalf("worker %d got id %q, want %q", i, ids[i], firstID)
+			}
+		}
+
+		// Race an intentional replacement from device B (supersedes_id=firstID) against late retries from device A.
+		var replacedID atomic.Value
+		for i := range 12 {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				var body string
+				if idx%3 == 0 {
+					body = fmt.Sprintf(`{"owner_cancel_intent":true,"expected_version":4,"reason":"Second client reason","supersedes_id":%q,"idempotency_key":"idem-key-beta"}`, firstID)
+				} else if idx%3 == 1 {
+					body = `{"owner_cancel_intent":true,"expected_version":4,"reason":"Stop follow-up","idempotency_key":"idem-key-alpha"}`
+				} else {
+					body = `{"owner_cancel_intent":true,"expected_version":4,"reason":"Late conflicting without fence"}`
+				}
+				req := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(body)).WithContext(ctx)
+				setOwnerDeviceHeaders(req)
+				req.SetPathValue("id", "t1")
+				rec := httptest.NewRecorder()
+				h(rec, req)
+				switch idx % 3 {
+				case 0:
+					if rec.Code != http.StatusOK {
+						t.Errorf("device B replace idx=%d: status=%d body=%s, want 200", idx, rec.Code, rec.Body.String())
+						return
+					}
+					var out struct {
+						Decision db.TodoDecisionRow `json:"decision"`
+					}
+					if err := json.Unmarshal(rec.Body.Bytes(), &out); err == nil && out.Decision.ID != "" {
+						replacedID.Store(out.Decision.ID)
+					}
+				case 1:
+					if rec.Code != http.StatusOK && rec.Code != http.StatusConflict {
+						t.Errorf("device A late retry idx=%d: status=%d body=%s, want 200 or 409", idx, rec.Code, rec.Body.String())
+					}
+				case 2:
+					if rec.Code != http.StatusConflict {
+						t.Errorf("un-fenced overwrite idx=%d: status=%d body=%s, want 409", idx, rec.Code, rec.Body.String())
+					}
+				}
+			}(i)
+		}
+		waitGroupBoundedLifecycle(t, &wg, 10*time.Second, "concurrent replace vs late retry phase 2")
+
+		finalID, _ := replacedID.Load().(string)
+		if finalID == "" || finalID == firstID || len(st.decisions) != 2 {
+			t.Fatalf("finalID=%q firstID=%q decisions=%+v", finalID, firstID, st.decisions)
+		}
+		// Late retry from device A after device B won must deterministically return 409.
+		lateReq := httptest.NewRequest(http.MethodPost, "/api/v1/todos/t1/decisions", strings.NewReader(`{"owner_cancel_intent":true,"expected_version":4,"reason":"Stop follow-up","idempotency_key":"idem-key-alpha"}`)).WithContext(ctx)
+		setOwnerDeviceHeaders(lateReq)
+		lateReq.SetPathValue("id", "t1")
+		lateRec := httptest.NewRecorder()
+		h(lateRec, lateReq)
+		if lateRec.Code != http.StatusConflict {
+			t.Fatalf("post-replace late retry: status=%d body=%s, want 409", lateRec.Code, lateRec.Body.String())
+		}
+	})
+}
