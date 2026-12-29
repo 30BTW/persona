@@ -703,3 +703,167 @@ func TestRedactToolTextScrubsLibpqHostAndPortErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestRedactToolTextHandlesIPv6BeforeHostAliasRules(t *testing.T) {
+	cases := []struct {
+		name     string
+		input    string
+		want     string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:     "server_at_bare_ipv6_with_port",
+			input:    `connection to server at fe80::1, port 5432 failed: Connection refused`,
+			want:     `connection to server at [REDACTED_HOST], port [REDACTED_PORT] failed: Connection refused`,
+			leaks:    []string{"fe80", "::1", "5432"},
+			preserve: []string{`server at [REDACTED_HOST]`, `, port [REDACTED_PORT]`, `failed: Connection refused`},
+		},
+		{
+			name:     "server_at_full_ipv6_with_port",
+			input:    `connection to server at 2001:db8:85a3::8a2e:370:7334, port 5432 failed`,
+			want:     `connection to server at [REDACTED_HOST], port [REDACTED_PORT] failed`,
+			leaks:    []string{"2001", "db8", "85a3", "8a2e", "370", "7334", "5432"},
+			preserve: []string{`server at [REDACTED_HOST]`, `, port [REDACTED_PORT]`},
+		},
+		{
+			name:     "translate_host_name_bare_ipv6",
+			input:    `could not translate host name 2001:db8::1 to address`,
+			want:     `could not translate host name [REDACTED_HOST] to address`,
+			leaks:    []string{"2001", "db8", "::1"},
+			preserve: []string{`host name [REDACTED_HOST]`, `to address`},
+		},
+		{
+			name:     "connect_to_host_ipv6_port",
+			input:    `connect to host fe80::1 port 22: Connection refused`,
+			want:     `connect to host [REDACTED_HOST] port [REDACTED_PORT]: Connection refused`,
+			leaks:    []string{"fe80", "::1", "port 22"},
+			preserve: []string{`connect to host [REDACTED_HOST]`, ` port [REDACTED_PORT]: Connection refused`},
+		},
+		{
+			name:     "server_at_bracketed_quoted_ipv6_with_port",
+			input:    `connection to server at "[2001:db8::1]", port 5432 failed`,
+			want:     `connection to server at "[REDACTED_HOST]", port [REDACTED_PORT] failed`,
+			leaks:    []string{"2001", "db8", "::1", "5432"},
+			preserve: []string{`server at "[REDACTED_HOST]"`, `, port [REDACTED_PORT]`},
+		},
+		{
+			name:     "already_redacted_server_marker_still_redacts_port",
+			input:    `connection to server at [REDACTED_HOST], port 5432 failed`,
+			want:     `connection to server at [REDACTED_HOST], port [REDACTED_PORT] failed`,
+			leaks:    []string{"5432"},
+			preserve: []string{`server at [REDACTED_HOST]`, `, port [REDACTED_PORT]`},
+		},
+		{
+			name:     "already_redacted_quoted_server_marker_still_redacts_port",
+			input:    `connection to server at "[REDACTED_HOST]", port 5432 failed`,
+			want:     `connection to server at "[REDACTED_HOST]", port [REDACTED_PORT] failed`,
+			leaks:    []string{"5432"},
+			preserve: []string{`server at "[REDACTED_HOST]"`, `, port [REDACTED_PORT]`},
+		},
+		{
+			name:     "already_redacted_host_marker_still_redacts_port",
+			input:    `connect to host [REDACTED_HOST] port 22: Connection refused`,
+			want:     `connect to host [REDACTED_HOST] port [REDACTED_PORT]: Connection refused`,
+			leaks:    []string{"port 22"},
+			preserve: []string{`connect to host [REDACTED_HOST]`, ` port [REDACTED_PORT]: Connection refused`},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactToolText(tc.input)
+			if got != tc.want {
+				t.Fatalf("RedactToolText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactToolText leaked %q in %q", leak, got)
+				}
+			}
+			for _, keep := range tc.preserve {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactToolText dropped %q in %q", keep, got)
+				}
+			}
+			if again := RedactToolText(got); again != got {
+				t.Fatalf("RedactToolText is not idempotent: once=%q twice=%q", got, again)
+			}
+		})
+	}
+
+	for _, ts := range []string{
+		`2026-12-29T07:50:00Z`,
+		`backup finished at 2026-12-29T07:50:00Z ok`,
+		`elapsed 12:34:56`,
+	} {
+		if got := RedactToolText(ts); got != ts {
+			t.Errorf("RedactToolText altered timestamp text %q to %q", ts, got)
+		}
+	}
+}
+
+func TestRedactToolTextBareIPv6BoundariesAndAdjacentLiterals(t *testing.T) {
+	// Adjacent IPv6 literals and zone IDs are fully redacted in one pass and stay idempotent.
+	for _, tc := range []struct {
+		name     string
+		input    string
+		want     string
+		leaks    []string
+		preserve []string
+	}{
+		{
+			name:     "adjacent_ipv6_literals_single_pass",
+			input:    `fe80::1,2001:db8::1`,
+			want:     `[REDACTED_HOST],[REDACTED_HOST]`,
+			leaks:    []string{"fe80", "2001", "db8", "::1"},
+			preserve: []string{`,`},
+		},
+		{
+			name:     "ipv6_with_zone_id",
+			input:    `fe80::1%eth0`,
+			want:     `[REDACTED_HOST]`,
+			leaks:    []string{"fe80", "eth0"},
+			preserve: []string{},
+		},
+		{
+			name:     "ipv6_zone_id_with_adjacent_literal",
+			input:    `fe80::1%eth0,2001:db8::1`,
+			want:     `[REDACTED_HOST],[REDACTED_HOST]`,
+			leaks:    []string{"fe80", "eth0", "2001", "db8", "::1"},
+			preserve: []string{`,`},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RedactToolText(tc.input)
+			if got != tc.want {
+				t.Fatalf("RedactToolText(%q) = %q, want %q", tc.input, got, tc.want)
+			}
+			for _, leak := range tc.leaks {
+				if strings.Contains(got, leak) {
+					t.Errorf("RedactToolText leaked %q in %q", leak, got)
+				}
+			}
+			for _, keep := range tc.preserve {
+				if !strings.Contains(got, keep) {
+					t.Errorf("RedactToolText dropped %q in %q", keep, got)
+				}
+			}
+			if again := RedactToolText(got); again != got {
+				t.Fatalf("RedactToolText is not idempotent: once=%q twice=%q", got, again)
+			}
+		})
+	}
+
+	// Non-hex letters and C++/SQL scopes must not be mistaken for IPv6 boundaries.
+	for _, fixed := range []string{
+		`failed:: check`,
+		`error:: failed`,
+		`std::bad`,
+		`cast(x::int)`,
+		`std::vector<int> v`,
+	} {
+		if got := RedactToolText(fixed); got != fixed {
+			t.Errorf("RedactToolText altered non-IPv6 text %q to %q", fixed, got)
+		}
+	}
+}
