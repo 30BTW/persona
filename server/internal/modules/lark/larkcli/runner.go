@@ -230,13 +230,14 @@ type LoginInfo struct {
 // performs the device-flow polling; Persona only exposes its link and watches
 // the process until it exits.
 type LoginProcess struct {
-	mu     sync.Mutex
-	info   LoginInfo
-	err    error
-	ready  chan struct{}
-	done   chan struct{}
-	cancel context.CancelFunc
-	once   sync.Once
+	mu          sync.Mutex
+	info        LoginInfo
+	err         error
+	ready       chan struct{}
+	done        chan struct{}
+	cancel      context.CancelFunc
+	once        sync.Once
+	extraScopes []string
 }
 
 // StartLogin starts the connector's least-privilege `auth login --scope`
@@ -244,6 +245,25 @@ type LoginProcess struct {
 // has its own ten-minute lifetime so the HTTP request that began the login may
 // finish while the process continues in the background.
 func (r *Runner) StartLogin(ctx context.Context) (*LoginProcess, error) {
+	return r.StartLoginWithScopes(ctx, nil)
+}
+
+// StartLoginWithScopes starts `auth login --scope` requesting ReadAsMeScopes
+// plus any allowlisted incremental scopes in extraScopes. Any unknown or
+// malformed scope fails closed with ErrDisallowedLoginScope before starting a
+// subprocess.
+func (r *Runner) StartLoginWithScopes(ctx context.Context, extraScopes []string) (*LoginProcess, error) {
+	validatedExtra, err := NormalizeIncrementalScopes(extraScopes)
+	if err != nil {
+		return nil, err
+	}
+	scopes, err := ResolveLoginScopes(validatedExtra)
+	if err != nil {
+		return nil, err
+	}
+	if r == nil {
+		return nil, &Error{Kind: KindNotInstalled}
+	}
 	profile, err := r.resolveProfile(ctx)
 	if err != nil {
 		return nil, err
@@ -254,8 +274,13 @@ func (r *Runner) StartLogin(ctx context.Context) (*LoginProcess, error) {
 	}
 	r.invalidateAuth()
 	loginCtx, cancel := context.WithTimeout(context.Background(), loginTimeout)
-	p := &LoginProcess{ready: make(chan struct{}), done: make(chan struct{}), cancel: cancel}
-	argv := profileArgs(profile, []string{"auth", "login", "--scope", strings.Join(ReadAsMeScopes, " ")})
+	p := &LoginProcess{
+		ready:       make(chan struct{}),
+		done:        make(chan struct{}),
+		cancel:      cancel,
+		extraScopes: validatedExtra,
+	}
+	argv := profileArgs(profile, []string{"auth", "login", "--scope", strings.Join(scopes, " ")})
 	wait, err := command(bin, argv, nil).StartLogin(loginCtx, p.line)
 	if err != nil {
 		cancel()
@@ -394,6 +419,15 @@ func (p *LoginProcess) Info() LoginInfo {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.info
+}
+
+// ExtraScopes returns a copy of the validated incremental scopes requested by
+// this login process.
+func (p *LoginProcess) ExtraScopes() []string {
+	if p == nil || len(p.extraScopes) == 0 {
+		return nil
+	}
+	return slices.Clone(p.extraScopes)
 }
 
 // Poll reports whether the process exited. It never returns command output.

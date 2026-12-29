@@ -395,13 +395,17 @@ func permissionURL(appID, brand string) string {
 	return "https://open." + domain + "/app/" + appID + "/auth"
 }
 
+// LoginValueExtraScopes is the optional LoginStep start value carrying
+// comma-separated allowlisted incremental scopes (such as im:message:send_as_user).
+const LoginValueExtraScopes = "extra_scopes"
+
 // LoginStep starts and polls lark-cli's blocking device login. The process is
 // kept independently of the HTTP request so the app can poll after the start
 // response has returned.
-func (c *Connector) LoginStep(ctx context.Context, step string, _ map[string]string) (connectorwire.Prompt, error) {
+func (c *Connector) LoginStep(ctx context.Context, step string, values map[string]string) (connectorwire.Prompt, error) {
 	switch step {
 	case "":
-		return c.startLogin(ctx)
+		return c.startLogin(ctx, values)
 	case "device":
 		return c.pollLogin(ctx)
 	default:
@@ -409,12 +413,16 @@ func (c *Connector) LoginStep(ctx context.Context, step string, _ map[string]str
 	}
 }
 
-func (c *Connector) startLogin(ctx context.Context) (connectorwire.Prompt, error) {
+func (c *Connector) startLogin(ctx context.Context, values map[string]string) (connectorwire.Prompt, error) {
+	extraScopes, err := adapter.ParseLoginScopesInput(values[LoginValueExtraScopes])
+	if err != nil {
+		return connectorwire.Prompt{}, err
+	}
 	if c == nil || c.runner == nil {
 		return connectorwire.Prompt{}, &adapter.Error{Kind: adapter.KindNotInstalled}
 	}
 	c.cancelPending()
-	p, err := c.runner.StartLogin(ctx)
+	p, err := c.runner.StartLoginWithScopes(ctx, extraScopes)
 	if err != nil {
 		return connectorwire.Prompt{}, err
 	}
@@ -443,14 +451,22 @@ func (c *Connector) pollLogin(ctx context.Context) (connectorwire.Prompt, error)
 	if err != nil {
 		return c.loginPrompt(p.Info(), c.loginError(ctx, err)), nil
 	}
-	// The blocking CLI is the source of truth for completion. Read status once
-	// here so connector status and the app's completed prompt change together.
-	auth, statusErr := c.runner.AuthStatus(ctx)
+	// The blocking CLI is the source of truth for completion. Run a live status
+	// probe so any cached pre-login scopes are replaced immediately before
+	// reporting completion to the app or evaluating outbound sender options.
+	auth, statusErr := c.runner.FreshAuthStatus(ctx)
 	if statusErr != nil {
 		return c.loginPrompt(p.Info(), c.loginError(ctx, statusErr)), nil
 	}
-	if !auth.LoggedIn {
+	if !auth.LoggedIn || auth.Expired {
 		return c.loginPrompt(p.Info(), i18n.T(c.lang(ctx), "hub-connectors.login_not_complete")), nil
+	}
+	if missing := missingScopes(auth.GrantedScopes, p.ExtraScopes()); len(missing) > 0 {
+		prompt := c.loginPrompt(p.Info(), i18n.T(c.lang(ctx), "hub-connectors.missing_permission", i18n.Args{
+			"scope": strings.Join(missing, ", "),
+		}))
+		prompt.Link = permissionURL(auth.AppID, auth.Brand)
+		return prompt, nil
 	}
 	account := auth.UserName
 	if account == "" {
@@ -526,12 +542,19 @@ func commandArg(value string) string {
 }
 
 func missingRequiredScopes(granted []string) []string {
+	return missingScopes(granted, adapter.ReadAsMeScopes)
+}
+
+func missingScopes(granted, required []string) []string {
+	if len(required) == 0 {
+		return nil
+	}
 	have := make(map[string]struct{}, len(granted))
 	for _, scope := range granted {
 		have[strings.TrimSpace(scope)] = struct{}{}
 	}
 	var missing []string
-	for _, scope := range adapter.ReadAsMeScopes {
+	for _, scope := range required {
 		if _, ok := have[scope]; !ok {
 			missing = append(missing, scope)
 		}

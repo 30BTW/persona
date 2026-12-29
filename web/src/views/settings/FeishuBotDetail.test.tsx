@@ -183,6 +183,43 @@ describe("Feishu Bot integration", () => {
     expect(document.body.textContent).toContain("ABC123");
   });
 
+  it("lets users opt into im:message:send_as_user before first lark-cli sign-in and directly once signed in", async () => {
+    const larkcliOff: HubConnector = { id: "larkcli", name: "Lark via lark-cli", status: "not_signed_in", capabilities: ["login"] };
+    connectorLogin.mockResolvedValue({ step: "device", kind: "device_code", user_code: "SEND-1", url: "https://example.test/authorize" });
+    await open(saved({ owner: { name: "owner", paired_at: 1 } }), larkcliOff);
+
+    const readCard = host.querySelector("[data-feishu-read-card]")!;
+    const optIn = readCard.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(optIn).not.toBeNull();
+    expect(optIn.checked).toBe(false);
+    await act(async () => optIn.click());
+    await clickText(t("settings-feishubot.read_authorize"), readCard);
+    expect(connectorLogin).toHaveBeenLastCalledWith(
+      "larkcli",
+      "",
+      { extra_scopes: "im:message:send_as_user" },
+      expect.objectContaining({ managerId: "assistant" }),
+    );
+
+    // Once already signed in, a direct button starts incremental send-as-user authorization.
+    connectorLogin.mockReset();
+    connectorLogin.mockResolvedValue({ step: "device", kind: "device_code", user_code: "SEND-2", url: "https://example.test/authorize" });
+    await act(async () => root.render(null));
+    calls.status.length = 0;
+    const larkcliOn: HubConnector = { id: "larkcli", name: "Lark via lark-cli", status: "ok", account: "owner", capabilities: ["login"] };
+    await open(saved({ owner: { name: "owner", paired_at: 1 } }), larkcliOn);
+
+    const signedInCard = host.querySelector("[data-feishu-read-card]")!;
+    await clickText(t("settings-hubconnector.larkcli_send_as_user_button"), signedInCard);
+    expect(connectorLogin).toHaveBeenLastCalledWith(
+      "larkcli",
+      "",
+      { extra_scopes: "im:message:send_as_user" },
+      expect.objectContaining({ managerId: "assistant" }),
+    );
+    expect(signedInCard.textContent).toContain("SEND-2");
+  });
+
   it("draws the device-code step's QR code when the hub sends one, the link kept as the secondary way (#5818)", async () => {
     const larkcli: HubConnector = { id: "larkcli", name: "Lark via lark-cli", status: "not_signed_in", capabilities: ["login"] };
     connectorLogin.mockResolvedValue({

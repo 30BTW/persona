@@ -361,6 +361,20 @@ describe("ConnectorConnectionBlock", () => {
     expect(blockButtons().some((b) => (b.textContent ?? "").trim() === signInStartLabel("Chat Bridge"))).toBe(false);
   });
 
+  it("exposes incremental send-as-user authorization on a signed-in standalone larkcli connector", () => {
+    renderBlock({
+      id: "larkcli",
+      name: "Lark · my messages",
+      status: "ok",
+      account: "Example User",
+      enabled: true,
+      capabilities: ["status", "login"],
+    });
+
+    expect(buttonWithExactText(t("settings-hubconnector.sign_in_again"))).toBeTruthy();
+    expect(buttonWithExactText(t("settings-hubconnector.larkcli_send_as_user_button"))).toBeTruthy();
+  });
+
   it("saves GitHub CI without replaying stale mutes and shows the other device's new mute", async () => {
     const client = bindScopedAssistant(ownedAssistant("assistant"), { kind: "connector", id: "github" });
     const options = { ci: "mine", muted_repos: ["org/noisy"], ignore_branches: ["release/*"] };

@@ -66,5 +66,10 @@
   "lark_triage": "收件箱分拣规则",
   "lark_triage_footer": "请用一两句话说明在飞书中哪些内容应归为「需要你」、「知悉」或「折叠」。留空时将沿用收件箱的默认判断；填写后，飞书消息将仅按此处规则进行分拣。",
   "lark_triage_placeholder": "例如：机器人发送的构建、发布和告警通知归为「知悉」，除非明确需要我处理；向我提问或请求评审的消息归为「需要你」。",
-  "lark_triage_save": "保存规则"
+  "lark_triage_save": "保存规则",
+  "sign_in_again": "重新授权",
+  "open_platform_permissions": "前往开放平台开通",
+  "larkcli_send_as_user_toggle": "同时授权以本人身份发消息",
+  "larkcli_send_as_user_button": "授权以本人身份发消息",
+  "larkcli_send_as_user_hint": "补充授权 im:message:send_as_user，启用后可在飞书中以本人身份发送或回复消息；默认登录仍仅申请只读权限。"
 }

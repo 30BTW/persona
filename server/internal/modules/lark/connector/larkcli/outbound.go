@@ -19,7 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const sendAsUserScope = "im:message:send_as_user"
+const sendAsUserScope = adapter.SendAsUserScope
 
 // validLarkReplyMessageID reports whether id is a safe Lark Open Platform
 // message ID ("om_...") suitable for lark-cli im +messages-reply.

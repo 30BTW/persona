@@ -66,5 +66,10 @@
   "lark_triage": "受信トレイの仕分けルール",
   "lark_triage_footer": "Lark の何が「要対応」「参考」「折りたたみ」かを一、二文で書きます。空欄なら受信トレイの既定の判断、書けば Lark の項目はこのルールだけで仕分けます。",
   "lark_triage_placeholder": "例：ビルド・リリース・アラートのボットは参考。対応を求められたときだけ要対応。質問やレビュー依頼は要対応。",
-  "lark_triage_save": "ルールを保存"
+  "lark_triage_save": "ルールを保存",
+  "sign_in_again": "もう一度認証",
+  "open_platform_permissions": "オープンプラットフォームで権限を開く",
+  "larkcli_send_as_user_toggle": "本人としてメッセージを送信する権限も含める",
+  "larkcli_send_as_user_button": "本人として送信する権限を追加",
+  "larkcli_send_as_user_hint": "im:message:send_as_user を追加し、Lark で本人として送信・返信できるようにします。通常のサインインは読み取り専用です。"
 }
