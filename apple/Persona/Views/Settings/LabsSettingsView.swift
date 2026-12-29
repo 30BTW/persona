@@ -479,7 +479,7 @@ struct LabsSettingsView: View {
             SettingsSwitchRow(title: title,
                               detail: String(localized: "On this iPhone, open Chats first and arrange shortcuts in More. Turn off to restore your layout. [Phone Chats]"),
                               symbol: Theme.Icon.conversation, accessibilityID: "settings.labs.phoneChats",
-                              isOn: Binding(get: { model.usesPhoneChats }, set: model.setPhoneChats))
+                              isOn: Binding(get: { model.usesPhoneChats }, set: { model.setPhoneChats($0) }))
             PhoneChatsPreview(title: title, enabled: model.usesPhoneChats)
         } header: {
             SettingsHeading(String(localized: "This Device [Settings Scope]"))
