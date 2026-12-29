@@ -40,6 +40,7 @@ struct StateCacheBlobMigrationTests {
         let first = PinsStore(deps: .init(api: { nil }, report: { _ in }, defaults: defaults, suffix: "work"))
         #expect(first.pins == legacyPins)
         #expect(first.mutes == legacyMutes)
+        await CacheWrites.drain()
         #expect(defaults.object(forKey: "dev.pins.work") == nil)
         #expect(defaults.object(forKey: "dev.mutes.work") == nil)
 
@@ -58,7 +59,7 @@ struct StateCacheBlobMigrationTests {
 
     // MARK: - InboxHandOffMemory
 
-    @Test func inboxHandOffMemoryMigratesLegacyEntriesAndPreservesCorruptError() throws {
+    @Test func inboxHandOffMemoryMigratesLegacyEntriesAndPreservesCorruptError() async throws {
         let (defaults, suite) = makeSuite("HandOffMigration")
         defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -71,6 +72,7 @@ struct StateCacheBlobMigrationTests {
 
         let memory = InboxHandOffMemory(group: "work", defaults: defaults)
         #expect(try memory.readEntries() == legacyEntries)
+        await CacheWrites.drain()
         #expect(defaults.object(forKey: key) == nil, "legacy UserDefaults blob removed after migration")
         #expect(memory.recall("github|repo:example/app") == "main")
 
@@ -87,7 +89,7 @@ struct StateCacheBlobMigrationTests {
 
     // MARK: - PersonalAgentPrefsStore
 
-    @Test func personalAgentPrefsStoreMigratesLocalAndLegacyMigrationBlobs() throws {
+    @Test func personalAgentPrefsStoreMigratesLocalAndLegacyMigrationBlobs() async throws {
         let (defaults, suite) = makeSuite("PersonalAgentPrefsMigration")
         defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -108,6 +110,7 @@ struct StateCacheBlobMigrationTests {
 
         let store1 = PersonalAgentPrefsStore(defaults: defaults)
         #expect(store1.prefs.pins == ["pin-a"])
+        await CacheWrites.drain()
         // Main rolling-upgrade bridge key stays untouched for NativeStateMigration compatibility
         #expect(defaults.object(forKey: NativeStateMigration.prefsKey) != nil)
         // Secondary JSON blobs migrated to StateCache and cleaned up from UserDefaults
@@ -149,6 +152,7 @@ struct StateCacheBlobMigrationTests {
         // First read migrates from legacy UserDefaults into StateCache and removes the legacy key
         let first = HeldRetryOffer.read(in: nil, defaults: defaults)
         #expect(first == [offer])
+        await CacheWrites.drain()
         #expect(defaults.object(forKey: HeldRetryOffer.name) == nil)
 
         // Second read is idempotent from StateCache
@@ -174,6 +178,7 @@ struct StateCacheBlobMigrationTests {
 
         let loaded = ManagerRosterStore.load(folder: nil, defaults: defaults)
         #expect(loaded == expected)
+        await CacheWrites.drain()
         #expect(defaults.object(forKey: ManagerRosterStore.legacyKey) == nil)
 
         // Second read is idempotent
@@ -200,6 +205,7 @@ struct StateCacheBlobMigrationTests {
 
         let first = LiveActivityController.loadIsland(from: defaults)
         #expect(first == expected)
+        await CacheWrites.drain()
         #expect(defaults.object(forKey: LiveActivityController.islandKey) == nil)
         #expect(LiveActivityController.loadIsland(from: defaults) == expected)
 
@@ -225,6 +231,7 @@ struct StateCacheBlobMigrationTests {
 
         let first = ExportPreferences.load(from: defaults)
         #expect(first == expected)
+        await CacheWrites.drain()
         #expect(defaults.object(forKey: ExportPreferences.storageKey) == nil)
         #expect(ExportPreferences.load(from: defaults) == expected)
 
@@ -249,6 +256,7 @@ struct StateCacheBlobMigrationTests {
 
         let first = ShortcutsTool.Allowlist.load(defaults: defaults, folder: folder)
         #expect(first == expected)
+        await CacheWrites.drain()
         #expect(defaults.object(forKey: ShortcutsTool.Allowlist.key) == nil)
         #expect(ShortcutsTool.Allowlist.load(defaults: defaults, folder: folder) == expected)
 

@@ -224,7 +224,7 @@ struct PrefKeyTests {
         let legacyData = try JSONEncoder().encode(expected)
         defaults.set(legacyData, forKey: legacyKey)
 
-        // First load migrates to StateCache and removes the legacy UserDefaults key
+        // First load migrates asynchronously to StateCache and is immediately readable via the write-through buffer
         let first = StateCacheMigration.loadOrMigrate(
             cacheName: cacheName,
             as: SampleBlob.self,
@@ -234,6 +234,17 @@ struct PrefKeyTests {
             legacyDecoder: JSON.plainDecoder
         )
         #expect(first == expected)
+        let beforeDrain = StateCacheMigration.loadOrMigrate(
+            cacheName: cacheName,
+            as: SampleBlob.self,
+            legacyKeys: [legacyKey],
+            defaults: defaults,
+            folder: folder,
+            legacyDecoder: JSON.plainDecoder
+        )
+        #expect(beforeDrain == expected)
+
+        await CacheWrites.drain()
         #expect(defaults.object(forKey: legacyKey) == nil, "legacy key must be cleaned up after confirmed StateCache write")
         #expect(StateCache.load(cacheName, as: SampleBlob.self, in: folder) == expected)
 
@@ -382,5 +393,191 @@ struct PrefKeyTests {
         await CacheWrites.drain()
         #expect(StateCacheMigration.loadOrMigrate(cacheName: "shared-name", as: SampleBlob.self, legacyKeys: [], defaults: suiteA) == a)
         #expect(StateCacheMigration.loadOrMigrate(cacheName: "shared-name", as: SampleBlob.self, legacyKeys: [], defaults: suiteB) == b)
+    }
+
+    @Test func stateCacheMigrationEncodesExactlyOnceOnSaveAndMigration() async throws {
+        let (defaults, suite) = makeSuite()
+        let durableFolder = try makeTempFolder()
+        let legacyCacheFolder = try makeTempFolder()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: durableFolder)
+            try? FileManager.default.removeItem(at: legacyCacheFolder)
+        }
+
+        let counter = OSAllocatedUnfairLock(initialState: 0)
+        struct CountingPayload: Codable, Equatable, Sendable {
+            let value: String
+            let onEncode: (@Sendable () -> Void)?
+
+            enum CodingKeys: String, CodingKey { case value }
+
+            init(value: String, onEncode: (@Sendable () -> Void)? = nil) {
+                self.value = value
+                self.onEncode = onEncode
+            }
+
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                value = try container.decode(String.self, forKey: .value)
+                onEncode = nil
+            }
+
+            func encode(to encoder: any Encoder) throws {
+                onEncode?()
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(value, forKey: .value)
+            }
+
+            static func == (lhs: Self, rhs: Self) -> Bool { lhs.value == rhs.value }
+        }
+
+        // Async save encodes once
+        let asyncPayload = CountingPayload(value: "async-once") { counter.withLock { $0 += 1 } }
+        #expect(StateCacheMigration.save(asyncPayload, cacheName: "count-async", defaults: defaults, folder: durableFolder))
+        await CacheWrites.drain()
+        #expect(counter.withLock { $0 } == 1)
+        #expect(StateCache.load("count-async", as: CountingPayload.self, in: durableFolder)?.value == "async-once")
+
+        // Synchronous save encodes once
+        counter.withLock { $0 = 0 }
+        let syncPayload = CountingPayload(value: "sync-once") { counter.withLock { $0 += 1 } }
+        #expect(StateCacheMigration.save(syncPayload, cacheName: "count-sync", defaults: defaults, folder: durableFolder, synchronous: true))
+        #expect(counter.withLock { $0 } == 1)
+        #expect(StateCache.load("count-sync", as: CountingPayload.self, in: durableFolder)?.value == "sync-once")
+
+        // One-time migration from legacy UserDefaults encodes once
+        struct MigrationBlob: Codable, Equatable, Sendable {
+            static let encodes = OSAllocatedUnfairLock(initialState: 0)
+            let label: String
+            enum CodingKeys: String, CodingKey { case label }
+            init(label: String) { self.label = label }
+            init(from decoder: any Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                label = try c.decode(String.self, forKey: .label)
+            }
+            func encode(to encoder: any Encoder) throws {
+                Self.encodes.withLock { $0 += 1 }
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(label, forKey: .label)
+            }
+        }
+
+        let seedData = try JSONEncoder().encode(["label": "from-defaults"])
+        defaults.set(seedData, forKey: "legacy.single-encode")
+        MigrationBlob.encodes.withLock { $0 = 0 }
+        let migratedFromDefaults = StateCacheMigration.loadOrMigrate(
+            cacheName: "single-encode-defaults",
+            as: MigrationBlob.self,
+            legacyKeys: ["legacy.single-encode"],
+            defaults: defaults,
+            folder: durableFolder
+        )
+        await CacheWrites.drain()
+        #expect(migratedFromDefaults?.label == "from-defaults")
+        #expect(MigrationBlob.encodes.withLock { $0 } == 1)
+        #expect(defaults.object(forKey: "legacy.single-encode") == nil)
+
+        // One-time migration from legacy Caches/state folder into LocalStateStore also encodes once
+        let cacheSeedData = try JSONEncoder().encode(["label": "from-cache"])
+        let legacyFile = try #require(StateCache.fileURL("single-encode-cache", in: legacyCacheFolder))
+        try cacheSeedData.write(to: legacyFile, options: .atomic)
+        MigrationBlob.encodes.withLock { $0 = 0 }
+        let migratedFromCache = LocalStateStore.loadOrMigrate(
+            name: "single-encode-cache",
+            as: MigrationBlob.self,
+            defaults: defaults,
+            folder: durableFolder,
+            legacyCacheFolder: legacyCacheFolder
+        )
+        await CacheWrites.drain()
+        #expect(migratedFromCache?.label == "from-cache")
+        #expect(MigrationBlob.encodes.withLock { $0 } == 1)
+        #expect(!FileManager.default.fileExists(atPath: legacyFile.path))
+        #expect(StateCache.load("single-encode-cache", as: MigrationBlob.self, in: durableFolder)?.label == "from-cache")
+    }
+
+    @Test func stateCacheMigrationResetBufferAllowsRewriteAfterExternalClear() async throws {
+        let (defaults, suite) = makeSuite()
+        let folder = try makeTempFolder()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        let v1 = SampleBlob(id: "reset-test", count: 1, updatedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        #expect(StateCacheMigration.save(v1, cacheName: "reset-entry", defaults: defaults, folder: folder))
+        await CacheWrites.drain()
+
+        // Simulate clearing the cache directory externally, followed by resetBuffer()
+        let file = try #require(StateCache.fileURL("reset-entry", in: folder))
+        try FileManager.default.removeItem(at: file)
+        StateCacheMigration.resetBuffer(for: folder)
+
+        // Saving the same value again must not be suppressed by stale hash state
+        #expect(StateCacheMigration.save(v1, cacheName: "reset-entry", defaults: defaults, folder: folder))
+        await CacheWrites.drain()
+        #expect(StateCache.load("reset-entry", as: SampleBlob.self, in: folder) == v1)
+    }
+
+    @Test func localStateStoreMigratesFromLegacyCacheAndUserDefaultsAndRejectsCorruptData() async throws {
+        let (defaults, suite) = makeSuite()
+        let durableFolder = try makeTempFolder()
+        let legacyCacheFolder = try makeTempFolder()
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: durableFolder)
+            try? FileManager.default.removeItem(at: legacyCacheFolder)
+        }
+
+        // Default directory lives in Application Support/persona-local-state (not Caches/state)
+        let defaultDir = try #require(LocalStateStore.defaultDirectory())
+        #expect(defaultDir.lastPathComponent == LocalStateStore.directoryName)
+        #expect(defaultDir.path.contains("Application Support"))
+        #expect(!defaultDir.path.contains("/Caches/"))
+
+        // 1. Migrates from legacy Caches/state file and deletes the old cache file after durable write
+        let fromCache = SampleBlob(id: "cache-mig", count: 5, updatedAt: Date(timeIntervalSince1970: 1_700_000_005))
+        StateCache.saveNow("blob-from-cache", fromCache, in: legacyCacheFolder)
+        let loadedFromCache = LocalStateStore.loadOrMigrate(
+            name: "blob-from-cache",
+            as: SampleBlob.self,
+            legacyKeys: ["legacy.blob.cache"],
+            defaults: defaults,
+            folder: durableFolder,
+            legacyCacheFolder: legacyCacheFolder
+        )
+        #expect(loadedFromCache == fromCache)
+        await CacheWrites.drain()
+        #expect(LocalStateStore.load("blob-from-cache", as: SampleBlob.self, in: durableFolder) == fromCache)
+        #expect(StateCache.load("blob-from-cache", as: SampleBlob.self, in: legacyCacheFolder) == nil)
+
+        // 2. Corrupt legacy cache file throws StateCacheMigrationError.corruptData in throwing variant
+        let corruptLegacyFile = try #require(StateCache.fileURL("corrupt-cache", in: legacyCacheFolder))
+        try Data("{broken".utf8).write(to: corruptLegacyFile, options: .atomic)
+        #expect(throws: StateCacheMigrationError.corruptData) {
+            _ = try LocalStateStore.loadOrMigrateThrowing(
+                name: "corrupt-cache",
+                as: SampleBlob.self,
+                legacyKeys: [],
+                defaults: defaults,
+                folder: durableFolder,
+                legacyCacheFolder: legacyCacheFolder
+            )
+        }
+
+        // 3. Direct off-main migration helper moves legacy Caches/state file into durable folder
+        let directValue = SampleBlob(id: "direct-mig", count: 9, updatedAt: Date(timeIntervalSince1970: 1_700_000_009))
+        StateCache.saveNow("direct-entry", directValue, in: legacyCacheFolder)
+        let loadedDirect = LocalStateStore.loadMigratingFromStateCache(
+            "direct-entry",
+            as: SampleBlob.self,
+            in: durableFolder,
+            legacyCacheFolder: legacyCacheFolder
+        )
+        #expect(loadedDirect == directValue)
+        await CacheWrites.drain()
+        #expect(LocalStateStore.load("direct-entry", as: SampleBlob.self, in: durableFolder) == directValue)
+        #expect(StateCache.load("direct-entry", as: SampleBlob.self, in: legacyCacheFolder) == nil)
     }
 }

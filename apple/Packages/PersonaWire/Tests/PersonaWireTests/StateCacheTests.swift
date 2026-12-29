@@ -56,4 +56,25 @@ struct StateCacheTests {
         await CacheWrites.drain()
         #expect(StateCache.load(name, as: [[String: String]].self, in: folder) == changed)
     }
+
+    @Test func saveEncodedHelpersReuseBytesAndSkipIdenticalJSON() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let name = "encoded-cache"
+        let file = try #require(StateCache.fileURL(name, in: folder))
+
+        let firstData = try CacheWrites.encoder.encode(["a": 1, "b": 2])
+        #expect(StateCache.saveEncodedNow(name, data: firstData, in: folder))
+        #expect(StateCache.load(name, as: [String: Int].self, in: folder) == ["a": 1, "b": 2])
+
+        let inode = try #require(FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber)
+        StateCache.saveEncodedIfChanged(name, data: firstData, in: folder)
+        await CacheWrites.drain()
+        #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber] as? NSNumber == inode)
+
+        let secondData = try CacheWrites.encoder.encode(["a": 1, "b": 3])
+        StateCache.saveEncodedIfChanged(name, data: secondData, in: folder)
+        await CacheWrites.drain()
+        #expect(StateCache.load(name, as: [String: Int].self, in: folder) == ["a": 1, "b": 3])
+    }
 }

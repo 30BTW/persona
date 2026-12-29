@@ -1,3 +1,4 @@
+import PersonaWire
 import SwiftUI
 import WebKit
 
@@ -144,7 +145,10 @@ nonisolated enum StorageUsage {
     }
 
     /// Removes the files of one kind. Folders stay (the loaders write into them without creating them again).
-    static func clear(_ kind: StorageKind) {
+    static func clear(_ kind: StorageKind) async {
+        if kind == .pageState {
+            await CacheWrites.drain()
+        }
         for url in ownCaches() {
             let name = url.lastPathComponent
             if name == bundleID {
@@ -159,6 +163,9 @@ nonisolated enum StorageUsage {
             for url in ownTemp() where url.lastPathComponent.hasPrefix("lark-") == (kind == .feishuMedia) {
                 remove(url)
             }
+        }
+        if kind == .pageState {
+            StateCacheMigration.resetBuffer()
         }
     }
 
@@ -343,7 +350,7 @@ struct StorageView: View {
                                           WKWebsiteDataTypeOfflineWebApplicationCache]
                 await WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast)
             }
-            await Task.detached(priority: .userInitiated) { StorageUsage.clear(kind) }.value
+            await Task.detached(priority: .userInitiated) { await StorageUsage.clear(kind) }.value
             forgetInMemory(kind)
         }
         clearing = nil
