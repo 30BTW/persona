@@ -644,7 +644,7 @@ func buildMarkdownExport(item bookmark, highlights []highlight, t *texts) markdo
 }
 
 func buildMarkdownExportWithToken(item bookmark, highlights []highlight, t *texts, token string) markdownExport {
-	title := strings.TrimSpace(cleanInlineText(redactSecretsMultiline(item.displayTitle(), token)))
+	title := strings.TrimSpace(redactSecrets(cleanInlineText(item.displayTitle()), token))
 	if title == "" {
 		title = t.bookmarks
 	}
@@ -660,7 +660,7 @@ func buildMarkdownExportWithToken(item bookmark, highlights []highlight, t *text
 		}
 	}
 	noteWritten := false
-	note := strings.TrimSpace(cleanMultilineText(redactSecretsMultiline(item.Note, token)))
+	note := strings.TrimSpace(redactSecretsMultiline(cleanMultilineText(item.Note), token))
 	if note != "" {
 		const prefix, suffix = "Note: ", "\n\n"
 		remainingBytes := maxMarkdownBytes - b.Len() - len(prefix) - len(suffix)
@@ -676,8 +676,8 @@ func buildMarkdownExportWithToken(item bookmark, highlights []highlight, t *text
 	}
 	var blocks []string
 	for _, h := range highlights {
-		content := strings.TrimSpace(cleanMultilineText(redactSecretsMultiline(h.Text, token)))
-		note := strings.TrimSpace(cleanInlineText(redactSecretsMultiline(h.Note, token)))
+		content := strings.TrimSpace(redactSecretsMultiline(cleanMultilineText(h.Text), token))
+		note := strings.TrimSpace(redactSecrets(cleanInlineText(h.Note), token))
 		if content == "" && note == "" {
 			continue
 		}
@@ -820,19 +820,19 @@ func detailViewWithToken(r *ext.UIRequest, st pageState, item bookmark, highligh
 		v.Sections = append(v.Sections, wire.Section{Title: t.markdownTitle, Items: mdItems})
 		used += len(mdItems)
 	}
-	if note := capComponents(textComponents(sanitizeMultilineText(redactSecretsMultiline(item.Note, token))), maxNoteItems); len(note) > 0 {
+	if note := capComponents(textComponents(redactSecretsMultiline(cleanMultilineText(sanitizeMultilineText(item.Note)), token)), maxNoteItems); len(note) > 0 {
 		used += len(note)
 		v.Sections = append(v.Sections, wire.Section{Title: t.note, Items: note})
 	}
-	if body := capComponents(textComponents(sanitizeMultilineText(redactSecretsMultiline(item.Content.Text, token))), maxTextItems); len(body) > 0 {
+	if body := capComponents(textComponents(redactSecretsMultiline(cleanMultilineText(sanitizeMultilineText(item.Content.Text)), token)), maxTextItems); len(body) > 0 {
 		used += len(body)
 		v.Sections = append(v.Sections, wire.Section{Title: t.text, Items: body})
 	}
 	section := wire.Section{Title: t.highlights}
 	highlightBudget := maxViewItems - used
 	for _, h := range own {
-		section.Items = append(section.Items, textComponents(sanitizeMultilineText(redactSecretsMultiline(h.Text, token)))...)
-		section.Items = append(section.Items, textComponents(sanitizeMultilineText(redactSecretsMultiline(h.Note, token)))...)
+		section.Items = append(section.Items, textComponents(redactSecretsMultiline(cleanMultilineText(sanitizeMultilineText(h.Text)), token))...)
+		section.Items = append(section.Items, textComponents(redactSecretsMultiline(cleanMultilineText(sanitizeMultilineText(h.Note)), token))...)
 		if len(section.Items) > highlightBudget {
 			break
 		}

@@ -742,3 +742,77 @@ func TestListTagDisplayRedactsSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestDetailAndMarkdownRedactSplitSecrets(t *testing.T) {
+	splitToken := "synthetic-\u200bkarakeep-key"
+	ctrlToken := "synthetic-\x07karakeep-key"
+	bidiToken := "synthetic-\u202ekarakeep-key"
+	item := bookmark{
+		ID:    "bm-split",
+		Title: "",
+		Note:  "Line one " + splitToken + "\nLine two https://user:\u200bpass@example.com/private\nLine three " + ctrlToken,
+		Content: bookmarkContent{
+			Type: "link",
+			URL:  "https://user:\u200bpass@example.com/private",
+			Text: "Body one " + splitToken + "\nBody two " + bidiToken + " https://user\x07:pass@example.com/body",
+		},
+	}
+	hs := []highlight{{
+		ID:         "h1",
+		BookmarkID: "bm-split",
+		Text:       "Quote " + bidiToken + "\nSecond " + splitToken + " https://user\x07:pass@example.com/x",
+		Note:       "Highlight note " + ctrlToken + " https://user:\u200bpass@example.com/y",
+	}}
+	f := newTaggedKarakeep(t, map[string]bookmarkPage{"": {Bookmarks: []bookmark{item}}})
+	f.setHighlights("bm-split", hs)
+	a := f.app()
+	v, err := a.page(t.Context(), uiRequest("en", 6), pageState{Mode: "detail", BookmarkID: "bm-split", DraftID: "d1", ShowMarkdown: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := wire.CheckView(v); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	viewText := string(raw)
+	for _, leak := range []string{testKey, "karakeep-key", "user:pass", "pass@example.com", "\u200b"} {
+		if strings.Contains(viewText, leak) {
+			t.Fatalf("detail view leaks %q: %s", leak, viewText)
+		}
+	}
+	for _, want := range []string{
+		"https://[REDACTED]@example.com/private",
+		"Line one [REDACTED]",
+		"Line three [REDACTED]",
+		"Body one [REDACTED]",
+		"Quote [REDACTED]",
+		"Highlight note [REDACTED] https://[REDACTED]@example.com/y",
+	} {
+		if !strings.Contains(viewText, want) {
+			t.Fatalf("detail view missing redacted %q: %s", want, viewText)
+		}
+	}
+	text, comp := markdownExportText(v)
+	if comp == nil {
+		t.Fatal("markdown export missing")
+	}
+	for _, leak := range []string{testKey, "karakeep-key", "user:pass", "pass@example.com", "\u200b"} {
+		if strings.Contains(text, leak) {
+			t.Fatalf("markdown export leaks %q:\n%s", leak, text)
+		}
+	}
+	for _, want := range []string{
+		"# https://[REDACTED]@example.com/private",
+		"Note: Line one [REDACTED]\nLine two https://[REDACTED]@example.com/private\nLine three [REDACTED]",
+		"> Quote [REDACTED]",
+		"> Second [REDACTED] https://[REDACTED]@example.com/x",
+		"Note: Highlight note [REDACTED] https://[REDACTED]@example.com/y",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("markdown export missing redacted %q:\n%s", want, text)
+		}
+	}
+}
