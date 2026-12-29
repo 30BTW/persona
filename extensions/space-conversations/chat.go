@@ -116,6 +116,12 @@ func (a *App) chatAction(ctx context.Context, r *ext.UIRequest) (*wire.ActionRes
 	case chatRefreshID:
 		return &wire.ActionResult{View: chatView(ctx, c, &a.cache, epoch, envOf(r), r.State, "")}, nil
 	case chatSendID:
+		if explicitSlug := strings.TrimSpace(r.Values["slug"]); explicitSlug != "" && explicitSlug != st.Slug {
+			return notice(clipRunes(fmt.Sprintf("当前对话所属空间已变化（按钮指向「%s」，页面在「%s」），未发送消息，请刷新确认后再试", explicitSlug, st.Slug), wire.StringMost))
+		}
+		if explicitSID := strings.TrimSpace(r.Values["sid"]); explicitSID != "" && explicitSID != st.Session {
+			return notice("当前对话状态已变化，未发送消息，请刷新确认后再试")
+		}
 		text := strings.TrimSpace(r.Values["text"])
 		switch {
 		case text == "":
@@ -214,7 +220,10 @@ func chatView(ctx context.Context, c *Client, cache *pageCache, epoch uint64, e 
 		wire.Section{Title: fmt.Sprintf("最近 %d 条消息", shown), Items: words},
 		wire.Section{Items: []wire.Component{
 			{Type: wire.ComponentField, Name: "text", Label: "回复", Kind: wire.FieldKindMultiline, Placeholder: "写下要发给这段对话的消息"},
-			{Type: wire.ComponentButton, Title: "发送", Action: &wire.Action{ID: chatSendID, Submit: true}},
+			{Type: wire.ComponentButton, Title: "发送", Action: &wire.Action{ID: chatSendID, Submit: true, Values: map[string]string{
+				"slug": clipRunes(st.Slug, wire.StringMost),
+				"sid":  clipRunes(st.Session, wire.StringMost),
+			}}},
 			button(chatRefreshID, "刷新", nil),
 		}},
 	)

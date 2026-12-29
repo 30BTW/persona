@@ -24,11 +24,21 @@ type Track struct {
 	Icon              string   `json:"icon"`
 	Description       string   `json:"description"`
 	DefaultCategories []string `json:"default_categories"`
+	Template          string   `json:"template,omitempty"`
 	Archived          bool     `json:"archived"`
 	Builtin           bool     `json:"builtin"`
 	Revision          int64    `json:"revision"`
 	Config            struct {
-		Sidebar struct {
+		Domain            string   `json:"domain,omitempty"`
+		Projects          []string `json:"projects,omitempty"`
+		SpacePrivacy      bool     `json:"space_privacy,omitempty"`
+		Template          string   `json:"template,omitempty"`
+		UserInstructions  string   `json:"user_instructions,omitempty"`
+		Context           string   `json:"context,omitempty"`
+		DefaultCategories []string `json:"default_categories,omitempty"`
+		TagFocus          []string `json:"tag_focus,omitempty"`
+		Assembly          string   `json:"assembly,omitempty"`
+		Sidebar           struct {
 			Group string `json:"group"`
 			Icon  string `json:"icon"`
 		} `json:"sidebar"`
@@ -47,9 +57,11 @@ type Conversation struct {
 }
 
 type SpaceMD struct {
-	Content string `json:"content"`
-	Digest  string `json:"digest"`
-	State   string `json:"state"`
+	Revision    int64  `json:"revision,omitempty"`
+	Provisional bool   `json:"provisional,omitempty"`
+	Content     string `json:"content"`
+	Digest      string `json:"digest"`
+	State       string `json:"state"`
 }
 
 // TrackLaunchers is GET /api/v1/assistant/tracks/launchers's answer.
@@ -127,6 +139,12 @@ func spaceAccessDenied(err error) bool {
 func spaceMDGone(err error) bool {
 	var he *HTTPError
 	return errors.As(err, &he) && (he.Status == http.StatusNotFound || he.Status == http.StatusForbidden)
+}
+
+// spaceMDConflict reports a Hub 409 conflict on /tracks/{slug}/space-md (stale base digest/revision or provisional doc).
+func spaceMDConflict(err error) bool {
+	var he *HTTPError
+	return errors.As(err, &he) && he.Status == http.StatusConflict
 }
 
 // missingRoute reports whether err is a hub that does not have the route: the hub refuses an extension's call to a
@@ -339,8 +357,18 @@ func (c *Client) SpaceMD(ctx context.Context, slug string) (SpaceMD, error) {
 }
 
 func (c *Client) PutSpaceMD(ctx context.Context, slug, content, digest string) (SpaceMD, error) {
+	return c.PutSpaceMDWithRevision(ctx, slug, content, digest, 0)
+}
+
+// PutSpaceMDWithRevision writes SPACE.md with optimistic concurrency fencing. BaseRevision is sent only
+// when positive (a revision read from the same Hub), preserving wire compatibility with older Hubs.
+func (c *Client) PutSpaceMDWithRevision(ctx context.Context, slug, content, digest string, baseRevision int64) (SpaceMD, error) {
 	var out SpaceMD
-	err := c.call(ctx, http.MethodPut, "/api/v1/assistant/tracks/"+url.PathEscape(slug)+"/space-md", map[string]string{"content": content, "base_digest": digest}, &out)
+	body := map[string]any{"content": content, "base_digest": digest}
+	if baseRevision > 0 {
+		body["base_revision"] = baseRevision
+	}
+	err := c.call(ctx, http.MethodPut, "/api/v1/assistant/tracks/"+url.PathEscape(slug)+"/space-md", body, &out)
 	return out, err
 }
 
