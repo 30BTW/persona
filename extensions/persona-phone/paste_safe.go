@@ -168,6 +168,13 @@ func pastePreflight(proof string, dev deviceEntry, obs screenObserveResponse, pa
 	if pasteElementSensitive(el) {
 		return "Action paste blocked: password, PIN, verification-code and CAPTCHA fields never accept paste. Use fill_verification_code only for an OTP field, otherwise hand_to_user."
 	}
+	if !el.Focused {
+		for _, other := range obs.Elements {
+			if other.Focused && pasteElementSensitive(other) {
+				return "Action paste blocked: a sensitive password, PIN, verification-code or CAPTCHA field currently has focus. Focus the intended non-sensitive input first, re-observe, then retry paste, or call hand_to_user."
+			}
+		}
+	}
 	return ""
 }
 

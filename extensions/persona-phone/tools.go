@@ -1026,6 +1026,11 @@ func formatScreenshotCapture(dev deviceEntry, obs screenObserveResponse, dataDir
 	b.WriteString(formatDeviceHeader(dev))
 	fmt.Fprintf(&b, "Display: id=%d | virtual=%t | size=%dx%d | top_package=%s | password_field=%t\n",
 		obs.DisplayID, obs.UsingVirtualDisplay, obs.Width, obs.Height, firstNonEmpty(obs.TopPackage, "(unknown)"), obs.HasPasswordField)
+	if obs.HasPasswordField {
+		b.WriteString("Screenshot: none. " + noScreenshotNote("password_field_visible") + "\n")
+		writeVisibleTextSample(&b, obs.VisibleTexts)
+		return b.String(), nil
+	}
 	if obs.Screenshot == nil || strings.TrimSpace(obs.Screenshot.DataBase64) == "" {
 		b.WriteString("Screenshot: none. " + noScreenshotNote(obs.ScreenshotOmittedReason) + "\n")
 		writeVisibleTextSample(&b, obs.VisibleTexts)
@@ -1156,13 +1161,25 @@ func analyzeScreenshotLuma(data []byte) (nonBlackPct float64, avgLuma float64, o
 
 func pruneOldScreenshots(dir string, keep int) {
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) <= keep {
+	if err != nil {
 		return
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		return entries[i].Name() > entries[j].Name()
+	// Exclude dotfiles (including in-flight .shot-* atomic temp files) so
+	// concurrent captures never delete each other's temporary files.
+	visible := make([]os.DirEntry, 0, len(entries))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		visible = append(visible, e)
+	}
+	if len(visible) <= keep {
+		return
+	}
+	sort.Slice(visible, func(i, j int) bool {
+		return visible[i].Name() > visible[j].Name()
 	})
-	for _, e := range entries[keep:] {
+	for _, e := range visible[keep:] {
 		if !e.IsDir() {
 			_ = os.Remove(filepath.Join(dir, e.Name()))
 		}

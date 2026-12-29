@@ -246,6 +246,9 @@ func (s *writeStore) write() error {
 	if err != nil {
 		return err
 	}
+	if int64(len(data)) > maxWriteReceiptsBytes {
+		return fmt.Errorf("%w: Persona Phone write receipt history exceeds %d byte storage limit", errFileTooLarge, maxWriteReceiptsBytes)
+	}
 	f, err := os.CreateTemp(filepath.Dir(s.path), ".receipts-*")
 	if err != nil {
 		return err

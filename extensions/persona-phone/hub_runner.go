@@ -219,6 +219,7 @@ type hubQueuedSteer struct {
 
 type hubManagedTask struct {
 	mu                    sync.Mutex
+	sessionMu             sync.Mutex
 	deviceID              string
 	deviceName            string
 	deviceModel           string
@@ -241,6 +242,7 @@ type hubManagedTask struct {
 	pendingSteer          []hubQueuedSteer
 	answerCh              chan string
 	cancelFn              context.CancelFunc
+	cancelDone            chan struct{}
 	activeCallID          string
 	startedOnPhone        bool
 	skipFinalSession      bool
@@ -287,6 +289,26 @@ func (mt *hubManagedTask) setActiveCallID(callID string) {
 	mt.mu.Lock()
 	mt.activeCallID = callID
 	mt.mu.Unlock()
+}
+
+// sendSession serializes phone session RPCs for a single task and prevents
+// non-terminal session updates from racing with or arriving after a terminal
+// cancel session. Lock order is always sessionMu -> mu.
+func (mt *hubManagedTask) sendSession(ctx context.Context, req screenSessionRequest) (screenSessionResponse, error) {
+	if mt.bridge == nil {
+		return screenSessionResponse{}, errUnavailable
+	}
+	mt.sessionMu.Lock()
+	defer mt.sessionMu.Unlock()
+	if !isTerminalStatus(req.Status) {
+		mt.mu.Lock()
+		term := isTerminalStatus(mt.task.Status)
+		mt.mu.Unlock()
+		if term || ctx.Err() != nil {
+			return screenSessionResponse{}, errCancelled
+		}
+	}
+	return mt.bridge.Session(ctx, mt.deviceID, req)
 }
 
 func cloneRemoteTask(src remoteTask) remoteTask {
@@ -622,7 +644,7 @@ func (r *hubRunner) startWithOriginAndMaxStepsWithProof(
 	onDeviceError func(string, error),
 ) (remoteTask, error) {
 	if hub == nil || bridge == nil {
-		return remoteTask{}, errors.New("Persona Hub bridge is unavailable; ensure models and device.relay:phone_control permissions are granted")
+		return remoteTask{}, asPreWriteErr(errors.New("Persona Hub bridge is unavailable; ensure models and device.relay:phone_control permissions are granted"))
 	}
 
 	sig := fmt.Sprintf("%s\x00%s\x00%d\x00%s\x00%s", goal, conversationID, maxStepsOverride, clipboardProof, clipboardNonce)
@@ -662,7 +684,7 @@ func (r *hubRunner) startWithOriginAndMaxStepsWithProof(
 	}
 	if err := parentCtx.Err(); err != nil {
 		r.mu.Unlock()
-		return remoteTask{}, err
+		return remoteTask{}, asPreWriteErr(err)
 	}
 
 	taskID := requestID
@@ -871,6 +893,10 @@ func (r *hubRunner) wait(ctx context.Context, deviceID, taskID string, timeoutS 
 			terminal := isTerminalStatus(cur.Status)
 			if terminal {
 				mt.ackTerminalReadLocked(readerConversationID)
+			} else if changed {
+				// Release originWaiters before unlocking mt.mu so a concurrent
+				// finishFailed cannot observe originWaiters > 0 and drop its wake.
+				releaseOrigin()
 			}
 			mt.mu.Unlock()
 			if changed || terminal {
@@ -884,6 +910,10 @@ func (r *hubRunner) wait(ctx context.Context, deviceID, taskID string, timeoutS 
 			terminal := isTerminalStatus(cur.Status)
 			if terminal {
 				mt.ackTerminalReadLocked(readerConversationID)
+			} else {
+				// Release originWaiters under mt.mu before returning a non-terminal
+				// snapshot so concurrent terminal failures still wake the origin.
+				releaseOrigin()
 			}
 			changed := cur.Status != initial.Status
 			mt.mu.Unlock()
@@ -967,10 +997,11 @@ func (r *hubRunner) cancel(deviceID, taskID string) (cancelResponse, bool, error
 		return cancelResponse{}, false, nil
 	}
 	mt.mu.Lock()
+	canonTaskID := mt.task.TaskID
 	if isTerminalStatus(mt.task.Status) {
 		st := mt.task.Status
 		mt.mu.Unlock()
-		return cancelResponse{TaskID: taskID, Accepted: false, Status: st}, true, nil
+		return cancelResponse{TaskID: canonTaskID, Accepted: false, Status: st}, true, nil
 	}
 	cancelFn := mt.cancelFn
 	activeCallID := mt.activeCallID
@@ -978,6 +1009,14 @@ func (r *hubRunner) cancel(deviceID, taskID string) (cancelResponse, bool, error
 	bridge := mt.bridge
 	devID := mt.deviceID
 	curStep := stepVal(mt.task.Step)
+	var cancelDone chan struct{}
+	if bridge != nil && startedOnPhone {
+		// Prevent runLoop's final-session defer from sending a duplicate cancel
+		// session and block device semaphore release until cancel teardown finishes.
+		mt.skipFinalSession = true
+		cancelDone = make(chan struct{})
+		mt.cancelDone = cancelDone
+	}
 	mt.task.Status = "cancelled"
 	mt.task.Reason = mt.text().cancelledRemotely
 	mt.task.Answerable = false
@@ -985,6 +1024,9 @@ func (r *hubRunner) cancel(deviceID, taskID string) (cancelResponse, bool, error
 	mt.addEventLocked(curStep, "cancelled", "Cancelled remotely")
 	mt.signalLocked()
 	mt.mu.Unlock()
+	if cancelDone != nil {
+		defer close(cancelDone)
+	}
 
 	if cancelFn != nil {
 		cancelFn()
@@ -995,14 +1037,16 @@ func (r *hubRunner) cancel(deviceID, taskID string) (cancelResponse, bool, error
 		if activeCallID != "" {
 			_ = bridge.Cancel(bgCtx, devID, activeCallID, "caller_cancelled")
 		}
+		mt.sessionMu.Lock()
 		_, _ = bridge.Session(bgCtx, devID, screenSessionRequest{
-			TaskID:  taskID,
+			TaskID:  canonTaskID,
 			Status:  "cancelled",
 			Step:    curStep,
 			Summary: mt.text().cancelledRemotelySummary,
 		})
+		mt.sessionMu.Unlock()
 	}
-	return cancelResponse{TaskID: taskID, Accepted: true}, true, nil
+	return cancelResponse{TaskID: canonTaskID, Accepted: true}, true, nil
 }
 
 func (r *hubRunner) export(deviceID, taskOrRunID, readerConversationID string) (exportRecord, bool, error) {
@@ -1197,13 +1241,24 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 		}
 	}
 	defer func() { <-sem }()
+	defer func() {
+		mt.mu.Lock()
+		mt.startedOnPhone = false
+		ch := mt.cancelDone
+		mt.mu.Unlock()
+		if ch != nil {
+			<-ch
+		}
+	}()
 
-	if ctx.Err() != nil {
+	mt.sessionMu.Lock()
+	mt.mu.Lock()
+	if ctx.Err() != nil || isTerminalStatus(mt.task.Status) {
+		mt.mu.Unlock()
+		mt.sessionMu.Unlock()
 		r.finishCancelled(mt, 0, mt.text().cancelled)
 		return
 	}
-
-	mt.mu.Lock()
 	mt.startedOnPhone = true
 	mt.mu.Unlock()
 
@@ -1215,6 +1270,7 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 		Summary:    mt.text().connected,
 		ClearFlags: true,
 	})
+	mt.sessionMu.Unlock()
 	r.reportDeviceErr(mt, initErr)
 	if initErr != nil {
 		if ctx.Err() != nil {
@@ -1243,7 +1299,7 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 		}
 		syncCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_, _ = bridge.Session(syncCtx, dev.id, screenSessionRequest{
+		_, _ = mt.sendSession(syncCtx, screenSessionRequest{
 			TaskID:  mt.task.TaskID,
 			Status:  finalStatus,
 			Step:    finalStep,
@@ -1926,7 +1982,7 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 			mt.task.Answerable = true
 			mt.signalLocked()
 			mt.mu.Unlock()
-			_, _ = bridge.Session(ctx, dev.id, screenSessionRequest{
+			_, _ = mt.sendSession(ctx, screenSessionRequest{
 				TaskID:  mt.task.TaskID,
 				Status:  "waiting_for_answer",
 				Step:    step,
@@ -1961,7 +2017,7 @@ func (r *hubRunner) runLoop(ctx context.Context, mt *hubManagedTask, dev deviceE
 						}
 						continue
 					}
-					if ds.OverlayControl != nil && ds.OverlayControl.StopRequested {
+					if ds.OverlayControl != nil && (ds.OverlayControl.StopRequested || ds.OverlayControl.UserCancelled) {
 						answerPoll.Stop()
 						r.finishCancelled(mt, step, mt.text().stoppedFromOverlay)
 						return
@@ -2503,7 +2559,7 @@ func (r *hubRunner) waitPhoneResume(
 		t.Answerable = false
 	})
 
-	_, _ = bridge.Session(ctx, dev.id, req)
+	_, _ = mt.sendSession(ctx, req)
 
 	pollInterval := r.overlayPollMs
 	if pollInterval <= 0 {
@@ -2533,7 +2589,7 @@ func (r *hubRunner) waitPhoneResume(
 			mt.addEventLocked(step, "handover_timeout", fmt.Sprintf("Handover timed out after %ds waiting on phone", timeoutS))
 			mt.mu.Unlock()
 			tctx, tcancel := context.WithTimeout(context.Background(), 3*time.Second)
-			_, _ = bridge.Session(tctx, dev.id, screenSessionRequest{
+			_, _ = mt.sendSession(tctx, screenSessionRequest{
 				TaskID:  mt.task.TaskID,
 				Status:  "failed",
 				Step:    step,
@@ -2550,7 +2606,7 @@ func (r *hubRunner) waitPhoneResume(
 				})
 			}
 			// Poll overlay_control without overwriting phone-side step or status.
-			res, err := bridge.Session(ctx, dev.id, screenSessionRequest{
+			res, err := mt.sendSession(ctx, screenSessionRequest{
 				TaskID: mt.task.TaskID,
 			})
 			if err != nil {
@@ -2582,7 +2638,7 @@ func (r *hubRunner) waitPhoneResume(
 				})
 			}
 			if status == "paused" && !ctrl.Paused {
-				_, _ = bridge.Session(ctx, dev.id, screenSessionRequest{
+				_, _ = mt.sendSession(ctx, screenSessionRequest{
 					TaskID:     mt.task.TaskID,
 					Status:     "running",
 					Step:       step,
@@ -2597,7 +2653,7 @@ func (r *hubRunner) waitPhoneResume(
 					t.HandoverPhase = ""
 					t.HandoverMode = ""
 				})
-				_, _ = bridge.Session(ctx, dev.id, screenSessionRequest{
+				_, _ = mt.sendSession(ctx, screenSessionRequest{
 					TaskID:     mt.task.TaskID,
 					Status:     "running",
 					Step:       step,
@@ -2683,11 +2739,8 @@ func (r *hubRunner) maybeNotifyHandback(mt *hubManagedTask, step int) {
 	if mt == nil || mt.hub == nil || mt.originConversationID == "" {
 		return
 	}
-	if mt.originWaiters.Load() > 0 {
-		return
-	}
 	mt.mu.Lock()
-	if isTerminalStatus(mt.task.Status) {
+	if mt.originWaiters.Load() > 0 || isTerminalStatus(mt.task.Status) {
 		mt.mu.Unlock()
 		return
 	}
@@ -3147,7 +3200,7 @@ func directTextAllowed(plan hubPlannedAction, obs screenObserveResponse) bool {
 	// The legacy relay truncates its element list at 100, hiding possible fallback targets.
 	return len(obs.Elements) < 100 && obs.ImeVisible != nil && *obs.ImeVisible && !obs.HasPasswordField &&
 		!reLikelyOTPOnly.MatchString(strings.TrimSpace(plan.Text)) &&
-		!slices.ContainsFunc(obs.Elements, func(el screenElement) bool { return el.Editable || el.Secret })
+		!slices.ContainsFunc(obs.Elements, func(el screenElement) bool { return el.Editable || pasteElementSensitive(el) })
 }
 
 func normalizePlannedAction(planned hubPlannedAction, obs screenObserveResponse) (string, map[string]any) {

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +106,9 @@ func (s *prefsStore) writeLocked(p phonePrefs) error {
 	data, err := json.Marshal(p)
 	if err != nil {
 		return err
+	}
+	if int64(len(data)) > maxPrefsFileBytes {
+		return fmt.Errorf("%w: Persona Phone preferences exceed %d byte storage limit", errFileTooLarge, maxPrefsFileBytes)
 	}
 	f, err := os.CreateTemp(filepath.Dir(s.path), ".prefs-*")
 	if err != nil {
