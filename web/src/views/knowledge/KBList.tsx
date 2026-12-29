@@ -1,8 +1,10 @@
 // The knowledge list: search, the six kinds as chips with a tag filter, the kind's entries grouped the way the app
 // groups them (docs/assistant/knowledge.md "Pages"), and search results merged by entry.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { api, ApiError, enc, isAbort } from "../../lib/api";
+import { api, ApiError, credentialOwner, enc, getToken, isAbort, subscribeCredentialOwner } from "../../lib/api";
+import { defaultManager, stampedHeaders, useChosenManager, useConfirmedDefault } from "../../lib/manager-choice";
+import { currentRoster, setRoster, unsupported, type ManagerList } from "../../lib/managers";
 import { plainErrorText } from "./plain-error";
 import { ago } from "../../lib/format";
 import {
@@ -27,13 +29,13 @@ import { onHubEvent } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { useFixedPlacements } from "../../lib/ui-placements-fixed";
 import { NARROW, useMedia } from "../../lib/viewport";
-import { Button, Collapse, cx, Dialog, EASE, IconButton, Loading, Menu, Spinner, toast } from "../../ui/atoms";
+import { Button, Collapse, cx, Dialog, EASE, IconButton, Loading, Menu, Spinner, toast, type ToastAction } from "../../ui/atoms";
 import { contextMenuProps } from "../../ui/context-menu";
 import type { MenuAt } from "../../ui/menu-model";
 import { Icon } from "../../ui/icons";
 import { BrandMark } from "../../ui/BrandMark";
 import { connectorBrand } from "../../lib/connectors";
-import { currentKBScope, lists, listKey, remember, searches, searchKey } from "./cache";
+import { knowledgeCacheScope, lists, listKey, onProjectCacheChange, remember, searches, searchKey, updateProjectCache } from "./cache";
 import { mergeMeetingLists } from "./meetings";
 import {
   canDeleteRecordingEntry,
@@ -54,15 +56,7 @@ import { t } from "../../i18n";
 /** Rows drawn at once in a section; more on "Show more" (people run to thousands). */
 const PAGE = 150;
 
-export function ListPane({
-  kind,
-  selected,
-  detailOpen,
-  reloadKey,
-  onToggleSidebar,
-  onOpen,
-  onFirst,
-}: {
+interface ListPaneProps {
   kind: KBKind;
   selected?: { kind: string; id: string };
   detailOpen: boolean;
@@ -72,12 +66,42 @@ export function ListPane({
   /** The first entry this list shows, so the page can draw it beside the list while the address names no entry. The
    *  list's kind can differ from the entry's (recordings under meetings). */
   onFirst?: (first: { listKind: KBKind; entry: KBEntry } | undefined) => void;
-}) {
+}
+
+/** Every authenticated read either names the cache's assistant or verifies the legacy unstamped endpoint. */
+async function readKnowledge<T>(path: string, scope: string, signal: AbortSignal, current: () => boolean): Promise<T> {
+  const headers = stampedHeaders(scope || undefined);
+  const abort = () => new DOMException("Knowledge scope changed", "AbortError");
+  if (!current()) throw abort();
+  if (!headers && getToken()) {
+    try {
+      const roster = await api<ManagerList>("/managers", { signal, skipManagerSelection: true });
+      if (!current()) throw abort();
+      if (!roster?.default) throw new Error(t("lib-api.knowledge_unavailable"));
+      // The next render will read under the confirmed assistant, never into the unscoped bucket.
+      setRoster({ default: roster.default, managers: roster.managers ?? [] });
+      throw abort();
+    } catch (err) {
+      if (!unsupported(err)) throw err;
+    }
+    if (!current()) throw abort();
+  }
+  return api<T>(path, { signal, headers, skipManagerSelection: true });
+}
+
+export function ListPane({ kind, selected, detailOpen, reloadKey, onToggleSidebar, onOpen, onFirst }: ListPaneProps) {
+  const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
+  const picked = useChosenManager();
+  const fallback = useConfirmedDefault();
+  const cacheScope = picked ?? fallback ?? "";
+  const scope = picked ?? "";
+  const context = `${owner}|${cacheScope}`;
+  const [displayContext, setDisplayContext] = useState(context);
   const [tags, setTags] = useState<Partial<Record<KBKind, string>>>({});
   const tag = tags[kind];
   const pilot = useProjectWorkspace() && kind === "projects";
   // Recordings are existing knowledge data: the Meetings list and search keep them when the recording module is off.
-  const key = listKey(kind, tag);
+  const key = listKey(kind, tag, cacheScope);
   const [list, setList] = useState<KBList | undefined>(() => lists.get(key));
   const markedReady = useRef(false);
   useEffect(() => {
@@ -90,24 +114,28 @@ export function ListPane({
   const [retry, setRetry] = useState(0);
   const [activeRecordingIds, setActiveRecordingIds] = useState<ReadonlySet<string>>(() => new Set());
   const deleteVersion = useRecordingDeleteVersion();
-  const scope = currentKBScope();
+  const projectRevision = useRef(0);
 
   useEffect(() => {
     setList(lists.get(key));
     setError("");
     const ac = new AbortController();
-    const read = (k: string) => api<KBList>(`/kb/${k}${tag ? `?tag=${enc(tag)}` : ""}`, { signal: ac.signal });
+    const revision = projectRevision.current;
+    const current = () => !ac.signal.aborted && owner === credentialOwner() && cacheScope === knowledgeCacheScope()
+      && (kind !== "projects" || revision === projectRevision.current);
+    const read = (k: string) => readKnowledge<KBList>(`/kb/${k}${tag ? `?tag=${enc(tag)}` : ""}`, cacheScope, ac.signal, current);
     // Meetings are one list with the recordings (#8871): both are read, and either failing fails the page.
     (kind === "meetings" ? Promise.all([read("meetings"), read("recordings")]).then(([m, r]) => mergeMeetingLists(m, r)) : read(kind))
       .then((l) => {
+        if (!current()) return;
         const v = { items: l.items ?? [], tags: l.tags ?? [] };
         lists.set(key, v);
-        remember(v.items);
+        remember(v.items, cacheScope);
         setList(v);
       })
-      .catch((e) => !isAbort(e) && setError(plainErrorText(e)));
+      .catch((e) => current() && !isAbort(e) && setError(plainErrorText(e)));
     return () => ac.abort();
-  }, [key, kind, tag, reloadKey, retry]);
+  }, [cacheScope, key, kind, owner, tag, reloadKey, retry]);
 
   // ── search ──
   const placed = useFixedPlacements(knowledgeToolbarPlacementBinding);
@@ -134,27 +162,31 @@ export function ListPane({
     }
     // A cached search paints at once and is still asked again (the hub may have learned new entries since), like the
     // lists above; a failed refresh keeps the cached results without an error.
-    const sk = searchKey(q);
+    const sk = searchKey(q, cacheScope);
     const cached = searches.get(sk);
     if (cached) setFound({ q, results: cached });
     setSearching(!cached);
     const ac = new AbortController();
+    const revision = projectRevision.current;
+    const current = () => !ac.signal.aborted && owner === credentialOwner() && cacheScope === knowledgeCacheScope()
+      && revision === projectRevision.current;
     const timer = setTimeout(() => {
-      api<{ results: KBResult[] | null }>(`/kb-search?q=${enc(q)}&results=1`, { signal: ac.signal })
+      readKnowledge<{ results: KBResult[] | null }>(`/kb-search?q=${enc(q)}&results=1`, cacheScope, ac.signal, current)
         .then((r) => {
+          if (!current()) return;
           const results = r.results ?? [];
           searches.set(sk, results);
-          remember(results.map((x) => x.entry));
+          remember(results.map((x) => x.entry), cacheScope);
           setFound({ q, results });
         })
-        .catch((e) => !isAbort(e) && !cached && setSearchError(plainErrorText(e)))
-        .finally(() => !ac.signal.aborted && setSearching(false));
+        .catch((e) => current() && !isAbort(e) && !cached && setSearchError(plainErrorText(e)))
+        .finally(() => current() && setSearching(false));
     }, 300); // typing
     return () => {
       clearTimeout(timer);
       ac.abort();
     };
-  }, [q, reloadKey, searchRetry]);
+  }, [cacheScope, owner, q, reloadKey, searchRetry]);
 
   // A read that failed while the hub was away is read again once it is back (its hello), as Retry would, so the page
   // does not stay on the error. Reads that went through are not repeated on a hello.
@@ -246,38 +278,113 @@ export function ListPane({
 
   // ── deleting a project (soft, with Undo: docs/assistant/knowledge.md "Deleting a project") ──
   const [rowMenu, setRowMenu] = useState<{ e: KBEntry; at: MenuAt } | null>(null);
-  const [confirm, setConfirm] = useState<KBEntry | null>(null);
-  const [deleting, setDeleting] = useState(false);
-  const deleteProject = async (e: KBEntry) => {
-    if (deleting) return;
-    setDeleting(true);
+  const [confirm, setConfirm] = useState<{ entry: KBEntry; id: symbol; pending: boolean } | null>(null);
+  // Reset the pane before painting a different credential or assistant, including a new default roster entry.
+  if (displayContext !== context) {
+    setDisplayContext(context);
+    setTags({});
+    setList(lists.get(listKey(kind, undefined, cacheScope)));
+    setError("");
+    setActiveRecordingIds(new Set());
+    setQuery("");
+    setFound(null);
+    setSearching(false);
+    setSearchError("");
+    setOpen(new Set());
+    setLimits({});
+    setRowMenu(null);
+    setConfirm(null);
+  }
+  const confirmationId = confirm?.id;
+  const view = useRef<{ selected: typeof selected; confirmationId: typeof confirmationId } | null>(null);
+  useLayoutEffect(() => {
+    view.current = { selected, confirmationId };
+    return () => { view.current = null; };
+  }, [selected, confirmationId]);
+  useLayoutEffect(() => onProjectCacheChange((targetScope, deleted) => {
+    if (targetScope !== cacheScope || owner !== credentialOwner() || cacheScope !== knowledgeCacheScope()) return;
+    projectRevision.current++;
+    if (kind === "projects") {
+      if (deleted !== undefined) setList((l) => l && { ...l, items: (l.items ?? []).filter((e) => e.id !== deleted) });
+      setRetry((x) => x + 1);
+    }
+    if (deleted === undefined) setFound(null);
+    else setFound((f) => f && { ...f, results: f.results.filter(({ entry }) => entry.kind !== "projects" || entry.id !== deleted) });
+    setSearchRetry((x) => x + 1);
+  }), [cacheScope, kind, owner]);
+
+  const deleteProject = async ({ entry: e, id, pending }: NonNullable<typeof confirm>) => {
+    const token = getToken();
+    const sameCredential = () => owner === credentialOwner();
+    if (pending || !token || !sameCredential() || cacheScope !== knowledgeCacheScope()) return;
+    const fallback = defaultManager();
+    // A known default is still an assistant, even when the cached roster has just one member.
+    const headers = stampedHeaders(cacheScope || undefined);
+    const managerName = currentRoster()?.managers.find((m) => m.id === cacheScope)?.name || cacheScope;
+    const current = () => sameCredential() && (headers !== undefined || fallback === defaultManager());
+    const auth = { token, tokenOwner: owner, headers, skipManagerSelection: true, isAuthContextCurrent: current };
+    const viewCurrent = () => view.current !== null && cacheScope === knowledgeCacheScope() && current();
+    setConfirm((dialog) => dialog?.id === id ? { ...dialog, pending: true } : dialog);
     let trash: { id: string };
     try {
-      trash = await api<{ id: string }>(`/kb/projects/${enc(e.id)}`, { method: "DELETE" });
+      if (!headers) {
+        // No roster in memory can mean a cold or failed read. Only the legacy endpoint's 404 permits an unstamped write.
+        try {
+          const roster = await api<ManagerList>("/managers", auth);
+          if (viewCurrent() && view.current?.confirmationId === id) {
+            if (!roster?.default) throw new Error(t("lib-api.knowledge_unavailable"));
+            setRoster({ default: roster.default, managers: roster.managers ?? [] });
+            // The earlier unscoped row is not evidence about the now-known assistant. Ask the user to reopen it.
+            toast(t("knowledge-kblist.delete_failed", { error: t("knowledge-confirmedfacts.entry_changed") }), "error");
+          }
+          return;
+        } catch (err) {
+          if (!unsupported(err)) throw err;
+        }
+        if (!viewCurrent() || view.current?.confirmationId !== id) return;
+      }
+      trash = await api<{ id: string }>(`/kb/projects/${enc(e.id)}`, { ...auth, method: "DELETE" });
     } catch (err) {
-      toast(t("knowledge-kblist.delete_failed", { error: plainErrorText(err) }), "error");
-      return;
-    } finally {
-      setDeleting(false);
-    }
-    setConfirm(null);
-    // Gone on the hub: drop it from every cached projects list now rather than after a reload.
-    for (const [k, v] of lists) if (k.includes("|projects|")) lists.set(k, { ...v, items: (v.items ?? []).filter((x) => x.id !== e.id) });
-    searches.clear();
-    setList((l) => l && { ...l, items: (l.items ?? []).filter((x) => !(x.kind === e.kind && x.id === e.id)) });
-    if (isSel(e)) navigate({ name: "kb", kind: "projects" });
-    toast(t("knowledge-kblist.deleted", { name: e.name }), "ok", { label: t("knowledge-kblist.undo"), run: () => void restoreProject(e, trash.id) });
-  };
-  const restoreProject = async (e: KBEntry, trashId: string) => {
-    try {
-      await api(`/kb-trash/${enc(trashId)}/restore`, { method: "POST" });
-    } catch (err) {
-      toast(err instanceof ApiError && err.status === 409 ? t("knowledge-kblist.restore_conflict", { name: e.name }) : t("knowledge-kblist.restore_failed", { error: plainErrorText(err) }), "error");
+      if (viewCurrent()) {
+        setConfirm((dialog) => dialog?.id === id ? { ...dialog, pending: false } : dialog);
+        toast(t("knowledge-kblist.delete_failed", { error: plainErrorText(err) }), "error");
+      }
       return;
     }
-    searches.clear();
-    setRetry((x) => x + 1);
-    toast(t("knowledge-kblist.restored", { name: e.name }), "ok");
+    if (!current()) return;
+    updateProjectCache(cacheScope, e.id);
+    if (viewCurrent()) {
+      setConfirm((dialog) => dialog?.id === id ? null : dialog);
+      const active = view.current;
+      if (active?.confirmationId === id && active.selected?.kind === e.kind && active.selected.id === e.id) {
+        navigate({ name: "kb", kind: "projects" });
+      }
+    }
+    const scopedToast = (text: string, tone: "ok" | "error", action?: ToastAction) => {
+      if (!sameCredential()) return;
+      let unsubscribe: (() => void) | undefined;
+      const dismiss = toast(text, tone, action, () => unsubscribe?.());
+      if (!dismiss) return;
+      unsubscribe = subscribeCredentialOwner(() => { if (!sameCredential()) dismiss(); });
+      if (!sameCredential()) dismiss();
+    };
+    const report = (text: string, tone: "ok" | "error") => scopedToast(managerName ? `${managerName}: ${text}` : text, tone);
+    let used = false;
+    const restore = async () => {
+      if (used || !current()) return;
+      used = true;
+      try {
+        await api(`/kb-trash/${enc(trash.id)}/restore`, { ...auth, method: "POST" });
+      } catch (err) {
+        report(err instanceof ApiError && err.status === 409 ? t("knowledge-kblist.restore_conflict", { name: e.name }) : t("knowledge-kblist.restore_failed", { error: plainErrorText(err) }), "error");
+        return;
+      }
+      if (current()) updateProjectCache(cacheScope);
+      report(t("knowledge-kblist.restored", { name: e.name }), "ok");
+    };
+    scopedToast(t("knowledge-kblist.deleted", { name: e.name }), "ok", {
+      label: t("knowledge-kblist.undo"), run: () => void restore(),
+    });
   };
   const deleteRecording = (e: KBEntry) => {
     setConfirm(null);
@@ -430,16 +537,16 @@ export function ListPane({
           anchor={rowMenu.at.anchor ?? null}
           point={rowMenu.at.point}
           onClose={() => setRowMenu(null)}
-          items={[{ key: "delete", label: t("knowledge-kblist.delete"), icon: "trash", danger: true, onSelect: () => setConfirm(rowMenu.e) }]}
+          items={[{ key: "delete", label: t("knowledge-kblist.delete"), icon: "trash", danger: true, onSelect: () => setConfirm({ entry: rowMenu.e, id: Symbol(), pending: false }) }]}
         />
       )}
       <Dialog
         open={Boolean(confirm)}
         onClose={() => setConfirm(null)}
-        title={confirm?.kind === "recordings" ? t("knowledge-kblist.delete_recording_title") : t("knowledge-kblist.delete_title")}
+        title={confirm?.entry.kind === "recordings" ? t("knowledge-kblist.delete_recording_title") : t("knowledge-kblist.delete_title")}
       >
         <div className="py-2 text-[13.5px] text-ink-2">
-          {confirm && t(confirm.kind === "recordings" ? "knowledge-kblist.delete_recording_confirm" : "knowledge-kblist.delete_confirm", { name: confirm.name })}
+          {confirm && t(confirm.entry.kind === "recordings" ? "knowledge-kblist.delete_recording_confirm" : "knowledge-kblist.delete_confirm", { name: confirm.entry.name })}
         </div>
         <div className="mt-4 flex justify-end gap-2">
           <Button tone="secondary" onClick={() => setConfirm(null)}>
@@ -447,8 +554,8 @@ export function ListPane({
           </Button>
           <Button
             tone="danger"
-            busy={confirm?.kind === "projects" && deleting}
-            onClick={() => confirm && (confirm.kind === "recordings" ? deleteRecording(confirm) : void deleteProject(confirm))}
+            busy={confirm?.pending}
+            onClick={() => confirm && (confirm.entry.kind === "recordings" ? deleteRecording(confirm.entry) : void deleteProject(confirm))}
           >
             {t("knowledge-kblist.delete")}
           </Button>
