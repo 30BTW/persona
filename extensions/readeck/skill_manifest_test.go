@@ -62,10 +62,15 @@ func TestManifestVersionAndSkillContribution(t *testing.T) {
 	for _, want := range []string{
 		"readeck_labels", "readeck_bookmarks", "readeck_bookmark",
 		"readeck_save_bookmark", "readeck_update_reading",
-		"untrusted", "confirm_always", "runtime", "hub", "delete", "share", "download",
+		"untrusted", "confirm_always", "runtime", "hub", "delete", "share", "download", "unarchived",
 	} {
 		if !strings.Contains(skillText, want) {
 			t.Fatalf("SKILL.md missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"archived and favorite counts", "archived:", "unread, archived"} {
+		if strings.Contains(skillText, unwanted) {
+			t.Fatalf("SKILL.md keeps archived count wording %q", unwanted)
 		}
 	}
 	for _, unwanted := range []string{
@@ -85,9 +90,14 @@ func TestManifestVersionAndSkillContribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"readeck_labels", "Markdown", "label filter", "skills/readeck/SKILL.md", "confirm_always", "runtime orchestration tier", "hub gate"} {
+	for _, want := range []string{"readeck_labels", "Markdown", "label filter", "skills/readeck/SKILL.md", "confirm_always", "runtime orchestration tier", "hub gate", "unarchived reading queue"} {
 		if !strings.Contains(string(readme), want) {
 			t.Fatalf("README missing %q", want)
+		}
+	}
+	for _, unwanted := range []string{"archived and favorite counts", "archived:", "unread, archived"} {
+		if strings.Contains(string(readme), unwanted) {
+			t.Fatalf("README keeps archived count wording %q", unwanted)
 		}
 	}
 	for _, unwanted := range []string{"explicit confirmation required before writes", "save a webpage with confirmation"} {

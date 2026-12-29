@@ -15,13 +15,30 @@ import (
 )
 
 type labelsServer struct {
-	srv     *httptest.Server
-	mu      sync.Mutex
-	reqs    []string
-	methods []string
-	pages   map[string][]bookmark
-	hasMore map[string]bool
-	fail    int
+	srv        *httptest.Server
+	mu         sync.Mutex
+	reqs       []string
+	methods    []string
+	pages      map[string][]bookmark
+	hasMore    map[string]bool
+	library    []bookmark
+	useLibrary bool
+	fail       int
+}
+
+// filterArchived applies the documented is_archived query filter so the mock
+// never returns archived bookmarks when the client asks for is_archived=false.
+func filterArchived(items []bookmark, isArchived string) []bookmark {
+	if isArchived == "" {
+		return items
+	}
+	out := make([]bookmark, 0, len(items))
+	for _, item := range items {
+		if (isArchived == "false" && !item.IsArchived) || (isArchived == "true" && item.IsArchived) {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func newLabelsServer(t *testing.T, pages map[string][]bookmark, hasMore map[string]bool) *labelsServer {
@@ -44,13 +61,28 @@ func newLabelsServer(t *testing.T, pages map[string][]bookmark, hasMore map[stri
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
-		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
-		items := f.pages[strconv.Itoa(offset)]
+		query := r.URL.Query()
+		offset, _ := strconv.Atoi(query.Get("offset"))
+		isArchived := query.Get("is_archived")
+		var items []bookmark
+		more := false
+		if f.useLibrary {
+			lib := filterArchived(f.library, isArchived)
+			w.Header().Set("Total-Count", strconv.Itoa(len(lib)))
+			if offset < len(lib) {
+				end := min(offset+30, len(lib))
+				items = lib[offset:end]
+				more = end < len(lib)
+			}
+		} else {
+			items = filterArchived(f.pages[strconv.Itoa(offset)], isArchived)
+			more = f.hasMore[strconv.Itoa(offset)]
+		}
 		if items == nil {
 			items = []bookmark{}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if f.hasMore[strconv.Itoa(offset)] {
+		if more {
 			next := offset + len(items)
 			if next <= offset {
 				next = offset + 1
@@ -60,6 +92,13 @@ func newLabelsServer(t *testing.T, pages map[string][]bookmark, hasMore map[stri
 		_ = json.NewEncoder(w).Encode(items)
 	}))
 	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func newLabelsLibraryServer(t *testing.T, library []bookmark) *labelsServer {
+	f := newLabelsServer(t, nil, nil)
+	f.useLibrary = true
+	f.library = library
 	return f
 }
 
@@ -94,15 +133,15 @@ func TestLabelsSummaryAggregatesAcrossBoundedPages(t *testing.T) {
 			labelTestBookmark("bm_2", []string{"reading", "Reading"}, 50, true, false),
 			labelTestBookmark("bm_3", []string{"reading"}, 0, false, false),
 		},
-		"3": {
+		"2": {
 			labelTestBookmark("bm_4", []string{"later"}, 0, false, true),
 			labelTestBookmark("bm_5", []string{"later", "Reading"}, 100, true, true),
 		},
-		"5": {
+		"3": {
 			labelTestBookmark("bm_6", []string{"other"}, 0, false, false),
 		},
 	}
-	hasMore := map[string]bool{"0": true, "3": true}
+	hasMore := map[string]bool{"0": true, "2": true}
 	f := newLabelsServer(t, pages, hasMore)
 	a := f.app()
 	out, err := a.callTool(t.Context(), "readeck_labels", json.RawMessage(`{}`))
@@ -110,16 +149,19 @@ func TestLabelsSummaryAggregatesAcrossBoundedPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"Readeck labels | view: unread | pages scanned: 2 | bookmarks scanned: 5 | unread: 3 | archived: 2 | favorite: 3 | more pages: yes",
-		"- Reading: 4 bookmarks (unread: 2, archived: 2, favorite: 2)",
-		"- later: 3 bookmarks (unread: 2, archived: 1, favorite: 3)",
+		"Readeck labels | view: unread | pages scanned: 2 | bookmarks scanned: 3 | unread: 3 | favorite: 2 | more pages: yes",
+		"- Reading: 2 bookmarks (unread: 2, favorite: 1)",
+		"- later: 2 bookmarks (unread: 2, favorite: 2)",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output missing %q:\n%s", want, out)
 		}
 	}
-	if strings.Index(out, "- Reading:") > strings.Index(out, "- later:") {
-		t.Fatalf("labels not sorted by count then name:\n%s", out)
+	if strings.Contains(out, "archived") {
+		t.Fatalf("summary output claims archived counts:\n%s", out)
+	}
+	if strings.Index(out, "- later:") > strings.Index(out, "- Reading:") {
+		t.Fatalf("labels not sorted by count then lowercase name:\n%s", out)
 	}
 	if strings.Contains(out, "other") {
 		t.Fatalf("default two pages must not scan page three:\n%s", out)
@@ -128,20 +170,25 @@ func TestLabelsSummaryAggregatesAcrossBoundedPages(t *testing.T) {
 	if len(reqs) != 2 || !strings.Contains(reqs[0], "/api/bookmarks?") || !strings.Contains(reqs[0], "offset=0") ||
 		!strings.Contains(reqs[0], "limit=30") || !strings.Contains(reqs[0], "sort=-created") ||
 		!strings.Contains(reqs[0], "is_archived=false") || !strings.Contains(reqs[0], "read_status=unread") ||
-		!strings.Contains(reqs[1], "offset=3") {
+		!strings.Contains(reqs[1], "offset=2") {
 		t.Fatalf("requests = %v", reqs)
 	}
 
-	// Five pages scans the third page as well and reports no more pages.
+	// Five pages scans the remaining unarchived pages and reports no more pages.
 	out, err = a.callTool(t.Context(), "readeck_labels", json.RawMessage(`{"pages":5,"view":"favorites"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "bookmarks scanned: 6") || !strings.Contains(out, "more pages: no") || !strings.Contains(out, "- other: 1 bookmarks") {
+	if !strings.Contains(out, "pages scanned: 3") || !strings.Contains(out, "bookmarks scanned: 4") ||
+		!strings.Contains(out, "unread: 4 | favorite: 2 | more pages: no") || !strings.Contains(out, "- other: 1 bookmarks") {
 		t.Fatalf("five-page output:\n%s", out)
 	}
+	if strings.Contains(out, "archived") {
+		t.Fatalf("favorites output claims archived counts:\n%s", out)
+	}
 	reqs = f.recorded()
-	if !strings.Contains(reqs[len(reqs)-1], "is_marked=true") || strings.Contains(reqs[len(reqs)-1], "read_status=") {
+	if !strings.Contains(reqs[len(reqs)-1], "is_marked=true") || strings.Contains(reqs[len(reqs)-1], "read_status=") ||
+		!strings.Contains(reqs[len(reqs)-1], "is_archived=false") {
 		t.Fatalf("view=favorites did not select the favorites filter: %v", reqs)
 	}
 }
@@ -153,6 +200,7 @@ func TestLabelsFilterMatchesExactlyCaseInsensitive(t *testing.T) {
 		labelTestBookmark("bm_1", []string{"Reading", "read-later"}, 20, false, true),
 		labelTestBookmark("bm_2", []string{"read"}, 100, false, false),
 		unsafe,
+		labelTestBookmark("bm_archived", []string{"reading"}, 0, true, true),
 	}}
 	f := newLabelsServer(t, pages, nil)
 	a := f.app()
@@ -172,6 +220,9 @@ func TestLabelsFilterMatchesExactlyCaseInsensitive(t *testing.T) {
 	}
 	if strings.Contains(out, "- Bookmark bm_2:") {
 		t.Fatalf("non-matching bookmark listed:\n%s", out)
+	}
+	if strings.Contains(out, "bm_archived") || strings.Contains(out, "archived") {
+		t.Fatalf("archived bookmark leaked or archived count claimed:\n%s", out)
 	}
 
 	// Control characters, BiDi overrides and outer spaces are cleaned before matching.
@@ -610,6 +661,9 @@ func TestLabelsToolListedAndRequiresConfiguration(t *testing.T) {
 	}
 	if found == nil {
 		t.Fatalf("readeck_labels missing from tools.list: %s", data)
+	}
+	if !strings.Contains(found.Description, "unarchived") || strings.Contains(found.Description, "archived and favorite") || strings.Contains(found.Description, "archived:") {
+		t.Fatalf("readeck_labels description must describe the unarchived queue without archived counts: %q", found.Description)
 	}
 	props, _ := found.InputSchema["properties"].(map[string]any)
 	for _, key := range []string{"view", "label", "pages", "limit"} {

@@ -34,7 +34,6 @@ type labelStat struct {
 	Name      string
 	Count     int
 	Unread    int
-	Archived  int
 	Favorites int
 }
 
@@ -230,9 +229,6 @@ func aggregateLabelsWithToken(items []bookmark, token string) []labelStat {
 			if unread {
 				st.Unread++
 			}
-			if item.IsArchived {
-				st.Archived++
-			}
 			if item.IsMarked {
 				st.Favorites++
 			}
@@ -290,20 +286,17 @@ func scanLabelBookmarks(ctx context.Context, c *client, view string, pages int) 
 	return out, nil
 }
 
-func scanLabelCounts(items []bookmark) (total, unread, archived, favorites int) {
+func scanLabelCounts(items []bookmark) (total, unread, favorites int) {
 	for _, item := range items {
 		total++
 		if bookmarkIsUnread(item) {
 			unread++
 		}
-		if item.IsArchived {
-			archived++
-		}
 		if item.IsMarked {
 			favorites++
 		}
 	}
-	return total, unread, archived, favorites
+	return total, unread, favorites
 }
 
 func yesNo(v bool) string {
@@ -316,10 +309,10 @@ func yesNo(v bool) string {
 // formatLabelsSummary renders the deterministic label ranking for
 // readeck_labels.
 func formatLabelsSummary(scan labelScan, labels []labelStat, limit int, token string) string {
-	total, unread, archived, favorites := scanLabelCounts(scan.Items)
+	total, unread, favorites := scanLabelCounts(scan.Items)
 	var b strings.Builder
-	fmt.Fprintf(&b, "Readeck labels | view: %s | pages scanned: %d | bookmarks scanned: %d | unread: %d | archived: %d | favorite: %d | more pages: %s\n",
-		scan.View, scan.Pages, total, unread, archived, favorites, yesNo(scan.HasMore))
+	fmt.Fprintf(&b, "Readeck labels | view: %s | pages scanned: %d | bookmarks scanned: %d | unread: %d | favorite: %d | more pages: %s\n",
+		scan.View, scan.Pages, total, unread, favorites, yesNo(scan.HasMore))
 	if len(labels) == 0 {
 		b.WriteString("No labels found in the scanned bookmarks.\n")
 		return b.String()
@@ -330,8 +323,8 @@ func formatLabelsSummary(scan labelScan, labels []labelStat, limit int, token st
 	}
 	for _, ls := range shown {
 		name := clipText(strings.TrimSpace(redactSecrets(cleanInlineText(ls.Name), token)), maxLabelDisplayRunes)
-		fmt.Fprintf(&b, "- %s: %d bookmarks (unread: %d, archived: %d, favorite: %d)\n",
-			name, ls.Count, ls.Unread, ls.Archived, ls.Favorites)
+		fmt.Fprintf(&b, "- %s: %d bookmarks (unread: %d, favorite: %d)\n",
+			name, ls.Count, ls.Unread, ls.Favorites)
 	}
 	if len(labels) > len(shown) {
 		fmt.Fprintf(&b, "Showing top %d of %d labels; raise limit to see more.\n", len(shown), len(labels))
@@ -343,11 +336,11 @@ func formatLabelsSummary(scan labelScan, labels []labelStat, limit int, token st
 // readeck_labels.
 func formatLabelBookmarks(scan labelScan, label string, limit int, token string) string {
 	matched := filterBookmarksByLabelWithToken(scan.Items, label, token)
-	total, unread, archived, favorites := scanLabelCounts(scan.Items)
+	total, unread, favorites := scanLabelCounts(scan.Items)
 	displayLabel := clipText(strings.TrimSpace(redactSecrets(cleanInlineText(label), token)), maxLabelRunes)
 	var b strings.Builder
-	fmt.Fprintf(&b, "Readeck label %q | view: %s | pages scanned: %d | bookmarks scanned: %d | unread: %d | archived: %d | favorite: %d | matched: %d | more pages: %s\n",
-		displayLabel, scan.View, scan.Pages, total, unread, archived, favorites, len(matched), yesNo(scan.HasMore))
+	fmt.Fprintf(&b, "Readeck label %q | view: %s | pages scanned: %d | bookmarks scanned: %d | unread: %d | favorite: %d | matched: %d | more pages: %s\n",
+		displayLabel, scan.View, scan.Pages, total, unread, favorites, len(matched), yesNo(scan.HasMore))
 	if len(matched) == 0 {
 		fmt.Fprintf(&b, "No bookmarks with label %q in the scanned bookmarks.\n", displayLabel)
 		return b.String()

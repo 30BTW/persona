@@ -6,7 +6,6 @@ import (
 	"math/rand"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -23,7 +22,6 @@ type propLabelStat struct {
 	name      string
 	count     int
 	unread    int
-	archived  int
 	favorites int
 }
 
@@ -52,9 +50,6 @@ func propAggregateLabels(items []bookmark) []propLabelStat {
 			st.count++
 			if unread {
 				st.unread++
-			}
-			if item.IsArchived {
-				st.archived++
 			}
 			if item.IsMarked {
 				st.favorites++
@@ -146,17 +141,6 @@ func TestLabelsToolPropertyBoundedAndDeterministic(t *testing.T) {
 		if dedup {
 			lib[1] = lib[0]
 		}
-		pages := map[string][]bookmark{}
-		hasMore := map[string]bool{}
-		for offset := 0; offset < len(lib); offset += 30 {
-			end := min(offset+30, len(lib))
-			pages[strconv.Itoa(offset)] = lib[offset:end]
-			hasMore[strconv.Itoa(offset)] = end < len(lib)
-		}
-		if len(lib) == 0 {
-			pages["0"] = []bookmark{}
-		}
-
 		view := []string{"unread", "favorites"}[rng.Intn(2)]
 		pagesReq := 1 + rng.Intn(maxLabelScanPages)
 		limit := 1 + rng.Intn(maxLabelLimit)
@@ -192,7 +176,7 @@ func TestLabelsToolPropertyBoundedAndDeterministic(t *testing.T) {
 		}
 		raw, _ := json.Marshal(args)
 
-		f := newLabelsServer(t, pages, hasMore)
+		f := newLabelsLibraryServer(t, lib)
 		a := f.app()
 		out1, err := a.callTool(t.Context(), "readeck_labels", raw)
 		if err != nil {
@@ -209,7 +193,19 @@ func TestLabelsToolPropertyBoundedAndDeterministic(t *testing.T) {
 			t.Fatalf("seed %d: output too long: %d bytes", seed, len(out1))
 		}
 
-		// Oracle scan over the same bounded pages.
+		// Oracle scan over the unarchived library pages, mirroring is_archived=false.
+		filtered := make([]bookmark, 0, len(lib))
+		archivedItems := 0
+		for _, item := range lib {
+			if item.IsArchived {
+				archivedItems++
+				continue
+			}
+			filtered = append(filtered, item)
+		}
+		if archivedItems > 0 {
+			note("archived_filtered")
+		}
 		seenIDs := map[string]bool{}
 		var scanned []bookmark
 		pagesScanned := 0
@@ -219,12 +215,13 @@ func TestLabelsToolPropertyBoundedAndDeterministic(t *testing.T) {
 		offset := 0
 		for page := 0; page < pagesReq; page++ {
 			offsets = append(offsets, offset)
-			batch := pages[strconv.Itoa(offset)]
 			pagesScanned++
-			if len(batch) == 0 {
+			if offset >= len(filtered) {
 				more = false
 				break
 			}
+			end := min(offset+30, len(filtered))
+			batch := filtered[offset:end]
 			for _, item := range batch {
 				rawItems++
 				if !validBookmarkID(item.ID) || item.IsDeleted || seenIDs[item.ID] {
@@ -233,8 +230,8 @@ func TestLabelsToolPropertyBoundedAndDeterministic(t *testing.T) {
 				seenIDs[item.ID] = true
 				scanned = append(scanned, item)
 			}
-			offset += len(batch)
-			more = hasMore[strconv.Itoa(offset-len(batch))]
+			offset = end
+			more = offset < len(filtered)
 			if !more {
 				break
 			}
@@ -242,9 +239,12 @@ func TestLabelsToolPropertyBoundedAndDeterministic(t *testing.T) {
 		if rawItems > len(scanned) {
 			note("dedup")
 		}
-		total, unread, archived, favorites := scanLabelCounts(scanned)
-		header := fmt.Sprintf("Readeck labels | view: %s | pages scanned: %d | bookmarks scanned: %d | unread: %d | archived: %d | favorite: %d",
-			view, pagesScanned, total, unread, archived, favorites)
+		if strings.Contains(out1, "archived") {
+			t.Fatalf("seed %d: output claims archived counts:\n%s", seed, out1)
+		}
+		total, unread, favorites := scanLabelCounts(scanned)
+		header := fmt.Sprintf("Readeck labels | view: %s | pages scanned: %d | bookmarks scanned: %d | unread: %d | favorite: %d",
+			view, pagesScanned, total, unread, favorites)
 		if label == "" {
 			if !strings.Contains(out1, header) {
 				t.Fatalf("seed %d: header missing %q:\n%s", seed, header, out1)
@@ -254,8 +254,8 @@ func TestLabelsToolPropertyBoundedAndDeterministic(t *testing.T) {
 			if !ok {
 				t.Fatalf("seed %d: generated label invalid: %q", seed, label)
 			}
-			header = fmt.Sprintf("Readeck label %q | view: %s | pages scanned: %d | bookmarks scanned: %d | unread: %d | archived: %d | favorite: %d",
-				clipText(cleaned, maxLabelRunes), view, pagesScanned, total, unread, archived, favorites)
+			header = fmt.Sprintf("Readeck label %q | view: %s | pages scanned: %d | bookmarks scanned: %d | unread: %d | favorite: %d",
+				clipText(cleaned, maxLabelRunes), view, pagesScanned, total, unread, favorites)
 			if !strings.Contains(out1, header) {
 				t.Fatalf("seed %d: label header missing %q:\n%s", seed, header, out1)
 			}
@@ -303,7 +303,7 @@ func TestLabelsToolPropertyBoundedAndDeterministic(t *testing.T) {
 			}
 			for i, ls := range labels[:shown] {
 				name := clipText(strings.TrimSpace(redactSecrets(cleanInlineText(ls.name), testToken)), maxLabelDisplayRunes)
-				want := fmt.Sprintf("- %s: %d bookmarks (unread: %d, archived: %d, favorite: %d)", name, ls.count, ls.unread, ls.archived, ls.favorites)
+				want := fmt.Sprintf("- %s: %d bookmarks (unread: %d, favorite: %d)", name, ls.count, ls.unread, ls.favorites)
 				if gotLines[i] != want {
 					t.Fatalf("seed %d: label line %d = %q want %q:\n%s", seed, i, gotLines[i], want, out1)
 				}
@@ -379,7 +379,7 @@ func TestLabelsToolPropertyBoundedAndDeterministic(t *testing.T) {
 
 	for _, key := range []string{
 		"summary", "label_mode", "matched", "no_match", "multi_page", "has_more", "no_more",
-		"limit_trim", "dedup", "sanitized_label",
+		"limit_trim", "dedup", "sanitized_label", "archived_filtered",
 	} {
 		if seen[key] == 0 {
 			t.Fatalf("property coverage missing %q: %v", key, seen)
