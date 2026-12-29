@@ -1488,6 +1488,14 @@ snapshot the conversation has seen (`TestAssistantOnARuntimeSendsASlashCommandOn
 doubled text because the chat is drawn from the agent's own transcript: when a user bubble looks wrong, compare it with
 the hub's record of what was sent before looking at the client.
 
+## Long messages make automatic recall time out (#47559)
+
+- Bound the text automatic recall searches for, not only its deadline. Reranking cost grows with query length, so a
+  long paste times out while a short question on the same engine succeeds, and its extra terms also hide local facts.
+  Screen the complete message first, then focus it. Log delivered rounds too: zero-only logs cannot give a success rate.
+- Do not check a semantic engine's results again by shared words. A right answer often shares none with the question, and
+  two shared Chinese fragments are common between unrelated sentences, so the check dropped answers and kept old logs.
+
 ## A content revision is not a save counter (#40923)
 
 The recording extension's saves compare and swap by the recording's `revision`, and each save raised it. The rest of the
