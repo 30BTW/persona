@@ -572,24 +572,30 @@ func RedactToolText(s string) string {
 	return out
 }
 
-// redactedMarkerEnd returns the exclusive end index if s[i:] starts with an already-emitted
-// redaction marker such as "[REDACTED]" or "[REDACTED_SSH]". Only uppercase ASCII letters,
-// digits, and underscores are permitted in the suffix so untrusted bracketed text is still scanned.
+// emittedRedactionMarkers is the exact closed set of redaction markers emitted by this package.
+// Only these exact tokens are skipped during config-literal, host, and word redaction so forged
+// uppercase bracketed text such as "[REDACTED_VAULT]" is still scrubbed.
+var emittedRedactionMarkers = [...]string{
+	"[REDACTED]",
+	"[REDACTED_HOST]",
+	"[REDACTED_PATH]",
+	"[REDACTED_PEM]",
+	"[REDACTED_PORT]",
+	"[REDACTED_SSH]",
+	"[REDACTED_URL]",
+}
+
+// redactedMarkerEnd returns the exclusive end index if s[i:] starts with one of the exact
+// redaction markers emitted by this package.
 func redactedMarkerEnd(s string, i int) (int, bool) {
-	const prefix = "[REDACTED"
-	if i >= len(s) || s[i] != '[' || !strings.HasPrefix(s[i:], prefix) {
+	if i >= len(s) || s[i] != '[' || !strings.HasPrefix(s[i:], "[REDACTED") {
 		return 0, false
 	}
-	j := i + len(prefix)
-	for j < len(s) && s[j] != ']' {
-		c := s[j]
-		if !((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
-			return 0, false
+	rest := s[i:]
+	for _, m := range emittedRedactionMarkers {
+		if strings.HasPrefix(rest, m) {
+			return i + len(m), true
 		}
-		j++
-	}
-	if j < len(s) && s[j] == ']' {
-		return j + 1, true
 	}
 	return 0, false
 }

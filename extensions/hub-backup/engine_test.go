@@ -1194,10 +1194,10 @@ func TestRapidBusyLeaseOrderingStateMachine(t *testing.T) {
 
 		// Reference model state.
 		nextRunID := 1
-		activeRun := 0                  // 0 means lock is free; >0 means lock held by that runID
-		pending := map[int]bool{}       // runs that entered PhasePreflight and have not yet delivered PhaseIdle
-		pendingOrder := make([]int, 0)  // deterministic slice of pending keys for random selection
-		released := map[int]bool{}      // runs that executed release() and can deliver PhaseIdle in any order
+		activeRun := 0                 // 0 means lock is free; >0 means lock held by that runID
+		pending := map[int]bool{}      // runs that entered PhasePreflight and have not yet delivered PhaseIdle
+		pendingOrder := make([]int, 0) // deterministic slice of pending keys for random selection
+		released := map[int]bool{}     // runs that executed release() and can deliver PhaseIdle in any order
 		refBusyCount := 0
 		hostBusy := 0
 		prevBusyLen := 0

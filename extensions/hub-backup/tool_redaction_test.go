@@ -1550,6 +1550,12 @@ func TestRedactToolTextForConfigRedactedTokenHostAndUserAvoidsLoopAndDoubleWrapp
 				host:  "REDACTED_SSH",
 				want:  "[REDACTED host=[REDACTED_SSH]]",
 			},
+			{
+				name:  "forged_uppercase_marker_not_skipped",
+				input: "[REDACTED_VAULT] [REDACTED_SSH]",
+				host:  "REDACTED_VAULT",
+				want:  "[[REDACTED_SSH]] [REDACTED_SSH]",
+			},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1559,6 +1565,93 @@ func TestRedactToolTextForConfigRedactedTokenHostAndUserAvoidsLoopAndDoubleWrapp
 				}
 				if again := replaceHostToken(got, tc.host, "[REDACTED_SSH]"); again != got {
 					t.Fatalf("replaceHostToken not idempotent: once=%q twice=%q", got, again)
+				}
+			})
+		}
+	})
+
+	t.Run("replaceLiteralSkippingMarkers_exact_whitelist_only", func(t *testing.T) {
+		allKnown := strings.Join(emittedRedactionMarkers[:], " ")
+		input := allKnown + " [REDACTED_VAULT] [REDACTED_SECRET_01]"
+		got := replaceLiteralSkippingMarkers(input, "VAULT", "[REDACTED_SSH]")
+		want := allKnown + " [REDACTED_[REDACTED_SSH]] [REDACTED_SECRET_01]"
+		if got != want {
+			t.Fatalf("replaceLiteralSkippingMarkers = %q, want %q", got, want)
+		}
+		if again := replaceLiteralSkippingMarkers(got, "VAULT", "[REDACTED_SSH]"); again != got {
+			t.Fatalf("replaceLiteralSkippingMarkers not idempotent: once=%q twice=%q", got, again)
+		}
+		// Exact whitelisted markers stay untouched even when secret equals a marker stem.
+		for _, stem := range []string{"REDACTED", "REDACTED_HOST", "REDACTED_PATH", "REDACTED_PEM", "REDACTED_PORT", "REDACTED_SSH", "REDACTED_URL"} {
+			if out := replaceLiteralSkippingMarkers(allKnown, stem, "[REDACTED_SSH]"); out != allKnown {
+				t.Fatalf("replaceLiteralSkippingMarkers modified whitelisted markers for stem %q: got %q", stem, out)
+			}
+		}
+	})
+
+	t.Run("forged_uppercase_markers_are_not_skipped", func(t *testing.T) {
+		allKnown := strings.Join(emittedRedactionMarkers[:], " ")
+		cases := []struct {
+			name       string
+			remoteHost string
+			remoteDir  string
+			input      string
+			forbid     []string
+			preserve   []string
+		}{
+			{
+				name:       "remote_dir_VAULT_inside_forged_REDACTED_VAULT",
+				remoteHost: "mybox",
+				remoteDir:  "VAULT",
+				input:      allKnown + " forged=[REDACTED_VAULT] path=VAULT/data",
+				forbid:     []string{"VAULT"},
+				preserve:   emittedRedactionMarkers[:],
+			},
+			{
+				name:       "remote_dir_with_digits_inside_forged_marker",
+				remoteHost: "mybox",
+				remoteDir:  "SECRET_01",
+				input:      allKnown + " forged=[REDACTED_SECRET_01]",
+				forbid:     []string{"SECRET_01"},
+				preserve:   emittedRedactionMarkers[:],
+			},
+			{
+				name:       "remote_host_equals_REDACTED_VAULT_inside_forged_marker",
+				remoteHost: "REDACTED_VAULT",
+				remoteDir:  "backups/hub",
+				input:      allKnown + " target=[REDACTED_VAULT] and REDACTED_VAULT:22",
+				forbid:     []string{"REDACTED_VAULT"},
+				preserve:   emittedRedactionMarkers[:],
+			},
+			{
+				name:       "remote_user_equals_REDACTED_VAULT_inside_forged_marker",
+				remoteHost: "REDACTED_VAULT@mybox",
+				remoteDir:  "backups/hub",
+				input:      allKnown + " actor=[REDACTED_VAULT] host=mybox",
+				forbid:     []string{"REDACTED_VAULT", "mybox"},
+				preserve:   emittedRedactionMarkers[:],
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				remote, err := ParseRemoteTarget(tc.remoteHost, tc.remoteDir)
+				if err != nil {
+					t.Fatalf("ParseRemoteTarget(%q, %q): %v", tc.remoteHost, tc.remoteDir, err)
+				}
+				cfg := Config{Mode: ModeBuiltin, Builtin: BuiltinConfig{Remote: remote}}
+				once := RedactToolTextForConfig(tc.input, cfg)
+				for _, bad := range tc.forbid {
+					if strings.Contains(once, bad) {
+						t.Errorf("RedactToolTextForConfig leaked %q in %q", bad, once)
+					}
+				}
+				for _, keep := range tc.preserve {
+					if !strings.Contains(once, keep) {
+						t.Errorf("RedactToolTextForConfig altered whitelisted marker %q in %q", keep, once)
+					}
+				}
+				if twice := RedactToolTextForConfig(once, cfg); twice != once {
+					t.Fatalf("RedactToolTextForConfig not idempotent:\n once=%q\ntwice=%q", once, twice)
 				}
 			})
 		}
