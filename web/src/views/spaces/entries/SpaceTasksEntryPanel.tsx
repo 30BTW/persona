@@ -1,7 +1,7 @@
 // Space scheduled tasks entry (#13529) on a domain space home: the space's routines from GET /assistant/tasks filtered
 // by `space`, a compact create form that sends `space` + `topic_policy`, and pause/enable/delete. The full editor and
 // Routines page remain the advanced surface; this panel owns the space-scoped core flow.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorText } from "../../../lib/api";
 import { formatDate, t } from "../../../i18n";
 import type { Task } from "../../../lib/routines";
@@ -44,6 +44,7 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
   readOnly?: boolean;
   onMutated?: () => void;
 }) {
+  const [renderedSlug, setRenderedSlug] = useState(slug);
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [name, setName] = useState("");
@@ -57,20 +58,69 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  if (renderedSlug !== slug) {
+    setRenderedSlug(slug);
+    setTasks(null);
+    setLoadError(false);
+    setFormError("");
+    setCreating(false);
+    setBusyId(null);
+    setConfirmDeleteId(null);
+  }
+
+  const mountedRef = useRef(true);
+  const epochRef = useRef(0);
+  const loadSeqRef = useRef(0);
+  const creatingRef = useRef(false);
+  const busyIdRef = useRef<string | null>(null);
+  const prevSlugRef = useRef(slug);
+  const onMutatedRef = useRef(onMutated);
+
+  useLayoutEffect(() => {
+    onMutatedRef.current = onMutated;
+  });
+
+  useLayoutEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      epochRef.current += 1;
+      loadSeqRef.current += 1;
+      creatingRef.current = false;
+      busyIdRef.current = null;
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    if (prevSlugRef.current !== slug) {
+      prevSlugRef.current = slug;
+      epochRef.current += 1;
+      loadSeqRef.current += 1;
+      creatingRef.current = false;
+      busyIdRef.current = null;
+    }
+  }, [slug]);
+
   const load = useCallback(async () => {
+    const epoch = epochRef.current;
+    const seq = ++loadSeqRef.current;
     setLoadError(false);
     try {
-      setTasks(tasksForSpace(await listAssistantTasks(), slug));
+      const next = tasksForSpace(await listAssistantTasks(), slug);
+      if (!mountedRef.current || epochRef.current !== epoch || loadSeqRef.current !== seq) return;
+      setTasks(next);
     } catch {
+      if (!mountedRef.current || epochRef.current !== epoch || loadSeqRef.current !== seq) return;
       setLoadError(true);
     }
   }, [slug]);
 
   useEffect(() => {
     void load();
-  }, [load]);
+  }, [slug, load]);
 
   const create = async () => {
+    if (creatingRef.current || !mountedRef.current) return;
     setFormError("");
     if (!name.trim()) {
       setFormError(t("space-entries.task_name_required"));
@@ -80,9 +130,11 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
       setFormError(t("space-entries.task_prompt_required"));
       return;
     }
+    const epoch = epochRef.current;
+    creatingRef.current = true;
     setCreating(true);
     try {
-      await createSpaceTask({
+      const created = await createSpaceTask({
         space: slug,
         title: name,
         prompt,
@@ -91,46 +143,77 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
         everyMinutes: intervalMinutes,
         topicPolicy: topic,
       });
+      if (!mountedRef.current || epochRef.current !== epoch) return;
+      if ((created.space ?? "") === slug) {
+        setTasks((list) => {
+          if (!list) return list;
+          return list.some((x) => x.id === created.id)
+            ? list.map((x) => (x.id === created.id ? created : x))
+            : [...list, created];
+        });
+      }
       toast(t("space-entries.task_created", { space: spaceTitle || slug }), "ok");
       setName("");
       setPrompt("");
       await load();
-      onMutated?.();
+      if (!mountedRef.current || epochRef.current !== epoch) return;
+      onMutatedRef.current?.();
     } catch (e) {
-      toast(errorText(e), "error");
+      if (mountedRef.current && epochRef.current === epoch) toast(errorText(e), "error");
     } finally {
-      setCreating(false);
+      if (epochRef.current === epoch) {
+        creatingRef.current = false;
+        if (mountedRef.current) setCreating(false);
+      }
     }
   };
 
   const toggle = async (task: Task, enabled: boolean) => {
-    if (busyId) return;
+    if (busyIdRef.current || !mountedRef.current) return;
+    const epoch = epochRef.current;
+    loadSeqRef.current += 1;
+    busyIdRef.current = task.id;
     setBusyId(task.id);
     setTasks((list) => list?.map((x) => (x.id === task.id ? { ...x, enabled } : x)) ?? list);
     try {
       const saved = await setSpaceTaskEnabled(task, enabled);
+      if (!mountedRef.current || epochRef.current !== epoch) return;
       setTasks((list) => list?.map((x) => (x.id === task.id ? saved : x)) ?? list);
-      onMutated?.();
-    } catch (e) {
+      await load();
+      if (!mountedRef.current || epochRef.current !== epoch) return;
+      onMutatedRef.current?.();
+    } catch {
+      if (!mountedRef.current || epochRef.current !== epoch) return;
       toast(t("space-entries.task_toggle_failed"), "error");
       await load();
     } finally {
-      setBusyId(null);
+      if (epochRef.current === epoch) {
+        busyIdRef.current = null;
+        if (mountedRef.current) setBusyId(null);
+      }
     }
   };
 
   const remove = async (id: string) => {
+    if (busyIdRef.current || !mountedRef.current) return;
+    const epoch = epochRef.current;
+    busyIdRef.current = id;
     setBusyId(id);
     try {
       await deleteAssistantTask(id);
+      if (!mountedRef.current || epochRef.current !== epoch) return;
       setConfirmDeleteId(null);
       await load();
-      onMutated?.();
+      if (!mountedRef.current || epochRef.current !== epoch) return;
+      onMutatedRef.current?.();
       toast(t("space-entries.task_deleted"), "ok");
-    } catch (e) {
-      toast(t("space-entries.task_delete_failed"), "error");
+    } catch {
+      if (mountedRef.current && epochRef.current === epoch) toast(t("space-entries.task_delete_failed"), "error");
     } finally {
-      setBusyId(null);
+      if (epochRef.current === epoch) {
+        busyIdRef.current = null;
+        if (mountedRef.current) setBusyId(null);
+      }
     }
   };
 
