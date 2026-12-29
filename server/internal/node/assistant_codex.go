@@ -72,6 +72,7 @@ type codexConn struct {
 	models              map[string]codexModelEfforts
 	loop                codexCompactionLoop // the running turn's compactions that made no room (#10278)
 	startup             mcpcatalog.CodexStartup
+	sampleUnsupported   bool // app-server returned method_not_found / unsupported for thread/sample (#49310)
 }
 
 type codexReply struct {

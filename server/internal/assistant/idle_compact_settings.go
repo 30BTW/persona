@@ -108,10 +108,12 @@ func (s *Service) agyNodeConfigureCall(ctx context.Context, machine string) (dev
 	}
 	pending := s.pendingInteractionSessionsFor(machine)
 	wbc := cfg.on(featurechannel.FeatureWorktreeBuildCache())
+	nextSug := quietOn(cfg.NextSuggestions)
 	raw, err := json.Marshal(map[string]any{
 		"agy_idle_compaction":          json.RawMessage(encoded),
 		"pending_interaction_sessions": pending,
 		"worktree_build_cache":         wbc,
+		"next_suggestions":             nextSug,
 	})
 	if err != nil {
 		return devicewire.NodeCall{}, false
@@ -147,6 +149,11 @@ func (s *Service) syncAgyIdleCompactionToNodes(ctx context.Context) {
 	if wbc {
 		wbcTag = "1"
 	}
+	nextSug := quietOn(cfg.NextSuggestions)
+	nextSugTag := "0"
+	if nextSug {
+		nextSugTag = "1"
+	}
 	for _, m := range d.List() {
 		if !m.Online || s.machinePending(ctx, m.ID) {
 			continue
@@ -159,11 +166,12 @@ func (s *Service) syncAgyIdleCompactionToNodes(ctx context.Context) {
 		raw, err := json.Marshal(map[string]any{
 			"agy_idle_compaction":  json.RawMessage(encoded),
 			"worktree_build_cache": wbc,
+			"next_suggestions":     nextSug,
 		})
 		if err != nil {
 			continue
 		}
-		key := string(encoded) + "|wbc=" + wbcTag
+		key := string(encoded) + "|wbc=" + wbcTag + "|ns=" + nextSugTag
 		if !s.agyNodePush.rememberPolicy(m.ID, key) {
 			continue
 		}

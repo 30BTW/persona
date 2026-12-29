@@ -319,6 +319,9 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		}
 		if !onList[id] { // the list's prompt is no suggestion of its
 			s.Suggestion = n.noteStatus(id, a.Agent, a.PaneID, s.Status) // suggestion.go
+			if s.Suggestion == "" && a.Agent == "codex" && s.CodexRoute == codexRouteAppServer && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) {
+				s.Suggestion = n.nativeSuggestionOf(id)
+			}
 			if a.Agent == "claude" {
 				n.atRest(id, s.Status)
 			}

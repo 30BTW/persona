@@ -569,6 +569,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 	// both commands, and runs the print-mode one when the interactive one does not start. Not for an external
 	// launcher, whose adapter is the command.
 	var tui bool
+	var promptSuggestions bool
 	// Only a conversation started with the boundary says so in its hooks (nodeclient.Request.WriteBoundary): never one
 	// that inherited the variable from the node's own environment.
 	env = withoutEnv(env, []string{"PERSONA_MAIN_WRITE_BOUNDARY"})
@@ -584,8 +585,13 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 			return nil, err
 		}
 	} else {
+		tui, tuiNote = tuiWanted(execution, guest, spare, round, wantMode)
+		if n.claudePromptSuggestionsWanted(startCtx, launcher, procOrigin, isolated, router, spare, tui, round, execution) {
+			args = append(args, "--prompt-suggestions")
+			promptSuggestions = true
+		}
 		cmd = n.assistantCLICommand(shell, launcher, cwd, itself, args, env)
-		if tui, tuiNote = tuiWanted(execution, guest, spare, round, wantMode); tui {
+		if tui {
 			tuiMode, tuiEffort = n.tuiStartModes(id, wantMode, execution)
 			full := withStartModes(args, tuiMode, tuiEffort)
 			interactive := n.assistantCLICommand(shell, launcher, cwd, itself, tuiArgs(full), env)
@@ -646,7 +652,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 		catalogDigest: catalog, noAskSkills: noAskSkills, noAsk: noAsk, categories: categories, categoriesFile: categoriesFile, guest: guest, visitor: visitor, direct: compaction.direct, origin: procOrigin, compactIdleAt: compaction.idle(), declaredWindow: compaction.declared(),
 		writeLaunchPolicy: writePolicy,
 		mcpRevision:       mounts.Revision,
-		round:             round.anchor != "" && !round.rewind, requireInit: round.anchor != "", toolSet: round.toolSet, toolSearch: toolSearch, endpoint: compaction.endpoint, tui: tui, inputJournal: inputJournal, tuiNote: tuiNote,
+		round:             round.anchor != "" && !round.rewind, requireInit: round.anchor != "", toolSet: round.toolSet, toolSearch: toolSearch, endpoint: compaction.endpoint, tui: tui, promptSuggestions: promptSuggestions, inputJournal: inputJournal, tuiNote: tuiNote,
 		pidStart: assistantPIDStart(cmd)}
 	startedCacheProxy = true
 	if cacheProxy != nil && !visitor && !router {

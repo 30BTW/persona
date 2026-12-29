@@ -119,6 +119,7 @@ type codexRemote struct {
 	settings              sessionexec.Queue
 	unmanaged             bool
 	settingsUnsupported   bool
+	sampleUnsupported     bool // app-server returned method_not_found / unsupported for thread/sample (#49310)
 	finished              map[string]bool
 	ready                 bool
 	userAgent, platformOs json.RawMessage
@@ -1291,6 +1292,7 @@ func (n *Node) sendCodexInterjection(ctx context.Context, id, text string) error
 }
 
 func (n *Node) sendCodexInput(ctx context.Context, id, text string, images []proto.Image, opts codexInputOptions) error {
+	n.dropNativeSuggestion(id)
 	decision, planDecision := ctx.Value(codexPlanDecisionKey{}).(codexPlanDecision)
 	selectionText := text
 	if opts.literal {
@@ -1624,9 +1626,13 @@ func (c *codexRemote) message(m codexMessage) {
 	emit := false
 	refresh := false
 	refreshQueue := false
+	dropSuggest := false
+	sampleTurnID := ""
+	sampleOK := false
 	if m.Method == "turn/started" || m.Method == "thread/closed" || m.Method == "thread/archived" || m.Method == "thread/reverted" || ev.Item.Type == "userMessage" && !strings.HasPrefix(ev.Item.ClientID, prompts.RefusalID) {
 		t.plan.stop()
 		t.plan = nil
+		dropSuggest = true
 	}
 	switch m.Method {
 	case "thread/status/changed":
@@ -1727,6 +1733,10 @@ func (c *codexRemote) message(m codexMessage) {
 			t.buffer = nil
 			emit = true
 			refresh = true
+			if ev.Turn.Status == "completed" && t.failure == "" && !t.interrupted {
+				sampleTurnID = ev.Turn.ID
+				sampleOK = true
+			}
 		}
 	case "item/started":
 		if ev.Item.Type == "fileChange" {
@@ -1780,6 +1790,12 @@ func (c *codexRemote) message(m codexMessage) {
 	t.revision++
 	c.threads[ev.ThreadID] = t
 	c.mu.Unlock()
+	if dropSuggest {
+		c.n.dropNativeSuggestion(t.publicID)
+	}
+	if sampleOK {
+		c.maybeSampleThread(t, sampleTurnID, true)
+	}
 	if refreshQueue {
 		c.n.refreshCodexQueueFromWire(c, ev.ThreadID)
 	}

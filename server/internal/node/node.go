@@ -347,6 +347,7 @@ type Node struct {
 	fulls            map[string]*fullClient     // client id -> a full herdr client running for the web (fullclient.go)
 	focus            focusState                 // focus sync for the full views (focus.go)
 	suggests         map[string]*suggestState   // session id -> Claude's suggested next message (suggestion.go)
+	nextSuggestsOff  atomic.Bool                // next_suggestions explicitly turned off by manager node.configure (#49310)
 	boxDrafts        inputbox.DraftMemory       // pane -> the draft the box probe last found there (boxprobe.go)
 	checkpoints      checkpointTracker          // per-turn working-tree snapshots (checkpoint.go)
 	driving          map[string]bool            // session id -> Persona is working its TUI (a picker it opened is not "blocked")
@@ -2199,6 +2200,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			// WorktreeBuildCache opts into reusing warm Cargo target/ build caches across Git worktrees (#26264);
 			// nil leaves the current setting unchanged.
 			WorktreeBuildCache *bool `json:"worktree_build_cache"`
+			// NextSuggestions controls native cache-reusing next-message predictions (Claude --prompt-suggestions,
+			// Codex thread/sample; #49310). nil leaves the current setting unchanged (on by default).
+			NextSuggestions *bool `json:"next_suggestions"`
 			// BotmuxOwnerUnionID: the BotMux Owner Union ID of Settings › Agents (modules/engines-extra/botmuxhost/owner.go), "" for none;
 			// nil (an older hub, a call that says nothing of it) leaves it as it is.
 			BotmuxOwnerUnionID *string `json:"botmux_owner_union_id"`
@@ -2276,7 +2280,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if c.ClaudeDirs != nil || ((c.HubFeatures == nil || c.MachineID != "") &&
 			c.Keep == nil && c.AgyIdleCompaction == nil && c.PendingInteractionSessions == nil &&
 			c.BotmuxOwnerUnionID == nil && c.ManagerFeatures == nil && c.CodexDirsBlocked == nil && !providersPresent &&
-			c.CursorHistory == nil && c.CursorACP == nil && c.CursorDefaultPermissionMode == nil && len(c.LegacyCursorAssistant) == 0) { // partial updates leave the directories
+			c.CursorHistory == nil && c.CursorACP == nil && c.CursorDefaultPermissionMode == nil && c.NextSuggestions == nil && len(c.LegacyCursorAssistant) == 0) { // partial updates leave the directories
 			n.setKnownClaudeDirsWithExplicit(c.ClaudeDirs, c.ClaudeConfigDirs)
 		}
 		if c.CodexDirsBlocked != nil {
@@ -2371,6 +2375,9 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if !*c.WorktreeBuildCache {
 				go n.localWorkspace().SweepWorktreeCaches(context.Background(), time.Now())
 			}
+		}
+		if c.NextSuggestions != nil {
+			n.setNextSuggestionsEnabled(*c.NextSuggestions)
 		}
 		if c.PersonaStartedSessionsOnly != nil || c.MachineID != "" {
 			on := c.PersonaStartedSessionsOnly != nil && *c.PersonaStartedSessionsOnly

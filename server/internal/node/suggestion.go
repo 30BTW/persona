@@ -18,9 +18,13 @@ import (
 var suggestReads = []time.Duration{0, 2 * time.Second, 5 * time.Second, 10 * time.Second}
 
 type suggestState struct {
-	text    string
-	status  string             // the status last seen, to notice a turn ending
-	scanned context.CancelFunc // the reads after the turn that ended last; nil when none run
+	text       string
+	status     string             // the status last seen, to notice a turn ending
+	scanned    context.CancelFunc // the reads after the turn that ended last; nil when none run
+	native     string             // headless Claude --prompt-suggestions or Codex app-server thread/sample (#49310)
+	sampleStop context.CancelFunc // cancels any in-flight Codex thread/sample
+	sampleWire *codexConn         // wire holding the active thread/sample, for thread/sample/cancel
+	sampleReq  int64              // JSON-RPC request id of the active thread/sample (0 if none)
 }
 
 // noteStatus follows a session's status from each list rebuild: a turn that ended starts the reads, one that starts
@@ -94,7 +98,7 @@ func (n *Node) readSuggestion(ctx context.Context, id, pane string) {
 	}
 }
 
-// dropSuggestion forgets a session's suggestion: a message is going in.
+// dropSuggestion forgets a session's suggestion (terminal screen hint and native engine prediction): a message is going in.
 func (n *Node) dropSuggestion(id string) {
 	n.mu.Lock()
 	if st := n.suggests[id]; st != nil {
@@ -105,4 +109,5 @@ func (n *Node) dropSuggestion(id string) {
 		}
 	}
 	n.mu.Unlock()
+	n.dropNativeSuggestion(id)
 }

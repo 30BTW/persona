@@ -16,7 +16,7 @@ import (
 
 var claudeWrapperSwitches = []string{
 	"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions", "--verbose", "--continue",
-	"--ide", "--strict-mcp-config", "--chrome", "--no-chrome", "--fork-session", "--replay-user-messages", "--include-partial-messages",
+	"--ide", "--strict-mcp-config", "--chrome", "--no-chrome", "--fork-session", "--replay-user-messages", "--include-partial-messages", "--prompt-suggestions",
 }
 
 var claudeWrapperTextFlags = []string{

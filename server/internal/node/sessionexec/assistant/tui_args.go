@@ -9,7 +9,7 @@ import "strings"
 // PrintOnlyFlags are the flags of a print-mode start that an interactive one
 // goes without (with their value arity).
 var PrintOnlyFlags = map[string]int{
-	"-p": 0, "--print": 0, "--verbose": 0, "--include-partial-messages": 0,
+	"-p": 0, "--print": 0, "--verbose": 0, "--include-partial-messages": 0, "--prompt-suggestions": 0,
 	"--input-format": 1, "--output-format": 1,
 }
 
