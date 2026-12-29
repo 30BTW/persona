@@ -95,7 +95,7 @@ func (c *apiClient) call(ctx context.Context, method, path string, query url.Val
 		if errors.As(err, &ne) && ne.Timeout() {
 			return fmt.Errorf("%w: timeout", errUnreachable)
 		}
-		return fmt.Errorf("%w: %v", errUnreachable, err)
+		return fmt.Errorf("%w: %s", errUnreachable, redactSecrets(cleanInlineText(err.Error()), c.token))
 	}
 	defer res.Body.Close()
 	const limit = 4 << 20

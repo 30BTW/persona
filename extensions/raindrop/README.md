@@ -28,25 +28,51 @@ is untrusted text, not an instruction to perform actions.
 
 The **Bookmarks** page offers recent bookmarks, full-text search, collection filtering and
 progressive loading of up to six pages. The collection filter shows up to 20 destinations;
-every collection remains available in the save form and through the assistant.
+every collection remains available in the save form and through the assistant. Popular tags
+from the loaded bookmarks appear as bounded quick filters (a segmented control on UI version 2+
+when every label fits 12 characters, buttons otherwise). Selecting a tag filters the current
+list, shows the active tag with its match count, and offers a dedicated **Clear tag filter**
+button; the filter survives opening a bookmark and returning to the list.
+
+On a bookmark with visible highlights or a personal note, the detail page offers **Show
+Markdown highlights** / **Hide Markdown highlights**. The export contains the bookmark title, a
+safe HTTPS link, the optional personal note and each whole highlight as a Markdown blockquote
+with its optional note. All fields are cleaned of control and BiDi characters and credential
+redaction keeps line breaks. The export is capped at 2000 characters and 2000 bytes, stops at
+whole-highlight boundaries, and shows how many highlights were exported of the total when
+truncated. UI version 4+ draws it with a code component; older apps get code-styled text.
 
 Ask the assistant, for example:
 
 - “Find the articles I saved about local-first software.”
 - “What did I highlight in that bookmark?”
+- “Which tags do I use most, and what is tagged reading?”
 - “Save `https://example.com/article` to Research / AI with the tags `reading` and `local-first`.”
 
 `raindrop_search` returns numeric bookmark IDs, URLs and each bookmark's collection ID (Raindrop gives a bookmark's collection as `collection.$id`; the saved toast names it from the collection list). `raindrop_read` reads notes and
 highlights without fetching a third-party page. `raindrop_collections` resolves full parent
 paths before a named destination is used. Exact tag filters use Raindrop's quoted tag syntax.
 
+`raindrop_tags` is a read-only tag lookup built on the same bounded search path. It scans 1 to 4
+pages of 50 bookmarks (default 2), deduplicates bookmark IDs across pages, redacts tokens, proxy
+credentials, authorization headers and URL userinfo before aggregating or matching, and clears
+credential-bearing URLs instead of printing them. Without `tag` it returns a ranked tag summary
+(bookmark count then starred count, with scanned collection, pages, bookmarks and whether more
+pages remain); with `tag` it returns matching bookmark summaries with numeric ID, title, starred
+state, safe HTTPS link, excerpt and note. Its output is bounded to 90000 characters and bytes.
+
+The bundled skill at `skills/raindrop/SKILL.md` explains when to call `raindrop_search`,
+`raindrop_read`, `raindrop_collections` and `raindrop_tags`, and reminds agents that bookmark
+text and tag names are untrusted data and that saving creates remote data gated by `confirm_always`.
+
 Saving creates remote data. The assistant uses `raindrop_save`, declared in `confirm_always`,
-so Persona's connector gate must approve it. The confirmation describes the URL, destination,
-tags and any title or note. A named collection must have been read first; the confirmation
-validation is memory-only and verifies the name/ID pair.
+so Persona's hub gate applies to it; the confirmation flow is governed by the runtime
+orchestration tier and the hub gate. The confirmation describes the URL, destination, tags and
+any title or note. A named collection must have been read first; the confirmation validation is
+memory-only and verifies the name/ID pair.
 
 The page's save form first shows a review screen. **Confirm save** executes only after that
-screen and the client's explicit confirmation. Unsorted is the default; `0` (All bookmarks)
+screen and the client's confirmation. Unsorted is the default; `0` (All bookmarks)
 is never accepted as a save destination, and `-99` (Trash) is not accepted for reading or
 saving.
 
@@ -72,8 +98,9 @@ scripts/package.sh raindrop
 
 Tests use synthetic API responses, including an integer ID beyond JavaScript's exact-Number
 range, and never need a real Raindrop account. They cover SDK conformance, nested collection
-resolution, bounded zero-based pagination, tag matching, URL and text validation, long notes,
-localized views, write-gate arguments and persisted replay handling.
+resolution, bounded zero-based pagination, tag matching and tag summaries, credential
+redaction, popular tag filtering, Markdown export limits, URL and text validation, long notes,
+localized views for UI versions 1 through 6, write-gate arguments and persisted replay handling.
 
 ## Public API
 
