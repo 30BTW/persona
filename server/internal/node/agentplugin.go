@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/nwverse/persona/server/internal/compat"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
@@ -11,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
+	"github.com/nwverse/persona/server/internal/node/secgate"
 )
 
 // The agents Persona starts get Persona's extension skills (such as the official office extension's persona-office)
@@ -100,20 +102,25 @@ func (n *Node) assistantSkillsDir() string {
 
 // claudeLoadsPlugins says whether this machine's claude takes --plugin-dir; not when its version is not known.
 func (n *Node) claudeLoadsPlugins(ctx context.Context) bool {
-	return ctx.Value(claudePluginsChecked{}) != nil || n.claudePluginsBy(ctx, (*claude.VersionCache).Get)
+	return ctx.Value(claudePluginsChecked{}) != nil || versionAtLeast(n.claudeVersionForStart(ctx, (*claude.VersionCache).Get), pluginMinVersion)
 }
 
-// claudePluginsChecked marks the context of a takeover's start: the original Claude was stopped because the installed
-// one loads plugins, so a version read since does not decide otherwise.
+// claudeNativeHookArgs reports whether plugin hooks for this start may use native command+args (>=2.1.150 or Windows).
+func (n *Node) claudeNativeHookArgs(ctx context.Context) bool {
+	if v, ok := ctx.Value(claudePluginsChecked{}).(string); ok {
+		return secgate.UseNativePluginHooks(runtime.GOOS, v)
+	}
+	return secgate.UseNativePluginHooks(runtime.GOOS, n.claudeVersionForStart(ctx, (*claude.VersionCache).Get))
+}
+
 type claudePluginsChecked struct{}
 
-// claudePluginsBy is claudeLoadsPlugins by the version ask gives: VersionCache.Get, or Fresh to wait for a current one.
-func (n *Node) claudePluginsBy(ctx context.Context, ask func(*claude.VersionCache, context.Context, func(context.Context) string) string) bool {
+func (n *Node) claudeVersionForStart(ctx context.Context, ask func(*claude.VersionCache, context.Context, func(context.Context) string) string) string {
 	cache, read := &n.claudeV, claudeVersionOf
 	if nativeHerdrCoreHost(n.startKind(ctx)) {
 		cache, read = &n.claudeNativeV, herdrCoreClaudeVersionOf
 	}
-	return versionAtLeast(ask(&cache.last, ctx, read), pluginMinVersion)
+	return ask(&cache.last, ctx, read)
 }
 
 // claudeVersionCache is claude's version as last asked (asking runs a login shell): at each hello, and by a start when

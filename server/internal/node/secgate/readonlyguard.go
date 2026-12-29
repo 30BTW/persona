@@ -218,65 +218,18 @@ func SourceClaudeMode(readonly bool, liveMode func() string) string {
 
 // ClaudeNodeHook builds one Claude Code command hook entry (native argv on Windows, shell command on POSIX).
 func ClaudeNodeHook(goos, bin, dir, command, homeFlag string, timeout int) map[string]any {
-	h := map[string]any{"type": "command", "command": command, "timeout": timeout}
-	if goos == "windows" {
-		args := []string{"hook"}
-		if dir != "" {
-			args = append(args, homeFlag, dir)
-		}
-		h["command"], h["args"] = bin, args
-	}
-	return h
+	return ClaudeNodeHookFor(goos, false, bin, dir, command, homeFlag, timeout)
 }
 
 // HookSettingsForOS builds the ordinary Persona Claude Code hooks settings map for a given OS.
 func HookSettingsForOS(goos, bin, dir, cmd, homeFlag, resultContextFlag, cuaMatcher, powerShellEnv string) map[string]any {
-	hook := func(timeout int) map[string]any { return ClaudeNodeHook(goos, bin, dir, cmd, homeFlag, timeout) }
-	blocking := func(matcher string) map[string]any {
-		return map[string]any{"matcher": matcher, "hooks": []any{hook(86400)}}
-	}
-	notify := map[string]any{"hooks": []any{hook(10)}}
-	permission := hook(86400)
-	if args, ok := permission["args"].([]string); ok {
-		permission["args"] = append(args, resultContextFlag)
-	} else {
-		permission["command"] = cmd + " " + resultContextFlag
-	}
-	pre := []any{blocking("AskUserQuestion"), blocking("Bash"), blocking(ToolMatcher)}
-	if goos == "darwin" {
-		h := hook(60)
-		h["command"] = cmd
-		pre = append(pre, map[string]any{"matcher": cuaMatcher, "hooks": []any{h}})
-	}
-	settings := map[string]any{"hooks": map[string]any{
-		"PreToolUse":         pre,
-		"PostToolUse":        []any{notify},
-		"PostToolUseFailure": []any{notify},
-		"PermissionRequest":  []any{map[string]any{"matcher": "*", "hooks": []any{permission}}},
-		"Elicitation":        []any{blocking("*")},
-		"Notification":       []any{notify},
-		"Stop":               []any{notify},
-		"SubagentStop":       []any{notify},
-		"UserPromptSubmit":   []any{notify},
-		"PreCompact":         []any{map[string]any{"hooks": []any{hook(2)}}},
-		"SessionStart":       []any{notify},
-	}}
-	if goos == "windows" {
-		settings["env"] = map[string]any{powerShellEnv: "1"}
-		settings["defaultShell"] = "powershell"
-	}
-	return settings
+	return hookSettingsMap(goos, false, bin, dir, cmd, homeFlag, resultContextFlag, cuaMatcher, powerShellEnv, true)
 }
 
 // ReadonlyPreToolEntry builds the wildcard fail-closed PreToolUse hook block attached only to
 // read-only Claude dispatches.
 func ReadonlyPreToolEntry(goos, bin, dir, command, homeFlag, readonlyFlag string) map[string]any {
-	h := ClaudeNodeHook(goos, bin, dir, command, homeFlag, 86400)
-	if args, ok := h["args"].([]string); ok {
-		h["args"] = append(args, readonlyFlag)
-	}
-	h["onFailure"] = "block"
-	return map[string]any{"matcher": DispatchMatcher, "hooks": []any{h}}
+	return ReadonlyPreToolEntryFor(goos, false, bin, dir, command, homeFlag, readonlyFlag)
 }
 
 // HookCmd formats a Persona hook shell command, prefixing rootAssign(dir) when dir is set.

@@ -32,9 +32,9 @@ const agentPluginGroup = "agent-plugin"
 // user gave the server (cuaToolOf decides).
 const cuaMCPMatcher = "mcp__.*cua.*__.*"
 
-// hookSettings is the settings with Persona's hooks for a claude whose program is bin, of the node whose directory is
-// dir: the agents' (assistant false) or the assistant's, which add the Feishu gate on Bash (larkgate.go). The hook
-// names dir itself (rootAssign): Claude Code runs it with the claude's environment, which is its pane's (agentenv.go).
+const hooksPluginDescription = "Persona's hooks for the sessions it starts: questions, permission requests and turn ends go to the phone"
+
+// hookSettings builds Persona's shell-form settings map (native args on Windows) for bin and dir.
 func hookSettings(bin, dir string, assistant bool) map[string]any {
 	return hookSettingsForOS(runtime.GOOS, bin, dir, assistant)
 }
@@ -43,33 +43,8 @@ func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
 	return secgate.HookSettingsForOS(goos, bin, dir, secgate.HookCmd(bin, dir, "hook", shellQuote, rootAssign), nodeclient.HomeFlag, nodeclient.ResultContextFlag, cuaMCPMatcher, claude.PowerShellToolEnv)
 }
 
-func readonlyPreToolEntry(goos, bin, dir string) map[string]any {
-	return secgate.ReadonlyPreToolEntry(goos, bin, dir, secgate.HookCmd(bin, dir, "hook "+nodeclient.DispatchReadonlyFlag, shellQuote, rootAssign), nodeclient.HomeFlag, nodeclient.DispatchReadonlyFlag)
-}
-
-// displayHooks is the MessageDisplay hook of the Agents Persona starts, the live replies plugin's (hooksplugin.go,
-// livereply.go, #1309), for the node whose directory is dir: Claude Code hands it each batch of whole lines of a reply
-// as it shows them. It shows the lines only once the hook is done, whatever "async" says (2.1.319), so the hook just
-// passes them to the node and prints nothing (nodeclient.Display, at most 150 ms after it started); the timeout
-// (seconds, the shortest whole one) bounds one that hangs, after which Claude shows the lines as they are. It is in
-// exec form ("command" the program, "args" its arguments): Claude Code starts it directly instead of through /bin/sh -c,
-// which costs every batch 6–8 ms more on a Mac (docs/integrations/claude-integration.md "What the terminal pays").
-// Every Claude Code with the event takes exec form (2.1.150 has exec form and not the event; 2.1.200 has both). With
-// no shell to put PERSONA_HOME in front (hookSettings), the hook is told dir as an argument (nodeclient.HomeFlag).
-// The headless assistant streams its replies itself and has none.
-func displayHooks(bin, dir string) []any {
-	args := []string{"hook"}
-	if dir != "" {
-		args = append(args, nodeclient.HomeFlag, dir)
-	}
-	return []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": bin, "args": args, "async": true, "timeout": 1}}}}
-}
-
-// generatedFiles is every file writeGeneratedConfig writes under the node's directory dir (but the skills plugin),
-// computed without writing. Each set of hooks is there twice: as a plugin for a claude that loads plugins, in a
-// settings file for one that does not (hooksplugin.go). The hooks and the MCP server are told dir, as PERSONA_HOME.
-// The Agents' live replies plugin is part of their hooks (claude-hooks), written whatever the setting says: a start
-// loads it or not (liveRepliesPlugin).
+// generatedFiles computes every generated config file under dir without writing: shell-form settings files,
+// native command+args hooks plugins (>=2.1.150), the live replies plugin, and mcp.json.
 func generatedFiles(bin, dir string) ([]generatedFile, error) {
 	var out []generatedFile
 	for _, kind := range []string{"claude", "assistant"} {
@@ -80,7 +55,9 @@ func generatedFiles(bin, dir string) ([]generatedFile, error) {
 			return nil, err
 		}
 		out = append(out, generatedFile{Group: kind + "-settings.json", Rel: kind + "-settings.json", Content: b})
-		files, err := hooks.PluginFiles(hooksPluginName, "Persona's hooks for the sessions it starts: questions, permission requests and turn ends go to the phone", settings["hooks"], marshalJSON)
+		cmd := secgate.HookCmd(bin, dir, "hook", shellQuote, rootAssign)
+		pHooks := secgate.PluginHooksForOS(runtime.GOOS, true, bin, dir, cmd, nodeclient.HomeFlag, nodeclient.ResultContextFlag, cuaMCPMatcher)
+		files, err := hooks.PluginFiles(hooksPluginName, hooksPluginDescription, pHooks, marshalJSON)
 		if err != nil {
 			return nil, err
 		}
@@ -119,8 +96,15 @@ func agentMCPGeneratedFile(bin, dir string) (generatedFile, error) {
 	return generatedFile{Group: "mcp.json", Rel: "mcp.json", Content: mcp}, nil
 }
 
+// writeNodePluginFile ensures path's parent directory exists and writes content atomically.
+func writeNodePluginFile(path string, content []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	return writeFileAtomic(path, content)
+}
+
 // writeAgentMCPConfig refreshes only the shared mcp.json on start and resume.
-// A command-line fixture without an absolute directory has no shared file.
 func (n *Node) writeAgentMCPConfig() error {
 	if n.dir == "" || !filepath.IsAbs(n.dir) {
 		return nil
@@ -129,11 +113,7 @@ func (n *Node) writeAgentMCPConfig() error {
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(n.dir, f.Rel)
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	return writeFileAtomic(path, f.Content)
+	return writeNodePluginFile(filepath.Join(n.dir, f.Rel), f.Content)
 }
 
 // writeClaudeConfig writes the hooks, MCP config and skills plugin at startup.
@@ -148,18 +128,12 @@ func (n *Node) writeClaudeConfig() error {
 // writeGeneratedFiles writes the supplied config files, the op guard and the skills plugin.
 func writeGeneratedFiles(dir string, files []generatedFile) error {
 	for _, f := range files {
-		path := filepath.Join(dir, f.Rel)
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return err
-		}
-		if err := writeFileAtomic(path, f.Content); err != nil {
+		if err := writeNodePluginFile(filepath.Join(dir, f.Rel), f.Content); err != nil {
 			return err
 		}
 	}
 	if err := secgate.EnsureOpGuard(dir); err != nil {
 		return err
 	}
-	// The skills the agents Persona starts load, by version (agentplugin.go): the current one is written beside the
-	// previous, which sessions started before keep using.
 	return assistantskills.WritePlugin(filepath.Join(dir, agentPluginGroup))
 }

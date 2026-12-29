@@ -10,14 +10,11 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/secgate"
+	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
-// Persona's hooks (questions, permission requests and turn ends go to the phone; docs/integrations/claude-integration.md) reach
-// the claude it starts as a plugin of their own, loaded for that session only (#1411). A start can give claude any
-// number of --plugin-dir, each adding to the rest, but Claude Code keeps only the last --settings: a launcher (an
-// alias, or a function in ~/.zshrc, whose words the node cannot read) may pass its own, with the gateway, its token
-// and the model in it, and Persona's hooks in a --settings after it dropped all of that ("Not logged in"). A claude
-// that does not load plugins (claudeLoadsPlugins, agentplugin.go) still gets them in --settings (launcher_settings.go).
+// Persona's hooks reach Claude as a per-session --plugin-dir when supported so launcher --settings stay intact;
+// older Claude builds fall back to merged --settings (launcher_settings.go).
 
 // hooksPluginName is the plugin's name in a session; a session loads one of the two.
 const hooksPluginName = "persona-hooks"
@@ -41,7 +38,7 @@ const (
 // is dir.
 func liveRepliesPluginFiles(bin, dir string) (map[string][]byte, error) {
 	return hooks.PluginFiles(liveRepliesPluginName, "Persona's live replies: an Agent's reply goes to the phone as Claude shows it",
-		map[string]any{"MessageDisplay": displayHooks(bin, dir)}, marshalJSON)
+		map[string]any{"MessageDisplay": secgate.DisplayHooks(bin, dir, nodeclient.HomeFlag)}, marshalJSON)
 }
 
 // liveRepliesPlugin is the --plugin-dir of the live replies for an Agent's start whose hooks plugin is hooks ("" when
@@ -129,6 +126,11 @@ func (n *Node) claudeStartSettings(ctx context.Context, launcher, kind, cwd stri
 	if _, err := os.Stat(filepath.Join(plugin, "hooks", "hooks.json")); err != nil || !n.claudeLoadsPlugins(ctx) {
 		return n.mergeClaudeStartSettings(ctx, launcher, ours, cwd, worktreeCwd, configDir...), ""
 	}
+	if !n.claudeNativeHookArgs(ctx) {
+		if plugin = n.shellHooksPlugin(kind); plugin == "" {
+			return n.mergeClaudeStartSettings(ctx, launcher, ours, cwd, worktreeCwd, configDir...), ""
+		}
+	}
 	if m, ok := n.managedLauncher(launcher); ok && !m.Local {
 		if path, err := n.mergeManagedStartSettings(launcher, m, "", worktreeCwd, configDir...); err != nil {
 			n.logf("launcher %s: its gateway not written for the start: %v", launcher, err)
@@ -145,15 +147,24 @@ func (n *Node) claudeStartSettings(ctx context.Context, launcher, kind, cwd stri
 	return settings, plugin
 }
 
-func (n *Node) readonlyHooksPlugin() string {
-	return secgate.EnsureReadonlyPlugin(filepath.Join(n.dir, "claude-hooks", "readonly"), readonlyPreToolEntry(runtime.GOOS, n.bin, n.dir), func(p string, b []byte) error {
-		_ = os.MkdirAll(filepath.Dir(p), 0o700)
-		return writeFileAtomic(p, b)
-	})
+func (n *Node) shellHooksPlugin(kind string) string {
+	dir := filepath.Join(n.hooksPlugin(kind), secgate.ShellHooksSubdir)
+	cmd := secgate.HookCmd(n.bin, n.dir, "hook", shellQuote, rootAssign)
+	pHooks := secgate.PluginHooksForOS(runtime.GOOS, false, n.bin, n.dir, cmd, nodeclient.HomeFlag, nodeclient.ResultContextFlag, cuaMCPMatcher)
+	return secgate.EnsureHooksPlugin(dir, hooksPluginName, hooksPluginDescription, pHooks, marshalJSON, writeNodePluginFile)
+}
+
+func (n *Node) readonlyHooksPlugin(hooksDir string) string {
+	dir, native := secgate.ReadonlyPluginTarget(n.hooksPlugin("claude"), hooksDir, runtime.GOOS)
+	cmd := secgate.HookCmd(n.bin, n.dir, "hook "+nodeclient.DispatchReadonlyFlag, shellQuote, rootAssign)
+	entry := secgate.ReadonlyPreToolEntryFor(runtime.GOOS, native, n.bin, n.dir, cmd, nodeclient.HomeFlag, nodeclient.DispatchReadonlyFlag)
+	return secgate.EnsureReadonlyPlugin(dir, entry, writeNodePluginFile)
 }
 
 func (n *Node) claudeReadonlyStartSettings(settings string) (string, error) {
-	return secgate.WriteReadonlySettings(settings, readonlyPreToolEntry(runtime.GOOS, n.bin, n.dir), os.ReadFile, func(b []byte) (string, error) {
+	cmd := secgate.HookCmd(n.bin, n.dir, "hook "+nodeclient.DispatchReadonlyFlag, shellQuote, rootAssign)
+	entry := secgate.ReadonlyPreToolEntryFor(runtime.GOOS, false, n.bin, n.dir, cmd, nodeclient.HomeFlag, nodeclient.DispatchReadonlyFlag)
+	return secgate.WriteReadonlySettings(settings, entry, os.ReadFile, func(b []byte) (string, error) {
 		return writeModelSettings(n.dir, "readonly", b)
 	})
 }

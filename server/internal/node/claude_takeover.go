@@ -227,10 +227,11 @@ func (n *Node) checkClaudeTakeoverStart(ctx context.Context, id string, r resume
 	if _, err := n.readyManagedLauncher(ctx, r.launcher); err != nil {
 		return ctx, claudeTakeoverRefusal("fork_only")
 	}
-	if _, codex := n.codexLauncher(ctx, r.launcher); codex || !n.canLoadClaudeTakeoverHooks(ctx) {
+	ver, ok := n.canLoadClaudeTakeoverHooks(ctx)
+	if _, codex := n.codexLauncher(ctx, r.launcher); codex || !ok {
 		return ctx, claudeTakeoverRefusal("fork_only")
 	}
-	ctx = context.WithValue(ctx, claudePluginsChecked{}, true)
+	ctx = context.WithValue(ctx, claudePluginsChecked{}, ver)
 	if r.execution.Model != "" {
 		if agent, err := n.launcherModelCheck(ctx, r.launcher, r.execution.Model); err != nil || agent != "claude" {
 			return ctx, claudeTakeoverRefusal("fork_only")
@@ -243,9 +244,12 @@ func (n *Node) checkClaudeTakeoverStart(ctx context.Context, id string, r resume
 }
 
 // canLoadClaudeTakeoverHooks waits for a current version: the original Claude is stopped on its answer.
-func (n *Node) canLoadClaudeTakeoverHooks(ctx context.Context) bool {
-	_, err := os.Stat(filepath.Join(n.hooksPlugin("claude"), "hooks", "hooks.json"))
-	return err == nil && n.claudePluginsBy(ctx, (*claude.VersionCache).Fresh)
+func (n *Node) canLoadClaudeTakeoverHooks(ctx context.Context) (string, bool) {
+	if _, err := os.Stat(filepath.Join(n.hooksPlugin("claude"), "hooks", "hooks.json")); err != nil {
+		return "", false
+	}
+	v := n.claudeVersionForStart(ctx, (*claude.VersionCache).Fresh)
+	return v, versionAtLeast(v, pluginMinVersion)
 }
 
 // A wrapper that pins another profile would otherwise override the launch's environment assignment.

@@ -30,7 +30,9 @@ func argvHasPersonaHooksForOS(args []string, baseDir string, sameDir func(a, b s
 		return strings.HasPrefix(s, prefix)
 	}
 	claudeHooksDir := filepath.Join(baseDir, "claude-hooks")
+	claudeShellHooksDir := filepath.Join(claudeHooksDir, "shell")
 	assistantHooksDir := filepath.Join(baseDir, "assistant-hooks")
+	assistantShellHooksDir := filepath.Join(assistantHooksDir, "shell")
 	claudeSettingsPath := filepath.Join(baseDir, "claude-settings.json")
 	assistantSettingsPath := filepath.Join(baseDir, "assistant-settings.json")
 	launcherSettingsDir := filepath.Join(baseDir, "launcher-settings")
@@ -45,7 +47,7 @@ func argvHasPersonaHooksForOS(args []string, baseDir string, sameDir func(a, b s
 		return sameDir(filepath.Dir(cg), filepath.Dir(cw)) && equalName(filepath.Base(cg), filepath.Base(cw))
 	}
 	matchHooksDir := func(p string) bool {
-		return matchPath(p, claudeHooksDir) || matchPath(p, assistantHooksDir)
+		return matchPath(p, claudeHooksDir) || matchPath(p, claudeShellHooksDir) || matchPath(p, assistantHooksDir) || matchPath(p, assistantShellHooksDir)
 	}
 	matchSettings := func(p string) bool {
 		if p == "" {

@@ -224,7 +224,7 @@ func (d resumeBuildDeps) VisitorAllowedTools() string {
 func (d resumeBuildDeps) VisitorClaudeSettings(id, cwd, configDir, settings string, personaHooks bool) (string, error) {
 	return d.n.visitorSettingsFile(id, cwd, configDir, settings, personaHooks)
 }
-func (d resumeBuildDeps) ReadonlyHooksPlugin() string { return d.n.readonlyHooksPlugin() }
+func (d resumeBuildDeps) ReadonlyHooksPlugin(hooksDir string) string { return d.n.readonlyHooksPlugin(hooksDir) }
 func (d resumeBuildDeps) MCPSuffix(spec herdr.Launch, q func(string) string) string {
 	return d.n.agentMCPCommandSuffix(spec, q)
 }
