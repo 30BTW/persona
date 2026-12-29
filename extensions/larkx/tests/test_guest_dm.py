@@ -402,8 +402,9 @@ class GuestDMTest(unittest.TestCase):
         self.backend.download = lambda *args: downloads.append(args) or ("image/png", b"png")
         self.c._on_live(m)
         got = self.handed()
-        self.assertEqual(set(got), {"id", "text", "chat_id", "chat_kind", "owner", "guest"})
+        self.assertEqual(set(got), {"id", "text", "chat_id", "chat_kind", "owner", "guest", "topic_root"})
         self.assertEqual(got["text"], "what is the conclusion?")
+        self.assertEqual(got["topic_root"], "topic_root")
         self.assertEqual(got["guest"], {"version": 1, "sender_id": GUEST, "chat_id": CHAT,
                                         "trigger": "mention", "request_id": "g_topic"})
         for key in ("thread", "topic", "topic_id", "root", "parent", "forward", "quote", "context",
@@ -415,6 +416,53 @@ class GuestDMTest(unittest.TestCase):
         self.assertEqual(sent["chat"], CHAT)
         self.assertEqual(sent["root"], "topic_root")
         self.assertTrue(sent["reply_in_thread"])
+
+    def test_unverified_or_cross_chat_topic_root_is_not_reported(self):
+        # A topic root this connector never stored cannot be verified as belonging to the request chat: omit the
+        # field so the hub uses the request id instead of trusting an arbitrary root.
+        m = owner_mention("g_unknown_root")
+        m.update(position=-3, root="unknown_root", parent="unknown_root", in_topic=True)
+        self.c._on_live(m)
+        got = self.handed()
+        self.assertNotIn("topic_root", got)
+
+        # A stored root from another private chat is not a valid same-chat topic root.
+        self.c.on_message(message("other_chat_root", OTHER_CHAT, 870, sender=ME, text="other chat"))
+        self.hub.got.clear()
+        m2 = owner_mention("g_cross_chat")
+        m2.update(position=-3, root="other_chat_root", parent="other_chat_root", in_topic=True)
+        self.c._on_live(m2)
+        got2 = self.handed()
+        self.assertEqual(got2["id"], "g_cross_chat")
+        self.assertNotIn("topic_root", got2)
+
+    def test_main_stream_quote_root_is_not_reported_as_topic_root(self):
+        self.seed_quote_chain()
+        self.c._on_live(self.quoted_guest("g_quote"))
+        self.assertNotIn("topic_root", self.handed())
+        self.hub.got.clear()
+        self.c._on_live(guest_message("g_topic", position=-3, root="q_root",
+                                      parent="q_parent", in_topic=True))
+        self.assertEqual(self.handed().get("topic_root"), "q_root")
+
+    def test_guarded_dm_topic_reports_verified_root(self):
+        self.c.guest_dm_plain = True
+        self.c.on_message(message("dm_root", CHAT, 10, sender=ME))
+        self.c._on_live(guest_message("g_plain", text="Please continue", position=-3,
+                                      root="dm_root", parent="dm_root", in_topic=True))
+        got = self.handed()
+        self.assertEqual((got["guest"]["version"], got["guest"]["trigger"]), (2, "plain"))
+        self.assertEqual(got.get("topic_root"), "dm_root")
+
+    def test_sender_rule_dm_topic_keeps_guest_version_and_root(self):
+        self.c.guest_rules = GuestRules({"guest_dm_mode": "all_confirm",
+                                         "guest_sender_rules": [{"sender_id": GUEST, "mode": "auto"}]})
+        self.c.on_message(message("dm_root", CHAT, 10, sender=ME))
+        self.c._on_live(guest_message("g_rule", position=-3, root="dm_root",
+                                      parent="dm_root", in_topic=True))
+        got = self.handed()
+        self.assertEqual((got["guest"]["version"], got["guest"]["trigger"]), (3, "agent"))
+        self.assertEqual(got.get("topic_root"), "dm_root")
 
     def test_non_allowlisted_topic_and_other_chat_topic_do_not_report(self):
         topic = {"position": -3, "root": "topic_root", "parent": "topic_root", "in_topic": True}

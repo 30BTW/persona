@@ -1512,6 +1512,11 @@ class Connector:
         if m.get("chat_kind") == "group":
             message["chat_kind"] = "group"
             message["topic_root"] = m["root"] if m.get("in_topic") else m["id"]
+        elif m.get("in_topic"):
+            # DM admission already excludes main-stream quotes here. Only route to a root kept in this chat.
+            root = str(m["root"]).strip()
+            if self._same_chat_message(m["chat"], root) is not None:
+                message["topic_root"] = root
         threading.Thread(target=self._hand_over_guest, args=(m, message), daemon=True).start()
 
     def _hand_over_guest(self, m, message):
