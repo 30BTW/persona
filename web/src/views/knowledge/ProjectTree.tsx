@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatDate, t } from "../../i18n";
 import { api, credentialOwner, enc, isAbort, subscribeCredentialOwner } from "../../lib/api";
+import { chosenManager, confirmedDefaultManager, defaultManager, shownManager, stampedHeaders, useShownManager } from "../../lib/manager-choice";
 import { type KBDetailResponse } from "../../lib/kb";
 import { personaLine, type MapNode } from "../../lib/kb-map";
 import {
@@ -26,8 +27,55 @@ interface TreeAnswer {
   tree?: ProjectTree;
 }
 
-export function putProject(id: string, body: Record<string, unknown>): Promise<TreeAnswer> {
-  return api<TreeAnswer>(`/kb/projects/${enc(id)}`, { method: "PUT", json: body });
+interface ProjectScope {
+  owner: string;
+  /** Confirmed or chosen assistant ID to lock in X-Persona-Manager; undefined on a legacy rosterless hub. */
+  manager: string | undefined;
+  /** Effective shown assistant at capture time. */
+  shown: string;
+  /** Roster default at capture time, used when manager is undefined on a legacy hub. */
+  fallback: string;
+}
+
+function confirmedManager(): string | undefined {
+  return chosenManager() ?? confirmedDefaultManager();
+}
+
+function captureProjectScope(): ProjectScope {
+  return {
+    owner: credentialOwner(),
+    manager: confirmedManager(),
+    shown: shownManager(),
+    fallback: defaultManager(),
+  };
+}
+
+function isSameProjectScope(scope: ProjectScope): boolean {
+  return (
+    credentialOwner() === scope.owner &&
+    confirmedManager() === scope.manager &&
+    shownManager() === scope.shown &&
+    (scope.manager !== undefined || defaultManager() === scope.fallback)
+  );
+}
+
+export interface PutProjectOptions {
+  /** Confirmed assistant ID to lock in X-Persona-Manager; undefined omits the header for legacy rosterless hubs. */
+  manager?: string;
+}
+
+export function putProject(
+  id: string,
+  body: Record<string, unknown>,
+  options?: PutProjectOptions,
+): Promise<TreeAnswer> {
+  const manager = options ? options.manager : confirmedManager();
+  return api<TreeAnswer>(`/kb/projects/${enc(id)}`, {
+    method: "PUT",
+    json: body,
+    headers: stampedHeaders(manager),
+    skipManagerSelection: true,
+  });
 }
 
 export interface TreeData {
@@ -58,10 +106,12 @@ const emptyTreeState = (owner: string): TreeState => ({
 /** The project list with parents and milestones, read when the view opens and again on refresh(). */
 export function useTreeData(active: boolean, reload: number): TreeData {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
-  const [state, setState] = useState<TreeState>(() => emptyTreeState(owner));
+  const shown = useShownManager();
+  const scopeKey = `${owner}\0${shown}`;
+  const [state, setState] = useState<TreeState>(() => emptyTreeState(scopeKey));
   const [n, setN] = useState(0);
-  const ownerRef = useRef(owner);
-  ownerRef.current = owner;
+  const scopeRef = useRef(scopeKey);
+  scopeRef.current = scopeKey;
   const mountedRef = useRef(true);
   const seqRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -77,43 +127,49 @@ export function useTreeData(active: boolean, reload: number): TreeData {
   }, []);
 
   useEffect(() => {
-    const reqOwner = credentialOwner();
-    if (!active || reqOwner !== owner) return;
+    const reqScope = captureProjectScope();
+    const reqKey = `${reqScope.owner}\0${reqScope.shown}`;
+    if (!active || reqKey !== scopeKey) return;
     const seq = ++seqRef.current;
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
-    setState((cur) => (cur.owner === reqOwner ? cur : emptyTreeState(reqOwner)));
+    setState((cur) => (cur.owner === reqKey ? cur : emptyTreeState(reqKey)));
     const isCurrent = () =>
       mountedRef.current &&
       !ac.signal.aborted &&
       seqRef.current === seq &&
-      credentialOwner() === reqOwner;
-    api<{ items: TreeEntry[] | null }>("/kb/projects", { signal: ac.signal })
+      credentialOwner() === reqScope.owner &&
+      shownManager() === reqScope.shown;
+    api<{ items: TreeEntry[] | null }>("/kb/projects", {
+      signal: ac.signal,
+      headers: stampedHeaders(reqScope.manager),
+      skipManagerSelection: true,
+    })
       .then((r) => {
         if (abortRef.current === ac) abortRef.current = null;
         if (!isCurrent()) return;
         const items = r.items ?? [];
-        setState({ owner: reqOwner, list: items, parents: treeOf(items).parents, error: "" });
+        setState({ owner: reqKey, list: items, parents: treeOf(items).parents, error: "" });
       })
       .catch((e) => {
         if (abortRef.current === ac) abortRef.current = null;
         if (!isCurrent() || isAbort(e)) return;
-        setState((cur) => ({ ...(cur.owner === reqOwner ? cur : emptyTreeState(reqOwner)), error: plainErrorText(e) }));
+        setState((cur) => ({ ...(cur.owner === reqKey ? cur : emptyTreeState(reqKey)), error: plainErrorText(e) }));
       });
     return () => {
       ac.abort();
       if (abortRef.current === ac) abortRef.current = null;
       if (seqRef.current === seq) seqRef.current += 1;
     };
-  }, [active, reload, n, owner]);
+  }, [active, reload, n, scopeKey]);
 
-  const current = state.owner === owner ? state : emptyTreeState(owner);
+  const current = state.owner === scopeKey ? state : emptyTreeState(scopeKey);
   const refresh = useCallback(() => setN((x) => x + 1), []);
   const place = useCallback((id: string, parent: string | null) => {
-    const activeOwner = ownerRef.current;
+    const activeScope = scopeRef.current;
     setState((cur) => {
-      const base = cur.owner === activeOwner ? cur : emptyTreeState(activeOwner);
+      const base = cur.owner === activeScope ? cur : emptyTreeState(activeScope);
       return { ...base, parents: moved(base.parents, id, parent) };
     });
   }, []);
@@ -125,37 +181,38 @@ const inFlightMoves = new WeakMap<object, Set<string>>();
 
 /** Moves a project (null: to the top level) as the user: at once on the map, then on the hub; an Undo toast, or back
  *  where it was with the hub's reason. */
-export async function moveProject(data: TreeData, id: string, target: string | null, quiet = false) {
-  const reqOwner = credentialOwner();
+export async function moveProject(data: TreeData, id: string, target: string | null, quiet = false, capturedScope?: ProjectScope) {
+  const reqScope = capturedScope ?? captureProjectScope();
+  if (!isSameProjectScope(reqScope)) return;
   let locks = inFlightMoves.get(data.refresh);
   if (!locks) {
     locks = new Set<string>();
     inFlightMoves.set(data.refresh, locks);
   }
-  const lockKey = `${reqOwner}\0${id}`;
+  const lockKey = `${reqScope.owner}\0${reqScope.manager ?? ""}\0${reqScope.shown}\0${id}`;
   if (locks.has(lockKey)) return;
   locks.add(lockKey);
   const list = data.list ?? [];
   const was = data.parents.get(id) ?? null;
   data.place(id, target);
   try {
-    await putProject(id, { parent: target ?? "" });
-    if (credentialOwner() !== reqOwner) return;
+    await putProject(id, { parent: target ?? "" }, { manager: reqScope.manager });
+    if (!isSameProjectScope(reqScope)) return;
     if (!quiet) {
       const text = target ? t("knowledge-projecttree.moved_under", { name: nameOf(list, id), parent: nameOf(list, target) }) : t("knowledge-projecttree.moved_top", { name: nameOf(list, id) });
       let undone = false;
       toast(text, "ok", {
         label: t("knowledge-projecttree.undo"),
         run: () => {
-          if (undone || credentialOwner() !== reqOwner) return;
+          if (undone || !isSameProjectScope(reqScope)) return;
           undone = true;
-          void moveProject(data, id, was, true);
+          void moveProject(data, id, was, true, reqScope);
         },
       });
     }
     data.refresh();
   } catch (e) {
-    if (credentialOwner() !== reqOwner) return;
+    if (!isSameProjectScope(reqScope)) return;
     data.place(id, was);
     toast(t("knowledge-projecttree.move_failed", { reason: plainErrorText(e) }), "error");
     data.refresh();
@@ -166,37 +223,46 @@ export async function moveProject(data: TreeData, id: string, target: string | n
 
 /** Saves a milestone change, with an Undo that puts the list back as it was. Refreshing the data is separate from
  *  closing the editor, so a late answer never closes an editor opened for another project or milestone. */
-export async function saveMilestone(data: TreeData, id: string, body: Record<string, unknown>, done: string, closeEditor?: () => void, refresh?: () => void) {
-  const reqOwner = credentialOwner();
+export async function saveMilestone(
+  data: TreeData,
+  id: string,
+  body: Record<string, unknown>,
+  done: string,
+  closeEditor?: () => void,
+  refresh?: () => void,
+  capturedScope?: ProjectScope,
+) {
+  const reqScope = capturedScope ?? captureProjectScope();
+  if (!isSameProjectScope(reqScope)) return;
   let saved = false;
   try {
-    const r = await putProject(id, body);
-    if (credentialOwner() !== reqOwner) return;
+    const r = await putProject(id, body, { manager: reqScope.manager });
+    if (!isSameProjectScope(reqScope)) return;
     saved = true;
     const undo = r.undo;
     let undone = false;
     toast(done, "ok", undo?.milestones ? {
       label: t("knowledge-projecttree.undo"),
       run: () => {
-        if (undone || credentialOwner() !== reqOwner) return;
+        if (undone || !isSameProjectScope(reqScope)) return;
         undone = true;
-        void putProject(id, { milestones: undo.milestones }).then(
+        void putProject(id, { milestones: undo.milestones }, { manager: reqScope.manager }).then(
           () => {
-            if (credentialOwner() !== reqOwner) return;
+            if (!isSameProjectScope(reqScope)) return;
             data.refresh();
             refresh?.();
           },
           (e) => {
-            if (credentialOwner() === reqOwner) toast(plainErrorText(e), "error");
+            if (isSameProjectScope(reqScope)) toast(plainErrorText(e), "error");
           },
         );
       },
     } : undefined);
   } catch (e) {
-    if (credentialOwner() !== reqOwner) return;
+    if (!isSameProjectScope(reqScope)) return;
     toast(plainErrorText(e), "error");
   }
-  if (credentialOwner() !== reqOwner) return;
+  if (!isSameProjectScope(reqScope)) return;
   data.refresh();
   refresh?.();
   if (saved) closeEditor?.();
@@ -213,15 +279,17 @@ export interface MilestoneControl {
 
 export function useMilestoneControl(): MilestoneControl {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
-  const ownerRef = useRef(owner);
-  ownerRef.current = owner;
+  const shown = useShownManager();
+  const scopeKey = `${owner}\0${shown}`;
+  const scopeRef = useRef(scopeKey);
+  scopeRef.current = scopeKey;
   const [pending, setPending] = useState<ReadonlyMap<string, MilestonePending>>(() => new Map());
   const inflight = useRef(new Map<string, Promise<void>>());
   const alive = useRef(true);
   useLayoutEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const pendingFor = useCallback((projectId: string, target: string) => pending.get(`${owner}\0${projectId}:${target}`) ?? null, [owner, pending]);
+  const pendingFor = useCallback((projectId: string, target: string) => pending.get(`${scopeKey}\0${projectId}:${target}`) ?? null, [scopeKey, pending]);
   const run = useCallback((projectId: string, target: string, kind: MilestonePending, action: () => Promise<void>): Promise<void> => {
-    const key = `${ownerRef.current}\0${projectId}:${target}`;
+    const key = `${scopeRef.current}\0${projectId}:${target}`;
     const existing = inflight.current.get(key);
     if (existing) return existing;
     setPending((prev) => { const next = new Map(prev); next.set(key, kind); return next; });
@@ -239,7 +307,7 @@ export function useMilestoneControl(): MilestoneControl {
 // ── node menu ───────────────────────────────────────────
 
 /** Move to…: the top level, then every other project as it sits in the tree; the ones it can't go to say why. */
-export function moveTargets(data: TreeData, id: string): MenuItem[] {
+export function moveTargets(data: TreeData, id: string, menuScope?: ProjectScope): MenuItem[] {
   const list = data.list ?? [];
   const { live } = treeOf(list);
   const order: { e: TreeEntry; depth: number }[] = [];
@@ -259,7 +327,7 @@ export function moveTargets(data: TreeData, id: string): MenuItem[] {
     const v = canMove(data.parents, id, target);
     return {
       key: target ?? "", label: `${" ".repeat(Math.min(depth, 4))}${label}`, disabled: !v.ok, detail: v.ok ? v.warn : v.why,
-      onSelect: () => void moveProject(data, id, target),
+      onSelect: () => void moveProject(data, id, target, false, menuScope),
     };
   };
   return [row(null, t("knowledge-projecttree.top_level"), 0), ...order.filter((x) => x.e.id !== id).map((x) => row(x.e.id, x.e.name, x.depth + 1))];
@@ -267,15 +335,17 @@ export function moveTargets(data: TreeData, id: string): MenuItem[] {
 
 /** A project node's menu (right click, long press, the panel's ⋯): Move to…, Rename, Add a milestone. */
 export function nodeMenu(data: TreeData, e: TreeEntry, onMilestone: () => void): MenuItem[] {
+  const menuScope = captureProjectScope();
   return [
-    { key: "move", label: t("knowledge-projecttree.move_to"), icon: "arrowRight", submenu: true, children: moveTargets(data, e.id), onSelect: () => {} },
+    { key: "move", label: t("knowledge-projecttree.move_to"), icon: "arrowRight", submenu: true, children: moveTargets(data, e.id, menuScope), onSelect: () => {} },
     {
       key: "rename", label: t("knowledge-projecttree.rename"), icon: "pencil", onSelect: () => {},
       rename: {
         value: e.name,
         commit: async (name) => {
-          await putProject(e.id, { name });
-          data.refresh();
+          if (!isSameProjectScope(menuScope)) return;
+          await putProject(e.id, { name }, { manager: menuScope.manager });
+          if (isSameProjectScope(menuScope)) data.refresh();
         },
       },
     },
@@ -304,7 +374,9 @@ export function ProjectHome({ node, data, onOpen, onMenu, milestoneAsk, mileston
 }) {
   const e = node.project!;
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
-  const detailScope = JSON.stringify([owner, e.id]);
+  const shown = useShownManager();
+  const scopeKey = `${owner}\0${shown}`;
+  const detailScope = JSON.stringify([owner, shown, e.id]);
   const ownMilestoneControl = useMilestoneControl();
   const milestonesControl = milestoneControl ?? ownMilestoneControl;
   const [detailState, setDetailState] = useState<{ scope: string; tree?: ProjectTree; log: string[] } | null>(null);
@@ -326,8 +398,8 @@ export function ProjectHome({ node, data, onOpen, onMenu, milestoneAsk, mileston
   }, []);
 
   useEffect(() => {
-    const reqOwner = credentialOwner();
-    if (reqOwner !== owner) return;
+    const reqScope = captureProjectScope();
+    if (reqScope.owner !== owner || reqScope.shown !== shown) return;
     const seq = ++readSeqRef.current;
     readAbortRef.current?.abort();
     const ac = new AbortController();
@@ -337,8 +409,13 @@ export function ProjectHome({ node, data, onOpen, onMenu, milestoneAsk, mileston
       mountedRef.current &&
       !ac.signal.aborted &&
       readSeqRef.current === seq &&
-      credentialOwner() === reqOwner;
-    api<KBDetailResponse & { tree?: ProjectTree }>(`/kb/projects/${enc(e.id)}`, { signal: ac.signal })
+      credentialOwner() === reqScope.owner &&
+      shownManager() === reqScope.shown;
+    api<KBDetailResponse & { tree?: ProjectTree }>(`/kb/projects/${enc(e.id)}`, {
+      signal: ac.signal,
+      headers: stampedHeaders(reqScope.manager),
+      skipManagerSelection: true,
+    })
       .then((r) => {
         if (readAbortRef.current === ac) readAbortRef.current = null;
         if (!isCurrent()) return;
@@ -355,7 +432,7 @@ export function ProjectHome({ node, data, onOpen, onMenu, milestoneAsk, mileston
       if (readAbortRef.current === ac) readAbortRef.current = null;
       if (readSeqRef.current === seq) readSeqRef.current += 1;
     };
-  }, [e.id, owner, detailScope, n, data.list]);
+  }, [e.id, owner, shown, detailScope, n, data.list]);
   const detail = detailState?.scope === detailScope ? detailState : null;
   const failed = failedState?.scope === detailScope ? failedState.error : "";
   const again = () => setN((x) => x + 1);
@@ -411,7 +488,7 @@ export function ProjectHome({ node, data, onOpen, onMenu, milestoneAsk, mileston
           </div>
         )) : <p className="px-1 text-label text-ink-3">{t("knowledge-projecttree.no_children")}</p>}
       </section>
-      <Milestones id={e.id} owner={owner} list={milestones} data={data} ask={milestoneAsk} onSaved={again} control={milestonesControl} />
+      <Milestones id={e.id} owner={scopeKey} list={milestones} data={data} ask={milestoneAsk} onSaved={again} control={milestonesControl} />
       <section className="mb-4">
         <SectionTitle title={t("knowledge-projecttree.yesterday")} />
         {!detail && !failed ? <Loading /> : failed ? <p className="px-1 text-label text-orange">{failed}</p>
@@ -444,8 +521,9 @@ function Milestones({ id, owner, list, data, ask, onSaved, control }: { id: stri
   }, [id, owner]);
   const submit = (target: string, kind: MilestonePending, body: Record<string, unknown>, done: string) => {
     const token = editorToken.current;
+    const reqScope = captureProjectScope();
     return control.run(id, target, kind, async () => {
-      await saveMilestone(data, id, body, done, () => { if (editorToken.current === token) closeEditor(); }, onSaved);
+      await saveMilestone(data, id, body, done, () => { if (editorToken.current === token) closeEditor(); }, onSaved, reqScope);
     });
   };
   return (
