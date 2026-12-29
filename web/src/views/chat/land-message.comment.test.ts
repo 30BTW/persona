@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "../../lib/types";
 import { landComment, landMessage, landSearchHit } from "./land-message";
 import { savedInputTarget } from "../../lib/message-pin-store";
+import { pinMessage, resetMessagePinsForTests } from "../../lib/message-pins";
+import { sha256HexSync } from "../../lib/sha256";
 import type { Transcript } from "./useTranscript";
 
 const mocks = vi.hoisted(() => ({ fullItem: vi.fn(), loadFold: vi.fn(), toast: vi.fn() }));
@@ -44,11 +46,35 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetMessagePinsForTests();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
 describe("comment jumps through transcript history", () => {
+  it("opens an exact numeric ID when reparsing changes only its fallback time", async () => {
+    const item: Item = { id: "8#0", seq: 8, kind: "text", role: "user", ts: "2026-12-10T01:01:00Z", text: "Train" };
+    const h = harness([item]);
+    const opened = vi.fn(() => true);
+    const ts = "2026-12-10T01:00:00Z";
+    pinMessage({ mid: "demo", sid: "chat", id: item.id, role: "user", ts }, "Train");
+    const target = savedInputTarget(item.id, item.role, ts);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => { f(0); return 1; });
+    await landMessage({ ...h.options, target, view: { ...h.options.view, openDetached: opened } });
+    expect(opened).toHaveBeenCalledWith(item.id, undefined);
+    expect(mocks.fullItem).not.toHaveBeenCalled();
+    const star = savedInputTarget(item.id, item.role, ts, sha256HexSync("Train"));
+    await landMessage({ ...h.options, target: star, view: { ...h.options.view, openDetached: opened } });
+    expect(opened).toHaveBeenCalledTimes(2);
+    h.transcript.items = [{ ...item, text: "A different message" }];
+    mocks.fullItem.mockResolvedValue(h.transcript.items[0]);
+    for (const link of [target, star]) {
+      await landMessage({ ...h.options, target: link, view: { ...h.options.view, openDetached: opened } });
+    }
+    expect(opened).toHaveBeenCalledTimes(2);
+    expect(mocks.toast).toHaveBeenCalledTimes(2);
+  });
+
   it("locates the precise saved block and refuses a different user message at a reused position", async () => {
     const item: Item = { id: "orca-msg-YW5zd2Vy#0", previous_item_id: "8#0", seq: 8, kind: "text",
       role: "user", ts: "2026-12-10T01:00:00Z", text: "Train" };

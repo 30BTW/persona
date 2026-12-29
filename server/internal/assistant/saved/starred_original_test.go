@@ -9,6 +9,33 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestStarredExactNumericInputCanChangeFallbackTime(t *testing.T) {
+	store := &starTestStore{}
+	b, _, _ := newStarTestBook(store)
+	old := testStar("8#0")
+	at := time.UnixMilli(1793850008000).UTC()
+	old.Role, old.WrittenAt = "user", &at
+	first, err := b.add(t.Context(), old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A runtime without per-entry times can reparse the same item with the file's newer mtime.
+	later := at.Add(time.Minute)
+	b.h.original = func(context.Context, StarSource) (proto.Item, error) {
+		return proto.Item{ID: old.Item, Seq: 8, TS: later, Role: "user", Kind: proto.KindText}, nil
+	}
+	old.WrittenAt = &later
+	retry, err := b.add(t.Context(), old)
+	if err != nil || retry.ID != first.ID || !retry.WrittenAt.Equal(at) || store.revision != 1 {
+		t.Fatalf("retry changed an exact source: %v (revision %d)", err, store.revision)
+	}
+	old.Text = "A different message now occupies this slot"
+	replacement, err := b.add(t.Context(), old)
+	if err != nil || replacement.ID == first.ID || store.revision != 2 {
+		t.Fatalf("a reused slot suppressed an independent star: %v", err)
+	}
+}
+
 func TestStarredFormerInput(t *testing.T) {
 	for _, first := range []string{"index", "repeat old add", "add by stable id"} {
 		t.Run(first, func(t *testing.T) {

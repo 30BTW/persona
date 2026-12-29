@@ -7,7 +7,9 @@ import type { TextAnchor } from "../../lib/comments";
 import { starProof } from "../../lib/starred-rows";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import type { BranchRef, Item } from "../../lib/types";
-import { insideFold } from "../../lib/turns";
+import { insideFold, parseUserText } from "../../lib/turns";
+import { getMessagePins } from "../../lib/message-pin-store";
+import { sha256HexSync } from "../../lib/sha256";
 import { toast } from "../../ui/atoms";
 import { revealItem } from "./search-reveal";
 import { openFoldRange } from "./expanded";
@@ -214,8 +216,10 @@ export async function landMessage({ target, mid, sid, view, fromLink, current, l
   const { transcript, scope } = view;
   if (!current()) return;
   const saved = readStarTarget(target);
-  const previous = /^input-at:(\d+):(\d+#\d+)$/.exec(target);
-  let item = saved?.item ?? previous?.[2] ?? target;
+  const previous = /^input-at:(\d+):(?:([a-f0-9]{64}):)?(\d+#\d+)$/.exec(target);
+  let item = saved?.item ?? previous?.[3] ?? target;
+  const stamp = Number(previous?.[1]);
+  const pin = previous && !previous[2] && getMessagePins(mid, sid).find((p) => p.id === item && p.role === "user" && p.ts && Date.parse(p.ts) === stamp);
   const proof: LandingProof | undefined = saved ? {
     matchesRow: (row) => starProof(item, row.dataset.sourceFingerprint) === saved.fingerprint,
     matches: (items) => items.some((entry) => entry.id === item && starProof(item, entry.source_fingerprint) === saved.fingerprint),
@@ -223,11 +227,17 @@ export async function landMessage({ target, mid, sid, view, fromLink, current, l
   } : undefined;
   const open = (quiet = false, fold?: Item) => requestAnimationFrame(() => void seekItem(view, item, current, quiet, proof, fold));
   const resolve = (entry: Item) => {
-    if (entry.id !== item && (saved || entry.previous_item_id !== item)) return false;
-    if (previous) {
-      const stamp = Number(previous[1]);
-      if (entry.role !== "user" || (stamp ? !entry.ts || Date.parse(entry.ts) !== stamp : entry.id !== item)) return false;
+    if (entry.id === item) {
+      if (!previous) return true;
+      if (entry.role !== "user") return false;
+      if (stamp && entry.ts && Date.parse(entry.ts) === stamp) return true;
+      // A fallback mtime can change on append. Require the same saved words at this exact address.
+      if (!entry.text || entry.full_size) return false;
+      const words = parseUserText(entry.text).text.trim();
+      return previous[2] ? sha256HexSync(words) === previous[2] : !!pin && words === pin.text;
     }
+    if (saved || entry.previous_item_id !== item) return false;
+    if (previous && (!stamp || entry.role !== "user" || !entry.ts || Date.parse(entry.ts) !== stamp)) return false;
     item = entry.id;
     return true;
   };

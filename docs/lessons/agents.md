@@ -5,6 +5,8 @@
 Test a changed item ID against both the browser's reading anchors and the manager's saved snapshots.
 Open the original by its old position and verify the block and timestamp before rebinding. An unavailable
 original keeps its saved text. Replaying an answer or saving another with the same words cannot prove identity.
+An exact numeric ID can belong to Cursor or a light transcript. A reparse can change the fallback time on
+the same record. Require time evidence only when following an explicit alias to a different ID (#48734).
 
 ## A submitted Orca row can move after handover (#48621)
 

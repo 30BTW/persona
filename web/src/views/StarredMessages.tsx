@@ -3,6 +3,7 @@ import { t } from "../i18n";
 import { conversationPage, spacePage } from "../lib/conversation-page";
 import { shortTime } from "../lib/format";
 import { savedInputTarget } from "../lib/message-pin-store";
+import { sha256HexSync } from "../lib/sha256";
 import { healthModuleOff, healthReadOnly } from "../lib/health-archive";
 import { href, navigate, onLinkClick, type Route } from "../lib/router";
 import { restoredStarKey } from "../lib/starred-backup";
@@ -27,7 +28,8 @@ const PREVIEW_LINES = 6;
 export function starRoute(star: Star, row?: Session): Route {
   const { machine_id: mid, session_id: sid, item_id: item } = star;
   const proof = starProof(item, star.source_fingerprint);
-  const at = proof === undefined ? undefined : proof ? `star:${proof}:${item}` : savedInputTarget(item, star.role, star.written_at);
+  const digest = star.role === "user" && /^\d+#\d+$/.test(item) ? sha256HexSync(star.text.trim()) : undefined;
+  const at = proof === undefined ? undefined : proof ? `star:${proof}:${item}` : savedInputTarget(item, star.role, star.written_at, digest);
   // A stored Health conversation whose module is off opens in the read-only archive, at the starred message; the
   // writer chat its conversation address would open is not there while the module is off.
   if (star.conversation === "assistant" && row?.assistant && row.space && healthReadOnly(row.space)) {

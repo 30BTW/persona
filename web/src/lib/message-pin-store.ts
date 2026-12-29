@@ -35,9 +35,9 @@ export interface PinJumpTarget {
 }
 
 /** Keep the original time on saved position links. A different input can reuse the position after a rewind. */
-export function savedInputTarget(id: string, role: string, ts?: string) {
+export function savedInputTarget(id: string, role: string, ts?: string, proof?: string) {
   if (role !== "user" || !/^\d+#\d+$/.test(id)) return id;
-  return `input-at:${Date.parse(ts ?? "") || 0}:${id}`;
+  return `input-at:${Date.parse(ts ?? "") || 0}:${proof ? proof + ":" : ""}${id}`;
 }
 
 export const EMPTY_MESSAGE_PINS: readonly MessagePin[] = Object.freeze([]);

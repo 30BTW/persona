@@ -185,8 +185,10 @@ func sameStarSource(star Star, in StarInput) bool {
 		return false
 	}
 	if !proto.PositionalItemID(in.Item) {
-		if formerInput(in) && formerInput(star.StarInput) {
-			return star.WrittenAt.Equal(*in.WrittenAt)
+		// A numeric slot can be reused. A changed fallback time alone is inconclusive, so also
+		// compare the saved content at this exact address before treating the add as a retry.
+		if formerInput(in) && formerInput(star.StarInput) && !star.WrittenAt.Equal(*in.WrittenAt) {
+			return star.Text == in.Text && star.Omitted == in.Omitted
 		}
 		return true
 	}
