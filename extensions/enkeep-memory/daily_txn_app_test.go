@@ -32,6 +32,9 @@ func TestDailyTxnAppWritersAndReaders(t *testing.T) {
 	st.Unlock()
 
 	a.markRecordingDirty("rec-placeholder", "changed")
+	// A background flush worker can take the pending mark before the daily transaction rejects its write and
+	// puts the mark back: wait for that handoff to finish before reading the map.
+	a.dirtyWG.Wait()
 	a.mu.Lock()
 	_, pending := a.pendingDirtyRecordings["rec-placeholder"]
 	a.mu.Unlock()
