@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -44,7 +47,9 @@ type mention struct {
 	Key  string `json:"key"`
 	Name string `json:"name"`
 	ID   struct {
-		OpenID string `json:"open_id"`
+		OpenID  string `json:"open_id"`
+		UserID  string `json:"user_id"`
+		UnionID string `json:"union_id"`
 	} `json:"id"`
 }
 
@@ -180,55 +185,155 @@ func extractText(msgType, content string, mentions []mention) (string, error) {
 	}
 }
 
+type mentionRule struct {
+	key         string
+	replacement string
+}
+
+func isMentionTokenByte(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
 func resolvePlaceholders(text string, mentions []mention) string {
+	return strings.TrimSpace(replacePlaceholders(text, mentions))
+}
+
+// replacePlaceholders rewrites mention keys in one left-to-right pass, preferring the longest whole-token
+// match at each offset so shorter prefixes (such as @_user_1 vs @_user_10) never collide and substituted
+// display names containing mention keys are never re-scanned.
+func replacePlaceholders(text string, mentions []mention) string {
+	if text == "" || len(mentions) == 0 {
+		return text
+	}
+	rules := make([]mentionRule, 0, len(mentions))
+	indexByKey := make(map[string]int, len(mentions))
+	var firstBytes [256]bool
 	for _, m := range mentions {
 		if m.Key == "" {
 			continue
 		}
-		replacement := "@" + strings.TrimSpace(m.Name)
-		if strings.TrimSpace(m.Name) == "" {
-			replacement = ""
+		replacement := ""
+		if name := strings.TrimSpace(m.Name); name != "" {
+			replacement = "@" + name
 		}
-		text = strings.ReplaceAll(text, m.Key, replacement)
+		if idx, exists := indexByKey[m.Key]; exists {
+			if rules[idx].replacement == "" && replacement != "" {
+				rules[idx].replacement = replacement
+			}
+			continue
+		}
+		indexByKey[m.Key] = len(rules)
+		rules = append(rules, mentionRule{key: m.Key, replacement: replacement})
+		firstBytes[m.Key[0]] = true
 	}
-	return strings.TrimSpace(text)
+	if len(rules) == 0 {
+		return text
+	}
+	// Longest keys first so a shorter prefix cannot shadow a longer mention key.
+	slices.SortStableFunc(rules, func(a, b mentionRule) int {
+		return len(b.key) - len(a.key)
+	})
+
+	var b strings.Builder
+	done := 0
+	for i := 0; i < len(text); {
+		if !firstBytes[text[i]] {
+			i++
+			continue
+		}
+		matched := false
+		for _, r := range rules {
+			if text[i] != r.key[0] || !strings.HasPrefix(text[i:], r.key) {
+				continue
+			}
+			if isMentionTokenByte(r.key[0]) && i > 0 && isMentionTokenByte(text[i-1]) {
+				continue
+			}
+			end := i + len(r.key)
+			if isMentionTokenByte(r.key[len(r.key)-1]) && end < len(text) && isMentionTokenByte(text[end]) {
+				continue
+			}
+			if done == 0 {
+				b.Grow(len(text))
+			}
+			b.WriteString(text[done:i])
+			b.WriteString(r.replacement)
+			done = end
+			i = end
+			matched = true
+			break
+		}
+		if !matched {
+			i++
+		}
+	}
+	if done == 0 {
+		return text
+	}
+	b.WriteString(text[done:])
+	return b.String()
 }
 
-// extractPostText walks a post body: title first, then every paragraph's text and at runs in order.
+// extractPostText walks a post body: title first, then every paragraph's text, at, link, markdown
+// and code_block nodes in order. Placeholders are resolved per text-bearing node so already-resolved
+// display names on at nodes are never re-scanned.
 func extractPostText(content string, mentions []mention) (string, error) {
 	var raw struct {
-		ZhCN    *postBody `json:"zh_cn"`
-		EnUS    *postBody `json:"en_us"`
-		JaJP    *postBody `json:"ja_jp"`
-		Default *postBody `json:"default"`
+		Title   string       `json:"title"`
+		Content [][]postNode `json:"content"`
+		ZhCN    *postBody    `json:"zh_cn"`
+		EnUS    *postBody    `json:"en_us"`
+		JaJP    *postBody    `json:"ja_jp"`
+		Default *postBody    `json:"default"`
 	}
 	if err := json.Unmarshal([]byte(content), &raw); err != nil {
 		return "", err
 	}
 	body := firstNonNil(raw.ZhCN, raw.EnUS, raw.JaJP, raw.Default)
+	if body == nil && (raw.Title != "" || raw.Content != nil) {
+		body = &postBody{Title: raw.Title, Content: raw.Content}
+	}
 	if body == nil {
-		// Unknown locale shape: keep every text node in document order.
+		body = firstLocalePostBody(content)
+	}
+	if body == nil {
+		// Unknown shape: keep every text-bearing node in deterministic order.
 		return extractAnyText(content, mentions), nil
 	}
 	var parts []string
-	if title := strings.TrimSpace(body.Title); title != "" {
+	if title := resolvePlaceholders(body.Title, mentions); title != "" {
 		parts = append(parts, title)
 	}
 	for _, para := range body.Content {
 		var line strings.Builder
+		prevSpaced := false
+		flushLine := func() {
+			if t := strings.TrimSpace(line.String()); t != "" {
+				parts = append(parts, t)
+			}
+			line.Reset()
+			prevSpaced = false
+		}
 		for _, node := range para {
 			switch node.Tag {
 			case "text":
-				line.WriteString(node.Text)
+				appendPostSegment(&line, &prevSpaced, replacePlaceholders(node.Text, mentions), false)
+			case "md":
+				appendPostSegment(&line, &prevSpaced, replacePlaceholders(node.Text, mentions), true)
 			case "at":
-				line.WriteString("@" + node.UserName)
+				appendPostSegment(&line, &prevSpaced, formatPostAt(node, mentions), true)
+			case "a":
+				appendPostSegment(&line, &prevSpaced, formatPostLink(node, mentions), true)
+			case "code_block":
+				if block := formatPostCodeBlock(node); block != "" {
+					flushLine()
+					parts = append(parts, block)
+				}
 			}
 		}
-		if t := strings.TrimSpace(line.String()); t != "" {
-			parts = append(parts, t)
-		}
+		flushLine()
 	}
-	return resolvePlaceholders(strings.Join(parts, "\n"), mentions), nil
+	return strings.TrimSpace(strings.Join(parts, "\n")), nil
 }
 
 type postBody struct {
@@ -239,8 +344,10 @@ type postBody struct {
 type postNode struct {
 	Tag      string `json:"tag"`
 	Text     string `json:"text"`
+	Href     string `json:"href"`
 	UserName string `json:"user_name"`
 	UserID   string `json:"user_id"`
+	Language string `json:"language"`
 }
 
 func firstNonNil(bodies ...*postBody) *postBody {
@@ -252,7 +359,131 @@ func firstNonNil(bodies ...*postBody) *postBody {
 	return nil
 }
 
-// extractAnyText is the fallback for a post locale the decoder does not know: collect text fields in order.
+func firstLocalePostBody(content string) *postBody {
+	var byLocale map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(content), &byLocale); err != nil || len(byLocale) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(byLocale))
+	for k := range byLocale {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	for _, k := range keys {
+		var candidate postBody
+		if json.Unmarshal(byLocale[k], &candidate) == nil && (candidate.Title != "" || candidate.Content != nil) {
+			return &candidate
+		}
+	}
+	return nil
+}
+
+func lookupMentionName(uid string, mentions []mention) (string, bool) {
+	for _, m := range mentions {
+		if m.ID.OpenID == uid || m.ID.UserID == uid || m.ID.UnionID == uid || (m.Key != "" && m.Key == uid) {
+			return strings.TrimSpace(m.Name), true
+		}
+	}
+	return "", false
+}
+
+func formatPostAt(node postNode, mentions []mention) string {
+	if name := strings.TrimSpace(node.UserName); name != "" {
+		if clean := strings.TrimSpace(strings.TrimPrefix(name, "@")); clean != "" {
+			return "@" + clean
+		}
+	}
+	uid := strings.TrimSpace(node.UserID)
+	if uid == "" {
+		return ""
+	}
+	if strings.EqualFold(uid, "all") {
+		return "@all"
+	}
+	if name, found := lookupMentionName(uid, mentions); found {
+		if clean := strings.TrimSpace(strings.TrimPrefix(name, "@")); clean != "" {
+			return "@" + clean
+		}
+		return ""
+	}
+	if clean := strings.TrimSpace(strings.TrimPrefix(uid, "@")); clean != "" {
+		return "@" + clean
+	}
+	return ""
+}
+
+func formatPostLink(node postNode, mentions []mention) string {
+	label := resolvePlaceholders(node.Text, mentions)
+	href := strings.TrimSpace(node.Href)
+	switch {
+	case label != "" && href != "":
+		if label == href {
+			return href
+		}
+		return "[" + label + "](" + href + ")"
+	case label != "":
+		return label
+	case href != "":
+		return href
+	default:
+		return ""
+	}
+}
+
+func formatPostCodeBlock(node postNode) string {
+	code := strings.TrimRight(node.Text, "\r\n")
+	if strings.TrimSpace(code) == "" {
+		return ""
+	}
+	fenceLen, run := 3, 0
+	for i := 0; i < len(code); i++ {
+		if code[i] == '`' {
+			run++
+			fenceLen = max(fenceLen, run+1)
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", fenceLen)
+	lang := strings.ToLower(strings.TrimSpace(node.Language))
+	return fence + lang + "\n" + code + "\n" + fence
+}
+
+func appendPostSegment(line *strings.Builder, prevSpaced *bool, seg string, spaced bool) {
+	if seg == "" {
+		return
+	}
+	if line.Len() > 0 && (*prevSpaced || spaced) {
+		lastRune, _ := utf8.DecodeLastRuneInString(line.String())
+		firstRune, _ := utf8.DecodeRuneInString(seg)
+		if !unicode.IsSpace(lastRune) && !unicode.IsSpace(firstRune) &&
+			!isPostOpeningPunct(lastRune) && !isPostClosingPunct(firstRune) {
+			line.WriteByte(' ')
+		}
+	}
+	line.WriteString(seg)
+	*prevSpaced = spaced
+}
+
+func isPostOpeningPunct(r rune) bool {
+	return unicode.Is(unicode.Ps, r) || unicode.Is(unicode.Pi, r) || r == '"' || r == '\''
+}
+
+func isPostClosingPunct(r rune) bool {
+	if unicode.Is(unicode.Pe, r) || unicode.Is(unicode.Pf, r) {
+		return true
+	}
+	switch r {
+	case ',', '.', ':', ';', '!', '?', '"', '\'',
+		'\u3001', '\u3002', '\uff0c', '\uff1a', '\uff1b', '\uff01', '\uff1f':
+		return true
+	default:
+		return false
+	}
+}
+
+// extractAnyText is the fallback for a post shape the decoder does not recognize: collect text-bearing nodes
+// in deterministic key order.
 func extractAnyText(content string, mentions []mention) string {
 	var doc any
 	if err := json.Unmarshal([]byte(content), &doc); err != nil {
@@ -263,13 +494,39 @@ func extractAnyText(content string, mentions []mention) string {
 	walk = func(v any) {
 		switch x := v.(type) {
 		case map[string]any:
-			if tag, _ := x["tag"].(string); tag == "text" {
-				if t, _ := x["text"].(string); t != "" {
-					texts = append(texts, t)
+			if tag, _ := x["tag"].(string); tag != "" {
+				node := postNode{Tag: tag}
+				node.Text, _ = x["text"].(string)
+				node.Href, _ = x["href"].(string)
+				node.UserName, _ = x["user_name"].(string)
+				node.UserID, _ = x["user_id"].(string)
+				node.Language, _ = x["language"].(string)
+				switch tag {
+				case "text", "md":
+					if t := resolvePlaceholders(node.Text, mentions); t != "" {
+						texts = append(texts, t)
+					}
+				case "at":
+					if t := formatPostAt(node, mentions); t != "" {
+						texts = append(texts, t)
+					}
+				case "a":
+					if t := formatPostLink(node, mentions); t != "" {
+						texts = append(texts, t)
+					}
+				case "code_block":
+					if t := formatPostCodeBlock(node); t != "" {
+						texts = append(texts, t)
+					}
 				}
 			}
-			for _, vv := range x {
-				walk(vv)
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			slices.Sort(keys)
+			for _, k := range keys {
+				walk(x[k])
 			}
 		case []any:
 			for _, vv := range x {
@@ -278,7 +535,7 @@ func extractAnyText(content string, mentions []mention) string {
 		}
 	}
 	walk(doc)
-	return resolvePlaceholders(strings.Join(texts, "\n"), mentions)
+	return strings.TrimSpace(strings.Join(texts, "\n"))
 }
 
 var errReceiveTimeout = errors.New("channel.receive timed out")
