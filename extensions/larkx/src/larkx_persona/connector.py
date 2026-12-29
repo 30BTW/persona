@@ -62,6 +62,7 @@ LAST_TEXT_MOST = 4000
 # An archive call reads this many messages at most, whatever the number of chats it asks for.
 ARCHIVE_ROWS = 500
 THREAD_MOST = 50
+DOC_TITLES_MOST = 20
 THREAD_MEDIA_MOST = 4 << 20
 ARCHIVE_MEDIA_MOST = 20 << 20
 # Local messages in larkx.db are kept for retention_days (default KEEP_DAYS, configurable via message_retention_days),
@@ -224,10 +225,19 @@ TOOLS = [
          "limit": {"type": "integer", "minimum": 1, "maximum": 50},
          "query": {"type": "string", "description": "Only chats whose name contains this."},
          "unread_only": {"type": "boolean", "description": "Only chats that currently have unread messages."}}}},
-    {"name": "larkx_messages", "description": "Read the latest messages of one Feishu chat, oldest first, with each message's id, non-empty topic root/parent ids (pass an id to larkx_send's reply_to to answer in that topic), and the signed-in user's own reaction keys (my_reactions=...) when present. For aggregate reaction counts or older messages' reactions use larkx_message_emotions; for message search use larkx_search_messages or kb_search.",
+    {"name": "larkx_messages", "description": "Read the latest messages of one Feishu chat, oldest first, with each message's id, non-empty topic root/parent ids (pass an id to larkx_send's reply_to to answer in that topic), and the signed-in user's own reaction keys (my_reactions=...) when present. ids returns specific messages of that chat (fetching missing ones from Feishu); unread returns only the chat's unread non-system messages; thread_reply_count adds replies=N to topic roots when known. For aggregate reaction counts or older messages' reactions use larkx_message_emotions; for message search use larkx_search_messages or kb_search.",
      "input_schema": {"type": "object", "properties": {
          "chat": {"type": "string"},
-         "limit": {"type": "integer", "minimum": 1, "maximum": 50}}, "required": ["chat"]}},
+         "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+         "ids": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 50,
+                 "description": "Specific message ids in this chat to return instead of the latest messages."},
+         "unread": {"type": "boolean", "description": "Only the chat's unread non-system messages."},
+         "thread_reply_count": {"type": "boolean", "description": "Add replies=N to topic roots when Feishu reports it."}},
+         "required": ["chat"]}},
+    {"name": "larkx_chat_info", "description": "Read one Feishu chat's name, kind, member count, mute state, unread count and last message position.",
+     "input_schema": {"type": "object", "properties": {
+         "chat": {"type": "string", "description": "The chat id, from larkx_chats or an inbox item."}},
+         "required": ["chat"]}},
     {"name": "larkx_pinned", "description": "List a Feishu chat's pinned messages, newest first, with each message's id, sender, time and text.",
      "input_schema": {"type": "object", "properties": {
          "chat": {"type": "string", "description": "The chat id."},
@@ -263,6 +273,7 @@ TOOLS = [
     {"name": "larkx_members", "description": "List members and bots of a Feishu group chat with their numeric ids and exact display names for real @ mentions.",
      "input_schema": {"type": "object", "properties": {
          "chat": {"type": "string"},
+         "q": {"type": "string", "description": "Only members whose name contains this text (case-insensitive)."},
          "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "required": ["chat"]}},
     {"name": "larkx_search_docs", "description": "Search Feishu cloud docs and Wiki pages by keyword, owner or chat; returns titles, types, URLs, owners, update times and snippets.",
      "input_schema": {"type": "object", "properties": {
@@ -273,6 +284,11 @@ TOOLS = [
          "only_comment": {"type": "boolean", "description": "Search inside comments only."},
          "limit": {"type": "integer", "minimum": 1, "maximum": 50},
          "cursor": {"type": "string", "description": "Pagination cursor from a previous call."}}}},
+    {"name": "larkx_doc_titles", "description": "Get the titles of up to 20 Feishu cloud document or Wiki links in one batch; unknown or unreadable links are omitted.",
+     "input_schema": {"type": "object", "properties": {
+         "urls": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 20,
+                  "description": "Full Feishu / Lark document or Wiki links."}},
+         "required": ["urls"]}},
     {"name": "larkx_read_doc", "description": "Read the full body of a Feishu cloud document (docx, wiki pointing to docx/doc, or legacy docs) as clean Markdown with outline and permission flags.",
      "input_schema": {"type": "object", "properties": {
          "url": {"type": "string", "description": "Full Feishu / Lark document link (https://<tenant>.feishu.cn/docx/... or /wiki/... or /docs/...)."},
@@ -2700,8 +2716,72 @@ class Connector:
                 lines.append("%s  %s〔%s〕 %s" % (r["id"], _title(r), " / ".join(tags), local_time(r["last_at"])))
             return {"text": "\n".join(lines) or "还没有已知会话。"}
         if name == "larkx_messages":
+            return {"text": self._tool_messages(args)}
+        if name == "larkx_chat_info":
+            return {"text": self._tool_chat_info(args)}
+        if name == "larkx_pinned":
+            return {"text": self._tool_pinned(args)}
+        if name == "larkx_history":
+            with self._history_lock:
+                self._need_signed_in()
+                return {"text": json.dumps(self._history(_required(args, "chat"), args.get("before"), _limit(args, 50)), ensure_ascii=False)}
+        if name == "larkx_context":
+            return {"text": self._tool_context(args)}
+        if name == "larkx_search_messages":
+            return {"text": self._tool_search_messages(args)}
+        if name == "larkx_search_docs":
+            return {"text": self._tool_search_docs(args)}
+        if name == "larkx_doc_titles":
+            return {"text": self._tool_doc_titles(args)}
+        if name == "larkx_read_doc":
+            return {"text": self._tool_read_doc(args)}
+        if name == "larkx_thread":
+            return {"text": self._tool_thread(args)}
+        if name == "larkx_read_state":
+            return {"text": self._tool_read_state(args)}
+        if name == "larkx_message_emotions":
+            self._need_signed_in()
+            return {"text": json.dumps(self._message_emotions(_required(args, "chat"), args.get("message_ids"), args.get("include_mine") is True))}
+        if name == "larkx_members":
+            self._need_signed_in()
             chat = _required(args, "chat")
-            limit = _limit(args, 20)
+            try:
+                limit = max(1, min(int(args.get("limit") or 100), 200))
+            except (TypeError, ValueError):
+                limit = 100
+            q = args.get("q")
+            needle = q.strip().lower() if isinstance(q, str) else ""
+            members = self._chat_members_cached(chat, limit=200 if needle else limit, ttl=60)
+            if needle:
+                members = [m for m in members if needle in str(m.get("name") or "").lower()][:limit]
+            lines = ["%s  %s〔%s〕" % (m["id"], m["name"], "BOT" if m.get("kind") == "bot" else "成员") for m in members]
+            if lines:
+                return {"text": "\n".join(lines)}
+            return {"text": "没有找到匹配的群成员。" if needle else "没有拉到群成员。"}
+        if name == "larkx_search":
+            self._need_signed_in()
+            found = self.backend.search(_required(args, "query"))
+            return {"text": "\n".join("%s  %s〔%s〕" % (r["id"], r["title"], r["type"]) for r in found) or "没有找到。"}
+        raise RpcError("没有这个工具：%s" % name)
+
+    def _tool_messages(self, args):
+        chat = _required(args, "chat")
+        limit = _limit(args, 20)
+        requested = args.get("ids")
+        if requested is not None:
+            if (not isinstance(requested, list) or not 1 <= len(requested) <= THREAD_MOST
+                    or not all(isinstance(i, str) and i and i.strip() == i for i in requested)):
+                raise RpcError("Expected 1–50 message ids.", "invalid_params")
+            rows = self._messages_by_ids(chat, list(dict.fromkeys(requested)))
+            if not rows:
+                return "这个会话里没有找到这些消息。"
+        elif args.get("unread") is True:
+            unread, rows = self._unread_messages(chat, limit)
+            if not rows:
+                if unread > 0:
+                    return "这个会话有 %d 条未读消息，但本地还没有同步到。" % unread
+                return "这个会话没有未读消息。"
+        else:
             rows = self.store.messages(chat, 0, limit)
             if not rows and self._signed_in:
                 row = self.store.chat(chat) or {}
@@ -2722,45 +2802,188 @@ class Connector:
                             self._log("fetching latest messages failed: %s" % type(e).__name__)
                     rows = self.store.messages(chat, 0, limit)
             if not rows:
-                return {"text": "这个会话还没有消息。"}
-            reactions = self._owner_reactions_for_messages(rows)
-            return {"text": "\n".join(_message_line(m, reactions.get(m["id"], ())) for m in rows)}
-        if name == "larkx_pinned":
-            return {"text": self._tool_pinned(args)}
-        if name == "larkx_history":
-            with self._history_lock:
-                self._need_signed_in()
-                return {"text": json.dumps(self._history(_required(args, "chat"), args.get("before"), _limit(args, 50)), ensure_ascii=False)}
-        if name == "larkx_context":
-            return {"text": self._tool_context(args)}
-        if name == "larkx_search_messages":
-            return {"text": self._tool_search_messages(args)}
-        if name == "larkx_search_docs":
-            return {"text": self._tool_search_docs(args)}
-        if name == "larkx_read_doc":
-            return {"text": self._tool_read_doc(args)}
-        if name == "larkx_thread":
-            return {"text": self._tool_thread(args)}
-        if name == "larkx_read_state":
-            return {"text": self._tool_read_state(args)}
-        if name == "larkx_message_emotions":
-            self._need_signed_in()
-            return {"text": json.dumps(self._message_emotions(_required(args, "chat"), args.get("message_ids"), args.get("include_mine") is True))}
-        if name == "larkx_members":
-            self._need_signed_in()
-            chat = _required(args, "chat")
+                return "这个会话还没有消息。"
+        counts = self._thread_reply_counts(rows) if args.get("thread_reply_count") is True else {}
+        reactions = self._owner_reactions_for_messages(rows)
+        return "\n".join(
+            _message_line(m, reactions.get(m["id"], ()), replies=counts.get(m["id"]))
+            for m in rows)
+
+    def _unread_messages(self, chat, limit):
+        """Unread non-system messages of chat. When signed in, a chat that reports unread messages and whose local
+        cache is empty or misses recent main-chat positions fetches those positions from Feishu and re-runs."""
+        row = self.store.chat(chat) or {}
+        read_position = max(0, int(row.get("read_position") or 0))
+        unread = max(0, int(row.get("unread") or 0))
+        rows = self.store.unread_messages(chat, read_position, unread, limit)
+        if self._signed_in and unread > 0:
+            missing = self._missing_unread_positions(chat, row, rows, limit)
+            if missing:
+                with self._history_lock:
+                    try:
+                        for m in self.backend.history(chat, missing):
+                            if isinstance(m, dict) and m.get("chat") == chat and m.get("id"):
+                                self._store_history_message(m)
+                    except Exception as e:
+                        self._log("fetching unread history failed: %s" % type(e).__name__)
+                rows = self.store.unread_messages(chat, read_position, unread, limit)
+        return unread, rows
+
+    def _missing_unread_positions(self, chat, row, rows, limit):
+        """Recent main-chat positions that may hold unread messages but are not cached, at most CATCH_UP_MESSAGES,
+        plus the exact read boundary when it is not cached. Empty when the local query already returned rows over a
+        complete window and the exact read boundary is cached."""
+        read_position = max(0, int(row.get("read_position") or 0))
+        unread = max(0, int(row.get("unread") or 0))
+        last_pos = int(row.get("last_position") or 0)
+        if last_pos <= 0:
             try:
-                limit = max(1, min(int(args.get("limit") or 100), 200))
+                last_pos = int((self.backend.chat_info(chat) or {}).get("last_position") or 0)
+            except Exception:
+                last_pos = 0
+        if last_pos <= 0:
+            return []
+        if read_position > 0:
+            lo = max(1, read_position, last_pos - CATCH_UP_MESSAGES + 1)
+        else:
+            span = min(max(unread, limit, 1), CATCH_UP_MESSAGES)
+            lo = max(1, last_pos - span + 1)
+        lo = min(lo, last_pos)
+        have = self.store.cached_positions(chat, lo, last_pos)
+        missing = [p for p in range(lo, last_pos + 1) if p not in have]
+        if read_position > 0 and read_position not in have and read_position not in missing:
+            if not self.store.cached_positions(chat, read_position, read_position):
+                missing.append(read_position)
+        if rows and not missing:
+            return []
+        return sorted(set(missing))
+
+    def _messages_by_ids(self, chat, ids):
+        """Messages of chat by id from the local store, fetching missing ones from Feishu under the history lock."""
+        rows, missing = [], []
+        for mid in ids:
+            row = self._same_chat_message(chat, mid)
+            if row:
+                rows.append(row)
+            else:
+                missing.append(mid)
+        if missing and self._signed_in and hasattr(self.backend, "messages_by_ids"):
+            wanted = set(missing)
+            with self._history_lock:
+                try:
+                    for m in self.backend.messages_by_ids(chat, missing) or []:
+                        if isinstance(m, dict) and m.get("chat") == chat and m.get("id") in wanted:
+                            row = self._store_history_message(m)
+                            if row:
+                                rows.append(row)
+                except Exception as e:
+                    self._log("fetching messages by id failed: %s" % type(e).__name__)
+        unique = {}
+        for row in rows:
+            unique.setdefault(row["id"], row)
+        return sorted(unique.values(), key=lambda m: (m.get("position") or 0, m.get("at") or 0, m["id"]))
+
+    def _thread_reply_counts(self, rows):
+        if not rows or not self._signed_in:
+            return {}
+        fn = getattr(self.backend, "thread_reply_counts", None)
+        candidates = []
+        for m in rows:
+            root = _topic_root(m)
+            if root:
+                candidates.append(root)
+            elif m.get("id") and m.get("type") != "SYSTEM":
+                # A normal-group thread starter can have an empty root; query it as a thread root message id.
+                candidates.append(str(m["id"]))
+        roots = list(dict.fromkeys(candidates))[:THREAD_MOST]
+        if not fn or not roots:
+            return {}
+        try:
+            counts = fn(roots) or {}
+        except Exception as e:
+            self._log("fetching thread reply counts failed: %s" % type(e).__name__)
+            return {}
+        if not isinstance(counts, dict):
+            return {}
+        out = {}
+        for tid, count in counts.items():
+            if isinstance(count, bool):
+                continue
+            try:
+                value = int(count)
             except (TypeError, ValueError):
-                limit = 100
-            members = self._chat_members_cached(chat, limit=limit, ttl=60)
-            lines = ["%s  %s〔%s〕" % (m["id"], m["name"], "BOT" if m.get("kind") == "bot" else "成员") for m in members]
-            return {"text": "\n".join(lines) or "没有拉到群成员。"}
-        if name == "larkx_search":
-            self._need_signed_in()
-            found = self.backend.search(_required(args, "query"))
-            return {"text": "\n".join("%s  %s〔%s〕" % (r["id"], r["title"], r["type"]) for r in found) or "没有找到。"}
-        raise RpcError("没有这个工具：%s" % name)
+                continue
+            if value > 0:
+                out[str(tid)] = value
+        return out
+
+    def _tool_chat_info(self, args):
+        self._need_signed_in()
+        chat = _required(args, "chat")
+        local = self.store.chat(chat) or {}
+        try:
+            remote = self.backend.chat_info(chat) or {}
+        except Exception as e:
+            self._log("reading chat info failed: %s" % type(e).__name__)
+            remote = {}
+        if not isinstance(remote, dict):
+            remote = {}
+        name = str(remote.get("name") or local.get("name") or "")
+        local_kind = str(local.get("kind") or "")
+        remote_kind = str(remote.get("kind") or "")
+        # feed.classify_chat marks a 1:1 AI or customer-service chat as bot/official locally, while the remote
+        # chat info answers the plain P2P type (dm); keep the specialized local kind.
+        kind = local_kind if local_kind in ("bot", "official") else (remote_kind or local_kind or "group")
+        remote_mute = remote.get("mute")
+        mute = remote_mute if remote_mute in ("muted", "normal") else (local.get("mute") or "unknown")
+        try:
+            last_position = max(int(remote.get("last_position") or 0), int(local.get("last_position") or 0))
+        except (TypeError, ValueError):
+            last_position = 0
+        try:
+            unread = max(0, int(local.get("unread") or 0))
+        except (TypeError, ValueError):
+            unread = 0
+        members = remote.get("members")
+        if isinstance(members, str) and members.strip().isdecimal():
+            members = int(members.strip())
+        if isinstance(members, bool) or not isinstance(members, int) or members <= 0:
+            members = 0
+        known = bool(local) or bool(name or remote.get("kind") or last_position or members
+                                    or mute != "unknown" or remote.get("open_chat_id"))
+        if not known:
+            raise RpcError("还没有这个会话。", "invalid_params")
+        lines = ["name: %s" % (name or "（无名字）"), "kind: %s" % kind]
+        if members:
+            lines.append("members: %d" % members)
+        lines.append("mute: %s" % mute)
+        lines.append("unread: %d" % unread)
+        lines.append("last_position: %d" % last_position)
+        return "\n".join(lines)
+
+    def _tool_doc_titles(self, args):
+        self._need_signed_in()
+        urls = args.get("urls")
+        if (not isinstance(urls, list) or not 1 <= len(urls) <= DOC_TITLES_MOST
+                or not all(isinstance(u, str) and u.strip() for u in urls)):
+            raise RpcError("Expected 1–20 document links.", "invalid_params")
+        cleaned = list(dict.fromkeys(u.strip() for u in urls))
+        titles = {}
+        fn = getattr(self.backend, "doc_titles", None)
+        if fn:
+            try:
+                titles = fn(cleaned) or {}
+            except Exception as e:
+                self._log("reading document titles failed: %s" % type(e).__name__)
+                titles = {}
+        if not isinstance(titles, dict):
+            titles = {}
+        lines = []
+        for url in cleaned:
+            title = str(titles.get(url) or "").strip()
+            if title:
+                lines.append("%s  %s" % (url, title))
+        return "\n".join(lines) or "没有读到这些链接的标题。"
 
     def _history(self, chat, before, limit):
         if not self.store.chat(chat):
@@ -4730,6 +4953,15 @@ class Connector:
         _, token = feed.extract_feishu_doc_token(url)
         if not token or not self._signed_in:
             return {"title": ""}
+        batch_fn = getattr(self.backend, "doc_titles", None)
+        if batch_fn:
+            try:
+                titles = batch_fn([url]) or {}
+            except Exception:
+                titles = {}
+            title = str(titles.get(url) or "").strip() if isinstance(titles, dict) else ""
+            if title:
+                return {"title": title}
         search_fn = getattr(self.backend, "search_docs", None)
         if not search_fn:
             return {"title": ""}
@@ -5255,9 +5487,9 @@ def _mention_marks(m, me):
                        "（提及他人 %s）" % "、".join(others) if others else "")
 
 
-def _message_line(m, owner_reactions=()):
+def _message_line(m, owner_reactions=(), replies=None):
     """One larkx_messages / larkx_context line: prefixes message id, non-empty topic root/parent ids for reply_to,
-    and the signed-in user's own reaction keys when present."""
+    thread reply count when known, and the signed-in user's own reaction keys when present."""
     msg_id = m.get("id") or ""
     root = m.get("root") or ""
     parent = m.get("parent") or ""
@@ -5268,6 +5500,8 @@ def _message_line(m, owner_reactions=()):
         meta.append("root=%s" % root)
     if parent and parent != "0" and parent != root and parent != msg_id:
         meta.append("parent=%s" % parent)
+    if isinstance(replies, int) and not isinstance(replies, bool) and replies > 0:
+        meta.append("replies=%d" % replies)
     reactions = list(dict.fromkeys(
         k for k in (owner_reactions or ())
         if isinstance(k, str) and k != TYPING_REACTION and re.fullmatch(r"[a-zA-Z0-9_+-]{1,64}", k)

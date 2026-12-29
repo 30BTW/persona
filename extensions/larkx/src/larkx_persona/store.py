@@ -334,6 +334,73 @@ class Store:
         rows = self._all("SELECT * FROM messages WHERE %s ORDER BY position DESC, at DESC, seq DESC LIMIT ?" % where, *args, limit)
         return [_message(r) for r in reversed(rows)]
 
+    def read_boundary_at(self, chat, read_position):
+        """Activity time of the cached main-chat message exactly at read_position, or None when that message is
+        not cached (or it has no timestamp). An older cached message is never a boundary for newer messages."""
+        read_position = max(0, int(read_position or 0))
+        if read_position <= 0:
+            return None
+        row = self._one(
+            "SELECT at FROM messages WHERE chat = ? AND position = ?"
+            " ORDER BY at DESC, seq DESC LIMIT 1", chat, read_position)
+        if row is None:
+            return None
+        try:
+            value = float(row.get("at") or 0)
+        except (TypeError, ValueError):
+            return None
+        return value if value > 0 else None
+
+    def unread_messages(self, chat, read_position, unread, limit):
+        """Up to limit newest unread non-system incoming messages of chat (never the signed-in user's own), oldest first.
+
+        With a known read position, main-chat messages after it count. Topic replies all share one non-positive
+        position (see inbox_topics), so the main-chat read position cannot order them: they count when their
+        activity time (at) is newer than the cached main-chat message at read_position. When that exact boundary
+        is not cached, the newest max(unread, 0) topic replies count instead while unread is positive. Without
+        any read position, unread activity is the newest max(unread, 0) non-system messages by activity time,
+        topic replies included."""
+        read_position = max(0, int(read_position or 0))
+        unread = max(0, int(unread or 0))
+        limit = max(1, int(limit or 1))
+        if read_position > 0:
+            main = self._all(
+                "SELECT * FROM messages WHERE chat = ? AND position > ? AND type != 'SYSTEM' AND mine = 0"
+                " ORDER BY at DESC, position DESC, seq DESC LIMIT ?", chat, read_position, limit)
+            boundary = self.read_boundary_at(chat, read_position)
+            if boundary is not None:
+                topic = self._all(
+                    "SELECT * FROM messages WHERE chat = ? AND position <= 0 AND type != 'SYSTEM' AND mine = 0 AND at > ?"
+                    " ORDER BY at DESC, seq DESC LIMIT ?", chat, boundary, limit)
+            elif unread > 0:
+                topic = self._all(
+                    "SELECT * FROM messages WHERE chat = ? AND position <= 0 AND type != 'SYSTEM' AND mine = 0"
+                    " ORDER BY at DESC, seq DESC LIMIT ?", chat, min(unread, limit))
+            else:
+                topic = []
+            merged = {}
+            for row in main + topic:
+                merged.setdefault(row["seq"], row)
+            ordered = sorted(merged.values(),
+                             key=lambda r: (r.get("at") or 0, r.get("position") or 0, r.get("seq") or 0))
+            return [_message(r) for r in ordered[-limit:]]
+        if unread > 0:
+            rows = self._all(
+                "SELECT * FROM messages WHERE chat = ? AND type != 'SYSTEM' AND mine = 0"
+                " ORDER BY at DESC, seq DESC, position DESC LIMIT ?", chat, min(unread, limit))
+            return [_message(r) for r in reversed(rows)]
+        return []
+
+    def cached_positions(self, chat, lo, hi):
+        """Main-chat positions in [lo, hi] that have a cached message of chat."""
+        lo, hi = int(lo or 0), int(hi or 0)
+        if hi < lo:
+            return set()
+        rows = self._all(
+            "SELECT DISTINCT position FROM messages WHERE chat = ? AND position >= ? AND position <= ?",
+            chat, lo, hi)
+        return {r["position"] for r in rows}
+
     def inbox_topics(self, chat, since, limit):
         """Recent group messages partitioned by topic, with the empty key for chat-level traffic."""
         # Ranked by time, not position: every reply inside a topic shares one non-positive position.

@@ -2030,6 +2030,43 @@ class RealBackend:
         resp = self._api_call("usearch.UniversalSearchRequest", req)
         return parse_doc_search_response(resp, req.get("header"))
 
+    def doc_titles(self, urls):
+        """Titles of Feishu document links: {url: title}. Unknown or unreadable links are left out; a failure is an
+        empty map, never an error."""
+        wanted = []
+        for url in urls or ():
+            value = str(url or "").strip()
+            if not value or value in wanted:
+                continue
+            wanted.append(value)
+            if len(wanted) >= 20:
+                break
+        if not wanted:
+            return {}
+        try:
+            resp = self._api_call("docs.PullDocByURLsRequest", {"urls": wanted}) or {}
+        except Exception:
+            return {}
+        docs = resp.get("docs") if isinstance(resp, dict) else {}
+        if not isinstance(docs, dict):
+            docs = {}
+        by_token = {}
+        for doc in docs.values():
+            if isinstance(doc, dict) and doc.get("token"):
+                by_token[str(doc["token"])] = doc
+        out = {}
+        for url in wanted:
+            doc = docs.get(url)
+            if not isinstance(doc, dict):
+                # Look the token up by URL path only, so query strings and fragments do not stick to it.
+                path = urllib.parse.urlsplit(url).path.rstrip("/")
+                token = path.rsplit("/", 1)[-1] if path else ""
+                doc = by_token.get(token) or {}
+            title = doc.get("name") or doc.get("title") or ""
+            if isinstance(title, str) and title.strip():
+                out[url] = title.strip()
+        return out
+
     def message_read_state(self, chat, message_id):
         """Query who read / has not read one message via messages.PullMessageReadStateRequest (cmd 12)."""
         from .feed import parse_read_state_response
@@ -2084,6 +2121,41 @@ class RealBackend:
             "messages": decoded,
             "before": first if first > 1 else 0,
         }
+
+    def thread_reply_counts(self, ids):
+        """Reply counts of Feishu threads/topics by thread id, leaving out ids Feishu did not return."""
+        from .feed import parse_thread_summary_response
+        cleaned = []
+        for item in ids or ():
+            value = str(item).strip()
+            if not value or value in cleaned:
+                continue
+            cleaned.append(value)
+            if len(cleaned) >= 50:
+                break
+        if not cleaned:
+            return {}
+        resp = self._api_call("thread.PullThreadsByIDsRequest", {
+            "threadIds": cleaned,
+            "lastMessageCount": 0,
+        }) or {}
+        threads = resp.get("threads") if isinstance(resp, dict) else {}
+        if not isinstance(threads, dict):
+            return {}
+        by_key = {}
+        for key, thread in threads.items():
+            if not isinstance(thread, dict):
+                continue
+            for alias in (str(key), str(thread.get("id") or ""), str(thread.get("rootMessageId") or "")):
+                if alias:
+                    by_key.setdefault(alias, thread)
+        out = {}
+        for tid in cleaned:
+            thread = by_key.get(tid)
+            if thread is None:
+                continue
+            out[tid] = int(parse_thread_summary_response({"threads": {tid: thread}}, tid).get("reply_count") or 0)
+        return out
 
     def edit_message(self, chat, message_id, text, mentions=()):
         """Edit one message sent by the signed-in user via messages.EditMessageRequest (cmd 900010)."""

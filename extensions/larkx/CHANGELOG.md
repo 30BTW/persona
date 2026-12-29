@@ -1,5 +1,12 @@
 # larkx changelog
 
+## 0.21.0 - 2026-12-29
+
+- Extend `larkx_messages` with `ids` (1–50 specific message ids of that chat; missing ones are fetched from Feishu and stored), `unread: true` (only the chat's unread non-system messages, using its synced read position or unread count) and `thread_reply_count: true` (adds `replies=N` to topic roots, omitted when the lookup fails).
+- Add read-only `larkx_chat_info` (name, kind, member count, mute state, unread count and last position) and `larkx_doc_titles` (up to 20 links and their titles via `docs.PullDocByURLsRequest`).
+- Add an optional `q` filter to `larkx_members` for a case-insensitive member-name substring.
+- Resolve `items.doc_title` through the batch document-title lookup first, falling back to document search.
+
 ## 0.20.1 - 2026-12-29
 
 - Harden the Owner Perspective profile and outbound secret-file filters using shared helpers in `outbound.py` aligned with `transfer_secrets.go`: reject standard auth filenames (`auth.json`, `.credentials.json`, `.claude.json`, `.claude-custom-oauth.json`, `credentials.toml`, `credentials.db`, `access_tokens.db`, `secring.gpg`, `trustdb.gpg`, `.htpasswd`, `.vault-token`), Persona data credential files, sensitive suffixes (`.p8`, `.token`, `.secret`, `.password`), and iteratively stripped case-insensitive backup/temp variants (`*.bak`, `*~`, `*.orig`, `*.swp`, etc.) without leaking rejected paths in logs or errors.

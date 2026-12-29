@@ -794,6 +794,79 @@ class _WsClient:
         return bool(self.thread_chats.get(chat, False))
 
 
+class DocTitlesAndThreadCountsTest(unittest.TestCase):
+    def _backend(self):
+        backend = RealBackend(ROOT, "", "test")
+        backend._client = mock.Mock()
+        return backend
+
+    def test_doc_titles_batch_maps_urls_and_token_fallbacks(self):
+        backend = self._backend()
+        direct = "https://team.feishu.cn/docx/DirectTok1"
+        trailing = "https://team.feishu.cn/docx/ToknFallback2/"
+        titled = "https://team.feishu.cn/wiki/WikiTok3"
+        missing = "https://team.feishu.cn/docx/MissingTok4"
+        backend._client.api.return_value = {"docs": {
+            direct: {"token": "DirectTok1", "name": "Direct Doc"},
+            "https://team.feishu.cn/docx/ToknFallback2": {"token": "ToknFallback2", "title": "Fallback Doc"},
+            "other-key": {"token": "WikiTok3", "name": "  Wiki Title  "},
+            "empty": {"token": "OtherTok", "name": "   "},
+        }}
+        got = backend.doc_titles([direct, trailing, titled, missing, direct, "", None])
+        backend._client.api.assert_called_once_with(
+            "docs.PullDocByURLsRequest", {"urls": [direct, trailing, titled, missing]})
+        self.assertEqual(got, {
+            direct: "Direct Doc", trailing: "Fallback Doc", titled: "Wiki Title",
+        })
+
+        backend._client.api.reset_mock()
+        self.assertEqual(backend.doc_titles([]), {})
+        backend._client.api.assert_not_called()
+        many = ["https://team.feishu.cn/docx/T%d" % i for i in range(25)]
+        backend._client.api.return_value = {"docs": {}}
+        self.assertEqual(backend.doc_titles(many), {})
+        self.assertEqual(backend._client.api.call_args[0][1]["urls"], many[:20])
+
+    def test_doc_titles_strip_query_and_fragment_from_token_fallback(self):
+        backend = self._backend()
+        query = "https://team.feishu.cn/docx/QueryTok5?from=copy"
+        fragment = "https://team.feishu.cn/wiki/FragTok6#section-2"
+        backend._client.api.return_value = {"docs": {
+            "other-1": {"token": "QueryTok5", "name": "Query Doc"},
+            "other-2": {"token": "FragTok6", "title": "Fragment Doc"},
+        }}
+        self.assertEqual(backend.doc_titles([query, fragment]), {
+            query: "Query Doc", fragment: "Fragment Doc",
+        })
+
+    def test_doc_titles_failures_are_empty(self):
+        backend = self._backend()
+        backend._client.api.side_effect = RuntimeError("offline")
+        self.assertEqual(backend.doc_titles(["https://team.feishu.cn/docx/Tok1"]), {})
+        backend._client.api.side_effect = None
+        backend._client.api.return_value = None
+        self.assertEqual(backend.doc_titles(["https://team.feishu.cn/docx/Tok1"]), {})
+        backend._client.api.return_value = {"docs": ["bad"]}
+        self.assertEqual(backend.doc_titles(["https://team.feishu.cn/docx/Tok1"]), {})
+
+    def test_thread_reply_counts_parses_reply_count_and_skips_unknown_threads(self):
+        backend = self._backend()
+        backend._client.api.return_value = {"threads": {
+            "t1": {"id": "t1", "channelId": "c1", "rootMessageId": "r1", "replyCount": 4},
+            "root2": {"id": "t2", "rootMessageId": "root2", "replyCount": "0"},
+        }}
+        got = backend.thread_reply_counts(["t1", "t2", "t3", "t1", " "])
+        backend._client.api.assert_called_once_with(
+            "thread.PullThreadsByIDsRequest", {"threadIds": ["t1", "t2", "t3"], "lastMessageCount": 0})
+        self.assertEqual(got, {"t1": 4, "t2": 0})
+
+        backend._client.api.reset_mock()
+        self.assertEqual(backend.thread_reply_counts([]), {})
+        backend._client.api.assert_not_called()
+        backend._client.api.return_value = None
+        self.assertEqual(backend.thread_reply_counts(["t1"]), {})
+
+
 @unittest.skipUnless(UPSTREAM and DEPS, "needs LARKX_UPSTREAM and LARKX_DEPS")
 class RealTest(unittest.TestCase):
     @classmethod
@@ -2085,6 +2158,8 @@ class RealTest(unittest.TestCase):
             ("messages.DeleteMessageRequest", {"id": "99999"}),
             ("messages.PullMessageReadStateRequest", {"pairs": [{"chatId": "100", "messageId": "99999"}], "needUsers": True}),
             ("thread.PullThreadsByIDsRequest", {"threadIds": ["888"], "lastMessageCount": 10}),
+            ("thread.PullThreadsByIDsRequest", {"threadIds": ["888", "889"], "lastMessageCount": 0}),
+            ("docs.PullDocByURLsRequest", {"urls": ["https://example.feishu.cn/docx/doxcnExample1"]}),
             ("thread.PullThreadMessagesByPositionsRequest",
              {"threadId": "888", "channelId": "100", "channelType": 1, "positions": [1, 2], "onlyVisibleMessages": True}),
         ]
