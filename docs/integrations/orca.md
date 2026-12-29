@@ -516,6 +516,10 @@ A chat whose content is Orca's journal (below) follows the same rules: `rowInput
   `orca-msg-<key>#<index>`, with the URL-safe base64 encoding of the row ID after `orca:` and the index within the row. A move updates
   the position and timestamp. Reading a whole message, opening a picture and verifying a rewind all use that same identity.
   The history token `orca:<epoch>.items4` makes clients reload cached position-based IDs. A rewind or cleared context changes the epoch.
+  The optional `previous_item_id` identifies the exact block in the old numbering at the current position (#48658).
+  A full read at that address returns the stable ID, including for a lazy picture. Web pins and manager stars
+  check the chat, block and original timestamp before keeping the stable ID. A later move keeps that binding.
+  If the old address was already lost or reused and the original cannot be proved, the saved snapshot stays readable.
   - Back: `turns` goes back to whole questions, at most 2,000 rows; `limit` counts items. A page never starts inside a row, nor between a change and the call that made it,
     however long ago that began.
     The newest page may end on a thought Orca has only begun to write. It stays out of the fold (`transcript.FoldWorkLatest`): it comes again as it grows, and an app takes a fold away

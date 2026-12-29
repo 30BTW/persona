@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Module is saved as a module of the assistant's kernel (kernel/seam): it holds what saved takes from the assistant,
@@ -13,8 +14,21 @@ import (
 // built here from those dependencies and the Kernel's services. The zero Module has no store; only NewModule makes
 // one.
 type Module struct {
-	store  func() any
-	events func(ctx context.Context, ev map[string]any)
+	store    func() any
+	events   func(ctx context.Context, ev map[string]any)
+	original func(context.Context, StarSource) (proto.Item, error)
+}
+
+// WithOriginals lets the book check a former address against the node that owns the original.
+func (m Module) WithOriginals(call func(context.Context, string, string, any, any) error) Module {
+	m.original = func(ctx context.Context, source StarSource) (proto.Item, error) {
+		var item proto.Item
+		err := call(ctx, source.Machine, "session.item", map[string]any{
+			"session_id": source.Session, "item_id": source.Item,
+		}, &item)
+		return item, err
+	}
+	return m
 }
 
 // NewModule is saved with the assistant's store (store returns nil when there is none) and the events that tell the
@@ -43,10 +57,11 @@ func (m Module) Register(k seam.Kernel) {
 		defect.Raise("saved.Module.Register", "a Module comes from NewModule")
 	}
 	Register(Host{
-		Store:   m.store,
-		Event:   m.events,
-		Handle:  func(pattern string, fn http.HandlerFunc) { k.Route(seam.NewRoute(pattern, fn)) },
-		Full:    k.Full,
-		BodyErr: k.BodyError,
+		Store:    m.store,
+		original: m.original,
+		Event:    m.events,
+		Handle:   func(pattern string, fn http.HandlerFunc) { k.Route(seam.NewRoute(pattern, fn)) },
+		Full:     k.Full,
+		BodyErr:  k.BodyError,
 	})
 }

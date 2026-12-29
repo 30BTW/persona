@@ -214,14 +214,24 @@ export async function landMessage({ target, mid, sid, view, fromLink, current, l
   const { transcript, scope } = view;
   if (!current()) return;
   const saved = readStarTarget(target);
-  const item = saved?.item ?? target;
+  const previous = /^input-at:(\d+):(\d+#\d+)$/.exec(target);
+  let item = saved?.item ?? previous?.[2] ?? target;
   const proof: LandingProof | undefined = saved ? {
     matchesRow: (row) => starProof(item, row.dataset.sourceFingerprint) === saved.fingerprint,
     matches: (items) => items.some((entry) => entry.id === item && starProof(item, entry.source_fingerprint) === saved.fingerprint),
     unavailable: () => toast(t("starred.source_unavailable")),
   } : undefined;
   const open = (quiet = false, fold?: Item) => requestAnimationFrame(() => void seekItem(view, item, current, quiet, proof, fold));
-  const holds = () => transcript().items.some((i) => i.id === item);
+  const resolve = (entry: Item) => {
+    if (entry.id !== item && (saved || entry.previous_item_id !== item)) return false;
+    if (previous) {
+      const stamp = Number(previous[1]);
+      if (entry.role !== "user" || (stamp ? !entry.ts || Date.parse(entry.ts) !== stamp : entry.id !== item)) return false;
+    }
+    item = entry.id;
+    return true;
+  };
+  const holds = () => transcript().items.some(resolve);
   let verified: Item | undefined;
   if (saved) {
     // A page can still hold the old item after an equal-length rewrite. Check the raw line even for an item
@@ -259,6 +269,11 @@ export async function landMessage({ target, mid, sid, view, fromLink, current, l
     // A folded reply is not on screen. Open the fold (or archived historical branch) that holds the original.
     const whole = verified ?? await fullItem(mid, sid, item);
     if (!current()) return;
+    if ((previous || whole.previous_item_id === item) && !resolve(whole)) {
+      view.endSeek?.();
+      if (fromLink) toast(t("chat-chatview.search_not_found"));
+      return;
+    }
     if (await view.openEarlierItem?.(whole, current)) {
       if (current()) open();
       return;

@@ -1,5 +1,11 @@
 # Lessons: Claude Code, Codex, and herdr
 
+## A history refresh cannot update a saved address (#48658)
+
+Test a changed item ID against both the browser's reading anchors and the manager's saved snapshots.
+Open the original by its old position and verify the block and timestamp before rebinding. An unavailable
+original keeps its saved text. Replaying an answer or saving another with the same words cannot prove identity.
+
 ## A submitted Orca row can move after handover (#48621)
 
 A single quoted answer had one accepted send and one delivered prompt, yet its journal row changed position twice.

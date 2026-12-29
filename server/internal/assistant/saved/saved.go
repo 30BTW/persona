@@ -7,10 +7,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"net/http"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Host is what the package takes from the assistant Service.
 type Host struct {
+	original func(context.Context, StarSource) (proto.Item, error)
 	// Store is the assistant's current store (nil when there is none).
 	Store func() any
 	// Event tells the apps what changed.

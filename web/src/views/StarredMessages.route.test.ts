@@ -34,6 +34,12 @@ afterEach(() => {
 });
 
 describe("starRoute and the Health archive", () => {
+  it("carries the original time for a former input address and keeps stable links unchanged", () => {
+    const input: Star = { ...star, role: "user", conversation: "agent", item_id: "8#0", written_at: "2026-12-10T01:00:00Z" };
+    expect(starRoute(input)).toMatchObject({ at: `input-at:${Date.parse(input.written_at!)}:8#0` });
+    expect(starRoute({ ...input, item_id: "orca-msg-YW5zd2Vy#0" })).toMatchObject({ at: "orca-msg-YW5zd2Vy#0" });
+  });
+
   it("opens the read-only track at the message while Health is off", () => {
     setModuleSwitchedOff("health", true);
     expect(starRoute(star, row)).toEqual({ name: "track", slug: "health", sid: "health-c1", at: "item-1" });

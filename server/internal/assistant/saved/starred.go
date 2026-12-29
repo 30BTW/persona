@@ -53,8 +53,9 @@ type StarInput struct {
 
 type Star struct {
 	StarInput
-	ID        string    `json:"id"`
-	StarredAt time.Time `json:"starred_at"`
+	PreviousID string    `json:"previous_item_id,omitempty"`
+	ID         string    `json:"id"`
+	StarredAt  time.Time `json:"starred_at"`
 }
 
 type starRef struct {
@@ -177,10 +178,16 @@ func (b *starBook) change(ctx context.Context, apply func(*starCollection) (bool
 }
 
 func sameStarSource(star Star, in StarInput) bool {
+	if previousSource(star, in) {
+		return true
+	}
 	if star.Machine != in.Machine || star.Session != in.Session || star.Item != in.Item || star.Conversation != in.Conversation {
 		return false
 	}
 	if !proto.PositionalItemID(in.Item) {
+		if formerInput(in) && formerInput(star.StarInput) {
+			return star.WrittenAt.Equal(*in.WrittenAt)
+		}
 		return true
 	}
 	if star.SourceFingerprint != in.SourceFingerprint {
@@ -197,6 +204,7 @@ func sameStarSource(star Star, in StarInput) bool {
 }
 
 func (b *starBook) add(ctx context.Context, in StarInput) (Star, error) {
+	previous := b.resolveAdd(ctx, &in)
 	var out Star
 	err := b.change(ctx, func(doc *starCollection) (bool, error) {
 		for _, star := range doc.Stars {
@@ -205,10 +213,18 @@ func (b *starBook) add(ctx context.Context, in StarInput) (Star, error) {
 				return false, nil
 			}
 		}
+		binding := Star{StarInput: in, PreviousID: previous}
+		for i, star := range doc.Stars {
+			if previousSource(binding, star.StarInput) {
+				star.PreviousID, star.Item = previous, in.Item
+				doc.Stars[i], out = star, star
+				return true, nil
+			}
+		}
 		if len(doc.Stars) >= StarredMax {
 			return false, errStarLimit
 		}
-		out = Star{StarInput: in, ID: "sm" + randomHex(16), StarredAt: time.Now().UTC()}
+		out = Star{StarInput: in, PreviousID: previous, ID: "sm" + randomHex(16), StarredAt: time.Now().UTC()}
 		doc.Stars = append([]Star{out}, doc.Stars...)
 		return true, nil
 	})
@@ -259,6 +275,7 @@ func (b *starBook) list(w http.ResponseWriter, r *http.Request) {
 		writeStarError(w, errStarInput)
 		return
 	}
+	b.relink(r.Context(), &doc, machine, session, b.h.Full(r))
 	stars := make([]Star, 0, len(doc.Stars))
 	refs := make([]starRef, 0, len(doc.Stars))
 	index := q.Get("index") == "1"

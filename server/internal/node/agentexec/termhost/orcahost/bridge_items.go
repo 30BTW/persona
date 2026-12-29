@@ -537,41 +537,41 @@ func (b *Bridge) item(ctx context.Context, orca, id string) (any, error) {
 }
 
 // wholeItem resolves both text and lazy pictures against the same row and block numbering as a page.
-func (b *Bridge) wholeItem(ctx context.Context, orca, id string, images map[string]orcart.JournalBlock) (any, error) {
+func (b *Bridge) wholeItem(ctx context.Context, orca, id string, images map[string]orcart.JournalBlock) (proto.Item, error) {
 	gone := &rpc.Error{Code: "not_found", Message: "no item " + id}
 	place, _, _ := strings.Cut(id, "#")
 	if key, ok := strings.CutPrefix(place, sentItemPrefix); ok {
 		raw, err := base64.RawURLEncoding.DecodeString(key)
 		if err != nil || len(raw) == 0 {
-			return nil, gone
+			return proto.Item{}, gone
 		}
 		row, err := b.sentRow(ctx, orca, "orca:"+string(raw))
 		if err != nil {
-			return nil, orcaWriteErr(err)
+			return proto.Item{}, orcaWriteErr(err)
 		}
 		if row == nil {
-			return nil, gone
+			return proto.Item{}, gone
 		}
 		return wholeBlock([]orcart.JournalItem{*row}, row.Sequence, id, images)
 	}
 	seq, err := strconv.ParseInt(place, 10, 64)
 	if err != nil || seq <= 0 {
-		return nil, gone
+		return proto.Item{}, gone
 	}
 	j := &chatJournal{c: b.c, orca: orca}
 	if _, err := j.read(ctx, "tail", 0, 1); err != nil {
-		return nil, orcaWriteErr(err)
+		return proto.Item{}, orcaWriteErr(err)
 	}
 	rows, _, err := j.forward(ctx, seq-1, min(seq, j.live), rangeItems)
 	if err == nil {
 		rows, err = j.withChanges(ctx, rows, seq)
 	}
 	if err != nil {
-		return nil, orcaWriteErr(err)
+		return proto.Item{}, orcaWriteErr(err)
 	}
 	at := slices.IndexFunc(rows, func(row orcart.JournalItem) bool { return row.Sequence == seq })
 	if at < 0 {
-		return nil, gone
+		return proto.Item{}, gone
 	}
 	call := rows[at].Body.CallID
 	for i, row := range rows {
@@ -584,7 +584,7 @@ func (b *Bridge) wholeItem(ctx context.Context, orca, id string, images map[stri
 		switch {
 		case orcart.IsCode(err, "method_not_found") || orcart.IsCode(err, "method_not_supported"):
 		case err != nil:
-			return nil, orcaWriteErr(err)
+			return proto.Item{}, orcaWriteErr(err)
 		case whole != nil:
 			rows[i] = *whole
 		}
@@ -618,14 +618,14 @@ func (b *Bridge) sentRow(ctx context.Context, orca, id string) (*orcart.JournalI
 	}
 }
 
-func wholeBlock(rows []orcart.JournalItem, seq int64, id string, images map[string]orcart.JournalBlock) (any, error) {
+func wholeBlock(rows []orcart.JournalItem, seq int64, id string, images map[string]orcart.JournalBlock) (proto.Item, error) {
 	items := chatItems(rows, itemOptions{whole: true, images: images, shown: func(row orcart.JournalItem) bool { return row.Sequence == seq }})
 	for _, it := range items {
-		if it.ID == id {
+		if it.ID == id || it.PreviousID != "" && string(it.PreviousID) == id {
 			return it, nil
 		}
 	}
-	return nil, &rpc.Error{Code: "not_found", Message: "no item " + id}
+	return proto.Item{}, &rpc.Error{Code: "not_found", Message: "no item " + id}
 }
 
 // maxJournalImageBytes bounds decoded inline data: URLs served by session.image, matching orca.Pictures.
@@ -636,10 +636,11 @@ const maxJournalImageBytes = 32 << 20
 func (b *Bridge) image(ctx context.Context, orca, id string) (*proto.Image, error) {
 	gone := &rpc.Error{Code: "not_found", Message: "no image " + id}
 	images := map[string]orcart.JournalBlock{}
-	if _, err := b.wholeItem(ctx, orca, id, images); err != nil {
+	whole, err := b.wholeItem(ctx, orca, id, images)
+	if err != nil {
 		return nil, err
 	}
-	block, ok := images[id]
+	block, ok := images[whole.ID]
 	if !ok {
 		return nil, gone
 	}

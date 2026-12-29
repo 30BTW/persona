@@ -1867,6 +1867,7 @@ Provider responses carry only the description and `has_key`, never secrets. Defa
 
 // Item: one normalized transcript entry (one per content block)
 {"id":"<entry uuid>#<block idx>","seq":123,            // seq = transcript line number, monotonically increasing, used for increments and paging
+ "previous_item_id":"<former block address>",          // optional lookup hint for a user input. Match the session and original timestamp before relinking a save. Merge by id only.
  "ts":"...","role":"user|assistant|system",
  "kind":"text|thinking|tool_use|tool_result|notice|image|fold|turn_duration|visualization",
  "text":"…",                                           // text of text / thinking / notice / tool_result

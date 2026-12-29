@@ -113,8 +113,9 @@ function switchToPin(panel: MessagePanel, pin: MessagePin): void {
 }
 
 export default function PinnedMessagePanel({ panel, onClose }: PinnedMessagePanelProps) {
-  const { mid, sid, id } = panel;
+  const { mid, sid } = panel;
   const pins = useMessagePins(mid, sid);
+  const id = pins.find((p) => p.previousId === panel.id && p.ts && p.ts === panel.ts)?.id ?? panel.id;
   const canLocate = useHasPinJumper(mid, sid);
   const live = useLiveChatActions(mid, sid);
   const session = useStore(() => getSession(mid, sid));

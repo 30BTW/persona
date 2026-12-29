@@ -722,11 +722,28 @@ func TestOrcaSubmittedBlocksFollowTheirRow(t *testing.T) {
 		t.Fatalf("expected clipped text and a separate picture, got %d items", len(page.Items))
 	}
 	text, picture := page.Items[0].ID, page.Items[1].ID
+	if page.Items[0].PreviousID != "2#0" || page.Items[1].PreviousID != "2#1" {
+		t.Fatal("legacy positions must identify the exact block")
+	}
+	old, err := c.b.item(t.Context(), pagedID, "2#0")
+	if err != nil || old.(proto.Item).ID != text || old.(proto.Item).Text != long {
+		t.Fatalf("an old position should resolve to its canonical item: %v", err)
+	}
+	image, err := c.b.image(t.Context(), pagedID, "2#1")
+	if err != nil || image.Data != "AQID" {
+		t.Fatalf("old image position: %v", err)
+	}
 	seq := c.j.HandOver(message)
 	c.j.Accept(message)
 	c.j.Submit("other", said("user", long))
 	c.j.HandOver("other")
 	rows := rowsOf(t, c.j)
+	if _, err := c.b.item(t.Context(), pagedID, "2#0"); err == nil {
+		t.Fatal("an abandoned position cannot prove the current identity")
+	}
+	if item, err := c.b.item(t.Context(), pagedID, "3#0"); err != nil || item.(proto.Item).ID != text {
+		t.Fatalf("new position after delivery: %v", err)
+	}
 	if !orcaShows(text, page.History, rows[0], "ep-1") || orcaShows(text, page.History, rows[1], "ep-1") {
 		t.Fatal("rewind must match the original row after a move, even with identical words")
 	}

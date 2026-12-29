@@ -4,6 +4,7 @@
 // The store, its hook, the sync with other tabs and the jump registry are in lib/message-pin-store.ts, which the first
 // screen loads; this file keeps the writes and the reads only the message menus and the pinned-messages panel use.
 import { useSyncExternalStore } from "react";
+import type { Item } from "./types";
 import {
   boundText,
   EMPTY_MESSAGE_PINS,
@@ -119,6 +120,30 @@ function persist(map: PinMap, keepKey?: string): void {
 export function isMessagePinned(mid: string | undefined, sid: string | undefined, id: string | undefined): boolean {
   if (!mid || !sid || !id) return false;
   return getMessagePins(mid, sid).some((pin) => pin.id === id);
+}
+
+/** Move only verified anchors. Keep their saved text, ordering and pin times even if a page is clipped. */
+export function relinkMessagePins(mid: string, sid: string, items: readonly Item[]) {
+  const current = getMessagePins(mid, sid);
+  if (!current.length) return;
+  const next = current.map((pin) => {
+    if (pin.role !== "user" || !pin.ts) return pin;
+    const time = Date.parse(pin.ts);
+    const original = items.find((it) => it.id && it.previous_item_id === pin.id && it.role === pin.role && it.ts &&
+      Date.parse(it.ts) === time);
+    if (!original || current.some((p) => p.id === original.id)) return pin;
+    return Object.freeze({ ...pin, previousId: pin.id, id: original.id, lineId: `seg:${original.id}` });
+  });
+  if (next.every((pin, i) => pin === current[i])) return;
+  const map = ensureCache();
+  map.set(pinChatKey(mid, sid), Object.freeze(next));
+  // A background repair must never evict unrelated anchors to make room for longer IDs.
+  try {
+    localStorage.setItem(MESSAGE_PINS_STORAGE_KEY, serializeMap(map));
+  } catch {
+    // Keep the in-memory binding. The stored snapshot remains available on the next load.
+  }
+  notify();
 }
 
 export function pinMessage(source: MessagePinSource, text: string, now = Date.now()): PinMessageResult {

@@ -36,6 +36,10 @@ func journalItemID(row *orcart.JournalItem, block int) string {
 			return fmt.Sprintf("%s%s#%d", sentItemPrefix, base64.RawURLEncoding.EncodeToString([]byte(key)), block)
 		}
 	}
+	return positionID(row, block)
+}
+
+func positionID(row *orcart.JournalItem, block int) string {
 	return fmt.Sprintf("%d#%d", row.Sequence, int(row.SequenceIndex)*rowItemsMost+block)
 }
 
@@ -114,6 +118,9 @@ func (w *itemWriter) add(it proto.Item) {
 		return
 	}
 	it.ID, it.Seq = journalItemID(&w.row, n), int(w.row.Sequence)
+	if strings.HasPrefix(it.ID, sentItemPrefix) {
+		it.PreviousID = proto.UserInputItemID(positionID(&w.row, n))
+	}
 	if it.TS.IsZero() {
 		it.TS = w.observed()
 	}

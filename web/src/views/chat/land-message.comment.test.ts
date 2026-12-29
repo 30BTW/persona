@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Item } from "../../lib/types";
-import { landComment, landSearchHit } from "./land-message";
+import { landComment, landMessage, landSearchHit } from "./land-message";
+import { savedInputTarget } from "../../lib/message-pin-store";
 import type { Transcript } from "./useTranscript";
 
 const mocks = vi.hoisted(() => ({ fullItem: vi.fn(), loadFold: vi.fn(), toast: vi.fn() }));
@@ -48,6 +49,32 @@ afterEach(() => {
 });
 
 describe("comment jumps through transcript history", () => {
+  it("locates the precise saved block and refuses a different user message at a reused position", async () => {
+    const item: Item = { id: "orca-msg-YW5zd2Vy#0", previous_item_id: "8#0", seq: 8, kind: "text",
+      role: "user", ts: "2026-12-10T01:00:00Z", text: "Train" };
+    const h = harness([{ ...item, id: "another", previous_item_id: "8#1" }, item]);
+    const opened = vi.fn(() => true);
+    const target = savedInputTarget("8#0", "user", item.ts);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((f) => { f(0); return 1; });
+    const options = { ...h.options, target, view: { ...h.options.view, openDetached: opened } };
+    await landMessage(options);
+    expect(opened).toHaveBeenCalledWith(item.id, undefined);
+    expect(mocks.fullItem).not.toHaveBeenCalled();
+    h.transcript.items = [{ ...item, id: "replacement", ts: "2026-12-10T01:00:01Z" }];
+    mocks.fullItem.mockResolvedValue(h.transcript.items[0]);
+    await landMessage(options);
+    expect(mocks.fullItem).toHaveBeenCalledWith("demo", "chat", "8#0");
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(mocks.toast).toHaveBeenCalledOnce();
+
+    h.transcript.items = [];
+    mocks.fullItem.mockResolvedValue(item);
+    await landMessage({ ...options, view: { ...options.view, openEarlierItem: async () => true } });
+    expect(opened).toHaveBeenCalledTimes(2);
+    expect(opened).toHaveBeenLastCalledWith(item.id, undefined);
+    await landMessage({ ...options, target: savedInputTarget("8#0", "user") });
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
   it("opens a fold found after paging and highlights the whole reply if the displayed words changed", async () => {
     mocks.fullItem.mockResolvedValue(old);
     const h = harness([reply("latest#0", 100, "Newer reply")], true);

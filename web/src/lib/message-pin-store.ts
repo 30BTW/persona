@@ -12,6 +12,8 @@ export const PIN_TEXT_MAX = 16_000;
 export type MessagePinRole = "assistant" | "user";
 
 export interface MessagePin {
+  /** Previous address kept for a reading panel opened before this anchor was relinked. */
+  previousId?: string;
   /** Stable message/item identifier (`item.id` or `UserMessage.id`). */
   id: string;
   /** Optional `ChatLine.id` (`seg:...`) for direct NavRail turn matching. */
@@ -30,6 +32,12 @@ export interface MessagePin {
 export interface PinJumpTarget {
   id: string;
   lineId?: string;
+}
+
+/** Keep the original time on saved position links. A different input can reuse the position after a rewind. */
+export function savedInputTarget(id: string, role: string, ts?: string) {
+  if (role !== "user" || !/^\d+#\d+$/.test(id)) return id;
+  return `input-at:${Date.parse(ts ?? "") || 0}:${id}`;
 }
 
 export const EMPTY_MESSAGE_PINS: readonly MessagePin[] = Object.freeze([]);
@@ -105,6 +113,7 @@ function parsePin(entry: unknown): MessagePin | null {
   };
   if (typeof obj.lineId === "string" && obj.lineId.trim()) pin.lineId = obj.lineId;
   if (typeof obj.ts === "string" && obj.ts.trim()) pin.ts = obj.ts;
+  if (typeof obj.previousId === "string" && obj.previousId) pin.previousId = obj.previousId;
   return Object.freeze(pin);
 }
 

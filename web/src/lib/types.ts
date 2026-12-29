@@ -961,6 +961,8 @@ export interface Botmux {
 export interface Item {
   stored?: { machine_id?: string; session_id?: string; history?: string; item_id?: string; complete?: boolean };
   id: string;
+  /** Former address at this position. Saved user inputs must also match the original time. */
+  previous_item_id?: string;
   seq: number;
   ts?: string;
   role: "user" | "assistant" | "system";

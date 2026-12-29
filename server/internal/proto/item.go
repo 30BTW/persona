@@ -376,6 +376,9 @@ type Item struct {
 	// FullSize: Text was cut for pages and pushes (it ends in a "truncated, open for the full text" line, in Chinese); the whole of it, this many
 	// bytes, comes from GET /api/v1/sessions/{mid}/{sid}/items/{item id}/full.
 	FullSize int `json:"full_size,omitempty"`
+	// PreviousID is a former user input address at this position. It is only a lookup hint.
+	// Relink a saved reference only in its own session and with the same original timestamp.
+	PreviousID UserInputItemID `json:"previous_item_id,omitempty"`
 	// SourceFingerprint identifies the original text record behind a positional item ID. Unlike the line
 	// number, it does not match different content that reuses that position after a rewrite.
 	SourceFingerprint string `json:"source_fingerprint,omitempty"`
