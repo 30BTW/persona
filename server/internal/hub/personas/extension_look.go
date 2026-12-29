@@ -1,11 +1,15 @@
 package personas
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"testing/fstest"
@@ -185,4 +189,20 @@ func fnv64(b []byte) uint64 {
 		h *= 1099511628211
 	}
 	return h
+}
+
+// Rev sums the package files (and optional salt such as a tier manifest) into a 16-hex-char revision.
+func Rev(fsys fs.FS, salt string, names []string) (string, error) {
+	sort.Strings(names)
+	sum := sha256.New()
+	sum.Write([]byte(salt))
+	for _, f := range names {
+		b, err := fs.ReadFile(fsys, f)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(sum, "%s\x00%d\x00", f, len(b))
+		sum.Write(b)
+	}
+	return hex.EncodeToString(sum.Sum(nil))[:16], nil
 }

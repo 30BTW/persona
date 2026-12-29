@@ -1,9 +1,7 @@
 package hub
 
 import (
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +10,6 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/extension"
@@ -130,12 +127,17 @@ func builtinPersonaFS() fs.FS {
 // personaPackages are the packages that check out: the built-in ones first (a directory of the same id in their
 // place), then the directories, by id.
 func (h *Hub) personaPackages() []*personaPackage {
+	extPkgs := h.extensionLooks()
 	lookSwapMu.RLock()
 	defer lookSwapMu.RUnlock()
-	return h.personaPackagesLocked()
+	return h.personaPackagesWithExtLocked(extPkgs)
 }
 
 func (h *Hub) personaPackagesLocked() []*personaPackage {
+	return h.personaPackagesWithExtLocked(h.extensionLooks())
+}
+
+func (h *Hub) personaPackagesWithExtLocked(extPkgs []*personaPackage) []*personaPackage {
 	dirs := map[string]*personaPackage{}
 	var dirIDs []string
 	if entries, err := os.ReadDir(h.personasDir()); err == nil {
@@ -172,7 +174,7 @@ func (h *Hub) personaPackagesLocked() []*personaPackage {
 		}
 	}
 	// Then the extensions' looks (looks.go): a package of the hub's of the same id keeps its place.
-	for _, p := range h.extensionLooks() {
+	for _, p := range extPkgs {
 		if !slices.ContainsFunc(out, func(q *personaPackage) bool { return q.id == p.id }) {
 			out = append(out, p)
 		}
@@ -212,17 +214,25 @@ func (emptyFS) Open(name string) (fs.File, error) {
 	return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
 }
 
-// personaPackage is the package of that id: its directory when that checks out, else the built-in one.
+// personaPackage is the package of that id: its directory when that checks out, else the built-in one, else an
+// extension's look.
 func (h *Hub) personaPackage(id string) (*personaPackage, error) {
-	lookSwapMu.RLock()
-	defer lookSwapMu.RUnlock()
-	return h.personaPackageLocked(id)
-}
-
-func (h *Hub) personaPackageLocked(id string) (*personaPackage, error) {
 	if !personaIDPattern.MatchString(id) {
 		return nil, fmt.Errorf("no persona %q", id)
 	}
+	lookSwapMu.RLock()
+	p, dirErr := h.localPersonaPackageLocked(id)
+	lookSwapMu.RUnlock()
+	if dirErr == nil {
+		return p, nil
+	}
+	if ext := h.extensionLookByID(id); ext != nil {
+		return ext, nil
+	}
+	return nil, dirErr
+}
+
+func (h *Hub) localPersonaPackageLocked(id string) (*personaPackage, error) {
 	p, dirErr := openPersona(os.DirFS(filepath.Join(h.personasDir(), id)), id)
 	if dirErr == nil {
 		return p, nil
@@ -232,20 +242,30 @@ func (h *Hub) personaPackageLocked(id string) (*personaPackage, error) {
 			return openPersona(mustSub(h.builtinLooks, id), id)
 		}
 	}
-	for _, p := range h.extensionLooks() {
-		if p.id == id {
-			return p, nil
-		}
+	return nil, dirErr
+}
+
+func (h *Hub) personaPackageLocked(id string) (*personaPackage, error) {
+	if !personaIDPattern.MatchString(id) {
+		return nil, fmt.Errorf("no persona %q", id)
+	}
+	p, dirErr := h.localPersonaPackageLocked(id)
+	if dirErr == nil {
+		return p, nil
+	}
+	if ext := h.extensionLookByID(id); ext != nil {
+		return ext, nil
 	}
 	return nil, dirErr
 }
 
 // personas lists the packages that check out, each as a phone sees it (a tiered one at its current tier).
 func (h *Hub) personas() []personaInfo {
+	extPkgs := h.extensionLooks()
 	lookSwapMu.RLock()
 	defer lookSwapMu.RUnlock()
 	out := []personaInfo{}
-	for _, p := range h.personaPackagesLocked() {
+	for _, p := range h.personaPackagesWithExtLocked(extPkgs) {
 		info, err := h.personaInfo(p)
 		if err != nil {
 			h.logf("persona %s left out: %v", p.id, err)
@@ -263,7 +283,7 @@ func (h *Hub) personaInfo(p *personaPackage) (personaInfo, error) {
 		for f := range p.files {
 			names = append(names, f)
 		}
-		rev, err := personaRev(p.fsys, "", names)
+		rev, err := personas.Rev(p.fsys, "", names)
 		if err != nil {
 			return personaInfo{}, err
 		}
@@ -288,7 +308,7 @@ func (h *Hub) personaInfo(p *personaPackage) (personaInfo, error) {
 			raw = personas.StampExtensionManifest(raw, p.source.extension, p.source.name)
 		}
 		names := manifestFiles(m)
-		rev, err := personaRev(p.fsys, "tier:"+key+"\x00"+string(raw), names)
+		rev, err := personas.Rev(p.fsys, "tier:"+key+"\x00"+string(raw), names)
 		if err != nil {
 			return personaInfo{}, err
 		}
@@ -318,22 +338,6 @@ func (p *personaPackage) tierManifest(t *personaTier) ([]byte, personaManifest, 
 		return nil, personaManifest{}, errors.New("a tier's manifest has tiers of its own")
 	}
 	return raw, m, nil
-}
-
-// personaRev sums the files (and what else the phone is told, the tier) into a rev.
-func personaRev(fsys fs.FS, salt string, names []string) (string, error) {
-	sort.Strings(names)
-	sum := sha256.New()
-	sum.Write([]byte(salt))
-	for _, f := range names {
-		b, err := fs.ReadFile(fsys, f)
-		if err != nil {
-			return "", err
-		}
-		fmt.Fprintf(sum, "%s\x00%d\x00", f, len(b))
-		sum.Write(b)
-	}
-	return hex.EncodeToString(sum.Sum(nil))[:16], nil
 }
 
 func manifestFiles(m personaManifest) []string {
@@ -490,30 +494,39 @@ func personaFiles(fsys fs.FS) (map[string]int64, int64, error) {
 
 // personaDeps binds the direct-mounted persona routes to the root's locked package lookup.
 func (h *Hub) personaDeps() personas.Deps {
+	openFrom := func(p *personaPackage, file, rev string) (fs.File, string, bool, error) {
+		name, err := p.file(file)
+		if err != nil {
+			return nil, "", false, err
+		}
+		f, err := p.fsys.Open(name)
+		if err != nil {
+			return nil, "", false, err
+		}
+		// At the rev the apps were told (?rev=), a file never changes: the browser may keep it.
+		immutable := false
+		if rev != "" {
+			info, err := h.personaInfo(p)
+			immutable = err == nil && info.Rev == rev
+		}
+		return f, name, immutable, nil
+	}
 	return personas.Deps{
 		List: h.personas,
 		Open: func(id, file, rev string) (fs.File, string, bool, error) {
-			lookSwapMu.RLock()
-			defer lookSwapMu.RUnlock()
-			p, err := h.personaPackageLocked(id)
-			if err != nil {
+			if !personaIDPattern.MatchString(id) {
 				return nil, "", false, fmt.Errorf("no persona %q", id)
 			}
-			name, err := p.file(file)
-			if err != nil {
-				return nil, "", false, err
+			lookSwapMu.RLock()
+			if p, err := h.localPersonaPackageLocked(id); err == nil {
+				defer lookSwapMu.RUnlock()
+				return openFrom(p, file, rev)
 			}
-			f, err := p.fsys.Open(name)
-			if err != nil {
-				return nil, "", false, err
+			lookSwapMu.RUnlock()
+			if p := h.extensionLookByID(id); p != nil {
+				return openFrom(p, file, rev)
 			}
-			// At the rev the apps were told (?rev=), a file never changes: the browser may keep it.
-			immutable := false
-			if rev != "" {
-				info, err := h.personaInfo(p)
-				immutable = err == nil && info.Rev == rev
-			}
-			return f, name, immutable, nil
+			return nil, "", false, fmt.Errorf("no persona %q", id)
 		},
 	}
 }

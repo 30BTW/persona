@@ -269,3 +269,58 @@ func TestCleanSVG(t *testing.T) {
 		}
 	}
 }
+
+func TestLookPackageDigestDeterministic(t *testing.T) {
+	a := LookPackageDigest(map[string][]byte{
+		"looks/aurora/avatar.svg":     []byte("<svg/>"),
+		"looks/aurora/avatar-128.png": []byte("png-bytes"),
+	})
+	b := LookPackageDigest(map[string][]byte{
+		"looks/aurora/avatar-128.png": []byte("png-bytes"),
+		"looks/aurora/avatar.svg":     []byte("<svg/>"),
+	})
+	if a == "" || a != b {
+		t.Fatalf("digest mismatch: %q vs %q", a, b)
+	}
+	c := LookPackageDigest(map[string][]byte{
+		"looks/aurora/avatar.svg":     []byte("<svg/>"),
+		"looks/aurora/avatar-128.png": []byte("png-bytes-2"),
+	})
+	if c == a {
+		t.Fatalf("changed content produced identical digest %q", c)
+	}
+	d := LookPackageDigest(map[string][]byte{
+		"looks/aurora/avatar.svg":     []byte("<svg/>"),
+		"looks/aurora/avatar-256.png": []byte("png-bytes"),
+	})
+	if d == a {
+		t.Fatalf("changed filename produced identical digest %q", d)
+	}
+}
+
+func TestLookRefCacheDetectsOnDiskChanges(t *testing.T) {
+	dir := t.TempDir()
+	writePNG(t, filepath.Join(dir, "looks", "a", "64.png"), 64, 64)
+	svgPath := filepath.Join(dir, "looks", "a", "a.svg")
+	if err := os.WriteFile(svgPath, []byte(`<svg viewBox="0 0 10 10"></svg>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l := LookItem{
+		ID:              "a",
+		Name:            "A",
+		AppIconFallback: DefaultLook,
+		Avatar:          LookAvatar{Sizes: map[string]string{"64": "looks/a/64.png"}, SVG: "looks/a/a.svg"},
+	}
+	var cache LookRefCache
+	d1, tiered1, err := cache.ReadRef("k", dir, l)
+	if err != nil || d1 == "" || tiered1 {
+		t.Fatalf("first ReadRef: d=%q tiered=%v err=%v", d1, tiered1, err)
+	}
+	if err := os.WriteFile(svgPath, []byte(`<svg viewBox="0 0 10 10"><circle r="1"/></svg>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d2, _, err := cache.ReadRef("k", dir, l)
+	if err != nil || d2 == "" || d2 == d1 {
+		t.Fatalf("edited SVG did not change cached digest: d1=%q d2=%q err=%v", d1, d2, err)
+	}
+}

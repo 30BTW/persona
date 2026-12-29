@@ -411,6 +411,7 @@ type Manager struct {
 	reportMu            sync.Mutex
 	reportSent          []byte
 	reportBotIdentities []extwire.BotIdentity
+	lookRefs            extension.LookRefCache
 	// reservedLogged are the "<extension> <feature>" pairs whose reserved module feature was dropped and logged once
 	// (extension_api.go).
 	reservedLogged sync.Map

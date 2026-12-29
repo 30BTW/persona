@@ -1,6 +1,8 @@
 package extension
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -567,6 +569,23 @@ func ReadLookFile(root, name string) ([]byte, error) {
 		return nil, err
 	}
 	return wire.ReadLookFile(root, name)
+}
+
+// LookPackageDigest returns a deterministic SHA-256 hex digest of a look package's validated files.
+func LookPackageDigest(files map[string][]byte) string {
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	h := sha256.New()
+	for _, name := range names {
+		data := files[name]
+		fmt.Fprintf(h, "%s\x00%d\x00", name, len(data))
+		_, _ = h.Write(data)
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // CleanSVG is wire.CleanSVG: the SVG with what could run or reach out taken out.

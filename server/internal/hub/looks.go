@@ -3,8 +3,8 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
@@ -22,7 +22,11 @@ import (
 // item and gives out only the files it names, SVGs cleaned. So GET /api/v1/personas lists it too, and apps that know
 // only persona packages show it as they show the others.
 
-const lookKey = "look" // the setting: the chosen look
+const (
+	lookKey = "look" // the setting: the chosen look
+	// lookFetchTimeout bounds one on-demand HubLookBundle RPC fetch from the owning manager.
+	lookFetchTimeout = 15 * time.Second
+)
 
 // builtinLookNames are the names of the looks the apps draw (extension.BuiltinLooks), shown on the picker's cards.
 var builtinLookNames = map[string]struct {
@@ -47,70 +51,48 @@ type lookSource struct {
 	appIcon         string
 }
 
-// extensionLookCache keeps the packages made from extensions' looks, by what they are made of.
-type extensionLookCache struct {
-	mu   sync.Mutex
-	pkgs map[string]*personaPackage
-}
-
-var extLooks = &extensionLookCache{pkgs: map[string]*personaPackage{}}
-
-// extensionLooks are the packages of the looks of the extensions that are on, as the manager reports them (its
-// extensions: extwire.Report.Looks), kept while it is away. A look with the id of one of the hub's own packages is
-// left out (the hub's wins).
+// extensionLooks resolves every reported extension look across managers (on-demand LookRefs cached by digest, or
+// legacy inline Looks). A look with the id of one of the hub's own packages is left out.
 func (h *Hub) extensionLooks() []*personaPackage {
-	var out []*personaPackage
-	own := h.builtinPersonaIDs()
-	for _, lp := range h.extReport().Looks {
-		var l extension.LookItem
-		if err := json.Unmarshal(lp.Item, &l); err != nil || slices.Contains(own, l.ID) {
-			continue
-		}
-		pkg, err := extensionLookPackage(lp, l)
-		if err != nil {
-			h.logf("look %s of %s left out: %v", l.ID, lp.Extension, err)
-			continue
-		}
-		out = append(out, pkg)
-	}
-	return out
+	return personas.ResolveAllLooks(&h.ext.looks, h.extReporters(), h.extReportOf, h.builtinPersonaIDs(),
+		h.fetchExtensionLookBundle, openExtensionPersonaPackage, h.logExtensionLookError)
 }
 
-// extensionLookPackage is the persona package of an extension's look: its persona.json (the package's own when it
-// ships a tiered look, else synthesized from l) and its whitelisted files (declared avatar/dot, optional tiers/ and
-// pet/), checked as any package is.
-func extensionLookPackage(lp extwire.LookPackage, l extension.LookItem) (*personaPackage, error) {
-	key, err := personas.ExtensionLookCacheKey(lp, l)
-	if err != nil {
-		return nil, err
-	}
-	extLooks.mu.Lock()
-	if pkg := extLooks.pkgs[key]; pkg != nil {
-		extLooks.mu.Unlock()
-		return pkg, nil
-	}
-	extLooks.mu.Unlock()
+// extensionLookByID resolves one extension look by id without pulling unrelated bundles.
+func (h *Hub) extensionLookByID(id string) *personaPackage {
+	pkg, _ := personas.ResolveLookByID(&h.ext.looks, id, h.extReporters(), h.extReportOf, h.builtinPersonaIDs(),
+		h.fetchExtensionLookBundle, openExtensionPersonaPackage, h.logExtensionLookError)
+	return pkg
+}
 
-	_, fsys, err := personas.BuildExtensionLookFS(lp, l)
-	if err != nil {
-		return nil, err
+func (h *Hub) fetchExtensionLookBundle(mgrID string, ref extwire.LookRef, lookID string) (extwire.LookBundle, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), lookFetchTimeout)
+	defer cancel()
+	params := map[string]string{"extension": ref.Extension, "id": lookID}
+	if ref.Digest != "" {
+		params["digest"] = ref.Digest
 	}
-	pkg, err := openPersona(fsys, l.ID)
-	if err != nil {
-		return nil, err
+	var bundle extwire.LookBundle
+	return bundle, h.extCallTo(ctx, mgrID, extwire.HubLookBundle, params, &bundle)
+}
+
+func openExtensionPersonaPackage(fsys fs.FS, id, extID, extName string) (*personaPackage, error) {
+	p, err := openPersona(fsys, id)
+	if err == nil {
+		p.source = &lookSource{extension: extID, name: extName, appIcon: extension.DefaultLook}
 	}
-	pkg.source = &lookSource{extension: lp.Extension, name: lp.ExtensionName, appIcon: extension.DefaultLook}
-	extLooks.mu.Lock()
-	if len(extLooks.pkgs) > 256 { // versions come and go; a hub has a handful of looks
-		clear(extLooks.pkgs)
+	return p, err
+}
+
+func (h *Hub) logExtensionLookError(id, extID string, err error) {
+	if h.logger != nil {
+		h.logf("look %s of %s left out: %v", id, extID, err)
 	}
-	extLooks.pkgs[key] = pkg
-	extLooks.mu.Unlock()
-	return pkg, nil
 }
 
 // looks is every look, in the picker's order: the built-in ones, the hub's packages, the extensions'.
 func (h *Hub) looks() []lookView {
+	extPkgs := h.extensionLooks()
 	lookSwapMu.RLock()
 	defer lookSwapMu.RUnlock()
 	out := []lookView{}
@@ -118,7 +100,7 @@ func (h *Hub) looks() []lookView {
 		b := builtinLookNames[id]
 		out = append(out, lookView{ID: id, Source: "builtin", Name: b.name, Names: b.names, AppIcon: id})
 	}
-	for _, p := range h.personaPackagesLocked() {
+	for _, p := range h.personaPackagesWithExtLocked(extPkgs) {
 		info, err := h.personaInfo(p)
 		if err != nil {
 			h.logf("persona %s left out: %v", p.id, err)
@@ -175,23 +157,12 @@ func (h *Hub) chooseLook(ctx context.Context, id string, looks []lookView) (look
 }
 
 // looksReported is the manager's news for the extensions' looks (a new report): the apps are told the list changed.
-func (h *Hub) looksReported(old, now []extwire.LookPackage) {
-	key := func(list []extwire.LookPackage) []string {
-		var out []string
-		for _, lp := range list {
-			out = append(out, lp.Extension+"\x00"+lp.Version+"\x00"+string(lp.Item))
-		}
-		slices.Sort(out)
-		return out
-	}
-	if !slices.Equal(key(old), key(now)) {
+func (h *Hub) looksReported(old, now extwire.Report) {
+	if !slices.Equal(personas.LooksReportSignature(old), personas.LooksReportSignature(now)) {
 		h.broadcast(map[string]any{"type": "personas"})
 		h.peerComponent().MeshTouch()
-		for _, lp := range now {
-			if _, hasManifest := lp.Files["persona.json"]; hasManifest {
-				h.personaTiersWake()
-				break
-			}
+		if personas.ReportHasTieredLook(now) {
+			h.personaTiersWake()
 		}
 	}
 }

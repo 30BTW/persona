@@ -116,6 +116,10 @@ type Hello struct {
 	// push grading would push the downgraded P1 level. An older hub ignores the marker and could dispatch it; the
 	// manager then holds the notice locally instead of sending it.
 	UnverifiedP0Held bool `json:"unverified_p0_held,omitempty"`
+	// LookBundles: the hub reads lightweight look descriptors (extwire.Report.LookRefs) and pulls each look's
+	// validated files on demand over extwire.HubLookBundle instead of receiving inline file bytes inside every
+	// extensions.report. An older hub omits it, and the manager keeps sending inline Report.Looks.
+	LookBundles bool `json:"look_bundles,omitempty"`
 	// PushGradingCards is the effective cards section of the hub's push grading configuration for this manager when
 	// QuietPush is on. Nil from an older hub or while push grading is off for the manager.
 	PushGradingCards *PushGradingCards `json:"push_grading_cards,omitempty"`

@@ -49,3 +49,54 @@ func TestAuthorizedOwnerWire(t *testing.T) {
 		t.Fatal("decoded a string as an owner verdict")
 	}
 }
+
+func TestLookRefAndBundleWireRoundTrip(t *testing.T) {
+	in := Report{
+		LookRefs: []LookRef{{
+			Extension:     "custom-looks",
+			ExtensionName: "Custom Looks",
+			Version:       "1.0.0",
+			Item:          json.RawMessage(`{"id":"nwverse"}`),
+			Digest:        "abc123",
+			Tiered:        true,
+		}},
+	}
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out Report
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Looks) != 0 || len(out.LookRefs) != 1 {
+		t.Fatalf("got looks=%d look_refs=%d", len(out.Looks), len(out.LookRefs))
+	}
+	got := out.LookRefs[0]
+	if got.Extension != "custom-looks" || got.Digest != "abc123" || !got.Tiered || string(got.Item) != `{"id":"nwverse"}` {
+		t.Fatalf("unexpected LookRef: %+v", got)
+	}
+
+	bIn := LookBundle{
+		Extension:     "custom-looks",
+		ExtensionName: "Custom Looks",
+		Version:       "1.0.0",
+		Item:          json.RawMessage(`{"id":"nwverse"}`),
+		Digest:        "abc123",
+		Files:         map[string][]byte{"persona.json": []byte(`{"format":1}`)},
+	}
+	bRaw, err := json.Marshal(bIn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bOut LookBundle
+	if err := json.Unmarshal(bRaw, &bOut); err != nil {
+		t.Fatal(err)
+	}
+	if bOut.Digest != "abc123" || string(bOut.Files["persona.json"]) != `{"format":1}` {
+		t.Fatalf("unexpected LookBundle: %+v", bOut)
+	}
+	if HubLookBundle != "look.bundle" {
+		t.Fatalf("HubLookBundle = %q", HubLookBundle)
+	}
+}

@@ -528,10 +528,18 @@ func (h *Manager) Hello(res json.RawMessage) {
 		return
 	}
 	var before []string
+	var beforeLookBundles bool
 	if old := h.hello.Load(); old != nil {
 		before = old.Assistant.Machines
+		beforeLookBundles = old.LookBundles
 	}
 	h.hello.Store(&hl)
+	if beforeLookBundles != hl.LookBundles && h.startedNow() && h.extensions != nil {
+		go func() {
+			defer h.containPanic()
+			h.sendReport()
+		}()
+	}
 	if !slices.Equal(before, hl.Assistant.Machines) && h.startedNow() && h.extensions != nil {
 		// A computer just confirmed gets the skills for its Agents (agent_skills.go); the others' sets did not change.
 		go h.runLoop(h.extensions.runtimeContext(nil), h.syncAgentSkillsEverywhere)
@@ -792,6 +800,7 @@ func (h *Manager) hubCall(ctx context.Context, method string, params json.RawMes
 		Proof     string          `json:"proof"`
 		Extension string          `json:"extension"`
 		ID        string          `json:"id"`
+		Digest    string          `json:"digest"`
 	}
 	if len(params) > 0 {
 		if err := json.Unmarshal(params, &a); err != nil {
@@ -840,6 +849,12 @@ func (h *Manager) hubCall(ctx context.Context, method string, params json.RawMes
 		bundle, ok := h.extensionWebShellBundle(a.Extension, a.ID)
 		if !ok {
 			return nil, &rpc.Error{Code: bus.CodeInvalidParams, Message: "extensions: web shell not found"}
+		}
+		return bundle, nil
+	case extwire.HubLookBundle:
+		bundle, ok := h.extensionLookBundle(a.Extension, a.ID)
+		if !ok {
+			return nil, &rpc.Error{Code: bus.CodeInvalidParams, Message: "extensions: look not found"}
 		}
 		return bundle, nil
 	}
@@ -922,7 +937,11 @@ func (h *Manager) report() extwire.Report {
 	r.InboxAgentPrefixes, r.InboxAgentPrefixesUnreadable = h.inboxAgentPrefixes()
 	if h.extensions != nil {
 		r.ScreenKeepAwake = h.cua().awake()
-		r.Looks = h.extensionLooks()
+		if h.hubSupportsLookBundles() {
+			r.LookRefs = h.extensionLookRefs()
+		} else {
+			r.Looks = h.extensionLooks()
+		}
 		r.WebShells = h.extensionWebShells()
 	}
 	if ps := h.extensions; ps != nil {
@@ -1226,79 +1245,40 @@ func (h *Manager) AssistantLark(ctx context.Context) (proto.AssistantLark, error
 	return h.assistantLark(ctx)
 }
 
-// extensionLooks are the looks of the extensions that are on, with their files (SVGs cleaned), for the hub.
-func (h *Manager) extensionLooks() []extwire.LookPackage {
-	var out []extwire.LookPackage
-	h.extensions.declared(func(p *extension.Extension) {
-		if p.Dir == "" {
-			return
-		}
-		for _, l := range p.Manifest.Looks() {
-			files, err := extension.ReadLookPackageFiles(l, p.Dir)
-			if err != nil {
-				h.logf("look %s of %s left out: %v", l.ID, p.Record.ID, err)
-				continue
-			}
-			item, _ := json.Marshal(l)
-			out = append(out, extwire.LookPackage{Extension: p.Record.ID, ExtensionName: p.Full.Name, Version: p.Record.Version,
-				Item: item, Files: files})
-		}
-	})
+// hubSupportsLookBundles reports whether the connected hub negotiated on-demand look bundle pulling.
+func (h *Manager) hubSupportsLookBundles() bool {
+	hl := h.hello.Load()
+	return hl != nil && hl.LookBundles
+}
+
+func (h *Manager) extensionLooks() (out []extwire.LookPackage) {
+	h.extensions.declared(func(p *extension.Extension) { out = append(out, extension.BuildLookPackages(p, h.logf)...) })
 	return out
 }
 
-// extensionWebShells are lightweight validated Web/Desktop shell descriptors of enabled extensions, for the hub.
-func (h *Manager) extensionWebShells() []extwire.WebShellRef {
-	var out []extwire.WebShellRef
-	h.extensions.declared(func(p *extension.Extension) {
-		if p.Dir == "" {
-			return
-		}
-		for _, ws := range p.Manifest.WebShells() {
-			files, err := extension.ReadWebShellFiles(ws, p.Dir)
-			if err != nil {
-				h.logf("web_shell %s of %s left out: %v", ws.ID, p.Record.ID, err)
-				continue
-			}
-			out = append(out, extwire.WebShellRef{
-				Extension:     p.Record.ID,
-				ExtensionName: p.Full.Name,
-				Version:       p.Record.Version,
-				Item:          ws,
-				Digest:        extension.WebShellDigest(files),
-			})
-		}
-	})
+func (h *Manager) extensionLookRefs() (out []extwire.LookRef) {
+	h.extensions.declared(func(p *extension.Extension) { out = append(out, h.lookRefs.BuildLookRefs(p, h.logf)...) })
 	return out
 }
 
-// extensionWebShellBundle reads one enabled extension's validated static Web Shell bundle on demand for the hub.
-func (h *Manager) extensionWebShellBundle(extID, shellID string) (extwire.WebShellBundle, bool) {
-	var found extwire.WebShellBundle
-	var ok bool
+func (h *Manager) extensionLookBundle(extID, lookID string) (found extwire.LookBundle, ok bool) {
 	h.extensions.declared(func(p *extension.Extension) {
-		if ok || p.Dir == "" || p.Record.ID != extID {
-			return
+		if !ok && p.Record.ID == extID {
+			found, ok = extension.ReadLookBundle(p, lookID, h.logf)
 		}
-		for _, ws := range p.Manifest.WebShells() {
-			if string(ws.ID) != shellID {
-				continue
-			}
-			files, err := extension.ReadWebShellFiles(ws, p.Dir)
-			if err != nil {
-				h.logf("web_shell %s of %s left out: %v", ws.ID, p.Record.ID, err)
-				return
-			}
-			found = extwire.WebShellBundle{
-				Extension:     p.Record.ID,
-				ExtensionName: p.Full.Name,
-				Version:       p.Record.Version,
-				Item:          ws,
-				Digest:        extension.WebShellDigest(files),
-				Files:         files,
-			}
-			ok = true
-			return
+	})
+	return found, ok
+}
+
+func (h *Manager) extensionWebShells() (out []extwire.WebShellRef) {
+	h.extensions.declared(func(p *extension.Extension) { out = append(out, extension.BuildWebShellRefs(p, h.logf)...) })
+	return out
+}
+
+func (h *Manager) extensionWebShellBundle(extID, shellID string) (found extwire.WebShellBundle, ok bool) {
+	h.extensions.declared(func(p *extension.Extension) {
+		if !ok && p.Record.ID == extID {
+			found, ok = extension.ReadWebShellBundle(p, shellID, h.logf)
 		}
 	})
 	return found, ok
