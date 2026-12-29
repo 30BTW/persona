@@ -206,11 +206,11 @@ def parser(compiler=TYPESCRIPT, version="", config=None, *, timeout_seconds=120)
                           stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           text=True, encoding="utf-8") as process:
         @lru_cache(maxsize=None)
-        def parse(path, text, optional=False, deps=()):
+        def parse(path, text, optional=False, deps=(), *, split=None):
             # `deps` is a hashable tuple of (repo-relative path, source) seam files loaded from the SAME snapshot.
             files = {path: text}
             files.update(dict(deps))
-            request = {"config": config, "path": path, "files": files, "optional": optional}
+            request = {"config": config, "path": path, "files": files, "optional": optional, "split": split}
             print(json.dumps(request), file=process.stdin, flush=True)
             response = process.stdout.readline()
             if not response:
@@ -229,18 +229,27 @@ def parser(compiler=TYPESCRIPT, version="", config=None, *, timeout_seconds=120)
             process.stdin.close()
 
 
-def candidates(owner, specifier):
-    if not specifier.startswith("."):
+def candidates(owner, specifier, *, runtime=False):
+    if runtime and specifier.startswith("/src/"):
+        path = posixpath.normpath("web" + specifier)
+    elif specifier.startswith("."):
+        path = posixpath.normpath(posixpath.join(posixpath.dirname(owner), specifier))
+    else:
         return []
-    path = posixpath.normpath(posixpath.join(posixpath.dirname(owner), specifier))
     if not path.startswith("web/src/") or any(char in path for char in "*?[\\"):
         return []
     stem, extension = posixpath.splitext(path)
+    extensions = discovery.SCRIPTS if runtime else EXTENSIONS
+    if runtime and extension in extensions:
+        # TypeScript extension substitution for explicit JavaScript specifiers.
+        substitutes = {".js": (".ts", ".tsx", ".js", ".jsx"), ".jsx": (".tsx", ".jsx"),
+                       ".mjs": (".mts", ".mjs"), ".cjs": (".cts", ".cjs")}
+        return [stem + suffix for suffix in substitutes.get(extension, (extension,))]
     if extension in (".tsx", ".ts"):
         return [path]
     if extension in (".jsx", ".js"):
         path = stem
-    return [base + suffix for base in (path, path + "/index") for suffix in EXTENSIONS]
+    return [base + suffix for base in (path, path + "/index") for suffix in extensions]
 
 
 def caller_path(path):
@@ -400,6 +409,119 @@ class PathCanon:
         for (path, value), count in counter.items():
             canonical[(self.canon_path(path), self.canon_text(path, value))] += count
         return canonical
+
+
+def split_source(path):
+    stem, extension = posixpath.splitext(path)
+    return (path.startswith("web/src/") and extension in discovery.SCRIPTS
+            and not stem.endswith((".d", ".stories")) and "/__mocks__/" not in path
+            and discovery.production(path))
+
+
+class SplitSnapshot:
+    """Resolve only value references and barrel edges, with independent caches for the two trees."""
+
+    def __init__(self, read, parse, paths):
+        self.read = read
+        self.parse = parse
+        self.files = read(paths)
+        self.probed = set(paths)
+
+    def resolve(self, owner, spec):
+        paths = candidates(owner, spec, runtime=True)
+        missing = {path for path in paths if split_source(path)} - self.probed
+        if missing:
+            self.files.update(self.read(sorted(missing)))
+            self.probed.update(missing)
+        return next((p for p in paths if p in self.files), None)
+
+    def module(self, path, mode="references"):
+        return self.parse(path, self.files[path], split=mode)
+
+    def reaches(self, caller, target, names):
+        """Follow value uses and re-exports. None denotes a module load, a set denotes a star's exclusions."""
+        module = self.module(caller)
+        pending = [(caller, spec, name) for spec, name in module["uses"]]
+
+        def forward(owner, barrel, name):
+            forwards = barrel["forwards"]
+            if isinstance(name, frozenset):
+                pending.extend((owner, spec, key) for alias, (spec, key) in forwards.items() if alias not in name)
+                name = name.union({"default"}, forwards, barrel["locals"])
+            elif name in forwards:
+                pending.append((owner, *forwards[name]))
+                return
+            elif name == "default" or name in barrel["locals"]:
+                return
+            pending.extend((owner, spec, name) for spec in barrel["stars"])
+
+        forward(caller, module, frozenset())
+        seen = set()
+        while pending:
+            owner, spec, name = pending.pop()
+            path = self.resolve(owner, spec)
+            if not path or (path, name) in seen:
+                continue
+            seen.add((path, name))
+            if path == target:
+                if names is None or name in names or (isinstance(name, frozenset) and set(names) - name):
+                    return True
+            elif name is not None:
+                forward(path, self.module(path), name)
+        return False
+
+
+def verbatim_split_credit(lost, gained, read, merged, touched, parse):
+    """Pair one removed filter with one identical, reachable occurrence in a newly added module."""
+    credit = Counter()
+    paths = sorted(p for p in touched if split_source(p))
+    sources = {p for p, _ in lost}.intersection(paths)
+    targets = {p for p, _ in gained}.intersection(paths)
+    if not sources or not targets:
+        return credit
+    base = SplitSnapshot(read, parse, paths)
+    head = SplitSnapshot(merged, parse, paths)
+    callers = base.files.keys() & head.files.keys()
+    unclaimed = {}
+    for new in sorted(targets - base.files.keys()):
+        if new not in head.files:
+            continue
+        destination = head.module(new, "code")
+        claimed = set()
+        for old in sorted(sources & base.files.keys()):
+            original = base.module(old, "code")
+            kept = Counter(head.module(old, "code")["code"]) if old in head.files else Counter()
+            # Skip retained statements. All destination statements must occur in order,
+            # not just share lines with the removed code.
+            removed = []
+            for statement in original["code"]:
+                if kept[statement]:
+                    kept[statement] -= 1
+                else:
+                    removed.append(statement)
+            remaining = iter(removed)
+            if not all(statement in remaining for statement in destination["code"]):
+                continue
+            # A second destination cannot claim the same original filter again.
+            if old not in unclaimed:
+                unclaimed[old] = list(original["filters"])
+            for index, site in enumerate(destination["filters"]):
+                value = site["value"]
+                if index in claimed or not gained[new, value] or credit[old, value] >= lost[old, value]:
+                    continue
+                prior = next((item for item in unclaimed[old] if item["value"] == value
+                              and item["statement"] == site["statement"] and item["binding"] == site["binding"]
+                              and item["occurrence"] == site["occurrence"]), None)
+                if prior is None:
+                    continue
+                if (old in head.files and head.reaches(old, new, site["names"])) or any(
+                        base.reaches(caller, old, prior["names"]) and head.reaches(caller, new, site["names"])
+                        for caller in callers - {old}):
+                    claimed.add(index)
+                    unclaimed[old].remove(prior)
+                    credit[old, value] += 1
+                    gained[new, value] -= 1
+    return credit
 
 
 def header_ids(text):
@@ -626,7 +748,9 @@ SIGNAL = re.compile(rb"chatSlots|newAgentSlots|tasksSlots|settingsRows|shellSlot
 
 
 def signals(path, data):
-    return data and (SIGNAL.search(data) or path.endswith((".jsx", ".tsx")) and JSX.search(data))
+    # A split can leave a filter on an array literal without the original module's other signals.
+    return data and (SIGNAL.search(data) or path.endswith((".jsx", ".tsx")) and JSX.search(data)
+                     or path.startswith("web/src/") and b".filter(" in data)
 
 
 def row_placements(read, parse):
@@ -1414,6 +1538,9 @@ def check(change, config, discover=(), owners=None, catalog=None, *, exact=True,
                 filters = canon.filters(filters)
                 kept = canon.filters(kept)
             failures.extend(violations(old, new, moved, canon))
+            lost = filters - kept
+            if lost:
+                kept.update(verbatim_split_credit(lost, kept - filters, read, merged, touched, parse))
             failures.extend(f"{path}: lost action visibility filter {value[:80]}" for path, value in filters - kept)
         return failures
 

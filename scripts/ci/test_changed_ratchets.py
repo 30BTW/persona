@@ -1894,7 +1894,7 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertIn("SidebarPeek:root loader", error)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
-    def test_moving_a_filter_line_for_line_into_a_new_file_is_still_reported_lost(self):
+    def test_moving_a_filter_line_for_line_requires_the_caller_to_use_it(self):
         app = "web/src/App.tsx"
         old = "web/src/lib/turns.ts"
         new = "web/src/lib/tool-chips.ts"
@@ -1926,6 +1926,10 @@ class CoreUIGovernanceTests(CommandCase):
         self.write(new, 'import { humanize } from "./turns";\n' + moved)
         self.write(app, app_before.replace('"./lib/turns"', '"./lib/tool-chips"'))
         self.commit("Move the chip names line for line into a new file")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+        self.write(app, 'import { chipPaths } from "./lib/tool-chips"; chipPaths(String);')
+        self.commit("Keep only the sibling export")
         code, _, error = self.ui()
         self.assertEqual(code, 1, error)
         self.assertIn(f"{old}: lost action visibility filter .filter:Boolean", error)

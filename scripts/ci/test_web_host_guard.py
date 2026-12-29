@@ -2,7 +2,9 @@
 import json
 import os
 from collections import Counter
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 import re
 import shutil
 import subprocess
@@ -111,6 +113,214 @@ class CounterTests(unittest.TestCase):
         reg_old = guard.Entry("page-toolbar", "item out part", True, src, 10, moved_helper=key)
         reg_new = guard.Entry("workspace-toolbar", "item out part", True, dst, 10, moved_helper=key)
         self.assertEqual(len(guard.violations([reg_old], [reg_new])), 1)
+
+
+@unittest.skipUnless(TYPESCRIPT.is_file(), "requires the trusted Web TypeScript install")
+class VerbatimSplitCreditTests(unittest.TestCase):
+    """Run the filter comparison with the real parser and two isolated in-memory Git trees."""
+
+    OLD, NEW, CALLER = "web/src/old.ts", "web/src/x.ts", "web/src/view.ts"
+    KEPT = "export const kept = 1;\n"
+    MOVED = "export function a() {\n  return actions.filter(Boolean);\n}\n"
+    BEFORE = 'import { a } from "./old"; a();'
+    AFTER = 'import { a } from "./x"; a();'
+    LOSS = "web/src/old.ts: lost action visibility filter actions.filter:Boolean"
+
+    @classmethod
+    def setUpClass(cls):
+        cls.parse = staticmethod(cls.enterClassContext(guard.parser()))
+
+    def split(self, code=MOVED, *, moved=None, before=BEFORE, after=AFTER, link="", caller=CALLER,
+              destination=NEW, unchanged=None, expected=(), retained=KEPT, changes=None):
+        base = {**(unchanged or {}), self.OLD: self.KEPT + code}
+        head = {**(unchanged or {}), destination: code if moved is None else moved}
+        if retained is not None:
+            head[self.OLD] = retained + link
+        for path, (prior, current) in {caller: (before, after), **(changes or {})}.items():
+            if prior is not None:
+                base[path] = prior
+            head[path] = current
+        touched = {p for p in base.keys() | head.keys() if base.get(p) != head.get(p)}
+
+        def blobs(tree, paths):
+            return {p: tree[p].encode() for p in paths if p in tree}
+
+        repo = SimpleNamespace(blobs=blobs, run=lambda args: b"")
+        change = SimpleNamespace(base=base, repo=repo, touched=touched, as_merged=lambda paths: blobs(head, paths))
+        with patch.object(guard, "locked_parser", return_value=nullcontext(self.parse)):
+            failures = guard.check(change, WEB, touched, guard.discovery.Ownership(""), slots.local(), exact=False)
+        self.assertEqual(failures, list(expected))
+
+    def test_strings_and_templates_are_not_edges(self):
+        for text in ("""'import { a } from "./x"; a();'""", '`export * from "./x";`'):
+            with self.subTest(text=text):
+                self.split(link=text, after="", expected=[self.LOSS])
+                self.split(after=text, expected=[self.LOSS])
+
+    def test_comment_after_a_regex_containing_a_quote(self):
+        self.split(after="""const pattern = /'/; // import { a } from "./x"; a();""", expected=[self.LOSS])
+
+    def test_swapped_function_bodies(self):
+        other = "export function b() {\n  return [];\n}\n"
+        self.split(self.MOVED + other, moved=other.replace("b()", "a()") + self.MOVED.replace("a()", "b()"),
+                   expected=[self.LOSS])
+
+    def test_sibling_is_not_the_filter_owner(self):
+        self.split(self.MOVED + "export const b = 1;", before='import {a,b} from "./old"; a(); use(b);',
+                   after='import {a,b} from "./x"; use(b);', expected=[self.LOSS])
+
+    def test_file_wins_over_index(self):
+        for suffix in (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx"):
+            with self.subTest(suffix=suffix):
+                self.split(destination="web/src/x/index.ts", unchanged={"web/src/x" + suffix: "export const a = 0;"},
+                           expected=[self.LOSS])
+        self.split(destination="web/src/x/index.ts", unchanged={"web/src/x.d.ts": "export declare const a: number;"})
+
+    def test_explicit_extensions_and_index_resolution(self):
+        self.split(after='import {a} from "./x.js"; a();')
+        self.split(destination="web/src/x.mts", after='import {a} from "./x.mjs"; a();')
+        self.split(destination="web/src/x/index.ts", after='import {a} from "./x/index"; a();',
+                   unchanged={self.NEW: "export const a = 1;"})
+
+    def test_declarations_are_neither_callers_nor_targets(self):
+        self.split(caller="web/src/view.d.ts", expected=[self.LOSS])
+        self.split(destination="web/src/x.d.ts", after='import {a} from "./x.d.ts"; a();', expected=[self.LOSS])
+
+    def test_type_positions_unused_imports_and_shadowing(self):
+        for link in ('import type {a} from "./x";', 'import {type a} from "./x";', 'export type {a} from "./x";',
+                     'import {a} from "./x"; type T = typeof a;', 'import {a} from "./x"; let v: a;',
+                     'import {a} from "./x"; export {type a};', 'import {a} from "./x";',
+                     'import {a} from "./x"; function f(a) { a(); }', 'import {a} from "./x"; obj.a();'):
+            with self.subTest(link=link):
+                self.split(link=link, after="", expected=[self.LOSS])
+                self.split(after=link, expected=[self.LOSS])
+
+    def test_semicolon_free_dynamic_import_cannot_hide_extra_code(self):
+        self.split(moved='import("./other")\nrunNewCode()\nimport {v} from "./values"\n' + self.MOVED,
+                   expected=[self.LOSS])
+
+    def test_local_type_export_is_not_a_value(self):
+        self.split("class a { static run() { return actions.filter(Boolean); } } export {type a};",
+                   expected=[self.LOSS])
+
+    def test_export_in_a_string_is_not_a_definition(self):
+        self.split(self.MOVED.removeprefix("export ") + 'const text = "export const a = 1";', expected=[self.LOSS])
+
+    def test_default_function_imports(self):
+        for form in ("x", "{default as x}"):
+            with self.subTest(form=form):
+                self.split(self.MOVED.replace("function", "default function"),
+                           before=f'import {form} from "./old"; x();', after=f'import {form} from "./x"; x();')
+
+    def test_default_forwarded_by_original_module(self):
+        code = self.MOVED.replace("function", "default function")
+        self.split(code, before="", after="", link='export {default} from "./x";')
+        self.split(code, before="", after="", link='export * from "./x";', expected=[self.LOSS])
+
+    def test_named_becomes_default(self):
+        self.split(moved=self.MOVED.replace("function", "default function"), after='import run from "./x"; run();')
+
+    def test_namespace_requires_the_right_member(self):
+        self.split(before='import * as ns from "./old"; ns.a();')
+        self.split(after='import * as ns from "./x"; ns["a"]();')
+        self.split(after='import * as ns from "./x"; const {a} = ns; a();')
+        for use in ("", "ns.b();", "type T = typeof ns.a;"):
+            with self.subTest(use=use):
+                self.split(after='import * as ns from "./x"; ' + use, expected=[self.LOSS])
+                self.split(before='import * as ns from "./old"; ' + use, expected=[self.LOSS])
+
+    def test_barrel_adds_star(self):
+        self.split(before='export * from "./old";', after='export * from "./old"; export * from "./x";')
+        self.split(after="", link='export * from "./x";')
+        self.split(after="", link='export const a = 1; export * from "./x";', expected=[self.LOSS])
+
+    def test_dynamic_import_uses_the_export(self):
+        for use in ('(await import("./x")).a();', 'const ns = await import("./x"); ns.a();',
+                    'const {a: run} = await import("./x"); run();', 'import("./x").then(m => m.a());'):
+            with self.subTest(use=use):
+                self.split(after=use)
+        for use in ('import("./x");', 'import("./x").then(m => m.b());', 'const {a} = await import("./x");'):
+            with self.subTest(use=use):
+                self.split(after=use, expected=[self.LOSS])
+
+    def test_jsx_uses_the_imported_binding(self):
+        self.split(caller="web/src/view.tsx", before='import {a as A} from "./old"; <A/>;',
+                   after='import {a as A} from "./x"; <A/>;')
+
+    def test_destructured_export(self):
+        self.split("export const {a} = {a: () => actions.filter(Boolean)};")
+        pair = "export const {a,b} = {a: () => actions.filter(Boolean), b: () => []};"
+        self.split(pair)
+        self.split(pair, after='import {b} from "./x"; b();', expected=[self.LOSS])
+
+    def test_identical_destructured_filters_follow_their_own_callers(self):
+        pair = "export const {a, b} = {a: () => actions.filter(Boolean), b: () => actions.filter(Boolean)};"
+        before = 'import {b} from "./old"; b();'
+        after = 'import {b} from "./x"; b();'
+        self.split(pair, before=before, after=after, expected=[self.LOSS])
+        self.split(pair, before=before, after=after, link='export {a} from "./x";')
+        self.split(pair, changes={"web/src/second.ts": (before, after)})
+        self.split(pair, changes={"web/src/second.ts": (before, "")}, expected=[self.LOSS])
+        self.split(pair, after=self.AFTER + ' import {a as other} from "./y"; other();',
+                   changes={"web/src/y.ts": (None, pair)}, expected=[self.LOSS])
+
+    def test_deleted_source_requires_an_existing_caller_to_migrate(self):
+        self.split(retained=None)
+        self.split(retained=None, after="", expected=[self.LOSS])
+        self.split(retained=None, before=None, expected=[self.LOSS])
+        self.split(retained=None, moved=self.MOVED + "run();", expected=[self.LOSS])
+
+    def test_deleted_source_split_between_two_new_modules(self):
+        other = self.MOVED.replace("a()", "b()")
+        self.split(self.MOVED + other, retained=None, moved=self.MOVED,
+                   before='import {a, b} from "./old"; a(); b();',
+                   after='import {a} from "./x"; import {b} from "./y"; a(); b();',
+                   changes={"web/src/y.ts": (None, other)})
+
+    def test_abstract_class(self):
+        self.split("export abstract class a { static run() { return actions.filter(Boolean); } }",
+                   before=self.BEFORE.replace("a()", "a.run()"), after=self.AFTER.replace("a()", "a.run()"))
+
+    def test_enum(self):
+        self.split("export enum a { Count = actions.filter(Boolean).length }",
+                   before=self.BEFORE.replace("a()", "use(a.Count)"), after=self.AFTER.replace("a()", "use(a.Count)"))
+
+    def test_caller_can_lose_its_own_filter(self):
+        self.split(before=self.BEFORE + " actions.filter(Boolean);",
+                   expected=[f"{self.CALLER}: lost action visibility filter actions.filter:Boolean"])
+
+    def test_exported_name_and_untouched_reexport_chain(self):
+        code = self.MOVED.removeprefix("export ") + "export {a as b};"
+        before = 'import {b} from "./old"; b();'
+        self.split(code, before=before, after='import {b} from "./x"; b();')
+        self.split(code, before=before, expected=[self.LOSS])
+        barrels = {"web/src/bar.ts": 'export {b as c} from "./other";',
+                   "web/src/other.ts": 'export * from "./bar"; export * from "./x";'}
+        self.split(code, before=before, after='import {c} from "./bar"; c();', unchanged=barrels)
+        barrels["web/src/other.ts"] = 'export * from "./bar";'
+        self.split(code, before=before, after='import {c} from "./bar"; c();', unchanged=barrels, expected=[self.LOSS])
+
+    def test_export_references_private_filter_or_module_executes_it(self):
+        self.split("const visible = () => actions.filter(Boolean);\nexport function a() { return visible(); }")
+        self.split("run(actions.filter(Boolean));", after="", link='import "./x";')
+        self.split(after="", link='import {a} from "./x"; a();')
+        self.split(after="", link='import {a} from "./x"; export {a};')
+
+    def test_filter_on_an_array_literal_is_discovered_without_other_signals(self):
+        self.assertTrue(guard.signals(self.NEW, b'export const a = () => [pick("action")].filter(Boolean);'))
+
+    def test_only_removed_code_in_new_files_with_existing_production_callers(self):
+        self.split(moved="// moved\nimport {actions} from './items'\n" + self.MOVED)
+        self.split(moved=self.MOVED + "run();", expected=[self.LOSS])
+        self.split(moved=self.MOVED.replace("return actions", "return other.actions"), expected=[self.LOSS])
+        self.split(moved=self.MOVED.replace(".filter(Boolean)", ""), expected=[self.LOSS])
+        self.split(unchanged={self.NEW: "export {};"}, expected=[self.LOSS])
+        self.split(retained=self.KEPT + self.MOVED, code=self.MOVED + self.MOVED.replace("a()", "b()"),
+                   moved=self.MOVED, expected=[self.LOSS])
+        self.split(caller="web/src/view.test.ts", expected=[self.LOSS])
+        self.split(before=None, expected=[self.LOSS])
+        self.split(after="", expected=[self.LOSS])
+        self.split(self.MOVED + self.MOVED.replace("a()", "b()"), moved=self.MOVED, expected=[self.LOSS])
 
 
 class PathCanonTests(unittest.TestCase):

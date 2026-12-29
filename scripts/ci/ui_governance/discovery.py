@@ -11,7 +11,8 @@ import module_classification as classification
 
 
 CLASSIFICATION = "schema/module-classification.txt"
-SCRIPTS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cts")
+# Runtime resolution probes these file extensions in order before any index module.
+SCRIPTS = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 ROOTS = ("web/src/", "apple/", "android/", "harmony/", "desktop/", "browser-extension/")
 TEST = re.compile(r"(?:^|/)(?:__tests__|tests?|androidTest|ohosTest|testdata|fixtures|node_modules|build|e2e|"
                   r"[^/]*Tests)/|(?:[.](?:spec|test)|Tests?)\.[^.]+$", re.I)
