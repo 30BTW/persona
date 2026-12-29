@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/handoffstats"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
@@ -550,6 +551,30 @@ func (s *Service) keptMessages() *undelivered.Component {
 		RelayLaterOwnerOutcome:   s.relayLaterOwnerOutcome,
 		SettleReaction: func(ctx context.Context, r ConversationSent) {
 			s.reactions().Settle(ctx, r)
+			c := &s.chans
+			channelpace.ApplyKeptOutcome(r,
+				func() bool { return s.keptMessages().HasEntry(ctx, r.SessionID, r.ClientMsgID) },
+				func(machine, sid, mid string) {
+					c.mu.Lock()
+					s.loadChannelStateLocked(ctx)
+					ids := channelpace.MarkKeptDelivered(c.st.Runs, machine, sid, mid, c.clock())
+					for _, id := range ids {
+						if p := c.live[id]; p != nil {
+							p.checked = time.Time{}
+						}
+					}
+					if len(ids) > 0 {
+						s.saveChannelStateLocked()
+					}
+					c.mu.Unlock()
+				},
+				func(machine, sid, mid string) (string, string, bool) {
+					c.mu.Lock()
+					defer c.mu.Unlock()
+					s.loadChannelStateLocked(ctx)
+					return channelpace.KeptRunRef(c.st.Runs, machine, sid, mid)
+				},
+				s.recallChannelRun)
 		},
 		VoidHumanSend: func(session, id string) {
 			s.humanSent.voidSend(session, id)

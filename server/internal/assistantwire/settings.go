@@ -325,9 +325,12 @@ type KeepUndeliveredParams struct {
 	SessionID string         `json:"session_id"`
 	Params    map[string]any `json:"params"`
 	Human     bool           `json:"human,omitempty"`
-	Lang      string         `json:"lang,omitempty"`
-	Code      string         `json:"code,omitempty"`
-	Error     string         `json:"error,omitempty"`
+	// ChannelOwner is internal-only: mirrors SendParams.ChannelOwner when an inbound
+	// channel message from the paired owner is queued in assistant.undelivered.
+	ChannelOwner bool   `json:"-"`
+	Lang         string `json:"lang,omitempty"`
+	Code         string `json:"code,omitempty"`
+	Error        string `json:"error,omitempty"`
 	// Reason carries the structured reason of a CodeConversationBusy refusal (BusyReasonCompacting when the
 	// conversation compacted while the node still had to refuse the message, e.g. for stale categories).
 	Reason         BusyReason       `json:"reason,omitempty"`

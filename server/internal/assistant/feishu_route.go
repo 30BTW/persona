@@ -2,9 +2,9 @@ package assistant
 
 import (
 	"context"
-	"maps"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -90,24 +90,37 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 		id := channel.ClientMsgID(channel.Feishu, messageID)
 		run.MsgIDs = []string{id}
 		applySessionBase(run, s.lastBase(ctx, rt.machine, sid))
-		p := map[string]any{"session_id": sid, "text": text, "client_msg_id": id}
-		if len(images) > 0 {
-			p["images"] = images
-		}
 		if !t.Agent() {
-			if owner {
-				s.UserSpoke(ctx, SessionRef{MachineID: rt.machine, SessionID: sid})
-			}
-			var err error
-			if p, err = s.messageParams(ctx, SendParams{MachineID: rt.machine, SessionID: sid, Params: p, ChannelOwner: owner}, owner); err != nil {
+			err := channelpace.SendAssistantOrKeep(rt.machine, sid, text, id, images, owner,
+				func() { s.UserSpoke(ctx, SessionRef{MachineID: rt.machine, SessionID: sid}) },
+				func(raw map[string]any) bool {
+					return s.keptMessages().KeepsBehind(ctx, SendParams{MachineID: rt.machine, SessionID: sid, Params: raw})
+				},
+				func(code string, reason assistantwire.BusyReason) error {
+					return s.keptMessages().KeepForChannel(ctx, rt.machine, sid, text, id, images, owner, string(s.botLang(ctx)), code, reason)
+				},
+				func(mp map[string]any) (map[string]any, error) {
+					return s.messageParams(ctx, SendParams{MachineID: rt.machine, SessionID: sid, Params: mp, ChannelOwner: owner}, owner)
+				},
+				func(sp map[string]any) error { return s.sendOnce(ctx, rt.machine, sp) },
+				func() {
+					s.reactions().Settle(ctx, ConversationSent{MachineID: rt.machine, SessionID: sid, ClientMsgID: id, Outcome: assistantwire.ConversationFailed})
+				},
+				s.logf)
+			if err != nil {
 				return err
 			}
-		}
-		if err := s.sendOnce(ctx, rt.machine, p); err != nil {
-			return err
-		}
-		if t.Agent() && owner {
-			sharedelegation.RecordAssistantOwnerText(ctx, s.store(), rt.machine, sid, id, text)
+		} else {
+			p := map[string]any{"session_id": sid, "text": text, "client_msg_id": id}
+			if len(images) > 0 {
+				p["images"] = images
+			}
+			if err := s.sendOnce(ctx, rt.machine, p); err != nil {
+				return err
+			}
+			if owner {
+				sharedelegation.RecordAssistantOwnerText(ctx, s.store(), rt.machine, sid, id, text)
+			}
 		}
 	}
 	s.startChannelRun(run)
@@ -134,20 +147,7 @@ func (s *Service) decidingTopicRun(ctx context.Context, machine, session, messag
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.loadChannelStateLocked(ctx)
-	for _, r := range c.st.Runs {
-		if r.Channel != channel.Feishu || r.MachineID != machine || r.SessionID != session || r.Recalled {
-			continue
-		}
-		if r.ReplyTo == message && r.Ext[assistantwire.FeishuTopicMayOpenTodo] != "" {
-			return channel.Run{ReplyTo: message, SessionID: session, Ext: maps.Clone(r.Ext)}, true
-		}
-		for _, earlier := range r.Folded {
-			if earlier.ReplyTo == message && earlier.Ext[assistantwire.FeishuTopicMayOpenTodo] != "" {
-				return channel.Run{ReplyTo: message, SessionID: session, Ext: maps.Clone(earlier.Ext)}, true
-			}
-		}
-	}
-	return channel.Run{}, false
+	return channelpace.DecidingTopicRun(c.st.Runs, machine, session, message)
 }
 
 // todoOfThread is the todo th is bound to (open or done), from memory (the todos are loaded).

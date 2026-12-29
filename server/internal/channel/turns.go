@@ -41,6 +41,10 @@ type Run struct {
 	// no client_msg_id because it was sent through assistant.send.
 	Head    bool      `json:"head,omitempty"`
 	Started time.Time `json:"started"`
+	// DeliveredAt is when a message initially queued in assistant.undelivered (for example while the
+	// conversation compacted) was actually delivered to the node. WaitFrom starts post-delivery grace
+	// windows from it so a long compaction does not exhaust QuietGrace or QueuedMost prematurely.
+	DeliveredAt time.Time `json:"delivered_at,omitempty"`
 	// Seen: the conversation was seen working since (until then a quiet one may just not have started).
 	Seen bool `json:"seen,omitempty"`
 	// ReceiptPending keeps the original IDs after a missing reply. Only a matching
@@ -75,13 +79,16 @@ type Run struct {
 	ToneCard proto.ToneCardRef `json:"tone_card,omitzero"`
 }
 
-// WaitFrom is when the turn being waited on was asked for: the message, the latest hold, or the ask for an answer.
+// WaitFrom is when the turn being waited on was asked for: the message, its post-queue delivery, the latest hold, or the ask for an answer.
 func (r *Run) WaitFrom() time.Time {
-	if r.Again.After(r.Started) {
+	if r.Again.After(r.Started) && !r.DeliveredAt.After(r.Again) {
 		return r.Again
 	}
-	if r.Held && !r.HeldAt.IsZero() {
+	if r.Held && !r.HeldAt.IsZero() && !r.DeliveredAt.After(r.HeldAt) {
 		return r.HeldAt
+	}
+	if r.DeliveredAt.After(r.Started) {
+		return r.DeliveredAt
 	}
 	return r.Started
 }
@@ -254,6 +261,9 @@ func (r *Run) Fold(o *Run) {
 	}
 	if o.Started.Before(r.Started) {
 		r.Started = o.Started
+	}
+	if o.DeliveredAt.After(r.DeliveredAt) {
+		r.DeliveredAt = o.DeliveredAt
 	}
 	r.Folded = append(append(r.Folded, o.Folded...), Folded{ReplyTo: o.ReplyTo, Ext: o.Ext})
 	r.MsgIDs = append(slices.Clone(o.MsgIDs), r.MsgIDs...)

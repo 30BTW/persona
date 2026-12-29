@@ -19,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// heldBy is the card that holds the conversation's turn: not one asked without waiting (ask_later.go), nor a released prepared approval (#29260) or an ended one.
 func (s *Service) heldBy(ctx context.Context, machine, session string) *proto.Interaction {
 	var res struct {
 		Interactions []proto.Interaction `json:"interactions"`
@@ -27,12 +26,7 @@ func (s *Service) heldBy(ctx context.Context, machine, session string) *proto.In
 	if err := s.call(ctx, DeviceAll, DeviceInteractionsList, map[string]any{}, &res); err != nil {
 		return nil
 	}
-	for i, ix := range res.Interactions {
-		if ix.MachineID == machine && ix.SessionID == session && !ix.AskedWithoutWaiting() && !s.releasedCard(ix) {
-			return &res.Interactions[i]
-		}
-	}
-	return nil
+	return channelpace.HeldByInteraction(res.Interactions, machine, session, s.releasedCard)
 }
 
 func (s *Service) releasedCard(ix proto.Interaction) bool {
@@ -40,7 +34,6 @@ func (s *Service) releasedCard(ix proto.Interaction) bool {
 	return ix.Kind == proto.IxPermission && (v.PreparedWaiting() || v.PreparedTerminal())
 }
 
-// pendingIDs maps each waiting card's ID to its occurrence timestamp (nil when the hub could not be asked).
 func (s *Service) pendingIDs(ctx context.Context) map[string]time.Time {
 	var res struct {
 		Interactions []proto.Interaction `json:"interactions"`
@@ -48,11 +41,7 @@ func (s *Service) pendingIDs(ctx context.Context) map[string]time.Time {
 	if err := s.call(ctx, DeviceAll, DeviceInteractionsList, map[string]any{}, &res); err != nil {
 		return nil
 	}
-	out := make(map[string]time.Time, len(res.Interactions))
-	for _, ix := range res.Interactions {
-		out[ix.ID] = ix.CreatedAt
-	}
-	return out
+	return channelpace.PendingInteractionTimes(res.Interactions)
 }
 
 // checkChannelRun answers a run whose turn ended (channel.Run.Check and Decide), reporting when the current turn may need a mirror.
@@ -67,7 +56,8 @@ func (s *Service) checkChannelRun(id string) (mayMirror bool) {
 	defer prog.checking.Unlock()
 	c := &s.chans
 	c.mu.Lock()
-	recalled := r.Recalled
+	recalled, head, started, now := r.Recalled, r.Head, r.Started, c.clock()
+	msgIDs := slices.Clone(r.MsgIDs)
 	c.mu.Unlock()
 	if recalled { // its end did not go out when it was recalled (recallChannelRun): tried again
 		s.finishChannelRun(r, recalledResult())
@@ -75,6 +65,19 @@ func (s *Service) checkChannelRun(id string) (mayMirror bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
+	if len(msgIDs) > 0 && !head {
+		waiting, allFailed, failedErr := s.keptMessages().RunMessageStatus(ctx, r.SessionID, msgIDs)
+		if handled, res := channelpace.KeptCheckDecision(waiting, allFailed, failedErr, started, now, s.botLang(ctx)); handled {
+			if res != nil {
+				s.finishChannelRun(r, res)
+				return
+			}
+			c.mu.Lock()
+			prog.unsettled = time.Time{}
+			c.mu.Unlock()
+			return true
+		}
+	}
 	sess, exists, err := s.sessionNow(ctx, r.MachineID, r.SessionID)
 	if err != nil {
 		return // the hub could not be asked: next tick
@@ -457,36 +460,18 @@ func (s *Service) answerAgain(prog *chanLive, now time.Time) bool {
 
 func cloneExt(m map[string]string) map[string]string { return maps.Clone(m) }
 
-// channelAnswered: the conversation's turn is (or just was, within the finished push's delay) answered in a channel, so the sync mirror leaves it alone.
+const (
+	transientPreTriageCap = channelpace.TransientPreTriageCap
+	transientPostSendCap  = channelpace.TransientPostSendCap
+)
+
 func (s *Service) channelAnswered(ctx context.Context, machine, session string) bool {
 	window := 30*time.Second + time.Duration(s.hello(ctx).DoneDelayMS)*time.Millisecond
 	c := &s.chans
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.loadChannelStateLocked(ctx)
-	for _, r := range c.st.Runs {
-		if !r.ReceiptPending && r.MachineID == machine && r.SessionID == session {
-			return true
-		}
-	}
-	return c.mem.AnsweredWithin(machine, session, window, c.clock())
-}
-
-const (
-	// transientPreTriageCap bounds how long channels wait for workTurnEnded (default settleOf=15s) to persist WaitTransient.
-	transientPreTriageCap = 45 * time.Second
-	// transientPostSendCap bounds how long a delivered "Continue" (WakeAt cleared, Max==0) waits for the node to report Working.
-	transientPostSendCap = 30 * time.Second
-	// transientClockSkew tolerates minor NTP or node-to-hub skew without letting far-future timestamps bypass caps.
-	transientClockSkew = 5 * time.Second
-)
-
-func withinTransientCap(now, since time.Time, limit time.Duration) bool {
-	if since.IsZero() {
-		return false
-	}
-	age := now.Sub(since)
-	return age >= -transientClockSkew && age < limit
+	return channelpace.HasActiveRun(c.st.Runs, machine, session) || c.mem.AnsweredWithin(machine, session, window, c.clock())
 }
 
 // transientRetryPending reports whether the mechanical auto-continue loop will still retry sess's failed turn.
@@ -552,7 +537,7 @@ func (s *Service) transientRetryPending(ctx context.Context, machine string, ses
 		if entry.UpdatedAt.After(since) {
 			since = entry.UpdatedAt
 		}
-		return withinTransientCap(now, since, transientPostSendCap)
+		return channelpace.WithinTransientCap(now, since, channelpace.TransientPostSendCap)
 	}
 
 	// Pre-triage window: workTurnEnded has not persisted this turn yet (default settleOf = 15s).
@@ -562,7 +547,7 @@ func (s *Service) transientRetryPending(ctx context.Context, machine string, ses
 	if !triaging && hasTried && sameTurn(sess, tried.turn) && !tried.modelFailed {
 		return false
 	}
-	if !withinTransientCap(now, sess.UpdatedAt, transientPreTriageCap) {
+	if !channelpace.WithinTransientCap(now, sess.UpdatedAt, channelpace.TransientPreTriageCap) {
 		return false
 	}
 	candidate := db.SessionWork{
@@ -590,18 +575,11 @@ func (s *Service) channelTurnEnded(ctx context.Context, machine, session string)
 	c := &s.chans
 	c.mu.Lock()
 	s.loadChannelStateLocked(ctx)
-	var ids []string
-	active := false
-	for _, r := range c.st.Runs {
-		if r.MachineID == machine && r.SessionID == session {
-			r.Seen = true
-			if p := c.live[r.ID]; p != nil {
-				p.checked = time.Time{} // a turn ended: look now, whatever the last look found
-			}
-			ids = append(ids, r.ID)
-			active = active || !r.ReceiptPending
+	ids, active := channelpace.TurnEndedRuns(c.st.Runs, machine, session, func(id string) {
+		if p := c.live[id]; p != nil {
+			p.checked = time.Time{}
 		}
-	}
+	})
 	c.mu.Unlock()
 	// Poll passive receipts too. Only live runs and confirmed current answers own this turn.
 	mirror := !active
@@ -629,13 +607,7 @@ func (s *Service) recallChannelRun(ch, ref, msgID string) {
 	c := &s.chans
 	c.mu.Lock()
 	s.loadChannelStateLocked(context.Background())
-	var r *channel.Run
-	for _, o := range c.st.Runs {
-		if o.Channel == ch && (o.ReplyTo == ref || slices.ContainsFunc(o.Folded, func(f channel.Folded) bool { return f.ReplyTo == ref })) {
-			r = o
-			break
-		}
-	}
+	r := channelpace.FindRecalledRun(c.st.Runs, ch, ref)
 	if r == nil || r.Held || r.Recalled || c.mem.Answering(r.ID) {
 		c.mu.Unlock()
 		return
@@ -646,6 +618,7 @@ func (s *Service) recallChannelRun(ch, ref, msgID string) {
 		c.mem.NoteRequests(r, c.clock(), msgID)
 		s.saveChannelStateLocked()
 		c.mu.Unlock()
+		s.keptMessages().DropWaiting(ctx, r.SessionID, msgID)
 		s.logf("channels: %s: a message recalled; the others are still answered", r.ID)
 		if sink, _ := s.sinkFor(ctx, ch); sink != nil {
 			if rs, ok := sink.(channelRecall); ok {
@@ -660,9 +633,14 @@ func (s *Service) recallChannelRun(ch, ref, msgID string) {
 	prog := c.live[r.ID]
 	in := prog != nil && prog.from != 0
 	pending := r.ReceiptPending
+	msgIDs := slices.Clone(r.MsgIDs)
 	c.mu.Unlock()
-	if pending {
-		s.finishChannelRun(r, recalledResult()) // the current turn may belong to another request
+	dropped := false
+	for _, id := range msgIDs {
+		dropped = s.keptMessages().DropWaiting(ctx, r.SessionID, id) || dropped
+	}
+	if pending || (dropped && !in) {
+		s.finishChannelRun(r, recalledResult())
 		return
 	}
 	if !in {

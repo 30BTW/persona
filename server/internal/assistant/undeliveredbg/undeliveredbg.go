@@ -99,6 +99,42 @@ func FilterParams(raw map[string]any, maxBytes int, badReqCode string) (map[stri
 	return params, nil
 }
 
+// IsCompactionRefusal reports whether err is a pre-delivery refusal because the target
+// conversation is currently compacting its context, returning the canonical refusal code and
+// structured busy reason to forward to assistant.keep_undelivered.
+func IsCompactionRefusal(err error) (string, assistantwire.BusyReason, bool) {
+	if err == nil {
+		return "", "", false
+	}
+	code := ErrCode(err)
+	if code == assistantwire.CodeConversationCompacting {
+		return code, "", true
+	}
+	if code == assistantwire.CodeConversationBusy && assistantwire.BusyReason(ErrReason(err)) == assistantwire.BusyReasonCompacting {
+		return code, assistantwire.BusyReasonCompacting, true
+	}
+	return "", "", false
+}
+
+// ChannelKeepParams builds the raw keepable send-params map for a channel message before
+// SendParams mutates it. Images are normalized to JSON-compatible maps so KeptMessage sees the
+// same structure both in memory and after a Postgres reload.
+func ChannelKeepParams(text, clientMsgID string, images []proto.Image) map[string]any {
+	params := map[string]any{"text": text, "client_msg_id": clientMsgID}
+	if len(images) > 0 {
+		list := make([]any, len(images))
+		for i, img := range images {
+			entry := map[string]any{"mime": img.Mime, "data": img.Data}
+			if img.OriginalPath != "" {
+				entry["original_path"] = img.OriginalPath
+			}
+			list[i] = entry
+		}
+		params["images"] = list
+	}
+	return params
+}
+
 // Reason is the localized status line for a kept message's refusal code.
 func Reason(lang i18n.Lang, code string) string {
 	switch code {

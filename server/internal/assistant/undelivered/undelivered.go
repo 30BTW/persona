@@ -113,6 +113,7 @@ type KeptMessage struct {
 	Session        string           `json:"session"`
 	Params         map[string]any   `json:"params"` // the app's message as it came (text, images, launcher, model)
 	Human          bool             `json:"human,omitempty"`
+	ChannelOwner   bool             `json:"channel_owner,omitempty"`
 	CredentialID   string           `json:"credential_id,omitempty"`
 	OriginDeviceID wireids.DeviceID `json:"origin_device_id,omitempty"`
 	Lang           string           `json:"lang,omitempty"`
@@ -327,7 +328,7 @@ func (c *Component) KeepUndelivered(ctx context.Context, p assistantwire.KeepUnd
 			nextAt = now.Add(undeliveredCompactionSettleWait)
 		}
 	}
-	k := KeptMessage{ID: id, Machine: p.MachineID, Session: p.SessionID, Params: params, Human: p.Human, Lang: string(lang), CredentialID: p.CredentialID, OriginDeviceID: p.OriginDeviceID,
+	k := KeptMessage{ID: id, Machine: p.MachineID, Session: p.SessionID, Params: params, Human: p.Human, ChannelOwner: p.ChannelOwner, Lang: string(lang), CredentialID: p.CredentialID, OriginDeviceID: p.OriginDeviceID,
 		WaitRestart: p.Code == nodeproto.CodeRestarting,
 		At:          now, State: proto.UndeliveredWaiting, Attempts: 1, NextAt: nextAt, CompactionEndedAt: settleEndedAt,
 		Error: undeliveredbg.Reason(lang, p.Code), WaitIdle: p.Code == assistantwire.CodeConversationBusy && !compacting, WaitBackground: waitBackground, WaitCompaction: waitCompaction}
@@ -592,6 +593,108 @@ func (c *Component) KeepsBehind(ctx context.Context, p assistantwire.SendParams)
 	_, text := p.Params["text"]
 	_, images := p.Params["images"]
 	return id != "" && (text || images) && c.undeliveredAhead(ctx, p.SessionID, id)
+}
+
+// KeepForChannel keeps an inbound channel owner message for later delivery when its target conversation is compacting
+// or already has messages waiting ahead in assistant.undelivered.
+func (c *Component) KeepForChannel(ctx context.Context, machine, sid, text, clientMsgID string, images []proto.Image, owner bool, lang, code string, reason assistantwire.BusyReason) error {
+	_, err := c.KeepUndelivered(ctx, assistantwire.KeepUndeliveredParams{
+		MachineID:    machine,
+		SessionID:    sid,
+		Params:       undeliveredbg.ChannelKeepParams(text, clientMsgID, images),
+		ChannelOwner: owner,
+		Lang:         lang,
+		Code:         code,
+		Reason:       reason,
+	})
+	return err
+}
+
+// RunMessageStatus inspects the current kept-message state for a channel run's client_msg_ids:
+//   - waiting is true when at least one message is still UndeliveredWaiting;
+//   - allFailed is true (with failedErr) when every id in ids is present in UndeliveredFailed and none are waiting.
+func (c *Component) RunMessageStatus(ctx context.Context, sid string, ids []string) (waiting bool, allFailed bool, failedErr string) {
+	if sid == "" || len(ids) == 0 {
+		return false, false, ""
+	}
+	b := &c.undelivered
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !c.LoadLocked(ctx) {
+		return false, false, ""
+	}
+	q := b.st[sid]
+	if len(q) == 0 {
+		return false, false, ""
+	}
+	failed := 0
+	for _, id := range ids {
+		for _, k := range q {
+			if k.ID != id {
+				continue
+			}
+			if k.State == proto.UndeliveredWaiting {
+				return true, false, ""
+			}
+			if k.State == proto.UndeliveredFailed {
+				failed++
+				if failedErr == "" {
+					failedErr = k.Error
+				}
+			}
+			break
+		}
+	}
+	return false, failed == len(ids), failedErr
+}
+
+// HasEntry reports whether client_msg_id id is currently present in conversation sid's undelivered queue.
+func (c *Component) HasEntry(ctx context.Context, sid, id string) bool {
+	if sid == "" || id == "" {
+		return false
+	}
+	b := &c.undelivered
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !c.LoadLocked(ctx) {
+		return false
+	}
+	return c.KeptLocked(sid, id) != nil
+}
+
+// DropWaiting removes kept message id from conversation sid when it has not yet been attempted against the node
+// (not sending and not inDoubt), for example when the owner recalls a queued channel message.
+func (c *Component) DropWaiting(ctx context.Context, sid, id string) bool {
+	if sid == "" || id == "" {
+		return false
+	}
+	b := &c.undelivered
+	b.mu.Lock()
+	if b.sending[sid] || !c.LoadLocked(ctx) {
+		b.mu.Unlock()
+		return false
+	}
+	q := b.st[sid]
+	i := slices.IndexFunc(q, func(k KeptMessage) bool { return k.ID == id })
+	if i < 0 || !q[i].TriedAt.IsZero() {
+		b.mu.Unlock()
+		return false
+	}
+	machine := q[i].Machine
+	b.st[sid] = slices.Delete(slices.Clone(q), i, i+1)
+	if err := c.saveUndeliveredLocked(); err != nil {
+		c.host.Logf("save undelivered messages: %v", err)
+	}
+	b.mu.Unlock()
+	c.host.ForgetOwnerRelayLater(ctx, sid, id)
+	if machine != "" {
+		c.settleReaction(ctx, machine, sid, id, assistantwire.ConversationFailed)
+	}
+	c.host.Publish(context.WithoutCancel(ctx))
+	if machine != "" && !c.HasWaiting(sid) {
+		c.host.DrainQueued(machine, sid)
+	}
+	return true
 }
 
 func (c *Component) undeliveredDrop(sid, id string) bool {
@@ -1282,7 +1385,7 @@ func (c *Component) deliverKept(ctx context.Context, k KeptMessage) (doubt bool,
 		paramCtx = agentdelivery.WithNoNewReactionCarry(paramCtx)
 	}
 	params, err := c.host.MessageParams(paramCtx, assistantwire.SendParams{MachineID: k.Machine, SessionID: k.Session,
-		Params: keptParams, Lang: k.Lang, Human: k.Human, OriginDeviceID: k.OriginDeviceID}, true)
+		Params: keptParams, Lang: k.Lang, Human: k.Human, ChannelOwner: k.ChannelOwner, OriginDeviceID: k.OriginDeviceID}, true)
 	if err != nil {
 		return false, "", err // nothing was sent
 	}
