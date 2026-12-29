@@ -157,8 +157,9 @@ function ownerRequestElsewhere(todo: TodoWorkspaceItem, conversation: string, is
 }
 
 function todoScopeHome(todo: TodoWorkspaceItem): string {
-  const candidates: string[] = [todo.directionId, todo.effectiveDirectionId, Wire.text(todo.data(), 'conversation_id'),
-    todo.origin, Wire.text(todo.supervision, 'supervisor')];
+  const candidates: string[] = [todo.effectiveDirectionId, todo.directionId, todo.origin,
+    Wire.text(todo.supervision, 'supervisor'),
+    todo.id.startsWith('todo_ask_') ? Wire.text(todo.ask, 'ask_conversation') : ''];
   for (const candidate of candidates) {
     const trimmed = candidate.trim();
     if (trimmed) return trimmed;
@@ -168,15 +169,16 @@ function todoScopeHome(todo: TodoWorkspaceItem): string {
 
 function belongsToOtherScope(todo: TodoWorkspaceItem, conversation: string): boolean {
   const home = todoScopeHome(todo);
-  return !!home && home !== conversation;
+  return !!home && home !== conversation.trim();
 }
 
 export function todoBelongsToConversation(todo: TodoWorkspaceItem, conversation: string): boolean {
-  if (!conversation) return false;
-  if (todo.origin === conversation) return true;
-  if (Wire.text(todo.supervision, 'supervisor').trim() === conversation) return true;
-  if (todo.effectiveDirectionId === conversation || todo.directionId === conversation) return true;
-  return todo.id.startsWith('todo_ask_') && Wire.text(todo.ask, 'ask_conversation').trim() === conversation;
+  const scope = conversation.trim();
+  if (!scope) return false;
+  if (todo.origin.trim() === scope) return true;
+  if (Wire.text(todo.supervision, 'supervisor').trim() === scope) return true;
+  if (todo.effectiveDirectionId.trim() === scope || todo.directionId.trim() === scope) return true;
+  return todo.id.startsWith('todo_ask_') && Wire.text(todo.ask, 'ask_conversation').trim() === scope;
 }
 
 function isRolePipelineVisible(todo: TodoWorkspaceItem): boolean {
@@ -301,7 +303,8 @@ function canCarryParent(parent: TodoWorkspaceItem, includedById: Map<string, Tod
   const mainConv = isMain ? conversation : main;
   const needsYouInMain = needsYou && !belongsToOtherScope(parent, mainConv);
   const mainRoutesOut = failed ? parent.origin !== mainConv : (!held && !direct && !pipeline && !canWait && !liveAsk && !needsYouInMain);
-  if ((isMain || (!isMain && !!main && parent.origin === main)) && mainRoutesOut) return false;
+  const carriedOnMain = isMain || (!includedById.has(parent.id) && !!main && parent.origin === main);
+  if (carriedOnMain && mainRoutesOut) return false;
   return true;
 }
 
