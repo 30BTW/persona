@@ -14,7 +14,8 @@ import { scoped, useScope } from "./current-assistant";
 import { currentRoster, initialRosterRead, useRoster } from "./managers";
 import { t } from "../i18n";
 import { useEffect, useRef, useSyncExternalStore } from "react";
-import { api, credentialOwner, enc, errorText } from "./api";
+import { api, credentialOwner, enc, errorText, onCredentialChange } from "./api";
+import { credentialChangeTracker } from "./credential-change";
 import { ListReadRetry } from "./read-backoff";
 import type { AgentMutes } from "./agent-groups";
 import { agentName } from "./agent-kind";
@@ -744,8 +745,10 @@ function undoMarks(was: Map<string, DoneMark>, withReason = false) {
 }
 
 let stopWatching: (() => void) | undefined;
-let deferredRead: { promise: Promise<void>; launch: () => void } | undefined;
+let deferredRead: { promise: Promise<void>; launch: () => void; cancel: () => void } | undefined;
 let inFlight: Promise<void> | null = null;
+let inFlightOwner: string | undefined;
+let reloadRun = 0;
 let again = false;
 // A push can wait for a visible tab. An explicit read still runs in the background.
 let hinted = false;
@@ -768,7 +771,7 @@ export function markInbox(phase: "route" | "mounted" | "request" | "parsed" | "f
 /** The hub's last list as it came (before the marks were laid over it) and what names it: its cursor, so a reload asks
  * only for what changed since (docs/protocol/protocol.md "Inbox delta"), and its validator, sent as If-None-Match: a
  * 304 says the list is still this one ("Inbox validator"). Memory only. A preview supplies a cursor for catch-up, never a validator. */
-let lastList: { partial: boolean; etag: string; cursor: string; items: InboxItem[]; triage: InboxTriage | null; storedSources: InboxStoredSources | null } | null = null;
+let lastList: { owner: string; partial: boolean; etag: string; cursor: string; items: InboxItem[]; triage: InboxTriage | null; storedSources: InboxStoredSources | null } | null = null;
 /** What a reload sends before it has a validator: a tag no list has, which asks the hub for its own. */
 const NO_LIST_TAG = 'W/"i1-"';
 /** Without a cursor, use the validator between probes. Retry soon after a transient manager failure and back off
@@ -797,15 +800,26 @@ function start() {
     return;
   }
   // Pushes and refresh hints share the pending baseline until it starts, including on explicit Inbox demand.
+  const owner = readCredentialOwner();
   let launch!: () => void;
+  let cancel!: () => void;
   const promise = new Promise<void>((resolve) => {
+    cancel = () => {
+      if (deferredRead?.cancel !== cancel) return;
+      deferredRead = undefined;
+      resolve();
+    };
     launch = () => {
       if (deferredRead?.launch !== launch) return;
       deferredRead = undefined;
+      if (owner !== readCredentialOwner()) {
+        resolve();
+        return;
+      }
       resolve(reloadInbox());
     };
   });
-  deferredRead = { promise, launch };
+  deferredRead = { promise, launch, cancel };
   // A badge can yield to the other first-page listeners. Opening the Inbox
   // explicitly still takes the deferred read immediately.
   void afterStartupSidebar().then(launch);
@@ -851,17 +865,29 @@ export function keepSameItems(prev: InboxItem[], next: InboxItem[]): InboxItem[]
 
 /** Pulls the list; a request asked for while one is out runs once more after it (bursts of pushes collapse). */
 export function reloadInbox(): Promise<void> {
+  const owner = readCredentialOwner();
   if (deferredRead) return deferredRead.promise;
-  if (inFlight) {
+  if (inFlight && inFlightOwner === owner) {
     again = true;
     return inFlight;
   }
-  inFlight = (async () => {
+  if (inFlight && inFlightOwner !== owner) {
+    activeList?.abort();
+    activeList = undefined;
+    again = hinted = false;
+    deltaRetry = undefined;
+  }
+  const run = ++reloadRun;
+  inFlightOwner = owner;
+  let settled = false;
+  let task: Promise<void> | null = null;
+  task = (async () => {
     set({ loading: true });
     try {
       do {
         const coveringHint = hinted;
-        const owner = credentialOwner();
+        const iterOwner = readCredentialOwner();
+        if (run !== reloadRun || iterOwner !== owner) return;
         again = hinted = false;
         const seq = beginList();
         const full = fullInbox;
@@ -870,7 +896,7 @@ export function reloadInbox(): Promise<void> {
         try {
           let status = 0;
           let etag = "";
-          const held = lastList;
+          const held = lastList?.owner === iterOwner ? lastList : null;
           const observed = state.uncertainReplies;
           // "0" until a list is held, so the hub answers a baseline and its cursor
           const since = deltaRetry && Date.now() < deltaRetry.at ? "" : held?.cursor || "0";
@@ -887,6 +913,7 @@ export function reloadInbox(): Promise<void> {
               etag = headers?.get("ETag") ?? "";
             },
           });
+          if (run !== reloadRun || iterOwner !== readCredentialOwner()) return;
           if (full !== fullInbox || controller.signal.aborted) continue;
           if (full && !state.loaded) markInbox("parsed");
           if (filling) markInbox("fill-parsed");
@@ -899,7 +926,7 @@ export function reloadInbox(): Promise<void> {
             // a delta answers only the cursor sent, so the list it changes is the one held
             firstPage = false;
             const partial = r.partial === true;
-            list = { partial, etag: partial ? "" : etag, cursor, items: r.delta && held ? applyInboxDelta(held.items, r.items ?? [], r.removed ?? []) : r.items ?? [], triage: r.triage ?? null, storedSources: r.stored_sources ?? null };
+            list = { owner: iterOwner, partial, etag: partial ? "" : etag, cursor, items: r.delta && held ? applyInboxDelta(held.items, r.items ?? [], r.removed ?? []) : r.items ?? [], triage: r.triage ?? null, storedSources: r.stored_sources ?? null };
             lastList = list.etag || cursor ? list : null;
             // The cursor covers exactly these rows. A normal delta adds the rest and repairs intervening changes.
             // No cursor (mixed peers): fall back once to a complete read, never loop on the preview request.
@@ -915,12 +942,13 @@ export function reloadInbox(): Promise<void> {
           if (list) set({ items: keepSameItems(state.items, withPending(list.items, seq)), triage: list.triage, storedSources: list.storedSources, loaded: true, fullPending: list.partial, error: "",
             uncertainReplies: replyHintsAfterRead(status === 304 ? [] : r.items ?? [], observed) });
         } catch (e) {
+          if (run !== reloadRun || iterOwner !== readCredentialOwner()) return;
           if (controller.signal.aborted) continue;
           // A resumed connection replays missed pushes, not a hint already consumed by a failed GET.
-          if (coveringHint && owner === credentialOwner()) {
+          if (coveringHint) {
             if (hidden()) hinted = true;
             else inboxRetry.failed(e, () => {
-              if (owner !== credentialOwner()) return;
+              if (run !== reloadRun || iterOwner !== readCredentialOwner()) return;
               hinted = true;
               flush();
             });
@@ -928,15 +956,20 @@ export function reloadInbox(): Promise<void> {
           if (full === fullInbox) set({ error: errorText(e), loaded: true });
         } finally {
           if (activeList === controller) activeList = undefined;
-          endList(seq);
+          if (run === reloadRun && iterOwner === readCredentialOwner()) endList(seq);
         }
-      } while (readDue());
+      } while (run === reloadRun && owner === readCredentialOwner() && readDue());
     } finally {
-      set({ loading: false });
-      inFlight = null;
+      settled = true;
+      if (inFlight === task && run === reloadRun) {
+        inFlight = null;
+        inFlightOwner = undefined;
+        if (owner === readCredentialOwner()) set({ loading: false });
+      }
     }
   })();
-  return inFlight;
+  if (!settled && run === reloadRun && inFlightOwner === owner) inFlight = task;
+  return task;
 }
 
 /** `held` with a delta applied (docs/protocol/protocol.md "Inbox delta"): changed items in place, new ones in, removed
@@ -969,6 +1002,64 @@ export const groupNext = new Map<string, DoneCursor>();
 /** Share reads for the same reference, including one already in flight. */
 const routesAsked = new Map<string, Promise<void>>();
 
+function readCredentialOwner(): string {
+  try {
+    return typeof credentialOwner === "function" ? credentialOwner() : "";
+  } catch {
+    return "";
+  }
+}
+
+let noteCredentialChange = () => true;
+try {
+  noteCredentialChange = credentialChangeTracker();
+} catch {
+  // Partial ./api test mocks may omit getToken.
+}
+
+/** Clears all cross-credential inbox state and notifies subscribers so UI reflects the reset immediately. */
+function resetInboxState() {
+  reloadRun++;
+  const stop = stopWatching;
+  stopWatching = undefined;
+  const deferred = deferredRead;
+  deferredRead = undefined;
+  const active = activeList;
+  activeList = undefined;
+  fullInbox = firstPage = false;
+  inFlight = null;
+  inFlightOwner = undefined;
+  again = hinted = false;
+  inboxRetry.reset();
+  lastList = null;
+  deltaRetry = undefined;
+  pendingDone.clear();
+  listsOut.clear();
+  listSeq = 0;
+  historyNext.clear();
+  groupNext.clear();
+  routesAsked.clear();
+  pendingHandoffs.clear();
+  state = EMPTY;
+  stop?.();
+  deferred?.cancel();
+  active?.abort();
+  unsentReplies.clear();
+  droppedChanges.clear();
+  listeners.forEach((l) => l());
+}
+
+try {
+  if (typeof onCredentialChange === "function") {
+    onCredentialChange(() => {
+      if (!noteCredentialChange()) return;
+      resetInboxState();
+    });
+  }
+} catch {
+  // Partial ./api test mocks may omit onCredentialChange.
+}
+
 /** The toast after a bulk request. */
 export function bulkMessage(action: BulkAction | boolean, r: BulkResult): string {
   const a: BulkAction = action === true ? "done" : action === false ? "reopen" : action;
@@ -984,6 +1075,7 @@ export type BulkOutcome = { result: BulkResult; failed: { items: InboxItem[]; er
 
 /** Clean up all (the view's open items), Mark all as seen / Clear all (a section), and their Undo. */
 export async function setAllDone(items: InboxItem[], action: BulkAction | boolean, bulkRequest: (action: BulkAction, targets: InboxItem[]) => Promise<BulkOutcome>, undoable = true): Promise<void> {
+  const owner = readCredentialOwner();
   const a: BulkAction = action === true ? "done" : action === false ? "reopen" : action;
   const done = a !== "reopen";
   const seen = new Set<string>();
@@ -999,6 +1091,7 @@ export async function setAllDone(items: InboxItem[], action: BulkAction | boolea
   patchItems((it) => before.has(inboxLookupKey(it)) ? { ...it, ...mark } : it);
   try {
     const { result: r, failed } = await bulkRequest(a, targets);
+    if (owner !== readCredentialOwner()) return;
     const lost = new Set(failed.flatMap((f) => f.items.map(inboxLookupKey)));
     const left = new Set([...(r.skipped ?? []).map(inboxLookupKey), ...lost]);
     const fresh = new Map((r.changed ?? []).map((it) => [inboxLookupKey(it), it]));
@@ -1015,6 +1108,7 @@ export async function setAllDone(items: InboxItem[], action: BulkAction | boolea
     if (failed.length) toast(t("lib-inbox.bulk_partly", { head: bulkMessage(a, r), count: lost.size, error: errorText(failed[0].error) }), "error", undo);
     else toast(bulkMessage(a, r), "ok", undo);
   } catch (e) {
+    if (owner !== readCredentialOwner()) return;
     before.forEach((_, key) => settleMark(key, mark, false));
     undoMarks(before);
     toast(t(!done ? "lib-inbox.undone_failed" : a === "dismiss" ? "lib-inbox.clean_failed" : "lib-inbox.done_failed", { error: errorText(e) }), "error");
@@ -1126,27 +1220,8 @@ export function useInboxBadge(readBadge = true): number | undefined {
 
 /** Tests only: back to an empty, unstarted list. */
 export function resetInboxForTests() {
-  state = EMPTY;
-  historyNext.clear();
-  groupNext.clear();
-  routesAsked.clear();
-  stopWatching?.();
-  stopWatching = undefined;
-  deferredRead = undefined;
-  fullInbox = firstPage = false;
-  activeList?.abort();
-  activeList = undefined;
-  inFlight = null;
-  again = hinted = false;
-  inboxRetry.reset();
-  lastList = null;
-  deltaRetry = undefined;
-  pendingDone.clear();
-  listsOut.clear();
-  listSeq = 0;
-  unsentReplies.clear();
-  droppedChanges.clear();
-  pendingHandoffs.clear();
+  resetInboxState();
+  noteCredentialChange();
 }
 
 // The list's state and the helpers that change it, for lib/inbox-more.ts only: the Inbox page's half, which loads with
