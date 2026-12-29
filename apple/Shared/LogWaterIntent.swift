@@ -2,6 +2,7 @@
 import AppIntents
 import Foundation
 import WidgetKit
+import PersonaClientInfo
 import PersonaWire
 
 /// A background action shared by the phone, the wrist and Vision Pro; it uses this device's App Group credential.

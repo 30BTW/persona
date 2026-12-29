@@ -15,6 +15,11 @@ APPLE = ROOT / "apple"
 
 # package -> (files that left apple/Shared, directories that left it, types the package now owns)
 MOVED = {
+    "PersonaClientInfo": (
+        ["AppVersion.swift", "RequestClientMetadata.swift"],
+        [],
+        ["AppVersion", "RequestClientMetadata"],
+    ),
     "PersonaWire": (
         ["JSONValue.swift", "AppClock.swift", "AssistantCardText.swift", "AssistantViewBlocks.swift", "BrowserCookies.swift", "ChatUserInputIndex.swift", "CloudflareAccess.swift", "ExtensionActionValues.swift", "ExtensionOperation.swift", "RetryIDs.swift", "SecretReference.swift", "TaskBrief.swift", "TextMemo.swift", "UsageWindows.swift", "TokenUsage.swift", "ModelID.swift", "Closeout.swift", "ExtensionAuthState.swift", "ExtensionStreamJSON.swift", "HubTransport.swift", "Keychain.swift", "MachineMetrics.swift", "StateCache.swift", "HubFanOut.swift"],
         ["Generated"],
@@ -31,6 +36,12 @@ def swift_files():
 
 
 class MovedCodeStaysMoved(unittest.TestCase):
+    def test_packages_own_the_moved_files(self):
+        for package, (files, _, _) in MOVED.items():
+            sources = APPLE / 'Packages' / package / 'Sources' / package
+            for name in files:
+                self.assertTrue((sources / name).is_file(), f"{package} is missing {name}")
+
     def test_files_do_not_reappear_in_shared(self):
         for package, (files, dirs, _) in MOVED.items():
             for name in files:

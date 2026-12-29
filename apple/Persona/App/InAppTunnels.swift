@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaClientInfo
 import PersonaWire
 
 /// The in-app tunnels the app runs, one per paired hub that has one (docs/operations/network.md「Connecting to hub through an in-app tunnel」): the

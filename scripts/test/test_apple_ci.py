@@ -1435,6 +1435,7 @@ class AppleRuntimeTests(unittest.TestCase):
 class MacOSDeploymentFloorTests(unittest.TestCase):
     AFFECTED_PACKAGES = {
         "BeautifulUI": [".iOS(.v18)", ".visionOS(.v26)"],
+        "PersonaClientInfo": [".iOS(.v18)", ".visionOS(.v26)", ".watchOS(.v10)"],
         "PersonaCore": [".iOS(.v18)"],
         "PersonaKit": [".iOS(.v18)", ".visionOS(.v26)"],
         "PersonaSSH": [".iOS(.v18)", ".visionOS(.v26)"],
@@ -1485,6 +1486,7 @@ class AppleCoreOnlySplitTests(unittest.TestCase):
         "PersonaCore strict-concurrency tests and C-binding fixture replay",
         "PersonaTerminalVT strict-concurrency tests and C-binding fixture replay",
         "PersonaWire unit tests",
+        "PersonaClientInfo unit tests",
         "PersonaKit unit tests",
         "PersonaScreenCore unit tests",
         "PersonaScreenKit unit tests",
@@ -2203,6 +2205,7 @@ class AppleCoreOnlySplitTests(unittest.TestCase):
                     self.assertNotIn("Build iOS offline unit tests", labels)
                 elif lane == "packages":
                     self.assertIn("PersonaSSH native tunnel integration tests", labels)
+                    self.assertIn("PersonaClientInfo unit tests", labels)
                     self.assertIn("PersonaKit unit tests", labels)
                     self.assertNotIn("Unsigned iOS and embedded watch/extensions build", labels)
 

@@ -329,6 +329,7 @@ For settings and familiar interactions, check [copy, live previews and Labs](des
 See the [Apple project](../apple/project.yml), [Apple guidance](../apple/CLAUDE.md) and [desktop clients](#desktop).
 
 - [`docs/apple/ios.md`](apple/ios.md) iOS and watchOS
+- [`docs/apple/package-slices.md`](apple/package-slices.md) Apple package boundaries, test migration and build-cache checks
 - [`docs/apple/performance.md`](apple/performance.md) Budgets and measurements before Apple changes
 - [`docs/apple/ios-state.md`](apple/ios-state.md) State and redraws
 - [`docs/apple/shell.md`](apple/shell.md) Frontmost page and shell state

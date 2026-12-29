@@ -1,6 +1,7 @@
 #if os(iOS)
 import CryptoKit
 import Foundation
+import PersonaClientInfo
 import PersonaWire
 import TasksKernel
 

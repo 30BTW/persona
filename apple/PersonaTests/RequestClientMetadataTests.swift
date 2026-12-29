@@ -1,61 +1,9 @@
 import Foundation
 import Testing
 @testable import Persona
+import PersonaClientInfo
 
 struct RequestClientMetadataTests {
-    @Test func platformsAndSurfacesUseBoundedPublicTokens() {
-        let platforms: [RequestClientMetadata.Platform] = [.iOS, .macOS, .watchOS, .visionOS, .other]
-        let surfaces: [RequestClientMetadata.Surface] = [.app, .widget, .intent, .systemExtension]
-        for platform in platforms {
-            for surface in surfaces {
-                let metadata = RequestClientMetadata(platform: platform, surface: surface, version: "1.2.3+4")
-                #expect(metadata.value == "\(platform.rawValue)-\(surface.rawValue)/1.2.3+4")
-                #expect(metadata.headers[RequestClientMetadata.headerName] == metadata.value)
-                #expect(metadata.headers[RequestClientMetadata.clientProtocolHeader] == "3")
-                #expect(metadata.headers[RequestClientMetadata.minHubProtocolHeader] == "1")
-                #expect(metadata.headers[RequestClientMetadata.appBuildHeader] == "4")
-            }
-        }
-        #expect(RequestClientMetadata.minHubProtocol == 1)
-        let noBuild = RequestClientMetadata(platform: .iOS, surface: .app, version: "1.2.3")
-        #expect(noBuild.headers[RequestClientMetadata.appBuildHeader] == nil)
-        #expect(noBuild.headers[RequestClientMetadata.clientProtocolHeader] == "3")
-        #expect(noBuild.headers[RequestClientMetadata.minHubProtocolHeader] == "1")
-    }
-
-    @Test func unsafeAndOversizedVersionsCannotInjectHeaders() {
-        let source = String(repeating: "bad/\r\n😀", count: 100)
-        let metadata = RequestClientMetadata(platform: .visionOS, surface: .systemExtension, version: source)
-        #expect(metadata.value.utf8.count <= 128)
-        let parts = metadata.value.split(separator: "/", omittingEmptySubsequences: false)
-        #expect(parts.count == 2 && !parts[1].isEmpty)
-        #expect(parts.allSatisfy { part in
-            part.utf8.allSatisfy { (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || [46, 95, 43, 45].contains($0) }
-        })
-        #expect(RequestClientMetadata(platform: .iOS, surface: .app, version: "").value == "ios-app/unknown")
-    }
-
-    @Test func widgetDetectionAndExplicitIntentDoNotDependOnAppIdentity() {
-        #expect(RequestClientMetadata.Surface.detect(isExtension: true, extensionPoint: "com.apple.widgetkit-extension") == .widget)
-        #expect(RequestClientMetadata.Surface.detect(isExtension: true, extensionPoint: "other") == .systemExtension)
-        #expect(RequestClientMetadata.Surface.detect(isExtension: false, extensionPoint: nil) == .app)
-        #expect(RequestClientMetadata(platform: .iOS, surface: .intent, version: "1").value == "ios-intent/1")
-    }
-
-    @Test func applyingAttributionPreservesAuthenticationAndTransferSemantics() {
-        var request = URLRequest(url: URL(string: "https://fake.invalid/data")!)
-        let preserved = ["Authorization": "Bearer fixture", "Accept-Language": "en", "Range": "bytes=1-2",
-                         "Accept-Encoding": "identity", "If-Match": "fixture-revision", "X-Persona-Op-Id": "fixture-operation"]
-        for (key, value) in preserved { request.setValue(value, forHTTPHeaderField: key) }
-        let metadata = RequestClientMetadata(platform: .iOS, surface: .intent, version: "1.0+42")
-        metadata.apply(to: &request)
-        for (key, value) in preserved { #expect(request.value(forHTTPHeaderField: key) == value) }
-        #expect(request.value(forHTTPHeaderField: RequestClientMetadata.headerName) == metadata.value)
-        #expect(request.value(forHTTPHeaderField: RequestClientMetadata.clientProtocolHeader) == "3")
-        #expect(request.value(forHTTPHeaderField: RequestClientMetadata.minHubProtocolHeader) == "1")
-        #expect(request.value(forHTTPHeaderField: RequestClientMetadata.appBuildHeader) == "42")
-    }
-
     @MainActor @Test func localTodoTransportReceivesTheExplicitExecutionSurface() async throws {
         let hub = FakeHub()
         hub.on("GET", "/api/v1/todos", json: #"{"todos":[]}"#)

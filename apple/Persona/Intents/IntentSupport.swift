@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import PersonaClientInfo
 
 // Siri / Shortcuts entry points. Every intent talks to the hubs directly (HubStore + APIClient), so the app does not
 // have to be in the foreground; only OpenSessionIntent runs inside the app and moves its navigation. With several

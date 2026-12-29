@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Persona
+import PersonaClientInfo
 import PersonaWire
 
 /// The owner's messages the assistant keeps after they could not go in (#10194): the row carries them, a kept send

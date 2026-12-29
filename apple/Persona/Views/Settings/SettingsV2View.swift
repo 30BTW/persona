@@ -1,5 +1,6 @@
 #if os(iOS)
 import BeautifulUI
+import PersonaClientInfo
 import SwiftUI
 
 /// Only the list and its immediate destinations in the Chats-first sheet. In particular, don't

@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import UIKit
+import PersonaClientInfo
 import PersonaWire
 
 /// `phone_device_info`: model, OS, battery, storage, network, locale, the app's version.

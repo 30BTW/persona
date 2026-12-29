@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Persona
+import PersonaClientInfo
 import PersonaWire
 
 /// The hub's send receipts (docs/protocol/protocol.md "Message feedback (#5258)", its "To-do writes"; #10465): what the

@@ -1,4 +1,5 @@
 import Foundation
+import PersonaClientInfo
 import PersonaWire
 import UserNotifications
 import UIKit

@@ -64,6 +64,9 @@ packages:
   # JSONValue, the JSON date codec and the generated extension wire types (#7895): every app target, the watch and the extensions too.
   PersonaWire:
     path: Packages/PersonaWire
+  # Bundle version and request headers shared by apps, share extensions and widgets (#48778).
+  PersonaClientInfo:
+    path: Packages/PersonaClientInfo
   # The shared Rust core: the iOS app and its tests only. No Shared/ source imports it, so watch, widgets, Vision and
   # Persona Link never link the XCFramework.
   PersonaCore:
@@ -150,6 +153,7 @@ targets:
       - sdk: LiveCommunicationKit.framework
         weak: true
       - package: PersonaWire
+      - package: PersonaClientInfo
       # The watch app and the share extension are in watch-and-share.yml, which a development build can leave out.
       - target: PersonaWidgets
       - target: PersonaNotify
@@ -346,6 +350,7 @@ targets:
       - path: LiveActivity/FleetIslandViews.swift
     dependencies:
       - package: PersonaWire
+      - package: PersonaClientInfo
       - target: PersonaVisionShare
       - target: PersonaVisionNotify
       - target: PersonaVisionWidgets
@@ -426,6 +431,7 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaClientInfo
     platform: iOS
     sources:
       - path: PersonaWidgets
@@ -446,7 +452,6 @@ targets:
       - path: Shared/ExtensionSurfaceStore.swift
       - path: Shared/ExtensionSurfaceClient.swift
       - path: Shared/ExtensionQuickActionClient.swift
-      - path: Shared/RequestClientMetadata.swift
       - path: Shared/ExtensionSurfaceEntities.swift
       - path: Shared/ExtensionSurfaceView.swift
       - path: Shared/ExtensionSystemWidget.swift
@@ -524,6 +529,7 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaClientInfo
     platform: iOS
     sources:
       - path: PersonaShare
@@ -556,6 +562,7 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaClientInfo
     platform: visionOS
     sources:
       - path: PersonaShare
@@ -620,6 +627,7 @@ targets:
       - path: PersonaWatchWidgets/MeetingRecordingComplicationView.swift
     dependencies:
       - package: PersonaWire
+      - package: PersonaClientInfo
       - target: PersonaWatchWidgets
     entitlements:
       path: PersonaWatch/PersonaWatch.entitlements
@@ -660,6 +668,7 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaClientInfo
     platform: visionOS
     sources:
       - path: PersonaVisionWidgets
@@ -671,7 +680,6 @@ targets:
       - path: Shared/ExtensionSurfaceStore.swift
       - path: Shared/ExtensionSurfaceClient.swift
       - path: Shared/ExtensionQuickActionClient.swift
-      - path: Shared/RequestClientMetadata.swift
       - path: Shared/ExtensionSurfaceEntities.swift
       - path: Shared/ExtensionSurfaceView.swift
       - path: Shared/ExtensionSystemWidget.swift
@@ -706,6 +714,7 @@ targets:
     type: app-extension
     dependencies:
       - package: PersonaWire
+      - package: PersonaClientInfo
     platform: watchOS
     sources:
       - path: PersonaWatchWidgets
@@ -717,7 +726,6 @@ targets:
       - path: Shared/ExtensionSurfaceStore.swift
       - path: Shared/ExtensionSurfaceClient.swift
       - path: Shared/ExtensionQuickActionClient.swift
-      - path: Shared/RequestClientMetadata.swift
       - path: Shared/ExtensionSurfaceEntities.swift
       - path: Shared/ExtensionSurfaceView.swift
       - path: Shared/ExtensionSystemWidget.swift
@@ -774,6 +782,7 @@ targets:
       - path: ../android/refract/about/AboutVersionRow.swift
     dependencies:
       - package: PersonaWire
+      - package: PersonaClientInfo
       - package: PersonaModuleAPI
       - package: PersonaNavigationSchedules
       - package: PersonaIntegrations

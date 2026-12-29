@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import Testing
 @testable import Persona
+import PersonaClientInfo
 import PersonaWire
 
 // Hub transcription on the phone (#3862 phase 5; contract docs/assistant/meeting-minutes.md「Phase 5: hub transcription」,

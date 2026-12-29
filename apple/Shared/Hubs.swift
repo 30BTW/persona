@@ -1,4 +1,5 @@
 import Foundation
+import PersonaClientInfo
 import PersonaWire
 
 // Several hubs on one device (docs/protocol/multi-hub.md, docs/archive/operations/plan-hub-mesh.md 4). Every hub paired is kept with its own

@@ -1,4 +1,5 @@
 import Foundation
+import PersonaClientInfo
 import PersonaWire
 
 nonisolated enum HubUpdateSource: String, Codable, Equatable, Hashable, CaseIterable, Sendable {

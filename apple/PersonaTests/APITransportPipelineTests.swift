@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Persona
+import PersonaClientInfo
 import PersonaWire
 
 private final class PipelineCaptureProtocol: URLProtocol, @unchecked Sendable {

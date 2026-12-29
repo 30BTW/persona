@@ -18,7 +18,7 @@ The current clients declare `client_protocol = 3` and `min_hub_protocol = 1`. Ch
 [Web](../../web/src/lib/early-contract.ts),
 [Android](../../android/core/contracts/src/main/kotlin/persona/core/contracts/api/HubNotice.kt),
 [HarmonyOS](../../harmony/entry/src/main/ets/core/HubCompat.ts) and
-[iOS / Apple](../../apple/Shared/RequestClientMetadata.swift) (the Electron desktop client loads Web).
+[iOS / Apple](../../apple/Packages/PersonaClientInfo/Sources/PersonaClientInfo/RequestClientMetadata.swift) (the Electron desktop client loads Web).
 
 The [recommended bridge](../../server/internal/upgrade/candidate.go) remains `v0.20.0`. That stable release
 carries protocol 2 on all five clients. The [release policy](../../server/internal/upgrade/release_policy.go)

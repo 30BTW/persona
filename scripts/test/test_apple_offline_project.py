@@ -90,6 +90,8 @@ class AppleOfflineProjectTests(unittest.TestCase):
         self.assertIn({'target': 'PersonaWidgets'}, dependencies)
         self.assertIn({'target': 'PersonaNotify'}, dependencies)
         self.assertIn({'package': 'PersonaTerminalVT'}, dependencies)
+        for target in ('Persona', 'PersonaTests', 'PersonaWidgets'):
+            self.assertIn({'package': 'PersonaClientInfo'}, self.result['targets'][target]['dependencies'])
         self.assertEqual(set(self.result['targets']), {
             'Persona', 'PersonaTests', 'PersonaWidgets', 'PersonaNotify',
         })

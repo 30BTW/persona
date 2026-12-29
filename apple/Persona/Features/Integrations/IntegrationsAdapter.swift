@@ -2,6 +2,7 @@
 import Foundation
 import Observation
 import os
+import PersonaClientInfo
 import PersonaIntegrations
 import PersonaWire
 

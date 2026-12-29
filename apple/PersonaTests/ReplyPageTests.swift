@@ -3,6 +3,7 @@ import Synchronization
 import Testing
 import UIKit
 @testable import Persona
+import PersonaClientInfo
 import PersonaWire
 
 /// The HTML pages a reply shows (`visualization` items, #41217): what the item says, where its card stands, how the page is

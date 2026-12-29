@@ -3,11 +3,11 @@ import os
 
 /// Bounded diagnostic attribution, not authentication or a device identity. Only fixed platform/surface names
 /// and the public app version are sent: no bundle ids, accounts, host names or installation identifiers.
-nonisolated struct RequestClientMetadata: Equatable, Sendable {
-    enum Platform: String, Sendable {
+public nonisolated struct RequestClientMetadata: Equatable, Sendable {
+    public enum Platform: String, Sendable {
         case iOS = "ios", macOS = "macos", watchOS = "watchos", visionOS = "visionos", other
 
-        static var current: Self {
+        public static var current: Self {
             #if os(watchOS)
             .watchOS
             #elseif os(visionOS)
@@ -20,7 +20,7 @@ nonisolated struct RequestClientMetadata: Equatable, Sendable {
         }
     }
 
-    enum Surface: String, Sendable {
+    public enum Surface: String, Sendable {
         case app, widget, intent, systemExtension = "extension"
 
         static func detect(isExtension: Bool, extensionPoint: String?) -> Self {
@@ -29,20 +29,20 @@ nonisolated struct RequestClientMetadata: Equatable, Sendable {
         }
     }
 
-    static let headerName = "X-Persona-Client"
-    static let clientProtocolHeader = "X-Persona-Client-Protocol"
-    static let minHubProtocolHeader = "X-Persona-Min-Hub-Protocol"
-    static let appBuildHeader = "X-Persona-App-Build"
+    public static let headerName = "X-Persona-Client"
+    public static let clientProtocolHeader = "X-Persona-Client-Protocol"
+    public static let minHubProtocolHeader = "X-Persona-Min-Hub-Protocol"
+    public static let appBuildHeader = "X-Persona-App-Build"
     /// The protocol level this client implements.
-    static let clientProtocol = 3
+    public static let clientProtocol = 3
     /// The oldest Hub protocol this client works with (kept at 1 for N-1 Hub compatibility).
-    static let minHubProtocol = 1
-    static let current = RequestClientMetadata()
-    let value: String
+    public static let minHubProtocol = 1
+    public static let current = RequestClientMetadata()
+    public let value: String
     let clientProtocol: Int
     let minHubProtocol: Int
-    let appBuild: Int?
-    var headers: [String: String] {
+    public let appBuild: Int?
+    public var headers: [String: String] {
         var out = [
             Self.headerName: value,
             Self.clientProtocolHeader: String(clientProtocol),
@@ -55,11 +55,11 @@ nonisolated struct RequestClientMetadata: Equatable, Sendable {
     }
     /// The header's two halves ("ios-app", "1.2.3+4"), as the hub reads them: what `client_hello` says, so that the hub
     /// can match this app's requests to the connection that declared a capability (docs/protocol/protocol.md "MCP elicitation").
-    var platform: String { String(value.prefix { $0 != "/" }) }
-    var version: String { value.firstIndex(of: "/").map { String(value[value.index(after: $0)...]) } ?? "" }
+    public var platform: String { String(value.prefix { $0 != "/" }) }
+    public var version: String { value.firstIndex(of: "/").map { String(value[value.index(after: $0)...]) } ?? "" }
 
-    init(platform: Platform = .current, surface: Surface? = nil, version: String? = nil, appBuild: Int? = nil,
-         clientProtocol: Int = Self.clientProtocol, minHubProtocol: Int = Self.minHubProtocol) {
+    public init(platform: Platform = .current, surface: Surface? = nil, version: String? = nil, appBuild: Int? = nil,
+                clientProtocol: Int = Self.clientProtocol, minHubProtocol: Int = Self.minHubProtocol) {
         let bundle = Bundle.main
         let extensions = bundle.object(forInfoDictionaryKey: "NSExtension") as? [String: Any]
         let detected = Surface.detect(isExtension: extensions != nil || bundle.bundleURL.pathExtension == "appex",
@@ -80,7 +80,7 @@ nonisolated struct RequestClientMetadata: Equatable, Sendable {
         self.appBuild = resolvedBuild.flatMap { $0 > 0 ? $0 : nil }
     }
 
-    func apply(to request: inout URLRequest) {
+    public func apply(to request: inout URLRequest) {
         for (name, value) in headers {
             request.setValue(value, forHTTPHeaderField: name)
         }
@@ -96,12 +96,12 @@ nonisolated struct RequestClientMetadata: Equatable, Sendable {
         }
     }
 
-    static let traceparentHeader = "traceparent"
+    public static let traceparentHeader = "traceparent"
 
     /// The W3C `traceparent` of the trace the app is in, when it is in one (`SDKTelemetry`, #35649): a request to the
     /// hub continues it (docs/server/server.md "Operations", its Trace context). Set while the Sentry SDK runs; nil otherwise, in the
     /// extensions and on the watch.
-    static var traceparent: (@Sendable () -> String?)? {
+    public static var traceparent: (@Sendable () -> String?)? {
         get { traceparentSource.withLock { $0.read } }
         set { traceparentSource.withLock { $0.read = newValue } }
     }

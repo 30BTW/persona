@@ -1,6 +1,6 @@
 #!/bin/bash
 # The one line scripts/app/sim.sh prints after it generates a lean development build (#10713, docs/operations/testing.md
-# "Development builds") when this branch changes what that build leaves out: apple/Shared/ and the PersonaWire package,
+# "Development builds") when this branch changes what that build leaves out: apple/Shared/ and its shared packages,
 # which the watch app also compiles for watchOS 10 and the share extension as an app extension, the watch app and its
 # widgets, or the share extension. No hosted CI runs on a PR, so a watchOS-only API or an extension-unsafe call would
 # otherwise surface first on main. Compares the worktree, uncommitted and new files included, with its merge base with
@@ -9,7 +9,7 @@
 cd "$(dirname "$0")/../.." || exit 0
 WATCH=(apple/PersonaWatch apple/PersonaWatchWidgets)
 # Every package the watch app and the share extension depend on is here too (apple/project.yml; #11250).
-WATCH_AND_SHARE=(apple/Shared apple/PersonaShare apple/Packages/PersonaWire)
+WATCH_AND_SHARE=(apple/Shared apple/PersonaShare apple/Packages/PersonaWire apple/Packages/PersonaClientInfo)
 base=$(git merge-base HEAD origin/main 2>/dev/null) || exit 0
 changed=$({
   git diff --name-only "$base" -- "${WATCH[@]}" "${WATCH_AND_SHARE[@]}" &&

@@ -2,22 +2,19 @@ import Foundation
 import Testing
 import UIKit
 @testable import Persona
+import PersonaClientInfo
 
 /// The app's version as phone_device_info and client_hello report it (#3672).
 @MainActor
 struct AppVersionTests {
-    @Test func readsTheBundleVersionAndBuild() {
-        let app = AppVersion(info: ["CFBundleShortVersionString": "1.4.0", "CFBundleVersion": "52"])
-        #expect(app.version == "1.4.0" && app.build == "52")
-        #expect(app.channel == "debug") // tests run a Debug build
-        let none = AppVersion(info: [:])
-        #expect(none.version.isEmpty && none.build.isEmpty)
-    }
-
     /// The hub splits the hello's version at "+" into the version and the build: the same text the header carries.
     @Test func theHelloVersionIsTheVersionThenTheBuild() {
         let info = Bundle.main.infoDictionary ?? [:]
-        let app = AppVersion(info: info)
+        let app = AppVersion.current
+        #expect(app.version == (info["CFBundleShortVersionString"] as? String))
+        #expect(app.build == (info["CFBundleVersion"] as? String))
+        #expect(app.channel == "debug") // Hosted tests run the app and the package in Debug.
+        #expect(RequestClientMetadata.current.platform == "ios-app")
         #expect(RequestClientMetadata.current.version == (app.build.isEmpty ? app.version : app.version + "+" + app.build))
     }
 

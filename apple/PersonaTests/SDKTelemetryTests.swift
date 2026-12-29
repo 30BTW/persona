@@ -2,6 +2,7 @@ import Foundation
 import os
 import Testing
 @testable import Persona
+import PersonaClientInfo
 import PersonaWire
 
 /// The address of a local of a function that is never inlined: how far down the stack the caller is (#12624).
@@ -732,6 +733,11 @@ struct SDKTelemetryTests {
         var apiReq = URLRequest(url: URL(string: "https://hub.invalid/api/v1/health")!)
         metadata.apply(to: &apiReq)
         #expect(apiReq.value(forHTTPHeaderField: RequestClientMetadata.traceparentHeader) == generated)
+
+        // The host and its test bundle must see the same installed provider across the package boundary.
+        var hostReq = URLRequest(url: ServerConfig.demo.url)
+        ServerConfig.demo.authorize(&hostReq)
+        #expect(hostReq.value(forHTTPHeaderField: RequestClientMetadata.traceparentHeader) == generated)
 
         var presetReq = URLRequest(url: URL(string: "https://hub.invalid/api/v1/sessions")!)
         let custom = "00-11111111111111111111111111111111-2222222222222222-01"

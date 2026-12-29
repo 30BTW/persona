@@ -1,4 +1,5 @@
 import Foundation
+import PersonaClientInfo
 import PersonaWire
 
 nonisolated struct ExtensionSurfaceProjection: Sendable {

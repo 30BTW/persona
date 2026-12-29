@@ -1422,7 +1422,7 @@ already holds that lock outside its timeout.
 (`scripts/ci/apple.sh`), release (`scripts/release/release.sh`) or the UI tests (`scripts/app/ui-test.sh`):
 
 - **No watch app or share extension.** It generates the project with `PERSONA_LEAN_DEV_BUILD=YES`, so
-  `apple/lean-dev-build.yml` takes the watch app (with its widgets and the watchOS `PersonaWire`) and the share extension
+  `apple/lean-dev-build.yml` takes the watch app (with its widgets and watchOS packages) and the share extension
   out of the iPhone app's dependencies, which `apple/watch-and-share.yml` adds; `Shared/` is then compiled for the iPhone
   app and its other extensions only. The app needs neither: WatchConnectivity finds no watch app, and Share › Persona is
   not offered. `--with-watch` builds and embeds both, for anything on the watch or in the share sheet
@@ -1449,13 +1449,13 @@ already holds that lock outside its timeout.
   their SDK, signing, graph and testability settings differ. `scripts/test/test_apple_offline_project.py` checks both
   profiles and generates and inspects the full project when `xcodegen` is installed; the ordinary project still
   embeds all four targets.
-- **A lean build says when it skipped what the branch changed.** The watch app compiles all of `apple/Shared/` and the
-  `PersonaWire` package (`apple/Packages/PersonaWire/`) for watchOS 10, the share extension compiles them as an app
-  extension, and no hosted CI runs on a PR, so with lean builds alone a change that breaks either would first fail on
-  `main`. When the branch, against its merge base with `origin/main` and with uncommitted and new files counted, changes
-  `apple/Shared/`, `apple/Packages/PersonaWire/`, `apple/PersonaWatch/`, `apple/PersonaWatchWidgets/` or
-  `apple/PersonaShare/`, `sim.sh` prints one line naming the check (`scripts/app/lean-build-note.sh`):
-  `./scripts/app/sim.sh --with-watch` when `Shared/`, `PersonaWire` or the share extension changed (the extension has
+- **A lean build says when it skipped what the branch changed.** The watch app compiles `apple/Shared/`, `PersonaWire`
+  and `PersonaClientInfo` for watchOS 10. The share extension builds them as an app extension. A lean build alone
+  cannot catch an unavailable watch API or an extension-unsafe call. When the branch, against its merge base with
+  `origin/main` and with uncommitted and new files counted, changes `apple/Shared/`, `apple/Packages/PersonaWire/`,
+  `apple/Packages/PersonaClientInfo/`, `apple/PersonaWatch/`, `apple/PersonaWatchWidgets/` or `apple/PersonaShare/`,
+  `sim.sh` prints one line naming the check (`scripts/app/lean-build-note.sh`):
+  `./scripts/app/sim.sh --with-watch` when `Shared/`, either shared package or the share extension changed (the extension has
   no scheme of its own), and for the watch alone the cheaper build of its scheme, which works on the lean project too,
   with the config's Xcode and in an `xcode` slot as `sim.sh` builds:
   `(eval "$(python3 scripts/persona_config.py env)" && python3 scripts/heavy_slot.py run --kind xcode -- python3 scripts/app/xcode_cache.py xcodebuild -project apple/Persona.xcodeproj -scheme PersonaWatch -destination 'generic/platform=watchOS Simulator' -derivedDataPath build/DerivedData build)`.

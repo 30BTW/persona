@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Observation
+import PersonaClientInfo
 import PersonaWire
 
 /// A loopback listener that carries every connection made to it through a SOCKS5 proxy to the hub
