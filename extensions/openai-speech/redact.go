@@ -25,6 +25,7 @@ var secretQueryParams = map[string]struct{}{
 	"api_key": {}, "api-key": {}, "apikey": {},
 	"secret": {}, "signature": {}, "x-api-key": {}, "x-api-access-key": {},
 	"password": {}, "passwd": {}, "refresh_token": {}, "client_secret": {},
+	"authorization": {}, "proxy-authorization": {},
 }
 
 // asciiFoldByte lowercases only ASCII A-Z bytes. Multi-byte runes are never
@@ -65,19 +66,65 @@ func isAuthorityHardTerminator(b byte) bool {
 	}
 }
 
+func isURLSchemeByte(b byte) bool {
+	return isASCIILetter(b) || (b >= '0' && b <= '9') || b == '+' || b == '-' || b == '.'
+}
+
+func hasLaterAtInAuthority(text string, pos int) bool {
+	for k := pos; k < len(text); k++ {
+		c := text[k]
+		if isAuthorityHardTerminator(c) {
+			return false
+		}
+		if c == ':' && k+2 < len(text) && text[k+1] == '/' && text[k+2] == '/' {
+			return false
+		}
+		if c == '@' {
+			return true
+		}
+	}
+	return false
+}
+
 // authorityEnd returns the index just past the authority starting at start.
-func authorityEnd(text string, start int) int {
+// wrappedParen / wrappedBracket report whether the URL scheme is immediately
+// preceded by '(' or '[' so closing wrapper punctuation ends the authority,
+// while ')' or ']' inside a password that also contains '@' stays redacted.
+func authorityEnd(text string, start int, wrappedParen, wrappedBracket bool) int {
 	end := start
 	seenAt := false
+	inIPv6 := false
 	for end < len(text) {
 		c := text[end]
 		if c == '@' {
 			seenAt = true
+			inIPv6 = false
 			end++
 			continue
 		}
-		if (c == ')' || c == ']') && seenAt {
-			return end
+		if c == '[' && seenAt {
+			inIPv6 = true
+			end++
+			continue
+		}
+		if c == ']' && seenAt {
+			if inIPv6 {
+				inIPv6 = false
+				end++
+				continue
+			}
+			if wrappedBracket || !hasLaterAtInAuthority(text, end+1) {
+				return end
+			}
+			end++
+			continue
+		}
+		if c == ')' && seenAt {
+			if wrappedParen || !hasLaterAtInAuthority(text, end+1) {
+				return end
+			}
+			end++
+			continue
 		}
 		if isAuthorityHardTerminator(c) {
 			return end
@@ -89,7 +136,7 @@ func authorityEnd(text string, start int) int {
 
 // redactURLUserInfo replaces every userinfo span (user:password@) inside a URL
 // authority while keeping the host and port. It scans original bytes and uses
-// the last '@' so a password containing '@' or ')' stays hidden.
+// the last '@' so a password containing '@', ')' or ']' stays hidden.
 func redactURLUserInfo(text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
@@ -99,8 +146,16 @@ func redactURLUserInfo(text string) string {
 			b.WriteString(text[i:])
 			break
 		}
-		authStart := i + rel + 3
-		authEnd := authorityEnd(text, authStart)
+		schemeEnd := i + rel
+		urlStart := schemeEnd
+		for urlStart > i && isURLSchemeByte(text[urlStart-1]) {
+			urlStart--
+		}
+		wrappedParen := urlStart > i && text[urlStart-1] == '('
+		wrappedBracket := urlStart > i && text[urlStart-1] == '['
+
+		authStart := schemeEnd + 3
+		authEnd := authorityEnd(text, authStart, wrappedParen, wrappedBracket)
 		authority := text[authStart:authEnd]
 		if at := strings.LastIndexByte(authority, '@'); at >= 0 {
 			b.WriteString(text[i:authStart])
@@ -144,21 +199,42 @@ func isQueryStop(b byte) bool {
 	}
 }
 
+// querySepLen returns the byte length of a URL query separator starting at i:
+// '?', '&', HTML-escaped "&amp;", or JSON-escaped "\u0026".
+func querySepLen(text string, i int) int {
+	switch text[i] {
+	case '?':
+		return 1
+	case '&':
+		if asciiWordAt(text, i, "&amp;") {
+			return 5
+		}
+		return 1
+	case '\\':
+		if asciiWordAt(text, i, `\u0026`) {
+			return 6
+		}
+		return 0
+	default:
+		return 0
+	}
+}
+
 // redactQuerySecrets hides credential values in URL query strings.
 func redactQuerySecrets(text string) string {
 	var b strings.Builder
 	b.Grow(len(text))
 	for i := 0; i < len(text); {
-		c := text[i]
-		if c != '?' && c != '&' {
-			b.WriteByte(c)
+		sepLen := querySepLen(text, i)
+		if sepLen == 0 {
+			b.WriteByte(text[i])
 			i++
 			continue
 		}
-		b.WriteByte(c)
-		i++
+		b.WriteString(text[i : i+sepLen])
+		i += sepLen
 		start := i
-		for i < len(text) && text[i] != '&' && text[i] != '?' && text[i] != '=' && !isQueryStop(text[i]) {
+		for i < len(text) && querySepLen(text, i) == 0 && text[i] != '=' && !isQueryStop(text[i]) {
 			i++
 		}
 		if i < len(text) && text[i] == '=' {
@@ -181,7 +257,7 @@ func redactQuerySecrets(text string) string {
 				b.WriteByte('=')
 				b.WriteString("[REDACTED]")
 				if end < len(text) {
-					if text[end] == '&' {
+					if querySepLen(text, end) > 0 {
 						continue
 					}
 					b.WriteByte(text[end])
@@ -406,14 +482,15 @@ func redactHeaderValue(text, keyword string) string {
 					k++
 				}
 			}
-			if k < len(text) && text[k] == ':' {
+			isAuthHeader := keyword == "authorization" || keyword == "proxy-authorization"
+			if k < len(text) && (text[k] == ':' || (isAuthHeader && text[k] == '=')) {
 				k++
 				for k < len(text) && (text[k] == ' ' || text[k] == '\t') {
 					k++
 				}
 				secretStart := k
 				multiToken := false
-				if keyword == "authorization" || keyword == "proxy-authorization" {
+				if isAuthHeader {
 					schemeEnd := k
 					for schemeEnd < len(text) && isSchemeByte(text[schemeEnd]) {
 						schemeEnd++

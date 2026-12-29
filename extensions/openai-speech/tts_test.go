@@ -6,7 +6,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -527,4 +530,172 @@ func TestSpeakAndProbeRejectUnsupportedOrMalformedWAV(t *testing.T) {
 			t.Fatalf("extensible speak got (%d, rate=%q, body=%x), want (200, 22050, %x)", rec.Code, rec.Header().Get(headerAudioRate), rec.Body.Bytes(), rawPCM)
 		}
 	})
+}
+
+func TestSpeakAndProbeRejectMalformedRIFFWAVEWithoutWAVContentType(t *testing.T) {
+	rawPCM := []byte{1, 2, 3, 4, 5, 6, 7, 8}
+	truncatedWAV := encodeWAV(rawPCM)[:24]
+
+	// Build a RIFF/WAVE header whose JUNK chunk crosses maxWAVHeaderBytes (64 KiB).
+	junkSize := maxWAVHeaderBytes - 12 - 8 - 4
+	var oversizedWAV bytes.Buffer
+	oversizedWAV.WriteString("RIFF")
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint32(maxWAVHeaderBytes+128))
+	oversizedWAV.WriteString("WAVE")
+	oversizedWAV.WriteString("JUNK")
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint32(junkSize))
+	oversizedWAV.Write(make([]byte, junkSize))
+	oversizedWAV.WriteString("fmt ")
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint32(16))
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint16(1))
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint32(16000))
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint32(32000))
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint16(2))
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint16(16))
+	oversizedWAV.WriteString("data")
+	_ = binary.Write(&oversizedWAV, binary.LittleEndian, uint32(len(rawPCM)))
+	oversizedWAV.Write(rawPCM)
+
+	for _, tc := range []struct {
+		name        string
+		contentType string
+		body        []byte
+	}{
+		{"truncated wav octet-stream", "application/octet-stream", truncatedWAV},
+		{"truncated wav audio-pcm", "audio/pcm", truncatedWAV},
+		{"oversized wav header octet-stream", "application/octet-stream", oversizedWAV.Bytes()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if tc.contentType != "" {
+					w.Header().Set("Content-Type", tc.contentType)
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(tc.body)
+			}))
+			defer srv.Close()
+
+			called := false
+			err := synthesize(t.Context(), srv.Client(), srv.URL+"/v1/audio/speech", "", "tts-1", "alloy", "Hi", nil, 24000, func(_ int, _ []byte) error {
+				called = true
+				return nil
+			})
+			if err == nil || kindOf(err) != failFailed {
+				t.Fatalf("synthesize err=%v, want failFailed", err)
+			}
+			if called {
+				t.Fatal("onPCM must not be called for malformed RIFF/WAVE payload")
+			}
+
+			form := settingsForm{TTSURL: srv.URL + "/v1/audio/speech"}
+			checkPl := newPlugin(settingsForm{}, "", "en", nil)
+			if res := checkPl.checkSettings(t.Context(), form, "", srv.Client()); res.Ok {
+				t.Fatalf("checkSettings falsely passed for %s: %+v", tc.name, res)
+			}
+		})
+	}
+}
+
+func TestSpeakFirstChunkExceedingCapReturnsJSONErrorWithoutPCMHeader(t *testing.T) {
+	old := speakAudioCapSeconds
+	speakAudioCapSeconds = 0.05 // 2400 bytes at 24 kHz (< 8192-byte read buffer)
+	t.Cleanup(func() { speakAudioCapSeconds = old })
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "audio/pcm")
+		_, _ = w.Write(bytes.Repeat([]byte{1, 2}, 4096)) // 8192 bytes in first chunk
+	}))
+	defer srv.Close()
+
+	pl := newPlugin(settingsForm{TTSURL: srv.URL + "/v1/audio/speech"}, "", "en", nil)
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/speech/openai/speak", bytes.NewBufferString(`{"text":"hi"}`))
+	pl.Handler().ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status=%d ct=%q body=%q, want 502 JSON error", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
+	}
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("Content-Type=%q, want application/json", rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestRapidStreamingWAVAndPCMBoundaryProperty(t *testing.T) {
+	var validPCMCount, validExtCount, truncatedRejects, rawPCMCount int
+	rapid.Check(t, func(rt *rapid.T) {
+		kind := rapid.IntRange(0, 3).Draw(rt, "kind")
+		nSamples := rapid.IntRange(4, 128).Draw(rt, "samples")
+		rawPCM := make([]byte, nSamples*2)
+		for i := range rawPCM {
+			rawPCM[i] = byte((i*37 + 13) & 0xff)
+		}
+		if len(rawPCM) >= 4 && string(rawPCM[:4]) == "RIFF" {
+			rawPCM[0] ^= 0xff
+		}
+		step := rapid.IntRange(1, 64).Draw(rt, "step")
+
+		var payload []byte
+		var wantRate int
+		var wantErr bool
+		switch kind {
+		case 0:
+			payload = encodeWAV(rawPCM)
+			wantRate = sampleRate
+			validPCMCount++
+		case 1:
+			payload = buildExtensibleTestWAV(1, 22050, 16, 16, ksDataFormatSubtypePCM, rawPCM)
+			wantRate = 22050
+			validExtCount++
+		case 2:
+			cutAt := rapid.IntRange(12, 36).Draw(rt, "cut")
+			payload = encodeWAV(rawPCM)[:cutAt]
+			wantErr = true
+			truncatedRejects++
+		default:
+			payload = rawPCM
+			wantRate = 24000
+			rawPCMCount++
+		}
+
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			flusher, _ := w.(http.Flusher)
+			for off := 0; off < len(payload); off += step {
+				end := min(off+step, len(payload))
+				_, _ = w.Write(payload[off:end])
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+		}))
+		defer srv.Close()
+
+		var got bytes.Buffer
+		gotRate := 0
+		err := synthesize(t.Context(), srv.Client(), srv.URL, "", "tts-1", "alloy", "Hi", nil, 24000, func(rate int, pcm []byte) error {
+			gotRate = rate
+			got.Write(pcm)
+			return nil
+		})
+		if wantErr {
+			if err == nil {
+				rt.Fatalf("kind=%d step=%d: expected error for truncated RIFF/WAVE, got nil (%d bytes)", kind, step, got.Len())
+			}
+			if got.Len() != 0 {
+				rt.Fatalf("kind=%d step=%d: emitted %d PCM bytes on truncated RIFF/WAVE", kind, step, got.Len())
+			}
+			return
+		}
+		if err != nil {
+			rt.Fatalf("kind=%d step=%d: unexpected error: %v", kind, step, err)
+		}
+		if gotRate != wantRate || !bytes.Equal(got.Bytes(), rawPCM) {
+			rt.Fatalf("kind=%d step=%d: got rate=%d len=%d, want rate=%d len=%d", kind, step, gotRate, got.Len(), wantRate, len(rawPCM))
+		}
+	})
+	if validPCMCount == 0 || validExtCount == 0 || truncatedRejects == 0 || rawPCMCount == 0 {
+		t.Fatalf("anti-vacuity check failed: pcm=%d ext=%d trunc=%d raw=%d",
+			validPCMCount, validExtCount, truncatedRejects, rawPCMCount)
+	}
 }

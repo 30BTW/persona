@@ -155,10 +155,18 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 	began := time.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), speakMost)
 	defer cancel()
+	if cfg.lifeCtx != nil {
+		stop := context.AfterFunc(cfg.lifeCtx, cancel)
+		defer stop()
+	}
 
 	sentBytes, first := int64(0), time.Duration(0)
 	actualRate := cfg.form.ttsSampleRate()
 	err = synthesize(ctx, cfg.client, endpoint, cfg.key, cfg.form.ttsModel(), voice, text, req.Speed, cfg.form.ttsSampleRate(), func(rate int, pcm []byte) error {
+		limit := int64(speakAudioCapSeconds * float64(rate) * 2)
+		if sentBytes+int64(len(pcm)) > limit {
+			return errAudioLimit
+		}
 		if sentBytes == 0 {
 			first = time.Since(began)
 			actualRate = rate
@@ -168,10 +176,6 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 			h.Set("Cache-Control", "no-store")
 			w.WriteHeader(http.StatusOK)
 		}
-		limit := int64(speakAudioCapSeconds * float64(rate) * 2)
-		if sentBytes+int64(len(pcm)) > limit {
-			return errAudioLimit
-		}
 		if _, err := w.Write(pcm); err != nil {
 			return errHungUp
 		}
@@ -180,23 +184,24 @@ func (pl *Plugin) serveSpeak(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 
+	shuttingDown := cfg.lifeCtx != nil && cfg.lifeCtx.Err() != nil
 	outcome := "done"
 	switch {
-	case errors.Is(err, errHungUp), err != nil && r.Context().Err() != nil:
+	case errors.Is(err, errHungUp), err != nil && (r.Context().Err() != nil || shuttingDown):
 		outcome = "the app hung up"
 	case err != nil && sentBytes > 0:
 		outcome = "cut off: " + kindOf(err)
-		pl.recordIfCurrent(print, serviceTTS, err, 0, sourceUse)
+		pl.recordIfCurrent(cfg.gen, print, serviceTTS, err, 0, sourceUse)
 	case err != nil:
 		status, code := speakStatus(err)
 		outcome = fmt.Sprintf("failed, %d %s", status, code)
-		pl.recordIfCurrent(print, serviceTTS, err, 0, sourceUse)
+		pl.recordIfCurrent(cfg.gen, print, serviceTTS, err, 0, sourceUse)
 		speakError(w, status, code, "speech server did not read it: "+kindOf(err))
 	case sentBytes == 0:
 		outcome = "done (quiet)"
 		speakError(w, http.StatusGatewayTimeout, "no_audio", "speech server sent no audio")
 	default:
-		pl.recordIfCurrent(print, serviceTTS, nil, first, sourceUse)
+		pl.recordIfCurrent(cfg.gen, print, serviceTTS, nil, first, sourceUse)
 	}
 	pl.logf("speak %d: voice %s, %d characters: %s; %d bytes at %d Hz in %v (first audio %v)%s",
 		id, voice, n, outcome, sentBytes, actualRate, since(began), first.Round(time.Millisecond), errNote(err))

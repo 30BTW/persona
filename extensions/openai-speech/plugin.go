@@ -289,52 +289,62 @@ func resolveTTSURL(ttsRaw, sttRaw string) (endpoint string, explicit bool, err e
 
 // Plugin is one run of the extension with fixed settings and optional API key.
 type Plugin struct {
-	initMu sync.Mutex // serializes initialization generations and board commits
-	cfgMu  sync.RWMutex
-	form   settingsForm
-	key    string
-	lang   string
-	gen    uint64
-	logger *log.Logger
-	client *http.Client
-	active map[string][]string
-	board  board
-	jobs   atomic.Int64
-	speaks atomic.Int64
-	tests  atomic.Int64
+	initMu  sync.Mutex // serializes initialization generations and board commits
+	cfgMu   sync.RWMutex
+	form    settingsForm
+	key     string
+	lang    string
+	gen     uint64
+	lifeCtx context.Context
+	logger  *log.Logger
+	client  *http.Client
+	active  map[string][]string
+	board   board
+	jobs    atomic.Int64
+	speaks  atomic.Int64
+	tests   atomic.Int64
 }
 
 // pluginConfig is the consistent view of one generation of runtime settings.
 // Every request reads it once so a re-initialization cannot mix old and new
 // fields or credentials within a single call.
 type pluginConfig struct {
-	form   settingsForm
-	key    string
-	lang   string
-	gen    uint64
-	active map[string][]string
-	client *http.Client
+	form    settingsForm
+	key     string
+	lang    string
+	gen     uint64
+	lifeCtx context.Context
+	active  map[string][]string
+	client  *http.Client
 }
 
 func (pl *Plugin) snapshot() pluginConfig {
 	pl.cfgMu.RLock()
 	defer pl.cfgMu.RUnlock()
 	return pluginConfig{
-		form:   pl.form,
-		key:    pl.key,
-		lang:   pl.lang,
-		gen:    pl.gen,
-		active: pl.active,
-		client: pl.client,
+		form:    pl.form,
+		key:     pl.key,
+		lang:    pl.lang,
+		gen:     pl.gen,
+		lifeCtx: pl.lifeCtx,
+		active:  pl.active,
+		client:  pl.client,
 	}
 }
 
 // recordIfCurrent serializes an in-flight outcome with initialization
 // generations: a result from an earlier generation is dropped once a newer
-// initialization has installed its settings and status board.
-func (pl *Plugin) recordIfCurrent(print, service string, err error, latency time.Duration, source string) {
+// initialization has installed its settings and status board, even if a later
+// generation reuses the same fingerprint.
+func (pl *Plugin) recordIfCurrent(gen uint64, print, service string, err error, latency time.Duration, source string) {
 	pl.initMu.Lock()
 	defer pl.initMu.Unlock()
+	pl.cfgMu.RLock()
+	curGen := pl.gen
+	pl.cfgMu.RUnlock()
+	if curGen != gen {
+		return
+	}
 	pl.board.recordIfCurrent(print, service, err, latency, source)
 }
 
@@ -385,12 +395,13 @@ func newPlugin(form settingsForm, key string, lang string, logger *log.Logger) *
 	}
 	key = strings.TrimSpace(key)
 	return &Plugin{
-		form:   form,
-		key:    key,
-		lang:   language(lang, "en"),
-		logger: logger,
-		client: newAPIClient(),
-		board:  board{print: fingerprint(key, form)},
+		form:    form,
+		key:     key,
+		lang:    language(lang, "en"),
+		lifeCtx: context.Background(),
+		logger:  logger,
+		client:  newAPIClient(),
+		board:   board{print: fingerprint(key, form)},
 	}
 }
 
@@ -454,8 +465,8 @@ func Program() ext.Program {
 	pl := newPlugin(settingsForm{}, "", "en", log.New(io.Discard, "", 0))
 	return ext.Program{
 		ID: ExtensionID, Version: version, Manifest: manifest,
-		Init: func(_ context.Context, init *ext.Init, _ *ext.Hub) (map[string]any, error) {
-			if err := pl.initialize(init); err != nil {
+		Init: func(ctx context.Context, init *ext.Init, _ *ext.Hub) (map[string]any, error) {
+			if err := pl.initializeWithContext(ctx, init); err != nil {
 				return nil, err
 			}
 			return nil, nil
@@ -472,6 +483,10 @@ func Program() ext.Program {
 // dereferenced: the locale and parameters arrive on the value Init embeds, so a
 // typed-nil *ext.Hub cannot panic here.
 func (pl *Plugin) initialize(init *ext.Init) error {
+	return pl.initializeWithContext(nil, init)
+}
+
+func (pl *Plugin) initializeWithContext(ctx context.Context, init *ext.Init) error {
 	pl.initMu.Lock()
 	defer pl.initMu.Unlock()
 	if init == nil {
@@ -507,6 +522,9 @@ func (pl *Plugin) initialize(init *ext.Init) error {
 	pl.form = form
 	pl.key = key
 	pl.lang = lang
+	if ctx != nil {
+		pl.lifeCtx = ctx
+	}
 	pl.active = init.InitializeParams.Active
 	pl.client = newAPIClient()
 	pl.gen++

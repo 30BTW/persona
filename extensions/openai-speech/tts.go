@@ -54,7 +54,7 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := readErrorMessage(resp.Body)
+		msg := readErrorMessageWithKey(resp.Body, key)
 		return &failure{
 			service: serviceTTS,
 			kind:    classifyHTTP(resp.StatusCode, msg),
@@ -62,7 +62,7 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 			msg:     msg,
 		}
 	}
-	expectWAV, err := checkTTSContentType(resp)
+	expectWAV, err := checkTTSContentType(resp, key)
 	if err != nil {
 		return err
 	}
@@ -89,7 +89,8 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 				msg:     "unsupported WAV audio format (expected mono 16-bit PCM)",
 			}
 		default:
-			if expectWAV {
+			hasRIFFWAVE := len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WAVE"
+			if expectWAV || hasRIFFWAVE {
 				return nil, &failure{
 					service: serviceTTS,
 					kind:    failFailed,
@@ -170,7 +171,7 @@ func synthesize(ctx context.Context, client *http.Client, endpoint, key, model, 
 	}
 }
 
-func checkTTSContentType(resp *http.Response) (bool, error) {
+func checkTTSContentType(resp *http.Response, key string) (bool, error) {
 	raw := strings.TrimSpace(resp.Header.Get("Content-Type"))
 	if raw == "" {
 		return false, nil
@@ -189,7 +190,7 @@ func checkTTSContentType(resp *http.Response) (bool, error) {
 	if strings.HasPrefix(mediaType, "text/") ||
 		mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") ||
 		mediaType == "application/xml" || strings.HasSuffix(mediaType, "+xml") {
-		msg := readErrorMessage(resp.Body)
+		msg := readErrorMessageWithKey(resp.Body, key)
 		kind := classifyHTTP(resp.StatusCode, msg)
 		if msg == "" {
 			msg = fmt.Sprintf("unexpected content-type %q", mediaType)
