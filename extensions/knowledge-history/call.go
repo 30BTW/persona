@@ -46,6 +46,7 @@ func (d *historyDriver) gate(ctx context.Context) (retErr error) {
 	d.cursorBatchLimit = cursorBatchLimit(src)
 	d.runLast = normalizeRunLast(src.RunLast)
 	d.deferChats = normalizeChatList(src.DeferChats)
+	d.sourceCfg = src
 	// Refresh thresholds and page sizes. Keep the active profile, rest, watch window and samples.
 	if pc := d.remotePacer; pc != nil {
 		defaults := historyProfile(pc.pace.Profile)
@@ -353,6 +354,7 @@ func (d *historyDriver) paced(ctx context.Context, pc *historyPacer, image bool)
 			break
 		}
 	}
+	d.syncSlowPending()
 	level := d.pressureCtrl().level
 	if !pc.ready && pc.nextCall.IsZero() {
 		pc.armNextCall(d.now())

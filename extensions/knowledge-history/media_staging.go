@@ -87,7 +87,7 @@ func loadMediaStaging(data, source, chat, ref string) (history.Media, bool) {
 		return history.Media{}, false
 	}
 	defer f.Close()
-	if finfo, err := f.Stat(); err != nil || !finfo.Mode().IsRegular() || finfo.Size() <= 0 || finfo.Size() > maxMediaStagingFileBytes {
+	if finfo, err := f.Stat(); err != nil || !os.SameFile(info, finfo) || !finfo.Mode().IsRegular() || finfo.Size() <= 0 || finfo.Size() > maxMediaStagingFileBytes {
 		return history.Media{}, false
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxMediaStagingFileBytes+1))

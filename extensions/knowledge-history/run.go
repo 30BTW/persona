@@ -102,8 +102,12 @@ func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *hi
 
 var errCheckpointOwner = errors.New("history: checkpoint belongs to another conversation")
 
+func matchesCheckpointFor(connector string, st history.HistoryState, chat planChat) bool {
+	return st.Source == chat.FiledAs && (st.Connector == "" || connector == "" || st.Connector == connector) && (st.SourceID == "" || string(st.SourceID) == chat.ID)
+}
+
 func (d *historyDriver) matchesCheckpoint(st history.HistoryState, chat planChat) bool {
-	return st.Source == chat.FiledAs && (st.Connector == "" || st.Connector == d.source) && (st.SourceID == "" || string(st.SourceID) == chat.ID)
+	return matchesCheckpointFor(d.source, st, chat)
 }
 
 // loadState is the chat's state for what it reads now: a new one when there is none, or when the selection reads more
@@ -289,6 +293,11 @@ func (d *historyDriver) pagePlan(ctx context.Context, w historyWork) (time.Time,
 		// Let the normal gate persist and report any widening.
 		if err := d.gate(ctx); err != nil {
 			return time.Time{}, err
+		}
+		// A still-approved plan that narrowed this chat out of reading is a per-chat
+		// reschedule, not a source-wide approval loss.
+		if _, need, ok := d.chatNeed(ctx, w.chat.ID); !ok || !need.Read {
+			return time.Time{}, errPageRescheduled
 		}
 		return time.Time{}, gateRefusal("not_approved")
 	}
@@ -510,6 +519,9 @@ func (d *historyDriver) outcome(ctx context.Context, e Assets, w historyWork, st
 			}
 			c = Call{} // the original call's stop/rest has already been honored
 			if err := unreadable(); err != nil {
+				if errors.Is(err, errPageRescheduled) {
+					return true, false, nil
+				}
 				return true, false, err
 			}
 		}
@@ -563,6 +575,7 @@ func (d *historyDriver) write(ctx context.Context, e Assets, w historyWork, msgs
 	}
 	var opt history.KBHistoryWindow
 	writeOK := false
+	purgeStaging := false
 	if d.mediaEnabled() {
 		// The staging key must use the chat's filing source, the same identity the download closure stores and
 		// loads under (w.chat.FiledAs can differ from the connector's d.source for a chat filed under one of the
@@ -573,10 +586,10 @@ func (d *historyDriver) write(ctx context.Context, e Assets, w historyWork, msgs
 		}
 		page := newMediaStagingPage(d.data, filing, w.chat.ID)
 		opt.Download = d.download(ctx, w, page)
-		// The page's day files are merged only when WriteHistory returns nil; an aborted download returns
-		// ErrDownloadAborted and keeps the staging entries for the resume.
+		// The page's day files are merged only when WriteHistory returns nil; an aborted download keeps staging
+		// entries for resume unless consent/media was revoked or narrowed, in which case staged bytes are purged.
 		defer func() {
-			if writeOK {
+			if writeOK || purgeStaging {
 				page.commit()
 			}
 		}()
@@ -589,12 +602,27 @@ func (d *historyDriver) write(ctx context.Context, e Assets, w historyWork, msgs
 	}
 	added, err := e.WriteHistory(ctx, d.read(w), msgs, opt)
 	writeOK = err == nil
-	if errors.Is(err, history.ErrHistoryNotApproved) || errors.Is(err, errPageRescheduled) {
+	if errors.Is(err, errPageRescheduled) {
+		purgeStaging = true
 		d.halted = nil
-		return 0, halt(false, "not_approved")
+		return 0, errPageRescheduled
+	}
+	if errors.Is(err, history.ErrHistoryNotApproved) {
+		purgeStaging = true
+		d.halted = nil
+		if gerr := d.gate(ctx); gerr != nil {
+			return 0, gerr
+		}
+		if _, need, ok := d.chatNeed(ctx, w.chat.ID); !ok || !need.Read {
+			return 0, errPageRescheduled
+		}
+		return 0, gateRefusal("not_approved")
 	}
 	if errors.Is(err, history.ErrDownloadAborted) {
 		if h := d.takeHalt(); h != nil {
+			if shouldPurgeStagingOnHalt(h) {
+				purgeStaging = true
+			}
 			return 0, h
 		}
 		return 0, halt(false, "image_aborted")
@@ -604,6 +632,21 @@ func (d *historyDriver) write(ctx context.Context, e Assets, w historyWork, msgs
 		return added, failed(ctx, "write_failed", err)
 	}
 	return added, nil
+}
+
+func shouldPurgeStagingOnHalt(err error) bool {
+	if errors.Is(err, errPageRescheduled) {
+		return true
+	}
+	var h *Halt
+	if !errors.As(err, &h) {
+		return false
+	}
+	switch h.why.Code {
+	case "not_approved", "plan_changed", "plan_gone", "disabled", "not_listed":
+		return true
+	}
+	return false
 }
 
 // takeHalt is the halt an image download met while a page was written (nil: none), cleared.
@@ -630,6 +673,9 @@ func (d *historyDriver) stepBackwards(ctx context.Context, e Assets, w historyWo
 	rules := e.Selection().Anchors(d.source, w.chat.FiledAs)
 	out, nearMine, nearMention := d.pick(w, rules.Mine, rules.Mentions, rules.Mention, st, historyFrom(msgs, cut), reached)
 	added, err := d.write(ctx, e, w, out, nearMine, nearMention)
+	if errors.Is(err, errPageRescheduled) {
+		return false, d.after(ctx, c)
+	}
 	if err != nil {
 		return false, err
 	}
@@ -712,12 +758,47 @@ func (d *historyDriver) download(ctx context.Context, w historyWork, page *media
 		// placement, which deduplicates the blob in attachments/by-hash.
 		if staged, ok := loadMediaStaging(d.data, filing, w.chat.ID, ref); ok {
 			page.add(ref)
+			if err := d.gate(ctx); err != nil {
+				return abort(err)
+			}
+			if !d.mediaEnabled() {
+				return abort(errPageRescheduled)
+			}
+			if _, err := d.pagePlan(ctx, w); err != nil {
+				return abort(err)
+			}
 			return staged, nil
 		}
 		for {
 			var m history.Media
 			c, err := d.call(ctx, d.remotePacer, historyImageMethod, filing, w.chat.ID, true, func(cctx context.Context) (int, string, string, error) {
+				if !d.mediaEnabled() {
+					return 0, "", "", errPageRescheduled
+				}
+				before, err := d.pagePlan(ctx, w)
+				if err != nil {
+					return 0, "", "", err
+				}
 				got, err := d.src.Media(cctx, d.source, ref)
+				if err == nil {
+					if d.cfg != nil {
+						if cfg := d.cfg(ctx); cfg != nil {
+							if src, ok := cfg.Source(d.source); ok {
+								d.sourceCfg = src
+							}
+						}
+					}
+					if !d.mediaEnabled() {
+						return 0, "", "", errPageRescheduled
+					}
+					after, check := d.pagePlan(ctx, w)
+					if check != nil {
+						return 0, "", "", check
+					}
+					if !before.Equal(after) {
+						return 0, "", "", gateRefusal("not_approved")
+					}
+				}
 				m = got
 				return 1, "ok", "", err
 			})
@@ -727,6 +808,20 @@ func (d *historyDriver) download(ctx context.Context, w historyWork, page *media
 			if c.err != nil {
 				if ctx.Err() != nil {
 					return abort(ctx.Err())
+				}
+				if errors.Is(c.err, errPageRescheduled) {
+					page.commit()
+					if aerr := d.after(ctx, c); aerr != nil {
+						return abort(aerr)
+					}
+					return abort(errPageRescheduled)
+				}
+				var h *Halt
+				if errors.As(c.err, &h) {
+					if shouldPurgeStagingOnHalt(h) {
+						page.commit()
+					}
+					return abort(h)
 				}
 				o, code := c.Classify()
 				switch {

@@ -329,6 +329,11 @@ var ErrUnavailable = errors.New("the connector does not offer its history now")
 func (s *Driver) ListChats(ctx context.Context, data, source string) ([]history.HistoryChat, error) {
 	d := s.newRun(data)
 	d.source = source
+	if a, err := d.assets(ctx); err != nil {
+		return nil, err
+	} else if a.ReadOnly() {
+		return nil, history.ErrReadOnly
+	}
 	list, err := d.src.Archives(ctx)
 	if err != nil {
 		return nil, err
@@ -356,6 +361,10 @@ func (s *Driver) ListChats(ctx context.Context, data, source string) ([]history.
 	if err != nil {
 		d.calls.Unlock()
 		return nil, err
+	}
+	if a.ReadOnly() {
+		d.calls.Unlock()
+		return nil, history.ErrReadOnly
 	}
 	if stop, stopped := readStop(a); stopped {
 		d.calls.Unlock()
@@ -804,6 +813,10 @@ func historyProgress(l Language, e Assets, source string, p Plan, sel Rules) str
 	for _, r := range planReading(p, sel) {
 		c := r.chat
 		hs, ok, _ := e.HistoryState(archiveID(c.FiledAs, c.ID))
+		if ok && !matchesCheckpointFor(source, hs, c) {
+			ok = false
+			hs = history.HistoryState{}
+		}
 		if ok {
 			read += hs.Read
 			written += hs.Written
@@ -851,6 +864,10 @@ func historyChatStatusLines(l Language, e Assets, p Plan, sel Rules, all bool) [
 	for _, r := range planReading(p, sel) {
 		c := r.chat
 		hs, ok, _ := e.HistoryState(archiveID(c.FiledAs, c.ID))
+		if ok && !matchesCheckpointFor(p.Source(), hs, c) {
+			ok = false
+			hs = history.HistoryState{}
+		}
 		if !ok {
 			hs.State = "pending"
 		}
@@ -930,7 +947,7 @@ func (t *Driver) Chats(ctx context.Context, data, source string) ([]history.Hist
 	if err != nil {
 		return nil, time.Time{}, false, err
 	}
-	if _, stopped := a.ReadStop(); stopped || t.BusyElsewhere(data) {
+	if _, stopped := a.ReadStop(); stopped || a.ReadOnly() || t.BusyElsewhere(data) {
 		if p, ok, err := a.LoadPlan(source); err == nil && ok {
 			for c := range p.Chats() {
 				chats = append(chats, c)

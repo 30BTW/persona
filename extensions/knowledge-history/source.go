@@ -76,7 +76,7 @@ func (d *historyDriver) deferredStateFor(src history.KBHistorySource, p Plan, e 
 		}
 		id := archiveID(r.chat.FiledAs, r.chat.ID)
 		hs, ok, err := e.HistoryState(id)
-		if err == nil && ok && hs.State == history.HistoryDeferred && Covers(hs.Plan, r.need) &&
+		if err == nil && ok && matchesCheckpointFor(source, hs, r.chat) && hs.State == history.HistoryDeferred && Covers(hs.Plan, r.need) &&
 			hs.DeferredFill != "" && hs.DeferredFill != info.HistoryFill {
 			state.ModeChanged = true
 			return state
@@ -92,7 +92,7 @@ func (d *historyDriver) completion(source string, p Plan, info *history.ArchiveS
 	state := "done"
 	for _, r := range planReading(p, sel) {
 		hs, ok, err := e.HistoryState(archiveID(r.chat.FiledAs, r.chat.ID))
-		if err != nil || !ok || !Covers(hs.Plan, r.need) {
+		if err != nil || !ok || !matchesCheckpointFor(source, hs, r.chat) || !Covers(hs.Plan, r.need) {
 			return ""
 		}
 		switch {
@@ -450,7 +450,11 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 	}
 	d.log(logLine{Event: "start", historyReason: NewReason("start", "profile", d.remotePacer.pace.Profile)})
 	d.alerts.clear(d.data, src.Name)
-	d.setStatus(src.Name, func(st *sourceStatus) { st.State = "running"; st.Since = now.UTC() })
+	d.setStatus(src.Name, func(st *sourceStatus) {
+		st.State = "running"
+		st.Since = now.UTC()
+		st.PressureLevel, st.PressureReason = "", ""
+	})
 	if err := d.beat(true); err != nil {
 		return err
 	}
