@@ -92,8 +92,12 @@ func (h *Host) Split(ctx context.Context, pane host.PaneRef, direction, cwd stri
 	}
 	created, err := h.c.Split(ctx, t.Target(), dir, command)
 	if err != nil {
+		if writeOutcomeUnknown(err) {
+			h.invalidateLook()
+		}
 		return host.PaneRef{}, h.missingErr(orcaSplitMethod, err)
 	}
+	h.invalidateLook()
 	return host.PaneRef{Kind: host.Orca, ID: created.PaneKey()}, nil
 }
 
@@ -117,6 +121,9 @@ func (h *Host) CloseSlot(ctx context.Context, slot string) error {
 		}
 	}
 	if err != nil {
+		if writeOutcomeUnknown(err) {
+			h.invalidateLook()
+		}
 		return h.missingErr(orcaCloseTabMethod, err)
 	}
 	h.mu.Lock()
@@ -124,10 +131,20 @@ func (h *Host) CloseSlot(ctx context.Context, slot string) error {
 		if m.TabID == slot {
 			delete(h.made, key)
 			delete(h.launches, key)
+			h.clearFallbackLocked(key)
 			h.local.ForgetOwner(key)
 		}
 	}
+	for key := range h.fallback {
+		if strings.HasPrefix(key, slot+":") {
+			h.clearFallbackLocked(key)
+		}
+	}
+	cancel := h.invalidateLookLocked()
 	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	return nil
 }
 
@@ -220,7 +237,11 @@ func (h *Host) namedTabs(ctx context.Context, tabs []orcart.Tab) []orcart.Tab {
 func (h *Host) renamedTab() {
 	h.mu.Lock()
 	h.tabsAt = time.Time{}
+	cancel := h.invalidateLookLocked()
 	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // layoutShows: terminal.list's layouts, read now (the cached ones may be orcaLayoutMaxAge old), label the tab as

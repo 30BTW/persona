@@ -138,7 +138,9 @@ func (o *Host) DeleteWorkspace(ctx context.Context, w Worktree, folder, deleteBr
 		if errors.As(err, &rpcErr) && rpcErr.Code != "runtime_timeout" {
 			return result, RuntimeError(err)
 		}
+		o.invalidateLook()
 		return removal{Unknown: true}, nil
 	}
+	o.invalidateLook()
 	return result, nil
 }

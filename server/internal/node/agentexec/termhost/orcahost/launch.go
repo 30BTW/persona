@@ -96,6 +96,9 @@ func (h *Host) createTerminal(ctx context.Context, space, cwd, label string, how
 	}
 	t, err := h.c.CreateTerminal(ctx, "id:"+wt.WorktreeID, label, h.local.NewID(), shell, opts...)
 	if err != nil {
+		if writeOutcomeUnknown(err) {
+			h.invalidateLook()
+		}
 		return nil, RuntimeError(err)
 	}
 
@@ -106,8 +109,11 @@ func (h *Host) createTerminal(ctx context.Context, space, cwd, label string, how
 		}
 		h.launches[t.PaneKey()] = orcaLaunch{terminal: *t, cwd: cwd}
 	}
-	h.track(*t)
+	cancel := h.track(*t)
 	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 
 	return &host.Created{
 		SpaceID: t.WorktreeID,
@@ -231,6 +237,7 @@ func (h *Host) resolveWorktree(ctx context.Context, trees []orcart.Worktree, spa
 	if !h.local.BackendLaunch(ctx) && h.canAutoRegister(path) {
 		if gitRoot, err := FindGitRoot(path); err == nil && gitRoot != "" {
 			if addErr := h.c.RepoAdd(ctx, gitRoot, "git"); addErr == nil {
+				h.invalidateLook()
 				// Re-fetch worktrees after repo.add.
 				newTrees, _, _, listErr := h.c.Worktrees(ctx, "")
 				if listErr == nil {
@@ -250,6 +257,8 @@ func (h *Host) resolveWorktree(ctx context.Context, trees []orcart.Worktree, spa
 						return best, nil
 					}
 				}
+			} else if writeOutcomeUnknown(addErr) {
+				h.invalidateLook()
 			}
 		}
 	}
@@ -380,7 +389,11 @@ func (h *Host) Run(ctx context.Context, pane host.PaneRef, command string) error
 		if h.onWindows() {
 			line = h.local.DirectoryCommand(launch.cwd, command)
 		}
-		return orcaInputErr(h.c.Send(ctx, launch.terminal.Target(), line+"\r"))
+		rawErr := h.c.Send(ctx, launch.terminal.Target(), line+"\r")
+		if rawErr == nil || writeOutcomeUnknown(rawErr) {
+			h.invalidateLook()
+		}
+		return orcaInputErr(rawErr)
 	}
 	return host.Mark(fmt.Errorf("orca: the newly created shell was replaced or is no longer writable"), host.ErrNotDelivered)
 }
@@ -405,11 +418,15 @@ func (h *Host) AdoptPane(ctx context.Context, pane host.PaneRef, cwd string) err
 		return host.Mark(fmt.Errorf("orca: the terminal in %s cannot take a start", pane.ID), host.ErrNotDelivered)
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.launches == nil {
 		h.launches = map[string]orcaLaunch{}
 	}
 	h.launches[pane.ID] = orcaLaunch{terminal: t, cwd: cwd, adopted: true}
+	cancel := h.invalidateLookLocked()
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	return nil
 }
 
@@ -426,8 +443,11 @@ func (h *Host) NameAgent(ctx context.Context, pane host.PaneRef, name string) er
 	if err != nil {
 		return RuntimeError(err)
 	}
-	defer h.renamedTab() // the next listing reads the tab's new name (namedTabs)
-	return RuntimeError(h.onTerminal(ctx, t, true, func(target orcart.Target) error {
+	err = h.onTerminal(ctx, t, true, func(target orcart.Target) error {
 		return h.c.RenameTerminal(ctx, target, name)
-	}))
+	})
+	if err == nil || writeOutcomeUnknown(err) {
+		h.renamedTab() // the next listing reads the tab's new name (namedTabs)
+	}
+	return RuntimeError(err)
 }

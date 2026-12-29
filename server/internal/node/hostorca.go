@@ -23,9 +23,8 @@ type orcaHost struct {
 	termSize          func(context.Context, int) (int, int, error)
 	mu                sync.Mutex
 	agentTabs         map[string]orcaStartTerminal
-	procs             map[string][]orcahost.Process
+	procsCache        orcahost.ProcessCache
 	procsAt           time.Time
-	procsErr          error
 }
 
 type orcaLocal struct{ *orcaHost }
@@ -103,23 +102,22 @@ func orcaErr(err error) error        { return orcahost.RuntimeError(err) }
 
 // Processes is a scan of the agent processes no older than maxAge.
 func (h *orcaHost) Processes(maxAge time.Duration) (map[string][]orcahost.Process, error) {
-	h.mu.Lock()
-	if maxAge == 0 || h.procsAt.IsZero() || time.Since(h.procsAt) > maxAge {
-		h.mu.Unlock()
+	return h.ProcessesIf(maxAge, nil)
+}
+
+func (h *orcaHost) ProcessesIf(maxAge time.Duration, commitGuard func(func())) (map[string][]orcahost.Process, error) {
+	return h.procsCache.Read(&h.mu, maxAge, &h.procsAt, func() (map[string][]orcahost.Process, error) {
 		scan, err := h.scan()
 		procs := make(map[string][]orcahost.Process, len(scan))
 		for key, list := range scan {
 			rows := make([]orcahost.Process, len(list))
-			for index, process := range list {
-				rows[index] = orcahost.NewProcess(process.Pid(), process.Agent(), process.Cwd(), process.Start(), process.Birth())
+			for i, p := range list {
+				rows[i] = orcahost.NewProcess(p.Pid(), p.Agent(), p.Cwd(), p.Start(), p.Birth())
 			}
 			procs[key] = rows
 		}
-		h.mu.Lock()
-		h.procs, h.procsErr, h.procsAt = procs, err, time.Now()
-	}
-	defer h.mu.Unlock()
-	return h.procs, h.procsErr
+		return procs, err
+	}, commitGuard)
 }
 
 // ShellName names a terminal's shell from its process (Orca's evidence fence): its argv[0], "-zsh" for a login

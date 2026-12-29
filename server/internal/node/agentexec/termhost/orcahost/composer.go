@@ -504,8 +504,12 @@ func (resolve Composer) Create(ctx context.Context, kind, id string, raw json.Ra
 		Worktree orcart.CreatedWorktree `json:"worktree"`
 	}
 	if err = o.c.Call(ctx, orcart.WorktreeTimeout, "worktree.create", p, &result); err != nil {
+		if writeOutcomeUnknown(err) {
+			o.invalidateLook()
+		}
 		return res, RuntimeError(err)
 	}
+	o.invalidateLook()
 	if result.Worktree.ID == "" || result.Worktree.Path == "" {
 		return res, composerError(ctx, "create_unconfirmed")
 	}

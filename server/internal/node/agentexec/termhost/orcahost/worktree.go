@@ -113,8 +113,12 @@ func (h *Host) createWorktree(ctx context.Context, space, branch, path, parent s
 	}
 	wt, err := h.c.CreateWorktree(ctx, req)
 	if err != nil {
+		if writeOutcomeUnknown(err) {
+			h.invalidateLook()
+		}
 		return nil, RuntimeError(err)
 	}
+	h.invalidateLook()
 	if orcaDirectoryWorkspace(wt, src.Path) {
 		// No worktree at all: Orca answered with a directory-level workspace in an existing checkout, without git
 		// worktree add or a branch, which is what it does for a folder project (#13363) whose kind repo.show did not
@@ -137,8 +141,11 @@ func (h *Host) createWorktree(ctx context.Context, space, branch, path, parent s
 	c := &host.Created{SpaceID: wt.ID, Path: wt.Path, Branch: got}
 	if t := h.terminalIn(ctx, wt.ID); t != nil {
 		h.mu.Lock()
-		h.track(*t) // found by its handle if Orca re-keys it (#5547)
+		cancel := h.track(*t) // found by its handle if Orca re-keys it (#5547)
 		h.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
 		c.SlotID, c.Pane = t.TabID, host.PaneRef{Kind: host.Orca, ID: t.PaneKey()}
 	}
 	return c, nil
@@ -177,8 +184,12 @@ func (h *Host) folderProjectWorktree(ctx context.Context, src *orcart.Worktree, 
 		return h.local.WorktreeError(ctx, "orca_folder_project_unlisted", i18n.Args{"path": path, "reason": reason})
 	}
 	if err := h.c.RepoAdd(ctx, path, "git"); err != nil {
+		if writeOutcomeUnknown(err) {
+			h.invalidateLook()
+		}
 		return nil, unlisted(RuntimeError(err).Error())
 	}
+	h.invalidateLook()
 	trees, _, _, err := h.c.Worktrees(ctx, "")
 	if err != nil {
 		return nil, unlisted(RuntimeError(err).Error())
@@ -200,7 +211,9 @@ func (h *Host) folderProjectWorktree(ctx context.Context, src *orcart.Worktree, 
 		return nil, unlisted(err.Error())
 	}
 	note := i18n.T(i18n.From(ctx), "worktree-composer.orca_folder_project_note", i18n.Args{"project": filepath.Base(src.Path)})
-	_ = h.c.NestWorktree(ctx, selector, parentSelector, note)
+	if err := h.c.NestWorktree(ctx, selector, parentSelector, note); err == nil || writeOutcomeUnknown(err) {
+		h.invalidateLook()
+	}
 	return &host.Created{SpaceID: w.WorktreeID, Path: w.Path, Branch: branch}, nil
 }
 

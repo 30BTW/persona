@@ -3,7 +3,6 @@ package orcahost
 import (
 	"context"
 	"errors"
-	"maps"
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/orcart"
@@ -27,7 +26,10 @@ const orcaUpdateSessionSource = "orca:remote-resume-argv"
 // state, with no background or child inventory behind it, so any chat on this machine refuses the read, as a Claude
 // terminal does (updateSourceCoverage then does not count the bridge as a runtime of its own).
 func (h *Host) SnapshotForUpdate(ctx context.Context) (*host.Layout, error) {
-	terms, tabs, err := h.listTerminals(ctx, true)
+	h.mu.Lock()
+	commit := lookCommit{epoch: h.lookEpoch, checkEpoch: true}
+	h.mu.Unlock()
+	listing, err := h.listTerminalsCommit(ctx, listOpts{fresh: true}, commit)
 	if err != nil {
 		return nil, err
 	}
@@ -38,18 +40,15 @@ func (h *Host) SnapshotForUpdate(ctx context.Context) (*host.Layout, error) {
 	if orcaHasChat(trees) {
 		return nil, errors.New("Orca chat lacks authoritative update inventory")
 	}
-	procs, err := h.local.Processes(0)
-	h.mu.Lock()
-	rekeyed := maps.Clone(h.rekeyed)
-	h.mu.Unlock()
+	procs, err := h.readProcesses(ctx, commit, 0)
 	if err != nil {
 		return nil, err
 	}
-	v := &orcaView{terms: terms, tabs: tabs, trees: trees, rows: orcaRows(trees), procs: procs, procsKnown: true,
-		fallback: map[string]string{}, rekeyed: rekeyed}
+	v := &orcaView{terms: listing.terms, tabs: listing.tabs, trees: trees, rows: orcaRows(trees), procs: cloneProcs(procs), procsKnown: true,
+		fallback: map[string]string{}, rekeyed: listing.rekeyed}
 	l := v.layout()
 	sessions := map[string]*host.AgentSession{}
-	for _, t := range terms {
+	for _, t := range listing.terms {
 		if a := v.agent(t); a.Agent == "codex" {
 			sessions[a.PaneID] = h.updateSession(v.paneProcs(t.PaneKey()))
 		}

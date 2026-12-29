@@ -66,15 +66,189 @@ type Host struct {
 	// listSeq / listApplied keep delayed older terminal.list responses from clobbering newer cached terminals (#2133).
 	listSeq     uint64
 	listApplied uint64
+	// treesSeq / treesApplied / treesGen guard overlapping worktree.ps updates and unchanged baseline checks.
+	treesSeq     uint64
+	treesApplied uint64
+	treesGen     uint64
+	// viewSeq / viewApplied keep older looks from overwriting newer cached views.
+	viewSeq     uint64
+	viewApplied uint64
+	// lookFlight shares one in-flight read-only full look among concurrent Snapshot/Agents callers on this host.
+	lookFlight *orcaLookFlight
+	// lookEpoch advances after host writes and fresh/strict reads so older looks cannot commit or resurrect stale state.
+	lookEpoch          uint64
+	clock              func() time.Time // nil uses time.Now; tests inject a deterministic clock
+	onLookWaiterChange func(int)        // optional test hook notified outside h.mu on look waiter join/leave
+}
+
+type lookWaiter struct {
+	ctx context.Context
+}
+
+type orcaLookFlight struct {
+	done        chan struct{}
+	cancel      context.CancelFunc
+	epoch       uint64
+	seq         uint64
+	listSeq     uint64
+	waiters     []*lookWaiter
+	finished    bool
+	invalidated bool
+	superseded  bool
+	view        *orcaView
+	err         error
+}
+
+func (f *orcaLookFlight) hasLiveWaiterLocked() bool {
+	for _, w := range f.waiters {
+		if w.ctx.Err() == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *orcaLookFlight) removeWaiterLocked(target *lookWaiter) {
+	for i, w := range f.waiters {
+		if w == target {
+			f.waiters = slices.Delete(f.waiters, i, i+1)
+			return
+		}
+	}
+}
+
+type lookCommit struct {
+	flight     *orcaLookFlight
+	epoch      uint64
+	checkEpoch bool
+}
+
+type listOpts struct {
+	fresh  bool // skip failErr read/write, force layouts, fail on Truncated (SnapshotForUpdate)
+	strict bool // CloseInventory (fresh PTY liveness), skip failErr read/write, force layouts, fail on InventoryIncomplete
+}
+
+type terminalListing struct {
+	terms     []orcart.Terminal
+	tabs      []orcart.Tab
+	rekeyed   map[string]string
+	committed bool
+}
+
+func (h *Host) now() time.Time {
+	if h.clock != nil {
+		return h.clock()
+	}
+	return time.Now()
+}
+
+func (h *Host) canCommitLocked(ctx context.Context, commit lookCommit) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	if commit.flight != nil {
+		if commit.flight.invalidated || commit.flight.superseded || h.lookFlight != commit.flight || !commit.flight.hasLiveWaiterLocked() {
+			return false
+		}
+	}
+	if commit.checkEpoch && h.lookEpoch != commit.epoch {
+		return false
+	}
+	return true
+}
+
+func (h *Host) invalidateLookLocked() context.CancelFunc {
+	h.lookEpoch++
+	var cancel context.CancelFunc
+	if f := h.lookFlight; f != nil {
+		f.invalidated = true
+		f.superseded = true
+		h.lookFlight = nil
+		if !f.finished {
+			cancel = f.cancel
+		}
+	}
+	h.view = nil
+	h.viewAt = time.Time{}
+	return cancel
+}
+
+func sameTerminal(a, b orcart.Terminal) bool {
+	a.LastOutputAt, b.LastOutputAt = 0, 0
+	return a == b
+}
+
+func sameTerminalInventory(prev, next map[string]orcart.Terminal, prevRekeyed, nextRekeyed map[string]string) bool {
+	if len(prev) != len(next) || len(prevRekeyed) != len(nextRekeyed) {
+		return false
+	}
+	for k, v := range next {
+		p, ok := prev[k]
+		if !ok || !sameTerminal(p, v) {
+			return false
+		}
+	}
+	for k, v := range nextRekeyed {
+		if prevRekeyed[k] != v {
+			return false
+		}
+	}
+	return true
+}
+
+// supersedeOlderLookLocked clears cached shared views and detaches any in-flight shared look whose terminal listing
+// started before seq, so an independent fresher terminal listing never leaves a stale shared flight or view alive.
+func (h *Host) supersedeOlderLookLocked(seq uint64) context.CancelFunc {
+	h.view = nil
+	h.viewAt = time.Time{}
+	if f := h.lookFlight; f != nil && f.listSeq > 0 && f.listSeq < seq {
+		f.invalidated = true
+		f.superseded = true
+		h.lookFlight = nil
+		if !f.finished {
+			return f.cancel
+		}
+	}
+	return nil
+}
+
+func (h *Host) invalidateLook() {
+	h.mu.Lock()
+	cancel := h.invalidateLookLocked()
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// writeOutcomeUnknown reports whether an error from an Orca write RPC cannot rule out that the mutation took effect
+// (such as a transport disconnect, context cancellation/deadline, or runtime_timeout after dispatch), as opposed to
+// an explicit runtime refusal or pre-dispatch failure.
+func writeOutcomeUnknown(err error) bool {
+	if err == nil || errors.Is(err, host.ErrNotDelivered) || errors.Is(err, orcart.ErrNotRunning) || errors.Is(err, orcart.ErrIncompatible) {
+		return false
+	}
+	var rpcErr *orcart.Error
+	if errors.As(err, &rpcErr) {
+		return rpcErr.Code == "runtime_timeout"
+	}
+	return true
+}
+
+func (h *Host) clearFallbackLocked(key string) {
+	delete(h.fallback, key)
 }
 
 // track remembers a terminal this host created (h.mu held), to find it by handle if Orca re-keys it.
-func (h *Host) track(t orcart.Terminal) {
+// The caller must invoke the returned cancel function, if non-nil, after releasing h.mu.
+func (h *Host) track(t orcart.Terminal) context.CancelFunc {
 	if h.made == nil {
 		h.made = map[string]orcart.Terminal{}
 	}
 	h.local.ForgetOwner(t.PaneKey())
 	h.made[t.PaneKey()] = t
+	h.clearFallbackLocked(t.PaneKey())
+	return h.invalidateLookLocked()
 }
 
 // madeAs is the pane key this host created t under, when t is one of its terminals that Orca re-keyed or orphaned
@@ -171,23 +345,66 @@ func (h *Host) terminals(ctx context.Context) ([]orcart.Terminal, []orcart.Tab, 
 // ago and keeps none of its own, reads the layouts in the same call instead of reusing them, and fails on a list Orca
 // cut short.
 func (h *Host) listTerminals(ctx context.Context, fresh bool) ([]orcart.Terminal, []orcart.Tab, error) {
+	listing, err := h.listTerminalsCommit(ctx, listOpts{fresh: fresh}, lookCommit{})
+	if err != nil {
+		return nil, nil, err
+	}
+	return listing.terms, listing.tabs, nil
+}
+
+func (h *Host) listTerminalsCommit(ctx context.Context, opts listOpts, commit lookCommit) (terminalListing, error) {
+	skipCooldown := opts.fresh || opts.strict
 	h.mu.Lock()
-	if !fresh && h.failErr != nil && time.Since(h.failedAt) < time.Second {
+	if !skipCooldown && h.failErr != nil && !h.failedAt.IsZero() && h.now().Sub(h.failedAt) < time.Second {
 		err := h.failErr
 		h.mu.Unlock()
-		return nil, nil, err
+		return terminalListing{}, err
+	}
+	if !commit.checkEpoch {
+		commit.epoch = h.lookEpoch
+		commit.checkEpoch = true
 	}
 	// Taken before the list: a terminal created while it is asked for is not taken for gone.
 	made := maps.Clone(h.made)
 	h.listSeq++
 	seq := h.listSeq
+	if commit.flight != nil {
+		commit.flight.listSeq = seq
+	}
 	h.mu.Unlock()
-	layouts := fresh
-	l, err := h.c.Terminals(ctx, layouts)
+
+	recordListFailure := func(cooldownErr error) {
+		var staleCancel context.CancelFunc
+		h.mu.Lock()
+		if h.canCommitLocked(ctx, commit) && seq >= h.listApplied {
+			h.listApplied = seq
+			if cooldownErr != nil {
+				h.failedAt, h.failErr = h.now(), cooldownErr
+			}
+			if commit.flight == nil {
+				staleCancel = h.supersedeOlderLookLocked(seq)
+			}
+		}
+		h.mu.Unlock()
+		if staleCancel != nil {
+			staleCancel()
+		}
+	}
+
+	layouts := skipCooldown
+	var (
+		l   *orcart.TerminalList
+		err error
+	)
+	if opts.strict {
+		l, err = h.c.CloseInventory(ctx, true)
+	} else {
+		l, err = h.c.Terminals(ctx, layouts)
+	}
 	if err == nil && !layouts {
 		key := orcaTopology(l)
 		h.mu.Lock()
-		stale := key != h.topology || time.Since(h.tabsAt) > orcaLayoutMaxAge
+		stale := key != h.topology || h.tabsAt.IsZero() || h.now().Sub(h.tabsAt) > orcaLayoutMaxAge
 		h.mu.Unlock()
 		if stale {
 			layouts = true
@@ -196,26 +413,24 @@ func (h *Host) listTerminals(ctx context.Context, fresh bool) ([]orcart.Terminal
 	}
 	if err != nil {
 		err = RuntimeError(err)
-		if !fresh {
-			h.mu.Lock()
-			h.failedAt, h.failErr = time.Now(), err
-			h.mu.Unlock()
+		if !skipCooldown {
+			recordListFailure(err)
+		} else {
+			recordListFailure(nil)
 		}
-		return nil, nil, err
+		return terminalListing{}, err
 	}
-	if fresh && l.Truncated {
-		return nil, nil, orcart.ErrPartial // a terminal left out could be an agent's
+	if (opts.strict && l.InventoryIncomplete) || (opts.fresh && l.Truncated) {
+		recordListFailure(nil)
+		return terminalListing{}, orcart.ErrPartial // a terminal left out could be an agent's
 	}
 	var named []orcart.Tab
 	if layouts {
 		named = h.namedTabs(ctx, l.Tabs) // the names renames gave them (panes.go)
+		if err := ctx.Err(); err != nil {
+			return terminalListing{}, err
+		}
 	}
-	h.mu.Lock()
-	if layouts && seq >= h.listApplied {
-		h.tabs, h.tabsAt, h.topology = named, time.Now(), orcaTopology(l)
-	}
-	tabs := h.tabs
-	h.mu.Unlock()
 	var terms []orcart.Terminal
 	byPane := map[string]orcart.Terminal{}
 	rekeyed := map[string]string{}
@@ -240,11 +455,20 @@ func (h *Host) listTerminals(ctx context.Context, fresh bool) ([]orcart.Terminal
 		byPane[t.PaneKey()] = t
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if seq < h.listApplied {
-		return terms, tabs, nil
+	tabs := h.tabs
+	if layouts {
+		tabs = named
 	}
+	if seq < h.listApplied || !h.canCommitLocked(ctx, commit) {
+		h.mu.Unlock()
+		return terminalListing{terms: terms, tabs: tabs, rekeyed: rekeyed, committed: false}, nil
+	}
+	prevApplied := h.listApplied
+	inventoryChanged := h.termsAt.IsZero() || !sameTerminalInventory(h.terms, byPane, h.rekeyed, rekeyed) || (layouts && !slices.Equal(h.tabs, named))
 	h.listApplied = seq
+	if layouts {
+		h.tabs, h.tabsAt, h.topology = named, h.now(), orcaTopology(l)
+	}
 	for key := range made {
 		if !listed[key] {
 			delete(h.made, key) // gone
@@ -256,8 +480,28 @@ func (h *Host) listTerminals(ctx context.Context, fresh bool) ([]orcart.Terminal
 			delete(h.cwds, key)
 		}
 	}
-	h.failErr, h.terms, h.rekeyed, h.termsAt = nil, byPane, rekeyed, time.Now()
-	return terms, tabs, nil
+	for key, fb := range h.fallback {
+		live, ok := byPane[key]
+		if !ok || live.Handle != fb.id.handle || live.IncarnationID != fb.id.incarnation {
+			delete(h.fallback, key)
+		}
+	}
+	h.failErr, h.terms, h.rekeyed, h.termsAt = nil, byPane, maps.Clone(rekeyed), h.now()
+	var staleCancel context.CancelFunc
+	if commit.flight == nil {
+		if inventoryChanged {
+			staleCancel = h.supersedeOlderLookLocked(seq)
+		} else if f := h.lookFlight; f != nil && f.listSeq > 0 && f.listSeq < seq && prevApplied < f.listSeq {
+			// The older shared flight has not committed its own listing yet; supersede it so an older wire reply
+			// cannot overtake this fresher listing.
+			staleCancel = h.supersedeOlderLookLocked(seq)
+		}
+	}
+	h.mu.Unlock()
+	if staleCancel != nil {
+		staleCancel()
+	}
+	return terminalListing{terms: terms, tabs: tabs, rekeyed: rekeyed, committed: true}, nil
 }
 
 // orcaTopology is what decides whether the layouts must be read again: the terminals (by pane) and each worktree's
@@ -323,25 +567,80 @@ func displayWorktrees(ctx context.Context, c *orcart.Client, after string) ([]Wo
 	return trees, snapshot, false, nil
 }
 
-// worktrees is worktree.ps, the last full answer when Orca says nothing changed since. An error leaves the rows out:
-// the panes are still listed, their states from the fallback.
-func (h *Host) worktrees(ctx context.Context) []orcart.Worktree {
+// worktrees is worktree.ps, the last full answer when Orca says nothing changed since. In non-strict mode an error
+// leaves the rows out so the panes are still listed with fallback states; strict mode returns the error.
+func (h *Host) worktrees(ctx context.Context, commit lookCommit, strict bool) ([]orcart.Worktree, error) {
 	h.mu.Lock()
-	after := h.treesID
+	after := ""
+	baseGen := uint64(0)
+	var prev []orcart.Worktree
+	if !strict {
+		after = h.treesID
+		baseGen = h.treesGen
+		prev = h.trees
+	}
+	h.treesSeq++
+	seq := h.treesSeq
 	h.mu.Unlock()
+
 	trees, id, unchanged, err := displayWorktrees(ctx, h.c, after)
+	if err == nil && unchanged {
+		h.mu.Lock()
+		baselineMatch := after != "" && h.treesID == after && h.treesGen == baseGen
+		if baselineMatch {
+			if h.canCommitLocked(ctx, commit) && seq >= h.treesApplied {
+				h.treesApplied = seq
+				if id != "" && id != h.treesID {
+					h.treesID = id
+					h.treesGen++
+				}
+			}
+			cur := h.trees
+			h.mu.Unlock()
+			return cur, nil
+		}
+		if !h.canCommitLocked(ctx, commit) {
+			h.mu.Unlock()
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return prev, nil
+		}
+		// The cached baseline changed while this request was in flight; re-read a full snapshot instead of writing back.
+		h.treesSeq++
+		seq = h.treesSeq
+		h.mu.Unlock()
+		trees, id, unchanged, err = displayWorktrees(ctx, h.c, "")
+	}
+
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	switch {
-	case err != nil:
-		h.treesID = ""
-		return nil
-	case unchanged:
-		h.treesID = id
-	default:
-		h.trees, h.treesID = trees, id
+	if err != nil {
+		if h.canCommitLocked(ctx, commit) && seq >= h.treesApplied {
+			h.treesApplied = seq
+			if h.treesID != "" {
+				h.treesID = ""
+				h.treesGen++
+			}
+		}
+		if strict {
+			return nil, RuntimeError(err)
+		}
+		return nil, nil
 	}
-	return h.trees
+	if unchanged {
+		if strict {
+			return nil, orcart.ErrPartial
+		}
+		return prev, nil
+	}
+	if h.canCommitLocked(ctx, commit) && seq >= h.treesApplied {
+		h.treesApplied = seq
+		h.trees, h.treesID = trees, id
+		h.treesGen++
+		return h.trees, nil
+	}
+	return trees, nil
 }
 
 // orcaView is Orca's state at one moment: its terminals and the agents its hooks report, by pane key.
@@ -361,16 +660,239 @@ type orcaView struct {
 	rekeyed map[string]string
 }
 
+func cloneProcs(src map[string][]Process) map[string][]Process {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make(map[string][]Process, len(src))
+	for k, ps := range src {
+		dst[k] = slices.Clone(ps)
+	}
+	return dst
+}
+
+// look returns an immutable snapshot of Orca's state. Concurrent read-only Snapshot/Agents callers on the same host
+// share one in-flight refresh; cancelling one caller does not interrupt the shared refresh while other live callers
+// remain. If a flight is superseded by a write or fresh/strict read, waiting callers automatically re-read the new epoch.
 func (h *Host) look(ctx context.Context) (*orcaView, error) {
-	terms, tabs, err := h.terminals(ctx)
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		waiter := &lookWaiter{ctx: ctx}
+		var (
+			f           *orcaLookFlight
+			staleCancel context.CancelFunc
+			joinedW     int
+			onChange    func(int)
+			startFlight bool
+			flightCtx   context.Context
+		)
+		h.mu.Lock()
+		if cur := h.lookFlight; cur != nil {
+			if !cur.invalidated && !cur.superseded && cur.hasLiveWaiterLocked() {
+				f = cur
+				f.waiters = append(f.waiters, waiter)
+				joinedW, onChange = len(f.waiters), h.onLookWaiterChange
+			} else {
+				cur.invalidated = true
+				h.lookFlight = nil
+				if !cur.finished {
+					staleCancel = cur.cancel
+				}
+			}
+		}
+		if f == nil {
+			if h.failErr != nil && !h.failedAt.IsZero() && h.now().Sub(h.failedAt) < time.Second {
+				err := h.failErr
+				h.mu.Unlock()
+				if staleCancel != nil {
+					staleCancel()
+				}
+				return nil, err
+			}
+			var cancel context.CancelFunc
+			flightCtx, cancel = context.WithCancel(context.Background())
+			h.viewSeq++
+			f = &orcaLookFlight{
+				done:    make(chan struct{}),
+				cancel:  cancel,
+				epoch:   h.lookEpoch,
+				seq:     h.viewSeq,
+				waiters: []*lookWaiter{waiter},
+			}
+			h.lookFlight = f
+			joinedW, onChange = len(f.waiters), h.onLookWaiterChange
+			startFlight = true
+		}
+		h.mu.Unlock()
+		if staleCancel != nil {
+			staleCancel()
+		}
+		if onChange != nil {
+			onChange(joinedW)
+		}
+		if startFlight {
+			go h.runLook(flightCtx, f)
+		}
+
+		select {
+		case <-f.done:
+			h.mu.Lock()
+			f.removeWaiterLocked(waiter)
+			superseded := f.superseded || f.invalidated || h.lookEpoch != f.epoch
+			view, ferr := f.view, f.err
+			h.mu.Unlock()
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if superseded {
+				continue
+			}
+			return view, ferr
+		case <-ctx.Done():
+			var (
+				cancel context.CancelFunc
+				leftW  int
+				cb     func(int)
+			)
+			h.mu.Lock()
+			f.removeWaiterLocked(waiter)
+			leftW, cb = len(f.waiters), h.onLookWaiterChange
+			if !f.hasLiveWaiterLocked() && !f.finished {
+				f.invalidated = true
+				if h.lookFlight == f {
+					h.lookFlight = nil
+				}
+				cancel = f.cancel
+			}
+			h.mu.Unlock()
+			if cb != nil {
+				cb(leftW)
+			}
+			if cancel != nil {
+				cancel()
+			}
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func (h *Host) runLook(flightCtx context.Context, f *orcaLookFlight) {
+	var (
+		v         *orcaView
+		err       error
+		completed bool
+	)
+	commit := lookCommit{flight: f, epoch: f.epoch, checkEpoch: true}
+	// Omit recover(): archguard TestRecoverOnlyAtListedSites allows recover() only at listed sites
+	// (docs/lessons/server.md). Deferred cleanup still detaches the flight and wakes waiters on abnormal exit.
+	defer func() {
+		if !completed && err == nil {
+			v, err = nil, errors.New("orca: look aborted")
+		}
+		h.mu.Lock()
+		stillCurrent := h.canCommitLocked(flightCtx, commit)
+		if h.lookFlight == f {
+			h.lookFlight = nil
+		}
+		if err == nil && flightCtx.Err() != nil {
+			v, err = nil, flightCtx.Err()
+		}
+		if err == nil && stillCurrent && f.seq >= h.viewApplied && h.failErr == nil {
+			h.viewApplied = f.seq
+			h.view, h.viewAt = v, h.now()
+		} else if err != nil && stillCurrent && f.seq >= h.viewApplied {
+			h.viewApplied = f.seq
+		}
+		f.view, f.err, f.finished = v, err, true
+		close(f.done)
+		h.mu.Unlock()
+		f.cancel()
+	}()
+	v, err = h.doLook(flightCtx, commit, false)
+	completed = true
+}
+
+// lookFresh advances lookEpoch to supersede any older in-flight lookFlight and takes an isolated fresh look.
+// When strict is true, it requires fresh PTY liveness (CloseInventory), complete inventory, and propagates
+// worktree.ps and Processes(0) errors instead of degrading.
+func (h *Host) lookFresh(ctx context.Context, strict bool) (*orcaView, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	staleCancel := h.invalidateLookLocked()
+	epoch := h.lookEpoch
+	h.viewSeq++
+	seq := h.viewSeq
+	h.mu.Unlock()
+	if staleCancel != nil {
+		staleCancel()
+	}
+	commit := lookCommit{epoch: epoch, checkEpoch: true}
+	v, err := h.doLook(ctx, commit, strict)
+	if err != nil {
+		h.mu.Lock()
+		if h.canCommitLocked(ctx, commit) && seq >= h.viewApplied {
+			h.viewApplied = seq
+		}
+		h.mu.Unlock()
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	h.mu.Lock()
+	if h.canCommitLocked(ctx, commit) && seq >= h.viewApplied && h.failErr == nil {
+		h.viewApplied = seq
+		h.view, h.viewAt = v, h.now()
+	}
+	h.mu.Unlock()
+	return v, nil
+}
+
+func (h *Host) readProcesses(ctx context.Context, commit lookCommit, maxAge time.Duration) (map[string][]Process, error) {
+	if gp, ok := h.local.(interface {
+		ProcessesIf(time.Duration, func(func())) (map[string][]Process, error)
+	}); ok {
+		return gp.ProcessesIf(maxAge, func(commitCache func()) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			if h.canCommitLocked(ctx, commit) {
+				commitCache()
+			}
+		})
+	}
+	return h.local.Processes(maxAge)
+}
+
+func (h *Host) doLook(ctx context.Context, commit lookCommit, strict bool) (*orcaView, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	listing, err := h.listTerminalsCommit(ctx, listOpts{strict: strict}, commit)
 	if err != nil {
 		return nil, err
 	}
-	v := &orcaView{terms: terms, tabs: tabs, rows: map[string]orcart.AgentRow{}, fallback: map[string]string{}}
-	h.mu.Lock()
-	v.rekeyed = maps.Clone(h.rekeyed)
-	h.mu.Unlock()
-	v.trees = h.worktrees(ctx)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	v := &orcaView{
+		terms:    listing.terms,
+		tabs:     listing.tabs,
+		rekeyed:  listing.rekeyed,
+		rows:     map[string]orcart.AgentRow{},
+		fallback: map[string]string{},
+	}
+	trees, err := h.worktrees(ctx, commit, strict)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	v.trees = trees
 	h.mu.Lock()
 	v.known = h.trees
 	h.mu.Unlock()
@@ -379,56 +901,130 @@ func (h *Host) look(ctx context.Context) (*orcaView, error) {
 			v.rows[a.PaneKey] = a
 		}
 	}
-	procs, err := h.local.Processes(ProcessesMaxAge)
-	v.procs, v.procsKnown = procs, err == nil
+	maxAge := ProcessesMaxAge
+	if strict {
+		maxAge = 0
+	}
+	procs, err := h.readProcesses(ctx, commit, maxAge)
+	if err != nil && strict {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	v.procs, v.procsKnown = cloneProcs(procs), err == nil
 	// Agent panes Orca's hooks have no (current) row for: Orca's own reading of the terminal.
-	for _, t := range terms {
+	for _, t := range listing.terms {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if a := v.agent(t); a.Agent != "" && a.AgentStatus == proto.StatusUnknown {
-			if s := h.fallbackStatus(ctx, t); s != "" {
+			if s := h.fallbackStatus(ctx, t, commit, strict); s != "" {
 				v.fallback[t.PaneKey()] = s
 			}
 		}
 	}
-	h.mu.Lock()
-	h.view, h.viewAt = v, time.Now()
-	h.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return v, nil
 }
 
-// orcaFallback is one terminal.agentStatus answer, as the node's status.
+type orcaPaneIdentity struct {
+	handle      string
+	incarnation string
+}
+
+// orcaFallback is one terminal.agentStatus answer and sequence state, bound to a live terminal identity.
 type orcaFallback struct {
-	status string
-	at     time.Time
+	id        orcaPaneIdentity
+	status    string
+	at        time.Time
+	hasStatus bool
+	seq       uint64
+	applied   uint64
 }
 
 // orcaAgentStatus maps terminal.agentStatus's states to the node's.
 var orcaAgentStatus = map[string]string{"working": proto.StatusWorking, "permission": proto.StatusBlocked, "idle": proto.StatusDone}
 
 // fallbackStatus is a pane's state from terminal.agentStatus (cached a few seconds), "" when Orca does not know.
-func (h *Host) fallbackStatus(ctx context.Context, t orcart.Terminal) string {
+func (h *Host) fallbackStatus(ctx context.Context, t orcart.Terminal, commit lookCommit, bypassCache bool) string {
 	key := t.PaneKey()
-	h.mu.Lock()
-	f, ok := h.fallback[key]
-	h.mu.Unlock()
-	if ok && time.Since(f.at) < orcaFallbackMaxAge {
-		return f.status
-	}
-	st, err := h.c.AgentStatus(ctx, t.Target())
-	f = orcaFallback{at: time.Now()}
-	if err == nil && st.IsRunningAgent {
-		f.status = orcaAgentStatus[st.Status]
-	}
+	id := orcaPaneIdentity{handle: t.Handle, incarnation: t.IncarnationID}
 	h.mu.Lock()
 	if h.fallback == nil {
 		h.fallback = map[string]orcaFallback{}
 	}
-	h.fallback[key] = f
+	cur, ok := h.fallback[key]
+	if !bypassCache && ok && cur.id == id && cur.hasStatus && !cur.at.IsZero() && h.now().Sub(cur.at) < orcaFallbackMaxAge {
+		status := cur.status
+		h.mu.Unlock()
+		return status
+	}
+	live, liveOK := h.terms[key]
+	stillLive := liveOK && live.Handle == id.handle && live.IncarnationID == id.incarnation
+	trackCommit := h.canCommitLocked(ctx, commit) && stillLive
+	var seq uint64
+	if trackCommit {
+		if !ok || cur.id != id {
+			cur = orcaFallback{id: id}
+		}
+		cur.seq++
+		seq = cur.seq
+		h.fallback[key] = cur
+	}
 	h.mu.Unlock()
-	return f.status
+
+	st, err := h.c.AgentStatus(ctx, t.Target())
+	status := ""
+	if ctx.Err() == nil && err == nil && st.IsRunningAgent {
+		status = orcaAgentStatus[st.Status]
+	}
+
+	if trackCommit {
+		h.mu.Lock()
+		live, liveOK := h.terms[key]
+		stillLive := liveOK && live.Handle == id.handle && live.IncarnationID == id.incarnation
+		if ctx.Err() == nil && h.canCommitLocked(ctx, commit) && stillLive {
+			if latest, exists := h.fallback[key]; exists && latest.id == id && seq >= latest.applied {
+				latest.applied = seq
+				latest.status = status
+				latest.at = h.now()
+				latest.hasStatus = true
+				h.fallback[key] = latest
+			}
+		} else if latest, exists := h.fallback[key]; exists && latest.id == id && !latest.hasStatus && latest.seq == seq {
+			delete(h.fallback, key)
+		}
+		h.mu.Unlock()
+	}
+	if ctx.Err() != nil {
+		return ""
+	}
+	return status
 }
 
 func (h *Host) Snapshot(ctx context.Context) (*host.Layout, error) {
 	v, err := h.look(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return v.layout(), nil
+}
+
+// SnapshotForPaneStrict takes a fresh non-cached snapshot without joining any in-flight look.
+func (h *Host) SnapshotForPaneStrict(ctx context.Context, _ string) (*host.Layout, error) {
+	v, err := h.lookFresh(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	return v.layout(), nil
+}
+
+// SnapshotStrictAll takes a fresh non-cached snapshot without joining any in-flight look.
+func (h *Host) SnapshotStrictAll(ctx context.Context) (*host.Layout, error) {
+	v, err := h.lookFresh(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -563,9 +1159,12 @@ func SpaceLabel(branch, path string) string {
 
 // Agents is the agent panes: from the look a Snapshot just took, else a new one.
 func (h *Host) Agents(ctx context.Context) ([]host.Agent, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	h.mu.Lock()
 	v := h.view
-	if time.Since(h.viewAt) > orcaViewReuse {
+	if v != nil && (h.viewAt.IsZero() || h.now().Sub(h.viewAt) > orcaViewReuse) {
 		v = nil
 	}
 	h.mu.Unlock()
@@ -584,8 +1183,10 @@ func (h *Host) Agents(ctx context.Context) ([]host.Agent, error) {
 	return out, nil
 }
 
+// Agent checks one pane using an isolated fresh look so live survival and post-launch checks
+// never join a pre-change in-flight refresh.
 func (h *Host) Agent(ctx context.Context, pane host.PaneRef) (*host.Agent, error) {
-	v, err := h.look(ctx)
+	v, err := h.lookFresh(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -620,7 +1221,7 @@ func (h *Host) ForegroundProcessCwd(ctx context.Context, pane, agent string, fre
 	h.mu.Lock()
 	cached := h.cwds[pane]
 	h.mu.Unlock()
-	if !fresh && cached.pid == p.pid && cached.birth == p.birth && time.Since(cached.at) < orcaFallbackMaxAge {
+	if !fresh && cached.pid == p.pid && cached.birth == p.birth && !cached.at.IsZero() && h.now().Sub(cached.at) < orcaFallbackMaxAge {
 		return cached.cwd
 	}
 	cwd := h.local.ProcessCwd(ctx, p.pid)
@@ -631,7 +1232,7 @@ func (h *Host) ForegroundProcessCwd(ctx context.Context, pane, agent string, fre
 	if h.cwds == nil {
 		h.cwds = map[string]orcaCwdObservation{}
 	}
-	h.cwds[pane] = orcaCwdObservation{pid: p.pid, birth: p.birth, cwd: cwd, at: time.Now()}
+	h.cwds[pane] = orcaCwdObservation{pid: p.pid, birth: p.birth, cwd: cwd, at: h.now()}
 	h.mu.Unlock()
 	return cwd
 }

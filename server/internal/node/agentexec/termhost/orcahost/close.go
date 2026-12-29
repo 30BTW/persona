@@ -94,7 +94,20 @@ func orcaTaskTabInBackground(list *orcart.TerminalList, terminal orcart.Terminal
 type CloseTerminal = orcart.Terminal
 
 func (h *Host) CloseVerified(ctx context.Context, terminal CloseTerminal) error {
-	return h.c.CloseVerified(ctx, terminal.Target())
+	if err := h.c.CloseVerified(ctx, terminal.Target()); err != nil {
+		if writeOutcomeUnknown(err) {
+			h.invalidateLook()
+		}
+		return err
+	}
+	h.mu.Lock()
+	h.clearFallbackLocked(terminal.PaneKey())
+	cancel := h.invalidateLookLocked()
+	h.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	return nil
 }
 
 func RuntimeReplied(err error) bool {

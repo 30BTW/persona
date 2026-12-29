@@ -38,8 +38,12 @@ func (h *Host) AgentWorktreeSource(ctx context.Context, root string, linked bool
 		return w, err
 	}
 	if err := h.c.RepoAdd(ctx, root, "git"); err != nil {
+		if writeOutcomeUnknown(err) {
+			h.invalidateLook()
+		}
 		return nil, RuntimeError(err)
 	}
+	h.invalidateLook()
 	return find()
 }
 
@@ -135,8 +139,12 @@ func (h *Host) RemoveAgentWorktree(ctx context.Context, w *orcart.Worktree, dele
 	err = h.c.Call(ctx, 2*time.Minute, "worktree.rm", worktreeRmParams{Worktree: selector, HostID: "local",
 		DeleteBranch: deleteBranch, Force: force, RunHooks: true, WaitForBackgroundRemoval: true}, &result)
 	if err != nil {
+		if writeOutcomeUnknown(err) {
+			h.invalidateLook()
+		}
 		return res, true, h.local.Refusal("worktree_failed", RuntimeError(err).Error(), nil)
 	}
+	h.invalidateLook()
 	refresh() // the worktree leaves the workspaces
 	if !result.Removed {
 		return res, true, h.local.Refusal("worktree_failed", h.local.WorktreeError(ctx, "deleting").Error(), nil)
