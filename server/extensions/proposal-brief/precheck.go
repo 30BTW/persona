@@ -731,8 +731,9 @@ type lineParenTracker struct {
 	lastOpenSz             int
 	lastOpenClose          rune
 	lastOpenContentStart   int
-	lastOpenInsideDecided  bool
-	lastOpenInsideHasLabel bool
+	lastOpenContentEnd     int
+	lastOpenHeadDecided    bool
+	lastOpenHeadHasLabel   bool
 	lastOpenPrefixChecked  bool
 	lastOpenPrefixHasLabel bool
 	nextASCIIClose         int
@@ -745,6 +746,7 @@ func newLineParenTracker(line string) lineParenTracker {
 		line:                 line,
 		lastOpenPos:          -1,
 		lastOpenContentStart: -1,
+		lastOpenContentEnd:   -1,
 		nextASCIIClose:       -2,
 		nextFullClose:        -2,
 		nextOpen:             -2,
@@ -753,8 +755,9 @@ func newLineParenTracker(line string) lineParenTracker {
 
 func (t *lineParenTracker) resetLastOpenCache() {
 	t.lastOpenContentStart = -1
-	t.lastOpenInsideDecided = false
-	t.lastOpenInsideHasLabel = false
+	t.lastOpenContentEnd = -1
+	t.lastOpenHeadDecided = false
+	t.lastOpenHeadHasLabel = false
 	t.lastOpenPrefixChecked = false
 	t.lastOpenPrefixHasLabel = false
 }
@@ -778,6 +781,13 @@ func (t *lineParenTracker) advanceTo(pos int) {
 			t.lastOpenSz = sz
 			t.lastOpenClose = '）'
 			t.resetLastOpenCache()
+		default:
+			if t.lastOpenPos >= 0 && !unicode.IsSpace(r) {
+				if t.lastOpenContentStart < 0 {
+					t.lastOpenContentStart = t.scanPos
+				}
+				t.lastOpenContentEnd = t.scanPos + sz
+			}
 		}
 		t.scanPos += sz
 	}
@@ -803,30 +813,31 @@ func skipLeadingSpace(s string) int {
 	return i
 }
 
-func (t *lineParenTracker) firstNonSpaceAfterOpen() int {
-	if t.lastOpenContentStart >= 0 {
-		return t.lastOpenContentStart
-	}
-	base := t.lastOpenPos + t.lastOpenSz
-	t.lastOpenContentStart = base + skipLeadingSpace(t.line[base:])
-	return t.lastOpenContentStart
-}
-
 func (t *lineParenTracker) insideBeforeHasBusinessLabel(start int) bool {
-	contentStart := t.firstNonSpaceAfterOpen()
-	if contentStart >= start {
+	contentStart := t.lastOpenContentStart
+	contentEnd := t.lastOpenContentEnd
+	if contentStart < 0 || contentEnd <= contentStart || contentStart >= start {
 		return false
 	}
-	if t.lastOpenInsideDecided {
-		return t.lastOpenInsideHasLabel
+	if contentEnd > start {
+		contentEnd = start
 	}
+	trimmed := t.line[contentStart:contentEnd]
 	const maxBytes = 512
-	has := looksLikeBusinessLabelBounded(t.line[contentStart:start], maxBytes)
-	if has || start-contentStart >= maxBytes {
-		t.lastOpenInsideDecided = true
-		t.lastOpenInsideHasLabel = has
+	if len(trimmed) <= maxBytes {
+		return hasBusinessLabelWindow(trimmed)
 	}
-	return has
+	if t.lastOpenHeadDecided && t.lastOpenHeadHasLabel {
+		return true
+	}
+	if hasBusinessLabelWindow(sliceTailSafe(trimmed, maxBytes)) {
+		return true
+	}
+	if !t.lastOpenHeadDecided {
+		t.lastOpenHeadHasLabel = hasBusinessLabelWindow(sliceHeadSafe(trimmed, maxBytes))
+		t.lastOpenHeadDecided = true
+	}
+	return t.lastOpenHeadHasLabel
 }
 
 func (t *lineParenTracker) prefixOutsideHasBusinessLabel() bool {
@@ -1051,12 +1062,12 @@ func hasParenthesizedBusinessLabelLine(tracker *lineParenTracker, start, end int
 	closeWant := tracker.lastOpenClose
 	if openIdx >= 0 {
 		if closePos := tracker.findCloseFrom(end, closeWant); closePos >= end && !tracker.hasOpenInRange(end, closePos) {
-			// Check the text inside the parens before the ID is just optional whitespace/tag (`ID:`, `#`, `No.`),
-			// OR contains a descriptive business label itself.
-			if tracker.insideBeforeHasBusinessLabel(start) {
+			// Check the outside prefix (cached O(1) per '(') or the text inside the
+			// parens before the ID for a descriptive business label.
+			if tracker.prefixOutsideHasBusinessLabel() {
 				return true
 			}
-			if tracker.prefixOutsideHasBusinessLabel() {
+			if tracker.insideBeforeHasBusinessLabel(start) {
 				return true
 			}
 		}
@@ -1068,37 +1079,141 @@ func looksLikeBusinessLabel(text string) bool {
 	return looksLikeBusinessLabelBounded(text, 0)
 }
 
-func looksLikeBusinessLabelBounded(text string, maxBytes int) bool {
-	start := skipLeadingSpace(text)
-	if start >= len(text) {
-		return false
+func skipTrailingSpace(s string, minIdx int) int {
+	end := len(s)
+	for end > minIdx {
+		c := s[end-1]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' {
+			end--
+			continue
+		}
+		if c < utf8.RuneSelf {
+			break
+		}
+		r, sz := utf8.DecodeLastRuneInString(s[minIdx:end])
+		if !unicode.IsSpace(r) {
+			break
+		}
+		end -= sz
 	}
-	trimmed := text[start:]
-	if maxBytes > 0 && len(trimmed) > maxBytes {
-		cut := maxBytes
-		for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
+	return end
+}
+
+func sliceHeadSafe(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	origCut := maxBytes
+	for origCut > 0 && !utf8.RuneStart(s[origCut]) {
+		origCut--
+	}
+	cut := origCut
+	if cut < len(s) && isASCIIAlnum(s[cut]) {
+		for cut > 0 && isASCIIAlnum(s[cut-1]) {
 			cut--
 		}
-		trimmed = trimmed[:cut]
+		if cut == 0 {
+			return s[:origCut]
+		}
+	}
+	return s[:cut]
+}
+
+func sliceTailSafe(s string, maxBytes int) string {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s
+	}
+	origStart := len(s) - maxBytes
+	for origStart < len(s) && !utf8.RuneStart(s[origStart]) {
+		origStart++
+	}
+	start := origStart
+	if start > 0 && isASCIIAlnum(s[start-1]) {
+		for start < len(s) && isASCIIAlnum(s[start]) {
+			start++
+		}
+		if start == len(s) {
+			return s[origStart:]
+		}
+	}
+	return s[start:]
+}
+
+func hasBusinessLabelWindow(window string) bool {
+	if window == "" {
+		return false
 	}
 	hanCount := 0
-	for _, r := range trimmed {
+	n := len(window)
+	for i := 0; i < n; {
+		c := window[i]
+		if c < utf8.RuneSelf {
+			if isASCIIAlnum(c) {
+				j := i + 1
+				allDigits := c >= '0' && c <= '9'
+				for j < n && isASCIIAlnum(window[j]) {
+					if window[j] < '0' || window[j] > '9' {
+						allDigits = false
+					}
+					j++
+				}
+				if j-i >= 3 && !allDigits && !isGenericIDTag(window[i:j]) {
+					return true
+				}
+				i = j
+				continue
+			}
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRuneInString(window[i:])
 		if unicode.Is(unicode.Han, r) {
 			hanCount++
 			if hanCount >= 2 {
 				return true
 			}
 		}
-	}
-	low := asciiLower(trimmed)
-	for _, w := range strings.FieldsFunc(low, func(r rune) bool {
-		return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'))
-	}) {
-		if len(w) >= 3 && !isGenericIDTag(w) && !isAllDigits(w) {
-			return true
-		}
+		i += sz
 	}
 	return false
+}
+
+func isGenericIDTag(word string) bool {
+	if len(word) < 2 || len(word) > 6 {
+		return false
+	}
+	var buf [6]byte
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		buf[i] = c
+	}
+	switch string(buf[:len(word)]) {
+	case "id", "ids", "no", "num", "number", "ref", "code", "key", "uid", "gid", "tid", "pid", "cid", "oid":
+		return true
+	}
+	return false
+}
+
+func looksLikeBusinessLabelBounded(text string, maxBytes int) bool {
+	start := skipLeadingSpace(text)
+	if start >= len(text) {
+		return false
+	}
+	end := skipTrailingSpace(text, start)
+	if end <= start {
+		return false
+	}
+	trimmed := text[start:end]
+	if maxBytes <= 0 || len(trimmed) <= maxBytes {
+		return hasBusinessLabelWindow(trimmed)
+	}
+	if hasBusinessLabelWindow(sliceTailSafe(trimmed, maxBytes)) {
+		return true
+	}
+	return hasBusinessLabelWindow(sliceHeadSafe(trimmed, maxBytes))
 }
 
 func tailLabelHasBusinessName(prefix string) bool {
@@ -1121,14 +1236,6 @@ func tailLabelHasBusinessName(prefix string) bool {
 		phrase = prefix[cut+sz:]
 	}
 	return looksLikeBusinessLabelBounded(strings.TrimSpace(phrase), 256)
-}
-
-func isGenericIDTag(word string) bool {
-	switch word {
-	case "id", "ids", "no", "num", "number", "ref", "code", "key", "uid", "gid", "tid", "pid", "cid", "oid":
-		return true
-	}
-	return false
 }
 
 // --- Rule 2 helpers: undefined internal codenames ---

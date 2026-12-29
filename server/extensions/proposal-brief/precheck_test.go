@@ -400,6 +400,64 @@ func TestPrecheckPathologicalInputsStayLinearTime(t *testing.T) {
 	}
 }
 
+func TestPrecheckLongParenthesisTrailingBusinessLabel(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+
+	t.Run("long_generic_prefix_before_trailing_business_label_not_flagged", func(t *testing.T) {
+		doc := "## Background\n(" + strings.Repeat("id ref ", 120) + "Billing 73829104)\n"
+		rep := PrecheckProposalDoc(doc, nil, nil, now)
+		if len(rep.FlaggedBareIDs()) != 0 {
+			t.Fatalf("FlaggedBareIDs = %v, want empty when trailing business label precedes ID", rep.FlaggedBareIDs())
+		}
+	})
+
+	t.Run("long_generic_prefix_before_trailing_cjk_label_not_flagged", func(t *testing.T) {
+		doc := "## Background\n(" + strings.Repeat("number ref ", 80) + "结算工单 73829104)\n"
+		rep := PrecheckProposalDoc(doc, nil, nil, now)
+		if len(rep.FlaggedBareIDs()) != 0 {
+			t.Fatalf("FlaggedBareIDs = %v, want empty when trailing CJK label precedes ID", rep.FlaggedBareIDs())
+		}
+	})
+
+	t.Run("earlier_bare_id_does_not_mask_later_trailing_business_label", func(t *testing.T) {
+		doc := "## Background\n(" + strings.Repeat("id ref ", 120) + "1111111 Billing 73829104)\n"
+		rep := PrecheckProposalDoc(doc, nil, nil, now)
+		if !slices.Equal(rep.FlaggedBareIDs(), []string{"1111111"}) {
+			t.Fatalf("FlaggedBareIDs = %v, want [1111111]", rep.FlaggedBareIDs())
+		}
+	})
+
+	t.Run("long_pure_generic_tags_do_not_split_word_into_false_business_label", func(t *testing.T) {
+		for pad := 0; pad < 8; pad++ {
+			doc := "## Background\n(" + strings.Repeat(" ", pad) + strings.Repeat("number ", 110) + "73829104)\n"
+			rep := PrecheckProposalDoc(doc, nil, nil, now)
+			if !slices.Equal(rep.FlaggedBareIDs(), []string{"73829104"}) {
+				t.Fatalf("pad=%d FlaggedBareIDs = %v, want [73829104] (generic tags must not split into fake label)", pad, rep.FlaggedBareIDs())
+			}
+		}
+	})
+
+	t.Run("long_leading_business_label_still_covers_far_trailing_id", func(t *testing.T) {
+		doc := "## Background\n(Billing " + strings.Repeat("id ref ", 120) + "73829104)\n"
+		rep := PrecheckProposalDoc(doc, nil, nil, now)
+		if len(rep.FlaggedBareIDs()) != 0 {
+			t.Fatalf("FlaggedBareIDs = %v, want empty when leading business label precedes long generic tags", rep.FlaggedBareIDs())
+		}
+	})
+
+	t.Run("multibyte_utf8_prefix_before_trailing_label_safe_boundary", func(t *testing.T) {
+		// Use non-Han multibyte runes (arrows) so the prefix itself has no business label,
+		// ensuring slicing at a 512-byte tail boundary crosses a 3-byte UTF-8 rune cleanly.
+		for pad := 0; pad < 3; pad++ {
+			doc := "## Background\n(" + strings.Repeat(" ", pad) + strings.Repeat("→", 220) + " Billing 73829104)\n"
+			rep := PrecheckProposalDoc(doc, nil, nil, now)
+			if len(rep.FlaggedBareIDs()) != 0 {
+				t.Fatalf("pad=%d FlaggedBareIDs = %v, want empty", pad, rep.FlaggedBareIDs())
+			}
+		}
+	})
+}
+
 func referenceStripInlineCodeLine(line string) string {
 	var b strings.Builder
 	n := len(line)
@@ -644,13 +702,17 @@ func TestPrecheckParenAndLinkScannerSeededParity(t *testing.T) {
 	}
 
 	var (
-		balancedMatched      int
-		balancedUnclosed     int
-		multiLinkTablePath   int
-		linksStripped        int
-		parenLabeledExcluded int
-		bareIDsFlagged       int
+		balancedMatched         int
+		balancedUnclosed        int
+		multiLinkTablePath      int
+		linksStripped           int
+		parenLabeledExcluded    int
+		longParenTailExcluded   int
+		longParenGenericFlagged int
+		bareIDsFlagged          int
 	)
+
+	genericPadding := strings.Repeat("id ref number ", 48) // > 512 bytes of pure generic tags
 
 	for _, seed := range seeds {
 		rng := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
@@ -695,9 +757,24 @@ func TestPrecheckParenAndLinkScannerSeededParity(t *testing.T) {
 			}
 
 			var pb strings.Builder
-			pParts := 4 + rng.IntN(14)
-			for p := 0; p < pParts; p++ {
-				pb.WriteString(parenTokens[rng.IntN(len(parenTokens))])
+			if iter%5 == 0 {
+				// Long parenthesized span (>512 bytes) with random trailing label or pure generic tags.
+				pb.WriteByte('(')
+				pb.WriteString(strings.Repeat(" ", rng.IntN(7)))
+				pb.WriteString(genericPadding)
+				if rng.IntN(2) == 0 {
+					if rng.IntN(2) == 0 {
+						pb.WriteString("Billing ")
+					} else {
+						pb.WriteString("结算工单 ")
+					}
+				}
+				pb.WriteString("73829104)")
+			} else {
+				pParts := 4 + rng.IntN(14)
+				for p := 0; p < pParts; p++ {
+					pb.WriteString(parenTokens[rng.IntN(len(parenTokens))])
+				}
 			}
 			parenLine := pb.String()
 			gotIDs := findBareIDsInBackground(parenLine)
@@ -707,6 +784,13 @@ func TestPrecheckParenAndLinkScannerSeededParity(t *testing.T) {
 			}
 			if len(gotIDs) > 0 {
 				bareIDsFlagged++
+			}
+			if iter%5 == 0 {
+				if len(gotIDs) == 0 {
+					longParenTailExcluded++
+				} else {
+					longParenGenericFlagged++
+				}
 			}
 			for _, id := range []string{"73829104", "84930215", "95041326", "1234567"} {
 				if strings.Contains(parenLine, id) && !slices.Contains(gotIDs, id) {
@@ -726,10 +810,92 @@ func TestPrecheckParenAndLinkScannerSeededParity(t *testing.T) {
 		{"multiLinkTablePath", multiLinkTablePath},
 		{"linksStripped", linksStripped},
 		{"parenLabeledExcluded", parenLabeledExcluded},
+		{"longParenTailExcluded", longParenTailExcluded},
+		{"longParenGenericFlagged", longParenGenericFlagged},
 		{"bareIDsFlagged", bareIDsFlagged},
 	} {
 		if c.count == 0 {
 			t.Fatalf("anti-vacuity failure: %s never executed", c.name)
 		}
+	}
+}
+
+var (
+	benchStringSink string
+	benchSliceSink  []string
+	benchIntSink    int
+)
+
+func BenchmarkStripInlineCodeSpansPathological(b *testing.B) {
+	input := strings.Repeat("`a``b```c", 10000) + " 73829104"
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		benchStringSink = stripInlineCodeSpans(input)
+	}
+}
+
+func BenchmarkStripMarkdownLinksPathological(b *testing.B) {
+	input := strings.Repeat("[a](", 24000) + " 73829104"
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		benchStringSink = stripMarkdownLinks(input)
+	}
+}
+
+func BenchmarkBuildBalancedParenTablePathological(b *testing.B) {
+	b.Run("unclosed_prefix", func(b *testing.B) {
+		input := strings.Repeat("(", 24000)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			tbl := buildBalancedParenTable(input)
+			benchIntSink = len(tbl)
+		}
+	})
+
+	b.Run("deep_nested_balanced", func(b *testing.B) {
+		input := strings.Repeat("(", 12000) + "x" + strings.Repeat(")", 12000)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			tbl := buildBalancedParenTable(input)
+			benchIntSink = tbl[0]
+		}
+	})
+}
+
+func BenchmarkFindBareIDsInBackgroundParenPathological(b *testing.B) {
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "repeated_parenthesized_ids",
+			input: strings.Repeat("abc (1234567) ", 6500) + " 73829104",
+		},
+		{
+			name:  "long_leading_whitespace_repeated_ids",
+			input: "(" + strings.Repeat(" ", 120000) + "Billing " + strings.Repeat("1234567 ", 16000) + ") 73829104",
+		},
+		{
+			name:  "long_generic_prefix_trailing_label",
+			input: "(" + strings.Repeat("id ref ", 12000) + "Billing 73829104)",
+		},
+		{
+			name:  "long_outside_whitespace_repeated_ids",
+			input: "Billing" + strings.Repeat(" ", 120000) + "(" + strings.Repeat("1234567 ", 16000) + ") 73829104",
+		},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				benchSliceSink = findBareIDsInBackground(tc.input)
+			}
+		})
 	}
 }

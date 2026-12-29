@@ -577,6 +577,7 @@ func TestCandidateGuardRejectsEntityEncodedAndDangerousLinks(t *testing.T) {
 			{"grounded_plain", "See [spec](https://docs.example.org/spec) in the appendix."},
 			{"relative_anchor", "See [details](#appendix) for normalization tables and ledger notes."},
 			{"benign_data_and_file_labels", "Summary data: 100 rows and file: config.yaml stay in the appendix."},
+			{"benign_about_prose_label", "Notes about: the plan and questions about:\nblank screens stay in the appendix."},
 			{"benign_blockquote_status_line", "> [INFO]: ok\n> Status stays green in the appendix notes."},
 			{"benign_list_status_lines_with_prose_file_label", "- [Status]:\n- file: README.md stays in the appendix notes."},
 			{"benign_ordered_status_line", "1. [NOTE]: pending review in the appendix notes."},
@@ -587,6 +588,207 @@ func TestCandidateGuardRejectsEntityEncodedAndDangerousLinks(t *testing.T) {
 				cand := replaceBriefAppendix(tc.text)
 				if codes := validateBriefCandidate(body, "", "", cand, DocPrecheckReport{}); len(codes) != 0 {
 					t.Fatalf("benign case %q falsely flagged: %v", tc.name, codes)
+				}
+			})
+		}
+	})
+}
+
+func TestCandidateGuardReviewGapsRegression(t *testing.T) {
+	t.Run("grounded_complete_link_destinations_with_parens_commas_semicolons", func(t *testing.T) {
+		source := strings.Join([]string{
+			testProposalBody(),
+			"Wikipedia reference: https://docs.example.org/Go_(programming_language)",
+			"Markdown link: [Matrix](https://docs.example.org/items/a,b;c=1)",
+			"Nested parens: [Nested](https://docs.example.org/Func_(a_(b)))",
+			"Ref link: [RefSpec][r1]\n[r1]: https://docs.example.org/ref_(v2),draft;final",
+			`HTML link: <a href="https://docs.example.org/html_(doc);v=1,2">doc</a>`,
+		}, "\n")
+
+		allowedCases := []struct {
+			name string
+			text string
+		}{
+			{"markdown_balanced_parens", "See [Go](https://docs.example.org/Go_(programming_language)) in the appendix."},
+			{"bare_balanced_parens", "See https://docs.example.org/Go_(programming_language) in the appendix."},
+			{"bare_balanced_parens_wrapped", "See (https://docs.example.org/Go_(programming_language))."},
+			{"markdown_comma_semicolon", "See [Matrix](https://docs.example.org/items/a,b;c=1) in the appendix."},
+			{"bare_comma_semicolon", "See https://docs.example.org/items/a,b;c=1 in the appendix."},
+			{"markdown_nested_parens", "See [Nested](https://docs.example.org/Func_(a_(b))) in the appendix."},
+			{"markdown_from_ref_def", "See [RefSpec](https://docs.example.org/ref_(v2),draft;final) in the appendix."},
+			{"markdown_from_html_href", "See [HTML](https://docs.example.org/html_(doc);v=1,2) in the appendix."},
+		}
+		for _, tc := range allowedCases {
+			t.Run(tc.name, func(t *testing.T) {
+				cand := replaceBriefAppendix(tc.text)
+				if codes := validateBriefCandidate(source, "", "", cand, DocPrecheckReport{}); len(codes) != 0 {
+					t.Fatalf("grounded link %q falsely rejected: %v", tc.name, codes)
+				}
+			})
+		}
+
+		rejectedCases := []struct {
+			name string
+			text string
+		}{
+			{"ungrounded_truncated_prefix", "See [Go](https://docs.example.org/Go_) in the appendix."},
+			{"ungrounded_similar_parens", "See [Go](https://docs.example.org/Go_(other)) in the appendix."},
+			{"ungrounded_comma_suffix", "See [Matrix](https://docs.example.org/items/a,b;c=2) in the appendix."},
+			{"ungrounded_missing_close_paren", "See https://docs.example.org/Go_(programming_language in the appendix."},
+		}
+		for _, tc := range rejectedCases {
+			t.Run(tc.name, func(t *testing.T) {
+				cand := replaceBriefAppendix(tc.text)
+				if codes := validateBriefCandidate(source, "", "", cand, DocPrecheckReport{}); !containsCode(codes, "invented_url") {
+					t.Fatalf("ungrounded link %q must trigger invented_url, got %v", tc.name, codes)
+				}
+			})
+		}
+	})
+
+	t.Run("standalone_scheme_internal_ascii_whitespace_blocked", func(t *testing.T) {
+		blocked := []struct {
+			name string
+			text string
+		}{
+			{"bare_java_tab_script", "Run java\tscript:alert(1) in the appendix notes."},
+			{"bare_java_newline_script", "Run java\nscript:alert(1) in the appendix notes."},
+			{"bare_entity_crlf_script", "Run java&#x0d;&#x0a;script:alert(1) in the appendix notes."},
+			{"bare_entity_vtab_script", "Run java&#x0b;script:alert(1) in the appendix notes."},
+			{"bare_entity_ff_script", "Run java&#x0c;script:alert(1) in the appendix notes."},
+			{"bare_java_space_script_payload", "Run java script:alert(1) in the appendix notes."},
+			{"bare_javascript_tab_colon", "Run javascript\t:alert(1) in the appendix notes."},
+			{"bare_entity_tab_javascript", "Run java&#x09;script:alert(1) in the appendix notes."},
+			{"bare_entity_lf_javascript", "Run java&#x0a;script:alert(1) in the appendix notes."},
+			{"bare_vb_tab_script", "Run vb\tscript:msgbox(1) in the appendix notes."},
+			{"bare_vb_newline_script", "Run vb\nscript:msgbox(1) in the appendix notes."},
+			{"bare_file_tab_scheme", "Inspect fi\tle:///etc/passwd in the appendix notes."},
+			{"bare_file_newline_scheme", "Inspect fi\nle:/etc/passwd in the appendix notes."},
+			{"bare_data_tab_scheme", "Open da\tta:text/html,hello in the appendix notes."},
+			{"bare_data_newline_scheme", "Open da\nta:;base64,SGVsbG8= in the appendix notes."},
+			{"bare_about_tab_scheme", "Open ab\tout:blank in the appendix notes."},
+			{"bare_about_newline_scheme", "Open ab\nout:srcdoc in the appendix notes."},
+		}
+		for _, tc := range blocked {
+			t.Run(tc.name, func(t *testing.T) {
+				cand := replaceBriefAppendix(tc.text)
+				codes := validateBriefCandidate(testProposalBody(), "", "", cand, DocPrecheckReport{})
+				if !containsCode(codes, "invented_url") {
+					t.Fatalf("obfuscated standalone scheme %q must trigger invented_url, got %v", tc.name, codes)
+				}
+			})
+		}
+
+		// Also verify raw control/CRLF whitespace directly on hasStandaloneDangerousScheme.
+		for _, raw := range []string{
+			"Run java\r\nscript:alert(1)",
+			"Run java\vscript:alert(1)",
+			"Run java\fscript:alert(1)",
+			"Run java\x00script:alert(1)",
+		} {
+			if !hasStandaloneDangerousScheme(raw) {
+				t.Fatalf("hasStandaloneDangerousScheme(%q) = false, want true", raw)
+			}
+		}
+
+		benign := []struct {
+			name string
+			text string
+		}{
+			{"prose_java_script_colon_space", "Notes on a Java script: see appendix tables and ledger notes."},
+			{"prose_file_colon_newline", "Inspect the file:\n/notes/v1 in the appendix tables."},
+			{"prose_data_colon_newline", "Check the data:\n, then review appendix tables."},
+			{"prose_identifier_prefix", "Inspect myjavascript:notes and walkabout:blank in the appendix."},
+		}
+		for _, tc := range benign {
+			t.Run(tc.name, func(t *testing.T) {
+				cand := replaceBriefAppendix(tc.text)
+				if codes := validateBriefCandidate(testProposalBody(), "", "", cand, DocPrecheckReport{}); len(codes) != 0 {
+					t.Fatalf("benign prose %q falsely flagged: %v", tc.name, codes)
+				}
+			})
+		}
+	})
+
+	t.Run("standalone_about_payload_scheme_detected_without_flagging_prose", func(t *testing.T) {
+		blocked := []struct {
+			name string
+			text string
+		}{
+			{"about_blank", "Open about:blank in the appendix notes."},
+			{"about_srcdoc", "Open about:srcdoc in the appendix notes."},
+			{"about_uppercase", "Open ABOUT:BLANK in the appendix notes."},
+			{"about_parenthesized", "See (about:blank) in the appendix notes."},
+			{"about_entity_colon", "Open about&#58;blank in the appendix notes."},
+			{"about_tab_before_payload", "Open about:\tblank in the appendix notes."},
+		}
+		for _, tc := range blocked {
+			t.Run(tc.name, func(t *testing.T) {
+				cand := replaceBriefAppendix(tc.text)
+				codes := validateBriefCandidate(testProposalBody(), "", "", cand, DocPrecheckReport{})
+				if !containsCode(codes, "invented_url") {
+					t.Fatalf("standalone about vector %q must trigger invented_url, got %v", tc.name, codes)
+				}
+			})
+		}
+
+		benign := []struct {
+			name string
+			text string
+		}{
+			{"about_colon_space_plan", "Details about: the plan stay in the appendix tables."},
+			{"about_colon_newline_blank", "Questions about:\nblank screens stay in the appendix tables."},
+			{"about_colon_end_parens", "Notes (what this is about:) stay in the appendix tables."},
+			{"about_colon_quote", `Heading "about:" stays in the appendix tables.`},
+		}
+		for _, tc := range benign {
+			t.Run(tc.name, func(t *testing.T) {
+				cand := replaceBriefAppendix(tc.text)
+				if codes := validateBriefCandidate(testProposalBody(), "", "", cand, DocPrecheckReport{}); len(codes) != 0 {
+					t.Fatalf("benign about prose %q falsely flagged: %v", tc.name, codes)
+				}
+			})
+		}
+	})
+
+	t.Run("entity_encoded_grounded_urls_allowed_and_dangerous_entities_blocked", func(t *testing.T) {
+		source := testProposalBody() + "\nSource URL: https://docs.example.org/p?a=1&b=2\n"
+
+		allowed := []struct {
+			name string
+			text string
+		}{
+			{"bare_amp_entity", "See https://docs.example.org/p?a=1&amp;b=2 in the appendix."},
+			{"markdown_amp_entity", "See [doc](https://docs.example.org/p?a=1&amp;b=2) in the appendix."},
+			{"html_href_amp_entity", `See <a href="https://docs.example.org/p?a=1&amp;b=2">doc</a> in the appendix.`},
+			{"numeric_amp_entity", "See https://docs.example.org/p?a=1&#38;b=2 in the appendix."},
+			{"entity_angle_wrapped", "See &lt;https://docs.example.org/p?a=1&amp;b=2&gt; in the appendix."},
+		}
+		for _, tc := range allowed {
+			t.Run(tc.name, func(t *testing.T) {
+				cand := replaceBriefAppendix(tc.text)
+				if codes := validateBriefCandidate(source, "", "", cand, DocPrecheckReport{}); len(codes) != 0 {
+					t.Fatalf("grounded entity URL %q falsely flagged: %v", tc.name, codes)
+				}
+			})
+		}
+
+		blocked := []struct {
+			name string
+			text string
+		}{
+			{"entity_ungrounded_host", "See https://evil.example.com/p?a=1&amp;b=2 in the appendix."},
+			{"entity_ungrounded_query", "See https://docs.example.org/p?a=1&amp;b=3 in the appendix."},
+			{"entity_javascript_bare", "Run &#106;avascript:alert(1) in the appendix."},
+			{"entity_javascript_markdown", "See [x](&#106;avascript:alert(1)) in the appendix."},
+			{"entity_newline_smuggle_in_grounded", "See https://docs.example.org/p?a=1&amp;b=2&#x0a;evil in the appendix."},
+			{"entity_double_encoded_amp", "See https://docs.example.org/p?a=1&amp;amp;b=2 in the appendix."},
+		}
+		for _, tc := range blocked {
+			t.Run(tc.name, func(t *testing.T) {
+				cand := replaceBriefAppendix(tc.text)
+				if codes := validateBriefCandidate(source, "", "", cand, DocPrecheckReport{}); !containsCode(codes, "invented_url") {
+					t.Fatalf("blocked entity vector %q must trigger invented_url, got %v", tc.name, codes)
 				}
 			})
 		}
@@ -703,18 +905,34 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 	}
 
 	var (
-		linkDangerousBlocked   int
-		containerRefBlocked    int
-		linkEntityBlocked      int
-		linkGroundedAllowed    int
-		benignContainerAllowed int
-		nativeTagBlocked       int
-		controlRuneBlocked     int
-		cleanCandidatePassed   int
+		linkDangerousBlocked        int
+		containerRefBlocked         int
+		linkEntityBlocked           int
+		linkGroundedAllowed         int
+		linkComplexGroundedAllowed  int
+		linkEntityGroundedAllowed   int
+		standaloneWhitespaceBlocked int
+		standaloneAboutBlocked      int
+		benignAboutProseAllowed     int
+		benignContainerAllowed      int
+		nativeTagBlocked            int
+		controlRuneBlocked          int
+		cleanCandidatePassed        int
 	)
 
 	groundedURL := "https://docs.example.org/proposals/seeded-42"
-	sourceBody := testProposalBody() + "\nReference: " + groundedURL + "\n"
+	groundedComplexURLs := []string{
+		"https://docs.example.org/Go_(programming_language)",
+		"https://docs.example.org/items/a,b;c=1",
+		"https://docs.example.org/Func_(a_(b))",
+	}
+	groundedQueryURL := "https://docs.example.org/p?a=1&b=2"
+	sourceBody := testProposalBody() +
+		"\nReference: " + groundedURL +
+		"\nWikipedia: " + groundedComplexURLs[0] +
+		"\nMatrix: [m](" + groundedComplexURLs[1] + ")" +
+		"\nNested: [n](" + groundedComplexURLs[2] + ")" +
+		"\nQuery: " + groundedQueryURL + "\n"
 
 	dangerousLinks := []string{
 		"[x](javascript:alert(1))",
@@ -729,6 +947,39 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 		"[x](//evil.example.com/p)",
 		"[x][r]\n[r]: javascript:alert(1)",
 		`<a href="//evil.example.com/p">x</a>`,
+		"[x](https://docs.example.org/Go_)",
+	}
+	standaloneWhitespaceSchemes := []string{
+		"java\tscript:alert(1)",
+		"java\nscript:alert(1)",
+		"java script:alert(1)",
+		"vb\tscript:msgbox(1)",
+		"vb\nscript:msgbox(1)",
+		"fi\tle:///etc/passwd",
+		"fi\nle:/etc/passwd",
+		"da\tta:text/html,x",
+		"da\nta:;base64,SGVsbG8=",
+		"ab\tout:blank",
+		"ab\nout:srcdoc",
+	}
+	standaloneAboutSchemes := []string{
+		"about:blank",
+		"about:srcdoc",
+		"ABOUT:BLANK",
+		"(about:blank)",
+		"about&#58;blank",
+		"about:\tblank",
+	}
+	benignAboutProse := []string{
+		"Notes about: the plan stay in appendix normalization tables.",
+		"Questions about:\nblank screens stay in appendix normalization tables.",
+		"Clarifications (what this is about:) stay in appendix normalization tables.",
+	}
+	groundedEntityLinks := []string{
+		"https://docs.example.org/p?a=1&amp;b=2",
+		"[q](https://docs.example.org/p?a=1&amp;b=2)",
+		`<a href="https://docs.example.org/p?a=1&amp;b=2">q</a>`,
+		"https://docs.example.org/p?a=1&#38;b=2",
 	}
 	containerRefLinks := []string{
 		"[x][r]\n> [r]: //evil.example.com/p",
@@ -748,6 +999,9 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 		"[x](&#104;ttps://evil.example.com/e)",
 		"https&#x3a;//evil.example.com/e",
 		"[x](https&#x0a;://evil.example.com/e)",
+		"&#106;avascript:alert(1)",
+		"[x](&#106;avascript:alert(1))",
+		"https://docs.example.org/p?a=1&amp;b=2&#x0a;evil",
 	}
 	nativeTags := []string{
 		`<at user_id="ou_1">`,
@@ -760,8 +1014,8 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 
 	for _, seed := range seeds {
 		rng := rand.New(rand.NewPCG(seed, seed^0x517cc1b727220a95))
-		for iter := 0; iter < 32; iter++ {
-			switch rng.IntN(8) {
+		for iter := 0; iter < 52; iter++ {
+			switch rng.IntN(13) {
 			case 0:
 				vec := dangerousLinks[rng.IntN(len(dangerousLinks))]
 				cand := replaceBriefAppendix("See " + vec + " for appendix normalization tables.")
@@ -794,6 +1048,46 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 				}
 				linkGroundedAllowed++
 			case 4:
+				u := groundedComplexURLs[rng.IntN(len(groundedComplexURLs))]
+				cand := replaceBriefAppendix("See [ref](" + u + ") for appendix normalization tables.")
+				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
+				if len(codes) != 0 {
+					t.Fatalf("seed=%d iter=%d complex grounded link %q falsely rejected: %v", seed, iter, u, codes)
+				}
+				linkComplexGroundedAllowed++
+			case 5:
+				vec := groundedEntityLinks[rng.IntN(len(groundedEntityLinks))]
+				cand := replaceBriefAppendix("See " + vec + " for appendix normalization tables.")
+				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
+				if len(codes) != 0 {
+					t.Fatalf("seed=%d iter=%d grounded entity link %q falsely rejected: %v", seed, iter, vec, codes)
+				}
+				linkEntityGroundedAllowed++
+			case 6:
+				vec := standaloneWhitespaceSchemes[rng.IntN(len(standaloneWhitespaceSchemes))]
+				cand := replaceBriefAppendix("Run " + vec + " in appendix normalization tables.")
+				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
+				if !containsCode(codes, "invented_url") {
+					t.Fatalf("seed=%d iter=%d standalone whitespace scheme %q not blocked: %v", seed, iter, vec, codes)
+				}
+				standaloneWhitespaceBlocked++
+			case 7:
+				vec := standaloneAboutSchemes[rng.IntN(len(standaloneAboutSchemes))]
+				cand := replaceBriefAppendix("Open " + vec + " in appendix normalization tables.")
+				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
+				if !containsCode(codes, "invented_url") {
+					t.Fatalf("seed=%d iter=%d standalone about scheme %q not blocked: %v", seed, iter, vec, codes)
+				}
+				standaloneAboutBlocked++
+			case 8:
+				vec := benignAboutProse[rng.IntN(len(benignAboutProse))]
+				cand := replaceBriefAppendix(vec)
+				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
+				if len(codes) != 0 {
+					t.Fatalf("seed=%d iter=%d benign about prose %q falsely rejected: %v", seed, iter, vec, codes)
+				}
+				benignAboutProseAllowed++
+			case 9:
 				vec := benignContainerTexts[rng.IntN(len(benignContainerTexts))]
 				cand := replaceBriefAppendix(vec)
 				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
@@ -801,7 +1095,7 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 					t.Fatalf("seed=%d iter=%d benign container text %q falsely rejected: %v", seed, iter, vec, codes)
 				}
 				benignContainerAllowed++
-			case 5:
+			case 10:
 				tag := nativeTags[rng.IntN(len(nativeTags))]
 				cand := replaceBriefAppendix("Confirm with " + tag + " in appendix normalization tables.")
 				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
@@ -809,7 +1103,7 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 					t.Fatalf("seed=%d iter=%d native tag %q not blocked: %v", seed, iter, tag, codes)
 				}
 				nativeTagBlocked++
-			case 6:
+			case 11:
 				badR := badControls[rng.IntN(len(badControls))]
 				cand := replaceBriefAppendix("Appendix" + string(badR) + "tables and ledger notes for detail.")
 				codes := validateBriefCandidate(sourceBody, "", "", cand, DocPrecheckReport{})
@@ -817,7 +1111,7 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 					t.Fatalf("seed=%d iter=%d control rune %U not blocked: %v", seed, iter, badR, codes)
 				}
 				controlRuneBlocked++
-			case 7:
+			case 12:
 				cand := validTestBrief()
 				h := newBriefHandler()
 				h.engine.setCompleter(&stubCompleter{
@@ -865,6 +1159,11 @@ func TestCandidateGuardsSeededPropertyInvariants(t *testing.T) {
 		{"containerRefBlocked", containerRefBlocked},
 		{"linkEntityBlocked", linkEntityBlocked},
 		{"linkGroundedAllowed", linkGroundedAllowed},
+		{"linkComplexGroundedAllowed", linkComplexGroundedAllowed},
+		{"linkEntityGroundedAllowed", linkEntityGroundedAllowed},
+		{"standaloneWhitespaceBlocked", standaloneWhitespaceBlocked},
+		{"standaloneAboutBlocked", standaloneAboutBlocked},
+		{"benignAboutProseAllowed", benignAboutProseAllowed},
 		{"benignContainerAllowed", benignContainerAllowed},
 		{"nativeTagBlocked", nativeTagBlocked},
 		{"controlRuneBlocked", controlRuneBlocked},
