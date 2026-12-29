@@ -44,6 +44,8 @@
   "reason_computer_update": "Your computer needs a Persona update.",
   "reason_changed_elsewhere": "The memory changed during the review. Persona kept the newer version.",
   "reason_unknown": "Persona couldn’t determine why.",
+  "proposals_load_failed": "Could not load the pending suggestions.",
+  "proposals_empty": "No proposals to review.",
   "proposals_title": "Pending suggestions",
   "scope_entity_style": "Writing style",
   "scope_global_boundary": "Global boundary",
@@ -51,7 +53,7 @@
   "reject": "Reject",
   "proposal_sources": "Sources ({count})",
   "proposal_failed": "Couldn’t update this suggestion. Refresh and try again.",
-  "proposal_conflict": "This memory changed before you confirmed. Persona refreshed the list.",
+  "proposal_conflict": "This memory changed before you confirmed.",
   "regression_note_one": "{count} factual edit kept separate from writing style.",
   "regression_note_other": "{count} factual edits kept separate from writing style.",
   "proposal_summary_entity_one": "{count} tone example for {entity}",
@@ -84,6 +86,6 @@
   "gate_unknown_detail": "Replay check status couldn’t be verified. Approval is paused to stay safe.",
   "gate_metrics_summary": "Replay breakdown: {pass} passed · {fail} failed · {hardBlock} blocked · {unverified} unverified ({executable}/{required} checked)",
   "proposal_gate_denied": "Approval was blocked by the style replay check because some test replies failed or triggered a safety block.",
-  "proposal_gate_conflict": "This suggestion needs a fresh passing replay check or changed before you confirmed. Persona refreshed the list.",
+  "proposal_gate_conflict": "This suggestion needs a fresh passing replay check or changed before you confirmed.",
   "proposal_read_only": "This device has read-only access and cannot approve or reject memory suggestions."
 }

@@ -44,6 +44,8 @@
   "reason_computer_update": "你的电脑需要更新 Persona。",
   "reason_changed_elsewhere": "整理期间这条记忆发生了变化。Persona 保留了较新的版本。",
   "reason_unknown": "Persona 无法确定原因。",
+  "proposals_load_failed": "无法加载待确认建议。",
+  "proposals_empty": "没有待确认的建议。",
   "proposals_title": "待确认建议",
   "scope_entity_style": "写作风格",
   "scope_global_boundary": "全局边界",
@@ -51,7 +53,7 @@
   "reject": "忽略",
   "proposal_sources": "来源（{count}）",
   "proposal_failed": "暂时无法处理这条建议，请刷新后重试。",
-  "proposal_conflict": "确认前这条记忆已发生变化，列表已刷新。",
+  "proposal_conflict": "确认前这条记忆已发生变化。",
   "regression_note_one": "已将 {count} 条事实更正与写作风格分开保存。",
   "regression_note_other": "已将 {count} 条事实更正与写作风格分开保存。",
   "proposal_summary_entity_one": "{entity} 的 {count} 条语气示例",
@@ -84,6 +86,6 @@
   "gate_unknown_detail": "暂时无法确认回放检查结果，为安全起见已暂停采纳。",
   "gate_metrics_summary": "回放明细：通过 {pass} · 失败 {fail} · 拦截 {hardBlock} · 未核验 {unverified}（已核验 {executable}/{required}）",
   "proposal_gate_denied": "未能采纳：回放检查发现未通过或触发安全拦截的回复，已被门禁拦下。",
-  "proposal_gate_conflict": "这条建议需要最新的通过回放结果，或确认前已发生变化，列表已刷新。",
+  "proposal_gate_conflict": "这条建议需要最新的通过回放结果，或确认前已发生变化。",
   "proposal_read_only": "当前设备为只读权限，无法采纳或忽略记忆建议。"
 }
