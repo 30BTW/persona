@@ -56,7 +56,7 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 			return nil, cursor, false, fmt.Errorf("cursor: %v", err)
 		}
 	}
-	if len(cur.Boundary) > ArchiveSearchWindow {
+	if len(cur.Boundary) > ArchiveSearchWindow || len(cur.Overlap) > ArchiveSearchWindow {
 		return nil, cursor, false, errors.New("GitHub archive cursor exceeds the search window")
 	}
 	if cur.Scan != nil && !validArchiveScan(cur.Scan, cur.Since) {
@@ -66,7 +66,10 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 		cur.Threads = map[string]time.Time{}
 	}
 	bodies := restoreBodyMarks(cur)
-	encode := bodies.encode
+	encode := func(c ArchiveCursor) string {
+		pruneArchiveOverlap(&c, false)
+		return bodies.encode(c)
+	}
 	if cur.Since.IsZero() {
 		cur.Since = time.Now().UTC().AddDate(0, 0, -archiveFirstDays)
 	}
@@ -166,6 +169,9 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 					resetArchiveScan(cur.Scan)
 				}
 			}
+			if !partialAt.Before(cur.Since.Add(-archiveSearchOverlap)) && !partialAt.After(cur.Since) {
+				recordArchiveOverlap(&cur, goneThread, partialAt)
+			}
 		} else {
 			whole, err := read(it)
 			if err != nil {
@@ -184,6 +190,12 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 					resetArchiveScan(cur.Scan) // verify the boundary again after completing the partial thread
 				}
 			}
+			if !partialAt.Before(cur.Since.Add(-archiveSearchOverlap)) && !partialAt.After(cur.Since) {
+				recordArchiveOverlap(&cur, resumed, partialAt)
+			}
+			if !resumedAt.Before(cur.Since.Add(-archiveSearchOverlap)) && !resumedAt.After(cur.Since) {
+				recordArchiveOverlap(&cur, resumed, resumedAt)
+			}
 		}
 	}
 
@@ -191,18 +203,23 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 	var items []Issue
 	var moreSearch bool
 	var err error
+	overlapFloor := cur.Since
+	if cur.Rechecked || len(cur.Overlap) > 0 || len(cur.Boundary) > 0 || len(cur.Threads) > 0 {
+		overlapFloor = cur.Since.Add(-archiveSearchOverlap)
+	}
 	if cur.Scan == nil {
-		res, err = c.archiveSearch(ctx, ">="+cur.Since.Format(time.RFC3339), 1)
+		var searchPage int
+		var exactBoundary bool
+		items, moreSearch, searchPage, exactBoundary, err = c.archiveSearchWindow(ctx, &cur, overlapFloor)
 		if errors.Is(err, errArchiveSearchPaused) {
 			return batches, encode(cur), false, nil
 		}
 		if err != nil {
 			return batches, cursor, false, err
 		}
-		items, moreSearch = res.Items, res.Total > len(res.Items)
-		if len(cur.Boundary) > 0 && moreSearch && len(items) > 0 && items[len(items)-1].UpdatedAt.Equal(cur.Since) {
+		if len(cur.Boundary) > 0 && moreSearch && len(items) > 0 && items[len(items)-1].UpdatedAt.Equal(cur.Since) && !hasUnseenBefore(&cur, items, cur.Since, overlapFloor) {
 			cur.Scan = newArchiveBoundaryScan(cur.Since, 0)
-		} else {
+		} else if searchPage == 1 && (!moreSearch || (exactBoundary && len(items) > 0 && items[len(items)-1].UpdatedAt.After(cur.Since))) {
 			// This one page contains the whole current boundary, so departed IDs need no longer occupy the cursor.
 			present := map[string]bool{}
 			for _, it := range items {
@@ -300,6 +317,7 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 				cur.Boundary = map[string]bool{}
 			}
 			cur.Boundary[thread] = true
+			recordArchiveOverlap(&cur, thread, it.UpdatedAt)
 		}
 		if archiveBoundaryDone(cur.Boundary, scan.Ready) {
 			resetArchiveScan(scan) // catch items inserted while the validated set was being processed
@@ -318,7 +336,7 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 	more := moreSearch
 	for _, it := range items {
 		thread := archiveThread(it)
-		if it.UpdatedAt.Before(cur.Since) || it.UpdatedAt.Equal(cur.Since) && cur.Boundary[thread] {
+		if archiveItemSeen(&cur, thread, it.UpdatedAt, overlapFloor) {
 			continue
 		}
 		alreadyRead := thread == resumed && it.UpdatedAt.Equal(resumedAt)
@@ -349,6 +367,7 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 			}
 			cur.Boundary[thread] = true
 		}
+		recordArchiveOverlap(&cur, thread, it.UpdatedAt)
 	}
 	for t, at := range cur.Threads {
 		if time.Since(at) > c.forget && (cur.Partial == nil || t != fmt.Sprintf("%s#%d", cur.Partial.Repo, cur.Partial.Number)) {
@@ -362,6 +381,7 @@ func (c *Archive) Changes(ctx context.Context, cursor string, limit int, me stri
 	}
 	if !more {
 		cur.Boundary = nil // a later poll must still revisit this second for new thread messages
+		pruneArchiveOverlap(&cur, true)
 	}
 	cur.Rechecked = true // every thread from here on has its state sent when it is read
 	return batches, encode(cur), more, nil

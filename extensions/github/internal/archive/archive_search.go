@@ -1,11 +1,13 @@
 package archive
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,6 +18,10 @@ import (
 const (
 	archiveSearchPageSize = 100
 	ArchiveSearchWindow   = 1000 // GitHub search exposes no results beyond this window.
+	// archiveSearchOverlap is how far back before cur.Since normal search queries
+	// look so items with slightly out-of-order updated_at timestamps near page or
+	// checkpoint boundaries are still discovered without being skipped.
+	archiveSearchOverlap = 60 * time.Second
 )
 
 var errArchiveSearchPaused = errors.New("GitHub archive search paused for quota")
@@ -51,15 +57,156 @@ func (c *Archive) archiveSearch(ctx context.Context, updated string, page int) (
 		return res, errors.New("GitHub archive search returned incomplete results; retry")
 	}
 	seen := make(map[string]bool, len(res.Items))
-	for i, it := range res.Items {
+	for _, it := range res.Items {
 		thread := archiveThread(it)
-		if it.Number <= 0 || it.UpdatedAt.IsZero() || !validArchiveRepo(it.Repo()) || seen[thread] ||
-			i > 0 && it.UpdatedAt.Before(res.Items[i-1].UpdatedAt) {
+		if it.Number <= 0 || it.UpdatedAt.IsZero() || !validArchiveRepo(it.Repo()) || seen[thread] {
 			return res, errors.New("GitHub archive search returned inconsistent results; retry")
 		}
 		seen[thread] = true
 	}
+	sortArchiveSearchItems(res.Items)
 	return res, nil
+}
+
+// sortArchiveSearchItems orders a validated search page deterministically by
+// UpdatedAt ascending, breaking ties by repository name and issue number.
+// GitHub's search index can return slightly non-monotonic updated_at values
+// within a page; sorting in place lets archive sync make steady progress
+// instead of rejecting the page in a retry loop.
+func sortArchiveSearchItems(items []Issue) {
+	slices.SortStableFunc(items, func(a, b Issue) int {
+		if c := a.UpdatedAt.Compare(b.UpdatedAt); c != 0 {
+			return c
+		}
+		if c := strings.Compare(a.Repo(), b.Repo()); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Number, b.Number)
+	})
+}
+
+// archiveItemSeen reports whether thread at updatedAt was already archived
+// within the current cursor/overlap window and should be skipped.
+func archiveItemSeen(cur *ArchiveCursor, thread string, at, overlapFloor time.Time) bool {
+	if at.Before(overlapFloor) {
+		return true
+	}
+	if at.Equal(cur.Since) && cur.Boundary[thread] {
+		return true
+	}
+	if !at.After(cur.Since) {
+		if seenAt, ok := cur.Overlap[thread]; ok && !at.After(seenAt) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasUnseenBefore(cur *ArchiveCursor, items []Issue, cutoff, overlapFloor time.Time) bool {
+	for _, it := range items {
+		if !it.UpdatedAt.Before(cutoff) {
+			break
+		}
+		if !archiveItemSeen(cur, archiveThread(it), it.UpdatedAt, overlapFloor) {
+			return true
+		}
+	}
+	return false
+}
+
+func recordArchiveOverlap(cur *ArchiveCursor, thread string, at time.Time) {
+	at = at.UTC()
+	if cur.Overlap == nil {
+		cur.Overlap = map[string]time.Time{}
+	}
+	if prev, ok := cur.Overlap[thread]; !ok || at.After(prev) {
+		cur.Overlap[thread] = at
+	}
+}
+
+// pruneArchiveOverlap trims entries older than the search overlap window (and,
+// when a poll finishes with no more results, entries at cur.Since itself so a
+// later poll still revisits cur.Since for same-second messages). It also caps
+// the map to ArchiveSearchWindow newest entries so the cursor stays bounded.
+func pruneArchiveOverlap(cur *ArchiveCursor, clearAtSince bool) {
+	if len(cur.Overlap) == 0 {
+		return
+	}
+	floor := cur.Since.Add(-archiveSearchOverlap)
+	for thread, at := range cur.Overlap {
+		if at.Before(floor) || (clearAtSince && !at.Before(cur.Since)) {
+			delete(cur.Overlap, thread)
+		}
+	}
+	if len(cur.Overlap) > ArchiveSearchWindow {
+		type entry struct {
+			thread string
+			at     time.Time
+		}
+		entries := make([]entry, 0, len(cur.Overlap))
+		for thread, at := range cur.Overlap {
+			entries = append(entries, entry{thread: thread, at: at})
+		}
+		slices.SortFunc(entries, func(a, b entry) int {
+			if c := a.at.Compare(b.at); c != 0 {
+				return c
+			}
+			return strings.Compare(a.thread, b.thread)
+		})
+		for _, e := range entries[:len(entries)-ArchiveSearchWindow] {
+			delete(cur.Overlap, e.thread)
+		}
+	}
+	if len(cur.Overlap) == 0 {
+		cur.Overlap = nil
+	}
+}
+
+// archiveSearchWindow queries GitHub search starting from overlapFloor (up to
+// archiveSearchOverlap before cur.Since) so out-of-order threads near page
+// boundaries are not missed. If an overlap page contains only already-seen
+// threads while more results exist, it advances pages within the search window
+// and falls back to >=cur.Since when the overlap window itself is saturated.
+func (c *Archive) archiveSearchWindow(ctx context.Context, cur *ArchiveCursor, overlapFloor time.Time) (items []Issue, moreSearch bool, searchPage int, exactBoundary bool, err error) {
+	if !overlapFloor.Before(cur.Since) {
+		res, searchErr := c.archiveSearch(ctx, ">="+cur.Since.Format(time.RFC3339), 1)
+		if searchErr != nil {
+			return nil, false, 1, true, searchErr
+		}
+		return res.Items, res.Total > len(res.Items), 1, true, nil
+	}
+
+	stamp := ">=" + overlapFloor.Format(time.RFC3339)
+	maxPages := min(ArchiveSearchWindow/archiveSearchPageSize, len(cur.Overlap)/archiveSearchPageSize+2)
+	for page := 1; page <= maxPages; page++ {
+		res, searchErr := c.archiveSearch(ctx, stamp, page)
+		if searchErr != nil {
+			return nil, false, page, false, searchErr
+		}
+		pageMore := res.Total > page*archiveSearchPageSize
+		hasUnseen := false
+		for _, it := range res.Items {
+			if !archiveItemSeen(cur, archiveThread(it), it.UpdatedAt, overlapFloor) {
+				hasUnseen = true
+				break
+			}
+		}
+		if hasUnseen || !pageMore {
+			return res.Items, pageMore, page, false, nil
+		}
+		// If every item on page 1 is already at cur.Since (a large same-second tie),
+		// hand off directly so Changes can start ArchiveBoundaryScan without extra pages.
+		if page == 1 && len(cur.Boundary) > 0 && len(res.Items) > 0 &&
+			res.Items[0].UpdatedAt.Equal(cur.Since) && res.Items[len(res.Items)-1].UpdatedAt.Equal(cur.Since) {
+			return res.Items, pageMore, 1, true, nil
+		}
+	}
+
+	res, searchErr := c.archiveSearch(ctx, ">="+cur.Since.Format(time.RFC3339), 1)
+	if searchErr != nil {
+		return nil, false, 1, true, searchErr
+	}
+	return res.Items, res.Total > len(res.Items), 1, true, nil
 }
 
 func validArchiveRepo(repo string) bool {

@@ -48,10 +48,14 @@ type ArchiveCursor struct {
 	Since   time.Time            `json:"since"`
 	Threads map[string]time.Time `json:"threads,omitempty"`
 	// BodyMarks holds one fixed-size description fingerprint per sorted Threads key.
-	BodyMarks []byte               `json:"body_marks,omitempty"`
-	Boundary  map[string]bool      `json:"boundary,omitempty"`
-	Scan      *ArchiveBoundaryScan `json:"scan,omitempty"`
-	Partial   *ArchivePartial      `json:"partial,omitempty"`
+	BodyMarks []byte          `json:"body_marks,omitempty"`
+	Boundary  map[string]bool `json:"boundary,omitempty"`
+	// Overlap records the last archived updated_at for threads within the search
+	// overlap window [Since-overlap, Since] so re-querying slightly behind Since
+	// catches out-of-order items near page boundaries without reprocessing seen ones.
+	Overlap map[string]time.Time `json:"overlap,omitempty"`
+	Scan    *ArchiveBoundaryScan `json:"scan,omitempty"`
+	Partial *ArchivePartial      `json:"partial,omitempty"`
 	// States: per thread that ended, the state the chat was last sent with (archive_state.go; none: open), forgotten
 	// with Threads. Rechecked: the threads a cursor from before states knew were queued once in Recheck, for one read
 	// each.
