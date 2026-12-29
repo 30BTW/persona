@@ -363,17 +363,38 @@ func installedRuntimesOn(d assistantwire.Device, list []proto.Launcher) map[stri
 	return out
 }
 
+// A named recovery check may revisit a hidden launcher whose configured start failed.
+// Ordinary checks and automatic repair still use the visible list. Opt-in applies to both.
+func (c *Component) withStartRecovery(ctx context.Context, machine, target string) context.Context {
+	if target != "" && len(c.HiddenLaunchers(ctx)) > 0 {
+		if rec, ok := c.LauncherHealth(ctx, machine, target); ok && rec.Source == HealthSourceStart && rec.Failing() {
+			return withAddedUnhidden(ctx, rec.Launcher)
+		}
+	}
+	return ctx
+}
+
 // CheckMachine checks machine d's launchers that are due (only: one by that name, at once); the records of launchers
 // it no longer has go. It returns the results and the launchers in scope for this check.
 func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cfg HealthConfig, cameOnline bool, only string) ([]LauncherHealth, []string) {
 	// The lists leave out what the settings do not allow. One memo for them and for whether the settings were read: a
 	// launcher that is missing because they were not is not gone.
 	read := WithSettingsMemo(ctx)
-	rules, settingsKnown := c.readDiscoveredRules(read)
-	list, hostRuntime, known, partial, err := c.machineLaunchersOn(read, d.ID, "")
+	// Cleanup needs the full inventory. Hiding a launcher must not erase a start failure
+	// or make the launcher eligible for additional probes and automatic repairs.
+	hidden := c.HiddenLaunchers(read)
+	inventory, hostRuntime, known, partial, err := c.machineLaunchersOn(WithUnhidden(read, hidden...), d.ID, "")
 	if err != nil {
 		c.host.Logf("launcher health: %s: launchers: %v", d.ID, err)
 		return nil, nil
+	}
+	read = c.withStartRecovery(read, d.ID, only)
+	rules, settingsKnown := c.readDiscoveredRules(read)
+	list := inventory
+	if len(rules.hidden) > 0 {
+		list = slices.DeleteFunc(slices.Clone(inventory), func(l proto.Launcher) bool {
+			return l.Source != "persona" && slices.Contains(rules.hidden, l.Name)
+		})
 	}
 	installed := installedRuntimesOn(d, list)
 	names, whileFailing, runtimes := c.HealthLaunchersOf(read, d.ID, list, known)
@@ -403,7 +424,7 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 	// list (login-shell discovery did not complete), missing launchers are not gone and keep their health records.
 	if settingsKnown && !partial {
 		listed := slices.Clone(names)
-		for _, l := range list {
+		for _, l := range inventory {
 			listed = append(listed, l.Name)
 		}
 		b := &c.health
@@ -547,7 +568,7 @@ func (c *Component) checkMachineChannel(ctx context.Context, d assistantwire.Dev
 		records, _ := c.CheckMachine(ctx, d, cfg, false, "")
 		return dedupeHealthRecords(records)
 	}
-	read := WithSettingsMemo(ctx)
+	read := c.withStartRecovery(WithSettingsMemo(ctx), d.ID, channel)
 	rules, _ := c.readDiscoveredRules(read)
 	list, hostRuntime, known, partial, err := c.machineLaunchersOn(read, d.ID, "")
 	if err != nil {

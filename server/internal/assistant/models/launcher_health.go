@@ -1594,6 +1594,7 @@ func (c *Component) LauncherHealthRoutes() {
 }
 
 func (c *Component) HealthyLauncherAlternatives(ctx context.Context, machine, exclude string) []string {
+	hidden := c.HiddenLaunchers(ctx)
 	b := &c.health
 	b.Mu.Lock()
 	c.HealthLoadLocked(ctx)
@@ -1603,7 +1604,7 @@ func (c *Component) HealthyLauncherAlternatives(ctx context.Context, machine, ex
 		if r == nil || r.Machine != machine || r.Launcher == "" || seen[r.Launcher] {
 			continue
 		}
-		if r.State == HealthOK && !r.Unusable() {
+		if r.State == HealthOK && !r.Unusable() && !slices.Contains(hidden, r.Launcher) {
 			seen[r.Launcher] = true
 			names = append(names, r.Launcher)
 		}

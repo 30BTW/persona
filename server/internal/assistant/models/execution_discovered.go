@@ -753,10 +753,9 @@ func (c *Component) IsDiscoveredAllowed(ctx context.Context, machine string, l p
 	return c.isDiscoveredAllowedWith(machine, l, nil, c.discoveredOptIn(ctx))
 }
 
-// pruneDisallowedHealthRecords removes legacy or stale health records whose launchers are discovered external tools
-// that are not currently opted in, or are hidden: the scheduled checks skip those too (IsDiscoveredAllowed), so none
-// would clear a failure again. It reads settings before taking s.health.mu to avoid lock inversion. When one cannot be read
-// nothing is removed; every read of the records tries again.
+// pruneDisallowedHealthRecords removes records of discovered tools that are no longer opted in.
+// A hidden launcher can still start by name and needs its recovery state. Read settings before
+// taking the health lock and skip removal if any required setting could not be read.
 func (c *Component) pruneDisallowedHealthRecords(ctx context.Context, machineFilter string) int {
 	if c.discoveredAllowAll {
 		return 0
@@ -791,7 +790,7 @@ func (c *Component) pruneDisallowedHealthRecords(ctx context.Context, machineFil
 			continue
 		}
 		l := findSeen(r.Machine, r.Launcher, r.Agent)
-		if !c.isDiscoveredAllowedWith(r.Machine, l, rules.hidden, rules.optIn) {
+		if !c.isDiscoveredAllowedWith(r.Machine, l, nil, rules.optIn) {
 			delete(b.Recs, key)
 			delete(b.RecheckAt, key)
 			removed++

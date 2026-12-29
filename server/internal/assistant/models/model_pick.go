@@ -956,7 +956,7 @@ func (c *Component) explicitLauncherRefusal(ctx context.Context, machine, name s
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	picker, known, err := c.PickerLaunchersKnown(cctx, machine, "")
+	picker, known, err := c.PickerLaunchersKnown(WithUnhidden(cctx, name), machine, "")
 	if err != nil || !known {
 		return nil
 	}

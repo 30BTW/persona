@@ -1031,7 +1031,7 @@ func (c *Component) readinessLauncher(ctx context.Context, machine, launcher str
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	list, _, known, err := c.host.Models().MachineLaunchersOn(cctx, machine, "")
+	list, _, known, err := c.host.Models().MachineLaunchersOn(models.WithUnhidden(cctx, launcher), machine, "")
 	if err != nil {
 		if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			// The caller's short readiness wait budget (e.g. Quick's WaitWarm) expired

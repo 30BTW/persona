@@ -154,7 +154,11 @@ func (c *Component) StartRepairAgent(ctx context.Context, broken assistantwire.D
 	}
 	if _, bad := c.LauncherUnusable(ctx, am.ID, launcher); bad {
 		launcher = ""
+		hidden := c.HiddenLaunchers(ctx)
 		for _, r := range c.HealthRecords(ctx, HealthOK, am.ID) {
+			if slices.Contains(hidden, r.Launcher) {
+				continue
+			}
 			if !proto.IsExternalLauncher(r.Launcher) && !external[r.Launcher] && (r.Agent == "" || r.Agent == "claude") {
 				launcher = r.Launcher
 				break

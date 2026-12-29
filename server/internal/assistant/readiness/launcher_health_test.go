@@ -109,3 +109,16 @@ func TestReadinessUsesRecordedStartClass(t *testing.T) {
 		})
 	}
 }
+
+func TestHiddenConfiguredReadiness(t *testing.T) {
+	f := newFakeHubRD1().withMachine()
+	f.launcherList = []proto.Launcher{{Name: "work", Source: "zshrc", Agent: "codex"}}
+	s := newServiceOnRD1(t, f, &platformtest.MemStore{})
+	ctx := t.Context()
+	if err := s.host.Models().PutSetting(ctx, models.LaunchersHiddenKey, []string{"work"}); err != nil {
+		t.Fatal(err)
+	}
+	if agent, state := s.readinessLauncher(ctx, "server", "work"); state != launcherThere || agent != "codex" {
+		t.Fatalf("hidden launcher: agent=%q state=%d, want codex and present", agent, state)
+	}
+}
