@@ -58,29 +58,66 @@ func cliSessionChatEmit(lowerPath string) bool {
 // A trailing query string or fragment is dropped first: it is not part of the route and tokenizing it could either
 // erase the terminal noun (`comment?x=1`) or inject a veto word from a value (`?note=delete`).
 func cliRouteTokens(path string) []string {
-	p := strings.ToLower(strings.Trim(path, "/"))
-	if i := strings.IndexAny(p, "?#"); i >= 0 {
-		p = p[:i]
-	}
+	p := cliCleanRoute(path)
 	var tokens []string
 	for seg := range strings.SplitSeq(p, "/") {
-		for _, part := range strings.FieldsFunc(seg, func(r rune) bool {
-			return r == '+' || r == '-' || r == '.' || r == '_'
-		}) {
-			if part != "" {
-				tokens = append(tokens, part)
-			}
+		tokens = append(tokens, splitSegmentTokens(seg)...)
+	}
+	return tokens
+}
+
+func cliCleanRoute(path string) string {
+	p := strings.ToLower(strings.Trim(path, "/"))
+	if i := strings.IndexAny(p, "?#"); i >= 0 {
+		p = strings.Trim(p[:i], "/")
+	}
+	return p
+}
+
+func splitSegmentTokens(seg string) []string {
+	var tokens []string
+	for _, part := range strings.FieldsFunc(seg, func(r rune) bool {
+		return r == '+' || r == '-' || r == '.' || r == '_'
+	}) {
+		if part != "" {
+			tokens = append(tokens, part)
 		}
 	}
 	return tokens
 }
 
-// cliReadTokens name read-only operations. A route carrying one is never an emit even when it mentions comments
-// or replies (`+list-comments`, `comment-detail`, `file.comment.replys list`, `batch-query-comments`).
+// cliActionTokens returns the tokens of the terminal path segment (the CLI
+// action verb or `+shortcut` segment), so read-like words in earlier resource
+// names (e.g., `task_list`, `file_info`, `read_status`) cannot mask a write
+// action.
+func cliActionTokens(path string) []string {
+	p := cliCleanRoute(path)
+	if p == "" {
+		return nil
+	}
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		p = p[i+1:]
+	}
+	return splitSegmentTokens(p)
+}
+
+// cliReadTokens name read-only operations. A route carrying one in its action
+// segment (without an explicit write verb) is not an emit (`+list-comments`,
+// `comment-detail`, `file.comment.replys list`, `batch-query-comments`).
 var cliReadTokens = map[string]bool{
 	"list": true, "get": true, "detail": true, "details": true, "query": true, "search": true,
 	"info": true, "retrieve": true, "read": true, "count": true, "status": true,
 	"mget": true, "export": true, "preview": true, "check": true,
+}
+
+// cliWriteTokens name explicit mutating verbs that keep a route on the emit
+// side even when the action segment also mentions a state noun like `status`
+// (for example `status_update` or `+comment-status-update`).
+var cliWriteTokens = map[string]bool{
+	"create": true, "add": true, "post": true, "send": true, "update": true,
+	"patch": true, "edit": true, "set": true, "resolve": true, "restore": true,
+	"reopen": true, "solve": true, "put": true, "write": true, "submit": true,
+	"publish": true,
 }
 
 // cliDeleteTokens name the deletion/recall boundary, which is confirmed and gated separately but is not a message
@@ -89,32 +126,57 @@ var cliDeleteTokens = map[string]bool{
 	"delete": true, "remove": true, "trash": true, "recall": true, "destroy": true,
 }
 
+// cliActionIsReadOrDelete reports whether the terminal action segment is purely
+// a read or delete operation. Any explicit write verb fails closed (returns
+// false so the caller keeps the route on the emit side).
+func cliActionIsReadOrDelete(actionTokens []string) bool {
+	for _, t := range actionTokens {
+		if cliWriteTokens[t] {
+			return false
+		}
+	}
+	for _, t := range actionTokens {
+		if cliReadTokens[t] || cliDeleteTokens[t] {
+			return true
+		}
+	}
+	return false
+}
+
 // cliCommentEmit reports comment/reply create, edit, react, resolve and state-transition writes across every
-// domain (drive/docs/sheets/wiki/base/okr/task/...). A comment/reply noun without a read or delete verb is treated
-// as an emit and fails closed; unknown future comment verbs are caught too.
+// domain (drive/docs/sheets/wiki/base/okr/task/...). A comment/reply noun without a read or delete action verb is
+// treated as an emit and fails closed; unknown future comment verbs are caught too. Mail routes own their own
+// `reply` semantics in cliMailEmit so mail reply settings/reads are not misclassified as comment emits.
 func cliCommentEmit(lowerPath string) bool {
 	tokens := cliRouteTokens(lowerPath)
+	isMail := len(tokens) > 0 && tokens[0] == "mail"
 	hasNoun := false
 	for _, t := range tokens {
 		switch t {
-		case "comment", "comments", "reply", "replys", "replies":
+		case "comment", "comments":
 			hasNoun = true
+		case "reply", "replys", "replies":
+			if !isMail {
+				hasNoun = true
+			}
 		}
 	}
 	if !hasNoun {
 		return false
 	}
-	for _, t := range tokens {
-		if cliReadTokens[t] || cliDeleteTokens[t] {
-			return false
-		}
-	}
-	return true
+	return !cliActionIsReadOrDelete(cliActionTokens(lowerPath))
+}
+
+// cliMailSettingsTokens mark mail configuration actions that happen to share a
+// `send`/`reply`/`forward` prefix (`user_mailbox.settings/send_as`).
+var cliMailSettingsTokens = map[string]bool{
+	"as": true, "setting": true, "settings": true, "config": true, "permission": true, "permissions": true,
 }
 
 // cliMailEmit covers mail send/reply/forward shortcuts and typed draft/message send verbs, plus sharing a mail or
-// thread into an IM chat (`+share-to-chat`). Read-shaped mail routes (`send_status`, `settings send_as`) do not
-// carry the send/reply/forward verb as a terminal action and stay ordinary.
+// thread into an IM chat (`+share-to-chat`). Read-shaped or settings mail routes (`send_status`, `settings send_as`)
+// stay outside the emit boundary while versioned and compound typed verbs (`send_v2`, `reply_all`, `forward_v2`,
+// `send_batch`) fail closed as emits.
 func cliMailEmit(lowerPath string) bool {
 	tokens := cliRouteTokens(lowerPath)
 	domainMail := len(tokens) > 0 && tokens[0] == "mail"
@@ -135,16 +197,28 @@ func cliMailEmit(lowerPath string) bool {
 		return false
 	}
 	// Shortcut forms: `+send`, `+reply-all`, `+draft-send`, `+send-receipt`, `+forward`.
-	if strings.Contains(lowerPath, "/+") {
+	if strings.Contains(cliCleanRoute(lowerPath), "/+") {
 		for _, t := range tokens {
 			if t == "send" || t == "reply" || t == "forward" {
 				return true
 			}
 		}
 	}
-	// Typed resources: terminal send/reply/forward action (`user_mailbox.drafts/send`).
-	last := tokens[len(tokens)-1]
-	return last == "send" || last == "reply" || last == "forward"
+	// Typed resources: send/reply/forward action segment (`user_mailbox.drafts/send`,
+	// `send_v2`, `reply_all`, `forward_v2`, `send_batch`), excluding read/delete/settings
+	// qualifiers such as `send_status` or `send_as`.
+	actionTokens := cliActionTokens(lowerPath)
+	hasMailEmitVerb := false
+	for _, t := range actionTokens {
+		if t == "send" || t == "reply" || t == "forward" {
+			hasMailEmitVerb = true
+			continue
+		}
+		if cliReadTokens[t] || cliDeleteTokens[t] || cliMailSettingsTokens[t] {
+			return false
+		}
+	}
+	return hasMailEmitVerb
 }
 
 // cliReactionEmit covers adding/removing an emoji reaction on a message or comment. The maintained taxonomy already
@@ -160,10 +234,5 @@ func cliReactionEmit(lowerPath string) bool {
 	if !hasReaction {
 		return false
 	}
-	for _, t := range tokens {
-		if cliReadTokens[t] || cliDeleteTokens[t] {
-			return false
-		}
-	}
-	return true
+	return !cliActionIsReadOrDelete(cliActionTokens(lowerPath))
 }

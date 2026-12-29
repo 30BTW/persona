@@ -1,6 +1,10 @@
 package larkfamily
 
-import "testing"
+import (
+	"testing"
+
+	"pgregory.net/rapid"
+)
 
 func TestIsSendKeyBackstop(t *testing.T) {
 	send := []string{
@@ -105,4 +109,125 @@ func TestWithoutSendKeys(t *testing.T) {
 	if CardHasSendKey([]string{"lark:POST /base/x"}) {
 		t.Fatal("non-send card must not report a send key")
 	}
+	commentStatusUpdate := []string{"lark:CLI /drive/+comment-status-update", "lark:CLI /docs/+fetch"}
+	if !CardHasSendKey(commentStatusUpdate) {
+		t.Fatal("card with +comment-status-update must report a send key")
+	}
+	if filtered := WithoutSendKeys(commentStatusUpdate); len(filtered) != 1 || filtered[0] != "lark:CLI /docs/+fetch" {
+		t.Fatalf("WithoutSendKeys(+comment-status-update) = %v, want only /docs/+fetch", filtered)
+	}
+}
+
+func TestIsSendKeyResourceReadTokensAndVersionedMailVerbs(t *testing.T) {
+	mustSend := []string{
+		// Earlier resource segment carries a read token while the action segment writes a comment or reaction.
+		"lark:CLI /task/task_list.comments/create",
+		"lark:CLI /drive/file_info.comments/create",
+		"lark:CLI /docs/check_list.comments/add",
+		"lark:CLI /im/read_status/reactions/create",
+		"lark:CLI /im/message_info/reactions/add",
+		// Action segment combines a state noun (status) with an explicit write verb.
+		"lark:CLI /drive/file.comments/status_update",
+		"lark:CLI /drive/+comment-status-update",
+		"lark:CLI /okr/comments/status_patch",
+		// Versioned or compound typed mail emit verbs (no /+ shortcut prefix).
+		"lark:CLI /mail/user_mailbox.drafts/send_v2",
+		"lark:CLI /mail/user_mailbox.messages/reply_all",
+		"lark:CLI /mail/user_mailbox.messages/reply_v2",
+		"lark:CLI /mail/user_mailbox.messages/forward_v2",
+		"lark:CLI /mail/user_mailbox.messages/send_batch",
+		"lark:CLI /mail/user_mailbox.messages/send_mail",
+	}
+	for _, k := range mustSend {
+		if !IsSendKey(k) {
+			t.Errorf("IsSendKey(%q) = false, want true", k)
+		}
+	}
+
+	mustStayQuiet := []string{
+		// Pure reads/deletes on the same nested resources stay outside the emit boundary.
+		"lark:CLI /task/task_list.comments/list",
+		"lark:CLI /task/task_list.comments/get",
+		"lark:CLI /task/task_list.comments/delete",
+		"lark:CLI /drive/file_info.comments/list",
+		"lark:CLI /im/read_status/reactions/list",
+		"lark:CLI /im/read_status/reactions/delete",
+		"lark:CLI /im/+list-react",
+		"lark:CLI /im/+delete-react",
+		// Mail status reads, settings, and delete actions stay outside the emit boundary.
+		"lark:CLI /mail/user_mailbox.messages/send_status",
+		"lark:CLI /mail/user_mailbox.messages/send_status_v2",
+		"lark:CLI /mail/user_mailbox.messages/send_status?q=/+foo",
+		"lark:CLI /mail/user_mailbox.settings/send_as",
+		"lark:CLI /mail/user_mailbox.settings/reply_as",
+		"lark:CLI /mail/user_mailbox.messages/reply_list",
+		"lark:CLI /mail/user_mailbox.drafts/send_delete",
+	}
+	for _, k := range mustStayQuiet {
+		if IsSendKey(k) {
+			t.Errorf("IsSendKey(%q) = true, want false", k)
+		}
+	}
+}
+
+func TestIsSendKeyBoundaryProperty(t *testing.T) {
+	domains := []string{"drive", "task", "okr", "docs", "wiki", "base"}
+	readResourcePrefixes := []string{"task_list", "file_info", "read_status", "check_list", "search_detail", "export_count"}
+	commentNouns := []string{"comment", "comments", "reply", "replys", "replies"}
+	writeVerbs := []string{"create", "create_v2", "add", "update", "patch", "edit", "status_update", "resolve"}
+	readOrDeleteVerbs := []string{"list", "get", "detail", "query", "delete", "remove"}
+
+	mailVerbs := []string{"send", "reply", "forward"}
+	mailEmitSuffixes := []string{"", "_v2", "_v3", "_all", "_batch", "_mail"}
+	mailQuietSuffixes := []string{"_status", "_as", "_list", "_get", "_delete"}
+	querySuffixes := []string{"", "?page=1", "?note=delete", "#frag"}
+
+	rapid.Check(t, func(rt *rapid.T) {
+		dom := rapid.SampledFrom(domains).Draw(rt, "domain")
+		resPrefix := rapid.SampledFrom(readResourcePrefixes).Draw(rt, "res_prefix")
+		noun := rapid.SampledFrom(commentNouns).Draw(rt, "noun")
+		wVerb := rapid.SampledFrom(writeVerbs).Draw(rt, "write_verb")
+		rVerb := rapid.SampledFrom(readOrDeleteVerbs).Draw(rt, "read_or_delete_verb")
+		qs := rapid.SampledFrom(querySuffixes).Draw(rt, "query_suffix")
+
+		emitCommentKey := "lark:CLI /" + dom + "/" + resPrefix + "." + noun + "/" + wVerb + qs
+		if !IsSendKey(emitCommentKey) {
+			rt.Fatalf("comment write key %q bypassed IsSendKey", emitCommentKey)
+		}
+		quietCommentKey := "lark:CLI /" + dom + "/" + resPrefix + "." + noun + "/" + rVerb + qs
+		if IsSendKey(quietCommentKey) {
+			rt.Fatalf("comment read/delete key %q falsely flagged by IsSendKey", quietCommentKey)
+		}
+
+		shortcutEmitKey := "lark:CLI /" + dom + "/+" + noun + "-" + wVerb + qs
+		if !IsSendKey(shortcutEmitKey) {
+			rt.Fatalf("comment shortcut write key %q bypassed IsSendKey", shortcutEmitKey)
+		}
+		shortcutQuietKey := "lark:CLI /" + dom + "/+" + rVerb + "-" + noun + qs
+		if IsSendKey(shortcutQuietKey) {
+			rt.Fatalf("comment shortcut read/delete key %q falsely flagged by IsSendKey", shortcutQuietKey)
+		}
+
+		emitReactionKey := "lark:CLI /im/" + resPrefix + "/reactions/" + wVerb + qs
+		if !IsSendKey(emitReactionKey) {
+			rt.Fatalf("reaction write key %q bypassed IsSendKey", emitReactionKey)
+		}
+		quietReactionKey := "lark:CLI /im/" + resPrefix + "/reactions/" + rVerb + qs
+		if IsSendKey(quietReactionKey) {
+			rt.Fatalf("reaction read/delete key %q falsely flagged by IsSendKey", quietReactionKey)
+		}
+
+		mVerb := rapid.SampledFrom(mailVerbs).Draw(rt, "mail_verb")
+		emitSuf := rapid.SampledFrom(mailEmitSuffixes).Draw(rt, "mail_emit_suffix")
+		quietSuf := rapid.SampledFrom(mailQuietSuffixes).Draw(rt, "mail_quiet_suffix")
+
+		emitMailKey := "lark:CLI /mail/user_mailbox.messages/" + mVerb + emitSuf + qs
+		if !IsSendKey(emitMailKey) {
+			rt.Fatalf("typed mail emit key %q bypassed IsSendKey", emitMailKey)
+		}
+		quietMailKey := "lark:CLI /mail/user_mailbox.messages/" + mVerb + quietSuf + qs
+		if IsSendKey(quietMailKey) {
+			rt.Fatalf("typed mail quiet key %q falsely flagged by IsSendKey", quietMailKey)
+		}
+	})
 }

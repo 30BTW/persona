@@ -86,49 +86,91 @@ func cliSendKey(path string) bool {
 			}
 		}
 	}
-	// Mail shortcut send/reply/forward verbs and a terminal typed action.
-	if tokens[0] == "mail" {
-		if strings.Contains(path, "/+") {
+	// Mail shortcut send/reply/forward verbs and typed action verbs (`send_v2`,
+	// `reply_all`, `forward_v2`, `send_batch`), excluding read/delete/settings
+	// qualifiers (`send_status`, `send_as`, `reply_list`, `send_delete`).
+	isMail := tokens[0] == "mail"
+	if isMail {
+		if strings.Contains(cleanKeyRoute(path), "/+") {
 			for _, t := range tokens {
 				if t == "send" || t == "reply" || t == "forward" {
 					return true
 				}
 			}
 		}
-		switch tokens[len(tokens)-1] {
-		case "send", "reply", "forward":
+		actionTokens := keyActionTokens(path)
+		hasMailEmitVerb := false
+		for _, t := range actionTokens {
+			// LarkPattern blanks a versioned action such as send_v2 to "*". The normalized key no longer
+			// distinguishes it from a read-shaped versioned action, so fail closed for the wildcard.
+			if t == "send" || t == "reply" || t == "forward" || t == "*" {
+				hasMailEmitVerb = true
+				continue
+			}
+			if keyReadTokens[t] || keyDeleteTokens[t] || keyMailSettingsTokens[t] {
+				hasMailEmitVerb = false
+				break
+			}
+		}
+		if hasMailEmitVerb {
 			return true
 		}
 	}
-	// Comments/replies and reactions: a noun without a read/delete verb fails closed.
-	if hasNoun(tokens, "comment", "comments", "reply", "replies", "replys") ||
-		hasNoun(tokens, "reaction", "reactions", "react") {
-		if hasReadOrDelete(tokens) {
-			return false
-		}
-		return true
+	// Comments/replies and reactions: a noun without a read/delete action verb
+	// fails closed. Mail routes own their own `reply` semantics above so mail
+	// reply reads/settings are not misclassified as comment emits.
+	hasCommentNoun := hasNoun(tokens, "comment", "comments") ||
+		(!isMail && hasNoun(tokens, "reply", "replies", "replys"))
+	if hasCommentNoun || hasNoun(tokens, "reaction", "reactions", "react") {
+		return !keyActionIsReadOrDelete(keyActionTokens(path))
 	}
 	return false
 }
 
-func keyTokens(path string) []string {
+func cleanKeyRoute(path string) string {
 	p := strings.ToLower(strings.Trim(path, "/"))
 	// Drop a trailing query/fragment first: it is not part of the route and tokenizing it could either erase the
 	// terminal noun (`comment?x=1`) or inject a veto word from a value (`?note=delete`).
 	if i := strings.IndexAny(p, "?#"); i >= 0 {
-		p = p[:i]
+		p = strings.Trim(p[:i], "/")
 	}
+	return p
+}
+
+func splitKeySegmentTokens(seg string) []string {
 	var tokens []string
-	for seg := range strings.SplitSeq(p, "/") {
-		for _, part := range strings.FieldsFunc(seg, func(r rune) bool {
-			return r == '+' || r == '-' || r == '.' || r == '_'
-		}) {
-			if part != "" {
-				tokens = append(tokens, part)
-			}
+	for _, part := range strings.FieldsFunc(seg, func(r rune) bool {
+		return r == '+' || r == '-' || r == '.' || r == '_'
+	}) {
+		if part != "" {
+			tokens = append(tokens, part)
 		}
 	}
 	return tokens
+}
+
+func keyTokens(path string) []string {
+	p := cleanKeyRoute(path)
+	var tokens []string
+	for seg := range strings.SplitSeq(p, "/") {
+		tokens = append(tokens, splitKeySegmentTokens(seg)...)
+	}
+	return tokens
+}
+
+// keyActionTokens returns the tokens of the terminal path segment (the CLI
+// action verb or `+shortcut` segment), so read-like words in earlier resource
+// names (e.g., `task_list`, `file_info`, `read_status`) cannot mask a write
+// action. Mirrors `larkgate.cliActionTokens`.
+func keyActionTokens(path string) []string {
+	p := cleanKeyRoute(path)
+	if p == "" {
+		return nil
+	}
+	if i := strings.LastIndexByte(p, '/'); i >= 0 {
+		p = p[i+1:]
+	}
+	return splitKeySegmentTokens(p)
 }
 
 func hasNoun(tokens []string, nouns ...string) bool {
@@ -154,12 +196,39 @@ func hasShareChat(tokens []string) bool {
 	return false
 }
 
-func hasReadOrDelete(tokens []string) bool {
-	for _, t := range tokens {
-		switch t {
-		case "list", "get", "detail", "details", "query", "search", "info", "retrieve", "read",
-			"count", "status", "mget", "export", "preview", "check",
-			"delete", "remove", "trash", "recall", "destroy":
+// Mirror of larkgate's action-segment read/write/delete/mail-settings tables.
+var keyReadTokens = map[string]bool{
+	"list": true, "get": true, "detail": true, "details": true, "query": true, "search": true,
+	"info": true, "retrieve": true, "read": true, "count": true, "status": true,
+	"mget": true, "export": true, "preview": true, "check": true,
+}
+
+var keyWriteTokens = map[string]bool{
+	"create": true, "add": true, "post": true, "send": true, "update": true,
+	"patch": true, "edit": true, "set": true, "resolve": true, "restore": true,
+	"reopen": true, "solve": true, "put": true, "write": true, "submit": true,
+	"publish": true,
+}
+
+var keyDeleteTokens = map[string]bool{
+	"delete": true, "remove": true, "trash": true, "recall": true, "destroy": true,
+}
+
+var keyMailSettingsTokens = map[string]bool{
+	"as": true, "setting": true, "settings": true, "config": true, "permission": true, "permissions": true,
+}
+
+// keyActionIsReadOrDelete reports whether the terminal action segment is purely
+// a read or delete operation. Any explicit write verb fails closed (returns
+// false so the caller keeps the route on the emit side).
+func keyActionIsReadOrDelete(actionTokens []string) bool {
+	for _, t := range actionTokens {
+		if keyWriteTokens[t] {
+			return false
+		}
+	}
+	for _, t := range actionTokens {
+		if keyReadTokens[t] || keyDeleteTokens[t] {
 			return true
 		}
 	}

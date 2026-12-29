@@ -859,6 +859,30 @@ func TestEvaluateAgentCardGatedCommandUserMessageSendGuard(t *testing.T) {
 			},
 		},
 		{
+			name: "vector_e_drive_comment_status_update",
+			ix: proto.Interaction{
+				Kind: proto.IxPermission, ToolName: "Drive CLI", OutwardWrite: true,
+				GatedCommand: &proto.GatedCommandSummary{Risk: proto.GatedCommandWrite, References: []string{"lark-cli drive +comment-status-update"}},
+				ToolInput:    json.RawMessage(`{"command":"lark-cli drive +comment-status-update --file-token f_1 --comment-id c_1"}`),
+			},
+		},
+		{
+			name: "vector_e_drive_file_comments_status_update",
+			ix: proto.Interaction{
+				Kind: proto.IxPermission, ToolName: "Drive CLI", OutwardWrite: true,
+				GatedCommand: &proto.GatedCommandSummary{Risk: proto.GatedCommandWrite, References: []string{"lark-cli drive file.comments status_update"}},
+				ToolInput:    json.RawMessage(`{"command":"lark-cli drive file.comments status_update --file-token f_1"}`),
+			},
+		},
+		{
+			name: "vector_e_task_list_comments_create",
+			ix: proto.Interaction{
+				Kind: proto.IxPermission, ToolName: "Task CLI", OutwardWrite: true,
+				GatedCommand: &proto.GatedCommandSummary{Risk: proto.GatedCommandWrite, References: []string{"lark-cli task task_list.comments create"}},
+				ToolInput:    json.RawMessage(`{"command":"lark-cli task task_list.comments create --task-id t_1"}`),
+			},
+		},
+		{
 			name: "vector_e_drive_file_comments_create_v2",
 			ix: proto.Interaction{
 				Kind: proto.IxPermission, ToolName: "Drive CLI", OutwardWrite: true,
