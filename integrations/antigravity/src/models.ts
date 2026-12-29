@@ -59,30 +59,18 @@ export function isOrchestratorModel(id: unknown): boolean {
   return typeof id === "string" && ORCHESTRATOR_MODEL_RE.test(id.trim());
 }
 
-function pickOrchestratorDefaultVariant(prefix: string, seen: ReadonlySet<string>): string {
-  if (!prefix) return "";
-  if (seen.has(`${prefix}-high`)) return `${prefix}-high`;
-  for (const level of ["max", "xhigh", "high", "medium", "low"] as const) {
-    if (seen.has(`${prefix}-${level}`)) return `${prefix}-${level}`;
+function inferOrchestratorSpec(variant: string, seen: ReadonlySet<string>): OrchestratorSpec | undefined {
+  function pick(family: string) {
+    for (const suffix of ["-high", "-max", "-xhigh", "-medium", "-low", ""]) {
+      const id = "gemini-4-" + family + suffix;
+      if (seen.has(id)) return id;
+    }
+    return undefined;
   }
-  return seen.has(prefix) ? prefix : "";
-}
-
-function inferOrchestratorSpec(id: string, seen: ReadonlySet<string>): OrchestratorSpec | undefined {
-  const match = ORCHESTRATOR_MODEL_RE.exec(String(id || "").trim());
-  if (!match) return undefined;
-  const variant = (match[1] || "carbon").toLowerCase();
-  const defaultPlanner = pickOrchestratorDefaultVariant(`gemini-4-${variant}`, seen);
-  const defaultExecutor = pickOrchestratorDefaultVariant("gemini-4-hydrogen", seen);
-  const spec: OrchestratorSpec = {};
-  if (defaultPlanner) spec.default_planner = defaultPlanner;
-  if (defaultExecutor) spec.default_executor = defaultExecutor;
-  return spec;
-}
-
-/** A model label's words as a lower-case slug: "Gemini 4 Neon (XHigh)" is "gemini-4-neon-xhigh". */
-function labelSlug(label: string): string {
-  return label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  const default_planner = pick(variant.toLowerCase());
+  const default_executor = pick("hydrogen");
+  if (!default_planner && !default_executor) return undefined;
+  return { ...(default_planner && { default_planner }), ...(default_executor && { default_executor }) };
 }
 
 /**
@@ -100,10 +88,13 @@ export function findConfiguredModel<T extends { id: string; name?: string }>(
   const byId = entries.find((entry) => entry.id === configured);
   if (byId) return byId;
   const named = entries.filter((entry) => entry.name === configured);
-  if (named.length) return named.length === 1 ? named[0] : undefined;
-  const slug = labelSlug(configured);
-  const spelled = slug ? entries.filter((entry) => entry.id.toLowerCase() === slug) : [];
-  return spelled.length === 1 ? spelled[0] : undefined;
+  const slug = configured.toLowerCase().match(/[a-z0-9]+/g)?.join("-");
+  const matches = named.length || !slug ? named : entries.filter((entry) => entry.id.toLowerCase() === slug);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function validWindow(size = 0): boolean {
+  return Number.isSafeInteger(size) && size >= 1024;
 }
 
 export function mapModels(entries: readonly RawModelEntry[], configured = ""): MappedModel[] {
@@ -112,40 +103,35 @@ export function mapModels(entries: readonly RawModelEntry[], configured = ""): M
     const id = entry?.modelId || entry?.id;
     if (typeof id !== "string" || !id || seen.has(id)) return [];
     seen.add(id);
-    return [{ id, name: entry.name || id, ...(entry.context_window ? { context_window: entry.context_window } : {}) }];
+    const { context_window } = entry;
+    return [{ id, name: entry.name || id, ...(validWindow(context_window) && { context_window }) }];
   });
   const selected = findConfiguredModel(models, configured)?.id;
   return models.map((model) => {
-    if (isOrchestratorModel(model.id)) {
-      const orchestrator = inferOrchestratorSpec(model.id, seen);
-      return {
-        ...model,
-        default: model.id === selected,
-        efforts: [],
-        ...(orchestrator ? { orchestrator } : {}),
-      };
+    const result: MappedModel = { ...model, default: model.id === selected, efforts: [] };
+    const match = ORCHESTRATOR_MODEL_RE.exec(model.id.trim());
+    if (match) {
+      const spec = inferOrchestratorSpec(match[1] || "carbon", seen);
+      if (spec) result.orchestrator = spec;
+    } else {
+      const [base, effort] = model.id.split(EFFORT_SUFFIX);
+      result.efforts = EFFORTS.filter((level) => seen.has(base + "-" + level));
+      if (effort) result.default_effort = effort;
     }
-    const [base, effort] = model.id.split(EFFORT_SUFFIX);
-    const efforts = EFFORTS.filter((level) => seen.has(`${base ?? ""}-${level}`));
-    return {
-      ...model,
-      default: model.id === selected,
-      efforts,
-      ...(effort ? { default_effort: effort } : {}),
-    };
+    return result;
   });
 }
 
-function catalogContextWindow(columns: string[]): number | undefined {
-  for (const column of columns) {
-    const normalized = column.trim().replace(/[,_](?=\d)/g, "");
-    const match = /^(?:(?:context_window|context|window|ctx)\s*[:=]\s*)?(\d+)([km])?(?:\s*tokens)?$/i.exec(normalized);
-    if (!match) continue;
-    const unit = match[2]?.toLowerCase();
-    const size = Number(match[1]) * (unit === "m" ? 1_000_000 : unit === "k" ? 1_000 : 1);
-    if (Number.isSafeInteger(size) && size >= 1024) return size;
-  }
-  return undefined;
+function catalogContextWindow(column: string): number | undefined {
+  const match = /^(?:(?:context(?:_window)?|window|ctx)\s*[:=]\s*)?(\d+)(?:\.(\d+))?([km])?(?:\s*tokens)?$/i.exec(
+    column.trim().replace(/[,_](?=\d)/g, ""),
+  );
+  if (!match) return undefined;
+  const [, whole, fraction = "", unit] = match;
+  // Shift the point before conversion, rejecting any nonzero sub-token digits.
+  const places = !unit ? 0 : /k/i.test(unit) ? 3 : 6;
+  if (/[1-9]/.test(fraction.slice(places))) return undefined;
+  return Number(whole + fraction.slice(0, places).padEnd(places, "0"));
 }
 
 export async function discoverModels(
@@ -194,11 +180,10 @@ export async function discoverModels(
       ? `agy models did not answer within ${duration}: the Antigravity CLI sign-in may have expired. Run agy once on this computer to sign in again.`
       : `agy models failed (${status ?? "unknown status"})`;
 
-    const fullDetail = stripVTControlCharacters(err.stderr ?? "").replace(/[\s\x00-\x1f\x7f]+/g, " ").trim();
+    let detail = stripVTControlCharacters(err.stderr ?? "").replace(/[\s\x00-\x1f\x7f]+/g, " ").trim();
     const key = String(env.GEMINI_API_KEY ?? "").trim();
-    const safeDetail = key ? fullDetail.replaceAll(key, "***") : fullDetail;
-    const authRequired = !timedOut && SIGNIN_STDERR_RE.test(safeDetail);
-    let detail = safeDetail;
+    if (key) detail = detail.replaceAll(key, "***");
+    const authRequired = !timedOut && SIGNIN_STDERR_RE.test(detail);
     if (detail.length > 200) detail = `…${detail.slice(-199)}`;
     if (authRequired && !SIGNIN_DETAIL_RE.test(detail)) message += ": sign-in required";
     if (detail) message += `; stderr: ${detail}`;
@@ -210,11 +195,14 @@ export async function discoverModels(
     signal?.removeEventListener("abort", abort);
   }
   signal?.throwIfAborted();
-  const entries = stdout.split(/\r?\n/).flatMap((line) => {
-    const fields = line.trim().split(/\t+/);
-    const id = fields[0];
-    const name = fields[1];
-    return id && name !== undefined && /^\S+$/.test(id) ? [{ id, name, context_window: catalogContextWindow(fields.slice(2)) }] : [];
+  const entries = stripVTControlCharacters(stdout).split(/\r?\n/).flatMap((line) => {
+    // trimStart strips the BOM but preserves a trailing empty name.
+    const [id, name, ...extra] = line.trimStart().split(/\t+/);
+    if (!id || name === undefined || /\s/.test(id)) return [];
+    // Multiple tabs align names unless the first value is itself a window.
+    const unnamed = /^\s*\S+\t\t/.test(line) && validWindow(catalogContextWindow(name));
+    if (unnamed) extra.unshift(name);
+    return [{ id, name: unnamed ? id : name.trim(), context_window: extra.map(catalogContextWindow).find(validWindow) }];
   });
   const kept = typeof keep === "function" ? entries.filter((entry) => keep(entry.id)) : entries;
   if (!entries.length) throw new Error("agy models returned no models");
