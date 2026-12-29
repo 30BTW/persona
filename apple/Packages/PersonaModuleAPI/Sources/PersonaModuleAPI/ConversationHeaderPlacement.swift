@@ -10,6 +10,8 @@ public enum ConversationHeaderPlacement: String, CaseIterable, Sendable {
     case knowledge = "core/conversation.knowledge"
     case rename = "core/conversation.rename"
     case terminal = "core/conversation.terminal"
+    case find = "core/conversation.find"
+    case contextDetails = "core/conversation.context-details"
 
     public static let region = UIPlacementRegion(
         id: UIPlacementRegionID("core/conversation.header"),
@@ -26,14 +28,32 @@ public enum ConversationHeaderPlacement: String, CaseIterable, Sendable {
 
     public func isHosted(on scope: AppleUIPlacementScope) -> Bool {
         switch scope {
-        case .iPhone: true
+        case .iPhone:
+            // Find in Chat and Context Details are iPad/Duo regular-width only (#45619).
+            self == .overview || self == .files || self == .newChat || self == .share
+                || self == .knowledge || self == .rename || self == .terminal
         case .iPad: self != .newChat
         case .mac: self == .terminal
         }
     }
 
     public func visibility(in projection: UIPlacementProjection?, on scope: AppleUIPlacementScope) -> UIPlacementVisibility {
-        projection?.visibility(of: id) ?? defaultVisibility(on: scope)
+        // These menu-only entries start hidden in the recommendation. Adoption writes the
+        // recommendation value into the resolved projection but no device override exists; only
+        // an explicit device choice governs, otherwise keep the shipped More position.
+        if self == .find || self == .contextDetails {
+            if let device = projection?.deviceVisibility(of: id) { return device }
+            return fixedPosition ?? defaultVisibility(on: scope)
+        }
+        return projection?.visibility(of: id) ?? defaultVisibility(on: scope)
+    }
+
+    /// Shipped menu position before adoption for entries whose catalog recommendation starts hidden.
+    public var fixedPosition: UIPlacementVisibility? {
+        switch self {
+        case .find, .contextDetails: .more
+        default: nil
+        }
     }
 
     /// The Phase 3 recommendations for these hosts, including the form-factor overrides.
@@ -43,6 +63,7 @@ public enum ConversationHeaderPlacement: String, CaseIterable, Sendable {
         case .overview, .newChat: return .pinned
         case .terminal: return scope == .mac ? .pinned : .more
         case .files, .share, .knowledge, .rename: return .more
+        case .find, .contextDetails: return .hidden
         }
     }
 }

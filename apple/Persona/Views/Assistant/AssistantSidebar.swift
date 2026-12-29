@@ -2714,12 +2714,14 @@ extension AssistantSidebar {
         .accessibilityIdentifier("sidebar-main")
         .disabled(key == nil && model.assistantConfig == nil)
         .contextMenu {
+            let menuLayout = ConversationMenuLayout(model.hub)
             if let key {
                 // Manual mark as read (#7356): an Unread conversation is read from its row, as from its chat's More menu
-                if model.manualRead(in: key.group), main?.state == .unread {
+                if menuLayout.shows(.markRead,
+                                    available: model.manualRead(in: key.group) && main?.state == .unread) {
                     Button { model.markSeen(key) } label: { Label("Mark as Read", systemImage: Theme.Icon.success) }
                 }
-                MainConversationMenu(key: key) // Compact context, New Main Chat… (#1762)
+                MainConversationMenu(key: key, menuLayout: menuLayout) // Compact context, New Main Chat… (#1762)
                 Button {
                     UIPasteboard.general.string = key.sessionID
                     model.toast = Toast(String(localized: "Session ID Copied"), style: .success)
@@ -3401,6 +3403,7 @@ extension AssistantSidebar {
             ? AgentState.working.label : nil
         // What opened it when Persona did (#5195): the rule All Chats' filters use, so its mark and its filter agree. One
         // an extension opened is marked with that extension's own icon when it can be (#10358).
+        let menuLayout = ConversationMenuLayout(model.hub)
         let source = isMain ? nil : AutoConversations.source(of: s, tasks: taskChats.known(on: model.api))
         let opener = ConversationOpener.of(s)
         return Button {
@@ -3483,10 +3486,11 @@ extension AssistantSidebar {
         .background { if !kept { SwipeRowMark() } } // the drawer leaves a drag to the left on it to the row
         .moveDisabled(kept) // the main conversation and the background supervisor keep their places (#23285)
         .modifier(SidebarRowMenu(arranges: among != nil || leaderOrder != nil, menu: {
-            if model.manualRead(in: s.key.group), s.state == .unread {
+            if menuLayout.shows(.markRead,
+                                available: model.manualRead(in: s.key.group) && s.state == .unread) {
                 Button { model.markSeen(s.key) } label: { Label("Mark as Read", systemImage: Theme.Icon.success) }
             }
-            if isMain { MainConversationMenu(key: s.key) } // Compact context, New Main Chat… (#1762)
+            if isMain { MainConversationMenu(key: s.key, menuLayout: menuLayout) } // Compact context, New Main Chat… (#1762)
             if !kept {
                 if let historySection {
                     // A stale menu must not silently switch to the regular sidebar's legacy action.
@@ -3505,13 +3509,16 @@ extension AssistantSidebar {
                 }
             }
             if !isMain, let target {
-                if historySection == nil || s.canRename {
+                let canRename = historySection == nil || s.canRename
+                if menuLayout.shows(.rename, available: canRename) {
                     Self.row(for: .rename(Bindable(ui).renaming, current: {
                         guard let current = target(), historySection == nil || current.canRename else { return nil }
                         return current
                     }))
                 }
-                archive
+                if menuLayout.shows(.archive) {
+                    archive
+                }
             }
             if !kept, let among { ConversationOrderMenu(id: s.sessionID, shown: among) }
             if !kept, let leaderOrder { LeaderOrderMenu(id: s.sessionID, shown: leaderOrder) }
@@ -3526,7 +3533,7 @@ extension AssistantSidebar {
             if s.status.isLive, !builtIn {
                 Button(role: .destructive) { ui.ending = s } label: { Label("End…", systemImage: Theme.Icon.end) }
             }
-            if model.canDeleteAssistantConversation(s) {
+            if menuLayout.shows(.delete, available: model.canDeleteAssistantConversation(s)) {
                 Button(role: .destructive) {
                     ui.deleting.requestConfirmation(for: s, canDelete: true)
                 } label: {

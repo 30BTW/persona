@@ -329,7 +329,8 @@ func TestPublicRecommendationPreservesNativeHeaderDefaults(t *testing.T) {
 			core/conversation.share=more core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more`},
 		{"ios:regular", `
 			core/conversation.session-overview=pinned core/conversation.files=more core/conversation.share=more
-			core/conversation.knowledge=more core/conversation.rename=more core/conversation.terminal=more`},
+			core/conversation.find=hidden core/conversation.knowledge=more core/conversation.rename=more
+			core/conversation.terminal=more core/conversation.context-details=hidden`},
 		{"macos:regular", "core/conversation.terminal=pinned"},
 	} {
 		t.Run(string(tc.scope), func(t *testing.T) {
@@ -359,20 +360,21 @@ func TestPublicRecommendationPreservesNativeFooterComposerAndTabDefaults(t *test
 		scopes   []assistantwire.UIPlacementScope
 		footer   string
 		composer string
+		menu     string
 	}{
 		{"android", []assistantwire.UIPlacementScope{"android:compact", "android:regular"}, `
 			core/message.copy=pinned core/message.fork=pinned core/message.quote=pinned core/message.translate=hidden core/message.turn-usage=pinned
 			core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=pinned
 			core/message.select-text=more core/message.use-as-context=more core/message.rewind-conversation=more
 			core/message.rewind-code=more core/message.react=hidden core/message.delete=more
-			core/message.select-messages=hidden core/message.export-image=hidden`, composer},
+			core/message.select-messages=hidden core/message.export-image=hidden`, composer, ``},
 		{"harmony", []assistantwire.UIPlacementScope{"harmony:compact", "harmony:regular"}, `
 			core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned
 			core/message.forward=more core/message.star=more core/message.edit=more core/message.select-text=more core/message.use-as-context=more
 			core/message.rewind-conversation=more core/message.rewind-code=more core/message.react=hidden
             core/message.ask-on-side=hidden core/message.send-to-main=hidden`, composer + `
             core/composer.reference-knowledge=hidden core/composer.reference-todo=hidden core/composer.reference-inbox=hidden
-            core/composer.ask-on-side=hidden core/composer.mention=hidden core/composer.pin-conversation-model=hidden`},
+            core/composer.ask-on-side=hidden core/composer.mention=hidden core/composer.pin-conversation-model=hidden`, ``},
 		{"ios", []assistantwire.UIPlacementScope{"ios:compact", "ios:regular"}, `
 			core/message.copy=more core/message.fork=more core/message.quote=more core/message.translate=pinned core/message.turn-usage=pinned
 			core/message.forward=more core/message.share-image=more core/message.star=more core/message.edit=more core/message.select-text=more
@@ -380,8 +382,12 @@ func TestPublicRecommendationPreservesNativeFooterComposerAndTabDefaults(t *test
 			core/message.select-messages=hidden`, composer + `
 			core/composer.reference-knowledge=hidden core/composer.reference-todo=hidden core/composer.reference-inbox=hidden
 			core/composer.camera=hidden core/composer.scan-document=hidden module/glasses/photo=hidden
-			core/composer.extension-prompts=hidden module/voice/call=hidden core/composer.pin-conversation-model=hidden`},
-		{"macos", []assistantwire.UIPlacementScope{"macos:regular"}, "", ""},
+			core/composer.extension-prompts=hidden module/voice/call=hidden core/composer.pin-conversation-model=hidden`, `
+				core/navigation.conversation-mark-read=hidden core/navigation.conversation-compact=hidden
+				core/navigation.conversation-clear=hidden core/navigation.conversation-new-main=hidden
+				core/navigation.conversation-rename=hidden core/navigation.conversation-archive=hidden
+				core/navigation.conversation-delete=hidden`},
+		{"macos", []assistantwire.UIPlacementScope{"macos:regular"}, "", "", ""},
 	} {
 		for _, scope := range tc.scopes {
 			t.Run(string(scope), func(t *testing.T) {
@@ -400,7 +406,7 @@ func TestPublicRecommendationPreservesNativeFooterComposerAndTabDefaults(t *test
 					{"core/message.footer", tc.footer},
 					{"core/composer.actions", tc.composer},
 					{"core/navigation.mobile-tab-bar", wantTabs},
-					{"core/navigation.sidebar-conversation-menu", ""},
+					{"core/navigation.sidebar-conversation-menu", tc.menu},
 				} {
 					if got, want := placementsOn(view, scope, region.id, tc.host), strings.Fields(region.want); !slices.Equal(got, want) {
 						t.Errorf("%s placements = %v, want %v", region.id, got, want)

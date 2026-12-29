@@ -1,4 +1,5 @@
 #if os(iOS)
+import PersonaModuleAPI
 import PersonaWire
 import PersonalTodos
 import SwiftUI
@@ -26,6 +27,7 @@ struct TasksKernelPlacePage: View {
     /// frame it changes.
     let snapshot: HostScopeSnapshot?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(AppModel.self) private var model
     @State var session = TasksKernelSession()
     @State private var showCreateCore = false
     @State private var showCreatePersonal = false
@@ -41,6 +43,7 @@ struct TasksKernelPlacePage: View {
     /// What the session found out is about the scope shown.
     private var settled: Bool { snapshot != nil && session.scopeKey == snapshot?.scopeKey && session.discoveryLoaded }
     private var writable: Bool { snapshot.map { session.canWritePersonal(in: $0.scopeKey) } ?? false }
+    private var boardLayout: SecondaryLayout<TaskBoardPlacement> { SecondaryLayout(model.hub) }
     /// The assistant is known and has Tasks, or there is a personal list to look at until it is.
     private var showsWorkspace: Bool {
         settled && session.state == .active || effectiveSurface == .personal && personal?.list.value != nil
@@ -264,7 +267,8 @@ struct TasksKernelPlacePage: View {
                     .accessibilityLabel(String(localized: "New Personal To-Do [Tasks Kernel]"))
                     .accessibilityIdentifier("tasksKernel.personal.toolbar.add")
                 }
-            } else if effectiveSurface == .core, session.canWriteCore {
+            } else if effectiveSurface == .core, session.canWriteCore,
+                      boardLayout.shows(.create, at: .pinned, native: .pinned) {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         Haptics.tap()

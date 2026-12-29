@@ -69,6 +69,8 @@ func secondaryPageRegionDecls() []regionDecl {
 	}
 	iosTaskDetailOrder := []assistantwire.UIPlacementID{
 		"core/tasks.quiet", "core/tasks.handoff", "core/tasks.delete",
+		"core/tasks.edit", "core/tasks.mark-seen", "core/tasks.add-gate",
+		"core/tasks.rename", "core/tasks.link-agent",
 	}
 	return []regionDecl{
 		{
@@ -114,12 +116,23 @@ func secondaryPageRegionDecls() []regionDecl {
 				hostedEntry("core/tasks.create", hidden).
 					recAt("harmony:compact", hidden, "harmony").
 					recAt("harmony:regular", hidden, "harmony").
-					hostPreAdoption("harmony", pinned),
+					hostPreAdoption("harmony", pinned).
+					recAt("ios:compact", hidden, "ios").
+					recAt("ios:regular", hidden, "ios").
+					hostPreAdoption("ios", pinned),
 				hostedEntry("core/tasks.board-refresh", hidden).
 					recAt("harmony:compact", hidden, "harmony").
 					recAt("harmony:regular", hidden, "harmony").
 					hostPreAdoption("harmony", pinned),
 				webEntry("module/task-workspace/board-mode", hidden).webPreAdoptionMount(pinned),
+			},
+		},
+		{
+			id: "core/tasks.list-toolbar", domain: "secondary", countRule: CountRuleOverflow,
+			entries: []entryDecl{
+				iosAdopted(hostedEntry("core/tasks.list-complete", hidden, "ios"), more),
+				iosAdopted(hostedEntry("core/tasks.list-delete", hidden, "ios"), more),
+				iosAdopted(hostedEntry("core/tasks.list-open", hidden, "ios"), more),
 			},
 		},
 		{
@@ -146,7 +159,10 @@ func secondaryPageRegionDecls() []regionDecl {
 				webEntry("core/tasks.add-gate", hidden).webPreAdoptionMount(more).
 					recAt("harmony:compact", hidden, "harmony").
 					recAt("harmony:regular", hidden, "harmony").
-					hostPreAdoption("harmony", more),
+					hostPreAdoption("harmony", more).
+					recAt("ios:compact", hidden, "ios").
+					recAt("ios:regular", hidden, "ios").
+					hostPreAdoption("ios", more),
 				webEntry("core/tasks.add-decision", hidden).webPreAdoptionMount(more),
 				webEntry("core/tasks.external-run", hidden).webPreAdoptionMount(more).
 					recAt("harmony:compact", hidden, "harmony").
@@ -161,11 +177,17 @@ func secondaryPageRegionDecls() []regionDecl {
 				hostedEntry("core/tasks.mark-seen", hidden).
 					recAt("harmony:compact", hidden, "harmony").
 					recAt("harmony:regular", hidden, "harmony").
-					hostPreAdoption("harmony", pinned),
+					hostPreAdoption("harmony", pinned).
+					recAt("ios:compact", hidden, "ios").
+					recAt("ios:regular", hidden, "ios").
+					hostPreAdoption("ios", more),
 				hostedEntry("core/tasks.delete", more, "web", "android", "harmony", "ios").
 					recAtBoth("harmony", pinned),
 				hostedEntry("core/tasks.open-deliverables", pinned, "web", "harmony"),
 				hostedEntry("core/tasks.handoff", pinned, "web", "harmony", "ios"),
+				iosAdopted(hostedEntry("core/tasks.edit", hidden, "ios"), more),
+				iosAdopted(hostedEntry("core/tasks.rename", hidden, "ios"), more),
+				iosAdopted(hostedEntry("core/tasks.link-agent", hidden, "ios"), more),
 				webEntry("core/tasks.watch-info", pinned),
 				webEntry("core/tasks.role-pipeline", hidden),
 				webEntry("core/tasks.story-diagram", hidden),

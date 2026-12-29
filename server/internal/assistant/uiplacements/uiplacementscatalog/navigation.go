@@ -7,6 +7,16 @@ const (
 	PhoneMessages assistantwire.UIPlacementID       = "core/navigation.phone-messages"
 )
 
+// iosAdopted extends a Web declaration with both iOS scopes for a control that already ships on
+// iPhone and iPad. The recommendation starts hidden while the pre-adoption mount preserves the
+// shipped position until the owner makes a choice (#45619).
+func iosAdopted(e entryDecl, shipped assistantwire.UIPlacementVisibility) entryDecl {
+	return e.
+		recAt("ios:compact", hidden, "ios").
+		recAt("ios:regular", hidden, "ios").
+		hostPreAdoption("ios", shipped)
+}
+
 // NavigationIndentChoices returns the sidebar conversation tree indent choices for Web scopes.
 func NavigationIndentChoices() []assistantwire.UIPlacementIndentChoices {
 	var choices []assistantwire.UIPlacementIndentChoices
@@ -136,15 +146,15 @@ func navigationRegionDecls() []regionDecl {
 			},
 			entries: []entryDecl{
 				webEntry("core/navigation.conversation-group", more),
-				webEntry("core/navigation.conversation-mark-read", more),
-				webEntry("core/navigation.conversation-compact", more),
-				webEntry("core/navigation.conversation-clear", more),
-				webEntry("core/navigation.conversation-new-main", more),
+				iosAdopted(webEntry("core/navigation.conversation-mark-read", more), more),
+				iosAdopted(webEntry("core/navigation.conversation-compact", more), more),
+				iosAdopted(webEntry("core/navigation.conversation-clear", more), more),
+				iosAdopted(webEntry("core/navigation.conversation-new-main", more), more),
 				webEntry("core/navigation.conversation-move-direction", more),
-				webEntry("core/navigation.conversation-rename", more),
-				webEntry("core/navigation.conversation-archive", more),
+				iosAdopted(webEntry("core/navigation.conversation-rename", more), more),
+				iosAdopted(webEntry("core/navigation.conversation-archive", more), more),
 				webEntry("core/navigation.conversation-copy-id", more),
-				webEntry("core/navigation.conversation-delete", more),
+				iosAdopted(webEntry("core/navigation.conversation-delete", more), more),
 			},
 		},
 		{

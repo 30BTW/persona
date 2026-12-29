@@ -6409,11 +6409,14 @@ struct ChatView: View {
         if isBotmuxSession { BotmuxModePicker(mode: $botmuxMode) }
         #if os(iOS)
         if horizontalSizeClass == .regular {
-            Button { duoExtras.showInChatSearch = true } label: {
-                Label(String(localized: "Find in Chat"), systemImage: Theme.Icon.search)
+            if headerShellPlacements.effectiveHeaderVisibility(.find) != .hidden {
+                Button { duoExtras.showInChatSearch = true } label: {
+                    Label(String(localized: "Find in Chat"), systemImage: Theme.Icon.search)
+                }
+                .accessibilityIdentifier("chat-find-action")
             }
-            .accessibilityIdentifier("chat-find-action")
-            if ContextUsage(session) != nil {
+            if ContextUsage(session) != nil,
+               headerShellPlacements.effectiveHeaderVisibility(.contextDetails) != .hidden {
                 Button { duoExtras.showContextInspector = true } label: {
                     Label(String(localized: "Context Details [Context Inspector]"), systemImage: Theme.Icon.context)
                 }
@@ -6894,7 +6897,7 @@ struct ChatView: View {
                 case .files: self.panes.contains(.files) && self.pane != .files
                 case .rename: session.canRename
                 case .terminal: session.canTerminal
-                case .overview, .newChat, .share, .knowledge: false
+                case .overview, .newChat, .share, .knowledge, .find, .contextDetails: false
                 }
             }
     }
@@ -6917,7 +6920,7 @@ struct ChatView: View {
             title = "Terminal"
             symbol = Theme.Icon.terminal
             run = { if session?.canTerminal == true { openTerminal() } }
-        case .overview, .newChat, .share, .knowledge:
+        case .overview, .newChat, .share, .knowledge, .find, .contextDetails:
             return AnyView(EmptyView())
         }
         return AnyView(Button {
@@ -6952,7 +6955,7 @@ struct ChatView: View {
             title = String(localized: "Terminal")
             symbol = Theme.Icon.terminal
             run = { if session?.canTerminal == true { openTerminal() } }
-        case .overview, .newChat, .share, .knowledge:
+        case .overview, .newChat, .share, .knowledge, .find, .contextDetails:
             return AnyView(EmptyView())
         }
         return AnyView(ConversationTopBarCircleButton(

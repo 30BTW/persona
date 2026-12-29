@@ -47408,7 +47408,29 @@
         }
       }
     },
-    "Conversation Rows": {
+    "Conversation Menu": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Conversation Menu"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "会話メニュー"
+        }
+      },
+      "zh-Hans": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "对话菜单"
+        }
+      }
+    }
+  },
+  "Conversation Rows": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -198586,6 +198608,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "重命名"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Rename…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "名前を変更…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名…"
           }
         }
       },

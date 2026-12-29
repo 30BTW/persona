@@ -660,7 +660,7 @@ public final class UIPlacementReader {
         switch edit {
         case .setVisibility(let visibility):
             guard !region.protectedEntries.contains(id), entry.visibilities.contains(visibility) else { return }
-            operations = adoption(in: region, editing: id, document: document)
+            operations = adoption(in: region, editing: id, document: document, visibilityEdit: true)
                 + [.setVisibility(UIPlacementSetVisibility(target: target, visibility: visibility))]
         case .restoreDefault:
             guard entry.hasOverride else { return }
@@ -880,7 +880,8 @@ public final class UIPlacementReader {
         return await editTimeline(edits)
     }
 
-    private func adoption(in region: UIPlacementRegion, editing id: UIPlacementID, document: Document) -> [UIPlacementOp] {
+    private func adoption(in region: UIPlacementRegion, editing id: UIPlacementID,
+                          document: Document, visibilityEdit: Bool = false) -> [UIPlacementOp] {
         let ids = region.defaultOrder.isEmpty ? [id] : region.defaultOrder
         let missing = ids.filter { entries[region.id]?[$0]?.requiresAdoption == true }
         guard !missing.isEmpty else { return [] }
@@ -889,9 +890,33 @@ public final class UIPlacementReader {
         let bindings = missing.map { UIPlacementConfirmation(target: target($0, in: region.id), leaf: .binding) }
         let order = region.defaultOrder.filter { entries[region.id]?[$0]?.requiresOrderAdoption == true }
             .map { UIPlacementConfirmation(target: target($0, in: region.id), leaf: .order) }
-        return [.adoptRecommendation(UIPlacementAdoptRecommendation(
-            revision: document.layout.revision, recommendationDigest: document.recommendation.digest, confirmed: bindings + order
+        var operations: [UIPlacementOp] = [.adoptRecommendation(UIPlacementAdoptRecommendation(
+            revision: document.layout.revision, recommendationDigest: document.recommendation.digest,
+            confirmed: bindings + order
         ))]
+        let recommended = Dictionary(uniqueKeysWithValues: missing.compactMap { peer in
+            recommendedVisibility(peer, regionID: region.id, document: document).map { (peer, $0) }
+        })
+        for (peer, native) in AdoptionCompensation.peers(
+            newlyBound: missing, editedID: id, visibilityEdit: visibilityEdit,
+            released: region.released, recommended: recommended
+        ) {
+            operations.append(.setVisibility(.init(target: target(peer, in: region.id), visibility: native)))
+        }
+        return operations
+    }
+
+    /// Recommended visibility for the device scope, reading exact → form-factor → global layers.
+    private func recommendedVisibility(_ id: UIPlacementID, regionID: UIPlacementRegionID,
+                                       document: Document) -> UIPlacementVisibility? {
+        let formFactor = scope == .iPad ? "regular" : "compact"
+        for layer in [scope.rawValue, formFactor, "global"] {
+            guard let bucket = document.recommendation.baseline.first(where: {
+                $0.scope.rawValue == layer && $0.regionId == regionID
+            }), let entry = bucket.entries?.first(where: { $0.id == id }) else { continue }
+            return entry.visibility
+        }
+        return nil
     }
 
     private func target(_ id: UIPlacementID, in region: UIPlacementRegionID) -> UIPlacementTarget {
@@ -1420,5 +1445,31 @@ public final class UIPlacementReader {
                                                         scope: scope, region: region)
         }
         return Snapshot(document: document, projections: projections, entries: entries)
+    }
+}
+
+/// Pure decision for adoption batches that bind a whole ordered region.
+///
+/// First adoption copies the recommendation's hidden visibility, which would hide controls that
+/// shipped visible. For each newly bound peer that is visible in the released layout while the
+/// recommendation hides it, callers write the released visibility back. The item being edited is
+/// excluded only when the edit itself is a visibility choice (the user's value wins); variant and
+/// order edits preserve its current display too.
+enum AdoptionCompensation {
+    static func peers(
+        newlyBound: [UIPlacementID],
+        editedID: UIPlacementID,
+        visibilityEdit: Bool,
+        released: [UIPlacementResolvedEntry],
+        recommended: [UIPlacementID: UIPlacementVisibility]
+    ) -> [(id: UIPlacementID, visibility: UIPlacementVisibility)] {
+        var result: [(id: UIPlacementID, visibility: UIPlacementVisibility)] = []
+        for id in newlyBound where !(visibilityEdit && id == editedID) {
+            guard let native = released.first(where: { $0.id == id })?.visibility,
+                  native != .hidden,
+                  recommended[id] == .hidden else { continue }
+            result.append((id, native))
+        }
+        return result
     }
 }

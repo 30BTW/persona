@@ -210,13 +210,19 @@ func TestPublicRecommendationProjectsNativeSecondaryPages(t *testing.T) {
 			region:  "core/tasks.board-toolbar",
 			android: "board-find=pinned open-detail=pinned open-workspace=hidden",
 			harmony: "board-find=pinned open-detail=pinned create=hidden board-refresh=hidden",
-			ios:     "board-find=pinned open-detail=pinned",
+			ios:     "board-find=pinned open-detail=pinned create=hidden",
+		},
+		{
+			region: "core/tasks.list-toolbar",
+			ios:    "list-complete=hidden list-delete=hidden list-open=hidden",
 		},
 		{
 			region:  "core/tasks.detail-toolbar",
 			android: "done-check=pinned quiet=more delete=more",
 			harmony: "add-gate=hidden external-run=hidden done-check=pinned quiet=pinned delete=pinned open-deliverables=pinned handoff=pinned mark-seen=hidden",
-			ios:     "quiet=more delete=more handoff=pinned",
+			ios: `
+				add-gate=hidden quiet=more delete=more handoff=pinned edit=hidden rename=hidden
+				link-agent=hidden mark-seen=hidden`,
 		},
 		{
 			region: "core/agents.directory-actions",

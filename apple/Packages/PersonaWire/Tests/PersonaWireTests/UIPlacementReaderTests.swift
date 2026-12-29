@@ -1,5 +1,5 @@
 import Foundation
-import PersonaWire
+@testable import PersonaWire
 import Testing
 
 @MainActor struct UIPlacementReaderTests {
@@ -713,5 +713,46 @@ import Testing
             let receipt: UIPlacementReceipt
             let invalidation: UIPlacementInvalidation
         }
+    }
+}
+
+struct AdoptionCompensationTests {
+    private let a = UIPlacementID("core/a")
+    private let b = UIPlacementID("core/b")
+    private let c = UIPlacementID("core/c")
+
+    private func released(_ id: UIPlacementID, _ vis: UIPlacementVisibility) -> UIPlacementResolvedEntry {
+        UIPlacementResolvedEntry(id: id, visibility: vis, source: .unknown("test"))
+    }
+
+    @Test func visibilityEditKeepsOtherVisibleNewPeersNative() {
+        let peers = AdoptionCompensation.peers(
+            newlyBound: [a, b], editedID: a, visibilityEdit: true,
+            released: [released(a, .more), released(b, .more)],
+            recommended: [a: .hidden, b: .hidden])
+        #expect(peers.map(\.id) == [b])
+        #expect(peers.first?.visibility == .more)
+    }
+
+    @Test func variantAndOrderEditsAlsoPreserveTheEditedVisibleItem() {
+        let peers = AdoptionCompensation.peers(
+            newlyBound: [a, b], editedID: a, visibilityEdit: false,
+            released: [released(a, .pinned), released(b, .more)],
+            recommended: [a: .hidden, b: .hidden])
+        #expect(Set(peers.map(\.id)) == [a, b])
+    }
+
+    @Test func nativeHiddenOrRecommendedVisiblePeersAreNotCompensated() {
+        let peers = AdoptionCompensation.peers(
+            newlyBound: [a, b, c], editedID: a, visibilityEdit: true,
+            released: [released(a, .hidden), released(b, .more), released(c, .hidden)],
+            recommended: [a: .hidden, b: .more, c: .hidden])
+        #expect(peers.isEmpty)
+    }
+
+    @Test func noNewlyBoundItemsProducesNoOperations() {
+        #expect(AdoptionCompensation.peers(
+            newlyBound: [], editedID: a, visibilityEdit: true,
+            released: [released(a, .more)], recommended: [:]).isEmpty)
     }
 }
