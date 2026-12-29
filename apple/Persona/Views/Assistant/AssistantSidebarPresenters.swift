@@ -269,6 +269,77 @@ final class SidebarFeed {
         if let live { archivedCount = live }
         return archivedCount
     }
+
+    private struct ChatsCacheKey: Equatable {
+        var sessions: [Session]
+        var facts: AssistantSidebarGroups.Facts
+    }
+
+    private var lastChatsKey: ChatsCacheKey?
+    private var lastChats: AssistantSidebarGroups.Chats?
+
+    private struct HistoryCacheKey: Equatable {
+        var sessions: [Session]
+        var main: SessionKey?
+        var pins: [String]
+        var background: String?
+        var order: [String]
+        var tasks: AssistantTaskChats
+        var includeTasks: Bool
+    }
+
+    private var lastHistoryKey: HistoryCacheKey?
+    private var lastHistory: (pinned: [Session], recent: [Session])?
+
+    #if DEBUG
+    /// Number of times `arrange` ran on a cache miss (tests).
+    private(set) var chatsComputeCount = 0
+    /// Number of times `history` ran on a cache miss (tests).
+    private(set) var historyComputeCount = 0
+    #endif
+
+    /// Cached expanded-drawer conversation grouping and sorting projection: skips ~15 filter passes and
+    /// `O(C log C)` sorts when the sidebar redraws for unrelated state (fold toggles, search UI, badges, layout).
+    @MainActor func chats(_ all: [Session], model: AppModel, tasks: AssistantTaskChats, open: Bool,
+                          filedChats: [String: Set<FiledChat>] = [:], keeps: Set<SessionKey> = [],
+                          includeGroups: Bool = false) -> AssistantSidebarGroups.Chats {
+        let facts = AssistantSidebarGroups.makeFacts(model: model, tasks: tasks, open: open,
+                                                     filedChats: filedChats, keeps: keeps,
+                                                     includeGroups: includeGroups)
+        return chats(all, facts: facts)
+    }
+
+    func chats(_ all: [Session], facts: AssistantSidebarGroups.Facts) -> AssistantSidebarGroups.Chats {
+        let key = ChatsCacheKey(sessions: all, facts: facts)
+        if let lastChats, lastChatsKey == key {
+            return lastChats
+        }
+        let computed = AssistantSidebarGroups.arrange(all, facts)
+        lastChatsKey = key
+        lastChats = computed
+        #if DEBUG
+        chatsComputeCount += 1
+        #endif
+        return computed
+    }
+
+    /// Cached phone-history `(pinned, recent)` projection, skipping filter/sort passes on unchanged redraws.
+    func history(_ all: [Session], main: SessionKey?, pins: [String], background: String?, order: [String],
+                 tasks: AssistantTaskChats, includeTasks: Bool) -> (pinned: [Session], recent: [Session]) {
+        let key = HistoryCacheKey(sessions: all, main: main, pins: pins, background: background,
+                                  order: order, tasks: tasks, includeTasks: includeTasks)
+        if let lastHistory, lastHistoryKey == key {
+            return lastHistory
+        }
+        let computed = AssistantSidebarGroups.history(all, main: main, pins: pins, background: background,
+                                                      order: order, tasks: tasks, includeTasks: includeTasks)
+        lastHistoryKey = key
+        lastHistory = computed
+        #if DEBUG
+        historyComputeCount += 1
+        #endif
+        return computed
+    }
 }
 
 /// A sidebar heading's ⋯ menu (#778: Pin with only the main conversation pinned drew a ⋯ that opened nothing).

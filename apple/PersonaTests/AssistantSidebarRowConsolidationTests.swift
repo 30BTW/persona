@@ -10,19 +10,22 @@ struct AssistantSidebarRowConsolidationTests {
     private static let apple = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
     @Test func fourRowConstructorsConsolidateOntoSingleSidebarButtonRow() throws {
-        let source = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Assistant/AssistantSidebar.swift"), encoding: .utf8)
+        let sidebarSource = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Assistant/AssistantSidebar.swift"), encoding: .utf8)
+        let buildersSource = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Assistant/AssistantSidebarRowBuilders.swift"), encoding: .utf8)
 
-        let extStart = try #require(source.range(of: "@ViewBuilder func extensionRow("))
-        let tabStart = try #require(source.range(of: "func tabPlaceRow(", range: extStart.upperBound..<source.endIndex))
-        let mainStart = try #require(source.range(of: "func mainButton(", range: tabStart.upperBound..<source.endIndex))
-        let actionStart = try #require(source.range(of: "@ViewBuilder func action(", range: mainStart.upperBound..<source.endIndex))
-        let plainStart = try #require(source.range(of: "func plainActionWithBadge<", range: actionStart.upperBound..<source.endIndex))
-        let convStart = try #require(source.range(of: "// MARK: Conversations", range: plainStart.upperBound..<source.endIndex))
+        let extStart = try #require(sidebarSource.range(of: "@ViewBuilder func extensionRow("))
+        let tabStart = try #require(sidebarSource.range(of: "func tabPlaceRow(", range: extStart.upperBound..<sidebarSource.endIndex))
+        let rowStart = try #require(sidebarSource.range(of: "func row(_ s: Session", range: tabStart.upperBound..<sidebarSource.endIndex))
 
-        let extBody = String(source[extStart.lowerBound..<tabStart.lowerBound])
-        let tabBody = String(source[tabStart.lowerBound..<mainStart.lowerBound])
-        let mainBody = String(source[mainStart.lowerBound..<actionStart.lowerBound])
-        let plainBody = String(source[plainStart.lowerBound..<convStart.lowerBound])
+        let mainStart = try #require(buildersSource.range(of: "func mainButton("))
+        let actionStart = try #require(buildersSource.range(of: "@ViewBuilder func action(", range: mainStart.upperBound..<buildersSource.endIndex))
+        let plainStart = try #require(buildersSource.range(of: "func plainActionWithBadge<", range: actionStart.upperBound..<buildersSource.endIndex))
+        let headingStart = try #require(buildersSource.range(of: "@ViewBuilder func heading<", range: plainStart.upperBound..<buildersSource.endIndex))
+
+        let extBody = String(sidebarSource[extStart.lowerBound..<tabStart.lowerBound])
+        let tabBody = String(sidebarSource[tabStart.lowerBound..<rowStart.lowerBound])
+        let mainBody = String(buildersSource[mainStart.lowerBound..<actionStart.lowerBound])
+        let plainBody = String(buildersSource[plainStart.lowerBound..<headingStart.lowerBound])
 
         // All four constructors delegate to the shared row builder instead of duplicating button/padding/shade layout.
         #expect(extBody.contains("sidebarActionRow("))
@@ -36,7 +39,8 @@ struct AssistantSidebarRowConsolidationTests {
         }
 
         // Icon rendering goes through Theme.Icon.image instead of raw Image(systemName:).
-        #expect(!source.contains("Image(systemName:"))
+        #expect(!sidebarSource.contains("Image(systemName:"))
+        #expect(!buildersSource.contains("Image(systemName:"))
     }
 
     @Test func splitSidebarFilesExistAndHoldExpectedSections() throws {
@@ -46,11 +50,54 @@ struct AssistantSidebarRowConsolidationTests {
             ("Persona/Views/Assistant/AssistantSidebarGroups.swift", "enum AssistantSidebarGroups"),
             ("Persona/Views/Assistant/AssistantSidebarPlaces.swift", "func shellSyncedPageRow("),
             ("Persona/Views/Assistant/AssistantSidebarFooter.swift", "var newChatLabel: some View"),
+            ("Persona/Views/Assistant/AssistantSidebarSupportingViews.swift", "struct AssistantProfileFooter: View"),
+            ("Persona/Views/Assistant/AssistantSidebarConversations.swift", "@ViewBuilder func conversations("),
+            ("Persona/Views/Assistant/AssistantSidebarRowBuilders.swift", "func sidebarButtonRow<"),
         ]
         for (rel, anchor) in files {
             let text = try String(contentsOf: Self.apple.appending(path: rel), encoding: .utf8)
             #expect(text.contains(anchor), "\(rel) should contain \(anchor)")
         }
+    }
+
+    @MainActor
+    @Test func sidebarFeedCachesExpandedChatsAndHistoryProjections() throws {
+        let feed = SidebarFeed()
+        let s1: Session = try JSON.decoder.decode(
+            Session.self,
+            from: Data(#"{"machine_id":"mac","session_id":"c1","title":"One","cwd":"/","state":"idle","status":"idle","updated_at":"2026-12-29T10:00:00Z"}"#.utf8)
+        )
+        let s2: Session = try JSON.decoder.decode(
+            Session.self,
+            from: Data(#"{"machine_id":"mac","session_id":"c2","title":"Two","cwd":"/","state":"needs_you","status":"idle","updated_at":"2026-12-29T11:00:00Z"}"#.utf8)
+        )
+        var facts = AssistantSidebarGroups.Facts()
+
+        let first = feed.chats([s1, s2], facts: facts)
+        #expect(first.sections.waiting.map(\.sessionID) == ["c2"])
+        #expect(first.sections.recent.map(\.sessionID) == ["c1"])
+        #expect(feed.chatsComputeCount == 1)
+
+        // Repeated redraws with identical sessions and facts hit cache without rerunning arrange().
+        let second = feed.chats([s1, s2], facts: facts)
+        #expect(second.sections == first.sections)
+        #expect(feed.chatsComputeCount == 1)
+
+        // Changing facts (e.g. pinning a chat) invalidates cache immediately.
+        facts.pinnedIDs = ["c1"]
+        let third = feed.chats([s1, s2], facts: facts)
+        #expect(third.pinned.map(\.sessionID) == ["c1"])
+        #expect(feed.chatsComputeCount == 2)
+
+        // History projection caches identically and invalidates on pin/order changes.
+        let hist1 = feed.history([s1, s2], main: nil, pins: [], background: nil, order: [], tasks: .none, includeTasks: false)
+        let hist2 = feed.history([s1, s2], main: nil, pins: [], background: nil, order: [], tasks: .none, includeTasks: false)
+        #expect(hist1.recent.map(\.sessionID) == hist2.recent.map(\.sessionID))
+        #expect(feed.historyComputeCount == 1)
+
+        let hist3 = feed.history([s1, s2], main: nil, pins: ["c1"], background: nil, order: [], tasks: .none, includeTasks: false)
+        #expect(hist3.pinned.map(\.sessionID) == ["c1"])
+        #expect(feed.historyComputeCount == 2)
     }
 
     @MainActor

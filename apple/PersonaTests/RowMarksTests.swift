@@ -69,7 +69,7 @@ struct RowMarksTests {
     }
 
     @Test func sidebarUsesThePassiveBadgeForStarredInBothStyles() throws {
-        let sidebar = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Assistant/AssistantSidebar.swift"), encoding: .utf8)
+        let sidebar = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Assistant/AssistantSidebarRowBuilders.swift"), encoding: .utf8)
         let places = try String(contentsOf: Self.apple.appending(path: "Persona/Views/Assistant/AssistantSidebarPlaces.swift"), encoding: .utf8)
         #expect(places.range(of: #"id: "sidebar-starred", count: count,\s+badgeLook: \.neutral"#,
                              options: .regularExpression) != nil)
@@ -77,6 +77,6 @@ struct RowMarksTests {
                              options: .regularExpression) != nil)
         // Both styles draw the one badge `action` builds from its look via the unified `sidebarActionRow` (#21739).
         #expect(sidebar.contains("sidebarActionRow(title, symbol: symbol, selected: selected, iconTint: iconTint, tintOnDuoRegular: true, run: run, badge: badge)"))
-        #expect(sidebar.components(separatedBy: "CountBadge(count: count, look: badgeLook)").count == 3)
+        #expect(sidebar.components(separatedBy: "CountBadge(count: count, look: badgeLook)").count == 2)
     }
 }
