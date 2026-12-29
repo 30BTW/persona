@@ -163,7 +163,7 @@ func TestMCPAssistantSurfacesDispatchAndRollback(t *testing.T) {
 			t.Fatal("legacy main client or ordinary conversation changed its tool surface")
 		}
 	}
-	args := json.RawMessage(`{"title":"Fix example","prompt":"Update the example","machine":"box","cwd":"/code/app","readonly":false,"workspace":"none","done_when":["example builds"],"user_requested":false}`)
+	args := json.RawMessage(`{"title":"Fix example","prompt":"Update the example","machine":"box","cwd":"/code/app","readonly":false,"workspace":"none","done_when":["example builds"],"goal":"Make the example runnable","started_why":"The sample failed to build","user_requested":false}`)
 	if res := call("ordinary", toolfold.DispatchTool, args); !res.IsError {
 		t.Fatalf("ordinary conversation accepted task_dispatch: %+v", res)
 	}
@@ -194,6 +194,11 @@ func TestMCPAssistantSurfacesDispatchAndRollback(t *testing.T) {
 		var tasks []assistant.PlanTask
 		if err := json.Unmarshal(row.Tasks, &tasks); err != nil || len(tasks) != 1 || tasks[0].Role != "worker" || tasks[0].Title != "Fix example" || tasks[0].UserRequested {
 			t.Fatalf("persisted task plan: %s (%v)", row.Tasks, err)
+		}
+		b := tasks[0].Brief
+		if b == nil || b.Reason != "The sample failed to build" || b.Goal != "Make the example runnable" ||
+			!slices.Equal(b.Criteria, []string{"example builds"}) || b.Request != nil || b.Result != nil {
+			t.Fatalf("compact dispatch lost its brief or invented an owner request or result: %+v", b)
 		}
 	default:
 		t.Fatal("no task plan was persisted")

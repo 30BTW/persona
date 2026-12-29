@@ -23,11 +23,12 @@ type dispatchInput struct {
 	Workspace     *string         `json:"workspace,omitempty"`
 	DoneWhen      []string        `json:"done_when,omitempty"`
 	Goal          string          `json:"goal,omitempty"`
+	StartedWhy    string          `json:"started_why,omitempty"`
 	UserRequested *bool           `json:"user_requested"`
 }
 
 var compactFields = map[string][]string{
-	DispatchTool:        {"title", "prompt", "todo_id", "direction_id", "machine", "cwd", "tier", "role_pipeline", "readonly", "workspace", "done_when", "goal", "user_requested"},
+	DispatchTool:        {"title", "prompt", "todo_id", "direction_id", "machine", "cwd", "tier", "role_pipeline", "readonly", "workspace", "done_when", "goal", "started_why", "user_requested"},
 	"agent_send":        {"machine", "session_id", "text", "effort", "resume", "resume_why", "attachments"},
 	"schedule_followup": {"at", "prompt", "title", "wake_on", "push", "delivery", "user_requested"},
 }

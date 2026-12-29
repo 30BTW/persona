@@ -39,7 +39,7 @@ func TestAssistantWriteDelegationIsEnglishSingleSource(t *testing.T) {
 				if !strings.Contains(got, guardrails) {
 					t.Error("shared instructions omit work guardrails")
 				}
-				for _, want := range []string{"Pass `todo_id` to reuse an item if offered", "`task_plan`", "`every`", "`schedule_routine`"} {
+				for _, want := range []string{"Pass `todo_id` to reuse an item if offered", "evidence, blockers and next actor on the same task", "`task_plan`", "`every`", "`schedule_routine`"} {
 					if !strings.Contains(guardrails, want) {
 						t.Errorf("with guide=%v, compact guidance lacks %q", workGuide, want)
 					}

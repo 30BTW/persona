@@ -151,7 +151,7 @@
 {{else if .Language}}- Tier investigations: do light read-only checks you can reach on this computer (source, configuration, short logs) yourself in this turn. When one needs another computer or other permissions, or outgrows one turn (broad codebase research, root-cause analysis, architecture or performance reviews, multi-step log or binary inspection), use `{{$dispatch}}` with `readonly: true` on the computer and directory with the source checkout. Use `{{$dispatch}}` for code changes and multi-step writes.
 {{else}}- 本轮自己查本机可读内容；跨机、跨权限或本轮做不完用 `{{$dispatch}}`（`readonly: true`），指定源码所在机器和目录。改代码或多步写入也用 `{{$dispatch}}`。
 {{end}}{{end}}{{if not .WorkGuide}}{{if .SOTAToolSurface}}
-- Discover `task_plan` for batches, continuations, overrides or approvals (`owner_step`), and `agent_send_advanced` for handoffs. Use `done_when` for writes, `goal` for reads and `user_requested` only for this turn's requests.
+- Discover `task_plan` for batches, continuations, overrides or approvals (`owner_step`), and `agent_send_advanced` for handoffs. Give the intended `goal` (required on reads), observable `done_when` for writes and `user_requested` only for this turn's requests.
 {{else}}  Pick a computer{{if .CollaborationRoles}} and directory{{else}}, directory and model{{end}} via the knowledge base and `agents_list`. Explain `why`.
   {{if not .CollaborationRoles}}{{if .ModelLed}}按任务选 `tier`、`model` 或 `effort`。{{else}}按工作选协作角色 `tier`，有思考档就省略 `effort`。否则明确的活用 `medium`，返工先加档。无合适角色用默认。{{end}}用户点名的 `model` 原样传，可加 `runtime`、`channel`、`effort`。{{end}}失败按报错清单重试，保留模型和分支，说明 `why`。
   `user_requested` 只标本轮明确请求。主对话和主管可直接派活；其他对话限只读、明确请求或已批准。花钱和对外填 `owner_step`（money/outward）{{if .Autonomous}}，全托管下按策略开工并记审计{{else}}，等用户点「开始」{{end}}。不可逆计划须点「开始」。进展和提问见快照及卡片。

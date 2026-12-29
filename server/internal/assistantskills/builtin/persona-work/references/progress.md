@@ -1,6 +1,8 @@
 # Progress and follow-up
 
-Use recorded evidence and link the task when reporting progress. Send new instructions to the existing Agent with `agent_send`.
+On a material change, update the same task. Link what changed and distinguish reported progress from verified results.
+If blocked, name what is missing, who acts next and what will unblock it. Use `task_review` for the appropriate verdict;
+reserve `task_scope` for authorized scope changes. Send new instructions to the existing Agent with `agent_send`.
 
 - `task_scope(todo_id, change, why, title?, done_when?, expect_minutes?, work_mode?, completion_mode?, inbox_item?)` — record an authorized change with the full criteria in `done_when` if they change.
 - `task_retry(todo_id, reason, launcher?, model?)` — retry after resolving a failed start. `model` requires `launcher`. Main can retry any task. Other conversations can retry their supervised tasks.

@@ -24,7 +24,7 @@ func TestDispatchPlanTranslatesOneWorker(t *testing.T) {
 		{"existing to-do and direction", `,"todo_id":"todo_example","direction_id":"dir_example"`, `"scratch"`, `"todo_example"`, `"dir_example"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			name, raw, err := AdaptSOTACall(DispatchTool, json.RawMessage(`{"title":"Inspect","prompt":"Inspect material","readonly":false,"user_requested":false,"tier":"coding","machine":"local","done_when":["Record results"],"goal":"Explain behavior"`+tc.extra+`}`))
+			name, raw, err := AdaptSOTACall(DispatchTool, json.RawMessage(`{"title":"Inspect","prompt":"Inspect material","readonly":false,"user_requested":false,"tier":"coding","machine":"local","done_when":["Record results"],"goal":"Explain behavior","started_why":"An earlier review found a gap"`+tc.extra+`}`))
 			if err != nil || name != "task_plan" {
 				t.Fatalf("dispatch alias: %q, %v", name, err)
 			}
@@ -35,7 +35,8 @@ func TestDispatchPlanTranslatesOneWorker(t *testing.T) {
 			for field, want := range map[string]string{
 				"role": `"worker"`, "readonly": `false`, "user_requested": `false`, "workspace": tc.workspace,
 				"tier": `"coding"`, "machine": `"local"`, "done_when": `["Record results"]`, "goal": `"Explain behavior"`,
-				"todo_id": tc.todoID, "direction_id": tc.directionID,
+				"started_why": `"An earlier review found a gap"`,
+				"todo_id":     tc.todoID, "direction_id": tc.directionID,
 			} {
 				if got := string(plan.Tasks[0][field]); got != want {
 					t.Errorf("%s got %q, want %q", field, got, want)
