@@ -22,9 +22,21 @@ import (
 type service struct {
 	port   modapi.PersonalTodoPort
 	source personalTodoSource
+	rev    personalTodoListRevision
+	etags  *listETagState
 	logf   func(string, ...any)
 	// now is the clock the list's due buckets read; nil is the machine's.
 	now func() time.Time
+}
+
+func (s service) listRevision(ctx context.Context) (string, bool) {
+	if s.rev != nil {
+		return s.rev.ListRevision(ctx)
+	}
+	if rev, ok := s.port.(personalTodoListRevision); ok {
+		return rev.ListRevision(ctx)
+	}
+	return "", false
 }
 
 // personalTodoSource is the optional idempotent source command the same ledger implements. It stays a module-local
@@ -93,18 +105,57 @@ func (s service) writeRoute(next http.HandlerFunc) http.HandlerFunc {
 
 func (s service) list(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	scope := "full"
 	// Only a valid extension role (readRoute already scope-checked it) gets the HideFromExtensions scope.
 	if role, _, valid := assistantwire.SingleRoleHeader(r); valid && role == "extension" {
+		scope = "extension"
 		ctx = modapi.WithPersonalTodoExtensionScope(ctx)
 	}
+	now := s.clock()
+	loc := s.port.Location(r.Context())
+	dayBucket := listDayBucket(now, loc)
+
+	portRev, hasRev := s.listRevision(ctx)
+	writeRev := s.etags.writeRev()
+	var baseKey string
+	if hasRev && portRev != "" {
+		baseKey = listBaseKey(scope, portRev, writeRev, dayBucket)
+		if tag, ok := s.etags.match(scope, baseKey, now); ok &&
+			assistantwire.WeakETagMatches(r.Header.Values("If-None-Match"), tag) {
+			writeNotModified(w, tag)
+			return
+		}
+	}
+
 	result, err := s.listItems(ctx)
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	due := modapi.PersonalTodoDueGroups(result.Items, s.clock(), s.port.Location(r.Context()))
+	due := modapi.PersonalTodoDueGroups(result.Items, now, loc)
 	result.Due = &due
-	writeJSON(w, http.StatusOK, result)
+
+	var tag string
+	if hasRev && portRev != "" {
+		if afterRev, afterOK := s.listRevision(ctx); afterOK && afterRev == portRev && s.etags.writeRev() == writeRev {
+			tag = listRevisionETag(baseKey, due.NextBoundary)
+			s.etags.store(scope, baseKey, due.NextBoundary, tag)
+			if assistantwire.WeakETagMatches(r.Header.Values("If-None-Match"), tag) {
+				writeNotModified(w, tag)
+				return
+			}
+		}
+	}
+
+	raw, err := marshalJSON(result)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if tag == "" {
+		tag = listBodyETag(scope, dayBucket, raw)
+	}
+	writeTaggedJSON(w, r, tag, raw)
 }
 
 func (s service) listItems(ctx context.Context) (listResponse, error) {
@@ -140,7 +191,7 @@ func (s service) create(w http.ResponseWriter, r *http.Request) {
 		ctx = modapi.WithPersonalTodoExtensionScope(ctx)
 	}
 	item, err := s.port.Create(ctx, in.Title, in.Notes, in.PersonalTodoPlan)
-	s.answerItem(w, http.StatusCreated, item, err)
+	s.answerMutation(w, http.StatusCreated, item, err)
 }
 
 func (s service) fromSource(w http.ResponseWriter, r *http.Request) {
@@ -163,6 +214,7 @@ func (s service) fromSource(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.etags.bumpWrite()
 	writeJSON(w, http.StatusOK, reply)
 }
 
@@ -237,7 +289,7 @@ func (s service) edit(w http.ResponseWriter, r *http.Request) {
 		ctx = modapi.WithPersonalTodoExtensionScope(ctx)
 	}
 	item, err := s.port.Edit(ctx, itemID(r), in)
-	s.answerItem(w, http.StatusOK, item, err)
+	s.answerMutation(w, http.StatusOK, item, err)
 }
 
 func (s service) delegate(w http.ResponseWriter, r *http.Request) {
@@ -246,6 +298,7 @@ func (s service) delegate(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.etags.bumpWrite()
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -276,6 +329,7 @@ func (s service) handoff(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.etags.bumpWrite()
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -284,6 +338,7 @@ func (s service) delete(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.etags.bumpWrite()
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -296,17 +351,17 @@ func (s service) someday(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	item, err := s.port.Someday(r.Context(), itemID(r), in.Until)
-	s.answerItem(w, http.StatusOK, item, err)
+	s.answerMutation(w, http.StatusOK, item, err)
 }
 
 func (s service) clearSomeday(w http.ResponseWriter, r *http.Request) {
 	item, err := s.port.ClearSomeday(r.Context(), itemID(r))
-	s.answerItem(w, http.StatusOK, item, err)
+	s.answerMutation(w, http.StatusOK, item, err)
 }
 
 func (s service) restore(w http.ResponseWriter, r *http.Request) {
 	item, err := s.port.Restore(r.Context(), itemID(r))
-	s.answerItem(w, http.StatusOK, item, err)
+	s.answerMutation(w, http.StatusOK, item, err)
 }
 
 func (s service) importReminders(w http.ResponseWriter, r *http.Request) {
@@ -322,7 +377,15 @@ func (s service) importReminders(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	s.etags.bumpWrite()
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s service) answerMutation(w http.ResponseWriter, status int, item modapi.PersonalTodo, err error) {
+	if err == nil {
+		s.etags.bumpWrite()
+	}
+	s.answerItem(w, status, item, err)
 }
 
 func (s service) answerItem(w http.ResponseWriter, status int, item modapi.PersonalTodo, err error) {

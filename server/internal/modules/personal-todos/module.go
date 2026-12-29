@@ -26,10 +26,11 @@ func (Module) Info() modapi.Info {
 }
 
 func (Module) Register(h modapi.Host) error {
-	s := service{logf: h.Logf}
+	s := service{logf: h.Logf, etags: newListETagState()}
 	if todos := h.Todos(); todos != nil {
 		s.port = todos.Personal()
 		s.source, _ = s.port.(personalTodoSource)
+		s.rev, _ = s.port.(personalTodoListRevision)
 	}
 	const items = modapi.PersonalTodosPath + "/items"
 	fromSource := modapi.PersonalTodosPath + "/from-source"

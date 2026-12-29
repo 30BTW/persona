@@ -34,6 +34,17 @@ func (p personalTodoPort) load(ctx context.Context) error {
 	return nil
 }
 
+// ListRevision returns a cheap validator for owner-scoped personal to-do lists without hydrating rows.
+// Extension reads return ("", false) so HideFromExtensions verdicts and fail-closed store checks stay live.
+func (p personalTodoPort) ListRevision(ctx context.Context) (string, bool) {
+	if modapi.PersonalTodoExtensionScope(ctx) || !p.s.todosLoaded() {
+		return "", false
+	}
+	rev := p.s.revision.ListRevision()
+	cfg, _ := p.s.settingsLastGood(ctx)
+	return taskapp.PersonalTodoListRevision(p.s.revision.Instance(), rev.Rows(), rev.Categories(), p.s.todos.gen.Load(), p.s.viewBook.Gen(), cfg.Timezone, todoReadMetadataOf(cfg).SettingsRevision), true
+}
+
 func (p personalTodoPort) List(ctx context.Context) ([]modapi.PersonalTodo, error) {
 	if err := p.load(ctx); err != nil {
 		return nil, err
