@@ -133,15 +133,27 @@ struct PersonalAgentListView: View {
             paginationArmed = false
             if !query.isEmpty { try? await Task.sleep(for: .milliseconds(250)) }
             guard !Task.isCancelled, let api = model.api else { return }
-            await list.load(api, query: listQuery, prefs: store)
+            await list.selectQuery(api, query: listQuery, prefs: store)
         }
         .onChange(of: model.api?.config) { _, _ in Task { if let api = model.api { await list.load(api, query: listQuery, prefs: store) } } }
         .onChange(of: model.api?.group) { _, _ in Task { if let api = model.api { await list.load(api, query: listQuery, prefs: store) } } }
         .onScrollPhaseChange { _, phase in if phase != .idle { paginationArmed = true } }
         .task {
-            for await change in PersonalAgentSync.shared.changes() {
+            var prefsTask: Task<Void, Never>?
+            defer { prefsTask?.cancel() }
+            let stream = PersonalAgentSync.shared.changes()
+            if list.needsResyncOnAppear, let api = model.api {
+                await list.handle(.all, api: api, query: listQuery, prefs: store) { api in
+                    prefsTask?.cancel()
+                    prefsTask = Task { await store.load(api) }
+                }
+            }
+            for await change in stream {
                 guard !Task.isCancelled, let api = model.api else { continue }
-                await list.handle(change, api: api, query: listQuery, prefs: store)
+                await list.handle(change, api: api, query: listQuery, prefs: store) { api in
+                    prefsTask?.cancel()
+                    prefsTask = Task { await store.load(api) }
+                }
             }
         }
     }

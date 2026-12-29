@@ -71,11 +71,12 @@ import Observation
     }
 
     /// Responds to a hub `agents` event: empty events read sources and a fresh page; named-session events read only
-    /// changed rows from the last revision, refreshing sources alongside once they are a minute old.
+    /// changed rows from the last revision, refreshing sources alongside once they are a minute old. Pure
+    /// `agents.prefs` events are ignored because availability and bot counts do not depend on list preferences.
     func apply(_ change: PersonalAgentChange, api: APIClient) async {
         if change.everything {
             await performRefresh(api, includeSources: true, incremental: false)
-        } else {
+        } else if !change.sessionIDs.isEmpty {
             await performRefresh(api, includeSources: false, incremental: true)
         }
     }
@@ -315,10 +316,25 @@ import Observation
     private(set) var error: String?
     private var configuration: ServerConfig?
     private var group: String?
+    @ObservationIgnored private var connectionSeq: UInt64 = 0
     @ObservationIgnored private var sourcesReadAt: ContinuousClock.Instant?
     @ObservationIgnored private var sourcesSeq: UInt64 = 0
     @ObservationIgnored private var activeSourceReads = 0
     @ObservationIgnored private var removedSeq: UInt64 = 0
+    @ObservationIgnored private var latestRemovedInFlight = false
+    @ObservationIgnored private var removedLoaded = false
+    @ObservationIgnored private var pendingRemovedCheckIDs: Set<String> = []
+    @ObservationIgnored private var pendingHideConfirmationIDs: Set<String> = []
+    @ObservationIgnored private var pendingKnownHiddenRestoreIDs: Set<String> = []
+    @ObservationIgnored private var pendingInitialNamedIDs: Set<String> = []
+    @ObservationIgnored private var lastObservedTotal: Int?
+    @ObservationIgnored private var lastObservedRowCount: Int?
+    @ObservationIgnored private var previousWindowBoundary: PersonalAgentSession?
+    @ObservationIgnored private var pendingDeltaOutsideRows: [PersonalAgentSession] = []
+    @ObservationIgnored private var restorableOutsideIDs: Set<String> = []
+    @ObservationIgnored private var synchronizingPending = false
+    @ObservationIgnored private var outsideReloadTask: Task<Void, Never>?
+    @ObservationIgnored private var removedSyncFailed = false
     @ObservationIgnored private var metadataLoaded = false
     @ObservationIgnored private let clock: (@Sendable () -> ContinuousClock.Instant)?
     @ObservationIgnored private let waitForHints: (@MainActor () async throws -> Void)?
@@ -332,8 +348,10 @@ import Observation
     func connect(_ api: APIClient) {
         guard configuration != api.config || group != api.group else { return }
         page?.cancel()
+        connectionSeq &+= 1
         configuration = api.config
         group = api.group
+        going = []
         removed = []
         sources = []
         error = nil
@@ -341,17 +359,72 @@ import Observation
         sourcesSeq &+= 1
         activeSourceReads = 0
         removedSeq &+= 1
+        latestRemovedInFlight = false
+        removedLoaded = false
+        pendingRemovedCheckIDs = []
+        pendingHideConfirmationIDs = []
+        pendingKnownHiddenRestoreIDs = []
+        pendingInitialNamedIDs = []
+        lastObservedTotal = nil
+        lastObservedRowCount = nil
+        previousWindowBoundary = nil
+        pendingDeltaOutsideRows = []
+        restorableOutsideIDs = []
+        synchronizingPending = false
+        outsideReloadTask?.cancel()
+        outsideReloadTask = nil
+        removedSyncFailed = false
         metadataLoaded = false
         let hintWait = waitForHints ?? { try await Task.sleep(for: .milliseconds(150)) }
-        page = SessionListModel(id: { $0.id }, removalID: { $0 },
+        let listPage = SessionListModel<PersonalAgentSession>(id: { $0.id }, removalID: { $0 },
             fetch: { try await api.personalAgentListPage($0, cursor: $1, since: $2) },
             counts: { try await api.sessionListCounts($0, personal: true) },
             waitForHints: hintWait)
-        page?.changed = { PersonalAgentIndex.update($0) }
-        page?.published = { [weak self] in
-            guard let self, self.matches(api) else { return }
-            if self.page?.error == nil { self.error = nil }
+        listPage.changed = { PersonalAgentIndex.update($0) }
+        listPage.outside = { [weak self, weak listPage] rows in
+            guard let self, let listPage, self.page === listPage else { return }
+            self.pendingDeltaOutsideRows.append(contentsOf: rows)
         }
+        listPage.published = { [weak self, weak listPage] in
+            guard let self, let listPage, self.page === listPage, self.matches(api) else { return }
+            let outside = self.pendingDeltaOutsideRows
+            self.pendingDeltaOutsideRows = []
+            // Match server ordering (sessionlist/query.go): newer rankTimeMs first, then id ascending.
+            let ranksBefore: (PersonalAgentSession, PersonalAgentSession) -> Bool = { a, b in
+                a.rankTimeMs != b.rankTimeMs ? a.rankTimeMs > b.rankTimeMs : a.id < b.id
+            }
+            let currentBoundary = listPage.rows.max(by: ranksBefore)
+            if !outside.isEmpty {
+                let grew = self.lastObservedTotal.map { listPage.total > $0 } ?? false
+                let shrunk = self.lastObservedRowCount.map { listPage.rows.count < $0 } ?? false
+                // Include the pre-delta boundary (and window shrinkage) so removing a loaded row doesn't strand
+                // a concurrently restored session that now belongs in the freed window slot.
+                let boundary = [self.previousWindowBoundary, currentBoundary].compactMap { $0 }.max(by: ranksBefore)
+                let entering = outside.filter { row in
+                    grew || shrunk || !listPage.hasMore || (boundary.map { ranksBefore(row, $0) } ?? true)
+                }
+                if !entering.isEmpty {
+                    self.restorableOutsideIDs.formUnion(entering.map(\.id))
+                    // If a delta confirms an out-of-window row entering the loaded window (for example an auto-restored
+                    // hidden session whose named event arrived after initial /agents/hidden returned empty), reload page 1.
+                    if listPage.paged, !self.synchronizingPending, self.pendingInitialNamedIDs.isEmpty, self.outsideReloadTask == nil {
+                        let conn = self.connectionSeq
+                        self.outsideReloadTask = Task { [weak self] in
+                            defer { self?.outsideReloadTask = nil }
+                            guard let self, self.connectionSeq == conn, self.matches(api) else { return }
+                            let ids = self.restorableOutsideIDs
+                            self.restorableOutsideIDs = []
+                            _ = await self.reloadIfMissingFromPagedRows(ids, api: api)
+                        }
+                    }
+                }
+            }
+            self.previousWindowBoundary = currentBoundary
+            self.lastObservedRowCount = listPage.rows.count
+            self.lastObservedTotal = listPage.total
+            if listPage.error == nil { self.error = nil }
+        }
+        page = listPage
     }
 
     private func now() -> ContinuousClock.Instant { clock?() ?? .now }
@@ -365,17 +438,67 @@ import Observation
         configuration == api.config && group == api.group
     }
 
-    /// Full load (initial visit, query/connection change, empty `agents` event, reconnect): reads preferences,
+    private func stillOnConnection(_ conn: UInt64, standalone: Bool, api: APIClient) -> Bool {
+        guard connectionSeq == conn else { return false }
+        return (standalone && configuration == nil && group == nil) || matches(api)
+    }
+
+    /// True once initial metadata or a page has loaded so a returning view can resync events missed while unsubscribed.
+    var needsResyncOnAppear: Bool { metadataLoaded || page?.loaded == true }
+
+    /// Full load (initial visit, connection change, empty `agents` event, reconnect): reads preferences,
     /// source status, rows, and the removed list.
     func load(_ api: APIClient, query: SessionListQuery, prefs: PersonalAgentPrefsStore = .shared) async {
-        connect(api)
-        async let p: Void = prefs.load(api)
-        async let st: Void = readSources(api)
+        _ = await performLoad(api, query: query, prefs: prefs, reloadOnRestore: true)
+    }
+
+    /// Applies a query change on an already-loaded connection without re-reading prefs, sources, or removed;
+    /// falls back to a full `load` on first visit or hub switch.
+    func selectQuery(_ api: APIClient, query: SessionListQuery, prefs: PersonalAgentPrefsStore = .shared) async {
+        guard matches(api), metadataLoaded else {
+            await load(api, query: query, prefs: prefs)
+            return
+        }
+        if page?.query != query {
+            lastObservedTotal = nil
+            lastObservedRowCount = nil
+            previousWindowBoundary = nil
+            pendingDeltaOutsideRows = []
+            restorableOutsideIDs = []
+            outsideReloadTask?.cancel()
+            outsideReloadTask = nil
+        }
         await page?.select(query)
+        guard !Task.isCancelled, matches(api) else { return }
+        if page?.paged == true {
+            _ = await syncAndReloadIfPendingMissing(api)
+        }
+        guard !Task.isCancelled, matches(api) else { return }
+        if let failure = page?.error {
+            error = String(localized: "Can't connect to personal agents: \(failure)")
+        } else {
+            error = nil
+        }
+    }
+
+    @discardableResult
+    private func performLoad(_ api: APIClient, query: SessionListQuery, prefs: PersonalAgentPrefsStore,
+                             reloadOnRestore: Bool, schedulePrefs: ((APIClient) -> Void)? = nil) async -> Bool {
+        connect(api)
+        var reloadedRows = false
+        if let schedulePrefs { schedulePrefs(api) }
+        let awaitPrefs = schedulePrefs == nil
+        async let p: Void = awaitPrefs ? prefs.load(api) : ()
+        async let st: Void = readSources(api)
+        async let rem: Set<String> = fetchRemoved(api)
+        await page?.select(query)
+        if await syncAndReloadIfPendingMissing(api) {
+            reloadedRows = true
+        }
         await st
         guard !Task.isCancelled, matches(api) else {
-            _ = await p
-            return
+            _ = await (p, rem)
+            return reloadedRows
         }
         if let failure = page?.error {
             // Say it plainly instead of showing stale rows as if they were current (§6 step 1).
@@ -383,49 +506,195 @@ import Observation
         } else {
             error = nil
         }
-        await loadRemoved(api)
+        let restoredIDs = await rem
+        if !Task.isCancelled, matches(api), page?.paged == true {
+            if await syncAndReloadIfPendingMissing(api) {
+                reloadedRows = true
+            }
+            if reloadOnRestore, await reloadIfMissingFromPagedRows(restoredIDs, api: api) {
+                reloadedRows = true
+            }
+        }
         _ = await p
         if !Task.isCancelled, matches(api) { metadataLoaded = true }
+        return reloadedRows
+    }
+
+    private func reloadPagedWindow(_ api: APIClient) async {
+        await page?.reload()
+        _ = await syncAndReloadIfPendingMissing(api)
+    }
+
+    private func reloadIfMissingFromPagedRows(_ ids: Set<String>, api: APIClient) async -> Bool {
+        guard !ids.isEmpty, !Task.isCancelled, matches(api), page?.paged == true, page?.loaded == true else { return false }
+        let visibleIDs = Set((page?.rows ?? []).map(\.id))
+        guard !ids.subtracting(visibleIDs).isEmpty else { return false }
+        await reloadPagedWindow(api)
+        return true
+    }
+
+    private func syncAndReloadIfPendingMissing(_ api: APIClient, alreadySynchronized: Bool = false) async -> Bool {
+        var reloaded = false
+        var synced = alreadySynchronized
+        for _ in 0..<3 {
+            guard !Task.isCancelled, matches(api), page?.loaded == true else { break }
+            let knownPending = pendingKnownHiddenRestoreIDs
+            pendingKnownHiddenRestoreIDs = []
+            if !knownPending.isEmpty {
+                guard page?.paged == true else { break }
+                let visibleIDs = Set((page?.rows ?? []).map(\.id))
+                if !knownPending.subtracting(visibleIDs).isEmpty {
+                    await page?.reload()
+                    reloaded = true
+                    synced = false
+                    continue
+                }
+            }
+            let initialPending = pendingInitialNamedIDs
+            if !initialPending.isEmpty {
+                guard page?.paged == true else {
+                    pendingInitialNamedIDs = []
+                    restorableOutsideIDs = []
+                    break
+                }
+                let visibleIDs = Set((page?.rows ?? []).map(\.id))
+                let missingInitial = initialPending.subtracting(visibleIDs)
+                pendingInitialNamedIDs.subtract(initialPending)
+                if !missingInitial.isEmpty, !synced, missingInitial.isDisjoint(with: restorableOutsideIDs) {
+                    // Check a `since` delta first so unrelated off-window updates never reset a scrolled page.
+                    synchronizingPending = true
+                    await page?.synchronize()
+                    synchronizingPending = false
+                    synced = true
+                    guard !Task.isCancelled, matches(api), page?.loaded == true, page?.paged == true else { break }
+                }
+                let confirmed = restorableOutsideIDs
+                    .subtracting(Set((page?.rows ?? []).map(\.id)))
+                restorableOutsideIDs = []
+                if !confirmed.isEmpty {
+                    await page?.reload()
+                    reloaded = true
+                    synced = false
+                    continue
+                }
+            } else if !restorableOutsideIDs.isEmpty, page?.paged == true {
+                let confirmed = restorableOutsideIDs
+                    .subtracting(Set((page?.rows ?? []).map(\.id)))
+                restorableOutsideIDs = []
+                if !confirmed.isEmpty {
+                    await page?.reload()
+                    reloaded = true
+                    synced = false
+                    continue
+                }
+            }
+            break
+        }
+        return reloaded
     }
 
     /// Pull-to-refresh: reloads rows from scratch and reads preferences, source status, and removed list.
     func refresh(_ api: APIClient, query: SessionListQuery, prefs: PersonalAgentPrefsStore = .shared) async {
         connect(api)
-        await page?.reload()
+        await reloadPagedWindow(api)
         guard !Task.isCancelled, matches(api) else { return }
         await load(api, query: query, prefs: prefs)
     }
 
-    /// Handles a hub `agents` event: empty events read prefs, source status, removed list and rows; named-session
-    /// events re-read only the rows (from the last revision when paged), refreshing source status alongside once it
-    /// is a minute old.
+    /// Handles a hub `agents` / `agents.prefs` event:
+    /// - Empty `session_ids`, reconnects, or uninitialized state reload prefs, sources, rows, and removed.
+    /// - Pure `agents.prefs` events reload `GET /api/v1/agents/prefs` only.
+    /// - Named-session events re-read rows (via `since=<revision>` when paged), reload `GET /api/v1/agents/prefs`
+    ///   when coalesced with `agents.prefs`, refresh `GET /api/v1/agents` once a minute old, and refresh
+    ///   `GET /api/v1/agents/hidden` only when a named session matches `removed` / `going` or recovers from a prior
+    ///   failed hidden read (coalescing in-flight reads without wiping scrolled pages on unrelated events).
     func handle(_ change: PersonalAgentChange, api: APIClient, query: SessionListQuery,
-                prefs: PersonalAgentPrefsStore = .shared) async {
+                prefs: PersonalAgentPrefsStore = .shared,
+                schedulePrefs: ((APIClient) -> Void)? = nil) async {
+        guard change.everything || change.prefsChanged || !change.sessionIDs.isEmpty else { return }
         let reconnected = !matches(api)
         let wasLoaded = !reconnected && page?.loaded == true
         let wasLoading = !reconnected && page?.loading == true
+        let matchedKnownHidden = !reconnected && !change.sessionIDs.isEmpty
+            && (!going.isDisjoint(with: change.sessionIDs)
+                || !pendingHideConfirmationIDs.isDisjoint(with: change.sessionIDs)
+                || removed.contains { change.sessionIDs.contains($0.id) })
+        let missingFromRows = !wasLoaded ? change.sessionIDs
+            : change.sessionIDs.subtracting(Set((page?.rows ?? []).map(\.id)))
+        if !wasLoaded && wasLoading && matchedKnownHidden {
+            pendingKnownHiddenRestoreIDs.formUnion(change.sessionIDs)
+        } else if (!removedLoaded || !wasLoaded) && !missingFromRows.isEmpty && !matchedKnownHidden {
+            pendingInitialNamedIDs.formUnion(missingFromRows)
+        }
         if change.everything || reconnected || (!metadataLoaded && !wasLoaded && !wasLoading) {
-            await load(api, query: query, prefs: prefs)
+            let removedBefore = Set(removed.map(\.id)).union(pendingHideConfirmationIDs)
+            let matchedHiddenBefore = matchedKnownHidden
+            let reloadedInLoad = await performLoad(api, query: query, prefs: prefs,
+                                                   reloadOnRestore: !(wasLoaded || wasLoading),
+                                                   schedulePrefs: schedulePrefs)
             guard !Task.isCancelled, matches(api) else { return }
             if wasLoaded || wasLoading {
-                // a delta only updates rows already shown, so an empty page (a source that started answering) reads afresh
-                if page?.rows.isEmpty == true { await page?.reload() } else { page?.invalidate() }
+                let removedAfter = Set(removed.map(\.id))
+                var restoredIDs = removedBefore.subtracting(removedAfter)
+                if matchedHiddenBefore { restoredIDs.formUnion(change.sessionIDs) }
+                // A paged delta only updates rows already in the window, so an empty page or any restored hidden
+                // session still missing from page 1 reads page 1 afresh.
+                if page?.rows.isEmpty == true && !reloadedInLoad {
+                    await reloadPagedWindow(api)
+                } else if await reloadIfMissingFromPagedRows(restoredIDs, api: api) {
+                    // Reloaded page 1 to bring restored hidden row(s) back into the window.
+                } else if !reloadedInLoad {
+                    page?.invalidate()
+                }
             }
             return
         }
+        if change.sessionIDs.isEmpty {
+            if change.prefsChanged {
+                if let schedulePrefs { schedulePrefs(api) } else { await prefs.load(api) }
+            }
+            return
+        }
+        let readPrefs = change.prefsChanged
+        if readPrefs, let schedulePrefs { schedulePrefs(api) }
         let readStaleSources = activeSourceReads == 0 && sourcesAreStale(at: now())
+        let readRemovedNow: Bool
+        if latestRemovedInFlight {
+            pendingRemovedCheckIDs.formUnion(change.sessionIDs)
+            readRemovedNow = false
+        } else {
+            readRemovedNow = matchedKnownHidden || removedSyncFailed
+        }
+        let awaitPrefs = readPrefs && schedulePrefs == nil
+        async let p: Void = awaitPrefs ? prefs.load(api) : ()
         async let st: Void = readStaleSources ? readSources(api) : ()
+        async let rem: Set<String> = readRemovedNow ? fetchRemoved(api) : []
         var awaitedRowRead = false
+        var synchronizedPending = false
         if page?.loaded != true && page?.loading != true {
             await page?.select(query)
             awaitedRowRead = true
-        } else if page?.rows.isEmpty == true && page?.loaded == true {
-            await page?.reload()
+        } else if (page?.rows.isEmpty == true || (matchedKnownHidden && page?.paged == true)) && page?.loaded == true {
+            // A paged delta only updates rows already in the window, so an empty page or an auto-restored hidden
+            // session reloads page 1 to bring the returned row back into the list.
+            await reloadPagedWindow(api)
             awaitedRowRead = true
+        } else if !pendingInitialNamedIDs.isEmpty && page?.paged == true && page?.loaded == true {
+            await page?.synchronize()
+            awaitedRowRead = true
+            synchronizedPending = true
         } else {
             page?.invalidate()
         }
-        await st
+        let (_, _, restoredIDs) = await (p, st, rem)
+        if !Task.isCancelled, matches(api), page?.paged == true, page?.loaded == true {
+            if await syncAndReloadIfPendingMissing(api, alreadySynchronized: synchronizedPending) {
+                awaitedRowRead = true
+            }
+            if await reloadIfMissingFromPagedRows(restoredIDs, api: api) {
+                awaitedRowRead = true
+            }
+        }
         if awaitedRowRead, !Task.isCancelled, matches(api) {
             if let failure = page?.error {
                 error = String(localized: "Can't connect to personal agents: \(failure)")
@@ -437,10 +706,11 @@ import Observation
 
     private func readSources(_ api: APIClient) async {
         guard matches(api) else { return }
+        let conn = connectionSeq
         sourcesSeq &+= 1
         let mine = sourcesSeq
         activeSourceReads += 1
-        defer { if matches(api), activeSourceReads > 0 { activeSourceReads -= 1 } }
+        defer { if connectionSeq == conn, activeSourceReads > 0 { activeSourceReads -= 1 } }
         guard let fetched = try? await api.personalAgentSources() else { return }
         let readAt = now()
         guard !Task.isCancelled, matches(api), sourcesSeq == mine else { return }
@@ -449,50 +719,141 @@ import Observation
     }
 
     func loadRemoved(_ api: APIClient) async {
+        let restoredIDs = await fetchRemoved(api)
+        _ = await reloadIfMissingFromPagedRows(restoredIDs, api: api)
+    }
+
+    /// Reads `GET /api/v1/agents/hidden`, preserving the previous `removed` list on transient failures (clearing it
+    /// on 404/405 for hubs without the route) and coalescing bounded follow-up reads when a named event matching a
+    /// returned hidden session arrived while the request was in flight. Returns the set of previously removed IDs
+    /// that left `removed`.
+    @discardableResult
+    private func fetchRemoved(_ api: APIClient) async -> Set<String> {
         let startConfig = configuration
         let startGroup = group
-        guard (startConfig == nil && startGroup == nil) || matches(api) else { return }
-        removedSeq &+= 1
-        let mine = removedSeq
-        let fetched = (try? await api.hiddenPersonalAgents()) ?? []
-        guard !Task.isCancelled, removedSeq == mine else { return }
-        // Accept when connected to the same hub, or when called standalone before `connect(_:)` (configuration still nil).
-        guard (startConfig == nil && configuration == nil && startGroup == nil && group == nil)
-            || matches(api) else { return }
-        removed = fetched
+        let standalone = startConfig == nil && startGroup == nil
+        guard standalone || matches(api) else { return [] }
+        let conn = connectionSeq
+        var restoredIDs: Set<String> = []
+        var followUpsRemaining = 3
+        while true {
+            removedSeq &+= 1
+            let mine = removedSeq
+            latestRemovedInFlight = true
+            let result: Result<[PersonalAgentSession], Error>
+            do {
+                result = .success(try await api.hiddenPersonalAgents())
+            } catch {
+                result = .failure(error)
+            }
+            if connectionSeq == conn, removedSeq == mine {
+                latestRemovedInFlight = false
+            }
+            guard !Task.isCancelled, connectionSeq == conn, removedSeq == mine else {
+                if connectionSeq == conn, removedSeq == mine, !pendingRemovedCheckIDs.isEmpty {
+                    pendingRemovedCheckIDs = []
+                    removedSyncFailed = true
+                }
+                return restoredIDs
+            }
+            // Accept when connected to the same hub, or when called standalone before `connect(_:)` (configuration still nil).
+            guard (standalone && configuration == nil && group == nil) || matches(api) else { return restoredIDs }
+            switch result {
+            case .success(let fetched):
+                removedLoaded = true
+                let beforeIDs = Set(removed.map(\.id)).union(pendingHideConfirmationIDs)
+                pendingHideConfirmationIDs = []
+                let afterIDs = Set(fetched.map(\.id))
+                restoredIDs.formUnion(beforeIDs.subtracting(afterIDs))
+                removed = fetched
+                removedSyncFailed = false
+                let pending = pendingRemovedCheckIDs
+                pendingRemovedCheckIDs = []
+                if !pending.isDisjoint(with: afterIDs) {
+                    if followUpsRemaining > 0 {
+                        followUpsRemaining -= 1
+                        continue
+                    }
+                    removedSyncFailed = true
+                }
+                return restoredIDs
+            case .failure(let err as APIError) where err.status == 404 || err.status == 405:
+                removed = []
+                removedLoaded = true
+                removedSyncFailed = false
+                pendingRemovedCheckIDs = []
+                pendingHideConfirmationIDs = []
+                return restoredIDs
+            case .failure:
+                removedSyncFailed = true
+                pendingRemovedCheckIDs = []
+                return restoredIDs
+            }
+        }
     }
 
     /// Remove from List: the row goes at once and stays gone while the list is pulled again (the returned task); a
     /// refusal puts it back and is thrown for the caller to say. Returns once the hub took it, so Undo shows at once.
     @discardableResult
     func remove(_ s: PersonalAgentSession, api: APIClient) async throws -> Task<Void, Never> {
+        let conn = connectionSeq
+        let standalone = configuration == nil && group == nil
         going.insert(s.id)
         do {
             try await api.hidePersonalAgent(s.id)
         } catch {
-            going.remove(s.id)
+            if stillOnConnection(conn, standalone: standalone, api: api) { going.remove(s.id) }
             throw error
         }
+        if stillOnConnection(conn, standalone: standalone, api: api) {
+            pendingHideConfirmationIDs.insert(s.id)
+        }
         return Task {
-            await pull(api)
-            going.remove(s.id)
+            if stillOnConnection(conn, standalone: standalone, api: api) {
+                await pull(api, expectedConnection: conn, standalone: standalone)
+            }
+            if stillOnConnection(conn, standalone: standalone, api: api) { going.remove(s.id) }
         }
     }
 
     /// Restore (and the toast's Undo): back in the list.
     func restore(_ s: PersonalAgentSession, api: APIClient) async throws {
-        removed.removeAll { $0.id == s.id }
+        let conn = connectionSeq
+        let standalone = configuration == nil && group == nil
+        let originalIndex = removed.firstIndex { $0.id == s.id }
+        let original = originalIndex.map { removed.remove(at: $0) }
         do {
             try await api.unhidePersonalAgent(s.id)
         } catch {
-            await loadRemoved(api)
+            guard stillOnConnection(conn, standalone: standalone, api: api) else { throw error }
+            var restoredIDs = await fetchRemoved(api)
+            guard stillOnConnection(conn, standalone: standalone, api: api) else { throw error }
+            if removedSyncFailed {
+                // Without an authoritative hidden list, restore the local entry so it doesn't vanish from both lists.
+                if !removed.contains(where: { $0.id == s.id }), let original {
+                    removed.insert(original, at: min(originalIndex ?? 0, removed.count))
+                }
+            } else if !removed.contains(where: { $0.id == s.id }) {
+                restoredIDs.insert(s.id)
+            }
+            _ = await reloadIfMissingFromPagedRows(restoredIDs, api: api)
             throw error
         }
-        await pull(api)
+        guard stillOnConnection(conn, standalone: standalone, api: api) else { return }
+        await pull(api, reloadPaged: true, expectedConnection: conn, standalone: standalone)
     }
 
-    private func pull(_ api: APIClient) async {
-        if let page { if page.paged { await page.synchronize() } else { await page.reload() } }
-        await loadRemoved(api)
+    private func pull(_ api: APIClient, reloadPaged: Bool = false, expectedConnection: UInt64? = nil,
+                      standalone: Bool = false) async {
+        let conn = expectedConnection ?? connectionSeq
+        guard !Task.isCancelled, stillOnConnection(conn, standalone: standalone, api: api) else { return }
+        if let page {
+            if page.paged && !reloadPaged { await page.synchronize() } else { await reloadPagedWindow(api) }
+        }
+        guard !Task.isCancelled, stillOnConnection(conn, standalone: standalone, api: api) else { return }
+        let restoredIDs = await fetchRemoved(api)
+        guard !Task.isCancelled, stillOnConnection(conn, standalone: standalone, api: api), page?.paged == true else { return }
+        _ = await syncAndReloadIfPendingMissing(api)
+        _ = await reloadIfMissingFromPagedRows(restoredIDs, api: api)
     }
 }

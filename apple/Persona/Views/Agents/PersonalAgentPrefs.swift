@@ -177,76 +177,233 @@ nonisolated enum PersonalAgentArrange {
 final class PersonalAgentPrefsStore {
     static let shared = PersonalAgentPrefsStore()
 
+    private struct HubKey: Hashable {
+        let config: ServerConfig
+        let group: String
+        init(_ api: APIClient) { config = api.config; group = api.group }
+        var ownerKey: String { "\(config.url.absoluteString)\n\(group)" }
+    }
+
+    private static let cachedOwnerKey = "persona.personalAgentPrefs.owner"
+    private static let localPrefsByOwnerKey = "persona.personalAgentPrefs.localByOwner"
+    private static let legacyMigrationKey = "persona.personalAgentPrefs.legacyMigration"
+
     private(set) var prefs: PersonalAgentPrefs
     private let defaults: UserDefaults
     private var lastConfirmed: PersonalAgentPrefs
     private var hubBacked = true
+    private var activeHub: HubKey?
+    private var confirmedHub: HubKey?
+    private var cachedOwner: String?
+    private var hasUnownedCache = false
+    /// Preserves pre-upgrade unowned cached preferences so a legacy 404/405 hub can migrate them without
+    /// risking a full-snapshot PUT onto a modern hub.
+    private var legacyMigrationCache: PersonalAgentPrefs?
+    private var awaitingHubLoad = false
+    private var hubGeneration: UInt64 = 0
+    private var lastLoadError: String?
+    /// Persists local-only preferences across hub switches and restarts for older hubs (404/405).
+    private var localPrefsByOwner: [String: PersonalAgentPrefs] = [:]
     private var seq = 0
-    private var pendingSaves = 0
-    private var saveTask: Task<Void, Never>?
+    private var readSeq: UInt64 = 0
+    private var appliedReadSeq: UInt64 = 0
+    private var activeLoadCount = 0
+    private var pendingSavesByHub: [HubKey: Int] = [:]
+    private var saveTaskByHub: [HubKey: Task<Void, Never>] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         _ = NativeStateMigration.defaults(defaults)
-        let cached = NativeStateMigration.readPrefs(PersonalAgentPrefs.self, defaults: defaults) ?? PersonalAgentPrefs()
+        let saved = NativeStateMigration.readPrefs(PersonalAgentPrefs.self, defaults: defaults)
+        let cached = saved ?? PersonalAgentPrefs()
         prefs = cached
         lastConfirmed = cached
+        cachedOwner = defaults.string(forKey: Self.cachedOwnerKey)
+        hasUnownedCache = saved != nil && cachedOwner == nil
+        if let migrationData = defaults.data(forKey: Self.legacyMigrationKey),
+           let decoded = try? JSONDecoder().decode(PersonalAgentPrefs.self, from: migrationData) {
+            legacyMigrationCache = decoded
+        } else if hasUnownedCache, let saved {
+            legacyMigrationCache = saved
+            if let data = try? JSONEncoder().encode(saved) {
+                defaults.set(data, forKey: Self.legacyMigrationKey)
+            }
+        }
+        if let data = defaults.data(forKey: Self.localPrefsByOwnerKey),
+           let decoded = try? JSONDecoder().decode([String: PersonalAgentPrefs].self, from: data) {
+            localPrefsByOwner = decoded
+        }
     }
 
-    private func cache(_ p: PersonalAgentPrefs) {
+    private func cache(_ p: PersonalAgentPrefs, owner: HubKey? = nil) {
         prefs = p
         if let d = try? JSONEncoder().encode(p) { NativeStateMigration.writePrefs(d, defaults: defaults) }
+        if let owner {
+            let key = owner.ownerKey
+            cachedOwner = key
+            hasUnownedCache = false
+            defaults.set(key, forKey: Self.cachedOwnerKey)
+        }
+    }
+
+    private func persistLocalPrefs(_ p: PersonalAgentPrefs, for hub: HubKey) {
+        localPrefsByOwner[hub.ownerKey] = p
+        if let data = try? JSONEncoder().encode(localPrefsByOwner) {
+            defaults.set(data, forKey: Self.localPrefsByOwnerKey)
+        }
     }
 
     func load(_ api: APIClient?) async {
-        guard let api else { return }
-        let mine = seq
-        if pendingSaves > 0 {
-            await saveTask?.value // a read started during a save must not fetch the hub's older snapshot
-            guard mine == seq else { return }
+        guard let api, !Task.isCancelled else { return }
+        let hub = HubKey(api)
+        let switchingFromCache = activeHub == nil && (hasUnownedCache || (cachedOwner != nil && cachedOwner != hub.ownerKey))
+        if let previous = activeHub, previous != hub {
+            if !hubBacked { persistLocalPrefs(prefs, for: previous) }
+            hubGeneration &+= 1
+            activeHub = hub
+            confirmedHub = nil
+            awaitingHubLoad = true
+            lastLoadError = nil
+            activeLoadCount = 0
+            hubBacked = true
+            appliedReadSeq = readSeq // fence out any in-flight read from the previous hub
+            prefs = PersonalAgentPrefs()
+            lastConfirmed = PersonalAgentPrefs()
+        } else if switchingFromCache {
+            hubGeneration &+= 1
+            activeHub = hub
+            confirmedHub = nil
+            hasUnownedCache = false
+            awaitingHubLoad = true
+            lastLoadError = nil
+            activeLoadCount = 0
+            hubBacked = true
+            appliedReadSeq = readSeq
+            prefs = PersonalAgentPrefs()
+            lastConfirmed = PersonalAgentPrefs()
+        } else if activeHub == nil {
+            activeHub = hub
+            awaitingHubLoad = true
         }
+        let gen = hubGeneration
+        let mine = seq
+        activeLoadCount += 1
+        defer {
+            if hubGeneration == gen, activeLoadCount > 0 { activeLoadCount -= 1 }
+        }
+        while (pendingSavesByHub[hub] ?? 0) > 0 {
+            await saveTaskByHub[hub]?.value // wait for any in-flight save on the target hub before fetching
+            guard !Task.isCancelled, activeHub == hub, hubGeneration == gen, mine == seq else { return }
+        }
+        readSeq &+= 1
+        let readMine = readSeq
         do {
             let p = try await api.personalAgentPrefs()
-            guard mine == seq, pendingSaves == 0 else { return } // a read that began before an edit must not erase it
+            guard !Task.isCancelled, mine == seq,
+                  (pendingSavesByHub[hub] ?? 0) == 0,
+                  activeHub == hub, hubGeneration == gen,
+                  readMine > appliedReadSeq else { return } // older, cancelled, or cross-hub reads must not overwrite newer state
+            appliedReadSeq = readMine
+            confirmedHub = hub
+            awaitingHubLoad = false
+            lastLoadError = nil
             lastConfirmed = p
             hubBacked = true
-            cache(p)
+            cache(p, owner: hub)
         } catch let e as APIError where e.status == 404 || e.status == 405 {
-            guard mine == seq, pendingSaves == 0 else { return }
+            guard !Task.isCancelled, mine == seq,
+                  (pendingSavesByHub[hub] ?? 0) == 0,
+                  activeHub == hub, hubGeneration == gen,
+                  readMine == readSeq else { return }
+            appliedReadSeq = readMine
+            confirmedHub = hub
+            awaitingHubLoad = false
+            lastLoadError = nil
             hubBacked = false
-        } catch {}
+            if let local = localPrefsByOwner[hub.ownerKey] {
+                lastConfirmed = local
+                cache(local, owner: hub)
+            } else if let migrated = legacyMigrationCache {
+                legacyMigrationCache = nil
+                defaults.removeObject(forKey: Self.legacyMigrationKey)
+                persistLocalPrefs(migrated, for: hub)
+                lastConfirmed = migrated
+                cache(migrated, owner: hub)
+            }
+        } catch {
+            if !Task.isCancelled, activeHub == hub, hubGeneration == gen, !error.isCancellation {
+                lastLoadError = error.localizedDescription
+            }
+        }
     }
 
     func update(_ api: APIClient?, _ change: (inout PersonalAgentPrefs) -> Void, onFailure: @escaping (String) -> Void = { _ in }) {
+        if let api {
+            let hub = HubKey(api)
+            let wrongActiveHub = activeHub != nil && activeHub != hub
+            let unconfirmedSwitch = awaitingHubLoad || (confirmedHub != nil && confirmedHub != hub)
+            let unconfirmedCache = activeHub == nil && (hasUnownedCache || cachedOwner != nil)
+            // After targeting another hub or restarting with cached preferences, wait for the target hub's GET before
+            // accepting edits so a full-snapshot PUT never overwrites remote changes made while offline or on another device.
+            if wrongActiveHub || unconfirmedSwitch || unconfirmedCache {
+                if activeHub != hub || activeLoadCount == 0 {
+                    Task { await self.load(api) }
+                }
+                let reason = (activeHub == hub ? lastLoadError : nil) ?? String(localized: "Loading…")
+                onFailure(reason)
+                return
+            }
+            if activeHub == nil { activeHub = hub }
+        }
         var p = prefs
         change(&p)
-        cache(p)
-        guard hubBacked, let api else { return }
+        cache(p, owner: api.map(HubKey.init))
+        guard let api else { return }
+        let hub = HubKey(api)
+        guard hubBacked else {
+            persistLocalPrefs(p, for: hub)
+            return
+        }
+        let gen = hubGeneration
         seq += 1
         let mine = seq
-        pendingSaves += 1
-        let previous = saveTask
-        saveTask = Task {
+        pendingSavesByHub[hub, default: 0] += 1
+        let previous = saveTaskByHub[hub]
+        saveTaskByHub[hub] = Task {
             await previous?.value // full snapshots must reach the hub in edit order, not merely update the UI in that order
             var reload = false
             do {
                 let saved = try await api.putPersonalAgentPrefs(p)
-                lastConfirmed = saved
-                if mine == seq { cache(saved) }
+                if activeHub == hub, hubGeneration == gen {
+                    confirmedHub = hub
+                    awaitingHubLoad = false
+                    lastConfirmed = saved
+                    if mine == seq { cache(saved, owner: hub) }
+                }
             } catch let e as APIError where e.status == 404 || e.status == 405 {
-                if mine == seq { hubBacked = false }
+                if activeHub == hub, hubGeneration == gen, mine == seq {
+                    confirmedHub = hub
+                    awaitingHubLoad = false
+                    hubBacked = false
+                    persistLocalPrefs(prefs, for: hub)
+                }
             } catch {
-                if mine == seq {
-                    cache(lastConfirmed) // also clears an earlier unsaved edit; it does not depend on the recovery GET
+                if activeHub == hub, hubGeneration == gen, mine == seq {
+                    cache(lastConfirmed, owner: hub) // also clears an earlier unsaved edit; it does not depend on the recovery GET
                     if !error.isCancellation { onFailure(error.localizedDescription) }
                     reload = true
                 }
             }
-            pendingSaves -= 1
-            if reload {
+            let remaining = (pendingSavesByHub[hub] ?? 1) - 1
+            if remaining <= 0 {
+                pendingSavesByHub.removeValue(forKey: hub)
+                saveTaskByHub.removeValue(forKey: hub)
+            } else {
+                pendingSavesByHub[hub] = remaining
+            }
+            if reload, activeHub == hub, hubGeneration == gen {
                 await load(api) // no pending save here, so the read does not wait for this task itself
             }
-            if mine == seq { saveTask = nil }
         }
     }
 }

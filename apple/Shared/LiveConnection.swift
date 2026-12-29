@@ -62,6 +62,8 @@ nonisolated enum ServerEvent: Sendable {
     /// Personal agent sessions (the gateway's agent-bridge, hub/agents.go) that changed: `<source>:<sessionKey>` ids, empty
     /// for "something changed, re-pull the list".
     case agents(sessionIDs: [String])
+    /// Personal agent list preferences changed (`PUT /api/v1/agents/prefs`, hide/unhide): clients re-read `GET /api/v1/agents/prefs`.
+    case agentsPrefs
     /// The unified inbox changed (hub/inbox.go): pull it.
     case inbox
     /// The Fleet Live Activity's content changed (hub/liveactivity.go).
@@ -417,8 +419,7 @@ nonisolated enum ServerEvent: Sendable {
             return .messaging(source: source, conversations: e.conversations ?? [], settingsChanged: e.settingsChanged ?? false,
                               account: e.account?.string ?? e.account?.int.map(String.init))
         case "agents": return .agents(sessionIDs: e.sessionIDs ?? [])
-        // the list prefs changed on another device: a non-session id wakes only the lists, which re-pull the prefs
-        case "agents.prefs": return .agents(sessionIDs: ["agents.prefs"])
+        case "agents.prefs": return .agentsPrefs
         case "inbox": return .inbox
         case "todos": return .todos
         case "assistant_saved_prompts": return .savedPrompts(manager: e.manager?.string)
@@ -541,7 +542,7 @@ nonisolated extension ServerEvent {
         case .sessionsDelta(let machine, let upsert, let remove):
             return .sessionsDelta(machineID: machine, upsert: upsert.map { var s = $0; s.group = group; return s }, remove: remove)
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
-        case .sessionsList, .hello, .featuresChanged, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
+        case .sessionsList, .hello, .featuresChanged, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .agentsPrefs, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
              .webBundleRevoked, .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .assistantSidebar, .modelProfile,
              .conversationTopics, .textLookupChanged, .navigation, .uiPlacementsChanged, .readSettings: return self

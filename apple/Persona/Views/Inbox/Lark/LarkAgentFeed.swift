@@ -256,7 +256,7 @@ nonisolated enum LarkAgentFeed {
     }
 
     /// Subscribes before the first read, so a change during it is not missed.
-    func watch(_ api: APIClient?) async {
+    func watch(_ api: APIClient?, prefs: PersonalAgentPrefsStore? = nil) async {
         guard let api else {
             connection = nil
             listRevision = nil
@@ -265,10 +265,21 @@ nonisolated enum LarkAgentFeed {
             return
         }
         let changes = (sync ?? .shared).changes()
+        // Each watch owns its own prefs task so an exiting earlier watch cannot cancel a newer watch's load,
+        // and a slow `/agents/prefs` response never stalls incoming session updates in `changes`.
+        var watchPrefsTask: Task<Void, Never>?
+        func startPrefsLoad() {
+            guard let prefs else { return }
+            watchPrefsTask?.cancel()
+            watchPrefsTask = Task { await prefs.load(api) }
+        }
+        defer { watchPrefsTask?.cancel() }
+        startPrefsLoad()
         await refresh(api)
         for await change in changes {
             guard !Task.isCancelled else { return }
-            await apply(change, api: api)
+            if change.everything || change.prefsChanged { startPrefsLoad() }
+            await applySessions(change, api: api)
         }
     }
 
@@ -277,13 +288,29 @@ nonisolated enum LarkAgentFeed {
         await loadFull(api)
     }
 
-    /// Named-session events read only changes since the last revision; empty events re-read the whole list.
-    func apply(_ change: PersonalAgentChange, api: APIClient) async {
-        if change.everything || connection != PersonalAgentEntryModel.Connection(api) || listRevision == nil {
+    /// Named-session events read only changes since the last revision; empty events re-read the whole list;
+    /// pure `agents.prefs` events reload preferences without touching `/agents/sessions`.
+    func apply(_ change: PersonalAgentChange, api: APIClient, prefs: PersonalAgentPrefsStore? = nil) async {
+        async let p: Void = loadPrefsIfNeeded(api, prefs: prefs, needed: change.everything || change.prefsChanged)
+        await applySessions(change, api: api)
+        await p
+    }
+
+    private func applySessions(_ change: PersonalAgentChange, api: APIClient) async {
+        if change.everything {
             await loadFull(api)
-        } else {
-            await loadDelta(api)
+        } else if !change.sessionIDs.isEmpty {
+            if connection != PersonalAgentEntryModel.Connection(api) || listRevision == nil {
+                await loadFull(api)
+            } else {
+                await loadDelta(api)
+            }
         }
+    }
+
+    private func loadPrefsIfNeeded(_ api: APIClient, prefs: PersonalAgentPrefsStore?, needed: Bool) async {
+        guard needed, let prefs else { return }
+        await prefs.load(api)
     }
 
     private func loadFull(_ api: APIClient) async {

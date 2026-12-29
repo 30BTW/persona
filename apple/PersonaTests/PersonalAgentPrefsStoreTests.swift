@@ -296,4 +296,574 @@ private func personalAgentPrefsFixture(stored: PersonalAgentPrefs = PersonalAgen
         #expect(f.store.prefs.pins == ["local"])
         f.events.finish()
     }
+
+    @Test func aSlowerEarlierReadDoesNotOverwriteANewerRead() async throws {
+        let hub = FakeHub()
+        var releaseFirst: CheckedContinuation<Void, Never>?
+        var firstStarted = false
+        var calls = 0
+        hub.onAsync("GET", "/api/v1/agents/prefs") { _ in
+            calls += 1
+            if calls == 1 {
+                firstStarted = true
+                await withCheckedContinuation { cont in releaseFirst = cont }
+                return Data(#"{"pins":["stale"],"view":{},"sections":[],"assign":{}}"#.utf8)
+            }
+            return Data(#"{"pins":["fresh"],"view":{},"sections":[],"assign":{}}"#.utf8)
+        }
+        let name = "com.example.persona.prefs-order." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = PersonalAgentPrefsStore(defaults: defaults)
+
+        let slow = Task { await store.load(hub.client) }
+        try await waitForRefreshTest { firstStarted }
+        await store.load(hub.client)
+        #expect(store.prefs.pins == ["fresh"])
+
+        releaseFirst?.resume()
+        await slow.value
+        #expect(store.prefs.pins == ["fresh"], "an older in-flight GET must not overwrite a newer GET")
+    }
+
+    @Test func switchingHubAndCancellingReadDropStaleResponses() async throws {
+        let hubA = FakeHub(url: "https://hub-a.invalid")
+        let hubB = FakeHub(url: "https://hub-b.invalid")
+        var releaseA: CheckedContinuation<Void, Never>?
+        var aStarted = false
+        hubA.onAsync("GET", "/api/v1/agents/prefs") { _ in
+            aStarted = true
+            await withCheckedContinuation { cont in releaseA = cont }
+            return Data(#"{"pins":["hubA"],"view":{},"sections":[],"assign":{}}"#.utf8)
+        }
+        hubB.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubB"],"view":{},"sections":[],"assign":{}}"#)
+
+        let name = "com.example.persona.prefs-hub." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = PersonalAgentPrefsStore(defaults: defaults)
+
+        let loadA = Task { await store.load(hubA.client) }
+        try await waitForRefreshTest { aStarted }
+        await store.load(hubB.client)
+        #expect(store.prefs.pins == ["hubB"])
+
+        releaseA?.resume()
+        await loadA.value
+        #expect(store.prefs.pins == ["hubB"], "a late response from hub A must not overwrite hub B")
+
+        // A cancelled read must not overwrite prefs when its transport finishes.
+        var releaseCancelled: CheckedContinuation<Void, Never>?
+        var cancelledStarted = false
+        hubB.onAsync("GET", "/api/v1/agents/prefs") { _ in
+            cancelledStarted = true
+            await withCheckedContinuation { cont in releaseCancelled = cont }
+            return Data(#"{"pins":["cancelled"],"view":{},"sections":[],"assign":{}}"#.utf8)
+        }
+        let cancelled = Task { await store.load(hubB.client) }
+        try await waitForRefreshTest { cancelledStarted }
+        cancelled.cancel()
+        releaseCancelled?.resume()
+        await cancelled.value
+        #expect(store.prefs.pins == ["hubB"])
+    }
+
+    @Test func editAfterHubSwitchBeforeTargetLoadsDoesNotOverwriteTargetHub() async throws {
+        let hubA = FakeHub(url: "https://hub-a-switch.invalid")
+        let hubB = FakeHub(url: "https://hub-b-switch.invalid")
+        var releaseB: CheckedContinuation<Void, Never>?
+        var bStarted = false
+        var bPutCount = 0
+
+        hubA.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubA"],"view":{},"sections":[],"assign":{}}"#)
+        hubB.onAsync("GET", "/api/v1/agents/prefs") { _ in
+            bStarted = true
+            await withCheckedContinuation { cont in releaseB = cont }
+            return Data(#"{"pins":["hubB"],"view":{},"sections":[],"assign":{}}"#.utf8)
+        }
+        hubB.on("PUT", "/api/v1/agents/prefs") { req in
+            bPutCount += 1
+            return req.body ?? Data(#"{"pins":[],"view":{},"sections":[],"assign":{}}"#.utf8)
+        }
+
+        let name = "com.example.persona.prefs-switch-guard." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = PersonalAgentPrefsStore(defaults: defaults)
+
+        await store.load(hubA.client)
+        #expect(store.prefs.pins == ["hubA"])
+
+        // Switch to Hub B while its initial GET is still in flight: editing on Hub B must NOT PUT Hub A's snapshot
+        // to Hub B and must NOT invalidate Hub B's in-flight GET.
+        let loadB = Task { await store.load(hubB.client) }
+        try await waitForRefreshTest { bStarted }
+        #expect(store.prefs.pins.isEmpty)
+        store.update(hubB.client, { $0.togglePin("from-lark") })
+        #expect(bPutCount == 0)
+
+        releaseB?.resume()
+        await loadB.value
+        #expect(bPutCount == 0)
+        #expect(store.prefs.pins == ["hubB"], "Hub B's delayed initial GET must still apply after blocked pre-load edit")
+
+        // Switch to a third hub whose initial GET fails: editing must still not PUT Hub B's snapshot to Hub C.
+        let hubC = FakeHub(url: "https://hub-c-switch.invalid")
+        var cPutCount = 0
+        hubC.on("GET", "/api/v1/agents/prefs") { _ in throw APIError(status: 502, message: "offline") }
+        hubC.on("PUT", "/api/v1/agents/prefs") { req in
+            cPutCount += 1
+            return req.body ?? Data(#"{"pins":[],"view":{},"sections":[],"assign":{}}"#.utf8)
+        }
+        await store.load(hubC.client)
+        store.update(hubC.client, { $0.togglePin("should-not-write") })
+        #expect(cPutCount == 0)
+        #expect(store.prefs.pins.isEmpty)
+
+        // Rapid A -> B -> A switch: returning to Hub A while Hub A's fresh GET is still in flight (or failed)
+        // must NOT PUT empty prefs back onto Hub A or invalidate Hub A's reload.
+        var aPutCount = 0
+        var releaseA2: CheckedContinuation<Void, Never>?
+        var a2Started = false
+        var failA = false
+        hubA.onAsync("GET", "/api/v1/agents/prefs") { _ in
+            a2Started = true
+            if failA { throw APIError(status: 502, message: "offline") }
+            await withCheckedContinuation { cont in releaseA2 = cont }
+            return Data(#"{"pins":["hubA"],"view":{},"sections":[],"assign":{}}"#.utf8)
+        }
+        hubA.on("PUT", "/api/v1/agents/prefs") { req in
+            aPutCount += 1
+            return req.body ?? Data(#"{"pins":[],"view":{},"sections":[],"assign":{}}"#.utf8)
+        }
+
+        let reloadA = Task { await store.load(hubA.client) }
+        try await waitForRefreshTest { a2Started }
+        #expect(store.prefs.pins.isEmpty)
+        store.update(hubA.client, { $0.togglePin("premature-on-return") })
+        #expect(aPutCount == 0)
+
+        releaseA2?.resume()
+        await reloadA.value
+        #expect(aPutCount == 0)
+        #expect(store.prefs.pins == ["hubA"], "returning to Hub A must wait for its reload before accepting edits")
+
+        // A -> C (failed) -> A (failed): edit on A must still be blocked while A's reload failed.
+        await store.load(hubC.client)
+        failA = true
+        await store.load(hubA.client)
+        store.update(hubA.client, { $0.togglePin("premature-after-failure") })
+        #expect(aPutCount == 0)
+        #expect(store.prefs.pins.isEmpty)
+    }
+
+    @Test func roundTripHubSwitchWaitsForInFlightPutBeforeReloadingOriginalHub() async throws {
+        let hubA = FakeHub(url: "https://hub-a-put.invalid")
+        let hubB = FakeHub(url: "https://hub-b-put.invalid")
+        var storedA = PersonalAgentPrefs()
+        var releaseFirstPut: CheckedContinuation<Void, Never>?
+        var firstPutStarted = false
+        var putCount = 0
+
+        hubA.on("GET", "/api/v1/agents/prefs") { _ in
+            try JSONEncoder().encode(storedA)
+        }
+        hubA.onAsync("PUT", "/api/v1/agents/prefs") { req in
+            putCount += 1
+            let incoming = try JSONDecoder().decode(PersonalAgentPrefs.self, from: req.body ?? Data())
+            if putCount == 1 {
+                firstPutStarted = true
+                await withCheckedContinuation { cont in releaseFirstPut = cont }
+            }
+            storedA = incoming
+            return try JSONEncoder().encode(storedA)
+        }
+        hubB.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubB"],"view":{},"sections":[],"assign":{}}"#)
+
+        let name = "com.example.persona.prefs-put-roundtrip." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = PersonalAgentPrefsStore(defaults: defaults)
+
+        await store.load(hubA.client)
+        store.update(hubA.client, { $0.togglePin("X") })
+        try await waitForRefreshTest { firstPutStarted }
+
+        // Switch to Hub B (loads immediately without waiting for Hub A's in-flight PUT), then switch back to Hub A.
+        await store.load(hubB.client)
+        #expect(store.prefs.pins == ["hubB"])
+
+        let reloadA = Task { await store.load(hubA.client) }
+        // Give reloadA a turn to await Hub A's in-flight PUT before releasing it.
+        await Task.yield()
+        releaseFirstPut?.resume()
+        await reloadA.value
+        #expect(store.prefs.pins == ["X"])
+
+        // Subsequent edit on Hub A must include X rather than overwriting it.
+        store.update(hubA.client, { $0.togglePin("Y") })
+        try await waitForRefreshTest { putCount == 2 }
+        #expect(Set(storedA.pins) == ["X", "Y"])
+    }
+
+    @Test func editForOtherHubBeforeInitialLoadConfirmsDoesNotWriteToOtherHub() async throws {
+        let hubA = FakeHub(url: "https://hub-a-unconfirmed.invalid")
+        let hubB = FakeHub(url: "https://hub-b-unconfirmed.invalid")
+        var bPutCount = 0
+
+        hubA.on("GET", "/api/v1/agents/prefs") { _ in throw APIError(status: 502, message: "offline") }
+        hubB.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubB"],"view":{},"sections":[],"assign":{}}"#)
+        hubB.on("PUT", "/api/v1/agents/prefs") { req in
+            bPutCount += 1
+            return req.body ?? Data()
+        }
+
+        let name = "com.example.persona.prefs-unconfirmed-other." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        var cached = PersonalAgentPrefs()
+        cached.pins = ["stale-cache"]
+        if let data = try? JSONEncoder().encode(cached) {
+            NativeStateMigration.writePrefs(data, defaults: defaults)
+        }
+        let store = PersonalAgentPrefsStore(defaults: defaults)
+
+        // First load on Hub A fails (activeHub == A, confirmedHub == nil), then direct edit targets Hub B.
+        await store.load(hubA.client)
+        store.update(hubB.client, { $0.togglePin("from-other") })
+        try await waitForRefreshTest { store.prefs.pins == ["hubB"] }
+        #expect(bPutCount == 0, "must not PUT cached/Hub A prefs onto Hub B before Hub B loads")
+    }
+
+    @Test func legacyHubLocalPreferencesSurviveHubSwitchRoundTrip() async throws {
+        let legacyHubA = FakeHub(url: "https://legacy-hub-a.invalid")
+        let modernHubB = FakeHub(url: "https://modern-hub-b.invalid")
+
+        legacyHubA.on("GET", "/api/v1/agents/prefs") { _ in throw APIError(status: 404, message: "not found") }
+        legacyHubA.on("PUT", "/api/v1/agents/prefs") { _ in throw APIError(status: 404, message: "not found") }
+        modernHubB.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubB"],"view":{},"sections":[],"assign":{}}"#)
+
+        let name = "com.example.persona.prefs-legacy-roundtrip." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = PersonalAgentPrefsStore(defaults: defaults)
+
+        await store.load(legacyHubA.client)
+        store.update(legacyHubA.client, {
+            $0.togglePin("local-a")
+            $0.view.sort = AgentSortBy.name.rawValue
+        })
+        #expect(store.prefs.pins == ["local-a"])
+        #expect(store.prefs.view.sortBy == .name)
+
+        // Switch to modern Hub B, then return to legacy Hub A: A's local prefs must be restored.
+        await store.load(modernHubB.client)
+        #expect(store.prefs.pins == ["hubB"])
+
+        await store.load(legacyHubA.client)
+        #expect(store.prefs.pins == ["local-a"])
+        #expect(store.prefs.view.sortBy == .name)
+    }
+
+    @Test func editAfterFailedHubSwitchLoadReportsFailureRetriesLoadAndRecovers() async throws {
+        let hubA = FakeHub(url: "https://hub-a-recover.invalid")
+        let hubB = FakeHub(url: "https://hub-b-recover.invalid")
+        var failB = true
+        var storedB = PersonalAgentPrefs()
+        storedB.pins = ["existing-b"]
+        var bPutCount = 0
+
+        hubA.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubA"],"view":{},"sections":[],"assign":{}}"#)
+        hubB.on("GET", "/api/v1/agents/prefs") { _ in
+            if failB { throw APIError(status: 502, message: "offline") }
+            return try JSONEncoder().encode(storedB)
+        }
+        hubB.on("PUT", "/api/v1/agents/prefs") { req in
+            bPutCount += 1
+            storedB = try JSONDecoder().decode(PersonalAgentPrefs.self, from: req.body ?? Data())
+            return try JSONEncoder().encode(storedB)
+        }
+
+        let name = "com.example.persona.prefs-recover-switch." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = PersonalAgentPrefsStore(defaults: defaults)
+
+        await store.load(hubA.client)
+        #expect(store.prefs.pins == ["hubA"])
+
+        // Switch to Hub B while Hub B is returning 502.
+        await store.load(hubB.client)
+        #expect(store.prefs.pins.isEmpty)
+
+        // Hub B recovers, then user tries to edit: edit must NOT PUT empty snapshot, must report failure,
+        // AND must trigger a recovery GET so Hub B's prefs load and subsequent edits succeed.
+        failB = false
+        var reported = ""
+        store.update(hubB.client, { $0.togglePin("new-b") }, onFailure: { reported = $0 })
+        #expect(!reported.isEmpty)
+        #expect(bPutCount == 0)
+
+        try await waitForRefreshTest { store.prefs.pins == ["existing-b"] }
+
+        // Now that Hub B is confirmed, user's retry edit saves both existing-b and new-b.
+        store.update(hubB.client, { $0.togglePin("new-b") })
+        try await waitForRefreshTest { bPutCount == 1 }
+        #expect(Set(storedB.pins) == ["existing-b", "new-b"])
+    }
+
+    @Test func restartWithPreviousHubCacheDoesNotOverwriteNewHubBeforeTargetLoads() async throws {
+        let hubA = FakeHub(url: "https://hub-a-restart.invalid")
+        let hubB = FakeHub(url: "https://hub-b-restart.invalid")
+        var storedB = PersonalAgentPrefs()
+        storedB.pins = ["hubB-server"]
+        var failB = true
+        var bPutCount = 0
+
+        hubA.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubA-cached"],"view":{},"sections":[],"assign":{}}"#)
+        hubB.on("GET", "/api/v1/agents/prefs") { _ in
+            if failB { throw APIError(status: 502, message: "offline") }
+            return try JSONEncoder().encode(storedB)
+        }
+        hubB.on("PUT", "/api/v1/agents/prefs") { req in
+            bPutCount += 1
+            storedB = try JSONDecoder().decode(PersonalAgentPrefs.self, from: req.body ?? Data())
+            return try JSONEncoder().encode(storedB)
+        }
+
+        let name = "com.example.persona.prefs-restart." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        // Session 1 loads Hub A and caches Hub A's prefs + owner in UserDefaults.
+        let beforeRestart = PersonalAgentPrefsStore(defaults: defaults)
+        await beforeRestart.load(hubA.client)
+        #expect(beforeRestart.prefs.pins == ["hubA-cached"])
+
+        // Session 2 (after restart) connects first to Hub B whose initial GET fails: editing on Hub B must NOT
+        // write Hub A's cached prefs onto Hub B.
+        let afterRestart = PersonalAgentPrefsStore(defaults: defaults)
+        await afterRestart.load(hubB.client)
+        #expect(afterRestart.prefs.pins.isEmpty)
+
+        var reported = ""
+        afterRestart.update(hubB.client, { $0.togglePin("new-on-b") }, onFailure: { reported = $0 })
+        #expect(!reported.isEmpty)
+        #expect(bPutCount == 0)
+
+        // Once Hub B recovers, editing triggers recovery GET and loads Hub B's authoritative prefs without clobbering.
+        failB = false
+        afterRestart.update(hubB.client, { $0.togglePin("new-on-b") })
+        try await waitForRefreshTest { afterRestart.prefs.pins == ["hubB-server"] }
+        #expect(bPutCount == 0)
+    }
+
+    @Test func staleGenerationReadDoesNotBlockRecoveryAfterReturningToOriginalHub() async throws {
+        let hubA = FakeHub(url: "https://hub-a-stale-gen.invalid")
+        let hubB = FakeHub(url: "https://hub-b-stale-gen.invalid")
+        var releaseFirstA: CheckedContinuation<Void, Never>?
+        var firstAStarted = false
+        var aGetCalls = 0
+        var failSecondA = true
+
+        hubA.onAsync("GET", "/api/v1/agents/prefs") { _ in
+            aGetCalls += 1
+            if aGetCalls == 1 {
+                firstAStarted = true
+                await withCheckedContinuation { cont in releaseFirstA = cont }
+                return Data(#"{"pins":["stale-gen-a"],"view":{},"sections":[],"assign":{}}"#.utf8)
+            }
+            if aGetCalls == 2 && failSecondA {
+                throw APIError(status: 502, message: "offline")
+            }
+            return Data(#"{"pins":["recovered-a"],"view":{},"sections":[],"assign":{}}"#.utf8)
+        }
+        hubB.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubB"],"view":{},"sections":[],"assign":{}}"#)
+
+        let name = "com.example.persona.prefs-stale-gen-recover." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = PersonalAgentPrefsStore(defaults: defaults)
+
+        // Start a slow read on Hub A (gen 0), switch to Hub B (gen 1), switch back to Hub A (gen 2) whose read fails.
+        let slowA = Task { await store.load(hubA.client) }
+        try await waitForRefreshTest { firstAStarted }
+
+        await store.load(hubB.client)
+        #expect(store.prefs.pins == ["hubB"])
+
+        await store.load(hubA.client)
+        #expect(store.prefs.pins.isEmpty)
+
+        // While slowA (gen 0) is STILL in flight, an edit on Hub A (gen 2) must still start recovery GET #3.
+        failSecondA = false
+        store.update(hubA.client, { $0.togglePin("retry") })
+        try await waitForRefreshTest { store.prefs.pins == ["recovered-a"] }
+        #expect(aGetCalls == 3)
+
+        releaseFirstA?.resume()
+        await slowA.value
+        #expect(store.prefs.pins == ["recovered-a"])
+    }
+
+    @Test func legacyHubMigratesPreUpgradeUnownedCacheAndPersistsAcrossRestart() async throws {
+        let legacyHubA = FakeHub(url: "https://legacy-upgrade-a.invalid")
+        let modernHubB = FakeHub(url: "https://modern-upgrade-b.invalid")
+        legacyHubA.on("GET", "/api/v1/agents/prefs") { _ in throw APIError(status: 404, message: "not found") }
+        legacyHubA.on("PUT", "/api/v1/agents/prefs") { _ in throw APIError(status: 404, message: "not found") }
+        modernHubB.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubB"],"view":{},"sections":[],"assign":{}}"#)
+
+        let name = "com.example.persona.prefs-legacy-upgrade." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        // Simulate pre-upgrade disk cache with no stored owner key.
+        var preUpgrade = PersonalAgentPrefs()
+        preUpgrade.pins = ["pre-upgrade-pin"]
+        preUpgrade.view.sort = AgentSortBy.name.rawValue
+        if let data = try? JSONEncoder().encode(preUpgrade) {
+            NativeStateMigration.writePrefs(data, defaults: defaults)
+        }
+
+        // After upgrade, connecting to legacy 404 hub A migrates and preserves pre-upgrade local prefs.
+        let store1 = PersonalAgentPrefsStore(defaults: defaults)
+        await store1.load(legacyHubA.client)
+        #expect(store1.prefs.pins == ["pre-upgrade-pin"])
+        #expect(store1.prefs.view.sortBy == .name)
+
+        // Switch to modern hub B, then restart the app and return to legacy hub A: local prefs survive restart.
+        await store1.load(modernHubB.client)
+        #expect(store1.prefs.pins == ["hubB"])
+
+        let store2 = PersonalAgentPrefsStore(defaults: defaults)
+        await store2.load(legacyHubA.client)
+        #expect(store2.prefs.pins == ["pre-upgrade-pin"])
+        #expect(store2.prefs.view.sortBy == .name)
+    }
+
+    @Test func freshInstallEditDuringDelayedInitialLoadDoesNotOverwriteServerPrefs() async throws {
+        let hub = FakeHub(url: "https://fresh-install-hub.invalid")
+        var releaseGet: CheckedContinuation<Void, Never>?
+        var getStarted = false
+        var putCount = 0
+
+        hub.onAsync("GET", "/api/v1/agents/prefs") { _ in
+            getStarted = true
+            await withCheckedContinuation { cont in releaseGet = cont }
+            return Data(#"{"pins":["from-other-device"],"view":{"sort":"name"},"sections":[],"assign":{}}"#.utf8)
+        }
+        hub.on("PUT", "/api/v1/agents/prefs") { req in
+            putCount += 1
+            return req.body ?? Data()
+        }
+
+        let name = "com.example.persona.prefs-fresh-install." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+        let store = PersonalAgentPrefsStore(defaults: defaults)
+
+        let initialLoad = Task { await store.load(hub.client) }
+        try await waitForRefreshTest { getStarted }
+
+        var reported = ""
+        store.update(hub.client, { $0.togglePin("premature-pin") }, onFailure: { reported = $0 })
+        #expect(!reported.isEmpty)
+        #expect(putCount == 0)
+
+        releaseGet?.resume()
+        await initialLoad.value
+        #expect(putCount == 0)
+        #expect(store.prefs.pins == ["from-other-device"])
+        #expect(store.prefs.view.sortBy == .name)
+    }
+
+    @Test func upgradeConnectingToModernHubFirstStillMigratesLegacyHubAfterRestart() async throws {
+        let modernHubB = FakeHub(url: "https://modern-first-b.invalid")
+        let legacyHubA = FakeHub(url: "https://legacy-second-a.invalid")
+        modernHubB.on("GET", "/api/v1/agents/prefs", json: #"{"pins":["hubB"],"view":{},"sections":[],"assign":{}}"#)
+        legacyHubA.on("GET", "/api/v1/agents/prefs") { _ in throw APIError(status: 404, message: "not found") }
+        legacyHubA.on("PUT", "/api/v1/agents/prefs") { _ in throw APIError(status: 404, message: "not found") }
+
+        let name = "com.example.persona.prefs-modern-first-legacy-second." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        // Pre-upgrade disk cache with no owner key.
+        var preUpgrade = PersonalAgentPrefs()
+        preUpgrade.pins = ["legacy-pin"]
+        preUpgrade.view.sort = AgentSortBy.name.rawValue
+        if let data = try? JSONEncoder().encode(preUpgrade) {
+            NativeStateMigration.writePrefs(data, defaults: defaults)
+        }
+
+        // First launch after upgrade connects to modern Hub B first.
+        let store1 = PersonalAgentPrefsStore(defaults: defaults)
+        await store1.load(modernHubB.client)
+        #expect(store1.prefs.pins == ["hubB"])
+
+        // App restarts, then connects to legacy 404 Hub A: pre-upgrade local prefs are still migrated and restored.
+        let store2 = PersonalAgentPrefsStore(defaults: defaults)
+        await store2.load(legacyHubA.client)
+        #expect(store2.prefs.pins == ["legacy-pin"])
+        #expect(store2.prefs.view.sortBy == .name)
+    }
+
+    @Test func sameHubRestartEditDuringDelayedInitialLoadDoesNotOverwriteRemoteChanges() async throws {
+        let hubA = FakeHub(url: "https://same-hub-restart.invalid")
+        var storedA = PersonalAgentPrefs()
+        storedA.pins = ["X"]
+        var releaseSecondGet: CheckedContinuation<Void, Never>?
+        var secondGetStarted = false
+        var getCalls = 0
+        var putCount = 0
+
+        hubA.onAsync("GET", "/api/v1/agents/prefs") { _ in
+            getCalls += 1
+            if getCalls == 2 {
+                secondGetStarted = true
+                await withCheckedContinuation { cont in releaseSecondGet = cont }
+            }
+            return try JSONEncoder().encode(storedA)
+        }
+        hubA.on("PUT", "/api/v1/agents/prefs") { req in
+            putCount += 1
+            storedA = try JSONDecoder().decode(PersonalAgentPrefs.self, from: req.body ?? Data())
+            return try JSONEncoder().encode(storedA)
+        }
+
+        let name = "com.example.persona.prefs-same-hub-restart." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: name)!
+        defer { defaults.removePersistentDomain(forName: name) }
+
+        // Session 1 caches [X] for Hub A.
+        let beforeRestart = PersonalAgentPrefsStore(defaults: defaults)
+        await beforeRestart.load(hubA.client)
+        #expect(beforeRestart.prefs.pins == ["X"])
+
+        // While app is closed, another device adds Y on Hub A.
+        storedA.pins = ["X", "Y"]
+
+        // Session 2 restarts on the SAME Hub A: cached [X] displays immediately, but an edit while the initial GET
+        // is still in flight must wait for server confirmation instead of PUTting [X, Z] and clobbering Y.
+        let afterRestart = PersonalAgentPrefsStore(defaults: defaults)
+        #expect(afterRestart.prefs.pins == ["X"])
+
+        let initialLoad = Task { await afterRestart.load(hubA.client) }
+        try await waitForRefreshTest { secondGetStarted }
+
+        var reported = ""
+        afterRestart.update(hubA.client, { $0.togglePin("Z") }, onFailure: { reported = $0 })
+        #expect(!reported.isEmpty)
+        #expect(putCount == 0)
+
+        releaseSecondGet?.resume()
+        await initialLoad.value
+        #expect(putCount == 0)
+        #expect(afterRestart.prefs.pins == ["X", "Y"])
+
+        // Once confirmed, editing Z saves [Z, X, Y] without losing Y.
+        afterRestart.update(hubA.client, { $0.togglePin("Z") })
+        try await waitForRefreshTest { putCount == 1 }
+        #expect(Set(storedA.pins) == ["X", "Y", "Z"])
+    }
 }

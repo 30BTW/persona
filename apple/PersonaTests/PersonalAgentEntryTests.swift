@@ -413,6 +413,40 @@ import Testing
         #expect(nonBotHub.sent("GET", "/api/v1/agents/sessions").filter { $0.query["provider"] == "bot" }.isEmpty)
     }
 
+    @Test func prefsOnlyEventDoesNotTriggerSourcesOrSessionReadsAndCoalescedStillUpdates() async throws {
+        let hub = FakeHub()
+        let sync = PersonalAgentSync()
+        let clock = TestClock()
+        let entry = PersonalAgentEntryModel(sync: sync, clock: { clock.now })
+        sources(hub)
+
+        var deltaBody = #"{"sessions":[\#(row("bridge:a")),\#(row("bridge:b"))],"remove":[],"has_more":false,"revision":"r2","total":2}"#
+        hub.on("GET", "/api/v1/agents/sessions") { req in
+            if req.query["since"] == nil {
+                return Data(#"{"sessions":[\#(self.row("bridge:a"))],"remove":[],"has_more":false,"revision":"r1","total":1}"#.utf8)
+            }
+            return Data(deltaBody.utf8)
+        }
+
+        await entry.refresh(hub.client)
+        #expect(entry.count(for: hub.client) == 1)
+        #expect(hub.sent("GET", "/api/v1/agents").count == 1)
+        #expect(hub.sent("GET", "/api/v1/agents/sessions").count == 1)
+
+        // Pure agents.prefs event (even after 60s) must trigger zero /agents and zero /agents/sessions reads.
+        clock.advance(by: .seconds(65))
+        await entry.apply(.prefs, api: hub.client)
+        #expect(hub.sent("GET", "/api/v1/agents").count == 1)
+        #expect(hub.sent("GET", "/api/v1/agents/sessions").count == 1)
+
+        // Burst-coalesced prefs + named session event still applies the incremental delta (and refreshes stale sources).
+        await entry.apply(PersonalAgentChange.prefs.merged(.from(["bridge:b"])), api: hub.client)
+        #expect(entry.count(for: hub.client) == 2)
+        #expect(hub.sent("GET", "/api/v1/agents").count == 2)
+        #expect(hub.sent("GET", "/api/v1/agents/sessions").count == 2)
+        #expect(hub.sent("GET", "/api/v1/agents/sessions").last?.query["since"] == "r1")
+    }
+
     private func wait(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(3))
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }

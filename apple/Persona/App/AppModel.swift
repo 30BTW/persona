@@ -6222,6 +6222,8 @@ final class AppModel {
             larkChanged(conversations, settingsChanged: settingsChanged, account: account.flatMap { Int($0) }, source: source, isHub: isHub, group: group)
         case .agents(let ids):
             if isHub { PersonalAgentSync.shared.received(ids) }
+        case .agentsPrefs:
+            if isHub { PersonalAgentSync.shared.receivedPrefs() }
         case .inbox:
             if isHub { InboxStore.shared.pushed() }
         case .todos:
@@ -6600,6 +6602,7 @@ final class AppModel {
         case .lark: "lark"
         case .messaging: "messaging"
         case .agents: "agents"
+        case .agentsPrefs: "agents.prefs"
         case .inbox: "inbox"
         case .todos: "todos"
         case .savedPrompts: "assistant_saved_prompts"
