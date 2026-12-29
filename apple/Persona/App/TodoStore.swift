@@ -1627,9 +1627,11 @@ final class TodoStore {
                            change: APIClient.TodoPlanChange(due: effective), api: api)
     }
 
-    /// Map an all-day day key onto the last second of that day, the moment a strict Core Task can store. The day's
-    /// end is the next day's midnight minus one second on the user's calendar, so a DST day still yields its local
-    /// 23:59:59. Other domains and moment edits pass through unchanged.
+    /// Map an all-day day key onto the last second of that day, the moment a strict Core Task can store. Take the next
+    /// day's real start with `startOfDay` and subtract one second: on a zone where local midnight does not exist
+    /// (`Asia/Beirut`, `America/Havana` on their spring-forward days), a key parsed at the skipped midnight and day
+    /// arithmetic can land at 01:00, making the old result the next day's 00:59:59. Other domains and moment edits
+    /// pass through unchanged.
     nonisolated static func taskSafeDue(_ due: APIClient.TodoPlanChange.Due, todo: TodoItem?,
                                         calendar: Calendar = .current) -> APIClient.TodoPlanChange.Due {
         guard let todo, todo.isStrictCoreTask,
@@ -1637,7 +1639,7 @@ final class TodoStore {
               let nextDay = calendar.date(byAdding: .day, value: 1, to: day) else {
             return due
         }
-        return .at(nextDay.addingTimeInterval(-1))
+        return .at(calendar.startOfDay(for: nextDay).addingTimeInterval(-1))
     }
 
     /// Files to-do `id` under a knowledge-base project (its slug, "" for none; the To-dos list's menu, #10465): drawn there

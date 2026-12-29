@@ -355,4 +355,45 @@ struct TodoTaskPlanFieldsTests {
         let nextMidnight = newYork.date(from: DateComponents(year: 2026, month: 3, day: 9))!
         #expect(nextMidnight.timeIntervalSince(at) == 1)
     }
+
+    @Test func taskSafeDueDayEndSurvivesMissingMidnightInBeirutAndHavana() {
+        // On zones whose local midnight does not exist (clocks jump 00:00 -> 01:00), parsing the day key and adding a
+        // day can land at 01:00, making the old arithmetic yield the next day's 00:59:59. Start-of-day clamping keeps
+        // the current day's 23:59:59. Asia/Beirut jumps on 2026-03-29 and America/Havana on 2026-03-08.
+        let cases: [(String, String, Int)] = [
+            ("Asia/Beirut", "2026-03-29", 29),
+            ("America/Havana", "2026-03-08", 8),
+        ]
+        for (zone, day, expectedDay) in cases {
+            var cal = Calendar(identifier: .gregorian)
+            cal.timeZone = TimeZone(identifier: zone)!
+            cal.firstWeekday = 2
+            let converted = TodoStore.taskSafeDue(.day(day), todo: strictTask(), calendar: cal)
+            guard case .at(let at) = converted else {
+                Issue.record("expected .at for \(zone) \(day)"); continue
+            }
+            let c = cal.dateComponents([.year, .month, .day, .hour, .minute, .second], from: at)
+            #expect((c.year, c.month, c.day, c.hour, c.minute, c.second)
+                    == (2026, c.month, expectedDay, 23, 59, 59),
+                    "\(zone) \(day) must end at its own 23:59:59")
+        }
+    }
+
+    @Test func taskSafeDueNuukShortDayEndsAt225959() {
+        // America/Nuuk does not skip midnight: on 2026-03-28 it jumps from 22:59:59 (-02) to 2026-03-29 00:00 (-01), so
+        // 28 March has 23 hours and ends at 22:59:59. The result must stay on the 28th and its next second is the 29th.
+        var nuuk = Calendar(identifier: .gregorian)
+        nuuk.timeZone = TimeZone(identifier: "America/Nuuk")!
+        nuuk.firstWeekday = 2
+        let converted = TodoStore.taskSafeDue(.day("2026-03-28"), todo: strictTask(), calendar: nuuk)
+        guard case .at(let at) = converted else {
+            Issue.record("expected .at for Nuuk 2026-03-28"); return
+        }
+        let c = nuuk.dateComponents([.year, .month, .day, .hour, .minute, .second], from: at)
+        #expect((c.year, c.month, c.day, c.hour, c.minute, c.second) == (2026, 3, 28, 22, 59, 59))
+        let next = nuuk.dateComponents([.year, .month, .day, .hour, .minute, .second],
+                                       from: at.addingTimeInterval(1))
+        #expect((next.year, next.month, next.day, next.hour, next.minute, next.second)
+                == (2026, 3, 29, 0, 0, 0))
+    }
 }
