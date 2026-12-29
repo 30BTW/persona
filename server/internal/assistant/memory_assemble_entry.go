@@ -5,6 +5,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/infotag"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
+	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -108,6 +109,7 @@ func (s *Service) memoryExtensionEntries(ctx context.Context, personal bool) mem
 	}
 	b, err := s.memoryExtension.MemoryExtensionEntries(ctx, personal)
 	if err != nil {
+		memrecall.RecordStandingReadFailure(ctx)
 		s.logf("memory: extension entries: %v", err)
 		return memoryExtensionBatch{}
 	}

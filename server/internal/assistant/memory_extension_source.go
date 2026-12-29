@@ -142,9 +142,6 @@ func (s *Service) assembleExtension(ctx context.Context, f assembleFor, b memory
 
 // extensionMemoryBatch is the memory extension's entries for one of the owner's own assemblies; none without a source. The callers check the receiver may see personal entries before any of them goes anywhere.
 func (s *Service) extensionMemoryBatch(ctx context.Context) memoryExtensionBatch {
-	if s.memoryExtension == nil {
-		return memoryExtensionBatch{}
-	}
 	return s.memoryExtensionEntries(ctx, true)
 }
 
@@ -240,22 +237,22 @@ func (s *Service) standingMemorySectionWith(ctx context.Context, machine, sessio
 	if !personal {
 		return memrecall.ReportStanding(ctx, "", true)
 	}
-	b := s.cachedExtensionMemoryBatch(ctx)
-	version := s.live.standing.Open(machine, session, "")
-	b.Entries = version.Select(b.Entries)
+	turn, ctx := s.live.standing.Open(machine, session, "").Begin(), memrecall.EnsureStandingTracker(ctx)
+	b := s.cachedExtensionMemoryBatch(ctx).standingOnly()
+	selected, snap := turn.Select(b.Entries)
 	f := s.assembleForConversation(ctx, session, memoryapp.RoleStanding)
-	if len(b.Entries) == 0 {
-		return memrecall.ReportStandingFromCache(ctx, "", f.Scene.StandingScopeKey(f.MemoryRole, f.MemoryLang, f.SpaceKnown, f.MemoryCheck), s.memoryExtension == nil)
+	section, entries := "", []proto.AssistantEntry(nil)
+	if b.Entries = selected; len(b.Entries) > 0 {
+		f.renderStanding = true
+		section, entries = memoryapp.StandingAll(s.assembleExtension(ctx, f, b).Entries, f.MemoryLang)
+		kbtools.ObserveStanding(s.logf, f.MemoryRole, string(f.Scene.CallerScene()), entries, section)
+		s.journalMemory(ctx, session, "", "standing", entries)
+		for _, e := range entries {
+			dedup.Add(string(e.ID), normalizeMemoryLine(e.Text))
+		}
 	}
-	f.renderStanding = true
-	a := s.assembleExtension(ctx, f, b)
-	section, entries := memoryapp.StandingAll(a.Entries, f.MemoryLang)
-	kbtools.ObserveStanding(s.logf, f.MemoryRole, string(f.Scene.CallerScene()), entries, section)
-	version.Remember(b.Entries, entries)
-	s.journalMemory(ctx, session, "", "standing", entries)
-	for _, e := range entries {
-		dedup.Add(string(e.ID), normalizeMemoryLine(e.Text))
-	}
+	confirmed := memrecall.StandingEmptyConfirmed(ctx, s.memoryExtension == nil)
+	memrecall.CommitStanding(ctx, func() { turn.RememberResult(snap, entries, confirmed) })
 	return memrecall.ReportStandingFromCache(ctx, section, f.Scene.StandingScopeKey(f.MemoryRole, f.MemoryLang, f.SpaceKnown, f.MemoryCheck), s.memoryExtension == nil)
 }
 

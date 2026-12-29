@@ -2,6 +2,7 @@ package memoryapp
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
@@ -142,17 +143,104 @@ func (p *Pins) Reset(machine, session string) {
 }
 
 type pinnedState struct {
-	fingerprint       [sha256.Size]byte
-	pinnedFingerprint [sha256.Size]byte
-	rows              []pinned
+	fingerprint [sha256.Size]byte
+	turn        uint64
+	rows        []pinned
 }
 
 // Version is a checkpointed standing pin. It stays locked while the active
 // standing set's content fingerprint is unchanged, and refreshes on the next
 // turn whenever standing entries are added, removed, revoked, or edited.
 type Version struct {
-	checkpoint string
-	state      atomic.Pointer[pinnedState]
+	checkpoint  string
+	nextTurn    atomic.Uint64
+	state       atomic.Pointer[pinnedState]
+	mu          sync.Mutex
+	appliedTurn uint64
+}
+
+// StandingTurn reserves a monotonic turn number on a Version before candidates
+// are read so a delayed earlier turn cannot overwrite a newer pin.
+type StandingTurn struct {
+	version *Version
+	turn    uint64
+	used    *atomic.Bool
+}
+
+// PinSnapshot is a one-time credential returned by StandingTurn.Select carrying
+// the normalized candidate snapshot, monotonic turn number, and any reused pin
+// observed at select time.
+type PinSnapshot struct {
+	version     *Version
+	turn        uint64
+	fingerprint [sha256.Size]byte
+	entries     []Entry
+	reused      *pinnedState
+	used        *atomic.Bool
+}
+
+// Begin reserves the next monotonic turn number before reading standing candidates.
+func (v *Version) Begin() StandingTurn {
+	if v == nil {
+		return StandingTurn{}
+	}
+	return StandingTurn{
+		version: v,
+		turn:    v.nextTurn.Add(1),
+		used:    new(atomic.Bool),
+	}
+}
+
+// Select applies a previously pinned version for this reserved turn and returns
+// the ordered entries alongside a one-time snapshot credential for Remember.
+// Calling Select more than once on the same turn returns a read-only result
+// with an empty non-writable credential.
+func (t StandingTurn) Select(entries []Entry) ([]Entry, PinSnapshot) {
+	if t.version == nil {
+		return normalizeStandingIDs(entries), PinSnapshot{}
+	}
+	if t.turn == 0 || t.turn > t.version.nextTurn.Load() || t.used == nil || !t.used.CompareAndSwap(false, true) {
+		out, _, _ := t.version.selectEntries(entries)
+		return out, PinSnapshot{}
+	}
+	return t.version.selectTurn(t.turn, entries)
+}
+
+// Remember records the delivered standing rows using this reserved turn's
+// matching one-time snapshot credential.
+func (t StandingTurn) Remember(snap PinSnapshot, selected []proto.AssistantEntry) {
+	if t.version == nil || t.turn == 0 || snap.version != t.version || snap.turn != t.turn {
+		return
+	}
+	t.version.remember(snap, selected)
+}
+
+// RememberEmpty advances the turn watermark and clears any prior pin when
+// confirmed is true and the snapshot has no standing candidates, leaving
+// cold-cache, failed, or stale-invalidation reads untouched.
+func (t StandingTurn) RememberEmpty(snap PinSnapshot, confirmed bool) {
+	if !confirmed || hasStanding(snap.entries) {
+		return
+	}
+	t.Remember(snap, nil)
+}
+
+// RememberResult commits delivered standing rows, or advances/clears the pin
+// for an empty standing result only when confirmedEmpty is true.
+func (t StandingTurn) RememberResult(snap PinSnapshot, selected []proto.AssistantEntry, confirmedEmpty bool) {
+	if len(selected) == 0 && !confirmedEmpty {
+		return
+	}
+	t.Remember(snap, selected)
+}
+
+func hasStanding(entries []Entry) bool {
+	for _, e := range entries {
+		if e.IsStanding() {
+			return true
+		}
+	}
+	return false
 }
 
 // Open reuses the current version on ordinary turns and recovery retries.
@@ -245,24 +333,51 @@ func standingCopyKey(e Entry) []byte {
 }
 
 // Select applies a previously pinned version when the active standing entries'
-// content fingerprint is unchanged. Any standing add, removal, revocation, or
-// content edit switches the open conversation to the new entries immediately.
+// content fingerprint is unchanged. Direct calls on Version are read-only and
+// never issue a writable snapshot credential; writers must reserve a turn with Begin.
 func (v *Version) Select(entries []Entry) []Entry {
+	if v == nil {
+		return normalizeStandingIDs(entries)
+	}
+	out, _, _ := v.selectEntries(entries)
+	return out
+}
+
+func (v *Version) selectTurn(turn uint64, entries []Entry) ([]Entry, PinSnapshot) {
+	out, fp, reused := v.selectEntries(entries)
+	snap := PinSnapshot{
+		version:     v,
+		turn:        turn,
+		fingerprint: fp,
+		entries:     slices.Clone(out),
+		reused:      reused,
+		used:        new(atomic.Bool),
+	}
+	return out, snap
+}
+
+func (v *Version) selectEntries(entries []Entry) ([]Entry, [sha256.Size]byte, *pinnedState) {
 	entries = normalizeStandingIDs(entries)
+	fp := standingFingerprint(entries)
 	st := v.state.Load()
-	if st == nil || standingFingerprint(entries) != st.fingerprint {
-		return entries
+	if st == nil || fp != st.fingerprint {
+		return entries, fp, nil
 	}
 	version := st.rows
 	wanted := make(map[string]int, len(version))
 	for i, p := range version {
 		wanted[p.id] = i
 	}
+	providerOrder := make(map[string]int)
 	current := make([]Entry, len(version))
 	var out []Entry
 	for _, e := range entries {
 		if !e.IsStanding() {
 			continue
+		}
+		pk := standingProviderKey(e)
+		if _, ok := providerOrder[pk]; !ok {
+			providerOrder[pk] = len(providerOrder)
 		}
 		if i, ok := wanted[e.ID()]; ok {
 			current[i] = e
@@ -270,9 +385,17 @@ func (v *Version) Select(entries []Entry) []Entry {
 			out = append(out, e)
 		}
 	}
-	// Return unpinned candidates in a stable order for the current policy to check.
-	// Budgeted rendering spends from the end, so the original pins stay last.
-	slices.SortFunc(out, compareStandingID)
+	// Preserve merge provider priority and assembly rank order (higher rank later
+	// because budgeted rendering spends from the end); ID is only a deterministic fallback.
+	slices.SortFunc(out, func(a, b Entry) int {
+		if c := cmp.Compare(providerOrder[standingProviderKey(a)], providerOrder[standingProviderKey(b)]); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.record.Rank, b.record.Rank); c != 0 {
+			return c
+		}
+		return compareStandingID(a, b)
+	})
 	for i, p := range version {
 		if e := current[i]; e.record.ID != "" && e.source == p.source && e.domain() == p.domain {
 			if p.unverified {
@@ -283,37 +406,54 @@ func (v *Version) Select(entries []Entry) []Entry {
 			out = append(out, e)
 		}
 	}
-	return out
+	return out, fp, st
 }
 
-func (version *Version) Remember(entries []Entry, selected []proto.AssistantEntry) {
+func standingProviderKey(e Entry) string {
+	if e.id != "" && strings.HasSuffix(e.id, e.record.ID) {
+		return e.id[:len(e.id)-len(e.record.ID)]
+	}
+	return e.source
+}
+
+func (version *Version) remember(snap PinSnapshot, selected []proto.AssistantEntry) {
+	if version == nil || snap.version != version || snap.turn == 0 || snap.used == nil || snap.turn > version.nextTurn.Load() {
+		return
+	}
+	if !snap.used.CompareAndSwap(false, true) {
+		return
+	}
+	version.mu.Lock()
+	defer version.mu.Unlock()
 	cur := version.state.Load()
-	if len(entries) == 0 && cur == nil {
+	if snap.turn < version.appliedTurn {
 		return
 	}
-	entries = normalizeStandingIDs(entries)
-	fp := standingFingerprint(entries)
-	if cur != nil && (cur.fingerprint == fp || cur.pinnedFingerprint == fp) {
+	if !hasStanding(snap.entries) && cur == nil {
+		version.appliedTurn = snap.turn
 		return
 	}
-	chosen := map[string]bool{}
+	if cur != nil && snap.reused == cur {
+		version.appliedTurn = snap.turn
+		return
+	}
+	chosen := make(map[string]bool, len(selected))
 	for _, e := range selected {
 		chosen[strings.TrimPrefix(string(e.ID), ExtensionEntryIDPrefix)] = true
 	}
 	var rows []pinned
-	var keptEntries []Entry
-	for _, e := range entries {
+	for _, e := range snap.entries {
 		if chosen[e.ID()] && e.IsStanding() {
 			rows = append(rows, pinned{id: e.ID(), source: e.source, text: e.record.Text, domain: e.domain(), unverified: e.record.SpeakerVerified != nil && !*e.record.SpeakerVerified})
-			keptEntries = append(keptEntries, e)
 		}
 	}
 	next := &pinnedState{
-		fingerprint:       fp,
-		pinnedFingerprint: standingFingerprint(keptEntries),
-		rows:              rows,
+		fingerprint: snap.fingerprint,
+		turn:        snap.turn,
+		rows:        rows,
 	}
-	version.state.CompareAndSwap(cur, next)
+	version.appliedTurn = snap.turn
+	version.state.Store(next)
 }
 
 func standingFingerprint(entries []Entry) [sha256.Size]byte {

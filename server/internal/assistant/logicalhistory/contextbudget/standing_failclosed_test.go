@@ -9,9 +9,12 @@ import (
 
 	"pgregory.net/rapid"
 
+	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory/contextbudget"
+	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func seedStandingSnapshot(t *testing.T, b *contextbudget.Book, machine, session, before, standing, after string) {
@@ -353,5 +356,139 @@ func TestStandInStandingFollowsLivePermission(t *testing.T) {
 			rel.closeAll()
 			synctest.Wait()
 		})
+	})
+}
+
+func TestStandInDiscardedResolverDoesNotCommitPinOrWatermark(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var b contextbudget.Book
+		var pins memoryapp.Pins
+		v := pins.Open("mac", "s-defer", "")
+
+		mkEntry := func(id, text string, rank int) memoryapp.Entry {
+			e, ok, reason := memoryapp.FromWire(wire.MemoryEntry{
+				ID: id, Status: "active", Standing: true, Domain: "work", Rank: rank, Text: text,
+			})
+			if !ok {
+				t.Fatalf("FromWire(%s): %v", id, reason)
+			}
+			return e.AtSource("ext", true, false)
+		}
+		ruleAnchor := mkEntry("rule-anchor", "Anchor rule", 10)
+		ruleHigh := mkEntry("rule-high", "High rank rule", 90)
+		twoEntries := []memoryapp.Entry{ruleAnchor, ruleHigh}
+
+		// Turn 1 pins only ruleAnchor out of [ruleAnchor(10), ruleHigh(90)] and seeds Book.last.
+		t1 := v.Begin()
+		_, snap1 := t1.Select(twoEntries)
+		t1.Remember(snap1, []proto.AssistantEntry{ruleAnchor.Assistant("English")})
+
+		oldStanding := standingBlock("Anchor rule")
+		before, after := "- Tasks: keep before", "- Rules: keep after"
+		seedStandingSnapshot(t, &b, "mac", "s-defer", before, oldStanding, after)
+
+		// Turn 2 (earlier normal turn) selects a distinct two-entry batch and pauses before Remember.
+		newAnchor := mkEntry("rule-new-a", "New anchor", 10)
+		newHigh := mkEntry("rule-new-b", "New high", 90)
+		t2NewBatch := []memoryapp.Entry{newAnchor, newHigh}
+		t2 := v.Begin()
+		_, snap2 := t2.Select(t2NewBatch)
+
+		// Stand-in resolver reserves Turn 3, sees confirmed empty, defers RememberEmpty via CommitStanding,
+		// and blocks past 200ms standingResolveWait so Book.Answer discards it.
+		rel := newReleaseSet()
+		defer rel.closeAll()
+		readRelease := rel.channel()
+		resolverEntered := make(chan struct{})
+		resolverRelease := make(chan struct{})
+		resolverClosed := false
+		closeResolver := func() {
+			if !resolverClosed {
+				resolverClosed = true
+				close(resolverRelease)
+			}
+		}
+		defer closeResolver()
+		resolverDone := make(chan struct{})
+
+		res, _ := ask(t, &b, "mac", "s-defer", func(ctx context.Context) (any, bool, error) {
+			contextbudget.AuthorizedWithStanding(ctx, func(rctx context.Context) string {
+				defer close(resolverDone)
+				tStandIn := v.Begin()
+				_, snapStandIn := tStandIn.Select(nil)
+				close(resolverEntered)
+				<-resolverRelease
+				memrecall.CommitStanding(rctx, func() {
+					tStandIn.RememberEmpty(snapStandIn, true)
+				})
+				return memrecall.ReportStanding(rctx, "", true)
+			})
+			<-readRelease
+			return assistantwire.ContextResult{Text: snapshotAt(time.Now().UTC(), "- Tasks: late")}, true, nil
+		})
+		if want := snapshotAt(time.Now().UTC(), before+"\n"+after); res.Text != want {
+			t.Fatalf("timed-out stand-in = %q, want %q", res.Text, want)
+		}
+
+		// Release the discarded resolver and let it finish; existing pin for ruleAnchor must stay intact
+		// (Select puts unpinned ruleHigh BEFORE pinned ruleAnchor).
+		<-resolverEntered
+		closeResolver()
+		<-resolverDone
+		synctest.Wait()
+
+		gotAfterDiscard := v.Select(twoEntries)
+		if len(gotAfterDiscard) != 2 || gotAfterDiscard[0].ID() != "rule-high" || gotAfterDiscard[1].ID() != "rule-anchor" {
+			t.Fatalf("discarded stand-in resolver cleared existing pin: Select = [%s, %s], want [rule-high, rule-anchor]", gotAfterDiscard[0].ID(), gotAfterDiscard[1].ID())
+		}
+
+		// Earlier healthy Turn 2 (turn 2 < discarded stand-in turn 3) must NOT be blocked by watermark:
+		// committing [newAnchor] pins newAnchor so Select puts unpinned newHigh BEFORE pinned newAnchor.
+		t2.Remember(snap2, []proto.AssistantEntry{newAnchor.Assistant("English")})
+		gotAfterT2 := v.Select(t2NewBatch)
+		if len(gotAfterT2) != 2 || gotAfterT2[0].ID() != "rule-new-b" || gotAfterT2[1].ID() != "rule-new-a" {
+			t.Fatalf("discarded stand-in resolver raised watermark and blocked earlier Turn 2: Select = [%s, %s], want [rule-new-b, rule-new-a]", gotAfterT2[0].ID(), gotAfterT2[1].ID())
+		}
+		rel.closeAll()
+		synctest.Wait()
+
+		seedStandingSnapshot(t, &b, "mac", "s-adopt", before, oldStanding, after)
+		vAdopt := pins.Open("mac", "s-adopt", "")
+		tA1 := vAdopt.Begin()
+		_, snapA1 := tA1.Select(twoEntries)
+		tA1.Remember(snapA1, []proto.AssistantEntry{ruleAnchor.Assistant("English")})
+
+		// Earlier turn 2 selects twoEntries and pauses before Remember.
+		tA2Stale := vAdopt.Begin()
+		_, snapA2Stale := tA2Stale.Select(twoEntries)
+
+		rel2 := newReleaseSet()
+		defer rel2.closeAll()
+		readRelease2 := rel2.channel()
+		resAdopt, _ := ask(t, &b, "mac", "s-adopt", func(ctx context.Context) (any, bool, error) {
+			contextbudget.AuthorizedWithStanding(ctx, func(rctx context.Context) string {
+				tAdopted := vAdopt.Begin()
+				_, snapAdopted := tAdopted.Select(nil)
+				memrecall.CommitStanding(rctx, func() {
+					tAdopted.RememberEmpty(snapAdopted, true)
+				})
+				return memrecall.ReportStanding(rctx, "", true)
+			})
+			<-readRelease2
+			return assistantwire.ContextResult{Text: snapshotAt(time.Now().UTC(), "- Tasks: late")}, true, nil
+		})
+		if want := snapshotAt(time.Now().UTC(), before+"\n"+after); resAdopt.Text != want {
+			t.Fatalf("adopted confirmed-empty stand-in = %q, want %q", resAdopt.Text, want)
+		}
+		// Adopted stand-in committed turn 3 (confirmed empty), so stale turn 2 is rejected and pin is cleared
+		// (Select returns unpinned rank order: [rule-anchor, rule-high]).
+		tA2Stale.Remember(snapA2Stale, []proto.AssistantEntry{ruleAnchor.Assistant("English")})
+		gotAdopt := vAdopt.Select(twoEntries)
+		if len(gotAdopt) != 2 || gotAdopt[0].ID() != "rule-anchor" || gotAdopt[1].ID() != "rule-high" {
+			t.Fatalf("adopted stand-in did not commit empty pin and block stale turn 2: Select = [%s, %s], want [rule-anchor, rule-high]", gotAdopt[0].ID(), gotAdopt[1].ID())
+		}
+
+		rel2.closeAll()
+		synctest.Wait()
 	})
 }

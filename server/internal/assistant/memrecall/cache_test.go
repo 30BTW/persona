@@ -713,3 +713,85 @@ func TestBatchCacheRetainsLastGoodAcrossGenerationChangeAndTimeout(t *testing.T)
 		t.Fatalf("Cached() after disabling extension = %v, want empty", afterClear)
 	}
 }
+
+func TestBatchCacheCachedHealthRequiresCurrentInvalidation(t *testing.T) {
+	ctx := context.Background()
+	errSlow := errors.New("slow")
+	src := &fakeBatchSource{
+		now:   time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC),
+		gen:   1,
+		batch: nil,
+	}
+	c := NewBatchCache(src.read, src.generation, func(b []string) bool { return len(b) > 0 }, src.clock)
+
+	// 1. Healthy empty read on current invalidation confirms empty.
+	if _, err := c.Get(ctx, time.Second, errSlow); err != nil {
+		t.Fatalf("initial empty Get: %v", err)
+	}
+	freshCtx := EnsureStandingTracker(ctx)
+	if got := c.Cached(freshCtx); len(got) != 0 {
+		t.Fatalf("initial Cached = %v, want empty", got)
+	}
+	if !StandingEmptyConfirmed(freshCtx, false) {
+		t.Fatal("healthy empty cache on current invalidation should confirm empty")
+	}
+
+	// 2. Same-generation NotifyChange with refresh paused in-flight: Cached returns stale empty
+	//    but StandingEmptyConfirmed MUST be false until the invalidation read commits.
+	started := make(chan struct{})
+	release := make(chan struct{})
+	src.mu.Lock()
+	src.onRead = func(n int) {
+		if n == 2 {
+			close(started)
+			<-release
+		}
+	}
+	src.mu.Unlock()
+
+	c.NotifyChange(ctx)
+	<-started
+
+	staleCtx := EnsureStandingTracker(ctx)
+	if got := c.Cached(staleCtx); len(got) != 0 {
+		t.Fatalf("stale empty Cached during in-flight refresh = %v, want empty", got)
+	}
+	if StandingEmptyConfirmed(staleCtx, false) {
+		t.Fatal("stale empty cache during in-flight same-generation invalidation must NOT confirm empty")
+	}
+
+	// 3. Once the invalidation refresh finishes cleanly with an empty batch, empty is confirmed again.
+	close(release)
+	if err := c.Wait(ctx); err != nil {
+		t.Fatalf("Wait after NotifyChange: %v", err)
+	}
+	postCtx := EnsureStandingTracker(ctx)
+	if got := c.Cached(postCtx); len(got) != 0 {
+		t.Fatalf("post-refresh Cached = %v, want empty", got)
+	}
+	if !StandingEmptyConfirmed(postCtx, false) {
+		t.Fatal("confirmed empty cache after invalidation refresh completed should confirm empty")
+	}
+
+	// 4. CommitStanding runs immediately on direct trackers and defers under ResolveStandingCommit.
+	directRan := false
+	CommitStanding(EnsureStandingTracker(ctx), func() { directRan = true })
+	if !directRan {
+		t.Fatal("CommitStanding did not run immediately on direct tracker")
+	}
+	deferredRan := false
+	sec, _, confirmed, commit := ResolveStandingCommit(ctx, func(rctx context.Context) string {
+		CommitStanding(rctx, func() { deferredRan = true })
+		return ReportStanding(rctx, "", true)
+	})
+	if sec != "" || !confirmed || commit == nil {
+		t.Fatalf("ResolveStandingCommit = (%q, %v, %v), want empty confirmed with commit callback", sec, confirmed, commit != nil)
+	}
+	if deferredRan {
+		t.Fatal("CommitStanding ran eagerly during ResolveStandingCommit instead of deferring")
+	}
+	commit()
+	if !deferredRan {
+		t.Fatal("deferred commit callback did not execute when invoked")
+	}
+}

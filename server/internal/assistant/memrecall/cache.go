@@ -207,11 +207,11 @@ func (c *BatchCache[T]) current(ctx context.Context, requireFreshInv bool) (T, b
 		var zero T
 		c.batch, c.goodAt, c.staleSince = zero, time.Time{}, time.Time{}
 	}
-	if !requireFreshInv {
-		recordCacheHealth(ctx, !c.at.IsZero() && !c.failed && c.lastGen == gen)
-	}
 	sameGen := !c.at.IsZero() && c.lastGen == gen
 	invFresh := c.lastInv == c.inv
+	if !requireFreshInv {
+		recordCacheHealth(ctx, sameGen && !c.failed && invFresh)
+	}
 	reason := CacheRefreshReason(c.at, sameGen, invFresh, c.failed, c.failures, now)
 	if reason == "" {
 		return c.batch, true, nil

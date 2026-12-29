@@ -19,23 +19,26 @@ func standingProjectEntry(t *testing.T, id, text, project string) Entry {
 	return e
 }
 
-func standingProjectCandidates(v *Version, batch []Entry, projects []string) []proto.AssistantEntry {
+func standingProjectCandidates(v *Version, batch []Entry, projects []string) ([]proto.AssistantEntry, StandingTurn, PinSnapshot) {
 	scene := NewScene("", "work", projects, "").WithCallerScene(wire.MemoryCallerSceneOwnerLeader)
 	f := NewAssembly(scene, RoleStanding, "").WithSource("", true, nil, true).
 		WithMemory(true, [4]string{}, false, "leader", time.Time{}, "English", nil).WithBudget(StandingDefault, true)
 	extUse := func(e proto.AssistantEntry) sceneuse.InfoUse {
 		return ExtensionInfoUse(e, true, func(string) ([]string, bool) { return nil, true }, func(c []string) ([]string, bool) { return c, true })
 	}
-	entries, info := Sources(nil, StandingOnly(v.Select(batch)), scene, "English", nil, extUse)
+	turn := v.Begin()
+	selected, snap := turn.Select(batch)
+	entries, info := Sources(nil, StandingOnly(selected), scene, "English", nil, extUse)
 	permitted, _ := SelectEntries(entries, f, info, func(u sceneuse.InfoUse, s sceneuse.Scene) sceneuse.UsageRule {
 		return sceneuse.BaseUsage(u, s, sceneuse.Grant{})
 	})
-	return permitted
+	return permitted, turn, snap
 }
 
 func runStandingProjectTurn(v *Version, batch []Entry, projects []string) (string, []string) {
-	section, delivered := StandingAll(standingProjectCandidates(v, batch, projects), "English")
-	v.Remember(batch, delivered)
+	permitted, turn, snap := standingProjectCandidates(v, batch, projects)
+	section, delivered := StandingAll(permitted, "English")
+	turn.Remember(snap, delivered)
 	return section, EntryIDs(delivered)
 }
 
@@ -99,14 +102,14 @@ func TestStandingPinsKeepExactBudgetPriority(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var v Version
-			permitted := standingProjectCandidates(&v, batch, tc.projects)
+			permitted, turn, snap := standingProjectCandidates(&v, batch, tc.projects)
 			section, kept := StandingWithActiveRecall(permitted, "English", oldPinBytes, false)
 			if section != pinSection || !slices.Equal(EntryIDs(kept), EntryIDs(pin)) {
 				t.Fatalf("opening budget kept %v and rendered %q, want only the pin", EntryIDs(kept), section)
 			}
-			v.Remember(batch, kept)
+			turn.Remember(snap, kept)
 			for _, input := range [][]Entry{batch, {a, b}} {
-				permitted = standingProjectCandidates(&v, input, wide)
+				permitted, _, _ = standingProjectCandidates(&v, input, wide)
 				for _, want := range []struct {
 					limit   int
 					section string

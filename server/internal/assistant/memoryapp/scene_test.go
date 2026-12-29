@@ -138,7 +138,10 @@ func TestStandingPinRechecksScopeAndSpeaker(t *testing.T) {
 	no := false
 	original, _, _ := FromWire(wire.MemoryEntry{ID: "rule", Status: "active", Standing: true, Domain: "work", Text: "first", SpeakerVerified: &no})
 	var pins Pins
-	pins.Open("machine", "session", "").Remember([]Entry{original}, []proto.AssistantEntry{original.Assistant("")})
+	v := pins.Open("machine", "session", "")
+	turn := v.Begin()
+	_, snap := turn.Select([]Entry{original})
+	turn.Remember(snap, []proto.AssistantEntry{original.Assistant("")})
 	same, _, _ := FromWire(wire.MemoryEntry{ID: "rule", Status: "active", Standing: true, Domain: "work", Text: "first", SpeakerVerified: &no})
 	got := pins.Open("machine", "session", "").Select([]Entry{same})
 	if len(got) != 1 || got[0].record.Text != "first" || got[0].Guarded("en") == got[0].record.Text {

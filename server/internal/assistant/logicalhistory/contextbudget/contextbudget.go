@@ -81,7 +81,14 @@ func (b *Book) Answer(ctx context.Context, machine string, params json.RawMessag
 		a, ok := b.lastLocked(who)
 		b.mu.Unlock()
 		resolver, mayStandIn := late.standInAuth()
-		return buildStandIn(ctx, a, ok, resolver, mayStandIn), true, nil
+		out, commit := buildStandIn(ctx, a, ok, resolver, mayStandIn)
+		if err := ctx.Err(); err != nil {
+			return nil, true, err
+		}
+		if commit != nil {
+			commit()
+		}
+		return out, true, nil
 	}
 	wait := waitAlone
 	if _, ok := b.lastLocked(who); ok {
@@ -119,10 +126,13 @@ func (b *Book) Answer(ctx context.Context, machine string, params json.RawMessag
 	a, ok := b.lastLocked(who)
 	b.mu.Unlock()
 	resolver, mayStandIn := r.standInAuth()
-	out := buildStandIn(ctx, a, ok, resolver, mayStandIn)
+	out, commit := buildStandIn(ctx, a, ok, resolver, mayStandIn)
 	r.leave()
 	if err := ctx.Err(); err != nil {
 		return nil, true, err
+	}
+	if commit != nil {
+		commit()
 	}
 	logf("assistant: context of %s: not ready after %s (%s): the message goes with %s", textfmt.Short(who.session), wait, r.steps(), standInName(out))
 	return out, true, nil
@@ -178,29 +188,32 @@ func (b *Book) lastLocked(who caller) (answer, bool) {
 // only when this round's live resolution confirms a non-empty section; whenever current permission
 // cannot be confirmed (no resolver, timeout, cancellation, resolver failure, or unconfirmed empty),
 // the old snapshot's standing section is stripped while the rest of the snapshot stays unchanged.
-func buildStandIn(ctx context.Context, a answer, ok bool, resolver StandingResolverFunc, mayStandIn bool) assistantwire.ContextResult {
+func buildStandIn(ctx context.Context, a answer, ok bool, resolver StandingResolverFunc, mayStandIn bool) (assistantwire.ContextResult, func()) {
 	if !ok || !mayStandIn {
-		return assistantwire.ContextResult{}
+		return assistantwire.ContextResult{}, nil
 	}
 	text, ok := atTime(a.result.Text, time.Now())
 	if !ok {
-		return assistantwire.ContextResult{}
+		return assistantwire.ContextResult{}, nil
 	}
 	desiredStanding := ""
+	var commit func()
 	if resolver != nil {
-		if liveSec, _, _, resolved := resolveStandingBounded(ctx, resolver); resolved {
+		if liveSec, _, _, commitFn, resolved := resolveStandingBounded(ctx, resolver); resolved {
 			desiredStanding = liveSec
+			commit = commitFn
 		}
 	}
 	text = replaceStandingSection(text, a.standingSection, desiredStanding)
-	return assistantwire.ContextResult{Text: text}
+	return assistantwire.ContextResult{Text: text}, commit
 }
 
-func resolveStandingBounded(ctx context.Context, resolver StandingResolverFunc) (section, scope string, confirmedEmpty, resolved bool) {
+func resolveStandingBounded(ctx context.Context, resolver StandingResolverFunc) (section, scope string, confirmedEmpty bool, commit func(), resolved bool) {
 	type outcome struct {
 		section        string
 		scope          string
 		confirmedEmpty bool
+		commit         func()
 		resolved       bool
 	}
 	resCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), standingResolveWait)
@@ -214,8 +227,8 @@ func resolveStandingBounded(ctx context.Context, resolver StandingResolverFunc) 
 					out = outcome{}
 				}
 			}()
-			sec, sc, confirmed := memrecall.ResolveStanding(resCtx, resolver)
-			out = outcome{section: sec, scope: sc, confirmedEmpty: confirmed, resolved: true}
+			sec, sc, confirmed, commitFn := memrecall.ResolveStandingCommit(resCtx, resolver)
+			out = outcome{section: sec, scope: sc, confirmedEmpty: confirmed, commit: commitFn, resolved: true}
 		}()
 		ch <- out
 	}()
@@ -223,13 +236,16 @@ func resolveStandingBounded(ctx context.Context, resolver StandingResolverFunc) 
 	defer timer.Stop()
 	select {
 	case out := <-ch:
-		return out.section, out.scope, out.confirmedEmpty, out.resolved
+		if ctx.Err() != nil {
+			return "", "", false, nil, false
+		}
+		return out.section, out.scope, out.confirmedEmpty, out.commit, out.resolved
 	case <-timer.C:
 		cancel()
-		return "", "", false, false
+		return "", "", false, nil, false
 	case <-ctx.Done():
 		cancel()
-		return "", "", false, false
+		return "", "", false, nil, false
 	}
 }
 
