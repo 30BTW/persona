@@ -2541,6 +2541,13 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
         releasedVisibility: "pinned",
         management: registryLink("module/task-workspace/board-mode"),
       },
+      {
+        id: "module/task-workspace/panorama",
+        titleKey: "settings-ui-layout.item_tasks_panorama",
+        descKey: "settings-ui-layout.item_tasks_panorama_desc",
+        icon: "workflow",
+        defaultVisibility: "hidden",
+      },
     ],
   },
   {

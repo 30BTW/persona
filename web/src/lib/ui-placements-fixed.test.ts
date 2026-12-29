@@ -78,6 +78,26 @@ it.each(SIZES)("the live screen reads the same choice from the plain answer (%s)
   expect(screenShareModeShown(chosen([[region, id, "pinned"]]), size)).toBe(true);
 });
 
+it.each(SIZES)("shows the workspace panorama only when enabled in this scope (%s)", (size) => {
+  const region = "core/tasks.board-toolbar";
+  const id = "module/task-workspace/panorama";
+  expect(projectTasksBoardToolbar(undefined, size).visible).not.toContain(id);
+  for (const resolved of [false, true]) {
+    const old = chosen([[region, "module/task-workspace/board-mode", "pinned"]], resolved);
+    expect(projectTasksBoardToolbar(old, size).visible).not.toContain(id);
+    const enabled = chosen([[region, id, "pinned"]], resolved);
+    const selected = `web:${size}`;
+    const snapshot = {
+      ...enabled,
+      effective: enabled.effective?.filter(bucket => bucket.scope === selected),
+      resolved: enabled.resolved?.filter(bucket => bucket.scope === selected),
+    };
+    expect(projectTasksBoardToolbar(snapshot, size).visible).toContain(id);
+    expect(projectTasksBoardToolbar(snapshot, size === "regular" ? "compact" : "regular").visible).not.toContain(id);
+    expect(projectTasksBoardToolbar(chosen([[region, id, "hidden"]], resolved), size).visible).not.toContain(id);
+  }
+});
+
 it.each(SIZES)("board mode stays when only its neighbours were chosen (%s)", (size) => {
   const region = "core/tasks.board-toolbar";
   const id = "module/task-workspace/board-mode";

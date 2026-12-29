@@ -860,6 +860,8 @@
   "item_tasks_add_gate_desc": "タスクを進めるために必要な条件を設定します。",
   "item_tasks_agent_steps": "実行ステップ",
   "item_tasks_agent_steps_desc": "このタスクのエージェントのステップ一覧と完了数を表示します。",
+  "item_tasks_panorama": "取り組みの全体像",
+  "item_tasks_panorama_desc": "タスクワークスペースの概要で、取り組みごとに背景、進捗、課題、期待される効果を確認できます。",
   "item_tasks_board_find": "タスク検索",
   "item_tasks_board_find_desc": "タスクボード上の項目をキーワードで絞り込みます。",
   "item_tasks_direction_okr": "方向 OKR と貢献分析ボード",

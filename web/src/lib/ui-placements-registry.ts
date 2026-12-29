@@ -864,7 +864,8 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     {
       ...items("core/tasks.board-toolbar", "core/tasks.board-find", "core/tasks.open-detail",
         managed("module/task-workspace/board-mode", "settings-labs.task_workspace_module_title",
-          { category: "integrations", integrationSub: "builtin_module:task-workspace" }, "source_manager")),
+          { category: "integrations", integrationSub: "builtin_module:task-workspace" }, "source_manager"),
+        "module/task-workspace/panorama"),
       pendingEntries: [
         "module/task-workspace/select-workspace",
         "module/task-workspace/select-branch",

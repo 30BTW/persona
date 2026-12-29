@@ -860,6 +860,8 @@
   "item_tasks_add_gate_desc": "设置任务继续前需要满足的条件。",
   "item_tasks_agent_steps": "执行步骤",
   "item_tasks_agent_steps_desc": "在任务详情中显示 Agent 的步骤清单与完成进度。",
+  "item_tasks_panorama": "事情全景",
+  "item_tasks_panorama_desc": "在任务工作台的概览中，按事情查看背景、进展、问题和预期效果。",
   "item_tasks_board_find": "搜索任务",
   "item_tasks_board_find_desc": "在任务面板中按关键词筛选任务。",
   "item_tasks_direction_okr": "方向 OKR 与效果归因看板",

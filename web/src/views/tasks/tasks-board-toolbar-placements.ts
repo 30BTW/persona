@@ -13,6 +13,7 @@ export const TASKS_BOARD_TOOLBAR_REGION = "core/tasks.board-toolbar" satisfies W
 export const TASKS_BOARD_FIND = "core/tasks.board-find" satisfies WebUIPlacementEntryID;
 export const TASKS_OPEN_DETAIL = "core/tasks.open-detail" satisfies WebUIPlacementEntryID;
 export const TASKS_BOARD_MODE = "module/task-workspace/board-mode" satisfies WebUIPlacementEntryID;
+export const TASKS_PANORAMA = "module/task-workspace/panorama" satisfies WebUIPlacementEntryID;
 
 export const tasksBoardToolbarPlacementBinding = {
   region: TASKS_BOARD_TOOLBAR_REGION,
@@ -20,6 +21,7 @@ export const tasksBoardToolbarPlacementBinding = {
     [TASKS_BOARD_FIND]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [TASKS_OPEN_DETAIL]: { defaultVisibility: "pinned" as UIPlacementVisibility },
     [TASKS_BOARD_MODE]: { defaultVisibility: "hidden" as UIPlacementVisibility },
+    [TASKS_PANORAMA]: { defaultVisibility: "hidden" as UIPlacementVisibility },
   },
 } as const;
 
@@ -51,7 +53,9 @@ export function releasedTasksBoardToolbarSpec(): ReleasedRegionSpec<TasksBoardTo
   return {
     regionId: TASKS_BOARD_TOOLBAR_REGION,
     countRule: "none",
-    entries: BUNDLED_VISIBLE.map((id) => ({ id, visibility: "pinned" })),
+    entries: ([...BUNDLED_VISIBLE, TASKS_PANORAMA] as const).map((id) => ({
+      id, visibility: id === TASKS_PANORAMA ? "hidden" : "pinned",
+    })),
   };
 }
 

@@ -723,12 +723,14 @@ describe("Web secondary placement projectors (placements = undefined) vs ui-plac
       "core/tasks.board-find": res.showBoardFind,
       "core/tasks.open-detail": res.showOpenDetail,
       "module/task-workspace/board-mode": res.showBoardMode,
+      "module/task-workspace/panorama": res.visible.includes("module/task-workspace/panorama"),
     });
     expect(res.visible).toEqual(gen.entries.filter((e) => e.visibility === "pinned").map((e) => e.id));
     const lim = projectTasksBoardToolbar(limitProbe, formFactor);
-    // Catalog retains count_rule="truncate" (HarmonyOS has a More menu), while Web intentionally ignores limit on this no-More region (#42371).
+    // The probe explicitly pins every entry, including the opt-in panorama.
+    // Web has no More menu, so even at limit zero all those choices stay visible (#42371).
     expect(gen.count_rule).toBe("truncate");
-    expect(lim.visible).toEqual(res.visible);
+    expect(lim.visible).toEqual(gen.entries.map((entry) => entry.id));
   });
 
   // 23. core/tasks.direction-okr
