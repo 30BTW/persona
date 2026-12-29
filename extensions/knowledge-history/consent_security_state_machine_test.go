@@ -294,6 +294,140 @@ func TestDownloadConsentRevocationAndNarrowingGuards(t *testing.T) {
 			t.Fatalf("notices = %v, want single plan_changed notice", ht.notices)
 		}
 	})
+
+	t.Run("write_history_not_approved_after_media_disable_reschedules_and_purges_staging", func(t *testing.T) {
+		const n = 8
+		msgs := historyConv("a", n, recentStart(n, time.Hour), time.Hour)
+		msgs[7].Type, msgs[7].Media = "IMAGE", []string{"img-m1"}
+		var mediaCalls atomic.Int32
+		src := &fakeHistory{
+			info:  history.ArchiveSource{ID: testSource, History: true, Media: true},
+			chats: []history.HistoryChat{{ID: "a", Kind: "dm"}},
+			convs: map[string][]history.SourceMessage{"a": msgs},
+			media: func(ref string) (history.Media, error) {
+				mediaCalls.Add(1)
+				return history.Media{Mime: "image/png", Data: []byte("png-" + ref)}, nil
+			},
+		}
+		ht := newHistoryTest(t, src)
+		ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
+		ht.plan(true, nil)
+
+		// Pre-stage a leftover image from an earlier interrupted attempt to verify purge even when
+		// WriteHistory rejects before invoking opt.Download.
+		if err := storeMediaStaging(ht.data, testSource, "a", "img-m1", history.Media{Mime: "image/png", Data: []byte("png-stale")}, ht.clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if got := stagingEntryCount(t, ht.data); got != 1 {
+			t.Fatalf("pre-staged entries = %d, want 1", got)
+		}
+
+		var writeCalls atomic.Int32
+		ht.e.writeError = func(context.Context) error {
+			if writeCalls.Add(1) == 1 {
+				ht.cfg.Sources[0].Media = history.KBHistoryMediaOff
+				return fmt.Errorf("host media window denied: %w", history.ErrHistoryNotApproved)
+			}
+			return nil
+		}
+		ht.run()
+
+		if got := writeCalls.Load(); got != 2 {
+			t.Fatalf("WriteHistory calls = %d, want 2 (reschedule once, then text-only commit)", got)
+		}
+		if got := mediaCalls.Load(); got != 0 {
+			t.Fatalf("media RPCs = %d, want 0 after media=off reschedule", got)
+		}
+		if left := stagingEntryCount(t, ht.data); left != 0 {
+			t.Fatalf("staged media entries left on disk after media=off WriteHistory rejection: %d", left)
+		}
+		if stop, stopped := readStop(ht.e); stopped {
+			t.Fatalf("media=off WriteHistory reschedule must not write STOP: %+v", stop)
+		}
+		if len(ht.notices) != 0 {
+			t.Fatalf("media=off WriteHistory reschedule must not emit not_approved alert: %v", ht.notices)
+		}
+		if st := ht.state("a"); st.State != history.HistoryDone {
+			t.Fatalf("state = %+v, want done", st)
+		}
+		if ss := readStatus(ht.data)[testSource]; ss.State != "done" {
+			t.Fatalf("source status = %+v, want done (not not_approved)", ss)
+		}
+		if got := ht.kept("a"); !slices.Equal(got, span(0, n-1)) {
+			t.Fatalf("kept = %v, want all %d messages", got, n)
+		}
+		if strings.Contains(ht.text("a"), "(fetched:") {
+			t.Fatalf("archived text must not include fetched media after media=off:\n%s", ht.text("a"))
+		}
+	})
+
+	t.Run("plain_text_write_history_not_approved_refuses_without_loop", func(t *testing.T) {
+		msgs := historyConv("a", 6, recentStart(6, time.Hour), time.Hour)
+		src := &fakeHistory{
+			info:  history.ArchiveSource{ID: testSource, History: true, Media: true},
+			chats: []history.HistoryChat{{ID: "a", Kind: "dm"}},
+			convs: map[string][]history.SourceMessage{"a": msgs},
+		}
+		ht := newHistoryTest(t, src)
+		ht.cfg.Sources[0].Media = history.KBHistoryMediaOff
+		ht.plan(true, nil)
+
+		var writeCalls atomic.Int32
+		ht.e.writeError = func(context.Context) error {
+			writeCalls.Add(1)
+			return history.ErrHistoryNotApproved
+		}
+		ht.run()
+
+		if got := writeCalls.Load(); got != 1 {
+			t.Fatalf("WriteHistory calls = %d, want 1 (must refuse, not loop-reschedule)", got)
+		}
+		if ht.text("a") != "" {
+			t.Fatalf("unapproved write must not archive text, got:\n%s", ht.text("a"))
+		}
+		if ss := readStatus(ht.data)[testSource]; ss.State != "not_approved" {
+			t.Fatalf("source status = %+v, want not_approved", ss)
+		}
+		if len(ht.notices) != 1 || !strings.Contains(ht.notices[0], "not_approved") {
+			t.Fatalf("notices = %v, want single not_approved notice", ht.notices)
+		}
+	})
+
+	t.Run("media_enabled_write_history_not_approved_without_media_disable_refuses_without_loop", func(t *testing.T) {
+		msgs := historyConv("a", 6, recentStart(6, time.Hour), time.Hour)
+		msgs[5].Type, msgs[5].Media = "IMAGE", []string{"img-keep"}
+		src := &fakeHistory{
+			info:  history.ArchiveSource{ID: testSource, History: true, Media: true},
+			chats: []history.HistoryChat{{ID: "a", Kind: "dm"}},
+			convs: map[string][]history.SourceMessage{"a": msgs},
+		}
+		ht := newHistoryTest(t, src)
+		ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
+		ht.plan(true, nil)
+		if err := storeMediaStaging(ht.data, testSource, "a", "img-keep", history.Media{Mime: "image/png", Data: []byte("png")}, ht.clock.Now()); err != nil {
+			t.Fatal(err)
+		}
+
+		var writeCalls atomic.Int32
+		ht.e.writeError = func(context.Context) error {
+			writeCalls.Add(1)
+			return history.ErrHistoryNotApproved
+		}
+		ht.run()
+
+		if got := writeCalls.Load(); got != 1 {
+			t.Fatalf("WriteHistory calls = %d, want 1 (media stayed enabled, must refuse without loop)", got)
+		}
+		if left := stagingEntryCount(t, ht.data); left != 0 {
+			t.Fatalf("staged media left on disk after WriteHistory ErrHistoryNotApproved: %d", left)
+		}
+		if ss := readStatus(ht.data)[testSource]; ss.State != "not_approved" {
+			t.Fatalf("source status = %+v, want not_approved", ss)
+		}
+		if len(ht.notices) != 1 || !strings.Contains(ht.notices[0], "not_approved") {
+			t.Fatalf("notices = %v, want single not_approved notice", ht.notices)
+		}
+	})
 }
 
 func TestPositionalModeCutoffAndNarrowingGuardrails(t *testing.T) {
@@ -687,23 +821,25 @@ func (h readOnlyHost) Assets(ctx context.Context) (Assets, error) {
 // and staging-cleanup invariants across randomized conversation shapes and mid-run
 // transitions (REVIEW.md New-FSM anti-rot gate).
 func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
-	const numSeeds = 48
+	const numSeeds = 56
 	var cov struct {
-		seeds           int
-		cutoffBlocked   int
-		narrowMineOff   int
-		narrowMentOff   int
-		narrowDaysShort int
-		mediaDisabled   int
-		chatExcluded    int
-		writeResched    int
+		seeds                int
+		cutoffBlocked        int
+		narrowMineOff        int
+		narrowMentOff        int
+		narrowDaysShort      int
+		mediaDisabled        int
+		chatExcluded         int
+		writeResched         int
+		mediaWriteResched    int
+		plainTextNotApproved int
 	}
 
 	var mu sync.Mutex
 	for seed := uint64(1); seed <= numSeeds; seed++ {
 		cov.seeds++
 		rng := mrand.New(mrand.NewPCG(seed, seed*0x9e3779b97f4a7c15+31))
-		scenario := seed % 6
+		scenario := seed % 7
 
 		switch scenario {
 		case 0, 1:
@@ -934,6 +1070,74 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 				t.Fatalf("seed=%d state=%+v, want done in anchor mode", seed, st)
 			}
 			cov.writeResched++
+
+		case 6:
+			// WriteHistory ErrHistoryNotApproved: reschedule only when opt.Download was installed and
+			// media became disabled; plain-text writes must refuse with not_approved without looping.
+			n := 5 + rng.IntN(6)
+			msgs := historyConv("a", n, recentStart(n, time.Hour), time.Hour)
+			msgs[n-1].Type, msgs[n-1].Media = "IMAGE", []string{"m-write"}
+			disableMedia := rng.IntN(2) == 0
+			var mediaCalls atomic.Int32
+			src := &fakeHistory{
+				info:  history.ArchiveSource{ID: testSource, History: true, Media: true},
+				chats: []history.HistoryChat{{ID: "a", Kind: "dm"}},
+				convs: map[string][]history.SourceMessage{"a": msgs},
+				media: func(ref string) (history.Media, error) {
+					mediaCalls.Add(1)
+					return history.Media{Mime: "image/png", Data: []byte("png-" + ref)}, nil
+				},
+			}
+			ht := newHistoryTest(t, src)
+			ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
+			if !disableMedia {
+				ht.cfg.Sources[0].Media = history.KBHistoryMediaOff
+			}
+			ht.plan(true, nil)
+			if disableMedia {
+				if err := storeMediaStaging(ht.data, testSource, "a", "m-write", history.Media{Mime: "image/png", Data: []byte("png")}, ht.clock.Now()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var writeCalls atomic.Int32
+			ht.e.writeError = func(context.Context) error {
+				c := writeCalls.Add(1)
+				if disableMedia && c == 1 {
+					ht.cfg.Sources[0].Media = history.KBHistoryMediaOff
+					return history.ErrHistoryNotApproved
+				}
+				if !disableMedia {
+					return history.ErrHistoryNotApproved
+				}
+				return nil
+			}
+			ht.run()
+			if disableMedia {
+				if got := writeCalls.Load(); got != 2 {
+					t.Fatalf("seed=%d writeCalls=%d, want 2", seed, got)
+				}
+				if mediaCalls.Load() != 0 {
+					t.Fatalf("seed=%d mediaCalls=%d, want 0", seed, mediaCalls.Load())
+				}
+				if stagingEntryCount(t, ht.data) != 0 {
+					t.Fatalf("seed=%d staging leaked after media=off WriteHistory rejection", seed)
+				}
+				if st := ht.state("a"); st.State != history.HistoryDone {
+					t.Fatalf("seed=%d state=%+v, want done", seed, st)
+				}
+				if ss := readStatus(ht.data)[testSource]; ss.State != "done" {
+					t.Fatalf("seed=%d status=%+v, want done", seed, ss)
+				}
+				cov.mediaWriteResched++
+			} else {
+				if got := writeCalls.Load(); got != 1 {
+					t.Fatalf("seed=%d plain-text writeCalls=%d, want 1", seed, got)
+				}
+				if ss := readStatus(ht.data)[testSource]; ss.State != "not_approved" {
+					t.Fatalf("seed=%d status=%+v, want not_approved", seed, ss)
+				}
+				cov.plainTextNotApproved++
+			}
 		}
 	}
 
@@ -950,6 +1154,8 @@ func TestConsentAndPositionalNarrowingStateMachineProperty(t *testing.T) {
 		{"mediaDisabled", cov.mediaDisabled, 2},
 		{"chatExcluded", cov.chatExcluded, 2},
 		{"writeResched", cov.writeResched, 6},
+		{"mediaWriteResched", cov.mediaWriteResched, 2},
+		{"plainTextNotApproved", cov.plainTextNotApproved, 2},
 	} {
 		if gate.got < gate.want {
 			t.Fatalf("anti-vacuity gate failed: %s=%d < %d (full=%+v)", gate.name, gate.got, gate.want, cov)

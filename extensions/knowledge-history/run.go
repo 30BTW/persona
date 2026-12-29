@@ -589,6 +589,13 @@ func (d *historyDriver) write(ctx context.Context, e Assets, w historyWork, msgs
 		// The page's day files are merged only when WriteHistory returns nil; an aborted download keeps staging
 		// entries for resume unless consent/media was revoked or narrowed, in which case staged bytes are purged.
 		defer func() {
+			if purgeStaging {
+				for _, m := range msgs {
+					for _, ref := range m.Media {
+						page.add(ref)
+					}
+				}
+			}
 			if writeOK || purgeStaging {
 				page.commit()
 			}
@@ -614,6 +621,9 @@ func (d *historyDriver) write(ctx context.Context, e Assets, w historyWork, msgs
 			return 0, gerr
 		}
 		if _, need, ok := d.chatNeed(ctx, w.chat.ID); !ok || !need.Read {
+			return 0, errPageRescheduled
+		}
+		if opt.Download != nil && !d.mediaEnabled() {
 			return 0, errPageRescheduled
 		}
 		return 0, gateRefusal("not_approved")
