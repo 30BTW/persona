@@ -8,7 +8,8 @@
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/tree/main/extensions/proposal-brief",
   "engines": {
-    "extension_protocol": 1
+    "extension_protocol": 1,
+    "persona": ">=202612290600"
   },
   "runtime": {
     "command": {
@@ -33,6 +34,12 @@
         "id": "proposal-brief",
         "surfaces": [
           "document"
+        ],
+        "annotation_hints": [
+          {
+            "code": "brief.referenced_doc_stale",
+            "hint": "referenced_doc_stale"
+          }
         ]
       }
     ]

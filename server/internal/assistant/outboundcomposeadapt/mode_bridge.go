@@ -4,13 +4,13 @@
 // Before the cutover both outbound domains ran on the Core LLM engine bound to
 // the single model purpose "outbound.compose" (which inherits the "kb" root).
 // After the cutover the production enforce route calls the bundled style and
-// document-brief extensions, whose authenticated model purposes are registered
-// by the composition root (see RegisterModeBridgeTarget). Each also inherits
-// "kb". Users who never overrode the legacy purpose therefore keep working
-// through the shared kb root with no migration. Users who pinned an explicit
-// provider/model/effort on "outbound.compose" would otherwise lose that pin
-// silently; this bridge seeds each active domain's extension slot from the
-// legacy record.
+// document-brief extensions, whose authenticated model purposes Core derives
+// from the installed extensions' manifests and model grants (see
+// discoverModeBridgeTarget). Each also inherits "kb". Users who never
+// overrode the legacy purpose therefore keep working through the shared kb
+// root with no migration. Users who pinned an explicit provider/model/effort
+// on "outbound.compose" would otherwise lose that pin silently; this bridge
+// seeds each active domain's extension slot from the legacy record.
 //
 // The two domains are migrated independently. A single global marker used to
 // lock both domains after the first one ran, so enabling the second domain
@@ -43,7 +43,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/moduleswitch"
 	"github.com/nwverse/persona/server/internal/outboundcompose"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
 )
@@ -88,61 +87,19 @@ type modeBridgeKV interface {
 	PutSettingIfUnset(ctx context.Context, key string, value any) error
 }
 
-// modeBridgePort is the stable seam name the composition root fills. It is the
-// call string the composition-root switch test matches.
-const modeBridgePort = "outboundcomposeadapt.RegisterModeBridgeTarget"
-
-// modeBridgeTarget is one neutral domain's registration. moduleID is the runtime
-// switch id of the optional module that owns the target; purpose is the
+// modeBridgeTarget is one discovered domain owner. moduleID is the public
+// runtime-switch id of the extension that owns the target; purpose is the
 // authenticated extension model purpose the bridge seeds.
 type modeBridgeTarget struct {
 	moduleID string
 	purpose  string
 }
 
-// modeBridgeTargetRegistry maps a neutral domain to the target that owns it. It
-// is populated only by the composition root; Core never names an optional module
-// id. A core-only build leaves it empty, so every domain is skipped and the
-// bridge is a natural no-op.
-var (
-	modeBridgeTargetsMu sync.RWMutex
-	modeBridgeTargets   = map[string]modeBridgeTarget{}
-)
-
-// RegisterModeBridgeTarget registers the extension model purpose for a neutral
-// outbound domain. moduleID is the composition-root module id used by the
-// runtime switch; modelPurpose is the authenticated extension model purpose.
-// It is intended for composition-root init functions and is safe to call
-// before the hub serves traffic. It also records a moduleswitch seam so the
-// composition-root switch gate sees the registration follow the module switch.
-func RegisterModeBridgeTarget(moduleID, domain, modelPurpose string) {
-	moduleID = strings.TrimSpace(moduleID)
-	domain = strings.TrimSpace(domain)
-	modelPurpose = strings.TrimSpace(modelPurpose)
-	if moduleID == "" || domain == "" || modelPurpose == "" {
-		return
-	}
-	modeBridgeTargetsMu.Lock()
-	modeBridgeTargets[domain] = modeBridgeTarget{moduleID: moduleID, purpose: modelPurpose}
-	modeBridgeTargetsMu.Unlock()
-
-	moduleswitch.Provided(modeBridgePort, moduleID, func(s moduleswitch.Set) bool {
-		return s.On(moduleID)
-	})
-}
-
-func modeBridgeTargetFor(domain string) (modeBridgeTarget, bool) {
-	modeBridgeTargetsMu.RLock()
-	defer modeBridgeTargetsMu.RUnlock()
-	target, ok := modeBridgeTargets[domain]
-	return target, ok
-}
-
 // modeBridgeContributorSource is the optional installed-extension list the
 // extension manager implements. It lets the bridge find a domain owner
-// generically from manifest-declared surfaces when the composition root's
-// static RegisterModeBridgeTarget call is compiled out (persona_core_only /
-// individually trimmed builds) but the same extension is installed separately.
+// generically from manifest-declared surfaces in every build, including
+// persona_core_only / individually trimmed builds with the same extension
+// installed from the marketplace.
 type modeBridgeContributorSource interface {
 	OutboundContributors() []outboundhookwire.Contributor
 }
@@ -161,10 +118,11 @@ func modeBridgeSurfaceForDomain(domain string) (outboundhookwire.Surface, bool) 
 }
 
 // modeBridgeDiscoveredTarget picks the first installed contributor declaring
-// the domain's surface. Contributors are sorted by id, so the choice is
-// deterministic. The purpose uses the stable StorageKey (falling back to the
-// public ID), matching ModelExtension.StorageKey/model.complete; moduleID keeps
-// the public id the runtime switch is keyed by. No module id is hardcoded.
+// the domain's surface. The contributor list is already in discovery order
+// (verified built-in/takeover first, then public id); the purpose uses the
+// stable StorageKey (falling back to the public ID), matching
+// ModelExtension.StorageKey/model.complete; moduleID keeps the public id the
+// runtime switch is keyed by. No module id is hardcoded.
 func modeBridgeDiscoveredTarget(domain string, contributors []outboundhookwire.Contributor) (modeBridgeTarget, bool) {
 	want, ok := modeBridgeSurfaceForDomain(domain)
 	if !ok {
@@ -191,13 +149,27 @@ func modeBridgeDiscoveredTarget(domain string, contributors []outboundhookwire.C
 	return modeBridgeTarget{}, false
 }
 
-// discoverModeBridgeTarget resolves a target through the wired installed
-// extension list. It is the generic fallback behind the static registry.
+// discoverModeBridgeTarget resolves a domain owner from the wired installed
+// extension list. Candidates that lack the models scope or whose runtime
+// module is switched off are filtered before selection, so the first eligible
+// contributor is the target; a switched-off or unauthorized owner never causes
+// a model-slot write.
 func (c *Component) discoverModeBridgeTarget(domain string) (modeBridgeTarget, bool) {
 	if c == nil || c.bridgeContributors == nil {
 		return modeBridgeTarget{}, false
 	}
-	return modeBridgeDiscoveredTarget(domain, c.bridgeContributors.OutboundContributors())
+	contributors := c.bridgeContributors.OutboundContributors()
+	eligible := make([]outboundhookwire.Contributor, 0, len(contributors))
+	for _, contributor := range contributors {
+		if !contributor.ModelsGranted {
+			continue
+		}
+		if !c.moduleEnabled(string(contributor.ID)) {
+			continue
+		}
+		eligible = append(eligible, contributor)
+	}
+	return modeBridgeDiscoveredTarget(domain, eligible)
 }
 
 // moduleEnabled reports whether the registered target's module is runtime-on.
@@ -389,24 +361,11 @@ func (c *Component) runDomainModeBridgeTracked(parent context.Context, kv modeBr
 	if c == nil || kv == nil || c.bridge.completed(domain) {
 		return
 	}
-	target, registered := modeBridgeTargetFor(domain)
+	target, registered := c.discoverModeBridgeTarget(domain)
 	if !registered || strings.TrimSpace(target.purpose) == "" {
-		// Trimmed/core-only builds compile out the builtin registration.
-		// Recover the owner generically from the installed extension list and
-		// its manifest-declared surface instead of skipping the migration.
-		target, registered = c.discoverModeBridgeTarget(domain)
-	}
-	if !registered || strings.TrimSpace(target.purpose) == "" {
-		// No extension target in this build (e.g. persona_core_only with no
-		// outbound extension installed). Do not mark completion: registration
-		// is process-static today, but leaving it open keeps the seam honest
-		// and costs nothing without a target.
-		return
-	}
-	// A runtime-switched-off owner module is treated as absent: read/write neither
-	// its model slot nor its sentinel. Do not mark completion, so re-enabling the
-	// module later migrates it normally. The predicate is read live per run.
-	if !c.moduleEnabled(target.moduleID) {
+		// No eligible owner: no installed outbound extension, no model grant,
+		// or the owner's module is runtime-switched off. Do not mark completion
+		// so installing, granting or re-enabling one later migrates normally.
 		return
 	}
 	if parent == nil {

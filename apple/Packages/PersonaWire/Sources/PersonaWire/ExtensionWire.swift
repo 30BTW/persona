@@ -2720,17 +2720,25 @@ public nonisolated struct ExtensionOutboundItem: Codable, Hashable, Sendable {
     /// The outbound surfaces this hook handles: message and/or document. The authoritative wire enum is
     /// OutboundSurface in outbound.schema.json.
     public var surfaces: [String]
+    /// Optional binding of this provider's stable annotation codes (the codes it returns in outbound.prepare) to the
+    /// neutral card hint categories Core renders. The hint is only attached when a prepare result for a declared
+    /// surface returns that code; Core never derives it from the provider response. A code omitted here carries no
+    /// card suggestion. The message categories require the message surface and the document category requires the
+    /// document surface.
+    public var annotationHints: [ExtensionOutboundAnnotationHint]?
 
-    public init(id: String = "", name: String? = nil, surfaces: [String] = []) {
+    public init(id: String = "", name: String? = nil, surfaces: [String] = [], annotationHints: [ExtensionOutboundAnnotationHint]? = nil) {
         self.id = id
         self.name = name
         self.surfaces = surfaces
+        self.annotationHints = annotationHints
     }
 
     enum CodingKeys: String, CodingKey {
         case id
         case name
         case surfaces
+        case annotationHints = "annotation_hints"
     }
 
     public init(from decoder: Decoder) throws {
@@ -2738,6 +2746,34 @@ public nonisolated struct ExtensionOutboundItem: Codable, Hashable, Sendable {
         self.id = (try? c.decodeIfPresent(String.self, forKey: .id)) ?? ""
         self.name = try? c.decodeIfPresent(String.self, forKey: .name)
         self.surfaces = (try? c.decodeIfPresent([String].self, forKey: .surfaces)) ?? []
+        self.annotationHints = try? c.decodeIfPresent([ExtensionOutboundAnnotationHint].self, forKey: .annotationHints)
+    }
+}
+
+/// One provider annotation code bound to a neutral card hint category for one outbound surface. Codes are
+/// provider-owned machine identifiers; the category is Core's fixed presentation vocabulary. The hub rejects a hint
+/// whose surface mismatch with the declaring item and duplicate codes for the same surface.
+public nonisolated struct ExtensionOutboundAnnotationHint: Codable, Hashable, Sendable {
+    /// The annotation code this extension returns in outbound.prepare results.
+    public var code: String
+    /// Neutral card category: missing_decision_ask and dialect_residual bind to the message surface,
+    /// referenced_doc_stale to the document surface.
+    public var hint: String
+
+    public init(code: String = "", hint: String = "") {
+        self.code = code
+        self.hint = hint
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case code
+        case hint
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.code = (try? c.decodeIfPresent(String.self, forKey: .code)) ?? ""
+        self.hint = (try? c.decodeIfPresent(String.self, forKey: .hint)) ?? ""
     }
 }
 

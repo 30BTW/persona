@@ -24,7 +24,10 @@
     "outbound": [
       {
         "id": "proposal-brief",
-        "surfaces": ["document"]
+        "surfaces": ["document"],
+        "annotation_hints": [
+          {"code": "brief.referenced_doc_stale", "hint": "referenced_doc_stale"}
+        ]
       }
     ]
   }

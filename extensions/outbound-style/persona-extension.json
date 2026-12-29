@@ -8,7 +8,8 @@
   "publisher": "nwverse",
   "homepage": "https://github.com/nwverse/persona-extensions/tree/main/extensions/outbound-style",
   "engines": {
-    "extension_protocol": 1
+    "extension_protocol": 1,
+    "persona": ">=202612290600"
   },
   "runtime": {
     "command": {
@@ -33,6 +34,16 @@
         "id": "outbound-style",
         "surfaces": [
           "message"
+        ],
+        "annotation_hints": [
+          {
+            "code": "style.group_review",
+            "hint": "missing_decision_ask"
+          },
+          {
+            "code": "style.dialect_residual",
+            "hint": "dialect_residual"
+          }
         ]
       }
     ]

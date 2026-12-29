@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/outboundcompose"
+	"github.com/nwverse/persona/server/internal/outboundhookwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
@@ -204,15 +205,17 @@ type FrozenPublishResult struct {
 }
 
 // HookAnnotation is the adapter-local, body-free view of a provider annotation.
-// Only the closed code and severity survive; provider prose is dropped so a
-// provider-controlled message can never reach logs or card text unchanged.
+// Only the closed code, severity and manifest-bound neutral hint survive;
+// provider prose is dropped so a provider-controlled message can never reach
+// logs or card text unchanged.
 type HookAnnotation struct {
 	code     string
 	severity string
+	hint     outboundhookwire.AnnotationHint
 }
 
-func newHookAnnotation(code, severity string) HookAnnotation {
-	return HookAnnotation{code: code, severity: severity}
+func newHookAnnotation(code, severity string, hint outboundhookwire.AnnotationHint) HookAnnotation {
+	return HookAnnotation{code: code, severity: severity, hint: hint}
 }
 
 // Code returns the allowlisted annotation classification code.
@@ -220,6 +223,10 @@ func (a HookAnnotation) Code() string { return a.code }
 
 // Severity returns the closed severity token (for example "soft").
 func (a HookAnnotation) Severity() string { return a.severity }
+
+// Hint returns the neutral card category bound by the provider manifest for
+// this annotation, or the empty hint when the code declares no suggestion.
+func (a HookAnnotation) Hint() outboundhookwire.AnnotationHint { return a.hint }
 
 func (f FrozenPublishResult) PendingActionID() string      { return f.pendingActionID }
 func (f FrozenPublishResult) EventID() string              { return f.actionToken }

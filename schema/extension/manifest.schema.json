@@ -1020,9 +1020,35 @@
           "uniqueItems": true,
           "items": {"type": "string", "enum": ["message", "document"]},
           "description": "The outbound surfaces this hook handles: message and/or document. The authoritative wire enum is OutboundSurface in outbound.schema.json."
+        },
+        "annotation_hints": {
+          "type": "array",
+          "maxItems": 64,
+          "items": {"$ref": "#/$defs/OutboundAnnotationHint"},
+          "description": "Optional binding of this provider's stable annotation codes (the codes it returns in outbound.prepare) to the neutral card hint categories Core renders. The hint is only attached when a prepare result for a declared surface returns that code; Core never derives it from the provider response. A code omitted here carries no card suggestion. The message categories require the message surface and the document category requires the document surface."
         }
       },
       "required": ["id", "surfaces"]
+    },
+    "OutboundAnnotationHint": {
+      "description": "One provider annotation code bound to a neutral card hint category for one outbound surface. Codes are provider-owned machine identifiers; the category is Core's fixed presentation vocabulary. The hub rejects a hint whose surface mismatch with the declaring item and duplicate codes for the same surface.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z0-9._:-]+$",
+          "description": "The annotation code this extension returns in outbound.prepare results."
+        },
+        "hint": {
+          "type": "string",
+          "enum": ["missing_decision_ask", "dialect_residual", "referenced_doc_stale"],
+          "description": "Neutral card category: missing_decision_ask and dialect_residual bind to the message surface, referenced_doc_stale to the document surface."
+        }
+      },
+      "required": ["code", "hint"]
     },
     "MemorySourceItem": {
       "description": "The extension's memory, read by the manager one entry at a time (memory.entries; memory.schema.json) so the hub decides which entries reach which scene (a conversation's standing context, a recall, a dispatched task, the Inbox's helper). Needs the program to speak the protocol; one per extension. Once declared, the hub stops delivering the extension's own text outlets (its assistant instructions, project context, Inbox context and its connectors' read tools in the assistant's conversations) directly.",

@@ -154,7 +154,7 @@ func TestComposeInboxReplyHookAdoptionPrivacyAndGroupReviewAnnotation(t *testing
 		id: "outbound-style",
 		prepareRes: hookProviderResult(
 			"⟦r1⟧ 方案初稿已经整理好，发群里大家看下。",
-			[]outboundhookwire.Annotation{{Code: testHintDecisionAsk, Severity: "soft"}},
+			[]outboundhookwire.Annotation{{Code: testHintDecisionAsk, Severity: "soft", Hint: outboundhookwire.AnnotationHintMissingDecisionAsk}},
 		),
 	}
 	src.set(prov)
@@ -347,7 +347,7 @@ func TestComposeSyncHookDialectResidualAnnotationPropagation(t *testing.T) {
 	src := &hookShadowSource{}
 	src.set(&hookShadowProvider{
 		id:         "outbound-style",
-		prepareRes: hookProviderResult("SyncWorker 这里仍然保留了钳零收逻辑，请确认。", []outboundhookwire.Annotation{{Code: testHintDialect, Severity: "soft"}}),
+		prepareRes: hookProviderResult("SyncWorker 这里仍然保留了钳零收逻辑，请确认。", []outboundhookwire.Annotation{{Code: testHintDialect, Severity: "soft", Hint: outboundhookwire.AnnotationHintDialectResidual}}),
 	})
 	comp := New(host, WithHookProviders(src), WithLegacyHookFallbackForTest())
 
@@ -524,7 +524,7 @@ func TestFrozenPublishResultEffectiveAnnotationsOnRejectedComposition(t *testing
 		visiblewrite.WithPrivacyScope(visiblewrite.PrivacyExternalShared),
 		visiblewrite.WithIntent(visiblewrite.NewCommunicationIntent(visiblewrite.PurposeReview)),
 	)
-	anns := []HookAnnotation{newHookAnnotation(testHintDecisionAsk, "soft")}
+	anns := []HookAnnotation{newHookAnnotation(testHintDecisionAsk, "soft", outboundhookwire.AnnotationHintMissingDecisionAsk)}
 	oc := newComposeOutcome(outboundcompose.OutcomeComposed, outboundcompose.FallbackNone, nil, 1)
 	frozen := freezeHookAdopted("ix-eff-1", env, "方案初稿已同步给大家看下。", oc, anns, nil)
 	if !frozen.Composed() || !frozen.missingDecisionAsk {

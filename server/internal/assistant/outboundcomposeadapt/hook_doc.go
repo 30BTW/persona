@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/outboundcompose"
-	"github.com/nwverse/persona/server/internal/outboundhook"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
@@ -134,18 +133,19 @@ func hookDocPurpose(req DocBriefRequest) outboundhookwire.Purpose {
 	return outboundhookwire.PurposeReview
 }
 
-// hookReferencesStaleDoc reports whether any provider annotation flags a
-// referenced stale document. The provider-specific code is bound to the neutral
-// AnnotationHintReferencedDocStale value by the composition root, so this is a
-// neutral classification rather than a module literal.
+// hookReferencesStaleDoc reports whether any provider annotation carries the
+// manifest-bound neutral referenced-document-stale hint. The provider code is
+// never compared here: the extmgr provider binds it from the document item's
+// annotation_hints declaration.
 func hookReferencesStaleDoc(results []outboundhookwire.PrepareResult) bool {
-	codes := make([]string, 0)
 	for _, res := range results {
 		for _, ann := range res.Annotations {
-			codes = append(codes, sanitizeHookCode(ann.Code))
+			if ann.Hint == outboundhookwire.AnnotationHintReferencedDocStale {
+				return true
+			}
 		}
 	}
-	return outboundhook.ClassifyAnnotationCodes(codes).ReferencedDocStale()
+	return false
 }
 
 // prepareDocStaleAnnotations runs a bounded shadow-budget document prepare for

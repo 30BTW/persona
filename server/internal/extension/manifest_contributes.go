@@ -39,6 +39,19 @@ func (m *Manifest) Connectors() []ConnectorItem {
 	return out
 }
 
+// OutboundItems decodes the effective outbound contribution items. The
+// effective Manifest has contributions the user switched off removed, so both
+// installation discovery and live adaptation read from it; Full remains the
+// installed record used for validation and signatures.
+func (p *Extension) OutboundItems() []wire.OutboundItem {
+	if p == nil || p.Manifest == nil {
+		return nil
+	}
+	var out []wire.OutboundItem
+	_ = json.Unmarshal(p.Manifest.Contributes["outbound"], &out)
+	return out
+}
+
 // SendsAsUser are the connectors that say they send messages in the user's name on their own (ConnectorItem.SendsAsUser).
 func (m *Manifest) SendsAsUser() []ConnectorItem {
 	var out []ConnectorItem

@@ -82,7 +82,7 @@ func TestHookEnforceMessageAdoptsRealSlotizedCandidate(t *testing.T) {
 	src := &hookShadowSource{}
 	prov := &hookShadowProvider{id: "outbound-style", prepareRes: hookProviderResult(
 		"⟦r1⟧ 方案初稿已经整理好，发群里大家看下。",
-		[]outboundhookwire.Annotation{{Code: testHintDecisionAsk, Severity: "soft"}},
+		[]outboundhookwire.Annotation{{Code: testHintDecisionAsk, Severity: "soft", Hint: outboundhookwire.AnnotationHintMissingDecisionAsk}},
 		testGuardWhitespace,
 	)}
 	src.set(prov)
@@ -224,8 +224,8 @@ func TestHookEnforceMessageRejectsTamperedCandidatesToBaseline(t *testing.T) {
 // projects the same hints.
 func TestHookEnforceRejectedCandidateAdvisoryAnnotationsDoNotLeak(t *testing.T) {
 	advisory := []outboundhookwire.Annotation{
-		{Code: testHintDecisionAsk, Severity: "soft"},
-		{Code: testHintDialect, Severity: "soft"},
+		{Code: testHintDecisionAsk, Severity: "soft", Hint: outboundhookwire.AnnotationHintMissingDecisionAsk},
+		{Code: testHintDialect, Severity: "soft", Hint: outboundhookwire.AnnotationHintDialectResidual},
 	}
 
 	t.Run("all_rejected_freezes_clean_baseline", func(t *testing.T) {
@@ -418,7 +418,7 @@ func TestHookEnforceDocBriefAdoptsAssembledEnvelopeAndMapsStaleCode(t *testing.T
 	src.set(&hookShadowProvider{
 		id: "proposal-brief",
 		prepareRes: hookProviderResult(envelope,
-			[]outboundhookwire.Annotation{{Code: testHintReferencedDocStale, Severity: "info"}},
+			[]outboundhookwire.Annotation{{Code: testHintReferencedDocStale, Severity: "info", Hint: outboundhookwire.AnnotationHintReferencedDocStale}},
 		),
 	})
 	comp := New(host, WithDocPolicy(host), WithClock(func() time.Time { return now }), WithHookProviders(src), WithLegacyHookFallbackForTest())
@@ -511,7 +511,7 @@ func TestHookCheckLocalDocLinksMapsProviderStaleAnnotation(t *testing.T) {
 	src.set(&hookShadowProvider{
 		id: "proposal-brief",
 		prepareRes: outboundhookwire.PrepareResult{Annotations: []outboundhookwire.Annotation{
-			{Code: testHintReferencedDocStale, Severity: "info", Message: "provider prose must not surface"},
+			{Code: testHintReferencedDocStale, Severity: "info", Hint: outboundhookwire.AnnotationHintReferencedDocStale, Message: "provider prose must not surface"},
 		}},
 	})
 	comp, _, _ := newHookCaptureComp(t, src)
@@ -612,7 +612,7 @@ func TestHookPrivacyBlockedDraftMakesZeroDocHookPrepareCalls(t *testing.T) {
 			prov := &hookShadowProvider{
 				id: "document-brief",
 				prepareRes: outboundhookwire.PrepareResult{Annotations: []outboundhookwire.Annotation{
-					{Code: testHintReferencedDocStale, Severity: "info"},
+					{Code: testHintReferencedDocStale, Severity: "info", Hint: outboundhookwire.AnnotationHintReferencedDocStale},
 				}},
 			}
 			src.set(prov)

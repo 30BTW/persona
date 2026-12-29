@@ -151,14 +151,20 @@ type Annotation struct {
 	Code     string
 	Severity Severity
 	Message  string
+	// Hint is the neutral card category the hub bound to Code from the
+	// extension's effective manifest for the request surface. It is a
+	// Core-internal value, never decoded from the provider's prepare result;
+	// an empty Hint means the code carries no card suggestion.
+	Hint AnnotationHint
 }
 
 // AnnotationHint is a domain-neutral advisory card category Core's presentation
 // knows how to render. A provider's proprietary annotation Code is bound to one
-// of these by composition-root wiring for the optional module that owns the
-// code; the Core adapter itself never names a provider code namespace. The
-// values are internal presentation categories, not wire protocol identifiers:
-// the provider Code stays free-form and unchanged on the wire.
+// of these by the extension's own manifest (contributes.outbound[].annotation_hints);
+// the Core adapter only reads the neutral category and never names a provider
+// code namespace itself. The values are internal presentation categories, not
+// wire protocol identifiers: the provider Code stays free-form and unchanged on
+// the wire.
 type AnnotationHint string
 
 const (
@@ -169,9 +175,8 @@ const (
 	// appear in the rewritten text.
 	AnnotationHintDialectResidual AnnotationHint = "dialect_residual"
 	// AnnotationHintReferencedDocStale: a document referenced from the draft
-	// may be stale. It is a neutral document-domain category; the provider's
-	// proprietary code (for example the proposal-brief extension's
-	// brief.referenced_doc_stale) is bound to it by the composition root.
+	// may be stale. It is a neutral document-domain category; a provider's
+	// proprietary code is bound to it by that extension's manifest.
 	AnnotationHintReferencedDocStale AnnotationHint = "referenced_doc_stale"
 )
 
@@ -279,4 +284,9 @@ type Contributor struct {
 	// storage key and callers fall back to ID.
 	StorageKey ContributorID
 	Surfaces   []Surface
+	// ModelsGranted reports whether the current installation holds the models
+	// scope the extension's model slot needs. Discovery may list deterministic
+	// hook owners without it; the model-route bridge skips them rather than
+	// writing a model slot the installation is not authorized to use.
+	ModelsGranted bool
 }

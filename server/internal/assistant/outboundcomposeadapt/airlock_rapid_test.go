@@ -585,6 +585,12 @@ func rapidBridgeTargetKey(domain string) string {
 	return modeBridgeModelKey("extension.test-compose-style")
 }
 
+// rapidBridgeContributorSource injects the fixed test owners whose stable
+// storage keys match rapidBridgeTargetKey. Both models grants are explicit.
+func rapidBridgeContributorSource() *bridgeContributorSource {
+	return &bridgeContributorSource{contributors: testBridgeContributors()}
+}
+
 func rapidBridgeOtherDomain(domain string) string {
 	if domain == ModeBridgeDomainDoc {
 		return ModeBridgeDomainCompose
@@ -620,7 +626,7 @@ func rapidBridgeComponent(sh *stubHost, kv *bridgeKV, domain string, mode outbou
 	} else {
 		sh.mode = mode
 	}
-	return New(host, WithDocPolicy(host))
+	return New(host, WithDocPolicy(host), WithHookProviders(rapidBridgeContributorSource()))
 }
 
 func rapidBridgeModeActive(mode outboundcompose.Mode) bool {
@@ -867,7 +873,7 @@ func rapidBridgeBothCheck(
 	baselinePuts := kv.putCount()
 	sh.mode = composeMode
 	host := &bridgeHost{stubHost: sh, kv: kv, docMode: docMode}
-	comp := New(host, WithDocPolicy(host))
+	comp := New(host, WithDocPolicy(host), WithHookProviders(rapidBridgeContributorSource()))
 	comp.runModeBridge(context.Background())
 
 	composeCompleted, composeSent, composeSlot := rapidBridgeExpect(composeMode, composeSentinel, legacyPin, composeUser)

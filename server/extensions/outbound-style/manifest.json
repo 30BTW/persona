@@ -24,7 +24,11 @@
     "outbound": [
       {
         "id": "outbound-style",
-        "surfaces": ["message"]
+        "surfaces": ["message"],
+        "annotation_hints": [
+          {"code": "style.group_review", "hint": "missing_decision_ask"},
+          {"code": "style.dialect_residual", "hint": "dialect_residual"}
+        ]
       }
     ]
   }

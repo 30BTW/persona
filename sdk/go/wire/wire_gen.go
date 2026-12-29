@@ -1081,6 +1081,23 @@ type OutboundItem struct {
 	// The outbound surfaces this hook handles: message and/or document. The authoritative wire enum is OutboundSurface
 	// in outbound.schema.json.
 	Surfaces []string `json:"surfaces"`
+	// Optional binding of this provider's stable annotation codes (the codes it returns in outbound.prepare) to the
+	// neutral card hint categories Core renders. The hint is only attached when a prepare result for a declared surface
+	// returns that code; Core never derives it from the provider response. A code omitted here carries no card
+	// suggestion. The message categories require the message surface and the document category requires the document
+	// surface.
+	AnnotationHints []OutboundAnnotationHint `json:"annotation_hints,omitempty"`
+}
+
+// OutboundAnnotationHint: one provider annotation code bound to a neutral card hint category for one outbound
+// surface. Codes are provider-owned machine identifiers; the category is Core's fixed presentation vocabulary. The
+// hub rejects a hint whose surface mismatch with the declaring item and duplicate codes for the same surface.
+type OutboundAnnotationHint struct {
+	// The annotation code this extension returns in outbound.prepare results.
+	Code string `json:"code"`
+	// Neutral card category: missing_decision_ask and dialect_residual bind to the message surface, referenced_doc_stale
+	// to the document surface.
+	Hint string `json:"hint"`
 }
 
 // MemorySourceItem: the extension's memory, read by the manager one entry at a time (memory.entries;
@@ -17391,6 +17408,7 @@ var newDef = map[string]func() any{
 	"CloudCustomAction":                   func() any { return new(CloudCustomAction) },
 	"TerminalSessionItem":                 func() any { return new(TerminalSessionItem) },
 	"OutboundItem":                        func() any { return new(OutboundItem) },
+	"OutboundAnnotationHint":              func() any { return new(OutboundAnnotationHint) },
 	"MemorySourceItem":                    func() any { return new(MemorySourceItem) },
 	"RepositoryLinkLabel":                 func() any { return new(RepositoryLinkLabel) },
 	"RoutineFactsItem":                    func() any { return new(RoutineFactsItem) },

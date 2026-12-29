@@ -1,4 +1,4 @@
-package extmgr
+package outboundhooks
 
 // End-to-end routing for the transitional builtin outbound extensions. These
 // tests drive the real outbound-style and proposal-brief programs in process

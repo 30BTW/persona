@@ -33,6 +33,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr/mailhost"
 	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
+	"github.com/nwverse/persona/server/internal/extmgr/outboundhooks"
 	"github.com/nwverse/persona/server/internal/extmgr/sandboxmedia"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/extmgr/syncsucc"
@@ -44,6 +45,7 @@ import (
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
+	"github.com/nwverse/persona/server/internal/outboundhookwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/update"
@@ -609,6 +611,36 @@ func (ps *extensions) runtimeAt(id string) *hubExtension {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	return ps.byID[id]
+}
+
+// OutboundProviders returns the live outbound hook providers for the running
+// extensions that declare an active outbound contribution. The assistant
+// re-invokes it per prepare/observe snapshot; all manifest and process rules
+// live in extmgr/outboundhooks.
+func (h *Manager) OutboundProviders() []outboundhookwire.Provider {
+	if h == nil || !h.startedNow() || h.extensions == nil || h.extensions.reg == nil {
+		return nil
+	}
+	ps := h.extensions
+	return outboundhooks.Providers(ps.reg.Snapshots(), func(id string) (interface {
+		Call(ctx context.Context, method string, params, out any) error
+	}, bool) {
+		hp := ps.get(id)
+		if hp == nil || hp.proc == nil {
+			return nil, false
+		}
+		return hp.proc, true
+	})
+}
+
+// OutboundContributors lists every installed, enabled outbound contributor,
+// independent of process liveness. Discovery and grant rules live in
+// extmgr/outboundhooks; the mode bridge uses this for model-route ownership.
+func (h *Manager) OutboundContributors() []outboundhookwire.Contributor {
+	if h == nil || h.extensions == nil || h.extensions.reg == nil {
+		return nil
+	}
+	return outboundhooks.Contributors(h.extensions.reg.Snapshots())
 }
 
 // lockRuntime serializes replacement of a runtime, including its socket and registrations.

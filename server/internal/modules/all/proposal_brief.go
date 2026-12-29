@@ -4,11 +4,7 @@ package all
 
 import (
 	proposalbrief "github.com/nwverse/persona/server/extensions/proposal-brief"
-	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
-	"github.com/nwverse/persona/server/internal/outboundhook"
-	"github.com/nwverse/persona/server/internal/outboundhookwire"
 )
 
 // proposal-brief is a transitional built-in standard extension for the
@@ -17,23 +13,12 @@ import (
 // before the same-ID hand-off to the official extension repository. It is off
 // by default: it only answers outbound.prepare/outbound.observe, the host runs
 // it in shadow mode, and it never changes the authoritative document path.
+//
+// Its annotation-code-to-card-hint binding and its model purpose are declared
+// in the extension's own manifest (contributes.outbound[].annotation_hints and
+// the models permission); Core discovers both from the effective manifest and
+// never names the extension id here.
 func init() {
-	// Composition-root wiring: tell the Core mode bridge which extension model
-	// purpose owns the document domain. Core stays module-name-free.
-	outboundcomposeadapt.RegisterModeBridgeTarget(
-		"proposal-brief",
-		outboundcomposeadapt.ModeBridgeDomainDoc,
-		assistantwire.ExtensionPurposePrefix+"proposal-brief",
-	)
-	// Bind this extension's document annotation vocabulary onto Core's neutral
-	// card hint category. This is the one layer allowed to name the provider's
-	// code namespace; the Core adapter only projects the neutral hints. The call
-	// records a module switch seam, so a switched-off/trimmed module contributes
-	// no classification and the document hint degrades to the authoritative
-	// local ledger count alone.
-	outboundhook.RegisterAnnotationHints("proposal-brief", map[string]outboundhookwire.AnnotationHint{
-		"brief.referenced_doc_stale": outboundhookwire.AnnotationHintReferencedDocStale,
-	})
 	builtinext.RegisterStandard(builtinext.StandardExtension{
 		Module: "proposal-brief", Subcommand: "proposal-brief",
 		Summary:     "Run the proposal brief reference extension",

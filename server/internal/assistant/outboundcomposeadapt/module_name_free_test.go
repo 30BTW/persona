@@ -8,9 +8,10 @@ import (
 )
 
 // Finding #8 (P2): Core adapter production code must not hardcode optional
-// extension module ids. The module->purpose mapping belongs to the composition
-// root (server/internal/modules/all). This scan fails if either legacy module
-// literal returns in any non-test Go source of this package, comments included.
+// extension module ids. The module->purpose mapping is discovered from the
+// installed extension's effective manifest and model grant. This scan fails
+// if either legacy module literal returns in any non-test Go source of this
+// package, comments included.
 func TestAdaptProductionCodeHasNoHardcodedExtensionModuleNames(t *testing.T) {
 	for _, literal := range []string{"outbound-style", "proposal-brief"} {
 		var offenders []string
@@ -33,7 +34,7 @@ func TestAdaptProductionCodeHasNoHardcodedExtensionModuleNames(t *testing.T) {
 		}
 		if len(offenders) > 0 {
 			t.Fatalf("production files %v still hardcode extension module literal %q; "+
-				"register the domain target via RegisterModeBridgeTarget in the composition root",
+				"the owner is discovered from the extension manifest via OutboundContributors",
 				offenders, literal)
 		}
 	}

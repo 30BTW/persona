@@ -13,7 +13,25 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
+
+// outboundAnnotationCodePattern bounds a provider annotation code to the
+// machine-safe character set the card pipeline accepts (matching the schema).
+var outboundAnnotationCodePattern = lazyre.New(`^[A-Za-z0-9._:-]+$`)
+
+// outboundHintSurface maps a neutral card hint to the only outbound surface
+// that may declare it.
+func outboundHintSurface(hint string) (string, bool) {
+	switch hint {
+	case "missing_decision_ask", "dialect_residual":
+		return string(wire.OutboundSurfaceMessage), true
+	case "referenced_doc_stale":
+		return string(wire.OutboundSurfaceDocument), true
+	default:
+		return "", false
+	}
+}
 
 // Validate checks everything a manifest can be checked for on its own (docs/plans/plan-extensions.md "Key decisions"). What depends on
 // the hub (the platform's command, engines, ids other plugins use) is the registry's.
@@ -142,6 +160,37 @@ func (m *Manifest) validate(installed bool) error {
 				bad("contributes.%s: %q twice", name, id)
 			}
 			seen[id] = true
+		}
+		if name == "outbound" {
+			var outbound []wire.OutboundItem
+			if err := json.Unmarshal(m.Contributes[name], &outbound); err != nil {
+				bad("contributes.%s: %v", name, err)
+			} else {
+				seenHints := map[string]bool{}
+				for index, item := range outbound {
+					for _, declared := range item.AnnotationHints {
+						if n := utf8.RuneCountInString(declared.Code); n < 1 || n > 64 ||
+							!outboundAnnotationCodePattern.MatchString(declared.Code) {
+							bad("contributes.outbound[%d].annotation_hints code %q: 1-64 chars of A-Za-z0-9._:-", index, declared.Code)
+							continue
+						}
+						surface, ok := outboundHintSurface(declared.Hint)
+						if !ok {
+							bad("contributes.outbound[%d].annotation_hints hint %q: must be missing_decision_ask, dialect_residual or referenced_doc_stale", index, declared.Hint)
+							continue
+						}
+						if !slices.Contains(item.Surfaces, surface) {
+							bad("contributes.outbound[%d].annotation_hints %q: %q hint requires the %s surface", index, declared.Code, declared.Hint, surface)
+							continue
+						}
+						key := surface + "\x00" + declared.Code
+						if seenHints[key] {
+							bad("contributes.outbound: annotation code %q is declared twice for the %s surface", declared.Code, surface)
+						}
+						seenHints[key] = true
+					}
+				}
+			}
 		}
 		if p.NeedsRPC && !m.Runtime.SpeaksRPC() && (name != "ui" || !m.hasOnlyStaticUI()) {
 			bad("contributes.%s needs a runtime that speaks the protocol", name)

@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/outboundcompose"
-	"github.com/nwverse/persona/server/internal/outboundhook"
 	"github.com/nwverse/persona/server/internal/outboundhookwire"
 	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
@@ -341,7 +340,7 @@ func classifyHookSignals(
 			continue
 		}
 		seenAnn[key] = struct{}{}
-		outAnns = append(outAnns, newHookAnnotation(code, sev))
+		outAnns = append(outAnns, newHookAnnotation(code, sev, a.Hint))
 	}
 	outCodes := make([]string, 0, len(codes))
 	seenCode := make(map[string]struct{}, len(codes))
@@ -436,16 +435,17 @@ func (o composeOutcome) GuardCodes() []string {
 // LatencyMs returns the bounded elapsed provider latency in milliseconds.
 func (o composeOutcome) LatencyMs() int64 { return o.latencyMS }
 
-// hookSignalsFromAnnotations projects classified provider annotations onto the
-// two card soft-hint booleans. The code->neutral-hint map is owned by the
-// composition root and lives in the neutral outboundhook dispatcher; this
-// adapter never names a provider's proprietary code namespace. An unregistered
-// code carries no card hint.
+// hookSignalsFromAnnotations merges the manifest-bound neutral hints carried
+// by classified annotations into the two card soft-hint booleans. The adapter
+// only reads the closed categories; no provider code namespace is known here.
 func hookSignalsFromAnnotations(anns []HookAnnotation) (missingDecisionAsk, dialectResidual bool) {
-	codes := make([]string, 0, len(anns))
 	for _, a := range anns {
-		codes = append(codes, a.Code())
+		switch a.Hint() {
+		case outboundhookwire.AnnotationHintMissingDecisionAsk:
+			missingDecisionAsk = true
+		case outboundhookwire.AnnotationHintDialectResidual:
+			dialectResidual = true
+		}
 	}
-	classified := outboundhook.ClassifyAnnotationCodes(codes)
-	return classified.MissingDecisionAsk(), classified.DialectResidual()
+	return missingDecisionAsk, dialectResidual
 }
