@@ -1021,12 +1021,12 @@ func (s *Service) scheduleQueuedRetry(machine, id string, err error, answered ..
 func (s *Service) resumeSetupRelays(ctx context.Context, machine, sid string) {
 	b := &s.relays
 	b.mu.Lock()
-	if sid == "" && b.setup.Len() == 0 {
+	if sid == "" && b.setup.Len() == 0 && (!b.loaded || !supervisequeue.HasUntriedLookAfter(b.st.Queue, func(c string, m relayMsg) supervisequeue.Sender { return b.sentByLocked(c)(m) })) {
 		b.mu.Unlock()
 		return
 	}
-	loaded := sid != "" && s.relayLocked(ctx)
-	convs, machines, changed := b.holdsLocked(&b.st).Resume(sid, machine, s.sameMachine)
+	loaded := (sid != "" || b.loaded) && s.relayLocked(ctx)
+	convs, machines, changed := supervisequeue.ResumeWithLookAfter(b.holdsLocked(&b.st), b.st.Queue, b.loaded, sid, machine, s.sameMachine, func(c string, m relayMsg) supervisequeue.Sender { return b.sentByLocked(c)(m) }, func(m *relayMsg) { m.LookAfter = time.Time{} })
 	if changed && loaded {
 		s.saveRelayBestEffortLocked()
 	}

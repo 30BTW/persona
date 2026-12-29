@@ -630,6 +630,9 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	rec.recordModelCooldown(r, at)
 	endpointOK := false
 	if r.Ok {
+		if r.Model != "" && (rec.State == HealthOK || target.multiProto && target.protocol != "") {
+			rec.recordModelSuccess("model:"+strings.ToLower(strings.TrimSpace(r.Model)), at)
+		}
 		okView := LauncherHealth{
 			Machine:     machine,
 			Launcher:    launcher,
@@ -962,6 +965,8 @@ func (c *Component) LauncherLimitTurnSettled(ctx context.Context, machine, sid s
 				if matchedKey, _, blocked := c.agyModelQuotaMatch(ctx, machine, sess.Launcher, sess.Model, h, false); blocked && sess.UpdatedAt.After(h.agyModelCooldown(matchedKey).CheckedAt) {
 					c.RecordHealth(ctx, machine, sess.Launcher, HealthResult{Ok: true, Agent: "agy", Model: sess.Model, Scope: cmp.Or(sess.QuotaScope(), h.QuotaScope), Source: HealthSourceSession, At: sess.UpdatedAt, Observed: &h})
 				}
+			} else if !agy {
+				c.observeSessionQuotaRecovery(ctx, machine, sess)
 			}
 			return
 		}

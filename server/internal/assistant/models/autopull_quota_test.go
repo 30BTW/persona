@@ -705,3 +705,71 @@ func TestManagedChannelMultiAliasAndModelAliasRecoveryAndSessionRecovery(t *test
 		t.Fatalf("warm LauncherQuotaScope triggered %d launchers.list RPC(s)", after-before)
 	}
 }
+
+func TestSettledSessionClearsStaleMultiModelQuotaLimits(t *testing.T) {
+	ctx := t.Context()
+	s, _, d := newManagedRelayFixture(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	t1 := now.Add(-2 * time.Hour)
+	t2 := now.Add(-10 * time.Minute)
+	t3 := now.Add(-5 * time.Minute)
+	reset := now.Add(40 * time.Hour)
+
+	// Seed two stale scoped quota limits for model-a and one for model-b on managed relay.
+	seed := HealthStore{QuotaLimits: []AccountQuotaLimit{
+		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:old-a", Model: "provider/model-a"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
+		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:old-b", Model: "provider/model-a"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
+		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:old-a", Model: "provider/model-b"}, Launcher: "relay", At: t1, Reset: reset, Error: "429"},
+	}}
+	if err := s.host.Store().PutSetting(ctx, LaunchersHealthKey, seed); err != nil {
+		t.Fatal(err)
+	}
+	s.health.Mu.Lock()
+	s.health.Loaded = false
+	s.health.Mu.Unlock()
+
+	// Also keep an old idle 429 session for model-a on the node.
+	old429 := proto.Session{
+		SessionID: "old-429", Launcher: "relay", Agent: "claude", Model: "provider/model-a",
+		Status: proto.StatusIdle, UpdatedAt: t1,
+		TurnErrorKind: proto.TurnErrorUsageLimit, TurnError: "API Error: 429 quota", TurnErrorResetsAt: &reset,
+	}
+	old429.SetQuotaScope("claude:old-a")
+	okModelA := proto.Session{
+		SessionID: "ok-a", Launcher: "relay", Agent: "claude", Model: "provider/model-a",
+		Status: proto.StatusIdle, LastText: "Done.", UpdatedAt: t2,
+	}
+	okModelA.SetQuotaScope("claude:current")
+	okModelB := proto.Session{
+		SessionID: "ok-b", Launcher: "relay", Agent: "claude", Model: "provider/model-b",
+		Status: proto.StatusIdle, LastText: "Done.", UpdatedAt: t3,
+	}
+	okModelB.SetQuotaScope("claude:current")
+	d.setSessions("server", []proto.Session{old429, okModelA, okModelB})
+
+	// Before recovery, model-a is blocked by stale quota_limits.
+	if _, blocked := s.ModelQuotaUnavailable(ctx, "server", "relay", "provider/model-a"); !blocked {
+		t.Fatal("expected model-a to be blocked before settled turn recovery")
+	}
+
+	// Clean settled turn on model-a clears both scoped model-a limits while keeping model-b limited.
+	s.LauncherLimitTurnSettled(ctx, "server", "ok-a")
+	_, memLimits := s.QuotaLimitSnapshot(ctx)
+	if len(memLimits) != 1 || memLimits[0].Model != "provider/model-b" {
+		t.Fatalf("QuotaLimits after ok-a = %+v, want only provider/model-b", memLimits)
+	}
+	if _, blocked := s.ModelQuotaUnavailable(ctx, "server", "relay", "provider/model-a"); blocked {
+		t.Fatal("model-a stayed blocked after settled turn recovery")
+	}
+
+	// Clean settled turn on model-b clears model-b AND must not let old429 resurrect model-a
+	// even though rec.Model is now provider/model-b (ModelSucceededAt preserves model-a recovery).
+	s.LauncherLimitTurnSettled(ctx, "server", "ok-b")
+	_, memLimits = s.QuotaLimitSnapshot(ctx)
+	if len(memLimits) != 0 {
+		t.Fatalf("QuotaLimits after ok-b = %+v, want empty", memLimits)
+	}
+	if _, blocked := s.ModelQuotaUnavailable(ctx, "server", "relay", "provider/model-a"); blocked {
+		t.Fatal("old 429 session resurrected model-a after model-b succeeded")
+	}
+}

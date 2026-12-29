@@ -551,11 +551,37 @@ func multiModelUsageIgnored(multiModel bool, h LauncherHealth, model string, ali
 	return !healthMatchesModel(h, model, aliases)
 }
 
-func quotaRecoveredWith(h LauncherHealth, key AccountQuotaKey, launcher string, at time.Time, opt quotaRecoveryOpt) bool {
-	if h.State != HealthOK || at.After(h.CheckedAt) {
+func modelSucceededSince(succeeded map[string]time.Time, model string, aliases []string, at time.Time) bool {
+	if len(succeeded) == 0 || model == "" {
 		return false
 	}
-	if key.Model != "" && !modelsMatch(h.Model, key.Model, opt.probeAliases, opt.limitAliases) {
+	if succ, ok := succeeded["model:"+strings.ToLower(strings.TrimSpace(model))]; ok && !at.After(succ) {
+		return true
+	}
+	for _, id := range aliases {
+		if succ, ok := succeeded["model:"+strings.ToLower(strings.TrimSpace(id))]; ok && !at.After(succ) {
+			return true
+		}
+	}
+	for k, succ := range succeeded {
+		if id, ok := strings.CutPrefix(k, "model:"); ok && !at.After(succ) && modelsMatch(id, model, nil, aliases) {
+			return true
+		}
+	}
+	return false
+}
+
+func quotaRecoveredWith(h LauncherHealth, key AccountQuotaKey, launcher string, at time.Time, opt quotaRecoveryOpt) bool {
+	if h.State != HealthOK {
+		return false
+	}
+	recoveredByTime := !at.After(h.CheckedAt)
+	if key.Model != "" {
+		if !modelSucceededSince(h.ModelSucceededAt, key.Model, opt.limitAliases, at) &&
+			!(recoveredByTime && modelsMatch(h.Model, key.Model, opt.probeAliases, opt.limitAliases)) {
+			return false
+		}
+	} else if !recoveredByTime {
 		return false
 	}
 	managed := h.ChannelKind == proto.ChannelManaged || len(opt.channelAliases) > 0
@@ -590,4 +616,143 @@ func pruneRecoveredQuotaLimitsLocked(b *healthBook, h LauncherHealth, machine st
 		return quotaRecoveredWith(h, key, cmp.Or(limit.Launcher, limit.FallbackLauncher), limit.At, opt)
 	})
 	return len(b.QuotaLimits) != before
+}
+
+// observeSessionQuotaRecovery clears stale per-model/account quota limits and suppresses older
+// idle 429 sessions when a non-AGY session on the same launcher settles with a clean reply.
+func (c *Component) observeSessionQuotaRecovery(ctx context.Context, machine string, sess proto.Session) {
+	if sess.Launcher == "" || sess.UpdatedAt.IsZero() {
+		return
+	}
+	now := time.Now().UTC()
+	successAt := sess.UpdatedAt.UTC()
+	if successAt.After(now) {
+		successAt = now
+	}
+	multiModel := c.IsMultiModelQuotaLauncher(ctx, machine, sess.Launcher, sess.Agent)
+	var recoveredModels []string
+	if primary := cmp.Or(sessionObservedModel(&sess), strings.TrimSpace(sess.Model)); primary != "" {
+		recoveredModels = append(recoveredModels, primary)
+	}
+	if sess.RequestedModel != nil {
+		if req := cleanObservedModel(*sess.RequestedModel); req != "" && !slices.ContainsFunc(recoveredModels, func(m string) bool { return proto.SameLauncherModel(m, req) }) {
+			recoveredModels = append(recoveredModels, req)
+		}
+	}
+	if len(recoveredModels) == 0 {
+		if multiModel {
+			return
+		}
+		recoveredModels = []string{""}
+	}
+
+	cur, hasCur := c.LauncherHealth(ctx, machine, sess.Launcher)
+	if hasCur && cur.Unusable() && cur.Kind != ErrKindUsageLimit {
+		return
+	}
+
+	target := c.ResolveHealthTarget(ctx, machine, sess.Launcher)
+	scope := sess.QuotaScope()
+	allowEmpty := c.allowsEmptyQuotaScope(ctx, machine, sess.Launcher, target.channelKind)
+	if multiModel && allowEmpty {
+		scope = ""
+	}
+	channelAliases := c.managedChannelAliases(ctx, target)
+
+	// Fast check: only mutate health state when there is an active quota limit or live 429 session
+	// for this launcher/model that is older than successAt and not yet marked recovered.
+	liveLimits := c.liveQuotaLimits(ctx, machine, now)
+	rawLimited, _ := c.host.NodeSessionsWhere(machine, func(other *proto.Session) bool {
+		if other.Archived || other.IsDeleted() || other.Agent == "agy" || proto.IsAgyAccountLauncher(other.Launcher) ||
+			other.TurnErrorKind != proto.TurnErrorUsageLimit || other.TurnError == "" ||
+			other.TurnErrorResetsAt == nil || !other.TurnErrorResetsAt.After(now) || other.TurnErrorResetsAt.Sub(now) > HealthLimitMax {
+			return false
+		}
+		if other.UpdatedAt.After(successAt) {
+			return false
+		}
+		if other.Launcher == sess.Launcher {
+			return true
+		}
+		return target.channelKind == proto.ChannelManaged && channelAliases[other.Launcher]
+	})
+
+	for _, m := range recoveredModels {
+		probeAliases := c.channelModelAliases(ctx, machine, sess.Launcher, m, channelAliases)
+		okView := LauncherHealth{
+			Machine: machine, Launcher: sess.Launcher,
+			Channel: target.channel, ChannelKind: target.channelKind,
+			State: HealthOK, Model: m, QuotaScope: scope, CheckedAt: successAt,
+		}
+		opt := quotaRecoveryOpt{
+			allowEmptyScope: allowEmpty,
+			probeAliases:    probeAliases,
+			channelAliases:  channelAliases,
+		}
+
+		needsRecovery := false
+		if hasCur && cur.Kind == ErrKindUsageLimit && cur.Failing() && !cur.CheckedAt.After(successAt) {
+			if !multiModel || (m != "" && healthMatchesModel(cur, m, probeAliases)) {
+				needsRecovery = true
+			}
+		}
+		if !needsRecovery {
+			for _, lim := range liveLimits {
+				if lim.Model == "" && multiModel {
+					continue
+				}
+				if quotaRecoveredWith(okView, lim.AccountQuotaKey, cmp.Or(lim.Launcher, lim.FallbackLauncher), lim.At, opt) {
+					needsRecovery = true
+					break
+				}
+			}
+		}
+		if !needsRecovery {
+			for _, other := range rawLimited {
+				if hasCur && c.QuotaRecoveredForSession(ctx, cur, other, multiModel) {
+					continue
+				}
+				om := sessionQuotaModel(&other, multiModel)
+				if multiModel && om == "" && !assistantwire.NativeAccountUsageLimitText(other.TurnError) {
+					continue
+				}
+				key := quotaKey(machine, other.QuotaScope(), other.Launcher, om)
+				if quotaRecoveredWith(okView, key, other.Launcher, other.UpdatedAt, opt) {
+					needsRecovery = true
+					break
+				}
+			}
+		}
+		if !needsRecovery {
+			continue
+		}
+
+		// Preserve CheckedAt monotonicity when an existing HealthOK record is newer than successAt.
+		if hasCur && cur.State == HealthOK && cur.CheckedAt.After(successAt) {
+			b := &c.health
+			b.Mu.Lock()
+			c.HealthLoadLocked(ctx)
+			pruned := pruneRecoveredQuotaLimitsLocked(b, okView, machine, now, !multiModel, opt)
+			rec, _ := b.RecordFor(machine, sess.Launcher, target)
+			recorded := false
+			if rec != nil && m != "" {
+				recorded = rec.recordModelSuccess("model:"+strings.ToLower(strings.TrimSpace(m)), successAt)
+			}
+			if pruned || recorded {
+				b.rev++
+				if rec != nil {
+					rec.Rev = b.rev
+				}
+				c.healthSaveLocked(ctx)
+			}
+			b.Mu.Unlock()
+			continue
+		}
+
+		c.RecordHealth(ctx, machine, sess.Launcher, HealthResult{
+			Ok: true, Agent: sess.Agent, Model: m, Scope: scope,
+			Source: HealthSourceSession, At: successAt,
+		})
+		cur, hasCur = c.LauncherHealth(ctx, machine, sess.Launcher)
+	}
 }

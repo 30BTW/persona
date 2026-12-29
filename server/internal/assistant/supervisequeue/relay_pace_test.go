@@ -729,3 +729,69 @@ func TestHeldNoticeByProblem(t *testing.T) {
 		}
 	}
 }
+
+func TestOnlyChangeHelpsUntriedLookAfterAndClear(t *testing.T) {
+	now := time.Date(2026, 12, 29, 4, 37, 0, 0, time.UTC)
+	future := now.Add(41 * time.Hour)
+	past := now.Add(-time.Minute)
+	type item struct {
+		id         string
+		mayBeThere bool
+		lookAfter  time.Time
+	}
+	sentBy := func(m item) supervisequeue.Sender {
+		return supervisequeue.SentBy(m.id, "supervise", "supervise", m.mayBeThere, now).WithLookAfter(m.lookAfter)
+	}
+	h := &hub{queues: map[string][]queuedMessage{}}
+
+	// Untried future LookAfter (e.g. model quota reset) must not block switching even without a setup hold clock.
+	if !supervisequeue.OnlyChangeHelps(h.holds(), "chat", []item{{id: "1", lookAfter: future}}, sentBy, now) {
+		t.Fatal("untried future LookAfter must allow switch")
+	}
+	// If any message may already have arrived (TriedAt/DoubtedAt/DeliveryQueued), switch stays blocked.
+	if supervisequeue.OnlyChangeHelps(h.holds(), "chat", []item{{id: "1", mayBeThere: true, lookAfter: future}}, sentBy, now) {
+		t.Fatal("in-doubt LookAfter must not allow switch")
+	}
+	// If a message is due now or has no LookAfter, switch stays blocked.
+	if supervisequeue.OnlyChangeHelps(h.holds(), "chat", []item{{id: "1", lookAfter: future}, {id: "2"}}, sentBy, now) {
+		t.Fatal("mixed ready and deferred messages must not allow switch")
+	}
+	if supervisequeue.OnlyChangeHelps(h.holds(), "chat", []item{{id: "1", lookAfter: past}}, sentBy, now) {
+		t.Fatal("past LookAfter is ready to drain and must not be treated as held")
+	}
+
+	// ClearUntriedLookAfter clears only untried items and preserves in-doubt items.
+	queues := map[string][]item{
+		"c1": {{id: "u1", lookAfter: future}, {id: "d1", mayBeThere: true, lookAfter: future}},
+		"c2": {{id: "u2", lookAfter: future}},
+	}
+	convSentBy := func(_ string, m item) supervisequeue.Sender { return sentBy(m) }
+	if !supervisequeue.HasUntriedLookAfter(queues, convSentBy) {
+		t.Fatal("expected HasUntriedLookAfter to be true")
+	}
+	cleared := supervisequeue.ClearUntriedLookAfter(queues, "c1", convSentBy, func(m *item) { m.lookAfter = time.Time{} })
+	if len(cleared) != 1 || cleared[0] != "c1" {
+		t.Fatalf("cleared = %v, want [c1]", cleared)
+	}
+	if !queues["c1"][0].lookAfter.IsZero() {
+		t.Fatal("untried LookAfter in c1 was not cleared")
+	}
+	if !queues["c1"][1].lookAfter.Equal(future) {
+		t.Fatal("in-doubt LookAfter in c1 must be preserved")
+	}
+	if !queues["c2"][0].lookAfter.Equal(future) {
+		t.Fatal("targeted clear for c1 touched c2")
+	}
+	clearedAll := supervisequeue.ClearUntriedLookAfter(queues, "", convSentBy, func(m *item) { m.lookAfter = time.Time{} })
+	if len(clearedAll) != 1 || clearedAll[0] != "c2" || supervisequeue.HasUntriedLookAfter(queues, convSentBy) {
+		t.Fatalf("broad clear failed: clearedAll=%v hasUntried=%v", clearedAll, supervisequeue.HasUntriedLookAfter(queues, convSentBy))
+	}
+
+	// ResumeWithLookAfter clears untried LookAfter and reports the unblocked conversation.
+	queues["c3"] = []item{{id: "u3", lookAfter: future}}
+	same := func(a, b string) bool { return a == b }
+	convs, _, changed := supervisequeue.ResumeWithLookAfter(h.holds(), queues, true, "c3", "", same, convSentBy, func(m *item) { m.lookAfter = time.Time{} })
+	if !changed || len(convs) != 1 || convs[0] != "c3" || !queues["c3"][0].lookAfter.IsZero() {
+		t.Fatalf("ResumeWithLookAfter failed: convs=%v changed=%v lookAfter=%v", convs, changed, queues["c3"][0].lookAfter)
+	}
+}
