@@ -387,7 +387,7 @@ struct CoreTasksListView: View {
                         let openVisible = listLayout.isVisible(.open)
                         taskRow(row, placement: layout.choice(.openDetail) ?? .pinned)
                             .themedRow()
-                            .listRowBackground(isSelected ? Theme.accent.opacity(0.12) : nil)
+                            .duoSplitRowSelected(isSelected)
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                 if isRegular && writable && completeVisible {
                                     Button {

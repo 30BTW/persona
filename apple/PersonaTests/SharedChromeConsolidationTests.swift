@@ -225,5 +225,30 @@ struct SharedChromeConsolidationTests {
         #expect(!homeBody.contains("FirstMessagePending("))
         #expect(!homeBody.contains("ReadinessHomeCard("))
     }
+
+    @MainActor @Test func duoSplitRowAndMasterColumnPrimitivesUnifySelectionPlaceholderAndSearch() throws {
+        #expect(DuoSplitRowHighlight.listRow != DuoSplitRowHighlight.roundedBackground)
+        _ = DuoSplitRowStyle.selectionTint
+
+        let duoSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/DuoMasterDetail.swift"), encoding: .utf8)
+        #expect(duoSource.contains("struct DuoMasterColumn<"))
+        #expect(duoSource.contains("static var selectionTint: Color { Theme.accentTint }"))
+        #expect(duoSource.contains("func duoSplitRowSelected("))
+
+        let coreTasksSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Features/TasksKernel/CoreTasksListView.swift"), encoding: .utf8)
+        #expect(coreTasksSource.contains(".duoSplitRowSelected(isSelected)"))
+        #expect(!coreTasksSource.contains("Theme.accent.opacity(0.12)"))
+
+        let directionSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Assistant/DirectionPage.swift"), encoding: .utf8)
+        #expect(directionSource.contains("DuoMasterColumn("))
+        #expect(directionSource.contains("SplitPlaceholder("))
+        #expect(!directionSource.contains("DuoSplitMasterHeader("))
+
+        let chatsSource = try String(contentsOf: Self.appleRoot.appending(path: "Persona/Views/Chats/ChatsView.swift"), encoding: .utf8)
+        let splitPlaceholderCount = chatsSource.components(separatedBy: "SplitPlaceholder(").count - 1
+        #expect(splitPlaceholderCount == 1, "ChatsView should define SplitPlaceholder once via agentsSplitPlaceholder, found \(splitPlaceholderCount)")
+        #expect(chatsSource.contains("SearchCapsuleField("))
+        #expect(!chatsSource.contains(".textFieldStyle(.roundedBorder)"))
+    }
 }
 #endif

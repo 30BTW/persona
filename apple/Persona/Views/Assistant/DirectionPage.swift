@@ -440,24 +440,23 @@ struct DirectionPage: View {
                 }
             }
         ) {
-            VStack(spacing: Theme.Space.flush) {
-                DuoSplitMasterHeader(surfaceColor: Theme.groupedPage) {
-                    DuoSplitMasterTitle(text: DirectionPageTitle.of(id, read: page.read, in: model))
-                } trailing: {
-                    if let direction {
-                        if let summary = DirectionTreeRegularPresentation.aggregateSummary(for: [direction]) {
-                            Text(summary)
-                                .font(Theme.Font.caption)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        }
-                        DirectionCountsLine(direction: direction)
+            DuoMasterColumn(
+                title: DirectionPageTitle.of(id, read: page.read, in: model),
+                surfaceColor: Theme.groupedPage
+            ) {
+                if let direction {
+                    if let summary = DirectionTreeRegularPresentation.aggregateSummary(for: [direction]) {
+                        Text(summary)
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
                     }
+                    DirectionCountsLine(direction: direction)
                 }
+            } content: {
                 directionList(direction: direction, tasks: tasks, regular: true)
             }
-            .background { Theme.groupedPage.ignoresSafeArea() }
         } detail: { todoID in
             TodoDetailView(
                 todoID: todoID,
@@ -472,12 +471,11 @@ struct DirectionPage: View {
             )
             .id(todoID)
         } placeholder: {
-            EmptyStateView(
+            SplitPlaceholder(
                 symbol: Theme.Icon.todo,
                 title: String(localized: "Select a to-do"),
                 message: String(localized: "Pick any to-do on the left to inspect its progress, decisions, and linked agents.")
             )
-            .themedPage()
         }
     }
     #endif

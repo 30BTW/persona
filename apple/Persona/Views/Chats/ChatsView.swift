@@ -443,6 +443,14 @@ struct ChatsView: View {
     /// Programmatic list opens close the custom field just like a NavigationLink. System search keeps its own closing.
     private var listPushPath: Binding<NavigationPath> { ownsTop ? pushing : $path }
 
+    private var agentsSplitPlaceholder: some View {
+        SplitPlaceholder(
+            symbol: Theme.Icon.agents,
+            title: String(localized: "Choose an Agent"),
+            message: String(localized: "Click an agent in the list on the left to open its chat here.")
+        )
+    }
+
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("ChatsView")
@@ -465,8 +473,7 @@ struct ChatsView: View {
                             .id(value)
                             .sidebarRootPage(ownsBack: value.base is SessionKey)
                     } else {
-                        SplitPlaceholder(symbol: Theme.Icon.agents, title: String(localized: "Choose an Agent"),
-                                         message: String(localized: "Click an agent in the list on the left to open its chat here."))
+                        agentsSplitPlaceholder
                     }
                 }
                 #if DEBUG && os(iOS)
@@ -478,8 +485,7 @@ struct ChatsView: View {
                 // (embedded) draws the root the sidebar picked, the conversation or another page (#8359).
                 AssistantView()
             } else {
-                SplitPlaceholder(symbol: Theme.Icon.agents, title: String(localized: "Choose an Agent"),
-                                 message: String(localized: "Click an agent in the list on the left to open its chat here."))
+                agentsSplitPlaceholder
             }
         }
         .environment(\.unifiedPath, unified == nil ? nil : pushing)
@@ -1873,9 +1879,14 @@ struct AgentsList: View {
 
     @ViewBuilder func filterBar(_ base: [Session]) -> some View {
         if unified != nil, !ownsTop, directoryLayout.choice(.search) != nil, showsDirectorySearch {
-            TextField("Search Agents", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .padding(.horizontal, Theme.Space.page)
+            SearchCapsuleField(
+                prompt: String(localized: "Search Agents"),
+                text: $query,
+                surface: .chip(height: Theme.Size.wellL),
+                font: Theme.Font.secondary,
+                iconFont: Theme.Font.secondaryMedium
+            )
+            .padding(.horizontal, Theme.Space.page)
         }
         if directoryLayout.shows(.filters) {
             QuickFilterBar(selection: quick, counts: model.sessionLists.paged ? [:] : filterCounts,
