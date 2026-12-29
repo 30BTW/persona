@@ -39,13 +39,14 @@ var errOwnerResultNeedsReview = errors.New("bare accepted refused: the owner nee
 // ownerResultDelivery is bound to the Agent work and conversation checked before the review. For a
 // same-turn delivery, notice must be committed with the closure. A promotion alone can leave an empty turn.
 type ownerResultDelivery struct {
-	task     Todo
-	work     time.Time
-	after    time.Time
-	agents   []turnLook
-	archived map[SessionRef]ownerResultArchivedProof
-	replyID  string
-	notice   *FeedItem
+	task      Todo
+	work      time.Time
+	after     time.Time
+	agents    []turnLook
+	archived  map[SessionRef]ownerResultArchivedProof
+	replyID   string
+	replyText string
+	notice    *FeedItem
 }
 
 // ownerResultArchivedProof is a settled session that has left the live
@@ -184,7 +185,7 @@ func (s *Service) ownerResultDelivery(ctx context.Context, self string, t Todo, 
 	if !resultTurnEnd.IsZero() && resultTurnEnd.Equal(delivery.after) && s.taskWorkCurrent(t.ID, turn.Work) {
 		resultTurn = proto.TaskResultTurnID(receiptID(t.ID, turn))
 	}
-	replyID, supervising := s.ownerResultHistory(ctx, machine, t.Origin, delivery.after, resultTurn)
+	replyID, supervising := s.ownerResultHistoryInto(ctx, machine, t.Origin, delivery.after, resultTurn, &delivery.replyText)
 	if replyID != "" {
 		delivery.replyID = replyID
 		return delivery
@@ -291,6 +292,10 @@ func (s *Service) ownerResultAgentEnd(ctx context.Context, todo string, agent pr
 // integrity and safety checks, falling back to a bounded backward scan only when durable coverage is
 // unavailable or incomplete.
 func (s *Service) ownerResultHistory(ctx context.Context, machine, conversation string, after time.Time, turn proto.TaskResultTurnID) (replyID string, supervising bool) {
+	return s.ownerResultHistoryInto(ctx, machine, conversation, after, turn, nil)
+}
+
+func (s *Service) ownerResultHistoryInto(ctx context.Context, machine, conversation string, after time.Time, turn proto.TaskResultTurnID, replyText *string) (replyID string, supervising bool) {
 	var items []proto.Item
 	var history string
 	before := 0
@@ -323,7 +328,11 @@ func (s *Service) ownerResultHistory(ctx context.Context, machine, conversation 
 			break // an older node may ignore before_seq
 		}
 		items = append(page.Items, items...)
-		replyID, supervising = transcript.AssistantReplyDelivery(items, after, conversation, turn)
+		var text string
+		replyID, text, supervising = transcript.AssistantReplyDeliveryText(items, after, conversation, turn)
+		if replyID != "" && replyText != nil {
+			*replyText = text
+		}
 		more := first > 1 && (page.MoreBefore || page.More || page.HasMore != nil && *page.HasMore)
 		hasMore = more
 		before = first
@@ -343,7 +352,7 @@ func (s *Service) ownerResultHistory(ctx context.Context, machine, conversation 
 		return replyID, supervising
 	}
 	var durableComplete, aborted bool
-	if replyID, durableComplete, aborted = s.ownerResultDurableWakeReply(ctx, machine, conversation, history, before, after, turn); replyID != "" || aborted || durableComplete || ctx.Err() != nil {
+	if replyID, durableComplete, aborted = s.ownerResultDurableWakeReply(ctx, machine, conversation, history, before, after, turn, replyText); replyID != "" || aborted || durableComplete || ctx.Err() != nil {
 		return replyID, supervising
 	}
 	carry := supervision.OwnerResultPrefixBeforeFirstInput(items)
@@ -374,7 +383,10 @@ func (s *Service) ownerResultHistory(ctx context.Context, machine, conversation 
 			window = append(window, page.Items...)
 			window = append(window, carry...)
 		}
-		if id, _ := transcript.AssistantReplyDelivery(window, after, conversation, turn); id != "" {
+		if id, text, _ := transcript.AssistantReplyDeliveryText(window, after, conversation, turn); id != "" {
+			if replyText != nil {
+				*replyText = text
+			}
 			return id, supervising
 		}
 		more := first > 1 && (page.MoreBefore || page.More || page.HasMore != nil && *page.HasMore)
@@ -400,7 +412,7 @@ type ownerResultDurableTarget struct {
 	through   int
 }
 
-func (s *Service) ownerResultDurableWakeReply(ctx context.Context, machine, conversation, history string, before int, after time.Time, turn proto.TaskResultTurnID) (replyID string, durableComplete, aborted bool) {
+func (s *Service) ownerResultDurableWakeReply(ctx context.Context, machine, conversation, history string, before int, after time.Time, turn proto.TaskResultTurnID, replyText *string) (replyID string, durableComplete, aborted bool) {
 	if history == "" || !supervision.OwnerResultNeedleSafe(string(turn)) {
 		return "", false, false
 	}
@@ -502,7 +514,7 @@ func (s *Service) ownerResultDurableWakeReply(ctx context.Context, machine, conv
 			if target.frozenEnd != nil {
 				segEnd = target.offset + *target.frozenEnd
 			}
-			id, integrityOK := s.ownerResultRoundReply(ctx, machine, conversation, history, logicalWakeSeq, segEnd, after, turn)
+			id, integrityOK := s.ownerResultRoundReply(ctx, machine, conversation, history, logicalWakeSeq, segEnd, after, turn, replyText)
 			if !integrityOK {
 				return "", false, true
 			}
@@ -535,7 +547,7 @@ func (s *Service) ownerResultDurableTargetReady(ctx context.Context, target owne
 	return true
 }
 
-func (s *Service) ownerResultRoundReply(ctx context.Context, machine, conversation, history string, wakeSeq, segEnd int, after time.Time, turn proto.TaskResultTurnID) (replyID string, integrityOK bool) {
+func (s *Service) ownerResultRoundReply(ctx context.Context, machine, conversation, history string, wakeSeq, segEnd int, after time.Time, turn proto.TaskResultTurnID, replyText ...*string) (replyID string, integrityOK bool) {
 	var accumulated []proto.Item
 	cursor := wakeSeq - 1
 	wakeIdx := -1
@@ -632,7 +644,11 @@ func (s *Service) ownerResultRoundReply(ctx context.Context, machine, conversati
 	if !supervision.OwnerResultItemsSafe(roundItems, true) {
 		return "", true
 	}
-	replyID, _ = transcript.AssistantReplyDelivery(roundItems, after, conversation, turn)
+	var text string
+	replyID, text, _ = transcript.AssistantReplyDeliveryText(roundItems, after, conversation, turn)
+	if replyID != "" && len(replyText) > 0 && replyText[0] != nil {
+		*replyText[0] = text
+	}
 	return replyID, true
 }
 

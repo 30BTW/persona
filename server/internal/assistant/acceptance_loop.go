@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -156,7 +157,8 @@ func (s *Service) retryAcceptance(now time.Time) {
 			if f := s.acceptSweepHook; f != nil {
 				f(id)
 			}
-			cp, send, over := s.accept.Card(ctx, id, due[id], taskFacts(t), policy, stErr == nil, st.Ready && st.Features.Reports, quiet, now)
+			originCh, _ := s.taskOriginChannel(t)
+			cp, send, over := s.accept.Card(ctx, id, due[id], taskFacts(t), policy, stErr == nil, st.Ready && st.Features.Reports, quiet && originCh != channel.Feishu, now)
 			if over {
 				s.boardChanged()
 			}
@@ -170,7 +172,7 @@ func (s *Service) retryAcceptance(now time.Time) {
 				s.logf("task %s: acceptance story preparation: %v", id, prepErr)
 				continue
 			}
-			mid, err := s.chat().Post(ctx, larkhost.Target{}, "", s.acceptCard(ctx, t, cp, false), askSummary(s.botLang(ctx), &cp), acceptance.CardKey(id, cp.AskedAt))
+			mid, err := s.postAskCard(ctx, t, cp, false, acceptance.CardKey(id, cp.AskedAt))
 			if err != nil {
 				s.accept.CardPrepared(ctx, id, &cp, visualUpdated)
 				turn.End()

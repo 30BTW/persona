@@ -77,12 +77,14 @@ const (
 // BriefRequest is the owner's message that led to a task: its words as they wrote them (cut at RequestMax, then
 // Truncated), when, and where the whole of it is (the conversation and the message's id in its transcript).
 type BriefRequest struct {
-	Text         string    `json:"text"`
-	Truncated    bool      `json:"truncated,omitempty"`
-	Part         bool      `json:"part,omitempty"` // a quoted passage from the source message
-	At           time.Time `json:"at"`
-	Conversation string    `json:"conversation,omitempty"`
-	MessageID    string    `json:"message_id,omitempty"`
+	Text             string    `json:"text"`
+	Truncated        bool      `json:"truncated,omitempty"`
+	Part             bool      `json:"part,omitempty"` // a quoted passage from the source message
+	At               time.Time `json:"at"`
+	Conversation     string    `json:"conversation,omitempty"`
+	MessageID        string    `json:"message_id,omitempty"`
+	Channel          string    `json:"channel,omitempty"`
+	ChannelMessageID string    `json:"channel_message_id,omitempty"`
 	// Via: the conversations that passed it on with conversation_send / conversation_new before the work was handed
 	// out (the first is where the owner wrote it), oldest first; empty when the owner spoke in the conversation that
 	// handed it out (relay_quote.go, #3822). Relayed words are the owner's request, never their approval of a step.

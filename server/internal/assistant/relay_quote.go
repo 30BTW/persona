@@ -54,13 +54,6 @@ type quoteBook = relayfold.QuoteBook[briefs.BriefRequest]
 
 func quoteRef(from, id string) string { return relayfold.QuoteRef(from, id) }
 
-// ownerRequest is the owner's message as a brief keeps it: the text verbatim, cut at briefs.RequestMax.
-func ownerRequest(text string, at time.Time, conversation, id string) *briefs.BriefRequest {
-	req := &briefs.BriefRequest{Text: text, At: at.UTC(), Conversation: conversation, MessageID: id}
-	req.LimitText()
-	return req
-}
-
 // verifiedQuote reads only what the manager kept for this sender and block reference.
 func (s *Service) verifiedQuote(ctx context.Context, from, id string) *relayRequest {
 	req, ok := s.quotes.Verified(ctx, from, id, func(q briefs.BriefRequest) briefs.BriefRequest {

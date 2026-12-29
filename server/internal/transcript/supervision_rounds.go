@@ -69,6 +69,12 @@ func supervisionRounds(items []proto.Item) [][]proto.Item {
 // carries its result, even when that round was woken by a sibling task or a digest
 // without a turn ID.
 func AssistantReplyDelivery(items []proto.Item, after time.Time, conversation string, turn proto.TaskResultTurnID) (messageID string, supervising bool) {
+	id, _, sup := AssistantReplyDeliveryText(items, after, conversation, turn)
+	return id, sup
+}
+
+// AssistantReplyDeliveryText is AssistantReplyDelivery and also returns the delivered assistant reply text.
+func AssistantReplyDeliveryText(items []proto.Item, after time.Time, conversation string, turn proto.TaskResultTurnID) (messageID, text string, supervising bool) {
 	rounds := supervisionRounds(items)
 	for i, round := range slices.Backward(rounds) {
 		opening := supervisionRoundOpeningInput(round)
@@ -99,30 +105,30 @@ func AssistantReplyDelivery(items []proto.Item, after time.Time, conversation st
 			continue
 		}
 		if matches {
-			if id := finalAssistantReplyID(round[len(opening):], after); id != "" {
-				return id, supervising
+			if id, body := finalAssistantReply(round[len(opening):], after); id != "" {
+				return id, body, supervising
 			}
 		}
 	}
-	return "", supervising
+	return "", "", supervising
 }
 
-func finalAssistantReplyID(afterOpening []proto.Item, after time.Time) string {
+func finalAssistantReply(afterOpening []proto.Item, after time.Time) (string, string) {
 	for _, it := range slices.Backward(afterOpening) {
 		switch {
 		case it.IsError || it.ModelRefusal != nil || it.Kind == proto.KindNotice && it.Text == InterruptedNotice:
-			return ""
+			return "", ""
 		case it.Kind == proto.KindToolUse || it.Kind == proto.KindThinking || it.Kind == proto.KindFold:
-			return "" // older runtimes also emit ordinary text before their next tool
+			return "", "" // older runtimes also emit ordinary text before their next tool
 		case it.Role == "assistant" && it.Kind == proto.KindText:
 			if !it.TS.After(after) || it.Narration || it.CodexHeartbeatQuiet || strings.TrimSpace(it.Text) == "" ||
 				it.FullSize == 0 && ReplyPlaceholder(it.Text) || assistantwire.CutOff(it.Text) {
-				return ""
+				return "", ""
 			}
-			return it.ID
+			return it.ID, strings.TrimSpace(it.Text)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // IsSupervisionRoundInput reports whether items[i] opens a supervision round.

@@ -1,20 +1,21 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardreport"
-	"github.com/nwverse/persona/server/internal/lazyre"
-
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/larkhost"
+	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -50,6 +51,9 @@ func (s *Service) askAcceptanceRound(ctx context.Context, t Todo, machine, sessi
 		}
 		if len(a.Links) > 0 {
 			a.Link = a.Links[0].URL
+		}
+		if ch, _ := s.taskOriginChannel(t); ch == channel.Feishu {
+			a.EvidenceDetail = acceptance.OriginDetailBody(r.Note, a.Changed, briefs.RequestMax)
 		}
 	}
 	a.MachineID, a.SessionID, a.AskedAt, a.Earlier = machine, session, time.Now().UTC(), earlier
@@ -111,9 +115,9 @@ func (s *Service) postAsk(ctx context.Context, t Todo, a acceptance.Ask) bool {
 	switch {
 	case a.ForBriefing:
 		a.NoCard = true // a decision that can wait: the briefing lists it, or its card goes out once it is pushed (decision_wait.go)
-	case a.NoCard || s.quietHoldsAsk(ctx, &a):
+	case a.NoCard || s.quietHoldsAskFor(ctx, t, &a):
 		a.NoCard = true // keep the ask on the board without a chat card or a later chat retry
-		s.logf("task %s: %s kept without a chat card", t.ID, askKind(&a))
+		s.logf("task %s: %s kept without a chat card", t.ID, acceptance.AskKind(&a))
 	case stErr != nil:
 		s.logf("task %s: acceptance: %v (its card is tried again later)", t.ID, stErr)
 	case st.Ready && st.Features.Reports:
@@ -122,7 +126,7 @@ func (s *Service) postAsk(ctx context.Context, t Todo, a acceptance.Ask) bool {
 			s.logf("task %s: acceptance story preparation: %v", t.ID, err)
 			break // keep the complete ask pending without a card so the next tick retries it
 		}
-		mid, err := s.chat().Post(ctx, larkhost.Target{}, "", s.acceptCard(ctx, t, a, false), askSummary(s.botLang(ctx), &a), acceptance.CardKey(t.ID, a.AskedAt))
+		mid, err := s.postAskCard(ctx, t, a, false, acceptance.CardKey(t.ID, a.AskedAt))
 		if err != nil {
 			s.logf("task %s: acceptance: %v (its card is tried again later)", t.ID, err)
 			break
@@ -184,54 +188,52 @@ func (s *Service) acceptLines(ctx context.Context, t Todo, machine, session, rep
 	return a
 }
 
+// acceptCardWithFallback renders ask a's chat card and fallback summary, replacing sensitive non-decision tasks with a
+// redacted notice so neither the card nor the plain fallback leaks protected content.
+func (s *Service) acceptCardWithFallback(ctx context.Context, t Todo, a acceptance.Ask, again bool) (*botcard.Card, string) {
+	l := s.botLang(ctx)
+	if !a.IsDecision() && s.askPolicyBlocked(ctx, t, &a) {
+		space, _ := s.todoSourceSpace(ctx, t)
+		title, body := s.redactedNotice(ctx, l, space)
+		return acceptance.RedactedOriginCard(l, title, body, todoLink(s.webBase(ctx), t.ID))
+	}
+	return s.acceptCard(ctx, t, a, again), askSummary(l, &a)
+}
+
+func (s *Service) postAskCard(ctx context.Context, t Todo, a acceptance.Ask, again bool, key string) (string, error) {
+	originCh, originMsgID := s.taskOriginChannel(t)
+	card, fallback := s.acceptCardWithFallback(ctx, t, a, again)
+	return acceptance.PostCardWithFallback(ctx, s.chat().Post, acceptance.OriginReplyTo(originCh, originMsgID), card, fallback, key, s.logf)
+}
+
+func (s *Service) deliverOwnerResultToOrigin(ctx context.Context, t Todo, d *ownerResultDelivery, in conclusionInput, reviewedAt time.Time) bool {
+	originCh, originMsgID := s.taskOriginChannel(t)
+	if originCh != channel.Feishu {
+		return false
+	}
+	summary, detail := acceptance.OwnerDeliveryResultText(d.replyText, in.Note, in.Reason, briefs.RequestMax)
+	ask := acceptance.Ask{Conclusion: true, Outcome: cmp.Or(in.Outcome, acceptance.OutcomeDone), Reason: summary,
+		EvidenceDetail: detail, Link: s.conclusionLink(ctx, t, in), Links: cardreport.NormalizeWithLegacy(in.Link, in.Links),
+		AskedAt: reviewedAt, AcceptedAt: reviewedAt, BySupervisor: true}
+	return acceptance.DeliverOriginResult(ctx, s.accept, t.ID, reviewedAt, originCh, originMsgID, taskFacts(t), s.chat().Status, s.chat().Post, func() (*botcard.Card, string) {
+		return s.acceptCardWithFallback(ctx, t, ask, false)
+	}, s.logf)
+}
+
 // acceptCard is the "Please verify" card (again: the morning's reminder), or how it ended (accepted): the verdict line on top, then the three lines. A conclusion has its own card (conclusionCard).
 func (s *Service) acceptCard(ctx context.Context, t Todo, a acceptance.Ask, again bool) *botcard.Card {
 	if a.Conclusion {
 		return s.conclusionCard(ctx, t, a)
 	}
 	l := s.botLang(ctx)
-	head := "assistant-reports.accept_title"
-	if again {
-		head = "assistant-reports.accept_again"
+	if s.askPolicyBlocked(ctx, t, &a) {
+		space, _ := s.todoSourceSpace(ctx, t)
+		title, body := s.redactedNotice(ctx, l, space)
+		card, _ := acceptance.RedactedOriginCard(l, title, body, todoLink(s.webBase(ctx), t.ID))
+		return card
 	}
-	title := s.feishuDirection(ctx, t, s.feishuDirections(ctx)) + i18n.T(l, head, i18n.Args{"task": clip(oneLine(t.Title), 30)})
-	color := botcard.Orange // the owner is to check it
-	if !a.AcceptedAt.IsZero() {
-		color = botcard.Grey
-	}
-	c := botcard.NewCard(title, color, title).Tag(i18n.T(l, "assistant-reports.tag_accept"), botcard.Neutral)
-	link := i18n.T(l, "assistant-reports.accept_no_link")
-	if a.Link != "" {
-		link = "[" + botcard.EscapeMarkdown(clip(a.Link, 80)) + "](" + a.Link + ")"
-	}
-	c.Markdown("**" + botcard.EscapeMarkdown(verdictText(l, &a, currentDelivery(t))) + "**")
-	how := a.How
-	if how == "" {
-		how = i18n.T(l, "assistant-reports.accept_how_default")
-	}
-	c.Markdown(i18n.T(l, "assistant-reports.accept_lines", i18n.Args{"changed": botcard.EscapeMarkdown(a.Changed), "link": link,
-		"how": botcard.EscapeMarkdown(how)}))
-	if notice := acceptedDeliveryNotice(l, t); notice != "" {
-		c.Markdown(botcard.EscapeMarkdown(strings.TrimSpace(notice)))
-	}
-	for _, item := range cardreport.NormalizeWithLegacy(a.Link, a.Links) {
-		if item.URL != a.Link {
-			c.Markdown("[" + botcard.EscapeMarkdown(item.Label) + "](" + item.URL + ")")
-		}
-	}
-	if !a.AcceptedAt.IsZero() {
-		return c.Note(acceptedNote(l, &a))
-	}
-	bs := []botcard.Button{botcard.Btn(i18n.T(l, "assistant-reports.accept_pass"), botcard.Primary, map[string]any{"a": "accept", "id": t.ID})}
-	for _, item := range cardreport.NormalizeWithLegacy(a.Link, a.Links) {
-		label := item.Label
-		if len(a.Links) == 0 {
-			label = i18n.T(l, "assistant-reports.accept_open")
-		}
-		bs = append(bs, botcard.LinkBtn(label, item.URL))
-	}
-	c.Buttons(bs...)
-	return c.Note(i18n.T(l, "assistant-reports.accept_reply_hint"))
+	return acceptance.BuildVerifyCard(l, s.feishuDirection(ctx, t, s.feishuDirections(ctx)), t.Title, t.ID,
+		verdictText(l, &a, currentDelivery(t)), acceptedDeliveryNotice(l, t), acceptedNote(l, &a), a, again)
 }
 
 var urlRe = lazyre.New(`https?://[^\s<>()\[\]"'，。；、）]+`) // i18n-ignore: the punctuation that ends a link in Chinese text, matched and never shown

@@ -43,12 +43,13 @@ type Book struct {
 	gate  *roundbind.Judging
 	logf  func(string, ...any)
 
-	raising sync.Mutex // serializes outside raises and their caller refs; before a turn and mu
-	mu      sync.Mutex
-	loaded  bool
-	asks    map[string]*Ask             // by to-do id
-	outside map[string]*OutsideDecision // by outside decision id
-	unsent  directionwake.Said          // the pushes that did not go out, as logged
+	raising    sync.Mutex // serializes outside raises and their caller refs; before a turn and mu
+	mu         sync.Mutex
+	loaded     bool
+	asks       map[string]*Ask             // by to-do id
+	outside    map[string]*OutsideDecision // by outside decision id
+	originSent map[string]bool             // in-process idempotency guard for origin-channel result delivery
+	unsent     directionwake.Said          // the pushes that did not go out, as logged
 	// replaced keeps the answers that are still on their way when their round ends.
 	replaced agentdelivery.Replaced
 }
@@ -228,6 +229,56 @@ func (b *Book) DeadlinesDue(ctx context.Context, now time.Time) map[string]time.
 // PushFailed says whether the failure err of task's decision push is worth a line in the log: not one repeated each minute.
 func (b *Book) PushFailed(task string, err error) bool {
 	return b.unsent.Due(task, err, time.Now())
+}
+
+// ClaimOriginResult reserves an idempotency key for delivering a read-only result back to its originating channel.
+// It returns false when the key has already been claimed or sent in this process.
+func (b *Book) ClaimOriginResult(key string) bool {
+	if key == "" {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.originSent[key] {
+		return false
+	}
+	if b.originSent == nil || len(b.originSent) >= 2048 {
+		b.originSent = map[string]bool{}
+	}
+	b.originSent[key] = true
+	return true
+}
+
+// ReleaseOriginResult releases a previously claimed origin-result key when delivery failed before landing.
+func (b *Book) ReleaseOriginResult(key string) {
+	if key == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.originSent, key)
+}
+
+// RoundCardPosted reports whether task already has a chat card posted for the current non-stale review round.
+func (b *Book) RoundCardPosted(ctx context.Context, task string, reviewedAt time.Time, t Task) bool {
+	if b.host == nil {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		a := b.asks[task]
+		if a == nil || a.MessageID == "" || a.Stale(t) {
+			return false
+		}
+		return reviewedAt.IsZero() || !a.AskedAt.Before(reviewedAt)
+	}
+	defer b.mu.Unlock()
+	if !b.lock(ctx) {
+		return false
+	}
+	a := b.asks[task]
+	if a == nil || a.MessageID == "" || a.Stale(t) {
+		return false
+	}
+	return reviewedAt.IsZero() || !a.AskedAt.Before(reviewedAt)
 }
 
 // ---- changing one round ----

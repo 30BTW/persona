@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/visualevidence"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -154,65 +155,26 @@ func (s *Service) conclusionCard(ctx context.Context, t Todo, a acceptance.Ask) 
 		return s.decisionConclusionCard(ctx, t, a)
 	}
 	l := s.botLang(ctx)
-	title := s.feishuDirection(ctx, t, s.feishuDirections(ctx)) + i18n.T(l, "assistant-reports.verdict_title", i18n.Args{"task": clip(oneLine(t.Title), 30)})
-	color := botcard.Green
-	switch {
-	case !a.AcceptedAt.IsZero(): // passed: over
-		color = botcard.Grey
-	case a.Outcome == acceptance.OutcomeCannot:
-		color = botcard.Red
+	if s.askPolicyBlocked(ctx, t, &a) {
+		space, _ := s.todoSourceSpace(ctx, t)
+		title, body := s.redactedNotice(ctx, l, space)
+		card, _ := acceptance.RedactedOriginCard(l, title, body, todoLink(s.webBase(ctx), t.ID))
+		return card
 	}
 	delivery := currentDelivery(t)
-	c := botcard.NewCard(title, color, clip(oneLine(verdictText(l, &a, delivery)), decisionSummaryMaxRunes)).Tag(i18n.T(l, "assistant-reports.tag_conclusion"), botcard.Neutral)
-	// The goal, where it is now (with how far the work went out) and the evidence below (#3218).
-	now := botcard.EscapeMarkdown(verdictText(l, &a, delivery))
 	notice := acceptedDeliveryNotice(l, t)
+	var live, repairTitle, repairURL string
 	if notice == "" || delivery != nil && delivery.State == deliveryLive {
-		if live := liveText(l, s.todoStages(ctx)[t.ID]); live != "" {
-			now += " · " + botcard.EscapeMarkdown(live)
-		}
+		live = liveText(l, s.todoStages(ctx)[t.ID])
 	}
-	c.Markdown(i18n.T(l, "assistant-reports.goal_head", i18n.Args{"goal": botcard.EscapeMarkdown(clip(oneLine(t.Title), 80)), "now": now}))
-	// The criteria and how each ended stay on the task's page, not on the card (#10380): the card leads with the result,
-	// and names only what was not met, so a shortfall is never hidden behind "Done".
-	if line := briefs.NotMetLine(l, s.resultOfTodo(t.ID)); line != "" {
-		c.Markdown(line)
-	}
-	if notice != "" {
-		c.Markdown(botcard.EscapeMarkdown(strings.TrimSpace(notice)))
-	}
-	var openRepairTodo Todo
 	if r := triageLatestReview(t.Supervision); r != nil && r.FollowUpMode == taskapp.FollowUpModeDecide && r.FollowUpTodoID != "" {
 		if f, ok := s.todoNow(r.FollowUpTodoID); ok && f.DoneAt == nil {
-			openRepairTodo = f
-			c.Markdown(botcard.EscapeMarkdown(i18n.T(l, "assistant-reports.conclusion_repair_decision_open", i18n.Args{"task": clip(oneLine(f.Title), 80)})))
+			repairTitle, repairURL = f.Title, todoLink(s.webBase(ctx), f.ID)
 		}
 	}
-	if len(a.Links) == 0 && a.Link != "" {
-		c.Markdown(i18n.T(l, "assistant-reports.verdict_link", i18n.Args{"link": "[" + botcard.EscapeMarkdown(clip(a.Link, 80)) + "](" + a.Link + ")"}))
-	} else {
-		for _, link := range cardreport.NormalizeWithLegacy(a.Link, a.Links) {
-			c.Markdown("[" + botcard.EscapeMarkdown(link.Label) + "](" + link.URL + ")")
-		}
-	}
-	if !a.AcceptedAt.IsZero() {
-		return c.Note(acceptedNote(l, &a))
-	}
-	bs := []botcard.Button{botcard.Btn(i18n.T(l, "assistant-reports.verdict_ack"), botcard.Primary, map[string]any{"a": "accept", "id": t.ID})}
-	for _, link := range cardreport.NormalizeWithLegacy(a.Link, a.Links) {
-		label := link.Label
-		if len(a.Links) == 0 {
-			label = i18n.T(l, "assistant-reports.accept_open")
-		}
-		bs = append(bs, safeLinkButton(label, link.URL))
-	}
-	if openRepairTodo.ID != "" {
-		if u := todoLink(s.webBase(ctx), openRepairTodo.ID); u != "" {
-			bs = append(bs, safeLinkButton(i18n.T(l, "assistant-reports.decide"), u))
-		}
-	}
-	c.Buttons(bs...)
-	return c.Note(i18n.T(l, "assistant-reports.verdict_reply_hint"))
+	return acceptance.BuildConclusionCard(l, s.feishuDirection(ctx, t, s.feishuDirections(ctx)), t.Title, t.ID,
+		verdictText(l, &a, delivery), live, briefs.NotMetLine(l, s.resultOfTodo(t.ID)), notice,
+		repairTitle, repairURL, acceptedNote(l, &a), decisionSummaryMaxRunes, a)
 }
 
 // decisionConclusionCard budgets headline, options and meta separately; pending story context follows the buttons so it cannot displace them.
@@ -557,6 +519,8 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 			headline, reasonOverflow = splitDecisionText(cleanedReason, decisionHeadlineMaxRunes)
 			evidenceDetail = appendDecisionDetail(reasonOverflow, in.EvidenceDetail)
 		}
+	} else if ch, _ := s.taskOriginChannel(t); ch == channel.Feishu {
+		evidenceDetail = acceptance.OriginDetailBody(cmp.Or(in.EvidenceDetail, in.Note), cleanedReason, briefs.RequestMax)
 	}
 	a := acceptance.Ask{Conclusion: true, Outcome: in.Outcome, Headline: headline, Reason: cleanedReason,
 		EvidenceDetail: evidenceDetail, Recommend: clipWordSafe(oneLine(in.Recommend), 120), NoCard: in.KeepOffChat,

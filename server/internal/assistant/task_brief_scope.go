@@ -1046,13 +1046,26 @@ func (s *Service) backfillBriefs(ctx context.Context, tasks []Todo) {
 	}
 }
 
-// briefExternalSupervision marks an outside supervisor's message prefix. TEMPORARY stopgap.
-const briefExternalSupervision = "<外部督办>" // i18n-ignore: the literal prefix of that message
+// knownOriginChannels returns the allowlist of external IM channels for brief origin extraction without invoking the
+// channel list RPC for built-in Feishu, App UUID, or non-IM client message IDs.
+func (s *Service) knownOriginChannels(ctx context.Context, clientMsgID string) []string {
+	if !briefs.NeedsChannelLookup(clientMsgID) {
+		return briefs.KnownOriginChannels(nil)
+	}
+	views, _ := s.channelsNow(ctx)
+	return briefs.KnownOriginChannels(views)
+}
 
-// ownerAsked: the owner themselves started this work.
-func ownerAsked(b briefs.TaskBrief) bool {
-	return b.StartedBy == briefs.ByOwner && b.Request != nil &&
-		!strings.HasPrefix(strings.TrimSpace(b.Request.Text), briefExternalSupervision)
+// taskOriginChannel returns the private external IM channel and message ID recorded on an owner-asked task brief.
+func (s *Service) taskOriginChannel(t Todo) (string, string) {
+	if t.Thread != nil && t.Thread.ChatID != "" {
+		return "", ""
+	}
+	b, ok := s.tbriefs.OfTodo(s, t.ID)
+	if !ok {
+		return "", ""
+	}
+	return briefs.OriginChannel(b)
 }
 
 // ---- who asked ----
@@ -1080,7 +1093,7 @@ func (s *Service) briefOrigin(ctx context.Context, machine, conversation string)
 		return rec
 	}
 	if words != "" {
-		rec.Request, rec.StartedBy = ownerRequest(words, it.TS, conversation, it.ID), briefs.ByOwner
+		rec.Request, rec.StartedBy = briefs.OwnerRequest(words, it.TS, conversation, it.ID, it.ClientMsgID, it.Text, s.knownOriginChannels(ctx, it.ClientMsgID)), briefs.ByOwner
 		return rec
 	}
 	rec.StartedBy = briefs.ByAssistant

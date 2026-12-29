@@ -41,6 +41,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/watchstall"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -1431,8 +1432,18 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					s.dropTaskReport(t.ID)
 				case closed && ownerDelivery.messageID() != "":
 					s.dropTaskReport(t.ID) // the checked reply or the committed notice carries this task's result
+					if verdict == reviewAccepted && !withdraw {
+						cur := t
+						if latest, ok := s.todoNow(t.ID); ok {
+							cur = latest
+						}
+						s.deliverOwnerResultToOrigin(ctx, cur, ownerDelivery, conclusion, reviewedAt)
+					}
 				case closed && ledger && verdict == reviewAccepted:
-					conclusion.KeepOffChat = s.pushOwnerAccepted(ctx, self, t, note, a.Reason)
+					keepOff := s.pushOwnerAccepted(ctx, self, t, note, a.Reason)
+					if ch, _ := s.taskOriginChannel(t); ch != channel.Feishu {
+						conclusion.KeepOffChat = keepOff
+					}
 					// Keep one conclusion rather than a second line in the task report.
 					s.dropTaskReport(t.ID)
 					if cur, ok := s.todoNow(t.ID); ok {
@@ -2297,7 +2308,7 @@ func settleCancelledTask(ctx context.Context, s *Service, t Todo, self, note str
 
 // pushOwnerAccepted reports an owner's own accepted work and says whether its conclusion must stay off chat.
 func (s *Service) pushOwnerAccepted(ctx context.Context, self string, t Todo, note, reason string) bool {
-	if b, ok := s.tbriefs.OfTodo(s, t.ID); !ok || !ownerAsked(b) || strings.TrimSpace(t.ID) == "" {
+	if b, ok := s.tbriefs.OfTodo(s, t.ID); !ok || !briefs.OwnerAsked(b) || strings.TrimSpace(t.ID) == "" {
 		return false
 	}
 	first, _, _ := strings.Cut(note, "\n")

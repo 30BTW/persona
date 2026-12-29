@@ -20,19 +20,10 @@ type quietSwitch = notifygate.Quiet
 // quietModeOn says whether the hub's push tiering switch is on (notifygate.Component.QuietModeOn).
 func (s *Service) quietModeOn(ctx context.Context) bool { return s.notifyGate().QuietModeOn(ctx) }
 
-// quietHoldsAsk: low-distraction mode keeps ask a off the Feishu bot: a conclusion (task_review accepted, cannot) or a "Please verify"
-// is listed by the briefing, the board and the web app instead (NoCard), as one held for a briefing is. A decision is
-// not: what the owner must decide still goes out (its own push is P0, todo_ask.go).
-func (s *Service) quietHoldsAsk(ctx context.Context, a *acceptance.Ask) bool {
-	return a != nil && !a.IsDecision() && s.quietModeOn(ctx)
-}
-
-// askKind names ask a in a log line.
-func askKind(a *acceptance.Ask) string {
-	if a.Conclusion {
-		return "conclusion"
-	}
-	return "acceptance"
+// quietHoldsAskFor reports whether low-distraction mode keeps ask a off the chat bot for task t.
+func (s *Service) quietHoldsAskFor(ctx context.Context, t Todo, a *acceptance.Ask) bool {
+	ch, _ := s.taskOriginChannel(t)
+	return acceptance.QuietHoldsAsk(s.quietModeOn(ctx), ch, a)
 }
 
 // leaderReportLevel is the push level a leader report carries to the extensions in low-distraction mode
