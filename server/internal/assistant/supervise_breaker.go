@@ -296,6 +296,7 @@ func (s *Service) applyBackgroundBreaker(ctx context.Context, here Settings, to 
 	if to == "" || to != here.BackgroundSupervisor || to == here.Main {
 		return to, g
 	}
+	independent := s.independentFollowup(here, g)
 	r := &s.background.rounds
 	// If the background supervisor is already idle with an unfinalized round (e.g. TurnEnded was missed across a
 	// reconnect), settle that round before deciding the next wake.
@@ -312,6 +313,16 @@ func (s *Service) applyBackgroundBreaker(ctx context.Context, here Settings, to 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	br := &r.breaker
+	if independent {
+		until := br.authUntil
+		if st := br.byTodo[g.Todo]; g.Kind == sigAllStopped && st != nil && st.trippedUntil.After(until) {
+			until = st.trippedUntil
+		}
+		if now.Before(until) {
+			g.NotBefore = until
+			return "", g
+		}
+	}
 	if !br.authUntil.IsZero() && now.Before(br.authUntil) {
 		if !br.authAlerted && here.Main != "" {
 			br.authAlerted = true

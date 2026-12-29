@@ -62,28 +62,23 @@ func (s *Service) mainSupervisesOwnTasks(ctx context.Context) bool {
 	return !s.independentSupervision(s.settings(ctx))
 }
 
-// independentFollowup delegates only unaddressed, ordinary work. A stored assignment, a card,
-// a decision or a start remedy must never gain a second recipient. Keep the task's stable owner
-// and origin on Main. Only a real delivery grants the reviewer access to that task.
+// Independent follow-up keeps the ledger on Main. Failed starts have a terminal
+// timestamp even though the supervisor still needs to inspect them.
 func (s *Service) independentFollowup(cfg Settings, g superviseSignal) bool {
-	if !s.independentSupervision(cfg) || cfg.Main == "" || g.Todo == "" || g.To != "" || g.Recipient != "" ||
-		g.P0 || g.Handoff || g.Breaker != nil || g.TaskResultID != "" || g.BgJob != nil || g.OriginOnly {
-		return false
-	}
-	switch g.Kind {
-	case sigReport:
-		if g.Report == upReportBlocked || g.Report == upReportQuestion {
-			return false
-		}
-	case sigReview, sigIdle, sigUnjudged, sigAllStopped, sigReviewNudge, sigEstimateDue, sigOverdue,
-		sigPRConflict, sigDraftPR, sigPREvent, sigPRMerged, sigParkedDue:
-	default:
+	if !s.independentSupervision(cfg) || cfg.Main == "" || g.Todo == "" || g.P0 || g.decisionHandback() ||
+		g.Breaker != nil || g.TaskResultID != "" || g.BgJob != nil || g.OriginOnly ||
+		!supervisequeue.IndependentNotice(g.Kind, g.To, g.Recipient, cfg.Main) {
 		return false
 	}
 	t, ok := s.todoNow(g.Todo)
-	return ok && t.DoneAt == nil && !t.Cancelled() && t.Origin == cfg.Main && t.Supervision != nil && t.Supervision.Supervisor == cfg.Main &&
-		!t.Supervision.assigned() && !t.isConcern() && t.DirectionID == "" && (t.PlanID != "" || len(t.Agents) != 0) &&
-		t.CreatedAt.After(*cfg.IndependentSupervisionSince) && t.Supervision.state(t) != reviewNeedsUser
+	if !ok || t.Cancelled() || t.Origin != cfg.Main || t.Supervision == nil || t.Supervision.Supervisor != cfg.Main ||
+		t.Supervision.assigned() || t.isConcern() || t.DirectionID != "" || !t.CreatedAt.After(*cfg.IndependentSupervisionSince) {
+		return false
+	}
+	if t.failedStart() {
+		return g.Kind == sigFailed || g.Kind == sigStuck
+	}
+	return t.DoneAt == nil && (t.PlanID != "" || len(t.Agents) != 0) && (g.Kind != sigFailed || g.Remedying)
 }
 
 // Prepare outside the delivery locks. A shared cold start can migrate the old reviewer's
@@ -106,7 +101,7 @@ func (s *Service) prepareIndependentReviewer(ctx context.Context) string {
 		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		id, machine, ok := s.resolveBackgroundReviewer(probe, cfg.Main)
-		if ok && s.sameMachine(machine, cfg.MachineID) {
+		if ok && id != cfg.Main && s.sameMachine(machine, cfg.MachineID) {
 			return id
 		}
 		break

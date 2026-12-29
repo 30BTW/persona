@@ -229,3 +229,14 @@ func TestAdmissionQueueClaimRecoverableAndExpiry(t *testing.T) {
 		t.Fatal("no-replay queue claim must remain untouched")
 	}
 }
+
+func TestIndependentRetryLeavesPromptsAndSignInToOwner(t *testing.T) {
+	for _, code := range []string{proto.CodeAgentStartStalled, proto.CodeShellWaiting, proto.CodeLauncherMissing, proto.CodeCodexNotLoggedIn, proto.CodeAgyNotLoggedIn} {
+		if ReviewerCanRetry(code, nil) {
+			t.Errorf("reviewer may repeat %q", code)
+		}
+	}
+	if ReviewerCanRetry("", map[string]string{"reason": "hooks_review"}) || !ReviewerCanRetry("temporarily_unavailable", nil) {
+		t.Fatal("the review boundary lost the distinction between a prompt and a transient failure")
+	}
+}

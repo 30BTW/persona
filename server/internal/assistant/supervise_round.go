@@ -43,14 +43,10 @@ var roundToolNames = []string{"notify_user", channelroute.ReplyTool, "supervisio
 	"task_decided", "task_get", "todo_get", "task_list", "todo_list", "lark_search", "larkcli_search", expandEventTool}
 
 // roundTools are the tools of list a round lists, in list's order.
-func roundTools(list []proto.Tool) []proto.Tool {
-	out := make([]proto.Tool, 0, len(roundToolNames))
-	for _, t := range list {
-		if slices.Contains(roundToolNames, t.Name) {
-			out = append(out, t)
-		}
-	}
-	return out
+func roundTools(list []proto.Tool, allowRetry ...bool) []proto.Tool {
+	return slices.DeleteFunc(slices.Clone(list), func(t proto.Tool) bool {
+		return !slices.Contains(roundToolNames, t.Name) && !(t.Name == "task_retry" && len(allowRetry) > 0 && allowRetry[0])
+	})
 }
 
 // backgroundTranscriptLimit is how large a legacy background supervisor's transcript can be before its unread work

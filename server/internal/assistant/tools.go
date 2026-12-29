@@ -334,6 +334,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	case "task_start_keys":
 		return s.toolTaskStartKeys(ctx, self, args)
 	case "task_retry":
+		if s.isBackgroundSession(ctx, self) && !s.isBackgroundCallerOn(ctx, machine, self) {
+			return "", errors.New("unverified background reviewer")
+		}
 		return s.toolTaskRetry(ctx, self, args)
 	case "task_scope":
 		return s.toolTaskScope(ctx, machine, self, args) // task_brief_scope.go

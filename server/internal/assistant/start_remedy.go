@@ -139,8 +139,21 @@ func (s *Service) startRemedyAllowed(ctx context.Context, self string, todo Todo
 	return !agent && (s.supervisionRoleOf(ctx, self).IsLeader() || !isFormerMain(s.settings(ctx), self) && !s.archive().Has(self))
 }
 
+// Only a delivered failure permits a same-launcher retry during that review.
+func (s *Service) independentRetry(ctx context.Context, self string, t Todo) bool {
+	base := s.supervisionHoldKey(ctx, self)
+	if !t.failedStart() || !s.independentFollowup(s.settings(ctx), superviseSignal{Todo: t.ID, Kind: sigFailed}) || !s.backgroundSupervises(ctx, base, t) {
+		return false
+	}
+	b := &s.supervise
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	hold := b.holds[base]
+	return hold.active(time.Now()) && b.retryReceipts.Allows(base, hold.RelayID, t.ID, *t.DoneAt)
+}
+
 // remedyForTool checks the current supervisor after looking up the plan, which can overlap a handover.
-func (s *Service) remedyForTool(ctx context.Context, self, id string) (Todo, *TaskPlan, int, error) {
+func (s *Service) remedyForTool(ctx context.Context, self, id string, retry bool) (Todo, *TaskPlan, int, error) {
 	todo, p, i, err := s.remedyOf(ctx, strings.TrimSpace(id))
 	if err != nil {
 		return todo, nil, 0, err
@@ -149,7 +162,7 @@ func (s *Service) remedyForTool(ctx context.Context, self, id string) (Todo, *Ta
 	if !ok {
 		return Todo{}, nil, 0, db.ErrTodoNotFound
 	}
-	if s.startRemedyAllowed(ctx, self, current) {
+	if s.startRemedyAllowed(ctx, self, current) || retry && startfailure.ReviewerCanRetry(p.Tasks[i].ErrorCode, p.Tasks[i].ErrorArgs) && s.independentRetry(ctx, self, current) {
 		return current, p, i, nil
 	}
 	if supervisor := supervisorOf(current); s.startRemedyAllowed(ctx, supervisor, current) && !s.isMain(ctx, supervisor) {
@@ -160,7 +173,7 @@ func (s *Service) remedyForTool(ctx context.Context, self, id string) (Todo, *Ta
 
 // remedyTool also checks that the task is in the state for kept-tab tools.
 func (s *Service) remedyTool(ctx context.Context, self, id string) (Todo, *TaskPlan, int, *StartRemedy, error) {
-	todo, p, i, err := s.remedyForTool(ctx, self, id)
+	todo, p, i, err := s.remedyForTool(ctx, self, id, false)
 	if err != nil {
 		return todo, nil, 0, nil, err
 	}
@@ -249,7 +262,7 @@ func (s *Service) toolTaskRetry(ctx context.Context, self string, args json.RawM
 	if err != nil {
 		return "", err
 	}
-	todo, p, i, err := s.remedyForTool(ctx, self, a.TodoID)
+	todo, p, i, err := s.remedyForTool(ctx, self, a.TodoID, a.Launcher == "" && a.Model == "")
 	if err != nil {
 		return "", err
 	}
@@ -273,6 +286,9 @@ func (s *Service) toolTaskRetry(ctx context.Context, self string, args json.RawM
 		return "", fmt.Errorf("already started again %d times: tell the user why it does not start and what to check", startRemedyRetries)
 	}
 	with := retryWith{launcher: strings.TrimSpace(a.Launcher), model: strings.TrimSpace(a.Model)}
+	if s.isBackgroundSession(ctx, self) && todo.failedStart() {
+		with.failedAt = *todo.DoneAt
+	}
 	from := s.ranLauncher(ctx, pt) // what the failed start ran, which a tier or a policy may have chosen
 	step := startRemedyBody{Action: "retry", By: "assistant", Attempt: attempt, Reason: reason}
 	switch {

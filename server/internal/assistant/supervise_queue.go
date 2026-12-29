@@ -120,31 +120,21 @@ func eligibleBacklogSupervision(m relayMsg, inDoubt bool) ([]superviseSignal, bo
 
 // recheckDigestTo honors explicit moves through the same policy as immediate dispatch. Otherwise it preserves
 func (s *Service) recheckDigestTo(ctx context.Context, cfg Settings, g superviseSignal) string {
+	t, ok := s.todoNow(g.Todo)
 	if g.TaskResultID != "" {
 		return g.To
 	}
-	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil && t.Supervision.assigned() {
+	if g.To != "" || t.Supervision.assigned() || s.independentFollowup(cfg, g) {
 		return s.digestTo(ctx, cfg, g)
 	}
-	if g.To != "" || s.independentFollowup(cfg, g) {
-		return s.digestTo(ctx, cfg, g)
+	if !ok || t.Supervision == nil || t.Supervision.Supervisor == "" || t.Supervision.Supervisor == cfg.Main || t.Supervision.state(t) == reviewNeedsUser && g.Kind != sigAllStopped {
+		return cfg.Main
 	}
 	switch g.Kind {
 	case sigEscalated, sigFailed, sigStarted, sigLeaderStuck, sigLeaderDown, sigStuckEscalated, sigDirectionIdle:
 		return cfg.Main
 	}
-	t, ok := s.todoNow(g.Todo)
-	if !ok || t.Supervision == nil {
-		return cfg.Main
-	}
-	lead := t.Supervision.Supervisor
-	if lead == "" || lead == cfg.Main {
-		return cfg.Main
-	}
-	if t.Supervision.state(t) == reviewNeedsUser && g.Kind != sigAllStopped {
-		return cfg.Main
-	}
-	return lead
+	return t.Supervision.Supervisor
 }
 
 // recheckDigestTarget resolves the delivery conversation for the supervisor preserved by recheckDigestTo.
@@ -219,6 +209,9 @@ type digestRevision struct {
 
 func (r *digestRevision) Find(queue []relayMsg) (rest []relayMsg, at int, ok bool) {
 	rest, at, ok = supervisequeue.Locate(queue, r.msg, r.absorbed, r.anywhere, sameRelayValue)
+	if ok && len(r.deferred) > 0 && r.s.relays.tries.InDoubt(relayMsgID(r.to, r.msg)) {
+		return rest, at, false
+	}
 	if ok && r.untouched {
 		_, ok = eligibleBacklogSupervision(r.msg, r.s.relays.tries.InDoubt(relayMsgID(r.to, r.msg)))
 	}
@@ -459,6 +452,11 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 					}
 				}
 			}
+			// Unsent legacy Main notices need the same cold start and grant as a fresh digest.
+			if !tried && !msg.DeliveryQueued && to == here.Main && s.independentFollowup(here, g) {
+				deferred = append(deferred, g)
+				continue
+			}
 			target := s.queuedDigestTarget(ctx, here, to, msg, g)
 			if target == "" {
 				unresolved = append(unresolved, g)
@@ -664,7 +662,13 @@ func (s *Service) queuedDigestSignals(to string) []superviseSignal {
 // noteToldSignals keeps what supervision message msg told, for raiseRewound: without the words, which may be what the model refused.
 func (s *Service) noteToldSignals(ctx context.Context, to string, msg relayMsg, signals []superviseSignal) {
 	told := map[string]json.RawMessage{}
+	relayID := relayMsgID(to, msg)
 	for _, g := range signals {
+		if g.Kind == sigFailed && !g.Remedying && s.isBackground(ctx, to) && s.independentFollowup(s.settings(ctx), g) {
+			s.supervise.mu.Lock()
+			s.supervise.retryReceipts.Record(to, relayID, g.Todo, g.failedGeneration())
+			s.supervise.mu.Unlock()
+		}
 		g.Detail, g.Ask, g.DriftCheck, g.ExternalSource, g.BreakerNote, g.TaskResultID = "", "", "", "", "", ""
 		g.Evidence, g.Cards, g.Decision, g.Breaker, g.Deliveries, g.Rewound, g.Untold = nil, nil, nil, nil, nil, time.Time{}, false
 		if in := g.Inbox; in != nil {
@@ -672,7 +676,7 @@ func (s *Service) noteToldSignals(ctx context.Context, to string, msg relayMsg, 
 		}
 		told[g.own()], _ = json.Marshal(g) // one Agent's does not take the place of another's
 	}
-	s.logicalHistory().NoteTold(ctx, to, relayMsgID(to, msg), cmp.Or(msg.TriedAt, msg.At), told)
+	s.logicalHistory().NoteTold(ctx, to, relayID, cmp.Or(msg.TriedAt, msg.At), told)
 }
 
 // raiseRewound raises signal raw again: a rewind took out the message that told it. While one of its task and kind waits anywhere, it

@@ -515,7 +515,7 @@ func (s *Service) revalidateFailedStartDeferrals(ctx context.Context) {
 	for _, g := range list {
 		to := s.digestTarget(ctx, cfg, g)
 		_, eligible := s.failedStartBatchKey(ctx, to, g)
-		if eligible && to == g.Recipient {
+		if eligible && to == g.Recipient || s.independentFollowup(cfg, g) {
 			continue
 		}
 		b.mu.Lock()

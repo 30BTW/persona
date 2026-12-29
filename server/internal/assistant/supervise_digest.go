@@ -374,6 +374,9 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 		if to == here.BackgroundSupervisor && to != here.Main && g.Kind != sigAgentSendReplies {
 			to, g = s.applyBackgroundBreaker(ctx, here, to, g, now)
 			if to == "" {
+				if g.NotBefore.After(now) {
+					wait = append(wait, g)
+				}
 				continue
 			}
 		}
@@ -474,6 +477,9 @@ func (s *Service) routeTo(ctx context.Context, here Settings, g superviseSignal,
 		}
 	}
 	if to != here.Main && !there(to) {
+		if s.independentFollowup(here, g) {
+			return ""
+		}
 		to = here.Main
 	}
 	if to == "" {

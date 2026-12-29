@@ -57,3 +57,9 @@ func Withdrawal(args json.RawMessage) (string, string, error) {
 	reason, err := RemedyReason(a.Reason)
 	return id, reason, err
 }
+
+// ReviewerCanRetry excludes owner-only prompts and failures requiring a different
+// launch. The independent reviewer may retry a transient failure with the same binding.
+func ReviewerCanRetry(code string, args map[string]string) bool {
+	return code != proto.CodeAgentStartStalled && code != proto.CodeShellWaiting && args["reason"] != "hooks_review" && !RetryCannotHelp(code)
+}

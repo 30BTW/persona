@@ -56,45 +56,17 @@ func autoSupervisionOf(v Settings) bool {
 	return settings.AutoSupervisionOf(v.AutoSupervisionMode, v.AutoSupervisionMessages)
 }
 
-// supervisionSignalAllowed reports whether mode sends g. all sends every signal and off none. outcomes sends a task's
-// terminal handoff, stop, failure, an explicit report of done, blocked or a question, and every signal that waits on a
-// decision or the owner's attention; it drops the periodic and routine checks made while a task runs (stalled, no
-// progress, estimates, review nudges, the retry that started it, schedule checks, the parked summary, PR and Inbox side
-// signals). A kind this switch does not list is sent: a new wake-up is never lost to a mode that predates it.
+// Filtering happens before either Main or the independent reviewer can be woken.
 func supervisionSignalAllowed(mode string, g superviseSignal) bool {
-	switch mode {
-	case supervisionModeOff:
-		return false
-	case supervisionModeOutcomes:
-	default:
-		return true
-	}
-	switch g.Kind {
-	case sigReport:
-		return g.Report == upReportDone || g.Report == upReportBlocked || g.Report == upReportQuestion
-	case sigCheck:
-		return g.Report == checkDecidedReport
-	case sigInbox:
-		return g.inboxForwardFailed()
-	case sigStalled:
-		return g.reportedBlock()
-	case sigForegroundStalled, sigNoProgress, sigLeaderStuck, sigDirectionIdle, sigEstimateDue, sigOverdue, sigReviewNudge, sigStarted,
-		sigParkedSummary, sigPRConflict, sigDraftPR, sigPREvent, sigStaleTodo:
-		return false
-	}
-	return g.Kind != sigCoveredByDone || g.CoveredByDone == nil || g.CoveredByDone.HealthReason == "" // outcomes keeps only the terminal look-back
+	return mode != supervisionModeOff && (mode != supervisionModeOutcomes ||
+		supervisequeue.Outcome(g.Kind, g.Report, g.inboxForwardFailed(), g.CoveredByDone != nil && g.CoveredByDone.HealthReason != ""))
 }
 
 // supervisionSignalsAllowed reports whether mode sends a message made of list: off none, all every one, outcomes one
 // with at least one signal it sends. A message with no signals to judge (an empty list) is sent unless off.
 func supervisionSignalsAllowed(mode string, list []superviseSignal) bool {
-	switch mode {
-	case supervisionModeOff:
-		return false
-	case supervisionModeOutcomes:
-		return len(list) == 0 || slices.ContainsFunc(list, func(g superviseSignal) bool { return supervisionSignalAllowed(mode, g) })
-	}
-	return true
+	return mode != supervisionModeOff && (mode != supervisionModeOutcomes || len(list) == 0 ||
+		slices.ContainsFunc(list, func(g superviseSignal) bool { return supervisionSignalAllowed(mode, g) }))
 }
 
 // supervisionRelayAllowed reports whether mode sends msg. A message that is not a supervision message is always sent;
@@ -111,10 +83,7 @@ func supervisionRelayAllowed(mode string, msg relayMsg) bool {
 		return false
 	}
 	signals, structured := decodeDigestSignals(msg.Signals)
-	if !structured {
-		return true
-	}
-	return supervisionSignalsAllowed(mode, signals)
+	return !structured || supervisionSignalsAllowed(mode, signals)
 }
 
 // supervisionMode is the assistant's mode. A settings read that fails serves the last good ones (settings), and a

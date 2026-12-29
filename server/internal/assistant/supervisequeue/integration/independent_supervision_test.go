@@ -67,3 +67,55 @@ func TestIndependentFollowupAcrossRestart(t *testing.T) {
 		})
 	}
 }
+
+// A terminal failed start has a completion timestamp but no Agent to list.
+// Its batch recipient survives the queue and must not reroute it to Main.
+func TestIndependentFailureWaitsAcrossRestart(t *testing.T) {
+	for name, legacy := range map[string]bool{"new failure": false, "unsent Main queue": true} {
+		t.Run(name, func(t *testing.T) {
+			stopTest(t, func(t *testing.T, w *stopWorld) {
+				const review = "reviewer"
+				at := time.Now().UTC()
+				w.st.seedSetting("assistant", map[string]any{"machine_id": "server", "main": rewoundChat, "auto_supervision_mode": "outcomes",
+					"main_supervises_own_tasks": false, "independent_supervision_since": at.Add(-time.Minute), "background_supervisor": review,
+					"background_supervisor_machine_id": "server", "background_supervisor_at": at})
+				w.st.seedSetting(stopTurns, map[string]any{})
+				w.links = nil
+				w.st.supervision[0].SupervisorSource = ""
+				w.st.todos[0].StartError = "temporary launch error"
+				w.st.todos[0].DoneAt = &at
+				failure := map[string]any{"Todo": stopTask, "Kind": "failed", "Key": "temporary launch error", "Detail": "temporary launch error", "At": at, "Generation": at}
+				if legacy {
+					failure["Recipient"] = rewoundChat
+					w.st.seedSetting(relaySettingKey, map[string]any{"queue": map[string][]map[string]any{rewoundChat: {{"tool": "supervise", "from": "supervise", "at": at, "text": "Launch failed", "signals": mustMarshalSignals(t, []map[string]any{failure})}}}})
+				} else {
+					w.raise(failure)
+				}
+				row := proto.Session{SessionID: review, MachineID: "server", Assistant: true, Launcher: "claude", Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking}
+				w.hub.sessions = append(w.hub.sessions, row)
+				w.life(func(svc *assistant.Service) {
+					w.passes(svc)
+					if queueLenFor(w.st, review) != 1 || queueLenFor(w.st, rewoundChat) != 0 {
+						t.Fatalf("reviewer queue %d, Main queue %d", queueLenFor(w.st, review), queueLenFor(w.st, rewoundChat))
+					}
+				})
+				row.Status, row.State = proto.StatusIdle, proto.StateIdle
+				w.hub.sessions[len(w.hub.sessions)-1] = row
+				w.life(func(svc *assistant.Service) { w.passes(svc); w.passes(svc) })
+				w.life(func(svc *assistant.Service) { w.passes(svc) })
+				count := 0
+				for _, send := range w.hub.snapshotSends() {
+					if strings.Contains(send.Text, "signal=failed") {
+						count++
+						if send.SessionID != review {
+							t.Fatalf("failure sent to %s", send.SessionID)
+						}
+					}
+				}
+				if count != 1 || queueLenFor(w.st, review) != 0 || queueLenFor(w.st, rewoundChat) != 0 {
+					t.Fatalf("failed notifications=%d, expected one and empty queues", count)
+				}
+			})
+		})
+	}
+}
