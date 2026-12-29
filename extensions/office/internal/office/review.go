@@ -114,6 +114,10 @@ func inspectWord(opt reviewOptions, lim checkLimits) (wordReport, error) {
 		return wordReport{}, err
 	}
 	fmt.Fprintf(h, "/word-review-v2/%t/%s", opt.excerpts, opt.section)
+	revision := hex.EncodeToString(h.Sum(nil))
+	if opt.revision != "" && opt.revision != revision {
+		return wordReport{}, errReviewChanged
+	}
 	reader, err := zip.NewReader(f, before.Size())
 	if err != nil {
 		return wordReport{}, err
@@ -122,7 +126,7 @@ func inspectWord(opt reviewOptions, lim checkLimits) (wordReport, error) {
 		return wordReport{}, errCheckLimitExceeded
 	}
 	scan := wordScan{opts: opt, guard: newCheckGuard(lim), files: map[string]*zip.File{}}
-	scan.report.Revision = hex.EncodeToString(h.Sum(nil))
+	scan.report.Revision = revision
 	scan.report.Findings = []wordFinding{}
 	for _, f := range reader.File {
 		if scan.files[f.Name] != nil {
@@ -135,9 +139,8 @@ func inspectWord(opt reviewOptions, lim checkLimits) (wordReport, error) {
 		return wordReport{}, err
 	}
 	scan.finishComments()
-	after, err := f.Stat()
-	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-		return wordReport{}, errWordReview
+	if !sameSnapshot(opt.file, f, before) {
+		return wordReport{}, errReviewChanged
 	}
 	if err := scan.report.page(opt); err != nil {
 		return wordReport{}, err

@@ -156,8 +156,7 @@ func inspectNotes(opt notesOptions, lim checkLimits) (notesReport, error) {
 	if err != nil {
 		return notesReport{}, err
 	}
-	after, err := f.Stat()
-	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+	if !sameSnapshot(opt.file, f, before) {
 		return notesReport{}, errNotesChanged
 	}
 	report.Revision = revision

@@ -7,7 +7,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"io"
-	"os"
 	"strings"
 	"unicode/utf8"
 )
@@ -336,12 +335,7 @@ func readWordContent(name string, lim wordContentLimits) (wordContent, error) {
 	if !p.body || len(p.fields) != 0 {
 		return wordContent{}, errWordContent
 	}
-	after, err := f.Stat()
-	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
-		return wordContent{}, errWordChanged
-	}
-	named, err := os.Stat(name)
-	if err != nil || !os.SameFile(before, named) {
+	if !sameSnapshot(name, f, before) {
 		return wordContent{}, errWordChanged
 	}
 	p.out.digest = hex.EncodeToString(hash.Sum(nil))

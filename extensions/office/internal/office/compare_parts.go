@@ -48,6 +48,18 @@ func openInspectionFile(name string, lim checkLimits) (*os.File, os.FileInfo, er
 	return f, current, nil
 }
 
+// sameSnapshot verifies that neither the open file nor the directory entry at
+// path changed while the archive was inspected (catching both in-place edits
+// and atomic rename replacements).
+func sameSnapshot(path string, f *os.File, before os.FileInfo) bool {
+	after, err := f.Stat()
+	if err != nil || after.Size() != before.Size() || !after.ModTime().Equal(before.ModTime()) {
+		return false
+	}
+	named, err := os.Stat(path)
+	return err == nil && os.SameFile(before, named)
+}
+
 func readComparedBook(name string, opt compareOptions) (comparedBook, error) {
 	// XML decoder messages and relationship targets may include private
 	// cell text. Only return bounded diagnostics from the command.
@@ -117,8 +129,7 @@ func readLimitedBook(name string, opt compareOptions, lim comparisonLimits) (com
 		book.order = append(book.order, s.name)
 		book.sheets[s.name] = &comparedSheet{visibility: s.state, position: i + 1, cells: cells}
 	}
-	after, err := f.Stat()
-	if err != nil || after.Size() != current.Size() || !after.ModTime().Equal(current.ModTime()) {
+	if !sameSnapshot(name, f, current) {
 		return comparedBook{}, errChangedBooks
 	}
 	return book, nil
@@ -186,6 +197,9 @@ func (r *comparisonReader) targets() (map[string]string, error) {
 			return nil
 		}
 		id := sheetAttr(t, "Id")
+		if len(result) >= r.limits.zipEntries {
+			return errCheckLimitExceeded
+		}
 		if _, ok := result[id]; id == "" || ok {
 			return errCompare
 		}

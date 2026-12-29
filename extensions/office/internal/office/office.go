@@ -206,22 +206,10 @@ func Main(args []string, stdout, stderr io.Writer) int {
 	// it, as writing into it was (cp refuses a read-only file too), and keeps its permissions. The probe does not
 	// truncate, so it changes nothing. It runs after the checks on the input, so their errors come first, and before
 	// the conversion, so a refused output costs no work.
-	var keep *os.FileMode
-	if st, err := os.Lstat(abs); err == nil {
-		if st.IsDir() {
-			fmt.Fprintf(stderr, "%s is a directory\n", abs)
-			return 1
-		}
-		if st.Mode().IsRegular() {
-			f, err := os.OpenFile(abs, os.O_WRONLY, 0)
-			if err != nil {
-				fmt.Fprintln(stderr, err)
-				return 1
-			}
-			f.Close()
-			perm := st.Mode().Perm()
-			keep = &perm
-		}
+	keep, err := probeOutputTarget(abs)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
 	}
 	dir := filepath.Dir(in)
 	if *title == "" {
