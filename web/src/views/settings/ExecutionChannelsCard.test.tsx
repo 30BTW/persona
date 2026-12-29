@@ -261,6 +261,21 @@ describe("Channels", () => {
     expect(body).not.toHaveProperty("aliases");
   });
 
+  it("sends server-accepted auth values ('api_key' for x-api-key, 'bearer' for Bearer) instead of 'x-api-key'", async () => {
+    await card();
+    await click(testId("channel-edit-gw"));
+    await choose("channel-auth", "api_key", "x-api-key");
+    expect(selectValue("channel-auth")).toBe("api_key");
+    await click(testId("channel-save"));
+    expect(writes().at(-1)?.body?.auth).toBe("api_key");
+
+    await click(testId("channel-edit-gw"));
+    await choose("channel-auth", "bearer", "Bearer");
+    expect(selectValue("channel-auth")).toBe("bearer");
+    await click(testId("channel-save"));
+    expect(writes().at(-1)?.body?.auth).toBe("bearer");
+  });
+
   it("folds computer scope for default all-computer channels and auto-expands for custom selected/none isolation", async () => {
     await card();
     await click(testId("channel-edit-gw"));

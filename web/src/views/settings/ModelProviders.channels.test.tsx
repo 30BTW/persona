@@ -271,7 +271,7 @@ describe("ModelProviders unified channel integration", () => {
     expect(host.querySelector('[data-channel-alias="gw"]')).not.toBeNull();
   });
 
-  it("exposes Shared model gateways entry inside Add Provider wizard to open ChannelEditor", async () => {
+  it("creates a unified multi-protocol channel directly from Add Provider > Custom gateway without a duplicate entry", async () => {
     await act(async () => root.render(<Models />));
     await flush();
 
@@ -280,10 +280,43 @@ describe("ModelProviders unified channel integration", () => {
     await act(async () => vi.dynamicImportSettled());
     await flush();
 
-    const pickChannel = testId("provider-pick-channel");
-    expect(pickChannel).not.toBeNull();
-    await click(pickChannel);
-    expect(document.querySelector("[data-channel-editor]")).not.toBeNull();
-    expect(testId<HTMLInputElement>("channel-name")?.value).toBe("");
+    // No duplicate Shared model gateways pick entry; only unified Custom gateway.
+    expect(testId("provider-pick-channel")).toBeNull();
+    const pickCustom = testId("provider-pick-custom");
+    expect(pickCustom).not.toBeNull();
+    await click(pickCustom);
+    expect(testId("wizard-channel-protocols")).not.toBeNull();
+
+    // Select OpenAI Responses in addition to default Anthropic Messages, fill address + key, and save.
+    await click(testId("wizard-endpoint-openai_responses"));
+    const url = document.body.querySelector<HTMLInputElement>('input[inputmode="url"]')!;
+    const key = document.body.querySelector<HTMLInputElement>('input[type="password"]')!;
+    const setVal = (el: HTMLInputElement, value: string) =>
+      act(() => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    setVal(url, "https://shared.example.com");
+    setVal(key, "sk-shared-123456");
+
+    const nextBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === t("settings-providerwizard.next"))!;
+    await click(nextBtn);
+
+    const launchersBefore = calls.filter((c) => c.method === "GET" && c.url.includes("/launchers")).length;
+    const channelsBefore = calls.filter((c) => c.method === "GET" && c.url.endsWith("/execution/channels")).length;
+    const saveBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((b) => b.textContent?.trim() === t("common.save"))!;
+    await click(saveBtn);
+
+    const put = calls.find((c) => c.method === "PUT" && c.url.endsWith("/execution/channels/shared-example-com"));
+    expect(put?.body).toMatchObject({
+      name: "shared-example-com",
+      base_url: "https://shared.example.com",
+      api_key: "sk-shared-123456",
+      share: "all",
+      revision: 5,
+      endpoints: [{ protocol: "anthropic_messages" }, { protocol: "openai_responses" }],
+    });
+    expect(calls.filter((c) => c.method === "GET" && c.url.includes("/launchers")).length).toBeGreaterThan(launchersBefore);
+    expect(calls.filter((c) => c.method === "GET" && c.url.endsWith("/execution/channels")).length).toBeGreaterThan(channelsBefore);
   });
 });

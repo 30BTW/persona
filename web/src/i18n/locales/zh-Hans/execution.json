@@ -27,7 +27,6 @@
   "runtime_live_switch": "无需重启即可切换：{dimensions}",
   "machine_offline": "{machine} · 离线",
   "channels_title": "共享模型网关",
-  "channel_pick_detail": "配置一个支持多种协议（Messages、Responses、Chat、Gemini）的共享网关，供多个引擎共用。",
   "channels_footer": "连接一次网关，多台电脑上的多个引擎就可以共用它提供的模型。更改对新会话和现有会话的下一轮生效。",
   "channels_empty": "添加网关，让多个引擎共用模型。",
   "channels_live_note": "保存不会中断任何正在运行的会话：新会话和每个会话的下一轮才用新配置。",

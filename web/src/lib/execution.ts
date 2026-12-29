@@ -202,6 +202,7 @@ export interface ChannelConfig {
   display_name?: string;
   base_url: string;
   api_key?: string;
+  api_key_reference?: string;
   has_key?: boolean;
   headers?: string;
   has_headers?: boolean;
@@ -493,11 +494,16 @@ export const sameSpec = (a: ExecutionSpec, b: ExecutionSpec) => JSON.stringify(c
 /** What a PUT writes: never the read-only fields (has_key, has_headers, rev, updated); empty secrets are left out so the
  *  hub keeps the stored ones. */
 export function writableChannel(c: ChannelConfig): ChannelConfig {
-  const { name, display_name, base_url, auth, proxy, no_proxy, share, scope_machines, delivery, endpoints, models, model_policy, quota, replace_launchers, runtime_settings, api_key, headers } = c;
+  const { name, display_name, base_url, auth, proxy, no_proxy, share, scope_machines, delivery, endpoints, models, model_policy, quota, replace_launchers, runtime_settings, api_key, api_key_reference, headers } = c;
   // runtime_settings is sent only when it names a change (lib/channel-runtime.ts runtimeSettingsPatch): left out, the hub keeps them
   const settings = runtime_settings?.length ? runtime_settings.map(({ alias: _alias, ...rest }) => rest) : undefined;
   const rest = Object.fromEntries(Object.entries({ name, display_name, base_url, auth, proxy, no_proxy, share, scope_machines, delivery, endpoints, models, model_policy, quota, replace_launchers, runtime_settings: settings }).filter(([, value]) => value !== undefined));
-  return { ...rest, ...(api_key?.trim() ? { api_key: api_key.trim() } : {}), ...(headers?.trim() ? { headers: headers.trim() } : {}) } as ChannelConfig;
+  const keyField = api_key_reference?.trim()
+    ? { api_key_reference: api_key_reference.trim() }
+    : api_key?.trim()
+      ? { api_key: api_key.trim() }
+      : {};
+  return { ...rest, ...keyField, ...(headers?.trim() ? { headers: headers.trim() } : {}) } as ChannelConfig;
 }
 
 /** One choice of the main chat's model picker: a model and an effort, and the combination behind it. */

@@ -1028,7 +1028,7 @@ export function ChannelEditor({
               onChange={(value) => set({ auth: value })}
               options={[
                 { value: "", label: t("execution.automatic") },
-                { value: "x-api-key", label: "x-api-key" },
+                { value: "api_key", label: "x-api-key" },
                 { value: "bearer", label: "Bearer" },
               ]}
             />

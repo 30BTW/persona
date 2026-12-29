@@ -27,7 +27,6 @@
   "runtime_live_switch": "再起動なしで切り替え：{dimensions}",
   "machine_offline": "{machine} · オフライン",
   "channels_title": "共有モデルゲートウェイ",
-  "channel_pick_detail": "複数のプロトコル（Messages、Responses、Chat、Gemini）を扱う共有ゲートウェイを接続し、複数エンジンで共用します。",
   "channels_footer": "ゲートウェイを一度接続すると、複数のコンピュータや実行エンジンからモデルを利用できます。変更は、新しいセッションと、開いているセッションの次のターンから適用されます。",
   "channels_empty": "ゲートウェイを追加して、実行エンジン間でモデルを共有します。",
   "channels_live_note": "保存しても実行中のセッションは止まりません。新しいセッションと各セッションの次のターンから使われます。",

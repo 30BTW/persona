@@ -27,7 +27,6 @@
   "runtime_live_switch": "Switches without a restart: {dimensions}",
   "machine_offline": "{machine} · offline",
   "channels_title": "Shared model gateways",
-  "channel_pick_detail": "Connect one gateway with multiple protocols (Messages, Responses, Chat, Gemini) shared across engines.",
   "channels_footer": "Connect a gateway once so several engines and computers can reach its models. Changes apply to new sessions and to the next turn of sessions already open.",
   "channels_empty": "Add a gateway to share models between engines.",
   "channels_live_note": "Saving doesn't stop any running session: new sessions and each session's next turn use the change.",

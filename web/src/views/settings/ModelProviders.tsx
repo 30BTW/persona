@@ -370,6 +370,17 @@ export function Models({ catalog, manager, onOpenIntegration }: ModelsProps = {}
   });
 
   const found = useMemo(() => foundAliases(list ?? [], machines), [list, machines]);
+  const existingChannelNames = useMemo(() => {
+    const names = new Set<string>();
+    for (const c of channelView?.channels ?? []) names.add(c.name);
+    for (const l of list ?? []) {
+      if (managedProvider(l.source)) names.add(l.name);
+    }
+    return names;
+  }, [channelView, list]);
+  const channelSaveTarget = !channelsMissing && channelView
+    ? { revision: channelView.revision, existingNames: existingChannelNames }
+    : null;
   const closeWizard = () => (setEditing(null), setEditDraft(null), setLink(null), setRegister(null), dropLinkParams());
   // The wizard swaps to a stored provider the paste matched; one added since this list loaded is in a fresh one.
   const editWith = async (name: string, draft: EditDraft) => {
@@ -624,7 +635,7 @@ export function Models({ catalog, manager, onOpenIntegration }: ModelsProps = {}
         }}
       />
       {wizardOpened && <ProviderWizard open={editing !== null} existing={editing} draft={editDraft} link={link} found={found} register={register} onClose={closeWizard} onSaved={() => void load()}
-        onAddChannel={!channelsMissing && channelView ? () => (closeWizard(), setEditingChannel("new")) : undefined}
+        channelTarget={channelSaveTarget}
         onImportAlias={(a) => (closeWizard(), setImportAlias(a), setImporting(true))} onEditWith={(name, draft) => void editWith(name, draft)} />}
       {editingChannel && channelView && (
         <ChannelEditor
