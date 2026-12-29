@@ -3,10 +3,63 @@
 package planstarttest_test
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func TestReadonlyPlanModelAndEffortReplies(t *testing.T) {
+	for _, assistant := range []bool{false, true} {
+		t.Run(map[bool]string{false: "direct", true: "assistant"}[assistant], func(t *testing.T) {
+			const id, launcher = "locked-plan", "pi-review"
+			state, _ := json.Marshal(map[string]any{"launcher": launcher, "runtime_assistant": assistant,
+				"origin": "user", "origin_known": true, "dispatch_readonly": true, "enforce_readonly_runtime": "review-runtime", "app_mode": proto.ModePlan})
+			h := newVisitorNodeHarness(t, "", map[string]json.RawMessage{id: state})
+			caps := roCaps(true, true, true, true, true)
+			caps["model"], caps["assistant"] = true, true
+			rt := connectRORuntime(t, h, "review-runtime", "pi", "", caps, map[string]any{
+				"name": launcher, "agent": "pi", "permission_modes": []string{proto.ModeDefault, proto.ModePlan, proto.ModeBypass}})
+			rt.notifySession(id, proto.StatusIdle, map[string]any{"permission_mode": proto.ModePlan, "assistant": assistant, "launcher": launcher})
+			waitROSessionOwnedBy(t, h, id, rt.id)
+			rt.setModesPermMode(proto.ModePlan)
+			for field, value := range map[string]string{"model": "example/alternate", "effort": "high"} {
+				before := rt.callCount("session.modes")
+				raw, err := h.call("session.modes", map[string]any{"session_id": id, field: value})
+				if assistant && field == "model" {
+					if err == nil || rt.callCount("session.modes") != before {
+						t.Fatal("assistant model change bypassed the separate model picker")
+					}
+					continue
+				}
+				req := rt.lastMode()
+				if err != nil || rt.callCount("session.modes") != before+1 || req[field] != value || req["permission_mode"] != "" ||
+					req["enforce_readonly"] != true || (req["assistant"] == true) != assistant {
+					t.Fatalf("%s: %v %s request=%v", field, err, raw, req)
+				}
+			}
+			for _, mode := range []string{proto.ModeDefault, proto.ModeBypass, "unknown"} {
+				rt.setModesPermMode(mode)
+				before := rt.callCount("session.modes")
+				raw, err := h.call("session.modes", map[string]any{"session_id": id, "effort": "low"})
+				assertROCode(t, err, raw, proto.CodeModesUnsupported)
+				if rt.callCount("session.modes") != before+1 {
+					t.Fatalf("expected one effort update before rejecting %q", mode)
+				}
+			}
+			for _, mode := range []string{proto.ModePlan, proto.ModeDefault, proto.ModeBypass, "unknown"} {
+				before := rt.callCount("session.modes")
+				_, err := h.call("session.modes", map[string]any{"session_id": id, "permission_mode": mode})
+				if err == nil || rt.callCount("session.modes") != before {
+					t.Fatalf("explicit %q reached the runtime", mode)
+				}
+			}
+			if st := roState(t, h, id); st["app_mode"] != proto.ModePlan || st["dispatch_readonly"] != true || st["enforce_readonly_runtime"] != rt.id {
+				t.Fatalf("the plan binding changed: %v", st)
+			}
+		})
+	}
+}
 
 // The name is configurable. Pi advertises plan on the selected launcher and
 // rejects an explicit default mode on both start and subsequent turns.

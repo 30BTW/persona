@@ -13,6 +13,7 @@ func newReadonlyLiveFake() *liveModeUpdateFake {
 		assistantSession: true,
 		runtimeAssistant: true,
 		dispatchReadonly: true,
+		enforcedMode:     proto.ModeDefault,
 		belongs:          struct{}{},
 		proc:             nil,
 		lastAckMode:      proto.ModeBypass,
@@ -70,5 +71,20 @@ func TestUpdateModesReadonlyEffortOnlyDefaultReplyDoesNotCacheMode(t *testing.T)
 	}
 	if f.curMode != "" {
 		t.Fatalf("NoteModes cached mode = %q, want empty so AppMode is not overwritten", f.curMode)
+	}
+}
+
+func TestUpdateModesReadonlyReplyMatchesLauncher(t *testing.T) {
+	for _, locked := range []string{proto.ModePlan, proto.ModeDefault} {
+		for _, reply := range []string{"", proto.ModePlan, proto.ModeDefault, proto.ModeBypass, "unknown"} {
+			f := newReadonlyLiveFake()
+			f.enforcedMode, f.modesReply = locked, reply
+			f.refuseErr = errors.New("mode change refused")
+			err := UpdateModes(t.Context(), "locked", "", "high", nil, nil, nil, nil, f)
+			if (err == nil) != (reply == "" || reply == locked) || f.ackCalls != 1 || f.nonEmptyAckCalls != 0 ||
+				f.clearPlanCalls != 1 || f.curMode != "" || f.lastAckMode != "" {
+				t.Fatalf("locked=%q reply=%q err=%v ack=%q cached=%q", locked, reply, err, f.lastAckMode, f.curMode)
+			}
+		}
 	}
 }

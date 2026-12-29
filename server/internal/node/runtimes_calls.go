@@ -1285,6 +1285,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		if gateErr != nil {
 			return nil, gateErr, true
 		}
+		enforcedMode := h.enforcedReadonlyMode(st.Launcher)
 		out, err := call("session.modes", modeParams)
 		if useGuestPolicy && err != nil {
 			n.abortUnattestedGuest(ctx, h, pendingGuest, "")
@@ -1318,16 +1319,14 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			}
 		}
 		if err == nil && !useGuestPolicy {
-			refuseRO, clearRO := runtimeextras.DirectModesReadonlyReplyAction(enforceRO, n.isReadonlyProtected(h, p.SessionID), p.PermissionMode, resMode)
+			refuseRO, clearRO := runtimeextras.DirectModesReadonlyReplyAction(enforceRO, n.isReadonlyProtected(h, p.SessionID), p.PermissionMode, resMode, enforcedMode)
 			if clearRO {
 				h.clearPendingPlanMode(p.SessionID)
 				n.setRuntimeModeAck(p.SessionID, h, "")
+				effectiveMode = ""
 			}
 			if refuseRO {
 				return nil, runtimeModesUnsupported(ctx), true
-			}
-			if clearRO {
-				effectiveMode = ""
 			}
 		}
 		if err == nil && (h.agent() == agyAgent || h.agent() == cursorAgent) && p.PermissionMode != "" {

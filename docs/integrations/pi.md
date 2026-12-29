@@ -222,6 +222,10 @@ deadline. Older runtimes without this capability keep their existing shell check
 
 ### Enforced read-only sandbox
 
+An update that changes only the model or thinking level sends no new permission mode. Pi returns the existing
+`plan` mode. The node checks that reply against the launcher's enforced mode and keeps the original permission
+binding. Explicit permission changes remain blocked (#49020).
+
 The RPC companion advertises `plan` in its launcher permission modes. For an enforced read-only task the node sends
 `permission_mode: "plan"` and `enforce_readonly: true` together on `session.start`, checks the returned mode and
 uses `mode: "plan"` on follow-up sends. Pi treats an explicit `default` as writable. A resume uses the existing

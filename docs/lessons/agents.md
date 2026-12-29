@@ -6,6 +6,9 @@ A runtime can enforce a sandbox and still treat `default` as writable. Check the
 the exact start and follow-up requests, and the mode the node accepts back. Exercise a resume with only
 `resume` on the wire. Supplying a fresh `session_id` in the fixture can hide a second worker and lost history.
 
+An effort-only `session.modes` reply can echo that same lock. Exercise both the direct and Assistant routes,
+including a mismatched reply and a stale acknowledgement, before treating the update as successful (#49020).
+
 ## A meeting update can finish silently (#48850)
 
 Antigravity can return a successful `end_turn` with only whitespace when a room update asks for silence.

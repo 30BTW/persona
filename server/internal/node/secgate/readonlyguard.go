@@ -48,6 +48,12 @@ func ReadonlyModeAllowed(requested, enforced string, modesCall bool) bool {
 	return requested == "" || !modesCall && requested == enforced && (enforced == proto.ModeDefault || enforced == proto.ModePlan)
 }
 
+// ReadonlyModesReplyAllowed accepts an omitted or unchanged mode on a model
+// or effort update. An explicit permission change is never such an update.
+func ReadonlyModesReplyAllowed(requested, reply, enforced string) bool {
+	return requested == "" && ReadonlyModeAllowed(reply, enforced, false)
+}
+
 // IsAllowedReadonlyBuiltin reports whether toolName is a known non-mutating Claude Code built-in
 // that a readonly dispatch may run without command inspection.
 // Tools omitted here — including delegating tools (Skill, Task, Agent), local task-state tools

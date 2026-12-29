@@ -50,6 +50,10 @@ func TestEnforcedReadonlyModeRapid(t *testing.T) {
 		if ReadonlyModeAllowed(request, got, modesCall) != (request == "" || !modesCall && request == got) {
 			t.Fatalf("agent %q locked to %q, requested %q (modes=%t)", agent, got, request, modesCall)
 		}
+		reply := rapid.OneOf(rapid.SampledFrom(proto.PermissionModes), rapid.String(), rapid.Just("")).Draw(t, "reply")
+		if ReadonlyModesReplyAllowed(request, reply, got) != (request == "" && (reply == "" || reply == got)) {
+			t.Fatalf("agent %q locked to %q, requested %q, reply %q", agent, got, request, reply)
+		}
 	})
 }
 
