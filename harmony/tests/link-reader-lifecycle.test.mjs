@@ -35,20 +35,41 @@ function loadLinkReaderHarness({ initialAddress = 'https://first.example.test' }
     .replace(/private controller:[^\n]+/, '  private controller: any;');
 
   const onAttachedExpr = extractWebHandler(source, 'onControllerAttached');
+  const onInterceptExpr = extractWebHandler(source, 'onLoadIntercept');
   const onPageBeginExpr = extractWebHandler(source, 'onPageBegin');
   const onPageEndExpr = extractWebHandler(source, 'onPageEnd');
   const onErrorExpr = extractWebHandler(source, 'onErrorReceive');
+  const onHttpErrorExpr = extractWebHandler(source, 'onHttpErrorReceive');
   const onSslExpr = extractWebHandler(source, 'onSslErrorEventReceive');
 
-  function readerLink(value) {
+  function readerLink(value, allowSigned = false) {
     if (!value || value.length > 8192 || /[\r\n\\]/.test(value)) return '';
     try {
       const parsed = new URL(value);
       if (!['https:', 'http:'].includes(parsed.protocol.toLowerCase()) || !parsed.hostname || parsed.username || parsed.password) return '';
+      for (const k of [...parsed.searchParams.keys()]) {
+        const lower = k.toLowerCase();
+        if (lower === 'token' || (!allowSigned && lower === 'sig')) parsed.searchParams.delete(k);
+      }
       return parsed.toString();
     } catch (_) {
       return '';
     }
+  }
+  function readerAllowsNavigation(requestUrl, currentSignedUrl = '') {
+    if (!requestUrl) return false;
+    if (currentSignedUrl && requestUrl === currentSignedUrl) return !!readerLink(requestUrl, true);
+    try {
+      const parsed = new URL(requestUrl);
+      for (const k of parsed.searchParams.keys()) {
+        const lower = k.toLowerCase();
+        if (lower === 'token' || lower === 'sig') return false;
+      }
+      if (/(?:^|[#&])(?:token|sig)=/i.test(parsed.hash)) return false;
+    } catch (_) {
+      return false;
+    }
+    return !!readerLink(requestUrl, false);
   }
   function readerHost(value) {
     try { return new URL(readerLink(value)).hostname; } catch (_) { return ''; }
@@ -78,6 +99,8 @@ function loadLinkReaderHarness({ initialAddress = 'https://first.example.test' }
 
   const wrapped = `class Harness {
   address;
+  signedUrl = false;
+  onResign;
   onHost;
   env = { isCompactSlab: false, fontScale: 1 };
   paneWidth = 400;
@@ -92,18 +115,21 @@ function loadLinkReaderHarness({ initialAddress = 'https://first.example.test' }
   }
 ${methodsSrc}
   fireControllerAttached() { return (${onAttachedExpr})(); }
+  fireLoadIntercept(url) { return (${onInterceptExpr})({ data: { getRequestUrl: () => url } }); }
   firePageBegin(url) { return (${onPageBeginExpr})({ url }); }
   firePageEnd() { return (${onPageEndExpr})(); }
   fireErrorReceive(isMainFrame) { return (${onErrorExpr})({ request: { isMainFrame: () => isMainFrame } }); }
+  fireHttpErrorReceive(isMainFrame, statusCode) { return (${onHttpErrorExpr})({ request: { isMainFrame: () => isMainFrame }, response: { getResponseCode: () => statusCode } }); }
   fireSslError(handler) { return (${onSslExpr})({ handler }); }
 }`;
 
   const Harness = new Function(
     'readerLink',
+    'readerAllowsNavigation',
     'readerHost',
     'Tokens',
     stripTypeScriptTypes(wrapped, { mode: 'transform' }) + '\nreturn Harness;'
-  )(readerLink, readerHost, { isCompactWidth: () => false });
+  )(readerLink, readerAllowsNavigation, readerHost, { isCompactWidth: () => false });
 
   const harness = new Harness(initialAddress, controller, (h) => hosts.push(h));
   if (typeof harness.aboutToAppear === 'function') harness.aboutToAppear();

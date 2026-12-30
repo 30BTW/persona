@@ -606,6 +606,7 @@ ${settingsModelLine}
   const env = {
     NavigationContext,
     ResourceRow,
+    Wire: { payload: (keys, values) => Object.fromEntries(keys.map((k, i) => [k, values[i]])) },
     resolveSettingsRouteTarget: labsSettings.resolveSettingsRouteTarget,
     isPhoneConnectorSettingsLink: () => false,
     parseInboxHistoryRoute: () => null,

@@ -35,7 +35,7 @@ import {
   demoManagedBlocks,
   demoNormalizeInboxFolder,
   demoSameManagedBlocks,
-  demoSha256Hex,
+  demoSha256Hex, demoSignUrls,
   demoTranslateSegmentText,
   demoValidApprovalPhrases,
   demoValidSpaceSlug,
@@ -190,8 +190,7 @@ export interface DemoTranscriptMeta {
 
 /** A synchronous roster for the demo entry screen; every call returns detached rows. */
 export class DemoRepository extends HubRepository {
-  readonly features: string[] = [
-    'managers',
+  readonly features: string[] = ['managers', 'url_sign',
     'messaging',
     'starred_messages',
     'assistant_search',
@@ -4255,14 +4254,15 @@ export class DemoRepository extends HubRepository {
 
   private authRoute(parts: string[], method: string, body: DemoRecord): DemoRecord {
     if (parts.length === 2 && parts[1] === 'pair-codes' && method === 'POST') {
-      const token = 'DEMO-' + String(100000 + (++this.counter * 7919) % 899999);
-      const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      const token = 'DEMO-' + String(100000 + (++this.counter * 7919) % 899999), expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
       const webBase = Wire.text(body, 'web').trim() || 'https://demo.hub.local/';
-      const pairUrl = 'persona://pair?url=' + encodeURIComponent(DEMO_BASE_URL) +
-        '&token=' + encodeURIComponent(token) +
-        '&hub=' + encodeURIComponent(DEMO_HUB);
-      const webUrl = (webBase.endsWith('/') ? webBase : webBase + '/') + '#token=' + encodeURIComponent(token);
-      return demoRecord(['token', 'pair_url', 'web_url', 'expires_at', 'via'], [token, pairUrl, webUrl, expiresAt, [DEMO_BASE_URL]]);
+      const pairUrl = 'persona://pair?url=' + encodeURIComponent(DEMO_BASE_URL) + '&token=' + encodeURIComponent(token) + '&hub=' + encodeURIComponent(DEMO_HUB);
+      return demoRecord(['token', 'pair_url', 'web_url', 'expires_at', 'via'], [token, pairUrl, (webBase.endsWith('/') ? webBase : webBase + '/') + '#token=' + encodeURIComponent(token), expiresAt, [DEMO_BASE_URL]]);
+    }
+    if (parts.length === 2 && parts[1] === 'url-sign' && method === 'POST') {
+      const signed = demoSignUrls(body['urls'], (): number => ++this.counter);
+      if (!signed) throw new HttpFailure(400, 'invalid_url');
+      return demoRecord(['urls', 'expires_at'], [signed, new Date(Date.now() + 5 * 60 * 1000).toISOString()]);
     }
     throw new HttpFailure(404, 'demo_unsupported');
   }

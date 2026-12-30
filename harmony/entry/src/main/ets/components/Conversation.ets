@@ -39,6 +39,7 @@ import { DeviceLook, deviceLook } from '../models/DeviceLook';
 import type { JsonObject, ToolTurnProjection } from '../core/Domain';
 import { SessionLinks } from './SessionLinks';
 import type { SwarmCompact } from '../models/SwarmCompact';
+import { stripHubUrlCredentialsInText } from '../core/HubUrlScrub';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { SessionRevision, SessionRevisionOutcome } from '../models/SessionRevision';
 import type { SessionRevisionRestore } from '../core/SessionRevision';
@@ -1129,7 +1130,7 @@ export struct Conversation {
   }
   private async copyMessage(message: ChatMessage, text?: string): Promise<void> {
     if (message.ownerTarget !== this.model.target()) return;
-    const payload = text !== undefined ? text : this.messages.copyTextForMessage(message);
+    const payload = stripHubUrlCredentialsInText(text !== undefined ? text : this.messages.copyTextForMessage(message));
     const generation = this.model.connectionGeneration(), scope = this.model.scope(), target = this.model.target();
     try { await pasteboard.getSystemPasteboard().setData(pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, payload)); }
     catch (_) { if (this.model.owns(generation, scope) && this.model.target() === target) this.model.error = 'failed'; }

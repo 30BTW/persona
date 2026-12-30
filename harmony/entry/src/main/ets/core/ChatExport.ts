@@ -3,6 +3,8 @@
  * Zero ArkUI dependencies so host Node test suites can test formatting and truncation directly.
  */
 
+import { stripHubUrlCredentialsInText } from './HubUrlScrub.ts';
+
 export const CHAT_EXPORT_DEFAULT_LIMIT = 20000;
 
 export interface ChatExportMessageInput {
@@ -105,7 +107,7 @@ function closeUnclosedFence(text: string): string {
 }
 
 function singleLineLabel(raw: string | undefined, fallback: string = ''): string {
-  return (raw || '').replace(/\s*[\r\n]+\s*/g, ' ').trim() || fallback;
+  return stripHubUrlCredentialsInText(raw || '').replace(/\s*[\r\n]+\s*/g, ' ').trim() || fallback;
 }
 
 export function truncateExportText(
@@ -113,7 +115,7 @@ export function truncateExportText(
   limit: number = CHAT_EXPORT_DEFAULT_LIMIT,
   noticeTemplate?: string
 ): { text: string; truncated: boolean } {
-  const normalized = (rawText || '').replace(/\r\n?/g, '\n').trim();
+  const normalized = stripHubUrlCredentialsInText(rawText || '').replace(/\r\n?/g, '\n').trim();
   if (!normalized) return { text: '', truncated: false };
   const effectiveLimit = typeof limit === 'number' && Number.isFinite(limit) && limit > 0
     ? Math.floor(limit)

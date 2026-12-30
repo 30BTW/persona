@@ -689,3 +689,46 @@ export function demoTranslateSegmentText(source: string, target: string): string
   if (family === 'ja') return '[訳 · ' + target + '] ' + source;
   return '[' + target + '] ' + source;
 }
+
+/** Validates and signs local demo `/api/v1/...` targets for `POST /api/v1/auth/url-sign`. */
+export function demoSignUrls(rawUrls: Object | undefined, nextCounter: () => number): string[] | undefined {
+  if (!Array.isArray(rawUrls) || rawUrls.length === 0 || rawUrls.length > 64) return undefined;
+  const signed: string[] = [];
+  for (let i = 0; i < rawUrls.length; i++) {
+    const entry = rawUrls[i];
+    if (typeof entry !== 'string') return undefined;
+    const candidate = (entry as string).trim();
+    if (!candidate || candidate.length > 4096 || !candidate.startsWith('/api/v1/') ||
+      /[\u0000-\u001f\u007f\s#\\]/.test(candidate)) {
+      return undefined;
+    }
+    const qIdx = candidate.indexOf('?');
+    const pathOnly = qIdx >= 0 ? candidate.slice(0, qIdx) : candidate;
+    const queryPart = qIdx >= 0 ? candidate.slice(qIdx + 1) : '';
+    const lowerPath = pathOnly.toLowerCase();
+    if (lowerPath === '/api/v1/auth' || lowerPath.startsWith('/api/v1/auth/') ||
+      lowerPath === '/api/v1/admin' || lowerPath.startsWith('/api/v1/admin/') ||
+      pathOnly.split('/').includes('..')) {
+      return undefined;
+    }
+    if (queryPart) {
+      const pairs = queryPart.split('&');
+      for (let j = 0; j < pairs.length; j++) {
+        const pair = pairs[j];
+        if (!pair) continue;
+        const eq = pair.indexOf('=');
+        const rawKey = eq >= 0 ? pair.slice(0, eq) : pair;
+        let decodedKey = rawKey.toLowerCase();
+        try {
+          decodedKey = decodeURIComponent(rawKey).toLowerCase();
+        } catch (_err) {
+          return undefined;
+        }
+        if (decodedKey === 'token' || decodedKey === 'sig') return undefined;
+      }
+    }
+    const sep = qIdx >= 0 ? (queryPart.length > 0 && !queryPart.endsWith('&') ? '&' : '') : '?';
+    signed.push(candidate + sep + 'sig=v1.demo' + String(nextCounter()) + '.mac' + String(i));
+  }
+  return signed;
+}

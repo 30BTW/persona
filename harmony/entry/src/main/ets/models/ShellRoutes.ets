@@ -106,6 +106,12 @@ export class ShellRoutes {
   @Trace readerAddress: string = '';
   @Trace readerTitle: string = '';
   @Trace readerShown: boolean = false;
+  @Trace readerSigned: boolean = false;
+  private readerSignTarget: string = '';
+  private readerSignOwner: ClientModel | undefined = undefined;
+  private readerSignGeneration: number = 0;
+  private readerSignScope: string = '';
+  private readerSignEpoch: number = 0;
   @Trace settingsPage: string = '';
   @Trace inboxSourcesNav:InboxSourcesNavigation=new InboxSourcesNavigation();
   @Trace inboxTabRequest: InboxWorkspaceTab = 'inbox';
@@ -454,14 +460,85 @@ export class ShellRoutes {
     row.manager = owner.profile.manager;
     return row;
   }
+  clearReader(): void {
+    this.readerSignEpoch = (this.readerSignEpoch || 0) + 1;
+    this.readerShown = false;
+    this.readerAddress = '';
+    this.readerTitle = '';
+    this.readerSigned = false;
+    this.readerSignTarget = '';
+    this.readerSignOwner = undefined;
+    this.readerSignGeneration = 0;
+    this.readerSignScope = '';
+  }
+  async resignReaderAddress(): Promise<string> {
+    const owner = this.readerSignOwner;
+    const target = this.readerSignTarget;
+    const epoch = this.readerSignEpoch;
+    const generation = this.readerSignGeneration;
+    const scope = this.readerSignScope;
+    if (!owner || !target || !this.readerShown || !this.readerSigned) return '';
+    if (typeof owner.owns === 'function' && !owner.owns(generation, scope)) return '';
+    if (typeof owner.invalidateSignedHubUrl === 'function') owner.invalidateSignedHubUrl(target);
+    if (typeof owner.signHubUrl !== 'function') return '';
+    try {
+      const outcome = await owner.signHubUrl(target, true);
+      if (epoch !== this.readerSignEpoch || !this.readerShown || !this.readerSigned || this.readerSignOwner !== owner) return '';
+      if (typeof owner.owns === 'function' && !owner.owns(generation, scope)) return '';
+      if (outcome.kind !== 'signed') return '';
+      this.readerAddress = outcome.url;
+      this.readerTitle = readerHost(outcome.url);
+      return outcome.url;
+    } catch (_) {
+      return '';
+    }
+  }
+  private openSignedApiTarget(owner: ClientModel, targetApiPath: string): void {
+    if (targetApiPath.startsWith('/api/v1/review-shares/')) {
+      const allowed = typeof owner.isExternalReviewModuleAllowed === 'function' ? owner.isExternalReviewModuleAllowed() : false;
+      if (!allowed) {
+        if (typeof owner.reportError === 'function') owner.reportError(new Error('preview_unavailable'));
+        return;
+      }
+    }
+    if (typeof owner.signHubUrl !== 'function') {
+      if (typeof owner.reportError === 'function') owner.reportError(new Error('preview_unavailable'));
+      return;
+    }
+    const epoch = (this.readerSignEpoch || 0) + 1;
+    this.readerSignEpoch = epoch;
+    const generation = typeof owner.connectionGeneration === 'function' ? owner.connectionGeneration() : 0;
+    const scope = typeof owner.scope === 'function' ? owner.scope() : '';
+    const stillCurrent = (): boolean => epoch === this.readerSignEpoch &&
+      (typeof owner.owns !== 'function' || owner.owns(generation, scope));
+    owner.signHubUrl(targetApiPath, true).then((outcome): void => {
+      if (!stillCurrent()) return;
+      if (outcome.kind !== 'signed') {
+        if (typeof owner.reportError === 'function') owner.reportError(new Error('preview_unavailable'));
+        return;
+      }
+      this.readerSignOwner = owner;
+      this.readerSignTarget = targetApiPath;
+      this.readerSignGeneration = generation;
+      this.readerSignScope = scope;
+      this.readerSigned = true;
+      this.readerAddress = outcome.url;
+      this.readerTitle = readerHost(outcome.url);
+      this.readerShown = true;
+    }).catch((error: Error): void => {
+      if (stillCurrent() && typeof owner.reportError === 'function') owner.reportError(error);
+    });
+  }
   openReader(address: string, manager: string = '', originOwner?: ClientModel): void {
     if (isPhoneConnectorSettingsLink(address)) { this.openPhoneConnectorSettings(); return; }
     const owner = this.resolveReaderOwner(originOwner);
+    const activeRoute = typeof owner.activeRouteUrl === 'function' ? owner.activeRouteUrl() : '';
+    const hubUrls: string[] = (activeRoute ? [activeRoute] : []).concat(
+      owner.profile.baseUrl ? [owner.profile.baseUrl] : [],
+      owner.profile.addresses || [],
+      owner.profile.viaAddresses || []
+    );
     if (owner.profile.id && !owner.demo) {
-      const hubUrls: string[] = [owner.profile.baseUrl].concat(
-        owner.profile.addresses || [],
-        owner.profile.viaAddresses || []
-      );
       const hubSettingsRoute = resolveSettingsRouteTarget(address, hubUrls, manager);
       if (hubSettingsRoute) {
         this.spacesShown = false;
@@ -490,8 +567,38 @@ export class ShellRoutes {
       if (!cardRow.title) cardRow.title = tr(cardRow.kind === 'todo' ? 'todos' : cardRow.kind === 'knowledge' ? 'knowledge' : cardRow.kind === 'conversation' ? 'main_chat' : 'agents');
       void this.openLinkedResource(cardRow); return;
     }
+    if (owner.profile.id && typeof owner.resolveHubReaderLink === 'function') {
+      const parsedHubLink = owner.resolveHubReaderLink(address);
+      if (parsedHubLink) {
+        if (parsedHubLink.kind === 'machine_file' && parsedHubLink.machineId && parsedHubLink.path) {
+          const leaf = parsedHubLink.fileName || parsedHubLink.path.split('/').pop() || parsedHubLink.path;
+          const row = new ResourceRow(parsedHubLink.machineId + ':' + parsedHubLink.path, leaf, 'file');
+          row.machine = parsedHubLink.machineId;
+          row.path = parsedHubLink.path;
+          row.group = owner.profile.id;
+          row.manager = parsedHubLink.manager || manager || owner.selected?.manager || owner.profile.manager;
+          if (parsedHubLink.cwd) {
+            row.raw = JSON.stringify(Wire.payload(['cwd'], [parsedHubLink.cwd]));
+          }
+          void this.openLinkedResource(row);
+          return;
+        }
+        if (parsedHubLink.kind === 'api_target' && parsedHubLink.targetApiPath) {
+          this.openSignedApiTarget(owner, parsedHubLink.targetApiPath);
+          return;
+        }
+      }
+    }
     const safe = readerLink(address);
-    if (safe) { this.readerAddress = safe; this.readerTitle = readerHost(safe); this.readerShown = true; }
+    if (safe) {
+      this.readerSignEpoch = (this.readerSignEpoch || 0) + 1;
+      this.readerSigned = false;
+      this.readerSignTarget = '';
+      this.readerSignOwner = undefined;
+      this.readerAddress = safe;
+      this.readerTitle = readerHost(safe);
+      this.readerShown = true;
+    }
   }
   async restoreScope(): Promise<void> {
     const owner = this.model;

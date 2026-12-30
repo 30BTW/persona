@@ -4,12 +4,13 @@
  * Zero ArkUI dependencies so host Node test suites can import directly.
  */
 
-import type { ChatExportMessageInput, ChatExportOptions } from './ChatExport';
+import type { ChatExportMessageInput, ChatExportOptions } from './ChatExport.ts';
 import {
   CHAT_EXPORT_DEFAULT_LIMIT,
   formatExportTimestamp,
   truncateExportText
-} from './ChatExport';
+} from './ChatExport.ts';
+import { stripHubUrlCredentialsInText } from './HubUrlScrub.ts';
 
 export type ChatExportMode = 'markdown' | 'card';
 export type ChatExportCardTheme = 'light' | 'dark';
@@ -46,7 +47,7 @@ export function buildChatExportCard(
   messages: readonly ChatExportMessageInput[],
   options: ChatExportCardOptions = {}
 ): ChatExportCardModel {
-  const title = (options.title || '').trim() || 'Conversation';
+  const title = stripHubUrlCredentialsInText(options.title || '').trim() || 'Conversation';
   const machineName = (options.machineName || '').trim();
   const modelName = (options.modelName || '').trim();
   const userSpeaker = (options.userSpeaker || '').trim() || 'Me';

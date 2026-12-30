@@ -282,8 +282,10 @@ export struct RemoteDocumentPage {
         bytes = doc.data;
       } else {
         if (!owner.features.includes('file_download')) throw new Error('preview_unavailable');
+        const cwd = Wire.text(row.readData(), 'cwd').trim();
+        const cwdQuery = cwd ? '&cwd=' + segment(cwd) : '';
         const response = await repo.transport.requestBytes(
-          '/api/v1/machines/' + segment(row.machine) + '/file/download?path=' + segment(row.path),
+          '/api/v1/machines/' + segment(row.machine) + '/file/download?path=' + segment(row.path) + cwdQuery,
           'GET'
         );
         if (!valid() || owner.repo() !== repo) throw new Error('request_updated');

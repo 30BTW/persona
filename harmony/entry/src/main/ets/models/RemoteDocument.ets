@@ -83,9 +83,11 @@ export async function loadRemoteDocument(model: ClientModel, row: ResourceRow, v
   if (!row.machine || !row.path || row.manager !== model.profile.manager || !valid()) throw new Error('request_updated');
   const repo = model.repo(), generation = model.connectionGeneration(), scope = model.scope();
   const isDemo = (model as Object as Record<string, Object>)['demo'] === true;
+  const cwd = Wire.text(row.readData(), 'cwd').trim();
+  const cwdQuery = cwd ? '&cwd=' + segment(cwd) : '';
 
   if (isDemo) {
-    const result = await repo.call('/api/v1/machines/' + segment(row.machine) + '/file?path=' + segment(row.path));
+    const result = await repo.call('/api/v1/machines/' + segment(row.machine) + '/file?path=' + segment(row.path) + cwdQuery);
     if (!valid() || !model.owns(generation, scope) || model.repo() !== repo) throw new Error('request_updated');
     const document = new RemoteDocument();
     document.name = Wire.text(result, 'name', row.path.split('/').pop() || row.title);
@@ -104,7 +106,7 @@ export async function loadRemoteDocument(model: ClientModel, row: ResourceRow, v
     return document;
   }
 
-  const response = await repo.transport.requestBytes('/api/v1/machines/' + segment(row.machine) + '/file/download?path=' + segment(row.path));
+  const response = await repo.transport.requestBytes('/api/v1/machines/' + segment(row.machine) + '/file/download?path=' + segment(row.path) + cwdQuery);
   if (!valid() || !model.owns(generation, scope) || model.repo() !== repo) throw new Error('request_updated');
   if (response.data.byteLength > MAX_DOCUMENT_BYTES) throw new Error('chat_attachment_file_too_large');
   const document = new RemoteDocument();
