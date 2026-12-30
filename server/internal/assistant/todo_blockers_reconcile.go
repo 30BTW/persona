@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -421,7 +422,7 @@ func (s *Service) collectUpstreamPRURLs(ctx context.Context, todoID string, extr
 			return
 		}
 		addDelivery := func(raw string) {
-			if !excluded[normalizePRKey(raw)] {
+			if !excluded[taskapp.NormalizePRURL(raw)] {
 				addURL(raw)
 			}
 		}

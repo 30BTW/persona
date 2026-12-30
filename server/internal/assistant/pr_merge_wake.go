@@ -2,13 +2,13 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
-	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/wakemarks"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -20,39 +20,9 @@ import (
 // including ones parked on something else (a date, a person), receive a durable, idempotent sigPRMerged wake without
 // mutating Supervision.State, without ending an unrelated park, and without blindly marking the task done.
 
-const prMergeWakesKey = "assistant.pr_merge_wakes"
-
-// prMergeWakeMarker records that open task TodoID was already woken for delivery PRURL reaching "merged".
-type prMergeWakeMarker struct {
-	TodoID     string    `json:"todo_id"`
-	PRURL      string    `json:"pr_url"`
-	State      string    `json:"state"`
-	Generation string    `json:"generation,omitempty"`
-	At         time.Time `json:"at"`
-}
-
-// prMergeWakeMarkerKey returns the canonical persistence key for (todo_id, pr_url, merged).
-func prMergeWakeMarkerKey(todoID, prURL string) string {
-	return prMergeWakeMarkerKeyFor(todoID, prURL, "")
-}
-
-func prMergeWakeMarkerKeyFor(todoID, prURL, generation string) string {
-	todoID = strings.TrimSpace(todoID)
-	norm := normalizePRKey(prURL)
-	if todoID == "" || norm == "" {
-		return ""
-	}
-	parts := []string{todoID, norm, "merged"}
-	if generation != "" {
-		parts = append(parts, generation)
-	}
-	raw, _ := json.Marshal(parts)
-	return string(raw)
-}
-
 // prMergeSignalKey returns the canonical signal key for a merged delivery PR.
 func prMergeSignalKey(prURL string) string {
-	norm := normalizePRKey(prURL)
+	norm := taskapp.NormalizePRURL(prURL)
 	if norm == "" {
 		return ""
 	}
@@ -113,13 +83,13 @@ func (s *Service) checkUnparkedPRMerged(ctx context.Context, t Todo, prURL strin
 	if err != nil {
 		return nil, false, err
 	}
-	targetKey := normalizePRKey(prURL)
+	targetKey := taskapp.NormalizePRURL(prURL)
 	if targetKey == "" {
 		return nil, false, nil
 	}
 	inDelivery := false
 	for _, u := range delivery {
-		if normalizePRKey(u) == targetKey {
+		if taskapp.NormalizePRURL(u) == targetKey {
 			inDelivery = true
 			break
 		}
@@ -134,7 +104,7 @@ func (s *Service) checkUnparkedPRMerged(ctx context.Context, t Todo, prURL strin
 	var otherMerged []string
 	seen := map[string]bool{targetKey: true}
 	for _, u := range delivery {
-		k := normalizePRKey(u)
+		k := taskapp.NormalizePRURL(u)
 		if k == "" || k == targetKey {
 			continue
 		}
@@ -150,36 +120,13 @@ func (s *Service) checkUnparkedPRMerged(ctx context.Context, t Todo, prURL strin
 	return otherMerged, true, nil
 }
 
-// loadPRMergeWakesLocked loads durable PR-merge wake markers once per Service lifetime.
-// s.todos.prMergeWakeMu must be held.
-func (s *Service) loadPRMergeWakesLocked(ctx context.Context) error {
-	b := &s.todos
-	if b.prMergeWakesLoaded {
-		if b.prMergeWakes == nil {
-			b.prMergeWakes = map[string]prMergeWakeMarker{}
-		}
-		return nil
-	}
-	if st := s.store(); st != nil {
-		loaded := map[string]prMergeWakeMarker{}
-		if _, err := st.Setting(ctx, prMergeWakesKey, &loaded); err != nil {
-			return err
-		}
-		b.prMergeWakes = loaded
-	} else if b.prMergeWakes == nil {
-		b.prMergeWakes = map[string]prMergeWakeMarker{}
-	}
-	b.prMergeWakesLoaded = true
-	return nil
-}
-
 // prMergeWakeRecorded reports whether (todoID, prURL, merged) already has a persisted wake marker.
 func (s *Service) prMergeWakeRecorded(ctx context.Context, todoID, prURL string, generation ...string) (bool, error) {
 	gen := ""
 	if len(generation) > 0 {
 		gen = generation[0]
 	}
-	key := prMergeWakeMarkerKeyFor(todoID, prURL, gen)
+	key := wakemarks.MergeKey(todoID, prURL, gen)
 	if key == "" {
 		return false, nil
 	}
@@ -190,67 +137,7 @@ func (s *Service) prMergeWakeRecorded(ctx context.Context, todoID, prURL string,
 			return found && e.State() == todoruntime.Acked(), err
 		}
 	}
-	b := &s.todos
-	b.prMergeWakeMu.Lock()
-	defer b.prMergeWakeMu.Unlock()
-	if err := s.loadPRMergeWakesLocked(ctx); err != nil {
-		return false, err
-	}
-	_, ok := b.prMergeWakes[key]
-	return ok, nil
-}
-
-// recordPRMergeWakes persists idempotent (todo_id, pr_url, merged) wake markers without cross-path recursion.
-func (s *Service) recordPRMergeWakes(ctx context.Context, merged []superviseSignal) {
-	if len(merged) == 0 {
-		return
-	}
-	b := &s.todos
-	b.prMergeWakeMu.Lock()
-	defer b.prMergeWakeMu.Unlock()
-	if err := s.loadPRMergeWakesLocked(ctx); err != nil {
-		s.logf("pr_merged: load wake markers: %v", err)
-		return
-	}
-	next := maps.Clone(b.prMergeWakes)
-	if next == nil {
-		next = map[string]prMergeWakeMarker{}
-	}
-	now := time.Now().UTC()
-	changed := false
-	mark := func(todoID, prURL, generation string) {
-		k := prMergeWakeMarkerKeyFor(todoID, prURL, generation)
-		if k == "" {
-			return
-		}
-		if _, ok := next[k]; ok {
-			return
-		}
-		next[k] = prMergeWakeMarker{
-			TodoID:     todoID,
-			PRURL:      normalizePRKey(prURL),
-			State:      "merged",
-			Generation: generation,
-			At:         now,
-		}
-		changed = true
-	}
-	for _, g := range merged {
-		mark(g.Todo, g.PRURL, g.GenerationKey)
-		for _, u := range g.MergedPRs {
-			mark(g.Todo, u, g.GenerationKey)
-		}
-	}
-	if !changed {
-		return
-	}
-	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, prMergeWakesKey, next); err != nil {
-			s.logf("pr_merged: persist wake markers: %v", err)
-			return
-		}
-	}
-	b.prMergeWakes = next
+	return s.todos.markers.MergeRecorded(ctx, key)
 }
 
 // prMergeWakeTold records the PRs and child sets carried by delivered closeout signals.
@@ -270,46 +157,16 @@ func (s *Service) prMergeWakeTold(ctx context.Context, list []superviseSignal) {
 			}
 		}
 	}
-	s.recordPRMergeWakes(ctx, merged)
-	s.recordParentCloseoutWakes(ctx, coveredParents)
-}
-
-// prunePRMergeWakes removes wake markers for closed or deleted to-dos so the stored map stays bounded by open tasks.
-func (s *Service) prunePRMergeWakes(ctx context.Context) {
-	b := &s.todos
-	b.prMergeWakeMu.Lock()
-	defer b.prMergeWakeMu.Unlock()
-	if err := s.loadPRMergeWakesLocked(ctx); err != nil {
-		s.logf("pr_merged: load wake markers for prune: %v", err)
-		return
+	merges := make([]wakemarks.Merge, 0, len(merged))
+	for _, g := range merged {
+		merges = append(merges, wakemarks.NewMerge(g.Todo, g.PRURL, g.GenerationKey, g.MergedPRs))
 	}
-	if len(b.prMergeWakes) == 0 {
-		return
+	s.todos.markers.RememberMerged(ctx, merges)
+	parents := make([]wakemarks.Delivered, 0, len(coveredParents))
+	for _, g := range coveredParents {
+		parents = append(parents, wakemarks.NewDelivered(g.Todo, g.Key, g.To))
 	}
-	var remove []string
-	b.mu.RLock()
-	if b.loaded {
-		for k, m := range b.prMergeWakes {
-			if t := b.todos[m.TodoID]; t == nil || t.DoneAt != nil {
-				remove = append(remove, k)
-			}
-		}
-	}
-	b.mu.RUnlock()
-	if len(remove) == 0 {
-		return
-	}
-	next := maps.Clone(b.prMergeWakes)
-	for _, k := range remove {
-		delete(next, k)
-	}
-	if st := s.store(); st != nil {
-		if err := st.PutSetting(ctx, prMergeWakesKey, next); err != nil {
-			s.logf("pr_merged: prune wake markers: %v", err)
-			return
-		}
-	}
-	b.prMergeWakes = next
+	s.todos.markers.RememberParents(ctx, parents)
 }
 
 // clearSentPRMerged removes in-memory sent markers for sigPRMerged signals dropped as moot before delivery.

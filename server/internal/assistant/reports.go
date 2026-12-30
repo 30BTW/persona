@@ -358,8 +358,8 @@ func stageMirrorsLink(pr string, earlier []string, link repository.TaskLink) boo
 	if link.Provenance == repository.LinkProvenanceExplicit {
 		return false
 	}
-	key := normalizePRKey(link.CanonicalURL)
-	same := func(p string) bool { return normalizePRKey(p) == key }
+	key := taskapp.NormalizePRURL(link.CanonicalURL)
+	same := func(p string) bool { return taskapp.NormalizePRURL(p) == key }
 	return key != "" && (same(pr) || slices.ContainsFunc(earlier, same))
 }
 

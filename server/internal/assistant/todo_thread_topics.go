@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/decisionformat"
+	"github.com/nwverse/persona/server/internal/assistant/task/decisionbridge"
 	"github.com/nwverse/persona/server/internal/assistant/threadguard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/larkhost"
@@ -37,7 +38,7 @@ func (s *Service) insertDecision(ctx context.Context, st todoStore, row db.TodoD
 }
 
 func (s *Service) decisionInserted(ctx context.Context, row db.TodoDecisionRow) {
-	s.bridgeTodoDecision(ctx, bridgeEventTodoDecisionCreated, row)
+	s.dbridge.Decision(ctx, decisionbridge.Created, row)
 	s.todoDecisionEvent(row)
 	if row.Source == db.DecisionManual {
 		s.askTodoDecided(context.WithoutCancel(ctx), row)

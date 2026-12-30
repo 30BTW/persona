@@ -294,7 +294,7 @@ func TestPRLifecycleDemotionReopensOnlyEligibleSatisfiedDependents(t *testing.T)
 		}
 	}
 	s.todoReadyTold(ctx, []superviseSignal{{Todo: dep.ID, Kind: sigTodoReady, Key: todoReadyKey(dep), To: "conv1"}})
-	if recorded, err := s.todoReadyWakeRecorded(ctx, dep.ID, todoReadyKey(dep)); err != nil || !recorded {
+	if recorded, err := s.todos.markers.ReadyRecorded(ctx, dep.ID, todoReadyKey(dep)); err != nil || !recorded {
 		t.Fatalf("seed readiness marker = %v, %v", recorded, err)
 	}
 	set, err := st.TodoRepositories(ctx, pre.ID)
@@ -313,7 +313,7 @@ func TestPRLifecycleDemotionReopensOnlyEligibleSatisfiedDependents(t *testing.T)
 			t.Fatalf("%s blocker changed: %+v, %v", candidate.Title, rows, err)
 		}
 	}
-	if recorded, err := s.todoReadyWakeRecorded(ctx, dep.ID, todoReadyKey(dep)); err != nil || recorded {
+	if recorded, err := s.todos.markers.ReadyRecorded(ctx, dep.ID, todoReadyKey(dep)); err != nil || recorded {
 		t.Fatalf("old readiness marker survived demotion: %v, %v", recorded, err)
 	}
 	if prereqs, ready, err := s.checkTodoAfterReady(ctx, dep); err != nil || ready {

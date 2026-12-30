@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/sourcereport"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -54,7 +55,7 @@ func TestElsewhereOpensATopicAndATodo(t *testing.T) {
 		if want := (TodoThread{Channel: channel.Feishu, ChatID: askHome, ThreadID: "omt_home", Title: todo.Title}); todo.Thread == nil || *todo.Thread != want {
 			t.Fatalf("thread %+v, want %+v", todo.Thread, want)
 		}
-		if want := (TodoSource{Channel: channel.Feishu, ChatID: askSrc, MessageID: "om_ask1", Handoff: "om_root1"}); todo.Source == nil || *todo.Source != want {
+		if want := (db.TodoSource{Channel: channel.Feishu, ChatID: askSrc, MessageID: "om_ask1", Handoff: "om_root1"}); todo.Source == nil || *todo.Source != want {
 			t.Fatalf("source %+v, want %+v", todo.Source, want)
 		}
 		if todo.Supervision == nil || todo.Supervision.Supervisor != "mask" {
@@ -283,7 +284,7 @@ func TestElsewhereWithNoHomeGroupIsTakenInThePrivateChat(t *testing.T) {
 		if todo.Title != "修登录崩溃" || todo.Notes != "修登录崩溃" || todo.Origin != "mask" || todo.DoneAt != nil || todo.Thread != nil {
 			t.Fatalf("todo %+v", todo)
 		}
-		if want := (TodoSource{Channel: channel.Feishu, ChatID: askSrc, MessageID: "om_nh1", Anchor: "om_dm1"}); todo.Source == nil || *todo.Source != want {
+		if want := (db.TodoSource{Channel: channel.Feishu, ChatID: askSrc, MessageID: "om_nh1", Anchor: "om_dm1"}); todo.Source == nil || *todo.Source != want {
 			t.Fatalf("source %+v, want %+v", todo.Source, want)
 		}
 		if todo.Supervision == nil || todo.Supervision.Supervisor != "mask" {
@@ -934,7 +935,7 @@ func TestSourceReportIsClaimedOnce(t *testing.T) {
 	if ok, err := database.PlanTodoSourceReport(context.Background(), id, "别处说过了", time.Now(), false, onlyTodo(e.s).DoneAt); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if _, _, _, ok, err := database.ClaimTodoSourceReport(context.Background(), id, time.Now().Add(time.Hour), sourceReportTries); err != nil || !ok {
+	if _, _, _, ok, err := database.ClaimTodoSourceReport(context.Background(), id, time.Now().Add(time.Hour), sourcereport.Tries); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
 	e.closeDone(id)
@@ -1077,7 +1078,7 @@ func TestSourceReportSkipsReopenedAndOld(t *testing.T) {
 	old := time.Now().Add(-sourceReportKeep - time.Hour)
 	e2.s.todos.todos[id].DoneAt = &old
 	e2.s.todos.mu.Unlock()
-	e2.s.sourceReportNow(id)
+	e2.s.sourceReportStep(id, false)
 	e2.s.sweepSourceReports()
 	e2.clock.advance(time.Hour)
 	if got := reportsTo(e2.f, askSrc, "om_sk2"); len(got) != 0 || len(e2.notices()) != 0 {
@@ -1113,9 +1114,8 @@ func TestSourceReportLoopFindsALostTimer(t *testing.T) {
 	e.clock.mu.Lock()
 	e.clock.timers = nil // lost
 	e.clock.mu.Unlock()
-	e.s.todos.reportMu.Lock()
-	e.s.todos.reporting = nil
-	e.s.todos.reportMu.Unlock()
+	// A restarted process starts with an empty report owner; the lost timer is rediscovered by the real loop.
+	e.s.todos.reports = sourcereport.Reports{}
 	old := sourceReportEvery
 	sourceReportEvery = 10 * time.Millisecond
 	defer func() { sourceReportEvery = old }()

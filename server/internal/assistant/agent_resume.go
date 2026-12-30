@@ -12,16 +12,13 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
-	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
-	"github.com/nwverse/persona/server/internal/codexwake"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // resumePrecheck checks stop cause, resume_why, reachability, and compactability without requiring an open to-do yet.
@@ -319,13 +316,11 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	goalBeforeText := c.Agent == "codex" && c.Goal != nil
 	if c.Agent == "codex" {
 		if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
-			waiting, _ := taskGoalWait(t)
-			goalPaused := c.Goal != nil && c.Goal.Status == proto.GoalPaused
-			knownPark, knownErr := s.goalSync.wake.Known(sctx, s.wakeStore(), codexwake.Key{Machine: wireids.MachineID(am.ID), Session: wireids.SessionID(c.SessionID)})
-			if knownErr != nil {
-				return "", task.sendFailed(sctx, s, knownErr)
+			wake, wakeErr := s.goalWakeBeforeText(sctx, t, am.ID, c.SessionID, c.Goal != nil && c.Goal.Status == proto.GoalPaused)
+			if wakeErr != nil {
+				return "", task.sendFailed(sctx, s, wakeErr)
 			}
-			goalBeforeText = goalBeforeText || dispatchguard.WakeRequired(waiting, knownPark, goalPaused)
+			goalBeforeText = goalBeforeText || wake
 		}
 	}
 	startParams := taskapp.ResumeParams(c.SessionID, text)

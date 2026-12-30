@@ -371,7 +371,7 @@ func (s *Service) setupRead(ctx context.Context, now time.Time) (setupEvidence, 
 		return ev, err
 	}
 	ev.todos = s.todosOf(ctx, "*")
-	if ev.trusted, err = s.trustedKindsErr(ctx); err != nil {
+	if ev.trusted, err = s.tasks.trust.Read(ctx); err != nil {
 		return ev, err
 	}
 	ev.homes = s.trustHomes(ctx)

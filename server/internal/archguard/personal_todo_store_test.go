@@ -23,7 +23,7 @@ var personalTodoCallers = map[string][]string{
 
 // sharedTodoAllowed are the shared writes these callers do make, with the reason the to-do there may be a task.
 var sharedTodoAllowed = map[string]string{
-	"internal/assistant/todo_imports.go: importReminders uses editTodo":                                          "an imported to-do can have become a task since",
+	"internal/assistant/todo_imports.go: Edit uses editTodo":                                                     "an imported to-do can have become a task since",
 	"internal/assistant/task/taskapp/personal_todo_source.go: readPersonalTodoSnapshot uses LockTodoMaterialsTx": "a task the personal page can schedule is handed over as itself",
 }
 

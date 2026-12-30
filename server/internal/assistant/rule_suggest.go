@@ -422,7 +422,7 @@ func (s *Service) ruleCount(ctx context.Context, now time.Time) (map[string]*rul
 		return nil, err
 	}
 	starts, task := rulePlanRuns(withoutWithdrawn(plans, withdrawn)) // not the owner's answers (#6739)
-	trusted, err := s.trustedKindsErr(ctx)
+	trusted, err := s.tasks.trust.Read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -818,7 +818,7 @@ func (s *Service) ruleAlways(ctx context.Context, id string, l i18n.Lang) (map[s
 	case ruleKindPlanStart:
 		key := trustKey(c.task)
 		s.trustKinds(ctx, []PlanTask{c.task})
-		if have, err := s.trustedKindsErr(ctx); err != nil || !have[key] {
+		if have, err := s.tasks.trust.Read(ctx); err != nil || !have[key] {
 			return nil, errors.Join(errors.New("the kind was not remembered"), err)
 		}
 		out["creates"], out["key"] = trustSetting, key

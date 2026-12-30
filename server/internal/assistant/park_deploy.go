@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 )
 
 type parkDeployment = deployverify.Target
@@ -38,7 +39,7 @@ func (s *Service) forwardDeploymentSkipToWait(ctx context.Context, it *record.In
 	p := todoParking(t)
 	d, bound := parkedDeployment(p)
 	if !bound || !d.Local() || p.AgentWait == nil || it.Connector == nil ||
-		!inboxcontext.DeploymentWaitMatches(normalizePRKey(it.Connector.URL), normalizePRKey(url), string(it.Connector.HeadOID), d.Commit, it.UpdatedAt, p.At) {
+		!inboxcontext.DeploymentWaitMatches(taskapp.NormalizePRURL(it.Connector.URL), taskapp.NormalizePRURL(url), string(it.Connector.HeadOID), d.Commit, it.UpdatedAt, p.At) {
 		return todoForwardDelivery{}, false
 	}
 	identity, link, err := repository.ParseTaskLink(it.Connector.URL)
@@ -49,7 +50,7 @@ func (s *Service) forwardDeploymentSkipToWait(ctx context.Context, it *record.In
 	if err != nil {
 		return todoForwardDelivery{status: TodoForwardFailed, reason: err.Error()}, true
 	}
-	if !slices.ContainsFunc(prs, func(pr string) bool { return normalizePRKey(pr) == normalizePRKey(url) }) {
+	if !slices.ContainsFunc(prs, func(pr string) bool { return taskapp.NormalizePRURL(pr) == taskapp.NormalizePRURL(url) }) {
 		return todoForwardDelivery{}, false
 	}
 	if hub, err := s.runningHubCommit(ctx); err == nil {

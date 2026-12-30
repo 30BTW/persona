@@ -3,16 +3,15 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/tokens"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -44,7 +43,7 @@ func (s *Service) todosSessionsChanged(ctx context.Context, d DeviceSessions) {
 	}
 	s.updateTodoAgentSnapshots(ctx, d.MachineID, d.Sessions)
 	s.drainStoppedWorkspaceHolders(ctx, d.MachineID, d.Sessions)
-	s.syncTodoTokens(d.MachineID, d.Connected, tokenRows(d.Sessions))
+	s.todos.tokens.Reconcile(d.MachineID, d.Connected, tokens.Rows(d.Sessions))
 }
 
 // moveSwitchedLinks moves a to-do's link to the session its conversation runs in after a switch to the other engine
@@ -596,115 +595,6 @@ func (s *Service) updateTodoAgentSnapshots(ctx context.Context, machine string, 
 
 // ---- the herdr marks ----
 
-// tokenSync is one machine's marks: its latest session list, what its node was last told, one send at a time.
-type tokenSync struct {
-	mu           sync.Mutex
-	sessions     []tokenRow // nil: no list from the current connection
-	dirty        bool
-	sending      bool
-	last         map[string]map[string]string
-	told         bool      // last was acknowledged on this connection
-	mayHaveMarks bool      // a nonempty write can apply even if its reply is lost
-	connected    time.Time // when the node's current connection began
-}
-
-func (s *Service) tokenSyncOf(machine string) *tokenSync {
-	b := &s.todos
-	b.tokensMu.Lock()
-	defer b.tokensMu.Unlock()
-	if b.tokens == nil {
-		b.tokens = map[string]*tokenSync{}
-	}
-	ts := b.tokens[machine]
-	if ts == nil {
-		ts = &tokenSync{}
-		b.tokens[machine] = ts
-	}
-	return ts
-}
-
-// syncTodoTokens reconciles the latest desired marks, one write at a time per machine. A new connection forgets
-// its predecessor's list and acknowledgement. A nil list asks to reuse or read the current list.
-func (s *Service) syncTodoTokens(machine string, at time.Time, sessions []tokenRow) {
-	ts := s.tokenSyncOf(machine)
-	ts.mu.Lock()
-	if !at.IsZero() {
-		if at.Before(ts.connected) {
-			ts.mu.Unlock()
-			return
-		}
-		if !at.Equal(ts.connected) {
-			ts.connected, ts.sessions, ts.told = at, nil, false
-		}
-	}
-	if sessions != nil {
-		ts.sessions = sessions
-	}
-	ts.dirty = true
-	if ts.sending {
-		ts.mu.Unlock()
-		return
-	}
-	ts.sending = true
-	ts.mu.Unlock()
-
-	go func() {
-		for {
-			ts.mu.Lock()
-			if !ts.dirty {
-				ts.sending = false
-				ts.mu.Unlock()
-				return
-			}
-			ts.dirty = false
-			list, connected := ts.sessions, ts.connected
-			ts.mu.Unlock()
-			if list == nil {
-				ctx, cancel := context.WithTimeout(s.runCtx(), 10*time.Second)
-				got, err := s.todoTokenSessions(ctx, machine, connected)
-				cancel()
-				if err != nil {
-					s.logf("todos: list sessions on %s for token sync: %v", machine, err)
-					continue
-				}
-				list = tokenRows(got)
-			}
-
-			expected := s.expectedTodoTokens(machine, list)
-
-			ts.mu.Lock()
-			if !connected.Equal(ts.connected) {
-				ts.mu.Unlock()
-				continue // a newer connection already queued its own snapshot
-			}
-			if ts.sessions == nil && !connected.IsZero() {
-				ts.sessions = list
-			}
-			same := ts.told && sameTokens(ts.last, expected)
-			if same || (len(expected) == 0 && !ts.mayHaveMarks) {
-				ts.mu.Unlock()
-				continue
-			}
-			ts.mayHaveMarks = ts.mayHaveMarks || len(expected) > 0
-			ts.mu.Unlock()
-
-			ctx, cancel := context.WithTimeout(s.runCtx(), 10*time.Second)
-			err := s.call(ctx, machine, deviceTodoTokens, map[string]any{"tokens": expected}, nil)
-			cancel()
-			if err != nil {
-				s.logf("todos: sync tokens to %s failed: %v", machine, err)
-			}
-			ts.mu.Lock()
-			if err == nil && connected.Equal(ts.connected) {
-				ts.last, ts.told, ts.mayHaveMarks = expected, true, len(expected) > 0
-			} else {
-				ts.told = false
-			}
-			ts.mu.Unlock()
-		}
-	}()
-}
-
 // todoTokenSessions reads a live list when reconnect did not supply one. Display rows may still be from the
 // previous connection and cannot establish that the returning node has no panes to mark.
 func (s *Service) todoTokenSessions(ctx context.Context, machine string, connected time.Time) ([]proto.Session, error) {
@@ -731,48 +621,30 @@ func (s *Service) syncLinkedTodoTokens() {
 		}
 	}
 	s.todos.mu.RUnlock()
-	b := &s.todos
-	b.tokensMu.Lock()
-	machines := map[string]bool{}
-	for key, v := range now {
-		if b.linked[key] != v {
-			machines[key[0]] = true
-		}
-	}
-	for key := range b.linked {
-		if _, ok := now[key]; !ok {
-			machines[key[0]] = true
-		}
-	}
-	b.linked = now
-	b.tokensMu.Unlock()
-	for id := range machines {
-		s.syncTodoTokens(id, time.Time{}, nil)
-	}
+	s.todos.tokens.LinksChanged(now)
 }
 
-// tokenRow is what of a session its marks are worked out from (expectedTodoTokens): a list of these is kept for each
-// machine while the todos are loaded, not a copy of its whole sessions.
-type tokenRow struct {
-	SessionID, Status, PaneID, SpaceKind string
-}
-
-// tokenRows are list's token rows; non-nil for a non-nil list, even an empty one.
-func tokenRows(list []proto.Session) []tokenRow {
-	out := make([]tokenRow, 0, len(list))
-	for i := range list { // by index: a range value copies every (large) session it passes
-		out = append(out, tokenRow{SessionID: list[i].SessionID, Status: list[i].Status, PaneID: list[i].PaneID,
-			SpaceKind: list[i].SpaceKind})
-	}
-	return out
+// wireTokenSync binds the token-sync owner to the service's context, session list, expected-tokens and node send.
+// start launches each reconcile loop; production uses a plain goroutine, test fixtures count loops with a WaitGroup.
+func (s *Service) wireTokenSync(start func(func())) {
+	s.todos.tokens = tokens.New(
+		func() context.Context { return s.runCtx() },
+		s.todoTokenSessions,
+		s.expectedTodoTokens,
+		func(ctx context.Context, machine string, expected map[string]map[string]string) error {
+			return s.call(ctx, machine, deviceTodoTokens, map[string]any{"tokens": expected}, nil)
+		},
+		s.logf,
+		start,
+	)
 }
 
 // expectedTodoTokens are the marks of machine's online herdr panes whose agents work for open todos, by session id
 // (#873).
-func (s *Service) expectedTodoTokens(machine string, list []tokenRow) map[string]map[string]string {
-	byID := make(map[string]tokenRow, len(list))
+func (s *Service) expectedTodoTokens(machine string, list []tokens.Row) map[string]map[string]string {
+	byID := make(map[string]tokens.Row, len(list))
 	for _, c := range list {
-		byID[c.SessionID] = c
+		byID[c.SessionID()] = c
 	}
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
@@ -786,11 +658,11 @@ func (s *Service) expectedTodoTokens(machine string, list []tokenRow) map[string
 			continue
 		}
 		c, ok := byID[key[1]]
-		if !ok || c.Status == proto.StatusOffline || c.PaneID == "" {
+		if !ok || c.Status() == proto.StatusOffline || c.PaneID() == "" {
 			continue
 		}
 		// only herdr host panes receive metadata tokens
-		if c.SpaceKind != "" && c.SpaceKind != host.Herdr || host.ParsePane(c.PaneID).Kind != host.Herdr {
+		if c.SpaceKind() != "" && c.SpaceKind() != host.Herdr || host.ParsePane(c.PaneID()).Kind != host.Herdr {
 			continue
 		}
 		expected[key[1]] = map[string]string{
@@ -799,10 +671,6 @@ func (s *Service) expectedTodoTokens(machine string, list []tokenRow) map[string
 		}
 	}
 	return expected
-}
-
-func sameTokens(a, b map[string]map[string]string) bool {
-	return maps.EqualFunc(a, b, maps.Equal[map[string]string])
 }
 
 // ---- what the hub shows ----

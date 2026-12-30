@@ -1,14 +1,11 @@
 package planproposal
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
-	"sync"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -16,12 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// TrustStore is the minimal settings interface needed to read and remember trusted task-plan kinds.
-type TrustStore interface {
-	Setting(ctx context.Context, key string, dst any) (bool, error)
-	PutSetting(ctx context.Context, key string, value any) error
-}
 
 // OverlapErrorBody builds the localized 409 plan_overlap response payload shared by single and multi-conflict start errors.
 func OverlapErrorBody(lang i18n.Lang, count int, todoID, todoURL, title, fallbackURL string, conflicts, plan any) map[string]any {
@@ -106,50 +97,6 @@ func RepoOfStatus(st proto.WorktreeStatus) string {
 		return ""
 	}
 	return proto.NodeClean(dir)
-}
-
-// TrustRead loads trusted task-plan kind keys from st (empty map when st is nil).
-func TrustRead(ctx context.Context, st TrustStore, key string) (map[string]bool, error) {
-	out := map[string]bool{}
-	if st == nil {
-		return out, nil
-	}
-	var keys []string
-	ok, err := st.Setting(ctx, key, &keys)
-	if err != nil {
-		return nil, err
-	}
-	if ok {
-		for _, k := range keys {
-			out[k] = true
-		}
-	}
-	return out, nil
-}
-
-// TrustRemember merges newKeys into the stored trusted task-plan kinds under mu, aborting if the prior read fails.
-func TrustRemember(ctx context.Context, mu *sync.Mutex, st TrustStore, key string, newKeys []string, logf func(string, ...any)) {
-	if st == nil {
-		return
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	have, err := TrustRead(ctx, st, key)
-	if err != nil {
-		logf("tasks: trust: not remembering %d tasks' kinds: read: %v", len(newKeys), err)
-		return
-	}
-	for _, k := range newKeys {
-		have[k] = true
-	}
-	keys := make([]string, 0, len(have))
-	for k := range have {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	if err := st.PutSetting(ctx, key, keys); err != nil {
-		logf("tasks: trust: %v", err)
-	}
 }
 
 // WithoutEmbeddedPlan strips an embedded "plan" key from a feed item body when the projected plan is returned separately.

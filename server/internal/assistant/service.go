@@ -115,9 +115,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/background"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/decisionbridge"
 	"github.com/nwverse/persona/server/internal/assistant/task/orphans"
 	"github.com/nwverse/persona/server/internal/assistant/task/revision"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
+	"github.com/nwverse/persona/server/internal/assistant/task/wakemarks"
 	"github.com/nwverse/persona/server/internal/assistant/todo/categories"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
@@ -633,7 +635,7 @@ type Service struct {
 	// acceptSweepHook, when set, runs in the acceptance sweeps' unlocked window, after a todo is read (tests).
 	acceptSweepHook func(id string)
 
-	dbridge decisionBridgeState // decision_bridge.go: optional external decision callback client
+	dbridge *decisionbridge.Bridge // task/decisionbridge: optional external decision callback client
 	// deadlineDefaultHook, when set, runs in the deadline sweep after it found no owner choice on its way for decision
 	// id and before it takes the default or marks the reminder (tests: the choice arrives in between).
 	deadlineDefaultHook func(id string)
@@ -796,6 +798,21 @@ func New(o Options) *Service {
 	if s.logf == nil {
 		s.logf = func(string, ...any) {}
 	}
+	s.tasks.trust = settings.NewTrustWriter(func() settings.TrustStore { return s.store() }, s.logf)
+	s.todos.markers = wakemarks.New(func() wakemarks.Store { return s.store() }, s.logf)
+	s.wireTokenSync(func(run func()) { go run() })
+	s.dbridge = decisionbridge.New(
+		s.todosConfig,
+		s.todos.activeTodoForSession,
+		func(id string) string {
+			if t, ok := s.todoNow(id); ok {
+				return t.Title
+			}
+			return ""
+		},
+		s.logf,
+		nil,
+	)
 	s.titles.Bind(titlesHost{s})
 	s.backgroundComponents.prepareOutbound = o.PrepareOutbound
 	// The A2A engine owns its wake channel and shares the canonical wake/in-turn
@@ -2090,7 +2107,7 @@ func (s *Service) InteractionResolved(ctx context.Context, r InteractionResolved
 	s.taskAnswered(ctx, r.Interaction, r.Resolution, r.Status)
 	s.cardDecisions(ctx, r.Interaction, r.Resolution, r.Status)
 	if r.Status != "failed" {
-		s.bridgeApproval(ctx, r)
+		s.dbridge.Approval(ctx, r)
 	}
 	s.escalatedResolved(ctx, r.Interaction, r.Resolution, r.Status) // an approval the user gave on an escalation (ask_route.go)
 	// A quiet task's waiting notice may still be in its delay window or queued behind a turn: drop it now unless the

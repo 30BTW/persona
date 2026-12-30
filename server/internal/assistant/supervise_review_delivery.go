@@ -88,9 +88,9 @@ func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.
 		RepoRevision:     revision,
 		Stage:            &db.TodoReviewStage{PR: t.PRURL, PRs: slices.Clone(t.PRs)},
 		DeliverySnapshot: true,
-		DeliveryPRs:      taskapp.DeliverySnapshotKeys(prs, normalizePRKey),
+		DeliveryPRs:      taskapp.DeliverySnapshotKeys(prs, taskapp.NormalizePRURL),
 		DeliveryIssues:   taskapp.DeliverySnapshotKeys(issues, strings.ToLower),
-		PRHeads:          taskapp.ObservedDeliveryPRHeads(prs, normalizePRKey, func(pr string) string { f, _ := todoObservedPRState(t, pr); return f.HeadOID }),
+		PRHeads:          taskapp.ObservedDeliveryPRHeads(prs, taskapp.NormalizePRURL, func(pr string) string { f, _ := todoObservedPRState(t, pr); return f.HeadOID }),
 	}, nil
 }
 
@@ -128,8 +128,8 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 		replacement, noPR, err := s.reportedTaskPR(ctx, t, t.PRURL)
 		if err != nil {
 			s.logf("task %s: delivery artifact recovery skipped: %v", t.ID, err)
-		} else if (noPR && t.PRURL != "" && !excluded[normalizePRKey(t.PRURL)]) ||
-			(replacement != "" && replacement != t.PRURL && !excluded[normalizePRKey(replacement)]) {
+		} else if (noPR && t.PRURL != "" && !excluded[taskapp.NormalizePRURL(t.PRURL)]) ||
+			(replacement != "" && replacement != t.PRURL && !excluded[taskapp.NormalizePRURL(replacement)]) {
 			if err := s.forgetTaskPR(ctx, t.ID, t.PRURL, replacement); err != nil {
 				return nil, err
 			}
@@ -332,7 +332,7 @@ func (p *reviewDelivery) withUncheckedPRs(report *assistantwire.DeliveryVerifica
 	if p == nil {
 		return report
 	}
-	return deliveryverify.WithUncheckedPRs(report, p.uncheckedPRs, normalizePRKey, now)
+	return deliveryverify.WithUncheckedPRs(report, p.uncheckedPRs, taskapp.NormalizePRURL, now)
 }
 
 func acceptedDeliveryNotice(lang i18n.Lang, t Todo) string {
@@ -419,7 +419,7 @@ func (s *Service) todoLinkedDeliveryRefs(ctx context.Context, id, pr string) (pr
 		return nil, nil, nil, nil, fmt.Errorf("%s", i18n.T(s.lang(ctx), "assistant-reports.delivery_verification_unavailable",
 			i18n.Args{"task": id, "pr": cmp.Or(pr, id), "reason": fmt.Sprint(err)}))
 	}
-	prs, issues, _ = repository.LinkedDeliveryRefs(set.Repositories, normalizePRKey)
+	prs, issues, _ = repository.LinkedDeliveryRefs(set.Repositories, taskapp.NormalizePRURL)
 	return prs, issues, referencePRs, &set.Revision, nil
 }
 

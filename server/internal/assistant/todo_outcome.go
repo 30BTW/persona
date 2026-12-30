@@ -176,7 +176,7 @@ func (s *Service) goRecordTaskOutcome(t Todo, doneAt time.Time) {
 			s.sourceReportStep(t.ID, true) // a final answer need not wait for the model-written summary
 		}
 		s.recordTaskOutcome(t, doneAt)
-		s.sourceReportNow(t.ID) // the outcome is as written as it will be: tell where the request came from (todo_source.go)
+		s.sourceReportStep(t.ID, false) // the outcome is as written as it will be: tell where the request came from (todo_source.go)
 	}()
 }
 

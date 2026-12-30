@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -190,7 +191,7 @@ func pendingPRMerged(s *Service, id, url string) (superviseSignal, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, g := range b.pending {
-		if g.Todo == id && g.Kind == sigPRMerged && normalizePRKey(g.PRURL) == normalizePRKey(url) {
+		if g.Todo == id && g.Kind == sigPRMerged && taskapp.NormalizePRURL(g.PRURL) == taskapp.NormalizePRURL(url) {
 			return g, true
 		}
 	}

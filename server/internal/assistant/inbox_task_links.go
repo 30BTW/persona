@@ -129,7 +129,7 @@ func (s *Service) inboxForeignPRChecked(ctx context.Context, t Todo, item string
 		return false, nil
 	} else if cur, ok := s.todoNow(t.ID); ok {
 		delivery, err := s.todoDeliveryPRs(ctx, cur)
-		return !slices.ContainsFunc(delivery, func(raw string) bool { return slices.Contains(prs, normalizePRKey(raw)) }), err
+		return !slices.ContainsFunc(delivery, func(raw string) bool { return slices.Contains(prs, taskapp.NormalizePRURL(raw)) }), err
 	}
 	return true, nil
 }
@@ -140,7 +140,7 @@ func (s *Service) inboxTaskDeliversPR(ctx context.Context, id, pr string) bool {
 		return false
 	}
 	delivery, err := s.todoDeliveryPRs(ctx, todo)
-	return err == nil && slices.ContainsFunc(delivery, func(raw string) bool { return normalizePRKey(raw) == pr })
+	return err == nil && slices.ContainsFunc(delivery, func(raw string) bool { return taskapp.NormalizePRURL(raw) == pr })
 }
 
 func (s *Service) inboxVisibilityProviders(visCfg *assistantwire.InboxVisibilityConfig) map[string]bool {
@@ -200,9 +200,9 @@ func (s *Service) linkInboxTaskURLs(ctx context.Context) {
 	}
 	excludedOf := map[string]map[string]bool{}
 	acceptedPRs := idx.IndexLinkTasks(len(tasks), func(i int) (string, *time.Time, []string, taskapp.MatchTask) {
-		t, excluded := tasks[i], repository.ExcludedPRKeys(repositories[tasks[i].ID], seen[tasks[i].ID], normalizePRKey)
+		t, excluded := tasks[i], repository.ExcludedPRKeys(repositories[tasks[i].ID], seen[tasks[i].ID], taskapp.NormalizePRURL)
 		excludedOf[t.ID] = excluded
-		t.PRURL, t.PRs = "", slices.DeleteFunc(append(slices.Clone(t.PRs), t.PRURL), func(u string) bool { return excluded[normalizePRKey(u)] })
+		t.PRURL, t.PRs = "", slices.DeleteFunc(append(slices.Clone(t.PRs), t.PRURL), func(u string) bool { return excluded[taskapp.NormalizePRURL(u)] })
 		return t.ID, t.DoneAt, t.PRs, matchTaskOf(t) // without the PRs it references or removed: the delivering task's
 	}, repositories, triageNormalizePRURL)
 	pass := s.inboxLinks().URLs(sight, func(it inboxlink.Linked) bool {

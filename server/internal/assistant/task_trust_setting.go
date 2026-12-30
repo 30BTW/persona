@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"slices"
 
-	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 )
 
@@ -28,7 +26,7 @@ func (s *Service) trustSetting() ownSetting {
 
 // getTrustSetting lists the remembered kinds as the assistant reads them.
 func (s *Service) getTrustSetting(ctx context.Context) (string, error) {
-	have, err := s.trustedKindsErr(ctx)
+	have, err := s.tasks.trust.Read(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -54,7 +52,7 @@ func (s *Service) changeTrustSetting(ctx context.Context, action string, raw jso
 	if s.store() == nil {
 		return nil, errors.New("no database on this hub")
 	}
-	have, err := s.trustedKindsErr(ctx)
+	have, err := s.tasks.trust.Read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -74,57 +72,10 @@ func (s *Service) changeTrustSetting(ctx context.Context, action string, raw jso
 		cardText:       step.CardText,
 		proposalDigest: step.Digest(),
 		apply: func(ctx context.Context) (string, error) {
-			if err := s.editTrust(ctx, func(cur map[string]bool) {
-				if step.Action() == "add" {
-					cur[step.AddedKey()] = true
-					return
-				}
-				for _, k := range step.RemovedKeys() {
-					delete(cur, k)
-				}
-			}); err != nil {
+			if err := s.tasks.trust.Apply(ctx, step); err != nil {
 				return "", err
 			}
 			return step.AppliedText(), nil
 		},
 	}, nil
-}
-
-// applyTrustBatch commits a validated batch tasks.trust transition atomically under trustMu.
-func (s *Service) applyTrustBatch(ctx context.Context, initial, working map[string]bool) error {
-	return s.editTrustErr(ctx, func(have map[string]bool) error {
-		if !maps.Equal(have, initial) {
-			return approvalops.ErrStale
-		}
-		clear(have)
-		maps.Copy(have, working)
-		return nil
-	})
-}
-
-// editTrust changes tasks.trust under trustMu, reading it again first; a failed read changes nothing.
-func (s *Service) editTrust(ctx context.Context, edit func(have map[string]bool)) error {
-	return s.editTrustErr(ctx, func(have map[string]bool) error { edit(have); return nil })
-}
-
-func (s *Service) editTrustErr(ctx context.Context, edit func(have map[string]bool) error) error {
-	st := s.store()
-	if st == nil {
-		return errors.New("no store")
-	}
-	s.tasks.trustMu.Lock()
-	defer s.tasks.trustMu.Unlock()
-	have, err := s.trustedKindsErr(ctx)
-	if err != nil {
-		return err
-	}
-	if err := edit(have); err != nil {
-		return err
-	}
-	keys := make([]string, 0, len(have))
-	for k := range have {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return st.PutSetting(ctx, trustSetting, keys)
 }

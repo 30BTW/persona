@@ -7,20 +7,20 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-// ImportLinks are the links between imported items and their to-dos: in the store when there is one, otherwise in
-// memory (tests, an assistant without a database). It has no lock of its own.
-type ImportLinks struct {
+// importLinks are the links between imported items and their to-dos: in the store when there is one, otherwise in
+// memory (tests, an assistant without a database). It has no lock of its own; the Importer serializes the batch.
+type importLinks struct {
 	store  db.PersonalTodoStore
 	memory map[[2]string]db.TodoImport
 }
 
-// NewImportLinks keeps the links in store, or in memory when store is nil.
-func NewImportLinks(store db.PersonalTodoStore, memory map[[2]string]db.TodoImport) ImportLinks {
-	return ImportLinks{store: store, memory: memory}
+// newImportLinks keeps the links in store, or in memory when store is nil.
+func newImportLinks(store db.PersonalTodoStore, memory map[[2]string]db.TodoImport) importLinks {
+	return importLinks{store: store, memory: memory}
 }
 
-// Get returns the link of an item; false when it was never imported.
-func (l ImportLinks) Get(ctx context.Context, source, id string) (db.TodoImport, bool, error) {
+// get returns the link of an item; false when it was never imported.
+func (l importLinks) get(ctx context.Context, source, id string) (db.TodoImport, bool, error) {
 	if l.store != nil {
 		return l.store.GetTodoImport(ctx, source, id)
 	}
@@ -28,8 +28,8 @@ func (l ImportLinks) Get(ctx context.Context, source, id string) (db.TodoImport,
 	return in, ok, nil
 }
 
-// Insert records a new link; false when the item already has one.
-func (l ImportLinks) Insert(ctx context.Context, in db.TodoImport, at time.Time) (bool, error) {
+// insert records a new link; false when the item already has one.
+func (l importLinks) insert(ctx context.Context, in db.TodoImport, at time.Time) (bool, error) {
 	if l.store != nil {
 		return l.store.InsertTodoImport(ctx, in, at)
 	}
@@ -41,8 +41,8 @@ func (l ImportLinks) Insert(ctx context.Context, in db.TodoImport, at time.Time)
 	return true, nil
 }
 
-// SetFingerprint records what was last taken from the item.
-func (l ImportLinks) SetFingerprint(ctx context.Context, source, id, fingerprint string, at time.Time) error {
+// setFingerprint records what was last taken from the item.
+func (l importLinks) setFingerprint(ctx context.Context, source, id, fingerprint string, at time.Time) error {
 	if l.store != nil {
 		return l.store.SetTodoImportFingerprint(ctx, source, id, fingerprint, at)
 	}

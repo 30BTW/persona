@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/archiveread"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -41,7 +42,7 @@ func (s *Service) sessionLinks() archiveread.SessionLinks {
 	for key := range s.todos.activeBySession {
 		active[key] = true
 	}
-	return archiveread.BuildSessionLinks(in, active, normalizePRKey)
+	return archiveread.BuildSessionLinks(in, active, taskapp.NormalizePRURL)
 }
 
 func (s *Service) autoArchiveHost() archiveread.SweepHost {

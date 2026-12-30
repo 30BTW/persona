@@ -1,4 +1,4 @@
-package assistant
+package decisionbridge
 
 import (
 	"bytes"
@@ -16,67 +16,39 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
+	wire "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Decision bridge: optional, default-off non-blocking HTTP callback client that mirrors resolved approval/question
-// interactions and persisted todo decisions to an external coordinator endpoint (configured under manager.json
-// todos.decision_bridge). Errors or timeouts are logged and never disrupt the Persona flow.
-
 const (
-	decisionBridgeTokenHeader   = "X-Lead-Token"
-	decisionBridgeMaxTokenBytes = 4096
-
-	bridgeEventInteractionResolved = "interaction_resolved"
-	bridgeEventTodoDecisionCreated = "todo_decision_created"
-	bridgeEventTodoDecisionUpdated = "todo_decision_updated"
+	tokenHeader      = "X-Lead-Token"
+	maxTokenBytes    = 4096
+	InteractionEvent = "interaction_resolved"
+	Created          = "todo_decision_created"
+	Updated          = "todo_decision_updated"
 )
 
-var defaultDecisionBridgeHTTPClient = &http.Client{
+var defaultClient = &http.Client{
 	// A redirect must not forward X-Lead-Token to another origin. Returning the redirect response itself also keeps
 	// the bridge's behavior deterministic for 302 and 307 responses.
 	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 }
 
-type decisionBridgeState struct {
-	mu     sync.RWMutex
-	client *http.Client   // optional override for tests
-	wg     sync.WaitGroup // tracks in-flight background callbacks for deterministic tests
+// Payload is the JSON body sent to the coordinator. Nested records stay private to this package.
+type Payload struct {
+	Event       string       `json:"event"`
+	At          time.Time    `json:"at"`
+	TodoID      string       `json:"todo_id,omitempty"`
+	TodoTitle   string       `json:"todo_title,omitempty"`
+	Status      string       `json:"status,omitempty"`
+	Approved    *bool        `json:"approved,omitempty"`
+	Interaction *interaction `json:"interaction,omitempty"`
+	Resolution  *resolution  `json:"resolution,omitempty"`
+	Decision    *decision    `json:"decision,omitempty"`
 }
 
-func (b *decisionBridgeState) setClient(c *http.Client) {
-	b.mu.Lock()
-	b.client = c
-	b.mu.Unlock()
-}
-
-func (b *decisionBridgeState) httpClient() *http.Client {
-	b.mu.RLock()
-	c := b.client
-	b.mu.RUnlock()
-	if c != nil {
-		return c
-	}
-	return defaultDecisionBridgeHTTPClient
-}
-
-func (b *decisionBridgeState) wait() { b.wg.Wait() }
-
-type decisionBridgePayload struct {
-	Event       string             `json:"event"`
-	At          time.Time          `json:"at"`
-	TodoID      string             `json:"todo_id,omitempty"`
-	TodoTitle   string             `json:"todo_title,omitempty"`
-	Status      string             `json:"status,omitempty"`
-	Approved    *bool              `json:"approved,omitempty"`
-	Interaction *bridgeInteraction `json:"interaction,omitempty"`
-	Resolution  *bridgeResolution  `json:"resolution,omitempty"`
-	Decision    *bridgeDecision    `json:"decision,omitempty"`
-}
-
-type bridgeInteraction struct {
+type interaction struct {
 	ID           string `json:"id"`
 	MachineID    string `json:"machine_id"`
 	SessionID    string `json:"session_id"`
@@ -87,8 +59,8 @@ type bridgeInteraction struct {
 	Summary      string `json:"summary,omitempty"`
 }
 
-// bridgeResolution intentionally omits Resolution.Values (which may contain secret password fields).
-type bridgeResolution struct {
+// resolution intentionally omits Resolution.Values (which may contain secret password fields).
+type resolution struct {
 	Approve    *bool             `json:"approve,omitempty"`
 	Allow      *bool             `json:"allow,omitempty"`
 	Always     bool              `json:"always,omitempty"`
@@ -106,7 +78,7 @@ type bridgeResolution struct {
 	Reason     string            `json:"reason,omitempty"`
 }
 
-type bridgeDecision struct {
+type decision struct {
 	ID            string    `json:"id"`
 	TodoID        string    `json:"todo_id"`
 	Question      string    `json:"question"`
@@ -120,30 +92,58 @@ type bridgeDecision struct {
 	CreatedAt     time.Time `json:"created_at"`
 }
 
-// bridgeApproval forwards a non-failed interaction resolution when decision_bridge.enabled && sync_approvals.
-func (s *Service) bridgeApproval(ctx context.Context, r InteractionResolved) {
+// Bridge owns the configured client and in-flight callbacks. The client is selected once at construction.
+type Bridge struct {
+	cfg    func(context.Context) *wire.TodosConfig
+	active func(string, string) (string, string)
+	title  func(string) string
+	logf   func(string, ...any)
+	client *http.Client
+	wg     sync.WaitGroup
+}
+
+// New builds the bridge with the service's live config query, active-session lookup, title reader and logger. A nil
+// client selects the default non-following client once; tests may inject their own.
+func New(
+	cfg func(context.Context) *wire.TodosConfig,
+	active func(string, string) (string, string),
+	title func(string) string,
+	logf func(string, ...any),
+	client *http.Client,
+) *Bridge {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	if client == nil {
+		client = defaultClient
+	}
+	return &Bridge{cfg: cfg, active: active, title: title, logf: logf, client: client}
+}
+
+// Approval forwards a non-failed interaction resolution when decision_bridge.enabled && sync_approvals.
+func (b *Bridge) Approval(ctx context.Context, r wire.InteractionResolved) {
 	if r.Status == "failed" {
 		return
 	}
-	cfg := s.todosConfig(ctx)
+	cfg := b.cfg(ctx)
 	if cfg == nil || !cfg.DecisionBridge.SyncApprovalsOn() {
 		return
 	}
-	todoID, todoTitle := s.activeTodoForSession(r.Interaction.MachineID, r.Interaction.SessionID)
+	todoID, todoTitle := b.active(r.Interaction.MachineID, r.Interaction.SessionID)
 	if todoID == "" && r.Interaction.TodoID != "" {
 		todoID = string(r.Interaction.TodoID)
-		if t, ok := s.todoNow(todoID); ok {
-			todoTitle = t.Title
+		if title := b.title(todoID); title != "" {
+			todoTitle = title
 		}
 	}
-	payload := decisionBridgePayload{
-		Event:     bridgeEventInteractionResolved,
+	payload := Payload{
+		Event:     InteractionEvent,
 		At:        time.Now().UTC(),
 		TodoID:    todoID,
 		TodoTitle: todoTitle,
 		Status:    r.Status,
 		Approved:  resolutionApproved(r.Resolution),
-		Interaction: &bridgeInteraction{
+		Interaction: &interaction{
 			ID:           r.Interaction.ID,
 			MachineID:    r.Interaction.MachineID,
 			SessionID:    r.Interaction.SessionID,
@@ -153,7 +153,7 @@ func (s *Service) bridgeApproval(ctx context.Context, r InteractionResolved) {
 			ToolName:     r.Interaction.ToolName,
 			Summary:      r.Interaction.Summary,
 		},
-		Resolution: &bridgeResolution{
+		Resolution: &resolution{
 			Approve:    copyBoolPtr(r.Resolution.Approve),
 			Allow:      copyBoolPtr(r.Resolution.Allow),
 			Always:     r.Resolution.Always,
@@ -171,25 +171,25 @@ func (s *Service) bridgeApproval(ctx context.Context, r InteractionResolved) {
 			Reason:     r.Resolution.Reason,
 		},
 	}
-	s.dispatchDecisionBridge(cfg.DecisionBridge.Clone(), payload)
+	b.dispatch(cfg.DecisionBridge.Clone(), payload)
 }
 
-// bridgeTodoDecision forwards a persisted todo decision create/update when decision_bridge.enabled && sync_todo_decisions.
-func (s *Service) bridgeTodoDecision(ctx context.Context, event string, row db.TodoDecisionRow) {
-	cfg := s.todosConfig(ctx)
+// Decision forwards a persisted todo decision create/update when sync_todo_decisions is on.
+func (b *Bridge) Decision(ctx context.Context, event string, row db.TodoDecisionRow) {
+	cfg := b.cfg(ctx)
 	if cfg == nil || !cfg.DecisionBridge.SyncTodoDecisionsOn() {
 		return
 	}
 	var todoTitle string
-	if t, ok := s.todoNow(row.TodoID); ok {
-		todoTitle = t.Title
+	if title := b.title(row.TodoID); title != "" {
+		todoTitle = title
 	}
-	payload := decisionBridgePayload{
+	payload := Payload{
 		Event:     event,
 		At:        time.Now().UTC(),
 		TodoID:    row.TodoID,
 		TodoTitle: todoTitle,
-		Decision: &bridgeDecision{
+		Decision: &decision{
 			ID:            row.ID,
 			TodoID:        row.TodoID,
 			Question:      row.Question,
@@ -203,61 +203,41 @@ func (s *Service) bridgeTodoDecision(ctx context.Context, event string, row db.T
 			CreatedAt:     row.CreatedAt,
 		},
 	}
-	s.dispatchDecisionBridge(cfg.DecisionBridge.Clone(), payload)
+	b.dispatch(cfg.DecisionBridge.Clone(), payload)
 }
 
-func (s *Service) activeTodoForSession(machineID, sessionID string) (string, string) {
-	if machineID == "" || sessionID == "" {
-		return "", ""
-	}
-	return s.todos.activeTodoForSession(machineID, sessionID)
-}
-
-func (b *todoBook) activeTodoForSession(machineID, sessionID string) (string, string) {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	todoID := b.activeBySession[[2]string{machineID, sessionID}]
-	if todoID == "" {
-		return "", ""
-	}
-	if t := b.todos[todoID]; t != nil {
-		return todoID, t.Title
-	}
-	return todoID, ""
-}
-
-func (s *Service) dispatchDecisionBridge(cfg *assistantwire.DecisionBridgeConfig, payload decisionBridgePayload) {
+func (b *Bridge) dispatch(cfg *wire.DecisionBridgeConfig, payload Payload) {
 	if cfg == nil {
 		return
 	}
 	endpoint := strings.TrimSpace(cfg.Endpoint)
 	if endpoint == "" {
-		s.logf("decision bridge: skipped %s: endpoint is empty", payload.Event)
+		b.logf("decision bridge: skipped %s: endpoint is empty", payload.Event)
 		return
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		s.logf("decision bridge: marshal %s: %v", payload.Event, err)
+		b.logf("decision bridge: marshal %s: %v", payload.Event, err)
 		return
 	}
-	s.dbridge.wg.Add(1)
+	b.wg.Add(1)
 	go func() {
-		defer s.dbridge.wg.Done()
-		s.postDecisionBridge(cfg, endpoint, payload.Event, body)
+		defer b.wg.Done()
+		b.post(cfg, endpoint, payload.Event, body)
 	}()
 }
 
-func (s *Service) postDecisionBridge(cfg *assistantwire.DecisionBridgeConfig, endpoint, event string, body []byte) {
-	if !decisionBridgeEndpointAllowed(endpoint) {
-		s.logf("decision bridge: %s: endpoint must use HTTPS or loopback HTTP; skipped", event)
+func (b *Bridge) post(cfg *wire.DecisionBridgeConfig, endpoint, event string, body []byte) {
+	if !endpointAllowed(endpoint) {
+		b.logf("decision bridge: %s: endpoint must use HTTPS or loopback HTTP; skipped", event)
 		return
 	}
 	var token string
 	if tf := strings.TrimSpace(cfg.TokenFile); tf != "" {
 		var err error
-		token, err = readBridgeTokenFile(tf)
+		token, err = readTokenFile(tf)
 		if err != nil {
-			s.logf("decision bridge: %s: token file invalid: %v", event, err)
+			b.logf("decision bridge: %s: token file invalid: %v", event, err)
 			return
 		}
 	}
@@ -265,28 +245,28 @@ func (s *Service) postDecisionBridge(cfg *assistantwire.DecisionBridgeConfig, en
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		s.logf("decision bridge: %s: build request: %v", event, err)
+		b.logf("decision bridge: %s: build request: %v", event, err)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
-		req.Header.Set(decisionBridgeTokenHeader, token)
+		req.Header.Set(tokenHeader, token)
 	}
-	resp, err := s.dbridge.httpClient().Do(req)
+	resp, err := b.client.Do(req)
 	if err != nil {
-		s.logf("decision bridge: %s: request failed: %v", event, err)
+		b.logf("decision bridge: %s: request failed: %v", event, err)
 		return
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		s.logf("decision bridge: %s: endpoint returned HTTP %d", event, resp.StatusCode)
+		b.logf("decision bridge: %s: endpoint returned HTTP %d", event, resp.StatusCode)
 	}
 }
 
-// decisionBridgeEndpointAllowed permits encrypted endpoints anywhere, but plaintext HTTP only on this machine.
-// Hostname comparison uses URL parsing so lookalikes such as 127.0.0.1.example.com are not treated as loopback.
-func decisionBridgeEndpointAllowed(endpoint string) bool {
+// endpointAllowed permits encrypted endpoints anywhere, but plaintext HTTP only on this machine. Hostname comparison
+// uses URL parsing so lookalikes such as 127.0.0.1.example.com are not treated as loopback.
+func endpointAllowed(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	if err != nil || u.Hostname() == "" {
 		return false
@@ -306,10 +286,10 @@ func decisionBridgeEndpointAllowed(endpoint string) bool {
 	return false
 }
 
-// readBridgeTokenFile reads a token from a regular file with no group/other permissions (0600 or stricter).
-// Returned errors never include file contents.
-func readBridgeTokenFile(path string) (string, error) {
-	p, err := expandBridgeHome(path)
+// readTokenFile reads a token from a regular file with no group/other permissions (0600 or stricter). Returned errors
+// never include file contents.
+func readTokenFile(path string) (string, error) {
+	p, err := expandHome(path)
 	if err != nil {
 		return "", err
 	}
@@ -335,11 +315,11 @@ func readBridgeTokenFile(path string) (string, error) {
 	if !os.SameFile(fi, ffi) {
 		return "", errors.New("file changed while opening")
 	}
-	raw, err := io.ReadAll(io.LimitReader(f, decisionBridgeMaxTokenBytes+1))
+	raw, err := io.ReadAll(io.LimitReader(f, maxTokenBytes+1))
 	if err != nil {
 		return "", fmt.Errorf("read: %w", err)
 	}
-	if len(raw) > decisionBridgeMaxTokenBytes {
+	if len(raw) > maxTokenBytes {
 		return "", errors.New("file too large")
 	}
 	tok := strings.TrimSpace(string(raw))
@@ -349,7 +329,7 @@ func readBridgeTokenFile(path string) (string, error) {
 	return tok, nil
 }
 
-func expandBridgeHome(path string) (string, error) {
+func expandHome(path string) (string, error) {
 	p := strings.TrimSpace(path)
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		home, err := os.UserHomeDir()

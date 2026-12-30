@@ -21,12 +21,14 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dbpools"
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
 	"github.com/nwverse/persona/server/internal/assistant/duphints"
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/permissions"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
@@ -581,9 +583,8 @@ type tasksState struct {
 	terminalRuns sync.WaitGroup
 	planStarts   cardLocks
 	reviews      cardLocks
-	// trustMu serializes the read-modify-writes of tasks.trust (trustKinds, forgetTrust), so that two plans
-	// remembered at once, or a forget racing a remember, do not drop each other's kinds.
-	trustMu    sync.Mutex
+	// trust owns tasks.trust reads, batch edits and rollback restoration (settings.TrustWriter).
+	trust      settings.TrustWriter
 	workspaces managedworkspace.Occupancy
 	// turns: the turns completion handling took up, kept in the database (task_turns.go).
 	turns turnsState
@@ -591,10 +592,8 @@ type tasksState struct {
 	quiet quietTurns
 	// dirMeta: short-TTL, bounded, singleflight cache for immutable directory/repo identity RPCs during task placement and start.
 	dirMeta taskDirRPCCache
-	// todoVersion increments when to-dos or agent links mutate so per-conversation async overlap refreshes dedupe cleanly.
-	todoVersion    uint64
-	overlapCache   map[string]planOverlapCache
-	overlapRefresh map[string]uint64
+	// overlaps owns the suspected-overlap cache and its todo-version basis (dispatchmatch.OverlapCache).
+	overlaps dispatchmatch.OverlapCache
 	// admissionClaimsRecovered records that startup recovery has swept persisted stale admission-queue claims once.
 	admissionClaimsRecovered taskapp.AdmissionRecovery
 }
@@ -608,8 +607,7 @@ func newTasksState() tasksState {
 		reachAttempts:   agentReachAttempts,
 		reachBackoff:    agentReachBackoff,
 		reachMax:        agentReachMax,
-		overlapCache:    map[string]planOverlapCache{},
-		overlapRefresh:  map[string]uint64{},
+		overlaps:        dispatchmatch.NewOverlapCache(),
 		turns: turnsState{again: map[string]bool{}, unnoted: map[string]bool{}, looked: map[turnRecoveryKey]turnLook{}, recovering: map[string]bool{}, tries: map[string]int{},
 			retry: map[turnRecoveryKey]turnRetry{}}}
 }
@@ -1311,7 +1309,7 @@ func (s *Service) resolveTaskRepo(ctx context.Context, t *PlanTask) {
 func repoOfStatus(st proto.WorktreeStatus) string { return planproposal.RepoOfStatus(st) }
 
 func (s *Service) trustedKinds(ctx context.Context) map[string]bool {
-	have, err := s.trustedKindsErr(ctx)
+	have, err := s.tasks.trust.Read(ctx)
 	if err != nil {
 		s.logf("tasks: trust: read: %v", err)
 		return map[string]bool{}
@@ -1319,16 +1317,12 @@ func (s *Service) trustedKinds(ctx context.Context) map[string]bool {
 	return have
 }
 
-func (s *Service) trustedKindsErr(ctx context.Context) (map[string]bool, error) {
-	return planproposal.TrustRead(ctx, s.store(), trustSetting)
-}
-
 func (s *Service) trustKinds(ctx context.Context, tasks []PlanTask) {
 	keys := make([]string, len(tasks))
 	for i, t := range tasks {
 		keys[i] = trustKey(t)
 	}
-	planproposal.TrustRemember(ctx, &s.tasks.trustMu, s.store(), trustSetting, keys, s.logf)
+	s.tasks.trust.Remember(ctx, keys)
 }
 
 // ---- HTTP ----

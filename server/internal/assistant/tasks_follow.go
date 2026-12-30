@@ -13,7 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/acceptfeedback"
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
-	"github.com/nwverse/persona/server/internal/assistant/codexgoal"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/linkroles"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
@@ -218,11 +217,7 @@ func (s *Service) taskWorks(ctx context.Context, t Todo, nativeLoop, keepReporte
 		_ = s.reopenTodo(ctx, t.ID) // #28527 a new turn leaves user_check; no-op otherwise
 		// A new turn means the terminal/session may have been reopened: lift any terminal goal-sync
 		// suppression so the next wait sync can probe the restored session instead of staying muted.
-		for _, a := range t.Agents {
-			if a.SessionID != "" {
-				s.goalSync.terminal.Clear(ctx, s.store(), s.logf, codexgoal.Key(s.canonical(a.MachineID), a.SessionID))
-			}
-		}
+		s.ResetGoalsForNewTurn(ctx, t.Agents)
 	}
 	now := time.Now()
 	s.tasks.mu.Lock()

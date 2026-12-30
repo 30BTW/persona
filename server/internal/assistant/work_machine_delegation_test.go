@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,35 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// tokenSyncWaiters holds the WaitGroup that tracks each Service's token reconcile loops, keyed by Service.
+var tokenSyncWaiters sync.Map // *Service -> *sync.WaitGroup
+// installTokenSyncWaiter re-wires token sync's goroutine launcher so every reconcile loop is counted; tokenSendDone
+// waits for the whole loop to end. It returns s for chaining directly after New.
+func installTokenSyncWaiter(t testing.TB, s *Service) *Service {
+	t.Helper()
+	wg := &sync.WaitGroup{}
+	tokenSyncWaiters.Store(s, wg)
+	t.Cleanup(func() { tokenSyncWaiters.Delete(s) })
+	s.wireTokenSync(func(run func()) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			run()
+		}()
+	})
+	return s
+}
+
+// tokenSyncWaiter returns the WaitGroup installed for s, failing when the fixture did not register it.
+func tokenSyncWaiter(t *testing.T, s *Service) *sync.WaitGroup {
+	t.Helper()
+	v, ok := tokenSyncWaiters.Load(s)
+	if !ok {
+		t.Fatal("token sync waiter is not registered for this Service; build it through a fixture that installs one")
+	}
+	return v.(*sync.WaitGroup)
+}
 
 // delegationMachineTrust gives s devices with machine at trust. The environment's todo link started a token send to
 // the machine, which reads s.devs (#6545), and its first publish started the backfill's read of the to-dos, whose own
@@ -26,23 +56,19 @@ func delegationMachineTrust(t *testing.T, s *Service, machine, trust string) {
 	s.devs = d
 }
 
-// tokenSendDone waits until no todo-token send to machine runs (syncTodoTokens). The send clears sending under ts.mu
-// after its last read, so what the test writes next comes after it.
+// tokenSendDone waits for every token sync loop the service started to finish.
 func tokenSendDone(t *testing.T, s *Service, machine string) {
 	t.Helper()
-	ts := s.tokenSyncOf(machine)
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		ts.mu.Lock()
-		sending := ts.sending
-		ts.mu.Unlock()
-		if !sending {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the todo-token send to %s did not end", machine)
-		}
-		time.Sleep(time.Millisecond)
+	wg := tokenSyncWaiter(t, s)
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("token sync loop for %s did not finish", machine)
 	}
 }
 

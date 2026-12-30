@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -227,11 +228,11 @@ func (f *prFollowupDeliveryFilter) allows(ctx context.Context, sub repository.PR
 		}
 		allowed = map[string]bool{}
 		for _, u := range delivery {
-			allowed[normalizePRKey(u)] = true
+			allowed[taskapp.NormalizePRURL(u)] = true
 		}
 		f.delivery[t.ID] = allowed
 	}
-	return allowed[normalizePRKey(sub.PRURL)], nil
+	return allowed[taskapp.NormalizePRURL(sub.PRURL)], nil
 }
 
 // sweepPRFollowups polls every active or unwatched post-closure subscription: terminal PRs clear the subscription and

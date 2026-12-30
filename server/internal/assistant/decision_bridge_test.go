@@ -4,15 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/decisionbridge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/host"
@@ -370,11 +375,101 @@ func (m *memDecisionStore) ListTodoSources(context.Context) (map[string]db.TodoS
 	return map[string]db.TodoSource{}, nil
 }
 
+type bridgeTestDecision struct {
+	ID           string `json:"id"`
+	TodoID       string `json:"todo_id"`
+	Source       string `json:"source"`
+	Choice       string `json:"choice"`
+	SupersedesID string `json:"supersedes_id"`
+}
+
+type bridgeTestInteraction struct {
+	ID string `json:"id"`
+}
+
+type bridgeTestPayload struct {
+	Event       string                 `json:"event"`
+	TodoID      string                 `json:"todo_id"`
+	TodoTitle   string                 `json:"todo_title"`
+	Status      string                 `json:"status"`
+	Approved    *bool                  `json:"approved"`
+	Interaction *bridgeTestInteraction `json:"interaction"`
+	Decision    *bridgeTestDecision    `json:"decision"`
+}
+
 type capturedBridgeReq struct {
 	Method  string
 	Token   string
-	Payload decisionBridgePayload
+	Payload bridgeTestPayload
 	RawBody string
+}
+
+// bridgeRecorder serves the configured handler through httptest.ResponseRecorder so the bridge never uses a real
+// network socket; synctest joins its goroutines deterministically.
+type bridgeRecorder struct {
+	t      *testing.T
+	mu     sync.Mutex
+	reqs   []capturedBridgeReq
+	status int
+	block  func(*http.Request)
+}
+
+func (h *bridgeRecorder) RoundTrip(req *http.Request) (*http.Response, error) {
+	body, _ := io.ReadAll(req.Body)
+	var payload bridgeTestPayload
+	if err := json.Unmarshal(body, &payload); err != nil {
+		h.t.Errorf("decision bridge body decode failed: %v\nbody=%s", err, string(body))
+	}
+	if h.block != nil {
+		h.block(req)
+	}
+	status := h.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	rec := httptest.NewRecorder()
+	rec.WriteHeader(status)
+	h.mu.Lock()
+	h.reqs = append(h.reqs, capturedBridgeReq{
+		Method:  req.Method,
+		Token:   req.Header.Get("X-Lead-Token"),
+		Payload: payload,
+		RawBody: string(body),
+	})
+	h.mu.Unlock()
+	return rec.Result(), nil
+}
+
+func (h *bridgeRecorder) requests() []capturedBridgeReq {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]capturedBridgeReq(nil), h.reqs...)
+}
+
+func installTestBridge(s *Service, rt http.RoundTripper) {
+	s.dbridge = decisionbridge.New(
+		s.todosConfig,
+		s.todos.activeTodoForSession,
+		func(id string) string {
+			if todo, ok := s.todoNow(id); ok {
+				return todo.Title
+			}
+			return ""
+		},
+		s.logf,
+		&http.Client{Transport: rt},
+	)
+}
+
+func bridgeConfig(endpoint string, tokenFile string, timeoutMS int, approvals, decisions *bool) *assistantwire.TodosConfig {
+	return &assistantwire.TodosConfig{DecisionBridge: &assistantwire.DecisionBridgeConfig{
+		Enabled:           boolPtr(true),
+		Endpoint:          endpoint,
+		TokenFile:         tokenFile,
+		TimeoutMS:         timeoutMS,
+		SyncApprovals:     approvals,
+		SyncTodoDecisions: decisions,
+	}}
 }
 
 // The shared insert hook covers direct writers and post-transaction receipt writers, with no event on a skipped write.
@@ -390,65 +485,51 @@ func TestDecisionBridgeInsertedDecisions(t *testing.T) {
 		{name: "enabled", enabled: boolPtr(true), syncDecisions: boolPtr(true), want: 8},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var mu sync.Mutex
-			var got []decisionBridgePayload
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				var payload decisionBridgePayload
-				if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-					t.Error(err)
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				mu.Lock()
-				got = append(got, payload)
-				mu.Unlock()
-				w.WriteHeader(http.StatusOK)
-			}))
-			defer srv.Close()
+			rt := &bridgeRecorder{t: t}
 			now := decisionNow()
 			st := newMemDecisionStore(db.TodoRow{ID: "td_direct", Title: "Direct decisions", CreatedAt: now, UpdatedAt: now})
 			e := newTodoEnv(t, st)
-			e.s.dbridge.setClient(srv.Client())
-			e.f.hello.Todos = &assistantwire.TodosConfig{DecisionBridge: &assistantwire.DecisionBridgeConfig{
-				Enabled: tc.enabled, SyncTodoDecisions: tc.syncDecisions,
-				Endpoint: srv.URL, TokenFile: writeTokenFile(t, "fixture-bridge-auth", 0o600), TimeoutMS: 2000,
-			}}
-			defer e.s.dbridge.wait()
-			ctx := context.Background()
-			if err := e.s.ensureTodosLoaded(ctx); err != nil {
-				t.Fatal(err)
-			}
+			e.f.hello.Todos = bridgeConfig("https://bridge.test/api", writeTokenFile(t, "fixture-bridge-auth", 0o600), 2000, nil, tc.syncDecisions)
+			e.f.hello.Todos.DecisionBridge.Enabled = tc.enabled
+			installTestBridge(e.s, rt)
 			wantRows := map[string]db.TodoDecisionRow{}
-			for _, source := range []string{db.DecisionManual, db.DecisionAgent, db.DecisionCard, db.DecisionOutcome} {
-				row := db.TodoDecisionRow{ID: "dec_insert_" + source, TodoID: "td_direct", Question: "Proceed?",
-					Choice: "Proceed", Source: source, CreatedAt: now}
-				if inserted, err := e.s.insertDecision(ctx, st, row); err != nil || !inserted {
-					t.Fatalf("insert %s: inserted=%v err=%v", source, inserted, err)
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx := context.Background()
+				if err := e.s.ensureTodosLoaded(ctx); err != nil {
+					t.Fatal(err)
 				}
-				wantRows[row.ID] = row
-				if inserted, err := e.s.insertDecision(ctx, st, row); err != nil || inserted {
-					t.Fatalf("repeat %s: inserted=%v err=%v", source, inserted, err)
+				for _, source := range []string{db.DecisionManual, db.DecisionAgent, db.DecisionCard, db.DecisionOutcome} {
+					row := db.TodoDecisionRow{ID: "dec_insert_" + source, TodoID: "td_direct", Question: "Proceed?",
+						Choice: "Proceed", Source: source, CreatedAt: now}
+					if inserted, err := e.s.insertDecision(ctx, st, row); err != nil || !inserted {
+						t.Fatalf("insert %s: inserted=%v err=%v", source, inserted, err)
+					}
+					wantRows[row.ID] = row
+					if inserted, err := e.s.insertDecision(ctx, st, row); err != nil || inserted {
+						t.Fatalf("repeat %s: inserted=%v err=%v", source, inserted, err)
+					}
+					row.ID = "dec_receipt_" + source
+					if inserted, err := st.InsertTodoDecision(ctx, row); err != nil || !inserted {
+						t.Fatalf("receipt %s: inserted=%v err=%v", source, inserted, err)
+					}
+					e.s.decisionInserted(ctx, row)
+					wantRows[row.ID] = row
 				}
-				// Receipt writers persist transactionally, then call the hook only for a first write.
-				row.ID = "dec_receipt_" + source
-				if inserted, err := st.InsertTodoDecision(ctx, row); err != nil || !inserted {
-					t.Fatalf("receipt %s: inserted=%v err=%v", source, inserted, err)
+				if inserted, err := e.s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_failed", TodoID: "missing"}); inserted || !errors.Is(err, db.ErrTodoNotFound) {
+					t.Fatalf("failed insert: inserted=%v err=%v", inserted, err)
 				}
-				e.s.decisionInserted(ctx, row)
-				wantRows[row.ID] = row
-			}
-			if inserted, err := e.s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_failed", TodoID: "missing"}); inserted || !errors.Is(err, db.ErrTodoNotFound) {
-				t.Fatalf("failed insert: inserted=%v err=%v", inserted, err)
-			}
-			e.s.dbridge.wait()
-			mu.Lock()
-			defer mu.Unlock()
+				synctest.Wait()
+			})
+
+			got := rt.requests()
 			if len(got) != tc.want {
-				t.Fatalf("callbacks=%d, want %d", len(got), tc.want)
+				t.Fatalf("callbacks=%d, want %d: %+v", len(got), tc.want, got)
 			}
 			seen := map[string]bool{}
-			for _, payload := range got {
-				if payload.Event != bridgeEventTodoDecisionCreated || payload.Decision == nil {
+			for _, req := range got {
+				payload := req.Payload
+				if payload.Event != decisionbridge.Created || payload.Decision == nil {
 					t.Fatalf("unexpected decision event: %+v", payload)
 				}
 				row, ok := wantRows[payload.Decision.ID]
@@ -466,99 +547,60 @@ func TestDecisionBridgeInsertedDecisions(t *testing.T) {
 }
 
 func TestDecisionBridgeInteractionResolvedAndTodoDecisions(t *testing.T) {
-	var mu sync.Mutex
-	var got []capturedBridgeReq
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		defer r.Body.Close()
-		var body []byte
-		var p decisionBridgePayload
-		dec := json.NewDecoder(r.Body)
-		if err := dec.Decode(&p); err == nil {
-			body, _ = json.Marshal(p)
-		}
-		mu.Lock()
-		got = append(got, capturedBridgeReq{
-			Method:  r.Method,
-			Token:   r.Header.Get("X-Lead-Token"),
-			Payload: p,
-			RawBody: string(body),
-		})
-		mu.Unlock()
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
-
+	rt := &bridgeRecorder{t: t}
 	const secretToken = "test-lead-token-xyz-987654"
 	tokenPath := writeTokenFile(t, secretToken+"\n", 0o600)
 
 	now := time.Now().UTC()
 	st := newMemDecisionStore(db.TodoRow{ID: "td_1", Title: "Ship Phase 1", CreatedAt: now, UpdatedAt: now})
 	e := newTodoEnv(t, st)
-	e.s.dbridge.setClient(srv.Client())
-	e.f.hello.Todos = &assistantwire.TodosConfig{
-		DecisionBridge: &assistantwire.DecisionBridgeConfig{
-			Enabled:           boolPtr(true),
-			Endpoint:          srv.URL + "/api/cockpit/decision/approve",
-			TokenFile:         tokenPath,
-			TimeoutMS:         2000,
-			SyncApprovals:     boolPtr(true),
-			SyncTodoDecisions: boolPtr(true),
-		},
-	}
+	e.f.hello.Todos = bridgeConfig("https://bridge.test/api/cockpit/decision/approve", tokenPath, 2000, boolPtr(true), boolPtr(true))
+	installTestBridge(e.s, rt)
+	var created1ID string
 
-	// Ensure todos are loaded and link a session so TodoID/TodoTitle are populated on InteractionResolved.
-	if err := e.s.linkTodoAgent(context.Background(), "td_1", "box", "sess_1", "Worker", "/repo", "claude"); err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		if err := e.s.linkTodoAgent(context.Background(), "td_1", "box", "sess_1", "Worker", "/repo", "claude"); err != nil {
+			t.Fatal(err)
+		}
 
-	// 1. Permission approval card (cardDecisions skips permissions, decision_bridge MUST NOT skip them).
-	e.s.InteractionResolved(context.Background(), InteractionResolved{
-		Status: "resolved",
-		Interaction: proto.Interaction{
-			ID:        "ix_perm_1",
-			MachineID: "box",
-			SessionID: "sess_1",
-			Kind:      proto.IxPermission,
-			ToolName:  "Bash",
-			Summary:   "Run deploy check",
-			Secret:    true,
-		},
-		Resolution: proto.Resolution{
-			Allow:  boolPtr(true),
-			Values: map[string]string{"password": "must-not-leak-secret"},
-		},
+		e.s.InteractionResolved(context.Background(), InteractionResolved{
+			Status: "resolved",
+			Interaction: proto.Interaction{
+				ID: "ix_perm_1", MachineID: "box", SessionID: "sess_1",
+				Kind: proto.IxPermission, ToolName: "Bash", Summary: "Run deploy check", Secret: true,
+			},
+			Resolution: proto.Resolution{
+				Allow:  boolPtr(true),
+				Values: map[string]string{"password": "must-not-leak-secret"},
+			},
+		})
+		e.s.InteractionResolved(context.Background(), InteractionResolved{
+			Status:      "failed",
+			Interaction: proto.Interaction{ID: "ix_failed", MachineID: "box", SessionID: "sess_1", Kind: proto.IxPermission},
+			Resolution:  proto.Resolution{Allow: boolPtr(true)},
+		})
+
+		w1 := e.must("POST", "/api/v1/todos/td_1/decisions", `{"question":"Deploy strategy?","choice":"Canary first","reason":"Lower blast radius"}`)
+		var created1 struct {
+			Decision db.TodoDecisionRow `json:"decision"`
+		}
+		if err := json.Unmarshal(w1.Body.Bytes(), &created1); err != nil {
+			t.Fatal(err)
+		}
+		created1ID = created1.Decision.ID
+		w2 := e.must("POST", "/api/v1/todos/td_1/decisions", `{"question":"Deploy strategy?","choice":"Blue-green"}`)
+		var created2 struct {
+			Decision db.TodoDecisionRow `json:"decision"`
+		}
+		if err := json.Unmarshal(w2.Body.Bytes(), &created2); err != nil {
+			t.Fatal(err)
+		}
+		e.must("PATCH", "/api/v1/todos/td_1/decisions/"+created2.Decision.ID, `{"supersedes_id":"`+created1.Decision.ID+`"}`)
+
+		synctest.Wait()
 	})
 
-	// 2. Failed interaction must be ignored by decision_bridge.
-	e.s.InteractionResolved(context.Background(), InteractionResolved{
-		Status:      "failed",
-		Interaction: proto.Interaction{ID: "ix_failed", MachineID: "box", SessionID: "sess_1", Kind: proto.IxPermission},
-		Resolution:  proto.Resolution{Allow: boolPtr(true)},
-	})
-
-	// 3. POST /api/v1/todos/{id}/decisions -> todo_decision_created.
-	w1 := e.must("POST", "/api/v1/todos/td_1/decisions", `{"question":"Deploy strategy?","choice":"Canary first","reason":"Lower blast radius"}`)
-	var created1 struct {
-		Decision db.TodoDecisionRow `json:"decision"`
-	}
-	if err := json.Unmarshal(w1.Body.Bytes(), &created1); err != nil {
-		t.Fatal(err)
-	}
-	w2 := e.must("POST", "/api/v1/todos/td_1/decisions", `{"question":"Deploy strategy?","choice":"Blue-green"}`)
-	var created2 struct {
-		Decision db.TodoDecisionRow `json:"decision"`
-	}
-	if err := json.Unmarshal(w2.Body.Bytes(), &created2); err != nil {
-		t.Fatal(err)
-	}
-
-	// 4. PATCH /api/v1/todos/{id}/decisions/{did} -> todo_decision_updated.
-	e.must("PATCH", "/api/v1/todos/td_1/decisions/"+created2.Decision.ID, `{"supersedes_id":"`+created1.Decision.ID+`"}`)
-
-	e.s.dbridge.wait()
-
-	mu.Lock()
-	defer mu.Unlock()
+	got := rt.requests()
 	if len(got) != 4 {
 		t.Fatalf("expected 4 bridge callbacks (1 approval + 2 created + 1 updated), got %d: %+v", len(got), got)
 	}
@@ -574,7 +616,7 @@ func TestDecisionBridgeInteractionResolvedAndTodoDecisions(t *testing.T) {
 			t.Errorf("secret resolution value leaked into bridge payload: %s", req.RawBody)
 		}
 		events[req.Payload.Event]++
-		if req.Payload.Event == bridgeEventInteractionResolved {
+		if req.Payload.Event == decisionbridge.InteractionEvent {
 			if req.Payload.Interaction == nil || req.Payload.Interaction.ID != "ix_perm_1" {
 				t.Errorf("unexpected interaction payload: %+v", req.Payload)
 			}
@@ -585,13 +627,13 @@ func TestDecisionBridgeInteractionResolvedAndTodoDecisions(t *testing.T) {
 				t.Errorf("expected todo metadata td_1/Ship Phase 1, got %q/%q", req.Payload.TodoID, req.Payload.TodoTitle)
 			}
 		}
-		if req.Payload.Event == bridgeEventTodoDecisionUpdated {
-			if req.Payload.Decision == nil || req.Payload.Decision.SupersedesID != created1.Decision.ID {
+		if req.Payload.Event == decisionbridge.Updated {
+			if req.Payload.Decision == nil || req.Payload.Decision.SupersedesID != created1ID {
 				t.Errorf("unexpected updated decision payload: %+v", req.Payload.Decision)
 			}
 		}
 	}
-	if events[bridgeEventInteractionResolved] != 1 || events[bridgeEventTodoDecisionCreated] != 2 || events[bridgeEventTodoDecisionUpdated] != 1 {
+	if events[decisionbridge.InteractionEvent] != 1 || events[decisionbridge.Created] != 2 || events[decisionbridge.Updated] != 1 {
 		t.Fatalf("unexpected event counts: %+v", events)
 	}
 }
@@ -601,255 +643,96 @@ func TestDecisionBridgeInteractionResolvedAndTodoDecisions(t *testing.T) {
 func TestDecisionBridgeDownstreamFailureAndTimeoutDoNotBreakMainFlow(t *testing.T) {
 	const secretToken = "super-secret-lead-token-do-not-log"
 	tokenPath := writeTokenFile(t, secretToken, 0o600)
-
 	var logMu sync.Mutex
 	var logs []string
 	captureLog := func(format string, args ...any) {
 		logMu.Lock()
-		logs = append(logs, format)
+		logs = append(logs, fmt.Sprintf(format, args...))
 		logMu.Unlock()
 	}
-
-	t.Run("downstream 500 does not fail todo decision HTTP response", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusInternalServerError)
-		}))
-		defer srv.Close()
-
-		now := time.Now().UTC()
-		st := newMemDecisionStore(db.TodoRow{ID: "td_500", Title: "Resilient Todo", CreatedAt: now, UpdatedAt: now})
+	t.Run("downstream 500 does not fail the decision HTTP response", func(t *testing.T) {
+		rt := &bridgeRecorder{t: t, status: http.StatusInternalServerError}
+		st := newMemDecisionStore(db.TodoRow{ID: "td_500", Title: "Resilient", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()})
 		f := newFakeHub().withMachine()
-		f.hello.Todos = &assistantwire.TodosConfig{
-			DecisionBridge: &assistantwire.DecisionBridgeConfig{
-				Enabled:           boolPtr(true),
-				Endpoint:          srv.URL,
-				TokenFile:         tokenPath,
-				TimeoutMS:         1000,
-				SyncApprovals:     boolPtr(true),
-				SyncTodoDecisions: boolPtr(true),
-			},
-		}
+		f.hello.Todos = bridgeConfig("https://bridge.test/decision", tokenPath, 1000, boolPtr(true), boolPtr(true))
 		s := newServiceOn(t, f, st)
 		s.logf = captureLog
-		s.dbridge.setClient(srv.Client())
+		installTestBridge(s, rt)
 		e := &todoEnv{t: t, s: s, f: f}
-
-		w := e.do("POST", "/api/v1/todos/td_500/decisions", `{"question":"Proceed?","choice":"Yes"}`)
-		if w.Code != http.StatusOK {
-			t.Fatalf("POST decision status = %d, want 200 (%s)", w.Code, w.Body.String())
+		synctest.Test(t, func(t *testing.T) {
+			w := e.do("POST", "/api/v1/todos/td_500/decisions", `{"question":"Proceed?","choice":"Yes"}`)
+			if w.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+			}
+			synctest.Wait()
+		})
+		if len(rt.requests()) != 1 {
+			t.Fatalf("bridge calls=%d, want 1", len(rt.requests()))
 		}
-		s.dbridge.wait()
 	})
-
-	t.Run("downstream timeout is non-blocking and does not fail main flow", func(t *testing.T) {
+	t.Run("timeout does not block main flow and both requests finish", func(t *testing.T) {
 		release := make(chan struct{})
+		var arrived atomic.Int32
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			arrived.Add(1)
 			select {
 			case <-r.Context().Done():
 			case <-release:
 			}
 		}))
-		defer func() {
-			close(release)
-			srv.Close()
-		}()
-
-		now := time.Now().UTC()
-		st := newMemDecisionStore(db.TodoRow{ID: "td_slow", Title: "Slow Downstream", CreatedAt: now, UpdatedAt: now})
+		defer func() { close(release); srv.Close() }()
+		st := newMemDecisionStore(db.TodoRow{ID: "td_slow", Title: "Slow", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC()})
 		f := newFakeHub().withMachine()
-		f.hello.Todos = &assistantwire.TodosConfig{
-			DecisionBridge: &assistantwire.DecisionBridgeConfig{
-				Enabled:           boolPtr(true),
-				Endpoint:          srv.URL,
-				TokenFile:         tokenPath,
-				TimeoutMS:         80,
-				SyncApprovals:     boolPtr(true),
-				SyncTodoDecisions: boolPtr(true),
-			},
-		}
+		f.hello.Todos = bridgeConfig(srv.URL, tokenPath, 80, boolPtr(true), boolPtr(true))
 		s := newServiceOn(t, f, st)
 		s.logf = captureLog
-		s.dbridge.setClient(srv.Client())
+		installTestBridge(s, srv.Client().Transport)
 		e := &todoEnv{t: t, s: s, f: f}
-
 		start := time.Now()
-		s.InteractionResolved(context.Background(), InteractionResolved{
-			Status:      "resolved",
-			Interaction: proto.Interaction{ID: "ix_slow", MachineID: "box", SessionID: "s1", Kind: proto.IxPlan},
-			Resolution:  proto.Resolution{Approve: boolPtr(true)},
-		})
+		s.InteractionResolved(context.Background(), InteractionResolved{Status: "resolved", Interaction: proto.Interaction{ID: "ix_slow", MachineID: "box", SessionID: "s1", Kind: proto.IxPlan}, Resolution: proto.Resolution{Approve: boolPtr(true)}})
 		w := e.do("POST", "/api/v1/todos/td_slow/decisions", `{"question":"Ship?","choice":"Yes"}`)
-		elapsed := time.Since(start)
-		if w.Code != http.StatusOK {
-			t.Fatalf("POST decision status = %d, want 200", w.Code)
+		if time.Since(start) > 500*time.Millisecond || w.Code != http.StatusOK {
+			t.Fatalf("main flow blocked or status=%d after %v", w.Code, time.Since(start))
 		}
-		if elapsed > 500*time.Millisecond {
-			t.Fatalf("main flow blocked on slow bridge: took %v", elapsed)
-		}
-		s.dbridge.wait()
+		waitFor(t, "both requests arrived", func() bool { return arrived.Load() == 2 })
+		waitFor(t, "both requests timed out", func() bool {
+			logMu.Lock()
+			defer logMu.Unlock()
+			n := 0
+			for _, l := range logs {
+				if strings.Contains(l, "request failed") {
+					n++
+				}
+			}
+			return n == 2
+		})
 	})
-
 	logMu.Lock()
 	defer logMu.Unlock()
 	for _, line := range logs {
 		if strings.Contains(line, secretToken) {
-			t.Fatalf("token leaked into logs: %q", line)
+			t.Fatalf("token leaked into formatted log: %s", line)
 		}
 	}
 }
 
 func TestDecisionBridgeTokenFileValidation(t *testing.T) {
-	// Valid 0600 regular file passes.
-	okFile := writeTokenFile(t, "  my-valid-token\n", 0o600)
-	tok, err := readBridgeTokenFile(okFile)
-	if err != nil || tok != "my-valid-token" {
-		t.Fatalf("readBridgeTokenFile valid = %q, %v", tok, err)
-	}
-
-	// Overly permissive 0644 file is rejected.
 	wideFile := writeTokenFile(t, "secret-value", 0o644)
-	if _, err := readBridgeTokenFile(wideFile); err == nil || strings.Contains(err.Error(), "secret-value") {
-		t.Fatalf("expected permission error without leaking token, got %v", err)
-	}
-
-	// Symlink is rejected.
-	linkPath := filepath.Join(t.TempDir(), "link.token")
-	if err := os.Symlink(okFile, linkPath); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := readBridgeTokenFile(linkPath); err == nil {
-		t.Fatal("expected symlink token_file to be rejected")
-	}
-
-	// Directory is rejected.
-	if _, err := readBridgeTokenFile(t.TempDir()); err == nil {
-		t.Fatal("expected directory token_file to be rejected")
-	}
-
-	// Empty file is rejected.
-	emptyFile := writeTokenFile(t, "   \n", 0o600)
-	if _, err := readBridgeTokenFile(emptyFile); err == nil {
-		t.Fatal("expected empty token_file to be rejected")
-	}
-
-	// Invalid token_file prevents sending an unauthenticated HTTP request.
-	called := false
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		called = true
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer srv.Close()
+	rt := &bridgeRecorder{t: t}
 
 	e := newTodoEnv(t, nil)
-	e.s.dbridge.setClient(srv.Client())
-	e.f.hello.Todos = &assistantwire.TodosConfig{
-		DecisionBridge: &assistantwire.DecisionBridgeConfig{
-			Enabled:       boolPtr(true),
-			Endpoint:      srv.URL,
-			TokenFile:     wideFile,
-			SyncApprovals: boolPtr(true),
-		},
-	}
-	e.s.InteractionResolved(context.Background(), InteractionResolved{
-		Status:      "resolved",
-		Interaction: proto.Interaction{ID: "ix_1", MachineID: "box", SessionID: "s1", Kind: proto.IxPermission},
-		Resolution:  proto.Resolution{Allow: boolPtr(true)},
-	})
-	e.s.dbridge.wait()
-	if called {
-		t.Fatal("bridge sent request despite invalid token_file")
-	}
-}
+	e.f.hello.Todos = bridgeConfig("https://bridge.test/decision", wideFile, 2000, boolPtr(true), nil)
+	installTestBridge(e.s, rt)
 
-func TestDecisionBridgeEndpointValidation(t *testing.T) {
-	valid := []string{
-		"https://bridge.example.test/api/decision",
-		"https://127.0.0.1:8790/api/decision",
-		"http://127.0.0.1:8790/api/decision",
-		"http://localhost:8790/api/decision",
-		"http://[::1]:8790/api/decision",
-	}
-	for _, endpoint := range valid {
-		if !decisionBridgeEndpointAllowed(endpoint) {
-			t.Errorf("expected endpoint to be allowed: %s", endpoint)
-		}
-	}
-	invalid := []string{
-		"http://bridge.example.test/api/decision",
-		"http://127.0.0.1.example.test/api/decision",
-		"http://192.0.2.10:8790/api/decision",
-		"http://[2001:db8::1]:8790/api/decision",
-		"ftp://127.0.0.1/api/decision",
-		"://not-a-url",
-	}
-	for _, endpoint := range invalid {
-		if decisionBridgeEndpointAllowed(endpoint) {
-			t.Errorf("expected endpoint to be rejected: %s", endpoint)
-		}
-	}
-}
-
-type bridgeRoundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f bridgeRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func TestDecisionBridgeRejectsNonLoopbackHTTPBeforeSending(t *testing.T) {
-	for _, endpoint := range []string{
-		"http://bridge.example.test/api/decision",
-		"http://127.0.0.1.example.test/api/decision",
-	} {
-		called := false
-		s := &Service{logf: func(string, ...any) {}}
-		s.dbridge.setClient(&http.Client{Transport: bridgeRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-			called = true
-			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: http.NoBody, Request: r}, nil
-		})})
-		s.postDecisionBridge(&assistantwire.DecisionBridgeConfig{TimeoutMS: 1000}, endpoint, "test", []byte(`{}`))
-		if called {
-			t.Fatalf("bridge sent token-bearing request to forbidden plaintext endpoint %s", endpoint)
-		}
-	}
-}
-
-func TestDecisionBridgeDoesNotFollowRedirects(t *testing.T) {
-	const secretToken = "redirect-test-lead-token"
-	tokenPath := writeTokenFile(t, secretToken, 0o600)
-
-	for _, status := range []int{http.StatusFound, http.StatusTemporaryRedirect} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			var mu sync.Mutex
-			var firstTokens []string
-			targetRequests := 0
-			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				targetRequests++
-				mu.Unlock()
-				w.WriteHeader(http.StatusOK)
-			}))
-			defer target.Close()
-
-			redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				firstTokens = append(firstTokens, r.Header.Get(decisionBridgeTokenHeader))
-				mu.Unlock()
-				http.Redirect(w, r, target.URL+"/collect", status)
-			}))
-			defer redirect.Close()
-
-			s := &Service{logf: func(string, ...any) {}}
-			s.postDecisionBridge(&assistantwire.DecisionBridgeConfig{TokenFile: tokenPath, TimeoutMS: 1000},
-				redirect.URL+"/start", "test", []byte(`{}`))
-
-			mu.Lock()
-			tokens := append([]string(nil), firstTokens...)
-			hits := targetRequests
-			mu.Unlock()
-			if hits != 0 {
-				t.Fatalf("redirect target received %d requests; CheckRedirect must stop following %d", hits, status)
-			}
-			if len(tokens) != 1 || tokens[0] != secretToken {
-				t.Fatalf("original request tokens = %v, want exactly the configured token", tokens)
-			}
+	synctest.Test(t, func(t *testing.T) {
+		e.s.InteractionResolved(context.Background(), InteractionResolved{
+			Status:      "resolved",
+			Interaction: proto.Interaction{ID: "ix_1", MachineID: "box", SessionID: "s1", Kind: proto.IxPermission},
+			Resolution:  proto.Resolution{Allow: boolPtr(true)},
 		})
+		synctest.Wait()
+	})
+	if got := rt.requests(); len(got) != 0 {
+		t.Fatalf("bridge sent request despite invalid token_file: %+v", got)
 	}
 }

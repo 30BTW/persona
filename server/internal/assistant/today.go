@@ -183,7 +183,7 @@ type trustKind struct {
 }
 
 func (s *Service) trustList(ctx context.Context) ([]trustKind, error) {
-	have, err := s.trustedKindsErr(ctx)
+	have, err := s.tasks.trust.Read(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -207,31 +207,6 @@ func (s *Service) trustList(ctx context.Context) ([]trustKind, error) {
 	}
 	slices.SortFunc(out, func(a, b trustKind) int { return strings.Compare(a.Key, b.Key) })
 	return out, nil
-}
-
-// forgetTrust stops a kind from starting without asking; false when it was not remembered. A failed read is an
-// error, never an empty list written back.
-func (s *Service) forgetTrust(ctx context.Context, key string) (bool, error) {
-	st := s.store()
-	if st == nil {
-		return false, errors.New("no store")
-	}
-	s.tasks.trustMu.Lock()
-	defer s.tasks.trustMu.Unlock()
-	have, err := s.trustedKindsErr(ctx)
-	if err != nil {
-		return false, err
-	}
-	if !have[key] {
-		return false, nil
-	}
-	delete(have, key)
-	keys := make([]string, 0, len(have))
-	for k := range have {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return true, st.PutSetting(ctx, trustSetting, keys)
 }
 
 func (s *Service) todayRoutes() {
@@ -260,7 +235,7 @@ func (s *Service) todayRoutes() {
 			apierr.Write(w, http.StatusForbidden, errors.New("read-only role cannot change settings"))
 			return
 		}
-		ok, err := s.forgetTrust(r.Context(), r.URL.Query().Get("key"))
+		ok, err := s.tasks.trust.Forget(r.Context(), r.URL.Query().Get("key"))
 		if err != nil {
 			apierr.Write(w, http.StatusServiceUnavailable, err)
 			return

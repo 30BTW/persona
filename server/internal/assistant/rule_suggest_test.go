@@ -200,7 +200,7 @@ func TestPlanStartSuggestionAndAlways(t *testing.T) {
 		t.Fatal("still suggested after Always")
 	}
 	// Removing the rule where it is listed does not bring the line straight back.
-	if ok, err := s.forgetTrust(ctx, key); err != nil || !ok {
+	if ok, err := s.tasks.trust.Forget(ctx, key); err != nil || !ok {
 		t.Fatalf("forget: %v %v", ok, err)
 	}
 	s.rules.forget()

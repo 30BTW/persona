@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 )
 
 // Delivery PRs that exist only as repository links (#14049).
@@ -41,13 +42,13 @@ func (s *Service) followLinkedDeliveryPRs(ctx context.Context, now time.Time) {
 		if err != nil {
 			continue // read again after deployRecheck
 		}
-		followed := map[string]bool{normalizePRKey(t.PRURL): true}
+		followed := map[string]bool{taskapp.NormalizePRURL(t.PRURL): true}
 		for _, u := range t.PRs {
-			followed[normalizePRKey(u)] = true
+			followed[taskapp.NormalizePRURL(u)] = true
 		}
 		var add []string
 		for _, u := range delivery {
-			if k := normalizePRKey(u); k != "" && !followed[k] {
+			if k := taskapp.NormalizePRURL(u); k != "" && !followed[k] {
 				followed[k] = true
 				add = append(add, u)
 			}
@@ -99,11 +100,11 @@ func (s *Service) closedPRSuccessors(ctx context.Context, t Todo, closed string)
 		return ""
 	}
 	var merged, other []string
-	seen := map[string]bool{normalizePRKey(closed): true}
+	seen := map[string]bool{taskapp.NormalizePRURL(closed): true}
 	for _, row := range set.Repositories {
 		for _, l := range row.Links {
 			u := strings.TrimSpace(l.CanonicalURL)
-			k := normalizePRKey(u)
+			k := taskapp.NormalizePRURL(u)
 			if l.Kind != "pull_request" || k == "" || seen[k] {
 				continue
 			}

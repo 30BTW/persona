@@ -378,7 +378,7 @@ func inboxTodoHasUnmergedPR(ctx context.Context, s *Service, t Todo) bool {
 		primaryURL, primaryState = t.PRStatus.URL, t.PRStatus.State
 	}
 	observed := inboxcontext.CollectPRStateInputs(t.PRStatus != nil, primaryURL, primaryState, t.OtherPRs, func(pr stages.TodoPRStatus) (string, string) { return pr.URL, pr.State })
-	return inboxcontext.HasUnmergedPR(t.Delivery != nil && t.Delivery.WaitsForOwner(), delivery, merged, append([]string{t.PRURL}, t.PRs...), observed, normalizePRKey)
+	return inboxcontext.HasUnmergedPR(t.Delivery != nil && t.Delivery.WaitsForOwner(), delivery, merged, append([]string{t.PRURL}, t.PRs...), observed, taskapp.NormalizePRURL)
 }
 
 // richContextSnapshotLocked captures an immutable InboxItem snapshot under b.mu for first-turn AI twin enrichment.

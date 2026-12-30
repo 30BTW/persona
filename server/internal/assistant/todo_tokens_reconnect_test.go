@@ -3,8 +3,8 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -15,18 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-type todoTokenTestHub struct {
-	Hub Hub
-	bus BusHub
-}
-
-func (h *todoTokenTestHub) deviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
-	if out, local, err := h.bus.localDeviceCall(ctx, call); local {
-		return out, err
-	}
-	return h.Hub.DeviceCall(ctx, call)
-}
-
 const todoTokenMachine = "worker"
 
 func todoTokenReconnectService(t *testing.T) (*Service, *fleetDevs, []proto.Session) {
@@ -35,6 +23,7 @@ func todoTokenReconnectService(t *testing.T) (*Service, *fleetDevs, []proto.Sess
 	d.add(todoTokenMachine, "Worker").connected = time.Now()
 	h := &todoTokenTestHub{Hub: newFakeHub(), bus: BusHub{opts: BusOptions{Devices: d}}}
 	s := withKnowledge(&Service{devs: d, hub: &hubOver{Hub: h.Hub, deviceCall: h.deviceCall}, logf: testLogf(t)})
+	installTokenSyncWaiter(t, s)
 	s.todos.loaded = true
 	s.todos.todos = map[string]*Todo{"todo": {ID: "todo", Title: "Before reconnect"}}
 	s.todos.activeBySession = map[[2]string]string{{todoTokenMachine, "session"}: "todo"}
@@ -68,7 +57,7 @@ func assertTodoTokenWrites(t *testing.T, d *fleetDevs, want ...map[string]map[st
 		if err := json.Unmarshal(raw, &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.Tokens == nil || !sameTokens(got.Tokens, want[i]) {
+		if got.Tokens == nil || !maps.EqualFunc(got.Tokens, want[i], maps.Equal[map[string]string]) {
 			t.Fatalf("token write %d = %s, want %v", i+1, raw, want[i])
 		}
 	}

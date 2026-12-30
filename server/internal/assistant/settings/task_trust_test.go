@@ -1,10 +1,19 @@
 package settings
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+
+	approval "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 )
+
+// autonomyConflictForTest stands in for autonomy.ErrRollbackConflict without importing the autonomy package
+// (settings must not depend on it).
+var autonomyConflictForTest = errors.New("rollback conflict")
 
 func TestParseTrustSettingValue(t *testing.T) {
 	machine, dir, access, err := ParseTrustSettingValue(json.RawMessage(`{"machine":" retired-node ","directory":" /srv/work/app/ "}`))
@@ -209,5 +218,93 @@ func TestTrustCoversTreeSpellingsAndBreadth(t *testing.T) {
 		if got := TrustTreeDir(TrustDir(dir, homes["win"]), homes["win"]); got != want {
 			t.Errorf("win TrustTreeDir(%q) = %v, want %v", dir, got, want)
 		}
+	}
+}
+
+func seedTrust(t *testing.T, st *platformtest.MemStore, keys ...string) {
+	t.Helper()
+	if err := st.PutSetting(context.Background(), trustSettingKey, keys); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestTrustBatchRechecksAfterConcurrentRemember(t *testing.T) {
+	ctx := context.Background()
+	st := new(platformtest.MemStore)
+	seedTrust(t, st, "srv|/a|edit")
+	writer := NewTrustWriter(func() TrustStore { return st }, t.Logf)
+	initial := map[string]bool{"srv|/a|edit": true}
+	working := map[string]bool{"srv|/a|edit": true, "srv|/b|edit": true}
+
+	// A concurrent Remember lands between the batch snapshot and its commit.
+	writer.Remember(ctx, []string{"srv|/c|edit"})
+	err := writer.ApplyBatch(ctx, initial, working)
+	if !errors.Is(err, approval.ErrStale) {
+		t.Fatalf("trust batch overwrote newer key: err=%v", err)
+	}
+	got, err := writer.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got["srv|/c|edit"] {
+		t.Fatalf("trust batch overwrote newer key: remembered kind missing after stale commit: %+v", got)
+	}
+	if got["srv|/b|edit"] {
+		t.Fatalf("stale batch was applied: %+v", got)
+	}
+}
+
+func TestTrustRestoreAndProfileTrust(t *testing.T) {
+	ctx := context.Background()
+	st := new(platformtest.MemStore)
+	seedTrust(t, st, "srv|/a|edit", "srv|/b|edit")
+	writer := NewTrustWriter(func() TrustStore { return st }, t.Logf)
+
+	after := []string{"srv|/a|edit", "srv|/b|edit"}
+	before := []string{"srv|/a|edit"}
+	if err := writer.Restore(ctx, after, before, autonomyConflictForTest); err != nil {
+		t.Fatalf("Restore() = %v", err)
+	}
+	var keys []string
+	if ok, err := st.Setting(ctx, trustSettingKey, &keys); err != nil || !ok {
+		t.Fatalf("read restored trust ok=%v err=%v", ok, err)
+	}
+	if len(keys) != 1 || keys[0] != "srv|/a|edit" {
+		t.Fatalf("Restore stored %v, want %v", keys, before)
+	}
+
+	// A changed set is refused without writing; the conflict is wrapped with the audit text.
+	seedTrust(t, st, "srv|/changed|edit")
+	err := writer.Restore(ctx, after, before, autonomyConflictForTest)
+	if !errors.Is(err, autonomyConflictForTest) || !strings.Contains(err.Error(), "tasks.trust changed since audited write") {
+		t.Fatalf("Restore conflict = %v, want wrapped audit conflict", err)
+	}
+	if ok, _ := st.Setting(ctx, trustSettingKey, &keys); !ok || len(keys) != 1 || keys[0] != "srv|/changed|edit" {
+		t.Fatalf("failed Restore wrote %v", keys)
+	}
+
+	// The profile-edit path rechecks through ReadGuarded and commits the rows atomically.
+	seedTrust(t, st, after...)
+	edit := ProfileEdit{store: st, guards: map[string]int64{}, staged: map[string]any{}}
+	rows := map[string]any{ProfileKey: []byte("{}")}
+	if err := writer.RestoreProfileTrust(ctx, edit, rows, after, before, autonomyConflictForTest); err != nil {
+		t.Fatalf("RestoreProfileTrust() = %v", err)
+	}
+	var profile json.RawMessage
+	if ok, err := st.Setting(ctx, ProfileKey, &profile); err != nil || !ok {
+		t.Fatalf("profile row missing ok=%v err=%v", ok, err)
+	}
+	if ok, _ := st.Setting(ctx, trustSettingKey, &keys); !ok || len(keys) != 1 || keys[0] != "srv|/a|edit" {
+		t.Fatalf("profile batch trust row = %v, want %v", keys, before)
+	}
+
+	// A mismatch returns the sentinel unwrapped and writes nothing.
+	seedTrust(t, st, "srv|/other|edit")
+	err = writer.RestoreProfileTrust(ctx, edit, map[string]any{ProfileKey: []byte("{}")}, after, before, autonomyConflictForTest)
+	if err != autonomyConflictForTest {
+		t.Fatalf("RestoreProfileTrust conflict = %v, want the unwrapped sentinel", err)
+	}
+	if ok, _ := st.Setting(ctx, trustSettingKey, &keys); !ok || len(keys) != 1 || keys[0] != "srv|/other|edit" {
+		t.Fatalf("RestoreProfileTrust wrote after conflict: %v", keys)
 	}
 }

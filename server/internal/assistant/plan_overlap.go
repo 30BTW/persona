@@ -25,18 +25,11 @@ import (
 
 const (
 	ownerOverlapOverrideReason = "Owner confirmed separate start"
-	planOverlapCacheTTL        = 2 * time.Minute
 	planOverlapRefreshDebounce = 150 * time.Millisecond
 	// Leaves room for multiple launcher-backed dispatch similarity checks (50 s each) in one background refresh.
 	planOverlapRefreshTimeout = 2 * time.Minute
 	justLinkedAgentGrace      = 15 * time.Second
 )
-
-type planOverlapCache struct {
-	version  uint64
-	overlaps []assistantwire.PlanTaskOverlap
-	at       time.Time
-}
 
 type planStartOptions struct {
 	support             bool // reviewPlanPermissions: only whether each task starts, preparing and reserving nothing (refuseUnstartableCard)
@@ -88,65 +81,6 @@ type planOverlapMatch struct {
 	extraTodos   []wireids.TodoID
 	hardIdentity bool
 	todo         Todo
-}
-
-func (s *Service) bumpTodoOverlapVersion() uint64 {
-	s.tasks.mu.Lock()
-	s.tasks.todoVersion++
-	v := s.tasks.todoVersion
-	s.tasks.mu.Unlock()
-	return v
-}
-
-func (s *Service) currentTodoOverlapVersion() uint64 {
-	s.tasks.mu.Lock()
-	v := s.tasks.todoVersion
-	s.tasks.mu.Unlock()
-	return v
-}
-
-func (s *Service) setPlanOverlapCache(planID string, version uint64, overlaps []assistantwire.PlanTaskOverlap) bool {
-	if planID == "" {
-		return false
-	}
-	cloned := dispatchmatch.SortedOverlaps(slices.Clone(overlaps))
-	s.tasks.mu.Lock()
-	defer s.tasks.mu.Unlock()
-	prev, had := s.tasks.overlapCache[planID]
-	changed := !had || !slices.Equal(prev.overlaps, cloned)
-	if len(cloned) == 0 {
-		delete(s.tasks.overlapCache, planID)
-		return had && len(prev.overlaps) > 0
-	}
-	s.tasks.overlapCache[planID] = planOverlapCache{
-		version:  version,
-		overlaps: cloned,
-		at:       time.Now(),
-	}
-	return changed
-}
-
-func (s *Service) clearPlanOverlapCache(planID string) {
-	if planID == "" {
-		return
-	}
-	s.tasks.mu.Lock()
-	delete(s.tasks.overlapCache, planID)
-	s.tasks.mu.Unlock()
-}
-
-func (s *Service) cachedPlanOverlaps(planID string) []assistantwire.PlanTaskOverlap {
-	if planID == "" {
-		return nil
-	}
-	s.tasks.mu.Lock()
-	ver := s.tasks.todoVersion
-	entry, ok := s.tasks.overlapCache[planID]
-	s.tasks.mu.Unlock()
-	if !ok || entry.version != ver || time.Since(entry.at) > planOverlapCacheTTL {
-		return nil
-	}
-	return slices.Clone(entry.overlaps)
 }
 
 func (s *Service) planOverlapTodoURL(ctx context.Context, id string) string {
@@ -432,7 +366,7 @@ func (s *Service) planOverlaps(ctx context.Context, p *TaskPlan) []assistantwire
 			byIdx[i] = match.overlap
 		}
 	}
-	for _, cached := range s.cachedPlanOverlaps(p.ID) {
+	for _, cached := range s.tasks.overlaps.Cached(p.ID) {
 		if cached.TaskIndex < 0 || cached.TaskIndex >= len(p.Tasks) || p.Tasks[cached.TaskIndex].Skipped {
 			continue
 		}
@@ -513,7 +447,7 @@ func (s *Service) reconcileOpenPlansForTodo(ctx context.Context, todo Todo) {
 			cur := planFromRow(row)
 			s.planStateChanged(cur.ID, planOpen, cur.State)
 			if cur.State != planOpen {
-				s.clearPlanOverlapCache(cur.ID)
+				s.tasks.overlaps.Forget(cur.ID)
 			}
 			s.publishTaskPlan(ctx, cur)
 		})
@@ -533,14 +467,10 @@ func (s *Service) scheduleOpenPlanSuspectedRefresh(conversation string) {
 		return
 	}
 	baseCtx := *runCtxPtr
-	s.tasks.mu.Lock()
-	ver := s.tasks.todoVersion
-	if last, ok := s.tasks.overlapRefresh[conversation]; ok && last == ver {
-		s.tasks.mu.Unlock()
+	ver, ok := s.tasks.overlaps.ClaimRefresh(conversation)
+	if !ok {
 		return
 	}
-	s.tasks.overlapRefresh[conversation] = ver
-	s.tasks.mu.Unlock()
 
 	go func() {
 		timer := time.NewTimer(planOverlapRefreshDebounce)
@@ -566,7 +496,7 @@ func (s *Service) refreshOpenPlanSuspectedOverlaps(ctx context.Context, conversa
 		if p == nil || p.State != planOpen || p.directWorkerPlan() || len(p.Tasks) == 0 {
 			continue
 		}
-		if ctx.Err() != nil || s.currentTodoOverlapVersion() != version {
+		if ctx.Err() != nil || s.tasks.overlaps.Basis() != version {
 			return
 		}
 		skip := make(map[int]bool, len(p.Tasks))
@@ -594,7 +524,7 @@ func (s *Service) refreshOpenPlanSuspectedOverlaps(ctx context.Context, conversa
 			}
 		}
 		for i, t := range p.Tasks {
-			if s.currentTodoOverlapVersion() != version {
+			if s.tasks.overlaps.Basis() != version {
 				return
 			}
 			if ctx.Err() != nil {
@@ -621,10 +551,10 @@ func (s *Service) refreshOpenPlanSuspectedOverlaps(ctx context.Context, conversa
 				}
 			}
 		}
-		if s.currentTodoOverlapVersion() != version {
+		if s.tasks.overlaps.Basis() != version {
 			return
 		}
-		if s.setPlanOverlapCache(p.ID, version, suspected) {
+		if s.tasks.overlaps.Publish(p.ID, version, suspected) {
 			s.publishTaskPlan(ctx, p)
 		}
 	}
@@ -730,7 +660,7 @@ func (s *Service) resolvePlanStartOverlaps(ctx context.Context, p *TaskPlan, fro
 	}
 	candidates := s.overlapCandidateTodos(ctx)
 	cachedByIdx := map[int]assistantwire.PlanTaskOverlap{}
-	for _, ov := range s.cachedPlanOverlaps(p.ID) {
+	for _, ov := range s.tasks.overlaps.Cached(p.ID) {
 		cachedByIdx[ov.TaskIndex] = ov
 	}
 
@@ -841,7 +771,7 @@ func (s *Service) resolvePlanStartOverlaps(ctx context.Context, p *TaskPlan, fro
 	}
 
 	if len(blocking) > 0 {
-		s.setPlanOverlapCache(p.ID, s.currentTodoOverlapVersion(), s.planConflictsToOverlaps(ctx, blocking))
+		s.tasks.overlaps.Publish(p.ID, s.tasks.overlaps.Basis(), s.planConflictsToOverlaps(ctx, blocking))
 		if opts.permissions == nil && autoCoveredAny && from == planOpen && !p.directWorkerPlan() {
 			if moved, moveErr := s.movePlanCAS(ctx, p, from, prevUpdated); moveErr == nil && moved {
 				s.publishTaskPlan(ctx, p)
@@ -869,7 +799,7 @@ func (s *Service) resolvePlanStartOverlaps(ctx context.Context, p *TaskPlan, fro
 			}
 			return false, nil, errPlanNotOpen
 		}
-		s.clearPlanOverlapCache(p.ID)
+		s.tasks.overlaps.Forget(p.ID)
 		s.publishTaskPlan(ctx, p)
 		return true, p, nil
 	}
@@ -954,7 +884,7 @@ func (s *Service) resolveLegacyWorkerPlan(ctx context.Context, p *TaskPlan) (*Ta
 	if moved, err := s.movePlanVersion(ctx, p, planOpen, &previous); err != nil || !moved {
 		return nil, planproposal.ErrWorkerRejected
 	}
-	s.clearPlanOverlapCache(p.ID)
+	s.tasks.overlaps.Forget(p.ID)
 	s.publishTaskPlan(ctx, p)
 	return p, nil
 }

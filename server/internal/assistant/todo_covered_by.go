@@ -25,11 +25,7 @@ import (
 const (
 	// parkCoveredBy is the waiting_on value for a parked task whose wait is the covering task's terminal state.
 	parkCoveredBy = "covered_by"
-
-	coveredByWakesKey = "assistant.covered_by_wakes"
 )
-
-type coveredByWakeMarker = db.CoveredByWakeMarker
 
 // validateCoveredByTarget checks a task_review covered_by_todo_id argument against current state. The target must
 // exist, differ from the source and be open (not done, cancelled or start-failed). A live Agent is expected in the
@@ -148,7 +144,7 @@ func (s *Service) evaluateCoveredByForTarget(ctx context.Context, targetID strin
 	}
 	for _, src := range sources {
 		markerKey := watchstall.TerminalMarkerKey(targetID, generation, src.ID)
-		recorded, err := s.coveredByWakeRecorded(ctx, src.ID, markerKey)
+		recorded, err := s.todos.markers.CoveredRecorded(ctx, markerKey)
 		if err != nil {
 			s.logf("covered_by: load wake marker for %s: %v", src.ID, err)
 			continue
@@ -163,7 +159,7 @@ func (s *Service) evaluateCoveredByForTarget(ctx context.Context, targetID strin
 			s.logf("covered_by: queue look-back for source %s: %v", src.ID, err)
 			continue
 		}
-		_ = s.recordCoveredByWake(ctx, src.ID, coveredByWakeMarker{Key: markerKey, Target: targetID, At: time.Now().UTC()})
+		_ = s.todos.markers.RememberCovered(ctx, db.CoveredByWakeMarker{Key: markerKey, Target: targetID, At: time.Now().UTC()})
 	}
 }
 
@@ -200,7 +196,7 @@ func (s *Service) evaluateCoveredByHealthForTarget(ctx context.Context, targetID
 	}
 	plans := watchstall.PlansForSources(targetID, staleTodoBaseline(target), parkAt, now, parked, false, ids,
 		func(key string) bool {
-			recorded, err := s.coveredByWakeRecorded(ctx, "", key)
+			recorded, err := s.todos.markers.CoveredRecorded(ctx, key)
 			if err != nil {
 				s.logf("covered_by: load health marker %s: %v", key, err)
 				return true
@@ -218,63 +214,13 @@ func (s *Service) evaluateCoveredByHealthForTarget(ctx context.Context, targetID
 			s.logf("covered_by: queue health revisit for source %s: %v", src.ID, err)
 			continue
 		}
-		_ = s.recordCoveredByWake(ctx, src.ID, coveredByWakeMarker{Key: p.Key(), Target: targetID, At: now})
+		_ = s.todos.markers.RememberCovered(ctx, db.CoveredByWakeMarker{Key: p.Key(), Target: targetID, At: now})
 	}
 }
 
 func (s *Service) coveredByLookbackRecipient(ctx context.Context, src Todo) string {
 	cfg := s.settings(ctx)
 	return watchstall.Recipient(supervisorOf(src), src.Origin, cfg.BackgroundSupervisor, cfg.Main, s.isLeaderRef(supervisorOf(src)))
-}
-
-// ---- durable idempotency markers (same KV pattern as parent closeout) ----
-
-func (s *Service) loadCoveredByWakesLocked(ctx context.Context) (map[string]coveredByWakeMarker, error) {
-	b := &s.todos
-	if b.coveredByWakes == nil {
-		b.coveredByWakes = map[string]coveredByWakeMarker{}
-	}
-	if b.coveredByWakesLoaded {
-		return b.coveredByWakes, nil
-	}
-	if st := s.store(); st != nil {
-		var loaded map[string]coveredByWakeMarker
-		if _, err := st.Setting(ctx, coveredByWakesKey, &loaded); err != nil {
-			return nil, err
-		}
-		if loaded != nil {
-			b.coveredByWakes = loaded
-		}
-	}
-	b.coveredByWakesLoaded = true
-	return b.coveredByWakes, nil
-}
-
-func (s *Service) coveredByWakeRecorded(ctx context.Context, _ string, key string) (bool, error) {
-	b := &s.todos
-	b.coveredByMu.Lock()
-	defer b.coveredByMu.Unlock()
-	m, err := s.loadCoveredByWakesLocked(ctx)
-	if err != nil {
-		return false, err
-	}
-	_, ok := m[key]
-	return ok, nil
-}
-
-func (s *Service) recordCoveredByWake(ctx context.Context, sourceID string, marker coveredByWakeMarker) error {
-	b := &s.todos
-	b.coveredByMu.Lock()
-	defer b.coveredByMu.Unlock()
-	m, err := s.loadCoveredByWakesLocked(ctx)
-	if err != nil {
-		return err
-	}
-	m[marker.Key] = marker
-	if st := s.store(); st != nil {
-		return st.PutSetting(ctx, coveredByWakesKey, m)
-	}
-	return nil
 }
 
 // sweepCoveredByLookbacks recovers look-back wakes lost before delivery on startup/sweeps.

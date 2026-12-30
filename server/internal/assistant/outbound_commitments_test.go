@@ -278,7 +278,7 @@ func TestOutboundPromiseOriginalSourceIsNotTheWorkTopic(t *testing.T) {
 	s.todos.mu.Lock()
 	s.todos.todos[task.ID].Thread = &TodoThread{Channel: channel.Feishu, ChatID: "oc_work", ThreadID: "omt_work"}
 	s.todos.mu.Unlock()
-	var src TodoSource
+	var src db.TodoSource
 	mustDo(t, json.Unmarshal([]byte(`{"channel":"feishu","chat_id":"oc_original","thread_id":"omt_original","message_id":"om_original","report_text":"I'll share the results later."}`), &src))
 	f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	mustDo(t, s.sendSourceReport(ctx, src, task.ID))

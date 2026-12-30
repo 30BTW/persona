@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -1543,7 +1544,7 @@ func TestAnInboxItemIsAboutItsOwnPR(t *testing.T) {
 			t.Errorf("the comment %s was not the business of the task delivering %s", item, stage)
 		}
 	}
-	if normalizePRKey("https://review.example.com/c/12/?tab=1#c3") != normalizePRKey("https://review.example.com/c/12") {
+	if taskapp.NormalizePRURL("https://review.example.com/c/12/?tab=1#c3") != taskapp.NormalizePRURL("https://review.example.com/c/12") {
 		t.Errorf("a query or anchor changed which review a link names")
 	}
 	waitOnPR(s, ids["waiter"], pr(63), now.Add(-time.Minute))

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -72,11 +73,11 @@ func (m *memTopologyStore) ImportTodoRepositoryLinkDetails(_ context.Context, to
 	defer m.repoMu.Unlock()
 	existing := make(map[string]bool)
 	for _, l := range m.links[todoID] {
-		existing[normalizePRKey(l.CanonicalURL)] = true
+		existing[taskapp.NormalizePRURL(l.CanonicalURL)] = true
 	}
 	changed := false
 	for _, item := range in {
-		key := normalizePRKey(item.URL)
+		key := taskapp.NormalizePRURL(item.URL)
 		if key == "" || existing[key] {
 			continue
 		}

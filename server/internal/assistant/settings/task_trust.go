@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -8,7 +9,9 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"sync"
 
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -562,4 +565,213 @@ func trustDirWithin(want, got string) bool {
 		return len(want) > len(prefix) && strings.EqualFold(want[:len(prefix)], prefix)
 	}
 	return strings.HasPrefix(want, got+"/")
+}
+
+// TrustStore is the minimal settings surface TrustWriter reads and writes.
+type TrustStore interface {
+	Setting(ctx context.Context, key string, dst any) (bool, error)
+	PutSetting(ctx context.Context, key string, value any) error
+}
+
+// TrustWriter is the single owner of the tasks.trust setting: its mutex serializes all read-modify-write and
+// rollback paths, and the stored key list is only touched through its methods.
+type TrustWriter struct {
+	mu    sync.Mutex
+	store func() TrustStore
+	logf  func(string, ...any)
+}
+
+// NewTrustWriter binds the writer to the manager's dynamic store and logger.
+func NewTrustWriter(store func() TrustStore, logf func(string, ...any)) TrustWriter {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	return TrustWriter{store: store, logf: logf}
+}
+
+// Read loads the trusted kinds; a missing or nil store yields an empty map. Every call returns a fresh map.
+func (t *TrustWriter) Read(ctx context.Context) (map[string]bool, error) {
+	return trustRead(ctx, t.storeValue())
+}
+
+func (t *TrustWriter) storeValue() TrustStore {
+	if t.store == nil {
+		return nil
+	}
+	return t.store()
+}
+
+func trustRead(ctx context.Context, st TrustStore) (map[string]bool, error) {
+	out := map[string]bool{}
+	if st == nil {
+		return out, nil
+	}
+	var keys []string
+	ok, err := st.Setting(ctx, trustSettingKey, &keys)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		for _, k := range keys {
+			out[k] = true
+		}
+	}
+	return out, nil
+}
+
+func writeTrust(ctx context.Context, st TrustStore, have map[string]bool) error {
+	keys := make([]string, 0, len(have))
+	for k := range have {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return st.PutSetting(ctx, trustSettingKey, keys)
+}
+
+// Apply merges one validated add/remove step under the trust lock, re-reading the stored set first.
+func (t *TrustWriter) Apply(ctx context.Context, step TrustStep) error {
+	st := t.storeValue()
+	if st == nil {
+		return errors.New("no store")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	have, err := trustRead(ctx, st)
+	if err != nil {
+		return err
+	}
+	if step.Action() == "add" {
+		have[step.AddedKey()] = true
+	} else {
+		for _, k := range step.RemovedKeys() {
+			delete(have, k)
+		}
+	}
+	return writeTrust(ctx, st, have)
+}
+
+// ApplyBatch re-reads the set under the trust lock and refuses to overwrite a newer set unless it still equals
+// the initial snapshot, then replaces it with the validated working set.
+func (t *TrustWriter) ApplyBatch(ctx context.Context, initial, working map[string]bool) error {
+	st := t.storeValue()
+	if st == nil {
+		return errors.New("no store")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	have, err := trustRead(ctx, st)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(have, initial) {
+		return approvalops.ErrStale
+	}
+	clear(have)
+	maps.Copy(have, working)
+	return writeTrust(ctx, st, have)
+}
+
+// Remember merges newKeys into the stored set. A nil store or a failed read is logged and changes nothing.
+func (t *TrustWriter) Remember(ctx context.Context, newKeys []string) {
+	st := t.storeValue()
+	if st == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	have, err := trustRead(ctx, st)
+	if err != nil {
+		t.logf("tasks: trust: not remembering %d tasks' kinds: read: %v", len(newKeys), err)
+		return
+	}
+	for _, k := range newKeys {
+		have[k] = true
+	}
+	if err := writeTrust(ctx, st, have); err != nil {
+		t.logf("tasks: trust: %v", err)
+	}
+}
+
+// Forget removes one key. It reports false when the key was absent; a read failure is an error and never
+// overwrites the list. A failed write still reports the key as forgotten.
+func (t *TrustWriter) Forget(ctx context.Context, key string) (bool, error) {
+	st := t.storeValue()
+	if st == nil {
+		return false, errors.New("no store")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	have, err := trustRead(ctx, st)
+	if err != nil {
+		return false, err
+	}
+	if !have[key] {
+		return false, nil
+	}
+	delete(have, key)
+	return true, writeTrust(ctx, st, have)
+}
+
+// CommitSettingsBatch serializes a settings batch against trust when its values touch tasks.trust. The caller's
+// commit callback then takes the domain locks it needs, performs the write and invalidates its caches; the trust
+// lock is held until that callback returns.
+func (t *TrustWriter) CommitSettingsBatch(values map[string]any, commitDirections func() error) error {
+	if values[trustSettingKey] != nil {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+	}
+	return commitDirections()
+}
+
+// CheckTrustAfter reports whether the live set still equals the audited after set; the conflict error is wrapped
+// with the same text the rollback path has always produced.
+func CheckTrustAfter(have map[string]bool, expectedAfter []string, conflict error) error {
+	keys := make([]string, 0, len(have))
+	for k := range have {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	if !slices.Equal(keys, expectedAfter) {
+		return fmt.Errorf("%w: tasks.trust changed since audited write", conflict)
+	}
+	return nil
+}
+
+// Restore re-reads the set under the trust lock, verifies it equals after, and writes before as the rollback set.
+func (t *TrustWriter) Restore(ctx context.Context, after, before []string, conflict error) error {
+	st := t.storeValue()
+	if st == nil {
+		return errors.New("no store")
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	have, err := trustRead(ctx, st)
+	if err != nil {
+		return err
+	}
+	if err := CheckTrustAfter(have, after, conflict); err != nil {
+		return err
+	}
+	clear(have)
+	for _, k := range before {
+		have[k] = true
+	}
+	return writeTrust(ctx, st, have)
+}
+
+// RestoreProfileTrust re-checks the guarded tasks.trust row after the profile stage and, on match, appends the
+// restore set to rows and commits the whole profile edit. A mismatch returns conflict unwrapped; no write happens.
+func (t *TrustWriter) RestoreProfileTrust(ctx context.Context, write ProfileEdit, rows map[string]any, after, before []string, conflict error) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var current []string
+	if err := write.ReadGuarded(ctx, trustSettingKey, &current); err != nil {
+		return err
+	}
+	slices.Sort(current)
+	if !slices.Equal(slices.Compact(current), after) {
+		return conflict
+	}
+	rows[trustSettingKey] = append([]string{}, before...)
+	return write.Put(ctx, rows)
 }

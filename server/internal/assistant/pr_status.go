@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/inboxlink"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 )
 
@@ -160,7 +161,7 @@ func polledPRsExcept(t Todo, excluded map[string]bool) []string {
 // Criterion-only reference PRs are updated by Inbox events, outside this delivery sample.
 func observedPRsExcept(t Todo, excluded map[string]bool, round uint64) []string {
 	var out []string
-	if t.PRURL != "" && !excluded[normalizePRKey(t.PRURL)] {
+	if t.PRURL != "" && !excluded[taskapp.NormalizePRURL(t.PRURL)] {
 		out = append(out, t.PRURL)
 	}
 	known := map[string]stages.TodoPRStatus{}
@@ -168,7 +169,7 @@ func observedPRsExcept(t Todo, excluded map[string]bool, round uint64) []string 
 		known[f.URL] = f
 	}
 	earlier := prfacts.PollHistory(t.PRs, prsPolled, round, func(u string) bool {
-		if u == t.PRURL || excluded[normalizePRKey(u)] || !ciPRURL.MatchString(u) && !otherReviewCandidate(u) {
+		if u == t.PRURL || excluded[taskapp.NormalizePRURL(u)] || !ciPRURL.MatchString(u) && !otherReviewCandidate(u) {
 			return false
 		}
 		if f, ok := known[u]; ok && (f.State == "merged" || f.State == "closed") {
@@ -181,7 +182,7 @@ func observedPRsExcept(t Todo, excluded map[string]bool, round uint64) []string 
 	if r := todoParking(t); r != nil && r.Evidence != nil {
 		for i := len(t.PRs) - 1; i >= 0; i-- {
 			u := t.PRs[i]
-			if excluded[normalizePRKey(u)] || slices.Contains(out, u) || !parkWaitsOnPR(r, u) {
+			if excluded[taskapp.NormalizePRURL(u)] || slices.Contains(out, u) || !parkWaitsOnPR(r, u) {
 				continue
 			}
 			if f, ok := known[u]; !ok || f.State != "merged" && f.State != "closed" || f.CheckedAt.Before(r.At) {
@@ -311,7 +312,7 @@ func (s *Service) sweepPRStatuses(ctx context.Context, now time.Time) {
 				status, err = otherPRStatus(prCtx, other, url)
 			} else {
 				number, _ := strconv.Atoi(m[2])
-				if canReadFeedback && url == t.PRURL && !excluded[normalizePRKey(url)] && s.prEventsRouteToAgentOn(ctx) {
+				if canReadFeedback && url == t.PRURL && !excluded[taskapp.NormalizePRURL(url)] && s.prEventsRouteToAgentOn(ctx) {
 					status, err = g.readPRStatus(ctx, m[1], number, &feedback)
 				} else {
 					status, err = f.PRStatus(ctx, m[1], number)
@@ -384,7 +385,7 @@ func (s *Service) finalPRLook(ctx context.Context, f prStatusForge, github bool,
 	}
 	for _, u := range append([]string{t.PRURL}, t.PRs...) {
 		if old := prFacts(t, u); old != nil && (old.State == "merged" || old.State == "closed" || !old.CheckedAt.Before(*t.DoneAt)) {
-			skip[normalizePRKey(u)] = true
+			skip[taskapp.NormalizePRURL(u)] = true
 		}
 	}
 	prCtx := s.withTaskRepoMachine(ctx, t.ID)
@@ -440,7 +441,7 @@ func (s *Service) finalPRLook(ctx context.Context, f prStatusForge, github bool,
 
 // keepClosedTodoPRFacts persists only observed PR facts for closed task t without claims, signals, or state changes.
 func (s *Service) keepClosedTodoPRFacts(ctx context.Context, t Todo, status stages.TodoPRStatus) error {
-	if excluded, err := s.stagePRExclusions(ctx, t.ID); err != nil || excluded[normalizePRKey(status.URL)] {
+	if excluded, err := s.stagePRExclusions(ctx, t.ID); err != nil || excluded[taskapp.NormalizePRURL(status.URL)] {
 		return nil
 	}
 	return s.stages().ObserveClosed(ctx, t.ID, status, func(st stages.TodoStage) {
@@ -465,7 +466,7 @@ func (s *Service) stagePRDelivers(ctx context.Context, id, url string) bool {
 }
 func (s *Service) stageDelivery(ctx context.Context, id, url string) (bool, error) {
 	excluded, err := s.stagePRExclusions(ctx, id)
-	return err == nil && !excluded[normalizePRKey(url)] && s.stages().Follows(id, url), err
+	return err == nil && !excluded[taskapp.NormalizePRURL(url)] && s.stages().Follows(id, url), err
 }
 
 func prConflictSignal(todoID, url, head string) superviseSignal {
@@ -613,7 +614,7 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 	}
 	isExternalParkPR := externalParkPRURL(held) != "" && externalParkPRURL(held) == triageNormalizePRURL(status.URL)
 	bound, err := s.todoRepositoryBindings(ctx, t.ID)
-	excluded := repository.ExcludedPRKeys(bound, nil, normalizePRKey)
+	excluded := repository.ExcludedPRKeys(bound, nil, taskapp.NormalizePRURL)
 	if err == nil {
 		excluded, err = s.prExclusions(ctx, t.ID, bound)
 	}
@@ -622,7 +623,7 @@ func (s *Service) applyPRStatusClaim(ctx context.Context, claim prStatusClaim) e
 	}
 	if !claim.ExternalOnly {
 		f := prFacts(t, status.URL)
-		if f == nil || !f.SameRuntimeFacts(status) || !f.FailureEpisodeAt.Equal(status.FailureEpisodeAt) || !s.stages().Follows(t.ID, status.URL) || excluded[normalizePRKey(status.URL)] {
+		if f == nil || !f.SameRuntimeFacts(status) || !f.FailureEpisodeAt.Equal(status.FailureEpisodeAt) || !s.stages().Follows(t.ID, status.URL) || excluded[taskapp.NormalizePRURL(status.URL)] {
 			if terminal {
 				return reconcileTerminalBlockers()
 			}
@@ -829,7 +830,7 @@ func parkPRsResolved(t Todo, r *TaskReview, observed string, excluded map[string
 	// becomes terminal. Delivery acceptance checks the rest of the task separately.
 	if r.Automatic != nil && r.WaitingOn == parkExternalEvent && r.Evidence != nil &&
 		r.Evidence.Kind == parkExternalEvent && r.Evidence.PREvent == "" && githubParkPRURL(r.Evidence.URL) != "" {
-		return !excluded[normalizePRKey(observed)] && parkWaitsOnPR(r, observed)
+		return !excluded[taskapp.NormalizePRURL(observed)] && parkWaitsOnPR(r, observed)
 	}
 	for _, u := range polledPRsExcept(t, excluded) {
 		if f := prFacts(t, u); f == nil || f.State != "merged" && f.State != "closed" {
@@ -838,7 +839,7 @@ func parkPRsResolved(t Todo, r *TaskReview, observed string, excluded map[string
 	}
 	var terminal []string
 	for _, u := range append([]string{t.PRURL}, t.PRs...) {
-		if excluded[normalizePRKey(u)] {
+		if excluded[taskapp.NormalizePRURL(u)] {
 			continue
 		}
 		// An old terminal receipt is not evidence that this wait's source has stayed resolved.
@@ -895,8 +896,8 @@ func (s *Service) stalePRWake(ctx context.Context, it *record.InboxItem) bool {
 	if it.Connector == nil || it.Kind != "review_conflict" && it.Kind != inboxcontext.DeploymentSkipKind {
 		return false
 	}
-	url := normalizePRKey(it.Connector.URL)
-	matches := func(p stages.TodoPRStatus) bool { return normalizePRKey(p.URL) == url }
+	url := taskapp.NormalizePRURL(it.Connector.URL)
+	matches := func(p stages.TodoPRStatus) bool { return taskapp.NormalizePRURL(p.URL) == url }
 	tasks, err := s.todos.read(records.WithHeaderOnly(records.ForLiveWork(ctx)), nil, func(t *Todo) bool {
 		return t.PRStatus != nil && matches(*t.PRStatus) || slices.ContainsFunc(t.OtherPRs, matches)
 	})

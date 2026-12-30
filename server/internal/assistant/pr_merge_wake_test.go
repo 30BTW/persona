@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/wakemarks"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 )
 
@@ -19,7 +21,6 @@ func TestPRMergedWakeUnparkedOpenTaskTransition(t *testing.T) {
 	s, f, task := newPRConflictTask(t, st)
 	ctx := context.Background()
 	now := time.Now()
-
 	// Observe open first, then transition to merged.
 	forge := &statusForge{status: stages.TodoPRStatus{State: "open", HeadOID: "head-a", Checks: "success"}}
 	s.deploy.forge = forge
@@ -293,18 +294,30 @@ func TestPRMergedWakeIdempotentAcrossSweepsAndRestart(t *testing.T) {
 		t.Fatalf("restarted service re-emitted duplicate pr_merged wake: %q", f2.notices())
 	}
 
-	// Closing the task allows prunePRMergeWakes to clean up the stored marker.
-	legacy := prMergeWakeMarkerKey(task.ID, prURL)
-	mustDo(t, st.PutSetting(ctx, prMergeWakesKey, map[string]prMergeWakeMarker{legacy: {TodoID: task.ID, PRURL: prURL, State: "merged", At: now}}))
-	s2.todos.prMergeWakeMu.Lock()
-	s2.todos.prMergeWakesLoaded = false
-	s2.todos.prMergeWakeMu.Unlock()
+	// Closing the task allows the marker owner to clean up the stored marker on a freshly assembled service.
+	legacy := wakemarks.MergeKey(task.ID, prURL, "")
+	markerRaw, err := json.Marshal(map[string]any{"todo_id": task.ID, "pr_url": prURL, "state": "merged", "at": now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSetting(ctx, wakemarks.MergeWakesKey, map[string]json.RawMessage{legacy: markerRaw}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s2.editTodo(ctx, task.ID, dbTodoDoneEdit(true)); err != nil {
 		t.Fatal(err)
 	}
-	s2.prunePRMergeWakes(ctx)
-	var markers map[string]prMergeWakeMarker
-	if _, err := st.Setting(ctx, prMergeWakesKey, &markers); err != nil {
+	closed := todoNow(s2, task.ID)
+	if closed.DoneAt == nil {
+		t.Fatalf("task %s was not closed before the restart snapshot", task.ID)
+	}
+	s3, _ := newTodoReadyService(t, st)
+	s3.todos.mu.Lock()
+	s3.todos.loaded = true
+	s3.todos.todos = map[string]*Todo{task.ID: &closed}
+	s3.todos.mu.Unlock()
+	s3.todos.markers.PruneMerged(ctx, s3.todos.closedWakeIDs)
+	var markers map[string]json.RawMessage
+	if _, err := st.Setting(ctx, wakemarks.MergeWakesKey, &markers); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := markers[legacy]; ok {

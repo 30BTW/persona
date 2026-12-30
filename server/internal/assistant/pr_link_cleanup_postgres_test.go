@@ -54,7 +54,7 @@ func TestPRLifecycleDemotionReopensSatisfiedDependentPostgres(t *testing.T) {
 	if err != nil || len(rows) != 1 || rows[0].State != db.TodoBlockerStateActive || rows[0].EdgeEpoch != 2 || rows[0].ResolvedAt != nil || rows[0].ObservedAt != nil || rows[0].WakePending {
 		t.Fatalf("reopened blocker = %+v, %v; want active epoch 2", rows, err)
 	}
-	if recorded, err := s.todoReadyWakeRecorded(ctx, dep.ID, todoReadyKey(dep)); err != nil || recorded {
+	if recorded, err := s.todos.markers.ReadyRecorded(ctx, dep.ID, todoReadyKey(dep)); err != nil || recorded {
 		t.Fatalf("old wake marker survived SQL reopen: %v, %v", recorded, err)
 	}
 	if prereqs, ready, err := s.checkTodoAfterReady(ctx, dep); err != nil || ready {

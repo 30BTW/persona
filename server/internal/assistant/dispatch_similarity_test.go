@@ -146,14 +146,14 @@ func TestSimilarDispatchUsesLauncherBudgetAndLogsFailureReason(t *testing.T) {
 	}
 	bgCtx, cancelBG := context.WithCancel(ctx)
 	devs.onRun = cancelBG
-	s.refreshOpenPlanSuspectedOverlaps(bgCtx, "conv1", s.currentTodoOverlapVersion())
-	if cached := s.cachedPlanOverlaps("plan-bg"); len(cached) != 1 || cached[0].TaskIndex != 0 || string(cached[0].TodoID) != existing.ID {
+	s.refreshOpenPlanSuspectedOverlaps(bgCtx, "conv1", s.tasks.overlaps.Basis())
+	if cached := s.tasks.overlaps.Cached("plan-bg"); len(cached) != 1 || cached[0].TaskIndex != 0 || string(cached[0].TodoID) != existing.ID {
 		t.Fatalf("background refresh partial cache after timeout = %+v, want task 0 -> %s", cached, existing.ID)
 	}
-	s.clearPlanOverlapCache("plan-bg")
-	devs.onRun = func() { s.bumpTodoOverlapVersion() }
-	s.refreshOpenPlanSuspectedOverlaps(ctx, "conv1", s.currentTodoOverlapVersion())
-	if len(s.tasks.overlapCache) != 0 {
+	s.tasks.overlaps.Forget("plan-bg")
+	devs.onRun = func() { s.tasks.overlaps.TodoChanged() }
+	s.refreshOpenPlanSuspectedOverlaps(ctx, "conv1", s.tasks.overlaps.Basis())
+	if s.tasks.overlaps.Publish("plan-bg", s.tasks.overlaps.Basis(), nil) {
 		t.Fatal("background refresh wrote stale cache after todo version changed")
 	}
 	devs.viaMu.Lock()

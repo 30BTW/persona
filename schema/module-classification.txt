@@ -628,6 +628,7 @@ go server/internal/assistant/task/background/backgroundtest core
 go server/internal/assistant/task/background/internal/door core
 go server/internal/assistant/task/briefs core
 go server/internal/assistant/task/briefs/briefstest core
+go server/internal/assistant/task/decisionbridge core
 go server/internal/assistant/task/events core
 go server/internal/assistant/task/events/eventsadapt core
 go server/internal/assistant/task/gates core
@@ -651,6 +652,7 @@ go server/internal/assistant/task/rounds core
 go server/internal/assistant/task/rounds/integration core
 # The Task Kernel HTTP catalog includes reads and commands on the shared ledger.
 go server/internal/assistant/task/routes core
+go server/internal/assistant/task/sourcereport core
 go server/internal/assistant/task/stages core
 go server/internal/assistant/task/supervision core
 go server/internal/assistant/task/supervisionpolicy core
@@ -658,6 +660,8 @@ go server/internal/assistant/task/taskapp core
 go server/internal/assistant/task/taskapp/integration core
 go server/internal/assistant/task/taskapp/roundbind core
 go server/internal/assistant/task/taskfiles core
+go server/internal/assistant/task/tokens core
+go server/internal/assistant/task/wakemarks core
 go server/internal/assistant/task/workspace core
 go server/internal/assistant/task/workspace/boardtest core
 go server/internal/assistant/threadguard core

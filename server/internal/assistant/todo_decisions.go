@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
+	"github.com/nwverse/persona/server/internal/assistant/task/decisionbridge"
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -95,7 +96,7 @@ func (s *Service) todoDecisionRoutes() {
 			return s.saveTodoDecision(ctx, store.(todoStore), row)
 		},
 		func(ctx context.Context, row db.TodoDecisionRow) {
-			s.bridgeTodoDecision(ctx, bridgeEventTodoDecisionCreated, row)
+			s.dbridge.Decision(ctx, decisionbridge.Created, row)
 			s.todoDecisionEvent(row)
 			s.decisionsChanged(ctx, row.TodoID, row.CreatedAt)
 		},
@@ -132,7 +133,7 @@ func (s *Service) todoDecisionRoutes() {
 		s.decisionsChanged(r.Context(), id, updatedAt)
 		// PATCH updates an existing row via SetTodoDecisionSupersedes, so decisionInserted does not run.
 		if row != nil {
-			s.bridgeTodoDecision(r.Context(), bridgeEventTodoDecisionUpdated, *row)
+			s.dbridge.Decision(r.Context(), decisionbridge.Updated, *row)
 		}
 		apierr.WriteJSON(w, map[string]any{"decision": row})
 	})

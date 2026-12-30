@@ -836,7 +836,7 @@ func TestAutopullTodoFilterNegativeCases(t *testing.T) {
 			{ID: "t_resp", Title: "Owned by partner", DirectionID: "lead1", Responsible: &TodoResponsible{Kind: db.ResponsiblePerson, Name: "Alex"}, CreatedAt: base},
 			{ID: "t_human", Title: "Draft executive memo", DirectionID: "lead1", Audience: db.AudienceHuman, CreatedAt: base},
 			{ID: "t_thread", Title: "Thread bound item", DirectionID: "lead1", Thread: &TodoThread{ChatID: "chat_1"}, CreatedAt: base},
-			{ID: "t_source", Title: "External source chat task", DirectionID: "lead1", Source: &TodoSource{ChatID: "chat_2"}, CreatedAt: base},
+			{ID: "t_source", Title: "External source chat task", DirectionID: "lead1", Source: &db.TodoSource{ChatID: "chat_2"}, CreatedAt: base},
 			{ID: "t_inbox", Title: "Inbox follow-up", DirectionID: "lead1", InboxItem: "inbox_1", CreatedAt: base},
 		}, nil},
 		{"spending_waiting_or_p0_text", []*Todo{

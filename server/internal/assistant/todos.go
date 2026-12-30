@@ -30,8 +30,11 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
+	"github.com/nwverse/persona/server/internal/assistant/task/sourcereport"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	"github.com/nwverse/persona/server/internal/assistant/task/tokens"
+	"github.com/nwverse/persona/server/internal/assistant/task/wakemarks"
 	"github.com/nwverse/persona/server/internal/assistant/todo/duegroups"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projecttodo"
@@ -177,7 +180,7 @@ type Todo struct {
 	Thread *TodoThread `json:"thread,omitempty"`
 	// Source: where the todo was asked for when that is another chat (#6146, todo_source.go): the outcome is told
 	// there once; nil for any other todo.
-	Source *TodoSource `json:"source,omitempty"`
+	Source *db.TodoSource `json:"source,omitempty"`
 	// Responsible: an external responsible party that is not a Persona-started agent (#12712, todo_responsible.go):
 	// a long-running session or a person; nil while none is set.
 	Responsible *TodoResponsible `json:"responsible,omitempty"`
@@ -349,51 +352,26 @@ type todoBook struct {
 	spacesByKey      map[string]string           // "<machine_id>/<space>" -> todo_id
 	botmux           map[string]botmuxSeen       // by machine: its botmux sessions' chats and dispatches (todo_sessions.go)
 
-	tokensMu sync.Mutex
-	tokens   map[string]*tokenSync // by machine (todo_sessions.go)
-	linked   map[[2]string]string  // the links the marks were last synced for: todo id and title, by agent
+	tokens tokens.Sync // per-machine token session sync (task/tokens)
 
 	titling      sync.WaitGroup            // the model naming tasks' todos (todo_titles.go)
 	taskFiles    taskFileBook              // files handed over by each task (task_files.go)
 	deliverables taskapp.DeliverableFlight // coalesces concurrent deliverable transcript reads by task snapshot
 
-	// reporting are the todos whose report back to their source is waiting for the outcome (todo_source.go).
-	reportMu  sync.Mutex
-	reporting map[string]time.Time
-	// reportWaits are the longest answer waits found for todos still waiting (todo_source_answer.go).
-	reportWaits         map[string]time.Duration
 	confirmedPlacements placementrank.ConfirmedCache
-	runMu               sync.Mutex // one report step at a time (sourceReportNow)
+	// reports owns source-report timers, wait floors and the serialized run gate (task/sourcereport).
+	reports sourcereport.Reports
 
-	// importing is held across a batch of imported reminders, and imports are their links when there is no store
-	// (todo_imports.go).
-	importing sync.Mutex
-	imports   map[[2]string]db.TodoImport
+	// imports serializes reminder import batches and owns their links (task/lifecycle.Importer).
+	imports lifecycle.Importer
 
 	// remindWake wakes remindLoop when the todos change (todo_plan.go).
 	remindOnce  sync.Once
 	remindWake  chan struct{}
 	reclaimWake managedworkspace.ReclaimWake
 
-	// readyWakes persists idempotent todo_ready wake markers per open dependent to-do (todo_after_ready.go).
-	readyWakeMu      sync.Mutex
-	readyWakes       map[string]todoReadyWakeMarker
-	readyWakesLoaded bool
-
-	// prMergeWakes persists idempotent (todo_id, pr_url, merged) wake markers for unparked open tasks (pr_merge_wake.go).
-	prMergeWakeMu      sync.Mutex
-	prMergeWakes       map[string]prMergeWakeMarker
-	prMergeWakesLoaded bool
-
-	// parentCloseoutWakes persists idempotent parent_closeout wake markers per open parent to-do (todo_parent_closeout.go).
-	parentCloseoutMu          sync.Mutex
-	parentCloseoutWakes       map[string]parentCloseoutWakeMarker
-	parentCloseoutWakesLoaded bool
-
-	// coveredByWakes persists idempotent covered_by_done look-back markers keyed by the full episode key (#31238).
-	coveredByMu          sync.Mutex
-	coveredByWakes       map[string]coveredByWakeMarker
-	coveredByWakesLoaded bool
+	// markers owns the four durable wake-marker families (task/wakemarks).
+	markers wakemarks.Markers
 }
 
 // touched and unlockMutated name the to-dos whose agents or lifecycle changed, or none when any may have (b.mu held).
@@ -691,7 +669,7 @@ func (s *Service) todosChanged(ctx context.Context) {
 		// hub refreshes the origin conversation even when no agent link changed.
 		s.publish(context.WithoutCancel(ctx))
 	}
-	s.bumpTodoOverlapVersion()
+	s.tasks.overlaps.TodoChanged()
 	s.todoRevisionChanged() // seen/restored/Someday come through here too, without moving updated_at
 	s.todoChangedSoon()
 	s.fleet.told.Changed(toldHost{s})
@@ -3253,4 +3231,21 @@ func (h projectTodoHost) SetRow(id string, r db.TodoRow) (func(context.Context) 
 		}
 		return marks
 	}, ok
+}
+
+// activeTodoForSession returns the open todo id and title bound to a machine/session, taking the todo-book read lock.
+func (b *todoBook) activeTodoForSession(machineID, sessionID string) (string, string) {
+	if machineID == "" || sessionID == "" {
+		return "", ""
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	todoID := b.activeBySession[[2]string{machineID, sessionID}]
+	if todoID == "" {
+		return "", ""
+	}
+	if t := b.todos[todoID]; t != nil {
+		return todoID, t.Title
+	}
+	return todoID, ""
 }

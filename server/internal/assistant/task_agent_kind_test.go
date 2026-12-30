@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/tokens"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -39,8 +40,9 @@ func TestPlannedTaskAgentKindUsesStartAnswerWithoutChangingStart(t *testing.T) {
 		return nil
 	}
 	// The node has reported its empty inventory. A background refresh of its todo marks can use that list
-	// while this test counts every node call the planned start and link make.
-	s.syncTodoTokens("box", time.Time{}, []tokenRow{})
+	// while this test counts every node call the planned start and link make. The empty inventory produces no
+	// token write; wait for that reconcile loop to finish.
+	s.todos.tokens.Reconcile("box", time.Time{}, []tokens.Row{})
 	tokenSendDone(t, s, "box")
 	before := f.callCount()
 	todo := startAgentKindPlanTask(t, s, PlanTask{

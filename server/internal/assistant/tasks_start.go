@@ -422,7 +422,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		}
 		return nil, errPlanNotOpen
 	}
-	s.clearPlanOverlapCache(p.ID)
+	s.tasks.overlaps.Forget(p.ID)
 	admitted = true
 	planOwners := map[string]Todo{}
 	planQueuedKeys := map[string]bool{}
@@ -2647,7 +2647,7 @@ func (s *Service) dismissPending(ctx context.Context, p *TaskPlan, covered map[i
 	}, func(row db.TaskPlanRow) {
 		*p = *planFromRow(row)
 		s.snapshotStale()
-		s.clearPlanOverlapCache(p.ID)
+		s.tasks.overlaps.Forget(p.ID)
 		s.publishTaskPlan(saved, p)
 	}, errPlanNotOpen)
 	if err != nil {

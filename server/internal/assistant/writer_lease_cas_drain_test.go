@@ -14,7 +14,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/dbpools"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/tokens"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -909,5 +911,41 @@ func TestStartupSweepDrainsRelaysImmediatelyWithoutTickDelay(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Service.Run did not stop cleanly after startup sweep")
+	}
+}
+
+func TestTokenListReadDoesNotBlockHandoverDrain(t *testing.T) {
+	d := newFleetDevs()
+	d.add("box", "Box")
+	d.add("other", "Other")
+	tokenHub := &todoTokenTestHub{Hub: newFakeHub(), bus: BusHub{opts: BusOptions{Devices: d}}}
+	s := newServiceOn(t, readyHub(), newCASTestStore())
+	s.hub = &hubOver{Hub: readyHub(), deviceCall: tokenHub.deviceCall}
+	s.devs = d
+	blockBox := make(chan struct{})
+	d.machines["box"].call = func(method string, _ json.RawMessage) (any, error) {
+		if method == DeviceSessionsList {
+			<-blockBox
+		}
+		return map[string]any{"sessions": []proto.Session{}}, nil
+	}
+	defer close(blockBox)
+	now := time.Now()
+	s.todos.tokens.Reconcile("box", now, nil)
+	s.todos.loaded = true
+	s.todos.todos = map[string]*Todo{"t1": {ID: "t1", Title: "Other work"}}
+	s.todos.activeBySession = map[[2]string]string{{"other", "s1"}: "t1"}
+	rows := tokens.Rows([]proto.Session{{SessionID: "s1", PaneID: "w1:p1", Status: proto.StatusWorking, SpaceKind: host.Herdr}})
+	s.todos.tokens.Reconcile("other", now, rows)
+	waitFor(t, "other token write", func() bool { return len(d.callsTo("other", deviceTodoTokens)) == 1 })
+	done := make(chan bool, 1)
+	go func() { done <- s.drainInflight(time.Second) }()
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("drain failed while a token list read was stuck")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("drain waited on the stuck token list read")
 	}
 }

@@ -120,7 +120,7 @@ func TestPersonalTodosSharePostgresWithLegacyClients(t *testing.T) {
 	off := personalTodoEnv(t, st)
 	legacy := off.create("A legacy note")
 	first := `{"items":[{"external_id":"milk","title":"Buy milk","notes":"Two bottles","due_date":"2026-12-01"}]}`
-	if got := importBatch(t, off, first); got != (ImportResult{Created: 1}) {
+	if got := importBatch(t, off, first); got != (modapi.ReminderImportResult{Created: 1}) {
 		t.Fatalf("legacy import while off = %+v", got)
 	}
 	milk := todoTitled(off, "Buy milk")
@@ -169,7 +169,7 @@ func TestPersonalTodosSharePostgresWithLegacyClients(t *testing.T) {
 	if got := on.get(milk.ID); got.Title != "Buy oat milk" || got.Notes != "Local note" || got.DueDate != "2026-12-03" {
 		t.Fatalf("module import overwrote fields that did not change at the source: %+v", got)
 	}
-	if got := importBatch(t, on, second); got != (ImportResult{Unchanged: 1}) {
+	if got := importBatch(t, on, second); got != (modapi.ReminderImportResult{Unchanged: 1}) {
 		t.Fatalf("legacy API did not see the module's fingerprint: %+v", got)
 	}
 	third := `{"items":[{"external_id":"flowers","title":"Order flowers"}]}`
@@ -187,7 +187,7 @@ func TestPersonalTodosSharePostgresWithLegacyClients(t *testing.T) {
 	personalRequest[struct{}](t, on, "DELETE", milkURL, "", 204)
 	setPersonalModule(t, st, true, ModuleSwitch{})
 	restarted := personalTodoEnv(t, st)
-	if got := importBatch(t, restarted, second); got != (ImportResult{Skipped: 1}) {
+	if got := importBatch(t, restarted, second); got != (modapi.ReminderImportResult{Skipped: 1}) {
 		t.Fatalf("legacy import after disabling did not honor the module deletion: %+v", got)
 	}
 	if w := restarted.do("GET", "/api/v1/todos/"+milk.ID, ""); w.Code != http.StatusNotFound {

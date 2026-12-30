@@ -13,26 +13,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// CheckTrustAfter verifies that the live tasks.trust set still equals expectedAfter.
-func CheckTrustAfter(have map[string]bool, expectedAfter []string) error {
-	if !stringSlicesEqual(sortedStringSlice(have), expectedAfter) {
-		return fmt.Errorf("%w: tasks.trust changed since audited write", ErrRollbackConflict)
-	}
-	return nil
-}
-
-// RestoreTrustSet verifies have matches expectedAfter and replaces its contents with restoreBefore.
-func RestoreTrustSet(have map[string]bool, expectedAfter, restoreBefore []string) error {
-	if err := CheckTrustAfter(have, expectedAfter); err != nil {
-		return err
-	}
-	clear(have)
-	for _, k := range restoreBefore {
-		have[k] = true
-	}
-	return nil
-}
-
 // WatchRollbackStore is the narrow store surface needed to digest and revert watch_source writes.
 type WatchRollbackStore interface {
 	ExternalWatch(context.Context, w.ExternalWatchID) (w.ExternalWatch, bool, error)

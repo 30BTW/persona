@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -434,7 +435,7 @@ func (w *todoTopologyWrite) collectRepoLinks(ctx context.Context, todoID string,
 			if u == "" {
 				continue
 			}
-			key := normalizePRKey(u)
+			key := taskapp.NormalizePRURL(u)
 			if key == "" || seen[key] {
 				continue
 			}
@@ -470,14 +471,14 @@ func (w *todoTopologyWrite) applyRepoLinks(ctx context.Context, destTodoID strin
 	existing := make(map[string]bool)
 	for _, row := range set.Repositories {
 		for _, link := range row.Links {
-			if key := normalizePRKey(link.CanonicalURL); key != "" {
+			if key := taskapp.NormalizePRURL(link.CanonicalURL); key != "" {
 				existing[key] = true
 			}
 		}
 	}
 	toAdd := make([]repository.LinkInput, 0, len(links))
 	for _, l := range links {
-		key := normalizePRKey(l.URL)
+		key := taskapp.NormalizePRURL(l.URL)
 		if key == "" || existing[key] {
 			continue
 		}

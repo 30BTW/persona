@@ -300,7 +300,7 @@ func (s *Service) autonomyCaptureHooks() autonomy.CaptureHooks {
 			if err != nil {
 				return nil, nil, err
 			}
-			tr, err := s.trustedKindsErr(ctx)
+			tr, err := s.tasks.trust.Read(ctx)
 			return raw, tr, err
 		},
 		func(ctx context.Context, repoID string) (string, error) {
@@ -353,14 +353,14 @@ func (s *Service) autonomyRollbackHooks() autonomy.RollbackHooks {
 			return nil
 		},
 		func(ctx context.Context, expectedAfter []string) error {
-			have, err := s.trustedKindsErr(ctx)
+			have, err := s.tasks.trust.Read(ctx)
 			if err != nil {
 				return err
 			}
-			return autonomy.CheckTrustAfter(have, expectedAfter)
+			return settings.CheckTrustAfter(have, expectedAfter, autonomy.ErrRollbackConflict)
 		},
 		func(ctx context.Context, expectedAfter, restoreBefore []string) error {
-			return s.editTrustErr(ctx, func(have map[string]bool) error { return autonomy.RestoreTrustSet(have, expectedAfter, restoreBefore) })
+			return s.tasks.trust.Restore(ctx, expectedAfter, restoreBefore, autonomy.ErrRollbackConflict)
 		},
 		func(ctx context.Context, repoID, expectedAfterDigest string) error {
 			return s.changeRepositories(ctx, func(doc *repositoryDocument) error {
@@ -387,7 +387,7 @@ func (s *Service) autonomyRollbackHooks() autonomy.RollbackHooks {
 		func(ctx context.Context, action, taskID string, beforeRaw json.RawMessage, expectedAfterDigest string) error {
 			return s.schedule().RollbackTask(ctx, action, taskID, beforeRaw, expectedAfterDigest)
 		},
-	).WithExtensionConfig(s.ext).WithLayout(s.layoutSetting(), &s.tasks.trustMu)
+	).WithExtensionConfig(s.ext).WithLayout(s.layoutSetting(), &s.tasks.trust)
 }
 
 func (s *Service) tierSyncedChange(summary string, class proto.DecisionClass, cardFn func(i18n.Lang) string, assign func(*Settings) error) *ownChange {

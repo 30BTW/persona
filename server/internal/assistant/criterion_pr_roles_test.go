@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -47,7 +48,7 @@ func TestCriterionObservationPRsDoNotJoinDeliveryPolling(t *testing.T) {
 		artifacts = append(artifacts, assistantwire.CriterionArtifact{Kind: assistantwire.CriterionArtifactKindPr, URL: fmt.Sprintf("https://github.com/example/demo/pull/%d", i)})
 	}
 	task.Supervision.Criteria[0].Artifacts = artifacts
-	excluded := map[string]bool{normalizePRKey(reference): true}
+	excluded := map[string]bool{taskapp.NormalizePRURL(reference): true}
 	before := polledPRsExcept(task, excluded)
 	got := observedPRsExcept(task, excluded, 1)
 	if !slices.Equal(got, before) || slices.Contains(got, reference) {

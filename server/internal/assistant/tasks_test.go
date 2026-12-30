@@ -282,13 +282,13 @@ func TestTaskTrust(t *testing.T) {
 	if !h.planStartsAtOnce(context.Background(), []PlanTask{{Machine: "box", Cwd: "/code/app"}}) {
 		t.Fatal("a trusted kind should start at once")
 	}
-	if ok, err := h.forgetTrust(context.Background(), "box|/code/app|edit"); !ok || err != nil {
+	if ok, err := h.tasks.trust.Forget(context.Background(), "box|/code/app|edit"); !ok || err != nil {
 		t.Fatalf("forget: %v %v", ok, err)
 	}
 	if h.planStartsAtOnce(context.Background(), []PlanTask{{Machine: "box", Cwd: "/code/app"}}) {
 		t.Fatal("a forgotten kind still starts at once")
 	}
-	if ok, _ := h.forgetTrust(context.Background(), "nope"); ok {
+	if ok, _ := h.tasks.trust.Forget(context.Background(), "nope"); ok {
 		t.Fatal("forgot a kind that was never remembered")
 	}
 }
@@ -335,7 +335,7 @@ func TestTrustConcurrentChangesKeepEveryKind(t *testing.T) {
 		}()
 	}
 	go func() {
-		ok, err := s.forgetTrust(ctx, "box|/gone|edit")
+		ok, err := s.tasks.trust.Forget(ctx, "box|/gone|edit")
 		if err == nil && !ok {
 			err = errors.New("not remembered")
 		}
@@ -364,7 +364,7 @@ func TestTrustForgetWithFailedReadKeepsTheList(t *testing.T) {
 	s.trustKinds(ctx, []PlanTask{{Machine: "box", Cwd: "/a"}, {Machine: "box", Cwd: "/b"}})
 
 	st.FailKey(trustSetting, errors.New("db blip"))
-	if ok, err := s.forgetTrust(ctx, "box|/a|edit"); err == nil || ok {
+	if ok, err := s.tasks.trust.Forget(ctx, "box|/a|edit"); err == nil || ok {
 		t.Fatalf("forget on a failed read: %v %v, want an error", ok, err)
 	}
 	st.FailKey(trustSetting, nil)
@@ -373,7 +373,7 @@ func TestTrustForgetWithFailedReadKeepsTheList(t *testing.T) {
 	if got := storedTrust(t, st); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after a failed forget: %q, want %q", got, want)
 	}
-	if ok, err := s.forgetTrust(ctx, "box|/a|edit"); !ok || err != nil {
+	if ok, err := s.tasks.trust.Forget(ctx, "box|/a|edit"); !ok || err != nil {
 		t.Fatalf("forget: %v %v", ok, err)
 	}
 	if got, want := storedTrust(t, st), []string{"box|/b|edit"}; !reflect.DeepEqual(got, want) {

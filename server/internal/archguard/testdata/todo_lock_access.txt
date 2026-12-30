@@ -143,9 +143,6 @@
 (*Service).populatePlanPrerequisites: mu
 (*Service).projectionPipelines: mu
 (*Service).pruneAllStoppedDedup: mu
-(*Service).prunePRMergeWakes: mu
-(*Service).pruneParentCloseoutWakes: mu
-(*Service).pruneTodoReadyWakes: mu
 (*Service).pruneTurns: mu
 (*Service).publishRuntimeStage: mu
 (*Service).publishSourceTodo: mu
@@ -278,6 +275,7 @@
 (*entrySourcesHost).CardTodoScope: mu
 (*supervisionPolicyHost).SideEligible: mu
 (*todoBook).activeTodoForSession: mu
+(*todoBook).closedWakeIDs: mu
 (*todoBook).memoryReclaimTasks: mu
 (*todoBook).noteResumeCheck: mu
 (*todoBook).observeResumedSessions: mu

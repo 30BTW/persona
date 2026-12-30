@@ -419,15 +419,15 @@ func (p personalTodoPort) ImportReminders(ctx context.Context, items []modapi.Im
 	if err := p.load(ctx); err != nil {
 		return modapi.ReminderImportResult{}, err
 	}
-	imports := make([]importedReminder, len(items))
+	imports := make([]lifecycle.Reminder, len(items))
 	for i, item := range items {
-		imports[i] = importedReminder{ExternalID: string(item.ExternalID), Title: item.Title, Notes: item.Notes, DueAt: item.DueAt.RawJSON(), DueDate: item.DueDate.RawJSON()}
+		imports[i] = lifecycle.NewReminder(string(item.ExternalID), item.Title, item.Notes, item.DueAt.RawJSON(), item.DueDate.RawJSON())
 	}
-	out, err := p.s.importReminders(ctx, imports)
-	if _, ok := errors.AsType[*badImport](err); ok {
+	out, err := p.s.todos.imports.ImportReminders(ctx, imports, p.s.reminderActions())
+	if _, ok := errors.AsType[*lifecycle.BadImport](err); ok {
 		err = fmt.Errorf("%w: %w", modapi.ErrPersonalTodoInvalid, err)
 	}
-	return modapi.ReminderImportResult(out), err
+	return out, err
 }
 
 func (p personalTodoPort) Location(ctx context.Context) *time.Location { return p.s.location(ctx) }

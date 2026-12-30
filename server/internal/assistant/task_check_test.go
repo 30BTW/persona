@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -188,7 +189,7 @@ func TestDeliveryEvidenceRespectsExcludedAndForgottenPR(t *testing.T) {
 		t.Fatalf("forgetTaskPR kept stale evidence or dropped verdict: err=%v mem=%+v kept=%+v", err, todoNow(s, todo.ID).Check, keptCheck(s, todo.ID))
 	}
 	saveDeliveryEvidence(ctx, s, todo.ID, stale)
-	if err := s.pruneTaskStagePRs(ctx, todo.ID, map[string]bool{normalizePRKey(right): true}); err != nil || todoNow(s, todo.ID).Check == nil || todoNow(s, todo.ID).Check.DeliveryVerification != nil || keptCheck(s, todo.ID) == nil || keptCheck(s, todo.ID).DeliveryVerification != nil {
+	if err := s.pruneTaskStagePRs(ctx, todo.ID, map[string]bool{taskapp.NormalizePRURL(right): true}); err != nil || todoNow(s, todo.ID).Check == nil || todoNow(s, todo.ID).Check.DeliveryVerification != nil || keptCheck(s, todo.ID) == nil || keptCheck(s, todo.ID).DeliveryVerification != nil {
 		t.Fatalf("pruneTaskStagePRs kept stale evidence: err=%v mem=%+v kept=%+v", err, todoNow(s, todo.ID).Check, keptCheck(s, todo.ID))
 	}
 	_, _ = st.SetTodoRepositoryLinks(ctx, todo.ID, "repo_o_r", repository.LinksInput{})

@@ -1039,7 +1039,7 @@ func (s *Service) batchSettingsHooks(call ToolCall) settings.BatchHooks {
 			if s.store() == nil {
 				return nil, nil, errors.New("no database on this hub")
 			}
-			have, err := s.trustedKindsErr(ctx)
+			have, err := s.tasks.trust.Read(ctx)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -1047,7 +1047,7 @@ func (s *Service) batchSettingsHooks(call ToolCall) settings.BatchHooks {
 		},
 		func(ctx context.Context, query string) settings.TrustDevice { return s.trustDeviceLookup(ctx)(query) },
 		s.machineIDs,
-		s.applyTrustBatch,
+		s.tasks.trust.ApplyBatch,
 		s.prepareManagedSettingForBatch,
 	).WithAtomicCommit(func(ctx context.Context, trust map[string]bool) (settings.BatchCommit, error) {
 		b := settings.BatchFrom[Settings, storedSettings](ctx)
@@ -1062,14 +1062,13 @@ func (s *Service) batchSettingsHooks(call ToolCall) settings.BatchHooks {
 
 // Keep the ordinary writers out of their read-modify-write sections during
 // the comparison. The database checks concurrent writers on other managers.
+// The trust writer owns its lock; the direction lock and cache invalidation stay around the actual write.
 func (s *Service) guardBatchWrite(values map[string]any, write func() error) error {
 	unlock := s.models().LockBatchWrites(values)
 	defer unlock()
-	if values[trustSetting] != nil {
-		s.tasks.trustMu.Lock()
-		defer s.tasks.trustMu.Unlock()
-	}
-	return s.directions().GuardBatchWrite(values, write)
+	return s.tasks.trust.CommitSettingsBatch(values, func() error {
+		return s.directions().GuardBatchWrite(values, write)
+	})
 }
 
 func (s *Service) prepareManagedSettingForBatch(ctx context.Context, action, key string, value json.RawMessage, l i18n.Lang) (settings.PreparedSetting, error) {

@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistant/todo/journey"
 	"github.com/nwverse/persona/server/internal/assistant/todo/mergetrain"
@@ -120,7 +121,7 @@ func (h taskWorkspaceHost) PRExclusions(ctx context.Context, ids []string) (map[
 			return nil, err
 		}
 		for id, rows := range bindings {
-			out[id] = repository.ExcludedPRKeys(rows, nil, normalizePRKey)
+			out[id] = repository.ExcludedPRKeys(rows, nil, taskapp.NormalizePRURL)
 		}
 		return out, nil
 	}
@@ -130,7 +131,7 @@ func (h taskWorkspaceHost) PRExclusions(ctx context.Context, ids []string) (map[
 			if err != nil {
 				return nil, err
 			}
-			out[id] = repository.ExcludedPRKeys(rows, nil, normalizePRKey)
+			out[id] = repository.ExcludedPRKeys(rows, nil, taskapp.NormalizePRURL)
 		}
 	}
 	return out, nil
@@ -139,7 +140,7 @@ func (h taskWorkspaceHost) PRExclusions(ctx context.Context, ids []string) (map[
 func mergeTrainTaskEntries(todo Todo, excluded map[string]bool) []mergetrain.Entry {
 	var entries []mergetrain.Entry
 	add := func(status stages.TodoPRStatus) {
-		if status.State != "open" || excluded[normalizePRKey(status.URL)] {
+		if status.State != "open" || excluded[taskapp.NormalizePRURL(status.URL)] {
 			return
 		}
 		repo, number, pr, ok := mergetrain.ParsePRURL(status.URL)
