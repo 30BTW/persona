@@ -525,3 +525,50 @@ func TestMemoryDreamChangeDoesNotRestoreNoteDeletedAfterLink(t *testing.T) {
 	}
 	f.noStages()
 }
+
+// Undo moves the note to its stage before it meets a later index edit. When the file system can
+// neither rename-no-replace nor link, restoring the note fails: the receipt and its stages must
+// stay pending so a retry can still bring the note back, instead of settling and deleting it.
+func TestMemoryDreamChangeKeepsUndoRecoveryWhenRestoreUnsupported(t *testing.T) {
+	f := newDreamChangeFixture(t)
+	op := f.op(20, "Use Celsius.")
+	f.run(op, "applied")
+	previousRename := dreamRenameNoReplace
+	dreamRenameNoReplace = func(*os.Root, string, string) error { return ErrNoReplaceRename }
+	previousLink := dreamLink
+	linkErr := &os.LinkError{Op: "link", Old: "stage", New: DreamNoteName, Err: errors.New("operation not supported")}
+	dreamLink = func(*os.Root, string, string) error { return linkErr }
+	t.Cleanup(func() { dreamRenameNoReplace = previousRename; dreamLink = previousLink })
+
+	disk := f.disk(op)
+	r, err := readDreamReceipt(disk.ledger, op.OperationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := disk.prepareUndo(r); err != nil || r.Phase != dreamUndoing {
+		t.Fatalf("prepare undo = %+v, %v", r, err)
+	}
+	f.partial(disk, r, dreamNote, r.Applied, &r.Restored)
+	const newerIndex = "- [My preferences](dreaming.md)\n- [My errands](errands.md)\n"
+	f.write(memoryIndexName, newerIndex)
+	if _, err := RunMemoryDreamChange(f.dir, f.ledger, f.undo(op), f.now); !errors.Is(err, errDreamPublishUnsupported) {
+		t.Fatalf("undo with unsupported restore = %v", err)
+	}
+	if got := f.read(); got["body"] != "" || got["index"] != newerIndex {
+		t.Fatalf("failed restore changed files: %+v", got)
+	}
+	r, err = readDreamReceipt(disk.ledger, op.OperationID)
+	if err != nil || r.Phase != dreamUndoReverting {
+		t.Fatalf("receipt after failed restore = %+v, %v", r, err)
+	}
+	stage := disk.stage(dreamNote, dreamUndoReverting)
+	if staged, serr := readDreamImage(disk.memory, stage, dreamNoteLimit); serr != nil || staged.Content == nil || !strings.Contains(staged.text(), op.Content) {
+		t.Fatalf("stage with the unrestored note = %+v, %v", staged, serr)
+	}
+	dreamLink = previousLink
+	f.run(f.undo(op), "conflict")
+	if got := f.read(); got["body"] != op.Content || got["index"] != newerIndex {
+		t.Fatalf("retried undo did not restore the note: %+v", got)
+	}
+	f.noStages()
+}

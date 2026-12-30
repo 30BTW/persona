@@ -545,7 +545,8 @@ func (c dreamDiskChange) settle(r *dreamReceipt) error {
 			return c.finish(r, finished)
 		}
 		// A file system without either publish primitive still rolls back and settles its receipt
-		// like a conflict; the distinct error is reported once the receipt is settled.
+		// like a conflict; the distinct error is reported once the receipt is settled. A rollback
+		// that cannot restore a file returns its error with the receipt and its stages kept pending.
 		if errors.Is(err, errDreamPublishUnsupported) {
 			unsupported = err
 		}
@@ -564,8 +565,9 @@ func (c dreamDiskChange) settle(r *dreamReceipt) error {
 				continue
 			}
 		}
-		if err := c.revert(r, i, (*from)[i], (*to)[i], mutating, reverting); err != nil &&
-			!dreamConflict(err) && !errors.Is(err, errDreamPublishUnsupported) {
+		// An unsupported publish during rollback is not a conflict: settling would delete the stages
+		// that still hold the only copy of a file that was not restored.
+		if err := c.revert(r, i, (*from)[i], (*to)[i], mutating, reverting); err != nil && !dreamConflict(err) {
 			return err
 		}
 	}
