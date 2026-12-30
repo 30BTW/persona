@@ -44,7 +44,7 @@ func (svc *service) render(ctx context.Context, req *ext.UIRequest) (*wire.View,
 		return svc.unavailableView(lang, true), nil
 	}
 	if route.Area == healthapi.AreaHome {
-		return svc.homeView(ctx, lang), nil
+		return svc.homeView(ctx, req), nil
 	}
 	feature, ok := svc.registry.Feature(route.Area)
 	if !ok || feature.Page == nil {
@@ -54,19 +54,24 @@ func (svc *service) render(ctx context.Context, req *ext.UIRequest) (*wire.View,
 	if err != nil {
 		return nil, err
 	}
-	return prepareAreaView(view, lang, route.Area, req.State)
+	return prepareAreaView(view, route.Area, req)
 }
 
 // prepareAreaView is the single render/open outlet. Check nil before reading
 // Title, then apply the default title and all state/cache invariants together.
-func prepareAreaView(view *wire.View, lang string, area healthapi.AreaID, state string) (*wire.View, error) {
+func prepareAreaView(view *wire.View, area healthapi.AreaID, req *ext.UIRequest) (*wire.View, error) {
 	if view == nil {
 		return nil, errors.New("health: feature returned a nil view")
 	}
 	if view.Title == "" {
-		view.Title = text(lang, presentation(area).titleKey)
+		view.Title = text(req.Locale, presentation(area).titleKey)
 	}
-	return finalizeView(view, state)
+	view, err := finalizeView(view, req.State)
+	if err != nil {
+		return nil, err
+	}
+	addWorkspaceButton(view, req)
+	return view, nil
 }
 
 func (svc *service) action(ctx context.Context, req *ext.UIRequest) (*wire.ActionResult, error) {
@@ -80,13 +85,16 @@ func (svc *service) action(ctx context.Context, req *ext.UIRequest) (*wire.Actio
 		return &wire.ActionResult{View: view}, nil
 	}
 	if req.Action == "home" {
-		return &wire.ActionResult{View: svc.homeView(ctx, lang)}, nil
+		return &wire.ActionResult{View: svc.homeView(ctx, req)}, nil
+	}
+	if req.Action == workspaceAction {
+		return openWorkspace(req), nil
 	}
 	if area, ok := openAction(req.Action); ok {
 		feature, registered := svc.registry.Feature(area)
 		if !registered || feature.Page == nil {
 			return &wire.ActionResult{
-				View:  svc.homeView(ctx, lang),
+				View:  svc.homeView(ctx, req),
 				Toast: text(lang, "toast.unavailable"),
 			}, nil
 		}
@@ -97,7 +105,7 @@ func (svc *service) action(ctx context.Context, req *ext.UIRequest) (*wire.Actio
 		if err != nil {
 			return nil, err
 		}
-		view, err = prepareAreaView(view, lang, area, target.State)
+		view, err = prepareAreaView(view, area, &target)
 		if err != nil {
 			return nil, err
 		}
@@ -110,15 +118,15 @@ func (svc *service) action(ctx context.Context, req *ext.UIRequest) (*wire.Actio
 	}
 	if route.Area == healthapi.AreaHome {
 		if req.Action == "back" {
-			return &wire.ActionResult{View: svc.homeView(ctx, lang)}, nil
+			return &wire.ActionResult{View: svc.homeView(ctx, req)}, nil
 		}
 		return &wire.ActionResult{
-			View:  svc.homeView(ctx, lang),
+			View:  svc.homeView(ctx, req),
 			Toast: text(lang, "toast.unknown_action"),
 		}, nil
 	}
 	if req.Action == "back" && areaAtRoot(route, req.State) {
-		return &wire.ActionResult{View: svc.homeView(ctx, lang)}, nil
+		return &wire.ActionResult{View: svc.homeView(ctx, req)}, nil
 	}
 	feature, ok := svc.registry.Feature(route.Area)
 	if !ok || feature.Page == nil {
@@ -160,6 +168,7 @@ func (svc *service) action(ctx context.Context, req *ext.UIRequest) (*wire.Actio
 		if err != nil {
 			return nil, err
 		}
+		addWorkspaceButton(result.View, req)
 	}
 	if result.Push != nil && len(result.Push.State) > healthapi.MaxStateBytes {
 		return nil, healthapi.ErrInvalidState
@@ -202,7 +211,8 @@ func openAction(action string) (healthapi.AreaID, bool) {
 	return area, area.Known()
 }
 
-func (svc *service) homeView(ctx context.Context, lang string) *wire.View {
+func (svc *service) homeView(ctx context.Context, req *ext.UIRequest) *wire.View {
+	lang := req.Locale
 	now := svc.clock.Now()
 	rows := make([]wire.Component, 0, len(healthapi.Areas()))
 	for _, area := range healthapi.Areas() {
@@ -246,7 +256,7 @@ func (svc *service) homeView(ctx context.Context, lang string) *wire.View {
 		}
 		rows = append(rows, row)
 	}
-	return &wire.View{
+	view := &wire.View{
 		Title:   text(lang, "home.title"),
 		State:   "",
 		NoCache: true,
@@ -264,6 +274,8 @@ func (svc *service) homeView(ctx context.Context, lang string) *wire.View {
 			},
 		},
 	}
+	addWorkspaceButton(view, req)
+	return view
 }
 
 func (svc *service) unavailableView(lang string, invalidState bool) *wire.View {

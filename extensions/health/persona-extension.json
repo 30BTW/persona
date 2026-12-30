@@ -24,6 +24,9 @@
   "activation_events": [
     "on_startup"
   ],
+  "conversation_scopes": [
+    {"id": "health", "ui": ["home"], "operations": ["read"]}
+  ],
   "permissions": {
     "hub": [
       "device.relay:health-read",
