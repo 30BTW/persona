@@ -3,7 +3,7 @@
 // the next try, since when), "Retry now" tries now, and Escape or a click elsewhere closes them.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../i18n";
 import type { ClientCompatRefusal } from "../lib/api";
 import { NO_LINK, type ConnLink } from "../lib/connection";
@@ -32,7 +32,11 @@ vi.mock("../lib/router", () => ({
   navigate: (to: string) => fake.navigate(to),
 }));
 
-import { ConnectionDetails, ConnectionPill } from "./ConnectionPill";
+import { ConnectionDetails, ConnectionPill, preloadConnectionDetails } from "./ConnectionPill";
+
+beforeAll(async () => {
+  await preloadConnectionDetails();
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

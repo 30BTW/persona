@@ -10,6 +10,7 @@ import { lazyPage } from "../lib/lazy-page";
 import { lazyOverlay } from "./LazyOverlay";
 import { isChunkError } from "./PageBoundary";
 import type * as Notice from "./chat/ItemsLoadErrorNotice";
+import type * as NavHistory from "./NavHistoryMenu";
 
 /** Where a session dragged over a single chat can be dropped to split the view (App.tsx SingleChatSplitDropDock).
  *  Says nothing when its chunk cannot be had (`ownNotice`): a drag is no request to open something, and a notice at
@@ -77,6 +78,21 @@ type HintProps = ComponentProps<typeof Notice.ItemsLoadErrorHint>;
 const loadNotice = () => import("./chat/ItemsLoadErrorNotice");
 const LazyNotice = lazyPage<NoticeProps>(() => loadNotice().then((m) => m.ItemsLoadErrorNotice));
 const LazyHint = lazyPage<HintProps>(() => loadNotice().then((m) => m.ItemsLoadErrorHint));
+const loadNavHistory = () => import("./NavHistoryMenu");
+export const NavHistoryMenu = lazyOverlay<NavHistory.NavHistoryMenuProps>(() => loadNavHistory().then((m) => m.NavHistoryPopover));
+const LazyNavHistoryTooltip = lazyPage<NavHistory.NavHistoryTooltipProps>(() => loadNavHistory().then((m) => m.NavHistoryTooltip));
+
+/** Hover/focus destination tooltip for NavHistoryArrows, from the same after-paint chunk as its menu. */
+export function NavHistoryTooltip(props: NavHistory.NavHistoryTooltipProps) {
+  return (
+    <AfterPaintBoundary>
+      <LazyNavHistoryTooltip {...props} />
+    </AfterPaintBoundary>
+  );
+}
+
+/** Preloads both the history dropdown menu and destination tooltip chunk. */
+export const preloadNavHistoryOverlays = () => Promise.all([NavHistoryMenu.preload(), LazyNavHistoryTooltip.preload()]);
 
 /** Pinned above the chat scroller when the newest page of messages fails or is slow (chat/ItemsLoadErrorNotice.tsx). */
 export function ItemsLoadErrorNotice(props: NoticeProps) {
@@ -103,10 +119,11 @@ export function ItemsLoadErrorHint(props: HintProps) {
 export const loadErrorReady = () => LazyNotice.ready() && LazyHint.ready();
 
 /** Loads every part above now, once; a failed load is asked again once the browser is back online, or when a part is
- *  drawn. `only: "notice"`: just the load-error notice and its hint, which app-after-render.ts asks for with Data Saver
- *  on too: they are drawn when the network or the server is failing, when their own fetch would likely fail as well. */
+ *  drawn. `only: "notice"`: just the load-error notice, its hint and the dropped-socket pill, which app-after-render.ts
+ *  asks for with Data Saver on too: they are drawn when the network or the server is failing, when their own fetch
+ *  would likely fail as well. */
 export function preloadAfterPaint(only?: "notice"): Promise<unknown> {
-  const parts = only === "notice" ? [LazyNotice, LazyHint] : [SplitDropZones, LazyNotice, LazyHint];
+  const parts = only === "notice" ? [LazyNotice, LazyHint] : [SplitDropZones, LazyNotice, LazyHint, NavHistoryMenu, LazyNavHistoryTooltip];
   const all = Promise.all(parts.map((part) => part.preload()));
   all.catch(() => window.addEventListener("online", () => void preloadAfterPaint(only).catch(() => {}), { once: true }));
   return all;

@@ -1,10 +1,41 @@
-import { replaceContextBlocks } from "../../lib/compatibility";
+import { replaceContextBlocks, stripLeadingContextBlocks } from "../../lib/compatibility";
 import { receiptOf } from "../../lib/main-chat-fold";
-import { displaySourceTitle, specificSourceTitle } from "../../lib/message-source";
+import { displaySourceTitle, sourceMetadataKind, specificSourceTitle } from "../../lib/message-source";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { readPersonaToolCall } from "../../lib/persona-tool-call";
 import type { ChatLine } from "../../lib/turns";
-import { parseSupervisionPrompt } from "./supervision-prompt";
+import { parseSystemEventSummary } from "./system-event-summary";
+
+// Minimal task-title lookup for historical task_review receipts that carry only a todo_id. Keeps the full
+// supervision digest parser (supervision-prompt.ts) off the first screen, in the lazy SupervisionInput / SourceMessage chunks.
+const SUPERVISION_HEADER = /^📋 督办：你派出去的任务有 (\d+) 个要你处理$/u; // i18n-ignore
+const SUPERVISION_INTRO = "（这是 Persona 的督办消息，不是用户发的。"; // i18n-ignore
+const SUPERVISION_MARKER = /^<persona-supervision level="(?:info|triage|user)"\s*\/>$/;
+const SUPERVISION_ROUND_MARKER = /^<persona-supervision-round\s*\/>$/;
+const SUPERVISION_TITLE_ENTRY = /^\d+\. (?:任务)?「(?<title>.+?)」（(?<id>[\w:-]+)(?:，|）)/u; // i18n-ignore
+
+function findTitleInLines(lines: readonly string[], id: string): string | undefined {
+  for (const line of lines) {
+    const groups = SUPERVISION_TITLE_ENTRY.exec(line)?.groups;
+    if (groups?.id === id && groups.title) return groups.title;
+  }
+  return undefined;
+}
+
+function supervisionTaskTitleById(raw: string, id: string): string | undefined {
+  const metadata = sourceMetadataKind(raw);
+  if (metadata.found && metadata.kind !== "supervision") return undefined;
+  const lines = stripLeadingContextBlocks(raw).trim().split(/\r?\n/u);
+  if (!SUPERVISION_HEADER.test(lines[0] ?? "") || !lines[1]?.startsWith(SUPERVISION_INTRO)) return undefined;
+  const marker = lines.findIndex((line, i) => i >= 2 && SUPERVISION_MARKER.test(line));
+  if (marker < 0) return undefined;
+  const body = lines.slice(marker + 1);
+  const inline = findTitleInLines(body, id);
+  if (inline) return inline;
+  const rest = body.filter((line) => !SUPERVISION_ROUND_MARKER.test(line)).join("\n").trim();
+  const summary = parseSystemEventSummary(rest);
+  return summary?.source === "supervision" ? findTitleInLines(summary.excerpt.split(/\r?\n/u), id) : undefined;
+}
 
 type ReviewVerdict = "accepted" | "rework" | "cancelled" | "needs_user" | "parked";
 type BackgroundSummary = { kind: "text"; text: string } | { kind: "review"; verdict: ReviewVerdict; title: string };
@@ -48,8 +79,8 @@ export function summarizeBackgroundRound(line: ChatLine): BackgroundSummary | un
       if (user?.injected?.todo_id === id && user.injected.title) return user.injected.title;
       if (user?.injected?.state !== "supervise") continue;
       for (const input of user.rawInput ?? []) {
-        const task = input.text && parseSupervisionPrompt(input.text)?.find((entry) => entry.id === id);
-        if (task) return task.title;
+        const title = input.text && supervisionTaskTitleById(input.text, id);
+        if (title) return title;
       }
     }
   };

@@ -25,7 +25,9 @@ const {
   ConnectionDetailsView,
   ConnectionPill,
   ConnectionPillView,
+  preloadConnectionDetails,
 } = await import("./ConnectionPill");
+await preloadConnectionDetails();
 const { initI18n, t } = await import("../i18n");
 
 const NOW = 1_000_000;

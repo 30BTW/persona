@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ago, connFacts, connPhase, connStatus, NO_LINK, phaseExplanation, phaseTitle, phaseTone } from "./connection";
+import { connPhase, connStatus, NO_LINK, phaseTitle, phaseTone } from "./connection";
+import { ago, connFacts, phaseExplanation } from "./connection-details";
 
 const now = 1_000_000;
 

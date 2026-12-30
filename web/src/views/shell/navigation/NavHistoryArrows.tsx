@@ -2,18 +2,20 @@
 // Mounted in the macOS bay tools (MacChrome.tsx) and the wide-screen sidebar header / rail; hidden on narrow screens
 // where the drawer has no room for them. The buttons run the atomic Back / Restore navigation verbs; everything else
 // here is presentation and menu keyboard behaviour.
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../../i18n";
-import { goBack as goBackHistory, goForward as goForwardHistory, jumpToNavEntry, navHistorySnapshot, subscribeNavHistory, type NavEntry } from "../../../lib/nav-stack";
-import { navHistoryAriaKeyshortcuts, navHistoryShortcutHint } from "../../../lib/shortcuts";
+import { goBack as goBackHistory, goForward as goForwardHistory, jumpToNavEntry, navHistorySnapshot, subscribeNavHistory } from "../../../lib/nav-stack";
+import { navHistoryAriaKeyshortcuts } from "../../../lib/shortcuts";
 import { cx } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
+import { NavHistoryMenu, NavHistoryTooltip, preloadNavHistoryOverlays } from "../../after-paint";
 
 const LONG_PRESS_MS = 500;
 const MOVE_CANCEL_PX = 8;
 
 type MenuAnchor = { x: number; y: number };
+
+export const preloadNavHistoryMenu = preloadNavHistoryOverlays;
 
 type HistoryArrowProps = {
   kind: "back" | "forward";
@@ -102,10 +104,8 @@ function HistoryArrow({ kind, enabled, label, shortcut, expanded, sizeClass, onG
 export function NavHistoryArrows({ orientation = "horizontal", className }: { orientation?: "horizontal" | "vertical"; className?: string }) {
   const snap = useSyncExternalStore(subscribeNavHistory, navHistorySnapshot, navHistorySnapshot);
   const [menu, setMenu] = useState<MenuAnchor | null>(null);
-  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
   const [tip, setTip] = useState<{ kind: "back" | "forward"; left: number; top: number } | null>(null);
   const tipId = useId();
-  const menuRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   const suppressClick = useRef(false);
@@ -118,14 +118,12 @@ export function NavHistoryArrows({ orientation = "horizontal", className }: { or
 
   const openMenuAt = (point: { x: number; y: number }, trigger: HTMLElement) => {
     triggerRef.current = trigger;
-    setPlace(null);
     setTip(null);
     setMenu(point);
   };
 
   const closeMenu = (refocus = false) => {
     setMenu(null);
-    setPlace(null);
     if (refocus) triggerRef.current?.focus?.({ preventScroll: true });
   };
 
@@ -137,6 +135,7 @@ export function NavHistoryArrows({ orientation = "horizontal", className }: { or
   };
   const startPress = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    void preloadNavHistoryMenu().catch(() => {});
     cancelPress();
     const trigger = e.currentTarget;
     const x = e.clientX;
@@ -161,6 +160,7 @@ export function NavHistoryArrows({ orientation = "horizontal", className }: { or
   };
 
   const showTip = (kind: "back" | "forward", e: React.SyntheticEvent<HTMLButtonElement>) => {
+    void preloadNavHistoryMenu().catch(() => {});
     if (menu) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const vw = typeof window !== "undefined" && window.innerWidth ? window.innerWidth : 1024;
@@ -186,112 +186,7 @@ export function NavHistoryArrows({ orientation = "horizontal", className }: { or
     }
   };
 
-  // Keep the menu inside the viewport once its size is known.
-  useLayoutEffect(() => {
-    if (!menu) return;
-    const el = menuRef.current;
-    const width = el?.offsetWidth || 240;
-    const height = el?.offsetHeight || 320;
-    const margin = 8;
-    const vw = typeof window !== "undefined" && window.innerWidth ? window.innerWidth : 1024;
-    const vh = typeof window !== "undefined" && window.innerHeight ? window.innerHeight : 768;
-    const left = Math.min(Math.max(margin, menu.x), Math.max(margin, vw - width - margin));
-    const top = Math.min(Math.max(margin, menu.y), Math.max(margin, vh - height - margin));
-    setPlace({ left, top });
-  }, [menu, snap.entries.length]);
-
-  useEffect(() => {
-    if (!menu) return;
-    const el = menuRef.current;
-    const current = el?.querySelector<HTMLElement>('[aria-current="page"]');
-    const first = el?.querySelector<HTMLElement>('[role="menuitem"]');
-    (current ?? first)?.focus({ preventScroll: true });
-    const outside = (e: Event) => {
-      const target = e.target as Node | null;
-      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
-      setMenu(null);
-      setPlace(null);
-    };
-    const escape = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      e.stopPropagation();
-      setMenu(null);
-      setPlace(null);
-      triggerRef.current?.focus?.({ preventScroll: true });
-    };
-    addEventListener("mousedown", outside, true);
-    addEventListener("pointerdown", outside, true);
-    addEventListener("keydown", escape, true);
-    return () => {
-      removeEventListener("mousedown", outside, true);
-      removeEventListener("pointerdown", outside, true);
-      removeEventListener("keydown", escape, true);
-    };
-  }, [menu]);
-
-  const titleOf = (entry: NavEntry | null) => (entry ? entry.title || entry.path : "");
-  const backTip = snap.canGoBack && snap.back
-    ? `${t("sidebar.nav_history_back_to", { title: titleOf(snap.back) })} (${navHistoryShortcutHint("back")})`
-    : t("sidebar.nav_history_back_unavailable");
-  const forwardTip = snap.canGoForward && snap.forward
-    ? `${t("sidebar.nav_history_forward_to", { title: titleOf(snap.forward) })} (${navHistoryShortcutHint("forward")})`
-    : t("sidebar.nav_history_forward_unavailable");
   const sizeClass = orientation === "vertical" ? "size-8" : "size-7";
-
-  const menuItems = snap.entries;
-  const menuNode = menu && typeof document !== "undefined"
-    ? createPortal(
-      <div
-        ref={menuRef}
-        role="menu"
-        aria-label={t("sidebar.nav_history_menu")}
-        data-nav-history-menu
-        className="fixed z-50 max-h-80 w-60 overflow-y-auto rounded-card bg-surface p-1 shadow-overlay outline-none"
-        style={{ left: place?.left ?? menu.x, top: place?.top ?? menu.y, visibility: place ? "visible" : "hidden" }}
-        onKeyDown={(e) => {
-          if (e.key === "Tab") { closeMenu(); return; }
-          if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-          const rows = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
-          if (!rows.length) return;
-          e.preventDefault();
-          const at = rows.indexOf(document.activeElement as HTMLElement);
-          const next = e.key === "Home" ? 0
-            : e.key === "End" ? rows.length - 1
-              : e.key === "ArrowDown" ? (at < 0 ? 0 : (at + 1) % rows.length)
-                : (at < 0 ? rows.length - 1 : (at - 1 + rows.length) % rows.length);
-          rows[next]?.focus();
-        }}
-      >
-        {menuItems.length === 0
-          ? <div className="px-2 py-1.5 text-meta text-ink-3">{t("sidebar.nav_history_empty")}</div>
-          : menuItems.map((entry) => (
-            <button
-              key={entry.idx}
-              type="button"
-              role="menuitem"
-              aria-current={entry.idx === snap.current ? "page" : undefined}
-              data-nav-history-entry={entry.idx}
-              title={entry.path}
-              onClick={() => restore(entry.idx)}
-              className={cx(
-                "flex w-full items-center gap-2 rounded-row px-2 py-1.5 text-left text-meta",
-                entry.idx === snap.current ? "bg-hover-2 font-medium text-ink" : "text-ink-2 hover:bg-hover hover:text-ink",
-              )}
-            >
-              <span className="min-w-0 flex-1 truncate">{titleOf(entry)}</span>
-              {entry.idx === snap.current && (
-                <span className="flex shrink-0 items-center text-ink-3">
-                  <Icon name="check" size={13} stroke={2} aria-hidden />
-                  <span className="sr-only">{t("sidebar.nav_history_current")}</span>
-                </span>
-              )}
-            </button>
-          ))}
-      </div>,
-      document.body,
-    )
-    : null;
 
   return (
     <div
@@ -334,21 +229,26 @@ export function NavHistoryArrows({ orientation = "horizontal", className }: { or
         onLeave={hideTip}
         describedBy={tip?.kind === "forward" ? tipId : undefined}
       />
-      {menuNode}
-      {tip && typeof document !== "undefined"
-        ? createPortal(
-          <div
-            id={tipId}
-            role="tooltip"
-            data-nav-history-tooltip
-            className="pointer-events-none fixed z-50 max-w-72 rounded-control bg-tooltip-bg px-2 py-1 text-meta text-tooltip-fg shadow-overlay"
-            style={{ left: tip.left, top: tip.top }}
-          >
-            {tip.kind === "back" ? backTip : forwardTip}
-          </div>,
-          document.body,
-        )
-        : null}
+      {menu && (
+        <NavHistoryMenu
+          anchor={menu}
+          entries={snap.entries}
+          current={snap.current}
+          triggerRef={triggerRef}
+          onRestore={restore}
+          onClose={closeMenu}
+        />
+      )}
+      {tip && (
+        <NavHistoryTooltip
+          id={tipId}
+          kind={tip.kind}
+          left={tip.left}
+          top={tip.top}
+          enabled={tip.kind === "back" ? snap.canGoBack : snap.canGoForward}
+          target={tip.kind === "back" ? snap.back : snap.forward}
+        />
+      )}
     </div>
   );
 }

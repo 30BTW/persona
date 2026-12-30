@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { connFacts, NO_LINK } from "./connection";
+import { NO_LINK } from "./connection";
+import { connFacts } from "./connection-details";
 import { probeEdge } from "./edge-auth";
 
 describe("WS rejected-upgrade HTTP error probe", () => {

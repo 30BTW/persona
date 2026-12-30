@@ -5,25 +5,25 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { t } from "../i18n";
 import type { ClientCompatRefusal } from "../lib/api";
 import { reloadClearingShell } from "../lib/chunk-recovery";
-import { BREATHING, connFacts, connPhase, phaseExplanation, phaseTitle, phaseTone, type ConnLink, type ConnPhase } from "../lib/connection";
+import { BREATHING, connPhase, phaseTitle, phaseTone, type ConnLink, type ConnPhase } from "../lib/connection";
+import { onDemand } from "../lib/on-demand";
 import { navigate } from "../lib/router";
-import { reconnectNow, useStore } from "../lib/store";
+import { useStore } from "../lib/store";
 import type { Conn } from "../lib/store";
 import { usePublicUIPlacements } from "../lib/ui-placements-client";
-import { Button, cx, EASE, useNow } from "../ui/atoms";
+import { cx } from "../ui/atoms";
 import { NARROW, useMedia } from "../ui/media-query";
 import { DEVICES_CONNECTION_DETAILS, projectDevicesActions } from "./machines/devices-actions-placements";
+import type { ConnectionDetailsDeps, ConnectionDetailsViewProps } from "./ConnectionDetailsPopover";
+
+export type { ConnectionDetailsDeps, ConnectionDetailsViewProps };
+
+const detailsMod = onDemand(() => import("./ConnectionDetailsPopover"));
+export const preloadConnectionDetails = () => detailsMod.load();
 
 export interface ConnectionState {
   conn: Conn;
   link: ConnLink;
-}
-
-export interface ConnectionDetailsDeps {
-  /** Trigger an immediate reconnect attempt (defaults to `store.reconnectNow`). */
-  reconnectNow?: () => void;
-  /** Fixed timestamp or clock reader (ms) for relative timing facts (disables `useNow` interval when supplied). */
-  now?: number | (() => number);
 }
 
 export interface ConnectionPillDeps extends ConnectionDetailsDeps {
@@ -55,14 +55,6 @@ export interface ConnectionPillViewProps {
   /** Whether the projected `core/devices.connection-details` disclosure is enabled (defaults to true). */
   allowDetails?: boolean;
   deps?: ConnectionDetailsDeps;
-}
-
-export interface ConnectionDetailsViewProps {
-  conn: Conn;
-  link: ConnLink;
-  now: number;
-  trying: boolean;
-  onRetry: () => void;
 }
 
 /** The dot's color and whether it breathes: still trying vs given up for now. */
@@ -239,64 +231,13 @@ function ConnectionPillBody({ conn, link, deps }: { conn: Conn; link: ConnLink; 
 }
 
 /** Pure presentational view for the connection details popover. */
-export function ConnectionDetailsView({ conn, link, now, trying, onRetry }: ConnectionDetailsViewProps) {
-  const phase = connPhase(conn, link);
-  const facts = connFacts(phase, link, now);
-  return (
-    <div
-      role="dialog"
-      aria-label={phaseTitle(phase)}
-      data-connection-details
-      className="absolute top-full z-20 mt-2 w-[300px] max-w-[calc(100vw-32px)] rounded-card bg-surface p-4 text-left shadow-overlay"
-      style={{ animation: `pop-in 160ms ${EASE} both`, transformOrigin: "top center" }}
-    >
-      <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-2">
-          <Dot phase={phase} />
-          <span className="min-w-0 truncate text-[13.5px] font-medium text-ink">{phaseTitle(phase)}</span>
-        </div>
-        <p className="text-[12.5px] leading-relaxed text-ink-2">{phaseExplanation(phase)}</p>
-        {facts.length > 0 && (
-          <ul className="flex flex-col gap-1 text-[11.5px] text-ink-3 tabular-nums">
-            {facts.map((f) => <li key={f}>{f}</li>)}
-          </ul>
-        )}
-        {phase !== "online" && (
-          /* host-protected reconnect control inside connection details */
-          <Button tone="primary" icon="retry" busy={trying} onClick={onRetry} className="w-full">
-            {t("lib-connection.retry_now")}
-          </Button>
-        )}
-      </div>
-    </div>
-  );
+export function ConnectionDetailsView(props: ConnectionDetailsViewProps) {
+  const mod = detailsMod.useModule(true);
+  return mod ? <mod.ConnectionDetailsView {...props} /> : null;
 }
 
 /** Why the pill says what it says, the next try and since when, and "Retry now". `now` fixed: tests and screenshots. */
-export function ConnectionDetails({ conn, link, now: fixed, deps }: { conn: Conn; link: ConnLink; now?: number; deps?: ConnectionDetailsDeps }) {
-  const fixedNow = fixed ?? deps?.now;
-  const tick = useNow(1000, fixedNow === undefined);
-  const now = fixedNow === undefined ? tick : typeof fixedNow === "function" ? fixedNow() : fixedNow;
-  // a click shows that it is trying for a moment (the socket answers within that, or the next try's line says when)
-  const [trying, setTrying] = useState(false);
-  const tryingRef = useRef(false);
-  useEffect(() => {
-    if (!trying) {
-      tryingRef.current = false;
-      return;
-    }
-    const id = setTimeout(() => {
-      tryingRef.current = false;
-      setTrying(false);
-    }, 900);
-    return () => clearTimeout(id);
-  }, [trying]);
-  useEffect(() => () => { tryingRef.current = false; }, []);
-  const onRetry = () => {
-    if (tryingRef.current) return;
-    tryingRef.current = true;
-    setTrying(true);
-    (deps?.reconnectNow ?? reconnectNow)();
-  };
-  return <ConnectionDetailsView conn={conn} link={link} now={now} trying={trying} onRetry={onRetry} />;
+export function ConnectionDetails(props: { conn: Conn; link: ConnLink; now?: number; deps?: ConnectionDetailsDeps }) {
+  const mod = detailsMod.useModule(true);
+  return mod ? <mod.ConnectionDetails {...props} /> : null;
 }

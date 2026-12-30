@@ -1,14 +1,18 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../../i18n";
 import { navHistoryAriaKeyshortcuts, navHistoryShortcutHint } from "../../../lib/shortcuts";
 import { navigate } from "../../../lib/router";
 import { navHistorySnapshot, resetNavHistory, setCurrentNavTitle } from "../../../lib/nav-stack";
-import { NavHistoryArrows } from "./NavHistoryArrows";
+import { NavHistoryArrows, preloadNavHistoryMenu } from "./NavHistoryArrows";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+beforeAll(async () => {
+  await preloadNavHistoryMenu();
+});
 
 let host: HTMLDivElement;
 let root: Root;

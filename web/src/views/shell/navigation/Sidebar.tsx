@@ -84,7 +84,6 @@ import { Icon, type IconName } from "../../../ui/icons";
 import { HubNoticeLine as HubNoticeLineContent } from "../../agents/HubNoticeRow";
 import { DeleteSessionDialog, RenameDialog, RenameSpaceDialog, SnoozeSessionDialog } from "../../chat/SessionDialogs";
 import { collectSnoozedSessions, isSessionSnoozed } from "../../../lib/session-snooze";
-import { SnoozedAgentsSection } from "../../agents/SnoozedAgentsSection";
 import { AGENT_ARCHIVES_FEATURE } from "../../../lib/agent-archive-state";
 import { AgentSelectionScope } from "../../agents/AgentSelectionScope";
 import { AgentRowMenu, MarkSeenDialog as MarkSeenDialogContent, NodeMenu, SpaceMenu } from "../../AgentMenus";
@@ -236,6 +235,7 @@ const SidebarTagGroups = lazy(() => import("../../SidebarTagGroups"));
 const ConversationGroupEditor = lazy(() => import("../../ConversationGroupEditor"));
 
 const ClearSeenButton = lazy(() => import("../../agents/ClearSeenButton"));
+const SnoozedAgentsSection = lazyPage(() => import("../../agents/SnoozedAgentsSection").then((m) => m.SnoozedAgentsSection));
 const MarkSeenDialog = memo(MarkSeenDialogContent);
 
 /** Releases held seen rows when the computer filter or assistant scope changes (#12585). */
@@ -2999,17 +2999,19 @@ function LegacyAgentsBlock({ reg, hover, activeKey, go, onNewAgent, onNavigate, 
       )}
       {snoozeSidebarPlacement.showSnoozed && snoozedAgents.length > 0 && <SidebarOrderMark title={t("sidebar.snoozed_section")} sessions={snoozedAgents} />}
       {snoozeSidebarPlacement.showSnoozed && snoozedAgents.length > 0 && (
-        <SnoozedAgentsSection
-          data-ui-placement={NAV_SIDEBAR_AGENTS_SNOOZED}
-          sessions={snoozedAgents}
-          folded={snoozedFolded}
-          onToggle={toggleSnoozed}
-          activeKey={activeKey}
-          reg={reg}
-          hover={hover}
-          go={go}
-          onRowMenu={onRowMenu}
-        />
+        <Suspense fallback={null}>
+          <SnoozedAgentsSection
+            data-ui-placement={NAV_SIDEBAR_AGENTS_SNOOZED}
+            sessions={snoozedAgents}
+            folded={snoozedFolded}
+            onToggle={toggleSnoozed}
+            activeKey={activeKey}
+            reg={reg}
+            hover={hover}
+            go={go}
+            onRowMenu={onRowMenu}
+          />
+        </Suspense>
       )}
       </div>
       </Collapse>
