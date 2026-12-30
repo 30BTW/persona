@@ -206,6 +206,10 @@ func TestARepeatAnsweredAsADuplicateTaintsOneTurnAtMost(t *testing.T) {
 				}
 				return len(rows) == 1
 			})
+			// Fix the send count once, before the clock advance and every drain. The attempt row is saved before the
+			// device call records the send; re-reading the count after a placeholder step would baseline past the very
+			// send this loop waits for.
+			afterSends := len(r.sendRecords())
 			clock.add(11 * time.Minute)
 			for repeated := false; !repeated; {
 				var row relayRow
@@ -222,9 +226,6 @@ func TestARepeatAnsweredAsADuplicateTaintsOneTurnAtMost(t *testing.T) {
 						clock.add(time.Second)
 					}
 				}
-				// Fix the send count before the drain: SessionsChanged starts the send synchronously enough that the
-				// record can exist by the time the call returns, and the helper must not baseline past it.
-				afterSends := len(r.sendRecords())
 				listedQueueSynced(t, svc, hub, proto.StatusIdle)
 				// The list projection has registered the idle edge; call SessionsChanged directly too, because its
 				// relay drain runs on the list callback rather than the projection FIFO. The relay's sending
