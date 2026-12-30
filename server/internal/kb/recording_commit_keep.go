@@ -165,6 +165,7 @@ func (s *Store) saveRecording(r *Recording, segs []RecordingSegment) (err error)
 	if err = remove(journal); err != nil {
 		return err
 	}
+	s.reads.invalidate(KindRecording)
 	syncRecordingDir(s.path(KindRecording, string(r.ID)))
 	s.bumpMutationVersion()
 	s.bumpCountsVersion()

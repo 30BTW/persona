@@ -319,6 +319,7 @@ func (s *Store) finishIngestLocked(in *ingestIntent, c *Chat, recovering bool) e
 	if err := s.writeIngest(s.path(KindChat, in.ChatID, "meta.json"), in.Meta); err != nil {
 		return err
 	}
+	s.reads.invalidate(KindChat)
 	if in.Version == 2 {
 		if err := s.compactReceiptDelta(in.ChatID, false); err != nil {
 			return err

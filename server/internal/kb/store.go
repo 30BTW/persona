@@ -410,6 +410,7 @@ type Store struct {
 	// meta.mu, both leaves.
 	chatFactsIdx chatFactsIndex
 	sources      sourceCatalogCache
+	reads        readIndexes
 }
 
 // MutationVersion returns the store's monotonic write counter for cache invalidation.
@@ -781,6 +782,11 @@ func (s *Store) IDs(kind string) []string {
 }
 
 func (s *Store) entityIDs(kind string) ([]string, error) {
+	return s.cachedIDs(kind)
+}
+
+func (s *Store) scanIDs(kind string) ([]string, error) {
+	s.reads.count(directoryScan)
 	entries, err := os.ReadDir(filepath.Join(s.Dir, kind))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err

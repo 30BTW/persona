@@ -213,6 +213,7 @@ func (s *Store) initializeUserPerson(person *Person, hashes []string) error {
 	}
 	s.metaMu.Lock()
 	defer s.metaMu.Unlock()
+	defer s.reads.invalidate(KindPerson)
 	target := s.path(KindPerson, person.ID)
 	if _, err := os.Lstat(target); !os.IsNotExist(err) {
 		return fmt.Errorf("kb_update: cannot initialize existing people path for %q", person.ID)

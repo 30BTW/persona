@@ -366,7 +366,7 @@ func (s *Service) nonLeaderProjectContext(ctx context.Context, machine, session,
 				addKB(&bound, s.projectsForTask(ctx, e, t, canon, ""))
 			}
 		}
-		addKB(&catalog, e.Store.Projects())
+		catalog = kb.RecallProjects(e.Store, memrecall.NewKnownProject)
 	}
 	return memrecall.NewProjectContext(bound, query, tag, catalog)
 }

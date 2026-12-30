@@ -37,6 +37,9 @@ func (e *Engine) ObserveChanges() {
 
 func (s *Store) notify(kind, id, what string) {
 	s.bumpMutationVersion()
+	if what == "metadata" {
+		s.reads.invalidate(kind)
+	}
 	if kind == KindProject || kind == KindChat {
 		s.invalidatePrompt()
 	}
@@ -417,6 +420,7 @@ func (s *Store) putEntityOverlayWithWhat(kind, id string, v any, t *Tagging, man
 	if changed {
 		err = writeJSON(path, incoming)
 		if err == nil {
+			s.reads.invalidate(kind)
 			// Count the write while metaMu is held: a reader taking the lock next must not see the new file under the
 			// old MutationVersion (notify bumps it again after the unlock).
 			s.bumpMutationVersion()
