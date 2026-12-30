@@ -20,14 +20,15 @@ import (
 )
 
 // nodeUpdatePullCallTimeout bounds a single node.update.pull RPC call (overridden in tests).
-// The node itself enforces an inactivity timeout (2m) and a 30m overall ceiling.
-var nodeUpdatePullCallTimeout = 12 * time.Minute
+// It exceeds nodeupdate.PullMaxTimeout (30m) so the node's own ceiling normally fires first
+// and releases its pulling state cleanly before the hub cancels the RPC and falls back.
+var nodeUpdatePullCallTimeout = nodeupdate.PullMaxTimeout() + time.Minute
 
 func nodeUpdatePullTimeout() time.Duration {
 	if nodeUpdatePullCallTimeout > 0 {
 		return nodeUpdatePullCallTimeout
 	}
-	return 12 * time.Minute
+	return nodeupdate.PullMaxTimeout() + time.Minute
 }
 
 func isHexSHA256(s string) bool {
