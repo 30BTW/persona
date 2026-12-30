@@ -76,6 +76,12 @@ func (s *Service) Handle(ctx context.Context, method string, raw json.RawMessage
 			return nil, err
 		}
 		return s.updater.Begin(p)
+	case "node.update.pull":
+		var p proto.NodeUpdatePullParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		return s.updater.Pull(ctx, p)
 	case "node.update.chunk":
 		// Bound the base64 payload before decoding an untrusted allocation.
 		if len(raw) > 2*nodeupdate.MaxChunk+1024 {

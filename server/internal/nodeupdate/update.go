@@ -168,6 +168,7 @@ type Manager struct {
 	reason                  string
 	needsRestart            bool
 	upload                  *upload
+	pulling                 bool
 	lastFailedID            string
 	lastFailedErr           error
 	restart                 func(string)
@@ -423,6 +424,9 @@ func (m *Manager) Begin(p proto.NodeUpdateBeginParams) (proto.NodeUpdateBeginRes
 		return proto.NodeUpdateBeginResult{}, fmt.Errorf("unsupported node update encoding %q", p.Encoding)
 	}
 	m.expireLocked()
+	if m.pulling {
+		return proto.NodeUpdateBeginResult{}, errors.New("another node update is in progress")
+	}
 	if u := m.upload; u != nil {
 		if u.Spec == p {
 			return proto.NodeUpdateBeginResult{ID: u.ID, Offset: u.Offset}, nil
@@ -1186,6 +1190,10 @@ func (m *Manager) armSweepLocked() {
 			return
 		}
 		m.expireLocked()
+		if m.pulling {
+			m.armSweepLocked()
+			return
+		}
 		keep := ""
 		if m.upload != nil {
 			keep = m.upload.Path

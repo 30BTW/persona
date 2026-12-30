@@ -293,6 +293,18 @@ func TestNodeUpdateGzipCapabilityAnnouncedAndOptional(t *testing.T) {
 	}
 }
 
+func TestNodeUpdatePullCapabilityAnnouncedAndOptional(t *testing.T) {
+	if NodeUpdatePull != "node_update_pull_v1" {
+		t.Fatalf("NodeUpdatePull = %q, want node_update_pull_v1", NodeUpdatePull)
+	}
+	if !slices.Contains(Announced, NodeUpdatePull) {
+		t.Fatalf("Announced lacks %q", NodeUpdatePull)
+	}
+	if slices.Contains(Required, NodeUpdatePull) {
+		t.Fatalf("%q must be optional, never in Required", NodeUpdatePull)
+	}
+}
+
 func TestResolveComputerCallBackend(t *testing.T) {
 	const native = PersonaControlBackend
 	tests := []struct {

@@ -121,6 +121,10 @@ func (m *Machine) endUpdateHandoff() {
 // legacyNodeUpdate runs the pre-session_host_v1 deploy flow: waiting for idle,
 // retrying node_update_busy, draining active work and confirming via runner counts.
 func (m *Machine) legacyNodeUpdate(ctx context.Context, bin string, record *nodeDeployRecord, resuming bool) error {
+	return m.legacyNodeUpdatePkg(ctx, nodePackage{}, bin, record, resuming)
+}
+
+func (m *Machine) legacyNodeUpdatePkg(ctx context.Context, pkg nodePackage, bin string, record *nodeDeployRecord, resuming bool) error {
 	m.mu.Lock()
 	already := resuming && m.online && replacementProcessReady(m.info, record, nil, m.peer, "")
 	resumingDrain := !already && record.Phase == "draining" && matchesDrainingInfo(*record, m.info)
@@ -154,6 +158,7 @@ func (m *Machine) legacyNodeUpdate(ctx context.Context, bin string, record *node
 		handoffDeadline = time.Now().Add(grace)
 	}
 	defer m.endUpdateHandoff()
+	var pullAttempted bool
 	for {
 		record.TransactionID = ""
 		record.beginSent = false
@@ -175,7 +180,7 @@ func (m *Machine) legacyNodeUpdate(ctx context.Context, bin string, record *node
 		// drains. Each transfer RPC is bounded by progress (nodeUpdateTransferStep) rather than a short total wall-clock
 		// deadline so slow links that keep advancing chunks are not cut off, and commit keeps its full deployCommitWait
 		// budget for first-run scans and signing.
-		outcome, err := m.transferAndCommitNodeUpdate(ctx, bin, record, int(grace/time.Second))
+		outcome, err := m.transferAndCommitNodeUpdatePkg(ctx, pkg, bin, record, int(grace/time.Second), &pullAttempted)
 		var remote *rpc.Error
 		if errors.As(err, &remote) && remote.Code == proto.CodeNodeUpdateBusy {
 			select {
@@ -229,8 +234,13 @@ type nodeCommitOutcome struct {
 }
 
 func (m *Machine) transferAndCommitNodeUpdate(ctx context.Context, bin string, record *nodeDeployRecord, handoffGraceSeconds int) (nodeCommitOutcome, error) {
+	var pullAttempted bool
+	return m.transferAndCommitNodeUpdatePkg(ctx, nodePackage{}, bin, record, handoffGraceSeconds, &pullAttempted)
+}
+
+func (m *Machine) transferAndCommitNodeUpdatePkg(ctx context.Context, pkg nodePackage, bin string, record *nodeDeployRecord, handoffGraceSeconds int, pullAttempted *bool) (nodeCommitOutcome, error) {
 	var hot, drainCapable bool
-	peer, preVersion, txID, abort, err := m.uploadNodeUpdateBinary(ctx, bin, record, func() {
+	peer, preVersion, txID, abort, err := m.uploadOrPullNodeUpdate(ctx, pkg, bin, record, pullAttempted, func() {
 		hot = nodeHas(m.info, nodeproto.NodeHotUpdate)
 		drainCapable = !hot && nodeHas(m.info, nodeproto.NodeUpdateDrain)
 		record.HotUpdate = hot
