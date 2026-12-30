@@ -161,6 +161,9 @@ GUEST_BUSY = "guest_busy"
 # answer is final or the supervised work behind a progress update settles. Feishu's own reaction keys.
 REACT_ON_IT = "OnIt"
 REACT_DONE = "DONE"
+# A turn can end without a send callback. Match the hub's ten-minute visitor busy window.
+GUEST_PROGRESS_SECONDS = 600
+GUEST_PROGRESS_LIMIT = 1000
 # The send key a hook delivery claims, once per message id: a message with one is a hook command, not an /agent.
 HOOK_KEY = "hook:"
 HOOK_REPLY_KEY = "hook-reply:"
@@ -711,6 +714,9 @@ class Connector:
         # Non-owner direct-chat requests are off by default. These lists only avoid reporting obviously inadmissible
         # messages; the hub still owns guest policy and must reject a sender or chat that is not currently allowed.
         self.guest_rules = GuestRules({})
+        self.guest_dm_progress = False
+        self._guest_pending = {}  # request -> (account, generation, expiry timer or None while held)
+        self._guest_markers = {}  # recent progress reactions to exclude from owner takeover probes
         self.guest_dm_enabled = False
         self.guest_dm_allowed_senders = frozenset()
         self.guest_dm_allowed_chats = frozenset()
@@ -916,6 +922,7 @@ class Connector:
             self._account_gen += 1
             generation = self._account_gen
             self._reaction_failure = None
+        self._clear_guest_progress()
         if self.messaging and not self.store.get_meta("messaging_owner"):
             self.store.set_meta("messaging_owner", self._account_id)
         self._stop.set()
@@ -1023,6 +1030,7 @@ class Connector:
             self._dirty.set()
             self._catch_stop.set()
             self._catch_queue.put(_CATCH_STOP)
+        self._clear_guest_progress()
         if self._catch_thread is not None:
             self._catch_thread.join(30)
             with self._worker_lock:
@@ -1059,7 +1067,7 @@ class Connector:
                     self.store.mark_chat_read(m["chat"], pos)
                 elif pos > 0:
                     self.store.record_incoming_unread(m["chat"], pos)
-                    if not self._guarded_guest(m):
+                    if not self._guarded_guest(m) and not self._progress_command(m, me):
                         self._maybe_auto_react(m, generation=generation)
             if not self._maybe_hook(m, generation=generation, account=me):
                 if not self._maybe_agent(m, prior_chat=prior_chat, generation=generation, account=me):
@@ -1896,6 +1904,20 @@ class Connector:
                 return True
         return False
 
+    def _progress_command(self, m, me):
+        """A command using progress must not also get the generic acknowledgement before admission."""
+        if not self.guest_dm_progress or m.get("chat_kind") != "dm":
+            return False
+        found = self._guest_request(m, me)
+        return found is not None and found[0] == "agent"
+
+    def _show_guest_progress(self, m, message):
+        guest = message.get("guest") or {}
+        return (self.guest_dm_progress and m.get("chat_kind") == "dm" and guest.get("trigger") == "agent"
+                and guest.get("version") in (2, 3) and not m.get("chat_kind_unknown")
+                and not m.get("recalled") and not m.get("deleted") and not self._is_excluded(m["chat"], "dm")
+                and self.guest_rules.mode_for(m["sender"], m["chat"], False) in ("auto", "all_confirm"))
+
     def _maybe_guest_dm(self, m, prior_chat=None, generation=None, account=None):
         """Hands one live, fresh, allowlisted visitor trigger to the hub. _on_live is the only caller, so history
         catch-up cannot invoke it. Unlike the owner path this gathers no prior messages, members, quote or images."""
@@ -1932,7 +1954,8 @@ class Connector:
             "guest": {"version": 1, "sender_id": m["sender"], "chat_id": m["chat"],
                       "trigger": trigger, "request_id": m["id"]},
         }
-        if guarded:
+        # v1 can acknowledge a policy refusal. Only v2+ distinguishes it from admission.
+        if guarded or (self.guest_dm_progress and trigger == "agent" and m.get("chat_kind") == "dm"):
             message["guest"]["version"] = 3 if self.guest_rules.active else 2
         if m.get("chat_kind") == "group":
             message["chat_kind"] = "group"
@@ -1985,9 +2008,12 @@ class Connector:
                     if not self._generation_active(generation, me):
                         return False
                     try:
+                        progress = self._show_guest_progress(m, message) and not self.store.guest_request(m["id"])
                         self.store.register_guest_request(
                             m["id"], m["chat"], m["sender"], m.get("at") or time.time(), account=me,
                         )
+                        if progress and generation is not None and not self._closed:
+                            self._start_guest_progress(m["id"], me, generation)
                     except Exception as e:
                         self._log("recording a guest request failed: %s" % type(e).__name__)
                 return True
@@ -2525,7 +2551,17 @@ class Connector:
             if (kept is None or kept["chat"] != guest["chat"] or kept["sender"] != guest["sender"]
                     or kept["sender"] == me or not me or (guest.get("account") or "") != me):
                 raise RpcError("访客请求与原消息不一致", CANNOT_SEND)
-            return self._guest_channel_send(p, ref, raw, guest, signed_in, me)
+            mid = guest["id"]
+            try:
+                result = self._guest_channel_send(p, ref, raw, guest, signed_in, me)
+            except Exception:
+                self._end_guest_progress(mid)
+                raise
+            # Holds are also kind=answer. A suppressed or unconfirmed send is never completion.
+            if ref in (HOLD_NOTICE_REF + mid, "larkxdm:" + mid):
+                done = ref == "larkxdm:" + mid and bool(result.get("message_id"))
+                self._end_guest_progress(mid, done)
+            return result
         request = self.store.message(p.get("reply_to") or "") if p.get("reply_to") else None
         if not signed_in or request is None:
             raise RpcError("没有可以回复的 %s 消息" % self.prefix, CANNOT_SEND)
@@ -2798,12 +2834,67 @@ class Connector:
             self._note_own_reaction(msg_id, key)
         try:
             method(msg_id, key)
+            return True
         except Exception as e:
             self._log("reaction %s on a request failed: %s" % (key, type(e).__name__))
+            return False
 
     def _note_own_reaction(self, msg_id, key):
         if self.reaction_triggers is not None:
             self.reaction_triggers.note_own(msg_id, key)
+
+    def _start_guest_progress(self, mid, account, generation):
+        """Called under _session_lock after the hub accepts a new request, before a fast reply can send."""
+        if len(self._guest_pending) >= GUEST_PROGRESS_LIMIT:
+            held = next((k for k, (_, _, t) in self._guest_pending.items() if t is None), None)
+            if held is None:
+                return  # Keep every live timer so its working reaction can be removed.
+            del self._guest_pending[held]
+        timer = threading.Timer(GUEST_PROGRESS_SECONDS, self._end_guest_progress,
+                                args=(mid,), kwargs={"expiry_generation": generation})
+        timer.daemon = True
+        timer.start()
+        self._guest_pending[mid] = (account, generation, timer)
+        self._mark_guest_progress(mid, REACT_ON_IT)
+
+    def _mark_guest_progress(self, mid, key):
+        # A takeover probe may observe the reaction while the gateway call is still in flight.
+        self._guest_markers[mid] = key
+        if len(self._guest_markers) > GUEST_PROGRESS_LIMIT:
+            completed = next((k for k, v in self._guest_markers.items() if v == REACT_DONE), mid)
+            del self._guest_markers[completed]
+        if not self._react(mid, key):
+            self._guest_markers.pop(mid, None)
+
+    def _end_guest_progress(self, mid, done=False, *, expiry_generation=None):
+        if not self.guest_dm_progress:
+            return
+        with self._session_lock:
+            state = self._guest_pending.get(mid)
+            if state is None or (expiry_generation is not None and state[1] != expiry_generation):
+                return
+            del self._guest_pending[mid]
+            account, generation, timer = state
+            if timer is not None:
+                timer.cancel()
+            if self._closed or not self._generation_active(generation, account):
+                return
+            if timer is not None and self._guest_markers.get(mid) == REACT_ON_IT:
+                self._react(mid, REACT_ON_IT, remove=True)
+                self._guest_markers.pop(mid, None)
+            if done:
+                self._mark_guest_progress(mid, REACT_DONE)
+            else:
+                # A subsequent owner approval or a successful retry can still complete the request.
+                self._guest_pending[mid] = (account, generation, None)
+
+    def _clear_guest_progress(self):
+        with self._session_lock:
+            for _, _, timer in self._guest_pending.values():
+                if timer is not None:
+                    timer.cancel()
+            self._guest_pending.clear()
+            self._guest_markers.clear()
 
     def _react_done(self, msg_id):
         with self._lock:
@@ -5846,6 +5937,7 @@ class Connector:
                 self._history_chats_synced_at = 0.0
                 self._account_gen += 1
                 self._reaction_failure = None
+            self._clear_guest_progress()
             if self.guest_pace is not None:
                 self.guest_pace.forget()
         return {}

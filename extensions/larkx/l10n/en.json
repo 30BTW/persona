@@ -8,6 +8,10 @@
       "title": "/agent reply suffix",
       "description": "The AI disclosure added to replies to your own commands (default /agent) and self-mentions. Pushes and guest replies without a separate suffix also use it. Fewer than 4 characters after trimming restores the default. Messages ending with this line cannot trigger the assistant or command hooks."
     },
+    "guest_dm_progress": {
+      "title": "Progress on visitor commands",
+      "description": "Show a working reaction after the assistant accepts a direct message command and a done reaction after the final reply is sent. Waiting for your approval does not count as done. Off by default."
+    },
     "guest_dm_plain": {
       "title": "Check ordinary direct messages",
       "description": "Allow listed visitors to ask without a prefix or mention. The topic check runs before a reply."

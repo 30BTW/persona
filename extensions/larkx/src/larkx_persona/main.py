@@ -116,6 +116,7 @@ class Plugin:
             self.connector.keep_recalled_messages = config.get("keep_recalled_messages", False) is True
             self.connector.mention = config.get("agent_mention", True) is not False
             self.connector.guest_rules = GuestRules(config)
+            self.connector.guest_dm_progress = config.get("guest_dm_progress") is True
             self.connector.guest_dm_plain = config.get("guest_dm_plain") is True
             self.connector.guest_group_scope = config.get("guest_group_scope", "allowlist")
             self.connector.guest_groups = normalize_guest_ids(config.get("guest_groups"))

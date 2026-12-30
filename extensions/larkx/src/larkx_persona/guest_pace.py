@@ -710,6 +710,7 @@ class GuestPace:
     def _by_owner(self, ident, keys):
         """The account's reactions on a message that are the owner's: larkx's own automatic one is not."""
         keys = set(keys or ()) - {"Typing"}
+        keys.discard(self.host._guest_markers.get(ident))
         auto = self.host.store.send_result("auto-react:" + ident) if keys else None
         return sorted(keys - {self.host.auto_react_emoji if auto == "" else auto})
 

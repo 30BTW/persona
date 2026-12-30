@@ -1,5 +1,9 @@
 # larkx changelog
 
+## 0.29.0 - 2026-12-30
+
+- Add opt-in progress reactions for accepted visitor DM commands. A hold notice does not mark a reply as done.
+
 ## 0.28.1 - 2026-12-30
 
 - Treat Feishu large-group auto-mute (`Chat.userAutoMuteSetting.largeChatAutoMute.isMute`, also `chatAutoMuteSetting`) as whole-chat `"muted"` in `feed.mute_of` and `real.mute_state` even when legacy `isRemind` stays `True`, while continuing to ignore `isMuteAtAll`, `botAutoMutes`, and `noticeType`.

@@ -77,6 +77,7 @@ class ManifestTest(unittest.TestCase):
             "guest_dm_allowed_senders": "channel",
             "guest_dm_allowed_chats": "channel",
             "guest_dm_reply_suffix": "channel",
+            "guest_dm_progress": "advanced",
             "guest_dm_mode": "advanced",
             "guest_dm_project_summaries": "advanced",
             "guest_dm_topic_summaries": "advanced",
@@ -116,6 +117,17 @@ class ManifestTest(unittest.TestCase):
             "perspective_use_memory_hints": "advanced",
         }
         self.assertEqual(actual, expected)
+
+    def test_guest_dm_progress_is_off_by_default_and_localized(self):
+        field = self.manifest["configuration"]["properties"]["guest_dm_progress"]
+        self.assertEqual(field["type"], "boolean")
+        self.assertIs(field["default"], False)
+        for language in ("en", "zh-Hans", "ja"):
+            with self.subTest(language=language):
+                path = Path(__file__).resolve().parents[1] / "l10n" / (language + ".json")
+                labels = json.loads(path.read_text(encoding="utf-8"))["configuration"]["guest_dm_progress"]
+                self.assertTrue(labels["title"])
+                self.assertTrue(labels["description"])
 
     def test_guest_reply_suffix_is_optional_and_localized(self):
         properties = self.manifest["configuration"]["properties"]

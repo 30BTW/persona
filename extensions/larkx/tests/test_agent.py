@@ -1176,6 +1176,7 @@ class AgentTopicTest(unittest.TestCase):
                 "guest_dm_enabled",
                 "guest_dm_allowed_senders",
                 "guest_dm_allowed_chats",
+                "guest_dm_progress",
                 "guest_dm_plain",
                 "guest_group_scope",
                 "guest_groups",
@@ -1228,6 +1229,7 @@ class AgentTopicTest(unittest.TestCase):
         self.assertEqual(props["message_retention_days"]["default"], 30)
         self.assertEqual(props["region"]["default"], "feishu")
         self.assertEqual(props["triage_rules"]["default"], "")
+        self.assertIs(props["guest_dm_progress"]["default"], False)
         self.assertEqual(props["agent_prefix"]["default"], AGENT_PREFIX)
         command_threads = props["agent_command_threads"]
         self.assertEqual(command_threads["type"], "array")
