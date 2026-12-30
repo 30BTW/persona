@@ -203,12 +203,13 @@ describe("Sidebar Lark conversation drag-and-drop placement", () => {
     expect(agentsZone.dataset.placementOver).toBe("true");
     await act(async () => {
       agentsZone.dispatchEvent(makeDragEvent("drop", dt1));
-      await new Promise((r) => setTimeout(r, 20));
+      await vi.dynamicImportSettled();
     });
-
-    expect(placementCalls).toContainEqual({ id: "lark-agent-1", placement: "agents" });
-    expect(chatsZone.querySelector('a[href="/persona/lark-agent-1"]')).toBeNull();
-    expect(agentsZone.querySelector('a[href="/persona/lark-agent-1"]')).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(placementCalls).toContainEqual({ id: "lark-agent-1", placement: "agents" });
+      expect(chatsZone.querySelector('a[href="/persona/lark-agent-1"]')).toBeNull();
+      expect(agentsZone.querySelector('a[href="/persona/lark-agent-1"]')).toBeTruthy();
+    });
 
     // Drag lark-in-agents from Agents back onto Persona chats dropzone.
     const dt2 = new Map<string, string>();
@@ -219,12 +220,13 @@ describe("Sidebar Lark conversation drag-and-drop placement", () => {
     await act(async () => {
       chatsZone.dispatchEvent(makeDragEvent("dragover", dt2));
       chatsZone.dispatchEvent(makeDragEvent("drop", dt2));
-      await new Promise((r) => setTimeout(r, 20));
+      await vi.dynamicImportSettled();
     });
-
-    expect(placementCalls).toContainEqual({ id: "lark-in-agents", placement: "chats" });
-    expect(chatsZone.querySelector('a[href="/persona/lark-in-agents"]')).toBeTruthy();
-    expect(agentsZone.querySelector('a[href="/persona/lark-in-agents"]')).toBeNull();
+    await vi.waitFor(() => {
+      expect(placementCalls).toContainEqual({ id: "lark-in-agents", placement: "chats" });
+      expect(chatsZone.querySelector('a[href="/persona/lark-in-agents"]')).toBeTruthy();
+      expect(agentsZone.querySelector('a[href="/persona/lark-in-agents"]')).toBeNull();
+    });
   });
 
   it("exposes Move back to Persona chats in AgentRowMenu only for moved Lark conversations", () => {

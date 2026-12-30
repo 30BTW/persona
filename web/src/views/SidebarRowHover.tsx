@@ -82,14 +82,14 @@ function scheduleOpen(row: HTMLElement, read: () => RowHoverDetail, requireFineP
   }, capture);
   media?.addEventListener("change", dismiss, { signal });
   const unroute = subscribeRoute(dismiss);
-  const timer = window.setTimeout(() => {
+  const timer = setTimeout(() => {
     // not over a group's editor beside the rows (#25940), which may have opened after the pointer came in
-    if (!row.isConnected || (requireFinePointer && !media?.matches) || document.querySelector("[data-conversation-group-editor]")) return dismiss();
+    if (typeof document === "undefined" || !row.isConnected || (requireFinePointer && !media?.matches) || document.querySelector("[data-conversation-group-editor]")) return dismiss();
     open = { row, sidebar, detail: read() };
     listeners.forEach((listener) => listener());
   }, 250);
   stop = () => {
-    window.clearTimeout(timer);
+    clearTimeout(timer);
     controller.abort();
     unroute();
   };
