@@ -11,8 +11,10 @@ import re
 import secrets
 import socket
 import sqlite3
+import string
 import threading
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -134,6 +136,14 @@ AGENT_TYPES = ("TEXT", "POST")
 CHANNEL_IMAGE_MOST = 3 << 20
 CHANNEL_IMAGES_MOST = 4
 AGENT_FRESH_SECONDS = 600
+# How long an external sender may claim a queued offer and how long its report may take. Both stay below the
+# hub's channel.send RPC limit (two minutes for a connector extension) and the 30 s socket read header window.
+OUTBOUND_CLAIM_WAIT_SECONDS = 25
+OUTBOUND_REPORT_WAIT_SECONDS = 25
+# Stored send result when an external sender confirmed delivery but gave no message id.
+EXTERNAL_SEND_RESULT = "__larkx_external__"
+# Short request summary handed to an external-delivery sender (one line, capped).
+HOOK_SUMMARY_MOST = 200
 AGENT_CONTEXT_MESSAGES = 20
 MENTION_CONTEXT_MESSAGES = 50
 MEMBERS_CACHE_SECONDS = 300
@@ -702,6 +712,12 @@ class Connector:
         self._sending = set()
         # Un-ID'd forwarded echoes kept until their live copy arrives (or expires), so echoed commands never loop.
         self._pending_forward_echoes = []
+        # Extensions contributing to the exported outbound_sender point (ids only), and their live claim waiters.
+        self._outbound_senders = []
+        self._outbound_waiters = []
+        # The one wait for each offered ref in this process. Every delivery state change happens under the lock.
+        self._outbound_waits = {}
+        self._outbound_lock = threading.RLock()
         self.retention_days = normalize_retention_days(retention_days)
         self.inbox_triage_chats = frozenset()
         self.inbox_exclude_chats = frozenset()
@@ -1309,6 +1325,8 @@ class Connector:
             return True
         if pushed and self._consume_forward_echo(message):
             return True
+        if self._consume_external_echo(message):
+            return True
         # A consumed or reported send id stays outgoing across repeated checks of the same message, even when no
         # local route or hook reply currently tracks sends (an echo consumed by one check must hold for the next).
         sender, ident = message.get("sender"), message.get("id")
@@ -1359,6 +1377,26 @@ class Connector:
         if matched and message.get("id"):
             self.store.record_sent_message("forward-echo:" + str(message["id"]), str(message["id"]), sender)
         return matched
+
+    def _consume_external_echo(self, message):
+        """Recognize an unsuffixed copy of a message an external sender delivered.
+
+        The fingerprint match is best effort; the trigger guard is the loop guarantee. A hit remembers
+        the received id in the sends ledger, confirms the delivery and wakes the wait for its report.
+        """
+        sender = message.get("sender")
+        chat = message.get("chat")
+        ident = message.get("id")
+        if not sender or not chat or not ident:
+            return False
+        fingerprints = echo_fingerprints(message.get("text"), message.get("markdown"), message.get("type"))
+        if not fingerprints:
+            return False
+        with self._outbound_lock:
+            ref = self.store.consume_external_echo(
+                str(sender), str(chat), fingerprints, str(ident), now=time.time())
+            self._wake_delivery(ref)
+        return bool(ref)
 
     def _external_request(self, source, direct=False):
         for rule in self.routes.values():
@@ -2550,6 +2588,185 @@ class Connector:
     def channel_reply(self, params):
         return self.channel_send(dict(params, is_async_reply=True))
 
+    # External-delivery extension point (see docs/extensions/extensions.md "Exported extension points").
+    OUTBOUND_SENDER_POINT = "outbound_sender"
+
+    def set_outbound_contributions(self, contributions):
+        """Track the extensions registered at the outbound_sender point (initialize and change events)."""
+        items = (contributions or {}).get(self.OUTBOUND_SENDER_POINT) or []
+        ids = []
+        for item in items:
+            if isinstance(item, dict):
+                ext = str(item.get("extension") or "").strip()
+                if ext and ext not in ids:
+                    ids.append(ext)
+        with self._outbound_lock:
+            if ids != self._outbound_senders:
+                self._outbound_senders = ids
+                self._log("outbound sender registrations: %s" % (", ".join(ids) if ids else "none"))
+
+    def outbound_sender_ids(self):
+        with self._outbound_lock:
+            return list(self._outbound_senders)
+
+    def _cached_open_chat_id(self, chat_id):
+        """The cached open_chat_id only; never fetches chat info to fill it."""
+        chat_id = str(chat_id or "")
+        if not chat_id:
+            return ""
+        now = time.time()
+        with self._lock:
+            cached = self._open_chat_ids.get(chat_id)
+            if cached and now - cached[0] < MEMBERS_CACHE_SECONDS:
+                return str(cached[1] or "")
+        return ""
+
+    @staticmethod
+    def _outbound_summary(text):
+        return " ".join((text or "").split())[:HOOK_SUMMARY_MOST]
+
+    def outbound_claim(self, extension_id, wait=OUTBOUND_CLAIM_WAIT_SECONDS):
+        """Long-poll for one offer for the sole registered sender. Returns None after the wait."""
+        wait = max(1.0, min(float(wait), OUTBOUND_CLAIM_WAIT_SECONDS))
+        with self._outbound_lock:
+            if len(self._outbound_senders) != 1 or self._outbound_senders[0] != extension_id:
+                raise RpcError("no outbound sender registration", "forbidden")
+            waiter = {"extension": extension_id, "event": threading.Event(), "offer": None}
+            self._outbound_waiters.append(waiter)
+        waiter["event"].wait(wait)
+        with self._outbound_lock:
+            # An offer placed as the wait timed out has already taken the waiter off the list.
+            if waiter in self._outbound_waiters:
+                self._outbound_waiters.remove(waiter)
+            return waiter["offer"]
+
+    def _wake_delivery(self, ref):
+        if ref in self._outbound_waits:
+            self._outbound_waits[ref].set()
+
+    def outbound_report(self, extension_id, params):
+        ref = params.get("ref")
+        if not isinstance(ref, str) or not ref:
+            raise RpcError("missing ref", "invalid_params")
+        with self._outbound_lock:
+            if len(self._outbound_senders) != 1 or self._outbound_senders[0] != extension_id:
+                raise RpcError("no outbound sender registration", "forbidden")
+            row = self.store.outbound_delivery(ref)
+            if row is None or row["extension"] != extension_id or row["state"] != "offered":
+                raise RpcError("delivery is unknown or closed", "not_found")
+            if time.time() >= row["deadline"]:
+                raise RpcError("delivery deadline passed", "conflict")
+            ok = params.get("ok") is True
+            if ok:
+                message_id, sent_text = params.get("message_id"), params.get("text")
+                message_id = message_id[:128] if isinstance(message_id, str) and message_id.strip() else ""
+                fingerprints = echo_fingerprints(sent_text) if isinstance(sent_text, str) else ()
+                self.store.settle_outbound_delivery(
+                    ref, "succeeded", message_id=message_id, fingerprint=next(iter(fingerprints), ""))
+            else:
+                self.store.settle_outbound_delivery(ref, "closed")
+            self._wake_delivery(ref)
+            return {"ref": ref, "ok": ok}
+
+    def _external_body_blocked(self, request, text, me):
+        """True when an unsuffixed echo of this body would itself start a command, hook, route or mention."""
+        if not (text or "").strip():
+            return True
+        msg_type = str(request.get("type") or "TEXT")
+        for source in _command_texts_for(msg_type, text):
+            if agent_request(source, self.prefix) is not None:
+                return True
+            if self.hooks is not None and self.hooks.enabled and self.hooks.match(source) is not None:
+                return True
+            for rule in self.routes.values():
+                if rule.key and rule.options.get("direct") and agent_request(
+                        source, rule.command, normalized=True) is not None:
+                    return True
+            for thread in self.command_threads:
+                if agent_request(source, thread.command, normalized=True) is not None:
+                    return True
+        if self.mention and self._text_mentions_self(request, text, me):
+            return True
+        return False
+
+    def _text_mentions_self(self, request, text, me):
+        with self._lock:
+            name = self._account
+        if name and _mention_spans(text, name):
+            return True
+        if "@" in text:
+            try:
+                for target in self._context_mentions(request, text):
+                    if str(target.get("id") or "") == str(me):
+                        return True
+            except Exception as error:
+                self._log("resolving self mention failed: %s" % type(error).__name__)
+        return False
+
+    def _await_delivery(self, key, deadline):
+        """Own the registered wait for key: the confirmed send result, or None with the delivery closed."""
+        self._outbound_waits[key].wait(max(0.0, deadline - time.time()))
+        with self._outbound_lock:
+            del self._outbound_waits[key]
+            # Read the state again: a report or echo may have come in as the wait timed out.
+            row = self.store.outbound_delivery(key)
+            if row["state"] == "succeeded":
+                return row["message_id"] or EXTERNAL_SEND_RESULT
+            self.store.settle_outbound_delivery(key, "closed")
+            return None
+
+    def _resume_delivery(self, key, account, owner):
+        """After a restart, finish the wait an earlier process left and take over its claim.
+
+        Returns (True, result) like _await_delivery, or (False, None) when this process already waits for key or
+        nothing is left to wait for; the unfinished claim then stays an unknown send.
+        """
+        with self._outbound_lock:
+            row = self.store.outbound_delivery(key)
+            if row is None or row["state"] == "closed" or key in self._outbound_waits:
+                return False, None
+            self._outbound_waits[key] = threading.Event()
+            if row["state"] == "succeeded":
+                self._wake_delivery(key)
+        result = self._await_delivery(key, row["deadline"])
+        self.store.reclaim_send(key, account, owner)
+        return True, result
+
+    def _external_deliver(self, key, account, request, body, in_thread):
+        """Offer one answer to the registered sender, once per ref, and wait for its report or echo.
+
+        Returns the confirmed send result, or None when larkx must send the regular suffix message. The trigger
+        check may consult member state, so it runs outside the outbound lock.
+        """
+        fingerprints = echo_fingerprints(body)
+        if not fingerprints:
+            return None
+        if self._external_body_blocked(request, body, account):
+            self._log("external send skipped: body triggers a self command")
+            return None
+        now = time.time()
+        deadline = now + OUTBOUND_REPORT_WAIT_SECONDS
+        offer = {
+            "ref": key, "body": body, "chat_id": request["chat"], "message_id": request["id"],
+            "in_thread": bool(in_thread), "requested_at": rfc3339(request.get("at") or now),
+            "summary": self._outbound_summary(request.get("text") or body), "deadline": rfc3339(deadline),
+        }
+        open_chat_id = self._cached_open_chat_id(request["chat"])
+        if open_chat_id:
+            offer["open_chat_id"] = open_chat_id
+        with self._outbound_lock:
+            waiter = next((w for w in self._outbound_waiters if [w["extension"]] == self._outbound_senders), None)
+            if waiter is None or self.store.outbound_delivery(key) is not None:
+                return None
+            self.store.create_outbound_delivery({
+                "ref": key, "account": account, "chat": request["chat"], "fingerprint": fingerprints.pop(),
+                "extension": waiter["extension"], "created_at": now, "deadline": deadline})
+            self._outbound_waits[key] = threading.Event()
+            self._outbound_waiters.remove(waiter)
+            waiter["offer"] = offer
+            waiter["event"].set()
+        return self._await_delivery(key, deadline)
+
     def channel_send(self, p):
         """An answer for one /agent: in the chat it was written in, under it, as the user, marked as written by AI. A
         push (kind push, no reply_to) goes only to the user's own chat with themself. A confirmed ref returns its
@@ -2611,10 +2828,17 @@ class Connector:
                 "is_async_reply": bool(p.get("is_async_reply")),
             })
 
+        def external():
+            if route:
+                route.invalidate(self.store, request, raw)
+            return self._external_deliver("channel:" + ref, me, request, raw, reply_in_thread)
+
+        # An offer places the answer by the request it replies to, which a top-level group message has not.
+        offered = p.get("kind", "answer") == "answer" and getattr(route, "hook", None) is None and not top_level
         out = self._channel_out(
             "channel:" + ref, request["chat"], text, target_root,
             lambda: self._context_mentions(request, text), reply_in_thread=reply_in_thread, account=me,
-            render=render if route else None,
+            render=render if route else None, external=external if offered else None,
             top_level=top_level,
             verify_top_level=(
                 lambda: self._verify_top_level_delivery(request["id"], request["chat"], me) if top_level else None
@@ -2988,15 +3212,28 @@ class Connector:
         self._react(msg_id, REACT_DONE)
 
     def _channel_out(self, key, chat, text, root, mentions=None, reply_in_thread=True, *, account, parent=None,
-                     render=None, top_level=False, verify_top_level=None):
+                     render=None, external=None, top_level=False, verify_top_level=None):
         """Keep the claim while sending and cache the confirmed message id by ref."""
         owner = secrets.token_hex(16)
         claimed, result = self.store.claim_send(key, account=account, owner=owner)
+        external_result = None
+        if not claimed and result == "":
+            claimed, external_result = self._resume_delivery(key, account, owner)
+        elif claimed and external is not None:
+            # Waits for the external sender outside the session lock, so a slow report never blocks other
+            # handovers, message reads or sign-in handling. The account checks below run after the wait.
+            external_result = external()
+        if external_result:
+            # Confirmed out: record it whatever happened to the sign-in meanwhile.
+            self.store.finish_send(key, external_result, owner=owner)
+            result, claimed = external_result, False
         if not claimed:
             if result is None:
                 raise RpcError("无法核对原发送账号，请重新发起请求。", CANNOT_SEND)
             if result == SUPPRESSED_SEND_RESULT:
                 return {"suppressed": True}
+            if result == EXTERNAL_SEND_RESULT:
+                return {"external": True}
             if result:
                 return {"message_id": result}
             raise RpcError(_UNKNOWN_SEND)
@@ -6265,13 +6502,57 @@ def _post_echo_texts(post):
     return out
 
 
+_MD_LINK_RE = re.compile(r"!?\[([^\]\n]*)\]\((?:[^)\s]+)(?:\s+\"[^\"]*\")?\)")
+_MD_HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+")
+_MD_QUOTE_RE = re.compile(r"^\s{0,3}>\s?")
+_MD_BULLET_RE = re.compile(r"^\s*[-*+]\s+")
+_MD_BOLD_RE = re.compile(r"\*\*([^*]+)\*\*")
+_MD_BOLD_UNDER_RE = re.compile(r"__([^_]+)__")
+_MD_ITALIC_RE = re.compile(r"(?<!\w)\*([^*]+)\*(?!\w)")
+_MD_STRIKE_RE = re.compile(r"~~([^~]+)~~")
+_MD_CODE_FENCE_RE = re.compile(r"```[^\n]*\n?(.*?)```", re.S)
+_MD_CODE_RE = re.compile(r"`([^`]*)`")
+_MD_AUTOLINK_RE = re.compile(r"<(https?://[^\s>]+)>")
+_MD_ESCAPE_RE = re.compile(r"\\([%s])" % re.escape(string.punctuation))
+_WS_RE = re.compile(r"\s+")
+
+
+def _canonical_echo_text(value):
+    """Conservative form of a body for echo matching: keeps every word, number and punctuation mark,
+    only dropping whitespace, escapes and Markdown syntax that a rich-text round trip adds or removes."""
+    text = unicodedata.normalize("NFC", value).replace("\r\n", "\n").replace("\r", "\n")
+    text = _MD_ESCAPE_RE.sub(r"\1", text)
+    text = _MD_CODE_FENCE_RE.sub(lambda m: m.group(1), text)
+    text = _MD_CODE_RE.sub(lambda m: m.group(1), text)
+    text = _MD_LINK_RE.sub(lambda m: m.group(1), text)
+    text = _MD_AUTOLINK_RE.sub(lambda m: m.group(1), text)
+    lines = []
+    for line in text.split("\n"):
+        line = _MD_HEADING_RE.sub("", line)
+        line = _MD_QUOTE_RE.sub("", line)
+        line = _MD_BULLET_RE.sub("", line)
+        line = _MD_BOLD_RE.sub(lambda m: m.group(1), line)
+        line = _MD_BOLD_UNDER_RE.sub(lambda m: m.group(1), line)
+        line = _MD_ITALIC_RE.sub(lambda m: m.group(1), line)
+        line = _MD_STRIKE_RE.sub(lambda m: m.group(1), line)
+        lines.append(line)
+    return _WS_RE.sub("", "".join(lines))
+
+
+def echo_fingerprints(text, markdown="", msg_type=""):
+    """Canonical forms of a sent text, or of a read-back's text and Markdown without a rich-text title line."""
+    forms = {_canonical_echo_text(_command_texts_for(msg_type, value)[-1]) for value in (text, markdown)}
+    return forms - {""}
+
+
 def _command_texts_for(msg_type, text):
     """Where a command may start in text: itself, and for rich text also the body under its title line."""
     text = text or ""
     out = [text]
     if msg_type == "POST":
         first, newline, body = text.lstrip().partition("\n")
-        if newline and (first == "[富文本]" or first.startswith("[富文本] ")):
+        # The decoder's Markdown form has the same line with its punctuation escaped.
+        if newline and re.match(r"(\[富文本\]|\\\[富文本\\\])( |$)", first):
             out.append(body)
     return out
 

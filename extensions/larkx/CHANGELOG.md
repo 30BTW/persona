@@ -1,5 +1,10 @@
 # larkx changelog
 
+## 0.30.0 - 2026-12-30
+
+- Open the `outbound_sender` extension point: an installed, enabled extension that registers at it can claim `/agent` answers through the extension HTTP API and deliver them externally without the AI-answer suffix. With zero or more than one registrant, no live claim, an `outbound_hook` route, or a body that would trigger `/agent`, a route, a command hook or a self-mention, larkx sends the reply itself with the existing suffix.
+- Persist an echo fingerprint before handing a reply over, recognize the unsuffixed text or rich-text read-back at every outgoing-message entry (cards are confirmed only by the sender's report), and remember the received message id durably. Each reply is handed over at most once, across retries and restarts; an explicit failure or a missed deadline falls back to one regular suffix send, and a second call for a reply still in flight sends nothing.
+
 ## 0.29.1 - 2026-12-30
 
 - Accept a draft-less `connector.outbound.prepare` lookup (empty text, no mentions) for any verified numeric chat destination, so the owner sender is offered again in the Messages page and Inbox Feishu thread composers. `connector.outbound.send` still requires non-empty text; mentions, invalid text and unverified destinations still return a disabled option.

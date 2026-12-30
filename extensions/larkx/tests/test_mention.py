@@ -161,6 +161,9 @@ class MentionSettingsTest(unittest.TestCase):
             def start(self):
                 pass
 
+            def set_outbound_contributions(self, contributions):
+                pass
+
         import larkx_persona.main as main
         real = main.Connector
         main.Connector = Recorder

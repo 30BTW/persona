@@ -74,6 +74,10 @@ class Plugin:
             return fn(params)
         raise RpcError("unknown method " + method, "unknown_method")
 
+    def handle_event(self, event, params):
+        if event == "extension.contributions_changed":
+            self.connector.set_outbound_contributions(params.get("contributions_to_me"))
+
     def initialize(self, params):
         if params.get("protocol") != PROTOCOL:
             raise RpcError("this program speaks plugin protocol %d" % PROTOCOL, "wrong_protocol")
@@ -154,6 +158,7 @@ class Plugin:
             if hasattr(self.connector, "_remember_routes_stat"):
                 self.connector._remember_routes_stat(routes_signature)
             self.connector.messaging = bool(os.environ.get("PERSONA_EXTENSION_SOCKET"))
+            self.connector.set_outbound_contributions(params.get("contributions_to_me"))
             self.connector.start()
         return {"protocol": PROTOCOL, "id": self.manifest["id"], "version": self.manifest["version"], "contributes": self.manifest["contributes"]}
 
@@ -176,7 +181,7 @@ def main():
     # stdout is the protocol: anything a library prints goes to the log instead.
     sys.stdout = sys.stderr
     plugin = Plugin(manifest, make_backend)
-    plugin.peer = Peer(stdin, stdout, plugin.handle)
+    plugin.peer = Peer(stdin, stdout, plugin.handle, plugin.handle_event)
     # Connector-only hosts need no socket. Persona supplies its own private
     # Unix socket, never a TCP listener or an address from extension settings.
     path = os.environ.get("PERSONA_EXTENSION_SOCKET")

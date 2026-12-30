@@ -23,6 +23,11 @@ CREATE INDEX IF NOT EXISTS messages_chat ON messages (chat, position);
 CREATE INDEX IF NOT EXISTS messages_topic ON messages (chat, root) WHERE root NOT IN ('', '0');
 CREATE TABLE IF NOT EXISTS names (id TEXT PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sends (key TEXT PRIMARY KEY, result TEXT, account TEXT, owner TEXT);
+CREATE TABLE IF NOT EXISTS outbound_deliveries (
+  ref TEXT PRIMARY KEY, account TEXT NOT NULL, chat TEXT NOT NULL, fingerprint TEXT NOT NULL,
+  extension TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'offered', created_at REAL NOT NULL, deadline REAL NOT NULL,
+  matched_at REAL NOT NULL DEFAULT 0, message_id TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS outbound_deliveries_deadline ON outbound_deliveries (deadline);
 CREATE TABLE IF NOT EXISTS pending_reactions (
   account TEXT NOT NULL, request TEXT NOT NULL, receipt TEXT NOT NULL UNIQUE, PRIMARY KEY (account, request));
 CREATE TABLE IF NOT EXISTS guest_requests (
@@ -587,6 +592,8 @@ class Store:
                 cur = self._db.execute("DELETE FROM messages WHERE at < ? AND (history_only = 1 OR seq <= ?)", (before_at, upto_seq))
             gone = cur.rowcount
             self._db.execute("DELETE FROM reactions WHERE id NOT IN (SELECT id FROM messages)")
+            # A kept delivery is what stops a second handover of its ref, so every state outlives the hub's retries.
+            self._db.execute("DELETE FROM outbound_deliveries WHERE deadline < ?", (time.time() - 86400,))
             self._db.execute("DELETE FROM pending_reactions WHERE request NOT IN (SELECT id FROM messages)")
             self._db.execute("DELETE FROM guest_requests WHERE id NOT IN (SELECT id FROM messages)")
             self._db.execute("DELETE FROM trusted_requests WHERE id NOT IN (SELECT id FROM messages)")
@@ -643,6 +650,44 @@ class Store:
     def record_sent_message(self, key, ident, account):
         """Durably record an echoed outgoing message id so sent_message recognizes it."""
         self._do("INSERT OR IGNORE INTO sends (key, result, account) VALUES (?, ?, ?)", key, ident, account)
+
+    def create_outbound_delivery(self, row):
+        """Persist an external-delivery offer before it is handed out. A ref is offered once."""
+        self._do("INSERT INTO outbound_deliveries (ref, account, chat, fingerprint, extension, created_at, deadline)"
+                 " VALUES (?, ?, ?, ?, ?, ?, ?)", row["ref"], row["account"], row["chat"], row["fingerprint"],
+                 row["extension"], row["created_at"], row["deadline"])
+
+    def outbound_delivery(self, ref):
+        return self._one("SELECT * FROM outbound_deliveries WHERE ref = ?", ref)
+
+    def settle_outbound_delivery(self, ref, state, *, message_id="", fingerprint=""):
+        """End an offer as succeeded or closed; fingerprint replaces the offered text's when another was sent."""
+        self._do("UPDATE outbound_deliveries SET state = ?, message_id = ?,"
+                 " fingerprint = COALESCE(NULLIF(?, ''), fingerprint) WHERE ref = ? AND state = 'offered'", state, message_id, fingerprint, ref)
+
+    def reclaim_send(self, key, account, owner):
+        """Take over the unfinished claim of an earlier process once its external delivery has ended."""
+        self._do("UPDATE sends SET owner = ? WHERE key = ? AND account = ? AND result IS NULL", owner, key, account)
+
+    def consume_external_echo(self, account, chat, fingerprints, message_id, *, now):
+        """Match the oldest delivery without an echo by account, chat and normalized text, and return its ref or "".
+
+        An offer matches until its deadline and thereby succeeds; a confirmed delivery matches however late its
+        echo is read. The received id is recorded in the sends ledger, which outlives the delivery row.
+        """
+        rows = self._all(
+            "SELECT ref, fingerprint FROM outbound_deliveries WHERE account = ? AND chat = ? AND matched_at = 0"
+            " AND (state = 'succeeded' OR state = 'offered' AND deadline > ?) ORDER BY created_at, rowid",
+            account, chat, now)
+        ref = next((row["ref"] for row in rows if row["fingerprint"] in fingerprints), "")
+        if ref:
+            with self._lock, self._db:
+                self._db.execute(
+                    "UPDATE outbound_deliveries SET state = 'succeeded', matched_at = ?,"
+                    " message_id = COALESCE(NULLIF(message_id, ''), ?) WHERE ref = ?", (now, message_id, ref))
+                self._db.execute("INSERT OR IGNORE INTO sends (key, result, account) VALUES (?, ?, ?)",
+                                 ("external-echo:" + message_id, message_id, account))
+        return ref
 
     def set_name(self, key, name):
         self._do("INSERT INTO names (id, name) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name", key, name)

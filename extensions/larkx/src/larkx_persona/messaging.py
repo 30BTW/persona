@@ -18,6 +18,9 @@ from .wire import RpcError
 
 PREFIX = "/api/v1/messaging/larkx/"
 LARK_PREFIX = "/api/v1/lark/"
+# Extension-to-extension calls arrive with the /api/v1/extensions/larkx prefix already stripped, so their paths
+# start here. The hub's messaging write gate does not cover this prefix; the extension role is checked per call.
+SENDER_PREFIX = "/outbound-sender/v1/"
 MARKER = re.compile(r"\[表情:([a-zA-Z0-9_+-]{1,64})\]")
 EMOJI_KEY = re.compile(r"[a-zA-Z0-9_+-]{1,64}")
 # Human-facing recalled notice in the hub language (hub.locale at startup), shown when retained text is hidden.
@@ -612,6 +615,27 @@ def _messaging_doc_problem(err):
     return Problem(err.status, mapping.get(err.code, "unavailable"))
 
 
+def sender_dispatch(c, method, path, query, raw_body, headers):
+    """The exported outbound_sender point's claim and report routes, open only to the registered extension."""
+    role = headers.get("X-Persona-Role", "")
+    device = headers.get("X-Persona-Device", "")
+    if role != "extension" or not device.startswith("extension:"):
+        raise Problem(403, "permission_denied")
+    extension_id = device[len("extension:"):]
+    if extension_id not in c.outbound_sender_ids():
+        raise Problem(403, "permission_denied")
+    if method == "GET" and path == "claim":
+        try:
+            wait = int(query.get("wait", "25"))
+        except ValueError:
+            raise Problem(400, "invalid_params") from None
+        offer = c.outbound_claim(extension_id, wait)
+        return {"offer": offer}
+    if method == "POST" and path == "report":
+        return c.outbound_report(extension_id, payload(raw_body))
+    raise Problem(404, "not_found")
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass  # Request paths contain message ids and file names.
@@ -622,6 +646,8 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/health" and self.command == "GET":
                 return self.respond(200, "text/plain", b"ok")
             url = urlsplit(self.path)
+            if url.path.startswith(SENDER_PREFIX):
+                return self.handle_sender(url)
             if url.path.startswith(PREFIX):
                 path = unquote(url.path[len(PREFIX):])
             elif url.path.startswith(LARK_PREFIX):
@@ -672,6 +698,28 @@ class Handler(BaseHTTPRequestHandler):
         self.respond(status, "application/json", json.dumps(data).encode())
 
     do_POST = do_GET
+
+    def handle_sender(self, url):
+        try:
+            c = self.server.plugin.connector
+            if not c:
+                raise Problem(503, "not_signed_in")
+            path = unquote(url.path[len(SENDER_PREFIX):])
+            query = {k: v[-1] for k, v in parse_qs(url.query, max_num_fields=16).items()}
+            body = b""
+            if self.command == "POST":
+                size = number(self.headers.get("Content-Length", "0"))
+                if self.headers.get("Transfer-Encoding") or size > 65536:
+                    raise Problem(413, "invalid_params")
+                body = self.rfile.read(size)
+            result = sender_dispatch(c, self.command, path, query, body, self.headers)
+            self.respond(200, "application/json", json.dumps(result).encode())
+        except RpcError as error:
+            status = {"forbidden": 403, "not_found": 404, "conflict": 409}.get(error.code, 400)
+            self.respond(status, "application/json", json.dumps({"code": error.code or "error"}).encode())
+        except Problem as error:
+            self.respond(error.status, "application/json",
+                         json.dumps({"code": error.code}).encode())
 
     def respond(self, status, mime, data):
         self.send_response(status)

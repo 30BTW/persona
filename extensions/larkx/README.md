@@ -164,6 +164,50 @@ The hook runs on a channel RPC worker after claiming the ref. `channel.send` han
 - Set `"fail_closed": true` on the hook (default `false`) so that a hook that cannot answer never lets the original reply out: a timeout, a nonzero exit, stdout over 64 KiB, invalid or empty output (`{}` or no `handled`), an untrusted executable, a `routes.json` that could not be reloaded, is no longer private, or changed while sending, or an unknown chat kind. The reply is then replaced by the optional one-line `fail_closed_text` (up to 500 characters, sent as plain text without the suffix) or, without it, suppressed like `{"handled":true,"suppress":true}`. A native post or image that turns out to be unsendable takes the same path unless `fallback_to_inner` applies. An explicit `{"handled":false}` still sends the original reply, and a chat outside the hook's scopes is not affected. Each closed reply is logged without its content.
 - Deduplicate deliveries by `ref` in the adapter. Set a shorter deadline for external calls. If the external service accepts a message but the adapter loses its response, local claims cannot prevent a second copy via fallback.
 
+## External outbound sender (0.30.0)
+
+A separate extension can deliver `/agent` answers itself (for example through an official API that shows a native AI mark) and claim the answer over larkx's HTTP API. There is no new setting: installing and enabling an extension that registers at the `outbound_sender` extension point turns it on; disabling or uninstalling that registration returns larkx to its regular suffix sender.
+
+larkx opens the point in its manifest (`exports.extension_points`, id `outbound_sender`, version 1). The caller's manifest declares the dependency, the contribution and the call scope:
+
+```json
+{
+  "id": "example-sender",
+  "depends": [{"id": "larkx"}],
+  "permissions": {"hub": ["extensions.call:larkx"]},
+  "contributes": {"larkx.outbound_sender": [{"id": "default"}]}
+}
+```
+
+The hub authorizes the call with the caller's own token and forwards it to larkx with `X-Persona-Role: extension` and `X-Persona-Device: extension:example-sender`. larkx accepts only that role and an id that is currently registered; `full` devices, read-only devices, other extensions and unknown ids get 403. The forwarded path has the `/api/v1/extensions/larkx` prefix removed, so the routes below are the paths larkx serves.
+
+- `GET /outbound-sender/v1/claim?wait=25` long-polls (at most 25 seconds) for one answer. `200 {"offer": null}` when nothing is available; otherwise the offer is:
+
+  ```json
+  {
+    "ref": "channel:<ref>",
+    "body": "the final Markdown answer without the AI suffix",
+    "chat_id": "…",
+    "message_id": "the original request message id",
+    "open_chat_id": "…",
+    "in_thread": true,
+    "requested_at": "2026-12-30T12:00:00Z",
+    "summary": "a short one-line summary of the request",
+    "deadline": "2026-12-30T12:00:25Z"
+  }
+  ```
+
+  `open_chat_id` is included only when larkx already has it cached; it is never fetched for this call. If the sender needs it and it is absent, report failure rather than sending to a guessed destination. `message_id` is always the request itself; with `agent_quoted_reply_target` set to `quoted`, the offer does not name the quoted message larkx would have answered under.
+- `POST /outbound-sender/v1/report` with `{"ref": "…", "ok": true, "message_id": "om_…", "text": "the text actually sent"}` confirms delivery. `message_id` is optional; `text` lets larkx match the read-back when the delivered text differs from `body`. On definite failure send `{"ref": "…", "ok": false}`. A report after the deadline, for another registration or for an unknown ref is rejected (409/404).
+
+Only a final `answer` is offered, and only when there is exactly one registration, that sender has an open claim, the matched route has no `outbound_hook`, and the body would not itself trigger `/agent`, a route or command thread, a command hook, or a self-mention. Guest replies, reaction triggers, pushes, progress edits and answers the owner asked to post top-level in the group (`--direct`) never use this point. One claim request receives at most one offer; keep two or more claim requests open concurrently so a reply is not self-sent in the gap between polls.
+
+The same reply (`ref`) is handed out at most once, also after a failed fallback send or a restart. One `channel.send` waits for its result; another call for the same `ref` meanwhile gets the usual "may already have been sent" answer and sends nothing, and a retry after completion returns the stored result. After a restart, a retry waits for the original report until its deadline and then sends the suffix message without offering the body again.
+
+larkx persists an account/chat/text fingerprint before handing the body over; a read-back without the suffix is then recognized and its message id is remembered. Before the deadline a recognized echo counts as success and finishes the request with the done reaction; the echo of a confirmed delivery is recognized even when it is read after the deadline. If nobody claims, the sender reports failure, or the deadline passes without a report or a recognized echo, larkx sends the answer itself once with the existing suffix. If the external sender actually completed the delivery just before that deadline, the fallback can rarely produce a duplicate, so report success promptly.
+
+Read-back recognition works for answers sent as a text or rich-text (`POST`) message. It ignores the message title, whitespace and Markdown syntax, and keeps every word, number and other punctuation mark, so a changed answer is a different message. Paragraphs, headings (levels 1 to 3), bullet, numbered and nested lists, bold, italic, links, inline code, code blocks, quotes, rules, mentions and native Markdown blocks (tables included) are recognized. An interactive card is not recognized by its body, and neither is an answer whose list numbers were changed, whose table was redrawn as text, or whose words were edited without passing the final `text` in the report. Report success promptly in every case; for a card it is the only confirmation larkx gets.
+
 ## Send real mentions
 
 The read-only `larkx_history` tool pages through a known chat by position. Follow its exclusive `before` cursor until zero, even across gaps. Backfilled messages support media, replies and reactions without generating archive events or inbox items. `larkx_messages` and `larkx_context` include the signed-in user's own reaction keys (`my_reactions=...`) in each message's leading metadata header when present (reusing the local reaction cache and bounded online refresh with no participant identities). `larkx_message_emotions` accepts `include_mine` for the signed-in user's own keys and aggregate counts. Feishu's `Typing` pseudo-reaction is omitted from counts and owner keys. No participant list is returned. The gated action `larkx_react` sets or clears one reaction and verifies it by reading membership back. The gated action `larkx_forward` forwards a known message into 1 to 5 other known chats after confirmation; the card shows the source sender, text excerpt and each target title, and partial results distinguish forwarded, rejected and uncertain targets without retrying an uncertain one.

@@ -871,6 +871,9 @@ class GuestSettingsAndMigrationTest(unittest.TestCase):
             def start(self):
                 pass
 
+            def set_outbound_contributions(self, contributions):
+                pass
+
         import larkx_persona.main as main
         real = main.Connector
         main.Connector = Recorder
@@ -903,6 +906,9 @@ class GuestSettingsAndMigrationTest(unittest.TestCase):
                 got["connector"] = self
 
             def start(self):
+                pass
+
+            def set_outbound_contributions(self, contributions):
                 pass
 
         import larkx_persona.main as main

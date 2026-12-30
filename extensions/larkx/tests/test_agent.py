@@ -1264,6 +1264,9 @@ class AgentTopicTest(unittest.TestCase):
             def start(self):
                 pass
 
+            def set_outbound_contributions(self, contributions):
+                pass
+
         real = main.Connector
         main.Connector = Recorder
         self.addCleanup(setattr, main, "Connector", real)
@@ -2143,6 +2146,9 @@ class AgentReplyInThreadTest(unittest.TestCase):
                 got["connector"] = self
 
             def start(self):
+                pass
+
+            def set_outbound_contributions(self, contributions):
                 pass
 
         real = main.Connector

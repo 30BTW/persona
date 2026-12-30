@@ -1,5 +1,6 @@
 """The plugin protocol's transport: one JSON message a line (Persona's docs/plugins.md, the process plugin protocol: 进程插件协议)."""
 import json
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
@@ -17,10 +18,11 @@ class Peer:
     """Reads requests and answers from reader, writes to writer. A request runs on a thread of its own, so a handler
     can call the hub and wait while the reader goes on."""
 
-    def __init__(self, reader, writer, handle):
+    def __init__(self, reader, writer, handle, handle_event=None):
         self._reader = reader
         self._writer = writer
         self._handle = handle
+        self._handle_event = handle_event
         self._write_lock = threading.Lock()
         self._calls_lock = threading.Lock()
         self._calls = {}
@@ -43,6 +45,9 @@ class Peer:
                     continue
                 if msg.get("method"):
                     self._pool.submit(self._answer, msg)
+                elif msg.get("event") and msg.get("id") is None:
+                    # A hub notification has no id and no answer. It runs here, not in the pool, to keep their order.
+                    self._event(msg)
                 elif msg.get("id") and not msg.get("event"):
                     self._resolve(msg)
         finally:
@@ -66,6 +71,14 @@ class Peer:
         except Exception as e:  # a bug here must not leave the hub waiting; the type alone says nothing private
             out["error"] = {"message": "内部错误（%s）" % type(e).__name__}
         self._write(out)
+
+    def _event(self, msg):
+        if self._handle_event is None:
+            return
+        try:
+            self._handle_event(msg["event"], msg.get("params") or {})
+        except Exception as e:  # the reader must go on; the type alone says nothing private
+            print("larkx: hub event failed: %s" % type(e).__name__, file=sys.stderr, flush=True)
 
     def _resolve(self, msg):
         with self._calls_lock:
