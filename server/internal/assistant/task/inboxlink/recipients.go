@@ -9,15 +9,11 @@ import (
 // registered objects can identify two tasks. A shared object, chat or wait
 // with ambiguous ownership is never authority to broadcast a notification.
 func (x *ForwardIndex) Recipients(it Subject, since func(string) time.Time) []ForwardMatch {
-	if !it.Open() {
-		m, ok, ambiguous := x.MatchWait(it)
-		if !ok || ambiguous || it.At().IsZero() || it.At().Before(since(m.taskID)) {
-			return nil
-		}
-		return []ForwardMatch{m.WithWait()}
-	}
-	if m, ok := x.Match(it, since); ok {
+	if m, ok := x.MatchForward(it, since); ok {
 		return []ForwardMatch{m}
+	}
+	if !it.Open() {
+		return nil
 	}
 	prs, own := it.PRs()
 	if own || it.Kind() == "review_conflict" {

@@ -130,6 +130,12 @@ are insufficient. Chat background history cannot supply a new event link; only t
 A cached older mail body is not reused for a newer mailbox event. A connector must publish the relevant event into the Inbox before matching can occur; source
 filtering is separate from task routing.
 
+When the built-in Lark connector marks background history in a message's context, a pull request or issue link there does
+not send the item to a task. The companion connector's context has no such mark, so all of it counts and an old link can
+still send the item. A mention that both Lark connectors report goes to one task once, by the evidence under
+"Duplicate group mentions from Lark connectors", even after its row was filed, renamed or hidden. Rows that match
+different tasks each go to their own.
+
 With forwarding enabled, a high-confidence match requires evidence from the task and a quote from the Inbox item.
 A lower-confidence match remains visible as a related task. The judgement belongs to that version of the event.
 
@@ -295,7 +301,10 @@ visible on its own, and the original is still accessible by its ID.
 Different groups or people with identical display names can send identical
 text in the same minute. Without a shared upstream ID, the manager cannot tell
 these cases apart when only one candidate per source is present. The match
-therefore affects list visibility only and keeps each original record.
+keeps each original record. Besides list visibility, it affects only automatic
+forwarding to a task: when both rows go to the same task, the text is sent there
+once. In such a collision the task gets the identical text from one of the two
+senders, and both rows' records remain.
 
 ## Docs: mentions in sheets, bases, and documents (2026-10-31)
 

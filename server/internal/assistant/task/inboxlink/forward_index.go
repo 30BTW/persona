@@ -228,6 +228,18 @@ func (x *ForwardIndex) MatchWait(it Subject) (ForwardMatch, bool, bool) {
 	return x.matchCandidates(waitLinks, x.waiting, MatchLink)
 }
 
+// MatchForward limits a muted item to its exact current wait.
+func (x *ForwardIndex) MatchForward(it Subject, waitSince func(string) time.Time) (ForwardMatch, bool) {
+	if it.Open() {
+		return x.Match(it, waitSince)
+	}
+	m, ok, ambiguous := x.MatchWait(it)
+	if !ok || ambiguous || it.At().IsZero() || it.At().Before(waitSince(m.TaskID())) {
+		return ForwardMatch{}, false
+	}
+	return m.WithWait(), true
+}
+
 // Match prefers registered task links, the PRs the item is about among them, then explicit waits, before inferred forge
 // hints: a task delivering a PR owns the item before one waiting on it, and an item about PRs (Subject.prs; a PR's own
 // thread by that PR and number alone) matches by them alone. Ambiguous matches select no task, nor does a merge conflict

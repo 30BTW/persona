@@ -277,16 +277,15 @@ func (s *Service) forwardInboxToTodos(ctx context.Context) {
 	}
 	owner := strings.TrimSpace(s.hello(ctx).Owner)
 
-	matches := map[string][]todoForwardMatch{}
-	forwards := s.inboxLinks().Forwards(owner, func(it inboxlink.Subject) bool {
-		matches[it.ID()] = idx.forwardMatches(it)
-		return len(matches[it.ID()]) > 0
-	})
-	for _, f := range forwards {
-		for _, m := range matches[f.Item().ID] {
-			s.forwardOneInboxItemToTodo(ctx, f, m)
-		}
+	receipts := &s.inbox.forwards
+	err := receipts.Load(ctx, s.store())
+	if err != nil {
+		s.logf("inbox: todo forward ledger check: %v", err)
 	}
+	inboxlink.ForwardPerTask(s.inboxLinks(), owner, receipts, err == nil, idx.forwardMatches,
+		func(m todoForwardMatch) string { return m.todo.ID },
+		func(f inboxlink.Forward, m todoForwardMatch) bool { return s.forwardStillCurrent(ctx, f, m, m.todo) },
+		func(f inboxlink.Forward, m todoForwardMatch) { s.forwardOneInboxItemToTodo(ctx, f, m) })
 }
 
 func (s *Service) loadOpenTodoRepositories(ctx context.Context, ids []string) map[string][]repository.TaskRepository {

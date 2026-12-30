@@ -155,6 +155,11 @@ func NewLarkDuplicateCandidate(
 	}
 }
 
+// LarkMentionSource reports whether the reader participates in mention pairing.
+func LarkMentionSource(source string) bool {
+	return source == "larkcli" || source == "larkx"
+}
+
 // FindLarkDuplicates projects a single Inbox row for an unambiguous latest Lark mention across
 // larkcli and larkx. Stored rows and their source-specific actions keep their original identity.
 func FindLarkDuplicates[T any](
@@ -175,7 +180,7 @@ func FindLarkDuplicates[T any](
 	var matches map[string]pair
 	for _, it := range items {
 		cand, ok := extract(it)
-		if !ok || (cand.source != "larkcli" && cand.source != "larkx") {
+		if !ok || !LarkMentionSource(cand.source) {
 			continue
 		}
 		key, ok := larkMentionMatchKey(cand)

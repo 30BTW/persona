@@ -36,8 +36,8 @@ type Receipts[T Receipt] struct {
 	mu       sync.Mutex
 	loaded   bool
 	kept     map[string]T
-	pending  map[string]T // unsure ones
-	inFlight map[string]bool
+	pending  map[string]T      // unsure ones
+	inFlight map[string]string // item and task to version
 }
 
 func (r *Receipts[T]) ready() bool {
@@ -120,7 +120,7 @@ func (r *Receipts[T]) Claim(ctx context.Context, st ReceiptStore, key, last stri
 }
 
 func (r *Receipts[T]) claim(key, last string) (claimed bool, pending *T, err error) {
-	if r.inFlight[key] {
+	if _, active := r.inFlight[key]; active {
 		return false, nil, nil
 	}
 	same := func(of string) bool { return last == "" || of == "" || of == last }
@@ -135,10 +135,27 @@ func (r *Receipts[T]) claim(key, last string) (claimed bool, pending *T, err err
 		}
 	}
 	if r.inFlight == nil {
-		r.inFlight = map[string]bool{}
+		r.inFlight = map[string]string{}
 	}
-	r.inFlight[key] = true
+	r.inFlight[key] = last
 	return true, pending, nil
+}
+
+// Tried says whether the forward of key at the item's version last was delivered, or may have been.
+func (r *Receipts[T]) Tried(key, last string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if version, active := r.inFlight[key]; active && (version == "" || version == last) {
+		return true
+	}
+	for _, of := range []map[string]T{r.kept, r.pending} {
+		if rec, ok := of[key]; ok {
+			if _, at, settled, unsure, _ := rec.Receipt(); (settled || unsure) && (at == "" || at == last) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Release gives a claim back without a receipt.

@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
+	"github.com/nwverse/persona/server/internal/connector"
 )
 
 // DuplicateIndex says which rows of one list another row supersedes, and which row stands for them. The matching is
@@ -52,4 +53,30 @@ func ApplyDuplicateLink(it *InboxItem, idx DuplicateIndex) {
 		}
 	}
 	it.Related = append(it.Related, InboxRelated{ID: ref.ID(), Title: ref.Title(), Source: ref.Source()})
+}
+
+// MentionCopies pairs the same latest Lark mention for forwarding. Use the chat
+// tag's name because either row's display title can change after delivery.
+// Filing, separate work and reply routes affect only list visibility.
+func MentionCopies(items map[string]*InboxItem) map[string]string {
+	found := inboxview.FindLarkDuplicates(items, true, func(it *InboxItem) (inboxview.LarkDuplicateCandidate, bool) {
+		if it.Kind != KindMention || it.Connector == nil {
+			return inboxview.LarkDuplicateCandidate{}, false
+		}
+		title := it.Title
+		for _, tag := range it.Connector.Tags {
+			if tag.Key == connector.TagChat {
+				title = tag.Name
+			}
+		}
+		return inboxview.NewLarkDuplicateCandidate(it.ID, it.Source, it.Kind, title, it.Sender, it.Last, it.Preview, it.Context,
+			it.UpdatedAt, it.Connector.Tags, true, false, true, false), true
+	})
+	copies := map[string]string{}
+	for id := range items {
+		if cli, ok := found.Related(id); ok {
+			copies[id], copies[cli.ID()] = cli.ID(), id
+		}
+	}
+	return copies
 }

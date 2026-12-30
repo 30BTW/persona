@@ -131,6 +131,7 @@ func (s *Store) ReserveLegacyExternalInbox(ctx context.Context, events []assista
 	ordered := slices.Clone(events)
 	slices.SortFunc(ordered, func(a, b assistantwire.ExternalInboxEvent) int { return cmp.Compare(a.Key, b.Key) })
 	err := s.database.Transaction(ctx, func(tx pgx.Tx) error {
+		skipped := 0
 		for _, event := range ordered {
 			tag, err := tx.Exec(ctx, `
 				INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at, completed)
@@ -156,6 +157,13 @@ func (s *Store) ReserveLegacyExternalInbox(ctx context.Context, events []assista
 			if existingClaim == owner {
 				continue
 			}
+			// A GitHub cursor can grow within one second. Leave earlier
+			// deliveries (including uncertain ones) with their original
+			// owner. A scoped receipt still vetoes the entire transaction.
+			if existingClaim != "" && event.Ref.Provider == assistantwire.ExternalProviderGitHub && event.Ref == ordered[0].Ref {
+				skipped++
+				continue
+			}
 			if watchOnly && existingClaim == "" {
 				if _, err := tx.Exec(ctx, `
 					UPDATE assistant_external_inbox_events
@@ -167,6 +175,9 @@ func (s *Store) ReserveLegacyExternalInbox(ctx context.Context, events []assista
 				fresh = append(fresh, event)
 				continue
 			}
+			return errReceiptTaken
+		}
+		if skipped == len(ordered) {
 			return errReceiptTaken
 		}
 		return nil

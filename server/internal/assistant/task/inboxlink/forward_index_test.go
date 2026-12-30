@@ -194,3 +194,27 @@ func TestForwardIndexNotificationOnlyCurrentSourceContentWakes(t *testing.T) {
 		})
 	}
 }
+
+func TestForwardIndexMentionUsesCurrentLinks(t *testing.T) {
+	const pr = "https://github.com/example/repo/pull/321"
+	at := time.Unix(1800000000, 0).UTC()
+	header := larkCurrent + "[" + at.Format(time.RFC3339) + "] Sender: "
+	idx := NewForwardIndex()
+	idx.Add(ForwardTask{id: "task", prURL: pr}, nil, nil)
+	for _, tc := range []struct {
+		name, source, context string
+		want                  bool
+	}{
+		{"background", "larkcli", header + "Update" + larkBackground + pr, false},
+		{"current", "larkcli", header + pr, true},
+		{"both", "larkcli", header + pr + larkBackground + pr, true},
+		{"other connector", "connector", pr, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			it := &record.InboxItem{Source: tc.source, Kind: record.KindMention, UpdatedAt: at, Context: tc.context, Connector: assistantConnector("")}
+			if m, ok := idx.Match(SubjectOf(it), nil); ok != tc.want || ok && m.TaskID() != "task" {
+				t.Fatalf("match = %+v, ok = %t", m, ok)
+			}
+		})
+	}
+}
