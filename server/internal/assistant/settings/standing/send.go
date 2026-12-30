@@ -76,6 +76,26 @@ func (s Sender) ListDelegated(ctx context.Context, machine, session string) (str
 	return string(b), err
 }
 
+// HasDelegated reports whether an Agent session currently holds a valid delegated communication grant.
+func (s Sender) HasDelegated(ctx context.Context, machine, session string) bool {
+	if machine == "" || session == "" {
+		return false
+	}
+	s.book.mu.Lock()
+	defer s.book.mu.Unlock()
+	list, err := Read(ctx, s.base)
+	if err != nil {
+		return false
+	}
+	now := time.Now()
+	for _, g := range list.Authorizations {
+		if _, err := communicationGrant(ctx, s.base, s.tasks, machine, session, g.ID, "", now); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // LookupDelegated validates one delegated grant for read/send preparation.
 func (s Sender) LookupDelegated(ctx context.Context, machine, session, id, target string) (*StandingAuthorization, error) {
 	s.book.mu.Lock()

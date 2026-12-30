@@ -1,4 +1,4 @@
-{{- $canSpawn := and (not .Readonly) (not .UnderLeader) (or .MCP .Executable) -}}
+{{- $canSpawn := and .AllowSpawnHint (not .Readonly) (not .UnderLeader) (or .MCP .Executable) -}}
 {{template "shared/tool_permission"}}
 {{if eq .Language "日本語" -}}
 日本語で回答してください。一時ファイルはリポジトリの外に保存。このタスクに許可された Persona ツールだけを使い、ハブの認証情報や特権 API に直接アクセスしないでください。
@@ -16,7 +16,7 @@
 {{end -}}
 {{if .Investigation}}調査報告には、未解決の各指摘の固定 `id`、要約 `summary`、次の対応 `next`、出典 `source`を `findings` に入れてください。該当がなければ空の配列を渡してください。
 {{end -}}
-{{if and .MCP (not .Readonly)}}To-do のリポジトリとリビジョンは `todo_repositories_get` で確認し、検証したタイトルと URL の組を `todo_repository_links_add` で登録してください。このタスクの成果は `delivery`、参照先は `reference` を使ってください。更新や削除にはリビジョンを確認するツールを使い、完了の証拠は別途報告してください。{{end -}}
+{{if and .MCP (not .Readonly) .HasRepoLinks}}To-do のリポジトリとリビジョンは `todo_repositories_get` で確認し、検証したタイトルと URL の組を `todo_repository_links_add` で登録してください。このタスクの成果は `delivery`、参照先は `reference` を使ってください。更新や削除にはリビジョンを確認するツールを使い、完了の証拠は別途報告してください。{{end -}}
 {{- else if .Language -}}
 Reply in {{.Language}}. Keep temporary files outside the checkout. Use only Persona tools scoped to this assignment. Keep hub credentials private and avoid direct access to privileged APIs.
 {{if .Continues}}Continue to-do {{.Continues}} with its existing brief, decisions and history.{{if not .Readonly}} Make the changes the current assignment authorizes.{{end}}
@@ -33,7 +33,7 @@ Reply in {{.Language}}. Keep temporary files outside the checkout. Use only Pers
 {{end -}}
 {{if .Investigation}}Report each unresolved finding with a stable `id`, `summary`, `next` (the action) and `source` in `findings`, or send an empty list.
 {{end -}}
-{{if and .MCP (not .Readonly)}}Use `todo_repositories_get` for the to-do's repositories and revision. Add verified titles and URLs with `todo_repository_links_add`, using `delivery` for this task's output and `reference` for sources. Use revision-checked tools for edits and removals. Report completion evidence separately.{{end -}}
+{{if and .MCP (not .Readonly) .HasRepoLinks}}Use `todo_repositories_get` for the to-do's repositories and revision. Add verified titles and URLs with `todo_repository_links_add`, using `delivery` for this task's output and `reference` for sources. Use revision-checked tools for edits and removals. Report completion evidence separately.{{end -}}
 {{- else -}}
 请用简体中文回复。临时文件请放在仓库外。只使用当前任务授权的 Persona 工具，保护中枢凭证，避免直接访问特权接口。
 {{if .Continues}}继续待办 {{.Continues}}，保留原有任务说明、决定和历史。{{if not .Readonly}}按当前任务授权的范围修改。{{end}}
@@ -50,5 +50,5 @@ Reply in {{.Language}}. Keep temporary files outside the checkout. Use only Pers
 {{end -}}
 {{if .Investigation}}把每条未解决的问题及其稳定 `id`、摘要 `summary`、下一步 `next` 和来源 `source`写入 `findings`。没有待跟进的问题时提交空列表。
 {{end -}}
-{{if and .MCP (not .Readonly)}}用 `todo_repositories_get` 查询待办的仓库关联和版本，用 `todo_repository_links_add` 登记已核实的标题和链接。此任务的交付用 `delivery`，引用用 `reference`。修改或删除时使用校验版本的工具，另行提交完成证据。{{end -}}
+{{if and .MCP (not .Readonly) .HasRepoLinks}}用 `todo_repositories_get` 查询待办的仓库关联和版本，用 `todo_repository_links_add` 登记已核实的标题和链接。此任务的交付用 `delivery`，引用用 `reference`。修改或删除时使用校验版本的工具，另行提交完成证据。{{end -}}
 {{- end -}}

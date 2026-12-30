@@ -98,10 +98,8 @@ func TestPromptWorkerSlim(t *testing.T) {
 						t.Errorf("slim prompt lacks %q", required)
 					}
 				}
-				for _, writable := range []string{"task_spawn", "delivery_pr"} {
-					if strings.Contains(slim, writable) == mode.readonly {
-						t.Errorf("slim %s prompt has incorrect %s guidance", mode.name, writable)
-					}
+				if strings.Contains(slim, "delivery_pr") == mode.readonly || strings.Contains(slim, "task_spawn") {
+					t.Errorf("slim %s prompt has incorrect delivery_pr/task_spawn guidance", mode.name)
 				}
 				if mode.readonly {
 					constraint := prompts.RenderReadonlyTaskConstraint(language)
@@ -217,10 +215,8 @@ func TestPromptWorkerSlimAgentStart(t *testing.T) {
 			if strings.Contains(got, "hub.json") || strings.Contains(got, "/api/v1") || !strings.Contains(got, "report_to_supervisor") {
 				t.Fatalf("agent_start did not use scoped reporting: %s", got)
 			}
-			for _, instruction := range []string{"task_spawn", "delivery_pr"} {
-				if strings.Contains(got, instruction) != (mode == "full") {
-					t.Errorf("agent_start capability %s has incorrect %s guidance", mode, instruction)
-				}
+			if strings.Contains(got, "delivery_pr") != (mode == "full") || strings.Contains(got, "task_spawn") {
+				t.Errorf("agent_start capability %s has incorrect delivery_pr/task_spawn guidance", mode)
 			}
 		})
 	}

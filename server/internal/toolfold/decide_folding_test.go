@@ -228,9 +228,9 @@ func TestNewInputDefaultsAndOptions(t *testing.T) {
 		t.Fatalf("zero options changed defaults: %+v", in)
 	}
 	in = NewInput(SceneAgent, []string{"a"}, WithFolding(true), WithLoadAll(true), WithTaskKernel(true),
-		WithPageRoutine(true), WithLeader(true), WithGuide(true), WithCleanRound(true),
+		WithPageRoutine(true), WithPeerCommunication(true), WithLeader(true), WithGuide(true), WithCleanRound(true),
 		WithDeferring(true), WithSizes(map[string]int{"a": 1}), WithSensitivity(BuiltinSensitivity))
-	if !in.folding || !in.loadAll || !in.taskKernel || !in.pageRoutine || !in.leader ||
+	if !in.folding || !in.loadAll || !in.taskKernel || !in.pageRoutine || !in.peerComm || !in.leader ||
 		!in.guide || !in.cleanRound || !in.deferring || in.sizes["a"] != 1 || in.sensitivity("secret_run") != SensitivityHigh {
 		t.Fatalf("options not applied: %+v", in)
 	}

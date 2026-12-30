@@ -82,3 +82,91 @@ func TestDeliveryPRHintAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestSlimTaskHandoffConditionalSpawnAndRepoLinks(t *testing.T) {
+	langs := []struct {
+		id       string
+		language string
+	}{
+		{"zh-Hans-default", ""},
+		{"en", "English"},
+		{"ja", "日本語"},
+	}
+	for _, lang := range langs {
+		t.Run(lang.id, func(t *testing.T) {
+			// Routine writable MCP leaf worker: neither task_spawn nor the 4-tool repository link clause renders.
+			leaf := RenderSlimTaskHandoff(SlimTaskHandoff{
+				TaskHandoff:    TaskHandoff{Language: lang.language, MCP: true},
+				HasTodo:        true,
+				DeliveryPRHint: true,
+			})
+			full := RenderSlimTaskHandoff(SlimTaskHandoff{
+				TaskHandoff:    TaskHandoff{Language: lang.language, MCP: true},
+				HasTodo:        true,
+				DeliveryPRHint: true,
+				AllowSpawnHint: true,
+				HasRepoLinks:   true,
+			})
+			t.Logf("task_handoff_slim (%s): leaf=%d B, with_spawn_and_repos=%d B (saved %d B)", lang.id, len(leaf), len(full), len(full)-len(leaf))
+			if len(leaf) >= len(full) {
+				t.Fatalf("routine leaf handoff (%s) did not shrink: leaf=%d full=%d", lang.id, len(leaf), len(full))
+			}
+			for _, omitted := range []string{"task_spawn", "todo_repositories_get", "todo_repository_links_add"} {
+				if strings.Contains(leaf, omitted) {
+					t.Errorf("routine leaf handoff (%s) must omit %q:\n%s", lang.id, omitted, leaf)
+				}
+			}
+			for _, kept := range []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "delivery_pr"} {
+				if !strings.Contains(leaf, kept) {
+					t.Errorf("routine leaf handoff (%s) lost %q:\n%s", lang.id, kept, leaf)
+				}
+			}
+
+			// AllowSpawnHint renders task_spawn when writable and not under a leader; Readonly/UnderLeader suppress it.
+			spawnMCP := RenderSlimTaskHandoff(SlimTaskHandoff{
+				TaskHandoff:    TaskHandoff{Language: lang.language, MCP: true},
+				HasTodo:        true,
+				AllowSpawnHint: true,
+			})
+			if !strings.Contains(spawnMCP, "`task_spawn`") {
+				t.Errorf("AllowSpawnHint MCP handoff (%s) missing task_spawn:\n%s", lang.id, spawnMCP)
+			}
+			spawnTerm := RenderSlimTaskHandoff(SlimTaskHandoff{
+				TaskHandoff:    TaskHandoff{Language: lang.language, Executable: `"/opt/tools/persona-node"`},
+				HasTodo:        true,
+				AllowSpawnHint: true,
+			})
+			if !strings.Contains(spawnTerm, "`tool task_spawn`") {
+				t.Errorf("AllowSpawnHint terminal handoff (%s) missing tool task_spawn:\n%s", lang.id, spawnTerm)
+			}
+			for _, suppressed := range []SlimTaskHandoff{
+				{TaskHandoff: TaskHandoff{Language: lang.language, MCP: true, Readonly: true}, HasTodo: true, AllowSpawnHint: true},
+				{TaskHandoff: TaskHandoff{Language: lang.language, MCP: true}, HasTodo: true, UnderLeader: true, AllowSpawnHint: true},
+			} {
+				if got := RenderSlimTaskHandoff(suppressed); strings.Contains(got, "task_spawn") {
+					t.Errorf("suppressed AllowSpawnHint (%s, %+v) still rendered task_spawn:\n%s", lang.id, suppressed, got)
+				}
+			}
+
+			// HasRepoLinks renders the 4-tool revision-checked clause only for writable MCP handoffs.
+			withRepos := RenderSlimTaskHandoff(SlimTaskHandoff{
+				TaskHandoff:  TaskHandoff{Language: lang.language, MCP: true},
+				HasTodo:      true,
+				HasRepoLinks: true,
+			})
+			for _, want := range []string{"todo_repositories_get", "todo_repository_links_add"} {
+				if !strings.Contains(withRepos, want) {
+					t.Errorf("HasRepoLinks MCP handoff (%s) missing %q:\n%s", lang.id, want, withRepos)
+				}
+			}
+			for _, suppressed := range []SlimTaskHandoff{
+				{TaskHandoff: TaskHandoff{Language: lang.language, MCP: true, Readonly: true}, HasTodo: true, HasRepoLinks: true},
+				{TaskHandoff: TaskHandoff{Language: lang.language, Executable: `"/opt/tools/persona-node"`}, HasTodo: true, HasRepoLinks: true},
+			} {
+				if got := RenderSlimTaskHandoff(suppressed); strings.Contains(got, "todo_repositories_get") || strings.Contains(got, "todo_repository_links_add") {
+					t.Errorf("suppressed HasRepoLinks (%s, %+v) still rendered repo tools:\n%s", lang.id, suppressed, got)
+				}
+			}
+		})
+	}
+}

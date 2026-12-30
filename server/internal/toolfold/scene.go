@@ -81,10 +81,11 @@ const (
 	LeaderCoreBudget   = 60 * 1024
 	OrdinaryCoreBudget = 30_054
 	SpaceCoreBudget    = 31_292
-	// agent_communication joins the card-free Agent core (#22464). Its real definition measures 12,859 B at this
-	// head; the 13 KiB Agent cap is the explicitly approved one-off exception for this addition, not a raise for
-	// the other scenes. The matching Agent and AgentLeader review-bound exceptions are pinned in core_budget_test.go.
-	AgentCoreBudget       = 13 * 1024
+	// SceneAgent keeps only the 3 universal worker tools direct (report_to_supervisor, todo_decisions,
+	// todo_decision_add; 8,512 B compact JSON at this head, down from 13,194 B). Specialized agent tools
+	// (todo_bind_thread, todo_visual, agent_communication) stay folded unless promoted by active peer/delegated
+	// communication context or explicit pin overrides.
+	AgentCoreBudget       = 8_800
 	AgentLeaderCoreBudget = 28 * 1024
 )
 

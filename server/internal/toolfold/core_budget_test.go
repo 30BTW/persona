@@ -33,7 +33,7 @@ func TestSceneCoreListsPinned(t *testing.T) {
 			"schedule_followup", "space_state_update", "task_plan", "task_review", "todo_get", "todo_list",
 		},
 		SceneAgent: {
-			"agent_communication", "report_to_supervisor", "todo_bind_thread", "todo_decision_add", "todo_decisions", "todo_visual",
+			"report_to_supervisor", "todo_decision_add", "todo_decisions",
 		},
 		SceneAgentLeader: {
 			"agent_communication", "report_to_supervisor", "task_plan", "task_review", "todo_bind_thread",
@@ -86,7 +86,7 @@ func TestSceneCoreByteBudgets(t *testing.T) {
 		{SceneLeader, LeaderCoreBudget, 58_000},
 		{SceneOrdinary, OrdinaryCoreBudget, 30_054},
 		{SceneSpace, SpaceCoreBudget, 31_292},
-		{SceneAgent, AgentCoreBudget, 13_200},
+		{SceneAgent, AgentCoreBudget, 8_700},
 		// agent_communication measures 27,545 B with the leader tools at this head. The 28,000 B review bound is
 		// the same #22464 one-off exception as the Agent hard cap; AgentLeader's 28 KiB hard cap is unchanged.
 		{SceneAgentLeader, AgentLeaderCoreBudget, 28_000},
@@ -143,19 +143,33 @@ func TestHighSensitivityNeverEntersCore(t *testing.T) {
 }
 
 // TestAgentCoreEqualsCardFreeSet pins the permission equivalence from design 4.3/4.4: the AgentLeader core is the
-// node's card-free AgentOwnTools set, and the plain Agent core is that set minus the leader's task_plan/task_review.
+// node's card-free AgentOwnTools set, and the plain Agent core is the universal high-frequency subset of that set
+// (report_to_supervisor, todo_decisions, todo_decision_add), never expanding outside card-free AgentOwnTools.
 func TestAgentCoreEqualsCardFreeSet(t *testing.T) {
 	wantAgentLeader := slices.Clone(assistantwire.AgentOwnTools)
 	slices.Sort(wantAgentLeader)
 	if got := Core(SceneAgentLeader); !slices.Equal(got, wantAgentLeader) {
 		t.Errorf("AgentLeader core %v != assistantwire.AgentOwnTools %v", got, wantAgentLeader)
 	}
-	wantAgent := slices.DeleteFunc(slices.Clone(assistantwire.AgentOwnTools), func(name string) bool {
+	nonLeaderOwn := slices.DeleteFunc(slices.Clone(assistantwire.AgentOwnTools), func(name string) bool {
 		return name == "task_plan" || name == "task_review"
 	})
-	slices.Sort(wantAgent)
+	for _, name := range Core(SceneAgent) {
+		if !slices.Contains(nonLeaderOwn, name) {
+			t.Errorf("Agent core tool %s is outside card-free non-leader AgentOwnTools %v", name, nonLeaderOwn)
+		}
+	}
+	wantAgent := []string{"report_to_supervisor", "todo_decision_add", "todo_decisions"}
 	if got := Core(SceneAgent); !slices.Equal(got, wantAgent) {
-		t.Errorf("Agent core %v != AgentOwnTools minus leader tools %v", got, wantAgent)
+		t.Errorf("Agent core %v != universal worker core %v", got, wantAgent)
+	}
+	for _, folded := range []string{"agent_communication", "todo_bind_thread", "todo_visual"} {
+		if !slices.Contains(nonLeaderOwn, folded) {
+			t.Errorf("%s must remain in card-free AgentOwnTools", folded)
+		}
+		if slices.Contains(Core(SceneAgent), folded) {
+			t.Errorf("%s must be folded out of default SceneAgent core", folded)
+		}
 	}
 }
 

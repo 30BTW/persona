@@ -550,6 +550,15 @@ type SlimTaskHandoff struct {
 	// under test or reference as their delivery. The sentence itself limits the URL to this task's
 	// own delivery PR.
 	DeliveryPRHint bool
+	// AllowSpawnHint enables the task_spawn delegation manual. It stays false for routine leaf
+	// workers (spawned children, role-pipeline stages, and standard single-worker tasks), leaving
+	// task_spawn discoverable on demand when permitted without bloating Turn-1 prompts.
+	AllowSpawnHint bool
+	// HasRepoLinks enables the 4-tool revision-checked repository association clause
+	// (todo_repositories_get / todo_repository_links_add). It stays false when the to-do carries
+	// no bound repositories or prepared workspace repository links and the assignment is not a
+	// repository-management scenario; single-PR delivery works via report_to_supervisor.delivery_pr.
+	HasRepoLinks bool
 }
 
 func RenderSlimTaskHandoff(h SlimTaskHandoff) string { return render("agents/task_handoff_slim", h) }

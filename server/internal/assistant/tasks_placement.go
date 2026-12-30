@@ -702,10 +702,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		if len(t.DoneWhen) > 0 {
 			prompt += "\n\n" + prompts.RenderSlimTaskDoneWhen(criteria, language)
 		}
-		rules = append(rules, prompts.RenderSlimTaskHandoff(prompts.SlimTaskHandoff{
-			TaskHandoff: entry, HasTodo: t.TodoID != "", UnderLeader: t.Parent != "",
-			Continues: promptContinues, Investigation: investigation, PlanFirst: t.planFirst, DeliveryPRHint: !t.Readonly && prompts.DeliveryPRHintAllowed(string(contract.WorkModeNow)),
-		}))
+		rules = append(rules, prompts.RenderSlimTaskHandoff(slimTaskHandoffInput(ctx, s, entry, t, contract.WorkModeNow, promptContinues, t.TodoID != "", investigation, ok && current.RolePipeline != nil)))
 	} else {
 		if len(t.DoneWhen) > 0 { // what the supervisor will check (supervise.go)
 			prompt += "\n\n" + prompts.RenderTaskDoneWhen(criteria)
@@ -723,7 +720,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	prompt = taskapp.WithOutOfBounds(prompt, t.OutOfBounds, contract.OutOfBounds, handoff != nil && !freshRerun)
 	// Keep the attachment syntax available even when the task does not explicitly ask for a file (#10511).
 	if slim {
-		rules = append(rules, slimWorkerTaskFiles(t, language))
+		rules = append(rules, taskapp.SlimWorkerTaskFiles(language, []string{t.Prompt, t.Goal, t.Context}, t.DoneWhen))
 	} else {
 		rules = append(rules, prompts.RenderTaskFiles(language))
 	}

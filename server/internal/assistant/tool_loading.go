@@ -17,13 +17,13 @@ import (
 // MCP tool folding adapter (#23568): policy in toolfold, proto/high-sensitivity edges in foldadapt, settings and their builders in toolscope; explicit tool_folding=false reproduces the legacy marks, and the default is on.
 
 func (s *Service) withToolLoading(ctx context.Context, self string, tools []proto.Tool, deferring bool) []proto.Tool {
-	out, _ := s.loadToolPlan(ctx, self, tools, deferring, false, toolfold.SceneMain)
+	out, _ := s.loadToolPlan(ctx, "", self, tools, deferring, false, toolfold.SceneMain)
 	return out
 }
-func (s *Service) withToolFolding(ctx context.Context, self string, scene toolfold.Scene, tools []proto.Tool, deferring bool) ([]proto.Tool, bool) {
-	return s.loadToolPlan(ctx, self, tools, deferring, true, scene)
+func (s *Service) withToolFolding(ctx context.Context, machine, self string, scene toolfold.Scene, tools []proto.Tool, deferring bool) ([]proto.Tool, bool) {
+	return s.loadToolPlan(ctx, machine, self, tools, deferring, true, scene)
 }
-func (s *Service) loadToolPlan(ctx context.Context, self string, tools []proto.Tool, deferring, folding bool, scene toolfold.Scene) ([]proto.Tool, bool) {
+func (s *Service) loadToolPlan(ctx context.Context, machine, self string, tools []proto.Tool, deferring, folding bool, scene toolfold.Scene) ([]proto.Tool, bool) {
 	cfg := s.settings(ctx)
 	guide := deferring && cfg.Prompt.WorkGuide() && toolSetOf(ctx) == ""
 	cleanRound := guide && s.schedule().CleanRoundSession(self)
@@ -35,7 +35,8 @@ func (s *Service) loadToolPlan(ctx context.Context, self string, tools []proto.T
 		toolfold.WithCleanRound(cleanRound), toolfold.WithTaskKernel(true),
 	}
 	if folding {
-		opts = append(opts, toolfold.WithFolding(true), toolfold.WithLoadAll(loadAll), toolfold.WithSizes(foldadapt.BudgetSizes(tools, scene, folding, loadAll)),
+		peerComm := scene == toolfold.SceneAgent && foldadapt.HasTool(tools, toolfold.AgentCommunicationToolName) && (foldadapt.HasA2ATools(tools) || messageSendPortFor(s).Sender.HasDelegated(ctx, s.canonical(machine), self))
+		opts = append(opts, toolfold.WithFolding(true), toolfold.WithLoadAll(loadAll), toolfold.WithPeerCommunication(peerComm), toolfold.WithSizes(foldadapt.BudgetSizes(tools, scene, folding, loadAll)),
 			toolfold.WithSensitivity(s.capabilitySensitivity()), s.fleet.telemetry.PinOption(ctx, scene))
 	}
 	plan := toolfold.Decide(toolfold.NewInput(scene, foldadapt.Names(tools), opts...))

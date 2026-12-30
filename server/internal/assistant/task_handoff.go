@@ -7,7 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
-	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -20,8 +20,8 @@ func (s *Service) taskHandoff(ctx context.Context, machine string, fit models.St
 	if v := s.settings(ctx); !v.Prompt.WorkerSlim(v.Permissions.SavedAutonomous()) {
 		return prompts.RenderTaskHandoff(entry)
 	}
-	handoff := prompts.RenderSlimTaskHandoff(prompts.SlimTaskHandoff{TaskHandoff: entry, HasTodo: true, DeliveryPRHint: !task.Readonly})
-	return handoff + "\n\n" + slimWorkerTaskFiles(task, entry.Language)
+	handoff := prompts.RenderSlimTaskHandoff(slimTaskHandoffInput(ctx, s, entry, task, "", "", true, false, false))
+	return handoff + "\n\n" + taskapp.SlimWorkerTaskFiles(entry.Language, []string{task.Prompt, task.Goal, task.Context}, task.DoneWhen)
 }
 
 // taskEntry is the verified way the fitted Agent reaches its own Persona tools: the MCP tools, the terminal entry
@@ -89,20 +89,15 @@ func workerPromptCriteria(t *PlanTask) []string {
 	return taskapp.WorkerPromptCriteria(t.Prompt, t.Context, t.DoneWhen)
 }
 
-// A task can ask for a downloadable file in its text or criteria. Input attachments do not imply a file deliverable.
-var workerFileDelivery = lazyre.New("(?im)" +
-	`(?:^|[ \x60])file:[ \t]*(?:<|/|[a-z]:[\\/])|` +
-	`\b(?:attach|deliver|export|provide|return|send)\b[^\n.!?]{0,64}\b(?:file|attachment|pdf|csv|xlsx|docx|zip|png|jpe?g|spreadsheet)s?\b|` +
-	`(?:交付|导出|发送|提供|附上)[^\n。！？]{0,24}(?:文件|附件|表格|压缩包|pdf|csv|xlsx|docx|zip|png)|` + // i18n-ignore: Chinese words a task uses to ask for a file, matched in its own text
-	`(?:ファイル|pdf|csv|xlsx|docx|zip|png)[^\n。！？]{0,24}(?:提出|納品|添付|出力|送付|エクスポート)`) // i18n-ignore: Japanese words a task uses to ask for a file, matched in its own text
-
-func slimWorkerTaskFiles(t *PlanTask, language string) string {
-	for _, texts := range [][]string{{t.Prompt, t.Goal, t.Context}, t.DoneWhen} {
-		for _, text := range texts {
-			if workerFileDelivery.MatchString(text) {
-				return prompts.RenderTaskFiles(language)
-			}
+func slimTaskHandoffInput(ctx context.Context, s *Service, entry prompts.TaskHandoff, t *PlanTask, workMode assistantwire.WorkMode, continues string, hasTodo, investigation, hasPipeline bool) prompts.SlimTaskHandoff {
+	prepared, bound := 0, 0
+	if t.usesPreparedWorkspace() {
+		prepared = len(t.WorkspaceResolved.Repositories)
+	}
+	if !t.Readonly && entry.MCP && t.TodoID != "" {
+		if set, err := s.savedTodoRepositories(ctx, t.TodoID); err == nil {
+			bound = len(set.Repositories)
 		}
 	}
-	return prompts.RenderSlimTaskFiles(language)
+	return taskapp.BuildSlimTaskHandoff(entry, workMode, continues, hasTodo, t.Parent != "", investigation, t.planFirst, t.Readonly, t.spawnedSubagent || ctx.Value(taskSpawnLaunchKey{}) != nil, hasPipeline || t.RolePipeline != nil && t.RolePipeline.Enabled, prepared, bound, t.BoundaryConstraints, []string{t.Prompt, t.Goal, t.Context}, t.DoneWhen)
 }

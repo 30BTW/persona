@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolfold"
 )
 
 func TestAgentSessionExposesReportToSupervisorDirectlyAndViaFoldSearch(t *testing.T) {
@@ -190,4 +192,115 @@ func TestAgentSessionExposesReportToSupervisorDirectlyAndViaFoldSearch(t *testin
 			})
 		}
 	})
+}
+
+func TestSceneAgentFoldedToolsDiscoverableAndCallable(t *testing.T) {
+	t.Setenv("PERSONA_HOME", t.TempDir())
+	t.Setenv("PERSONA_ASSISTANT", "0")
+	t.Setenv("CODEX_THREAD_ID", "")
+	for _, key := range []string{
+		nodeclient.HerdrPaneEnv, nodeclient.HerdrCorePaneEnv, nodeclient.OrcaPaneEnv,
+		nodeclient.OrcaLegacyPaneEnv, nodeclient.TernPaneEnv, nodeclient.RexPaneEnv,
+	} {
+		t.Setenv(key, "")
+	}
+
+	catalog := impactBaseCatalog(t)
+	reply, _ := impactBuildManagerReply(t, toolfold.SceneAgent, catalog, nil, toolfold.SensitiveModeExclude, nil)
+	body := foldReplyBody(t, "r-scene-agent-slim", true, reply)
+	rec := installFoldRecorder(t, body, []byte(`{"content":[{"type":"text","text":"ok"}]}`))
+
+	// 1. Direct tools/list exposes only the 3 universal SceneAgent core tools plus the 2 meta-tools.
+	listRes, rerr := handle(context.Background(), "test", listRequest())
+	if rerr != nil {
+		t.Fatalf("tools/list: %+v", rerr)
+	}
+	listed := listRes.(map[string]any)["tools"].([]map[string]any)
+	gotDirect := make([]string, 0, len(listed))
+	for _, tool := range listed {
+		gotDirect = append(gotDirect, tool["name"].(string))
+	}
+	slices.Sort(gotDirect)
+	wantDirect := []string{"persona_tool_call", "persona_tools_search", "report_to_supervisor", "todo_decision_add", "todo_decisions"}
+	if !slices.Equal(gotDirect, wantDirect) {
+		t.Fatalf("SceneAgent direct tools = %v, want %v", gotDirect, wantDirect)
+	}
+
+	// 2. Folded-out specialized agent tools remain 100% discoverable via persona_tools_search with full schemas.
+	foldedTools := []string{"todo_bind_thread", "todo_visual", "agent_communication", "todo_repositories_get"}
+	searchRes, rerr := handle(context.Background(), "test", foldCallRequest(t, foldSearchTool, map[string]any{"names": foldedTools}))
+	if rerr != nil {
+		t.Fatalf("persona_tools_search: %+v", rerr)
+	}
+	searchText, isErr := foldResultText(t, searchRes)
+	if isErr {
+		t.Fatalf("persona_tools_search error: %s", searchText)
+	}
+	var found struct {
+		Tools []struct {
+			Name        string          `json:"name"`
+			Direct      *bool           `json:"direct"`
+			InputSchema json.RawMessage `json:"inputSchema"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal([]byte(searchText), &found); err != nil {
+		t.Fatalf("decode search reply: %v", err)
+	}
+	foundByName := map[string]bool{}
+	for _, item := range found.Tools {
+		if item.Direct != nil && *item.Direct {
+			t.Errorf("folded SceneAgent tool %s unexpectedly marked direct", item.Name)
+		}
+		if len(item.InputSchema) == 0 {
+			t.Errorf("folded SceneAgent tool %s missing inputSchema", item.Name)
+		}
+		foundByName[item.Name] = true
+	}
+	for _, name := range foldedTools {
+		if !foundByName[name] {
+			t.Errorf("folded SceneAgent tool %s missing from persona_tools_search", name)
+		}
+	}
+
+	// 3. Each folded-out tool dispatches cleanly through persona_tool_call under its original tool name.
+	for _, name := range foldedTools {
+		callRes, rerr := handle(context.Background(), "test", foldCallRequest(t, foldCallTool, map[string]any{
+			"name":      name,
+			"arguments": map[string]any{},
+		}))
+		if rerr != nil {
+			t.Fatalf("persona_tool_call %s: %+v", name, rerr)
+		}
+		if text, isErr := foldResultText(t, callRes); isErr || text != "ok" {
+			t.Fatalf("persona_tool_call %s = isErr=%v text=%q", name, isErr, text)
+		}
+	}
+	calls := rec.callRequests()
+	if len(calls) != len(foldedTools) {
+		t.Fatalf("dispatched %d calls, want %d (%+v)", len(calls), len(foldedTools), calls)
+	}
+	for i, name := range foldedTools {
+		if calls[i]["name"] != name {
+			t.Errorf("call %d unpacked as %v, want %s", i, calls[i]["name"], name)
+		}
+	}
+
+	// 4. WithPeerCommunication(true) promotes agent_communication back to direct tools/list while keeping todo_bind_thread and todo_visual folded.
+	peerReply, _ := impactBuildManagerReply(t, toolfold.SceneAgent, catalog, nil, toolfold.SensitiveModeExclude, nil, toolfold.WithPeerCommunication(true))
+	peerBody := foldReplyBody(t, "r-scene-agent-peer", true, peerReply)
+	installFoldRecorder(t, peerBody, nil)
+	peerListRes, rerr := handle(context.Background(), "test", listRequest())
+	if rerr != nil {
+		t.Fatalf("peer tools/list: %+v", rerr)
+	}
+	peerListed := peerListRes.(map[string]any)["tools"].([]map[string]any)
+	gotPeerDirect := make([]string, 0, len(peerListed))
+	for _, tool := range peerListed {
+		gotPeerDirect = append(gotPeerDirect, tool["name"].(string))
+	}
+	slices.Sort(gotPeerDirect)
+	wantPeerDirect := []string{"agent_communication", "persona_tool_call", "persona_tools_search", "report_to_supervisor", "todo_decision_add", "todo_decisions"}
+	if !slices.Equal(gotPeerDirect, wantPeerDirect) {
+		t.Fatalf("SceneAgent peer-comm direct tools = %v, want %v", gotPeerDirect, wantPeerDirect)
+	}
 }

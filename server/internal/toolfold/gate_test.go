@@ -60,18 +60,47 @@ func TestDecideFoldingFullCoverageOverBudgetFolds(t *testing.T) {
 	}
 }
 
-func TestDecideFoldingKeepsAgentCommunicationDirect(t *testing.T) {
-	names := namesWithExtras(Core(SceneAgent), "todo_repositories_get", "inbox_move")
-	plan := Decide(NewInput(SceneAgent, names, WithFolding(true), WithSizes(sizesMap(names, 5000))))
-	if !plan.Fold() {
-		t.Fatal("fixture should fold")
+func TestDecideFoldingAgentCommunicationConditionalInSceneAgent(t *testing.T) {
+	names := namesWithExtras(Core(SceneAgent), "agent_communication", "todo_bind_thread", "todo_visual", "todo_repositories_get", "inbox_move")
+	// Without peer/communication context, specialized tools including agent_communication stay folded.
+	defaultPlan := Decide(NewInput(SceneAgent, names, WithFolding(true), WithSizes(sizesMap(names, 5000))))
+	if !defaultPlan.Fold() {
+		t.Fatal("default SceneAgent fixture should fold")
 	}
-	i := slices.Index(names, "agent_communication")
-	if i < 0 {
-		t.Fatal("fixture missing agent_communication")
+	for _, name := range []string{"report_to_supervisor", "todo_decisions", "todo_decision_add"} {
+		if defaultPlan.DeferAt(slices.Index(names, name)) {
+			t.Errorf("default SceneAgent core tool %s must stay direct", name)
+		}
 	}
-	if plan.DeferAt(i) {
-		t.Fatal("agent_communication must stay in the card-free Agent core in a folded scene")
+	for _, name := range []string{"agent_communication", "todo_bind_thread", "todo_visual", "todo_repositories_get", "inbox_move"} {
+		if !defaultPlan.DeferAt(slices.Index(names, name)) {
+			t.Errorf("default SceneAgent must fold %s", name)
+		}
+	}
+	// With active peer/communication context, agent_communication is promoted direct while other specialized tools stay folded.
+	peerPlan := Decide(NewInput(SceneAgent, names, WithFolding(true), WithPeerCommunication(true), WithSizes(sizesMap(names, 5000))))
+	if !peerPlan.Fold() {
+		t.Fatal("peer-context SceneAgent fixture should still fold non-core tools")
+	}
+	if peerPlan.DeferAt(slices.Index(names, "agent_communication")) {
+		t.Fatal("agent_communication must stay direct in SceneAgent when WithPeerCommunication(true) is set")
+	}
+	for _, name := range []string{"todo_bind_thread", "todo_visual", "todo_repositories_get"} {
+		if !peerPlan.DeferAt(slices.Index(names, name)) {
+			t.Errorf("peer-context SceneAgent must keep %s folded", name)
+		}
+	}
+	// Explicit fold override still wins over WithPeerCommunication(true).
+	overridden := Decide(NewInput(SceneAgent, names, WithFolding(true), WithPeerCommunication(true),
+		WithPinOverrides(nil, []string{"agent_communication"}), WithSizes(sizesMap(names, 5000))))
+	if !overridden.DeferAt(slices.Index(names, "agent_communication")) {
+		t.Fatal("explicit fold pin override must override WithPeerCommunication(true)")
+	}
+	// WithPeerCommunication(true) never fabricates agent_communication when it is absent from permitted names.
+	withoutComm := namesWithExtras(Core(SceneAgent), "todo_bind_thread", "todo_visual", "inbox_move")
+	noCommPlan := Decide(NewInput(SceneAgent, withoutComm, WithFolding(true), WithPeerCommunication(true), WithSizes(sizesMap(withoutComm, 5000))))
+	if slices.Contains(noCommPlan.EagerNames(), "agent_communication") {
+		t.Fatal("WithPeerCommunication must not fabricate an unpermitted agent_communication tool")
 	}
 }
 

@@ -14,6 +14,9 @@ const (
 	// SettingsToolName is the managed Settings tool (assistant/settings.ToolName). When deferral is active,
 	// it is deferred even though the legacy core table lists it.
 	SettingsToolName = "persona_settings"
+	// AgentCommunicationToolName is the coding Agent's delegated communication tool. In SceneAgent it stays folded
+	// by default and is kept direct only when WithPeerCommunication(true) is supplied.
+	AgentCommunicationToolName = "agent_communication"
 )
 
 // LegacyCoreTools are the tools assistant conversations call often (#7317), less the ones whose every call failed
@@ -91,9 +94,10 @@ var sceneCores = map[Scene][]string{
 		"conversation_read", "conversation_send", "schedule_followup", "space_state_update", "task_plan", "task_review",
 	},
 	SceneAgent: {
-		// assistantwire.AgentOwnTools without the leader's task_plan/task_review.
-		"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual",
-		"agent_communication",
+		// High-frequency universal subset of assistantwire.AgentOwnTools. Specialized tools (todo_bind_thread,
+		// todo_visual, agent_communication) stay folded and reachable via persona_tools_search / persona_tool_call;
+		// agent_communication is kept direct only when WithPeerCommunication(true) is set.
+		"report_to_supervisor", "todo_decisions", "todo_decision_add",
 	},
 	SceneAgentLeader: {
 		// The full card-free AgentOwnTools set.
@@ -147,6 +151,7 @@ type Input struct {
 	loadAll      bool            // assistant.load_all_tools: force every tool direct
 	taskKernel   bool            // Settings.TasksKernel experiment
 	pageRoutine  bool            // this session is a Page routine (keeps the page tool direct)
+	peerComm     bool            // this SceneAgent session has active peer/communication context (keeps agent_communication direct)
 	leader       bool            // this session is a direction leader (legacy leader supplement)
 	guide        bool            // the Work Guide lab is active for this reply
 	cleanRound   bool            // this is a clean scheduled grant round
@@ -177,6 +182,10 @@ func WithTaskKernel(on bool) Option { return func(in *Input) { in.taskKernel = o
 
 // WithPageRoutine marks a Page routine session.
 func WithPageRoutine(on bool) Option { return func(in *Input) { in.pageRoutine = on } }
+
+// WithPeerCommunication marks a SceneAgent session with active peer or delegated communication context,
+// keeping agent_communication direct when permitted by the session's tool catalog.
+func WithPeerCommunication(on bool) Option { return func(in *Input) { in.peerComm = on } }
 
 // WithLeader marks a direction leader session (legacy leader core supplement).
 func WithLeader(on bool) Option { return func(in *Input) { in.leader = on } }
@@ -294,7 +303,7 @@ func Decide(in Input) Plan {
 		core = toSet(Core(in.scene))
 	}
 	for i, name := range in.names {
-		eager := fits || applySpecialCases(name, core[name] || (in.pageRoutine && name == PageToolName), in, true)
+		eager := fits || applySpecialCases(name, core[name] || (in.pageRoutine && name == PageToolName) || (in.scene == SceneAgent && in.peerComm && name == AgentCommunicationToolName), in, true)
 		if override, ok := in.pinOverrides[name]; ok {
 			eager = override
 		}

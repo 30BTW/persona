@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
 )
@@ -71,4 +72,14 @@ func ApplyMarks(tools []proto.Tool, plan toolfold.Plan) []proto.Tool {
 		out[i].PinnedLoading = plan.PinnedAt(i)
 	}
 	return out
+}
+
+// HasTool reports whether tools contains the exact canonical tool name.
+func HasTool(tools []proto.Tool, name string) bool {
+	return slices.ContainsFunc(tools, func(t proto.Tool) bool { return t.Name == name })
+}
+
+// HasA2ATools reports whether tools includes any active A2A peer communication tool.
+func HasA2ATools(tools []proto.Tool) bool {
+	return slices.ContainsFunc(tools, func(t proto.Tool) bool { return assistantwire.IsA2ATool(t.Name) })
 }
