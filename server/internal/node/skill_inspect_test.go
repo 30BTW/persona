@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"os"
 	"path/filepath"
 	"slices"
@@ -77,7 +78,7 @@ func TestInspectCLISkillConfinesAndBoundsFiles(t *testing.T) {
 	writeFile(t, filepath.Join(skill, "references", "invalid.txt"), "broken\xff")
 	writeFile(t, filepath.Join(skill, "references", ".hidden", "detail.md"), "hidden details")
 	writeFile(t, filepath.Join(skill, "scripts", "manual.txt"), "outside the inspection surface")
-	largePrefix := strings.Repeat("a", skillInspectFileLimit-1)
+	largePrefix := strings.Repeat("a", localext.SkillInspectFileLimit-1)
 	large := largePrefix + "\u65e5\n"
 	writeFile(t, filepath.Join(skill, "references", "large.md"), large)
 

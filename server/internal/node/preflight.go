@@ -22,6 +22,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -520,16 +521,6 @@ func fullDiskAccessForEnv(env preflightEnv, lang i18n.Lang) string {
 	return i18n.T(lang, "node-doctor.full_disk_access_terminal")
 }
 
-// protectedFolderTop is the protected folder's stable directory name (Desktop, Documents, Downloads), "" when none.
-func protectedFolderTop(path, home string) string {
-	return machinefile.ProtectedFolderTop(path, home)
-}
-
-// protectedFolderOf names the protected folder (Desktop, Documents, Downloads) path is in, "" when none.
-func protectedFolderOf(path, home string) string {
-	return machinefile.ProtectedFolderLabel(machinefile.ProtectedFolderTop(path, home))
-}
-
 // preflightEnv is how the preflight runs and what its words depend on.
 type preflightEnv struct {
 	goos, home string
@@ -629,7 +620,7 @@ func preflightCheckIn(o preflightOutcome, items []preflightItem, env preflightEn
 	for i, r := range problems {
 		it := items[r.item]
 		if it.global {
-			c.Status = DoctorFail
+			c.Status = doctor.DoctorFail
 		}
 		shown := preflightShown(r, it, lang)
 		mac := env.goos == "darwin"
@@ -638,7 +629,7 @@ func preflightCheckIn(o preflightOutcome, items []preflightItem, env preflightEn
 			problemItems = append(problemItems, i18n.T(lang, "node-doctor.preflight_hung_item", i18n.Args{"wait": env.stall, "path": shown}))
 			// A hang in a protected folder is macOS holding the read; anywhere else it is as likely a mount that
 			// stopped answering (a network disk, FUSE).
-			if mac && tcc < 0 && protectedFolderTop(blockedPath(r), env.home) != "" {
+			if mac && tcc < 0 && machinefile.ProtectedFolderTop(blockedPath(r), env.home) != "" {
 				tcc = i
 			}
 			if mac && onVolume == "" && strings.HasPrefix(blockedPath(r), "/Volumes/") {
@@ -688,7 +679,7 @@ func preflightCheckIn(o preflightOutcome, items []preflightItem, env preflightEn
 		return c
 	}
 	folder := i18n.T(lang, "node-doctor.preflight_protected_folders_generic")
-	if top := protectedFolderTop(blockedPath(problems[tcc]), env.home); top != "" {
+	if top := machinefile.ProtectedFolderTop(blockedPath(problems[tcc]), env.home); top != "" {
 		folder = i18n.T(lang, "node-doctor.preflight_protected_folder_named", i18n.Args{"folder": preflightFolderName(top, lang)})
 	}
 	target := i18n.T(lang, "node-doctor.preflight_it")

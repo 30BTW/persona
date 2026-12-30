@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
@@ -28,7 +29,7 @@ func (d gitopsDeps) GuardRepoPath(root, path string) error {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(root, p)
 	}
-	if _, err := d.n.realPath(filepath.Clean(p)); errors.Is(err, errOffLimits) || errors.Is(err, errICloud) {
+	if _, err := d.n.realPath(filepath.Clean(p)); errors.Is(err, localpath.ErrOffLimits) || errors.Is(err, errICloud) {
 		return err
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -39,11 +40,11 @@ func TestInPersonalFolder(t *testing.T) {
 			t.Errorf("inPersonalFolder(%q, %q) = %v, want %v", tc.goos, tc.path, got, tc.want)
 		}
 		// The doctor's matcher names the same folders (protectedFolderTop), so the report and the list cannot drift.
-		if tc.goos == "darwin" && tc.want != (protectedFolderTop(tc.path, fakeHome) != "") {
+		if tc.goos == "darwin" && tc.want != (machinefile.ProtectedFolderTop(tc.path, fakeHome) != "") {
 			t.Errorf("protectedFolderTop(%q) disagrees with inPersonalFolder", tc.path)
 		}
 	}
-	if got := protectedFolderTop(fakeHome+"/documents/x", fakeHome); got != "Documents" {
+	if got := machinefile.ProtectedFolderTop(fakeHome+"/documents/x", fakeHome); got != "Documents" {
 		t.Errorf("protectedFolderTop names %q, want the stable name Documents", got)
 	}
 	if inPersonalFolder("darwin", "", fakeHome+"/Documents") {

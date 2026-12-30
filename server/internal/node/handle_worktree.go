@@ -1,7 +1,5 @@
 package node
 
-import localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
-
 // The worktree.* methods (Node.handle, #8089); see handle_file.go.
 const (
 	methodWorktreePrepare  = "worktree.prepare"
@@ -26,8 +24,6 @@ type worktreePrepareParams struct {
 	// AllowUntracked applies only to an automatic task branch in the checkouts folder.
 	AllowUntracked bool `json:"allow_untracked"`
 }
-
-type worktreeCreateParams = localws.WorktreeCreateParams
 
 // worktreeSourceParams is the request of worktree.source, .preset and .delete: which workspace (their handlers read the rest of the request themselves).
 type worktreeSourceParams struct {

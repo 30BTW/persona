@@ -2,12 +2,14 @@ package node
 
 import (
 	"errors"
-	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/localpath"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -181,13 +183,13 @@ func TestUnpackRefusesForbiddenEntriesAtomically(t *testing.T) {
 			name:      "ssh private key id_rsa",
 			pkgName:   "pkg-rsa",
 			entries:   [][2]string{{"pkg/", ""}, {"pkg/a.txt", "ok"}, {"pkg/id_rsa", "PRIVATE KEY"}},
-			wantError: errOffLimits,
+			wantError: localpath.ErrOffLimits,
 		},
 		{
 			name:      "ssh private key nested id_ed25519",
 			pkgName:   "pkg-ed",
 			entries:   [][2]string{{"pkg/", ""}, {"pkg/a.txt", "ok"}, {"pkg/keys/", ""}, {"pkg/keys/id_ed25519", "PRIVATE KEY"}},
-			wantError: errOffLimits,
+			wantError: localpath.ErrOffLimits,
 		},
 		{
 			name:     "case-folded MANAGER.JSON",
@@ -199,13 +201,13 @@ func TestUnpackRefusesForbiddenEntriesAtomically(t *testing.T) {
 			name:      "case-folded ID_RSA",
 			pkgName:   "pkg-rsa-upper",
 			entries:   [][2]string{{"pkg/", ""}, {"pkg/a.txt", "ok"}, {"pkg/ID_RSA", "PRIVATE KEY"}},
-			wantError: errOffLimits,
+			wantError: localpath.ErrOffLimits,
 		},
 		{
 			name:      "embedded .persona hub credential",
 			pkgName:   "pkg-persona",
 			entries:   [][2]string{{"pkg/", ""}, {"pkg/a.txt", "ok"}, {"pkg/.persona/", ""}, {"pkg/.persona/hub.json", `{"token":"t"}`}},
-			wantError: errOffLimits,
+			wantError: localpath.ErrOffLimits,
 		},
 	}
 

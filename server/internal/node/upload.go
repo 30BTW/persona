@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/localpath"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/secgate/taskboundary"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -201,7 +202,7 @@ func (n *Node) agentWritable(target string) error {
 	if err != nil && (!errors.Is(err, fs.ErrNotExist) || real == "") {
 		// Replacing a broken symlink loop at target itself does not follow the final link; validate its parent
 		// directory and check the unfollowed path against agentStartupPaths.
-		if errors.Is(err, errTooManyLinks) {
+		if errors.Is(err, localpath.ErrTooManyLinks) {
 			if st, lerr := os.Lstat(target); lerr == nil && st.Mode()&fs.ModeSymlink != 0 {
 				parent, perr := n.realPath(filelocal.AbsLocal(filepath.Dir(target)))
 				if perr != nil && (!errors.Is(perr, fs.ErrNotExist) || parent == "") {

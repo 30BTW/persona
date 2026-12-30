@@ -88,7 +88,7 @@ func TestLiveWorktree(t *testing.T) {
 	}
 
 	dest := filepath.Join(tmp, "checkouts", "live-checkout")
-	res, err := n.worktreeCreateFixed(ctx, worktreeCreateParams{Kind: host.Herdr, WorkspaceID: proto.PaneWorkspaceID(wsID), Cwd: repo, Branch: "persona-live/worktree", Path: dest})
+	res, err := n.worktreeCreateFixed(ctx, localws.WorktreeCreateParams{Kind: host.Herdr, WorkspaceID: proto.PaneWorkspaceID(wsID), Cwd: repo, Branch: "persona-live/worktree", Path: dest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestLiveWorktree(t *testing.T) {
 	if err != nil || !strings.Contains(string(out), string(res.WorkspaceID)) || !strings.Contains(string(out), "persona-live/worktree") {
 		t.Errorf("herdr does not list the worktree as open: %v %s", err, out)
 	}
-	if _, err := n.worktreeCreateFixed(ctx, worktreeCreateParams{Kind: host.Herdr, WorkspaceID: proto.PaneWorkspaceID(wsID), Cwd: repo, Branch: "persona-live/other", Path: dest}); err == nil {
+	if _, err := n.worktreeCreateFixed(ctx, localws.WorktreeCreateParams{Kind: host.Herdr, WorkspaceID: proto.PaneWorkspaceID(wsID), Cwd: repo, Branch: "persona-live/other", Path: dest}); err == nil {
 		t.Error("created a second worktree over the first one's directory")
 	}
 }

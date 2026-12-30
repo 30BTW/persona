@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -281,7 +282,7 @@ func TestDoctorListsMultiRouteSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, _ := json.Marshal(out)
-	var rep DoctorReport
+	var rep doctor.Report
 	if err := json.Unmarshal(b, &rep); err != nil {
 		t.Fatal(err)
 	}
@@ -310,7 +311,7 @@ func TestDoctorListsMultiRouteSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		b, _ = json.Marshal(out)
-		var locRep DoctorReport
+		var locRep doctor.Report
 		if err := json.Unmarshal(b, &locRep); err != nil {
 			t.Fatal(err)
 		}

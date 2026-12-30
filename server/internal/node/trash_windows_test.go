@@ -18,6 +18,7 @@ import (
 
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
+	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -35,7 +36,7 @@ func keepNothingRecycled(t *testing.T, dir string) {
 			t.Errorf("can't look in the Recycle Bin for what the test left there: %v", err)
 		}
 		for i, item := range items {
-			if err := filelocal.Unrecycle(item, filepath.Join(back, strconv.Itoa(i)), renameExcl); err != nil {
+			if err := filelocal.Unrecycle(item, filepath.Join(back, strconv.Itoa(i)), workspace.RenameExclusive); err != nil {
 				t.Errorf("%s is still in the Recycle Bin: %v", item, err)
 			}
 		}

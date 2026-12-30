@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -100,7 +101,7 @@ func TestLaunchRequestCarriesTheKey(t *testing.T) {
 func TestLaunchKeyIsOffLimitsToFileAPIs(t *testing.T) {
 	home := launchKeyHome(t)
 	n := &Node{home: home}
-	if err := n.offLimits(nodeclient.LaunchKeyPath()); !errors.Is(err, errOffLimits) {
+	if err := n.offLimits(nodeclient.LaunchKeyPath()); !errors.Is(err, localpath.ErrOffLimits) {
 		t.Fatalf("%s through the file APIs: %v", nodeclient.LaunchKeyPath(), err)
 	}
 }

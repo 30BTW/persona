@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/larkgateport"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -37,7 +38,7 @@ func TestIncidentRuntimeApproval(t *testing.T) {
 						} else {
 							cmd := exec.Command(cwd+"/lark-cli", args...)
 							if entry == "shell" {
-								cmd = exec.Command("sh", "-c", "lark-cli "+shellJoinCLI(args))
+								cmd = exec.Command("sh", "-c", "lark-cli "+larkgateport.ShellJoinCLI(args, shellQuote))
 							}
 							cmd.Dir = cwd
 							cmd.Env = append(os.Environ(), "PERSONA_TEST_LARK_SHIM=1", "PERSONA_LARK_CLI_GATE="+base, "PATH="+cwd+":"+os.Getenv("PATH"))

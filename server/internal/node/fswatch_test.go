@@ -3,6 +3,7 @@ package node
 import (
 	"encoding/json"
 	"fmt"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,7 +45,7 @@ func TestFsWatchSignatureFollowsTheTreeOrderPastTheCap(t *testing.T) {
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for i := range maxDirEntries {
+	for i := range filelocal.MaxDirEntries {
 		writeEmpty(t, dir, fmt.Sprintf("B%05d", i))
 	}
 	writeEmpty(t, dir, "a-first")
@@ -77,7 +78,7 @@ func TestFsWatchSignatureFollowsTheTreeOrderPastTheCap(t *testing.T) {
 	changed("new time of zz-sub")
 
 	// B01998 and B01999 are past the cap in the tree's order: the listing does not show them.
-	writeWhole(t, home, filepath.Join(dir, fmt.Sprintf("B%05d", maxDirEntries-1)), []byte("hidden"))
+	writeWhole(t, home, filepath.Join(dir, fmt.Sprintf("B%05d", filelocal.MaxDirEntries-1)), []byte("hidden"))
 	if now := n.filesService().DirSignature(wPath, wCwd); now != sig {
 		t.Fatal("an edit of an entry the tree does not show changed the signature")
 	}
@@ -111,7 +112,7 @@ func TestListDirMarksIgnored(t *testing.T) {
 	res, err := n.filesService().ListDir(dir, "")
 	must(err)
 	ignored := map[string]bool{}
-	for _, e := range res["entries"].([]DirEntry) {
+	for _, e := range res["entries"].([]filelocal.DirEntry) {
 		ignored[e.Name] = e.Ignored
 	}
 	want := map[string]bool{"build": true, "a.log": true, "src": false, "b.go": false, ".gitignore": false}
@@ -126,7 +127,7 @@ func TestListDirMarksIgnored(t *testing.T) {
 	must(os.WriteFile(filepath.Join(plain, "a.log"), nil, 0o600))
 	res, err = (&Node{home: plain}).filesService().ListDir(plain, "")
 	must(err)
-	for _, e := range res["entries"].([]DirEntry) {
+	for _, e := range res["entries"].([]filelocal.DirEntry) {
 		if e.Ignored {
 			t.Errorf("%s marked ignored outside a repository", e.Name)
 		}
@@ -154,7 +155,7 @@ func TestListDirMarksIgnoredBesideMagicNames(t *testing.T) {
 			t.Fatal(err)
 		}
 		ignored := map[string]bool{}
-		for _, e := range res["entries"].([]DirEntry) {
+		for _, e := range res["entries"].([]filelocal.DirEntry) {
 			if e.Name != ".git" {
 				ignored[e.Name] = e.Ignored
 			}

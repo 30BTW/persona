@@ -22,9 +22,6 @@ const agentScopeEnv = "PERSONA_AGENT_SCOPE"
 // agentScopePrefix names the transient scope units of Agent sessions.
 const agentScopePrefix = "persona-agent-"
 
-// scopeOOMPolicyVersion is the first systemd whose scope units take OOMPolicy=; older ones refuse the whole request.
-const scopeOOMPolicyVersion = memguard.ScopeOOMPolicyVersion
-
 // agentScopeSupport is what the node found: whether scopes can be made, and the systemd version (0: unknown). A var
 // for tests.
 var agentScopeSupport = probeAgentScope

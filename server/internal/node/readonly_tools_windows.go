@@ -5,6 +5,7 @@ package node
 import (
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"net"
 	"path/filepath"
 	"slices"
@@ -45,7 +46,7 @@ func refreshReadonlySocket(ctx context.Context, n *Node, owner *socketOwner, pat
 
 func refreshReadonlyGrants(ctx context.Context, n *Node, owner *socketOwner, binding *socketBinding, granted map[string]string) {
 	for _, home := range n.readonlySocketHomes() {
-		sid, err := readonlyCodexSID(home)
+		sid, err := readonlyreport.CodexSID(home)
 		if err != nil || granted[home] == sid.String() {
 			continue
 		}
@@ -53,7 +54,7 @@ func refreshReadonlyGrants(ctx context.Context, n *Node, owner *socketOwner, bin
 			if owner.endpoints[binding.path].binding != binding || !binding.matchesPath() {
 				return net.ErrClosed
 			}
-			return allowReadonlyCodexSocket(binding.path, home)
+			return readonlyreport.AllowReadonlyCodexSocket(binding.path, home)
 		})
 		switch {
 		case err == nil:

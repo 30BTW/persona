@@ -25,10 +25,6 @@ func externalAdapterTrustedPath(name string, executable, finalLink bool) (string
 	return localext.TrustedPath(name, externalAdapterTrustRoot, executable, finalLink)
 }
 
-func externalAdapterTrustedInfo(info os.FileInfo, directory, executable bool) bool {
-	return localext.TrustedInfo(info, directory, executable)
-}
-
 func externalAdapterOpenConfig(name string) (*os.File, string, error) {
 	canonical, err := externalAdapterTrustedPath(name, false, false)
 	if err != nil {
@@ -36,14 +32,14 @@ func externalAdapterOpenConfig(name string) (*os.File, string, error) {
 	}
 	fd, err := unix.Open(canonical, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, "", externalAdapterFailure("adapter_config_conflict")
+		return nil, "", localext.ExternalAdapterFailure("adapter_config_conflict")
 	}
 	f := os.NewFile(uintptr(fd), canonical)
 	info, err := f.Stat()
 	pathInfo, pathErr := os.Lstat(canonical)
-	if err != nil || pathErr != nil || !externalAdapterTrustedInfo(info, false, false) || !os.SameFile(info, pathInfo) {
+	if err != nil || pathErr != nil || !localext.TrustedInfo(info, false, false) || !os.SameFile(info, pathInfo) {
 		f.Close()
-		return nil, "", externalAdapterFailure("adapter_config_conflict")
+		return nil, "", localext.ExternalAdapterFailure("adapter_config_conflict")
 	}
 	return f, canonical, nil
 }

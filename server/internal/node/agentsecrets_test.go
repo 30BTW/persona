@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -51,10 +52,10 @@ func TestPathGuardAgentCredentials(t *testing.T) {
 		t.Skip("symlinks:", err)
 	}
 	for _, rel := range append(refused, "work-link/.credentials.json", "work-link/settings.json") {
-		if _, err := n.filesService().ReadFile("~/"+rel, "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+		if _, err := n.filesService().ReadFile("~/"+rel, "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 			t.Errorf("read %s: %v, want off limits", rel, err)
 		}
-		if _, _, _, err := n.filesService().OpenRegular("~/"+rel, ""); !errors.Is(err, errOffLimits) {
+		if _, _, _, err := n.filesService().OpenRegular("~/"+rel, ""); !errors.Is(err, localpath.ErrOffLimits) {
 			t.Errorf("download %s: %v, want off limits", rel, err)
 		}
 	}
@@ -99,24 +100,24 @@ func TestPathGuardManagedAgyProfileSecrets(t *testing.T) {
 		filepath.Join(home, ".persona", agyProfileDir, agyProfileRegistry),
 	}
 	for _, p := range refused {
-		if _, err := n.filesService().ReadFile(p, "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+		if _, err := n.filesService().ReadFile(p, "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 			t.Errorf("read %s: %v, want off limits", p, err)
 		}
-		if _, _, _, err := n.filesService().OpenRegular(p, ""); !errors.Is(err, errOffLimits) {
+		if _, _, _, err := n.filesService().OpenRegular(p, ""); !errors.Is(err, localpath.ErrOffLimits) {
 			t.Errorf("download %s: %v, want off limits", p, err)
 		}
 		if !n.agentSecret(p) {
 			t.Errorf("agentSecret(%s) = false, want true", p)
 		}
 	}
-	if _, err := n.filesService().ListDir(filepath.Join(home, ".persona", agyProfileDir), ""); !errors.Is(err, errOffLimits) {
+	if _, err := n.filesService().ListDir(filepath.Join(home, ".persona", agyProfileDir), ""); !errors.Is(err, localpath.ErrOffLimits) {
 		t.Errorf("list the managed profiles root: %v, want off limits", err)
 	}
 
 	// A link outside the folder hands out nothing: its resolved target is checked component by component.
 	if err := os.Symlink(profileToken("work"), filepath.Join(home, "agy-token-link")); err != nil {
 		t.Skip("symlinks:", err)
-	} else if _, err := n.filesService().ReadFile(filepath.Join(home, "agy-token-link"), "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+	} else if _, err := n.filesService().ReadFile(filepath.Join(home, "agy-token-link"), "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 		t.Errorf("read through a link into a managed profile: %v, want off limits", err)
 	}
 

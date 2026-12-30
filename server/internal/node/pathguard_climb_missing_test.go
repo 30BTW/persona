@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -37,7 +38,7 @@ func TestRealPathRefusesALinkClimbingOutOfAMissingFolder(t *testing.T) {
 		climbOutOfMissing(home, ".ssh"), // the same climb asked for directly
 	} {
 		got, err := n.realPath(path)
-		if got != "" || !errors.Is(err, errOffLimits) || errors.Is(err, fs.ErrNotExist) {
+		if got != "" || !errors.Is(err, localpath.ErrOffLimits) || errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("realPath(%s) = %q, %v; want no path and an off-limits error that is not fs.ErrNotExist", path, got, err)
 		}
 	}

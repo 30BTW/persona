@@ -5,6 +5,7 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"os"
 	"path/filepath"
 	"slices"
@@ -257,13 +258,13 @@ func TestExternalInventoryModelIDUsesSharedRuleAndExactArg(t *testing.T) {
 		t.Fatalf("a shared-valid alias masked another valid model: %+v, %v", models, err)
 	}
 	for _, value := range []string{"a+b", "~", "~+model", "--model"} {
-		if proto.ValidModelID(value) || externalAdapterModelID(value) {
+		if proto.ValidModelID(value) || localext.ExternalAdapterModelID(value) {
 			t.Fatalf("a noncanonical model id was accepted: %q", value)
 		}
 	}
 	invalid := externalAdapterTestInventory()
 	invalid.Targets[0].Models = append(invalid.Targets[0].Models, proto.AgentModel{ID: "a+b", Name: "Invalid model"})
-	if externalAdapterValidateInventory(&invalid) == nil {
+	if localext.ValidateExternalInventory(&invalid) == nil {
 		t.Fatal("an inventory accepted a model that the manager and node would reject")
 	}
 	execution.Model = model

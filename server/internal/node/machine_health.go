@@ -20,8 +20,6 @@ import (
 // refresh engine live in machineops (health.go); this shell keeps the Node field alias
 // and the coded start refusal.
 
-type machineHealth = machineops.HealthMonitor
-
 // startHealthRefusal is the refusal of an Agent start in cwd that a critical problem would break; nil when none would.
 func (n *Node) startHealthRefusal(ctx context.Context, cwd string) error {
 	blocking := n.health.StartBlocking(ctx, cwd, time.Now(), n.home, n.dir, n.logf)

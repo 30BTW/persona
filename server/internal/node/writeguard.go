@@ -4,13 +4,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/compat"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/compat"
+
 	"github.com/nwverse/persona/server/internal/localpath"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -168,12 +170,12 @@ func (n *Node) hasProtectedDescendant(real string) bool {
 	if n.home != "" {
 		rel, hasRel = homeRel(p, n.home)
 		if hasRel {
-			for _, d := range secretDirs {
+			for _, d := range machinefile.SecretHomeDirs {
 				if pathIsOrContains(rel, strings.ToLower(d)) {
 					return true
 				}
 			}
-			for _, f := range secretFiles {
+			for _, f := range machinefile.SecretHomeFiles {
 				if pathIsOrContains(rel, strings.ToLower(f)) {
 					return true
 				}
@@ -284,5 +286,3 @@ func errExists(name string) error {
 
 // errNoReplaceRename is workspace.ErrNoReplaceRename.
 var errNoReplaceRename = workspace.ErrNoReplaceRename
-
-func renameExcl(from, to string) error { return workspace.RenameExclusive(from, to) }

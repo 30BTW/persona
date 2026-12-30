@@ -35,10 +35,12 @@ func (h browserHost) Home() string { return h.n.home }
 func (h browserHost) RealPath(path string) (string, error) { return h.n.realPath(path) }
 
 func (h browserHost) IsPathGuardError(err error) bool {
-	return errors.Is(err, errOffLimits) || errors.Is(err, errICloud) || errors.Is(err, errTooManyLinks)
+	return errors.Is(err, localpath.ErrOffLimits) || errors.Is(err, errICloud) || errors.Is(err, localpath.ErrTooManyLinks)
 }
 
-func (h browserHost) IsLinkLoopError(err error) bool { return errors.Is(err, errTooManyLinks) }
+func (h browserHost) IsLinkLoopError(err error) bool {
+	return errors.Is(err, localpath.ErrTooManyLinks)
+}
 
 func (h browserHost) OffLimitsResolved(real string) error { return h.n.offLimitsResolved(real) }
 
@@ -62,7 +64,9 @@ func (h browserHost) InDataDirs(p string) []string { return h.n.inDataDirs(p) }
 
 func (h browserHost) SecretBehind(next string) bool { return h.n.secretBehind(next) }
 
-func (h browserHost) RenameExclusive(from, to string) error { return renameExcl(from, to) }
+func (h browserHost) RenameExclusive(from, to string) error {
+	return workspace.RenameExclusive(from, to)
+}
 
 func (h browserHost) PastRevision(real string, old os.FileInfo) {
 	filelocal.PastRevision(real, old)
@@ -348,7 +352,7 @@ func (h filesHost) RealPath(p string) (string, error) {
 func (h filesHost) OffLimitsResolved(p string) error {
 	return h.n.offLimitsResolved(p)
 }
-func (h filesHost) IsOffLimits(err error) bool { return errors.Is(err, errOffLimits) }
+func (h filesHost) IsOffLimits(err error) bool { return errors.Is(err, localpath.ErrOffLimits) }
 func (h filesHost) OpenNoBlockInRoot(root *os.Root, name string) (*os.File, error) {
 	return localpath.OpenNoBlockInRoot(root, name)
 }
@@ -369,7 +373,7 @@ func (h filesHost) ReadMissing(err error) error { return workspace.ReadMissing(e
 func (h filesHost) MarkIgnored(dir string, entries []filelocal.DirEntry) {
 	markIgnored(dir, entries)
 }
-func (h filesHost) IsLinkLoop(err error) bool { return errors.Is(err, errTooManyLinks) }
+func (h filesHost) IsLinkLoop(err error) bool { return errors.Is(err, localpath.ErrTooManyLinks) }
 func (h filesHost) InsideVisible(path string, within []string) bool {
 	return workspace.InsideVisible(path, within, h.n.home, h.n.realPath)
 }
@@ -396,7 +400,7 @@ func (h filesHost) WritableDir(path, cwd string) (string, string, error) {
 	return h.n.writableDir(path, cwd)
 }
 func (h filesHost) IsHome(path string) bool               { return isHome(fold(path), h.n.home) }
-func (h filesHost) RenameExclusive(from, to string) error { return renameExcl(from, to) }
+func (h filesHost) RenameExclusive(from, to string) error { return workspace.RenameExclusive(from, to) }
 func (h filesHost) Logger() *log.Logger                   { return h.n.logger }
 func (h filesHost) BeforeTree() func()                    { return h.n.copyBeforeTreeHook }
 func (h filesHost) ZipTempBase() string                   { return zipTempBase() }

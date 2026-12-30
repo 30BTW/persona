@@ -2,13 +2,15 @@ package node
 
 import (
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/node/workspace"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/workspace"
 )
 
 // oneMemoryNode is a node in a temporary home with the assistant's directory, the Health space's, the default Claude
@@ -143,7 +145,7 @@ func TestAssistantMemoryIsOneDirectoryInEveryProfile(t *testing.T) {
 	if got := n.memoryForUse(n.cwd); got != n.shared { // what a runtime's turn carries as memory_dir
 		t.Errorf("a runtime gets %s, want %s", got, n.shared)
 	}
-	res, err := n.assistantMemory(memoryOp{Op: "list", Cwd: n.cwd})
+	res, err := n.assistantMemory(localext.MemoryOp{Op: "list", Cwd: n.cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +155,7 @@ func TestAssistantMemoryIsOneDirectoryInEveryProfile(t *testing.T) {
 	if files := res.(map[string]any)["files"].([]MemoryFile); len(files) != 2 || files[1].Name != "side.md" {
 		t.Errorf("the Memory page does not show the side conversation's note: %+v", files)
 	}
-	snapshot, err := n.assistantMemory(memoryOp{Op: "dream-read", Cwd: n.cwd})
+	snapshot, err := n.assistantMemory(localext.MemoryOp{Op: "dream-read", Cwd: n.cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,10 +163,10 @@ func TestAssistantMemoryIsOneDirectoryInEveryProfile(t *testing.T) {
 	if !strings.Contains(index, "(side.md)") {
 		t.Errorf("dreaming reads an index without the side conversation's note: %q", index)
 	}
-	if _, err := n.assistantMemory(memoryOp{Op: "dream-write", Cwd: n.cwd, PreviousIndex: index, Content: "Prefers tea."}); err != nil {
+	if _, err := n.assistantMemory(localext.MemoryOp{Op: "dream-write", Cwd: n.cwd, PreviousIndex: index, Content: "Prefers tea."}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(readNote(t, n.shared, dreamNoteName), "Prefers tea.") || !noteMissing(n.private, dreamNoteName) {
+	if !strings.Contains(readNote(t, n.shared, localext.DreamNoteName), "Prefers tea.") || !noteMissing(n.private, localext.DreamNoteName) {
 		t.Error("dreaming did not write the one memory")
 	}
 }
@@ -215,7 +217,7 @@ func TestOneMemoryLeavesGuestsAndHealthAlone(t *testing.T) {
 	if s := writtenSettings(t, n.Node, n.health, "", n.privateProfile); s["autoMemoryDirectory"] != nil {
 		t.Errorf("a Health conversation is told a memory directory: %v", s["autoMemoryDirectory"])
 	}
-	res, err := n.assistantMemory(memoryOp{Op: "list", Cwd: n.health})
+	res, err := n.assistantMemory(localext.MemoryOp{Op: "list", Cwd: n.health})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +329,7 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 	}
 
 	// What the manager's report is built from: the notes brought in, and each conflict with the other version.
-	res, err := n.assistantMemory(memoryOp{Op: "merges", Cwd: n.cwd})
+	res, err := n.assistantMemory(localext.MemoryOp{Op: "merges", Cwd: n.cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,7 +351,7 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 			t.Errorf("unexpected conflict %+v", c)
 		}
 	}
-	if res, _ := n.assistantMemory(memoryOp{Op: "merges", Cwd: n.cwd, After: out[0].ID}); len(res.(map[string]any)["runs"].([]memoryMergeRunOut)) != 0 {
+	if res, _ := n.assistantMemory(localext.MemoryOp{Op: "merges", Cwd: n.cwd, After: out[0].ID}); len(res.(map[string]any)["runs"].([]memoryMergeRunOut)) != 0 {
 		t.Error("a run already told is listed again")
 	}
 
@@ -358,7 +360,7 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 	n.memoryForUse(n.cwd)
 	n.memoryMerged = nil
 	n.memoryForUse(n.cwd)
-	if _, err := n.assistantMemory(memoryOp{Op: "list", Cwd: n.cwd}); err != nil {
+	if _, err := n.assistantMemory(localext.MemoryOp{Op: "list", Cwd: n.cwd}); err != nil {
 		t.Fatal(err)
 	}
 	if !sameState(after, dirState(t, n.shared)) || len(mergeRunDirs(t, n)) != 1 {
@@ -366,10 +368,10 @@ func TestMemoryCopiesAreMergedOnce(t *testing.T) {
 	}
 
 	// A note the user deletes on the Memory page stays deleted, and an edit made there is not undone.
-	if _, err := n.assistantMemory(memoryOp{Op: "delete", Cwd: n.cwd, Name: "indexed.md"}); err != nil {
+	if _, err := n.assistantMemory(localext.MemoryOp{Op: "delete", Cwd: n.cwd, Name: "indexed.md"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.assistantMemory(memoryOp{Op: "write", Cwd: n.cwd, Name: "copy-newer.md", Content: "the user's own wording\n"}); err != nil {
+	if _, err := n.assistantMemory(localext.MemoryOp{Op: "write", Cwd: n.cwd, Name: "copy-newer.md", Content: "the user's own wording\n"}); err != nil {
 		t.Fatal(err)
 	}
 	n.memoryMerged = nil
@@ -408,7 +410,7 @@ func TestMemoryMergeKeepsEveryReplacedVersion(t *testing.T) {
 	if got := readNote(t, filepath.Join(runs[0], "before"), "x.md"); got != "the memory's original\n" {
 		t.Errorf("the backup of the memory as it was holds %q", got)
 	}
-	res, err := n.assistantMemory(memoryOp{Op: "merges", Cwd: n.cwd})
+	res, err := n.assistantMemory(localext.MemoryOp{Op: "merges", Cwd: n.cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -618,7 +620,7 @@ func TestMemoryMergeComparesAnUnchangedNoteOnce(t *testing.T) {
 	if got := readNote(t, n.shared, "x.md"); got != "the memory's original\n" || readNote(t, n.shared, "y.md") != "y\n" {
 		t.Fatalf("after a later run: x.md = %q", got)
 	}
-	res, err := n.assistantMemory(memoryOp{Op: "merges", Cwd: n.cwd})
+	res, err := n.assistantMemory(localext.MemoryOp{Op: "merges", Cwd: n.cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -714,17 +716,17 @@ func TestMemoryIndexMatchesTheLinkTarget(t *testing.T) {
 	writeNote(t, n.shared, "tea.md", "tea\n", time.Time{})
 	writeNote(t, n.shared, "coffee.md", "coffee\n", time.Time{})
 	writeNote(t, n.shared, memoryIndexName, "- [Tea](tea.md) — goes with (coffee.md)\n- [Coffee](coffee.md) — c\n", time.Time{})
-	if _, err := n.assistantMemory(memoryOp{Op: "delete", Cwd: n.cwd, Name: "coffee.md"}); err != nil {
+	if _, err := n.assistantMemory(localext.MemoryOp{Op: "delete", Cwd: n.cwd, Name: "coffee.md"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := readNote(t, n.shared, memoryIndexName); got != "- [Tea](tea.md) — goes with (coffee.md)\n" {
 		t.Errorf("index after deleting coffee.md: %q", got)
 	}
 	writeNote(t, n.private, "coffee.md", "old profile copy", time.Time{})
-	if out, err := n.assistantMemory(memoryOp{Op: "delete", Cwd: n.cwd, Name: "coffee.md", PurgeID: "purge", PolicyEpoch: 1}); err != nil || out.(map[string]any)["verified"] != true || !noteMissing(n.private, "coffee.md") {
+	if out, err := n.assistantMemory(localext.MemoryOp{Op: "delete", Cwd: n.cwd, Name: "coffee.md", PurgeID: "purge", PolicyEpoch: 1}); err != nil || out.(map[string]any)["verified"] != true || !noteMissing(n.private, "coffee.md") {
 		t.Fatalf("purge of profile copies: %v %v", out, err)
 	}
-	if _, err := n.assistantMemory(memoryOp{Op: "list", Cwd: n.cwd}); err != nil || !noteMissing(n.shared, "coffee.md") {
+	if _, err := n.assistantMemory(localext.MemoryOp{Op: "list", Cwd: n.cwd}); err != nil || !noteMissing(n.shared, "coffee.md") {
 		t.Fatalf("profile merge revived purged memory: %v", err)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 )
 
 func TestNodePackageInitDoesNotTranslate(t *testing.T) {
@@ -105,7 +106,7 @@ func TestLaunchdRestartAndBootstrapWords(t *testing.T) {
 		{name: "Japanese", lang: i18n.Ja, detail: "300ms以内に応答がありません", hint: "ログを確認してください：/persona-test/node.log", bootstrap: "launchctl bootstrapに失敗しました"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rep := DoctorReport{Checks: []DoctorCheck{{Name: "node.sock", Status: DoctorFail, Detail: i18n.T(tc.lang, "node-doctor.socket_missing")}}}
+			rep := doctor.Report{Checks: []DoctorCheck{{Name: "node.sock", Status: doctor.DoctorFail, Detail: i18n.T(tc.lang, "node-doctor.socket_missing")}}}
 			notBackYet(&rep, []string{"node.sock"}, 300*time.Millisecond, "/persona-test/node.log", tc.lang)
 			if !strings.Contains(rep.Checks[0].Detail, tc.detail) || !strings.Contains(rep.Checks[0].Hint, tc.hint) {
 				t.Errorf("%+v", rep.Checks[0])

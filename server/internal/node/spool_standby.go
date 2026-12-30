@@ -16,9 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// standbyAway is what standby says it cannot do.
-const standbyAway = netdiag.ManagerAway
-
 // standbyHold is how long after the manager went away hooks that wait on the phone are told to retry.
 var standbyHold = 10 * time.Minute
 
@@ -133,7 +130,7 @@ func (s *standby) answer(req sockRequest) any {
 		if req.Attempt != "" && s.holding() {
 			return nodeclient.AskReply{Retry: true}
 		}
-		return nodeclient.AskReply{Status: nodeclient.AskUnavailable, Error: standbyAway}
+		return nodeclient.AskReply{Status: nodeclient.AskUnavailable, Error: netdiag.ManagerAway}
 	case "notify":
 		if problem := hooks.NoticeProblem(req.Input); problem != "" {
 			return nodeclient.NotifyReply{Error: problem}
@@ -144,11 +141,11 @@ func (s *standby) answer(req sockRequest) any {
 		return nodeclient.NotifyReply{Queued: true}
 	case "mcp.tools": // an older `personad mcp` (no away_ok): what a node says when it cannot reach its manager
 		if !req.AwayOK {
-			return map[string]any{"tools": []proto.Tool{}, "error": standbyAway}
+			return map[string]any{"tools": []proto.Tool{}, "error": netdiag.ManagerAway}
 		}
 	case "mcp.call":
 		if !req.AwayOK {
-			return proto.TextResult("Persona hub error: "+standbyAway+"; the call was not run", true)
+			return proto.TextResult("Persona hub error: "+netdiag.ManagerAway+"; the call was not run", true)
 		}
 	}
 	return map[string]any{"away": true} // the client takes it for no node (nodeclient.dial)

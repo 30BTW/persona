@@ -12,13 +12,13 @@ import (
 )
 
 // listNames lists dir with a test node and returns the entries and the truncated flag.
-func listNames(t *testing.T, n *Node, dir string) ([]DirEntry, bool) {
+func listNames(t *testing.T, n *Node, dir string) ([]filelocal.DirEntry, bool) {
 	t.Helper()
 	res, err := n.filesService().ListDir(dir, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return res["entries"].([]DirEntry), res["truncated"].(bool)
+	return res["entries"].([]filelocal.DirEntry), res["truncated"].(bool)
 }
 
 func writeEmpty(t *testing.T, dir string, names ...string) {
@@ -75,7 +75,7 @@ func TestListDirShowsLinkTargets(t *testing.T) {
 	n, home := testNode(t)
 	dir := linkFixture(t, home)
 	ents, _ := listNames(t, n, dir)
-	by := map[string]DirEntry{}
+	by := map[string]filelocal.DirEntry{}
 	for _, e := range ents {
 		by[e.Name] = e
 	}

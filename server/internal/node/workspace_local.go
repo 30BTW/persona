@@ -155,8 +155,6 @@ func (h localWorkspaceHost) WorktreeOpened(ctx context.Context, engine host.Host
 func (localWorkspaceHost) Unsupported(h host.Host) error { return unsupported(h) }
 func (localWorkspaceHost) PaneID(pane string) string     { return panePrefix + pane }
 
-func within(path, dir string) bool { return localws.Within(path, dir) }
-
 // Restore directory reporting from the node's existing index, independently
 // of the hub version. The index is only needed here, away from inventory polling.
 func (n *Node) restoreBackendOrcaStarts(sessions map[string]sessionState) {

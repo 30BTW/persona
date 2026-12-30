@@ -5,6 +5,8 @@ package node
 import (
 	"context"
 	"os/exec"
+
+	"github.com/nwverse/persona/server/internal/node/netdiag"
 )
 
 // readSystemProxy queries macOS SystemConfiguration proxy settings via `/usr/sbin/scutil --proxy`.
@@ -19,5 +21,5 @@ func readSystemProxy(ctx context.Context) systemProxy {
 	if err != nil {
 		return systemProxy{}
 	}
-	return parseScutilProxy(string(out))
+	return netdiag.ParseScutilProxy(string(out))
 }

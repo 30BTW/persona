@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota/orchestrator"
 	mprobe "github.com/nwverse/persona/server/internal/node/machineops/probe"
+	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -386,7 +387,7 @@ func readAgyWrapperGemini(ctx context.Context, pid int) string {
 }
 
 func codexUsageProxyEnv(ctx context.Context) []string {
-	if hasExplicitProxyEnv(os.Environ()) {
+	if netdiag.HasExplicitProxyEnv(os.Environ()) {
 		return nil
 	}
 	return withShellProxyEnv(ctx, withSystemProxyEnv(ctx, nil))

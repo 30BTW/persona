@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 )
 
 // Node.handle's methods decode their request into a struct of their own (#8089). Each case decodes one request sample
@@ -162,7 +164,7 @@ func TestTypedHandleParamsDecodeAsTheSharedStructDid(t *testing.T) {
 				OpenWorkspace     *bool  `json:"open_workspace"`
 				WorkspaceKey      string `json:"workspace_key"`
 			}{},
-			typed: &worktreeCreateParams{},
+			typed: &localws.WorktreeCreateParams{},
 			same: func(l, n any) bool {
 				old, oldErr := json.Marshal(l)
 				current, newErr := json.Marshal(n)

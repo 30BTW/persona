@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/host"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -55,7 +56,7 @@ func TestWorktreePrepareBranchLookupDoesNotChangeCreation(t *testing.T) {
 			t.Fatalf("unused branch %q should preserve normal preparation: %v %v", branch, got, err)
 		}
 	}
-	if _, err := w.n.worktreeCreateFixed(t.Context(), worktreeCreateParams{Cwd: w.repo, Branch: "fix/reuse", Path: filepath.Join(w.home, "duplicate")}); err == nil {
+	if _, err := w.n.worktreeCreateFixed(t.Context(), localws.WorktreeCreateParams{Cwd: w.repo, Branch: "fix/reuse", Path: filepath.Join(w.home, "duplicate")}); err == nil {
 		t.Fatal("general worktree creation must still refuse a branch checked out elsewhere")
 	}
 }

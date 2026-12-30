@@ -28,7 +28,7 @@ func externalAdapterError(ctx context.Context, err error) error {
 	}
 	var wire *rpc.Error
 	if errors.As(err, &wire) && strings.HasPrefix(wire.Code, "adapter_") {
-		if code := externalStderrCode(wire.Code); code == wire.Code {
+		if code := localext.AdapterStderrCode(wire.Code); code == wire.Code {
 			return nodeassistant.ExternalRefusal(ctx, code)
 		}
 	}
@@ -222,10 +222,4 @@ func (n *Node) externalSettingsModeCheck(cwd string, args, env []string) error {
 		}
 	}
 	return nil
-}
-
-// externalStderrCode accepts only protocol diagnostics. Native or adapter stderr
-// may contain credentials, so unrecognized lines are never retained or logged.
-func externalStderrCode(line string) string {
-	return localext.AdapterStderrCode(line)
 }

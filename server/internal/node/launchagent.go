@@ -371,7 +371,7 @@ var restartSockets = map[string]func(context.Context, DoctorOptions) DoctorCheck
 // waitForRestart waits, at most opts.RestartWait (nodeRestartWait when 0), for the sockets that answered before the
 // reload (in before) to answer again, so that the report after --fix is about the restarted node rather than the gap
 // before it. It returns the ones that still do not.
-func waitForRestart(ctx context.Context, opts DoctorOptions, before DoctorReport) []string {
+func waitForRestart(ctx context.Context, opts DoctorOptions, before doctor.Report) []string {
 	var want []string
 	for _, c := range before.Checks {
 		if restartSockets[c.Name] != nil && c.Status == DoctorOK {
@@ -399,7 +399,7 @@ func waitForRestart(ctx context.Context, opts DoctorOptions, before DoctorReport
 
 // notBackYet marks the checks of the sockets the reloaded node did not bring back in time (waitForRestart): still
 // failing, but said to be right after a restart, with where the node says why.
-func notBackYet(rep *DoctorReport, names []string, wait time.Duration, logPath string, lang i18n.Lang) {
+func notBackYet(rep *doctor.Report, names []string, wait time.Duration, logPath string, lang i18n.Lang) {
 	if wait <= 0 {
 		wait = nodeRestartWait
 	}

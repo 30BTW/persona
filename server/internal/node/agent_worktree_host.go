@@ -149,7 +149,7 @@ func (n *Node) workspaceAgent(dir string) (string, string, string) {
 			continue
 		}
 		for _, cwd := range []string{a.Cwd, a.ForegroundCwd} {
-			if cwd != "" && within(realPath(filepath.Clean(cwd)), d) {
+			if cwd != "" && localws.Within(realPath(filepath.Clean(cwd)), d) {
 				return id, cwd, firstOf(a.Name, a.Title)
 			}
 		}
@@ -185,7 +185,7 @@ func (p terminalCheckoutPlace) Checkouts(ctx context.Context, repo localws.Repo)
 
 // On Orca: any linked worktree Orca made, wherever its workspace folder is (worktreeRemove has Orca remove it).
 func (p terminalCheckoutPlace) Made(ctx context.Context, st proto.WorktreeStatus) bool {
-	if within(realPath(st.Path), realPath(st.Checkouts)) {
+	if localws.Within(realPath(st.Path), realPath(st.Checkouts)) {
 		return true
 	}
 	if o, ok := p.h.(*orcaHost); ok {

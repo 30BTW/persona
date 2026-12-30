@@ -61,7 +61,9 @@ import (
 	"github.com/nwverse/persona/server/internal/node/hooks/hookreceipt"
 	"github.com/nwverse/persona/server/internal/node/hubwatch"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/machineops"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/netdiag"
@@ -196,7 +198,7 @@ type Node struct {
 	// serviceRunner replaces service action commands in tests.
 	serviceRunner *machineServiceRunner
 	// fileReadDeps replaces file.read's filesystem operations in tests.
-	fileReadDeps   *fileReadDependencies
+	fileReadDeps   *filelocal.FileReadDeps
 	workspaceState localws.State
 	// usageSvc owns the lazy disk-usage service (machineops).
 	usageSvc machineops.UsageServiceHolder
@@ -415,7 +417,7 @@ type Node struct {
 	machineMaker      *filelocal.Maker   // mkdir/write/zip/copy/chmod owner (machineops/local)
 	archiveStreams    archiveStreamCache // bounded in-memory cursors for file.archive_entry (file_archive.go)
 	systemInfo        machineops.SystemInfo
-	health            machineHealth // disks and limits near exhaustion, read with the samples (machine_health.go)
+	health            machineops.HealthMonitor // disks and limits near exhaustion, read with the samples (machine_health.go)
 
 	// Streaming uploads and test hooks for machine file browser (machine_files_write.go).
 	mfUps                        machineFileUploads
@@ -764,7 +766,7 @@ func New(version string, args ...any) (*Node, error) {
 	if n.deliveryVerifiers, err = loadDeliveryVerifierRegistryFromEnv(); err != nil {
 		n.logger.Printf("delivery verifier configuration rejected: %v", err)
 	}
-	if n.uid, err = LoadMachineUID(dir); err != nil {
+	if n.uid, err = filelocal.LoadMachineUID(dir); err != nil {
 		n.logger.Printf("machine uid: %v", err) // the hubs then treat this computer as theirs alone
 	}
 	n.loadBlockedAgentDirs()     // before the first hook or replay: the hub tells them again once connected (agentdirs.go)
@@ -872,7 +874,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	// Terminal frames have already been scrubbed for both output paths.
 	n.peer.LineFilter = n.scrubRPCLine
 	if n.updater != nil {
-		n.peer.LineWritten = updateResponseWritten(n.updater.ResponseWritten)
+		n.peer.LineWritten = doctor.UpdateResponseWritten(n.updater.ResponseWritten)
 	}
 	// A manager that knows lanes asks for them after node.info (docs/protocol/protocol.md "Lanes"): pongs and answers
 	// then pass file chunks and updates on the way.
@@ -2332,7 +2334,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "assistant.warm":
 		return ok(n.assistantWarm(p.Cwd, p.Launcher, (modelExecution{Source: p.ModelSource, PlanThen: p.PlanThen, EnforceReadonly: p.EnforceReadonly, Visitor: p.Visitor, Model: p.Model, Effort: p.Effort, UseEffort: p.ModelFingerprint != "", Fingerprint: p.ModelFingerprint, ProcFingerprint: p.ProcFingerprint, ConfigDir: p.ConfigDir, IsMain: p.IsMain, IsLeader: p.IsLeader, MainCompactWindow: p.MainCompact, Interactive: p.Interactive, TUISubmitConfirm: p.TUISubmitConfirm}).withExec(p.Exec).withSupervision(p.SupervisionInstructions).withSupervisionRole(p.SupervisionRole).withDirectLeader(p.DirectLeader).withStyle(p.StyleInstructions).withSessionProfile(p.SessionProfile, p.SystemPrompt)))
 	case "assistant.memory":
-		var a memoryOp
+		var a localext.MemoryOp
 		if err := json.Unmarshal(params, &a); err != nil {
 			return nil, err
 		}

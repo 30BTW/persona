@@ -6,6 +6,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 )
 
 // ignoreTimeout bounds the one git process a listing starts to learn which names Git ignores.
@@ -14,7 +16,7 @@ const ignoreTimeout = 3 * time.Second
 // markIgnored sets Ignored on the entries of dir (a real path) that Git ignores, with one `git check-ignore` for the
 // whole listing. Outside a repository, without git, or when it takes too long nothing is marked: the tree is then
 // the same as before, never wrong. Tracked files are never reported ignored (check-ignore skips the index).
-func markIgnored(dir string, list []DirEntry) {
+func markIgnored(dir string, list []filelocal.DirEntry) {
 	if len(list) == 0 {
 		return
 	}

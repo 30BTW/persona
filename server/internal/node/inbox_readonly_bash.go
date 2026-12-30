@@ -3,6 +3,7 @@ package node
 import (
 	"errors"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -21,7 +22,7 @@ func (n *Node) inboxBashHost() secgate.InboxBashHost {
 		secgate.WithInboxDir(n.dir),
 		secgate.WithInboxRealPath(func(p string) (string, error) {
 			real, err := n.realPath(p)
-			if err != nil && (errors.Is(err, errOffLimits) || errors.Is(err, errTooManyLinks)) {
+			if err != nil && (errors.Is(err, localpath.ErrOffLimits) || errors.Is(err, localpath.ErrTooManyLinks)) {
 				return real, secgate.ErrPathResolutionDenied
 			}
 			return real, err

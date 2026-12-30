@@ -28,7 +28,7 @@ func init() {
 		return n.worktreePrepareBranch(worktreeComposerContext(ctx, raw), in)
 	})
 	nodeRequest(methodWorktreeCreate, func(n *Node, ctx context.Context, raw json.RawMessage) (any, error) {
-		var in worktreeCreateParams
+		var in localws.WorktreeCreateParams
 		if err := json.Unmarshal(raw, &in); err != nil {
 			return nil, fmt.Errorf("bad params: %w", err)
 		}

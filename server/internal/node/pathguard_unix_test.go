@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/localpath"
 )
 
 // The manager-folder check never hangs or opens what it should not: a FIFO named manager.json beside a project's
@@ -65,7 +67,7 @@ func TestPathGuardManagerDirEdges(t *testing.T) {
 	write(filepath.Join(broken, "manager.json"), `{"id":"m-1","hub":"https://hub.example.com","token":"jb_secret",`)
 	write(filepath.Join(broken, "secret.key"), "k")
 	for _, p := range []string{filepath.Join(broken, "secret.key"), filepath.Join(broken, "manager.json")} {
-		if _, err := n.filesService().ReadFile(p, "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+		if _, err := n.filesService().ReadFile(p, "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 			t.Errorf("read %s: %v, want it refused", p, err)
 		}
 	}
@@ -74,7 +76,7 @@ func TestPathGuardManagerDirEdges(t *testing.T) {
 	big := filepath.Join(home, "mgr-big")
 	write(filepath.Join(big, "manager.json"), `{"extensions":[{"config":{"x":"`+strings.Repeat("a", 1<<20)+`"}}],"hub":"h","token":"t"}`)
 	write(filepath.Join(big, "secret.key"), "k")
-	if _, err := n.filesService().ReadFile(filepath.Join(big, "secret.key"), "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+	if _, err := n.filesService().ReadFile(filepath.Join(big, "secret.key"), "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 		t.Errorf("a big manager.json's folder: %v", err)
 	}
 
@@ -84,7 +86,7 @@ func TestPathGuardManagerDirEdges(t *testing.T) {
 	if err := os.Symlink(mgr, filepath.Join(home, "mgr-link")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.filesService().ReadFile("~/mgr-link/secret.key", "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+	if _, err := n.filesService().ReadFile("~/mgr-link/secret.key", "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 		t.Errorf("read through a link into a manager's folder: %v", err)
 	}
 	// Its tls/ a link elsewhere: not followed.
@@ -93,7 +95,7 @@ func TestPathGuardManagerDirEdges(t *testing.T) {
 	if err := os.Symlink(certs2, filepath.Join(mgr, "tls")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.filesService().ReadFile(filepath.Join(mgr, "tls", "hub.pem"), "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+	if _, err := n.filesService().ReadFile(filepath.Join(mgr, "tls", "hub.pem"), "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 		t.Errorf("a manager's tls/ that is a link: %v", err)
 	}
 	if err := os.Remove(filepath.Join(mgr, "tls")); err != nil {
@@ -109,7 +111,7 @@ func TestPathGuardManagerDirEdges(t *testing.T) {
 	}
 	// A path in it that is not there (a Git panel reading a commit's file gone from the working tree) is refused by
 	// name too.
-	if _, err := n.realPath(filepath.Join(mgr, "tls", "hub.pem")); !errors.Is(err, errOffLimits) {
+	if _, err := n.realPath(filepath.Join(mgr, "tls", "hub.pem")); !errors.Is(err, localpath.ErrOffLimits) {
 		t.Errorf("a missing tls/ of a manager's folder: %v", err)
 	}
 
@@ -187,12 +189,12 @@ func TestPathGuardExtensionsData(t *testing.T) {
 	}
 	for _, p := range refused {
 		write(p)
-		if _, err := n.filesService().ReadFile(p, "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+		if _, err := n.filesService().ReadFile(p, "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 			t.Errorf("read %s: %v, want it refused", p, err)
 		}
 	}
 	for _, d := range []string{filepath.Join(state, "extensions", "data"), filepath.Join(mgr, "extensions", "data")} {
-		if _, err := n.filesService().ListDir(d, ""); !errors.Is(err, errOffLimits) {
+		if _, err := n.filesService().ListDir(d, ""); !errors.Is(err, localpath.ErrOffLimits) {
 			t.Errorf("list %s: %v, want it refused", d, err)
 		}
 	}
@@ -206,7 +208,7 @@ func TestPathGuardExtensionsData(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(mgr, "extensions")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.filesService().ReadFile(filepath.Join(mgr, "extensions", "data", "notes", "token.json"), "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+	if _, err := n.filesService().ReadFile(filepath.Join(mgr, "extensions", "data", "notes", "token.json"), "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 		t.Errorf("read through a manager's extensions link: %v", err)
 	}
 	if err := os.RemoveAll(filepath.Join(state, "extensions", "data")); err != nil {
@@ -215,7 +217,7 @@ func TestPathGuardExtensionsData(t *testing.T) {
 	if err := os.Symlink(filepath.Join(elsewhere, "data"), filepath.Join(state, "extensions", "data")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.filesService().ReadFile(filepath.Join(state, "extensions", "data", "notes", "token.json"), "", 0, false, n.fileReadDeps); !errors.Is(err, errOffLimits) {
+	if _, err := n.filesService().ReadFile(filepath.Join(state, "extensions", "data", "notes", "token.json"), "", 0, false, n.fileReadDeps); !errors.Is(err, localpath.ErrOffLimits) {
 		t.Errorf("read through the data folder's extensions/data link: %v", err)
 	}
 	// A project's own folders of these names, and a link named data elsewhere, stay readable.

@@ -89,7 +89,7 @@ func TestDoctorLegacyOutputGolden(t *testing.T) {
 		t.Fatal(err)
 	}
 	var textOut strings.Builder
-	PrintDoctor(&textOut, rep)
+	doctor.Print(&textOut, rep)
 	wantJSON := readDoctorGolden(t, "doctor_legacy_output.json")
 	wantText := readDoctorGolden(t, "doctor_legacy_output.txt")
 	if jsonOut.String() != wantJSON || textOut.String() != wantText {

@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 )
 
 // On a computer whose engine is Paseo the reviewer's copy is still a plain worktree in the node's own checkouts folder,
@@ -22,7 +24,7 @@ func TestReviewCopyRemovedOnAPaseoComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 	copyPath, _ := made["path"].(string)
-	if !r.n.localWorkspace().IsReviewCopy(ctx, nil, copyPath) || within(copyPath, r.trees) {
+	if !r.n.localWorkspace().IsReviewCopy(ctx, nil, copyPath) || localws.Within(copyPath, r.trees) {
 		t.Fatalf("the copy %s is not the node's", copyPath)
 	}
 	if _, err := request(t, r.n, "worktree.remove", map[string]any{"path": copyPath, "force": true}); err != nil {

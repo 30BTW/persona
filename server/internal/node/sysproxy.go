@@ -17,8 +17,6 @@ import (
 const (
 	// loopbackNoProxy keeps companion <-> agy acp loopback RPC/HTTP and local gate proxies off any system proxy.
 	loopbackNoProxy = netproxy.LoopbackNoProxy
-	// shellProxyMaxOutput bounds stdout retained from the login-shell probe so noisy rc loops cannot balloon memory.
-	shellProxyMaxOutput = netdiag.ShellProxyMaxOutput
 	// shellProxyScript emits only the eight standard proxy variables exported in the user's login shell, NUL-delimited
 	// and framed by control-byte markers so rc startup banners, exit traps, and arbitrary values cannot spoof fields.
 	// Running `/bin/sh -c` ensures only exported environment variables (never shell-local vars or uncalled helper
@@ -66,19 +64,19 @@ type shellProxy = netdiag.ShellProxy
 // withSystemProxyEnv falls back to OS system proxy settings (macOS `scutil --proxy`, no-op on other OSes) when base
 // does not explicitly set any proxy variable (including an explicit empty value such as `HTTPS_PROXY=`).
 func withSystemProxyEnv(ctx context.Context, base []string) []string {
-	if hasExplicitProxyEnv(base) {
+	if netdiag.HasExplicitProxyEnv(base) {
 		return base
 	}
-	return applySystemProxyEnv(base, detectSystemProxy(ctx))
+	return netdiag.ApplySystemProxyEnv(base, detectSystemProxy(ctx))
 }
 
 // withShellProxyEnv falls back to validated proxy variables exported by the user's login shell when base does not
 // explicitly set any proxy variable (including an explicit empty value such as `HTTPS_PROXY=`).
 func withShellProxyEnv(ctx context.Context, base []string) []string {
-	if hasExplicitProxyEnv(base) {
+	if netdiag.HasExplicitProxyEnv(base) {
 		return base
 	}
-	return applyShellProxyEnv(base, detectShellProxy(ctx))
+	return netdiag.ApplyShellProxyEnv(base, detectShellProxy(ctx))
 }
 
 // readShellProxy probes the user's login shell for exported proxy environment variables (no-op on Windows).
@@ -109,32 +107,18 @@ func readShellProxy(ctx context.Context) shellProxy {
 		env = setEnvVar(env, kv[0], kv[1])
 	}
 	cmd.Env = env
-	stdout := netdiag.NewShellProxyTailBuffer(shellProxyMaxOutput)
+	stdout := netdiag.NewShellProxyTailBuffer(netdiag.ShellProxyMaxOutput)
 	cmd.Stdout = stdout
 	_ = oneShot(cmd).Run()
 	if ctx.Err() != nil {
 		return shellProxy{}
 	}
-	return parseShellProxyOutput(stdout.String())
+	return netdiag.ParseShellProxyOutput(stdout.String())
 }
 
 // Thin lowercase adapters over the netdiag core, keeping the node root call sites and white-box tests unchanged.
 
-func applySystemProxyEnv(base []string, p systemProxy) []string {
-	return netdiag.ApplySystemProxyEnv(base, p)
-}
-
-func applyShellProxyEnv(base []string, p shellProxy) []string {
-	return netdiag.ApplyShellProxyEnv(base, p)
-}
-
-func hasExplicitProxyEnv(env []string) bool { return netdiag.HasExplicitProxyEnv(env) }
-
 func setEnvVar(env []string, key, value string) []string { return netdiag.SetEnvVar(env, key, value) }
-
-func parseScutilProxy(out string) systemProxy { return netdiag.ParseScutilProxy(out) }
-
-func parseShellProxyOutput(out string) shellProxy { return netdiag.ParseShellProxyOutput(out) }
 
 func validateShellProxyURL(raw string) string { return netproxy.ValidateShellProxyURL(raw) }
 

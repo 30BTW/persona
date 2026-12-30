@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"net"
 	"os"
 	"os/exec"
@@ -40,11 +41,11 @@ func TestReadonlyCodexSocketRejectsBroadSIDs(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(home, "cap_sid"), body, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := readonlyCodexSID(home); err == nil {
+		if _, err := readonlyreport.CodexSID(home); err == nil {
 			t.Fatalf("accepted broad or malformed capability %q", sid)
 		}
 	}
-	if _, err := readonlyCodexSID(t.TempDir()); !os.IsNotExist(err) {
+	if _, err := readonlyreport.CodexSID(t.TempDir()); !os.IsNotExist(err) {
 		t.Fatalf("missing capability did not remain distinguishable: %v", err)
 	}
 }
@@ -74,11 +75,11 @@ func TestReadonlyCodexSocketOnlyChangesSocketObject(t *testing.T) {
 	}
 	beforeFile := dacl(regular)
 	for _, target := range []string{dir, regular} {
-		if err := grantReadonlySocketData(target, sid, group); err == nil {
+		if err := readonlyreport.GrantReadonlySocketData(target, sid, group); err == nil {
 			t.Fatalf("granted socket permissions to %s", target)
 		}
 	}
-	if err := grantReadonlySocketData(path, sid, group); err != nil {
+	if err := readonlyreport.GrantReadonlySocketData(path, sid, group); err != nil {
 		t.Fatal(err)
 	}
 	if dacl(dir) != beforeParent || dacl(regular) != beforeFile {

@@ -111,7 +111,7 @@ func (h gateHost) ApproveLarkCLI(w http.ResponseWriter, r *http.Request, session
 		reply.Reason = reason
 		return
 	}
-	command := "lark-cli " + shellJoinCLI(in.Args)
+	command := "lark-cli " + larkgateport.ShellJoinCLI(in.Args, shellQuote)
 	origin, _ := n.assistantOriginCwd(session)
 	if origin == originInbox && (!known || inboxLarkOutbound(cfg, larkgate.LarkVerdict{Calls: []larkgate.LarkCall{c}}, command)) {
 		reply.Reason = inboxLarkRefusal
@@ -183,5 +183,3 @@ func (h gateHost) ApproveLarkCLI(w http.ResponseWriter, r *http.Request, session
 		larkgateport.ObserveLarkCLIWrite(c.Method, c.Path, in.Args, c.Body, n.logf)
 	}
 }
-
-func shellJoinCLI(args []string) string { return larkgateport.ShellJoinCLI(args, shellQuote) }

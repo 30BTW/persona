@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/node/workspace/gitops"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -16,7 +17,7 @@ var listGOOS = runtime.GOOS
 // the list rule and the doctor report name the same folders; like it, it never touches the filesystem, so asking it
 // cannot itself reach the folder.
 func inPersonalFolder(goos, home, path string) bool {
-	return goos == "darwin" && filepath.IsAbs(home) && filepath.IsAbs(path) && protectedFolderTop(path, home) != ""
+	return goos == "darwin" && filepath.IsAbs(home) && filepath.IsAbs(path) && machinefile.ProtectedFolderTop(path, home) != ""
 }
 
 // quietPersonalFolder: s is an offline or interrupted row with no live agent (live), and path, a folder the row names

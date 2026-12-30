@@ -82,16 +82,16 @@ func loadExternalAdapterRegistry() (*externalAdapterRegistry, error) {
 		return nil, nil
 	}
 	if !externalAdapterPlatformSupported() {
-		return nil, externalAdapterFailure("adapter_platform_unsupported")
+		return nil, localext.ExternalAdapterFailure("adapter_platform_unsupported")
 	}
 	data, canonical, err := readExternalAdapterConfig(name)
 	if err != nil {
 		return nil, err
 	}
 	var config externalAdapterConfig
-	if err := externalAdapterDecode(data, &config); err != nil || config.Version != 1 ||
-		!externalAdapterToken(config.ID, 64, "_-.") || len(config.Command) == 0 || len(config.Command) > 32 {
-		return nil, externalAdapterFailure("adapter_config_conflict")
+	if err := localext.DecodeExternalAdapterJSON(data, &config); err != nil || config.Version != 1 ||
+		!localext.ExternalAdapterToken(config.ID, 64, "_-.") || len(config.Command) == 0 || len(config.Command) > 32 {
+		return nil, localext.ExternalAdapterFailure("adapter_config_conflict")
 	}
 	if err := externalAdapterPaths(&config, true); err != nil {
 		return nil, err
@@ -112,15 +112,15 @@ func readExternalAdapterConfig(name string) ([]byte, string, error) {
 	defer f.Close()
 	before, err := f.Stat()
 	if err != nil || before.Size() > externalAdapterConfigLimit {
-		return nil, "", externalAdapterFailure("adapter_config_conflict")
+		return nil, "", localext.ExternalAdapterFailure("adapter_config_conflict")
 	}
 	data, err := io.ReadAll(io.LimitReader(f, externalAdapterConfigLimit+1))
 	if err != nil || len(data) > externalAdapterConfigLimit {
-		return nil, "", externalAdapterFailure("adapter_config_conflict")
+		return nil, "", localext.ExternalAdapterFailure("adapter_config_conflict")
 	}
 	after, err := f.Stat()
 	if err != nil || before.Size() != after.Size() || before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) {
-		return nil, "", externalAdapterFailure("adapter_config_conflict")
+		return nil, "", localext.ExternalAdapterFailure("adapter_config_conflict")
 	}
 	return data, canonical, nil
 }
@@ -177,7 +177,7 @@ func (r *externalAdapterRegistry) launchersLocked(now time.Time) []proto.Launche
 
 func (r *externalAdapterRegistry) externalLocked(target proto.ExternalTarget, now time.Time) proto.ExternalLauncher {
 	return proto.ExternalLauncher{
-		AdapterID: r.config.ID, ExternalTarget: externalAdapterCloneTarget(target),
+		AdapterID: r.config.ID, ExternalTarget: localext.CloneExternalTarget(target),
 		Stale: r.closed || r.lastErr != nil || r.at.IsZero() || !now.Before(r.at.Add(r.ttl)),
 	}
 }
@@ -198,14 +198,14 @@ func (r *externalAdapterRegistry) lookup(name string) (proto.ExternalLauncher, b
 
 func (r *externalAdapterRegistry) models(ctx context.Context, name string, refresh bool) (proto.LauncherModels, error) {
 	if r == nil {
-		return proto.LauncherModels{}, externalAdapterFailure("adapter_target_not_found")
+		return proto.LauncherModels{}, localext.ExternalAdapterFailure("adapter_target_not_found")
 	}
 	if err := r.refresh(ctx, refresh); err != nil && refresh {
 		return proto.LauncherModels{}, err
 	}
 	target, ok := r.lookup(name)
 	if !ok {
-		return proto.LauncherModels{}, externalAdapterFailure("adapter_target_not_found")
+		return proto.LauncherModels{}, localext.ExternalAdapterFailure("adapter_target_not_found")
 	}
 	return proto.LauncherModels{Agent: "claude", Models: target.Models}, nil
 }
@@ -214,36 +214,36 @@ func (r *externalAdapterRegistry) models(ctx context.Context, name string, refre
 // registration and latest revision; it is never silently upgraded to a new target.
 func (r *externalAdapterRegistry) command(name string, binding *proto.ExternalExecution, model, cwd string, args, env []string) (*exec.Cmd, error) {
 	if r == nil || !externalAdapterPlatformSupported() {
-		return nil, externalAdapterFailure("adapter_unavailable")
+		return nil, localext.ExternalAdapterFailure("adapter_unavailable")
 	}
 	if binding == nil || binding.Scope != proto.ExternalMainChatScope || binding.SessionID == "" {
-		return nil, externalAdapterFailure("adapter_purpose_unsupported")
+		return nil, localext.ExternalAdapterFailure("adapter_purpose_unsupported")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	i, ok := r.byName[name]
 	if !ok {
-		return nil, externalAdapterFailure("adapter_target_not_found")
+		return nil, localext.ExternalAdapterFailure("adapter_target_not_found")
 	}
 	target := r.externalLocked(r.targets[i], r.now())
 	if binding.AdapterID != r.config.ID || binding.TargetID != target.ID ||
 		name != proto.ExternalLauncherName(binding.AdapterID, binding.TargetID) {
-		return nil, externalAdapterFailure("adapter_target_not_found")
+		return nil, localext.ExternalAdapterFailure("adapter_target_not_found")
 	}
 	if binding.Revision != target.Revision {
-		return nil, externalAdapterFailure("adapter_revision_mismatch")
+		return nil, localext.ExternalAdapterFailure("adapter_revision_mismatch")
 	}
 	if target.Stale {
-		return nil, externalAdapterFailure("adapter_unavailable")
+		return nil, localext.ExternalAdapterFailure("adapter_unavailable")
 	}
 	if target.UnavailableCode != "" {
-		return nil, externalAdapterFailure(target.UnavailableCode)
+		return nil, localext.ExternalAdapterFailure(target.UnavailableCode)
 	}
 	if target.CredentialState == "missing" {
-		return nil, externalAdapterFailure("adapter_credentials_missing")
+		return nil, localext.ExternalAdapterFailure("adapter_credentials_missing")
 	}
 	if !slices.ContainsFunc(target.Models, func(m proto.AgentModel) bool { return m.ID == model }) {
-		return nil, externalAdapterFailure("adapter_model_not_found")
+		return nil, localext.ExternalAdapterFailure("adapter_model_not_found")
 	}
 	config := r.config
 	if err := externalAdapterPaths(&config, false); err != nil {
@@ -268,7 +268,7 @@ func (r *externalAdapterRegistry) refresh(ctx context.Context, wait bool) error 
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
-		return externalAdapterFailure("adapter_unavailable")
+		return localext.ExternalAdapterFailure("adapter_unavailable")
 	}
 	now := r.now()
 	if !wait && r.lastErr == nil && !r.at.IsZero() && now.Before(r.at.Add(r.ttl)) {
@@ -374,25 +374,25 @@ func (r *externalAdapterRegistry) inventory(parent context.Context) ([]proto.Ext
 	err := cmd.Wait()
 	// A successful parent must not leave a child holding its output or other resources.
 	if !osproc.SweepGroup(cmd.Process.Pid, externalAdapterGroupSweep) {
-		return nil, externalAdapterFailure("adapter_unavailable")
+		return nil, localext.ExternalAdapterFailure("adapter_unavailable")
 	}
 	if stdout.overflow {
-		return nil, externalAdapterFailure("adapter_inventory_invalid")
+		return nil, localext.ExternalAdapterFailure("adapter_inventory_invalid")
 	}
 	if ctx.Err() != nil {
 		return nil, externalAdapterContextError(ctx.Err())
 	}
 	if err != nil {
-		return nil, externalAdapterFailure("adapter_unavailable")
+		return nil, localext.ExternalAdapterFailure("adapter_unavailable")
 	}
 	var inventory proto.ExternalInventory
-	if externalAdapterDecode(stdout.data, &inventory) != nil {
-		return nil, externalAdapterFailure("adapter_inventory_invalid")
+	if localext.DecodeExternalAdapterJSON(stdout.data, &inventory) != nil {
+		return nil, localext.ExternalAdapterFailure("adapter_inventory_invalid")
 	}
 	if inventory.Protocol != proto.ExternalAdapterProtocol {
-		return nil, externalAdapterFailure("adapter_protocol_unsupported")
+		return nil, localext.ExternalAdapterFailure("adapter_protocol_unsupported")
 	}
-	if err := externalAdapterValidateInventory(&inventory); err != nil {
+	if err := localext.ValidateExternalInventory(&inventory); err != nil {
 		return nil, err
 	}
 	return inventory.Targets, nil
@@ -420,20 +420,11 @@ func (b *externalAdapterBuffer) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// No decoder, filesystem, exec, or adapter error is interpolated into a public error.
-func externalAdapterFailure(code string) error { return localext.ExternalAdapterFailure(code) }
-
 func externalAdapterContextError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return externalAdapterFailure("adapter_timeout")
+		return localext.ExternalAdapterFailure("adapter_timeout")
 	}
-	return externalAdapterFailure("adapter_unavailable")
-}
-
-// Decode the public DTO itself, not an extensible map: paths, URLs, env and args have no
-// place in inventory. Also reject duplicate members, extra JSON values and invalid UTF-8.
-func externalAdapterDecode(data []byte, dst any) error {
-	return localext.DecodeExternalAdapterJSON(data, dst)
+	return localext.ExternalAdapterFailure("adapter_unavailable")
 }
 
 // Paths are canonicalized once and rechecked before each process is prepared. A later
@@ -442,7 +433,7 @@ func externalAdapterPaths(config *externalAdapterConfig, normalize bool) error {
 	check := func(path string, executable bool) (string, error) {
 		canonical, err := externalAdapterTrustedPath(path, executable, true)
 		if err != nil || (!normalize && path != canonical) {
-			return "", externalAdapterFailure("adapter_config_conflict")
+			return "", localext.ExternalAdapterFailure("adapter_config_conflict")
 		}
 		return canonical, nil
 	}
@@ -455,7 +446,7 @@ func externalAdapterPaths(config *externalAdapterConfig, normalize bool) error {
 	}
 	for i, arg := range config.Command {
 		if arg == "" || len(arg) > 4096 || strings.ContainsFunc(arg, unicode.IsControl) || !utf8.ValidString(arg) {
-			return externalAdapterFailure("adapter_config_conflict")
+			return localext.ExternalAdapterFailure("adapter_config_conflict")
 		}
 		if i == 0 || filepath.IsAbs(arg) {
 			config.Command[i], err = check(arg, i == 0)
@@ -463,24 +454,8 @@ func externalAdapterPaths(config *externalAdapterConfig, normalize bool) error {
 				return err
 			}
 		} else if strings.ContainsAny(arg, `/\`) { // a script must be absolute, not relative to the node's cwd
-			return externalAdapterFailure("adapter_config_conflict")
+			return localext.ExternalAdapterFailure("adapter_config_conflict")
 		}
 	}
 	return nil
-}
-
-func externalAdapterValidateInventory(inv *proto.ExternalInventory) error {
-	return localext.ValidateExternalInventory(inv)
-}
-
-func externalAdapterModelID(value string) bool {
-	return localext.ExternalAdapterModelID(value)
-}
-
-func externalAdapterToken(value string, limit int, extra string) bool {
-	return localext.ExternalAdapterToken(value, limit, extra)
-}
-
-func externalAdapterCloneTarget(t proto.ExternalTarget) proto.ExternalTarget {
-	return localext.CloneExternalTarget(t)
 }

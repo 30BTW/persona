@@ -5,8 +5,10 @@ import (
 	"errors"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/localpath"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/larkgate"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 	"github.com/nwverse/persona/server/internal/node/secgate/inboxpolicy"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -70,13 +72,10 @@ type inboxSecretEntry struct {
 // Antigravity companion. It is an alias so JSON field names stay identical.
 type inboxRuntimePolicy = inboxpolicy.RuntimePolicy
 
-// inboxOwnSteps is the asking conversation's own spilled-steps exception.
-type inboxOwnSteps = inboxpolicy.OwnSteps
-
 // inboxOwnStepsFor grants the exception to a read or in-file search asked by the Antigravity
 // conversation itself. Runtime/session parsing stays Node-specific; the path decision is in
 // inboxpolicy.
-func inboxOwnStepsFor(runtimeID, sessionID, toolName string) inboxOwnSteps {
+func inboxOwnStepsFor(runtimeID, sessionID, toolName string) inboxpolicy.OwnSteps {
 	return inboxpolicy.BuildOwnSteps(runtimeID == agyRuntimeID, toolName, func() (string, bool) { return agyConversationID(sessionID) })
 }
 
@@ -97,7 +96,7 @@ func (n *Node) inboxSecretDenyEntries(includeAgy bool) []inboxSecretEntry {
 	}
 	core := inboxpolicy.BuildSecretDenyEntries(inboxpolicy.SecretDenySpec{
 		Dir: n.dir, Home: n.home, DataSecrets: identity.DataSecrets, DataCredentialGlobs: identity.DataCredentialGlobs(),
-		DataSecretDirs: identity.DataSecretDirs, SecretDirs: secretDirs, SecretFiles: secretFiles,
+		DataSecretDirs: identity.DataSecretDirs, SecretDirs: machinefile.SecretHomeDirs, SecretFiles: machinefile.SecretHomeFiles,
 		AgyManagedProfileDir: identity.AgyManagedProfileDir, ClaudeDirs: claude, ClaudeSecretNames: claudeSecretNames,
 		CodexDirs: codex, CodexSecretNames: codexSecretNames, IncludeAgy: includeAgy, AgyRoots: agyRoots,
 	})
@@ -155,10 +154,10 @@ func (n *Node) inboxPolicyEngine() *inboxpolicy.Engine {
 		inboxpolicy.WithResolver(func(p string) (string, error) {
 			real, err := n.realPath(p)
 			if err != nil {
-				if errors.Is(err, errOffLimits) {
+				if errors.Is(err, localpath.ErrOffLimits) {
 					return real, inboxpolicy.ErrOffLimits
 				}
-				if errors.Is(err, errTooManyLinks) {
+				if errors.Is(err, localpath.ErrTooManyLinks) {
 					return real, inboxpolicy.ErrTooManyLinks
 				}
 				return real, err
@@ -166,7 +165,7 @@ func (n *Node) inboxPolicyEngine() *inboxpolicy.Engine {
 			return real, nil
 		}),
 		inboxpolicy.WithOffLimits(func(p string) error {
-			if err := n.offLimits(p); err != nil && errors.Is(err, errOffLimits) {
+			if err := n.offLimits(p); err != nil && errors.Is(err, localpath.ErrOffLimits) {
 				return inboxpolicy.ErrOffLimits
 			}
 			return nil
@@ -214,12 +213,12 @@ func (n *Node) inboxSecretPathDeniedIn(rawPath, baseCwd string) bool {
 }
 
 func (n *Node) inboxSecretPathDeniedWithMode(rawPath, baseCwd string, recursive bool) bool {
-	return n.inboxSecretPathDeniedFor(inboxOwnSteps{}, rawPath, baseCwd, recursive)
+	return n.inboxSecretPathDeniedFor(inboxpolicy.OwnSteps{}, rawPath, baseCwd, recursive)
 }
 
 // inboxSecretPathDeniedFor is inboxSecretPathDeniedWithMode for a caller that knows which conversation asks: own lets
 // that conversation read its own spilled tool outputs and nothing else in the policy folder.
-func (n *Node) inboxSecretPathDeniedFor(own inboxOwnSteps, rawPath, baseCwd string, recursive bool) bool {
+func (n *Node) inboxSecretPathDeniedFor(own inboxpolicy.OwnSteps, rawPath, baseCwd string, recursive bool) bool {
 	return n.inboxPolicyEngine().SecretPathDeniedFor(own, rawPath, baseCwd, recursive)
 }
 
@@ -228,12 +227,12 @@ func (n *Node) resolveInboxBaseDir(raw, fallbackBase string) ([]string, bool) {
 }
 
 func (n *Node) inboxRuntimePermissionSecretDenied(toolName string, toolInput json.RawMessage, baseCwd string) bool {
-	return n.inboxRuntimePermissionSecretDeniedFor(inboxOwnSteps{}, toolName, toolInput, baseCwd)
+	return n.inboxRuntimePermissionSecretDeniedFor(inboxpolicy.OwnSteps{}, toolName, toolInput, baseCwd)
 }
 
 // inboxRuntimePermissionSecretDeniedFor is inboxRuntimePermissionSecretDenied with the asking conversation's own
 // spilled tool outputs readable (inboxOwnStepsFor decides whether the tool gets that).
-func (n *Node) inboxRuntimePermissionSecretDeniedFor(own inboxOwnSteps, toolName string, toolInput json.RawMessage, baseCwd string) bool {
+func (n *Node) inboxRuntimePermissionSecretDeniedFor(own inboxpolicy.OwnSteps, toolName string, toolInput json.RawMessage, baseCwd string) bool {
 	return n.inboxPolicyEngine().RuntimePermissionSecretDeniedFor(own, toolName, toolInput, baseCwd)
 }
 

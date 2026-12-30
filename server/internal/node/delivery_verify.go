@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/localpath"
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -83,7 +85,7 @@ func loadDeliveryVerifierRegistry(path string) (*deliveryVerifierRegistry, error
 		return nil, err
 	}
 	var config deliveryVerifierConfig
-	if err := externalAdapterDecode(data, &config); err != nil || config.Version != 1 {
+	if err := localext.DecodeExternalAdapterJSON(data, &config); err != nil || config.Version != 1 {
 		return nil, errors.New("delivery verifier configuration must be version 1")
 	}
 	if len(config.Verifiers) == 0 {
@@ -197,7 +199,7 @@ func (v *deliveryVerifier) run(parent context.Context, dir, repository, sha stri
 		Output  string                           `json:"output"`
 		URL     string                           `json:"url"`
 	}
-	if externalAdapterDecode(stdout.data, &answer) != nil || !answer.State.Valid() {
+	if localext.DecodeExternalAdapterJSON(stdout.data, &answer) != nil || !answer.State.Valid() {
 		return out, errors.New("delivery gate verifier returned an invalid response")
 	}
 	out.State = answer.State
@@ -293,7 +295,7 @@ func (n *Node) deliveryCheckoutRoot(ctx context.Context, cwd string) (string, er
 // limits (a secret, iCloud Drive) or that could not be resolved (not there, a loop of links, no permission).
 func deliveryCheckoutRefusal(err error) error {
 	switch {
-	case errors.Is(err, errOffLimits), errors.Is(err, errICloud):
+	case errors.Is(err, localpath.ErrOffLimits), errors.Is(err, errICloud):
 		return &rpc.Error{Code: repositorywire.DeliveryCheckoutOffLimits, Message: "the task checkout is off limits on this computer"}
 	case errors.Is(err, os.ErrNotExist):
 		return &rpc.Error{Code: proto.CodeNoFolder, Message: "the task checkout folder is not there"}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"os"
 	"path/filepath"
 	"strings"
@@ -83,7 +84,7 @@ func TestReadMethodsAnswerNotFoundForAPathThatIsNotThere(t *testing.T) {
 			t.Errorf("%s %s: %#v, want an error that is not not_found", c.method, params, err)
 		}
 	}
-	if fc, err := n.handleMethod(context.Background(), methodFileRead, json.RawMessage(`{"path":"~/here.txt"}`)); err != nil || fc.(*FileContent).Text != "hello\n" {
+	if fc, err := n.handleMethod(context.Background(), methodFileRead, json.RawMessage(`{"path":"~/here.txt"}`)); err != nil || fc.(*filelocal.FileContent).Text != "hello\n" {
 		t.Fatalf("a file that is there: %+v, %v", fc, err)
 	}
 }

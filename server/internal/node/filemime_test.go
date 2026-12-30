@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"os"
 	"path/filepath"
 	"testing"
@@ -12,7 +13,7 @@ import (
 func TestReadFileStreamDescribesBinaryFiles(t *testing.T) {
 	dir := t.TempDir()
 	n := &Node{home: dir}
-	video := bytes.Repeat([]byte{0, 1, 2, 3}, maxFileBytes) // bigger than a page
+	video := bytes.Repeat([]byte{0, 1, 2, 3}, filelocal.MaxFileBytes) // bigger than a page
 	os.WriteFile(filepath.Join(dir, "clip.mp4"), video, 0600)
 	os.WriteFile(filepath.Join(dir, "blob"), []byte{0, 1, 2, 0xff}, 0600)
 	os.WriteFile(filepath.Join(dir, "a.csv"), []byte("a,b\n1,2\n"), 0600)

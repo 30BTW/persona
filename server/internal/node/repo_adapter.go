@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/repositorywire"
 )
@@ -73,7 +74,7 @@ func loadRepoAdapterRegistry(personaHome string) (*repoAdapterRegistry, error) {
 		return nil, errors.New("the configuration file must be a trusted regular file of at most 64 KiB")
 	}
 	var config repoAdapterConfig
-	if err := externalAdapterDecode(data, &config); err != nil {
+	if err := localext.DecodeExternalAdapterJSON(data, &config); err != nil {
 		return nil, errors.New("invalid configuration JSON")
 	}
 	if config.Version != repositorywire.AdapterProtocolVersion {
@@ -251,7 +252,7 @@ func (a repoAdapter) run(parent context.Context, dir string, req repositorywire.
 		Data  repositorywire.AdapterPayload `json:"data"`
 		Error *repositorywire.AdapterError  `json:"error"`
 	}
-	if externalAdapterDecode(stdout.data, &envelope) != nil || envelope.OK == nil {
+	if localext.DecodeExternalAdapterJSON(stdout.data, &envelope) != nil || envelope.OK == nil {
 		return failed("Repository adapter returned an invalid response.")
 	}
 	if !*envelope.OK {

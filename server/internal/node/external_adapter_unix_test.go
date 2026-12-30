@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -656,7 +657,7 @@ func TestExternalAdapterCopiesSnapshotsAndSeparatesIdentities(t *testing.T) {
 	price := 0.5
 	v.Targets[0].Models[0].Price = &proto.ModelPrice{Input: 1, Output: 2, CacheRead: &price}
 	v.Targets[0].Models[0].ServiceTiers = []proto.ServiceTier{{ID: "fast", Name: "Fast"}}
-	twin := externalAdapterCloneTarget(v.Targets[0])
+	twin := localext.CloneExternalTarget(v.Targets[0])
 	twin.ID, twin.Models[0].ID = "another-target", "another-model"
 	v.Targets = append(v.Targets, twin) // the same display name and revision are legitimate
 	f.state.Payload = externalAdapterTestJSON(t, v)

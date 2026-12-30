@@ -1,12 +1,15 @@
 package node
 
 import (
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/localpath"
 )
 
 // Linux's /proc and /sys (#4172): every process's own folder and the kernel's secrets are refused, by any spelling
@@ -22,7 +25,7 @@ func TestPathGuardProcAndSys(t *testing.T) {
 		"/sys/firmware/efi/efivars/Boot0000-8be4df61", "/sys/kernel/debug/x", "/sys/kernel/security/lsm",
 		"/sys/kernel/tracing/trace", "/sys/firmware",
 	} {
-		if err := n.offLimits(p); err != errOffLimits {
+		if err := n.offLimits(p); err != localpath.ErrOffLimits {
 			t.Errorf("%s: %v, want refused", p, err)
 		}
 	}
@@ -60,7 +63,7 @@ func TestPathGuardLinkIntoProc(t *testing.T) {
 func TestReadFileDeviceIsNotRead(t *testing.T) {
 	n := &Node{home: t.TempDir()}
 	done := make(chan error, 1)
-	var fc *FileContent
+	var fc *filelocal.FileContent
 	go func() {
 		var err error
 		fc, err = n.filesService().ReadFile("/dev/zero", "", 0, false, n.fileReadDeps)

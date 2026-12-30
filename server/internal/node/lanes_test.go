@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	filelocal "github.com/nwverse/persona/server/internal/node/machineops/local"
 	"io"
 	"os"
 	"path/filepath"
@@ -61,7 +62,7 @@ func TestNodeServesLanes(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		var read FileContent
+		var read filelocal.FileContent
 		if err := hub.Call(cctx, "file.read", map[string]any{"path": file}, &read); err != nil {
 			t.Fatal(err)
 		}

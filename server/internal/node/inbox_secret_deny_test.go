@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/machineops/local/machinefile"
 )
 
 func inboxTestReadRule(path string, directory bool) string {
@@ -97,10 +98,10 @@ func TestInboxSecretDenyRulesCoverSharedLists(t *testing.T) {
 	for _, dir := range append(slices.Clone(identity.DataSecretDirs), "managers", "run", "extensions/run") {
 		expected = append(expected, inboxTestReadRule(filepath.Join(n.dir, dir), true))
 	}
-	for _, dir := range secretDirs {
+	for _, dir := range machinefile.SecretHomeDirs {
 		expected = append(expected, inboxTestReadRule(filepath.Join(home, dir), true))
 	}
-	for _, name := range secretFiles {
+	for _, name := range machinefile.SecretHomeFiles {
 		expected = append(expected, inboxTestReadRule(filepath.Join(home, name), false))
 	}
 	for _, rule := range expected {

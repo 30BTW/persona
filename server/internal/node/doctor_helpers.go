@@ -17,8 +17,6 @@ import (
 
 func shorten(s string, n int) string { return doctor.Shorten(s, n) }
 
-func shellFirstWord(cmd string) string { return doctor.ShellFirstWord(cmd) }
-
 func checkGenerated(opts DoctorOptions) []DoctorCheck {
 	ensureDoctorPorts(&opts)
 	return doctor.CheckGenerated(opts)
@@ -44,10 +42,6 @@ func sandboxStatusPort(dir string) map[string]doctor.SandboxStatus {
 		out[k] = doctor.SandboxStatus{At: v.At, AgentStatus: v.AgentStatus}
 	}
 	return out
-}
-
-func checkOrcaIn(ctx context.Context, orca func(context.Context) proto.Engine, lang i18n.Lang) (DoctorCheck, bool) {
-	return doctor.CheckOrcaIn(ctx, orca, lang)
 }
 
 // Node-owned Claude plugin status/fix wiring. The state classification and
@@ -91,9 +85,6 @@ func cachedClaudePluginStatus() *proto.ClaudePlugin {
 // DoctorCheck is one line of the report; the names are stable for scripts.
 type DoctorCheck = doctor.Check
 
-// DoctorReport is what `node doctor` prints (--json: as it is).
-type DoctorReport = doctor.Report
-
 // DoctorOptions says where to look; DefaultDoctorOptions fills them in for this machine.
 type DoctorOptions = doctor.Options
 
@@ -101,22 +92,12 @@ type DoctorOptions = doctor.Options
 const (
 	DoctorOK   = doctor.DoctorOK
 	DoctorWarn = doctor.DoctorWarn
-	DoctorFail = doctor.DoctorFail
 )
 
-// ClaudeVersionUnanswered is the claude-version check's state when no version was
-// read but the shell did find claude; the hub readiness matches the literal.
-const ClaudeVersionUnanswered = doctor.ClaudeVersionUnanswered
-
 // RunDoctor runs the checks. With opts.Fix it repairs what it may and checks again.
-func RunDoctor(ctx context.Context, opts DoctorOptions) DoctorReport {
+func RunDoctor(ctx context.Context, opts DoctorOptions) doctor.Report {
 	ensureDoctorPorts(&opts)
 	return doctor.Run(ctx, opts)
-}
-
-// PrintDoctor writes the legacy zh-Hans text report.
-func PrintDoctor(out io.Writer, rep DoctorReport) {
-	doctor.Print(out, rep)
 }
 
 // DoctorCommand is `personad node doctor [--json] [--fix]`.

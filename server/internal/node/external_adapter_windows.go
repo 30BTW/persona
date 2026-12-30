@@ -2,14 +2,18 @@
 
 package node
 
-import "os"
+import (
+	"os"
+
+	"github.com/nwverse/persona/server/internal/node/localext"
+)
 
 func externalAdapterPlatformSupported() bool { return false }
 
 func externalAdapterTrustedPath(string, bool, bool) (string, error) {
-	return "", externalAdapterFailure("adapter_platform_unsupported")
+	return "", localext.ExternalAdapterFailure("adapter_platform_unsupported")
 }
 
 func externalAdapterOpenConfig(string) (*os.File, string, error) {
-	return nil, "", externalAdapterFailure("adapter_platform_unsupported")
+	return nil, "", localext.ExternalAdapterFailure("adapter_platform_unsupported")
 }

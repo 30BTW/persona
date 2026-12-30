@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/compat"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,9 +12,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/compat"
+
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/herdr"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 )
 
@@ -97,7 +99,7 @@ func (e *doctorEnv) healthy(t *testing.T) {
 	listenPlain(t, e.opts.HerdrSock, herdr.Listen)
 }
 
-func doctorCheckNamed(t *testing.T, rep DoctorReport, name string) DoctorCheck {
+func doctorCheckNamed(t *testing.T, rep doctor.Report, name string) DoctorCheck {
 	t.Helper()
 	for _, c := range rep.Checks {
 		if c.Name == name {
@@ -108,7 +110,7 @@ func doctorCheckNamed(t *testing.T, rep DoctorReport, name string) DoctorCheck {
 	return DoctorCheck{}
 }
 
-func wantStatus(t *testing.T, rep DoctorReport, name, status, state string) DoctorCheck {
+func wantStatus(t *testing.T, rep doctor.Report, name, status, state string) DoctorCheck {
 	t.Helper()
 	c := doctorCheckNamed(t, rep, name)
 	if c.Status != status || c.State != state {
@@ -161,7 +163,7 @@ func TestDoctorStaleAndMissingFiles(t *testing.T) {
 	if rep.OK {
 		t.Errorf("a missing settings file must fail: %+v", rep.Checks)
 	}
-	wantStatus(t, rep, "claude-settings.json", DoctorFail, "missing")
+	wantStatus(t, rep, "claude-settings.json", doctor.DoctorFail, "missing")
 	c := wantStatus(t, rep, "assistant-hooks", DoctorWarn, "stale")
 	if !slices.Contains(c.Items, "missing assistant-hooks/hooks/hooks.json") {
 		t.Errorf("items %v", c.Items)
@@ -357,7 +359,7 @@ func TestDoctorSockets(t *testing.T) {
 	if rep.OK {
 		t.Error("a missing node.sock must fail")
 	}
-	wantStatus(t, rep, "node.sock", DoctorFail, "")
+	wantStatus(t, rep, "node.sock", doctor.DoctorFail, "")
 
 	// A socket file nobody listens on: fail, not "exists".
 	ln, err := net.Listen("unix", e.opts.NodeSock)
@@ -368,7 +370,7 @@ func TestDoctorSockets(t *testing.T) {
 	ln.Close()
 	os.Remove(e.opts.RuntimeSock)
 	rep = RunDoctor(context.Background(), e.opts)
-	wantStatus(t, rep, "node.sock", DoctorFail, "")
+	wantStatus(t, rep, "node.sock", doctor.DoctorFail, "")
 	if !strings.Contains(doctorCheckNamed(t, rep, "node.sock").Detail, "连不上") {
 		t.Errorf("detail %q", doctorCheckNamed(t, rep, "node.sock").Detail)
 	}
@@ -573,7 +575,7 @@ func TestDoctorCommandPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep := RunDoctor(context.Background(), e.opts)
-	c := wantStatus(t, rep, "command-paths", DoctorFail, "")
+	c := wantStatus(t, rep, "command-paths", doctor.DoctorFail, "")
 	if len(c.Items) != 1 || !strings.Contains(c.Items[0], "not found") {
 		t.Errorf("items %v", c.Items)
 	}
@@ -582,7 +584,7 @@ func TestDoctorCommandPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	c = doctorCheckNamed(t, RunDoctor(context.Background(), e.opts), "command-paths")
-	if c.Status != DoctorFail || !strings.Contains(strings.Join(c.Items, ";"), "not executable") {
+	if c.Status != doctor.DoctorFail || !strings.Contains(strings.Join(c.Items, ";"), "not executable") {
 		t.Errorf("not executable: %+v", c)
 	}
 	// Nothing generated yet: nothing to check, said so.
@@ -595,7 +597,7 @@ func TestDoctorCommandPaths(t *testing.T) {
 // the rule in machineops/doctor.
 func TestShellFirstWordRootAssign(t *testing.T) {
 	for _, p := range []string{"/a/b", "/a b/c", "/it's/x", "/q\"x/y", `/back\slash/x`, `/it\'s/x`} {
-		if got := shellFirstWord(rootAssign(p+"/.persona", shellQuote) + shellQuote(p) + " hook"); got != p {
+		if got := doctor.ShellFirstWord(rootAssign(p+"/.persona", shellQuote) + shellQuote(p) + " hook"); got != p {
 			t.Errorf("round trip of %q after its directory: %q", p, got)
 		}
 	}
@@ -616,7 +618,7 @@ func TestDoctorClaudeVersion(t *testing.T) {
 func TestDoctorClaudeVersionUnanswered(t *testing.T) {
 	e := newDoctorEnv(t)
 	e.opts.ClaudeProbe = func(context.Context) (string, bool) { return "", false }
-	if c := doctorCheckNamed(t, RunDoctor(context.Background(), e.opts), "claude-version"); c.Status != DoctorWarn || c.State != ClaudeVersionUnanswered {
+	if c := doctorCheckNamed(t, RunDoctor(context.Background(), e.opts), "claude-version"); c.Status != DoctorWarn || c.State != doctor.ClaudeVersionUnanswered {
 		t.Errorf("unanswered: %+v", c)
 	}
 	e.opts.ClaudeProbe = func(context.Context) (string, bool) { return "", true }
@@ -715,23 +717,6 @@ func TestDoctorCommandArgs(t *testing.T) {
 	}
 	if _, err := DoctorCommand(context.Background(), []string{"--nope"}, &out); err == nil {
 		t.Error("an unknown flag is refused")
-	}
-}
-
-func TestPrintDoctorOneLinePerCheck(t *testing.T) {
-	e := newDoctorEnv(t)
-	rep := RunDoctor(context.Background(), e.opts)
-	var out strings.Builder
-	PrintDoctor(&out, rep)
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if len(lines) != len(rep.Checks)+2 { // header, one per check, summary
-		t.Errorf("%d lines for %d checks:\n%s", len(lines), len(rep.Checks), out.String())
-	}
-	for _, l := range lines[1 : len(lines)-1] {
-		label, _, ok := strings.Cut(l, "｜")
-		if !ok || !slices.Contains([]string{"正常", "注意", "有问题"}, label) {
-			t.Errorf("line %q", l)
-		}
 	}
 }
 

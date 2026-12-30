@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 
-	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/node/resident/update"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -49,7 +48,3 @@ func (n *Node) Confirmable(version string) error { return runnerHandoverConfirma
 
 // Confirmed drops the transaction once node.update.confirm succeeds.
 func (n *Node) Confirmed(version string) { runnerHandoverConfirmed(version) }
-
-func updateResponseWritten(responseWritten func(string)) func([]byte) {
-	return doctor.UpdateResponseWritten(responseWritten)
-}

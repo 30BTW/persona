@@ -14,7 +14,7 @@ import (
 )
 
 // callDoctor runs node.doctor / node.doctor.fix through handle, as the hub's call would, and decodes the report.
-func callDoctor(t *testing.T, e *doctorEnv, method, params string) DoctorReport {
+func callDoctor(t *testing.T, e *doctorEnv, method, params string) doctor.Report {
 	t.Helper()
 	e.n.doctorAt = func() DoctorOptions { return e.opts }
 	out, err := e.n.handle(context.Background(), method, json.RawMessage(params))
@@ -25,7 +25,7 @@ func callDoctor(t *testing.T, e *doctorEnv, method, params string) DoctorReport 
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rep DoctorReport
+	var rep doctor.Report
 	if err := json.Unmarshal(b, &rep); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestDoctorRPCWritesNothingUnlessAskedTo(t *testing.T) {
 	for _, params := range []string{``, `{}`, `{"fix":false}`} {
 		rep := callDoctor(t, e, "node.doctor", params)
 		wantStatus(t, rep, "mcp.json", DoctorWarn, "stale")
-		wantStatus(t, rep, "claude-settings.json", DoctorFail, "missing")
+		wantStatus(t, rep, "claude-settings.json", doctor.DoctorFail, "missing")
 		if len(rep.Fixed) != 0 {
 			t.Errorf("%q: fixed %v", params, rep.Fixed)
 		}
@@ -180,7 +180,7 @@ func TestDoctorRPCWithoutThePreflight(t *testing.T) {
 		runs++
 		return DoctorCheck{Name: pathAccessCheck, Status: DoctorOK, Detail: "x"}
 	}
-	has := func(rep DoctorReport) bool {
+	has := func(rep doctor.Report) bool {
 		return slices.ContainsFunc(rep.Checks, func(c DoctorCheck) bool { return c.Name == pathAccessCheck })
 	}
 	if rep := callDoctor(t, e, "node.doctor", `{"preflight":false}`); has(rep) || runs != 0 {

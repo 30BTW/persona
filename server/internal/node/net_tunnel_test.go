@@ -245,8 +245,8 @@ func TestServeOwnsConnectionTunnels(t *testing.T) {
 
 	_ = m2nW.Close()
 	<-served
-	if rep := sock(`{"kind":"net.list"}`); rep.OK || rep.Error == nil || rep.Error.Code != nodeproto.NetCodeOffline || rep.Error.Message != standbyAway {
-		t.Fatalf("net.list once the connection ended = %+v, want %q %q", rep, nodeproto.NetCodeOffline, standbyAway)
+	if rep := sock(`{"kind":"net.list"}`); rep.OK || rep.Error == nil || rep.Error.Code != nodeproto.NetCodeOffline || rep.Error.Message != netdiag.ManagerAway {
+		t.Fatalf("net.list once the connection ended = %+v, want %q %q", rep, nodeproto.NetCodeOffline, netdiag.ManagerAway)
 	}
 }
 
@@ -255,7 +255,7 @@ func TestStandbyAnswersNetRequests(t *testing.T) {
 	sb := newStandby(nil, func(string, ...any) {})
 	for _, kind := range []nodeproto.NetSockKind{nodeproto.SockNetDial, nodeproto.SockNetList, nodeproto.SockNetAudit} {
 		got, ok := sb.answer(sockRequest{Kind: string(kind)}).(nodeproto.NetSockReply)
-		if !ok || got.OK || got.Error == nil || got.Error.Code != nodeproto.NetCodeOffline || got.Error.Message != standbyAway {
+		if !ok || got.OK || got.Error == nil || got.Error.Code != nodeproto.NetCodeOffline || got.Error.Message != netdiag.ManagerAway {
 			t.Fatalf("standby %s = %+v, want %q", kind, got, nodeproto.NetCodeOffline)
 		}
 	}

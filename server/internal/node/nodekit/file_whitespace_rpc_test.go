@@ -152,8 +152,8 @@ func TestFileActionsTrailingWhitespaceRPC(t *testing.T) {
 
 	// 1. fs.list must return both exact names side by side.
 	var listed struct {
-		Path    string          `json:"path"`
-		Entries []node.DirEntry `json:"entries"`
+		Path    string               `json:"path"`
+		Entries []filelocal.DirEntry `json:"entries"`
 	}
 	if err := peer.Call(context.Background(), rpcFsList, map[string]any{"path": "~/proj"}, &listed); err != nil {
 		t.Fatalf("fs.list ~/proj: %v", err)
@@ -169,7 +169,7 @@ func TestFileActionsTrailingWhitespaceRPC(t *testing.T) {
 	}
 
 	// 2. Ordinary-name control passes.
-	var ctrlRead node.FileContent
+	var ctrlRead filelocal.FileContent
 	if err := peer.Call(context.Background(), rpcFileRead, map[string]any{"path": "~/proj/plain.txt"}, &ctrlRead); err != nil {
 		t.Fatalf("read ordinary control: %v", err)
 	}
@@ -178,14 +178,14 @@ func TestFileActionsTrailingWhitespaceRPC(t *testing.T) {
 	}
 
 	// 3. file.read: ASCII space and NBSP read the exact spaced files without touching plain neighbors.
-	var readASCII node.FileContent
+	var readASCII filelocal.FileContent
 	if err := peer.Call(context.Background(), rpcFileRead, map[string]any{"path": "~/proj/report "}, &readASCII); err != nil {
 		t.Fatalf("file.read spaced ASCII: %v", err)
 	}
 	if readASCII.Text != "spaced-ascii-content" {
 		t.Fatalf("read spaced got %q, want %q", readASCII.Text, "spaced-ascii-content")
 	}
-	var readNBSP node.FileContent
+	var readNBSP filelocal.FileContent
 	if err := peer.Call(context.Background(), rpcFileRead, map[string]any{"path": "~/proj/note\u00a0"}, &readNBSP); err != nil {
 		t.Fatalf("file.read spaced NBSP: %v", err)
 	}
@@ -352,8 +352,8 @@ func TestFileActionsTrailingWhitespaceRPC(t *testing.T) {
 
 	// 7e. fs.list and fs.find on spaced destination folder inspect ~/dest , not ~/dest.
 	var destListed struct {
-		Path    string          `json:"path"`
-		Entries []node.DirEntry `json:"entries"`
+		Path    string               `json:"path"`
+		Entries []filelocal.DirEntry `json:"entries"`
 	}
 	if err := peer.Call(context.Background(), rpcFsList, map[string]any{"path": "~/dest "}, &destListed); err != nil {
 		t.Fatalf("fs.list ~/dest : %v", err)

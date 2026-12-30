@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"net"
 	"os"
 	"os/exec"
@@ -15,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 )
 
 // oldNodePlist is the agent both installers wrote before #5944 (no ProcessType), with a home that needs escaping.
@@ -248,7 +249,7 @@ func TestDoctorFixWritesProcessTypeAndReloads(t *testing.T) {
 		t.Errorf("calls %q\nwant  %q", f.calls, wantCalls)
 	}
 	var out strings.Builder
-	PrintDoctor(&out, rep)
+	doctor.Print(&out, rep)
 	if !strings.Contains(out.String(), "写上 ProcessType=Interactive") || !strings.Contains(out.String(), "已重新加载") ||
 		strings.Contains(out.String(), "已重新生成") {
 		t.Errorf("printed:\n%s", out.String())
@@ -347,7 +348,7 @@ func TestDoctorFixWaitsForTheRestartedNode(t *testing.T) {
 		t.Errorf("started %d, checked %s after the reload", r.started, took)
 	}
 	var out strings.Builder
-	PrintDoctor(&out, rep)
+	doctor.Print(&out, rep)
 	if !strings.Contains(out.String(), "已给常驻 node 的 LaunchAgent 写上 ProcessType=Interactive\n") ||
 		!strings.Contains(out.String(), "已重新加载常驻 node 的 LaunchAgent") {
 		t.Errorf("printed:\n%s", out.String())
@@ -370,7 +371,7 @@ func TestDoctorFixSaysTheNodeIsNotBackYet(t *testing.T) {
 		t.Error("a node that is not back is ok")
 	}
 	for _, name := range []string{"node.sock", "runtime.sock"} {
-		c := wantStatus(t, rep, name, DoctorFail, "")
+		c := wantStatus(t, rep, name, doctor.DoctorFail, "")
 		if !strings.Contains(c.Detail, "刚重新加载过，300ms 内还没有应答") || !strings.Contains(c.Hint, "/Users/a&b/.persona/node-attach.log") {
 			t.Errorf("%s: %+v", name, c)
 		}
@@ -387,7 +388,7 @@ func TestDoctorFixWaitsOnlyForWhatAnsweredBefore(t *testing.T) {
 	if took := time.Since(start); took > 3*time.Second {
 		t.Errorf("waited %s", took)
 	}
-	if c := wantStatus(t, rep, "node.sock", DoctorFail, ""); strings.Contains(c.Detail, "刚重新加载") {
+	if c := wantStatus(t, rep, "node.sock", doctor.DoctorFail, ""); strings.Contains(c.Detail, "刚重新加载") {
 		t.Errorf("%+v", c)
 	}
 }
@@ -412,7 +413,7 @@ func TestDoctorFixReloadsAStaleLoad(t *testing.T) {
 	}
 	// Only reloaded: not said to have written anything.
 	var out strings.Builder
-	PrintDoctor(&out, rep)
+	doctor.Print(&out, rep)
 	if strings.Contains(out.String(), "写上") || !strings.Contains(out.String(), "已重新加载常驻 node 的 LaunchAgent") {
 		t.Errorf("printed:\n%s", out.String())
 	}
@@ -494,7 +495,7 @@ func TestDoctorFixSaysHowToLoadItBack(t *testing.T) {
 		t.Fatalf("ok %v tries %d", rep.OK, f.tries)
 	}
 	c := doctorCheckNamed(t, rep, "fix")
-	if c.Status != DoctorFail || !strings.Contains(c.Detail, "launchctl bootstrap gui/501 "+opts.LaunchAgent) || !strings.Contains(c.Detail, "Input/output error") {
+	if c.Status != doctor.DoctorFail || !strings.Contains(c.Detail, "launchctl bootstrap gui/501 "+opts.LaunchAgent) || !strings.Contains(c.Detail, "Input/output error") {
 		t.Errorf("%+v", c)
 	}
 	if !slices.Equal(rep.Fixed, []string{launchdCheck}) { // the plist was rewritten all the same; not reloaded
@@ -502,7 +503,7 @@ func TestDoctorFixSaysHowToLoadItBack(t *testing.T) {
 	}
 	// Said as it went: written, and the reload failed; never "reloaded".
 	var out strings.Builder
-	PrintDoctor(&out, rep)
+	doctor.Print(&out, rep)
 	if !strings.Contains(out.String(), "写上 ProcessType=Interactive") || strings.Contains(out.String(), "已重新加载") {
 		t.Errorf("printed:\n%s", out.String())
 	}

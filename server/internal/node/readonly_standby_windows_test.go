@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/node/secgate/readonlyreport"
 	"net"
 	"os"
 	"path/filepath"
@@ -109,7 +110,7 @@ func TestReadonlyStandbyRetainedSocketDeniesRestrictedToken(t *testing.T) {
 	}
 	cap, _ := windows.StringToSid("S-1-5-21-100-200-300-400")
 	group, _ := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
-	if err := grantReadonlySocketData(path, cap, group); err != nil {
+	if err := readonlyreport.GrantReadonlySocketData(path, cap, group); err != nil {
 		t.Fatal(err)
 	}
 	original := readonlyPeerRestrictedSIDs
