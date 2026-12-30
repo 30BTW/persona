@@ -200,7 +200,7 @@ internal/netshape app-exported-record 1
 internal/netshape app-named-primitive 1
 internal/node app-exported-record 4
 internal/node app-named-primitive 6
-internal/node/agentexec/claude/desktop app-exported-record 10
+internal/node/agentexec/claude/desktop app-exported-record 5
 internal/node/agentexec/termhost/herdr/classic app-exported-record 3
 internal/node/assistant app-exported-record 1
 internal/node/larkgate app-exported-record 7

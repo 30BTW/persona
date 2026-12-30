@@ -298,8 +298,7 @@ type Node struct {
 	agyTitles       map[string]*agyTitleBook      // metadata path -> agy's own conversation titles, as last read (agytitle.go)
 	agyHerdrTitles  panebind.AgyHerdrTitleTracker // herdr pane -> last resolved title synced via agent.rename (agytitle.go)
 	traexLive       map[string]bool               // traex session ids live on the previous sessionList pass (stopped-thread history refresh)
-	launches        map[string]claudeLaunch       // herdr pane -> how Persona started its Claude, for herdr's restore (herdrresume.go)
-	resumes         termherdr.ResumeLocks         // one resume report at a time per herdr pane (herdrresume.go reportResume)
+	launches        termherdr.LaunchBook          // how Persona started the agent in each herdr pane, for herdr's restore (herdrresume.go)
 	panes           panes.PaneBook                // which session runs in which pane and what the hosts said; it has its own lock
 	processes       nodeassistant.Owner
 	// assistantState is the single handle for assistant-Chat fields that no root
@@ -323,8 +322,7 @@ type Node struct {
 	modes               map[string]sessionModes                 // session id -> mode / effort set from the app (modes.go)
 	heldSends           heldSendLog                             // messages outside Claudes held, by session (heldsend.go)
 	heldScans           heldScanCache                           // memoized transcript-take verdicts for held records (held_scan_cache.go)
-	terms               map[string]*termStream                  // session id -> its terminal streaming to the hub (terminal.go)
-	termOutput          localTermOutput                         // local read-only sockets attached to a Hub watch
+	terms               termhost.Streams                        // the terminals streaming to the hub, and the local sockets reading along (terminal.go)
 	fulls               map[string]*fullClient                  // client id -> a full herdr client running for the web (fullclient.go)
 	focus               focusState                              // focus sync for the full views (focus.go)
 	listPolicy          sessionlist.Book
@@ -412,10 +410,6 @@ type Node struct {
 	machineFileWriteBeforeVerify func() // test hook invoked before pre-rename re-verification
 	machineFilePreviewAfterRead  func() // test hook invoked after preview read before post-read stat verification
 	copyBeforeTreeHook           func() // test hook invoked in copyOne before copyTree
-
-	// droppedResume: herdr servers (ServerID) found too old to keep a resume command, each warned about once
-	// (herdrresume.go warnDroppedResume).
-	droppedResume map[string]bool
 
 	// startsBegun: when the latest start of a session that starts does not hold began (transcript_files.go).
 	startsBegun startsBegun
@@ -858,7 +852,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	if n.resumeWindow > 0 { // a resident node's: the connection outlives a transport that ends (attach_resume.go)
 		n.peer.EnableResume(n.resumeWindow)
 		n.peer.OnLost = func(err error) {
-			n.revokeLostTerminalOutput()
+			n.termManager().RevokeLostOutput()
 			runtimeextras.LogNodeConnectionLostForHandover(n.logger.Printf, err, n.resumeWindow, n.resident.HandoverHold().IsConnPlannedDisconnect(&n.mgrEpoch))
 		}
 	}
@@ -906,7 +900,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 		if closer, ok := r.(io.Closer); ok {
 			_ = closer.Close()
 		}
-	}, n.termOutput.RevokeAll)
+	}, n.terms.RevokeOutput)
 	defer n.reload.peer(n.peer, nil)
 	// Existing runners can call their gate before the first new session starts.
 	// Bind once here so an old callback cannot switch a resident proxy back.
@@ -976,7 +970,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.switches().leave(n) // the records of a switch still running go to the next connection's Node
 	// First once the connection ended: the hook events it never sent are in the spool before the next one replays it.
 	defer n.hookOut.Wait(5 * time.Second)
-	defer n.termOutput.RevokeAll()
+	defer n.terms.RevokeOutput()
 	err := n.peer.Serve(ctx, r)
 	cancel() // accepted local calls stay with this session as it ends
 	return err
@@ -2659,7 +2653,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err := json.Unmarshal(params, &a); err != nil {
 			return nil, err
 		}
-		if s := n.termStreamOf(string(a.SessionID)); s != nil {
+		if s := n.terms.Of(string(a.SessionID)); s != nil {
 			s.SetPace(a.Pace.Gap())
 		}
 		return map[string]bool{"ok": true}, nil
@@ -2710,7 +2704,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "tabs.rename":
 		return ok(n.renameTab(ctx, p.Kind, p.TabID, p.Label))
 	case "terminal.unwatch":
-		n.terminalUnwatch(p.SessionID)
+		n.terms.Unwatch(p.SessionID)
 		return ok(nil)
 	case "herdr.client.open": // the web's full herdr view: herdr's own client in a PTY (fullclient.go)
 		return n.fullOpen(ctx, params)
@@ -3776,7 +3770,7 @@ func (n *Node) nodeConfigure(_ context.Context, params json.RawMessage) (any, er
 	if c.MachineID != "" {
 		n.mu.Lock()
 		if n.machineID != c.MachineID {
-			n.termOutput.RevokeAll()
+			n.terms.RevokeOutput()
 			n.machineID = c.MachineID
 		}
 		n.mu.Unlock()
