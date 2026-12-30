@@ -43,13 +43,15 @@ type Store interface {
 
 	// Training records.
 	ListSets(ctx context.Context, filter SetFilter) ([]Set, error)
+	// ExerciseHistory returns a page and local training-day comparisons from the same snapshot.
+	ExerciseHistory(context.Context, historyQuery) (exerciseHistory, error)
+	WorkoutPage(ctx context.Context, until time.Time, offset, limit int) ([]Workout, error)
 	// WorkoutsBetween returns workouts with from <= start < until, newest first.
 	// limit <= 0 means no store-side limit.
 	WorkoutsBetween(ctx context.Context, from, until time.Time, limit int) ([]Workout, error)
 	Workout(ctx context.Context, id WorkoutID) (*Workout, error)
 	ListPlans(ctx context.Context) ([]Plan, error)
-	// Summary counts active sets and distinct workouts since the supplied
-	// instant. It returns no labels or record details.
+	// Summary counts working sets, warm-ups, standalone sets and workout headers.
 	Summary(ctx context.Context, since time.Time) (Summary, error)
 
 	// Drafts and receipts.

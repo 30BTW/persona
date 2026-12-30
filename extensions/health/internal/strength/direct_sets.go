@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"time"
 
@@ -270,28 +269,7 @@ func (s *RecordStore) setsInInputOrder(ctx context.Context, incoming []Set) ([]S
 }
 
 func (s *RecordStore) workoutWindows(ctx context.Context) ([]Workout, error) {
-	records, _, err := recordio.Scan(ctx, s.hub, wire.RecordsScanParams{Collection: colWorkouts, Order: "sort_asc"})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Workout, 0, len(records))
-	for _, record := range records {
-		if len(record.Key) < len(workoutKeyPrefix) || record.Key[:len(workoutKeyPrefix)] != workoutKeyPrefix {
-			continue
-		}
-		dto, err := decodeJSON[workoutDTO](record)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, Workout{ID: dto.ID, Start: dto.Start, End: dto.End})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Start.Equal(out[j].Start) {
-			return out[i].ID < out[j].ID
-		}
-		return out[i].Start.After(out[j].Start)
-	})
-	return out, nil
+	return s.WorkoutsBetween(ctx, time.Time{}, time.Time{}, 0)
 }
 
 func eligibleWorkoutID(workouts []Workout, at time.Time) WorkoutID {

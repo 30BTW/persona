@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -37,9 +38,15 @@ const (
 	recordCASAttempts = 6
 )
 
-// RecordStore is the production Store backed by structured records. It never
-// keeps a process-local copy: a restart reads the same committed aggregates.
-type RecordStore struct{ hub *ext.Hub }
+// RecordStore scopes its derived indexes to one authorized Hub.
+type RecordStore struct {
+	hub        *ext.Hub
+	mu         sync.Mutex
+	sets       timeline[Set]
+	workouts   timeline[Workout]
+	byExercise map[ExerciseID][]*Set
+	byWorkout  map[WorkoutID][]*Set
+}
 
 // NewRecordStore constructs a Strength store over an authorized Hub. Callers
 // check storage_records and the six exact collection grants first.
@@ -620,75 +627,22 @@ func (s *RecordStore) ListSets(ctx context.Context, filter SetFilter) ([]Set, er
 	if err := s.ready(); err != nil {
 		return nil, err
 	}
-	records, _, err := recordio.Scan(ctx, s.hub, wire.RecordsScanParams{Collection: colSets, Order: "sort_asc"})
-	if err != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refreshSets(ctx); err != nil {
 		return nil, err
 	}
-	out := make([]Set, 0, len(records))
-	for _, record := range records {
-		dto, err := decodeJSON[setDTO](record)
-		if err != nil {
-			return nil, err
-		}
-		set := setFromDTO(dto, record.Seq)
-		if filter.ActiveOnly && set.DeletedAt != nil {
-			continue
-		}
-		if filter.ExerciseID != "" && set.ExerciseID != filter.ExerciseID {
-			continue
-		}
-		if filter.WorkoutID != "" && set.WorkoutID != filter.WorkoutID {
-			continue
-		}
-		if filter.DraftID != "" && set.DraftID != filter.DraftID {
-			continue
-		}
-		if !filter.From.IsZero() && set.At.Before(filter.From) {
-			continue
-		}
-		if !filter.Until.IsZero() && !set.At.Before(filter.Until) {
-			continue
-		}
-		out = append(out, set)
+	rows := s.sets.ordered
+	if filter.WorkoutID != "" {
+		rows = s.byWorkout[filter.WorkoutID]
+	} else if filter.ActiveOnly && filter.ExerciseID != "" {
+		rows = s.byExercise[filter.ExerciseID]
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].At.Equal(out[j].At) {
-			return out[i].Seq < out[j].Seq
-		}
-		return out[i].At.Before(out[j].At)
-	})
-	if filter.Limit > 0 && len(out) > filter.Limit {
-		out = out[len(out)-filter.Limit:]
-	}
-	return out, nil
+	return selectSets(rows, filter), nil
 }
 
 func (s *RecordStore) WorkoutsBetween(ctx context.Context, from, until time.Time, limit int) ([]Workout, error) {
-	if err := s.ready(); err != nil {
-		return nil, err
-	}
-	records, _, err := recordio.Scan(ctx, s.hub, wire.RecordsScanParams{Collection: colWorkouts, Order: "sort_asc"})
-	if err != nil {
-		return nil, err
-	}
-	out := []Workout{}
-	for _, record := range records {
-		if !strings.HasPrefix(record.Key, workoutKeyPrefix) {
-			continue // legacy report part
-		}
-		dto, err := decodeJSON[workoutDTO](record)
-		if err != nil {
-			return nil, err
-		}
-		if !dto.Start.Before(from) && dto.Start.Before(until) {
-			out = append(out, Workout{ID: dto.ID, Start: dto.Start, End: dto.End, Note: dto.Note, CreatedAt: dto.CreatedAt})
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Start.After(out[j].Start) })
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
-	return out, nil
+	return s.workoutWindow(ctx, from, until, 0, limit)
 }
 
 func (s *RecordStore) Workout(ctx context.Context, id WorkoutID) (*Workout, error) {
@@ -730,23 +684,7 @@ func (s *RecordStore) ListPlans(ctx context.Context) ([]Plan, error) {
 }
 
 func (s *RecordStore) Summary(ctx context.Context, since time.Time) (Summary, error) {
-	sets, err := s.ListSets(ctx, SetFilter{})
-	if err != nil {
-		return Summary{}, err
-	}
-	workouts := map[WorkoutID]bool{}
-	summary := Summary{}
-	for _, set := range sets {
-		if set.DeletedAt != nil || set.At.Before(since) {
-			continue
-		}
-		summary.Sets++
-		if set.WorkoutID != "" {
-			workouts[set.WorkoutID] = true
-		}
-	}
-	summary.Workouts = len(workouts)
-	return summary, nil
+	return summaryBetween(ctx, s, since, time.Time{})
 }
 
 func (s *RecordStore) draft(ctx context.Context, id DraftID) (Draft, recordio.Record, bool, error) {

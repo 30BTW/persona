@@ -176,7 +176,7 @@ func (s *Strength) toolFind(ctx context.Context, query string) (ToolOutcome, err
 				continue
 			}
 			best.Weight = math.Max(best.Weight, set.WeightKg)
-			e1rm := set.WeightKg * (1 + float64(set.Reps)/30)
+			e1rm := EstimatedOneRM(set.WeightKg, set.Reps)
 			best.E1RM = math.Max(best.E1RM, e1rm)
 		}
 		out = append(out, toolFindItem{

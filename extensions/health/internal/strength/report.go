@@ -15,12 +15,12 @@ func BuildReport(workoutID WorkoutID, from, until time.Time, workouts []Workout,
 		names[exercise.ID] = exercise.Name
 	}
 	groups := make(map[ExerciseID]*ExerciseReport)
-	report := Report{WorkoutID: workoutID, From: from, Until: until, Workouts: len(workouts)}
+	counts := summarizeSets(sets, len(workouts))
+	report := Report{WorkoutID: workoutID, From: from, Until: until, Workouts: counts.Workouts, Sets: counts.Sets, Warmups: counts.Warmups, Standalone: counts.Standalone}
 	for _, set := range sets {
 		if set.DeletedAt != nil || set.Warmup {
 			continue
 		}
-		report.Sets++
 		report.Reps += set.Reps
 		volume := set.WeightKg * float64(set.Reps)
 		report.VolumeKg += volume
@@ -35,7 +35,7 @@ func BuildReport(workoutID WorkoutID, from, until time.Time, workouts []Workout,
 		if set.WeightKg > group.BestWeightKg {
 			group.BestWeightKg = set.WeightKg
 		}
-		if oneRM := estimateOneRM(set.WeightKg, set.Reps); oneRM > group.EstimatedOneRMKg {
+		if oneRM := EstimatedOneRM(set.WeightKg, set.Reps); oneRM > group.EstimatedOneRMKg {
 			group.EstimatedOneRMKg = oneRM
 		}
 	}
@@ -59,8 +59,12 @@ func BuildReport(workoutID WorkoutID, from, until time.Time, workouts []Workout,
 	return report
 }
 
-func estimateOneRM(weight float64, reps int) float64 {
-	if reps <= 0 {
+// Keep the existing workout context call site on the same calculation.
+func estimateOneRM(weight float64, reps int) float64 { return EstimatedOneRM(weight, reps) }
+
+// EstimatedOneRM uses the measured single or the Epley estimate for multiple reps.
+func EstimatedOneRM(weight float64, reps int) float64 {
+	if weight <= 0 || reps <= 0 {
 		return 0
 	}
 	if reps == 1 {

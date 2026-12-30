@@ -25,6 +25,7 @@ type strengthRecordHub struct {
 	seq     map[string]int64
 	records map[string]map[string]wire.StorageRecord
 	request uint64
+	scans   []wire.RecordsScanParams
 }
 
 func newStrengthRecordStore(t *testing.T) (*RecordStore, *strengthRecordHub, *ext.Hub) {
@@ -81,6 +82,7 @@ func (h *strengthRecordHub) scan(raw json.RawMessage) (any, error) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.scans = append(h.scans, p)
 	type item struct {
 		sortKey []byte
 		record  wire.StorageRecord

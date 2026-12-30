@@ -25,7 +25,7 @@ func (s *Strength) WriteCapability(action string) (healthapi.Capability, bool) {
 func isWriteAction(action string) bool {
 	switch action {
 	case "exercise.create", "exercise.update", "exercise.archive", "exercise.restore", "exercise.delete", "catalog.link",
-		"draft.new", "draft.add_set", "draft.remove_set", "draft.save",
+		"draft.new", "draft.repeat", "draft.add_set", "draft.remove_set", "draft.save",
 		"draft.settle", "draft.discard", "draft.warmup",
 		"compat.set", "compat.add", "compat.remove", "compat.save",
 		// Legacy card/action ids accepted when a host forwards them as page
@@ -100,7 +100,27 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 			return nil, invalidError(lang)
 		}
 		state.Page, state.Exercise = "strength.exercise", id
+		state.HistoryOffset = 0
+	case "history.page":
+		offset, err := strconv.Atoi(values["offset"])
+		if err != nil || offset < 0 {
+			return nil, invalidError(lang)
+		}
+		switch state.Page {
+		case "strength.exercise":
+			state.HistoryOffset = offset
+		case "strength.workouts":
+			state.WorkoutsOffset = offset
+		default:
+			return nil, invalidError(lang)
+		}
+	case "history.compare":
+		if (state.Page != "strength.workout" && state.Page != "strength.draft") || !validRecordID(values["id"], 128) {
+			return nil, invalidError(lang)
+		}
+		state.Compare = values["id"]
 	case "workouts":
+		state.WorkoutsOffset = 0
 		state.Page = "strength.workouts"
 	case "workout.open":
 		id := values["id"]
@@ -108,6 +128,7 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 			return nil, invalidError(lang)
 		}
 		state.Page, state.Workout = "strength.workout", id
+		state.Compare = ""
 	case "plans":
 		state.Page = "strength.plans"
 	case "report":
@@ -141,19 +162,22 @@ func (s *Strength) Action(ctx context.Context, req healthapi.PageRequest) (*wire
 			state.Op = string(newCommandID())
 		}
 		state.Page, state.Draft, state.Revision = "strength.draft", id, 0
-	case "draft.new":
-		kind := DraftKind(values["kind"])
-		if kind == "" {
-			kind = DraftWorkout
+		state.Compare = ""
+	case "draft.new", "draft.repeat":
+		var draft Draft
+		if ui.Action == "draft.repeat" {
+			draft, err = s.repeatDraft(ctx, state, values["id"])
+		} else {
+			kind := DraftKind(values["kind"])
+			if kind == "" {
+				kind = DraftWorkout
+			}
+			draft, err = s.CreateDraft(ctx, kind, nil)
 		}
-		draft, err := s.CreateDraft(ctx, kind, nil)
 		if err != nil {
 			return nil, s.actionError(lang, err)
 		}
-		state.Op = string(newCommandID())
-		state.Page, state.Draft = "strength.draft", string(draft.ID)
-		state.Revision = draft.Revision
-		state.Warmup = false
+		state = pageState{Page: "strength.draft", Draft: string(draft.ID), Revision: draft.Revision, Op: string(newCommandID()), Days: 30}
 	case "exercise.create":
 		exercise, err := s.CreateExercise(ctx, ExerciseInput{Name: values["new_exercise"]})
 		if err != nil {

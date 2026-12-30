@@ -13,6 +13,9 @@ import (
 type pageState struct {
 	Page            string `json:"page,omitempty"`
 	ExercisesOffset int    `json:"exercises_offset,omitempty"`
+	HistoryOffset   int    `json:"history_offset,omitempty"`
+	WorkoutsOffset  int    `json:"workouts_offset,omitempty"`
+	Compare         string `json:"compare,omitempty"`
 	Archived        bool   `json:"archived,omitempty"`
 	Exercise        string `json:"exercise,omitempty"`
 	Workout         string `json:"workout,omitempty"`
@@ -70,7 +73,7 @@ func parsePageState(raw string) (pageState, error) {
 	if state.Revision == 0 && state.Rev != 0 {
 		state.Revision = state.Rev
 	}
-	if state.Revision < 0 {
+	if state.Revision < 0 || state.HistoryOffset < 0 || state.WorkoutsOffset < 0 || state.Compare != "" && !validRecordID(state.Compare, 128) {
 		return state, healthapi.ErrInvalidState
 	}
 	if state.Op != "" && !validCommandID(CommandID(state.Op)) {

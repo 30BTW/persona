@@ -101,8 +101,10 @@ type SetFilter struct {
 	Until      time.Time
 	// ActiveOnly drops tombstoned sets before Limit is applied. It prevents
 	// deleted rows from consuming a recent-history page's quota.
-	ActiveOnly bool
-	Limit      int
+	ActiveOnly  bool
+	WorkingOnly bool
+	Offset      int // Skip this many newest matches before applying Limit.
+	Limit       int
 }
 
 // Workout is one training session header. Its sets are loaded separately.
@@ -133,8 +135,10 @@ type Plan struct {
 // Summary contains counts only. It is safe for the Health home status: no
 // exercise names, notes, identifiers, paths or device data belong here.
 type Summary struct {
-	Sets     int
-	Workouts int
+	Sets       int // Working sets only.
+	Warmups    int
+	Standalone int // All active sets without a workout, including warm-ups.
+	Workouts   int
 }
 
 // DraftKind distinguishes a workout draft from a planned-day draft.
@@ -335,12 +339,14 @@ type ExerciseReport struct {
 
 // Report is one deterministic training report for a workout or period.
 type Report struct {
-	WorkoutID WorkoutID
-	From      time.Time
-	Until     time.Time
-	Workouts  int
-	Sets      int
-	Reps      int
-	VolumeKg  float64
-	Exercises []ExerciseReport
+	WorkoutID  WorkoutID
+	From       time.Time
+	Until      time.Time
+	Workouts   int
+	Warmups    int
+	Standalone int
+	Sets       int
+	Reps       int
+	VolumeKg   float64
+	Exercises  []ExerciseReport
 }

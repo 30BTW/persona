@@ -49,7 +49,7 @@ func TestEveryStaticallyReferencedMessageExists(t *testing.T) {
 		t.Fatal("caller unavailable")
 	}
 	dir := filepath.Dir(file)
-	sources := []string{"page_render.go", "page_action.go", "service.go", "card.go", "i18n.go"}
+	sources := []string{"page_render.go", "history_view.go", "page_action.go", "service.go", "card.go", "i18n.go"}
 	trPattern := regexp.MustCompile(`tr\([^,]+,\s*"([a-z0-9_.]+)"`)
 	countPattern := regexp.MustCompile(`countText\([^,]+,\s*"([a-z0-9_.]+)",\s*"([a-z0-9_.]+)"`)
 	for _, source := range sources {

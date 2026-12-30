@@ -87,7 +87,7 @@ func (s *Strength) HealthStatus(ctx context.Context, req healthapi.StatusRequest
 	if now.IsZero() {
 		now = s.clock.Now()
 	}
-	summary, err := s.store.Summary(ctx, now.AddDate(0, 0, -7))
+	summary, err := s.weeklySummary(ctx, now)
 	if err != nil {
 		return healthapi.Status{}, err
 	}
@@ -95,10 +95,14 @@ func (s *Strength) HealthStatus(ctx context.Context, req healthapi.StatusRequest
 	if lang == "" {
 		lang = s.locale
 	}
+	detail := countText(lang, "status.workout_one", "status.workout_many", summary.Workouts)
+	if summary.Warmups != 0 || summary.Standalone != 0 {
+		detail = tr(lang, "status.breakdown", "workouts", detail, "warmups", summary.Warmups, "standalone", summary.Standalone)
+	}
 	return healthapi.Status{
 		Ready:  true,
 		Value:  countText(lang, "status.set_one", "status.set_many", summary.Sets),
-		Detail: countText(lang, "status.workout_one", "status.workout_many", summary.Workouts),
+		Detail: detail,
 	}, nil
 }
 
@@ -340,8 +344,7 @@ func (s *Strength) Report(ctx context.Context, query ReportQuery) (Report, error
 	if days != 30 && days != 90 && days != 365 {
 		days = 30
 	}
-	until := s.clock.Now()
-	from := until.AddDate(0, 0, -days)
+	from, until := s.dayWindow(s.clock.Now(), days)
 	workouts, err := s.store.WorkoutsBetween(ctx, from, until, 0)
 	if err != nil {
 		return Report{}, err
