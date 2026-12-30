@@ -47,13 +47,6 @@ type compatWorkoutSplit struct {
 	Seconds float64 `json:"seconds"`
 }
 
-func compatWorkoutTaskIDValid(taskID string) bool {
-	if !strings.HasPrefix(taskID, "workout-") {
-		return false
-	}
-	return compatUUIDPattern.MatchString(strings.TrimPrefix(taskID, "workout-"))
-}
-
 func compatValidateWorkout(v compatWorkoutReport, now time.Time) bool {
 	if !compatUUIDPattern.MatchString(v.ID) || v.EnabledAt.IsZero() || v.Start.Before(v.EnabledAt) ||
 		!v.End.After(v.Start) || v.End.After(now.Add(24*time.Hour)) ||
@@ -104,14 +97,15 @@ func compatValidateWorkout(v compatWorkoutReport, now time.Time) bool {
 
 func (svc *service) compatWorkout(w http.ResponseWriter, r *http.Request) {
 	lang := svc.compatLanguage(r)
-	taskID := r.Header.Get("X-Health-Workout-Task")
-	if !compatWorkoutTaskIDValid(taskID) {
-		compatWriteError(w, http.StatusServiceUnavailable, "internal", compatMessage(lang, "compat.error.workout_task"))
-		return
-	}
+	// The phone drops a report for good on 400. Only one that arrived whole and is wrong, or is too large, gets it.
 	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, compatWorkoutMaxBody))
 	if err != nil {
-		compatWriteError(w, http.StatusBadRequest, "bad_request", compatMessage(lang, "compat.error.workout"))
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			compatWriteError(w, http.StatusBadRequest, "bad_request", compatMessage(lang, "compat.error.workout"))
+		} else {
+			compatWriteError(w, http.StatusServiceUnavailable, "internal", compatMessage(lang, "compat.error.unavailable"))
+		}
 		return
 	}
 	var report compatWorkoutReport
@@ -136,7 +130,10 @@ func (svc *service) compatWorkout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	report.ID = strings.ToLower(report.ID)
-	if taskID != devices.TaskID(report.ID) {
+	// Only a Manager up to v0.29 names a task: it saved it and waits for the receipt (SubmitScheduled). Goes when
+	// v0.29 leaves the support window.
+	taskID := r.Header.Get("X-Health-Workout-Task")
+	if taskID != "" && taskID != devices.TaskID(report.ID) {
 		compatWriteError(w, http.StatusServiceUnavailable, "internal", compatMessage(lang, "compat.error.workout_task"))
 		return
 	}
@@ -145,12 +142,18 @@ func (svc *service) compatWorkout(w http.ResponseWriter, r *http.Request) {
 		compatWriteError(w, http.StatusServiceUnavailable, "internal", compatMessage(lang, "compat.error.unavailable"))
 		return
 	}
-	result, err := d.WorkoutReceipts().CommitScheduled(r.Context(), devices.WorkoutReport{
+	typed := devices.WorkoutReport{
 		ID: report.ID, Title: report.Title, Activity: report.Activity, Source: report.Source,
 		Start: report.Start, End: report.End, Duration: report.Duration, Distance: report.Distance,
 		Energy: report.Energy, ElevationGain: report.ElevationGain,
 		HeartRateAvg: report.HeartRateAvg, HeartRateMax: report.HeartRateMax,
-	}, taskID, firstJSON)
+	}
+	var result devices.WorkoutResult
+	if taskID != "" {
+		result, err = d.WorkoutReceipts().SubmitScheduled(r.Context(), typed, firstJSON, taskID)
+	} else {
+		result, err = d.WorkoutReceipts().SubmitRaw(r.Context(), typed, firstJSON)
+	}
 	if err != nil {
 		if errors.Is(err, devices.ErrInvalidQuery) {
 			compatWriteError(w, http.StatusBadRequest, "bad_request", compatMessage(lang, "compat.error.workout"))
@@ -160,7 +163,7 @@ func (svc *service) compatWorkout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if result.Duplicate {
-		// The Manager uses this only to roll back a task it created after losing a concurrent receipt race.
+		// A Manager up to v0.29 rolls back the task it just saved when another upload won the race.
 		w.Header().Set("X-Health-Workout-Duplicate", "1")
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -169,6 +172,7 @@ func (svc *service) compatWorkout(w http.ResponseWriter, r *http.Request) {
 }
 
 // compatWorkoutReceipt reports whether the durable plugin receipt already exists. It never creates a task or receipt.
+// Only a Manager up to v0.29 asks; it goes with the task header above.
 func (svc *service) compatWorkoutReceipt(w http.ResponseWriter, r *http.Request) {
 	lang := svc.compatLanguage(r)
 	workoutID := r.PathValue("id")

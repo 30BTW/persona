@@ -49,10 +49,6 @@ func (s *Service) healthWriteDisabled(ctx context.Context, machine, sid string) 
 	return spacework.HealthWriteDisabled(ctx, s.healthOn(), machine, sid, s.session, s.selfSpace, s.readNotedSpaces)
 }
 
-func (s *Service) healthWorkoutReceived(context.Context, assistantwire.StrengthWorkout) error {
-	return nil
-}
-
 func (s *Service) healthStrengthAtlasView(v Settings) *bool {
 	if !s.healthOn() {
 		return nil

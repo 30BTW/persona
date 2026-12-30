@@ -389,7 +389,7 @@ func (e *briefEnv) nudge(ix proto.Interaction) {
 }
 
 func newClaimedHealthExt(s *Service) *platformtest.ClaimedHealthCompatExt {
-	ext := platformtest.NewClaimedHealthCompatExt()
+	ext := platformtest.NewClaimedHealthCompatExt(s.workouts().EnsureClaimedTask)
 	s.SetExtensions(ext)
 	return ext
 }

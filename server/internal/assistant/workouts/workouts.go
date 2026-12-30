@@ -1,15 +1,11 @@
 package workouts
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
-	"math"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -17,208 +13,63 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
-	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-// WorkoutReport contains aggregates only: no route coordinates or raw HealthKit records.
-type WorkoutReport struct {
-	ID        string             `json:"id"`
-	Title     string             `json:"title"`
-	Activity  string             `json:"activity"`
-	Source    string             `json:"source"`
-	Start     time.Time          `json:"start"`
-	End       time.Time          `json:"end"`
-	EnabledAt time.Time          `json:"enabled_at"`
-	Duration  float64            `json:"duration"`
-	Distance  *float64           `json:"distance,omitempty"`
-	Energy    *float64           `json:"energy,omitempty"`
-	HeartRate []WorkoutHeartRate `json:"heart_rate,omitempty"`
-	// Since #2526's second step; an older phone sends none of them.
-	ElevationGain *float64       `json:"elevation_gain,omitempty"` // meters climbed, from the workout's own metadata
-	HeartRateAvg  *float64       `json:"heart_rate_avg,omitempty"` // bpm over the whole workout
-	HeartRateMax  *float64       `json:"heart_rate_max,omitempty"`
-	Splits        []WorkoutSplit `json:"splits,omitempty"` // whole kilometres in order, pauses left out
+// workoutBodyMax bounds one uploaded report.
+const workoutBodyMax = 1 << 20
+
+// ErrInvalidReport is the extension's permanent refusal of a report: the phone drops it instead of sending it again.
+var ErrInvalidReport = errors.New("invalid workout")
+
+// sendReceipts is the Manager's send ledger (sent_messages, db/sent.go), which nothing expires.
+type sendReceipts interface {
+	ClaimSend(ctx context.Context, id, machine, session string) (string, error)
+	SettleSend(ctx context.Context, id, state string) error
+	ReadSendReceipt(ctx context.Context, id string) (db.SendReceipt, bool, error)
 }
 
-// WorkoutHeartRate is the average heart rate over one minute of the workout, the first being minute 0.
-type WorkoutHeartRate struct {
-	Minute int     `json:"minute"`
-	BPM    float64 `json:"bpm"`
-}
+var _ sendReceipts = (*db.DB)(nil)
 
-// WorkoutSplit is the time one whole kilometre took, the first being kilometre 1.
-type WorkoutSplit struct {
-	KM      int     `json:"km"`
-	Seconds float64 `json:"seconds"`
-}
+var errReceiptsUnavailable = errors.New("workout receipts unavailable")
 
-// workoutMaxSplits bounds the splits a report may carry: a 1000 km ride is past any single workout.
-const workoutMaxSplits = 1000
+// retiredID is the receipt that workoutID had its report task and the task went away.
+func retiredID(workoutID string) string { return "health-workout:" + workoutID }
 
-var workoutUUID = lazyre.New(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-
-// workoutClockSkew bounds how far past the hub's clock a workout may end. The phone drops a report the hub
-// answers 400, so the bound only rejects data that cannot be a finished workout, never ordinary clock drift.
-const workoutClockSkew = 24 * time.Hour
-
-// validate failures are permanent: the phone drops the report instead of retrying it.
-func (v WorkoutReport) validate(now time.Time) error {
-	if !workoutUUID.MatchString(v.ID) || v.EnabledAt.IsZero() || v.Start.Before(v.EnabledAt) || !v.End.After(v.Start) || v.End.After(now.Add(workoutClockSkew)) || v.Duration < 600 || v.Duration > v.End.Sub(v.Start).Seconds()+1 || v.End.Sub(v.Start) > 7*24*time.Hour || len(v.Title) > 200 || len(v.Source) > 256 || len(v.Activity) > 80 || len(v.HeartRate) > 10080 {
-		return errors.New("invalid workout")
-	}
-	for _, n := range []*float64{&v.Duration, v.Distance, v.Energy, v.ElevationGain} {
-		if n != nil && (math.IsNaN(*n) || math.IsInf(*n, 0) || *n < 0) {
-			return errors.New("invalid measurement")
-		}
-	}
-	if v.ElevationGain != nil && *v.ElevationGain > 20000 {
-		return errors.New("invalid measurement")
-	}
-	for _, n := range []*float64{v.HeartRateAvg, v.HeartRateMax} {
-		if n != nil && (math.IsNaN(*n) || math.IsInf(*n, 0) || *n <= 0 || *n > 300) {
-			return errors.New("invalid heart rate")
-		}
-	}
-	if v.HeartRateAvg != nil && v.HeartRateMax != nil && *v.HeartRateAvg > *v.HeartRateMax {
-		return errors.New("invalid heart rate")
-	}
-	if len(v.Splits) > workoutMaxSplits {
-		return errors.New("invalid splits")
-	}
-	var total float64
-	for i, sp := range v.Splits {
-		if sp.KM != i+1 || math.IsNaN(sp.Seconds) || math.IsInf(sp.Seconds, 0) || sp.Seconds <= 0 {
-			return errors.New("invalid splits")
-		}
-		total += sp.Seconds
-	}
-	if total > v.End.Sub(v.Start).Seconds()+1 {
-		return errors.New("invalid splits")
-	}
-	last := -1
-	for _, p := range v.HeartRate {
-		if p.Minute <= last || p.Minute > int(v.End.Sub(v.Start).Minutes()) || p.BPM <= 0 || p.BPM > 300 || math.IsNaN(p.BPM) || math.IsInf(p.BPM, 0) {
-			return errors.New("invalid heart rate series")
-		}
-		last = p.Minute
-	}
-	return nil
-}
-
-// KeepReceipt writes the receipt of t's workout, so an upload of it again is acknowledged without a new task; a task
-// that reports no workout has none. CLAIMED receipts are committed with the upload before acceptance, so the later
-// schedule execution must not write the old protected setting.
+// KeepReceipt makes t's workout known for good before its task may be deleted or pruned, so an upload of it again adds no
+// second task; a task that reports no workout has nothing to keep. The caller holds the schedule's lock and keeps the
+// task when this fails, so it never asks the extension: the extension's own receipt may be missing just then, and
+// asking would wait for the same lock. A task left from before the claim keeps the receipt the claim imports.
 func (c *Component) KeepReceipt(ctx context.Context, t schedule.Task) error {
 	if t.WorkoutID == "" {
 		return nil
 	}
-	if claimed, _ := c.claimed(ctx); claimed {
-		return nil
-	}
-	st := c.host.Store()
-	if st == nil {
-		return errors.New("workout storage unavailable")
-	}
-	return st.PutSetting(ctx, "health.workout.receipt."+t.WorkoutID, true)
-}
-
-// The task and receipt are written before acknowledgment. A failed receipt write leaves the durable task
-// as a second deduplication key; pruning and deletion must preserve its receipt first.
-func (c *Component) acceptWorkout(ctx context.Context, v WorkoutReport, raw []byte) error {
 	if c.workoutsBlocked(ctx) {
-		return errors.New("Health workout writes are unavailable")
+		return errWritesUnavailable
 	}
-	sc, err := c.host.LockedSchedule(ctx)
-	if err != nil {
-		return err
-	}
-	defer sc.Mu.Unlock()
-	claimed, claimPort := c.claimed(ctx)
-	v.ID = strings.ToLower(v.ID)
-	id := "workout-" + v.ID // models.WorkoutTaskIDPrefix routes its model (#38845)
-	if claimed {
-		// The plugin receipt outlives the Manager task. Check it before recreating a task after deletion or pruning.
-		found, err := claimPort.ClaimedWorkoutReceipt(ctx, v.ID)
-		if err != nil {
-			return err
-		}
-		if found {
-			return nil
-		}
-	} else {
+	if c.authority == nil || !c.authority.HealthClaimed(ctx) {
 		st := c.host.Store()
 		if st == nil {
 			return errors.New("workout storage unavailable")
 		}
-		var accepted bool
-		if _, err := st.Setting(ctx, "health.workout.receipt."+v.ID, &accepted); err != nil {
-			return err
-		}
-		if accepted {
-			return nil
-		}
+		return st.PutSetting(ctx, "health.workout.receipt."+t.WorkoutID, true)
 	}
-	if len(raw) == 0 {
-		raw, err = json.Marshal(v)
-		if err != nil {
-			return err
-		}
+	receipts, ok := c.host.Store().(sendReceipts)
+	if !ok {
+		return errReceiptsUnavailable
 	}
-	if claimed {
-		// The legacy decoder accepts one report followed by other data. Keep only that first valid value for the
-		// plugin's raw JSON receipt so json.Marshal cannot reject a multi-value RawMessage later.
-		var first json.RawMessage
-		if decodeErr := json.NewDecoder(bytes.NewReader(raw)).Decode(&first); decodeErr != nil {
-			return decodeErr
-		}
-		raw = first
-	}
-	if i := sc.IndexLocked(id); i >= 0 {
-		if claimed {
-			_, err := claimPort.CommitClaimedWorkout(ctx, raw, id)
-			return err
-		}
-		return c.KeepReceipt(ctx, sc.Tasks[i])
-	}
-	if v.Activity == assistantwire.WorkoutActivityStrength && !claimed {
-		if err := c.host.HealthWorkoutReceived(ctx, assistantwire.StrengthWorkout{ID: v.ID, Start: v.Start, End: v.End, Report: raw}); err != nil {
-			return err
-		}
-	}
-	now := time.Now().UTC()
-	task := schedule.Task{ID: id, WorkoutID: v.ID, Title: v.Title, Prompt: prompts.RenderWorkoutReport(prompts.WorkoutReport{Data: string(raw)}), Repeat: schedule.RepeatOnce, At: now, Enabled: true, Space: identity.SpaceHealth, CreatedBy: "device", CreatedAt: now}
-	if err := c.host.SaveLocked(sc, append(slices.Clone(sc.Tasks), task)); err != nil {
+	if _, err := receipts.ClaimSend(ctx, retiredID(t.WorkoutID), "schedule", t.ID); err != nil {
 		return err
 	}
-	if claimed {
-		duplicate, err := claimPort.CommitClaimedWorkout(ctx, raw, id)
-		if err != nil {
-			return err
-		}
-		if duplicate {
-			// We created this task after the receipt lookup, but another writer won the receipt race. Remove only
-			// this new task; an already existing task belongs to the accepted workout and must still run.
-			if i := sc.IndexLocked(id); i >= 0 {
-				return c.host.SaveLocked(sc, slices.Delete(slices.Clone(sc.Tasks), i, i+1))
-			}
-		}
-		return nil
-	}
-	return c.KeepReceipt(ctx, task)
+	return receipts.SettleSend(ctx, retiredID(t.WorkoutID), db.SendStateDelivered)
 }
+
+var errWritesUnavailable = errors.New("Health workout writes are unavailable")
 
 func (c *Component) workoutsBlocked(ctx context.Context) bool {
 	return c.authority != nil && c.authority.HealthWorkoutsBlocked(ctx)
-}
-
-func (c *Component) claimed(ctx context.Context) (bool, AuthorityPort) {
-	if c.authority == nil || !c.authority.HealthClaimed(ctx) {
-		return false, nil
-	}
-	return true, c.authority
 }
 
 // PromptNow is t with the Health module's strength report prompt assembled now, and the report's local start day
@@ -243,50 +94,52 @@ func (c *Component) PromptNow(ctx context.Context, t schedule.Task) (schedule.Ta
 func (c *Component) Routes() { c.RoutesOn(c.host) }
 
 // RoutesOn registers the workout routes through r. Production supplies the kernel-backed route port; component tests
-// supply their fake Host.
+// supply their fake Host. The route checks who sends and how much, and hands the report on as it came: the extension
+// checks it, asks EnsureClaimedTask for its task and keeps its receipt.
 func (c *Component) RoutesOn(r platform.Routes) {
 	r.Handle("POST /api/v1/assistant/health/workouts", func(w http.ResponseWriter, r *http.Request) {
-		// Unclaimed (LEGACY) managers without a compiled Health module have no live Health writer: answer 404.
-		// FROZEN keeps the route open so acceptWorkout returns retryable 503 during X5-A cutover.
-		if c.authority != nil && !c.authority.HealthClaimed(r.Context()) && !c.authority.HealthWorkoutsBlocked(r.Context()) {
-			http.NotFound(w, r)
+		blocked := c.workoutsBlocked(r.Context())
+		if !blocked && (c.authority == nil || !c.authority.HealthClaimed(r.Context())) {
+			http.NotFound(w, r) // nothing takes workouts
 			return
 		}
 		if !requestrole.Full(r) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		var v WorkoutReport
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, workoutBodyMax))
 		if err != nil {
 			var tooLarge *http.MaxBytesError
 			if errors.As(err, &tooLarge) {
 				apierr.Write(w, http.StatusRequestEntityTooLarge, err)
-			} else {
-				apierr.Write(w, http.StatusBadRequest, err)
+			} else { // it broke off on its way: the phone sends it again
+				apierr.Write(w, http.StatusServiceUnavailable, err)
 			}
 			return
 		}
-		if err := json.NewDecoder(bytes.NewReader(body)).Decode(&v); err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
+		if blocked {
+			err = errWritesUnavailable
+		} else {
+			err = c.authority.SubmitClaimedWorkout(r.Context(), body)
 		}
-		if err := v.validate(time.Now()); err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidReport):
 			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		if err := c.acceptWorkout(r.Context(), v, body); err != nil {
+		case err != nil:
 			apierr.Write(w, http.StatusServiceUnavailable, err)
-			return
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"accepted":true}`))
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"accepted":true}`))
 	})
 }
 
 // EnsureClaimedTask is the WorkoutTaskPort implementation for the claimed plugin: it creates or returns the
 // deterministic workout-<id> schedule task in the Health space. The plugin owns its durable business receipt and
 // commits it only after this call succeeds; the Manager never replays history and never routes the task to main chat.
+// A task the owner has since moved to another space or switched off is still the workout's: it is left as it is.
+// A workout whose task went away (KeepReceipt) answers as one that has it, so the plugin commits its receipt and no
+// second task is made.
 // report is the validated report JSON document the plugin submitted; it seeds the task prompt so cardio workouts keep
 // their measurements, while a strength task is re-rendered with the per-set context at PromptNow time.
 func (c *Component) EnsureClaimedTask(ctx context.Context, taskID, workoutID, title, activity, report string) (string, bool, error) {
@@ -294,7 +147,7 @@ func (c *Component) EnsureClaimedTask(ctx context.Context, taskID, workoutID, ti
 		return "", false, errors.New("workout task identity is required")
 	}
 	if c.workoutsBlocked(ctx) {
-		return "", false, errors.New("Health workout writes are unavailable")
+		return "", false, errWritesUnavailable
 	}
 	sc, err := c.host.LockedSchedule(ctx)
 	if err != nil {
@@ -302,10 +155,18 @@ func (c *Component) EnsureClaimedTask(ctx context.Context, taskID, workoutID, ti
 	}
 	defer sc.Mu.Unlock()
 	if i := sc.IndexLocked(taskID); i >= 0 {
-		t := sc.Tasks[i]
-		if t.Space != identity.SpaceHealth || t.WorkoutID != workoutID {
-			return "", false, errors.New("workout task identity belongs to another space")
+		if sc.Tasks[i].WorkoutID != workoutID {
+			return "", false, errors.New("workout task belongs to another workout")
 		}
+		return taskID, false, nil
+	}
+	receipts, ok := c.host.Store().(sendReceipts)
+	if !ok {
+		return "", false, errReceiptsUnavailable
+	}
+	if _, retired, err := receipts.ReadSendReceipt(ctx, retiredID(workoutID)); err != nil {
+		return "", false, err
+	} else if retired {
 		return taskID, false, nil
 	}
 	now := time.Now().UTC()

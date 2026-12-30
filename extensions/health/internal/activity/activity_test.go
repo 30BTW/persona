@@ -256,7 +256,9 @@ func saveWorkout(t *testing.T, store *devices.Workouts, id, activity string, sta
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.CommitScheduled(t.Context(), report, devices.TaskID(id), raw); err != nil {
+	// SubmitScheduled is the public write entry for a task the caller's
+	// Manager already saved; it replaces the removed CommitScheduled.
+	if _, err := store.SubmitScheduled(t.Context(), report, raw, devices.TaskID(id)); err != nil {
 		t.Fatal(err)
 	}
 }

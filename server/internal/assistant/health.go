@@ -54,7 +54,6 @@ func (s *Service) healthTell() *healthtell.Component {
 // schedule.
 func (s *Service) workouts() *workouts.Component {
 	return assembly.NewWorkouts(s, s, assembly.WorkoutsPorts{
-		HealthWorkoutReceived: s.healthWorkoutReceived,
 		HealthWorkoutReport:   s.healthTell().WorkoutReport,
 		HealthClaimed:         s.healthClaimed,
 		HealthWorkoutsBlocked: func(ctx context.Context) bool { return healthhost.WorkoutsBlocked(s.healthProjection(ctx, false)) },

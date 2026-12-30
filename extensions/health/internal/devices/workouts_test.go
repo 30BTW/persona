@@ -203,7 +203,7 @@ func TestTrainingDayAcrossTimezonesAndDST(t *testing.T) {
 	if _, err := TrainingDayFor(instant, "Not/A_Zone", ""); !errors.Is(err, ErrInvalidQuery) {
 		t.Fatalf("invalid record zone: %v", err)
 	}
-	if _, err := TrainingDayFor(instant, "", "Local"); !errors.Is(err, ErrInvalidQuery) {
+	if _, err := TrainingDayFor(instant, "", "Local"); err == nil || errors.Is(err, ErrInvalidQuery) {
 		t.Fatalf("ambiguous Local zone: %v", err)
 	}
 }

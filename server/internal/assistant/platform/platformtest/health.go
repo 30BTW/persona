@@ -1,15 +1,19 @@
 package platformtest
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -65,53 +69,74 @@ func (ClaimedHealthProvider) MailAttachment(context.Context, proto.MailAttachmen
 }
 
 // ClaimedHealthCompatExt extends ClaimedHealthProvider with an in-memory healthhost.CompatTransport
-// handling workout receipt deduplication, and workout report lookup.
+// handling workout uploads and workout report lookup.
 type ClaimedHealthCompatExt struct {
 	ClaimedHealthProvider
 	mu            sync.Mutex
 	workouts      map[string]bool
 	WorkoutReport func(id, lang string) (string, string, bool)
+	ensureTask    EnsureWorkoutTask
 }
 
-func NewClaimedHealthCompatExt() *ClaimedHealthCompatExt {
-	return &ClaimedHealthCompatExt{workouts: map[string]bool{}}
+// EnsureWorkoutTask is the host's answer to host.health.workout.task (workouts.EnsureClaimedTask).
+type EnsureWorkoutTask func(ctx context.Context, taskID, workoutID, title, activity, report string) (string, bool, error)
+
+// WorkoutUpload is a phone's workout report as the tests send it.
+type WorkoutUpload struct {
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	Activity  string    `json:"activity"`
+	Start     time.Time `json:"start"`
+	End       time.Time `json:"end"`
+	EnabledAt time.Time `json:"enabled_at"`
+	Duration  float64   `json:"duration"`
+}
+
+// UploadWorkout sends v to the manager's upload route with full access; the manager must accept it.
+func UploadWorkout(t testing.TB, manager http.Handler, v WorkoutUpload) {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/health/workouts", bytes.NewReader(raw))
+	r.Header.Set(assistantwire.RoleHeader, "full")
+	w := httptest.NewRecorder()
+	manager.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("workout upload: %d %s", w.Code, w.Body)
+	}
+}
+
+// acceptWorkout keeps an upload's receipt once the host has its task, as the extension does.
+func (e *ClaimedHealthCompatExt) acceptWorkout(w http.ResponseWriter, r *http.Request) {
+	raw, _ := io.ReadAll(r.Body)
+	var report struct{ ID, Title, Activity string }
+	if json.Unmarshal(raw, &report) != nil || report.ID == "" {
+		http.Error(w, `{"code":"bad_request"}`, http.StatusBadRequest)
+		return
+	}
+	id := strings.ToLower(report.ID)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.workouts[id] {
+		if _, _, err := e.ensureTask(r.Context(), "workout-"+id, id, report.Title, report.Activity, string(raw)); err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		e.workouts[id] = true
+	}
+	_, _ = w.Write([]byte(`{"accepted":true}`))
+}
+
+func NewClaimedHealthCompatExt(ensure EnsureWorkoutTask) *ClaimedHealthCompatExt {
+	return &ClaimedHealthCompatExt{workouts: map[string]bool{}, ensureTask: ensure}
 }
 
 func (e *ClaimedHealthCompatExt) ServeInternalHTTP(w http.ResponseWriter, r *http.Request, _, path string, _ http.Header) error {
 	switch {
-	case r.Method == http.MethodGet && strings.HasPrefix(path, "/__health_compat/v1/assistant/health/workouts/"):
-		id := strings.ToLower(strings.TrimPrefix(path, "/__health_compat/v1/assistant/health/workouts/"))
-		e.mu.Lock()
-		found := e.workouts[id]
-		e.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		if found {
-			_, _ = w.Write([]byte(`{"found":true}`))
-		} else {
-			_, _ = w.Write([]byte(`{"found":false}`))
-		}
-		return nil
 	case r.Method == http.MethodPost && path == "/__health_compat/v1/assistant/health/workouts":
-		raw, _ := io.ReadAll(r.Body)
-		var req struct {
-			Report json.RawMessage `json:"report"`
-		}
-		var rep struct {
-			ID string `json:"id"`
-		}
-		_ = json.Unmarshal(raw, &req)
-		_ = json.Unmarshal(req.Report, &rep)
-		id := strings.ToLower(rep.ID)
-		e.mu.Lock()
-		dup := e.workouts[id]
-		e.workouts[id] = true
-		e.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		if dup {
-			_, _ = w.Write([]byte(`{"duplicate":true}`))
-		} else {
-			_, _ = w.Write([]byte(`{"duplicate":false}`))
-		}
+		e.acceptWorkout(w, r)
 		return nil
 	case r.Method == http.MethodPost && path == "/__health_compat/v1/workouts/report":
 		raw, _ := io.ReadAll(r.Body)

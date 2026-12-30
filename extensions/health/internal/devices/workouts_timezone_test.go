@@ -40,8 +40,8 @@ func TestLoadTrainingZoneRejectsSignedOffsetDigits(t *testing.T) {
 			if day, err := TrainingDayFor(instant, raw, ""); !errors.Is(err, ErrInvalidQuery) {
 				t.Fatalf("TrainingDayFor(recordZone=%q) = (%+v, %v), want ErrInvalidQuery", raw, day, err)
 			}
-			if day, err := TrainingDayFor(instant, "", raw); !errors.Is(err, ErrInvalidQuery) {
-				t.Fatalf("TrainingDayFor(userZone=%q) = (%+v, %v), want ErrInvalidQuery", raw, day, err)
+			if day, err := TrainingDayFor(instant, "", raw); err == nil || errors.Is(err, ErrInvalidQuery) {
+				t.Fatalf("TrainingDayFor(userZone=%q) = (%+v, %v), want an error that is not the report's", raw, day, err)
 			}
 		})
 	}

@@ -3,55 +3,69 @@
 package assistant
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
-	"github.com/nwverse/persona/server/internal/assistant/workouts"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-func sampleWorkout() workouts.WorkoutReport {
+func sampleWorkout() platformtest.WorkoutUpload {
 	now := time.Now().UTC().Truncate(time.Second)
-	return workouts.WorkoutReport{ID: "12345678-1234-1234-1234-123456789abc", Title: "Workout report", Activity: "Running", EnabledAt: now.Add(-2 * time.Hour), Start: now.Add(-time.Hour), End: now, Duration: 3600}
+	return platformtest.WorkoutUpload{ID: "12345678-1234-1234-1234-123456789abc", Title: "Workout report", Activity: "Running", EnabledAt: now.Add(-2 * time.Hour), Start: now.Add(-time.Hour), End: now, Duration: 3600}
 }
+
+// The extension's receipt was never written, the owner deletes the report, and the phone sends it again after a
+// restart: on the real database the deleted report stays deleted.
 func TestWorkoutReceiptSurvivesRestartAndDeletion(t *testing.T) {
 	store := scheduleStore(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	v := sampleWorkout()
-	// Isolate the persistent receipt from previous test runs.
-	if err := store.PutSetting(ctx, "health.workout.receipt."+v.ID, false); err != nil {
-		t.Fatal(err)
+	v.ID = strengthReportTestID("restart-" + randomHex(6))
+	boot := func() *Service { // a new extension too: it has no receipt of anything before
+		s := newServiceOn(t, newFakeHub(), store)
+		newClaimedHealthExt(s)
+		return s
 	}
-	boot := func() *Service { return newServiceOn(t, newFakeHub(), store) }
+	platformtest.UploadWorkout(t, boot(), v)
 	s := boot()
-	if err := s.workouts().AcceptForTest(ctx, v); err != nil {
-		t.Fatal(err)
-	}
-	v.ID = strings.ToUpper(v.ID)
-	if err := s.workouts().AcceptForTest(ctx, v); err != nil {
-		t.Fatal(err)
-	}
+	platformtest.UploadWorkout(t, s, v)
 	tasks := s.schedule().TasksView(ctx, nil)
 	if len(tasks) != 1 || tasks[0].Space != SpaceHealth || tasks[0].Repeat != schedule.RepeatOnce {
 		t.Fatalf("tasks: %+v", tasks)
 	}
-	s = boot()
-	if _, err := s.schedule().DeleteTask(ctx, tasks[0].ID); err != nil {
-		t.Fatal(err)
+	if ok, err := s.schedule().DeleteTask(ctx, tasks[0].ID); err != nil || !ok {
+		t.Fatalf("delete: %v %v", ok, err)
 	}
 	s = boot()
-	if err := s.workouts().AcceptForTest(ctx, v); err != nil {
-		t.Fatal(err)
-	}
+	platformtest.UploadWorkout(t, s, v)
 	if tasks := s.schedule().TasksView(ctx, nil); len(tasks) != 0 {
 		t.Fatal("retry recreated deleted report")
 	}
 }
+
+// The schedule keeps a report whose receipt cannot be written.
+func TestWorkoutReportStaysWhenItsReceiptCannotBeKept(t *testing.T) {
+	st := &healthTellMemStore{}
+	s := newServiceOn(t, newFakeHub(), st)
+	newClaimedHealthExt(s)
+	v := sampleWorkout()
+	platformtest.UploadWorkout(t, s, v)
+	for _, lost := range []bool{true, false} {
+		if lost {
+			st.LoseSettles = 1
+		}
+		_, err := s.schedule().DeleteTask(t.Context(), "workout-"+v.ID)
+		if _, left := taskByID(s, "workout-"+v.ID); (err != nil) != lost || left != lost {
+			t.Fatalf("receipt lost %v: delete error %v, report left %v", lost, err, left)
+		}
+	}
+}
+
 func TestGoldenWorkoutReport(t *testing.T) {
 	golden(t, "workout_report", prompts.RenderWorkoutReport(prompts.WorkoutReport{Data: `{"activity":"Running","duration":600,"heart_rate":[]}`}))
 }

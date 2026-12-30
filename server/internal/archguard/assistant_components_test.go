@@ -57,7 +57,6 @@ var componentHooks = []struct {
 	// own (#7891)
 	{"internal/assistant/todo/categories/hooks.go", 3},
 	{"internal/assistant/exttranscribe/hooks.go", 4}, // the root's transcription tests: a job's times and most audio, the jobs held, and an end to them all (#7891)
-	{"internal/assistant/workouts/hooks.go", 1},      // the root's workout tests: an upload's write without the route (#7891)
 	// the root's password card and 1Password store tests: the outcome's shape and its five statuses, the output's
 	// bound and the store's arguments (#7891)
 	{"internal/assistant/secrets/hooks.go", 8},

@@ -3,7 +3,6 @@
 package assistant
 
 import (
-	"context"
 	"crypto/sha256"
 	"fmt"
 	"testing"
@@ -13,7 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/featurechoice/choicetest"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
-	"github.com/nwverse/persona/server/internal/assistant/workouts"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -44,7 +42,7 @@ func checkDisabledWorkout(t *testing.T, s *Service, f *fakeHub, task schedule.Ta
 	}
 }
 
-func trainingReportFixture(t *testing.T) (*Service, *fakeHub, Store, schedule.Task, workouts.WorkoutReport) {
+func trainingReportFixture(t *testing.T) (*Service, *fakeHub, Store, schedule.Task, platformtest.WorkoutUpload) {
 	t.Helper()
 	s, f, _ := healthExecutionService(t)
 	setSettings(t, s, func(v *Settings) { v.Zone = timezone.Named("Asia/Tokyo") })
@@ -69,9 +67,7 @@ func trainingReportFixture(t *testing.T) (*Service, *fakeHub, Store, schedule.Ta
 			return "", "", false
 		}
 	}
-	if err := s.workouts().AcceptForTest(t.Context(), w); err != nil {
-		t.Fatal(err)
-	}
+	platformtest.UploadWorkout(t, s, w)
 	task, ok := taskByID(s, "workout-"+w.ID)
 	if !ok {
 		t.Fatal("report task missing")
@@ -168,9 +164,7 @@ func TestNonStrengthReportUnchanged(t *testing.T) {
 			if absent {
 				w.Activity = assistantwire.WorkoutActivityStrength
 			}
-			if err := s.workouts().AcceptForTest(context.Background(), w); err != nil {
-				t.Fatal(err)
-			}
+			platformtest.UploadWorkout(t, s, w)
 			if absent {
 				s.SetExtensions(nil)
 			}
@@ -219,9 +213,7 @@ func TestHealthMainChatContinuesStrengthAndAerobicReports(t *testing.T) {
 	}
 	aerobic := sampleWorkout()
 	aerobic.ID = strengthReportTestID("aerobic-ongoing-" + randomHex(6))
-	if err := s.workouts().AcceptForTest(ctx, aerobic); err != nil {
-		t.Fatal(err)
-	}
+	platformtest.UploadWorkout(t, s, aerobic)
 	report, ok := taskByID(s, "workout-"+aerobic.ID)
 	if !ok {
 		t.Fatal("aerobic workout did not enqueue a report")

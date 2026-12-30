@@ -869,7 +869,7 @@ func healthExecutionService(t *testing.T) (*Service, *fakeHub, *[]map[string]str
 		prepared = append(prepared, map[string]string{"machine": machine, "dir": p.Dir, "md": p.MD, "cwd": cwd})
 		return map[string]any{"cwd": cwd}, nil
 	})
-	s := newTestService(t, f)
+	s := newServiceOn(t, f, &healthTellMemStore{})
 	newClaimedHealthExt(s)
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
 	return s, f, &prepared

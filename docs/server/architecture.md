@@ -2424,20 +2424,15 @@ stop ([Control-plane evolution](../architecture/control-plane-evolution.md), "Do
   component's `Request` as one more function `BusHub.request` hands the method to. The root's integration tests run
   the jobs through a whole `Service` on a fake contribution and reach a job's times and the jobs held through
   `hooks.go`; the calls' validation and the log's label are the component's own tests, on a `platformtest.FakeBase`.
-- **The workout uploads** are `assistant/workouts` (#7891): the phone's report of a finished workout
-  (`POST /api/v1/assistant/health/workouts`), its checks, the one-off report task in the Health space with the receipt
-  that keeps a retried or deleted report from coming back, a strength workout's window handed to the Health module
-  before the upload is acknowledged, and the strength report's prompt assembled again when the task runs.
-  `workouts.go` moved with the codemod (`server/scripts/assistant_extract/workouts.map` has the replay command and the
-  hand edits). It holds no state, so the `Service` gains no field: `s.workouts()` in `health.go` makes it at each use
-  through the function ports and `Host` adapter in `kernel/assembly/workflows.go`. Those ports ask for the Health
-  module's strength calls (`HealthWorkoutReceived`, `HealthWorkoutReport`) and the schedule's lock and write
-  (`LockedSchedule`, `SaveLocked`), rather than for the schedule component. While Health is enabled, `New` registers
-  the component's `RoutesOn` entry through `kernel/seam`; the schedule's adapter has the component keep a task's
-  receipt and assemble its prompt.
-  The Health module's adapter (`health_layer.go`) stays in the root. The root's integration tests run an upload through
-  a whole `Service` and reach its write through `hooks.go`; the validation tests, and those of the upload on a
-  `platformtest.FakeBase`, are the component's.
+- **The workout uploads** are `assistant/workouts` (#7891): the host side of the phone's report of a finished workout.
+  `POST /api/v1/assistant/health/workouts` checks who sends and how much, and hands the report to the claimed Health
+  extension without the schedule's lock. The extension checks the report, asks for its one-off task through
+  `host.health.workout.task` (`EnsureClaimedTask`) and keeps its receipt. Before the schedule deletes or prunes such a
+  task, `KeepReceipt` records the workout in the manager's send ledger (`sent_messages`); when that write fails the
+  task stays, and a recorded workout never gets a second task, whatever became of the extension's receipt. The component
+  also assembles the strength report's prompt again when the task runs. It holds no state: `s.workouts()` in `health.go`
+  makes it at each use through the function ports and `Host` adapter in `kernel/assembly/workflows.go`. The root's
+  integration tests upload through a whole `Service` and a fake extension that asks for the task as the real one does.
 - **The secret cards** are `assistant/secrets` (#7891): the password card (`secret_run`), whose commands the target
   computer's node runs with the password the user typed into it, and the 1Password store (`secret_store`), one write
   of sealed fields the user approved on a card, prepared and then committed by the Agent's CLI

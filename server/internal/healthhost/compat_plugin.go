@@ -12,11 +12,9 @@ const (
 	compatInternalPrefix = "/__health_compat/v1"
 	compatMarkerHeader   = "X-Persona-Health-Compat"
 
-	compatWorkoutTaskHeader      = "X-Health-Workout-Task"
-	compatWorkoutDuplicateHeader = "X-Health-Workout-Duplicate"
-	compatWaterStorageKeyHeader  = "X-Health-Water-Storage-Key"
-	compatWaterInstalledHeader   = "X-Health-Water-Installed"
-	compatWaterEnabledHeader     = "X-Health-Water-Enabled"
+	compatWaterStorageKeyHeader = "X-Health-Water-Storage-Key"
+	compatWaterInstalledHeader  = "X-Health-Water-Installed"
+	compatWaterEnabledHeader    = "X-Health-Water-Enabled"
 )
 
 func newCompatRequest(ctx context.Context, method, suffix string, body io.Reader) (*http.Request, error) {

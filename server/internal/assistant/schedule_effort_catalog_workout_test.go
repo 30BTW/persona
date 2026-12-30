@@ -3,12 +3,11 @@
 package assistant
 
 import (
-	"encoding/json"
-	"net/http"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 )
@@ -36,13 +35,7 @@ func TestScheduledCatalogWorkoutDoesNotDispatchDefaultRoutine(t *testing.T) {
 				}
 				sc.Mu.Unlock()
 				v := sampleWorkout()
-				raw, err := json.Marshal(v)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if r := request(s, http.MethodPost, "/api/v1/assistant/health/workouts", string(raw)); r.Code != http.StatusOK {
-					t.Fatalf("workout admission: %d %s", r.Code, r.Body)
-				}
+				platformtest.UploadWorkout(t, s, v)
 				s.schedule().RunDue(t.Context(), time.Now().Add(time.Second))
 				synctest.Wait()
 				runs := waitRuns(t, s, 1)

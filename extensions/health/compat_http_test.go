@@ -186,6 +186,21 @@ type compatTestEnv struct {
 	devices *devices.MemoryStore
 	archive *archive.MemoryStore
 	clock   *healthtest.Clock
+	tasks   *compatTasks
+}
+
+// compatTasks is the Manager's task port; hook sees each request and may refuse it.
+type compatTasks struct {
+	hook func(devices.WorkoutTask) error
+}
+
+func (c *compatTasks) EnsureWorkoutTask(_ context.Context, task devices.WorkoutTask) (devices.WorkoutTaskConfirmation, error) {
+	if c.hook != nil {
+		if err := c.hook(task); err != nil {
+			return devices.WorkoutTaskConfirmation{}, err
+		}
+	}
+	return devices.WorkoutTaskConfirmation{TaskID: task.ID, Created: true}, nil
 }
 
 func newCompatTestEnv(t *testing.T) *compatTestEnv {
@@ -196,8 +211,8 @@ func newCompatTestEnv(t *testing.T) *compatTestEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deviceStore := devices.NewMemoryStore()
-	d, err := devices.New(devices.Options{Store: deviceStore, Clock: clock, InstallationID: "install-1"})
+	deviceStore, tasks := devices.NewMemoryStore(), &compatTasks{}
+	d, err := devices.New(devices.Options{Store: deviceStore, Clock: clock, InstallationID: "install-1", Tasks: tasks})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +224,7 @@ func newCompatTestEnv(t *testing.T) *compatTestEnv {
 	registry := healthapi.NewRegistry()
 	registry.Replace(in.Feature())
 	svc := newService(Options{Registry: registry, Clock: clock, Intake: in, Devices: d, Archive: a})
-	return &compatTestEnv{svc: svc, store: store, devices: deviceStore, archive: archiveStore, clock: clock}
+	return &compatTestEnv{svc: svc, store: store, devices: deviceStore, archive: archiveStore, clock: clock, tasks: tasks}
 }
 
 func compatTestRequest(t *testing.T, handler http.Handler, method, target, body string, headers map[string]string) *httptest.ResponseRecorder {
@@ -368,54 +383,95 @@ func compatValidWorkoutBody() string {
 	}`, compatWorkoutID)
 }
 
-func TestCompatWorkoutRequiresTaskAndCommitsRawReceipt(t *testing.T) {
+// v029Upload uploads the way a Manager up to v0.29 does: it saved the report's task, names it, and holds its schedule's
+// lock until the answer.
+func v029Upload(t *testing.T, handler http.Handler, workoutID, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return compatTestRequest(t, handler, http.MethodPost, compatWorkoutsPath, body,
+		map[string]string{"X-Health-Workout-Task": devices.TaskID(workoutID)})
+}
+
+// The extension reaches the market before the Manager is updated, so v0.29 is what most uploads come through at first.
+// Its tasks are not asked for again: v0.29 answers that only once this request is over.
+func TestCompatWorkoutFromV029ManagerOnlyKeepsTheReceipt(t *testing.T) {
 	env := newCompatTestEnv(t)
 	handler := env.svc.compatHTTP()
-	task := "workout-" + compatWorkoutID
+	env.tasks.hook = func(devices.WorkoutTask) error {
+		t.Error("asked a v0.29 Manager for a task while it holds its schedule")
+		return devices.ErrUnavailable
+	}
 	body := compatValidWorkoutBody()
+	key := devices.IdempotencyKey(compatWorkoutID)
 
-	rec := compatTestRequest(t, handler, http.MethodPost, compatWorkoutsPath, body, nil)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("missing task = %d %s", rec.Code, rec.Body.String())
+	rec := compatTestRequest(t, handler, http.MethodPost, compatWorkoutsPath, body,
+		map[string]string{"X-Health-Workout-Task": "workout-another"})
+	if _, ok, _ := env.devices.GetWorkoutReceipt(context.Background(), key); rec.Code != http.StatusServiceUnavailable || ok {
+		t.Fatalf("another workout's task = %d %s, receipt %v", rec.Code, rec.Body.String(), ok)
 	}
-	if _, ok, _ := env.devices.GetWorkoutReceipt(context.Background(), devices.IdempotencyKey(compatWorkoutID)); ok {
-		t.Fatal("receipt committed without a task header")
-	}
-	rec = compatTestRequest(t, handler, http.MethodPost, compatWorkoutsPath, `{"id":"bad"}`,
-		map[string]string{"X-Health-Workout-Task": task})
-	if rec.Code != http.StatusBadRequest {
+	if rec = v029Upload(t, handler, compatWorkoutID, `{"id":"bad"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid workout = %d %s", rec.Code, rec.Body.String())
 	}
 	rec = compatTestRequest(t, handler, http.MethodGet, compatWorkoutsPath+"/"+compatWorkoutID, "", nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"found":false`) {
-		t.Fatalf("lookup before commit = %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("lookup before the upload = %d %s", rec.Code, rec.Body.String())
 	}
-	rec = compatTestRequest(t, handler, http.MethodPost, compatWorkoutsPath, body,
-		map[string]string{"X-Health-Workout-Task": task})
-	if rec.Code != http.StatusOK || rec.Body.String() != "{\"accepted\":true}" {
+	rec = v029Upload(t, handler, compatWorkoutID, body)
+	if rec.Code != http.StatusOK || rec.Body.String() != "{\"accepted\":true}" || rec.Header().Get("X-Health-Workout-Duplicate") != "" {
 		t.Fatalf("valid workout = %d %q", rec.Code, rec.Body.String())
 	}
-	receipt, ok, err := env.devices.GetWorkoutReceipt(context.Background(), devices.IdempotencyKey(compatWorkoutID))
-	if err != nil || !ok {
-		t.Fatalf("receipt missing: ok=%v err=%v", ok, err)
-	}
-	if receipt.TaskID != task || !strings.Contains(string(receipt.CompatRaw), `"heart_rate"`) ||
-		!strings.Contains(string(receipt.CompatRaw), `"splits"`) || !strings.Contains(string(receipt.CompatRaw), `"future_series"`) {
-		t.Fatalf("raw report was not preserved: %+v", receipt)
+	receipt, ok, err := env.devices.GetWorkoutReceipt(context.Background(), key)
+	if err != nil || !ok || receipt.TaskID != devices.TaskID(compatWorkoutID) || !strings.Contains(string(receipt.CompatRaw), `"future_series"`) {
+		t.Fatalf("receipt = %+v ok=%v err=%v", receipt, ok, err)
 	}
 	rec = compatTestRequest(t, handler, http.MethodGet, compatWorkoutsPath+"/"+compatWorkoutID, "", nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"found":true`) {
-		t.Fatalf("lookup after commit = %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("lookup after the upload = %d %s", rec.Code, rec.Body.String())
 	}
-	rec = compatTestRequest(t, handler, http.MethodGet, compatWorkoutsPath+"/not-a-uuid", "", nil)
-	if rec.Code != http.StatusBadRequest {
+	if rec = compatTestRequest(t, handler, http.MethodGet, compatWorkoutsPath+"/not-a-uuid", "", nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid lookup id = %d %s", rec.Code, rec.Body.String())
 	}
-	rec = compatTestRequest(t, handler, http.MethodPost, compatWorkoutsPath, body,
-		map[string]string{"X-Health-Workout-Task": task})
-	if rec.Code != http.StatusOK || rec.Header().Get("X-Health-Workout-Duplicate") != "1" {
-		t.Fatalf("duplicate workout = %d %s duplicate=%q", rec.Code, rec.Body.String(),
-			rec.Header().Get("X-Health-Workout-Duplicate"))
+	if rec = v029Upload(t, handler, compatWorkoutID, body); rec.Code != http.StatusOK || rec.Header().Get("X-Health-Workout-Duplicate") != "1" {
+		t.Fatalf("duplicate workout = %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// An upload that names no task gets one from the Manager first, with the phone's own report, then its receipt.
+func TestCompatWorkoutAsksForItsTaskThenKeepsTheReceipt(t *testing.T) {
+	env := newCompatTestEnv(t)
+	handler := env.svc.compatHTTP()
+	key := devices.IdempotencyKey(compatWorkoutID)
+	var asked []devices.WorkoutTask
+	refuse := true
+	env.tasks.hook = func(task devices.WorkoutTask) error {
+		asked = append(asked, task)
+		if _, ok, _ := env.devices.GetWorkoutReceipt(context.Background(), key); ok {
+			t.Error("the receipt was kept before the task")
+		}
+		if refuse {
+			return devices.ErrUnavailable
+		}
+		return nil
+	}
+	upload := func() *httptest.ResponseRecorder {
+		return compatTestRequest(t, handler, http.MethodPost, compatWorkoutsPath, compatValidWorkoutBody()+` {"trailing":true}`, nil)
+	}
+	rec := upload()
+	if _, ok, _ := env.devices.GetWorkoutReceipt(context.Background(), key); rec.Code != http.StatusServiceUnavailable || ok {
+		t.Fatalf("the Manager has no task: %d, receipt %v", rec.Code, ok)
+	}
+	refuse = false
+	for range 2 {
+		if rec = upload(); rec.Code != http.StatusOK || rec.Body.String() != "{\"accepted\":true}" {
+			t.Fatalf("upload = %d %q", rec.Code, rec.Body.String())
+		}
+	}
+	if len(asked) != 2 || asked[1].ID != devices.TaskID(compatWorkoutID) || asked[1].Title != "Morning ride" ||
+		!strings.Contains(asked[1].ReportDocument, `"future_series"`) || strings.Contains(asked[1].ReportDocument, "trailing") {
+		t.Fatalf("tasks asked for: %+v", asked)
+	}
+	receipt, _, err := env.devices.GetWorkoutReceipt(context.Background(), key)
+	if err != nil || string(receipt.CompatRaw) != asked[1].ReportDocument {
+		t.Fatalf("receipt = %+v err=%v", receipt, err)
 	}
 }
 

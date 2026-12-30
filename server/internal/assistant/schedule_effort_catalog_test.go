@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -24,7 +25,7 @@ func scheduledCatalogFixture(t *testing.T, assistantEfforts []string) (*Service,
 	f := newFakeHub().withMachine()
 	f.ownModels = true // No HTTP model server: every exercised boundary is the fake node RPC.
 	f.launcherList = []proto.Launcher{{Name: "shared", Source: "zshrc", Agent: "claude"}}
-	s := newTestService(t, f)
+	s := newServiceOn(t, f, &healthTellMemStore{}) // its send receipts
 	newClaimedHealthExt(s)
 	// Workout admission appends to the schedule; unrelated default routines must not dispatch in this fixture.
 	setTasks(s)
@@ -59,11 +60,7 @@ func TestScheduledAssistantUsesExecutionCatalog(t *testing.T) {
 				task := schedule.Task{ID: "report", Title: "Report", Prompt: "Give the report", Repeat: schedule.RepeatOnce, At: time.Now(), Enabled: true}
 				if entry == "workout" {
 					v := sampleWorkout()
-					raw, _ := json.Marshal(v)
-					r := request(s, http.MethodPost, "/api/v1/assistant/health/workouts", string(raw))
-					if r.Code != http.StatusOK {
-						t.Fatalf("workout admission: %d %s", r.Code, r.Body)
-					}
+					platformtest.UploadWorkout(t, s, v)
 					var ok bool
 					task, ok = taskByID(s, "workout-"+v.ID)
 					if !ok {
@@ -162,9 +159,7 @@ func TestScheduledConfigurationFailureIsNotRetried(t *testing.T) {
 					task.Repeat, task.EveryMinutes = schedule.RepeatInterval, 30
 				}
 				if kind == "workout" {
-					if err := s.workouts().AcceptForTest(t.Context(), sampleWorkout()); err != nil {
-						t.Fatal(err)
-					}
+					platformtest.UploadWorkout(t, s, sampleWorkout())
 				} else {
 					setTasks(s, task)
 				}

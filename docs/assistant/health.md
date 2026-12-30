@@ -988,11 +988,18 @@ The device atomically stores its HealthKit cursor with a bounded upload outbox.
 Failed uploads are retried on the next foreground visit, except a report the hub
 rejects as invalid (HTTP 400, 413 or 422): the same data gets the same answer, so
 the device drops it and keeps going, and Settings → Health says some workouts were
-skipped. Without that, one bad report would hold back every later workout. The hub
+skipped. Without that, one bad report would hold back every later workout. Only a report
+that arrived whole and is wrong, or is too large, is rejected; a broken-off upload or
+trouble of the server's own is 503. The hub
 accepts end times up to a day past its own clock, so ordinary clock drift between
-the phone and the hub is never a rejection. The assistant stores a
-workout UUID receipt in PostgreSQL so retries, restarts, and deletion of an old task
-do not recreate it. Turning the switch off clears the local pending uploads; already
+the phone and the hub is never a rejection. The Health
+extension keeps a receipt for each workout UUID, and the manager records the workout
+before its report task may be deleted or cleaned up, so retries, restarts and deletion
+do not recreate it even when the extension's receipt was lost. While that record cannot
+be written, or Health is being handed over, the task stays. A task the owner moved out of
+Health or switched off still counts as the workout's and is left as it is. A manager from this version
+on needs an extension that asks for the task itself; an older one answers 503 without
+keeping anything, and the phone sends the report again after the extension is updated. Turning the switch off clears the local pending uploads; already
 accepted reports may still complete. Re-enabling starts a new consent window.
 
 ## Offline daily summary cache

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
-	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1220,7 +1219,7 @@ func TestRegisteredUnlistedSpaceConversationIsReadableButNotWritable(t *testing.
 	database := todoTestDB(t)
 	e := newTodoEnv(t, database)
 	s, ctx := e.s, t.Context()
-	s.SetExtensions(platformtest.NewClaimedHealthCompatExt())
+	newClaimedHealthExt(s)
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-space" })
 	for _, id := range []string{"space-reader", "space-missing"} {
 		s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: "server", SessionID: id, Space: SpaceHealth}})

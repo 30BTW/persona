@@ -214,7 +214,7 @@
   and restart-restored delivery with the assignment unchanged.
 
 
-- A scheduled-workout fixture must clear unrelated default routines before admission (#15442). `acceptWorkout`
+- A scheduled-workout fixture must clear unrelated default routines before admission (#15442). A workout upload
   appends its task to the existing schedule; unlike `setTasks`, it does not replace the morning and evening routines.
   Near their due time, a catalog test can count both the workout report and a briefing, while waiting for only the
   first recorded run can hide the second dispatch. Isolate the fixture, verify the workout's `RefID`, and reproduce

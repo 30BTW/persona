@@ -3,6 +3,7 @@ package assembly
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -54,6 +55,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
+	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -601,17 +603,9 @@ func TestHealthTellExplicitPorts(t *testing.T) {
 	}
 }
 
-type stubClaimedWorkoutExt struct {
-	receiptFound bool
-	commitDup    bool
-}
+type stubClaimedWorkoutExt struct{ err error }
 
-func (s stubClaimedWorkoutExt) ClaimedWorkoutReceipt(context.Context, string) (bool, error) {
-	return s.receiptFound, nil
-}
-func (s stubClaimedWorkoutExt) CommitClaimedWorkout(context.Context, []byte, string) (bool, error) {
-	return s.commitDup, nil
-}
+func (s stubClaimedWorkoutExt) SubmitClaimedWorkout(context.Context, []byte) error { return s.err }
 
 // Verify NewWorkouts wires workouts.AuthorityPort explicitly and fails fast when any required platform, schedule, or
 // Health authority port is omitted at construction time.
@@ -624,18 +618,19 @@ func TestWorkoutsExplicitPorts(t *testing.T) {
 		HealthWorkoutsBlocked: func(context.Context) bool { return true },
 		HealthExtensions:      current,
 	}}
-	if _, err := authority.ClaimedWorkoutReceipt(ctx, "w-1"); err == nil {
-		t.Fatal("receipt lookup succeeded before extensions were bound")
+	if err := authority.SubmitClaimedWorkout(ctx, []byte(`{}`)); err == nil || errors.Is(err, workouts.ErrInvalidReport) {
+		t.Fatalf("upload before extensions were bound = %v, want a retryable error", err)
 	}
-	ext = stubClaimedWorkoutExt{receiptFound: true, commitDup: true}
 	if !authority.HealthClaimed(ctx) || !authority.HealthWorkoutsBlocked(ctx) {
 		t.Fatal("workoutsHost did not delegate authority booleans")
 	}
-	if found, err := authority.ClaimedWorkoutReceipt(ctx, "w-1"); err != nil || !found {
-		t.Fatalf("ClaimedWorkoutReceipt = (%v, %v), want (true, nil)", found, err)
+	ext = stubClaimedWorkoutExt{}
+	if err := authority.SubmitClaimedWorkout(ctx, []byte(`{}`)); err != nil {
+		t.Fatalf("upload = %v", err)
 	}
-	if dup, err := authority.CommitClaimedWorkout(ctx, []byte(`{}`), "workout-w-1"); err != nil || !dup {
-		t.Fatalf("CommitClaimedWorkout = (%v, %v), want (true, nil)", dup, err)
+	ext = stubClaimedWorkoutExt{err: healthhost.ErrWorkoutRefused}
+	if err := authority.SubmitClaimedWorkout(ctx, []byte(`{}`)); !errors.Is(err, workouts.ErrInvalidReport) {
+		t.Fatalf("refused upload = %v, want ErrInvalidReport", err)
 	}
 
 	expectPanic := func(name, wantSub string, fn func()) {
@@ -656,7 +651,6 @@ func TestWorkoutsExplicitPorts(t *testing.T) {
 	var nonNilRoutes platform.Routes = struct{ platform.Routes }{}
 	fullPorts := func(blocked bool) WorkoutsPorts {
 		return WorkoutsPorts{
-			HealthWorkoutReceived: func(context.Context, assistantwire.StrengthWorkout) error { return nil },
 			HealthWorkoutReport: func(context.Context, string, string) (assistantwire.StrengthReportPrompt, bool, error) {
 				return assistantwire.StrengthReportPrompt{}, false, nil
 			},
@@ -678,7 +672,6 @@ func TestWorkoutsExplicitPorts(t *testing.T) {
 		name   string
 		mutate func(*WorkoutsPorts)
 	}{
-		{"HealthWorkoutReceived", func(p *WorkoutsPorts) { p.HealthWorkoutReceived = nil }},
 		{"HealthWorkoutReport", func(p *WorkoutsPorts) { p.HealthWorkoutReport = nil }},
 		{"HealthClaimed", func(p *WorkoutsPorts) { p.HealthClaimed = nil }},
 		{"HealthWorkoutsBlocked", func(p *WorkoutsPorts) { p.HealthWorkoutsBlocked = nil }},

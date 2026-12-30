@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/workouts"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -24,7 +25,6 @@ import (
 type WorkoutsPorts = workoutsPorts
 
 type workoutsPorts struct {
-	HealthWorkoutReceived func(ctx context.Context, w assistantwire.StrengthWorkout) error
 	HealthWorkoutReport   func(ctx context.Context, id, language string) (assistantwire.StrengthReportPrompt, bool, error)
 	HealthClaimed         func(ctx context.Context) bool
 	HealthWorkoutsBlocked func(ctx context.Context) bool
@@ -45,7 +45,6 @@ func requireWorkoutsPorts(base platform.Base, routes platform.Routes, p Workouts
 	requirePorts("NewWorkouts",
 		portCheck{"Base", base != nil},
 		portCheck{"Routes", routes != nil},
-		portCheck{"HealthWorkoutReceived", p.HealthWorkoutReceived != nil},
 		portCheck{"HealthWorkoutReport", p.HealthWorkoutReport != nil},
 		portCheck{"HealthClaimed", p.HealthClaimed != nil},
 		portCheck{"HealthWorkoutsBlocked", p.HealthWorkoutsBlocked != nil},
@@ -66,9 +65,6 @@ var (
 	_ workouts.AuthorityPort = workoutsHost{}
 )
 
-func (h workoutsHost) HealthWorkoutReceived(ctx context.Context, w assistantwire.StrengthWorkout) error {
-	return h.workoutsPorts.HealthWorkoutReceived(ctx, w)
-}
 func (h workoutsHost) HealthWorkoutReport(ctx context.Context, id, language string) (assistantwire.StrengthReportPrompt, bool, error) {
 	return h.workoutsPorts.HealthWorkoutReport(ctx, id, language)
 }
@@ -78,23 +74,18 @@ func (h workoutsHost) HealthClaimed(ctx context.Context) bool {
 func (h workoutsHost) HealthWorkoutsBlocked(ctx context.Context) bool {
 	return h.workoutsPorts.HealthWorkoutsBlocked != nil && h.workoutsPorts.HealthWorkoutsBlocked(ctx)
 }
-func (h workoutsHost) ClaimedWorkoutReceipt(ctx context.Context, workoutID string) (bool, error) {
-	receipts, ok := h.workoutsPorts.HealthExtensions().(interface {
-		ClaimedWorkoutReceipt(context.Context, string) (bool, error)
+func (h workoutsHost) SubmitClaimedWorkout(ctx context.Context, report []byte) error {
+	submit, ok := h.workoutsPorts.HealthExtensions().(interface {
+		SubmitClaimedWorkout(context.Context, []byte) error
 	})
 	if !ok {
-		return false, errors.New("claimed Health workout receipts are unavailable")
+		return errors.New("claimed Health workouts are unavailable")
 	}
-	return receipts.ClaimedWorkoutReceipt(ctx, workoutID)
-}
-func (h workoutsHost) CommitClaimedWorkout(ctx context.Context, report []byte, taskID string) (bool, error) {
-	commit, ok := h.workoutsPorts.HealthExtensions().(interface {
-		CommitClaimedWorkout(context.Context, []byte, string) (bool, error)
-	})
-	if !ok {
-		return false, errors.New("claimed Health workout receipt is unavailable")
+	err := submit.SubmitClaimedWorkout(ctx, report)
+	if errors.Is(err, healthhost.ErrWorkoutRefused) {
+		return workouts.ErrInvalidReport
 	}
-	return commit.CommitClaimedWorkout(ctx, report, taskID)
+	return err
 }
 func (h workoutsHost) LockedSchedule(ctx context.Context) (*schedule.Schedule, error) {
 	return h.workoutsPorts.LockedSchedule(ctx)
