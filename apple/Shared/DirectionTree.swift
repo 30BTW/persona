@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 // The hub's direction tree (#4352, docs/assistant/unified-entry.md, docs/protocol/protocol.md): each current leader
 // conversation (a direction, shown to the owner as 「常驻」 / Pinned) with the open to-dos it supervises, each to-do with
@@ -71,14 +72,19 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
         var userCheck: Int
         /// Open to-dos no Agent has ever worked on (#5860); 0 from an older hub, which omits the field.
         var planned: Int
+        /// Owner decisions held for the briefing (Can wait), listed low-emphasis and never counted in `needsYou` (U8).
+        /// 0 from an older hub, which omits the field.
+        var canWait: Int
 
-        init(working: Int = 0, needsYou: Int = 0, stuck: Int = 0, review: Int = 0, userCheck: Int = 0, planned: Int = 0) {
+        init(working: Int = 0, needsYou: Int = 0, stuck: Int = 0, review: Int = 0, userCheck: Int = 0, planned: Int = 0,
+             canWait: Int = 0) {
             self.working = working
             self.needsYou = needsYou
             self.stuck = stuck
             self.review = review
             self.userCheck = userCheck
             self.planned = planned
+            self.canWait = canWait
         }
 
         init(from decoder: Decoder) throws {
@@ -89,6 +95,9 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
             review = try c.decodeIfPresent(Int.self, forKey: .review) ?? 0
             userCheck = (try? c.decodeIfPresent(Int.self, forKey: .userCheck)) ?? 0
             planned = try c.decodeIfPresent(Int.self, forKey: .planned) ?? 0
+            // can_wait is guarded by the generated to-do section counts type; decode through it so no wire key is copied here.
+            let sections = (try? TodoCountsSections(from: decoder)) ?? TodoCountsSections()
+            canWait = max(0, sections.canWait)
         }
 
         private enum CodingKeys: String, CodingKey {
@@ -162,6 +171,25 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
 
         /// The session in `group` (the hub the tree came from).
         func key(group: String) -> SessionKey { SessionKey(group: group, machineID: machineID, sessionID: sessionID) }
+    }
+
+    /// A deferred owner decision (Can wait) listed in a direction's low-emphasis preview.
+    nonisolated struct DeferredTask: Codable, Hashable, Sendable, Identifiable {
+        var id: String
+        var title: String
+
+        init(id: String, title: String = "") {
+            self.id = id
+            self.title = title
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decodeIfPresent(String.self, forKey: .id) ?? ""
+            title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        }
+
+        private enum CodingKeys: String, CodingKey { case id, title }
     }
 
     /// An open to-do of a direction.
@@ -299,10 +327,13 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
         /// Live sessions the owner filed here or the conversation opened, excluding Agents already listed under a task.
         /// They contribute to `running` in the opt-in response. Empty when omitted by the hub.
         var sessions: [FiledSession]
+        /// Deferred owner decisions (Can wait) listed low-emphasis, never counted in `counts.needsYou` (U8); empty from
+        /// an older hub, which omits the field.
+        var deferredTasks: [DeferredTask]
 
         init(id: String, name: String = "", secretary: Bool = false, counts: Counts = Counts(), running: Bool = false,
              tasks: [TaskNode] = [], sessions: [FiledSession] = [], external: Bool? = nil, machineID: String? = nil,
-             sessionID: String? = nil) {
+             sessionID: String? = nil, deferredTasks: [DeferredTask] = []) {
             self.id = id
             self.name = name
             self.secretary = secretary
@@ -313,6 +344,7 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
             self.machineID = machineID
             self.sessionID = sessionID
             self.sessions = sessions
+            self.deferredTasks = deferredTasks
         }
 
         init(from decoder: Decoder) throws {
@@ -329,11 +361,13 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
             sessionID = (try? c.decodeIfPresent(String.self, forKey: .sessionID)) ?? nil
             // A list that does not decode is none: the tree's to-dos still draw (an extra field never fails the tree).
             sessions = (try? c.decodeIfPresent([FiledSession].self, forKey: .sessions)) ?? []
+            deferredTasks = (try? c.decodeIfPresent([DeferredTask].self, forKey: .deferredTasks)) ?? []
         }
 
         private enum CodingKeys: String, CodingKey {
             case id, name, secretary, counts, running, tasks, sessions, external
             case machineID = "machine_id", sessionID = "session_id"
+            case deferredTasks = "deferred_tasks"
         }
 
         var isExternal: Bool { external == true }

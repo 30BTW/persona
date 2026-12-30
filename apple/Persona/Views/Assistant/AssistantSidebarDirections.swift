@@ -651,6 +651,8 @@ struct DirectionFoldButton: View {
 struct SidebarConversationAttention: View {
     let counts: DirectionTree.Counts
     let label: String
+    /// Deferred task titles for the hover tooltip; no titles when the hub sent only the count.
+    var deferredTitles: [String] = []
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -658,6 +660,7 @@ struct SidebarConversationAttention: View {
             CountBadge(count: SidebarConversationTaskPresentation.attentionTotal(counts),
                        look: counts.needsYou > 0 ? .needs : .neutral)
         }
+        .help(deferredTitles.filter { !$0.isEmpty }.joined(separator: ", "))
         .accessibilityHidden(true)
     }
 }
@@ -838,7 +841,8 @@ nonisolated enum SidebarConversationTaskPresentation {
             DirectionCountsText.label(needsYou: counts.needsYou),
             stuck > 0 ? String(localized: "sidebar.taskTree.stuck", defaultValue: "\(stuck) stuck") : nil,
             review > 0 ? String(localized: "sidebar.taskTree.review", defaultValue: "\(review) in review") : nil,
-            userCheck > 0 ? String(localized: "sidebar.taskTree.userCheck", defaultValue: "\(userCheck) to verify") : nil
+            userCheck > 0 ? String(localized: "sidebar.taskTree.userCheck", defaultValue: "\(userCheck) to verify") : nil,
+            counts.deferredLabel
         ].compactMap { $0 }
         return words.isEmpty ? nil : words.joined(separator: String(localized: ", [List Separator]"))
     }

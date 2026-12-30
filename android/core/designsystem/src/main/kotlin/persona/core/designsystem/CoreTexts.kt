@@ -165,6 +165,7 @@ private fun resourceOf(key: CoreText.Key): Int = when (key) {
     CoreText.Key.DirectionSecretary -> R.string.designsystem_core_direction_secretary
     CoreText.Key.DirectionUntitled -> R.string.designsystem_core_direction_untitled
     CoreText.Key.DirectionCountNeedsYou -> R.string.designsystem_core_direction_count_needs_you
+    CoreText.Key.DirectionCountDeferred -> R.string.designsystem_core_direction_count_deferred
     CoreText.Key.InboxAction -> R.string.designsystem_core_inbox_action
     CoreText.Key.InboxFyi -> R.string.designsystem_core_inbox_fyi
     CoreText.Key.InboxNoise -> R.string.designsystem_core_inbox_noise

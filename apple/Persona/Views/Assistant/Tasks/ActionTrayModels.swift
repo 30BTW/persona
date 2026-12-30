@@ -16,7 +16,7 @@ import SwiftUI
 /// (or its tray is open); Finished appears on the bar only while its tray is open (reachable from any open tray header);
 /// Summary, last, while the conversation has a progress summary the hub pins (#25535, `SummaryCard`).
 nonisolated enum ActionTray: String, CaseIterable, Identifiable, Sendable {
-    case needsYou = "needs-you", running, verify, finished, summary
+    case needsYou = "needs-you", running, verify, finished, summary, canWait = "can-wait"
 
     var id: String { rawValue }
 }
@@ -106,6 +106,8 @@ nonisolated enum AssistantEntries {
         /// Completed tasks accepted by their supervisor awaiting optional owner verification (`user_check`): shown in
         /// their own calm To Verify bucket instead of inflating urgent blue Needs You (#23511, parity with Web).
         var verify: [Row] = []
+        /// Briefing-held owner decisions (Can wait), listed low-emphasis and never counted in `needsYou` (U8).
+        var canWait: [Row] = []
         var running: [Row] = []
         /// Open tasks with no progress for 48 hours and nothing running: folded under In Progress, not counted.
         var shelved: [Row] = []
@@ -445,6 +447,7 @@ nonisolated enum AssistantEntries {
         var folded = Set<String>()
         var asking: [(row: Row, first: Date?)] = []
         var deciding: [Ranked] = [], verifying: [Ranked] = [], open: [Ranked] = [], shelved: [Ranked] = [], finished: [Finished] = []
+        var deferred: [Ranked] = []
         var starting: Set<String> = []
         // failed starts whose work is covered by a related active or finished to-do: closed, as the To-dos page has them (#3713, #21809)
         let superseded = superseded ?? TodoTriageLogic.supersededFailedStarts(todos, now: now, views: views)
@@ -480,6 +483,12 @@ nonisolated enum AssistantEntries {
             // excluded permission, retry, failed start or supervisor review into In Progress.
             let legacyDelivery = !isSuperseded && todo.effectiveDoneAt == nil && todo.delivery?.waitsForOwner == true
             let briefingHeld = heldForBriefing(todo, view: views[todo.id]) && asks.isEmpty && !legacyDelivery
+            let canWaitHeld = briefingHeld || views[todo.id]?.section == .canWait || views[todo.id]?.canWait == true
+            if canWaitHeld, status != .working, status != .waiting, asks.isEmpty, !legacyDelivery {
+                deferred.append((row, rank(todo, status), when))
+                listed()
+                continue
+            }
             if briefingHeld, status != .working, status != .waiting { listed(); continue }
             let legacyWaits = briefingHeld ? false : status == .failed ? bucket == .open && !supervised
                 : !isSuperseded && todo.effectiveDoneAt == nil && (status == .needsYou || status == .interrupted) && !held
@@ -557,6 +566,7 @@ nonisolated enum AssistantEntries {
         }.map(\.row)
         return Result(needsYou: byAsk + waitingPlans + stable(deciding, newest).map(\.row) + messages,
                       verify: stable(verifying, newest).map(\.row),
+                      canWait: stable(deferred, newest).map(\.row),
                       running: stable(open, newest).map(\.row) + running,
                       shelved: stable(shelved, newest).map(\.row),
                       // newest finished first; the same moment by id, so every client lists them in one order (the web's)
@@ -598,6 +608,8 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
     var needsYou: [Row] = []
     /// Calm To Verify (`user_check`) rows, separated from urgent Needs You (#23511).
     var verify: [Row] = []
+    /// Briefing-held owner decisions (Can wait), listed low-emphasis and never counted in `needsYou` (U8).
+    var canWait: [Row] = []
     var verificationBatch: AcceptAllVerifications.Request?
     var running: [Row] = []
     /// The not-started to-dos whose dispatch is still in flight; computed with the split, not again in each row's body.
@@ -624,6 +636,7 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
     init(_ entries: AssistantEntries.Result, asks: [Ask] = []) {
         needsYou = asks.map(Row.ask) + entries.needsYou.map(Row.entry)
         verify = entries.verify.map(Row.entry)
+        canWait = entries.canWait.map(Row.entry)
         running = entries.running.map(Row.entry)
         starting = entries.starting
         placementWaits = entries.placementWaits
@@ -635,6 +648,7 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         switch tray {
         case .needsYou: needsYou
         case .verify: verify
+        case .canWait: canWait
         case .running: running
         case .finished: finished.map { .entry($0.row) }
         case .summary: []
@@ -664,6 +678,7 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
                 // In the phone trial this tray is also the way back to finished or shelved work.
                 count(.running) > 0 || open == .running || (reading && (!finished.isEmpty || !shelved.isEmpty))
             case .verify: !verify.isEmpty || open == .verify
+            case .canWait: !canWait.isEmpty || open == .canWait
             case .finished: open == .finished
             case .summary: summary != nil || open == .summary
             }
@@ -752,6 +767,7 @@ extension ActionTray {
         case .needsYou: String(localized: "Needs You [Action Bar]")
         case .running: String(localized: "In Progress [Action Bar]")
         case .verify: String(localized: "To Verify [Action Bar]")
+        case .canWait: String(localized: "Deferred [Action Bar]")
         case .finished: String(localized: "Finished [Action Bar]")
         case .summary: String(localized: "Summary [Action Bar]")
         }
@@ -762,6 +778,7 @@ extension ActionTray {
         case .needsYou: String(localized: "All Caught Up")
         case .running: String(localized: "Nothing in progress right now")
         case .verify: String(localized: "Nothing waiting for your verification [Action Bar]")
+        case .canWait: String(localized: "Nothing deferred for the briefing [Action Bar]")
         case .finished: String(localized: "Nothing finished in the last 24 hours")
         case .summary: String(localized: "No summary yet. [Action Bar]")
         }

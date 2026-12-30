@@ -45,4 +45,10 @@ class DirectionCountsTest {
         spinners().assertCountEquals(0)
         rule.onAllNodesWithText("working", substring = true).assertCountEquals(0)
     }
+
+    @Test fun deferredCountsShowNeutrallyWithoutJoiningNeedsYou() {
+        draw(Direction("a", counts = DirectionCounts(needsYou = 1, canWait = 2), running = false))
+        rule.onNodeWithText("1 need you").assertExists()
+        rule.onNodeWithText("2 deferred").assertExists()
+    }
 }

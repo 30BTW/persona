@@ -69,12 +69,20 @@ fun JDirectionStateLabel(state: DirectionTaskState, modifier: Modifier = Modifie
 @Composable
 fun JDirectionCounts(direction: Direction, modifier: Modifier = Modifier) {
     val needsYou = direction.counts.needsYou.takeIf { it > 0 }?.let { CoreText.of(CoreText.Key.DirectionCountNeedsYou, it).text() }
-    if (!direction.running && needsYou == null) return
+    val deferred = direction.counts.canWait.takeIf { it > 0 }?.let { CoreText.of(CoreText.Key.DirectionCountDeferred, it).text() }
+    if (!direction.running && needsYou == null && deferred == null) return
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xs)) {
         if (direction.running) JStatusDot(Status.Working, spinning = true, breathes = false)
         needsYou?.let {
             Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.status(Status.NeedsYou).text, maxLines = 1,
                 softWrap = false, overflow = TextOverflow.Ellipsis)
+        }
+        deferred?.let {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.xxs)) {
+                JIcon(PersonaIcons.time, null, size = Tokens.Size.markS, tint = PersonaTheme.palette.ink3, decorative = true)
+                Text(it, style = PersonaTheme.type.caption, color = PersonaTheme.palette.ink3, maxLines = 1,
+                    softWrap = false, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }

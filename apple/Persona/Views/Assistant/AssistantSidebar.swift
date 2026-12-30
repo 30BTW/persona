@@ -657,7 +657,8 @@ extension AssistantSidebar {
                 // What waits on you under a direction ("N need you", #4331); what runs is the mark after it (#6626).
                 if let conversationCounts {
                     if let counts {
-                        SidebarConversationAttention(counts: conversationCounts, label: counts)
+                        SidebarConversationAttention(counts: conversationCounts, label: counts,
+                                                     deferredTitles: (conversationNode ?? direction)?.deferredTasks.map(\.title) ?? [])
                     }
                     if leadWorking || s.state == .working { WorkingArc() }
                     if RowStateMark.dot(s.state) != nil { RowStateMark(state: s.state) }

@@ -41,6 +41,22 @@ class DirectionTreeParseTest {
         assertTrue(tree.conversations.isEmpty())
     }
 
+    @Test fun deferredCanWaitCountsAndTasksStayListedNotCounted() {
+        val tree = directionTreeOf(json("""{"directions": [
+            {"id": "lead", "name": "Product", "counts": {"working": 1, "needs_you": 0, "can_wait": 2},
+             "deferred_tasks": [{"id": "d1", "title": "Pick later"}, {"id": "d2", "title": "Review draft"}, {"id": "", "title": "ignored"}]},
+            {"id": "old", "name": "Old", "counts": {"needs_you": 1}}
+        ]}"""))!!
+        val lead = tree.direction("lead")!!
+        assertEquals(0, lead.counts.needsYou)
+        assertEquals(2, lead.counts.canWait)
+        assertEquals(listOf("d1", "d2"), lead.deferredTasks.map { it.id })
+        assertEquals(listOf("Pick later", "Review draft"), lead.deferredTasks.map { it.title })
+        val old = tree.direction("old")!!
+        assertEquals(0, old.counts.canWait)
+        assertTrue(old.deferredTasks.isEmpty())
+    }
+
     @Test fun aPlannedPieceReadsAsNotStartedAndItsCountIsKept() {
         // #5860: a leader's piece no Agent has ever worked on is "planned"; an older hub omits the count, which reads 0.
         val tree = directionTreeOf(json("""{"directions": [

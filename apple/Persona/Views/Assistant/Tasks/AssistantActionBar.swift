@@ -547,6 +547,7 @@ struct AssistantActionBar: View {
         case .needsYou: .dot(StatusPalette.needsYou.dot)
         case .running: .working
         case .verify: .dot(Theme.caution)
+        case .canWait: .clock
         case .finished: .dot(Theme.positive)
         case .summary: .dot(Theme.Hue.purple)
         }

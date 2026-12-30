@@ -10577,6 +10577,10 @@
       "value": "{count} need you"
     },
     {
+      "name": "directions_count_deferred",
+      "value": "{count} deferred"
+    },
+    {
       "name": "directions_count_active",
       "value": "{count} active"
     },

@@ -4,6 +4,8 @@ import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import {
   directionAttentionCount,
+  directionDeferredCount,
+  directionDeferredTitles,
   directionHasChildren,
   directionNodeForHome,
   directionTaskAgents,
@@ -84,6 +86,23 @@ test('the sidebar can resolve each home once and reads authoritative running, at
   assert.equal(directionHasChildren(undefined), false);
   assert.equal(filed.sessions[0].assistant, true);
   assert.equal(parseDirectionTreeResponse({ directions: [{ ...pinned, counts: { working: 2 } }] }).directions[0].running, true);
+});
+
+test('deferred can_wait counts and deferred_tasks stay listed-not-counted (U8) and decode from older hubs', () => {
+  const tree = parseDirectionTreeResponse({
+    directions: [
+      { id: 'lead', counts: { working: 1, needs_you: 0, can_wait: 2 }, running: true,
+        deferred_tasks: [{ id: 'd1', title: 'Pick later' }, { id: 'd2', title: 'Review the draft' }] },
+      { id: 'old', counts: { working: 0, needs_you: 1 }, running: false }
+    ]
+  });
+  const lead = directionNodeForHome(tree, 'pinned', 'lead');
+  assert.equal(directionAttentionCount(lead), 0, 'deferred decisions never count as needs_you');
+  assert.equal(directionDeferredCount(lead), 2);
+  assert.deepEqual(directionDeferredTitles(lead), ['Pick later', 'Review the draft']);
+  const old = directionNodeForHome(tree, 'pinned', 'old');
+  assert.equal(directionDeferredCount(old), 0, 'a hub without can_wait hides the deferred badge');
+  assert.deepEqual(old.deferred_tasks, []);
 });
 
 test('single-agent shortcut uses the visible Agent list and ignores transcript-only children', () => {

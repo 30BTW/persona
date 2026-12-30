@@ -152,6 +152,7 @@
     <string name="designsystem_core_direction_secretary">Secretary</string>
     <string name="designsystem_core_direction_untitled">Chat</string>
     <string name="designsystem_core_direction_count_needs_you">%1$d need you</string>
+    <string name="designsystem_core_direction_count_deferred">%1$d deferred</string>
     <string name="designsystem_core_inbox_action">Needs you</string>
     <string name="designsystem_core_inbox_fyi">FYI</string>
     <string name="designsystem_core_inbox_noise">Folded</string>

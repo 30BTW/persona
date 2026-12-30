@@ -6,11 +6,13 @@ import persona.core.contracts.AssistantSettingsChangedEvent
 import persona.core.contracts.Direction
 import persona.core.contracts.DirectionAgent
 import persona.core.contracts.DirectionCounts
+import persona.core.contracts.DirectionDeferredTask
 import persona.core.contracts.DirectionTask
 import persona.core.contracts.DirectionTaskState
 import persona.core.contracts.DirectionTree
 import persona.core.contracts.DirectionsEvent
 import persona.core.contracts.ExternalDirection
+import persona.core.contracts.generated.TodoCountsSections
 import persona.core.contracts.HeldAgentMessage
 import persona.core.contracts.Hello
 import persona.core.contracts.JsonCodec
@@ -1418,9 +1420,11 @@ private fun directionOf(data: JsonObject): Direction? {
     if (id.isEmpty() && !secretary) return null
     val counts = data.obj("counts")
     fun count(key: String) = counts?.number(key)?.toInt()?.coerceAtLeast(0) ?: 0
+    // can_wait is guarded by the generated to-do section counts type; decode through it so no wire key is copied here.
+    val sections = counts?.let { runCatching { JsonCodec.decodeFromJsonElement(TodoCountsSections.serializer(), it) }.getOrNull() }
     return Direction(id, data.string("name").trim(), secretary,
         DirectionCounts(count("working"), count("needs_you"), count("stuck"), count("review"), count("planned"),
-            userCheck = count("user_check")),
+            userCheck = count("user_check"), canWait = (sections?.canWait ?: 0).coerceAtLeast(0)),
         data.array("tasks").mapNotNull { task ->
             (task as? JsonObject)?.let { t ->
                 t.string("id").takeIf { it.isNotEmpty() }?.let { taskId ->
@@ -1433,7 +1437,13 @@ private fun directionOf(data: JsonObject): Direction? {
         running = (data["running"] as? JsonPrimitive)?.booleanOrNull ?: (count("working") > 0),
         external = if (!secretary && data.flag("external"))
             ExternalDirection(data.string("machine_id"), data.string("session_id")) else null,
-        sessions = data.array("sessions").mapNotNull { (it as? JsonObject)?.let(::directionAgentOf) })
+        sessions = data.array("sessions").mapNotNull { (it as? JsonObject)?.let(::directionAgentOf) },
+        deferredTasks = data.array("deferred_tasks").mapNotNull { (it as? JsonObject)?.let(::directionDeferredTaskOf) })
+}
+
+private fun directionDeferredTaskOf(data: JsonObject): DirectionDeferredTask? {
+    val id = data.string("id")
+    return id.takeIf { it.isNotEmpty() }?.let { DirectionDeferredTask(it, data.string("title")) }
 }
 
 private fun directionAgentOf(data: JsonObject): DirectionAgent? {

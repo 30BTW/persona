@@ -81,6 +81,12 @@ enum DirectionTreeRegularPresentation {
 nonisolated extension DirectionTree.Counts {
     /// "N need you" (`DirectionCountsText`, the sidebar's lead rows' words); nil while nothing waits on you.
     var label: String? { DirectionCountsText.label(needsYou: needsYou) }
+
+    /// "N deferred" for briefing-held decisions (U8 listed-not-counted); nil when none. Never part of `label`.
+    var deferredLabel: String? {
+        guard canWait > 0 else { return nil }
+        return String(localized: "sidebar.taskTree.deferred", defaultValue: "\(canWait) deferred")
+    }
 }
 
 /// What a direction has going in a To-dos or Agents section header, as its sidebar row shows it (#6626): the working

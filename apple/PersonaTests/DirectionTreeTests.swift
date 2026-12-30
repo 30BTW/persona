@@ -298,6 +298,21 @@ struct DirectionTreeTests {
         #expect(t.directions[2].tasks[0].displayTitle == "未命名待办")
     }
 
+    @Test func deferredCountsDecodeAndStayOutOfNeedsYou() throws {
+        let raw = #"{"directions":[{"id":"lead","name":"Lead","counts":{"needs_you":0,"can_wait":2},"deferred_tasks":[{"id":"d1","title":"Pick later"},{"id":"d2","title":"Review draft"}]},{"id":"old","counts":{"needs_you":1}}]}"#
+        let t = try JSON.decoder.decode(DirectionTree.self, from: Data(raw.utf8))
+        let lead = try #require(t.leader("lead"))
+        #expect(lead.counts.canWait == 2)
+        #expect(lead.counts.needsYou == 0)
+        #expect(lead.deferredTasks.map(\.id) == ["d1", "d2"])
+        #expect(lead.deferredTasks.map(\.title) == ["Pick later", "Review draft"])
+        #expect(SidebarConversationTaskPresentation.attentionTotal(lead.counts) == 0)
+        #expect(SidebarConversationTaskPresentation.attentionLabel(lead.counts)?.contains("2 项已暂缓") == true)
+        let old = try #require(t.leader("old"))
+        #expect(old.counts.canWait == 0)
+        #expect(old.deferredTasks.isEmpty)
+    }
+
     // MARK: The sidebar
 
     /// The sidebar lists the leaders alone (the main conversation's row stands for the secretary group), with the

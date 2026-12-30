@@ -1,5 +1,7 @@
 import {
   directionAttentionCount,
+  directionDeferredCount,
+  directionDeferredTitles,
   directionHasChildren,
   DirectionAgentLine,
   DirectionAgentNode,
@@ -81,8 +83,21 @@ export struct DirectionBranchStatus {
     return this.node?.counts.user_check || 0;
   }
 
+  @Computed get deferredCount(): number {
+    return this.node ? directionDeferredCount(this.node) : 0;
+  }
+
+  @Computed get deferredTitles(): string[] {
+    return this.node ? directionDeferredTitles(this.node) : [];
+  }
+
+  private deferredWords(): string {
+    const count = tr('directions_count_deferred').replace('{count}', String(this.deferredCount));
+    return this.deferredTitles.length > 0 ? count + ' · ' + this.deferredTitles.join(' · ') : count;
+  }
+
   build() {
-    if (this.running || this.node?.running || this.attention > 0 || this.verifyCount > 0) {
+    if (this.running || this.node?.running || this.attention > 0 || this.verifyCount > 0 || this.deferredCount > 0) {
       Row({ space: Tokens.spaceXs }) {
         if (this.running || this.node?.running) {
           Row() {
@@ -112,6 +127,16 @@ export struct DirectionBranchStatus {
           .accessibilityGroup(true)
           .accessibilityText(tr('session_brief_accept_count').replace('{count}', String(this.verifyCount)))
           .id('direction.branch.verify.' + (this.node?.id || 'main'))
+        }
+        if (this.deferredCount > 0) {
+          PersonaStatusPill({
+            tone: 'neutral',
+            label: String(this.deferredCount),
+            symbol: Symbols.waiting
+          })
+          .accessibilityGroup(true)
+          .accessibilityText(this.deferredWords())
+          .id('direction.branch.deferred.' + (this.node?.id || 'main'))
         }
       }
     }

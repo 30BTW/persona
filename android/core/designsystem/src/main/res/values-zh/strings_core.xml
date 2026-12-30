@@ -137,6 +137,7 @@
     <string name="designsystem_core_direction_secretary">书记官</string>
     <string name="designsystem_core_direction_untitled">对话</string>
     <string name="designsystem_core_direction_count_needs_you">待处理 %1$d</string>
+    <string name="designsystem_core_direction_count_deferred">已暂缓 %1$d</string>
     <string name="designsystem_core_inbox_action">需要你</string>
     <string name="designsystem_core_inbox_fyi">知悉即可</string>
     <string name="designsystem_core_inbox_noise">已折叠</string>

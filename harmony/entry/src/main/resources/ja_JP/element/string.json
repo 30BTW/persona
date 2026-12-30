@@ -10577,6 +10577,10 @@
       "value": "要対応 {count}"
     },
     {
+      "name": "directions_count_deferred",
+      "value": "保留 {count} 件"
+    },
+    {
       "name": "directions_count_active",
       "value": "進行中 {count}"
     },

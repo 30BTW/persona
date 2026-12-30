@@ -1472,7 +1472,7 @@ struct DockCapsule: ViewModifier {
 /// An entry's mark, before its title, as the web's (`TRAY_DOT`, #24551): a dot of the entry's color, In Progress the
 /// Working mark while something runs, To Decide the hand; faded while the entry is empty. Kept on the open entry too.
 struct ActionBarEntryMark: View {
-    enum Kind: Equatable { case dot(Color), working, hand }
+    enum Kind: Equatable { case dot(Color), working, clock, hand }
 
     var kind: Kind
     var quiet = false
@@ -1484,9 +1484,11 @@ struct ActionBarEntryMark: View {
                 StatusDot(state: .working, size: Theme.Size.dot)
             case .hand:
                 ThemedIcon(Theme.Icon.askFirst).foregroundStyle(AgentState.needsYou.tone.text)
+            case .clock where !quiet:
+                ThemedIcon(Theme.Icon.time).foregroundStyle(.secondary)
             case .dot(let color) where !quiet:
                 Circle().fill(color).scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
-            case .dot, .working:
+            case .dot, .working, .clock:
                 Circle().fill(.quaternary).scaledFrame(width: Theme.Size.dot, height: Theme.Size.dot)
             }
         }

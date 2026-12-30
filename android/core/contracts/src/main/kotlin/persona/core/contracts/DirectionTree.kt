@@ -57,6 +57,8 @@ data class Direction(
     val external: ExternalDirection? = null,
     /** Sessions filed in this home, outside its task hierarchy. */
     val sessions: List<DirectionAgent> = emptyList(),
+    /** Deferred owner decisions (Can wait) listed low-emphasis, never counted in needsYou (U8); absent from older hubs. */
+    val deferredTasks: List<DirectionDeferredTask> = emptyList(),
 ) {
     internal fun mapMachines(machine: (String) -> String): Direction =
         copy(external = external?.mapMachine(machine),
@@ -96,6 +98,14 @@ data class DirectionCounts(
     val planned: Int = 0,
     /** Tasks within [review] awaiting owner verification. */
     val userCheck: Int = 0,
+    /** Briefing-held owner decisions (Can wait) listed low-emphasis and never counted in [needsYou] (U8). */
+    val canWait: Int = 0,
+)
+
+/** A deferred owner decision listed in a direction's low-emphasis badge preview. */
+data class DirectionDeferredTask(
+    val id: String,
+    val title: String = "",
 )
 
 /** An open to-do of a direction, in the hub's order (needs you, to verify, stuck, working, not started; newest activity first). */

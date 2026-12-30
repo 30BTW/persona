@@ -79,7 +79,7 @@ struct AssistantActionBarTests {
     /// chat density, appearing whenever they hold active items or while their tray is open; Finished appears on the
     /// bar only while its tray is open, reachable from any open tray's header.
     @Test func finishedIsNotPersistentOnCollapsedBar() {
-        #expect(ActionTray.allCases == [.needsYou, .running, .verify, .finished, .summary])
+        #expect(ActionTray.allCases == [.needsYou, .running, .verify, .finished, .summary, .canWait])
         let empty = ActionTrayContent(split([]))
         #expect(empty.entries(open: nil) == [])
         #expect(empty.entries(open: .running) == [.running])
@@ -113,6 +113,18 @@ struct AssistantActionBarTests {
         #expect(AssistantActionBar.showsSummaryChips(composerTyping: false, hasOpenTray: false))
         #expect(!AssistantActionBar.showsSummaryChips(composerTyping: true, hasOpenTray: false))
         #expect(AssistantActionBar.showsSummaryChips(composerTyping: true, hasOpenTray: true))
+    }
+
+    @Test func deferredDecisionsHaveTheirOwnLowEmphasisEntryNotNeedsYou() {
+        let held = todo("held", ask: ["outcome": "decide", "verdict": "Pick later", "asked_at": iso(5), "for_briefing": true])
+        let result = split([held])
+        let content = ActionTrayContent(result)
+        #expect(result.needsYou.isEmpty)
+        #expect(content.canWait.count == 1)
+        #expect(content.count(.canWait) == 1)
+        #expect(content.count(.needsYou) == 0)
+        #expect(content.entries(open: nil) == [.canWait])
+        #expect(content.entries(open: .canWait) == [.canWait])
     }
 
     /// A task waiting for a decision or review is only in Needs You; once answered it is back in In Progress.
