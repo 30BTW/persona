@@ -489,7 +489,7 @@ func (n *Node) runtimeStartOn(ctx context.Context, h *runtimeConn, p runtimeStar
 		}
 	}
 	if piStart {
-		if err := n.claimVisitor(before, s.SessionID, sessionState{}); err != nil {
+		if err := n.state.claimVisitor(s.SessionID, before, "", "", "", "", time.Time{}); err != nil {
 			return nil, nil, err
 		}
 	}

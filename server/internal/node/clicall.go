@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/nodecmd/localrpc"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -126,7 +127,7 @@ func (n *Node) runtimeWorkerBoundToSession(h *runtimeConn, session string) bool 
 		if known && owner != h {
 			return false
 		}
-		if checkGuestToolsForKind(kind, tools) == nil {
+		if sessionassistant.CheckGuestToolsForKind(kind, tools) == nil {
 			return owner == h && n.runtimeSupportsGuest(h)
 		}
 		return true
@@ -812,7 +813,7 @@ func (n *Node) callCLISession(ctx context.Context, c net.Conn, req sockRequest, 
 	var res proto.ToolResult
 	isGuest, _, guestKind, guestTools, _ := n.guestSessionInfo(session, n.mcpCallerCwd(c, session))
 	paneGuest := !desktop && !isAsstCaller && req.SessionID == "" && req.Pane != "" && session == n.paneCaller(req.Pane)
-	if isGuest && ((!desktop && !isAsstCaller && !paneGuest) || checkGuestToolsForKind(guestKind, guestTools) != nil || !slices.Contains(guestTools, req.Name)) {
+	if isGuest && ((!desktop && !isAsstCaller && !paneGuest) || sessionassistant.CheckGuestToolsForKind(guestKind, guestTools) != nil || !slices.Contains(guestTools, req.Name)) {
 		return toolVisibilityDenied()
 	}
 	mcpSID := session

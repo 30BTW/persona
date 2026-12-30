@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	herdr "github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/secgate"
@@ -149,7 +150,7 @@ func (n *Node) backfillResume(agents []host.Agent) {
 		return
 	}
 	herdr.Backfill(resumeBuildDeps{n: n}, agents, h, cursor.EIsCursorSessionID, func(id, launcher, recordedCwd, paneCwd string) (string, string) {
-		return claude.DriftResumeInfo(n.claudeTranscript(id, true), n.home, launcher, recordedCwd, paneCwd, n.isAssistantSession(id), n.transcriptMeta, n.claudePinsOtherProfile, claudeProjectName, sameScopePath)
+		return claude.DriftResumeInfo(n.claudeTranscript(id, true), n.home, launcher, recordedCwd, paneCwd, n.isAssistantSession(id), n.transcriptMeta, n.claudePinsOtherProfile, nodeassistant.W122GuestClaudeProjectName, sameScopePath)
 	})
 }
 

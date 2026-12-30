@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -120,7 +121,7 @@ func (n *Node) spawnAssistantWith(id, cwd, launcher string, resume, spare bool, 
 	defer done()
 	agent := n.agentOf(launcher)
 	if isGuest, isRoom, guestKind, guestTools, _ := n.guestSessionInfo(id, cwd); isGuest {
-		if checkGuestToolsForKind(guestKind, guestTools) != nil {
+		if sessionassistant.CheckGuestToolsForKind(guestKind, guestTools) != nil {
 			if isRoom {
 				return nil, errRoomRecord
 			}
@@ -169,7 +170,7 @@ func (n *Node) claudeAssistantMCPFlags(id, cwd string, toolSet string, inbox boo
 		st, _ := n.state.get(id)
 		return nodekit.GuestMCPFlags(n.bin, nodekit.AssistantMCPEnv(id, n.dir), kind,
 			meetingGuestDefaultBuiltinTools, meetingGuestWebReadBuiltinTools, guestTools,
-			meetingWebReadAllowed(kind, st.GuestWebRead), kind == guestMeeting), false
+			sessionassistant.MeetingWebReadAllowed(kind, st.GuestWebRead), kind == guestMeeting), false
 	}
 	if n.isVisitorSession(id) {
 		return n.visitorMCPAndTools(id), false
@@ -290,7 +291,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 		n.logVisitorWithoutIsolation(id, launcher)
 	}
 	if isGuest {
-		if checkGuestToolsForKind(guestKind, guestTools) != nil {
+		if sessionassistant.CheckGuestToolsForKind(guestKind, guestTools) != nil {
 			if isRoom {
 				return nil, errRoomRecord // a meeting's room never runs with the assistant's tools
 			}
@@ -396,7 +397,7 @@ func (n *Node) spawnClaudeWithOS(goos, id, cwd, launcher string, resume, spare b
 		if settingsErr != nil {
 			return nil, settingsErr
 		}
-		args = append(args, guestSettingArgs()...)
+		args = append(args, sessionassistant.GuestSettingArgs()...)
 	} else if visitor { // none of the owner's Claude Code setup, CLAUDE.md, rules, or auto-memory
 		if settings, settingsErr = n.visitorSettingsFile(id, cwd, configPath, settings, hooks == ""); settingsErr != nil {
 			return nil, settingsErr

@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"testing"
@@ -16,7 +16,7 @@ func TestRelayGates(t *testing.T) {
 		{Command: "plain"},
 		{Command: "relayed-no-base", SocketEnv: "S", Relay: true},
 	}}
-	relayGates(&cfg)
+	RelayGates(&cfg)
 	if a := cfg.Gates[0].Auth; a == nil || a.Header != "" || a.Value != "" {
 		t.Errorf("relayed: %+v", a)
 	}

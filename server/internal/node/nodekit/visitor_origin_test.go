@@ -4,9 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"sync"
 	"testing"
-	"time"
 )
 
 func TestVisitorProcessesOf(t *testing.T) {
@@ -45,75 +43,6 @@ func TestVisitorProcessEndsWithItsProcess(t *testing.T) {
 		if pid, _ := VisitorProcessRunning(p); pid != 0 {
 			t.Errorf("%q runs as %d", p, pid)
 		}
-	}
-}
-
-// notes is a visitor's session's record and where the session runs, with NoteVisitorProcesses between them.
-type notes struct {
-	one, record sync.Mutex
-	kept, runs  string
-	asked       func() // before the note goes on with where the session runs
-	t           *testing.T
-}
-
-func (n *notes) note() {
-	NoteVisitorProcesses(&n.one, func() map[string]string {
-		n.record.Lock()
-		defer n.record.Unlock()
-		return map[string]string{"visitor": n.kept}
-	}, func(_ string, change func(*string) bool) bool {
-		n.record.Lock()
-		defer n.record.Unlock()
-		return change(&n.kept)
-	}, func(r *string) *string { return r }, func(string, string) string {
-		if !n.record.TryLock() {
-			n.t.Error("the runtimes are asked while the records are held")
-			return n.runs
-		}
-		runs, asked := n.runs, n.asked
-		n.asked = nil
-		n.record.Unlock()
-		if asked != nil {
-			asked()
-		}
-		return runs
-	})
-}
-
-func (n *notes) set(kept, runs string) {
-	n.record.Lock()
-	defer n.record.Unlock()
-	n.kept, n.runs = kept, runs
-}
-
-// Where a visitor's session runs is kept as last listed, however two notes, or a note and another change, meet.
-func TestVisitorProcessIsKeptAsLastListed(t *testing.T) {
-	n := &notes{kept: "1", runs: "2", t: t}
-	if n.note(); n.kept != "2" {
-		t.Errorf("kept as %q", n.kept)
-	}
-	for _, c := range []struct{ kept, runs, next string }{{"", "1", ""}, {"1", "", "1"}, {"1", "2", "3"}} { // listed again while a note is on its way
-		n.kept, n.runs = c.kept, c.runs
-		second := make(chan struct{})
-		n.asked = func() {
-			n.set(c.kept, c.next)
-			go func() { defer close(second); n.note() }()
-			select {
-			case <-second:
-				t.Error("two notes at a time")
-			case <-time.After(50 * time.Millisecond):
-			}
-		}
-		n.note()
-		<-second
-		if n.kept != c.next {
-			t.Errorf("%+v: kept as %q", c, n.kept)
-		}
-	}
-	n.kept, n.runs = "1", ""
-	n.asked = func() { n.set("4", "") }
-	if n.note(); n.kept != "4" {
-		t.Errorf("what was kept since the record was read is now %q", n.kept)
 	}
 }
 

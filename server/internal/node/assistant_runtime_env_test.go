@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -260,7 +261,7 @@ func TestRuntimeAssistantEnvironmentRelaySocketEnvProxy(t *testing.T) {
 		"RELAY_ACCOUNT": "7",
 	}
 	cfg := proto.AssistantLark{Gates: []proto.CommandGate{g}}
-	relayGates(&cfg)
+	larkgate.RelayGates(&cfg)
 	n.setPolicy(cfg, time.Now().Add(time.Hour))
 
 	hello := assistantRuntimeHello()
@@ -590,7 +591,7 @@ func TestRuntimeAssistantEnvironmentPersistentWorkerCloseAndResume(t *testing.T)
 		Rules:     []proto.LarkRule{{Method: "GET", Path: "/**", Action: "allow"}},
 	}
 	cfg := proto.AssistantLark{Gates: []proto.CommandGate{g1, gRelay}}
-	relayGates(&cfg)
+	larkgate.RelayGates(&cfg)
 	n.setPolicy(cfg, time.Now().Add(time.Hour))
 
 	const sid = "agy-persistent-1"

@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/localext"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -62,7 +63,7 @@ func (n *Node) checkExternalAssistant(ctx context.Context, id, launcher string, 
 	binding := execution.External
 	isGuest, _, _, _, _ := n.guestSessionInfo(id, "")
 	if spare || !execution.IsMain || binding == nil || binding.Scope != proto.ExternalMainChatScope ||
-		id == "" || binding.SessionID != id || isGuest || guestFrom(ctx) != nil {
+		id == "" || binding.SessionID != id || isGuest || nodekit.GuestToolsFrom(ctx) != nil {
 		return nodeassistant.ExternalRefusal(ctx, "adapter_scope_required")
 	}
 	if execution.Runtime != "" && execution.Runtime != "cli" {

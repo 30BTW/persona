@@ -394,3 +394,12 @@ func ResolveGuestSessionInfo(
 	}
 	return isGuest, isRoom, kind, tools, cwd
 }
+
+// GuestSettingArgs are what every guest's process runs with besides its tool flags, so that only its own CLAUDE.md
+// (the guest's, or a room's meeting CLAUDE.md) and what the node passes itself reach the model
+// (docs/assistant/assistant.md "Guest conversations", docs/assistant/meeting-minutes.md "Nothing of the owner's Claude
+// Code setup"): only the project's settings sources (never the user's: their CLAUDE.md, rules, auto memory, hooks,
+// output style, plugins and permissions), and the guest's own --settings (the node's guestSettingsFile), which carries
+// the launcher's environment and excludes every CLAUDE.md, AGENTS.md and .claude/rules of the directories above the
+// guest's (~/CLAUDE.md, ~/.claude/rules...), which the project source would load too.
+func GuestSettingArgs() []string { return []string{"--setting-sources", "project"} }

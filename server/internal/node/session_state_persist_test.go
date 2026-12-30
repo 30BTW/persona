@@ -231,7 +231,7 @@ func TestStatePersistenceSendsPendingRestrictions(t *testing.T) {
 		"switch":            {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, switched) }, both},
 		"switch without":    {func(s *stateFile) { s.put(id, row); s.adoptSwitch(id, row) }, pending},
 		"revoke":            {func(s *stateFile) { s.revokeGuest(id, guestMeeting) }, pending},
-		"delete":            {func(s *stateFile) { s.setProvisionalGuestRoom(id, "room"); s.delete(id) }, pending},
+		"delete":            {func(s *stateFile) { s.reserveGuestRoom(id, "room"); s.delete(id) }, pending},
 	} {
 		t.Run(name, func(t *testing.T) {
 			wire, n := new(stateRPCBuffer), &Node{state: newState()}

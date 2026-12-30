@@ -1110,7 +1110,7 @@ func TestGuestRuntimeGuardsRound7Regressions(t *testing.T) {
 		if err := n.guardAgentDirectory(context.Background(), roomUpper); err == nil {
 			t.Errorf("guardAgentDirectory(%q) = nil, want refusal", roomUpper)
 		}
-		upperTranscript := filepath.Join(home, ".claude", "projects", claudeProjectName(roomUpper), "11111111-1111-1111-1111-111111111111.jsonl")
+		upperTranscript := filepath.Join(home, ".claude", "projects", nodeassistant.W122GuestClaudeProjectName(roomUpper), "11111111-1111-1111-1111-111111111111.jsonl")
 		if !n.isMeetingRoomTranscriptPathIn(upperTranscript, nil) || !n.isGuestTranscriptPathIn(upperTranscript, nil) {
 			t.Errorf("uppercase meeting room transcript %q not detected as guest/room", upperTranscript)
 		}
@@ -1217,7 +1217,7 @@ func TestGuestRuntimeGuardsRound7Regressions(t *testing.T) {
 	// P3-1: partial state with Guest tools but missing GuestKind/Cwd still recovers isRoom from transcript path.
 	const partialRoomID = "44444444-4444-4444-4444-444444444444"
 	partialRoomDir := filepath.Join(home, ".persona", "guest-meeting", "55555555-5555-5555-5555-555555555555")
-	projDir := filepath.Join(home, ".claude", "projects", claudeProjectName(partialRoomDir))
+	projDir := filepath.Join(home, ".claude", "projects", nodeassistant.W122GuestClaudeProjectName(partialRoomDir))
 	if err := os.MkdirAll(projDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -1772,7 +1772,7 @@ func TestGuestRuntimeGuardsRound11Regressions(t *testing.T) {
 		}
 	})
 
-	// P1-3: fresh attestSessionOrigin/attestSessionGuest honor originEpoch & abort flags, and setProvisionalGuestRoom
+	// P1-3: fresh attestSessionOrigin/attestSessionGuest honor originEpoch & abort flags, and reserveGuestRoom
 	// ignores revokedGuests.
 	t.Run("P1-3 fresh attestation epoch/abort fences and revoked provisional room guard", func(t *testing.T) {
 		n, _ := runtimeNode(t)
@@ -1783,12 +1783,12 @@ func TestGuestRuntimeGuardsRound11Regressions(t *testing.T) {
 		h.pid = os.Getppid()
 		attachTestConns(n, h)
 
-		// setProvisionalGuestRoom must refuse writing a provisional room for a revoked guest.
+		// reserveGuestRoom must refuse writing a provisional room for a revoked guest.
 		const revRoom = "agy-r11-rev-room"
 		n.state.revokeGuest(revRoom, guestMeeting)
-		n.state.setProvisionalGuestRoom(revRoom, "room-uuid-1")
+		n.state.reserveGuestRoom(revRoom, "room-uuid-1")
 		if got := n.state.provisionalGuestRoom(revRoom); got != "" {
-			t.Fatalf("setProvisionalGuestRoom stored %q for revoked guest", got)
+			t.Fatalf("reserveGuestRoom stored %q for revoked guest", got)
 		}
 
 		// Fresh bindAttestedAssistantWorkerChecked must fail when originEpoch was bumped (checkEpoch=true).
@@ -2267,6 +2267,12 @@ func TestGuestRuntimeGuardsRound13Regressions(t *testing.T) {
 		// after passing bindAttestedAssistantWorkerChecked, directly exercising runtimehost.go's !requireFresh guard.
 		persistFired := false
 		n.state.persist = func(id string, v sessionState) {
+			// The registry and connection locks are released before the synchronous save callback.
+			if !n.runtimes.mu.TryLock() {
+				t.Errorf("persist callback entered while the registry lock was held for %s", id)
+			} else {
+				n.runtimes.mu.Unlock()
+			}
 			if id == guestID && !persistFired {
 				persistFired = true
 				n.runtimes.mu.Lock()
@@ -3112,9 +3118,9 @@ func TestGuestRuntimeGuardsRound17Regressions(t *testing.T) {
 
 func TestGuestRuntimeGuardsRound18Regressions(t *testing.T) {
 	// P1-1: pre-load revokeGuest(id, "") with fallback kind "revoked" must NOT clobber "meeting"
-	// when state.load later merges the persisted meeting room record, and roomStateIn must still
+	// when state.load later merges the persisted meeting room record, and roomFor must still
 	// recognize already-persisted "revoked" tombstones in a meeting room directory.
-	t.Run("p1_1_revoked_sentinel_upgrades_to_meeting_on_merge_and_roomState", func(t *testing.T) {
+	t.Run("p1_1_revoked_sentinel_upgrades_to_meeting_on_merge_and_roomFor", func(t *testing.T) {
 		n, _ := runtimeNode(t)
 		const guestID = "agy-r18-preload-revoke"
 		const roomUUID = "77777777-8888-9999-aaaa-bbbbbbbbbbbb"
@@ -3141,9 +3147,9 @@ func TestGuestRuntimeGuardsRound18Regressions(t *testing.T) {
 		if !isGuestR || !isRoomR || kindR != guestMeeting || len(toolsR) != 0 {
 			t.Fatalf("guestSessionInfo(roomUUID) = (guest=%v, room=%v, kind=%q, tools=%v), want (true, true, %q, nil)", isGuestR, isRoomR, kindR, toolsR, guestMeeting)
 		}
-		// Defense-in-depth: roomStateIn recognizes a persisted tombstone whose GuestKind was "revoked".
-		if !n.roomStateIn(sessionState{GuestKind: "revoked", Cwd: roomDir}, nil) {
-			t.Fatal("roomState(GuestKind=\"revoked\", Cwd=roomDir) = false, want true")
+		// Defense-in-depth: roomFor recognizes a persisted tombstone whose GuestKind was "revoked".
+		if !n.roomFor("revoked", roomDir, nil) {
+			t.Fatal("roomFor(\"revoked\", cwd) = false, want true")
 		}
 	})
 

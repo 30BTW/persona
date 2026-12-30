@@ -65,18 +65,6 @@ func (n *Node) larkCheck(ctx context.Context, session, cwd, command string, ix p
 	return out.decision, out.reason, err
 }
 
-// enforceLarkOutboundPreviewReviewFloor requires full-card review for outward lark-cli cards that
-// produce no usable preview (multi-call, dynamic, inline preview off) or a truncated/empty body.
-func enforceLarkOutboundPreviewReviewFloor(ix *proto.Interaction) {
-	if ix == nil || !ix.OutwardWrite {
-		return
-	}
-	ix.EnforceMessagePreviewReviewFloor()
-	if p := ix.MessagePreview; p == nil || p.Truncated || strings.TrimSpace(p.Body) == "" {
-		ix.RequiresReview = true
-	}
-}
-
 func (n *Node) larkCheckOutcome(ctx context.Context, session, cwd, command string, ix proto.Interaction) (larkCheckOutcome, error) {
 	return n.larkCheckOutcomeWithMode(ctx, session, cwd, command, ix, "")
 }
@@ -393,7 +381,7 @@ func (n *Node) larkCheckOutcomeCore(ctx context.Context, session, cwd, command s
 			ix.WriteOperation = knownGateWrite || slices.ContainsFunc(v.Calls, larkgate.LarkKnownWrite)
 			ix.OutwardWrite = larkgate.WholeCommandOutwardWrite(cfg.Gates, v, write, title)
 			ix.MessagePreview = n.larkMessagePreviewForVerdict(ctx, cfg, v)
-			enforceLarkOutboundPreviewReviewFloor(&ix)
+			larkgate.EnforceOutboundPreviewReviewFloor(&ix)
 			larkgate.DescribeLarkDownloadApproval(&ix, cfg.Gates, v, command, write, i18n.From(ctx))
 			if familyScope && !confirmWrites {
 				ix.FamilyKeys = larkgate.LarkFamilyKeys(v.Calls, staticBound)
@@ -501,7 +489,7 @@ func (n *Node) larkCheckOutcomeCore(ctx context.Context, session, cwd, command s
 		ix.FamilyKeys = larkgate.LarkFamilyKeys(ask, staticBound)
 	}
 	ix.OutwardWrite = slices.ContainsFunc(ask, func(c larkCall) bool { return larkgate.LarkCallOutwardWrite(cfg.Gates, c) })
-	enforceLarkOutboundPreviewReviewFloor(&ix)
+	larkgate.EnforceOutboundPreviewReviewFloor(&ix)
 	larkgate.DescribeLarkDownloadApproval(&ix, cfg.Gates, v, command, false, lang)
 	out, err := n.confirmLark(ctx, session, ix, remember, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, ix.ToolName)
 	if out.decision == "allow" {
@@ -545,7 +533,7 @@ func (n *Node) confirmCustomRule(ctx context.Context, snapshot execpolicy.Snapsh
 	ix.WriteOperation = knownGateWrite || slices.ContainsFunc(v.Calls, larkgate.LarkKnownWrite)
 	ix.OutwardWrite = larkgate.WholeCommandOutwardWrite(cfg.Gates, v, write, title)
 	ix.MessagePreview = n.larkMessagePreviewForVerdict(ctx, cfg, v)
-	enforceLarkOutboundPreviewReviewFloor(&ix)
+	larkgate.EnforceOutboundPreviewReviewFloor(&ix)
 	out, err := n.confirmLark(ctx, session, ix, nil, confirmWrites, cfg.OutboundVoiceGate == proto.OutboundVoiceGateModeStrict, title)
 	if err != nil || out.decision != "allow" {
 		return out, err
@@ -769,7 +757,7 @@ func (n *Node) pullPolicyWithAge(ctx context.Context, maxAge time.Duration) exec
 			if err := peer.Call(callCtx, "assistant.lark", struct{}{}, &cfg); err != nil {
 				return proto.AssistantLark{}, err
 			}
-			relayGates(&cfg)
+			larkgate.RelayGates(&cfg)
 			return cfg, nil
 		},
 		n.observeAssistantLarkTransport,
@@ -810,16 +798,4 @@ func (n *Node) gatePolicy(ctx context.Context, command string) execpolicy.Snapsh
 		return snapshot
 	}
 	return n.pullPolicy(ctx)
-}
-
-// relayGates makes each relayed gate (proto.CommandGate.Relay, #12904) one the gate proxy stands in for: an Auth of
-// its own (no header: the manager puts the credentials on the call), so that everything that holds a gate with Auth to
-// the proxy (larkgate.go, larkgate_env.go, gateproxy.go) holds this one too. Its socket and token stay out of the
-// assistant's process (larkgate_env.go).
-func relayGates(cfg *proto.AssistantLark) {
-	for i := range cfg.Gates {
-		if g := &cfg.Gates[i]; g.Relay && g.BaseEnv != "" && g.Auth == nil {
-			g.Auth = &proto.GateAuth{}
-		}
-	}
 }

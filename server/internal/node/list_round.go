@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -111,7 +112,7 @@ func (p *listRound) ownPersona(n *Node) ownPersona {
 	}
 	if p.persona == nil {
 		homeReal := n.listHomeAlias.resolve(n.home, time.Now(), realHome)
-		o := ownPersonaWithHome(n.home, homeReal, p.files(), guestPathCaseFold(), n.dir, identity.DataDir(n.home))
+		o := ownPersonaWithHome(n.home, homeReal, p.files(), nodeassistant.W122GuestPathFold(), n.dir, identity.DataDir(n.home))
 		p.persona = &o
 	}
 	return *p.persona

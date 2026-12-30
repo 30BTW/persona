@@ -312,21 +312,6 @@ func TestASymlinkedSettingsFileStaysASymlink(t *testing.T) {
 	}
 }
 
-func TestIsGlobalHookCommand(t *testing.T) {
-	for cmd, want := range map[string]bool{
-		"/p/personad hook --persona-global":        true,
-		"'/my dir/personad' hook --persona-global": true,
-		"/p/personad hook":                         false, // Persona's own plugin hook, which may block
-		"other-tool hook --global":                 false,
-		"other-tool --persona-global":              false,
-		"":                                         false,
-	} {
-		if got := isGlobalHookCommand(cmd); got != want {
-			t.Errorf("isGlobalHookCommand(%q) = %v", cmd, got)
-		}
-	}
-}
-
 func jsonString(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)

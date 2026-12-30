@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -61,10 +62,10 @@ func TestRuntimePolicyRotatesMatchesSharedCases(t *testing.T) {
 		if running != c.RunningText || sending != c.SendingText {
 			t.Fatalf("%s: the node joins %q and %q, the shared case says %q and %q", c.Name, running, sending, c.RunningText, c.SendingText)
 		}
-		if got := runtimePolicyRotates(true, true, sending, running); got != c.Rotates {
+		if got := runtimeextras.PolicyRotates(true, true, sending, running); got != c.Rotates {
 			t.Fatalf("%s: rotates %v, want %v", c.Name, got, c.Rotates)
 		}
-		if runtimePolicyRotates(false, true, sending, running) || runtimePolicyRotates(true, false, sending, running) {
+		if runtimeextras.PolicyRotates(false, true, sending, running) || runtimeextras.PolicyRotates(true, false, sending, running) {
 			t.Fatalf("%s: rotated without a rotating runtime or without a policy on this input", c.Name)
 		}
 	}

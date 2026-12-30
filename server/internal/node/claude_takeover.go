@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usagequota"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -61,7 +62,7 @@ func claudeTranscriptProfile(path string) string { return claude.TranscriptProfi
 
 // Claude looks up --resume in the project directory of the original working directory. A later shell cd is not enough.
 func claudeTranscriptCwd(path string, dirs ...string) string {
-	return claude.TranscriptCwd(path, dirs, claudeProjectName)
+	return claude.TranscriptCwd(path, dirs, nodeassistant.W122GuestClaudeProjectName)
 }
 
 func (n *Node) claudeTakeoverSource(id string) (claudeTakeoverSource, error) {

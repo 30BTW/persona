@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -401,7 +402,7 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 	t.Cleanup(func() { n.stopAssistant(room) })
 	started := startedArgs(t, "[--session-id] ["+room+"]") // the room's own start, before anything else runs
 	st, _ := n.state.get(room)
-	transcript := filepath.Join(n.assistantConfigPath(st.ConfigDir), "projects", claudeProjectName(cwd), room+".jsonl")
+	transcript := filepath.Join(n.assistantConfigPath(st.ConfigDir), "projects", nodeassistant.W122GuestClaudeProjectName(cwd), room+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -436,7 +437,7 @@ func TestCompactingAStoppedRoomKeepsItsRestrictions(t *testing.T) {
 	_, _, kind, granted, _ := n.guestSessionInfo(room, cwd)
 	roomFlags := nodekit.GuestMCPFlags(n.bin, nodekit.AssistantMCPEnv(room, n.dir), kind,
 		meetingGuestDefaultBuiltinTools, meetingGuestWebReadBuiltinTools, granted,
-		meetingWebReadAllowed(kind, st.GuestWebRead), kind == guestMeeting)
+		sessionassistant.MeetingWebReadAllowed(kind, st.GuestWebRead), kind == guestMeeting)
 	for _, flag := range []string{"--tools", "--allowedTools"} {
 		want := flagAfter(t, roomFlags, flag)
 		if got := argsLineFlag(t, line, flag); got != want {

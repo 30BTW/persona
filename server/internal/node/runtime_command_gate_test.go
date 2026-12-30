@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/larkgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -1276,7 +1277,7 @@ func TestRuntimeAssistantLarkEditRewritesViaGateProxy(t *testing.T) {
 		g.Relay = true
 		g.Env = map[string]string{"RELAY_SOCKET": "/run/fake.sock"}
 		cfg := proto.AssistantLark{Gates: []proto.CommandGate{g}}
-		relayGates(&cfg)
+		larkgate.RelayGates(&cfg)
 		n.setPolicy(cfg, time.Now().Add(time.Hour))
 
 		hello := assistantRuntimeHello()

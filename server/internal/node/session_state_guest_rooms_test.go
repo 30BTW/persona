@@ -3,9 +3,14 @@
 package node
 
 import (
+	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
 // hasGuestRoomID answers from an index of Sessions by GuestRoomID (#31687): every write path keeps it right, a lookup
@@ -114,5 +119,155 @@ func BenchmarkHasGuestRoomIDMiss(b *testing.B) {
 		if _, ok := s.hasGuestRoomID(fmt.Sprintf("agy-%d", i%4400)); ok {
 			b.Fatal("a session id was taken for a room")
 		}
+	}
+}
+
+// visitorProcessBarrier runs noteVisitorProcesses with a first run that blocks until released and a second round
+// started while the first is inside runsIn, so the caller can assert serialization and the second round's final value.
+func visitorProcessBarrier(t *testing.T, s *stateFile, firstReturn, next string, mutate func()) string {
+	t.Helper()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	firstDone := make(chan struct{})
+	secondDone := make(chan struct{})
+	var calls atomic.Int32
+	var runsIn func(id, kept string) string
+	runsIn = func(id, kept string) string {
+		if calls.Add(1) == 1 {
+			close(entered)
+			// The runtime is asked outside the record lock: both must be free in this callback.
+			if !s.persistMu.TryLock() {
+				t.Error("persistMu held while runsIn ran")
+			} else {
+				s.persistMu.Unlock()
+			}
+			if !s.mu.TryLock() {
+				t.Error("record mu held while runsIn ran")
+			} else {
+				s.mu.Unlock()
+			}
+			if mutate != nil {
+				mutate()
+			}
+			go func() {
+				defer close(secondDone)
+				s.noteVisitorProcesses(runsIn)
+			}()
+			select {
+			case <-secondDone:
+				t.Error("second round entered while the first was in runsIn")
+			case <-time.After(100 * time.Millisecond):
+			}
+			<-release
+			return firstReturn
+		}
+		if kept != firstReturn {
+			t.Errorf("the second round starts from %q, want the first round's %q", kept, firstReturn)
+		}
+		return next
+	}
+	go func() {
+		defer close(firstDone)
+		s.noteVisitorProcesses(runsIn)
+	}()
+	<-entered
+	close(release)
+	<-firstDone
+	<-secondDone
+	st, _ := s.get("visitor")
+	return st.VisitorProcess
+}
+
+// The latest listing wins across two interleaved rounds.
+func TestVisitorProcessRefreshInterleave(t *testing.T) {
+	for _, c := range []struct{ name, kept, first, next string }{
+		{"empty", "", "1", ""},
+		{"first-empty", "1", "", "1"},
+		{"numbered", "1", "2", "3"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newState()
+			s.put("visitor", sessionState{Visitor: true, VisitorProcess: c.kept})
+			got := visitorProcessBarrier(t, s, c.first, c.next, func() {
+				s.update("visitor", func(st *sessionState) bool { st.VisitorProcess = c.kept; return true })
+			})
+			if got != c.next {
+				t.Fatalf("final=%q, want the second round's value %q", got, c.next)
+			}
+		})
+	}
+}
+
+// A single round that lists empty while another writer stores 4 must keep 4; removing the in-lock comparison fails it.
+func TestVisitorProcessEmptyListingKeepsConcurrentValue(t *testing.T) {
+	s := newState()
+	s.put("visitor", sessionState{Visitor: true, VisitorProcess: "1"})
+	s.noteVisitorProcesses(func(id, _ string) string {
+		s.update(id, func(st *sessionState) bool { st.VisitorProcess = "4"; return true })
+		return ""
+	})
+	if st, _ := s.get("visitor"); st.VisitorProcess != "4" {
+		t.Fatalf("empty listing overwrote the concurrent value with %q, want 4", st.VisitorProcess)
+	}
+}
+
+// Claiming the same id from concurrent starts succeeds once under the record lock, and a revoked id cannot be claimed.
+func TestVisitorClaimRecheckUnderLock(t *testing.T) {
+	const id = "visitor-claim"
+	s := newState()
+	before := map[string]bool{}
+	const n = 8
+	s.persistMu.Lock() // every claim is under way before the first may write
+	var wg sync.WaitGroup
+	var won atomic.Int32
+	for range n {
+		wg.Go(func() {
+			if err := s.claimVisitor(id, before, "pi-web", "/tmp", "", "", time.Time{}); err == nil {
+				won.Add(1)
+			}
+		})
+	}
+	time.Sleep(50 * time.Millisecond) // sleep-ok: a claim that checks before waiting for the lock has checked by now
+	s.persistMu.Unlock()
+	wg.Wait()
+	if got := won.Load(); got != 1 {
+		t.Fatalf("claims won=%d, want exactly 1", got)
+	}
+
+	revoked := newState()
+	revoked.revokeGuest(id, guestVisitor)
+	if err := revoked.claimVisitor(id, map[string]bool{}, "", "", "", "", time.Time{}); !errors.Is(err, nodekit.ErrVisitorMismatch) {
+		t.Fatalf("revoked claim err=%v, want ErrVisitorMismatch", err)
+	}
+	if _, ok := revoked.get(id); ok {
+		t.Fatal("revoked visitor id was resurrected by claim")
+	}
+}
+
+// A conflict on the first resolved id must accumulate across the second resolution and reject the start even though
+// the second id alone would be unconflicted; both writes still run.
+func TestVisitorMarkConflictAccumulatesAcrossResolve(t *testing.T) {
+	s := newState()
+	const existing = "existing"
+	s.put(existing, sessionState{Launcher: "claude", Visitor: false})
+	var calls atomic.Int32
+	resolve := func(id string) string {
+		if calls.Add(1) == 1 {
+			return existing
+		}
+		return "new-id"
+	}
+	conflict := s.noteVisitorStart("asked", "/tmp", "codex", map[string]bool{existing: true}, resolve)
+	if !conflict {
+		t.Fatal("want accumulated conflict from the first write")
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("resolve called %d times, want both writes", calls.Load())
+	}
+	if _, ok := s.get("new-id"); !ok {
+		t.Fatal("the second resolved id was not written")
+	}
+	if st, _ := s.get(existing); st.Visitor {
+		t.Fatal("the conflicted existing row was marked visitor")
 	}
 }

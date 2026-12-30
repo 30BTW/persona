@@ -152,7 +152,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		}
 		st, _ := n.state.get(id)
 		isGuest, isRoom, guestKind, guestTools, infoCwd := n.guestSessionInfo(id, st.Cwd)
-		if isGuest && checkGuestToolsForKind(guestKind, guestTools) != nil {
+		if isGuest && assistant.CheckGuestToolsForKind(guestKind, guestTools) != nil {
 			if isRoom {
 				return errRoomRecord
 			}

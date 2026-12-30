@@ -1,4 +1,4 @@
-package node
+package larkgate
 
 import (
 	"testing"
@@ -39,7 +39,7 @@ func TestLarkOutboundPreviewReviewFloor(t *testing.T) {
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			ix := tc.ix
-			enforceLarkOutboundPreviewReviewFloor(&ix)
+			EnforceOutboundPreviewReviewFloor(&ix)
 			if ix.RequiresReview != tc.want {
 				t.Fatalf("RequiresReview = %v, want %v", ix.RequiresReview, tc.want)
 			}

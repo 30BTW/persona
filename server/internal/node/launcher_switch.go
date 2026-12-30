@@ -418,7 +418,7 @@ func (n *Node) switchTerminalSession(ctx context.Context, id string, engine bool
 }
 
 // switchCwd is the directory session id's conversation belongs to, which `claude --resume` must run in: Claude Code
-// finds a conversation by the project folder named after the directory it started in (claudeProjectName). The first of
+// finds a conversation by the project folder named after the directory it started in (nodeassistant.W122GuestClaudeProjectName). The first of
 // the record's directory, the agent's, and the one its transcript names whose name (or its real path's) is the
 // transcript's project folder; "" when none is. With no transcript yet (it starts under its id), the record's or the
 // agent's.

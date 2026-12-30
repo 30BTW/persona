@@ -3,7 +3,6 @@ package node
 import (
 	"encoding/json"
 	"os"
-	"strings"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
@@ -58,17 +57,6 @@ var globalHookEvents = []struct{ Event, Matcher string }{
 	{"PostToolUse", "ExitPlanMode"},
 }
 
-// globalHookCommand is the command of every entry: the node's own binary in report-only mode.
-func globalHookCommand(bin string) string {
-	return shellQuote(bin) + " hook " + nodeclient.GlobalHookFlag
-}
-
-// isGlobalHookCommand says whether a hook command is one of Persona's report-only entries.
-func isGlobalHookCommand(cmd string) bool {
-	f := strings.Fields(cmd)
-	return len(f) >= 3 && f[len(f)-2] == "hook" && f[len(f)-1] == nodeclient.GlobalHookFlag
-}
-
 // applyGlobalHooks makes the machine's user Claude config directories match the hub's word: on installs the entries,
 // off removes the ones Persona put there (and does nothing, not even a write, when there are none).
 func (n *Node) applyGlobalHooks(on bool) {
@@ -98,7 +86,7 @@ func (n *Node) applyGlobalHooks(on bool) {
 		var changed bool
 		var err error
 		if on {
-			changed, err = installGlobalHooks(path, globalHookCommand(n.bin))
+			changed, err = installGlobalHooks(path, shellQuote(n.bin)+" hook "+nodeclient.GlobalHookFlag)
 		} else {
 			changed, err = uninstallGlobalHooks(path)
 		}
@@ -233,7 +221,7 @@ func stripGroup(g json.RawMessage) (kept json.RawMessage, mine int, ok bool) {
 		var e struct {
 			Command string `json:"command"`
 		}
-		if json.Unmarshal(h, &e) == nil && isGlobalHookCommand(e.Command) {
+		if json.Unmarshal(h, &e) == nil && nodeclient.IsGlobalHookCommand(e.Command) {
 			mine++
 			continue
 		}

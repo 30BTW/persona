@@ -170,7 +170,7 @@ func TestListPassSharesGuestPathsAcrossSessionChecks(t *testing.T) {
 	}
 	pass := newPass()
 	for _, cwd := range []string{roomCwd, nestedCwd, roomCwd} {
-		if !n.roomStateIn(sessionState{Cwd: cwd}, pass) {
+		if !n.roomFor("", cwd, pass) {
 			t.Fatalf("%q was not recognized as a room", cwd)
 		}
 		guest, room, _, _, _ := n.guestSessionInfoLookup("", cwd, false, pass)
@@ -189,7 +189,7 @@ func TestListPassSharesGuestPathsAcrossSessionChecks(t *testing.T) {
 	if err := os.Symlink(t.TempDir(), rootLink); err != nil {
 		t.Fatal(err)
 	}
-	if n.roomStateIn(sessionState{Cwd: roomCwd}, newPass()) || calls[rootLink] != 2 {
+	if n.roomFor("", roomCwd, newPass()) || calls[rootLink] != 2 {
 		t.Fatalf("new pass did not follow the retargeted room root, resolutions: %d", calls[rootLink])
 	}
 }

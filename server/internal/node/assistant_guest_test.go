@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -321,7 +322,7 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 	room := "7d4a3c1e-1111-4222-8333-444455556666"
 	tools := []string{"meeting_lines", "meeting_earlier"}
 	webOn := true
-	ctx := withNewID(withGuestSpec(context.Background(), tools, guestMeeting, &webOn), room)
+	ctx := withNewID(nodekit.WithGuestSpec(context.Background(), tools, guestMeeting, &webOn), room)
 	id, err := n.assistantSend(ctx, "", cwd, "claude", "the meeting's header", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -356,7 +357,7 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 	// When web_read is false or omitted, meeting rooms get WebSearch only (never WebFetch).
 	roomNoWeb := "7d4a3c1e-1111-4222-8333-444455557777"
 	webOff := false
-	ctxNoWeb := withNewID(withGuestSpec(context.Background(), tools, guestMeeting, &webOff), roomNoWeb)
+	ctxNoWeb := withNewID(nodekit.WithGuestSpec(context.Background(), tools, guestMeeting, &webOff), roomNoWeb)
 	idNoWeb, err := n.assistantSend(ctxNoWeb, "", cwd, "claude", "the meeting's header", nil, "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -382,11 +383,11 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 	}
 	// Ordinary extension guests never receive web built-ins even if web_read=true is passed.
 	flags := nodekit.GuestMCPFlags(n.bin, nodekit.AssistantMCPEnv("ext-guest", n.dir), "",
-		meetingGuestDefaultBuiltinTools, meetingGuestWebReadBuiltinTools, tools, meetingWebReadAllowed("", &webOn), false)
+		meetingGuestDefaultBuiltinTools, meetingGuestWebReadBuiltinTools, tools, sessionassistant.MeetingWebReadAllowed("", &webOn), false)
 	if slices.Contains(flags, "WebSearch") || slices.Contains(flags, "WebSearch,WebFetch") {
 		t.Fatalf("ordinary guest received web built-ins: %v", flags)
 	}
-	// RPC assistant.send accepts up to maxMeetingGuestTools (24) for meeting rooms, while ordinary guests stay capped at 8.
+	// RPC assistant.send accepts up to the meeting guest tool cap (24) for meeting rooms, while ordinary guests stay capped at 8.
 	twelveTools := []string{
 		"meeting_lines", "meeting_earlier", "meeting_photo_note", "meeting_topics_set", "meeting_highlights_set",
 		"meeting_artifacts", "meeting_read_doc", "kb_search", "kb_list", "kb_get",
@@ -411,7 +412,7 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 		t.Fatal("ordinary guest with 12 tools must be refused")
 	}
 	assertGuestSettings(t, line, "assistant-room-"+room+".json", cwd)
-	if guestSettingArgs()[0] != "--setting-sources" {
+	if sessionassistant.GuestSettingArgs()[0] != "--setting-sources" {
 		t.Fatal("args changed")
 	}
 }
@@ -575,7 +576,7 @@ func TestGuestDeleteRemovesOnlyARoom(t *testing.T) {
 	}
 	room, other := "7d4a3c1e-1111-4222-8333-444455556666", "8e5b4d2f-2222-4333-8444-555566667777"
 	projects := filepath.Join(home, ".claude", "projects")
-	roomProject := filepath.Join(projects, claudeProjectName(dir))
+	roomProject := filepath.Join(projects, nodeassistant.W122GuestClaudeProjectName(dir))
 	otherProject := filepath.Join(projects, "-home-me-code")
 	for _, p := range []string{filepath.Join(roomProject, room+".jsonl"), filepath.Join(roomProject, room, "tool-results", "x.txt"), filepath.Join(otherProject, other+".jsonl")} {
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -842,7 +843,7 @@ func TestNewSessionIDFirstMessageID(t *testing.T) {
 }
 
 // Regression test for local Claude Code enforcement gates with a 12-tool meeting room (above the 8-tool ordinary
-// guest limit, within maxMeetingGuestTools=24): local spawn (spawnAssistantWith / spawnClaudeWith), MCP list & call
+// guest limit, within the meeting guest tool cap of 24): local spawn (spawnAssistantWith / spawnClaudeWith), MCP list & call
 // hooks (hooks.go), mode/effort updates (modes.go), and cold compaction (assistant_compact.go) must honor the meeting
 // room kind while continuing to fail closed for ordinary guests carrying >8 tools.
 func TestMeetingRoomTwelveToolsLocalGates(t *testing.T) {
@@ -861,8 +862,8 @@ func TestMeetingRoomTwelveToolsLocalGates(t *testing.T) {
 	}
 	prep := out.(map[string]any)
 	cwd, _ := prep["cwd"].(string)
-	if prep["max_tools"] != maxMeetingGuestTools || prep["web_read"] != true {
-		t.Fatalf("prepare = %v, want max_tools=%d web_read=true", prep, maxMeetingGuestTools)
+	if prep["max_tools"] != sessionassistant.GuestMaxMeetingTools || prep["web_read"] != true {
+		t.Fatalf("prepare = %v, want max_tools=%d web_read=true", prep, sessionassistant.GuestMaxMeetingTools)
 	}
 
 	twelveTools := []string{

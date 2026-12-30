@@ -135,7 +135,7 @@ func TestSessionProcessesFollowTheModel(t *testing.T) {
 			alone := rapid.Bool().Draw(t, "kept alone")
 			kept[sessions[0]], m.kept[sessions[0]] = visitorProcess(pids[p], alone), modelPlace{process: p, alone: alone, known: true}
 		}
-		note := func() { // as NoteVisitorProcesses does
+		note := func() { // as the store's visitor-process note does
 			for _, id := range sessions {
 				m.kept[id], kept[id] = m.where(id), s.Where(id, kept[id])
 			}

@@ -434,7 +434,7 @@ func (n *Node) finishPiStart(ctx context.Context, launch host.Launcher, created 
 		if !live || owner.agent() != piAgent || owner.remoteAgent() || owner.isDaemon() {
 			return nil, nodekit.ErrVisitorMismatch
 		}
-		if err := n.claimVisitor(before, id, sessionState{}); err != nil {
+		if err := n.state.claimVisitor(id, before, "", "", "", "", time.Time{}); err != nil {
 			return nil, err
 		}
 	}

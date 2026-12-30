@@ -16,10 +16,10 @@ var (
 	pyImportWordRe         = lazyre.New(`\bimport\b`)
 	pyShellArgRe           = lazyre.New(`\bshell\s*=\s*(?:False\b)`)
 	pyAnyShellArgRe        = lazyre.New(`\bshell\s*=`)
-	pyReadOnlyReachRe = lazyre.New(`\b(?:` + pythonCommonReachWords + `|create_subprocess_shell)\b|(?:^|[^\w])_+[A-Za-z]`)
-	pyAssignListRe = lazyre.New(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*\[`)
-	pyNameRe       = lazyre.New(`\b[A-Za-z_]\w*\b`)
-	pyIdentRe      = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	pyReadOnlyReachRe      = lazyre.New(`\b(?:` + pythonCommonReachWords + `|create_subprocess_shell)\b|(?:^|[^\w])_+[A-Za-z]`)
+	pyAssignListRe         = lazyre.New(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*\[`)
+	pyNameRe               = lazyre.New(`\b[A-Za-z_]\w*\b`)
+	pyIdentRe              = lazyre.New(`^[A-Za-z_][A-Za-z0-9_]*$`)
 )
 
 // pyReadOnlySafeSubprocessKwargs lists keyword arguments that may accompany a verified read-only

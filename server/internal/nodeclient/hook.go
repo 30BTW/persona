@@ -536,3 +536,9 @@ func ReadClaudeSessionID(path string) string {
 	}
 	return f.SessionID
 }
+
+// IsGlobalHookCommand reports whether cmd is one of Persona's report-only global hook entries.
+func IsGlobalHookCommand(cmd string) bool {
+	f := strings.Fields(cmd)
+	return len(f) >= 3 && f[len(f)-2] == "hook" && f[len(f)-1] == GlobalHookFlag
+}

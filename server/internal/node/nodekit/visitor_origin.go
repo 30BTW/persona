@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
-	"sync"
 
 	"github.com/nwverse/persona/server/internal/procinfo"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -28,31 +27,6 @@ func VisitorProcessRunning(kept string) (pid int, alone bool) {
 		return pid, alone
 	}
 	return 0, false
-}
-
-// NoteVisitorProcesses keeps where each visitor's session runs (runsIn, which is told what is kept) in its record's
-// process, one call at a time (one), each from the records as the call before left them. A record that was changed since it
-// was read stays as it is. runsIn is never asked inside update: it waits for the runtimes' lock, which others hold while
-// they wait, over the engine's, for the records'.
-func NoteVisitorProcesses[R any](one *sync.Mutex, visitors func() map[string]R, update func(session string, change func(*R) bool) bool,
-	process func(*R) *string, runsIn func(session, kept string) string) {
-	one.Lock()
-	defer one.Unlock()
-	for session, record := range visitors() {
-		was := *process(&record)
-		now := runsIn(session, was)
-		if now == was {
-			continue
-		}
-		update(session, func(r *R) bool {
-			kept := process(r)
-			if *kept != was {
-				return false
-			}
-			*kept = now
-			return true
-		})
-	}
 }
 
 // VisitorProcesses are the visitors' sessions that run now, by the runtime's process they run in.

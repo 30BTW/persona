@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/transcriptindex"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -1236,7 +1237,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			if err := n.validateGuestRuntimePolicy(isRoom, guestKind, guestTools, guestCwd); err != nil {
 				return nil, err, true
 			}
-			guestKind = guestRuntimeKind(guestKind)
+			guestKind = sessionassistant.GuestRuntimeKind(guestKind)
 		} else if visitorIsolated {
 			guestKind = guestVisitor
 			guestTools = n.visitorRuntimeToolsFor(ctx, p.SessionID, st.RuntimeAssistant)
@@ -1514,10 +1515,9 @@ func (n *Node) handOver(ctx context.Context, from *runtimeConn, id string, param
 	}
 }
 
-func rpcCode(err error) string                { return runtimeextras.RPCCode(err) }
-func okResult(err error) any                  { return runtimeextras.OKResult(err) }
-func isRPCError(err error) bool               { return runtimeextras.IsRPCError(err) }
-func unexpectedRuntimeSendErr(err error) bool { return runtimeextras.UnexpectedRuntimeSendErr(err) }
+func rpcCode(err error) string  { return runtimeextras.RPCCode(err) }
+func okResult(err error) any    { return runtimeextras.OKResult(err) }
+func isRPCError(err error) bool { return runtimeextras.IsRPCError(err) }
 
 func (n *Node) logRuntimeSendErr(h *runtimeConn, method, sessionID string, err error) {
 	if h != nil {

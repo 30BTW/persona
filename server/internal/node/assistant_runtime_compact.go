@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
@@ -154,7 +155,7 @@ func (n *Node) startRuntimeCompactionLocked(ctx context.Context, host *runtimeCo
 		if err := n.validateGuestRuntimePolicy(isRoom, guestKind, guestTools, resolvedCwd); err != nil {
 			return nil, err
 		}
-		guestKind = guestRuntimeKind(guestKind)
+		guestKind = sessionassistant.GuestRuntimeKind(guestKind)
 	}
 	var cwd string
 	if isGuest {

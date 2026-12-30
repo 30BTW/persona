@@ -5,6 +5,8 @@ package node
 import (
 	"path/filepath"
 	"testing"
+
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
 // The table-driven classification parity (including the independent legacy
@@ -19,7 +21,7 @@ func TestGuestTranscriptPathNodeWiring(t *testing.T) {
 		filepath.Join(home, "MixedDisk"),
 		filepath.Join(home, ".persona", "guest", "custom"),
 	}
-	persona := ownPersonaWithHome(home, "", pass.files(), guestPathCaseFold(), dataDirs...)
+	persona := ownPersonaWithHome(home, "", pass.files(), nodeassistant.W122GuestPathFold(), dataDirs...)
 	pass.persona = &persona
 	const uuid = "abcdef01-2345-6789-abcd-ef0123456789"
 	cases := []struct {
@@ -33,7 +35,7 @@ func TestGuestTranscriptPathNodeWiring(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			guest, meeting := guestTranscriptPath(tc.src, guestPathCaseFold(), func() ownPersona {
+			guest, meeting := guestTranscriptPath(tc.src, nodeassistant.W122GuestPathFold(), func() ownPersona {
 				return pass.ownPersona(n)
 			})
 			if got := n.isGuestTranscriptPathIn(tc.src, pass); got != guest {

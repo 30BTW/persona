@@ -333,7 +333,7 @@ func TestCompactingAStoppedConversationKeepsInteractive(t *testing.T) {
 	}
 	t.Cleanup(func() { n.stopAssistant(id) })
 	st, _ := n.state.get(id)
-	transcript := filepath.Join(n.assistantConfigPath(st.ConfigDir), "projects", claudeProjectName(cwd), id+".jsonl")
+	transcript := filepath.Join(n.assistantConfigPath(st.ConfigDir), "projects", nodeassistant.W122GuestClaudeProjectName(cwd), id+".jsonl")
 	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
 		t.Fatal(err)
 	}

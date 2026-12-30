@@ -26,22 +26,6 @@ func (h *runtimeConn) canPreparePiVisitor(launcher string) bool {
 	return launcher == "pi-web" && h.agent() == piAgent && h.id() == "pi-files" && !h.remoteAgent() && !h.isDaemon()
 }
 
-// claimVisitor reserves a fresh ID for a visitor's session, kept as st says, under the state writer lock. It checks both
-// the initial snapshot and any record written while the session was prepared.
-func (n *Node) claimVisitor(before map[string]bool, id string, st sessionState) error {
-	if before == nil || before[id] || !runtimeIDRe.MatchString(id) || n.state == nil {
-		return nodekit.ErrVisitorMismatch
-	}
-	s, claimed := n.state, st
-	claimed.Visitor = true
-	s.persistMu.Lock()
-	defer s.persistMu.Unlock()
-	if _, exists := s.get(id); exists || !s.updateRecordPersistLocked(id, &claimed, func(*sessionState) bool { return true }) {
-		return nodekit.ErrVisitorMismatch
-	}
-	return nil
-}
-
 // piResumeWait is how long a resume in the engine waits for the pi it started to list the session (its extension).
 var piResumeWait = 30 * time.Second
 

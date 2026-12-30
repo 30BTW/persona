@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/taskworkspace/local/managedworkspace"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -43,7 +44,7 @@ func (n *Node) guardAgentDirectory(ctx context.Context, cwd string) error {
 				continue
 			}
 			expected := filepath.Join(state, dir.Name())
-			if dir.Type()&os.ModeSymlink != 0 && managedworkspace.ProtectedAlias(cwd, expected, low) || foldGuestPath(cwd) == foldGuestPath(expected) || low == "guest" && pathEqualOrUnder(cwd, expected) {
+			if dir.Type()&os.ModeSymlink != 0 && managedworkspace.ProtectedAlias(cwd, expected, low) || nodeassistant.W122GuestFoldPath(cwd) == nodeassistant.W122GuestFoldPath(expected) || low == "guest" && nodeassistant.W122GuestPathEqualOrUnder(cwd, expected) {
 				blocked = true
 			}
 			info, err := os.Stat(expected)

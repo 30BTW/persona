@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -487,7 +488,7 @@ func (d updateDeps) GuestInfo(id string) modelpool.GuestInfo {
 }
 func (d updateDeps) IsSubagentID(id string) bool { return strings.Contains(id, subagentSep) }
 func (d updateDeps) GuestToolsRefusal(kind string, tools []string, isRoom bool) error {
-	if checkGuestToolsForKind(kind, tools) == nil {
+	if sessionassistant.CheckGuestToolsForKind(kind, tools) == nil {
 		return nil
 	}
 	if isRoom {
@@ -660,7 +661,9 @@ func (d updateDeps) RuntimeSupportsInbox(h any) bool {
 func (d updateDeps) ValidateGuestRuntimePolicy(isRoom bool, kind string, tools []string, cwd string) error {
 	return d.n.validateGuestRuntimePolicy(isRoom, kind, tools, cwd)
 }
-func (d updateDeps) GuestRuntimeKind(kind string) string { return guestRuntimeKind(kind) }
+func (d updateDeps) GuestRuntimeKind(kind string) string {
+	return sessionassistant.GuestRuntimeKind(kind)
+}
 func (d updateDeps) RuntimeAssistantCwd(id string) string {
 	var st sessionState
 	if d.n.state != nil {

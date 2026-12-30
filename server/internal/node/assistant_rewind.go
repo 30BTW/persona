@@ -419,7 +419,7 @@ func (n *Node) applyPersistedRewind(id string, f *transcript.File) {
 }
 
 func (n *Node) guestRewindForbidden(id, cwd string, st sessionState, pass *listRound) bool {
-	if st.Guest != nil || st.GuestKind != "" || n.roomStateIn(st, pass) {
+	if st.Guest != nil || st.GuestKind != "" || n.roomFor(st.GuestKind, st.Cwd, pass) {
 		return true
 	}
 	isGuest, _, _, _, _ := n.guestSessionInfoLookup(id, cmp.Or(cwd, st.Cwd), false, pass)

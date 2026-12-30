@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -26,7 +27,7 @@ func claudeTakeoverFixture(t *testing.T) (*Node, *fakeHerdr, string, string, str
 	profile := mkdir(t, filepath.Join(home, "claude profile"))
 	t.Setenv("CLAUDE_CONFIG_DIR", profile)
 	cwd := mkdir(t, filepath.Join(home, "project"))
-	project := mkdir(t, filepath.Join(profile, "projects", claudeProjectName(cwd)))
+	project := mkdir(t, filepath.Join(profile, "projects", nodeassistant.W122GuestClaudeProjectName(cwd)))
 	path := filepath.Join(project, startID+".jsonl")
 	writeFile(t, path, strings.ReplaceAll(strings.Replace(forkLines, `"uuid":"u1"`, `"uuid":"u1","cwd":`+strconv.Quote(cwd), 1), `"S"`, strconv.Quote(startID)))
 	n.setPath(startID, path)

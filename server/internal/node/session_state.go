@@ -45,7 +45,7 @@ type stateFile struct {
 	Sessions              map[string]sessionState `json:"sessions"`
 	olderStarts           map[string]bool
 	startAliases          map[string]string
-	provisionalGuestRooms map[string]string
+	provisionalGuestRooms record.GuestRoomClaims
 	revokedGuests         map[string]revokedGuest
 	revokedGuestRooms     map[string]revokedGuest
 	// guestRooms indexes Sessions by non-empty GuestRoomID (room id -> session id) for hasGuestRoomID, which the session
@@ -1116,18 +1116,13 @@ func (n *Node) clearStoppedTasks() {
 }
 
 // claimVisitorThread installs the sticky mark before publishing a fresh
-// Codex thread. Never rewrite a record that appeared during startup.
+// Codex thread. Never rewrite a record that appeared during startup. It keeps
+// the Codex-specific empty-id rejection and records only cwd and launcher.
 func (s *stateFile) claimVisitorThread(id, cwd, launcher string) bool {
 	if s == nil || id == "" {
 		return false
 	}
-	s.persistMu.Lock()
-	defer s.persistMu.Unlock()
-	if _, exists := s.get(id); exists {
-		return false
-	}
-	initial := sessionState{Visitor: true, Cwd: cwd, Launcher: launcher}
-	return s.updateRecordPersistLocked(id, &initial, func(*sessionState) bool { return true })
+	return s.reserveVisitor(id, launcher, cwd, "", "", time.Time{})
 }
 
 func (s *stateFile) updateOrCreate(id string, initial sessionState, change func(v *sessionState) bool) {
@@ -1549,10 +1544,8 @@ func (s *stateFile) hasGuestRoomID(roomID string) (sessionState, bool) {
 	if id, ok := s.guestRooms[roomID]; ok {
 		return s.Sessions[id], true
 	}
-	for _, rid := range s.provisionalGuestRooms {
-		if rid == roomID {
-			return sessionState{GuestKind: guestMeeting, GuestRoomID: roomID}, true
-		}
+	if _, ok := s.provisionalGuestRooms.FindRoom(roomID); ok {
+		return sessionState{GuestKind: guestMeeting, GuestRoomID: roomID}, true
 	}
 	if rev, ok := s.revokedGuestRooms[roomID]; ok {
 		return sessionState{Guest: []string{}, GuestKind: cmp.Or(rev.kind, guestMeeting), Cwd: rev.cwd, GuestRoomID: roomID}, true
@@ -1867,34 +1860,14 @@ func (s *stateFile) putPersistLocked(id string, v sessionState) bool {
 	return s.storeAndUnlock(id, v)
 }
 
-// setProvisionalGuestRoom remembers runtime session id -> deterministic room id in memory only during an in-flight
-// guest session.start (before post-start verification promotes it into persisted GuestRoomID).
-func (s *stateFile) setProvisionalGuestRoom(id, roomID string) {
-	if s == nil || id == "" {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if roomID == "" {
-		delete(s.provisionalGuestRooms, id)
-		return
-	}
-	if _, revoked := s.revokedGuests[id]; revoked {
-		return
-	}
-	if s.provisionalGuestRooms == nil {
-		s.provisionalGuestRooms = map[string]string{}
-	}
-	s.provisionalGuestRooms[id] = roomID
-}
-
+// provisionalGuestRoom reports the in-flight deterministic room id for session id, if any.
 func (s *stateFile) provisionalGuestRoom(id string) string {
 	if s == nil || id == "" {
 		return ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.provisionalGuestRooms[id]
+	return s.provisionalGuestRooms.Get(id)
 }
 
 // revokeGuest permanently revokes guest session id in memory and persists a fail-closed empty-tools record
@@ -1912,9 +1885,8 @@ func (s *stateFile) revokeGuestWithCwd(id, kind, cwd string) {
 	s.mu.Lock()
 	old := s.Sessions[id]
 	prevRev := s.revokedGuests[id]
-	roomID := cmp.Or(strings.TrimSpace(old.GuestRoomID), strings.TrimSpace(s.provisionalGuestRooms[id]))
+	roomID := cmp.Or(strings.TrimSpace(old.GuestRoomID), strings.TrimSpace(s.provisionalGuestRooms.Take(id)))
 	old = s.dropLocked(id)
-	delete(s.provisionalGuestRooms, id)
 	effectiveKind := record.SpecificGuestKind(kind, old.GuestKind, prevRev.kind)
 	tombstoneKind := cmp.Or(effectiveKind, "revoked")
 	effectiveCwd := cmp.Or(strings.TrimSpace(cwd), strings.TrimSpace(old.Cwd), strings.TrimSpace(prevRev.cwd))
@@ -1954,9 +1926,8 @@ func (s *stateFile) delete(id string) {
 	s.mu.Lock()
 	old, had := s.Sessions[id]
 	prevRev := s.revokedGuests[id]
-	roomID := cmp.Or(strings.TrimSpace(old.GuestRoomID), strings.TrimSpace(s.provisionalGuestRooms[id]))
+	roomID := cmp.Or(strings.TrimSpace(old.GuestRoomID), strings.TrimSpace(s.provisionalGuestRooms.Take(id)))
 	old = s.dropLocked(id)
-	delete(s.provisionalGuestRooms, id)
 	wasGuest := (had && (old.Guest != nil || old.GuestKind != "" || old.GuestRoomID != "")) || roomID != ""
 	effKind := record.SpecificGuestKind(old.GuestKind, prevRev.kind)
 	tombstoneKind := cmp.Or(effKind, "revoked")
@@ -2246,4 +2217,250 @@ func (s *stateFile) recordDiscussion(ctx context.Context, id, prior, next, incar
 		return true
 	})
 	return
+}
+
+// attestInbox renews an existing inbox-origin record from a consumed origin token. When allowTransition is set it also
+// moves a record that left inbox back to inbox and writes even when nothing changed. The room and extension probes are
+// only-read functions evaluated against the live row under the record lock. found reports the row; valid reports that
+// it passed every inbox boundary check. A missing or revoked row is never created here.
+func (s *stateFile) attestInbox(id, launcher, cwd string, allowTransition bool,
+	room func(kind, cwd string) bool, extension func(cwd string) bool) (found, valid bool) {
+	found = s.update(id, func(st *sessionState) bool {
+		if !allowTransition && st.Origin != originInbox {
+			return false
+		}
+		if record.InboxAttestationExcluded(st.Guest, st.GuestKind, func() bool {
+			return room(st.GuestKind, st.Cwd) || extension(st.Cwd)
+		}) {
+			return false
+		}
+		valid = true
+		changed := record.FillAttestedStart(&st.Launcher, &st.Cwd, &st.StartedAt, launcher, cwd, time.Now().UTC())
+		if !st.RuntimeAssistant {
+			st.RuntimeAssistant = true
+			changed = true
+		}
+		if !st.OriginKnown {
+			st.OriginKnown = true
+			changed = true
+		}
+		if allowTransition {
+			st.Origin = originInbox
+			changed = true
+		}
+		return changed
+	})
+	return found, valid
+}
+
+// startInbox creates the inbox record for a fresh start or a transition whose row is missing. put rejects a revoked id
+// and merges every field an existing row already keeps.
+func (s *stateFile) startInbox(id, launcher, cwd string) {
+	s.put(id, sessionState{
+		Launcher:         launcher,
+		Cwd:              cwd,
+		StartedAt:        time.Now().UTC(),
+		RuntimeAssistant: true,
+		Origin:           originInbox,
+		OriginKnown:      true,
+	})
+}
+
+// renewGuest updates an existing guest or visitor row from a consumed guest token. A visitor row must already be marked
+// Visitor; an ordinary guest row must name either its room directory or live tools. Valid rows are still reported valid
+// when nothing changes and then no write is sent. The room probe is evaluated against the live row under the lock.
+func (s *stateFile) renewGuest(id, launcher, cwd, kind, roomSession string, tools []string,
+	room func(kind, cwd string) bool) (found, valid bool) {
+	found = s.update(id, func(st *sessionState) bool {
+		if record.GuestRenewalExcluded(kind == guestVisitor, st.Visitor, st.Guest, st.GuestKind,
+			func() bool { return room(st.GuestKind, st.Cwd) }) {
+			return false
+		}
+		valid = true
+		changed := record.FillAttestedStart(&st.Launcher, &st.Cwd, &st.StartedAt, launcher, cwd, time.Now().UTC())
+		if (!isVisitorKind(kind) || roomSession != guestVisitorAgentRoom) && !st.RuntimeAssistant {
+			st.RuntimeAssistant = true
+			changed = true
+		}
+		if !isVisitorKind(kind) {
+			if !slices.Equal(st.Guest, tools) {
+				st.Guest = slices.Clone(tools)
+				changed = true
+			}
+			if st.GuestKind != kind {
+				st.GuestKind = kind
+				changed = true
+			}
+		}
+		return changed
+	})
+	return found, valid
+}
+
+func isVisitorKind(kind string) bool { return kind == guestVisitor }
+
+// attestVisitor creates or re-affirms a visitor row for a fresh visitor token. An existing non-visitor row is a conflict
+// and is left untouched; an existing visitor row is written once even when its values are unchanged. A revoked id never
+// runs the change and therefore never reports a conflict.
+func (s *stateFile) attestVisitor(id, launcher, cwd, room string) (conflict bool) {
+	initial := sessionState{
+		Launcher:         launcher,
+		Cwd:              cwd,
+		StartedAt:        time.Now().UTC(),
+		RuntimeAssistant: room != guestVisitorAgentRoom,
+		Visitor:          true,
+	}
+	s.updateOrCreate(id, initial, func(st *sessionState) bool {
+		if !st.Visitor {
+			conflict = true
+			return false
+		}
+		return true
+	})
+	return conflict
+}
+
+// startGuest creates the ordinary guest record for a fresh guest token. It never writes GuestRoomID: the deterministic
+// room mapping stays provisional until the start reply is verified and confirmGuestRoom promotes it.
+func (s *stateFile) startGuest(id, launcher, cwd, kind string, tools []string) {
+	s.put(id, sessionState{
+		Launcher:         launcher,
+		Cwd:              cwd,
+		StartedAt:        time.Now().UTC(),
+		RuntimeAssistant: true,
+		Guest:            slices.Clone(tools),
+		GuestKind:        kind,
+	})
+}
+
+// reserveGuestRoom remembers the deterministic room id for an in-flight guest start in memory only. An empty id or room,
+// or a revoked session, creates nothing. It does not notify the hub.
+func (s *stateFile) reserveGuestRoom(id, roomID string) {
+	if id == "" || roomID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, revoked := s.revokedGuests[id]; revoked {
+		return
+	}
+	s.provisionalGuestRooms.Reserve(id, roomID)
+}
+
+// discardGuestRoom drops the provisional room mapping for id, regardless of revocation; the caller performs it after a
+// failed or revoked start. It does not notify the hub.
+func (s *stateFile) discardGuestRoom(id string) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.provisionalGuestRooms.Discard(id)
+}
+
+// confirmGuestRoom promotes the room id of a successful guest start onto the record. It fills Cwd only when missing,
+// keeps Launcher for a newly created row, and writes once even when the stored values are unchanged.
+func (s *stateFile) confirmGuestRoom(id, roomID, cwd, launcher string) {
+	if id == "" || roomID == "" {
+		return
+	}
+	s.updateOrCreate(id, sessionState{Cwd: cwd, Launcher: launcher}, func(st *sessionState) bool {
+		st.GuestRoomID = roomID
+		if st.Cwd == "" {
+			st.Cwd = cwd
+		}
+		return true
+	})
+}
+
+// reserveVisitor installs a fresh visitor row from start. It reports whether the id was reserved: an existing row or a
+// revoked tombstone fails it. The existence check releases the record lock but keeps persistMu, so a concurrent claim
+// waits for the first write to be sent and then fails on the row it sees. Callers reject a nil store or empty id.
+func (s *stateFile) reserveVisitor(id, launcher, cwd, engine, process string, began time.Time) bool {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if _, exists := s.get(id); exists {
+		return false
+	}
+	initial := sessionState{
+		Visitor:        true,
+		Launcher:       launcher,
+		Cwd:            cwd,
+		EngineRuntime:  engine,
+		VisitorProcess: process,
+		StartedAt:      began,
+	}
+	return s.updateRecordPersistLocked(id, &initial, func(*sessionState) bool { return true })
+}
+
+// claimVisitor reserves id for a Pi visitor start against the caller's read-only before snapshot.
+func (s *stateFile) claimVisitor(id string, before map[string]bool, launcher, cwd, engine, process string, began time.Time) error {
+	if s == nil || before == nil || before[id] || !runtimeIDRe.MatchString(id) {
+		return nodekit.ErrVisitorMismatch
+	}
+	if !s.reserveVisitor(id, launcher, cwd, engine, process, began) {
+		return nodekit.ErrVisitorMismatch
+	}
+	return nil
+}
+
+// noteVisitorStart marks the resolved session id(s) of an unisolated visitor start. Pane resolution may map the asked
+// id to a live placeholder, so WriteCurrent writes the current id and, when resolution changed meanwhile, the new id too.
+// A row the before snapshot held as non-visitor conflicts; the conflict accumulates across both writes instead of
+// stopping the second one. Revocation rejects the updateOrCreate writes inside the store.
+func (s *stateFile) noteVisitorStart(id, cwd, launcher string, before map[string]bool, resolve func(string) string) (conflict bool) {
+	if id == "" {
+		return false
+	}
+	panes.WriteCurrent(id, resolve, func(current string) {
+		s.updateOrCreate(current, sessionState{Cwd: cwd, Launcher: launcher, Visitor: true}, func(st *sessionState) bool {
+			known := !st.Visitor && before[current]
+			conflict, st.Visitor = conflict || known, true
+			return !known
+		})
+	})
+	return conflict
+}
+
+// visitorPresence is the copy of a visitor row the process observer needs: its id, kept process and last stop cause.
+type visitorPresence struct {
+	id, process string
+	cause       proto.StopCause
+}
+
+// visitorPresences copies the current visitor rows under the record lock, in map iteration order.
+func (s *stateFile) visitorPresences() []visitorPresence {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []visitorPresence
+	for id, st := range s.Sessions {
+		if st.Visitor {
+			out = append(out, visitorPresence{id: id, process: st.VisitorProcess, cause: st.StopCause})
+		}
+	}
+	return out
+}
+
+// noteVisitorProcesses refreshes where each visitor session runs. visitorNotes serializes whole rounds; the record lock
+// is held only to copy the values and again for each write. runsIn runs outside the record locks. A process string that
+// changed since the copy is not overwritten, and a missing, replaced or revoked row writes nothing.
+func (s *stateFile) noteVisitorProcesses(runsIn func(id, kept string) string) {
+	if s == nil || runsIn == nil {
+		return
+	}
+	s.visitorNotes.Lock()
+	defer s.visitorNotes.Unlock()
+	for _, presence := range s.visitorPresences() {
+		now := runsIn(presence.id, presence.process)
+		if now == presence.process {
+			continue
+		}
+		s.update(presence.id, func(st *sessionState) bool {
+			if st.VisitorProcess != presence.process {
+				return false
+			}
+			st.VisitorProcess = now
+			return true
+		})
+	}
 }
