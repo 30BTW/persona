@@ -50,8 +50,8 @@ func TestAttachBackgroundMetadataAttachesCronDescription(t *testing.T) {
 	s := proto.Session{Background: rows}
 	AttachBackgroundMetadata(&s, []proto.BackgroundTask{
 		{ID: "cron-1", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 * * * *"},
-		{ID: "cron-2", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 9 * * * Daily check"},
-		{ID: "cron-3", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 * * * *"},
+		{ID: "cron-2", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 * * * *"},
+		{ID: "cron-3", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: @daily, Prompt: Local prompt"},
 		{ID: "rewound-shell", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 0 * * * *"},
 		{ID: "invalid-local-cron", Kind: proto.BackgroundTaskKindMonitor, Description: "Cron: 65 * * * *"},
 	}, nil)
@@ -59,8 +59,8 @@ func TestAttachBackgroundMetadataAttachesCronDescription(t *testing.T) {
 	if s.Background[0].Description != "Cron: 0 * * * *" {
 		t.Fatalf("cron-1 Description = %q, want %q", s.Background[0].Description, "Cron: 0 * * * *")
 	}
-	if s.Background[1].Description != "Cron: 0 9 * * * Daily check" {
-		t.Fatalf("cron-2 Description = %q, want %q", s.Background[1].Description, "Cron: 0 9 * * * Daily check")
+	if s.Background[1].Description != "Cron: 0 * * * *, Prompt: Daily check" {
+		t.Fatalf("cron-2 Description = %q, want %q", s.Background[1].Description, "Cron: 0 * * * *, Prompt: Daily check")
 	}
 	if s.Background[2].Description != "Cron: 0 * * * * Existing" {
 		t.Fatalf("cron-3 existing Cron description overwritten: %q", s.Background[2].Description)
@@ -73,6 +73,30 @@ func TestAttachBackgroundMetadataAttachesCronDescription(t *testing.T) {
 	}
 	if rows[0].Description != "Timer: 60s" {
 		t.Fatalf("AttachBackgroundMetadata mutated input slice: %q", rows[0].Description)
+	}
+}
+
+func TestAttachBackgroundMetadataKeepsCompanionPrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, companion, local, want string
+	}{
+		{"timer prompt", "Timer: 60s, Prompt: Daily check", "Cron: 0 * * * *", "Cron: 0 * * * *, Prompt: Daily check"},
+		{"prefer companion over local prompt", "Daily check", "Cron: @daily, Prompt: Local prompt", "Cron: @daily, Prompt: Daily check"},
+		{"use local prompt as fallback", "Timer: 60s", "Cron: @daily, Prompt: Local prompt", "Cron: @daily, Prompt: Local prompt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows := []proto.BackgroundTask{{ID: "monitor", Kind: proto.BackgroundTaskKindMonitor, Description: tc.companion}}
+			local := []proto.BackgroundTask{{ID: "monitor", Kind: proto.BackgroundTaskKindMonitor, Description: tc.local}}
+			var s proto.Session
+			s.SetBackgroundEnded(rows)
+			AttachBackgroundMetadata(&s, nil, local)
+			if got := s.BackgroundEnded()[0].Description; got != tc.want {
+				t.Fatalf("companion Description = %q, want %q", got, tc.want)
+			}
+			if rows[0].Description != tc.companion {
+				t.Fatalf("AttachBackgroundMetadata mutated input slice: %q", rows[0].Description)
+			}
+		})
 	}
 }
 

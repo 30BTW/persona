@@ -5,11 +5,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"pgregory.net/rapid"
+
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
+	"github.com/nwverse/persona/server/internal/cronrule"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	agytranscript "github.com/nwverse/persona/server/internal/node/agentexec/agy/transcript"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
@@ -202,7 +206,7 @@ func TestBackgroundCronExpressionPreservedForAllStoppedSupervision(t *testing.T)
 			name:         "hourly cron strips timer prefix and keeps prompt",
 			cronArg:      "0 * * * *",
 			rawDesc:      "Timer: 60s, Prompt: Check status",
-			wantDesc:     "Cron: 0 * * * * Check status",
+			wantDesc:     "Cron: 0 * * * *, Prompt: Check status",
 			beforeNext:   start.Add(40 * time.Minute),
 			expectedTick: start.Add(time.Hour),
 		},
@@ -210,7 +214,7 @@ func TestBackgroundCronExpressionPreservedForAllStoppedSupervision(t *testing.T)
 			name:         "daily cron prepends normalized expression before plain description",
 			cronArg:      "  0   9 * * *  ",
 			rawDesc:      "Daily check",
-			wantDesc:     "Cron: 0 9 * * * Daily check",
+			wantDesc:     "Cron: 0 9 * * *, Prompt: Daily check",
 			beforeNext:   start.Add(40 * time.Minute),
 			expectedTick: time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC),
 		},
@@ -234,7 +238,31 @@ func TestBackgroundCronExpressionPreservedForAllStoppedSupervision(t *testing.T)
 			name:         "invalid Cron description falls back to the tool expression",
 			cronArg:      "0 * * * *",
 			rawDesc:      "cron: 65 * * * *, Prompt: Check status",
-			wantDesc:     "Cron: 0 * * * * Check status",
+			wantDesc:     "Cron: 0 * * * *, Prompt: Check status",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: start.Add(time.Hour),
+		},
+		{
+			name:         "invalid cron keeps the unmarked prompt",
+			cronArg:      "0 * * * *",
+			rawDesc:      "Cron: 65 * * * * Check status",
+			wantDesc:     "Cron: 0 * * * *, Prompt: Check status",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: start.Add(time.Hour),
+		},
+		{
+			name:         "timer keeps the unmarked prompt",
+			cronArg:      "0 * * * *",
+			rawDesc:      "Timer: 60s Check status",
+			wantDesc:     "Cron: 0 * * * *, Prompt: Check status",
+			beforeNext:   start.Add(40 * time.Minute),
+			expectedTick: start.Add(time.Hour),
+		},
+		{
+			name:         "newline prompt survives the transcript read",
+			cronArg:      "0 * * * *",
+			rawDesc:      "tImEr: 60s\r\n  pRoMpT:\tCheck status",
+			wantDesc:     "Cron: 0 * * * *, Prompt: Check status",
 			beforeNext:   start.Add(40 * time.Minute),
 			expectedTick: start.Add(time.Hour),
 		},
@@ -323,4 +351,76 @@ func TestBackgroundCronExpressionPreservedForAllStoppedSupervision(t *testing.T)
 			})
 		})
 	}
+}
+
+func TestBackgroundCronDescriptionProperties(t *testing.T) {
+	// Keep this pattern in sync with the Web's workflow-reads.ts.
+	webPrompt := regexp.MustCompile(`(?:,|\n)\s*Prompt:[ \t]*([^\r\n]*)`)
+	start := time.Date(2026, 12, 30, 10, 9, 0, 0, time.UTC)
+	started := start.Format(time.RFC3339)
+	fiveFields := rapid.Custom(func(t *rapid.T) string {
+		minute := rapid.IntRange(0, 59).Draw(t, "minute")
+		hour := rapid.SampledFrom([]string{"*", "0-12/2", "9,18", "23"}).Draw(t, "hour")
+		day := rapid.SampledFrom([]string{"*", "1", "*/5", "28"}).Draw(t, "day")
+		month := rapid.SampledFrom([]string{"*", "jAn,jUl", "3-6", "12"}).Draw(t, "month")
+		weekday := rapid.SampledFrom([]string{"*", "MoN-fRi", "7", "2,4"}).Draw(t, "weekday")
+		return fmt.Sprintf("%d %s %s %s %s", minute, hour, day, month, weekday)
+	})
+	alias := rapid.SampledFrom([]string{"@hourly", "@Daily", "@weekly", "@mOnThLy"})
+
+	rapid.Check(t, func(t *rapid.T) {
+		expr := rapid.OneOf(fiveFields, alias).Draw(t, "cron expression")
+		rule, err := cronrule.Parse(expr, 1)
+		if err != nil {
+			t.Fatalf("parse generated rule %q: %v", expr, err)
+		}
+		tick := rule.Next(start, time.UTC)
+		if tick.IsZero() {
+			t.Fatalf("generated rule %q has no next tick", expr)
+		}
+
+		prompt := rapid.SampledFrom([]string{"", "Check status", "Check 2 reports", "Review  daily results"}).Draw(t, "prompt")
+		separator := rapid.SampledFrom([]string{" ", ", ", ", Prompt:\t", "\nPrompt: ", "\r\n  pRoMpT:\t"}).Draw(t, "separator")
+		timer := rapid.SampledFrom([]string{"60s", "1m30s", "1m 30.5S"}).Draw(t, "duration")
+		cronArg := "  " + strings.ReplaceAll(expr, " ", "\t  ") + "  "
+		planner := fmt.Sprintf(`{"step_index":0,"type":"PLANNER_RESPONSE","created_at":%q,"tool_calls":[{"name":"schedule","args":{"CronExpression":%q}}]}`+"\n", started, cronArg)
+		project := func(description string) proto.BackgroundTask {
+			raw := planner + bgRulesStep(1, "RUNNING", started, 1, description, "")
+			steps, _ := agytranscript.ParseSteps([]byte(raw), bgRulesTestID)
+			tasks := agy.BackgroundAt(steps, bgRulesTestID, "", nil, start)
+			if len(tasks.Running()) != 1 || len(tasks.Ended()) != 0 {
+				t.Fatalf("project background %q: running=%+v ended=%+v", description, tasks.Running(), tasks.Ended())
+			}
+			return tasks.Running()[0]
+		}
+
+		for _, description := range []string{
+			prompt,
+			"cRoN: 65 * * JaN MoN" + separator + prompt,
+			"CRON: 65 *" + separator + prompt,
+			"Cron: @unknown" + separator + prompt,
+			"tImEr: " + timer + separator + prompt,
+			"Timer: unknown, pRoMpT: " + prompt,
+		} {
+			task := project(description)
+			got := task.Description
+			if !agy.HasValidCronDescription(got) || !strings.HasPrefix(got, "Cron: ") {
+				t.Fatalf("rewrite %q with %q returned invalid cron description %q", description, expr, got)
+			}
+			label := webPrompt.FindStringSubmatch(got)
+			if prompt == "" && label != nil || prompt != "" && (label == nil || label[1] != prompt) {
+				t.Fatalf("Web match %q from %q (input %q), want prompt %q", label, got, description, prompt)
+			}
+			row := proto.Session{Background: []proto.BackgroundTask{task}}
+			if _, waiting := todoruntime.AllStoppedBackground(row, tick.Add(-time.Nanosecond)); !waiting {
+				t.Fatalf("Hub did not wait for %v from %q", tick, got)
+			}
+			if latest, waiting := todoruntime.AllStoppedBackground(row, tick); waiting || !latest.Equal(tick) {
+				t.Fatalf("Hub read %q as latest=%v waiting=%v at %v, want next tick %v", got, latest, waiting, tick, tick)
+			}
+			if second := project(got).Description; second != got {
+				t.Fatalf("rewrite of %q changed %q to %q on the second pass", description, got, second)
+			}
+		}
+	})
 }

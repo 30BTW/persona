@@ -109,8 +109,8 @@ func AttachBackgroundMetadata(s *proto.Session, running, ended []proto.Backgroun
 				exp := *info.expiresAt
 				tasks[i].ExpiresAt = &exp
 			}
-			if tasks[i].Kind == proto.BackgroundTaskKindMonitor && info.cronDesc != "" && !agy.HasValidCronDescription(tasks[i].Description) {
-				tasks[i].Description = info.cronDesc
+			if tasks[i].Kind == proto.BackgroundTaskKindMonitor && info.cronDesc != "" {
+				tasks[i].Description = agy.MergeCronDescription(tasks[i].Description, info.cronDesc)
 			}
 		}
 		return tasks
