@@ -1039,7 +1039,6 @@ class CompilerResourceTests(unittest.TestCase):
                         "-skip-testing:PersonaTests/VideoFileTests/nativeVideoPlaysSeeksAndCleansUp()",
                         "-skip-testing:PersonaTests/VideoFileResourceTests/realHTTPReadsMiddleTailAndRejectsChangedRevision()",
                         "-only-testing:PersonaTests",
-                        "-skip-testing:PersonaTests/AboutVersionRegularVisualTests",
                         "-skip-testing:PersonaTests/AssistantHTMLCardTests",
                         "-skip-testing:PersonaTests/AssistantHTMLSecurityTests",
                         "build-for-testing",

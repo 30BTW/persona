@@ -54,9 +54,7 @@ class AppleOfflineUnitSchemeTests(unittest.TestCase):
         self.assertEqual(offline['build']['targets'], {'Persona': 'all', 'PersonaTests': ['test']})
         self.assertEqual(offline['test'], {'targets': ['PersonaTests'], 'language': 'zh-Hans', 'region': 'CN'})
         self.assertNotIn('PersonaUITests', str(offline))
-        # The existing unit-only visual scheme demonstrates the same minimal build-target pattern.
-        for key in ('build', 'run'):
-            self.assertEqual(offline[key], self.schemes['AboutVersionVisualTests'][key])
+        self.assertEqual(offline['run'], {'config': 'Debug'})
         default = self.schemes['Persona']
         self.assertEqual(default['build']['targets'], {
             'Persona': 'all', 'PersonaTests': ['test'], 'PersonaUITests': ['test'],
@@ -71,8 +69,7 @@ class AppleOfflineUnitSchemeTests(unittest.TestCase):
         self.assertNotIn('-scheme Persona ', ''.join(common))
         for marker in ('"${IOS_UNIT_SELECTION[@]}" build-for-testing',
                        '"${IOS_UNIT_SELECTION[@]}" \\\n    -resultBundlePath "$OUTPUT/ios-unit.xcresult" test-without-building',
-                       '-only-testing:PersonaTests/TypeScaleTests -resultBundlePath "$bundle" test-without-building',
-                       '-only-testing:PersonaTests/AboutVersionRegularVisualTests'):
+                       '-only-testing:PersonaTests/TypeScaleTests -resultBundlePath "$bundle" test-without-building'):
             self.assertIn(marker, self.script)
         self.assertIn('BUILD_SECONDS=3600', self.script)
         self.assertIn('UNIT_SECONDS=1800', self.script)
@@ -118,7 +115,6 @@ class AppleOfflineUnitSchemeTests(unittest.TestCase):
         for deadline in (
                 "ci_run 'Verify hosted iOS test readiness' 900",
                 "ci_run 'Verify hosted regular iPad test readiness' 900",
-                "ci_run 'iOS regular-width About visual test on real iPad' 600",
                 "test_batch ios-html-card 'iOS HTML card tests (separate batch)' 600",
                 "test_batch ios-html-security 'iOS bounded HTML security tests (separate batch)' 600"):
             self.assertIn(deadline, script)
@@ -297,21 +293,18 @@ ci_run() {
         self.assertNotIn('PersonaSSH native tunnel integration tests', script[start:])
         self.assertNotIn('Blocking calls on the main actor (isolation lint)', script[start:])
 
-    def test_focused_lane_keeps_real_simulators_and_strict_about_results(self):
+    def test_focused_lane_keeps_real_simulators_and_strict_results(self):
         script = SCRIPT.read_text()
         self.assertIn('if [ "$LANE" = ios-focused ] || [ "$LANE" = ios-ipad-diagnostic ]; then', script)
         for suite in ('PageSearchableTests', 'StarredMessagesTests', 'LauncherModelChoiceTests',
-                      'OmpNewAgentTests', 'PaseoPermissionModesTests', 'PaseoProvidersTests',
-                      'AboutVersionCompactVisualTests'):
+                      'OmpNewAgentTests', 'PaseoPermissionModesTests', 'PaseoProvidersTests'):
             self.assertIn(f'-only-testing:PersonaTests/{suite}', script)
             self.assertIn(suite, script[script.index('result ios-unit "$SIM" PageSearchableTests'):])
         self.assertIn('result ios-unit "$SIM" TypeScaleTests IconVocabularyTests TokenRatchetTests StyleSpecTests', script)
         self.assertNotIn('result ios-unit "$SIM" TypeScaleTests\n  if [ "$LANE" = ios-focused ]; then', script)
         self.assertIn('if [ "$LANE" != ios-focused ]; then', script)
-        self.assertIn('result ios-about-regular "$REGULAR_SIM" AboutVersionRegularVisualTests', script)
         self.assertIn('TEST_RUNNER_PERSONA_SHOTS="$OUTPUT/shots"', script)
-        self.assertIn('TEST_RUNNER_PERSONA_SHOTS="$OUTPUT/regular-shots"', script)
-        self.assertIn('Create stock regular-width About test simulator', script)
+        self.assertIn('Create stock regular-width iPad test simulator', script)
         self.assertIn('Verify hosted iOS test readiness', script)
 
     def test_regular_ipad_diagnostic_is_explicit_and_does_not_change_ordinary_lanes(self):
@@ -349,16 +342,9 @@ ci_run() {
         self.assertNotIn('--scope regular || true', script)
         self.assertIn('"$OUTPUT" "$DIAGNOSTICS" "$LANE" "${IOS_COMMON[@]}"', script)
         self.assertIn("ci_run 'Verify hosted regular iPad test readiness' 900", script)
-        self.assertIn("ci_run 'iOS regular-width About visual test on real iPad' 600", script)
-        self.assertLess(script.index('exit 0\n    fi\n    mkdir -p "$OUTPUT/regular-shots"'),
-                        script.index("ci_run 'iOS regular-width About visual test on real iPad'"))
+        self.assertNotIn('AboutVersionCompactVisualTests', script)
+        self.assertNotIn('AboutVersionRegularVisualTests', script)
         self.assertNotIn("ci_run 'Collect regular iPad diagnostic evidence'", script)
-        original_script = subprocess.run(['git', 'show', 'af32ff9d9459e4faafbba63cd93b3901bd487534:scripts/ci/apple.sh'], cwd=ROOT,
-                                         check=True, capture_output=True, text=True).stdout
-        original_script = original_script.replace("'Unsigned iOS and embedded watch/extensions build' 1800",
-                                                  "'Unsigned iOS and embedded watch/extensions build' 2400")
-        current = script.replace('ci_run "Download matching $platform 26.0 simulator runtime" 1200 python3 "$CI_ROOT/scripts/ci/apple_runtime.py" --platform "$platform" --download',
-                                 'ci_run "Download matching $platform 26.0 simulator runtime" 1200 xcodebuild -downloadPlatform "$platform" -architectureVariant universal')
         # The packages lane's PersonaWire tests came later (#12734) and are pinned on their own.
         wire = script[script.index('  # The wire layer every app target links,'):script.index("  ci_run 'PersonaKit unit tests'")]
         self.assertIn("ci_run 'PersonaWire unit tests'", wire)
@@ -397,239 +383,6 @@ ci_run() {
         build_speed = script[script.index('  # CI-only settings for the one offline test build'):
                              script.index('  IOS_COMMON=(xcodebuild')]
         self.assertIn('IOS_BUILD_SPEED=(GCC_GENERATE_DEBUGGING_SYMBOLS=NO COMPILER_INDEX_STORE_ENABLE=NO', build_speed)
-        for lane in ('ios', 'ios-focused', 'ios-regressions'):
-            # The terminal VT package added native setup to every lane and a standalone package test.
-            current, terminal_vt_steps = re.subn(r"^  ci_run '[^'\n]*PersonaTerminalVT[^'\n]*' [^\n]+\n",
-                                                '', script, flags=re.M)
-            self.assertEqual(terminal_vt_steps, 4)
-            current = current.replace('ci_run "Download matching $platform 26.0 simulator runtime" 1200 python3 "$CI_ROOT/scripts/ci/apple_runtime.py" --platform "$platform" --download',
-                                     'ci_run "Download matching $platform 26.0 simulator runtime" 1200 xcodebuild -downloadPlatform "$platform" -architectureVariant universal')
-            current = current.replace('|vision', '')
-            terminal_start = current.index('  if [ "$LANE" = ios-terminal ]; then\n    # The selected tests')
-            terminal_end = current.index("  ci_run 'Verify hosted iOS test readiness'", terminal_start)
-            current = current[:terminal_start] + current[terminal_end:]
-            current = current.replace(' || [ "$LANE" = ios-terminal ]', '').replace('|ios-terminal', '')
-            current = current.replace(device_split, '').replace(' && [ "$LANE" != ios ]; then', '; then')
-            current = current.replace(build_speed, '').replace(' "${IOS_BUILD_SPEED[@]}" \\\n', ' \\\n')
-            # #34146 raised the iOS 26.0 test build's limit to the iOS 18 lanes' 3600 s.
-            raised = ('    # The hosted runner needs about 29 minutes for the app alone (#34146); the iOS 18 lanes already allow 3600 s.\n'
-                      '    BUILD_SECONDS=3600\n    UNIT_SECONDS=1800\n')
-            self.assertEqual(current.count(raised), 1)
-            current = current.replace(raised, '    BUILD_SECONDS=1800\n    UNIT_SECONDS=1800\n')
-            current, exclusive_vision_branches = re.subn(
-                r'^if \[ "\$LANE" = vision \]; then\n.*?^elif \[ "\$LANE" = ios18 \]; then$',
-                'if [ "$LANE" = ios18 ]; then', current, flags=re.M | re.S)
-            self.assertEqual(exclusive_vision_branches, 3)
-            start = current.index('\nif [ "$LANE" = vision ]; then\n')
-            end = current.index('\nresult() {', start)
-            self.assertTrue(current[start:end].endswith('  exit 0\nfi\n'))
-            current = current[:start] + current[end + 1:]
-            current = current.replace('      --output "$watch_log" --stop "$watch_log/stop" --seconds "$seconds" \\\n      --derived-data "$output/ios-tests" &',
-                                     '      --output "$watch_log" --stop "$watch_log/stop" --seconds "$seconds" &')
-            current = current.replace(link_app, '''  # The independent Link package contains only Persona Screen, built as mac-link.sh builds it; PersonaScreenCore's tests
-  # cover its capture decisions. There is no menu-bar app or separate Link UI test target to build.
-''')
-            offline_generation = script[script.index('  OFFLINE_PROFILE=full'):
-                                       script.index("  # A generic destination must retain the host's single runnable architecture.")]
-            current = current.replace(offline_generation, '')
-            current = current.replace('OFFLINE_PROJECT="$SOURCE/apple/PersonaOfflineUnitTests.xcodeproj"\n', '')
-            current = current.replace('xcodebuild -project "$OFFLINE_PROJECT" -configuration Debug \\\n'
-                                      '    -clonedSourcePackagesDirPath "$SPM/SourcePackages"',
-                                      '"${XCODE[@]}"')
-            # #13281 independently brings the iPhone observer's bounded
-            # lifecycle in line with the existing regular-iPad observer.
-            readiness_start = current.index('    mkdir -p "$watch_log"', current.index("ci_run 'Verify hosted iOS test readiness'"))
-            readiness_end = current.index('    trap stop_watcher EXIT TERM INT', readiness_start) + len('    trap stop_watcher EXIT TERM INT')
-            current_readiness = '''    mkdir -p "$watch_log"
-    printf "%s\\n" "collection incomplete; bounded unavailable evidence retained; no launch cause established" > "$watch_log/observer.status.pending"
-    mv "$watch_log/observer.status.pending" "$watch_log/observer.status.txt"
-    printf "%s\\n" "{\\"unavailable\\":\\"observer did not complete; no host-process verdict\\"}" > "$watch_log/host-final.pending"
-    mv "$watch_log/host-final.pending" "$watch_log/host-final.json"
-    for product in 0 1 2; do
-      printf "%s\\n" "unavailable: product collection incomplete" > "$watch_log/product-$product-architecture.pending"
-      mv "$watch_log/product-$product-architecture.pending" "$watch_log/product-$product-architecture.txt"
-      printf "%s\\n" "incomplete" > "$watch_log/product-$product-architecture.status.pending"
-      mv "$watch_log/product-$product-architecture.status.pending" "$watch_log/product-$product-architecture.txt.status.txt"
-      printf "%s\\n" "unavailable: product collection incomplete" > "$watch_log/product-$product-libraries.pending"
-      mv "$watch_log/product-$product-libraries.pending" "$watch_log/product-$product-libraries.txt"
-      printf "%s\\n" "incomplete" > "$watch_log/product-$product-libraries.status.pending"
-      mv "$watch_log/product-$product-libraries.status.pending" "$watch_log/product-$product-libraries.txt.status.txt"
-    done
-    for product in 0 1; do
-      printf "%s\\n" "unavailable: bundle signature collection incomplete" > "$watch_log/product-$product-bundle-signature.pending"
-      mv "$watch_log/product-$product-bundle-signature.pending" "$watch_log/product-$product-bundle-signature.txt"
-      printf "%s\\n" "incomplete" > "$watch_log/product-$product-bundle-signature.status.pending"
-      mv "$watch_log/product-$product-bundle-signature.status.pending" "$watch_log/product-$product-bundle-signature.txt.status.txt"
-    done
-    # Noninteractive Bash gives the observer a separate process group only with
-    # job control enabled. The bounded runner must never signal this group.
-    set -m
-    python3 "$ci_root/scripts/ci/apple_readiness_watch.py" \\
-      --udid "$udid" --bundle-id "$bundle_id" --scope-root "$output" \\
-      --app "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/Persona" \\
-      --test-bundle "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/PlugIns/PersonaTests.xctest/PersonaTests" \\
-      --output "$watch_log" --seconds 900 &
-    watcher=$!
-    set +m
-    stop_watcher() {
-      local code=$?
-      trap - EXIT TERM INT
-      # A fast probe may finish while the product checks are still running.
-      # Give those bounded commands the existing short drain before asking the
-      # observer to stop its polling, then let final evidence finish naturally.
-      for _ in $(seq 1 50); do
-        [ -e "$watch_log/product-ready" ] && break
-        kill -0 "$watcher" 2>/dev/null || break
-        sleep 0.1
-      done
-      : > "$watch_log/observer.stop"
-      # This observer has its own process group, so the readiness timeout does
-      # not kill its evidence. Send the stop to that group explicitly: waiting
-      # without it would leave the observer collecting until the full horizon.
-      kill -TERM "-$watcher" 2>/dev/null || kill -TERM "$watcher" 2>/dev/null || true
-      # The observer stops polling after its bounded product phase, then
-      # completes final evidence. The outer 900-second deadline still owns a
-      # stuck watcher; never kill it before that final collection.
-      wait "$watcher" || true
-      # Close any remaining descendant after the watcher has finished.
-      kill -KILL "-$watcher" 2>/dev/null || true
-      wait "$watcher" || true
-      exit "$code"
-    }
-    trap stop_watcher EXIT TERM INT'''
-            self.assertEqual(current[readiness_start:readiness_end], current_readiness)
-            previous_readiness = '''    mkdir -p "$watch_log"
-    python3 "$ci_root/scripts/ci/apple_readiness_watch.py" \\
-      --udid "$udid" --bundle-id "$bundle_id" --scope-root "$output" \\
-      --app "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/Persona" \\
-      --test-bundle "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/PlugIns/PersonaTests.xctest/PersonaTests" \\
-      --output "$watch_log" --seconds 900 &
-    watcher=$!
-    stop_watcher() {
-      local code=$?
-      trap - EXIT TERM INT
-      if kill -0 "$watcher" 2>/dev/null; then
-        mkdir -p "$watch_log"
-        : > "$watch_log/observer.stop"
-        kill -TERM "$watcher" 2>/dev/null || true
-      fi
-      # This wait is inside the original readiness deadline. The outer process
-      # group deadline still bounds a stuck watcher and all its child commands.
-      wait "$watcher" || true
-      exit "$code"
-    }
-    trap stop_watcher EXIT TERM INT'''
-            current = current[:readiness_start] + previous_readiness + current[readiness_end:]
-            current = current.replace('OFFLINE_PROJECT="$SOURCE/apple/PersonaOfflineUnitTests.xcodeproj"\n', '')
-            current = current.replace('xcodebuild -project "$OFFLINE_PROJECT" -configuration Debug \\\n'
-                                      '    -clonedSourcePackagesDirPath "$SPM/SourcePackages"',
-                                      '"${XCODE[@]}"')
-            current = current.replace(wire, '')
-            current = current.replace(modules, '')
-            current = current.replace(core_only, '')
-            current = current.replace(domain, '').replace(domain_log, '').replace(device_log, '')
-            model_runtime = '''    # This focused lane runs no Watch or device batch, so it prepares only iOS.
-    if [ "$LANE" = ios-model-picker ] && [ "$platform" = watchOS ]; then
-      continue
-    fi
-'''
-            current = current.replace(model_runtime, '')
-            current = current.replace('  if [ "$LANE" != ios-model-picker ] && [ "$LANE" != ios-core-only ]; then\n', '')
-            model_selection = script[script.index('  if [ "$LANE" = ios-model-picker ]; then',
-                                                  script.index('  IOS_EXCLUSIONS=')):script.index(
-                                                      '  if [ "$LANE" = ios-regressions ]; then',
-                                                      script.index('  IOS_EXCLUSIONS='))]
-            current = current.replace(model_selection, '')
-            model_result = script[script.index('  if [ "$LANE" = ios-model-picker ]; then',
-                                               script.index('  IOS_FAILED=0')):script.index(
-                                                   '  if [ "$LANE" = ios-regressions ]; then',
-                                                   script.index('  IOS_FAILED=0'))]
-            current = current.replace(model_result, '')
-            current = current.replace(' && [ "$LANE" != ios-model-picker ]', '')
-            current = current.replace(' && [ "$LANE" != ios-core-only ]', '')
-            current = current.replace(' || [ "$LANE" = ios-core-only ]', '').replace('|ios-core-only', '')
-            current = current.replace(' || [ "$LANE" = ios-model-picker ]', '').replace('|ios-model-picker', '')
-            current = current.replace(' || [ "$LANE" = ios-ipad-diagnostic ]', '').replace('|ios-ipad-diagnostic', '')
-            current = current.replace('      checker="$1"; bundle="$2"; log="$3"; watch_log="$4"; udid="$5"; ci_root="$6"; bundle_id="$7"; output="$8"; diagnostics="$9"; lane="${10}"; shift 10',
-                                      '      checker="$1"; bundle="$2"; log="$3"; watch_log="$4"; udid="$5"; ci_root="$6"; bundle_id="$7"; output="$8"; shift 8')
-            current = current.replace('''        for _ in $(seq 1 50); do
-          [ -e "$watch_log/product-ready" ] && break
-          kill -0 "$watcher" 2>/dev/null || break
-          sleep 0.1
-        done
-        : > "$watch_log/observer.stop"
-        # Signal the independent observer group explicitly; otherwise the
-        # stop-file cannot end its polling after the readiness shell is gone.
-        kill -TERM "-$watcher" 2>/dev/null || kill -TERM "$watcher" 2>/dev/null || true
-        # Let the stop-aware observer finish bounded final evidence. The
-        # existing readiness deadline remains the hard outer bound.
-        wait "$watcher" || true
-        if kill -0 "$watcher" 2>/dev/null; then
-          kill -KILL "-$watcher" 2>/dev/null || kill -KILL "$watcher" 2>/dev/null || true
-        fi
-        wait "$watcher" || true
-''', '''        : > "$watch_log/observer.stop"
-        for _ in $(seq 1 50); do
-          kill -0 "$watcher" 2>/dev/null || break
-          sleep 0.1
-        done
-        if kill -0 "$watcher" 2>/dev/null; then
-          kill -KILL "-$watcher" 2>/dev/null || kill -KILL "$watcher" 2>/dev/null || true
-        fi
-        wait "$watcher" || true
-''')
-            current = current.replace('''      # Noninteractive Bash gives the observer a separate process group only
-      # with job control enabled. The bounded readiness runner must never kill
-      # this group while it finishes its bounded final evidence.
-      set -m
-      bash -c "exec python3 \\"\\$@\\"" -- "$ci_root/scripts/ci/apple_readiness_watch.py" \\
-        --udid "$udid" --bundle-id "$bundle_id" --scope-root "$output" \\
-        --app "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/Persona" \\
-        --test-bundle "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/PlugIns/PersonaTests.xctest/PersonaTests" \\
-        --output "$watch_log" --seconds 900 &
-      watcher=$!
-      set +m''', '''      # Give the observer its own group so a probe deadline cannot leave its
-      # detached collectors behind. Both steps use the unchanged budget.
-      bash -c "exec python3 \\"\\$@\\"" -- "$ci_root/scripts/ci/apple_readiness_watch.py" \\
-        --udid "$udid" --bundle-id "$bundle_id" --scope-root "$output" \\
-        --app "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/Persona" \\
-        --test-bundle "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/PlugIns/PersonaTests.xctest/PersonaTests" \\
-        --output "$watch_log" --seconds 900 &
-      watcher=$!''')
-            current = current.replace('      "$CI_ROOT" "$CI_BUNDLE_ID" "$OUTPUT" "$DIAGNOSTICS" "$LANE" "${IOS_COMMON[@]}" \\',
-                                      '      "$CI_ROOT" "$CI_BUNDLE_ID" "$OUTPUT" "${IOS_COMMON[@]}" \\')
-            current = current.replace(DIAGNOSTIC_COLLECTION, '')
-            current = current.replace('    local scope=all\n    if [ "$LANE" = ios-ipad-diagnostic ]; then\n      scope=regular\n    fi\n', '')
-            current = current.replace('      "$OUTPUT" "$DIAGNOSTICS" --scope "$scope"', '      "$OUTPUT" "$DIAGNOSTICS"')
-            current = current.replace('  else\n    # pipefail keeps the bounded command\'s failure status. The existing failure\n    # collector retains this allowlisted console log with its xcresult.\n    ci_run "$@" 2>&1 | tee "$OUTPUT/$name.log"\n  fi\n}', '  else\n    ci_run "$@"\n  fi\n}')
-            current = current.replace('    if [ "$LANE" = ios-ipad-diagnostic ]; then\n      # A deliberate app-host diagnostic stops after its own strict probe and\n      # observer cleanup; it neither runs nor substitutes for the visual suite.\n      exit 0\n    fi\n', '')
-            # This issue intentionally replaces only the ordinary visual command
-            # with its observation-only wrapper; every other lane stays exact.
-            visual_start = current.index('    mkdir -p "$OUTPUT/regular-shots"\n    # Observe the actual visual invocation')
-            visual_end = current.index('    result ios-about-regular', visual_start)
-            original_start = original_script.index('    mkdir -p "$OUTPUT/regular-shots"',
-                                                    original_script.index('if [ "$LANE" = ios18 ]; then',
-                                                                          original_script.index('REGULAR_SIM=')))
-            original_end = original_script.index('    result ios-about-regular', original_start)
-            current = current[:visual_start] + original_script[original_start:original_end] + current[visual_end:]
-            self.assertEqual(current, original_script)
-
-    def test_regular_visual_observer_wraps_only_the_existing_visual_command(self):
-        script = SCRIPT.read_text()
-        start = script.index('    # Observe the actual visual invocation')
-        end = script.index('    result ios-about-regular', start)
-        visual = script[start:end]
-        self.assertIn("ci_run 'iOS regular-width About visual test on real iPad' 600 bash -c '", visual)
-        self.assertIn('--output "$watch_log" --seconds 600 &', visual)
-        self.assertIn('--record "$output/regular-visual-context.json"', visual)
-        self.assertIn('"$OUTPUT/diagnostics/live-regular-visual" "$REGULAR_SIM" "$CI_BUNDLE_ID"', visual)
-        self.assertIn('-only-testing:PersonaTests/AboutVersionRegularVisualTests', visual)
-        self.assertIn('test-without-building', visual)
-        self.assertIn('"$@" 2>&1 | tee "$output/ios-about-regular.log" || command_status=$?', visual)
-        self.assertIn('exit "$command_status"', visual)
-        self.assertNotIn('simctl boot', visual)
-        self.assertNotIn('simctl shutdown', visual)
-        self.assertNotIn('parallel-testing', visual)
 
     def test_regression_lane_stops_after_two_strict_suites(self):
         script = SCRIPT.read_text()
@@ -658,9 +411,9 @@ ci_run() {
   fi
   ''')
         self.assertLess(strict, script.index("test_batch ios-html-card 'iOS HTML card tests"))
-        # The established compact/About branch remains exactly unchanged.
+        # The focused lane runs its strict unit suites.
         self.assertEqual(focused, '''if [ "$LANE" = ios-focused ] || [ "$LANE" = ios-ipad-diagnostic ]; then
-    result ios-unit "$SIM" PageSearchableTests StarredMessagesTests LauncherModelChoiceTests OmpNewAgentTests PaseoPermissionModesTests PaseoProvidersTests AboutVersionCompactVisualTests
+    result ios-unit "$SIM" PageSearchableTests StarredMessagesTests LauncherModelChoiceTests OmpNewAgentTests PaseoPermissionModesTests PaseoProvidersTests
 ''')
         self.assertIn('elif [ "$LANE" != ios-regressions ] && [ "$LANE" != ios-model-picker ]; then', script[focused_start:ordinary])
         self.assertIn('if [ "$LANE" != ios-focused ]; then', script[finish:])
@@ -712,8 +465,6 @@ ci_run() {
         self.assertIn('python3 "$checker" "$bundle" TypeScaleTests', regular)
         self.assertIn("-only-testing:PersonaTests/TypeScaleTests", regular)
         self.assertIn("ci_run 'Verify hosted regular iPad test readiness' 900", regular)
-        self.assertIn("ci_run 'iOS regular-width About visual test on real iPad' 600", regular)
-        self.assertIn('result ios-about-regular "$REGULAR_SIM" AboutVersionRegularVisualTests', regular)
         readiness = regular
         self.assertIn('--app "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/Persona"', readiness)
         self.assertIn('--test-bundle "$output/ios-tests/Build/Products/Debug-iphonesimulator/Persona.app/PlugIns/PersonaTests.xctest/PersonaTests"', readiness)
@@ -917,21 +668,12 @@ ci_run() {
         self.assertLess(script.index('Grant Reminders access'), script.index('iOS offline unit and design/token tests'))
         self.assertNotIn('skip-testing:PersonaTests/PlaceReminderTests', script)
 
-    def test_floor_runs_both_visual_suites_on_their_real_size_class(self):
+    def test_floor_prepares_both_phone_and_tablet_simulators(self):
         script = SCRIPT.read_text()
-        for size in ("Compact", "Regular"):
-            suite = f"AboutVersion{size}VisualTests"
-            self.assertIn("-skip-testing:PersonaTests/" + suite, script)
-            self.assertIn(f"about_visual ios-visual-{size.lower()} {suite}", script)
+        self.assertNotIn("AboutVersionCompactVisualTests", script)
+        self.assertNotIn("AboutVersionRegularVisualTests", script)
         self.assertIn('IOS_TABLET="iPad (10th generation)"', script)
-        tablet = script.index('REGULAR_SIM=$(simulator_udid')
-        self.assertLess(script.index("about_visual ios-visual-compact"), tablet)
-        self.assertGreater(script.index("about_visual ios-visual-regular"), tablet)
-        self.assertIn("TEST_RUNNER_PERSONA_SHOTS=$OUTPUT/$name-shots", script)
-        self.assertIn('-testLanguage en -testRegion US', script)
-        self.assertIn('about_visual ios-visual-compact AboutVersionCompactVisualTests "$SIM"', script)
-        self.assertIn('about_visual ios-visual-regular AboutVersionRegularVisualTests "$REGULAR_SIM"', script)
-        self.assertIn('result "$name" "$device" "$suite"', script)
+        self.assertIn('REGULAR_SIM=$(simulator_udid', script)
 
     def test_native_mac_profile_preparation_is_gone_and_ios_tests_use_ad_hoc_signing(self):
         script = SCRIPT.read_text()
@@ -2069,8 +1811,8 @@ class AppleCoreOnlySplitTests(unittest.TestCase):
             "iOS offline unit and design/token tests",
             "iOS HTML card tests (separate batch)",
             "iOS bounded HTML security tests (separate batch)",
-            "Create stock regular-width About test simulator",
-            "iOS regular-width About visual test on real iPad",
+            "Create stock regular-width iPad test simulator",
+            "Verify hosted regular iPad test readiness",
             "Verify token baseline was not rewritten",
         ]
         positions = []
@@ -2404,7 +2146,8 @@ class AppleCoreOnlySplitTests(unittest.TestCase):
                     f"{var_name} increased over pre-#14496 baseline ({curr_val} > {base_val})",
                 )
 
-        self.assertEqual(len(curr_budgets["watcher_seconds"]), len(base_budgets["watcher_seconds"]))
+        # One fewer watcher after removing the standalone regular-width visual step.
+        self.assertEqual(len(curr_budgets["watcher_seconds"]), len(base_budgets["watcher_seconds"]) - 1)
         for curr_val, base_val in zip(curr_budgets["watcher_seconds"], base_budgets["watcher_seconds"]):
             self.assertLessEqual(curr_val, base_val, "watcher --seconds budget increased over pre-#14496 baseline")
 

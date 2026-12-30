@@ -16,15 +16,8 @@ TARGETS = PROJECT.split('targets:\n', 1)[1].split('schemes:\n', 1)[0]
 SCHEMES = PROJECT.split('schemes:\n', 1)[1]
 FORMER_NAME = ('jar' + 'vis').capitalize()
 
-TEST_ONLY_TARGET_EXCEPTIONS = {
-    'AboutVersionAccessibilityHost':
-        'Standalone test process for the shared About row accessibility tree; never embedded in Persona (#11150).',
-    'AboutVersionAccessibilityUITests':
-        'UI tests for the standalone About row accessibility host, not the production app (#11150).',
-}
+TEST_ONLY_TARGET_EXCEPTIONS = {}
 TEST_ONLY_SCHEME_EXCEPTIONS = {
-    'AboutVersionAccessibilityHost': 'Runs only the standalone About row accessibility UI tests (#11150).',
-    'AboutVersionVisualTests': 'Builds PersonaTests without PersonaUITests for About row visual comparisons (#11150).',
     'PersonaOfflineUnitTests': 'Builds and runs offline PersonaTests without PersonaUITests (#12474).',
 }
 
@@ -103,9 +96,9 @@ class AppleRenameTests(unittest.TestCase):
         self.assertNotIn('PersonaMac', schemes)
         self.assertFalse((APPLE / (FORMER_NAME + '.xcodeproj')).is_symlink())
 
-    def test_about_version_test_only_exceptions_are_narrow_and_reasoned(self):
-        expected_targets = {'AboutVersionAccessibilityHost', 'AboutVersionAccessibilityUITests'}
-        expected_schemes = {'AboutVersionAccessibilityHost', 'AboutVersionVisualTests', 'PersonaOfflineUnitTests'}
+    def test_test_only_exceptions_are_narrow_and_reasoned(self):
+        expected_targets = set()
+        expected_schemes = {'PersonaOfflineUnitTests'}
         for exceptions, expected in ((TEST_ONLY_TARGET_EXCEPTIONS, expected_targets),
                                      (TEST_ONLY_SCHEME_EXCEPTIONS, expected_schemes)):
             self.assertEqual(set(exceptions), expected)
@@ -118,8 +111,8 @@ class AppleRenameTests(unittest.TestCase):
             for name in expected:
                 with self.subTest(registered=name):
                     self.assertTrue(is_allowed_product_name(name, exceptions))
-            with self.subTest(unregistered='AboutVersionUnregisteredTests'):
-                self.assertFalse(is_allowed_product_name('AboutVersionUnregisteredTests', exceptions))
+            with self.subTest(unregistered='UnregisteredTests'):
+                self.assertFalse(is_allowed_product_name('UnregisteredTests', exceptions))
         self.assertTrue(is_allowed_product_name('Persona', {}))
 
     def test_intent_control_activity_and_info_keys_use_canonical_identity(self):

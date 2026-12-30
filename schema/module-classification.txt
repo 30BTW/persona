@@ -1349,8 +1349,6 @@ go server/internal/screen/capture core
 go server/internal/protectedapps computer-use
 go server/internal/sessionhost/handover/handovertest core
 # --- Apple ------------------------------------------------------------------------------------------------------
-apple apple/AboutVersionAccessibilityHost core
-apple apple/AboutVersionAccessibilityUITests core
 apple apple/IslandPeer core
 apple apple/LiveActivity core
 apple apple/Modules core

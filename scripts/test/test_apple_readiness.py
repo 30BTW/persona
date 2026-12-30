@@ -23,7 +23,6 @@ import host_bash  # noqa: E402
 PYTHON = sys.executable
 
 REGULAR_UDID = "44444444-4444-4444-4444-444444444444"
-REGULAR_SUITE = "AboutVersionRegularVisualTests"
 
 SCRIPT = ROOT / "scripts/ci/apple.sh"
 
@@ -37,22 +36,6 @@ FAKE_XCODE = textwrap.dedent('''\
         log.write(json.dumps(args) + "\\n")
     with (root / "xcode-env.jsonl").open("a") as log:
         log.write(json.dumps({key: os.environ[key] for key in ("TEST_RUNNER_PERSONA_SHOTS",) if key in os.environ}) + "\\n")
-    if "-only-testing:PersonaTests/AboutVersionRegularVisualTests" in args:
-        assert "-only-testing:PersonaTests/AboutVersionRegularVisualTests" in args, args
-        assert os.environ["TEST_RUNNER_PERSONA_SHOTS"].endswith("/regular-shots")
-        assert args[args.index("-destination") + 1] == "platform=iOS Simulator,id=44444444-4444-4444-4444-444444444444"
-        assert args[-1] == "test-without-building"
-        assert args.count("-only-testing:PersonaTests/AboutVersionRegularVisualTests") == 1
-        if os.environ.get("REGULAR_STATUS", "0") != "0":
-            sys.exit(int(os.environ["REGULAR_STATUS"]))
-        (root / "regular-suite-started").write_text("yes")
-        bundle = Path(args[args.index("-resultBundlePath") + 1])
-        bundle.mkdir()
-        tests = [] if os.environ.get("REGULAR_EMPTY") == "1" else [{"nodeType": "Test Case",
-            "nodeIdentifier": "PersonaTests/AboutVersionRegularVisualTests/theSharedRowMatchesTheNativeControlAtRegularWidth()",
-            "result": os.environ.get("REGULAR_RESULT", "Passed")}]
-        (bundle / "tests.json").write_text(json.dumps({"testNodes": tests}))
-        sys.exit(0)
     if args[-1] == "build-for-testing":
         assert args[args.index("-destination") + 1] == "generic/platform=iOS Simulator"
         status = int(os.environ.get("BUILD_STATUS", "0"))
@@ -361,7 +344,7 @@ class AppleReadinessTests(unittest.TestCase):
             block = source[start:end]
             owned_udid = NEW
         elif regular_only:
-            start = source.index("  # The same compiled fixture and compatible runtime as #11289")
+            start = source.index("  # Exercise the real test host on a fresh regular-width iPad simulator.")
             block = source[start:source.index('  ci_run \'Verify token baseline', start)]
             owned_udid = REGULAR_UDID
         else:
@@ -370,7 +353,7 @@ class AppleReadinessTests(unittest.TestCase):
             ordinary_result = source.index('  result ios-unit "$SIM" TypeScaleTests IconVocabularyTests', start)
             result_end = source.index('\n  fi', ordinary_result) + 3
             block += source[ordinary_result:result_end] + '\n  fi\n'
-            block += source[source.index("  # The same compiled fixture and compatible runtime as #11289"):
+            block += source[source.index("  # Exercise the real test host on a fresh regular-width iPad simulator."):
                             source.index('  ci_run \'Verify token baseline', start)]
             owned_udid = NEW
         shell = '''set -euo pipefail
@@ -587,23 +570,16 @@ IOS_TESTS=(xcodebuild -destination "platform=iOS Simulator,id=$SIM" -destination
         self.assertEqual(probe_arguments[probe_arguments.index("-resultBundlePath") + 1],
                          str(output / "ios-readiness.xcresult"))
 
-    def test_compact_visual_output_directory_is_run_specific_and_not_a_skip(self):
+    def test_shots_output_directory_is_run_specific(self):
         result, calls = self.run_preparation()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         expected = str(self.output / "shots")
         environments = [json.loads(line) for line in (self.root / "xcode-env.jsonl").read_text().splitlines()]
         self.assertEqual(environments[:2], [{}, {}])
         self.assertEqual(environments[2:], [{"TEST_RUNNER_PERSONA_SHOTS": expected},
-                                           {"TEST_RUNNER_PERSONA_SHOTS": expected},
-                                           {"TEST_RUNNER_PERSONA_SHOTS": str(self.output / "regular-shots")}])
+                                           {"TEST_RUNNER_PERSONA_SHOTS": expected}])
         for call in calls:
             self.assertFalse(any(argument.startswith("PERSONA_SHOTS=") for argument in call))
-        support = (ROOT / "apple/PersonaTests/AboutVersionRefractTests.swift").read_text()
-        self.assertIn('try #require(ProcessInfo.processInfo.environment["PERSONA_SHOTS"])', support)
-        self.assertIn("native.pixels == shared.pixels", support)
-        self.assertIn("try FileManager.default.createDirectory(at: root", support)
-        self.assertNotIn('IOS_UNIT_SELECTION+=(-skip-testing:PersonaTests/AboutVersionCompactVisualTests)',
-                         SCRIPT.read_text()[SCRIPT.read_text().index('if [ "$LANE" != packages ] && [ "$LANE" != ios-build ] && [ "$LANE" != ios-core-only ]; then'):SCRIPT.read_text().index('if [ "$LANE" = ios18 ]; then', SCRIPT.read_text().index('IOS_FAILED=0'))])
 
     def test_callkit_in_the_built_app_stops_before_creating_any_device(self):
         result, calls = self.run_preparation(OTOOL_CALLKIT="1")
@@ -631,7 +607,7 @@ IOS_TESTS=(xcodebuild -destination "platform=iOS Simulator,id=$SIM" -destination
     def test_probe_leaving_device_booted_does_not_boot_it_again(self):
         result, calls = self.run_preparation(POST_PROBE_STATE="Booted")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len(calls), 5)
+        self.assertEqual(len(calls), 4)
         self.assertNotIn("simctl boot", (self.root / "calls").read_text())
         self.assertTrue((self.root / "privacy-granted").exists())
 

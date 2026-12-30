@@ -10,8 +10,6 @@ usage() {
     'Requires Bash, Python 3, timeout (or gtimeout), JAVA_HOME pointing to JDK 21,' \
     'and ANDROID_HOME (or ANDROID_SDK_ROOT) pointing to an installed Android SDK.' \
     'core-only-hub also needs Go and Docker for the disposable real-hub client check.' \
-    'Swift builds the source-pinned Refract CLI for the explicit About Version regeneration check in build-checks.' \
-    'The check fetches that exact public commit, verifies its deterministic source archive and never skips.' \
     'Also requires rustup and NDK 29.0.14206865: core:rustcore tests build the host JNI library;' \
     'core:rustcore-android packages arm64-v8a and x86_64 for the debug APK.' \
     'Terminal VT tests also build a host JNI library (Clang on Linux, Xcode tools on macOS).' \
@@ -44,7 +42,7 @@ LANE=full
 PROFILE=()
 # The lane that runs the app with an empty module list and the real-hub client check.
 CORE_ALONE_LANE=core-only-hub
-# The lane that runs source/resource checkers, Refract regeneration, and build-logic tests alongside the debug APK.
+# The lane that runs source/resource checkers and build-logic tests alongside the debug APK.
 CHECKS_LANE=build-checks
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -177,14 +175,9 @@ run_check() {
 
 # The checker tests and resource checks run in the build-checks lane alongside the debug APK and module guard.
 if [[ $LANE == full || $LANE == "$CHECKS_LANE" ]]; then
-  cd "$ROOT"
-  run_check 'Refract About Version regeneration' python3 -I scripts/app/refract_about_version.py check --download
-  run_check 'Refract About Build regeneration' python3 -I scripts/app/refract_about_build.py check --download
   cd "$ROOT/scripts/ci"
   run_check 'Android shard coverage tests' python3 -B test_android_shards.py
   cd "$ROOT/scripts/app"
-  run_check 'Refract About Version checker tests' python3 -B test_refract_about_version.py
-  run_check 'Refract About Build checker tests' python3 -B test_refract_about_build.py
   run_check 'translation checker tests' python3 -B test_android_i18n_check.py
   run_check 'token checker tests' python3 -B test_android_token_baseline.py
   run_check 'motion checker tests' python3 -B test_android_motion_baseline.py

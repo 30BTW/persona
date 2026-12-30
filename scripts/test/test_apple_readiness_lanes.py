@@ -7,7 +7,6 @@ import unittest
 
 import test_apple_readiness as readiness
 
-REGULAR_SUITE = readiness.REGULAR_SUITE
 NEW = readiness.NEW
 
 

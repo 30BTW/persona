@@ -253,7 +253,7 @@ package, and only on packages the change did not reach
 (`docs/lessons/testing.md`, "Go's test cache can repeat a pass the change broke").
 A plain `go test` while editing is fine; a result reported as verification comes from `-count=1`.
 
-Android runs six independently isolated lanes at once: `lint` (all-module `lint`), `build-checks` (checker tests, Refract/i18n/token/motion/Compose/domain guards, `build-logic :convention:test`, the debug APK, and `:app:moduleGuard`), `test-feature-0` (the first of two disjoint sorted feature-test shards, carrying the heaviest Robolectric feature modules), `test-core-module` (`:core:*` and `:module:*` tests), `test-feature-1-app` (the second feature shard plus `:app`, `:platform:*`, `:spacepro`, and any fallback modules), and `core-only-hub` (the empty-module-list check `-Ppersona.modules=` and the disposable real-hub client check).
+Android runs six independently isolated lanes at once: `lint` (all-module `lint`), `build-checks` (checker tests, i18n/token/motion/Compose/domain guards, `build-logic :convention:test`, the debug APK, and `:app:moduleGuard`), `test-feature-0` (the first of two disjoint sorted feature-test shards, carrying the heaviest Robolectric feature modules), `test-core-module` (`:core:*` and `:module:*` tests), `test-feature-1-app` (the second feature shard plus `:app`, `:platform:*`, `:spacepro`, and any fallback modules), and `core-only-hub` (the empty-module-list check `-Ppersona.modules=` and the disposable real-hub client check).
 The parts are balanced by measured task time, and each lane runs its parts in one Gradle invocation, so the upstream compilation they
 share runs once per lane rather than once per part (#3056, #50336, #50612). Module declarations are dynamically partitioned; unknown module prefixes
 use a fallback part, while unsupported declarations fail rather than skip coverage. Every module's complete test selector retains all
@@ -376,8 +376,8 @@ runtime or the 900-second deadlines. The iPad observer starts with deterministic
 then replaces them atomically as bounded collection completes. Its separate process group gets a short bounded stop drain;
 if collection still cannot finish, the group is reaped without leaking its detached collectors. Probe and result-inspection
 deadline regressions require status and evidence to exist and every recorded watcher PID to be gone.
-The ordinary `AboutVersionRegularVisualTests` invocation has its own observation-only `live-regular-visual/` directory
-and `regular-visual-context.json`, recorded immediately before its unchanged `xcodebuild`. Its scoped stream therefore
+The `apple_regular_visual_watch.py` observation helper uses its own `live-regular-visual/` directory
+and `regular-visual-context.json`. Its scoped stream therefore
 does not inherit the preceding readiness invocation's horizon. A 15-second sampler records only PID, parent PID, state
 and process name for the owned Persona host and a debugserver validated under it or its owned launchd_sim. A debugger
 first seen before the host remains associated with this invocation through its process start time while continuously

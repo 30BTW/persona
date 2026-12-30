@@ -462,7 +462,6 @@ Check the corresponding guide and source to see which phases have shipped.
 - [`docs/plans/plan-tmux-support.md`](plans/plan-tmux-support.md) tmux
 - [`docs/plans/plan-persona-screen-delivery.md`](plans/plan-persona-screen-delivery.md) Windows live-screen helper delivery
 - [`docs/plans/plan-persona-screen-delivery-implementation.md`](plans/plan-persona-screen-delivery-implementation.md) Windows helper implementation steps
-- [`docs/plans/plan-refract-settings-pilot.md`](plans/plan-refract-settings-pilot.md) Refract settings pilot
 - [`docs/plans/plan-rust-core.md`](plans/plan-rust-core.md) Shared Rust core
 - [`docs/plans/plan-rust-core-sync.md`](plans/plan-rust-core-sync.md) Sync driver
 - [`docs/plans/plan-rust-core-phase4-storage.md`](plans/plan-rust-core-phase4-storage.md) Local caches

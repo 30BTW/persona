@@ -11,7 +11,6 @@ import test_apple_readiness as readiness
 
 REGULAR_UDID = readiness.REGULAR_UDID
 
-REGULAR_SUITE = readiness.REGULAR_SUITE
 NEW = readiness.NEW
 PHONE = readiness.PHONE
 WATCH = readiness.WATCH
@@ -23,14 +22,12 @@ class AppleReadinessExecutionTests(readiness.AppleReadinessTests):
         result, calls = self.run_preparation()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue((self.root / 'xcodegen-calls').is_file(), 'the real xcodegen dump invocation was not captured')
-        self.assertEqual(len(calls), 5)
-        self.assertEqual([call[-1] for call in calls], ["build-for-testing"] + ["test-without-building"] * 4)
+        self.assertEqual(len(calls), 4)
+        self.assertEqual([call[-1] for call in calls], ["build-for-testing"] + ["test-without-building"] * 3)
         selectors = lambda args: [a for a in args if a.startswith(("-only-testing:", "-skip-testing:"))]
         self.assertEqual(selectors(calls[0]), selectors(calls[2]))
         self.assertEqual(selectors(calls[1]), ["-only-testing:PersonaTests/TypeScaleTests"])
         self.assertIn("-only-testing:PersonaTests", calls[2])
-        self.assertIn("-skip-testing:PersonaTests/" + REGULAR_SUITE, calls[0])
-        self.assertNotIn("-only-testing:PersonaTests/" + REGULAR_SUITE, calls[2])
         self.assertIn("ARCHS=" + os.uname().machine, calls[0])
         self.assertIn("ONLY_ACTIVE_ARCH=YES", calls[0])
         for call in calls[1:]:
@@ -80,8 +77,7 @@ class AppleReadinessExecutionTests(readiness.AppleReadinessTests):
         self.assertIn('regular About fixture', (self.root / "calls").read_text())
         self.assertIn('com.apple.CoreSimulator.SimRuntime.iOS-27-0', sim_calls)
         self.assertTrue((self.root / "regular-probe-started").exists())
-        self.assertTrue((self.root / "regular-suite-started").exists())
-        self.assertIn("ios-about-regular.xcresult: 1 test cases, zero failed/skipped", result.stdout)
+        self.assertFalse((self.root / "regular-suite-started").exists())
         self.assertEqual(self.fixture.device(REGULAR_UDID)["state"], "Shutdown")
         self.assertTrue((self.root / "privacy-granted").exists())
         self.assertTrue((self.root / "full-suite-started").exists())
@@ -95,10 +91,8 @@ class AppleReadinessExecutionTests(readiness.AppleReadinessTests):
             "Create stock iOS 26.0 test simulator|100",
             "Verify hosted iOS test readiness|900", "Grant Reminders access to the owned test app|300",
             "iOS offline unit and design/token tests|1800", "Inspect test results (ios-unit)|120",
-            "Create stock regular-width About test simulator|100",
+            "Create stock regular-width iPad test simulator|100",
             "Verify hosted regular iPad test readiness|900",
-            "iOS regular-width About visual test on real iPad|600",
-            "Inspect test results (ios-about-regular)|120",
         ])
         self.assertIn("TEST_RUNNER_PERSONA_SHOTS",
                       (self.root / "xcode-env.jsonl").read_text())

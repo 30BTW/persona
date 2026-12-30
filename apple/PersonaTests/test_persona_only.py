@@ -20,15 +20,8 @@ import yaml
 APPLE = Path(__file__).resolve().parents[1]
 _APPLE_FILES = None
 
-TEST_ONLY_TARGET_EXCEPTIONS = {
-    "AboutVersionAccessibilityHost":
-        "Standalone test process for the shared About row accessibility tree; never embedded in Persona (#11150).",
-    "AboutVersionAccessibilityUITests":
-        "UI tests for the standalone About row accessibility host, not the production app (#11150).",
-}
+TEST_ONLY_TARGET_EXCEPTIONS = {}
 TEST_ONLY_SCHEME_EXCEPTIONS = {
-    "AboutVersionAccessibilityHost": "Runs only the standalone About row accessibility UI tests (#11150).",
-    "AboutVersionVisualTests": "Builds PersonaTests without PersonaUITests for About row visual comparisons (#11150).",
     "PersonaOfflineUnitTests": "Builds and runs offline PersonaTests without PersonaUITests (#12474).",
 }
 
@@ -270,9 +263,9 @@ class PersonaOnlyTests(unittest.TestCase):
             self.assertEqual(path.name, "Persona.xcodeproj")
             self.assertFalse(path.is_symlink(), "project aliases must not return")
 
-    def test_about_version_test_only_exceptions_are_narrow_and_reasoned(self):
-        expected_targets = {"AboutVersionAccessibilityHost", "AboutVersionAccessibilityUITests"}
-        expected_schemes = {"AboutVersionAccessibilityHost", "AboutVersionVisualTests", "PersonaOfflineUnitTests"}
+    def test_test_only_exceptions_are_narrow_and_reasoned(self):
+        expected_targets = set()
+        expected_schemes = {"PersonaOfflineUnitTests"}
         for exceptions, expected in ((TEST_ONLY_TARGET_EXCEPTIONS, expected_targets),
                                      (TEST_ONLY_SCHEME_EXCEPTIONS, expected_schemes)):
             self.assertEqual(set(exceptions), expected)
@@ -285,26 +278,9 @@ class PersonaOnlyTests(unittest.TestCase):
             for name in expected:
                 with self.subTest(registered=name):
                     self.assertTrue(is_allowed_product_name(name, exceptions))
-            with self.subTest(unregistered="AboutVersionUnregisteredTests"):
-                self.assertFalse(is_allowed_product_name("AboutVersionUnregisteredTests", exceptions))
+            with self.subTest(unregistered="UnregisteredTests"):
+                self.assertFalse(is_allowed_product_name("UnregisteredTests", exceptions))
         self.assertTrue(is_allowed_product_name("Persona", {}))
-
-    def test_about_version_test_targets_and_schemes_keep_their_wiring(self):
-        project = yaml.safe_load(source("project.yml"))
-        targets = project["targets"]
-        schemes = project["schemes"]
-        ui_tests = targets["AboutVersionAccessibilityUITests"]
-        self.assertIn({"target": "AboutVersionAccessibilityHost"}, ui_tests["dependencies"])
-        self.assertEqual(ui_tests["settings"]["base"]["TEST_TARGET_NAME"], "AboutVersionAccessibilityHost")
-        accessibility = schemes["AboutVersionAccessibilityHost"]
-        self.assertEqual(accessibility["build"]["targets"], {
-            "AboutVersionAccessibilityHost": "all",
-            "AboutVersionAccessibilityUITests": ["test"],
-        })
-        self.assertEqual(accessibility["test"]["targets"], ["AboutVersionAccessibilityUITests"])
-        visual = schemes["AboutVersionVisualTests"]
-        self.assertEqual(visual["build"]["targets"], {"Persona": "all", "PersonaTests": ["test"]})
-        self.assertEqual(visual["test"]["targets"], ["PersonaTests"])
 
     def test_plists_have_unique_keys_and_exact_compatible_url_schemes(self):
         registered = set()

@@ -13,7 +13,7 @@ import sys
 import unittest
 
 import test_apple_readiness as readiness
-from test_apple_readiness import FAKE_CLEANUP_SIMCTL, NEW, PHONE, REGULAR_SUITE, REGULAR_UDID, ROOT, SCRIPT
+from test_apple_readiness import FAKE_CLEANUP_SIMCTL, NEW, PHONE, REGULAR_UDID, ROOT, SCRIPT
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # scripts/, for host_bash
 import host_bash  # noqa: E402
@@ -51,28 +51,21 @@ cleanup_device "$REGULAR_SIM" "$REGULAR_SIM_NAME" "$REGULAR_SIM_STARTED"
                                  "simctl list devices -j", f"simctl shutdown {REGULAR_UDID}",
                                  f"simctl delete {REGULAR_UDID}"])
 
-    def test_regular_about_suite_uses_an_owned_real_ipad_and_strict_result(self):
+    def test_regular_ipad_readiness_uses_an_owned_real_ipad_and_strict_result(self):
         result, calls = self.run_preparation(regular_only=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(len(calls), 2)
-        probe, call = calls
-        for args in (probe, call):
-            self.assertEqual(args[args.index("-scheme") + 1], "PersonaOfflineUnitTests")
+        self.assertEqual(len(calls), 1)
+        (probe,) = calls
+        self.assertEqual(probe[probe.index("-scheme") + 1], "PersonaOfflineUnitTests")
         self.assertEqual([a for a in probe if a.startswith(("-only-testing:", "-skip-testing:"))],
                          ["-only-testing:PersonaTests/TypeScaleTests"])
         self.assertEqual(probe[probe.index("-destination") + 1], "platform=iOS Simulator,id=" + REGULAR_UDID)
         self.assertEqual(probe[probe.index("-resultBundlePath") + 1], str(self.output / "ios-regular-readiness.xcresult"))
-        self.assertEqual(call[-1], "test-without-building")
-        self.assertEqual(call[call.index("-destination") + 1],
-                         "platform=iOS Simulator,id=" + REGULAR_UDID)
-        self.assertEqual([a for a in call if a.startswith(("-only-testing:", "-skip-testing:"))],
-                         ["-only-testing:PersonaTests/" + REGULAR_SUITE])
         self.assertEqual((self.output / "regular-simulator.log").read_text().strip(), REGULAR_UDID)
         self.assertIn('ipad-regular-fixture', (self.root / "calls").read_text())
         self.assertIn('com.apple.CoreSimulator.SimRuntime.iOS-27-0', (self.root / "calls").read_text())
         self.assertIn("1 test cases, zero failed/skipped", result.stdout)
         self.assertTrue((self.root / "regular-probe-started").exists())
-        self.assertTrue((self.root / "regular-suite-started").exists())
         self.assertEqual(self.fixture.device(PHONE)["state"], "Shutdown")
 
     def test_dedicated_ipad_diagnostic_stops_after_strict_probe_and_retains_its_scope(self):
@@ -201,18 +194,6 @@ exit 65
                         self.assertEqual((observer / f"product-0-{suffix}.txt.status.txt").read_text(), "0\n")
                     self.assertEqual((observer / "product-0-bundle-signature.txt.status.txt").read_text(), "0\n")
                     case.assert_recorded_processes_reaped(iphone=False)
-                finally:
-                    case.doCleanups()
-
-    def test_regular_about_failure_empty_or_skipped_results_cannot_pass(self):
-        for options in ({"REGULAR_STATUS": "7"}, {"REGULAR_EMPTY": "1"}, {"REGULAR_RESULT": "Skipped"}):
-            with self.subTest(options=options):
-                case = AppleReadinessTests()
-                case.setUp()
-                try:
-                    result, calls = case.run_preparation(regular_only=True, **options)
-                    self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                    self.assertEqual(len(calls), 2)
                 finally:
                     case.doCleanups()
 

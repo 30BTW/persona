@@ -318,10 +318,6 @@ class ReleaseProjectGenerationTests(unittest.TestCase):
             'AvailableLibraries': [{'LibraryIdentifier': 'ios-arm64-simulator', 'HeadersPath': 'Headers'}],
         }))
         (headers / 'module.modulemap').write_text('module PersonaTerminalVTC {}\n')
-        shared_about = Path('android/refract/about/AboutVersionRow.swift')
-        if (ROOT / shared_about).is_file():
-            (root / shared_about).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(ROOT / shared_about, root / shared_about)
         cfg = {'app': {'bundle_id': self.BID, 'team_id': 'EXAMPLE', **app}}
         with patch.object(config, 'ROOT', str(root)):
             config.xcconfig(cfg)

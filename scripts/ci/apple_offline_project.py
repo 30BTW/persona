@@ -3,7 +3,7 @@
 
 The ordinary project remains unchanged. The full offline project keeps the real
 Persona host and every PersonaTests source/selector, but excludes UI-test and
-unreferenced Watch/Share/Vision/About targets instead of compiling them again.
+unreferenced Watch/Share/Vision targets instead of compiling them again.
 Only explicitly focused lanes narrow test sources to their executed suites and
 reviewed shared helpers; command-line -only-testing flags alone cannot do that.
 """
@@ -20,10 +20,10 @@ PROFILES = ("full", "focused", "ipad-diagnostic", "terminal-feed")
 EXCLUDED = {
     "PersonaWatch", "PersonaWatchWidgets", "PersonaShare",
     "PersonaVision", "PersonaVisionWidgets", "PersonaVisionNotify", "PersonaVisionShare", "PersonaVisionUITests",
-    "PersonaUITests", "AboutVersionAccessibilityHost", "AboutVersionAccessibilityUITests",
+    "PersonaUITests",
 }
 CANONICAL_SCHEMES = {
-    "Persona", SCHEME, "AboutVersionVisualTests", "AboutVersionAccessibilityHost", "PersonaWatch", "PersonaVision",
+    "Persona", SCHEME, "PersonaWatch", "PersonaVision",
 }
 PACKAGES = {
     "MarkdownUI": {"url": "https://github.com/gonzalezreal/swift-markdown-ui", "from": "2.4.1"},
@@ -59,7 +59,6 @@ SOURCES = {
     ],
     "PersonaTests": [
         {"path": "PersonaTests", "excludes": ["*.json", "*.py"]},
-        {"path": "../android/refract/about/AboutVersionRow.swift"},
     ],
     "PersonaWidgets": [
         *({"path": path} for path in (
@@ -146,8 +145,6 @@ OFFLINE_ACTION = {
 # these focused lanes execute, including both readiness probes and the regular
 # iPad fixture, while leaving the ordinary full-test target byte-for-byte alone.
 FOCUSED_FILES = (
-    "AboutVersionRefractSupport.swift",  # AboutVersionVisualHost's production/shared models.
-    "AboutVersionRefractTests.swift",   # Compact and regular visual suites share this file.
     "FakeHub.swift",                    # StarredMessagesTests constructs its real API client here.
     "LauncherModelChoiceTests.swift",
     "OmpNewAgentTests.swift",
@@ -158,13 +155,10 @@ FOCUSED_FILES = (
     "TypeScaleTests.swift",             # Both iPhone and iPad readiness probes.
 )
 FOCUSED_SUITES = {
-    "AboutVersionRefractTests.swift": (
-        "AboutVersionCompactVisualTests", "AboutVersionRegularVisualTests",
-    ),
-    **{name + "Tests.swift": (name + "Tests",) for name in (
+    name + "Tests.swift": (name + "Tests",) for name in (
         "LauncherModelChoice", "OmpNewAgent", "PageSearchable",
         "PaseoPermissionModes", "PaseoProviders", "StarredMessages", "TypeScale",
-    )},
+    )
 }
 IPAD_DIAGNOSTIC_SUITES = {
     "AssistantHTMLCardTests.swift": ("AssistantHTMLCardTests",),
@@ -201,8 +195,6 @@ def focused_sources(project, source_root=None, profile="focused"):
                 raise ValueError(f"focused suite {suite} is missing from {name}; review the source list")
     canonical = project["targets"]["PersonaTests"]["sources"]
     sources = [{"path": canonical[0]["path"], "includes": files}]
-    if profile != "terminal-feed":
-        sources.append(deepcopy(canonical[1]))  # The About tests compile the shared row.
     return sources
 
 
@@ -261,7 +253,7 @@ def filtered(project, profile="full", source_root=None):
     if set(project["targets"]) - set(project["schemes"]) != {
         "PersonaTests", "PersonaWidgets", "PersonaNotify", "PersonaWatchWidgets",
         "PersonaVisionWidgets", "PersonaVisionNotify", "PersonaVisionShare", "PersonaShare", "PersonaUITests",
-        "AboutVersionAccessibilityUITests", "PersonaVisionUITests",
+        "PersonaVisionUITests",
     }:
         raise ValueError("the canonical project targets changed; regenerate and review the offline graph")
     validate_canonical_graph(project)

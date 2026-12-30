@@ -30,14 +30,11 @@ android {
         manifestPlaceholders["googleOAuthScheme"] = "persona.oauth.unset"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
-    // #13282 shares the exact reviewed generated source and immutable adapter with instrumentation only.
-    // The ordinary main/debug/release source sets never compile either file.
+    // Share WebBundleFixtures with instrumentation tests without exposing it to main/debug/release source sets.
     sourceSets.named("androidTest") {
         java.srcDir("src/test/kotlin")
         java.filter.include(
-            "persona/feature/settings/AboutBuildSnapshot.kt",
             "persona/feature/settings/WebBundleFixtures.kt",
-            "persona/feature/settings/generated/AboutBuildRow.kt",
         )
     }
 }

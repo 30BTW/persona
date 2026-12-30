@@ -183,14 +183,12 @@ class ShellLaneTests(unittest.TestCase):
             "out.write_text('{}\\n')\n"
             "print('PASS Android hub editions: mock toolchain')\n")
         self.hub_log = self.root / "android-hub-driver-arguments"
-        for name in ("test_refract_about_version.py", "test_refract_about_build.py", "test_android_i18n_check.py", "test_android_token_baseline.py",
+        for name in ("test_android_i18n_check.py", "test_android_token_baseline.py",
                      "test_android_motion_baseline.py", "test_android_slot_order.py", "android_i18n_check.py",
                      "android_token_baseline.py", "android_motion_baseline.py", "android_slot_order.py",
                      "test_android_compose_budget.py", "test_android_nested_throwables.py",
                      "android_compose_budget.py", "android_nested_throwables.py"):
             (self.root / "scripts/app" / name).write_text("pass\n")
-        (self.root / "scripts/app/refract_about_version.py").write_text("pass\n")  # pinned About Version regeneration (#9694)
-        (self.root / "scripts/app/refract_about_build.py").write_text("pass\n")  # independent Build probe (#13001)
         (self.root / "scripts/assets").mkdir()
         (self.root / "scripts/assets/gen_tokens.py").write_text("pass\n")  # the generated-tokens check (#4209)
         (self.root / "scripts/assets/gen_icon_meanings.py").write_text("pass\n")  # the icon meanings check (#4209)
@@ -259,11 +257,9 @@ class ShellLaneTests(unittest.TestCase):
                     self.assertIn("--max-workers=2", alone[0])
                 else:
                     self.assertEqual(alone, [])
-                # Resource/checker tests and Refract regeneration run in the build-checks lane.
+                # Resource and checker tests run in the build-checks lane.
                 checks_lane = lane in ("full", "build-checks")
                 self.assertEqual("translation checker tests" in result.stdout, checks_lane)
-                self.assertEqual("Refract About Version checker tests" in result.stdout, checks_lane)
-                self.assertEqual("Refract About Build checker tests" in result.stdout, checks_lane)
                 # Motion ratchet + its unit tests run in the same build-checks lane as the token checks (#9897).
                 self.assertEqual("motion checker tests" in result.stdout, checks_lane)
                 self.assertEqual("motion literal baseline" in result.stdout, checks_lane)

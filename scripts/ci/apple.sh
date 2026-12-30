@@ -401,9 +401,6 @@ if [ "$LANE" != packages ] && [ "$LANE" != ios-build ] && [ "$LANE" != ios-core-
   # despite @MainActor or xcodebuild's parallel-testing switch (#2025).
   # Compile before creating the device: compilation cannot consume its readiness deadline.
   # The full execution retains exactly the same suite selection.
-  # #11289's real .regular foreground scene cannot run on this lane's iPhone.
-  # It is neither skipped nor replaced with an overridden trait: a separate
-  # real-iPad test-without-building lane below runs the unchanged pixel test.
   if [ "$LANE" = ios-focused ] || [ "$LANE" = ios-ipad-diagnostic ]; then
   # Explicit diagnostic suites after the same build/readiness gates as ios.
   # The ordinary lane below is unchanged and keeps every selection/assertion.
@@ -412,11 +409,9 @@ if [ "$LANE" != packages ] && [ "$LANE" != ios-build ] && [ "$LANE" != ios-core-
     -only-testing:PersonaTests/LauncherModelChoiceTests
     -only-testing:PersonaTests/OmpNewAgentTests
     -only-testing:PersonaTests/PaseoPermissionModesTests
-    -only-testing:PersonaTests/PaseoProvidersTests
-    -only-testing:PersonaTests/AboutVersionCompactVisualTests)
+    -only-testing:PersonaTests/PaseoProvidersTests)
 else
   IOS_UNIT_SELECTION=("${IOS_EXCLUSIONS[@]}" -only-testing:PersonaTests
-    -skip-testing:PersonaTests/AboutVersionRegularVisualTests
     -skip-testing:PersonaTests/AssistantHTMLCardTests -skip-testing:PersonaTests/AssistantHTMLSecurityTests)
 fi
   if [ "$LANE" = ios-model-picker ]; then
@@ -608,21 +603,13 @@ fi
     xcrun simctl privacy "$2" grant reminders "$3"
   ' -- "$SOURCE/scripts/app/sim-boot.sh" "$SIM" "$CI_BUNDLE_ID"
   export TEST_RUNNER_PERSONA_EVENTKIT_ROUNDTRIP=1
-  # The ordinary Persona scheme also runs the compact visual comparisons. Unlike
-  # the dedicated AboutVersionVisualTests scheme, supply their required evidence
-  # directory here, using only this disposable run's output, never a shared one.
   export TEST_RUNNER_PERSONA_SHOTS="$OUTPUT/shots"
 
   IOS_FAILED=0
-  if [ "$LANE" = ios18 ]; then
-    # These unit suites require real compact/regular scenes and screenshot output.
-    # Both execute below, in the language and region of AboutVersionVisualTests.
-    IOS_UNIT_SELECTION+=(-skip-testing:PersonaTests/AboutVersionCompactVisualTests)
-  fi
   test_batch ios-unit 'iOS offline unit and design/token tests' "$UNIT_SECONDS" "${IOS_TESTS[@]}" "${IOS_UNIT_SELECTION[@]}" \
     -resultBundlePath "$OUTPUT/ios-unit.xcresult" test-without-building
   if [ "$LANE" = ios-focused ] || [ "$LANE" = ios-ipad-diagnostic ]; then
-    result ios-unit "$SIM" PageSearchableTests StarredMessagesTests LauncherModelChoiceTests OmpNewAgentTests PaseoPermissionModesTests PaseoProvidersTests AboutVersionCompactVisualTests
+    result ios-unit "$SIM" PageSearchableTests StarredMessagesTests LauncherModelChoiceTests OmpNewAgentTests PaseoPermissionModesTests PaseoProvidersTests
   elif [ "$LANE" != ios-regressions ] && [ "$LANE" != ios-model-picker ]; then
     result ios-unit "$SIM" TypeScaleTests IconVocabularyTests TokenRatchetTests StyleSpecTests
   fi
@@ -644,31 +631,15 @@ fi
     -resultBundlePath "$OUTPUT/ios-html-security.xcresult" test
   result ios-html-security "$SIM" AssistantHTMLSecurityTests
   fi
-  if [ "$LANE" = ios18 ]; then
-    about_visual() {
-      local name="$1" suite="$2" device="$3"
-      mkdir -p "$OUTPUT/$name-shots"
-      test_batch "$name" "iOS 18.6 $suite" 600 env "TEST_RUNNER_PERSONA_SHOTS=$OUTPUT/$name-shots" \
-        "${IOS_COMMON[@]}" -destination "platform=iOS Simulator,id=$device" -destination-timeout 120 \
-        -testLanguage en -testRegion US "-only-testing:PersonaTests/$suite" \
-        -resultBundlePath "$OUTPUT/$name.xcresult" test
-      result "$name" "$device" "$suite"
-    }
-    about_visual ios-visual-compact AboutVersionCompactVisualTests "$SIM"
-  fi
 
-  # The same compiled fixture and compatible runtime as #11289, but on a real
-  # iPad whose foreground scene has .regular horizontal size class. This is a
-  # focused evidence lane within the Apple job, not a hidden platform skip.
+  # Exercise the real test host on a fresh regular-width iPad simulator.
   REGULAR_SIM_STARTED=1
-  ci_run 'Create stock regular-width About test simulator' 100 bash -c \
+  ci_run 'Create stock regular-width iPad test simulator' 100 bash -c \
     '"$1" --create-only --profile stock --runtime "$4" --device-type "$6" "$2" > "$3" 2> >(tee "$5" >&2)' \
     -- "$SOURCE/scripts/app/sim-boot.sh" "$REGULAR_SIM_NAME" "$OUTPUT/regular-simulator.log" "$IOS_RUNTIME" "$OUTPUT/regular-simulator-boot.log" "$IOS_TABLET"
   REGULAR_SIM=$(simulator_udid "$OUTPUT/regular-simulator.log")
-  if [ "$LANE" = ios18 ]; then
-    about_visual ios-visual-regular AboutVersionRegularVisualTests "$REGULAR_SIM"
-  else
-    # Exercise the real test host on the fresh iPad before the regular batch.
+  if [ "$LANE" != ios18 ]; then
+    # Exercise the real test host on the fresh iPad before completing the lane.
     # Keep its strict probe, launch scope and evidence separate from the iPhone.
     python3 "$CI_ROOT/scripts/ci/apple_launch_diagnostics.py" \
       --record "$OUTPUT/regular-readiness-context.json" --udid "$REGULAR_SIM" --bundle-id "$CI_BUNDLE_ID"
@@ -746,53 +717,9 @@ fi
       -destination "platform=iOS Simulator,id=$REGULAR_SIM" -destination-timeout 120
     if [ "$LANE" = ios-ipad-diagnostic ]; then
       # A deliberate app-host diagnostic stops after its own strict probe and
-      # observer cleanup; it neither runs nor substitutes for the visual suite.
+      # observer cleanup.
       exit 0
     fi
-    mkdir -p "$OUTPUT/regular-shots"
-    # Observe the actual visual invocation, not only the successful readiness
-    # probe before it. Both stay inside the unchanged 600-second outer step.
-    TEST_RUNNER_PERSONA_SHOTS="$OUTPUT/regular-shots" \
-      ci_run 'iOS regular-width About visual test on real iPad' 600 bash -c '
-        set -euo pipefail
-        ci_root="$1"; output="$2"; watch_log="$3"; udid="$4"; bundle_id="$5"; shift 5
-        mkdir -p "$watch_log"
-        printf "%s\n" "collection incomplete; observation only; no launch cause established" > "$watch_log/observer.status.pending"
-        mv "$watch_log/observer.status.pending" "$watch_log/observer.status.txt"
-        printf "%s\n" "unavailable: observation incomplete" > "$watch_log/launch-system-after-60s.txt.pending"
-        mv "$watch_log/launch-system-after-60s.txt.pending" "$watch_log/launch-system-after-60s.txt"
-        printf "%s\n" "incomplete" > "$watch_log/launch-system-after-60s.txt.status.pending"
-        mv "$watch_log/launch-system-after-60s.txt.status.pending" "$watch_log/launch-system-after-60s.txt.status.txt"
-        # The observer owns its process group; the existing deadline still owns
-        # both it and xcodebuild. No boot, shutdown or launch setting changes.
-        set -m
-        python3 "$ci_root/scripts/ci/apple_launch_diagnostics.py" \
-          --record "$output/regular-visual-context.json" --udid "$udid" --bundle-id "$bundle_id"
-        python3 "$ci_root/scripts/ci/apple_regular_visual_watch.py" \
-          --udid "$udid" --bundle-id "$bundle_id" --scope-root "$output" \
-          --output "$watch_log" --seconds 600 &
-        watcher=$!
-        set +m
-        stop_watcher() {
-          local code=$?
-          trap - EXIT TERM INT
-          : > "$watch_log/observer.stop"
-          wait "$watcher" || true
-          if kill -0 "$watcher" 2>/dev/null; then
-            kill -KILL "-$watcher" 2>/dev/null || kill -KILL "$watcher" 2>/dev/null || true
-          fi
-          wait "$watcher" || true
-          exit "$code"
-        }
-        trap stop_watcher EXIT TERM INT
-        command_status=0
-        "$@" 2>&1 | tee "$output/ios-about-regular.log" || command_status=$?
-        exit "$command_status"
-      ' -- "$CI_ROOT" "$OUTPUT" "$OUTPUT/diagnostics/live-regular-visual" "$REGULAR_SIM" "$CI_BUNDLE_ID" \
-        "${IOS_COMMON[@]}" -destination "platform=iOS Simulator,id=$REGULAR_SIM" -destination-timeout 120 \
-        -only-testing:PersonaTests/AboutVersionRegularVisualTests \
-        -resultBundlePath "$OUTPUT/ios-about-regular.xcresult" test-without-building
-    result ios-about-regular "$REGULAR_SIM" AboutVersionRegularVisualTests
   fi
   ci_run 'Verify token baseline was not rewritten' 60 cmp "$CI_ROOT/apple/PersonaTests/TokenBaseline.json" "$SOURCE/apple/PersonaTests/TokenBaseline.json"
   exit "$IOS_FAILED"
