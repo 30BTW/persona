@@ -821,6 +821,65 @@ export function interactionPermissionSubject(request:Decision):string {
   return Object.keys(input).filter((key:string) => !hidden.includes(key)).sort().map((key:string) => key+': '+(typeof input[key]==='string' ? String(input[key]) : JSON.stringify(input[key]))).join('\n');
 }
 
+// One body-completeness judgment for outward message cards, shared by the UI, submit and owner reply. The summary and
+// the command are never treated as the message body. Cards without a preview or editable draft (non-text sends,
+// unparseable commands, proposals, batches) keep their existing behavior.
+export interface OutboundBodyReview {
+  body: string;
+  subject: string;
+  attachments: string[];
+  truncated: boolean;
+  hasEditableDraft: boolean;
+  textless: boolean;
+  blocked: boolean;
+  reasonKey: string;
+}
+
+export function interactionOutboundBodyReview(request: Decision): OutboundBodyReview | null {
+  if (request.kind !== 'permission') return null;
+  const data = rawInteraction(request);
+  const hasPreview = Wire.has(data, 'message_preview');
+  const preview = Wire.object(data, 'message_preview');
+  const editable = Wire.text(data, 'editable_text').trim();
+  const hasEditable = editable.length > 0;
+  if (!hasPreview && !hasEditable) return null;
+
+  const rawBody = Wire.text(preview, 'body');
+  const body = rawBody.trim().length > 0 ? rawBody : '';
+  const subject = Wire.text(preview, 'subject').trim();
+  const attachments = Wire.strings(preview, 'attachments')
+    .map((name: string) => name.trim())
+    .filter((name: string) => name.length > 0);
+  const truncated = Wire.bool(preview, 'truncated') || Wire.text(preview, 'truncation_reason').trim().length > 0;
+
+  // Upstream truncation without a complete editable draft blocks Allow even with attachments.
+  if (truncated && !hasEditable) {
+    return {
+      body, subject, attachments, truncated: true, hasEditableDraft: false, textless: false,
+      blocked: true, reasonKey: 'permission_body_incomplete'
+    };
+  }
+  // A complete preview with no body, subject, attachments or draft means the body is missing.
+  if (!truncated && body.length === 0 && subject.length === 0 && attachments.length === 0 && !hasEditable) {
+    return {
+      body: '', subject: '', attachments: [], truncated: false, hasEditableDraft: false, textless: false,
+      blocked: true, reasonKey: 'permission_body_missing'
+    };
+  }
+  // A complete textless preview carries its subject and/or attachments as content.
+  const textless = !truncated && body.length === 0 && !hasEditable &&
+    (subject.length > 0 || attachments.length > 0);
+  return {
+    body, subject, attachments, truncated, hasEditableDraft: hasEditable, textless,
+    blocked: false, reasonKey: ''
+  };
+}
+
+export function interactionOutboundBodyBlocked(request: Decision): boolean {
+  const review = interactionOutboundBodyReview(request);
+  return review !== null && review.blocked;
+}
+
 export function interactionSessionAllowance(request:Decision):boolean {
   const data=rawInteraction(request), agent=Wire.text(data,'agent');
   if (request.kind!=='permission' || ['secret_run','secret_handoff', PROPOSE_EXTERNAL_ACTIONS_TOOL].includes(Wire.text(data,'tool_name'))) return false;
@@ -866,7 +925,8 @@ export function interactionCanUseOwnerApprovalPhrase(
   const hasHardBlocks = interactionHasVoiceLintHardBlocks(request);
   const hardBlockSatisfied = !hasHardBlocks || ackHardBlocks;
   const state = interactionSenderState(request, selectedSender);
-  const canAllow = state.canSend && !blankEdit && denyReason.trim().length === 0 && hardBlockSatisfied;
+  const canAllow = state.canSend && !blankEdit && denyReason.trim().length === 0 && hardBlockSatisfied &&
+    !interactionOutboundBodyBlocked(request);
   return canUsePermissionOwnerPhrase(
     phrase,
     canAllow,
@@ -1710,6 +1770,7 @@ export function interactionResolution(request: Decision, action: string, values:
     const body = Wire.payload(['allow'], [allowed]);
     if (sessionAllowance) body['always']=true;
     if (allowed) {
+      if (interactionOutboundBodyBlocked(request)) throw new Error('outbound_body_incomplete');
       const fields = Wire.rows(data, 'fields'), filled = Wire.payload([], []);
       fields.forEach((field: Record<string, Object>) => {
         const key = Wire.text(field, 'key'), value = values[key];

@@ -235,6 +235,26 @@
     {
       "name": "edit_reason_other",
       "value": "Other"
+    },
+    {
+      "name": "permission_body_incomplete",
+      "value": "The message body is incomplete and can't be allowed. Prepare the full content again."
+    },
+    {
+      "name": "permission_body_missing",
+      "value": "No message body was received, so this can't be allowed."
+    },
+    {
+      "name": "permission_body_subject",
+      "value": "Subject"
+    },
+    {
+      "name": "permission_body_attachments",
+      "value": "Attachments"
+    },
+    {
+      "name": "permission_body_no_text",
+      "value": "No text body; only the subject and attachments are sent."
     }
   ]
 }

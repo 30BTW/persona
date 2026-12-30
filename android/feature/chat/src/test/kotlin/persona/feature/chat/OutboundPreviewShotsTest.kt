@@ -117,4 +117,78 @@ class OutboundPreviewShotsTest {
             save("phone-outbound-expanded-$theme")
         }
     }
+
+    private fun captureCard(name: String, card: Interaction, expand: Boolean = false) {
+        rule.setContent {
+            PersonaTheme(darkTheme = false, reduceMotion = true) {
+                Column(
+                    Modifier.testTag("shot").width(400.dp)
+                        .background(PersonaTheme.palette.background)
+                        .padding(Tokens.Space.l),
+                ) {
+                    InteractionForm(
+                        interaction = card,
+                        machine = null,
+                        draft = AnswerDraft(),
+                        update = {},
+                        busy = false,
+                        uncertain = false,
+                        full = true,
+                        onAnswer = { _, _, _ -> },
+                        onTerminal = null,
+                        onExpand = {},
+                    )
+                }
+            }
+        }
+        rule.waitForIdle()
+        if (expand) {
+            rule.onNodeWithTag("outbound-preview-expand").performClick()
+            rule.waitForIdle()
+        }
+        save(name)
+    }
+
+    @Test
+    fun fullMultiParagraphBodyShot() = captureCard(
+        "outbound-full",
+        Interaction(
+            id = "shot-full", machineId = "m1", sessionId = "s1", kind = "permission",
+            toolName = "message_send", outwardWrite = true,
+            messagePreview = MessagePreview(
+                targetName = "Ops room",
+                body = (1..10).joinToString("\n\n") { "Full message paragraph $it with the actual text that will be sent." },
+            ),
+        ),
+        expand = true,
+    )
+
+    @Test
+    fun truncatedPrefixShot() = captureCard(
+        "outbound-truncated",
+        Interaction(
+            id = "shot-truncated", machineId = "m1", sessionId = "s1", kind = "permission",
+            toolName = "message_send", outwardWrite = true,
+            messagePreview = MessagePreview(
+                targetName = "Ops room",
+                body = (1..8).joinToString("\n") { "Truncated line $it" },
+                truncated = true, truncationReason = "preview_cap", attachments = listOf("report.pdf"),
+            ),
+        ),
+        expand = true,
+    )
+
+    @Test
+    fun textlessAttachmentsShot() = captureCard(
+        "outbound-attachments",
+        Interaction(
+            id = "shot-attachments", machineId = "m1", sessionId = "s1", kind = "permission",
+            toolName = "mail_send", outwardWrite = true,
+            messagePreview = MessagePreview(
+                subject = "Weekly digest",
+                attachments = listOf("quarterly-report.pdf", "budget.xlsx"),
+            ),
+        ),
+    )
+
 }

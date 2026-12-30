@@ -235,6 +235,26 @@
     {
       "name": "edit_reason_other",
       "value": "其他"
+    },
+    {
+      "name": "permission_body_incomplete",
+      "value": "消息正文不完整，无法批准。请重新准备完整内容。"
+    },
+    {
+      "name": "permission_body_missing",
+      "value": "未收到正文，无法批准。"
+    },
+    {
+      "name": "permission_body_subject",
+      "value": "主题"
+    },
+    {
+      "name": "permission_body_attachments",
+      "value": "附件"
+    },
+    {
+      "name": "permission_body_no_text",
+      "value": "无正文，仅发送主题和附件。"
     }
   ]
 }

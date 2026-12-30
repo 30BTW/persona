@@ -47,5 +47,9 @@
   "message_preview_to": "发送给",
   "message_preview_mentions": "@ 提及",
   "message_preview_body": "消息内容",
-  "message_preview_truncated": "消息较长，这里只显示前半部分，完整内容见详情。"
+  "message_preview_truncated": "消息正文不完整，无法批准。请重新准备完整内容。",
+  "message_preview_missing": "未收到正文，无法批准。",
+  "message_preview_subject": "主题",
+  "message_preview_attachments": "附件",
+  "message_preview_no_body": "无正文，仅发送主题和附件。"
 }

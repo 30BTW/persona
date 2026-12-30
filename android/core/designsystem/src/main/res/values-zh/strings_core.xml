@@ -608,7 +608,7 @@
     <string name="designsystem_core_archive_restored">已恢复</string>
     <string name="designsystem_core_outbound_preview_truncated">只显示这条消息的一部分（%1$s）。完整正文共 %2$d 个字符。</string>
     <string name="designsystem_core_outbound_preview_truncated_count">只显示这条消息的一部分。完整正文共 %1$d 个字符。</string>
-    <string name="designsystem_core_outbound_preview_truncated_generic">只显示这条消息的一部分。打开详情可查看完整正文。</string>
+    <string name="designsystem_core_outbound_preview_truncated_generic">消息正文不完整，无法批准。请重新准备完整内容。</string>
     <string name="designsystem_core_outbound_preview_truncation_transport_cap">超出传输上限</string>
     <string name="designsystem_core_outbound_preview_truncation_preview_cap">超出预览长度上限</string>
     <string name="designsystem_core_outbound_preview_truncation_summary_cap">超出摘要长度上限</string>

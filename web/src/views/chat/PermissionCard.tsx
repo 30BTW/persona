@@ -14,6 +14,7 @@ import { lazyPage } from "../../lib/lazy-page";
 import { ownerApprovalAttempt, replyOwnerApproval } from "../../lib/owner-approval";
 import { stripPermissionProtocol, type PermissionContext } from "../../lib/permission-context";
 import { draftSha256 } from "../../lib/sha256";
+import { outboundApprovalAllowed, outboundBodyReview } from "../../lib/outbound-body";
 import { cardToolName } from "../../lib/turn-words";
 import type { AutoAllowOption, Interaction } from "../../lib/types";
 import { Button, cx, Kbd, Menu, SECRET_INPUT, toast } from "../../ui/atoms";
@@ -129,7 +130,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     disabled: anyBusy || confirming,
   });
   const hardBlockSatisfied = !hasHardBlocks || editable.changed || ackHardBlocks;
-  const canAllow = hardBlockSatisfied && editable.canAllow && sender.canAllow && !tone.converting && !(ix.fields ?? []).some((field) => !field.optional && !(values[field.key] ?? "").trim());
+  const canAllow = hardBlockSatisfied && editable.canAllow && sender.canAllow && !tone.converting && !(ix.fields ?? []).some((field) => !field.optional && !(values[field.key] ?? "").trim()) && outboundApprovalAllowed(ix);
   const { cancel: cancelReview } = review;
   useEffect(() => {
     if (confirming && !canAllow) cancelReview();
@@ -312,7 +313,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
         edited={editable.changed}
         disabled={anyBusy || confirming}
       />
-      <PermissionBody ix={ix} complex={action.complex} sourceLabel={sourceLabel} sourceHref={sourceHref} onOpenSource={onOpenSource} />
+      <PermissionBody ix={ix} complex={action.complex} sourceLabel={sourceLabel} sourceHref={sourceHref} onOpenSource={onOpenSource} editedBody={ix.editable_text !== undefined ? editable.text : undefined} />
       {sender.renderPicker(tone)}
       {ix.fields?.map((field) => (
         <label key={field.key} className="mt-2 flex flex-col gap-1 text-meta font-medium text-ink">
@@ -392,7 +393,7 @@ function settingsTextChange(ix: Interaction): SettingsTextChange | null {
 }
 
 /** The card's source and original evidence. */
-export function PermissionBody({ ix, sourceLabel, sourceHref, onOpenSource, complex = approvalAction(ix).complex }: { ix: Interaction; complex?: boolean } & SourceLink) {
+export function PermissionBody({ ix, sourceLabel, sourceHref, onOpenSource, complex = approvalAction(ix).complex, editedBody }: { ix: Interaction; complex?: boolean; editedBody?: string } & SourceLink) {
   // a subagent's call (Claude Code sends its parent's session with agent_id and agent_type): say which one asks
   // (#4376); the main session's own cards (agent_type alone, as `claude --agent x` sets it, or "main") say nothing
   const from = sourceLabel ?? permissionFrom(ix);
@@ -419,7 +420,7 @@ export function PermissionBody({ ix, sourceLabel, sourceHref, onOpenSource, comp
         ) : (
           <p data-permission-from title={from} className="truncate text-[12px] leading-snug text-ink-3">{from}</p>
         ))}
-      <MessagePreviewBlock ix={ix} />
+      <MessagePreviewBlock ix={ix} editedBody={editedBody} />
       {ix.gated_command || (ix.tool_name !== "persona_settings" && ix.tool_input && Object.keys(ix.tool_input).length > 0)
         ? <ApprovalDetails ix={ix} complex={complex} />
         : <ToolPermissionDetails ix={ix} />}
@@ -428,21 +429,22 @@ export function PermissionBody({ ix, sourceLabel, sourceHref, onOpenSource, comp
 }
 
 /** The outgoing message of a single send/reply, up front: who or which chat it goes to, who it @-mentions, and its
- *  text with its line breaks. A long one folds to its first lines like every card text, and its own Details open the
- *  whole of it (#24195: nothing scrolls inside a waiting card); the node flags a body it cut as `truncated`. The raw
- *  command and technical parameters stay in the card's Details. Display only; Allow and Deny are unchanged, and a card
- *  without `message_preview` draws exactly as before. */
-function MessagePreviewBlock({ ix }: { ix: Interaction }) {
+ *  full text with line breaks. The body is shown in place, never folded: Allow is gated on the same completeness
+ *  review (`outboundBodyReview`), and a server cut or a missing body blocks Allow until the content is complete. */
+function MessagePreviewBlock({ ix, editedBody }: { ix: Interaction; editedBody?: string }) {
+  const review = outboundBodyReview(ix);
   const preview = ix.message_preview;
-  if (!preview) return null;
-  const target = preview.target_name?.trim() || preview.target_id?.trim() || "";
-  const body = preview.body ?? "";
-  if (!target && !body.trim()) return null;
-  const mentions = (preview.mentions ?? []).filter((m) => m.trim());
+  if (!review) return null;
+  const target = preview?.target_name?.trim() || preview?.target_id?.trim() || "";
+  const mentions = (preview?.mentions ?? []).filter((m) => m.trim());
+  // After an edit the collapsed body shows the draft that will actually be submitted.
+  const body = editedBody ?? review.body;
+  const hasContent = Boolean(target || mentions.length || review.subject || review.attachments.length || body || review.blocked);
+  if (!hasContent) return null;
   return (
     <div data-message-preview="" className="flex min-w-0 flex-col gap-1.5 rounded-control bg-inset px-2.5 py-2 shadow-hairline">
       {target && (
-        <p data-message-preview-target={preview.target_kind || ""} className="flex min-w-0 items-baseline gap-1.5 text-label text-ink-2">
+        <p data-message-preview-target={preview?.target_kind || ""} className="flex min-w-0 items-baseline gap-1.5 text-label text-ink-2">
           <span className="shrink-0 text-submeta font-medium text-ink-3">{t("approval-action.message_preview_to")}</span>
           <span className="min-w-0 break-words font-medium text-ink">{target}</span>
         </p>
@@ -455,12 +457,35 @@ function MessagePreviewBlock({ ix }: { ix: Interaction }) {
           ))}
         </p>
       )}
-      {body.trim() && (
-        <div role="group" aria-label={t("approval-action.message_preview_body")}>
-          <CardText id={`${ix.id}:message-preview`} title={t("approval-action.message_preview_body")} text={body} lines={6} outward data-message-preview-body="" />
+      {review.subject && (
+        <p data-message-preview-subject="" className="flex min-w-0 items-baseline gap-1.5 text-label text-ink-2">
+          <span className="shrink-0 text-submeta font-medium text-ink-3">{t("approval-action.message_preview_subject")}</span>
+          <span className="min-w-0 break-words font-medium text-ink">{review.subject}</span>
+        </p>
+      )}
+      {review.attachments.length > 0 && (
+        <div data-message-preview-attachments="" className="flex min-w-0 flex-col gap-1">
+          <span className="text-submeta font-medium text-ink-3">{t("approval-action.message_preview_attachments")}</span>
+          {review.attachments.map((name, index) => (
+            <span key={index} className="min-w-0 break-words text-meta leading-relaxed text-ink">{name}</span>
+          ))}
         </div>
       )}
-      {preview.truncated === true && <p data-message-preview-truncated="" className="text-submeta text-ink-3">{t("approval-action.message_preview_truncated")}</p>}
+      {body && (
+        <p role="group" aria-label={t("approval-action.message_preview_body")} data-message-preview-body=""
+          className="min-w-0 whitespace-pre-wrap break-words text-meta leading-relaxed text-ink">
+          {body}
+        </p>
+      )}
+      {review.textless && (
+        <p data-message-preview-no-body="" className="text-submeta text-ink-3">{t("approval-action.message_preview_no_body")}</p>
+      )}
+      {review.blocked && review.reasonKey && (
+        <p data-message-preview-blocked="" data-message-preview-truncated={review.truncated || undefined}
+          className="text-submeta leading-relaxed text-attention">
+          {t(review.reasonKey)}
+        </p>
+      )}
     </div>
   );
 }

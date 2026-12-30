@@ -63,10 +63,13 @@ fun rememberOutboundPreviewExpandState(interaction: Interaction): OutboundPrevie
     return remember(interaction.id, interaction.createdAt, preview.body) { OutboundPreviewExpandState() }
 }
 
-/** True when the phone preview gate is open: no canonical preview body remains folded or visually overflowing. */
+/** True when the phone preview gate is open: the canonical body is neither upstream-truncated nor still folded or
+ *  visually overflowing. Expanding a server-cut prefix never reveals the missing tail, so truncation stays blocked
+ *  unless a complete editable draft is the text being submitted. */
 fun outboundPreviewApprovalGateOpen(interaction: Interaction, state: OutboundPreviewExpandState): Boolean {
     if (interaction.messagePreview == null) return true
     val preview = interaction.outboundPreviewSummary()
+    if (preview.truncated && preview.bodySource != OutboundBodySource.EditableText) return false
     if (preview.bodySource == OutboundBodySource.Absent || preview.body.isNullOrBlank()) return true
     return !state.blocksReview(preview)
 }
@@ -248,13 +251,17 @@ fun OutboundPreviewBlock(
                 }
             }
         }
-        preview.truncationNotice?.let { notice ->
-            Text(
-                notice.text(),
-                style = type.caption,
-                color = palette.cautionText,
-                modifier = Modifier.testTag("outbound-preview-truncation-notice"),
-            )
+        // The editable draft is the text that will be submitted, so the preview's own cut is not a completeness
+        // problem for the card; do not show the "incomplete" notice next to the complete draft.
+        if (preview.bodySource != OutboundBodySource.EditableText) {
+            preview.truncationNotice?.let { notice ->
+                Text(
+                    notice.text(),
+                    style = type.caption,
+                    color = palette.cautionText,
+                    modifier = Modifier.testTag("outbound-preview-truncation-notice"),
+                )
+            }
         }
     }
 }

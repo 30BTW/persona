@@ -91,6 +91,7 @@ import {
   interactionVoiceLintReport, interactionHasVoiceLintHardBlocks,
   interactionOccurrenceKey, interactionSenderState, interactionPermissionOffersAlways,
   interactionCanUseOwnerApprovalPhrase, interactionPermissionAnsweredEcho,
+  interactionOutboundBodyReview, interactionOutboundBodyBlocked, OutboundBodyReview,
   interactionIsSessionReview, interactionSummary, interactionReviewKind, interactionReviewReport,
   interactionReviewCount, interactionBlockingCount, interactionReviewerLauncher, interactionReviewerModel,
   interactionSessionReviewUid, interactionActionBatchView, interactionIsActionBatchExpired, questionBodyDisclosure
@@ -2672,6 +2673,7 @@ export struct InteractionDecisionForm {
       this.permissionSenderState().canSend &&
       !this.permissionEditedTextBlank() &&
       !this.permissionHasDenyReason() &&
+      !interactionOutboundBodyBlocked(this.request) &&
       !this.request.fields.some((field:DecisionField) => field.required && !(this.textValues[field.key] || '').trim());
   }
   @Builder permissionVoiceLintSection() {
@@ -2744,6 +2746,70 @@ export struct InteractionDecisionForm {
       .id('interaction.permission.edit_reason_group')
     }
   }
+  @Builder permissionOutboundPreviewSection() {
+    if (!interactionHasEditableText(this.request)) {
+      const review: OutboundBodyReview | null = interactionOutboundBodyReview(this.request);
+      if (review !== null) {
+        Column({ space: Tokens.spaceXs }) {
+          if (review.body.length > 0) {
+            Text(review.body)
+              .width('100%')
+              .fontSize(Tokens.typeSize('bodyReading', this.headerEnvironment.isCompactSlab))
+              .minFontScale(Tokens.typeMinScale('bodyReading'))
+              .maxFontScale(Tokens.typeMaxScale('bodyReading'))
+              .lineHeight(Tokens.typeLineHeightVp('bodyReading', this.headerEnvironment.fontScale, this.headerEnvironment.isCompactSlab))
+              .fontColor(Colors.ink)
+              .id('interaction.permission.outbound_body')
+          }
+          if (review.subject.length > 0) {
+            Row({ space: Tokens.spaceS }) {
+              Text(tr('permission_body_subject'))
+                .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))
+                .fontColor(Colors.secondary)
+              Text(review.subject)
+                .layoutWeight(1)
+                .fontSize(Tokens.typeSize('bodyReading', this.headerEnvironment.isCompactSlab))
+                .fontColor(Colors.ink)
+            }.width('100%').alignItems(VerticalAlign.Top)
+            .id('interaction.permission.outbound_subject')
+          }
+          if (review.attachments.length > 0) {
+            Column({ space: Tokens.spaceXs }) {
+              Text(tr('permission_body_attachments'))
+                .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))
+                .fontColor(Colors.secondary)
+              ForEach(review.attachments, (name: string, index: number) => {
+                Text(name)
+                  .width('100%')
+                  .fontSize(Tokens.typeSize('bodyReading', this.headerEnvironment.isCompactSlab))
+                  .fontColor(Colors.ink)
+              }, (name: string, index: number) => name + index.toString())
+            }.width('100%').alignItems(HorizontalAlign.Start)
+            .id('interaction.permission.outbound_attachments')
+          }
+          if (review.textless) {
+            Text(tr('permission_body_no_text'))
+              .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))
+              .fontColor(Colors.secondary)
+              .id('interaction.permission.outbound_no_body')
+          }
+          if (review.blocked) {
+            Text(tr(review.reasonKey))
+              .width('100%')
+              .fontSize(Tokens.typeSize('caption', this.headerEnvironment.isCompactSlab))
+              .fontColor(Colors.danger)
+              .id('interaction.permission.outbound_body_blocked')
+          }
+        }
+        .width('100%')
+        .padding(Tokens.spaceM)
+        .backgroundColor(Colors.subtle)
+        .borderRadius(Tokens.radiusControl)
+        .alignItems(HorizontalAlign.Start)
+      }
+    }
+  }
+
   @Builder permissionOutboundSection() {
     if (interactionHasSenderOptions(this.request)) {
       OutboundSenderPicker({
@@ -2754,6 +2820,7 @@ export struct InteractionDecisionForm {
         onSelect: (key: string) => this.selectPermissionSender(key)
       })
     }
+    this.permissionOutboundPreviewSection()
     if (interactionHasEditableText(this.request)) {
       Column({ space: Tokens.spaceXs }) {
         Row({ space: Tokens.spaceS }) {

@@ -89,7 +89,7 @@ describe("an outward message's preview on its approval card", () => {
   };
   const preview = () => host.querySelector<HTMLElement>("[data-message-preview]");
 
-  it("shows the target, the @ mentions and the text with its line breaks before Details, folded like every card text (#24195)", async () => {
+  it("shows the target, the @ mentions and the full text with its line breaks in place, never folded", async () => {
     await draw(send);
     const block = preview()!;
     expect(block).not.toBeNull();
@@ -97,19 +97,16 @@ describe("an outward message's preview on its approval card", () => {
     expect(block.querySelector("[data-message-preview-target]")?.getAttribute("data-message-preview-target")).toBe("group");
     expect([...block.querySelectorAll("[data-message-preview-mentions] span")].map((s) => s.textContent)).toContain("@Alex");
     const body = block.querySelector<HTMLElement>("[data-message-preview-body]")!;
-    // its first lines, a blank line left out while folded, and nothing scrolling inside the card
-    expect(body.textContent).toBe("Deploy is done.\nPlease verify the dashboards.");
+    // The complete body, blank line and all, is visible without a fold or a Details dialog.
+    expect(body.textContent).toBe("Deploy is done.\n\nPlease verify the dashboards.");
     expect(body.className).toContain("whitespace-pre-wrap");
-    expect(body.className).toContain("line-clamp-6");
+    expect(body.className).not.toContain("line-clamp-");
     expect(body.className).not.toMatch(/overflow-(?:[xy]-)?(?:auto|scroll)|max-h-/);
-    expect(block.querySelector("[data-message-preview-truncated]")).toBeNull();
-    // the preview sits above the Details fold, and the raw command is still behind Details
+    expect(block.querySelector("[data-message-preview-blocked]")).toBeNull();
+    // The preview sits above the Details fold, and the raw command is still behind Details
     const toggle = host.querySelector<HTMLElement>("[data-testid=approval-details-toggle]")!;
     expect(block.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(host.querySelector("[data-gated-command]")).toBeNull();
-    // the exact text, blank line and all, is one press away in the preview's own Details
-    act(() => block.querySelector<HTMLButtonElement>("[data-card-text] > button[aria-expanded]")!.click());
-    expect(document.querySelector("[role=dialog] [data-card-whole-text]")?.textContent).toBe("Deploy is done.\n\nPlease verify the dashboards.");
   });
 
   it("names the target id when the chat name is unknown, and omits empty parts", async () => {
@@ -120,14 +117,17 @@ describe("an outward message's preview on its approval card", () => {
     expect(block.querySelector("[data-message-preview-body]")?.textContent).toBe("hi");
   });
 
-  it("says so, gently, when the body was cut", async () => {
+  it("shows the cut prefix and blocks Allow with an incomplete-body note", async () => {
     await draw({ ...send, message_preview: { ...send.message_preview, truncated: true } });
-    expect(preview()!.querySelector("[data-message-preview-truncated]")).not.toBeNull();
+    const block = preview()!;
+    expect(block.querySelector("[data-message-preview-truncated]")).not.toBeNull();
+    expect(block.querySelector("[data-message-preview-blocked]")).not.toBeNull();
   });
 
-  it("draws nothing for an empty preview, and the card is as before without the field", async () => {
+  it("blocks an empty preview with no subject or attachments, and draws nothing without the field", async () => {
     await draw({ ...send, message_preview: {} });
-    expect(preview()).toBeNull();
+    expect(preview()?.querySelector("[data-message-preview-blocked]")).not.toBeNull();
+    expect(preview()?.querySelector("[data-message-preview-body]")).toBeNull();
     const { message_preview: _omitted, ...plain } = send;
     await draw(plain);
     expect(preview()).toBeNull();

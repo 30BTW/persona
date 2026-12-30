@@ -568,7 +568,7 @@ data class CoreText(val key: Key, val args: List<Any> = emptyList()) {
         ArchiveRestored("Restored"),
         OutboundPreviewTruncated("Part of this message is hidden (%1\$s). The full text is %2\$d characters."),
         OutboundPreviewTruncatedCount("Part of this message is hidden. The full text is %1\$d characters."),
-        OutboundPreviewTruncatedGeneric("Part of this message is hidden. Open details to read the full text."),
+        OutboundPreviewTruncatedGeneric("The message body is incomplete and can't be allowed. Prepare the full content again."),
         OutboundPreviewTruncationTransportCap("cut for transport"),
         OutboundPreviewTruncationPreviewCap("message too long for the preview"),
         OutboundPreviewTruncationSummaryCap("message too long for the summary"),

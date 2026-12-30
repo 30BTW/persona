@@ -47,5 +47,9 @@
   "message_preview_to": "To",
   "message_preview_mentions": "Mentions",
   "message_preview_body": "Message",
-  "message_preview_truncated": "Showing the first part of a long message. The full text is in Details."
+  "message_preview_truncated": "The message body is incomplete and can't be allowed. Prepare the full content again.",
+  "message_preview_missing": "No message body was received, so this can't be allowed.",
+  "message_preview_subject": "Subject",
+  "message_preview_attachments": "Attachments",
+  "message_preview_no_body": "No text body; only the subject and attachments are sent."
 }

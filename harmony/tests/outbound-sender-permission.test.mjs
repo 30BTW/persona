@@ -110,7 +110,9 @@ const {
   interactionRequiresCardInput,
   interactionSessionAllowance,
   interactionResolution,
-  interactionHistoryResolution
+  interactionHistoryResolution,
+  interactionOutboundBodyReview,
+  interactionOutboundBodyBlocked
 } = await import('../entry/src/main/ets/models/InteractionDecision.ets');
 
 const { AgentDecisionCard, AgentDecisionQueue } = await import('../entry/src/main/ets/models/AgentDecisionQueue.ets');
@@ -862,4 +864,77 @@ test('outbound voice gate: lenient report parsing, interactionResolution full ma
   assert.match(maps.get('base').get('voice_lint_auto_fix_cjk_latin_space'), /Removed extra spacing/);
   assert.match(maps.get('zh_CN').get('voice_lint_auto_fix_cjk_latin_space'), /已去掉中英文与数字间的多余空格/);
   assert.match(maps.get('ja_JP').get('voice_lint_auto_fix_cjk_latin_space'), /文字と英数字の間のスペースを取り除きました/);
+});
+
+test('outbound body completeness gate: truncation, textless content, missing body and preview-less cards', () => {
+  const full = makePermissionDecision({ message_preview: { body: 'First paragraph.\n\nLast marker ZEBRA.' } });
+  const fullReview = interactionOutboundBodyReview(full);
+  assert.equal(fullReview.blocked, false);
+  assert.match(fullReview.body, /Last marker ZEBRA\./);
+  assert.deepEqual(interactionResolution(full, 'allow', {}), { allow: true });
+
+  const truncated = makePermissionDecision({
+    message_preview: { body: 'cut prefix', truncated: true, truncation_reason: 'preview_cap', attachments: ['a.pdf'] }
+  });
+  const truncatedReview = interactionOutboundBodyReview(truncated);
+  assert.equal(truncatedReview.blocked, true);
+  assert.equal(truncatedReview.attachments.length, 1);
+  assert.throws(() => interactionResolution(truncated, 'allow', {}), /outbound_body_incomplete/);
+  assert.throws(() => interactionResolution(truncated, 'allow_session', {}), /outbound_body_incomplete/);
+  assert.deepEqual(interactionResolution(truncated, 'deny', {}), { allow: false });
+
+  // A complete editable draft supersedes the cut preview.
+  const edited = makePermissionDecision({
+    editable_text: 'Complete draft',
+    message_preview: { body: 'cut prefix', truncated: true }
+  });
+  assert.equal(interactionOutboundBodyReview(edited).blocked, false);
+  assert.deepEqual(interactionResolution(edited, 'allow', {}), { allow: true });
+
+  const attachmentsOnly = makePermissionDecision({
+    message_preview: { attachments: ['quarterly-report.pdf', 'budget.xlsx'] }
+  });
+  const attachReview = interactionOutboundBodyReview(attachmentsOnly);
+  assert.equal(attachReview.blocked, false);
+  assert.equal(attachReview.textless, true);
+  assert.deepEqual(attachReview.attachments, ['quarterly-report.pdf', 'budget.xlsx']);
+  assert.deepEqual(interactionResolution(attachmentsOnly, 'allow', {}), { allow: true });
+
+  const subjectOnly = makePermissionDecision({ message_preview: { subject: 'Weekly digest', body: '' } });
+  const subjectReview = interactionOutboundBodyReview(subjectOnly);
+  assert.equal(subjectReview.blocked, false);
+  assert.equal(subjectReview.textless, true);
+  assert.equal(subjectReview.subject, 'Weekly digest');
+
+  const missing = makePermissionDecision({ message_preview: { body: '   ' } });
+  assert.equal(interactionOutboundBodyReview(missing).blocked, true);
+  assert.equal(interactionOutboundBodyBlocked(missing), true);
+  assert.throws(() => interactionResolution(missing, 'allow', {}), /outbound_body_incomplete/);
+
+  // No preview keeps existing behavior; decision_class alone must not gate.
+  const previewLess = makePermissionDecision({ outward_write: true, tool_name: 'larkcli', summary: 'lark-cli file send' });
+  assert.equal(interactionOutboundBodyReview(previewLess), null);
+  assert.deepEqual(interactionResolution(previewLess, 'allow', {}), { allow: true });
+  const classOnly = makePermissionDecision({ decision_class: 'outward', summary: 'ordinary extension write' });
+  assert.equal(interactionOutboundBodyReview(classOnly), null);
+  assert.deepEqual(interactionResolution(classOnly, 'allow', {}), { allow: true });
+
+  // Owner reply uses the same gate.
+  const phraseCard = (preview) => makePermissionDecision({
+    owner_proposal: true, owner_approval_phrases: ['approve send'],
+    message_preview: preview
+  });
+  assert.equal(interactionCanUseOwnerApprovalPhrase(phraseCard({ body: 'Full body' })), true);
+  assert.equal(interactionCanUseOwnerApprovalPhrase(phraseCard({ body: 'cut', truncated: true })), false);
+});
+
+test('permission form shares the body gate and renders the standard preview in the message area', () => {
+  const formSrc = readFileSync(
+    new URL('../entry/src/main/ets/components/InteractionDecisionForm.ets', import.meta.url),
+    'utf8'
+  );
+  assert.match(formSrc, /!interactionOutboundBodyBlocked\(this\.request\)/);
+  assert.match(formSrc, /interactionOutboundBodyReview\(this\.request\)/);
+  assert.match(formSrc, /permissionOutboundPreviewSection\(\)/);
+  assert.match(formSrc, /interaction\.permission\.outbound_body/);
 });
