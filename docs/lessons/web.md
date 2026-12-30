@@ -2840,3 +2840,11 @@ first screen is over its budget, look for such an edge before
 you split small helpers: moving a few hundred bytes of code measured anywhere from -50 to +100 B, as brotli cuts its
 blocks elsewhere, and words weigh most in Japanese. The UI governance counts a control that moves to a lazy file as new,
 so the frame with the button stayed where it was and what it says moved.
+
+## A missing field can be an answer, not a gap (#50607)
+
+Cards had a chain of stand-ins for an empty or generic title: direction, session row, to-do, folder. For a bot's card the
+hub leaves the title out on purpose, and each stand-in put it back. Before you fill in what the hub left out, ask whether
+it may have meant that, and give a surface one function for the name rather than `a || b || c` of its own: the sidebar,
+the system notification, Main chat's tray and the answered history each had one, and a fix of the chain alone would have
+missed them. Test it with a page that does know the name, and with the field going away while the card waits.

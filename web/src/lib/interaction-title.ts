@@ -1,7 +1,7 @@
 // Canonical real-title resolution for approval / "Needs you" interactions: prefers a real
 // direction name, conversation/session title, or linked to-do title over empty or generic
 // placeholders such as "Persona", while respecting manager scope and privacy boundaries.
-import { baseName, cardChatName } from "./format";
+import { baseName, cardChatName, isGenericInteractionTitle, unnamedCardChat } from "./format";
 import { chosenManager, sameManager } from "./manager-choice";
 import type { Todo } from "./todos";
 import type { AssistantInfo, Interaction, Session } from "./types";
@@ -12,13 +12,7 @@ function isIsolatedCwd(cwd: string | undefined): boolean {
   return Boolean(cwd && ISOLATED_CWD_RE.test(cwd));
 }
 
-/** Whether a raw interaction/session title is blank or a generic placeholder rather than a real title. */
-export function isGenericInteractionTitle(title: string | undefined): boolean {
-  const value = title?.trim() ?? "";
-  if (!value || value === ".") return true;
-  const lower = value.toLowerCase();
-  return lower === "persona" || lower === "claude code" || lower === "assistant";
-}
+export { isGenericInteractionTitle };
 
 /** Trimmed title when it carries a real non-generic name, else "". */
 export function realInteractionTitle(title: string | undefined): string {
@@ -35,6 +29,11 @@ export interface InteractionTitleContext {
   directionNames?: ReadonlyMap<string, string>;
   session?: Session;
 }
+
+/** The name of the card of a bot's chat, which is that card's own to say (cardChatName); undefined for any other card. `row`:
+ *  a row of the page's lists, which tells a bot's card from an older hub when it is that chat's. */
+export const botCardName = (ix: Interaction, row?: Session): string | undefined =>
+  ix.bot || (row?.bot && row.session_id === ix.session_id && row.machine_id === ix.machine_id) ? cardChatName(ix, row) : undefined;
 
 type RequestSource = Pick<Interaction, "machine_id" | "session_id" | "manager" | "cwd" | "private" | "secret"> & Pick<Session, "space">;
 
@@ -60,18 +59,19 @@ export function interactionTitleSources(source: RequestSource, ctx: InteractionT
 /**
  * Resolves a real non-generic title (direction > conversation/session > linked to-do) when
  * `ix.session_title` is empty or generic (e.g. "Persona"). Returns "" when `ix` already has a
- * real title, when `ix` is private/isolated/hidden/main, or when no real title is available.
+ * real title, when `ix` is private/isolated/hidden/main, or when no real title is available. The card of a
+ * bot's chat takes none of these: without a name of its own it goes by its bot (cardChatName).
  */
 export function resolveInteractionFallbackTitle(ix: Interaction, ctx: InteractionTitleContext): string {
-  const own = ix.bot && interactionTitleSources(ix, ctx).session;
-  if (ix.bot?.untitled || own?.bot?.untitled) return cardChatName(ix, own);
-  if (realInteractionTitle(ix.session_title) || !ix.session_id) return "";
+  if (!ix.session_id || (!ix.bot && realInteractionTitle(ix.session_title))) return "";
+  const { isolated, conversation: conv, session: row } = interactionTitleSources(ix, ctx);
+  if (unnamedCardChat(ix, row) !== undefined) return cardChatName(ix, row);
+  if (ix.bot) return "";
   const sid = ix.session_id;
   const mid = ix.machine_id;
   const assistant = ctx.assistant ?? null;
   const sameAssistant = Boolean(assistant && sameManager(ix.manager, assistant.manager));
   const isMain = Boolean(sameAssistant && assistant?.main && sid === assistant.main);
-  const { isolated, conversation: conv, session: row } = interactionTitleSources(ix, ctx);
   if (isolated || row?.hidden_by_directory || row?.session_hidden || isMain) return "";
 
   // 1. Canonical direction name (when scoped to the current manager).
@@ -106,7 +106,7 @@ export function resolveInteractionFallbackTitle(ix: Interaction, ctx: Interactio
  * "Persona") with no gated fallback, never leaks `task_title` or `cwd`.
  */
 export function displayInteractionTitle(ix: Interaction, fallbackTitle?: string, defaultFallback = "Persona"): string {
-  if (ix.bot && (fallbackTitle || ix.bot.untitled)) return fallbackTitle || cardChatName(ix); // its title is no name (#50239)
+  if (ix.bot && (fallbackTitle || unnamedCardChat(ix) !== undefined)) return fallbackTitle || cardChatName(ix); // no name of its own (#50239, #50607)
   const own = realInteractionTitle(ix.session_title);
   if (own) return own;
   const raw = ix.session_title?.trim() ?? "";

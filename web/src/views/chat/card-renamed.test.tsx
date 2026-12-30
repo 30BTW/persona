@@ -37,6 +37,9 @@ const twin = card("three", "3", { machine_id: "study" });
 // the bot has another Home Chat now, which the old one is folded under
 const renamed: Interaction = { ...first, session_title: "Home", bot: { ...helper, home: false, untitled: true }, folded_under_machine_id: "studio", folded_under: "home-2", folded_as: "side" };
 
+// the hub no longer names the chat on the card (#50607)
+const unnamed: Interaction = { ...first, session_title: undefined };
+
 let host: HTMLDivElement, root: Root;
 function Chat({ narrow }: { narrow: boolean }) {
   const all = useStore((s) => s.interactions);
@@ -69,13 +72,13 @@ const type = (box: HTMLTextAreaElement | HTMLInputElement, text: string) => act(
 });
 
 describe("a waiting card whose chat goes by another name", () => {
-  it.each([["wide", false], ["phone", true]])("stays the first, with the words typed into it and the focus (%s)", async (_, narrow) => {
+  it.each([["wide", false, renamed], ["phone", true, renamed], ["without a name now", false, unnamed]])("stays the first, with the words typed into it and the focus (%s)", async (_, narrow, again) => {
     await act(async () => root.render(<Chat narrow={narrow} />));
     const box = host.querySelector<HTMLTextAreaElement | HTMLInputElement>("textarea, input")!;
     act(() => box.focus());
     type(box, "Neither, wait a day");
     expect(document.activeElement).toBe(box);
-    push({ type: "interaction", interaction: renamed });
+    push({ type: "interaction", interaction: again });
     await act(async () => { await new Promise((r) => setTimeout(r)); });
     expect(host.querySelector("[data-pending-card]")!.textContent).toContain("Which one for one?");
     expect(host.querySelector("textarea, input")).toBe(box);

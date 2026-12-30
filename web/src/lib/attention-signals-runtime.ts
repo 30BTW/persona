@@ -25,7 +25,8 @@ import { stripBase } from "./base";
 import { requestRoute } from "./request-route";
 import { homeKey } from "./folded-rows";
 import { interactionCanAnswer } from "./answer-target";
-import { attentionReason, cardChatName, sessionTitle, activityOf } from "./format";
+import { attentionReason, cardChatName, sessionTitle, activityOf, unnamedCardChat } from "./format";
+import { botCardName } from "./interaction-title";
 import { hubNotice } from "./hub-notify";
 import { defaultManager } from "./manager-choice";
 import { failedTagsOver, listenForNotificationClicks } from "./notification-answer";
@@ -132,16 +133,19 @@ const unannounced = () => !systemNotifyAllowed({ here: inFront(), other: otherTa
  *  the open tabs. Clicking it opens the agent's conversation. `card` is the new
  *  card of a session that was already "Needs you" (#4058): it replaces the agent's earlier "Needs you" one (same tag), and the tabs
  *  share it by the card, so a transition just posted does not keep it back. Undefined when it was not posted, else
- *  the card a "Needs you" one is about. */
-function notify(s: Session | undefined, kind: "needs" | "finished", card?: Interaction): { about?: string } | undefined {
+ *  the card a "Needs you" one is about, and whether it names the chat of a bot's card. */
+function notify(s: Session | undefined, kind: "needs" | "finished", card?: Interaction): { about?: string; named?: boolean } | undefined {
   if (unannounced()) return;
   if (!s && card?.session_id !== "") return;
   const tag = `${s ? agentKey(s) : `card:${card!.id}`}#${kind}`;
   if (!claimNotification(card ? `${tag}@${card.id}` : tag)) return;
   // "Needs you": what the card asks, not the agent's last words (#4056); the hub tells the card before the session's state
   const waiting = kind === "needs" ? { ix: card ?? (s ? waitingCard(getState().interactions, s) : undefined), reason: s ? attentionReason(s) : undefined } : {};
+  // a bot's card is called what it says itself, whatever its chat's row is called (#50607)
+  const botCard = waiting.ix && botCardName(waiting.ix, s);
   const { title, body } = notificationText(
-    s ?? { title: card?.agent_label || (card && cardChatName(card)) || "", cwd: card?.cwd ?? "", last_text: "" },
+    botCard ? { title: botCard, cwd: "", last_text: s?.last_text ?? "" }
+      : s ?? { title: card?.agent_label || (card && cardChatName(card)) || "", cwd: card?.cwd ?? "", last_text: "" },
     kind,
     {
       needs: (name) => t("notify.needs_title", { name }),
@@ -168,7 +172,7 @@ function notify(s: Session | undefined, kind: "needs" | "finished", card?: Inter
   const ix = answerable?.id;
   // inside quiet hours a "Needs you" one comes without a sound (a finished one doesn't come at all: wants)
   postNotification({ title, body, tag, url: href(route), icon, ix, created_at: answerable?.created_at, review: !!answerable && (requiresReview(answerable) || (confirmationEnabled() && !!approvalImpact(answerable))), silent: inQuietHours(notifyPrefs()) }, () => navigate(route));
-  return { about: waiting.ix?.id };
+  return { about: waiting.ix?.id, named: botCard !== undefined && unnamedCardChat(waiting.ix!, s) === undefined };
 }
 
 /** The tag of the one notification for several finished turns (#4945): the next batch replaces it. */
@@ -341,6 +345,8 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
   // sessions whose "Needs you" came before any card (its first card is the same wait, CardEvent.follows)
   let cards: ReadonlyMap<string, number> | undefined = undefined;
   const announced = new Map<string, string>();
+  // of these, the ones on screen that name the chat of a bot's card
+  const named = new Set<string>();
   const bare = new Set<string>();
   // finished turns gathering for one notification (#4945), and the agents the finished notification on screen names
   let batch: { keys: string[]; firstAt: number; timer?: ReturnType<typeof setTimeout> } = { keys: [], firstAt: 0 };
@@ -392,7 +398,10 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
     for (const e of events) if (e.kind === "needs" && !interactions.some((ix) => homeKey(ix) === e.key)) bare.add(e.key);
     // answered or seen, here or elsewhere: its system notification goes too (#3458); and one about a card that is gone,
     // while the session waits on another; and a Could not allow one about a card that is gone
-    const settled = new Set([...settledTags(prev, next), ...answeredTags(announced, interactions), ...failedTagsOver(interactions)]);
+    // so does one naming a bot's chat whose card comes without that name now (#50607): it is not posted again, the page still says who waits
+    const unnamed = interactions.filter((ix) => unnamedCardChat(ix) !== undefined).map((ix) => ix.id);
+    const nameless = [...named].filter((k) => unnamed.includes(announced.get(k) ?? "")).map((k) => `${k}#needs`);
+    const settled = new Set([...settledTags(prev, next), ...answeredTags(announced, interactions), ...failedTagsOver(interactions), ...nameless]);
     settled.forEach(closeNotification);
     // every agent the batch notification names was seen (or is gone): it goes too (a single one goes by settledTags)
     if (batched.length && !batched.some((k) => next.get(k) === "unread")) {
@@ -400,7 +409,10 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
       batched = [];
       closeNotification(BATCH_TAG);
     }
-    for (const tag of settled) if (tag.endsWith("#needs")) announced.delete(tag.slice(0, -"#needs".length));
+    for (const tag of settled) if (tag.endsWith("#needs")) {
+      announced.delete(tag.slice(0, -"#needs".length));
+      named.delete(tag.slice(0, -"#needs".length));
+    }
     // what was pushed while every page was closed (#7459) goes too once its event is over, as the page's own do
     if (webPushFlag()) {
       const pending = new Set(interactions.map((ix) => ix.id));
@@ -468,8 +480,11 @@ export function createAttentionRuntime(initial: AttentionSnapshot, opts: Attenti
     for (const e of urgent) {
       const s = find(e.key);
       if (s ? isMuted(s, getState().mutes) : e.card?.session_id !== "") continue;
-      const about = notify(s, "needs", e.card)?.about;
-      if (about) announced.set(e.key, about);
+      const said = notify(s, "needs", e.card);
+      if (!said?.about) continue;
+      announced.set(e.key, said.about);
+      if (said.named) named.add(e.key);
+      else named.delete(e.key);
     }
     // A finished turn speaks once it has stayed finished (the status flaps working → done → working around a turn).
     // No sound when a "Needs you" one is going out with it: that one is the more urgent.

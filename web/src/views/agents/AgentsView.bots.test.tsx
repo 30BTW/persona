@@ -9,6 +9,7 @@ import type { AgentBot, AgentMessage, AgentSession } from "../../lib/agents";
 
 const state = vi.hoisted(() => ({
   features: [] as string[],
+  interactions: [] as unknown[],
   list: { sessions: [] as unknown[], loaded: true, error: "", sources: null },
   page: {} as { session?: unknown; messages: unknown[]; hasMore: boolean; nextCursor?: string },
   older: [] as unknown[],
@@ -35,7 +36,7 @@ vi.mock("../../lib/agent-more", async (original) => ({
 }));
 vi.mock("../../lib/store", async (original) => ({
   ...(await original<typeof import("../../lib/store")>()),
-  useStore: <T,>(select: (s: { features: string[] }) => T): T => select({ features: state.features }),
+  useStore: <T,>(select: (s: { features: string[]; interactions: unknown[] }) => T): T => select({ features: state.features, interactions: state.interactions }),
 }));
 // the paged list reads its own rows; here it draws the ones the test lists, through the page's own renderRow
 vi.mock("./PagedSessionList", () => ({ PagedSessionList: ({ renderRow }: { renderRow: (s: unknown) => React.ReactNode }) => <>{state.list.sessions.map((s, i) => <Fragment key={i}>{renderRow(s)}</Fragment>)}</> }));
@@ -76,6 +77,7 @@ beforeEach(async () => {
   localStorage.clear();
   setToken("synthetic-credential", "synthetic-device"); // what a message on its way is kept under
   state.features = [];
+  state.interactions = [];
   state.list = { ...state.list, sessions: [] };
   state.page = { messages: [], hasMore: false };
   state.older = [];
@@ -91,6 +93,27 @@ afterEach(() => {
   el.remove();
   setToken("");
   history.replaceState(null, "", "/");
+});
+
+describe("a bot's question line", () => {
+  it("calls the chat that asks only what its card does (#50607)", async () => {
+    history.replaceState(null, "", "/a");
+    const helper = { id: "b", name: "Research bot", home: false };
+    const waiting = [{ id: "q1", sessionId: "side", chatTitle: "Quarterly plan", ask: "Merge the fix today?" }, { id: "q2", chatTitle: "In the app only", ask: "Go on?" }];
+    const lines = async (...cards: unknown[]) => {
+      state.interactions = cards;
+      state.list = { ...state.list, sessions: [bot({ status: "needs_you", needsYou: 2, sessionId: "6f1c", waiting })] };
+      await open(<AgentsView key={JSON.stringify(cards)} onToggleSidebar={() => {}} />);
+      return [...el.querySelectorAll("[data-bot-question]")].map((q) => q.lastElementChild!.textContent);
+    };
+    const card = { id: "i", machine_id: "studio", session_id: "side", kind: "question", bot: helper };
+    const app = `${t("bot-chats.asked_in", { chat: "In the app only" })} · ${t("bot-chats.open_in_app", { app: "Orca" })}`;
+    const named = [t("bot-chats.asked_in", { chat: "Quarterly plan" }), app], unnamed = [t("bot-chats.asked_in_untitled"), app];
+    expect(await lines({ ...card, session_title: "Quarterly plan" })).toEqual(named);
+    expect(await lines(card)).toEqual(unnamed);
+    expect(await lines({ ...card, session_title: "Persona" })).toEqual(unnamed);
+    expect(await lines({ ...card, machine_id: "attic" })).toEqual(named); // another computer's chat of the same id
+  });
 });
 
 describe.each([["paged", ["sessions_list"]], ["legacy", []]])("bots in the %s list", (_, features) => {

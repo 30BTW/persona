@@ -54,7 +54,7 @@ const PLACEMENTS = (visibility: string) => {
 function hub({ switcher = "pinned", old = false, sources = [] as Record<string, unknown>[] } = {}) {
   const fix = { id: "b-fix", name: "Frontend fix" };
   const state = {
-    rows: rows(), posts: [] as { path: string; body: Record<string, unknown> }[], reads: 0, send: undefined as undefined | ((m: Record<string, unknown>) => void),
+    rows: rows(), cards: [] as Record<string, unknown>[], posts: [] as { path: string; body: Record<string, unknown> }[], reads: 0, send: undefined as undefined | ((m: Record<string, unknown>) => void),
     sessions: [
       MAIN_SESSION, chat("fix-home", "Frontend fix", "b-fix", "Frontend fix", { bot: { ...fix, home: true } }),
       chat("fix-login", "Login page is blank", "b-fix", "Frontend fix", { state: "needs_you", status: "blocked", pending_interactions: 1 }),
@@ -73,7 +73,7 @@ function hub({ switcher = "pinned", old = false, sources = [] as Record<string, 
     /** What the next POST for a new chat is answered with; "lost": it reaches the hub and its answer never comes back. */
     create: undefined as undefined | ((n: number) => { status?: number; body: unknown } | "lost"),
   };
-  const cards = [
+  state.cards = [
     question("i1", "fix-login", "Login page is blank", "Roll back or fix first?", ["Roll back", "Fix first"], { ...fix, home: false }),
     question("i2", "fix-old", "Button styles", "Keep the old button colors?", ["Keep", "Change"], { ...fix, home: false }),
     question("i3", "release-home", "Release helper", "Publish the 2.4 notes today?", ["Publish", "Wait"], { id: "b-release", name: "Release helper", home: true }),
@@ -89,6 +89,7 @@ function hub({ switcher = "pinned", old = false, sources = [] as Record<string, 
   const api = ({ path, method, body }: { path: string; method: string; body: unknown }) => {
     if (path === "/navigation/placements") return { body: PLACEMENTS(switcher) };
     if (path === "/machines") return { body: { machines: MACHINES } };
+    if (/^\/machines\/[^/]+\/metrics/.test(path)) return { body: { metrics: { points: [] } } };
     if (path === "/agents") return { body: { sources: [...state.rows.map((r) => ({ source: r.source, enabled: true, accounts: [{ accountId: r.accountId, provider: "bot", displayName: r.title }] })), ...sources] } };
     if (path === "/agents/sessions") return { body: { sessions: shown() } };
     if (path === "/agents/prefs") return { body: { pins: ["bot_orca-watch:endpoint"], view: {}, sections: [], assign: {} } };
@@ -106,7 +107,7 @@ function hub({ switcher = "pinned", old = false, sources = [] as Record<string, 
       return { body: { ...names, chatId: "c9", sessionId: "fix-new" } };
     }
     if (path === "/sessions" && method === "GET") return { body: { sessions: state.sessions } };
-    if (path === "/interactions") return { body: { interactions: cards } };
+    if (path === "/interactions") return { body: { interactions: state.cards } };
     const session = /^\/sessions\/studio\/([^/]+)(\/.*)?$/.exec(path);
     if (session) {
       const row = state.sessions.find((s) => s.session_id === session[1]);
@@ -455,6 +456,43 @@ for (const [width, viewport] of [["wide", DESKTOP], ["phone", PHONE]] as const) 
     await expect(reason).toHaveAttribute("data-blocker-code", "bot_folder");
     await expect(start).toBeDisabled();
     expect(state.posts).toEqual([]);
+  });
+
+  // #50607: the hub decides for each card whether it may name its chat, whatever the chat's own row is called
+  test(`a card without a name for its chat goes by its bot, though the page knows the chat's name (${width})`, async ({ openApp }) => {
+    const { state, options, pushSessions } = hub();
+    const page = await openApp({ ...options, viewport, path: "/inbox" });
+    const line = page.locator("main a").filter({ hasText: "Roll back or fix first?" }), asked = page.locator("[data-bot-question]").filter({ hasText: "Roll back or fix first?" });
+    await expect(line.locator("[data-bot-chat]")).toHaveText("Login page is blank");
+    // the same card again, without the name; the chat's row and the bot's own row go on having it
+    const { session_title: _, ...bare } = state.cards[0];
+    state.cards[0] = bare;
+    state.send!({ type: "interaction", interaction: bare });
+    await expect(line.locator("[data-bot-chat]")).toHaveText("New chat");
+    await expect(line).toContainText("Frontend fix");
+    pushSessions();
+    await page.waitForTimeout(300);
+    await expect(page.locator("main")).not.toContainText("Login page is blank");
+    if (phone) await openDrawer(page);
+    await expect(asked).toHaveText("Roll back or fix first?In another chat");
+    await shot(page, `card-without-name-${width}`);
+    // read again from the start, and on Overview
+    for (const path of ["/inbox", "/overview"]) {
+      await page.goto(new URL(path, page.url()).href);
+      const row = page.locator("main a, main button").filter({ hasText: "Roll back or fix first?" }).first();
+      await expect(row).toContainText("New chat");
+      await expect(row).toContainText("Frontend fix");
+      await expect(page.locator("main")).not.toContainText("Login page is blank");
+    }
+    await shot(page, `card-without-name-overview-${width}`);
+    // the chat's own page is called what its row is called
+    await page.goto(new URL("/s/studio/fix-login", page.url()).href);
+    await expect(page.locator("[data-chat-title]")).toHaveText("Login page is blank");
+    await expect(page.locator("[data-bot-answer-place]")).toHaveCount(0);
+    // and the name comes back with the card
+    state.cards[0] = { ...bare, session_title: "Login page is blank" };
+    await page.goto(new URL("/inbox", page.url()).href);
+    await expect(line.locator("[data-bot-chat]")).toHaveText("Login page is blank");
   });
 
   test(`a card whose chat gets another name keeps its place, the words typed and the caret (${width})`, async ({ openApp }) => {

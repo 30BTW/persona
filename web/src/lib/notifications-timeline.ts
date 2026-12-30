@@ -7,6 +7,7 @@ import { formatList, t } from "../i18n";
 import { conversationPage } from "./conversation-page";
 import { conversationTitle } from "./conversations";
 import { cardChatName, sessionTitle } from "./format";
+import { botCardName } from "./interaction-title";
 import { homeNeedsYouDecisions } from "./home-needs-you";
 import { plainMarkdown } from "./plain-markdown";
 import type { Route } from "./router";
@@ -491,8 +492,10 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
     const agentSession = findAgentSession(agentSessions, ix.machine_id, ix.session_id);
     const conv = findConversation(conversations, ix.session_id);
     // where the card came from: the conversation or session as this client knows it, then the name the record itself
-    // carries (a session this client has not loaded, #23839, as iPhone reads it), then the machine's name
+    // carries (a session this client has not loaded, #23839, as iPhone reads it), then the machine's name; a bot's card goes
+    // by the name it carries alone (#50607)
     const sourceLabel =
+      botCardName(ix, agentSession) ||
       (conv ? conversationTitle(conv) : undefined) ||
       (agentSession ? sessionTitle(agentSession) : undefined) ||
       cardChatName(ix) ||

@@ -41,6 +41,7 @@ import { isLegacyCodexRouteNotice } from "../../lib/compatibility";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
 import { AnsweredSummary, InteractionCard } from "../chat/Interactions";
 import { safeWebURL, sessionTitle } from "../../lib/format";
+import { botCardName } from "../../lib/interaction-title";
 import { answeredLookup, answeredSessions } from "./answered-lookup";
 import { lazyPage } from "../../lib/lazy-page";
 import { byTime } from "../../lib/times";
@@ -542,9 +543,11 @@ export function VerifyPassRow({ todo, rowKey, countsOpenAttr, verifyDrawerConten
 /** The whole card of a Needs you row, or the one line it is. `nested`: inside its opened row, which carries the row's key.
  *  `calmVerify`: rendered from the calm To verify tray (#15680), so a verification with no Pass round yet offers the
  *  one-click Pass fallback instead of the urgent Needs-you tray's open-task line (#16002). */
-/** A waiting session's title: the background supervisor's own name for the assistant's session (#17066), else its title. */
-export function waitingSessionTitle(session: Session): string {
-  return session.assistant ? backgroundSupervisorTitle(session) : sessionTitle(session);
+/** A waiting session's title: the background supervisor's own name for the assistant's session (#17066), else its title.
+ *  Over `card`, a bot's, the name that comes with the card (#50607). */
+export function waitingSessionTitle(session: Session, card?: Interaction): string {
+  const own = card && botCardName(card, session);
+  return own ? own : session.assistant ? backgroundSupervisorTitle(session) : sessionTitle(session);
 }
 
 /** Opens a waiting session: the assistant's (the background supervisor) as its conversation page, an Agent's chat. */
@@ -583,7 +586,7 @@ export function NeedsYouBody({ item: row, nested = false, step = false, calmVeri
   let agentCards: ReactNode = null;
   if (item.asks.length) {
     const title = item.kind === "agent"
-      ? waitingSessionTitle(item.session)
+      ? waitingSessionTitle(item.session, item.asks[0])
       : item.kind === "task"
         ? item.todo.title
         : "";

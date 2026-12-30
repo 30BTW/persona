@@ -80,7 +80,7 @@ function foldedRow(item: NeedsYouItem, calmVerify = false): { title: string; lin
     return { title: item.plan.tasks.length > 1 ? t("assistant-tasks.needs_more", { title: first, count: item.plan.tasks.length - 1 }) : first, kicker: t("assistant-tasks.plan_waiting") };
   }
   if (item.kind === "message") return { title: [field(item.item, "sender"), field(item.item, "chat")].filter(Boolean).join(" · ") || t("assistant-tasks.task_fallback"), line: field(item.item, "text"), kicker: stateName("needs_you") };
-  if (item.kind === "agent") return item.asks.length ? { title: waitingSessionTitle(item.session), line: cardLine(item.asks[0]), kicker: interactionKicker(item.asks[0]) } : undefined;
+  if (item.kind === "agent") return item.asks.length ? { title: waitingSessionTitle(item.session, item.asks[0]), line: cardLine(item.asks[0]), kicker: interactionKicker(item.asks[0]) } : undefined;
   if (item.asks.length) return { title: item.todo.title, line: cardLine(item.asks[0]), kicker: interactionKicker(item.asks[0]) };
   if (!item.approvalElsewhere && ownerDeliveryApproval(item.todo)) {
     const decision = rowDecisionAsk(item.todo, item.decisionDeferred);

@@ -6,7 +6,9 @@
 import { t } from "../../i18n";
 import { type AgentBot, type AgentSession, type BotWaiting, useAgentRows } from "../../lib/agents";
 import { askedIn, botLine, type BotState, hasTwin } from "../../lib/bot-rows";
+import { unnamedCardChat } from "../../lib/format";
 import { stateName } from "../../lib/state-labels";
+import { useStore } from "../../lib/store";
 import type { StatusMarkState } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import type { CodingAgentAvatarRing } from "../../ui/CodingAgentAvatar";
@@ -19,13 +21,15 @@ import { AgentAvatar } from "./AgentAvatar";
 
 /** What a waiting question's line says: the question, and under it which chat asked. Indented to the bot's name. */
 function BotQuestion({ bot, w }: { bot: AgentBot; w: BotWaiting }) {
+  // the chat has no name here while its card comes without one (#50607)
+  const unnamed = useStore((s) => s.interactions.some((ix) => ix.session_id === w.sessionId && ix.machine_id === bot.machineId && unnamedCardChat(ix) !== undefined));
   return (
     <span data-bot-question className="flex min-w-0 flex-1 flex-col pl-7.5">
       <span className="flex min-w-0 items-center gap-1.5 text-meta text-ink">
         <StatusMark state="needs_you" size="sm" label={false} />
         <span className="min-w-0 flex-1 truncate">{w.ask?.trim() || stateName("needs_you")}</span>
       </span>
-      <span className="truncate text-submeta text-ink-3">{askedIn(bot, w)}</span>
+      <span className="truncate text-submeta text-ink-3">{askedIn(bot, unnamed ? { ...w, chatTitle: undefined } : w)}</span>
     </span>
   );
 }

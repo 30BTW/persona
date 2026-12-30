@@ -40,6 +40,7 @@ import { When } from "../../ui/When";
 import { cardState } from "../../lib/card-focus";
 import { requestRoute } from "../../lib/request-route";
 import { useDirectionName } from "../../lib/direction-names";
+import { unnamedCardChat } from "../../lib/format";
 import { resolveInteractionFallbackTitle } from "../../lib/interaction-title";
 import { requestHome, requestHomeMachine } from "../../lib/child-sessions";
 import { Button, Collapse, cx, Dialog, IconButton, Loading, Menu, Spinner, toast, useMenu, type MenuItem } from "../../ui/atoms";
@@ -1681,8 +1682,9 @@ const AgentRow = memo(function AgentRow({ ix, off = false }: { ix: Interaction; 
   // a bot's chat (#50239): the bot first, then which of its chats asks. An older hub says so only on the chat's own row
   const bot = useStore((s) => (ix.bot ?? s.sessions[ix.machine_id]?.find((x) => x.session_id === ix.session_id)?.bot)?.name ?? "");
   const home = useStore((s) => Boolean((ix.bot ?? s.sessions[ix.machine_id]?.find((x) => x.session_id === ix.session_id)?.bot)?.home));
-  const title = interactionAgentTitle(ix, fallbackTitle);
-  const chat = !bot ? "" : title.trim() !== bot.trim() ? title : home ? t("bot-chats.home") : ""; // never its name twice
+  const unnamed = useStore((s) => unnamedCardChat(ix, s.sessions[ix.machine_id]?.find((x) => x.session_id === ix.session_id)));
+  const title = unnamed ?? interactionAgentTitle(ix, fallbackTitle);
+  const chat = !bot ? "" : title.trim() && title.trim() !== bot.trim() ? title : home ? t("bot-chats.home") : ""; // never its name twice
   const waits = interactionTitle(bot && !ix.bot ? { ...ix, bot: { id: "", name: bot } } : ix);
   const ask = interactionAskLine(ix);
   const glyph = IX_GLYPH[ix.kind];

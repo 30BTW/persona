@@ -170,7 +170,7 @@ export default function OverviewRequests({ overview, showFollowAll, outline = fa
           const detail = !hidden && ix.kind === "question" ? preview(ix.questions?.[0]?.question) : undefined;
           const own = resolveInteractionFallbackTitle(ix, { assistant, session, todos });
           const title = hidden ? t("overview-morning.private_request")
-            : preview((ix.bot && own) || realInteractionTitle(ix.session_title) || own)
+            : preview(own || realInteractionTitle(ix.session_title))
               || detail || interactionTitle(ix);
           return (
             <RequestLine key={ix.id} title={title} detail={detail} action={cardAction(ix, resolved.issuer, readOnly)}

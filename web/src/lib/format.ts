@@ -254,10 +254,25 @@ type SessionNameFields = Pick<Session, "title" | "cwd" | "assistant" | "slot_nam
 /** What a bot's chat that nobody has named goes by (`bot.untitled`, #50239): `status` as its row has it, absent when no row
  *  is at hand. */
 export const unnamedBotChat = (status?: string): string => t(!status ? "lib-format.untitled_session" : status === "offline" ? "lib-format.earlier_chat" : "lib-format.new_chat");
-/** The name a card has for the chat it is from. Its copy of a bot's chat can be the older one: `row`, that chat's own row when
- *  one is at hand, then decides whether anybody has named the chat. */
-export const cardChatName = (ix: Pick<Interaction, "session_title" | "bot">, row?: SessionNameFields): string =>
-  row?.bot && (row.bot.untitled || ix.bot?.untitled) ? sessionTitle(row) : ix.bot?.untitled ? unnamedBotChat() : ix.session_title?.trim() ?? "";
+/** Whether a raw interaction/session title is blank or a generic placeholder rather than a real title. */
+export const isGenericInteractionTitle = (title?: string): boolean => /^(\.|persona|claude code|assistant)?$/i.test(title?.trim() ?? "");
+
+type CardOfChat = Pick<Interaction, "session_title" | "bot"> & Partial<Pick<Interaction, "machine_id" | "session_id">>;
+type ChatRow = Pick<Session, "machine_id" | "session_id" | "bot" | "status">;
+/** What stands for the chat on a bot's card that comes without a name for it ("" for its Home Chat, which goes by the bot's
+ *  name); undefined on every other card. The hub decides for each card whether it may name its chat, so no other copy of the
+ *  name fills it in (#50607). `row`, when it is that chat's own, says which kind of chat it is, never what it is called. */
+export function unnamedCardChat(ix: CardOfChat, row?: ChatRow): string | undefined {
+  const own = row && row.session_id === ix.session_id && row.machine_id === ix.machine_id ? row : undefined;
+  const bot = own?.bot ?? ix.bot;
+  if (!bot || !(bot.untitled || ix.bot?.untitled || isGenericInteractionTitle(ix.session_title))) return undefined;
+  return bot.home && bot.name?.trim() ? "" : unnamedBotChat(own?.status);
+}
+/** The name a card has for the chat it is from: the one it comes with, else on a bot's card the bot and what stands for the chat. */
+export function cardChatName(ix: CardOfChat, row?: ChatRow): string {
+  const chat = unnamedCardChat(ix, row);
+  return chat === undefined ? ix.session_title?.trim() ?? "" : [(ix.bot ?? row?.bot)?.name?.trim(), chat].filter(Boolean).join(" · ");
+}
 
 export function herdrTabName(s: SessionNameFields): string {
   const kind = s.space_kind || s.host;

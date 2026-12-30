@@ -36,7 +36,7 @@ vi.mock("../../lib/inbox-page", async (load) => {
 
 const item = (id: string, title: string) => ({ id, source: "mail", kind: "mail", account: "a1", account_name: "me", title, preview: `${title} 的正文`, count: 1, tier: "action", updated_at: "2026-05-01T10:00:00Z" });
 const ix = (id: string, sid: string) => ({ id, machine_id: "mac", session_id: sid, session_title: `任务 ${sid}`, kind: "question", created_at: "2026-05-01T09:00:00Z" });
-const hub = vi.hoisted(() => ({ items: [] as unknown[] }));
+const hub = vi.hoisted(() => ({ items: [] as unknown[], cards: undefined as unknown[] | undefined }));
 const sessionsOf = () => ["s1", "s2", "s3"].map((sid) => ({ machine_id: "mac", session_id: sid, title: `任务 ${sid}`, cwd: "/code", status: "idle", state: "idle" }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
@@ -45,7 +45,7 @@ vi.mock("../../lib/api", async (orig) => ({
     // a real push is freshly parsed JSON: no item keeps its object identity
     if (path.startsWith("/inbox")) return Promise.resolve({ items: structuredClone(hub.items) });
     if (path === "/sessions") return Promise.resolve({ sessions: sessionsOf() });
-    if (path === "/interactions") return Promise.resolve({ interactions: [ix("ix1", "s1"), ix("ix2", "s2")] });
+    if (path === "/interactions") return Promise.resolve({ interactions: hub.cards ?? [ix("ix1", "s1"), ix("ix2", "s2")] });
     if (path === "/machines") return Promise.resolve({ machines: [{ id: "mac", name: "MacBook", online: true }] });
     return Promise.resolve({});
   },
@@ -71,6 +71,7 @@ beforeEach(async () => {
   resetInboxForTests();
   resetMailForTests();
   hub.items = [item("a", "周报"), item("b", "发布"), item("c", "账单")];
+  hub.cards = undefined;
   await act(() => refresh());
   host = document.createElement("div");
   document.body.append(host);
@@ -117,6 +118,37 @@ describe("收件箱：长列表少渲染", () => {
     await show({ ...question, session_title: "Frontend fix" }, { title: "Frontend fix", rev: 2, bot: { id: "b-1", name: "Frontend fix", home: true } });
     expect(rowText()).toContain(`Frontend fix${t("bot-chats.home")}`);
     expect(rowText()).toContain(t("lib-inbox.ix_named_asks", { name: "Frontend fix" }));
+  });
+
+  it("calls a bot's chat only what its card does, told again and after a reconnect (#50607)", async () => {
+    const bot = { id: "b-1", name: "Frontend fix", home: false };
+    const { session_title: _, ...bare } = { ...getState().interactions[0], bot, task_title: "Login page task" } as Interaction;
+    const named = { ...bare, session_title: "Login page" };
+    act(() => upsertSession({ ...getState().sessions.mac[0], title: "Login page", bot, rev: 2 }));
+    const line = () => [...host.querySelectorAll<HTMLAnchorElement>("a[href^='/s/mac/s1']")][0].textContent!;
+    const show = async (card: Interaction) => { Object.assign(getState(), { interactions: [card] }); act(() => upsertSession({ ...getState().sessions.mac[0], rev: (getState().sessions.mac[0].rev ?? 0) + 1 })); await flush(); };
+    const unnamed = `Frontend fix${t("lib-format.new_chat")}`;
+    await show(named);
+    expect(line()).toContain("Frontend fixLogin page");
+    for (const card of [bare, { ...bare, session_title: "Claude Code" }] as Interaction[]) {
+      await show(card);
+      expect(line()).toContain(unnamed);
+      expect(line()).not.toContain("Login page");
+      await show(named);
+      expect(line()).toContain("Frontend fixLogin page");
+    }
+    // the page was away while the name went: the list it reads again replaces the card of the same id and created_at
+    hub.cards = [bare];
+    await act(() => refresh());
+    act(() => upsertSession({ ...getState().sessions.mac[0], title: "Login page", bot, rev: 90 }));
+    await flush();
+    expect(getState().interactions).toEqual([bare]);
+    expect(line()).toContain(unnamed);
+    expect(line()).not.toContain("Login page");
+    await show({ ...bare, bot: { ...bot, home: true } } as Interaction);
+    act(() => upsertSession({ ...getState().sessions.mac[0], bot: { ...bot, home: true }, rev: 99 }));
+    await flush();
+    expect(line()).toContain(`Frontend fix${t("bot-chats.home")}`);
   });
 
   it("a machines push that keeps the machine's name renders no row again", async () => {

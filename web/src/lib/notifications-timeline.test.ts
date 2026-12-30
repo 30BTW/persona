@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { t } from "../i18n";
 import {
   buildUnifiedNotifications,
   filterUnifiedNotifications,
@@ -472,6 +473,15 @@ describe("where an answered card came from (#23839)", () => {
 
   it("prefers the conversation this client knows over the record's own name", () => {
     expect(build(rec({ session_id: "chat-main", session_title: "Stale title" })).sourceLabel).toBe("Main chat");
+  });
+
+  it("is what the record says for a bot's chat, never the name of its row (#50607)", () => {
+    const row = { ...agentSessions[0], bot: { id: "b", name: "Helper", home: false } };
+    const from = (over: Partial<Interaction>, bot: Interaction["bot"] = row.bot) => buildUnifiedNotifications({ notifications: [], pendingInteractions: [], interactionHistory: [rec({ machine_id: row.machine_id, session_id: row.session_id, bot, ...over })], todos: [], conversations, agentSessions: [row], machines })[0].sourceLabel;
+    const unnamed = `Helper · ${t(row.status === "offline" ? "lib-format.earlier_chat" : "lib-format.new_chat")}`;
+    expect(from({})).toBe(unnamed);
+    expect(from({ session_title: "Claude Code" }, undefined)).toBe(unnamed);
+    expect(from({ session_title: "Release plan" })).toBe("Release plan");
   });
 });
 

@@ -4,6 +4,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { t } from "../i18n";
 import type { AgentState, Interaction, Session } from "./types";
 
 let sessions: Session[] = [];
@@ -315,6 +316,28 @@ describe("已在需要你时又来一张卡（#4058）", () => {
     expect(posted.at(-1)).toEqual({ title: "a 需要你的授权", body: "go test ./...", tag: "m/a#needs" });
     await show([session("a", "needs_you")], [perm, ask]); // a snapshot again, the same cards
     await show([{ ...session("a", "needs_you"), last_text: "新的一句" }]);
+    expect(posted).toHaveLength(2);
+  });
+
+  it("calls a bot's chat what its card does, and takes a notification back once its name is no longer there (#50607)", async () => {
+    const bot = { id: "b", name: "Helper", home: false };
+    const of = (state: AgentState) => ({ ...session("a", state), title: "Quarterly plan", bot });
+    const named = { ...ask, bot, session_title: "Quarterly plan" }, bare = { ...ask, bot };
+    const unnamed = `Helper · ${t("lib-format.new_chat")}`;
+    await show([of("working")]);
+    await show([of("needs_you")], [bare]);
+    expect(posted.map((p) => p.title)).toEqual([t("notify.question_title", { name: unnamed })]);
+    await show([of("needs_you")], [named]); // the hub may name it now: the same card, so nothing is said again
+    await show([of("needs_you")], [{ ...bare, session_title: "Claude Code" }]);
+    expect([posted.length, closed.length]).toEqual([1, 0]);
+
+    await show([of("working")], []);
+    await show([of("needs_you")], [{ ...named, id: "q2", created_at: "2026-01-01T10:01:00Z" }]);
+    expect(posted.map((p) => p.title).slice(1)).toEqual([t("notify.question_title", { name: "Quarterly plan" })]);
+    closed.length = 0;
+    await show([of("needs_you")], [{ ...bare, id: "q2", created_at: "2026-01-01T10:01:00Z" }, { ...bare, machine_id: "other" }]);
+    expect(closed).toEqual([t("notify.question_title", { name: "Quarterly plan" })]);
+    await show([of("needs_you")], [{ ...named, id: "q2", created_at: "2026-01-01T10:01:00Z" }]);
     expect(posted).toHaveLength(2);
   });
 
