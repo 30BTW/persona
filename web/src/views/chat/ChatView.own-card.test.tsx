@@ -531,7 +531,7 @@ describe("the Assistant decision pager while reading the transcript", () => {
   const panel = () => host.querySelector("[data-decision-pager]");
   const capsule = () => host.querySelector<HTMLButtonElement>("[data-decision-entry]")!;
   const jump = () => host.querySelector<HTMLButtonElement>("[data-jump-pill]")!;
-  const field = () => panel()?.querySelector<HTMLInputElement>("input") ?? null;
+  const field = () => panel()?.querySelector<HTMLTextAreaElement>("textarea") ?? null;
   const draw = () => act(() => root.render(<ChatView mid="hub" sid="c1" assistant onToggleSidebar={() => {}} />));
 
   async function chat(interactions: Interaction[] = [question]) {
@@ -580,7 +580,7 @@ describe("the Assistant decision pager while reading the transcript", () => {
     const input = field()!;
     act(() => {
       input.focus();
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Try the smaller example first");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Try the smaller example first");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     wheel(-480);
@@ -638,10 +638,10 @@ describe("the Assistant decision pager while reading the transcript", () => {
     const plan = { ...bash, id: "ix_plan", kind: "plan", plan: "First proposal" } as Interaction;
     await chat([plan, question]);
     const navigate = (direction: "next" | "previous") => act(() => panel()!.querySelector<HTMLButtonElement>(`[aria-label="${t(`assistant-tasks.${direction}_decision`)}"]`)!.click());
-    const feedback = () => panel()?.querySelector<HTMLInputElement>(`input[placeholder="${t("chat-interactions.feedback_placeholder")}"]`);
+    const feedback = () => panel()?.querySelector<HTMLTextAreaElement>(`textarea[placeholder="${t("chat-interactions.feedback_placeholder")}"]`);
     act(() => button(t("chat-interactions.request_changes"))!.click());
     act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(feedback(), "Keep the simpler proposal");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(feedback(), "Keep the simpler proposal");
       feedback()!.dispatchEvent(new Event("input", { bubbles: true }));
     });
     navigate("next");

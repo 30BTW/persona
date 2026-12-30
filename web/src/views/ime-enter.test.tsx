@@ -161,11 +161,11 @@ describe("Safari's candidate Enter (isComposing false, keyCode 229)", () => {
 
   it("does not send a question card's own answer", async () => {
     pending({ id: "ix_q", machine_id: "m", session_id: "s", kind: "question", questions: [{ question: "叫什么？", options: [{ label: "A" }] }] });
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="自定义回答"]')!;
-    type(input, "会議");
-    await pressSafariIme(input);
+    const area = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="自定义回答"]')!;
+    typeArea(area, "会議");
+    await pressSafariIme(area);
     expect(resolves()).toHaveLength(0);
-    await press(input, "Enter");
+    await press(area, "Enter");
     expect(resolves()).toHaveLength(1);
   });
 
@@ -173,11 +173,11 @@ describe("Safari's candidate Enter (isComposing false, keyCode 229)", () => {
     pending({ id: "ix_p", machine_id: "m", session_id: "s", kind: "plan", plan: "改一下" });
     const open = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "退回修改")!;
     act(() => open.click());
-    const input = host.querySelector<HTMLInputElement>('input[placeholder="填写需要修改的内容…"]')!;
-    type(input, "会議");
-    await pressSafariIme(input);
+    const area = host.querySelector<HTMLTextAreaElement>('textarea[placeholder="填写需要修改的内容…"]')!;
+    typeArea(area, "会議");
+    await pressSafariIme(area);
     expect(resolves()).toHaveLength(0);
-    await press(input, "Enter");
+    await press(area, "Enter");
     expect(resolves()).toHaveLength(1);
   });
 

@@ -18,6 +18,7 @@ vi.mock("../../ui/atoms", async (orig) => ({ ...await orig<typeof import("../../
 vi.mock("../../ui/icons", () => ({ Icon: ({ name }: { name: string }) => <span data-icon={name} /> }));
 
 const { DelegatedCard, DelegatedHistory } = await import("./Delegated");
+const { resetCardDraftsForTests } = await import("../../lib/card-drafts");
 const { t } = await import("../../i18n");
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -41,8 +42,8 @@ const mountHist = (props: Partial<DelegatedHistoryProps> = {}) => act(async () =
 const btn = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label);
 const pick = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent?.startsWith(label))!;
 const collapse = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.collapse")}"]`)!;
-const typeIn = (el: HTMLInputElement, v: string) => act(async () => {
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+const typeIn = (el: HTMLTextAreaElement, v: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, v);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 });
 const expectNoDefaults = () => {
@@ -51,11 +52,12 @@ const expectNoDefaults = () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  resetCardDraftsForTests();
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); });
+afterEach(() => { act(() => root.unmount()); resetCardDraftsForTests(); host.remove(); });
 
 describe("DelegatedCard controlled mode", () => {
   it("dismisses and respects canChange without touching default singletons", async () => {
@@ -101,7 +103,7 @@ describe("DelegatedCard controlled mode", () => {
     const onSuccess = vi.fn();
     await mountCard({ reanswered: null, canChange: true, onDismiss: vi.fn(), onReanswer, onSuccess });
     await act(async () => btn(t("chat-delegate.change"))!.click());
-    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
+    const input = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
     await typeIn(input, "wait for benchmark");
 
     act(() => btn(t("chat-delegate.send"))!.click());

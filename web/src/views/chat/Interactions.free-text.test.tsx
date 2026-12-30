@@ -51,9 +51,9 @@ describe("a question with no options", () => {
   it("draws the question with its free-answer box and sends what is typed", async () => {
     act(() => root.render(<InteractionCard ix={freeText} />));
     expect(host.textContent).toContain("What should the release branch be called?");
-    const input = host.querySelector("input") as HTMLInputElement;
+    const input = host.querySelector("textarea") as HTMLTextAreaElement;
     expect(input).toBeTruthy();
-    const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     act(() => {
       set.call(input, "release/2026-11");
       input.dispatchEvent(new Event("input", { bubbles: true }));

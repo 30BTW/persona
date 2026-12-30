@@ -9,6 +9,7 @@ import { apiTaskTwin } from "../../lib/task-twin";
 import { decisionLaterKey, decisionRound } from "../../lib/assistant-entries";
 import { askRow } from "../../lib/brief-rows";
 import { blockedChoice } from "../../lib/answer-taken";
+import { dropDecisionReplyDraft } from "../../lib/card-drafts";
 import { later } from "../../lib/feed";
 import { defaultManager, MANAGER_HEADER, shownManager } from "../../lib/manager-choice";
 import { getState, hubHas, putTodo, refreshTodos, useStore } from "../../lib/store";
@@ -91,6 +92,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, onCo
           },
         );
         if (!current()) return;
+        dropDecisionReplyDraft(todo.id, ask.asked_at, todo.manager);
         setBlockedDeclinedRound(ask.asked_at);
         toast(t("assistant-brief.recorded_not_delivered"), "ok");
         await refreshTodos().catch(() => {});
@@ -99,6 +101,7 @@ export function TaskDecision({ todo, rowKey, hideTitle = false, onOpenChat, onCo
       }
       const state = await write();
       if (!current()) return;
+      if (ask?.asked_at) dropDecisionReplyDraft(todo.id, ask.asked_at, todo.manager);
       apply(state);
       later(deferredKey, false);
       toast(t("assistant-decisionrow.dismissed"), "ok", {

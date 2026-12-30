@@ -22,6 +22,7 @@ vi.mock("../../lib/ops", async (importOriginal) => ({
 import { InteractionCard } from "./Interactions";
 import { ApprovalHostChat } from "./chat-context";
 import { t } from "../../i18n";
+import { resetCardDraftsForTests } from "../../lib/card-drafts";
 import { Collapse } from "../../ui/atoms";
 import { getState } from "../../lib/store";
 import type { Interaction, Session } from "../../lib/types";
@@ -70,6 +71,7 @@ const plan = JSON.parse(
 
 beforeEach(() => {
   calls.length = 0;
+  resetCardDraftsForTests();
   Object.assign(getState(), { sessions: { m: [{ machine_id: "m", session_id: "s" } as Session] }, interactions: [], answered: {} });
   host = document.createElement("div");
   document.body.append(host);
@@ -78,6 +80,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  resetCardDraftsForTests();
   host.remove();
 });
 
@@ -268,10 +271,10 @@ describe("a card answering from the keyboard", () => {
 
   it("keeps typing and IME composition to the fields: a digit in the card's input picks nothing", async () => {
     act(() => root.render(<InteractionCard ix={question} />));
-    const field = host.querySelector("input")!;
+    const field = host.querySelector("textarea")!;
     act(() => field.focus());
-    await press("1", "input");
-    await press("1", "input", { isComposing: true });
+    await press("1", "textarea");
+    await press("1", "textarea", { isComposing: true });
     await flush();
     for (const b of host.querySelectorAll("button[aria-pressed]")) expect(b.getAttribute("aria-pressed")).toBe("false");
     expect(calls).toEqual([]);
@@ -463,10 +466,15 @@ describe("a card answering from the keyboard", () => {
     vi.useFakeTimers();
     try {
       const option = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent?.includes(label))!;
-      const customInput = () => host.querySelector<HTMLInputElement>(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
+      const customInput = () => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
+      const fresh = () => {
+        act(() => root.render(null));
+        resetCardDraftsForTests();
+        act(() => root.render(<InteractionCard ix={threeQuestions} />));
+      };
 
       // 1. Rapid re-pick A -> B within 380ms advances once (to Q2), not twice (skipping Q2 to Q3).
-      act(() => root.render(<InteractionCard ix={threeQuestions} />));
+      fresh();
       act(() => option("A").click());
       act(() => vi.advanceTimersByTime(150));
       act(() => option("B").click());
@@ -475,8 +483,7 @@ describe("a card answering from the keyboard", () => {
       expect(host.textContent).not.toContain("第三题");
 
       // 2. Clicking footer Next button within 380ms cancels the pending slide timer.
-      act(() => root.render(null));
-      act(() => root.render(<InteractionCard ix={threeQuestions} />));
+      fresh();
       act(() => option("A").click());
       act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.next_question")}"]`)!.click());
       act(() => vi.advanceTimersByTime(400));
@@ -484,8 +491,7 @@ describe("a card answering from the keyboard", () => {
       expect(host.textContent).not.toContain("第三题");
 
       // 3. Jumping from the question list cancels the pending slide timer and keeps the draft.
-      act(() => root.render(null));
-      act(() => root.render(<InteractionCard ix={threeQuestions} />));
+      fresh();
       const pager = host.querySelector(`[aria-label="${t("chat-interactions.question_navigation")}"]`)!;
       const counter = pager.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')!;
       const progress = pager.nextElementSibling!;
@@ -516,8 +522,7 @@ describe("a card answering from the keyboard", () => {
       expect(option("A").getAttribute("aria-pressed")).toBe("true");
 
       // 4. Focusing the custom input (even before typing) cancels the slide timer and stays on Q1.
-      act(() => root.render(null));
-      act(() => root.render(<InteractionCard ix={threeQuestions} />));
+      fresh();
       act(() => option("A").click());
       act(() => vi.advanceTimersByTime(100));
       act(() => customInput().focus());
@@ -525,13 +530,12 @@ describe("a card answering from the keyboard", () => {
       expect(host.textContent).toContain("第一题");
 
       // 5. Typing in the custom input within 380ms cancels the slide timer and stays on Q1.
-      act(() => root.render(null));
-      act(() => root.render(<InteractionCard ix={threeQuestions} />));
+      fresh();
       act(() => option("A").click());
       act(() => vi.advanceTimersByTime(100));
       const field = customInput();
       act(() => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "自定义");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "自定义");
         field.dispatchEvent(new Event("input", { bubbles: true }));
       });
       act(() => vi.advanceTimersByTime(400));
@@ -539,8 +543,7 @@ describe("a card answering from the keyboard", () => {
       expect(customInput().value).toBe("自定义");
 
       // 6. Pressing Enter in custom input while slide timer is armed advances once (to Q2), not twice.
-      act(() => root.render(null));
-      act(() => root.render(<InteractionCard ix={threeQuestions} />));
+      fresh();
       act(() => option("A").click());
       act(() => customInput().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })));
       act(() => vi.advanceTimersByTime(400));
@@ -556,8 +559,7 @@ describe("a card answering from the keyboard", () => {
           { question: "新第二题", multi_select: false, options: [{ label: "Y" }] },
         ],
       } as Interaction;
-      act(() => root.render(null));
-      act(() => root.render(<InteractionCard ix={threeQuestions} />));
+      fresh();
       act(() => option("A").click());
       act(() => root.render(<InteractionCard ix={followUp} />));
       act(() => vi.advanceTimersByTime(400));
@@ -565,8 +567,7 @@ describe("a card answering from the keyboard", () => {
       expect(host.textContent).not.toContain("新第二题");
 
       // 8. Hand back (onDismiss) cancels any pending slide timer.
-      act(() => root.render(null));
-      act(() => root.render(<InteractionCard ix={threeQuestions} />));
+      fresh();
       act(() => option("A").click());
       act(() => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.hand_back")}"]`)!.click());
       act(() => vi.advanceTimersByTime(400));

@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useState } from "react";
 import { t } from "../../i18n";
 import type { Resolution } from "../../lib/answered";
+import { readPermissionTextDraft, writePermissionTextDraft } from "../../lib/card-drafts";
+import { decisionKey } from "../../lib/decision-pager";
 import { useComposition } from "../../lib/ime";
 import { allowBody, denyBody } from "../../lib/quick-answers";
 import { normalizeDraftLineEndings } from "../../lib/sha256";
 import type { Interaction } from "../../lib/types";
 import { VOICE_LINT_EDIT_REASONS, type VoiceLintEditReason } from "../../lib/voice-lint-wire";
 import { Button, cx } from "../../ui/atoms";
+import { AutoGrowingTextarea } from "../../ui/AutoGrowingTextarea";
 
 const EDIT_REASON_LABELS: Record<VoiceLintEditReason, string> = {
   too_long: "chat-interactions.edit_reason_too_long",
@@ -29,23 +32,37 @@ export interface PermissionTextOptions {
 export function usePermissionText(ix: Interaction, options: PermissionTextOptions = {}) {
   const { reviewing = false, busy = false, denying = false, onDeny } = options;
   const original = ix.editable_text ?? "";
-  const [editing, setEditing] = useState(false);
-  const [denyOpen, setDenyOpen] = useState(false);
-  const [text, setText] = useState(original);
-  const [note, setNote] = useState("");
-  const [editReason, setEditReason] = useState<VoiceLintEditReason | null>(null);
+  const canPersist = ix.editable_text !== undefined;
+  const version = `${ix.created_at ?? ""}\0${original}`;
+  const cardScope = `${decisionKey(ix)}\0${version}`;
+  const readInitial = () => (canPersist ? readPermissionTextDraft(ix, version) : undefined);
+  const initialDraft = readInitial();
+  const [scope, setScope] = useState(cardScope);
+  const [editing, setEditing] = useState(() => initialDraft?.editing ?? false);
+  const [denyOpen, setDenyOpen] = useState(() => initialDraft?.denyOpen ?? false);
+  const [text, setText] = useState(() => initialDraft?.text ?? original);
+  const [note, setNote] = useState(() => initialDraft?.note ?? "");
+  const [editReason, setEditReason] = useState<VoiceLintEditReason | null>(() => initialDraft?.editReason ?? null);
   const denyNoteId = useId();
   const editReasonLabelId = useId();
   const ime = useComposition();
   const { onBlur: resetIme } = ime;
+  if (scope !== cardScope) {
+    const nextDraft = readInitial();
+    setScope(cardScope);
+    setText(nextDraft?.text ?? original);
+    setNote(nextDraft?.note ?? "");
+    setEditReason(nextDraft?.editReason ?? null);
+    setEditing(nextDraft?.editing ?? false);
+    setDenyOpen(nextDraft?.denyOpen ?? false);
+  }
   useEffect(() => {
-    setText(original);
-    setNote("");
-    setEditReason(null);
-    setEditing(false);
-    setDenyOpen(false);
     resetIme();
-  }, [ix.id, ix.created_at, original, resetIme]);
+  }, [cardScope, resetIme]);
+  useLayoutEffect(() => {
+    if (!canPersist) return;
+    writePermissionTextDraft(ix, { version, editing, denyOpen, text, note, editReason }, original);
+  }, [canPersist, ix, version, editing, denyOpen, text, note, editReason, original]);
 
   const changed = normalizeDraftLineEndings(text) !== normalizeDraftLineEndings(original);
   const trimmedNote = note.trim();
@@ -104,11 +121,13 @@ export function usePermissionText(ix: Interaction, options: PermissionTextOption
           <label htmlFor={denyNoteId} className="text-xs text-ink-3">
             {t("chat-interactions.deny_note_label")}
           </label>
-          <div className="flex items-center gap-1.5">
-            <input
+          <div className="flex items-end gap-1.5">
+            <AutoGrowingTextarea
               id={denyNoteId}
               autoFocus
               value={note}
+              composing={ime.composing}
+              resizeKey={cardScope}
               onChange={(e) => setNote(e.target.value)}
               {...ime.handlers}
               onBlur={ime.onBlur}
@@ -120,7 +139,7 @@ export function usePermissionText(ix: Interaction, options: PermissionTextOption
               }}
               placeholder={t("chat-interactions.deny_note_placeholder")}
               aria-label={t("chat-interactions.deny_note_label")}
-              className="h-8 min-w-0 flex-1 rounded-control bg-field px-2.5 text-sm text-ink outline-none placeholder:text-ink-3 focus:ring-2 focus:ring-accent"
+              className="min-h-8 max-h-28 min-w-0 flex-1 scroll-my-14 rounded-control bg-field px-2.5 py-1.5 text-sm leading-5 text-ink outline-none placeholder:text-ink-3 focus:ring-2 focus:ring-accent"
             />
             <Button
               tone={hasDenyNote ? "primary" : "secondary"}

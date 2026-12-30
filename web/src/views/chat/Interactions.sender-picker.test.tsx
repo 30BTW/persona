@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { setConfirmationEnabled } from "../../lib/approval-confirmation";
+import { resetCardDraftsForTests } from "../../lib/card-drafts";
 import { cardTapKey } from "../../lib/card-tap-key";
 import { loadPages } from "../../lib/lazy-page";
 import { getState } from "../../lib/store";
@@ -77,6 +78,7 @@ let root: Root;
 beforeEach(() => {
   calls.length = 0;
   apiState.gate = null;
+  resetCardDraftsForTests();
   setConfirmationEnabled(true);
   Object.assign(getState(), {
     sessions: { m: [{ machine_id: "m", session_id: "s" } as Session] },
@@ -90,6 +92,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  resetCardDraftsForTests();
   setConfirmationEnabled(true);
   host.remove();
 });
@@ -349,8 +352,8 @@ describe("PermissionCard in-card sender picker", () => {
     act(() => button(t("chat-interactions.deny_note"))!.click());
     await flush();
 
-    setValue(host.querySelector("textarea")!, "Edited body");
-    setValue(host.querySelector<HTMLInputElement>("input")!, "Wrong channel");
+    setValue(host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.edit_text_label")}"]`)!, "Edited body");
+    setValue(host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.deny_note_label")}"]`)!, "Wrong channel");
     await flush();
 
     expect(button(t("chat-interactions.allow"))!.disabled).toBe(true);

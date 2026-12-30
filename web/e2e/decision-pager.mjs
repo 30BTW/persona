@@ -95,7 +95,7 @@ try {
     assert.notEqual(await entry.locator("..").locator("button").first().getAttribute("data-decision-entry"), null);
     await page.screenshot({ path: `${output}/${theme}-first.png`, animations: "disabled" });
 
-    const draft = card(own.id).locator("input").first();
+    const draft = card(own.id).locator("textarea").first();
     await draft.fill("Keep the off-site copy");
     const needsYou = page.locator('[data-tray-entry="needs"]');
     await needsYou.click();
@@ -115,7 +115,7 @@ try {
     }
     await card(ask.id).waitFor();
     assert.equal(await page.locator(`[data-card="${ask.id}"]`).count(), 1);
-    assert.equal(await card(ask.id).locator("input").first().isDisabled(), mobile);
+    assert.equal(await card(ask.id).locator("textarea").first().isDisabled(), mobile);
     await pager.getByRole("button", { name: "View in Chat" }).click();
     const source = page.locator("[data-decision-source-chat]");
     await source.locator("[data-search-hit]").filter({ hasText: "The backup duration affects available disk space." }).waitFor();

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readEditorCardDraft, writeEditorCardDraft } from "../../lib/card-drafts";
 import { decisionKey, type DecisionCard } from "../../lib/decision-pager";
 import { decisionPosition, shownDecisionKeys } from "../../lib/decision-pager-cards";
 import { editorVersion, type EditorChange, type EditorDraft, type QuestionDraft } from "../chat/decision-card";
@@ -38,8 +39,19 @@ export function useDecisionPager(cards: readonly DecisionCard[], focus?: string,
   const [fold, setFold] = useState<PagerFold | undefined>(initial.fold);
   const [scope, setScope] = useState(conversation);
   const drafts = useRef(new Map<string, QuestionDraft>()).current;
-  const [editors, setEditors] = useState(() => new Map<string, EditorDraft>());
+  const [editors, setEditors] = useState(() => {
+    const map = new Map<string, EditorDraft>();
+    for (let i = 0; i < cards.length; i++) {
+      const ix = cards[i].interaction;
+      const version = editorVersion(ix);
+      if (version === undefined) continue;
+      const saved = readEditorCardDraft(ix, version);
+      if (saved) map.set(keys[i], { version: saved.version, open: saved.open, text: saved.text, ...(saved.planNotes?.length ? { planNotes: saved.planNotes } : {}) });
+    }
+    return map;
+  });
   const versions = useMemo(() => new Map(cards.map(({ interaction }, i) => [keys[i], editorVersion(interaction)])), [cards, keys]);
+  const cardsByKey = useMemo(() => new Map(cards.map(({ interaction }, i) => [keys[i], interaction])), [cards, keys]);
   const handledFocus = useRef(new Set<string>());
   if (scope !== conversation) {
     const next = initialView(cards, keys, targetId, focus, conversation);
@@ -69,18 +81,39 @@ export function useDecisionPager(cards: readonly DecisionCard[], focus?: string,
   }, [key, keys]);
   useEffect(() => {
     setEditors((current) => {
-      const valid = new Map([...current].filter(([id, draft]) => versions.get(id) === draft.version));
-      return valid.size === current.size ? current : valid;
+      const valid = new Map<string, EditorDraft>();
+      let changed = false;
+      for (const [id, draft] of current) {
+        if (versions.get(id) === draft.version) valid.set(id, draft);
+        else changed = true;
+      }
+      for (const [id, version] of versions) {
+        if (version === undefined || valid.has(id)) continue;
+        const ix = cardsByKey.get(id);
+        const saved = ix ? readEditorCardDraft(ix, version) : undefined;
+        if (saved) {
+          valid.set(id, { version: saved.version, open: saved.open, text: saved.text, ...(saved.planNotes?.length ? { planNotes: saved.planNotes } : {}) });
+          changed = true;
+        }
+      }
+      return changed ? valid : current;
     });
-  }, [versions]);
+  }, [versions, cardsByKey]);
   const edit: EditorChange = (next, expected) => {
     if (!key || (next && versions.get(key) !== next.version)) return;
+    const targetIx = cardsByKey.get(key);
     setEditors((current) => {
       const before = current.get(key);
       if ((expected && before !== expected) || before === next) return current;
       const updated = new Map(current);
       if (next) updated.set(key, next);
       else updated.delete(key);
+      if (targetIx) {
+        writeEditorCardDraft(
+          targetIx,
+          next ? { version: next.version, open: next.open, text: next.text, planNotes: next.planNotes } : undefined,
+        );
+      }
       return updated;
     });
   };

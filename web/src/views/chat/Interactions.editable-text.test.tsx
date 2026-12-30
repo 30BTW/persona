@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { setConfirmationEnabled } from "../../lib/approval-confirmation";
+import { resetCardDraftsForTests } from "../../lib/card-drafts";
 import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import { loadPages } from "../../lib/lazy-page";
 import { getState } from "../../lib/store";
@@ -40,6 +41,7 @@ let root: Root;
 beforeEach(() => {
   calls.length = 0;
   apiState.gate = null;
+  resetCardDraftsForTests();
   setConfirmationEnabled(true);
   Object.assign(getState(), { sessions: { m: [{ machine_id: "m", session_id: "s" } as Session] }, interactions: [], answered: {} });
   host = document.createElement("div");
@@ -48,6 +50,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   act(() => root.unmount());
+  resetCardDraftsForTests();
   setConfirmationEnabled(true);
   host.remove();
 });
@@ -55,7 +58,7 @@ afterEach(() => {
 const flush = async () => { for (let i = 0; i < 4; i++) await act(async () => { await Promise.resolve(); }); };
 const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text)!;
 const cardRoot = () => host.querySelector<HTMLElement>("[data-card-keys]")!;
-const denyInput = () => host.querySelector<HTMLInputElement>("input")!;
+const denyInput = () => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.deny_note_label")}"]`)!;
 const setValue = (el: HTMLInputElement | HTMLTextAreaElement, value: string) => act(() => {
   Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -291,7 +294,7 @@ it("keeps Allow locked with an explicit guard and one-click clear when collapsin
   act(() => button(t("chat-interactions.hide_deny_note")).click());
   await flush();
 
-  expect(host.querySelector("input")).toBeNull();
+  expect(host.querySelector(`textarea[aria-label="${t("chat-interactions.deny_note_label")}"]`)).toBeNull();
   expect(button(t("chat-interactions.allow")).disabled).toBe(true);
   expect(button(t("chat-interactions.deny")).className).toContain("bg-ink");
   const guard = host.querySelector("[data-deny-note-guard]")!;

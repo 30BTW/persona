@@ -39,6 +39,7 @@ import { useChildRow } from "../../lib/use-child-sessions";
 import { isSide } from "../../lib/side-fold";
 import { loadPreviousPlan, planFeedback, planLinesText, type PlanNote } from "../../lib/plan-review";
 import { Button, Collapse, cx, EASE, IconButton, Kbd, Loading, Menu, SECRET_INPUT, toast, useMenu } from "../../ui/atoms";
+import { AutoGrowingTextarea } from "../../ui/AutoGrowingTextarea";
 import { Icon, type IconName } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { DisclosureButton } from "../../ui/Disclosure";
@@ -71,6 +72,7 @@ import { isChunkError } from "../PageBoundary";
 import { OverlayBoundary } from "../LazyOverlay";
 import { useChatCardTapGuard, useChatTapGuardView } from "./card-tap-guard";
 import { decisionKey } from "../../lib/decision-pager";
+import { readQuestionCardDraft, writeQuestionCardDraft } from "../../lib/card-drafts";
 import { isConversationReplyCard } from "../../lib/conversation-reply-card";
 import { ApprovalHostChat } from "./chat-context";
 import { DecisionCardContext, editorVersion, useDecisionEditor } from "./decision-card";
@@ -711,24 +713,45 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
   const qs = ix.questions ?? [];
   const localOnly = ix.tool_name === "persona_triage" && !canApprove;
   const decision = useContext(DecisionCardContext);
-  const draftKey = decision && decisionKey(ix);
-  const version = draftKey ? JSON.stringify(qs) : "";
-  const stored = draftKey ? decision?.drafts.get(draftKey) : undefined;
-  const draft = stored?.version === version ? stored : undefined;
-  const [qi, setQi] = useState(() => draft?.page ?? 0);
-  const [picked, setPicked] = useState<Record<number, string[]>>(() => draft?.picks ?? {});
-  const [custom, setCustom] = useState<Record<number, string>>(() => draft?.custom ?? {});
+  const cardKey = decisionKey(ix);
+  const draftKey = decision && cardKey;
+  const version = `${ix.created_at ?? ""}\0${JSON.stringify(qs)}`;
+  const readInitial = () => {
+    const pagerDraft = draftKey ? decision?.drafts.get(draftKey) : undefined;
+    if (pagerDraft?.version === version) return pagerDraft;
+    return readQuestionCardDraft(ix, version);
+  };
+  const [scope, setScope] = useState(() => `${cardKey}\0${version}`);
+  const initialDraft = readInitial();
+  const [qi, setQi] = useState(() => {
+    const page = initialDraft?.page ?? 0;
+    return page >= 0 && page < qs.length ? page : 0;
+  });
+  const [picked, setPicked] = useState<Record<number, string[]>>(() => initialDraft?.picks ?? {});
+  const [custom, setCustom] = useState<Record<number, string>>(() => initialDraft?.custom ?? {});
   const [busy, setBusy] = useState(false);
   const [skipError, setSkipError] = useState<string>();
   const submitting = useRef(false);
+  const nextScope = `${cardKey}\0${version}`;
+  if (scope !== nextScope) {
+    const nextDraft = readInitial();
+    const nextPage = nextDraft?.page ?? 0;
+    setScope(nextScope);
+    setQi(nextPage >= 0 && nextPage < qs.length ? nextPage : 0);
+    setPicked(nextDraft?.picks ?? {});
+    setCustom(nextDraft?.custom ?? {});
+    setSkipError(undefined);
+  }
   const q = qs[qi];
   // picking on a single-select slides to the next question by itself, a beat later; going on before that (Enter, the
   // arrow) cancels the slide, or the two would advance a question each and skip one
   const slide = useRef<number | undefined>(undefined);
   const drafts = decision?.drafts;
   useLayoutEffect(() => {
-    if (draftKey) drafts?.set(draftKey, { version, page: qi, picks: picked, custom });
-  }, [drafts, draftKey, version, qi, picked, custom]);
+    const snapshot = { version, page: qi, picks: picked, custom };
+    if (draftKey) drafts?.set(draftKey, snapshot);
+    writeQuestionCardDraft(ix, snapshot);
+  }, [drafts, draftKey, ix, version, qi, picked, custom]);
   const clearSlide = () => clearTimeout(slide.current);
   useEffect(() => () => clearTimeout(slide.current), [ix.id]);
   const goTo = (next: number | ((i: number) => number)) => {
@@ -825,8 +848,11 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
     }
     try {
       // The caller owns completion: false keeps the picks for retry, and finally only unlocks the form.
-      if (onAnswer) await onAnswer(answers);
-      else await resolve(ix, { answers });
+      const ok = onAnswer ? await onAnswer(answers) : await resolve(ix, { answers });
+      if (ok) {
+        if (draftKey) drafts?.delete(draftKey);
+        writeQuestionCardDraft(ix, undefined);
+      }
     } finally {
       submitting.current = false;
       setBusy(false);
@@ -847,6 +873,10 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
     setBusy(true);
     try {
       const result = await answerCard(ix, { cancel: true });
+      if (result.ok) {
+        if (draftKey) drafts?.delete(draftKey);
+        writeQuestionCardDraft(ix, undefined);
+      }
       setSkipError(result.ok ? undefined : result.error);
     } finally {
       submitting.current = false;
@@ -884,7 +914,12 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
       headerHandBack
       onDismiss={onAnswer || !offersHandBack(ix) ? undefined : () => {
         clearSlide();
-        void resolve(ix, { dismiss: true });
+        void resolve(ix, { dismiss: true }).then((ok) => {
+          if (ok) {
+            if (draftKey) drafts?.delete(draftKey);
+            writeQuestionCardDraft(ix, undefined);
+          }
+        });
       }}
       footerError={skipError}
       scrollCue
@@ -930,23 +965,35 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
         })}
         {/* the answer that is none of the options, lined up with them: what is typed takes the place of a pick */}
         {writeOther && (
-          <label className="flex min-h-11 items-center gap-2.5 rounded-control px-3 py-1.5 transition-colors focus-within:bg-hover hover:bg-hover">
-            <Icon name="pencil" size={14} className="shrink-0 text-ink-3" />
-            <input
+          <label className="flex min-h-11 items-start gap-2.5 rounded-control px-3 py-2.5 transition-colors focus-within:bg-hover hover:bg-hover">
+            <Icon name="pencil" size={14} className="mt-0.5 shrink-0 text-ink-3" />
+            <AutoGrowingTextarea
               value={custom[qi] ?? ""}
+              composing={ime.composing}
+              resizeKey={`${ix.id}:${qi}`}
               onFocus={clearSlide}
+              onBlur={ime.onBlur}
               onChange={(e) => {
                 clearSlide();
                 setCustom((c) => ({ ...c, [qi]: e.target.value }));
                 if (e.target.value) setPicked((p) => ({ ...p, [qi]: [] }));
               }}
               {...ime.handlers}
-              onKeyDown={(e) => e.key === "Enter" && !ime.busy(e.nativeEvent) && (last ? all && void send() : answered(qi) && allowed(qi) && advance())}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.shiftKey || e.altKey || e.repeat || ime.busy(e.nativeEvent)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (last) {
+                  if (all) void send();
+                } else if (answered(qi) && allowed(qi)) {
+                  advance();
+                }
+              }}
               placeholder={t("chat-interactions.custom_placeholder")}
               aria-label={t("chat-interactions.custom_answer")}
               // focused in a box that scrolls, it lands clear of the card's sticky answer row below and of a sticky title
               // above (the assistant's Pending tray), rather than under either
-              className="min-w-0 flex-1 scroll-my-14 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+              className="min-h-5 max-h-28 min-w-0 flex-1 scroll-my-14 bg-transparent text-meta leading-5 text-ink outline-none placeholder:text-ink-3"
             />
           </label>
         )}
@@ -986,12 +1033,16 @@ function PlanCard({ ix, canReview }: { ix: Interaction; canReview: boolean }) {
   const ime = useComposition();
   const text = ix.plan ?? "";
   const version = editorVersion(ix) ?? "";
-  const { value: draft, change } = useDecisionEditor(version);
+  const { value: draft, change } = useDecisionEditor(version, ix);
   const { text: feedback, open: rejecting } = draft;
   const notes = draft.planNotes ?? NO_PLAN_NOTES;
   const hasNotes = notes.length > 0;
   const setFeedback = (text: string) => change({ ...draft, text });
-  const setRejecting = (open: boolean) => change({ ...draft, open });
+  const setRejecting = (open: boolean) => {
+    if (open) change({ ...draft, open: true });
+    else if (hasNotes) change({ ...draft, open: false, text: "" });
+    else change(undefined, draft);
+  };
   const saveNote = (note: PlanNote) => {
     const next = notes.filter(({ partStart, section }) => partStart !== note.partStart || section !== note.section);
     if (note.text) next.push(note);
@@ -1063,25 +1114,35 @@ function PlanCard({ ix, canReview }: { ix: Interaction; canReview: boolean }) {
       busy={busy}
       footer={
         rejecting ? (
-          <>
-            <input
+          <div className="flex min-w-0 flex-1 flex-wrap items-end gap-2">
+            <AutoGrowingTextarea
               autoFocus
               value={feedback}
+              composing={ime.composing}
+              resizeKey={version}
+              onBlur={ime.onBlur}
               onChange={(e) => setFeedback(e.target.value)}
               disabled={busy}
               {...ime.handlers}
-              onKeyDown={(e) => e.key === "Enter" && !ime.busy(e.nativeEvent) && revise()}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.shiftKey || e.altKey || e.repeat || ime.busy(e.nativeEvent)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                void revise();
+              }}
               aria-label={t(hasNotes ? "chat-interactions.plan_more_feedback" : "chat-interactions.feedback_placeholder")}
               placeholder={t(hasNotes ? "chat-interactions.plan_general_optional" : "chat-interactions.feedback_placeholder")}
-              className="h-8 min-w-0 flex-1 rounded-control bg-surface px-2.5 text-[13px] text-ink shadow-btn outline-none placeholder:text-ink-3"
+              className="min-h-8 max-h-28 min-w-0 flex-1 basis-40 scroll-my-14 rounded-control bg-surface px-2.5 py-1.5 text-meta leading-5 text-ink shadow-btn outline-none placeholder:text-ink-3"
             />
-            <Button tone="quiet" disabled={busy} onClick={() => setRejecting(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button tone="primary" busy={busy} disabled={!canSend} onClick={revise}>
-              {t("chat-interactions.reject")}
-            </Button>
-          </>
+            <span className="ml-auto flex shrink-0 items-center gap-2">
+              <Button tone="quiet" disabled={busy} onClick={() => setRejecting(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button tone="primary" busy={busy} disabled={!canSend} onClick={revise}>
+                {t("chat-interactions.reject")}
+              </Button>
+            </span>
+          </div>
         ) : (
           <>
             <Button tone={hasNotes ? "primary" : "quiet"} disabled={busy} onClick={() => setRejecting(true)}>

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { APPROVAL_QUESTION_MAX, approvalQuestionReady, askApprovalQuestion } from "../../lib/approval-question";
 import { errorText } from "../../lib/api";
 import { uuid } from "../../lib/format";
-import { composing } from "../../lib/send-history";
+import { useComposition } from "../../lib/ime";
 import type { Interaction } from "../../lib/types";
 import { t } from "../../i18n";
 import { Button, cx, toast } from "../../ui/atoms";
@@ -21,6 +21,7 @@ export interface ApprovalQuestionProps {
 }
 
 export function ApprovalQuestion({ ix, busy, onClose, onSubmitQuestion, onSuccess, onError, editor }: ApprovalQuestionProps) {
+  const ime = useComposition();
   const [local, setLocal] = useState<EditorDraft>({ version: "", open: true, text: "" });
   const draft = editor?.value ?? local;
   const { text: question, sending } = draft;
@@ -66,8 +67,10 @@ export function ApprovalQuestion({ ix, busy, onClose, onSubmitQuestion, onSucces
           if (editor) editor.change(next);
           else setLocal(next);
         }}
+        {...ime.handlers}
+        onBlur={ime.onBlur}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.shiftKey || composing(e.nativeEvent)) return;
+          if (e.key !== "Enter" || e.shiftKey || e.altKey || e.repeat || ime.busy(e.nativeEvent)) return;
           e.preventDefault();
           e.stopPropagation();
           void ask();

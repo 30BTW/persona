@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
+import { writeQuestionCardDraft } from "../../lib/card-drafts";
 import { acceptBrief } from "../../lib/feed";
 import { recordedRefusal } from "../../lib/answer-taken";
 import { openTask } from "../../lib/handoff";
@@ -37,6 +38,7 @@ export function ExpiredQuestion({
       const result = await acceptBrief(todo.id, ask.asked_at, { answers });
       void refreshTodos();
       if (result === "handled") {
+        writeQuestionCardDraft(ix, undefined);
         toast(t("assistant-brief.handled"));
         return false;
       }

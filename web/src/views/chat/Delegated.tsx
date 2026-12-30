@@ -1,14 +1,16 @@
 // The questions the assistant answered for the user (#544; lib/delegate.ts): what it answered and why, and "Change answer",
 // in the chat (DelegatedCard, with the cards just answered) and in the session's info (DelegatedHistory).
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
+import { dropDelegatedCardDraft, readDelegatedCardDraft, writeDelegatedCardDraft } from "../../lib/card-drafts";
 import { changedAnswers, formAnswers, initialPicks, latestAnswers, loadDelegated, reanswer, reanswerChanged, sameAnswer, type DelegatedAnswer, type Reanswer, type ReanswerResult } from "../../lib/delegate";
 import { sessionCan } from "../../lib/format";
-import { composing } from "../../lib/send-history";
+import { useComposition } from "../../lib/ime";
 import { dropDelegated, getSession, noteReanswer, useStore } from "../../lib/store";
 import type { Question, Session } from "../../lib/types";
 import { Button, EASE, toast } from "../../ui/atoms";
+import { AutoGrowingTextarea } from "../../ui/AutoGrowingTextarea";
 import { Icon } from "../../ui/icons";
 import { When } from "../../ui/When";
 import { Choice } from "./Choice";
@@ -34,7 +36,12 @@ export interface DelegatedCardProps extends DelegatedActionProps {
 }
 
 /** A question the assistant just answered, in the chat over the composer, until put away. */
-export function DelegatedCard({ d, onDismiss, ...body }: DelegatedCardProps) {
+export function DelegatedCard({ d, onDismiss: dismissProp, ...body }: DelegatedCardProps) {
+  const onDismiss = (id: string) => {
+    dropDelegatedCardDraft(id, d.ix.manager);
+    if (dismissProp) dismissProp(id);
+    else dropDelegated(id);
+  };
   return (
     <div data-delegated className="shrink-0 overflow-hidden rounded-card bg-surface px-3.5 py-2.5 shadow-card" style={{ animation: `fade-up 300ms ${EASE} both` }}>
       <div className="flex items-start justify-between gap-3">
@@ -158,9 +165,17 @@ function DefaultDelegatedBody(props: DelegatedBodyProps) {
 
 function DelegatedBodyView({ d, manager, re, canChange, onReanswer, onSuccess }: DelegatedBodyProps & { re?: Reanswer; canChange: boolean }) {
   const id = d.ix.id;
-  const [changing, setChanging] = useState(false);
   const now = latestAnswers(d, re);
   const qs = d.ix.questions ?? [];
+  const draftVersion = JSON.stringify([d.ix.created_at ?? "", qs, now]);
+  const [changing, setChanging] = useState(() => Boolean(canChange && readDelegatedCardDraft(id, draftVersion, manager)?.open));
+  const [scope, setScope] = useState(() => `${manager ?? ""}\0${id}\0${draftVersion}`);
+  const nextScope = `${manager ?? ""}\0${id}\0${draftVersion}`;
+  if (scope !== nextScope) {
+    setScope(nextScope);
+    setChanging(Boolean(canChange && readDelegatedCardDraft(id, draftVersion, manager)?.open));
+  }
+  const conversation = d.ix.machine_id && d.ix.session_id ? { mid: d.ix.machine_id, sid: d.ix.session_id } : undefined;
   return (
     <>
       <div data-delegated-answer className="flex flex-col gap-1">
@@ -179,7 +194,20 @@ function DelegatedBodyView({ d, manager, re, canChange, onReanswer, onSuccess }:
       </div>
       {d.reason && <p className="mt-1 text-[12px] leading-snug text-ink-3">{t("chat-delegate.reason", { reason: d.reason })}</p>}
       {changing ? (
-        <ReanswerForm id={id} questions={qs} before={now} manager={manager} onClose={() => setChanging(false)} onReanswer={onReanswer} onSuccess={onSuccess} />
+        <ReanswerForm
+          id={id}
+          version={draftVersion}
+          questions={qs}
+          before={now}
+          manager={manager}
+          conversation={conversation}
+          onClose={() => {
+            dropDelegatedCardDraft(id, manager);
+            setChanging(false);
+          }}
+          onReanswer={onReanswer}
+          onSuccess={onSuccess}
+        />
       ) : (
         <div className="mt-2 flex items-center justify-between gap-2">
           {re ? (
@@ -200,14 +228,28 @@ function DelegatedBodyView({ d, manager, re, canChange, onReanswer, onSuccess }:
 }
 
 /** "Change answer": the answers so far picked or typed out; only the ones changed go to the agent, as a message. */
-function ReanswerForm({ id, questions, before, manager, onClose, onReanswer, onSuccess }: { id: string; questions: Question[]; before: Record<string, string>; manager?: string; onClose: () => void; onReanswer?: DelegatedReanswerHandler; onSuccess?: (message: string) => void }) {
-  const [start] = useState(() => initialPicks(questions, before));
+function ReanswerForm({ id, version, questions, before, manager, conversation, onClose, onReanswer, onSuccess }: { id: string; version: string; questions: Question[]; before: Record<string, string>; manager?: string; conversation?: { mid: string; sid: string }; onClose: () => void; onReanswer?: DelegatedReanswerHandler; onSuccess?: (message: string) => void }) {
+  const ime = useComposition();
+  const [start] = useState(() => {
+    const saved = readDelegatedCardDraft(id, version, manager);
+    if (saved) return { picked: saved.picked, custom: saved.custom };
+    return initialPicks(questions, before);
+  });
   const [picked, setPicked] = useState(start.picked);
   const [custom, setCustom] = useState(start.custom);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const after = formAnswers(questions, picked, custom);
   const ready = reanswerChanged(before, after, questions) && !busy;
+
+  useLayoutEffect(() => {
+    const dirty = reanswerChanged(before, after, questions);
+    if (dirty) {
+      writeDelegatedCardDraft(id, { version, open: true, picked, custom }, manager, conversation);
+    } else {
+      dropDelegatedCardDraft(id, manager);
+    }
+  }, [id, version, picked, custom, manager, conversation, before, after, questions]);
 
   const toggle = (i: number, q: Question, label: string) => {
     setCustom((c) => ({ ...c, [i]: "" }));
@@ -234,6 +276,7 @@ function ReanswerForm({ id, questions, before, manager, onClose, onReanswer, onS
       setError(r.error);
       return;
     }
+    dropDelegatedCardDraft(id, manager);
     if (!onReanswer) noteReanswer(id, changed);
     const message = t("chat-delegate.sent");
     if (onSuccess) onSuccess(message);
@@ -250,19 +293,28 @@ function ReanswerForm({ id, questions, before, manager, onClose, onReanswer, onS
           {(q.options ?? []).map((o) => (
             <Choice key={o.label} on={(picked[i] ?? []).includes(o.label)} multi={q.multi_select} label={o.label} desc={o.description} onClick={() => toggle(i, q, o.label)} />
           ))}
-          <label className="-mx-1.5 flex items-center gap-2 rounded-control px-1.5 py-1.5 transition-colors focus-within:bg-hover hover:bg-hover">
-            <span aria-hidden className="size-4 shrink-0" />
-            <input
+          <label className="-mx-1.5 flex items-start gap-2 rounded-control px-1.5 py-2 transition-colors focus-within:bg-hover hover:bg-hover">
+            <span aria-hidden className="mt-0.5 size-4 shrink-0" />
+            <AutoGrowingTextarea
               value={custom[i] ?? ""}
+              composing={ime.composing}
+              resizeKey={`${id}:${i}`}
+              onBlur={ime.onBlur}
               onChange={(e) => {
                 const v = e.target.value;
                 setCustom((c) => ({ ...c, [i]: v }));
                 if (v) setPicked((p) => ({ ...p, [i]: [] }));
               }}
-              onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && ready && void send()}
+              {...ime.handlers}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.shiftKey || e.altKey || e.repeat || ime.busy(e.nativeEvent)) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (ready) void send();
+              }}
               placeholder={t("chat-interactions.custom_placeholder")}
               aria-label={t("chat-interactions.custom_answer")}
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+              className="min-h-5 max-h-28 min-w-0 flex-1 scroll-my-14 bg-transparent text-meta leading-5 text-ink outline-none placeholder:text-ink-3"
             />
           </label>
         </div>

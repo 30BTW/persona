@@ -3,6 +3,7 @@
 import { Suspense, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { formatList, t } from "../../i18n";
 import { useApprovalReview } from "./ApprovalReview";
+import { dropInteractionCardDrafts } from "../../lib/card-drafts";
 import { offersHandBack } from "../../lib/card-actions";
 import { approvalAction, approvalCommand, isDangerousConfirmImpact, sentenceCaseActions } from "../../lib/approval-action";
 import { alwaysScope, offersAlways } from "../../lib/always-scope";
@@ -64,7 +65,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     setAckHardBlocks(false);
     return () => { for (const input of inputs.values()) input.value = ""; };
   }, [ix.id, ix.created_at]);
-  const question = useDecisionEditor(ix.created_at ?? "");
+  const question = useDecisionEditor(ix.created_at ?? "", ix);
   const questionOpen = Boolean(ix.can_clarify && question.value.open);
   const closeQuestion = () => question.change();
   const sending = useRef(false);
@@ -82,7 +83,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
     setBusy(kind);
     setValues({});
     try {
-      await resolve(ix, body);
+      if (await resolve(ix, body)) dropInteractionCardDrafts(ix.id);
     } finally {
       sending.current = false;
       setBusy(null);
@@ -104,7 +105,7 @@ function ToolPermissionCard({ ix, sourceLabel, sourceHref, onOpenSource }: { ix:
         const sha = effective !== "" ? await draftSha256(effective) : ix.draft_sha256;
         if (sha) payload.approved_text_sha256 = sha;
       }
-      await resolve(ix, payload);
+      if (await resolve(ix, payload)) dropInteractionCardDrafts(ix.id);
     } finally {
       sending.current = false;
       setBusy(null);

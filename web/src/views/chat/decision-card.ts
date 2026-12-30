@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
+import { readEditorCardDraft, writeEditorCardDraft } from "../../lib/card-drafts";
 import type { PlanNote } from "../../lib/plan-review";
 import type { PermissionContext } from "../../lib/permission-context";
 import type { Interaction } from "../../lib/types";
@@ -14,7 +15,7 @@ export function editorVersion(ix: Interaction): string | undefined {
   if (ix.kind === "permission" && ix.can_clarify) return ix.created_at ?? "";
 }
 
-/** The one mounted interaction in the assistant's decision pager. Drafts live only in this chat's dock. */
+/** The one mounted interaction in the assistant's decision pager. */
 export const DecisionCardContext = createContext<{
   interaction: Interaction;
   task: boolean;
@@ -35,12 +36,36 @@ export const DecisionCardContext = createContext<{
   skipHint?: string;
 } | null>(null);
 
-export function useDecisionEditor(version: string): DecisionEditor {
+function persistedEditorDraft(ix: Interaction | undefined, version: string): EditorDraft | undefined {
+  if (!ix) return undefined;
+  const saved = readEditorCardDraft(ix, version);
+  if (!saved) return undefined;
+  return { version: saved.version, open: saved.open, text: saved.text, ...(saved.planNotes?.length ? { planNotes: saved.planNotes } : {}) };
+}
+
+export function useDecisionEditor(version: string, ix?: Interaction): DecisionEditor {
   const pager = useContext(DecisionCardContext);
-  const [local, setLocal] = useState<EditorDraft>();
-  const stored = pager ? pager.editor : local;
+  const [local, setLocal] = useState<EditorDraft | undefined>(() => (pager ? undefined : persistedEditorDraft(ix, version)));
+  const [localKey, setLocalKey] = useState(() => (ix ? `${ix.id}\0${version}` : version));
+  const nextLocalKey = ix ? `${ix.id}\0${version}` : version;
+  if (!pager && localKey !== nextLocalKey) {
+    setLocalKey(nextLocalKey);
+    setLocal(persistedEditorDraft(ix, version));
+  }
+  const stored = pager ? (pager.editor ?? persistedEditorDraft(ix ?? pager.interaction, version)) : local;
+  const change: EditorChange = pager
+    ? (next, expected) => {
+      pager.edit(next, expected);
+    }
+    : (next, expected) => {
+      setLocal((before) => {
+        if (expected && before !== expected) return before;
+        if (ix) writeEditorCardDraft(ix, next ? { version: next.version, open: next.open, text: next.text, planNotes: next.planNotes } : undefined);
+        return next;
+      });
+    };
   return {
     value: stored?.version === version ? stored : { version, open: false, text: "" },
-    change: pager?.edit ?? ((next, expected) => setLocal((before) => expected && before !== expected ? before : next)),
+    change,
   };
 }

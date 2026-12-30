@@ -1,7 +1,7 @@
 // Clear per-account browser storage entries that live outside the feed cache and auth credentials on sign-out.
 // Imported only from the lazy disconnect flow so first-screen bundles stay unchanged.
 
-const PRIVATE_LOCAL_PREFIXES = ["draft:", "quote:"] as const;
+const PRIVATE_LOCAL_PREFIXES = ["draft:", "quote:", "persona.cardDraft.v1:"] as const;
 const PRIVATE_LOCAL_KEYS = ["persona.ownSendsRestored"] as const;
 const PRIVATE_SESSION_KEYS = ["persona.ownSends"] as const;
 

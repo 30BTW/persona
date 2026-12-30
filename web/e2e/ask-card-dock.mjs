@@ -72,7 +72,7 @@ try {
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto(new URL("/", base).href);
     await page.locator("[data-assistant-actionbar]").waitFor({ timeout: 15_000 });
-    const custom = page.locator(`[data-decision-pager] [data-card="${ASK.id}"] input`);
+    const custom = page.locator(`[data-decision-pager] [data-card="${ASK.id}"] textarea`);
     await custom.waitFor({ timeout: 10_000 });
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     // which of an element's corners and center are its own on screen (not under the composer, another card part or off it)
@@ -87,7 +87,7 @@ try {
       };
       const send = [...card.querySelectorAll("[data-card-actions] button")].at(-1);
       const entries = [...document.querySelectorAll("[data-decision-entry], [data-tray-entry]")];
-      return { send: own(send), entries: entries.length === 3 && entries.every((e) => own(e, false)), custom: own(card.querySelector("input")) };
+      return { send: own(send), entries: entries.length === 3 && entries.every((e) => own(e, false)), custom: own(card.querySelector("textarea")) };
     }, ASK.id);
     const first = await seen();
     await page.screenshot({ path: `${output}/${name}-initial.png` });
