@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
@@ -25,12 +26,14 @@ const previewFor = 10 * time.Minute
 
 // Preview is a staged package (or a remote plugin) and what installing it means, shown before the user agrees.
 type Preview struct {
-	ID          string           `json:"preview_id"`
-	Manifest    *Manifest        `json:"manifest"`
-	Permissions []PermissionLine `json:"permissions"`
-	Digest      string           `json:"permissions_digest"`
-	Warnings    []string         `json:"warnings,omitempty"`
-	ExpiresAt   time.Time        `json:"expires_at"`
+	Reconnect   *extwire.StorageOffer `json:"reconnect,omitempty"`
+	offer       *extwire.StorageOffer // only copied into owner responses
+	ID          string                `json:"preview_id"`
+	Manifest    *Manifest             `json:"manifest"`
+	Permissions []PermissionLine      `json:"permissions"`
+	Digest      string                `json:"permissions_digest"`
+	Warnings    []string              `json:"warnings,omitempty"`
+	ExpiresAt   time.Time             `json:"expires_at"`
 	// Upgrade: of the installed plugin with this id, from version From; MorePermissions: it asks for more than the
 	// user granted, so the upgrade needs the digest.
 	RenameFrom      string `json:"rename_from,omitempty"`
@@ -60,6 +63,7 @@ type Preview struct {
 	official              bool // the market signed this package with an official key
 	marketSpec, marketKey string
 	builtinHandoff        bool
+	reviewStorage         bool         // recheck this preview's storage choices in the installation transaction
 	marketRebind          bool         // same-version upgrade rebinding a non-market install to a market
 	verifiedMarketKey     string       // verified entry and package, separate from the mutable market's pin
 	fingerprint           string       // all staged package bytes/modes as approved at preview
@@ -178,7 +182,7 @@ func (r *Registry) PreviewMarket(ctx context.Context, mk *Market, marketID strin
 		return nil, fmt.Errorf("%s 没有这台 Persona 服务器（%s）能用的包", e.Parsed.ID, Platform())
 	}
 	src := Source{Kind: "market", Path: marketID + "/" + e.Parsed.ID}
-	pv, err := r.previewIdentity(ctx, src, upgrade, renameFrom, provenance == OfficialSigned(), func(dir string) (string, error) {
+	pv, err := r.previewIdentity(ctx, src, upgrade, renameFrom, verifiedKey, provenance == OfficialSigned(), func(dir string) (string, error) {
 		file, name, err := mk.Download(ctx, pkg, dir)
 		if err != nil {
 			return "", err
@@ -201,7 +205,6 @@ func (r *Registry) PreviewMarket(ctx context.Context, mk *Market, marketID strin
 		return nil, fmt.Errorf("下载的包（%s %s）的完整清单和市场索引（%s %s）不一致", m.ID, m.Version, e.Parsed.ID, e.Parsed.Version)
 	}
 	pv.Market, pv.marketSpec, pv.marketKey = marketID, spec, TrustPin(spec, mk.TrustedKey, mk.TrustedKeys)
-	pv.verifiedMarketKey = verifiedKey
 	pv.PackageSHA256 = pkg.SHA256
 	pv.RenameFrom, pv.replaces = renameFrom, e.Replaces
 	return pv, nil
@@ -282,13 +285,13 @@ func (r *Registry) PreviewUpload(ctx context.Context, name string, body io.Reade
 
 // preview checks what stage put into a fresh staging directory (or what a remote plugin says of itself).
 func (r *Registry) preview(ctx context.Context, src Source, upgrade string, stage func(dir string) (string, error), candidates ...*Manifest) (*Preview, error) {
-	return r.previewIdentity(ctx, src, upgrade, "", false, stage, candidates...)
+	return r.previewIdentity(ctx, src, upgrade, "", "", false, stage, candidates...)
 }
 
-func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, renameFrom string, verifiedOfficial bool, stage func(dir string) (string, error), candidates ...*Manifest) (*Preview, error) {
+func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, renameFrom, verifiedKey string, verifiedOfficial bool, stage func(dir string) (string, error), candidates ...*Manifest) (*Preview, error) {
 	upgrade = r.CanonicalID(upgrade)
 	r.expire()
-	pv := &Preview{ID: newID(), source: src, official: verifiedOfficial, ExpiresAt: r.now().Add(previewFor)}
+	pv := &Preview{verifiedMarketKey: verifiedKey, ID: newID(), source: src, official: verifiedOfficial, ExpiresAt: r.now().Add(previewFor)}
 	var m *Manifest
 	var err error
 	if src.Kind == "remote" {
@@ -464,6 +467,11 @@ func (r *Registry) previewIdentity(ctx context.Context, src Source, upgrade, ren
 		}
 		pv.Permissions = ExplainWith(i18n.Default, m, pv.config)
 		pv.AddedPermissions = AddedWith(i18n.Default, cur.Full, m, pv.config)
+	}
+	if pv.preparesReinstall() {
+		if err := r.offerReinstall(ctx, pv, cur); err != nil {
+			return fail(err)
+		}
 	}
 	r.previews[pv.ID] = pv
 	return pv, nil // the check is done when the hub has resolved its bundle too (it says so)

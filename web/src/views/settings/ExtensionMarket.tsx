@@ -5,7 +5,7 @@ import { ExtensionDownloadMirrors } from "./ExtensionDownloadMirrors";
 // lib/extension-market.ts.
 import { useEffect, useRef, useState } from "react";
 import { formatNumber, t } from "../../i18n";
-import { errorText } from "../../lib/api";
+import { ApiError, errorText } from "../../lib/api";
 import { useRoster } from "../../lib/managers";
 import { ago, safeWebURL } from "../../lib/format";
 import {
@@ -870,7 +870,7 @@ export function PreviewDialog({ pv, offer, client, managerName, onClose, onAgree
     try {
       await onAgree();
     } catch (e) {
-      setError(errorText(e));
+      setError(e instanceof ApiError && e.code === "storage_choice_required" ? t("settings-extensionmarket.choice_required") : errorText(e));
     } finally {
       setBusy(false);
     }

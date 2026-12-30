@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -21,6 +22,7 @@ import (
 type PreviewRef struct {
 	PreviewID, Digest string
 	DiscardRetained   bool
+	StorageChoices    map[string]extwire.StorageRequestID
 }
 
 // PlanStore commits the records and their requested secret deletions as one batch; a plain error means nothing was
@@ -416,7 +418,7 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		return nil, errors.New("预览过期了，重新预览一次")
 	}
 	consent, _ := ctx.Value(installConsentKey{}).(PreviewRef)
-	if consent.DiscardRetained && (consent.PreviewID != previewID || consent.Digest != digest) {
+	if (consent.DiscardRetained || len(consent.StorageChoices) > 0) && (consent.PreviewID != previewID || consent.Digest != digest) {
 		return nil, errPlanDigest
 	}
 	if main.Upgrade != (id != "") || id != "" && main.UpgradeID() != r.canonicalID(id) {
@@ -424,6 +426,9 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 	}
 	if len(refs) != len(main.Bundle) {
 		return nil, fmt.Errorf("要一起确认 %d 个扩展，重新预览", len(main.Bundle))
+	}
+	if err := main.checkChoices(consent); err != nil {
+		return nil, err
 	}
 	complete = complete || main.Manifest.IsPack() || len(main.Bundle) > 0
 	all := make([]*Preview, 0, len(refs)+1)
@@ -608,13 +613,14 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 		// Overwrite on every install/upgrade, including a return to unsigned code.
 		row.MarketKey = pv.verifiedMarketKey
 		row.PackageDigest = pv.fingerprint
+		priorConfig := row.Config
 		discard := pv == main && consent.DiscardRetained
 		if discard {
 			freshHandoff := pv.builtinHandoff && old != nil && old.Record.freshBuiltinShell()
 			if !row.NewInstallation || !freshHandoff && (old != nil || pv.Upgrade || row.BuiltinPredecessor) {
 				return nil, ErrIdentity
 			}
-		} else if row.NewInstallation || pv.builtinHandoff || r.yielding(old) {
+		} else if pv.preparesReinstall() {
 			if pv.builtinHandoff && autoHandoff {
 				// The unattended handoff only continues the live installation.
 				// An uninstalled retained slot may hold another generation's
@@ -627,6 +633,9 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 			}
 			if err := r.prepareReinstall(ctx, &row); err != nil {
 				return nil, err
+			}
+			if pv.reviewStorage {
+				row.Reconnect = &storageDecision{r.storage, pv.ID, consent.StorageChoices[pv.ID]}
 			}
 		}
 		row.WebBundleLineage = nextWebBundleLineage(old, row.MarketKey, pv.webBundles)
@@ -664,8 +673,8 @@ func (r *Registry) validatePlan(ctx context.Context, id, previewID, digest strin
 			return nil, err
 		}
 		if !row.ExpectedRetention.IsZero() {
-			if pv.builtinHandoff && string(compactConfig(old.Record.Config)) != "{}" {
-				row.Config = old.Record.Config
+			if row.BuiltinPredecessor && string(compactConfig(priorConfig)) != "{}" {
+				row.Config = priorConfig
 			} else {
 				row.Config = candidate.Schema.preferences(row.Config)
 			}

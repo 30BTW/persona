@@ -5,6 +5,7 @@
 import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { useEffect, useRef, useState } from "react";
+import { useStorageChoices } from "./ExtensionReconnect";
 import { previewBlocked } from "../../lib/extension-model";
 import { ago } from "../../lib/format";
 import { agreeLabel, canUninstall, isGitMarket, itemState, MARKET_SPEC_HINT, MARKET_SPEC_PLACEHOLDER, marketKind, marketKeys, marketLine, parseKeyList, specLabel, wantsGitHubToken, GITHUB_TOKEN_URL, isGitHubMarket, type CatalogItem, type Catalog, type Market } from "../../lib/extension-market";
@@ -384,6 +385,7 @@ function MarketCatalog({ markets, refreshSignal, onChanged }: { markets: Market[
 function MarketInstallDialog({ item, onClose, onDone }: { item: CatalogItem | null; onClose: () => void; onDone: (sameDialog: boolean) => void }) {
   const assistantId = useAdminExtensionAssistant();
   const [pv, setPv] = useState<ExtensionPreview | null>(null);
+  const storage = useStorageChoices(pv);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const scopeEpoch = useRef(0);
@@ -439,7 +441,7 @@ function MarketInstallDialog({ item, onClose, onDone }: { item: CatalogItem | nu
     setBusy(true);
     setError("");
     try {
-      const p = pv.upgrade ? await upgradeExtension(item.id, pv, assistantId) : await installExtension(pv, assistantId);
+      const p = pv.upgrade ? await upgradeExtension(item.id, pv, assistantId, storage.choices) : await installExtension(pv, assistantId, storage.choices);
       if (scope !== scopeEpoch.current) return;
       toast(pv.upgrade ? t("admin-pages-extensionmarket.upgraded", { name: p.name, version: p.version ?? "" }) : t("admin-pages-extensionmarket.installed", { name: p.name }), "ok");
       onDoneRef.current(n === seq.current);
@@ -464,7 +466,7 @@ function MarketInstallDialog({ item, onClose, onDone }: { item: CatalogItem | nu
             {t("admin-parts.cancel")}
           </Button>
           {pv ? (
-            <Button tone="primary" busy={busy} disabled={previewBlocked(pv, now)} onClick={() => void agree()}>
+            <Button tone="primary" busy={busy} disabled={storage.missing || previewBlocked(pv, now)} onClick={() => void agree()}>
               {pv.rename_from ? agreeLabel(pv) : pv.upgrade ? (pv.more_permissions ? t("admin-pages-extensionmarket.agree_upgrade") : t("admin-pages-extensionmarket.upgrade")) : t("admin-pages-extensionmarket.agree_install")}
             </Button>
           ) : (
@@ -476,7 +478,7 @@ function MarketInstallDialog({ item, onClose, onDone }: { item: CatalogItem | nu
       }
     >
       {pv ? (
-        <PreviewBody pv={pv} />
+        <PreviewBody pv={pv} storage={storage} />
       ) : busy ? (
         <Loader label={t("admin-pages-extensionmarket.previewing")} />
       ) : null}

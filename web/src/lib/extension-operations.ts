@@ -304,6 +304,7 @@ export function toolLines(s: ExtensionOpStep): ToolLine[] {
 
 /** Why a failed operation stopped, in words: the hub's error, led by what its code means when the page knows it. */
 export function opError(o: ExtensionOperation): string {
+  if (o.error_code === "storage_choice_required") return t("settings-extensionmarket.choice_required");
   if (!o.error) return "";
   if (o.error_code === "tools_failed") return t("lib-extension-operations.tools_failed", { error: o.error });
   return t("settings-extensionmarket.op_error", { error: o.error });

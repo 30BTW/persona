@@ -402,3 +402,112 @@ func TestClaimedHealthWithOneFeatureOff(t *testing.T) {
 		t.Fatalf("the archive stopped with everything off: %v", err)
 	}
 }
+
+// A real on-startup program must see the selected space on its first run.
+func TestCapturesReconnectOnInstallPostgres(t *testing.T) {
+	ctx, store, m := t.Context(), isolatedExtensionStore(t), newTestManager(t)
+	m.store, m.opts.Store = store, store
+	m.build.Number = 202612310000
+	startTestExtensions(t, m)
+	dir := t.TempDir()
+	build := exec.CommandContext(ctx, "go", "build", "-o", filepath.Join(dir, "bin", "captures-"+extension.Platform()), ".")
+	build.Dir, build.Env = "../../../extensions/captures", append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build captures: %v %s", err, out)
+	}
+	raw, err := os.ReadFile(filepath.Join(build.Dir, extension.ManifestFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := extension.PackagedManifest(raw, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(dir, extension.ManifestFile), string(manifest))
+	installForTest(t, m, dir)
+	h := &recordConsumerHarness{t: t, database: store, id: "captures", proc: m.extensions.get("captures").proc}
+	save := func(op string) {
+		t.Helper()
+		if _, err := h.action("inbox", `{"operation":"`+op+`"}`, "save", map[string]string{"note": op}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("first-capture-before-reinstall")
+	reg := m.extensions.reg
+	if err := reg.Uninstall(ctx, h.id, true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	retry := previewJob{kind: opInstall, id: h.id, run: func(ctx context.Context) (*extension.Preview, error) {
+		return reg.Preview(ctx, "dir:"+dir, "")
+	}}
+	if op, _, err := m.launch(ctx, retry, &extOp{}, false); !errors.Is(err, extension.ErrStorageChoiceRequired) || op.v.ErrorCode != "storage_choice_required" || op.v.Retryable {
+		t.Fatal("retry did not direct the owner to the admin console", err)
+	}
+	admin := adminRoutes(m)
+	code, pv := adminCall(t, admin, "POST", "/api/v1/admin/extensions/preview", `{"source":"dir:`+dir+`"}`)
+	if code != 200 {
+		t.Fatal(code, pv)
+	}
+	const install = "/api/v1/admin/extensions/install"
+	legacy := fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, pv["preview_id"], pv["permissions_digest"])
+	if code, reply := adminCall(t, admin, "POST", install, legacy); code != 409 || reply["code"] != "storage_choice_required" || reg.SnapshotExact(h.id) != nil {
+		t.Fatalf("missing decision: %d %v", code, reply["code"])
+	}
+	offer, _ := pv["reconnect"].(map[string]any)
+	items, _ := offer["items"].([]any)
+	if len(items) != 1 || offer["empty_request_id"] == nil {
+		t.Fatal("missing owner choices", offer)
+	}
+	item := items[0].(map[string]any)
+	consent := fmt.Sprintf(`{"permissions_digest":%q,"storage_confirmation":{"preview_id":%q,"choices":{%q:%q}}}`,
+		pv["permissions_digest"], pv["preview_id"], pv["preview_id"], item["request_id"])
+	if code, _ := call(t, admin, "POST", "/api/v1/extensions/-/install", deviceToken("ordinary", roleFull), consent); code != 403 {
+		t.Fatalf("ordinary install accepted a private confirmation: %d", code)
+	}
+	if code, out := adminCall(t, admin, "POST", install, consent); code != 200 {
+		t.Fatal(code, out)
+	}
+	h.proc = m.extensions.get(h.id).proc
+	view, err := h.render("inbox", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(view)
+	if !strings.Contains(string(body), "1 waiting") || h.recordCount("captures") != 1 {
+		t.Fatalf("empty first render: %s", body)
+	}
+	save("another-capture-after-reinstall")
+	if h.recordCount("captures") != 2 {
+		t.Fatal("new capture did not join old capture")
+	}
+	if code, _ := adminCall(t, admin, "POST", install, consent); code == 200 || h.recordCount("captures") != 2 {
+		t.Fatal("consumed preview ran again")
+	}
+
+	// Simulate an older client that reinstalled before this feature shipped.
+	if err := reg.Uninstall(ctx, h.id, true, "test"); err != nil {
+		t.Fatal(err)
+	}
+	code, pv = adminCall(t, admin, "POST", "/api/v1/admin/extensions/preview", `{"source":"dir:`+dir+`"}`)
+	if code != 200 {
+		t.Fatal(code)
+	}
+	empty := pv["reconnect"].(map[string]any)["empty_request_id"]
+	blank := fmt.Sprintf(`{"permissions_digest":%q,"storage_confirmation":{"preview_id":%q,"choices":{%q:%q}}}`,
+		pv["permissions_digest"], pv["preview_id"], pv["preview_id"], empty)
+	code, detail := adminCall(t, admin, "POST", install, blank)
+	if code != 200 || detail["reconnect"] == nil {
+		t.Fatal("missing detail", code, detail["code"])
+	}
+	item = detail["reconnect"].(map[string]any)["items"].([]any)[0].(map[string]any)
+	const reconnect = "/api/v1/admin/extensions/captures/reconnect"
+	if code, _ := adminCall(t, admin, "POST", reconnect, fmt.Sprintf(`{"source":%q,"request_id":"stale"}`, item["source"])); code != 409 {
+		t.Fatal("accepted stale review", code)
+	}
+	for range 2 {
+		code, reply := adminCall(t, admin, "POST", reconnect, fmt.Sprintf(`{"source":%q,"request_id":%q}`, item["source"], item["request_id"]))
+		if code != 200 || h.recordCount("captures") != 2 {
+			t.Fatal("detail or replay failed", code, reply["code"])
+		}
+	}
+}

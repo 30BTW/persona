@@ -12,6 +12,12 @@ import (
 // exposing private storage errors to an extension or owner response.
 func Classify(err error) (code, key string, status int) {
 	switch {
+	case errors.Is(err, extension.ErrClaimedStorage):
+		return "storage_claimed", "claimed", http.StatusConflict
+	case errors.Is(err, extension.ErrStorageOccupied):
+		return "restore_occupied", "restore_occupied", http.StatusConflict
+	case errors.Is(err, extension.ErrStorageChoiceChanged):
+		return "restore_changed", "restore_changed", http.StatusConflict
 	case errors.Is(err, ErrDenied):
 		return extension.CodePermissionDenied, "denied", http.StatusForbidden
 	case errors.Is(err, ErrInvalid):

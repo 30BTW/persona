@@ -1,5 +1,10 @@
 # Lessons: extension settings lifecycle
 
+- An extension can write data or create a managed key on its first run
+  (#50017). Ask which saved copy to reconnect before committing the install.
+  Exercise the first render and a real write. A later restore test alone
+  can miss a first-run write that blocks recovery.
+
 - Two checks of the same requirement must read the same list (#49966). The
   Health takeover checked what the package declares (`p.Full`), the write
   gate what is switched on (`p.Manifest`). With one shortcut off, the

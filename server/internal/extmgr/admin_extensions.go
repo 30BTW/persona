@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -115,7 +116,7 @@ func (h *Manager) adminExtensionRoutes(mux *http.ServeMux) {
 			return
 		}
 		h.logf("admin: previewed plugin %s %s (%s)", pv.Manifest.ID, pv.Manifest.Version, map[bool]string{true: "upgrade", false: "install"}[pv.Upgrade])
-		writeExtensionJSON(w, r, pv.In(i18n.OfWriter(w)))
+		writeExtensionJSON(w, r, pv.ForViewer(i18n.OfWriter(w), true))
 	}
 
 	// The markets, as the apps have them (the admin session is the gate).
@@ -190,12 +191,7 @@ func (h *Manager) adminExtensionRoutes(mux *http.ServeMux) {
 		})
 	})
 	mux.HandleFunc("POST /api/v1/admin/extensions/install", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			PreviewID       string      `json:"preview_id"`
-			Digest          string      `json:"permissions_digest"`
-			DiscardRetained *bool       `json:"discard_retained,omitempty"`
-			Bundle          []bundleRef `json:"bundle,omitempty"`
-		}
+		var in installRequest
 		if !readAdminJSON(w, r, &in) {
 			return
 		}
@@ -207,13 +203,11 @@ func (h *Manager) adminExtensionRoutes(mux *http.ServeMux) {
 			writeErrCode(w, http.StatusBadRequest, "confirm_required", i18n.Err("hub-admin_extensions.confirm_required"))
 			return
 		}
-		discard, valid := retentionChoice(r, "discard_retained", in.DiscardRetained, false)
-		if !valid {
-			writeErrCode(w, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
+		r = h.installConsent(w, r, &in)
+		if r == nil {
 			return
 		}
-		ctx := extension.WithInstallConsent(r.Context(), extension.PreviewRef{PreviewID: in.PreviewID, Digest: in.Digest, DiscardRetained: discard})
-		p, err := h.installExtensionPlan(ctx, "", in.PreviewID, in.Digest, in.Bundle, adminActor)
+		p, err := h.installExtensionPlan(r.Context(), "", in.PreviewID, in.Digest, in.Bundle, adminActor)
 		if err != nil {
 			writeExtensionChangeError(w, r, http.StatusBadRequest, "install_failed", err)
 			return
@@ -222,12 +216,16 @@ func (h *Manager) adminExtensionRoutes(mux *http.ServeMux) {
 		writeJSON(w, detailOut(r, s.detail(r.Context(), p)))
 	})
 	mux.HandleFunc("POST /api/v1/admin/extensions/{id}/upgrade", one(func(w http.ResponseWriter, r *http.Request, ps *extensions, p *extension.Extension) {
-		var in struct {
-			PreviewID string      `json:"preview_id"`
-			Digest    string      `json:"permissions_digest"`
-			Bundle    []bundleRef `json:"bundle,omitempty"`
-		}
+		var in installRequest
 		if !readAdminJSON(w, r, &in) {
+			return
+		}
+		if in.DiscardRetained != nil || r.URL.Query().Has("discard_retained") {
+			writeErrCode(w, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
+			return
+		}
+		r = h.installConsent(w, r, &in)
+		if r == nil {
 			return
 		}
 		np, err := h.installExtensionPlan(r.Context(), p.Record.ID, in.PreviewID, in.Digest, in.Bundle, adminActor)
@@ -237,6 +235,9 @@ func (h *Manager) adminExtensionRoutes(mux *http.ServeMux) {
 		}
 		h.logf("admin: upgraded plugin %s %s → %s", np.Record.ID, np.Record.PreviousVersion, np.Record.Version)
 		writeJSON(w, detailOut(r, ps.detail(r.Context(), np)))
+	}))
+	mux.HandleFunc("POST /api/v1/admin/extensions/{id}/reconnect", one(func(w http.ResponseWriter, r *http.Request, _ *extensions, _ *extension.Extension) {
+		h.restoreStorage(w, r, false)
 	}))
 	mux.HandleFunc("POST /api/v1/admin/extensions/{id}/restart", one(func(w http.ResponseWriter, r *http.Request, ps *extensions, p *extension.Extension) {
 		if err := ps.restart(r.Context(), p, adminActor); err != nil {
@@ -328,7 +329,7 @@ func (h *Manager) adminExtensionRoutes(mux *http.ServeMux) {
 		if !readAdminJSON(w, r, &in) {
 			return
 		}
-		keep, valid := retentionChoice(r, "keep_data", in.KeepData, true)
+		keep, valid := storage.RetentionChoice(r, "keep_data", in.KeepData, true)
 		if !valid {
 			writeErrCode(w, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
 			return

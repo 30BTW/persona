@@ -885,6 +885,7 @@ todos.write          PATCH /api/v1/todos/{id}
 -                    POST /api/v1/admin/extensions/install
 -                    POST /api/v1/admin/extensions/preview
 -                    POST /api/v1/admin/extensions/{id}/egress/allow
+-                    POST /api/v1/admin/extensions/{id}/reconnect
 -                    POST /api/v1/admin/extensions/{id}/restart
 -                    POST /api/v1/admin/extensions/{id}/rollback
 -                    POST /api/v1/admin/extensions/{id}/upgrade

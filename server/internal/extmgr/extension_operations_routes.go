@@ -90,7 +90,7 @@ func (h *Manager) operationRoutes(api *http.ServeMux) {
 		v := h.snapshot(op)
 		if v.State == opNeedsConsent {
 			if pv := ps.reg.PreviewOf(v.PreviewID); pv != nil {
-				v.Preview = pv.In(h.requestLang(r))
+				v.Preview = pv.ForViewer(h.requestLang(r), storageOwnerAllowed(r.Context()))
 			}
 		}
 		writeExtensionJSON(w, r, v)

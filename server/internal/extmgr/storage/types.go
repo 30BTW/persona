@@ -84,6 +84,15 @@ type State struct {
 	Receipts map[string]Receipt         `json:"receipts"`
 }
 
+func InitialState() json.RawMessage {
+	raw, _ := json.Marshal(NewState())
+	return raw
+}
+
+func ReconnectOption(manager string) extension.RegistryOption {
+	return extension.WithStorageReconnect(manager, InitialState(), RestoreState)
+}
+
 func NewState() State {
 	return State{Version: Version, Entries: map[string]Entry{}, Queues: map[string]map[string]*Job{}, Blobs: map[string]*Blob{}, Receipts: map[string]Receipt{}}
 }

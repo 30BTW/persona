@@ -86,6 +86,11 @@ func writeExtensionResponseErr(w http.ResponseWriter, r *http.Request, status in
 }
 
 func writeExtensionChangeError(w http.ResponseWriter, r *http.Request, status int, code string, err error) {
+	if errors.Is(err, extension.ErrStorageChoiceRequired) {
+		status, code, err = http.StatusConflict, "storage_choice_required", extension.ErrStorageChoiceRequired
+	} else if errors.Is(err, extension.ErrStorageChoiceChanged) {
+		status, code, err = http.StatusConflict, "restore_changed", extension.ErrStorageChoiceChanged
+	}
 	if errors.Is(err, errNeedsTriageModel) {
 		status, code = http.StatusConflict, "needs_triage_model"
 	}

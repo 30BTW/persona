@@ -2,6 +2,7 @@
 // install dialog and the market's both show it. Kept out of Extensions.tsx, which loads the market, so the market never
 // imports the page back.
 import { t } from "../../i18n";
+import { StorageOptions, type useStorageChoices } from "./ExtensionReconnect";
 import { tRich } from "../../i18n/rich";
 import { dependencyText } from "../../lib/extension-model";
 import { renameConsent } from "../../lib/extension-market";
@@ -51,7 +52,7 @@ const TIER_TAG = {
   headless: { tone: "gray" as const, key: "admin-pages-extensions.preview_tier_headless" },
 };
 
-export function PreviewBody({ pv, offer }: { pv: ExtensionPreview; offer?: Pick<TaskOffer, "provenance" | "zero_config" | "client_tier"> | null }) {
+export function PreviewBody({ pv, offer, storage }: { pv: ExtensionPreview; storage?: ReturnType<typeof useStorageChoices>; offer?: Pick<TaskOffer, "provenance" | "zero_config" | "client_tier"> | null }) {
   const now = useNow(1000);
   const left = countdown(pv.expires_at, now);
   const m = pv.manifest;
@@ -95,6 +96,7 @@ export function PreviewBody({ pv, offer }: { pv: ExtensionPreview; offer?: Pick<
           {m.description && <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink-2">{m.description}</p>}
         </div>
       </div>
+      {pv.reconnect && storage && <StorageOptions offer={pv.reconnect} selected={storage.choices[pv.preview_id]} onSelect={(id) => storage.select(pv.preview_id, id)} />}
       {pv.rename_from && <Notice tone="orange" icon="alert" title={t("lib-extension-market.rename_title")}>
         <p className="break-words" data-rename-consent>{renameConsent(pv)}</p>
       </Notice>}
@@ -116,7 +118,7 @@ export function PreviewBody({ pv, offer }: { pv: ExtensionPreview; offer?: Pick<
         </p>
       )}
       {!!pv.depends?.length && <div className="grid gap-1 text-ink-2">{pv.depends.map((d) => <p key={d.id}>{t("admin-pages-extensions.dependency", { name: d.name || d.id, text: dependencyText(d) })}</p>)}</div>}
-      {!!pv.bundle?.length && <div className="grid gap-3"><p className="font-medium text-ink">{t("admin-pages-extensions.bundle")}</p>{pv.bundle.map((b) => <div key={b.preview_id} className="rounded-control bg-inset p-3"><PreviewBody pv={b} /></div>)}</div>}
+      {!!pv.bundle?.length && <div className="grid gap-3"><p className="font-medium text-ink">{t("admin-pages-extensions.bundle")}</p>{pv.bundle.map((b) => <div key={b.preview_id} className="rounded-control bg-inset p-3"><PreviewBody pv={b} storage={storage} /></div>)}</div>}
       {!!pv.unresolved?.length && <p role="alert" className="text-red">{t("admin-pages-extensions.unresolved", { items: pv.unresolved.join(t("admin-pages-extensions.list_sep")) })}</p>}
       {pv.warnings?.map((w) => (
         <p key={w} className="flex items-start gap-1.5 text-[12px] leading-relaxed text-orange">

@@ -520,7 +520,15 @@ export interface ExtensionRollbackAffordance {
   target?: "previous" | "builtin" | string;
 }
 
+export interface StorageOffer {
+  items: { source: string; request_id?: string; retired_at: string; bytes: number; records?: number; managed_keys?: boolean }[];
+  empty_request_id?: string;
+  occupied?: boolean;
+}
+
 export interface AdminExtension {
+  reconnect?: StorageOffer;
+  keep_data_reason?: string;
   id: string;
   name: string;
   kind: string;
@@ -559,6 +567,7 @@ export interface AdminExtensions {
 }
 
 export interface ExtensionPreview {
+  reconnect?: StorageOffer;
   bundle?: ExtensionPreview[];
   unresolved?: string[];
   depends?: import("../lib/extension-model").DependencyState[];

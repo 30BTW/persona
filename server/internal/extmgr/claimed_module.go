@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/moduleslot"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -246,16 +247,16 @@ func (h *Manager) moduleCallAllowed(ctx context.Context, p *extension.Extension,
 	return runtime != nil && runtime.proc != nil && runtime.proc.OwnsInvocation(ctx)
 }
 
-func (h *Manager) restoreOffer(ctx context.Context, p *extension.Extension, ownership modapi.ModuleOwnership) (storageRestoreRequest, error) {
+func (h *Manager) restoreOffer(ctx context.Context, p *extension.Extension, ownership modapi.ModuleOwnership) (extwire.StorageRestoreRequest, error) {
 	if !moduleslot.MatchesPackage(p, h.installedOfficialPackage(ctx, p.Record), ownership.Target, h.opts.ClaimedModule.Contract()) ||
 		p.Record.Version == "" || p.Record.PackageDigest == "" || p.Record.InstalledAt.UnixMicro() <= 0 {
-		return storageRestoreRequest{}, i18n.Err("extension-storage.restore_unverified")
+		return extwire.StorageRestoreRequest{}, i18n.Err("extension-storage.restore_unverified")
 	}
 	source, id := moduleslot.RestoreRequest(h.opts.ManagerID, p, ownership)
-	return storageRestoreRequest{Source: source, RequestID: id}, nil
+	return extwire.StorageRestoreRequest{Source: source, RequestID: extwire.StorageRequestID(id)}, nil
 }
 
-func (h *Manager) authorizeRestore(ctx context.Context, p *extension.Extension, scope *extension.StorageScope, in storageRestoreRequest, actor string) error {
+func (h *Manager) authorizeRestore(ctx context.Context, p *extension.Extension, scope *extension.StorageScope, in extwire.StorageRestoreRequest, actor string) error {
 	policy := h.claimedModuleFor(p.Record.ID)
 	if policy == nil {
 		return nil
@@ -282,23 +283,23 @@ func (h *Manager) authorizeRestore(ctx context.Context, p *extension.Extension, 
 	}
 }
 
-func (h *Manager) claimRestoreStatus(ctx context.Context, p *extension.Extension, ownership modapi.ModuleOwnership) (storageRestoreRequest, error) {
+func (h *Manager) claimRestoreStatus(ctx context.Context, p *extension.Extension, ownership modapi.ModuleOwnership) (extwire.StorageRestoreRequest, error) {
 	offer, err := h.restoreOffer(ctx, p, ownership)
 	if err != nil {
-		return storageRestoreRequest{}, err
+		return extwire.StorageRestoreRequest{}, err
 	}
 	spaces, ok := h.opts.Store.(interface {
 		ClaimedStorageAvailable(context.Context, string, extension.Record) (bool, error)
 	})
 	if !ok {
-		return storageRestoreRequest{}, i18n.Err("extension-storage.unavailable")
+		return extwire.StorageRestoreRequest{}, i18n.Err("extension-storage.unavailable")
 	}
 	found, err := spaces.ClaimedStorageAvailable(ctx, offer.Source, p.Record)
 	if err != nil {
-		return storageRestoreRequest{}, i18n.Err("extension-storage.unavailable")
+		return extwire.StorageRestoreRequest{}, i18n.Err("extension-storage.unavailable")
 	}
 	if !found {
-		return storageRestoreRequest{}, i18n.Err("extension-storage.restore_missing")
+		return extwire.StorageRestoreRequest{}, i18n.Err("extension-storage.restore_missing")
 	}
 	return offer, nil
 }

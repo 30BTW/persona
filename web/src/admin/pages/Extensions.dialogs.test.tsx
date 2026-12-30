@@ -230,3 +230,76 @@ describe("admin Extensions dialog fencing", () => {
     expect(dialog()?.textContent ?? "").not.toContain("rollback-a-boom");
   });
 });
+
+it("requires a separate explicit choice for each kept space and binds each answer to its preview", async () => {
+  const requests: unknown[] = [];
+  const offer = (id: string) => ({
+    empty_request_id: "blank-" + id,
+    items: [{ source: id, request_id: "restore-" + id, retired_at: "2026-01-02T15:04:00Z", bytes: 240, managed_keys: true }],
+  });
+  const pv = { ...makePreview("notes", "Notes", "main", "Read notes", false), reconnect: offer("notes"),
+    bundle: [{ ...makePreview("archive", "Archive", "member", "Read archive", false), reconnect: offer("archive") }] };
+  setTransport(async (url, init) => {
+    const reply = (body: unknown) => new Response(JSON.stringify(body));
+    if (url.endsWith("/extensions")) return reply({ can_install: true, upload_most: 200 << 20, extensions: [] });
+    if (url.endsWith("/extensions/preview")) return reply(pv);
+    if (url.endsWith("/extensions/install")) {
+      requests.push(JSON.parse(String(init?.body)));
+      return reply(makeExt("notes", "Notes"));
+    }
+    return new Response("{}", { status: 404 });
+  });
+  await act(async () => root.render(<Extensions />));
+  await flush();
+  const start = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(t("admin-pages-extensions.install_extension")))!;
+  await act(async () => start.click());
+  await typeInput(dialog()!.querySelector<HTMLInputElement>("input")!, "/opt/example");
+  await act(async () => dialogButton(t("admin-pages-extensions.preview"))!.click());
+  await flush();
+  const submit = dialogButton(t("admin-pages-extensionmarket.agree_install"))!;
+  const options = [...dialog()!.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+  expect(options).toHaveLength(4);
+  expect(options.every((option) => !option.checked)).toBe(true);
+  expect(dialog()!.textContent).toContain(t("admin-pages-extensions.reconnect_keys"));
+  expect(submit.disabled).toBe(true);
+  await act(async () => options.find((v) => v.value === "restore-notes")!.click());
+  expect(submit.disabled).toBe(true);
+  await act(async () => options.find((v) => v.value === "blank-archive")!.click());
+  await act(async () => submit.click());
+  await flush();
+  expect(requests).toEqual([{ storage_confirmation: { preview_id: "pv-notes", choices: { "pv-notes": "restore-notes", "pv-archive": "blank-archive" } },
+    permissions_digest: "main", bundle: [{ preview_id: "pv-archive", permissions_digest: "member" }] }]);
+});
+
+it("only reconnects the chosen copy on an unused installation and leaves both copies alone after a write", async () => {
+  const requests: unknown[] = [];
+  const items = ["first", "second"].map((source) => ({
+    source, request_id: "attach-" + source, retired_at: "2026-01-02T15:04:00Z", bytes: 120,
+  }));
+  setTransport(async (url, init) => {
+    if (url.endsWith("/extensions")) return new Response(JSON.stringify({ can_install: true, extensions: [
+      makeExt("notes", "Notes", { reconnect: { items } }),
+      makeExt("used", "Used", { reconnect: { items, occupied: true } }),
+    ] }));
+    if (url.endsWith("/extensions/notes/reconnect")) {
+      requests.push(JSON.parse(String(init?.body)));
+      return new Response('{"restored":true}');
+    }
+    return new Response("{}", { status: 404 });
+  });
+  await act(async () => root.render(<Extensions />));
+  await flush();
+  for (const label of ["Notes", "Used"]) {
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent?.includes(label))!.click());
+  }
+  expect(host.textContent).toContain(t("admin-pages-extensions.reconnect_occupied"));
+  const options = host.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+  expect(options).toHaveLength(2);
+  const button = [...host.querySelectorAll("button")].find((b) => b.textContent === t("admin-pages-extensions.reconnect_action"))!;
+  expect(button.disabled).toBe(true);
+  await act(async () => options[1].click());
+  await act(async () => button.click());
+  await flush();
+  expect(requests).toEqual([{ source: "second", request_id: "attach-second" }]);
+  expect(host.querySelectorAll('input[type="radio"]')).toHaveLength(0);
+});

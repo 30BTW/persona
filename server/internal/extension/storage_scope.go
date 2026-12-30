@@ -20,13 +20,15 @@ type StorageScope struct {
 	// Owner is set only from authenticated manager caller metadata for explicit
 	// retention actions, never from a source operation or HTTP request body.
 	Owner bool
+	// Review pins the installed package for a scoped admin reconnect.
+	Review *Record
 	// RestoreClaim is supplied only by the owner restore handler, after it verifies
 	// the local installation against the claimed module contract.
 	RestoreClaim *storageClaim
 	// Start is set only by the exact host initialization attempt to bind a new
 	// runtime. Ordinary calls cannot replace the active run with a stale one.
 	Start bool
-	// ModuleID and ManagerID are set only by the manager's built-in module host for structured record calls.
+	// ModuleID identifies a built-in record source. ManagerID also scopes admin reconnect confirmations.
 	// They are never populated from extension input or an HTTP body. Module spaces have no plugin installation
 	// row or runtime attempt; the database derives their stable space from both identities.
 	ModuleID  string

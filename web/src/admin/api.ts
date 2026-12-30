@@ -241,11 +241,22 @@ export const previewExtension = async (source: string, upgrade?: string, assista
 export const uploadExtension = async (file: File, upgrade?: string, assistantId?: string) =>
   adminUpload<ExtensionPreview>(`${await extRoot(assistantId)}/upload`, file, { name: file.name, upgrade: upgrade ?? "" }, assistantId);
 
-export const installExtension = async (pv: ExtensionPreview, assistantId?: string) =>
-  adminApi<AdminExtension>(`${await extRoot(assistantId)}/install`, "POST", previewConsent(pv), assistantId);
+function installConsent(pv: ExtensionPreview, choices?: Record<string, string>) {
+  const consent = previewConsent(pv);
+  if (!pv.reconnect && !pv.bundle?.some((member) => member.reconnect)) return consent;
+  // An older hub ignoring storage_confirmation cannot install without a preview ID.
+  const { preview_id, ...rest } = consent;
+  return { ...rest, storage_confirmation: { preview_id, choices } };
+}
 
-export const upgradeExtension = async (id: string, pv: ExtensionPreview, assistantId?: string) =>
-  adminApi<AdminExtension>(`${await extRoot(assistantId)}/${enc(pv.rename_from || id)}/upgrade`, "POST", previewConsent(pv), assistantId);
+export const reconnectExtension = async (id: string, source: string, request_id: string, assistantId?: string) =>
+  adminApi<{ restored: boolean }>(`${await extRoot(assistantId)}/${enc(id)}/reconnect`, "POST", { source, request_id }, assistantId);
+
+export const installExtension = async (pv: ExtensionPreview, assistantId?: string, choices?: Record<string, string>) =>
+  adminApi<AdminExtension>(`${await extRoot(assistantId)}/install`, "POST", installConsent(pv, choices), assistantId);
+
+export const upgradeExtension = async (id: string, pv: ExtensionPreview, assistantId?: string, choices?: Record<string, string>) =>
+  adminApi<AdminExtension>(`${await extRoot(assistantId)}/${enc(pv.rename_from || id)}/upgrade`, "POST", installConsent(pv, choices), assistantId);
 
 export const rollbackExtension = async (id: string, assistantId?: string) => adminApi<AdminExtension>(`${await extRoot(assistantId)}/${enc(id)}/rollback`, "POST", undefined, assistantId);
 

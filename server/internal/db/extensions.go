@@ -125,6 +125,9 @@ func (d *DB) putExtensionPlan(ctx context.Context, records []extension.Record, b
 			}
 		}
 	}
+	if err := d.reconnectPlan(ctx, tx, ordered); err != nil {
+		return err
+	}
 	return extensionCommitResult(tx.Commit(ctx))
 }
 

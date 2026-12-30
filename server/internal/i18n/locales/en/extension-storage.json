@@ -1,4 +1,5 @@
 {
+  "choice_required": "Ask the owner to finish installing this extension under Extensions in the web admin console (/admin).",
   "claimed": "These records are in use and cannot be deleted. Keep the data when uninstalling.",
   "keep_claimed": "Your records will be kept. Health will pause until you reinstall the official extension and reconnect your records in Settings.",
   "keep_unconfirmed": "Record ownership is temporarily unavailable. Uninstalling will keep your data.",

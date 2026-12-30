@@ -375,7 +375,7 @@ func (h *Manager) marketRoutesAt(api *http.ServeMux, base string, allow func(w h
 		case err != nil:
 			writeErrCode(w, http.StatusBadRequest, "invalid_plugin", err)
 		default:
-			writeJSON(w, withOperation(pv.In(h.requestLang(r)), op))
+			writeJSON(w, withOperation(pv.ForViewer(h.requestLang(r), storageOwnerAllowed(r.Context()) || principalOf(r.Context()).Admin), op))
 		}
 	}))
 }

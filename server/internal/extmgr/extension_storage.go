@@ -2,11 +2,8 @@ package extmgr
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"time"
 
@@ -14,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extmgr/storage"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -107,8 +105,7 @@ func (ps *extensions) storageStart(ctx context.Context, p *extension.Extension) 
 	scope.Start = true
 	call, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	initial, _ := json.Marshal(storage.NewState())
-	_, err = backend.ExtensionStorage(call, scope, initial, storage.BindRun(scope.Run))
+	_, err = backend.ExtensionStorage(call, scope, storage.InitialState(), storage.BindRun(scope.Run))
 	return err
 }
 
@@ -116,11 +113,6 @@ func (ps *extensions) storageStart(ctx context.Context, p *extension.Extension) 
 // not merely until the authenticated restore HTTP request has returned.
 func (ps *extensions) storageRuntimeContext() context.Context {
 	return ps.runtimeContext(nil)
-}
-
-type storageRestoreRequest struct {
-	Source    string `json:"source"`
-	RequestID string `json:"request_id"`
 }
 
 func storageOwnerAllowed(ctx context.Context) bool {
@@ -160,7 +152,7 @@ func (h *Manager) storageRoutes(api *http.ServeMux) {
 			Source     string    `json:"source"`
 			Generation time.Time `json:"generation"`
 		}
-		if !readStorageRequest(w, r, &in) || in.Source == "" || len(in.Source) > 80 || in.Generation.IsZero() {
+		if !storage.ReadRequest(w, r, &in) || in.Source == "" || len(in.Source) > 80 || in.Generation.IsZero() {
 			writeStorageHTTPError(w, r, storage.ErrInvalid)
 			return
 		}
@@ -192,8 +184,8 @@ func (h *Manager) storageRoutes(api *http.ServeMux) {
 }
 
 func (h *Manager) restoreStorage(w http.ResponseWriter, r *http.Request, requireClaim bool) {
-	var in storageRestoreRequest
-	if !readStorageRequest(w, r, &in) || in.Source == "" || len(in.Source) > 80 || len(in.RequestID) > 80 || in.RequestID == "" {
+	var in extwire.StorageRestoreRequest
+	if !storage.ReadRequest(w, r, &in) || in.Source == "" || len(in.Source) > 80 || len(in.RequestID) > 80 || in.RequestID == "" {
 		writeStorageHTTPError(w, r, storage.ErrInvalid)
 		return
 	}
@@ -220,13 +212,16 @@ func (h *Manager) restoreStorage(w http.ResponseWriter, r *http.Request, require
 		writeStorageHTTPError(w, r, err)
 		return
 	}
-	canonical, _ := json.Marshal(in)
-	sum := sha256.Sum256(canonical)
-	fingerprint := hex.EncodeToString(sum[:])
+	if principalOf(r.Context()).Admin {
+		if scope.RestoreClaim != nil {
+			writeStorageHTTPError(w, r, extension.ErrClaimedStorage)
+			return
+		}
+		scope.Review, scope.ManagerID = &p.Record, h.opts.ManagerID
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	initial, _ := json.Marshal(storage.NewState())
-	err = backend.RestoreExtensionStorage(ctx, scope, in.Source, in.RequestID, fingerprint, initial, func(raw json.RawMessage, _ string) (json.RawMessage, any, bool, error) {
+	err = backend.RestoreExtensionStorage(ctx, scope, in.Source, string(in.RequestID), in.Fingerprint(), storage.InitialState(), func(raw json.RawMessage, _ string) (json.RawMessage, any, bool, error) {
 		return storage.RestoreState(raw)
 	})
 	if err != nil {
@@ -243,20 +238,7 @@ func (h *Manager) restoreStorage(w http.ResponseWriter, r *http.Request, require
 	writeExtensionJSON(w, r, map[string]bool{"restored": true})
 }
 
-func readStorageRequest(w http.ResponseWriter, r *http.Request, in any) bool {
-	reader := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	reader.DisallowUnknownFields()
-	return reader.Decode(in) == nil && reader.Decode(new(any)) == io.EOF
-}
-
 func writeStorageHTTPError(w http.ResponseWriter, r *http.Request, err error) {
-	switch {
-	case errors.Is(err, extension.ErrClaimedStorage):
-		writeExtensionResponseError(w, r, http.StatusConflict, "storage_claimed", i18n.Err("extension-storage.claimed"))
-	case errors.Is(err, extension.ErrStorageOccupied):
-		writeExtensionResponseError(w, r, http.StatusConflict, "restore_occupied", i18n.Err("extension-storage.restore_occupied"))
-	default:
-		code, key, status := storage.Classify(err)
-		writeExtensionResponseError(w, r, status, code, errors.New(i18n.T(i18n.From(r.Context()), "extension-storage."+key)))
-	}
+	code, key, status := storage.Classify(err)
+	writeExtensionResponseError(w, r, status, code, i18n.Err("extension-storage."+key))
 }

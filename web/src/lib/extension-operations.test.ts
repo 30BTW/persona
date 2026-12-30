@@ -109,6 +109,7 @@ describe("extension operations", () => {
   it("says why the tools did not install, and when to sign in next", () => {
     expect(opError(op({ state: "failed", error: "sha256 不对", error_code: "tools_failed" }))).toBe("命令行工具安装失败：sha256 不对");
     expect(opError(op({ state: "failed", error: "下载卡住了", error_code: "download_stalled" }))).toBe("原因：下载卡住了");
+    expect(opError(op({ state: "failed", error_code: "storage_choice_required" }))).toContain("/admin");
     expect(opError(op({ state: "failed" }))).toBe("");
     expect(wantsSignIn(op({ state: "succeeded", next: "auth" }))).toBe(true);
     expect(wantsSignIn(op({ state: "succeeded" }))).toBe(false);

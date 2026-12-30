@@ -9,6 +9,8 @@ vi.hoisted(() => {
 });
 vi.mock("../../ui/atoms", async (original) => ({ ...(await original<typeof import("../../ui/atoms")>()), toast: vi.fn() }));
 import { resetExtensionRoot, setCsrf, setTransport } from "../api";
+import { t } from "../../i18n";
+import { toast } from "../../ui/atoms";
 import type { AdminExtension, AdminManager } from "../types";
 import { Extensions } from "./Extensions";
 
@@ -42,6 +44,7 @@ interface Harness {
   managers?: AdminManager[] | "404";
   defaultId?: string;
   extensions?: Record<string, AdminExtension[]>;
+  reconnect?: Promise<Response>;
 }
 
 function setupTransport(cfg: Harness) {
@@ -71,6 +74,7 @@ function setupTransport(cfg: Harness) {
         if (!found.online) return reply({ error: `${found.name} is offline`, code: "assistant_offline" }, 503);
       }
       const target = assistant ?? (cfg.defaultId ?? "assistant");
+      if (path.endsWith("/reconnect") && cfg.reconnect) return cfg.reconnect;
       if (path === "/api/v1/admin/extensions") {
         return reply({ can_install: true, upload_most: 200 << 20, extensions: exts[target] ?? [] });
       }
@@ -111,6 +115,28 @@ afterEach(() => {
 });
 
 describe("Admin Extensions assistant switcher (#29506)", () => {
+  it("does not announce an old reconnect after switching assistants", async () => {
+    let finish!: (response: Response) => void;
+    const reconnect = new Promise<Response>((resolve) => { finish = resolve; });
+    const items = [{ source: "saved", request_id: "attach", retired_at: "2026-01-02T15:04:00Z", bytes: 120 }];
+    const calls = setupTransport({ reconnect, extensions: {
+      assistant: [{ ...makeExt("notes", "Home Notes"), reconnect: { items } }],
+      "work-mac": [makeExt("notes", "Work Notes")],
+    } });
+    await render();
+    await act(async () => [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent?.includes("Home Notes"))!.click());
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
+    await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === t("admin-pages-extensions.reconnect_action"))!.click());
+    expect(calls.some(({ path }) => path.endsWith("/notes/reconnect"))).toBe(true);
+    await act(async () => radios()[1].click());
+    await flush();
+    expect(host.textContent).toContain("Work Notes");
+    await act(async () => finish(new Response('{"restored":true}')));
+    await flush();
+    expect(toast).not.toHaveBeenCalledWith(t("admin-pages-extensions.reconnect_done"), "ok");
+    expect(host.textContent).not.toContain("Home Notes");
+  });
+
   it("hides the switcher on single-assistant hubs when no ?assistant= is set", async () => {
     setupTransport({ managers: [MULTI_MANAGERS[0]] });
     await render("/admin/extensions");

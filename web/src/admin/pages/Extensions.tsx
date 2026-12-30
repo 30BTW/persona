@@ -5,6 +5,7 @@ import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { extensionSignatureLabel } from "../../lib/extension-market";
+import { useStorageChoices, ReconnectExisting } from "./ExtensionReconnect";
 import { previewBlocked } from "../../lib/extension-model";
 import { bytes, safeWebURL } from "../../lib/format";
 import { Button, Collapse, cx, Dialog, toast, useNow } from "../../ui/atoms";
@@ -335,6 +336,7 @@ function ExtensionRow({
       )}
       <Collapse open={open} lazy>
         <div className="mt-3 ml-12 grid min-w-0 gap-3 pr-px pb-px">
+          {p.reconnect && <ReconnectExisting extension={p} offer={p.reconnect} onChanged={onChanged} />}
           {p.permissions.length > 0 && <Permissions lines={p.permissions} title={t("admin-pages-extensions.can")} />}
           <NetworkBlock p={p} onChanged={onChanged} linked={linked} />
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-label">
@@ -416,6 +418,7 @@ function InstallDialog({ open, upgrade, uploadMost, onClose, onDone }: { open: b
   const [value, setValue] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<ExtensionPreview | null>(null);
+  const storage = useStorageChoices(preview);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -482,7 +485,7 @@ function InstallDialog({ open, upgrade, uploadMost, onClose, onDone }: { open: b
     setBusy(true);
     setError("");
     try {
-      const p = upgrade ? await upgradeExtension(upgrade.id, preview, assistantId) : await installExtension(preview, assistantId);
+      const p = upgrade ? await upgradeExtension(upgrade.id, preview, assistantId, storage.choices) : await installExtension(preview, assistantId, storage.choices);
       if (gen !== epoch.current) return;
       toast(upgrade ? t("admin-pages-extensionmarket.upgraded", { name: p.name, version: p.version ?? "" }) : t("admin-pages-extensionmarket.installed", { name: p.name }), "ok");
       onDone();
@@ -508,10 +511,14 @@ function InstallDialog({ open, upgrade, uploadMost, onClose, onDone }: { open: b
       footer={
         preview ? (
           <>
-            <Button tone="quiet" onClick={() => { epoch.current++; busyRef.current = false; setBusy(false); setPreview(null); setError(""); }}>
-              {t("admin-pages-extensions.another")}
-            </Button>
-            <Button tone="primary" busy={busy} disabled={previewBlocked(preview, now)} onClick={() => void agree()}>
+            {storage.required ? (
+              <Button tone="quiet" disabled={busy} onClick={onClose}>{t("admin-parts.cancel")}</Button>
+            ) : (
+              <Button tone="quiet" onClick={() => { epoch.current++; busyRef.current = false; setBusy(false); setPreview(null); setError(""); }}>
+                {t("admin-pages-extensions.another")}
+              </Button>
+            )}
+            <Button tone="primary" busy={busy} disabled={storage.missing || previewBlocked(preview, now)} onClick={() => void agree()}>
               {upgrade ? (preview.more_permissions ? t("admin-pages-extensionmarket.agree_upgrade") : t("admin-pages-extensionmarket.upgrade")) : t("admin-pages-extensionmarket.agree_install")}
             </Button>
           </>
@@ -528,7 +535,7 @@ function InstallDialog({ open, upgrade, uploadMost, onClose, onDone }: { open: b
       }
     >
       {preview ? (
-        <PreviewBody pv={preview} />
+        <PreviewBody pv={preview} storage={storage} />
       ) : (
         <div className="grid gap-3">
           {upgrade && (
@@ -694,17 +701,18 @@ function UninstallDialog({ extension, onClose, onDone }: { extension: AdminExten
         </ul>
       </div> : <>
       <p className="text-tree-row leading-relaxed text-ink-2">
-        {t("admin-pages-extensions.uninstall_detail")}
+        {t("settings-extensionmarket.uninstall_body")}
       </p>
+      {extension?.keep_data_reason ? <p className="mt-3 rounded-control bg-orange-tint px-3 py-2 text-label leading-relaxed text-orange">{extension.keep_data_reason}</p> :
       <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-control bg-inset px-3 py-2.5 shadow-hairline">
         <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} className="mt-0.5 size-3.5 shrink-0 accent-[var(--accent)]" />
         <span className="min-w-0">
-          <span className="block text-tree-row font-medium text-ink">{t("admin-pages-extensions.keep_data")}</span>
+          <span className="block text-tree-row font-medium text-ink">{t("settings-extensionmarket.keep_data")}</span>
           <span className="mt-0.5 block text-submeta leading-relaxed text-ink-3">
-            {tRich("admin-pages-extensions.keep_data_detail", { path: <span className="font-mono break-all">~/.persona/extensions/data/{extension?.id}/</span> })}
+            {t("settings-extensionmarket.keep_data_hint")}
           </span>
         </span>
-      </label>
+      </label>}
       {error && <p className="mt-2 text-tree-row text-red">{error}</p>}
       </>}
     </Dialog>

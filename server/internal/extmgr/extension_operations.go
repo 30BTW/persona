@@ -349,6 +349,9 @@ func (h *Manager) opFail(op *extOp, err error) {
 			return true
 		}
 		v.Error, v.ErrorCode = i18n.Localize(err, op.lang), opErrorCode(at, v.Kind, err)
+		if v.ErrorCode == "storage_choice_required" {
+			op.retry = nil
+		}
 		v.Retryable = op.retry != nil
 		return true
 	})
@@ -365,6 +368,10 @@ func opErrorCode(step, kind string, err error) string {
 		return c.code
 	}
 	switch {
+	case errors.Is(err, extension.ErrStorageChoiceRequired):
+		return "storage_choice_required"
+	case errors.Is(err, extension.ErrStorageChoiceChanged):
+		return "restore_changed"
 	case errors.Is(err, extension.ErrDownloadStalled):
 		return "download_stalled"
 	case errors.Is(err, extension.ErrChecksum):

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/healthclaim"
+	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
 )
@@ -47,7 +48,7 @@ type healthClaimView struct {
 	Installation     *db.HealthMigrationInstallation `json:"installation,omitempty"`
 	Available        bool                            `json:"claim_available"`
 	Blockers         []string                        `json:"blockers,omitempty"`
-	Reconnect        *storageRestoreRequest          `json:"reconnect,omitempty"`
+	Reconnect        *extwire.StorageRestoreRequest  `json:"reconnect,omitempty"`
 	ReconnectBlocker string                          `json:"reconnect_blocker,omitempty"`
 
 	// MigrationTables are the contract-approved RecordStore collections in the cutover summary.

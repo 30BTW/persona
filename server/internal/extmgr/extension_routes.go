@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/memoryhost"
+	"github.com/nwverse/persona/server/internal/extmgr/storage"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -26,6 +27,7 @@ import (
 
 // ExtensionDetail is one plugin with its form, settings and permissions (GET /api/v1/plugins/{id}/-/).
 type ExtensionDetail struct {
+	Reconnect *extwire.StorageOffer `json:"reconnect,omitempty"`
 	ExtensionView
 	Publisher       string `json:"publisher,omitempty"`
 	Homepage        string `json:"homepage,omitempty"`
@@ -219,6 +221,12 @@ func (ps *extensions) detail(ctx context.Context, p *extension.Extension) Extens
 		d.Form = nodeConfirmForm(l, form, m, d.Name)
 	}
 	caller := principalOf(ctx)
+	if d.KeepDataReason == "" && (caller.Admin || storageOwnerAllowed(ctx)) {
+		var err error
+		if d.Reconnect, err = ps.reg.StorageOffer(ctx, p.Record); err != nil {
+			d.Warnings = append(slices.Clone(d.Warnings), i18n.T(l, "extension-storage.unavailable"))
+		}
+	}
 	if (caller.Owner || caller.Admin) && caller.Extension == "" && extension.DeclaresMemorySources(p) &&
 		!p.Record.InstalledAt.IsZero() && p.Record.GrantedDigest != "" {
 		d.MemoryInstallation = &memoryhost.Installation{InstalledAt: p.Record.InstalledAt, PermissionDigest: p.Record.GrantedDigest}
@@ -352,20 +360,6 @@ func (ps *extensions) writeConfigConflict(w http.ResponseWriter, r *http.Request
 	writeCode(w, http.StatusConflict, "settings_moved", message, map[string]any{"current": current})
 }
 
-func retentionChoice(r *http.Request, key string, body *bool, fallback bool) (bool, bool) {
-	values, present := r.URL.Query()[key]
-	if !present {
-		if body != nil {
-			return *body, true
-		}
-		return fallback, true
-	}
-	if body != nil || len(values) != 1 || !slices.Contains([]string{"1", "0", "true", "false"}, values[0]) {
-		return false, false
-	}
-	return values[0] == "1" || values[0] == "true", true
-}
-
 func (ps *extensions) purgeMissing(w http.ResponseWriter, r *http.Request, id, actor string) bool {
 	if ps.reg.Snapshot(id) != nil {
 		return false
@@ -387,17 +381,31 @@ func (ps *extensions) purgeMissing(w http.ResponseWriter, r *http.Request, id, a
 	return true
 }
 
-func (h *Manager) installConsent(w http.ResponseWriter, r *http.Request, preview, digest string, choice *bool) *http.Request {
-	discard, valid := retentionChoice(r, "discard_retained", choice, false)
+type installRequest struct {
+	PreviewID       string                       `json:"preview_id"`
+	Digest          string                       `json:"permissions_digest"`
+	DiscardRetained *bool                        `json:"discard_retained,omitempty"`
+	Confirmation    *extwire.StorageConfirmation `json:"storage_confirmation,omitempty"`
+	Bundle          []bundleRef                  `json:"bundle,omitempty"`
+	Async           bool                         `json:"async,omitempty"`
+}
+
+func (h *Manager) installConsent(w http.ResponseWriter, r *http.Request, in *installRequest) *http.Request {
+	ref, valid := storage.Consent(r, in.PreviewID, in.Digest, in.DiscardRetained, in.Confirmation)
 	if !valid {
 		writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
 		return nil
 	}
-	if discard && !h.fromThisMachine(r) {
+	if (in.Confirmation != nil || ref.DiscardRetained) && !storageOwnerAllowed(r.Context()) && !principalOf(r.Context()).Admin {
 		writeExtensionResponseError(w, r, http.StatusForbidden, "this_machine_only", i18n.Err("hub-extension_routes.owner_only"))
 		return nil
 	}
-	return r.WithContext(extension.WithInstallConsent(r.Context(), extension.PreviewRef{PreviewID: preview, Digest: digest, DiscardRetained: discard}))
+	in.PreviewID = ref.PreviewID
+	if pv := h.extensions.reg.PreviewOf(ref.PreviewID); pv != nil && pv.NeedsStorageChoice() && in.Confirmation == nil && !ref.DiscardRetained {
+		writeExtensionChangeError(w, r, http.StatusConflict, "storage_choice_required", extension.ErrStorageChoiceRequired)
+		return nil
+	}
+	return r.WithContext(extension.WithInstallConsent(r.Context(), ref))
 }
 
 func (h *Manager) extensionRoutes(api *http.ServeMux) {
@@ -740,22 +748,15 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 		case err != nil:
 			writeExtensionResponseError(w, r, http.StatusBadRequest, "invalid_plugin", err)
 		default:
-			writeExtensionJSON(w, r, withOperation(pv.In(h.requestLang(r)), op))
+			writeExtensionJSON(w, r, withOperation(pv.ForViewer(h.requestLang(r), storageOwnerAllowed(r.Context())), op))
 		}
 	}))
 	api.HandleFunc("POST /api/v1/extensions/-/install", func(w http.ResponseWriter, r *http.Request) {
-		var in struct {
-			PreviewID       string `json:"preview_id"`
-			Digest          string `json:"permissions_digest"`
-			DiscardRetained *bool  `json:"discard_retained,omitempty"`
-			// Bundle are the previews that install with it (its preview's bundle), each with its digest.
-			Bundle []bundleRef `json:"bundle,omitempty"`
-			Async  bool        `json:"async,omitempty"`
-		}
+		var in installRequest
 		if !readExtensionJSON(w, r, &in) || !marketOr(w, r, func() bool { return h.ofMarketPreview(in.PreviewID, in.Bundle) }) {
 			return
 		}
-		r = h.installConsent(w, r, in.PreviewID, in.Digest, in.DiscardRetained)
+		r = h.installConsent(w, r, &in)
 		if r == nil {
 			return
 		}
@@ -763,18 +764,14 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 	})
 	api.HandleFunc("POST /api/v1/extensions/{id}/-/upgrade", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			ApproveBuiltin  bool        `json:"approve_builtin,omitempty"`
-			DiscardRetained *bool       `json:"discard_retained,omitempty"`
-			PreviewID       string      `json:"preview_id"`
-			Digest          string      `json:"permissions_digest"`
-			Bundle          []bundleRef `json:"bundle,omitempty"`
-			Async           bool        `json:"async,omitempty"`
+			installRequest
+			ApproveBuiltin bool `json:"approve_builtin,omitempty"`
 		}
 		if !readExtensionJSON(w, r, &in) || !marketOr(w, r, func() bool { return !in.ApproveBuiltin && h.ofMarketPreview(in.PreviewID, in.Bundle) }) {
 			return
 		}
 		if in.ApproveBuiltin {
-			if in.PreviewID != "" || len(in.Bundle) != 0 || in.Async || in.DiscardRetained != nil || r.URL.Query().Has("discard_retained") {
+			if in.Confirmation != nil || in.PreviewID != "" || len(in.Bundle) != 0 || in.Async || in.DiscardRetained != nil || r.URL.Query().Has("discard_retained") {
 				writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
 				return
 			}
@@ -801,7 +798,7 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 			writeExtensionJSON(w, r, detailOut(r, plugins.detail(r.Context(), plugins.reg.Snapshot(id))))
 			return
 		}
-		r = h.installConsent(w, r, in.PreviewID, in.Digest, in.DiscardRetained)
+		r = h.installConsent(w, r, &in.installRequest)
 		if r != nil {
 			if err := h.saveConfirmedBuiltin(r.Context(), r.PathValue("id"), in.PreviewID, in.Digest, actorOr(r, "personad extension")); err != nil {
 				writeExtensionChangeError(w, r, http.StatusConflict, "upgrade_failed", err)
@@ -868,7 +865,7 @@ func (h *Manager) extensionRoutes(api *http.ServeMux) {
 			return
 		}
 		id, q, who := r.PathValue("id"), r.URL.Query(), actorOr(r, "personad extension")
-		keepData, valid := retentionChoice(r, "keep_data", nil, true)
+		keepData, valid := storage.RetentionChoice(r, "keep_data", nil, true)
 		if !valid {
 			writeExtensionResponseError(w, r, http.StatusBadRequest, "bad_request", i18n.Err("configuration.bad_request"))
 			return

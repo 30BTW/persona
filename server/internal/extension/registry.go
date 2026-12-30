@@ -41,13 +41,14 @@ type Record struct {
 	Aliases           []string `json:"aliases,omitempty"`
 	// Transaction-only compare-and-swap guards. ExpectedOrigin is a pointer so an expected empty origin is checked
 	// too; nil means the caller does not pin it.
-	ExpectedSource    string          `json:"-"`
-	ExpectedOrigin    *string         `json:"-"`
-	ExpectedUpdatedAt time.Time       `json:"-"`
-	ExpectedRetention time.Time       `json:"-"`
-	ExpectedID        string          `json:"-"`
-	ExpectedVersion   string          `json:"-"`
-	ExpectedConfig    json.RawMessage `json:"-"`
+	ExpectedSource    string           `json:"-"`
+	ExpectedOrigin    *string          `json:"-"`
+	ExpectedUpdatedAt time.Time        `json:"-"`
+	Reconnect         *storageDecision `json:"-"`
+	ExpectedRetention time.Time        `json:"-"`
+	ExpectedID        string           `json:"-"`
+	ExpectedVersion   string           `json:"-"`
+	ExpectedConfig    json.RawMessage  `json:"-"`
 	// BuiltinPredecessor marks state handed to a same-ID official package by the host.
 	BuiltinPredecessor bool `json:"builtin_predecessor,omitempty"`
 	// LegacyDataOwner is durable proof that this installed row continues a real persisted built-in installation.
@@ -209,6 +210,7 @@ type Change struct {
 
 // Registry is every plugin the hub knows: built-in, from hub.json and installed.
 type Registry struct {
+	storage    reconnectPolicy
 	Bootstraps map[string]BuiltinBootstrap
 	dir        string // <data dir>/plugins
 	store      Store  // nil: nothing is kept (no database), nothing installs
@@ -715,6 +717,7 @@ func (r *Registry) loadInstalledRow(ctx context.Context, row Record) *Extension 
 func (r *Registry) fromRow(row Record) *Extension {
 	row.clearBaseline()
 	row.NewInstallation = false
+	row.Reconnect = nil
 	row.ExpectedRetention = time.Time{}
 	row.ExpectedConfig, row.DeleteSecrets = nil, nil
 	p := &Extension{Record: row}
