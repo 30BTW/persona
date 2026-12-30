@@ -1,7 +1,7 @@
 import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { t } from "../../../i18n";
 import { setSidebarCollapsed, toggleMaximized } from "../../../lib/layout";
-import { appleG2Contour, appleG2ContourAt } from "../../../lib/mac-chrome";
+import { appleG2Contour, appleG2ContourAt } from "../../../lib/mac-contour";
 import { jumpHint, useBindings } from "../../../lib/shortcuts";
 import type { MacContourDriver } from "../../../lib/sidebar-transition";
 export type { MacContourDriver } from "../../../lib/sidebar-transition";

@@ -11,7 +11,8 @@ vi.hoisted(() => {
 import { MacBayTools, MacMainContour } from "../views/shell/overlays/MacChrome";
 import { placeEntries } from "../test/placed-entries";
 import { getLayout, setSidebarCollapsed, toggleMaximized } from "./layout";
-import { appleG2Contour, appleG2ContourAt, macHeaderInset, sidebarBayCutout, useMacChrome, useMacChromeMode } from "./mac-chrome";
+import { macHeaderInset, sidebarBayCutout, useMacChrome, useMacChromeMode } from "./mac-chrome";
+import { appleG2Contour, appleG2ContourAt } from "./mac-contour";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

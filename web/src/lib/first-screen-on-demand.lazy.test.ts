@@ -104,5 +104,7 @@ describe("first-screen code loaded on demand", () => {
     expect(read("../views/chat/background-round-summary.ts")).not.toMatch(valueImport("supervision-prompt"));
     expect(read("../views/shell/navigation/Sidebar.tsx")).not.toMatch(valueImport("SnoozedAgentsSection"));
     expect(read("../views/shell/navigation/Sidebar.tsx")).toContain('import("../../agents/SnoozedAgentsSection")');
+    expect(read("./mac-chrome.ts")).not.toMatch(valueImport("mac-contour"));
+    expect(read("../views/shell/overlays/MacChrome.tsx")).toMatch(valueImport("mac-contour"));
   });
 });
