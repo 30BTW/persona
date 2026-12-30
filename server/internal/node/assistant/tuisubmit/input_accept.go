@@ -108,6 +108,10 @@ func AcceptBridgeInput(path string, line []byte, launch string) error {
 			return err
 		}
 		defer unlock()
+		// A newer attempt may have been published while this file synced.
+		if in.behindAccepted(path) {
+			return nil
+		}
 		return os.Rename(tmp, name)
 	})
 }
@@ -148,15 +152,36 @@ func (j *InputJournal) accepted() []tuiPendingInput {
 			continue
 		}
 		if err != nil || json.Unmarshal(raw, &in) != nil || in.ID == "" {
-			_ = os.Rename(name, name+".damaged")
-			j.quarantined = true
-			continue
+			var ok bool
+			if in, ok = j.quarantineDamaged(name); !ok {
+				j.quarantined = true
+				continue
+			}
 		}
 		in.Waiting = true
 		out = append(out, in)
 	}
 	orderInputs(out)
 	return out
+}
+
+// Recheck after locking: a resend may have won since the directory scan.
+func (j *InputJournal) quarantineDamaged(name string) (tuiPendingInput, bool) {
+	unlock, err := managerconf.LockDir(acceptedDir(j.path))
+	if err != nil {
+		return tuiPendingInput{}, false
+	}
+	defer unlock()
+	var in tuiPendingInput
+	if raw, err := os.ReadFile(name); err == nil && json.Unmarshal(raw, &in) == nil && in.ID != "" {
+		return in, true
+	}
+	// After an interrupted repair the backup may already be a hard
+	// link to name. Renaming one link over the other would do nothing.
+	if backupDamaged(name) == nil {
+		_ = os.Remove(name)
+	}
+	return tuiPendingInput{}, false
 }
 
 // HasInputs says whether the session has a journal or accepted messages to look at.
@@ -168,7 +193,9 @@ func HasInputs(path string) bool {
 		return true
 	}
 	files, _ := os.ReadDir(acceptedDir(path))
-	return len(files) != 0
+	return slices.ContainsFunc(files, func(f os.DirEntry) bool {
+		return !f.IsDir() && strings.HasSuffix(f.Name(), ".json")
+	})
 }
 
 // SentBefore handles legacy launch specs only. An earlier hub receipt can
