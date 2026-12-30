@@ -180,7 +180,7 @@ export const PersonaRow = memo(function PersonaRow({ active, go, main, chord, wa
   } : {};
   if (row) {
     const classicTrailing = pending > 0
-      ? <span aria-hidden className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-label font-semibold text-status-needs-ink tabular-nums">{pending}</span>
+      ? <span aria-hidden className="flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-status-needs/12 px-1 text-label font-semibold text-status-needs-ink tabular-nums">{pending}</span>
       : ownMark && <span aria-hidden className="flex shrink-0"><StatusMark state={ownMark} /></span>;
     const treeTrailing = hint
       ? <span className={cx("min-w-0 shrink-[20] truncate text-submeta tabular-nums", pending > 0 ? "font-medium text-status-needs-ink" : "text-ink-3")}>{hint}</span>
@@ -686,7 +686,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   // The mark draws the activity, which tells Unread, Just finished and Awaiting reply apart within `done`; an `error`
   // phase (a refused start, a usage limit, an interrupted session) has no activity of its own, so it draws the phase.
   const phase = stateOf(s);
-  // Usage-limit stops and needs-you rows keep the resting dot; other stopped errors stay visible without opening the chat.
+  // Usage-limit stops keep the resting dot; other stopped errors stay visible without opening the chat.
   const actionableError = phase === "error" && viewOf(s).reason?.kind !== "usage_limit";
   // Awaiting Reply (#5096): seen, but it asked you something you have not answered
   const awaiting = useStore((x) => awaitsReply(s, x.mutes));
@@ -823,13 +823,13 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
   const roleOrbit = st === "working" || subtaskRunning || subtaskStarting;
   const roleStatusBadge = result
     ? { result: true }
-    : (unseen || st === "needs_you" || subtaskNeeds || phase === "error" || (thin && (st === "unread" || awaiting || finished)))
+    : (unseen || st === "needs_you" || subtaskNeeds || actionableError || (thin && (st === "unread" || awaiting || finished || phase === "error")))
       ? { state: subtaskNeeds ? "needs_you" as const : phase === "error" ? "error" as const : st, awaiting, finished, waiting: backgroundWaiting(s) }
       : undefined;
   const showTail = Boolean((!isConvRow || rowDisplay.secondaryHints) && !showSubtaskBadge && tail);
   const hasUrgentTail = Boolean((showTail && (keepTrailing || isConvRow)) || showSubtaskBadge);
   const hasUrgentTrailing = Boolean(hasUrgentTail || pendingCount > 0);
-  const hasTimestampSlot = Boolean(endsInTime || (rowDisplay.timestamp && chatRow && !tail && !showSubtaskBadge && s.updated_at));
+  const hasTimestampSlot = Boolean(endsInTime || (rowDisplay.timestamp && chatRow && !tail && !showSubtaskBadge && pendingCount === 0 && s.updated_at));
   // its title renamed in place (#36309; RowTitleEditor, renames below)
   const [editing, setEditing] = useState(false);
   const titleRef = useRef<HTMLSpanElement>(null);
@@ -845,7 +845,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
     : undefined;
   const pendingLabel = pendingCount > 0 ? stateCount("needs_you", pendingCount) : "";
   const pendingBadge = pendingCount > 0 && (
-    <span title={pendingLabel} className={cx("flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-field px-1 text-[10px] font-semibold text-status-needs-ink tabular-nums", !(!chatRow && result) && urgentShift)}>
+    <span title={pendingLabel} className={cx("flex shrink-0 items-center justify-center rounded-full bg-status-needs/12 font-semibold text-status-needs-ink tabular-nums", chatRow ? "h-5 min-w-5 px-1.5 text-submeta" : "h-4 min-w-4 px-1 text-[10px]", !(!chatRow && result) && urgentShift)}>
       <span aria-hidden>{pendingCount}</span><span className="sr-only">{pendingLabel}</span>
     </span>
   );
@@ -1135,7 +1135,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         </>
       ) : chatRow ? (
         // a Persona chat's row shares the 20×20 leading slot with Main chat's 20px avatar so dot centers and titles align.
-        !combinedRoleAvatar && <span className="flex size-5 shrink-0 items-center justify-center">{result ? <UnseenResultMark /> : st === "working" || unseen || leadActive ? stateMark : <StatusMark state={actionableError ? "error" : "idle"} />}</span>
+        !combinedRoleAvatar && <span className="flex size-5 shrink-0 items-center justify-center">{result ? <UnseenResultMark /> : st === "working" || unseen || leadActive ? stateMark : <StatusMark state={actionableError ? "error" : st === "needs_you" ? "needs_you" : "idle"} />}</span>
       ) : (
         !combinedRoleAvatar && <span className="flex size-5 shrink-0 items-center justify-center">{showState || st === "working" || unseen || leadActive ? stateMark : <Icon name={icon} size={12} className="text-ink-3" />}</span>
       )}
@@ -1229,8 +1229,8 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
         </span>
       ) : keepTrailing ? (
         // a lead's name reads as a row, even with nothing second to say. Drawn here, in place of the plain title,
-        // so the name shows once (it was drawn twice, "Per… Per…"). An unread reply takes the Agent rows' unread weight (#13425)
-        named(cx(inlineTitleClass, "truncate text-meta", titleMin, titleFirst, active || unread ? "font-medium text-ink" : "text-ink-2"))
+        // so the name shows once (it was drawn twice, "Per… Per…"). An unread reply or own needs-you state takes the Agent rows' emphasis weight (#13425)
+        named(cx(inlineTitleClass, "truncate text-meta", titleMin, titleFirst, active || unread || st === "needs_you" ? "font-medium text-ink" : "text-ink-2"))
       ) : after ? (
         <span className={cx("flex items-baseline gap-1.5", inlineTitleClass, titleMin, titleFirst)}>
           {named(cx("min-w-0 truncate text-meta", active ? "font-medium text-ink" : st === "offline" ? "text-ink-3" : "text-ink", ((st === "unread" && !usageLimitLabel(s)) || st === "needs_you") && !active && "font-medium text-ink"))}
@@ -1333,7 +1333,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
             </span>
           ) : pendingBadge}
           {/* Pure right-aligned timestamp column at R0 without fixed flex-basis gaps; min-w-6 clears the hover ⋯ button cleanly. */}
-          {rowDisplay.timestamp && chatRow && !tail && s.updated_at && (!showSubtaskBadge && (
+          {rowDisplay.timestamp && chatRow && !tail && s.updated_at && (!showSubtaskBadge && (pendingCount === 0 && (
             <When
               at={s.updated_at}
               placementId={NAV_CONVERSATION_ROW_TIMESTAMP}
@@ -1343,7 +1343,7 @@ export const SessionRow = memo(function SessionRow({ s: row, spawned, k, reg, ho
                 timeGiveWay,
               )}
             />
-          ))}
+          )))}
         </>
       )}
     </RowTag>

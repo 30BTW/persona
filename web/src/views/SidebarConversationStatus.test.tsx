@@ -15,7 +15,7 @@ vi.hoisted(() => {
 import { t } from "../i18n";
 import { resetDirectionNames } from "../lib/direction-names";
 import { refresh, reset, upsertSession, viewSession } from "../lib/store";
-import type { Session } from "../lib/types";
+import type { Interaction, Session } from "../lib/types";
 import { Sidebar } from "./shell/navigation/Sidebar";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -33,6 +33,7 @@ let others: Session[];
 let leaders: string[];
 let pinnedConversations: { conversation_id: string; machine_id: string }[];
 let directionNeedsYou: number;
+let interactions: Interaction[];
 /** The leaders the direction tree says something runs under (#6626); undefined: the hub has no tree. */
 let running: string[] | undefined;
 /** The chats a test opened (viewSession), closed after it: the registry of chats on screen lives as long as the module. */
@@ -57,12 +58,14 @@ beforeEach(() => {
   leaders = ["review"];
   pinnedConversations = [];
   directionNeedsYou = 0;
+  interactions = [];
   running = undefined;
   vi.stubGlobal("fetch", vi.fn((url: string) => {
     const path = new URL(url, "http://example.com").pathname;
     const chats = [main, listed, ...others];
     const data = path === "/api/v1/assistant" ? { machine_id: "hub", online: true, main: "main", leaders, pinned_conversations: pinnedConversations, conversations: chats }
       : path === "/api/v1/sessions" ? { sessions: chats }
+      : path === "/api/v1/interactions" ? { interactions }
       : path === "/api/v1/machines" ? { machines: [{ id: "hub", name: "Hub", online: true }] }
       : path === "/api/v1/assistant/directions/tree" && running ? { directions: [
         ...leaders.map((id) => ({ id, name: "", counts: { working: 0, needs_you: directionNeedsYou, stuck: 0, review: 0 }, running: running!.includes(id), tasks: [] })),
@@ -280,7 +283,7 @@ describe("an unread Persona chat's sidebar mark (#13425)", () => {
     expect(row().querySelector("[data-unseen-result]")).toBeNull();
   });
 
-  it.each(["review", "trip"])("opening %s clears only the finished reply beside its card", async (sid) => {
+  it.each(["review", "trip"])("opening %s clears only the finished reply beside its card and reveals the needs-you mark", async (sid) => {
     const waiting = { state: "needs_you", status: "done", pending_interactions: 2, unseen_result: true } as const;
     Object.assign(current(sid), waiting);
     await show();
@@ -289,12 +292,17 @@ describe("an unread Persona chat's sidebar mark (#13425)", () => {
     const badge = () => rowOf(sid).querySelector(".text-status-needs-ink:has([aria-hidden='true'])");
     const count = badge()!;
     expect(count.querySelector("[aria-hidden='true']")?.textContent).toBe("2");
+    expect(count.className).toContain("bg-status-needs/12");
     // Pinned and Recent rows share the urgent-count contract: the count glides left to clear the hover ⋯ overlay.
     expect(count.className).toContain("group-hover/row:mr-7");
     expect(count.classList.contains("group-hover/row:invisible")).toBe(false);
     expect(slotOf(sid).contains(cue())).toBe(true);
+    expect(emphasized(titleOf(sid))).toBe(true);
+    expect(rowOf(sid).querySelector("time")).toBeNull();
     const close = open(sid);
     expect(cue()).toBeNull();
+    expect(markOf(sid)?.getAttribute("data-state")).toBe("needs_you");
+    expect(markOf(sid)?.getAttribute("data-shape")).toBe("alert");
     await update(sid, waiting);
     expect(cue()).toBeNull();
     expect(badge()?.querySelector("[aria-hidden='true']")?.textContent).toBe("2");
@@ -303,15 +311,31 @@ describe("an unread Persona chat's sidebar mark (#13425)", () => {
     expect(cue()).not.toBeNull();
   });
 
-  it("keeps the resting dot and pending count of a chat that needs you, and the arc of one at work", async () => {
+  // Aligned with subtask needs_you (#39336), iOS RowStateMark, and DESIGN_SYSTEM.md: a conversation waiting directly
+  // on the user shows the blue alert ring-dot, emphasized title, and tinted pending badge (superseding #36642's gray dot).
+  it.each([
+    { name: "pinned", sid: "review" },
+    { name: "recent", sid: "trip" },
+  ])("marks a $name chat that needs you with the blue alert dot, emphasized title, and tinted pending badge", async ({ sid }) => {
+    Object.assign(current(sid), { state: "needs_you", status: "blocked", pending_interactions: 1 });
     others = [
-      { ...chat("trip", "Weekend trip"), state: "needs_you", status: "blocked", pending_interactions: 1 },
+      ...(sid === "trip" ? [current("trip")] : [chat("trip", "Weekend trip")]),
       { ...chat("notes", "Reading notes"), state: "working", status: "working" },
     ];
     await show();
-    expect(markOf("trip")).toBeNull();
-    expect(restOf("trip")).not.toBeNull();
-    expect(rowOf("trip").querySelector(".text-status-needs-ink [aria-hidden='true']")?.textContent).toBe("1");
+    const needs = markOf(sid)!;
+    expect(needs.getAttribute("data-state")).toBe("needs_you");
+    expect(needs.getAttribute("data-shape")).toBe("alert");
+    expect(needs.getAttribute("style")).toContain("var(--status-needs)");
+    expect(restOf(sid)).toBeNull();
+    expect(emphasized(titleOf(sid))).toBe(true);
+    const badge = rowOf(sid).querySelector<HTMLElement>(".text-status-needs-ink:has([aria-hidden='true'])")!;
+    expect(badge.querySelector("[aria-hidden='true']")?.textContent).toBe("1");
+    expect(badge.className).toContain("bg-status-needs/12");
+    expect(badge.className).toContain("group-hover/row:mr-7");
+    // Pending count takes the trailing slot so timestamps never overlap the hover ⋯ overlay.
+    expect(rowOf(sid).querySelector("time")).toBeNull();
+
     expect(markOf("notes")!.getAttribute("data-state")).toBe("working");
     expect(markOf("notes")!.getAttribute("data-shape")).toBe("arc");
     // a reply after the work: the arc gives way to the unread mark
@@ -319,8 +343,29 @@ describe("an unread Persona chat's sidebar mark (#13425)", () => {
     expect(markOf("notes")!.getAttribute("data-state")).toBe("unread");
   });
 
+  it("does not highlight a conversation whose only pending card is supervisor-held", async () => {
+    others = [
+      { ...chat("trip", "Weekend trip"), state: "needs_you", status: "blocked", pending_interactions: 1 },
+      chat("notes", "Reading notes"),
+    ];
+    interactions = [{
+      id: "ix-held",
+      machine_id: "hub",
+      session_id: "trip",
+      kind: "permission",
+      tool_name: "Read",
+      delegating: true,
+      created_at: "2026-05-01T10:00:00Z",
+    }];
+    await show();
+    expect(markOf("trip")?.getAttribute("data-state")).toBe("working");
+    expect(markOf("trip")?.getAttribute("data-shape")).toBe("arc");
+    expect(rowOf("trip").querySelector(".text-status-needs-ink")).toBeNull();
+  });
+
   it.each([
     { name: "idle", patch: {}, state: "working" },
+    { name: "needs you", patch: { state: "needs_you", status: "blocked", pending_interactions: 1 } as const, state: "needs_you" },
     { name: "unread", patch: unread, state: "unread" },
     { name: "just finished", patch: justFinished, state: "working" },
     { name: "stopped on a usage limit", patch: usageLimit, state: "working" },
@@ -328,10 +373,10 @@ describe("an unread Persona chat's sidebar mark (#13425)", () => {
     running = ["review"];
     listed = { ...listed, ...patch };
     await show();
-    // as iOS's RowStateMark: its own Unread wins over the arc for what runs under it; Just finished, ranked after
-    // Working, and a turn a usage limit stopped (drawn seen) give way to it
+    // as iOS's RowStateMark: its own needs_you or Unread wins over the arc for what runs under it; Just finished,
+    // ranked after Working, and a turn a usage limit stopped (drawn seen) give way to it
     expect(markOf("review")!.getAttribute("data-state")).toBe(state);
-    expect(markOf("review")!.getAttribute("data-shape")).toBe(state === "unread" ? "glow" : "arc");
+    expect(markOf("review")!.getAttribute("data-shape")).toBe(state === "needs_you" ? "alert" : state === "unread" ? "glow" : "arc");
   });
 
   it("clears the mark the moment the chat is opened, keeps it cleared while a list still says Unread, and brings it back with a later reply", async () => {
