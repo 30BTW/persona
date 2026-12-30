@@ -19,6 +19,11 @@ extension ChatStore {
     #endif
 
     /// Lexicographic `(seq, part)` position used for O(log M) fold-range and work deduplication off `@MainActor`.
+    nonisolated struct CachedLine: Hashable, Sendable {
+        let seq: Int
+        let record: Substring
+    }
+
     nonisolated struct CachedFoldPosition: Comparable, Hashable, Sendable {
         let seq: Int
         let part: Int
@@ -340,7 +345,11 @@ extension ChatStore {
         openedFoldEnds: [String: CachedFoldPosition],
         effectiveFloor: Int
     ) -> [Item] {
+        // A live line wins over a cached line at its seq, except for the cached blocks of the same record: one record
+        // gives several blocks one seq (Antigravity's `#thinking`, `#text`, `#tool<k>`), and a live page may hold
+        // only some of them.
         let existingSeqs = Set(liveItems.map(\.seq))
+        let existingRecords = Set(liveItems.map { CachedLine(seq: $0.seq, record: $0.record) })
         var liveFolds: [Item] = []
         var liveBackgroundFolds: [Item] = []
         var liveWork: [Item] = []
@@ -366,7 +375,9 @@ extension ChatStore {
 
         return fullItems.filter { item in
             guard item.seq > effectiveFloor else { return false }
-            guard !existingIDs.contains(item.id), !existingSeqs.contains(item.seq) else { return false }
+            guard !existingIDs.contains(item.id),
+                  !existingSeqs.contains(item.seq) || existingRecords.contains(CachedLine(seq: item.seq, record: item.record))
+            else { return false }
             guard !droppedIDs.contains(item.id) else { return false }
             if item.kind == .fold,
                let wasEnd = openedFoldEnds[item.id],

@@ -315,6 +315,8 @@ struct ChatStoreAsyncWarmupTests {
             textItem(3),                                                          // == effectiveFloor -> drop
             textItem(4),                                                          // keep
             textItem(5),                                                          // existing seq/id -> drop
+            textItem(5, part: 1),                                                 // sibling block of live 5#0 -> keep
+            textItem(5, id: "other-5#0"),                                         // other record at a live seq -> drop
             textItem(6, id: "dropped-7"),                                         // droppedID -> drop
             workItem(12, part: 0),                                                // covered by live fold 10..15 -> drop
             textItem(12, part: 1, role: "user"),                                  // non-work inside normal fold -> keep
@@ -336,12 +338,15 @@ struct ChatStoreAsyncWarmupTests {
 
         // Reference brute-force predicate matching the original O(N×M) logic.
         let existingSeqs = Set(liveItems.map(\.seq))
+        let liveLines = liveItems.map { ($0.seq, $0.record) }
         let liveFolds = liveItems.filter { $0.kind == .fold && $0.fold?.isBackground != true }
         let liveBgFolds = liveItems.filter { $0.kind == .fold && $0.fold?.isBackground == true }
         let liveWork = liveItems.filter { $0.isWork && $0.kind != .fold }
         let expected = fullItems.filter { item in
             guard item.seq > effectiveFloor else { return false }
-            guard !existingIDs.contains(item.id), !existingSeqs.contains(item.seq) else { return false }
+            guard !existingIDs.contains(item.id),
+                  !existingSeqs.contains(item.seq) || liveLines.contains(where: { $0 == (item.seq, item.record) })
+            else { return false }
             guard !droppedIDs.contains(item.id) else { return false }
             if item.kind == .fold,
                let was = openedFoldEnds[item.id],
@@ -373,6 +378,7 @@ struct ChatStoreAsyncWarmupTests {
             effectiveFloor: effectiveFloor
         )
         #expect(actual == expected)
+        #expect(actual.contains { $0.id == "5#1" } && !actual.contains { $0.id == "other-5#0" })
 
         // Large-input smoke test (2,000 cached items × 250 live folds/work) completes cleanly with exact parity.
         let largeLiveFolds = (0..<125).map { i in foldItem(i * 10 + 1, throughSeq: i * 10 + 4) }

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { CONTEXT_TOO_LONG_CODE, MEDIA_BUDGET_CODE } from "./api-errors";
 import { PERSONA_SERVERS } from "./compatibility";
 import { readPersonaToolCall } from "./persona-tool-call";
-import { chatLines, foldAPIErrors, freshWords, humanizeTool, insideFold, isLoopTick, mcpServerName, mergeItems, withoutFolded, withoutTrailingEmptyResponse, emptyResponseKey, exhaustedEmptyOwnerIds, retryEmptyAllowed, unconfirmedEmptyResponses, withoutEmptyResponses, parseUserText, segments, openRecap, supervisionVisible, toolDisplayName, toolLabel, withSessionTurnError } from "./turns";
+import { chatLines, foldAPIErrors, sortItems, freshWords, humanizeTool, insideFold, isLoopTick, mcpServerName, mergeItems, withoutFolded, withoutTrailingEmptyResponse, emptyResponseKey, exhaustedEmptyOwnerIds, retryEmptyAllowed, unconfirmedEmptyResponses, withoutEmptyResponses, parseUserText, segments, openRecap, supervisionVisible, toolDisplayName, toolLabel, withSessionTurnError } from "./turns";
 import { pickSubject, personaToolVerb, toolChip } from "./tool-chips";
 import { formatDuration } from "./turn-words";
 import type { Item, Session } from "./types";
@@ -1233,5 +1233,31 @@ describe("empty-turn auto nudge exhaustion anchor", () => {
     );
     expect(legacyIds.has("u1#0")).toBe(true);
     expect(exhaustedEmptyOwnerIds(feed).has("u1#0")).toBe(true);
+  });
+});
+
+describe("named block suffixes", () => {
+  const step = "55@step";
+  const block = (suffix: string, extra: Partial<Item>): Item => ({ id: `${step}#${suffix}`, seq: 55, role: "assistant", kind: "text", ...extra });
+  const thinking = block("thinking", { kind: "thinking", text: "Checking the notes" });
+  const reply = block("text", { text: "All three files are updated." });
+  const agent = block("tool1", { kind: "tool_use", tool_use_id: "call_1", tool_name: "Agent", tool_input: { prompt: "Review" } });
+  const workFold = (throughID: string): Item => ({
+    id: "fold:41@step#thinking", seq: 41, role: "assistant", kind: "fold",
+    fold: { items: 12, tools: 4, thoughts: 3, through_seq: 55, through_id: throughID },
+  });
+
+  it("orders the blocks of one step the way the server emits them", () => {
+    const ids = ["#1", "#media0", "#tool10", "#tool2", "#viz0", "#text", "#thinking", "#0", "#-1"].map(suffix => `${step}${suffix}`);
+    const items = ids.map(id => ({ id, seq: 55, role: "assistant", kind: "text" }) as Item);
+    expect(sortItems(items).map(it => it.id.slice(step.length))).toEqual(["#-1", "#0", "#thinking", "#text", "#viz0", "#tool2", "#tool10", "#media0", "#1"]);
+  });
+
+  it("keeps the final reply and later tool calls outside a fold that ends on an earlier block", () => {
+    expect(insideFold(thinking, workFold(thinking.id))).toBe(true);
+    expect(insideFold(reply, workFold(thinking.id))).toBe(false);
+    expect(insideFold(agent, workFold(`${step}#tool0`))).toBe(false);
+    expect(withoutFolded([thinking, reply], [workFold(thinking.id)])).toEqual([reply]);
+    expect(mergeItems([workFold(thinking.id)], [reply])).toEqual([workFold(thinking.id), reply]);
   });
 });

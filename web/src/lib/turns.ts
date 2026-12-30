@@ -184,18 +184,36 @@ export interface Segment {
 
 type FoldEnd = { seq: number; id?: string };
 
-function blockPart(id?: string) {
+// Antigravity names the blocks of one planner step and emits them after its `#0` and before its prompt notice `#1`.
+const namedBand = 1_000_000;
+const namedBlocks: readonly (readonly [string, number])[] = [["viz", 1], ["tool", 2], ["media", 3]];
+
+/** A block's place within its line as [numbered block, named block]: numbered blocks keep their numeric order and the
+ *  named ones (`#thinking`, `#text`, `#viz<k>`, `#tool<k>`, `#media<k>`) follow block 0 in the server's emission order. */
+function blockPart(id?: string): readonly [number, number] {
   // A missing through_id covers the whole line.
-  if (!id) return Number.MAX_SAFE_INTEGER;
-  const part = id.split("#")[1];
+  if (!id) return [Number.MAX_SAFE_INTEGER, 0];
+  const hash = id.lastIndexOf("#");
+  if (hash < 0) return [0, 0];
+  const part = id.slice(hash + 1);
   // A duration closes the line after its numbered content blocks.
-  if (part === "turn_duration") return Number.MAX_SAFE_INTEGER;
+  if (part === "turn_duration") return [Number.MAX_SAFE_INTEGER, 0];
   const block = Number(part);
-  return Number.isFinite(block) ? block : 0;
+  if (part !== "" && Number.isFinite(block)) return [block, 0];
+  if (part === "thinking") return [0, 1];
+  if (part === "text") return [0, 2];
+  for (const [name, band] of namedBlocks) {
+    const index = part.startsWith(name) ? Number(part.slice(name.length)) : NaN;
+    if (part.length > name.length && Number.isInteger(index) && index >= 0) return [0, band * namedBand + Math.min(index, namedBand - 1)];
+  }
+  return [0, 0];
 }
 
 function blockOrder(a: FoldEnd, b: FoldEnd) {
-  return a.seq - b.seq || blockPart(a.id) - blockPart(b.id);
+  if (a.seq !== b.seq) return a.seq - b.seq;
+  const [aBlock, aNamed] = blockPart(a.id);
+  const [bBlock, bNamed] = blockPart(b.id);
+  return aBlock - bBlock || aNamed - bNamed;
 }
 
 /** Server-side cross-turn background fold placeholder (`proto.KindFold` with `scope: "background"`). */

@@ -326,15 +326,10 @@ func chatUsage(_ items: [Item]) -> [ExchangeUsage] {
 private func readingOrder(_ items: [Item]) -> [Item] {
     items.enumerated().sorted { a, b in
         if a.element.seq != b.element.seq { return a.element.seq < b.element.seq }
-        let pa = blockPart(a.element.id), pb = blockPart(b.element.id)
+        let pa = a.element.part, pb = b.element.part
         if pa != pb { return pa < pb }
         return a.offset < b.offset
     }.map(\.element)
-}
-
-private func blockPart(_ id: String) -> Int {
-    guard let hash = id.lastIndex(of: "#") else { return 0 }
-    return Int(id[id.index(after: hash)...]) ?? 0
 }
 
 private func split(_ items: [Item]) -> [Seg] {

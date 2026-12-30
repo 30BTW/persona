@@ -755,13 +755,40 @@ nonisolated extension Item {
 
     var isUserInput: Bool { role == "user" && (kind == .text || (kind == .image && toolUseID == nil)) }
 
-    /// The block within its transcript line (ids end in "#<n>").
+    /// The block within its transcript line (ids end in "#<n>" or a named block), as a rank that orders the blocks of
+    /// one `seq` the way the server emits them.
     var part: Int { Self.part(of: id) }
 
+    /// The id without its block suffix: the record every block of one line shares.
+    var record: Substring { id.lastIndex(of: "#").map { id[..<$0] } ?? id[...] }
+
+    /// Numbered blocks keep their numeric order, spaced `blockScale` apart. Antigravity names the blocks of one planner
+    /// step and emits them after its `#0` and before its prompt notice `#1`: `#thinking`, `#text`, `#viz<k>`,
+    /// `#tool<k>`, then `#media<k>`, so those rank between 0 and `blockScale`. A turn's `#turn_duration` closes its
+    /// line. Any other suffix ranks as block 0, as before.
     static func part(of id: String) -> Int {
         guard let hash = id.lastIndex(of: "#") else { return 0 }
-        return Int(id[id.index(after: hash)...]) ?? 0
+        let suffix = id[id.index(after: hash)...]
+        if let block = Int(suffix) {
+            let (rank, overflow) = block.multipliedReportingOverflow(by: blockScale)
+            return overflow ? (block < 0 ? Int.min : Int.max) : rank
+        }
+        switch suffix {
+        case "thinking": return 1
+        case "text": return 2
+        case "turn_duration": return Int.max
+        default: break
+        }
+        for (name, band) in namedBlockBands where suffix.hasPrefix(name) {
+            guard let index = Int(suffix.dropFirst(name.count)), index >= 0 else { return 0 }
+            return band * namedBlockBand + min(index, namedBlockBand - 1)
+        }
+        return 0
     }
+
+    private static let blockScale = 1 << 24
+    private static let namedBlockBand = 1 << 20
+    private static let namedBlockBands: [(String, Int)] = [("viz", 1), ("tool", 2), ("media", 3)]
 
     /// Work a fold may stand for: tool calls, their results and images, thoughts, narration text, work folds. A
     /// server background fold (`scope == "background"`) is a cross-turn summary, never work of one turn.
