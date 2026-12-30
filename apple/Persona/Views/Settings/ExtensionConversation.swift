@@ -65,12 +65,19 @@ extension AppModel {
     let origin: ExtensionConversationOrigin
     let intent: ExtensionConversationIntent
     var draft: String
-    @ObservationIgnored private weak var page: ExtensionViewModel?
+    let originalAPI: APIClient?
+    @ObservationIgnored var resolved: ExtensionConversationReply?
+    @ObservationIgnored var receiptSpace: String?
+    @ObservationIgnored var submittedDraft: String?
+    var processing = false
+    var conflict = false
+    @ObservationIgnored private(set) weak var page: ExtensionViewModel?
     @ObservationIgnored private var routing = false
 
     init(page: ExtensionViewModel, origin: ExtensionConversationOrigin,
          intent: ExtensionConversationIntent, draft: String) {
         self.page = page
+        originalAPI = page.deps.api()
         self.origin = origin
         self.intent = intent
         self.draft = draft
@@ -78,7 +85,7 @@ extension AppModel {
 
     var isCurrent: Bool {
         guard let page, page.conversation === self else { return false }
-        return page.conversationAccess?.origin == origin
+        return page.conversationAccess?.origin == origin && originalAPI?.sameSettingsScope(as: page.deps.api()) == true
     }
 
     /// Closes this opening cleanly from the presenter without reloading the extension page.
@@ -93,8 +100,20 @@ extension AppModel {
         let owner = origin.owner
         guard isCurrent, !machine.isEmpty, !session.isEmpty else { return nil }
         let key = SessionKey(group: owner.group, machineID: machine, sessionID: session)
-        guard row.key == key, row.assistant, !row.inSpace, row.deleted != true,
+        guard row.key == key, row.assistant, row.deleted != true,
               (row.manager ?? owner.defaultManager) == owner.manager else { return nil }
+        if let resolved {
+            guard let target = resolved.conversation, target.mid == machine, target.sid == session,
+                  resolved.status != .active || row.archived != true else { return nil }
+        }
+        // Assistant membership is "space". The unrelated "space_id" on a session
+        // describes the workspace of a host tool and cannot authorize a chat.
+        if let space = resolved?.spaceID ?? receiptSpace {
+            guard resolved?.conversation != nil, !space.isEmpty, row.inSpace,
+                  row.assistantSpace?.utf8.elementsEqual(space.utf8) == true else { return nil }
+        } else {
+            guard !row.inSpace else { return nil }
+        }
         return key
     }
 
@@ -104,9 +123,17 @@ extension AppModel {
         guard isCurrent, let page, !machine.isEmpty, !session.isEmpty,
               let api = page.deps.api(), api.sessionLookup else { return nil }
         let key = SessionKey(group: owner.group, machineID: machine, sessionID: session)
-        guard let row = try? await api.manager(owner.manager).sessionListDetail(key, title: ""),
-              !Task.isCancelled, isCurrent, api.sameSettingsScope(as: page.deps.api()) else { return nil }
-        return validateBoundRow(row, machine: machine, session: session)
+        let expected = resolved
+        do {
+            let answer = try await api.manager(owner.manager).sessionListDetailAnswer(
+                key, title: "", includingArchived: expected?.status == .archived)
+            guard let row = answer.row, !Task.isCancelled, isCurrent, resolved == expected,
+                  api.sameSettingsScope(as: page.deps.api()) else { return nil }
+            return validateBoundRow(row, machine: machine, session: session)
+        } catch {
+            revokeIfDenied(error)
+            return nil
+        }
     }
 
     /// Called explicitly by the presenter after host-side binding resolution.
@@ -116,8 +143,19 @@ extension AppModel {
         guard !routing, isCurrent, let page else { return false }
         routing = true
         defer { routing = false }
+        if let expected = resolved {
+            guard expected.status == .active else { return false }
+            do {
+                let current = try await post(.resolve(intent))
+                guard current.status == .active, current.conversation == expected.conversation,
+                      current.revision == expected.revision, current.spaceID == expected.spaceID else { return false }
+            } catch {
+                revokeIfDenied(error)
+                return false
+            }
+        }
         guard let key = await verifyBoundSession(machine: machine, session: session),
-              isCurrent, page.deps.openConversation(key, owner.manager) else { return false }
+              !Task.isCancelled, isCurrent, page.deps.openConversation(key, owner.manager) else { return false }
         page.closeConversation()
         return true
     }
@@ -158,11 +196,17 @@ extension ExtensionViewModel {
         guard let previous = conversation else { return }
         conversation = nil
         previous.draft = ""
+        previous.submittedDraft = nil
+        previous.resolved = nil
+        previous.receiptSpace = nil
+        previous.processing = false
         conversationHost?.close(previous)
     }
 
     func presentConversation(_ intent: ExtensionConversationIntent, access: ConversationAccess?) -> Bool {
         guard let access, access == conversationAccess, let host = conversationHost else { return false }
+        if let pending = pendingConversation, !pending.matches(access.origin, intent) { pendingConversation = nil }
+        if let completed = completedConversation, !completed.matches(access.origin, intent) { completedConversation = nil }
         var draft = ""
         if let previous = conversation, previous.origin == access.origin,
            previous.intent.scope == intent.scope, previous.intent.objectRef == intent.objectRef {

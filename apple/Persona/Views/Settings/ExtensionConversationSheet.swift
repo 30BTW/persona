@@ -10,7 +10,7 @@ struct ExtensionConversationHostContainer<Content: View>: View {
     @Environment(\.extensionConversationHost) private var externalHost
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var host = ExtensionConversationHostController()
+    @State private var host = ExtensionConversationHostController(actions: .live)
     @State private var detent: PresentationDetent = .fraction(0.6)
     var defaultTitle: String
     @ViewBuilder var content: () -> Content
@@ -205,11 +205,24 @@ struct ExtensionConversationSheet: View {
                 expanded: $scopeExpanded
             )
 
+            if visit.conflict {
+                Text("The discussion changed. Your draft is still here. [Extension Collaboration]")
+                    .font(Theme.Font.caption)
+                    .padding(.horizontal, Theme.Space.page)
+            }
             if let verifiedKey = state.verifiedSessionKey, state.showsEmbeddedChat {
                 if state.binding.showsArchivedBanner {
                     archivedBanner(state)
                 }
-                embeddedChatContainer(key: verifiedKey, manager: visit.origin.owner.manager)
+                if !state.draft.isEmpty {
+                    VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                        Text("Message draft [Extension Collaboration]").font(Theme.Font.labelStrong)
+                        Text(verbatim: state.draft).lineLimit(3).textSelection(.enabled)
+                    }
+                    .padding(.horizontal, Theme.Space.page)
+                }
+                embeddedChatContainer(key: verifiedKey, manager: visit.origin.owner.manager,
+                                      archived: state.binding.showsArchivedBanner)
             } else if state.verifyingSession {
                 VStack(spacing: Theme.Space.m) {
                     ProgressView()
@@ -249,12 +262,12 @@ struct ExtensionConversationSheet: View {
     }
 
     @ViewBuilder
-    private func embeddedChatContainer(key: SessionKey, manager: String) -> some View {
+    private func embeddedChatContainer(key: SessionKey, manager: String, archived: Bool) -> some View {
         Group {
             if let embeddedChat {
                 embeddedChat(key, manager)
             } else {
-                ChatView(key: key, style: .assistant, itemManager: manager)
+                ChatView(key: key, style: .assistant, itemManager: manager, readOnlyTranscript: archived)
                     .id(key)
                     .environment(\.shellChat, false)
                     .environment(\.shell, nil)
@@ -269,11 +282,7 @@ struct ExtensionConversationSheet: View {
 
     private func archivedBanner(_ state: ExtensionConversationDisplayState) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
-            HStack(alignment: .center, spacing: Theme.Space.m) {
-                archivedBannerCopy
-                Spacer(minLength: Theme.Space.s)
-                startNewButton(state, prominent: false)
-            }
+            archivedBannerCopy
             if let feedback = state.feedback {
                 ExtensionConversationFeedbackBanner(feedback: feedback)
             }
@@ -391,7 +400,9 @@ struct ExtensionConversationSheet: View {
                 .disabled(state.busyAction != nil)
                 .accessibilityIdentifier("ext-collab-reconnect")
 
-                startNewButton(state, prominent: false, fullWidth: true)
+                if visit.resolved?.status == .invalidated && visit.resolved?.startAvailable == true {
+                    startNewButton(state, prominent: false, fullWidth: true)
+                }
             }
 
             if let feedback = state.feedback {
@@ -472,7 +483,7 @@ struct ExtensionConversationSheet: View {
             .frame(maxWidth: fullWidth ? .infinity : nil)
         }
         .themedButton(prominent: prominent)
-        .disabled(state.busyAction != nil)
+        .disabled(state.busyAction != nil || state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         .accessibilityIdentifier("ext-collab-start-new")
     }
 
@@ -506,6 +517,11 @@ struct ExtensionConversationSheet: View {
         return VStack(alignment: .leading, spacing: Theme.Space.flush) {
             Divider()
             VStack(alignment: .leading, spacing: Theme.Space.s) {
+                if visit.processing {
+                    Text("Processing…").font(Theme.Font.label)
+                } else if state.busyAction == .sendDraft || state.busyAction == .startNew {
+                    Text("Sending…").font(Theme.Font.label)
+                }
                 if state.binding.showsSendAction, let feedback = state.feedback {
                     ExtensionConversationFeedbackBanner(feedback: feedback)
                 }
@@ -533,7 +549,7 @@ struct ExtensionConversationSheet: View {
                     .font(Theme.Font.body)
                     .lineLimit(3...6)
                     .textFieldStyle(.plain)
-                    .disabled(state.busyAction == .sendDraft)
+                    .disabled(state.busyAction != nil)
                     .accessibilityLabel(String(localized: "Message draft [Extension Collaboration]"))
                     .accessibilityIdentifier("ext-collab-draft-input")
 

@@ -188,6 +188,12 @@ struct ExtensionConversationSheetTests {
         #expect(host.displayState.binding.showsArchivedBanner)
         #expect(host.displayState.headerTitle == "Archived Plan")
 
+        #expect(!host.displayState.canOpenFull)
+        #expect(await host.openFullConversation() == false)
+        #expect(await host.startNew() == false)
+        #expect(fullHandoffs.isEmpty)
+        host.applyBinding(.active(machine: "box", session: "thread"), for: visit)
+        for _ in 0..<40 where host.verifyingSession { await Task.yield() }
         // Explicit full-screen handoff re-verifies the exact row and closes the sheet cleanly.
         #expect(await host.openFullConversation())
         #expect(fullHandoffs == [expectedKey])
@@ -312,6 +318,31 @@ struct ExtensionConversationSheetTests {
                             "Horizontal overflow in \(binding.statusKey) \(scheme) \(mode): width=\(fitted.width)")
                     #expect(fitted.height > 0 && fitted.height.isFinite,
                             "Invalid height in \(binding.statusKey) \(scheme) \(mode): height=\(fitted.height)")
+
+                    // A simulator capture needs a mounted scene and a committed frame.
+                    // Keep the size assertions above at AX5 even for standard-size captures.
+                    if let directory = ProcessInfo.processInfo.environment["PERSONA_SHOTS"],
+                       let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                        let preview = ExtensionConversationSheet(
+                            controller: host, visit: visit, mode: mode, onClose: {},
+                            embeddedChat: { _, _ in AnyView(Text(verbatim: "Packing list").frame(maxWidth: .infinity, maxHeight: .infinity)) }
+                        )
+                        .environment(\.colorScheme, scheme)
+                        .environment(\.dynamicTypeSize, .large)
+                        let capture = UIWindow(windowScene: scene)
+                        capture.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+                        capture.rootViewController = UIHostingController(rootView: preview)
+                        capture.makeKeyAndVisible()
+                        defer { capture.isHidden = true }
+                        capture.layoutIfNeeded()
+                        try await Task.sleep(for: .milliseconds(150))
+                        let image = UIGraphicsImageRenderer(bounds: capture.bounds).image { _ in
+                            #expect(capture.drawHierarchy(in: capture.bounds, afterScreenUpdates: true))
+                        }
+                        let name = "\(binding.statusKey)-\(mode.rawValue)-\(scheme == .light ? "light" : "dark").png"
+                        let png = try #require(image.pngData())
+                        try png.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name))
+                    }
                 }
             }
         }

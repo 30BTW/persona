@@ -318,18 +318,24 @@ extension APIClient {
     @ObservationIgnored weak var conversationHost: (any ExtensionConversationHost)?
     @ObservationIgnored var mountedAccess: ConversationAccess?
     @ObservationIgnored var conversation: ExtensionConversation?
+    @ObservationIgnored var pendingConversation: ExtensionConversation.Pending?
+    @ObservationIgnored var completedConversation: ExtensionConversation.Pending?
     private(set) var confirmation: ExtensionPageStream.Frozen?
     @ObservationIgnored private var confirmReply: CheckedContinuation<Outcome, Never>?
     var managesConfirmation: Bool { stream?.supported == true }
     var fieldsEnabled: Bool { true } // Local drafts remain editable during snapshot recovery.
     func isEnabled(_ action: ExtensionAction) -> Bool { action.copy != nil || running == nil && (stream == nil || stream?.supported == false || stream?.ready == true) }
 
-    private func revokeConversationAccess() {
+    func revokeConversationAccess() {
+        pendingConversation = nil
+        completedConversation = nil
         mountedAccess = nil
         closeConversation()
     }
 
     func leaveConversationPage() {
+        pendingConversation = nil
+        completedConversation = nil
         generation += 1
         closeConversation()
     }

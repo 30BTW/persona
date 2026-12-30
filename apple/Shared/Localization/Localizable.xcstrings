@@ -327915,6 +327915,75 @@
         }
       }
     },
+    "This discussion is temporarily unavailable. Try again later. [Extension Collaboration]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This discussion is temporarily unavailable. Try again later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このディスカッションは一時的に利用できません。しばらくしてからもう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "讨论暂时不可用，请稍后再试。"
+          }
+        }
+      }
+    },
+    "This request was already used. Check the discussion before sending again. [Extension Collaboration]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request was already used. Check the discussion before sending again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリクエストはすでに使用されています。再送信する前にディスカッションを確認してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次请求已被使用，请检查讨论内容后再发送。"
+          }
+        }
+      }
+    },
+    "The discussion changed. Your draft is still here. [Extension Collaboration]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The discussion changed. Your draft is still here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスカッションが変更されました。下書きは残っています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "讨论有变化，草稿已保留。"
+          }
+        }
+      }
+    },
     "Discussion [Extension Collaboration]": {
       "localizations": {
         "en": {

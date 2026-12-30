@@ -315,7 +315,7 @@ struct ChatView: View {
     /// that session directly without redirecting to its parent. `initialSubagent`: an embedded `parent@agent` subagent to
     /// show immediately when hosted by `SubagentDetailPage`.
     init(key: SessionKey, style: ChatStyle = .dev, itemManager: String? = nil, sidePage: Bool = false,
-         backgroundActivity: Bool = false, initialSubagent: Subagent? = nil, readingOwner: String? = nil) {
+         backgroundActivity: Bool = false, readOnlyTranscript: Bool = false, initialSubagent: Subagent? = nil, readingOwner: String? = nil) {
         self.readingOwner = readingOwner
         // Built again for the same path (a tree swap): the agent its header switched to, not the one it opened with.
         #if os(iOS)
@@ -334,12 +334,15 @@ struct ChatView: View {
         opened = key
         self.style = style
         self.itemManager = itemManager
-        self.backgroundActivity = backgroundActivity
+        self.readOnlyTranscript = readOnlyTranscript
+        self.backgroundActivity = backgroundActivity || readOnlyTranscript
     }
 
     /// Read-only Background activity of the main conversation. It shares the transcript store and every line renderer,
     /// but never becomes the visible chat and never acknowledges anything as seen.
     let backgroundActivity: Bool
+    /// Keep the read-only interaction policy but render the conversation's own timeline.
+    let readOnlyTranscript: Bool
 
     /// The session this page was opened with (the path's), which `switchTo` records its switches under.
     let opened: SessionKey
@@ -786,11 +789,11 @@ struct ChatView: View {
         model.childIndex.seen = seen
         builder.childSessions = Dictionary(kids.map { ($0.key, $0) }, uniquingKeysWith: { _, newer in newer })
         builder.historyComplete = store.loadedOnce && !store.hasMore
-        let presentation: ChatLines.Presentation = backgroundActivity ? .backgroundActivity : .timeline
+        let presentation: ChatLines.Presentation = backgroundActivity && !readOnlyTranscript ? .backgroundActivity : .timeline
         let projection = builder.projection(Self.debugTrim(blocks), live: key.live, streaming: key.streaming,
                                             presentation: presentation, activityPolicy: splitPolicy)
         let feed = projection.feed(allFeed, for: presentation, evidence: evidence)
-        var lines = backgroundActivity ? projection.activity : projection.timeline
+        var lines = backgroundActivity && !readOnlyTranscript ? projection.activity : projection.timeline
         if plainMainChat {
             // Questions, replies and work needing the owner. Finished patrols and briefings stay in Background activity;
             // a live supervision round, plans, tasks, live cards and errors remain in the main timeline (#17129).
@@ -848,7 +851,7 @@ struct ChatView: View {
             lines = ChatLines.mergeModeChanges(lines, modes, earliest: store.hasMore ? items.lazy.compactMap(\.ts).first ?? .distantFuture : nil)
         }
         if style == .assistant { // docs/assistant/unified-entry.md: the hub's items, quick results, a line for each day
-            if backgroundActivity {
+            if backgroundActivity && !readOnlyTranscript {
                 lines = ChatLines.quickResults(ChatLines.mergeActivityFeed(lines, feed, earliest: feedEarliest))
             } else {
                 // Dispatch links have no instruction list. Keep Persona's hand-offs as their own folded lines instead

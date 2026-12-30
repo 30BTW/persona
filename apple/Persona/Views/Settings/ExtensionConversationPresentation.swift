@@ -227,6 +227,9 @@ nonisolated struct ExtensionConversationDisplayState: Equatable, Sendable {
 nonisolated enum ExtensionConversationCopy {
     static let allCatalogKeys: [String] = [
         "Discussion [Extension Collaboration]",
+        "This discussion is temporarily unavailable. Try again later. [Extension Collaboration]",
+        "This request was already used. Check the discussion before sending again. [Extension Collaboration]",
+        "The discussion changed. Your draft is still here. [Extension Collaboration]",
         "Open full conversation [Extension Collaboration]",
         "Discussion context [Extension Collaboration]",
         "Only accesses selected content [Extension Collaboration]",
@@ -271,8 +274,7 @@ nonisolated enum ExtensionConversationCopy {
     private(set) var layoutMode: ExtensionConversationLayoutMode = .sheet
     private(set) var containerWidth: CGFloat = 0
     private(set) var advertisedPresentation: ExtensionConversationPresentation? = .sheet
-    /// The built-in host only keeps a local draft until binding RPCs are wired.
-    var bindingRPCConnected = false
+    var bindingRPCConnected: Bool
     @ObservationIgnored var defaultTitle: String?
     @ObservationIgnored var actions: ExtensionConversationActions?
     @ObservationIgnored private var latestSizeClass: UserInterfaceSizeClass?
@@ -280,7 +282,12 @@ nonisolated enum ExtensionConversationCopy {
     @ObservationIgnored private var resolveTask: Task<Void, Never>?
     @ObservationIgnored private var verificationTask: Task<Void, Never>?
 
-    init() {}
+    @ObservationIgnored private var actionTask: Task<Bool, Never>?
+
+    init(actions: ExtensionConversationActions? = nil) {
+        self.actions = actions
+        bindingRPCConnected = actions?.resolve != nil
+    }
 
     var isPresentingSidePanel: Bool {
         activeVisit?.isCurrent == true && layoutMode == .sidePanel
@@ -290,7 +297,9 @@ nonisolated enum ExtensionConversationCopy {
         activeVisit?.isCurrent == true && layoutMode == .sheet
     }
 
-    var canSendDraft: Bool { actions?.sendDraft != nil }
+    var canSendDraft: Bool {
+        binding.showsSendAction && !verifyingSession && actions?.sendDraft != nil
+    }
 
     var headerTitle: String {
         ExtensionConversationDisplayState.resolveHeaderTitle(
@@ -314,8 +323,8 @@ nonisolated enum ExtensionConversationCopy {
             binding: binding,
             draft: draft,
             canSendDraft: canSendDraft,
-            canSubmitDraft: binding.showsSendAction && !trimmedDraft.isEmpty && busyAction == nil && currentVisit != nil,
-            canOpenFull: verified != nil && busyAction == nil,
+            canSubmitDraft: binding.showsSendAction && !verifyingSession && !trimmedDraft.isEmpty && busyAction == nil && currentVisit != nil,
+            canOpenFull: verified != nil && busyAction == nil && !binding.showsArchivedBanner,
             verifiedSessionKey: verified,
             verifyingSession: verifyingSession,
             busyAction: busyAction,
@@ -369,8 +378,9 @@ nonisolated enum ExtensionConversationCopy {
         feedback = nil
 
         if let resolve = actions?.resolve {
+            verifyingSession = true
             resolveTask = Task { [weak self, weak visit] in
-                guard let self, let visit else { return }
+                guard let self, let visit, !Task.isCancelled, visit.isCurrent else { return }
                 do {
                     let resolved = try await resolve(visit)
                     guard !Task.isCancelled, self.operationGeneration == token,
@@ -459,6 +469,7 @@ nonisolated enum ExtensionConversationCopy {
         guard let visit = activeVisit, visit.isCurrent, busyAction == nil else { return false }
         let trimmed = visit.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
+        guard binding.showsSendAction, !verifyingSession else { return false }
         guard let handler = actions?.sendDraft else {
             feedback = ExtensionConversationFeedback(
                 tone: .info,
@@ -476,6 +487,8 @@ nonisolated enum ExtensionConversationCopy {
     @discardableResult
     func startNew() async -> Bool {
         guard let visit = activeVisit, visit.isCurrent, busyAction == nil else { return false }
+        guard case .invalidated = binding, !verifyingSession,
+              !visit.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard let handler = actions?.startNew else {
             feedback = ExtensionConversationFeedback(
                 tone: .info,
@@ -489,6 +502,7 @@ nonisolated enum ExtensionConversationCopy {
     @discardableResult
     func reconnect() async -> Bool {
         guard let visit = activeVisit, visit.isCurrent, busyAction == nil else { return false }
+        guard case .invalidated = binding, !verifyingSession else { return false }
         guard let handler = actions?.reconnect else {
             feedback = ExtensionConversationFeedback(
                 tone: .info,
@@ -502,6 +516,7 @@ nonisolated enum ExtensionConversationCopy {
     @discardableResult
     func retry() async -> Bool {
         guard let visit = activeVisit, visit.isCurrent, busyAction == nil else { return false }
+        guard case .unsupported = binding, !verifyingSession else { return false }
         if let handler = actions?.retry {
             return await runAction(.retry, visit: visit) { (try await handler(visit), nil) }
         }
@@ -518,19 +533,19 @@ nonisolated enum ExtensionConversationCopy {
     @discardableResult
     func openFullConversation() async -> Bool {
         guard let visit = activeVisit, visit.isCurrent, busyAction == nil,
-              let target = binding.boundTarget, verifiedSessionKey != nil else { return false }
+              !binding.showsArchivedBanner, let target = binding.boundTarget, verifiedSessionKey != nil else { return false }
         operationGeneration += 1
         let token = operationGeneration
         busyAction = .openFull
         feedback = nil
-        let opened = await visit.openBoundSession(machine: target.machine, session: target.session)
+        let task = Task { await visit.openBoundSession(machine: target.machine, session: target.session) }
+        actionTask = task
+        let opened = await task.value
         guard operationGeneration == token else { return opened }
+        actionTask = nil
         busyAction = nil
         if !opened, activeVisit === visit, visit.isCurrent {
-            feedback = ExtensionConversationFeedback(
-                tone: .error,
-                message: String(localized: "Couldn't complete that right now. Your draft is still saved—please try again. [Extension Collaboration]")
-            )
+            applyBinding(.unsupported(reason: String(localized: "Couldn't load this discussion [Extension Collaboration]")), for: visit)
         }
         return opened
     }
@@ -538,43 +553,48 @@ nonisolated enum ExtensionConversationCopy {
     private func runAction(
         _ kind: ExtensionConversationActionKind,
         visit: ExtensionConversation,
-        work: () async throws -> (ExtensionConversationBinding?, String?)
+        work: @escaping @MainActor () async throws -> (ExtensionConversationBinding?, String?)
     ) async -> Bool {
         operationGeneration += 1
         let token = operationGeneration
         busyAction = kind
         feedback = nil
-        do {
-            let (next, sentDraft) = try await work()
-            guard !Task.isCancelled, operationGeneration == token,
-                  activeVisit === visit, visit.isCurrent else {
-                if busyAction == kind { busyAction = nil }
-                return false
-            }
-            busyAction = nil
-            if let next {
-                applyBinding(next, for: visit)
-                if kind == .sendDraft, case .active = next, let sentDraft, visit.draft == sentDraft {
-                    visit.draft = ""
+        let task = Task { [weak self] in
+            guard let self, !Task.isCancelled, visit.isCurrent else { return false }
+            defer {
+                if self.operationGeneration == token {
+                    self.busyAction = nil
+                    self.actionTask = nil
                 }
             }
-            return true
-        } catch {
-            guard !Task.isCancelled, operationGeneration == token,
-                  activeVisit === visit, visit.isCurrent else {
-                if busyAction == kind { busyAction = nil }
+            do {
+                let (next, sentDraft) = try await work()
+                guard !Task.isCancelled, self.operationGeneration == token,
+                      self.activeVisit === visit, visit.isCurrent else { return false }
+                self.busyAction = nil
+                self.actionTask = nil
+                if let next {
+                    // Injected presenters can acknowledge a send without the live receipt reader.
+                    if kind == .sendDraft, case .active = next, let sentDraft,
+                       visit.resolved == nil, visit.draft == sentDraft { visit.draft = "" }
+                    self.applyBinding(next, for: visit)
+                    if case .unsupported = next { return false }
+                }
+                return true
+            } catch {
+                guard !Task.isCancelled, self.operationGeneration == token,
+                      self.activeVisit === visit, visit.isCurrent else { return false }
+                self.applyBinding(.unsupported(reason: String(localized: "Couldn't complete that right now. Your draft is still saved—please try again. [Extension Collaboration]")), for: visit)
                 return false
             }
-            busyAction = nil
-            feedback = ExtensionConversationFeedback(
-                tone: .error,
-                message: String(localized: "Couldn't complete that right now. Your draft is still saved—please try again. [Extension Collaboration]")
-            )
-            return false
         }
+        actionTask = task
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
     }
 
     private func cancelTasks() {
+        actionTask?.cancel()
+        actionTask = nil
         resolveTask?.cancel()
         resolveTask = nil
         verificationTask?.cancel()

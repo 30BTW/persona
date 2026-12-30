@@ -53,6 +53,210 @@ struct ExtensionConversationPageTests {
         }
     }
 
+    private static let resolve = path + "/conversation/resolve"
+    private static let send = path + "/conversation/send"
+    private static let replace = path + "/conversation/replace"
+    private static let unbound = #"{"status":"unbound","revision":0,"start_available":true}"#
+    private static let active = #"{"status":"active","revision":8,"conversation":{"mid":"box","sid":"thread"}}"#
+
+    private func settle(_ presenter: ExtensionConversationHostController) async throws {
+        let limit = ContinuousClock.now + .seconds(3)
+        while presenter.verifyingSession && ContinuousClock.now < limit {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(!presenter.verifyingSession)
+    }
+
+    private func open(_ hub: FakeHub, _ host: Host, _ presenter: ExtensionConversationHostController,
+                      reply: String) async throws -> ExtensionViewModel {
+        hub.on("POST", Self.path, json: Self.intent)
+        hub.on("POST", Self.resolve, json: reply)
+        let page = host.page(hub, presenter: presenter)
+        _ = await page.perform(.init(id: "open"))
+        try await settle(presenter)
+        try #require(presenter.activeVisit?.isCurrent == true)
+        return page
+    }
+
+    @Test func firstTurnChecksSpaceAndFreshBindingBeforeHandoff() async throws {
+        let hub = FakeHub(), host = Host(), presenter = ExtensionConversationHostController(actions: .live)
+        let page = try await open(hub, host, presenter, reply: Self.unbound)
+        defer { page.setVisible(false) }
+        presenter.setDraft(" Question ")
+        let row = Self.row.replacingOccurrences(of: "true", with: #"true,"space":"notes""#)
+        hub.on("GET", "/api/v1/sessions", json: row)
+        hub.on("POST", Self.resolve, json: Self.active)
+        hub.on("POST", Self.send) { request in
+            let input = try #require(JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any])
+            #expect(input["text"] as? String == "Question" && input["revision"] == nil)
+            let id = try #require(input["operation_id"] as? String)
+            let path = "/api/v1/assistant/turns/" + id
+            hub.on("GET", path) { _ in
+                #expect(presenter.activeVisit?.processing == true)
+                #expect(presenter.activeVisit?.draft == " Question ")
+                return Data(#"{"operation_id":"\#(id)","state":"done","session":{"machine_id":"box","session_id":"thread","space":"notes"}}"#.utf8)
+            }
+            return Data((String(Self.active.dropLast()) + #","turn_id":"\#(id)"}"#).utf8)
+        }
+        #expect(await presenter.sendDraft())
+        try await settle(presenter)
+        #expect(presenter.displayState.showsEmbeddedChat && presenter.displayState.draft.isEmpty)
+        #expect(await presenter.openFullConversation())
+        #expect(host.destinations == [SessionKey(group: "group", machineID: "box", sessionID: "thread")])
+        #expect(hub.requests.filter { $0.path != Self.path }.allSatisfy { $0.headers[APIClient.managerHeader] == "owner" })
+        #expect(hub.sent("POST", Self.resolve).count == 3)
+    }
+
+    @Test func samePageReopensOnlyWithMatchingProofAndClearsItOnExit() async throws {
+        let hub = FakeHub(), host = Host(), presenter = ExtensionConversationHostController(actions: .live)
+        let page = try await open(hub, host, presenter, reply: Self.unbound)
+        let row = Self.row.replacingOccurrences(of: "true", with: #"true,"space":"notes""#)
+        hub.on("GET", "/api/v1/sessions", json: row)
+        hub.on("POST", Self.resolve, json: Self.active)
+        hub.on("POST", Self.send) { request in
+            let input = try #require(JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any])
+            let id = try #require(input["operation_id"] as? String)
+            hub.on("GET", "/api/v1/assistant/turns/" + id, json:
+                #"{"operation_id":"\#(id)","state":"done","session":{"machine_id":"box","session_id":"thread","space":"notes"}}"#)
+            return Data((String(Self.active.dropLast()) + #","turn_id":"\#(id)"}"#).utf8)
+        }
+        presenter.setDraft("Question")
+        #expect(await presenter.sendDraft())
+        try await settle(presenter)
+        let completed = try #require(page.completedConversation)
+        let path = "/api/v1/assistant/turns/" + completed.operation.uuidString.lowercased()
+        presenter.dismiss()
+        _ = await page.perform(.init(id: "open"))
+        try await settle(presenter)
+        #expect(presenter.displayState.showsEmbeddedChat)
+        #expect(hub.sent("GET", path).count == 2 && hub.sent("POST", Self.send).count == 1)
+
+        presenter.dismiss()
+        hub.on("GET", path, json: #"{"operation_id":"other","state":"done","session":{"machine_id":"box","session_id":"thread","space":"notes"}}"#)
+        _ = await page.perform(.init(id: "open"))
+        try await settle(presenter)
+        #expect(!presenter.displayState.showsEmbeddedChat && !presenter.displayState.canOpenFull)
+        page.setVisible(false)
+        #expect(page.completedConversation == nil && presenter.activeVisit == nil)
+    }
+
+    @Test func onlyHostSpaceCanAuthorizeTheExactRow() async throws {
+        for (proof, space, allowed) in [(true, "notes", true), (true, "other", false),
+                                        (false, "notes", false), (true, "", false), (false, "", true)] {
+            let hub = FakeHub(), host = Host(), presenter = ExtensionConversationHostController(actions: .live)
+            let reply = proof ? String(Self.active.dropLast()) + #","space_id":"notes"}"# : Self.active
+            let extra = space.isEmpty ? "" : #","space":"\#(space)","space_id":"notes""#
+            hub.on("GET", "/api/v1/sessions", json: Self.row.replacingOccurrences(of: "true", with: "true" + extra))
+            let page = try await open(hub, host, presenter, reply: reply)
+            #expect(presenter.displayState.showsEmbeddedChat == allowed)
+            hub.on("GET", "/api/v1/sessions", json: Self.row.replacingOccurrences(of: "true", with: #"true,"space":"wrong""#))
+            #expect(await presenter.openFullConversation() == false)
+            #expect(host.destinations.isEmpty)
+            page.setVisible(false)
+        }
+    }
+
+    @Test func conflictResolvesAgainAndOnlyExplicitReplacementUsesNewRevision() async throws {
+        let hub = FakeHub(), host = Host(), presenter = ExtensionConversationHostController(actions: .live)
+        let page = try await open(hub, host, presenter, reply: Self.unbound)
+        defer { page.setVisible(false) }
+        presenter.setDraft("Keep this")
+        hub.on("POST", Self.send) { _ in throw APIError(status: 409, message: "changed") }
+        hub.on("POST", Self.resolve, json: #"{"status":"invalidated","revision":7,"start_available":true}"#)
+        _ = await presenter.sendDraft()
+        #expect(presenter.binding.statusKey == "invalidated" && presenter.displayState.draft == "Keep this")
+        #expect(hub.sent("POST", Self.replace).isEmpty)
+        #expect(await presenter.reconnect())
+        hub.on("POST", Self.replace) { request in
+            let input = try #require(JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any])
+            #expect(input["revision"] as? Int == 7)
+            let id = try #require(input["operation_id"] as? String)
+            hub.on("GET", "/api/v1/assistant/turns/" + id, json: #"{"operation_id":"\#(id)","state":"done","session":{"machine_id":"box","session_id":"thread"}}"#)
+            return Data((String(Self.active.dropLast()) + #","turn_id":"\#(id)"}"#).utf8)
+        }
+        hub.on("POST", Self.resolve, json: Self.active)
+        hub.on("GET", "/api/v1/sessions", json: Self.row)
+        #expect(await presenter.startNew())
+        try await settle(presenter)
+        #expect(presenter.displayState.showsEmbeddedChat && presenter.displayState.draft.isEmpty)
+        #expect(hub.sent("POST", Self.replace).count == 1)
+    }
+
+    @Test func uncertainWriteOnlyPollsOriginalOperationAndRejectsAnotherSession() async throws {
+        let hub = FakeHub(), host = Host(), presenter = ExtensionConversationHostController(actions: .live)
+        let page = try await open(hub, host, presenter, reply: Self.unbound)
+        defer { page.setVisible(false) }
+        presenter.setDraft("Keep")
+        hub.on("POST", Self.send) { request in
+            let input = try #require(JSONSerialization.jsonObject(with: request.body ?? Data()) as? [String: Any])
+            let id = try #require(input["operation_id"] as? String)
+            hub.on("GET", "/api/v1/assistant/turns/" + id, json: #"{"operation_id":"\#(id)","state":"done","session":{"machine_id":"box","session_id":"other"}}"#)
+            throw URLError(.timedOut)
+        }
+        hub.on("POST", Self.resolve, json: Self.active)
+        #expect(await presenter.sendDraft() == false)
+        #expect(await presenter.retry() == false)
+        #expect(presenter.displayState.draft == "Keep" && !presenter.displayState.showsEmbeddedChat)
+        #expect(hub.sent("POST", Self.send).count == 1 && hub.requests.filter { $0.method == "GET" }.count == 2)
+    }
+
+    @Test func refusalsAndRevocation() async throws {
+        for (status, code) in [(403, "denied"), (404, "workspace_unavailable"), (409, "operation_reused"), (503, "start_unavailable"), (503, "")] {
+            let hub = FakeHub(), host = Host(), presenter = ExtensionConversationHostController(actions: .live)
+            let page = try await open(hub, host, presenter, reply: Self.unbound)
+            let visit = try #require(presenter.activeVisit)
+            presenter.setDraft("Private")
+            hub.on("POST", Self.send) { _ in throw APIError(status: status, message: "", fields: code.isEmpty ? [:] : ["code": code]) }
+            #expect(await presenter.sendDraft() == false)
+            if status == 403 || status == 404 {
+                #expect(!visit.isCurrent && visit.draft.isEmpty && page.conversationAccess == nil)
+                #expect(presenter.activeVisit == nil)
+            } else {
+                #expect(visit.draft == "Private" && presenter.binding.statusKey == "unsupported")
+            }
+            #expect(page.pendingConversation == nil && hub.requests.count == 3)
+        }
+    }
+
+    @Test func leavingOrChangingAccountCancelsAQueuedTurn() async throws {
+        for accountChange in [true, false] {
+            let hub = FakeHub(), host = Host(), presenter = ExtensionConversationHostController(actions: .live)
+            let page = try await open(hub, host, presenter, reply: Self.unbound)
+            let visit = try #require(presenter.activeVisit)
+            presenter.setDraft("Private")
+            var cancelled = false
+            hub.onAsync("POST", Self.send) { _ in
+                if accountChange {
+                    host.account += 1
+                    page.mountConversationHost(presenter)
+                } else {
+                    page.setVisible(false)
+                }
+                cancelled = Task.isCancelled
+                throw CancellationError()
+            }
+            #expect(await presenter.sendDraft() == false)
+            #expect(cancelled && !visit.isCurrent && visit.draft.isEmpty && presenter.activeVisit == nil)
+            #expect(page.pendingConversation == nil)
+        }
+    }
+
+    @Test func unavailableAndArchiveNeverAllowWrites() async throws {
+        for archived in [true, false] {
+            let hub = FakeHub(), host = Host(), presenter = ExtensionConversationHostController(actions: .live)
+            hub.on("GET", "/api/v1/sessions", json: Self.row)
+            let reply = archived ? Self.active.replacingOccurrences(of: "active", with: "archived")
+                : #"{"status":"unbound","revision":0,"start_available":false}"#
+            let page = try await open(hub, host, presenter, reply: reply)
+            #expect(presenter.displayState.showsEmbeddedChat == archived)
+            #expect(!presenter.displayState.canOpenFull && !presenter.displayState.canSendDraft)
+            #expect(await presenter.sendDraft() == false)
+            #expect(await presenter.startNew() == false)
+            #expect(hub.sent("POST", Self.send).isEmpty && hub.sent("POST", Self.replace).isEmpty)
+            page.setVisible(false)
+        }
+    }
+
     @Test func invalidNamedManagersNeverFallBackToDefault() {
         let roster = ManagerRoster(managers: [
             .init(id: "main", name: "Main", online: true, isDefault: true),

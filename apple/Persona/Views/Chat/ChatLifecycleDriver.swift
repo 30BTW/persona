@@ -910,7 +910,7 @@ extension ChatView {
     }
 
     var title: String {
-        if backgroundActivity { return String(localized: "Background activity") }
+        if backgroundActivity && !readOnlyTranscript { return String(localized: "Background activity") }
         if style == .dev, let t = host?.title, !t.isEmpty { return t }
         if style == .dev, let s = session, let tab = s.displayTabName(preferTab: preferHerdrTabName) { return tab }
         let t = session?.title ?? ""
