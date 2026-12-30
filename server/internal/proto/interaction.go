@@ -267,11 +267,23 @@ var everyoneMentionTag = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`(?i)<at\b[^>]*\ball\b`)
 })
 
-var everyoneMentionPlain = sync.OnceValue(func() *regexp.Regexp {
-	// Plain-text everyone mentions such as "@all", "@everyone", "@所有人", "@全体成员", "@全員"
-	// (requiring a non-word boundary before '@' so email addresses like foo@all.example.com do not false-positive).
-	return regexp.MustCompile(`(?i)(?:^|[^\p{L}\p{N}_])@(?:(?:all|everyone)(?:$|[^\p{L}\p{N}_.-])|\x{6240}\x{6709}\x{4eba}|\x{5168}\x{4f53}\x{6210}\x{5458}|\x{5168}\x{54e1})`)
+var everyoneMentionPlainCJK = sync.OnceValue(func() *regexp.Regexp {
+	// CJK everyone mentions can appear directly after CJK prose without spaces (e.g. "麻烦@所有人确认").
+	return regexp.MustCompile(`@(?:\x{6240}\x{6709}\x{4eba}|\x{5168}\x{4f53}\x{6210}\x{5458}|\x{5168}\x{54e1})`)
 })
+
+var everyoneMentionPlainASCII = sync.OnceValue(func() *regexp.Regexp {
+	// ASCII @all / @everyone: require a non-ASCII-word prefix so email local-parts (ops@all.example.com)
+	// do not match, allow directly after CJK prose ("请@all确认"), and allow trailing sentence punctuation
+	// such as "@all." while rejecting domain suffixes like "@all.example" or identifiers like "@allan".
+	return regexp.MustCompile(`(?i)(?:^|[^A-Za-z0-9_])@(?:all|everyone)(?:$|[^A-Za-z0-9_.-]|\.(?:$|[^A-Za-z0-9_-]))`)
+})
+
+func textMentionsEveryone(s string) bool {
+	return everyoneMentionTag().MatchString(s) ||
+		everyoneMentionPlainCJK().MatchString(s) ||
+		everyoneMentionPlainASCII().MatchString(s)
+}
 
 // MessagePreviewMentionsEveryone reports whether a preview names everyone: a full mention list, an
 // everyone label in any supported locale, an ellipsis-truncated label (U+2026 or ASCII ...), a raw
@@ -283,8 +295,7 @@ func MessagePreviewMentionsEveryone(p *ApprovalMessagePreview) bool {
 	if len(p.Mentions) >= messagePreviewMentionCap {
 		return true
 	}
-	if everyoneMentionTag().MatchString(p.Body) || everyoneMentionTag().MatchString(p.Subject) ||
-		everyoneMentionPlain().MatchString(p.Body) || everyoneMentionPlain().MatchString(p.Subject) {
+	if textMentionsEveryone(p.Body) || textMentionsEveryone(p.Subject) {
 		return true
 	}
 	for _, label := range p.Mentions {
