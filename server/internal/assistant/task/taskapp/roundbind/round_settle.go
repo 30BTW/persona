@@ -204,12 +204,14 @@ func (p RoundProofs) preferInterruption(cur proto.Session, curEnd string, peer p
 	}
 	curCovered := p.coveredInterruption(cur, curEnd)
 	peerCovered := p.coveredInterruption(peer, peerEnd)
-	abortedEnd := p.Aborted(peer) && p.proofs[[2]string{peer.MachineID, peer.SessionID}].end == peerEnd
-	if !curCovered && peerCovered {
+	// An event cannot prove a new end for a stopped peer. Its proof may
+	// predate the transcript read even when both ends are uncovered.
+	stopped := p.Aborted(peer)
+	if !peerCovered && stopped && p.proofs[[2]string{peer.MachineID, peer.SessionID}].end != peerEnd {
 		return false
 	}
-	if curCovered && !peerCovered {
-		return !p.Aborted(peer) || abortedEnd
+	if curCovered != peerCovered {
+		return curCovered
 	}
 	if event[1] != "" {
 		return peer.MachineID == event[0] && proto.SessionNamesID(peer, event[1])
@@ -217,7 +219,7 @@ func (p RoundProofs) preferInterruption(cur proto.Session, curEnd string, peer p
 	if peerCovered {
 		return p.receiptMatches(peer, peerEnd)
 	}
-	return abortedEnd
+	return stopped
 }
 
 // EarlierTurnYields has a representative whose last turn closed an earlier round yield to a session that was

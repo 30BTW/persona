@@ -1,6 +1,7 @@
 package roundbind
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -397,7 +398,10 @@ func TestRoundInterruptionSelectionProperty(t *testing.T) {
 		now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 		idle := liveRow("first", false, now)
 		idle.Status = proto.StatusIdle
-		peer := historyRow("second", false, now.Add(time.Duration(rapid.IntRange(-7200, 7200).Draw(rt, "seconds"))*time.Second))
+		// Keep timestamps distinct when neither a receipt nor an event breaks
+		// a tie: SelectRankedSession explicitly takes the first row on exact ties.
+		skew := time.Duration(rapid.IntRange(-7200, 7200).Draw(rt, "seconds")) * time.Second
+		peer := historyRow("second", false, now.Add(skew+time.Nanosecond))
 		if rapid.Bool().Draw(rt, "remote") {
 			peer.MachineID = "other"
 		}
@@ -406,34 +410,102 @@ func TestRoundInterruptionSelectionProperty(t *testing.T) {
 			peer.Status, peer.State = proto.StatusIdle, proto.StateIdle
 		}
 		rows := []proto.Session{idle, peer}
-		if rapid.Bool().Draw(rt, "reverse") {
-			rows[0], rows[1] = rows[1], rows[0]
+		if rapid.Bool().Draw(rt, "third") {
+			third := liveRow("third", false, now.Add(time.Minute))
+			third.Status = proto.StatusIdle
+			rows = append(rows, third)
 		}
-		p := NewRoundProofs(rows, func(c proto.Session, end string) (bool, RoundStart) {
-			return false, RoundStart{end: end, base: "before", known: true}
-		}, func(c proto.Session) (bool, bool, string) {
-			return false, true, c.SessionID
-		})
-		var event [2]string
-		want := peer
-		if rapid.Bool().Draw(rt, "heardFirst") {
-			want = idle
-			event = TurnEvent(idle.MachineID, idle.SessionID, "")
-		} else if !stopped {
-			event = TurnEvent(peer.MachineID, peer.SessionID, "")
+
+		// Start from a receipt snapshot. Only sessions that advanced since then
+		// have new work. A stopped session must also prove its new end.
+		recorded := rapid.Bool().Draw(rt, "recorded")
+		receipt := rows[rapid.IntRange(0, len(rows)-1).Draw(rt, "receipt")]
+		var covered [][3]string
+		ends := map[string]string{}
+		pending, unchanged := map[string]proto.Session{}, map[string]proto.Session{}
+		for _, c := range rows {
+			id := c.SessionID
+			if id != receipt.SessionID {
+				covered = append(covered, [3]string{c.MachineID, id, id})
+			}
+			ends[id] = id
+			if !recorded || rapid.Bool().Draw(rt, "advanced "+id) {
+				ends[id] += "-new"
+				pending[id] = c
+			} else {
+				unchanged[id] = c
+			}
+		}
+		_, peerAdvanced := pending[peer.SessionID]
+		stale := stopped && peerAdvanced && rapid.Bool().Draw(rt, "stale")
+		if stale {
+			delete(pending, peer.SessionID)
+		}
+		eligible := pending
+		var sweep proto.Session
+		if len(pending) == 0 {
+			eligible = unchanged
+			sweep = unchanged[receipt.SessionID]
+		} else if stopped {
+			sweep = pending[peer.SessionID]
 		}
 		items := func(c proto.Session) ([]proto.Item, bool) {
-			return []proto.Item{{ID: c.SessionID, Kind: proto.KindNotice, Text: transcript.InterruptedNotice, TS: c.UpdatedAt}}, true
+			return []proto.Item{{ID: ends[c.SessionID], Kind: proto.KindNotice, Text: transcript.InterruptedNotice, TS: c.UpdatedAt}}, true
 		}
-		agents := p.SettledRows(rows)
-		last, _ := SelectRankedSession(agents, p.Rank)
-		its, _ := items(last)
-		got, transcriptItems, read, held := SelectRoundTurn(agents, &p, last, its, true, false, event,
-			map[[2]string]bool{{peer.MachineID, peer.SessionID}: stopped},
-			func(string) (uint64, time.Time) { return 1, now }, func(proto.Session, time.Time, uint64, bool, string) {}, items,
-			func(_ proto.Session, items []proto.Item) string { return RoundEnd(items) })
-		if held || !read || got.SessionID != want.SessionID || got.MachineID != want.MachineID || RoundEnd(transcriptItems) != want.SessionID {
-			rt.Fatalf("selected %s/%s with end %q, want %s/%s", got.MachineID, got.SessionID, RoundEnd(transcriptItems), want.MachineID, want.SessionID)
+
+		selectTurn := func(order []proto.Session, event [2]string) proto.Session {
+			p := NewRoundProofs(order, func(c proto.Session, end string) (bool, RoundStart) {
+				return false, RoundStart{end: end, base: "before", known: true}
+			}, func(c proto.Session) (bool, bool, string) {
+				if stale && c.SessionID == peer.SessionID {
+					return false, true, c.SessionID
+				}
+				return false, true, ends[c.SessionID]
+			}).WithInterruptedReceipt(recorded, receipt.MachineID, receipt.SessionID, receipt.SessionID, covered)
+			agents := p.SettledRows(order)
+			last, _ := SelectRankedSession(agents, p.Rank)
+			its, _ := items(last)
+			got, selected, read, held := SelectRoundTurn(agents, &p, last, its, true, false, event,
+				map[[2]string]bool{{peer.MachineID, peer.SessionID}: stopped},
+				func(string) (uint64, time.Time) { return 1, now }, func(proto.Session, time.Time, uint64, bool, string) {}, items,
+				func(_ proto.Session, items []proto.Item) string { return RoundEnd(items) })
+			id := got.SessionID
+			if _, ok := eligible[id]; !ok || held || !read || RoundEnd(selected) != ends[id] {
+				rt.Fatalf("event %v selected %s end %q (held=%v read=%v), ends %v", event, id, RoundEnd(selected), held, read, ends)
+			}
+			return got
+		}
+
+		// Replay each event and a sweep against the same snapshot in both orders.
+		reversed := slices.Clone(rows)
+		slices.Reverse(reversed)
+		for _, source := range append(rows, proto.Session{}) {
+			event := TurnEvent(source.MachineID, source.SessionID, "")
+			want := sweep
+			if event[1] != "" {
+				want = eligible[source.SessionID]
+			}
+			orders := [][]proto.Session{rows, reversed}
+			// A decisive event or receipt must also win with identical clocks.
+			if want.SessionID != "" || len(eligible) == 1 {
+				tied := slices.Clone(rows)
+				for i := range tied {
+					tied[i].UpdatedAt = now
+				}
+				orders = append(orders, slices.Clone(tied))
+				slices.Reverse(tied)
+				orders = append(orders, tied)
+			}
+			for _, order := range orders {
+				got := selectTurn(order, event)
+				// Without an explicit tie-break, both orders must still agree.
+				if want.SessionID == "" {
+					want = eligible[got.SessionID]
+				}
+				if got.SessionID != want.SessionID || got.MachineID != want.MachineID {
+					rt.Fatalf("event %v selected %s/%s, want %s/%s", event, got.MachineID, got.SessionID, want.MachineID, want.SessionID)
+				}
+			}
 		}
 	})
 }
@@ -610,6 +682,7 @@ func TestPreferInterruptionStoppedProofAndTies(t *testing.T) {
 		{"sweep rejects changed end", covered, "a3", sweep, false},
 		{"both uncovered follow current event", p, "a2", curEvent, false},
 		{"both uncovered follow peer event", p, "a2", peerEvent, true},
+		{"both uncovered reject stale stopped event", p, "a3", peerEvent, false},
 		{"both uncovered sweep prefers proven peer", p, "a2", sweep, true},
 		{"both covered follow current event", covered, "a1", curEvent, false},
 		{"both covered follow peer event", covered, "a1", peerEvent, true},
