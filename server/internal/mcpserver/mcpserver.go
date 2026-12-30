@@ -550,6 +550,7 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		}
 		appendFoldParams(&res, p.Name, p.Arguments, foldSchema)
 		appendCurrentSchema(ctx, p.Name, &res)
+		// Apply the resolved tool's page policy after upstream error recovery.
 		guardToolResult(p.Name, &res, p.Arguments)
 		return toolResult(res), nil
 	}

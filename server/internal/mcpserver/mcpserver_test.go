@@ -13,10 +13,119 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/toolschema"
 )
 
 func listRequest() request {
 	return request{JSONRPC: "2.0", ID: json.RawMessage(`2`), Method: "tools/list"}
+}
+
+func TestToolsCallWholeJSONPage(t *testing.T) {
+	t.Setenv("PERSONA_ASSISTANT", "1")
+	t.Setenv("PERSONA_MCP_PLAIN", "")
+	t.Setenv("PERSONA_MCP_MAX_RESULT_BYTES", "768")
+	const tool = "phone_health_samples"
+	const note = "This page comes from a saved snapshot."
+	const small = `{ "rows": [ { "id": "first" }, { "id": "last" } ], "next": "next-page" }`
+	const compact = `{"rows":[{"id":"first"},{"id":"last"}],"next":"next-page"}`
+	padding := strings.Repeat(" ", 800)
+	large := `{"rows":[{"id":"first"},{"id":"` + strings.Repeat("x", 900) + `"}],"next":"next-page"}`
+	tools := append(foldMainLikeTools(), foldNodeTool{
+		Name:         tool,
+		Description:  "Read one page of records.",
+		InputSchema:  json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer"}}}`),
+		DeferLoading: true,
+	})
+	list := foldReplyBody(t, "page-revision", true, tools)
+	for _, tc := range []struct {
+		name, input, want string
+		folded, upstream  bool
+		errorKind         string
+	}{
+		{"unchanged", small, small, false, false, ""},
+		{"compacted", padding + small, compact, true, false, ""},
+		{"oversized", padding + large, "", false, false, ""},
+		{"folded oversized", padding + large, "", true, false, ""},
+		{"upstream error", "Source unavailable", "Source unavailable", false, true, "unavailable"},
+		{"folded upstream error", "Source unavailable", "Source unavailable", true, true, "unavailable"},
+		{"folded argument error", "Invalid limit", "Invalid limit\nparams: limit", true, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reply := proto.TextResult(note, tc.upstream)
+			if tc.errorKind != "" {
+				reply = proto.ErrorResult(tc.errorKind, note, 0)
+			}
+			reply.Content = append(reply.Content, proto.Content{Type: "text", Text: tc.input})
+			body, err := json.Marshal(reply)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := installFoldRecorder(t, list, body)
+			args := map[string]any{"limit": 8}
+			req := foldCallRequest(t, tool, args)
+			if tc.folded {
+				req = foldCallRequest(t, foldCallTool, map[string]any{"name": tool, "arguments": args})
+			}
+			result, rpcErr := handle(t.Context(), "test", req)
+			if rpcErr != nil {
+				t.Fatal(rpcErr)
+			}
+			if calls := rec.callRequests(); len(calls) != 1 || calls[0]["name"] != tool {
+				t.Fatalf("unexpected calls: %v", calls)
+			}
+			envelope := result.(map[string]any)
+			blocks := envelope["content"].([]map[string]any)
+			if len(blocks) != 2 || blocks[0]["text"] != note || blocks[1]["type"] != "text" {
+				t.Fatal("expected the original note followed by one text block")
+			}
+			got := blocks[1]["text"].(string)
+			if tc.want != "" {
+				if envelope["isError"] != tc.upstream || got != tc.want {
+					t.Fatalf("unexpected result: isError=%v text=%.240q", envelope["isError"], got)
+				}
+				return
+			}
+			sizes := fmt.Sprintf("original %d bytes, compacted %d bytes, maximum 768 bytes", len(note)+len(tc.input), len(note)+len(large))
+			if envelope["isError"] != true || !strings.Contains(got, sizes) || !strings.Contains(got, "smaller limit") ||
+				strings.ContainsAny(got, "{}") || strings.Contains(got, "next-page") || strings.Contains(got, "params:") {
+				t.Fatalf("expected a retryable page error, got %.240q", got)
+			}
+		})
+	}
+}
+
+func TestWholeJSONPageRefreshesOutdatedSchema(t *testing.T) {
+	const tool = "repositories_list"
+	old := json.RawMessage(`{"type":"object"}`)
+	fresh := json.RawMessage(`{"type":"object","properties":{"limit":{"type":"integer"}}}`)
+	list := foldReplyBody(t, "current", false, []proto.Tool{{Name: tool, InputSchema: fresh}})
+	body, err := json.Marshal(proto.ErrorResult(toolschema.Outdated, "Refresh the declaration.", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := installFoldRecorder(t, list, body)
+	staged := schemaViews{}
+	ctx := context.WithValue(t.Context(), stagedSchemasKey{}, staged)
+	req := foldCallRequest(t, tool, map[string]any{})
+	req.seen = schemaViews{tool: {hash: toolschema.Fingerprint(old)}}
+	result, rpcErr := handle(ctx, "test", req)
+	if rpcErr != nil {
+		t.Fatal(rpcErr)
+	}
+	envelope := result.(map[string]any)
+	blocks := envelope["content"].([]map[string]any)
+	if envelope["isError"] != true || len(blocks) != 2 || blocks[0]["text"] != "Refresh the declaration." {
+		t.Fatalf("missing schema recovery response: %v", envelope)
+	}
+	raw, ok := strings.CutPrefix(blocks[1]["text"].(string), "Current inputSchema for "+tool+": ")
+	want := toolschema.Fingerprint(fresh)
+	if !ok || want == "" || toolschema.Fingerprint(json.RawMessage(raw)) != want || staged[tool].hash != want {
+		t.Fatalf("fresh schema and staged fingerprint disagree: %q, %v", raw, staged)
+	}
+	if calls := rec.callRequests(); len(calls) != 1 || calls[0]["client_schema_hash"] != toolschema.Fingerprint(old) {
+		t.Fatalf("expected one call using the original fingerprint: %v", calls)
+	}
 }
 
 // fakeNode answers the n-th dial (from 1) with dial(n).

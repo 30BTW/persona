@@ -24,6 +24,25 @@ const (
 // duplicating the whole permitted catalog under the old namespace.
 const FoldAliasEnv = "PERSONA_MCP_ALIAS"
 
+// These read tools return a JSON page whose continuation belongs to the entire
+// page. Keep the declarations local so direct calls also work before tools/list
+// and with older nodes that only advertise an input schema.
+var mcpJSONPageTools = map[string]bool{
+	"health_devices_query":   true,
+	"health_tell_list":       true,
+	"health_workout_receipt": true,
+	"owner_messages":         true,
+	"phone_health_samples":   true,
+	"phone_photos_recent":    true,
+	"repositories_list":      true,
+	"task_list":              true,
+}
+
+// MCPRequiresWholeJSONPage reports whether a resolved tool name opts out of text splicing.
+func MCPRequiresWholeJSONPage(name string) bool {
+	return mcpJSONPageTools[name]
+}
+
 // EnvironmentMap mirrors only the process-owned values supplied by the caller.
 // Canonical presence wins over a legacy alias, even for an empty value.
 func EnvironmentMap(input map[string]string) map[string]string {

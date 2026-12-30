@@ -1,11 +1,14 @@
 package mcpserver
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 	"github.com/nwverse/persona/server/internal/toolfold"
@@ -91,6 +94,12 @@ func guardToolResultWithLimit(toolName string, res *proto.ToolResult, maxBytes i
 	if res == nil || maxBytes <= 0 || skipResultGuard(toolName) {
 		return
 	}
+	if compat.MCPRequiresWholeJSONPage(toolName) {
+		if !res.IsError {
+			guardJSONPage(res, maxBytes)
+		}
+		return
+	}
 	label := toolName
 	if label == "" {
 		label = "mcp tool"
@@ -124,4 +133,71 @@ func guardToolResultWithLimit(toolName string, res *proto.ToolResult, maxBytes i
 			res.Content[i].Text = textfmt.ShapeHeadTail(text, maxBytes, label)
 		}
 	}
+}
+
+// The wire encoder treats an omitted content type as text.
+func pageText(block proto.Content) string {
+	if block.Type != "" && block.Type != "text" {
+		return ""
+	}
+	return block.Text
+}
+
+// guardJSONPage budgets all text together, including any leading source note.
+// Never return a subset of the records with the original continuation.
+func guardJSONPage(res *proto.ToolResult, maxBytes int) {
+	original, first, last := 0, -1, -1
+	for i, block := range res.Content {
+		text := pageText(block)
+		if text == "" {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		last = i
+		original += len(text)
+	}
+	if original <= maxBytes {
+		return
+	}
+
+	compacted := original
+	var note string
+	var compact bytes.Buffer
+	for i, block := range res.Content {
+		text := pageText(block)
+		if text == "" {
+			continue
+		}
+		compact.Reset()
+		if err := json.Compact(&compact, []byte(text)); err != nil {
+			// Count an oversized prefix even though it cannot be returned.
+			// Only plain notes may survive, never possible JSON fragments.
+			if i == first && i != last && (len(text) >= maxBytes || !strings.ContainsAny(text, `{}[]"`)) {
+				note = text
+				continue
+			}
+			rejectJSONPage(res, "", maxBytes, fmt.Sprintf("Invalid JSON page (%d bytes, maximum %d bytes).", original, maxBytes))
+			return
+		}
+		compacted -= len(text) - compact.Len()
+		if compact.Len() < len(text) && compact.Len() <= maxBytes {
+			res.Content[i].Text = compact.String()
+		}
+	}
+	if compacted > maxBytes {
+		rejectJSONPage(res, note, maxBytes, fmt.Sprintf("JSON page too large (original %d bytes, compacted %d bytes, maximum %d bytes).",
+			original, compacted, maxBytes))
+	}
+}
+
+func rejectJSONPage(res *proto.ToolResult, note string, maxBytes int, reason string) {
+	message := reason + " Retry with a smaller limit or a narrower window."
+	res.IsError = true
+	res.Content = nil
+	if note != "" && len(note)+len(message) <= maxBytes {
+		res.Content = append(res.Content, proto.Content{Type: "text", Text: note})
+	}
+	res.Content = append(res.Content, proto.Content{Type: "text", Text: textfmt.CutBytes(message, maxBytes)})
 }
