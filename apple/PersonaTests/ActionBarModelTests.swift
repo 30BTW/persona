@@ -32,9 +32,9 @@ struct ActionBarModelTests {
         }
     }
 
-    private func todo(_ id: String, at minutesAgo: Double, running: Bool = false, done: Bool = false) -> TodoItem {
+    private func todo(_ id: String, at minutesAgo: Double, origin: String = "main", running: Bool = false, done: Bool = false) -> TodoItem {
         func iso(_ m: Double) -> String { (now - m * 60).formatted(.iso8601) }
-        var t: [String: Any] = ["id": id, "title": "task \(id)", "origin": "main", "created_at": iso(minutesAgo), "updated_at": iso(minutesAgo)]
+        var t: [String: Any] = ["id": id, "title": "task \(id)", "origin": origin, "created_at": iso(minutesAgo), "updated_at": iso(minutesAgo)]
         if running { t["agents"] = [["machine_id": "mac", "session_id": "s-" + id, "linked_at": iso(minutesAgo)]] }
         if done { t["done_at"] = iso(1) }
         return try! JSON.decoder.decode(TodoItem.self, from: JSONSerialization.data(withJSONObject: t))
@@ -254,7 +254,7 @@ struct ActionBarModelTests {
         var sources: [String: Source] = [:]
         for name in ["m0", "m1", "g1-m1"] {
             let source = Source()
-            source.todos = (0..<3).map { todo("\(name)-t\($0)", at: Double($0)) }
+            source.todos = (0..<3).map { todo("\(name)-t\($0)", at: Double($0), origin: "chat") }
             sources[name] = source
         }
         let models = ActionBarModels(currentGroup: { "" }, make: { [self] conversation, key in
@@ -274,7 +274,7 @@ struct ActionBarModelTests {
             models.moved(from: models.scope("chat", key: from), to: "chat", key: to)
             try await settle(next)
             let revision = next.revision
-            sources[name]!.todos[0] = todo("\(name)-t0", at: 0, done: true)
+            sources[name]!.todos[0] = todo("\(name)-t0", at: 0, origin: "chat", done: true)
             try await settle(next)
             #expect(next.revision == revision + 1, "the change on \(name) redraws the bar")
             #expect(next.content == AssistantActionBar.work(inputs("chat", sources[name]!)))
@@ -282,12 +282,12 @@ struct ActionBarModelTests {
         // The same scope again is no switch: nothing is handed over.
         let shown = models.model("chat", key: inG1)
         models.moved(from: models.scope("chat", key: inG1), to: "chat", key: inG1)
-        sources["g1-m1"]!.todos[1] = todo("g1-m1-t1", at: 1, done: true)
+        sources["g1-m1"]!.todos[1] = todo("g1-m1-t1", at: 1, origin: "chat", done: true)
         try await settle(shown)
         #expect(shown.content == AssistantActionBar.work(inputs("chat", sources["g1-m1"]!)), "still counted shown once")
         // The first computer's model counts the bar no longer: its change waits for its next draw.
         let revision = first.revision, worked = first.worked
-        sources["m0"]!.todos[1] = todo("m0-t1", at: 1, done: true)
+        sources["m0"]!.todos[1] = todo("m0-t1", at: 1, origin: "chat", done: true)
         try await settle(first)
         #expect(first.revision == revision && first.worked == worked, "the scope left works nothing out")
     }
@@ -430,6 +430,31 @@ struct ActionBarModelTests {
         try await Task.sleep(for: .milliseconds(180))
         #expect(model.content?.pipeline.items.isEmpty == true, "completed pipeline leaves after linger expires")
         #expect(model.revision > revWhileLingering)
+    }
+
+    @Test func disappearedStopsActivePipelineFlashTimer() async throws {
+        let source = Source()
+        source.todos = [
+            try pipelineTodo(id: "p1", state: "running", effectiveState: "running", current: 0, attentionState: "auto_processing")
+        ]
+        let model = ActionBarModel { [self] in
+            var i = inputs("main", source)
+            i.rolesEnabled = true
+            return i
+        }
+        model.pipelineFlashDuration = .seconds(5)
+        model.appeared()
+        _ = model.current()
+        try await settle(model)
+
+        source.todos = [
+            try pipelineTodo(id: "p1", state: "running", effectiveState: "running", current: 1, attentionState: "auto_processing")
+        ]
+        try await settle(model)
+        #expect(model.pipelineHandoffFlash != nil)
+
+        model.disappeared()
+        #expect(model.pipelineHandoffFlash == nil)
     }
 
     @Test func handoffWrapUpHasItemsMatchesItems() throws {

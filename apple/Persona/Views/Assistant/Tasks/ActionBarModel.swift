@@ -71,6 +71,123 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     }
 }
 
+/// Owns ephemeral role-pipeline dock feedback state (stage-handoff flash and completion-linger expiry) outside the
+/// `withObservationTracking` feed class (`ActionBarModel`), keeping the feed free of self-managed waits (`HoldSourceTests`).
+@MainActor final class ActionBarPipelineTracker {
+    private var lingerDeadlines: [String: Date] = [:]
+    private var seenActive: Set<String> = []
+    private var prevStages: [String: (index: Int, kind: RolePipelineStageKind)] = [:]
+    private var activeFlashText: String?
+    private var flashTask: Task<Void, Never>?
+    private var lingerTask: Task<Void, Never>?
+    var lingerDuration: TimeInterval = 3
+    var flashDuration: Duration = .milliseconds(1500)
+
+    var hasPendingLingers: Bool { !lingerDeadlines.isEmpty }
+
+    /// Reconciles active/completed pipeline transitions against `result`, merging any still-lingering completed pipelines.
+    /// Returns a newly triggered stage-handoff flash string when `scheduleTimers` is false so callers running inside view
+    /// `body` can defer observed writes and timer scheduling off the draw pass.
+    @discardableResult
+    func reconcile(
+        on result: inout ActionTrayContent,
+        scheduleTimers: Bool,
+        onFlash: @escaping @MainActor (String?) -> Void,
+        onLingerExpire: @escaping @MainActor (Set<String>) -> Void
+    ) -> String? {
+        let now = Date()
+        let snapshot = result.pipeline
+        var flashText: String?
+        for stage in snapshot.stageSnapshots {
+            seenActive.insert(stage.id)
+            if let prev = prevStages[stage.id], prev.index != stage.current {
+                flashText = String(localized: "\(prev.kind.displayName) → \(stage.kind.displayName)")
+            }
+            prevStages[stage.id] = (stage.current, stage.kind)
+        }
+        if !lingerDeadlines.isEmpty {
+            lingerDeadlines = lingerDeadlines.filter { $0.value > now }
+        }
+        if !snapshot.completedCandidates.isEmpty {
+            var existingIDs = Set(result.pipeline.items.map(\.id))
+            var addedLingering = false
+            for candidate in snapshot.completedCandidates {
+                if seenActive.contains(candidate.id), lingerDeadlines[candidate.id] == nil {
+                    seenActive.remove(candidate.id)
+                    lingerDeadlines[candidate.id] = now.addingTimeInterval(lingerDuration)
+                }
+                if lingerDeadlines[candidate.id] != nil, !existingIDs.contains(candidate.id) {
+                    result.pipeline.items.append(candidate)
+                    existingIDs.insert(candidate.id)
+                    addedLingering = true
+                }
+            }
+            if addedLingering {
+                result.pipeline.items.sort { lhs, rhs in
+                    let lr = RolePipelineDockLogic.urgencyRank(todo: lhs.todo, stopped: lhs.stopped, canWait: lhs.canWait)
+                    let rr = RolePipelineDockLogic.urgencyRank(todo: rhs.todo, stopped: rhs.stopped, canWait: rhs.canWait)
+                    if lr != rr { return lr < rr }
+                    if lhs.summary.updatedAt != rhs.summary.updatedAt {
+                        return lhs.summary.updatedAt > rhs.summary.updatedAt
+                    }
+                    return lhs.id < rhs.id
+                }
+            }
+        }
+        if scheduleTimers {
+            if let flashText { triggerFlash(flashText, onFlash: onFlash) }
+            scheduleLingerCleanupIfNeeded(onLingerExpire: onLingerExpire)
+        }
+        return flashText
+    }
+
+    func triggerFlash(_ text: String, onFlash: @escaping @MainActor (String?) -> Void) {
+        activeFlashText = text
+        onFlash(text)
+        flashTask?.cancel()
+        let duration = flashDuration
+        flashTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: duration) } catch { return }
+            guard let self, !Task.isCancelled, self.activeFlashText == text else { return }
+            self.activeFlashText = nil
+            onFlash(nil)
+        }
+    }
+
+    func scheduleLingerCleanupIfNeeded(onLingerExpire: @escaping @MainActor (Set<String>) -> Void) {
+        lingerTask?.cancel()
+        lingerTask = nil
+        guard let earliest = lingerDeadlines.values.min() else { return }
+        lingerTask = Task { @MainActor [weak self] in
+            let remaining = earliest.timeIntervalSinceNow
+            if remaining > 0 {
+                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+            }
+            guard let self, !Task.isCancelled else { return }
+            let now = Date()
+            let expired = Set(self.lingerDeadlines.filter { $0.value <= now }.keys)
+            guard !expired.isEmpty else {
+                self.scheduleLingerCleanupIfNeeded(onLingerExpire: onLingerExpire)
+                return
+            }
+            self.lingerDeadlines = self.lingerDeadlines.filter { $0.value > now }
+            onLingerExpire(expired)
+            self.scheduleLingerCleanupIfNeeded(onLingerExpire: onLingerExpire)
+        }
+    }
+
+    func stopTimers(onFlash: @MainActor (String?) -> Void) {
+        flashTask?.cancel()
+        flashTask = nil
+        if activeFlashText != nil {
+            activeFlashText = nil
+            onFlash(nil)
+        }
+        lingerTask?.cancel()
+        lingerTask = nil
+    }
+}
+
 /// The action bar's lists and counts for one conversation, worked out off the main thread (#40471). Its `body` used to
 /// sort every to-do and split them on each draw, for the data changing and for the bar's own state alike.
 ///
@@ -124,14 +241,16 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
     @ObservationIgnored private var cachedOpenVerificationStamp: Int?
     @ObservationIgnored private var cachedOpenVerificationBatch: AcceptAllVerifications.Request?
     @ObservationIgnored private var cachedOpenVerificationAPIConnected = false
-    /// Pipeline transition tracking owned by the model so `AssistantActionBar.body` never scans todos or writes `@State`.
-    @ObservationIgnored private var pipelineLingerDeadlines: [String: Date] = [:]
-    @ObservationIgnored private var pipelineSeenActive: Set<String> = []
-    @ObservationIgnored private var pipelinePrevStages: [String: (index: Int, kind: RolePipelineStageKind)] = [:]
-    @ObservationIgnored private var pipelineFlashTask: Task<Void, Never>?
-    @ObservationIgnored private var pipelineLingerTask: Task<Void, Never>?
-    @ObservationIgnored var pipelineLingerDuration: TimeInterval = 3
-    @ObservationIgnored var pipelineFlashDuration: Duration = .milliseconds(1500)
+    /// Pipeline transition tracking owned by a dedicated collaborator outside this observation feed (`HoldSourceTests`).
+    @ObservationIgnored private let pipelineTracker = ActionBarPipelineTracker()
+    var pipelineLingerDuration: TimeInterval {
+        get { pipelineTracker.lingerDuration }
+        set { pipelineTracker.lingerDuration = newValue }
+    }
+    var pipelineFlashDuration: Duration {
+        get { pipelineTracker.flashDuration }
+        set { pipelineTracker.flashDuration = newValue }
+    }
     #if DEBUG
     /// Each result taken, with the inputs it was worked out from (tests).
     @ObservationIgnored var taken: ((ActionBarInputs, ActionTrayContent) -> Void)?
@@ -216,7 +335,7 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
             #if DEBUG
             openWorked += 1
             #endif
-            if pendingFlash != nil || !pipelineLingerDeadlines.isEmpty {
+            if pendingFlash != nil || pipelineTracker.hasPendingLingers {
                 Task { @MainActor [weak self] in
                     guard let self else { return }
                     if let pendingFlash { self.triggerPipelineFlash(pendingFlash) }
@@ -257,7 +376,13 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
         if changedWhileAway { revision &+= 1 } else { tick() }
     }
 
-    func disappeared() { shown = max(0, shown - 1) }
+    func disappeared() {
+        let wasShown = shown
+        shown = max(0, shown - 1)
+        if wasShown > 0, shown == 0 {
+            pipelineTracker.stopTimers { [weak self] in self?.pipelineHandoffFlash = $0 }
+        }
+    }
 
     /// The minute's tick: states that turn with the clock (a review overdue at the hour).
     func tick() {
@@ -340,91 +465,35 @@ nonisolated struct ActionBarInputs: Equatable, Sendable {
         on result: inout ActionTrayContent,
         scheduleTimers: Bool
     ) -> String? {
-        let now = Date()
-        let snapshot = result.pipeline
-        var flashText: String?
-        for stage in snapshot.stageSnapshots {
-            pipelineSeenActive.insert(stage.id)
-            if let prev = pipelinePrevStages[stage.id], prev.index != stage.current {
-                flashText = String(localized: "\(prev.kind.displayName) → \(stage.kind.displayName)")
-            }
-            pipelinePrevStages[stage.id] = (stage.current, stage.kind)
-        }
-        if !pipelineLingerDeadlines.isEmpty {
-            pipelineLingerDeadlines = pipelineLingerDeadlines.filter { $0.value > now }
-        }
-        if !snapshot.completedCandidates.isEmpty {
-            var existingIDs = Set(result.pipeline.items.map(\.id))
-            var addedLingering = false
-            for candidate in snapshot.completedCandidates {
-                if pipelineSeenActive.contains(candidate.id), pipelineLingerDeadlines[candidate.id] == nil {
-                    pipelineSeenActive.remove(candidate.id)
-                    pipelineLingerDeadlines[candidate.id] = now.addingTimeInterval(pipelineLingerDuration)
-                }
-                if pipelineLingerDeadlines[candidate.id] != nil, !existingIDs.contains(candidate.id) {
-                    result.pipeline.items.append(candidate)
-                    existingIDs.insert(candidate.id)
-                    addedLingering = true
-                }
-            }
-            if addedLingering {
-                result.pipeline.items.sort { lhs, rhs in
-                    let lr = RolePipelineDockLogic.urgencyRank(todo: lhs.todo, stopped: lhs.stopped, canWait: lhs.canWait)
-                    let rr = RolePipelineDockLogic.urgencyRank(todo: rhs.todo, stopped: rhs.stopped, canWait: rhs.canWait)
-                    if lr != rr { return lr < rr }
-                    if lhs.summary.updatedAt != rhs.summary.updatedAt {
-                        return lhs.summary.updatedAt > rhs.summary.updatedAt
-                    }
-                    return lhs.id < rhs.id
-                }
-            }
-        }
-        if scheduleTimers {
-            if let flashText { triggerPipelineFlash(flashText) }
-            schedulePipelineLingerCleanupIfNeeded()
-        }
-        return flashText
+        pipelineTracker.reconcile(
+            on: &result,
+            scheduleTimers: scheduleTimers,
+            onFlash: { [weak self] in self?.pipelineHandoffFlash = $0 },
+            onLingerExpire: { [weak self] in self?.removeExpiredLingerPipelines($0) }
+        )
     }
 
     private func triggerPipelineFlash(_ text: String) {
-        pipelineHandoffFlash = text
-        pipelineFlashTask?.cancel()
-        let duration = pipelineFlashDuration
-        pipelineFlashTask = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: duration) } catch { return }
-            guard let self, !Task.isCancelled, self.pipelineHandoffFlash == text else { return }
-            self.pipelineHandoffFlash = nil
+        pipelineTracker.triggerFlash(text) { [weak self] in
+            self?.pipelineHandoffFlash = $0
         }
     }
 
     private func schedulePipelineLingerCleanupIfNeeded() {
-        pipelineLingerTask?.cancel()
-        pipelineLingerTask = nil
-        guard let earliest = pipelineLingerDeadlines.values.min() else { return }
-        pipelineLingerTask = Task { @MainActor [weak self] in
-            let remaining = earliest.timeIntervalSinceNow
-            if remaining > 0 {
-                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
-            }
-            guard let self, !Task.isCancelled else { return }
-            let now = Date()
-            let expired = Set(self.pipelineLingerDeadlines.filter { $0.value <= now }.keys)
-            guard !expired.isEmpty else {
-                self.schedulePipelineLingerCleanupIfNeeded()
-                return
-            }
-            self.pipelineLingerDeadlines = self.pipelineLingerDeadlines.filter { $0.value > now }
-            if var current = self.content {
-                let before = current.pipeline.items.count
-                current.pipeline.items.removeAll { item in
-                    expired.contains(item.id) && RolePipelineDockLogic.effectiveState(item.summary) == .completed
-                }
-                if current.pipeline.items.count != before {
-                    self.content = current
-                    self.revision &+= 1
-                }
-            }
-            self.schedulePipelineLingerCleanupIfNeeded()
+        pipelineTracker.scheduleLingerCleanupIfNeeded { [weak self] in
+            self?.removeExpiredLingerPipelines($0)
+        }
+    }
+
+    private func removeExpiredLingerPipelines(_ expired: Set<String>) {
+        guard var current = content else { return }
+        let before = current.pipeline.items.count
+        current.pipeline.items.removeAll { item in
+            expired.contains(item.id) && RolePipelineDockLogic.effectiveState(item.summary) == .completed
+        }
+        if current.pipeline.items.count != before {
+            content = current
+            revision &+= 1
         }
     }
 
