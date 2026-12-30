@@ -1476,9 +1476,13 @@ permissions and questions go to its supervising conversation (the main conversat
   (parked), the entry saying it came back; the supervisor is reminded each `askHoldFor`, at most `askRemindMax` (3)
   times, the card stays on the apps marked `delegating`, and only `ask_escalate` hands it to the user. A reminder
   records its work event and wakes the supervisor only. It constructs no owner notice, regardless of push grading
-  or attention settings. The exception is a question routed outside the ladder through `handNonOwnerCard` (an
-  Agent-supervised task, or a task waiting for the user with no assigned supervisor): its hold ends as "What goes up"
-  describes, answerable in the owner's app without a push.
+  or attention settings. Two exceptions apply: a manager rule work card that only the user can unblock (`agents_work`
+  with `WorkState{On: WaitUser, By: "rule"}` and no closeout or link — wake cap reached, usage limit with no reset
+  time that does not auto-resume or still hit after `maxLimitContinues` automatic continues, invalid-argument stop,
+  model fallback unavailable, or non-transient model error) escalates to the user through `ask_escalate`'s push
+  grading once its `askRemindMax` supervisor reminders run out; and a question routed outside the ladder through `handNonOwnerCard` (an Agent-supervised task,
+  or a task waiting for the user with no assigned supervisor) ends its hold as "What goes up" describes, answerable
+  in the owner's app without a push.
   With `assistant.question_timeout_minutes` set (off by default), a parked agent question that nobody answers in that
   time is answered instead: the agent is told to go on with its best judgment and state its assumption, as
   `answered_by: timeout` (`docs/assistant/agent-work.md` "Unanswered questions: go on with best judgment"). Permissions,

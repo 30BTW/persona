@@ -212,9 +212,15 @@ type routeMove struct {
 type RouteMove = routeMove
 
 type ownerCheck struct {
-	Ix     proto.Interaction
-	Todo   string
-	parked bool
+	Ix        proto.Interaction
+	Todo      string
+	parked    bool
+	card      *Card
+	route     *cardroute.Route
+	at        string
+	step      int
+	held      time.Time
+	reminders int
 }
 
 // OwnerCheck is a card past its last rung that may be the owner's alone: KeepParked keeps it when it is not.
@@ -222,7 +228,7 @@ type OwnerCheck = ownerCheck
 
 type overdue struct {
 	Up, Remind, Chain   []RouteMove
-	Check               []OwnerCheck
+	Check, Exhausted    []OwnerCheck
 	ToUser, Unreachable map[string][]string // by task, the cards no conversation can take
 	Rehand, Shown       []proto.Interaction // to find another reviewer for; back in the app without a push
 }
@@ -332,6 +338,11 @@ func (c *Card) advanceLocked(out *Overdue, now time.Time, h Holds, states map[[2
 	case r.Parked():
 		if r.NoteParkedReminder(now, h.reminders) {
 			out.Remind = append(out.Remind, RouteMove{Ix: c.ix, Todo: r.Todo(), To: r.At(), Step: r.Reminders()})
+		} else if cardpolicy.MayBeRuleUserWorkCard(c.ix) {
+			out.Exhausted = append(out.Exhausted, OwnerCheck{
+				Ix: c.ix, Todo: r.Todo(), parked: true,
+				card: c, route: r, at: r.At(), step: r.Step(), held: r.Held(), reminders: r.Reminders(),
+			})
 		}
 	default: // past its last rung: back to the task's supervisor, not the user, and kept there
 		r.ParkAtSupervisor(now)

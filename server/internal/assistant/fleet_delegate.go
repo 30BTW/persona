@@ -64,30 +64,8 @@ func (s *Service) delegable(ix proto.Interaction) (forget func()) {
 	return forget
 }
 
-// asksForInput: ix really asks something. An agent's own question (AskUserQuestion, a Codex request) waits for input
-// by itself. A card the manager made from a stopped turn's text (workCardTool) asks only when one of its questions
-// does: it has a question mark, or options of its own to pick from. A turn that ended on a statement ("waiting for the
-// runner and the release") gets the card with only "OK, do as you said" / "Not now" on it: answering that for the user only
-// sends the agent its own statement back, and it says the same again.
 func asksForInput(ix proto.Interaction) bool {
-	if ix.ToolName != workCardTool {
-		return true
-	}
-	for _, q := range ix.Questions {
-		if strings.ContainsAny(q.Question, "?？") {
-			return true
-		}
-		own := 0
-		for _, o := range q.Options {
-			if _, canned := answerKeys[canonicalAnswer(o.Label)]; !canned {
-				own++
-			}
-		}
-		if own >= 2 {
-			return true
-		}
-	}
-	return false
+	return cardpolicy.AsksForInput(ix, func(label string) bool { _, ok := answerKeys[canonicalAnswer(label)]; return ok })
 }
 
 // delegatedAsk is a question the assistant answered (or is deciding on) for the user: its text as cardpolicy.AskText has it,

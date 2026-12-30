@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -161,5 +162,80 @@ func TestDirectUserInteraction(t *testing.T) {
 				t.Fatalf("DirectUserInteraction=%v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestRuleUserWorkCard(t *testing.T) {
+	workIx := func(header string) proto.Interaction {
+		return proto.Interaction{
+			ID: "work_1", Kind: proto.IxQuestion, ToolName: assistantwire.WorkCardTool,
+			Questions: []proto.Question{{Header: header, Question: "blocked"}},
+		}
+	}
+	ruleWork := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, By: "rule"}
+	closeoutWork := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, By: "rule", Closeout: &proto.Closeout{Status: proto.CloseoutBlocked}}
+	modelWork := proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, By: "model"}
+
+	for _, tc := range []struct {
+		name    string
+		ix      proto.Interaction
+		hasWork bool
+		work    proto.WorkState
+		want    bool
+	}{
+		{name: "work entry rule wait user", ix: workIx(""), hasWork: true, work: ruleWork, want: true},
+		{name: "work entry model fallback unavailable", ix: workIx(i18n.T(i18n.En, "assistant-agents_work.header_model")), hasWork: true, work: ruleWork, want: true},
+		{name: "work entry model error zh", ix: workIx(i18n.T(i18n.ZhHans, "assistant-agents_work.header_model")), hasWork: true, work: ruleWork, want: true},
+		{name: "work entry closeout excluded", ix: workIx(""), hasWork: true, work: closeoutWork, want: false},
+		{name: "work entry closeout with model header still excluded", ix: workIx(i18n.T(i18n.En, "assistant-agents_work.header_model")), hasWork: true, work: closeoutWork, want: false},
+		{name: "work entry link excluded", ix: workIx(i18n.T(i18n.En, "assistant-agents_work.header_auth")), hasWork: true, work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, By: "rule", Link: &proto.WorkLink{URL: "https://example.com/auth/login"}}, want: false},
+		{name: "work entry non-wait-user excluded", ix: workIx(i18n.T(i18n.En, "assistant-agents_work.header_wakes")), hasWork: true, work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, By: "rule"}, want: false},
+		{name: "work entry model excluded", ix: workIx(i18n.T(i18n.En, "assistant-agents_work.header_wakes")), hasWork: true, work: modelWork, want: false},
+		{name: "no work header_wakes en", ix: workIx(i18n.T(i18n.En, "assistant-agents_work.header_wakes")), want: true},
+		{name: "no work header_limit zh", ix: workIx(i18n.T(i18n.ZhHans, "assistant-agents_work.header_limit")), want: true},
+		{name: "no work header_model ja", ix: workIx(i18n.T(i18n.Ja, "assistant-agents_work.header_model")), want: true},
+		{name: "no work header_auth excluded", ix: workIx(i18n.T(i18n.En, "assistant-agents_work.header_auth")), want: false},
+		{name: "no work empty header excluded", ix: workIx(""), want: false},
+		{name: "private work card excluded", ix: proto.Interaction{ID: "w", Private: true, Kind: proto.IxQuestion, ToolName: assistantwire.WorkCardTool, Questions: []proto.Question{{Header: i18n.T(i18n.En, "assistant-agents_work.header_limit")}}}, hasWork: true, work: ruleWork, want: false},
+		{name: "ordinary question excluded", ix: proto.Interaction{ID: "q", Kind: proto.IxQuestion, ToolName: "AskUserQuestion", Questions: []proto.Question{{Header: i18n.T(i18n.En, "assistant-agents_work.header_limit")}}}, hasWork: true, work: ruleWork, want: false},
+		{name: "permission excluded", ix: proto.Interaction{ID: "p", Kind: proto.IxPermission, ToolName: "Bash"}, hasWork: true, work: ruleWork, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := RuleUserWorkCard(tc.ix, tc.hasWork, tc.work); got != tc.want {
+				t.Fatalf("RuleUserWorkCard = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	aliasIx := workIx("")
+	aliasIx.MachineID, aliasIx.SessionID = "mac-alias", "s1"
+	if !RuleUserWorkCardFor(aliasIx, "mac", func(m, sid string) (string, proto.WorkState, bool) {
+		if m == "mac" && sid == "s1" {
+			return aliasIx.ID, ruleWork, true
+		}
+		return "", proto.WorkState{}, false
+	}) {
+		t.Fatal("RuleUserWorkCardFor did not resolve canonical machine entry")
+	}
+	// Mismatched interactionID must not use the newer session entry; it falls back to localized headers.
+	staleWakes := workIx(i18n.T(i18n.En, "assistant-agents_work.header_wakes"))
+	staleWakes.MachineID, staleWakes.SessionID = "mac", "s1"
+	if !RuleUserWorkCardFor(staleWakes, "mac", func(string, string) (string, proto.WorkState, bool) {
+		return "other_card", closeoutWork, true
+	}) {
+		t.Fatal("RuleUserWorkCardFor should fall back to localized rule header when work entry ID does not match")
+	}
+	stalePlain := workIx("")
+	stalePlain.MachineID, stalePlain.SessionID = "mac", "s1"
+	if RuleUserWorkCardFor(stalePlain, "mac", func(string, string) (string, proto.WorkState, bool) {
+		return "other_card", ruleWork, true
+	}) {
+		t.Fatal("RuleUserWorkCardFor must not treat a mismatched work entry as authoritative")
+	}
+	if AsksForInput(workIx(""), func(string) bool { return true }) {
+		t.Fatal("statement work card with canned options should not ask for input")
+	}
+	if !AsksForInput(proto.Interaction{ToolName: assistantwire.WorkCardTool, Questions: []proto.Question{{Question: "Proceed?"}}}, func(string) bool { return true }) {
+		t.Fatal("work card with question mark should ask for input")
 	}
 }
