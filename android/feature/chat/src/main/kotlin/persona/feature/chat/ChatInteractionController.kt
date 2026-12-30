@@ -151,7 +151,8 @@ internal class ChatInteractionController(
         return ResolveOutcome()
     }
 
-    fun answer(interaction: Interaction, resolution: Resolution) {
+    fun answer(shown: Interaction, resolution: Resolution) {
+        val interaction = shown.listedIn(interactions.pending.value)
         val now = java.time.Instant.now()
         val allowed = if (resolution.action == AnswerDelivery.INTERRUPT_AND_DELIVER_ACTION) {
             taps.value.canInterrupt(interaction, interactions.pending.value, now)

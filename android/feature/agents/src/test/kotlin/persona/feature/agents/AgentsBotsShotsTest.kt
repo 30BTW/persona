@@ -41,6 +41,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.UIPlacementEditorState
 import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBotStatus
+import persona.core.contracts.api.BotQuestion
 import persona.core.contracts.api.ChatRepository
 import persona.core.contracts.api.ChatSnapshot
 import persona.core.designsystem.AppStyle
@@ -120,6 +121,25 @@ class AgentsBotsShotsTest {
         rule.runOnIdle { shown = false }
         everyLook("bots-hidden")
     }
+
+    /** What waits, each question under its bot; two bots of one name on two computers. */
+    private fun asking(): List<AgentBot> {
+        fun at(minutes: Long) = now.minus(Duration.ofMinutes(minutes))
+        return listOf(
+            bot("Release helper", AgentBotStatus.NeedsYou, needsYou = 2, activeAt = at(3)).copy(botId = "b-1", waiting = listOf(
+                BotQuestion("q1", "side1", "Blank login page", "Roll back first, or fix it forward?"),
+                BotQuestion("q2", "old1", "Changelog draft", "Two entries describe the same change. Should I merge them into one line or keep both for the reviewers?", closed = true))),
+            bot("Installer", AgentBotStatus.NeedsYou, agent = "codex", needsYou = 1, activeAt = at(9)).copy(botId = "b-2", waiting = listOf(
+                BotQuestion("q3", "chat-Installer", ask = "Allow the package manager to run?", terminalOnly = true))),
+            bot("Daily digest", agent = "grok", preview = "Nine updates since yesterday", activeAt = at(20)).copy(botId = "b-3"),
+            bot("Daily digest", agent = "claude", machine = "box", session = "chat-digest-box", preview = "Nothing new", activeAt = at(50)).copy(botId = "b-3"),
+        )
+    }
+
+    @Test fun questionsInEveryStyle() { mount(asking()); everyLook("bots-questions") }
+    @Test @Config(qualifiers = "zh-rCN-w400dp-h1000dp-xhdpi") fun questionsInChinese() { mount(asking()); save("bots-questions-zh") }
+    @Test @Config(qualifiers = "ja-w400dp-h1000dp-xhdpi") fun questionsInJapanese() { mount(asking()); save("bots-questions-ja") }
+    @Test @Config(qualifiers = "en-w360dp-h1100dp-xhdpi", fontScale = 1.8f) fun questionsInLargeText() { mount(asking()); save("bots-questions-large-text") }
 
     @Test fun byComputerFoldedAndOneBot() {
         val (model, service) = mount(botsInEveryState(now))

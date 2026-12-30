@@ -16,6 +16,29 @@ class AppNavigatorTest {
     private var selected = AppTab.Agents
     private val navigator = AppNavigator(stacks, { selected }, { selected = it })
 
+    /** From a bot to the chat that asked, then around its picker: Back retraces the way, and no chat is on it twice (#50240). */
+    @Test fun aBotsChatsStackInTheOrderTheyWereOpenedAndReturnToTheList() {
+        val home = ChatRoute("machine", "home", ConversationKind.Agent)
+        val side = ChatRoute("machine", "paint", ConversationKind.Agent)
+        val closed = ChatRoute("machine", "sketch", ConversationKind.Agent, side = true)
+        val agents = stacks.getValue(AppTab.Agents)
+        navigator.navigate(home)
+        navigator.navigate(side)
+        navigator.navigate(closed)
+        assertEquals(listOf(AgentsRoute, home, side, closed), agents)
+        navigator.back()
+        assertEquals(listOf(AgentsRoute, home, side), agents)
+        // Back to the main chat by the picker is back to its own page, with what was written there.
+        navigator.navigate(home)
+        assertEquals(listOf(AgentsRoute, home), agents)
+        navigator.back()
+        assertEquals(listOf<NavKey>(AgentsRoute), agents)
+        // The same chat of another computer is another page.
+        navigator.navigate(home)
+        navigator.navigate(home.copy(machineId = "laptop"))
+        assertEquals(listOf(AgentsRoute, home, home.copy(machineId = "laptop")), agents)
+    }
+
     @Test fun toDecideSourceOpensOverTheAssistantAndLeavesTheAgentsStackInPlace() {
         selected = AppTab.Persona
         val assistant = ChatRoute("machine", "assistant", ConversationKind.Assistant)

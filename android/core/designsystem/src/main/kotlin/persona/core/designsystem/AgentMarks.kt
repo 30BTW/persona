@@ -85,7 +85,7 @@ enum class AgentMarkKind(
 enum class AgentSurface { Desktop, Cli }
 
 /** The box an agent's mark is drawn in: beside a row's state mark, in a chat's title line. */
-private val MarkBox = 14.dp
+internal val MarkBox = 14.dp
 private const val BadgeShare = 0.62f
 private const val EngineBadgeShare = 0.48f
 private val EngineBadgeMin = Tokens.Space.Standard.s

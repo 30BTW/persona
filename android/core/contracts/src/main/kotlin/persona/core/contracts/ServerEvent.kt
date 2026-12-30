@@ -624,7 +624,8 @@ object ServerEventSerializer : KSerializer<ServerEvent> {
                 require(it.conversation.isNotBlank()) { "A conversation_topics event names its conversation" }
             }
             "directions" -> DirectionsEvent
-            "agents" -> AgentsChangedEvent
+            // A pin orders the bots, so its change is read as the list's.
+            "agents", "agents.prefs" -> AgentsChangedEvent
             "assistant_pages" -> AssistantPagesEvent
             "assistant_settings" -> decodeAssistantSettingsEvent(obj)
             "assistant_watches" -> AssistantWatchesEvent(

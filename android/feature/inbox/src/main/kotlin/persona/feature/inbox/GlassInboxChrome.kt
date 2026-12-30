@@ -38,6 +38,7 @@ import persona.core.designsystem.JIcon
 import persona.core.designsystem.MessageItemTokens
 import persona.core.designsystem.PersonaTheme
 import persona.core.designsystem.Tokens
+import persona.core.designsystem.chatLabel
 import persona.core.designsystem.currentLocale
 import persona.core.designsystem.icons.PersonaIcons
 import persona.core.designsystem.icons.PhIcon
@@ -171,6 +172,8 @@ internal data class InboxAgentRowModel(
     val subtitleHeadline: String,
     val machine: String?,
     val icon: PhIcon,
+    /** A bot's row is headed by the bot: which of its chats asks. */
+    val chat: String? = null,
 )
 
 internal fun projectInboxAgentRow(
@@ -178,8 +181,9 @@ internal fun projectInboxAgentRow(
     machineName: String?,
     timeText: String?,
     fallbackKindLabel: String,
+    botChat: String? = null,
 ): InboxAgentRowModel {
-    val heading = interaction.sessionTitle.ifBlank { interaction.title }
+    val heading = interaction.bot?.name ?: interaction.sessionTitle.ifBlank { interaction.title }
     val rawAsk = (interaction.askLine ?: interaction.summary)?.trim()
     val ask = (if (interaction.kind == "permission" || interaction.kind == "screen") rawAsk else rawAsk?.trimStart('#')?.trim())
         ?.takeIf { it.isNotEmpty() && it != heading }
@@ -193,6 +197,7 @@ internal fun projectInboxAgentRow(
         subtitleHeadline = subtitleHeadline,
         machine = machine,
         icon = inboxInteractionIcon(interaction.kind),
+        chat = botChat.takeIf { interaction.bot != null },
     )
 }
 
@@ -221,11 +226,12 @@ internal fun GlassInboxAgentRow(
         "screen" -> stringResource(persona.core.designsystem.R.string.designsystem_decision_screen)
         else -> ""
     }
-    val model = projectInboxAgentRow(interaction, machineName, timeText, fallbackKindLabel)
+    val model = projectInboxAgentRow(interaction, machineName, timeText, fallbackKindLabel,
+        botChat = interaction.bot?.chatLabel(interaction.sessionTitle, res))
     val heading = model.heading
     val ask = model.ask
     val subtitleHeadline = model.subtitleHeadline
-    val machine = model.machine
+    val place = listOfNotNull(model.chat, model.machine).joinToString(" · ").takeIf(String::isNotEmpty)
 
     JGroupItem(position) {
         Row(
@@ -283,7 +289,7 @@ internal fun GlassInboxAgentRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (subtitleHeadline.isNotEmpty() || machine != null) {
+                if (subtitleHeadline.isNotEmpty() || place != null) {
                     Text(
                         buildAnnotatedString {
                             if (subtitleHeadline.isNotEmpty()) {
@@ -291,11 +297,11 @@ internal fun GlassInboxAgentRow(
                                     append(subtitleHeadline)
                                 }
                             }
-                            if (machine != null) {
+                            if (place != null) {
                                 if (subtitleHeadline.isNotEmpty()) {
                                     withStyle(SpanStyle(color = palette.ink2)) { append(" · ") }
                                 }
-                                withStyle(SpanStyle(color = palette.ink2)) { append(machine) }
+                                withStyle(SpanStyle(color = palette.ink2)) { append(place) }
                             }
                         },
                         style = type.caption,

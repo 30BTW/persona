@@ -58,6 +58,37 @@ class ArrivingRequestsTest {
         assertEquals(emptyList<Interaction>(), center.pending.value)
     }
 
+    /** A bot's waiting card comes again when its chat's name changes: the same id and time, only `session_title` and `bot` differ. */
+    @Test fun aWaitingCardWithANewNameIsReplacedWhereItStandsWithoutAnotherArrival() = runTest {
+        fun asked(id: String, title: String?, bot: String, machine: String = "mac", at: String = "2026-12-30T09:00:00.5Z") = JsonCodec.decodeFromString<Interaction>(
+            """{"id":"$id","machine_id":"$machine","session_id":"home1","kind":"question","created_at":"$at",${title?.let { "\"session_title\":\"$it\"," }.orEmpty()}""" +
+                """"questions":[{"question":"Which color?","options":[{"label":"Red"}]}],"bot":{"id":"b-1","name":"Helper",$bot}}""")
+        val first = asked("ix1", "Helper", """"home":true""")
+        val second = asked("ix2", "Helper", """"home":true""")
+        // The like-named bot of the same id on another computer asks too: its card is its own.
+        val elsewhere = asked("ix3", "Helper", """"home":true""", machine = "laptop")
+        val connection = Connection()
+        val center = HubInteractionCenter(Transport(listOf(first, second, elsewhere)), connection, backgroundScope)
+        val arrived = mutableListOf<String>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { center.arrivals.collect { arrived += it.id } }
+        center.refresh()
+        val unnamed = asked("ix1", "Home", """"home":false,"untitled":true""")
+        val renamed = asked("ix1", "Colors", """"home":false""")
+        for (again in listOf(unnamed, renamed, renamed)) {
+            connection.events.emit(InteractionEvent(again))
+            runCurrent()
+            assertEquals("in its place, no card more", listOf(again, second, elsewhere), center.pending.value)
+        }
+        assertEquals("the word shown for a chat without a name is none", null, unnamed.sessionTitle)
+        assertEquals(emptyList<String>(), arrived)
+        // The same id asked anew is news, and stands with the newest.
+        val anew = asked("ix1", "Colors", """"home":false""", at = "2026-12-30T09:05:00Z")
+        connection.events.emit(InteractionEvent(anew))
+        runCurrent()
+        assertEquals(listOf(second, elsewhere, anew), center.pending.value)
+        assertEquals(listOf("ix1"), arrived)
+    }
+
     @Test fun aDisplayCopyStaysInConversationsWithoutASecondArrival() = runTest {
         val original = Interaction("original", "mac", "side", kind = "permission")
         val mirror = JsonCodec.decodeFromString<Interaction>(

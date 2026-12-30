@@ -1,0 +1,21 @@
+<resources>
+    <string name="chat_bot_chats">机器人聊天</string>
+    <string name="chat_bot_chats_title">%1$s 的聊天</string>
+    <string name="chat_bot_chats_automatic">自动运行</string>
+    <string name="chat_bot_chats_closed">已关闭</string>
+    <string name="chat_bot_chats_empty">还没有聊天</string>
+    <string name="chat_bot_chats_offline">当前离线。恢复连接后会显示这个机器人的聊天。</string>
+    <string name="chat_bot_chats_new_elsewhere">请在 Orca 中为这个机器人新建聊天。</string>
+    <string name="chat_bot_chat_not_listed">正在准备…</string>
+    <string name="chat_bot_chat_elsewhere">请在 Orca 中打开</string>
+    <string name="chat_bot_chat_opening">正在打开…</string>
+    <string name="chat_bot_chat_new">新建聊天</string>
+    <string name="chat_bot_chat_new_retry">重试新建聊天</string>
+    <string name="chat_bot_chat_unconfirmed">新聊天还没有得到确认。重试会继续完成这一个，不会再多建。</string>
+    <string name="chat_bot_chat_unresolved">无法确定新聊天是否已经建好。请先在列表中查找，再决定是否另建。</string>
+    <string name="chat_bot_chat_another">另建一个</string>
+    <string name="chat_bot_replaced">%1$s 已开始新的主聊天。草稿和在这里发送的消息仍留在当前聊天。</string>
+    <string name="chat_bot_answered_there">这个聊天已关闭，回答会发到 %1$s 的主聊天。草稿和在这里发送的消息仍留在当前聊天。</string>
+    <string name="chat_bot_replaced_open">打开新的主聊天</string>
+    <string name="chat_bot_chat_starting">正在新建…</string>
+</resources>

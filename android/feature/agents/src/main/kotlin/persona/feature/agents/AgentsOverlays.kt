@@ -327,6 +327,6 @@ internal fun AgentsOverlaysHost(
             }), machine = machine,
             blockedReason = session?.takeIf { !it.canAnswerInteraction(request) }?.let { approveBlocked },
             terminalHelp = session?.canTerminal != false, refusal = commandInputErrors[request.id]?.notice(resources, request),
-            onInterrupt = model::interruptQueuedAnswer)
+            onInterrupt = model::interruptQueuedAnswer, session = session, answerNote = rememberAnswerNotes(model, everySession)(request))
     }
 }

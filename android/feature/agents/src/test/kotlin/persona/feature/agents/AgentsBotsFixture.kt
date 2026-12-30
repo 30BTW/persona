@@ -5,6 +5,7 @@ import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
+import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBotStatus
 import persona.core.contracts.api.AgentBots
@@ -13,6 +14,7 @@ import persona.core.contracts.api.AgentBots
 internal class FakeBots(list: List<AgentBot> = emptyList(), initialRestored: Boolean = true) : AgentBots {
     override val bots = MutableStateFlow(list)
     override val restored = MutableStateFlow(initialRestored)
+    override val reopening = MutableStateFlow(emptySet<SessionKey>())
     val following = AtomicInteger()
     val reads = AtomicInteger()
     override suspend fun follow() {

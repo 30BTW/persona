@@ -11,6 +11,7 @@ import persona.android.PersonaApp
 import persona.core.contracts.*
 import persona.core.contracts.api.*
 import persona.core.data.AgentBotsRepository
+import persona.core.data.BotChatsRepository
 import persona.core.data.ChatDataRepositories
 import persona.core.data.CountsViewRepository
 import persona.core.data.ScopedHubData
@@ -144,6 +145,8 @@ class GroupStacks @Inject constructor(
             override fun reconnect() = group.reconnect()
             override fun send(message: JsonObject) = connection.send(message)
         }
+        val agentBots = AgentBotsRepository(HttpAgentBots(connection) { current() }, view, data.coroutineScope, repositories.snapshots,
+            outbox = data.messages.outbox, sessions = repositories.sessions.sessions)
         val plain = createChatWiring(data, repositories, connection, view, ::current,
             usage = app.quota.machines(data, connection)::usageWindows,
             // The conversation's Undo of the assistant's calendar write (iOS `CalendarTool.remove`): this phone's own
@@ -151,6 +154,7 @@ class GroupStacks @Inject constructor(
             // only phone these cards can undo on: a card made on another phone has no event here and says so.
             quickResults = persona.core.contracts.api.PhoneQuickResults { id -> AndroidPhoneTools(app) { true }.removeCalendarEvent(id) },
             translationSettings = translationSettings)
+            .copy(bots = agentBots, botChats = BotChatsRepository(HttpBotChats(connection) { current() }, data.botChats, data.coroutineScope))
         val sidebarNavigation = SidebarNavigationRepository(
             api = HttpNavigationApi(connection) { current() },
             connection = view,
@@ -163,7 +167,6 @@ class GroupStacks @Inject constructor(
             scope = data.coroutineScope,
             snapshots = repositories.snapshots,
         )
-        val agentBots = AgentBotsRepository(HttpAgentBots(connection) { current() }, view, data.coroutineScope, repositories.snapshots)
         return GroupStack(group, data, connection, repositories, plain.inGroup(names), plain, sidebarNavigation, countsViews, agentBots)
     }
 

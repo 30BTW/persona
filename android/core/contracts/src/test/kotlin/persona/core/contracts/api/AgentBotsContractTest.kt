@@ -6,7 +6,9 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import persona.core.contracts.AgentsChangedEvent
+import persona.core.contracts.Interaction
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.SessionBot
 import persona.core.contracts.ServerEvent
 import persona.core.contracts.ServerEventSerializer
 import persona.core.contracts.SessionKey
@@ -41,6 +43,33 @@ class AgentBotsContractTest {
         for (body in listOf("""{"sessions":[]}""", """{"sessions":null}""", "{}")) assertEquals(body, emptyList<AgentBot>(), AgentBot.decodeList(body))
     }
 
+    @Test fun aNewerHubNamesTheChatsThatAsk() {
+        val bot = AgentBot.decodeList("""{"sessions":[{"id":"bot_orca-example:endpoint","title":"Helper","rankTimeMs":123456,"bot":{"botId":"b-1",
+            "machineId":"m1","machineName":"Studio","sessionId":"home1","status":"needs_you","needsYou":2,"ask":"Choose a color?","chatsAvailable":true,
+            "waiting":[{"id":"q1","sessionId":"side1","chatTitle":"Paint","ask":"Choose a color?"},{"id":"q2","sessionId":"old1","chatTitle":"Sketch","ask":"Proceed?","closed":true},
+              {"id":"q3","terminalOnly":true},{"id":"q1","sessionId":"twice"},{"sessionId":"no id"},4]}}]}""").single()
+        assertEquals(listOf(BotQuestion("q1", "side1", "Paint", "Choose a color?"), BotQuestion("q2", "old1", "Sketch", "Proceed?", closed = true),
+            BotQuestion("q3", terminalOnly = true)), bot.waiting)
+        assertEquals(BotTarget("bot_orca-example:endpoint", "m1", "b-1"), bot.target)
+        assertNull("no list of its chats is offered", bot.copy(chatsAvailable = false).target)
+        val older = AgentBot.decodeList("""{"sessions":[{"id":"a","title":"Helper","bot":{"machineId":"m1","chatsAvailable":"true","waiting":{}}}]}""").single()
+        assertEquals(AgentBot("a", "Helper", "m1"), older)
+        assertNull(older.target)
+    }
+
+    @Test fun twoComputersMayEachHaveARowOfOneId() {
+        val row = { machine: String -> """{"id":"a","title":"Helper","bot":{"machineId":"$machine"}}""" }
+        assertEquals(listOf("m1", "m2"), AgentBot.decodeList("""{"sessions":[${row("m1")},${row("m2")},${row("m1")}]}""").map { it.machineId })
+    }
+
+    @Test fun aBotAsksByItsOwnName() {
+        val card = JsonCodec.decodeFromString(Interaction.serializer(), """{"id":"q1","machine_id":"m1","session_id":"side1","session_title":"Paint","kind":"question",
+            "agent":"codex","bot":{"id":"b-1","name":"Helper","home":false}}""")
+        assertEquals(SessionBot("b-1", "Helper"), card.bot)
+        assertEquals("Helper", card.agentDisplayName)
+        assertEquals("Codex", card.copy(bot = null).agentDisplayName)
+    }
+
     @Test fun whatIsLeftOutHasQuietDefaults() {
         val bot = AgentBot.decodeList("""{"sessions":[{"id":"bot_a:endpoint","title":"mybot","bot":{"machineId":"studio","ask":"  ","sessionId":""}}]}""").single()
         assertEquals(AgentBot(id = "bot_a:endpoint", name = "mybot", machineId = "studio"), bot)
@@ -72,7 +101,7 @@ class AgentBotsContractTest {
     }
 
     @Test fun theHubsAgentsEventIsKnown() {
-        for (frame in listOf("""{"type":"agents","session_ids":["bot_a:endpoint"]}""", """{"type":"agents","session_ids":[]}""", """{"type":"agents"}"""))
+        for (frame in listOf("""{"type":"agents.prefs"}""", """{"type":"agents","session_ids":["bot_a:endpoint"]}""", """{"type":"agents","session_ids":[]}""", """{"type":"agents"}"""))
             assertEquals(frame, AgentsChangedEvent, ServerEvent.decode(frame))
         assertTrue("agents" in JsonCodec.encodeToString(ServerEventSerializer, AgentsChangedEvent))
     }

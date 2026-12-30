@@ -136,6 +136,8 @@
     <string name="designsystem_core_direction_planned">未开始</string>
     <string name="designsystem_core_direction_secretary">书记官</string>
     <string name="designsystem_core_direction_untitled">对话</string>
+    <string name="designsystem_core_bot_chat_new">新聊天</string>
+    <string name="designsystem_core_bot_chat_earlier">较早的聊天</string>
     <string name="designsystem_core_direction_count_needs_you">待处理 %1$d</string>
     <string name="designsystem_core_direction_count_deferred">已暂缓 %1$d</string>
     <string name="designsystem_core_inbox_action">需要你</string>

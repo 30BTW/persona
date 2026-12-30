@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -14,12 +15,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.fail
 import org.junit.Test
+import persona.core.contracts.CoreText
 import persona.core.contracts.InboxFolder
 import persona.core.contracts.InboxFolderBy
 import persona.core.contracts.InboxFolderMove
 import persona.core.contracts.InboxFolderSettingsPatch
 import persona.core.contracts.InboxFolderState
+import persona.core.contracts.Interaction
 import persona.core.contracts.JsonCodec
+import persona.core.contracts.Session
+import persona.core.contracts.SessionBot
 import persona.core.contracts.api.InboxAssistantConnection
 import persona.core.contracts.api.InboxAssistantTransport
 import persona.core.contracts.api.InteractionCenter
@@ -31,18 +36,19 @@ import kotlin.coroutines.coroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RealInboxFoldersTest {
-    private fun newRepo(transport: InboxAssistantTransport, scope: TestScope): RealInboxRepository {
+    private fun newRepo(transport: InboxAssistantTransport, scope: TestScope, rows: List<persona.core.contracts.Session> = emptyList(),
+        cards: List<persona.core.contracts.Interaction> = emptyList()): RealInboxRepository {
         val dir = Files.createTempDirectory("inbox-folders-test").toFile()
         val connection = object : InboxAssistantConnection {
             override val current: StateFlow<InboxAssistantTransport?> = MutableStateFlow(transport)
         }
         val sessions = object : SessionsRepository {
             override val machines = MutableStateFlow(emptyList<persona.core.contracts.Machine>())
-            override val sessions = MutableStateFlow(emptyList<persona.core.contracts.Session>())
+            override val sessions = MutableStateFlow(rows)
             override suspend fun refresh() = Unit
         }
         val interactions = object : InteractionCenter {
-            override val pending = MutableStateFlow(emptyList<persona.core.contracts.Interaction>())
+            override val pending = MutableStateFlow(cards)
             override val arrivals = kotlinx.coroutines.flow.emptyFlow<persona.core.contracts.Interaction>()
             override val lostAnswers = kotlinx.coroutines.flow.emptyFlow<Unit>()
             override suspend fun refresh() = Unit
@@ -56,6 +62,23 @@ class RealInboxFoldersTest {
             scope = scope.backgroundScope,
             download = { _, _ -> "" },
         )
+    }
+
+    /** A card keeps what it was sent with: the listed session says whose and which chat it is, and the card only for one not listed. */
+    @Test fun aBotsCardGoesByItsSessionsWord() = runTest {
+        val home = SessionBot("b-1", "Helper", home = true)
+        val closed = Session("studio", "old", status = "offline", bot = SessionBot("b-1", "Helper", untitled = true))
+        val sent = Interaction("q1", machineId = "studio", sessionId = "old", sessionTitle = "Helper", kind = "question", bot = home)
+        val rows = listOf(closed, Session("studio", "named", title = "Home", status = "offline", bot = SessionBot("b-1", "Helper")),
+            // The same bot id and session on another computer is another bot's chat.
+            Session("laptop", "old", title = "Paint", bot = SessionBot("b-1", "Helper")))
+        val repo = newRepo(FakeTransport(), this, rows, listOf(sent, sent.copy(id = "q2", sessionId = "named"), sent.copy(id = "q3", sessionId = "elsewhere", sessionTitle = "Sketch", bot = home.copy(home = false)),
+            sent.copy(id = "q4", sessionId = "named", bot = null), sent.copy(id = "q5", machineId = "laptop")))
+        runCurrent()
+        val shown = repo.snapshot.value.interactions.associateBy { it.id }
+        assertEquals(listOf(CoreText.of(CoreText.Key.BotChatEarlier).shown, "Home", "Sketch", "Home", "Paint"), listOf("q1", "q2", "q3", "q4", "q5").map { shown.getValue(it).sessionTitle })
+        assertEquals(closed.bot, shown.getValue("q1").bot)
+        assertEquals("an older hub's card names no bot", "Helper", shown.getValue("q4").bot?.name)
     }
 
     private class FakeTransport : InboxAssistantTransport {

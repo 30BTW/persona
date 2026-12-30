@@ -189,7 +189,7 @@ func chatRegionDecls() []regionDecl {
 				webEntry("core/conversation.direction-handoff", hidden),
 				webEntry("core/conversation.rewind-list", hidden),
 				scopedOnlyEntry("core/conversation.chat-width", "web:regular", hidden, "web"),
-				hostedEntry(ConversationBotChats, hidden, "web"),
+				hostedEntry(ConversationBotChats, hidden, "web", "android"),
 			},
 		},
 		{

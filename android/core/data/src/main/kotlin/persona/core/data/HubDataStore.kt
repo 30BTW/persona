@@ -587,6 +587,8 @@ class ScopedHubData internal constructor(
     val readingPositions: DataStore<Preferences> by lazy { preferences("reading") }
     val backgroundChecks: DataStore<Preferences> by lazy { preferences("background-checks") }
     val operations = OneShotOperationJournal(File(noBackupDirectory, "operations"), scope)
+    /** The starts of bots' chats without a confirmed answer, in a file of their own that an older app never reads. */
+    val botChats = OneShotOperationJournal(File(noBackupDirectory, "bot-chats"), scope)
 
     internal fun checkActive() { check(coroutineScope.coroutineContext[Job]!!.isActive) { "Pairing scope is closed" } }
 
@@ -611,6 +613,7 @@ class ScopedHubData internal constructor(
         fileLock.withLock { }
         inboxReplies.close()
         operations.close()
+        botChats.close()
         withContext(Dispatchers.IO) { persistent.close(); cache.close() }
     }
 }

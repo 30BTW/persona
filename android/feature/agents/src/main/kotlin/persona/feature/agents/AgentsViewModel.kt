@@ -112,6 +112,8 @@ internal data class AgentsPageState(
     val includeHidden: Boolean = false,
     /** The Bots section above the list; built atomically with the list while reusing cached list projections on display-only bot updates. */
     val bots: AgentBotsSection? = null,
+    /** The section's bots that wait for the user, whichever quick filter is on: the Needs you filter counts and keeps them. */
+    val waitingBots: List<persona.core.contracts.api.AgentBot> = emptyList(),
     /** Whether the Bots section is enabled on this screen (#42034). */
     val botsShown: Boolean = false,
     /** The computers whose bots the section leaves out (another assistant's, another hub group's); null where the list has no such section. */
@@ -186,6 +188,9 @@ internal class AgentsViewModel(
     }
     private val bots = botService?.let { AgentBotsState(it) }
     private val botsShownFlow = MutableStateFlow(initialBotsShown)
+    /** The bots the page follows, none while it does not show them: a kept list may be old. */
+    internal val followedBots: Flow<List<AgentBot>> = bots?.let { state -> combine(state.all, botsShownFlow) { all, shown -> if (shown) all else emptyList() } } ?: flowOf(emptyList())
+    internal val reopeningChats: Flow<Set<SessionKey>> = bots?.reopening ?: flowOf(emptySet())
     fun setBotsShown(shown: Boolean) {
         if (botsShownFlow.value == shown) return
         previous = null
@@ -603,6 +608,7 @@ internal class AgentsViewModel(
         val groupBotCoveredMachines = coveredBotMachinesForCounts(assistantBots, basePage.settings.copy(machineFilter = "", now = now), everyMachineNameOf)
         basePage.copy(
             bots = botsSection,
+            waitingBots = if (sectionActive) agentBotRows(admittedBots, basePage.settings.copy(quick = AgentQuickFilter.NeedsYou, now = now), machineNameOf) else emptyList(),
             botsShown = botsInputs.shown,
             pagedBotCoveredMachines = pagedBotCoveredMachines,
             everywhereBotCoveredMachines = everywhereBotCoveredMachines,
@@ -1282,6 +1288,9 @@ internal class AgentsViewModel(
         if (chat != null) bots?.opened(chat)
         else _notice.value = AgentText(R.string.agents_bot_no_chat, bot.name, computer ?: bot.machineName ?: bot.machineId)
     }
+    /** The chat a tap on one of [bot]'s questions opens, lit as that question; null when it cannot be opened from here. */
+    fun openQuestion(bot: persona.core.contracts.api.AgentBot, question: persona.core.contracts.api.BotQuestion): SessionKey? =
+        bot.chatOf(question)?.also { bots?.opened(it) }
     /** A section's rows past [AgentRowCap]: all of them ([open]), or the first ones again. */
     fun showAll(group: AgentListGroup, open: Boolean) {
         // ChatsView.swift:3010, Show all
@@ -1422,7 +1431,7 @@ internal class AgentsViewModel(
     }
     fun interruptQueuedAnswer(interaction: Interaction) {
         val latest = interactions.pending.value.firstOrNull { it.id == interaction.id } ?: return
-        if (latest != interaction || !latest.canInterruptQueuedAnswer || latest.isSupervisorHeld || latest.isTerminalOnly || latest.expired(Instant.now()) ||
+        if (!latest.isStill(interaction) || !latest.canInterruptQueuedAnswer || latest.isSupervisorHeld || latest.isTerminalOnly || latest.expired(Instant.now()) ||
             RequestDeliveries.locks(_delivery.value[interaction.id])) return
         if (page.value.sessions.firstOrNull { it.key == latest.sessionKey }?.canAnswerInteraction(latest) == false) {
             _notice.value = AgentText(R.string.agents_notice_approve_blocked); return
@@ -1435,7 +1444,7 @@ internal class AgentsViewModel(
 
     fun answer(interaction: Interaction, action: AnswerAction, draft: AnswerDraft = AnswerDraft(), fullPlanRead: Boolean = false) {
         val latest = interactions.pending.value.firstOrNull { it.id == interaction.id } ?: return
-        if (latest != interaction || latest.answerLocked || latest.isSupervisorHeld || latest.isTerminalOnly || latest.expired(Instant.now()) ||
+        if (!latest.isStill(interaction) || latest.answerLocked || latest.isSupervisorHeld || latest.isTerminalOnly || latest.expired(Instant.now()) ||
             RequestDeliveries.locks(_delivery.value[interaction.id])) return
         if (page.value.sessions.firstOrNull { it.key == latest.sessionKey }?.canAnswerInteraction(latest) == false) {
             _notice.value = AgentText(R.string.agents_notice_approve_blocked); return

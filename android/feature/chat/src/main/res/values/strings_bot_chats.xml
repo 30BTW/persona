@@ -1,0 +1,21 @@
+<resources>
+    <string name="chat_bot_chats">Bot chats</string>
+    <string name="chat_bot_chats_title">%1$s\'s chats</string>
+    <string name="chat_bot_chats_automatic">Automatic runs</string>
+    <string name="chat_bot_chats_closed">Closed</string>
+    <string name="chat_bot_chats_empty">No chats yet</string>
+    <string name="chat_bot_chats_offline">You\'re offline. This bot\'s chats show again once you\'re connected.</string>
+    <string name="chat_bot_chats_new_elsewhere">Start new chats with this bot in Orca.</string>
+    <string name="chat_bot_chat_not_listed">Getting ready…</string>
+    <string name="chat_bot_chat_elsewhere">Open it in Orca</string>
+    <string name="chat_bot_chat_opening">Opening…</string>
+    <string name="chat_bot_chat_new">New chat</string>
+    <string name="chat_bot_chat_new_retry">Try the new chat again</string>
+    <string name="chat_bot_chat_unconfirmed">The new chat isn\'t confirmed yet. Trying again finishes that one and never starts a second.</string>
+    <string name="chat_bot_chat_unresolved">It isn\'t clear whether the new chat was started. Look for it in the list before you start another.</string>
+    <string name="chat_bot_chat_another">Start another</string>
+    <string name="chat_bot_replaced">%1$s has started a new main chat. Your draft and the messages you send here stay in this one.</string>
+    <string name="chat_bot_answered_there">This chat is closed, so your answer goes to %1$s\'s main chat. Your draft and the messages you send here stay in this one.</string>
+    <string name="chat_bot_replaced_open">Open new main chat</string>
+    <string name="chat_bot_chat_starting">Starting…</string>
+</resources>

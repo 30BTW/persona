@@ -217,7 +217,7 @@ class Notifier @Inject constructor(
         if (NotificationPolicy.expired(ix)) { retract(ix.id, ix.createdAt); return false }
         val assistant = isAssistant(ix.sessionKey)
         val title = if (assistant == true && ix.kind == "question") context.getString(R.string.notify_title_assistant_asks)
-            else ix.sessionTitle?.takeIf { it.isNotBlank() } ?: context.getString(R.string.notify_title_needs_you)
+            else (ix.sessionTitle ?: ix.bot?.name)?.takeIf { it.isNotBlank() } ?: context.getString(R.string.notify_title_needs_you)
         val (line, detail) = requestCopy(context, ix).let { (line, detail) ->
             if (note == null) line to detail else note to "$note\n$detail"
         }

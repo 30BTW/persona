@@ -26,6 +26,7 @@ import persona.core.domain.inbox.InboxInteraction
 import persona.core.domain.inbox.InboxItem
 import persona.core.domain.sort.AgentPreferences
 import persona.core.domain.sort.AgentSession
+import persona.core.domain.sort.fromSide
 import persona.core.domain.tasks.ownerPendingCards
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -390,9 +391,13 @@ class RealInboxRepository(
             combine(sessions.sessions, interactions.pending, sessions.listStatus) { agents, waiting, status ->
                 Triple(agents.map { AgentSession(it) }, waiting.ownerPendingCards().map {
                     val askLine = inboxInteractionAskLine(it)
+                    val listed = agents.firstOrNull { agent -> agent.key == it.sessionKey }
+                    // The session says it best: a card keeps what it was sent with, and an older hub's names no bot. A bot's chat may
+                    // be outside the listed page: then its card says whose and which it is.
+                    val bot = (listed?.bot ?: it.bot)?.takeIf { bot -> bot.name.isNotBlank() }
                     InboxInteraction(it.id, it.machineId, it.sessionId, it.createdAt,
-                        agents.firstOrNull { agent -> agent.key == it.sessionKey }?.displayTitle.orEmpty(), it.summary, it.headline.shown,
-                        manager = it.manager, kind = it.kind, askLine = askLine)
+                        listed?.displayTitle ?: it.sessionTitle.takeIf { bot != null }.orEmpty(), it.summary, it.headline.shown,
+                        manager = it.manager, kind = it.kind, askLine = askLine, bot = bot, side = it.fromSide)
                 }, status.loaded)
             }.collect { (agents, waiting, targetsReady) ->
                 current.update { it.copy(sessions = agents, interactions = waiting, targetsReady = targetsReady) }

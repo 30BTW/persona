@@ -550,14 +550,20 @@ same rows (docs/protocol/protocol.md "Personal Agent source status", `bot`).
   its own). Restore goes back to the default.
 - **Rows** (`AgentsBots.kt`, drawn by `AgentBotRow`): the bot's letter on its own hue with its agent's mark, its name, and
   one line of what matters now: the question it asks (else Needs you), Working, Paused, Offline when its computer is out of
-  reach, or its newest words (else what it is for). At the end how many of its items need the user, else when it was last
-  active. The state, words and counts are the hub's, the app works out none (`AgentBot.line` in `core:domain`); a state it
+  reach, or its newest words (else what it is for). At the end how many of its items need the user, only while it waits, else
+  when it was last active. Bots of one name say which computer each is on, after the name (`likeNamedBots`). The state, words and counts are the hub's, the app works out none (`AgentBot.line` in `core:domain`); a state it
   does not know reads as idle, a row it cannot read is left out alone. TalkBack reads a row as one sentence: the name, the
   state, the count, the words. A row is as high in every language and state, so an answer never moves the list under it.
-- **A tap** opens the computer's ordinary Agent chat (`ChatRoute` of `machineId` and `sessionId`), also when the list's own
+- **Questions (#50240)**: each question a bot waits on (`bot.waiting`) is a row of its own under the bot
+  (`AgentBotQuestionRow`): what it asks and the chat that asked, with "Closed" and "Answer it in Orca" where they hold; the
+  bot's line then says only Needs you. A tap opens that very chat, whose cards stand above its composer (`questionRoute`); the
+  question's own id is the hub's and names no card. A closed chat is folded under the main one on the hub, so it opens with
+  `ChatRoute.side`, as a page of its own. A question without a session is read here and says to answer
+  in Orca; it never opens the main chat instead. A hub that sends no `waiting` keeps the question on the bot's own line.
+- **A tap** on the bot opens its main chat, the computer's ordinary Agent chat (`ChatRoute` of `machineId` and `sessionId`), also when the list's own
   settings leave that session out; while no list has the bot's chat, a notice says that it is not open on that computer.
-  Beside an open chat (in the merged sidebar and in the separate tablet/wide list) one row is lit: the bot's row when it
-  was opened from there or when the list left its Home Chat out, else the chat's own row.
+  Beside an open chat (in the merged sidebar and in the separate tablet/wide list) one row is lit: the bot's row, or the
+  question's, when it was opened from there or when the list left its Home Chat out, else the chat's own row.
 - **Home Chats and the Bot mark (#42034)**: the hub stamps bot sessions with `Session.bot` (`{"id", "name", "home"}` in
   `core:contracts`; an absent, empty or malformed object decodes to none, so older servers behave as before). While the Bots
   section is shown, any session with `bot.home == true` whose bot has a row in the section (`coveredBotHomesForList` in
@@ -574,9 +580,13 @@ same rows (docs/protocol/protocol.md "Personal Agent source status", `bot`).
   search results, and in the Forward sheet), its row draws a neutral **Bot** tag (`JTag` with decorative
   `PersonaIcons.personalAgents`, localized in `en`, `zh-Hans`, `ja`, spoken by TalkBack). Search matches `Session.bot.name`
   as well as the session's title so a bot's chat is found either way.
-- **Order and filters**: the hub's order. The computer filter, the hub group and the current assistant apply; the search
+- **Order and filters**: `agentBotOrder` in `core:domain`, the order every client keeps: those that wait first, then pinned
+  (the pins the web and the iPhone set, `GET /api/v1/agents/prefs`), then the newest activity, then the row's id and its
+  computer. It holds across restarts, paired hubs and a hub that lists them in no order; a pin that cannot be read keeps the
+  last known ones. The computer filter, the hub group and the current assistant apply; the search
   matches a bot's name and reads its conditions (`state:`, `machine:`, `since:`) as for a session; Needs you keeps the bots
-  that wait for the user, and any other quick filter leaves the section out (while keeping All's covered Home Chats out of
+  that wait for the user and its number counts their waiting chats, each once, so it is the tab badge's: a side chat has its
+  own row under Needs you, and a main chat none (`waitingBotsBeside`). Waiting is `status` `needs_you` and never unread. Any other quick filter leaves the section out (while keeping All's covered Home Chats out of
   those filtered lists and counts), as History and the Agent console's Running do.
   The heading (`AgentTreeHeader`) counts the bots and those that need the user or work, and folds them; the fold is kept on
   this phone for every grouping (`agents-bots-folded`), Collapse All and Expand All take it along, and a search opens it as
@@ -589,12 +599,64 @@ same rows (docs/protocol/protocol.md "Personal Agent source status", `bot`).
   without bots has no section. `AgentBotsState` combines atomically inside `AgentsViewModel.projectedPage`, reusing cached
   list projections (`ListBuildCacheKey`) when only a bot's display fields or fold change so display updates build no list
   and the list never waits for a slow bot flow; while the list is scrolled it holds still with it, except for what starts
-  or stops needing the user (`landCritical`). Several paired hubs list their bots hub after hub (`mergedAgentBots`), the
+  or stops needing the user (`landCritical`). Several paired hubs' bots are one list (`mergedAgentBots`), the
   computers' ids carrying the group's suffix and the bot's own id, which its hue goes by, left as it is.
 - Tests: `ModelsTest`, `AgentBotsContractTest`, `HttpAgentBotsTest`, `AgentBotsRepositoryTest`, `AgentBotsTest` (`core:domain`),
   `AgentsBotsTest`, `AgentsBotsUiTest`, `GroupAgentBotsTest`; screenshots `AgentsBotsShotsTest` (every style, light and dark,
-  phone and wide window, folded, one bot and twelve, one without an open chat, zh-Hans and ja, Chinese bot Home Chats shown
-  and hidden, large text, in `build/bots-shots/`).
+  phone and wide window, folded, one bot and twelve, questions, one without an open chat, zh-Hans and ja, Chinese bot Home
+  Chats shown and hidden, large text, in `build/bots-shots/`).
+
+### A bot's chats (#50240)
+
+Who it serves: the same people, once a bot talks to them in more than one chat.
+
+- **Whose chat it is**: the header of a bot's chat is titled by the bot, and the line under it names the chat: Main chat, or the
+  chat's own title, then the computer (`Session.botName`, `SessionBot.chatLabel`). Its cards say the same in Needs you, the
+  Inbox and notifications: "Helper asks you a question", then the chat. The listed session says whose and which chat it is: a card
+  keeps what it was sent with, so it still calls a replaced main chat by its old name, and an older hub's names no bot. Only for a
+  chat outside the listed page does the card's own `Interaction.bot` say it.
+  A newer hub sends a waiting card again when its chat's name changes: it is replaced where it stands (the same id and
+  `created_at`), alerts nobody, and what is being written in it stays, also on a page that keeps no drafts.
+- **A new main chat**: when the bot starts another main chat, the page of the old one stays where it is, with its draft, and a
+  notice under the header says so with **Open new main chat** (`rememberChatBot`, `replacedHome`). Nothing is retargeted. The page
+  remembers that it showed the main chat over a rotation and a restart. The hub then folds the old chat under the new one,
+  which would make an ordinary route show the parent: `rememberStaysOnBotChat` keeps a bot's chat that was open here as the page
+  it is. The new main chat is itself listed under the old one for a moment, so the notice and the picker open every chat as a page
+  of its own (`ChatRoute.side`), and one Back returns to the draft.
+- **Who gets an answer**: the bot's computer decides that as the answer reaches it. The chat that asked gets it while it is open,
+  else the bot's open main chat does; messages, files and drafts always stay with the chat they were written in. The app only says
+  so, and only from the chat's own row in the live list, by its machine and session: `offline` is closed, anything else is open
+  (`mainChatAnsweredFor`). The question's own mark (`waiting[].closed`) and the fold follow that row and are not asked. Said are the
+  page's notice, the card on the Agents page and its sheet. Nothing is said without that row, without one open main chat of that bot
+  in the list, when the bot's row names another one, for a card that is no question and for one only the bot's app answers. A
+  message sent from here opens the chat again before the list knows: from the tap on Send until its row is open, nothing is said
+  either, on any page (`AgentBots.reopening`).
+- **A chat nobody has named** (`bot.untitled`): its title is only the word its app shows, "Home" or "Grok Chat". It is dropped where
+  a session or a card is read, so no list, search, rename or export takes it for a name, and `Session.displayTitle` says New chat, or
+  Earlier chat once it is closed. The app never compares titles: a chat its owner called Home keeps that name, and an older hub's
+  titles are shown as they are. The picker shows the last words asked in such a chat, which the hub lists for it.
+- **Bot chats** (`core/conversation.bot-chats`, `ConversationHeaderAction.BotChats`): the picker of one bot's chats, **off by
+  default**. **Settings › Appearance › Interface layout › Conversation header › Bot chats** puts it in the header or in ⋯. It is
+  offered only in a chat whose bot the hub lists with `chatsAvailable`, by the same id on the same computer. Questions and the
+  notice above need no such choice.
+- **The picker** (`BotChatsSheet.kt`): the main chat, then the others in the hub's order; automatic runs and closed chats are
+  folded with their counts, a closed run among the closed. A tap opens that chat's own session. A closed chat without a session
+  is opened on its computer first when the hub says it can be (`canOpen`), else it says to open it in Orca. The sheet reads the list when
+  it opens, after a reconnect and when the bot's chats change; offline it stays to look at and starts nothing.
+- **New chat** starts a chat with the bot itself, never an ordinary Agent in its folder. It shows only when a list read on this
+  connection says `canCreate`, as a row under the main chat like the iPhone's; otherwise the sheet says to start chats in Orca. One start is one id
+  (`BotChatsRepository`): claimed on disk before it is asked for (`OneShotOperationJournal`, its own `bot-chats` file), shared
+  by every tap while it runs, kept through a timeout, a dropped connection, a rotation and a restart, and let go only once the
+  page has the chat. After a start without an answer the row reads **Try the new chat again** and finishes that same one. A refusal
+  (400, 403, 404) ends a start only at its first attempt. After an attempt without an answer it says what holds now (the computer
+  is away, a permission changed) and not that no chat was made: the id stays, for that bot on that computer and this pairing
+  alone, the list is read again, and only a tap on the same row asks once more. When
+  the hub cannot tell what became of it (409) that start is over (`BotChatUnresolved`, kept over a restart): its id is never
+  sent again, the list is read again, and the user picks the chat or chooses **Start another**, which alone makes a new id.
+- **Data**: `GET` / `POST /api/v1/agents/sessions/{id}/chats` and `POST …/chats/open` (`HttpBotChats`). An answer that names
+  another computer, bot or chat is a failure and opens nothing. With several hubs each asks its own (`BotChats.inGroup`).
+- Tests: `HttpBotChatsTest`, `BotChatsRepositoryTest`, `BotChatsTest` (`core:domain`), `BotChatsSheetTest`, `ChatBotsTest`,
+  `GroupAgentBotsTest`; screenshots `BotChatsShotsTest` in `build/bot-chats-shots/`.
 
 ## Orca worktrees: create, rename and delete (#17054)
 

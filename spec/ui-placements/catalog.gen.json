@@ -22,7 +22,8 @@
               "core/conversation.topics",
               "core/conversation.terminal",
               "core/conversation.git",
-              "core/conversation.background-activity"
+              "core/conversation.background-activity",
+              "core/conversation.bot-chats"
             ]
           },
           "recommended": {
@@ -40,7 +41,8 @@
               "core/conversation.topics",
               "core/conversation.terminal",
               "core/conversation.git",
-              "core/conversation.background-activity"
+              "core/conversation.background-activity",
+              "core/conversation.bot-chats"
             ]
           }
         },
@@ -59,7 +61,8 @@
               "core/conversation.topics",
               "core/conversation.terminal",
               "core/conversation.git",
-              "core/conversation.background-activity"
+              "core/conversation.background-activity",
+              "core/conversation.bot-chats"
             ]
           },
           "recommended": {
@@ -77,7 +80,8 @@
               "core/conversation.topics",
               "core/conversation.terminal",
               "core/conversation.git",
-              "core/conversation.background-activity"
+              "core/conversation.background-activity",
+              "core/conversation.bot-chats"
             ]
           }
         },
@@ -1637,6 +1641,22 @@
         {
           "id": "core/conversation.bot-chats",
           "scopes": {
+            "android:compact": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
+            "android:regular": {
+              "released": {
+                "visibility": "hidden"
+              },
+              "recommended": {
+                "visibility": "hidden"
+              }
+            },
             "web:compact": {
               "released": {
                 "visibility": "hidden"

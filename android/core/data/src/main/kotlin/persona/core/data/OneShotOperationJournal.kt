@@ -33,6 +33,13 @@ class OneShotOperationJournal(private val directory: File, val scope: HubScope) 
             }
         } }
 
+    /** The claim that is still open, without making one. */
+    internal suspend fun find(kind: OneShotOperationKind, machineId: String, sessionId: String): OneShotOperation? =
+        withContext(Dispatchers.IO) { lock.withLock {
+            check(!closed) { "Operation journal is closed" }
+            read().firstOrNull { it.kind == kind && it.machineId == machineId && it.sessionId == sessionId }
+        } }
+
     override suspend fun forget(operation: OneShotOperation) = update(operation) { records ->
         records.filterNot { it.id == operation.id }
     }

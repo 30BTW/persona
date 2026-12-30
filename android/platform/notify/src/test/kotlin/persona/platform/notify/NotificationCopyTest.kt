@@ -84,6 +84,13 @@ class NotificationCopyTest {
             requestCopy(context, secretRun.copy(toolTitle = "Ignored for a password card")))
     }
 
+    @Test fun aQuestionSentAsMarkdownReadsAsPlainWords() {
+        val asked = Interaction("q", kind = "question", format = "markdown", terminalOnly = true, answerIn = "orca", questions = listOf(Question("**Roll back first?**")))
+        val (line, detail) = requestCopy(context, asked)
+        assertTrue("$line\n$detail", line.startsWith("Roll back first?") && detail.startsWith("Roll back first?"))
+        assertEquals("one sent as plain text keeps its own marks", "**Roll back first?**", requestCopy(context, asked.copy(format = null, terminalOnly = null, answerIn = null)).second)
+    }
+
     @Test fun permissionNotificationsUseTheHubsToolTitle() {
         val titled = mcpPermission.copy(toolTitle = "Create a GitHub issue")
         val expected = "请求使用 Create a GitHub issue：Fix login"

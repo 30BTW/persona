@@ -132,6 +132,8 @@ data class CoreText(val key: Key, val args: List<Any> = emptyList()) {
         DirectionPlanned("Not started"),
         DirectionSecretary("Secretary"),
         DirectionUntitled("Chat"),
+        BotChatNew("New chat"),
+        BotChatEarlier("Earlier chat"),
         DirectionCountNeedsYou("%1\$d need you"),
         DirectionCountDeferred("%1\$d deferred"),
         InboxAction("Needs you"),

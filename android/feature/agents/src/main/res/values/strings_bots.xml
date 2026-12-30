@@ -6,4 +6,11 @@
     </plurals>
     <string name="agents_bot_paused">Paused</string>
     <string name="agents_bot_no_chat">The chat with %1$s isn\'t open on %2$s</string>
+    <string name="agents_bot_question_in">Asked in “%1$s”</string>
+    <string name="agents_bot_question_main">Asked in the main chat</string>
+    <string name="agents_bot_question_other">Asked in another chat</string>
+    <string name="agents_bot_question_closed">Closed</string>
+    <string name="agents_answer_in_main_chat">This chat is closed. Your answer goes to %1$s\'s main chat.</string>
+    <string name="agents_bot_question_terminal">Answer it in Orca</string>
+    <string name="agents_bot_question_unavailable">Open Orca on %1$s to answer</string>
 </resources>

@@ -139,6 +139,9 @@ internal fun ChatHeader(
     swarmProbe: SwarmProbeState = SwarmProbeState.Hidden,
     swarmBoardOpen: Boolean = false,
     onOpenSwarmBoard: ((SwarmBoardFilter) -> Unit)? = null,
+    /** The bot this chat belongs to, and its hub's bots: Bot chats lists the others, where the hub offers them. */
+    bot: ChatBot? = null,
+    bots: ChatBotBindings? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     var menu by menuOpen
@@ -249,6 +252,9 @@ internal fun ChatHeader(
             put(HeaderAction.BackgroundTasks, JAction(stringResource(HeaderAction.BackgroundTasks.label),
                 HeaderAction.BackgroundTasks.icon, onClick = it))
         }
+        if (bot?.target != null && bots?.chats != null) {
+            put(HeaderAction.BotChats, JAction(stringResource(HeaderAction.BotChats.label), HeaderAction.BotChats.icon) { dialog = "bot-chats" })
+        }
     }
     val pinned = header.pinned(
         optional.keys + listOfNotNull(HeaderAction.Terminal.takeIf { terminalInHeader != null }),
@@ -257,8 +263,10 @@ internal fun ChatHeader(
     fun more(action: HeaderAction) = optional[action]?.takeIf { header.inMore(action, pinned) }
     // While the hub is out of reach the status line under the title says so ("Waiting for network" / "Connecting…" / "Updating…") instead of
     // the session's state, which may be stale; it is back the moment the connection is.
+    // A bot's chat is headed by the bot, and the line under it says which of its chats this is.
+    val botChat = session?.botName?.let { session.bot?.chatLabel(session.displayTitle, androidx.compose.ui.platform.LocalResources.current) }
     ChatTopBar(
-        title = session?.displayTitle(preferHerdrTabName) ?: stringResource(R.string.chat_chrome_title_default), onBack = onBack,
+        title = session?.botName ?: session?.displayTitle(preferHerdrTabName) ?: stringResource(R.string.chat_chrome_title_default), onBack = onBack,
         status = if (linkTitle != null) null else status,
         statusText = linkTitle ?: when (line?.kind) {
             StatusLineKind.Ended -> stringResource(if (statusState.replaced) R.string.chat_chrome_status_replaced else R.string.chat_chrome_status_ended)
@@ -280,8 +288,14 @@ internal fun ChatHeader(
                 else -> status.localizedLabel
             }
         },
-        source = session?.let { chatPlace(it, machine?.displayName, it.sourceSubtitle?.text(), preferHerdrTabName = preferHerdrTabName) },
-        sourceShort = session?.let { chatPlace(it, machine?.displayName, it.sourceSubtitle?.text(), short = true, preferHerdrTabName = preferHerdrTabName) },
+        source = session?.let {
+            if (it.botName != null) listOfNotNull(botChat, machine?.displayName).joinToString(" · ").takeIf(String::isNotEmpty)
+            else chatPlace(it, machine?.displayName, it.sourceSubtitle?.text(), preferHerdrTabName = preferHerdrTabName)
+        },
+        sourceShort = session?.let {
+            if (it.botName != null) botChat ?: machine?.displayName
+            else chatPlace(it, machine?.displayName, it.sourceSubtitle?.text(), short = true, preferHerdrTabName = preferHerdrTabName)
+        },
         busy = connection in setOf(ConnectionState.Connecting, ConnectionState.Updating),
         // Tapping the title opens Session Info across every style (#4339 C4), or connection details while offline.
         onTitleClick = when (ChatTitleTap.of(PersonaTheme.style, online = linkTitle == null, hasSession = session != null)) {
@@ -370,6 +384,7 @@ internal fun ChatHeader(
             }
             addAll(overflow.menu(takeoverBound))
         }
+        more(HeaderAction.BotChats)?.let(::add)
         more(HeaderAction.Find)?.let(::add)
         more(HeaderAction.Files)?.let(::add)
         more(HeaderAction.Git)?.let(::add)
@@ -503,6 +518,12 @@ internal fun ChatHeader(
         sideRollup = sideRollup,
         onOpenSide = onOpenSide,
         onConnectionDetails = onConnectionDetails,
+    )
+    val row = bot?.row
+    val target = bot?.target
+    if (dialog == "bot-chats" && row != null && target != null && bots?.chats != null) BotChatsSheet(
+        row, target, bots.chats, session?.key, online, onDismiss = { dialog = null },
+        onOpen = { chat -> dialog = null; bots.onOpen(chat) },
     )
 }
 

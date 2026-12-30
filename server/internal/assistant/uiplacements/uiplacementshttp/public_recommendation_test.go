@@ -314,12 +314,14 @@ func TestPublicRecommendationPreservesNativeHeaderDefaults(t *testing.T) {
 			core/conversation.session-overview=more core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more
 			core/conversation.find=more core/conversation.knowledge=more core/conversation.rename=more
 			core/conversation.topics=pinned core/conversation.terminal=more
-			core/conversation.git=hidden core/conversation.background-activity=hidden core/conversation.context-details=hidden`},
+			core/conversation.git=hidden core/conversation.background-activity=hidden
+			core/conversation.bot-chats=hidden core/conversation.context-details=hidden`},
 		{"android:regular", `
 			core/conversation.session-overview=more core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more
 			core/conversation.find=more core/conversation.knowledge=more core/conversation.rename=more
 			core/conversation.topics=pinned core/conversation.terminal=more
-			core/conversation.git=hidden core/conversation.background-activity=hidden core/conversation.context-details=hidden`},
+			core/conversation.git=hidden core/conversation.background-activity=hidden
+			core/conversation.bot-chats=hidden core/conversation.context-details=hidden`},
 		{"harmony:compact", `
 			core/conversation.files=more core/conversation.new-chat=pinned core/conversation.share=more core/conversation.ask-on-side=more
 			core/conversation.export=more core/conversation.topics=more core/conversation.terminal=more

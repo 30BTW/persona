@@ -76,7 +76,8 @@ enum class DecisionKind(@StringRes val labelRes: Int, val icon: PhIcon) {
  * brief an ink-on-neutral card; the board a neutral strip with a thin amber edge that expands in
  * place — collapsed it shows [summary] and [quickActions], tapping it opens the [body] and [actions].
  * [onOpen] opens the conversation (glass and brief: tapping the card; board: the "Open" action).
- * [note] says why the quick actions cannot be used (the hub is out of reach, the computer must approve): the board shows it
+ * [note] says why the quick actions cannot be used (the hub is out of reach, the computer must approve) or where their answer
+ * goes when that is not the chat that asks: the board shows it
  * above them while collapsed, where the [body] that says it otherwise is not drawn (#2483).
  */
 @Composable

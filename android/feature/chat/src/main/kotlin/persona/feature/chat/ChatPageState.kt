@@ -240,9 +240,18 @@ internal fun chatPageCards(cards: List<Interaction>, key: SessionKey, taskKeys: 
     sidePage: Boolean): List<Interaction> = when {
     !sideFold -> cards.filter { it.homeKey == key || it.homeKey in taskKeys }
     sidePage -> cards.filter { it.sessionKey == key || it.sideHome == key }
-        .map { if (it.sessionKey == key && it.fromSide) it.copy(foldedUnder = null, foldedAs = null) else it }
+        .map { if (it.sessionKey == key && it.fromSide) it.onOwnPage() else it }
     else -> cards.filter { it.homeKey == key && it.foldedSide.isNullOrBlank() || it.homeKey in taskKeys }
 }
+
+private fun Interaction.onOwnPage() = copy(foldedUnder = null, foldedAs = null)
+
+/**
+ * The hub's own copy of a card a side's page shows as the side's own ([chatPageCards]): an answer is sent only for a card that
+ * is still exactly the one [pending] lists. The card itself when it is shown as listed, or when the hub's has changed since.
+ */
+internal fun Interaction.listedIn(pending: List<Interaction>): Interaction =
+    pending.firstOrNull { it.id == id && it.fromSide && it.onOwnPage() == this } ?: this
 
 /** ChatPage's links and mentions: port links, the @ menu, the cards host, call jumps and tool names (moved as is). */
 @Composable

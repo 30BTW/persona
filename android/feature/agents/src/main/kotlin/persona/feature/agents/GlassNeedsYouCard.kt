@@ -110,7 +110,7 @@ internal fun glassRequestAskLine(request: Interaction, res: Resources, permissio
         ?: request.summary?.takeIf(String::isNotBlank)
         ?: request.screen.orEmpty())
         .replace(GlassAskWhitespace, " ").trim().takeIf(String::isNotEmpty)
-    "question" -> request.quickQuestion()?.question?.takeIf { it.isNotBlank() }
+    "question" -> request.quickQuestion()?.question?.let { if (request.format == "markdown") markdownPreview(it) else it }?.takeIf { it.isNotBlank() }
         ?: markdownPreview(request.cardSummary(res)).lineSequence().firstOrNull()
     else -> markdownPreview(request.cardSummary(res)).lineSequence().firstOrNull()
 }
@@ -135,6 +135,8 @@ internal fun GlassNeedsYouCardRow(
     approvable: Boolean = true,
     readOnly: Boolean = false,
     onInterrupt: ((Interaction) -> Unit)? = null,
+    /** Where the answer goes when the chat that asked does not get it. */
+    answerNote: String? = null,
 ) {
     val palette = PersonaTheme.palette
     val type = PersonaTheme.type
@@ -145,7 +147,7 @@ internal fun GlassNeedsYouCardRow(
     val effectiveReadOnly = readOnly || supervisorHeld || terminalOnly
     val enabled = online && !effectiveReadOnly && approvable && !expired && !request.answerLocked && !RequestDeliveries.locks(delivery)
     val question = request.quickQuestion()
-    val place = if (showsPlace) glassPlaceLine(request.sessionTitle, machine) else ""
+    val place = if (showsPlace) glassPlaceLine(request.chatTitle(res), machine) else ""
     val permissionText = if (request.kind == "permission") request.permissionSummary().text.text() else ""
     val askLine = glassRequestAskLine(request, res, permissionText)
     val answer: (AnswerAction) -> Unit = { onAnswer(request, it, AnswerDraft(), false) }
@@ -222,6 +224,8 @@ internal fun GlassNeedsYouCardRow(
 
         blockedNote?.let {
             Text(it, style = type.caption, color = palette.cautionText)
+        } ?: answerNote?.takeUnless { effectiveReadOnly }?.let {
+            Text(it, style = type.caption, color = palette.ink2)
         }
         if (request.answerDeliveryState == null) delivery?.let { RequestDeliveryStatus(it) }
 

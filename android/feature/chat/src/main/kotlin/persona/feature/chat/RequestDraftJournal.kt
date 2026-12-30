@@ -13,7 +13,9 @@ internal class RequestDraftJournal(private val read: (String) -> String?, privat
     private fun key(scope: String, request: Interaction) = digest("$scope\u0000${request.machineId}\u0000${request.sessionId}\u0000${request.id}")
     private fun fingerprint(request: Interaction) = digest(JsonCodec.encodeToString(Interaction.serializer(),
         request.copy(expiresAt = null, sessionTitle = null, cwd = null, summary = null, mcpServerName = null, mcpConfigSource = null,
-            canQueueAnswer = null, answerDelivery = null, answerQueuedAt = null, answerWaitReason = null, canInterruptAnswer = null)))
+            canQueueAnswer = null, answerDelivery = null, answerQueuedAt = null, answerWaitReason = null, canInterruptAnswer = null,
+            // Whose chat asks is no part of what is asked: a bot's name that arrives later must not drop what was written.
+            bot = null)))
     private fun initial(request: Interaction) = AnswerDraft(
         fields = ElicitationForm.defaults(request.elicitation?.requestedSchema),
         selected = checkedAtComputer(request),

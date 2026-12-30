@@ -8,6 +8,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import persona.core.contracts.JsonCodec
@@ -50,7 +51,18 @@ data class AgentBot(
     val preview: String? = null,
     /** Its last activity in epoch milliseconds; 0 when the hub does not say. */
     val activeAtMs: Long = 0,
+    /** Its id on its own computer, what `Session.bot.id` says there; null from a hub that does not name it. */
+    val botId: String? = null,
+    /** Its chats can be listed and opened through the hub ([BotChats]). */
+    val chatsAvailable: Boolean = false,
+    /** The questions that wait, newest activity first, each in the chat that asked it. */
+    val waiting: List<BotQuestion> = emptyList(),
+    /** The user pinned it, on any client. */
+    val pinned: Boolean = false,
 ) {
+    /** What its chats are asked for by; null while the hub offers none. */
+    val target: BotTarget? get() = botId?.takeIf { chatsAvailable }?.let { BotTarget(id, machineId, it) }
+
     /** Its open chat, the computer's ordinary Agent chat; null while there is none to open from here. */
     val chat: SessionKey? get() = sessionId?.let { SessionKey(machineId, it) }
 
@@ -62,7 +74,7 @@ data class AgentBot(
          */
         fun decodeList(body: String): List<AgentBot> {
             val answer = JsonCodec.parseToJsonElement(body) as? JsonObject ?: throw SerializationException("Not a session list")
-            return (answer["sessions"] as? JsonArray).orEmpty().mapNotNull(::of).distinctBy(AgentBot::id)
+            return (answer["sessions"] as? JsonArray).orEmpty().mapNotNull(::of).distinctBy { it.machineId to it.id }
         }
 
         private fun of(element: JsonElement): AgentBot? {
@@ -74,6 +86,19 @@ data class AgentBot(
                 machineId = bot.text("machineId") ?: return null,
                 machineName = bot.text("machineName"),
                 sessionId = bot.text("sessionId"),
+                botId = bot.text("botId"),
+                chatsAvailable = bot.flag("chatsAvailable"),
+                waiting = (bot["waiting"] as? JsonArray).orEmpty().mapNotNull { value ->
+                    val question = value as? JsonObject ?: return@mapNotNull null
+                    BotQuestion(
+                        id = question.text("id") ?: return@mapNotNull null,
+                        sessionId = question.text("sessionId"),
+                        chatTitle = question.text("chatTitle"),
+                        ask = question.text("ask"),
+                        closed = question.flag("closed"),
+                        terminalOnly = question.flag("terminalOnly"),
+                    )
+                }.distinctBy { it.id },
                 agent = bot.text("agent"),
                 agentLabel = bot.text("agentLabel"),
                 purpose = bot.text("purpose"),
@@ -85,6 +110,9 @@ data class AgentBot(
             )
         }
 
+        private fun JsonObject.flag(key: String): Boolean =
+            (this[key] as? JsonPrimitive)?.takeUnless { it.isString }?.booleanOrNull == true
+
         private fun JsonObject.text(key: String): String? =
             (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()?.takeIf(String::isNotEmpty)
     }
@@ -93,6 +121,9 @@ data class AgentBot(
 /** Reads the bots one hub lists; none from a hub that has no such list. */
 fun interface AgentBotsApi {
     suspend fun read(): List<AgentBot>
+
+    /** The rows the user pinned (`GET /api/v1/agents/prefs`), by [AgentBot.id]. */
+    suspend fun pins(): Set<String> = emptySet()
 }
 
 /** The bots of the paired hubs. */
@@ -102,6 +133,12 @@ interface AgentBots {
 
     /** True once this phone's cached bot snapshot has finished restoring, so startup never flashes bot Home Chats twice. */
     val restored: Flow<Boolean> get() = flowOf(true)
+
+    /**
+     * The closed chats a message from this phone is opening again. From the tap on Send until the hub lists such a chat as open
+     * nobody here knows whether it takes the answers to its questions.
+     */
+    val reopening: Flow<Set<SessionKey>> get() = flowOf(emptySet())
 
     /**
      * Keeps [bots] current for as long as it runs, while a page shows them: it reads the list now, after a reconnect and

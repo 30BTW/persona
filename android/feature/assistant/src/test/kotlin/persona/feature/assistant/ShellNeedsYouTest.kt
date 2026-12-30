@@ -5,10 +5,14 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import persona.core.contracts.CoreText
 import persona.core.contracts.Interaction
+import persona.core.contracts.Question
 import persona.core.contracts.Session
+import persona.core.contracts.SessionBot
 import persona.core.contracts.SessionKey
 import persona.core.domain.inbox.InboxItem
+import persona.core.domain.sort.AgentPreferences
 import persona.core.domain.sort.needsYouRows
 import persona.core.domain.sort.needsYouWaiting
 
@@ -45,6 +49,30 @@ class ShellNeedsYouTest {
         assertFalse(two.terminal)
         // A card on no session keeps its own id, which opens it on Agents (needsYouRoute).
         assertEquals("loose", (lines[2] as NeedsYouLine.Agent).requestId)
+    }
+
+    @Test fun aBotsLineGoesByTheSessionsWordForItsChat() {
+        val home = SessionBot("b-1", "Helper", home = true)
+        // Sent while its chat was the main one; the session has moved on.
+        val request = card("q", "old", "2026-11-12T08:00:00Z", kind = "question", title = "Helper").copy(bot = home)
+        fun who(row: Session?) = needsYouBySession(needsYouRows(listOf(request), emptyList()), listOfNotNull(row), emptyList()).single().who to
+            needsYou(listOf(request), listOfNotNull(row), AgentPreferences(), emptyList()).lines.single().who
+        fun both(name: String) = name to name
+        val row = Session("m", "old", title = "Helper", bot = home)
+        assertEquals(both("Helper"), who(row))
+        val earlier = CoreText.of(CoreText.Key.BotChatEarlier).shown
+        assertEquals(both("Helper · $earlier"), who(row.copy(title = "", status = "offline", bot = SessionBot("b-1", "Helper", untitled = true))))
+        assertEquals("a name its owner gave", both("Helper · Home"), who(row.copy(title = "Home", status = "offline", bot = SessionBot("b-1", "Helper"))))
+        assertEquals("no row: the card's own words", both("Helper"), who(null))
+    }
+
+    @Test fun aQuestionSentAsMarkdownReadsAsPlainWords() {
+        val asked = "**Roll back first?**\n\nThe `login` page is blank."
+        val bots = card("q", "side", "2026-11-12T08:00:00Z", kind = "question").copy(format = "markdown", terminalOnly = true, answerIn = "orca", questions = listOf(Question(asked)))
+        fun lines(request: Interaction) = needsYouBySession(needsYouRows(listOf(request), emptyList()), emptyList(), emptyList()).map { it.what } +
+            needsYou(listOf(request), emptyList(), AgentPreferences(), emptyList()).lines.map { it.what }
+        assertEquals(List(2) { "Roll back first? The login page is blank." }, lines(bots))
+        assertEquals("one sent as plain text keeps its own marks", List(2) { "Is `**` a glob?" }, lines(bots.copy(format = null, questions = listOf(Question("Is `**` a glob?")))))
     }
 
     @Test fun asManyAsFitThreeAtMostOneAtLeast() {

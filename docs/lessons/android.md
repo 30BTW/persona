@@ -1,5 +1,13 @@
 # Lessons: Android
 
+## An open chat can be folded under another one (#50240)
+
+A bot's old main chat and its closed chats become side sessions of the new main chat. `rememberChildSessionHome` reads the
+fold on every session update, so a page that was already open changed its key to the parent's: another transcript and
+another draft under the user's fingers. A test that opens a folded session from the start does not catch it. Begin with the
+chat unfolded, fold it while the page is up, and check the page, the draft and the key of the next send. Saved answers have a
+similar trap: the draft journal fingerprints the whole card, so leave out every field that only says whose card it is.
+
 ## Test Overview before opening a conversation (#49807)
 
 A cached Today card depends on visiting the main conversation and on the card surviving feed eviction. Exercise a
@@ -1421,3 +1429,12 @@ on each new value, so `features_changed` must not replace it: every assistant re
 `serverFeatures` and `offeredHello`, the hello as the hub would say it now. Read `offeredHello` for a capability that comes
 and goes with a manager, and `currentHello` for which socket this is. `UIPlacementsReader` compares only the placement
 features, so another feature neither reads the layout again nor ends an edit.
+
+## Answer the card the hub lists, not the copy the page draws (#50240)
+
+A side chat's own page draws its card without `folded_under`, so it reads as the page's own. `ChatTaps.canTap` sends an answer only
+for a card equal to the listed one, so every tap on such a page was dropped without a word, with the options still enabled. Map a
+card changed for display back to the listed one first (`Interaction.listedIn`). A test that calls the answer callback of the drawn
+card directly does not see this; `SideSessionHomeTest.aSidesCardIsAnsweredInItsOwnChatAsTheHubListsIt` does. The
+Agents page had the same trap: it writes the bot's and the chat's name on a card for display, so its answers compare with
+`Interaction.isStill`.

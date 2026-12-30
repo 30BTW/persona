@@ -30,6 +30,8 @@ data class ChatChromeBindings(
      */
     val stoppedResume: persona.core.domain.sort.StoppedAgentResumeCoordinator? = null,
     val onOpenSession: ((SessionKey) -> Unit)? = null,
+    /** The bots of this chat's hub, for a chat of one of them; null where there is no hub. */
+    val bots: ChatBotBindings? = null,
     /** Opens a subagent's full detail view without redirecting back to its parent. */
     val onOpenSubagent: ((SessionKey) -> Unit)? = null,
     /** Opens Session Overview focused on its Subagents section (e.g. from parent-row rollup tap). */

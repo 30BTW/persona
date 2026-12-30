@@ -6,6 +6,7 @@ import persona.core.contracts.FoldedAs
 import persona.core.contracts.Interaction
 import persona.core.contracts.Session
 import persona.core.contracts.SessionKey
+import persona.core.domain.ChatTaps
 import persona.core.domain.sort.SideFold
 
 /** Where side sessions (#7944) land and which chat shows their cards. */
@@ -48,5 +49,17 @@ class SideSessionHomeTest {
         // Without the feature: every card on its home, as before.
         assertEquals(cards.map { it.id }, chatPageCards(cards, parent.key, emptySet(), sideFold = false, sidePage = false).map { it.id })
         assertTrue(chatPageCards(cards, side.key, emptySet(), sideFold = false, sidePage = false).isEmpty())
+    }
+
+    @Test fun aSidesCardIsAnsweredInItsOwnChatAsTheHubListsIt() {
+        val asks = Interaction("side", machineId = "m", sessionId = "s", kind = "question", foldedUnder = "p", foldedAs = FoldedAs.SIDE)
+        val now = java.time.Instant.parse("2026-12-30T09:00:00Z")
+        val shown = chatPageCards(listOf(asks), side.key, emptySet(), sideFold = true, sidePage = true).single()
+        assertFalse("what the page draws is not the listed card", ChatTaps().canTap(shown, listOf(asks), now))
+        assertEquals(asks, shown.listedIn(listOf(asks)))
+        assertTrue(ChatTaps().canTap(shown.listedIn(listOf(asks)), listOf(asks), now))
+        // The hub asks something else by now, or nothing: the tap was for what was on screen.
+        for (pending in listOf(listOf(asks.copy(summary = "Another question")), emptyList()))
+            assertFalse(ChatTaps().canTap(shown.listedIn(pending), pending, now))
     }
 }

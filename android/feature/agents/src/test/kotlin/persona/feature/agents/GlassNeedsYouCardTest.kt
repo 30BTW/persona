@@ -168,4 +168,12 @@ class GlassNeedsYouCardTest {
         )
         assertEquals("Run `ls *.go`?", glassRequestAskLine(screen, res))
     }
+
+    @Test fun aQuestionSentAsMarkdownReadsAsPlainWords() {
+        val res = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>().resources
+        val asked = Interaction("q", kind = "question", format = "markdown", questions = listOf(persona.core.contracts.Question("**Roll back first?**",
+            options = listOf("Roll back", "Fix it").map { persona.core.contracts.QuestionOption(it) })))
+        assertEquals("Roll back first?", glassRequestAskLine(asked, res))
+        assertEquals("one sent as plain text keeps its own marks", "**Roll back first?**", glassRequestAskLine(asked.copy(format = null), res))
+    }
 }

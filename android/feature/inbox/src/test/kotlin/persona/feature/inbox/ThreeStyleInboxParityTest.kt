@@ -40,6 +40,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import persona.core.contracts.SessionBot
 import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.InboxBulkAction
 import persona.core.contracts.api.InboxDoneTarget
@@ -126,6 +127,16 @@ class ThreeStyleInboxParityTest {
         assertEquals("Mac Studio", model.machine)
         assertEquals("5m", model.timeText)
         assertEquals(PersonaIcons.waitsForYou, model.icon)
+    }
+
+    @Test fun aBotsRowIsHeadedByTheBotAndSaysWhichChatAsks() {
+        val card = InboxInteraction("ix", "studio", "side1", sessionTitle = "Paint", title = "Helper asks you a question", kind = "question",
+            askLine = "Choose a color?", bot = SessionBot("b-1", "Helper"))
+        fun row(card: InboxInteraction, chat: String?) = projectInboxAgentRow(card, "Mac Studio", null, "Question", botChat = chat)
+        assertEquals(listOf("Helper", "Paint", "Choose a color?"), row(card, "Paint").let { listOf(it.heading, it.chat, it.ask) })
+        assertEquals("Main chat", row(card.copy(sessionTitle = "Helper", bot = SessionBot("b-1", "Helper", home = true)), "Main chat").chat)
+        val other = row(card.copy(bot = null), "Paint")
+        assertEquals("any other chat reads as before", listOf("Paint", null), listOf(other.heading, other.chat))
     }
 
     @Test fun everyStyleShowsInlineFilterStripAndUnifiedAgentInteractionRow() {

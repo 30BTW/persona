@@ -84,7 +84,7 @@ object ShortcutText {
 
     /** "session · machine" under the question. */
     fun where(ix: Interaction, machines: List<Machine>): String? =
-        listOfNotNull(ix.sessionTitle?.takeIf { it.isNotBlank() }, machines.firstOrNull { it.id == ix.machineId }?.displayName)
+        listOfNotNull((ix.sessionTitle ?: ix.bot?.name)?.takeIf { it.isNotBlank() }, machines.firstOrNull { it.id == ix.machineId }?.displayName)
             .joinToString(" · ").ifEmpty { null }
 
     /** Reading the pending requests failed. */

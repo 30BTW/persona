@@ -62,8 +62,9 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
     val routingConnection = wiring?.connection ?: session.connection
     val routingState by routingConnection.state.collectAsStateWithLifecycle()
     val routingFeatures = routingConnection.lastHello?.features.orEmpty()
-    val home = rememberChildSessionHome(SessionKey(route.machineId, route.sessionId), sessions, actions,
-        routingFeatures, routingState == ConnectionState.Online, side = route.side, directSubagent = route.subagentDetail,
+    val routed = SessionKey(route.machineId, route.sessionId)
+    val home = rememberChildSessionHome(routed, sessions, actions,
+        routingFeatures, routingState == ConnectionState.Online, side = route.side || rememberStaysOnBotChat(routed, sessions), directSubagent = route.subagentDetail,
         archives = archives)
     // A link to a side session (#7944: a notification, Needs you, a search hit) opens its parent, then the side over it,
     // once: Back from the side comes to the parent.
@@ -242,6 +243,9 @@ internal fun ShellChat(route: ChatRoute, session: ShellSession, navigator: Navig
                     leaderConversations = assistantSnapshot.leaders.toSet(),
                     mutes = agentPreferences.mutes,
                     onOpenSession = { navigator.navigate(ChatRoute(it.machineId, it.sessionId)) },
+                    bots = wiring?.bots?.let { ChatBotBindings(it, wiring?.botChats) { chat ->
+                        navigator.navigate(ChatRoute(chat.machineId, chat.sessionId, ConversationKind.Agent, side = true))
+                    } },
                     onOpenSubagent = { navigator.navigate(ChatRoute(it.machineId, it.sessionId, ConversationKind.Agent, subagentDetail = true)) },
                     openSubagents = route.openSubagents,
                     onOpenSide = { navigator.navigate(ChatRoute(it.machineId, it.sessionId, ConversationKind.Agent, side = true)) },

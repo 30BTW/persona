@@ -3,7 +3,11 @@ package persona.core.contracts.api
 import kotlinx.serialization.Serializable
 
 @Serializable
-enum class OneShotOperationKind { Resume, Reconnect, Close }
+enum class OneShotOperationKind {
+    Resume, Reconnect, Close,
+    /** A bot's new chat, until its page has it; and one that ended without the hub knowing what became of it. */
+    BotChat, BotChatUnresolved,
+}
 
 @Serializable
 data class OneShotOperation(

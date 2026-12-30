@@ -33,7 +33,9 @@ enum class ConversationHeaderAction(
     // Shipped in the More sheet before they were governed (#45619). The catalog releases them hidden with an
     // Android pre_adoption mount. Until the binding is accepted the native fallback keeps the menu entry.
     Git("git", R.string.chat_chrome_git, PersonaIcons.folder, UIPlacementVisibility.Hidden),
-    BackgroundTasks("background-activity", R.string.chat_background_title, PersonaIcons.backgroundTasks, UIPlacementVisibility.Hidden);
+    BackgroundTasks("background-activity", R.string.chat_background_title, PersonaIcons.backgroundTasks, UIPlacementVisibility.Hidden),
+    /** The chats of the bot this conversation belongs to; offered in no other one. */
+    BotChats("bot-chats", R.string.chat_bot_chats, PersonaIcons.personalAgents, UIPlacementVisibility.Hidden);
 
     val id = UIPlacementID("core/conversation.$placementName")
 

@@ -561,7 +561,7 @@ internal fun ChatLine.contentType(): String = when (this) {
 }
 
 internal fun interactionSource(res: android.content.res.Resources, interaction: Interaction, machine: Machine?): String = listOfNotNull(
-    interaction.sessionTitle?.takeIf { it.isNotBlank() },
+    (interaction.sessionTitle ?: interaction.bot?.name)?.takeIf { it.isNotBlank() },
     machine?.takeIf { it.id == interaction.machineId }?.name?.takeIf { it.isNotBlank() } ?: res.getString(R.string.chat_state_unknown_machine),
 ).joinToString(" · ")
 

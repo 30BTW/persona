@@ -27,6 +27,8 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import persona.core.contracts.FoldedAs
+import persona.core.contracts.Interaction
 import persona.core.contracts.Machine
 import persona.core.contracts.Session
 import persona.core.contracts.SessionBot
@@ -34,6 +36,7 @@ import persona.core.contracts.SessionKey
 import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBotStatus
 import persona.core.contracts.api.AgentBots
+import persona.core.contracts.api.BotQuestion
 import persona.core.contracts.api.AssistantManagerChoice
 import persona.core.contracts.api.CurrentAssistant
 import persona.core.contracts.api.HubManager
@@ -44,6 +47,7 @@ import persona.core.domain.sort.AgentGrouping
 import persona.core.domain.sort.AgentListSettings
 import persona.core.domain.sort.AgentQuickFilter
 import persona.core.navigation.ChatRoute
+import persona.core.navigation.ConversationKind
 
 /** The Bots section on the Agents page (#41195): which bots it has, its fold, and that the list pays nothing for it. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -76,7 +80,7 @@ class AgentsBotsTest {
     @Test fun theSectionFollowsTheListsOwnSearchAndFilters() = runTest {
         val model = start()
         fun after(change: () -> Unit): List<String>? { change(); runCurrent(); return model.names }
-        assertEquals("the hub's order", listOf("Garden", "Research bot", "mybot"), model.names)
+        assertEquals("what waits first, whatever order the hub sent", listOf("Research bot", "mybot", "Garden"), model.names)
         assertEquals(listOf("Research bot"), after { model.filter(AgentQuickFilter.NeedsYou) })
         assertNull("another quick filter leaves the section out", after { model.filter(AgentQuickFilter.Working) })
         assertEquals(listOf("Garden"), after { model.filter(AgentQuickFilter.All); model.machine("box") })
@@ -110,7 +114,7 @@ class AgentsBotsTest {
         assertEquals(listOf("laptop", "laptop~g0a1b2c3d"), model.page.value.bots?.rows?.map { it.machineId })
         model.show(CurrentAssistant(roster, AssistantManagerChoice.Choice(manager = "work", defaultId = "assistant")))
         runCurrent()
-        assertEquals(listOf("box", "laptop~g0a1b2c3d"), model.page.value.bots?.rows?.map { it.machineId })
+        assertEquals(listOf("laptop~g0a1b2c3d", "box"), model.page.value.bots?.rows?.map { it.machineId })
         model.group(GroupFilter("g0a1b2c3d"))
         runCurrent()
         assertEquals(listOf("laptop~g0a1b2c3d"), model.page.value.bots?.rows?.map { it.machineId })
@@ -218,6 +222,50 @@ class AgentsBotsTest {
         assertEquals(AgentText(R.string.agents_bot_no_chat, "Garden", "Build server"), model.notice.value)
     }
 
+    private val asks = research.copy(botId = "b-1", waiting = listOf(BotQuestion("q1", "side", "Paint", "Which color?"),
+        BotQuestion("q2", "chat-Research bot", ask = "Which one?"), BotQuestion("q3", ask = "Proceed?")))
+
+    @Test fun aQuestionOpensTheChatThatAskedItAndIsTheOneLit() = runTest {
+        service.bots.value = listOf(garden, asks, mine)
+        val model = start()
+        val chats = asks.waiting.map { model.openQuestion(asks, it) }
+        assertEquals("one that cannot be opened never opens the main chat", listOf(SessionKey("laptop", "side"), SessionKey("laptop", "chat-Research bot"), null), chats)
+        model.openQuestion(asks, asks.waiting.first())
+        runCurrent()
+        assertTrue(model.page.value.bots!!.lights(ChatRoute("laptop", "side")))
+        // Answered: the question's row is gone, and the chat is lit in the list again.
+        service.bots.value = listOf(garden, asks.copy(status = AgentBotStatus.Idle, needsYou = 0, waiting = emptyList()), mine)
+        runCurrent()
+        assertFalse(model.page.value.bots!!.lights(ChatRoute("laptop", "side")))
+    }
+
+    @Test fun aQuestionOpensTheExactPageOfItsChat() {
+        val chat = SessionKey("laptop", "side")
+        val open = BotQuestion("q1", "side")
+        val plain = ChatRoute("laptop", "side", kind = ConversationKind.Agent)
+        assertEquals(plain, questionRoute(chat, open, Session("laptop", "side")))
+        val closed = open.copy(closed = true)
+        assertEquals("its main chat's page would open instead", plain.copy(side = true), questionRoute(chat, closed, null))
+        assertEquals(plain.copy(side = true), questionRoute(chat, open, Session("laptop", "side", foldedUnder = "home", foldedAs = FoldedAs.SIDE)))
+    }
+
+    @Test fun waitingBotsAreTheSameUnderEveryQuickFilter() = runTest {
+        service.bots.value = listOf(garden, asks, mine)
+        val model = start()
+        for (filter in listOf(AgentQuickFilter.All, AgentQuickFilter.NeedsYou, AgentQuickFilter.Working, AgentQuickFilter.Unread)) {
+            model.filter(filter); runCurrent()
+            assertEquals(filter.name, listOf(asks), model.page.value.waitingBots)
+        }
+        model.filter(AgentQuickFilter.All); model.machine("box"); runCurrent()
+        assertEquals(emptyList<AgentBot>(), model.page.value.waitingBots)
+    }
+
+    @Test fun aNewQuestionLandsInAHeldSection() {
+        val held = feedPage(feedSession("a")).withBots(listOf(asks, mine))
+        val more = asks.copy(needsYou = 3, waiting = asks.waiting + BotQuestion("q4", "other"))
+        assertEquals(more, landCritical(held, feedPage(feedSession("a")).withBots(listOf(more, mine))).bots!!.rows.first())
+    }
+
     @Test fun theRowAChatWasOpenedFromIsTheOneLit() = runTest {
         val model = start()
         val chat = ChatRoute("laptop", "chat-mybot")
@@ -238,9 +286,9 @@ class AgentsBotsTest {
         val latest = feedPage(feedSession("a")).withBots(listOf(
             mine.copy(status = AgentBotStatus.NeedsYou, needsYou = 1), research.copy(status = AgentBotStatus.Idle, needsYou = 0), garden.copy(preview = "Watered again")))
         val landed = landCritical(held, latest).bots!!
-        assertEquals(listOf("Garden", "mybot", "Research bot"), landed.rows.map { it.name })
+        assertEquals("nothing moves under the finger", listOf("Research bot", "mybot", "Garden"), landed.rows.map { it.name })
         assertEquals(listOf(AgentBotStatus.Idle, AgentBotStatus.NeedsYou, AgentBotStatus.Idle), landed.rows.map { it.status })
-        assertEquals("Watered", landed.rows.first().preview)
+        assertEquals("Watered", landed.rows.last().preview)
         val words = feedPage(feedSession("a")).withBots(listOf(garden.copy(preview = "Watered again"), mine, research))
         assertSame("nothing of the kind changed: the page itself", held, landCritical(held, words))
     }
@@ -269,7 +317,7 @@ class AgentsBotsTest {
 
         val shownPage = model.page.value
         val shownIds = shownPage.list.groups.flatMap { it.rows }.map { it.id }.toSet()
-        assertEquals(listOf("mybot", "Garden"), shownPage.bots?.rows?.map { it.name })
+        assertEquals(listOf("Garden", "mybot"), shownPage.bots?.rows?.map { it.name })
         assertFalse(botHome.key.path in shownIds)
         assertFalse(botAsk.key.path in shownIds)
         assertTrue(botNonHome.key.path in shownIds)

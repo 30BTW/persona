@@ -692,7 +692,9 @@ fun InboxScreen(
                         val openInteraction: () -> Unit = {
                             if (!selecting) {
                                 // A card outside any session (`personad ask` in a plain terminal) has no chat to open.
-                                if (interaction.sessionId.isNotBlank()) navigator.navigate(ChatRoute(interaction.machineId, interaction.sessionId))
+                                if (interaction.sessionId.isNotBlank()) navigator.navigate(
+                                    // A bot's closed chat is folded under its main one: its own page, not that one's.
+                                    ChatRoute(interaction.machineId, interaction.sessionId, side = interaction.bot != null && interaction.side))
                                 else onOpenCard?.invoke(persona.core.navigation.RequestRef(interaction.machineId, interaction.id))
                                     ?: navigator.selectTab(persona.core.navigation.AppTab.Agents)
                             }

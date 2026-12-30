@@ -184,6 +184,7 @@ internal fun AgentsScreen(
     val pending = remember(everyRequest, group, assistant, page.sessions, page.hiddenSessions) {
         shownRequests(everyRequest, group, assistant, page.sessions, page.hiddenSessions)
     }
+    val answerNote = rememberAnswerNotes(model, everySession)
     val outbox by model.sender.outbox.collectAsStateWithLifecycle()
     val delivery by model.delivery.collectAsStateWithLifecycle()
     val commandInputErrors by model.commandInputErrors.collectAsStateWithLifecycle()
@@ -301,7 +302,8 @@ internal fun AgentsScreen(
     val countedNeedsYou = remember(actionableRows, sessionsByKey) {
         needsYouBadgeRows(actionableRows, sessionsByKey, AgentPreferences()).size
     }
-    val quickCounts = page.list.counts + (AgentQuickFilter.NeedsYou to countedNeedsYou)
+    val quickCounts = page.list.counts + (AgentQuickFilter.NeedsYou to
+        countedNeedsYou + rememberWaitingBotsBeside(page.takeIf { directory.pinned(DirectoryBots) }, actionableRows, sessionsByKey))
     val messagesBySession = AgentMessagesBySession(outbox)
     // Each row's own card (the one that came first) and how many it has, as on the space page (#3964).
     val requestCards = AgentRequestCards(pending)
@@ -642,6 +644,7 @@ internal fun AgentsScreen(
                                     online = reachable(entry.request),
                                     delivery = delivery[entry.request.id],
                                     showsPlace = entry.showsPlace,
+                                    answerNote = answerNote(entry.request),
                                     onOpen = { requestDetail = entry.request },
                                     onAnswer = model::answer,
                                     approvable = entry.owner?.canAnswerInteraction(entry.request) ?: true,
@@ -670,7 +673,7 @@ internal fun AgentsScreen(
                             }
                         } else items(row.cards, key = { "request:${it.id}" }) { request ->
                             RequestCard(request, names[request.machineId], metadata, now, reachable(request),
-                                delivery[request.id], { requestDetail = request }, model::answer,
+                                delivery[request.id], { requestDetail = request }, model::answer, answerNote = answerNote(request),
                                 space = owner?.spaceName?.takeIf { it.isNotBlank() }, approvable = owner?.canAnswerInteraction(request) ?: true,
                                 onInterrupt = model::interruptQueuedAnswer)
                         }
@@ -699,9 +702,10 @@ internal fun AgentsScreen(
                     chevron = false, onClick = { confirmRead = markAll })
             }
             if (closeSpace?.pendingUndo != null) item("close-space-undo") { CloseSpaceUndoBanner(closeSpace, Modifier.padding(horizontal = Tokens.Space.l, vertical = Tokens.Space.xs)) }
-            agentsBotsItems(bots, now, detail.takeIf { litBot || treeSelection == null }, model::foldBots) { bot ->
-                model.openBot(bot, names[bot.machineId])?.let { navigator.navigate(ChatRoute(it.machineId, it.sessionId, kind = ConversationKind.Agent)) }
-            }
+            agentsBotsItems(bots, now, detail.takeIf { litBot || treeSelection == null }, computer = { names[it.machineId] ?: it.machineName },
+                chatRow = { chat -> everySession.firstOrNull { it.key == chat } }, model::foldBots,
+                onOpen = { bot -> model.openBot(bot, names[bot.machineId])?.let { navigator.navigate(ChatRoute(it.machineId, it.sessionId, kind = ConversationKind.Agent)) } },
+                onQuestion = { bot, question -> model.openQuestion(bot, question)?.let { chat -> navigator.navigate(questionRoute(chat, question, everySession.firstOrNull { it.key == chat })) } })
             if (firstPageIncomplete) item("initial-state") {
                 if (page.pagination.failed) JNotice(
                     text = stringResource(persona.core.designsystem.R.string.designsystem_load_failed),
@@ -1614,9 +1618,10 @@ internal fun persona.core.contracts.api.CurrentAssistant.todosFor(todos: List<pe
 internal fun shownRequests(requests: List<Interaction>, group: GroupFilter?, assistant: persona.core.contracts.api.CurrentAssistant,
     sessions: List<Session>, hidden: Set<SessionKey> = emptySet()): List<Interaction> {
     val managers = sessions.associate { it.key to it.manager }
+    val bots = sessions.filter { it.bot != null }.associateBy { it.key }
     return requests.filter { request ->
         !request.isDisplayMirror && request.sessionKey !in hidden && (group == null || group.admits(request.machineId)) && assistant.ownsOn(request.machineId, request.manager ?: managers[request.sessionKey])
-    }
+    }.map { it.named(bots[it.sessionKey]) }
 }
 
 @Composable

@@ -19,6 +19,7 @@ import persona.core.contracts.Todo
 import persona.core.contracts.TodoAgent
 import persona.core.contracts.api.AgentBot
 import persona.core.contracts.api.AgentBotStatus
+import persona.core.contracts.api.BotQuestion
 import persona.core.contracts.api.SessionListCounts
 
 /** The Bots section's rows and words (#41195), the same rules as the web's and iOS's. */
@@ -51,7 +52,61 @@ class AgentBotsTest {
         assertNull(words.copy(preview = null, purpose = null).line)
     }
 
-    @Test fun everyBotIsListedInTheHubsOrder() = assertEquals(all, rows())
+    @Test fun theOrderIsTheSameHoweverTheHubListsThem() {
+        val expected = listOf(asking, paused, away, working, idle)
+        repeat(50) { assertEquals("a restart changes nothing", expected, agentBotRows(all.shuffled(Random(it)), AgentListSettings(now = now))) }
+        // A pin comes next, inside each half; it never lifts a bot over one that waits.
+        val pinned = idle.copy(pinned = true)
+        assertEquals(listOf(asking, paused, pinned, away, working), agentBotRows(all - idle + pinned, AgentListSettings(now = now)))
+        assertEquals(listOf(paused.copy(pinned = true), asking), agentBotRows(listOf(asking, paused.copy(pinned = true)), AgentListSettings(now = now)))
+        // It goes back to its place once it was answered.
+        val answered = asking.copy(status = AgentBotStatus.Idle, needsYou = 0)
+        assertEquals(listOf(paused, away, answered, working, idle), agentBotRows(all - asking + answered, AgentListSettings(now = now)))
+        // Two hubs may name a bot alike: its computer settles it.
+        val twins = listOf("studio", "laptop").map { bot("Twin", machine = it) }
+        assertEquals(twins.reversed(), agentBotRows(twins, AgentListSettings(now = now)))
+    }
+
+    private val sideQuestion = BotQuestion("q1", sessionId = "side", chatTitle = "Paint", ask = "Choose a color?")
+
+    @Test fun whatWaitsIsTheHubsWordAndNeverWhatIsUnread() {
+        val named = asking.copy(botId = "b-1", waiting = listOf(sideQuestion))
+        assertEquals("its questions are said on their own lines", AgentBotLine.State(AgentBotStatus.NeedsYou), named.copy(ask = "Choose a color?").line)
+        assertEquals(listOf(sideQuestion), named.questions)
+        assertEquals(SessionKey("studio", "side"), named.chatOf(sideQuestion))
+        assertNull("never its main chat instead", named.chatOf(sideQuestion.copy(sessionId = null)))
+        // A blocked approval has no item, and a bot out of reach asks nothing now.
+        assertTrue(named.copy(needsYou = 0, waiting = emptyList()).waitsForYou)
+        val away = named.copy(status = AgentBotStatus.Unavailable)
+        assertFalse(away.waitsForYou)
+        assertEquals(emptyList<BotQuestion>(), away.questions)
+    }
+
+    @Test fun theFilterCountsEachWaitingChatOnce() {
+        val main = asking.copy(botId = "b-1")
+        val side = bot("Painter", AgentBotStatus.NeedsYou).copy(botId = "b-2", waiting = listOf(sideQuestion))
+        val approval = bot("Installer", AgentBotStatus.NeedsYou).copy(botId = "b-3")
+        val rows = setOf(SessionKey("studio", "side"), SessionKey("studio", "installing"))
+        val sessions = listOf(Session("studio", "installing", bot = SessionBot("b-3", "Installer"))).associateBy { it.key }
+        assertEquals("only the main chat has no row of its own", 1, waitingBotsBeside(listOf(main, side, approval), rows, sessions))
+        assertEquals(3, waitingBotsBeside(listOf(main, side, approval), emptySet(), sessions))
+        assertEquals("another computer's bot of the same id is another bot", 1,
+            waitingBotsBeside(listOf(approval.copy(machineId = "laptop")), rows, sessions))
+        // Its main chat asks beside its side chat: the row of the one does not stand for the other.
+        val both = side.copy(waiting = listOf(sideQuestion, sideQuestion.copy(id = "q2"), BotQuestion("q3", sessionId = "home")))
+        assertEquals(1, waitingBotsBeside(listOf(both), rows, sessions))
+        assertEquals("a chat that asks twice is one", 2, waitingBotsBeside(listOf(both), emptySet(), sessions))
+    }
+
+    @Test fun likeNamedBotsAreToldApartAndASessionsBotIsFoundByItsId() {
+        val mine = bot("Helper").copy(botId = "b-1")
+        val theirs = bot(" helper", machine = "laptop").copy(botId = "b-1")
+        assertEquals(setOf(mine, theirs), likeNamedBots(listOf(mine, idle, theirs)))
+        assertEquals(emptySet<AgentBot>(), likeNamedBots(listOf(mine, idle)))
+        val chat = Session("laptop", "side", bot = SessionBot("b-1", "Helper"))
+        assertEquals(theirs, listOf(mine, theirs).owning(chat))
+        assertNull("a name alone is no identity", listOf(mine, theirs).owning(chat.copy(bot = SessionBot("", "Helper"))))
+    }
 
     @Test fun needsYouKeepsTheOnesThatWaitAndEveryOtherFilterLeavesTheSectionOut() {
         assertEquals(listOf(asking, paused), rows(AgentListSettings(quick = AgentQuickFilter.NeedsYou, now = now)))
@@ -63,25 +118,25 @@ class AgentBotsTest {
     }
 
     @Test fun theComputerFilterApplies() {
-        assertEquals(listOf(away, paused), rows(AgentListSettings(machineFilter = "laptop", now = now)))
+        assertEquals(listOf(paused, away), rows(AgentListSettings(machineFilter = "laptop", now = now)))
         assertEquals(emptyList<AgentBot>(), rows(AgentListSettings(machineFilter = "server", now = now)))
     }
 
     private fun search(query: String) = rows(AgentListSettings(query = query, now = now)).map { it.name }
 
     @Test fun aSearchFindsABotByItsNameAlone() {
-        assertEquals(listOf("Release bot", "Research bot"), search("RE bot"))
+        assertEquals(listOf("Research bot", "Release bot"), search("RE bot"))
         assertEquals(listOf("晨报机器人"), search("机器人")) // i18n-ignore: a bot's own name
         assertEquals("its agent, its words and its purpose are not searched", emptyList<String>(), search("claude"))
-        assertEquals(all.map { it.name }, search("  "))
+        assertEquals(rows().map { it.name }, search("  "))
     }
 
     @Test fun aSearchsConditionsAreReadAsForASession() {
         assertEquals(listOf("Research bot"), search("state:needs_you"))
         assertEquals(listOf("Old bot"), search("state:offline"))
-        assertEquals(listOf("Release bot", "Research bot", "mybot"), search("machine:studio"))
+        assertEquals(listOf("Research bot", "mybot", "Release bot"), search("machine:studio"))
         assertEquals(listOf("mybot"), search("state:working my"))
-        assertEquals(listOf("Research bot", "Old bot", "mybot", "晨报机器人"), search("since:24h")) // i18n-ignore: a bot's own name
+        assertEquals(listOf("Research bot", "晨报机器人", "Old bot", "mybot"), search("since:24h")) // i18n-ignore: a bot's own name
         // What a bot does not have, it does not match: a pin, a project.
         for (query in listOf("is:pinned", "project:app", "model:opus")) assertEquals(query, emptyList<String>(), search(query))
     }

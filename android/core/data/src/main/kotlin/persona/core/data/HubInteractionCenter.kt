@@ -362,7 +362,11 @@ class HubInteractionCenter(
         val changeRevision = ++revision
         // Only an in-flight snapshot read needs this journal; ordinary pending updates already hold the object.
         if (refreshing.isLocked) changes.record(id, changeRevision, interaction)
-        mutablePending.update { list -> list.filterNot { it.id == id } + listOfNotNull(interaction) }
+        mutablePending.update { list ->
+            // The same card told again (its chat has another name, its deadline moved) stays where it is: the user may be at it.
+            val at = if (interaction == null) -1 else list.indexOfFirst { it.id == id && it.createdAt == interaction.createdAt }
+            if (at >= 0) list.toMutableList().also { it[at] = interaction!! } else list.filterNot { it.id == id } + listOfNotNull(interaction)
+        }
         snapshots.save("interactions", mutablePending.value)
     }
 

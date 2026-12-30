@@ -43,6 +43,7 @@ object UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id = "core/conversation.terminal", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.git", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.background-activity", visibility = UIPlacementVisibility.More),
+                    UIPlacementReleasedEntry(id = "core/conversation.bot-chats", visibility = UIPlacementVisibility.Hidden),
                 ),
             ),
             "android:regular" to UIPlacementReleasedRegion(
@@ -62,6 +63,7 @@ object UIPlacementsReleasedGen {
                     UIPlacementReleasedEntry(id = "core/conversation.terminal", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.git", visibility = UIPlacementVisibility.More),
                     UIPlacementReleasedEntry(id = "core/conversation.background-activity", visibility = UIPlacementVisibility.More),
+                    UIPlacementReleasedEntry(id = "core/conversation.bot-chats", visibility = UIPlacementVisibility.Hidden),
                 ),
             ),
         ),

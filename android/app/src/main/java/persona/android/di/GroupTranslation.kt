@@ -145,6 +145,8 @@ internal fun ChatAppBindings.inGroup(names: GroupNames): ChatAppBindings {
         skillCatalog = skillCatalog?.inGroup(names),
         swarmBoard = swarmBoard?.inGroup(names),
         artifacts = artifacts?.inGroup(names),
+        bots = bots?.inGroup(names),
+        botChats = botChats?.inGroup(names),
     )
 }
 
