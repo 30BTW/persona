@@ -39,7 +39,7 @@ unix socket.
 
 | Point | Use it when… | Runtime |
 | --- | --- | --- |
-| `mcp_tools` | The assistant needs callable tools with JSON schema, `read`/`write`/`mixed` access and sensitivity; a `human_external` write takes the owner's own answer, and an `external_data` read taints its turn. Methods `mcp_tools.*` | RPC |
+| `mcp_tools` | The assistant needs callable tools with JSON schema, `read`/`write`/`mixed` access and sensitivity; a `human_external` write requires the owner's confirmation by default (never skipped by per-extension `skip_write_approval`; under `autonomous` orchestration, turning off `assistant.outbound_user_confirm` while `assistant.approval_inline_preview` is on allows cardless execution when all hard boundaries pass), and an `external_data` read taints its turn. Methods `mcp_tools.*` | RPC |
 | `mcp_servers` | Ship a declarative MCP server command installed on the assistant computer; tools appear as `mcp__<id>__*` | D |
 | `assistant` | Add skills directories (`SKILL.md`), an instructions `.md`, or one command gate | D / RPC for credentials |
 | `skills` | Deliver `SKILL.md` folders, optionally `programs` per OS and `agents: true` to reach every computer's Agents | D |

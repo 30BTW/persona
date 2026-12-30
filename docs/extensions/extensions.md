@@ -3140,7 +3140,7 @@ personad extension attach <id> remote:rpc=<socket>,http=<socket>   Reach an inst
 personad extension detach <id>                       Run the attached package's program on the hub machine again
 personad extension enable <id> | disable <id> [--cascade]   --cascade: also disable extensions that depend on it
 personad extension sandbox <id> on|off|default       Whether to run in the sandbox (default: off for trusted marketplaces, on otherwise), see "Sandbox"
-personad extension write-approval <id> [on|off]      Inspect or toggle skipping per-call approval cards for non-outward write tools (on: skip, off: ask each time; outward tools still ask)
+personad extension write-approval <id> [on|off]      Inspect or toggle skipping per-call approval cards for non-outward write tools (on: skip, off: ask each time; outward tools ignore this switch)
 personad extension auth <id> [login|logout]          The extension's sign-in: status; login shows a QR code / link / code in the terminal and waits until done, see "Sign-in (auth)"
 personad extension contributions <id>                Each contribution and its switch
 personad extension contribution <id> <point>/<cid> on|off   Turn a single contribution on or off (for a connector, this is the connector's switch)
