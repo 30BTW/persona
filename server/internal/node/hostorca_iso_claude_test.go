@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/inputbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost/orcaisotest"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -115,7 +115,7 @@ func (c *isoClaude) box(t *testing.T) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	return modelpool.TuiPromptText(s)
+	return inputbox.Text(s)
 }
 
 func (c *isoClaude) waitBox(t *testing.T, what string, ok func(string) bool) {
@@ -139,19 +139,19 @@ func TestOrcaIsolatedClaudeBoxProbe(t *testing.T) {
 	waitBox("Claude's suggestion in the box", func(text string) bool { return text == suggestion })
 	turns := api.TurnCount()
 
-	probe := func(before string) boxVerdict {
+	probe := func(before string) inputbox.Verdict {
 		t.Helper()
 		b, err := o.h.PinBox(ctx, pane)
 		if err != nil {
 			t.Fatalf("pin: %v", err)
 		}
-		v, why := probeBox(ctx, b, before)
-		if v == boxUnclear() {
+		v, why := inputbox.Probe(ctx, b, before)
+		if v == inputbox.Unclear() {
 			t.Fatalf("the probe could not tell %q: %s", before, why)
 		}
 		return v
 	}
-	if v := probe(suggestion); v != boxSuggestion() {
+	if v := probe(suggestion); v != inputbox.Suggestion() {
 		t.Fatalf("Claude's suggestion read as %v", v)
 	}
 	waitBox("the suggestion back", func(text string) bool { return text == suggestion })
@@ -167,7 +167,7 @@ func TestOrcaIsolatedClaudeBoxProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 		waitBox("the draft "+d.shown, func(text string) bool { return text == d.shown })
-		if v := probe(d.shown); v != boxDraft() {
+		if v := probe(d.shown); v != inputbox.Draft() {
 			t.Fatalf("draft %q read as %v", d.shown, v)
 		}
 		if text, _ := box(); text != d.shown {
@@ -186,7 +186,7 @@ func TestOrcaIsolatedClaudeBoxProbe(t *testing.T) {
 
 	// After the probe a slash command goes in over the suggestion: /effort opens its picker.
 	waitBox("the suggestion back", func(text string) bool { return text == suggestion })
-	if v := probe(suggestion); v != boxSuggestion() {
+	if v := probe(suggestion); v != inputbox.Suggestion() {
 		t.Fatalf("Claude's suggestion read as %v", v)
 	}
 	if err := o.h.SendText(ctx, pane, "/effort"); err != nil {

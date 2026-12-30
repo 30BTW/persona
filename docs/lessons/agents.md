@@ -1338,7 +1338,7 @@ the prompt's command from elapsed time; capture the hook event or use a known by
 Under `NO_COLOR` Claude Code draws its suggested next message exactly like typed text, so the color check called it a
 draft and refused every message. Clear and Send could not help: `ctrl+k` `ctrl+u` empty a draft but do nothing to a
 suggestion, and the refusal offered the same clear again. Don't answer a new look of the suggestion with only another
-color rule. When colors say nothing, or a clear changes nothing, ask the box (`node/boxprobe.go`): a typed character
+color rule. When colors say nothing, or a clear changes nothing, ask the box (`node/agentexec/claude/inputbox`): a typed character
 replaces a suggestion and joins a draft. Ask only for a message someone sends: a restart that retries in the background would
 keep typing into a box its owner may be using. Forget a remembered draft after clearing it, since a suggestion taken with Tab
 and then cleared comes back with the same words.

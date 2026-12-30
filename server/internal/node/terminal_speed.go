@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -121,7 +122,7 @@ func (d claudeSpeedDeps) PlainDraftRefusal(ctx context.Context, pane string) err
 		return err
 	}
 	if box.draft {
-		return inputDraftRefusal("speed", box)
+		return modelpool.InputDraftRefusal("speed", box.box())
 	}
 	return nil
 }

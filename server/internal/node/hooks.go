@@ -320,7 +320,7 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 		decided := &hooks.TerminalDecision{}
 		askCtx, endAsk := context.WithCancel(context.WithValue(ctx, hooks.TerminalKey{}, decided))
 		defer endAsk()
-		stopWatch := n.planAfterTerminal(sid, func() {
+		stopWatch := n.watchPlan(sid, planThenWatch, planThenEvery, func() {
 			decided.Store(true) // the card is withdrawn as decided on the computer, not as a hook that went away
 			endAsk()
 		})

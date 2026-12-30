@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"pgregory.net/rapid"
 )
@@ -20,7 +19,7 @@ type historyRead struct {
 
 // staleClaude is a Claude Code terminal whose history is read now and then, on a clock that only Wait moves.
 type staleClaude struct {
-	*fakePaneDriver
+	*fakeTerminal
 	now   time.Duration
 	cycle []string
 	mode  string
@@ -58,18 +57,27 @@ func (c *staleClaude) Wait(d time.Duration) {
 	}
 }
 
-// modeList is what the node lists for the session in the terminal.
+// modeList is what the node lists for the session in the terminal, and how it presses and corrects a mode.
 type modeList struct {
-	TerminalPort
-	pane   string // where the session runs
-	mode   string
-	inTurn bool // a change of mode holds the terminal
+	picks TerminalPicks
+	site  ModeSite
+	mode  string
 }
 
-func (l *modeList) NoteModes(_, mode, _ string)         { l.mode = mode }
-func (l *modeList) NotifySoon()                         {}
-func (l *modeList) TryModesInput(string) (func(), bool) { return func() {}, !l.inTurn }
-func (l *modeList) Agent(string) (host.Agent, bool)     { return host.Agent{PaneID: l.pane}, true }
+func (l *modeList) drive(t *testing.T, c *staleClaude, target string) (bool, error) {
+	changed, shown, err := DriveTuiMode(t.Context(), c, l.site.pane, target, c.Wait)
+	if changed && err != nil {
+		l.mode = shown
+	}
+	l.picks.FinishDrive(l.site, shown, changed, err)
+	return changed, err
+}
+
+func (l *modeList) see(r ModeRead, text string) {
+	if id, mode := r.Correction(text); id != "" && l.picks.Consume(r, l.site) {
+		l.mode = mode
+	}
+}
 
 func modeFooter(mode string) string {
 	return "────────────\n❯ \n────────────\n" + map[string]string{
@@ -87,18 +95,17 @@ func TestRapidStaleScreenModeSwitch(t *testing.T) {
 		cycle := slices.Clone(tuiModeCycle[:rapid.IntRange(2, len(tuiModeCycle)).Draw(rt, "cycle")])
 		start := rapid.IntRange(0, len(cycle)-1).Draw(rt, "start")
 		target := rapid.SampledFrom(tuiModeCycle).Draw(rt, "target")
-		c := &staleClaude{fakePaneDriver: &fakePaneDriver{}, cycle: cycle, mode: cycle[start]}
+		c := &staleClaude{fakeTerminal: &fakeTerminal{}, cycle: cycle, mode: cycle[start]}
 		var stale, at time.Duration
 		for range rapid.IntRange(0, 3).Draw(rt, "history reads") {
 			from := at + time.Duration(rapid.IntRange(0, 3000).Draw(rt, "gap ms"))*time.Millisecond
 			at = from + time.Duration(rapid.IntRange(1, 30_000).Draw(rt, "lasts ms"))*time.Millisecond
 			c.reads, stale = append(c.reads, historyRead{from: from, to: at}), stale+at-from
 		}
-		list := &modeList{pane: pane, mode: cycle[start]}
-		edits := NewTerminalEdits(list, &TerminalPicks{}, 0)
+		list := &modeList{site: NewModeSite("s1", pane, 1, nil, time.Time{}, "", 0, ""), mode: cycle[start]}
 		c.look()
 
-		changed, err := edits.DriveMode(t.Context(), c, "s1", pane, target)
+		changed, err := list.drive(t, c, target)
 		away := -1
 		if i := slices.Index(cycle, target); i >= 0 {
 			away = (i - start + len(cycle)) % len(cycle)
@@ -120,53 +127,70 @@ func TestRapidStaleScreenModeSwitch(t *testing.T) {
 			return
 		}
 		c.now = max(c.now, at) // the history was read
-		edits.SeeMode(pane, c.look())
+		list.see(list.picks.BeforeRead(pane), c.look())
 		if list.mode != c.mode {
 			rt.Fatalf("lists %s, the terminal is in %s", list.mode, c.mode)
 		}
 	})
 }
 
-// TestSeeModeFollowsOnlyAFailedChange: a screen says the session's mode only after a change that failed in its pane,
-// once, and never while another change is under way or for a session that has left the pane.
+// TestSeeModeFollowsOnlyAFailedChange: a screen says the session's mode only when its read began after the change that
+// failed in its pane, once, and only for the run that change was pressed in.
 func TestSeeModeFollowsOnlyAFailedChange(t *testing.T) {
 	const pane = "w1:p1"
-	failed := func(t *testing.T) (*modeList, TerminalEdits) {
+	started := time.Unix(1, 0)
+	site := NewModeSite("s1", pane, 1, &started, started, "i1", 7, "p1")
+	fail := func(t *testing.T, l *modeList) {
 		t.Helper()
-		c := &staleClaude{fakePaneDriver: &fakePaneDriver{}, cycle: tuiModeCycle, mode: "acceptEdits", reads: []historyRead{{to: time.Hour}}}
-		l := &modeList{pane: pane, mode: "default"} // the user pressed shift+tab at the computer
-		n := NewTerminalEdits(l, &TerminalPicks{}, 0)
-		if changed, err := n.DriveMode(t.Context(), c, "s1", pane, "auto"); !changed || err == nil || c.keys != 1 {
+		c := &staleClaude{fakeTerminal: &fakeTerminal{}, cycle: tuiModeCycle, mode: "acceptEdits", reads: []historyRead{{to: time.Hour}}}
+		if changed, err := l.drive(t, c, "auto"); !changed || err == nil || c.keys != 1 {
 			t.Fatalf("changed=%v err=%v keys=%d", changed, err, c.keys)
 		}
 		if l.mode != "acceptEdits" {
 			t.Fatalf("lists %s, the terminal last showed acceptEdits", l.mode)
 		}
-		return l, n
 	}
-	see := func(t *testing.T, l *modeList, n TerminalEdits, on, text, want string) {
+	want := func(t *testing.T, l *modeList, r ModeRead, text, mode string) {
 		t.Helper()
-		if n.SeeMode(on, text); l.mode != want {
-			t.Fatalf("lists %s after %q on %s, want %s", l.mode, text, on, want)
+		if l.see(r, text); l.mode != mode {
+			t.Fatalf("lists %s after %q, want %s", l.mode, text, mode)
 		}
 	}
-	l, n := failed(t)
-	see(t, l, n, "w1:p2", modeFooter("plan"), "acceptEdits")
-	see(t, l, n, pane, modeFooter("acceptEdits"), "acceptEdits") // the old picture settles nothing
-	see(t, l, n, pane, "a dialog hides the footer", "acceptEdits")
-	l.inTurn = true
-	see(t, l, n, pane, modeFooter("plan"), "acceptEdits")
-	l.inTurn, l.pane = false, "w1:p2"
-	see(t, l, n, pane, modeFooter("plan"), "acceptEdits")
-	l.pane = pane
-	see(t, l, n, pane, modeFooter("plan"), "plan")
-	see(t, l, n, pane, modeFooter("auto"), "plan") // settled: later screens say nothing, as before
+	l := &modeList{site: site, mode: "default"} // the user pressed shift+tab at the computer
+	early := l.picks.BeforeRead(pane)
+	fail(t, l)
+	want(t, l, early, modeFooter("plan"), "acceptEdits") // its read began before the failure
+	first := l.picks.BeforeRead(pane)
+	fail(t, l)
+	want(t, l, first, modeFooter("plan"), "acceptEdits") // a new failure, though it shows the same
+	now := l.picks.BeforeRead(pane)
+	want(t, l, l.picks.BeforeRead("w1:p2"), modeFooter("plan"), "acceptEdits")
+	want(t, l, now, modeFooter("acceptEdits"), "acceptEdits") // the old picture settles nothing
+	want(t, l, now, "a dialog hides the footer", "acceptEdits")
+	again := started
+	for _, other := range []ModeSite{
+		NewModeSite("s2", pane, 1, &started, started, "i1", 7, "p1"),
+		NewModeSite("s1", "w1:p2", 1, &started, started, "i1", 7, "p1"),
+		NewModeSite("s1", pane, 2, &started, started, "i1", 7, "p1"),
+		NewModeSite("s1", pane, 1, &again, started, "i1", 7, "p1"), // confirmed again in the same instant
+		NewModeSite("s1", pane, 1, &started, started.Add(1), "i1", 7, "p1"),
+		NewModeSite("s1", pane, 1, &started, started, "i2", 7, "p1"),
+		NewModeSite("s1", pane, 1, &started, started, "i1", 8, "p1"),
+		NewModeSite("s1", pane, 1, &started, started, "i1", 7, "p2"),
+	} {
+		l.site = other
+		want(t, l, now, modeFooter("plan"), "acceptEdits")
+	}
+	l.site = site
+	want(t, l, now, modeFooter("plan"), "plan")
+	want(t, l, now, modeFooter("auto"), "plan") // settled: later screens say nothing
+	want(t, l, l.picks.BeforeRead(pane), modeFooter("auto"), "plan")
 
-	l, n = failed(t)
-	c := &staleClaude{fakePaneDriver: &fakePaneDriver{}, cycle: tuiModeCycle, mode: "plan"}
-	if _, err := n.DriveMode(t.Context(), c, "s1", pane, "auto"); err != nil {
+	fail(t, l)
+	c := &staleClaude{fakeTerminal: &fakeTerminal{}, cycle: tuiModeCycle, mode: "plan"}
+	if _, err := l.drive(t, c, "auto"); err != nil {
 		t.Fatal(err)
 	}
 	l.mode = "auto" // as its caller notes it
-	see(t, l, n, pane, modeFooter("plan"), "auto")
+	want(t, l, l.picks.BeforeRead(pane), modeFooter("plan"), "auto")
 }

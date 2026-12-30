@@ -146,7 +146,7 @@ suggested next message; Orca 1.4.284 still says on the local socket nothing of t
 takes only `cursor`, `limit` and `screen`; Orca's own "typed text" check, which skips dim cells, feeds only its
 delivery holds). Typing tells them apart: the suggestion gives way to a typed character, a draft keeps its text. So
 before Persona types a message (#19340) or one of its own slash commands (an effort, speed, model or queued ultracode
-change, or `/rename` for a new title, #19353) into a box that shows text, the node (`node/boxprobe.go`):
+change, or `/rename` for a new title, #19353) into a box that shows text, the node (`node/agentexec/claude/inputbox`):
 
 1. pins the terminal (`orcaHost.PinBox`): an Agent in front and no permission dialog (`front`), then every read and
    key fenced to the process Orca listed (`expectedIncarnationId`), never looked up again;
@@ -197,7 +197,7 @@ A message refused for a draft names it, and when the draft fills one row of the 
 cleared (`clearable`), as on herdr: the app offers Clear and Send, which sends the message again with that text as
 `clear_draft`. Orca's draft puts each row of the box on a line of its own, the rows a long line wraps onto too
 (checked live: at 120 columns a line of up to 116 characters is one row, a longer one comes back with a line break
-where it wraps), so a draft of one line is one row. The node (`node/boxprobe.go` `clearBox`):
+where it wraps), so a draft of one line is one row. The node (`inputbox.Clear` in `node/agentexec/claude/inputbox`):
 
 1. clears only when the box shows exactly that text, on one row, and probes it again (the draft memory is not trusted
    here): if it reads as Claude's suggestion after all, nothing is cleared and the message goes in; a probe that

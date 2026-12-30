@@ -3,11 +3,9 @@ package node
 import (
 	"cmp"
 	"context"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	claudedesktop "github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -146,27 +144,4 @@ func (n *Node) resolvePlanApproval(id, from string, ix proto.Interaction, res pr
 		_ = n.peer.Notify(proto.EventModeSet, proto.ModeSetEvent{SessionID: id, From: from, To: mode, Actor: res.ModeActor})
 	}
 	return mode
-}
-
-// How long, and how often, the node looks at the terminal while a plan waits to be decided. Long: a plan approved in
-// the terminal with "manually approve" is followed at once by a permission dialog, which hides the footer until it is
-// answered.
-var (
-	planThenWatch = 10 * time.Minute
-	planThenEvery = 3 * time.Second
-)
-
-// planThenSet bounds pressing the session over to its mode (modelpool.DriveTuiMode, whose waits have to fit in it).
-const planThenSet = 20 * time.Second
-
-type planWatchPort struct{ updateDeps }
-
-func (p planWatchPort) ReadPane(ctx context.Context, pane string) (string, error) {
-	return p.n.readPane(ctx, pane, "visible", 60)
-}
-
-// planAfterTerminal watches the TUI footer while a plan card is open: when the terminal decides the plan it calls
-// decidedHere once and moves the session to the recorded PlanThen mode if the terminal picked another.
-func (n *Node) planAfterTerminal(id string, decidedHere func()) (stop func()) {
-	return modelpool.WatchPlanAfterTerminal(planThenWatch, planThenEvery, planThenSet, id, short(id), n.planThen(id), decidedHere, planWatchPort{updateDeps{n: n, planHistory: n.state}})
 }

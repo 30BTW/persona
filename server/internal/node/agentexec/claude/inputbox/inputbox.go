@@ -1,8 +1,8 @@
-// Package inputbox holds what the node's box probe decides about the text in Claude Code's input box without touching a
-// terminal: whether a typed character was added to it, whether it fills one row, and which text was found typed. The
-// probe itself, its reads and its keys stay in the node (boxprobe.go).
+// Package inputbox owns what may be typed over in Claude Code's input box: the text a screen shows in it, the probe that
+// tells a typed draft from Claude's own suggestion, the clear of a draft, and which text was found typed. The terminal
+// is the caller's (Pinned).
 //
-//persona:layer library
+//persona:layer application
 package inputbox
 
 import (

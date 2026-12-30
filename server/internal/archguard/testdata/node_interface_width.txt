@@ -38,7 +38,6 @@ assistant.ProxyEnvDeps                            17
 assistant.W122SegmentRetireDeps                   17
 assistant.w122RecoveryTurn                        17
 agentexec/claude.ReadyPort                        16
-agentexec/modelpool.PaneDriver                    16
 agentexec/modelpool.terminalModes                 15
 agentexec/claude/desktop.DesktopModelsPort        14
 assistant.CompactionDeps                          14
@@ -94,7 +93,6 @@ screenport.Media                                  6
 agentexec/agy.IdleCompaction                      5
 agentexec/agy.desktopToolConn                     5
 agentexec/cursor.readonlyReportHost               5
-agentexec/modelpool.PlanWatchPort                 5
 agentexec/usageledger.Query                       5
 agentexec/usageledger.Source                      5
 agentexec/usageledger.ZstEngine                   5

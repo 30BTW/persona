@@ -112,13 +112,14 @@ func (n *Node) pollDialog(id, pane string, pid int, report dialogwire.OSC7501Sta
 
 func (n *Node) readDialogFor(pane string, p *paneDialog, codex bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	before := n.switches().BeforeRead(pane)
 	text, err := n.dialogScreen(ctx, pane)
 	cancel()
 	head := ""
 	if err == nil && codex {
 		head = codexask.RestingDialogHead(text)
 	} else if err == nil {
-		n.terminalEdits().SeeMode(pane, text)
+		n.correctMode(pane, before, text)
 		n.seePluginAsk(p.session, pane, text) // "Turn on the plugin …?" for this build's plugin (claudeplugin_ask.go)
 		if p.report.State == dialogwire.OSC7501Blocked &&
 			(p.report.Kind == dialogwire.OSC7501Permission || p.report.Kind == dialogwire.OSC7501Question) {

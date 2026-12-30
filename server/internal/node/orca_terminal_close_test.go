@@ -397,7 +397,6 @@ func (f orcaCloseFixture) task(t *testing.T, pid int) devicewire.TaskTerminal {
 }
 
 func TestOrcaTaskTerminalCloseAfterAcceptance(t *testing.T) {
-	fastBoxProbe(t)
 	for _, scenario := range []string{"closed", "no authorization", "orphaned during check", "focus changes", "split", "last tab", "process replaced", "live work", "inspection changes", "draft", "typed draft", "suggestion", "viewer", "wrong session", "write fails"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newOrcaCloseFixture(t)

@@ -39,24 +39,18 @@ func httpStatusForRPC(err error) (int, string) {
 	return rec.Code, body.Code
 }
 
-type fakePaneDriver struct {
+type fakeTerminal struct {
 	screens   []string
 	idx       int
-	readErr   error
-	paneGone  bool
 	box       Box
-	canType   bool
 	texts     []string
 	keys      [][]string
 	onSendKey func(keys []string)
 }
 
-func (f *fakePaneDriver) AwaitingInput(string) bool { return false }
+func (f *fakeTerminal) AwaitingInput(string) bool { return false }
 
-func (f *fakePaneDriver) ReadPane(context.Context, string) (string, error) {
-	if f.readErr != nil {
-		return "", f.readErr
-	}
+func (f *fakeTerminal) ReadPane(context.Context, string) (string, error) {
 	if len(f.screens) == 0 {
 		return "", nil
 	}
@@ -64,7 +58,7 @@ func (f *fakePaneDriver) ReadPane(context.Context, string) (string, error) {
 	return f.screens[i], nil
 }
 
-func (f *fakePaneDriver) SendKeys(_ context.Context, _ string, keys ...string) error {
+func (f *fakeTerminal) SendKeys(_ context.Context, _ string, keys ...string) error {
 	f.keys = append(f.keys, slices.Clone(keys))
 	if f.onSendKey != nil {
 		f.onSendKey(keys)
@@ -76,31 +70,17 @@ func (f *fakePaneDriver) SendKeys(_ context.Context, _ string, keys ...string) e
 	return nil
 }
 
-func (f *fakePaneDriver) SendText(_ context.Context, _, text string) error {
+func (f *fakeTerminal) SendText(_ context.Context, _, text string) error {
 	f.texts = append(f.texts, text)
 	return nil
 }
 
-func (f *fakePaneDriver) HostPrompt(context.Context, string, string) error { return nil }
-func (f *fakePaneDriver) CanTypeText(string) bool                          { return f.canType }
-func (f *fakePaneDriver) StrayPicker(context.Context, string) (bool, error) {
-	return false, nil
-}
-func (f *fakePaneDriver) ClosePicker(context.Context, string) error { return nil }
-func (f *fakePaneDriver) ReadBox(context.Context, string) (Box, error) {
-	return f.box, nil
-}
-func (f *fakePaneDriver) DraftRefusal(Box) error      { return errors.New("draft") }
-func (f *fakePaneDriver) Wait(time.Duration)          {}
-func (f *fakePaneDriver) PaneGone(error) bool         { return f.paneGone }
-func (f *fakePaneDriver) DeliveryRefusal(error) error { return nil }
-func (f *fakePaneDriver) NoPaneForModes(string) error {
-	return &rpc.Error{Code: proto.CodeModesNotRunning, Message: "not running"}
-}
-func (f *fakePaneDriver) Refuse(code, message string, data json.RawMessage) error {
-	return &rpc.Error{Code: code, Message: message, Data: data}
-}
-func (f *fakePaneDriver) Logf(string, ...any) {}
+func (f *fakeTerminal) HostPrompt(context.Context, string, string) error { return nil }
+func (f *fakeTerminal) ReadBox(context.Context, string) (Box, error)     { return f.box, nil }
+func (f *fakeTerminal) DialogRefusal(plain string) error                 { return errors.New(plain) }
+func (f *fakeTerminal) Logf(string, ...any)                              {}
+
+func noWait(time.Duration) {}
 
 func TestMergeModesPrefersNewer(t *testing.T) {
 	old := time.Now().Add(-time.Minute)
@@ -140,11 +120,10 @@ func TestDriveEffortConfirmsForThisSession(t *testing.T) {
 		"2.1.2xx":        {"  ←/→ to adjust · Enter to confirm · Esc to cancel", "enter"},
 	} {
 		picker := effortSlider330Migrated(c.footer)
-		d := &fakePaneDriver{
+		d := &fakeTerminal{
 			screens: []string{empty, picker, picker, done},
-			canType: true,
 		}
-		if err := DriveEffort(context.Background(), d, "w1:p1", "medium"); err != nil {
+		if err := DriveEffort(context.Background(), d, "w1:p1", "medium", true, noWait); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if !slices.Equal(d.texts, []string{"/effort"}) {
@@ -167,24 +146,24 @@ func TestPickDefaultEffort(t *testing.T) {
 			"\n  ←/→ to adjust · Enter to confirm · s for this session only · Esc to cancel"
 	}
 	// Opened on xhigh; lefts land on low, one right reaches medium, the model's default.
-	d := &fakePaneDriver{screens: []string{picker(3), picker(0), picker(1), picker(2)}}
-	if err := pickDefaultEffort(context.Background(), d, "w1:p1"); err != nil {
+	d := &fakeTerminal{screens: []string{picker(3), picker(0), picker(1), picker(2)}}
+	if err := pickDefaultEffort(context.Background(), d, "w1:p1", noWait); err != nil {
 		t.Fatal(err)
 	}
 	if len(d.keys) != 2 || len(d.keys[0]) != 6 || d.keys[0][0] != "left" || !slices.Equal(d.keys[1], []string{"right"}) {
 		t.Fatalf("keys %v", d.keys)
 	}
 	// No slot marked as the default (an organization's setting): give up instead of guessing.
-	d = &fakePaneDriver{screens: []string{picker(0), picker(0), picker(2), picker(2), picker(2), picker(2)}}
-	if err := pickDefaultEffort(context.Background(), d, "w1:p1"); err == nil {
+	d = &fakeTerminal{screens: []string{picker(0), picker(0), picker(2), picker(2), picker(2), picker(2)}}
+	if err := pickDefaultEffort(context.Background(), d, "w1:p1", noWait); err == nil {
 		t.Fatal("no default found but no error")
 	}
 }
 
 func TestDriveTuiModeRefusalsAreCodedNot502(t *testing.T) {
 	t.Run("dialog open", func(t *testing.T) {
-		d := &fakePaneDriver{screens: []string{loadScreenFixture(t, "claude-2.1.312-trust-162.txt")}}
-		_, _, err := DriveTuiMode(context.Background(), d, "sid-a", "w1:p1", "plan")
+		d := &fakeTerminal{screens: []string{loadScreenFixture(t, "claude-2.1.312-trust-162.txt")}}
+		_, _, err := DriveTuiMode(context.Background(), d, "w1:p1", "plan", noWait)
 		status, code := httpStatusForRPC(err)
 		if status != http.StatusConflict || code != screen.DialogOpen {
 			t.Fatalf("status=%d code=%q err=%v, want 409 %s", status, code, err, screen.DialogOpen)
@@ -192,20 +171,11 @@ func TestDriveTuiModeRefusalsAreCodedNot502(t *testing.T) {
 	})
 
 	t.Run("missing composer", func(t *testing.T) {
-		d := &fakePaneDriver{screens: []string{"user@host:~/repo$ \n"}}
-		_, _, err := DriveTuiMode(context.Background(), d, "sid-a", "w1:p1", "plan")
+		d := &fakeTerminal{screens: []string{"user@host:~/repo$ \n"}}
+		_, _, err := DriveTuiMode(context.Background(), d, "w1:p1", "plan", noWait)
 		status, code := httpStatusForRPC(err)
 		if status != http.StatusConflict || code != proto.CodeModesNoComposer {
 			t.Fatalf("status=%d code=%q err=%v, want 409 %s", status, code, err, proto.CodeModesNoComposer)
-		}
-	})
-
-	t.Run("pane gone during read", func(t *testing.T) {
-		d := &fakePaneDriver{readErr: errors.New("pane_not_found"), paneGone: true}
-		_, _, err := DriveTuiMode(context.Background(), d, "sid-a", "w1:p1", "plan")
-		status, code := httpStatusForRPC(err)
-		if status != http.StatusConflict || code != proto.CodeModesNotRunning {
-			t.Fatalf("status=%d code=%q err=%v, want 409 %s", status, code, err, proto.CodeModesNotRunning)
 		}
 	})
 
@@ -217,14 +187,14 @@ func TestDriveTuiModeRefusalsAreCodedNot502(t *testing.T) {
 			"────────────\n❯ \n────────────\n⏵⏵ auto mode on (shift+tab to cycle)\n",
 		}
 		step := 0
-		d := &fakePaneDriver{screens: []string{cycle[0]}}
+		d := &fakeTerminal{screens: []string{cycle[0]}}
 		d.onSendKey = func(keys []string) {
 			if slices.Equal(keys, []string{"shift+tab"}) {
 				step = (step + 1) % len(cycle)
 				d.screens = []string{cycle[step]}
 			}
 		}
-		_, _, err := DriveTuiMode(context.Background(), d, "sid-a", "w1:p1", proto.ModeBypass)
+		_, _, err := DriveTuiMode(context.Background(), d, "w1:p1", proto.ModeBypass, noWait)
 		status, code := httpStatusForRPC(err)
 		if status != http.StatusConflict || code != proto.CodeModesBypassUnavailable {
 			t.Fatalf("status=%d code=%q err=%v, want 409 %s", status, code, err, proto.CodeModesBypassUnavailable)
@@ -232,8 +202,8 @@ func TestDriveTuiModeRefusalsAreCodedNot502(t *testing.T) {
 	})
 
 	t.Run("non-bypass cycle exhausted", func(t *testing.T) {
-		d := &fakePaneDriver{screens: []string{"────────────\n❯ \n────────────\n? for shortcuts\n"}}
-		_, _, err := DriveTuiMode(context.Background(), d, "sid-a", "w1:p1", "plan")
+		d := &fakeTerminal{screens: []string{"────────────\n❯ \n────────────\n? for shortcuts\n"}}
+		_, _, err := DriveTuiMode(context.Background(), d, "w1:p1", "plan", noWait)
 		status, code := httpStatusForRPC(err)
 		if status != http.StatusConflict || code != proto.CodeModesTUIFailed {
 			t.Fatalf("status=%d code=%q err=%v, want 409 %s", status, code, err, proto.CodeModesTUIFailed)

@@ -508,14 +508,14 @@ func (n *Node) checkPaneReady(ctx context.Context, pane, kind string, opts sendO
 // plainBoxRefusal checks Claude's input box on a plain screen (host.PlainScreen: Orca) before a message or one of
 // Persona's commands goes in, shown being the screen as just read (#19340, #17042). An empty box, or the new-session
 // tip, takes it. Other text is a draft typed at the computer or Claude's grey suggestion, which look the same without
-// colors: the box probe tells them apart (boxprobe.go). The suggestion takes it (the paste replaces it); a draft
+// colors: the box probe tells them apart (inputbox.Probe). The suggestion takes it (the paste replaces it); a draft
 // refuses it with its text (input_draft, as herdr's colored check does; clearable when it fills one row, which
 // ctrl+k ctrl+u empty), and is left as it was; a probe that cannot tell refuses it too (input_box_unclear). A send
 // whose user chose to clear that exact draft (clear_draft) has it cleared and the box confirmed free first
 // (clearClaudeBox). A host that cannot probe keeps the check from before the probe: only dialogs refuse.
 func (n *Node) plainBoxRefusal(ctx context.Context, pane, shown, clearDraft string) error {
-	text, _ := modelpool.TuiPromptText(shown)
-	if modelpool.PromptTextEmpty(text) {
+	text, _ := inputbox.Text(shown)
+	if inputbox.Empty(text) {
 		return nil
 	}
 	if h, _, err := n.paneHost(pane); err != nil {
@@ -536,7 +536,7 @@ func (n *Node) plainBoxRefusal(ctx context.Context, pane, shown, clearDraft stri
 		if err != nil {
 			return n.unreadScreen(pane, err)
 		}
-		if text, _ = modelpool.TuiPromptText(s); modelpool.PromptTextEmpty(text) {
+		if text, _ = inputbox.Text(s); inputbox.Empty(text) {
 			return nil
 		}
 	}
@@ -554,9 +554,9 @@ func (n *Node) plainBoxRefusal(ctx context.Context, pane, shown, clearDraft stri
 		if r := deliveryRefusal(err); r != nil {
 			return r // the terminal could not be pinned for the probe (a permission dialog, no agent in front)
 		}
-		return unclearBoxRefusal(box.text)
+		return modelpool.UnclearBoxRefusal(box.text)
 	case box.unclear:
-		return unclearBoxRefusal(box.text)
+		return modelpool.UnclearBoxRefusal(box.text)
 	}
 	// Never the draft's text in the log.
 	n.logf("send to %s refused: text typed in the box (box probe)", pane)
@@ -671,7 +671,7 @@ func dialogRefusal(plain string) error { return dialogRefusalOf(plain, true) }
 // notice, since the dialog's head and other options may be above them.
 func dialogRefusalOf(plain string, whole bool) error {
 	head, notice := screen.DialogHead(plain), whole && screen.NoticeOnly(plain)
-	picker := whole && !notice && modelpool.EffortPickerShown(plain) // Esc closes it, nothing changed: dismiss_notice may (effort_picker.go)
+	picker := whole && !notice && modelpool.EffortPickerShown(plain) // Esc closes it, nothing changed: dismiss_notice may (claude_modes.go)
 	msg := dialogMessage
 	if head != "" {
 		msg = "电脑上的终端正开着一个对话框（「" + clipDialog(head, 120) + "」），这条消息没有发出去："

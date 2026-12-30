@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -29,7 +30,7 @@ func (d updateDeps) CheckEffortPane(ctx context.Context, pane string) error {
 	return d.n.checkPaneFor(ctx, pane, "claude", sendOpts{readBox: true, boxByCaller: true})
 }
 func (d updateDeps) StrayPicker(ctx context.Context, pane string) (bool, error) {
-	return d.n.strayEffortPicker(ctx, pane)
+	return modelpool.CloseStrayPicker(ctx, effortKeys{d.n}, pane)
 }
 func (d updateDeps) ConfirmModelEffort(id, effort string) {
 	n := d.n

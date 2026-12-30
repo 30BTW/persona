@@ -9,6 +9,7 @@ import (
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/inputbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/orcahost"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
@@ -75,7 +76,7 @@ func (h orcaLocal) TerminalSize(ctx context.Context, pid int) (int, int, error) 
 	return orcaTTYSize(ctx, pid)
 }
 
-func (h *orcaHost) PinBox(ctx context.Context, pane host.PaneRef) (pinnedBox, error) {
+func (h *orcaHost) PinBox(ctx context.Context, pane host.PaneRef) (inputbox.Pinned, error) {
 	return h.Host.PinBox(ctx, pane)
 }
 

@@ -153,7 +153,7 @@ func TestBypassNonRestartableKnownProcessReturnsCoded409WithoutShiftTab(t *testi
 	}
 }
 
-// Pane-gone during a herdr pane.read returns coded modes_not_running (HTTP 409) via modesPaneDriver.PaneGone.
+// Pane-gone during a herdr pane.read returns coded modes_not_running (HTTP 409) from the terminal's own keys.
 func TestTUISetModePaneGoneRefusalIsCodedNot502(t *testing.T) {
 	n, f, _ := herdrNode(t)
 	seedAgents(t, n, f, claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", "/tmp/m", ""))

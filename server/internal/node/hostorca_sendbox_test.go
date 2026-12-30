@@ -32,7 +32,6 @@ func orcaSend(t *testing.T, n *Node, extra map[string]any) error {
 // Claude's suggestion in the box: probed (the sentinel and its backspace), then the message is pasted over it and
 // submitted, as before the probe.
 func TestOrcaSendOverClaudesSuggestion(t *testing.T) {
-	fastBoxProbe(t)
 	n, o, _ := orcaSession(t)
 	n.claudeTiming.Grace = 20 * time.Millisecond
 	orcaBoxReads(o, "run the tests", "", nil)
@@ -64,7 +63,6 @@ func TestOrcaSendOverClaudesSuggestion(t *testing.T) {
 // draft left as it was (only the probe's sentinel and backspace typed). Sent again while the box shows the same draft,
 // it is refused with nothing typed. Before the probe the message went in after the draft and both were submitted.
 func TestOrcaSendRefusesADraft(t *testing.T) {
-	fastBoxProbe(t)
 	for _, c := range []struct {
 		draft, shown string
 		clearable    bool
@@ -105,7 +103,6 @@ func TestOrcaSendRefusesADraft(t *testing.T) {
 // "Clear and send": the box is probed again (the memory of the refused draft is not trusted), the draft cleared with
 // ctrl+k ctrl+u, the box probed once more (Claude's suggestion is back), and only then the message goes in.
 func TestOrcaSendClearsTheDraftItWasToldTo(t *testing.T) {
-	fastBoxProbe(t)
 	const draft = "fix the flaky test"
 	n, o, _ := orcaSession(t)
 	n.claudeTiming.Grace = 20 * time.Millisecond
@@ -192,7 +189,6 @@ func TestOrcaSendClearsTheDraftItWasToldTo(t *testing.T) {
 // sentinel not erased on a guess; a permission dialog Orca reports refuses it as a dialog. An Orca that lists terminals
 // without their process is not probed: the message goes in as before the probe.
 func TestOrcaSendWhenTheProbeCannotTell(t *testing.T) {
-	fastBoxProbe(t)
 	n, o, _ := orcaSession(t)
 	n.claudeTiming.Grace = 20 * time.Millisecond
 	o.Handle("terminal.read", func(map[string]any) any { return orcaRead(orcaClaudeScreen(orcaManualFooter), "fix it") })
@@ -237,7 +233,6 @@ func TestOrcaSendWhenTheProbeCannotTell(t *testing.T) {
 // Renaming a live Claude types /rename into its box after the same check (#19353): over Claude's suggestion it goes in,
 // a draft refuses it with nothing but the probe typed (before, /rename went in after the draft and both were sent).
 func TestOrcaRenameChecksTheBox(t *testing.T) {
-	fastBoxProbe(t)
 	rename := func(n *Node) error {
 		_, err := request(t, n, "session.rename", map[string]any{"session_id": sidA, "title": "fix the build"})
 		return err

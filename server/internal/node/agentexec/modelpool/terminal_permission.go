@@ -9,41 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-// DriveMode is DriveTuiMode for session id in pane. After a failure that pressed a key the session shows the mode last
-// seen there, not the one from before, and SeeMode corrects it from then on.
-func (n TerminalEdits) DriveMode(ctx context.Context, d PaneDriver, id, pane, target string) (bool, error) {
-	changed, shown, err := DriveTuiMode(ctx, d, id, pane, target)
-	if changed {
-		left := leftMode{}
-		if err != nil {
-			left = leftMode{id: id, shown: shown}
-			n.port.NoteModes(id, shown, "")
-		}
-		n.picks.setLeftMode(pane, left)
-	}
-	return changed, err
-}
-
-// SeeMode takes a screen of pane read for something else. When a change of mode failed there, the first other mode it
-// shows is the one the terminal was left in, and the session's.
-func (n TerminalEdits) SeeMode(pane, text string) {
-	left, mode := n.picks.leftMode(pane), TuiMode(text)
-	if left.id == "" || mode == "" || mode == left.shown {
-		return
-	}
-	unlock, ok := n.port.TryModesInput(left.id)
-	if !ok {
-		return // a change is under way, and says itself what it left
-	}
-	defer unlock()
-	if a, live := n.port.Agent(left.id); !live || a.PaneID != pane || n.picks.leftMode(pane) != left {
-		return // another session is in the pane, or a change just ended
-	}
-	n.picks.setLeftMode(pane, leftMode{})
-	n.port.NoteModes(left.id, mode, "")
-	n.port.NotifySoon()
-}
-
 func (n TerminalEdits) DropPermission(id, mode string) bool {
 	pick := n.picks.Permission(id)
 	if pick.mode == "" {

@@ -8,10 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/herdr"
-	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude"
+	"github.com/nwverse/persona/server/internal/node/agentexec/claude/inputbox"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelpool"
 	"github.com/nwverse/persona/server/internal/node/agentexec/runtimereg"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
@@ -212,9 +211,12 @@ func (n *Node) clearModesOnReadonlyBind(id string, h *runtimeConn) {
 	n.modes[id] = m
 }
 func (n *Node) noteModes(id, mode, effort string) {
-	now := time.Now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.noteModesLocked(id, mode, effort)
+}
+func (n *Node) noteModesLocked(id, mode, effort string) {
+	now := time.Now()
 	if n.modes == nil {
 		n.modes = map[string]sessionModes{}
 	}
@@ -581,7 +583,7 @@ func (d updateDeps) InputTurn(ctx context.Context, id string) (func(), error) {
 func (d updateDeps) TakeModesInput(id string) func() { return d.n.switches().modesInput.Take(id) }
 func (d updateDeps) DriveModes(id string) func()     { return d.n.driveModes(id) }
 func (d updateDeps) TuiSetMode(ctx context.Context, id, pane, mode string) (bool, error) {
-	return d.n.terminalEdits().DriveMode(ctx, modesPaneDriver{d.n}, id, pane, mode)
+	return d.n.drivePermission(ctx, id, pane, mode)
 }
 func (d updateDeps) ModesOf(id string) (string, string) { return d.n.modesOf(id) }
 func (d updateDeps) FollowResumeMode(id, mode string)   { d.n.followClaudeResumeMode(id, mode, true) }
@@ -853,8 +855,8 @@ func (n *Node) claudeBox(ctx context.Context, pane string, probe bool) (boxState
 	if err != nil {
 		return boxState{}, err
 	}
-	text, _ := modelpool.TuiPromptText(plain)
-	if modelpool.TuiPromptEmpty(plain) {
+	text, shown := inputbox.Text(plain)
+	if shown && inputbox.Empty(text) {
 		return boxState{text: text}, nil
 	}
 	if !probe || !n.plainScreen(pane) { // a herdr box is probed for a message only (checkPaneReady)
@@ -869,68 +871,16 @@ func (n *Node) probedBox(ctx context.Context, pane, text string) (boxState, erro
 		return boxState{text: text, draft: true, plain: true}, nil
 	case err != nil:
 		return boxState{text: text, draft: true, unclear: true}, err
-	case v == boxSuggestion():
+	case v == inputbox.Suggestion():
 		return boxState{text: text}, nil
-	case v == boxDraft():
+	case v == inputbox.Draft():
 		return boxState{text: text, draft: true}, nil
 	}
 	return boxState{text: text, draft: true, unclear: true}, nil
 }
-func inputDraftRefusal(what string, b boxState) error {
-	if b.unclear {
-		return unclearBoxRefusal(b.text)
-	}
-	key := modelpool.InputDraftRefusalKey(what, b.plain)
-	text := modelpool.ClipDraft(b.text)
-	return refusal(screen.InputDraft, i18n.T(i18n.Default, key, i18n.Args{"draft": text}), map[string]any{"draft": text})
+func (b boxState) box() modelpool.Box {
+	return modelpool.NewBox(b.text, b.draft, b.seen, b.plain, b.unclear)
 }
-func unclearBoxRefusal(text string) error {
-	text = modelpool.ClipDraft(text)
-	return refusal(screen.InputDraft, i18n.T(i18n.Default, "rpc-errors.input_box_unclear", i18n.Args{"draft": text}),
-		map[string]any{"draft": text})
-}
-func (n *Node) tuiSetEffort(ctx context.Context, pane, effort string) error {
-	return modelpool.DriveEffort(ctx, modesPaneDriver{n}, pane, effort)
-}
-
-type modesPaneDriver struct{ n *Node }
-
-func (d modesPaneDriver) ReadPane(ctx context.Context, pane string) (string, error) {
-	return d.n.readPane(ctx, pane, "visible", 60)
-}
-func (d modesPaneDriver) SendKeys(ctx context.Context, pane string, keys ...string) error {
-	return d.n.sendKeys(ctx, pane, keys...)
-}
-func (d modesPaneDriver) SendText(ctx context.Context, pane, text string) error {
-	return d.n.sendText(ctx, pane, text)
-}
-func (d modesPaneDriver) HostPrompt(ctx context.Context, pane, text string) error {
-	return d.n.hostPrompt(ctx, pane, text)
-}
-func (d modesPaneDriver) CanTypeText(pane string) bool { return d.n.canTypeText(pane) }
-func (d modesPaneDriver) StrayPicker(ctx context.Context, pane string) (bool, error) {
-	return d.n.strayEffortPicker(ctx, pane)
-}
-func (d modesPaneDriver) ClosePicker(ctx context.Context, pane string) error {
-	return d.n.closeEffortPicker(ctx, pane)
-}
-func (d modesPaneDriver) ReadBox(ctx context.Context, pane string) (modelpool.Box, error) {
-	b, err := d.n.claudeBox(ctx, pane, true)
-	return modelpool.NewBox(b.text, b.draft, b.seen, b.plain, b.unclear), err
-}
-func (d modesPaneDriver) DraftRefusal(b modelpool.Box) error {
-	return inputDraftRefusal("effort", boxState{text: b.Text(), draft: b.Draft(), seen: b.Seen(), plain: b.Plain(), unclear: b.Unclear()})
-}
-func (d modesPaneDriver) Wait(dur time.Duration) { time.Sleep(dur) }
-func (d modesPaneDriver) PaneGone(err error) bool {
-	return herdr.IsPaneNotFound(err) || errors.Is(err, errTerminalFinished) || errors.Is(err, host.ErrNotRunning)
-}
-func (d modesPaneDriver) DeliveryRefusal(err error) error { return deliveryRefusal(err) }
-func (d modesPaneDriver) NoPaneForModes(id string) error  { return d.n.noPaneForModes(id) }
-func (d modesPaneDriver) Refuse(code, message string, data json.RawMessage) error {
-	return refusal(code, message, rawMap(data))
-}
-func (d modesPaneDriver) Logf(format string, args ...any) { d.n.logf(format, args...) }
 
 func (n *Node) syncAssistantModes(ctx context.Context, p *nodeassistant.Process) error {
 	return modelpool.SyncAssistantModes(ctx, p, assistantModesPort{ownerOf(p, n)})
@@ -1052,11 +1002,6 @@ func (n *Node) recordAssistantMode(p *nodeassistant.Process, field, value string
 
 func (n *Node) terminalAwaitingInput(id string) bool {
 	return n.waitsForInput(id) || n.hasPendingInteraction(id)
-}
-
-func (d modesPaneDriver) AwaitingInput(pane string) bool {
-	id := d.n.panes.View().Session(pane)
-	return id != "" && d.n.terminalAwaitingInput(id)
 }
 
 func (d updateDeps) DeferTerminalMode(ctx context.Context, id, pane, mode string, cancelled bool) (string, error) {

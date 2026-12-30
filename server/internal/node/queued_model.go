@@ -257,7 +257,7 @@ func (d updateDeps) ModelQueuePane(id, pane, agent string) bool {
 func (d updateDeps) AgentsListRefusal(id string) error { return d.n.agentsListRefusal(id) }
 func (d updateDeps) AwaitingInput(id string) bool      { return d.n.terminalAwaitingInput(id) }
 func (d updateDeps) DialogRefusal(text string) error   { return dialogRefusal(text) }
-func (d updateDeps) PaneGone(err error) bool           { return (modesPaneDriver{n: d.n}).PaneGone(err) }
+func (d updateDeps) PaneGone(err error) bool           { return paneGone(err) }
 func (d updateDeps) Finished(err error) bool           { return errors.Is(err, errTerminalFinished) }
 func (d updateDeps) UnreadBox() error                  { return unreadBoxRefusal() }
 func (d updateDeps) TryWrite(id string) (func(), bool) { return d.n.execution().Writes().TryTake(id) }

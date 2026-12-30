@@ -141,13 +141,6 @@ func TestRapidModesTui(t *testing.T) {
 		}
 		_ = TuiComposerVisible(screen)
 		_ = tuiPromptingScreen(screen)
-		_ = TuiPromptEmpty(screen)
-		if text, ok := TuiPromptText(screen); ok {
-			if text == "" {
-				rt.Fatalf("TuiPromptText reported ok with empty text for %q", screen)
-			}
-		}
-		_ = PromptTextEmpty(rapid.String().Draw(rt, "promptText"))
 
 		clipped := ClipDraft(screen)
 		if utf8.RuneCountInString(clipped) > 201 {
@@ -165,19 +158,6 @@ func TestRapidModesTui(t *testing.T) {
 		}
 		if !TuiComposerVisible(composed) || !tuiPromptingScreen(composed) {
 			rt.Fatalf("composer not visible/prompting for %q", composed)
-		}
-
-		// Empty / tip prompt boxes read empty; a generated typed draft does not.
-		if !TuiPromptEmpty(box + "  ? for shortcuts") {
-			rt.Fatal("fresh empty box should read as empty")
-		}
-		tip := "────\n❯ Try \"create a util logging.py that...\"\n────\n  ? for shortcuts"
-		if !TuiPromptEmpty(tip) {
-			rt.Fatal("new-session tip should read as empty")
-		}
-		draft := rapid.SampledFrom([]string{"half-typed draft", "fix this bug", "hello world"}).Draw(rt, "draft")
-		if TuiPromptEmpty("────\n❯ " + draft + "\n────\n  ? for shortcuts") {
-			rt.Fatalf("typed draft %q read as empty", draft)
 		}
 	})
 }

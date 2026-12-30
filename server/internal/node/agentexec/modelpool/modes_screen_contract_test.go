@@ -33,19 +33,6 @@ func TestTuiMode(t *testing.T) {
 	}
 }
 
-func TestTuiPromptEmpty(t *testing.T) {
-	for screen, want := range map[string]bool{
-		"────\n❯ \n────\n  ? for shortcuts":                                         true,
-		"────\n❯ Try \"create a util logging.py that...\"\n────\n  ? for shortcuts": true,
-		"────\n❯ half-typed draft\n────\n  ? for shortcuts":                         false,
-		"no prompt here": false,
-	} {
-		if got := TuiPromptEmpty(screen); got != want {
-			t.Errorf("TuiPromptEmpty(%q) = %v", screen, got)
-		}
-	}
-}
-
 func TestValidModesAndFlags(t *testing.T) {
 	if err := ValidateModeEffort("plan", "xhigh"); err != nil {
 		t.Fatal(err)

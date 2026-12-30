@@ -127,39 +127,6 @@ func tuiPromptingScreen(text string) bool { return claude.TuiPromptingScreen(tex
 // TuiMode reads the permission mode off the TUI's footer: the lines under the input box's bottom rule.
 func TuiMode(screenText string) string { return claude.TuiMode(screenText) }
 
-// TuiPromptEmpty reports whether nothing is typed in the TUI's input box (the hint text on a fresh session counts as
-// empty), so the /effort command is not appended to someone's draft.
-func TuiPromptEmpty(screenText string) bool {
-	text, ok := TuiPromptText(screenText)
-	return ok && PromptTextEmpty(text)
-}
-
-// PromptTextEmpty reports whether the box's text (TuiPromptText) is nothing typed: no text, or the new-session tip.
-func PromptTextEmpty(text string) bool { return text == "" || strings.HasPrefix(text, `Try "`) }
-
-// TuiPromptText is the text of the last `❯` row of a plain screen, with the rows under it when a rule closes them (the
-// box's bottom rule: a draft that wraps or has several lines), trimmed; ok is false when no row starts with `❯`.
-func TuiPromptText(screenText string) (string, bool) {
-	lines := strings.Split(screenText, "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		rest, ok := strings.CutPrefix(strings.TrimSpace(lines[i]), "❯")
-		if !ok {
-			continue
-		}
-		rows := []string{strings.TrimSpace(rest)}
-		for j, l := range lines[i+1:] {
-			if strings.HasPrefix(strings.TrimSpace(l), "──") {
-				for _, r := range lines[i+1 : i+1+j] {
-					rows = append(rows, strings.TrimSpace(r))
-				}
-				break
-			}
-		}
-		return strings.TrimSpace(strings.Join(rows, "\n")), true
-	}
-	return "", false
-}
-
 // ClipDraft is a box's text as a refusal names it: its first 200 characters.
 func ClipDraft(text string) string {
 	if r := []rune(text); len(r) > 200 {
@@ -215,7 +182,7 @@ func pickerKeys(levels []string, effort string) []string {
 }
 
 // EffortSliderTitleRe and EffortSliderFooterRe are the 2.1.330 slider heading/footer rules. The node keeps its own
-// copies of the same literals for effort_picker.go's close-watcher (this package may not import node), matching the
+// copies of the same literals for the picker's close-watcher (this package may not import node), matching the
 // split already used for the classification regexes in classify.go.
 var (
 	effortSliderTitleRe  = lazyre.New(`(?m)^[\t ]*Effort[\t ]*\r?$`)

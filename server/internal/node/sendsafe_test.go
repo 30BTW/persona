@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/testkit"
 )
 
 func screenFixture(t *testing.T, name string) string {
@@ -50,7 +51,7 @@ type fakePane struct {
 	// readLines: the lines each read asked for, colored ones as negative numbers.
 	readLines []int
 	// sim: a live input box to serve instead of screens; paint: the color it draws its rules and suggestion in ("": none).
-	sim   *claudeBoxSim
+	sim   *testkit.ClaudeBox
 	paint string
 }
 
@@ -107,8 +108,8 @@ func (f *fakePane) serve(t *testing.T) *herdr.Client {
 					text = f.screens[f.state]
 				} else if text, _ = f.sim.Read(context.Background()); ansi && f.paint != "" {
 					text = strings.ReplaceAll(text, orcaRule, f.paint+orcaRule+"\x1b[0m")
-					if len(f.sim.typed) == 0 {
-						text = strings.Replace(text, f.sim.suggestion, f.paint+f.sim.suggestion+"\x1b[0m", 1)
+					if len(f.sim.Typed) == 0 {
+						text = strings.Replace(text, f.sim.Suggestion, f.paint+f.sim.Suggestion+"\x1b[0m", 1)
 					}
 				}
 				if f.cutOver > 0 || f.plainCutOver > 0 {
@@ -141,7 +142,7 @@ func (f *fakePane) serve(t *testing.T) *herdr.Client {
 				}
 				f.keys = append(f.keys, keys)
 				for i := 0; f.sim != nil && i < len(keys); i++ { // ctrl+k ctrl+u
-					_ = f.sim.Type(context.Background(), boxClearKeys[i])
+					_ = f.sim.Type(context.Background(), []string{"\x0b", "\x15"}[i])
 				}
 				if f.state+1 < len(f.screens) {
 					f.state++
@@ -226,20 +227,19 @@ func TestCheckPaneRefusesDraftAndClearsWhenAsked(t *testing.T) {
 // Where colors cannot tell Claude's suggestion from a draft, the box is asked (#46483): drawn without any (NO_COLOR), or a
 // suggestion in a style unknown here that Clear and Send leaves in place. A draft stays as it was unless it was to be cleared.
 func TestCheckPaneAsksTheBoxWhenColorsCannotTell(t *testing.T) {
-	fastBoxProbe(t)
 	const hue, next = "\x1b[38;2;87;105;247m", "commit and push"
 	for _, c := range []struct {
 		name, paint, clear, clearable, left, typedKeys string
-		sim                                            *claudeBoxSim
+		sim                                            *testkit.ClaudeBox
 	}{
-		{name: "suggestion", sim: newBoxSim(next, ""), typedKeys: "z|\x7f"},
-		{name: "not a message", sim: newBoxSim(next, ""), clearable: next},
-		{name: "draft", sim: newBoxSim(next, "fix it"), clearable: "fix it", left: "fix it", typedKeys: "z|\x7f"},
-		{name: "draft cleared", sim: newBoxSim(next, "fix it"), clear: "fix it", typedKeys: "z|\x7f|\x0b|\x15|z|\x7f"},
-		{name: "accepted suggestion cleared", sim: newBoxSim(next, next), clear: next, typedKeys: "z|\x7f|\x0b|\x15|z|\x7f"},
-		{name: "unknown style", paint: hue, sim: newBoxSim(next, ""), clearable: next},
-		{name: "unknown style cleared", paint: hue, sim: newBoxSim(next, ""), clear: next, typedKeys: "\x0b|\x15|z|\x7f"},
-		{name: "keys ignored", paint: hue, sim: &claudeBoxSim{typed: []rune("fix it"), normal: true}, clear: "fix it", left: "fix it", typedKeys: "\x0b|\x15|z"},
+		{name: "suggestion", sim: testkit.NewClaudeBox(next, ""), typedKeys: "z|\x7f"},
+		{name: "not a message", sim: testkit.NewClaudeBox(next, ""), clearable: next},
+		{name: "draft", sim: testkit.NewClaudeBox(next, "fix it"), clearable: "fix it", left: "fix it", typedKeys: "z|\x7f"},
+		{name: "draft cleared", sim: testkit.NewClaudeBox(next, "fix it"), clear: "fix it", typedKeys: "z|\x7f|\x0b|\x15|z|\x7f"},
+		{name: "accepted suggestion cleared", sim: testkit.NewClaudeBox(next, next), clear: next, typedKeys: "z|\x7f|\x0b|\x15|z|\x7f"},
+		{name: "unknown style", paint: hue, sim: testkit.NewClaudeBox(next, ""), clearable: next},
+		{name: "unknown style cleared", paint: hue, sim: testkit.NewClaudeBox(next, ""), clear: next, typedKeys: "\x0b|\x15|z|\x7f"},
+		{name: "keys ignored", paint: hue, sim: &testkit.ClaudeBox{Typed: []rune("fix it"), Normal: true}, clear: "fix it", left: "fix it", typedKeys: "\x0b|\x15|z"},
 	} {
 		n, opts := &Node{hosts: herdrHosts((&fakePane{sim: c.sim, paint: c.paint}).serve(t))}, sendOpts{ClearDraft: c.clear, lockedSession: strings.TrimPrefix(c.name, "not a message")}
 		err := n.checkPaneFor(context.Background(), "w1:p1", "claude", opts)
@@ -251,8 +251,8 @@ func TestCheckPaneAsksTheBoxWhenColorsCannotTell(t *testing.T) {
 				t.Errorf("%s: %s %v", c.name, code, data)
 			}
 		}
-		if got := strings.Join(c.sim.typedKeys, "|"); got != c.typedKeys || string(c.sim.typed) != c.left {
-			t.Errorf("%s: typed %q, left %q", c.name, got, string(c.sim.typed))
+		if got := strings.Join(c.sim.TypedKeys, "|"); got != c.typedKeys || string(c.sim.Typed) != c.left {
+			t.Errorf("%s: typed %q, left %q", c.name, got, string(c.sim.Typed))
 		}
 	}
 }
