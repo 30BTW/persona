@@ -283,6 +283,7 @@ type Settings struct {
 	RoutineRelayPushQuiet   *bool `json:"routine_relay_push_quiet,omitempty"`   // internal decoupled push flag (#37328); nil falls back to legacy coupled condition until migrated
 	AgentNotesDispatch      *bool `json:"agent_notes_dispatch,omitempty"`
 	AgentNotesDispatchBytes *int  `json:"agent_notes_dispatch_bytes,omitempty"`
+	AgentMemoryCrossProject *bool `json:"agent_memory_cross_project,omitempty"`
 	AgentMemorySearch       *bool `json:"agent_memory_search,omitempty"`
 	// TodosV2 retains the old Labs preference for binary rollback.
 	TodosV2 *bool `json:"todos_v2,omitempty"`
@@ -1264,6 +1265,7 @@ type assistantView struct {
 	AgentNotesDispatchBytes       int      `json:"agent_notes_dispatch_bytes"`
 	assistantwire.ToolBudgetsView          // effective tool and pinned skill budgets
 	AgentBackgroundSearch         bool     `json:"agent_background_search"`
+	AgentMemoryCrossProject       bool     `json:"agent_memory_cross_project"`
 	AgentMemorySearch             bool     `json:"agent_memory_search"`
 	ConversationTopicsContext     bool     `json:"conversation_topics_context"`
 	ConversationTopicsAuto        bool     `json:"conversation_topics_auto"`
@@ -1515,9 +1517,10 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		PromptRuntimeSlim:               v.Prompt.RuntimeSlim(v.Permissions.SavedAutonomous()),
 		UsageTaskOutcomes:               v.UsageOutcomes.On(),
 		AgentNotesDispatch:              v.NotesEnabled(),
-		AgentNotesDispatchBytes:         v.NotesBudget(),
+		AgentNotesDispatchBytes:         settings.AgentNotesDispatchBudget(v.AgentNotesDispatchBytes),
 		ToolBudgetsView:                 v.ToolBudgets.View(),
 		AgentBackgroundSearch:           v.Knowledge.BackgroundSearch(),
+		AgentMemoryCrossProject:         settings.BoolOn(v.AgentMemoryCrossProject),
 		AgentMemorySearch:               settings.BoolOn(v.AgentMemorySearch),
 		ConversationTopicsContext:       v.Topics.Context(),
 		ConversationTopicsAuto:          v.Topics.Auto(),

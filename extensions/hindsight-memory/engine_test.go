@@ -92,7 +92,7 @@ func newFake(t *testing.T) (*fakeHindsight, *engine) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return f, &engine{cfg: cfg, client: newClient(t.Context(), cfg, "", s.Client()), dir: t.TempDir()}
+	return f, &engine{cfg: cfg, client: newClient(t.Context(), cfg, "", s.Client()), dir: t.TempDir(), recalls: &heldRecalls{}}
 }
 
 func (f *fakeHindsight) serveHTTP(w http.ResponseWriter, r *http.Request) {

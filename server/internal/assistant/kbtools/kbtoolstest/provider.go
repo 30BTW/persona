@@ -52,12 +52,12 @@ type WorkerReader struct {
 
 func (*WorkerReader) PrimaryMemoryConfigured() bool { return true }
 func (*WorkerReader) WorkerMemoryWritable() bool    { return true }
-func (r *WorkerReader) PrimaryMemorySceneReads(_ context.Context, _ extmgr.MemoryReadBounds, _ wire.MemoryEntriesParams, private bool) []extmgr.MemorySourceRead {
+func (r *WorkerReader) PrimaryMemorySceneReads(_ context.Context, _ extmgr.MemoryReadBounds, p wire.MemoryEntriesParams, private bool) []extmgr.MemorySourceRead {
 	r.Read.Store(true)
 	if private {
 		panic("worker asked for private data")
 	}
-	return []extmgr.MemorySourceRead{{Extension: "sample", Contribution: "memory", Dataset: "test", SceneMatched: true, Pages: []wire.MemoryEntriesResult{{Tagged: true, Entries: r.entries}}}}
+	return []extmgr.MemorySourceRead{{Extension: "sample", Contribution: "memory", Dataset: "test", SceneMatched: true, Pages: []wire.MemoryEntriesResult{{Tagged: true, AllSharedProjects: p.AllSharedProjects, Entries: r.entries}}}}
 }
 
 // Load deliberately returns both private and shared entries to test the host boundary.
@@ -136,19 +136,41 @@ func CheckPublishedNotes(t *testing.T, archive string, agentKnowledgeToolNames [
 	platformtest.AssertToolText(t, call(t, "work", "worker", assistantwire.KBAgentSearch, map[string]string{"query": query, "scope": "topics"}), `{"paths":["`+topic+`"],"truncated":false}`)
 }
 
-type WorkerAccess struct {
-	Origin, Space, Project        string
-	Visitor, Guest, Closed, Allow bool
+func AssertMemoryDisabled(t testing.TB, got string) {
+	t.Helper()
+	if strings.Contains(got, "synthesis") {
+		t.Fatal(got)
+	}
 }
 
-func CheckWorkerAccess(t *testing.T, run func(WorkerAccess) (string, string)) {
+type WorkerAccess struct {
+	Origin, Space, Project                      string
+	Visitor, Guest, Closed, Allow, CrossProject bool
+}
+
+func (r *WorkerReader) CheckWorkerAccess(t *testing.T, k *knowledge.Component, run func(WorkerAccess) (string, string)) {
 	t.Helper()
+	e, err := k.Get(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const foreign = "Remote synthesis"
+	if _, err := e.ApplyUser(kb.KindProject, "orchard", kb.UserUpdate{Update: kb.Update{Summary: foreign}}); err != nil {
+		t.Fatal(err)
+	}
+	r.entries = append(r.entries, wire.MemoryEntry{ID: "orchard", Text: foreign, SourceRef: "project:orchard", Status: "active", Layer: "fact", Where: &wire.MemoryWhere{Mode: "limited", Places: []wire.MemoryPlaceRef{{Kind: "project", ID: "orchard"}}}})
 	for _, tc := range []WorkerAccess{
 		{}, {Origin: "inbox"}, {Origin: "meeting"}, {Origin: "lark_agent"}, {Origin: "extension"},
 		{Origin: "user", Visitor: true}, {Origin: "user", Guest: true}, {Origin: "user", Space: "other"},
+		{Origin: "user", Project: "example", CrossProject: true, Guest: true},
+		{Origin: "user", Project: "example", CrossProject: true, Visitor: true},
+		{Origin: "user", Project: "example", CrossProject: true, Allow: true},
 		{Origin: "user", Project: "example", Allow: true}, {Origin: "user", Allow: true}, {Origin: "user", Closed: true},
 	} {
 		opening, got := run(tc)
+		if strings.Contains(opening, foreign) || strings.Contains(got, foreign) != (tc.Allow && tc.CrossProject) {
+			t.Fatalf("project boundary %+v: %s %s", tc, opening, got)
+		}
 		if tc.Allow && (!strings.Contains(opening, "Shared synthesis") || strings.Contains(opening, "Private synthesis")) {
 			t.Fatal("unexpected opening", opening)
 		}

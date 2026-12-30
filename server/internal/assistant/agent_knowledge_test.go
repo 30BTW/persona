@@ -91,9 +91,7 @@ func TestDispatchedAgentKnowledge(t *testing.T) {
 		reader := &kbtoolstest.WorkerReader{}
 		s.ext = reader
 		reader.Load(t, ctx, s.knowledge, s.toolKB)
-		if got := resultText(find(t, map[string]string{"query": query, "scope": "memory"})); strings.Contains(got, "synthesis") {
-			t.Fatal(got)
-		}
+		kbtoolstest.AssertMemoryDisabled(t, resultText(find(t, map[string]string{"query": query, "scope": "memory"})))
 		setSettings(t, s, func(v *Settings) { v.MachineID = "mac"; v.AgentMemorySearch = new(true); v.Main = "main" })
 		write(t, "projects/example/meta.json", `{"slug":"example"}`)
 		env := todoEventEnv{todoEnv: &todoEnv{t: t, s: s, f: hub}}
@@ -133,7 +131,8 @@ func TestDispatchedAgentKnowledge(t *testing.T) {
 			s.todos.mu.Unlock()
 			return d
 		})
-		kbtoolstest.CheckWorkerAccess(t, func(tc kbtoolstest.WorkerAccess) (string, string) {
+		reader.CheckWorkerAccess(t, s.knowledge, func(tc kbtoolstest.WorkerAccess) (string, string) {
+			setSettings(t, s, func(v *Settings) { v.AgentMemoryCrossProject = new(tc.CrossProject) })
 			storeOrigin(t, s, "worker", map[string]any{"machine_id": "mac", "origin": conversationhistory.OriginUser, "visitor": tc.Guest})
 			storeOrigin(t, s, task.Origin, map[string]any{"machine_id": "mac", "origin": tc.Origin, "visitor": tc.Visitor})
 			devs.setSessions("mac", []proto.Session{{SessionID: "worker", Space: tc.Space, Cwd: "/code"}, {SessionID: task.Origin, Assistant: true, Cwd: "/assistant"}})

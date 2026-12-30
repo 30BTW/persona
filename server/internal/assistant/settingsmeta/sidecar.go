@@ -91,7 +91,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(experimental, medium, on, "task_lessons")
 	assistant(advanced, high, off, "agent_communication", "agent_cards_to_owner", "inbox_signals")
 	add(account, advanced, high, off,
-		settings.AgentNotesDispatchKey, settings.AgentMemorySearchKey, settings.CrossSpaceBorrowKey,
+		settings.AgentNotesDispatchKey, settings.AgentMemorySearchKey, settings.AgentMemoryCrossProjectKey, settings.CrossSpaceBorrowKey,
 		settings.ParkWatchAutoApproveKey,
 	)
 	add(account, advanced, medium, assistantwire.SettingDefaultID("int:"+strconv.Itoa(settings.AgentNotesDispatchBudget(nil))),

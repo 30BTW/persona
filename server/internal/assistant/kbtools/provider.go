@@ -190,16 +190,24 @@ func readSceneTrustedSources(ctx context.Context, provider any, scene memoryapp.
 // Automatic reads require complete results. Only a screened personal main turn may include owner-only entries.
 // timeoutScope attributes a caller budget to its independent timeout backoff; empty leaves the read exempt.
 func recallPrimaryFacts(ctx context.Context, reader memorySearchReader, p wire.MemoryEntriesParams, includeAssistantOnly bool, timeoutScope extwire.MemoryTimeoutScope) (memoryapp.Merged, bool) {
+	reads := primaryFactReads(ctx, reader, p, includeAssistantOnly, timeoutScope, "")
+	return mergePrimaryRecall(ctx, reads, true)
+}
+
+func primaryFactReads(ctx context.Context, reader memorySearchReader, p wire.MemoryEntriesParams, includeAssistantOnly bool, timeoutScope extwire.MemoryTimeoutScope, fallback string) []extmgr.MemorySourceRead {
 	p.Query = memoryapp.TurnEntityQuery(p.Query)
 	if ctx.Err() != nil || !memoryQueryAllowed(p.Query) {
-		return memoryapp.Merged{}, false
+		return nil
 	}
 	bounds := extmgr.DefaultMemoryReadBounds()
 	bounds.TotalMost, bounds.AnswerMost, bounds.MaxPages = 256<<10, 128<<10, 0
 	bounds.TimeoutScope = timeoutScope
+	if p.AllSharedProjects {
+		bounds.WorkerFallbackProject, bounds.EngineTimeout = fallback, memoryapp.SharedSearchTimeout
+	}
 	reads := reader.PrimaryMemorySceneReads(ctx, bounds, p, includeAssistantOnly)
 	classifyPrimaryReads(ctx, reads)
-	return mergePrimaryRecall(ctx, reads, true)
+	return reads
 }
 
 // classifyPrimaryReads records the dominant provider-read reason for the

@@ -28,6 +28,7 @@
         "space": {"type": "string"},
         "domain": {"type": "string", "enum": ["work", "life", "health", "general"]},
         "query": {"type": "string"},
+        "all_shared_projects": {"type": "boolean", "description": "Negotiated v2 only. Explicit main-space worker search across shared projects. Requires shared visibility and no project filters."},
         "projects": {"type": "array", "items": {"type": "string"}},
         "layers": {"type": "array", "items": {"type": "string", "enum": ["interaction_rule", "domain_principle", "stance", "portrait", "fact"]}},
         "caller_scene": {"$ref": "#/$defs/MemoryCallerScene", "description": "The authoritative platform caller scene for scene-scoped reads; omitted for unfiltered full-pool sync."},
@@ -42,6 +43,7 @@
       "properties": {
         "entries": {"type": "array", "maxItems": 500, "items": {"$ref": "#/$defs/MemoryEntry"}},
         "tagged": {"type": "boolean"},
+        "all_shared_projects": {"type": "boolean", "description": "True on every page acknowledging an all_shared_projects request, including empty answers."},
         "has_more": {"type": "boolean", "description": "Another page follows; ask again with after. When true, after must be set: true with an empty after counts as the end of the entries."},
         "after": {"type": "string", "maxLength": 512, "description": "Opaque: what to send as after for the next page; required in practice whenever has_more is true."},
         "standing_bytes": {"type": "integer", "minimum": 0, "description": "The bytes of standing entries' text the program wants a standing channel to carry (its own setting, say). The hub keeps this budget apart from its own memory ledger's and takes the largest any page states; the rendered standing section is limited to 4096 bytes, including when this field is omitted or zero. Entries past it are left out, the most important kept."}

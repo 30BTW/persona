@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/negotiation"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func assertMemoryText(t *testing.T, reads []MemorySourceRead, text string) {
@@ -54,6 +55,32 @@ func TestPrimaryMemorySearchBudgetFollowsProviderRank(t *testing.T) {
 		t.Fatalf("read consumed %d bytes", used)
 	}
 	assertMemoryText(t, []MemorySourceRead{read}, "decision")
+}
+
+func TestEngineTrimKeepsSharedProjectAcknowledgement(t *testing.T) {
+	for _, shared := range []bool{true, false} {
+		page := wire.MemoryEntriesResult{Tagged: true, AllSharedProjects: shared, Entries: []wire.MemoryEntry{{ID: "beta", Status: "active", Text: "beta gate"}}}
+		read := MemorySourceRead{Pages: []wire.MemoryEntriesResult{page, {Tagged: true, AllSharedProjects: shared}}}
+		trimMemoryEngineRead(&read, "", 128, false)
+		assertMemoryText(t, []MemorySourceRead{read}, "beta gate")
+		if read.Pages[0].AllSharedProjects != shared {
+			t.Errorf("acknowledgement=%t want %t", read.Pages[0].AllSharedProjects, shared)
+		}
+	}
+}
+
+func TestEngineReadTimeout(t *testing.T) {
+	binding := Binding{TimeoutMS: 1500}
+	for _, tc := range []struct{ read, engine, want time.Duration }{
+		{2 * time.Minute, 0, 1500 * time.Millisecond},
+		{2 * time.Minute, 3 * time.Second, 3 * time.Second},
+		{2 * time.Minute, time.Second, 1500 * time.Millisecond},
+		{time.Second, 3 * time.Second, time.Second},
+	} {
+		if got := engineReadTimeout(MemoryReadBounds{ReadTimeout: tc.read, EngineTimeout: tc.engine}, binding); got != tc.want {
+			t.Errorf("read=%s engine=%s: %s want %s", tc.read, tc.engine, got, tc.want)
+		}
+	}
 }
 
 func TestMemoryPoolRejectsOutOfOrderCacheWrites(t *testing.T) {
@@ -219,5 +246,91 @@ func TestLocalMemoryProviderRequiresLoopback(t *testing.T) {
 		if localMemoryProvider(p) != tc.local {
 			t.Fatal(tc.url)
 		}
+	}
+}
+
+func TestAllSharedProjectCompatibility(t *testing.T) {
+	caps := negotiation.Set{{Name: negotiation.MemoryEntriesContract, Methods: []negotiation.Method{{Name: extwire.MethodMemoryEntries, Contribution: "memory", Version: ContractVersion, AllSharedProjects: true}}}}
+	for _, mode := range []string{"new", "ignored", "rejected", "old-host", "empty", "dataset"} {
+		t.Run(mode, func(t *testing.T) {
+			b := memoryTestBounds()
+			b.WorkerFallbackProject = "atlas"
+			p := wire.MemoryEntriesParams{Query: "gate", AllSharedProjects: mode != "old-host"}
+			if !p.AllSharedProjects {
+				p.Projects = []string{"atlas"}
+			}
+			calls := 0
+			ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+			defer cancel()
+			end, _ := ctx.Deadline()
+			caller := memoryEngineCaller(func(c context.Context, _ string, params, out any) error {
+				calls++
+				deadline, ok := c.Deadline()
+				q := params.(EntriesV2)
+				if !ok || deadline.After(end) || q.Scope != "worker" || q.Visibility != "shared" || q.IncludeAssistantOnly || q.Query != "gate" {
+					t.Fatal(q)
+				}
+				if calls == 1 && mode != "old-host" {
+					if !q.AllSharedProjects || q.Project != "" || len(q.Projects) != 0 {
+						t.Fatal(q)
+					}
+					switch mode {
+					case "rejected":
+						return &rpc.Error{Code: "unsupported", Message: "unsupported shared projects"}
+					case "ignored":
+						*out.(*json.RawMessage) = json.RawMessage(`{"contract_version":2,"dataset_id":"test","entries":[{"id":"global"}],"tagged":true,"has_more":false}`)
+						return nil
+					case "dataset":
+						*out.(*json.RawMessage) = json.RawMessage(`{"contract_version":2,"dataset_id":"foreign"}`)
+						return nil
+					case "empty":
+						*out.(*json.RawMessage) = json.RawMessage(`{"contract_version":2,"dataset_id":"test","all_shared_projects":true,"entries":[],"tagged":true,"has_more":false}`)
+						return nil
+					}
+					*out.(*json.RawMessage) = json.RawMessage(`{"contract_version":2,"dataset_id":"test","all_shared_projects":true,"tagged":true,"has_more":false,"entries":[
+ {"id":"beta","source_ref":"project:beta","project":"beta","visibility":"shared"},
+ {"id":"personal","source_ref":"project:personal","project":"personal","visibility":"private"},
+ {"id":"missing","project":"beta"},
+ {"id":"unlocated","project":"beta","source_ref":"shared:doc","visibility":"shared"},
+ {"id":"wrong-location","project":"beta","source_ref":"shared:doc","visibility":"shared","where":{"mode":"limited","places":[{"kind":"project","id":"other"}]}},
+ {"id":"sensitive","project":"beta","visibility":"shared","categories":["health"]},
+ {"id":"mismatch","source_ref":"project:alpha","project":"beta","visibility":"shared"},
+ {"id":"unknown","source_ref":"project:beta","visibility":"shared"}]}`)
+				} else {
+					if q.AllSharedProjects || q.Project != "atlas" || len(q.Projects) != 1 || q.Projects[0] != "atlas" {
+						t.Fatal(q)
+					}
+					*out.(*json.RawMessage) = json.RawMessage(`{"contract_version":2,"dataset_id":"test","tagged":true,"has_more":false,"entries":[{"id":"atlas","project":"atlas","visibility":"shared"},{"id":"beta","project":"beta","visibility":"shared"}]}`)
+				}
+				return nil
+			})
+			var read MemorySourceRead
+			readMemoryEngine(ctx, caller, caps, b, Binding{Contribution: "memory", Dataset: "test", ShareQuery: true}, memorySceneRead{MemoryEntriesParams: p}, &read)
+			wantCalls, wantID := 1, "atlas"
+			switch mode {
+			case "rejected":
+				wantCalls = 2
+			case "new":
+				wantID = "beta"
+			case "dataset", "ignored":
+				if read.Err == nil || calls != 1 {
+					t.Fatal(read, calls)
+				}
+				return
+			}
+			if read.Err != nil || calls != wantCalls || len(read.Pages) != 1 {
+				t.Fatal(read, calls)
+			}
+			page := read.Pages[0]
+			if mode == "empty" {
+				if len(page.Entries) != 0 || !page.AllSharedProjects {
+					t.Fatal(page)
+				}
+				return
+			}
+			if len(page.Entries) != 1 || page.Entries[0].ID != wantID || page.AllSharedProjects != (mode == "new") {
+				t.Fatal(page)
+			}
+		})
 	}
 }

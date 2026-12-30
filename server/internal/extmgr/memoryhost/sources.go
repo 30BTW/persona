@@ -807,7 +807,7 @@ func (ps *Sources) readMemorySource(ctx context.Context, b MemoryReadBounds, sce
 			r.Err = ErrReadNotGranted
 			return out
 		}
-		b.ReadTimeout = min(b.ReadTimeout, time.Duration(binding.TimeoutMS)*time.Millisecond)
+		b.ReadTimeout = engineReadTimeout(b, *binding)
 	}
 	callCtx, cancel := context.WithTimeout(ctx, b.ReadTimeout)
 	defer cancel()
@@ -988,6 +988,8 @@ func memoryPage(ctx context.Context, proc Caller, params wire.MemoryEntriesParam
 			return wire.MemoryEntriesResult{}, 0, fmt.Errorf("canceled: %w", ctx.Err())
 		case cctx.Err() != nil:
 			return wire.MemoryEntriesResult{}, 0, fmt.Errorf("no answer in %s", b.CallTimeout)
+		case errors.Is(err, errSharedProjectsUnsupported):
+			return wire.MemoryEntriesResult{}, 0, errSharedProjectsUnsupported
 		case errors.As(err, &re):
 			return wire.MemoryEntriesResult{}, 0, fmt.Errorf("%s: %s", re.Code, responseWords(re.Message))
 		}
@@ -999,6 +1001,7 @@ func memoryPage(ctx context.Context, proc Caller, params wire.MemoryEntriesParam
 		return page, len(raw), err
 	}
 	page, err := decodeMemoryPage(raw, b.AnswerMost, drops, &params, v2.includeAssistantOnly)
+	page.AllSharedProjects = params.AllSharedProjects
 	return page, len(raw), err
 }
 
@@ -1029,6 +1032,20 @@ func decodeMemoryPage(raw json.RawMessage, most int, drops *map[string]int, para
 		if !labels.allowed(*params, owner) {
 			return false
 		}
+		if params.AllSharedProjects && labels.Project != "" && !strings.HasPrefix(w.SourceRef, "project:") {
+			// Shared document references do not encode a slug. Require a matching
+			// location so the host can check the label against the live document.
+			var location struct {
+				Where *wire.MemoryWhere `json:"where"`
+			}
+			if json.Unmarshal(data, &location) != nil || location.Where == nil || location.Where.Mode != "limited" || len(location.Where.Places) != 1 {
+				return false
+			}
+			place := location.Where.Places[0]
+			if place.Kind != "project" || string(place.ID) != labels.Project {
+				return false
+			}
+		}
 		if labels.Space != "" {
 			w.OriginSpace = labels.Space
 		}
@@ -1053,7 +1070,11 @@ func (e memoryEntryJSON) allowed(p wire.MemoryEntriesParams, owner bool) bool {
 	if e.Space != "" && (mainSpace(e.Space) != mainSpace(p.Space) || e.OriginSpace != "" && mainSpace(e.Space) != mainSpace(e.OriginSpace)) {
 		return false
 	}
-	if e.Project != "" && !(owner && len(p.Projects) == 0) && !slices.Contains(p.Projects, e.Project) {
+	if p.AllSharedProjects {
+		if owner || mainSpace(p.Space) != "" || len(p.Projects) != 0 || ext.NormalizeMemoryVisibility(e.Visibility) != ext.MemoryShared || len(e.Categories) != 0 {
+			return false
+		}
+	} else if e.Project != "" && !(owner && len(p.Projects) == 0) && !slices.Contains(p.Projects, e.Project) {
 		return false
 	}
 	if !owner && strings.HasPrefix(e.SourceRef, "project:") {

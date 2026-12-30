@@ -13657,12 +13657,15 @@ type MemoryEntriesParams struct {
 	Contribution string `json:"contribution"`
 	// At most this many entries on the page (the manager asks 200). Only a cap: the program ends a page early, with
 	// has_more and after, so the answer stays within 1 MB.
-	Limit    int      `json:"limit"`
-	Space    string   `json:"space,omitempty"`
-	Domain   string   `json:"domain,omitempty"`
-	Query    string   `json:"query,omitempty"`
-	Projects []string `json:"projects,omitempty"`
-	Layers   []string `json:"layers,omitempty"`
+	Limit  int    `json:"limit"`
+	Space  string `json:"space,omitempty"`
+	Domain string `json:"domain,omitempty"`
+	Query  string `json:"query,omitempty"`
+	// Negotiated v2 only. Explicit main-space worker search across shared projects. Requires shared visibility and no
+	// project filters.
+	AllSharedProjects bool     `json:"all_shared_projects,omitempty"`
+	Projects          []string `json:"projects,omitempty"`
+	Layers            []string `json:"layers,omitempty"`
 	// The authoritative platform caller scene for scene-scoped reads; omitted for unfiltered full-pool sync.
 	CallerScene MemoryCallerScene `json:"caller_scene,omitempty"`
 	// Optional explicit privacy tiers granted when caller_scene is third_party_ext; ignored for other scenes.
@@ -13679,6 +13682,8 @@ type MemoryEntriesParams struct {
 type MemoryEntriesResult struct {
 	Entries []MemoryEntry `json:"entries"`
 	Tagged  bool          `json:"tagged"`
+	// True on every page acknowledging an all_shared_projects request, including empty answers.
+	AllSharedProjects bool `json:"all_shared_projects,omitempty"`
 	// Another page follows; ask again with after. When true, after must be set: true with an empty after counts as the
 	// end of the entries.
 	HasMore bool `json:"has_more"`

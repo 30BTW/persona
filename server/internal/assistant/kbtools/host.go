@@ -101,13 +101,14 @@ func WithTodoStoreIf(enabled bool, store any) Option {
 
 // Component is the kb tools on a Host. It holds no state.
 type Component struct {
-	host            Host
-	syncSource      syncReader
-	memorySource    any
-	callerAuthority CallerAuthority
-	todoCheck       bool
-	todoState       func(context.Context, string) int
-	logf            func(string, ...any)
+	host               Host
+	workerCrossProject func(context.Context) bool
+	syncSource         syncReader
+	memorySource       any
+	callerAuthority    CallerAuthority
+	todoCheck          bool
+	todoState          func(context.Context, string) int
+	logf               func(string, ...any)
 }
 
 // New is the kb tools on h with any explicit collaborator options.

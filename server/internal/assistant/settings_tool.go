@@ -370,20 +370,21 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 		s.offByDefaultBoolSetting(settings.LarkxGuestFullSessionUnrestrictedKey, settings.LarkxGuestFullSessionUnrestrictedChangeKey, getSet, func(v *Settings) **bool { return &v.LarkxGuestFullSessionUnrestricted }),
 		boolSettingOwned(s, dispatchcatalog.UsageTaskOutcomesKey, "assistant-settings_tool.change_usage_task_outcomes", getSet, func(v Settings) bool { return v.UsageOutcomes.On() },
 			func(v Settings) any { return v.UsageOutcomes.Image() }, func(v *Settings, on bool) { v.UsageOutcomes.Turn(on) }),
-		s.offByDefaultBoolSetting(settings.AgentNotesDispatchKey, "assistant-settings_tool.change_agent_notes_dispatch", getSet,
-			func(v *Settings) **bool { return &v.AgentNotesDispatch }),
+		s.offByDefaultBoolSetting(settings.AgentNotesDispatchKey, "assistant-settings_tool.change_agent_notes_dispatch", getSet, func(v *Settings) **bool { return &v.AgentNotesDispatch }),
 		{Setting: settings.ManagerEntry(settings.AgentNotesDispatchBytesKey, getSet),
-			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.settings(ctx).NotesBudget()), nil },
+			get: func(ctx context.Context) (string, error) {
+				return fmt.Sprint(settings.AgentNotesDispatchBudget(s.settings(ctx).AgentNotesDispatchBytes)), nil
+			},
 			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 				return s.setIntSetting(ctx, raw, settings.ValidAgentNotesDispatchBytes,
-					"assistant-settings_tool.bad_agent_notes_dispatch_bytes", s.settings(ctx).NotesBudget(), true,
+					"assistant-settings_tool.bad_agent_notes_dispatch_bytes", settings.AgentNotesDispatchBudget(s.settings(ctx).AgentNotesDispatchBytes), true,
 					"assistant-settings_tool.unchanged_agent_notes_dispatch_bytes", "assistant-settings_tool.change_agent_notes_dispatch_bytes", false,
 					func(v *Settings) **int { return &v.AgentNotesDispatchBytes }, "assistant-settings_tool.saved_agent_notes_dispatch_bytes")
 			}},
 		boolSettingOwned(s, "assistant.agent_background_search", "assistant-settings_tool.change_agent_background_search", getSet, func(v Settings) bool { return v.Knowledge.BackgroundSearch() },
 			func(v Settings) any { return v.Knowledge.Image() }, func(v *Settings, on bool) { v.Knowledge.Turn(on) }),
-		s.offByDefaultBoolSetting(settings.AgentMemorySearchKey, "assistant-settings_tool.change_agent_memory_search", getSet,
-			func(v *Settings) **bool { return &v.AgentMemorySearch }),
+		s.offByDefaultBoolSetting(settings.AgentMemorySearchKey, "assistant-settings_tool.change_agent_memory_search", getSet, func(v *Settings) **bool { return &v.AgentMemorySearch }),
+		s.offByDefaultBoolSetting(settings.AgentMemoryCrossProjectKey, "assistant-settings_tool.change_agent_memory_cross_project", getSet, func(v *Settings) **bool { return &v.AgentMemoryCrossProject }),
 		s.offByDefaultBoolSetting(spacereview.SettingKey, "assistant-settings_tool.change_space_local_review", getSet,
 			func(v *Settings) **bool { return &v.SpaceLocalReview }),
 		s.promptSetting(promptprofile.RuntimeSlimKey, "assistant-settings_tool.change_prompt_runtime_slim", getSet),

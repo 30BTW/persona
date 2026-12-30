@@ -148,6 +148,7 @@ func TestPromptRuntimeSlimSettings(t *testing.T) {
 		{"approval_plain_explain", false, func(v Settings) *bool { return v.ApprovalPlainExplain }},
 		{"agent_notes_dispatch", false, func(v Settings) *bool { return v.AgentNotesDispatch }},
 		{"agent_background_search", false, func(v Settings) *bool { return savedBool(v.Knowledge.Image()) }},
+		{"agent_memory_cross_project", false, func(v Settings) *bool { return v.AgentMemoryCrossProject }},
 		{"agent_memory_search", false, func(v Settings) *bool { return v.AgentMemorySearch }},
 	} {
 		t.Run(tc.field, func(t *testing.T) { testBoolToolSetting(t, tc.field, tc.defaultOn, tc.saved) })

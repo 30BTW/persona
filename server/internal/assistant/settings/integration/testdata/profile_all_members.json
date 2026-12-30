@@ -13,6 +13,7 @@
       "machine_id": "x"
     }
   ],
+  "agent_memory_cross_project": true,
   "agent_memory_search": true,
   "agent_notes_dispatch": true,
   "agent_notes_dispatch_bytes": 7,

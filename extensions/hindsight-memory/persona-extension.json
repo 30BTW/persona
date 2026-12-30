@@ -20,7 +20,7 @@
   "activation_events": ["on_startup"],
   "settings_check": true,
   "contributes": {
-    "memory_sources": [{"id": "hindsight-memory", "name": "Hindsight 记忆", "methods": ["retain", "experimental_supersede"]}]
+    "memory_sources": [{"id": "hindsight-memory", "name": "Hindsight 记忆", "methods": ["retain", "experimental_supersede", "all_shared_projects"]}]
   },
   "configuration": {
     "type": "object",

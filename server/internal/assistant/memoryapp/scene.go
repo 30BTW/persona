@@ -559,3 +559,20 @@ func (e Entry) automaticFact(project string, owner bool) bool {
 	place := w.Places[0]
 	return place.Kind == proto.AssistantEntryPlaceProject && place.ID != "" && (owner || string(place.ID) == project)
 }
+
+// SharedWorkerFact checks applicability against verified source projects.
+// All explicit project tags must agree, even if one location already matches.
+func (e Entry) SharedWorkerFact(projects []string) bool {
+	for _, tag := range e.record.Subjects {
+		if strings.HasPrefix(strings.TrimPrefix(strings.ToLower(tag), "scope:"), "project:") && !projectIn(projects, tag) {
+			return false
+		}
+	}
+	if !NewScene("", "", projects, "").ForTask().Includes(e) {
+		return false
+	}
+	if len(projects) == 0 {
+		return e.WorkerFact("")
+	}
+	return slices.ContainsFunc(projects, e.WorkerFact)
+}

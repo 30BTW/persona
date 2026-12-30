@@ -67,3 +67,14 @@ func TestMemorySourcesPoint(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedSearchLegacyManifestLoading(t *testing.T) {
+	// The existing parser rejects unknown fields but ignores new method tokens.
+	m, err := Parse(with(t, memoryContrib(map[string]any{"id": "memory", "name": "QA memory", "methods": []string{"retain", "all_shared_projects"}})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.MemorySources(); len(got) != 1 || !slices.Contains(got[0].Methods, "retain") {
+		t.Fatal(got)
+	}
+}

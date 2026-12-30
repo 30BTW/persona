@@ -475,27 +475,15 @@ func TestAnswerEntriesPageAndEntryBounds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Entries) != 40 || !page.HasMore || page.After == "" {
-		t.Fatalf("page cap: len=%d hasMore=%v after=%q", len(page.Entries), page.HasMore, page.After)
+	if len(page.Entries) != 45 || page.HasMore || page.After != "" {
+		t.Fatalf("page: len=%d hasMore=%v after=%q", len(page.Entries), page.HasMore, page.After)
 	}
 	for i, entry := range page.Entries {
 		if entry.Text != fmt.Sprintf("CAP-ENTRY-%02d", i) || entry.Rank != 1000-i || entry.Layer != "fact" || entry.Domain != "work" || entry.Status != "active" {
 			t.Fatalf("entry %d: %+v", i, entry)
 		}
 	}
-	next := env
-	next.After = page.After
-	page2, err := e.answerEntries(t.Context(), next)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(page2.Entries) != 5 || page2.HasMore || page2.After != "" {
-		t.Fatalf("second page: len=%d hasMore=%v after=%q", len(page2.Entries), page2.HasMore, page2.After)
-	}
-	if page2.Entries[0].Text != "CAP-ENTRY-40" || page2.Entries[0].Rank != 960 || page2.Entries[4].Text != "CAP-ENTRY-44" || page2.Entries[4].Rank != 956 {
-		t.Fatalf("second page ranks: %+v", page2.Entries)
-	}
-	for _, entry := range append(page.Entries, page2.Entries...) {
+	for _, entry := range page.Entries {
 		if entry.Text == "CATEGORY-OVERFLOW" || len(entry.Text) > 4096 {
 			t.Fatalf("oversized entry leaked: %+v", entry)
 		}

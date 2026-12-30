@@ -16,11 +16,6 @@ var agentKnowledgeToolNames = []string{assistantwire.KBAgentSearch, assistantwir
 // NotesEnabled reports whether dispatched Agents get the owner's working rules; unset is off.
 func (v Settings) NotesEnabled() bool { return settings.BoolOn(v.AgentNotesDispatch) }
 
-// NotesBudget is the full-text budget for those rules; unset or out of range is 8 KiB.
-func (v Settings) NotesBudget() int {
-	return settings.AgentNotesDispatchBudget(v.AgentNotesDispatchBytes)
-}
-
 func isPrivateKnowledgeTool(name string) bool {
 	return knowledge.IsFolderTool(name) || slices.Contains(agentKnowledgeToolNames, name)
 }
@@ -39,7 +34,7 @@ func (s *Service) agentKnowledgeDestination(ctx context.Context, machine string)
 
 func (s *Service) withAgentNotes(ctx context.Context, m Device, cwd, todoID string, named []string, prompt string) string {
 	if todo, _ := s.todoNow(todoID); s.agentKnowledgeDestination(ctx, m.ID) && s.visitorTodo(ctx, todoID) == "" { // its project's note counts as named; a visitor's Agent gets none
-		return s.knowledge.AppendAgentNotes(ctx, m, cwd, todo.Project, named, s.settings(ctx).NotesBudget(), repoLookup, prompt)
+		return s.knowledge.AppendAgentNotes(ctx, m, cwd, todo.Project, named, settings.AgentNotesDispatchBudget(s.settings(ctx).AgentNotesDispatchBytes), repoLookup, prompt)
 	}
 	return prompt
 }
@@ -50,7 +45,7 @@ func (s *Service) workerMemoryEnabled(ctx context.Context) bool {
 }
 
 func (s *Service) agentMemorySearch(machine, session string) knowledge.MemorySearch {
-	return kbtools.NewWithSync(kbToolsHost{s}, s.ext).WorkerSearch(s.store(), func(ctx context.Context) (string, string) {
+	return kbtools.NewWithSync(kbToolsHost{s}, s.ext, kbtools.WithWorkerCrossProjectSearch(func(ctx context.Context) bool { return settings.BoolOn(s.settings(ctx).AgentMemoryCrossProject) })).WorkerSearch(s.store(), func(ctx context.Context) (string, string) {
 		cfg := s.settings(ctx)
 		if !settings.BoolOn(cfg.AgentMemorySearch) || !s.agentKnowledgeDestination(ctx, machine) || !s.canReadPersonalMemory(ctx, machine, session) {
 			return "", ""

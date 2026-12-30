@@ -1,6 +1,11 @@
 package ext
 
-import "github.com/nwverse/persona/sdk/go/wire"
+import (
+	"encoding/json"
+	"slices"
+
+	"github.com/nwverse/persona/sdk/go/wire"
+)
 
 const (
 	MemoryEntriesMethod = "memory.entries"
@@ -60,9 +65,10 @@ type MemoryEntriesResult struct {
 }
 
 type MemoryCapabilityMethod struct {
-	Contribution string `json:"contribution"`
-	Name         string `json:"name"`
-	Version      int    `json:"version"`
+	AllSharedProjects bool   `json:"all_shared_projects,omitempty"`
+	Contribution      string `json:"contribution"`
+	Name              string `json:"name"`
+	Version           int    `json:"version"`
 }
 type MemoryCapability struct {
 	Name    string                   `json:"name"`
@@ -80,9 +86,20 @@ func (p Program) Initialization(res wire.InitializeResult) any {
 	if len(p.memoryEntriesV2) == 0 {
 		return res
 	}
+	// Older hosts reject unknown manifest fields but accept optional
+	// method tokens. Only advertise support for the matching contribution.
+	var manifest wire.Manifest
+	var sharedID string
+	if json.Unmarshal(p.Manifest, &manifest) == nil && manifest.Contributes != nil {
+		for _, source := range manifest.Contributes.MemorySources {
+			if slices.Contains(source.Methods, "all_shared_projects") {
+				sharedID = source.ID
+			}
+		}
+	}
 	cap := MemoryCapability{Name: "memory.entries.contract"}
 	for _, id := range p.memoryEntriesV2 {
-		cap.Methods = append(cap.Methods, MemoryCapabilityMethod{id, "memory.entries", 2})
+		cap.Methods = append(cap.Methods, MemoryCapabilityMethod{Contribution: id, Name: "memory.entries", Version: 2, AllSharedProjects: id != "" && id == sharedID})
 	}
 	return struct {
 		wire.InitializeResult

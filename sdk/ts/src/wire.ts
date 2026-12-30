@@ -14094,6 +14094,11 @@ export interface MemoryEntriesParams {
   space?: string;
   domain?: string;
   query?: string;
+  /**
+   * Negotiated v2 only. Explicit main-space worker search across shared projects. Requires shared visibility and no
+   * project filters.
+   */
+  all_shared_projects?: boolean;
   projects?: string[];
   layers?: string[];
   /** The authoritative platform caller scene for scene-scoped reads; omitted for unfiltered full-pool sync. */
@@ -14113,6 +14118,8 @@ export interface MemoryEntriesParams {
 export interface MemoryEntriesResult {
   entries: MemoryEntry[];
   tagged: boolean;
+  /** True on every page acknowledging an all_shared_projects request, including empty answers. */
+  all_shared_projects?: boolean;
   /**
    * Another page follows; ask again with after. When true, after must be set: true with an empty after counts as the
    * end of the entries.

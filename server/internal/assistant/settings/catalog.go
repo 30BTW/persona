@@ -26,6 +26,7 @@ const (
 	ToolSurfaceKey             = "assistant.sota_tool_surface"
 	AgentNotesDispatchKey      = "assistant.agent_notes_dispatch"
 	AgentNotesDispatchBytesKey = "assistant.agent_notes_dispatch_bytes"
+	AgentMemoryCrossProjectKey = "assistant.agent_memory_cross_project"
 	AgentMemorySearchKey       = "assistant.agent_memory_search"
 	// CrossSpaceBorrowKey lets the main conversation read a private space (spaceborrow.Key). Its on or off value shows on
 	// the approval card, and under Autonomous the card still waits for the owner (autonomy's settings gate).
@@ -129,6 +130,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		AgentNotesDispatchKey:             LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentNotesDispatchKey}, i18n.En),
 		AgentNotesDispatchBytesKey:        LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentNotesDispatchBytesKey}, i18n.En),
+		AgentMemoryCrossProjectKey:        LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentMemoryCrossProjectKey}, i18n.En),
 		AgentMemorySearchKey:              LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: AgentMemorySearchKey}, i18n.En),
 		UrgentCallOncallEnabledKey:        LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: UrgentCallOncallEnabledKey}, i18n.En),
 		UrgentCallOncallP0BreakQuietKey:   LocalizeAgentKnowledgeSetting(assistantwire.Setting{Key: UrgentCallOncallP0BreakQuietKey}, i18n.En),
@@ -978,6 +980,7 @@ var CardTitleKeys = map[string]string{
 	"web.fonts.mono":                                "title_web_mono",
 	AgentNotesDispatchKey:                           "title_agent_notes_dispatch",
 	AgentNotesDispatchBytesKey:                      "title_agent_notes_dispatch_bytes",
+	AgentMemoryCrossProjectKey:                      "title_agent_memory_cross_project",
 	AgentMemorySearchKey:                            "title_agent_memory_search",
 	"modules":                                       "title_modules",
 	"assistant.standing_authorizations":             "title_standing_authorizations",
@@ -1090,7 +1093,7 @@ func LocalizeAgentKnowledgeSetting(entry assistantwire.Setting, lang i18n.Lang) 
 		entry.About = i18n.T(lang, prefix+"about_agent_notes_dispatch_bytes")
 		entry.Value = i18n.T(lang, prefix+"value_agent_notes_dispatch_bytes")
 		return entry
-	case AgentMemorySearchKey:
+	case AgentMemorySearchKey, AgentMemoryCrossProjectKey:
 		suffix := strings.TrimPrefix(entry.Key, "assistant.")
 		entry.Title = i18n.T(lang, prefix+"title_"+suffix)
 		entry.About = i18n.T(lang, prefix+"about_"+suffix)

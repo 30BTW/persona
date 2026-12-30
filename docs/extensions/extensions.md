@@ -1890,6 +1890,21 @@ With `assistant.agent_memory_search` enabled, authenticated workers on live non-
 `kb_agent_search(scope="memory")`. Every source must still match a shared document and its content digest.
 Ordinary projects, topics, chat archives and private documents cannot grant access.
 
+For active worker searches only, a v2 primary may support `all_shared_projects: true` on `memory.entries`.
+The host sends it under `assistant.agent_memory_cross_project` with `scope: "worker"`, `visibility: "shared"`,
+the main space and no project or topic selectors. Include the flag in cursor validation and acknowledge it
+with `all_shared_projects: true` on every page, including empty answers. Return only explicitly shared,
+uncategorized records with complete source references. The host checks the dataset and all source grants.
+Advertise support by setting `all_shared_projects: true` on the contribution's `memory.entries` method
+in the `memory.entries.contract` initialization capability. Go providers using
+`WithScopedMemory(...)` include `all_shared_projects` in the matching embedded manifest
+`memory_sources` item’s optional `methods` list. Older hosts ignore unknown method tokens. Without this declaration, the host sends the original
+task-scoped request directly. Only an explicit `unsupported` RPC error on the first page permits a
+single task-scoped retry within the same deadline. An absent acknowledgement on an advertised read,
+a service error or a timeout fails the lookup. Ordinary reads ignore the new response field.
+The host allows this read 3 seconds, even when the binding's `timeout_ms` is shorter.
+Serve every page of one read from a single recall.
+
 The independent archive consumer reads verified source receipts. It uses the main space's `global` scope and
 `assistant_only` visibility for raw archive material, including chats linked to projects. It checks the current
 extension trust and all sensitive category grants before delivering a segment. The `memory.retain` request

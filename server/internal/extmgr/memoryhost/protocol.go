@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension/negotiation"
 	"github.com/nwverse/persona/server/internal/extmgr/memoryrpc"
 	"github.com/nwverse/persona/server/internal/extwire"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 const ContractVersion = 2
@@ -78,6 +79,8 @@ func memoryAudience(space string, private bool) string {
 	return ext.MemoryScopeWorker
 }
 
+var errSharedProjectsUnsupported = errors.New("shared project read unsupported")
+
 type memoryV2Caller struct {
 	Caller
 	dataset              string
@@ -102,6 +105,10 @@ func (c memoryV2Caller) Call(ctx context.Context, method string, params, out any
 		IncludeAssistantOnly: private,
 	}, out)
 	if err != nil {
+		var remote *rpc.Error
+		if p.AllSharedProjects && p.After == "" && errors.As(err, &remote) && remote.Code == wire.ErrorCodeUnsupported {
+			return errSharedProjectsUnsupported
+		}
 		return err
 	}
 	raw := *out.(*json.RawMessage)
@@ -117,6 +124,14 @@ func (c memoryV2Caller) Call(ctx context.Context, method string, params, out any
 	}
 	if ack.Version != ContractVersion || ack.Dataset != c.dataset {
 		return errors.New("memory response does not match its negotiated contract or dataset")
+	}
+	if p.AllSharedProjects {
+		var grant struct {
+			AllSharedProjects bool `json:"all_shared_projects"`
+		}
+		if json.Unmarshal(raw, &grant) != nil || !grant.AllSharedProjects {
+			return errors.New("shared project read not acknowledged")
+		}
 	}
 	return nil
 }
@@ -136,10 +151,26 @@ func readMemoryEngine(ctx context.Context, caller Caller, capabilities negotiati
 	p := scene.MemoryEntriesParams
 	memoryrpc.PrepareSceneParams(&p, binding.Contribution)
 	if !binding.ShareQuery {
-		p.Query, p.Projects = "", nil
+		p.Query, p.Projects, p.AllSharedProjects = "", nil, false
+	}
+	if p.AllSharedProjects && (scene.includeAssistantOnly || mainSpace(p.Space) != "" || len(p.Projects) != 0 || p.Query == "") {
+		r.Err = ErrReadNotGranted
+		return false
 	}
 	v2 := memoryV2Caller{Caller: caller, dataset: binding.Dataset, answerMost: b.AnswerMost, includeAssistantOnly: scene.includeAssistantOnly}
-	r.Pages, r.Err = readMemoryQuery(ctx, v2, &p, b, &r.Drops)
+	// Legacy v2 peers ignore unknown fields. Keep their full deadline for
+	// the original scoped request instead of probing with a global read.
+	legacy := p.AllSharedProjects && !n.AllSharedProjects
+	if !legacy {
+		r.Pages, r.Err = readMemoryQuery(ctx, v2, &p, b, &r.Drops)
+	}
+	if legacy || errors.Is(r.Err, errSharedProjectsUnsupported) && ctx.Err() == nil {
+		p.AllSharedProjects = false
+		if b.WorkerFallbackProject != "" {
+			p.Projects = []string{b.WorkerFallbackProject}
+		}
+		r.Pages, r.Err = readMemoryQuery(ctx, v2, &p, b, &r.Drops)
+	}
 	r.SceneMatched = r.Err == nil && strings.TrimSpace(p.Query) != ""
 	return true
 }

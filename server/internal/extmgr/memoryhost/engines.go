@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -239,6 +240,11 @@ func (ps *Sources) bindMemoryFeedback(ctx context.Context, cfg *Config, target *
 	return ctx, cancel, current, nil
 }
 
+// engineReadTimeout applies the binding's own timeout unless this read has a longer engine timeout.
+func engineReadTimeout(b MemoryReadBounds, binding Binding) time.Duration {
+	return min(b.ReadTimeout, max(b.EngineTimeout, time.Duration(binding.TimeoutMS)*time.Millisecond))
+}
+
 // trimMemoryEngineRead keeps complete entries, highest priority first. It
 // also enforces the read grant on every record, including legacy pool replies.
 func trimMemoryEngineRead(read *MemorySourceRead, space string, budget int, prioritizeStanding bool) int {
@@ -272,7 +278,9 @@ func trimMemoryEngineRead(read *MemorySourceRead, space string, budget int, prio
 			used += size
 		}
 	}
-	read.Pages = []wire.MemoryEntriesResult{{Tagged: true, Entries: kept}}
+	// Every page of a shared project read repeats the provider's acknowledgement.
+	shared := len(read.Pages) > 0 && read.Pages[0].AllSharedProjects
+	read.Pages = []wire.MemoryEntriesResult{{Tagged: true, AllSharedProjects: shared, Entries: kept}}
 	return used
 }
 
