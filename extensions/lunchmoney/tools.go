@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 )
 
@@ -27,15 +28,20 @@ var readTools = []tool{
 }
 
 func decode(raw json.RawMessage, out any) error {
-	if len(raw) == 0 || string(raw) == "null" {
-		raw = json.RawMessage(`{}`)
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		trimmed = []byte(`{}`)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
+	if trimmed[0] != '{' {
+		return errors.New("invalid arguments: expected JSON object")
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("invalid arguments: %w", err)
 	}
-	if dec.More() {
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
 		return errors.New("invalid arguments: trailing JSON value")
 	}
 	return nil
@@ -50,21 +56,20 @@ func idText(id *int64) string {
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	var in struct {
-		StartDate  string `json:"start_date"`
-		EndDate    string `json:"end_date"`
-		CategoryID int64  `json:"category_id"`
-		Offset     int    `json:"offset"`
-		Kind       string `json:"kind"`
-	}
-	if err := decode(raw, &in); err != nil {
-		return "", err
-	}
-	cl := a.currentClient()
 	switch name {
 	case "lunchmoney_transactions":
+		var in struct {
+			StartDate  string `json:"start_date"`
+			EndDate    string `json:"end_date"`
+			CategoryID int64  `json:"category_id"`
+			Offset     int    `json:"offset"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		cl, seq := a.beginRequest()
 		page, err := cl.transactions(ctx, in.StartDate, in.EndDate, in.CategoryID, in.Offset)
-		a.record(cl, err)
+		a.record(cl, seq, err)
 		if err != nil {
 			return "", err
 		}
@@ -78,16 +83,23 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		if len(page.Transactions) == 0 {
 			b.WriteString("No transactions matched.\n")
 		}
-		if page.HasMore {
+		if page.HasMore && in.Offset+50 <= maxToolOffset {
 			fmt.Fprintf(&b, "Next offset: %d\n", in.Offset+50)
 		}
 		return clipText(b.String(), 90000), nil
 	case "lunchmoney_accounts":
+		var in struct {
+			Kind string `json:"kind"`
+		}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
 		if in.Kind == "" {
 			in.Kind = "manual_accounts"
 		}
+		cl, seq := a.beginRequest()
 		items, err := cl.accounts(ctx, in.Kind)
-		a.record(cl, err)
+		a.record(cl, seq, err)
 		if err != nil {
 			return "", err
 		}
@@ -97,8 +109,13 @@ func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (s
 		}
 		return clipText(b.String(), 90000), nil
 	case "lunchmoney_categories":
+		var in struct{}
+		if err := decode(raw, &in); err != nil {
+			return "", err
+		}
+		cl, seq := a.beginRequest()
 		items, err := cl.categories(ctx)
-		a.record(cl, err)
+		a.record(cl, seq, err)
 		if err != nil {
 			return "", err
 		}

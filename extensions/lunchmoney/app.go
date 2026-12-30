@@ -16,10 +16,12 @@ const connectorID = "lunchmoney"
 const pageUI = "finance"
 
 type app struct {
-	mu      sync.RWMutex
-	client  *client
-	lastOK  time.Time
-	lastErr error
+	mu            sync.RWMutex
+	client        *client
+	seq           uint64
+	lastHealthSeq uint64
+	lastOK        time.Time
+	lastErr       error
 }
 
 func newApp() *app { return &app{client: newClient("")} }
@@ -32,6 +34,7 @@ func (a *app) init(_ context.Context, in *ext.Init, _ *ext.Hub) (map[string]any,
 	a.mu.Lock()
 	old := a.client
 	a.client = newClient(token)
+	a.seq, a.lastHealthSeq = 0, 0
 	a.lastOK, a.lastErr = time.Time{}, nil
 	a.mu.Unlock()
 	if old != nil {
@@ -46,15 +49,37 @@ func (a *app) currentClient() *client {
 	return a.client
 }
 
-func (a *app) record(c *client, err error) {
-	if c == nil || errors.Is(err, context.Canceled) {
-		return
+func (a *app) beginRequest() (*client, uint64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.seq++
+	return a.client, a.seq
+}
+
+func (a *app) nextSeq(c *client) (uint64, bool) {
+	if c == nil {
+		return 0, false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.client != c {
+		return 0, false
+	}
+	a.seq++
+	return a.seq, true
+}
+
+func (a *app) record(c *client, seq uint64, err error) {
+	var localErr localQueryError
+	if c == nil || seq == 0 || errors.Is(err, context.Canceled) || errors.Is(err, errNotConfigured) || errors.As(err, &localErr) {
 		return
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.client != c || seq <= a.lastHealthSeq {
+		return
+	}
+	a.lastHealthSeq = seq
 	if err == nil {
 		a.lastOK, a.lastErr = time.Now(), nil
 	} else {
@@ -66,7 +91,7 @@ func (a *app) status() map[string]any {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	state := "ok"
-	if a.client.token == "" {
+	if a.client == nil || a.client.token == "" {
 		state = "not_configured"
 	}
 	out := map[string]any{"state": state, "account": "Lunch Money 个人账务"}

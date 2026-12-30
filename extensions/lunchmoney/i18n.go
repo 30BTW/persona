@@ -27,13 +27,14 @@ var locales = map[string]*texts{
 }
 
 func textsFor(locale string) *texts {
-	if t := locales[locale]; t != nil {
-		return t
+	norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(locale), "_", "-"))
+	base, _, _ := strings.Cut(norm, "-")
+	switch base {
+	case "zh":
+		return locales["zh-Hans"]
+	case "ja":
+		return locales["ja"]
+	default:
+		return locales["en"]
 	}
-	if i := strings.IndexAny(locale, "-_"); i > 0 {
-		if t := locales[locale[:i]]; t != nil {
-			return t
-		}
-	}
-	return locales["en"]
 }
