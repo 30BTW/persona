@@ -17,7 +17,7 @@ const maxGitStat = 300
 // gitSignature is a hash of `git status` for cwd plus the times of the files it
 // lists. Not a repository, or git failing, is a signature of its own.
 func (n *Node) gitSignature(ctx context.Context, cwd string) string {
-	dir, err := n.gitDir(cwd)
+	dir, err := gitopsService(n).GitDir(cwd)
 	if err != nil {
 		return "err"
 	}

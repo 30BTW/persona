@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"log"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,7 @@ type State struct {
 	deletePreviews            deletePreviewStore
 	buildCache                atomic.Bool
 	worktreeCacheSweepRunning atomic.Bool
+	scratchMu                 sync.Mutex
 }
 
 // Host supplies node policy, live observations and terminal operations.

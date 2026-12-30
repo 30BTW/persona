@@ -73,19 +73,3 @@ func (n *Node) orcaWorkspace(ctx context.Context, kind, id string) (*orcahost.Ho
 	w, trees, err := o.ComposerWorkspace(ctx, id)
 	return o.Host, w, trees, func() { _ = n.refreshHosts(ctx, o) }, err
 }
-
-func (n *Node) worktreeComposerPrepare(ctx context.Context, kind, id string) (proto.WorktreePrepare, error) {
-	return orcahost.Composer(n.orcaWorkspace).Prepare(ctx, kind, id)
-}
-
-func (n *Node) worktreeCompose(ctx context.Context, kind, id string, raw json.RawMessage) (proto.WorktreeCreateResult, error) {
-	return orcahost.Composer(n.orcaWorkspace).Create(ctx, kind, id, raw, localws.MaxBranch)
-}
-
-func (n *Node) worktreeSources(ctx context.Context, kind, id string, raw json.RawMessage) (any, error) {
-	return orcahost.Composer(n.orcaWorkspace).Sources(ctx, kind, id, raw)
-}
-
-func (n *Node) worktreeSavePreset(ctx context.Context, kind, id string, raw json.RawMessage) (any, error) {
-	return orcahost.Composer(n.orcaWorkspace).SavePreset(ctx, kind, id, raw)
-}

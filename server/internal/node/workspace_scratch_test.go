@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 )
 
@@ -48,7 +49,7 @@ func TestScratchWorkspaceDryRunCreateAndSafeReuse(t *testing.T) {
 	if _, err := os.Stat(preview.Path); !os.IsNotExist(err) {
 		t.Fatalf("dry_run created directory %s: %v", preview.Path, err)
 	}
-	if _, err := os.Stat(filepath.Join(state, scratchDirName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(state, localws.ScratchDirName)); !os.IsNotExist(err) {
 		t.Fatalf("dry_run created scratch root: %v", err)
 	}
 
@@ -69,7 +70,7 @@ func TestScratchWorkspaceDryRunCreateAndSafeReuse(t *testing.T) {
 	if entries, err := os.ReadDir(created.Path); err != nil || len(entries) != 0 {
 		t.Fatalf("new scratch dir should be empty, got entries=%v err=%v", entries, err)
 	}
-	receiptPath := filepath.Join(state, scratchDirName, scratchMetaDirName, "todo_alpha123.json")
+	receiptPath := filepath.Join(state, localws.ScratchDirName, localws.ScratchMetaDirName, "todo_alpha123.json")
 	if rst, err := os.Stat(receiptPath); err != nil || !permIs(rst, 0o600) {
 		t.Fatalf("receipt stat=%v err=%v, want 0600 file", rst, err)
 	}
@@ -137,7 +138,7 @@ func TestScratchWorkspaceRejectsTraversalAndInvalidIDs(t *testing.T) {
 			t.Errorf("id=%q: got err=%v (code=%q), want invalid_scratch_id", id, err, rpcCode(err))
 		}
 	}
-	if _, err := os.Stat(filepath.Join(state, scratchDirName)); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(state, localws.ScratchDirName)); !os.IsNotExist(err) {
 		t.Fatalf("invalid IDs created scratch root: %v", err)
 	}
 }
@@ -148,7 +149,7 @@ func TestScratchWorkspaceRefusesUnmanagedNonEmptyDirAndIdentityTamper(t *testing
 	n := &Node{home: home, dir: state}
 
 	// 1. Pre-existing non-empty unmanaged directory must be refused and untouched.
-	unmanaged := filepath.Join(state, scratchDirName, "todo_existing1")
+	unmanaged := filepath.Join(state, localws.ScratchDirName, "todo_existing1")
 	if err := os.MkdirAll(unmanaged, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +168,7 @@ func TestScratchWorkspaceRefusesUnmanagedNonEmptyDirAndIdentityTamper(t *testing
 	}
 
 	// 2. Pre-existing regular file at target path is refused.
-	fileConflict := filepath.Join(state, scratchDirName, "todo_file1")
+	fileConflict := filepath.Join(state, localws.ScratchDirName, "todo_file1")
 	if err := os.WriteFile(fileConflict, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +202,7 @@ func TestScratchWorkspaceRefusesSymlinksAndOutOfScope(t *testing.T) {
 		home := t.TempDir()
 		state := filepath.Join(home, ".persona")
 		assistantDir := filepath.Join(state, "assistant")
-		scratchRoot := filepath.Join(state, scratchDirName)
+		scratchRoot := filepath.Join(state, localws.ScratchDirName)
 		if err := os.MkdirAll(assistantDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -230,7 +231,7 @@ func TestScratchWorkspaceRefusesSymlinksAndOutOfScope(t *testing.T) {
 		if err := os.MkdirAll(external, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(external, filepath.Join(state, scratchDirName)); err != nil {
+		if err := os.Symlink(external, filepath.Join(state, localws.ScratchDirName)); err != nil {
 			t.Fatal(err)
 		}
 		n := &Node{home: home, dir: state}
@@ -262,7 +263,7 @@ func TestScratchWorkspaceRefusesSymlinksAndOutOfScope(t *testing.T) {
 		if !created.Created || created.Path != preview.Path {
 			t.Fatalf("preview=%+v created=%+v; want identical visible path", preview, created)
 		}
-		wantPrefix := filepath.Join(linkHome, ".persona", scratchDirName) + string(filepath.Separator)
+		wantPrefix := filepath.Join(linkHome, ".persona", localws.ScratchDirName) + string(filepath.Separator)
 		if !strings.HasPrefix(created.Path, wantPrefix) {
 			t.Fatalf("visible path = %q, want prefix %q", created.Path, wantPrefix)
 		}

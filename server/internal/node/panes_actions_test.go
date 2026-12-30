@@ -251,7 +251,7 @@ func TestGitOpsNeverForce(t *testing.T) {
 	if err != nil || res.Op != "fetch" || res.Outcome != proto.GitOutcomeFetched {
 		t.Fatalf("fetch = %+v, %v", res, err)
 	}
-	if st, _ := f.node.gitStatus(ctx, f.local); st.Behind != 1 {
+	if st, _ := gitopsService(f.node).GitStatus(ctx, f.local); st.Behind != 1 {
 		t.Errorf("behind after fetch = %d", st.Behind)
 	}
 
@@ -306,7 +306,7 @@ func TestGitUpstreamGone(t *testing.T) {
 	runPullGit(t, f.local, "fetch", "-q", "--prune")
 	f.commit(t, f.local, "feature.txt", "after the merge\n")
 
-	st, err := f.node.gitStatus(ctx, f.local)
+	st, err := gitopsService(f.node).GitStatus(ctx, f.local)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,14 +320,14 @@ func TestGitUpstreamGone(t *testing.T) {
 	if got := runPullGit(t, f.seed, "ls-remote", "origin", "refs/heads/feature"); !strings.HasPrefix(got, runPullGit(t, f.local, "rev-parse", "HEAD")) {
 		t.Fatalf("the remote branch is %q", got)
 	}
-	if st, _ = f.node.gitStatus(ctx, f.local); st.Gone || st.Ahead != 0 {
+	if st, _ = gitopsService(f.node).GitStatus(ctx, f.local); st.Gone || st.Ahead != 0 {
 		t.Fatalf("after the push: gone %v ahead %d", st.Gone, st.Ahead)
 	}
 
 	// the Git panel's push publishes it again the same way
 	runPullGit(t, f.seed, "push", "-q", "origin", "--delete", "feature")
 	runPullGit(t, f.local, "fetch", "-q", "--prune")
-	w, err := f.node.gitPush(ctx, f.local, false)
+	w, err := gitopsService(f.node).GitPush(ctx, f.local, false)
 	if err != nil {
 		t.Fatal(err)
 	}

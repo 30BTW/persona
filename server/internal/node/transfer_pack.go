@@ -104,7 +104,7 @@ func isHomeUnder(dir, home string) bool {
 
 // packFile hashes a file to send as it is; a file that changes while it is read is refused (try again).
 func (n *Node) packFile(ctx context.Context, asked, real string, info os.FileInfo) (*proto.FilePack, error) {
-	if inICloud(real) {
+	if identity.InICloud(real) {
 		return nil, errICloud
 	}
 	return workspace.PackFile(ctx, asked, real, info, func(err error) error {

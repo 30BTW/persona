@@ -51,7 +51,7 @@ func TestNodeWorktreesGetLocalFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snap, err := w.n.worktreeSnapshot(ctx, "", w.repo, "env review")
+	snap, err := w.n.localWorkspace().SnapshotCheckout(ctx, nil, w.repo, "env review")
 	if err != nil {
 		t.Fatal(err)
 	}

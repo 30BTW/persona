@@ -1,12 +1,18 @@
 package identity
 
 import (
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
+
+// InICloud reports whether path is under iCloud Drive's Mobile Documents folder, which can hang on a locked Mac.
+func InICloud(path string) bool {
+	return strings.Contains(FoldName(filepath.ToSlash(path)), "/library/mobile documents")
+}
 
 // FoldName is p as a name comparison that ignores letter case and Unicode composition sees it: its composed form
 // (NFC) with Unicode full case folding, so every letter matches its case partners and a decomposed letter matches the

@@ -76,7 +76,7 @@ func (r *reviewRepo) git(args ...string) string {
 
 func (r *reviewRepo) review(scope, base string, paths ...string) *proto.GitReview {
 	r.t.Helper()
-	res, err := r.node.gitReview(context.Background(), proto.GitReviewRequest{Cwd: r.dir, Scope: scope, Base: base, Paths: paths})
+	res, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{Cwd: r.dir, Scope: scope, Base: base, Paths: paths})
 	if err != nil {
 		r.t.Fatalf("git.review %s %s: %v", scope, base, err)
 	}
@@ -132,7 +132,7 @@ func TestGitReviewWholeSession(t *testing.T) {
 	}
 
 	// Whole session completed: includes both turn 1 (a.txt) and turn 2 (b.txt).
-	res, err := r.node.gitReview(context.Background(), proto.GitReviewRequest{
+	res, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd:     r.dir,
 		Scope:   proto.ReviewSession,
 		Session: "sess-whole",
@@ -149,7 +149,7 @@ func TestGitReviewWholeSession(t *testing.T) {
 
 	// Live whole session includes an additional working-tree edit on top of turn 1..2.
 	r.write("c.txt", "live\n")
-	liveRes, err := r.node.gitReview(context.Background(), proto.GitReviewRequest{
+	liveRes, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd:     r.dir,
 		Scope:   proto.ReviewSession,
 		Session: "sess-whole",
@@ -193,7 +193,7 @@ func TestGitReviewSessionPinnedReloadAfterLaterCommit(t *testing.T) {
 	}
 
 	// Initial whole-session review pins base=sessionBase and target=cp2.Hash.
-	res, err := r.node.gitReview(context.Background(), proto.GitReviewRequest{
+	res, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd:     r.dir,
 		Scope:   proto.ReviewSession,
 		Session: "sess-pin",
@@ -206,7 +206,7 @@ func TestGitReviewSessionPinnedReloadAfterLaterCommit(t *testing.T) {
 	}
 
 	// Pinned whole-session reload (e.g. reloading a big file or reopening a comment card) must accept sessionBase.
-	pinned, err := r.node.gitReview(context.Background(), proto.GitReviewRequest{
+	pinned, err := gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd:     r.dir,
 		Scope:   proto.ReviewSession,
 		Session: "sess-pin",
@@ -224,7 +224,7 @@ func TestGitReviewSessionPinnedReloadAfterLaterCommit(t *testing.T) {
 	}
 
 	// Arbitrary unrelated commits must still be rejected with bad_base.
-	_, err = r.node.gitReview(context.Background(), proto.GitReviewRequest{
+	_, err = gitopsService(r.node).GitReview(context.Background(), proto.GitReviewRequest{
 		Cwd:     r.dir,
 		Scope:   proto.ReviewSession,
 		Session: "sess-pin",

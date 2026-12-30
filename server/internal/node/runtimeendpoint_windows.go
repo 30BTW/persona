@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 )
 
 func publishRuntimePipe(path, name string) error {
@@ -128,7 +129,7 @@ func clearRuntimePipe(path, name string) error {
 
 func privateRuntimePipePath(path string) (string, error) {
 	// The state root may be a symlink or junction; private subdirectories still may not.
-	dir := openWorkspaceDirectory(filepath.Dir(path))
+	dir := localws.OpenWorkspaceDirectory(filepath.Dir(path))
 	if dir == "" {
 		return "", fmt.Errorf("runtime pipe state directory %s has an unavailable directory target", filepath.Dir(path))
 	}

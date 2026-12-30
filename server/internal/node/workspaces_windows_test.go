@@ -5,6 +5,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 )
 
 func TestWorkspaceResolveJunctionDirectory(t *testing.T) {
@@ -28,7 +30,7 @@ func TestWorkspaceResolveJunctionDirectory(t *testing.T) {
 	t.Cleanup(func() { _ = os.Remove(link) })
 
 	n := &Node{home: home}
-	w, err := n.resolveWorkspace(filepath.Join(link, "assistant"), false)
+	w, err := n.localWorkspace().ResolveWorkspace(localWorkspaceHost{n}, filepath.Join(link, "assistant"), false)
 	if err != nil {
 		t.Fatalf("resolveWorkspace: %v", err)
 	}
@@ -53,7 +55,7 @@ func TestWorkspaceResolveJunctionDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"file", "missing"} {
-		if got := openWorkspaceDirectory(filepath.Join(link, name)); got != "" {
+		if got := localws.OpenWorkspaceDirectory(filepath.Join(link, name)); got != "" {
 			t.Errorf("handle fallback accepted %q as a directory: %q", name, got)
 		}
 	}

@@ -39,7 +39,7 @@ esac
 	t.Cleanup(func() { ghLookPath = old })
 
 	args, _ := json.Marshal(map[string]any{"cwd": f.local, "ownership": true})
-	raw, err := f.node.gitWrite(context.Background(), methodGitPR, args)
+	raw, err := f.node.handleMethod(context.Background(), methodGitPR, args)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ esac
 	}
 
 	urlArgs, _ := json.Marshal(map[string]any{"cwd": f.node.home, "ownership": true, "url_only": true, "pr_url": "https://github.com/acme/web/pull/42"})
-	got, err := f.node.gitWrite(t.Context(), methodGitPR, urlArgs)
+	got, err := f.node.handleMethod(t.Context(), methodGitPR, urlArgs)
 	if err != nil {
 		t.Fatal(err)
 	}

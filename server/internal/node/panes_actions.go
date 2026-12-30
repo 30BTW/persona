@@ -409,7 +409,7 @@ func (n *Node) gitOp(ctx context.Context, dir, op string) (proto.PaneGitResult, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitOpTimeout+15*time.Second)
 	defer cancel()
-	st, err := n.gitStatus(ctx, dir)
+	st, err := gitopsService(n).GitStatus(ctx, dir)
 	if err != nil {
 		return res, err
 	}
@@ -424,7 +424,7 @@ func (n *Node) gitOp(ctx context.Context, dir, op string) (proto.PaneGitResult, 
 		}
 		res.Outcome, res.Message, res.Output = proto.GitOutcomeFetched, "Fetched", clip(out)
 	case "pull":
-		r, err := n.gitPull(ctx, st.Root)
+		r, err := gitopsService(n).GitPull(ctx, st.Root)
 		if err != nil {
 			return res, err
 		}

@@ -26,7 +26,7 @@ func TestSpaceWorkspaceSiblingIsolationReuseAndClaudeAccess(t *testing.T) {
 		TodoID: "todo_space123", Slug: "example-space", SpaceDir: space, TargetSubpath: "trips",
 		Categories: []string{"health"}, CategoriesKnown: true,
 	}
-	created, err := n.prepareSpaceWorkspace(context.Background(), req)
+	created, err := n.localWorkspace().PrepareSpace(context.Background(), localWorkspaceHost{n}, req)
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
@@ -50,7 +50,7 @@ func TestSpaceWorkspaceSiblingIsolationReuseAndClaudeAccess(t *testing.T) {
 	if err := os.WriteFile(note, []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reused, err := n.prepareSpaceWorkspace(context.Background(), req)
+	reused, err := n.localWorkspace().PrepareSpace(context.Background(), localWorkspaceHost{n}, req)
 	if err != nil || !reused.Reused || reused.Created {
 		t.Fatalf("reuse=%+v err=%v", reused, err)
 	}
@@ -124,13 +124,13 @@ func TestSpaceWorkspaceRejectsForeignSpaceAndControlSubpaths(t *testing.T) {
 	for _, sub := range []string{".space/history", ".claude/settings.json", "CLAUDE.md", "AGENTS.md", "../private"} {
 		req := base
 		req.TargetSubpath = sub
-		if _, err := n.prepareSpaceWorkspace(context.Background(), req); err == nil {
+		if _, err := n.localWorkspace().PrepareSpace(context.Background(), localWorkspaceHost{n}, req); err == nil {
 			t.Errorf("accepted forbidden target subpath %q", sub)
 		}
 	}
 	foreign := base
 	foreign.SpaceDir = other
-	if _, err := n.prepareSpaceWorkspace(context.Background(), foreign); err == nil {
+	if _, err := n.localWorkspace().PrepareSpace(context.Background(), localWorkspaceHost{n}, foreign); err == nil {
 		t.Fatal("foreign Space directory was accepted")
 	}
 	for _, invalid := range []string{
@@ -143,7 +143,7 @@ func TestSpaceWorkspaceRejectsForeignSpaceAndControlSubpaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		foreign.SpaceDir = invalid
-		if _, err := n.prepareSpaceWorkspace(context.Background(), foreign); err == nil {
+		if _, err := n.localWorkspace().PrepareSpace(context.Background(), localWorkspaceHost{n}, foreign); err == nil {
 			t.Fatalf("accepted non-Space data root %q", invalid)
 		}
 	}
@@ -153,16 +153,18 @@ func TestSpaceLaunchContextIgnoresForgedReceiptOutsideManagedTree(t *testing.T) 
 	home := t.TempDir()
 	state := filepath.Join(home, ".persona")
 	project := filepath.Join(home, "project")
-	if err := os.MkdirAll(filepath.Join(project, scratchMetaDirName), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(project, localws.ScratchMetaDirName), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	fileID, err := localws.FileID(project)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(spaceWorkspaceReceipt{TodoID: "project", Slug: "example-space", Path: project,
-		SpaceDir: filepath.Join(state, "tracks", "example-space"), FileID: fileID})
-	if err := os.WriteFile(filepath.Join(project, scratchMetaDirName, "project.json"), raw, 0o600); err != nil {
+	raw, _ := json.Marshal(map[string]any{
+		"todo_id": "project", "slug": "example-space", "path": project,
+		"space_dir": filepath.Join(state, "tracks", "example-space"), "file_id": fileID,
+	})
+	if err := os.WriteFile(filepath.Join(project, localws.ScratchMetaDirName, "project.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	n := &Node{home: home, dir: state}
@@ -195,11 +197,11 @@ func TestSpaceWorkspaceSymlinkedHomeAndExternalSymlinkRejection(t *testing.T) {
 		TodoID: "todo_symhome1", Slug: "example-space", SpaceDir: linkSpace, TargetSubpath: "notes",
 		Categories: []string{"finance"}, CategoriesKnown: true,
 	}
-	created, err := n.prepareSpaceWorkspace(context.Background(), req)
+	created, err := n.localWorkspace().PrepareSpace(context.Background(), localWorkspaceHost{n}, req)
 	if err != nil {
 		t.Fatalf("prepare under symlinked home: %v", err)
 	}
-	wantVisible := filepath.Join(linkState, spaceWorkDirName, "example-space", "todo_symhome1")
+	wantVisible := filepath.Join(linkState, localws.SpaceWorkDirName, "example-space", "todo_symhome1")
 	if created.Path != wantVisible {
 		t.Fatalf("visible path = %q, want %q", created.Path, wantVisible)
 	}
@@ -229,7 +231,7 @@ func TestSpaceWorkspaceSymlinkedHomeAndExternalSymlinkRejection(t *testing.T) {
 	}
 
 	// Replacing .persona-managed with a symlink to an external directory must also be rejected.
-	metaDir := filepath.Join(realState, spaceWorkDirName, "example-space", scratchMetaDirName)
+	metaDir := filepath.Join(realState, localws.SpaceWorkDirName, "example-space", localws.ScratchMetaDirName)
 	forgedMeta := filepath.Join(base, "forged-meta")
 	if err := os.Rename(metaDir, forgedMeta); err != nil {
 		t.Fatal(err)
@@ -264,7 +266,7 @@ func TestSpaceClaudeLaunchPreservesExternalAliasLauncherSettings(t *testing.T) {
 	withLauncherSettings(t, map[string]string{"gateway-alias": ownPath})
 
 	n := &Node{home: home, dir: state}
-	created, err := n.prepareSpaceWorkspace(context.Background(), nodeproto.SpaceWorkspaceRequest{
+	created, err := n.localWorkspace().PrepareSpace(context.Background(), localWorkspaceHost{n}, nodeproto.SpaceWorkspaceRequest{
 		TodoID: "todo_alias1", Slug: "example-space", SpaceDir: space,
 		Categories: []string{"health"}, CategoriesKnown: true,
 	})

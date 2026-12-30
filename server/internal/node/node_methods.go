@@ -240,9 +240,9 @@ var (
 	// session.interrupt, codex.answer), with the context marked by who delivered it.
 	deliveryAliases = []methodName{nodeproto.SourceSend, nodeproto.OwnerInterrupt, nodeproto.OwnerCardAnswer}
 
-	// reservedMethodPrefixes are the namespaces handleMethod hands to a dispatcher of their own (assistantSegment,
-	// reservedMethodPrefixes are the namespaces handleMethod hands to a dispatcher of their own (assistantSegment,
-	// backendGit, the node.update Service, taskWorkspace, handlePlugins, or a prefix bound with bindPrefix), before
-	// the table or after it: a table entry under one would never be reached, or would take the method from its dispatcher.
+	// reservedMethodPrefixes are the namespaces handleMethod hands to a dedicated dispatcher: agentbot,
+	// assistantSegment, node.update, taskWorkspace, handlePlugins, or a prefix bound with bindPrefix before the
+	// shared chain. backendGit runs after shared admission and immediately before request lookup. A table entry
+	// under one would never be reached, or would take the method from its dispatcher.
 	reservedMethodPrefixes = []string{"agentbot.", "assistant.segment.", methodGitBackendPrefix, "node.update.", "task.workspace.", "plugin.node."}
 )

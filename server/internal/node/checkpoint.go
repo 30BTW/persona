@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"io"
 	"os"
 	"path/filepath"
@@ -301,7 +302,7 @@ func (n *Node) captureCheckpointRefLocked(ctx context.Context, cwd, session stri
 	if strings.TrimSpace(session) == "" {
 		return fail("empty session")
 	}
-	dir, err := n.gitDir(cwd)
+	dir, err := gitopsService(n).GitDir(cwd)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -602,7 +603,7 @@ func gitWithEnvInput(ctx context.Context, dir string, env []string, in io.Reader
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
 	if err := cmd.Run(); err != nil {
-		return out.String(), gitFailed(ctx, args, errb.String(), err)
+		return out.String(), localws.GitFailed(ctx, args, errb.String(), err)
 	}
 	return out.String(), nil
 }
@@ -615,7 +616,7 @@ type rewindPort struct{ n *Node }
 func (p rewindPort) Git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
 	return gitWithEnv(ctx, dir, env, args...)
 }
-func (p rewindPort) GitDir(cwd string) (string, error) { return p.n.gitDir(cwd) }
+func (p rewindPort) GitDir(cwd string) (string, error) { return gitopsService(p.n).GitDir(cwd) }
 func (p rewindPort) SessionCwd(session string) string {
 	if p.n.state != nil {
 		if st, ok := p.n.state.get(session); ok {

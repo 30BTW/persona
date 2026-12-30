@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"golang.org/x/sys/windows"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
@@ -56,7 +57,7 @@ func testRuntimeEndpointPublishAndCleanup(t *testing.T, dir string) {
 		if err != nil || string(data) != name {
 			t.Fatalf("endpoint = %q, %v", data, err)
 		}
-		if err := nodekit.VerifyPrivateDirDACL(openWorkspaceDirectory(dir)); err != nil {
+		if err := nodekit.VerifyPrivateDirDACL(localws.OpenWorkspaceDirectory(dir)); err != nil {
 			t.Fatal(err)
 		}
 		sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
@@ -111,7 +112,7 @@ func TestRuntimeEndpointAtomicPublicationAndConcurrentCleanup(t *testing.T) {
 
 func testRuntimeEndpointAtomicPublicationAndConcurrentCleanup(t *testing.T, dir string) {
 	path := filepath.Join(dir, "runtime.pipe")
-	realPath := filepath.Join(openWorkspaceDirectory(dir), "runtime.pipe")
+	realPath := filepath.Join(localws.OpenWorkspaceDirectory(dir), "runtime.pipe")
 	first := runtimePipePrefix + "0123456789abcdef"
 	next := runtimePipePrefix + "fedcba9876543210"
 	if err := publishRuntimePipe(path, first); err != nil {

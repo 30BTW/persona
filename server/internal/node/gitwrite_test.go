@@ -39,25 +39,25 @@ func TestGitStageAndCommit(t *testing.T) {
 	ctx := context.Background()
 	putFile(t, f.local, "app.txt", "changed\n")
 	putFile(t, f.local, "notes.txt", "draft\n")
-	if _, err := f.node.gitCommit(ctx, f.local, "nothing yet"); err == nil {
+	if _, err := gitopsService(f.node).GitCommit(ctx, f.local, "nothing yet"); err == nil {
 		t.Fatal("committed with nothing staged")
 	} else if code, _ := gitCodeOf(t, err); code != gitCodeNothingStaged {
 		t.Fatalf("code %s", code)
 	}
-	res, err := f.node.gitStage(ctx, f.local, []string{"app.txt", "notes.txt"}, false)
+	res, err := gitopsService(f.node).GitStage(ctx, f.local, []string{"app.txt", "notes.txt"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if staged := stagedPaths(res.Status); !slices.Equal(staged, []string{"app.txt", "notes.txt"}) {
 		t.Fatalf("staged %v", staged)
 	}
-	if res, err = f.node.gitStage(ctx, f.local, []string{"notes.txt"}, true); err != nil {
+	if res, err = gitopsService(f.node).GitStage(ctx, f.local, []string{"notes.txt"}, true); err != nil {
 		t.Fatal(err)
 	}
 	if staged := stagedPaths(res.Status); !slices.Equal(staged, []string{"app.txt"}) {
 		t.Fatalf("after unstaging: %v", staged)
 	}
-	res, err = f.node.gitCommit(ctx, f.local, "Change the app")
+	res, err = gitopsService(f.node).GitCommit(ctx, f.local, "Change the app")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestGitStageAndCommit(t *testing.T) {
 	runPullGit(t, f.local, "checkout", "-q", "--detach")
 	putFile(t, f.local, "app.txt", "detached\n")
 	runPullGit(t, f.local, "add", "app.txt")
-	if _, err := f.node.gitCommit(ctx, f.local, "x"); err == nil {
+	if _, err := gitopsService(f.node).GitCommit(ctx, f.local, "x"); err == nil {
 		t.Fatal("committed on a detached HEAD")
 	} else if code, _ := gitCodeOf(t, err); code != gitCodeDetached {
 		t.Fatalf("code %s", code)
@@ -96,7 +96,7 @@ func TestGitCommitHookRefuses(t *testing.T) {
 	}
 	putFile(t, f.local, "app.txt", "changed\n")
 	runPullGit(t, f.local, "add", "app.txt")
-	_, err := f.node.gitCommit(context.Background(), f.local, "Change")
+	_, err := gitopsService(f.node).GitCommit(context.Background(), f.local, "Change")
 	if err == nil {
 		t.Fatal("the hook's refusal was a commit")
 	}
@@ -112,7 +112,7 @@ func TestGitPush(t *testing.T) {
 	ctx := context.Background()
 	runPullGit(t, f.local, "config", "remote.origin.push", "+refs/heads/*:refs/heads/*")
 	f.commit(t, f.local, "app.txt", "mine\n")
-	res, err := f.node.gitPush(ctx, f.local, false)
+	res, err := gitopsService(f.node).GitPush(ctx, f.local, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestGitPush(t *testing.T) {
 	runPullGit(t, f.seed, "pull", "-q", "--ff-only")
 	f.upstreamCommit(t)
 	f.commit(t, f.local, "app.txt", "mine again\n")
-	if _, err := f.node.gitPush(ctx, f.local, false); err == nil {
+	if _, err := gitopsService(f.node).GitPush(ctx, f.local, false); err == nil {
 		t.Fatal("pushed over the remote's newer commit")
 	} else if code, _ := gitCodeOf(t, err); code != gitCodeRejected {
 		t.Fatalf("code %s: %v", code, err)
@@ -131,12 +131,12 @@ func TestGitPush(t *testing.T) {
 		t.Fatal("the remote has the local commit: forced")
 	}
 	runPullGit(t, f.local, "switch", "-q", "-c", "feature")
-	if _, err := f.node.gitPush(ctx, f.local, false); err == nil {
+	if _, err := gitopsService(f.node).GitPush(ctx, f.local, false); err == nil {
 		t.Fatal("a new branch pushed without set_upstream")
 	} else if code, _ := gitCodeOf(t, err); code != gitCodeNoUpstream {
 		t.Fatalf("code %s", code)
 	}
-	res, err = f.node.gitPush(ctx, f.local, true)
+	res, err = gitopsService(f.node).GitPush(ctx, f.local, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestGitSwitch(t *testing.T) {
 	runPullGit(t, f.local, "fetch", "-q")
 	putFile(t, f.local, "app.txt", "uncommitted\n")
 	putFile(t, f.local, "scratch.txt", "mine\n")
-	_, err := f.node.gitSwitch(ctx, f.local, "other", false, "")
+	_, err := gitopsService(f.node).GitSwitch(ctx, f.local, "other", false, "")
 	if err == nil {
 		t.Fatal("switched over an uncommitted change the branch has differently")
 	}
@@ -167,7 +167,7 @@ func TestGitSwitch(t *testing.T) {
 		t.Fatalf("on %s", b)
 	}
 	runPullGit(t, f.local, "checkout", "--", "app.txt")
-	res, err := f.node.gitSwitch(ctx, f.local, "other", false, "")
+	res, err := gitopsService(f.node).GitSwitch(ctx, f.local, "other", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,18 +177,18 @@ func TestGitSwitch(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(f.local, "scratch.txt")); string(b) != "mine\n" {
 		t.Fatal("the untracked file did not go along")
 	}
-	if res, err = f.node.gitSwitch(ctx, f.local, "fix/login", true, "main"); err != nil {
+	if res, err = gitopsService(f.node).GitSwitch(ctx, f.local, "fix/login", true, "main"); err != nil {
 		t.Fatal(err)
 	}
 	if res.Status.Branch != "fix/login" || res.Status.Head.Hash != runPullGit(t, f.local, "rev-parse", "main") {
 		t.Fatalf("new branch %+v", res.Status)
 	}
 	for _, bad := range []string{"-f", "a..b", "x y"} {
-		if _, err := f.node.gitSwitch(ctx, f.local, bad, true, ""); err == nil {
+		if _, err := gitopsService(f.node).GitSwitch(ctx, f.local, bad, true, ""); err == nil {
 			t.Fatalf("switched to %q", bad)
 		}
 	}
-	if _, err := f.node.gitSwitch(ctx, f.local, "main", true, ""); err == nil {
+	if _, err := gitopsService(f.node).GitSwitch(ctx, f.local, "main", true, ""); err == nil {
 		t.Fatal("created a branch that exists")
 	} else if code, _ := gitCodeOf(t, err); code != gitCodeNoBranch {
 		t.Fatalf("code %s", code)
@@ -199,14 +199,14 @@ func TestGitSwitch(t *testing.T) {
 func TestGitStash(t *testing.T) {
 	f := newPullFixture(t)
 	ctx := context.Background()
-	if _, err := f.node.gitStash(ctx, f.local, "push", 0, "", false, ""); err == nil {
+	if _, err := gitopsService(f.node).GitStash(ctx, f.local, "push", 0, "", false, ""); err == nil {
 		t.Fatal("stashed nothing")
 	} else if code, _ := gitCodeOf(t, err); code != gitCodeNoStash {
 		t.Fatalf("code %s", code)
 	}
 	putFile(t, f.local, "app.txt", "work in progress\n")
 	putFile(t, f.local, "new.txt", "untracked\n")
-	res, err := f.node.gitStash(ctx, f.local, "push", 0, "half done", true, "")
+	res, err := gitopsService(f.node).GitStash(ctx, f.local, "push", 0, "half done", true, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +214,7 @@ func TestGitStash(t *testing.T) {
 		t.Fatalf("after push: files %v stashes %+v", res.Status.Files, res.Stash)
 	}
 	putFile(t, f.local, "app.txt", "something else\n")
-	_, err = f.node.gitStash(ctx, f.local, "apply", 0, "", false, res.Stash[0].OID)
+	_, err = gitopsService(f.node).GitStash(ctx, f.local, "apply", 0, "", false, res.Stash[0].OID)
 	if err == nil {
 		t.Fatal("applied over a change to the same file")
 	}
@@ -225,21 +225,21 @@ func TestGitStash(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.local, "new.txt")); err != nil { // the failed apply put the untracked file back
 		t.Fatal(err)
 	}
-	if res, err = f.node.gitStash(ctx, f.local, "pop", 0, "", false, res.Stash[0].OID); err != nil {
+	if res, err = gitopsService(f.node).GitStash(ctx, f.local, "pop", 0, "", false, res.Stash[0].OID); err != nil {
 		t.Fatal(err)
 	}
 	if len(res.Stash) != 0 || len(res.Status.Files) != 2 {
 		t.Fatalf("after pop: files %v stashes %+v", res.Status.Files, res.Stash)
 	}
-	if _, err := f.node.gitStash(ctx, f.local, "drop", 3, "", false, ""); err == nil {
+	if _, err := gitopsService(f.node).GitStash(ctx, f.local, "drop", 3, "", false, ""); err == nil {
 		t.Fatal("dropped a stash that is not there")
 	} else if code, _ := gitCodeOf(t, err); code != gitCodeStashStale {
 		t.Fatalf("code %s", code)
 	}
-	if res, err = f.node.gitStash(ctx, f.local, "push", 0, "", false, ""); err != nil {
+	if res, err = gitopsService(f.node).GitStash(ctx, f.local, "push", 0, "", false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if res, err = f.node.gitStash(ctx, f.local, "drop", 0, "", false, res.Stash[0].OID); err != nil || len(res.Stash) != 0 {
+	if res, err = gitopsService(f.node).GitStash(ctx, f.local, "drop", 0, "", false, res.Stash[0].OID); err != nil || len(res.Stash) != 0 {
 		t.Fatalf("drop: %v %+v", err, res)
 	}
 }
@@ -250,14 +250,25 @@ func TestGitBranches(t *testing.T) {
 	runPullGit(t, f.seed, "push", "-q", "origin", "main:release")
 	runPullGit(t, f.local, "fetch", "-q")
 	runPullGit(t, f.local, "branch", "-q", "topic")
-	out, err := f.node.gitBranches(context.Background(), f.local)
+	body, err := request(t, f.node, methodGitBranches, map[string]any{"cwd": f.local})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if body["default"] != "main" {
+		t.Fatalf("default = %v, want main", body["default"])
+	}
+	branches, ok := body["branches"].([]any)
+	if !ok {
+		t.Fatalf("branches = %T", body["branches"])
+	}
 	var names []string
-	for _, b := range out["branches"].([]gitops.GitBranch) {
-		name := b.Name
-		if b.Current {
+	for _, raw := range branches {
+		b, ok := raw.(map[string]any)
+		if !ok {
+			t.Fatalf("branch = %#v", raw)
+		}
+		name, _ := b["name"].(string)
+		if current, _ := b["current"].(bool); current {
 			name += "*"
 		}
 		names = append(names, name)
@@ -266,16 +277,13 @@ func TestGitBranches(t *testing.T) {
 	if !slices.Equal(names, []string{"main*", "origin/release", "topic"}) {
 		t.Fatalf("branches %v", names)
 	}
-	// the clone's origin/HEAD names the default branch; without it nothing is said (#7014)
-	if out["default"] != "main" {
-		t.Fatalf("default %v", out["default"])
-	}
 	runPullGit(t, f.local, "remote", "set-head", "origin", "-d")
-	if out, err = f.node.gitBranches(context.Background(), f.local); err != nil {
+	body, err = request(t, f.node, methodGitBranches, map[string]any{"cwd": f.local})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if d, ok := out["default"]; ok {
-		t.Fatalf("a default without origin/HEAD: %v", d)
+	if _, exists := body["default"]; exists {
+		t.Fatalf("a default without origin/HEAD: %v", body["default"])
 	}
 }
 
@@ -286,7 +294,7 @@ func TestGitStageRefusesOffLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	putFile(t, f.local, ".ssh/id_ed25519", "key\n")
-	if _, err := f.node.gitStage(context.Background(), f.local, []string{".ssh/id_ed25519"}, false); err == nil {
+	if _, err := gitopsService(f.node).GitStage(context.Background(), f.local, []string{".ssh/id_ed25519"}, false); err == nil {
 		t.Fatal("staged a key")
 	}
 }

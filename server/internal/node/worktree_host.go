@@ -40,7 +40,7 @@ func (n *Node) repoOfWorkspace(ctx context.Context, kind, workspace, cwd string)
 		}
 		// The requested Git directory is authoritative, even when no terminal space holds it.
 		// Only a matched directory within that repository may supply a workspace ID.
-		dir, err = n.gitDir(dir)
+		dir, err = gitopsService(n).GitDir(dir)
 		if err != nil {
 			return nil, "", repo, err
 		}
@@ -54,7 +54,7 @@ func (n *Node) repoOfWorkspace(ctx context.Context, kind, workspace, cwd string)
 	if err != nil {
 		return nil, "", repo, err
 	}
-	dir, err = n.gitDir(dir)
+	dir, err = gitopsService(n).GitDir(dir)
 	if err != nil {
 		return nil, "", repo, localws.ComposerError(ctx, "workspace_dir_unknown")
 	}

@@ -18,6 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/identity"
 	"os"
 	"path/filepath"
 	"slices"
@@ -214,8 +215,8 @@ func (n *Node) catalogRuntimes() (list []*runtimeConn, enabled bool) {
 // catalogDir is a workspace's folder as the catalog names it: its physical directory (symbolic links resolved), as
 // the node names a session's working tree; as written when it cannot be resolved (gone, or in iCloud Drive).
 func (n *Node) catalogDir(cwd string) string {
-	if path := n.resolvePath(cwd, ""); path != "" && !inICloud(path) {
-		if real, err := filepath.EvalSymlinks(path); err == nil && !inICloud(real) {
+	if path := n.resolvePath(cwd, ""); path != "" && !identity.InICloud(path) {
+		if real, err := filepath.EvalSymlinks(path); err == nil && !identity.InICloud(real) {
 			return real
 		}
 	}

@@ -97,7 +97,7 @@ func TestWorktreeAddAndReviewSnapshotWriteHomeSpelledLinks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(w.repo, "app.txt"), []byte("two\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	snap, err := w.n.worktreeSnapshot(ctx, "", w.repo, "Review the login")
+	snap, err := w.n.localWorkspace().SnapshotCheckout(ctx, nil, w.repo, "Review the login")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,11 +153,11 @@ func TestWorkspaceResolveTerminalSpelling(t *testing.T) {
 	}
 	n := &Node{home: home, state: newState()}
 	for _, asked := range []string{"~/src/app", filepath.Join(real, "src", "app")} {
-		w, err := n.resolveWorkspace(asked, true)
+		w, err := n.localWorkspace().ResolveWorkspace(localWorkspaceHost{n}, asked, true)
 		if err != nil || w.Cwd != filepath.Join(home, "src", "app") || w.ID != filepath.Join(real, "src", "app") {
 			t.Fatalf("terminal resolve of %s = %+v, %v", asked, w, err)
 		}
-		if w, err = n.resolveWorkspace(asked, false); err != nil || w.Cwd != filepath.Join(real, "src", "app") {
+		if w, err = n.localWorkspace().ResolveWorkspace(localWorkspaceHost{n}, asked, false); err != nil || w.Cwd != filepath.Join(real, "src", "app") {
 			t.Fatalf("plain resolve of %s = %+v, %v", asked, w, err)
 		}
 	}
@@ -182,16 +182,16 @@ func TestWorkspaceResolveTerminalMakesWorktreeLinksPortable(t *testing.T) {
 	at := filepath.Join(real, "trees", "old")
 	runPullGit(t, filepath.Join(real, "proj"), "worktree", "add", "-b", "old", "--", at)
 	mkdir(t, filepath.Join(at, "sub"))
-	if _, err := w.n.resolveWorkspace("~/trees/old/sub", false); err != nil || !realSpelledLinks(t, real, at) {
+	if _, err := w.n.localWorkspace().ResolveWorkspace(localWorkspaceHost{w.n}, "~/trees/old/sub", false); err != nil || !realSpelledLinks(t, real, at) {
 		t.Fatalf("a plain resolve changed the links (or failed: %v)", err)
 	}
-	got, err := w.n.resolveWorkspace("~/trees/old/sub", true)
+	got, err := w.n.localWorkspace().ResolveWorkspace(localWorkspaceHost{w.n}, "~/trees/old/sub", true)
 	if err != nil || got.Cwd != filepath.Join(w.home, "trees", "old", "sub") {
 		t.Fatalf("terminal resolve = %+v, %v", got, err)
 	}
 	assertHomeLinks(t, w.home, real, w.repo, filepath.Join(w.home, "trees", "old"))
 	// The main checkout's .git is a folder: nothing to rewrite, and the resolve still answers.
-	if got, err := w.n.resolveWorkspace("~/proj", true); err != nil || got.Cwd != w.repo {
+	if got, err := w.n.localWorkspace().ResolveWorkspace(localWorkspaceHost{w.n}, "~/proj", true); err != nil || got.Cwd != w.repo {
 		t.Fatalf("terminal resolve of the main checkout = %+v, %v", got, err)
 	}
 }

@@ -4,7 +4,9 @@ package node
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -200,4 +203,56 @@ func TestSafeReclaimRetainsContainerOnUnsafeRepository(t *testing.T) {
 	if got := workspaceCall(t, n, taskworkspace.ReclaimMethod, req); got.Error != nil || got.State != "removed" || len(got.Cleanup.RetainedPaths) != 2 {
 		t.Fatalf("clean retry: %+v", got)
 	}
+}
+
+func TestGitBackendStageRunsSharedAdmissionOnce(t *testing.T) {
+	upstream := workspaceRemote(t, "main")
+	n, _, req, ready := reclaimWorkspace(t, repository.LayoutRoot, upstream)
+	repo := ready.Repositories[0]
+	name := repo.RepoID + ".txt"
+	if err := os.WriteFile(filepath.Join(repo.Path, name), []byte("local\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	call := func(params map[string]any) error {
+		raw, err := json.Marshal(params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = n.handleMethod(context.Background(), "git.backend.stage", raw)
+		return err
+	}
+	base := map[string]any{
+		"backend_workspace_id": req.WorkspaceID,
+		"repo_id":              repo.RepoID,
+		"paths":                []string{name},
+	}
+	assertStaged := func(want string) {
+		t.Helper()
+		if got := runPullGit(t, repo.Path, "diff", "--cached", "--name-only"); got != want {
+			t.Fatalf("staged files = %q, want %q", got, want)
+		}
+	}
+
+	t.Run("visitor_bind", func(t *testing.T) {
+		params := maps.Clone(base)
+		params["visitor_bind"] = "visitor-start"
+		if err := call(params); !errors.Is(err, nodekit.ErrVisitorMismatch) {
+			t.Fatalf("visitor_bind error = %v, want %v", err, nodekit.ErrVisitorMismatch)
+		}
+		assertStaged("")
+	})
+	t.Run("bad_params", func(t *testing.T) {
+		params := maps.Clone(base)
+		params["lines"] = "not-an-int"
+		if err := call(params); err == nil || !strings.Contains(err.Error(), "bad params") {
+			t.Fatalf("type error = %v, want bad params", err)
+		}
+		assertStaged("")
+	})
+	t.Run("valid_stage", func(t *testing.T) {
+		if err := call(base); err != nil {
+			t.Fatalf("valid stage: %v", err)
+		}
+		assertStaged(name)
+	})
 }

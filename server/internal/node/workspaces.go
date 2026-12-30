@@ -4,20 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/identity"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
-	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/node/workspace"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const workspaceDirectoryCacheTTL = 30 * time.Second
-
-var errWorkspaceNotDirectory = errors.New("workspace path is not a directory")
 
 type workspaceDirectoryEntry struct {
 	cwd string
@@ -34,7 +32,7 @@ type workspaceDirectoryCache struct {
 // transcripts and live sessions are listed every second, often sharing a cwd.
 func (n *Node) sessionWorkspaceCwd(cwd string) string {
 	path := n.resolvePath(cwd, "")
-	if path == "" || inICloud(path) {
+	if path == "" || identity.InICloud(path) {
 		return ""
 	}
 	c := &n.workspaceDirs
@@ -44,7 +42,7 @@ func (n *Node) sessionWorkspaceCwd(cwd string) string {
 		return entry.cwd
 	}
 	real, err := filepath.EvalSymlinks(path)
-	if err != nil || inICloud(real) {
+	if err != nil || identity.InICloud(real) {
 		real = ""
 	} else if st, err := os.Stat(real); err != nil || !st.IsDir() {
 		real = ""
@@ -62,7 +60,7 @@ func (n *Node) sessionWorkspaceCwd(cwd string) string {
 // filesystem: "" when nothing was cached (#29180, personal_folders.go).
 func (n *Node) cachedSessionWorkspaceCwd(cwd string) string {
 	path := n.resolvePath(cwd, "")
-	if path == "" || inICloud(path) {
+	if path == "" || identity.InICloud(path) {
 		return ""
 	}
 	c := &n.workspaceDirs
@@ -178,51 +176,4 @@ func (n *Node) listWorkspaces(ctx context.Context) (proto.WorkspacesResponse, er
 	}
 	workspace.RankNativePins(out.Workspaces, untimed, n.defaultKind())
 	return out, nil
-}
-
-// workspaceDirectoryFromHandle lets tests exercise the fallback without a Windows junction.
-var workspaceDirectoryFromHandle = openWorkspaceDirectory
-
-// resolveWorkspace validates a directory binding on the machine that owns it.
-// It performs no host, terminal, agent, or Git operations. The id is the physical path; so is the cwd, unless terminal
-// asks for the spelling an Agent is started in: the home's own spelling of that directory when the home is a link
-// (visiblePath), since a terminal in a container that mounts the home at $HOME has no directory under the home's real
-// path (#10365). The hub compares task folders with the home's two spellings folded (node.info home_real), so either
-// names the same folder there. For a terminal it also makes the git links of the linked worktree the directory is in
-// portable (portableWorktreeLinks: files only, no git run), as a checkout made before, or by git on the host, still
-// names the real path.
-func (n *Node) resolveWorkspace(asked string, terminal bool) (proto.Workspace, error) {
-	path := n.resolvePath(asked, "")
-	if path == "" {
-		return proto.Workspace{}, fmt.Errorf("workspace path must be an absolute directory or ~/ path")
-	}
-	if inICloud(path) {
-		return proto.Workspace{}, fmt.Errorf("iCloud Drive files are not readable remotely")
-	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		real = workspaceDirectoryFromHandle(path)
-		if real == "" {
-			return proto.Workspace{}, fmt.Errorf("resolve workspace directory: %w", err)
-		}
-	}
-	if inICloud(real) {
-		return proto.Workspace{}, fmt.Errorf("iCloud Drive files are not readable remotely")
-	}
-	st, err := os.Stat(real)
-	if err != nil {
-		return proto.Workspace{}, fmt.Errorf("stat workspace directory: %w", err)
-	}
-	if !st.IsDir() {
-		return proto.Workspace{}, errWorkspaceNotDirectory
-	}
-	cwd := real
-	if terminal {
-		cwd = n.visiblePath(real)
-		if top := localws.WorktreeTop(real); top != "" {
-			n.localWorkspace().PortableWorktreeLinks(top)
-		}
-	}
-	return proto.Workspace{ID: real, Source: "directory", SourceID: real, Title: filepath.Base(real),
-		Cwd: cwd, Online: true, Available: true}, nil
 }

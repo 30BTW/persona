@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"unsafe"
 
@@ -13,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/hostproc"
+	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
@@ -124,7 +124,7 @@ func openRolloutsOf(pid uint32, fileType uint32) ([]string, error) {
 			continue
 		}
 		if t, err := windows.GetFileType(dup); err == nil && t == windows.FILE_TYPE_DISK {
-			if p := finalPath(dup); codexhistory.RolloutIDPattern.MatchString(p) {
+			if p := localws.FinalPath(dup); codexhistory.RolloutIDPattern.MatchString(p) {
 				out = append(out, p)
 			}
 		}
@@ -205,25 +205,3 @@ var fileObjectType = sync.OnceValue(func() uint32 {
 	}
 	return 0
 })
-
-// finalPath is the path of an open file as Windows resolves it, without the \\?\ prefix; "" when it cannot be told.
-func finalPath(h windows.Handle) string {
-	buf := make([]uint16, windows.MAX_PATH)
-	for {
-		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), 0)
-		if err != nil {
-			return ""
-		}
-		if int(n) < len(buf) {
-			p := windows.UTF16ToString(buf[:n])
-			if rest, ok := strings.CutPrefix(p, `\\?\UNC\`); ok {
-				return `\\` + rest
-			}
-			return strings.TrimPrefix(p, `\\?\`)
-		}
-		if n > 1<<15 {
-			return ""
-		}
-		buf = make([]uint16, n+1)
-	}
-}

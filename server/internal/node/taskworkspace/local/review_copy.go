@@ -1,4 +1,4 @@
-package node
+package local
 
 // A reviewer's own copy of an agent's change (#2173, docs/assistant/unified-entry.md "Independent review"):
 // worktree.snapshot checks out the HEAD of the repository a folder is in, detached, under the directory the computer
@@ -20,7 +20,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
-	localws "github.com/nwverse/persona/server/internal/node/taskworkspace/local"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,26 +34,26 @@ const (
 	snapshotMaxBytes = 64 << 20
 )
 
-// worktreeSnapshot makes the review copy of the repository cwd is in (see above).
-func (n *Node) worktreeSnapshot(ctx context.Context, kind, cwd, nameHint string) (proto.WorktreeSnapshot, error) {
+// SnapshotCheckout makes a reviewer's detached copy of the repository cwd is in, including uncommitted changes.
+// h is the host whose checkout directory is used; nil uses the default checkout directory.
+func (s *Service) SnapshotCheckout(ctx context.Context, h host.Host, cwd, nameHint string) (proto.WorktreeSnapshot, error) {
 	var res proto.WorktreeSnapshot
-	dir := proto.ExpandHome(strings.TrimSpace(cwd), n.home)
+	dir := proto.ExpandHome(strings.TrimSpace(cwd), s.home)
 	if dir == "" || !filepath.IsAbs(dir) {
-		return res, refusal("not_a_repository", "the folder is not in a Git repository", nil)
+		return res, worktreeRefusal("not_a_repository", "the folder is not in a Git repository", refusalData{})
 	}
-	repo, err := localws.RepoAt(ctx, dir)
+	repo, err := RepoAt(ctx, dir)
 	if err != nil {
-		return res, refusal("not_a_repository", "the folder is not in a Git repository", nil)
+		return res, worktreeRefusal("not_a_repository", "the folder is not in a Git repository", refusalData{})
 	}
-	head, err := git(ctx, repo.Root(), "rev-parse", "--verify", "HEAD^{commit}")
+	head, err := Git(ctx, repo.Root(), "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
-		return res, refusal("no_commit", "the repository has no commit yet", nil)
+		return res, worktreeRefusal("no_commit", "the repository has no commit yet", refusalData{})
 	}
-	h, _ := n.hostOfKind(kind)
-	base := n.localWorkspace().CheckoutsDir(h, repo.Name())
+	base := s.CheckoutsDir(h, repo.Name())
 	slug := herdr.WorktreeSlug(nameHint)
-	if len(slug) > localws.MaxSlug {
-		slug = strings.TrimRight(slug[:localws.MaxSlug], "-")
+	if len(slug) > MaxSlug {
+		slug = strings.TrimRight(slug[:MaxSlug], "-")
 	}
 	name := snapshotPrefix + strings.Trim(cmp.Or(slug, "change"), "-")
 	dest := ""
@@ -62,27 +62,27 @@ func (n *Node) worktreeSnapshot(ctx context.Context, kind, cwd, nameHint string)
 		if i > 1 {
 			p += "-" + strconv.Itoa(i)
 		}
-		if !localws.PathTaken(p) {
+		if !PathTaken(p) {
 			dest = p
 		}
 	}
 	if dest == "" {
-		return res, refusal("worktree_failed", "no free folder for the review copy", nil)
+		return res, worktreeRefusal("worktree_failed", "no free folder for the review copy", refusalData{})
 	}
-	if dest, err = n.localWorkspace().CheckoutPath(ctx, repo.Root(), dest); err != nil {
+	if dest, err = s.CheckoutPath(ctx, repo.Root(), dest); err != nil {
 		return res, err
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return res, err
 	}
 	head = strings.TrimSpace(head)
-	if err := n.localWorkspace().AddWorktree(ctx, repo.Root(), dest, "worktree", "add", "--detach", "--", dest, head); err != nil {
-		return res, refusal("worktree_failed", localws.GitFailure(err), nil)
+	if err := s.AddWorktree(ctx, repo.Root(), dest, "worktree", "add", "--detach", "--", dest, head); err != nil {
+		return res, worktreeRefusal("worktree_failed", GitFailure(err), refusalData{})
 	}
 	res = proto.WorktreeSnapshot{Path: dest, Root: repo.Root(), Head: head}
 	fail := func(err error) (proto.WorktreeSnapshot, error) {
-		_, _ = gitTimed(context.WithoutCancel(ctx), repo.Root(), time.Minute, "worktree", "remove", "--force", "--", dest)
-		return proto.WorktreeSnapshot{}, refusal("worktree_failed", err.Error(), nil)
+		_, _ = GitTimed(context.WithoutCancel(ctx), repo.Root(), time.Minute, "worktree", "remove", "--force", "--", dest)
+		return proto.WorktreeSnapshot{}, worktreeRefusal("worktree_failed", err.Error(), refusalData{})
 	}
 	if err := applyTrackedChange(ctx, repo.Root(), dest); err != nil {
 		return fail(err)
@@ -90,29 +90,28 @@ func (n *Node) worktreeSnapshot(ctx context.Context, kind, cwd, nameHint string)
 	if res.Skipped, err = copyUntracked(ctx, repo.Root(), dest); err != nil {
 		return fail(err)
 	}
-	n.localWorkspace().WorktreeLocalFiles(ctx, repo.Root(), dest) // last: never in the way of the change itself
+	s.WorktreeLocalFiles(ctx, repo.Root(), dest) // last: never in the way of the change itself
 	return res, nil
 }
 
-// isReviewCopy: dir is one of the node's review copies: the top of a linked worktree whose folder worktreeSnapshot
-// named (review-…), in the checkouts folder it uses for kind. worktree.remove takes such a copy away as the plain
-// worktree it is on every engine, a runtime's too (agentworktree.go).
-func (n *Node) isReviewCopy(ctx context.Context, kind, dir string) bool {
+// IsReviewCopy reports whether dir is one of the node's review copies: the top of a linked worktree whose folder
+// snapshot named (review-…), in the checkouts folder host h uses. worktree.remove takes such a copy away as the plain
+// worktree it is on every engine, a runtime's too (agent_worktree_host.go).
+func (s *Service) IsReviewCopy(ctx context.Context, h host.Host, dir string) bool {
 	dir = filepath.Clean(dir)
 	if !filepath.IsAbs(dir) || !strings.HasPrefix(filepath.Base(dir), snapshotPrefix) {
 		return false
 	}
-	repo, err := localws.RepoAt(ctx, dir)
+	repo, err := RepoAt(ctx, dir)
 	if err != nil || repo.MainRoot() == "" || realPath(repo.Root()) != realPath(dir) { // not a linked worktree's own folder
 		return false
 	}
-	h, _ := n.hostOfKind(kind)
-	return within(realPath(dir), realPath(n.localWorkspace().CheckoutsDir(h, repo.Name())))
+	return Within(realPath(dir), realPath(s.CheckoutsDir(h, repo.Name())))
 }
 
 // applyTrackedChange puts the tracked files' uncommitted change of root (staged and not, against HEAD) into dest.
 func applyTrackedChange(ctx context.Context, root, dest string) error {
-	diff, err := gitTimed(ctx, root, 2*time.Minute, "diff", "--binary", "--no-color", "--no-ext-diff", "HEAD")
+	diff, err := GitTimed(ctx, root, 2*time.Minute, "diff", "--binary", "--no-color", "--no-ext-diff", "HEAD")
 	if err != nil {
 		return err
 	}
@@ -121,7 +120,7 @@ func applyTrackedChange(ctx context.Context, root, dest string) error {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	cmd := gitCmd(cctx, dest, "apply", "--binary", "--whitespace=nowarn")
+	cmd := GitCmd(cctx, dest, "apply", "--binary", "--whitespace=nowarn")
 	cmd.Stdin = strings.NewReader(diff)
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
@@ -134,7 +133,7 @@ func applyTrackedChange(ctx context.Context, root, dest string) error {
 // copyUntracked copies root's untracked, not ignored files into dest (a symlink as a symlink), within the limits
 // above; how many were left out.
 func copyUntracked(ctx context.Context, root, dest string) (int, error) {
-	out, err := gitTimed(ctx, root, time.Minute, "ls-files", "--others", "--exclude-standard", "-z")
+	out, err := GitTimed(ctx, root, time.Minute, "ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
 		return 0, err
 	}
@@ -145,7 +144,7 @@ func copyUntracked(ctx context.Context, root, dest string) (int, error) {
 			continue
 		}
 		src, dst := filepath.Join(root, rel), filepath.Join(dest, rel)
-		if !within(filepath.Clean(dst), filepath.Clean(dest)) {
+		if !Within(filepath.Clean(dst), filepath.Clean(dest)) {
 			skipped++
 			continue
 		}

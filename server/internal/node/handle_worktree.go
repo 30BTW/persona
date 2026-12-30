@@ -57,7 +57,7 @@ type worktreeRemoveParams struct {
 	Force        bool   `json:"force"`
 }
 
-// worktreeSnapshotParams is worktree.snapshot's request (reviewsnapshot.go, #2173).
+// worktreeSnapshotParams is worktree.snapshot's request (taskworkspace/local/review_copy.go, #2173).
 type worktreeSnapshotParams struct {
 	Kind     string `json:"kind"`
 	Cwd      string `json:"cwd"`

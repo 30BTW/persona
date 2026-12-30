@@ -354,7 +354,7 @@ func TestNodeRPCBindings(t *testing.T) {
 // nodeDispatchCallers are the functions that may call Node.handleMethod: handle, and those that still send a call through
 // the dispatch a second time (#33387). Take a name off once it calls the typed operation; never add one.
 var nodeDispatchCallers = []string{"handle", "assistantSegment", "startChannelTurn", "sideSend", "sideStart", "sideRecord",
-	"handleSessionImage", "resumeSessionOnce", "GitCall"}
+	"handleSessionImage", "resumeSessionOnce"}
 
 func nodeBindingProblems(tree *sourceTree, dir string, f *ast.File) []string {
 	r := nodeRefusalsOnce()
@@ -444,8 +444,8 @@ func bypass() { _ = Admission{} }
 func (n *Node) handleMethod() { n.handleMethod() }
 func (h localWorkspaceHost) StartSession() { h.n.handleMethod() }
 func (h localWorkspaceHost) GitCall() { h.n.handleMethod() }`
-	if problems := nodeBindingProblems(tree, "internal/node", parseGo(t, invalid)); len(problems) != 3 {
-		t.Errorf("fabricated admission, recursive dispatch and a start that dispatches again: %v", problems)
+	if problems := nodeBindingProblems(tree, "internal/node", parseGo(t, invalid)); len(problems) != 4 {
+		t.Errorf("fabricated admission, recursive dispatch and two callers that dispatch again: %v", problems)
 	}
 	for _, call := range []string{
 		`rpcnode.Bind(t, "session."+"send", send)`,

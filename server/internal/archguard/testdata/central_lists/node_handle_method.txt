@@ -69,7 +69,6 @@
 "todo.sync_session_tokens"
 "usage.windows"
 "workspace.close"
-"workspace.resolve"
 "workspaces.list"
 devicewire.KnowledgeRead
 devicewire.KnowledgeSearch
@@ -91,35 +90,9 @@ methodFsFind
 methodFsList
 methodFsStat
 methodFsWatch
-methodGitBlob
-methodGitBranches
-methodGitCommit
-methodGitDiff
-methodGitLog
-methodGitPR
-methodGitPRCreate
-methodGitPRMerge
-methodGitPull
-methodGitPush
-methodGitReview
-methodGitShow
-methodGitStage
-methodGitStash
-methodGitStatus
-methodGitSwitch
 methodPreviewOpen
 methodPreviewServers
 methodPreviewStart
-methodWorktreeAdd
-methodWorktreeCreate
-methodWorktreeDelete
-methodWorktreePrepare
-methodWorktreePreset
-methodWorktreeRemove
-methodWorktreeRename
-methodWorktreeSnapshot
-methodWorktreeSource
-methodWorktreeStatus
 prefix "assistant.segment."
 prefix "node.update."
 prefix "task.workspace."
@@ -135,7 +108,6 @@ proto.MethodStartContinue
 # line here.
 "assistant.content" #11552 #11612 #11681 #12378
 "assistant.start_prepared" #10048
-"workspace.create" #7063
 methodFsTaskList #11552 #11612 #11681 #12378
 nodeproto.StopIfIdle #6924
 prefix "agentbot." #12806

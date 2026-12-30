@@ -21,7 +21,7 @@ func stashRequest(t *testing.T, n *Node, cwd, op string, selection map[string]an
 		p[k] = v
 	}
 	raw, _ := json.Marshal(p)
-	res, err := n.gitWrite(context.Background(), "git.stash", raw)
+	res, err := n.handleMethod(context.Background(), "git.stash", raw)
 	if err != nil {
 		return nil, err
 	}
@@ -623,14 +623,14 @@ func TestStashApplyWithConflicts(t *testing.T) {
 			ctx := context.Background()
 			putFile(t, f.local, "app.txt", "mine\n")
 			putFile(t, f.local, "new.txt", "untracked\n")
-			res, err := f.node.gitStash(ctx, f.local, "push", 0, "", true, "")
+			res, err := gitopsService(f.node).GitStash(ctx, f.local, "push", 0, "", true, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 			entry := res.Stash[0]
 			runPullGit(t, f.local, "switch", "-q", "-c", "other")
 			f.commit(t, f.local, "app.txt", "theirs\n")
-			_, err = f.node.gitStash(ctx, f.local, op, 0, "", false, entry.OID)
+			_, err = gitopsService(f.node).GitStash(ctx, f.local, op, 0, "", false, entry.OID)
 			if code, files := gitCodeOf(t, err); code != gitCodeStashConflicted || !slices.Equal(files, []string{"app.txt"}) {
 				t.Fatalf("%s %v: %v", code, files, err)
 			}
@@ -653,12 +653,12 @@ func TestStashApplyWithConflicts(t *testing.T) {
 	f := newPullFixture(t)
 	ctx := context.Background()
 	putFile(t, f.local, "app.txt", "mine\n")
-	res, err := f.node.gitStash(ctx, f.local, "push", 0, "", false, "")
+	res, err := gitopsService(f.node).GitStash(ctx, f.local, "push", 0, "", false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	putFile(t, f.local, "app.txt", "uncommitted\n")
-	_, err = f.node.gitStash(ctx, f.local, "apply", 0, "", false, res.Stash[0].OID)
+	_, err = gitopsService(f.node).GitStash(ctx, f.local, "apply", 0, "", false, res.Stash[0].OID)
 	if code, files := gitCodeOf(t, err); code != gitCodeConflict || !slices.Equal(files, []string{"app.txt"}) {
 		t.Fatalf("%s %v: %v", code, files, err)
 	}

@@ -146,7 +146,7 @@ func TestFileCachesWithoutUserCacheAreThisProcesss(t *testing.T) {
 		t.Fatal(err)
 	}
 	bn, breq := blobFixture(t)
-	blob, err := bn.gitBlob(context.Background(), breq)
+	blob, err := gitopsService(bn).GitBlob(context.Background(), breq)
 	if err != nil || blob.Missing {
 		t.Fatalf("blob %+v, %v", blob, err)
 	}
@@ -172,7 +172,7 @@ func TestFileCachesInTheUserCacheRefuseASymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	bn, breq := blobFixture(t)
-	blob, err := bn.gitBlob(context.Background(), breq)
+	blob, err := gitopsService(bn).GitBlob(context.Background(), breq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestFileCachesInTheUserCacheRefuseASymlink(t *testing.T) {
 	if got, err := n.filesService().ConvertFile(context.Background(), req); err == nil {
 		t.Fatalf("converted into %s through a symlink", got.Path)
 	}
-	if got, err := bn.gitBlob(context.Background(), breq); err == nil {
+	if got, err := gitopsService(bn).GitBlob(context.Background(), breq); err == nil {
 		t.Fatalf("wrote a version to %s through a symlink", got.Path)
 	}
 	if ents, err := os.ReadDir(theirs); err != nil || len(ents) != 0 {
@@ -214,7 +214,7 @@ func TestFileCacheHitsKeepADownloadGoing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		blob, err := bn.gitBlob(context.Background(), breq)
+		blob, err := gitopsService(bn).GitBlob(context.Background(), breq)
 		if err != nil {
 			t.Fatal(err)
 		}

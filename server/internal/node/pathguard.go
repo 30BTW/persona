@@ -70,12 +70,9 @@ var sysSecretDirs = []string{"firmware", "kernel/debug", "kernel/security", "ker
 // (identity.FoldName), so no spelling those file systems open as a secret's name slips past a name check.
 func fold(p string) string { return identity.FoldName(filepath.ToSlash(p)) }
 
-// inICloud: iCloud Drive hangs on a locked Mac; never touch it.
-func inICloud(path string) bool { return strings.Contains(fold(path), "/library/mobile documents") }
-
 // offLimits says why a path (absolute, clean, links already followed up to it) is not to be looked at, or nil.
 func (n *Node) offLimits(path string) error {
-	if inICloud(path) {
+	if identity.InICloud(path) {
 		return errICloud
 	}
 	p := fold(path)
