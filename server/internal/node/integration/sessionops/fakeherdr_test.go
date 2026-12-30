@@ -28,6 +28,7 @@ type terminal struct {
 	agentStatus string // agent_status for the reported agent
 	agentID     string // agent_session id; defaults to the Codex thread
 	agentCwd    string // cwd for the reported agent
+	paneID      string // pane_id reported in snapshot; defaults to pane ("w1:p1")
 	screen      string // plain pane.read answer; "" keeps the legacy one-line screen
 	screenANSI  string // ansi pane.read answer; "" falls back to screen
 	// beforeAnswer, when set, runs after the recorded state is updated but before the reply is written. It may mutate
@@ -179,10 +180,14 @@ func (h *terminal) answer(method string, params json.RawMessage) (any, func(stri
 		agentSession["source"] = "herdr:antigravity_cli"
 		agentSession["agent"] = "agy"
 	}
-	agent := map[string]any{"agent": kind, "agent_status": status, "pane_id": pane, "tab_id": "w1:t1", "workspace_id": "w1",
+	curPane := h.paneID
+	if curPane == "" {
+		curPane = pane
+	}
+	agent := map[string]any{"agent": kind, "agent_status": status, "pane_id": curPane, "tab_id": "w1:t1", "workspace_id": "w1",
 		"cwd": cwd, "agent_session": agentSession}
 	if h.agentLeft {
-		agent = map[string]any{"pane_id": pane, "tab_id": "w1:t1", "workspace_id": "w1", "cwd": cwd}
+		agent = map[string]any{"pane_id": curPane, "tab_id": "w1:t1", "workspace_id": "w1", "cwd": cwd}
 	}
 	var result any
 	switch method {

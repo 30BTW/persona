@@ -23,6 +23,7 @@ import (
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -596,12 +597,6 @@ func (n *Node) stopWithGuard(ctx context.Context, id string, retire bool, cause 
 	if err := admissionFrom(ctx).Check(); err != nil {
 		return false, err
 	}
-	if cause == proto.StopUser {
-		if err := n.saveStopCause(ctx, id, proto.StopUser); err != nil {
-			return false, err
-		}
-		defer n.state.stopped(id, cause)
-	}
 	unlock, a, ok, err := n.stoppable(ctx, id, retire)
 	if err != nil {
 		return false, err
@@ -619,6 +614,17 @@ func (n *Node) stopWithGuard(ctx context.Context, id string, retire bool, cause 
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	if cause == proto.StopUser {
+		if err := n.saveStopCause(ctx, id, proto.StopUser); err != nil {
+			return false, err
+		}
+		defer n.state.stopped(id, cause)
+		if n.peer != nil {
+			if ok, rerr := sessionexec.RecheckStopPane(ctx, id, a.PaneID, n.refreshPaneStrict, func(s string) (string, bool) { cur, ok := n.agent(s); return cur.PaneID, ok }, func(p string) (bool, string) { v := n.panes.View(); return v.AgentIn(p), v.Session(p) }, func() error { return n.agyStopAbsentVerdict(origID, id) }, orca.TerminalChangedRefusal); rerr != nil || !ok {
+				return false, rerr
+			}
+		}
+	}
 	if conversation, isCompanion := agyConversationID(origID); isCompanion && id != origID {
 		// The routed unique pane could gain a twin or move while saveStopCause/stoppable ran; never
 		// Ctrl+C one pane while raw attribution now shows more than one.
@@ -634,16 +640,12 @@ func (n *Node) stopWithGuard(ctx context.Context, id string, retire bool, cause 
 		before = func() error { return n.checkAutomaticStop(ctx, id) }
 	}
 	stopped, err = n.quitAgentChecked(ctx, id, a.PaneID, before)
-	exited := false
 	if herdr.IsPaneNotFound(err) {
 		if err := n.confirmHerdrPaneGone(ctx, id, a.PaneID); err != nil {
 			return false, err
 		}
-		exited = true
 	} else if err != nil || !stopped {
 		return stopped, err
-	} else {
-		exited = true
 	}
 	if conversation, isCompanion := agyConversationID(origID); isCompanion && id != origID {
 		// A twin pane can have appeared during the quit verification; quitAgent only proves the
@@ -655,33 +657,31 @@ func (n *Node) stopWithGuard(ctx context.Context, id string, retire bool, cause 
 	if stopped {
 		n.state.stopped(id, cause)
 	}
-	if exited {
-		n.readonlyReports.Make().RevokeSession(id)
-	}
+	n.readonlyReports.Make().RevokeSession(id)
 	return stopped, nil
 }
 
-// confirmHerdrPaneGone reconciles a pane_not_found reply with current discovery. The session may have
-// moved to another pane, or the old pane may already be back in use.
-func (n *Node) confirmHerdrPaneGone(ctx context.Context, id, pane string) error {
+func (n *Node) refreshPaneStrict(ctx context.Context, pane string) error {
 	h, _, err := n.paneHost(pane)
 	if err != nil {
 		return err
 	}
-	if err := n.refreshHostForPaneStrict(ctx, h, pane); err != nil {
-		return err
-	}
-	v := n.panes.View()
-	if _, running := v.AgentOK(id); running {
-		return orca.TerminalChangedRefusal()
-	}
-	l, _ := v.LayoutOf(h.Kind())
-	for p := range l.Panes() {
-		if p.PaneID == pane {
-			return orca.TerminalChangedRefusal()
-		}
-	}
-	return nil
+	return n.refreshHostForPaneStrict(ctx, h, pane)
+}
+
+// confirmHerdrPaneGone reconciles pane_not_found against current discovery for moved or reused panes.
+func (n *Node) confirmHerdrPaneGone(ctx context.Context, id, pane string) error {
+	return sessionexec.ConfirmPaneGone(ctx, id, pane, n.refreshPaneStrict,
+		func(s string) bool { _, running := n.panes.View().AgentOK(s); return running },
+		func(p string) bool {
+			l, _ := n.panes.View().LayoutOf(host.ParsePane(p).Kind)
+			for row := range l.Panes() {
+				if row.PaneID == p {
+					return true
+				}
+			}
+			return false
+		}, orca.TerminalChangedRefusal)
 }
 
 // stoppable checks that session id's agent may be stopped now (retire: only a still one) and holds its typing lock

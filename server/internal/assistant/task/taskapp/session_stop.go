@@ -420,35 +420,100 @@ func DirectoryProbeStatus(status string, err error) string {
 	return status
 }
 
+// ContinuedStopState is a point-in-time snapshot of one predecessor session read before and
+// after an execution-state stop probe during a continuation handoff.
+type ContinuedStopState struct {
+	Session   proto.Session
+	HasSess   bool
+	LiveRow   proto.Session
+	IsStopped bool
+	Listed    bool
+	Queued    int
+	ListErr   error
+}
+
+// ReadContinuedStopState builds a ContinuedStopState snapshot from the caller's live session,
+// presence-list, and queue readers, including any queued work on a live alias row.
+func ReadContinuedStopState(
+	ctx context.Context,
+	machineID, sessionID string,
+	decorated func(string, string) (proto.Session, bool),
+	session func(context.Context, string, string) (proto.Session, bool),
+	presence func(context.Context) (proto.Session, bool, bool, error),
+	queuedFor func(string) int,
+) ContinuedStopState {
+	var st ContinuedStopState
+	if decorated != nil {
+		if r, ok := decorated(machineID, sessionID); ok {
+			st.Session, st.HasSess = r, true
+		}
+	}
+	if !st.HasSess && session != nil {
+		if r, ok := session(ctx, machineID, sessionID); ok {
+			st.Session, st.HasSess = r, true
+		}
+	}
+	st.LiveRow, st.IsStopped, st.Listed, st.ListErr = presence(ctx)
+	if queuedFor != nil {
+		st.Queued = queuedFor(sessionID)
+		if st.Listed && st.LiveRow.SessionID != "" && st.LiveRow.SessionID != sessionID {
+			st.Queued += queuedFor(st.LiveRow.SessionID)
+		}
+	}
+	return st
+}
+
+func sessionCleanForStopProof(sess proto.Session, queued int, unresolvedApproval func(proto.Session) bool) bool {
+	return queued == 0 &&
+		!RuntimeSessionBusy(sess) &&
+		!SessionPendingWorkVeto(sess) &&
+		!SessionSettleVeto(sess, time.Time{}) &&
+		!sess.BackgroundWaiting &&
+		!sess.AwaitsReply &&
+		!unresolvedApproval(sess) &&
+		sess.Loop == nil
+}
+
 // StopContinuedTaskAgent checks and stops one active predecessor agent on todoID during a
 // continuation handoff. It returns an error when the agent's state is unknown, blocked by an
 // unresolved approval, or refused by the node while still live.
 func StopContinuedTaskAgent(
 	ctx context.Context,
 	todoID, machineID, sessionID string,
-	isCompanion, timedOut bool,
-	sess proto.Session, hasSess bool,
-	liveRow proto.Session, isStopped, listed bool, listErr error,
+	isCompanion, timedOut, cancelled bool,
+	readState func(context.Context) ContinuedStopState,
 	unresolvedApproval func(proto.Session) bool,
 	unresolvedErr func() error,
 	stateUnknownErr func(error) error,
 	call func(context.Context, string, string, any, any) error,
+	fresh func(string) bool,
+	epoch func(string) (uint64, time.Time),
 	probeMissing func(context.Context) bool,
 	endCards func(),
-	stopAgent func(proto.Session) error,
+	stopAgent func(proto.Session, bool, error) error,
 	stopErrGone func(error) bool,
 	logf func(string, ...any),
 ) error {
-	if listErr != nil {
-		return stateUnknownErr(listErr)
+	var initGen uint64
+	var initConn time.Time
+	if epoch != nil {
+		initGen, initConn = epoch(machineID)
 	}
-	if !hasSess {
-		if listed {
-			sess = liveRow
-		} else {
-			sess = proto.Session{MachineID: machineID, SessionID: sessionID}
+	st := readState(ctx)
+	if st.ListErr != nil {
+		return stateUnknownErr(st.ListErr)
+	}
+	normalize := func(s ContinuedStopState) proto.Session {
+		if s.HasSess {
+			return s.Session
 		}
+		if s.Listed {
+			return s.LiveRow
+		}
+		return proto.Session{MachineID: machineID, SessionID: sessionID}
 	}
+	sess := normalize(st)
+	liveRow, isStopped, listed, listErr := st.LiveRow, st.IsStopped, st.Listed, st.ListErr
 	if unresolvedApproval(sess) || (listed && unresolvedApproval(liveRow)) {
 		return unresolvedErr()
 	}
@@ -457,22 +522,67 @@ func StopContinuedTaskAgent(
 	}
 	liveListed := listed && !isStopped
 	confirmedMissing := false
+	skipUnlistedSettle := false
 	if !isStopped && !listed {
-		var info struct {
-			SessionID string          `json:"session_id"`
-			StopCause proto.StopCause `json:"stop_cause"`
+		canProbeStopped := cancelled && !isCompanion &&
+			sessionCleanForStopProof(sess, st.Queued, unresolvedApproval)
+		if canProbeStopped && fresh != nil && epoch != nil {
+			probeGen, probeConn := epoch(machineID)
+			if probeGen == initGen && probeConn.Equal(initConn) {
+				if _, confirmed := ProbeSessionStop(ctx, machineID, sessionID, call, fresh, epoch); confirmed {
+					// ObserveIdle only covers the probe RPC itself. Re-verify publication epoch,
+					// freshness, latest session list (including aliases), queue, pending work, and
+					// approvals on the current connection before ending cards or releasing.
+					afterGen, afterConn := epoch(machineID)
+					if !fresh(machineID) {
+						return stateUnknownErr(nil)
+					}
+					re := readState(ctx)
+					if re.ListErr != nil {
+						return stateUnknownErr(re.ListErr)
+					}
+					reSess := normalize(re)
+					if unresolvedApproval(reSess) || (re.Listed && unresolvedApproval(re.LiveRow)) {
+						return unresolvedErr()
+					}
+					finalGen, finalConn := epoch(machineID)
+					if !fresh(machineID) {
+						return stateUnknownErr(nil)
+					}
+					sameEpoch := afterGen == probeGen && afterConn.Equal(probeConn) &&
+						finalGen == probeGen && finalConn.Equal(probeConn)
+					reLive := re.Listed && !re.IsStopped
+					reClean := sessionCleanForStopProof(reSess, re.Queued, unresolvedApproval) &&
+						(!re.Listed || sessionCleanForStopProof(re.LiveRow, re.Queued, unresolvedApproval))
+					if sameEpoch && !reLive && reClean {
+						endCards()
+						isStopped = true
+					} else {
+						sess = reSess
+						liveRow, listed, listErr = re.LiveRow, re.Listed, re.ListErr
+						liveListed = reLive || (re.Listed && !reClean)
+						skipUnlistedSettle = true
+					}
+				}
+			}
 		}
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		err := call(cctx, machineID, "session.info", map[string]any{"session_id": sessionID}, &info)
-		cancel()
-		confirmedMissing = SessionConfirmedMissing(err)
-		timeoutStopped := err == nil && info.SessionID == sessionID && info.StopCause == proto.StopTimeout &&
-			timedOut && !RuntimeSessionBusy(sess) && !unresolvedApproval(sess) && sess.Loop == nil
-		if confirmedMissing || timeoutStopped {
-			endCards()
-			isStopped = true
-		} else if !probeMissing(ctx) {
-			return stateUnknownErr(nil)
+		if !isStopped && !listed && !skipUnlistedSettle {
+			var info struct {
+				SessionID string          `json:"session_id"`
+				StopCause proto.StopCause `json:"stop_cause"`
+			}
+			cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := call(cctx, machineID, "session.info", map[string]any{"session_id": sessionID}, &info)
+			cancel()
+			confirmedMissing = SessionConfirmedMissing(err)
+			timeoutStopped := err == nil && info.SessionID == sessionID && info.StopCause == proto.StopTimeout &&
+				timedOut && !RuntimeSessionBusy(sess) && !unresolvedApproval(sess) && sess.Loop == nil
+			if confirmedMissing || timeoutStopped {
+				endCards()
+				isStopped = true
+			} else if !probeMissing(ctx) {
+				return stateUnknownErr(nil)
+			}
 		}
 	}
 	if (!isStopped || isCompanion) && !confirmedMissing {
@@ -480,7 +590,7 @@ func StopContinuedTaskAgent(
 		if listed {
 			target = liveRow
 		}
-		err := stopAgent(target)
+		err := stopAgent(target, listed, listErr)
 		switch {
 		case err == nil:
 			endCards()

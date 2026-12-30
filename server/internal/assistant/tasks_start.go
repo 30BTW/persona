@@ -1137,30 +1137,29 @@ func (s *Service) stopContinuedTaskAgents(ctx context.Context, todo Todo) ([]Tod
 		if _, ok := s.device(ctx, a.MachineID); !ok {
 			return nil, fmt.Errorf("continues: cannot confirm agent %s/%s stopped: its computer is unavailable", a.MachineID, a.SessionID)
 		}
-		var sess proto.Session
-		var hasSess bool
-		if c, ok := s.decoratedSession(a.MachineID, a.SessionID); ok {
-			sess, hasSess = c, true
-		} else if c, ok := s.session(ctx, a.MachineID, a.SessionID); ok {
-			sess, hasSess = c, true
+		readState := func(c context.Context) taskapp.ContinuedStopState {
+			return taskapp.ReadContinuedStopState(c, a.MachineID, a.SessionID, s.decoratedSession, s.session,
+				func(ctx context.Context) (proto.Session, bool, bool, error) {
+					return s.todoAgentStopPresenceRow(ctx, a)
+				}, s.queuedFor)
 		}
-		liveRow, isStopped, listed, listErr := s.todoAgentStopPresenceRow(ctx, a)
 		if err := taskapp.StopContinuedTaskAgent(ctx, todo.ID, a.MachineID, a.SessionID,
-			taskapp.AgyCompanionIDRe.MatchString(a.SessionID), todo.Supervision != nil && todo.Supervision.StateOf(todo) == reviewTimedOut,
-			sess, hasSess, liveRow, isStopped, listed, listErr,
-			s.sessionUnresolvedApproval,
+			taskapp.AgyCompanionIDRe.MatchString(a.SessionID), todo.Supervision != nil && todo.Supervision.StateOf(todo) == reviewTimedOut, todo.Cancelled(),
+			readState, s.sessionUnresolvedApproval,
 			func() error {
 				return handoffBlockerError{code: "unresolved_approval", msg: fmt.Sprintf("continues: agent %s/%s on to-do %s has an unresolved approval or question; resolve it first", a.MachineID, short(a.SessionID), todo.ID)}
 			},
 			func(err error) error {
 				return continuesAgentStateUnknownErr("assistant-tools.continues_agent_state_unknown", todo.ID, a.MachineID, a.SessionID, err)
 			},
-			s.call,
+			s.call, s.machineFresh, s.tasks.turns.ProofEpoch,
 			func(c context.Context) bool {
 				return s.probeUnlistedSession(c, a.MachineID, a.SessionID, false) == sessionPresenceMissing
 			},
 			func() { s.endSessionCards(a.MachineID, a.SessionID) },
-			func(target proto.Session) error { return s.stopContinuedAgent(ctx, a, target, listed, listErr) },
+			func(target proto.Session, listed bool, listErr error) error {
+				return s.stopContinuedAgent(ctx, a, target, listed, listErr)
+			},
 			func(err error) bool { return taskapp.StopErrSaysSessionGone(err, a.SessionID) },
 			s.logf); err != nil {
 			return nil, err
