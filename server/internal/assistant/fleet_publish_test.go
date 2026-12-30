@@ -579,25 +579,9 @@ func TestFleetOfflineSpaceBatch(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, st := offlineSpaceFleet()
 		st.spaces["a-part"] = "private"
-		hasPrivate := func(row proto.Session) bool {
-			return row.LogicalPlaceholder && row.SessionID == "a" && row.Space == "private"
-		}
-		start := time.Now()
-		for range 2 {
-			rows, _, ok, err := s.localSessions("mac")
-			if err != nil || !ok || len(rows) != 8 || !slices.ContainsFunc(rows, hasPrivate) {
-				t.Fatalf("expected eight rows including the private placeholder, got %d, ok=%t, err=%v", len(rows), ok, err)
-			}
-		}
-		t.Logf("two full reads: %d space queries in %v", st.reads.Load(), time.Since(start))
-		if n := st.reads.Load(); n > 4 {
-			t.Fatalf("got %d space queries, want at most one per projection and decoration", n)
-		}
-		st.spaceErr = errors.New("unavailable")
-		rows, _, _, err := s.localSessions("mac")
-		if err != nil || !slices.ContainsFunc(rows, hasPrivate) {
-			t.Fatalf("a failed lookup for another root hid a cached private space: %v", err)
-		}
+		logicalhistorytest.OfflineRead(s.localSessions).CheckSpaceBatch(t, st.reads.Load, func() {
+			st.spaceErr = errors.New("unavailable")
+		})
 	})
 }
 func offlineSpaceFleet() (*Service, *slowSpaceStore) {
@@ -612,7 +596,21 @@ func offlineSpaceFleet() (*Service, *slowSpaceStore) {
 	d := newFleetDevs()
 	d.add("mac", "Mac")
 	s := New(Options{Hub: newFakeHub(), Store: func() Store { return st }, Devices: d})
+	// Match fleetStart before measuring reads. Cold preference retries can
+	// republish concurrently and stall the store's virtual clock on sentMu.
+	s.agentPrefs().LoadBackgroundUnread(context.Background())
 	return s, st
+}
+
+func TestFleetOfflineReadDoesNotRepublish(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, st := offlineSpaceFleet()
+		logicalhistorytest.OfflineRead(s.localSessions).WithRecordedSpaces(t, st.logical, st.spaces)
+		synctest.Wait()
+		if _, lists, _ := fleetLists(t, s.hub.(*fakeHub), 0); len(lists) != 0 {
+			t.Fatalf("offline read published %d session lists to the hub", len(lists))
+		}
+	})
 }
 
 // Invalidate the in-progress HTTP build during its first slow lookup. The

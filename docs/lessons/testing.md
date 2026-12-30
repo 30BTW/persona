@@ -1,5 +1,9 @@
 # Lessons: testing and validation
 
+- In a `synctest` bubble, a goroutine waiting for a mutex keeps virtual time from advancing (#50413).
+  If the lock holder needs a timer, even its context deadline cannot fire. For offline fleet reads, load
+  preferences as `fleetStart` does so background retries do not compete for `sentMu` during a timed store read.
+
 - Parallel Go tests can print their failures in different orders (#50408). Two runs with the same seven
   `archguard` failures wrote separate cache entries because the order became part of `-run`. Sort names when
   building the comparison command and keep the original order for reporting. For a possible regression under
