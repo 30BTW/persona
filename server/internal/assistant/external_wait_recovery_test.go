@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -135,12 +136,12 @@ func TestLegacyProgressWaitDeadlineProducesStableSupervisorSignal(t *testing.T) 
 				return
 			}
 			// Simulate the persisted runtime fields being reloaded without any blocked receipt.
-			raw, _ := json.Marshal(todoStage{Phase: task.Phase, WaitState: task.WaitState, RuntimeAt: task.runtimeAt})
-			var stage todoStage
+			raw, _ := json.Marshal(stages.TodoStage{Phase: task.Phase, WaitState: task.WaitState, RuntimeAt: task.runtimeAt})
+			var stage stages.TodoStage
 			if err := json.Unmarshal(raw, &stage); err != nil {
 				t.Fatal(err)
 			}
-			stage.applyRuntime(&task)
+			applyRuntime(stage, &task)
 			reloaded := find(task)
 			if reloaded == nil || reloaded.Key != signal.Key {
 				t.Fatalf("deadline identity changed after reload: %+v %+v", signal, reloaded)

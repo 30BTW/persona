@@ -208,13 +208,13 @@ func (h recordingHost) LastSeq(ctx context.Context, machine, sid string) int {
 	return h.s.lastSeq(ctx, machine, sid)
 }
 func (h recordingHost) ConversationOrigins() (map[string]recordingwire.ConversationOrigin, bool) {
-	m, ok := h.s.conversationOrigins()
+	m, ok := h.s.origins().All(context.Background())
 	if !ok {
 		return nil, false
 	}
 	out := make(map[string]recordingwire.ConversationOrigin, len(m))
 	for id, o := range m {
-		out[id] = recordingwire.ConversationOrigin{Origin: o.origin, Ref: o.ref, Machine: o.machine, Ext: o.ext}
+		out[id] = recordingwire.ConversationOrigin{Origin: o.Kind(), Ref: o.Ref(), Machine: o.Machine(), Ext: o.Extension()}
 	}
 	return out, true
 }
@@ -224,7 +224,11 @@ func (h recordingHost) BeginRoomStart(machine string) func() {
 func (h recordingHost) OriginSet(ctx context.Context, machine, id, origin, ref, ext string) {
 	h.s.originSet(ctx, machine, id, origin, ref, ext)
 }
-func (h recordingHost) OriginDrop(ctx context.Context, id string) { h.s.originDrop(ctx, id) }
+func (h recordingHost) OriginDrop(ctx context.Context, id string) {
+	if h.s.origins().Drop(ctx, id) {
+		h.s.publish(ctx)
+	}
+}
 func (h recordingHost) TranscriptionTarget(ctx context.Context) (ref, choice string, err error) {
 	return h.s.transcriptionTarget(ctx)
 }

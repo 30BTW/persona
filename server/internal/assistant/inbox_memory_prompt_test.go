@@ -9,10 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 )
 
-// kb_update remains allowed for OriginInbox without popping an approval card, and continues enforcing its synchronous
+// kb_update remains allowed for conversationhistory.OriginInbox without popping an approval card, and continues enforcing its synchronous
 // sensitivity check (kbWriteCheckOf) when sensitive information is present.
 func TestInboxKBUpdateAllowedWithSensitivityCheckNoCard(t *testing.T) {
 	h, _, it := handledHub(t)
@@ -21,13 +22,13 @@ func TestInboxKBUpdateAllowedWithSensitivityCheckNoCard(t *testing.T) {
 	h.f.hello.KB = &KBSettings{}
 	h.f.mu.Unlock()
 	t.Cleanup(h.Service.knowledge.End)
-	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 
 	// 1. Ordinary conclusion succeeds directly with 0 approval cards.
 	res := h.Service.mcpCallWithOrigin(
 		t.Context(), "server", "s1", "kb_update",
 		json.RawMessage(`{"kind":"projects","id":"alpha","log":"Moved Friday review to Monday."}`),
-		true, OriginInbox,
+		true, conversationhistory.OriginInbox,
 	)
 	if res.IsError || !strings.Contains(toolText(res), "Saved projects/alpha.") {
 		t.Fatalf("OriginInbox kb_update failed: %+v", res)
@@ -44,7 +45,7 @@ func TestInboxKBUpdateAllowedWithSensitivityCheckNoCard(t *testing.T) {
 	h.f.infoTag = `{"categories":["health"]}`
 	h.f.mu.Unlock()
 	sensRes := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "kb_update",
-		json.RawMessage(`{"kind":"projects","id":"alpha","log":"Private medical lab result."}`), true, OriginInbox)
+		json.RawMessage(`{"kind":"projects","id":"alpha","log":"Private medical lab result."}`), true, conversationhistory.OriginInbox)
 	if sensRes.IsError || !strings.Contains(toolText(sensRes), "Marked sensitive categories: health.") {
 		t.Fatalf("expected topic-sensitive kb_update to save with metadata, got: %+v", sensRes)
 	}
@@ -60,7 +61,7 @@ func TestInboxKBUpdateAllowedWithSensitivityCheckNoCard(t *testing.T) {
 	h.f.infoTagFails = true
 	h.f.mu.Unlock()
 	toRes := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "kb_update",
-		json.RawMessage(`{"kind":"projects","id":"beta","log":"Untagged fallback write."}`), true, OriginInbox)
+		json.RawMessage(`{"kind":"projects","id":"beta","log":"Untagged fallback write."}`), true, conversationhistory.OriginInbox)
 	if !toRes.IsError || !strings.Contains(toolText(toRes), "scene: kb_write") || !strings.Contains(toolText(toRes), "categories: unknown") ||
 		!strings.Contains(toolText(toRes), "category tagging model failed") || !strings.Contains(toolText(toRes), "retry later") {
 		t.Fatalf("expected info.tag failure to fail closed with observable unknown category, got: %+v", toRes)
@@ -71,7 +72,7 @@ func TestInboxKBUpdateAllowedWithSensitivityCheckNoCard(t *testing.T) {
 	h.f.mu.Unlock()
 	shorten(t, &infoTagExitTimeout, 50*time.Millisecond)
 	timedOut := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "kb_update",
-		json.RawMessage(`{"kind":"projects","id":"delta","log":"Delayed tagging."}`), true, OriginInbox)
+		json.RawMessage(`{"kind":"projects","id":"delta","log":"Delayed tagging."}`), true, conversationhistory.OriginInbox)
 	if !timedOut.IsError || !strings.Contains(toolText(timedOut), "category tagging timed out") ||
 		!strings.Contains(toolText(timedOut), "Nothing was saved. You can retry later.") {
 		t.Fatalf("expected retryable tagging timeout, got: %+v", timedOut)
@@ -88,11 +89,11 @@ func TestInboxKBUpdateAllowedWithSensitivityCheckNoCard(t *testing.T) {
 	h.f.hello.Models.AI.ViaMachine, h.f.hello.Models.AI.RunLauncher = "server", "claude"
 	h.f.mu.Unlock()
 	if cliRes := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "kb_update",
-		json.RawMessage(`{"kind":"projects","id":"gamma","log":"Main-space CLI launcher routine note."}`), true, OriginInbox); cliRes.IsError || !strings.Contains(toolText(cliRes), "Saved projects/gamma.") {
+		json.RawMessage(`{"kind":"projects","id":"gamma","log":"Main-space CLI launcher routine note."}`), true, conversationhistory.OriginInbox); cliRes.IsError || !strings.Contains(toolText(cliRes), "Saved projects/gamma.") {
 		t.Fatalf("expected main-space CLI launcher kb_update to succeed via CategoryState fallback, got: %+v", cliRes)
 	}
 	credRes := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "kb_update",
-		json.RawMessage(`{"kind":"projects","id":"alpha","log":"api_key=`+"sk-"+`proj-synthetic0123456789abcdef"}`), true, OriginInbox)
+		json.RawMessage(`{"kind":"projects","id":"alpha","log":"api_key=`+"sk-"+`proj-synthetic0123456789abcdef"}`), true, conversationhistory.OriginInbox)
 	if !credRes.IsError || !strings.Contains(toolText(credRes), "plaintext credentials") || !strings.Contains(toolText(credRes), "api_token") {
 		t.Fatalf("expected credential guard to refuse plaintext credential kb_update, got: %+v", credRes)
 	}

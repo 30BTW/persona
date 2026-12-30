@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
@@ -72,10 +73,7 @@ func TestDayRecapPushTakenByAll(t *testing.T) {
 	d.f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) {
 		return map[string]any{}, chanErr
 	})
-	d.s.chans.mu.Lock()
-	d.s.loadChannelsLocked(context.Background())
-	d.s.channelPrefLocked("examplechat").Features = map[string]bool{channel.FeaturePushes: true}
-	d.s.chans.mu.Unlock()
+	setChannelFeatures(t, d.s, "examplechat", map[string]bool{channel.FeaturePushes: true})
 	d.f.mu.Lock()
 	d.f.failNotify = 1
 	d.f.mu.Unlock()
@@ -178,10 +176,7 @@ func TestDayRecapPushAfterRestart(t *testing.T) {
 			Installed: true, Enabled: true, State: channel.StateConnected, Capabilities: channel.Capabilities{Push: true}}}}, nil
 	})
 	d.f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	d.s.chans.mu.Lock()
-	d.s.loadChannelsLocked(context.Background())
-	d.s.channelPrefLocked("examplechat").Features = map[string]bool{channel.FeaturePushes: true}
-	d.s.chans.mu.Unlock()
+	setChannelFeatures(t, d.s, "examplechat", map[string]bool{channel.FeaturePushes: true})
 
 	d.putDay(dayRec, 100, d.owner, nil)
 	d.do("POST", segmentsPath(dayRec), "", dayLines(100, 101), http.StatusOK)
@@ -213,10 +208,7 @@ func TestDayRecapPushPhoneKeyIsReserved(t *testing.T) {
 			Installed: true, Enabled: true, State: channel.StateConnected, Capabilities: channel.Capabilities{Push: true}}}}, nil
 	})
 	d.f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	d.s.chans.mu.Lock()
-	d.s.loadChannelsLocked(context.Background())
-	d.s.channelPrefLocked("phone").Features = map[string]bool{channel.FeaturePushes: true}
-	d.s.chans.mu.Unlock()
+	setChannelFeatures(t, d.s, "phone", map[string]bool{channel.FeaturePushes: true})
 	d.putDay(dayRec, 100, d.owner, nil)
 	d.do("POST", segmentsPath(dayRec), "", dayLines(100, 101), http.StatusOK)
 	d.do("POST", "/api/v1/recordings/"+dayRec+"/minutes", "", nil, http.StatusAccepted)
@@ -242,12 +234,9 @@ func TestDayRecapPushRefPerChannel(t *testing.T) {
 	}
 	d.f.answerApp(AppChannels, ChannelsList, func(json.RawMessage) (any, error) { return map[string]any{"channels": views}, nil })
 	d.f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
-	d.s.chans.mu.Lock()
-	d.s.loadChannelsLocked(context.Background())
 	for _, v := range views {
-		d.s.channelPrefLocked(v.ID).Features = map[string]bool{channel.FeaturePushes: true}
+		setChannelFeatures(t, d.s, v.ID, map[string]bool{channel.FeaturePushes: true})
 	}
-	d.s.chans.mu.Unlock()
 	d.putDay(dayRec, 100, d.owner, nil)
 	d.do("POST", segmentsPath(dayRec), "", dayLines(100, 101), http.StatusOK)
 	d.do("POST", "/api/v1/recordings/"+dayRec+"/minutes", "", nil, http.StatusAccepted)
@@ -1000,7 +989,7 @@ func TestMeetingRoomRowSaysItsOrigin(t *testing.T) {
 	started := time.Date(2026, 11, 13, 14, 0, 0, 0, time.UTC)
 	ft.s.originSet(ctx, "mac", sid, OriginMeeting, meetingRec, "")
 	ft.s.titleFixed("mac", sid, started, titleMeeting, "Design review")
-	ft.s.originSet(ctx, "mac", "agent", OriginTask, "task1", "")
+	ft.s.originSet(ctx, "mac", "agent", conversationhistory.OriginTask, "task1", "")
 	rows := map[string]proto.Session{}
 	list, _ := ft.s.decoratedUnarchived("mac", true)
 	for _, sess := range list {
@@ -1009,7 +998,7 @@ func TestMeetingRoomRowSaysItsOrigin(t *testing.T) {
 	if r := rows[sid]; !r.Assistant || r.Origin != OriginMeeting || r.OriginRef != meetingRec || !strings.Contains(r.Title, "Design review") {
 		t.Fatalf("the room's row: assistant %v, origin %q %q, title %q", r.Assistant, r.Origin, r.OriginRef, r.Title)
 	}
-	if r := rows["agent"]; r.Assistant || r.Origin != OriginTask || r.OriginRef != "task1" || r.Title != "Fix the build" {
+	if r := rows["agent"]; r.Assistant || r.Origin != conversationhistory.OriginTask || r.OriginRef != "task1" || r.Title != "Fix the build" {
 		t.Fatalf("an agent's row: assistant %v, origin %q %q, title %q", r.Assistant, r.Origin, r.OriginRef, r.Title)
 	}
 	if r, ok := ft.s.decoratedSession("mac", sid); !ok || r.Origin != OriginMeeting || r.OriginRef != meetingRec {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -37,7 +38,7 @@ func seedHandoffTargets(t *testing.T, s *Service, f *fakeHub, includeProcessing 
 		{SessionID: "agent-1", Assistant: false, Title: "Coding agent", Status: proto.StatusIdle},
 	}
 	if includeProcessing {
-		sess = append([]proto.Session{{SessionID: "s1", Assistant: true, Origin: OriginInbox, Status: proto.StatusWorking}}, sess...)
+		sess = append([]proto.Session{{SessionID: "s1", Assistant: true, Origin: conversationhistory.OriginInbox, Status: proto.StatusWorking}}, sess...)
 	}
 	f.setSessions("server", sess...)
 	if _, err := s.archive().Set(context.Background(), "server", "lead-arch", true, titleByUser); err != nil {
@@ -399,10 +400,7 @@ func TestInboxSuggestHandoffPermanentOrInDoubtFailures(t *testing.T) {
 func TestInboxProcessingConversationCannotDelegateDirectly(t *testing.T) {
 	h, _, it := handoffSuggestHub(t)
 	ctx := context.Background()
-	h.Service.origins.mu.Lock()
-	h.Service.origins.loaded = true
-	h.Service.origins.m = map[string]*convOrigin{"s1": {MachineID: "server", Origin: OriginInbox, Ref: it.ID, At: time.Now().UTC()}}
-	h.Service.origins.mu.Unlock()
+	storeOrigin(t, h.Service, "s1", map[string]any{"machine_id": "server", "origin": conversationhistory.OriginInbox, "ref": it.ID, "at": time.Now().UTC()})
 	for _, denied := range []string{"conversation_send", "agent_start", "schedule_followup", "schedule_routine"} {
 		res := h.Service.tool(ctx, ToolCall{MachineID: "server", SessionID: "s1", Name: denied, Arguments: json.RawMessage(`{}`)})
 		if !res.IsError || !strings.Contains(res.Content[0].Text, "inbox_suggest") {

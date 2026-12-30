@@ -148,13 +148,7 @@ func (s *Service) backgroundMachineMatches(ctx context.Context, base, machine, r
 	if s.sameMachine(machine, route) {
 		return true
 	}
-	s.origins.mu.Lock()
-	defer s.origins.mu.Unlock()
-	if !s.originsLocked(ctx) {
-		return false
-	}
-	o := s.origins.m[base]
-	return o != nil && o.By == originByStart && s.sameMachine(machine, o.MachineID)
+	return s.origins().StartedOn(ctx, machine, base)
 }
 
 // supervisionHoldKey maps a receiving fork to the base that owns the leases.

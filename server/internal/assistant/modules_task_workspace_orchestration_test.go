@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -316,7 +317,7 @@ func TestTaskWorkspaceWriteConflictsPostgres(t *testing.T) {
 func TestTaskWorkspaceMergeTrainPostgres(t *testing.T) {
 	e, st := workspaceOrchestrationPostgres(t)
 	ctx := t.Context()
-	observe := func(title, pr string, status TodoPRStatus) Todo {
+	observe := func(title, pr string, status stages.TodoPRStatus) Todo {
 		t.Helper()
 		task := e.create(title)
 		e.s.setTaskStage(ctx, task.ID, "review", pr)
@@ -325,25 +326,25 @@ func TestTaskWorkspaceMergeTrainPostgres(t *testing.T) {
 		return task
 	}
 	approved := observe("Approved release", "https://github.com/example/project/pull/1",
-		TodoPRStatus{State: "open", Review: "approved", Checks: "success", HeadOID: "abc123"})
+		stages.TodoPRStatus{State: "open", Review: "approved", Checks: "success", HeadOID: "abc123"})
 	waiting := observe("Release follow-up", "https://github.com/example/project/pull/2",
-		TodoPRStatus{State: "open", Conflicts: true})
+		stages.TodoPRStatus{State: "open", Conflicts: true})
 	const ref = "https://github.com/example/project/pull/3"
-	reference := observe("Reference only", ref, TodoPRStatus{State: "open"})
+	reference := observe("Reference only", ref, stages.TodoPRStatus{State: "open"})
 	_, _, err := st.ImportTodoRepositoryLinkDetails(ctx, reference.ID, []repository.LinkInput{
 		{URL: ref, Role: repository.LinkRoleReference},
 	}, "explicit")
 	mustDo(t, err)
 	readStored := func() ([]byte, int) {
 		t.Helper()
-		var stages json.RawMessage
-		ok, err := st.Setting(ctx, reportStagesKey, &stages)
+		var saved json.RawMessage
+		ok, err := st.Setting(ctx, stages.Key, &saved)
 		if err != nil || !ok {
 			t.Fatalf("saved PR observations unavailable: %v", err)
 		}
 		outbox, err := st.OutboxCount(ctx)
 		mustDo(t, err)
-		return stages, outbox
+		return saved, outbox
 	}
 	before, receipts := readStored()
 	e = taskWorkspaceEnv(t, st)

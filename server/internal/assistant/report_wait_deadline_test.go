@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -158,14 +159,9 @@ func TestReportedMergeWaitUsesExistingEventBinding(t *testing.T) {
 	s.todos.mu.Lock()
 	row := s.todos.todos[task.ID]
 	row.PRURL = url
-	row.PRStatus = &TodoPRStatus{URL: url, State: "open", HeadOID: "head-1", CheckedAt: now}
+	row.PRStatus = &stages.TodoPRStatus{URL: url, State: "open", HeadOID: "head-1", CheckedAt: now}
 	s.todos.mu.Unlock()
-	if _, err := s.updateTaskRuntime(t.Context(), task.ID, func(_ Todo, st *todoStage) (bool, error) {
-		st.bindPR(url)
-		return true, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	changeStage(t, s, task.ID, func(st *stages.TodoStage) { st.PR, st.Kind = url, "code" })
 	raw, _ := json.Marshal(map[string]any{"kind": "blocked", "text": "Wait for upstream merge of " + url})
 	if _, err := s.reportToSupervisor(t.Context(), c.MachineID, c.SessionID, raw, now); err != nil {
 		t.Fatal(err)
@@ -174,7 +170,7 @@ func TestReportedMergeWaitUsesExistingEventBinding(t *testing.T) {
 	if got.WaitState == nil || got.WaitState.Target.Ref != url {
 		t.Fatalf("missing event wait: %+v", got.WaitState)
 	}
-	if err := s.applyPRStatus(t.Context(), got, TodoPRStatus{URL: url, State: "open", HeadOID: "head-1", CheckedAt: now}); err != nil {
+	if err := s.applyPRStatus(t.Context(), got, stages.TodoPRStatus{URL: url, State: "open", HeadOID: "head-1", CheckedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	got = todoNow(s, task.ID)

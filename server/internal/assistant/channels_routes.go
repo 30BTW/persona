@@ -4,17 +4,19 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistant/integrationscompat"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/pushrefuse"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -71,16 +73,17 @@ func (s *Service) channelRoutes() {
 	handle("PUT /api/v1/channels/{id}", full(s.putChannel))
 	handle("DELETE /api/v1/channels/{id}/binding", full(func(w http.ResponseWriter, r *http.Request, v channel.View) {
 		ctx := r.Context()
-		s.chans.routingMu.Lock()
-		err := s.appCall(ctx, AppChannels, ChannelsUnbind, map[string]any{"channel": v.ID}, nil)
-		if err == nil {
-			err = s.forgetChannelTurns(v.ID)
+		var err error
+		s.channels().WhileSettled(func() {
+			if err = s.appCall(ctx, AppChannels, ChannelsUnbind, map[string]any{"channel": v.ID}, nil); err != nil {
+				return
+			}
+			err = s.channels().Unbound(v.ID)
 			if v.ID == channel.Feishu {
 				s.larkModule().Unpaired()
 			}
-			s.forgetChannelList()
-		}
-		s.chans.routingMu.Unlock()
+			s.channels().ForgetList()
+		})
 		if err != nil {
 			apierr.Write(w, http.StatusBadGateway, err)
 			return
@@ -152,11 +155,14 @@ func (s *Service) putChannel(w http.ResponseWriter, r *http.Request, snapshot ch
 	}
 }
 
-func (s *Service) commitChannelUpdate(w http.ResponseWriter, r *http.Request, id string, expected string, in channelUpdate) (channelRead, bool) {
+func (s *Service) commitChannelUpdate(w http.ResponseWriter, r *http.Request, id string, expected string, in channelUpdate) (read channelRead, ok bool) {
+	s.channels().WhileSettled(func() { read, ok = s.commitChannelUpdateSettled(w, r, id, expected, in) })
+	return read, ok
+}
+
+func (s *Service) commitChannelUpdateSettled(w http.ResponseWriter, r *http.Request, id string, expected string, in channelUpdate) (channelRead, bool) {
 	ctx := r.Context()
-	s.chans.routingMu.Lock()
-	defer s.chans.routingMu.Unlock()
-	read, found, err := s.channelViewLocked(ctx, id)
+	read, found, err := s.channelViewSettled(ctx, id)
 	if !s.checkChannelWritable(w, r, read.view, found, err) {
 		return channelRead{}, false
 	}
@@ -167,20 +173,20 @@ func (s *Service) commitChannelUpdate(w http.ResponseWriter, r *http.Request, id
 	changesTransport := in.Enabled != nil || (id == channel.Feishu && len(in.Features) > 0)
 	err = s.updateChannelFields(ctx, read.view, in)
 	if changesTransport {
-		s.forgetChannelList()
+		s.channels().ForgetList()
 	}
 	if err != nil {
 		writeChannelUpdateError(w, err)
 		return channelRead{}, false
 	}
 	if changesTransport {
-		read, found, err = s.channelViewLocked(ctx, id)
+		read, found, err = s.channelViewSettled(ctx, id)
 		if err == nil && !found {
 			apierr.WriteCode(w, http.StatusNotFound, "not_found", errors.New("no such channel"))
 			return channelRead{}, false
 		}
 	} else {
-		read.view, read.prefs, err = s.channelViewWithRevision(ctx, read.view)
+		read.view, read.settings, err = s.channelViewWithRevision(ctx, read.view)
 	}
 	if err != nil {
 		writeChannelReadError(w, err)
@@ -192,9 +198,9 @@ func (s *Service) commitChannelUpdate(w http.ResponseWriter, r *http.Request, id
 func writeChannelUpdateError(w http.ResponseWriter, err error) {
 	var re *rpc.Error
 	switch {
-	case errors.Is(err, errChannelSettingsWrite):
+	case errors.Is(err, channelbook.ErrSettingsWrite):
 		apierr.Write(w, http.StatusServiceUnavailable, errors.New(http.StatusText(http.StatusServiceUnavailable)))
-	case errors.Is(err, errChannelsUnread):
+	case errors.Is(err, channelpace.ErrStateUnread):
 		apierr.Write(w, http.StatusServiceUnavailable, err)
 	case errors.As(err, &re) && re.Code == assistantwire.CodeNeedsTriageModel:
 		apierr.WriteCode(w, http.StatusConflict, re.Code, errors.New(re.Message))
@@ -204,7 +210,7 @@ func writeChannelUpdateError(w http.ResponseWriter, err error) {
 }
 
 func writeChannelReadError(w http.ResponseWriter, err error) {
-	if errors.Is(err, errAssistantSettingsUnread) || errors.Is(err, errChannelsUnread) {
+	if errors.Is(err, errAssistantSettingsUnread) || errors.Is(err, channelpace.ErrStateUnread) {
 		apierr.Write(w, http.StatusServiceUnavailable, i18n.Err("http-status.unavailable"))
 		return
 	}
@@ -223,14 +229,14 @@ type channelUpdate struct {
 }
 
 // updateChannel applies the app's changes: only what is given.
-func (s *Service) updateChannel(ctx context.Context, v channel.View, enabled *bool, target *channel.Target, features map[string]bool) error {
-	s.chans.routingMu.Lock()
-	defer s.chans.routingMu.Unlock()
-	return s.updateChannelFields(ctx, v, channelUpdate{Enabled: enabled, Target: target, Features: features})
+func (s *Service) updateChannel(ctx context.Context, v channel.View, enabled *bool, target *channel.Target, features map[string]bool) (err error) {
+	s.channels().WhileSettled(func() {
+		err = s.updateChannelFields(ctx, v, channelUpdate{Enabled: enabled, Target: target, Features: features})
+	})
+	return err
 }
 
-// updateChannelFields writes a checked snapshot while routingMu is held. Transport calls run without mu so their
-// callbacks can take it.
+// updateChannelFields writes a checked snapshot inside channelbook.Book.WhileSettled.
 func (s *Service) updateChannelFields(ctx context.Context, v channel.View, in channelUpdate) error {
 	enabled, target, threadMode, threadIdleHours, features := in.Enabled, in.Target, in.ThreadMode, in.ThreadIdleHours, in.Features
 	privatePolicy, groupPolicy, groupOverrides := in.PrivatePolicy, in.GroupPolicy, in.GroupOverrides
@@ -272,15 +278,10 @@ func (s *Service) updateChannelFields(ctx context.Context, v channel.View, in ch
 	} else if v.Source != channel.SourcePlugin {
 		return errors.New(i18n.T(l, "assistant-channels.not_set_here", i18n.Args{"name": v.Name}))
 	}
-	c := &s.chans
-	c.mu.Lock()
-	s.loadChannelsLocked(ctx)
-	if !c.loaded {
-		c.mu.Unlock()
-		return errChannelsUnread
+	if err := s.channels().Readable(ctx); err != nil {
+		return err
 	}
 	if v.ID == channel.Feishu || enabled != nil {
-		c.mu.Unlock()
 		var err error
 		if v.ID == channel.Feishu {
 			err = s.updateFeishuChannel(ctx, enabled, target, features)
@@ -290,48 +291,9 @@ func (s *Service) updateChannelFields(ctx context.Context, v channel.View, in ch
 		if err != nil {
 			return err
 		}
-		c.mu.Lock()
 	}
-	defer c.mu.Unlock()
-	s.loadChannelsLocked(ctx)
-	p := c.prefsForUpdate(v.ID)
-	if v.ID != channel.Feishu {
-		if target != nil {
-			t := *target
-			t.Title = ""
-			p.Target = &t
-		}
-		if threadIdleHours != nil {
-			p.ThreadIdleHours = *threadIdleHours
-		}
-		if threadMode != nil || privatePolicy != nil || groupPolicy != nil || groupOverrides != nil {
-			projected, nextPrivate, nextGroup, nextOverrides, err := channelroute.ApplyRoutingUpdate(
-				v, threadMode, privatePolicy, groupPolicy, groupOverrides,
-				p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides)
-			if err != nil {
-				return err
-			}
-			p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides = projected, nextPrivate, nextGroup, nextOverrides
-		}
-		if len(features) > 0 {
-			if p.Features == nil {
-				p.Features = maps.Clone(channel.DefaultFeatures)
-			} else {
-				p.Features = maps.Clone(p.Features)
-			}
-			maps.Copy(p.Features, features)
-			if features[channel.FeatureAllAsks] {
-				p.Features[channel.FeatureAsks] = true
-			}
-		}
-	}
-	p.RoutingVersion++
-	if err := s.saveChannelsLocked(v.ID, p); err != nil {
-		// A connection can drop after COMMIT. The next edit must check the stored version again.
-		c.loaded = false
-		return err
-	}
-	return nil
+	return s.channels().Update(ctx, v, channelbook.NewChange(target, features).
+		Threads(threadMode, threadIdleHours).Policies(privatePolicy, groupPolicy, groupOverrides))
 }
 
 type channelTestResult struct {
@@ -348,10 +310,10 @@ func (e cannotSendError) Error() string {
 	if e.msg != "" {
 		return e.msg
 	}
-	return errCannotSend.Error()
+	return pushrefuse.ErrCannotSend.Error()
 }
 
-func (e cannotSendError) Unwrap() error { return errCannotSend }
+func (e cannotSendError) Unwrap() error { return pushrefuse.ErrCannotSend }
 
 type notConnectedError struct {
 	msg string
@@ -364,7 +326,7 @@ func cannotSendMessage(err error) (string, bool) {
 	if errors.As(err, &cs) {
 		return sanitizeCannotSendReason(cs.msg), true
 	}
-	if errors.Is(err, errCannotSend) || errors.Is(err, channel.ErrCannotSend) {
+	if errors.Is(err, pushrefuse.ErrCannotSend) || errors.Is(err, channel.ErrCannotSend) {
 		return sanitizeCannotSendReason(err.Error()), true
 	}
 	var re *rpc.Error
@@ -376,7 +338,7 @@ func cannotSendMessage(err error) (string, bool) {
 
 func sanitizeCannotSendReason(msg string) string {
 	msg = strings.TrimSpace(msg)
-	if msg == "" || msg == errCannotSend.Error() || msg == channel.ErrCannotSend.Error() {
+	if msg == "" || msg == pushrefuse.ErrCannotSend.Error() || msg == channel.ErrCannotSend.Error() {
 		return ""
 	}
 	return msg

@@ -1012,7 +1012,7 @@ func (s *Service) tellPicked(d *relaySend, settled relay.Settled) {
 		}
 	} else if !d.keep && d.err != nil && !d.refused { // relayRefused logged a refusal
 		if settled.LookAgain() {
-			s.reconcileRelayOrigin(machine, id)
+			s.origins().ReconcileInbox(s.runCtx(), machine, id)
 		}
 		if line := supervisequeue.RelayFailureLog(short(id), d.err, d.away, d.log, d.backoff, relayRetryGap); line != "" {
 			s.logf("%s", line)

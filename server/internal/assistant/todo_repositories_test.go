@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -287,7 +288,7 @@ func TestTodoRepositoryLegacyPRsImportOnceBeforeFirstEdit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.PutSetting(t.Context(), reportStagesKey, map[string]todoStage{todo.ID: {Stage: "review", PR: "https://github.com/example/web/pull/8", PRs: []string{"https://github.com/example/web/pull/7"}}}); err != nil {
+	if err := database.PutSetting(t.Context(), stages.Key, map[string]stages.TodoStage{todo.ID: {Stage: "review", PR: "https://github.com/example/web/pull/8", PRs: []string{"https://github.com/example/web/pull/7"}}}); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = repositoryService(t, database)

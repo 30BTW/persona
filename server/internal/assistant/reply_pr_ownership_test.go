@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -68,9 +69,9 @@ func TestTaskDoneDeliveryDoesNotUseMentionedPR(t *testing.T) {
 		wantChecks                          []int
 	}{
 		{"only a dependency", "", "", replyOtherPR + " is merged and deployed.", "", false, nil},
-		{"saved PR is open", replyOwnPR, "", replyOtherPR + " is merged and deployed.", deliveryPR, false, []int{9}},
-		{"saved PR is deployed", replyOwnPR, "", replyOtherPR + " is merged and deployed.", deliveryLive, true, []int{9}},
-		{"new own PR", "", replyOwnPR, "Deployed " + replyOwnPR + ". Dependency: " + replyOtherPR, deliveryLive, true, []int{9}},
+		{"saved PR is open", replyOwnPR, "", replyOtherPR + " is merged and deployed.", stages.DeliveryPR, false, []int{9}},
+		{"saved PR is deployed", replyOwnPR, "", replyOtherPR + " is merged and deployed.", stages.DeliveryLive, true, []int{9}},
+		{"new own PR", "", replyOwnPR, "Deployed " + replyOwnPR + ". Dependency: " + replyOtherPR, stages.DeliveryLive, true, []int{9}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := newTaskService(t)
@@ -120,8 +121,8 @@ func TestTaskDoneDeliveryRequiresStateAfterExcludingMentionedPR(t *testing.T) {
 		{"invalid", replyOtherPR + " is merged.", `{"verdict":"done","delivery":"unknown"}`, "", verdictUndelivered},
 		{"suppressed delivery mark", replyOtherPR + " is deployed.\n<closeout status=\"done\" merged=\"yes\" deployed=\"yes\">\n" +
 			"artifact: pr " + replyOtherPR + "\ndelivery: live\n</closeout>", `{"verdict":"done"}`, "", verdictUndelivered},
-		{"explicit none", "The report cites " + replyOtherPR, `{"verdict":"done","delivery":"none"}`, deliveryNone, verdictDone},
-		{"ordinary research", "The investigation is complete.", `{"verdict":"done"}`, deliveryNone, verdictDone},
+		{"explicit none", "The report cites " + replyOtherPR, `{"verdict":"done","delivery":"none"}`, stages.DeliveryNone, verdictDone},
+		{"ordinary research", "The investigation is complete.", `{"verdict":"done"}`, stages.DeliveryNone, verdictDone},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f := newTaskService(t)

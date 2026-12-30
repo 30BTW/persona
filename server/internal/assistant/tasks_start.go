@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
@@ -28,6 +29,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/tododir"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
@@ -252,7 +255,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				return nil, planInvalid{fmt.Errorf("agy_mode %q must be empty, %q, %q or %q", *p.Tasks[i].AgyMode, agentprompt.AgyModeBoost, agentprompt.AgyModeGoal, agentprompt.AgyModeTeamwork)}
 			}
 			if v != "" {
-				if origin, guest := s.taskOriginAndGuestFor(ctx, &p.Tasks[i], p.Conversation); guest || origin == OriginInbox {
+				if origin, guest := s.taskOriginAndGuestFor(ctx, &p.Tasks[i], p.Conversation); guest || origin == conversationhistory.OriginInbox {
 					return nil, planInvalid{fmt.Errorf("agy_mode is not allowed in %s conversations", agyRestrictionLabel(origin, guest))}
 				}
 			}
@@ -1610,13 +1613,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			pt.Dispatch = t.Dispatch
 		})
 	}
-	markLaunchedStage := func(st *todoStage) {
-		st.Readonly = t.Readonly
-		if t.Readonly {
-			st.ReadonlyOrigin, st.ReadonlyAt = true, t.startSince.UTC()
-		}
-		st.NoReportChannelSessions = taskapp.RecordNoReportChannel(st.NoReportChannelSessions, s.canonical(mid), sid, t.verifiedReportChannel)
-	}
+	launchedStage := stages.Launched(t.Readonly, t.startSince, s.canonical(mid), sid, t.verifiedReportChannel)
 	if launched {
 		// The start's own context can be spent already: an unanswered start whose session was just reconciled
 		// (#6540) reaches here after taskStartTimeout, and a database write on that context fails at once, which
@@ -1647,7 +1644,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		if t.deferredStart == nil {
 			// Record launch scope and stage kind before publishing the link so observers never read an empty StageKind
 			// or missing read-only launch scope right after the Agent is linked (#26261).
-			s.restage(linkCtx, t.TodoID, markLaunchedStage)
+			s.restage(linkCtx, t.TodoID, launchedStage)
 		}
 		err = s.linkPlanAgent(linkCtx, t, mid, sid, false)
 		linkCancel()
@@ -1697,7 +1694,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			// Only an Agent actually handed out changes the latest launch scope. A saved or waiting plan must not erase
 			// the read-only predecessor that a later continuation still has to answer for.
 			rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
-			s.restage(rctx, t.TodoID, markLaunchedStage)
+			s.restage(rctx, t.TodoID, launchedStage)
 			rcancel()
 		}
 		if !linkedDone {
@@ -1842,7 +1839,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		Summary: i18n.T(s.lang(ctx), "assistant-tasks.failed_start", i18n.Args{"reason": reason}), RetryWith: retryWith}, time.Now())
 	if todo, ok, err := s.todo(ctx, t.TodoID); err == nil && ok {
 		s.taskStartFailed(ctx, todo, t.Machine, t.Start, reason)
-		s.taskReport(todo, reportFailed, t.Machine, [2]string{}, reason, nil)
+		s.taskReport(todo, reports.Failed, t.Machine, [2]string{}, reason, nil)
 	}
 }
 
@@ -2058,7 +2055,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 				}
 				if with.by == "user" && pt.Start != nil && pt.Start.State == remedying && pt.Start.Pane != "" && s.independentFollowup(s.settings(ctx), superviseSignal{Kind: sigFailed, Todo: todoID, Remedying: true}) {
 					if m, ok := s.machineByName(ctx, pt.Machine); pt.Machine == "" || !ok || !s.sameMachine(pt.Start.Machine, m.ID) ||
-						s.todoStages(ctx)[todoID].Readonly && !pt.Readonly && pt.Continues != todoID {
+						s.taskStage(ctx, todoID).Readonly && !pt.Readonly && pt.Continues != todoID {
 						return nil, false, permconfirm.ErrExecutionPermissionChanged
 					} else if !m.Reachable {
 						return nil, false, machineUnavailable(m)
@@ -2112,7 +2109,7 @@ func (s *Service) retryTaskStart(ctx context.Context, todoID string, with retryW
 	if err != nil {
 		return nil, false, err
 	}
-	if s.todoStages(ctx)[todoID].Readonly && (p.Tasks[i].Continues != todoID || p.Tasks[i].Readonly) { // a started writable continuation passed the owner's gate
+	if s.taskStage(ctx, todoID).Readonly && (p.Tasks[i].Continues != todoID || p.Tasks[i].Readonly) { // a started writable continuation passed the owner's gate
 		p.Tasks[i].Readonly, p.Tasks[i].Capability = true, "readonly"
 	}
 	if p.Tasks[i].PermissionConfirmation != nil {

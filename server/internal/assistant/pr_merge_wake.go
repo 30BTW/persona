@@ -106,7 +106,7 @@ func (s *Service) checkUnparkedPRMerged(ctx context.Context, t Todo, prURL strin
 		}
 	}
 	prURL = strings.TrimSpace(prURL)
-	if prURL == "" || (t.PRURL != prURL && !slices.Contains(t.PRs, prURL)) || !s.stageFollows(t.ID, prURL) {
+	if prURL == "" || (t.PRURL != prURL && !slices.Contains(t.PRs, prURL)) || !s.stages().Follows(t.ID, prURL) {
 		return nil, false, nil
 	}
 	delivery, err := s.todoDeliveryPRs(ctx, t)

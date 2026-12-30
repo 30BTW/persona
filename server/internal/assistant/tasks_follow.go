@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
@@ -966,7 +967,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			s.taskInterruptedNotice(cctx, t, where, body, launcherRecovery || providerFailure)
 		}
 		if !providerFailure {
-			s.taskReport(t, reportInterrupted, name, where, body.Error, nil)
+			s.taskReport(t, reports.Interrupted, name, where, body.Error, nil)
 		}
 		return settleTaken
 	}
@@ -1069,7 +1070,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 			return settleTaken
 		}
 		s.taskInterruptedNotice(cctx, t, where, body, false)
-		s.taskReport(t, reportInterrupted, name, where, body.Error, nil)
+		s.taskReport(t, reports.Interrupted, name, where, body.Error, nil)
 		return settleTaken
 	}
 	if read {
@@ -1186,7 +1187,7 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 	if s.advanceTaskReplyAt(cctx, t, last.MachineID, last.SessionID, text, replyAt) {
 		s.tasks.turns.judging.Go(ctx, t.ID, func(ctx context.Context) { s.askAcceptance(ctx, t, last.MachineID, last.SessionID, text) }) // verified, by the supervising assistant or the user (acceptance.go)
 	}
-	s.taskReport(t, reportDone, name, [2]string{last.MachineID, last.SessionID}, text, nil)
+	s.taskReport(t, reports.Done, name, [2]string{last.MachineID, last.SessionID}, text, nil)
 	s.autoFinishTaskMode(ctx, t, since, worked, true, nil) // the work may be finished: then the todo is done (done.go)
 	return settleTaken
 }
@@ -1257,7 +1258,7 @@ func (s *Service) emitNativeInterruptedTurn(ctx context.Context, t Todo, last pr
 		return
 	}
 	s.taskInterruptedNotice(ctx, t, where, body, false)
-	s.taskReport(t, reportInterrupted, machineName, where, summary, nil)
+	s.taskReport(t, reports.Interrupted, machineName, where, summary, nil)
 }
 
 func (s *Service) releaseReceiptOnly(id string, reserved time.Time) bool {

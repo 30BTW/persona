@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -18,9 +20,7 @@ type postedCard struct{ card, fallback string }
 func splitService(t *testing.T, failPart string) (*Service, *fakeHub, func() []postedCard) {
 	t.Helper()
 	s, f, _ := reportService(t, true)
-	s.reports.mu.Lock()
-	s.reports.delay, s.reports.retry = testReportDelay, testReportDelay
-	s.reports.mu.Unlock()
+	tapReports(t, s, testReportDelay, testReportDelay, false)
 	var got []postedCard // app answers run under the fake hub's lock, which the accessor takes too
 	f.answerApp(AppFeishu, FeishuPost, func(p json.RawMessage) (any, error) {
 		var m struct{ Card, Fallback string }
@@ -45,12 +45,9 @@ func handTodos(s *Service, n int, rich bool) []Todo {
 	}
 	s.todos.mu.Unlock()
 	if rich {
-		s.reports.mu.Lock()
-		s.reports.loaded, s.reports.stages = true, map[string]todoStage{}
 		for i, td := range ts {
-			s.reports.stages[td.ID] = todoStage{Stage: "review", PR: fmt.Sprintf("https://git.example.com/team/repo/pull/%02d", i+1)}
+			setStage(s, td.ID, stages.TodoStage{Stage: "review", PR: fmt.Sprintf("https://git.example.com/team/repo/pull/%02d", i+1)})
 		}
-		s.reports.mu.Unlock()
 	}
 	for i, td := range ts {
 		sess, text := [2]string{}, "做完了"
@@ -58,7 +55,7 @@ func handTodos(s *Service, n int, rich bool) []Todo {
 			sess = [2]string{"box", fmt.Sprintf("sess-%02d", i+1)}
 			text = fmt.Sprintf("特别说明%02d", i+1) + strings.Repeat("很", 290)
 		}
-		s.taskReport(td, reportDone, "box", sess, text, nil)
+		s.taskReport(td, reports.Done, "box", sess, text, nil)
 	}
 	return ts
 }
@@ -113,7 +110,7 @@ func TestReportCardsNeedsItemOnFirstCard(t *testing.T) {
 	f.answerApp(AppInteractions, InteractionsGet, func(json.RawMessage) (any, error) {
 		return map[string]any{"ok": true, "interaction": ix}, nil
 	})
-	s.taskReport(td, reportNeeds, "box", [2]string{"box", "s1"}, noticeAsk(ix), &ix)
+	s.taskReport(td, reports.Needs, "box", [2]string{"box", "s1"}, noticeAsk(ix), &ix)
 	handTodos(s, 30, false)
 	waitFor(t, "two report cards and the question card", func() bool { return len(posts()) == 3 })
 	if !strings.Contains(posts()[0].card, "（1/2）") || !strings.Contains(posts()[0].card, "用哪个分支") || !strings.Contains(posts()[2].card, `"a":"ix"`) {

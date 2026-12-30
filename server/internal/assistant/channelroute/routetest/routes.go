@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -34,7 +35,8 @@ type Manager[R any] interface {
 	Route(ref *R, target channel.Target) error
 	// Bound is the live conversation of ref's topic, "" when there is none or ref is out of date.
 	Bound(ref R) string
-	// Settings are the channels' settings in memory, read from the store when they are not there yet.
+	// Settings has the manager write the channels' settings as it has them in memory, and returns them; that can add
+	// to a channel's recent conversations.
 	Settings() []byte
 	Close()
 }
@@ -289,12 +291,26 @@ func (r *routing[R]) refused(t *rapid.T, what string, do func() error) {
 	}
 }
 
+// butRecent are the settings without the recent conversations, and without channels that have nothing else.
+func butRecent(t *rapid.T, raw []byte) map[string]map[string]any {
+	var all map[string]map[string]any
+	if err := json.Unmarshal(raw, &all); err != nil {
+		t.Fatal(err)
+	}
+	for id, p := range all {
+		if delete(p, "recent"); len(p) == 0 {
+			delete(all, id)
+		}
+	}
+	return all
+}
+
 func (r *routing[R]) check(t *rapid.T) {
 	raw, _ := r.store.Raw("channels")
 	if got := stored(t, raw); !maps.Equal(got.targets, r.want.targets) || !maps.Equal(got.topics, r.want.topics) {
 		t.Fatalf("stored %v\nwant   %v", got, r.want)
 	}
-	if got := r.manager.Settings(); len(raw) > 0 && !bytes.Equal(got, raw) {
+	if got := r.manager.Settings(); len(raw) > 0 && !reflect.DeepEqual(butRecent(t, got), butRecent(t, raw)) {
 		t.Fatalf("in memory %s\nstored    %s", got, raw)
 	}
 	for _, h := range r.held {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/repositorywire"
@@ -345,7 +346,7 @@ func TestWorkspaceNamingLegacyImportBeforeResolution(t *testing.T) {
 			}
 			urls := []string{"https://github.com/example/web/pull/7", "https://github.com/example/api/pull/9"}
 			const latest = "https://github.com/example/web/pull/8"
-			if err := database.PutSetting(t.Context(), reportStagesKey, map[string]todoStage{id: {Stage: "review", PR: latest, PRs: urls}}); err != nil {
+			if err := database.PutSetting(t.Context(), stages.Key, map[string]stages.TodoStage{id: {Stage: "review", PR: latest, PRs: urls}}); err != nil {
 				t.Fatal(err)
 			}
 			before, err := store.TodoRepositories(t.Context(), id)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -153,10 +154,10 @@ func TestKBUpdateRefreshRefusesWhatOutwardConversationsSchedule(t *testing.T) {
 		name string
 		p    assistant.StartParams
 	}{
-		{"LarkAgent", assistant.StartParams{Origin: assistant.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"}},
-		{"Extension", assistant.StartParams{Origin: assistant.OriginExtension, OriginRef: "sample-ext", OpenedBy: "sample-ext"}},
+		{"LarkAgent", assistant.StartParams{Origin: conversationhistory.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"}},
+		{"Extension", assistant.StartParams{Origin: conversationhistory.OriginExtension, OriginRef: "sample-ext", OpenedBy: "sample-ext"}},
 		{"ExtensionOpenedUserOrigin", assistant.StartParams{OpenedBy: "sample-ext"}},
-		{"LarkDMVisitorFullSession", assistant.StartParams{Origin: assistant.OriginChannel, OriginRef: "larkx", Visitor: true}},
+		{"LarkDMVisitorFullSession", assistant.StartParams{Origin: conversationhistory.OriginChannel, OriginRef: "larkx", Visitor: true}},
 	}
 	for _, c := range notOwners {
 		t.Run(c.name, func(t *testing.T) {
@@ -203,7 +204,7 @@ func TestKBUpdateRefreshRefusesWhatOutwardConversationsSchedule(t *testing.T) {
 		refused(t, run(t, v.ID))
 	})
 	t.Run("OutwardConversationNewChild", func(t *testing.T) {
-		parent := start(t, "sched-lark-parent", assistant.StartParams{Origin: assistant.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"})
+		parent := start(t, "sched-lark-parent", assistant.StartParams{Origin: conversationhistory.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"})
 		if _, err := tool(parent, "conversation_new", map[string]any{"text": "Schedule a refresh of alpha."}); err != nil {
 			t.Fatal(err)
 		}
@@ -212,7 +213,7 @@ func TestKBUpdateRefreshRefusesWhatOutwardConversationsSchedule(t *testing.T) {
 		refused(t, run)
 	})
 	t.Run("SourceGoneFallback", func(t *testing.T) {
-		self := start(t, "sched-lark-gone", assistant.StartParams{Origin: assistant.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"})
+		self := start(t, "sched-lark-gone", assistant.StartParams{Origin: conversationhistory.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"})
 		hub.mu.Lock()
 		hub.gone[self] = true // its run cannot go into it, so it starts a conversation of the task's own
 		hub.mu.Unlock()
@@ -220,7 +221,7 @@ func TestKBUpdateRefreshRefusesWhatOutwardConversationsSchedule(t *testing.T) {
 		refused(t, run)
 	})
 	t.Run("AnAppEditKeepsTheNote", func(t *testing.T) {
-		self := start(t, "sched-ext-edit", assistant.StartParams{Origin: assistant.OriginExtension, OriginRef: "sample-ext", OpenedBy: "sample-ext"})
+		self := start(t, "sched-ext-edit", assistant.StartParams{Origin: conversationhistory.OriginExtension, OriginRef: "sample-ext", OpenedBy: "sample-ext"})
 		v := followup(t, self, true)
 		serve(t, http.MethodPut, "/api/v1/assistant/tasks/"+v.ID, map[string]any{"title": "edited " + v.ID, "visitor": false})
 		v = task(t, "edited "+v.ID)

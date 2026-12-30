@@ -3,10 +3,10 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sync/atomic"
 
 	"github.com/nwverse/persona/server/internal/assistant/aside"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
@@ -19,7 +19,7 @@ import (
 
 // Autonomous orchestration checks still distinguish a direct side caller from verified source authority.
 func (s *Service) isAsideModelCall(ctx context.Context, machine, session, originHint string) bool {
-	if originHint == OriginAside || toolSetOf(ctx) == "aside" {
+	if originHint == conversationhistory.OriginAside || toolSetOf(ctx) == "aside" {
 		return true
 	}
 	_, side, known, _ := s.asideParent(ctx, machine, session)
@@ -31,52 +31,11 @@ func (s *Service) asideParent(ctx context.Context, machine, id string) (parent s
 	if id == "" {
 		return "", false, true, false
 	}
-	b := &s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.originsLocked(ctx) {
-		return "", false, false, false
+	o, known := s.origins().Of(ctx, id)
+	if !o.Is(conversationhistory.OriginAside) || machine != "" && !o.OnMachine(machine, s.sameMachine) {
+		return "", false, known, o.Noted()
 	}
-	o := b.m[id]
-	if o == nil {
-		return "", false, true, false
-	}
-	if o.Origin != OriginAside {
-		return "", false, true, true
-	}
-	if machine != "" && o.MachineID != "" && !s.sameMachine(machine, o.MachineID) {
-		return "", false, true, true
-	}
-	return o.Ref, true, true, true
-}
-
-// promotedAsideOrigin makes side chat id an ordinary conversation (origin user) once its node promoted it (POST
-// .../aside/promote). Persist before acknowledging. If saving fails, the manager retains its read-only origin and the
-// owner can retry.
-func (s *Service) promotedAsideOrigin(ctx context.Context, machine, id string) error {
-	b := &s.origins
-	b.mu.Lock()
-	if !s.originsLocked(ctx) {
-		b.mu.Unlock()
-		return errors.New("side question origin is unavailable")
-	}
-	previous := b.m[id]
-	if previous == nil || (previous.Origin != OriginAside && previous.Origin != OriginUser) || (previous.MachineID != "" && !s.sameMachine(machine, previous.MachineID)) {
-		b.mu.Unlock()
-		return errors.New("that conversation is not a side question")
-	}
-	next := *previous
-	next.Origin, next.Ref = OriginUser, ""
-	b.m[id] = &next
-	err := s.saveOriginsLocked(ctx)
-	if err != nil {
-		b.m[id] = previous
-	}
-	b.mu.Unlock()
-	if err == nil {
-		s.publish(ctx)
-	}
-	return err
+	return o.Ref(), true, true, true
 }
 
 // isAside: conversation id is a side chat as far as the book tells (false while it cannot be read; the tool policy
@@ -97,7 +56,7 @@ func (s *Service) asideAuthority(ctx context.Context, machine, session, originHi
 		_, parentAside, parentReadable, _ = s.asideParent(ctx, machine, check)
 	}
 	return aside.NewPolicySource(session, parent, side, known, recorded, parentAside, parentReadable, startParent, startKnown).
-		Resolve(originHint == OriginAside || toolSetOf(ctx) == "aside", i18n.Err("assistant-aside.source_unverified"),
+		Resolve(originHint == conversationhistory.OriginAside || toolSetOf(ctx) == "aside", i18n.Err("assistant-aside.source_unverified"),
 			func(p string) error { return s.conversationAvailable(ctx, machine, p) })
 }
 
@@ -172,21 +131,17 @@ func (h asideHost) OriginSet(ctx context.Context, machine, id, origin, ref, ext 
 	h.s.originSet(ctx, machine, id, origin, ref, ext)
 }
 
-// OriginOf reads conversation id's origin under the origin book's lock.
 func (h asideHost) OriginOf(ctx context.Context, id string) (string, bool) {
-	b := &h.s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !h.s.originsLocked(ctx) {
-		return "", false
-	}
-	if o := b.m[id]; o != nil {
-		return o.Origin, true
-	}
-	return "", true
+	o, known := h.s.origins().Of(ctx, id)
+	return o.Kind(), known
 }
 func (h asideHost) PromoteAsideOrigin(ctx context.Context, machine, id string) error {
-	return h.s.promotedAsideOrigin(ctx, machine, id)
+	// Its node promoted it (POST .../aside/promote): kept before acknowledging, so the owner can retry a failed save.
+	if err := h.s.origins().Promote(ctx, machine, id); err != nil {
+		return err
+	}
+	h.s.publish(ctx)
+	return nil
 }
 
 // NodeAnnounced asks the physical devices, as every optional capability is asked

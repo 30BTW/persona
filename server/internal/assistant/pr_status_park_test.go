@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -22,13 +23,10 @@ func TestMaintenanceCompactionKeepsExternalPRPark(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, args); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.updateTaskRuntime(ctx, task.ID, func(_ Todo, stage *todoStage) (bool, error) {
+	changeStage(t, s, task.ID, func(stage *stages.TodoStage) {
 		stage.Phase = assistantwire.TaskPhaseWaiting
 		stage.WaitState = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: externalPRSource}}
-		return true, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	})
 	row := turnRow(proto.StatusDone, 1, "")
 	row.Agent = "agy"
 	nodeListed(s, f, row)
@@ -54,7 +52,7 @@ func TestMaintenanceCompactionKeepsExternalPRPark(t *testing.T) {
 	if got := todoNow(s, task.ID); got.Supervision.parking() == nil || got.WaitState == nil || slices.Contains(pendingKinds(s, task.ID), sigIdle) || pendingReviewSignal(s, task.ID) {
 		t.Fatal("compaction completion changed the park or queued a task signal")
 	}
-	s.deploy.forge = &statusForge{status: TodoPRStatus{State: "merged"}}
+	s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "merged"}}
 	s.sweepPRStatuses(ctx, finished)
 	if got := todoNow(s, task.ID); got.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) {
 		t.Fatalf("merge did not wake the parked task: %s", got.Supervision.State)
@@ -95,7 +93,7 @@ func TestPRStatusRecordedWaitUsesEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := todoNow(s, task.ID).Supervision.parking().At
-			s.deploy.forge = &statusForge{status: TodoPRStatus{State: tc.terminal}}
+			s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: tc.terminal}}
 			s.sweepPRStatuses(ctx, time.Now())
 			got := todoNow(s, task.ID)
 			if (got.Supervision.State == reviewPending) != tc.wake || pendingReviewSignal(s, task.ID) != tc.wake {
@@ -114,13 +112,13 @@ type parkedResponseForge struct {
 	state          string
 }
 
-func (f *parkedResponseForge) PRStatus(context.Context, string, int) (TodoPRStatus, error) {
+func (f *parkedResponseForge) PRStatus(context.Context, string, int) (stages.TodoPRStatus, error) {
 	if park := f.beforeResponse; park != nil {
 		f.beforeResponse, f.state = nil, "open" // park's own admission check still sees the PR open
 		park()
 		f.state = "merged" // the in-flight response and every later sweep see it merged
 	}
-	return TodoPRStatus{State: f.state}, nil
+	return stages.TodoPRStatus{State: f.state}, nil
 }
 
 func TestPRStatusRecordedWaitRejectsInFlightReplacement(t *testing.T) {
@@ -169,10 +167,10 @@ func TestPRStatusRecordedWaitRejectsOlderFacts(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: source, State: "open", HeadOID: "new-head", CheckedAt: now}); err != nil {
+	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{URL: source, State: "open", HeadOID: "new-head", CheckedAt: now}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: source, State: "merged", HeadOID: "old-head", CheckedAt: now.Add(-time.Minute)}); err != nil {
+	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{URL: source, State: "merged", HeadOID: "old-head", CheckedAt: now.Add(-time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	got := todoNow(s, task.ID)
@@ -193,7 +191,7 @@ func TestPRStatusRecordedEarlierSourceWaitsForAllPRs(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, a); err != nil {
 		t.Fatal(err)
 	}
-	f := &prsForge{byNumber: map[int]TodoPRStatus{11: {State: "merged"}, 12: {State: "open"}}}
+	f := &prsForge{byNumber: map[int]stages.TodoPRStatus{11: {State: "merged"}, 12: {State: "open"}}}
 	s.deploy.forge = f
 	s.sweepPRStatuses(ctx, now)
 	got := todoNow(s, task.ID)
@@ -203,7 +201,7 @@ func TestPRStatusRecordedEarlierSourceWaitsForAllPRs(t *testing.T) {
 	if f := prFacts(got, first); f == nil || f.CheckedAt.Before(got.Supervision.parking().At) {
 		t.Fatal("a source read for the captured wait was timestamped before that wait")
 	}
-	f.byNumber[12] = TodoPRStatus{State: "merged"}
+	f.byNumber[12] = stages.TodoPRStatus{State: "merged"}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	if got := todoNow(s, task.ID); got.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) || f.calls[11] != 1 {
 		t.Fatalf("the last PR did not reconcile the already terminal recorded source: %+v, calls %v", got.Supervision, f.calls)
@@ -218,7 +216,7 @@ func TestPRStatusRecordedWaitRechecksAPreParkTerminalSource(t *testing.T) {
 	s.setTaskStage(ctx, task.ID, "review", first)
 	s.setTaskStage(ctx, task.ID, "review", last)
 	old := time.Now().Add(-time.Hour)
-	for _, status := range []TodoPRStatus{
+	for _, status := range []stages.TodoPRStatus{
 		{URL: first, State: "merged", CheckedAt: old},
 		{URL: last, State: "open", CheckedAt: old},
 	} {
@@ -232,7 +230,7 @@ func TestPRStatusRecordedWaitRechecksAPreParkTerminalSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The recorded source reopened after its old terminal observation. The other PR's merge is not its event.
-	f := &prsForge{byNumber: map[int]TodoPRStatus{11: {State: "open"}, 12: {State: "merged"}}}
+	f := &prsForge{byNumber: map[int]stages.TodoPRStatus{11: {State: "open"}, 12: {State: "merged"}}}
 	s.deploy.forge = f
 	now := time.Now()
 	s.sweepPRStatuses(ctx, now)
@@ -240,7 +238,7 @@ func TestPRStatusRecordedWaitRechecksAPreParkTerminalSource(t *testing.T) {
 	if f.calls[11] != 1 || got.Supervision.State != reviewParked || pendingReviewSignal(s, task.ID) {
 		t.Fatalf("a pre-park terminal fact resolved a reopened bound source: state %q, calls %v", got.Supervision.State, f.calls)
 	}
-	f.byNumber[11] = TodoPRStatus{State: "merged"}
+	f.byNumber[11] = stages.TodoPRStatus{State: "merged"}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	if got := todoNow(s, task.ID); got.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) {
 		t.Fatalf("the rechecked bound source did not resolve on its own terminal event: %+v", got.Supervision)
@@ -253,7 +251,7 @@ func TestPRStatusRecordedSourceDoesNotDisplaceOtherPolledPRs(t *testing.T) {
 	task := Todo{
 		PRURL: prefix + "17",
 		PRs:   []string{prefix + "11", prefix + "12", prefix + "13", prefix + "14", prefix + "15", prefix + "16", prefix + "17"},
-		OtherPRs: []TodoPRStatus{
+		OtherPRs: []stages.TodoPRStatus{
 			{URL: prefix + "11", State: "merged", CheckedAt: now.Add(-time.Hour)},
 		},
 		Supervision: &Supervision{State: reviewParked, Reviews: []TaskReview{{
@@ -278,11 +276,11 @@ func TestPRStatusRecordedWaitRecoversAfterLedgerFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: source, State: "open", CheckedAt: now}); err != nil {
+	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{URL: source, State: "open", CheckedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	database.down.Store(true)
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: source, State: "merged", CheckedAt: now.Add(time.Minute)}); err == nil {
+	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{URL: source, State: "merged", CheckedAt: now.Add(time.Minute)}); err == nil {
 		t.Fatal("expected the supervision write to fail")
 	}
 	before := todoNow(s, task.ID)
@@ -295,7 +293,7 @@ func TestPRStatusRecordedWaitRecoversAfterLedgerFailure(t *testing.T) {
 	if err := again.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}
-	again.deploy.forge = &statusForge{status: TodoPRStatus{State: "merged"}}
+	again.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "merged"}}
 	again.sweepPRStatuses(ctx, now.Add(2*deployRecheck))
 	got := todoNow(again, task.ID)
 	if got.Supervision.State != reviewPending || got.DoneAt != nil || !slices.Equal(pendingKinds(again, task.ID), []string{sigReview}) {
@@ -344,7 +342,7 @@ func TestAutomaticExactMergeWakeWithOtherDeliveryOutstanding(t *testing.T) {
 		t.Fatal(err)
 	}
 	held := todoNow(s, task.ID)
-	if err := s.applyPRStatus(ctx, held, TodoPRStatus{URL: source, State: "merged", CheckedAt: at.Add(time.Minute)}); err != nil {
+	if err := s.applyPRStatus(ctx, held, stages.TodoPRStatus{URL: source, State: "merged", CheckedAt: at.Add(time.Minute)}); err != nil {
 		t.Fatal(err)
 	}
 	got := todoNow(s, task.ID)
@@ -353,24 +351,5 @@ func TestAutomaticExactMergeWakeWithOtherDeliveryOutstanding(t *testing.T) {
 	}
 	if got.Supervision.State != reviewPending || !pendingReviewSignal(s, task.ID) || got.DoneAt != nil {
 		t.Fatalf("the bound merge must request review while the task stays open: state=%s", got.Supervision.State)
-	}
-}
-
-func TestRuntimeProviderWaitSkipsHistoricalReference(t *testing.T) {
-	const reference = "https://github.com/example/app/pull/10"
-	const source = "https://github.com/example/app/pull/12"
-	now := time.Now()
-	stage := todoStage{
-		PR: source, PRStatus: &TodoPRStatus{URL: source, State: "merged"},
-		PRs: []string{reference}, EarlierPRStatus: map[string]TodoPRStatus{
-			reference: {URL: reference, State: "open", Checks: "pending"},
-		},
-		Phase: assistantwire.TaskPhaseWaiting, ObservedWait: true, WaitState: &assistantwire.TaskWaitState{
-			WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: reference},
-		},
-	}
-	stage.refreshRuntimeFromProviders(now, runtimeInputs{gate: func() string { return deliveryGateMerged }, excluded: map[string]bool{reference: true}}, source)
-	if stage.Phase != assistantwire.TaskPhaseReviewing || stage.WaitState != nil || stage.Delivery.State != deliveryMerged {
-		t.Fatalf("a reference was treated as pending delivery: phase=%s wait=%+v delivery=%+v", stage.Phase, stage.WaitState, stage.Delivery)
 	}
 }

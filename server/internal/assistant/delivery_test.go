@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -20,14 +21,14 @@ import (
 func TestJudgedDeliveryUsesStructuredFields(t *testing.T) {
 	for _, tc := range []struct {
 		state, gate, unblock string
-		want                 TodoDelivery
+		want                 stages.TodoDelivery
 	}{
-		{"pr", "Wait for the maintainer", "user", TodoDelivery{State: deliveryPR, Gate: "Wait for the maintainer", Unblock: unblockUser}},
-		{" MERGED ", "Confirm the release", " OTHER ", TodoDelivery{State: deliveryMerged, Gate: "Confirm the release", Unblock: unblockOther}},
-		{"off", "Enable the feature", "the release owner", TodoDelivery{State: deliveryOff, Gate: "Enable the feature"}},
-		{"live", "old gate", "agent", TodoDelivery{State: deliveryLive}},
-		{"none", "old gate", "other", TodoDelivery{State: deliveryNone}},
-		{"unknown", "old gate", "other", TodoDelivery{}},
+		{"pr", "Wait for the maintainer", "user", stages.TodoDelivery{State: stages.DeliveryPR, Gate: "Wait for the maintainer", Unblock: stages.UnblockUser}},
+		{" MERGED ", "Confirm the release", " OTHER ", stages.TodoDelivery{State: stages.DeliveryMerged, Gate: "Confirm the release", Unblock: stages.UnblockOther}},
+		{"off", "Enable the feature", "the release owner", stages.TodoDelivery{State: stages.DeliveryOff, Gate: "Enable the feature"}},
+		{"live", "old gate", "agent", stages.TodoDelivery{State: stages.DeliveryLive}},
+		{"none", "old gate", "other", stages.TodoDelivery{State: stages.DeliveryNone}},
+		{"unknown", "old gate", "other", stages.TodoDelivery{}},
 	} {
 		if got := judgedDelivery(tc.state, tc.gate, tc.unblock); got != tc.want {
 			t.Errorf("judge state %q: got %+v, want %+v", tc.state, got, tc.want)
@@ -48,7 +49,7 @@ func TestAutoFinishHoldsUndeliveredWork(t *testing.T) {
 	f.judge = `{"verdict":"done","reason":"开了 PR","delivery":"pr","gate":"等用户批准合并","unblock":"user"}`
 	s.autoFinishTask(todoNow(s, "todo_d"), now, true)
 	got := todoNow(s, "todo_d")
-	if got.DoneAt != nil || !got.Delivery.held() || got.Delivery.Gate != "等用户批准合并" {
+	if got.DoneAt != nil || !got.Delivery.Held() || got.Delivery.Gate != "等用户批准合并" {
 		t.Fatalf("held work: %+v %+v", got, got.Delivery)
 	}
 	if line := deliverySummary(got); line != "停在 PR，卡在「等用户批准合并」，要用户点头" {
@@ -67,7 +68,7 @@ func TestAutoFinishHoldsUndeliveredWork(t *testing.T) {
 		Text: "已合并并部署，接口实测返回 200\n交付：已上线并实测；卡点：无；谁来解：无"})
 	f.judge = `{"verdict":"done","reason":"已上线","delivery":"live"}`
 	s.autoFinishTask(todoNow(s, "todo_d"), time.Now(), true)
-	if got := todoNow(s, "todo_d"); got.DoneAt != nil || got.Delivery.State != deliveryLive || got.Check == nil || got.Check.Verdict != verdictDone {
+	if got := todoNow(s, "todo_d"); got.DoneAt != nil || got.Delivery.State != stages.DeliveryLive || got.Check == nil || got.Check.Verdict != verdictDone {
 		t.Fatalf("live work not delivered for review: %+v", got)
 	}
 	if a := s.snapshotApprovals(context.Background(), ""); len(a) != 0 {
@@ -129,7 +130,7 @@ func TestSupervisedUndeliveredTellsWhereItIsHeld(t *testing.T) {
 		t.Fatalf("message:\n%s", n)
 	}
 	now := todoNow(s, todo.ID)
-	if now.DoneAt != nil || now.Supervision.State == reviewPending || !now.Delivery.held() {
+	if now.DoneAt != nil || now.Supervision.State == reviewPending || !now.Delivery.Held() {
 		t.Fatalf("todo: %+v %+v", now.Supervision, now.Delivery)
 	}
 }
@@ -143,17 +144,17 @@ func TestDoneJudgeDeliveryIgnoresLegacyReplyMarkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if check.Delivery == nil || check.Delivery.State != deliveryOff || check.AutoCheck == nil || check.AutoCheck.Delivery != deliveryOff {
+	if check.Delivery == nil || check.Delivery.State != stages.DeliveryOff || check.AutoCheck == nil || check.AutoCheck.Delivery != stages.DeliveryOff {
 		t.Fatalf("legacy markers overrode structured disposition: %+v / %+v", check.Delivery, check.AutoCheck)
 	}
 }
 
 func TestVerificationLabelUsesRecordedDelivery(t *testing.T) {
 	for _, tc := range []struct{ state, want string }{
-		{deliveryOff, "默认关着"}, // i18n-ignore: localized label assertions
-		{deliveryLive, "已部署"}, // i18n-ignore: localized label assertions
+		{stages.DeliveryOff, "默认关着"}, // i18n-ignore: localized label assertions
+		{stages.DeliveryLive, "已部署"}, // i18n-ignore: localized label assertions
 	} {
-		title := verdictText(i18n.ZhHans, &acceptance.Ask{}, &TodoDelivery{State: tc.state})
+		title := verdictText(i18n.ZhHans, &acceptance.Ask{}, &stages.TodoDelivery{State: tc.state})
 		if !strings.Contains(title, tc.want) {
 			t.Errorf("delivery %s: label %q lacks %q", tc.state, title, tc.want)
 		}
@@ -173,11 +174,11 @@ func TestDeliveryReplyAndRecordedStateDoNotAdvanceStage(t *testing.T) {
 			if after.Delivery != nil || after.Stage != before.Stage {
 				t.Errorf("legacy reply changed delivery or stage: delivery=%+v stage=%q", after.Delivery, after.Stage)
 			}
-			if !s.setTaskDelivery(ctx, todo.ID, TodoDelivery{State: deliveryLive, At: time.Now()}) {
+			if !s.setTaskDelivery(ctx, todo.ID, stages.TodoDelivery{State: stages.DeliveryLive, At: time.Now()}) {
 				t.Fatal("could not store delivery fact")
 			}
 			after = todoNow(s, todo.ID)
-			if after.Delivery == nil || after.Delivery.State != deliveryLive || after.Stage != before.Stage {
+			if after.Delivery == nil || after.Delivery.State != stages.DeliveryLive || after.Stage != before.Stage {
 				t.Errorf("recording a delivery wrote stage context: delivery=%+v stage=%q", after.Delivery, after.Stage)
 			}
 		})

@@ -65,7 +65,7 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 	pending := s.pendingInteractions()
 	for i := range pending {
 		ix := &pending[i]
-		if s.interactionEnded(ix.ID) || now.Sub(ix.CreatedAt) < waits.CardAfter() {
+		if s.channels().Over(ix.ID) || now.Sub(ix.CreatedAt) < waits.CardAfter() {
 			continue
 		}
 		if t, ok := s.todoOfSession(ctx, ix.MachineID, ix.SessionID); ok {

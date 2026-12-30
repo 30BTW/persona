@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -23,7 +24,7 @@ func TestHubStartedConversationsStartSignedIn(t *testing.T) {
 		f.settings = &Settings{MachineID: "server"}
 		f.refuseConfigDir = outdated
 		s := newTestService(t, f)
-		if _, err := s.startConversation(context.Background(), startParams{Text: "hello", Origin: OriginSpawned}); err != nil {
+		if _, err := s.startConversation(context.Background(), startParams{Text: "hello", Origin: conversationhistory.OriginSpawned}); err != nil {
 			t.Fatalf("outdated=%v: %v", outdated, err)
 		}
 		if len(f.sends) != 1 {
@@ -244,7 +245,7 @@ func TestHubStartedCodexConversationOmitsConfigDir(t *testing.T) {
 		f := newFakeHub().withMachine()
 		f.settings = &Settings{MachineID: "server"}
 		s := newTestService(t, f)
-		if _, err := s.startSignedIn(context.Background(), StartParams{Text: "hello", Origin: OriginSpawned, Launcher: tc.launcher}); err != nil {
+		if _, err := s.startSignedIn(context.Background(), StartParams{Text: "hello", Origin: conversationhistory.OriginSpawned, Launcher: tc.launcher}); err != nil {
 			t.Fatalf("launcher %q: %v", tc.launcher, err)
 		}
 		if len(f.sends) != 1 {

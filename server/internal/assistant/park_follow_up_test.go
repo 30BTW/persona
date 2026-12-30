@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -46,7 +47,7 @@ func TestParkReadyPRUsesCurrentHeadAndFreshFacts(t *testing.T) {
 	park := todoNow(s, task.ID).Supervision.parking()
 	start := park.At.Add(time.Minute)
 	reviewed := false // a provider read verified that the existing approval applies to an older head
-	pr := TodoPRStatus{URL: externalPRSource, State: "open", HeadOID: "a", Review: "approved", currentHeadReviewed: &reviewed}
+	pr := stages.TodoPRStatus{URL: externalPRSource, State: "open", HeadOID: "a", Review: "approved", CurrentHeadReviewed: &reviewed}
 	apply := func(at time.Time) {
 		t.Helper()
 		pr.CheckedAt = at
@@ -74,12 +75,12 @@ func TestParkReadyPRUsesCurrentHeadAndFreshFacts(t *testing.T) {
 		t.Fatal("pushing a new head must start a new timer")
 	}
 	yes := true
-	pr.currentHeadReviewed = &yes
+	pr.CurrentHeadReviewed = &yes
 	apply(due.Add(73 * time.Hour))
 	if hasSignal(due.Add(73 * time.Hour)) {
 		t.Fatal("a current-head review must clear the reminder")
 	}
-	pr.Draft, pr.currentHeadReviewed = true, &reviewed
+	pr.Draft, pr.CurrentHeadReviewed = true, &reviewed
 	apply(due.Add(74 * time.Hour))
 	if hasSignal(due.Add(74 * time.Hour)) {
 		t.Fatal("a draft cannot accrue ready time")

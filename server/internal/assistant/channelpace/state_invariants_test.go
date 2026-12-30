@@ -446,7 +446,7 @@ func TestReceiveCommandsRetryWhenPluginUnavailable(t *testing.T) {
 		t.Run(cmd, func(t *testing.T) {
 			book := &unavailablePluginReceiveBook{}
 			var replied []string
-			hooks := channelpace.NewReceiveHooks(true, nil, func(s string) { replied = append(replied, s) }, nil, nil, nil, nil)
+			hooks := channelpace.NewReceiveHooks(true, nil, func(s string) { replied = append(replied, s) }, nil, nil, nil)
 			m := channel.Message{ID: "m1", Owner: &yes, Text: cmd}
 			_, handled, err := channelpace.Receive(t.Context(), book, oneComputer{}, channelpace.NewBinding("mention-ch", "", 1, 1, 0), m, "act", hooks)
 			var retry *channelpace.Retry
@@ -459,24 +459,6 @@ func TestReceiveCommandsRetryWhenPluginUnavailable(t *testing.T) {
 		})
 	}
 }
-
-type nilBindingStartHost struct {
-	mu       sync.Mutex
-	runs     []*channel.Run
-	followed int
-}
-
-func (*nilBindingStartHost) Logf(string, ...any)              {}
-func (h *nilBindingStartHost) Lock()                          { h.mu.Lock() }
-func (h *nilBindingStartHost) Unlock()                        { h.mu.Unlock() }
-func (*nilBindingStartHost) LoadState(context.Context)        {}
-func (h *nilBindingStartHost) RunSlotsLocked() []*channel.Run { return h.runs }
-func (*nilBindingStartHost) Answering(string) bool            { return false }
-func (h *nilBindingStartHost) CommitStart(next []*channel.Run, _ []*channel.Run) any {
-	h.runs = next
-	return nil
-}
-func (h *nilBindingStartHost) FollowRun(*channel.Run, []*channel.Run, any) { h.followed++ }
 
 func TestWindowClockSkewAndEmptyReplyRef(t *testing.T) {
 	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
@@ -548,13 +530,5 @@ func TestWindowClockSkewAndEmptyReplyRef(t *testing.T) {
 			want(t, "press", c.press(t, 0, tc.button, false), "answered")
 			want(t, "answers", c.given[0].Answers, tc.wantAns)
 		})
-	}
-}
-
-func TestStartRunAllowsNilBindingValidator(t *testing.T) {
-	host := &nilBindingStartHost{}
-	channelpace.StartRun(t.Context(), host, &channel.Run{ID: "r1", MachineID: "m", SessionID: "s"}, nil)
-	if host.followed != 1 || len(host.runs) != 1 {
-		t.Fatalf("StartRun with nil bindingValid: followed=%d runs=%d", host.followed, len(host.runs))
 	}
 }

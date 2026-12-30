@@ -9,6 +9,7 @@ import (
 	"time"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools/kbtoolstest"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
@@ -98,9 +99,7 @@ func TestDispatchedAgentKnowledge(t *testing.T) {
 		env := todoEventEnv{todoEnv: &todoEnv{t: t, s: s, f: hub}}
 		env.leaders(task.Origin, "scoped", "worker-guest")
 		reader.CheckBoundOpenings(t, archive, s.knowledge, func(tc kbtoolstest.OpeningCase) *memoryapp.Dispatch {
-			s.origins.mu.Lock()
-			s.origins.m[tc.Source] = &convOrigin{Origin: tc.Kind, MachineID: "mac", Visitor: tc.Visitor}
-			s.origins.mu.Unlock()
+			storeOrigin(t, s, tc.Source, map[string]any{"machine_id": "mac", "origin": tc.Kind, "visitor": tc.Visitor})
 			s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: "mac", SessionID: tc.Source, Space: tc.Space}})
 			if space, known := s.conversationSpace(ctx, tc.Source); !known || space != tc.Space {
 				t.Fatalf("unexpected source space %q known=%t", space, known)
@@ -135,10 +134,8 @@ func TestDispatchedAgentKnowledge(t *testing.T) {
 			return d
 		})
 		kbtoolstest.CheckWorkerAccess(t, func(tc kbtoolstest.WorkerAccess) (string, string) {
-			s.origins.mu.Lock()
-			s.origins.m["worker"] = &convOrigin{Visitor: tc.Guest, MachineID: "mac", Origin: OriginUser}
-			s.origins.m[task.Origin] = &convOrigin{Origin: tc.Origin, MachineID: "mac", Visitor: tc.Visitor}
-			s.origins.mu.Unlock()
+			storeOrigin(t, s, "worker", map[string]any{"machine_id": "mac", "origin": conversationhistory.OriginUser, "visitor": tc.Guest})
+			storeOrigin(t, s, task.Origin, map[string]any{"machine_id": "mac", "origin": tc.Origin, "visitor": tc.Visitor})
 			devs.setSessions("mac", []proto.Session{{SessionID: "worker", Space: tc.Space, Cwd: "/code"}, {SessionID: task.Origin, Assistant: true, Cwd: "/assistant"}})
 			s.todos.mu.Lock()
 			s.todos.todos[task.ID].Project = tc.Project

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -36,8 +37,8 @@ func TestAcceptedResearchWithIssueOnlyCloseout(t *testing.T) {
 			todo := onlyTodo(s)
 			wrong := "https://github.com/o/r/pull/4"
 			s.setTaskStage(ctx, todo.ID, "review", wrong)
-			s.watchDeploy(ctx, todo.ID, deployWatch{PR: wrong, Since: time.Now()})
-			s.setTaskDelivery(ctx, todo.ID, TodoDelivery{State: deliveryMerged})
+			s.stages().WatchDeploy(ctx, todo.ID, stages.DeployWatch{PR: wrong, Since: time.Now()})
+			s.setTaskDelivery(ctx, todo.ID, stages.TodoDelivery{State: stages.DeliveryMerged})
 			f.setItems(proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Research references issue #4; no PR was opened.\n" +
 				"<closeout status=\"done\" merged=\"n/a\" deployed=\"n/a\">\n" +
 				"artifact: url https://github.com/o/r/issues/4\n</closeout>"})
@@ -69,7 +70,7 @@ func TestAcceptedResearchWithIssueOnlyCloseout(t *testing.T) {
 			failSupervisionIf(t, got.DoneAt == nil || got.Supervision.State != reviewAccepted || got.PRURL != "" || len(got.PRs) != 0, "research retained a false PR or was not accepted: %+v", got)
 			failSupervisionIf(t, !s.doneNeedsDelivery(ctx), "research acceptance disabled the global delivery gate")
 			restarted, _ := newTaskServiceOn(t, st)
-			if stage := restarted.todoStages(ctx)[todo.ID]; stage.PR != "" || len(stage.PRs) != 0 || stage.Deploy != nil || stage.Delivery != nil {
+			if stage := restarted.taskStage(ctx, todo.ID); stage.PR != "" || len(stage.PRs) != 0 || stage.Deploy != nil || stage.Delivery != nil {
 				t.Fatalf("false PR delivery hold survived restart: %+v", stage)
 			}
 			failSupervisionIf(t, !s.deploy.githubDown.IsZero(), "an issue-only research task put unrelated PR checks on cooldown")

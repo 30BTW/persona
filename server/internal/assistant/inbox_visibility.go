@@ -376,7 +376,7 @@ func (s *Service) ownerStyleHasBotInboxItem(ctx context.Context, target ownersty
 	return s.inbox.sources.HasBot(ownerStyleConversation(target, chats, targetIDs))
 }
 
-// ownerStyleInboxItemIDExcluded reports whether a specific inbox item (e.g. an OriginInbox
+// ownerStyleInboxItemIDExcluded reports whether a specific inbox item (e.g. an conversationhistory.OriginInbox
 // session's Ref) or any member of its merge component is visibility-excluded or linked to a
 // blocked session/todo. Fails closed if the inbox store cannot be loaded.
 func (s *Service) ownerStyleInboxItemIDExcluded(ctx context.Context, itemID string, visCfg *assistantwire.InboxVisibilityConfig, requireKnown ...bool) bool {

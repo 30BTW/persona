@@ -233,7 +233,7 @@ func TestChannelRunIsNotHeldByANoWaitQuestion(t *testing.T) {
 			s.logf = logs.logf
 			s.checkChannelRun(r.ID)
 			s.checkChannelRun(r.ID) // a second tick logs the same card no more
-			if left := len(s.channelRuns("examplechat")); c.held && (left != 1 || len(*sent) != 0) {
+			if left := len(s.channels().Runs("examplechat")); c.held && (left != 1 || len(*sent) != 0) {
 				t.Fatalf("a run behind a waiting card was ended: %d runs left, sent %v", left, *sent)
 			} else if !c.held && (left != 0 || len(*sent) != 1) {
 				t.Fatalf("the run is held by a card no turn waits on: %d runs left, sent %v", left, *sent)

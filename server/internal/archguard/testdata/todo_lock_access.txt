@@ -113,7 +113,6 @@
 (*Service).loadedTaskOf: mu
 (*Service).loadedTodoReport: mu
 (*Service).localBlockerPRFacts: mu
-(*Service).markDeliveryHoldTold: mu
 (*Service).matchInboxTaskURL: mu
 (*Service).mergedPRsSince: mu
 (*Service).modelSourceTodo: mu
@@ -196,6 +195,7 @@
 (*Service).setProgressLine: mu
 (*Service).setTodoRow: mu
 (*Service).setTodoSource: mu
+(*Service).showOnTodo: mu
 (*Service).snapshotOpenTodos: mu
 (*Service).snapshotTasksIncludingRecent: mu
 (*Service).spaceBackfillScan: mu
@@ -272,7 +272,6 @@
 (*Service).workerTodoOf: mu
 (*Service).writeDelayedDoneCreation: mu
 (*Service).writeSourceStop: mu
-(*Service).writeTaskDelivery: mu
 (*Service).writeTaskStage: mu
 (*Service).writeThread: mu
 (*Service).writeTodoAgentMembership: mu
@@ -306,4 +305,3 @@ recoverOwnerCancelTodo: mu
 settleCancelledTask: mu
 suppressCancelledTaskCard: mu
 trackedTodoHeaders: mu
-updateTaskCheck: mu

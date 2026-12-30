@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -184,7 +185,7 @@ func newHandoffRig(t *testing.T, configure ...func(*handoffRig)) *handoffRig {
 	r.s = withSettings(t, r.f, New(Options{Hub: r.f, Store: func() Store { return mem }, Logf: r.logf, Devices: devs}))
 	r.s.refs = r.secrets
 	// The main conversation the user opened, asking from the app: the hub vouched for the send (SendParams.Human).
-	r.s.originSet(context.Background(), "server", "s1", OriginUser, "", "")
+	r.s.originSet(context.Background(), "server", "s1", conversationhistory.OriginUser, "", "")
 	if _, err := r.s.SendParams(context.Background(), SendParams{MachineID: "server", SessionID: "s1", Human: true,
 		Params: map[string]any{"client_msg_id": "c1", "text": "fix CI with my token"}}); err != nil {
 		t.Fatal(err)
@@ -624,20 +625,26 @@ func TestHandoffRulesOnlyForTheUsersOwnTurn(t *testing.T) {
 			{ID: "u1#1", Role: "user", Kind: proto.KindImage, ClientMsgID: "c1"},
 			{ID: "t2", Role: "user", Kind: proto.KindImage, ToolUseID: "toolu_1"}}, false},
 		{"a picture under another's id", nil, []proto.Item{app, {ID: "u2#1", Role: "user", Kind: proto.KindImage, ClientMsgID: "c-other"}}, true},
-		{"an inbox conversation", func(r *handoffRig) { r.s.originSet(context.Background(), "server", "s1", OriginInbox, "item1", "") }, nil, true},
-		{"a channel's /new", func(r *handoffRig) { r.s.originSet(context.Background(), "server", "s1", OriginChannel, "feishu", "") }, nil, true},
-		{"a scheduled task", func(r *handoffRig) { r.s.originSet(context.Background(), "server", "s1", OriginTask, "task1", "") }, nil, true},
-		{"opened by another conversation", func(r *handoffRig) { r.s.originSet(context.Background(), "server", "s1", OriginSpawned, "s0", "") }, nil, true},
-		{"opened by an extension", func(r *handoffRig) { r.s.originSet(context.Background(), "server", "s1", OriginUser, "", "helper") }, nil, true},
+		{"an inbox conversation", func(r *handoffRig) {
+			r.s.originSet(context.Background(), "server", "s1", conversationhistory.OriginInbox, "item1", "")
+		}, nil, true},
+		{"a channel's /new", func(r *handoffRig) {
+			r.s.originSet(context.Background(), "server", "s1", conversationhistory.OriginChannel, "feishu", "")
+		}, nil, true},
+		{"a scheduled task", func(r *handoffRig) {
+			r.s.originSet(context.Background(), "server", "s1", conversationhistory.OriginTask, "task1", "")
+		}, nil, true},
+		{"opened by another conversation", func(r *handoffRig) {
+			r.s.originSet(context.Background(), "server", "s1", conversationhistory.OriginSpawned, "s0", "")
+		}, nil, true},
+		{"opened by an extension", func(r *handoffRig) {
+			r.s.originSet(context.Background(), "server", "s1", conversationhistory.OriginUser, "", "helper")
+		}, nil, true},
 		{"an origin the backfill guessed", func(r *handoffRig) {
-			r.s.origins.mu.Lock()
-			r.s.origins.m["s1"].By = originByBackfill
-			r.s.origins.mu.Unlock()
+			storeOrigin(r.t, r.s, "s1", map[string]any{"machine_id": "server", "origin": conversationhistory.OriginUser, "by": "backfill"})
 		}, nil, true},
 		{"no origin", func(r *handoffRig) {
-			r.s.origins.mu.Lock()
-			delete(r.s.origins.m, "s1")
-			r.s.origins.mu.Unlock()
+			r.s.origins().Drop(r.t.Context(), "s1")
 		}, nil, true},
 		{"another conversation's message", nil, with(func(it *proto.Item) {
 			it.Source = &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "s9"}
@@ -894,7 +901,7 @@ func TestHandoffRulesNotForWhatTheOldMainConversationLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	setSettings(t, r.s, func(v *Settings) { v.Main, v.MainMachineID = "main-empty", "server" })
-	r.s.originSet(ctx, "server", "main-empty", OriginUser, "", "")
+	r.s.originSet(ctx, "server", "main-empty", conversationhistory.OriginUser, "", "")
 	out, err := r.s.SendParams(ctx, SendParams{MachineID: "server", SessionID: "main-empty", Human: true,
 		Params: map[string]any{"client_msg_id": "c-main", "text": prompt}})
 	if err != nil {

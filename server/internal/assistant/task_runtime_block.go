@@ -4,37 +4,15 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const reportedBlockRecheck = time.Hour
 
-// taskRuntimeBlock is saved with the task runtime so a restart keeps its deadline.
-type taskRuntimeBlock struct {
-	Agent    SessionRef `json:"agent"`
-	Reason   string     `json:"reason"`
-	Target   string     `json:"target,omitempty"`
-	Since    time.Time  `json:"since"`
-	Rev      int64      `json:"rev,omitempty"` // transcript revision at Since when reported by the node
-	Due      time.Time  `json:"due,omitzero"`
-	Closeout bool       `json:"closeout,omitempty"` // Since identifies the recovered native stop, not a tool report.
-	Recheck  bool       `json:"recheck,omitempty"`  // unsupported target, subject to the default timeout
-}
-
-func sameRuntimeBlock(a, b *taskRuntimeBlock) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return a.sameWait(*b) && a.Reason == b.Reason && a.Since.Equal(b.Since) && a.Rev == b.Rev && a.Due.Equal(b.Due) && a.Closeout == b.Closeout
-}
-
-func (b taskRuntimeBlock) sameWait(other taskRuntimeBlock) bool {
-	return b.Agent == other.Agent && b.Target == other.Target && b.Recheck == other.Recheck
-}
-
-func newTaskRuntimeBlock(t Todo, a SessionRef, w *assistantwire.TaskWaitState, pr, reason string, now time.Time) (*taskRuntimeBlock, bool) {
-	b := &taskRuntimeBlock{Agent: a, Reason: clip(oneLine(reason), 200), Since: now.UTC(), Due: now.Add(reportedBlockRecheck).UTC()}
+func newTaskRuntimeBlock(t Todo, a SessionRef, w *assistantwire.TaskWaitState, pr, reason string, now time.Time) (*stages.TaskRuntimeBlock, bool) {
+	b := &stages.TaskRuntimeBlock{Agent: a, Reason: clip(oneLine(reason), 200), Since: now.UTC(), Due: now.Add(reportedBlockRecheck).UTC()}
 	if w == nil {
 		return b, true
 	}
@@ -60,12 +38,12 @@ func newTaskRuntimeBlock(t Todo, a SessionRef, w *assistantwire.TaskWaitState, p
 	}
 	b.Recheck = true
 	if w.WaitingOn == assistantwire.WaitExternal {
-		b.Due = now.Add(unobservedExternalWait).UTC()
+		b.Due = now.Add(stages.UnobservedWait).UTC()
 	}
 	return b, true // A named check or lock alone is still not a subscription.
 }
 
-func (t Todo) currentRuntimeBlock() *taskRuntimeBlock {
+func (t Todo) currentRuntimeBlock() *stages.TaskRuntimeBlock {
 	b := t.runtimeBlock
 	// Structured progress waits predate blocked-report receipts. Reconstruct the
 	// same stable deadline signal for their one current Agent, including after
@@ -91,7 +69,7 @@ func (t Todo) currentRuntimeBlock() *taskRuntimeBlock {
 			source := runtimeWaitSource(t, t.WaitState)
 			b.Recheck = !ciPRURL.MatchString(source) && githubIssueURL(source) == ""
 			if t.WaitState.Until.IsZero() && b.Recheck {
-				b.Due = t.runtimeAt.Add(unobservedExternalWait)
+				b.Due = t.runtimeAt.Add(stages.UnobservedWait)
 			}
 		}
 	}
@@ -107,7 +85,7 @@ func (t Todo) currentRuntimeBlock() *taskRuntimeBlock {
 	return b
 }
 
-func (t Todo) stoppedRuntimeBlock(agents []proto.Session) *taskRuntimeBlock {
+func (t Todo) stoppedRuntimeBlock(agents []proto.Session) *stages.TaskRuntimeBlock {
 	b := t.currentRuntimeBlock()
 	if b != nil {
 		for _, c := range currentTaskAgents(agents, supersededAgents(t, agents)) {
@@ -120,16 +98,16 @@ func (t Todo) stoppedRuntimeBlock(agents []proto.Session) *taskRuntimeBlock {
 	return nil
 }
 
-func (b taskRuntimeBlock) stalledSignal(t Todo, now time.Time) superviseSignal {
+func blockStalledSignal(b stages.TaskRuntimeBlock, t Todo, now time.Time) superviseSignal {
 	return superviseSignal{Todo: t.ID, Kind: sigStalled, Report: upReportBlocked, Machine: b.Agent.MachineID,
-		Session: b.Agent.SessionID, Key: b.key(), Detail: b.Reason, Minutes: int(now.Sub(b.Since).Minutes())}
+		Session: b.Agent.SessionID, Key: blockKey(b), Detail: b.Reason, Minutes: int(now.Sub(b.Since).Minutes())}
 }
 
-func (b taskRuntimeBlock) key() string {
+func blockKey(b stages.TaskRuntimeBlock) string {
 	return b.Agent.SessionID + "@blocked:" + b.Since.UTC().Format(time.RFC3339Nano) + ":" + b.Due.UTC().Format(time.RFC3339Nano)
 }
 
-func (b taskRuntimeBlock) health(now time.Time) string {
+func blockHealth(b stages.TaskRuntimeBlock, now time.Time) string {
 	return fmt.Sprintf("blocked, waiting for %s, since %s", b.Reason, b.Since.In(now.Location()).Format("15:04"))
 }
 

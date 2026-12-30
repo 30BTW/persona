@@ -16,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/memorydream"
@@ -741,7 +742,7 @@ func TestMemoryDreamStylePrivacyVisibilitySensitivityAndOriginIsolation(t *testi
 		if err := env.s.guestSet(ctx, "server", "sess_guest", []string{"lark_send"}); err != nil {
 			t.Fatal(err)
 		}
-		env.s.originSet(ctx, "server", "sess_ext", OriginExtension, "", "thirdparty")
+		env.s.originSet(ctx, "server", "sess_ext", conversationhistory.OriginExtension, "", "thirdparty")
 
 		addWithOrigin := func(id int64, mach, sess, before, after string) {
 			env.st.add(db.SentAsUser{

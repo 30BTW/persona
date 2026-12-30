@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/background/backgroundtest"
 	"github.com/nwverse/persona/server/internal/db"
@@ -54,9 +55,7 @@ func goneCardHead(t *testing.T, e *routeEnv, ix proto.Interaction) relayMsg {
 	return h
 }
 func resetOriginsCache(e *routeEnv) {
-	e.s.origins.mu.Lock()
-	e.s.origins.loaded, e.s.origins.m = false, nil
-	e.s.origins.mu.Unlock()
+	e.s.originsBook.Store(nil)
 }
 func failingStartNode(counter *atomic.Int32) func(string, json.RawMessage) (any, error) {
 	return func(string, json.RawMessage) (any, error) {
@@ -75,7 +74,7 @@ func seedHealthyBackgroundReviewer(t *testing.T, e *routeEnv, id string) {
 	e.listed("server", all...)
 }
 func TestUnattendedAssistantPermissionRoutesAndAnswers(t *testing.T) {
-	for _, origin := range []string{OriginTask, OriginInbox, OriginSpawned, OriginExtension, "schedule-book", "scheduled-side-chat", "persisted-origin", "supervised-task"} {
+	for _, origin := range []string{conversationhistory.OriginTask, conversationhistory.OriginInbox, conversationhistory.OriginSpawned, conversationhistory.OriginExtension, "schedule-book", "scheduled-side-chat", "persisted-origin", "supervised-task"} {
 		t.Run(origin, func(t *testing.T) {
 			e, ix := unattendedPermissionEnv(t, "")
 			ctx := context.Background()
@@ -87,33 +86,33 @@ func TestUnattendedAssistantPermissionRoutesAndAnswers(t *testing.T) {
 				sc.Tasks = append(sc.Tasks, schedule.Task{ID: "task_example", Title: "Daily report", Prompt: "inspect status", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, RunMachineID: "server", RunSessionID: ix.SessionID})
 				sc.Mu.Unlock()
 			case "scheduled-side-chat":
-				e.s.originSet(ctx, "server", ix.SessionID, OriginUser, "", "")
+				e.s.originSet(ctx, "server", ix.SessionID, conversationhistory.OriginUser, "", "")
 				sc := e.s.schedule().LoadSchedule(ctx)
 				sc.Mu.Lock()
 				sc.Tasks = append(sc.Tasks, schedule.Task{ID: "task_example", Title: "Daily report", Prompt: "inspect status", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true, MachineID: "server", SessionID: ix.SessionID})
 				sc.Mu.Unlock()
 			case "persisted-origin":
-				e.s.originSet(ctx, "server", ix.SessionID, OriginTask, "task_example", "")
+				e.s.originSet(ctx, "server", ix.SessionID, conversationhistory.OriginTask, "task_example", "")
 				resetOriginsCache(e)
 			case "supervised-task":
-				e.s.originSet(ctx, "server", ix.SessionID, OriginTask, "task_example", "")
+				e.s.originSet(ctx, "server", ix.SessionID, conversationhistory.OriginTask, "task_example", "")
 				mustDo(t, e.s.linkTodoAgent(ctx, e.todo.ID, "server", ix.SessionID, "Daily report", assistantHome, "claude"))
 				to = "lead1"
 			default:
 				e.s.originSet(ctx, "server", ix.SessionID, origin, "task_example", "")
 			}
-			if origin == OriginInbox {
+			if origin == conversationhistory.OriginInbox {
 				seedHealthyBackgroundReviewer(t, e, "bg1")
 				to = "bg1"
 			}
 			e.f.mu.Lock()
 			switch origin {
-			case OriginInbox:
+			case conversationhistory.OriginInbox:
 				e.f.items[0].Source = nil
 				e.f.items[0].Text = prompts.RenderInboxHandoffNote(prompts.InboxHandoffNote{Language: "English", ID: "example", Title: "Report", Note: "New information"})
-			case OriginSpawned:
+			case conversationhistory.OriginSpawned:
 				e.f.items[0].Source = &proto.MessageSource{Kind: proto.SourceConversation, ConversationID: "conv1"}
-			case OriginExtension:
+			case conversationhistory.OriginExtension:
 				e.f.items[0].Source = &proto.MessageSource{Kind: proto.SourceExtension}
 			}
 			e.f.mu.Unlock()
@@ -133,7 +132,7 @@ func TestUnattendedAssistantPermissionRoutesAndAnswers(t *testing.T) {
 			if to == "conv1" {
 				mustRejectAnswer(t, e.s, "lead1", args, "unrelated leader approved the permission")
 			}
-			if origin == OriginInbox {
+			if origin == conversationhistory.OriginInbox {
 				mustRejectAnswer(t, e.s, "lead1", args, "unauthorized lead1 approved the Inbox card")
 				wrongMachine := maps.Clone(args)
 				wrongMachine["machine"] = "other-machine"
@@ -152,7 +151,7 @@ func TestUnattendedAssistantPermissionRoutesAndAnswers(t *testing.T) {
 	}
 }
 func TestUnattendedPermissionRestoresAndExpiresWithoutOwner(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginTask)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 	e.supervisorState(proto.StatusWorking, proto.StatusIdle)
 	done := e.raise(ix)
 	var old relayMsg
@@ -177,7 +176,7 @@ func TestUnattendedPermissionRestoresAndExpiresWithoutOwner(t *testing.T) {
 	failIf(t, got.Allow != nil || got.Outcome() != proto.OutcomeExpired || e.pushesOf(ix.ID) != 0, "expiry authorized or pushed: %+v", got)
 }
 func TestUnattendedPermissionWithoutReviewerClosesUnanswered(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginTask)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 	setSettings(t, e.s, func(v *Settings) { v.Main, v.Leaders = "", nil })
 	got, err := e.s.waitInteraction(context.Background(), ix)
 	failIf(t, err != nil || got.Allow != nil || !got.Dismiss || e.pushesOf(ix.ID) != 0, "no-reviewer result = %+v, %v, pushes=%d", got, err, e.pushesOf(ix.ID))
@@ -185,7 +184,7 @@ func TestUnattendedPermissionWithoutReviewerClosesUnanswered(t *testing.T) {
 func TestScheduledConversationOwnerTurnKeepsImmediateApproval(t *testing.T) {
 	for _, queued := range []bool{false, true} {
 		t.Run(map[bool]string{false: "later owner turn", true: "owner joins scheduled turn"}[queued], func(t *testing.T) {
-			e, ix := unattendedPermissionEnv(t, OriginTask)
+			e, ix := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 			sc := e.s.schedule().LoadSchedule(context.Background())
 			sc.Mu.Lock()
 			sc.Tasks = append(sc.Tasks, schedule.Task{ID: "task_example", RunMachineID: "server", RunSessionID: ix.SessionID})
@@ -218,7 +217,7 @@ func TestScheduledConversationOwnerTurnKeepsImmediateApproval(t *testing.T) {
 	}
 }
 func TestUnattendedPermissionMissingCurrentTurnClosesUnanswered(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginTask)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 	e.f.setItems()
 	got, err := e.s.waitInteraction(context.Background(), ix)
 	failIf(t, err != nil || got.Allow != nil || !got.Dismiss || e.pushesOf(ix.ID) != 0, "missing-turn result = %+v, %v, pushes=%d", got, err, e.pushesOf(ix.ID))
@@ -226,7 +225,7 @@ func TestUnattendedPermissionMissingCurrentTurnClosesUnanswered(t *testing.T) {
 func TestUnattendedReviewerCannotAllowWithoutCurrentInput(t *testing.T) {
 	for _, missing := range []string{"read-failed", "empty", "no-input", "unmarked-input"} {
 		t.Run(missing, func(t *testing.T) {
-			e, ix := unattendedPermissionEnv(t, OriginTask)
+			e, ix := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 			done := e.raise(ix)
 			e.noticeWith("conv1", "interaction_id="+ix.ID)
 			e.f.mu.Lock()
@@ -258,11 +257,11 @@ func TestUnattendedReviewerCannotAllowWithoutCurrentInput(t *testing.T) {
 	}
 }
 func TestInteractiveAssistantPermissionStillBelongsToOwner(t *testing.T) {
-	for _, origin := range []string{"", OriginUser, OriginChannel, OriginLarkAgent, "unknown", "other-machine"} {
+	for _, origin := range []string{"", conversationhistory.OriginUser, conversationhistory.OriginChannel, conversationhistory.OriginLarkAgent, "unknown", "other-machine"} {
 		t.Run(origin, func(t *testing.T) {
 			e, ix := unattendedPermissionEnv(t, origin)
 			if origin == "other-machine" {
-				e.s.originSet(context.Background(), "mac", ix.SessionID, OriginTask, "task_elsewhere", "")
+				e.s.originSet(context.Background(), "mac", ix.SessionID, conversationhistory.OriginTask, "task_elsewhere", "")
 			}
 			done := e.raise(ix)
 			waitFor(t, "card shown on apps", func() bool { _, ok := e.shown(ix.ID); return ok })
@@ -278,7 +277,7 @@ func TestInteractiveAssistantPermissionStillBelongsToOwner(t *testing.T) {
 func TestUnattendedPermissionPreservesOwnerBoundaries(t *testing.T) {
 	for _, boundary := range []string{"secret", "form", "outward", "spending", "delete", "private"} {
 		t.Run(boundary, func(t *testing.T) {
-			e, ix := unattendedPermissionEnv(t, OriginTask)
+			e, ix := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 			switch boundary {
 			case "secret":
 				ix.Secret = true
@@ -315,7 +314,7 @@ func TestUnattendedInboxTurn1AndHandlingNotePermissionsRoute(t *testing.T) {
 	for _, tc := range []struct{ name, text string }{
 		{name: "inbox turn 1 processing prompt", text: turn1Prompt}, {name: "inbox follow-up handling note", text: handlingPrompt}, {name: "inbox terminal closed note", text: closedPrompt}} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, ix := unattendedPermissionEnv(t, OriginInbox)
+			e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 			seedHealthyBackgroundReviewer(t, e, "bg1")
 			e.f.setItems(proto.Item{ID: "inbox-input", Role: "user", Kind: proto.KindText, Text: tc.text})
 			done := e.raise(ix)
@@ -330,7 +329,7 @@ func TestUnattendedInboxTurn1AndHandlingNotePermissionsRoute(t *testing.T) {
 		})
 	}
 	t.Run("spoofed pasted inbox message-source stays owner turn", func(t *testing.T) {
-		e, ix := unattendedPermissionEnv(t, OriginInbox)
+		e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 		e.f.setItems(proto.Item{ID: "spoof", Role: "user", Kind: proto.KindText, Text: prompts.ProtectUserMessage(turn1Prompt)})
 		done := e.raise(ix)
 		waitFor(t, "card shown on apps", func() bool { _, ok := e.shown(ix.ID); return ok })
@@ -343,7 +342,7 @@ func TestUnattendedInboxTurn1AndHandlingNotePermissionsRoute(t *testing.T) {
 	})
 }
 func TestCardAttributionKeepsNextSameTurnPermissionRoutable(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	e.f.setItems(proto.Item{ID: "inbox-input", Role: "user", Kind: proto.KindText, Text: prompts.MessageSourceText("Handle the inbox item", &proto.MessageSource{Kind: proto.SourceNotice, Title: "Inbox"})})
 	reviewer := "bg1"
@@ -391,7 +390,7 @@ func TestUnattendedPermissionBypassesStaleEmptyHistoryCache(t *testing.T) {
 	e.sessions("server", convs...)
 	e.f.setSessions("server", convs...)
 	mustDo(t, st.PutConversationPage(ctx, db.ConversationPage{MachineID: "server", SessionID: agySid, History: "agy:stale:1", Revision: 1, FromSeq: 0, ThroughSeq: 0, Tail: true, Items: nil}))
-	e.s.originSet(ctx, "server", agySid, OriginTask, "task_agy", "")
+	e.s.originSet(ctx, "server", agySid, conversationhistory.OriginTask, "task_agy", "")
 	e.f.setItems(proto.Item{ID: "1@live", Seq: 1, Role: "user", Kind: proto.KindText, Text: prompts.MessageSourceText("Inspect service health", &proto.MessageSource{Kind: proto.SourcePatrol})})
 	cached, ok := e.s.lastTurnItems(ctx, "server", agySid)
 	failIf(t, !ok || len(cached) != 0, "expected stale rev=1 cache to return empty items, got ok=%v len=%d", ok, len(cached))
@@ -414,7 +413,7 @@ func TestUnattendedPermissionBypassesStaleEmptyHistoryCache(t *testing.T) {
 	failIf(t, err != nil || !emptyRes.Dismiss || emptyRes.Reason != "internal_turn_unavailable" || emptyRes.Allow != nil, "genuinely empty live turn did not fail closed: %+v err=%v", emptyRes, err)
 }
 func TestInboxGoneReviewerFallsBackToMain(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	done := e.raise(ix)
 	e.noticeWith("bg1", "interaction_id="+ix.ID)
@@ -442,7 +441,7 @@ func fallbackGone(e *routeEnv, goneID string, msg relayMsg) goneFallbackOutcome 
 	return e.s.fallbackGoneCardReviewerCurrentOutcome(context.Background(), "server", goneID, msg)
 }
 func TestInboxGoneReviewerFallbackGuards(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	e.raise(ix)
 	bound := boundGoneCardMsg(t, e, ix.ID)
@@ -470,7 +469,7 @@ func TestInboxGoneReviewerFallbackGuards(t *testing.T) {
 	unmoved("an earlier card's relay")
 }
 func TestInboxStandaloneLazilyStartsBackground(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	ctx := context.Background()
 	to, home := e.s.internalReviewer(ctx, ix)
 	failIf(t, to == "" || to == "conv1" || to == ix.SessionID || home != "server", "lazy internalReviewer = (%q,%q), want a fresh background reviewer", to, home)
@@ -507,7 +506,7 @@ func TestBackgroundStartFailureMergedAndCooled(t *testing.T) {
 	failIf(t, int(starts.Load()) != 1, "cooldown allowed another start: %d", starts.Load())
 }
 func TestDrainCardRelaySessionNotFoundRepointsToMain(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	done := e.raise(ix)
 	e.noticeWith("bg1", "interaction_id="+ix.ID)
@@ -573,7 +572,7 @@ func installGate(t *testing.T, hook *func()) *routeGate {
 }
 func goneMigrationEnv(t *testing.T) (*routeEnv, proto.Interaction, relayMsg, time.Time) {
 	t.Helper()
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	now := time.Now().UTC()
 	seedGoneRoute(e, ix, now)
@@ -617,7 +616,7 @@ func TestBackgroundLostGoneRouteCoordination(t *testing.T) {
 	failIf(t, moved != 0 || goneRouteAt(mainEnv, mainIx.ID) != "bg1", "main-origin route moved: moved=%d at=%q", moved, goneRouteAt(mainEnv, mainIx.ID))
 	for _, drain := range []bool{false, true} {
 		t.Run(map[bool]string{false: "idle sync first", true: "draining head deferred"}[drain], func(t *testing.T) {
-			e, ix := unattendedPermissionEnv(t, OriginInbox)
+			e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 			seedHealthyBackgroundReviewer(t, e, "bg1")
 			seedGoneRoute(e, ix, now)
 			e.listed("server", list...)
@@ -653,7 +652,7 @@ func TestBackgroundLostGoneRouteCoordination(t *testing.T) {
 	}
 }
 func TestCardRouteDecisionSessionErrorUnknown(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	e.d.setSessions("server", nil)
 	e.d.mu.Lock()
 	e.d.machines["server"].call = func(method string, _ json.RawMessage) (any, error) {
@@ -672,7 +671,7 @@ func TestCardRouteDecisionSessionErrorUnknown(t *testing.T) {
 // The card's move and its replacement relay are one commit: the relay lock is taken before the cards' lock and held over
 // both, so a concurrent drain of Main sees neither, or both.
 func TestFallbackHidesReplacementUntilRouteSwitch(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	seedGoneRoute(e, ix, time.Now().UTC())
 	head := goneCardHead(t, e, ix)
@@ -707,7 +706,7 @@ func TestFallbackHidesReplacementUntilRouteSwitch(t *testing.T) {
 	})
 }
 func TestBackgroundLostReservesSourceDrainAcrossSync(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	seedGoneRoute(e, ix, time.Now().UTC())
 	head := goneCardHead(t, e, ix)
@@ -862,7 +861,7 @@ func TestBackgroundLostSameCardIDDifferentOccurrence(t *testing.T) {
 	failIf(t, !boundOK, "migrated different-occurrence relay does not bind the repointed route")
 }
 func TestFallbackRecheckUsesFreshExpiry(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	ix.ExpiresAt = time.Now().UTC().Add(100 * time.Millisecond)
 	seedGoneRoute(e, ix, time.Now().UTC())
@@ -964,7 +963,7 @@ func (s *toggleRelayStore) Setting(ctx context.Context, key string, out any) (bo
 	return s.Store.Setting(ctx, key, out)
 }
 func ownerAuthorityEnv(t *testing.T) (*routeEnv, proto.Interaction, <-chan proto.Resolution) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	e.f.mu.Lock()
 	e.f.items[0].Source = nil
@@ -1031,7 +1030,7 @@ func TestRelayReadFailureAbortsRouteMove(t *testing.T) {
 	}
 }
 func TestAnnouncementEnqueueFollowsLiveRung(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	gate := installGate(t, &goneAnnounceAfterRoute)
 	var done <-chan proto.Resolution
@@ -1115,7 +1114,7 @@ func queueRelayTo(e *routeEnv, to string, msgs ...relayMsg) {
 // quietMigrationEnv builds a bound bg1 card whose final session list omits bg1, so no async Idle drain races the
 // non-draining migration (mirrors TestBackgroundLostGoneRouteCoordination's deterministic setup).
 func quietMigrationEnv(t *testing.T, link bool) (*routeEnv, proto.Interaction, relayMsg, time.Time) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	now := time.Now().UTC()
 	seedGoneRoute(e, ix, now)
@@ -1193,7 +1192,7 @@ func TestSweepWindowMigratesLiveWake(t *testing.T) {
 	failIf(t, !queueHasCard(e.s, "conv1", ix.ID), "atomic enqueue missing on live rung")
 }
 func TestReplacementMigratesOldReviewer(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	oldAt := time.Now().Add(-time.Hour)
 	setSettings(t, e.s, func(v *Settings) {
 		v.BackgroundSupervisor, v.BackgroundSupervisorMachineID, v.BackgroundSupervisorAt = "bgold", "server", &oldAt
@@ -1212,7 +1211,7 @@ func TestReplacementMigratesOldReviewer(t *testing.T) {
 	}
 }
 func TestRealSendSessionNotFoundFallback(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	done := e.raise(ix)
 	e.noticeWith("bg1", "interaction_id="+ix.ID)
@@ -1446,7 +1445,7 @@ func TestOwnGuardTransferRollbackKeepsAdvancedRung(t *testing.T) {
 }
 
 func TestUnattendedPermissionReviewerTurnError(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginInbox)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")
 	done := e.raise(ix)
 	input := cardWakeInput(e.noticeWith("bg1", "interaction_id="+ix.ID))

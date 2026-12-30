@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -604,20 +605,12 @@ func (s *Service) directionSessionRecords(ctx context.Context) (map[string]direc
 	return directionRecordsOf(b.m), nil
 }
 
-func (s *Service) directionOriginRecords(ctx context.Context) (map[string]convOrigin, error) {
-	b := &s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.originsLocked(ctx) {
+func (s *Service) directionOrigins(ctx context.Context) (map[string]origins.Origin, error) {
+	all, read := s.origins().All(ctx)
+	if !read {
 		return nil, errors.New("conversation origins could not be read")
 	}
-	out := make(map[string]convOrigin, len(b.m))
-	for id, origin := range b.m {
-		if origin != nil {
-			out[id] = *origin
-		}
-	}
-	return out, nil
+	return all, nil
 }
 
 // directionEntry is one of the book's entries and the key it is kept under.

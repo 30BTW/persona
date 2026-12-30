@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -37,7 +38,7 @@ func TestZeroCriteriaGoalProductObservationsSurviveRestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			if kind == "pr" {
-				s.observeCriterionPR(t.Context(), task.ID, TodoPRStatus{URL: artifact.URL, State: "merged", HeadOID: "current", CheckedAt: time.Now().UTC()})
+				s.observeCriterionPR(t.Context(), task.ID, stages.TodoPRStatus{URL: artifact.URL, State: "merged", HeadOID: "current", CheckedAt: time.Now().UTC()})
 			} else {
 				s.observeCriterionBuild(t.Context(), "build-2", time.Now().UTC())
 			}

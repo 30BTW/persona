@@ -12,7 +12,7 @@ import (
 
 func TestChannelUnboundWhileMessageIsBeingForwarded(t *testing.T) {
 	s, f, _, _ := newTextAskService(t)
-	t.Cleanup(func() { _ = s.forgetChannelTurns("examplechat") })
+	t.Cleanup(func() { _ = s.channels().Unbound("examplechat") })
 	ctx := context.Background()
 	forwarded := false
 	// The message reaches its conversation, but signing out finishes before the node acknowledges it.
@@ -26,11 +26,11 @@ func TestChannelUnboundWhileMessageIsBeingForwarded(t *testing.T) {
 	if !forwarded {
 		t.Fatal("the test did not reach message forwarding")
 	}
-	if w := s.channelWaiting("examplechat"); w.Answers != 0 {
+	if w := s.channels().Waiting("examplechat"); w.Answers != 0 {
 		t.Fatalf("an in-flight message restored the old binding's turn: %+v", w)
 	}
 	reloaded := newServiceOn(t, f, s.store())
-	if w := reloaded.channelWaiting("examplechat"); w.Answers != 0 {
+	if w := reloaded.channels().Waiting("examplechat"); w.Answers != 0 {
 		t.Fatalf("old turn restored after restart: %+v", w)
 	}
 
@@ -39,7 +39,7 @@ func TestChannelUnboundWhileMessageIsBeingForwarded(t *testing.T) {
 	if err := s.channelForward(ctx, "examplechat", channel.Message{ID: "new-message", Text: "Explain another change"}); err != nil {
 		t.Fatal(err)
 	}
-	if runs := s.channelRuns("examplechat"); len(runs) != 1 || runs[0].ID != "examplechat_new-message" {
+	if runs := s.channels().Runs("examplechat"); len(runs) != 1 || runs[0].ID != "examplechat_new-message" {
 		t.Fatalf("new binding's turn = %+v", runs)
 	}
 }

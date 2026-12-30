@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -132,13 +133,12 @@ func TestSourceReportMainAnswerWaitsForItsBackgroundWork(t *testing.T) {
 			t.Fatalf("planned an interim reply: %q", src.ReportText)
 		}
 
-		run, _ := e.s.channelRunByID("fb_" + todo.Source.Handoff)
-		if run == nil {
-			t.Fatal("missing handoff run")
-		}
-		e.s.chans.mu.Lock()
-		run.Hold(5, at)
-		e.s.chans.mu.Unlock()
+		run := "fb_" + todo.Source.Handoff
+		waitFor(t, "the handoff's run followed", func() bool { _, ok := e.s.channels().Turn(run); return ok })
+		turn, _ := e.s.channels().Turn(run)
+		release, _ := turn.HoldProgress()
+		turn.Answered(&channel.Result{Held: true, Last: 5}, at)
+		release()
 		items = append(items,
 			proto.Item{Seq: 6, Kind: proto.KindNotice, Wake: true, Task: &proto.TaskNote{TaskID: "unrelated", Status: "completed"}},
 			proto.Item{Seq: 7, Role: "assistant", Kind: proto.KindText, Text: "A different background task finished."},
@@ -171,15 +171,15 @@ func TestSourceReportImmediateAnswerWaitsForLateHandoff(t *testing.T) {
 		e.fullReply, e.reportDelay = true, &minutes
 		e.ask(ownerAsk("om_late_handoff", "/ai Check the release"))
 		todo := onlyTodo(e.s)
-		run, _ := e.s.channelRunByID("fb_" + todo.Source.Handoff)
-		if run == nil {
+		run, ok := e.s.channels().Run("fb_" + todo.Source.Handoff)
+		if !ok {
 			t.Fatal("missing handoff run")
 		}
 		// The transcript can lag while the run is absent, for example after it folds
 		// into another channel run. The todo still has its original client message ID.
-		e.s.chans.mu.Lock()
-		e.s.chans.st.Runs = slices.DeleteFunc(e.s.chans.st.Runs, func(candidate *channel.Run) bool { return candidate == run })
-		e.s.chans.mu.Unlock()
+		if err := e.s.channels().StopRuns(channelpace.NewBinding(run.Channel, "", 0, 0, 0), run.SessionID); err != nil {
+			t.Fatal(err)
+		}
 		e.f.setItems(
 			proto.Item{Role: "user", Kind: proto.KindText, Text: "Earlier request"},
 			proto.Item{Role: "assistant", Kind: proto.KindText, Text: "Earlier answer"},
@@ -357,13 +357,13 @@ func TestSourceReportWaitsForTheContinuationTurn(t *testing.T) {
 	e.fullReply, e.reportDelay = true, &minutes
 	e.ask(ownerAsk("om_continuation", "/ai Check the release"))
 	todo := onlyTodo(e.s)
-	run, _ := e.s.channelRunByID("fb_" + todo.Source.Handoff)
-	if run == nil {
+	run, ok := e.s.channels().Run("fb_" + todo.Source.Handoff)
+	if !ok {
 		t.Fatal("missing handoff run")
 	}
-	e.s.chans.mu.Lock()
-	e.s.chans.st.Runs = slices.DeleteFunc(e.s.chans.st.Runs, func(candidate *channel.Run) bool { return candidate == run })
-	e.s.chans.mu.Unlock()
+	if err := e.s.channels().StopRuns(channelpace.NewBinding(run.Channel, "", 0, 0, 0), run.SessionID); err != nil {
+		t.Fatal(err)
+	}
 	items := backgroundHandoff(todo.Source.Handoff)
 	e.f.setItems(items...)
 	e.closeDone(todo.ID)

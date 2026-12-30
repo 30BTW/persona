@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -21,7 +22,7 @@ func TestIntegrationsGAColdSettingsGuardsAndReplay(t *testing.T) {
 	_, f, _ := threadsChannelService(t, true)
 	st := &memStore{}
 	st.SetRaw(settingsKey, []byte(`{"main":"m1","machine_id":"server","integrations_v2":false}`))
-	st.SetRaw(channelsKey, []byte(`{"examplechat":{"thread_mode":"per_group_and_topic"}}`))
+	st.SetRaw(channelbook.Key, []byte(`{"examplechat":{"thread_mode":"per_group_and_topic"}}`))
 	st.FailKey(settingsKey, errors.New("temporarily unavailable"))
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
 	t.Cleanup(s.stopReceiptRechecks)
@@ -39,7 +40,7 @@ func TestIntegrationsGAColdSettingsGuardsAndReplay(t *testing.T) {
 	if exists, err := st.HasChannelAdmission(t.Context(), "examplechat", "retry"); err != nil || exists {
 		t.Fatalf("cold admission persisted a receipt: %t, %v", exists, err)
 	}
-	if _, found := st.Raw(channelsStateKey); found {
+	if _, found := st.Raw(channelbook.StateKey); found {
 		t.Fatal("unreadable settings consumed the message ID")
 	}
 	for _, req := range []struct{ method, path, body string }{
@@ -93,19 +94,20 @@ func TestQueuedChannelDeliveryKeepsRouteAndTTLWhenProfileIsCold(t *testing.T) {
 		t.Fatal("could not seed a settled binding")
 	}
 	msg := channel.Message{ID: "in-flight", Text: "Continue the topic.", Thread: "opaque-topic"}
-	accepted, err := s.admitChannelMessage(t.Context(), "examplechat", msg, "")
+	accepted, err := s.channels().Admit(t.Context(), "examplechat", msg, "")
 	if err != nil || accepted == nil {
 		t.Fatalf("admission: %v", err)
 	}
+	seq := lastAdmission(t.Context(), st)
 	channelUpdateDetail(t, channelAPIRequest(t, s, http.MethodPut, path, "full", `{"thread_mode":"channel_default","thread_idle_hours":1}`))
 	st.FailKey(settingsKey, errors.New("temporarily unavailable"))
 	restarted := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
 	t.Cleanup(restarted.stopReceiptRechecks)
 	now := time.Now().Add(90 * time.Minute)
 	restarted.setChannelTestClock(func() time.Time { return now })
-	restarted.recoverChannelAdmissions(t.Context())
+	restarted.channels().Recover(t.Context())
 	waitAdmissionDrained(t, restarted)
-	row := channelReceipt(t, st, accepted.seq)
+	row := channelReceipt(t, st, seq)
 	if got := lastSendOnceSession(f); got != "bound-topic" || row.State != assistantwire.ChannelDelivered || row.IdleTTL != 2*time.Hour {
 		t.Fatalf("queued receipt %q went to %q with TTL %v", row.State, got, row.IdleTTL)
 	}
@@ -175,9 +177,9 @@ func TestChannelRoutingDefaultsAcrossManagers(t *testing.T) {
 			t.Fatalf("%s: target override %+v, want %q", s.id, d.TargetOverride, override)
 		}
 		msg := channel.Message{Thread: "legacy", ChatID: "chat", TopicID: "topic"}
-		binding, _, err := s.threadBindingForTest(context.Background(), "examplechat", msg)
-		if err != nil || binding.isThread() != (key != "") || binding.topic != s.storedThreadBindingForTest("examplechat", key).topic {
-			t.Fatalf("%s: route %q, want identity for %q, err=%v", s.id, binding.topic, key, err)
+		binding, err := s.threadBindingForTest(context.Background(), "examplechat", msg)
+		if err != nil || binding.IsThread() != (key != "") || binding.Topic() != s.storedThreadBindingForTest("examplechat", key).Topic() {
+			t.Fatalf("%s: route %q, want identity for %q, err=%v", s.id, binding.Topic(), key, err)
 		}
 	}
 	topic := channelroute.TopicKey("chat", "topic")

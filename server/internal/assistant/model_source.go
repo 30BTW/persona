@@ -39,15 +39,11 @@ func (s *Service) conversationModelSource(ctx context.Context, machine, id strin
 		source.Role = "background"
 		return source
 	}
-	s.origins.mu.Lock()
 	var origin, ref string
-	originsKnown := s.originsLocked(ctx)
-	if originsKnown {
-		if o := s.origins.m[id]; o != nil && (o.MachineID == "" || o.MachineID == machine) {
-			origin, ref = o.Origin, o.Ref
-		}
+	o, originsKnown := s.origins().Of(ctx, id)
+	if o.Names(machine) {
+		origin, ref = o.Kind(), o.Ref()
 	}
-	s.origins.mu.Unlock()
 	c, ok := s.session(ctx, machine, id)
 	return models.ClassifyConversationSource(id, originsKnown, origin, ref, func(r string) string {
 		if task, ok := s.schedule().ScheduledTask(ctx, r); ok {

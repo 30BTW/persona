@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -131,7 +132,7 @@ func TestZeroCriteriaGoalKeepsObservedReferenceProducts(t *testing.T) {
 	const reference = "https://github.com/example/demo/pull/99"
 	at := time.Now().UTC()
 	artifact := assistantwire.CriterionArtifact{Kind: assistantwire.CriterionArtifactKindPr, URL: reference, HeadOid: "checked"}
-	task := Todo{PRURL: "https://github.com/example/demo/pull/12", OtherPRs: []TodoPRStatus{{URL: reference, State: "merged", HeadOID: "current", CheckedAt: at}}, Supervision: &Supervision{Reviews: []TaskReview{{At: at, Checks: []ReviewCheck{{Criterion: goal, Met: true, Artifacts: []assistantwire.CriterionArtifact{artifact}}}}}}}
+	task := Todo{PRURL: "https://github.com/example/demo/pull/12", OtherPRs: []stages.TodoPRStatus{{URL: reference, State: "merged", HeadOID: "current", CheckedAt: at}}, Supervision: &Supervision{Reviews: []TaskReview{{At: at, Checks: []ReviewCheck{{Criterion: goal, Met: true, Artifacts: []assistantwire.CriterionArtifact{artifact}}}}}}}
 	brief := briefs.TaskBrief{BriefRecord: briefs.BriefRecord{Goal: goal}, Criteria: []string{}}
 	got := withoutRequestEcho(task, brief)
 	if got.GoalReview == nil || got.GoalReview.Artifacts[0].ObservedState != "merged" || got.GoalReview.Artifacts[0].HeadOid != "checked" {

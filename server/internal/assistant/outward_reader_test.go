@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/kb"
 )
 
@@ -30,12 +31,12 @@ func TestOutwardConversationsReadNoPrivateProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	s.originSet(ctx, "mac", "twin", OriginInbox, "item-1", "")
-	s.originSet(ctx, "mac", "lark", OriginLarkAgent, "lark", "lark")
-	s.originSet(ctx, "mac", "ext", OriginExtension, "", "sample-ext")
-	s.originSet(ctx, "mac", "opened", OriginUser, "", "sample-ext") // opened by an extension's token
-	s.originSet(ctx, "mac", "chan", OriginChannel, "feishu", "")
-	s.originSet(ctx, "mac", "mine", OriginUser, "", "")
+	s.originSet(ctx, "mac", "twin", conversationhistory.OriginInbox, "item-1", "")
+	s.originSet(ctx, "mac", "lark", conversationhistory.OriginLarkAgent, "lark", "lark")
+	s.originSet(ctx, "mac", "ext", conversationhistory.OriginExtension, "", "sample-ext")
+	s.originSet(ctx, "mac", "opened", conversationhistory.OriginUser, "", "sample-ext") // opened by an extension's token
+	s.originSet(ctx, "mac", "chan", conversationhistory.OriginChannel, "feishu", "")
+	s.originSet(ctx, "mac", "mine", conversationhistory.OriginUser, "", "")
 
 	private := []string{"too slow to answer", "may be leaving soon", "asked about other teams", "[用户原话]", "[推断·仅供参考]"}
 	shared := []string{"[事实] leads the sample project", "send the sample notes"}
@@ -88,9 +89,7 @@ func TestOutwardConversationsReadNoPrivateProfile(t *testing.T) {
 	}
 
 	// Where conversations come from cannot be read: none can be told from a side chat, so each is refused (#25702).
-	s.origins.mu.Lock()
-	s.origins.loaded = false
-	s.origins.mu.Unlock()
+	s.originsBook.Store(nil)
 	st.FailSettings(errors.New("down"))
 	if _, err := runTool(s, "mine", "kb_get", map[string]any{"kind": "people", "id": "p1"}); err == nil || strings.Contains(err.Error(), "too slow") {
 		t.Errorf("origins unreadable: %v", err)

@@ -35,7 +35,7 @@ func (s *Service) readonlyWriteApproval(ctx context.Context, id string) (time.Ti
 		s.logf("task %s: read-only writable-scope approval: %v", id, err)
 		return time.Time{}, false
 	}
-	readonlyAt := s.todoStages(ctx)[id].ReadonlyAt
+	readonlyAt := s.taskStage(ctx, id).ReadonlyAt
 	if readonlyAt.IsZero() {
 		if plans, err := s.planAssignmentCandidates(ctx, id); err == nil {
 			for _, plan := range plans {

@@ -69,9 +69,7 @@ func TestWorkerCodeModeOrigin(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			check := WorkerCodeModeCheck(t.Context(), "node", tc.session,
 				func(context.Context, string) (string, bool) { return tc.restriction, tc.guest },
-				func(context.Context, string, string) (string, string, string, string, bool, error) {
-					return tc.origin, "", "", "", tc.origin != "", tc.err
-				},
+				func(context.Context, string) (string, error) { return tc.origin, tc.err },
 				func(context.Context, string, string) (proto.Session, bool) {
 					return proto.Session{Origin: tc.listed}, true
 				})

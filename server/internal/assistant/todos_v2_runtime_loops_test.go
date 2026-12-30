@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -140,7 +141,7 @@ func TestTodosV2RuntimeLoopsPRStatusEventAndBlockedByPREndToEnd(t *testing.T) {
 	s.setTaskStageOn(ctx, upstream.ID, "review", "", "", false, prURL1)
 
 	now := time.Now().UTC()
-	if err := s.applyPRStatus(ctx, todoNow(s, upstream.ID), TodoPRStatus{
+	if err := s.applyPRStatus(ctx, todoNow(s, upstream.ID), stages.TodoPRStatus{
 		URL: prURL1, State: "merged", CheckedAt: now,
 	}); err != nil {
 		t.Fatalf("applyPRStatus: %v", err)
@@ -299,7 +300,7 @@ func TestTodosV2RuntimeLoopsReconcileWithSavedOptOut(t *testing.T) {
 	s.superviseWatch(ctx, time.Now())
 
 	s.setTaskStageOn(ctx, task.ID, "review", "", "", false, prURL)
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{
+	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{
 		URL: prURL, State: "merged", CheckedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatalf("applyPRStatus: %v", err)

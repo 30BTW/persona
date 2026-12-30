@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/spacestore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -188,27 +189,20 @@ func (s *Service) spaceStateRefusal(ctx context.Context, machine, self string) s
 		return ""
 	}
 	refused := spaceStateTool + " is only for the space's own conversations: this one talks with other people or was opened by an extension for its own use"
-	b := &s.origins
-	b.mu.Lock()
-	if !s.originsLocked(ctx) {
-		b.mu.Unlock()
-		return refused
-	}
-	o := b.m[self]
-	b.mu.Unlock()
-	if o == nil || o.Origin != OriginExtension || o.Ext == "" || !s.sameMachine(machine, o.MachineID) {
+	o, _ := s.origins().Of(ctx, self)
+	if !o.Is(conversationhistory.OriginExtension) || o.Extension() == "" || !s.sameMachine(machine, o.Machine()) {
 		return refused
 	}
 	space, _ := s.selfSpace(ctx, self)
 	if s.ext == nil { // the pure-core/test composition has no live installation registry
 		e, ok := s.spaceTrack(ctx, space)
 		k, found := s.trackKinds(ctx).Find(e.Kind)
-		if !ok || !found || !k.OwnedBy(o.Ext) {
+		if !ok || !found || !k.OwnedBy(o.Extension()) {
 			return refused
 		}
 		return ""
 	}
-	if !s.verifySpaceExtension(ctx, space, o.Ext) {
+	if !s.verifySpaceExtension(ctx, space, o.Extension()) {
 		return refused
 	}
 	return ""

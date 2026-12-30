@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -97,10 +98,7 @@ func TestDispatchReuseAllowsSeparateWorkAndKeepsReason(t *testing.T) {
 func TestDispatchReuseDistinctFromDoesNotBypassReadonlyGate(t *testing.T) {
 	s, _, _ := briefService(t, "")
 	old := mustCreateTodo(t, t.Context(), s, "Read-only investigation", "")
-	s.reports.mu.Lock()
-	s.reports.loaded = true
-	s.reports.stages = map[string]todoStage{old.ID: {Readonly: true}}
-	s.reports.mu.Unlock()
+	setStage(s, old.ID, stages.TodoStage{Readonly: true})
 
 	cur, ok := s.todoNow(old.ID)
 	if !ok {

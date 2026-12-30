@@ -1,7 +1,6 @@
 package channelpace
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"time"
@@ -133,22 +132,6 @@ func LostRuns(runs []*channel.Run, liveExists func(id string) bool) []*channel.R
 	return lost
 }
 
-// DispatchLost starts a watcher for every lost run whose channel sink is ready.
-// ready is the root's sink readiness check and watch launches the root watch
-// goroutine; both stay in the assistant package with the same per-run timing.
-func DispatchLost(lost []*channel.Run, ready func(context.Context, string) bool, watch func(*channel.Run)) {
-	if len(lost) == 0 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), SlotCallTimeout)
-	defer cancel()
-	for _, r := range lost {
-		if ready(ctx, r.Channel) {
-			watch(r)
-		}
-	}
-}
-
 // ForgetPlan builds the state after channel id is unbound: its runs and asks
 // are removed (on clones, so the stored slices are untouched until committed)
 // and its contribution is dropped from the anchor map. anchorRemoved reports
@@ -161,16 +144,6 @@ func ForgetPlan(runs []*channel.Run, asks []*channel.Ask, anchors channelroute.A
 	nextAsks = slices.DeleteFunc(slices.Clone(asks), func(a *channel.Ask) bool { return a.Channel == id })
 	nextAnchors = anchors.Without(id)
 	return nextRuns, nextAsks, nextAnchors, len(nextAnchors) < len(anchors)
-}
-
-// FoldFollow decides whether a folded run's progress message should be told it
-// folded. progress reports whether the sink shows progress; hadLive reports
-// whether a watcher owned the run; stopped is chanLive.stop's result (true when
-// there was no live entry, which counts as ended). The stop itself and the
-// sink call remain root side effects.
-func FoldFollow(progress, hadLive, stopped bool) bool {
-	ended := !hadLive || stopped
-	return progress && ended
 }
 
 // StopNotice renders the /stop outcome for the Feishu command note or the

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -119,7 +120,7 @@ func TestInboxPolicyNeverBeforeQueueAdmission(t *testing.T) {
 					Handling: &InboxHandling{State: record.HandlingLooking}}
 				h.Service.inbox.look().Items()[busy.ID] = busy
 			case "adoption":
-				h.Service.originSet(context.Background(), "server", "found-session", OriginInbox, it.ID, "")
+				h.Service.originSet(context.Background(), "server", "found-session", conversationhistory.OriginInbox, it.ID, "")
 				h.f.setSessions("server", proto.Session{SessionID: "found-session", Status: proto.StatusIdle})
 			case "legacy":
 				it.Handling = nil

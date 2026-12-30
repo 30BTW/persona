@@ -9,12 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestCriterionArtifactsCaptureObservedHead(t *testing.T) {
-	task := Todo{PRStatus: &TodoPRStatus{URL: "https://github.com/example/demo/pull/12", HeadOID: "observed-head"}}
+	task := Todo{PRStatus: &stages.TodoPRStatus{URL: "https://github.com/example/demo/pull/12", HeadOID: "observed-head"}}
 	input := []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindPr, URL: task.PRStatus.URL}}
 	got, err := cleanCriterionArtifacts(task, "", input)
 	if err != nil || got[0].HeadOid != "observed-head" {

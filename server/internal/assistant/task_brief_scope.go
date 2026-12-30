@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/settings/standing"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -19,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/permconfirm"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -351,9 +353,9 @@ func (s *Service) applyScope(ctx context.Context, t Todo, c scopeChange) (briefs
 				continue
 			}
 			if ev.WorkMode != "" {
-				s.restage(ctx, id, nil)
+				s.restage(ctx, id, stages.Mark{})
 			}
-			if ev.CompletionMode != "" && o.Delivery != nil && o.Delivery.State == deliveryMerged {
+			if ev.CompletionMode != "" && o.Delivery != nil && o.Delivery.State == stages.DeliveryMerged {
 				s.reconcileTaskDeployment(ctx, id)
 			}
 			// A task with no ledger gets none here: a ledger moves its notices into supervision messages (#4101).
@@ -1089,7 +1091,7 @@ func (s *Service) briefOrigin(ctx context.Context, machine, conversation string)
 		s.logf("brief: read %s on %s: %v", short(conversation), machine, err)
 		return rec
 	}
-	it, source, words, ok := turnread.SelectBriefInputWithOrigin(res, stripContext)
+	it, source, words, ok := turnread.SelectBriefInputWithOrigin(res, channelpace.ClipContext)
 	if !ok {
 		return rec
 	}

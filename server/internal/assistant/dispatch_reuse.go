@@ -164,7 +164,7 @@ func (s *Service) isInternalClosedReadonlyTodo(ctx context.Context, todo Todo) b
 
 func (s *Service) checkMatchedDispatchReuseAt(ctx context.Context, caller string, taskIndex int, task PlanTask, todo Todo, similar bool, certainty assistantwire.PlanOverlapCertainty, hardIdentity, strictReadonly, fromPlan bool) error {
 	reasons := distinctReasonMap(task)
-	readonlyMismatch := s.todoStages(ctx)[todo.ID].Readonly && !task.Readonly
+	readonlyMismatch := s.taskStage(ctx, todo.ID).Readonly && !task.Readonly
 	parked := todo.Supervision != nil && todo.Supervision.state(todo) == reviewParked
 	// At execution/Start time the read-only scope gate is stronger than a bare distinct_from declaration (#29999).
 	// A parked historical investigation is the narrow exception: an explicit, non-internal distinct_from reason

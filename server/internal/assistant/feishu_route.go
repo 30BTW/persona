@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -32,23 +33,10 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 		run.Ext["reaction"] = reaction
 	}
 	if run.Ext[assistantwire.FeishuTopicMayOpenTodo] != "" {
-		c := &s.chans
-		c.mu.Lock()
-		if c.topicStarting == nil {
-			c.topicStarting = make(map[string]chan struct{})
-		}
-		done := make(chan struct{})
-		c.topicStarting[messageID] = done
-		c.mu.Unlock()
-		defer func() {
-			c.mu.Lock()
-			delete(c.topicStarting, messageID)
-			close(done)
-			c.mu.Unlock()
-		}()
+		defer s.channels().TopicStarting(messageID)()
 	}
 	if rt.isNew {
-		p := StartParams{Task: t.Task, TaskText: t.TaskText, Text: text, Images: images, Main: rt.main, Space: t.Space, Origin: OriginChannel, OriginRef: channel.Feishu}
+		p := StartParams{Task: t.Task, TaskText: t.TaskText, Text: text, Images: images, Main: rt.main, Space: t.Space, Origin: conversationhistory.OriginChannel, OriginRef: channel.Feishu}
 		p, err := s.spaceRoute(s.settings(ctx)).Bind(ctx, t, rt.machine, p, start, s.spaceConversationDispatch(ctx, t.Space), s.models())
 		if err != nil {
 			return err
@@ -123,31 +111,17 @@ func (s *Service) startBotRun(ctx context.Context, rt resolvedTarget, t botTarge
 			}
 		}
 	}
-	s.startChannelRun(run)
+	s.channels().Start(run, nil)
 	return nil
 }
 
 // decidingTopicRun looks up a message accepted for main-decides routing in this conversation.
 // Folded messages keep their own eligibility and original reply anchor.
 func (s *Service) decidingTopicRun(ctx context.Context, machine, session, message string) (channel.Run, bool) {
-	c := &s.chans
-	c.mu.Lock()
-	pending := c.topicStarting[message]
-	c.mu.Unlock()
-	if pending != nil {
-		select {
-		case <-pending:
-		case <-ctx.Done():
-			return channel.Run{}, false
-		}
-	}
-	if !s.isMain(ctx, session) {
+	if !s.channels().TopicStarted(ctx, message) || !s.isMain(ctx, session) {
 		return channel.Run{}, false
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s.loadChannelStateLocked(ctx)
-	return channelpace.DecidingTopicRun(c.st.Runs, machine, session, message)
+	return s.channels().DecidingTopic(ctx, machine, session, message)
 }
 
 // todoOfThread is the todo th is bound to (open or done), from memory (the todos are loaded).

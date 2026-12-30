@@ -3,12 +3,9 @@ package assistant
 import (
 	"context"
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
-	"github.com/nwverse/persona/server/internal/assistant/channelroute"
-	"github.com/nwverse/persona/server/internal/assistant/turnread"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/pushrefuse"
-	"slices"
 	"time"
 )
 
@@ -19,8 +16,8 @@ type channelProgress interface {
 	// draws: the channel shows r's progress; one that cannot only has "typing".
 	draws(ctx context.Context, r *channel.Run) bool
 	progress(ctx context.Context, r *channel.Run, took time.Duration, steps []string, live string)
-	// folded reports o went into a later run; owner is its detached live state.
-	folded(ctx context.Context, o *channel.Run, owner *chanLive)
+	// folded reports o went into a later run; state is what this sink kept of it, nil for nothing.
+	folded(ctx context.Context, o *channel.Run, state any)
 }
 type channelRecall interface {
 	recalled(ctx context.Context, m channel.Folded)
@@ -28,42 +25,6 @@ type channelRecall interface {
 type channelTyping interface {
 	typing(ctx context.Context, on bool)
 }
-
-// chanLive is a run's in-memory live state (not persisted; frozen watch/delivery/recall files read its fields).
-type chanLive struct {
-	mu                                           chanMutex // progress write lock
-	checking                                     chanMutex // checkChannelRun lock: watch loop and turn end may check at once
-	steps                                        []string
-	items                                        []proto.Item
-	live                                         string
-	stoppedCard                                  string // interrupted card; under mu, so redelivered presses act once
-	heldBy                                       string // under checking: card last logged holding the run
-	done                                         chan struct{}
-	sink                                         any // sink-owned state (larkHost.RunState), first use; under c.mu
-	from, upTo                                   int // run's own message seq once found (0: not yet); upTo last noted
-	notes                                        turnread.Progress
-	dirty, finished                              bool
-	turnWait, shared                             bool // waits for another run's ask; its turn took in another destination's message
-	notFound, queued, notified, inFlightNoted    bool // located/missing-receipt/contradiction flags
-	updated, checked, failing, unsettled, looked time.Time
-}
-
-// chanMutex is a mutex the watch loop can try without blocking.
-type chanMutex chan struct{}
-
-func newChanMutex() chanMutex { return make(chanMutex, 1) }
-func (m chanMutex) Lock()     { m <- struct{}{} }
-func (m chanMutex) Unlock()   { <-m }
-func (m chanMutex) TryLock() bool {
-	select {
-	case m <- struct{}{}:
-		return true
-	default:
-		return false
-	}
-}
-
-var errChannelsUnread = channelpace.ErrStateUnread
 
 func (s *Service) sinkFor(ctx context.Context, id string) (channelSink, error) {
 	if id == channel.Feishu {
@@ -76,109 +37,47 @@ func (s *Service) sinkFor(ctx context.Context, id string) (channelSink, error) {
 	return extensionSink{s: s, id: id}, nil
 }
 
-// channelRuns are channel id's runs now (copies; "" is every channel's).
-func (s *Service) channelRuns(id string) []channel.Run {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s.loadChannelStateLocked(context.Background())
-	return channelpace.RunSnapshots(c.st.Runs, id)
-}
 func (s *Service) finishUnrelatedChannelRun(id string) {
-	r, _ := s.channelRunByID(id)
-	if r == nil {
-		return
+	if t, ok := s.channels().Turn(id); ok {
+		s.finishChannelRun(t, &channel.Result{Quiet: true, End: channel.EndUnrelated})
 	}
-	s.finishChannelRun(r, &channel.Result{Quiet: true, End: channel.EndUnrelated})
 }
 func (s *Service) endHeldChannelRuns(machine, session string) {
-	for _, id := range channelpace.HeldRunIDs(s.channelRuns(""), machine, session) {
+	for _, id := range channelpace.HeldRunIDs(s.channels().Runs(""), machine, session) {
 		s.finishUnrelatedChannelRun(id)
 	}
 }
-func (s *Service) startChannelRun(r *channel.Run) { s.startChannelRunForBinding(r, nil) }
 
-// startChannelRunForBinding records the run only when its sending binding is current; sequence is channelpace.StartRun.
-func (s *Service) startChannelRunForBinding(r *channel.Run, binding *threadBindingRef) {
-	channelpace.StartRun(context.Background(), channelPorts{s}, r, func() bool {
-		return binding == nil || s.chans.bindingCurrent(*binding)
-	})
-}
-func (c *channelsBook) foldChannelRun(r *channel.Run) ([]*channel.Run, []*channel.Run) {
-	return channelpace.FoldRuns(r, c.st.Runs, c.mem.Answering)
-}
-func (c *channelsBook) detachFoldedChannelRuns(folded []*channel.Run) map[string]*chanLive {
-	gone := map[string]*chanLive{}
-	for _, o := range folded {
-		if p := c.live[o.ID]; p != nil {
-			gone[o.ID] = p
-			delete(c.live, o.ID)
-		}
-	}
-	return gone
-}
-
-// nextTurn forgets the turn followed so far: the run waits for another one. Under c.mu.
-func (p *chanLive) nextTurn() {
-	p.steps, p.items, p.live, p.notes = nil, nil, "", turnread.Progress{}
-	p.from, p.upTo, p.queued, p.shared, p.dirty = 0, 0, false, false, false
-}
-func (p *chanLive) stop() bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.finished {
-		return false
-	}
-	p.finished = true
-	close(p.done)
-	return true
-}
-
-// followChannelRun keeps the root *chanLive folded dispatch; the keep/stop decision is channelpace.FoldFollow.
-func (s *Service) followChannelRun(r *channel.Run, folded []*channel.Run, gone map[string]*chanLive) {
+// followChannelRun tells the sink of the runs t's answer covers too; only one whose progress this ended is told.
+func (s *Service) followChannelRun(t *channelbook.Turn, folded []channelbook.Folded) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	sink, _ := s.sinkFor(ctx, r.Channel)
-	for _, o := range folded {
-		p := gone[o.ID]
-		stopped := p != nil && p.stop()
-		if fs, ok := sink.(channelProgress); ok && channelpace.FoldFollow(ok, p != nil, stopped) {
-			fs.folded(ctx, o, p)
+	sink, _ := s.sinkFor(ctx, t.Channel())
+	fs, shows := sink.(channelProgress)
+	for _, f := range folded {
+		if f.Stop() && shows {
+			o := f.Run()
+			fs.folded(ctx, &o, f.Sink())
 		}
 	}
-	s.noteChannelConversation(r.Channel, r.MachineID, r.SessionID)
+	s.channels().NoteConversation(t.Channel(), t.Machine(), t.Session())
 	s.channelsChanged()
 	if ts, ok := sink.(channelTyping); ok {
 		ts.typing(ctx, true)
 	}
-	go s.watchChannelRun(r)
-}
-func (s *Service) channelRunByID(id string) (*channel.Run, *chanLive) {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return channelpace.FindRun(c.st.Runs, id), c.live[id]
-}
-func (s *Service) runExts(r *channel.Run, keys ...string) map[string]string {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return channelpace.ExtValues(r, keys...)
-}
-func (s *Service) setRunExt(r *channel.Run, key, value string) {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	channelpace.SetExt(r, key, value)
-	s.saveChannelStateLocked()
 }
 func (s *Service) sweepChannelRuns() {
-	c := &s.chans
-	c.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	lost := channelpace.LostRuns(c.st.Runs, func(id string) bool { return c.live[id] != nil })
-	c.mu.Unlock()
-	channelpace.DispatchLost(lost, s.sinkReady, func(r *channel.Run) { go s.watchChannelRun(r) })
+	lost := s.channels().Lost()
+	if len(lost) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), channelpace.SlotCallTimeout)
+	defer cancel()
+	for _, t := range lost {
+		if s.sinkReady(ctx, t.Channel()) {
+			go s.watchChannelRun(t)
+		}
+	}
 }
 func (s *Service) sinkReady(ctx context.Context, id string) bool {
 	if id == channel.Feishu {
@@ -188,121 +87,10 @@ func (s *Service) sinkReady(ctx context.Context, id string) bool {
 	_, ok := s.pluginChannel(ctx, id)
 	return ok
 }
-func (s *Service) forgetChannelTurns(id string) error {
-	return channelpace.ForgetTurns(context.Background(), channelPorts{s}, id)
-}
-func (s *Service) channelWaiting(id string) channel.Waiting {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s.loadChannelStateLocked(context.Background())
-	return channelpace.WaitingFor(c.st.Runs, c.st.Asks, id)
-}
-
-var errCannotSend = pushrefuse.ErrCannotSend
-var errNoChannel = pushrefuse.ErrNoChannel
-
-func (s *Service) chansNow() time.Time {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.clock()
-}
-
-var unreachable = channelpace.Unreachable
-
-const cotItemsMost = 2000
-
-func (s *Service) runExt(r *channel.Run, key string) string { return s.runExts(r, key)[key] }
-func (s *Service) runItems(id string) (*chanLive, []proto.Item) {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	p := c.live[id]
-	if p == nil {
-		return nil, nil
-	}
-	return p, channelpace.CopyItems(p.items)
-}
-func (s *Service) runSteps(id string) []string {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if p := c.live[id]; p != nil {
-		return channelpace.CopyStrings(p.steps)
-	}
-	return nil
-}
-
-// channelPorts run-flow adapter: locks, the store assertion and the map payload stay root.
-func (p channelPorts) RunSlotsLocked() []*channel.Run     { return p.s.chans.st.Runs }
-func (p channelPorts) AnchorLocked() channelroute.Anchors { return p.s.chans.st.ChannelAnchor }
-func (p channelPorts) Answering(id string) bool           { return p.s.chans.mem.Answering(id) }
-func (p channelPorts) NotifyMCPChanges()                  { p.s.mcpChanges.Notify() }
-func (p channelPorts) SaveForget(_ context.Context, id string, runs []*channel.Run, asks []*channel.Ask, anchors channelroute.Anchors) error {
-	c := &p.s.chans
-	state := c.st
-	state.Runs, state.Asks, state.ChannelAnchor = runs, asks, anchors
-	state.WorkReceipts = state.WorkReceipts.Without(id)
-	if st := p.s.store(); st != nil {
-		wctx, cancel := context.WithTimeout(context.Background(), channelpace.ForgetTimeout)
-		defer cancel()
-		var writeErr error
-		if q, ok := st.(channelAdmissionStore); ok && id != channel.Feishu {
-			writeErr = q.CancelChannelAdmissions(wctx, id, map[string]any{channelsStateKey: state})
-		} else {
-			writeErr = st.PutSetting(wctx, channelsStateKey, state)
-		}
-		if writeErr != nil {
-			return writeErr
-		}
-	}
-	c.st = state
-	c.bindings.Invalidate(id)
-	c.mem.ForgetEnded(id, nil)
-	c.list, c.listAt = nil, time.Now()
-	return nil
-}
-func (p channelPorts) CommitStart(next []*channel.Run, folded []*channel.Run) any {
-	c := &p.s.chans
-	c.st.Runs = next
-	gone := c.detachFoldedChannelRuns(folded)
-	_ = p.s.saveChannelStateLocked()
-	return gone
-}
-func (p channelPorts) FollowRun(r *channel.Run, folded []*channel.Run, gone any) {
-	p.s.followChannelRun(r, folded, gone.(map[string]*chanLive))
-}
 
 // FindInterruptibleRun returns the /stop callback for the live run matching match, or nil when none is interruptible.
-// The returned callback rechecks under prog.mu then c.mu (global order prog.mu -> c.mu, never reversed).
 func (h larkHost) FindInterruptibleRun(match func(*channel.Run) bool) func(proto.Session, func(string) string) {
-	c := &h.s.chans
-	c.mu.Lock()
-	index := channelpace.SelectInterruptible(c.st.Runs, match)
-	if index < 0 {
-		c.mu.Unlock()
-		return nil
-	}
-	run := c.st.Runs[index]
-	prog := c.live[run.ID]
-	c.mu.Unlock()
-	if prog == nil {
-		return nil
-	}
-	return func(session proto.Session, interrupt func(string) string) {
-		prog.mu.Lock()
-		defer prog.mu.Unlock()
-		c.mu.Lock()
-		current := channelpace.InterruptCurrent(
-			run, session,
-			slices.Contains(c.st.Runs, run), c.live[run.ID] == prog,
-			match, c.mem.Answering(run.ID), prog.finished, prog.failing)
-		c.mu.Unlock()
-		if current {
-			prog.stoppedCard = interrupt(prog.stoppedCard)
-		}
-	}
+	return h.s.channels().Interruptible(match)
 }
 
 // stopOutcome is what interrupting the current turn came to; the caller renders /stop or the card toast.
@@ -312,7 +100,7 @@ type stopOutcome struct {
 }
 
 func (s *Service) turnPending(machine, session string) bool {
-	return session != "" && channelpace.PendingTurn(s.channelRuns(channel.Feishu), machine, session)
+	return session != "" && channelpace.PendingTurn(s.channels().Runs(channel.Feishu), machine, session)
 }
 func (s *Service) interruptBotConversation(ctx context.Context, rt resolvedTarget) stopOutcome {
 	l := s.botLang(ctx)

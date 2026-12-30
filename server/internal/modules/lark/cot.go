@@ -58,12 +58,12 @@ type cotOutcome struct {
 	answered bool // and so is the answer, confirmed
 }
 
-// cotScope: where r's agent message would live. A /read never has one.
-func (s core) cotScope(r *channel.Run) int {
-	if s.runExt(r, readChatKey) != "" {
+// cotScope: where the agent message of a run with ext would live. A /read never has one.
+func cotScope(ext map[string]string) int {
+	if ext[readChatKey] != "" {
 		return cotScopeNone
 	}
-	if s.runExt(r, "chat") != "" {
+	if ext["chat"] != "" {
 		return cotScopeTopic
 	}
 	return cotScopeDM
@@ -94,16 +94,25 @@ type cotProgress struct {
 // cotChunk is how many events one append carries (the open platform's limit).
 const cotChunk = 50
 
+// cotExt is r's value of key for cursor p. A worker's r is its own snapshot, and it reads that alone: the core's run may
+// have gone on to its next turn, which cleared these values or has an agent message of its own.
+func (s core) cotExt(r *channel.Run, p *cotProgress, key string) string {
+	if p.owned() {
+		return r.Ext[key]
+	}
+	return s.runExt(r, key)
+}
+
 // load fills p from the run's Ext (a run the assistant took up again after a restart).
 func (s core) loadCot(p *cotProgress, r *channel.Run) {
 	if p.cot == "" {
-		p.cot, p.msg, p.para = s.runExt(r, "cot"), s.runExt(r, "cot_msg"), s.runExt(r, "cot_para")
-		rFlag := s.runExt(r, "cot_r")
+		p.cot, p.msg, p.para = s.cotExt(r, p, "cot"), s.cotExt(r, p, "cot_msg"), s.cotExt(r, p, "cot_para")
+		rFlag := s.cotExt(r, p, "cot_r")
 		p.reasoning = rFlag == "1" || (rFlag == "" && p.para != "")
-		p.done = p.done || s.runExt(r, "cot_done") != ""
-		p.answered = p.answered || s.runExt(r, "cot_answer") != ""
+		p.done = p.done || s.cotExt(r, p, "cot_done") != ""
+		p.answered = p.answered || s.cotExt(r, p, "cot_answer") != ""
 		if p.calls == nil && p.cot != "" {
-			for _, id := range strings.Split(s.runExt(r, "cot_calls"), ",") {
+			for _, id := range strings.Split(s.cotExt(r, p, "cot_calls"), ",") {
 				if id != "" {
 					if p.calls == nil {
 						p.calls = map[string]string{}
@@ -113,7 +122,7 @@ func (s core) loadCot(p *cotProgress, r *channel.Run) {
 			}
 		}
 	}
-	p.off = p.off || s.runExt(r, "cot_off") != ""
+	p.off = p.off || s.cotExt(r, p, "cot_off") != ""
 }
 
 // setCotExt keeps one of the agent message's values on the run itself: the answer works on a copy of it, and a value
@@ -170,12 +179,12 @@ func cotEndReason(end channel.End) string {
 // owned: the cursor is a worker's (it persists through the worker), not the legacy path's.
 func (p *cotProgress) owned() bool { return p.persist != nil }
 
-// cotStart creates r's agent message in its origin chat and topic. False leaves the progress card in charge; a
-// refusal also marks the run so later updates keep the folded-panel fallback.
+// cotStart creates r's agent message in its origin chat and topic; r is its worker's snapshot. False leaves the
+// progress card in charge; a refusal also marks the run so later updates keep the folded-panel fallback.
 func (f feishuSink) cotStart(ctx context.Context, r *channel.Run, p *cotProgress) bool {
 	s := f.s
 	params := map[string]any{"reply_to": r.ReplyTo}
-	to := runTo(s.runExts(r, "chat", "thread"))
+	to := runTo(r.Ext)
 	if to.ChatID != "" {
 		params["chat_id"], params["in_thread"] = to.ChatID, true
 	}
@@ -374,7 +383,7 @@ func (f feishuSink) cotPush(ctx context.Context, r *channel.Run, p *runLive, ite
 		p.cot.para = para
 		s.setCotExt(r, &p.cot, "cot_para", para)
 	}
-	if next.reasoning != p.cot.reasoning || (para != "" && s.runExt(r, "cot_r") == "") {
+	if next.reasoning != p.cot.reasoning || (para != "" && s.cotExt(r, &p.cot, "cot_r") == "") {
 		p.cot.reasoning = next.reasoning
 		s.setCotExt(r, &p.cot, "cot_r", map[bool]string{false: "0", true: "1"}[next.reasoning])
 	}
@@ -464,7 +473,7 @@ func (f feishuSink) cotProgressNowItems(ctx context.Context, r *channel.Run, p *
 	}
 	if p.cot.cot == "" {
 		// Creation is the worker's: a legacy private run only continues the agent message it already has.
-		if !p.cot.owned() || !hasProcess(items) || !f.cotAllowed(ctx, f.s.cotScope(r)) {
+		if !p.cot.owned() || !hasProcess(items) || !f.cotAllowed(ctx, cotScope(r.Ext)) {
 			return false
 		}
 		if !f.cotStart(ctx, r, &p.cot) {
@@ -513,7 +522,7 @@ func (f feishuSink) cotFinishNowItems(ctx context.Context, r *channel.Run, p *ru
 		return false
 	}
 	if p.cot.cot == "" {
-		if !p.cot.owned() || !hasProcess(items) || !f.cotAllowed(ctx, f.s.cotScope(r)) || !f.cotStart(ctx, r, &p.cot) {
+		if !p.cot.owned() || !hasProcess(items) || !f.cotAllowed(ctx, cotScope(r.Ext)) || !f.cotStart(ctx, r, &p.cot) {
 			return false
 		}
 	}

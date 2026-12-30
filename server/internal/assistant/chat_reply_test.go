@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -222,7 +223,7 @@ func TestChatReplyOnlyWhereAndWhenItWrote(t *testing.T) {
 		{name: "the Inbox's own conversation",
 			setup: func(t *testing.T, h *chatReplyHarness) {
 				h.wrote(t, "server", "conv-a", replyChat, now.Add(-time.Hour))
-				h.s.originSet(context.Background(), "server", "conv-a", OriginInbox, "", "")
+				h.s.originSet(context.Background(), "server", "conv-a", conversationhistory.OriginInbox, "", "")
 			}},
 		{name: "a bot's chat", batch: replyBatch(replyChat, KindBot, reply, "m1"),
 			setup: func(t *testing.T, h *chatReplyHarness) {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -679,9 +680,9 @@ func TestDecorateInventoryOriginsAndSpawnFromLineage(t *testing.T) {
 	})
 	ft.s.fleet.subagents.Put("mac", "sp-sub", "hub", "sub-p", "", proto.SubagentOriginA2A)
 	views := []SessionView{
-		{MachineID: "mac", SessionID: "task-custom", Title: "View title", Origin: OriginTask, OriginRef: "sched-1", OpenedBy: "ext-a"},
-		{SessionID: "ext-empty-mid", Origin: OriginExtension, OriginRef: "ref-2", OpenedBy: "ext-b"},
-		{MachineID: "box", SessionID: "other-host", Origin: OriginTask, OriginRef: "sched-9", OpenedBy: "ext-other"},
+		{MachineID: "mac", SessionID: "task-custom", Title: "View title", Origin: conversationhistory.OriginTask, OriginRef: "sched-1", OpenedBy: "ext-a"},
+		{SessionID: "ext-empty-mid", Origin: conversationhistory.OriginExtension, OriginRef: "ref-2", OpenedBy: "ext-b"},
+		{MachineID: "box", SessionID: "other-host", Origin: conversationhistory.OriginTask, OriginRef: "sched-9", OpenedBy: "ext-other"},
 	}
 	ft.s.fleetTakeSnapshot(Snapshot{Sessions: views})
 	n := len(ft.toldOf(assistantwire.EventFleetSessions))
@@ -690,7 +691,7 @@ func TestDecorateInventoryOriginsAndSpawnFromLineage(t *testing.T) {
 	r := func(id string) proto.Session { return listed(t, ft.s, "mac", id) }
 	raw, _ := json.Marshal([]proto.Session{r("other-host"), r("plain")})
 	a, b, c, d, e, x, y := r("sp-same"), r("sp-cross"), r("sp-self"), r("sp-node"), r("sp-sub"), r("task-custom"), r("ext-empty-mid")
-	if got := len(ft.toldOf(assistantwire.EventFleetSessions)); got != n+1 || x.Assistant || x.Title != "Own title" || x.Origin != OriginTask || x.OriginRef != "sched-1" || x.OpenedBy != "ext-a2" || y.Assistant || y.Title != "Ext own" || y.Origin != OriginExtension || y.OriginRef != "ref-2" || y.OpenedBy != "ext-b" || strings.Contains(string(raw), `"origin"`) || strings.Contains(string(raw), `"opened_by"`) || a.ParentSessionID != "lead" || a.ParentMachineID() != "" || a.SpawnFrom != "" || a.Chat != "" || a.Topic != "" || a.Dispatched != nil || b.ParentSessionID != "lead" || b.ParentMachineID() != "box" || b.SpawnFrom != "" || c.ParentSessionID != "" || c.ParentMachineID() != "" || c.SpawnFrom != "" || d.ParentSessionID != "node-p" || d.ParentMachineID() != "" || d.SpawnFrom != "" || e.ParentSessionID != "sub-p" || e.ParentMachineID() != "hub" || e.SpawnFrom != "" {
+	if got := len(ft.toldOf(assistantwire.EventFleetSessions)); got != n+1 || x.Assistant || x.Title != "Own title" || x.Origin != conversationhistory.OriginTask || x.OriginRef != "sched-1" || x.OpenedBy != "ext-a2" || y.Assistant || y.Title != "Ext own" || y.Origin != conversationhistory.OriginExtension || y.OriginRef != "ref-2" || y.OpenedBy != "ext-b" || strings.Contains(string(raw), `"origin"`) || strings.Contains(string(raw), `"opened_by"`) || a.ParentSessionID != "lead" || a.ParentMachineID() != "" || a.SpawnFrom != "" || a.Chat != "" || a.Topic != "" || a.Dispatched != nil || b.ParentSessionID != "lead" || b.ParentMachineID() != "box" || b.SpawnFrom != "" || c.ParentSessionID != "" || c.ParentMachineID() != "" || c.SpawnFrom != "" || d.ParentSessionID != "node-p" || d.ParentMachineID() != "" || d.SpawnFrom != "" || e.ParentSessionID != "sub-p" || e.ParentMachineID() != "hub" || e.SpawnFrom != "" {
 		t.Fatalf("lineage mismatch: pub=%d task=%+v ext=%+v empty=%s same=%+v cross=%+v(%q) self=%+v node=%+v sub=%+v(%q)", got-n, x, y, raw, a, b, b.ParentMachineID(), c, d, e, e.ParentMachineID())
 	}
 }

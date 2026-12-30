@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -27,7 +28,7 @@ func checkDeliveryApproval(t *testing.T, s *Service, id, state, gate, unblock st
 		t.Errorf("task summary is missing the current gate %q", gate)
 	}
 	approvals := s.snapshotApprovals(ctx, "")
-	if unblock == unblockUser {
+	if unblock == stages.UnblockUser {
 		if len(approvals) != 1 || approvals[0].ID != id || approvals[0].Gate != gate {
 			t.Errorf("snapshot approvals = %+v, want %s / %q", approvals, id, gate)
 		}
@@ -46,15 +47,15 @@ func TestDeliveryApprovalFollowsPark(t *testing.T) {
 			s, _, task := newSupervisedService(t)
 			ctx, now := context.Background(), time.Now()
 			const oldGate = "Approve the release"
-			s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryPR, Gate: oldGate, Unblock: unblockUser, At: now})
-			checkDeliveryApproval(t, s, task.ID, deliveryPR, oldGate, unblockSupervisor) // its supervisor reads it first (#13191)
+			s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryPR, Gate: oldGate, Unblock: stages.UnblockUser, At: now})
+			checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, oldGate, stages.UnblockSupervisor) // its supervisor reads it first (#13191)
 			if _, err := reviewErr(s, task.ID, map[string]any{
 				"verdict": reviewParked, "reason": tc.reason, "waiting_on": tc.waitingOn, "until": now.Add(time.Hour).Format(time.RFC3339),
 				"evidence": testParkEvidence(tc.kind, tc.target, "https://example.com/releases/42", tc.reason),
 			}); err != nil {
 				t.Fatal(err)
 			}
-			checkDeliveryApproval(t, s, task.ID, deliveryPR, tc.reason, unblockOther)
+			checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, tc.reason, stages.UnblockOther)
 		})
 	}
 }
@@ -64,25 +65,25 @@ func TestDeliveryApprovalFollowsRework(t *testing.T) {
 	ctx := context.Background()
 	waitsForReview(t, s, f, task.ID, "The revised checks are ready for review.")
 	const oldGate = "Approve the revised checks"
-	s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryPR, Gate: oldGate, Unblock: unblockUser, At: time.Now().Add(-time.Hour)})
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, oldGate, unblockSupervisor) // its supervisor reads it first (#13191)
+	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryPR, Gate: oldGate, Unblock: stages.UnblockUser, At: time.Now().Add(-time.Hour)})
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, oldGate, stages.UnblockSupervisor) // its supervisor reads it first (#13191)
 
 	reviewTask(t, s, task.ID, map[string]any{"verdict": reviewRework, "note": "Add coverage for delayed replies"})
 	cur := todoNow(s, task.ID)
 	if cur.Supervision.State != reviewRework || listedAsk(t, s, task.ID) != nil {
 		t.Fatalf("expected rework with no owner decision: %+v", cur.Supervision)
 	}
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, "", unblockAgent)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, "", stages.UnblockAgent)
 	if summary := deliverySummary(cur); strings.Contains(summary, oldGate) {
 		t.Errorf("task summary still shows the previous gate: %q", summary)
 	}
 
 	// A later round can renew the same hold without changing what it asks the owner to do.
-	s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryPR, Gate: oldGate, Unblock: unblockUser, At: time.Now()})
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, oldGate, unblockSupervisor) // its supervisor reads it first (#13191)
+	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryPR, Gate: oldGate, Unblock: stages.UnblockUser, At: time.Now()})
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, oldGate, stages.UnblockSupervisor) // its supervisor reads it first (#13191)
 	decision := rolloutDecision()
 	reviewTask(t, s, task.ID, decision)
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, decision["reason"].(string), unblockUser)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, decision["reason"].(string), stages.UnblockUser)
 	ask := listedAsk(t, s, task.ID)
 	if options, _ := ask["options"].([]any); ask["outcome"] != acceptance.OutcomeDecide || len(options) != 2 {
 		t.Fatalf("expected both owner options after rework: %v", ask)
@@ -93,10 +94,10 @@ func TestDeliveryApprovalFollowsReopenedDecisionRound(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	ctx := context.Background()
 	const externalGate = "Wait for the maintainer"
-	s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryPR, Gate: externalGate, Unblock: unblockOther, At: time.Now()})
+	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryPR, Gate: externalGate, Unblock: stages.UnblockOther, At: time.Now()})
 	decision := rolloutDecision()
 	reviewTask(t, s, task.ID, decision)
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, decision["reason"].(string), unblockUser)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, decision["reason"].(string), stages.UnblockUser)
 	if ask := listedAsk(t, s, task.ID); ask == nil {
 		t.Fatal("the first decision must be answerable")
 	}
@@ -106,7 +107,7 @@ func TestDeliveryApprovalFollowsReopenedDecisionRound(t *testing.T) {
 	if r := triageLatestReview(cur.Supervision); r == nil || r.Verdict != reviewNeedsUser || !r.At.Before(*cur.ReopenedAt) {
 		t.Fatalf("the previous decision must stay in review history: %+v", r)
 	}
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, externalGate, unblockOther)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, externalGate, stages.UnblockOther)
 	row := listedTodos(t, s)[task.ID]
 	view, _ := row["view"].(map[string]any)
 	if row["ask"] != nil || view == nil || view["section"] == assistantwire.TodoListSectionNeedsYou {
@@ -118,7 +119,7 @@ func TestDeliveryApprovalFollowsReopenedDecisionRound(t *testing.T) {
 
 	decision["reason"] = "Choose the rollout for the revised build"
 	reviewTask(t, s, task.ID, decision)
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, decision["reason"].(string), unblockUser)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, decision["reason"].(string), stages.UnblockUser)
 	ask := listedAsk(t, s, task.ID)
 	if options, _ := ask["options"].([]any); ask["outcome"] != acceptance.OutcomeDecide || len(options) != 2 {
 		t.Fatalf("expected both owner options in the new round: %v", ask)
@@ -129,25 +130,25 @@ func TestDeliveryApprovalFollowsDecisionAndAcceptance(t *testing.T) {
 	s, f, task := newSupervisedService(t)
 	ctx := context.Background()
 	waitsForReview(t, s, f, task.ID, "The change is ready for a phased rollout.")
-	s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryMerged, Gate: "Approve the release", Unblock: unblockUser, At: time.Now()})
+	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryMerged, Gate: "Approve the release", Unblock: stages.UnblockUser, At: time.Now()})
 	decision := rolloutDecision()
 	if _, err := reviewErr(s, task.ID, decision); err != nil {
 		t.Fatal(err)
 	}
-	checkDeliveryApproval(t, s, task.ID, deliveryMerged, decision["reason"].(string), unblockUser)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryMerged, decision["reason"].(string), stages.UnblockUser)
 	if rec := answerAsk(s, task.ID, map[string]string{"option": decision["recommend"].(string)}); rec.Code != http.StatusOK {
 		t.Fatalf("answer: %d %s", rec.Code, rec.Body.String())
 	}
-	checkDeliveryApproval(t, s, task.ID, deliveryMerged, "", unblockAgent)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryMerged, "", stages.UnblockAgent)
 
 	// A later judgment can still ask for an approval in a new round. The supervisor's requested owner check
 	// ends that hold and leaves the existing verification ask as the next step.
-	s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryMerged, Gate: "Approve the next release", Unblock: unblockUser, At: time.Now()})
-	checkDeliveryApproval(t, s, task.ID, deliveryMerged, "Approve the next release", unblockSupervisor) // its supervisor reads it first (#13191)
+	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryMerged, Gate: "Approve the next release", Unblock: stages.UnblockUser, At: time.Now()})
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryMerged, "Approve the next release", stages.UnblockSupervisor) // its supervisor reads it first (#13191)
 	f.judge = `{"changed":"The change is ready","how":"Open the updated screen"}`
 	reviewTask(t, s, task.ID, map[string]any{"verdict": reviewAccepted, "user_check": true,
 		"checks": completeReviewChecks(todoNow(s, task.ID))})
-	checkDeliveryApproval(t, s, task.ID, deliveryMerged, "", "")
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryMerged, "", "")
 	waitFor(t, "the verification ask", func() bool { return askOf(s, task.ID) != nil })
 	if ask := askOf(s, task.ID); ask.IsDecision() || !ask.AcceptedAt.IsZero() {
 		t.Fatalf("the owner's verification was lost: %+v", ask)
@@ -161,23 +162,23 @@ func TestDeliveryApprovalFollowsPRStatus(t *testing.T) {
 	s.setTaskStage(ctx, task.ID, "review", url)
 	observe := func(state string, draft bool, at time.Time) {
 		t.Helper()
-		if err := s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: url, State: state, Draft: draft, CheckedAt: at}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{URL: url, State: state, Draft: draft, CheckedAt: at}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	const readyGate = "Approve marking the PR ready for review"
-	s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryPR, Gate: readyGate, Unblock: unblockUser, At: now})
+	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryPR, Gate: readyGate, Unblock: stages.UnblockUser, At: now})
 	observe("open", true, now.Add(time.Second))
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, readyGate, unblockSupervisor) // its supervisor reads it first (#13191)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, readyGate, stages.UnblockSupervisor) // its supervisor reads it first (#13191)
 	observe("open", false, now.Add(2*time.Second))
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, readyGate, unblockSupervisor)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, readyGate, stages.UnblockSupervisor)
 
 	const mergeGate = "Approve the merge"
-	s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryPR, Gate: mergeGate, Unblock: unblockUser, At: now.Add(3 * time.Second)})
+	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryPR, Gate: mergeGate, Unblock: stages.UnblockUser, At: now.Add(3 * time.Second)})
 	observe("open", false, now.Add(4*time.Second))
-	checkDeliveryApproval(t, s, task.ID, deliveryPR, mergeGate, unblockSupervisor) // its supervisor reads it first (#13191)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryPR, mergeGate, stages.UnblockSupervisor) // its supervisor reads it first (#13191)
 	observe("merged", false, now.Add(5*time.Second))
-	checkDeliveryApproval(t, s, task.ID, deliveryMerged, "", unblockAgent)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryMerged, "", stages.UnblockAgent)
 	if got := todoNow(s, task.ID); got.Stage != "merge" || got.DoneAt != nil {
 		t.Fatalf("the merged PR needs deployment and verification: stage %q, done %v", got.Stage, got.DoneAt)
 	}
@@ -188,20 +189,20 @@ func TestDeliveryApprovalPreservesIndependentDecisionOnMerge(t *testing.T) {
 	ctx := context.Background()
 	const url = "https://github.com/example/app/pull/42"
 	s.setTaskStage(ctx, task.ID, "review", url)
-	s.setTaskDelivery(ctx, task.ID, TodoDelivery{State: deliveryPR, Gate: "Wait for the maintainer to merge", Unblock: unblockOther, At: time.Now()})
+	s.setTaskDelivery(ctx, task.ID, stages.TodoDelivery{State: stages.DeliveryPR, Gate: "Wait for the maintainer to merge", Unblock: stages.UnblockOther, At: time.Now()})
 	decision := rolloutDecision()
 	if _, err := reviewErr(s, task.ID, decision); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: url, State: "merged", CheckedAt: time.Now()}); err != nil {
+	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{URL: url, State: "merged", CheckedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	checkDeliveryApproval(t, s, task.ID, deliveryMerged, decision["reason"].(string), unblockUser)
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryMerged, decision["reason"].(string), stages.UnblockUser)
 }
 
 func TestDeliveryApprovalKeepsRecordedActor(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	const gate = "Awaiting maintainer review"
-	s.setTaskDelivery(t.Context(), task.ID, TodoDelivery{State: deliveryMerged, Gate: gate, Unblock: unblockUser, At: time.Now()})
-	checkDeliveryApproval(t, s, task.ID, deliveryMerged, gate, unblockSupervisor)
+	s.setTaskDelivery(t.Context(), task.ID, stages.TodoDelivery{State: stages.DeliveryMerged, Gate: gate, Unblock: stages.UnblockUser, At: time.Now()})
+	checkDeliveryApproval(t, s, task.ID, stages.DeliveryMerged, gate, stages.UnblockSupervisor)
 }

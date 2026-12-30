@@ -18,13 +18,14 @@ import (
 
 // endHub is the Feishu fake with a run that already shows its progress card, and the fake hub to set its
 // conversation on.
-func endHub(t *testing.T) (*Service, *fakeHub, *channel.Run, *[]map[string]any) {
+func endHub(t *testing.T, edit ...func(*channel.Run)) (*Service, *fakeHub, *channel.Run, *[]map[string]any) {
 	t.Helper()
 	f, posts := feishuHub("ou_a", time.Unix(100, 0))
 	f.answerApp(AppFeishu, FeishuReact, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	f.answerApp(AppFeishu, FeishuUnreact, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	s := newTestService(t, f)
-	r, _ := cotRun(s)
+	driveChannels(s, time.Now)
+	r := cotRun(s, edit...)
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "")
 	return s, f, r, posts
 }
@@ -44,7 +45,7 @@ func lastCard(t *testing.T, r *channel.Run, posts []map[string]any) string {
 func TestFeishuEndDoneFooter(t *testing.T) {
 	needsLarkLayer(t)
 	s, _, r, posts := endHub(t)
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	card := lastCard(t, r, *posts)
 	if len(*posts) != 2 || !strings.Contains(card, "完成 · Persona · 用时") || !strings.Contains(card, "调用了 1 次工具") ||
 		!strings.Contains(card, "已调用 1 次工具") || strings.Contains(card, "处理中") || strings.Contains(card, `"template"`) {
@@ -65,7 +66,7 @@ func TestFeishuEndStates(t *testing.T) {
 		{&channel.Result{End: channel.EndGone, Note: "这段对话不见了（被关掉或删掉了）。"}, "对话已关闭"},
 	} {
 		s, _, r, posts := endHub(t)
-		s.finishChannelRun(r, tc.res)
+		finishRun(s, r, tc.res)
 		card := lastCard(t, r, *posts)
 		if !strings.Contains(card, `"template"`) || !strings.Contains(card, tc.want) || strings.Contains(card, "处理中") || strings.Contains(card, "完成 ·") {
 			t.Fatalf("%s: card %s", tc.want, card)
@@ -80,7 +81,7 @@ func checkEnd(t *testing.T, s *Service, f *fakeHub, r *channel.Run, posts *[]map
 	f.setSessions("server", sess)
 	f.setItems(items...)
 	s.checkChannelRun(r.ID)
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	if runWaits(s, r.ID) {
 		t.Fatalf("the run did not end")
 	}
 	return lastCard(t, r, *posts)
@@ -108,10 +109,10 @@ func TestFeishuCheckEndFailed(t *testing.T) {
 // rewritten with the note, not left saying it is working.
 func TestFeishuHeldRunGivesUpOnTheCard(t *testing.T) {
 	needsLarkLayer(t)
-	s, f, r, posts := endHub(t)
-	s.chans.mu.Lock()
-	r.Held, r.Started = true, time.Now().Add(-channel.HeldMost-time.Minute)
-	s.chans.mu.Unlock()
+	s, f, r, posts := endHub(t, startedTooLongAgo)
+	finishRun(s, r, &channel.Result{Answer: "先答一部分", Held: true})
+	s.channels().Arrived("", r.MachineID, r.SessionID, []proto.Item{{ID: "d", Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tu2", ToolName: "Bash"}})
+	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "")
 	card := checkEnd(t, s, f, r, posts, proto.Session{Status: proto.StatusDone, State: proto.StateIdle})
 	if !strings.Contains(card, `"template"`) || !strings.Contains(card, "已超时，去 App 里看") || !strings.Contains(card, "已调用 1 次工具") ||
 		strings.Contains(card, "处理中") {
@@ -121,23 +122,20 @@ func TestFeishuHeldRunGivesUpOnTheCard(t *testing.T) {
 
 // setRunSeen marks r as seen working, as the watch would.
 func (s *Service) setRunSeen(r *channel.Run) {
-	s.chans.mu.Lock()
-	r.Seen = true
-	s.chans.mu.Unlock()
+	liveTurn(s, r).Check(channel.Look{Exists: true, Online: true, Working: true})
 }
+
+// startedTooLongAgo has a held run past the time one is waited for.
+func startedTooLongAgo(r *channel.Run) { r.Started = time.Now().Add(-channel.HeldMost - time.Minute) }
 
 // A run held after answering has no progress card any more (its card went back with the message). When the background
 // work it waits for never reports back, the wait runs out — and the chat has to hear about it: the ending posts a card
 // of its own, rather than saying nothing and leaving the owner to wonder.
 func TestFeishuHeldRunGivesUpWithoutItsCard(t *testing.T) {
 	needsLarkLayer(t)
-	s, f, r, posts := endHub(t)
-	s.finishChannelRun(r, &channel.Result{Answer: "先答一部分", Held: true})
-	s.chans.mu.Lock()
-	left := r.Ext["card"]
-	r.Started = time.Now().Add(-channel.HeldMost - time.Minute)
-	s.chans.mu.Unlock()
-	if left != "" {
+	s, f, r, posts := endHub(t, startedTooLongAgo)
+	finishRun(s, r, &channel.Result{Answer: "先答一部分", Held: true})
+	if left := r.Ext["card"]; left != "" {
 		t.Fatalf("the held run kept its card: %q", left)
 	}
 	*posts = nil
@@ -145,7 +143,7 @@ func TestFeishuHeldRunGivesUpWithoutItsCard(t *testing.T) {
 	f.setSessions("server", sess)
 	f.setItems()
 	s.checkChannelRun(r.ID)
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	if runWaits(s, r.ID) {
 		t.Fatalf("the run did not end")
 	}
 	if len(*posts) != 1 {
@@ -163,12 +161,10 @@ func TestFeishuHeldRunGivesUpWithoutItsCard(t *testing.T) {
 func TestFeishuHeldRunQuietEndWithoutItsCard(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, r, posts := endHub(t)
-	s.finishChannelRun(r, &channel.Result{Answer: "先答一部分", Held: true})
-	s.chans.mu.Lock()
-	left := r.Ext["card"]
+	finishRun(s, r, &channel.Result{Answer: "先答一部分", Held: true})
 	r.HeldAt = time.Now().Add(-channel.HeldIdleMost - time.Minute)
-	s.chans.mu.Unlock()
-	if left != "" {
+	keepRuns(s, time.Now, r)
+	if left := r.Ext["card"]; left != "" {
 		t.Fatalf("the held run kept its card: %q", left)
 	}
 	*posts = nil
@@ -176,7 +172,7 @@ func TestFeishuHeldRunQuietEndWithoutItsCard(t *testing.T) {
 	f.setSessions("server", sess)
 	f.setItems()
 	s.checkChannelRun(r.ID)
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	if runWaits(s, r.ID) {
 		t.Fatalf("the run did not end")
 	}
 	if len(*posts) != 1 {
@@ -203,8 +199,8 @@ func TestFeishuHeldRunUnrelatedUserTurnSaysNothing(t *testing.T) {
 		proto.Item{Seq: 6, Role: "assistant", Kind: proto.KindText, Text: "the unrelated private answer"},
 	)
 	s.checkChannelRun(r.ID)
-	if run, _ := s.channelRunByID(r.ID); run != nil {
-		t.Fatalf("the unrelated turn did not end the held run: %+v", run)
+	if runWaits(s, r.ID) {
+		t.Fatalf("the unrelated turn did not end the held run")
 	}
 	if len(*posts) != 0 {
 		t.Fatalf("the unrelated turn posted to the original chat: %v", *posts)
@@ -219,19 +215,14 @@ func TestFeishuHeldRunStopsUnrelatedProgress(t *testing.T) {
 	sess := proto.Session{Status: proto.StatusWorking, State: proto.StateWorking, MachineID: "server", SessionID: "c1",
 		Background: []proto.BackgroundTask{{ID: "background-work", Kind: "shell"}}}
 	f.setSessions("server", sess)
-	s.chans.mu.Lock()
-	r.Ext["card"] = "om_unrelated_progress"
-	prog := s.chans.live[r.ID]
-	prog.updated = time.Now().Add(-channel.ProgressIdle - time.Second)
-	prog.looked = time.Now()
-	s.chans.mu.Unlock()
+	s.channels().SetExt(r, "card", "om_unrelated_progress")
 	s.SessionDelta(context.Background(), SessionDelta{MachineID: "server", SessionID: "c1", Text: "the unrelated private answer"})
 	s.channelProgressTick(r.ID)
 	s.SessionItems(context.Background(), SessionItems{MachineID: "server", SessionID: "c1", Items: []proto.Item{
 		{Seq: 5, Role: "user", Kind: proto.KindText, Text: "an unrelated private question"},
 	}})
 	s.channelProgressTick(r.ID)
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	if runWaits(s, r.ID) {
 		t.Errorf("the unrelated user item did not end the held run")
 	}
 	for _, post := range *posts {
@@ -253,12 +244,10 @@ func TestFeishuHeldRunStopsUnrelatedProgress(t *testing.T) {
 func heldRunWithoutCard(t *testing.T) (*Service, *fakeHub, *channel.Run, *[]map[string]any) {
 	t.Helper()
 	s, f, r, posts := endHub(t)
-	s.finishChannelRun(r, &channel.Result{Answer: "先答一部分", Held: true})
-	s.chans.mu.Lock()
-	left := r.Ext["card"]
+	finishRun(s, r, &channel.Result{Answer: "先答一部分", Held: true})
 	r.HeldAt = time.Now().Add(-channel.HeldIdleMost - time.Minute)
-	s.chans.mu.Unlock()
-	if left != "" {
+	keepRuns(s, time.Now, r)
+	if left := r.Ext["card"]; left != "" {
 		t.Fatalf("the held run kept its card: %q", left)
 	}
 	*posts = nil
@@ -286,7 +275,7 @@ func TestFeishuHeldRunQuietEndSaysHowItEnded(t *testing.T) {
 		f.setSessions("server", sess)
 		f.setItems(tc.items...)
 		s.checkChannelRun(r.ID)
-		if run, _ := s.channelRunByID(r.ID); run != nil {
+		if runWaits(s, r.ID) {
 			t.Fatalf("%s: the run did not end", tc.name)
 		}
 		if len(*posts) != 1 {
@@ -329,12 +318,11 @@ func cardFooters(t *testing.T, card string) int {
 func TestFeishuRecalledEndWithoutItsCardSaysNothing(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	s, _, r, posts := endHub(t)
-	s.chans.mu.Lock()
 	delete(r.Ext, "card") // recalled before its first progress card
 	r.Recalled = true
-	s.chans.mu.Unlock()
+	keepRuns(s, time.Now, r)
 	*posts = nil
-	s.finishChannelRun(r, recalledResult())
+	finishRun(s, r, recalledResult())
 	if len(*posts) != 0 {
 		t.Fatalf("a recalled message said something: %v", *posts)
 	}
@@ -349,7 +337,7 @@ func TestFeishuRecalledEndWithARefusedCardSaysNothing(t *testing.T) {
 		return nil, errors.New("feishu update card: 230025 card is not a card")
 	})
 	*posts = nil
-	s.finishChannelRun(r, recalledResult())
+	finishRun(s, r, recalledResult())
 	if len(*posts) != 0 {
 		t.Fatalf("a recalled message said something: %v", *posts)
 	}
@@ -374,8 +362,8 @@ func TestFeishuQuietEndPostsWhenItsCardIsRefused(t *testing.T) {
 		})
 		*posts = nil
 		res := tc.res
-		s.finishChannelRun(r, &res)
-		if run, _ := s.channelRunByID(r.ID); run != nil {
+		finishRun(s, r, &res)
+		if runWaits(s, r.ID) {
 			t.Fatalf("%s: the run did not end", tc.name)
 		}
 		if len(*posts) != 1 {
@@ -394,7 +382,7 @@ func TestFeishuQuietEndPostsWhenItsCardIsRefused(t *testing.T) {
 func TestFeishuQuietEndTriesAgainWhenUnreachable(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, r, posts := endHub(t)
-	s.finishChannelRun(r, &channel.Result{Answer: "先答一部分", Held: true}) // it gave its card back
+	finishRun(s, r, &channel.Result{Answer: "先答一部分", Held: true}) // it gave its card back
 	*posts = nil
 	tries := 0
 	keys := []string{}
@@ -410,12 +398,12 @@ func TestFeishuQuietEndTriesAgainWhenUnreachable(t *testing.T) {
 		*posts = append(*posts, m)
 		return map[string]any{"message_id": "om_card"}, nil
 	})
-	s.finishChannelRun(r, &channel.Result{Quiet: true})
-	if run, _ := s.channelRunByID(r.ID); run == nil {
+	finishRun(s, r, &channel.Result{Quiet: true})
+	if !runWaits(s, r.ID) {
 		t.Fatal("the run was marked finished although nothing got out")
 	}
-	s.finishChannelRun(r, &channel.Result{Quiet: true})
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	finishRun(s, r, &channel.Result{Quiet: true})
+	if runWaits(s, r.ID) {
 		t.Fatal("the run did not end after the retry")
 	}
 	if tries != 2 || len(*posts) != 1 {
@@ -448,12 +436,12 @@ func TestFeishuQuietEndTriesAgainWhenItsFallbackIsUnreachable(t *testing.T) {
 		*posts = append(*posts, m)
 		return map[string]any{"message_id": "om_card"}, nil
 	})
-	s.finishChannelRun(r, &channel.Result{Quiet: true})
-	if run, _ := s.channelRunByID(r.ID); run == nil {
+	finishRun(s, r, &channel.Result{Quiet: true})
+	if !runWaits(s, r.ID) {
 		t.Fatal("the run was marked finished although nothing got out")
 	}
-	s.finishChannelRun(r, &channel.Result{Quiet: true})
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	finishRun(s, r, &channel.Result{Quiet: true})
+	if runWaits(s, r.ID) {
 		t.Fatal("the run did not end after the retry")
 	}
 	if tries != 2 || len(*posts) != 1 {

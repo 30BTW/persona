@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -67,7 +68,7 @@ func TestTodoCreateBlockerBindingsPostgres(t *testing.T) {
 	if err != nil || len(blockers) != 2 {
 		t.Fatalf("expected both declared blocker bindings, got %+v, err=%v", blockers, err)
 	}
-	if _, err := s.reconcileTodoBlockersForPR(ctx, TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}); err != nil {
+	if _, err := s.reconcileTodoBlockersForPR(ctx, stages.TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if out, err := s.toolTodoCreate(ctx, "server", "conv1", args); err != nil || !strings.Contains(out, "Already there") {

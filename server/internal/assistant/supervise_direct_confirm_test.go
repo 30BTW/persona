@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -122,7 +123,7 @@ func TestDirectSpecialDigestUnconfirmedStaysQueued(t *testing.T) {
 		t.Cleanup(func() { stopRelayTimer(s, "conv1") })
 		ctx := context.Background()
 		idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
-		requireSupervisionOK(t, s.applyPRStatus(ctx, task, TodoPRStatus{
+		requireSupervisionOK(t, s.applyPRStatus(ctx, task, stages.TodoPRStatus{
 			URL: task.PRURL, State: "open", HeadOID: "head-direct-unconfirmed-late", Conflicts: true, CheckedAt: time.Now(),
 		}))
 		g, ok := pendingPRConflict(s, task.ID)
@@ -192,7 +193,7 @@ func TestDirectSpecialDigestUnconfirmedStaysQueued(t *testing.T) {
 		s, f, task := newPRConflictTask(t, store)
 		ctx := context.Background()
 		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
-		requireSupervisionOK(t, s.applyPRStatus(ctx, task, TodoPRStatus{
+		requireSupervisionOK(t, s.applyPRStatus(ctx, task, stages.TodoPRStatus{
 			URL: task.PRURL, State: "open", HeadOID: "head-untried-reval", Conflicts: true, CheckedAt: time.Now(),
 		}))
 		g, ok := pendingPRConflict(s, task.ID)

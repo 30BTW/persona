@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -61,7 +62,7 @@ func newPersonalTodoPolicyHarness(t *testing.T, mods []modapi.Module) (*assistan
 	if err := st.PutSetting(t.Context(), "assistant.origins", map[string]any{
 		"s-inbox": map[string]any{
 			"machine_id": "server",
-			"origin":     assistant.OriginInbox,
+			"origin":     conversationhistory.OriginInbox,
 			"ref":        "event-policy-1",
 			"by":         "start",
 			"at":         time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC),
@@ -133,7 +134,7 @@ func TestInboxPolicyPersonalTodoReadOnlyAndMutatingBoundary(t *testing.T) {
 		svc, hub, _ := newPersonalTodoPolicyHarness(t, []modapi.Module{})
 
 		// Default profile: personal_todo_list passes inboxModelRefusal (fetches fresh config, not refused by Inbox policy).
-		res := callInboxPolicyMCP(t, svc, "s-inbox", assistant.OriginInbox, "personal_todo_list", nil)
+		res := callInboxPolicyMCP(t, svc, "s-inbox", conversationhistory.OriginInbox, "personal_todo_list", nil)
 		text := policyResultText(res)
 		for _, forbidden := range []string{"Inbox conversations cannot call", "Use inbox_suggest", "Inbox read policy", "Inbox read profile"} {
 			if strings.Contains(text, forbidden) {
@@ -153,7 +154,7 @@ func TestInboxPolicyPersonalTodoReadOnlyAndMutatingBoundary(t *testing.T) {
 				hub.mu.Lock()
 				before := hub.configCalls
 				hub.mu.Unlock()
-				got := callInboxPolicyMCP(t, svc, "s-inbox", assistant.OriginInbox, name, nil)
+				got := callInboxPolicyMCP(t, svc, "s-inbox", conversationhistory.OriginInbox, name, nil)
 				gotText := policyResultText(got)
 				if !got.IsError || !strings.Contains(gotText, "Use inbox_suggest") {
 					t.Fatalf("%s was not refused with Use inbox_suggest: isError=%v text=%q", name, got.IsError, gotText)
@@ -178,7 +179,7 @@ func TestInboxPolicyPersonalTodoReadOnlyAndMutatingBoundary(t *testing.T) {
 				hub.mu.Unlock()
 
 				for _, name := range []string{"personal_todo_list", "task_list", "todo_list"} {
-					got := callInboxPolicyMCP(t, svc, "s-inbox", assistant.OriginInbox, name, nil)
+					got := callInboxPolicyMCP(t, svc, "s-inbox", conversationhistory.OriginInbox, name, nil)
 					gotText := policyResultText(got)
 					want := "This Inbox read profile does not allow " + name
 					if !got.IsError || !strings.Contains(gotText, want) {
@@ -195,7 +196,7 @@ func TestInboxPolicyPersonalTodoReadOnlyAndMutatingBoundary(t *testing.T) {
 		hub.configErr = errors.New("simulated hub config outage")
 		hub.mu.Unlock()
 
-		got := callInboxPolicyMCP(t, svc, "s-inbox", assistant.OriginInbox, "personal_todo_list", nil)
+		got := callInboxPolicyMCP(t, svc, "s-inbox", conversationhistory.OriginInbox, "personal_todo_list", nil)
 		gotText := policyResultText(got)
 		if !got.IsError || !strings.Contains(gotText, "Inbox read policy is temporarily unavailable") {
 			t.Fatalf("personal_todo_list with unavailable config: isError=%v text=%q", got.IsError, gotText)
@@ -203,7 +204,7 @@ func TestInboxPolicyPersonalTodoReadOnlyAndMutatingBoundary(t *testing.T) {
 
 		// Mutating tools still fail closed directly with Use inbox_suggest even while config is unavailable.
 		for _, name := range mutating {
-			res := callInboxPolicyMCP(t, svc, "s-inbox", assistant.OriginInbox, name, nil)
+			res := callInboxPolicyMCP(t, svc, "s-inbox", conversationhistory.OriginInbox, name, nil)
 			resText := policyResultText(res)
 			if !res.IsError || !strings.Contains(resText, "Use inbox_suggest") {
 				t.Fatalf("%s with unavailable config: isError=%v text=%q, want Use inbox_suggest", name, res.IsError, resText)

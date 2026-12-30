@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -58,7 +59,7 @@ func TestDoneCheckApplyMarksAFinishedTaskDelivered(t *testing.T) {
 	if got.Verdict != verdictDone || got.WouldClose || got.Applied != nil {
 		t.Fatalf("answer: %+v", got)
 	}
-	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Check != nil || stageIndex(now.Stage) >= stageIndex("review") {
+	if now := todoNow(s, todo.ID); now.DoneAt != nil || now.Check != nil || taskview.StageIndex(now.Stage) >= taskview.StageIndex("review") {
 		t.Fatalf("written without apply: done %v, check %+v, stage %q", now.DoneAt, now.Check, now.Stage)
 	}
 

@@ -111,6 +111,12 @@ func (s *Service) deferWorkCard(ctx context.Context, ix proto.Interaction, line 
 	return nil
 }
 
+// chanMutex is a mutex that can be waited for with a context.
+type chanMutex chan struct{}
+
+func newChanMutex() chanMutex { return make(chanMutex, 1) }
+func (m chanMutex) Unlock()   { <-m }
+
 // lockWorkWrite orders persistence for one session without blocking snapshots or
 // the work of other sessions on a database round trip.
 func (s *Service) lockWorkWrite(ctx context.Context, key [2]string) (func(), error) {

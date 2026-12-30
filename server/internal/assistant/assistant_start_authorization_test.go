@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/sceneuse"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -58,7 +59,7 @@ func assertAssistantDiscoveryOnly(t *testing.T, s *Service, machine string) {
 }
 
 func TestAssistantStartAuthorizesRuntimeDiscovery(t *testing.T) {
-	for _, origin := range []string{OriginUser, OriginInbox} {
+	for _, origin := range []string{conversationhistory.OriginUser, conversationhistory.OriginInbox} {
 		t.Run(origin, func(t *testing.T) {
 			s, devices, f, extensions := privacyService(t)
 			store := &memStore{}
@@ -79,7 +80,7 @@ func TestAssistantStartAuthorizesRuntimeDiscovery(t *testing.T) {
 			}})
 			var session proto.Session
 			var err error
-			if origin == OriginInbox {
+			if origin == conversationhistory.OriginInbox {
 				f.inbox = newFakeInbox()
 				f.inbox.cfg.Agent = InboxAgentConfig{Enabled: true, Machine: "other"}
 				it := &record.InboxItem{ID: "event", Title: "Message", Agent: &record.InboxAgent{State: record.AgentRunning, ProcessingTurn: "runtime-discovery"}}
@@ -97,13 +98,7 @@ func TestAssistantStartAuthorizesRuntimeDiscovery(t *testing.T) {
 			assertAssistantDiscoveryOnly(t, s, "other")
 			assertStartingAssistantTools(t, s, "other", "proc-starting", false)
 			assertStartingAssistantTools(t, s, "work", session.SessionID, false)
-			s.origins.mu.Lock()
-			var o convOrigin
-			if recorded := s.origins.m[session.SessionID]; recorded != nil {
-				o = *recorded
-			}
-			s.origins.mu.Unlock()
-			if o.By != originByStart || o.Origin != origin || o.MachineID != "other" {
+			if o, _ := s.origins().Of(t.Context(), session.SessionID); !o.ByStart() || !o.Is(origin) || o.Machine() != "other" {
 				t.Fatalf("recorded origin=%+v", o)
 			}
 			// A manager restart reloads the recorded grant, without a new start window.
@@ -134,10 +129,8 @@ func TestAssistantFailedStartRevokesRuntimeDiscovery(t *testing.T) {
 	}
 	assertStartingAssistantTools(t, s, "other", "", false)
 	assertStartingAssistantTools(t, s, "other", "proc-starting", false)
-	s.origins.mu.Lock()
-	defer s.origins.mu.Unlock()
-	if len(s.origins.m) != 0 {
-		t.Fatalf("failed start persisted origins=%v", s.origins.m)
+	if all, read := s.origins().All(t.Context()); !read || len(all) != 0 {
+		t.Fatalf("failed start persisted origins=%v (read=%v)", all, read)
 	}
 }
 

@@ -11,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -576,7 +578,7 @@ func TestInboxConversationResumes(t *testing.T) {
 	it := actionItem("lark:f1:11", time.Now())
 	it.Agent = &record.InboxAgent{State: record.AgentRunning, StartedAt: &old, Task: "看看"}
 	h.Service.inbox.look().Items()[it.ID] = it
-	h.Service.originSet(context.Background(), "server", "s-found", OriginInbox, it.ID, "")
+	h.Service.originSet(context.Background(), "server", "s-found", conversationhistory.OriginInbox, it.ID, "")
 	h.f.setSessions("server", proto.Session{SessionID: "s-found", Status: proto.StatusIdle})
 	h.Service.sweepInboxAgents(context.Background(), cfg, time.Now())
 	if it.Agent.State != record.AgentQueued {
@@ -604,7 +606,7 @@ func TestInboxConversationResumes(t *testing.T) {
 	h.f.mu.Lock()
 	h.f.failSend = nil
 	h.f.mu.Unlock()
-	h.originsForget(t, "s-found")
+	h.Service.origins().Drop(t.Context(), "s-found") // it is gone from the machine
 	h.Service.startInboxAgents(context.Background(), cfg)
 	if it.Agent.SessionID == "" || it.Agent.SessionID == "s-found" {
 		t.Fatalf("no new conversation: %+v", it.Agent)
@@ -615,14 +617,6 @@ func TestInboxConversationResumes(t *testing.T) {
 			t.Errorf("the new conversation's first message lacks %q:\n%s", want, first)
 		}
 	}
-}
-
-// originsForget drops a conversation's origin (it is gone from the machine).
-func (h *inboxHub) originsForget(t *testing.T, sid string) {
-	t.Helper()
-	h.Service.origins.mu.Lock()
-	delete(h.Service.origins.m, sid)
-	h.Service.origins.mu.Unlock()
 }
 
 // An Agent the event's conversation starts: the chain links it, the event is In progress (Agent is working).
@@ -782,7 +776,7 @@ func TestInboxForgottenItemsDropTheirDeliveryLocks(t *testing.T) {
 func TestInboxSpawnedTodoAutoSettlesOnReplyArchiveAndGuards(t *testing.T) {
 	ctx := context.Background()
 	h, _, it := handledHub(t)
-	h.Service.originSet(ctx, "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(ctx, "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 	mkTodo := func(title, origin, sid string) Todo {
 		td, err := h.Service.createTodo(ctx, title, "prep", origin, "")
 		if err != nil {
@@ -801,7 +795,7 @@ func TestInboxSpawnedTodoAutoSettlesOnReplyArchiveAndGuards(t *testing.T) {
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusIdle}, proto.Session{SessionID: "sub-idle", Status: proto.StatusIdle}, proto.Session{SessionID: "sub-work", Status: proto.StatusWorking},
 		proto.Session{SessionID: "sub-pr", Status: proto.StatusIdle}, proto.Session{SessionID: "sub-main", Status: proto.StatusIdle}, proto.Session{SessionID: "sub-shared", Status: proto.StatusIdle})
 	h.Service.todos.mu.Lock()
-	h.Service.todos.todos[prep.ID].Supervision, h.Service.todos.todos[prTask.ID].PRStatus = &Supervision{State: reviewUserCheck}, &TodoPRStatus{URL: "https://github.com/org/repo/pull/7", State: "open"}
+	h.Service.todos.todos[prep.ID].Supervision, h.Service.todos.todos[prTask.ID].PRStatus = &Supervision{State: reviewUserCheck}, &stages.TodoPRStatus{URL: "https://github.com/org/repo/pull/7", State: "open"}
 	h.Service.todos.mu.Unlock()
 	other := actionItem("other-open", time.Now())
 	other.Agent = &record.InboxAgent{State: record.AgentRunning, TodoID: shared.ID}

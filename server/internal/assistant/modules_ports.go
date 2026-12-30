@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistant/filetransfer"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
@@ -24,6 +25,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -94,7 +97,7 @@ func (p briefTaskPort) AskCopy(todoID, lang string) (modapi.BriefAsk, bool) {
 		return modapi.BriefAsk{}, false
 	}
 	l := i18n.Lang(lang)
-	var delivery *TodoDelivery
+	var delivery *stages.TodoDelivery
 	if t, ok := p.s.todoNow(todoID); ok {
 		delivery = currentDelivery(t)
 	}
@@ -578,12 +581,12 @@ func (briefPromptPort) RenderNorthStarFacts(lines []string) string {
 	return prompts.RenderNorthStarFacts(lines)
 }
 func (briefPromptPort) BriefDayRunes(day *modapi.BriefDay) int { return prompts.BriefDayRunes(day) }
-func (briefPromptPort) StripContext(text string) string        { return stripContext(text) }
+func (briefPromptPort) StripContext(text string) string        { return channelpace.ClipContext(text) }
 func (briefPromptPort) BoardRowMarkdown(lang string, n int, row modapi.BriefBoardRow) string {
 	return boardRowMarkdown(i18n.Lang(lang), n, fromBriefBoardRow(row))
 }
 func (briefPromptPort) OpenStageBar(lang, stage string) string {
-	return stageBar(i18n.Lang(lang), stage, false)
+	return taskview.StageBar(i18n.Lang(lang), stage, false)
 }
 func (briefPromptPort) BoardRowPlain(lang string, n int, row modapi.BriefBoardRow) string {
 	l := i18n.Lang(lang)
@@ -655,8 +658,8 @@ func (h webPublishHost) GuestOf(ctx context.Context, machine, session string) ([
 }
 
 func (h webPublishHost) ConversationOrigin(ctx context.Context, machine, session string) (string, string, string, string, bool, error) {
-	origin, ref, ext, originMachine, found, err := h.s.conversationOriginOf(ctx, machine, session)
-	return originMachine, origin, ref, ext, found, err
+	o, err := h.s.origins().On(ctx, machine, session)
+	return o.Machine(), o.Kind(), o.Ref(), o.Extension(), o.Noted(), err
 }
 func (h webPublishHost) IsReporter(ctx context.Context, session string) (bool, error) {
 	return h.s.isReporterChecked(ctx, session)

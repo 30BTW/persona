@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -311,7 +312,7 @@ type prStatusRoutes struct {
 	conflictFallback, reviewFallback, terminalFallback todoruntime.Key
 }
 
-func (s *Service) routePREvents(ctx context.Context, t Todo, cur todoStage, held *TaskReview, status TodoPRStatus) (prStatusRoutes, error) {
+func (s *Service) routePREvents(ctx context.Context, t Todo, cur stages.TodoStage, held *TaskReview, status stages.TodoPRStatus) (prStatusRoutes, error) {
 	var routes prStatusRoutes
 	if held != nil && held.AgentWait != nil && held.AgentWait.Outcome == "" {
 		// wait_until owns the exact worker and requested event subset. The generic PR router must not send a
@@ -334,7 +335,7 @@ func (s *Service) routePREvents(ctx context.Context, t Todo, cur todoStage, held
 			}
 		case ev.Kind == prEventKindConflict:
 			routes.conflict, routes.conflictFallback = answer.cause == nil, answer.fallback
-		case ev.Kind == prEventKindReview && (parkReviewChangeRequested(held, status) || externalParkPRURL(held) != "" && status.submittedReview.ID > 0 && parkPREvent(held) == prEventTerminalOrReview):
+		case ev.Kind == prEventKindReview && (parkReviewChangeRequested(held, status) || externalParkPRURL(held) != "" && status.SubmittedReview.ID > 0 && parkPREvent(held) == prEventTerminalOrReview):
 			routes.review, routes.reviewFallback = answer.cause == nil, answer.fallback
 		case answer.cause != nil:
 			if err := s.queuePRFallback(ctx, t, ev, answer); err != nil {

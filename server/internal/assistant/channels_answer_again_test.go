@@ -34,7 +34,7 @@ func TestNoAnswerAsksTheConversationAgain(t *testing.T) {
 	clock(channel.AnswerSettle + time.Second)
 	s.checkChannelRun(r.ID)
 	ask := sendOnceText(h.Hub.(*fakeHub))
-	if len(*sent) != 0 || !strings.Contains(ask, "最终回答") || !r.Asked() {
+	if len(*sent) != 0 || !strings.Contains(ask, "最终回答") || !asked(s, r) {
 		t.Fatalf("not asked again: sent %v, ask %q, run %+v", *sent, ask, r)
 	}
 	h.items = append(h.items,
@@ -54,7 +54,7 @@ func TestPlaceholderAnswerSaysWhy(t *testing.T) {
 	s.checkChannelRun(r.ID)
 	clock(channel.AnswerSettle + time.Second)
 	s.checkChannelRun(r.ID)
-	if !r.Asked() || len(*sent) != 0 {
+	if !asked(s, r) || len(*sent) != 0 {
 		t.Fatalf("placeholder answered: %v", *sent)
 	}
 	h.items = append(h.items,
@@ -95,7 +95,7 @@ func TestSettleWaitStartsAgainAfterWorking(t *testing.T) {
 	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true})
 	clock(time.Second)
 	s.checkChannelRun(r.ID)
-	if len(*sent) != 0 || r.Asked() {
+	if len(*sent) != 0 || asked(s, r) {
 		t.Fatalf("the old wait counted: sent %v, asked %v", *sent, r.Asked())
 	}
 }
@@ -111,8 +111,8 @@ func TestChannelRunAnswersAfterAnAbsorbedMessageAndCompaction(t *testing.T) {
 		proto.Item{ID: "n6", Seq: 6, Role: "system", Kind: proto.KindNotice, Text: transcript.CompactedNotice, Compact: &proto.Compact{Trigger: "auto"}}, proto.Item{ID: "n7", Seq: 7, Role: "system", Kind: proto.KindNotice, Text: transcript.CompactSummaryNotice},
 		proto.Item{ID: "a8", Seq: 8, Role: "assistant", Kind: proto.KindText, Text: "All three machines are healthy."})
 	s.checkChannelRun(r.ID)
-	if got := sentText(*sent); got != "All three machines are healthy." || len(s.channelRuns("examplechat")) != 0 {
-		t.Fatalf("sent %q, runs %+v", got, s.channelRuns("examplechat"))
+	if got := sentText(*sent); got != "All three machines are healthy." || len(s.channels().Runs("examplechat")) != 0 {
+		t.Fatalf("sent %q, runs %+v", got, s.channels().Runs("examplechat"))
 	}
 }
 
@@ -129,7 +129,7 @@ func TestSettleWaitStartsAgainAfterAnInFlightWait(t *testing.T) {
 	s.checkChannelRun(r.ID)
 	clock(4 * time.Minute)
 	s.checkChannelRun(r.ID)
-	if len(*sent) != 0 || r.Asked() {
+	if len(*sent) != 0 || asked(s, r) {
 		t.Fatalf("the settle wait from before the hold counted: sent %v, asked %v", *sent, r.Asked())
 	}
 }
@@ -140,7 +140,12 @@ func TestProgressStopsAtAnotherDestinationsMessage(t *testing.T) {
 	h.items = append(h.items, proto.Item{Seq: 4, Role: "user", Kind: proto.KindText, Text: "x", ClientMsgID: "app-7", Queued: true}, proto.Item{Seq: 5, Role: "assistant", Kind: proto.KindText, Text: "for the app"})
 	s.SessionItems(t.Context(), SessionItems{MachineID: "server", SessionID: "s1", Items: h.items})
 	s.SessionDelta(t.Context(), SessionDelta{MachineID: "server", SessionID: "s1", Text: "for the app"})
-	if p := s.chans.live[r.ID]; p.live != "" || len(p.items) != 2 || p.upTo != 5 {
-		t.Fatalf("shown: %q, %d items, up to %d", p.live, len(p.items), p.upTo)
-	}
+	s.SessionItems(t.Context(), SessionItems{MachineID: "server", SessionID: "s1", Items: h.items}) // seen already
+	items, _ := s.channels().Items(r.ID)
+	shown, _ := liveTurn(s, r).ShowDue(false, r.Started, 0, 0)
+	shown.Visit(func(_ time.Duration, _ []string, words string) {
+		if words != "" || len(items) != 2 {
+			t.Fatalf("shown: %q, %d items", words, len(items))
+		}
+	})
 }

@@ -86,8 +86,8 @@ func TestFeishuAnswerOpenButtonOnLastPiece(t *testing.T) {
 			f := s.hub.(*fakeHub)
 			withWebBot(f, tc.web)
 			f.setSessions("server", proto.Session{SessionID: "c1", MachineID: "server", Assistant: true})
-			r, _ := cotRun(s)
-			s.finishChannelRun(r, &channel.Result{Answer: tc.answer})
+			r := cotRun(s)
+			finishRun(s, r, &channel.Result{Answer: tc.answer})
 			cards := answerCardsIn(posts)
 			if tc.name == "short answer with web" {
 				if len(cards) != 1 {

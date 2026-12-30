@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -82,7 +83,7 @@ func closeoutWork(c proto.Closeout, artifacts []proto.WorkArtifact, lang i18n.La
 		return unfinished(w, lang)
 	}
 	w.Phase, w.Line = proto.WorkBlocked, clip(wait, 60)
-	if c.Unblock == unblockUser {
+	if c.Unblock == stages.UnblockUser {
 		w.On = proto.WaitUser
 		w.Questions = []proto.Question{{Question: wait, Options: []proto.QuestionOption{
 			{Label: answerLabel(lang, answerOK)}, {Label: answerLabel(lang, answerSkip)},
@@ -108,7 +109,7 @@ func (s *Service) checkCloseout(ctx context.Context, c *proto.Closeout, artifact
 
 func closeoutChecked(r deployResult) *proto.CloseoutChecked {
 	switch r.State {
-	case deployIn:
+	case stages.DeployIn:
 		checked := &proto.CloseoutChecked{Deployed: proto.CloseoutYes, LocalDeployment: r.Receipt.byHead && !strings.EqualFold(r.Receipt.sha, r.Merge)}
 		if r.Merge != "" {
 			checked.Merged = proto.CloseoutYes
@@ -116,11 +117,11 @@ func closeoutChecked(r deployResult) *proto.CloseoutChecked {
 			checked.Merged = proto.CloseoutNo
 		}
 		return checked
-	case deployOut:
+	case stages.DeployOut:
 		return &proto.CloseoutChecked{Merged: proto.CloseoutYes, Deployed: proto.CloseoutNo}
-	case deployUnmerged:
+	case stages.DeployUnmerged:
 		return &proto.CloseoutChecked{Merged: proto.CloseoutNo, Deployed: proto.CloseoutNo}
-	case deployNotIn:
+	case stages.DeployNotIn:
 		checked := &proto.CloseoutChecked{Deployed: proto.CloseoutNo}
 		if r.Merge != "" {
 			checked.Merged = proto.CloseoutYes

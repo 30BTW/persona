@@ -8,6 +8,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -370,9 +371,9 @@ func (h askerCloseHost) Decisions(ctx context.Context, id string) ([]db.TodoDeci
 
 func (s *Service) routineChecks(ctx context.Context) askround.RoutineChecks {
 	return askround.NewRoutineChecks(s.schedule(), func(machine, session, task string) time.Time {
-		o, _ := s.originOf(ctx, session)
-		if o != nil && o.By == originByStart && o.Origin == OriginTask && o.Ref == task && o.MachineID == machine && !o.Visitor && o.DM == "" && o.Ext == "" {
-			return o.At
+		o, _ := s.origins().Of(ctx, session)
+		if o.ByStart() && o.Is(conversationhistory.OriginTask) && o.Ref() == task && o.Machine() == machine && !o.Visitor() && o.VisitorTree() == "" && o.Extension() == "" {
+			return o.Since()
 		}
 		return time.Time{}
 	}, s.notedRefSpaces)

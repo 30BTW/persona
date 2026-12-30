@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -744,7 +745,7 @@ func TestServiceDeliverNotesDetachesDeadAndReadOnlySessionsAndStartsReplacement(
 			_ = st.PutSetting(ctx, "assistant.origins", map[string]any{
 				"s-dead": map[string]any{
 					"machine_id": "server",
-					"origin":     assistant.OriginInbox,
+					"origin":     conversationhistory.OriginInbox,
 					"ref":        itemID,
 					"by":         "start",
 					"at":         now.Add(-5 * time.Minute),
@@ -1001,7 +1002,7 @@ func TestServiceConversationsByEventSkipsDeletedOrigin(t *testing.T) {
 	_ = st.PutSetting(ctx, "assistant.origins", map[string]any{
 		"s-deleted-origin": map[string]any{
 			"machine_id": "server",
-			"origin":     assistant.OriginInbox,
+			"origin":     conversationhistory.OriginInbox,
 			"ref":        itemID,
 			"by":         "start",
 			"at":         now.Add(-2 * time.Minute),
@@ -1723,7 +1724,7 @@ func TestServiceDeadSessionRecoveryBackoffCapAndRetainsLost(t *testing.T) {
 		_ = st.PutSetting(ctx, "assistant.origins", map[string]any{
 			"s-dead-origin": map[string]any{
 				"machine_id": "server",
-				"origin":     assistant.OriginInbox,
+				"origin":     conversationhistory.OriginInbox,
 				"ref":        itemID,
 				"by":         "start",
 				"at":         now.Add(-5 * time.Minute),
@@ -1931,7 +1932,7 @@ func TestServiceInboxSessionDeletedEmptyMachine(t *testing.T) {
 		_ = st.PutSetting(ctx, "assistant.origins", map[string]any{
 			"s-legacy-del": map[string]any{
 				"machine_id": "",
-				"origin":     assistant.OriginInbox,
+				"origin":     conversationhistory.OriginInbox,
 				"ref":        itemID,
 				"by":         "start",
 				"at":         now.Add(-2 * time.Minute),
@@ -2874,7 +2875,7 @@ func TestClosedItemDeliveryGateAndDebouncedConclusionRace(t *testing.T) {
 		if err := baseStore.PutSetting(ctx, "assistant.origins", map[string]any{
 			"s-toctou": map[string]any{
 				"machine_id": "server",
-				"origin":     assistant.OriginInbox,
+				"origin":     conversationhistory.OriginInbox,
 				"ref":        itemID,
 				"by":         "start",
 				"at":         now.Add(-time.Minute),

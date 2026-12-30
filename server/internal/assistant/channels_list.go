@@ -3,10 +3,10 @@ package assistant
 import (
 	"context"
 	"net/http"
-	"slices"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -17,14 +17,9 @@ import (
 // channelsNow is the hub's list of the channels (channels.list), kept a few seconds: for what looks often (a run's
 // sink every second, every card and turn's end).
 func (s *Service) channelsNow(ctx context.Context) ([]channel.View, error) {
-	c := &s.chans
-	c.mu.Lock()
-	if c.list != nil && time.Since(c.listAt) < 3*time.Second {
-		out := c.list
-		c.mu.Unlock()
-		return out, nil
+	if list, fresh := s.channels().Listed(); fresh {
+		return list, nil
 	}
-	c.mu.Unlock()
 	list, err := s.channelsFresh(ctx)
 	return list.Channels, err
 }
@@ -36,25 +31,13 @@ type channelTransportList struct {
 
 // channelsFresh is the hub's list of the channels now (the app's pages: a switch just changed shows at once).
 func (s *Service) channelsFresh(ctx context.Context) (channelTransportList, error) {
-	c := &s.chans
 	started := time.Now()
 	var res channelTransportList
 	if err := s.appCall(ctx, AppChannels, ChannelsList, map[string]any{}, &res); err != nil {
 		return channelTransportList{}, err
 	}
-	c.mu.Lock()
-	if !c.listAt.After(started) {
-		c.list, c.listAt = res.Channels, time.Now()
-	}
-	c.mu.Unlock()
+	s.channels().KeepList(res.Channels, started)
 	return res, nil
-}
-
-// forgetChannelList: a switch or binding changed: the next look asks the hub again.
-func (s *Service) forgetChannelList() {
-	s.chans.mu.Lock()
-	s.chans.list, s.chans.listAt = nil, time.Now()
-	s.chans.mu.Unlock()
 }
 
 // pluginChannel is channel id when a plugin contributes it (false when there is no such channel now, or the hub
@@ -96,74 +79,59 @@ func withRequestLang(r *http.Request) *http.Request {
 }
 
 // channelList is every channel as the app sees it: the hub's list with what is the assistant's filled in.
-func (s *Service) channelList(ctx context.Context) ([]channel.View, error) {
-	s.chans.routingMu.Lock()
-	defer s.chans.routingMu.Unlock()
-	list, err := s.channelsFresh(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]channel.View, len(list.Channels))
-	for i, v := range list.Channels {
-		out[i], _, err = s.channelViewWithRevision(ctx, v)
-		if err != nil {
-			return nil, err
+func (s *Service) channelList(ctx context.Context) (out []channel.View, err error) {
+	s.channels().WhileSettled(func() {
+		var list channelTransportList
+		if list, err = s.channelsFresh(ctx); err != nil {
+			return
 		}
-	}
-	return out, nil
+		out = make([]channel.View, len(list.Channels))
+		for i, v := range list.Channels {
+			if out[i], _, err = s.channelViewWithRevision(ctx, v); err != nil {
+				out = nil
+				return
+			}
+		}
+	})
+	return out, err
 }
 
-func (s *Service) channelPrefsSnapshot(ctx context.Context, id string) (channelPrefs, bool) {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s.loadChannelsLocked(ctx)
-	return c.prefsForUpdate(id), c.loaded
-}
-
-func (s *Service) channelViewWithRevision(ctx context.Context, v channel.View) (channel.View, channelPrefs, error) {
-	prefs, loaded := s.channelPrefsSnapshot(ctx, v.ID)
-	if !loaded && !channelReadOnly(v) {
-		return channel.View{}, channelPrefs{}, errChannelsUnread
+func (s *Service) channelViewWithRevision(ctx context.Context, v channel.View) (channel.View, channelbook.Settings, error) {
+	set, read := s.channels().Settings(ctx, v.ID)
+	if !read && !channelReadOnly(v) {
+		return channel.View{}, channelbook.Settings{}, channelpace.ErrStateUnread
 	}
-	v = s.channelWithPrefs(ctx, v, prefs)
-	v.Revision = channelroute.RevisionWithPolicy(v, prefs.RoutingVersion, prefs.Target, prefs.ThreadMode, prefs.ThreadIdleHours, prefs.Features, prefs.PrivatePolicy, prefs.GroupPolicy, prefs.GroupOverrides)
-	return v, prefs, nil
+	v = s.channelWithSettings(ctx, v, set)
+	v.Revision = set.Revision(v)
+	return v, set, nil
 }
 
 // filledChannel is v with its target, and a plugin channel's features.
 func (s *Service) filledChannel(ctx context.Context, v channel.View) channel.View {
-	prefs, _ := s.channelPrefsSnapshot(ctx, v.ID)
-	return s.channelWithPrefs(ctx, v, prefs)
+	set, _ := s.channels().Settings(ctx, v.ID)
+	return s.channelWithSettings(ctx, v, set)
 }
 
-func (s *Service) channelWithPrefs(ctx context.Context, v channel.View, prefs channelPrefs) channel.View {
+func (s *Service) channelWithSettings(ctx context.Context, v channel.View, set channelbook.Settings) channel.View {
 	switch {
 	case v.ID == channel.Feishu:
 		t := s.feishuChannelTarget(ctx)
 		v.Target = &t
 	case v.Source == channel.SourcePlugin && (v.Kind == channel.KindIM || v.Kind == channel.KindMention) && v.Installed:
-		t := channel.Target{Kind: channel.TargetMain}
-		if v.Kind == channel.KindMention {
-			t.Kind = channel.TargetNew
-		}
-		if prefs.Target != nil {
-			t = *prefs.Target
+		t, chosen := set.Target()
+		if !chosen {
+			t = channel.Target{Kind: channel.TargetMain}
+			if v.Kind == channel.KindMention {
+				t.Kind = channel.TargetNew
+			}
 		}
 		if t.Kind == channel.TargetConversation && t.Title == "" {
 			t.Title = s.conversationTitle(ctx, t.MachineID, t.SessionID)
 		}
 		v.Target = &t
-		v.ThreadMode = prefs.ThreadMode.ForDisplay(v.Capabilities.Threads)
-		v.ThreadIdleHours = prefs.ThreadIdleHours
-		v.PrivatePolicy, v.GroupPolicy, v.GroupOverrides = channelroute.DisplayRouting(
-			v.ThreadMode, prefs.PrivatePolicy, prefs.GroupPolicy, prefs.GroupOverrides)
+		v = set.Threads(v)
 		if v.Kind == channel.KindIM {
-			features := prefs.Features
-			if features == nil {
-				features = channel.DefaultFeatures
-			}
-			v.Features = channel.PluginFeatures(s.botLang(ctx), v.Capabilities, features)
+			v.Features = channel.PluginFeatures(s.botLang(ctx), v.Capabilities, set.Features())
 		}
 	}
 	return v
@@ -180,26 +148,25 @@ func (s *Service) conversationTitle(ctx context.Context, machine, session string
 
 type channelRead struct {
 	view      channel.View
-	prefs     channelPrefs
+	settings  channelbook.Settings
 	overrides map[string]*channel.TargetOverride
 }
 
-func (s *Service) channelView(ctx context.Context, id string) (channelRead, bool, error) {
-	s.chans.routingMu.Lock()
-	defer s.chans.routingMu.Unlock()
-	return s.channelViewLocked(ctx, id)
+func (s *Service) channelView(ctx context.Context, id string) (read channelRead, found bool, err error) {
+	s.channels().WhileSettled(func() { read, found, err = s.channelViewSettled(ctx, id) })
+	return read, found, err
 }
 
-// channelViewLocked reads the settings and override hints while routingMu is held.
-func (s *Service) channelViewLocked(ctx context.Context, id string) (channelRead, bool, error) {
+// channelViewSettled reads the settings and override hints; it runs inside channelbook.Book.WhileSettled.
+func (s *Service) channelViewSettled(ctx context.Context, id string) (channelRead, bool, error) {
 	list, err := s.channelsFresh(ctx)
 	if err != nil {
 		return channelRead{}, false, err
 	}
 	for _, v := range list.Channels {
 		if v.ID == id {
-			view, prefs, err := s.channelViewWithRevision(ctx, v)
-			return channelRead{view: view, prefs: prefs, overrides: list.TargetOverrides}, true, err
+			view, set, err := s.channelViewWithRevision(ctx, v)
+			return channelRead{view: view, settings: set, overrides: list.TargetOverrides}, true, err
 		}
 	}
 	return channelRead{}, false, nil
@@ -228,17 +195,17 @@ func (s *Service) channelDetailFrom(ctx context.Context, read channelRead) chann
 	v := read.view
 	d := channel.Detail{
 		View:           v,
-		Conversations:  slices.Clone(read.prefs.Recent),
-		TargetOverride: read.targetOverride(),
+		Conversations:  read.settings.Recent(),
+		TargetOverride: read.settings.TargetOverride(v, read.overrides),
 		SettingsURL:    channelSettingsURL(v),
 	}
 	switch v.ID {
 	case channel.Feishu:
-		d.Waiting = s.channelWaiting(v.ID)
+		d.Waiting = s.channels().Waiting(v.ID)
 		d.Waiting.Asks = s.larkModule().CardsWaiting()
 	case channel.App:
 	default:
-		d.Waiting = s.channelWaiting(v.ID)
+		d.Waiting = s.channels().Waiting(v.ID)
 	}
 	for i := range d.Conversations {
 		if t := s.conversationTitle(ctx, d.Conversations[i].MachineID, d.Conversations[i].SessionID); t != "" {
@@ -246,11 +213,6 @@ func (s *Service) channelDetailFrom(ctx context.Context, read channelRead) chann
 		}
 	}
 	return d
-}
-
-func (r channelRead) targetOverride() *channel.TargetOverride {
-	v := r.view
-	return channelroute.TargetOverrideFor(v, r.prefs.ThreadMode, r.prefs.PrivatePolicy, r.prefs.GroupPolicy, r.prefs.GroupOverrides, r.overrides)
 }
 
 // isAssistantConversation: session on machine is one of the assistant's conversations, as the hub lists it.

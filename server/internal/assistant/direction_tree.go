@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
@@ -261,16 +262,15 @@ func (s *Service) directionSessionsOn(ctx context.Context, machine string, list 
 		return false
 	}
 	var opened []string // the recorded machines of sessions a conversation opened
-	o := &s.origins
-	o.mu.Lock()
-	if s.originsLocked(ctx) {
-		for i := range list {
-			if origin := o.m[list[i].SessionID]; origin != nil && origin.Origin == OriginSpawned && origin.Ref != "" && origin.Ref != cfg.BackgroundSupervisor {
-				opened = append(opened, cmp.Or(origin.MachineID, cfg.MachineID))
-			}
+	ids := make([]string, len(list))
+	for i := range list {
+		ids[i] = list[i].SessionID
+	}
+	for _, origin := range s.origins().OfEach(ctx, ids) {
+		if origin.Is(conversationhistory.OriginSpawned) && origin.Ref() != "" && origin.Ref() != cfg.BackgroundSupervisor {
+			opened = append(opened, cmp.Or(origin.Machine(), cfg.MachineID))
 		}
 	}
-	o.mu.Unlock()
 	return slices.ContainsFunc(opened, func(m string) bool { return s.canonical(m) == machine })
 }
 
@@ -529,7 +529,7 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 	tb, cfg, names := s.directionTreeParts(ctx, now)
 	look := newDirectionLook(s, tb)
 	rules, rulesErr := s.directionRulesNow(ctx, cfg)
-	origins, originErr := s.directionOriginRecords(ctx)
+	origins, originErr := s.directionOrigins(ctx)
 	// Extension reads retain their existing projection. Ordinary conversation titles and sessions belong to the owner tree.
 	_, scoped := ctx.Value(extensionReaderKey{}).(extensionGrant)
 	var conversations map[string]string

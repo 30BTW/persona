@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -64,7 +65,7 @@ func TestCriterionMergedReferenceWithCheckedMergeCommitRemainsMet(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.observeCriterionPR(context.Background(), task.ID, TodoPRStatus{URL: reference, State: "merged", HeadOID: originalHead, CheckedAt: time.Now().UTC()})
+	s.observeCriterionPR(context.Background(), task.ID, stages.TodoPRStatus{URL: reference, State: "merged", HeadOID: originalHead, CheckedAt: time.Now().UTC()})
 	raw := todoNow(s, task.ID)
 	view := formatTodo(raw)
 	if raw.Supervision.Criteria[1].State != "met" || view.Supervision.Criteria[1].State != "met" || view.Supervision.Criteria[1].Artifacts[0].Stale {

@@ -119,7 +119,7 @@ func TestUrgentFallbackSuppressesChannelCopiesWhenPushSuppressed(t *testing.T) {
 					t.Fatalf("channel sends = %d (%v), want %d", len(got), got, tc.wantChannelCopies)
 				}
 				for _, ch := range []string{channel.Feishu, "examplechat", "otherchat"} {
-					if got := s.pushedLately(ch, "server", "s1"); got != tc.wantPushedLately {
+					if got := s.channels().PushedLately(ch, "server", "s1"); got != tc.wantPushedLately {
 						t.Fatalf("pushedLately(%q) = %v, want %v", ch, got, tc.wantPushedLately)
 					}
 				}

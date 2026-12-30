@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -510,7 +511,7 @@ func inboxFailedSession(sid, ref, launcher, agent, model, errText string, turnAt
 		SessionID:      sid,
 		Title:          sid,
 		Assistant:      true,
-		Origin:         assistant.OriginInbox,
+		Origin:         conversationhistory.OriginInbox,
 		OriginRef:      ref,
 		Status:         proto.StatusIdle,
 		State:          proto.StateIdle,
@@ -536,7 +537,7 @@ func TestInboxLookingItemOwnedBySweepNotAgentsWork(t *testing.T) {
 	t.Run("backfill_skips_active_looking_item", func(t *testing.T) {
 		st := newInboxTransientStore()
 		seedInboxTransientBaseSettings(t, st, "")
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, itemID)
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, itemID)
 		st.seedInboxItem(t, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Active item",
 			"context": "hello", "tier": record.TierAction, "last": "m1",
@@ -574,7 +575,7 @@ func TestInboxLookingItemOwnedBySweepNotAgentsWork(t *testing.T) {
 	t.Run("preexisting_due_wake_is_cleared_without_sending", func(t *testing.T) {
 		st := newInboxTransientStore()
 		seedInboxTransientBaseSettings(t, st, "")
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, itemID)
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, itemID)
 		st.seedInboxItem(t, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Active item",
 			"context": "hello", "tier": record.TierAction, "last": "m1",
@@ -686,7 +687,7 @@ func TestInboxTerminalDetachedAndDisabledRetireTransientWakes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			st := newInboxTransientStore()
 			seedInboxTransientBaseSettings(t, st, "")
-			st.seedOrigin(t, "box", "s-retire", assistant.OriginInbox, tc.ref)
+			st.seedOrigin(t, "box", "s-retire", conversationhistory.OriginInbox, tc.ref)
 			tc.seedItem(t, st)
 			st.seedDueTransientWork(t, "box", "s-retire", turnAt, errText, 1)
 			hub := newInboxTransientHub(tc.agentEnabled, inboxFailedSession("s-retire", tc.ref, "super-relay", "claude", "sonnet-5-5", errText, turnAt))
@@ -714,7 +715,7 @@ func TestInboxTransientRetryAlignsSameEngineModelEvenWhenOldLauncherUnusable(t *
 
 	st := newInboxTransientStore()
 	seedInboxTransientBaseSettings(t, st, "")
-	st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+	st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 	seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 		Provider:       "launcher.ark-plan",
 		Model:          "claude-opus-4-6",
@@ -762,7 +763,7 @@ func TestInboxTransientRetryAlignsSameEngineModelEvenWhenOldLauncherUnusable(t *
 	if fp, _ := got["model_fingerprint"].(string); fp == "" {
 		t.Fatalf("transient retry missing model_fingerprint: %+v", got)
 	}
-	if got["origin"] != assistant.OriginInbox || got["origin_known"] != true {
+	if got["origin"] != conversationhistory.OriginInbox || got["origin_known"] != true {
 		t.Fatalf("transient retry lost OriginInbox attestation: origin=%v known=%v", got["origin"], got["origin_known"])
 	}
 	if got["inbox_permission_mode"] != proto.ModeBypass {
@@ -816,7 +817,7 @@ func TestInboxTransientRetryRespectsModelPickBare400AndMatchingBinding(t *testin
 			t.Run(tc.name, func(t *testing.T) {
 				st := newInboxTransientStore()
 				seedInboxTransientBaseSettings(t, st, "autonomous")
-				st.seedOrigin(t, "box", tc.sid, assistant.OriginInbox, "")
+				st.seedOrigin(t, "box", tc.sid, conversationhistory.OriginInbox, "")
 				seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 					Provider: "launcher.ark-plan",
 					Model:    "claude-opus-4-6",
@@ -854,7 +855,7 @@ func TestInboxTransientRetryRespectsModelPickBare400AndMatchingBinding(t *testin
 		const sid = "s-inbox-bare400"
 		st := newInboxTransientStore()
 		seedInboxTransientBaseSettings(t, st, "autonomous")
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 		seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 			Provider: "launcher.super-relay",
 			Model:    "sonnet-5-5",
@@ -878,7 +879,7 @@ func TestInboxTransientRetryRespectsModelPickBare400AndMatchingBinding(t *testin
 		const sid = "s-inbox-match"
 		st := newInboxTransientStore()
 		seedInboxTransientBaseSettings(t, st, "")
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 		seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 			Provider: "launcher.ark-plan",
 			Model:    "claude-opus-4-6",
@@ -903,7 +904,7 @@ func TestInboxTransientRetryRespectsModelPickBare400AndMatchingBinding(t *testin
 				t.Fatalf("matching binding should stay bare without %q: %+v", k, got)
 			}
 		}
-		if got["origin"] != assistant.OriginInbox || got["origin_known"] != true {
+		if got["origin"] != conversationhistory.OriginInbox || got["origin_known"] != true {
 			t.Fatalf("bare inbox retry missing origin attestation: %+v", got)
 		}
 	})
@@ -920,7 +921,7 @@ func TestInboxTransientRetryCrossEngineClearsWakeWithoutLoop(t *testing.T) {
 
 	st := newInboxTransientStore()
 	seedInboxTransientBaseSettings(t, st, "")
-	st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+	st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 	seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 		Provider: "launcher.codex",
 		Model:    "gpt-5.3-codex",
@@ -952,7 +953,7 @@ func TestInboxTransientRetryModelPickReadErrorFailsClosed(t *testing.T) {
 
 	st := newInboxTransientStore()
 	seedInboxTransientBaseSettings(t, st, "")
-	st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+	st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 	seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 		Provider: "launcher.ark-plan",
 		Model:    "claude-opus-4-6",
@@ -982,7 +983,7 @@ func TestInboxOwnerContinuedClosedItemRecoversWithAlignedModel(t *testing.T) {
 
 	st := newInboxTransientStore()
 	seedInboxTransientBaseSettings(t, st, "")
-	st.seedOrigin(t, "box", sid, assistant.OriginInbox, itemID)
+	st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, itemID)
 	doneAt := now.Add(-10 * time.Minute)
 	st.seedInboxItem(t, map[string]any{
 		"id": itemID, "source": "lark", "kind": "dm", "title": "Already replied",
@@ -1152,7 +1153,7 @@ func TestInboxTransientNoProbeLeakInActOnOrEarlyExitWorkWake(t *testing.T) {
 	t.Run("actOn_schedules_without_fallback_telemetry_or_probe_claim", func(t *testing.T) {
 		st := newInboxTransientStore()
 		seedInboxTransientBaseSettings(t, st, "")
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 		seedFallbackChain(t, st)
 		hub := newInboxTransientHub(true, inboxFailedSession(sid, "", "super-relay", "claude", "sonnet-5-5", errText, turnAt))
 
@@ -1187,7 +1188,7 @@ func TestInboxTransientNoProbeLeakInActOnOrEarlyExitWorkWake(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("disable transient_retry: %v", err)
 		}
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 		seedFallbackChain(t, st)
 		st.seedDueTransientWork(t, "box", sid, turnAt, errText, 0)
 		hub := newInboxTransientHub(true, inboxFailedSession(sid, "", "super-relay", "claude", "sonnet-5-5", errText, turnAt))
@@ -1256,7 +1257,7 @@ func TestInboxTransientRetryExistingCodexSessionOmitsServiceTier(t *testing.T) {
 
 	st := newInboxTransientStore()
 	seedInboxTransientBaseSettings(t, st, "")
-	st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+	st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 	seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 		Provider: "launcher.codex",
 		Model:    "gpt-5.4-codex",
@@ -1292,7 +1293,7 @@ func TestInboxTransient429SwitchDoesNotPoisonTargetRatePace(t *testing.T) {
 		const sid = "s-inbox-429-switch"
 		st := newInboxTransientStore()
 		seedInboxTransientBaseSettings(t, st, "")
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 		seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 			Provider: "launcher.ark-plan",
 			Model:    "claude-opus-4-6",
@@ -1338,7 +1339,7 @@ func TestInboxTransient429SwitchDoesNotPoisonTargetRatePace(t *testing.T) {
 		const siblingSID = "s-ark-429-sibling"
 		st := newInboxTransientStore()
 		seedInboxTransientBaseSettings(t, st, "")
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, "")
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, "")
 		seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 			Provider: "launcher.ark-plan",
 			Model:    "claude-opus-4-6",
@@ -1405,7 +1406,7 @@ func TestInboxDraftAgentPendingSuggestionRecoversWhenInboxAgentDisabled(t *testi
 		const itemID, sid = "lark:f1:draft-open", "s-draft-open"
 		st := newInboxTransientStore()
 		seedInboxTransientBaseSettings(t, st, "")
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, itemID)
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, itemID)
 		seedInboxAgentBinding(t, st, assistantwire.ModelBinding{
 			Provider: "launcher.ark-plan",
 			Model:    "claude-opus-4-6",
@@ -1443,7 +1444,7 @@ func TestInboxDraftAgentPendingSuggestionRecoversWhenInboxAgentDisabled(t *testi
 			const itemID, sid = "lark:f1:draft-done", "s-draft-done"
 			st := newInboxTransientStore()
 			seedInboxTransientBaseSettings(t, st, "")
-			st.seedOrigin(t, "box", sid, assistant.OriginInbox, itemID)
+			st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, itemID)
 			item := map[string]any{
 				"id": itemID, "source": "lark", "kind": "dm", "title": "Draft done",
 				"updated_at": now, "arrived_at": now,
@@ -1509,7 +1510,7 @@ func TestInboxBackfillMemoizesInboxConfigPerPass(t *testing.T) {
 	for i := 1; i <= histCount; i++ {
 		itemID := fmt.Sprintf("lark:f1:hist-%d", i)
 		sid := fmt.Sprintf("s-inbox-hist-%d", i)
-		st.seedOrigin(t, "box", sid, assistant.OriginInbox, itemID)
+		st.seedOrigin(t, "box", sid, conversationhistory.OriginInbox, itemID)
 		st.seedInboxItem(t, map[string]any{
 			"id": itemID, "source": "lark", "kind": "dm", "title": "Old closed",
 			"done_at": now.Add(-time.Hour), "done_by": "replied", "updated_at": now, "arrived_at": now,

@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -24,8 +25,8 @@ func TestInboxHandlingVisibilitySnapshot(t *testing.T) {
 	s := newTestService(t, f)
 	setSettings(t, s, func(v *Settings) { v.Main = "main" })
 	for id, origin := range map[string]string{
-		"main": OriginInbox, "inbox": OriginInbox, "user": OriginUser, "channel": OriginChannel,
-		"task": OriginTask, "spawned": OriginSpawned, "extension": OriginExtension, "lark-agent": OriginLarkAgent,
+		"main": conversationhistory.OriginInbox, "inbox": conversationhistory.OriginInbox, "user": conversationhistory.OriginUser, "channel": conversationhistory.OriginChannel,
+		"task": conversationhistory.OriginTask, "spawned": conversationhistory.OriginSpawned, "extension": conversationhistory.OriginExtension, "lark-agent": conversationhistory.OriginLarkAgent,
 	} {
 		s.originSet(ctx, "server", id, origin, "ref", "")
 	}
@@ -34,9 +35,7 @@ func TestInboxHandlingVisibilitySnapshot(t *testing.T) {
 			t.Errorf("%s: archived=%v, want %v", v.SessionID, v.Archived, want)
 		}
 	}
-	s.origins.mu.Lock()
-	s.origins.loaded = false
-	s.origins.mu.Unlock()
+	s.originsBook.Store(nil)
 	s.UserSpoke(ctx, SessionRef{MachineID: "server", SessionID: "inbox"})
 	for _, v := range s.snapshotWithCards(ctx).Sessions {
 		if v.SessionID == "inbox" && (!v.Archived || v.OriginRef != "ref") {
@@ -50,7 +49,7 @@ func TestInboxHandlingVisibilityListsAndLookup(t *testing.T) {
 	s, _, d := boxInventory()
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "box", "main" })
 	d.setSessions("box", []proto.Session{{SessionID: "main", Cwd: "/home/u/.persona/assistant", Status: proto.StatusDone}, {SessionID: "inbox", Cwd: "/home/u/.persona/assistant", Status: proto.StatusDone}, {SessionID: "user", Cwd: "/home/u/.persona/assistant", Status: proto.StatusDone}})
-	s.originSet(ctx, "box", "inbox", OriginInbox, "example:item", "")
+	s.originSet(ctx, "box", "inbox", conversationhistory.OriginInbox, "example:item", "")
 	convs, _ := s.conversations(ctx, false, "")
 	for _, list := range [][]proto.Session{s.view(ctx, false).Conversations, convs} {
 		if len(list) != 2 {
@@ -73,7 +72,7 @@ func TestInboxHandlingVisibilityListsAndLookup(t *testing.T) {
 func TestInboxHandlingVisibilityKeepsInstructions(t *testing.T) {
 	ctx := context.Background()
 	h, _, it := handledHub(t)
-	h.Service.originSet(ctx, "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(ctx, "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 	if _, err := suggestTool(t, h, `{"kind":"conclusion","text":"Check the schedule","outcome":"fyi"}`); err != nil {
 		t.Fatal(err)
 	}
@@ -312,11 +311,11 @@ func setupVisibilityConnectorTools(t *testing.T, h *inboxHub, it *record.InboxIt
 	h.setConfig(func(c *assistantwire.InboxConfig) {
 		c.Agent.ReadProfile, c.Agent.ConnectorTools, c.Visibility = "source_only", tools, vis
 	})
-	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 }
 
 func callVisibilityTool(t *testing.T, h *inboxHub, name, args string) proto.ToolResult {
-	return h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(args), true, OriginInbox)
+	return h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", name, json.RawMessage(args), true, conversationhistory.OriginInbox)
 }
 
 func TestInboxVisibilityToolVetoBeforeConnectorCall(t *testing.T) {
@@ -405,7 +404,7 @@ func TestInboxVisibilityTriageAndReplyVetoBeforeModel(t *testing.T) {
 	})
 	t.Run("pending delivery", func(t *testing.T) {
 		h, _, it := handledPrivateLarkHub(t, "")
-		h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+		h.Service.originSet(t.Context(), "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 		h.Service.inbox.Hold()
 		it.Tell(record.InboxNote{Name: prompts.NoteNewMessages, Context: "SECRET-PRIVATE-PENDING"}, true, time.Now())
 		h.Service.inbox.Release()

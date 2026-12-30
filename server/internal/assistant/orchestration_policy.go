@@ -13,6 +13,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
@@ -182,7 +183,7 @@ func (s *Service) callerRestrictions(ctx context.Context, canon, session string,
 	inboxAgent, inboxErr := s.inboxHasAgentSession(ctx, session)
 	outward := isOutwardReader(ctx) || s.outwardReader(ctx, canon, session)
 	if outward && len(ownerChannel) > 0 && ownerChannel[0] {
-		if o, known := s.originOf(ctx, session); known && o != nil && autonomy.OwnerChannelTaskPlanEligible(o.By, o.Origin, o.Visitor, o.DM, s.visitor(ctx, canon, session), o.MachineID == "" || s.sameMachine(canon, o.MachineID), s.sessionSpacePolicyBlocked(ctx, canon, session)) {
+		if o, _ := s.origins().Of(ctx, session); o.Noted() && autonomy.OwnerChannelTaskPlanEligible(o.NotedBy(), o.Kind(), o.Visitor(), o.VisitorTree(), s.visitor(ctx, canon, session), o.OnMachine(canon, s.sameMachine), s.sessionSpacePolicyBlocked(ctx, canon, session)) {
 			outward = false
 		}
 	}
@@ -198,25 +199,25 @@ func (s *Service) ownerTurnCaller(ctx context.Context, machine, session string) 
 }
 
 func (s *Service) autonomyOriginRole(ctx context.Context, machine, session string, allowChannel bool) (owner, sched, failed bool) {
-	o, loaded := s.originOf(ctx, session)
-	if !loaded || o == nil || o.By != originByStart || (o.MachineID != "" && !s.sameMachine(machine, o.MachineID)) || s.sessionSpacePolicyBlocked(ctx, machine, session) {
+	o, loaded := s.origins().Of(ctx, session)
+	if !o.ByStart() || !o.OnMachine(machine, s.sameMachine) || s.sessionSpacePolicyBlocked(ctx, machine, session) {
 		return false, false, !loaded
 	}
-	if o.Origin == OriginUser && o.Ext == "" {
+	if o.Is(conversationhistory.OriginUser) && o.Extension() == "" {
 		return true, false, false
 	}
-	if allowChannel && autonomy.OwnerChannelTaskPlanEligible(o.By, o.Origin, o.Visitor, o.DM, s.visitor(ctx, machine, session), true, false) {
+	if allowChannel && autonomy.OwnerChannelTaskPlanEligible(o.NotedBy(), o.Kind(), o.Visitor(), o.VisitorTree(), s.visitor(ctx, machine, session), true, false) {
 		return true, false, false
 	}
-	if o.Origin != OriginTask || o.Ext != "" {
+	if !o.Is(conversationhistory.OriginTask) || o.Extension() != "" {
 		return false, false, false
 	}
-	sched, err := s.schedule().OwnerRunConversation(ctx, o.Ref, session, func(m string) bool { return m == "" || s.sameMachine(machine, m) })
+	sched, err := s.schedule().OwnerRunConversation(ctx, o.Ref(), session, func(m string) bool { return m == "" || s.sameMachine(machine, m) })
 	return false, sched && err == nil, err != nil
 }
 
 func (s *Service) isTrustedSupervisorID(ctx context.Context, eff Settings, sid string) bool {
-	if sid == "" || sid == OriginInbox || s.isRoom(sid) {
+	if sid == "" || sid == conversationhistory.OriginInbox || s.isRoom(sid) {
 		return false
 	}
 	return sid == eff.Main || sid == eff.BackgroundSupervisor || s.runtimeLeadEligible(ctx, sid)
@@ -227,7 +228,7 @@ func (s *Service) trustedSupervisedTaskChain(ctx context.Context, eff Settings, 
 		return false, true
 	}
 	if t, ok := s.taskOf(ctx, machine, session); ok {
-		if t.DoneAt != nil || t.Cancelled() || t.InboxItem != "" || t.Origin == "" || t.Origin == OriginInbox {
+		if t.DoneAt != nil || t.Cancelled() || t.InboxItem != "" || t.Origin == "" || t.Origin == conversationhistory.OriginInbox {
 			return false, false
 		}
 		if s.outwardReader(ctx, machine, t.Origin) {
@@ -237,14 +238,14 @@ func (s *Service) trustedSupervisedTaskChain(ctx context.Context, eff Settings, 
 			return true, false
 		}
 		if s.agentSupervised(t) {
-			if lead, _, ok := s.leaderAbove(t); ok && lead.InboxItem == "" && lead.Origin != OriginInbox && !s.outwardReader(ctx, machine, lead.Origin) {
+			if lead, _, ok := s.leaderAbove(t); ok && lead.InboxItem == "" && lead.Origin != conversationhistory.OriginInbox && !s.outwardReader(ctx, machine, lead.Origin) {
 				return s.isTrustedSupervisorID(ctx, eff, lead.Origin), false
 			}
 		}
 		return false, false
 	}
 	for _, row := range s.custodyRows(ctx, machine, session) {
-		if row.Origin == OriginInbox {
+		if row.Origin == conversationhistory.OriginInbox {
 			return false, false
 		}
 		if row.ParentSession != "" && !s.outwardReader(ctx, row.ParentMachine, row.ParentSession) && s.isTrustedSupervisorID(ctx, eff, row.ParentSession) {

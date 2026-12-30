@@ -133,12 +133,12 @@ func TestOutboundPromiseFromNativeFeishuTopicAnswer(t *testing.T) {
 		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a",
 			Features: FeishuFeatures{Main: true, Cards: true, TopicCot: true, CotAnswer: true}}, nil
 	})
-	r, _ := cotRun(s)
-	s.setRunExt(r, "chat", "oc_example")
-	s.setRunExt(r, "thread", "omt_example")
+	r := cotRun(s)
+	s.channels().SetExt(r, "chat", "oc_example")
+	s.channels().SetExt(r, "thread", "omt_example")
 
 	const answer = "I'll share the results later."
-	s.finishChannelRun(r, &channel.Result{Answer: answer, End: channel.EndDone})
+	finishRun(s, r, &channel.Result{Answer: answer, End: channel.EndDone})
 
 	if len(*posts) != 0 || !strings.Contains(strings.Join(*calls, " "), "TEXT_MESSAGE_CONTENT") {
 		t.Fatalf("answer did not go through the native agent message: calls=%v posts=%v", *calls, *posts)

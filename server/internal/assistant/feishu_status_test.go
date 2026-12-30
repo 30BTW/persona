@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -154,7 +155,7 @@ func TestStatusCardRunCount(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	ctx := context.Background()
 	st := &memStore{}
-	if err := st.PutSetting(ctx, channelsStateKey, channelsState{Runs: []*channel.Run{{ID: "fb_1", Channel: channel.Feishu, MachineID: "server", SessionID: "main0"}}}); err != nil {
+	if err := st.PutSetting(ctx, channelbook.StateKey, map[string]any{"runs": []*channel.Run{{ID: "fb_1", Channel: channel.Feishu, MachineID: "server", SessionID: "main0"}}}); err != nil {
 		t.Fatal(err)
 	}
 	f, _ := feishuHub("ou_a", time.Unix(100, 0))

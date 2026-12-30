@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdiscovery/mcpdiscoverytest"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -125,7 +126,7 @@ func TestBusEventInvalidatedCachesAndSingleflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.PutSetting(ctx, "assistant.origins", map[string]any{
-		"chat": map[string]any{"machine_id": "box", "origin": assistant.OriginUser, "by": "start", "at": time.Now().UTC()},
+		"chat": map[string]any{"machine_id": "box", "origin": conversationhistory.OriginUser, "by": "start", "at": time.Now().UTC()},
 	}); err != nil {
 		t.Fatal(err)
 	}

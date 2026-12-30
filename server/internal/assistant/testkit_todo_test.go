@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
@@ -3249,11 +3250,9 @@ func newMergeTrainTask(t *testing.T, s *Service, title, prURL string) Todo {
 	return todoNow(s, task.ID)
 }
 
-func observeMergeTrainPR(t *testing.T, s *Service, task Todo, status TodoPRStatus) {
+func observeMergeTrainPR(t *testing.T, s *Service, task Todo, status stages.TodoPRStatus) {
 	t.Helper()
-	if status.URL == "" {
-		status.URL = task.PRURL
-	}
+	status.URL = cmp.Or(status.URL, task.PRURL)
 	if status.CheckedAt.IsZero() {
 		status.CheckedAt = time.Now()
 	}

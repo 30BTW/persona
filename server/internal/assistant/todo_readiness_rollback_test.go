@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -56,7 +57,7 @@ func TestTodoLegacyPrerequisiteSurvivesRestartPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := persisted.Tasks[0]
-	if sum, err := restarted.reconcileTodoBlockersForPR(ctx, TodoPRStatus{URL: waitPR, State: "merged", CheckedAt: time.Now()}); err != nil || len(sum.ResolvedIDs) != 1 {
+	if sum, err := restarted.reconcileTodoBlockersForPR(ctx, stages.TodoPRStatus{URL: waitPR, State: "merged", CheckedAt: time.Now()}); err != nil || len(sum.ResolvedIDs) != 1 {
 		t.Fatalf("approved PR wait did not reconcile after restart: %+v, err=%v", sum, err)
 	}
 	if err := restarted.checkTodoStartReadiness(ctx, task); err == nil || len(f.started()) != 0 {
@@ -67,7 +68,7 @@ func TestTodoLegacyPrerequisiteSurvivesRestartPostgres(t *testing.T) {
 	if err := restarted.checkTodoStartReadiness(ctx, task); err == nil {
 		t.Fatal("stage context released the persisted prerequisite after restart")
 	}
-	if err := restarted.applyPRStatus(ctx, todoNow(restarted, prereq.ID), TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}); err != nil {
+	if err := restarted.applyPRStatus(ctx, todoNow(restarted, prereq.ID), stages.TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := restarted.ReconcileTodoBlockers(ctx, prereq.ID); err != nil {

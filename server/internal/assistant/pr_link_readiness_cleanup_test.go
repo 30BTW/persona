@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -93,19 +94,17 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 			for _, pr := range []string{legacy, keep, remove, demote} {
 				s.setTaskStage(ctx, todo.ID, "review", pr)
 			}
-			s.reports.mu.Lock()
-			stage := s.reports.stages[todo.ID]
-			stage.PRStatus = &TodoPRStatus{URL: demote, State: "open", HeadOID: "demote-head"}
-			stage.EarlierPRStatus = map[string]TodoPRStatus{
+			stage := s.taskStage(t.Context(), todo.ID)
+			stage.PRStatus = &stages.TodoPRStatus{URL: demote, State: "open", HeadOID: "demote-head"}
+			stage.EarlierPRStatus = map[string]stages.TodoPRStatus{
 				legacy: {URL: legacy, State: "open", HeadOID: "legacy-head"},
 				keep:   {URL: keep, State: "open", HeadOID: "keep-head"},
 				remove: {URL: remove, State: "open", HeadOID: "remove-head"},
 			}
-			s.reports.stages[todo.ID] = stage
-			s.reports.mu.Unlock()
+			setStage(s, todo.ID, stage)
 			s.todos.mu.Lock()
 			s.todos.todos[todo.ID].PRStatus = stage.PRStatus
-			s.todos.todos[todo.ID].OtherPRs = stage.otherPRFacts()
+			s.todos.todos[todo.ID].OtherPRs = stage.OtherPRFacts()
 			s.todos.mu.Unlock()
 			if err := st.UpsertPRFollowups(ctx, todo.ID, fupSup, "conv_origin", []string{keep, remove, demote}, time.Now().UTC().Add(-time.Hour)); err != nil {
 				t.Fatal(err)
@@ -133,8 +132,8 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 			if !slices.Equal(other, tc.want.other) {
 				t.Fatalf("other PR facts = %v, want %v", other, tc.want.other)
 			}
-			var persisted map[string]todoStage
-			raw, ok := st.Raw(reportStagesKey)
+			var persisted map[string]stages.TodoStage
+			raw, ok := st.Raw(stages.Key)
 			if !ok || json.Unmarshal(raw, &persisted) != nil {
 				t.Fatalf("stage ledger was not persisted: %s", raw)
 			}
@@ -196,8 +195,8 @@ func TestPRLifecycleLinkEditsPruneOnlyStageDelta(t *testing.T) {
 		if got := todoNow(s, todo.ID); got.PRURL != "" || len(got.PRs) != 0 {
 			t.Fatalf("number-only reference left in-memory stage PRs: %+v", got)
 		}
-		var persisted map[string]todoStage
-		raw, ok := st.Raw(reportStagesKey)
+		var persisted map[string]stages.TodoStage
+		raw, ok := st.Raw(stages.Key)
 		if !ok || json.Unmarshal(raw, &persisted) != nil || persisted[todo.ID].PR != "" || len(persisted[todo.ID].PRs) != 0 {
 			t.Fatalf("number-only reference left persisted stage PRs: %s", raw)
 		}
@@ -230,7 +229,7 @@ func TestPRLifecycleReadinessFiltersEvidenceAndKeepsDeliveryControl(t *testing.T
 			st.setSeen(pre.ID, reference, removed)
 			s.todos.mu.Lock()
 			s.todos.todos[pre.ID].PRURL = removed
-			s.todos.todos[pre.ID].PRStatus = &TodoPRStatus{URL: removed, State: "merged", CheckedAt: time.Now().UTC()}
+			s.todos.todos[pre.ID].PRStatus = &stages.TodoPRStatus{URL: removed, State: "merged", CheckedAt: time.Now().UTC()}
 			s.todos.mu.Unlock()
 			summary, err := s.ReconcileTodoBlockers(ctx, pre.ID)
 			if err != nil {
@@ -254,8 +253,8 @@ func TestPRLifecycleReadinessFiltersEvidenceAndKeepsDeliveryControl(t *testing.T
 			s.todos.mu.Lock()
 			current := s.todos.todos[pre.ID]
 			current.PRURL, current.PRs = delivery, []string{reference, removed}
-			current.PRStatus = &TodoPRStatus{URL: delivery, State: "merged", CheckedAt: time.Now().UTC()}
-			current.OtherPRs = []TodoPRStatus{{URL: removed, State: "merged"}, {URL: reference, State: "merged"}}
+			current.PRStatus = &stages.TodoPRStatus{URL: delivery, State: "merged", CheckedAt: time.Now().UTC()}
+			current.OtherPRs = []stages.TodoPRStatus{{URL: removed, State: "merged"}, {URL: reference, State: "merged"}}
 			s.todos.mu.Unlock()
 			summary, err = s.ReconcileTodoBlockers(ctx, pre.ID)
 			if err != nil || len(summary.ResolvedIDs) != 1 {
@@ -301,7 +300,7 @@ func TestPRLifecycleDemotionReopensOnlyEligibleSatisfiedDependents(t *testing.T)
 	s.todos.mu.Lock()
 	s.todos.todos[finished.ID].DoneAt = &doneAt
 	s.todos.todos[pre.ID].PRURL = delivery
-	s.todos.todos[pre.ID].PRStatus = &TodoPRStatus{URL: delivery, State: "merged", CheckedAt: doneAt}
+	s.todos.todos[pre.ID].PRStatus = &stages.TodoPRStatus{URL: delivery, State: "merged", CheckedAt: doneAt}
 	s.todos.mu.Unlock()
 	st.setRepo(pre.ID, repository.TaskSet{Revision: 1, Repositories: []repository.TaskRepository{{
 		RepoID: "repo_1", Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: delivery}},
@@ -361,7 +360,7 @@ func TestPRLifecycleCompletedPrerequisiteKeepsSatisfiedDependents(t *testing.T) 
 	s.todos.mu.Lock()
 	s.todos.todos[pre.ID].DoneAt = &doneAt
 	s.todos.todos[pre.ID].PRURL = delivery
-	s.todos.todos[pre.ID].PRStatus = &TodoPRStatus{URL: delivery, State: "merged", CheckedAt: doneAt}
+	s.todos.todos[pre.ID].PRStatus = &stages.TodoPRStatus{URL: delivery, State: "merged", CheckedAt: doneAt}
 	s.todos.mu.Unlock()
 	st.setRepo(pre.ID, repository.TaskSet{Revision: 1, Repositories: []repository.TaskRepository{{
 		RepoID: "repo_1", Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: delivery}},

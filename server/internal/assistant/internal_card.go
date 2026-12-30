@@ -159,17 +159,8 @@ func (s *Service) unattendedAssistantConversation(ctx context.Context, machine, 
 			return true
 		}
 	}
-	b := &s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.originsLocked(ctx) {
-		return false
-	}
-	o := b.m[sid]
-	if o == nil || o.MachineID != "" && s.canonical(o.MachineID) != machine {
-		return false
-	}
-	return cardpolicy.UnattendedOriginKind(o.Origin)
+	o, _ := s.origins().Of(ctx, sid)
+	return o.OnMachine(machine, func(machine, noted string) bool { return s.canonical(noted) == machine }) && cardpolicy.UnattendedOriginKind(o.Kind())
 }
 
 // internalReviewer never sends an approval back to the conversation that raised
@@ -201,7 +192,7 @@ func (s *Service) internalReviewerFor(ctx context.Context, ix proto.Interaction,
 		// Main's own cards fail closed without an independent reviewer: returning Main would self-approve.
 		return "", machine
 	}
-	// A standalone unattended OriginInbox card offloads to the independent background reviewer; unknown ownership or
+	// A standalone unattended conversationhistory.OriginInbox card offloads to the independent background reviewer; unknown ownership or
 	if cardpolicy.OffloadInboxToBackground(s.inboxRouteFacts(ctx, ix, d.ownership)) {
 		if id, machine, ok := s.resolveBackgroundReviewer(ctx, ix.SessionID); ok {
 			return id, machine
@@ -215,7 +206,7 @@ func (s *Service) internalReviewerFor(ctx context.Context, ix proto.Interaction,
 
 // inboxRouteFacts gathers the live origin and turn proofs for the pure offload decision.
 func (s *Service) inboxRouteFacts(ctx context.Context, ix proto.Interaction, ownership cardpolicy.InboxOwnership) cardpolicy.InboxRouteFacts {
-	inbox, known := s.inboxOrigin(ctx, ix.MachineID, ix.SessionID)
+	inbox, known := s.origins().Inbox(ctx, ix.MachineID, ix.SessionID)
 	permission, turnKnown, unattended := false, false, false
 	if ix.Kind == proto.IxPermission {
 		permission = true

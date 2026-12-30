@@ -77,12 +77,8 @@ func (s *Service) sourceMainReply(ctx context.Context, t Todo) (text string, wai
 		return "", 0
 	}
 	heldThrough := -1
-	if run, _ := s.channelRunByID("fb_" + handoff); run != nil {
-		s.chans.mu.Lock()
-		if run.Held {
-			heldThrough = run.Base
-		}
-		s.chans.mu.Unlock()
+	if run, ok := s.channels().Run("fb_" + handoff); ok && run.Held {
+		heldThrough = run.Base
 	}
 	// A read that cannot tell (a failed call, the prompt not found, the full text unreadable) keeps
 	// the longest wait known for this todo. Its background work may still be running, and the short

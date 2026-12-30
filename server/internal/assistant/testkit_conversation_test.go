@@ -561,7 +561,7 @@ func conversationsService(t *testing.T) (*Service, *fakeHub) {
 	at := func(h int) time.Time { return convDay.Add(time.Duration(h) * time.Hour) }
 	f.sessions["server"] = []proto.Session{
 		{MachineID: "server", SessionID: "main-0000-0000", Cwd: "/home/me/.persona/assistant", Assistant: true, Title: "Persona", UpdatedAt: at(5)},
-		{MachineID: "server", SessionID: "work-0000-0000", Cwd: "/home/me/.persona/assistant", Assistant: true, Title: "0102 | 研究 | 一件事", UpdatedAt: at(3), Origin: OriginTask},
+		{MachineID: "server", SessionID: "work-0000-0000", Cwd: "/home/me/.persona/assistant", Assistant: true, Title: "0102 | 研究 | 一件事", UpdatedAt: at(3), Origin: "task"},
 		{MachineID: "server", SessionID: "old0-0000-0000", Cwd: "/home/me/.persona/assistant", Assistant: true, Title: "assistant", UpdatedAt: at(-48)},
 		{MachineID: "server", SessionID: "arch-0000-0000", Cwd: "/home/me/.persona/assistant", Assistant: true, Archived: true, UpdatedAt: at(2)},
 		{MachineID: "server", SessionID: "gues-0000-0000", Cwd: "/home/me/.persona/assistant", Assistant: true, UpdatedAt: at(4)},

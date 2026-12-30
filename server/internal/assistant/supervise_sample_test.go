@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -131,7 +132,7 @@ func TestJudgeAsksForChecksOnlyWhenSampling(t *testing.T) {
 		t.Fatal("the judge was not asked for the checks")
 	}
 	ac := c.AutoCheck
-	if ac == nil || ac.Delivery != deliveryLive || len(ac.Checks) != 2 || ac.Checks[0].Criterion != "PR merged" || ac.Checks[0].Met ||
+	if ac == nil || ac.Delivery != stages.DeliveryLive || len(ac.Checks) != 2 || ac.Checks[0].Criterion != "PR merged" || ac.Checks[0].Met ||
 		ac.Checks[1].Met || ac.passed() { // one check for two criteria: none counts
 		t.Fatalf("auto check %+v", ac)
 	}
@@ -209,11 +210,11 @@ func TestMisalignedChecksDoNotPass(t *testing.T) {
 		"swapped":   {ok("deployed"), ok("PR merged")},
 		"rephrased": {ok("the PR is merged"), ok("deployed")},
 	} {
-		if autoCheckOf(criteria, got, deliveryLive).passed() {
+		if autoCheckOf(criteria, got, stages.DeliveryLive).passed() {
 			t.Errorf("%s: passed", name)
 		}
 	}
-	if !autoCheckOf(criteria, []autoCheckItem{ok(" PR  merged"), ok("deployed")}, deliveryLive).passed() {
+	if !autoCheckOf(criteria, []autoCheckItem{ok(" PR  merged"), ok("deployed")}, stages.DeliveryLive).passed() {
 		t.Error("the same criteria, spacing aside, do not pass")
 	}
 }

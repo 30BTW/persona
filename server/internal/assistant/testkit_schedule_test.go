@@ -595,7 +595,7 @@ func attestScheduleOwnerTurn(t *testing.T, s *Service, f *fakeHub, machine, sess
 	}
 	f.mu.Unlock()
 	clientID := "owner-" + randomHex(8)
-	s.originSet(ctx, machine, session, OriginUser, "", "")
+	s.originSet(ctx, machine, session, "", "", "") // the user's own
 	if _, err := s.SendParams(ctx, SendParams{
 		MachineID: machine, SessionID: session, Human: true,
 		Params: map[string]any{"client_msg_id": clientID, "text": text},

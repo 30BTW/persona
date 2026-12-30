@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -724,10 +725,10 @@ func (s *Service) inboxSessionInfo(ctx context.Context, machine string, c proto.
 	if c.SessionID == "" {
 		return false, "", false
 	}
-	o, known := s.originOf(ctx, c.SessionID)
-	if c.Origin == OriginInbox {
-		if known && o != nil && o.Ref != "" {
-			return true, o.Ref, false
+	o, known := s.origins().Of(ctx, c.SessionID)
+	if c.Origin == conversationhistory.OriginInbox {
+		if known && o.Ref() != "" {
+			return true, o.Ref(), false
 		}
 		if !known && c.OriginRef == "" {
 			return true, "", true
@@ -735,10 +736,10 @@ func (s *Service) inboxSessionInfo(ctx context.Context, machine string, c proto.
 		return true, c.OriginRef, false
 	}
 	if known {
-		if o.inboxOn(machine, s.sameMachine) {
-			return true, o.Ref, false
+		if o.InboxOn(machine, s.sameMachine) {
+			return true, o.Ref(), false
 		}
-		if o != nil {
+		if o.Noted() {
 			return false, "", false
 		}
 	}

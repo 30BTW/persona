@@ -40,7 +40,7 @@ func (s *Service) feishuPushToldFor(ctx context.Context, notifID, machine, sessi
 	receipt := assistantwire.LarkPushCopy{
 		Started: func() { started = true; r.Going(pushgrade.Copy{Channel: channel.Feishu}) },
 		Delivered: func() {
-			s.markPushed(channel.Feishu, machine, session)
+			s.channels().Pushed(channel.Feishu, machine, session)
 			s.markNotificationFeishuCopied(notifID)
 			r.Went(channel.Feishu, nil)
 		},
@@ -76,7 +76,7 @@ func (s *Service) larkReminder(ctx context.Context, to assistantwire.SessionRef,
 			}
 			return noticeTitle, noticeBody, true
 		},
-		Delivered: func() { s.markPushed(channel.Feishu, to.MachineID, to.SessionID) },
+		Delivered: func() { s.channels().Pushed(channel.Feishu, to.MachineID, to.SessionID) },
 	}
 	if todo.RemindAt != nil {
 		at := *todo.RemindAt
@@ -110,7 +110,7 @@ func (s *Service) feishuMirrorChecked(ctx context.Context, machine, session stri
 		task = s.taskOfConversation(ctx, machine, session)
 	}
 	group := schedule.IsFeishuDelivery(delivery)
-	if !(main && f.Sync || task != "" && (f.Pushes || group)) || f.Pushes && !group && s.pushedLately(channel.Feishu, machine, session) {
+	if !(main && f.Sync || task != "" && (f.Pushes || group)) || f.Pushes && !group && s.channels().PushedLately(channel.Feishu, machine, session) {
 		return
 	}
 	// Enforce the push: "asked" zero-noise contract here as well as in channelTurnEnded so direct
@@ -168,7 +168,7 @@ func (s *Service) larkMirror(machine, session, label string, main bool, answer, 
 			if group && s.schedule().MayBeMain(ctx, session) || s.quietTaskTurn(ctx, machine, session) {
 				return false
 			}
-			if pushes && !group && s.pushedLately(channel.Feishu, machine, session) {
+			if pushes && !group && s.channels().PushedLately(channel.Feishu, machine, session) {
 				return false
 			}
 			_, current, last, ok := s.channelLastTurnOf(ctx, machine, session)

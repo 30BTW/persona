@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -37,7 +38,7 @@ func TestDispatchPolicyClassifiesConversations(t *testing.T) {
 	// The origin book alone keeps a run's conversation scheduled when its task is gone: a still-running turn must
 	// not drop to "other" after the task is deleted mid-run, nor in the window before the run session is adopted.
 	originOnly := "origin-only-1"
-	d.s.originSet(ctx, "server", originOnly, OriginTask, "task_gone", "")
+	d.s.originSet(ctx, "server", originOnly, conversationhistory.OriginTask, "task_gone", "")
 	if got := d.s.dispatchConversationClass(ctx, "server", originOnly); got != dc.ClassScheduled {
 		t.Fatalf("a task-origin conversation classified as %q, want scheduled", got)
 	}
@@ -122,7 +123,7 @@ func TestDispatchPolicyRefusesScheduledConversationDispatch(t *testing.T) {
 	sc.Mu.Lock()
 	sc.Tasks = nil
 	sc.Mu.Unlock()
-	d.s.originSet(context.Background(), "server", d.patrolID, OriginTask, "task_patrol", "")
+	d.s.originSet(context.Background(), "server", d.patrolID, conversationhistory.OriginTask, "task_patrol", "")
 	if got := d.s.dispatchConversationClass(context.Background(), "server", d.patrolID); got != dc.ClassScheduled {
 		t.Fatalf("the turn dropped to %q after its task was deleted", got)
 	}

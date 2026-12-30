@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/meetingbook"
 	"github.com/nwverse/persona/server/internal/assistant/meetingtools"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
@@ -186,27 +188,27 @@ func (s *Service) outwardReader(ctx context.Context, machine, session string) bo
 		// The hub created this exact page-routine start. Its origin is task-internal even before originSet can record it.
 		return false
 	}
-	o, known := s.originOf(ctx, session)
-	return !known || outwardOrigin(o) || o == nil && s.startingAssistants.OutwardPendingForContext(ctx, s.canonical(machine), session) || s.visitor(ctx, machine, session) != ""
+	o, known := s.origins().Of(ctx, session)
+	return !known || outwardOrigin(o) || !o.Noted() && s.startingAssistants.OutwardPendingForContext(ctx, s.canonical(machine), session) || s.visitor(ctx, machine, session) != ""
 }
 
-// visitor is whose visitor's tree conversation or Agent session is, as its own record (a guest; convOrigin.DM, or its
+// visitor is whose visitor's tree conversation or Agent session is, as its own record (a guest; its origin's visitor tree, or its
 // task's for a run; what the visitors' channel keeps) or what it came from says (requestrole.VisitorTree);
 // requestrole.UnsureVisitor: it cannot be told.
 func (s *Service) visitor(ctx context.Context, machine, session string) string {
 	return requestrole.VisitorTree(ctx, machine, session, func(m, id string) (root string, unknown bool, from [][2]string) {
-		o, known := s.originOf(ctx, id)
-		m = s.canonical(cmp.Or(m, cmp.Or(o, &convOrigin{}).MachineID)) // a to-do's origin: a conversation, on its own machine
+		o, known := s.origins().Of(ctx, id)
+		m = s.canonical(cmp.Or(m, o.Machine())) // a to-do's origin: a conversation, on its own machine
 		guest, err := s.visitorGuest(ctx, m, id)
-		if root = cmp.Or(o, &convOrigin{}).DM; guest {
+		if root = o.VisitorTree(); guest {
 			root = id
-		} else if o != nil && o.Origin == OriginTask && root == "" { // a run whose own record lost it: its task's (told once the schedule reads)
-			t, _ := s.schedule().ScheduledTask(ctx, o.Ref)
+		} else if o.Is(conversationhistory.OriginTask) && root == "" { // a run whose own record lost it: its task's (told once the schedule reads)
+			t, _ := s.schedule().ScheduledTask(ctx, o.Ref())
 			root, err = t.DMVisitor, cmp.Or(err, s.schedule().ScheduleReadable(ctx))
 		}
-		if unknown = !known || err != nil; o != nil && (o.Origin == OriginSpawned || o.Origin == OriginAside) { // a side chat: its source's
-			from = append(from, [2]string{s.canonical(o.MachineID), o.Ref})
-		} else if o == nil { // an Agent: what started it, and the one its computer draws it under (a side chat's, #19005)
+		if unknown = !known || err != nil; o.Is(conversationhistory.OriginSpawned) || o.Is(conversationhistory.OriginAside) { // a side chat: its source's
+			from = append(from, [2]string{s.canonical(o.Machine()), o.Ref()})
+		} else if !o.Noted() { // an Agent: what started it, and the one its computer draws it under (a side chat's, #19005)
 			row, _ := s.nodeSession(m, id)
 			from = append(from, requestrole.CameFrom(m, row)...) // also the conversation it carries on (an engine switch)
 			for _, r := range s.custodyRows(ctx, m, id) {
@@ -240,20 +242,20 @@ func (s *Service) visitorTodo(ctx context.Context, id any) string {
 
 // outwardOrigin says whether o is the origin of a conversation that writes to other people: the Inbox's, Lark /agent's,
 // an extension's or a meeting's (a channel's is the user's own private chat), or one an extension opened.
-func outwardOrigin(o *convOrigin) bool {
-	return o != nil && (slices.Contains([]string{OriginInbox, OriginLarkAgent, OriginExtension, OriginMeeting}, o.Origin) || o.Ext != "")
+func outwardOrigin(o origins.Origin) bool {
+	return slices.Contains([]string{conversationhistory.OriginInbox, conversationhistory.OriginLarkAgent, conversationhistory.OriginExtension, OriginMeeting}, o.Kind()) || o.Extension() != ""
 }
 
 // notOwnerSession says whether conversation session is not the owner's, so neither is what it opens or schedules
 // (requestrole.NotOwner): one that writes to other people (outwardOrigin, or the call's mark: also one whose start has
-// not noted its origin yet), one noted someone else's (convOrigin.Visitor; a routine's run not noted yet is its task's)
+// not noted its origin yet), one noted someone else's (origins.Origin.Visitor; a routine's run not noted yet is its task's)
 // or a visitor's. known is false while that cannot be told (requestrole.UnsureVisitor); the hub's own call is the owner's.
 func (s *Service) notOwnerSession(ctx context.Context, machine, session string) (notOwner, known bool) {
-	o, known := s.originOf(ctx, session)
-	if visitor, starting := s.pageRoutine().StartingVisitor(ctx, machine, session); starting && o == nil {
-		o = &convOrigin{Origin: OriginTask, Visitor: visitor}
+	o, known := s.origins().Of(ctx, session)
+	if visitor, starting := s.pageRoutine().StartingVisitor(ctx, machine, session); starting && !o.Noted() {
+		o = origins.New("", conversationhistory.OriginTask, "").HeldBy(visitor, "")
 	}
-	return o != nil && o.Visitor || isOutwardReader(ctx) || outwardOrigin(o) || s.visitor(ctx, machine, session) != "", (known || session == "") && s.visitor(ctx, machine, session) != requestrole.UnsureVisitor
+	return o.Visitor() || isOutwardReader(ctx) || outwardOrigin(o) || s.visitor(ctx, machine, session) != "", (known || session == "") && s.visitor(ctx, machine, session) != requestrole.UnsureVisitor
 }
 
 // withOutwardReader marks the context of a tool call from such a conversation (Tool); isOutwardReader reads the mark.

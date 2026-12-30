@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -35,7 +36,7 @@ func TestMeetingRepositoryReadsDoNotImportLegacyLinks(t *testing.T) {
 					}
 				}
 				const legacy = "https://github.com/example/web/pull/7"
-				if err := database.PutSetting(t.Context(), reportStagesKey, map[string]todoStage{id: {Stage: "review", PR: legacy}}); err != nil {
+				if err := database.PutSetting(t.Context(), stages.Key, map[string]stages.TodoStage{id: {Stage: "review", PR: legacy}}); err != nil {
 					t.Fatal(err)
 				}
 				// Reconstruct the service so the legacy state comes from durable storage.

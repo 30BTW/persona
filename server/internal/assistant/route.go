@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -428,8 +429,8 @@ func resolveEditableConversation(ctx context.Context, s *Service, value Settings
 	}
 	inspect := func(machine string, row proto.Session) (string, string, string, bool, bool, bool) {
 		_, guest, guestErr := s.guestOf(ctx, machine, id)
-		origin, ref, _, _, recorded, originErr := s.conversationOriginOf(ctx, machine, id)
-		origin, ref = convpins.EffectiveOrigin(row, origin, ref, recorded)
+		o, originErr := s.origins().On(ctx, machine, id)
+		origin, ref := convpins.EffectiveOrigin(row, o.Kind(), o.Ref(), o.Noted())
 		space, known := s.logicalHistory().ConversationRowSpace(ctx, row)
 		return origin, ref, space, guest, isMeetingRoomCwd(row.Cwd), known && originErr == nil && guestErr == nil
 	}
@@ -549,7 +550,7 @@ func (h directionHandoffHost) ValidateTarget(ctx context.Context, oldID, targetI
 
 func (h directionHandoffHost) StartReplacement(ctx context.Context, machine, text, launcher, model, effort, runtime, channel string) (string, string, string, error) {
 	sess, err := h.s.startConversationOn(context.WithValue(ctx, supervisionStartup{}, supervisionrole.RoleLeader()), StartParams{
-		MachineID: machine, Text: text, Launcher: launcher, Model: model, Effort: effort, Runtime: runtime, Channel: channel, Origin: OriginUser,
+		MachineID: machine, Text: text, Launcher: launcher, Model: model, Effort: effort, Runtime: runtime, Channel: channel, Origin: conversationhistory.OriginUser,
 	}, false)
 	if err != nil {
 		return "", "", "", err

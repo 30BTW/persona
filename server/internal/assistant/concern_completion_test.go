@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -83,13 +84,13 @@ func TestConcernDirectDeliveryPRMergeWakesMain(t *testing.T) {
 			st.setRepo(concern.ID, repository.TaskSet{TodoID: concern.ID, Repositories: []repository.TaskRepository{{
 				Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: pr, Role: role}},
 			}}})
-			forge := &prsForge{byNumber: map[int]TodoPRStatus{77: {State: "open", HeadOID: "h"}}}
+			forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{77: {State: "open", HeadOID: "h"}}}
 			s.deploy.forge = forge
 			s.sweepPRStatuses(ctx, now)
 			if forge.calls[77] == 0 {
 				t.Fatal("concern delivery PR was not followed")
 			}
-			forge.byNumber[77] = TodoPRStatus{State: "merged", HeadOID: "h"}
+			forge.byNumber[77] = stages.TodoPRStatus{State: "merged", HeadOID: "h"}
 			s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 			if _, ok := pendingPRMerged(s, concern.ID, pr); !ok {
 				t.Fatalf("merged concern PR did not queue sigPRMerged: %v", pendingKinds(s, concern.ID))
@@ -133,7 +134,7 @@ func TestConcernPRMergeSkipsReferenceAndUnfinishedChild(t *testing.T) {
 	st.setRepo(concern.ID, repository.TaskSet{TodoID: concern.ID, Repositories: []repository.TaskRepository{{
 		Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: pr, Role: repository.LinkRoleReference}},
 	}}})
-	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{78: {State: "merged", HeadOID: "h"}}}
+	s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{78: {State: "merged", HeadOID: "h"}}}
 	s.sweepPRStatuses(ctx, now)
 	if _, ok := pendingPRMerged(s, concern.ID, pr); ok {
 		t.Fatal("reference PR merge woke the concern")
@@ -143,7 +144,7 @@ func TestConcernPRMergeSkipsReferenceAndUnfinishedChild(t *testing.T) {
 		Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: pr, Role: repository.LinkRoleDelivery}},
 	}}})
 	child := createRequestAndPiece(t, s, "conv1", "Finish the verification", "", concern.ID, nil)
-	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{78: {State: "merged", HeadOID: "h"}}}
+	s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{78: {State: "merged", HeadOID: "h"}}}
 	s.sweepPRStatuses(ctx, now.Add(2*deployRecheck))
 	if _, ok := pendingPRMerged(s, concern.ID, pr); ok {
 		t.Fatalf("unfinished concern child did not block the PR wake: %v (child %s)", pendingKinds(s, concern.ID), child.ID)
@@ -172,7 +173,7 @@ func TestConcernPRMergedDigestPreservesConcernCopyWithSupervision(t *testing.T) 
 	s.todos.mu.Unlock()
 
 	s.followLinkedDeliveryPRs(ctx, now)
-	if err := s.applyPRStatus(ctx, todoNow(s, concern.ID), TodoPRStatus{URL: pr, State: "merged", HeadOID: "h81", CheckedAt: now}); err != nil {
+	if err := s.applyPRStatus(ctx, todoNow(s, concern.ID), stages.TodoPRStatus{URL: pr, State: "merged", HeadOID: "h81", CheckedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	g, ok := pendingPRMerged(s, concern.ID, pr)
@@ -207,7 +208,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		st.setRepo(concern.ID, repository.TaskSet{TodoID: concern.ID, Repositories: []repository.TaskRepository{{
 			Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: pr, Role: repository.LinkRoleDelivery}},
 		}}})
-		forge := &prsForge{byNumber: map[int]TodoPRStatus{82: {State: "open", HeadOID: "h82"}}}
+		forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{82: {State: "open", HeadOID: "h82"}}}
 		s.deploy.forge = forge
 		s.sweepPRStatuses(ctx, now)
 
@@ -221,7 +222,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		}
 
 		// Later, the direct PR merges -> Path B must wake main (not swallowed by earlier parent_closeout marker).
-		forge.byNumber[82] = TodoPRStatus{State: "merged", HeadOID: "h82"}
+		forge.byNumber[82] = stages.TodoPRStatus{State: "merged", HeadOID: "h82"}
 		s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 		sendPendingPRConflicts(t, s)
 		got := sendsToConversation(f, "conv1")
@@ -245,12 +246,12 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		st.setRepo(concern.ID, repository.TaskSet{TodoID: concern.ID, Repositories: []repository.TaskRepository{{
 			Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: pr, Role: repository.LinkRoleDelivery}},
 		}}})
-		forge := &prsForge{byNumber: map[int]TodoPRStatus{83: {State: "open", HeadOID: "h83"}}}
+		forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{83: {State: "open", HeadOID: "h83"}}}
 		s.deploy.forge = forge
 		s.sweepPRStatuses(ctx, now)
 
 		// Direct PR merges first -> Path B wakes main.
-		forge.byNumber[83] = TodoPRStatus{State: "merged", HeadOID: "h83"}
+		forge.byNumber[83] = stages.TodoPRStatus{State: "merged", HeadOID: "h83"}
 		s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 		sendPendingPRConflicts(t, s)
 		if got := sendsToConversation(f, "conv1"); len(got) != 1 || !strings.Contains(got[0], "signal="+sigPRMerged) {
@@ -289,7 +290,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		st.setRepo(child.ID, repository.TaskSet{TodoID: child.ID, Repositories: []repository.TaskRepository{{
 			Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: childPR, Role: repository.LinkRoleDelivery}},
 		}}})
-		forge := &prsForge{byNumber: map[int]TodoPRStatus{84: {State: "merged", HeadOID: "h84"}}}
+		forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{84: {State: "merged", HeadOID: "h84"}}}
 		s.deploy.forge = forge
 		s.sweepPRStatuses(ctx, now)
 		if _, ok := pendingPRMerged(s, concern.ID, pr); ok {
@@ -322,7 +323,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		}
 
 		// Re-polling the already-merged PR must not emit a duplicate pr_merged wake for the same state.
-		if err := s.applyPRStatus(ctx, todoNow(s, concern.ID), TodoPRStatus{URL: pr, State: "merged", HeadOID: "h84", CheckedAt: now.Add(deployRecheck)}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, concern.ID), stages.TodoPRStatus{URL: pr, State: "merged", HeadOID: "h84", CheckedAt: now.Add(deployRecheck)}); err != nil {
 			t.Fatal(err)
 		}
 		sendPendingPRConflicts(t, s)
@@ -348,7 +349,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		st.setRepo(child.ID, repository.TaskSet{TodoID: child.ID, Repositories: []repository.TaskRepository{{
 			Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: childPR, Role: repository.LinkRoleDelivery}},
 		}}})
-		s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{86: {State: "open", HeadOID: "h86"}}}
+		s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{86: {State: "open", HeadOID: "h86"}}}
 		s.sweepPRStatuses(ctx, now)
 		if _, err := s.editTodo(ctx, child.ID, dbTodoDoneEdit(true)); err != nil {
 			t.Fatal(err)
@@ -356,7 +357,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		if _, ok := pendingParentCloseout(s, concern.ID); !ok {
 			t.Fatal("expected a pending parent_closeout when the direct PR is still open")
 		}
-		if err := s.applyPRStatus(ctx, todoNow(s, concern.ID), TodoPRStatus{URL: pr, State: "merged", HeadOID: "h86", CheckedAt: now.Add(deployRecheck)}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, concern.ID), stages.TodoPRStatus{URL: pr, State: "merged", HeadOID: "h86", CheckedAt: now.Add(deployRecheck)}); err != nil {
 			t.Fatal(err)
 		}
 		sendPendingPRConflicts(t, s)
@@ -386,7 +387,7 @@ func TestConcernSequentialWakesAndSameStateDedup(t *testing.T) {
 		st.setRepo(concern.ID, repository.TaskSet{TodoID: concern.ID, Repositories: []repository.TaskRepository{{
 			Links: []repository.TaskLink{{Kind: "pull_request", CanonicalURL: pr, Role: repository.LinkRoleDelivery}},
 		}}})
-		s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{85: {State: "merged", HeadOID: "h85"}}}
+		s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{85: {State: "merged", HeadOID: "h85"}}}
 		s.sweepPRStatuses(ctx, now)
 		sendPendingPRConflicts(t, s)
 		if got := sendsToConversation(f, "conv1"); len(got) != 1 || !strings.Contains(got[0], "signal="+sigPRMerged) ||

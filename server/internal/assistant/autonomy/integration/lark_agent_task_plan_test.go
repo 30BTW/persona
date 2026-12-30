@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -23,17 +24,17 @@ func seedChannelTaskPlanConversations(t *testing.T, hub *autonomyTestHub, st *au
 	t.Helper()
 	at := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
 	origins := map[string]any{
-		"lark-owner":         map[string]any{"machine_id": "server", "origin": assistant.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "start", "at": at},
-		"channel-owner":      map[string]any{"machine_id": "server", "origin": assistant.OriginChannel, "ref": "feishu", "by": "start", "at": at},
-		"channel-owner-ext":  map[string]any{"machine_id": "server", "origin": assistant.OriginChannel, "ref": "larkx", "ext": "larkx", "by": "start", "at": at},
-		"lark-visitor":       map[string]any{"machine_id": "server", "origin": assistant.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "visitor": true, "by": "start", "at": at},
-		"channel-dm-visitor": map[string]any{"machine_id": "server", "origin": assistant.OriginChannel, "ref": "larkx", "dm": "channel-dm-visitor", "by": "start", "at": at},
-		"lark-guest":         map[string]any{"machine_id": "server", "origin": assistant.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "start", "at": at},
-		"lark-backfill":      map[string]any{"machine_id": "server", "origin": assistant.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "backfill", "at": at},
-		"lark-elsewhere":     map[string]any{"machine_id": "other-machine", "origin": assistant.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "start", "at": at},
-		"lark-health":        map[string]any{"machine_id": "server", "origin": assistant.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "start", "at": at},
-		"ext-opened":         map[string]any{"machine_id": "server", "origin": assistant.OriginExtension, "ref": "demo", "ext": "demo", "by": "start", "at": at},
-		"inbox-sess":         map[string]any{"machine_id": "server", "origin": assistant.OriginInbox, "ref": "item-1", "by": "start", "at": at},
+		"lark-owner":         map[string]any{"machine_id": "server", "origin": conversationhistory.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "start", "at": at},
+		"channel-owner":      map[string]any{"machine_id": "server", "origin": conversationhistory.OriginChannel, "ref": "feishu", "by": "start", "at": at},
+		"channel-owner-ext":  map[string]any{"machine_id": "server", "origin": conversationhistory.OriginChannel, "ref": "larkx", "ext": "larkx", "by": "start", "at": at},
+		"lark-visitor":       map[string]any{"machine_id": "server", "origin": conversationhistory.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "visitor": true, "by": "start", "at": at},
+		"channel-dm-visitor": map[string]any{"machine_id": "server", "origin": conversationhistory.OriginChannel, "ref": "larkx", "dm": "channel-dm-visitor", "by": "start", "at": at},
+		"lark-guest":         map[string]any{"machine_id": "server", "origin": conversationhistory.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "start", "at": at},
+		"lark-backfill":      map[string]any{"machine_id": "server", "origin": conversationhistory.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "backfill", "at": at},
+		"lark-elsewhere":     map[string]any{"machine_id": "other-machine", "origin": conversationhistory.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "start", "at": at},
+		"lark-health":        map[string]any{"machine_id": "server", "origin": conversationhistory.OriginLarkAgent, "ref": "lark-ext", "ext": "lark-ext", "by": "start", "at": at},
+		"ext-opened":         map[string]any{"machine_id": "server", "origin": conversationhistory.OriginExtension, "ref": "demo", "ext": "demo", "by": "start", "at": at},
+		"inbox-sess":         map[string]any{"machine_id": "server", "origin": conversationhistory.OriginInbox, "ref": "item-1", "by": "start", "at": at},
 		"meeting-sess":       map[string]any{"machine_id": "server", "origin": assistant.OriginMeeting, "by": "start", "at": at},
 	}
 	if err := st.PutSetting(context.Background(), "assistant.origins", origins); err != nil {

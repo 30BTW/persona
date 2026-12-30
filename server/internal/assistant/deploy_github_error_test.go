@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/githubdiag"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
 func TestGitHubPauseRetainsCauseAndResume(t *testing.T) {
@@ -19,7 +20,7 @@ func TestGitHubPauseRetainsCauseAndResume(t *testing.T) {
 	forge.err = fmt.Errorf("network unavailable")
 	first := s.compareGitHub(context.Background(), "o/r", 9, oldHub)
 	second := s.compareGitHub(context.Background(), "o/r", 10, oldHub)
-	if first.State != deployUnknown || second.State != deployUnknown || forge.calls != 1 {
+	if first.State != stages.DeployUnknown || second.State != stages.DeployUnknown || forge.calls != 1 {
 		t.Fatalf("unexpected checks: %+v %+v calls=%d", first, second, forge.calls)
 	}
 	if !strings.Contains(second.Err.Error(), "network unavailable") ||
@@ -34,7 +35,7 @@ func TestGitHubRateLimitPauseReportsOriginalResponse(t *testing.T) {
 		"message=API rate limit exceeded; X-RateLimit-Limit=60; X-RateLimit-Remaining=0; X-RateLimit-Resource=core; X-GitHub-Request-Id=request-pause")
 	first := s.compareGitHub(context.Background(), "o/r", 9, oldHub)
 	paused := s.compareGitHub(context.Background(), "o/r", 10, oldHub)
-	if first.State != deployUnknown || paused.State != deployUnknown || forge.calls != 1 {
+	if first.State != stages.DeployUnknown || paused.State != stages.DeployUnknown || forge.calls != 1 {
 		t.Fatalf("unexpected requests or states: %+v %+v requests=%d", first, paused, forge.calls)
 	}
 	resume := s.deploy.githubDown.UTC().Format(time.RFC3339)
@@ -66,14 +67,14 @@ func TestRepairedReceiptOverridesCachedOutage(t *testing.T) {
 	s.deploy.listPaths = []string{path}
 	forge.err = fmt.Errorf("network unavailable")
 	pr := "https://github.com/o/r/pull/9"
-	if r := s.checkDeployed(context.Background(), pr); r.State != deployUnknown {
+	if r := s.checkDeployed(context.Background(), pr); r.State != stages.DeployUnknown {
 		t.Fatalf("expected outage, got %+v", r)
 	}
 	text := deployedCommitsHeader + "\n# repo: o/r\n" + oldHub + " build\n" + mergeSHA + " fix (#9)\n"
 	if err := os.WriteFile(path, []byte(text), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if r := s.checkDeployed(context.Background(), pr); r.State != deployIn || forge.calls != 1 {
+	if r := s.checkDeployed(context.Background(), pr); r.State != stages.DeployIn || forge.calls != 1 {
 		t.Fatalf("fresh receipt did not bypass cached outage: %+v calls=%d", r, forge.calls)
 	}
 }

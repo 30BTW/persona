@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -364,7 +365,7 @@ func TestTodosV2AfterBindingsSigTodoReadyIncludesUpstreamPRLinks(t *testing.T) {
 	s.todos.mu.Lock()
 	if cur := s.todos.todos[dep.ID]; cur != nil {
 		cur.PRURL = prURL
-		cur.PRStatus = &TodoPRStatus{URL: prURL, State: "merged"}
+		cur.PRStatus = &stages.TodoPRStatus{URL: prURL, State: "merged"}
 	}
 	s.todos.mu.Unlock()
 

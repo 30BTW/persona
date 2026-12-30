@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/relayfold"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
@@ -160,7 +161,7 @@ func (s *Service) quoteCandidate(ctx context.Context, self string, it proto.Item
 	if it.Role != "user" || it.Kind != proto.KindText || it.Task != nil || it.Wake {
 		return nil
 	}
-	if words := dc.OwnerMessageText(it, stripContext); words != "" {
+	if words := dc.OwnerMessageText(it, channelpace.ClipContext); words != "" {
 		// Keep the full text available for selection. Only the selected words are clipped for the brief.
 		return &relayRequest{BriefRequest: briefs.BriefRequest{Text: words, At: it.TS.UTC(), Conversation: self, MessageID: it.ID}}
 	}
@@ -185,7 +186,7 @@ func (s *Service) quoteSelector() *relayfold.QuoteSelector[*relayRequest] {
 			q.PartRef = partRef
 			q.Text = excerpt
 		},
-		func(it proto.Item) string { return dc.OwnerMessageText(it, stripContext) },
+		func(it proto.Item) string { return dc.OwnerMessageText(it, channelpace.ClipContext) },
 		func(text string) string { return clip(oneLine(text), 60) },
 		justMeMsgPrefix, urgentcall.QuoteMin,
 	)

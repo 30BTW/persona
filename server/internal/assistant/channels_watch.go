@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/turnread"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -13,65 +13,50 @@ import (
 
 // watchChannelRun follows a run until it is answered: the conversation's items come to the assistant (followed), for
 // the progress shown meanwhile.
-func (s *Service) watchChannelRun(r *channel.Run) {
-	c := &s.chans
+func (s *Service) watchChannelRun(t *channelbook.Turn) {
 	ctx := context.Background()
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	removed := s.machineRemoved(cctx, r.MachineID)
+	removed := s.machineRemoved(cctx, t.Machine())
 	cancel()
-	c.mu.Lock()
-	if c.live == nil {
-		c.live = map[string]*chanLive{}
-	}
-	if c.live[r.ID] != nil || !slices.Contains(c.st.Runs, r) {
-		c.mu.Unlock()
+	if !t.Watch() {
 		return // already watched, or ownership changed before this goroutine started
 	}
-	prog := &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
-	c.live[r.ID] = prog
-	c.mu.Unlock()
 	if removed {
 		// The machine was removed: nothing will answer it. The run ends like any other, so the owner is told and the
 		// message's reaction changes, rather than left on "OnIt" with no word. An answer that did not go out is tried
 		// again (finishChannelRun gives up after channelAnswerTries and ends the run all the same).
-		s.logf("channels: %s: its machine was removed", r.ID)
+		s.logf("channels: %s: its machine was removed", t.ID())
 		res := &channel.Result{Note: i18n.T(s.botLang(ctx), "assistant-channels_runs.machine_gone"), End: channel.EndGone}
 		for {
-			s.finishChannelRun(r, res)
+			s.finishChannelRun(t, res)
 			select {
-			case <-prog.done:
+			case <-t.Done():
 				return
 			case <-time.After(channelGoneRetry):
 			}
 		}
 	}
 	fctx, fcancel := context.WithTimeout(ctx, 10*time.Second) // a node that never answers does not hold the watcher
-	s.followSession(fctx, r.MachineID, r.SessionID)
+	s.followSession(fctx, t.Machine(), t.Session())
 	fcancel()
-	defer s.unfollowSession(r.MachineID, r.SessionID)
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
+	defer s.unfollowSession(t.Machine(), t.Session())
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
 	for {
 		select {
-		case <-prog.done:
+		case <-t.Done():
 			return
-		case <-t.C:
+		case <-tick.C:
 		}
-		if run, _ := s.channelRunByID(r.ID); run == nil { // dropped (unbound, folded into a later message)
-			c.mu.Lock()
-			if c.live[r.ID] == prog {
-				delete(c.live, r.ID)
-			}
-			st := prog.sink
-			c.mu.Unlock()
+		if st, dropped := t.Dropped(); dropped { // unbound, folded into a later message
 			if a, ok := st.(interface{ Abort() }); ok {
 				a.Abort() // the sink's own work for the run (the Feishu agent message's worker)
 			}
 			return
 		}
-		s.retryFollow(r.MachineID, r.SessionID)
-		s.checkChannelRun(r.ID)
-		s.channelProgressTick(r.ID)
+		s.retryFollow(t.Machine(), t.Session())
+		s.checkChannelRun(t.ID())
+		s.channelProgressTick(t.ID())
 	}
 }
 
@@ -90,215 +75,111 @@ func (s *Service) sessionNow(ctx context.Context, machine, session string) (prot
 // channelProgressTick shows a run's progress when it is due: the progress message after a few seconds and then every
 // few, "typing" again every few seconds.
 func (s *Service) channelProgressTick(id string) {
-	r, prog := s.channelRunByID(id)
-	if r == nil || prog == nil {
+	t, ok := s.channels().Turn(id)
+	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	sink, _ := s.sinkFor(ctx, r.Channel)
+	sink, _ := s.sinkFor(ctx, t.Channel())
+	r := t.Run()
 	ps, draws := sink.(channelProgress)
-	draws = draws && ps.draws(ctx, r)
-	c := &s.chans
-	c.mu.Lock()
+	if draws = draws && ps.draws(ctx, &r); draws {
+		s.showChannelProgress(ctx, t, r, ps)
+		return
+	}
+	ts, ok := sink.(channelTyping)
+	if !ok {
+		return
+	}
+	if r = t.Run(); r.ReceiptPending {
+		s.tellUnconfirmed(ctx, t, ts)
+		return
+	}
+	now, due := t.TypingDue()
+	if !due {
+		return
+	}
+	if r.Held {
+		if sess, _, err := s.sessionNow(ctx, t.Machine(), t.Session()); err != nil || !channel.Working(sess) {
+			return
+		}
+	}
+	t.Typed(now)
+	ts.typing(ctx, true)
+}
+
+// tellUnconfirmed tells the owner once that their message's receipt is still looked for. The note has its own
+// idempotency key: the eventual answer still uses the original reply destination and answer key.
+func (s *Service) tellUnconfirmed(ctx context.Context, t *channelbook.Turn, ts channelTyping) {
+	release, ok := t.TryProgress()
+	if !ok {
+		return
+	}
+	defer release()
+	replyTo, stopTyping, due := t.UnconfirmedDue()
+	if !due {
+		return
+	}
+	if stopTyping {
+		ts.typing(ctx, false)
+	}
+	err := s.channelSend(ctx, t.Channel(), t.ID()+":pending", i18n.T(s.botLang(ctx), "assistant-channels_runs.checking"), channel.OutNote, replyTo)
+	t.Told(err == nil)
+}
+
+func (s *Service) showChannelProgress(ctx context.Context, t *channelbook.Turn, r channel.Run, ps channelProgress) {
 	pending := r.ReceiptPending
-	c.mu.Unlock()
-	if ts, ok := sink.(channelTyping); ok && !draws {
-		if pending {
-			// A status note has its own idempotency key. The eventual answer
-			// still uses the original reply destination and answer key.
-			if !prog.mu.TryLock() {
-				return
-			}
-			defer prog.mu.Unlock()
-			c.mu.Lock()
-			due := !prog.notified && !prog.finished && !r.Recalled && c.clock().Sub(prog.updated) >= channel.TypingEvery
-			replyTo := r.ReplyTo
-			stopTyping := due && channel.ActiveAnswers(c.st.Runs, r.Channel) == 0
-			if due {
-				prog.updated = c.clock()
-			}
-			c.mu.Unlock()
-			if stopTyping {
-				ts.typing(ctx, false)
-			}
-			if due {
-				err := s.channelSend(ctx, r.Channel, id+":pending", i18n.T(s.botLang(ctx), "assistant-channels_runs.checking"), channel.OutNote, replyTo)
-				prog.notified = err == nil
-			}
-			return
-		}
-		c.mu.Lock()
-		now := c.clock()
-		maybe := !prog.finished && now.Sub(prog.updated) >= channel.TypingEvery
-		held := r.Held
-		c.mu.Unlock()
-		if !maybe {
-			return
-		}
-		if held {
-			if sess, _, err := s.sessionNow(ctx, r.MachineID, r.SessionID); err != nil || !channel.Working(sess) {
-				return
-			}
-		}
-		c.mu.Lock()
-		prog.updated = now
-		c.mu.Unlock()
-		ts.typing(ctx, true)
+	release, ok := t.TryProgress()
+	if !ok {
 		return
 	}
-	if !draws || !prog.mu.TryLock() {
-		return
-	}
-	defer prog.mu.Unlock()
-	c.mu.Lock()
-	card, started, held := r.Ext["card"]+r.Ext["cot"], r.WaitFrom(), r.Held
-	c.mu.Unlock()
+	defer release()
+	r = t.Run()
+	card := r.Ext["card"]+r.Ext["cot"] != ""
 	after, idle := channel.ProgressAfter, channel.ProgressIdle
-	if pa, ok := sink.(interface {
+	if pa, ok := ps.(interface {
 		progressAfter(*channel.Run) time.Duration
 	}); ok {
-		after = pa.progressAfter(r)
+		after = pa.progressAfter(&r)
 	}
-	if pi, ok := sink.(interface{ progressIdle() time.Duration }); ok {
+	if pi, ok := ps.(interface{ progressIdle() time.Duration }); ok {
 		idle = pi.progressIdle()
 	}
 	// A new message gets its card before the turn is seen working (it may wait behind another turn, or be starting);
 	// a held run only once its background work starts a turn.
-	if card == "" && held {
-		sess, _, err := s.sessionNow(ctx, r.MachineID, r.SessionID)
+	if !card && r.Held {
+		sess, _, err := s.sessionNow(ctx, t.Machine(), t.Session())
 		if err != nil || !channel.Working(sess) {
 			return // nothing going on to show (a held run waiting on its background work)
 		}
 	}
 	if !pending {
-		s.locateRun(ctx, r, prog)
+		s.locateRun(ctx, t)
+		r = t.Run() // that read took a while
 	}
-	c.mu.Lock()
-	now := c.clock()
-	steps, live, dirty := append([]string{}, prog.steps...), prog.live, prog.dirty
-	due := !prog.finished && (card == "" && now.Sub(started) >= after ||
-		card != "" && (dirty && now.Sub(prog.updated) >= channel.ProgressEvery || now.Sub(prog.updated) >= idle))
-	if due {
-		prog.dirty, prog.updated = false, now
-	}
-	c.mu.Unlock()
+	shown, due := t.ShowDue(card, r.WaitFrom(), after, idle)
 	if !due {
 		return
 	}
-	ps.progress(ctx, r, now.Sub(started), steps, live)
+	shown.Visit(func(took time.Duration, steps []string, words string) { ps.progress(ctx, &r, took, steps, words) })
 }
 
 // SessionItems is session.items: new items of a conversation the runs follow; they note the steps.
 func (s *Service) SessionItems(ctx context.Context, p SessionItems) {
 	s.taskStageItems(ctx, p)
 	s.viewsComp().RegisterInlineViews(ctx, p)
-	l := s.botLang(ctx) // before s.chans.mu
-	c := &s.chans
-	c.mu.Lock()
-	if len(c.live) == 0 {
-		c.mu.Unlock()
-		return
-	}
-	var unrelated []string
-	for _, r := range c.st.Runs {
-		if r.MachineID != p.MachineID || r.SessionID != p.SessionID {
-			continue
-		}
-		if lp := c.live[r.ID]; lp != nil {
-			c.mem.Relate(r, c.st.Runs)
-			if noteRunItems(l, r, lp, p.Items, c.clock()) {
-				unrelated = append(unrelated, r.ID)
-			}
-		}
-	}
-	c.mu.Unlock()
-	for _, id := range unrelated {
+	for _, id := range s.channels().Arrived(s.botLang(ctx), p.MachineID, p.SessionID, p.Items) {
 		s.finishUnrelatedChannelRun(id)
 	}
 }
 
-// noteRunItems notes a run's new items as its steps, only from its own message on: a message queued behind another
-// turn would show that turn's steps. It reports an ordinary user item that supersedes a held run, before any of that
-// turn's text can become channel progress. Under c.mu.
-func noteRunItems(l i18n.Lang, r *channel.Run, lp *chanLive, items []proto.Item, now time.Time) bool {
-	if r.ReceiptPending {
-		// A notification can wake a read, never supply the answer by itself.
-		for _, it := range items {
-			if it.TurnDuration != nil || it.Kind == "turn_duration" || it.ClientMsgID != "" && slices.Contains(r.MsgIDs, it.ClientMsgID) {
-				lp.checked = time.Time{}
-				break
-			}
-		}
-		return false
-	}
-	if lp.from != 0 {
-		items = slices.DeleteFunc(slices.Clone(items), func(it proto.Item) bool { return it.Seq <= lp.upTo })
-		if r.Held && channel.UnrelatedHeldTurn(items) {
-			return true
-		}
-	} else {
-		after := slices.DeleteFunc(slices.Clone(items), func(it proto.Item) bool { return it.Seq <= r.Base })
-		if r.Held && channel.UnrelatedHeldTurn(after) {
-			return true
-		}
-		if i, ok := r.Find(after, nil); ok && len(after) > 0 {
-			items, lp.from = after[i:], max(after[i].Seq, 1)
-		} else if len(r.MsgIDs) > 0 {
-			// After a transcript renumber or seq shrink, the run's own message can land at or before r.Base.
-			// Match only by exact client_msg_id so earlier turns are never mistaken for this run's progress.
-			i := slices.IndexFunc(items, func(it proto.Item) bool {
-				return it.ClientMsgID != "" && slices.Contains(r.MsgIDs, it.ClientMsgID)
-			})
-			if i < 0 {
-				return false
-			}
-			items, lp.from = items[i:], max(items[i].Seq, 1)
-		} else {
-			return false
-		}
-		lp.queued = items[0].Queued
-	}
-	for _, it := range items {
-		lp.upTo = it.Seq
-		if lp.shared = lp.shared || r.TakesInElsewhere(it); lp.shared {
-			lp.live = "" // from here on it is written for others too
-			continue
-		}
-		lp.notes.Record(l, it, now)
-		if st := turnread.BotStep(l, it); st != "" {
-			lp.steps = append(lp.steps, st)
-			lp.dirty = true
-		}
-		if turnread.CotItem(it) && len(lp.items) < cotItemsMost {
-			lp.items = append(lp.items, it)
-			lp.dirty = true
-		}
-		if it.Kind == proto.KindText && it.Role == "assistant" {
-			lp.live = ""
-		}
-	}
-	if len(lp.steps) > 200 {
-		lp.steps = lp.steps[len(lp.steps)-200:]
-	}
-	return false
-}
-
-// locateRun looks for a run's message in the conversation when the followed items have not shown it (it went in
-// before the run followed the conversation, or the assistant restarted): one page after Base, every few seconds,
-// falling back to an exact client_msg_id scan from seq 0 if the transcript history changed or shrank below Base.
-func (s *Service) locateRun(ctx context.Context, r *channel.Run, prog *chanLive) {
-	l := s.botLang(ctx) // before s.chans.mu
-	c := &s.chans
-	c.mu.Lock()
-	now := c.clock()
-	due := prog.from == 0 && now.Sub(prog.looked) >= channel.ProgressEvery
-	if due {
-		prog.looked = now
-	}
-	base, baseHistory := r.Base, r.BaseHistory
-	msgIDs := slices.Clone(r.MsgIDs)
-	c.mu.Unlock()
+// locateRun looks for a run's message in the conversation when the followed items have not shown it: one page after
+// Base, every few seconds, falling back to an exact client_msg_id scan from seq 0 if the transcript history changed or
+// shrank below Base.
+func (s *Service) locateRun(ctx context.Context, t *channelbook.Turn) {
+	l := s.botLang(ctx)
+	r, due := t.LocateDue()
 	if !due {
 		return
 	}
@@ -307,55 +188,31 @@ func (s *Service) locateRun(ctx context.Context, r *channel.Run, prog *chanLive)
 		ToSeq   int          `json:"to_seq"`
 		History string       `json:"history"`
 	}
-	if s.call(ctx, r.MachineID, DeviceSessionItems, map[string]any{"session_id": r.SessionID, "after_seq": base, "lazy_images": true}, &res) != nil {
+	if s.call(ctx, r.MachineID, DeviceSessionItems, map[string]any{"session_id": r.SessionID, "after_seq": r.Base, "lazy_images": true}, &res) != nil {
 		return
 	}
-	c.mu.Lock()
-	c.mem.Relate(r, c.st.Runs)
-	noteRunItems(l, r, prog, res.Items, c.clock())
-	found := prog.from != 0
-	c.mu.Unlock()
-	if found || base <= 0 || len(msgIDs) == 0 {
+	if t.Read(l, res.Items) || r.Base <= 0 || len(r.MsgIDs) == 0 {
 		return
 	}
-	historyChanged := baseHistory != "" && res.History != "" && res.History != baseHistory
-	shrunk := res.ToSeq > 0 && res.ToSeq < base
+	historyChanged := r.BaseHistory != "" && res.History != "" && res.History != r.BaseHistory
+	shrunk := res.ToSeq > 0 && res.ToSeq < r.Base
 	if !historyChanged && !shrunk {
 		return
 	}
-	if located := channel.LocateItemsByMsgID(ctx, s.transcript(r), msgIDs); len(located) > 0 {
-		c.mu.Lock()
-		noteRunItems(l, r, prog, located, c.clock())
-		c.mu.Unlock()
+	if located := channel.LocateItemsByMsgID(ctx, s.transcript(&r), r.MsgIDs); len(located) > 0 {
+		t.ReadNamed(l, located)
 	}
 }
 
-// A delta names a conversation, not a request. Wait for this input before
-// showing any stream, and keep a passive receipt watch off the live stream.
+// SessionDelta is the text a followed conversation writes now.
 func (s *Service) SessionDelta(_ context.Context, p SessionDelta) {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.live) == 0 {
-		return
-	}
-	for _, r := range c.st.Runs {
-		if r.MachineID == p.MachineID && r.SessionID == p.SessionID {
-			if lp := c.live[r.ID]; lp != nil && !r.ReceiptPending && lp.from != 0 && !lp.queued && !lp.shared && lp.live != p.Text {
-				lp.live, lp.dirty = p.Text, true
-			}
-		}
-	}
+	s.channels().Writing(p.MachineID, p.SessionID, p.Text)
 }
 
 // followSession has the hub send on a conversation's items and the text it writes (session.follow), once for every
 // run on it; unfollowSession is the other end.
 func (s *Service) followSession(ctx context.Context, machine, session string) {
-	c := &s.chans
-	c.mu.Lock()
-	first := c.mem.Follow(machine, session)
-	c.mu.Unlock()
-	if first {
+	if s.channels().Follow(machine, session) {
 		s.askFollow(ctx, machine, session)
 	}
 }
@@ -370,20 +227,13 @@ func (s *Service) askFollow(ctx context.Context, machine, session string) {
 	if err != nil {
 		s.logf("channels: follow %s: %v", short(session), err)
 	}
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.mem.FollowResult(machine, session, err != nil, time.Now().Add(followRetryEvery))
+	s.channels().FollowAsked(machine, session, err != nil, followRetryEvery)
 }
 
 // retryFollow asks again for a follow of the run's conversation that failed, once it is due. The caller is a run's
 // watcher, so the conversation stays followed by it while the call is out.
 func (s *Service) retryFollow(machine, session string) {
-	c := &s.chans
-	c.mu.Lock()
-	due := c.mem.TakeFollowRetry(machine, session, time.Now())
-	c.mu.Unlock()
-	if !due {
+	if !s.channels().FollowRetryDue(machine, session) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -392,11 +242,7 @@ func (s *Service) retryFollow(machine, session string) {
 }
 
 func (s *Service) unfollowSession(machine, session string) {
-	c := &s.chans
-	c.mu.Lock()
-	last := c.mem.Unfollow(machine, session)
-	c.mu.Unlock()
-	if last {
+	if s.channels().Unfollow(machine, session) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = s.call(ctx, machine, DeviceSessionUnfollow, map[string]any{"session_id": session}, nil)

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -105,7 +106,7 @@ func logicalPreparationPolicy(t *testing.T, directFirst bool, via string) {
 	ctx := t.Context()
 	source := proto.Session{SessionID: "side-chat", Assistant: true, Agent: "claude", Title: "Project notes", Rev: 100, Cwd: "/home/u/.persona/assistant"}
 	f.setSessions("server", source)
-	s.originSet(ctx, "server", "side-chat", OriginUser, "", "")
+	s.originSet(ctx, "server", "side-chat", conversationhistory.OriginUser, "", "")
 	target := "server"
 	if via == "space" {
 		target = "node-b"
@@ -285,7 +286,7 @@ func TestLogicalPreparationCarriesCurrentDirectionNotes(t *testing.T) {
 		f.setSessions("server", proto.Session{SessionID: "side-chat", Assistant: true, Agent: "codex", Launcher: "codex", Status: proto.StatusIdle, Rev: 100})
 		setSettings(t, s, func(cfg *Settings) { cfg.Leaders = append(cfg.Leaders, "side-chat") })
 		setDirections(t, s, map[string]*directionowner.Direction{"side-chat": {MachineID: "server", Name: "Ops", By: directionowner.ByUser}})
-		s.originSet(ctx, "server", "side-chat", OriginUser, "", "")
+		s.originSet(ctx, "server", "side-chat", conversationhistory.OriginUser, "", "")
 		// Saved while the source runs its earlier policy, with no send since: that policy is still the one in effect.
 		_, _, err := s.setDirectionNotes(ctx, "side-chat", notes, nil)
 		mustDo(t, err)

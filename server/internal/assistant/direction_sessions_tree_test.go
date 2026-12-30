@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -61,7 +62,7 @@ func TestDirectionTreeSessionsAreAdditiveActiveOnlyAndCountsUnchanged(t *testing
 
 	directionFilingMustPut(t, e.s, "server", "chat-a", "conv_lead_a")
 	directionFilingMustPut(t, e.s, "server", "chat-b", "conv_lead_a") // quiet: direction read only
-	e.s.originSet(context.Background(), "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+	e.s.originSet(context.Background(), "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 	e.f.mu.Lock()
 	for i := range e.f.sessions["server"] {
 		switch e.f.sessions["server"][i].SessionID {
@@ -188,7 +189,7 @@ func TestDirectionFilingDeletedWithAssistantConversation(t *testing.T) {
 func TestDirectionFilingDeletedLeaderOpenedConversationNotListed(t *testing.T) {
 	e := directionFilingEnv(t, nil)
 	// Origins are retained for history, but a deleted conversation must not reappear through that origin.
-	e.s.originSet(context.Background(), "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+	e.s.originSet(context.Background(), "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 	code, _ := doRoute(t, e.s, http.MethodDelete, "/api/v1/assistant/conversations/chat-opened", `{"machine_id":"server"}`, roleFull)
 	if code != http.StatusOK {
 		t.Fatalf("delete leader-opened conversation: %d", code)

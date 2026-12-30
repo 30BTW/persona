@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -193,13 +194,13 @@ func (s *Service) ReconcileTodoBlockers(ctx context.Context, targetRef string) (
 	return s.reconcilePersistedTodoBlockers(ctx, targetRef)
 }
 
-func blockerPRFact(ref string, status TodoPRStatus) todoBlockerPRFact {
+func blockerPRFact(ref string, status stages.TodoPRStatus) todoBlockerPRFact {
 	return todoBlockerPRFact{URL: ref, State: status.State, Merged: strings.EqualFold(status.State, "merged"), CheckedAt: status.CheckedAt}
 }
 
 // reconcileTodoBlockersForPR runs targeted blocker reconciliation using an already-observed PR status
 // from pr_status.go, avoiding a redundant forge round-trip on the event-driven fast path (#16099).
-func (s *Service) reconcileTodoBlockersForPR(ctx context.Context, status TodoPRStatus) (todoBlockerReconcileSummary, error) {
+func (s *Service) reconcileTodoBlockersForPR(ctx context.Context, status stages.TodoPRStatus) (todoBlockerReconcileSummary, error) {
 	norm := gates.NormalizePRRef(status.URL)
 	if norm == "" {
 		return todoBlockerReconcileSummary{}, nil
@@ -562,7 +563,7 @@ func (s *Service) blockerUnblockStillHolds(ctx context.Context, g superviseSigna
 
 func (s *Service) localBlockerPRFacts() map[string]todoBlockerPRFact {
 	facts := make(map[string]todoBlockerPRFact)
-	keep := func(status TodoPRStatus) {
+	keep := func(status stages.TodoPRStatus) {
 		key := externalPRObservationKey(status.URL)
 		if key != "" {
 			fact := blockerPRFact(status.URL, status)
@@ -628,7 +629,7 @@ func (s *Service) fetchExternalPRBlockerFact(ctx context.Context, targetRef stri
 	fetchCtx, cancel := context.WithTimeout(ctx, externalPRBlockerFetchTimeout)
 	defer cancel()
 	observedAt := time.Now().UTC() // the earliest instant the direct forge read can observe
-	observed := func(st TodoPRStatus) (todoBlockerPRFact, bool) {
+	observed := func(st stages.TodoPRStatus) (todoBlockerPRFact, bool) {
 		if st.CheckedAt.IsZero() {
 			st.CheckedAt = observedAt
 		}

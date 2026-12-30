@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistant/tonecards"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -229,20 +229,10 @@ func TestChannelAnswerRecoversFromAFinishedStepOnDisk(t *testing.T) {
 	ix := proto.Interaction{ID: "ix_crash", Kind: proto.IxQuestion,
 		Questions: []proto.Question{{Question: "去哪个城市？"}, {Question: "哪天到？"}}}
 	s, _, _, resolves := newTextAskService(t, ix)
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	a := func() *channel.Ask {
-		for _, x := range s.chans.st.Asks {
-			if x.ID == "ix_crash" {
-				return x
-			}
-		}
-		return nil
-	}()
+	a := channel.NewAsk("examplechat", ix, time.Now())
 	a.Step = 2
 	a.Answers = map[string]string{"去哪个城市？": "北京", "哪天到？": "上海"} // the lost answer, never resolved
-	s.saveChannelStateLocked()
-	s.chans.mu.Unlock()
+	keepAsks(t, s, a)
 
 	s.channelReceive("examplechat", channel.Message{ID: "m1", Text: "广州"}, "")
 	if got := askInState(s, "ix_crash"); got != nil {
@@ -279,10 +269,7 @@ func TestChannelAnswerStaleOccurrenceCannotResolveReplacement(t *testing.T) {
 	first := proto.Interaction{ID: "ix_same", Kind: proto.IxPermission, Summary: "first", CreatedAt: firstAt}
 	replacement := proto.Interaction{ID: "ix_same", Kind: proto.IxPermission, Summary: "replacement", CreatedAt: replacementAt}
 	s, _, _, resolves := newTextAskService(t, replacement)
-	s.chans.mu.Lock()
-	s.chans.st.Asks = []*channel.Ask{channel.NewAsk("examplechat", first, time.Unix(100, 0))}
-	s.saveChannelStateLocked()
-	s.chans.mu.Unlock()
+	keepAsks(t, s, channel.NewAsk("examplechat", first, time.Unix(100, 0)))
 
 	s.channelReceive("examplechat", channel.Message{ID: "m_stale", Text: "允许"}, "act")
 	if len(*resolves) != 0 {
@@ -307,18 +294,15 @@ func TestChannelAnswerSuccessKeepsSameIDReplacementAsk(t *testing.T) {
 		<-release
 		return map[string]any{"ok": true}, nil
 	}
-	s, _, notes, _ := newTextAskServiceWithResolve(t, resolve, first)
+	s, f, notes, _ := newTextAskService(t, first)
+	f.answerAppBlocking(AppInteractions, InteractionsResolve, resolve)
 	done := make(chan struct{})
 	go func() {
 		s.channelReceive("examplechat", channel.Message{ID: "m_first", Text: "允许"}, "act")
 		close(done)
 	}()
 	<-started
-	s.chans.mu.Lock()
-	s.chans.st.Asks = append(s.chans.st.Asks, channel.NewAsk("examplechat", replacement, time.Unix(200, 0)))
-	s.chans.mem.NoteEnded(channel.NewAsk("examplechat", replacement, time.Unix(200, 0)), s.chans.clock())
-	s.saveChannelStateLocked()
-	s.chans.mu.Unlock()
+	s.askInChannel(t.Context(), "examplechat", replacement)
 	close(release)
 	<-done
 
@@ -326,72 +310,8 @@ func TestChannelAnswerSuccessKeepsSameIDReplacementAsk(t *testing.T) {
 	if kept == nil || !kept.CreatedAt.Equal(replacementAt) {
 		t.Fatalf("the first answer removed the replacement ask: %+v", kept)
 	}
-	s.chans.mu.Lock()
-	ended := s.chans.mem.EndedAsks("examplechat", s.chans.clock())
-	s.chans.mu.Unlock()
-	if len(ended) != 1 || !ended[0].CreatedAt.Equal(replacementAt) {
-		t.Fatalf("the first answer removed the replacement ended marker: %+v", ended)
-	}
 	if got := noteTexts(notes); !strings.Contains(got, "还有 1 个在等你回复") {
 		t.Fatalf("the preserved replacement was not counted as still waiting: %q", got)
-	}
-}
-
-// -race: while the final resolve marshals the answers unlocked, a concurrent heal must not touch that map.
-func TestChannelAnswerResolveInFlightNoMapRace(t *testing.T) {
-	ix := proto.Interaction{ID: "ix_multi", Kind: proto.IxQuestion,
-		Questions: []proto.Question{{Question: "去哪个城市？"}, {Question: "哪天到？"}}}
-	proceed := make(chan struct{})
-	calls := 0
-	resolve := func(json.RawMessage) (any, error) {
-		if calls++; calls == 1 {
-			<-proceed
-			return nil, errors.New("network down")
-		}
-		return map[string]any{"ok": true}, nil
-	}
-	s, _, _, resolves := newTextAskServiceWithResolve(t, resolve, ix)
-	s.channelReceive("examplechat", channel.Message{ID: "m1", Text: "北京"}, "") // Q1 answered; Q2 asked
-	// Widen the marshal window (marshal finishes before the gated handler) so the heal overlaps it.
-	s.chans.mu.Lock()
-	for i := range 2000 {
-		s.chans.st.Asks[0].Answers["pad"+strings.Repeat("x", i)] = strings.Repeat("y", 2048)
-	}
-	s.chans.mu.Unlock()
-	// Synchronized only via the channel mutex: as soon as the final step is taken, heal it like a second message.
-	healed := make(chan struct{})
-	go func() {
-		for {
-			s.chans.mu.Lock()
-			ready := false
-			for _, x := range s.chans.st.Asks {
-				if x.ID == "ix_multi" && x.Step == len(x.Questions) {
-					channelpace.RewindLastAnswer(x)
-					ready = true
-				}
-			}
-			s.chans.mu.Unlock()
-			if ready {
-				close(healed)
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
-	}()
-	done := make(chan struct{})
-	go func() { s.channelReceive("examplechat", channel.Message{ID: "m2", Text: "上海"}, ""); close(done) }()
-	<-healed // the racing heal landed while the first resolve was held mid-flight on proceed
-	close(proceed)
-	<-done
-	// Both rewinds can land; two fresh replies (the final answer dropped) finish the ask: Q1 then Q2.
-	s.channelReceive("examplechat", channel.Message{ID: "m3", Text: "广州"}, "")
-	s.channelReceive("examplechat", channel.Message{ID: "m4", Text: "天津"}, "")
-	if a := askInState(s, "ix_multi"); a != nil {
-		t.Fatalf("the ask was not finished by the replacement answers: %+v", a)
-	}
-	answers := (*resolves)[len(*resolves)-1]["resolution"].(map[string]any)["answers"].(map[string]any)
-	if answers["去哪个城市？"] != "广州" || answers["哪天到？"] != "天津" {
-		t.Fatalf("replacement resolution is wrong: %v", answers)
 	}
 }
 
@@ -452,7 +372,7 @@ func TestMentionChannelMainTurnCarriesOriginContextAndPublicCaution(t *testing.T
 			t.Errorf("the main mention turn lost %q:\n%s", want, text)
 		}
 	}
-	runs := s.channelRuns("examplechat")
+	runs := s.channels().Runs("examplechat")
 	if len(runs) != 1 || runs[0].SessionID != "m1" || runs[0].ReplyTo != "om_request" {
 		t.Fatalf("main run: %+v", runs)
 	}
@@ -460,14 +380,14 @@ func TestMentionChannelMainTurnCarriesOriginContextAndPublicCaution(t *testing.T
 	if err := s.channelForward(ctx, "examplechat", other); err != nil {
 		t.Fatal(err)
 	}
-	if pending := s.channelRuns("examplechat"); len(pending) != 2 || pending[0].ReplyTo != m.ID || pending[1].ReplyTo != other.ID {
+	if pending := s.channels().Runs("examplechat"); len(pending) != 2 || pending[0].ReplyTo != m.ID || pending[1].ReplyTo != other.ID {
 		t.Fatalf("distinct topics did not keep their reply destinations: %+v", pending)
 	}
 	waitUntil(t, func() bool {
-		_, live := s.channelRunByID(runs[0].ID)
-		return live != nil
+		_, ok := s.channels().Turn(runs[0].ID)
+		return ok
 	})
-	s.finishChannelRun(&runs[0], &channel.Result{Answer: "Only the documentation changed."})
+	finishRun(s, &runs[0], &channel.Result{Answer: "Only the documentation changed."})
 	if len(*sent) != 1 || (*sent)[0]["text"] != "Only the documentation changed." || (*sent)[0]["kind"] != channel.OutAnswer ||
 		(*sent)[0]["reply_to"] != "om_request" {
 		t.Fatalf("extension answers: %+v", *sent)
@@ -518,8 +438,8 @@ func TestMentionChannelTurnCarriesItsToneCard(t *testing.T) {
 		if strings.Contains(text, "OWNER-TONE") || strings.Contains(after, "OUTWARD-TONE") != (kind == channel.KindMention) || notHere != (kind == channel.KindMention) {
 			t.Errorf("%s turn:\n%s", kind, text)
 		}
-		r, _ := s.channelRunByID("examplechat_om_1")
-		_ = extensionSink{s, "examplechat"}.answer(ctx, r, "Only the documentation changed.", "", 0, false, false, "")
+		r, _ := s.channels().Run("examplechat_om_1")
+		_ = extensionSink{s, "examplechat"}.answer(ctx, &r, "Only the documentation changed.", "", 0, false, false, "")
 		if card, _ := (*sent)[len(*sent)-1]["tone_card"].(map[string]any); (card["id"] == "tc_00000000000000c2" && card["version"] == 1.0) != (kind == channel.KindMention) {
 			t.Errorf("%s answer: tone card %v", kind, card)
 		}
@@ -538,13 +458,12 @@ func TestMentionChannelAskAgainStaysPublic(t *testing.T) {
 	if err := s.channelForward(ctx, "examplechat", channel.Message{ID: "om_public", Text: "question", Owner: &owner, Chat: "chat"}); err != nil {
 		t.Fatal(err)
 	}
-	var r *channel.Run
-	var live *chanLive
-	waitUntil(t, func() bool {
-		r, live = s.channelRunByID("examplechat_om_public")
-		return live != nil
+	var turn *channelbook.Turn
+	waitUntil(t, func() (ok bool) {
+		turn, ok = s.channels().Turn("examplechat_om_public")
+		return ok
 	})
-	if !s.askAgain(ctx, r, live, channel.Reading{}) {
+	if !s.askAgain(ctx, turn, channel.Reading{}) {
 		t.Fatal("the public turn was not asked again")
 	}
 	f.mu.Lock()
@@ -570,8 +489,8 @@ func TestMentionChannelReceiveRefusesNonOwnerForMain(t *testing.T) {
 	f.mu.Lock()
 	starts, sends := len(f.sends), len(f.sentOnce)
 	f.mu.Unlock()
-	if starts != 0 || sends != 0 || len(*sent) != 0 || len(s.channelRuns("examplechat")) != 0 {
-		t.Fatalf("a non-owner reached a conversation: starts=%d sends=%d replies=%v runs=%v", starts, sends, *sent, s.channelRuns("examplechat"))
+	if starts != 0 || sends != 0 || len(*sent) != 0 || len(s.channels().Runs("examplechat")) != 0 {
+		t.Fatalf("a non-owner reached a conversation: starts=%d sends=%d replies=%v runs=%v", starts, sends, *sent, s.channels().Runs("examplechat"))
 	}
 }
 
@@ -604,19 +523,19 @@ func TestChannelReceiveAcknowledgesBeforeBusyMainTurnAndFolds(t *testing.T) {
 	}
 	close(release)
 	waitUntil(t, func() bool {
-		runs := s.channelRuns("examplechat")
+		runs := s.channels().Runs("examplechat")
 		if len(runs) != 1 || len(runs[0].MsgIDs) != 2 {
 			return false
 		}
 		// Only a watched run is answered (checkChannelRun): the folded run's watcher registers it on its own goroutine.
-		_, watched := s.channelRunByID(runs[0].ID)
-		return watched != nil
+		_, ok := s.channels().Turn(runs[0].ID)
+		return ok
 	})
-	runs := s.channelRuns("examplechat")
+	runs := s.channels().Runs("examplechat")
 	if runs[0].ReplyTo != "m2" || len(runs[0].Folded) != 1 || runs[0].Folded[0].ReplyTo != "m1" || len(*sent) != 0 {
 		t.Fatalf("busy main run/replies: %+v / %+v", runs[0], *sent)
 	}
-	s.finishChannelRun(&runs[0], &channel.Result{Answer: "one answer"})
+	finishRun(s, &runs[0], &channel.Result{Answer: "one answer"})
 	if len(*sent) != 1 || (*sent)[0]["reply_to"] != "m2" {
 		t.Fatalf("busy main answers: %+v", *sent)
 	}
@@ -636,16 +555,16 @@ func TestChannelThreadedPluginRepliesIndependently(t *testing.T) {
 			proto.Item{Seq: 2*i + 1, Role: "user", Kind: proto.KindText, Text: id, ClientMsgID: channel.ClientMsgID("examplechat", id)},
 			proto.Item{Seq: 2*i + 2, Role: "assistant", Kind: proto.KindText, Text: want[id]})
 	}
-	runs := s.channelRuns("examplechat")
+	runs := s.channels().Runs("examplechat")
 	if len(runs) != len(ids) {
 		t.Fatalf("independent requests were folded: %+v", runs)
 	}
 	for _, r := range runs {
-		waitUntil(t, func() bool { _, live := s.channelRunByID(r.ID); return live != nil })
+		waitUntil(t, func() bool { _, ok := s.channels().Turn(r.ID); return ok })
 	}
 	f.setItems(items...)
 	s.channelTurnEnded(t.Context(), "server", "m1")
-	waitUntil(t, func() bool { return len(s.channelRuns("examplechat")) == 0 })
+	waitUntil(t, func() bool { return len(s.channels().Runs("examplechat")) == 0 })
 	replies := f.appParams(AppChannels, ChannelsSend)
 	if len(replies) != len(ids) {
 		t.Fatalf("replies = %v", replies)

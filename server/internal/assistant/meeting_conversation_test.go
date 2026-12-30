@@ -161,8 +161,7 @@ func TestMeetingFollowup(t *testing.T) {
 		!strings.HasSuffix(text, "Draft the email.") || strings.Contains(text, "Ada: who owns the test?") {
 		t.Fatalf("first message %v", start)
 	}
-	origins, _ := r.s.conversationOrigins()
-	if o := origins[want]; o.origin != OriginMeetingFollowup || o.ref != meetingRec {
+	if o, _ := r.s.origins().Of(t.Context(), want); !o.Is(OriginMeetingFollowup) || o.Ref() != meetingRec {
 		t.Fatalf("origin %+v", o)
 	}
 	if v := r.do("GET", livePath(meetingRec), "", nil, http.StatusOK)["followup"].(map[string]any); v["session_id"] != want {

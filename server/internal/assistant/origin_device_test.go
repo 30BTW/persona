@@ -10,6 +10,8 @@ import (
 	"time"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule/scheduletest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -83,22 +85,22 @@ func TestConnectorCallerRoles(t *testing.T) {
 			t.Fatalf("roles for %q on %q from %q = %v, want %v", id, machine, origin, got, want)
 		}
 	}
-	s.originSet(ctx, "server", "conv1", OriginUser, "", "")
+	s.originSet(ctx, "server", "conv1", conversationhistory.OriginUser, "", "")
 	channels := []string{"larkx", "wechat", "voice"}
 	scheduletest.CheckConnectorSources(t, "conv1", channels, s.SendParams, f.setItems, s.connectorCallerRoles, "main")
-	check("server", "conv1", OriginUser, true, "main")
-	check("server", "conv1", OriginTask, true)
+	check("server", "conv1", conversationhistory.OriginUser, true, "main")
+	check("server", "conv1", conversationhistory.OriginTask, true)
 	check("server", "conv1", "", false)
 	check("other", "conv1", "", true)
 	s.schedule().NoteRound("server", "conv1", "follow-up", "", now)
 	check("server", "conv1", "", true)
 	s.schedule().EndRound("server", "conv1", "follow-up")
 	check("server", "conv1", "", true, "main")
-	for _, source := range []string{OriginChannel, OriginLarkAgent, OriginInbox, OriginTask, OriginExtension, OriginMeeting, OriginWeeklyReview, OriginSpawned, OriginAside, OriginSubagent, "unknown"} {
+	for _, source := range []string{conversationhistory.OriginChannel, conversationhistory.OriginLarkAgent, conversationhistory.OriginInbox, conversationhistory.OriginTask, conversationhistory.OriginExtension, OriginMeeting, conversationhistory.OriginWeeklyReview, conversationhistory.OriginSpawned, conversationhistory.OriginAside, conversationhistory.OriginSubagent, "unknown"} {
 		s.originSet(ctx, "server", "conv1", source, "", "")
 		check("server", "conv1", "", true)
 	}
-	s.originSet(ctx, "server", "lead", OriginUser, "", "")
+	s.originSet(ctx, "server", "lead", conversationhistory.OriginUser, "", "")
 	scheduletest.CheckConnectorSources(t, "lead", channels, s.SendParams, f.setItems, s.connectorCallerRoles, "leader", "leader:lead", "leader:alpha")
 	check("other", "lead", "", true)
 	for _, id := range []string{"unbound", "misrouted", "closed", "server/lead", " lead", "ordinary"} {
@@ -109,13 +111,13 @@ func TestConnectorCallerRoles(t *testing.T) {
 	f.setItems()
 	check("server", "lead", "", true)
 	attestScheduleOwnerTurn(t, s, f, "server", "conv1", "Check the list")
-	s.originSet(ctx, "other", "conv1", OriginUser, "foreign", "")
+	s.originSet(ctx, "other", "conv1", conversationhistory.OriginUser, "foreign", "")
 	check("server", "conv1", "", true)
-	s.originSet(ctx, "server", "conv1", OriginUser, "", "")
+	s.originSet(ctx, "server", "conv1", conversationhistory.OriginUser, "", "")
 	f.setHello(func(h *Hello) { h.Assistant.MachineID = "" })
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.MainMachineID = "", "" })
 	check("server", "conv1", "", true)
-	for _, o := range []convOrigin{{Ext: "sample"}, {Visitor: true}, {DM: "visitor"}} {
+	for _, o := range []origins.Origin{origins.New("", "", "").OpenedBy("sample"), origins.New("", "", "").HeldBy(true, ""), origins.New("", "", "").HeldBy(false, "visitor")} {
 		s, f = directionRouteEnv(t)
 		f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Text: "Update the list"})
 		mustDo(t, s.noteOrigin(ctx, "conv1", o))

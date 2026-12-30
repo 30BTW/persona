@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -82,7 +83,7 @@ func TestAutomaticCloseoutParkingAdmission(t *testing.T) {
 				s.todos.mu.Lock()
 				cur := s.todos.todos[task.ID]
 				cur.PRURL = "https://github.com/example/project/pull/42"
-				cur.PRStatus = &TodoPRStatus{URL: cur.PRURL, State: "open", HeadOID: "head-1", CheckedAt: at}
+				cur.PRStatus = &stages.TodoPRStatus{URL: cur.PRURL, State: "open", HeadOID: "head-1", CheckedAt: at}
 				if tc.name != "ready source-bound review" {
 					raw, _ := json.Marshal(parkEvidenceArgs("merge_review")["evidence"])
 					var evidence ParkEvidence
@@ -369,7 +370,7 @@ func TestAutomaticCloseoutParkingExistingSourceWakes(t *testing.T) {
 		source := "https://github.com/example/project/pull/42"
 		s.setTaskStage(ctx, task.ID, "review", source)
 		task = todoNow(s, task.ID)
-		if err := s.applyPRStatus(ctx, task, TodoPRStatus{URL: source, State: "open", HeadOID: "head-1", CheckedAt: now}); err != nil {
+		if err := s.applyPRStatus(ctx, task, stages.TodoPRStatus{URL: source, State: "open", HeadOID: "head-1", CheckedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 		task = todoNow(s, task.ID)
@@ -381,7 +382,7 @@ func TestAutomaticCloseoutParkingExistingSourceWakes(t *testing.T) {
 			t.Fatal("evidenced current PR wait did not automatically park")
 		}
 		task = todoNow(s, task.ID)
-		if err := s.applyPRStatus(ctx, task, TodoPRStatus{URL: source, State: "merged", CheckedAt: now.Add(time.Minute)}); err != nil {
+		if err := s.applyPRStatus(ctx, task, stages.TodoPRStatus{URL: source, State: "merged", CheckedAt: now.Add(time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
 		current := todoNow(s, task.ID)
@@ -423,7 +424,7 @@ func TestAutomaticCloseoutPassivePRAdmission(t *testing.T) {
 	for _, tc := range []struct {
 		name, text string
 		noFact     bool
-		fact       func(*TodoPRStatus)
+		fact       func(*stages.TodoPRStatus)
 		want       bool
 	}{
 		{"blocked upstream review", reply("blocked", "waiting: 等上游评审及验证维护者处理闸门；本轮不擅自公开回复、合并或部署。", ""), false, nil, true},
@@ -446,17 +447,17 @@ func TestAutomaticCloseoutPassivePRAdmission(t *testing.T) {
 		{"unrecorded reply", reply("blocked", "waiting: wait for reviewer-a to reply", ""), false, nil, false},
 		{"deployment alone is not a PR wait", reply("blocked", "waiting: deployment rollout-42", ""), false, nil, false},
 		{"unknown PR facts", reply("done", "", "待上游合并"), true, nil, false},
-		{"stale PR facts", reply("done", "", "待上游合并"), false, func(f *TodoPRStatus) { f.CheckedAt = f.CheckedAt.Add(-triagePRStatusFreshFor - time.Second) }, false},
-		{"draft PR", reply("done", "", "待上游合并"), false, func(f *TodoPRStatus) { f.Draft = true }, false},
-		{"conflicting PR", reply("done", "", "待上游合并"), false, func(f *TodoPRStatus) { f.Conflicts = true }, false},
-		{"changes requested", reply("done", "", "待上游合并"), false, func(f *TodoPRStatus) { f.Review = "changes_requested" }, false},
-		{"failing checks", reply("done", "", "待上游合并"), false, func(f *TodoPRStatus) { f.Checks = "failure" }, false},
-		{"unknown head", reply("done", "", "待上游合并"), false, func(f *TodoPRStatus) { f.HeadOID = "" }, false},
-		{"closed PR", reply("done", "", "待上游合并"), false, func(f *TodoPRStatus) { f.State = "closed" }, false},
+		{"stale PR facts", reply("done", "", "待上游合并"), false, func(f *stages.TodoPRStatus) { f.CheckedAt = f.CheckedAt.Add(-triagePRStatusFreshFor - time.Second) }, false},
+		{"draft PR", reply("done", "", "待上游合并"), false, func(f *stages.TodoPRStatus) { f.Draft = true }, false},
+		{"conflicting PR", reply("done", "", "待上游合并"), false, func(f *stages.TodoPRStatus) { f.Conflicts = true }, false},
+		{"changes requested", reply("done", "", "待上游合并"), false, func(f *stages.TodoPRStatus) { f.Review = "changes_requested" }, false},
+		{"failing checks", reply("done", "", "待上游合并"), false, func(f *stages.TodoPRStatus) { f.Checks = "failure" }, false},
+		{"unknown head", reply("done", "", "待上游合并"), false, func(f *stages.TodoPRStatus) { f.HeadOID = "" }, false},
+		{"closed PR", reply("done", "", "待上游合并"), false, func(f *stages.TodoPRStatus) { f.State = "closed" }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _, task, _, now := automaticFixture(t, tc.text)
-			fact := &TodoPRStatus{URL: source, State: "open", HeadOID: "head-1", Checks: "none", CheckedAt: now}
+			fact := &stages.TodoPRStatus{URL: source, State: "open", HeadOID: "head-1", Checks: "none", CheckedAt: now}
 			if tc.fact != nil {
 				tc.fact(fact)
 			}
@@ -496,7 +497,7 @@ func TestAutomaticCloseoutPassivePRUsesExistingWake(t *testing.T) {
 			s, hub, task, c, now := automaticFixture(t, `<closeout status="done" merged="no" deployed="no">`+"\nartifact: pr "+source+
 				"\ndelivery: pr\nunblock: other\nmissing: Waiting on the upstream maintainer to merge\n</closeout>")
 			s.setTaskStage(ctx, task.ID, "review", source)
-			fact := TodoPRStatus{URL: source, State: "open", HeadOID: "head-1", CheckedAt: now}
+			fact := stages.TodoPRStatus{URL: source, State: "open", HeadOID: "head-1", CheckedAt: now}
 			if err := s.applyPRStatus(ctx, todoNow(s, task.ID), fact); err != nil {
 				t.Fatal(err)
 			}
@@ -617,7 +618,7 @@ func reviewArtifactFixture(t *testing.T) (*Service, *fakeHub, Todo, proto.Sessio
 	s.todos.mu.Lock()
 	task = copyTodoLocked(s.todos.todos[task.ID])
 	task.PRURL = reviewArtifactURL
-	task.PRStatus = &TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "head-1", Review: "pending", CheckedAt: now}
+	task.PRStatus = &stages.TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "head-1", Review: "pending", CheckedAt: now}
 	*s.todos.todos[task.ID] = copyTodoLocked(&task)
 	s.todos.mu.Unlock()
 	recordToldCloseout(t, s, task, c, now)
@@ -805,7 +806,7 @@ func TestAutomaticCloseoutStartupBackfillReadinessAndGuards(t *testing.T) {
 			}
 			if guard == "missing inventory" || guard == "stale PR" || guard == "missing PR" {
 				s.todos.mu.Lock()
-				s.todos.todos[task.ID].PRStatus = &TodoPRStatus{URL: reviewArtifactURL, State: "open", HeadOID: "head-1", CheckedAt: now}
+				s.todos.todos[task.ID].PRStatus = &stages.TodoPRStatus{URL: reviewArtifactURL, State: "open", HeadOID: "head-1", CheckedAt: now}
 				s.todos.mu.Unlock()
 				cur, _ = s.backfillCloseout(context.Background(), todoNow(s, task.ID), backfillInventory(c), now)
 				if cur.Supervision.State != reviewParked {
@@ -914,7 +915,7 @@ func TestAutomaticCloseoutStartupBackfillWriteFailureAndRecovery(t *testing.T) {
 	s.todos.mu.Lock()
 	cur := s.todos.todos[task.ID]
 	cur.PRURL = reviewArtifactURL
-	cur.PRStatus = &TodoPRStatus{URL: reviewArtifactURL, State: "open", HeadOID: "head-1", CheckedAt: now}
+	cur.PRStatus = &stages.TodoPRStatus{URL: reviewArtifactURL, State: "open", HeadOID: "head-1", CheckedAt: now}
 	s.todos.mu.Unlock()
 	before, _ := json.Marshal(todoNow(s, task.ID).Supervision)
 	database.down.Store(true)

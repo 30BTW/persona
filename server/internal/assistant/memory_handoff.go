@@ -5,6 +5,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -68,9 +69,9 @@ func (s *Service) handOffMemory(ctx context.Context, t PlanTask, machine string)
 					return trace.Deny("binding_changed")
 				}
 			}
-			o, known := s.originOf(ctx, origin)
-			owner := o == nil && s.isMain(ctx, origin) || o != nil && o.MachineID == machine &&
-				(o.Origin == OriginUser || o.Origin == OriginChannel && !s.isLarkAgentChannelRef(ctx, o.Ref))
+			o, known := s.origins().Of(ctx, origin)
+			owner := !o.Noted() && s.isMain(ctx, origin) || o.Noted() && o.Machine() == machine &&
+				(o.Kind() == conversationhistory.OriginUser || o.Kind() == conversationhistory.OriginChannel && !s.isLarkAgentChannelRef(ctx, o.Ref()))
 			return trace.Source(known && owner) && trace.Owner(s.notOwnerSession(ctx, machine, origin)) &&
 				trace.Space(s.conversationSpace(ctx, origin)) && trace.Role(t.OwnerStarted && explicit != "" || s.isMain(ctx, origin) || s.isLeader(ctx, origin))
 		}

@@ -242,7 +242,7 @@ func TestChannelThreadIdleHoursRotationAndPruning(t *testing.T) {
 	if f.sent() != 2 || lastSendOnceSession(f) != s2 {
 		t.Fatalf("m5 at +10d with idle=0: starts=%d session=%q want %q", f.sent(), lastSendOnceSession(f), s2)
 	}
-	clock.advance(channelThreadsKeepFor + time.Minute)
+	clock.advance(channelroute.ThreadsKeepFor + time.Minute)
 	if err := s.channelForward(ctx, "examplechat", groupMsg("m6")); err != nil {
 		t.Fatal(err)
 	}

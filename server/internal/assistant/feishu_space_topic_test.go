@@ -102,7 +102,7 @@ func TestFeishuSpaceBoundTopicGroupOneConversationPerTopic(t *testing.T) {
 		t.Fatalf("expected 1 new space conversation start, got %d: %+v", len(sends), sends)
 	}
 
-	runs := e.s.channelRuns(channel.Feishu)
+	runs := e.s.channels().Runs(channel.Feishu)
 	if len(runs) != 1 || runs[0].SessionID == "" || runs[0].SessionID == "m1" {
 		t.Fatalf("expected isolated space run, got %+v", runs)
 	}
@@ -135,7 +135,7 @@ func TestFeishuSpaceBoundTopicGroupOneConversationPerTopic(t *testing.T) {
 		t.Fatalf("topic 2 did not start a second space conversation (sends=%d)", sendsAfterTopic2)
 	}
 	var sess2 string
-	for _, r := range e.s.channelRuns(channel.Feishu) {
+	for _, r := range e.s.channels().Runs(channel.Feishu) {
 		if r.Ext["thread"] == "omt_topic_2" {
 			sess2 = r.SessionID
 			break
@@ -225,7 +225,7 @@ func TestFeishuModelTopicStart(t *testing.T) {
 	if _, err := e.s.store().Setting(ctx, botStateKey, &st); err != nil || len(st.Topics) != 1 || st.Topics[testChat+"/good"] == nil {
 		t.Fatal(st, err)
 	}
-	runs := e.s.channelRuns(channel.Feishu)
+	runs := e.s.channels().Runs(channel.Feishu)
 	if len(runs) != 1 {
 		t.Fatal(runs)
 	}

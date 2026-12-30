@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/codexq"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
@@ -1645,22 +1646,21 @@ func interactionOrigin(ctx context.Context) string {
 // first-turn window before Start records the origin and transient store errors), then the
 // manager's origin book. When failClosed is true, an unreadable origin book is treated as Inbox.
 func (s *Service) isInboxOrigin(ctx context.Context, machine, session string, failClosed bool) bool {
-	if interactionOrigin(ctx) == OriginInbox {
+	if interactionOrigin(ctx) == conversationhistory.OriginInbox {
 		return true
 	}
-	b := &s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.originsLocked(ctx) {
+	o, known := s.origins().Of(ctx, session)
+	if !known {
 		return failClosed
 	}
-	o := b.m[session]
-	if o == nil {
+	if !o.Noted() {
 		if parent, _, ok := strings.Cut(session, "@"); ok && parent != "" {
-			o = b.m[parent]
+			if o, known = s.origins().Of(ctx, parent); !known {
+				return failClosed
+			}
 		}
 	}
-	return o != nil && o.Origin == OriginInbox && (o.MachineID == "" || s.sameMachine(machine, o.MachineID))
+	return o.InboxOn(machine, s.sameMachine)
 }
 
 // isWholeBashAlwaysKey reports whether key grants whole-tool Bash ("tool:Bash" or "runtime:<rt>:tool:Bash").
@@ -2061,9 +2061,7 @@ func (s *Service) restoreRoute(ctx context.Context, ix proto.Interaction) bool {
 	if ix.Kind == proto.IxScreen {
 		// Detaching ended the earlier instance of this dialog. The first
 		// explicit escalation after reconnect must still be able to post it.
-		s.chans.mu.Lock()
-		s.chans.mem.ReopenScreenEnd(ix)
-		s.chans.mu.Unlock()
+		s.channels().ScreenReopened(ix)
 	}
 	s.show(shown)
 	s.signalAsk(todo, ladder[0], ix, 0)

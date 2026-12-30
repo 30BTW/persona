@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -107,7 +108,7 @@ func TestTaskDoneScenariosAreWellFormed(t *testing.T) {
 		t.Fatalf("%d scenarios, want at least 15", len(scenarios))
 	}
 	verdicts := []string{verdictDone, verdictNotDone, verdictWaiting, verdictNeedsUser, verdictUnsure, verdictUndelivered}
-	states := []string{deliveryLive, deliveryPR, deliveryMerged, deliveryOff, deliveryNone}
+	states := []string{stages.DeliveryLive, stages.DeliveryPR, stages.DeliveryMerged, stages.DeliveryOff, stages.DeliveryNone}
 	seen := map[string]bool{}
 	for _, sc := range scenarios {
 		t.Run(sc.Name, func(t *testing.T) {

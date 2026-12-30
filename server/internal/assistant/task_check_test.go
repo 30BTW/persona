@@ -36,7 +36,7 @@ func judgedTask(t *testing.T, s *Service, f *fakeHub, text, judge string) (Todo,
 }
 
 func keptCheck(s *Service, id string) *TodoCheck {
-	return s.todoStages(context.Background())[id].Check
+	return s.taskStage(context.Background(), id).Check
 }
 
 // TestAutoFinishKeepsTheCheck verifies automatic judgments persist on the todo without closing it (#5732).

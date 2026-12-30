@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -55,13 +56,13 @@ func (s *Service) agentMemorySearch(machine, session string) knowledge.MemorySea
 			return "", ""
 		}
 		t, linked := s.taskOf(ctx, s.canonical(machine), session)
-		worker, known := s.originOf(ctx, session)
-		if !linked || !known || worker != nil && worker.Visitor ||
+		worker, known := s.origins().Of(ctx, session)
+		if !linked || !known || worker.Visitor() ||
 			t.DoneAt != nil || t.CancelledAt != nil || t.AgentAborted(s.canonical(machine), session) || t.InboxItem != "" {
 			return "", ""
 		}
-		origin, known := s.originOf(ctx, t.Origin)
-		owner := origin == nil && t.Origin == cfg.Main || origin != nil && !origin.Visitor && slices.Contains([]string{OriginUser, OriginChannel}, origin.Origin)
+		origin, known := s.origins().Of(ctx, t.Origin)
+		owner := !origin.Noted() && t.Origin == cfg.Main || origin.Noted() && !origin.Visitor() && slices.Contains([]string{conversationhistory.OriginUser, conversationhistory.OriginChannel}, origin.Kind())
 		if !known || !owner || s.visitorTodo(ctx, t.ID) != "" || s.outwardReader(ctx, machine, t.Origin) {
 			return "", ""
 		}

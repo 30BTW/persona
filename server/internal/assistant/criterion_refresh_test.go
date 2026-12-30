@@ -8,12 +8,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
 func TestCriterionRefreshIsBoundToTaskAndRole(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	task = seedCriterionEvidence(t, s, task)
-	forge := &statusForge{status: TodoPRStatus{State: "merged", HeadOID: "merged-head"}}
+	forge := &statusForge{status: stages.TodoPRStatus{State: "merged", HeadOID: "merged-head"}}
 	s.deploy.forge = forge
 	for _, tc := range []struct {
 		url, role string
@@ -45,7 +47,7 @@ func TestCriterionRefreshIsBoundToTaskAndRole(t *testing.T) {
 func TestCriterionRefreshRetriesProviderFailureWithoutChangingClaim(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	task = seedCriterionEvidence(t, s, task)
-	forge := &statusForge{status: TodoPRStatus{State: "merged", HeadOID: "merged-head"}, statusErr: errors.New("private provider detail")}
+	forge := &statusForge{status: stages.TodoPRStatus{State: "merged", HeadOID: "merged-head"}, statusErr: errors.New("private provider detail")}
 	s.deploy.forge = forge
 	for _, want := range []int{http.StatusBadGateway, http.StatusOK} {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/tasks/"+task.ID+"/evidence/refresh", strings.NewReader(`{"url":"https://github.com/example/demo/pull/12"}`))

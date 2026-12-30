@@ -63,7 +63,7 @@ func (s *Service) todoPredecessor(ctx context.Context, todo Todo) (todoPredecess
 		// enforces the read-only boundary. The exact assignment still matters.
 		info.boundReadonly = r.Todo == todo.ID && r.Capability == "readonly"
 	}
-	info.planReadonly = s.todoStages(ctx)[todo.ID].Readonly || strings.TrimSpace(info.session.PermissionMode) == "plan"
+	info.planReadonly = s.taskStage(ctx, todo.ID).Readonly || strings.TrimSpace(info.session.PermissionMode) == "plan"
 	if info.tier == "" || info.model() == "" || strings.TrimSpace(info.session.PermissionMode) == "" || strings.TrimSpace(info.session.Launcher) == "" || !info.planReadonly {
 		if p, idx, err := s.currentPlanAssignment(ctx, todo); err == nil && p != nil && idx >= 0 && idx < len(p.Tasks) {
 			pt := p.Tasks[idx]

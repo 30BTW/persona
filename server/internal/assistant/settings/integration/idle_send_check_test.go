@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdiscovery/mcpdiscoverytest"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -33,7 +34,7 @@ func idleSendService(t *testing.T, hub assistant.Hub) *assistant.Service {
 	store := &platformtest.MemStore{}
 	must(t, store.PutSetting(t.Context(), settings.ProfileKey, map[string]any{"machine_id": "box"}))
 	must(t, store.PutSetting(t.Context(), "assistant.origins", map[string]any{
-		"chat": map[string]any{"machine_id": "box", "origin": assistant.OriginUser, "by": "start", "at": time.Now().UTC()},
+		"chat": map[string]any{"machine_id": "box", "origin": conversationhistory.OriginUser, "by": "start", "at": time.Now().UTC()},
 	}))
 	return assistant.New(assistant.Options{Hub: hub, Devices: &platformtest.FakeDevices{}, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 }

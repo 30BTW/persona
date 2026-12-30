@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -106,7 +107,7 @@ func TestReadonlyTaskSafeBashNoCard(t *testing.T) {
 					callCtx, cancel := context.WithCancel(ctx)
 					defer cancel()
 					if tc.inbox {
-						callCtx = withInteractionOrigin(callCtx, OriginInbox)
+						callCtx = withInteractionOrigin(callCtx, conversationhistory.OriginInbox)
 					}
 					done := make(chan proto.Resolution, 1)
 					go func() {

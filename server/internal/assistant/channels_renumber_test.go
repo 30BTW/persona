@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -139,19 +140,6 @@ func renumberChannelService(t *testing.T, h *renumberHub, sendFn func(map[string
 	return s, &sent
 }
 
-func registerLiveRun(s *Service, r *channel.Run) *chanLive {
-	prog := &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	s.chans.st.Runs = append(s.chans.st.Runs, r)
-	if s.chans.live == nil {
-		s.chans.live = map[string]*chanLive{}
-	}
-	s.chans.live[r.ID] = prog
-	s.chans.mu.Unlock()
-	return prog
-}
-
 // Reproduces the Antigravity liveSteps inflation bug with an older companion (no committed_to_seq):
 // Turn 1's synthetic steps inflate to_seq to 14; a queued channel message captures Base=14 and BaseHistory;
 // Turn 1 exports into fewer steps and the queued message + reply land at seq 6..7 (<= 14).
@@ -180,13 +168,13 @@ func TestChannelRunRecoversQueuedMessageAfterAgyExportShrinksSeq(t *testing.T) {
 		}
 		return nil
 	})
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
 
 	v, _, err := s.pluginChannelNow(context.Background(), "examplechat")
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn, err := s.prepareChannelTurn(context.Background(), threadBindingRef{channel: "examplechat"}, v, channel.Message{
+	turn, err := s.prepareChannelTurn(context.Background(), channelpace.NewBinding("examplechat", "", 0, 0, 0), v, channel.Message{
 		ID: "m2", Text: "same text",
 	})
 	if err != nil || turn == nil {
@@ -198,7 +186,7 @@ func TestChannelRunRecoversQueuedMessageAfterAgyExportShrinksSeq(t *testing.T) {
 	r := &turn.Run
 	r.Started = now
 	r.Seen = true
-	registerLiveRun(s, r)
+	s.channels().Start(r, nil)
 
 	// Turn 1 finishes and exports into 5 steps (shrunk from 14), before queued m2 has landed: must NOT match old "same text".
 	h.mu.Lock()
@@ -242,7 +230,7 @@ func TestChannelRunRecoversQueuedMessageAfterAgyExportShrinksSeq(t *testing.T) {
 			t.Fatalf("attempt %d text = %q, want queued reply after export", i, text)
 		}
 	}
-	if n := len(s.channelRuns("examplechat")); n != 0 {
+	if n := len(s.channels().Runs("examplechat")); n != 0 {
 		t.Fatalf("expected run finished, still have %d", n)
 	}
 }
@@ -269,14 +257,14 @@ func TestChannelRunRecoversQueuedMessageWhenHistoryChangesAndSeqGrowsPastBase(t 
 		},
 	}
 	s, sent := renumberChannelService(t, h, nil)
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
 	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true, Status: proto.StatusDone})
 	r := &channel.Run{
 		ID: "examplechat_m3", Channel: "examplechat", MachineID: "server", SessionID: "s1", ReplyTo: "m3",
 		Base: 8, BaseHistory: "agy:s1:projected:live1", MsgIDs: []string{"examplechat-m3"}, Probe: "queued prompt",
 		Started: now.Add(-time.Minute), Seen: true,
 	}
-	registerLiveRun(s, r)
+	s.channels().Start(r, nil)
 
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 1 || (*sent)[0]["text"] != "grown past base reply" || (*sent)[0]["ref"] != "examplechat_m3:8" {
@@ -303,13 +291,13 @@ func TestChannelRunAnchorsToCommittedToSeqDuringActiveAgyTurn(t *testing.T) {
 		},
 	}
 	s, sent := renumberChannelService(t, h, nil)
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
 
 	v, _, err := s.pluginChannelNow(context.Background(), "examplechat")
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn, err := s.prepareChannelTurn(context.Background(), threadBindingRef{channel: "examplechat"}, v, channel.Message{
+	turn, err := s.prepareChannelTurn(context.Background(), channelpace.NewBinding("examplechat", "", 0, 0, 0), v, channel.Message{
 		ID: "m4", Text: "same text",
 	})
 	if err != nil || turn == nil {
@@ -321,7 +309,7 @@ func TestChannelRunAnchorsToCommittedToSeqDuringActiveAgyTurn(t *testing.T) {
 	r := &turn.Run
 	r.Started = now
 	r.Seen = true
-	registerLiveRun(s, r)
+	s.channels().Start(r, nil)
 
 	// Turn 1 exports (seq 3..4) while m4 has not landed yet: Turn 1 has identical text "same text" and no ClientMsgID,
 	// yet must NOT false-match m4.
@@ -379,35 +367,33 @@ func TestChannelRunLocateAndRecallAfterSeqRenumber(t *testing.T) {
 		},
 	}
 	s, _ := renumberChannelService(t, h, nil)
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
 	r := &channel.Run{
 		ID: "examplechat_m5", Channel: "examplechat", MachineID: "server", SessionID: "s1", ReplyTo: "m5",
 		Base: 14, BaseHistory: "agy:s1:projected:live1", MsgIDs: []string{"examplechat-m5"}, Started: now.Add(-time.Minute),
 	}
-	prog := registerLiveRun(s, r)
+	s.channels().Start(r, nil)
+	turn := liveTurn(s, r)
 
-	s.locateRun(context.Background(), r, prog)
-	s.chans.mu.Lock()
-	from, upTo, steps := prog.from, prog.upTo, len(prog.steps)
-	s.chans.mu.Unlock()
-	if from != 3 || upTo != 4 || steps != 1 {
-		t.Fatalf("locateRun after renumber: from=%d upTo=%d steps=%d, want 3, 4, 1", from, upTo, steps)
+	s.locateRun(context.Background(), turn)
+	if located, steps := turn.Found(true), len(s.channels().Steps(r.ID)); !located || steps != 1 {
+		t.Fatalf("locateRun after renumber: located=%v steps=%d, want true, 1", located, steps)
 	}
 
 	// Follow-up live items at seq 5 (still <= r.Base=14) must continue updating progress once lp.from is set.
-	s.SessionItems(context.Background(), SessionItems{
+	follow := SessionItems{
 		MachineID: "server", SessionID: "s1",
 		Items: []proto.Item{{ID: "i5", Seq: 5, Role: "assistant", Kind: proto.KindToolUse, ToolName: "Edit", ToolUseID: "c2", ToolInput: json.RawMessage(`{"file_path":"b.go"}`)}},
-	})
-	s.chans.mu.Lock()
-	upTo, steps = prog.upTo, len(prog.steps)
-	s.chans.mu.Unlock()
-	if upTo != 5 || steps != 2 {
-		t.Fatalf("noteRunItems after locate below Base: upTo=%d steps=%d, want 5, 2", upTo, steps)
+	}
+	for range 2 { // told twice, it counts once
+		s.SessionItems(context.Background(), follow)
+		if steps := len(s.channels().Steps(r.ID)); steps != 2 {
+			t.Fatalf("items after locate below Base: steps=%d, want 2", steps)
+		}
 	}
 
 	// Recall must also detect that the message is already in the renumbered conversation even if prog.from was 0.
-	if !s.transcript(r).MessageIn(context.Background(), r, &s.chans.mu) {
+	if !s.transcript(r).MessageIn(context.Background(), *r) {
 		t.Fatal("MessageIn returned false for a message located at seq <= r.Base after history change")
 	}
 }
@@ -429,7 +415,7 @@ func TestChannelRunHeldAfterRenumberAdvancesBaseToNewHistory(t *testing.T) {
 		},
 	}
 	s, sent := renumberChannelService(t, h, nil)
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
 	h.Hub.(*fakeHub).setSessions("server", proto.Session{
 		SessionID: "s1", MachineID: "server", Assistant: true, Status: proto.StatusDone,
 		Background: []proto.BackgroundTask{{ID: "bg-1", Kind: "shell"}},
@@ -438,15 +424,14 @@ func TestChannelRunHeldAfterRenumberAdvancesBaseToNewHistory(t *testing.T) {
 		ID: "examplechat_m6", Channel: "examplechat", MachineID: "server", SessionID: "s1", ReplyTo: "m6",
 		Base: 14, BaseHistory: "agy:s1:projected:live1", MsgIDs: []string{"examplechat-m6"}, Started: now.Add(-time.Minute), Seen: true,
 	}
-	registerLiveRun(s, r)
+	s.channels().Start(r, nil)
 
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 1 || (*sent)[0]["ref"] != "examplechat_m6:14" {
 		t.Fatalf("first held answer: %v", *sent)
 	}
-	s.chans.mu.Lock()
-	heldBase, heldHistory, held := r.Base, r.BaseHistory, r.Held
-	s.chans.mu.Unlock()
+	kept, _ := s.channels().Run(r.ID)
+	heldBase, heldHistory, held := kept.Base, kept.BaseHistory, kept.Held
 	if !held || heldBase != 4 || heldHistory != "agy:s1:projected:export1" {
 		t.Fatalf("after HoldIn: held=%v base=%d history=%q, want true, 4, export1", held, heldBase, heldHistory)
 	}
@@ -460,9 +445,7 @@ func TestChannelRunHeldAfterRenumberAdvancesBaseToNewHistory(t *testing.T) {
 	)
 	h.mu.Unlock()
 	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true, Status: proto.StatusDone})
-	s.chans.mu.Lock()
-	r.Seen = true
-	s.chans.mu.Unlock()
+	s.setRunSeen(r)
 
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 2 {
@@ -535,14 +518,14 @@ func TestChannelRunRecoversWhenClampedToSeqMatchesBaseButHistoryChanged(t *testi
 		},
 	}
 	s, sent := renumberChannelService(t, h, nil)
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
 	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Assistant: true, Status: proto.StatusDone})
 	r := &channel.Run{
 		ID: "examplechat_m8", Channel: "examplechat", MachineID: "server", SessionID: "s1", ReplyTo: "m8",
 		Base: 14, BaseHistory: "logical:live1", MsgIDs: []string{"examplechat-m8"}, Probe: "queued",
 		Started: now.Add(-time.Minute), Seen: true,
 	}
-	registerLiveRun(s, r)
+	s.channels().Start(r, nil)
 
 	s.checkChannelRun(r.ID)
 	if len(*sent) != 1 || (*sent)[0]["text"] != "recovered with clamped to_seq" || (*sent)[0]["ref"] != "examplechat_m8:14" {

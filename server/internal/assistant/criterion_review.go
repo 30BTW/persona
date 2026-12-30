@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -99,7 +100,7 @@ func projectCriterionReviews(t *Todo) {
 }
 
 // observeCriterionPR adds reference facts without changing delivery roles or the supervision activity clock.
-func (s *Service) observeCriterionPR(ctx context.Context, id string, status TodoPRStatus) {
+func (s *Service) observeCriterionPR(ctx context.Context, id string, status stages.TodoPRStatus) {
 	task, ok := s.todoNow(id)
 	if !ok || !slices.ContainsFunc(criterionPRs(task), func(u string) bool { return triageNormalizePRURL(u) == triageNormalizePRURL(status.URL) }) {
 		return

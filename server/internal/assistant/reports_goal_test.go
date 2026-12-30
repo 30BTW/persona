@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,7 +26,7 @@ func TestGoalReportsSkipExecutionSteps(t *testing.T) {
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	agentTurn(s, f, proto.StatusDone, "好的，收工。https://github.com/o/r/pull/901 已合并，临时 worktree 清掉了", 0)
 	waitReportQueue(t, s)
-	s.taskReport(todo, reportInterrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
+	s.taskReport(todo, reports.Interrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
 	waitReportQueue(t, s)
 	s.taskClosedReport(todo, "做完了")
 	waitReportQueue(t, s)
@@ -46,7 +47,7 @@ func TestGoalReportsDecisionIsItsOwnCard(t *testing.T) {
 	ix := proto.Interaction{ID: "ix-g1", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion,
 		Questions: []proto.Question{{Question: "用哪个分支？", Options: []proto.QuestionOption{{Label: "main"}, {Label: "dev"}}}}}
 	f.answerApp(AppInteractions, InteractionsGet, func(json.RawMessage) (any, error) { return map[string]any{"ok": true, "interaction": ix}, nil })
-	s.taskReport(todo, reportNeeds, "box", [2]string{"box", "s1"}, noticeAsk(ix), &ix)
+	s.taskReport(todo, reports.Needs, "box", [2]string{"box", "s1"}, noticeAsk(ix), &ix)
 	waitFor(t, "the question's card", func() bool { return len(posts()) == 1 })
 	waitReportQueue(t, s)
 	got := posts()
@@ -55,14 +56,14 @@ func TestGoalReportsDecisionIsItsOwnCard(t *testing.T) {
 	}
 }
 
-// A task that did not start, or whose turns were cut off reportStuckAfter times in a row, is stuck: one card saying the
+// A task that did not start, or whose turns were cut off reports.StuckAfter times in a row, is stuck: one card saying the
 // goal, where it is and the evidence with a link — no stage bar, no agent's words. It is told once; a finished turn
 // starts the count again.
 func TestGoalReportsStuckSaysGoalNowEvidence(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, posts := reportServiceWith(t, goalFeatures)
 	todo := startedTask(t, s, f)
-	s.taskReport(todo, reportFailed, "box", [2]string{}, "那台电脑离线", nil)
+	s.taskReport(todo, reports.Failed, "box", [2]string{}, "那台电脑离线", nil)
 	waitFor(t, "the stuck card", func() bool { return len(posts()) == 1 })
 	card := posts()[0]
 	for _, want := range []string{"[Persona] 修登录崩溃 · 1 件事的目标卡住了", "**目标**：修登录崩溃", "**现在**：卡住了，没开起来",
@@ -77,14 +78,14 @@ func TestGoalReportsStuckSaysGoalNowEvidence(t *testing.T) {
 		}
 	}
 
-	for i := 0; i < reportStuckAfter-1; i++ {
-		s.taskReport(todo, reportInterrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
+	for i := 0; i < reports.StuckAfter-1; i++ {
+		s.taskReport(todo, reports.Interrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
 	}
 	waitReportQueue(t, s)
 	if n := len(posts()); n != 1 {
-		t.Fatalf("%d posts before the %dth cut", n, reportStuckAfter)
+		t.Fatalf("%d posts before the %dth cut", n, reports.StuckAfter)
 	}
-	s.taskReport(todo, reportInterrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
+	s.taskReport(todo, reports.Interrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
 	waitFor(t, "the stuck card of the cuts", func() bool { return len(posts()) == 2 })
 	card = posts()[1]
 	for _, want := range []string{"连续 3 次被打断", "模型服务断开", "https://hub.example.com/s/box/s1"} {
@@ -92,11 +93,11 @@ func TestGoalReportsStuckSaysGoalNowEvidence(t *testing.T) {
 			t.Errorf("card lacks %q:\n%s", want, card)
 		}
 	}
-	s.taskReport(todo, reportInterrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil) // the 4th: told already
+	s.taskReport(todo, reports.Interrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil) // the 4th: told already
 	waitReportQueue(t, s)
-	s.taskReport(todo, reportDone, "box", [2]string{"box", "s1"}, "好了", nil) // resets the count
-	for i := 0; i < reportStuckAfter-1; i++ {
-		s.taskReport(todo, reportInterrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
+	s.taskReport(todo, reports.Done, "box", [2]string{"box", "s1"}, "好了", nil) // resets the count
+	for i := 0; i < reports.StuckAfter-1; i++ {
+		s.taskReport(todo, reports.Interrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
 	}
 	waitReportQueue(t, s)
 	if n := len(posts()); n != 2 {
@@ -141,8 +142,8 @@ func TestGoalReportsStuckSurvivesQuickCuts(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, posts := reportServiceWith(t, goalFeatures)
 	todo := startedTask(t, s, f)
-	for i := 0; i < reportStuckAfter+2; i++ {
-		s.taskReport(todo, reportInterrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
+	for i := 0; i < reports.StuckAfter+2; i++ {
+		s.taskReport(todo, reports.Interrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
 	}
 	waitFor(t, "the stuck card", func() bool { return len(posts()) == 1 })
 	if card := posts()[0]; !strings.Contains(card, "连续 5 次被打断") {
@@ -161,20 +162,20 @@ func TestGoalReportsOnlyConclusionsFiltersNonConclusions(t *testing.T) {
 	s, f, posts := reportServiceWith(t, feats)
 	todo := startedTask(t, s, f)
 
-	// Consecutive interruptions reaching reportStuckAfter are NOT conclusions -> filtered out.
-	for range reportStuckAfter {
-		s.taskReport(todo, reportInterrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
+	// Consecutive interruptions reaching reports.StuckAfter are NOT conclusions -> filtered out.
+	for range reports.StuckAfter {
+		s.taskReport(todo, reports.Interrupted, "box", [2]string{"box", "s1"}, "模型服务断开", nil)
 	}
 	waitReportQueue(t, s)
 	// Intermediate finished turn is also filtered out.
-	s.taskReport(todo, reportDone, "box", [2]string{"box", "s1"}, "这一轮做完了", nil)
+	s.taskReport(todo, reports.Done, "box", [2]string{"box", "s1"}, "这一轮做完了", nil)
 	waitReportQueue(t, s)
 	if got := posts(); len(got) != 0 {
 		t.Fatalf("non-conclusion items posted with report_steps=false & only_conclusions=true:\n%s", strings.Join(got, "\n---\n"))
 	}
 
-	// A task that failed to start IS a conclusion (reportFailed) -> goal card still delivers.
-	s.taskReport(todo, reportFailed, "box", [2]string{}, "那台电脑离线", nil)
+	// A task that failed to start IS a conclusion (reports.Failed) -> goal card still delivers.
+	s.taskReport(todo, reports.Failed, "box", [2]string{}, "那台电脑离线", nil)
 	waitFor(t, "the failed conclusion goal card", func() bool { return len(posts()) == 1 })
 	waitReportQueue(t, s)
 	if card := posts()[0]; !strings.Contains(card, "那台电脑离线") {
@@ -190,7 +191,7 @@ func TestGoalReportsOnlyConclusionsFiltersNonConclusions(t *testing.T) {
 	f.answerApp(AppInteractions, InteractionsGet, func(json.RawMessage) (any, error) {
 		return map[string]any{"ok": true, "interaction": ix}, nil
 	})
-	s.taskReport(todo, reportNeeds, "box", [2]string{"box", "s1"}, noticeAsk(ix), &ix)
+	s.taskReport(todo, reports.Needs, "box", [2]string{"box", "s1"}, noticeAsk(ix), &ix)
 	waitFor(t, "the decision card", func() bool { return len(posts()) == 2 })
 	waitReportQueue(t, s)
 	got := posts()

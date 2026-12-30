@@ -3,12 +3,11 @@ package assistant
 import (
 	"context"
 	"errors"
-	"maps"
 	"slices"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -116,77 +115,12 @@ func (s *Service) reconcilePRLinkEdit(ctx context.Context, id string, before, af
 	}
 }
 
-// pruneTaskStagePRs removes only the explicitly removed or demoted PR mirrors, preserving unrelated legacy history.
-// The current PR is replaced by the newest remaining earlier PR so its facts and the persisted stage stay aligned.
+// pruneTaskStagePRs removes only the explicitly removed or demoted PR mirrors (stages.Book.PrunePRs).
 func (s *Service) pruneTaskStagePRs(ctx context.Context, id string, excluded map[string]bool) error {
 	if len(excluded) == 0 {
 		return nil
 	}
-	b := &s.reports
-	b.stageWriting.Lock()
-	defer b.stageWriting.Unlock()
-	b.mu.Lock()
-	if !s.loadStagesLocked(ctx) {
-		b.mu.Unlock()
-		return errors.New("stage ledger could not be read")
-	}
-	cur := b.stages[id]
-	matches := func(raw string) bool { return excluded[normalizePRKey(raw)] }
-	changed := matches(cur.PR)
-	history := slices.DeleteFunc(slices.Clone(cur.PRs), func(raw string) bool {
-		remove := matches(raw)
-		changed = changed || remove
-		return remove
-	})
-	facts := maps.Clone(cur.EarlierPRStatus)
-	for raw := range facts {
-		if matches(raw) {
-			delete(facts, raw)
-			changed = true
-		}
-	}
-	removedCurrent := matches(cur.PR)
-	if cur.Deploy != nil && (matches(cur.Deploy.PR) || removedCurrent) {
-		cur.Deploy = nil
-		changed = true
-	}
-	if !changed {
-		b.mu.Unlock()
-		return nil
-	}
-	cur.PRs = history
-	if removedCurrent {
-		cur.PR, cur.PRStatus = "", nil
-		if len(cur.PRs) > 0 {
-			cur.PR = cur.PRs[len(cur.PRs)-1]
-			cur.PRs = cur.PRs[:len(cur.PRs)-1]
-			if fact, ok := facts[cur.PR]; ok {
-				cp := fact
-				cur.PRStatus = &cp
-				delete(facts, cur.PR)
-			}
-		}
-		if cur.Delivery != nil && (cur.Delivery.State == deliveryPR || cur.Delivery.State == deliveryMerged) {
-			cur.Delivery = nil
-		}
-		if cur.PR == "" && !cur.Verified && (cur.Stage == "review" || cur.Stage == "merge") {
-			cur.Stage = "develop"
-		}
-	}
-	cur.EarlierPRStatus = facts
-	cur.Check = deliveryverify.ClearTaskCheckEvidence(cur.Check)
-	cur.pruneDeployments()
-	if err := s.keepTodoStageLocked(ctx, id, cur); err != nil {
-		b.mu.Unlock()
-		return err
-	}
-	b.mu.Unlock()
-	s.publishRuntimeStage(id, cur)
-	s.deploy.mu.Lock()
-	delete(s.deploy.seen, id)
-	s.deploy.mu.Unlock()
-	s.todosChanged(ctx)
-	return nil
+	return s.stages().PrunePRs(ctx, id, excluded, func(st stages.TodoStage) { s.showChangedPRs(ctx, id, st) })
 }
 
 func (s *Service) deleteExcludedPRFollowups(ctx context.Context, id string, excluded map[string]bool) error {

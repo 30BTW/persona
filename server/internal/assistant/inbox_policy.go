@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -54,10 +55,10 @@ func (s *Service) inboxHasAgentSession(ctx context.Context, session string) (boo
 // manager records it. The manager's own origin book covers older nodes and direct Tool calls. A recorded Inbox origin
 // wins over a missing or different hint, so a downgrade cannot turn an existing handling chat into an ordinary one.
 func (s *Service) isInboxModelCall(ctx context.Context, machine, session, originHint string) bool {
-	if originHint == OriginInbox {
+	if originHint == conversationhistory.OriginInbox {
 		return true
 	}
-	inbox, known := s.inboxOrigin(ctx, machine, session)
+	inbox, known := s.origins().Inbox(ctx, machine, session)
 	if !known {
 		// An unreadable origin book is not evidence of an ordinary conversation. In particular, an older node without an
 		// origin hint must not turn a persisted Inbox handling session into an unrestricted one during a store outage.
@@ -72,23 +73,23 @@ func (s *Service) managerOriginDecision(ctx context.Context, machine, session, s
 	if newConversation {
 		return startOrigin, true
 	}
-	o, known := s.originOf(ctx, session)
+	o, known := s.origins().Of(ctx, session)
 	if !known {
 		return "", false
 	}
-	if o == nil {
+	if !o.Noted() {
 		// Backfill is asynchronous. A missing record is not positive evidence of an ordinary conversation: a legacy
 		// Inbox handling chat can reach this path before its first backfill completes. A current guest registration is
 		// separate manager-owned evidence; guests never share the assistant's origin book.
 		_, guest, err := s.guestOf(ctx, machine, session)
 		return "", err == nil && guest
 	}
-	if o.Origin == OriginInbox || o.Origin == OriginAside {
+	if o.Is(conversationhistory.OriginInbox) || o.Is(conversationhistory.OriginAside) {
 		// Keep the side's source identity across node reloads; Inbox policy remains independently enforced.
-		if o.MachineID != "" && !s.sameMachine(machine, o.MachineID) {
+		if !o.OnMachine(machine, s.sameMachine) {
 			return "", false
 		}
-		return o.Origin, true
+		return o.Kind(), true
 	}
 	return "", true
 }
@@ -97,8 +98,8 @@ func (s *Service) managerOriginDecision(ctx context.Context, machine, session, s
 // execution deliberately takes the latter path as the owner's action.
 func (s *Service) inboxModelRefusal(ctx context.Context, machine, session, originHint, name string) (proto.ToolResult, bool) {
 	originUnknown := false
-	if originHint != OriginInbox {
-		_, known := s.originOf(ctx, session)
+	if originHint != conversationhistory.OriginInbox {
+		_, known := s.origins().Of(ctx, session)
 		originUnknown = !known
 	}
 	if !s.isInboxModelCall(ctx, machine, session, originHint) {

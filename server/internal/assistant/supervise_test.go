@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/supervision"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -990,18 +991,10 @@ func TestOwnerResultIgnoresStaleOrdinaryReply(t *testing.T) {
 	items[1].Text = "Lisbon."
 	ownerDeliveryHistory(f, todo.Origin, items...)
 
-	s.reports.mu.Lock()
-	if s.reports.pending == nil {
-		s.reports.pending = make(map[string]*reportItem)
-	}
-	s.reports.pending[todo.ID] = &reportItem{todo: todo.ID, state: reportDone}
-	s.reports.mu.Unlock()
+	s.reports().Add(reports.New(todo.ID, reports.Done, "", nil))
 	_, err := s.runTool(t.Context(), "server", todo.Origin, "task_review", reviewRaw(t, todo.ID, map[string]any{"verdict": reviewAccepted}))
 	assertOwnerResultRefused(t, s, todo.ID, err)
-	s.reports.mu.Lock()
-	_, pending := s.reports.pending[todo.ID]
-	s.reports.mu.Unlock()
-	failSupervisionIf(t, !pending, "the stale reply withdrew the pending report")
+	failSupervisionIf(t, !s.reports().Close(todo.ID), "the stale reply withdrew the pending report")
 }
 
 func TestOwnerResultDeliveryDuringSupervision(t *testing.T) {

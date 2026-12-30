@@ -6,6 +6,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
 func TestTodosV2RuntimeHardeningBypassWhenFlagOff(t *testing.T) {
@@ -23,7 +25,7 @@ func TestTodosV2RuntimeHardeningBypassWhenFlagOff(t *testing.T) {
 	// Merge-train conflicts under todos_v2=false must write zero rows to todo_blockers.
 	now := time.Now().UTC()
 	for i, head := range []string{"off-1", "off-2"} {
-		if err := s.applyPRStatus(ctx, task, TodoPRStatus{
+		if err := s.applyPRStatus(ctx, task, stages.TodoPRStatus{
 			URL:       prURL,
 			State:     "open",
 			HeadOID:   head,

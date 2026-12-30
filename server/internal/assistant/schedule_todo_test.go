@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -160,7 +162,7 @@ func TestScheduledTodoNewAgentAdvancesWithUnreadableHistory(t *testing.T) {
 
 func TestScheduledTodoAdvancedWithIncompleteBaseline(t *testing.T) {
 	store := &memStore{}
-	store.FailKey(originsKey, errors.New("conversation origins unavailable"))
+	store.FailKey(origins.Key, errors.New("conversation origins unavailable"))
 	s := New(Options{Hub: newFakeHub(), Store: func() Store { return store }, Logf: testLogf(t)})
 	worker := TodoAgent{MachineID: "box", SessionID: "worker"}
 	todo := Todo{ID: "backfill", Origin: "conv1", Supervision: &Supervision{Supervisor: "conv1"}, Agents: []TodoAgent{worker}}
@@ -627,8 +629,8 @@ func TestScheduledTodoPriorConversationsRemainExcluded(t *testing.T) {
 	task.FreshEachRun = true
 	task.RunMachineID, task.RunSessionID = "server", "latest-patrol"
 	setTasks(s, task)
-	s.originSet(t.Context(), "server", "older-patrol", OriginTask, task.ID, "")
-	s.originSet(t.Context(), "server", "latest-patrol", OriginTask, task.ID, "")
+	s.originSet(t.Context(), "server", "older-patrol", conversationhistory.OriginTask, task.ID, "")
+	s.originSet(t.Context(), "server", "latest-patrol", conversationhistory.OriginTask, task.ID, "")
 	f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
 		return map[string]any{"items": []proto.Item{{Kind: proto.KindText, Role: "assistant", Text: "Checked again; no batch started"}}}, nil
 	})
@@ -699,7 +701,7 @@ func TestScheduledTodoNewWorkerAfterDispatchCanMakeProgress(t *testing.T) {
 			task := todoProgressTask(todo.ID)
 			setTasks(s, task)
 			// A different schedule's conversation is not this schedule's own patrol output.
-			s.originSet(t.Context(), "box", "worker", OriginTask, "another-schedule", "")
+			s.originSet(t.Context(), "box", "worker", conversationhistory.OriginTask, "another-schedule", "")
 			f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
 				return map[string]any{"items": []proto.Item{{Kind: proto.KindText, Role: "assistant", Text: "Produced a new batch"}}}, nil
 			})

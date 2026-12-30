@@ -14,6 +14,7 @@ import (
 	"time"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -75,7 +76,7 @@ func TestDirectionReadPlacementOriginOnOwnAndNoFolder(t *testing.T) {
 	directionFilingSetSessions(e, proto.Session{MachineID: "server", SessionID: "chat-same-folder", Cwd: "/code/weather",
 		Assistant: true, Status: proto.StatusIdle, Title: "Same folder only"})
 
-	e.s.originSet(context.Background(), "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+	e.s.originSet(context.Background(), "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 	before := directionMustRead(t, e.s, "", "conv_lead_a")
 	opened := directionFindSession(t, before.Sessions, "chat-opened")
 	if opened.Source == "" || opened.At == nil {
@@ -147,7 +148,7 @@ func TestDirectionReadPresenceAndFilingTimeTitle(t *testing.T) {
 	directionFilingMustPut(t, e.s, "server", "chat-a", "conv_lead_a")
 	directionFilingMustPut(t, e.s, "gone", "agent-offline", "conv_lead_a")
 	directionFilingMustPut(t, e.s, "box", "agent-not-listed", "conv_lead_a")
-	e.s.originSet(context.Background(), "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+	e.s.originSet(context.Background(), "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 
 	// A later list title does not rewrite the title remembered by the filing. A quiet session remains in this read.
 	e.f.mu.Lock()

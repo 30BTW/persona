@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -55,7 +56,7 @@ func TestTodosV2BlockerExternalPRCaseInsensitiveFastPath(t *testing.T) {
 	})
 
 	// Event-driven fast path arrives with lowercase PR URL.
-	sum, err := s.reconcileTodoBlockersForPR(ctx, TodoPRStatus{
+	sum, err := s.reconcileTodoBlockersForPR(ctx, stages.TodoPRStatus{
 		URL:   "https://github.com/owner/repo/pull/42",
 		State: "merged", CheckedAt: time.Now(),
 	})
@@ -116,7 +117,7 @@ func TestTodosV2BlockerBatchUnblockDeduplicatesSweep(t *testing.T) {
 
 	// Open PR observation resolves nothing -> zero sweeps.
 	st.sweeps.Store(0)
-	openSum, err := s.reconcileTodoBlockersForPR(ctx, TodoPRStatus{URL: sharedPR, State: "open", CheckedAt: time.Now()})
+	openSum, err := s.reconcileTodoBlockersForPR(ctx, stages.TodoPRStatus{URL: sharedPR, State: "open", CheckedAt: time.Now()})
 	if err != nil {
 		t.Fatalf("reconcile open PR: %v", err)
 	}
@@ -126,7 +127,7 @@ func TestTodosV2BlockerBatchUnblockDeduplicatesSweep(t *testing.T) {
 
 	// Merged PR observation unblocks all 3 to-dos in one pass -> 3 hooks fired, exactly 1 sweep.
 	st.sweeps.Store(0)
-	mergedSum, err := s.reconcileTodoBlockersForPR(ctx, TodoPRStatus{URL: sharedPR, State: "merged", CheckedAt: time.Now()})
+	mergedSum, err := s.reconcileTodoBlockersForPR(ctx, stages.TodoPRStatus{URL: sharedPR, State: "merged", CheckedAt: time.Now()})
 	if err != nil {
 		t.Fatalf("reconcile merged PR: %v", err)
 	}

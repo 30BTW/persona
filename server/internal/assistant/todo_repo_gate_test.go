@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -20,9 +21,9 @@ const (
 
 func TestRepoGateInputsUseExplicitDeliveryLinks(t *testing.T) {
 	const repoURL = "https://github.com/org/core"
-	delivery := TodoPRStatus{URL: repoURL + "/pull/1", State: "merged"}
-	reference := TodoPRStatus{URL: repoURL + "/pull/2", State: "open", Checks: "failure"}
-	unlinked := TodoPRStatus{URL: repoURL + "/pull/3", State: "open", Checks: "failure"}
+	delivery := stages.TodoPRStatus{URL: repoURL + "/pull/1", State: "merged"}
+	reference := stages.TodoPRStatus{URL: repoURL + "/pull/2", State: "open", Checks: "failure"}
+	unlinked := stages.TodoPRStatus{URL: repoURL + "/pull/3", State: "open", Checks: "failure"}
 	bound := []repository.TaskRepository{{
 		SourceSnapshot: repository.SourceSnapshot{Identity: repository.Identity{CanonicalURL: repoURL}},
 		Links: []repository.TaskLink{
@@ -36,10 +37,10 @@ func TestRepoGateInputsUseExplicitDeliveryLinks(t *testing.T) {
 		name string
 		todo Todo
 	}{
-		{"unlinked current observation", Todo{PRStatus: &unlinked, OtherPRs: []TodoPRStatus{delivery, reference}}},
-		{"unlinked earlier observation", Todo{PRStatus: &delivery, OtherPRs: []TodoPRStatus{unlinked, reference}}},
-		{"unlinked URL without observation", Todo{PRURL: unlinked.URL, OtherPRs: []TodoPRStatus{delivery, reference}}},
-		{"same-repo reference", Todo{PRStatus: &delivery, OtherPRs: []TodoPRStatus{reference}}},
+		{"unlinked current observation", Todo{PRStatus: &unlinked, OtherPRs: []stages.TodoPRStatus{delivery, reference}}},
+		{"unlinked earlier observation", Todo{PRStatus: &delivery, OtherPRs: []stages.TodoPRStatus{unlinked, reference}}},
+		{"unlinked URL without observation", Todo{PRURL: unlinked.URL, OtherPRs: []stages.TodoPRStatus{delivery, reference}}},
+		{"same-repo reference", Todo{PRStatus: &delivery, OtherPRs: []stages.TodoPRStatus{reference}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			inputs := buildRepoGateInputs(tc.todo, bound)
@@ -66,24 +67,24 @@ func TestTodosV2RepoGateTracksDeliveryAcrossTargets(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name     string
-		pr       *TodoPRStatus
+		pr       *stages.TodoPRStatus
 		want     assistantwire.TodoRepoGateState
 		blocking bool
 		ready    int
 	}{
 		{name: "binding only", want: repoGateMissingPR, ready: 1},
-		{name: "closed without merging", pr: &TodoPRStatus{URL: webPR, State: "closed", Checks: "failure"}, want: repoGateMissingPR, ready: 1},
-		{name: "checks running", pr: &TodoPRStatus{URL: webPR, State: "open", Checks: "pending"}, want: repoGateChecksPending, blocking: true, ready: 1},
-		{name: "checks failed", pr: &TodoPRStatus{URL: webPR, State: "open", Checks: "failure"}, want: repoGateBlockedCI, blocking: true, ready: 1},
-		{name: "review required", pr: &TodoPRStatus{URL: webPR, State: "open", Review: "required", Checks: "success"}, want: repoGateAwaitingReview, blocking: true, ready: 1},
-		{name: "merged", pr: &TodoPRStatus{URL: webPR, State: "merged"}, want: repoGateReady, ready: 2},
+		{name: "closed without merging", pr: &stages.TodoPRStatus{URL: webPR, State: "closed", Checks: "failure"}, want: repoGateMissingPR, ready: 1},
+		{name: "checks running", pr: &stages.TodoPRStatus{URL: webPR, State: "open", Checks: "pending"}, want: repoGateChecksPending, blocking: true, ready: 1},
+		{name: "checks failed", pr: &stages.TodoPRStatus{URL: webPR, State: "open", Checks: "failure"}, want: repoGateBlockedCI, blocking: true, ready: 1},
+		{name: "review required", pr: &stages.TodoPRStatus{URL: webPR, State: "open", Review: "required", Checks: "success"}, want: repoGateAwaitingReview, blocking: true, ready: 1},
+		{name: "merged", pr: &stages.TodoPRStatus{URL: webPR, State: "merged"}, want: repoGateReady, ready: 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			bindings := slices.Clone(bound)
 			if tc.pr != nil {
 				bindings[1].Links = []repository.TaskLink{{Kind: "pull_request", CanonicalURL: webPR, Role: repository.LinkRoleDelivery}}
 			}
-			todo := Todo{PRStatus: tc.pr, OtherPRs: []TodoPRStatus{{URL: apiPR, State: "merged"}}}
+			todo := Todo{PRStatus: tc.pr, OtherPRs: []stages.TodoPRStatus{{URL: apiPR, State: "merged"}}}
 			gate := projectRepoGate(todo, bindings)
 			if gate == nil || gate.State != tc.want || gate.ReadyCount != tc.ready || gate.TargetCount != 2 {
 				t.Fatalf("repo gate = %+v, want %s with %d/2 targets ready", gate, tc.want, tc.ready)
@@ -118,15 +119,10 @@ func TestTodosV2MergedPrerequisiteUsesTargetDeliveryBindings(t *testing.T) {
 	}
 	st.setRepo(pre.ID, repository.TaskSet{Repositories: bound})
 	s.setTaskStage(ctx, pre.ID, "review", api)
-	if _, err := s.updateTaskRuntime(ctx, pre.ID, func(_ Todo, stage *todoStage) (bool, error) {
-		stage.Phase = assistantwire.TaskPhaseReviewing
-		return true, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	changeStage(t, s, pre.ID, func(stage *stages.TodoStage) { stage.Phase = assistantwire.TaskPhaseReviewing })
 	observe := func(url, state string) {
 		t.Helper()
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{
 			URL: url, State: state, CheckedAt: time.Now(), Review: "approved", Checks: "success",
 		}); err != nil {
 			t.Fatal(err)
@@ -150,7 +146,7 @@ func TestTodosV2MergedPrerequisiteUsesTargetDeliveryBindings(t *testing.T) {
 	}
 	observe(api, "merged")
 	assert(repoGateMissingPR, false)
-	if current := todoNow(s, pre.ID); current.Stage != "review" || current.Delivery == nil || current.Delivery.State != deliveryPR {
+	if current := todoNow(s, pre.ID); current.Stage != "review" || current.Delivery == nil || current.Delivery.State != stages.DeliveryPR {
 		t.Fatalf("single PR advanced partial delivery: stage=%q, delivery=%+v", current.Stage, current.Delivery)
 	}
 

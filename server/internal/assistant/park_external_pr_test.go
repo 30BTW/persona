@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -261,11 +262,11 @@ func TestExternalPRParkRejectsOlderReceiptAndKeepsPollInterval(t *testing.T) {
 		t.Fatalf("open source not durably observed, or woke early: %v", receipt)
 	}
 	if err := s.applyPRStatus(context.Background(), cur,
-		TodoPRStatus{URL: externalPRSource, State: "merged", CheckedAt: now.Add(-time.Second)}); err != nil {
+		stages.TodoPRStatus{URL: externalPRSource, State: "merged", CheckedAt: now.Add(-time.Second)}); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.applyPRStatus(context.Background(), cur,
-		TodoPRStatus{URL: externalPRSource, State: "merged", CheckedAt: now}); err != nil {
+		stages.TodoPRStatus{URL: externalPRSource, State: "merged", CheckedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	s.sweepPRStatuses(context.Background(), now.Add(time.Minute))
@@ -284,7 +285,7 @@ func TestExternalPRParkRejectsOlderReceiptAndKeepsPollInterval(t *testing.T) {
 func TestPRWaitAdmissionFreshWaitRefusal(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	holdDigest(s)
-	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{12: {State: "closed"}}}
+	s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{12: {State: "closed"}}}
 	if _, err := reviewErr(s, task.ID, externalPRParkArgs(externalPRSource)); err == nil ||
 		!strings.Contains(err.Error(), "closed without merging") {
 		t.Fatalf("closed-unmerged fresh wait must be refused: %v", err)
@@ -475,22 +476,22 @@ func TestExternalPRParkWakesOnMergeConflict(t *testing.T) {
 					t.Fatal(err)
 				}
 				now := time.Now().UTC().Truncate(time.Second)
-				sweep := func(pr12 TodoPRStatus, after time.Duration) {
-					s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{12: pr12, 99: {State: "open", HeadOID: "other-head"}}}
+				sweep := func(pr12 stages.TodoPRStatus, after time.Duration) {
+					s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{12: pr12, 99: {State: "open", HeadOID: "other-head"}}}
 					s.sweepPRStatuses(ctx, now.Add(after))
 				}
 				// Open without conflicts stays parked.
-				sweep(TodoPRStatus{State: "open", HeadOID: "head-clean", Conflicts: false}, 0)
+				sweep(stages.TodoPRStatus{State: "open", HeadOID: "head-clean", Conflicts: false}, 0)
 				if got := todoNow(s, task.ID); got.Supervision.State != reviewParked || pendingReviewSignal(s, task.ID) {
 					t.Fatalf("clean open PR woke external park: state=%q pending=%v", got.Supervision.State, pendingKinds(s, task.ID))
 				}
 				// Conflicting without head OID stays parked.
-				sweep(TodoPRStatus{State: "open", Conflicts: true}, deployRecheck)
+				sweep(stages.TodoPRStatus{State: "open", Conflicts: true}, deployRecheck)
 				if got := todoNow(s, task.ID); got.Supervision.State != reviewParked || pendingReviewSignal(s, task.ID) {
 					t.Fatalf("conflict without head woke external park: state=%q pending=%v", got.Supervision.State, pendingKinds(s, task.ID))
 				}
 				// Open with conflicts + head wakes the external park once, without duplicating sigPRConflict.
-				sweep(TodoPRStatus{State: "open", HeadOID: "head-conflict-1", Conflicts: true}, 2*deployRecheck)
+				sweep(stages.TodoPRStatus{State: "open", HeadOID: "head-conflict-1", Conflicts: true}, 2*deployRecheck)
 				got := todoNow(s, task.ID)
 				if got.Supervision.State != reviewPending || !slices.Equal(pendingKinds(s, task.ID), []string{sigReview}) {
 					t.Fatalf("conflicting bound PR did not wake once via sigReview: state=%q pending=%v", got.Supervision.State, pendingKinds(s, task.ID))
@@ -531,7 +532,7 @@ func TestExternalPRParkConflictRespectsAgentRoutingAndFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now().UTC().Truncate(time.Second)
-			s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{12: {State: "open", HeadOID: "head-ext-1", Conflicts: true}}}
+			s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{12: {State: "open", HeadOID: "head-ext-1", Conflicts: true}}}
 			before := len(sentToAgent(f))
 			s.sweepPRStatuses(ctx, now)
 			got := todoNow(s, task.ID)
@@ -571,7 +572,7 @@ func TestExplicitMergeParkStaysParkedWhenBoundPRClosesUnmerged(t *testing.T) {
 	}
 	held := todoNow(s, task.ID)
 	at := held.Supervision.parking().At.Add(time.Minute)
-	status := TodoPRStatus{URL: externalPRSource, State: "closed", CheckedAt: at}
+	status := stages.TodoPRStatus{URL: externalPRSource, State: "closed", CheckedAt: at}
 	if err := s.applyPRStatus(ctx, held, status); err != nil {
 		t.Fatal(err)
 	}

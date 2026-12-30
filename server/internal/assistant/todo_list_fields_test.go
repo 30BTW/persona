@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -332,7 +333,7 @@ func TestTodosListFieldsKeepsChecklistCounts(t *testing.T) {
 	s.todos.mu.Lock()
 	current, legacy := s.todos.todos[currentID], s.todos.todos[legacyID]
 	at := current.UpdatedAt
-	current.PRStatus = &TodoPRStatus{URL: current.PRURL, HeadOID: "current", State: "open", CheckedAt: at}
+	current.PRStatus = &stages.TodoPRStatus{URL: current.PRURL, HeadOID: "current", State: "open", CheckedAt: at}
 	current.Supervision.DoneWhen = []string{passed, stale, missing}
 	current.Supervision.Criteria = []db.TodoCriterion{
 		{Criterion: passed, State: "met", Evidence: "Tests passed",

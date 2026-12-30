@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings/modulevalues"
 	"github.com/nwverse/persona/server/internal/assistant/settings/savedtest"
@@ -313,7 +315,7 @@ func newTrustedReversibleService(t *testing.T) (*Service, *fleetMem) {
 	f, st := newFakeHub().withMachine(), newFleetMem()
 	f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Text: "Update setting"})
 	f.hello.Assistant.AutoApproveReversibleSettings = true
-	if err := st.PutSetting(t.Context(), originsKey, map[string]convOrigin{"conv1": {MachineID: "server", Origin: OriginUser, By: originByStart, At: time.Now().UTC()}}); err != nil {
+	if err := st.PutSetting(t.Context(), origins.Key, map[string]any{"conv1": map[string]any{"machine_id": "server", "origin": conversationhistory.OriginUser, "by": "start", "at": time.Now().UTC()}}); err != nil {
 		t.Fatal(err)
 	}
 	return newServiceOn(t, f, st), st

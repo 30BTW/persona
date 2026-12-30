@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -24,7 +25,7 @@ func TestBackgroundDoesNotHideAPersonWait(t *testing.T) {
 	f.setSessions("box", c)
 	triage(t, s, "s1")
 	w := entryOf(t, s, "s1").Work
-	if w.By != "rule" || w.Closeout == nil || w.Closeout.Unblock != unblockOther || w.On != proto.WaitExternal ||
+	if w.By != "rule" || w.Closeout == nil || w.Closeout.Unblock != stages.UnblockOther || w.On != proto.WaitExternal ||
 		w.Wait != w.Closeout.Waiting || !w.WakeAt.IsZero() {
 		t.Fatalf("a person wait with background work read as %+v", w)
 	}
@@ -97,7 +98,7 @@ func TestTaskAgentSettledPastBackgroundForAPersonWait(t *testing.T) {
 	if taskAgentSettled(base) {
 		t.Fatal("background work alone settled the turn")
 	}
-	person := &proto.Closeout{Status: proto.CloseoutBlocked, Unblock: unblockOther, Waiting: "a reviewer"}
+	person := &proto.Closeout{Status: proto.CloseoutBlocked, Unblock: stages.UnblockOther, Waiting: "a reviewer"}
 	c := base
 	c.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, TurnAt: at, Closeout: person}
 	if !taskAgentSettled(c) {
@@ -108,7 +109,7 @@ func TestTaskAgentSettledPastBackgroundForAPersonWait(t *testing.T) {
 		t.Fatal("an earlier turn's closeout settled this one")
 	}
 	c.Work = &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, TurnAt: at,
-		Closeout: &proto.Closeout{Status: proto.CloseoutNotDone, Unblock: unblockAgent, Waiting: "the job"}}
+		Closeout: &proto.Closeout{Status: proto.CloseoutNotDone, Unblock: stages.UnblockAgent, Waiting: "the job"}}
 	if taskAgentSettled(c) {
 		t.Fatal("a turn waiting on its own work settled")
 	}

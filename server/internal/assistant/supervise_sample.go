@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 )
 
@@ -40,7 +41,7 @@ type autoCheckItem struct {
 // passed: every criterion is checkable and met with evidence, and the work is live. A task with no criteria never
 // passes: there is nothing to check it against.
 func (c *taskAutoCheck) passed() bool {
-	if c == nil || len(c.Checks) == 0 || c.Delivery != deliveryLive {
+	if c == nil || len(c.Checks) == 0 || c.Delivery != stages.DeliveryLive {
 		return false
 	}
 	for _, x := range c.Checks {

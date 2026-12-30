@@ -20,7 +20,7 @@ import (
 func TestFeishuAnswerWaitsOutACardUpdateThrottle(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, _ := cotHub(t, false)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "")
 	card := r.Ext["card"]
 	if card == "" || len(*posts) != 1 {
@@ -39,7 +39,7 @@ func TestFeishuAnswerWaitsOutACardUpdateThrottle(t *testing.T) {
 		*posts = append(*posts, m)
 		return map[string]any{}, nil
 	})
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	if updates != 2 {
 		t.Fatalf("updates %d, want the answer to try the card again", updates)
 	}
@@ -60,7 +60,7 @@ func TestFeishuAnswerWaitsOutACardUpdateThrottle(t *testing.T) {
 func TestFeishuQuietEndWaitsOutACardUpdateThrottle(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, _ := cotHub(t, false)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "")
 	if r.Ext["card"] == "" || len(*posts) != 1 {
 		t.Fatalf("progress: posts %v, ext %v", *posts, r.Ext)
@@ -80,7 +80,7 @@ func TestFeishuQuietEndWaitsOutACardUpdateThrottle(t *testing.T) {
 		cards = append(cards, c)
 		return map[string]any{}, nil
 	})
-	s.finishChannelRun(r, &channel.Result{Quiet: true})
+	finishRun(s, r, &channel.Result{Quiet: true})
 	if updates != 2 || len(*posts) != 1 {
 		t.Fatalf("updates %d, posts %v, want the card tried again and nothing else sent", updates, *posts)
 	}
@@ -94,7 +94,7 @@ func TestFeishuQuietEndWaitsOutACardUpdateThrottle(t *testing.T) {
 func TestFeishuAnswerDoesNotWaitForARefusedCard(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, _ := cotHub(t, false)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "")
 	if r.Ext["card"] == "" || len(*posts) != 1 {
 		t.Fatalf("progress: posts %v, ext %v", *posts, r.Ext)
@@ -108,7 +108,7 @@ func TestFeishuAnswerDoesNotWaitForARefusedCard(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+		finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	}()
 	select {
 	case <-done:

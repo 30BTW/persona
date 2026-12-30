@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -1763,7 +1764,7 @@ func checkCoversTodo(t Todo, resumedAt *time.Time) (bool, time.Time) {
 		resumedAt = t.Supervision.ResumedAt
 	}
 	// Allow zero d.At (legacy delivery rows without a merge timestamp) so a pre-merge not_done cannot deadlock accept.
-	return roundbind.CheckCoversAt(resumedAt, true, t.Check.Verdict, t.Check.At, t.Check.WorkSince, t.Delivery != nil && t.Delivery.State == deliveryMerged && (t.Delivery.At.IsZero() || t.Check.At.Before(t.Delivery.At)))
+	return roundbind.CheckCoversAt(resumedAt, true, t.Check.Verdict, t.Check.At, t.Check.WorkSince, t.Delivery != nil && t.Delivery.State == stages.DeliveryMerged && (t.Delivery.At.IsZero() || t.Check.At.Before(t.Delivery.At)))
 }
 func deferUnconfirmedListStart(ctx context.Context, s *Service, t Todo, mid, sid string, row startRow, shouldCheck bool) bool {
 	deferAt, cur, ok := time.Now(), Todo{}, false

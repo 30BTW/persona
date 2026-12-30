@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/convattention"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convwork/convworkapply"
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
@@ -762,13 +763,13 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			list[i].Channels = ch // where its messages came from (docs/extensions/channels.md "Source markers")
 		}
 		list[i].Origin, list[i].OriginRef, list[i].OpenedBy = v.Origin, v.OriginRef, v.OpenedBy // origins.go
-		fleetinventory.NormalizeAssistantSubagent(&list[i], dir, m.Manager, v.Origin == OriginSubagent)
+		fleetinventory.NormalizeAssistantSubagent(&list[i], dir, m.Manager, v.Origin == conversationhistory.OriginSubagent)
 		if list[i].Assistant {
 			list[i].Archived = v.Archived
 			if fleetinventory.ApplyPublishedAssistantTags(&list[i], v.Tags, publish, tagsKnown) {
 				publishedUnknownTags = true
 			}
-			list[i].SetListedInAgents(v.ListedInAgents && list[i].Space == "" && list[i].Origin != OriginAside)
+			list[i].SetListedInAgents(v.ListedInAgents && list[i].Space == "" && list[i].Origin != conversationhistory.OriginAside)
 			fleetinventory.RestoreAsideParent(&list[i])
 			models.PrepareAssistantModel(&list[i], v.ModelPick)
 			fleetinventory.ApplyQueuedAndUndelivered(&list[i], v.Queued, v.Undelivered)

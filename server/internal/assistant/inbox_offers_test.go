@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxoffer/inboxoffertest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -184,7 +185,7 @@ func TestInboxConversationOffersBelongToTheItemsManager(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	owner.Service.originSet(t.Context(), "server", "internal", OriginInbox, "github:another-item", "")
+	owner.Service.originSet(t.Context(), "server", "internal", conversationhistory.OriginInbox, "github:another-item", "")
 	mustDo(t, owner.Service.archive().SaveBeside(t.Context(), archive.NewEntry("server", "archived", now, titleByUser), nil, func(map[string]any) error { return nil }))
 	if err := owner.Service.guestSet(t.Context(), "server", "guest", []string{"example"}); err != nil {
 		t.Fatal(err)

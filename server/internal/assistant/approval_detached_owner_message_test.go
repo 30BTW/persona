@@ -15,6 +15,7 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -178,7 +179,7 @@ func TestOwnerMessageDoesNotDetachScheduledConversation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
-		ft.s.originSet(context.Background(), "mac", "s1", OriginTask, "task_sched_owner", "")
+		ft.s.originSet(context.Background(), "mac", "s1", conversationhistory.OriginTask, "task_sched_owner", "")
 
 		done := startDetachedTest(t, ft, detachedTestCard("ix_sched_owner_msg"))
 		elapse(10 * time.Millisecond)

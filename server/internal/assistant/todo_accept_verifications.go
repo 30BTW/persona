@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -249,7 +250,7 @@ func verificationIneligible(t Todo) string {
 	if t.Supervision == nil || t.Supervision.state(t) != reviewUserCheck || !userCheckAsked(t) {
 		return skipNotVerification
 	}
-	if d := t.Delivery; d.held() && d.Unblock == unblockUser {
+	if d := t.Delivery; d.Held() && d.Unblock == stages.UnblockUser {
 		return skipOwnerApproval
 	}
 	return ""

@@ -36,7 +36,7 @@ func startRuntimeCIWatch(t Todo, e *db.SessionWork, now, fallback time.Time) {
 	for _, u := range polledPRs(t) {
 		p := prFacts(t, u)
 		pending := p != nil && p.State == "open" && p.HeadOID != "" &&
-			p.Checks == "pending" && !prNeedsWork(*p) && !p.CheckedAt.After(now) && now.Sub(p.CheckedAt) <= triagePRStatusFreshFor
+			p.Checks == "pending" && !p.NeedsWork() && !p.CheckedAt.After(now) && now.Sub(p.CheckedAt) <= triagePRStatusFreshFor
 		if agentdelivery.StartRuntimeCIWatch(t.Phase, t.WaitState, u, sameReplyPR, pending, e, now, fallback) {
 			return
 		}

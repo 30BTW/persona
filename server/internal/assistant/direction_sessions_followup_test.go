@@ -16,6 +16,7 @@ import (
 	"time"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -310,7 +311,7 @@ func TestDirectionUndoOfAFirstFilingRestoresNoEntry(t *testing.T) {
 	ctx := context.Background()
 	t.Run("opened by a leader", func(t *testing.T) {
 		e := directionFilingEnv(t, nil)
-		e.s.originSet(ctx, "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+		e.s.originSet(ctx, "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 		beforeA, beforeB := directionMustRead(t, e.s, "", "conv_lead_a"), directionMustRead(t, e.s, "", "conv_lead_b")
 		opened := directionFindSession(t, beforeA.Sessions, "chat-opened")
 		filed := directionFilingMustPut(t, e.s, "server", "chat-opened", "conv_lead_b")
@@ -348,7 +349,7 @@ func TestDirectionUndoOfAFirstFilingRestoresNoEntry(t *testing.T) {
 	})
 	t.Run("the earlier direction ended", func(t *testing.T) {
 		e := directionFilingEnv(t, nil)
-		e.s.originSet(ctx, "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+		e.s.originSet(ctx, "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 		filed := directionFilingMustPut(t, e.s, "server", "chat-opened", "conv_lead_b")
 		if code, _ := doRoute(t, e.s, http.MethodPost, "/api/v1/assistant/directions/conv_lead_a/end", "", roleFull); code != http.StatusOK {
 			t.Fatalf("end: %d", code)
@@ -371,7 +372,7 @@ func TestDirectionUndoOfAFirstFilingRestoresNoEntry(t *testing.T) {
 		for _, c := range extra {
 			directionFilingMustPut(t, e.s, "server", c.SessionID, "conv_lead_a")
 		}
-		e.s.originSet(ctx, "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+		e.s.originSet(ctx, "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 		filed := directionFilingMustPut(t, e.s, "server", "chat-opened", "conv_lead_b")
 		directionUndo(t, e.s, "server", "chat-opened", filed)
 		if row := directionFindSession(t, directionMustRead(t, e.s, "", "conv_lead_a").Sessions, "chat-opened"); row.Source != "leader" {
@@ -482,7 +483,7 @@ func TestDirectionEntryUnderAnAbsorbedComputerIDIsReplaced(t *testing.T) {
 func TestDirectionTreeLeaderOpenedStateChangePublishes(t *testing.T) {
 	e := directionFilingEnv(t, nil)
 	ctx := context.Background()
-	e.s.originSet(ctx, "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+	e.s.originSet(ctx, "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 	e.clock.advance(time.Minute)
 	e.s.directionTreeSync(ctx)
 	first := e.directionsEvents()
@@ -514,7 +515,7 @@ func TestDirectionReadLeavesOutAConversationDeletedOnAnotherComputer(t *testing.
 	ctx := context.Background()
 	e.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "chat-remote", Cwd: "/home/u/.persona/assistant", Assistant: true,
 		Status: proto.StatusIdle, State: proto.StateIdle, Title: "Remote chat"})
-	e.s.originSet(ctx, "box", "chat-remote", OriginSpawned, "conv_lead_a", "")
+	e.s.originSet(ctx, "box", "chat-remote", conversationhistory.OriginSpawned, "conv_lead_a", "")
 	if got := directionMustRead(t, e.s, "", "conv_lead_a"); !slices.Contains(directionSessionIDs(got.Sessions), "chat-remote") {
 		t.Fatalf("precondition: the leader-opened chat is placed: %+v", got.Sessions)
 	}
@@ -605,13 +606,13 @@ func TestDirectionReadAsksNothingPerConversationOfOtherDirections(t *testing.T) 
 	read := func(others int) (otherLookups, lookups int) {
 		st := &directionCountingStore{memStore: &memStore{}}
 		e := directionFilingEnv(t, st)
-		e.s.originSet(ctx, "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+		e.s.originSet(ctx, "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 		var extra []proto.Session
 		for i := range others {
 			id := fmt.Sprintf("chat-of-b-%02d", i)
 			extra = append(extra, proto.Session{MachineID: "server", SessionID: id, Cwd: "/home/u/.persona/assistant", Assistant: true,
 				Status: proto.StatusIdle, Title: "B's chat"})
-			e.s.originSet(ctx, "server", id, OriginSpawned, "conv_lead_b", "")
+			e.s.originSet(ctx, "server", id, conversationhistory.OriginSpawned, "conv_lead_b", "")
 		}
 		directionFilingSetSessions(e, extra...)
 		st.reset()
@@ -637,7 +638,7 @@ func TestDirectionReadKeepsEndedTasksWhenSessionsCannotBeChecked(t *testing.T) {
 	ctx := context.Background()
 	st := &directionCountingStore{memStore: &memStore{}}
 	e := directionFilingEnv(t, st)
-	e.s.originSet(ctx, "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+	e.s.originSet(ctx, "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 	now := time.Now().UTC()
 	taskID := e.task("Ended under A", func(todo *Todo) {
 		todo.DirectionID = "conv_lead_a"
@@ -832,7 +833,7 @@ func TestDirectionTreeKeepsItsSessionsWhenTheyCannotBePlaced(t *testing.T) {
 	ctx := context.Background()
 	st := &directionCountingStore{memStore: &memStore{}}
 	e := directionFilingEnv(t, st)
-	e.s.originSet(ctx, "server", "chat-opened", OriginSpawned, "conv_lead_a", "")
+	e.s.originSet(ctx, "server", "chat-opened", conversationhistory.OriginSpawned, "conv_lead_a", "")
 	e.f.mu.Lock()
 	for i := range e.f.sessions["server"] {
 		if e.f.sessions["server"][i].SessionID == "chat-opened" {

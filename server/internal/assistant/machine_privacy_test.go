@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/healthhost"
@@ -218,12 +219,12 @@ func TestExplicitAssistantStartAuthority(t *testing.T) {
 	if !s.assistantCaller(ctx, "other", "") {
 		t.Fatal("explicit start cannot bootstrap")
 	}
-	s.originSet(ctx, "other", "started", OriginUser, "", "")
+	s.originSet(ctx, "other", "started", conversationhistory.OriginUser, "", "")
 	finish()
 	if s.assistantCaller(ctx, "other", "") || !s.assistantCaller(ctx, "other", "started") {
 		t.Fatal("start authority not scoped to the recorded session")
 	}
-	s.origins.m["backfilled"] = &convOrigin{MachineID: "other", By: originByBackfill}
+	backfillOrigin(t, s, "other", "backfilled", "An ordinary chat")
 	if s.assistantCaller(ctx, "other", "backfilled") {
 		t.Fatal("node-derived backfill grants authority")
 	}
@@ -344,9 +345,9 @@ func TestCustomCwdHubStartedAssistantAuthorization(t *testing.T) {
 	s.setStore(func() Store { return st })
 	d.machines["twin"].home = "" // remote machine before home directory is reported
 	for _, r := range [][3]string{
-		{"server", "local-custom", OriginTask}, {"other", "remote-custom", OriginTask}, {"twin", "remote-nohome", OriginTask},
-		{"server", "pane-custom", OriginTask}, {"server", "guest-custom", OriginExtension},
-		{"server", "guest-pane", OriginExtension}, {"server", "guest-expired", OriginExtension},
+		{"server", "local-custom", conversationhistory.OriginTask}, {"other", "remote-custom", conversationhistory.OriginTask}, {"twin", "remote-nohome", conversationhistory.OriginTask},
+		{"server", "pane-custom", conversationhistory.OriginTask}, {"server", "guest-custom", conversationhistory.OriginExtension},
+		{"server", "guest-pane", conversationhistory.OriginExtension}, {"server", "guest-expired", conversationhistory.OriginExtension},
 	} {
 		s.originSet(ctx, r[0], r[1], r[2], "", "")
 	}
@@ -355,9 +356,7 @@ func TestCustomCwdHubStartedAssistantAuthorization(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.origins.mu.Lock()
-	s.origins.m["backfilled-custom"] = &convOrigin{MachineID: "server", Origin: OriginTask, By: originByBackfill}
-	s.origins.mu.Unlock()
+	backfillOrigin(t, s, "server", "backfilled-custom", "⏰ An old scheduled run")
 	d.setSessions("server", []proto.Session{
 		{SessionID: "local-custom", Cwd: customCwd}, {SessionID: "pane-custom", Cwd: customCwd, PaneID: "pane-1"},
 		{SessionID: "ordinary-custom", Cwd: customCwd}, {SessionID: "backfilled-custom", Cwd: customCwd},

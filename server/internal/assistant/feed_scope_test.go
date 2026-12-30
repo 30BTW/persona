@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -274,7 +275,7 @@ func TestFeedOfNeverNotedChatIsNotToldByAnotherComputersAssistantRow(t *testing.
 		far := scopeSession("conv_far", "Studio chat", "")
 		far.Assistant = true
 
-		e.s.originSet(ctx, "studio", "conv_far", OriginLarkAgent, "", "")
+		e.s.originSet(ctx, "studio", "conv_far", conversationhistory.OriginLarkAgent, "", "")
 		for _, id := range []string{"h1", "conv_far", "conv1"} {
 			keepFeed(t, e.s, id, feedNotice, "", map[string]string{"text": notice}, time.Now().UTC())
 		}

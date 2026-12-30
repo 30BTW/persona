@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/memrecall"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -258,43 +259,43 @@ func TestFirstTurnStandingHeadersRefreshAndCacheResilience(t *testing.T) {
 		{
 			name:      "trusted channel topic",
 			sessionID: "start-channel-1",
-			params:    assistant.StartParams{Text: "hello", Origin: assistant.OriginChannel, OriginRef: "feishu", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-channel-1", Untitled: true},
+			params:    assistant.StartParams{Text: "hello", Origin: conversationhistory.OriginChannel, OriginRef: "feishu", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-channel-1", Untitled: true},
 			wantRule:  true,
 		},
 		{
 			name:      "trusted supervisor task",
 			sessionID: "start-task-1",
-			params:    assistant.StartParams{Text: "hello", Origin: assistant.OriginTask, OriginRef: "todo_1", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-task-1", Untitled: true},
+			params:    assistant.StartParams{Text: "hello", Origin: conversationhistory.OriginTask, OriginRef: "todo_1", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-task-1", Untitled: true},
 			wantRule:  true,
 		},
 		{
 			name:      "blocked external visitor",
 			sessionID: "start-visitor-1",
-			params:    assistant.StartParams{Text: "hello", Origin: assistant.OriginChannel, Visitor: true, MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-visitor-1", Untitled: true},
+			params:    assistant.StartParams{Text: "hello", Origin: conversationhistory.OriginChannel, Visitor: true, MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-visitor-1", Untitled: true},
 			wantRule:  false,
 		},
 		{
 			name:      "blocked dm visitor",
 			sessionID: "start-dm-visitor-1",
-			params:    assistant.StartParams{Text: "hello", Origin: assistant.OriginChannel, DMVisitor: "visitor-root", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-dm-visitor-1", Untitled: true},
+			params:    assistant.StartParams{Text: "hello", Origin: conversationhistory.OriginChannel, DMVisitor: "visitor-root", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-dm-visitor-1", Untitled: true},
 			wantRule:  false,
 		},
 		{
 			name:      "blocked inbox twin",
 			sessionID: "start-inbox-1",
-			params:    assistant.StartParams{Text: "hello", Origin: assistant.OriginInbox, OriginRef: "item-1", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-inbox-1", Untitled: true},
+			params:    assistant.StartParams{Text: "hello", Origin: conversationhistory.OriginInbox, OriginRef: "item-1", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-inbox-1", Untitled: true},
 			wantRule:  false,
 		},
 		{
 			name:      "blocked lark agent",
 			sessionID: "start-lark-agent-1",
-			params:    assistant.StartParams{Text: "hello", Origin: assistant.OriginLarkAgent, OriginRef: "lark", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-lark-agent-1", Untitled: true},
+			params:    assistant.StartParams{Text: "hello", Origin: conversationhistory.OriginLarkAgent, OriginRef: "lark", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-lark-agent-1", Untitled: true},
 			wantRule:  false,
 		},
 		{
 			name:      "blocked extension opened",
 			sessionID: "start-ext-1",
-			params:    assistant.StartParams{Text: "hello", Origin: assistant.OriginUser, OpenedBy: "ext-plugin", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-ext-1", Untitled: true},
+			params:    assistant.StartParams{Text: "hello", Origin: conversationhistory.OriginUser, OpenedBy: "ext-plugin", MachineID: machine, Cwd: "/home/user/.persona/assistant", NewSessionID: "start-ext-1", Untitled: true},
 			wantRule:  false,
 		},
 		{

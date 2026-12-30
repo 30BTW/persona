@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -157,7 +158,7 @@ func TestChannelPromptOffersFilesOnlyWhereTheyAreSent(t *testing.T) {
 			v, _, err := s.pluginChannelNow(context.Background(), "examplechat")
 			var turn *preparedChannelTurn
 			if err == nil {
-				turn, err = s.prepareChannelTurn(context.Background(), threadBindingRef{channel: "examplechat"}, v, channel.Message{ID: "m2", Text: "画个图", Owner: new(true), ChatID: string(c.kind), ChatKind: c.kind})
+				turn, err = s.prepareChannelTurn(context.Background(), channelpace.NewBinding("examplechat", "", 0, 0, 0), v, channel.Message{ID: "m2", Text: "画个图", Owner: new(true), ChatID: string(c.kind), ChatKind: c.kind})
 			}
 			if err != nil || turn == nil {
 				t.Fatalf("prepareChannelTurn: %+v %v", turn, err)

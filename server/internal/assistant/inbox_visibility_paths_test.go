@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -40,12 +41,10 @@ func TestInboxVisibilityOriginStoreFailureFailsClosed(t *testing.T) {
 		c.Agent.ConnectorTools = []string{"lark_messages"}
 		c.Visibility = visibilityTestConfig()
 	})
-	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 	waitFor(t, "the backfill's read of the to-dos", h.Service.spaceBackfillScanIdle)
 	h.Service.setStore(func() Store { return originErrorStore{h.st} })
-	h.Service.origins.mu.Lock()
-	h.Service.origins.loaded, h.Service.origins.m = false, nil
-	h.Service.origins.mu.Unlock()
+	h.Service.originsBook.Store(nil)
 	// No origin hint simulates an older node. An unreadable origin book must not make this an ordinary tool call.
 	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_messages", json.RawMessage(`{"chat_id":"synthetic-allowed"}`), true, "")
 	if !res.IsError || len(ext.calls) != 0 {
@@ -65,15 +64,15 @@ func TestSourceOnlyConfigFailureFailsClosed(t *testing.T) {
 		c.Agent.ReadProfile = "source_only"
 		c.Agent.ConnectorTools = []string{"lark_messages"}
 	})
-	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 	h.in.mu.Lock()
 	h.in.configErr = errors.New("synthetic configuration outage")
 	h.in.mu.Unlock()
 
-	if res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "kb_search", json.RawMessage(`{"query":"ordinary"}`), true, OriginInbox); !res.IsError {
+	if res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "kb_search", json.RawMessage(`{"query":"ordinary"}`), true, conversationhistory.OriginInbox); !res.IsError {
 		t.Fatalf("configuration outage allowed a KB read: %+v", res)
 	}
-	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_messages", json.RawMessage(`{"chat_id":"synthetic-allowed"}`), true, OriginInbox)
+	res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "lark_messages", json.RawMessage(`{"chat_id":"synthetic-allowed"}`), true, conversationhistory.OriginInbox)
 	if !res.IsError || len(ext.calls) != 0 {
 		t.Fatalf("configuration outage allowed a connector read: %+v, calls=%v", res, ext.calls)
 	}
@@ -98,9 +97,9 @@ func TestInboxVisibilityGenericConnectorSourceFailsClosed(t *testing.T) {
 				c.Agent.ConnectorTools = []string{"acme_messages", "acme_search", "other_messages"}
 				c.Visibility = &assistantwire.InboxVisibilityConfig{Sources: []string{"acme"}, Chats: []string{"synthetic-private"}}
 			})
-			h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+			h.Service.originSet(t.Context(), "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 
-			res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "acme_messages", json.RawMessage(`{"chat_id":"synthetic-other"}`), true, OriginInbox)
+			res := h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "acme_messages", json.RawMessage(`{"chat_id":"synthetic-other"}`), true, conversationhistory.OriginInbox)
 			if res.IsError == capable {
 				t.Fatalf("capable=%v: generic source read returned %+v", capable, res)
 			}
@@ -111,7 +110,7 @@ func TestInboxVisibilityGenericConnectorSourceFailsClosed(t *testing.T) {
 			if len(base.calls) != wantCalls {
 				t.Fatalf("capable=%v: generic provider calls=%v, want %d", capable, base.calls, wantCalls)
 			}
-			res = h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "acme_search", json.RawMessage(`{"query":"ordinary"}`), true, OriginInbox)
+			res = h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "acme_search", json.RawMessage(`{"query":"ordinary"}`), true, conversationhistory.OriginInbox)
 			if capable {
 				wantCalls++
 				if res.IsError {
@@ -123,7 +122,7 @@ func TestInboxVisibilityGenericConnectorSourceFailsClosed(t *testing.T) {
 			if len(base.calls) != wantCalls {
 				t.Fatalf("capable=%v: global search calls=%v, want %d", capable, base.calls, wantCalls)
 			}
-			res = h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "other_messages", json.RawMessage(`{"chat_id":"synthetic-other"}`), true, OriginInbox)
+			res = h.Service.mcpCallWithOrigin(t.Context(), "server", "s1", "other_messages", json.RawMessage(`{"chat_id":"synthetic-other"}`), true, conversationhistory.OriginInbox)
 			if res.IsError || len(base.calls) != wantCalls+1 {
 				t.Fatalf("an unselected source was changed by the acme boundary: %+v, calls=%v", res, base.calls)
 			}

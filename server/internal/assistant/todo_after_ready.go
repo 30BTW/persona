@@ -14,9 +14,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/prvalidation"
 	"github.com/nwverse/persona/server/internal/assistant/task/afterwake"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
@@ -25,8 +25,8 @@ import (
 
 const todoReadyWakesKey = "assistant.todo_ready_wakes"
 
-func (s *Service) observeWorkspaceMerge(ctx context.Context, todo string, status TodoPRStatus) {
-	proof := status.mergeProof
+func (s *Service) observeWorkspaceMerge(ctx context.Context, todo string, status stages.TodoPRStatus) {
+	proof := status.MergeProof
 	if status.State != "merged" || proof == nil || (status.URL != proof.PRURL && !(ciPRURL.MatchString(status.URL) && normalizePRKey(status.URL) == proof.PRURL)) {
 		return
 	}
@@ -137,13 +137,13 @@ func prerequisiteMergedPRsExcept(t Todo, bound []repository.TaskRepository, excl
 }
 
 // todoObservedPRState finds the latest observed PR status for url on to-do t, matching exact or normalized URLs.
-func todoObservedPRState(t Todo, url string) (TodoPRStatus, bool) {
+func todoObservedPRState(t Todo, url string) (stages.TodoPRStatus, bool) {
 	if f := prFacts(t, url); f != nil {
 		return *f, true
 	}
 	want := normalizePRKey(url)
 	if want == "" {
-		return TodoPRStatus{}, false
+		return stages.TodoPRStatus{}, false
 	}
 	if t.PRStatus != nil && normalizePRKey(t.PRStatus.URL) == want {
 		return *t.PRStatus, true
@@ -153,7 +153,7 @@ func todoObservedPRState(t Todo, url string) (TodoPRStatus, bool) {
 			return f, true
 		}
 	}
-	return TodoPRStatus{}, false
+	return stages.TodoPRStatus{}, false
 }
 
 // todoObservedMergedPRs collects historical delivery evidence for display after a prerequisite is otherwise satisfied.
@@ -549,12 +549,8 @@ func (s *Service) releaseAfterWait(ctx context.Context, g superviseSignal, preda
 		}
 	}
 	if err == nil && t.waitingAfter() && !predates(t.runtimeAt) {
-		_, err = s.updateTaskRuntime(ctx, t.ID, func(cur Todo, st *todoStage) (bool, error) {
-			if !slices.Equal(cur.After, t.After) || !st.RuntimeAt.Equal(t.runtimeAt) || !afterwake.AfterWait(cur.After, st.Phase, st.WaitState) {
-				return false, nil
-			}
-			st.Phase, st.WaitState, st.ObservedWait, st.BlockedReport, st.RuntimeAt = assistantwire.TaskPhasePreparing, nil, false, nil, time.Now().UTC()
-			return true, nil
+		_, err = s.changeTaskRuntime(ctx, t.ID, func(cur *Todo, f stages.Follower) (bool, error) {
+			return s.stages().PrerequisitesDone(ctx, t.ID, t.After, t.runtimeAt, func() bool { return slices.Equal(cur.After, t.After) }, f)
 		})
 	}
 	return err

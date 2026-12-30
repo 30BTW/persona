@@ -41,7 +41,7 @@ func CodeModeOriginAllowed(origin string) bool {
 // (which also checks unrecorded Inbox agents), and consult recorded and listed origins.
 func WorkerCodeModeCheck(ctx context.Context, machine, session string,
 	restriction func(context.Context, string) (string, bool),
-	originOf func(context.Context, string, string) (string, string, string, string, bool, error),
+	originOf func(ctx context.Context, session string) (string, error),
 	listedSession func(context.Context, string, string) (proto.Session, bool),
 ) func() bool {
 	return func() bool {
@@ -52,7 +52,7 @@ func WorkerCodeModeCheck(ctx context.Context, machine, session string,
 		if guest || !CodeModeOriginAllowed(origin) {
 			return false
 		}
-		origin, _, _, _, _, err := originOf(ctx, "", session)
+		origin, err := originOf(ctx, session)
 		if err != nil || !CodeModeOriginAllowed(origin) {
 			return false
 		}

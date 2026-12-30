@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/promptcontent"
@@ -103,7 +104,7 @@ func TestTaskInputContentUsesManagerOriginDecision(t *testing.T) {
 	s := newStorelessService(t, f)
 	const machine, source = "server", "inbox-source"
 	target := schedule.TaskInputTarget{TaskExecution: schedule.TaskExecution{MachineID: machine, Cwd: "/work", Launcher: "claude"}, Session: source}
-	for _, tc := range []struct{ stored, expected string }{{OriginInbox, OriginInbox}, {OriginUser, ""}} {
+	for _, tc := range []struct{ stored, expected string }{{conversationhistory.OriginInbox, conversationhistory.OriginInbox}, {conversationhistory.OriginUser, ""}} {
 		s.originSet(t.Context(), machine, source, tc.stored, "", "")
 		f.answerNode("assistant.content", func(node string, raw json.RawMessage) (any, error) {
 			var params map[string]any

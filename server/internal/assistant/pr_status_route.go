@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/coalesce"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/prfacts"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -57,7 +58,7 @@ type prRoutedEvent struct {
 	ParkAt      time.Time `json:",omitzero"`
 }
 
-func parkedPREvent(held *TaskReview, status TodoPRStatus) bool {
+func parkedPREvent(held *TaskReview, status stages.TodoPRStatus) bool {
 	return held != nil && !held.At.IsZero() && !status.CheckedAt.Before(held.At) &&
 		(parkWaitsOnPR(held, status.URL) || externalParkPRURL(held) == triageNormalizePRURL(status.URL))
 }
@@ -95,7 +96,7 @@ func prEventDedupeKey(ev prRoutedEvent) string {
 }
 
 // extractPREvents returns actionable PR events observed on a PR an open to-do delivers, for the current status pass.
-func extractPREvents(t Todo, cur todoStage, held *TaskReview, status TodoPRStatus) []prRoutedEvent {
+func extractPREvents(t Todo, cur stages.TodoStage, held *TaskReview, status stages.TodoPRStatus) []prRoutedEvent {
 	// A parked PR's merge or close wakes the supervisor to accept, not the Agent that already reported (the owner,
 	// 2026-12-08); pr_merged / pr_closed envelopes #25098 queued still deliver.
 	if !taskOpen(t) || status.State != "open" || status.HeadOID == "" || status.URL != cur.PR && !slices.Contains(cur.PRs, status.URL) {
@@ -114,24 +115,24 @@ func extractPREvents(t Todo, cur todoStage, held *TaskReview, status TodoPRStatu
 		})
 	}
 	if (status.URL == cur.PR || parked) && status.Checks == "failure" {
-		eventID := prfacts.CIFailureEventID(status.failingCheck.Digest, status.failingCheck.ID,
-			status.failingCheck.Name, status.FailureEpisodeAt)
+		eventID := prfacts.CIFailureEventID(status.FailingCheck.Digest, status.FailingCheck.ID,
+			status.FailingCheck.Name, status.FailureEpisodeAt)
 		events = append(events, prRoutedEvent{
 			TodoID:     t.ID,
 			PRURL:      status.URL,
 			HeadSHA:    status.HeadOID,
 			Kind:       prEventKindCIFailure,
 			EventID:    eventID,
-			EventURL:   cmp.Or(status.failingCheck.URL, status.URL),
-			CheckName:  status.failingCheck.Name,
-			CheckCount: status.failingCheck.Count,
-			Summary:    status.failingCheck.Summary,
+			EventURL:   cmp.Or(status.FailingCheck.URL, status.URL),
+			CheckName:  status.FailingCheck.Name,
+			CheckCount: status.FailingCheck.Count,
+			Summary:    status.FailingCheck.Summary,
 		})
 	}
 	if status.URL == cur.PR || parkReviewChangeRequested(held, status) {
 		switch {
-		case status.actionableReview.State == "CHANGES_REQUESTED":
-			r := status.actionableReview
+		case status.ActionableReview.State == "CHANGES_REQUESTED":
+			r := status.ActionableReview
 			eventID := strings.ToLower(r.State)
 			if r.ID > 0 {
 				eventID = prReviewEventID(r.ID)
@@ -161,12 +162,12 @@ func extractPREvents(t Todo, cur todoStage, held *TaskReview, status TodoPRStatu
 			})
 		}
 	}
-	if parked && status.submittedReview.ID > 0 && status.submittedReview.SubmittedAt.After(held.At) &&
-		!status.submittedReview.SubmittedAt.After(status.CheckedAt) &&
-		!slices.ContainsFunc(events, func(ev prRoutedEvent) bool { return ev.EventID == prReviewEventID(status.submittedReview.ID) }) {
+	if parked && status.SubmittedReview.ID > 0 && status.SubmittedReview.SubmittedAt.After(held.At) &&
+		!status.SubmittedReview.SubmittedAt.After(status.CheckedAt) &&
+		!slices.ContainsFunc(events, func(ev prRoutedEvent) bool { return ev.EventID == prReviewEventID(status.SubmittedReview.ID) }) {
 		events = append(events, prRoutedEvent{TodoID: t.ID, PRURL: status.URL, HeadSHA: status.HeadOID,
-			Kind: prEventKindReview, EventID: prReviewEventID(status.submittedReview.ID),
-			ReviewState: status.submittedReview.State, EventURL: status.URL})
+			Kind: prEventKindReview, EventID: prReviewEventID(status.SubmittedReview.ID),
+			ReviewState: status.SubmittedReview.State, EventURL: status.URL})
 	}
 	for i := range events {
 		events[i].CheckedAt = status.CheckedAt
@@ -228,7 +229,7 @@ func (s *Service) inboxPRObservation(t Todo, canonicalURL string) coalesce.PRObs
 	).WithParked(parked)
 }
 
-func (d prFeedbackDelivery) event(todoID string, status TodoPRStatus) prRoutedEvent {
+func (d prFeedbackDelivery) event(todoID string, status stages.TodoPRStatus) prRoutedEvent {
 	first := d.Records[0]
 	ev := prRoutedEvent{
 		TodoID: todoID, PRURL: status.URL, HeadSHA: status.HeadOID, CheckedAt: status.CheckedAt,
@@ -344,7 +345,7 @@ func (s *Service) prEventSignalStillHolds(ctx context.Context, t Todo, g supervi
 		return p.Checks == "failure"
 	case prEventKindReview:
 		if g.PREventID != "" || parkedPREvent(todoParking(t), *p) {
-			return t.PRURL == g.PRURL && s.stagePR(t.ID) == g.PRURL && !needsUserWakeEligible(t)
+			return t.PRURL == g.PRURL && s.stages().PR(t.ID) == g.PRURL && !needsUserWakeEligible(t)
 		}
 		return p.Review == "changes_requested"
 	default:

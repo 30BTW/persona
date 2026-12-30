@@ -50,7 +50,7 @@ func TestWebClarifyRouteKeepsPrivateCardInItsPrivateConversation(t *testing.T) {
 	if raw, _ := json.Marshal(sent); strings.Contains(string(raw), "must-not-travel") {
 		t.Fatalf("a field value travelled with the question: %s", raw)
 	}
-	if runs := ft.s.channelRuns(channel.Feishu); len(runs) != 0 {
+	if runs := ft.s.channels().Runs(channel.Feishu); len(runs) != 0 {
 		t.Fatalf("a Private clarification entered Feishu: %+v", runs)
 	}
 	allow := true
@@ -109,7 +109,7 @@ func TestFeishuClarifyRequiresFreshCardBoundOwnerActionAndRoutesAnswerHome(t *te
 	if raw, _ := json.Marshal(sent); strings.Contains(string(raw), "must-not-travel") {
 		t.Fatalf("a form value other than the question travelled: %s", raw)
 	}
-	runs := ft.s.channelRuns(channel.Feishu)
+	runs := ft.s.channels().Runs(channel.Feishu)
 	if len(runs) != 1 {
 		t.Fatalf("Lark answer runs = %+v", runs)
 	}

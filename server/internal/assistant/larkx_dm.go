@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -72,11 +73,11 @@ func (h larkxDMHost) StartGuest(ctx context.Context, machine, id, key, prompt st
 	return larkxdm.RunStartGuest(fullSession, tools,
 		func() (string, error) {
 			visitor, dmVisitor := larkxdm.FullStartVisitor(unrestricted, id)
-			return run(StartParams{Text: prompt, MachineID: machine, NewSessionID: id, Origin: OriginChannel, OriginRef: "larkx", Visitor: visitor, Purpose: purpose, DMVisitor: dmVisitor})
+			return run(StartParams{Text: prompt, MachineID: machine, NewSessionID: id, Origin: conversationhistory.OriginChannel, OriginRef: "larkx", Visitor: visitor, Purpose: purpose, DMVisitor: dmVisitor})
 		},
 		func(t []string) error { return larkxdm.RegisterGuest(ctx, s.meetingSession(), machine, id, key, t) },
 		func(t []string) (string, error) {
-			return run(StartParams{Text: prompt, MachineID: machine, GuestTools: t, GuestLarkxDM: key, NewSessionID: id, Origin: OriginChannel, OriginRef: "larkx", Purpose: purpose})
+			return run(StartParams{Text: prompt, MachineID: machine, GuestTools: t, GuestLarkxDM: key, NewSessionID: id, Origin: conversationhistory.OriginChannel, OriginRef: "larkx", Purpose: purpose})
 		},
 		func() { _ = s.guestDrop(context.WithoutCancel(ctx), id) }, machine, key, id, larkxdm.GuestLookup(ctx, s.meetingSession()))
 }
@@ -102,7 +103,7 @@ func (h larkxDMHost) BindFullSessionThread(ctx context.Context, chat, root, mach
 	return larkxdm.BindGuardedThread(ctx, h, route.inspect, route.commit, chat, root, machine, session)
 }
 
-// guestThreadRoute inspects and commits the larkx anchor route under the channel lock.
+// guestThreadRoute inspects and commits the larkx anchor route.
 type guestThreadRoute struct {
 	s       *Service
 	view    channel.View
@@ -110,46 +111,11 @@ type guestThreadRoute struct {
 }
 
 func (r guestThreadRoute) inspect(_, _ string) larkxdm.GuestThreadSnapshot {
-	s := r.s
-	s.chans.mu.Lock()
-	defer s.chans.mu.Unlock()
-	s.loadChannelsLocked(context.Background())
-	if !s.chans.loaded {
-		return larkxdm.GuestThreadSnapshot{}
-	}
-	p := s.chans.prefsForUpdate(larkxdm.Channel)
-	k, ttl := channelroute.ForSaved(r.view, p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides).Keys(r.message), channelroute.ThreadIdleTTL(p.ThreadIdleHours)
-	return channelroute.NewGuestThreadSnapshot(
-		true, k.Primary(), s.chans.bindings.Generation(larkxdm.Channel),
-		channelroute.GuestOccupants(p.ThreadTopics, k, s.chans.clock().UTC(), ttl),
-	)
+	return r.s.channels().GuestThread(larkxdm.Channel, r.view, r.message)
 }
 
 func (r guestThreadRoute) commit(snapshot larkxdm.GuestThreadSnapshot, machine, session string) bool {
-	s, id := r.s, larkxdm.Channel
-	s.chans.mu.Lock()
-	defer s.chans.mu.Unlock()
-	s.loadChannelsLocked(context.Background())
-	if !s.chans.loaded || s.chans.bindings.Generation(id) != snapshot.Generation() {
-		return false
-	}
-	p := s.chans.prefsForUpdate(id)
-	k, ttl := channelroute.ForSaved(r.view, p.ThreadMode, p.PrivatePolicy, p.GroupPolicy, p.GroupOverrides).Keys(r.message), channelroute.ThreadIdleTTL(p.ThreadIdleHours)
-	current := channelroute.GuestOccupants(p.ThreadTopics, k, s.chans.clock().UTC(), ttl)
-	if channelroute.GuestOwnershipChanged(snapshot.Owners(), current) {
-		return false
-	}
-	for _, o := range current {
-		if o.Known() && s.chans.topicQueued(id, o.TopicID()) {
-			return false
-		}
-	}
-	b, err := s.resolveThreadBindingLocked(context.Background(), id, r.message, r.view, s.saveChannelsLocked)
-	if err != nil || !b.isThread() {
-		return false
-	}
-	prefs, ok := s.chans.refreshedThreadPrefs(b, machine, session)
-	return ok && s.saveChannelsLocked(id, prefs) == nil
+	return r.s.channels().BindGuestThread(larkxdm.Channel, r.view, r.message, snapshot, machine, session)
 }
 func (h larkxDMHost) caller() *outsideCaller {
 	key, kind := larkxdm.DecisionCaller()

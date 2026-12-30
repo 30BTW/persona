@@ -813,12 +813,9 @@ func TestFeishuAssistantApprovalWithTopicRunUsesDirectChat(t *testing.T) {
 	ft.f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) {
 		return map[string]any{"message_id": "om_handoff"}, nil
 	})
-	c := &ft.s.chans
-	c.mu.Lock()
-	c.st.Runs = append(c.st.Runs, &channel.Run{ID: "run_topic", Channel: channel.Feishu,
+	keepRuns(ft.s, time.Now, &channel.Run{ID: "run_topic", Channel: channel.Feishu,
 		MachineID: "mac", SessionID: "side", Started: time.Now(), ReplyTo: "om_topic",
 		Ext: map[string]string{"chat": "oc_topic", "thread": "omt_topic"}})
-	c.mu.Unlock()
 	ft.s.feishuInteraction(mirrorTestCard("ix_direct_topic"))
 	posts := ft.f.appParams(AppFeishu, FeishuPost)
 	if len(posts) != 1 {

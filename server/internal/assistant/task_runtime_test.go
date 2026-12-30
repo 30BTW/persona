@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -86,11 +87,11 @@ func TestStageTaskRuntimeLandedDoesNotWaitForDeploy(t *testing.T) {
 		t.Fatalf("report runtime: %+v", result)
 	}
 	at := time.Now().UTC()
-	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: pr, State: "merged", CheckedAt: at}))
-	mustDo(t, s.applyRuntimeDeploy(ctx, todoNow(s, task.ID), pr, deployResult{State: deployOut, Hub: oldHub}, at.Add(time.Second)))
+	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{URL: pr, State: "merged", CheckedAt: at}))
+	mustDo(t, s.applyRuntimeDeploy(ctx, todoNow(s, task.ID), pr, deployResult{State: stages.DeployOut, Hub: oldHub}, at.Add(time.Second)))
 	got := todoNow(s, task.ID)
 	if got.Phase != assistantwire.TaskPhaseReviewing || got.WaitState != nil || got.DoneAt != nil ||
-		got.Delivery == nil || got.Delivery.State != deliveryMerged || got.Delivery.Gate != "" {
+		got.Delivery == nil || got.Delivery.State != stages.DeliveryMerged || got.Delivery.Gate != "" {
 		t.Fatalf("merged landed task should await review without a deployment hold: phase=%s wait=%+v delivery=%+v done=%v",
 			got.Phase, got.WaitState, got.Delivery, got.DoneAt)
 	}
@@ -123,11 +124,11 @@ func TestRuntimeDeliveryEventOrder(t *testing.T) {
 			case "report":
 				mustDo(t, service.recordTaskRuntimeReport(ctx, current, agent.MachineID, agent.SessionID, upReportProgress, assistantwire.TaskPhaseReviewing, nil, first, nil, at.Add(time.Second)))
 			case "mergeA", "mergeB":
-				mustDo(t, service.applyPRStatus(ctx, current, TodoPRStatus{URL: map[string]string{"mergeA": first, "mergeB": second}[event], State: "merged", CheckedAt: at}))
+				mustDo(t, service.applyPRStatus(ctx, current, stages.TodoPRStatus{URL: map[string]string{"mergeA": first, "mergeB": second}[event], State: "merged", CheckedAt: at}))
 			case "inA":
-				mustDo(t, service.applyRuntimeDeploy(ctx, current, first, deployResult{State: deployIn, Hub: oldHub}, at))
+				mustDo(t, service.applyRuntimeDeploy(ctx, current, first, deployResult{State: stages.DeployIn, Hub: oldHub}, at))
 			case "outB":
-				mustDo(t, service.applyRuntimeDeploy(ctx, current, second, deployResult{State: deployNotIn, Hub: oldHub}, at))
+				mustDo(t, service.applyRuntimeDeploy(ctx, current, second, deployResult{State: stages.DeployNotIn, Hub: oldHub}, at))
 			}
 		}
 		if got := todoNow(service, task.ID); !got.observedDeploymentWait() || got.WaitState.Target.Ref != second || got.Delivery.Gate == "" || got.DoneAt != nil {
@@ -155,10 +156,10 @@ func TestReportTypedWorkModeUsesReportKind(t *testing.T) {
 func TestDoneStructuredDeliveryIgnoresProseAndModelHints(t *testing.T) {
 	reply := doneReply("Merged, deployed and verified. Build #1234. You need to approve the rollout.")
 	reply.structured = true
-	in := taskDoneInput{Delivery: true, Replies: []taskDoneReply{reply}, RuntimeDelivery: &TodoDelivery{State: deliveryPR}}
+	in := taskDoneInput{Delivery: true, Replies: []taskDoneReply{reply}, RuntimeDelivery: &stages.TodoDelivery{State: stages.DeliveryPR}}
 	model := &cannedJSON{answer: `{"verdict":"done","delivery":"live"}`}
 	got, err := judgeTaskDoneWith(t.Context(), model, in)
-	if err != nil || got.Verdict != verdictUndelivered || got.Delivery == nil || got.Delivery.State != deliveryPR ||
+	if err != nil || got.Verdict != verdictUndelivered || got.Delivery == nil || got.Delivery.State != stages.DeliveryPR ||
 		got.Signals.MergedPR || got.Signals.Build {
 		t.Fatalf("conflicting prose or model hints won: %+v, %v", got, err)
 	}
@@ -180,7 +181,7 @@ func TestStageTaskRuntimeFromPRAndDeployment(t *testing.T) {
 	report(`{"kind":"progress","text":"A change is ready for review","phase":"reviewing","delivery_pr":"https://github.com/example/app/pull/12"}`)
 
 	hub := &runningHub{commit: oldHub}
-	forge := &statusForge{status: TodoPRStatus{State: "open", Draft: true, HeadOID: "head", Checks: "pending"}}
+	forge := &statusForge{status: stages.TodoPRStatus{State: "open", Draft: true, HeadOID: "head", Checks: "pending"}}
 	forge.sha = mergeSHA
 	forge.contains = map[string]bool{oldHub: false, newHub: true}
 	s.deploy.forge, s.deploy.hubBuild, s.deploy.listPaths = forge, hub.build, []string{}
@@ -198,40 +199,40 @@ func TestStageTaskRuntimeFromPRAndDeployment(t *testing.T) {
 		}
 	}
 	s.sweepPRStatuses(ctx, at)
-	want(assistantwire.TaskPhaseWorking, "review", deliveryPR, "")
+	want(assistantwire.TaskPhaseWorking, "review", stages.DeliveryPR, "")
 	forge.status.Draft = false
 	at = at.Add(deployRecheck)
 	s.sweepPRStatuses(ctx, at)
-	want(assistantwire.TaskPhaseWaiting, "review", deliveryPR, pr)
+	want(assistantwire.TaskPhaseWaiting, "review", stages.DeliveryPR, pr)
 	forge.status.Checks = "success"
 	at = at.Add(deployRecheck)
 	s.sweepPRStatuses(ctx, at)
-	want(assistantwire.TaskPhaseReviewing, "review", deliveryPR, "")
+	want(assistantwire.TaskPhaseReviewing, "review", stages.DeliveryPR, "")
 
 	// A document dependency survives merge and deployment observations for the PR.
 	report(runtimeReportWait)
 	forge.status.State, forge.merged = "merged", true
 	at = at.Add(deployRecheck)
 	s.sweepPRStatuses(ctx, at)
-	want(assistantwire.TaskPhaseWaiting, "merge", deliveryMerged, "todo_translation")
+	want(assistantwire.TaskPhaseWaiting, "merge", stages.DeliveryMerged, "todo_translation")
 	at = at.Add(deployRecheck)
 	s.sweepDeploys(at)
-	want(assistantwire.TaskPhaseWaiting, "merge", deliveryMerged, "todo_translation")
+	want(assistantwire.TaskPhaseWaiting, "merge", stages.DeliveryMerged, "todo_translation")
 
 	report(`{"kind":"progress","text":"Translation complete","phase":"working"}`)
 	// The same merge still needs the new commit in the running build.
 	hub.deploy(newHub)
 	at = at.Add(deployRecheck)
 	s.sweepDeploys(at)
-	want(assistantwire.TaskPhaseReviewing, "deploy", deliveryLive, "")
+	want(assistantwire.TaskPhaseReviewing, "deploy", stages.DeliveryLive, "")
 	hub.deploy(oldHub)
 	at = at.Add(deployRecheck)
 	s.sweepDeploys(at)
-	want(assistantwire.TaskPhaseWaiting, "deploy", deliveryMerged, pr)
+	want(assistantwire.TaskPhaseWaiting, "deploy", stages.DeliveryMerged, pr)
 
 	// A delayed successful comparison cannot replace the newer observation.
-	mustDo(t, s.applyRuntimeDeploy(ctx, task, pr, deployResult{State: deployIn, Hub: newHub}, at.Add(-time.Minute)))
-	want(assistantwire.TaskPhaseWaiting, "deploy", deliveryMerged, pr)
+	mustDo(t, s.applyRuntimeDeploy(ctx, task, pr, deployResult{State: stages.DeployIn, Hub: newHub}, at.Add(-time.Minute)))
+	want(assistantwire.TaskPhaseWaiting, "deploy", stages.DeliveryMerged, pr)
 }
 
 func TestCloseoutParkUsesReportedWait(t *testing.T) {
@@ -292,7 +293,7 @@ func TestStaleRuntimeExternalWaitClearedOnParkMergeAndReload(t *testing.T) {
 	key := [2]string{a.MachineID, a.SessionID}
 	mustDo(t, s.putTriageSwitches(ctx, TriageSwitches{Enabled: true, Wake: true}))
 	s.setTaskStage(ctx, task.ID, "review", pr)
-	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: pr, State: "open", HeadOID: "head1", Checks: "pending", CheckedAt: now}))
+	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{URL: pr, State: "open", HeadOID: "head1", Checks: "pending", CheckedAt: now}))
 	mustDo(t, s.recordTaskRuntimeReport(ctx, todoNow(s, task.ID), a.MachineID, a.SessionID, upReportProgress, assistantwire.TaskPhaseWaiting,
 		&assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetPR, Ref: pr}, Reason: "PR checks pending"}, pr, nil, now))
 	c := proto.Session{MachineID: a.MachineID, SessionID: a.SessionID, Status: proto.StatusDone, State: proto.StateIdle, UpdatedAt: now}
@@ -315,7 +316,7 @@ func TestStaleRuntimeExternalWaitClearedOnParkMergeAndReload(t *testing.T) {
 	// PR merge leaves TaskPhaseWaiting and clears persisted zombie runtime wait.
 	zombie := db.SessionWork{MachineID: a.MachineID, SessionID: a.SessionID, TurnAt: now, Work: proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, By: "rule", Wait: "PR checks pending", Line: "PR checks pending", TurnAt: now}}
 	s.putWork(ctx, zombie)
-	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{URL: pr, State: "merged", CheckedAt: now.Add(time.Minute)}))
+	mustDo(t, s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{URL: pr, State: "merged", CheckedAt: now.Add(time.Minute)}))
 	if got, ok := s.workEntry(key); !ok || got.Work.Phase != "" || got.Work.On != "" {
 		t.Fatalf("PR merge left stale runtime wait: ok=%v %+v", ok, got)
 	}

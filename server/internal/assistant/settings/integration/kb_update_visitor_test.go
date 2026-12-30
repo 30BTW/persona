@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -95,11 +96,11 @@ func TestKBUpdateRefreshRefusesVisitorSessions(t *testing.T) {
 			t.Fatalf("start %s: %v", id, err)
 		}
 	}
-	start("visitor", assistant.StartParams{Origin: assistant.OriginChannel, OriginRef: "larkx", Visitor: true})
+	start("visitor", assistant.StartParams{Origin: conversationhistory.OriginChannel, OriginRef: "larkx", Visitor: true})
 	start("owner-main", assistant.StartParams{})
-	start("owner-feishu", assistant.StartParams{Origin: assistant.OriginChannel, OriginRef: "feishu"})
-	start("owner-larkx", assistant.StartParams{Origin: assistant.OriginChannel, OriginRef: "larkx"})
-	start("owner-task", assistant.StartParams{Origin: assistant.OriginTask, OriginRef: "task-1"})
+	start("owner-feishu", assistant.StartParams{Origin: conversationhistory.OriginChannel, OriginRef: "feishu"})
+	start("owner-larkx", assistant.StartParams{Origin: conversationhistory.OriginChannel, OriginRef: "larkx"})
+	start("owner-task", assistant.StartParams{Origin: conversationhistory.OriginTask, OriginRef: "task-1"})
 	// What larkx's book says of the visitor now: a newer session, not a full one.
 	if err := store.PutSetting(ctx, "assistant.larkx_dm_sessions", map[string]any{
 		"ou_visitor/oc_dm": map[string]any{"session_id": "visitor-next", "at": time.Now().UTC()},
@@ -236,8 +237,8 @@ func TestKBUpdateRefreshRefusesWhatOutwardConversationsOpen(t *testing.T) {
 		name string
 		p    assistant.StartParams
 	}{
-		{"LarkAgent", assistant.StartParams{Origin: assistant.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"}},
-		{"Extension", assistant.StartParams{Origin: assistant.OriginExtension, OriginRef: "sample-ext", OpenedBy: "sample-ext"}},
+		{"LarkAgent", assistant.StartParams{Origin: conversationhistory.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"}},
+		{"Extension", assistant.StartParams{Origin: conversationhistory.OriginExtension, OriginRef: "sample-ext", OpenedBy: "sample-ext"}},
 		{"ExtensionOpenedUserOrigin", assistant.StartParams{OpenedBy: "sample-ext"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

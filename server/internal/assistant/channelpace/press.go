@@ -15,10 +15,16 @@ import (
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
-// PressPort is what a press needs from the root.
+// PressPort is what a press needs: the locked ask book and the rest of the assistant.
 type PressPort interface {
-	NotifyPort
 	AskFlowPort
+	Presser
+}
+
+// Presser is the half of a press outside the ask book.
+type Presser interface {
+	NotifyPort
+	AskSender
 	// PendingCards are the questions waiting now, of every computer.
 	PendingCards(ctx context.Context) ([]proto.Interaction, error)
 }
@@ -28,15 +34,6 @@ const pressWait = 2 * time.Second
 
 // pressFor is how long the answer of a press may take.
 const pressFor = time.Minute
-
-// PressCall is the assistant's channels.press: decode reads the press the manager handed over.
-func PressCall(ctx context.Context, p PressPort, decode func(any) error) (any, error) {
-	var in assistantwire.ChannelPress
-	if err := decode(&in); err != nil {
-		return nil, err
-	}
-	return Press(ctx, p, in), nil
-}
 
 // Press takes the owner's press of a button and says what to show them. The manager has checked that the owner pressed and
 // gave the press a single-use action for the card its token names; here it has to be a button of the question waiting

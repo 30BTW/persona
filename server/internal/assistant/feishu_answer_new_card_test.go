@@ -25,7 +25,8 @@ func newCardHub(t *testing.T) (*Service, *fakeHub, *channel.Run, *[]map[string]a
 	f.answerApp(AppFeishu, FeishuReact, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	f.answerApp(AppFeishu, FeishuUnreact, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	s := newTestService(t, f)
-	r, _ := cotRun(s)
+	driveChannels(s, time.Now)
+	r := cotRun(s)
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "")
 	*posts = nil
 	return s, f, r, posts
@@ -37,7 +38,7 @@ func TestFeishuAnswerNewCard(t *testing.T) {
 	needsLarkLayer(t)
 	s, _, r, posts := newCardHub(t)
 	progress := r.Ext["card"]
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	if len(*posts) != 2 {
 		t.Fatalf("posts %v", *posts)
 	}
@@ -58,7 +59,7 @@ func TestFeishuAnswerNewCard(t *testing.T) {
 func TestFeishuAnswerNewCardQuietEnd(t *testing.T) {
 	needsLarkLayer(t)
 	s, _, r, posts := newCardHub(t)
-	s.finishChannelRun(r, &channel.Result{Quiet: true})
+	finishRun(s, r, &channel.Result{Quiet: true})
 	if len(*posts) != 1 || (*posts)[0]["update"] != true {
 		t.Fatalf("posts %v", *posts)
 	}
@@ -71,7 +72,7 @@ func TestFeishuAnswerNewCardRefusedFallsBack(t *testing.T) {
 	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
 		return nil, errors.New("feishu post: 230002 bot is not in the chat")
 	})
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	if len(*posts) != 1 {
 		t.Fatalf("posts %v", *posts)
 	}
@@ -97,12 +98,12 @@ func TestFeishuAnswerNewCardTriesAgainWhenUnreachable(t *testing.T) {
 		*posts = append(*posts, m)
 		return map[string]any{"message_id": "om_answer"}, nil
 	})
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
-	if run, _ := s.channelRunByID(r.ID); run == nil || len(*posts) != 0 {
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
+	if !runWaits(s, r.ID) || len(*posts) != 0 {
 		t.Fatalf("the run ended or wrote something although nothing got out: %v", *posts)
 	}
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
+	if runWaits(s, r.ID) {
 		t.Fatal("the run did not end after the retry")
 	}
 	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {

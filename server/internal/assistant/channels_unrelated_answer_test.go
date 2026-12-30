@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/writerlease"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,33 +19,33 @@ import (
 
 // unrelatedAnswerService has a held Lark run and an ordinary main-conversation turn, with both mirror transports
 // enabled. The old run may still have a progress card, but it never owns the new question or its answer.
-func unrelatedAnswerService(t *testing.T, card bool) (*Service, *fakeHub, *channel.Run, *chanLive) {
+func unrelatedAnswerService(t *testing.T, card bool) (*Service, *fakeHub, *channel.Run) {
 	t.Helper()
 	s, f := channelPushService(t, true)
 	enableChannelPushFeishu(f)
 	for _, method := range []string{FeishuReact, FeishuUnreact, FeishuUpdateCard} {
 		f.answerApp(AppFeishu, method, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	}
-	r, p := cotRun(s)
-	s.chans.mu.Lock()
-	r.SessionID, r.Held, r.Base, r.HeldAt = "s1", true, 2, time.Now().Add(-time.Minute)
-	r.Ext = map[string]string{}
-	if card {
-		r.Ext["card"] = "om_old_progress"
-	}
-	p.items, p.steps = nil, nil
-	s.chans.mu.Unlock()
+	driveChannels(s, time.Now)
+	r := bareCotRun(s, func(r *channel.Run) {
+		r.SessionID, r.Held, r.Base, r.HeldAt = "s1", true, 2, time.Now().Add(-time.Minute)
+		r.Ext = map[string]string{}
+		if card {
+			r.Ext["card"] = "om_old_progress"
+		}
+	})
 	f.setSessions("server", proto.Session{SessionID: "s1", Assistant: true, Status: proto.StatusDone,
 		State: proto.StateIdle, LastText: "The new answer"})
 	f.setItems(
 		proto.Item{ID: "u3", Seq: 3, Role: "user", Kind: proto.KindText, Text: "The new question"},
 		proto.Item{ID: "a4", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "The new answer"},
 	)
-	return s, f, r, p
+	return s, f, r
 }
 
-func endUnrelatedAnswerRun(t *testing.T, s *Service, f *fakeHub, r *channel.Run, p *chanLive, via string, card bool) {
+func endUnrelatedAnswerRun(t *testing.T, s *Service, f *fakeHub, r *channel.Run, via string, card bool) {
 	t.Helper()
+	turn := liveTurn(s, r)
 	ctx := context.Background()
 	switch via {
 	case "poll":
@@ -59,11 +60,11 @@ func endUnrelatedAnswerRun(t *testing.T, s *Service, f *fakeHub, r *channel.Run,
 	default:
 		t.Fatalf("unknown ending path %q", via)
 	}
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	if runWaits(s, r.ID) {
 		t.Fatal("the superseded held run is still live")
 	}
 	select {
-	case <-p.done:
+	case <-turn.Done():
 	default:
 		t.Fatal("the superseded held run did not finish")
 	}
@@ -90,8 +91,8 @@ func TestUnrelatedChannelEndKeepsNextTurnMirrors(t *testing.T) {
 	for _, via := range []string{"poll", "live items", "owner send"} {
 		for _, card := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/card=%v", via, card), func(t *testing.T) {
-				s, f, r, p := unrelatedAnswerService(t, card)
-				endUnrelatedAnswerRun(t, s, f, r, p, via, card)
+				s, f, r := unrelatedAnswerService(t, card)
+				endUnrelatedAnswerRun(t, s, f, r, via, card)
 				// No elapsed wait: this is inside the 30-second answered window, through the real completion entry.
 				s.channelTurnEnded(context.Background(), r.MachineID, r.SessionID)
 				if posts := f.appParams(AppFeishu, FeishuPost); len(posts) != 1 || !strings.Contains(fmt.Sprint(posts), "The new answer") {
@@ -119,20 +120,18 @@ func TestUnrelatedChannelEndDiscoveredAtCompletion(t *testing.T) {
 		{name: "passive receipt", card: true, passive: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, f, r, p := unrelatedAnswerService(t, tc.card)
+			s, f, r := unrelatedAnswerService(t, tc.card)
 			if tc.pending || tc.passive {
-				s.chans.mu.Lock()
-				s.chans.st.Runs = append(s.chans.st.Runs, &channel.Run{ID: "pending", Channel: "examplechat", ReceiptPending: tc.passive,
+				keepRuns(s, time.Now, r, &channel.Run{ID: "pending", Channel: "examplechat", ReceiptPending: tc.passive,
 					MachineID: r.MachineID, SessionID: r.SessionID, Base: r.Base, Started: time.Now(), MsgIDs: []string{"not-delivered-yet"}})
-				s.chans.live["pending"] = &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
-				s.chans.mu.Unlock()
 			}
+			turn := liveTurn(s, r)
 			s.channelTurnEnded(context.Background(), r.MachineID, r.SessionID)
-			if run, _ := s.channelRunByID(r.ID); run != nil {
+			if runWaits(s, r.ID) {
 				t.Fatal("completion did not end the old held run")
 			}
 			select {
-			case <-p.done:
+			case <-turn.Done():
 			default:
 				t.Fatal("the old held run did not finish")
 			}
@@ -141,7 +140,7 @@ func TestUnrelatedChannelEndDiscoveredAtCompletion(t *testing.T) {
 				wantPosts, wantSends = 0, 0
 			}
 			if tc.pending || tc.passive {
-				if run, _ := s.channelRunByID("pending"); run == nil {
+				if !runWaits(s, "pending") {
 					t.Fatal("completion removed the valid pending run")
 				}
 			}
@@ -169,8 +168,7 @@ func TestChannelCompletionKeepsOtherRunEndings(t *testing.T) {
 	needsLarkLayer(t)
 	for _, ending := range []string{"answer", "pending", "quiet", "recalled", "timeout"} {
 		t.Run(ending, func(t *testing.T) {
-			s, f, r, _ := unrelatedAnswerService(t, false)
-			s.chans.mu.Lock()
+			s, f, r := unrelatedAnswerService(t, false)
 			r.Held = false
 			switch ending {
 			case "pending":
@@ -182,7 +180,7 @@ func TestChannelCompletionKeepsOtherRunEndings(t *testing.T) {
 			case "timeout":
 				r.Started = time.Now().Add(-channel.RunMost - time.Minute)
 			}
-			s.chans.mu.Unlock()
+			keepRuns(s, time.Now, r)
 			if ending == "quiet" {
 				f.setItems()
 			}
@@ -197,7 +195,7 @@ func TestChannelCompletionKeepsOtherRunEndings(t *testing.T) {
 			if sends := f.appParams(AppChannels, ChannelsSend); len(sends) != 0 {
 				t.Errorf("an owned ending leaked an extra extension mirror: %v", sends)
 			}
-			if run, _ := s.channelRunByID(r.ID); (run != nil) != (ending == "pending") {
+			if run, waits := s.channels().Run(r.ID); waits != (ending == "pending") {
 				t.Errorf("ending %s left run %+v", ending, run)
 			}
 		})
@@ -206,10 +204,10 @@ func TestChannelCompletionKeepsOtherRunEndings(t *testing.T) {
 
 func TestUnrelatedChannelEndCompletionRetriesCardCleanup(t *testing.T) {
 	needsLarkLayer(t)
-	s, f, r, _ := unrelatedAnswerService(t, true)
+	s, f, r := unrelatedAnswerService(t, true)
 	f.answerApp(AppFeishu, FeishuUpdateCard, func(json.RawMessage) (any, error) { return nil, context.DeadlineExceeded })
 	s.channelTurnEnded(context.Background(), r.MachineID, r.SessionID)
-	if run, _ := s.channelRunByID(r.ID); run == nil {
+	if !runWaits(s, r.ID) {
 		t.Fatal("a failed old-card update did not keep its retry")
 	}
 	if len(f.appParams(AppFeishu, FeishuPost)) != 0 || len(f.appParams(AppChannels, ChannelsSend)) != 0 {
@@ -217,7 +215,7 @@ func TestUnrelatedChannelEndCompletionRetriesCardCleanup(t *testing.T) {
 	}
 	f.answerApp(AppFeishu, FeishuUpdateCard, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	s.channelTurnEnded(context.Background(), r.MachineID, r.SessionID)
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	if runWaits(s, r.ID) {
 		t.Fatal("the successful old-card retry did not end its run")
 	}
 	if len(f.appParams(AppFeishu, FeishuPost)) != 1 || len(f.appParams(AppChannels, ChannelsSend)) != 2 {
@@ -228,17 +226,15 @@ func TestUnrelatedChannelEndCompletionRetriesCardCleanup(t *testing.T) {
 func TestUnrelatedChannelEndPreservesMirrorScope(t *testing.T) {
 	for _, scope := range []string{"sync disabled", "health", "ordinary non-main conversation"} {
 		t.Run(scope, func(t *testing.T) {
-			s, f, r, _ := unrelatedAnswerService(t, true)
+			s, f, r := unrelatedAnswerService(t, true)
 			switch scope {
 			case "sync disabled":
 				f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 					return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner"}, nil
 				})
-				s.chans.mu.Lock()
 				for _, id := range []string{"examplechat", "otherchat"} {
-					s.channelPrefLocked(id).Features[channel.FeatureSync] = false
+					setChannelFeatures(t, s, id, map[string]bool{channel.FeatureSync: false})
 				}
-				s.chans.mu.Unlock()
 			case "health":
 				f.setSessions("server", proto.Session{SessionID: "s1", Assistant: true, Status: proto.StatusDone,
 					Cwd: "/home/example/.persona/health", LastText: "The new answer"})
@@ -258,19 +254,17 @@ func TestUnrelatedChannelEndPreservesMirrorScope(t *testing.T) {
 
 func TestUnrelatedChannelEndPreservesAnsweredMarkers(t *testing.T) {
 	needsLarkLayer(t)
-	s, f, r, p := unrelatedAnswerService(t, false)
+	s, f, r := unrelatedAnswerService(t, false)
 	now := time.Now()
 	prior := now.Add(-time.Minute)
-	s.chans.mu.Lock()
-	s.chans.now = func() time.Time { return now }
-	s.chans.mem.MarkAnswered(r.MachineID, r.SessionID, prior)
-	s.chans.mem.MarkAnswered("server", "other-session", now)
-	s.chans.mem.MarkAnswered("other-machine", r.SessionID, now)
-	s.chans.mu.Unlock()
-	endUnrelatedAnswerRun(t, s, f, r, p, "owner send", false)
-	s.chans.mu.Lock()
-	got, _ := s.chans.mem.AnsweredAt(r.MachineID, r.SessionID)
-	s.chans.mu.Unlock()
+	keepRuns(s, func() time.Time { return now }, r)
+	prefs := map[string]time.Time{writerlease.PackTuple(r.MachineID, r.SessionID): prior,
+		writerlease.PackTuple("server", "other-session"): now, writerlease.PackTuple("other-machine", r.SessionID): now}
+	always := func(time.Time) bool { return true }
+	s.channels().TakeOver(prefs, nil, always)
+	endUnrelatedAnswerRun(t, s, f, r, "owner send", false)
+	answered, _ := s.channels().Handover(always, 10)
+	got := answered[writerlease.PackTuple(r.MachineID, r.SessionID)]
 	if !got.Equal(prior) {
 		t.Errorf("silent end refreshed an earlier answer: got %v, want %v", got, prior)
 	}
@@ -282,8 +276,8 @@ func TestUnrelatedChannelEndPreservesAnsweredMarkers(t *testing.T) {
 		t.Error("ending a held run erased another conversation's real answer")
 	}
 	// A real answer still contributes the marker and keeps its normal completion/mirror deduplication.
-	r, _ = cotRun(s)
-	s.finishChannelRun(r, &channel.Result{Answer: "An answer delivered to Lark"})
+	r = cotRun(s)
+	finishRun(s, r, &channel.Result{Answer: "An answer delivered to Lark"})
 	if !s.channelAnswered(ctx, r.MachineID, r.SessionID) {
 		t.Fatal("a delivered answer lost its suppression marker")
 	}
@@ -302,7 +296,7 @@ func TestUnrelatedChannelEndKeepsCompletionPush(t *testing.T) {
 	for _, delivered := range []bool{false, true} {
 		t.Run(fmt.Sprintf("delivered=%v", delivered), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				s, f, r, p := unrelatedAnswerService(t, false)
+				s, f, r := unrelatedAnswerService(t, false)
 				d := newFleetDevs()
 				d.add("server", "Example computer")
 				s.devs = d
@@ -311,12 +305,12 @@ func TestUnrelatedChannelEndKeepsCompletionPush(t *testing.T) {
 				f.hello.Notify = assistantwire.NotifyTimings{DoneDelayMS: 100, LongTurnMS: 60_000}
 				f.mu.Unlock()
 				if delivered {
-					s.finishChannelRun(r, &channel.Result{Answer: "An answer delivered to Lark"})
+					finishRun(s, r, &channel.Result{Answer: "An answer delivered to Lark"})
 					if posts := f.appParams(AppFeishu, FeishuPost); len(posts) != 1 || !strings.Contains(fmt.Sprint(posts), "An answer delivered to Lark") {
 						t.Fatalf("the control answer was not delivered: %v", posts)
 					}
 				} else {
-					endUnrelatedAnswerRun(t, s, f, r, p, "owner send", false)
+					endUnrelatedAnswerRun(t, s, f, r, "owner send", false)
 				}
 				synctest.Wait() // the real channelsChanged publication carries ChannelsReport to the fleet
 				work := proto.Session{SessionID: "s1", Title: "Example task", Agent: "claude", Status: proto.StatusWorking, UpdatedAt: time.Now()}

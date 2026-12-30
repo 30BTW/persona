@@ -194,7 +194,7 @@ func (s *Service) extensionSessionPlaces(ctx context.Context, p assistantwire.As
 func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchived bool) conversationhistory.Options {
 	here := s.settings(ctx)
 	machines := s.assistantMachines(ctx, here)
-	origins, _ := s.conversationOrigins()
+	opened, _ := s.origins().All(context.Background())
 	_, logicalIndex, logicalErr := s.logicalHistory().ReadLogicalIndex(false)
 	logical := func(machine, id string) (*db.LogicalConversation, error) {
 		if logicalErr != nil {
@@ -206,7 +206,7 @@ func (s *Service) conversationHistoryOptions(ctx context.Context, includeArchive
 		_, ok, err := s.deletedConversation(ctx, machine, id)
 		return err == nil && ok
 	}).Logical(logical, s.physicalSameMachine).Kept(s.durableHistory()).Book(
-		func(id string) (string, bool) { o, ok := origins[id]; return o.origin, ok },
+		func(id string) (string, bool) { o, ok := opened[id]; return o.Kind(), ok },
 		func(id string) (time.Time, bool) {
 			_, t := s.titles.Of(id)
 			return t, !t.IsZero()

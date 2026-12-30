@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
@@ -127,7 +128,7 @@ func TestTrackDiscoveryOnCommittedArchive(t *testing.T) {
 	const machine, id, slug = "server", "qa-conversation-a", "qa-plain"
 	check(st.PutSetting(ctx, "assistant", assistant.Settings{MachineID: machine, Main: "main-0000-0000"}))
 	check(st.PutSetting(ctx, "assistant.origins", map[string]any{id: map[string]any{
-		"machine_id": machine, "origin": assistant.OriginUser, "by": "start", "at": time.Now().UTC(),
+		"machine_id": machine, "origin": conversationhistory.OriginUser, "by": "start", "at": time.Now().UTC(),
 	}}))
 	for _, name := range []string{slug, "qa-other"} {
 		check(st.InsertTrack(ctx, db.Track{Slug: name, Title: name, Kind: "space", Template: "space"}))

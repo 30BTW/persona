@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -152,7 +153,7 @@ func TestInboxRetryStartsWithRecapAndChain(t *testing.T) {
 				h.f.mu.Lock()
 				h.f.made = 1
 				h.f.mu.Unlock()
-				h.Service.originSet(context.Background(), "server", "s1", OriginInbox, it.ID, "")
+				h.Service.originSet(context.Background(), "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 			}
 			failInboxForRetry(h, it)
 			starts := inboxProcessingStarts(h)

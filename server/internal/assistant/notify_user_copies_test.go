@@ -51,7 +51,7 @@ func TestNotifyUserHeldByPushGradingSendsNoChannelCopy(t *testing.T) {
 					t.Fatalf("the channels got %v for a held notice", got)
 				}
 				for _, ch := range []string{channel.Feishu, "examplechat", "otherchat"} {
-					if s.pushedLately(ch, "server", "s1") {
+					if s.channels().PushedLately(ch, "server", "s1") {
 						t.Fatalf("%s marked pushed for a held notice: its mirror would stand aside for a copy it never got", ch)
 					}
 				}
@@ -135,7 +135,7 @@ func TestNotifyUserCopyNotConfirmedInTime(t *testing.T) {
 		}
 		landed()
 		synctest.Wait()
-		if !s.pushedLately(channel.Feishu, "server", "main-conv") {
+		if !s.channels().PushedLately(channel.Feishu, "server", "main-conv") {
 			t.Fatal("the late card did not mark the bot pushed")
 		}
 	})

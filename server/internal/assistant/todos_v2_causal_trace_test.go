@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -111,11 +112,11 @@ func TestTodosV2CausalTrace_EndToEndChronologicalSynthesis(t *testing.T) {
 				{At: acceptedAt, Verdict: reviewAccepted, By: "supervisor", Note: "ready to ship", Link: "https://github.com/org/repo/pull/42"},
 			},
 		},
-		PRStatus: &TodoPRStatus{
+		PRStatus: &stages.TodoPRStatus{
 			URL:   "https://github.com/org/repo/pull/42",
 			Title: "feat: causal trace", HeadOID: "abc1234", State: "merged", CheckedAt: prMergedAt,
 		},
-		OtherPRs: []TodoPRStatus{
+		OtherPRs: []stages.TodoPRStatus{
 			{
 				URL:   "https://github.com/org/repo/pull/41",
 				Title: "wip: old attempt", HeadOID: "def5678", State: "open", Conflicts: true, CheckedAt: prConflictAt,

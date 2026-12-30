@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
@@ -23,7 +25,7 @@ func TestPrivacyDecideSpaceTimeoutAndCustodyBoundary(t *testing.T) {
 	defer cancel()
 	s, f, store := infoUseService(t)
 	s.noInfoTag = false
-	_ = store.PutSetting(ctx, channelsStateKey, platformtest.RelayChannelState())
+	_ = store.PutSetting(ctx, channelbook.StateKey, platformtest.RelayChannelState())
 	f.setHello(func(h *Hello) { h.Assistant.MachineID, h.Assistant.Machines = "qa-machine", []string{"qa-machine"} })
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.MainMachineID, v.Main = "qa-machine", "qa-machine", "qa-main" })
 	s.trackReg.mu.Lock()
@@ -63,7 +65,7 @@ func TestPrivacyDecideSpaceTimeoutAndCustodyBoundary(t *testing.T) {
 		p := s.trackPolicy(ctx, slug)
 		return p.ConfirmsOutbound(), p.Redacts(), p.DeniesMainRead()
 	})
-	platformtest.RegisterRelayReaders(t, ctx, s.guestSet, s.originSet, OriginExtension)
+	platformtest.RegisterRelayReaders(t, ctx, s.guestSet, s.originSet, conversationhistory.OriginExtension)
 	s.noteConversationSpaces(ctx, platformtest.RelayNotes())
 	checks.CheckHandoffsAndRelays(t, ctx, withOutwardReader(ctx))
 	stale := callerSpaceSnapshot{machine: "qa-machine", session: "qa-health-1", known: true, row: proto.Session{Space: "qa-plain"}}

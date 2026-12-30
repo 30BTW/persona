@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
 func TestReviewConflictLinkedForkRespectsObservationFreshness(t *testing.T) {
@@ -15,7 +16,7 @@ func TestReviewConflictLinkedForkRespectsObservationFreshness(t *testing.T) {
 	s, _, _, task := newLinkedDeliveryTask(t, repository.TaskLink{
 		Kind: "pull_request", CanonicalURL: url, Role: repository.LinkRoleDelivery,
 	})
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{1: {
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{1: {
 		State: "open", HeadOID: "same-head", BaseOID: "base-before",
 	}}}
 	s.deploy.forge = forge
@@ -24,7 +25,7 @@ func TestReviewConflictLinkedForkRespectsObservationFreshness(t *testing.T) {
 	if forge.calls[1] != 1 {
 		t.Fatalf("linked full fork URL was not observed: %v", forge.calls)
 	}
-	forge.byNumber[1] = TodoPRStatus{State: "open", HeadOID: "same-head", BaseOID: "base-after", Conflicts: true}
+	forge.byNumber[1] = stages.TodoPRStatus{State: "open", HeadOID: "same-head", BaseOID: "base-after", Conflicts: true}
 	for i := 1; i <= 3; i++ {
 		s.sweepPRStatuses(context.Background(), now.Add(time.Duration(i)*time.Minute))
 	}

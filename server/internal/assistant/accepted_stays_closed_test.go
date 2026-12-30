@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -280,7 +282,7 @@ func TestLateJudgmentLeavesAnAcceptedTaskAsItWas(t *testing.T) {
 				t.Fatalf("the task has a check or delivery before the late judgment: %+v %+v", was.Check, was.Delivery)
 			}
 			for _, c := range []taskDoneCheck{{Verdict: verdictNotDone, Reason: "one case left"},
-				{Verdict: verdictDone, Reason: "live", Delivery: &TodoDelivery{State: deliveryLive, At: time.Now()}}} {
+				{Verdict: verdictDone, Reason: "live", Delivery: &stages.TodoDelivery{State: stages.DeliveryLive, At: time.Now()}}} {
 				s.applyTaskDone(ctx, judgedCopy, work, true, c, nil)
 				got := todoNow(s, todo.ID)
 				if got.Check != nil || got.Delivery != nil || got.Stage != was.Stage || got.Supervision.State != reviewAccepted ||
@@ -419,6 +421,7 @@ func TestAcceptedPlanTaskReopensForACardMessageAfterItsAgentStopped(t *testing.T
 // that is all, as for a done end: no notice, no interrupted signal, no report line.
 func TestAcceptedWhileACutOffTurnEndIsRead(t *testing.T) {
 	s, f, todo := judgedAndTold(t, `{"verdict":"not_done","reason":"notes still to tidy"}`)
+	tapReports(t, s, testReportDelay, testReportDelay, true)
 	agentTurn(s, f, proto.StatusWorking, "", 0)
 	var accepted Todo
 	var before supervisionSeen
@@ -441,11 +444,8 @@ func TestAcceptedWhileACutOffTurnEndIsRead(t *testing.T) {
 	if n := receiptCount(t, s); n != receipted+1 {
 		t.Fatalf("%d receipts, %d before: the cut-off turn has none", n, receipted)
 	}
-	s.reports.mu.Lock()
-	cuts := s.reports.cuts[todo.ID]
-	s.reports.mu.Unlock()
-	if cuts != 0 {
-		t.Fatalf("an interrupted report line was queued for a closed task (%d cuts)", cuts)
+	if r, waits := waitingReport(t, s, todo.ID); waits && r.Is(reports.Interrupted) {
+		t.Fatalf("an interrupted report line was queued for a closed task (%d cuts)", r.Cuts())
 	}
 	nothingToldAfter(t, s, f, todo.ID, before)
 }

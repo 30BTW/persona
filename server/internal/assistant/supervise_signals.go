@@ -1823,7 +1823,7 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 	}
 	if b := t.stoppedRuntimeBlock(agents); b != nil && !b.Due.IsZero() && v.state(t) != reviewNeedsUser {
 		if !now.Before(b.Due) {
-			return []superviseSignal{b.stalledSignal(t, now)}
+			return []superviseSignal{blockStalledSignal(*b, t, now)}
 		}
 		if len(currentTaskAgents(agents, supersededAgents(t, agents))) == 1 {
 			return nil // this worker has a bounded recheck already

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -183,8 +184,8 @@ func TestBGThrottleEndToEndScenarios(t *testing.T) {
 	ctx := t.Context()
 	base := newDirectionTreeStore(t, assistant.Settings{MachineID: "box", Main: "main"})
 	if err := base.PutSetting(ctx, "assistant.origins", map[string]map[string]string{
-		"child-live": {"origin": assistant.OriginSpawned, "ref": "main", "machine_id": "box"},
-		"child-new":  {"origin": assistant.OriginSpawned, "ref": "main", "machine_id": "box"},
+		"child-live": {"origin": conversationhistory.OriginSpawned, "ref": "main", "machine_id": "box"},
+		"child-new":  {"origin": conversationhistory.OriginSpawned, "ref": "main", "machine_id": "box"},
 	}); err != nil {
 		t.Fatal(err)
 	}

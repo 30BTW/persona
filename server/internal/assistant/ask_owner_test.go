@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -166,7 +167,7 @@ func TestAgentCardsToOwnerFailsTowardTheExistingRoute(t *testing.T) {
 	if e.s.ownerKeepsAgentCard(ctx, askQuestion("ix_ghost", "ghost-agent")) {
 		t.Fatal("a session the node does not know was treated as an ordinary Agent")
 	}
-	e.s.originSet(ctx, "mac", "worker-2", OriginTask, "task_scheduled", "")
+	e.s.originSet(ctx, "mac", "worker-2", conversationhistory.OriginTask, "task_scheduled", "")
 	if e.s.ownerKeepsAgentCard(ctx, askPermission("ix_sched", "worker-2")) {
 		t.Fatal("a scheduled assistant conversation's card lost its reviewer")
 	}

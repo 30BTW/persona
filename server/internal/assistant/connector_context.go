@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/connector"
 )
 
@@ -10,16 +11,16 @@ import (
 const connectorMainTrack = "main"
 
 func (s *Service) connectorCallerRoles(ctx context.Context, machine, session, origin string, mainTrack bool) []string {
-	if !mainTrack || session == "" || machine == "" || ctx.Value(asideCallerKey{}) != nil || (origin != "" && origin != OriginUser) ||
+	if !mainTrack || session == "" || machine == "" || ctx.Value(asideCallerKey{}) != nil || (origin != "" && origin != conversationhistory.OriginUser) ||
 		isOutwardReader(ctx) || s.isBackgroundSession(ctx, session) {
 		return nil
 	}
-	o, known := s.originOf(ctx, session)
-	if !known || o == nil || o.By != originByStart || o.Origin != OriginUser || o.Ext != "" || o.Visitor || o.DM != "" {
+	o, known := s.origins().Of(ctx, session)
+	if !known || !o.ByStart() || o.Kind() != conversationhistory.OriginUser || o.Extension() != "" || o.Visitor() || o.VisitorTree() != "" {
 		return nil
 	}
 	canon := s.canonical(machine)
-	if canon == "" || (o.MachineID != "" && !s.sameMachine(canon, o.MachineID)) ||
+	if canon == "" || (o.Machine() != "" && !s.sameMachine(canon, o.Machine())) ||
 		!s.schedule().InteractiveConnectorTurn(ctx, machine, session) {
 		return nil
 	}

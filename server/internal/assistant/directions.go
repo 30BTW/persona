@@ -362,7 +362,7 @@ func (s *Service) lookupConversationMachine(ctx context.Context, cfg Settings, s
 	}
 	return swarmboard.ResolveMachine(sid, mode, cfg.Main, cfg.mainRouteMachine(), cfg.BackgroundSupervisor, cfg.BackgroundSupervisorMachineID, cfg.MachineID,
 		find, func(rows []proto.Session) []proto.Session { return s.dedupeAssistantConversations(cfg, rows) }, logical,
-		dirM, func() string { return s.originMachine(ctx, sid) }, func() string { return s.titleMachine(ctx, sid) },
+		dirM, func() string { o, _ := s.origins().Of(ctx, sid); return o.Machine() }, func() string { return s.titleMachine(ctx, sid) },
 		func(m string) bool { _, ok := s.device(ctx, m); return ok })
 }
 

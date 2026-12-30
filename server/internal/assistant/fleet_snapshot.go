@@ -191,7 +191,7 @@ func (s *Service) pendingInteractionsForSession(machine, session string) []proto
 		if ix.FoldedUnder != "" || ix.FoldedSide != "" || ix.MirrorOf != "" {
 			return
 		}
-		if ix.Delegating || isInternalAskUser(ix) || s.interactionEndedFor(ix) {
+		if ix.Delegating || isInternalAskUser(ix) || s.channels().OverFor(ix) {
 			return
 		}
 		if enriched := s.withTask(ix); enriched.FoldedUnder != "" || enriched.FoldedSide != "" {

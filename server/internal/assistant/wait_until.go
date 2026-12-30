@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/parkwaitguard"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -46,7 +47,7 @@ type agentWaitState struct {
 }
 
 const (
-	defaultAgentWait              = unobservedExternalWait
+	defaultAgentWait              = stages.UnobservedWait
 	agentWaitOutcomeHit           = "hit"
 	agentWaitOutcomeTimeout       = "timeout"
 	agentWaitOutcomeFailed        = "failed"
@@ -349,17 +350,13 @@ func (s *Service) admitAgentWait(ctx context.Context, t Todo, p Parked, w *agent
 	if _, err := s.editTodo(ctx, t.ID, db.TodoEdit{WaitingKind: new(db.WaitingKindExternal), WaitingOn: new(clipOneLine(on, 500))}); err != nil {
 		s.logf("wait_until: task %s: set coarse waiting state: %v", t.ID, err)
 	}
-	if _, err := s.updateTaskRuntime(ctx, t.ID, func(_ Todo, st *todoStage) (bool, error) {
-		st.Phase = assistantwire.TaskPhaseWaiting
-		st.WaitState = &assistantwire.TaskWaitState{
+	if _, err := s.changeTaskRuntime(ctx, t.ID, func(_ *Todo, f stages.Follower) (bool, error) {
+		return s.stages().WaitFor(ctx, t.ID, assistantwire.TaskWaitState{
 			WaitingOn: assistantwire.WaitExternal,
 			Target:    assistantwire.TaskWaitTarget{Kind: assistantwire.WaitTargetURL, Ref: p.Evidence.URL, Summary: p.Evidence.Target},
 			Reason:    p.Reason,
 			Until:     p.Until,
-		}
-		st.ObservedWait = true
-		st.RuntimeAt = now
-		return true, nil
+		}, now, f)
 	}); err != nil {
 		s.logf("wait_until: task %s: set runtime waiting phase: %v", t.ID, err)
 	}
@@ -375,13 +372,8 @@ func (s *Service) restoreAgentWaitTodo(ctx context.Context, t Todo, r *TaskRevie
 	if _, err := s.editTodo(ctx, t.ID, db.TodoEdit{WaitingKind: &kind, WaitingOn: &on}); err != nil {
 		s.logf("wait_until: task %s: restore waiting state: %v", t.ID, err)
 	}
-	if _, err := s.updateTaskRuntime(ctx, t.ID, func(_ Todo, st *todoStage) (bool, error) {
-		if st.Phase != assistantwire.TaskPhaseWaiting || st.WaitState == nil || !st.WaitState.Until.Equal(r.Until) {
-			return false, nil
-		}
-		st.Phase = assistantwire.TaskPhaseWorking
-		st.WaitState, st.ObservedWait = nil, false
-		return true, nil
+	if _, err := s.changeTaskRuntime(ctx, t.ID, func(_ *Todo, f stages.Follower) (bool, error) {
+		return s.stages().EndWait(ctx, t.ID, r.Until, f)
 	}); err != nil {
 		s.logf("wait_until: task %s: clear runtime waiting phase: %v", t.ID, err)
 	}

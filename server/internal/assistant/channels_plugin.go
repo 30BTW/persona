@@ -2,12 +2,17 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
+	"time"
+
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/channelimages"
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskfiles"
@@ -18,8 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
-	"strings"
-	"time"
 )
 
 // The channels plugins contribute (the channel extension point, docs/extensions/channels.md "Contributing a channel"): the program
@@ -43,17 +46,13 @@ func (s *Service) channelSendFrom(ctx context.Context, id string, reply channel.
 		return channelimages.Collect(ctx, id, text, s.lang(ctx), local, s.remoteImages, s.channelPicture, s.logf)
 	}
 	ports := channelPorts{s}
-	err := channelpace.SendPieces(ctx, ports, ports.channelsApp, id, reply, session, card, collect, current, into)
-	if errors.Is(err, channelpace.ErrAdmissionChanged) {
-		return errChannelAdmissionChanged
-	}
+	err := s.channels().SendPieces(ctx, ports, ports.channelsApp, id, reply, session, card, collect, current, into)
 	var re *rpc.Error
 	if errors.As(err, &re) && re.Code == CodeCannotSend {
 		return cannotSendError{msg: strings.TrimSpace(re.Message)}
 	}
 	return err
 }
-func (p channelPorts) WorkBookLocked() *channelpace.WorkReceipts { return &p.s.chans.st.WorkReceipts }
 func (p channelPorts) WorkPending(ctx context.Context, session string) bool {
 	return p.s.ensureTodosLoaded(ctx) != nil || p.s.todos.workCache.Supervising(session, p.s.todos.gen.Load(), p.s.withTodoWorkSource)
 }
@@ -82,7 +81,7 @@ type extensionSink struct {
 // answer sends the answer in the pieces the channel takes, each by its ref: tried again (an error) unless there is
 // nowhere to send it (cannot_send, the channel gone).
 func (e extensionSink) answer(ctx context.Context, r *channel.Run, answer, note string, took time.Duration, _, quiet bool, _ channel.End) error {
-	exts := e.s.runExts(r, channelpace.AnswerExtKeys...)
+	exts := e.s.channels().Exts(r, channelpace.AnswerExtKeys...)
 	return channelpace.AnswerSink(ctx, e.id, r, answer, note, took, quiet, exts, e.message(ctx, r),
 		func(ctx context.Context, p channel.SendParams, machine string, card proto.ToneCardRef, into func(map[string]any) bool) error {
 			return e.s.channelSendFrom(ctx, e.id, p, machine, r.SessionID, card, nil, into)
@@ -90,21 +89,17 @@ func (e extensionSink) answer(ctx context.Context, r *channel.Run, answer, note 
 }
 func (e extensionSink) message(ctx context.Context, r *channel.Run) channelpace.Progress {
 	v, _ := e.s.pluginChannel(ctx, e.id)
-	e.s.chans.mu.Lock()
-	run := *r
-	run.Ext = cloneExt(r.Ext)
-	e.s.chans.mu.Unlock()
-	return channelpace.NewProgress(v, run, e.s.botLang(ctx), channelPorts{e.s}.channelsApp, e.s.logf)
+	return channelpace.NewProgress(v, *r, e.s.botLang(ctx), channelPorts{e.s}.channelsApp, e.s.logf)
 }
 func (e extensionSink) draws(ctx context.Context, r *channel.Run) bool {
 	return e.message(ctx, r).Draws()
 }
-func (e extensionSink) folded(ctx context.Context, o *channel.Run, _ *chanLive) {
+func (e extensionSink) folded(ctx context.Context, o *channel.Run, _ any) {
 	e.message(ctx, o).Fold(ctx)
 }
 func (e extensionSink) progress(ctx context.Context, r *channel.Run, took time.Duration, steps []string, live string) {
 	if id := e.message(ctx, r).Show(ctx, took, steps, live); id != "" {
-		e.s.setRunExt(r, "card", id)
+		e.s.channels().SetExt(r, "card", id)
 	}
 }
 func (e extensionSink) typing(ctx context.Context, on bool) {
@@ -117,67 +112,56 @@ func (e extensionSink) typing(ctx context.Context, on bool) {
 // receiveChannelMessage takes one of the owner's messages: a command, the answer to what was asked, or a message for the
 // conversation the channel talks to.
 // action is the owner's action the hub handed over with it: what it answers, it answers with that.
-func (s *Service) receiveChannelMessage(ctx context.Context, binding threadBindingRef, m channel.Message, action string, delivery *channelDelivery) (*channel.Run, error) {
-	hooks := s.channelReceiveHooks(ctx, &binding, m.ID, delivery)
-	run, _, err := channelpace.Receive(ctx, channelPorts{s}, channelData{s}, bindingToChannelpace(binding), m, action, hooks)
+func (s *Service) receiveChannelMessage(ctx context.Context, binding channelpace.Binding, m channel.Message, action string, delivery *channelbook.Delivery) (*channel.Run, error) {
+	run, _, err := channelpace.Receive(ctx, receivePorts{channelPorts{s}, delivery}, channelData{s}, binding, m, action,
+		s.channelReceiveHooks(ctx, &binding, m.ID, delivery))
 	if errors.Is(err, channelpace.ErrAdmissionChanged) {
-		return nil, errChannelAdmissionChanged
+		return nil, channelpace.ErrAdmissionChanged
 	}
 	return run, err
 }
 
-// channelReceiveHooks builds the delivery-bound callbacks the receive and command stages share. Every closure names
-// the frozen root delivery type and the hub/route/checkpoint effects; channelpace owns only the ordering.
-func (s *Service) channelReceiveHooks(ctx context.Context, binding *threadBindingRef, messageID string, delivery *channelDelivery) channelpace.ReceiveHooks {
+// receivePorts are the ports of one message being received, with its delivery, nil for none.
+type receivePorts struct {
+	channelPorts
+	delivery *channelbook.Delivery
+}
+
+func (p receivePorts) AnswerAsk(ctx context.Context, r channelpace.Binding, m channel.Message, text, action string, reply func(string)) (bool, error) {
+	return p.s.channels().Answer(ctx, p.channelPorts, r, p.delivery, m, text, action, reply)
+}
+
+// channelReceiveHooks builds the delivery-bound callbacks the receive and command stages share; channelpace owns only
+// the ordering. A command that moves the route moves binding too, for what the later callbacks do.
+func (s *Service) channelReceiveHooks(ctx context.Context, binding *channelpace.Binding, messageID string, delivery *channelbook.Delivery) channelpace.ReceiveHooks {
 	reply := func(t string) {
 		if delivery == nil {
-			_ = s.channelTell(ctx, binding.channel, messageID, t, channel.OutNote)
-		} else if delivery.notice == "" {
-			delivery.notice = t
+			_ = s.channelTell(ctx, binding.Channel(), messageID, t, channel.OutNote)
 		} else {
-			delivery.notice += "\n\n" + t
+			delivery.Tell(t)
 		}
 	}
 	commandReply := func(t string) {
-		if s.threadBindingCurrent(*binding) {
+		if s.channels().Current(*binding) {
 			if delivery != nil {
-				delivery.notice = t
+				delivery.TellOnly(t)
 			} else {
-				_ = s.channelTell(ctx, binding.channel, messageID, t, channel.OutNote)
+				_ = s.channelTell(ctx, binding.Channel(), messageID, t, channel.OutNote)
 			}
 		}
 	}
-	applyRoute := func(target channel.Target) (channelpace.Binding, error) {
-		var err error
-		if delivery != nil {
-			err = s.applyChannelRouteCommand(ctx, binding, delivery, target)
-		} else {
-			err = s.routeChannel(ctx, binding, target)
-		}
-		// The route op refreshes the root ref's generation in place; hand the refreshed value back so channelpace's
-		// snapshot matches the pointer HEAD's post-command currency check read.
-		return bindingToChannelpace(*binding), err
+	applyRoute := func(target channel.Target) (_ channelpace.Binding, err error) {
+		*binding, err = s.channels().Route(ctx, *binding, delivery, target)
+		return *binding, err
 	}
-	var singleUseCheckpoint, commandCheckpoint func() error
+	var commandCheckpoint func() error
 	if delivery != nil {
-		// Read the generation at checkpoint time, not when the hooks are built: a threaded "/new <answer>" runs the
-		// route command first and resetThreadPrefs bumps this pointer's generation, and the answer checkpoint must
-		// persist that current value (matching the pre-move live read in channelAnswerAsk).
-		singleUseCheckpoint = func() error {
-			checkpoint := delivery.checkpoint
-			checkpoint.SingleUse = true
-			return s.writeChannelCheckpointLocked(ctx, delivery, binding.generation, checkpoint, nil)
-		}
-		commandCheckpoint = func() error {
-			checkpoint := delivery.checkpoint
-			checkpoint.SingleUse = true
-			return s.checkpointChannelDelivery(ctx, *binding, delivery, checkpoint)
-		}
+		commandCheckpoint = func() error { return s.channels().PinSingleUse(ctx, *binding, delivery) }
 	}
 	forward := func(m channel.Message, v channel.View) (*channel.Run, error) {
 		return s.forwardChannelMessage(ctx, *binding, v, m, delivery)
 	}
-	return channelpace.NewReceiveHooks(delivery != nil, reply, commandReply, applyRoute, singleUseCheckpoint, commandCheckpoint, forward)
+	return channelpace.NewReceiveHooks(delivery != nil, reply, commandReply, applyRoute, commandCheckpoint, forward)
 }
 
 func (s *Service) channelTarget(ctx context.Context, id string) (resolvedTarget, error) {
@@ -191,31 +175,31 @@ func (s *Service) channelTarget(ctx context.Context, id string) (resolvedTarget,
 
 // forwardChannelMessage pins the destination and rendered input before any node
 // write. Recovery uses the same execution identity and the original target.
-func (s *Service) forwardChannelMessage(ctx context.Context, binding threadBindingRef, v channel.View, m channel.Message, delivery *channelDelivery) (*channel.Run, error) {
+func (s *Service) forwardChannelMessage(ctx context.Context, binding channelpace.Binding, v channel.View, m channel.Message, delivery *channelbook.Delivery) (*channel.Run, error) {
 	turn, err := s.prepareChannelTurn(ctx, binding, v, m)
 	if err != nil || turn == nil {
 		return nil, err
 	}
 	if delivery != nil {
-		delivery.loop.Watch(turn.Run.MachineID)
-		checkpoint := delivery.checkpoint
+		delivery.Watch(turn.Run.MachineID)
+		leased := delivery.Leased()
 		if turn.Start != nil {
-			if err := channelpace.AdoptLease(&checkpoint.LeaseIssuedAt, func() error { return s.prepareChannelFirstTurn(ctx, turn.Run.MachineID, turn.Start) }); err != nil {
+			if err := channelpace.AdoptLease(&leased, func() error { return s.prepareChannelFirstTurn(ctx, turn.Run.MachineID, turn.Start) }); err != nil {
 				return nil, err
 			}
 		}
-		checkpoint.Turn = turn
-		if err := s.checkpointChannelDelivery(ctx, binding, delivery, checkpoint); err != nil {
+		raw, err := json.Marshal(turn)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.channels().PinTurn(ctx, binding, delivery, raw, leased); err != nil {
 			return nil, err
 		}
 	}
 	return s.dispatchChannelTurn(ctx, binding, turn, delivery, false)
 }
-func (s *Service) prepareChannelTurn(ctx context.Context, binding threadBindingRef, v channel.View, m channel.Message) (*preparedChannelTurn, error) {
-	turn, err := channelpace.BuildChannelTurn(ctx, channelPorts{s}, bindingToChannelpace(binding), v, m)
-	if errors.Is(err, channelpace.ErrAdmissionChanged) {
-		return nil, errChannelAdmissionChanged
-	}
+func (s *Service) prepareChannelTurn(ctx context.Context, binding channelpace.Binding, v channel.View, m channel.Message) (*preparedChannelTurn, error) {
+	turn, err := channelpace.BuildChannelTurn(ctx, channelPorts{s}, binding, v, m)
 	if err != nil || turn == nil {
 		return nil, err
 	}
@@ -308,7 +292,7 @@ func (s *Service) textChannels(ctx context.Context) []channel.View {
 
 // channelDrives: channel id drives this conversation — its target, or a run of it is on it.
 func (s *Service) channelDrives(ctx context.Context, id, machine, session string) bool {
-	for _, r := range s.channelRuns(id) {
+	for _, r := range s.channels().Runs(id) {
 		if r.Drives(machine, session) {
 			return true
 		}
@@ -327,22 +311,19 @@ func (s *Service) channelInteraction(ix proto.Interaction) {
 }
 
 func (s *Service) askInChannel(ctx context.Context, id string, ix proto.Interaction) {
-	channelpace.AskInChannel(ctx, channelPorts{s}, id, ix)
+	s.channels().Ask(ctx, channelPorts{s}, id, ix)
 }
 
 // channelInteractionEnded handles a card being over (answered anywhere, withdrawn, expired). What was sent as text
 // cannot be taken back: it only stops waiting, and a reply just after is told so (AnswerAsk). inChat means the card was
 // taken back because the user wrote in the conversation, so their next words are no late answer to it.
 func (s *Service) channelInteractionEnded(ix proto.Interaction, how string, inChat bool) {
-	channelpace.InteractionEnded(context.Background(), channelPorts{s}, ix, how, inChat)
+	s.channels().CardEnded(context.Background(), channelPorts{s}, ix, how, inChat)
 }
 
 // channelInteractionBack: a card that went is back as the same question: the chats that asked it take its answer again.
 func (s *Service) channelInteractionBack(ix proto.Interaction) {
-	s.chans.mu.Lock()
-	s.chans.mem.ReopenScreenEnd(ix)
-	s.chans.mu.Unlock()
-	channelpace.InteractionBack(context.Background(), channelPorts{s}, ix)
+	s.channels().CardBack(context.Background(), channelPorts{s}, ix)
 	s.larkModule().AskBack(ix)
 }
 
@@ -437,12 +418,8 @@ func (s *Service) taskOfConversation(ctx context.Context, machine, session strin
 	return ""
 }
 
-// stripContext delegates to the shared channelpace context-block rule; the
-// root name stays because dispatch/lark/task callers and prompt tests use it.
-var stripContext = channelpace.ClipContext
-
-// channelPorts is the root's stateless implementation of the channelpace role ports. Every mutable channel state
-// stays in Service.chans and every lock stays in the root methods these call; a fresh value is built per orchestration.
+// channelPorts is the root's stateless implementation of the channelpace role ports: what they ask of the hub, the
+// computers and the assistant. What the channels wait for is the book's (channels).
 type channelPorts struct{ s *Service }
 
 func (p channelPorts) ChannelsNow(ctx context.Context) ([]channel.View, error) {
@@ -458,12 +435,12 @@ func (p channelPorts) Tell(ctx context.Context, id, replyTo, text, kind string) 
 func (p channelPorts) Send(ctx context.Context, id, ref, text, kind, replyTo string) error {
 	return p.s.channelSend(ctx, id, ref, text, kind, replyTo)
 }
-func (p channelPorts) MarkPushed(ch, m, sid string)        { p.s.markPushed(ch, m, sid) }
-func (p channelPorts) PushedLately(ch, m, sid string) bool { return p.s.pushedLately(ch, m, sid) }
+func (p channelPorts) MarkPushed(ch, m, sid string) { p.s.channels().Pushed(ch, m, sid) }
+func (p channelPorts) PushedLately(ch, m, sid string) bool {
+	return p.s.channels().PushedLately(ch, m, sid)
+}
 func (p channelPorts) RepliedLately(ch, m, sid string) bool {
-	p.s.chans.mu.Lock()
-	defer p.s.chans.mu.Unlock()
-	return p.s.chans.mem.RepliedLately(ch, p.s.canonical(m), sid, p.s.chans.clock())
+	return p.s.channels().RepliedLately(ch, p.s.canonical(m), sid)
 }
 func (p channelPorts) IsMainOn(c context.Context, m, s string) bool { return p.s.isMainOn(c, m, s) }
 func (p channelPorts) TaskOfConversation(ctx context.Context, machine, session string) string {
@@ -492,7 +469,7 @@ func (p channelPorts) Items(ctx context.Context, machine, session string) ([]pro
 	return res.Items, err
 }
 func (p channelPorts) WatchedMirror(ctx context.Context, items []proto.Item, machine, session string) bool {
-	return channel.WatchedMirror(ctx, channelpace.NewTranscript(p.s.call, machine, session), items, p.s.channelRuns(""), machine, session)
+	return channel.WatchedMirror(ctx, channelpace.NewTranscript(p.s.call, machine, session), items, p.s.channels().Runs(""), machine, session)
 }
 func (p channelPorts) BotLang(ctx context.Context) i18n.Lang { return p.s.botLang(ctx) }
 func (p channelPorts) IxSensitive(ctx context.Context, ix proto.Interaction) bool {
@@ -506,14 +483,7 @@ func (p channelPorts) AskInChannel(ctx context.Context, id string, ix proto.Inte
 }
 func (p channelPorts) Logf(format string, args ...any) { p.s.logf(format, args...) }
 func (p channelPorts) PrefTarget(ctx context.Context, id string) (channel.Target, bool) {
-	c := &p.s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	p.s.loadChannelsLocked(ctx)
-	if pref := p.s.channelPrefLocked(id); pref != nil && pref.Target != nil {
-		return *pref.Target, true
-	}
-	return channel.Target{}, false
+	return p.s.channels().MessageTarget(ctx, id)
 }
 func (p channelPorts) NewTarget(ctx context.Context, id string, m channel.Message) (channelpace.Target, error) {
 	rt, err := p.s.newChannelTarget(ctx, id, m)
@@ -549,38 +519,12 @@ func (p channelPorts) ThreadSessionGet(ctx context.Context, machine, session str
 	return res.Session, res.OK, err
 }
 func (p channelPorts) ThreadBinding(b channelpace.Binding) (string, string, bool) {
-	t := p.s.lookupThreadBinding(bindingFromChannelpace(b))
-	if t == nil {
-		return "", "", false
-	}
-	return string(t.MachineID), string(t.SessionID), true
+	return p.s.channels().ThreadConversation(b)
 }
-func (p channelPorts) Waiting(id string) channel.Waiting { return p.s.channelWaiting(id) }
+func (p channelPorts) Waiting(id string) channel.Waiting { return p.s.channels().Waiting(id) }
+func (p channelPorts) Runs(id string) []channel.Run      { return p.s.channels().Runs(id) }
 
-// --- AskBook ---
-func (p channelPorts) Lock()                             { p.s.chans.mu.Lock() }
-func (p channelPorts) Unlock()                           { p.s.chans.mu.Unlock() }
-func (p channelPorts) LoadState(ctx context.Context)     { p.s.loadChannelStateLocked(ctx) }
-func (p channelPorts) StateLoaded() bool                 { return p.s.chans.stLoaded }
-func (p channelPorts) Runs(id string) []channel.Run      { return p.s.channelRuns(id) }
-func (p channelPorts) GenerationLocked(id string) uint64 { return p.s.chans.bindings.Generation(id) }
-func (p channelPorts) EndedForLocked(ix proto.Interaction) bool {
-	return p.s.interactionEndedForLocked(ix)
-}
-func (p channelPorts) Asks() []*channel.Ask     { return p.s.chans.st.Asks }
-func (p channelPorts) SetAsks(a []*channel.Ask) { p.s.chans.st.Asks = a }
-func (p channelPorts) NoteEndedLocked(a *channel.Ask) {
-	p.s.chans.mem.NoteEnded(a, p.s.chans.clock())
-}
-func (p channelPorts) SaveStateLocked(ctx context.Context) error { return p.s.saveChannelStateLocked() }
-func (p channelPorts) BindingCurrent(b channelpace.Binding) bool {
-	return p.s.chans.bindingCurrent(bindingFromChannelpace(b))
-}
-func (p channelPorts) EndedAsks(id string) []*channel.Ask {
-	return p.s.chans.mem.EndedAsks(id, p.s.chans.clock())
-}
-func (p channelPorts) ForgetEnded(id string, a *channel.Ask) { p.s.chans.mem.ForgetEnded(id, a) }
-func (p channelPorts) Now() time.Time                        { return p.s.chans.clock() }
+// --- AskPort ---
 func (p channelPorts) PutAwayIDs() map[string]bool {
 	return p.s.fleet.cards.Screens().PutAwayIDs()
 }
@@ -615,32 +559,25 @@ func (p channelPorts) PendingCards(ctx context.Context) ([]proto.Interaction, er
 
 // ChannelPress is channels.press: the owner pressed a button of a question in a plugin's channel.
 func (s *Service) ChannelPress(ctx context.Context, decode func(any) error) (any, error) {
-	return channelpace.PressCall(ctx, channelPorts{s}, decode)
+	var in assistantwire.ChannelPress
+	if err := decode(&in); err != nil {
+		return nil, err
+	}
+	return s.channels().Press(ctx, channelPorts{s}, in), nil
 }
 
 // --- CommandPort ---
 func (p channelPorts) ThreadBindingCurrent(b channelpace.Binding) bool {
-	return p.s.threadBindingCurrent(bindingFromChannelpace(b))
+	return p.s.channels().Current(b)
 }
 func (p channelPorts) InterruptSession(ctx context.Context, machine, session string) error {
 	return p.s.call(ctx, machine, "session.interrupt", map[string]any{"session_id": session}, nil)
 }
-func (p channelPorts) StopMatchingRun(_ context.Context, b channelpace.Binding, id, session string) error {
-	c := &p.s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !c.bindingCurrent(bindingFromChannelpace(b)) {
-		return channelpace.ErrAdmissionChanged
-	}
-	c.st.Runs = channelpace.RemoveMatchingRuns(c.st.Runs, id, session)
-	_ = p.s.saveChannelStateLocked()
-	return nil
+func (p channelPorts) StopMatchingRun(_ context.Context, b channelpace.Binding, _, session string) error {
+	return p.s.channels().StopRuns(b, session)
 }
-func (p channelPorts) StartRun(b channelpace.Binding, r *channel.Run) {
-	ref := bindingFromChannelpace(b)
-	p.s.startChannelRunForBinding(r, &ref)
-}
-func (p channelPorts) ChannelsChanged() { p.s.channelsChanged() }
+func (p channelPorts) StartRun(b channelpace.Binding, r *channel.Run) { p.s.channels().Start(r, &b) }
+func (p channelPorts) ChannelsChanged()                               { p.s.channelsChanged() }
 func (p channelPorts) Typing(ctx context.Context, id string, on bool) {
 	extensionSink{s: p.s, id: id}.typing(ctx, on)
 }
@@ -738,10 +675,4 @@ func targetToChannelpace(t resolvedTarget) channelpace.Target {
 }
 func resolvedTargetFromChannelpace(t channelpace.Target) resolvedTarget {
 	return resolvedTarget{machine: t.Machine(), machineName: t.MachineName(), session: t.Session(), label: t.Label(), main: t.Main(), isNew: t.IsNew()}
-}
-func bindingToChannelpace(b threadBindingRef) channelpace.Binding {
-	return channelpace.NewBinding(b.channel, string(b.topic), b.channelGeneration, b.generation, b.idleTTL)
-}
-func bindingFromChannelpace(b channelpace.Binding) threadBindingRef {
-	return threadBindingRef{channel: b.Channel(), topic: channelTopicID(b.Topic()), channelGeneration: b.ChannelGeneration(), generation: b.Generation(), idleTTL: b.IdleTTL()}
 }

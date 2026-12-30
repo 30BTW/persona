@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -312,7 +313,7 @@ func TestTodoRepositoryLegacyImportNeverAsksAProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.PutSetting(t.Context(), reportStagesKey, map[string]todoStage{todo.ID: {Stage: "review", PR: "https://code.acme.test/team/app/pull/30",
+	if err := database.PutSetting(t.Context(), stages.Key, map[string]stages.TodoStage{todo.ID: {Stage: "review", PR: "https://code.acme.test/team/app/pull/30",
 		PRs: []string{"https://github.com/example/web/pull/7"}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +408,7 @@ func TestTodoRepositoryCatalogHostWithoutItsProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.PutSetting(t.Context(), reportStagesKey, map[string]todoStage{todo.ID: {Stage: "review", PR: "https://code.acme.test/team/app/pull/5"}}); err != nil {
+	if err := database.PutSetting(t.Context(), stages.Key, map[string]stages.TodoStage{todo.ID: {Stage: "review", PR: "https://code.acme.test/team/app/pull/5"}}); err != nil {
 		t.Fatal(err)
 	}
 	s, f, _ = acmeService(t, database)
@@ -436,7 +437,7 @@ func TestTodoRepositoryLinksWaitForTheProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := database.PutSetting(t.Context(), reportStagesKey, map[string]todoStage{todo.ID: {Stage: "review", PR: "https://code.acme.test/team/app/pull/30",
+	if err := database.PutSetting(t.Context(), stages.Key, map[string]stages.TodoStage{todo.ID: {Stage: "review", PR: "https://code.acme.test/team/app/pull/30",
 		PRs: []string{"https://github.com/example/web/pull/7"}}}); err != nil {
 		t.Fatal(err)
 	}

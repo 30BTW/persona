@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistant/todo/journey"
 	"github.com/nwverse/persona/server/internal/assistant/todo/mergetrain"
@@ -89,59 +89,6 @@ func (s *Service) withReviewsNow(t Todo) Todo {
 	return t
 }
 
-type mergeTrainTiming struct {
-	QueuedAt time.Time `json:"queued_at"`
-	LeftAt   time.Time `json:"left_at,omitzero"`
-}
-
-// noteMergeTrainObservation keeps first-observed and terminal times for the legacy read endpoint.
-func (st *todoStage) noteMergeTrainObservation(status TodoPRStatus, previous *TodoPRStatus, now time.Time) {
-	_, _, prURL, ok := mergetrain.ParsePRURL(status.URL)
-	if !ok {
-		return
-	}
-	timing := st.MergeTrain[prURL]
-	switch status.State {
-	case "open":
-		if !timing.QueuedAt.IsZero() && timing.LeftAt.IsZero() {
-			return
-		}
-		timing = mergeTrainTiming{QueuedAt: now}
-		if previous != nil && previous.State == "open" && !previous.CheckedAt.IsZero() {
-			timing.QueuedAt = previous.CheckedAt
-		}
-	case "merged", "closed":
-		if timing.QueuedAt.IsZero() && previous != nil && previous.State == "open" {
-			timing.QueuedAt = previous.CheckedAt
-		}
-		if timing.QueuedAt.IsZero() || !timing.LeftAt.IsZero() {
-			return
-		}
-		timing.LeftAt = now
-	default:
-		return
-	}
-	st.MergeTrain = maps.Clone(st.MergeTrain)
-	if st.MergeTrain == nil {
-		st.MergeTrain = make(map[string]mergeTrainTiming)
-	}
-	st.MergeTrain[prURL] = timing
-}
-
-func (st *todoStage) pruneMergeTrain() {
-	if len(st.MergeTrain) == 0 {
-		return
-	}
-	kept := make(map[string]bool, len(st.PRs)+1)
-	for _, ref := range append([]string{st.PR}, st.PRs...) {
-		if _, _, url, ok := mergetrain.ParsePRURL(ref); ok {
-			kept[url] = true
-		}
-	}
-	st.MergeTrain = maps.Clone(st.MergeTrain)
-	maps.DeleteFunc(st.MergeTrain, func(url string, _ mergeTrainTiming) bool { return !kept[url] })
-}
-
 type mergeTrainTodo struct{ t Todo }
 
 func (m mergeTrainTodo) ID() string { return m.t.ID }
@@ -191,7 +138,7 @@ func (h taskWorkspaceHost) PRExclusions(ctx context.Context, ids []string) (map[
 
 func mergeTrainTaskEntries(todo Todo, excluded map[string]bool) []mergetrain.Entry {
 	var entries []mergetrain.Entry
-	add := func(status TodoPRStatus) {
+	add := func(status stages.TodoPRStatus) {
 		if status.State != "open" || excluded[normalizePRKey(status.URL)] {
 			return
 		}

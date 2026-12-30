@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -37,10 +38,7 @@ func TestAskGoesToTheLeaderFirst(t *testing.T) {
 	if !e.lastShown("ix1").Delegating {
 		t.Fatal("the card is not shown as delegating")
 	}
-	e.s.chans.mu.Lock()
-	carded := e.s.chans.mem.Announced("ix1")
-	e.s.chans.mu.Unlock()
-	if carded {
+	if announcedSince(e.s, e.lastShown("ix1")) {
 		t.Fatal("the Feishu bot and the channels were given the card")
 	}
 	if got := e.f.noticesTo("conv1"); len(got) != 0 {
@@ -206,7 +204,7 @@ func TestAsksOfOneTaskRingAsOne(t *testing.T) {
 
 // statementWork is a closeout that only states its wait on the user: no question mark, only the canned options (#34975).
 func statementWork() *proto.WorkState {
-	return closeoutWork(proto.Closeout{Status: proto.CloseoutBlocked, Unblock: unblockUser, Waiting: "等你选一种方式提供数据：扫码登录或只读查询"}, nil, "zh-Hans")
+	return closeoutWork(proto.Closeout{Status: proto.CloseoutBlocked, Unblock: stages.UnblockUser, Waiting: "等你选一种方式提供数据：扫码登录或只读查询"}, nil, "zh-Hans")
 }
 
 // managerWorkCard is the manager's card for w on session's turn, as actOn opens it.

@@ -94,7 +94,7 @@ func seqOf(p map[string]any) int64 {
 func TestProgressCardIsACardEntity(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, k := streamHub(t)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "我先看一下")
 	if got := k.ops(); strings.Join(got, ",") != "create" {
 		t.Fatalf("calls %v, want the entity made", got)
@@ -122,7 +122,7 @@ func TestProgressCardIsACardEntity(t *testing.T) {
 func TestProgressStreamsTheText(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, k := streamHub(t)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	sink := feishuSink{s}
 	ctx := context.Background()
 	steps := []string{"运行 `ls`"}
@@ -167,7 +167,7 @@ func TestProgressStreamsTheText(t *testing.T) {
 func TestProgressTurnsAClosedStreamOnAgain(t *testing.T) {
 	needsLarkLayer(t)
 	s, _, k := streamHub(t)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	ctx := context.Background()
 	feishuSink{s}.progress(ctx, r, time.Second, []string{"运行 `ls`"}, "我先")
 	k.fail = func(op string, n int) error {
@@ -190,7 +190,7 @@ func TestProgressTurnsAClosedStreamOnAgain(t *testing.T) {
 func TestProgressFallsBackToTheMessage(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, k := streamHub(t)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	ctx := context.Background()
 	feishuSink{s}.progress(ctx, r, time.Second, []string{"运行 `ls`"}, "我先")
 	k.fail = func(op string, _ int) error {
@@ -226,7 +226,7 @@ func TestProgressWithoutCardKit(t *testing.T) {
 		}
 		return nil
 	}
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "我先")
 	if len(*posts) != 1 || r.Ext["card"] == "" || r.Ext["card_id"] != "" {
 		t.Fatalf("posts %v, ext %v", *posts, r.Ext)
@@ -235,8 +235,7 @@ func TestProgressWithoutCardKit(t *testing.T) {
 		t.Fatalf("sent %s, want the card itself", sent)
 	}
 	// A second run does not try CardKit again for a while.
-	r2, _ := cotRun(s)
-	r2.ID = "fb_m2"
+	r2 := cotRun(s, func(r *channel.Run) { r.ID = "fb_m2" })
 	feishuSink{s}.progress(context.Background(), r2, time.Second, nil, "")
 	if n := len(k.ops()); n != 1 {
 		t.Fatalf("calls %v, want no second try so soon", k.ops())
@@ -247,9 +246,9 @@ func TestProgressWithoutCardKit(t *testing.T) {
 func TestAnswerEndsTheStream(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, k := streamHub(t)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "我先")
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	if got := strings.Join(k.ops(), ","); got != "create,settings" {
 		t.Fatalf("calls %s, want the streaming ended", got)
 	}
@@ -291,9 +290,9 @@ func TestProgressNoticesAWithdrawnEntity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, posts, k := streamHub(t)
 			now := time.Unix(1_800_000_000, 0)
-			s.chans.now = func() time.Time { return now }
+			driveChannels(s, func() time.Time { return now })
 			reads := answerMessages(s, tc.read)
-			r, _ := cotRun(s)
+			r := cotRun(s)
 			sink, ctx, steps := feishuSink{s}, context.Background(), []string{"运行 `ls`"}
 			sink.progress(ctx, r, time.Second, steps, "我先")
 			now = now.Add(5 * time.Second)
@@ -322,11 +321,11 @@ func TestProgressKeepsTheEntityWhenTheReadFails(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, k := streamHub(t)
 	now := time.Unix(1_800_000_000, 0)
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
 	reads := answerMessages(s, func() (any, error) {
 		return nil, errors.New("feishu read message: 99991400 request trigger frequency limit")
 	})
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	sink, ctx, steps := feishuSink{s}, context.Background(), []string{"运行 `ls`"}
 	sink.progress(ctx, r, time.Second, steps, "我先")
 	now = now.Add(kitCheckEvery)
@@ -347,8 +346,8 @@ func TestProgressAsAMessageForgetsAnOldEntity(t *testing.T) {
 		}
 		return nil
 	}
-	r, _ := cotRun(s)
-	s.setRunExt(r, "card_id", "ck_old")
+	r := cotRun(s)
+	s.channels().SetExt(r, "card_id", "ck_old")
 	sink, ctx := feishuSink{s}, context.Background()
 	sink.progress(ctx, r, time.Second, []string{"运行 `ls`"}, "我先")
 	if len(*posts) != 1 || r.Ext["card"] == "" || r.Ext["card_id"] != "" {

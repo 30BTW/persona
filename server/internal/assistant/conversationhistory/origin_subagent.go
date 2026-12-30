@@ -95,13 +95,20 @@ func MergeMissingSessions(base, extra []proto.Session) []proto.Session {
 	return out
 }
 
-// Origins inferred from the opening message or the hub's records.
+// The origins (proto.Session.Origin). GuessOrigin infers the first five from the opening message or the hub's records;
+// only the start notes the others.
 const (
 	OriginUser      = "user"
 	OriginInbox     = "inbox"
 	OriginTask      = "task"
 	OriginSpawned   = "spawned"
 	OriginLarkAgent = "lark_agent"
+	OriginChannel   = "channel"
+	OriginExtension = "extension"
+	// OriginWeeklyReview is a weekly review meeting's call conversation (#19127); origin_ref is the review's id.
+	OriginWeeklyReview = "weekly_review"
+	// OriginSubagent marks an internal runtime trajectory that is hidden from conversation lists.
+	OriginSubagent = "subagent"
 	// OriginAside is a side chat opened beside another assistant conversation (internal/assistant/aside,
 	// docs/assistant/assistant.md "Side chats"), noted as it opens and never guessed; origin_ref is that conversation's
 	// public id.

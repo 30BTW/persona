@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -109,7 +110,7 @@ func (s *Service) recoverTaskStarts(ctx context.Context, before time.Time) error
 			}
 			if todo, ok := s.todoNow(pt.TodoID); ok {
 				s.taskStartFailed(ctx, todo, pt.Machine, pt.Start, reason)
-				s.taskReport(todo, reportFailed, pt.Machine, [2]string{}, reason, nil)
+				s.taskReport(todo, reports.Failed, pt.Machine, [2]string{}, reason, nil)
 			}
 		}
 	}

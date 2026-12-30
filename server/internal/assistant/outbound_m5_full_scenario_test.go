@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -1027,7 +1028,7 @@ func TestMessageSendM5SecurityRedLinesNeverAutoSendOrLearnRules(t *testing.T) {
 func TestMessageSendM5PolicyAndVisibilityGuardsIntact(t *testing.T) {
 	t.Run("OriginInbox refuses message_send for DM, feedId, and replies", func(t *testing.T) {
 		h, _, _, _ := outboundTestHub(t)
-		h.Service.originSet(context.Background(), "server", "inbox_s1", OriginInbox, "lark:f1:100", "")
+		h.Service.originSet(context.Background(), "server", "inbox_s1", conversationhistory.OriginInbox, "lark:f1:100", "")
 
 		for _, raw := range []string{
 			`{"channel":"lark","target":"ou_example_alice","text":"Hi","idempotency_key":"oi-1"}`,

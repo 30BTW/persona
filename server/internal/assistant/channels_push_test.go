@@ -83,7 +83,7 @@ func TestExtensionPushSkipsItsTurnEndMirror(t *testing.T) {
 						t.Fatalf("unexpected notification: %v", p)
 					}
 				}
-				if s.pushedLately(channel.Feishu, "server", "s1") {
+				if s.channels().PushedLately(channel.Feishu, "server", "s1") {
 					t.Fatal("an extension push marked the unconfigured Lark bot")
 				}
 			})
@@ -116,7 +116,7 @@ func TestExtensionPushMarksOnlyAfterAllPiecesSucceed(t *testing.T) {
 			if attempts < 2 {
 				t.Fatalf("the notification was not split into several pieces: %d sends", attempts)
 			}
-			if got := s.pushedLately("examplechat", "server", "s1"); got != (failAt == 0) {
+			if got := s.channels().PushedLately("examplechat", "server", "s1"); got != (failAt == 0) {
 				t.Fatalf("mark=%v after failure at piece %d; all pieces must succeed", got, failAt)
 			}
 		})
@@ -143,8 +143,8 @@ func TestFailedExtensionPushKeepsItsMirrorAfterOtherChannelsSucceed(t *testing.T
 			})
 			s.feishuPush("server", "s1", "Status", "The notification")
 			s.channelPush("server", "s1", "Status", "The notification")
-			if !s.pushedLately(channel.Feishu, "server", "s1") || !s.pushedLately("examplechat", "server", "s1") ||
-				s.pushedLately("otherchat", "server", "s1") {
+			if !s.channels().PushedLately(channel.Feishu, "server", "s1") || !s.channels().PushedLately("examplechat", "server", "s1") ||
+				s.channels().PushedLately("otherchat", "server", "s1") {
 				t.Fatal("delivery marks must reflect each channel's own result")
 			}
 			s.extensionMirror(context.Background(), "server", "s1")
@@ -193,9 +193,7 @@ func TestExtensionPushDoesNotSuppressFeishuMirrorOrRetry(t *testing.T) {
 func TestExtensionSyncStillRunsWithPushesDisabled(t *testing.T) {
 	s, f := channelPushService(t, true)
 	s.channelPush("server", "s1", "Status", "The notification")
-	s.chans.mu.Lock()
-	s.channelPrefLocked("examplechat").Features[channel.FeaturePushes] = false
-	s.chans.mu.Unlock()
+	setChannelFeatures(t, s, "examplechat", map[string]bool{channel.FeaturePushes: false})
 	s.extensionMirror(context.Background(), "server", "s1")
 	got := f.appParams(AppChannels, ChannelsSend)
 	if len(got) != 3 || got[2]["channel"] != "examplechat" || !strings.Contains(got[2]["text"].(string), "The full answer") {
@@ -234,14 +232,14 @@ func TestExtensionPushMarksOnlyAfterSuccessfulSend(t *testing.T) {
 				close(release)
 				t.Fatal("the notification was not sent")
 			}
-			markedInFlight := s.pushedLately("examplechat", "server", "s1")
+			markedInFlight := s.channels().PushedLately("examplechat", "server", "s1")
 			close(release)
 			select {
 			case <-done:
 			case <-time.After(5 * time.Second):
 				t.Fatal("the notification send did not finish")
 			}
-			if markedInFlight || s.pushedLately("examplechat", "server", "s1") == fail {
+			if markedInFlight || s.channels().PushedLately("examplechat", "server", "s1") == fail {
 				t.Fatalf("only a completed successful send may mark the channel; in-flight=%v, failure=%v", markedInFlight, fail)
 			}
 		})

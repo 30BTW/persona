@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -150,10 +151,10 @@ func (h *originRelayHub) DeviceCall(ctx context.Context, call assistant.DeviceCa
 			h.store.seedSetting("assistant.origins", map[string]any{"chat": h.saved})
 		}
 		h.setFail("chat", h.refusal)
-		if in.Known && !h.sessions[0].Assistant && in.Origin != assistant.OriginInbox {
+		if in.Known && !h.sessions[0].Assistant && in.Origin != conversationhistory.OriginInbox {
 			h.t.Errorf("unexpected attestation before backfill: %q", in.Origin)
 		}
-		if in.Known && (in.Origin == assistant.OriginInbox || h.sessions[0].Assistant && in.Origin == "") {
+		if in.Known && (in.Origin == conversationhistory.OriginInbox || h.sessions[0].Assistant && in.Origin == "") {
 			h.setFail("chat", nil)
 		}
 	}
@@ -745,7 +746,7 @@ func TestRelayAnswerRequiresPositiveLookup(t *testing.T) {
 				h := &answerLookupHub{setupTestHub: newSetupTestHub(newFakeClock(time.Now())), fault: fault}
 				row := proto.Session{SessionID: "side", MachineID: "server", Status: proto.StatusIdle, LogicalPlaceholder: fault == "placeholder"}
 				if fault == "origin" {
-					row.Origin = assistant.OriginInbox
+					row.Origin = conversationhistory.OriginInbox
 				}
 				if fault == "background" {
 					st.seedSetting("assistant", map[string]any{"machine_id": "server", "background_supervisor": "side"})

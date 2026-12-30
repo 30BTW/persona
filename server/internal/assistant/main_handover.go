@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -48,8 +49,8 @@ type alwaysCopyStore interface {
 
 // isInboxSession reports whether session is Inbox-origin; fail closed when the origin book cannot be loaded.
 func (s *Service) isInboxSession(ctx context.Context, session string) bool {
-	o, known := s.originOf(ctx, session)
-	return !known || o != nil && o.Origin == OriginInbox
+	o, known := s.origins().Of(ctx, session)
+	return !known || o.Is(conversationhistory.OriginInbox)
 }
 
 func (s *Service) mainAlwaysCopyAllowed(ctx context.Context, from, to string) bool {

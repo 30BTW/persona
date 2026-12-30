@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -117,7 +118,7 @@ func (s *Service) overviewTodos(ctx context.Context, l i18n.Lang, web string, ad
 		}
 		md := "**" + botcard.EscapeMarkdown(clip(oneLine(t.Title), 40)) + "**"
 		if t.StageKind != "general" { // general work has no strip, as on the other cards and in the apps (#11590)
-			md += "\n" + stageBar(l, t.displayStage(currentDelivery(t)), false) // open work: never done
+			md += "\n" + taskview.StageBar(l, t.displayStage(currentDelivery(t)), false) // open work: never done
 		}
 		add(md, bs)
 	}

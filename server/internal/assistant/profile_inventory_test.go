@@ -6,7 +6,9 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
 	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -140,17 +142,17 @@ func TestSeedStartupBookSessionViews(t *testing.T) {
 	ctx, ft := t.Context(), newFleetTest(t)
 	if err := ft.st.PutSettings(ctx, map[string]any{
 		titlebook.Key: map[string]any{"chat": map[string]any{"machine_id": "mac", "title": "Saved title"}},
-		originsKey:    map[string]*convOrigin{"chat": {MachineID: "mac", Origin: OriginTask, Ref: "task-1"}},
+		origins.Key:   map[string]any{"chat": map[string]any{"machine_id": "mac", "origin": conversationhistory.OriginTask, "ref": "task-1"}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	m, _ := ft.s.fleetMachine("mac")
 	ft.d.setSessions("mac", []proto.Session{{SessionID: "chat", Cwd: m.AssistantCwd(), Title: "Node title"}})
 	rows := ft.s.viewConversations(withRequestDevices(ctx, Device{ID: "mac"}), Settings{MachineID: "mac"}, false, "")
-	if got := ft.s.fleet.rep.sessions["chat"]; got.Title != "Saved title" || got.Origin != OriginTask || got.OriginRef != "task-1" {
+	if got := ft.s.fleet.rep.sessions["chat"]; got.Title != "Saved title" || got.Origin != conversationhistory.OriginTask || got.OriginRef != "task-1" {
 		t.Fatalf("startup Fleet cache: %+v", got)
 	}
-	if len(rows) != 1 || rows[0].Title != "Saved title" || rows[0].Origin != OriginTask || rows[0].OriginRef != "task-1" {
+	if len(rows) != 1 || rows[0].Title != "Saved title" || rows[0].Origin != conversationhistory.OriginTask || rows[0].OriginRef != "task-1" {
 		t.Fatalf("startup Assistant conversations: %+v", rows)
 	}
 }
@@ -159,19 +161,19 @@ func TestSeedRetriesUnreadBook(t *testing.T) {
 	ctx, st := t.Context(), newSettingsFaultStore()
 	if err := st.PutSettings(ctx, map[string]any{
 		titlebook.Key: map[string]any{"chat": map[string]any{"machine_id": "mac", "title": "Saved title"}},
-		originsKey:    map[string]*convOrigin{"chat": {MachineID: "mac", Origin: OriginUser}},
+		origins.Key:   map[string]any{"chat": map[string]any{"machine_id": "mac", "origin": conversationhistory.OriginUser}},
 	}); err != nil {
 		t.Fatal(err)
 	}
 	s := newFleetTestOn(t, st).s
-	st.setFailRead(originsKey)
+	st.setFailRead(origins.Key)
 	s.seedFleetSessionViews(ctx)
 	if s.fleet.rep.seedComplete || s.fleet.rep.sessions["chat"].Title != "Saved title" {
 		t.Fatal("the first seed did not keep the readable book as provisional")
 	}
 	st.setFailRead("")
 	s.seedFleetSessionViews(ctx)
-	if !s.fleet.rep.seedComplete || s.fleet.rep.sessions["chat"].Origin != OriginUser {
+	if !s.fleet.rep.seedComplete || s.fleet.rep.sessions["chat"].Origin != conversationhistory.OriginUser {
 		t.Fatal("the next seed did not recover the origin")
 	}
 }

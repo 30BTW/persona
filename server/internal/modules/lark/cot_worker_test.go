@@ -799,3 +799,65 @@ func TestFeishuCotWorkerAbortPersistsCotDoneWhenOwned(t *testing.T) {
 		t.Fatalf("owned run did not persist cot_done=1: ext=%v", r.Ext)
 	}
 }
+
+// gatedHost holds a worker back as its look begins, before it reads anything of its run.
+type gatedHost struct {
+	Host
+	entered, release chan struct{}
+	once             sync.Once
+}
+
+func (h *gatedHost) SendAs(ctx context.Context, kind, machine, session string) context.Context {
+	if kind == "progress" {
+		h.once.Do(func() { close(h.entered); <-h.release })
+	}
+	return h.Host.SendAs(ctx, kind, machine, session)
+}
+
+// A run taken up after a restart has an open agent message, and its answer leaves it held for its next turn. The answer
+// does not wait for the worker, which still ends that message, and only that one, whatever the run keeps by then.
+func TestFeishuCotWorkerEndsItsOwnMessageAfterTheRunWentOn(t *testing.T) {
+	for _, next := range []string{"", "cot_next"} {
+		t.Run("next="+next, func(t *testing.T) {
+			s, _, _ := cotHub(t, false)
+			h := &gatedHost{Host: s, entered: make(chan struct{}), release: make(chan struct{})}
+			s.layer = New(h, given(s))
+			r, _ := topicCotRun(s)
+			withCot(s, r)
+			s.finishChannelRun(r, &channel.Result{Answer: "Synthetic answer", Held: true})
+			<-h.entered
+			if s.runExt(r, "cot") != "" {
+				t.Fatal("the held run kept its turn's agent message")
+			}
+			if next != "" {
+				s.setRunExt(r, "cot", next)
+				s.setRunExt(r, "cot_msg", "om_next")
+			}
+			close(h.release)
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			if err := s.layer.Wait(ctx); err != nil {
+				t.Fatalf("the worker did not end: %v", err)
+			}
+			f := s.hub.(*fakeHub)
+			if n := len(f.appParams(AppFeishu, FeishuCotCreate)); n != 0 {
+				t.Errorf("agent messages created = %d, want none", n)
+			}
+			ends := 0
+			for _, a := range f.appParams(AppFeishu, FeishuCotAppend) {
+				if a["cot_id"] != "cot1" || a["message_id"] != "om_cot" {
+					t.Errorf("wrote into %v / %v, not the run's own agent message", a["cot_id"], a["message_id"])
+				}
+				if events, _ := json.Marshal(a["events"]); strings.Contains(string(events), "RUN_FINISHED") {
+					ends++
+				}
+			}
+			if ends != 1 {
+				t.Errorf("the open agent message was ended %d times, want once", ends)
+			}
+			if got := s.runExt(r, "cot"); got != next {
+				t.Errorf("the run's next turn has agent message %q, want %q", got, next)
+			}
+		})
+	}
+}

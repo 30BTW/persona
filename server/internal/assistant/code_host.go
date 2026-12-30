@@ -84,9 +84,9 @@ func (g githubHost) ReviewStatus(ctx context.Context, url string) (repository.Re
 			return repository.ReviewStatus{}, err
 		}
 		out := repository.ReviewStatus{State: st.State, Title: st.Title, Draft: st.Draft, HeadSHA: st.HeadOID,
-			TerminalAt: st.terminalAt, MergeProof: st.mergeProof}
-		if st.mergeProof != nil {
-			out.MergeCommit = string(st.mergeProof.ResultOID)
+			TerminalAt: st.TerminalAt, MergeProof: st.MergeProof}
+		if st.MergeProof != nil {
+			out.MergeCommit = string(st.MergeProof.ResultOID)
 		}
 		return out, nil
 	}

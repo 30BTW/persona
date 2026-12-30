@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/modapi"
 	_ "github.com/nwverse/persona/server/internal/modules/all"
@@ -67,7 +68,7 @@ func TestInboxPolicyPersonalTodoListEndToEndExecution(t *testing.T) {
 	}
 
 	// Execute personal_todo_list via real mcp.call from an origin:inbox handling session.
-	mcpList := callInboxPolicyMCP(t, svc, "s-inbox", assistant.OriginInbox, "personal_todo_list", nil)
+	mcpList := callInboxPolicyMCP(t, svc, "s-inbox", conversationhistory.OriginInbox, "personal_todo_list", nil)
 	if mcpList.IsError {
 		t.Fatalf("mcp.call personal_todo_list from origin:inbox failed: %s", policyResultText(mcpList))
 	}
@@ -104,7 +105,7 @@ func TestInboxPolicyPersonalTodoListEndToEndExecution(t *testing.T) {
 		{"personal_todo_delegate", `{"id":"` + seededID + `"}`},
 	}
 	for _, tc := range mutations {
-		mcpRes := callInboxPolicyMCP(t, svc, "s-inbox", assistant.OriginInbox, tc.name, json.RawMessage(tc.args))
+		mcpRes := callInboxPolicyMCP(t, svc, "s-inbox", conversationhistory.OriginInbox, tc.name, json.RawMessage(tc.args))
 		if !mcpRes.IsError || !strings.Contains(policyResultText(mcpRes), "Use inbox_suggest") {
 			t.Fatalf("mcp.call %s was not refused: isError=%v text=%q", tc.name, mcpRes.IsError, policyResultText(mcpRes))
 		}
@@ -120,7 +121,7 @@ func TestInboxPolicyPersonalTodoListEndToEndExecution(t *testing.T) {
 	}
 
 	// Re-read personal_todo_list and verify zero state changes occurred.
-	after := callInboxPolicyMCP(t, svc, "s-inbox", assistant.OriginInbox, "personal_todo_list", nil)
+	after := callInboxPolicyMCP(t, svc, "s-inbox", conversationhistory.OriginInbox, "personal_todo_list", nil)
 	if after.IsError {
 		t.Fatalf("post-refusal personal_todo_list failed: %s", policyResultText(after))
 	}

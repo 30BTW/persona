@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -59,9 +60,9 @@ func TestKBGetWorkspaceVisitor(t *testing.T) {
 		id, origin, ref string
 		visitor         bool
 	}{
-		{"owner", assistant.OriginTask, "task-1", false},
-		{"scheduled", assistant.OriginTask, "task-2", true},
-		{"child", assistant.OriginSpawned, "scheduled", true},
+		{"owner", conversationhistory.OriginTask, "task-1", false},
+		{"scheduled", conversationhistory.OriginTask, "task-2", true},
+		{"child", conversationhistory.OriginSpawned, "scheduled", true},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			if _, err := s.Start(ctx, assistant.StartParams{Text: "hello", MachineID: "server", NewSessionID: tc.id,
@@ -105,7 +106,7 @@ func TestKBGetWorkspaceVisitor(t *testing.T) {
 		unknownHub.sessions["server"] = []proto.Session{{SessionID: "unverified"}}
 		setupSvc := assistant.New(assistant.Options{Hub: unknownHub, Store: func() assistant.Store { return unknownStore }, Modules: []modapi.Module{}})
 		if _, err := setupSvc.Start(ctx, assistant.StartParams{Text: "hello", MachineID: "server", NewSessionID: "unverified",
-			Origin: assistant.OriginTask, OriginRef: "task-unverified"}); err != nil {
+			Origin: conversationhistory.OriginTask, OriginRef: "task-unverified"}); err != nil {
 			t.Fatal(err)
 		}
 		unknownStore.FailKey("assistant.tasks", errors.New("schedule unavailable"))

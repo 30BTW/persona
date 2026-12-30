@@ -10,16 +10,19 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// AskFlowPort is what the text-ask fan-out needs from the root: the locked ask
-// book, the channel's runs for the approval reply target, the binding
-// generation fence and the terminal-occurrence guard, and the send effect.
-// GenerationLocked and EndedForLocked assume the caller holds the book lock.
+// AskFlowPort is what the text-ask fan-out needs: the locked ask book with its runs, and the channel sends.
 type AskFlowPort interface {
 	AskBook
-	Send(ctx context.Context, id, ref, text, kind, replyTo string) error
+	AskSender
 	Runs(id string) []channel.Run
 	GenerationLocked(id string) uint64
 	EndedForLocked(ix proto.Interaction) bool
+}
+
+// AskSender is the half of asking in a channel outside the book.
+type AskSender interface {
+	AskPort
+	Send(ctx context.Context, id, ref, text, kind, replyTo string) error
 }
 
 // AskInChannel asks one interaction card in id, with its buttons or as text, unless that

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
@@ -57,7 +58,7 @@ func (s *Service) activeExternalWatchWake(machine, session string, now time.Time
 }
 
 // ownerSubscribedExternalWatch reports whether (machine, session) is currently executing an
-// owner-created external watch wake. An OriginTask alone is only historical provenance: the watch
+// owner-created external watch wake. An conversationhistory.OriginTask alone is only historical provenance: the watch
 // must be an active standing rule or the exact completed one-shot occurrence with a live wake.
 func (s *Service) ownerSubscribedExternalWatch(ctx context.Context, machine, session string, now time.Time) bool {
 	if session == "" {
@@ -213,7 +214,7 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 			return s.startConversation(ctx, startParams{
 				Text:      prompts.RenderExternalWatchWake(delivery),
 				Source:    msgSource,
-				Origin:    OriginTask,
+				Origin:    conversationhistory.OriginTask,
 				OriginRef: string(watch.ID),
 				MachineID: machine,
 				Space:     watch.Space,

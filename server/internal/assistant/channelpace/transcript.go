@@ -3,7 +3,6 @@ package channelpace
 import (
 	"context"
 	"strings"
-	"sync"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -50,12 +49,8 @@ func (t Transcript) ReadTurn(ctx context.Context, r *channel.Run) (channel.Readi
 	return rd, err
 }
 
-// MessageIn: r's message is in its conversation now (false when that can't be read). mu guards r.
-func (t Transcript) MessageIn(ctx context.Context, r *channel.Run, mu sync.Locker) bool {
-	mu.Lock()
-	snap := *r
-	snap.MsgIDs = append([]string(nil), r.MsgIDs...)
-	mu.Unlock()
+// MessageIn: snap's message is in its conversation now (false when that can't be read).
+func (t Transcript) MessageIn(ctx context.Context, snap channel.Run) bool {
 	items, _, toSeq, history, err := t.ItemsAfter(ctx, snap.Base)
 	if err != nil {
 		return false

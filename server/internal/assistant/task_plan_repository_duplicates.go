@@ -92,7 +92,7 @@ func (s *Service) findPlanParents(ctx context.Context, machine, self string, tas
 	}
 	var recList []dispatchmatch.RecentTodoRecord
 	if len(recentTodos) > 0 {
-		stages := s.todoStages(ctx)
+		stages := s.stages().All(ctx)
 		for _, todo := range recentTodos {
 			var links []dispatchmatch.RecentAgentLink
 			for _, a := range todo.Agents {

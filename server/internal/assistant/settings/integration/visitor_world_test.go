@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -293,10 +294,10 @@ func newVisitorWorld(t *testing.T) *visitorWorld {
 		must(t, err)
 		return sess.SessionID
 	}
-	start(assistant.StartParams{NewSessionID: "owner-main", Main: true, Origin: assistant.OriginUser})
-	w.lark = start(assistant.StartParams{NewSessionID: "lark-agent", Origin: assistant.OriginLarkAgent, OriginRef: "oc_group"})
-	w.inbox = start(assistant.StartParams{NewSessionID: "inbox-twin", Origin: assistant.OriginInbox, OriginRef: "ibx_1"})
-	w.chat = start(assistant.StartParams{NewSessionID: "owner-lark-chat", Origin: assistant.OriginChannel, OriginRef: "larkx"})
+	start(assistant.StartParams{NewSessionID: "owner-main", Main: true, Origin: conversationhistory.OriginUser})
+	w.lark = start(assistant.StartParams{NewSessionID: "lark-agent", Origin: conversationhistory.OriginLarkAgent, OriginRef: "oc_group"})
+	w.inbox = start(assistant.StartParams{NewSessionID: "inbox-twin", Origin: conversationhistory.OriginInbox, OriginRef: "ibx_1"})
+	w.chat = start(assistant.StartParams{NewSessionID: "owner-lark-chat", Origin: conversationhistory.OriginChannel, OriginRef: "larkx"})
 	w.full, w.readOnly = w.visit("ou_full", true), w.visit("ou_ro", false)
 	if out, refused := w.on("owner", "owner-main", true).Call("notify_user", `{"title":"NOTIF-PRIVATE","body":"for the owner"}`); refused {
 		t.Fatalf("notify_user: %s", out)
@@ -310,7 +311,7 @@ func newVisitorWorld(t *testing.T) *visitorWorld {
 // session (full), or its guest of the read-only tier.
 func (w *visitorWorld) visit(sender string, full bool) string {
 	id, key := "visit-"+sender, sender+"/oc_"+sender
-	p := assistant.StartParams{Text: "How is the project?", MachineID: "server", NewSessionID: id, Origin: assistant.OriginChannel, OriginRef: "larkx"}
+	p := assistant.StartParams{Text: "How is the project?", MachineID: "server", NewSessionID: id, Origin: conversationhistory.OriginChannel, OriginRef: "larkx"}
 	if full {
 		p.Visitor, p.DMVisitor = true, id
 	} else {

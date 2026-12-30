@@ -16,6 +16,8 @@ import (
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -401,7 +403,7 @@ func TestSnapshotPartsTheFleetReads(t *testing.T) {
 
 func TestFleetKeepSnapshotPartialDoesNotSkipSeed(t *testing.T) {
 	ctx, ft := t.Context(), newFleetTest(t)
-	if err := ft.st.PutSetting(ctx, originsKey, map[string]*convOrigin{"conv-1": {MachineID: "mac", Origin: OriginUser}}); err != nil {
+	if err := ft.st.PutSetting(ctx, origins.Key, map[string]any{"conv-1": map[string]any{"machine_id": "mac", "origin": conversationhistory.OriginUser}}); err != nil {
 		t.Fatal(err)
 	}
 	s := ft.s
@@ -410,7 +412,7 @@ func TestFleetKeepSnapshotPartialDoesNotSkipSeed(t *testing.T) {
 		t.Fatal("the initial partial snapshot did not stay provisional")
 	}
 	s.viewConversations(withRequestDevices(ctx, Device{ID: "mac"}), Settings{MachineID: "mac"}, false, "")
-	if got := s.fleet.rep.sessions["conv-1"]; got.Origin != OriginUser || !s.fleet.rep.seedComplete || s.fleet.rep.sessions["provisional"].SessionID == "" {
+	if got := s.fleet.rep.sessions["conv-1"]; got.Origin != conversationhistory.OriginUser || !s.fleet.rep.seedComplete || s.fleet.rep.sessions["provisional"].SessionID == "" {
 		t.Fatalf("seed after partial snapshot kept no provisional view or missed the book: complete=%t view=%+v", s.fleet.rep.seedComplete, got)
 	}
 }

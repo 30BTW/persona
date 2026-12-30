@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/availability"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -187,7 +188,7 @@ func TestSetupCountTrustIsStartsOfAKindAlreadyStarted(t *testing.T) {
 }
 
 func setupReviewed(id string, daysAgo float64, change func(*Todo)) Todo {
-	t := Todo{ID: id, Title: id, Origin: "conv1", Delivery: &TodoDelivery{State: deliveryLive},
+	t := Todo{ID: id, Title: id, Origin: "conv1", Delivery: &stages.TodoDelivery{State: stages.DeliveryLive},
 		Supervision: &Supervision{Supervisor: "conv1", DoneWhen: []string{"tests pass", "deployed"}, State: reviewAccepted,
 			Reviews: []TaskReview{{At: setupAt(daysAgo), Verdict: reviewAccepted, Checks: []ReviewCheck{
 				{Criterion: "tests pass", Met: true, Evidence: "CI run"}, {Criterion: "deployed", Met: true, Evidence: "version page"}}}}}}
@@ -208,7 +209,7 @@ func TestSetupCountRetiredReviewSampleRecommendation(t *testing.T) {
 		setupReviewed("t6", 1, func(t *Todo) { t.Supervision.Reviews[0].Checks = t.Supervision.Reviews[0].Checks[:1] }),
 		setupReviewed("t7", 1, func(t *Todo) { t.Supervision.Reviews[0].UserCheck = true }),
 		setupReviewed("t8", 1, func(t *Todo) { t.Supervision.Reviews[0].By = reviewerJudge }), // the judge closed it already
-		setupReviewed("t9", 1, func(t *Todo) { t.Delivery = &TodoDelivery{State: deliveryPR} }),
+		setupReviewed("t9", 1, func(t *Todo) { t.Delivery = &stages.TodoDelivery{State: stages.DeliveryPR} }),
 		setupReviewed("t10", 1, func(t *Todo) { t.Delivery = nil }),
 		setupReviewed("t11", 1, func(t *Todo) { t.ReopenedAt = &reopened }),
 		setupReviewed("t12", 1, func(t *Todo) { // accepted after a rework: the judge closes only a first round

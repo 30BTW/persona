@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdiscovery/mcpdiscoverytest"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -226,8 +227,8 @@ func TestDirectionGetProjectWorkspaces(t *testing.T) {
 	}
 	g.Put(t, st, settings.DirectionsKey, dirs)
 	g.Put(t, st, "assistant.origins", map[string]any{
-		"visitor": map[string]any{"origin": assistant.OriginTask, "visitor": true, "machine_id": "mac", "at": now},
-		"outward": map[string]any{"origin": assistant.OriginExtension, "machine_id": "mac", "at": now},
+		"visitor": map[string]any{"origin": conversationhistory.OriginTask, "visitor": true, "machine_id": "mac", "at": now},
+		"outward": map[string]any{"origin": conversationhistory.OriginExtension, "machine_id": "mac", "at": now},
 	})
 	other := idleAssistant("other")
 	other.Space = "other"

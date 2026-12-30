@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -1487,7 +1488,7 @@ func TestRoundToolSet(t *testing.T) {
 	t.Cleanup(func() { phoneToolRetry = retry })
 	devices := newFleetDevs()
 	devices.add("server", "server")
-	s, _ := newQuietServiceWithOpts(t, nil, shortSuperviseTimings, Options{Devices: devices})
+	s, _ := newQuietServiceWithOpts(t, &memStore{}, shortSuperviseTimings, Options{Devices: devices})
 	s.noBackground = false
 	names := func(set string) []string {
 		t.Helper()
@@ -1502,11 +1503,13 @@ func TestRoundToolSet(t *testing.T) {
 		return got
 	}
 	failSupervisionIf(t, slices.Contains(names(toolSetSupervise), channelroute.ReplyTool), "a supervision round without a channel request lists channel_reply")
-	s.chans.mu.Lock()
-	s.chans.st.ChannelAnchor = s.chans.st.ChannelAnchor.With("server", "conv1", assistantwire.ChannelAnchor{
+	anchors := channelroute.Anchors(nil).With("server", "conv1", assistantwire.ChannelAnchor{
 		Contribution: "examplechat", ChatID: "chat", ReplyTo: "request", Sequence: 1,
 	})
-	s.chans.mu.Unlock()
+	if err := s.store().PutSetting(t.Context(), channelbook.StateKey, storedChannels{ChannelAnchor: anchors}); err != nil {
+		t.Fatal(err)
+	}
+	s.channelBook.Store(nil)
 	all := names("")
 	var want []string
 	for _, n := range all {

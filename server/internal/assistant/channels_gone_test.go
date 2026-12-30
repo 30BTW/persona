@@ -4,10 +4,13 @@ package assistant
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/channel"
 )
@@ -30,12 +33,7 @@ func TestChannelRunOnAMachineGoneIsAnswered(t *testing.T) {
 	s := newTestService(t, f)
 	r := &channel.Run{ID: "fb_om_m1", Channel: channel.Feishu, MachineID: "box", SessionID: "a1", ReplyTo: "om_m1", Label: "Claude",
 		Started: time.Now(), Ext: map[string]string{"reaction": "r1"}}
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(t.Context())
-	s.chans.st.Runs = append(s.chans.st.Runs, r)
-	s.chans.mu.Unlock()
-
-	s.watchChannelRun(r)
+	s.watchChannelRun(lostRun(t, s, r))
 
 	if len(*posts) != 1 {
 		t.Fatalf("posts %v", *posts)
@@ -46,21 +44,27 @@ func TestChannelRunOnAMachineGoneIsAnswered(t *testing.T) {
 	if unreacted != 1 || len(reacts) != 0 {
 		t.Fatalf("reactions: off %d, on %v", unreacted, reacts)
 	}
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	if runWaits(s, "fb_om_m1") {
 		t.Fatal("the run is still waiting")
 	}
 }
 
 // goneRun is a Feishu run on machine "box", waiting in the channels' state.
-func goneRun(t *testing.T, s *Service) *channel.Run {
+func goneRun(t *testing.T, s *Service) *channelbook.Turn {
 	t.Helper()
 	r := &channel.Run{ID: "fb_om_m1", Channel: channel.Feishu, MachineID: "box", SessionID: "a1", ReplyTo: "om_m1", Label: "Claude",
 		Started: time.Now(), Ext: map[string]string{"reaction": "r1"}}
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(t.Context())
-	s.chans.st.Runs = append(s.chans.st.Runs, r)
-	s.chans.mu.Unlock()
-	return r
+	return lostRun(t, s, r)
+}
+
+// lostRun is r as s finds it in the store: nothing follows it yet.
+func lostRun(t *testing.T, s *Service, r *channel.Run) *channelbook.Turn {
+	t.Helper()
+	if err := s.store().PutSetting(t.Context(), channelbook.StateKey, storedChannels{Runs: []*channel.Run{r}}); err != nil {
+		t.Fatal(err)
+	}
+	s.channelBook.Store(nil)
+	return s.channels().Lost()[0]
 }
 
 // The note of a run whose machine was removed that does not get out the first time is tried again until it does.
@@ -89,7 +93,7 @@ func TestChannelRunOnAMachineGoneTriesAgain(t *testing.T) {
 	if tries != 2 {
 		t.Fatalf("tries %d", tries)
 	}
-	if run, _ := s.channelRunByID(r.ID); run != nil {
+	if runWaits(s, "fb_om_m1") {
 		t.Fatal("the run is still waiting")
 	}
 }
@@ -119,22 +123,17 @@ func TestChannelRunMachineNotConfirmedGone(t *testing.T) {
 			go func() { defer close(watched); s.watchChannelRun(r) }()
 			// The watcher's first decision: gone, it answers the run and never follows it; not gone, it follows it.
 			waitFor(t, "the run followed", func() bool {
-				s.chans.mu.Lock()
-				defer s.chans.mu.Unlock()
-				return s.chans.mem.Followers("box", "a1") > 0
+				return slices.Contains(s.channels().Following(), [2]string{"box", "a1"})
 			})
 			if len(*posts) != 0 {
 				t.Fatalf("answered: %v", *posts)
 			}
-			if run, _ := s.channelRunByID(r.ID); run == nil {
+			if !runWaits(s, "fb_om_m1") {
 				t.Fatal("the run was dropped")
 			}
-			s.chans.mu.Lock()
-			if p := s.chans.live[r.ID]; p != nil {
-				p.finished = true
-				close(p.done)
+			if err := s.channels().StopRuns(channelpace.NewBinding(channel.Feishu, "", 0, 0, 0), "a1"); err != nil {
+				t.Fatal(err)
 			}
-			s.chans.mu.Unlock()
 			recvWithin(t, watched, 5*time.Second, "the watcher did not end with its run")
 		})
 	}

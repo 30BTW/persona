@@ -14,17 +14,12 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func (s *Service) setChannelTestClock(now func() time.Time) {
-	s.chans.mu.Lock()
-	defer s.chans.mu.Unlock()
-	s.chans.now = now
-}
 
 // A thread's first message starts a conversation of its own and later ones continue it; another thread gets another,
 // and a message without a thread still goes to the channel's target, which the threads never move (#11939).
@@ -76,7 +71,7 @@ func TestChannelThreadsGetConversationsOfTheirOwn(t *testing.T) {
 		t.Fatalf("a message without a thread: %d starts, sent to %q, want the main chat", n, lastSendOnceSession(f))
 	}
 	// om_2 folds into om_1's run (the same conversation, still answering); the other conversations have runs of their own.
-	runs := s.channelRuns("examplechat")
+	runs := s.channels().Runs("examplechat")
 	sessions := map[string]bool{}
 	for _, r := range runs {
 		sessions[r.SessionID] = true
@@ -110,22 +105,22 @@ func TestChannelReplyCommandRouteNeedsOriginalAnchor(t *testing.T) {
 func TestChannelReplyUnbindDuringLookup(t *testing.T) {
 	store := &memStore{}
 	anchor := assistantwire.ChannelAnchor{Contribution: "examplechat", ReplyTo: "old", Sequence: 1}
-	state := channelsState{ChannelAnchor: channelroute.Anchors(nil).With("server", "m1", anchor)}
-	if err := store.PutSetting(t.Context(), channelsStateKey, state); err != nil {
+	state := storedChannels{ChannelAnchor: channelroute.Anchors(nil).With("server", "m1", anchor)}
+	if err := store.PutSetting(t.Context(), channelbook.StateKey, state); err != nil {
 		t.Fatal(err)
 	}
 	service, hub, _ := admissionChannelService(t, true, store)
-	service.forgetChannelList()
+	service.channels().ForgetList()
 	hub.answerAppBlocking(AppChannels, ChannelsList, func(json.RawMessage) (any, error) {
 		err := service.ChannelUnbound(t.Context(), ChannelUnbound{Channel: "examplechat"})
 		return channelTransportList{Channels: []channel.View{{ID: "examplechat", Kind: channel.KindIM, Source: channel.SourcePlugin}}}, err
 	})
 	args := fmt.Appendf(nil, `{"text":"Done","anchor":%q}`, channelroute.AnchorID("examplechat", "old"))
-	if _, err := service.toolChannelReply(t.Context(), "server", "m1", args); !errors.Is(err, errChannelAdmissionChanged) {
+	if _, err := service.toolChannelReply(t.Context(), "server", "m1", args); !errors.Is(err, channelpace.ErrAdmissionChanged) {
 		t.Fatalf("stale reply after unbind: %v", err)
 	}
-	var restored channelsState
-	if _, err := store.Setting(t.Context(), channelsStateKey, &restored); err != nil || len(restored.ChannelAnchor) != 0 || len(hub.appParams(AppChannels, ChannelsSend)) != 0 {
+	var restored storedChannels
+	if _, err := store.Setting(t.Context(), channelbook.StateKey, &restored); err != nil || len(restored.ChannelAnchor) != 0 || len(hub.appParams(AppChannels, ChannelsSend)) != 0 {
 		t.Fatalf("old anchor sent or restored after unbind: %+v, %v", restored, err)
 	}
 }
@@ -174,8 +169,8 @@ func TestChannelReplyUsesLatestConversationAnchor(t *testing.T) {
 		receiveDBAdmission(t, service, message)
 		waitAdmissionDrained(t, service)
 		session := boundThread(service, message.Thread)
-		var saved channelsState
-		if _, err := store.Setting(ctx, channelsStateKey, &saved); err != nil {
+		var saved storedChannels
+		if _, err := store.Setting(ctx, channelbook.StateKey, &saved); err != nil {
 			t.Fatal(err)
 		}
 		anchor, found := saved.ChannelAnchor.Lookup("server", session)
@@ -244,7 +239,9 @@ func TestChannelThreadUnreachableKeepsItsConversation(t *testing.T) {
 	s, f, _ := threadsChannelService(t, true)
 	s.seedThreadBinding("examplechat", "chat_a:om_1", "server", "s_topic")
 	f.answerNode(DeviceSessionGet, func(string, json.RawMessage) (any, error) { return nil, errors.New("the computer did not answer") })
-	if err := s.channelForward(context.Background(), "examplechat", channel.Message{ID: "om_2", Text: "hi", Thread: "chat_a:om_1"}); err == nil {
+	binding := s.storedThreadBindingForTest("examplechat", "chat_a:om_1")
+	m := channel.Message{ID: "om_2", Text: "hi", Thread: "chat_a:om_1"}
+	if _, err := s.receiveChannelMessage(context.Background(), binding, m, "", nil); err == nil {
 		t.Fatal("a thread whose conversation could not be looked up was sent on")
 	}
 	if got := boundThread(s, "chat_a:om_1"); f.sent() != 0 || got != "s_topic" {
@@ -319,7 +316,7 @@ func TestChannelThreadBindingExpiresBeforePruning(t *testing.T) {
 	s, _, _ := threadsChannelService(t, true)
 	s.setChannelTestClock(func() time.Time { return now })
 	s.seedThreadBinding("examplechat", "old", "server", "s_old")
-	s.setChannelTestClock(func() time.Time { return now.Add(channelThreadsKeepFor + time.Minute) })
+	s.setChannelTestClock(func() time.Time { return now.Add(channelroute.ThreadsKeepFor + time.Minute) })
 	if boundThread(s, "old") != "" {
 		t.Fatal("a thread quiet for longer than it is kept still has its conversation")
 	}
@@ -348,7 +345,7 @@ func larkxCrossChatService(t *testing.T, threads bool) (*Service, *fakeHub) {
 				Threads: threads, Push: true},
 		}}}, nil
 	})
-	s.forgetChannelList()
+	s.channels().ForgetList()
 	return s, f
 }
 
@@ -375,7 +372,7 @@ func TestLarkxBareDMDifferentChatsRouteIndependently(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runs := s.channelRuns("larkx")
+	runs := s.channels().Runs("larkx")
 	if len(runs) != 2 {
 		t.Fatalf("bare larkx DM messages from different chats were folded: %+v", runs)
 	}
@@ -399,7 +396,7 @@ func TestLarkxBareDMDifferentChatsRouteIndependently(t *testing.T) {
 		}
 	}
 	for _, r := range runs {
-		waitUntil(t, func() bool { _, live := s.channelRunByID(r.ID); return live != nil })
+		waitUntil(t, func() bool { _, ok := s.channels().Turn(r.ID); return ok })
 	}
 
 	// The node echoes the client_msg_id on the user items, and each turn ends with its own answer.
@@ -413,7 +410,7 @@ func TestLarkxBareDMDifferentChatsRouteIndependently(t *testing.T) {
 	)
 	s.channelTurnEnded(t.Context(), "server", "m1")
 	waitUntil(t, func() bool { return len(f.appParams(AppChannels, ChannelsSend)) == 2 })
-	waitUntil(t, func() bool { return len(s.channelRuns("larkx")) == 0 })
+	waitUntil(t, func() bool { return len(s.channels().Runs("larkx")) == 0 })
 
 	replies := f.appParams(AppChannels, ChannelsSend)
 	if len(replies) != 2 {
@@ -456,7 +453,7 @@ func TestLarkxBareDMRealProjectionOrder(t *testing.T) {
 	if err := s.channelForward(t.Context(), "larkx", msgE); err != nil {
 		t.Fatal(err)
 	}
-	if runs := s.channelRuns("larkx"); len(runs) != 2 {
+	if runs := s.channels().Runs("larkx"); len(runs) != 2 {
 		t.Fatalf("real-shape messages were folded: %+v", runs)
 	}
 
@@ -502,7 +499,7 @@ func TestLarkxBareDMSameDestinationFolds(t *testing.T) {
 		if err := s.channelForward(t.Context(), "examplechat", channel.Message{ID: "m2", Text: "second"}); err != nil {
 			t.Fatal(err)
 		}
-		runs := s.channelRuns("examplechat")
+		runs := s.channels().Runs("examplechat")
 		if len(runs) != 1 {
 			t.Fatalf("same destination must fold, got %d runs: %+v", len(runs), runs)
 		}
@@ -531,7 +528,7 @@ func TestLarkxBareDMSameDestinationFolds(t *testing.T) {
 		if err := s.channelForward(t.Context(), "examplechat", msg("t2")); err != nil {
 			t.Fatal(err)
 		}
-		runs := s.channelRuns("examplechat")
+		runs := s.channels().Runs("examplechat")
 		if len(runs) != 1 {
 			t.Fatalf("shared thread must fold, got %d runs: %+v", len(runs), runs)
 		}
@@ -559,7 +556,7 @@ func TestLarkxBareDMSameDestinationFolds(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		runs := s.channelRuns("larkx")
+		runs := s.channels().Runs("larkx")
 		if len(runs) != 1 {
 			t.Fatalf("same-group top-level follow-up must fold, got %d runs: %+v", len(runs), runs)
 		}
@@ -579,7 +576,7 @@ func TestLarkxBareDMSameDestinationFolds(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		if runs := s.channelRuns("larkx"); len(runs) != 2 {
+		if runs := s.channels().Runs("larkx"); len(runs) != 2 {
 			t.Fatalf("different groups must not fold, got %d runs: %+v", len(runs), runs)
 		}
 	})

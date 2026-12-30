@@ -12,6 +12,7 @@ import (
 	"time"
 
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -156,7 +157,7 @@ func TestNoProgressPostPRPollingUsesShortWindow(t *testing.T) {
 		{
 			name: "recorded open PR",
 			task: Todo{ID: "t", PRURL: "https://github.com/o/r/pull/123",
-				PRStatus:    &TodoPRStatus{URL: "https://github.com/o/r/pull/123", State: "open"},
+				PRStatus:    &stages.TodoPRStatus{URL: "https://github.com/o/r/pull/123", State: "open"},
 				Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}},
 		},
 		{
@@ -229,7 +230,7 @@ func TestNoProgressPrePRRepeatedGitHubReadIsPolling(t *testing.T) {
 func TestNoProgressPostPRNeutralReadsDoNotDiluteWaitRatio(t *testing.T) {
 	base := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	task := Todo{ID: "t", PRURL: "https://github.com/o/r/pull/123",
-		PRStatus:    &TodoPRStatus{URL: "https://github.com/o/r/pull/123", State: "open"},
+		PRStatus:    &stages.TodoPRStatus{URL: "https://github.com/o/r/pull/123", State: "open"},
 		Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
 	s := withKnowledge(&Service{})
 	for i := 0; i <= 10; i++ {
@@ -381,7 +382,7 @@ func TestNoProgressPostPRWindow(t *testing.T) {
 		t.Run(tc.state, func(t *testing.T) {
 			base := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 			task := Todo{ID: "t", PRURL: "https://github.com/o/r/pull/123",
-				PRStatus:    &TodoPRStatus{URL: "https://github.com/o/r/pull/123", State: tc.state},
+				PRStatus:    &stages.TodoPRStatus{URL: "https://github.com/o/r/pull/123", State: tc.state},
 				Supervision: &Supervision{Supervisor: "main", ExpectMinutes: 10}}
 			s := withKnowledge(&Service{})
 			var c proto.Session
@@ -512,7 +513,7 @@ func TestNoProgressSuperviseWatchBindsSharedSessionByTask(t *testing.T) {
 
 	s.todos.mu.Lock()
 	s.todos.todos[first.ID].PRURL = firstPR
-	s.todos.todos[first.ID].PRStatus = &TodoPRStatus{URL: firstPR, State: "open"}
+	s.todos.todos[first.ID].PRStatus = &stages.TodoPRStatus{URL: firstPR, State: "open"}
 	s.todos.todos[first.ID].Supervision.ExpectMinutes = 10
 	second := Todo{
 		ID: "second", Title: "second", Origin: "conv1", CreatedAt: base, UpdatedAt: base,

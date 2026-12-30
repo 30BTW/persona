@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -620,7 +622,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 
 	t.Run("origin:inbox blocks all agy_mode paths", func(t *testing.T) {
 		s, f := agyDefaultsHub(t)
-		s.originSet(ctx, "server", "inbox-conv", OriginInbox, "lark:msg1", "")
+		s.originSet(ctx, "server", "inbox-conv", conversationhistory.OriginInbox, "lark:msg1", "")
 		stubStartDefaults(s, func(StartFacts) (StartDefaults, bool) {
 			return StartDefaults{AgyMode: "teamwork", By: "Policy"}, true
 		})
@@ -768,7 +770,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 	})
 
 	t.Run("store outage fails closed and blocks agy_mode", func(t *testing.T) {
-		for _, failKey := range []string{originsKey, guestsKey, ledger.MutesKey} {
+		for _, failKey := range []string{origins.Key, guestsKey, ledger.MutesKey} {
 			t.Run(failKey, func(t *testing.T) {
 				f := newFakeHub().withMachine()
 				f.sessions["box"] = nil
@@ -824,7 +826,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 
 	t.Run("startPlan and task_plan reject agy_mode when task linked todo is restricted", func(t *testing.T) {
 		s, _ := agyDefaultsHub(t)
-		s.originSet(ctx, "server", "inbox-conv-2", OriginInbox, "lark:msg2", "")
+		s.originSet(ctx, "server", "inbox-conv-2", conversationhistory.OriginInbox, "lark:msg2", "")
 		// An inbox-origin todo supervised by an ordinary conversation: both task_plan and startPlan must refuse agy_mode.
 		putTodo(s, Todo{ID: "todo_from_inbox", Origin: "inbox-conv-2", Title: "Inbox Todo", Supervision: &Supervision{Supervisor: "conv_ordinary"}})
 		withModeArgs, _ := json.Marshal(map[string]any{"tasks": []any{map[string]any{

@@ -278,7 +278,7 @@ func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c
 		s.signalOutageAware(ctx, t, g, nil, outageUnjudged)
 		return
 	}
-	held := c.Verdict == verdictUndelivered && c.Delivery.held()
+	held := c.Verdict == verdictUndelivered && c.Delivery.Held()
 	var label, gate string
 	if held {
 		label, gate = deliveryLabels[c.Delivery.State], c.Delivery.Gate

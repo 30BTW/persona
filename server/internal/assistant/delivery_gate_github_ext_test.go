@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
 // fakeGitHubExt stands in for extmgr.Manager when a standalone GitHub extension is enabled (or disconnected).
@@ -198,7 +199,7 @@ func TestDeliveryGateUnconfiguredDoesNotPauseAndRecoversImmediately(t *testing.T
 
 		// Second attempt on another PR while still unconfigured must NOT be masked by a global pause.
 		second := s.compareGitHub(t.Context(), "o/r", 10, newHub)
-		if second.State != deployUnknown || !errors.Is(second.Err, errGitHubUnconfigured) {
+		if second.State != stages.DeployUnknown || !errors.Is(second.Err, errGitHubUnconfigured) {
 			t.Fatalf("second unconfigured check = %+v, want errGitHubUnconfigured", second)
 		}
 		if strings.Contains(second.Err.Error(), "GitHub verification paused until") {
@@ -224,7 +225,7 @@ func TestDeliveryGateUnconfiguredDoesNotPauseAndRecoversImmediately(t *testing.T
 		s.deploy.forge = forge
 		first := s.compareGitHub(t.Context(), "o/r", 9, oldHub)
 		second := s.compareGitHub(t.Context(), "o/r", 10, oldHub)
-		if first.State != deployUnknown || second.State != deployUnknown || forge.calls != 1 {
+		if first.State != stages.DeployUnknown || second.State != stages.DeployUnknown || forge.calls != 1 {
 			t.Fatalf("unexpected outage handling: %+v %+v calls=%d", first, second, forge.calls)
 		}
 		if s.deploy.githubDown.IsZero() || !strings.Contains(second.Err.Error(), "GitHub verification paused until") {
@@ -250,7 +251,7 @@ func TestDeliveryGateUnconfiguredTransitionRace(t *testing.T) {
 			defer wg.Done()
 			for range 10 {
 				r := s.checkDeployed(t.Context(), "https://github.com/o/r/pull/9")
-				if r.State != deployUnknown && r.State != deployIn {
+				if r.State != stages.DeployUnknown && r.State != stages.DeployIn {
 					t.Errorf("unexpected deploy state during transition: %+v", r)
 				}
 			}
@@ -262,8 +263,8 @@ func TestDeliveryGateUnconfiguredTransitionRace(t *testing.T) {
 	connected.Store(true)
 	wg.Wait()
 
-	if r := s.checkDeployed(t.Context(), "https://github.com/o/r/pull/9"); r.State != deployIn {
-		t.Fatalf("after extension connected, checkDeployed = %+v, want deployIn", r)
+	if r := s.checkDeployed(t.Context(), "https://github.com/o/r/pull/9"); r.State != stages.DeployIn {
+		t.Fatalf("after extension connected, checkDeployed = %+v, want stages.DeployIn", r)
 	}
 	if !s.deploy.githubDown.IsZero() {
 		t.Fatalf("githubDown was armed during unconfigured->connected transition: %v", s.deploy.githubDown)
@@ -280,17 +281,17 @@ func TestDeployCheckDoesNotCacheUnconfiguredOrPausedWithDeployedCommits(t *testi
 		}
 		return p
 	}
-	t.Run("hasList unconfigured deployNotIn recovers once extension connects", func(t *testing.T) {
+	t.Run("hasList unconfigured stages.DeployNotIn recovers once extension connects", func(t *testing.T) {
 		ext := &fakeGitHubExt{connected: false}
 		s, _ := newExtDeployService(t, ext, newHub, writeList(t, deployedCommitsHeader+"\n# repo: o/r\n"+newHub+" build\n"))
-		if r := s.checkDeployed(t.Context(), pr); r.State != deployNotIn {
-			t.Fatalf("unconfigured with list = %+v, want deployNotIn", r)
+		if r := s.checkDeployed(t.Context(), pr); r.State != stages.DeployNotIn {
+			t.Fatalf("unconfigured with list = %+v, want stages.DeployNotIn", r)
 		}
 		ext.mu.Lock()
 		ext.connected, ext.get = true, fakePRGet(newHub, "ahead")
 		ext.mu.Unlock()
-		if r := s.checkDeployed(t.Context(), pr); r.State != deployIn {
-			t.Fatalf("after extension connected = %+v, want deployIn", r)
+		if r := s.checkDeployed(t.Context(), pr); r.State != stages.DeployIn {
+			t.Fatalf("after extension connected = %+v, want stages.DeployIn", r)
 		}
 	})
 	for _, tc := range []struct {
@@ -306,14 +307,14 @@ func TestDeployCheckDoesNotCacheUnconfiguredOrPausedWithDeployedCommits(t *testi
 			if tc.paused {
 				s.deploy.githubDown = time.Now().Add(time.Minute)
 			}
-			if r := s.checkPRDeployment(t.Context(), pr, true); r.State != deployIn || r.Merge != "" {
-				t.Fatalf("initial checkPRDeployment = %+v, want deployIn with empty Merge", r)
+			if r := s.checkPRDeployment(t.Context(), pr, true); r.State != stages.DeployIn || r.Merge != "" {
+				t.Fatalf("initial checkPRDeployment = %+v, want stages.DeployIn with empty Merge", r)
 			}
 			s.deploy.githubDown = time.Time{}
 			ext.mu.Lock()
 			ext.connected, ext.get = true, fakePRGet(newHub, "ahead")
 			ext.mu.Unlock()
-			if r := s.checkPRDeployment(t.Context(), pr, true); r.State != deployIn || r.Merge != mergeSHA {
+			if r := s.checkPRDeployment(t.Context(), pr, true); r.State != stages.DeployIn || r.Merge != mergeSHA {
 				t.Fatalf("recovered checkPRDeployment = %+v, want Merge=%s", r, mergeSHA)
 			}
 		})

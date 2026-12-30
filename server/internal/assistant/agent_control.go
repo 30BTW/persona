@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/supervisors/supervisionstore"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/closeout"
@@ -518,7 +519,7 @@ func (s *Service) adoptAgentFor(ctx context.Context, self, supervisor string, am
 			return Todo{}, false, err
 		}
 		t.Supervision = &v
-		s.restage(ctx, t.ID, nil) // by its new criteria; a read-only start still holds
+		s.restage(ctx, t.ID, stages.Mark{}) // by its new criteria; a read-only start still holds
 		return t, false, nil
 	}
 	// Adoption does not start the Agent with a read-only constraint.
@@ -587,7 +588,7 @@ func (s *Service) adoptAgentFor(ctx context.Context, self, supervisor string, am
 			return Todo{}, false, fmt.Errorf("keep the task contract: %w", err)
 		}
 	}
-	s.restage(ctx, todo.ID, nil)
+	s.restage(ctx, todo.ID, stages.Mark{})
 	todo.Supervision = &v
 	source, via := (PlanTask{Role: opts.role}).linkSource()
 	if err := s.linkTodoAgentWithSource(ctx, todo.ID, am.ID, c.SessionID, title, c.Cwd, c.Agent, "", source, via); err != nil {
@@ -1319,7 +1320,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	}
 	blocked := a.Kind == upReportBlocked && !supervisorWait && (phase == assistantwire.TaskPhaseWaiting || phase == "")
 	immediate := supervisorWait
-	var block *taskRuntimeBlock
+	var block *stages.TaskRuntimeBlock
 	if blocked {
 		block, immediate = newTaskRuntimeBlock(t, SessionRef{MachineID: machine, SessionID: session}, a.Wait, a.PR, text, now)
 		if a.Wait == nil && phase == "" && a.PR == "" && taskRepositoryAgentLinkedAt(t, machine, session).IsZero() {

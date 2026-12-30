@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -413,8 +414,8 @@ func TestExternalWatchPushClassifiesAsOwnerSubscribedUnderDecisionGate(t *testin
 		t.Fatalf("same-chat watch wake notify_user did not push with PushGateSubscribed: %+v", afterSameWake)
 	}
 
-	// New-conversation watch wake (OriginTask + a live wake for the watch ID) -> notify_user is subscribed.
-	f.Service.originSet(ctx, "server", "new_watch_chat", OriginTask, string(newWake.ID), "")
+	// New-conversation watch wake (conversationhistory.OriginTask + a live wake for the watch ID) -> notify_user is subscribed.
+	f.Service.originSet(ctx, "server", "new_watch_chat", conversationhistory.OriginTask, string(newWake.ID), "")
 	f.Service.noteExternalWatchWake("server", "new_watch_chat", newWake.ID, now, now)
 	res = f.Service.mcpCall(ctx, "server", "new_watch_chat", "notify_user", json.RawMessage(`{"title":"Outage summary","body":"Investigated outage"}`), true)
 	if res.IsError {

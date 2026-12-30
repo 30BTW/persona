@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -36,7 +37,7 @@ func TestPRReviewWakeMessageDoesNotCompleteCriteria(t *testing.T) {
 			}
 			before := todoNow(s, task.ID)
 			at := before.Supervision.parking().At
-			status := TodoPRStatus{State: state}
+			status := stages.TodoPRStatus{State: state}
 			if state == "changes requested" {
 				status = reviewWakeStatus(t, source, at.Add(time.Second), at.Add(2*time.Second))
 			}

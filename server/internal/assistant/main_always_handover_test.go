@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -100,7 +101,7 @@ func TestMainHandoverCarriesAlwaysGrants(t *testing.T) {
 		if n := ft.s.handOverMainAlways(ctx, "lead-1", "main-2"); n != 0 {
 			t.Fatalf("leader grants copied: %d", n)
 		}
-		ft.s.originSet(ctx, "mac", "inbox-1", OriginInbox, "item-1", "")
+		ft.s.originSet(ctx, "mac", "inbox-1", conversationhistory.OriginInbox, "item-1", "")
 		if err := ft.st.AllowAlways(ctx, "inbox-1", "Bash", []string{"tool:Bash"}); err != nil {
 			t.Fatal(err)
 		}

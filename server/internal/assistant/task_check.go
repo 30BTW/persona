@@ -151,14 +151,9 @@ func saveDeliveryEvidence(ctx context.Context, s *Service, id string, report *as
 	if s == nil || id == "" || report == nil {
 		return
 	}
-	updateTaskCheck(ctx, s, id, func(cur *TodoCheck) (*TodoCheck, bool) {
-		next := TodoCheck{At: report.CheckedAt}
-		if cur != nil {
-			next = *cur
-		}
-		next.DeliveryVerification = report
-		return &next, true
-	})
+	if check, kept := s.stages().VerifyDelivery(ctx, id, report); kept {
+		s.showOnTodo(id, func(t *Todo) { t.Check = check })
+	}
 }
 
 func keepTaskCheckLocked(ctx context.Context, s *Service, t Todo, work time.Time, c taskDoneCheck) {
@@ -184,39 +179,20 @@ func (s *Service) clearTaskCheck(ctx context.Context, id string) {
 }
 
 func (s *Service) storeTaskCheck(ctx context.Context, id string, check *TodoCheck) bool {
-	return updateTaskCheck(ctx, s, id, func(cur *TodoCheck) (*TodoCheck, bool) { return check, check != nil || cur != nil })
+	kept := s.stages().SetCheck(ctx, id, check)
+	if kept {
+		s.showOnTodo(id, func(t *Todo) { t.Check = check })
+	}
+	return kept
 }
 
-func updateTaskCheck(ctx context.Context, s *Service, id string, fn func(*TodoCheck) (*TodoCheck, bool)) bool {
-	b := &s.reports
-	b.mu.Lock()
-	if !s.loadStagesLocked(ctx) {
-		b.mu.Unlock()
-		s.logf("task %s: check not kept: the stages could not be read", id)
-		return false
-	}
-	cur := b.stages[id]
-	next, ok := fn(cur.Check)
-	if !ok {
-		b.mu.Unlock()
-		return false
-	}
-	cur.Check = next
-	if cur.empty() {
-		delete(b.stages, id)
-	} else {
-		b.stages[id] = cur
-	}
-	if err := s.putStages(ctx, id, b.stages); err != nil {
-		s.logf("task %s: check: %v", id, err)
-	}
-	b.mu.Unlock()
+// showOnTodo has task id show what its stage keeps now, when it is on the list.
+func (s *Service) showOnTodo(id string, show func(*Todo)) {
 	s.todos.mu.Lock()
+	defer s.todos.mu.Unlock()
 	if t := s.todos.todos[id]; t != nil {
-		t.Check = next
+		show(t)
 	}
-	s.todos.mu.Unlock()
-	return true
 }
 
 func (s *Service) dropReopenedCheck(id string) {

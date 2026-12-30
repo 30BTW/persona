@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
@@ -29,7 +31,7 @@ func (s *Service) classLimit(ctx context.Context, machine, self string) dc.Limit
 // dispatchConversationClass names the class of sid on machine. The checks run most specific first: a conversation a
 // scheduled task runs in can itself be made the main or a leader conversation later, and the stored lists can still
 // contain an old main id. A task's own conversation keeps its class even when the schedule cannot be read or its task
-// was deleted mid-run, because the origin book records OriginTask when the run's conversation starts: the schedule
+// was deleted mid-run, because the origin book records conversationhistory.OriginTask when the run's conversation starts: the schedule
 // book alone would fail open in those windows.
 func (s *Service) dispatchConversationClass(ctx context.Context, machine, sid string) string {
 	if sid == "" {
@@ -50,11 +52,8 @@ func (s *Service) dispatchConversationClass(ctx context.Context, machine, sid st
 // written before the run's first turn (startConversation → originSet), so it also covers the window before the run
 // session is adopted and a turn still running after its task was deleted.
 func (s *Service) originIsTaskOn(machine, sid string) bool {
-	b := &s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	o := b.m[sid]
-	return o != nil && o.Origin == OriginTask && (o.MachineID == "" || o.MachineID == machine)
+	o := s.origins().Cached(sid)
+	return o.Is(conversationhistory.OriginTask) && o.Names(machine)
 }
 
 // dispatchToolGuard refuses a model's tool call that the active policy denies this conversation class. It only sees
@@ -150,7 +149,7 @@ func (s *Service) dispatchRefusal(ctx context.Context, limit dc.Limit, key strin
 
 // ownerWordsRelay delegates the owner-words relay decision to dispatchcontrol.
 func (s *Service) ownerWordsRelay(ctx context.Context, machine, self, text string) (bool, error) {
-	return dc.OwnerWordsRelay(ctx, machine, self, text, s.call, s.logf, func(it proto.Item) string { return dc.OwnerMessageText(it, stripContext) }, briefs.OriginTurns)
+	return dc.OwnerWordsRelay(ctx, machine, self, text, s.call, s.logf, func(it proto.Item) string { return dc.OwnerMessageText(it, channelpace.ClipContext) }, briefs.OriginTurns)
 }
 
 func (s *Service) initialDispatch(ctx context.Context, t *PlanTask, params map[string]any, caller models.StartPick) func(string, string, string, string) {

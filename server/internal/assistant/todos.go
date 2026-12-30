@@ -30,6 +30,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/lifecycleapi"
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/records"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/duegroups"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -95,7 +96,7 @@ type historicalTodo struct {
 	brief  *briefs.Entry
 	head   db.TaskBriefHeader
 	link   db.TaskBriefTodoRow
-	stage  *todoStage
+	stage  *stages.TodoStage
 }
 
 type Todo struct {
@@ -148,24 +149,24 @@ type Todo struct {
 	WaitState           *assistantwire.TaskWaitState `json:"wait_state,omitempty"`
 	runtimeAt           time.Time
 	runtimeObservedWait bool
-	runtimeBlock        *taskRuntimeBlock
+	runtimeBlock        *stages.TaskRuntimeBlock
 	// Stage is how far its work got (plan through verify). Readers see the recorded stage advanced by
 	// pull request and delivery observations. PRURL is the task's current pull request.
-	Stage    string        `json:"stage,omitempty"`
-	PRURL    string        `json:"pr_url,omitempty"`
-	PRStatus *TodoPRStatus `json:"pr_status,omitempty"`
+	Stage    string               `json:"stage,omitempty"`
+	PRURL    string               `json:"pr_url,omitempty"`
+	PRStatus *stages.TodoPRStatus `json:"pr_status,omitempty"`
 	// OtherPRs: the observed facts of its earlier PRs (PRs), newest first (#7935); the apps show each open one.
-	OtherPRs      []TodoPRStatus `json:"other_prs,omitempty"`
-	StageKind     string         `json:"stage_kind,omitempty"` // code or general; absent on older hubs
-	StageDone     bool           `json:"stage_done,omitempty"` // closed, nothing left to deploy: Done ends the strip (stageDone, set by formatTodo, #11590)
-	stageVerified bool           // explicit acceptance, kept with the stage setting
-	planPending   bool           // a live plan-approval card; never persisted as progress
-	// PRs are the earlier PRs its agents named before PRURL, newest last (reports.go todoStage.PRs): the Inbox links
+	OtherPRs      []stages.TodoPRStatus `json:"other_prs,omitempty"`
+	StageKind     string                `json:"stage_kind,omitempty"` // code or general; absent on older hubs
+	StageDone     bool                  `json:"stage_done,omitempty"` // closed, nothing left to deploy: Done ends the strip (stageDone, set by formatTodo, #11590)
+	stageVerified bool                  // explicit acceptance, kept with the stage setting
+	planPending   bool                  // a live plan-approval card; never persisted as progress
+	// PRs are the earlier PRs its agents named before PRURL, newest last (stages.TodoStage.PRs): the Inbox links
 	// a comment on any of them to the task (inbox_task_links.go, #6507). Not sent to the apps.
 	PRs []string `json:"-"`
 	// Delivery: how far its finished work went out, and while short of live where it is held and who can unhold it
 	// (delivery.go, #3306); nil until judged.
-	Delivery *TodoDelivery `json:"delivery,omitempty"`
+	Delivery *stages.TodoDelivery `json:"delivery,omitempty"`
 	// Check: the hub's latest automatic completion judgment of its work, while still current (task_check.go, #3180); nil
 	// until judged, and again once it is reopened or one of its agents starts a new turn. Clients that do not know it
 	// show the todo as ever.
@@ -255,7 +256,7 @@ type Todo struct {
 	ExternalRun                 *assistantwire.TodoExternalRun `json:"external_run,omitempty"`
 	assistantwire.TodoLifecycle                                // shared overviewdigest.LifecycleRows projection; promotes lifecycle_state/review_at/expires_at/last_reviewed_at
 	imageData                   map[string][]byte
-	mergeTrain                  map[string]mergeTrainTiming
+	mergeTrain                  map[string]stages.MergeTrainTiming
 }
 
 // todoStore is what the todos keep in the database (internal/db). A Store without it (the unit tests' memStore) keeps
@@ -478,17 +479,17 @@ func (s *Service) loadTodosLocked(ctx context.Context) error {
 
 	history := records.NewTodoHistory(st, decodeSupervision)
 
-	stages := s.todoStages(ctx)
-	if stages == nil {
+	kept := s.stages().All(ctx)
+	if kept == nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		return errTodosUnavailable
 	}
 
-	for id, stage := range stages {
+	for id, stage := range kept {
 		if t := tmap[id]; t != nil {
-			stage.restore(t)
+			restoreStage(stage, t)
 		}
 	}
 
@@ -567,10 +568,10 @@ func (s *Service) attachObservations(ctx context.Context, rows map[string]*Todo)
 	return records.AttachObservations(ctx, rows, func(t *Todo) bool { return len(registeredDeliverables(*t)) > 0 }, s.criterionObservationRows, func(t *Todo, r []assistantwire.CriterionArtifact) { t.criterionObservations = r })
 }
 
-func (st todoStage) restore(t *Todo) {
+func restoreStage(st stages.TodoStage, t *Todo) {
 	t.Stage, t.PRURL, t.PRs, t.StageKind, t.Delivery, t.stageVerified, t.Check = st.Stage, st.PR, st.PRs, st.Kind, st.Delivery, st.Verified, st.Check
-	t.PRStatus, t.OtherPRs = st.PRStatus, st.otherPRFacts()
-	st.applyRuntime(t)
+	t.PRStatus, t.OtherPRs = st.PRStatus, st.OtherPRFacts()
+	applyRuntime(st, t)
 }
 
 func (s *Service) historyRows(ctx context.Context, ids []string, transient bool) (map[string]*Todo, error) {
@@ -593,10 +594,10 @@ func (s *Service) historyRows(ctx context.Context, ids []string, transient bool)
 	if err = s.attachObservations(ctx, rows); err != nil {
 		return nil, err
 	}
-	err = records.HistoryRows(ctx, store, transient, ids, rows, briefs.DecodeRow, func(t *Todo, b *briefs.Entry, h db.TaskBriefHeader, l db.TaskBriefTodoRow, stage *todoStage) {
+	err = records.HistoryRows(ctx, store, transient, ids, rows, briefs.DecodeRow, func(t *Todo, b *briefs.Entry, h db.TaskBriefHeader, l db.TaskBriefTodoRow, stage *stages.TodoStage) {
 		t.historical = &historicalTodo{agents: slices.Clone(t.Agents), brief: b, head: h, link: l, stage: stage}
 		if stage != nil {
-			stage.restore(t)
+			restoreStage(*stage, t)
 		}
 	})
 	return rows, err
@@ -604,7 +605,7 @@ func (s *Service) historyRows(ctx context.Context, ids []string, transient bool)
 
 func (s *Service) publishHistory(rows map[string]*Todo) bool {
 	b := &s.todos
-	promotions := make([]briefs.ColdPromotion, 0, len(rows))
+	promotions, returned := make([]briefs.ColdPromotion, 0, len(rows)), map[string]stages.TodoStage{}
 	for id, t := range rows {
 		if b.todos[id] != nil {
 			continue
@@ -615,29 +616,26 @@ func (s *Service) publishHistory(rows map[string]*Todo) bool {
 		if h != nil && h.brief != nil {
 			entry, link = h.brief, briefs.LinkFromRow(h.link)
 		}
+		if h != nil && h.stage != nil {
+			returned[id] = *h.stage
+		}
 		promotions = append(promotions, briefs.NewColdPromotion(id, entry, link))
 	}
-	// The reports lock is taken first, as in the previous ordered TryAll; the book then acquires its own state lock
-	// non-blockingly inside TryPromoteCold.
-	if !s.reports.mu.TryLock() {
-		return false
-	}
-	defer s.reports.mu.Unlock()
-	return s.tbriefs.TryPromoteCold(promotions, func(id string) {
-		t := rows[id]
-		if h := t.historical; h != nil && h.stage != nil && s.reports.stages != nil {
-			s.reports.stages[id] = *h.stage
-		}
-		t.historical = nil
-		b.todos[id] = t
-		b.history.Promote(id)
-		b.indexTodoLocked(t, true)
+	// The stages are taken first, then the briefs; neither waits.
+	return s.stages().Return(returned, func() bool {
+		return s.tbriefs.TryPromoteCold(promotions, func(id string) {
+			t := rows[id]
+			t.historical = nil
+			b.todos[id] = t
+			b.history.Promote(id)
+			b.indexTodoLocked(t, true)
+		})
 	})
 }
 
 func (s *Service) sweepTodoHistory(ctx context.Context, now time.Time) error {
 	b := &s.todos
-	section := s.tbriefs.SweepSection()
+	section, stageSection := s.tbriefs.SweepSection(), s.stages().SweepSection()
 	archived := 0
 	err := b.window.Sweep(ctx, now, func(t *Todo) *time.Time { return t.DoneAt }, func(t *Todo, rev int64, updated, supervised time.Time) bool {
 		return t.closedForGood() && t.StateRevision == rev && records.SameStoredTime(t.UpdatedAt, updated) &&
@@ -649,9 +647,9 @@ func (s *Service) sweepTodoHistory(ctx context.Context, now time.Time) error {
 		b.indexTodoLocked(t, false)
 		b.history.Promote(id)
 		delete(b.todos, id)
-		delete(s.reports.stages, id)
+		stageSection.Forget(id)
 		section.Forget(id)
-	}, &b.writing, &s.supervise.writeMu, section, &s.reports.mu)
+	}, &b.writing, &s.supervise.writeMu, section, stageSection)
 	if archived > 0 {
 		s.logf("task history: archived %d leader tasks", archived)
 	}
@@ -1067,7 +1065,7 @@ func copyTodoLocked(t *Todo) Todo {
 			out.Phase, out.WaitState = assistantwire.TaskPhaseWorking, nil
 		}
 	}
-	if t.planPending && t.DoneAt == nil && !t.stageVerified && stageIndex(t.Stage) <= stageIndex("develop") {
+	if t.planPending && t.DoneAt == nil && !t.stageVerified && taskview.StageIndex(t.Stage) <= taskview.StageIndex("develop") {
 		out.Stage = "plan" // approval is current, not a rollback of the stored forward-only stage
 	}
 	out.DoneAt = ownCopy(t.DoneAt)

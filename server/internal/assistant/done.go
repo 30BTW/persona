@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -91,7 +92,7 @@ type taskDoneCheck struct {
 	Replies                    int             `json:"replies"`
 	Signals                    taskDoneSignals `json:"signals"`
 	// Delivery: how far the work went out, when the delivery is judged (done_needs_delivery).
-	Delivery             *TodoDelivery                       `json:"delivery,omitempty"`
+	Delivery             *stages.TodoDelivery                `json:"delivery,omitempty"`
 	DeliveryVerification *assistantwire.DeliveryVerification `json:"delivery_verification,omitempty"`
 	// AutoCheck: the judge's own criterion check when asked (taskDoneInput.Checks, supervise_sample.go).
 	AutoCheck *taskAutoCheck `json:"auto_check,omitempty"`
@@ -297,21 +298,21 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (taskDoneCheck, err
 		d := t.Delivery
 		if d == nil {
 			delivery, err := s.todoDeliveryPRs(ctx, t)
-			d = &TodoDelivery{State: deliveryNone}
+			d = &stages.TodoDelivery{State: stages.DeliveryNone}
 			if err != nil || len(delivery) > 0 {
-				d.State = deliveryPR
+				d.State = stages.DeliveryPR
 			}
 			var merged []string
 			if err == nil {
 				merged, err = s.todoPrerequisiteMergedPRs(ctx, t)
 			}
 			if err == nil && len(merged) > 0 {
-				d.State = deliveryMerged
+				d.State = stages.DeliveryMerged
 			}
 		}
 		in.RuntimeDelivery = d
 		p := prFacts(t, t.PRURL)
-		in.RuntimeMergedPR = p != nil && p.State == "merged" || d.State == deliveryMerged
+		in.RuntimeMergedPR = p != nil && p.State == "merged" || d.State == stages.DeliveryMerged
 	} else {
 		pr, otherPR := "", false
 		for _, r := range replies {
@@ -320,9 +321,9 @@ func (s *Service) judgeTaskDone(ctx context.Context, t Todo) (taskDoneCheck, err
 			}
 			otherPR = otherPR || r.otherPR
 		}
-		in.Deployed = func(d TodoDelivery) TodoDelivery {
+		in.Deployed = func(d stages.TodoDelivery) stages.TodoDelivery {
 			if d.State == "" && !otherPR && t.PRURL == "" && pr == "" {
-				d.State = deliveryNone
+				d.State = stages.DeliveryNone
 			}
 			return s.gateDelivery(ctx, t, d, pr, otherPR)
 		}
@@ -368,9 +369,9 @@ type taskDoneInput struct {
 	Checks   bool              // also check each criterion and the delivery (supervise_sample.go)
 	Brief    *briefs.TaskBrief // what was asked when the work was handed out (task_brief.go); nil: none
 	// Deployed checks a delivery said live against the running hub (gateDelivery); nil: as judged.
-	Deployed func(TodoDelivery) TodoDelivery
+	Deployed func(stages.TodoDelivery) stages.TodoDelivery
 	// RuntimeDelivery is the objective delivery for structured tasks.
-	RuntimeDelivery *TodoDelivery
+	RuntimeDelivery *stages.TodoDelivery
 	RuntimeMergedPR bool
 }
 

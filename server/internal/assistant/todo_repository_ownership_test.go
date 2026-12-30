@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,12 +27,7 @@ func TestStructuredTaskTracksOwnedPRFromWorkerReply(t *testing.T) {
 	holdDigest(s)
 	f.inbox = newFakeInbox()
 	todo := artifactTask(t, s, f)
-	if _, err := s.updateTaskRuntime(ctx, todo.ID, func(_ Todo, stage *todoStage) (bool, error) {
-		stage.Phase = assistantwire.TaskPhaseReviewing
-		return true, nil
-	}); err != nil {
-		t.Fatal(err)
-	}
+	changeStage(t, s, todo.ID, func(stage *stages.TodoStage) { stage.Phase = assistantwire.TaskPhaseReviewing })
 	a := todo.Agents[0]
 	f.setSessions(a.MachineID, proto.Session{SessionID: a.SessionID, Agent: "agy", Status: proto.StatusDone, Cwd: a.Cwd})
 	artifactNodeProof(f, artifactPR, "contributor", "contributor", "fix/parser", "fix/parser", "abc", "abc")
@@ -51,7 +47,7 @@ func TestStructuredTaskTracksOwnedPRFromWorkerReply(t *testing.T) {
 	if comment.Agent == nil || comment.Agent.TodoID != todo.ID {
 		t.Fatalf("Inbox did not match the delivery PR: %+v", comment.Agent)
 	}
-	s.deploy.forge = &statusForge{status: TodoPRStatus{State: "merged"}}
+	s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "merged"}}
 	s.sweepPRStatuses(ctx, time.Now())
 	if got := todoNow(s, todo.ID).PRStatus; got == nil || got.State != "merged" {
 		t.Fatalf("PR merge was not tracked without a park: %+v", got)

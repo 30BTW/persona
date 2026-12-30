@@ -2,16 +2,16 @@ package assistant
 
 import (
 	"context"
-	"maps"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
 // An Agent's closeout (or the done judge) can hold a supervised task's delivery for the owner (unblock: user) when
 // nothing is up for the owner to answer: often the Agent only announces a later step. currentDelivery reads such a
-// hold as the supervisor's (unblockSupervisor), so it stays out of the owner's Needs you, and deliveryHoldSignal hands
+// hold as the supervisor's (stages.UnblockSupervisor), so it stays out of the owner's Needs you, and deliveryHoldSignal hands
 // it to the supervisor once to open a real needs_user decision, park the wait, or send the work on (#13191).
 
 const sigDeliveryHold = "delivery_hold" // a supervised owner hold with no owner card: open the decision, park, or go on
@@ -25,10 +25,10 @@ var deliveryHoldSettle = decisionSettle
 // tell it again; a newer hold after a review is told anew).
 func (s *Service) deliveryHoldSignal(ctx context.Context, t Todo, now time.Time) (superviseSignal, bool) {
 	d := t.Delivery
-	if t.DoneAt != nil || !d.held() || !d.SupervisorTold.IsZero() || now.Sub(d.At) < deliveryHoldSettle {
+	if t.DoneAt != nil || !d.Held() || !d.SupervisorTold.IsZero() || now.Sub(d.At) < deliveryHoldSettle {
 		return superviseSignal{}, false
 	}
-	if c := currentDelivery(t); c == nil || c.Unblock != unblockSupervisor {
+	if c := currentDelivery(t); c == nil || c.Unblock != stages.UnblockSupervisor {
 		return superviseSignal{}, false
 	}
 	if s.reporterStopped(ctx, t.Origin) {
@@ -45,13 +45,13 @@ func (s *Service) deliveryHoldSignal(ctx context.Context, t Todo, now time.Time)
 // deliveryHoldStands: the hold signal g told is still the supervisor's to decide (checked again before it goes out).
 func deliveryHoldStands(t Todo, g superviseSignal) bool {
 	c := currentDelivery(t)
-	return t.DoneAt == nil && t.Delivery != nil && c != nil && c.Unblock == unblockSupervisor && "delivery_hold@"+t.Delivery.At.UTC().Format(time.RFC3339Nano) == g.Key
+	return t.DoneAt == nil && t.Delivery != nil && c != nil && c.Unblock == stages.UnblockSupervisor && "delivery_hold@"+t.Delivery.At.UTC().Format(time.RFC3339Nano) == g.Key
 }
 
 // deliveryHoldAcceptError refuses accepting task t while a live supervisor-level delivery hold still stands (#32651).
 func deliveryHoldAcceptError(t Todo, outcome string, userCheck, withdraw, leader bool, note, reason string) error {
 	if c := currentDelivery(t); (t.DoneAt == nil || t.followUpStartFailed()) && outcome != acceptance.OutcomeCannot && !userCheck && !withdraw && t.Delivery != nil && c != nil {
-		return supervisepure.DeliveryHoldAcceptErrorFor(t.ID, c.held(), c.Unblock, c.Gate, !t.Delivery.SupervisorTold.IsZero(), leader, note, reason)
+		return supervisepure.DeliveryHoldAcceptErrorFor(t.ID, c.Held(), c.Unblock, c.Gate, !t.Delivery.SupervisorTold.IsZero(), leader, note, reason)
 	}
 	return nil
 }
@@ -59,35 +59,5 @@ func deliveryHoldAcceptError(t Todo, outcome string, userCheck, withdraw, leader
 // markDeliveryHoldTold keeps when task id's hold recorded at was handed to its supervisor; false when it was told
 // already, replaced meanwhile, or could not be kept (then it is not told: the next pass tries again).
 func (s *Service) markDeliveryHoldTold(ctx context.Context, id string, at, now time.Time) bool {
-	b := &s.reports
-	b.stageWriting.Lock()
-	defer b.stageWriting.Unlock()
-	b.mu.Lock()
-	if !s.loadStagesLocked(ctx) {
-		b.mu.Unlock()
-		return false
-	}
-	cur := b.stages[id]
-	if cur.Delivery == nil || !cur.Delivery.At.Equal(at) || !cur.Delivery.SupervisorTold.IsZero() {
-		b.mu.Unlock()
-		return false
-	}
-	d := *cur.Delivery
-	d.SupervisorTold = now.UTC()
-	cur.Delivery = &d
-	next := maps.Clone(b.stages)
-	next[id] = cur
-	if err := s.putStages(ctx, id, next); err != nil {
-		s.logf("task %s: delivery hold: %v", id, err)
-		b.mu.Unlock()
-		return false
-	}
-	b.stages = next
-	b.mu.Unlock()
-	s.todos.mu.Lock()
-	if t := s.todos.todos[id]; t != nil {
-		t.Delivery = &d
-	}
-	s.todos.mu.Unlock()
-	return true
+	return s.stages().MarkHoldTold(ctx, id, at, now, func(st stages.TodoStage) { s.showOnTodo(id, func(t *Todo) { t.Delivery = st.Delivery }) })
 }

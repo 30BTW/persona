@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/kb"
 )
@@ -42,7 +43,7 @@ func TestGoldenSharedKBAtInboxStart(t *testing.T) {
 			h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
 			p := h.f.lastSend(t)
 			text, _ := p["text"].(string)
-			if it.Agent.SessionID == "" || p["origin"] != OriginInbox || !strings.Contains(text, chatID) {
+			if it.Agent.SessionID == "" || p["origin"] != conversationhistory.OriginInbox || !strings.Contains(text, chatID) {
 				t.Fatal("missing Inbox start or KB reference")
 			}
 			start := strings.Index(text, `<persona-context kind="context" title="`+tc.heading+` · `)

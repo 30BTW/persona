@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -410,7 +411,7 @@ func (s *Service) InteractionRaised(ctx context.Context, r InteractionRaised) {
 	s.taskNoticeOfStart(ctx, t, name, "needs", noticeAsk(ix)+cardpolicy.AlertedNote(ix), "", taskNoticeOptions{cardID: ix.ID})
 	s.quietCard(t.ID, ix.ID)
 	if t.Quiet { // any other task's card is in the next report already (taskAsks)
-		s.taskReport(t, reportNeeds, name, [2]string{ix.MachineID, ix.SessionID}, noticeAsk(ix), &ix)
+		s.taskReport(t, reports.Needs, name, [2]string{ix.MachineID, ix.SessionID}, noticeAsk(ix), &ix)
 	}
 }
 

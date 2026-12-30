@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -726,7 +727,7 @@ func (s *taskCardOutboundStore) MarkFeedSent(_ context.Context, kind, ref string
 func TestTwinOverrideCardForSuggestionsAndSends(t *testing.T) {
 	h, st, _, it := outboundTestHub(t)
 	ctx, yes, first, override := context.Background(), true, proto.ToneCardRef{ID: "tc_00000000000000f1", Version: 3}, proto.ToneCardRef{ID: "tc_00000000000000b2", Version: 1}
-	styleFleet(h.Service, "server", proto.Session{SessionID: "s1", Origin: OriginInbox, OriginRef: it.ID})
+	styleFleet(h.Service, "server", proto.Session{SessionID: "s1", Origin: conversationhistory.OriginInbox, OriginRef: it.ID})
 	h.Service.inbox.Hold()
 	it.Agent.ToneCard = first
 	h.Service.inbox.Release()

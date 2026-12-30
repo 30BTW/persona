@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -92,7 +93,7 @@ func (w *originHoldWorld) added(before map[string]heldOrigin) []string {
 // opens is the start of a conversation the visitor's full session opens (conversation_new), under id when given.
 func (w *originHoldWorld) opens(id string) (proto.Session, error) {
 	return w.s.Start(w.t.Context(), assistant.StartParams{Text: "look into it", MachineID: "server", NewSessionID: id,
-		Origin: assistant.OriginSpawned, OriginRef: w.full, Visitor: true, DMVisitor: w.full})
+		Origin: conversationhistory.OriginSpawned, OriginRef: w.full, Visitor: true, DMVisitor: w.full})
 }
 
 var errNodeRefused = &rpc.Error{Code: devicewire.CodeMachineOffline, Message: "the computer is offline"}
@@ -114,7 +115,7 @@ func TestVisitorStartNeverSentLeavesNoOrigin(t *testing.T) {
 			asked := 0
 			w.hub.answers(func(string) error { asked++; return tc.refuse })
 			for range 3 {
-				p := assistant.StartParams{Text: "look into it", MachineID: "server", Origin: assistant.OriginSpawned, OriginRef: w.full,
+				p := assistant.StartParams{Text: "look into it", MachineID: "server", Origin: conversationhistory.OriginSpawned, OriginRef: w.full,
 					Visitor: true, DMVisitor: w.full}
 				if tc.params != nil {
 					tc.params(&p)
@@ -161,7 +162,7 @@ func TestVisitorStartOfUnknownOutcomeKeepsItsOrigin(t *testing.T) {
 				t.Fatalf("origins added: %v, want the one asked for (%q)", got, asked)
 			}
 			w.restart(w.db)
-			if o := w.origins()[asked]; o.DM != w.full || !o.Visitor || o.By != "start" || o.Origin != assistant.OriginSpawned {
+			if o := w.origins()[asked]; o.DM != w.full || !o.Visitor || o.By != "start" || o.Origin != conversationhistory.OriginSpawned {
 				t.Fatalf("its origin: %+v, want the visitor's", o)
 			}
 			w.on("the conversation that may have started", asked, true).CheckClosed(t, w.ext)
@@ -176,7 +177,7 @@ func TestVisitorStartRefusedKeepsAnEarlierOrigin(t *testing.T) {
 	before := w.origins()
 	w.hub.answers(func(string) error { return errNodeRefused })
 	if sess, err := w.s.Start(t.Context(), assistant.StartParams{Text: "hi again", MachineID: "server", NewSessionID: w.full,
-		Origin: assistant.OriginChannel, OriginRef: "larkx", Visitor: true, DMVisitor: w.full}); err == nil {
+		Origin: conversationhistory.OriginChannel, OriginRef: "larkx", Visitor: true, DMVisitor: w.full}); err == nil {
 		t.Fatalf("the start was answered: %+v", sess)
 	}
 	if _, err := w.opens(w.child); err == nil { // and under the id of a conversation it opened before

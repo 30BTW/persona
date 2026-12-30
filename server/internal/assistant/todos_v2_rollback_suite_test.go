@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -223,7 +224,7 @@ func TestTasksGACombinedLegacyAPI(t *testing.T) {
 		}},
 	}
 	s.todos.todos[sharedPrB.ID].PRURL = "https://github.com/acme/core/pull/99/"
-	s.todos.todos[sharedPrB.ID].PRStatus = &TodoPRStatus{
+	s.todos.todos[sharedPrB.ID].PRStatus = &stages.TodoPRStatus{
 		URL:   "https://github.com/acme/core/pull/99/",
 		State: "open", CheckedAt: now,
 	}

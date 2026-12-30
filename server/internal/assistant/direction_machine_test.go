@@ -14,6 +14,7 @@ import (
 	"time"
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -589,7 +590,7 @@ func TestSideHandoverLivenessOnNonHubComputer(t *testing.T) {
 	e.f.setSessions("box",
 		proto.Session{SessionID: "side-box", MachineID: "box", Assistant: true, Status: proto.StatusWorking, Title: "Remote Side"},
 	)
-	e.s.originSet(ctx, "box", "side-box", OriginUser, "", "")
+	e.s.originSet(ctx, "box", "side-box", conversationhistory.OriginUser, "", "")
 	setSettings(t, e.s, func(v *Settings) {
 		v.Main = "conv1"
 		v.Leaders = nil

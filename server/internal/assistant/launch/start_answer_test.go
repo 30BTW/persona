@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -119,12 +120,12 @@ func TestNewConversationAnswersBeforeTheHubAcknowledgesTheSnapshot(t *testing.T)
 		select {
 		case snapshot := <-hub.snapshots:
 			for _, session := range snapshot.Sessions {
-				if session.SessionID == startAnswerSessionID && session.Origin == assistant.OriginUser {
+				if session.SessionID == startAnswerSessionID && session.Origin == conversationhistory.OriginUser {
 					return
 				}
 			}
 		case <-deadline:
-			t.Fatalf("hub did not receive a snapshot with session %q and origin %q", startAnswerSessionID, assistant.OriginUser)
+			t.Fatalf("hub did not receive a snapshot with session %q and origin %q", startAnswerSessionID, conversationhistory.OriginUser)
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -639,7 +640,7 @@ func TestServiceUnattendedInboxBurstDoesNotDeadlockOnCoalesce(t *testing.T) {
 		if err := store.PutSetting(context.Background(), "assistant.origins", map[string]any{
 			sid: map[string]any{
 				"machine_id": "host-a",
-				"origin":     assistant.OriginInbox,
+				"origin":     conversationhistory.OriginInbox,
 				"ref":        "inbox-item-1",
 				"by":         "start",
 				"at":         time.Now().UTC(),

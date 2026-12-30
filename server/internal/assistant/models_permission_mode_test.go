@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -278,8 +279,8 @@ func TestPermissionModeLaunchPropagationAndPrecedence(t *testing.T) {
 			t.Fatalf("lark.agent start mode: sess=%q send=%v row=%+v", sess.PermissionMode, f.sends[len(f.sends)-1], ep)
 		}
 
-		// OriginInbox uses only the AI twin's own saved override, never an inherited Agents mode.
-		sess, err = s.startOn(ctx, "server", StartParams{Text: "triage", Purpose: models.PurposeAgent, Origin: OriginInbox}, false)
+		// conversationhistory.OriginInbox uses only the AI twin's own saved override, never an inherited Agents mode.
+		sess, err = s.startOn(ctx, "server", StartParams{Text: "triage", Purpose: models.PurposeAgent, Origin: conversationhistory.OriginInbox}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -381,7 +382,7 @@ func TestHeadlessStartDropsUnsupportedPerMachinePermissionMode(t *testing.T) {
 	// Non-inbox Paseo runtime is refused fail-fast for origin:inbox with CodeLauncherIncompatible.
 	setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.grok", PermissionMode: "bypassPermissions"})
 	before := len(f.sends)
-	_, err := s.startOn(ctx, "server", StartParams{Text: "inbox paseo refused", Purpose: models.PurposeAgent, Origin: OriginInbox}, false)
+	_, err := s.startOn(ctx, "server", StartParams{Text: "inbox paseo refused", Purpose: models.PurposeAgent, Origin: conversationhistory.OriginInbox}, false)
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible || len(f.sends) != before {
 		t.Fatalf("inbox.agent paseo startOn server: err=%v sends=%d->%d, want CodeLauncherIncompatible with 0 sends", err, before, len(f.sends))
@@ -389,14 +390,14 @@ func TestHeadlessStartDropsUnsupportedPerMachinePermissionMode(t *testing.T) {
 
 	// Inbox uses its own saved mode only when the resolved inbox-capable runtime supports it; otherwise it returns to safe default.
 	setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.agy", PermissionMode: "acceptEdits"})
-	if _, err := s.startOn(ctx, "server", StartParams{Text: "inbox unsupported", Purpose: models.PurposeAgent, Origin: OriginInbox}, false); err != nil {
+	if _, err := s.startOn(ctx, "server", StartParams{Text: "inbox unsupported", Purpose: models.PurposeAgent, Origin: conversationhistory.OriginInbox}, false); err != nil {
 		t.Fatalf("inbox.agent unsupported startOn server: %v", err)
 	}
 	if got := f.sends[len(f.sends)-1]["permission_mode"]; got != proto.ModeDefault {
 		t.Fatalf("inbox.agent forwarded unsupported saved mode: got %v, want default", got)
 	}
 	setModel(t, s, models.PurposeAgent, ModelBinding{Provider: "launcher.agy", PermissionMode: "bypassPermissions"})
-	if _, err := s.startOn(ctx, "server", StartParams{Text: "inbox supported", Purpose: models.PurposeAgent, Origin: OriginInbox}, false); err != nil {
+	if _, err := s.startOn(ctx, "server", StartParams{Text: "inbox supported", Purpose: models.PurposeAgent, Origin: conversationhistory.OriginInbox}, false); err != nil {
 		t.Fatalf("inbox.agent supported startOn server: %v", err)
 	}
 	if got := f.sends[len(f.sends)-1]["permission_mode"]; got != "bypassPermissions" {

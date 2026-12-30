@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -268,7 +269,7 @@ func TestDirectionFilingPersistsMovesOnOwnAndUndoAcrossRestart(t *testing.T) {
 		t.Fatalf("on its own: %+v", onOwn)
 	}
 	// Make the on-own choice observable: without that record this recorded origin would put the chat under A.
-	ft.s.originSet(context.Background(), "mac", "chat-a", OriginSpawned, "conv_lead_a", "")
+	ft.s.originSet(context.Background(), "mac", "chat-a", conversationhistory.OriginSpawned, "conv_lead_a", "")
 	ft = directionFilingFleetEnv(t, st)
 	if got := directionMustRead(t, ft.s, "", "conv_lead_a"); slices.Contains(directionSessionIDs(got.Sessions), "chat-a") {
 		t.Fatalf("on-own did not survive restart and override origin: %+v", got.Sessions)
@@ -490,7 +491,7 @@ func TestDirectionFilingHasNoModelSendOrWakeSideEffects(t *testing.T) {
 func TestDirectionFilingPreviousIgnoresNonDirectionOrigin(t *testing.T) {
 	e := directionFilingEnv(t, nil)
 	// conversation_new records any opener, not only a direction. An ordinary opener was not a direction placement.
-	e.s.originSet(context.Background(), "server", "chat-opened", OriginSpawned, "chat-b", "")
+	e.s.originSet(context.Background(), "server", "chat-opened", conversationhistory.OriginSpawned, "chat-b", "")
 	filed := directionFilingMustPut(t, e.s, "server", "chat-opened", "conv_lead_a")
 	if filed.Previous != nil {
 		t.Fatalf("ordinary opener became a previous direction: %s", filed.Raw)

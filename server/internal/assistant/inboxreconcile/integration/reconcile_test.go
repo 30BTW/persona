@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -942,7 +943,7 @@ func TestInboxReconcileMCPCallDispatchAndAuthorizationRace(t *testing.T) {
 		{
 			name: "inbox model call",
 			payload: map[string]any{
-				"session_id": "inbox-model-1", "assistant": true, "origin": assistant.OriginInbox,
+				"session_id": "inbox-model-1", "assistant": true, "origin": conversationhistory.OriginInbox,
 				"name": inboxreconcile.ToolName, "args": json.RawMessage(doneArgs),
 			},
 		},

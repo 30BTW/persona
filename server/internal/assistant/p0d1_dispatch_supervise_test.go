@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -232,10 +233,7 @@ func TestP0D1RedlineOverlapTrueDuplicatesAndReadonlyPreserved(t *testing.T) {
 		t.Fatalf("sameReq && sameTitle failed to confirm overlap: %+v", m)
 	}
 	// Readonly-to-writable upgrade on sameReq && sameTitle stays suspected (never auto-covered).
-	service.reports.mu.Lock()
-	service.reports.loaded = true
-	service.reports.stages = map[string]todoStage{existing.ID: {Readonly: true}}
-	service.reports.mu.Unlock()
+	setStage(service, existing.ID, stages.TodoStage{Readonly: true})
 	m = service.deterministicTaskOverlap(ctx, "app", "plan_other", 0, PlanTask{
 		Title: "Fix login crash", Readonly: false, DirectionID: "app", Brief: &briefs.TaskBrief{BriefRecord: origin},
 	}, candidates)

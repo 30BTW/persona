@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -300,7 +301,7 @@ func TestAutomaticAdmissionFailureAndRetrySharePlanCard(t *testing.T) {
 		t.Fatalf("failed admission should not ask for Start: %+v", pending)
 	}
 
-	s.restage(ctx, old.ID, func(stage *todoStage) { stage.Readonly = true })
+	changeStage(t, s, old.ID, func(stage *stages.TodoStage) { stage.Readonly = true })
 	args["distinct_from"] = []briefs.TaskDistinctFrom{{TodoID: old.ID, Reason: distinctEvidence}}
 	if msg, refused := tool(t, s, "task_plan", briefTask(args)); !refused || !strings.Contains(msg, "needs_user") || !strings.Contains(msg, old.ID) {
 		t.Fatalf("retry did not enforce the read-only gate: %s", msg)
@@ -310,7 +311,7 @@ func TestAutomaticAdmissionFailureAndRetrySharePlanCard(t *testing.T) {
 		distinctReasonMap(again.Tasks[0])[old.ID] != distinctEvidence || todoCount(s) != 1 || len(startsOf(f)) != 0 {
 		t.Fatalf("refused retry did not update the original failed handoff: %+v", again)
 	}
-	s.restage(ctx, old.ID, func(stage *todoStage) { stage.Readonly = false })
+	changeStage(t, s, old.ID, func(stage *stages.TodoStage) { stage.Readonly = false })
 	since := time.Now().UTC()
 	args["distinct_from"] = []briefs.TaskDistinctFrom{{TodoID: old.ID, Reason: distinctEvidence + " keeps the compiler changes isolated."}}
 	args["out_of_bounds"] = []string{"Leave all existing checkouts alone."}

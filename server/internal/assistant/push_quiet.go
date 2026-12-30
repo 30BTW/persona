@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/notifygate"
@@ -39,7 +40,7 @@ func (s *Service) notifyGate() *notifygate.Component {
 	return assembly.NewNotifyGate(s, assembly.NotifyGatePorts{
 		AttentionNow:      s.attentionNow,
 		ConversationSpace: s.conversationSpace,
-		InboxOrigin:       s.inboxOrigin,
+		InboxOrigin:       s.origins().Inbox,
 		IsMain:            s.isMain,
 		MainAndSupervisor: func(ctx context.Context) (main, supervisor string) {
 			cfg := s.settings(ctx)
@@ -60,14 +61,10 @@ func (s *Service) notifyGate() *notifygate.Component {
 	}, &s.pushQuiet, cardNotifyScheduled, cardNotifyOwnerAsked, donealert.ReportLead)
 }
 
-// notifyTaskOrigin reads the conversations' origins: session's, when it is OriginTask and its machine matches.
+// notifyTaskOrigin reads the conversations' origins: session's, when it is conversationhistory.OriginTask and its machine matches.
 func (s *Service) notifyTaskOrigin(machine, session string) string {
-	origins, ok := s.conversationOrigins()
-	if !ok {
-		return ""
-	}
-	if o, found := origins[session]; found && o.origin == OriginTask && (machine == "" || o.machine == "" || o.machine == machine) {
-		return o.ref
+	if o, _ := s.origins().Of(context.Background(), session); o.Is(conversationhistory.OriginTask) && (machine == "" || o.Names(machine)) {
+		return o.Ref()
 	}
 	return ""
 }

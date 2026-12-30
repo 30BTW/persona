@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/prwait"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 )
 
@@ -84,16 +85,16 @@ func parkPREvent(r *TaskReview) string {
 
 // externalPRObservation travels with the park even when the task has no stage PR.
 type externalPRObservation struct {
-	URL                 string            `json:"url"`
-	State               string            `json:"state"`
-	CheckedAt           time.Time         `json:"checked_at"`
-	HeadOID             string            `json:"head_oid,omitempty"`
-	Conflicts           bool              `json:"conflicts,omitempty"`
-	Review              prSubmittedReview `json:"review,omitzero"`
-	Delivers            bool              `json:"delivers,omitempty"` // the task delivers this PR: its conflicts are the task's own
-	ReadySince          time.Time         `json:"ready_since,omitzero"`
-	CurrentHeadReviewed *bool             `json:"current_head_reviewed,omitempty"`
-	PendingSince        time.Time         `json:"pending_since,omitzero"`
+	URL                 string                   `json:"url"`
+	State               string                   `json:"state"`
+	CheckedAt           time.Time                `json:"checked_at"`
+	HeadOID             string                   `json:"head_oid,omitempty"`
+	Conflicts           bool                     `json:"conflicts,omitempty"`
+	Review              stages.PrSubmittedReview `json:"review,omitzero"`
+	Delivers            bool                     `json:"delivers,omitempty"` // the task delivers this PR: its conflicts are the task's own
+	ReadySince          time.Time                `json:"ready_since,omitzero"`
+	CurrentHeadReviewed *bool                    `json:"current_head_reviewed,omitempty"`
+	PendingSince        time.Time                `json:"pending_since,omitzero"`
 }
 
 func (o externalPRObservation) terminalWakes(r *TaskReview) bool {
@@ -117,7 +118,7 @@ func (o externalPRObservation) wakesWithoutRouted(r *TaskReview, conflictRouted,
 	return o.terminalWakes(r) || (parkPREvent(r) != prEventMerged && !conflictRouted && o.conflictWakes()) || (!reviewRouted && o.reviewWakes(r))
 }
 
-func externalParkAcceptsStatus(cur Todo, held *TaskReview, status TodoPRStatus) bool {
+func externalParkAcceptsStatus(cur Todo, held *TaskReview, status stages.TodoPRStatus) bool {
 	source := externalParkPRURL(held)
 	if !taskOpen(cur) || source == "" || source != triageNormalizePRURL(status.URL) || held.At.IsZero() ||
 		status.CheckedAt.IsZero() || status.CheckedAt.Before(held.At) ||
@@ -136,7 +137,7 @@ func externalParkAcceptsStatus(cur Todo, held *TaskReview, status TodoPRStatus) 
 	return true
 }
 
-func (s *Service) applyExternalParkPRStatus(ctx context.Context, t Todo, held *TaskReview, status TodoPRStatus, delivers, conflictRouted, reviewRouted bool, wake func(superviseSignal)) (bool, error) {
+func (s *Service) applyExternalParkPRStatus(ctx context.Context, t Todo, held *TaskReview, status stages.TodoPRStatus, delivers, conflictRouted, reviewRouted bool, wake func(superviseSignal)) (bool, error) {
 	source := externalParkPRURL(held)
 	if source == "" || source != triageNormalizePRURL(status.URL) || held.At.IsZero() ||
 		status.CheckedAt.IsZero() || status.CheckedAt.Before(held.At) ||
@@ -144,7 +145,7 @@ func (s *Service) applyExternalParkPRStatus(ctx context.Context, t Todo, held *T
 		return false, nil
 	}
 	observation := externalPRObservation{URL: source, State: status.State, CheckedAt: status.CheckedAt,
-		HeadOID: status.HeadOID, Conflicts: status.Conflicts, Delivers: delivers, Review: status.submittedReview}
+		HeadOID: status.HeadOID, Conflicts: status.Conflicts, Delivers: delivers, Review: status.SubmittedReview}
 	hint := ""
 	if status.State == "closed" { // closed unmerged: name the linked PRs that may continue it (#14049)
 		hint = s.closedPRSuccessors(ctx, t, status.URL)
@@ -166,8 +167,8 @@ func (s *Service) applyExternalParkPRStatus(ctx context.Context, t Todo, held *T
 		if f := prFacts(cur, status.URL); f != nil && status.CheckedAt.Before(f.CheckedAt) {
 			return false
 		}
-		if status.State == "open" && !status.Draft && status.HeadOID != "" && status.currentHeadReviewed != nil {
-			observation.CurrentHeadReviewed = status.currentHeadReviewed
+		if status.State == "open" && !status.Draft && status.HeadOID != "" && status.CurrentHeadReviewed != nil {
+			observation.CurrentHeadReviewed = status.CurrentHeadReviewed
 			observation.ReadySince = status.CheckedAt
 			if prev := p.ExternalPR; prev != nil && prev.HeadOID == observation.HeadOID && !prev.ReadySince.IsZero() {
 				observation.ReadySince = prev.ReadySince
@@ -189,7 +190,7 @@ func (s *Service) applyExternalParkPRStatus(ctx context.Context, t Todo, held *T
 	return false, nil
 }
 
-func (v *Supervision) externalPRWakeFrom(held *TaskReview, status TodoPRStatus) bool {
+func (v *Supervision) externalPRWakeFrom(held *TaskReview, status stages.TodoPRStatus) bool {
 	r := v.externalPRWake()
 	return r != nil && held != nil && r.At.Equal(held.At) && r.ExternalPR.CheckedAt.Equal(status.CheckedAt)
 }

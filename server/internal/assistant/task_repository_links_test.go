@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -40,8 +41,8 @@ func TestCoreRepositoryTaskLinksReadMemory(t *testing.T) {
 	st.mu.Unlock()
 	e.s.todos.mu.Lock()
 	row := e.s.todos.todos[td.ID]
-	row.PRURL, row.PRStatus = pr, &TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}
-	row.OtherPRs = []TodoPRStatus{{URL: mr, State: "open", CheckedAt: time.Now()}}
+	row.PRURL, row.PRStatus = pr, &stages.TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}
+	row.OtherPRs = []stages.TodoPRStatus{{URL: mr, State: "open", CheckedAt: time.Now()}}
 	e.s.todos.mu.Unlock()
 
 	core := "/api/v1/tasks/" + td.ID

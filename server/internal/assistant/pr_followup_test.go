@@ -15,13 +15,14 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // followupEnv builds a service on a real Postgres store with a forge that returns a scripted PR status.
-func followupEnv(t *testing.T, status TodoPRStatus) (*Service, *statusForge) {
+func followupEnv(t *testing.T, status stages.TodoPRStatus) (*Service, *statusForge) {
 	t.Helper()
 	st := repositorystore.New(todoTestDB(t))
 	s, _ := newQuietServiceOn(t, st)
@@ -99,7 +100,7 @@ func TestPRFollowupTerminalNoticeRequiresPostClosureTransition(t *testing.T) {
 			closedAt := time.Now().UTC().Truncate(time.Second)
 			seedFollowup(t, s, closedAt)
 			if tc.sawOpen {
-				s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open", HeadOID: "h1"}}
+				s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "open", HeadOID: "h1"}}
 				s.sweepPRFollowups(ctx, closedAt.Add(100*time.Millisecond))
 			}
 			pr := map[string]any{"state": "closed", "merged": tc.merged}
@@ -136,7 +137,7 @@ func TestPRFollowupTerminalNoticeRequiresPostClosureTransition(t *testing.T) {
 }
 
 func TestPRFollowupConflictStaysQuietAndIsRecordedOncePerHead(t *testing.T) {
-	s, forge := followupEnv(t, TodoPRStatus{State: "open", HeadOID: "h1"})
+	s, forge := followupEnv(t, stages.TodoPRStatus{State: "open", HeadOID: "h1"})
 	now := time.Now()
 	seedFollowup(t, s, now.Add(-time.Minute))
 	s.sweepPRFollowups(t.Context(), now.Add(-time.Second))
@@ -161,7 +162,7 @@ func TestPRFollowupConflictStaysQuietAndIsRecordedOncePerHead(t *testing.T) {
 		t.Fatalf("same-head conflict re-notified: %d notices", len(got))
 	}
 	// A new head with a conflict adds another quiet record.
-	s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open", HeadOID: "h2", Conflicts: true, CheckedAt: time.Now()}}
+	s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "open", HeadOID: "h2", Conflicts: true, CheckedAt: time.Now()}}
 	s.sweepPRFollowups(context.Background(), now.Add(2*time.Minute))
 	if got := keptFollowupNotices(s); len(got) != 2 {
 		t.Fatalf("new-head conflict did not re-notify: %d notices", len(got))
@@ -170,7 +171,7 @@ func TestPRFollowupConflictStaysQuietAndIsRecordedOncePerHead(t *testing.T) {
 
 func TestPRFollowupCurrentHeadChangesRequestedNotifies(t *testing.T) {
 	now := time.Now()
-	s, forge := followupEnv(t, TodoPRStatus{State: "open", HeadOID: "h1"})
+	s, forge := followupEnv(t, stages.TodoPRStatus{State: "open", HeadOID: "h1"})
 	seedFollowup(t, s, now.Add(-time.Minute))
 	s.sweepPRFollowups(t.Context(), now.Add(-time.Second))
 	forge.status.Review, forge.status.ChangesRequestedAt = "changes_requested", &now
@@ -185,7 +186,7 @@ func TestPRFollowupCurrentHeadChangesRequestedNotifies(t *testing.T) {
 }
 
 func TestPRFollowupForgeUnavailableDoesNotPretendToWatch(t *testing.T) {
-	s, _ := followupEnv(t, TodoPRStatus{})
+	s, _ := followupEnv(t, stages.TodoPRStatus{})
 	s.deploy.forge = &statusForge{statusErr: errGitHubUnconfigured}
 	now := time.Now().UTC().Truncate(time.Second)
 	seedFollowup(t, s, now.Add(-time.Minute))
@@ -211,7 +212,7 @@ func TestPRFollowupForgeUnavailableDoesNotPretendToWatch(t *testing.T) {
 }
 
 func TestCreatePRFollowupsOnAcceptedTodo(t *testing.T) {
-	s, _ := followupEnv(t, TodoPRStatus{State: "open"})
+	s, _ := followupEnv(t, stages.TodoPRStatus{State: "open"})
 	rs := s.store().(*repositorystore.Store)
 	doneAt := time.Now().UTC().Add(-time.Minute).Truncate(time.Microsecond)
 	if err := rs.CreateTodo(context.Background(), db.TodoRow{
@@ -222,7 +223,7 @@ func TestCreatePRFollowupsOnAcceptedTodo(t *testing.T) {
 	const mergedPR = "https://github.com/o/r/pull/76"
 	todo := Todo{
 		ID: fupTodo, Title: "closed work", Origin: "conv_origin", DoneAt: &doneAt,
-		PRURL: fupPR, PRs: []string{fupPR, mergedPR}, OtherPRs: []TodoPRStatus{{URL: mergedPR, State: "merged"}},
+		PRURL: fupPR, PRs: []string{fupPR, mergedPR}, OtherPRs: []stages.TodoPRStatus{{URL: mergedPR, State: "merged"}},
 		Supervision: &Supervision{Supervisor: fupSup},
 	}
 	s.createPRFollowups(context.Background(), todo)
@@ -246,7 +247,7 @@ func TestAcceptedTodoCreatesFollowupThroughReviewPath(t *testing.T) {
 	st := repositorystore.New(todoTestDB(t))
 	s, _, todo := newSupervisedServiceOn(t, st)
 	setDeliveryGate(t, s, deliveryGateOff) // a to-do may close while its PR is still open; the follow-up hook is gate-independent
-	s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open", HeadOID: "h1"}}
+	s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "open", HeadOID: "h1"}}
 	s.deploy.hubBuild = func(context.Context) (string, string, error) { return "dev", "", nil }
 	s.deploy.listPaths = []string{}
 	s.setTaskStage(context.Background(), todo.ID, "review", fupPR)
@@ -379,7 +380,7 @@ func TestPRFollowupHostNotConnectedOnCreation(t *testing.T) {
 
 func TestPRFollowupDisconnectAfterActiveWatchingAndTransientErrors(t *testing.T) {
 	ctx := context.Background()
-	s, forge := followupEnv(t, TodoPRStatus{State: "open", HeadOID: "h1"})
+	s, forge := followupEnv(t, stages.TodoPRStatus{State: "open", HeadOID: "h1"})
 	t0 := time.Date(2026, 11, 24, 6, 0, 0, 0, time.UTC)
 	seedFollowup(t, s, t0.Add(-time.Minute))
 
@@ -460,7 +461,7 @@ func TestPRFollowupHostNotConnectedSurvivesRestartAndRecovers(t *testing.T) {
 	// Reconnect GitHub on the restarted manager: first sweep observes open + conflict on h1,
 	// clears host_not_connected back to active, notifies once, and keeps the to-do closed.
 	t1 := t0.Add(5 * time.Minute)
-	forge2 := &statusForge{status: TodoPRStatus{State: "open", HeadOID: "h1", Conflicts: true}}
+	forge2 := &statusForge{status: stages.TodoPRStatus{State: "open", HeadOID: "h1", Conflicts: true}}
 	s2.deploy.forge = forge2
 	s2.sweepPRFollowups(ctx, t1)
 
@@ -481,7 +482,7 @@ func TestPRFollowupHostNotConnectedSurvivesRestartAndRecovers(t *testing.T) {
 
 	// Current-head changes_requested review on a new head wakes once after recovery.
 	t2 := t0.Add(10 * time.Minute)
-	forge2.status = TodoPRStatus{State: "open", HeadOID: "h2", Review: "changes_requested", ChangesRequestedAt: &t2}
+	forge2.status = stages.TodoPRStatus{State: "open", HeadOID: "h2", Review: "changes_requested", ChangesRequestedAt: &t2}
 	s2.sweepPRFollowups(ctx, t2)
 	if got := keptFollowupNotices(s2); len(got) != 2 || !strings.Contains(got[1], "changes-requested") {
 		t.Fatalf("post-recovery review notice = %v", got)
@@ -489,7 +490,7 @@ func TestPRFollowupHostNotConnectedSurvivesRestartAndRecovers(t *testing.T) {
 
 	// Terminal merged PR wakes once and clears the subscription.
 	t3 := t0.Add(15 * time.Minute)
-	forge2.status = TodoPRStatus{State: "merged", HeadOID: "h2", terminalAt: t3}
+	forge2.status = stages.TodoPRStatus{State: "merged", HeadOID: "h2", TerminalAt: t3}
 	s2.sweepPRFollowups(ctx, t3)
 	if rows := followupRows(t, s2); len(rows) != 0 {
 		t.Fatalf("terminal PR after recovery left %d subscriptions", len(rows))
@@ -527,7 +528,7 @@ func TestPRFollowupBriefingSurfacesUnwatchedHonestly(t *testing.T) {
 	}
 	seedTodo("todo_gh_unwatched", "GitHub disconnected task", prGHUnwatched, now.Add(-10*time.Minute))
 	seedTodo("todo_unsupported", "Unsupported host task", prUnsupported, now.Add(-5*time.Minute))
-	if err := st.PutSetting(ctx, reportStagesKey, map[string]todoStage{"todo_unsupported": {Stage: "review", PR: prUnsupported}}); err != nil {
+	if err := st.PutSetting(ctx, stages.Key, map[string]stages.TodoStage{"todo_unsupported": {Stage: "review", PR: prUnsupported}}); err != nil {
 		t.Fatal(err)
 	}
 	seedTodo("todo_disconnected_later", "Disconnected after poll", prDisconn, now.Add(-2*time.Hour))
@@ -667,7 +668,7 @@ func TestPRFollowupBriefingSurfacesUnwatchedHonestly(t *testing.T) {
 	}
 
 	// Once GitHub reconnects and sweeps successfully, the recovered GitHub PRs drop out of the unwatched briefing list.
-	s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open", HeadOID: "h9"}}
+	s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "open", HeadOID: "h9"}}
 	s.sweepPRFollowups(ctx, now.Add(time.Minute))
 	afterBody := s.briefBodyOf(&briefFacts{At: now.Add(2 * time.Minute), Lang: string(i18n.En)}, "Morning")
 	if len(afterBody.PRFollowups) != 1 || afterBody.PRFollowups[0].TodoID != "todo_unsupported" {
@@ -692,7 +693,7 @@ func TestPRFollowupProviderHostUnsupportedAndRecovery(t *testing.T) {
 	}
 	// The MR is the to-do's delivery PR, as acceptance requires of a follow-up: its URL parses as no repository link,
 	// so the stage ledger's PR carries it.
-	if err := st.PutSetting(ctx, reportStagesKey, map[string]todoStage{fupTodo: {Stage: "review", PR: acmeMR}}); err != nil {
+	if err := st.PutSetting(ctx, stages.Key, map[string]stages.TodoStage{fupTodo: {Stage: "review", PR: acmeMR}}); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.UpsertPRFollowups(ctx, fupTodo, fupSup, "conv_origin", []string{acmeMR}, t0); err != nil {
@@ -755,7 +756,7 @@ func TestPRFollowupUnwatchedRespectsRecheckCadenceThenRecovers(t *testing.T) {
 	t.Cleanup(func() { followupRecheck = orig })
 
 	ctx := context.Background()
-	s, forge := followupEnv(t, TodoPRStatus{})
+	s, forge := followupEnv(t, stages.TodoPRStatus{})
 	forge.statusErr = errGitHubUnconfigured
 	t0 := time.Date(2026, 11, 24, 6, 0, 0, 0, time.UTC)
 	seedFollowup(t, s, t0.Add(-time.Minute))
@@ -772,7 +773,7 @@ func TestPRFollowupUnwatchedRespectsRecheckCadenceThenRecovers(t *testing.T) {
 	}
 	// Once GitHub connects and the cadence elapses, sweep polls and recovers to active.
 	forge.statusErr = nil
-	forge.status = TodoPRStatus{State: "open", HeadOID: "h1"}
+	forge.status = stages.TodoPRStatus{State: "open", HeadOID: "h1"}
 	tRecover := t0.Add(10 * time.Minute)
 	s.sweepPRFollowups(ctx, tRecover)
 	if forge.statusCalls != 2 {

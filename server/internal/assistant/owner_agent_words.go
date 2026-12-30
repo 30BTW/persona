@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/progress"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords/source"
@@ -199,7 +200,7 @@ func (h ownerWordsHost) TaskViews(ctx context.Context, ids map[string]bool) (map
 }
 
 func (h ownerWordsHost) StartConversation(ctx context.Context, text string, src *proto.MessageSource, title string) (string, string, error) {
-	c, err := h.s.startConversation(ctx, startParams{Text: text, Purpose: progress.Purpose, Origin: OriginTask, OriginRef: progress.Purpose, Source: src})
+	c, err := h.s.startConversation(ctx, startParams{Text: text, Purpose: progress.Purpose, Origin: conversationhistory.OriginTask, OriginRef: progress.Purpose, Source: src})
 	if err == nil {
 		h.s.titleSet(c.MachineID, c.SessionID, title, titleByAssistant)
 	}

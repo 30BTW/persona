@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -1448,7 +1449,7 @@ func TestArchiveCloseOutsideChainWithoutFleetSwitch(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	origins := map[string]any{"inbox-1": map[string]any{"machine_id": "server", "origin": assistant.OriginInbox, "by": "start", "at": time.Now().UTC()}}
+	origins := map[string]any{"inbox-1": map[string]any{"machine_id": "server", "origin": conversationhistory.OriginInbox, "by": "start", "at": time.Now().UTC()}}
 	for _, owner := range []string{"chat-1", "patrol-1", "space-conv"} { // opened by the user: only the turn or the Space differs
 		origins[owner] = map[string]any{"machine_id": "server", "origin": "user", "by": "start", "at": time.Now().UTC()}
 	}

@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -35,18 +37,14 @@ func TestFeishuStaleStopAfterRefusedFinalEdit(t *testing.T) {
 	}
 	f.answerApp(AppFeishu, FeishuUpdateCard, func(json.RawMessage) (any, error) { return nil, feishuAPIError(230001) })
 	before := len(*posts)
-	s.finishChannelRun(r, &channel.Result{Answer: "Synthetic final answer"})
-	if current, _ := s.channelRunByID(r.ID); current != nil {
+	finishRun(s, r, &channel.Result{Answer: "Synthetic final answer"})
+	if runWaits(s, r.ID) {
 		t.Fatal("finished run remains current")
 	}
 	if len(*posts) != before+1 || !strings.Contains((*posts)[before]["card"].(string), "Synthetic final answer") {
 		t.Fatalf("answer fallback did not post: %v", *posts)
 	}
-	next, _ := cotRun(s)
-	next.ID = "fb_new"
-	s.chans.mu.Lock()
-	s.chans.live = map[string]*chanLive{next.ID: {mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}}
-	s.chans.mu.Unlock()
+	next := bareCotRun(s, func(r *channel.Run) { r.ID = "fb_new" })
 	f.answerApp(AppFeishu, FeishuPost, func(p json.RawMessage) (any, error) {
 		var m map[string]any
 		_ = json.Unmarshal(p, &m)
@@ -57,13 +55,13 @@ func TestFeishuStaleStopAfterRefusedFinalEdit(t *testing.T) {
 	if next.Ext["card"] != "om_current" {
 		t.Fatal("new progress message was not recorded")
 	}
-	a := stopCardAction(botTargetOf(r))
+	a := stopCardAction(channelpace.BotTargetOf(r))
 	a.Context.MessageID = old
 	result := s.larkModule().Action(ctx, a, "")
 	if got := f.interrupted(); len(got) != 0 {
 		t.Fatalf("stale progress card interrupted the newer working turn: %v (toast %+v)", got, result.Toast)
 	}
-	a = stopCardAction(botTargetOf(next))
+	a = stopCardAction(channelpace.BotTargetOf(next))
 	a.Context.MessageID = "om_current"
 	result = s.larkModule().Action(ctx, a, "")
 	if result.Toast == nil || result.Toast.Type != "success" {
@@ -83,18 +81,18 @@ func staleStopAction(target botTarget, mid string) *botcard.CardAction {
 }
 
 // currentStopCard registers the watched ownership that a normal progress send keeps.
-func currentStopCard(s *Service, target botTarget) *botcard.CardAction {
+func currentStopCard(s *Service, target botTarget, edit ...func(*channel.Run)) *botcard.CardAction {
 	r := &channel.Run{ID: "fb_stop", Channel: channel.Feishu, MachineID: target.MachineID, SessionID: target.SessionID, TargetKind: target.Kind, Ext: map[string]string{"card": "om_stop"}}
-	p := &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	s.chans.st.Runs = append(s.chans.st.Runs, r)
-	if s.chans.live == nil {
-		s.chans.live = map[string]*chanLive{}
+	a := staleStopAction(channelpace.BotTargetOf(r), r.Ext["card"])
+	for _, f := range edit {
+		f(r)
 	}
-	s.chans.live[r.ID] = p
-	s.chans.mu.Unlock()
-	return staleStopAction(botTargetOf(r), r.Ext["card"])
+	runs := []*channel.Run{r}
+	for _, o := range s.channels().Runs("") {
+		runs = append(runs, &o)
+	}
+	keepRuns(s, time.Now, runs...)
+	return a
 }
 
 func TestFeishuStaleStopOwnership(t *testing.T) {
@@ -103,8 +101,25 @@ func TestFeishuStaleStopOwnership(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, f := stopCardHub(t, FeishuFeatures{Main: true, Agents: true})
 			target := botTarget{Kind: targetPersona, MachineID: "server", SessionID: "conv0001"}
-			a := currentStopCard(s, target)
-			r, p := s.channelRunByID("fb_stop")
+			var edit func(*channel.Run)
+			switch name {
+			case "wrong channel":
+				edit = func(r *channel.Run) { r.Channel = "example" }
+			case "entity only":
+				edit = func(r *channel.Run) { r.Ext = map[string]string{"card_id": "om_stop"} }
+			case "recalled":
+				edit = func(r *channel.Run) { r.Recalled = true }
+			case "held waiting":
+				edit = func(r *channel.Run) { r.Held = true }
+			case "held continuation":
+				edit = func(r *channel.Run) { r.Held, r.Seen = true, true }
+			case "finished turn":
+				edit = func(r *channel.Run) { r.Seen = true }
+			default:
+				edit = func(*channel.Run) {}
+			}
+			a := currentStopCard(s, target, edit)
+			turn := liveTurn(s, &channel.Run{ID: "fb_stop"})
 			sess := proto.Session{MachineID: "server", SessionID: "conv0001", Assistant: true, State: proto.StateWorking, Status: proto.StatusWorking}
 			switch name {
 			case "missing message":
@@ -121,31 +136,19 @@ func TestFeishuStaleStopOwnership(t *testing.T) {
 				a.Action.Value["k"] = targetAgent
 			case "unknown kind":
 				a.Action.Value["k"] = "unknown"
-			case "wrong channel":
-				r.Channel = "example"
-			case "entity only":
-				r.Ext = map[string]string{"card_id": "om_stop"}
 			case "unwatched":
-				delete(s.chans.live, r.ID)
+				driveChannels(s, time.Now).Runs("") // taken over from the store, and not followed yet
 			case "removed":
-				s.chans.st.Runs = nil
-			case "recalled":
-				r.Recalled = true
+				if err := s.channels().StopRuns(channelpace.NewBinding(channel.Feishu, "", 0, 0, 0), target.SessionID); err != nil {
+					t.Fatal(err)
+				}
 			case "finished":
-				p.finished = true
+				turn.Answered(&channel.Result{}, time.Now())
 			case "answering":
-				s.chans.mem.SetAnswering(r.ID, true)
+				turn.BeginAnswer()
 			case "answer retry":
-				p.failing = time.Now()
-			case "held waiting":
-				r.Held = true
-				sess.State = proto.StateIdle
-				sess.Status = proto.StatusIdle
-			case "held continuation":
-				r.Held = true
-				r.Seen = true
-			case "finished turn":
-				r.Seen = true
+				turn.TryAgain(time.Now(), time.Hour)
+			case "held waiting", "finished turn":
 				sess.State = proto.StateIdle
 				sess.Status = proto.StatusIdle
 			}
@@ -169,33 +172,26 @@ func TestFeishuStaleStopOwnership(t *testing.T) {
 // card string on a replacement object must not authorize the original callback.
 func TestFeishuStaleStopRechecksAfterResolution(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
-	for _, name := range []string{"remove", "replace run", "replace live", "replace card", "answer starts", "recall", "finish"} {
+	for _, name := range []string{"remove", "replace card", "answer starts", "recall", "finish"} {
 		t.Run(name, func(t *testing.T) {
 			s, f := stopCardHub(t, FeishuFeatures{Main: true})
-			a := currentStopCard(s, botTarget{Kind: targetPersona, MachineID: "server", SessionID: "conv0001"})
-			r, p := s.channelRunByID("fb_stop")
+			a := currentStopCard(s, botTarget{Kind: targetPersona, MachineID: "server", SessionID: "conv0001"}, func(r *channel.Run) { r.ReplyTo = "om_asked" })
+			turn := liveTurn(s, &channel.Run{ID: "fb_stop"})
 			f.beforeSessionGet = func() {
-				p.mu.Lock()
-				defer p.mu.Unlock()
-				s.chans.mu.Lock()
-				defer s.chans.mu.Unlock()
+				release, _ := turn.HoldProgress()
+				defer release()
 				switch name {
 				case "remove":
-					s.chans.st.Runs = nil
-				case "replace run":
-					replacement := *r
-					replacement.Ext = cloneExt(r.Ext)
-					s.chans.st.Runs = []*channel.Run{&replacement}
-				case "replace live":
-					s.chans.live[r.ID] = &chanLive{mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}
+					_ = s.channels().StopRuns(channelpace.NewBinding(channel.Feishu, "", 0, 0, 0), "conv0001")
 				case "replace card":
-					r.Ext["card"] = "om_replacement"
+					r := turn.Run()
+					s.channels().SetExt(&r, "card", "om_replacement")
 				case "answer starts":
-					s.chans.mem.SetAnswering(r.ID, true)
+					turn.BeginAnswer()
 				case "recall":
-					r.Recalled = true
+					s.channels().Recall(channel.Feishu, "om_asked", "")
 				case "finish":
-					p.finished = true
+					turn.Answered(&channel.Result{}, time.Now())
 				}
 			}
 			out := s.larkModule().Action(context.Background(), a, "")
@@ -227,15 +223,17 @@ func TestFeishuStopHoldsProgressLockDuringInterrupt(t *testing.T) {
 	needsLarkLayer(t)
 	s, f := stopCardHub(t, FeishuFeatures{Main: true})
 	a := currentStopCard(s, botTarget{Kind: targetPersona, MachineID: "server", SessionID: "conv0001"})
-	_, prog := s.channelRunByID("fb_stop")
+	turn := liveTurn(s, &channel.Run{ID: "fb_stop"})
 	f.answerNode("session.interrupt", func(string, json.RawMessage) (any, error) {
-		if prog.mu.TryLock() {
-			prog.mu.Unlock()
+		if release, ok := turn.TryProgress(); ok {
+			release()
 			t.Error("progress lock was released before interrupt delivery")
 		}
-		if s.chans.mu.TryLock() {
-			s.chans.mu.Unlock()
-		} else {
+		read := make(chan struct{})
+		go func() { defer close(read); turn.Run() }()
+		select {
+		case <-read:
+		case <-time.After(5 * time.Second):
 			t.Error("channel state lock was held during interrupt delivery")
 		}
 		return nil, nil
@@ -325,19 +323,19 @@ func testFeishuStopBeforeTheRunWatcher(t *testing.T, delivered chan struct{}, ho
 		t.Fatal("run watcher did not start its initial devices.list")
 	}
 	ctx := context.Background()
-	runs := e.s.channelRuns(channel.Feishu)
+	runs := e.s.channels().Runs(channel.Feishu)
 	if len(runs) != 1 {
 		t.Fatalf("topic runs = %d, want 1", len(runs))
 	}
-	r, prog := e.s.channelRunByID(runs[0].ID)
-	if r == nil || prog != nil {
-		t.Fatalf("run=%v watcher=%v before its initial devices.list returned", r != nil, prog != nil)
+	r := &runs[0]
+	if _, watched := e.s.channels().Turn(r.ID); watched {
+		t.Fatal("the run is watched before its initial devices.list returned")
 	}
 	feishuSink{e.s}.progress(ctx, r, time.Second, nil, "")
 	if r.Ext["card"] == "" {
 		t.Fatal("progress was not posted")
 	}
-	a := staleStopAction(botTargetOf(r), r.Ext["card"])
+	a := staleStopAction(channelpace.BotTargetOf(r), r.Ext["card"])
 	out := e.s.larkModule().Action(ctx, a, "")
 	wantExpired := i18n.T(e.s.botLang(ctx), "assistant-feishu_cards.card_expired")
 	if out.Toast == nil || out.Toast.Content != wantExpired || len(e.f.interrupted()) != 0 {
@@ -349,7 +347,7 @@ func testFeishuStopBeforeTheRunWatcher(t *testing.T, delivered chan struct{}, ho
 	case <-time.After(5 * time.Second):
 		t.Fatal("topic delivery did not finish after the watcher was released")
 	}
-	waitFor(t, "registered topic run watcher", func() bool { _, prog := e.s.channelRunByID(r.ID); return prog != nil })
+	waitFor(t, "registered topic run watcher", func() bool { _, ok := e.s.channels().Turn(r.ID); return ok })
 	out = e.s.larkModule().Action(ctx, a, "")
 	if out.Toast == nil || out.Toast.Type != "success" || len(e.f.interrupted()) != 1 {
 		t.Fatalf("watched current card did not interrupt once: %+v / %v", out.Toast, e.f.interrupted())
@@ -412,35 +410,28 @@ func TestFeishuStaleStopRestoredOwnership(t *testing.T) {
 	s, f := stopCardHub(t, FeishuFeatures{Main: true})
 	target := botTarget{Kind: targetPersona, MachineID: "server", SessionID: "conv0001"}
 	r := &channel.Run{ID: "fb_restored", Channel: channel.Feishu, MachineID: target.MachineID, SessionID: target.SessionID, Ext: map[string]string{"card": "om_restored"}, Started: time.Now()}
-	if err := s.store().PutSetting(context.Background(), channelsStateKey, channelsState{Runs: []*channel.Run{r}}); err != nil {
+	if err := s.store().PutSetting(context.Background(), channelbook.StateKey, map[string]any{"runs": []*channel.Run{r}}); err != nil {
 		t.Fatal(err)
 	}
-	s.chans.mu.Lock()
-	s.chans.stLoaded = false
-	s.chans.st.Runs = nil
-	s.chans.mu.Unlock()
+	s.channelBook.Store(nil)
 	a := staleStopAction(target, "om_restored")
 	s.larkModule().Action(context.Background(), a, "")
-	if s.chans.stLoaded || len(f.interrupted()) != 0 {
+	if runWaits(s, r.ID) || len(f.interrupted()) != 0 {
 		t.Fatal("callback restored historical state")
 	}
-	s.chans.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	r = s.chans.st.Runs[0]
-	s.chans.mu.Unlock()
+	restored := s.channels().Lost()[0]
 	s.larkModule().Action(context.Background(), a, "")
 	if len(f.interrupted()) != 0 {
 		t.Fatal("unwatched stored run acted")
 	}
 	done := make(chan struct{})
-	go func() { defer close(done); s.watchChannelRun(r) }()
-	waitFor(t, "restored watcher", func() bool { _, p := s.channelRunByID(r.ID); return p != nil })
-	_, p := s.channelRunByID(r.ID)
+	go func() { defer close(done); s.watchChannelRun(restored) }()
+	waitFor(t, "restored watcher", func() bool { _, ok := s.channels().Turn(r.ID); return ok })
 	defer func() {
-		close(p.done)
+		_ = s.channels().StopRuns(channelpace.NewBinding(channel.Feishu, "", 0, 0, 0), target.SessionID)
 		select {
 		case <-done:
-		case <-time.After(2 * time.Second):
+		case <-time.After(5 * time.Second):
 			t.Error("restored watcher did not exit")
 		}
 	}()
@@ -458,21 +449,21 @@ func TestFeishuStaleStopAcrossHeldContinuation(t *testing.T) {
 	ctx := context.Background()
 	f.setSessions("server", proto.Session{MachineID: "server", SessionID: r.SessionID, Assistant: true, State: proto.StateWorking, Status: proto.StatusWorking})
 	old := r.Ext["card"]
-	s.finishChannelRun(r, &channel.Result{Answer: "Synthetic initial answer", Held: true})
+	finishRun(s, r, &channel.Result{Answer: "Synthetic initial answer", Held: true})
 	if !r.Held || r.Ext["card"] != "" {
 		t.Fatal("hold did not retire the answered card")
 	}
-	s.larkModule().Action(ctx, staleStopAction(botTargetOf(r), old), "")
+	s.larkModule().Action(ctx, staleStopAction(channelpace.BotTargetOf(r), old), "")
 	if len(f.interrupted()) != 0 {
 		t.Fatal("answered held card interrupted work")
 	}
 	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) { return map[string]any{"message_id": "om_continuation"}, nil })
 	feishuSink{s}.progress(ctx, r, time.Second, nil, "")
-	a := staleStopAction(botTargetOf(r), "om_continuation")
+	a := staleStopAction(channelpace.BotTargetOf(r), "om_continuation")
 	if out := s.larkModule().Action(ctx, a, ""); out.Toast == nil || out.Toast.Type != "success" {
 		t.Fatalf("continuation toast %+v", out.Toast)
 	}
-	s.larkModule().Action(ctx, staleStopAction(botTargetOf(r), old), "")
+	s.larkModule().Action(ctx, staleStopAction(channelpace.BotTargetOf(r), old), "")
 	s.larkModule().Action(ctx, a, "")
 	if got := f.interrupted(); len(got) != 1 {
 		t.Fatalf("held continuation interrupts %v", got)

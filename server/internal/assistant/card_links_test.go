@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -77,7 +78,7 @@ func TestCardLinksReviewPropagation(t *testing.T) {
 func TestCardLinksEscalatePropagation(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		t.Run(map[bool]string{true: "legacy", false: "multiple"}[legacy], func(t *testing.T) {
-			e, ix := unattendedPermissionEnv(t, OriginTask)
+			e, ix := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 			e.raise(ix)
 			t.Cleanup(func() { _ = e.s.resolve(ix.ID, proto.Resolution{Dismiss: true}) })
 			args := map[string]any{"interaction_id": ix.ID, "reason": "Owner must decide", "recommend": "Allow", "prior_decision": "none", "new_context": "new case"}

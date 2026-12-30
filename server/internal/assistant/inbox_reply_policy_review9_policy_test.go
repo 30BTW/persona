@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -467,7 +468,7 @@ func TestInboxReplyPolicyEditedAgentInstructionRequiresTextReviewLegacySchema(t 
 	g := &record.InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the original request", At: time.Now(), MachineID: "server", Cwd: "/work"}
 	record.SnapshotReplyPolicy(g, it, legacyReplyPolicyTestConfig())
 	it.Suggestion = g
-	h.Service.originSet(t.Context(), "server", "parent-session", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "parent-session", conversationhistory.OriginInbox, it.ID, "")
 	model, calls := captureModel(t, `{"category":"approval_permission"}`)
 	h.in.model = model
 	edited := "I approve the synthetic restricted Agent instruction"
@@ -829,7 +830,7 @@ func TestInboxReplyPolicyEditedAgentInstructionRequiresTextReview(t *testing.T) 
 	g := &record.InboxSuggestion{Version: 1, Kind: SuggestAgent, Text: "Inspect the original request", At: time.Now(), MachineID: "server", Cwd: "/work"}
 	record.SnapshotReplyPolicy(g, it, replyPolicyTestConfig())
 	it.Suggestion = g
-	h.Service.originSet(t.Context(), "server", "parent-session", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "parent-session", conversationhistory.OriginInbox, it.ID, "")
 	model, calls := captureModel(t, `{"category":"approval_permission"}`)
 	h.in.model = model
 	edited := "I approve the synthetic restricted Agent instruction"

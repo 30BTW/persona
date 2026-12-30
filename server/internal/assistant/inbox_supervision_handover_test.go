@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -21,7 +22,7 @@ func TestInboxConfirmedAgentIsSupervisedByMainAndKeepsRecap(t *testing.T) {
 	t.Cleanup(h.Service.inbox.handing.Unlock)
 	ctx := context.Background()
 	setSettings(t, h.Service, func(v *Settings) { v.MachineID, v.Main = "server", "conv1" })
-	h.Service.originSet(ctx, "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(ctx, "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 	h.f.startReply = func(_ map[string]any, sess *proto.Session) *proto.StartInstead {
 		sess.SessionID = "agent1000001"
 		return nil
@@ -79,20 +80,18 @@ func TestPlanTaskSupervisorUsesSideEligibility(t *testing.T) {
 	}{
 		{name: "live side", want: "side1"},
 		{name: "Inbox", want: "conv1", prepare: func(_ *testing.T, ctx context.Context, s *Service, _ *fakeHub, _ *proto.Session) {
-			s.originSet(ctx, "server", "side1", OriginInbox, "item-1", "")
+			s.originSet(ctx, "server", "side1", conversationhistory.OriginInbox, "item-1", "")
 		}},
 		{name: "Inbox origin on another machine", want: "side1", prepare: func(_ *testing.T, ctx context.Context, s *Service, _ *fakeHub, _ *proto.Session) {
-			s.originSet(ctx, "other", "side1", OriginInbox, "item-1", "")
+			s.originSet(ctx, "other", "side1", conversationhistory.OriginInbox, "item-1", "")
 		}},
 		{name: "legacy Inbox origin without machine", want: "conv1", prepare: func(_ *testing.T, ctx context.Context, s *Service, _ *fakeHub, _ *proto.Session) {
-			s.originSet(ctx, "", "side1", OriginInbox, "item-1", "")
+			s.originSet(ctx, "", "side1", conversationhistory.OriginInbox, "item-1", "")
 		}},
 		{name: "origin store unknown", want: "conv1", prepare: func(_ *testing.T, _ context.Context, s *Service, _ *fakeHub, _ *proto.Session) {
 			st := s.store()
 			s.setStore(func() Store { return originErrorStore{st} })
-			s.origins.mu.Lock()
-			s.origins.loaded, s.origins.m = false, nil
-			s.origins.mu.Unlock()
+			s.originsBook.Store(nil)
 		}},
 		{name: "archive ledger", want: "conv1", prepare: func(t *testing.T, ctx context.Context, s *Service, _ *fakeHub, _ *proto.Session) {
 			if _, err := s.archive().Set(ctx, "server", "side1", true, titleByUser); err != nil {
@@ -117,10 +116,10 @@ func TestPlanTaskSupervisorUsesSideEligibility(t *testing.T) {
 			c.Space = "health"
 		}},
 		{name: "Lark Agent origin", want: "side1", prepare: func(_ *testing.T, ctx context.Context, s *Service, _ *fakeHub, _ *proto.Session) {
-			s.originSet(ctx, "server", "side1", OriginLarkAgent, "", "extension")
+			s.originSet(ctx, "server", "side1", conversationhistory.OriginLarkAgent, "", "extension")
 		}},
 		{name: "extension origin", want: "side1", prepare: func(_ *testing.T, ctx context.Context, s *Service, _ *fakeHub, _ *proto.Session) {
-			s.originSet(ctx, "server", "side1", OriginExtension, "", "extension")
+			s.originSet(ctx, "server", "side1", conversationhistory.OriginExtension, "", "extension")
 		}},
 		{name: "current leader", want: "side1", prepare: func(_ *testing.T, _ context.Context, s *Service, _ *fakeHub, _ *proto.Session) {
 			setSettings(t, s, func(v *Settings) { v.Leaders = []string{"side1"} })
@@ -158,16 +157,14 @@ func TestSupervisionDigestWaitsForIneligibleSideConversation(t *testing.T) {
 		{name: "live side", source: "plan", wantTarget: "side1"},
 		{name: "live legacy side", wantTarget: "side1"},
 		{name: "Inbox", source: "plan", prepare: func(_ *testing.T, ctx context.Context, s *Service, _ *fakeHub, _ *sideFeedStore, _ *proto.Session) {
-			s.originSet(ctx, "server", "side1", OriginInbox, "item-1", "")
+			s.originSet(ctx, "server", "side1", conversationhistory.OriginInbox, "item-1", "")
 		}},
 		{name: "legacy Inbox", prepare: func(_ *testing.T, ctx context.Context, s *Service, _ *fakeHub, _ *sideFeedStore, _ *proto.Session) {
-			s.originSet(ctx, "server", "side1", OriginInbox, "item-1", "")
+			s.originSet(ctx, "server", "side1", conversationhistory.OriginInbox, "item-1", "")
 		}},
 		{name: "origin store unknown", source: "plan", prepare: func(_ *testing.T, _ context.Context, s *Service, _ *fakeHub, st *sideFeedStore, _ *proto.Session) {
 			s.setStore(func() Store { return originErrorStore{st} })
-			s.origins.mu.Lock()
-			s.origins.loaded, s.origins.m = false, nil
-			s.origins.mu.Unlock()
+			s.originsBook.Store(nil)
 		}},
 		{name: "archive ledger", source: "plan", prepare: func(t *testing.T, ctx context.Context, s *Service, _ *fakeHub, _ *sideFeedStore, _ *proto.Session) {
 			if _, err := s.archive().Set(ctx, "server", "side1", true, titleByUser); err != nil {
@@ -189,9 +186,7 @@ func TestSupervisionDigestWaitsForIneligibleSideConversation(t *testing.T) {
 		{name: "leader with origin store unknown", source: "plan", wantTarget: "side1", prepare: func(t *testing.T, _ context.Context, s *Service, _ *fakeHub, st *sideFeedStore, _ *proto.Session) {
 			setSettings(t, s, func(v *Settings) { v.Leaders = []string{"side1"} })
 			s.setStore(func() Store { return originErrorStore{st} })
-			s.origins.mu.Lock()
-			s.origins.loaded, s.origins.m = false, nil
-			s.origins.mu.Unlock()
+			s.originsBook.Store(nil)
 		}},
 	}
 	for _, tc := range tests {
@@ -259,9 +254,7 @@ func TestMainRoutedDigestWaitsForUnknownSideOrigin(t *testing.T) {
 			}
 
 			s.setStore(func() Store { return originErrorStore{st} })
-			s.origins.mu.Lock()
-			s.origins.loaded, s.origins.m = false, nil
-			s.origins.mu.Unlock()
+			s.originsBook.Store(nil)
 			for _, check := range checks {
 				if got := check.route(); got != "" {
 					t.Errorf("%s with unknown origin = %q, want waiting", check.name, got)

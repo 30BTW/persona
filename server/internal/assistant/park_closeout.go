@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp/roundbind"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -50,10 +51,10 @@ func closeoutPark(reply string, previous *TaskReview, now time.Time, loc *time.L
 	if !ok || strings.HasSuffix(c.Waiting, "…") || closeoutDisproved(c) {
 		return Parked{}, false
 	}
-	if (c.Unblock == unblockUser || c.Unblock == unblockAgent) && !reportedTimedAction(c.Waiting, now, loc) {
+	if (c.Unblock == stages.UnblockUser || c.Unblock == stages.UnblockAgent) && !reportedTimedAction(c.Waiting, now, loc) {
 		return Parked{}, false
 	}
-	if c.Waiting == "" && c.Unblock == unblockOther && (c.Delivery == deliveryPR || c.Delivery == deliveryMerged || c.Delivery == deliveryOff) {
+	if c.Waiting == "" && c.Unblock == stages.UnblockOther && (c.Delivery == stages.DeliveryPR || c.Delivery == stages.DeliveryMerged || c.Delivery == stages.DeliveryOff) {
 		c.Waiting = c.Missing
 	}
 	if c.Waiting == "" {
@@ -396,7 +397,7 @@ func runtimeCloseoutPark(t Todo, now time.Time) (Parked, bool) {
 				if t.runtimeAt.IsZero() {
 					return Parked{}, false
 				}
-				deadline = t.runtimeAt.Add(unobservedExternalWait)
+				deadline = t.runtimeAt.Add(stages.UnobservedWait)
 			}
 			return Parked{Reason: clip(oneLine(w.Reason), 200), Until: deadline,
 				WaitingOn: parkExternalEvent, Evidence: e}, true
@@ -667,7 +668,7 @@ func (s *Service) backfillStoppedWait(ctx context.Context, t Todo, agents []prot
 	}
 	var wait *assistantwire.TaskWaitState
 	phase := assistantwire.TaskPhaseWorking
-	if d := reportedTaskDeploymentWait(t, declaration, now); d != nil && co.Unblock != unblockUser && !strings.HasSuffix(co.Waiting, "…") {
+	if d := reportedTaskDeploymentWait(t, declaration, now); d != nil && co.Unblock != stages.UnblockUser && !strings.HasSuffix(co.Waiting, "…") {
 		deploymentNote := " [wait until local_hub nwverse/persona contains commit " + d.Commit + "]"
 		reason := knowledge.ClipBytes(oneLine(co.Waiting), 600-len(deploymentNote)) + deploymentNote
 		candidate := &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: d.Commit, Summary: clip(oneLine(co.Waiting), 200)}, Reason: reason, Until: primary.UpdatedAt.Add(reportedBlockRecheck)}

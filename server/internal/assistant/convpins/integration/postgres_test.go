@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/archive"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/convpins/pintest"
 	g "github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
@@ -61,7 +62,7 @@ func TestPostgresPinOrdinaryClaudeInventory(t *testing.T) {
 		row.Status = status
 		row.Launcher = "claude"
 		row.StartedByPersona = true
-		origins[row.SessionID] = map[string]string{"machine_id": host.Machine, "origin": assistant.OriginUser, "by": "start"}
+		origins[row.SessionID] = map[string]string{"machine_id": host.Machine, "origin": conversationhistory.OriginUser, "by": "start"}
 	}
 	g.Put(t, store, "assistant.origins", origins)
 	service := assistant.New(assistant.Options{ID: managerID, Store: func() assistant.Store { return store }, Hub: g.ObservedHub{Hub: host}, Devices: host.Fleet(), Modules: []modapi.Module{}})

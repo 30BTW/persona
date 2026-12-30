@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -84,7 +85,7 @@ func TestDirectLeaderProfileCoversOnlyOrdinaryLeaders(t *testing.T) {
 			sc.Mu.Unlock()
 		}, false},
 		{"inbox leader", func(_ *testing.T, s *Service, _ *Settings) {
-			s.originSet(context.Background(), "server", "conv_lead", OriginInbox, "item-1", "")
+			s.originSet(context.Background(), "server", "conv_lead", conversationhistory.OriginInbox, "item-1", "")
 		}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

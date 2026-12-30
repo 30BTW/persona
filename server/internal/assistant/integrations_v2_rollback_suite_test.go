@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -35,24 +36,31 @@ func TestChannelStorageAcrossLegacyWrite(t *testing.T) {
 	}
 
 	msg.ID, msg.Text = "pending", "Queue a follow-up."
-	pending, err := s.admitChannelMessage(ctx, id, msg, "")
+	pending, err := s.channels().Admit(ctx, id, msg, "")
 	if err != nil || pending == nil {
 		t.Fatalf("queue follow-up: %v", err)
 	}
-	if row := channelReceipt(t, store, pending.seq); row.State != assistantwire.ChannelAccepted || row.IdleTTL != 2*time.Hour {
+	seq := lastAdmission(ctx, store)
+	if row := channelReceipt(t, store, seq); row.State != assistantwire.ChannelAccepted || row.IdleTTL != 2*time.Hour {
 		t.Fatalf("queued receipt = %q with TTL %s", row.State, row.IdleTTL)
 	}
-	if ref, _, err := s.threadBindingForTest(ctx, id, channel.Message{Thread: "unbound"}); err != nil || !ref.isThread() {
-		t.Fatalf("reserve unbound route: %+v, %v", ref, err)
+	if _, err := s.channels().Admit(ctx, id, channel.Message{ID: "reserved", Text: "Never delivered.", Thread: "unbound"}, ""); err != nil || !s.storedThreadBindingForTest(id, "unbound").IsThread() {
+		t.Fatalf("reserve unbound route: %v", err)
+	}
+	// Only its route matters: its message is over, so that the pending one is the only one delivered below.
+	reserved := channelReceipt(t, store, lastAdmission(ctx, store))
+	reserved.State = assistantwire.ChannelFailed
+	if saved, err := store.UpdateChannelAdmission(ctx, reserved, nil, nil); err != nil || !saved {
+		t.Fatalf("end the reserving message: %t, %v", saved, err)
 	}
 
 	type legacyPrefs struct {
-		ThreadMode      channel.ThreadMode        `json:"thread_mode,omitempty"`
-		ThreadIdleHours int                       `json:"thread_idle_hours,omitempty"`
-		Threads         map[string]*channelThread `json:"threads,omitempty"`
+		ThreadMode      channel.ThreadMode                             `json:"thread_mode,omitempty"`
+		ThreadIdleHours int                                            `json:"thread_idle_hours,omitempty"`
+		Threads         map[string]*assistantwire.ChannelThreadBinding `json:"threads,omitempty"`
 	}
 	var prefs map[string]legacyPrefs
-	if ok, err := store.Setting(ctx, channelsKey, &prefs); !ok || err != nil {
+	if ok, err := store.Setting(ctx, channelbook.Key, &prefs); !ok || err != nil {
 		t.Fatalf("legacy read: found=%t, err=%v", ok, err)
 	}
 	legacy := prefs[id]
@@ -66,7 +74,7 @@ func TestChannelStorageAcrossLegacyWrite(t *testing.T) {
 	}
 	legacy.ThreadIdleHours = 8
 	prefs[id] = legacy
-	if err := store.PutSetting(ctx, channelsKey, prefs); err != nil {
+	if err := store.PutSetting(ctx, channelbook.Key, prefs); err != nil {
 		t.Fatalf("legacy write: %v", err)
 	}
 
@@ -75,14 +83,9 @@ func TestChannelStorageAcrossLegacyWrite(t *testing.T) {
 		detail.TargetOverride == nil || detail.TargetOverride.Mode != channel.TargetOverrideTopics {
 		t.Fatalf("roll-forward settings = %+v", detail)
 	}
-	topic := reloaded.storedThreadBindingForTest(id, testTopicThreadKey)
-	alias := reloaded.storedThreadBindingForTest(id, testLegacyThreadKey)
-	if !topic.isThread() || topic.topic != alias.topic || topic.topic == old.topic || reloaded.storedThreadBindingForTest(id, "unbound").isThread() {
-		t.Fatal("roll-forward did not reconstruct only the settled aliases with a fresh identity")
-	}
-	reloaded.recoverChannelAdmissions(ctx)
+	reloaded.channels().Recover(ctx)
 	waitAdmissionDrained(t, reloaded)
-	if row := channelReceipt(t, store, pending.seq); row.State != assistantwire.ChannelFailed || lastSendOnceSession(f) != "" {
+	if row := channelReceipt(t, store, seq); row.State != assistantwire.ChannelFailed || lastSendOnceSession(f) != "" {
 		t.Fatalf("receipt whose topic identity was replaced = %q, sent to %q", row.State, lastSendOnceSession(f))
 	}
 	msg.ID, msg.Thread = "after-roll-forward", ""
@@ -90,6 +93,11 @@ func TestChannelStorageAcrossLegacyWrite(t *testing.T) {
 	waitAdmissionDrained(t, reloaded)
 	if f.sent() != 1 || lastSendOnceSession(f) != session {
 		t.Fatalf("roll-forward started %d chats, continued %q, want the settled chat %q", f.sent(), lastSendOnceSession(f), session)
+	}
+	topic := reloaded.storedThreadBindingForTest(id, testTopicThreadKey)
+	alias := reloaded.storedThreadBindingForTest(id, testLegacyThreadKey)
+	if !topic.IsThread() || topic.Topic() != alias.Topic() || topic.Topic() == old.Topic() || reloaded.storedThreadBindingForTest(id, "unbound").IsThread() {
+		t.Fatal("roll-forward did not reconstruct only the settled aliases with a fresh identity")
 	}
 }
 
@@ -126,10 +134,8 @@ func getChannelListByID(t *testing.T, s *Service) map[string]channel.View {
 }
 
 func boundThreadFor(s *Service, channelID, key string) string {
-	if t := s.lookupThreadBinding(s.storedThreadBindingForTest(channelID, key)); t != nil {
-		return string(t.SessionID)
-	}
-	return ""
+	_, session, _ := s.channels().ThreadConversation(s.storedThreadBindingForTest(channelID, key))
+	return session
 }
 
 func registerAssistantSession(f *fakeHub, sessionID string) {

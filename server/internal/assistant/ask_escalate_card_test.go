@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -25,7 +26,7 @@ func TestAskEscalateUnattendedCard(t *testing.T) {
 		{"urgent", "only_owner_knows", assistantwire.LevelP0, "todo_id", false}, // a card's id passed as todo_id is that card
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e, ix := unattendedPermissionEnv(t, OriginTask)
+			e, ix := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 			pushQuietFor(t, e.s, true)
 			done := e.raise(ix)
 			t.Cleanup(func() {

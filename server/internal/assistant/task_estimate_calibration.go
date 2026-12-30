@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"slices"
 	"strings"
 	"time"
@@ -53,7 +54,7 @@ func (s *Service) taskEstimateDB() taskEstimateStore {
 
 func (s *Service) taskEstimateCohort(t PlanTask) db.TaskEstimateCohort {
 	return db.TaskEstimateCohort{
-		Kind: taskStageKind(t.Readonly, firstNonEmpty(t.Goal, t.Title), t.DoneWhen, false), Readonly: t.Readonly,
+		Kind: taskapp.TaskStageKind(t.Readonly, firstNonEmpty(t.Goal, t.Title), t.DoneWhen, false), Readonly: t.Readonly,
 		Role: t.Role, Tier: t.Tier, Machine: s.canonical(t.Machine), Repository: t.Repo,
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -468,12 +469,12 @@ func TestDecisionGateHeldAnswerLocalized(t *testing.T) {
 	}
 }
 
-// The gate reads a conversation's task from the origin book (push_quiet.go): an OriginTask ref on its own machine or with either machine unknown, and nothing for another machine or origin.
+// The gate reads a conversation's task from the origin book (push_quiet.go): an conversationhistory.OriginTask ref on its own machine or with either machine unknown, and nothing for another machine or origin.
 func TestNotifyTaskOrigin(t *testing.T) {
 	s, ctx := newTestService(t, newFakeHub().withMachine()), t.Context()
-	s.originSet(ctx, "server", "o-run", OriginTask, "rt_x", "")
-	s.originSet(ctx, "", "o-any", OriginTask, "rt_y", "")
-	s.originSet(ctx, "server", "o-chat", OriginUser, "", "")
+	s.originSet(ctx, "server", "o-run", conversationhistory.OriginTask, "rt_x", "")
+	s.originSet(ctx, "", "o-any", conversationhistory.OriginTask, "rt_y", "")
+	s.originSet(ctx, "server", "o-chat", conversationhistory.OriginUser, "", "")
 	for _, tc := range []struct{ machine, session, ref string }{
 		{"server", "o-run", "rt_x"}, {"", "o-run", "rt_x"}, {"laptop", "o-run", ""}, {"laptop", "o-any", "rt_y"}, {"server", "o-chat", ""}, {"server", "o-none", ""}} {
 		if ref := s.notifyTaskOrigin(tc.machine, tc.session); ref != tc.ref {

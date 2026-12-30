@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/secrets"
@@ -606,8 +607,8 @@ func (h *humanSends) claimReply(session string, owner proto.Item) bool {
 // userOpened: conversation id is one the user opened, as noted when it was started (never a backfill's guess), and no
 // extension's token opened it.
 func (s *Service) userOpened(ctx context.Context, id string) bool {
-	o, _ := s.originOf(ctx, id)
-	return o != nil && o.Origin == OriginUser && o.By == originByStart && o.Ext == ""
+	o, _ := s.origins().Of(ctx, id)
+	return o.Is(conversationhistory.OriginUser) && o.ByStart() && o.Extension() == ""
 }
 
 // handoffClaim is the approval that claimed a hand-off card, with the device the hub vouched for: the answer the

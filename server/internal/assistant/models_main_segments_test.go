@@ -5,6 +5,7 @@ package assistant
 import (
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/settings/processpolicy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -229,7 +230,7 @@ func TestSendModelLarkAgentSessionPolicies(t *testing.T) {
 	s, f, _ := modelService(t)
 	ctx := t.Context()
 	f.setSessions("server", proto.Session{SessionID: "lark-chat", Assistant: true, Agent: "claude", Launcher: "claude"})
-	s.originSet(ctx, "server", "lark-chat", OriginChannel, "larkx", "larkx")
+	s.originSet(ctx, "server", "lark-chat", conversationhistory.OriginChannel, "larkx", "larkx")
 	setModel(t, s, models.PurposeLarkAgent, ModelBinding{Provider: "launcher.claude", Model: "lark-model"})
 	setSettings(t, s, func(cfg *Settings) {
 		on := true

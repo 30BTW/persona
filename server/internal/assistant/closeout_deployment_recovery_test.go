@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -27,18 +28,15 @@ func TestProgressThenShortDeploymentCloseoutParks(t *testing.T) {
 				t.Fatal(err)
 			}
 			pr, commit := "https://github.com/nwverse/persona/pull/42", "aabbccdd11"+strings.Repeat("a", 30)
-			if _, err := s.updateTaskRuntime(t.Context(), task.ID, func(_ Todo, st *todoStage) (bool, error) {
-				st.bindPR(pr)
+			changeStage(t, s, task.ID, func(st *stages.TodoStage) {
+				st.PR, st.Kind = pr, "code"
 				if sibling == "already serving" {
 					st.Phase = assistantwire.TaskPhaseReviewing
 				}
-				return true, nil
-			}); err != nil {
-				t.Fatal(err)
-			}
+			})
 			s.todos.mu.Lock()
 			row := s.todos.todos[task.ID]
-			row.PRStatus = &TodoPRStatus{URL: pr, State: "open", HeadOID: commit, CheckedAt: now}
+			row.PRStatus = &stages.TodoPRStatus{URL: pr, State: "open", HeadOID: commit, CheckedAt: now}
 			if sibling != "none" && sibling != "late recovery" && sibling != "already serving" && sibling != "read idle" && sibling != "artifact head" && sibling != "long wait" && !strings.HasPrefix(sibling, "new native turn") {
 				row.Agents = append(row.Agents, TodoAgent{MachineID: c.MachineID, SessionID: "settled-helper", Source: "spawned", Via: c.MachineID + "/" + c.SessionID, LinkedAt: stopped.Add(-time.Hour)})
 			}
@@ -151,14 +149,9 @@ func TestCloseoutStopDistinguishesJitterAndUnchangedRevFromNewerTurn(t *testing.
 				t.Fatal(err)
 			}
 			pr, commit := "https://github.com/nwverse/persona/pull/42", "aabbccdd11"+strings.Repeat("a", 30)
-			if _, err := s.updateTaskRuntime(t.Context(), task.ID, func(_ Todo, st *todoStage) (bool, error) {
-				st.bindPR(pr)
-				return true, nil
-			}); err != nil {
-				t.Fatal(err)
-			}
+			changeStage(t, s, task.ID, func(st *stages.TodoStage) { st.PR, st.Kind = pr, "code" })
 			s.todos.mu.Lock()
-			s.todos.todos[task.ID].PRStatus = &TodoPRStatus{URL: pr, State: "open", HeadOID: commit, CheckedAt: now}
+			s.todos.todos[task.ID].PRStatus = &stages.TodoPRStatus{URL: pr, State: "open", HeadOID: commit, CheckedAt: now}
 			s.todos.mu.Unlock()
 			reply := automaticCloseout("Wait for deployment batch 20300101T120000-123456, PR head "+commit[:10], "", nil)
 			c.Status, c.State, c.UpdatedAt, c.Rev, c.LastText = proto.StatusDone, proto.StateIdle, stopped, tc.initRev, reply
@@ -274,7 +267,7 @@ func TestShortDeploymentHeadRequiresFreshUniqueTaskBinding(t *testing.T) {
 			pr := "https://github.com/nwverse/persona/pull/42"
 			commit := "aabbccdd11" + strings.Repeat("a", 30)
 			text := "Wait for deployment batch 20300101T120000-123456, PR head " + commit[:10]
-			fact := TodoPRStatus{URL: pr, State: "open", HeadOID: commit, CheckedAt: now}
+			fact := stages.TodoPRStatus{URL: pr, State: "open", HeadOID: commit, CheckedAt: now}
 			switch scenario {
 			case "short":
 				text = strings.ReplaceAll(text, commit[:10], commit[:7])
@@ -296,18 +289,14 @@ func TestShortDeploymentHeadRequiresFreshUniqueTaskBinding(t *testing.T) {
 			case "overlong declaration":
 				text += strings.Repeat("; pending evidence", 50)
 			}
-			_, err := s.updateTaskRuntime(t.Context(), task.ID, func(_ Todo, st *todoStage) (bool, error) {
+			changeStage(t, s, task.ID, func(st *stages.TodoStage) {
 				st.Phase = assistantwire.TaskPhaseWorking
 				st.RuntimeAt = stopped.Add(-time.Minute)
-				st.bindPR(pr)
+				st.PR, st.Kind = pr, "code"
 				if scenario == "newer work" {
 					st.RuntimeAt = stopped.Add(time.Minute)
 				}
-				return true, nil
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
 			s.todos.mu.Lock()
 			row := s.todos.todos[task.ID]
 			row.PRStatus = &fact
@@ -328,7 +317,7 @@ func TestShortDeploymentHeadRequiresFreshUniqueTaskBinding(t *testing.T) {
 				other.URL = "https://github.com/nwverse/persona/pull/43"
 				other.HeadOID = commit[:10] + strings.Repeat("c", 30)
 				row.PRs = append(row.PRs, other.URL)
-				row.OtherPRs = []TodoPRStatus{other}
+				row.OtherPRs = []stages.TodoPRStatus{other}
 			}
 			s.todos.mu.Unlock()
 			artifact := ""
@@ -363,14 +352,9 @@ func TestProgressThenDatedCloseoutKeepsOriginalInstant(t *testing.T) {
 				s.todos.mu.Unlock()
 			}
 			deadline := stopped.Add(10 * time.Minute)
-			_, err := s.updateTaskRuntime(t.Context(), task.ID, func(_ Todo, st *todoStage) (bool, error) {
-				st.Phase = assistantwire.TaskPhaseWorking
-				st.RuntimeAt = stopped.Add(-time.Minute)
-				return true, nil
+			changeStage(t, s, task.ID, func(st *stages.TodoStage) {
+				st.Phase, st.RuntimeAt = assistantwire.TaskPhaseWorking, stopped.Add(-time.Minute)
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
 			reply := automaticCloseout("Wait until "+deadline.Format(time.RFC3339)+" for the supervisor to verify", "", nil)
 			c.Status, c.State, c.UpdatedAt, c.LastText = proto.StatusDone, proto.StateIdle, stopped, reply
 			f.setSessions(c.MachineID, c)
@@ -397,17 +381,12 @@ func TestRecoveredWaitReasonUsesByteLimitAndKeepsDeploymentSHA(t *testing.T) {
 			stopped := now.Add(-time.Minute)
 			deadline := stopped.Add(10 * time.Minute)
 			commit := "aabbccdd11" + strings.Repeat("a", 30)
-			_, err := s.updateTaskRuntime(t.Context(), task.ID, func(_ Todo, st *todoStage) (bool, error) {
-				st.Phase = assistantwire.TaskPhaseWorking
-				st.RuntimeAt = stopped.Add(-time.Minute)
+			changeStage(t, s, task.ID, func(st *stages.TodoStage) {
+				st.Phase, st.RuntimeAt = assistantwire.TaskPhaseWorking, stopped.Add(-time.Minute)
 				if deployment {
-					st.bindPR("https://github.com/nwverse/persona/pull/42")
+					st.PR, st.Kind = "https://github.com/nwverse/persona/pull/42", "code"
 				}
-				return true, nil
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
 			padding := strings.Repeat("観測", 180) // i18n-ignore: CJK closeout data exercises UTF-8 byte admission.
 			// Supplementary CJK exceeds 600 bytes while fitting the evidence character limit.
 			waiting := "Wait until " + deadline.Format(time.RFC3339) + " " + strings.Repeat("\U00020000", 160)
@@ -417,7 +396,7 @@ func TestRecoveredWaitReasonUsesByteLimitAndKeepsDeploymentSHA(t *testing.T) {
 					waiting = padding + " Wait for deployment batch 20300101T120000-123456, PR head " + commit[:10]
 				}
 				s.todos.mu.Lock()
-				s.todos.todos[task.ID].PRStatus = &TodoPRStatus{URL: "https://github.com/nwverse/persona/pull/42", State: "open", HeadOID: commit, CheckedAt: now}
+				s.todos.todos[task.ID].PRStatus = &stages.TodoPRStatus{URL: "https://github.com/nwverse/persona/pull/42", State: "open", HeadOID: commit, CheckedAt: now}
 				s.todos.mu.Unlock()
 			}
 			if len(waiting) <= 600 {

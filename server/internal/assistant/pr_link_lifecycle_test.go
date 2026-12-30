@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -495,9 +496,9 @@ func TestPRLifecycleFollowupsFilterReferencesAndRemoved(t *testing.T) {
 	newFixture := func(t *testing.T) (*Service, *prLifecycleStore, Todo) {
 		st := newPRLifecycleStore()
 		s, _ := newQuietServiceOn(t, st)
-		s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open", HeadOID: "head-1", Conflicts: true}}
+		s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "open", HeadOID: "head-1", Conflicts: true}}
 		todo := lifecycleClosedTask(t, s, reference, removed, delivery, merged)
-		todo.PRStatus = &TodoPRStatus{URL: merged, State: "merged"}
+		todo.PRStatus = &stages.TodoPRStatus{URL: merged, State: "merged"}
 		st.setRepo(todo.ID, repository.TaskSet{Repositories: []repository.TaskRepository{{
 			RepoID: "repo_1",
 			Links: []repository.TaskLink{

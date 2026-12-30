@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/larkxdm"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
@@ -333,7 +334,7 @@ func TestVisitorStartsNoteTheirOriginOrDoNotStart(t *testing.T) {
 	w := newVisitorWorld(t)
 	flaky := &toggled{DB: w.db, keys: []string{"assistant.origins"}}
 	w.restart(flaky)
-	p := assistant.StartParams{Text: "How is the project?", MachineID: "server", NewSessionID: "visit-again", Origin: assistant.OriginChannel, OriginRef: "larkx"}
+	p := assistant.StartParams{Text: "How is the project?", MachineID: "server", NewSessionID: "visit-again", Origin: conversationhistory.OriginChannel, OriginRef: "larkx"}
 	p.Visitor, p.DMVisitor = true, "visit-again"
 	flaky.unsaved.Store(true)
 	if _, err := w.s.Start(t.Context(), p); err == nil || w.hub.listed("server", "visit-again") {

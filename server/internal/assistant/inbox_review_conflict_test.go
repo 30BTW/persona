@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/source"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -40,7 +41,7 @@ func TestReviewConflictRestartBeforeForwardResumesStoredItem(t *testing.T) {
 	oldInbox.forwarding.Lock()
 	defer oldInbox.forwarding.Unlock()
 	f.collect(t, w.InboxSource{ID: "github", Extension: true})
-	status := TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "restart-head", BaseOID: "base", CheckedAt: time.Now()}
+	status := stages.TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "restart-head", BaseOID: "base", CheckedAt: time.Now()}
 	if err := f.Service.publishReviewConflict(ctx, string(target.ID), status); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +146,7 @@ func TestReviewConflictExternalCaptureAdmission(t *testing.T) {
 				}
 				f.bind(t, path[0], target, externalRealtime())
 			}
-			status := TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "conflict-head", BaseOID: "base-one", CheckedAt: time.Now()}
+			status := stages.TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "conflict-head", BaseOID: "base-one", CheckedAt: time.Now()}
 			if err := f.Service.publishReviewConflict(ctx, string(target.ID), status); err != nil {
 				t.Fatal(err)
 			}
@@ -217,7 +218,7 @@ func TestReviewConflictInboxDedupAndForward(t *testing.T) {
 	const url = "https://github.com/example/repo/pull/303"
 	setTodoPRURL(s, url, task)
 	f.setSessions("box", proto.Session{SessionID: "sec00001", MachineID: "box", Cwd: "/code/desk", Agent: "claude", Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()})
-	status := TodoPRStatus{URL: url, Title: "Review conflict", State: "open", Own: true, Conflicts: true, HeadOID: "head-one", BaseOID: "base-one", CheckedAt: time.Now()}
+	status := stages.TodoPRStatus{URL: url, Title: "Review conflict", State: "open", Own: true, Conflicts: true, HeadOID: "head-one", BaseOID: "base-one", CheckedAt: time.Now()}
 	before := len(sentToAgent(f))
 	// Ingestion works with forwarding off; it must never opt the owner in.
 	if err := s.publishReviewConflict(ctx, task.ID, status); err != nil {
@@ -285,7 +286,7 @@ func TestReviewConflictInboxScope(t *testing.T) {
 			h.Service.todos.mu.Lock()
 			h.Service.todos.todos[task.ID].PRURL = url
 			h.Service.todos.mu.Unlock()
-			st := TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "head", BaseOID: "base", CheckedAt: time.Now()}
+			st := stages.TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "head", BaseOID: "base", CheckedAt: time.Now()}
 			switch tc {
 			case "not-owned":
 				st.Own = false
@@ -353,7 +354,7 @@ func TestReviewConflictStatusClaimUsesInboxWithoutSecondWake(t *testing.T) {
 	turnInboxTodoForwardOn(t, s)
 	turnPREventsRouteOn(t, s)
 	before := len(sentToAgent(f))
-	status := TodoPRStatus{URL: task.PRURL, State: "open", Own: true, Conflicts: true, HeadOID: "head-one", BaseOID: "base-one", CheckedAt: time.Now()}
+	status := stages.TodoPRStatus{URL: task.PRURL, State: "open", Own: true, Conflicts: true, HeadOID: "head-one", BaseOID: "base-one", CheckedAt: time.Now()}
 	if err := s.applyPRStatus(context.Background(), task, status); err != nil {
 		t.Fatal(err)
 	}
@@ -388,7 +389,7 @@ func TestReviewConflictInboxRetriesFailedPersistence(t *testing.T) {
 	h.Service.todos.mu.Lock()
 	h.Service.todos.todos[task.ID].PRURL = url
 	h.Service.todos.mu.Unlock()
-	status := TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "head", BaseOID: "base", CheckedAt: time.Now()}
+	status := stages.TodoPRStatus{URL: url, State: "open", Own: true, Conflicts: true, HeadOID: "head", BaseOID: "base", CheckedAt: time.Now()}
 	if err := h.Service.inboxReady(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -412,17 +413,17 @@ func TestReviewConflictInboxRetriesFailedPersistence(t *testing.T) {
 	}
 }
 
-type conflictFactsHost struct{ facts TodoPRStatus }
+type conflictFactsHost struct{ facts stages.TodoPRStatus }
 
 func (conflictFactsHost) Name() string { return "Another forge" }
 func (conflictFactsHost) ReviewStatus(context.Context, string) (repository.ReviewStatus, error) {
 	panic("state-only method should not run")
 }
-func (h conflictFactsHost) ReviewFacts(context.Context, string) (TodoPRStatus, error) {
+func (h conflictFactsHost) ReviewFacts(context.Context, string) (stages.TodoPRStatus, error) {
 	return h.facts, nil
 }
 func TestReviewConflictProviderFactsSeam(t *testing.T) {
-	want := TodoPRStatus{State: "open", Own: true, Conflicts: true, HeadOID: "h", BaseOID: "b"}
+	want := stages.TodoPRStatus{State: "open", Own: true, Conflicts: true, HeadOID: "h", BaseOID: "b"}
 	got, err := otherPRStatus(context.Background(), conflictFactsHost{want}, "https://gitlab.com/example/repo/-/merge_requests/7")
 	if err != nil || got != want {
 		t.Fatalf("provider facts lost: %+v %v", got, err)

@@ -292,12 +292,8 @@ func TestThreadPostsNeedsYouWithNoCardNeverQuotesAPermission(t *testing.T) {
 func TestThreadPostsNeedsYouNotHiddenByAnotherTopicsRun(t *testing.T) {
 	needsLarkLayer(t)
 	p := newFleetPost(t)
-	c := &p.ft.s.chans
-	c.mu.Lock()
-	p.ft.s.loadChannelStateLocked(context.Background())
-	c.st.Runs = append(c.st.Runs, &channel.Run{ID: "run_o", Channel: channel.Feishu, MachineID: "mac", SessionID: "s1",
+	keepRuns(p.ft.s, time.Now, &channel.Run{ID: "run_o", Channel: channel.Feishu, MachineID: "mac", SessionID: "s1",
 		Started: time.Now(), ReplyTo: "om_other", Ext: map[string]string{"chat": testChat, "thread": "omt_other"}})
-	c.mu.Unlock()
 	p.ask(t, "ix_5", "要不要删除缓存")
 	p.clk.waitPending(t, 1)
 	p.clk.advance(threadPostSettle)
@@ -319,12 +315,8 @@ func TestThreadPostsNeedsYouNotHiddenByAnotherTopicsRun(t *testing.T) {
 func TestThreadPostsNoLineForACardInTheTopicItself(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	p := newFleetPost(t)
-	c := &p.ft.s.chans
-	c.mu.Lock()
-	p.ft.s.loadChannelStateLocked(context.Background())
-	c.st.Runs = append(c.st.Runs, &channel.Run{ID: "run_t", Channel: channel.Feishu, MachineID: "mac", SessionID: "s1",
+	keepRuns(p.ft.s, time.Now, &channel.Run{ID: "run_t", Channel: channel.Feishu, MachineID: "mac", SessionID: "s1",
 		Started: time.Now(), Ext: map[string]string{"chat": testChat, "thread": testThread}})
-	c.mu.Unlock()
 	p.ask(t, "ix_2", "要不要删除缓存")
 	p.clk.advance(time.Hour)
 	if got := p.lines(); len(got) != 0 {
@@ -337,14 +329,10 @@ func TestThreadPostsNoLineForACardInTheTopicItself(t *testing.T) {
 func TestThreadPostsNoLineWhenTheCardWentToTheDM(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	p := newFleetPost(t)
-	c := &p.ft.s.chans
-	c.mu.Lock()
-	p.ft.s.loadChannelStateLocked(context.Background())
-	c.st.Runs = append(c.st.Runs,
+	keepRuns(p.ft.s, time.Now,
 		&channel.Run{ID: "run_p", Channel: channel.Feishu, MachineID: "mac", SessionID: "s1", Started: time.Now(), ReplyTo: "om_dm"},
 		&channel.Run{ID: "run_t", Channel: channel.Feishu, MachineID: "mac", SessionID: "s1", Started: time.Now(), ReplyTo: "om_topic",
 			Ext: map[string]string{"chat": testChat, "thread": testThread}})
-	c.mu.Unlock()
 	p.ask(t, "ix_3", "要不要删除缓存")
 	p.clk.advance(time.Hour)
 	for _, l := range p.lines() {

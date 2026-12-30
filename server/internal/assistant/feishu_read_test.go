@@ -96,7 +96,7 @@ func TestFeishuReadSendsTheRequestToTheMainConversation(t *testing.T) {
 	}
 
 	// The answer goes under the message in its group, as cards with no process and no web link; then DONE.
-	e.s.finishChannelRun(run, &channel.Result{Answer: "结论：三条告警都来自同一次发布"})
+	finishRun(e.s, run, &channel.Result{Answer: "结论：三条告警都来自同一次发布"})
 	posts := e.f.appParams(AppFeishu, FeishuPost)
 	if len(posts) != 1 {
 		t.Fatalf("posts %v", posts)
@@ -123,7 +123,7 @@ func TestFeishuReadInATopic(t *testing.T) {
 		t.Fatalf("handoffs %+v", got)
 	}
 	run := e.readLive("fb_om_r2")
-	e.s.finishChannelRun(run, &channel.Result{Answer: "好的"})
+	finishRun(e.s, run, &channel.Result{Answer: "好的"})
 	posts := e.f.appParams(AppFeishu, FeishuPost)
 	if len(posts) != 1 || posts[0]["in_thread"] != true || posts[0]["chat_id"] != readChat {
 		t.Fatalf("posts %v", posts)
@@ -185,7 +185,7 @@ func TestFeishuReadKeepsCardsAndPrivateRunsOutOfTheGroup(t *testing.T) {
 		t.Fatalf("a question would go to %+v, with a line in %+v", r.Private, r.Topic)
 	}
 	e.deliver(privateEvent("om_p1", "另外帮我看下日程"))
-	runs := e.s.channelRuns(channel.Feishu)
+	runs := e.s.channels().Runs(channel.Feishu)
 	if len(runs) != 2 {
 		t.Fatalf("runs %+v", runs)
 	}
@@ -208,7 +208,7 @@ func TestFeishuReadCardsSkipAConcurrentTopic(t *testing.T) {
 	e.topicTodo("发版")
 	e.deliver(topicEvent("om_t1", "开始"))
 	e.read(readEvent("om_r5", "/read 看下", ""))
-	runs := e.s.channelRuns(channel.Feishu)
+	runs := e.s.channels().Runs(channel.Feishu)
 	if len(runs) != 2 {
 		t.Fatalf("runs %+v", runs)
 	}
@@ -254,9 +254,7 @@ func TestFeishuReadAnswerRetryKeepsItsKey(t *testing.T) {
 	needsLarkLayer(t)
 	e := directReadEnv(t)
 	now := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
-	e.s.chans.mu.Lock()
-	e.s.chans.now = func() time.Time { return now }
-	e.s.chans.mu.Unlock()
+	driveChannels(e.s, func() time.Time { return now })
 	e.read(readEvent("om_r6", "/read 看下", ""))
 	run := e.readLive("fb_om_r6")
 	var keys, cards []string
@@ -274,13 +272,13 @@ func TestFeishuReadAnswerRetryKeepsItsKey(t *testing.T) {
 		}
 		return map[string]any{"message_id": "om_answer"}, nil
 	})
-	e.s.finishChannelRun(run, &channel.Result{Answer: "结论：同一次发布"})
-	if r, _ := e.s.channelRunByID(run.ID); r == nil {
+	finishRun(e.s, run, &channel.Result{Answer: "结论：同一次发布"})
+	if !runWaits(e.s, run.ID) {
 		t.Fatal("the run ended although its answer did not get out")
 	}
 	now = now.Add(90 * time.Second)
-	e.s.finishChannelRun(run, &channel.Result{Answer: "结论：同一次发布"})
-	if r, _ := e.s.channelRunByID(run.ID); r != nil {
+	finishRun(e.s, run, &channel.Result{Answer: "结论：同一次发布"})
+	if runWaits(e.s, run.ID) {
 		t.Fatal("the run did not end after the retry")
 	}
 	if len(keys) != 2 || keys[0] == "" || keys[0] != keys[1] {

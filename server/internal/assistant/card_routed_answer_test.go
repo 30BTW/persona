@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -163,7 +165,7 @@ func TestRoutedScheduledPermissionToMainAllows(t *testing.T) {
 // reach the routed decision checks instead of the assistant-conversation rejection. Allow stays blocked by the current
 // unattended proof; Deny resolves as the reviewer's decision.
 func TestTaskLadderRoutedRoutineCardAnswerable(t *testing.T) {
-	e, ix := unattendedPermissionEnv(t, OriginTask)
+	e, ix := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 	mustDo(t, e.s.linkTodoAgent(context.Background(), e.todo.ID, "server", ix.SessionID, "Daily report", assistantHome, "claude"))
 	e.f.setItems(proto.Item{ID: "owner-input", ClientMsgID: "owner-message", Role: "user",
 		Kind: proto.KindText, Text: "Please run this now"})
@@ -445,7 +447,7 @@ func TestRoutedRoutineNonPermissionCardOwnerFlipRefused(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e, _ := unattendedPermissionEnv(t, OriginTask)
+			e, _ := unattendedPermissionEnv(t, conversationhistory.OriginTask)
 			mustDo(t, e.s.linkTodoAgent(context.Background(), e.todo.ID, "server", "scheduled-run", "Daily report", assistantHome, "claude"))
 			settleOriginsBackfill(t, e.s) // the link's publication follows up before the agent blocks on its card
 			// The env's current turn is the patrol round (unattended) at routing time.
@@ -542,7 +544,7 @@ func TestRoutedApprovalOfUnlistedSourceAnswersFromCard(t *testing.T) {
 	}
 	unansweredCard(t, e.s, ix.ID, done)
 	for sid, cwd := range map[string]string{"started-custom-0001": "/code/app", "started-nodir-0001": ""} { // shown to the user
-		e.s.noteOrigin(t.Context(), sid, convOrigin{MachineID: "server", Origin: OriginUser})
+		e.s.noteOrigin(t.Context(), sid, origins.New("server", conversationhistory.OriginUser, ""))
 		ix := selfPermission("ix_"+sid, sid)
 		ix.Cwd = cwd
 		done := e.raise(ix)

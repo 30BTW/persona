@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/visualevidence"
@@ -40,7 +41,7 @@ import (
 
 // verdictText is an ask's verdict line: the same words on its Lark card, the briefing's card and `brief` item, the board
 // and the snapshot. A verification ask (!a.Conclusion) reflects the to-do's effective delivery state.
-func verdictText(l i18n.Lang, a *acceptance.Ask, delivery *TodoDelivery) string {
+func verdictText(l i18n.Lang, a *acceptance.Ask, delivery *stages.TodoDelivery) string {
 	label := i18n.T(l, "assistant-reports.verdict_"+cmp.Or(a.Outcome, acceptance.OutcomeDone))
 	reason := a.Reason
 	switch {
@@ -57,19 +58,19 @@ func verdictText(l i18n.Lang, a *acceptance.Ask, delivery *TodoDelivery) string 
 
 // verifyReason picks the verification ask's reason from the to-do's effective delivery state: only explicit live says
 // deployed; held states name their gate; none or missing live evidence stays neutral.
-func verifyReason(l i18n.Lang, delivery *TodoDelivery) string {
+func verifyReason(l i18n.Lang, delivery *stages.TodoDelivery) string {
 	state := ""
 	if delivery != nil {
 		state = delivery.State
 	}
 	switch state {
-	case deliveryLive:
+	case stages.DeliveryLive:
 		return i18n.T(l, "assistant-reports.verdict_deployed")
-	case deliveryPR:
+	case stages.DeliveryPR:
 		return i18n.T(l, "assistant-reports.verdict_verify_pr")
-	case deliveryMerged:
+	case stages.DeliveryMerged:
 		return i18n.T(l, "assistant-reports.verdict_verify_merged")
-	case deliveryOff:
+	case stages.DeliveryOff:
 		return i18n.T(l, "assistant-reports.verdict_verify_off")
 	default:
 		return i18n.T(l, "assistant-reports.verdict_verify")
@@ -164,8 +165,8 @@ func (s *Service) conclusionCard(ctx context.Context, t Todo, a acceptance.Ask) 
 	delivery := currentDelivery(t)
 	notice := acceptedDeliveryNotice(l, t)
 	var live, repairTitle, repairURL string
-	if notice == "" || delivery != nil && delivery.State == deliveryLive {
-		live = liveText(l, s.todoStages(ctx)[t.ID])
+	if notice == "" || delivery != nil && delivery.State == stages.DeliveryLive {
+		live = liveText(l, s.taskStage(ctx, t.ID))
 	}
 	if r := triageLatestReview(t.Supervision); r != nil && r.FollowUpMode == taskapp.FollowUpModeDecide && r.FollowUpTodoID != "" {
 		if f, ok := s.todoNow(r.FollowUpTodoID); ok && f.DoneAt == nil {
@@ -417,14 +418,14 @@ func fitDecisionOptions(l i18n.Lang, a *acceptance.Ask, budget int) (string, boo
 }
 
 // liveText says how far a task's work went out, from its delivery (delivery.go) or else its stage; "" when not known.
-func liveText(l i18n.Lang, st todoStage) string {
+func liveText(l i18n.Lang, st stages.TodoStage) string {
 	if d := st.Delivery; d != nil {
 		switch d.State {
-		case deliveryLive:
+		case stages.DeliveryLive:
 			return i18n.T(l, "assistant-reports.live_live")
-		case deliveryNone:
+		case stages.DeliveryNone:
 			return i18n.T(l, "assistant-reports.live_none")
-		case deliveryPR, deliveryMerged, deliveryOff:
+		case stages.DeliveryPR, stages.DeliveryMerged, stages.DeliveryOff:
 			return i18n.T(l, "assistant-reports.live_held_"+d.State)
 		}
 	}
@@ -634,7 +635,7 @@ func (s *Service) conclusionLink(ctx context.Context, t Todo, in conclusionInput
 	if u := validWebURL(in.Link); u != "" {
 		return u
 	}
-	if pr := validWebURL(cmp.Or(s.todoStages(ctx)[t.ID].PR, t.PRURL)); pr != "" {
+	if pr := validWebURL(cmp.Or(s.taskStage(ctx, t.ID).PR, t.PRURL)); pr != "" {
 		return pr
 	}
 	if pr := s.todoRepositoryDeliveryPR(ctx, t.ID); pr != "" {

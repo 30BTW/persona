@@ -195,7 +195,7 @@ func (s *Service) stopReceiptRechecks() {
 func waitTaskTimers(s *Service) {
 	s.tasks.rechecks.Wait()
 	s.tasks.settle.Wait() // none before stopTaskSettleTimers disarmed them (taskapp.SettleTimers.Wait)
-	s.reports.timer.Wait()
+	s.reports().Wait()
 }
 
 // stopTaskTimers stops the receipt rechecks, settle timers and report timers for good, waiting for none: none fires
@@ -203,14 +203,7 @@ func waitTaskTimers(s *Service) {
 func stopTaskTimers(s *Service) {
 	s.tasks.rechecks.Stop()
 	s.stopTaskSettleTimers()
-	s.reports.timer.Stop()
-	s.reports.mu.Lock()
-	pending := len(s.reports.pending)
-	s.reports.pending = nil
-	s.reports.mu.Unlock()
-	if pending > 0 {
-		s.logf("bots: report: stopped with %d report(s) pending (dropped)", pending)
-	}
+	s.reports().Stop()
 }
 
 func (s *Service) runReceiptRecheck(ctx context.Context, w schedule.DelayedWait, persisted bool) {

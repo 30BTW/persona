@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/availability"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -122,7 +123,7 @@ func TestNewConversationStartsOnABackupWhileItsLauncherIsLimited(t *testing.T) {
 	t.Run("not the owner's start", func(t *testing.T) {
 		s, f := limitStartFixture(t)
 		setLimitHealth(s, "gw", time.Now().Add(2*time.Hour))
-		if _, err := s.Start(context.Background(), StartParams{Text: "daily digest", Origin: OriginTask}); err != nil {
+		if _, err := s.Start(context.Background(), StartParams{Text: "daily digest", Origin: conversationhistory.OriginTask}); err != nil {
 			t.Fatal(err)
 		}
 		if p := f.lastSend(t); p["launcher"] != "gw" {

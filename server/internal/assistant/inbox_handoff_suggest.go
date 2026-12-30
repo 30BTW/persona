@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	titlebook "github.com/nwverse/persona/server/internal/assistant/conversation/titles"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"strings"
 	"sync"
 	"time"
@@ -133,7 +134,7 @@ func (s *Service) inboxHandoffTargets(ctx context.Context, todoID, selfSid strin
 }
 
 func (s *Service) sessionEligibleForHandoff(ctx context.Context, machine string, c proto.Session) bool {
-	return c.Assistant && !c.Archived && !c.IsDeleted() && c.Origin != OriginInbox && spaceOf(c) == "" &&
+	return c.Assistant && !c.Archived && !c.IsDeleted() && c.Origin != conversationhistory.OriginInbox && spaceOf(c) == "" &&
 		!s.isGuest(ctx, machine, c.SessionID) && !s.isBackground(ctx, c.SessionID)
 }
 

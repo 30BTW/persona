@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/bgjobwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -219,7 +220,7 @@ func TestSupervisionPRConflictFailedDispatchReleasesReservation(t *testing.T) {
 	st.FailKey(relayKey, errors.New("synthetic relay queue read failure"))
 	s, f, task := newPRConflictTask(t, st)
 	ctx := context.Background()
-	if err := s.applyPRStatus(ctx, task, TodoPRStatus{
+	if err := s.applyPRStatus(ctx, task, stages.TodoPRStatus{
 		URL: task.PRURL, State: "open", HeadOID: "head-a", Conflicts: true, CheckedAt: time.Now(),
 	}); err != nil {
 		t.Fatal(err)

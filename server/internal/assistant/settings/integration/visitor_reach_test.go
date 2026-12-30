@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -254,7 +255,7 @@ func TestVisitorConversationsHaveNoSideChats(t *testing.T) {
 	var origins map[string]map[string]any
 	_, err := w.db.Setting(ctx, "assistant.origins", &origins)
 	must(t, err)
-	origins["aside-old"] = map[string]any{"machine_id": "server", "origin": assistant.OriginAside, "ref": w.full, "by": "start", "at": w.at}
+	origins["aside-old"] = map[string]any{"machine_id": "server", "origin": conversationhistory.OriginAside, "ref": w.full, "by": "start", "at": w.at}
 	must(t, w.db.PutSetting(ctx, "assistant.origins", origins))
 	w.hub.list("server", proto.Session{SessionID: "aside-old", MachineID: "server", Cwd: "/home/u/.persona/assistant", Assistant: true, Status: proto.StatusIdle, UpdatedAt: w.at})
 	w.restart(w.db)

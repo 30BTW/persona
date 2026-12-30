@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -280,8 +281,8 @@ func TestAcceptedRemovesConfirmedNonPR(t *testing.T) {
 				defer server.Close()
 				s.deploy.forge = githubForge{base: server.URL, client: server.Client()}
 				ctx := context.Background()
-				s.watchDeploy(ctx, todo.ID, deployWatch{PR: "https://github.com/o/r/pull/9", Since: time.Now()})
-				s.setTaskDelivery(ctx, todo.ID, TodoDelivery{State: deliveryMerged})
+				s.stages().WatchDeploy(ctx, todo.ID, stages.DeployWatch{PR: "https://github.com/o/r/pull/9", Since: time.Now()})
+				s.setTaskDelivery(ctx, todo.ID, stages.TodoDelivery{State: stages.DeliveryMerged})
 				if kind == "cached outage" {
 					s.deploy.githubDown = time.Now().Add(time.Hour)
 				}
@@ -290,7 +291,7 @@ func TestAcceptedRemovesConfirmedNonPR(t *testing.T) {
 				}
 				got := todoNow(s, todo.ID)
 				failSupervisionIf(t, got.DoneAt == nil || got.PRURL != "" || len(got.PRs) != 0 || got.Supervision.State != reviewAccepted, "not accepted without the false PR: %+v", got)
-				stages := s.todoStages(ctx)
+				stages := s.stages().All(ctx)
 				if st := stages[todo.ID]; st.PR != "" || len(st.PRs) != 0 || st.Deploy != nil {
 					t.Fatalf("false PR survived in stage storage: %+v", st)
 				}
@@ -387,7 +388,7 @@ func TestForgetTaskPRKeepsStateOnWriteFailure(t *testing.T) {
 	if got := todoNow(s, todo.ID); got.PRURL != pr {
 		t.Fatalf("in-memory task changed on failed write: %+v", got)
 	}
-	if got := s.todoStages(ctx)[todo.ID]; got.PR != pr {
+	if got := s.taskStage(ctx, todo.ID); got.PR != pr {
 		t.Fatalf("stage book changed on failed write: %+v", got)
 	}
 }
@@ -403,10 +404,10 @@ func TestForgetTaskPRPersistsRemoval(t *testing.T) {
 	s.setTaskStage(ctx, todo.ID, "review", pr)
 	s.setTaskStage(ctx, todo.ID, "review", real)
 	s.setTaskStage(ctx, todo.ID, "review", pr)
-	s.watchDeploy(ctx, todo.ID, deployWatch{PR: pr, Since: time.Now()})
+	s.stages().WatchDeploy(ctx, todo.ID, stages.DeployWatch{PR: pr, Since: time.Now()})
 	requireSupervisionOK(t, s.forgetTaskPR(ctx, todo.ID, pr, real))
 	restarted, _ := newTaskServiceOn(t, st)
-	got := restarted.todoStages(ctx)[todo.ID]
+	got := restarted.taskStage(ctx, todo.ID)
 	failSupervisionIf(t, got.PR != real || slices.Contains(got.PRs, pr) || got.Deploy != nil, "non-PR removal did not survive restart: %+v", got)
 	if current := todoNow(s, todo.ID); current.PRURL != real || slices.Contains(current.PRs, pr) {
 		t.Fatalf("task disagrees with persisted stages: %+v", current)
@@ -673,7 +674,7 @@ func TestDefaultMergedGateParkAndWakeCloseoutLoop(t *testing.T) {
 	ctx := context.Background()
 	prURL := "https://github.com/o/r/pull/9"
 	s.setTaskStage(ctx, todo.ID, "review", prURL)
-	forge := &statusForge{status: TodoPRStatus{State: "open"}}
+	forge := &statusForge{status: stages.TodoPRStatus{State: "open"}}
 	s.deploy.forge = forge
 	s.deploy.hubBuild = func(context.Context) (string, string, error) { return "dev", "", nil }
 	s.deploy.listPaths = []string{}
@@ -706,7 +707,7 @@ func TestDefaultMergedGateParkAndWakeCloseoutLoop(t *testing.T) {
 	}
 
 	// 3. PR merges -> sweepPRStatuses wakes supervision to reviewPending.
-	forge.status = TodoPRStatus{State: "merged"}
+	forge.status = stages.TodoPRStatus{State: "merged"}
 	forge.merged = true
 	forge.sha = mergeSHA
 	s.sweepPRStatuses(ctx, time.Now().Add(time.Minute))

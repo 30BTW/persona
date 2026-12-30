@@ -168,7 +168,7 @@ func TestMessageSourcesUserEntryAndFilters(t *testing.T) {
 			t.Fatal("an automated source appeared as user-message navigation")
 		}
 	}
-	if _, err := s.startConversation(ctx, startParams{Text: "Read the result.", Source: source, Origin: OriginSpawned}); err != nil {
+	if _, err := s.startConversation(ctx, startParams{Text: "Read the result.", Source: source, Origin: conversationhistory.OriginSpawned}); err != nil {
 		t.Fatal(err)
 	}
 	assertSentSource(t, f, source)

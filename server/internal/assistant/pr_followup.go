@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -310,7 +311,7 @@ const (
 
 type followupObserveResult struct {
 	outcome followupObserveOutcome
-	status  TodoPRStatus
+	status  stages.TodoPRStatus
 	reason  string
 }
 
@@ -371,7 +372,7 @@ func (s *Service) observeFollowupPR(ctx context.Context, url string, f prStatusF
 
 // applyFollowupObservation clears terminal subscriptions, records news for the next conversation turn, and refreshes
 // the stored facts and active watch status for PRs that remain open.
-func (s *Service) applyFollowupObservation(ctx context.Context, st prFollowupStore, sub repository.PRFollowup, status TodoPRStatus, observedAt time.Time) {
+func (s *Service) applyFollowupObservation(ctx context.Context, st prFollowupStore, sub repository.PRFollowup, status stages.TodoPRStatus, observedAt time.Time) {
 	terminal := status.State == "merged" || status.State == "closed"
 	// Conflict and review only act on the current head, and each head is recorded once.
 	newConflict := status.State == "open" && status.Conflicts && status.HeadOID != "" &&
@@ -391,7 +392,7 @@ func (s *Service) applyFollowupObservation(ctx context.Context, st prFollowupSto
 	case terminal:
 		s.observeWorkspaceMerge(ctx, sub.TodoID, status)
 		// An open observation proves a transition. Forge time can also prove one before the first poll.
-		if (sub.State == repository.ReviewOpen || status.terminalAt.After(sub.CreatedAt)) &&
+		if (sub.State == repository.ReviewOpen || status.TerminalAt.After(sub.CreatedAt)) &&
 			!s.keepPRFollowup(ctx, sub, title, supervisor, status.State, status.HeadOID) {
 			return // retry the observation until the quiet record is safe
 		}

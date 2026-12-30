@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -91,7 +92,7 @@ func TestTraexIsOfferedForTerminalAgentsAndInboxExecution(t *testing.T) {
 	}
 	params = f.sends[before]
 	f.mu.Unlock()
-	for key, want := range map[string]any{"launcher": "traex", "model": "example-fast", "effort": "xhigh", "origin": OriginInbox, "origin_known": true, "inbox_permission_mode": proto.ModeBypass} {
+	for key, want := range map[string]any{"launcher": "traex", "model": "example-fast", "effort": "xhigh", "origin": conversationhistory.OriginInbox, "origin_known": true, "inbox_permission_mode": proto.ModeBypass} {
 		if params[key] != want {
 			t.Errorf("assistant.send %s = %#v, want %#v", key, params[key], want)
 		}
@@ -105,9 +106,9 @@ func TestInboxReplyKeepsSessionLauncherAndModel(t *testing.T) {
 	setModel(t, s, "assistant", ModelBinding{Provider: "launcher.agy"})
 	const sid = "inbox-chat"
 	f.setSessions("server", proto.Session{SessionID: sid, Assistant: true, Launcher: "traex", Agent: "traex", Model: "example-fast", Effort: "xhigh"})
-	s.originSet(t.Context(), "server", sid, OriginInbox, "", "")
+	s.originSet(t.Context(), "server", sid, conversationhistory.OriginInbox, "", "")
 	params, err := s.sendParams(t.Context(), SendParams{MachineID: "server", SessionID: sid, Params: map[string]any{"text": "Continue"}})
-	if err != nil || params["launcher"] != "traex" || params["model"] != "example-fast" || params["origin"] != OriginInbox {
+	if err != nil || params["launcher"] != "traex" || params["model"] != "example-fast" || params["origin"] != conversationhistory.OriginInbox {
 		t.Fatalf("Inbox reply: %v, %v", params, err)
 	}
 }
@@ -357,7 +358,7 @@ func TestInboxAgentModelConfigCompatibilityAndInheritance(t *testing.T) {
 			t.Fatalf("inherited %s: effective=%+v status=%q incompatible=%v, want %q / true", tc.provider, got.Effective, got.Status, got.ProviderIncompatible, wantStatus)
 		}
 		before := len(f.sends)
-		_, err := s.startOn(ctx, "server", StartParams{Text: "handle inbox", Purpose: models.PurposeAgent, Origin: OriginInbox}, false)
+		_, err := s.startOn(ctx, "server", StartParams{Text: "handle inbox", Purpose: models.PurposeAgent, Origin: conversationhistory.OriginInbox}, false)
 		var re *rpc.Error
 		if !errors.Is(err, models.ErrInboxLauncherIncompatible) || !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
 			t.Fatalf("startOn inbox with %s returned %v, want CodeLauncherIncompatible", tc.provider, err)

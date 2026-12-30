@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -51,7 +52,7 @@ type boardRow struct {
 func (s *Service) boardRows(ctx context.Context, l i18n.Lang, web string, now time.Time) []boardRow {
 	var rows []boardRow
 	for _, ix := range s.visiblePendingInteractions() {
-		if s.interactionEnded(ix.ID) { // over, though its entry is still being taken away
+		if s.channels().Over(ix.ID) { // over, though its entry is still being taken away
 			continue
 		}
 		link := web
@@ -128,9 +129,9 @@ func boardWait(l i18n.Lang, d time.Duration) string { return briefingadapt.WaitD
 type awaitingAccept struct {
 	todo, title, machine, session string
 	since                         time.Time
-	ask                           acceptance.Ask // its verdict for a conclusion's row (conclusion.go)
-	review                        *TaskReview    // active accepted review for owner verification
-	delivery                      *TodoDelivery  // effective delivery state (currentDelivery)
+	ask                           acceptance.Ask       // its verdict for a conclusion's row (conclusion.go)
+	review                        *TaskReview          // active accepted review for owner verification
+	delivery                      *stages.TodoDelivery // effective delivery state (currentDelivery)
 }
 
 // awaitingAcceptance are the to-dos whose "Please verify" ask is up (with a card or without, NoCard) and not passed: the ones that can still be passed

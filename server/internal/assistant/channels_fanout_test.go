@@ -5,7 +5,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -60,7 +59,7 @@ func TestChannelPushReachesTheOtherChannelsPastAHungOne(t *testing.T) {
 		if got["text"] != "🔔 Status\n\nThe notification" || got["kind"] != channel.OutPush {
 			t.Fatalf("unexpected notification: %v", got)
 		}
-		if !s.pushedLately("otherchat", "server", "s1") || s.pushedLately("examplechat", "server", "s1") {
+		if !s.channels().PushedLately("otherchat", "server", "s1") || s.channels().PushedLately("examplechat", "server", "s1") {
 			t.Fatal("only the channel whose push went out may be marked pushed")
 		}
 	})
@@ -90,25 +89,17 @@ func TestChannelInteractionAsksTheOtherChannelsPastAHungOne(t *testing.T) {
 			}
 			return map[string]any{"channels": views}, nil
 		})
-		s.chans.mu.Lock()
 		for _, id := range []string{"examplechat", "otherchat"} {
-			s.channelPrefLocked(id).Features = map[string]bool{channel.FeatureAsks: true, channel.FeatureAllAsks: true}
+			setChannelFeatures(t, s, id, map[string]bool{channel.FeatureAsks: true, channel.FeatureAllAsks: true})
 		}
-		s.chans.mu.Unlock()
 		ix := proto.Interaction{ID: "ix_1", Kind: proto.IxPermission, MachineID: "server", SessionID: "s1", Cwd: "/work/project",
 			ToolName: "Bash", Summary: "Run the tests"}
 		got := fanOutPastHungChannel(t, f, func() { s.channelInteraction(ix) })
 		if got["ref"] != "ask:ix_1" || got["kind"] != channel.OutAsk {
 			t.Fatalf("unexpected ask: %v", got)
 		}
-		var waiting []string
-		s.chans.mu.Lock()
-		for _, a := range s.chans.st.Asks {
-			waiting = append(waiting, a.Channel)
-		}
-		s.chans.mu.Unlock()
-		if !slices.Equal(waiting, []string{"otherchat"}) {
-			t.Fatalf("only otherchat got the ask, so only it may wait for an answer: %v", waiting)
+		if hung, other := s.channels().Waiting("examplechat").Asks, s.channels().Waiting("otherchat").Asks; hung != 0 || other != 1 {
+			t.Fatalf("only otherchat got the ask, so only it may wait for an answer: %d, %d", hung, other)
 		}
 	})
 }

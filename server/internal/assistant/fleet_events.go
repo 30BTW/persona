@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
@@ -568,7 +569,10 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		}
 		cfg := s.settings(ctx)
 		tools, full, guest := exttools.DiscoveryToolsWithLevel(out, out["tools"], s.ext, cfg.Tools.CodeMode(),
-			p.Assistant && s.assistantDiscovery(ctx, machine, session), p.Guest || s.isGuest(ctx, machine, session), toolSetOf(ctx), exttools.WorkerCodeModeCheck(ctx, machine, session, s.conversationAgyRestriction, s.conversationOriginOf, s.session))
+			p.Assistant && s.assistantDiscovery(ctx, machine, session), p.Guest || s.isGuest(ctx, machine, session), toolSetOf(ctx), exttools.WorkerCodeModeCheck(ctx, machine, session, s.conversationAgyRestriction, func(ctx context.Context, session string) (string, error) {
+				o, err := s.origins().On(ctx, "", session)
+				return o.Kind(), err
+			}, s.session))
 		if p.ToolSet == assistantwire.ToolSetDesktop || p.ToolSet == assistantwire.ReadonlyReportsToolSet {
 			return out, true, nil
 		}
@@ -653,14 +657,14 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		// conversation cannot replay its board after the owner switches chats.
 		if assistantwire.IsResourceLaneTool(p.Name()) {
 			main := s.isMainOn(ctx, machine, p.SessionID())
-			if !p.VerifiedLaneCaller(main) || p.Origin() == OriginAside ||
+			if !p.VerifiedLaneCaller(main) || p.Origin() == conversationhistory.OriginAside ||
 				main && !s.assistantCaller(ctx, machine, p.SessionID()) ||
 				!main && (!s.laneAgent(ctx, machine, p.SessionID()) || !s.a2aToolAllowed(ctx, s.a2aConfig(ctx), a2aRef{s.canonical(machine), p.SessionID()})) {
 				return proto.TextResult("lane tool requires a verified caller with the matching role", true), true, nil
 			}
 			ctx = context.WithValue(ctx, verifiedLaneCallerKey{}, p.SessionID())
 		}
-		if p.Name() == modapi.MessageReactTool && (p.VisibilityUnattributed() || p.SessionID() == "" || p.Guest() || !p.Assistant() || p.Origin() == OriginAside) {
+		if p.Name() == modapi.MessageReactTool && (p.VisibilityUnattributed() || p.SessionID() == "" || p.Guest() || !p.Assistant() || p.Origin() == conversationhistory.OriginAside) {
 			return proto.TextResult("unknown tool "+p.Name(), true), true, nil
 		}
 		if p.Name() == expandEventTool {
@@ -745,7 +749,7 @@ func (s *Service) nodeRequest(ctx context.Context, machine, method string, param
 		if !executed.Load() && err == nil && !res.IsError && p.Name() == assistantwire.ResourceLaneTool {
 			res = s.sharedResources().RecheckLane(ctx, s.canonical(machine), p.SessionID(), res)
 		} else if !executed.Load() && err == nil && (p.ExternalData() || exttools.TaintsTurn(s.ext, p.Name())) { // a replay hands this turn an external_data tool's first result (its receipt says so, or the tool still does): taint it as that call did (mcpCallWithOrigin), an aside's in its parent
-			if parent, aside, err := s.asideAuthority(ctx, machine, session, p.Origin()); err == nil && aside && (p.Assistant() || p.Origin() == OriginAside) {
+			if parent, aside, err := s.asideAuthority(ctx, machine, session, p.Origin()); err == nil && aside && (p.Assistant() || p.Origin() == conversationhistory.OriginAside) {
 				session = parent
 			}
 			s.autonomyEngine().MarkExternalDataTurn(s.canonical(machine), session, exttools.ExternalDataReason, time.Now())
@@ -880,7 +884,7 @@ func (s *Service) FleetEvent(ctx context.Context, name string, params json.RawMe
 		s.invalidateDevicesList()
 	case assistantwire.EventArtifactDraftSettled, assistantwire.EventArtifactStateSettled:
 		// Settlement belongs to the manager's port, including work admitted before a live switch.
-		if wp := s.origins.publishing; wp != nil {
+		if wp := s.webPublish.port; wp != nil {
 			wp.OnHubEvent(name, params)
 		}
 	default:

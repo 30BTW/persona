@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -286,7 +287,7 @@ func TestScheduleTierRequiresAssistantLauncher(t *testing.T) {
 				t.Fatal(err)
 			}
 			send := f.lastSend(t)
-			for k, want := range map[string]any{"launcher": "traex", "model": "m-fast", "effort": "high", "permission_mode": "plan", "origin": OriginTask, "origin_known": true} {
+			for k, want := range map[string]any{"launcher": "traex", "model": "m-fast", "effort": "high", "permission_mode": "plan", "origin": conversationhistory.OriginTask, "origin_known": true} {
 				if send[k] != want {
 					t.Errorf("scheduled assistant.send %s = %v, want %v", k, send[k], want)
 				}

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -28,11 +29,9 @@ func TestPRLifecycleDemotionReopensSatisfiedDependentPostgres(t *testing.T) {
 	}
 	mergedAt := time.Now().UTC()
 	s.setTaskStage(ctx, pre.ID, "merge", delivery)
-	s.reports.mu.Lock()
-	stage := s.reports.stages[pre.ID]
-	stage.PRStatus = &TodoPRStatus{URL: delivery, State: "merged", CheckedAt: mergedAt}
-	s.reports.stages[pre.ID] = stage
-	s.reports.mu.Unlock()
+	stage := s.taskStage(t.Context(), pre.ID)
+	stage.PRStatus = &stages.TodoPRStatus{URL: delivery, State: "merged", CheckedAt: mergedAt}
+	setStage(s, pre.ID, stage)
 	s.todos.mu.Lock()
 	s.todos.todos[pre.ID].PRStatus = stage.PRStatus
 	s.todos.mu.Unlock()
@@ -64,8 +63,8 @@ func TestPRLifecycleDemotionReopensSatisfiedDependentPostgres(t *testing.T) {
 	if got := todoNow(s, pre.ID); got.DoneAt != nil || got.PRURL != "" || len(got.PRs) != 0 || got.PRStatus != nil || len(got.OtherPRs) != 0 {
 		t.Fatalf("demotion changed prerequisite lifecycle or left in-memory stage PRs: %+v", got)
 	}
-	var persisted map[string]todoStage
-	ok, err := st.Setting(ctx, reportStagesKey, &persisted)
+	var persisted map[string]stages.TodoStage
+	ok, err := st.Setting(ctx, stages.Key, &persisted)
 	if err != nil || !ok {
 		t.Fatalf("read persisted stage ledger: ok=%v, %v", ok, err)
 	}

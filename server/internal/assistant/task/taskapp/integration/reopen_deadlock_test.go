@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -1242,22 +1243,22 @@ func TestParkedPRWakeAfterCheckDoneResumedRoundAccepts(t *testing.T) {
 
 		// 6. PR merges -> park ends into pending_review, delivery.state=merged, agent idle/stopped.
 		mergedAt := time.Now().UTC()
-		var stages map[string]map[string]any
-		if _, err := database.Setting(ctx, db.TodoStagesKey, &stages); err != nil {
+		var saved map[string]map[string]any
+		if _, err := database.Setting(ctx, db.TodoStagesKey, &saved); err != nil {
 			t.Fatal(err)
 		}
-		if stages == nil {
-			stages = map[string]map[string]any{}
+		if saved == nil {
+			saved = map[string]map[string]any{}
 		}
-		st := stages[todoID]
+		st := saved[todoID]
 		if st == nil {
 			st = map[string]any{}
 		}
 		st["pr"] = prURL
-		st["pr_status"] = assistant.TodoPRStatus{URL: prURL, State: "merged", CheckedAt: mergedAt}
-		st["delivery"] = assistant.TodoDelivery{State: "merged", At: mergedAt}
-		stages[todoID] = st
-		if err := database.PutSetting(ctx, db.TodoStagesKey, stages); err != nil {
+		st["pr_status"] = stages.TodoPRStatus{URL: prURL, State: "merged", CheckedAt: mergedAt}
+		st["delivery"] = stages.TodoDelivery{State: "merged", At: mergedAt}
+		saved[todoID] = st
+		if err := database.PutSetting(ctx, db.TodoStagesKey, saved); err != nil {
 			t.Fatal(err)
 		}
 		rows, err = database.ListTodoSupervision(ctx)

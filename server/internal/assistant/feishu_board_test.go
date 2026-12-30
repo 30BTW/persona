@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -401,9 +402,8 @@ func TestBoardFollowsPleaseVerify(t *testing.T) {
 	e.s.todos.todos["todo_v"] = &Todo{ID: "todo_v", Title: "修登录崩溃"}
 	e.s.todos.todos["todo_w"] = &Todo{ID: "todo_w", Title: "改文案"}
 	// Both are at the stage already, so passing one moves no stage: the board must follow the pass itself.
-	e.s.reports.mu.Lock()
-	e.s.reports.loaded, e.s.reports.stages = true, map[string]todoStage{"todo_v": {Stage: "verify"}, "todo_w": {Stage: "verify"}}
-	e.s.reports.mu.Unlock()
+	setStage(e.s, "todo_v", stages.TodoStage{Stage: "verify"})
+	setStage(e.s, "todo_w", stages.TodoStage{Stage: "verify"})
 	acceptancetest.Put(e.s.accept, "todo_v", acceptance.Ask{MessageID: "om_v", Messages: []string{"om_v"}, AskedAt: e.clk.Now().Add(-time.Hour)})
 	acceptancetest.Put(e.s.accept, "todo_w", acceptance.Ask{MessageID: "om_w", Messages: []string{"om_w"}, AskedAt: e.clk.Now().Add(-time.Hour)})
 	e.s.boardChanged() // what askAcceptance does once the card is out

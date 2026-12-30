@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -87,7 +88,7 @@ func TestParentCloseoutHooksAndPartialCompletion(t *testing.T) {
 			s.setTaskStage(ctx, child1.ID, "merge", pr1)
 			s.setTaskStage(ctx, child2.ID, "merge", pr2)
 			for id, pr := range map[string]string{child1.ID: pr1, child2.ID: pr2} {
-				if err := s.applyPRStatus(ctx, todoNow(s, id), TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}); err != nil {
+				if err := s.applyPRStatus(ctx, todoNow(s, id), stages.TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}); err != nil {
 					t.Fatal(err)
 				}
 			}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -91,34 +92,34 @@ func newNeedsUserTaskWithLark(t *testing.T, st Store) (*Service, *fakeHub, Todo,
 func TestPRStatusChangesDuringNeedsUserWakeWithoutMutatingCard(t *testing.T) {
 	cases := []struct {
 		name     string
-		initial  *TodoPRStatus
-		incoming TodoPRStatus
+		initial  *stages.TodoPRStatus
+		incoming stages.TodoPRStatus
 		wantText string
 	}{
 		{
 			name:     "approved",
-			initial:  &TodoPRStatus{State: "open", HeadOID: "sha1", Review: "required", Checks: "success"},
-			incoming: TodoPRStatus{State: "open", HeadOID: "sha1", Review: "approved", Checks: "success"},
+			initial:  &stages.TodoPRStatus{State: "open", HeadOID: "sha1", Review: "required", Checks: "success"},
+			incoming: stages.TodoPRStatus{State: "open", HeadOID: "sha1", Review: "approved", Checks: "success"},
 			wantText: "was approved",
 		},
 		{
 			name:     "merged",
-			initial:  &TodoPRStatus{State: "open", HeadOID: "sha1", Review: "required", Checks: "success"},
-			incoming: TodoPRStatus{State: "merged", HeadOID: "sha1", Review: "approved", Checks: "success"},
+			initial:  &stages.TodoPRStatus{State: "open", HeadOID: "sha1", Review: "required", Checks: "success"},
+			incoming: stages.TodoPRStatus{State: "merged", HeadOID: "sha1", Review: "approved", Checks: "success"},
 			wantText: "was merged",
 		},
 		{
 			name:     "closed",
-			initial:  &TodoPRStatus{State: "open", HeadOID: "sha1", Review: "pending", Checks: "none"},
-			incoming: TodoPRStatus{State: "closed", HeadOID: "sha1", Review: "pending", Checks: "none"},
+			initial:  &stages.TodoPRStatus{State: "open", HeadOID: "sha1", Review: "pending", Checks: "none"},
+			incoming: stages.TodoPRStatus{State: "closed", HeadOID: "sha1", Review: "pending", Checks: "none"},
 			wantText: "was closed without merging",
 		},
 		{
 			name:    "changes_requested",
-			initial: &TodoPRStatus{State: "open", HeadOID: "sha1", Review: "pending", Checks: "success"},
-			incoming: TodoPRStatus{
+			initial: &stages.TodoPRStatus{State: "open", HeadOID: "sha1", Review: "pending", Checks: "success"},
+			incoming: stages.TodoPRStatus{
 				State: "open", HeadOID: "sha1", Review: "changes_requested", Checks: "success",
-				actionableReview: prActionableReview{ID: 77, Author: "alice", State: "CHANGES_REQUESTED", Body: "Please add nil guard"},
+				ActionableReview: stages.PrActionableReview{ID: 77, Author: "alice", State: "CHANGES_REQUESTED", Body: "Please add nil guard"},
 			},
 			wantText: "has changes requested by alice: Please add nil guard",
 		},
@@ -195,7 +196,7 @@ func TestNeedsUserExternalInfoDraftPRFeedbackKeepsDecision(t *testing.T) {
 	}
 	s, hub, task, posts, updates := setupNeedsUserTaskWithLark(t, st)
 	// The setup turn queued its own Lark report. Drain it before taking the card snapshot for PR feedback.
-	s.sendReports()
+	waitReportQueue(t, s)
 	holdDigest(s)
 	turnPREventsRouteOn(t, s)
 	feedbackTestSendReceipt(hub, agentSendReply{OK: true})
@@ -440,7 +441,7 @@ func TestNeedsUserExternalInfoSilentFinishKeepsCardIntact(t *testing.T) {
 
 	beforeAsk := *askOf(s, todo.ID)
 	beforeNotices := len(f.notices())
-	if err := s.applyPRStatus(ctx, todoNow(s, todo.ID), TodoPRStatus{
+	if err := s.applyPRStatus(ctx, todoNow(s, todo.ID), stages.TodoPRStatus{
 		URL: url, State: "open", HeadOID: "sha1", Review: "approved", Checks: "success", CheckedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)
@@ -640,7 +641,7 @@ func TestNeedsUserExternalInfoIdempotentDedupeAcrossSweepsAndRestart(t *testing.
 	s.setTaskStage(ctx, todo.ID, "review", url)
 
 	now := time.Now().UTC()
-	forge := &statusForge{status: TodoPRStatus{State: "open", HeadOID: "sha-a", Review: "approved", Checks: "success"}}
+	forge := &statusForge{status: stages.TodoPRStatus{State: "open", HeadOID: "sha-a", Review: "approved", Checks: "success"}}
 	s.deploy.forge = forge
 
 	beforeNotices := len(f.notices())
@@ -667,7 +668,7 @@ func TestNeedsUserExternalInfoIdempotentDedupeAcrossSweepsAndRestart(t *testing.
 	// Repeated sweep past deployRecheck with the exact same PR state must NOT emit another wake.
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck+time.Minute))
 	// Direct applyPRStatus with the same state also must NOT emit another wake.
-	if err := s.applyPRStatus(ctx, todoNow(s, todo.ID), TodoPRStatus{
+	if err := s.applyPRStatus(ctx, todoNow(s, todo.ID), stages.TodoPRStatus{
 		URL: url, State: "open", HeadOID: "sha-a", Review: "approved", Checks: "success", CheckedAt: now.Add(2 * deployRecheck),
 	}); err != nil {
 		t.Fatal(err)
@@ -692,7 +693,7 @@ func TestNeedsUserExternalInfoIdempotentDedupeAcrossSweepsAndRestart(t *testing.
 	}
 
 	// A genuinely NEW external event (PR merged) on the reloaded service MUST wake supervision once!
-	if err := reloaded.applyPRStatus(ctx, reloadedTodo, TodoPRStatus{
+	if err := reloaded.applyPRStatus(ctx, reloadedTodo, stages.TodoPRStatus{
 		URL: url, State: "merged", HeadOID: "sha-a", Review: "approved", Checks: "success", CheckedAt: now.Add(3 * deployRecheck),
 	}); err != nil {
 		t.Fatal(err)
@@ -714,7 +715,7 @@ func TestNeedsUserExternalInfoQueuedWakeDroppedOnceOwnerAnswers(t *testing.T) {
 
 	url := "https://github.com/example/app/pull/91"
 	s.setTaskStage(ctx, todo.ID, "review", url)
-	if err := s.applyPRStatus(ctx, todoNow(s, todo.ID), TodoPRStatus{
+	if err := s.applyPRStatus(ctx, todoNow(s, todo.ID), stages.TodoPRStatus{
 		URL: url, State: "merged", HeadOID: "sha91", CheckedAt: time.Now().UTC(),
 	}); err != nil {
 		t.Fatal(err)

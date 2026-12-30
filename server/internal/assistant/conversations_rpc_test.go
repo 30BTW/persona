@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -34,10 +35,10 @@ func TestExtensionConversationsListOnlyTheAssistantsOwn(t *testing.T) {
 	if got := strings.Join(ids, ","); got != "main-0000-0000,work-0000-0000" || res.Total != 2 || res.NextOffset != nil {
 		t.Fatalf("%s %+v", got, res)
 	}
-	if m := res.Items[0]; !m.Main || m.Title != "Persona" || m.Origin != OriginUser {
+	if m := res.Items[0]; !m.Main || m.Title != "Persona" || m.Origin != conversationhistory.OriginUser {
 		t.Fatalf("main %+v", m)
 	}
-	if w := res.Items[1]; w.Main || w.Origin != OriginTask {
+	if w := res.Items[1]; w.Main || w.Origin != conversationhistory.OriginTask {
 		t.Fatalf("work %+v", w)
 	}
 	res = assistantwire.AssistantConversationsResult{}
@@ -340,7 +341,7 @@ func TestDurableHistoryCopiesQuietConversations(t *testing.T) {
 	// Claude Code deleted the transcript: no scan lists it, and the node answers not_found for it.
 	f.answerNode("sessions.history", func(string, json.RawMessage) (any, error) { return map[string]any{"rows": []proto.Session{}}, nil })
 	f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) { return nil, &rpc.Error{Code: "not_found"} })
-	s.originSet(t.Context(), "server", "quiet-chat", OriginUser, "", "")
+	s.originSet(t.Context(), "server", "quiet-chat", conversationhistory.OriginUser, "", "")
 	var res assistantwire.AssistantMessagesResult
 	if err := askConversations(t, s, assistantwire.MethodAssistantMessages, `{"id":"quiet-chat"}`, &res); err != nil || len(res.Messages) != 6 {
 		t.Fatalf("messages of the copy %+v, %v", res, err)

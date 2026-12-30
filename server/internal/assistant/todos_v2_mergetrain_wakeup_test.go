@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -62,12 +63,12 @@ func TestTodosV2MergeTrainEndpointSnapshotAndScope(t *testing.T) {
 	s.setTaskStage(ctx, visibleTodo.ID, "review", "https://github.com/example/scoped-repo/pull/11")
 	visibleTodo = todoNow(s, visibleTodo.ID)
 
-	if err := s.applyPRStatus(ctx, hiddenTodo, TodoPRStatus{
+	if err := s.applyPRStatus(ctx, hiddenTodo, stages.TodoPRStatus{
 		URL: hiddenTodo.PRURL, State: "open", HeadOID: "priv-1", Review: "approved", Checks: "pending", CheckedAt: now,
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.applyPRStatus(ctx, visibleTodo, TodoPRStatus{
+	if err := s.applyPRStatus(ctx, visibleTodo, stages.TodoPRStatus{
 		URL: visibleTodo.PRURL, State: "open", HeadOID: "pub-1", Conflicts: true, Review: "required", Checks: "success", CheckedAt: now.Add(time.Second),
 	}); err != nil {
 		t.Fatal(err)

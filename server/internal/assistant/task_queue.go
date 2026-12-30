@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/todo/queuedplans"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -655,7 +656,7 @@ func (s *Service) failQueuedStart(ctx context.Context, p *TaskPlan, i int, pt Pl
 	}
 	if todo, ok := s.todoNow(pt.TodoID); ok {
 		s.taskStartFailed(ctx, todo, pt.Machine, pt.Start, reason) // a retry's timeout is news even with the same reason (#6027)
-		s.taskReport(todo, reportFailed, pt.Machine, [2]string{}, reason, nil)
+		s.taskReport(todo, reports.Failed, pt.Machine, [2]string{}, reason, nil)
 	}
 	s.logf("task %s: admission queue: gave up after %d attempt(s) (queue=%s): %s", pt.TodoID, q.Attempt, cmp.Or(q.Key, "admission"), q.Reason)
 }

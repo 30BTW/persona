@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/convtags/grouptest"
 	"github.com/nwverse/persona/server/internal/assistant/keptwatch"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -235,9 +236,9 @@ func TestReactionConversationEligibilityAcrossAssistantScenes(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	if err := st.PutSetting(ctx, originsSettingKey, map[string]any{
-		"side-ord1":       map[string]any{"machine_id": "server", "origin": assistant.OriginAside, "ref": "ord1", "by": "start", "at": now},
-		"inbox1":          map[string]any{"machine_id": "server", "origin": assistant.OriginInbox, "ref": "lark:1", "by": "start", "at": now},
-		"lark-dm-visitor": map[string]any{"machine_id": "server", "origin": assistant.OriginChannel, "ref": "larkx", "visitor": true, "dm": "lark-dm-visitor", "by": "start", "at": now},
+		"side-ord1":       map[string]any{"machine_id": "server", "origin": conversationhistory.OriginAside, "ref": "ord1", "by": "start", "at": now},
+		"inbox1":          map[string]any{"machine_id": "server", "origin": conversationhistory.OriginInbox, "ref": "lark:1", "by": "start", "at": now},
+		"lark-dm-visitor": map[string]any{"machine_id": "server", "origin": conversationhistory.OriginChannel, "ref": "larkx", "visitor": true, "dm": "lark-dm-visitor", "by": "start", "at": now},
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
 // A delivery PR that is only a repository link (the stage named a branch, not the PR) is polled like a stage PR; a
@@ -25,7 +26,7 @@ func TestLinkedDeliveryPRsArePolled(t *testing.T) {
 	if task.PRURL != "" || len(task.PRs) != 0 {
 		t.Fatalf("premise: the stage names a PR: %q %v", task.PRURL, task.PRs)
 	}
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{21: {State: "open", HeadOID: "a"}, 22: {State: "open", HeadOID: "b"}, 99: {State: "open"}}}
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{21: {State: "open", HeadOID: "a"}, 22: {State: "open", HeadOID: "b"}, 99: {State: "open"}}}
 	s.deploy.forge = forge
 	s.sweepPRStatuses(context.Background(), time.Now())
 	if forge.calls[21] != 1 || forge.calls[22] != 1 || forge.calls[99] != 0 {
@@ -51,15 +52,15 @@ func TestParkedTaskIsWokenWhenItsDeliveryPRsFinish(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, waitingPark()); err != nil {
 		t.Fatal(err)
 	}
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{21: {State: "open", HeadOID: "a"}, 22: {State: "open", HeadOID: "b"}}}
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{21: {State: "open", HeadOID: "a"}, 22: {State: "open", HeadOID: "b"}}}
 	s.deploy.forge = forge
 	s.sweepPRStatuses(ctx, now)
-	forge.byNumber[21] = TodoPRStatus{State: "merged", HeadOID: "a"}
+	forge.byNumber[21] = stages.TodoPRStatus{State: "merged", HeadOID: "a"}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	if _, ok := pendingPRMerged(s, task.ID, first); ok {
 		t.Fatal("woken while the other delivery PR was still open")
 	}
-	forge.byNumber[22] = TodoPRStatus{State: "closed", HeadOID: "b"}
+	forge.byNumber[22] = stages.TodoPRStatus{State: "closed", HeadOID: "b"}
 	s.sweepPRStatuses(ctx, now.Add(2*deployRecheck))
 	if _, ok := pendingPRMerged(s, task.ID, first); !ok {
 		t.Fatalf("not woken once every delivery PR finished: %v", pendingKinds(s, task.ID))
@@ -101,10 +102,10 @@ func TestClosedPRWakeNamesLinkedSuccessors(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, mergePark(task.PRURL)); err != nil {
 		t.Fatal(err)
 	}
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{12: {State: "open", HeadOID: "h"}}}
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{12: {State: "open", HeadOID: "h"}}}
 	s.deploy.forge = forge
 	s.sweepPRStatuses(ctx, now)
-	forge.byNumber[12] = TodoPRStatus{State: "closed", HeadOID: "h"}
+	forge.byNumber[12] = stages.TodoPRStatus{State: "closed", HeadOID: "h"}
 	s.sweepPRStatuses(ctx, now.Add(2*deployRecheck)) // the first read is dated at the park, after now
 	b := &s.supervise
 	b.mu.Lock()
@@ -124,9 +125,9 @@ type erringPRsForge struct {
 	fail map[int]bool
 }
 
-func (f *erringPRsForge) PRStatus(ctx context.Context, repo string, n int) (TodoPRStatus, error) {
+func (f *erringPRsForge) PRStatus(ctx context.Context, repo string, n int) (stages.TodoPRStatus, error) {
 	if f.fail[n] {
-		return TodoPRStatus{}, errors.New("rate limited")
+		return stages.TodoPRStatus{}, errors.New("rate limited")
 	}
 	return f.prsForge.PRStatus(ctx, repo, n)
 }
@@ -139,16 +140,16 @@ func TestLastPRFirstReadClosedWakesForTheMergedOne(t *testing.T) {
 		repository.TaskLink{Kind: "pull_request", CanonicalURL: first, Role: repository.LinkRoleDelivery},
 		repository.TaskLink{Kind: "pull_request", CanonicalURL: second, Role: repository.LinkRoleDelivery})
 	ctx, now := context.Background(), time.Now()
-	forge := &erringPRsForge{prsForge: prsForge{byNumber: map[int]TodoPRStatus{21: {State: "open", HeadOID: "a"}}}, fail: map[int]bool{22: true}}
+	forge := &erringPRsForge{prsForge: prsForge{byNumber: map[int]stages.TodoPRStatus{21: {State: "open", HeadOID: "a"}}}, fail: map[int]bool{22: true}}
 	s.deploy.forge = forge
 	s.sweepPRStatuses(ctx, now)
-	forge.byNumber[21] = TodoPRStatus{State: "merged", HeadOID: "a"}
+	forge.byNumber[21] = stages.TodoPRStatus{State: "merged", HeadOID: "a"}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	if _, ok := pendingPRMerged(s, task.ID, first); ok {
 		t.Fatal("woken while the other delivery PR was unread")
 	}
 	forge.fail[22] = false
-	forge.byNumber[22] = TodoPRStatus{State: "closed", HeadOID: "b"}
+	forge.byNumber[22] = stages.TodoPRStatus{State: "closed", HeadOID: "b"}
 	s.sweepPRStatuses(ctx, now.Add(2*deployRecheck))
 	if forge.calls[22] == 0 {
 		t.Fatal("premise: the second PR was never read")
@@ -175,10 +176,10 @@ func TestHandoffParkHearsItsDeliveryPRMerged(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{21: {State: "open", HeadOID: "a"}}}
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{21: {State: "open", HeadOID: "a"}}}
 	s.deploy.forge = forge
 	s.sweepPRStatuses(ctx, now)
-	forge.byNumber[21] = TodoPRStatus{State: "merged", HeadOID: "a"}
+	forge.byNumber[21] = stages.TodoPRStatus{State: "merged", HeadOID: "a"}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	if _, ok := pendingPRMerged(s, task.ID, pr); !ok {
 		t.Fatalf("a handoff park did not hear its delivery PR merged: %v", pendingKinds(s, task.ID))
@@ -196,7 +197,7 @@ func TestParkedLinkedPRFirstReadMerged(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, waitingPark()); err != nil {
 		t.Fatal(err)
 	}
-	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{21: {State: "merged", HeadOID: "a"}}}
+	s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{21: {State: "merged", HeadOID: "a"}}}
 	s.sweepPRStatuses(context.Background(), time.Now())
 	if _, ok := pendingPRMerged(s, task.ID, first); !ok {
 		t.Fatalf("no wake for a linked PR first read merged while parked: %v", pendingKinds(s, task.ID))
@@ -208,7 +209,7 @@ func TestLinksReadOncePerRecheck(t *testing.T) {
 	const a, b = "https://github.com/example/app/pull/21", "https://github.com/example/app/pull/22"
 	s, _, st, task := newLinkedDeliveryTask(t,
 		repository.TaskLink{Kind: "pull_request", CanonicalURL: a, Role: repository.LinkRoleDelivery})
-	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{21: {State: "open", HeadOID: "a"}, 22: {State: "open", HeadOID: "b"}}}
+	s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{21: {State: "open", HeadOID: "a"}, 22: {State: "open", HeadOID: "b"}}}
 	now := time.Now()
 	s.sweepPRStatuses(context.Background(), now)
 	st.setRepo(task.ID, repository.TaskSet{TodoID: task.ID, Repositories: []repository.TaskRepository{{Links: []repository.TaskLink{

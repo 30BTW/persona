@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -147,7 +148,7 @@ func TestInboxResumesOnLegacyWorkMachine(t *testing.T) {
 	h.Service.inbox.look().Items()[it.ID] = it
 	it.Tell(record.InboxNote{Name: prompts.NoteInstructed, Text: "Update"}, true, now)
 	h.Service.inbox.Release()
-	h.Service.originSet(ctx, "work", "twin-session", OriginInbox, it.ID, "")
+	h.Service.originSet(ctx, "work", "twin-session", conversationhistory.OriginInbox, it.ID, "")
 	if _, found := h.Service.conversationsByEvent(ctx)[it.ID]; !found {
 		t.Fatal("legacy work conversation not eligible for adoption")
 	}

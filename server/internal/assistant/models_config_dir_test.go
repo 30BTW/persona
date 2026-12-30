@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -38,7 +39,7 @@ func TestNewConversationStartsInTheMainChatsProfile(t *testing.T) {
 		{"lark.agent", StartParams{Purpose: "lark.agent"}, legacy, false, []any{legacy}},
 		{"lark.agent guest", StartParams{Purpose: "lark.agent", GuestTools: []string{}}, legacy, false, []any{nil}},
 		// The Inbox AI twin must stay out of the user's profile.
-		{"inbox.agent", StartParams{Purpose: models.PurposeAgent, Origin: OriginInbox}, legacy, false, []any{nil}},
+		{"inbox.agent", StartParams{Purpose: models.PurposeAgent, Origin: conversationhistory.OriginInbox}, legacy, false, []any{nil}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeHub().withMachine()

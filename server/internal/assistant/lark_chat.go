@@ -176,7 +176,7 @@ func (h larkHost) PutSetting(ctx context.Context, key string, value any) error {
 func (h larkHost) CallApp(ctx context.Context, app, method string, params, out any) error {
 	return h.s.appCall(ctx, app, method, params, out)
 }
-func (h larkHost) ForgetTurns() { h.s.forgetChannelTurns(channel.Feishu) }
+func (h larkHost) ForgetTurns() { h.s.channels().Unbound(channel.Feishu) }
 
 func (h larkHost) RecallRun(messageID string) {
 	h.s.recallChannelRun(channel.Feishu, messageID, channel.ClientMsgID(channel.Feishu, messageID))
@@ -263,7 +263,7 @@ func (h larkHost) InterruptConversation(ctx context.Context, rt assistantwire.Ch
 
 func (h larkHost) TurnPending(machine, session string) bool { return h.s.turnPending(machine, session) }
 
-func (h larkHost) FeishuRuns() int                             { return h.s.channelWaiting(channel.Feishu).Answers }
+func (h larkHost) FeishuRuns() int                             { return h.s.channels().Waiting(channel.Feishu).Answers }
 func (h larkHost) VisiblePending() []proto.Interaction         { return h.s.visiblePendingInteractions() }
 func (h larkHost) PendingQuestion(ix proto.Interaction) string { return pendingQuestion(ix) }
 
@@ -301,7 +301,7 @@ func (h larkHost) SameMachine(a, b string) bool { return h.s.sameMachine(a, b) }
 
 func (h larkHost) AskStateFor(ix proto.Interaction) (ended, pending bool) {
 	_, pending = h.s.pendingIx(ix.ID)
-	return h.s.interactionEndedFor(ix), pending
+	return h.s.channels().OverFor(ix), pending
 }
 
 // AskPostHook is the existing test-only race hook; the module calls it through
@@ -429,7 +429,7 @@ func (s *Service) startChatAgent(ctx context.Context, machine string, params map
 	return sess, err
 }
 
-func (h larkHost) StartChannelRun(r *channel.Run) { h.s.startChannelRun(r) }
+func (h larkHost) StartChannelRun(r *channel.Run) { h.s.channels().Start(r, nil) }
 
 // ---- the nudges ----
 

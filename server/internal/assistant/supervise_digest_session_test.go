@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -83,7 +84,7 @@ func TestMixedDigestPartitionsWhileTheOwnerIsStillPresent(t *testing.T) {
 		return proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: status}
 	}
 	f.setSessions("server", session(proto.StatusIdle))
-	if err := s.applyPRStatus(ctx, prTask, TodoPRStatus{
+	if err := s.applyPRStatus(ctx, prTask, stages.TodoPRStatus{
 		URL: prTask.PRURL, State: "open", HeadOID: "head-present", Conflicts: true, CheckedAt: time.Now(),
 	}); err != nil {
 		t.Fatal(err)

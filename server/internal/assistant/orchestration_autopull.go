@@ -238,7 +238,7 @@ func (s *Service) recoverSupervisor(ctx context.Context, cfg Settings, now time.
 		v := t.Supervision
 		if !ok || v == nil || t.DoneAt != nil || t.Cancelled() || t.CancelledAt != nil || t.StartError != "" || t.MergedInto != "" ||
 			t.CoveredBy != "" || t.isConcern() || t.planPending || t.Responsible != nil || t.ExternalRun != nil ||
-			t.WaitingKind != "" || t.WaitingOn != "" || t.SomedayUntil != nil && t.SomedayUntil.After(now) || t.Delivery != nil && t.Delivery.held() ||
+			t.WaitingKind != "" || t.WaitingOn != "" || t.SomedayUntil != nil && t.SomedayUntil.After(now) || t.Delivery != nil && t.Delivery.Held() ||
 			v.parking() != nil || !r.ReviewAllows(v.State, v.UpdatedAt) || v.QuietUntil != nil && v.QuietUntil.After(now) {
 			return "", ""
 		}
@@ -978,7 +978,7 @@ func autopullTodoStructurallyReady(t Todo, policy string, now time.Time) bool {
 		strings.TrimSpace(t.WaitingKind) != "" || strings.TrimSpace(t.WaitingOn) != "" ||
 		(t.WaitState != nil && (t.WaitState.WaitingOn != "" || strings.TrimSpace(t.WaitState.Reason) != "" || (!t.WaitState.Until.IsZero() && t.WaitState.Until.After(now)))) ||
 		(t.Supervision != nil && (t.Supervision.parking() != nil || t.Supervision.Waits != nil || strings.TrimSpace(t.Supervision.State) != "")) ||
-		(t.Delivery != nil && t.Delivery.held()) || t.ExternalRun != nil ||
+		(t.Delivery != nil && t.Delivery.Held()) || t.ExternalRun != nil ||
 		t.Responsible != nil || t.Audience == db.AudienceHuman || t.Thread != nil || t.Source != nil || strings.TrimSpace(t.InboxItem) != "" {
 		return false
 	}
@@ -1042,7 +1042,7 @@ func (s *Service) autopullAncestorsBlocked(ctx context.Context, machine string, 
 			strings.TrimSpace(anc.WaitingKind) != "" || strings.TrimSpace(anc.WaitingOn) != "" ||
 			(anc.WaitState != nil && (anc.WaitState.WaitingOn != "" || strings.TrimSpace(anc.WaitState.Reason) != "" || (!anc.WaitState.Until.IsZero() && anc.WaitState.Until.After(now)))) ||
 			(anc.Supervision != nil && (anc.Supervision.parking() != nil || anc.Supervision.Waits != nil || strings.TrimSpace(anc.Supervision.State) != "")) ||
-			(anc.Delivery != nil && anc.Delivery.held()) ||
+			(anc.Delivery != nil && anc.Delivery.Held()) ||
 			autopullPendingHasTodoCard(pending, anc) || autopullTodoCategoryOrTextBlocked(anc, s.settings(ctx).OrchestrationPolicy) || s.autopullTodoPolicyOrSpacesBlocked(ctx, machine, anc) {
 			return true
 		}

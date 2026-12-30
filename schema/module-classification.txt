@@ -234,9 +234,11 @@ go server/internal/assistant/codexq/codexqtest core
 go server/internal/assistant/commandgate core
 go server/internal/assistant/convattention core
 go server/internal/assistant/conversation/archive core
+go server/internal/assistant/conversation/channels core
 go server/internal/assistant/conversation/direction core
 go server/internal/assistant/conversation/direction/directiontest core
 go server/internal/assistant/conversation/mainchat core
+go server/internal/assistant/conversation/origins core
 go server/internal/assistant/conversation/relay core
 go server/internal/assistant/conversation/titles core
 go server/internal/assistant/conversationhistory core
@@ -640,11 +642,13 @@ go server/internal/assistant/task/projection core
 go server/internal/assistant/task/projection/integration core
 go server/internal/assistant/task/records core
 go server/internal/assistant/task/recovery core
+go server/internal/assistant/task/reports core
 go server/internal/assistant/task/revision core
 go server/internal/assistant/task/rounds core
 go server/internal/assistant/task/rounds/integration core
 # The Task Kernel HTTP catalog includes reads and commands on the shared ledger.
 go server/internal/assistant/task/routes core
+go server/internal/assistant/task/stages core
 go server/internal/assistant/task/supervision core
 go server/internal/assistant/task/supervisionpolicy core
 go server/internal/assistant/task/taskapp core

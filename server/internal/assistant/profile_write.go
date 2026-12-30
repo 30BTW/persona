@@ -562,9 +562,11 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// The user's from now on, as a main conversation started as one (startMain): no extension keeps its mode.
-		if err := s.originMadeMain(ctx, in.Main); err != nil {
+		if changed, err := s.origins().BecameMain(ctx, in.Main); err != nil {
 			apierr.Write(w, http.StatusInternalServerError, err)
 			return
+		} else if changed {
+			s.publish(ctx)
 		}
 	}
 	launcher := s.launcherNow(ctx)

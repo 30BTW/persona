@@ -863,7 +863,7 @@ func TestAgentStartDelayedCreationKeepsOriginalRun(t *testing.T) {
 			if err := again.ensureTodosLoaded(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if saved, ok := again.creationLinkRun(todo.ID); !ok || saved == nil || *saved != first {
+			if saved, ok := again.stages().CreationRun(todo.ID); !ok || saved == nil || *saved != first {
 				t.Fatalf("saved creation run = %+v, want %+v", saved, first)
 			}
 			again.autoLinkTodos("box", []proto.Session{{SessionID: "s-late", MachineID: "box", Agent: "claude",

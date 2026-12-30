@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/feed"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
@@ -348,7 +349,7 @@ func (s *Service) startInboxAgentAuthorized(ctx context.Context, cfg InboxAgentC
 		return "", "", errInboxStartAuthorization
 	}
 	startCtx, attempt := s.models().BeginInboxStart(ctx, machine)
-	sess, err := s.Start(startCtx, StartParams{Text: prompt, Purpose: models.PurposeAgent, MachineID: machine, Untitled: true, Origin: OriginInbox, OriginRef: r.Item().ID})
+	sess, err := s.Start(startCtx, StartParams{Text: prompt, Purpose: models.PurposeAgent, MachineID: machine, Untitled: true, Origin: conversationhistory.OriginInbox, OriginRef: r.Item().ID})
 	if err != nil {
 		s.models().FinishInboxStartFailure(context.WithoutCancel(ctx), machine, r.Item().ID+":"+r.Turn(), attempt, definiteStartError(err), err, time.Now().UTC())
 		return machine, "", err
@@ -377,13 +378,9 @@ func tryReuseInboxChatSession(
 		},
 		func(m, sid string) bool {
 			sess, found, reachable := s.inboxAgentSession(ctx, m, sid)
-			v, originKnown, originIsInbox := s.settings(ctx), false, false
-			s.origins.mu.Lock()
-			if s.originsLocked(ctx) && s.origins.m[sid] != nil {
-				originKnown, originIsInbox = true, s.origins.m[sid].Origin == OriginInbox
-			}
-			s.origins.mu.Unlock()
-			if unsendable := inboxreconcile.SessionUnsendable(sess) || inboxSessionDeleted(ctx, s, m, sid) || slices.Contains(v.Leaders, sid); !inboxautoagent.IsHealthyReusableTwinSession(sess, found, reachable, unsendable, OriginInbox, v.Main, v.BackgroundSupervisor, s.queuedFor(sid), originKnown, originIsInbox) {
+			v := s.settings(ctx)
+			origin, _ := s.origins().Of(ctx, sid)
+			if unsendable := inboxreconcile.SessionUnsendable(sess) || inboxSessionDeleted(ctx, s, m, sid) || slices.Contains(v.Leaders, sid); !inboxautoagent.IsHealthyReusableTwinSession(sess, found, reachable, unsendable, conversationhistory.OriginInbox, v.Main, v.BackgroundSupervisor, s.queuedFor(sid), origin.Noted(), origin.Is(conversationhistory.OriginInbox)) {
 				return false
 			}
 			compat, err := s.models().InboxSessionEngineCompatible(ctx, m, sess)
@@ -410,7 +407,7 @@ func tryReuseInboxChatSession(
 			prevItem = t.From()
 			return prevItem != nil, t.Refused()
 		},
-		func(m, sid string) { s.originSet(ctx, m, sid, OriginInbox, r.Item().ID, "") },
+		func(m, sid string) { s.originSet(ctx, m, sid, conversationhistory.OriginInbox, r.Item().ID, "") },
 		func(string) {
 			if prevItem != nil {
 				s.inbox.Save(ctx, []*record.InboxItem{prevItem})

@@ -36,11 +36,11 @@ func TestDefaultTopicAnswersWithoutATodo(t *testing.T) {
 		strings.Contains(sends[0].text+sends[1].text, "topic_message_id") {
 		t.Fatalf("handoffs %+v", sends)
 	}
-	run, _ := e.s.channelRunByID("fb_om_followup")
-	if run == nil {
+	run, ok := e.s.channels().Run("fb_om_followup")
+	if !ok {
 		t.Fatal("topic reply has no channel run")
 	}
-	if ext := e.s.runExts(run, "chat", "thread"); ext["chat"] != testChat || ext["thread"] != testThread {
+	if ext := e.s.channels().Exts(&run, "chat", "thread"); ext["chat"] != testChat || ext["thread"] != testThread {
 		t.Fatalf("reply destination %+v", run)
 	}
 	if _, err := e.s.toolTodoCreate(t.Context(), "server", "m1", json.RawMessage(`{"title":"Retry","topic_message_id":"om_followup"}`)); err == nil {
@@ -161,7 +161,7 @@ func TestTopicRootOpensATodo(t *testing.T) {
 			t.Fatalf("handed over %q: no %q", h.text, part)
 		}
 	}
-	runs := e.s.channelRuns(channel.Feishu)
+	runs := e.s.channels().Runs(channel.Feishu)
 	if len(runs) != 1 || runs[0].SessionID != "m1" || runs[0].Ext["chat"] != testChat || runs[0].Ext["thread"] != testThread {
 		t.Fatalf("runs %+v", runs)
 	}
@@ -384,7 +384,7 @@ func TestOnlyTheOwnerOpensATodo(t *testing.T) {
 		mod(&asked)
 		e.deliver(asked)
 	}
-	if todoCount(e.s) != 0 || len(handoffs(e.f)) != 0 || len(topicNotes(e.f)) != 0 || len(e.s.channelRuns(channel.Feishu)) != 0 {
+	if todoCount(e.s) != 0 || len(handoffs(e.f)) != 0 || len(topicNotes(e.f)) != 0 || len(e.s.channels().Runs(channel.Feishu)) != 0 {
 		t.Fatalf("something was done for a stranger: %d todos, %v", todoCount(e.s), topicNotes(e.f))
 	}
 }
@@ -415,7 +415,7 @@ func TestNoOneToTakeItMeansNoTodo(t *testing.T) {
 			e := newThreadEnv(t, nil)
 			c.prep(e)
 			e.deliver(rootEvent("om_n1", "发版"))
-			if todoCount(e.s) != 0 || len(handoffs(e.f)) != 0 || len(e.s.channelRuns(channel.Feishu)) != 0 {
+			if todoCount(e.s) != 0 || len(handoffs(e.f)) != 0 || len(e.s.channels().Runs(channel.Feishu)) != 0 {
 				t.Fatalf("%d todos, %d sent on", todoCount(e.s), len(handoffs(e.f)))
 			}
 			if got := lastNote(t, e.f); got != c.want(e) {
@@ -537,7 +537,7 @@ func TestFailedHandoverKeepsTheTodoAndSaysSo(t *testing.T) {
 		!strings.HasPrefix(notes[1]["text"].(string), e.said("thread_open_not_sent", i18n.Args{"error": ""})) || !strings.Contains(notes[1]["text"].(string), "node down") {
 		t.Fatalf("notes %v", notes)
 	}
-	if runs := e.s.channelRuns(channel.Feishu); len(runs) != 0 {
+	if runs := e.s.channels().Runs(channel.Feishu); len(runs) != 0 {
 		t.Fatalf("runs %+v", runs)
 	}
 	e.f.failSendOnce = nil

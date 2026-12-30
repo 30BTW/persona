@@ -33,7 +33,7 @@ func TestCheckChannelRunQueuedPastMostChecksOriginalRequest(t *testing.T) {
 	if !strings.Contains(text, i18n.T("", "assistant-channels_runs.checking")) || (*sent)[0]["kind"] != channel.OutNote {
 		t.Fatalf("want one pending notice, got %v", *sent)
 	}
-	if n := len(s.channelRuns("examplechat")); n != 1 {
+	if n := len(s.channels().Runs("examplechat")); n != 1 {
 		t.Fatalf("%d runs left while waiting for the original receipt, want 1", n)
 	}
 }
@@ -45,7 +45,7 @@ func TestCheckChannelRunQueuedWhileWorkingKeepsWaiting(t *testing.T) {
 	if len(*sent) != 0 {
 		t.Fatalf("a working conversation answered the channel: %v", *sent)
 	}
-	if n := len(s.channelRuns("examplechat")); n != 1 {
+	if n := len(s.channels().Runs("examplechat")); n != 1 {
 		t.Fatalf("%d runs left; want the run still waiting", n)
 	}
 }
@@ -55,21 +55,21 @@ func TestCheckChannelRunQueuedWhileCompactingWaitsThenAnswers(t *testing.T) {
 	s, sent, r := queuedRunHub(t, proto.StatusDone)
 	h := s.hub.(*pagedHub)
 	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, Compaction: &proto.Compaction{State: proto.CompactionRunning}})
-	_, prog := s.channelRunByID(r.ID)
+	turn := liveTurn(s, r)
 	s.checkChannelRun(r.ID)
-	if len(*sent) != 0 || len(s.channelRuns("examplechat")) != 1 {
-		t.Fatalf("compacting conversation ended the run: sent %v, runs %+v", *sent, s.channelRuns("examplechat"))
+	if len(*sent) != 0 || len(s.channels().Runs("examplechat")) != 1 {
+		t.Fatalf("compacting conversation ended the run: sent %v, runs %+v", *sent, s.channels().Runs("examplechat"))
 	}
 	h.items = append(h.items,
 		proto.Item{ID: "u3", Seq: 3, Role: "user", Kind: proto.KindText, Text: "全新的排队问题", ClientMsgID: "wechat-9"},
 		proto.Item{ID: "a4", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "answer after compaction"})
 	h.Hub.(*fakeHub).setSessions("server", proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone, Compaction: &proto.Compaction{State: proto.CompactionDone}, Background: []proto.BackgroundTask{{Kind: "shell", Daemon: true}}})
 	s.checkChannelRun(r.ID)
-	if len(*sent) != 1 || (*sent)[0]["text"] != "answer after compaction" || (*sent)[0]["reply_to"] != "m9" || len(s.channelRuns("examplechat")) != 0 {
-		t.Fatalf("answer after compaction = %v, runs %+v", *sent, s.channelRuns("examplechat"))
+	if len(*sent) != 1 || (*sent)[0]["text"] != "answer after compaction" || (*sent)[0]["reply_to"] != "m9" || len(s.channels().Runs("examplechat")) != 0 {
+		t.Fatalf("answer after compaction = %v, runs %+v", *sent, s.channels().Runs("examplechat"))
 	}
 	select {
-	case <-prog.done:
+	case <-turn.Done():
 	default:
 		t.Fatal("the answered run did not close")
 	}
@@ -91,9 +91,10 @@ func heldRunHub(t *testing.T, continuation []proto.Item, background int, pageSiz
 	}, continuation...)
 	h := &pagedHub{Hub: f, page: page, full: map[string]string{}, items: items}
 	sent := exampleChannelSink(f, 200)
-	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return &memStore{} }, Logf: testLogf(t)}))
+	st := &memStore{}
+	s := withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
 	now := time.Date(2026, 11, 6, 10, 0, 0, 0, time.UTC)
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
 	sess := proto.Session{SessionID: "s1", MachineID: "server", Status: proto.StatusDone,
 		WokeByTask: len(continuation) > 0 && continuation[0].Wake}
 	for range background {
@@ -102,7 +103,7 @@ func heldRunHub(t *testing.T, continuation []proto.Item, background int, pageSiz
 	f.setSessions("server", sess)
 	r := &channel.Run{ID: "examplechat_m9", Channel: "examplechat", MachineID: "server", SessionID: "s1", ReplyTo: "m9",
 		Base: 2, Started: now.Add(-time.Minute), Held: true}
-	liveRun(s, r, &chanLive{})
+	s.channels().Start(r, nil)
 	return s, sent, r
 }
 
@@ -111,7 +112,7 @@ func assertHeldRunFinishedQuietly(t *testing.T, s *Service, sent *[]map[string]a
 	if len(*sent) != 0 {
 		t.Errorf("an unrelated user turn sent its answer to the original channel: %v", *sent)
 	}
-	if runs := s.channelRuns("examplechat"); len(runs) != 0 {
+	if runs := s.channels().Runs("examplechat"); len(runs) != 0 {
 		t.Errorf("the unrelated turn left %d held runs, want the run removed so it cannot claim later turns: %+v", len(runs), runs)
 	}
 }
@@ -143,24 +144,11 @@ func TestCheckChannelRunRestoredHeldIgnoresUnrelatedUserTurn(t *testing.T) {
 		{ID: "u3", Seq: 3, Role: "user", Kind: proto.KindText, Text: "an unrelated question after a restart"},
 		{ID: "a4", Seq: 4, Role: "assistant", Kind: proto.KindText, Text: "the unrelated private answer"},
 	}, 1)
-	raw, err := json.Marshal(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored := new(channel.Run)
-	if err := json.Unmarshal(raw, restored); err != nil {
-		t.Fatal(err)
-	}
+	keepRuns(s, s.channels().Now, r)
+	restored, _ := s.channels().Run(r.ID)
 	if !restored.Held || restored.Base != 2 {
 		t.Fatalf("the persisted run did not restore as held: %+v", restored)
 	}
-	s.chans.mu.Lock()
-	for i, existing := range s.chans.st.Runs {
-		if existing == r {
-			s.chans.st.Runs[i] = restored
-		}
-	}
-	s.chans.mu.Unlock()
 	logged := logCounter(s)
 	s.checkChannelRun(restored.ID)
 	assertHeldRunFinishedQuietly(t, s, sent)
@@ -196,7 +184,7 @@ func TestCheckChannelRunHeldAnswersBackgroundContinuation(t *testing.T) {
 			if text, _ := (*sent)[0]["text"].(string); text != wantText || (*sent)[0]["reply_to"] != "m9" {
 				t.Fatalf("continuation send = %v, want text %q replying to m9", (*sent)[0], wantText)
 			}
-			runs := s.channelRuns("examplechat")
+			runs := s.channels().Runs("examplechat")
 			if tc.background == 0 {
 				if len(runs) != 0 {
 					t.Fatalf("final continuation left runs behind: %+v", runs)
@@ -250,7 +238,7 @@ func TestSendParamsEndsHeldRunBeforeOwnerSend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runs := s.channelRuns("examplechat"); len(runs) != 1 || !runs[0].Held {
+	if runs := s.channels().Runs("examplechat"); len(runs) != 1 || !runs[0].Held {
 		t.Fatalf("the manager's own message ended its held run: %+v", runs)
 	}
 }
@@ -269,22 +257,11 @@ func TestHeldToolImageContinuation(t *testing.T) {
 				}
 				s, sent, r := heldRunHub(t, items, background, 1)
 				if mode == "restored live" {
-					raw, err := json.Marshal(r)
-					if err != nil {
-						t.Fatal(err)
-					}
-					restored := new(channel.Run)
-					if err := json.Unmarshal(raw, restored); err != nil {
-						t.Fatal(err)
-					}
-					s.chans.mu.Lock()
-					s.chans.st.Runs[0] = restored
-					s.chans.mu.Unlock()
-					r = restored
+					keepRuns(s, s.channels().Now, r)
 				}
 				if mode != "poll" {
 					s.SessionItems(context.Background(), SessionItems{MachineID: r.MachineID, SessionID: r.SessionID, Items: items[:3]})
-					if runs := s.channelRuns("examplechat"); len(runs) != 1 || !runs[0].Held {
+					if runs := s.channels().Runs("examplechat"); len(runs) != 1 || !runs[0].Held {
 						t.Fatalf("tool image ended the live held run: %+v", runs)
 					}
 				}
@@ -299,7 +276,7 @@ func TestHeldToolImageContinuation(t *testing.T) {
 				if (*sent)[0]["text"] != want || (*sent)[0]["reply_to"] != "m9" {
 					t.Fatalf("continuation routed incorrectly: %v", *sent)
 				}
-				runs := s.channelRuns("examplechat")
+				runs := s.channels().Runs("examplechat")
 				if background == 0 && len(runs) != 0 || background > 0 && (len(runs) != 1 || !runs[0].Held || runs[0].Base != 6) {
 					t.Fatalf("unexpected final/held state: %+v", runs)
 				}
@@ -348,7 +325,7 @@ func TestHeldToolImageConcurrentCompletion(t *testing.T) {
 	if len(*sent) != 1 || (*sent)[0]["text"] != "The screenshot confirms the result." || (*sent)[0]["reply_to"] != "m9" {
 		t.Fatalf("concurrent completion sent %v, want one routed answer", *sent)
 	}
-	if runs := s.channelRuns("examplechat"); len(runs) != 0 {
+	if runs := s.channels().Runs("examplechat"); len(runs) != 0 {
 		t.Fatalf("completed run retained: %+v", runs)
 	}
 }
@@ -373,7 +350,7 @@ func TestHeldToolImageAnswerRetriesFailedDelivery(t *testing.T) {
 		return map[string]any{}, nil
 	})
 	s.checkChannelRun(r.ID)
-	if len(*sent) != 0 || len(s.channelRuns("examplechat")) != 1 {
+	if len(*sent) != 0 || len(s.channels().Runs("examplechat")) != 1 {
 		t.Fatalf("failed delivery lost the held run or sent an answer: %v", *sent)
 	}
 	s.checkChannelRun(r.ID)
@@ -381,7 +358,7 @@ func TestHeldToolImageAnswerRetriesFailedDelivery(t *testing.T) {
 	if attempts != 2 || len(*sent) != 1 || (*sent)[0]["text"] != "The screenshot confirms the result." || (*sent)[0]["reply_to"] != "m9" {
 		t.Fatalf("delivery retries = %d attempts, sent %v", attempts, *sent)
 	}
-	if runs := s.channelRuns("examplechat"); len(runs) != 0 {
+	if runs := s.channels().Runs("examplechat"); len(runs) != 0 {
 		t.Fatalf("delivered run retained: %+v", runs)
 	}
 }
@@ -392,27 +369,30 @@ func TestChannelReceiptSurvivesRestart(t *testing.T) {
 	r.MsgIDs = []string{channel.ClientMsgID(channel.Feishu, r.ReplyTo)}
 	r.Started = time.Now().Add(-16 * time.Minute)
 	r.Seen = true
+	keepRuns(s, time.Now, r)
 	f.setSessions("server", proto.Session{MachineID: r.MachineID, SessionID: r.SessionID, Status: proto.StatusIdle})
 	s.checkChannelRun(r.ID)
 	s = newServiceOn(t, f, s.store())
-	runs := s.channelRuns(channel.Feishu)
+	runs := s.channels().Runs(channel.Feishu)
 	if len(runs) != 1 || !runs[0].ReceiptPending || runs[0].Ext["card"] != r.Ext["card"] {
 		t.Fatalf("lost pending receipt across restart: %+v", runs)
 	}
-	s.chans.live = map[string]*chanLive{r.ID: {mu: newChanMutex(), checking: newChanMutex(), done: make(chan struct{})}}
+	keepRuns(s, time.Now, &runs[0])
 	if v := s.ixRoute(t.Context(), proto.Interaction{MachineID: r.MachineID, SessionID: r.SessionID}); v.Driven || v.Private != nil {
 		t.Fatal("a passive receipt watch captured a new approval")
 	}
 	next := &channel.Run{ID: "next", Channel: r.Channel, MachineID: r.MachineID, SessionID: r.SessionID, MsgIDs: []string{"next"}}
-	if _, folded := s.chans.foldChannelRun(next); len(folded) != 0 {
+	s.channels().Start(next, nil)
+	if !runWaits(s, r.ID) || len(s.channels().Runs(r.Channel)) != 2 {
 		t.Fatal("a later send took ownership of an uncertain request")
 	}
+	keepRuns(s, time.Now, &runs[0])
 	f.setItems(proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, ClientMsgID: r.MsgIDs[0]}, proto.Item{Seq: 2, Role: "assistant", Kind: proto.KindText, Text: "restored answer"})
 	s.checkChannelRun(r.ID)
 	s.checkChannelRun(r.ID)
 	if len(*posts) != 2 || (*posts)[0]["reply_to"] != r.ReplyTo || (*posts)[0]["uuid"] == "" ||
 		!strings.Contains((*posts)[0]["card"].(string), "restored answer") || (*posts)[1]["message_id"] != r.Ext["card"] ||
-		len(s.channelRuns(r.Channel)) != 0 || sendOnceText(f) != "" {
+		len(s.channels().Runs(r.Channel)) != 0 || sendOnceText(f) != "" {
 		t.Fatalf("restored delivery: %v", *posts)
 	}
 }

@@ -370,7 +370,7 @@ func (s *Service) syncGoneBackgroundCardRoutes(old, to string, except cardbook.S
 		if s.cardOwnershipForCard(ctx, ix) != cardpolicy.OwnershipStandalone {
 			continue
 		}
-		if inbox, known := s.inboxOrigin(ctx, ix.MachineID, ix.SessionID); !known || !inbox {
+		if inbox, known := s.origins().Inbox(ctx, ix.MachineID, ix.SessionID); !known || !inbox {
 			continue
 		}
 		if s.fleet.cards.MoveWaiting(ix, old, main) {

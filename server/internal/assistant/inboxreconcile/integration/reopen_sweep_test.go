@@ -17,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/aiwire"
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -1427,7 +1428,7 @@ func TestServiceAdoptionRefreshesStaleStartedAtBeforeSweep(t *testing.T) {
 	_ = st.PutSetting(ctx, "assistant.origins", map[string]any{
 		"s-adopted": map[string]any{
 			"machine_id": "server",
-			"origin":     assistant.OriginInbox,
+			"origin":     conversationhistory.OriginInbox,
 			"ref":        itemID,
 			"by":         "start",
 			"at":         now.Add(-20 * time.Minute),

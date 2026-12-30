@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -68,7 +69,7 @@ func TestTodoBlockerReconcilePostgresConcurrentObservationsWakeOnce(t *testing.T
 	var observers sync.WaitGroup
 	for range 8 {
 		observers.Go(func() {
-			sum, err := s.reconcileTodoBlockersForPR(ctx, TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()})
+			sum, err := s.reconcileTodoBlockersForPR(ctx, stages.TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()})
 			if err != nil {
 				t.Error(err)
 			}
@@ -90,7 +91,7 @@ func TestTodoBlockerNewWaitIgnoresEarlierMergeObservationPostgres(t *testing.T) 
 	const pr = "https://github.com/example/app/pull/104"
 	observe := func(state string, at time.Time, resolved int) {
 		t.Helper()
-		sum, err := s.reconcileTodoBlockersForPR(ctx, TodoPRStatus{URL: pr, State: state, CheckedAt: at})
+		sum, err := s.reconcileTodoBlockersForPR(ctx, stages.TodoPRStatus{URL: pr, State: state, CheckedAt: at})
 		if err != nil || len(sum.ResolvedIDs) != resolved {
 			t.Fatalf("observing %s at %v resolved %v, want %d, err=%v", state, at, sum.ResolvedIDs, resolved, err)
 		}

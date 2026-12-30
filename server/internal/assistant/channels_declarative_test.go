@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -37,11 +38,12 @@ func TestDeclarativeMentionChannelPurposeSendToolsAndOverrides(t *testing.T) {
 		Text:          "check build status",
 		ModelOverride: &channelModelOverride{Launcher: "claude", Model: "claude-sonnet-4", Effort: "high"},
 	}
-	binding, resolvedView, err := s.threadBindingForTest(context.Background(), "chatmention", firstMsg)
+	resolvedView, _ := s.pluginChannel(context.Background(), "chatmention")
+	binding, err := s.threadBindingForTest(context.Background(), "chatmention", firstMsg)
 	if err != nil {
 		t.Fatalf("threadBindingForTest: %v", err)
 	}
-	if !binding.isThread() {
+	if !binding.IsThread() {
 		t.Fatalf("expected thread binding for topic message, got %+v", binding)
 	}
 
@@ -104,7 +106,7 @@ func TestDeclarativeMentionChannelPurposeSendToolsAndOverrides(t *testing.T) {
 	}
 
 	// 4. Per-message target_override=new outside a thread stays transient so global default target is preserved.
-	newOutsideThread, err := s.prepareChannelTurn(context.Background(), threadBindingRef{channel: "chatmention"}, v, channel.Message{
+	newOutsideThread, err := s.prepareChannelTurn(context.Background(), channelpace.NewBinding("chatmention", "", 0, 0, 0), v, channel.Message{
 		ID:             "m4",
 		Owner:          &owner,
 		Text:           "one-shot chat",
@@ -133,7 +135,7 @@ func TestModelOverrideForwardedOnExistingSessionSend(t *testing.T) {
 		Capabilities:   channel.Capabilities{Format: channel.FormatMarkdown, ReplyOnly: true, Threads: true},
 	}
 	owner := true
-	turn, err := s.prepareChannelTurn(context.Background(), threadBindingRef{channel: "chatmention"}, v, channel.Message{
+	turn, err := s.prepareChannelTurn(context.Background(), channelpace.NewBinding("chatmention", "", 0, 0, 0), v, channel.Message{
 		ID:             "m-existing",
 		Owner:          &owner,
 		Text:           "continue with opus",

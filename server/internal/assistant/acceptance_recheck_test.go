@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -538,7 +539,7 @@ func TestOwnerPassRejectsSubstantiveDeliveryChanges(t *testing.T) {
 			s.setTaskStage(ctx, todo.ID, "deploy", changedDeliveryPR)
 			if tc == "pr head sha changed" {
 				s.todos.mu.Lock()
-				s.todos.todos[todo.ID].PRStatus = &TodoPRStatus{URL: changedDeliveryPR, State: "merged", HeadOID: "1111111111111111111111111111111111111111"}
+				s.todos.todos[todo.ID].PRStatus = &stages.TodoPRStatus{URL: changedDeliveryPR, State: "merged", HeadOID: "1111111111111111111111111111111111111111"}
 				s.todos.mu.Unlock()
 			}
 			waitsForReview(t, s, f, todo.ID, "Ready for owner verification")
@@ -552,7 +553,7 @@ func TestOwnerPassRejectsSubstantiveDeliveryChanges(t *testing.T) {
 				}
 			case "pr head sha changed":
 				s.todos.mu.Lock()
-				s.todos.todos[todo.ID].PRStatus = &TodoPRStatus{URL: changedDeliveryPR, State: "merged", HeadOID: "2222222222222222222222222222222222222222"}
+				s.todos.todos[todo.ID].PRStatus = &stages.TodoPRStatus{URL: changedDeliveryPR, State: "merged", HeadOID: "2222222222222222222222222222222222222222"}
 				s.todos.mu.Unlock()
 			case "new delivery issue":
 				if _, _, err := store.ImportTodoRepositoryLinkDetails(ctx, todo.ID, []repository.LinkInput{{URL: "https://github.com/example/app/issues/99", Role: repository.LinkRoleDelivery}}, "explicit"); err != nil {

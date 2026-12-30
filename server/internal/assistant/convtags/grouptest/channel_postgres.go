@@ -32,16 +32,16 @@ import (
 // committed state through a separate database session and the production HTTP handler.
 type StartChannelManager func(t *testing.T, gate *AdmissionGate, aliases bool) ChannelManager
 type ChannelManager struct {
-	Handler         http.Handler
-	Configure       func([]assistantwire.ConversationGroup)
-	Admit           func(id, thread string, tags ...string) PendingTurn
-	Release         chan struct{}
-	Entered         <-chan struct{}
-	Starts          *atomic.Int32
-	Cached          func() (convtags.Records, bool)
-	ProfileLocked   func() bool
-	RetryCause      func(error) error
-	Changed         error
+	Handler       http.Handler
+	Configure     func([]assistantwire.ConversationGroup)
+	Admit         func(id, thread string, tags ...string) PendingTurn
+	Release       chan struct{}
+	Entered       <-chan struct{}
+	Starts        *atomic.Int32
+	Cached        func() (convtags.Records, bool)
+	ProfileLocked func() bool
+	// Retry has a delivery that failed tried again at once, Recover the deliveries that still wait taken up again.
+	Retry, Recover  func()
 	CheckCheckpoint func(before, after, payload string)
 	Deletion        func(machine, id string) any
 	SeedThread      func()
@@ -49,8 +49,7 @@ type ChannelManager struct {
 }
 type PendingTurn struct {
 	Sequence int64
-	Settle   func() error
-	Dispatch func()
+	Deliver  func() // until it is done
 }
 type storedPreferences struct {
 	Threads      map[string]*assistantwire.ChannelThreadBinding `json:"threads"`
@@ -86,11 +85,16 @@ type AdmissionGate struct {
 	beforeSet, afterSet, beforeRename func()
 	loseReply                         bool
 	loseRead                          atomic.Int64 // one reconciliation read, for this committed sequence only
+	afterLostRead                     func()       // held before the next read of that receipt
+	outcomes                          chan error   // of each attempt to settle: nil for refused
 }
 
 func (g *AdmissionGate) ChannelAdmission(ctx context.Context, seq int64) (db.ChannelAdmission, error) {
-	if g.loseRead.CompareAndSwap(seq, 0) {
+	if g.loseRead.CompareAndSwap(seq, -seq) {
 		return db.ChannelAdmission{}, io.ErrUnexpectedEOF
+	}
+	if g.loseRead.CompareAndSwap(-seq, 0) {
+		g.afterLostRead()
 	}
 	return g.Store.ChannelAdmission(ctx, seq)
 }
@@ -103,6 +107,9 @@ func (g *AdmissionGate) UpdateChannelAdmission(ctx context.Context, r db.Channel
 		g.beforeSet()
 	}
 	saved, err := g.Store.UpdateChannelAdmission(ctx, r, values, expected)
+	if !saved && g.outcomes != nil {
+		g.outcomes <- err
+	}
 	if saved && err == nil && g.afterSet != nil {
 		g.afterSet()
 		if g.loseReply {
@@ -125,6 +132,23 @@ func defaultsBarrier(t *testing.T) (stop, wait, release func()) {
 	release = sync.OnceFunc(func() { close(goOn) })
 	t.Cleanup(release)
 	return sync.OnceFunc(func() { close(at); <-goOn }), func() { t.Helper(); waitChannelTestSignal(t, at) }, release
+}
+
+func runAside(fn func()) <-chan error {
+	done := make(chan error, 1)
+	go func() { fn(); done <- nil }()
+	return done
+}
+
+func join(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(12 * time.Second):
+		t.Fatal("transaction did not finish")
+	}
+	return nil
 }
 
 // One SQL statement on an independent connection observes a single committed snapshot of all five rows.
@@ -273,7 +297,6 @@ func CheckDefaultsRename(t *testing.T, startManager StartChannelManager) {
 			groups := []assistantwire.ConversationGroup{{Tag: "old", Color: "blue"}, {Tag: "other", Color: "green"}}
 			s.Configure(groups)
 			turn := s.Admit("group-default", "topic", "old", "ordinary", "other")
-			settle := turn.Settle
 			srv := httptest.NewServer(other.Handler)
 			t.Cleanup(srv.Close)
 			body, err := json.Marshal(assistantwire.ConversationGroupRename{From: "old", To: "new", ExpectedConversationGroups: groups})
@@ -282,30 +305,24 @@ func CheckDefaultsRename(t *testing.T, startManager StartChannelManager) {
 			}
 			rename := func() error { return postDefaultRename(t, srv, body, http.StatusOK, "") }
 			snapshot := func() defaultRows { return observedDefaults(t, c, turn.Sequence) }
-			start := func(fn func() error) <-chan error {
-				done := make(chan error, 1)
-				go func() { done <- fn() }()
-				return done
-			}
-			join := func(done <-chan error) error {
-				t.Helper()
-				select {
-				case err := <-done:
-					return err
-				case <-time.After(12 * time.Second):
-					t.Fatal("transaction did not finish")
-				}
-				return nil
-			}
 			stop, wait, release := defaultsBarrier(t)
 			releaseNode := sync.OnceFunc(func() { close(s.Release) })
 			t.Cleanup(releaseNode)
 			var before defaultRows
 			switch order {
 			case "rename-first", "rollback":
-				worker.beforeSet = stop
+				again, waitAgain, releaseAgain := defaultsBarrier(t)
+				attempts := 0
+				worker.outcomes = make(chan error, 8)
+				worker.beforeSet = func() {
+					if attempts++; attempts == 1 {
+						stop()
+						return
+					}
+					again()
+				}
 				releaseNode()
-				done := start(settle)
+				done := runAside(turn.Deliver)
 				wait()
 				before = snapshot()
 				before.check(t, "old", false)
@@ -326,7 +343,7 @@ func CheckDefaultsRename(t *testing.T, startManager StartChannelManager) {
 					release()
 
 					var constraint *pgconn.PgError
-					if err := join(done); !errors.As(s.RetryCause(err), &constraint) || constraint.Code != "23514" || constraint.ConstraintName != "hold_membership" {
+					if err := join(t, worker.outcomes); !errors.As(err, &constraint) || constraint.Code != "23514" || constraint.ConstraintName != "hold_membership" {
 						t.Fatalf("expected the settlement's tag write to fail its check constraint, got %v", err)
 					}
 					if snapshot() != before {
@@ -347,32 +364,37 @@ func CheckDefaultsRename(t *testing.T, startManager StartChannelManager) {
 				}
 				if order == "rename-first" {
 					release()
-					if err := join(done); !errors.Is(err, s.Changed) {
-						t.Fatalf("stale receipt accepted: %v", err)
+					if err := join(t, worker.outcomes); err != nil {
+						t.Fatalf("the stale receipt was not refused: %v", err)
 					}
-					if snapshot() != mid {
-						t.Fatal("stale delivery partially committed")
-					}
+				} else {
+					s.Retry()
 				}
-				if err := settle(); err != nil {
+				waitAgain()
+				if snapshot() != mid {
+					t.Fatal("stale delivery partially committed")
+				}
+				releaseAgain()
+				if err := join(t, done); err != nil {
 					t.Fatal(err)
 				}
 			case "settle-first":
 				writer.beforeRename = stop
-				delivery := start(settle)
+				delivery := runAside(turn.Deliver)
 				waitChannelTestSignal(t, s.Entered)
 				before = snapshot()
 				before.check(t, "old", false)
-				renameDone := start(func() error { return postDefaultRename(t, srv, body, http.StatusConflict, "conflict") })
+				renameDone := make(chan error, 1)
+				go func() { renameDone <- postDefaultRename(t, srv, body, http.StatusConflict, "conflict") }()
 				wait()
 				releaseNode()
-				if err := join(delivery); err != nil {
+				if err := join(t, delivery); err != nil {
 					t.Fatal(err)
 				}
 				mid := snapshot()
 				mid.check(t, "old", true)
 				release()
-				if err := join(renameDone); err != nil {
+				if err := join(t, renameDone); err != nil {
 					t.Fatal(err)
 				}
 				if snapshot() != mid {
@@ -383,7 +405,7 @@ func CheckDefaultsRename(t *testing.T, startManager StartChannelManager) {
 				}
 			case "lost-commit-reply":
 				worker.afterSet, worker.loseReply = stop, true
-				delivery := start(settle)
+				delivery := runAside(turn.Deliver)
 				waitChannelTestSignal(t, s.Entered)
 				before = snapshot()
 				before.check(t, "old", false)
@@ -395,7 +417,7 @@ func CheckDefaultsRename(t *testing.T, startManager StartChannelManager) {
 				}
 				snapshot().check(t, "new", true)
 				release()
-				if err := join(delivery); err != nil {
+				if err := join(t, delivery); err != nil {
 					t.Fatal(err)
 				}
 				if cached, ok := s.Cached(); ok && (cached["s1"] == nil || !slices.Equal(cached["s1"].Tags, []string{"new", "ordinary"})) {
@@ -411,8 +433,8 @@ func CheckDefaultsRename(t *testing.T, startManager StartChannelManager) {
 			if final.profile != before.profile+1 || final.book != before.book+2 || final.receipt != wantReceipt || s.Starts.Load() != 1 {
 				t.Fatalf("wrong revisions or repeated node start: before %d/%d/%d after %d/%d/%d starts %d", before.profile, before.book, before.receipt, final.profile, final.book, final.receipt, s.Starts.Load())
 			}
-			if err := settle(); err != nil || !reflect.DeepEqual(final, snapshot()) {
-				t.Fatal("terminal receipt replay was not a durable no-op")
+			if s.Recover(); !reflect.DeepEqual(final, snapshot()) || s.Starts.Load() != 1 {
+				t.Fatal("recovery after a terminal receipt was not a durable no-op")
 			}
 		})
 	}
@@ -429,12 +451,15 @@ func CheckLostSettlement(t *testing.T, startManager StartChannelManager) {
 				s.SeedThread()
 			}
 			turn := s.Admit("lost", "topic", "ordinary")
-			var dropped bool
-			worker.afterSet = func() { dropped = true; worker.loseRead.Store(turn.Sequence) }
+			lost, waitLost, letReplay := defaultsBarrier(t)
+			worker.afterLostRead = lost
+			worker.afterSet = func() { worker.loseRead.Store(turn.Sequence) }
 			worker.loseReply = true
-			err := turn.Settle()
-			if !dropped || worker.loseRead.Load() != 0 {
-				t.Fatalf("did not lose both the committed write response and its immediate receipt read: %v", err)
+			done := runAside(turn.Deliver)
+			for deadline := time.Now().Add(5 * time.Second); worker.loseRead.Load() != -turn.Sequence; time.Sleep(time.Millisecond) { // sleep-ok: polls a deadline loop
+				if time.Now().After(deadline) {
+					t.Fatal("did not lose both the committed write response and its immediate receipt read")
+				}
 			}
 			snapshot := func() defaultRows { return observedDefaults(t, c, turn.Sequence) }
 			checkOwner := func(r *channel.Run) {
@@ -472,7 +497,10 @@ func CheckLostSettlement(t *testing.T, startManager StartChannelManager) {
 			}
 			checkDurable(after)
 			replay := snapshot()
-			if err := turn.Settle(); err != nil {
+			s.Retry()
+			waitLost()
+			letReplay()
+			if err := join(t, done); err != nil {
 				t.Fatalf("terminal receipt replay: %v", err)
 			}
 			if replay != snapshot() {
@@ -497,9 +525,18 @@ func CheckDeletionWins(t *testing.T, startManager StartChannelManager) {
 			worker, deleter, c := defaultsPostgres(t)
 			ctx := t.Context()
 			s := startManager(t, worker, true)
-			close(s.Release)
 			turn := s.Admit("deleted", "topic", "ordinary")
-			turn.Dispatch()
+			stop, wait, release := defaultsBarrier(t)
+			releaseNode := sync.OnceFunc(func() { close(s.Release) })
+			t.Cleanup(releaseNode)
+			if tc.during {
+				worker.beforeSet = stop
+				releaseNode()
+			}
+			done := runAside(turn.Deliver)
+			if waitChannelTestSignal(t, s.Entered); tc.during {
+				wait()
+			}
 			snapshot := func() defaultRows { return observedDefaults(t, c, turn.Sequence) }
 			before := snapshot()
 			before.checkThread(t, "topic", "", "")
@@ -526,23 +563,16 @@ func CheckDeletionWins(t *testing.T, startManager StartChannelManager) {
 				t.Fatalf("wrong initial deletion ledger: revision=%d found=%t err=%v", rev, found, err)
 			}
 			deleteTarget := func() { putDeletion(tc.machine, "s1") }
-			if tc.during {
-				// A separate transaction commits only the deletion. The profile and tag book have not changed,
-				// so comparing just those inputs cannot protect this settlement, even when both are present.
-				worker.beforeSet = sync.OnceFunc(deleteTarget)
-			} else {
-				deleteTarget()
-			}
-			err = turn.Settle()
-			if errors.Is(err, s.Changed) {
-				if mid := snapshot(); mid != before {
-					t.Fatal("refused stale settlement changed its receipt, tags, binding or runs")
-				}
-				err = turn.Settle()
-			}
+			// During a settlement a separate transaction commits only the deletion. The profile and tag book have not
+			// changed, so comparing just those inputs cannot protect it, even when both are present.
+			deleteTarget()
+			release()
+			releaseNode()
+			err = join(t, done)
 			final := snapshot()
 			final.checkThread(t, "topic", "", "")
-			if err != nil || final.state != assistantwire.ChannelFailed || final.payload != "" || final.checkpoint != "" || len(final.channelState(t).Runs) != 0 || final.bookJSON != before.bookJSON {
+			if err != nil || final.state != assistantwire.ChannelFailed || final.payload != "" || final.checkpoint != "" || len(final.channelState(t).Runs) != 0 || final.bookJSON != before.bookJSON ||
+				final.receipt != before.receipt+1 || final.stateRevision != before.stateRevision { // a refused stale settlement wrote nothing
 				t.Fatalf("deleted conversation must fail terminally without restoring defaults or a run: state=%q runs=%d tags=%s err=%v", final.state, len(final.channelState(t).Runs), final.bookJSON, err)
 			}
 			if _, found, err := deleter.ConversationDeletion(ctx, tc.machine, "s1"); err != nil || !found {
@@ -553,8 +583,8 @@ func CheckDeletionWins(t *testing.T, startManager StartChannelManager) {
 					t.Fatalf("expected an alias-only tombstone: canonical found=%t err=%v", found, err)
 				}
 			}
-			if err := turn.Settle(); err != nil || snapshot() != final || s.Starts.Load() != 1 {
-				t.Fatalf("terminal deletion replay wrote or dispatched again: starts=%d err=%v", s.Starts.Load(), err)
+			if s.Recover(); snapshot() != final || s.Starts.Load() != 1 {
+				t.Fatalf("recovery after a terminal deletion wrote or dispatched again: starts=%d", s.Starts.Load())
 			}
 		})
 	}

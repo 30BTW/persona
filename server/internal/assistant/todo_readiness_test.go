@@ -7,6 +7,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -53,7 +54,7 @@ func TestTodoReadinessPostgresProtectsApprovedPRWaitWithSavedOptOut(t *testing.T
 	if err != nil || !ok || row.Wait == nil || row.Wait.URL != prURL || len(row.ActiveBlockers) != 1 {
 		t.Fatalf("expected the durable PR wait and its blocker: wait=%+v blockers=%+v, %v", row.Wait, row.ActiveBlockers, err)
 	}
-	if err := s.applyPRStatus(ctx, Todo{}, TodoPRStatus{URL: prURL, State: "merged", CheckedAt: s.viewBook.Now()}); err != nil {
+	if err := s.applyPRStatus(ctx, Todo{}, stages.TodoPRStatus{URL: prURL, State: "merged", CheckedAt: s.viewBook.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	waitWorkspaceStarts(t, s, f, 1)

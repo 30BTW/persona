@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/livesnapshot"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/task/workspace"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
@@ -208,7 +209,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 			dismissed := decision != nil && decision.DismissalID != ""
 			atRest := st == "followup" || st == "unread" || st == "not_started"
 			switch {
-			case t.Delivery.waitsForOwner() || !dismissed && (review == reviewNeedsUser || ask != nil && (ask.Outcome == acceptance.OutcomeDecide || ask.Outcome == acceptance.OutcomeCannot)):
+			case t.Delivery.WaitsForOwner() || !dismissed && (review == reviewNeedsUser || ask != nil && (ask.Outcome == acceptance.OutcomeDecide || ask.Outcome == acceptance.OutcomeCannot)):
 				st = "owner_wait"
 			case atRest && (st == "unread" || review == reviewPending || deliveryAwaitsReview(t, agents) ||
 				ask != nil && (ask.Outcome == "" || ask.Outcome == acceptance.OutcomeDone)):
@@ -330,7 +331,7 @@ func (s *Service) snapshotTasksIncludingRecent(ctx context.Context, web string, 
 		task.Delivery = clip(oneLine(deliverySummary(t)), 80)
 		var rank int
 		task.Health, rank = taskHealth(t, agents, now) // supervised tasks: what needs the assistant first (supervise.go)
-		if dismissed, err := s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t)); err == nil && dismissed && !t.Delivery.waitsForOwner() {
+		if dismissed, err := s.dismissals.Dismissed(ctx, t.ID, currentDecisionReview(t)); err == nil && dismissed && !t.Delivery.WaitsForOwner() {
 			// The owner chose Don't handle on this decision: not theirs to answer now, so it is not raised again. An
 			// independent delivery approval is a different owner wait and keeps both its state and its priority (#5732).
 			task.Health, rank = "你选了不处理这个决定", 6 // i18n-ignore: the snapshot's words, as taskHealth has them
@@ -452,7 +453,7 @@ func snapshotDoneRuleWithConfig(t Todo, agents []proto.Session, ask *todoAsk, de
 }
 
 func deliveryAwaitsReview(t Todo, agents []proto.Session) bool {
-	return livesnapshot.DeliveryAwaitsReview(t.DoneAt != nil, t.Kind == db.KindConcern, t.Delivery != nil && t.Delivery.State == deliveryLive, taskState(t, agents))
+	return livesnapshot.DeliveryAwaitsReview(t.DoneAt != nil, t.Kind == db.KindConcern, t.Delivery != nil && t.Delivery.State == stages.DeliveryLive, taskState(t, agents))
 }
 
 // taskStateCanWait is the snapshot state of a deferred owner wait: the list section's own name.

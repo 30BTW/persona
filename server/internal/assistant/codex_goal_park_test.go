@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
@@ -34,15 +35,11 @@ func TestCodexGoalTurnDoesNotWakeParkedTask(t *testing.T) {
 
 func TestCodexGoalTurnDoesNotClearStructuredWait(t *testing.T) {
 	s, _, todo := newSupervisedService(t)
-	_, err := s.updateTaskRuntime(t.Context(), todo.ID, func(_ Todo, st *todoStage) (bool, error) {
+	changeStage(t, s, todo.ID, func(st *stages.TodoStage) {
 		st.Phase = assistantwire.TaskPhaseWaiting
 		st.WaitState = &assistantwire.TaskWaitState{WaitingOn: assistantwire.WaitExternal, Target: assistantwire.TaskWaitTarget{Ref: "https://example.invalid/check"}}
 		st.RuntimeAt = time.Now().UTC()
-		return true, nil
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	s.taskWorking(t.Context(), "box", todo.Agents[0].SessionID, startRow{GoalTurn: true})
 	current := todoNow(s, todo.ID)
 	if current.Phase != assistantwire.TaskPhaseWaiting || current.WaitState == nil {

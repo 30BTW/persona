@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -202,8 +203,8 @@ func TestExplicitParkOutranksStoppedExternalWait(t *testing.T) {
 func TestTriageWaitingForMergeUsesFreshMatchingPRFacts(t *testing.T) {
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	url := "https://example.com/repo/pull/42"
-	facts := func() *TodoPRStatus {
-		return &TodoPRStatus{URL: url, State: "open", Review: "approved", Checks: "success", CheckedAt: now}
+	facts := func() *stages.TodoPRStatus {
+		return &stages.TodoPRStatus{URL: url, State: "open", Review: "approved", Checks: "success", CheckedAt: now}
 	}
 	base := listedTodo{Todo: Todo{ID: "pr", Title: "PR task", CreatedAt: now.Add(-time.Hour), UpdatedAt: now.Add(-time.Minute), Origin: "main", PRURL: url}}
 	withFacts := func() listedTodo {
@@ -226,7 +227,7 @@ func TestTriageWaitingForMergeUsesFreshMatchingPRFacts(t *testing.T) {
 	}
 	// Acceptance closes a task; an unaccepted live delivery still awaits review, whatever its PR facts say.
 	live := withFacts()
-	live.Delivery = &TodoDelivery{State: deliveryLive, At: now}
+	live.Delivery = &stages.TodoDelivery{State: stages.DeliveryLive, At: now}
 	got := triageTodo(live, nil, now, time.Time{}, time.UTC, false)
 	if got.Section != triageJustDone || got.Rule != ruleFinishedUnseen || !triageCountsAsOpen(live.Todo, got) {
 		t.Errorf("unaccepted live task with a fresh open PR: %+v (counts as open: %v)", got, triageCountsAsOpen(live.Todo, got))
@@ -240,7 +241,7 @@ func TestTriageWaitingForMergeUsesFreshMatchingPRFacts(t *testing.T) {
 
 	stale := withFacts()
 	stale.PRStatus.CheckedAt = now.Add(-16 * time.Minute)
-	stale.Delivery = &TodoDelivery{State: deliveryPR}
+	stale.Delivery = &stages.TodoDelivery{State: stages.DeliveryPR}
 	assertNotPR("stale", stale, nil)
 
 	mismatch := withFacts()
@@ -254,7 +255,7 @@ func TestTriageWaitingForMergeUsesFreshMatchingPRFacts(t *testing.T) {
 	for _, state := range []string{"merged", "closed"} {
 		terminal := withFacts()
 		terminal.PRStatus.State = state
-		terminal.Delivery = &TodoDelivery{State: deliveryPR}
+		terminal.Delivery = &stages.TodoDelivery{State: stages.DeliveryPR}
 		assertNotPR(state, terminal, nil)
 	}
 	completed := withFacts()
@@ -312,7 +313,7 @@ func TestTriageNeverShelvesAConcern(t *testing.T) {
 	accepted := concern
 	accepted.Supervision = &Supervision{State: reviewAccepted, Reviews: []TaskReview{{Verdict: reviewAccepted, At: old}}}
 	live := concern
-	live.Delivery = &TodoDelivery{State: deliveryLive, At: old}
+	live.Delivery = &stages.TodoDelivery{State: stages.DeliveryLive, At: old}
 	for name, c := range map[string]Todo{"accepted": accepted, "deployed": live} {
 		if got := triageTodo(listedTodo{Todo: c}, none, now, time.Time{}, time.UTC, false); got.Section != triageOther {
 			t.Fatalf("a %s concern: %+v", name, got)
@@ -336,18 +337,18 @@ func TestPRFactsCannotReopenCompletedTasks(t *testing.T) {
 		rule                         string
 		open                         bool
 	}{
-		{"accepted", reviewAccepted, deliveryPR, "", false, ruleAccepted, false},
-		{"deployed", "", deliveryLive, "", false, ruleFinishedUnseen, true},
-		{"closed", "", deliveryPR, "", true, ruleClosed, false},
-		{"unfinished PR", "", deliveryPR, "", false, rulePROpen, true},
-		{"accepted concern", reviewAccepted, deliveryPR, db.KindConcern, false, "", true},
-		{"deployed concern", "", deliveryLive, db.KindConcern, false, "", true},
+		{"accepted", reviewAccepted, stages.DeliveryPR, "", false, ruleAccepted, false},
+		{"deployed", "", stages.DeliveryLive, "", false, ruleFinishedUnseen, true},
+		{"closed", "", stages.DeliveryPR, "", true, ruleClosed, false},
+		{"unfinished PR", "", stages.DeliveryPR, "", false, rulePROpen, true},
+		{"accepted concern", reviewAccepted, stages.DeliveryPR, db.KindConcern, false, "", true},
+		{"deployed concern", "", stages.DeliveryLive, db.KindConcern, false, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			td := Todo{ID: "pr-task", Kind: tc.kind, Origin: "main", CreatedAt: old, UpdatedAt: old,
 				PRURL: pr, Stage: "review",
-				PRStatus: &TodoPRStatus{URL: pr, State: "open", CheckedAt: now},
-				Delivery: &TodoDelivery{State: tc.delivery, At: old}}
+				PRStatus: &stages.TodoPRStatus{URL: pr, State: "open", CheckedAt: now},
+				Delivery: &stages.TodoDelivery{State: tc.delivery, At: old}}
 			if tc.review != "" {
 				td.Supervision = &Supervision{State: tc.review, Reviews: []TaskReview{{Verdict: tc.review, At: old}}}
 			}

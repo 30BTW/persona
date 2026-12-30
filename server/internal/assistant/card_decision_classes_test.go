@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -142,7 +143,7 @@ func TestPersonaSettingsDecisionClassesAndZeroBugs(t *testing.T) {
 		t.Fatalf("standing message grant class = %q, want %q", standingClass, proto.DecisionOutward)
 	}
 
-	e.s.originSet(ctx, "server", "conv1", OriginUser, "", "")
+	e.s.originSet(ctx, "server", "conv1", conversationhistory.OriginUser, "", "")
 	beforePushes := len(e.f.pushed())
 	e.f.hello.Assistant.AutoApproveReversibleSettings = true
 	revArgs, _ := json.Marshal(map[string]any{"action": "set", "key": "assistant.main_background_folded", "value": true})

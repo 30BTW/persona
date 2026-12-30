@@ -166,7 +166,7 @@ func TestStopWithNoTurnRunningSaysSo(t *testing.T) {
 			f.setSessions("server", sess)
 			setSettings(t, s, func(v *Settings) { v.MachineID = "server"; v.Main = "main0000" })
 			if c.sent {
-				s.chans.st.Runs = append(s.chans.st.Runs, &channel.Run{ID: "fb_om", Channel: channel.Feishu,
+				keepRuns(s, time.Now, &channel.Run{ID: "fb_om", Channel: channel.Feishu,
 					MachineID: "server", SessionID: "main0000", Started: time.Now().UTC()})
 			}
 			ctx := context.Background()
@@ -175,10 +175,7 @@ func TestStopWithNoTurnRunningSaysSo(t *testing.T) {
 			none := i18n.T("", "assistant-feishu_cards.nothing_running")
 
 			botSay(t, s, f, FeishuFeatures{Main: true}, "om_stop", "/stop", "", "")
-			a := currentStopCard(s, target)
-			if !c.sent {
-				s.chans.st.Runs[len(s.chans.st.Runs)-1].Seen = true
-			}
+			a := currentStopCard(s, target, func(r *channel.Run) { r.Seen = !c.sent })
 			r := s.larkModule().Action(ctx, a, "")
 			want := map[bool]int{true: 2, false: 0}[c.runs] // /stop and the press, each with its own call
 			if got := f.interrupted(); len(got) != want {

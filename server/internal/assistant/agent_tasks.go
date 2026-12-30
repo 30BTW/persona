@@ -40,7 +40,7 @@ func (s *Service) ordinarySideEligible(ctx context.Context, id string) bool {
 	if machine == "" {
 		return false
 	}
-	inbox, known := s.inboxOrigin(ctx, machine, id)
+	inbox, known := s.origins().Inbox(ctx, machine, id)
 	if !known || inbox {
 		return false
 	}
@@ -176,5 +176,7 @@ func (s *Service) assistantsConversation(ctx context.Context, machine string, c 
 			s.supervisionRoleOf(ctx, c.SessionID).IsLeader() && s.sameMachine(machine, s.directionMachine(ctx, cfg, c.SessionID))) {
 		return true
 	}
-	return s.originNoted(ctx, machine, c.SessionID)
+	// Noted by the start or the backfill of an assistant row, so this manager's assistant opened it.
+	o, _ := s.origins().Of(ctx, c.SessionID)
+	return c.SessionID != "" && o.Names(machine)
 }

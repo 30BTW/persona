@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/infotag"
 
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
@@ -158,7 +159,7 @@ func (s *Service) checkDreamStyleOriginBlocked(
 	if untrusted {
 		return true
 	}
-	if originKind == OriginInbox && originRef != "" && s.ownerStyleInboxItemIDExcluded(ctx, originRef, visCfg) {
+	if originKind == conversationhistory.OriginInbox && originRef != "" && s.ownerStyleInboxItemIDExcluded(ctx, originRef, visCfg) {
 		return true
 	}
 	if s.infoTagWaiting.Has(session) {
@@ -299,21 +300,14 @@ func (s *Service) dreamStyleOriginSessionIsGuest(ctx context.Context, session st
 }
 
 func (s *Service) dreamStyleOriginSessionInfo(ctx context.Context, session string) (origin, ref string, untrusted bool) {
-	b := &s.origins
-	b.mu.Lock()
-	if !s.originsLocked(ctx) {
-		b.mu.Unlock()
+	o, known := s.origins().Of(ctx, session)
+	if !known {
 		return "", "", true
 	}
-	o := b.m[session]
-	b.mu.Unlock()
-	if o == nil {
-		return "", "", false
+	if o.Is(conversationhistory.OriginLarkAgent) || o.Is(conversationhistory.OriginExtension) || o.Extension() != "" {
+		return o.Kind(), o.Ref(), true
 	}
-	if o.Origin == OriginLarkAgent || o.Origin == OriginExtension || o.Ext != "" {
-		return o.Origin, o.Ref, true
-	}
-	return o.Origin, strings.TrimSpace(o.Ref), false
+	return o.Kind(), strings.TrimSpace(o.Ref()), false
 }
 
 // memoryDreamStyleKBWriteAllowed is the memory dreaming's check before text may become part of the knowledge base:

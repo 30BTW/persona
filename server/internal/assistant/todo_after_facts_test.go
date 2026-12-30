@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -28,7 +29,7 @@ func TestTodoAfterReadinessWithLabsOff(t *testing.T) {
 	s.todos.mu.Lock()
 	s.todos.todos[pre.ID].Stage = "review"
 	s.todos.todos[pre.ID].PRURL = "https://github.com/example/repo/pull/10"
-	s.todos.todos[pre.ID].PRStatus = &TodoPRStatus{
+	s.todos.todos[pre.ID].PRStatus = &stages.TodoPRStatus{
 		URL:   "https://github.com/example/repo/pull/10",
 		State: "open",
 	}
@@ -77,7 +78,7 @@ func TestTodoAfterReadinessUsesObservedMerge(t *testing.T) {
 	// An unmerged closed PR must NOT satisfy pr_open.
 	s.todos.mu.Lock()
 	s.todos.todos[pre.ID].PRURL = "https://github.com/example/repo/pull/11"
-	s.todos.todos[pre.ID].PRStatus = &TodoPRStatus{
+	s.todos.todos[pre.ID].PRStatus = &stages.TodoPRStatus{
 		URL:   "https://github.com/example/repo/pull/11",
 		State: "closed",
 	}
@@ -157,7 +158,7 @@ func TestTodoAfterReadinessHonorsRequiredAcceptance(t *testing.T) {
 
 	s.todos.mu.Lock()
 	s.todos.todos[pre.ID].PRURL = "https://github.com/example/repo/pull/20"
-	s.todos.todos[pre.ID].PRStatus = &TodoPRStatus{
+	s.todos.todos[pre.ID].PRStatus = &stages.TodoPRStatus{
 		URL:   "https://github.com/example/repo/pull/20",
 		State: "open",
 	}
@@ -226,7 +227,7 @@ func TestTodoAfterReadinessHandlesInvalidPrerequisitesAndStoreErrors(t *testing.
 	s.todos.todos[cancelledPre.ID].DoneBy = db.DoneByCancelled
 	s.todos.todos[cancelledPre.ID].CancelledAt = &now
 	s.todos.todos[cancelledPre.ID].PRURL = "https://github.com/example/repo/pull/30"
-	s.todos.todos[cancelledPre.ID].PRStatus = &TodoPRStatus{URL: "https://github.com/example/repo/pull/30", State: "merged"}
+	s.todos.todos[cancelledPre.ID].PRStatus = &stages.TodoPRStatus{URL: "https://github.com/example/repo/pull/30", State: "merged"}
 	s.todos.mu.Unlock()
 
 	if _, ready, err := s.checkTodoAfterReady(ctx, depCancelled); err != nil || ready {
@@ -306,7 +307,7 @@ func TestTodoAfterReadinessLegacyPlanMetadata(t *testing.T) {
 			t.Fatalf("Labs %v lost legacy dependency: %+v, %v", enabled, rows, err)
 		}
 	}
-	if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}); err != nil {
+	if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: pr, State: "merged", CheckedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	for _, enabled := range []bool{true, false, true} {

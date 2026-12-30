@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -18,7 +19,7 @@ type signedInProfileKey struct{}
 // Ordinary starts apply the implicit profile at dispatch. Task and background
 // starts keep their original whole-start compatibility path.
 func (s *Service) startSignedIn(ctx context.Context, p StartParams) (proto.Session, error) {
-	if !p.TaskExecution && p.Origin != OriginTask {
+	if !p.TaskExecution && p.Origin != conversationhistory.OriginTask {
 		return s.start(context.WithValue(ctx, signedInProfileKey{}, true), p)
 	}
 	p.ConfigDir = meetingProfile

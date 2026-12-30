@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/hometerm"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -257,7 +258,7 @@ func TestHomeTerminalReadListingAndGate(t *testing.T) {
 		t.Fatalf("start: %v; first list %v", err, first)
 	}
 	startingID, first = asideID, nil
-	_, err := s.Start(ctx, StartParams{Text: text, Origin: OriginAside, OriginRef: sid, Untitled: true})
+	_, err := s.Start(ctx, StartParams{Text: text, Origin: conversationhistory.OriginAside, OriginRef: sid, Untitled: true})
 	if after := discover(ctx, asideID, ""); err != nil || first["tools"] == nil || listed(first) || after["tools"] == nil || listed(after) ||
 		discover(unchanged, asideID, first["revision"])["unchanged"] != true {
 		t.Fatalf("an aside: %v; while starting %v, then %v", err, first, after)

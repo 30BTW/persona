@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/repositorywire"
@@ -94,12 +95,12 @@ func TestPRStatusPublishesObservedFactsAfterExplicitBlockerWrites(t *testing.T) 
 	t.Cleanup(func() { s.tpush.SetAfter(nil) })
 	now := time.Now()
 	for _, step := range []struct {
-		status TodoPRStatus
+		status stages.TodoPRStatus
 		want   observed
 	}{
-		{TodoPRStatus{URL: pr, State: "open", HeadOID: "current", Conflicts: true, CheckedAt: now}, observed{conflict: true, waiting: 1}},
-		{TodoPRStatus{URL: pr, State: "closed", CheckedAt: now.Add(time.Second)}, observed{waiting: 1}},
-		{TodoPRStatus{URL: pr, State: "merged", CheckedAt: now.Add(2 * time.Second)}, observed{}},
+		{stages.TodoPRStatus{URL: pr, State: "open", HeadOID: "current", Conflicts: true, CheckedAt: now}, observed{conflict: true, waiting: 1}},
+		{stages.TodoPRStatus{URL: pr, State: "closed", CheckedAt: now.Add(time.Second)}, observed{waiting: 1}},
+		{stages.TodoPRStatus{URL: pr, State: "merged", CheckedAt: now.Add(2 * time.Second)}, observed{}},
 	} {
 		if err := s.applyPRStatus(ctx, upstream, step.status); err != nil {
 			t.Fatal(err)
@@ -123,7 +124,7 @@ func TestApplyPRStatusRefreshesOnlyMatchingLinkTitle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	status := TodoPRStatus{URL: todo.PRURL, State: "open", CheckedAt: time.Now().UTC()}
+	status := stages.TodoPRStatus{URL: todo.PRURL, State: "open", CheckedAt: time.Now().UTC()}
 	long := strings.Repeat("界", 342)
 	for _, tc := range []struct {
 		observed, saved string
@@ -162,7 +163,7 @@ func TestPRStatusPollReturnsTerminalPRToSupervision(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := time.Now()
-			f := &statusForge{status: TodoPRStatus{State: "open", Checks: "success", Review: "required"}}
+			f := &statusForge{status: stages.TodoPRStatus{State: "open", Checks: "success", Review: "required"}}
 			s.deploy.forge = f
 			s.sweepPRStatuses(ctx, now)
 			got := todoNow(s, task.ID)
@@ -207,7 +208,7 @@ func TestPRStatusFailurePreservesLastObservation(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	ctx, now := context.Background(), time.Now()
 	s.setTaskStage(ctx, task.ID, "review", "https://github.com/example/app/pull/12")
-	f := &statusForge{status: TodoPRStatus{State: "open", Checks: "failure"}}
+	f := &statusForge{status: stages.TodoPRStatus{State: "open", Checks: "failure"}}
 	s.deploy.forge = f
 	s.sweepPRStatuses(ctx, now)
 	before := *todoNow(s, task.ID).PRStatus
@@ -230,7 +231,7 @@ func TestPRStatusDoesNotWakeAnUnrelatedLaterPark(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, waitingPark()); err != nil {
 		t.Fatal(err)
 	}
-	f := &statusForge{status: TodoPRStatus{State: "merged"}}
+	f := &statusForge{status: stages.TodoPRStatus{State: "merged"}}
 	s.deploy.forge = f
 	s.sweepPRStatuses(ctx, now)
 	if got := todoNow(s, task.ID); got.Supervision.State != reviewParked || got.DoneAt != nil {
@@ -241,7 +242,7 @@ func TestPRStatusDoesNotWakeAnUnrelatedLaterPark(t *testing.T) {
 func TestPRStatusPassDoesNotNeedRunningHubCommit(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	s.setTaskStage(context.Background(), task.ID, "review", "https://github.com/example/app/pull/12")
-	f := &statusForge{status: TodoPRStatus{State: "open", Checks: "success"}}
+	f := &statusForge{status: stages.TodoPRStatus{State: "open", Checks: "success"}}
 	s.deploy.forge = f
 	s.deploy.hubBuild = func(context.Context) (string, string, error) {
 		return "", "", errors.New("hub build unavailable")
@@ -262,7 +263,7 @@ func TestPRStatusIgnoresAReplacedPR(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.setTaskStage(ctx, task.ID, "review", newURL)
-	if err := s.applyPRStatus(ctx, old, TodoPRStatus{URL: oldURL, State: "merged", CheckedAt: time.Now()}); err != nil {
+	if err := s.applyPRStatus(ctx, old, stages.TodoPRStatus{URL: oldURL, State: "merged", CheckedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if got := todoNow(s, task.ID); got.PRStatus != nil || got.Supervision.State != reviewParked || got.PRURL != newURL {
@@ -286,7 +287,7 @@ func TestPRStatusTerminalPRLeavesAnUnrelatedParkAlone(t *testing.T) {
 			if when == "before" {
 				park()
 			}
-			f := &statusForge{status: TodoPRStatus{State: "open", Checks: "success"}}
+			f := &statusForge{status: stages.TodoPRStatus{State: "open", Checks: "success"}}
 			s.deploy.forge = f
 			s.sweepPRStatuses(ctx, now)
 			if when == "after" {
@@ -329,7 +330,7 @@ func TestPRStatusTerminalPRLeavesAnUnparkedTaskAlone(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	ctx, now := context.Background(), time.Now()
 	s.setTaskStage(ctx, task.ID, "review", "https://github.com/example/app/pull/12")
-	f := &statusForge{status: TodoPRStatus{State: "open", Checks: "success"}}
+	f := &statusForge{status: stages.TodoPRStatus{State: "open", Checks: "success"}}
 	s.deploy.forge = f
 	s.sweepPRStatuses(ctx, now)
 	before := todoNow(s, task.ID).Supervision.State
@@ -355,13 +356,10 @@ func TestPRStatusReplacedInFlightDoesNotWakeTheSupervisor(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := todoNow(s, task.ID)
-	b := &s.reports
-	b.mu.Lock()
-	st := b.stages[task.ID]
+	st := s.taskStage(ctx, task.ID)
 	st.PR = newURL // the replacement landed in the stages; the to-do is published next
-	b.stages[task.ID] = st
-	b.mu.Unlock()
-	if err := s.applyPRStatus(ctx, old, TodoPRStatus{URL: oldURL, State: "merged", CheckedAt: time.Now()}); err != nil {
+	setStage(s, task.ID, st)
+	if err := s.applyPRStatus(ctx, old, stages.TodoPRStatus{URL: oldURL, State: "merged", CheckedAt: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 	if got := todoNow(s, task.ID); got.Supervision.State != reviewParked || pendingReviewSignal(s, task.ID) {
@@ -374,10 +372,10 @@ type hangingStatusForge struct {
 	called func()
 }
 
-func (f *hangingStatusForge) PRStatus(ctx context.Context, _ string, _ int) (TodoPRStatus, error) {
+func (f *hangingStatusForge) PRStatus(ctx context.Context, _ string, _ int) (stages.TodoPRStatus, error) {
 	f.called()
 	<-ctx.Done()
-	return TodoPRStatus{}, ctx.Err()
+	return stages.TodoPRStatus{}, ctx.Err()
 }
 
 // PR observations come after the deploy checks, on a deadline of their own: a hanging forge read neither runs
@@ -419,15 +417,15 @@ func pendingPRConflictFor(s *Service, id, url string) (superviseSignal, bool) {
 func TestPRStatusConflictSignalsWithoutRunningAgents(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		status TodoPRStatus
+		status stages.TodoPRStatus
 		want   bool
 	}{
-		{"conflicting", TodoPRStatus{State: "open", HeadOID: "head-a", Conflicts: true}, true},
-		{"clean", TodoPRStatus{State: "open", HeadOID: "head-a"}, false},
-		{"failed checks only", TodoPRStatus{State: "open", HeadOID: "head-a", Checks: "failure"}, false},
-		{"closed", TodoPRStatus{State: "closed", HeadOID: "head-a", Conflicts: true}, false},
-		{"merged", TodoPRStatus{State: "merged", HeadOID: "head-a", Conflicts: true}, false},
-		{"missing head", TodoPRStatus{State: "open", Conflicts: true}, false},
+		{"conflicting", stages.TodoPRStatus{State: "open", HeadOID: "head-a", Conflicts: true}, true},
+		{"clean", stages.TodoPRStatus{State: "open", HeadOID: "head-a"}, false},
+		{"failed checks only", stages.TodoPRStatus{State: "open", HeadOID: "head-a", Checks: "failure"}, false},
+		{"closed", stages.TodoPRStatus{State: "closed", HeadOID: "head-a", Conflicts: true}, false},
+		{"merged", stages.TodoPRStatus{State: "merged", HeadOID: "head-a", Conflicts: true}, false},
+		{"missing head", stages.TodoPRStatus{State: "open", Conflicts: true}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, task := newPRConflictTask(t, nil)
@@ -464,7 +462,7 @@ func TestPRStatusConflictQueuedSignalRechecksCurrentFacts(t *testing.T) {
 		t.Run(changed, func(t *testing.T) {
 			s, f, task := newPRConflictTask(t, nil)
 			ctx := context.Background()
-			status := TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "head-a", Conflicts: true, CheckedAt: time.Now()}
+			status := stages.TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "head-a", Conflicts: true, CheckedAt: time.Now()}
 			if err := s.applyPRStatus(ctx, task, status); err != nil {
 				t.Fatal(err)
 			}
@@ -492,16 +490,13 @@ func TestPRStatusConflictQueuedSignalRechecksCurrentFacts(t *testing.T) {
 				s.todos.todos[task.ID].OtherPRs = nil
 				s.todos.mu.Unlock()
 			case "new stage PR":
-				b := &s.reports
-				b.mu.Lock()
-				stage := b.stages[task.ID]
+				stage := s.taskStage(t.Context(), task.ID)
 				stage.PR, stage.PRs = "https://github.com/example/app/pull/13", nil
-				b.stages[task.ID] = stage
-				b.mu.Unlock()
+				setStage(s, task.ID, stage)
 			case "unlinked":
 				s.todos.mu.Lock()
 				row := s.todos.todos[task.ID]
-				row.PRURL, row.PRs, row.OtherPRs = "https://github.com/example/app/pull/13", nil, []TodoPRStatus{status}
+				row.PRURL, row.PRs, row.OtherPRs = "https://github.com/example/app/pull/13", nil, []stages.TodoPRStatus{status}
 				s.todos.mu.Unlock()
 			case "completed", "no status":
 				s.todos.mu.Lock()
@@ -541,16 +536,13 @@ func TestPRStatusConflictIgnoresStalePRAndFailedPersistence(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "stage PR":
-				b := &s.reports
-				b.mu.Lock()
-				stage := b.stages[task.ID]
+				stage := s.taskStage(t.Context(), task.ID)
 				stage.PR, stage.PRs = "https://github.com/example/app/pull/13", nil
-				b.stages[task.ID] = stage
-				b.mu.Unlock()
+				setStage(s, task.ID, stage)
 			case "persistence":
 				st.FailPuts(errors.New("synthetic stage write failure"))
 			}
-			err := s.applyPRStatus(context.Background(), task, TodoPRStatus{
+			err := s.applyPRStatus(context.Background(), task, stages.TodoPRStatus{
 				URL: task.PRURL, State: "open", HeadOID: "head-a", Conflicts: true, CheckedAt: time.Now(),
 			})
 			if (err != nil) != (changed == "persistence") {
@@ -570,7 +562,7 @@ func TestPRStatusConflictTellsEachHeadOnlyOnce(t *testing.T) {
 	st := &memStore{}
 	s, f, task := newPRConflictTask(t, st)
 	for i, head := range []string{"head-a", "head-a", "head-b", "head-a"} {
-		s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open", HeadOID: head, Conflicts: true}}
+		s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "open", HeadOID: head, Conflicts: true}}
 		s.sweepPRStatuses(context.Background(), time.Now().Add(time.Duration(i)*deployRecheck))
 		sendPendingPRConflicts(t, s)
 		want := 1
@@ -603,7 +595,7 @@ func TestPRStatusConflictResolvedWhileSupervisorBusyIsNotDelivered(t *testing.T)
 				sendPendingPRConflicts(t, s)
 				want = 1
 			}
-			status := TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "head-a", Conflicts: true, CheckedAt: time.Now()}
+			status := stages.TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "head-a", Conflicts: true, CheckedAt: time.Now()}
 			if err := s.applyPRStatus(ctx, task, status); err != nil {
 				t.Fatal(err)
 			}
@@ -648,7 +640,7 @@ func TestPRStatusConflictRetriesAfterBusySupervisor(t *testing.T) {
 	}
 	supervisor.Status = "working"
 	f.setSessions("server", supervisor)
-	if err := s.applyPRStatus(ctx, task, TodoPRStatus{
+	if err := s.applyPRStatus(ctx, task, stages.TodoPRStatus{
 		URL: task.PRURL, State: "open", HeadOID: "head-a", Conflicts: true, CheckedAt: time.Now(),
 	}); err != nil {
 		t.Fatal(err)
@@ -677,7 +669,7 @@ func TestPRStatusFollowsEveryPROfTheTask(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, mergePark(last)); err != nil {
 		t.Fatal(err)
 	}
-	f := &prsForge{byNumber: map[int]TodoPRStatus{
+	f := &prsForge{byNumber: map[int]stages.TodoPRStatus{
 		11: {State: "merged"},
 		12: {State: "open", Review: "required", Checks: "success"},
 		13: {State: "merged"},
@@ -702,7 +694,7 @@ func TestPRStatusFollowsEveryPROfTheTask(t *testing.T) {
 		t.Fatal("earlier PR facts not published on Todo")
 	}
 	// The last open one merges: woken now; a merged PR is not polled again.
-	f.byNumber[12] = TodoPRStatus{State: "merged"}
+	f.byNumber[12] = stages.TodoPRStatus{State: "merged"}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	got = todoNow(s, task.ID)
 	if got.Supervision.State != reviewPending {
@@ -724,7 +716,7 @@ func TestPRStatusWakesAPRHoldOnlyAfterEveryPRIsRead(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, mergePark("https://github.com/example/app/pull/12")); err != nil {
 		t.Fatal(err)
 	}
-	f := &prsForge{byNumber: map[int]TodoPRStatus{11: {State: "merged"}, 12: {State: "merged"}}}
+	f := &prsForge{byNumber: map[int]stages.TodoPRStatus{11: {State: "merged"}, 12: {State: "merged"}}}
 	s.deploy.forge = f
 	s.sweepPRStatuses(ctx, now)
 	if got := todoNow(s, task.ID); got.Supervision.State != reviewPending {
@@ -746,7 +738,7 @@ func TestPRStatusConflictSignalsEveryFollowedOpenPR(t *testing.T) {
 
 	// Sweep 1: only earlier open PR #12 conflicts while #13 and current #14 are clean.
 	now := time.Now()
-	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{
+	s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{
 		12: {State: "open", HeadOID: "head-12a", Conflicts: true},
 		13: {State: "open", HeadOID: "head-13a"},
 		14: {State: "open", HeadOID: "head-14a"},
@@ -765,7 +757,7 @@ func TestPRStatusConflictSignalsEveryFollowedOpenPR(t *testing.T) {
 	}
 
 	// Sweep 2: #12 stays conflicting at the same head-12a (must dedup), while #13 and current #14 both conflict simultaneously.
-	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{
+	s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{
 		12: {State: "open", HeadOID: "head-12a", Conflicts: true},
 		13: {State: "open", HeadOID: "head-13a", Conflicts: true},
 		14: {State: "open", HeadOID: "head-14a", Conflicts: true},
@@ -791,7 +783,7 @@ func TestPRStatusConflictSignalsEveryFollowedOpenPR(t *testing.T) {
 	}
 
 	// Sweep 4: resolving #13 drops a queued conflict for #13 during digest revalidation.
-	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{
+	s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{
 		12: {State: "open", HeadOID: "head-12a", Conflicts: true},
 		13: {State: "open", HeadOID: "head-13b", Conflicts: true},
 		14: {State: "open", HeadOID: "head-14a", Conflicts: true},
@@ -801,7 +793,7 @@ func TestPRStatusConflictSignalsEveryFollowedOpenPR(t *testing.T) {
 	if !ok {
 		t.Fatal("new conflicting head on earlier PR #13 was not queued")
 	}
-	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), TodoPRStatus{
+	if err := s.applyPRStatus(ctx, todoNow(s, task.ID), stages.TodoPRStatus{
 		URL: second, State: "open", HeadOID: "head-13b", Conflicts: false, CheckedAt: now.Add(3*deployRecheck + time.Second),
 	}); err != nil {
 		t.Fatal(err)
@@ -818,18 +810,16 @@ func TestPRStatusConflictPollsAndWakesPRsOnlyTask(t *testing.T) {
 	s, f, task := newPRConflictTask(t, st)
 	ctx := context.Background()
 	linkedPR := "https://github.com/example/app/pull/21"
-	s.reports.mu.Lock()
-	stage := s.reports.stages[task.ID]
+	stage := s.taskStage(t.Context(), task.ID)
 	stage.PR, stage.PRs, stage.PRStatus, stage.EarlierPRStatus = "", []string{linkedPR}, nil, nil
-	s.reports.stages[task.ID] = stage
-	s.reports.mu.Unlock()
+	setStage(s, task.ID, stage)
 	s.todos.mu.Lock()
 	row := s.todos.todos[task.ID]
 	row.PRURL, row.PRs, row.PRStatus, row.OtherPRs = "", []string{linkedPR}, nil, nil
 	s.todos.mu.Unlock()
 
 	now := time.Now()
-	s.deploy.forge = &prsForge{byNumber: map[int]TodoPRStatus{
+	s.deploy.forge = &prsForge{byNumber: map[int]stages.TodoPRStatus{
 		21: {State: "open", HeadOID: "head-linked-1", Conflicts: true},
 	}}
 	s.sweepPRStatuses(ctx, now)
@@ -867,7 +857,7 @@ func TestPRStatusConflictWakesDuringMergeParkAndDeduplicates(t *testing.T) {
 			}
 			now := time.Now()
 			task, _ = s.todoNow(task.ID)
-			status := TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "conflicting-head", Conflicts: true, CheckedAt: now}
+			status := stages.TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "conflicting-head", Conflicts: true, CheckedAt: now}
 			if err := s.applyPRStatus(ctx, task, status); err != nil {
 				t.Fatal(err)
 			}
@@ -960,7 +950,7 @@ func TestClosedTaskGetsOneFinalLookAtItsPR(t *testing.T) {
 	st := &todoReadyRepoStore{memStore: &memStore{}}
 	s, f, task := newPRConflictTask(t, st)
 	ctx, now := context.Background(), time.Now()
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{12: {State: "open", HeadOID: "h"}}}
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{12: {State: "open", HeadOID: "h"}}}
 	s.deploy.forge = forge
 	s.sweepPRStatuses(ctx, now)
 	if got := todoNow(s, task.ID).PRStatus; got == nil || got.State != "open" || got.MergedAt != nil {
@@ -970,7 +960,7 @@ func TestClosedTaskGetsOneFinalLookAtItsPR(t *testing.T) {
 
 	closeTodoAt(s, task.ID, now.Add(time.Minute))
 	mergedAt := now.Add(30 * time.Second).UTC().Truncate(time.Second)
-	forge.byNumber[12] = TodoPRStatus{State: "merged", HeadOID: "h", MergedAt: &mergedAt}
+	forge.byNumber[12] = stages.TodoPRStatus{State: "merged", HeadOID: "h", MergedAt: &mergedAt}
 	s.sweepPRStatuses(ctx, now.Add(2*time.Minute))
 	got := todoNow(s, task.ID)
 	if got.PRStatus == nil || got.PRStatus.State != "merged" || got.PRStatus.MergedAt == nil || !got.PRStatus.MergedAt.Equal(mergedAt) {
@@ -979,10 +969,10 @@ func TestClosedTaskGetsOneFinalLookAtItsPR(t *testing.T) {
 	if got.DoneAt == nil || got.Stage != task.Stage || got.Supervision.State != task.Supervision.State {
 		t.Fatalf("the final look changed the task: done=%v stage=%q state=%q", got.DoneAt, got.Stage, got.Supervision.State)
 	}
-	var stages map[string]todoStage
-	if ok, err := st.Setting(ctx, reportStagesKey, &stages); err != nil || !ok || stages[task.ID].PRStatus == nil ||
-		stages[task.ID].PRStatus.State != "merged" || stages[task.ID].PRStatus.MergedAt == nil {
-		t.Fatalf("the facts were not saved: %+v %v", stages[task.ID].PRStatus, err)
+	var saved map[string]stages.TodoStage
+	if ok, err := st.Setting(ctx, stages.Key, &saved); err != nil || !ok || saved[task.ID].PRStatus == nil ||
+		saved[task.ID].PRStatus.State != "merged" || saved[task.ID].PRStatus.MergedAt == nil {
+		t.Fatalf("the facts were not saved: %+v %v", saved[task.ID].PRStatus, err)
 	}
 	if !slices.Equal(pendingKinds(s, task.ID), signals) || len(f.notices()) != notices || len(s.pendingQuestions()) != cards || prStatusClaimCount(t, st) != claims {
 		t.Fatalf("the final look produced side effects")
@@ -1015,7 +1005,7 @@ func TestFinalLookReadsOnlyTheTasksOwnPRsOnce(t *testing.T) {
 	if _, err := reviewErr(s, task.ID, externalPRParkArgs(external)); err != nil {
 		t.Fatal(err)
 	}
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{
 		11: {State: "merged", HeadOID: "a"}, 12: {State: "open", HeadOID: "b"}, 77: {State: "open", HeadOID: "c"}, 99: {State: "open", HeadOID: "d"}}}
 	s.deploy.forge = forge
 	s.sweepPRStatuses(ctx, now)
@@ -1039,10 +1029,10 @@ func TestFinalLookSkipsCancelledAndOldTasksAndRetriesAFailedRead(t *testing.T) {
 	open := func(t *testing.T) (*Service, *erringPRsForge, Todo) {
 		st := &todoReadyRepoStore{memStore: &memStore{}}
 		s, _, task := newPRConflictTask(t, st)
-		forge := &erringPRsForge{prsForge: prsForge{byNumber: map[int]TodoPRStatus{12: {State: "open", HeadOID: "h"}}}}
+		forge := &erringPRsForge{prsForge: prsForge{byNumber: map[int]stages.TodoPRStatus{12: {State: "open", HeadOID: "h"}}}}
 		s.deploy.forge = forge
 		s.sweepPRStatuses(ctx, now)
-		forge.byNumber[12] = TodoPRStatus{State: "merged", HeadOID: "h"}
+		forge.byNumber[12] = stages.TodoPRStatus{State: "merged", HeadOID: "h"}
 		return s, forge, task
 	}
 	t.Run("cancelled", func(t *testing.T) {
@@ -1086,13 +1076,13 @@ func TestLinkOnlyDeliveryPROfAClosedTaskIsFollowed(t *testing.T) {
 	const delivery = "https://github.com/example/app/pull/21"
 	s, f, st, task := newLinkedDeliveryTask(t)
 	ctx, now := context.Background(), time.Now()
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{}}
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{}}
 	s.deploy.forge = forge
 	s.sweepPRStatuses(ctx, now)
 	st.setRepo(task.ID, repository.TaskSet{TodoID: task.ID, Repositories: []repository.TaskRepository{{Links: []repository.TaskLink{
 		{Kind: "pull_request", CanonicalURL: delivery, Role: repository.LinkRoleDelivery}}}}})
 	mergedAt := now.Add(30 * time.Second).UTC().Truncate(time.Second)
-	forge.byNumber[21] = TodoPRStatus{State: "merged", HeadOID: "a", MergedAt: &mergedAt}
+	forge.byNumber[21] = stages.TodoPRStatus{State: "merged", HeadOID: "a", MergedAt: &mergedAt}
 	closeTodoAt(s, task.ID, now.Add(time.Minute))
 	notices := len(f.notices())
 
@@ -1102,7 +1092,7 @@ func TestLinkOnlyDeliveryPROfAClosedTaskIsFollowed(t *testing.T) {
 	}
 	s.sweepPRStatuses(ctx, now.Add(deployRecheck))
 	got := todoNow(s, task.ID)
-	i := slices.IndexFunc(got.OtherPRs, func(p TodoPRStatus) bool { return p.URL == delivery })
+	i := slices.IndexFunc(got.OtherPRs, func(p stages.TodoPRStatus) bool { return p.URL == delivery })
 	if !slices.Contains(got.PRs, delivery) || forge.calls[21] != 1 || i < 0 || got.OtherPRs[i].State != "merged" || got.OtherPRs[i].MergedAt == nil || !got.OtherPRs[i].MergedAt.Equal(mergedAt) {
 		t.Fatalf("linked PR not followed and dated: PRs=%v other=%+v reads=%v", got.PRs, got.OtherPRs, forge.calls)
 	}
@@ -1124,10 +1114,10 @@ func TestMergedPRsAreCountedByTheirMergeTime(t *testing.T) {
 	day1 := time.Now().Add(-48 * time.Hour)
 	day3 := day1.Add(48 * time.Hour)
 	mergedDay1, mergedDay3 := day1.Add(-time.Minute).UTC(), day3.Add(-10*time.Minute).UTC()
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{21: {State: "merged", HeadOID: "a", MergedAt: &mergedDay1}, 22: {State: "open", HeadOID: "b"}}}
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{21: {State: "merged", HeadOID: "a", MergedAt: &mergedDay1}, 22: {State: "open", HeadOID: "b"}}}
 	s.deploy.forge = forge
 	s.sweepPRStatuses(ctx, day1)
-	forge.byNumber[22] = TodoPRStatus{State: "merged", HeadOID: "b", MergedAt: &mergedDay3}
+	forge.byNumber[22] = stages.TodoPRStatus{State: "merged", HeadOID: "b", MergedAt: &mergedDay3}
 	closeTodoAt(s, task.ID, day3.Add(-5*time.Minute))
 	s.sweepPRStatuses(ctx, day3)
 	if s.mergedPRsSince(day3.Add(-24*time.Hour), day3) != 1 || s.mergedPRsSince(day1.Add(-24*time.Hour), day1) != 1 || s.mergedPRsSince(day3.Add(-time.Minute), day3) != 0 {
@@ -1138,8 +1128,8 @@ func TestMergedPRsAreCountedByTheirMergeTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.todos.mu.Lock()
-	s.todos.todos[other.ID].PRStatus = &TodoPRStatus{URL: second + "/files", State: "merged", MergedAt: &mergedDay3, CheckedAt: day3}
-	s.todos.todos[other.ID].OtherPRs = []TodoPRStatus{{URL: old, State: "merged", CheckedAt: day3}}
+	s.todos.todos[other.ID].PRStatus = &stages.TodoPRStatus{URL: second + "/files", State: "merged", MergedAt: &mergedDay3, CheckedAt: day3}
+	s.todos.todos[other.ID].OtherPRs = []stages.TodoPRStatus{{URL: old, State: "merged", CheckedAt: day3}}
 	s.todos.mu.Unlock()
 	if n := s.mergedPRsSince(day3.Add(-24*time.Hour), day3); n != 1 {
 		t.Fatalf("merged on day 3 = %d, want 1", n)
@@ -1155,8 +1145,8 @@ func TestScheduledWorkQueueStartsWithMergedPRCount(t *testing.T) {
 	}
 	recent, stale := time.Now().Add(-10*time.Minute), time.Now().Add(-2*time.Hour)
 	s.todos.mu.Lock()
-	s.todos.todos[task.ID].PRStatus = &TodoPRStatus{URL: "https://github.com/example/app/pull/21", State: "merged", MergedAt: &recent}
-	s.todos.todos[task.ID].OtherPRs = []TodoPRStatus{{URL: "https://github.com/example/app/pull/20", State: "merged", MergedAt: &stale}, {URL: "https://github.com/example/app/pull/22", State: "open"}}
+	s.todos.todos[task.ID].PRStatus = &stages.TodoPRStatus{URL: "https://github.com/example/app/pull/21", State: "merged", MergedAt: &recent}
+	s.todos.todos[task.ID].OtherPRs = []stages.TodoPRStatus{{URL: "https://github.com/example/app/pull/20", State: "merged", MergedAt: &stale}, {URL: "https://github.com/example/app/pull/22", State: "open"}}
 	for i := range 20 {
 		id := fmt.Sprintf("todo_busy_%02d", i)
 		s.todos.todos[id] = &Todo{ID: id, Title: strings.Repeat("VeryLongTaskTitleSegment", 6), Origin: "conv1",

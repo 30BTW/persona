@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -2171,7 +2172,7 @@ func (l *logBuffer) String() string {
 type originErrorStore struct{ Store }
 
 func (s originErrorStore) Setting(ctx context.Context, key string, out any) (bool, error) {
-	if key == originsKey {
+	if key == origins.Key {
 		return false, fmt.Errorf("origin store unavailable")
 	}
 	return s.Store.Setting(ctx, key, out)

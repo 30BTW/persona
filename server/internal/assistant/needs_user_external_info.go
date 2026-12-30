@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -175,7 +176,7 @@ func (s *Service) hasOpenNeedsUserAsk(t Todo) bool {
 // idempotent wakes for meaningful external updates (merged, closed, approved, changes_requested, CI transitions,
 // conflicts) without touching the pending needs_user card. Returns true when a merged PR was owned by an open
 // needs_user ask card so applyPRStatus does not double-emit sigPRMerged for the same merge (#13100, #13112).
-func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *TodoPRStatus, status TodoPRStatus, wake func(superviseSignal)) bool {
+func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *stages.TodoPRStatus, status stages.TodoPRStatus, wake func(superviseSignal)) bool {
 	if !needsUserWakeEligible(t) {
 		return false
 	}
@@ -218,11 +219,11 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *Tod
 		reviewChanged := prev == nil ||
 			prev.Review != "approved" ||
 			(status.HeadOID != "" && prev.HeadOID != status.HeadOID) ||
-			(status.submittedReview.ID > 0 && status.submittedReview.ID != prev.submittedReview.ID)
+			(status.SubmittedReview.ID > 0 && status.SubmittedReview.ID != prev.SubmittedReview.ID)
 		if reviewChanged {
 			key := "pr:" + normURL + ":approved@" + headPart
-			if status.submittedReview.ID > 0 {
-				key += fmt.Sprintf(":rev:%d", status.submittedReview.ID)
+			if status.SubmittedReview.ID > 0 {
+				key += fmt.Sprintf(":rev:%d", status.SubmittedReview.ID)
 			}
 			summary := fmt.Sprintf("PR %s was approved (checks: %s).", status.URL, cmp.Or(status.Checks, "none"))
 			emit(summary, key)
@@ -234,21 +235,21 @@ func (s *Service) maybeWakeNeedsUserForPR(ctx context.Context, t Todo, prev *Tod
 			prev.Review != "changes_requested" ||
 			(status.HeadOID != "" && prev.HeadOID != status.HeadOID) ||
 			(status.ChangesRequestedAt != nil && (prev.ChangesRequestedAt == nil || !status.ChangesRequestedAt.Equal(*prev.ChangesRequestedAt))) ||
-			(status.actionableReview.ID > 0 && status.actionableReview.ID != prev.actionableReview.ID)
+			(status.ActionableReview.ID > 0 && status.ActionableReview.ID != prev.ActionableReview.ID)
 		if reviewChanged {
 			key := "pr:" + normURL + ":changes_requested@" + headPart
 			switch {
-			case status.actionableReview.ID > 0:
-				key += fmt.Sprintf(":rev:%d", status.actionableReview.ID)
+			case status.ActionableReview.ID > 0:
+				key += fmt.Sprintf(":rev:%d", status.ActionableReview.ID)
 			case status.ChangesRequestedAt != nil:
 				key += ":" + status.ChangesRequestedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 			}
 			summary := fmt.Sprintf("PR %s has changes requested", status.URL)
-			if status.actionableReview.Author != "" {
-				summary += " by " + status.actionableReview.Author
+			if status.ActionableReview.Author != "" {
+				summary += " by " + status.ActionableReview.Author
 			}
-			if status.actionableReview.Body != "" {
-				summary += ": " + clip(oneLine(status.actionableReview.Body), 240)
+			if status.ActionableReview.Body != "" {
+				summary += ": " + clip(oneLine(status.ActionableReview.Body), 240)
 			} else {
 				summary += "."
 			}

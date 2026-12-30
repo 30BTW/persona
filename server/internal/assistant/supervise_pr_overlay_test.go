@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -24,7 +25,7 @@ func TestRemovingFalsePRDropsQueuedConflict(t *testing.T) {
 		t.Run(replacement, func(t *testing.T) {
 			s, f, task := newPRConflictTask(t, nil)
 			ctx := context.Background()
-			status := TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "false-pr-head", Conflicts: true, CheckedAt: time.Now()}
+			status := stages.TodoPRStatus{URL: task.PRURL, State: "open", HeadOID: "false-pr-head", Conflicts: true, CheckedAt: time.Now()}
 			if err := s.applyPRStatus(ctx, task, status); err != nil {
 				t.Fatal(err)
 			}

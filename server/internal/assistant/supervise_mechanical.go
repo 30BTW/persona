@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -231,8 +232,8 @@ func (s *Service) mechanicalPR(ctx context.Context, t Todo, agents []proto.Sessi
 		return false, wake // PR and deployment observations already update the stage ledger
 	}
 	d := t.Delivery
-	if d == nil || d.Unblock != unblockOther || d.Gate == "" || d.At.IsZero() ||
-		(d.State != deliveryPR && d.State != deliveryMerged) || t.PRURL == "" || len(agents) != 1 {
+	if d == nil || d.Unblock != stages.UnblockOther || d.Gate == "" || d.At.IsZero() ||
+		(d.State != stages.DeliveryPR && d.State != stages.DeliveryMerged) || t.PRURL == "" || len(agents) != 1 {
 		return false, wake
 	}
 	c := agents[0]
@@ -283,7 +284,7 @@ func (s *Service) mechanicalPR(ctx context.Context, t Todo, agents []proto.Sessi
 		if !wake.IsZero() {
 			return false, wake // parking would disable the agent's already scheduled follow-up
 		}
-		if d.State != deliveryPR {
+		if d.State != stages.DeliveryPR {
 			return false, time.Time{} // conflicting delivery evidence needs judgment
 		}
 		// A ready/open PR does not prove anyone requested a named reviewer. Leave the signal with the supervisor
@@ -293,7 +294,7 @@ func (s *Service) mechanicalPR(ctx context.Context, t Todo, agents []proto.Sessi
 		if p.ChecksState != "passing" {
 			return false, time.Time{}
 		}
-		if d.State == deliveryMerged {
+		if d.State == stages.DeliveryMerged {
 			if !wake.IsZero() {
 				return false, wake
 			}
@@ -302,8 +303,8 @@ func (s *Service) mechanicalPR(ctx context.Context, t Todo, agents []proto.Sessi
 		}
 		// Merge/CI proves a delivery stage, not deployment, live verification or acceptance. If no wake owns the
 		// next step the supervisor still hears of it; otherwise the recorded follow-up proceeds without a model wake.
-		if !s.writeTaskDelivery(ctx, t.ID, TodoDelivery{State: deliveryMerged, Gate: i18n.T(s.lang(ctx),
-			"assistant-todos.supervision_needs_deployment"), Unblock: unblockAgent, At: now.UTC()}, true) {
+		if !s.writeTaskDelivery(ctx, t.ID, stages.TodoDelivery{State: stages.DeliveryMerged, Gate: i18n.T(s.lang(ctx),
+			"assistant-todos.supervision_needs_deployment"), Unblock: stages.UnblockAgent, At: now.UTC()}, true) {
 			return false, time.Time{}
 		}
 		return false, wake

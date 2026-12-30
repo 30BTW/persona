@@ -2,16 +2,13 @@ package assistant
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"slices"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
-	"github.com/nwverse/persona/server/internal/assistant/channelroute"
-	"github.com/nwverse/persona/server/internal/assistant/settings"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/channel"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // The channels (docs/extensions/channels.md): the ways of talking to Persona from a chat app — the Feishu bot (feishu*.go) and
@@ -22,315 +19,62 @@ import (
 // (channels.receive, feishu.message, feishu.card_action) and posts what it is given (app.call feishu.*, channels.*).
 // While the assistant is not connected the hub answers the owner's messages "the assistant can't be reached right now" itself.
 
-// The channels' state: each plugin channel's settings and the conversations its messages went to lately (channels),
-// the runs, the asks waiting in text and the messages taken (channels.state). The same keys the hub kept before; only
-// the assistant reads and writes them now.
-const (
-	channelsKey      = "channels"
-	channelsStateKey = "channels.state"
-)
-
-type channelPrefs struct {
-	Target          *channel.Target    `json:"target,omitempty"`
-	ThreadMode      channel.ThreadMode `json:"thread_mode,omitempty"`
-	ThreadIdleHours int                `json:"thread_idle_hours,omitempty"`
-	// PrivatePolicy, GroupPolicy and GroupOverrides are the additive orthogonal routing config. When all are empty
-	// ThreadMode drives routing exactly as before; see channelroute.ForSaved.
-	PrivatePolicy  channel.PrivatePolicy   `json:"private_policy,omitzero"`
-	GroupPolicy    channel.GroupPolicy     `json:"group_policy,omitzero"`
-	GroupOverrides []channel.GroupOverride `json:"group_overrides,omitempty"`
-	Features       map[string]bool         `json:"features,omitempty"`
-	// RoutingVersion advances on every accepted settings PUT, including a no-op.
-	RoutingVersion uint64 `json:"routing_version,omitempty"`
-	// Recent are the conversations its messages went to lately (newest first, a few).
-	Recent []channel.Conversation `json:"recent,omitempty"`
-	// Threads is the legacy storage format and the projection for older managers.
-	Threads map[string]*channelThread `json:"threads,omitempty"`
-	// ThreadTopics owns topic identities, alias indexes and their current conversation bindings.
-	ThreadTopics *channelThreadTopics `json:"thread_topics,omitempty"`
-	legacyTopics bool
+// channels is what the channels are set to and wait for (conversation/channels), made on first use so a Service a test
+// builds as a literal has it.
+func (s *Service) channels() *channelbook.Book {
+	if b := s.channelBook.Load(); b != nil {
+		return b
+	}
+	s.channelBook.CompareAndSwap(nil, channelbook.New(channelHost{s}, time.Now))
+	return s.channelBook.Load()
 }
 
-const channelRecentKeep = 5
+// channelHost is what the channels ask of the Service.
+type channelHost struct{ s *Service }
 
-type channelsState struct {
-	WorkReceipts channelpace.WorkReceipts `json:"work_receipts,omitempty"`
-	Runs         []*channel.Run           `json:"runs,omitempty"`
-	Asks         []*channel.Ask           `json:"asks,omitempty"`
-	// Seen are, by channel, the ids of the latest messages taken (the chat apps deliver some again).
-	Seen          map[string][]string  `json:"seen,omitempty"`
-	ChannelAnchor channelroute.Anchors `json:"channel_anchor,omitempty"`
-}
-
-// channelsBook is the channels' state in memory.
-type channelsBook struct {
-	// routingMu serializes channel settings snapshots and writes, including calls to the transport manager.
-	// Take it before mu, which transport callbacks and channel bookkeeping can acquire independently.
-	routingMu sync.Mutex
-	mu        sync.Mutex
-	bindings  channelpace.BindingQueue
-	recovery  channelpace.Recovery
-	// Load pending receipts before admitting new traffic so alias joins and pruning
-	// see the same queues after a restart.
-	admissionsLoaded bool
-	admissions       map[int64]struct{}
-	noticeSweep      sync.Mutex
-	loaded           bool
-	prefs            map[string]*channelPrefs
-	// st is what the runs wait on (channels_runs.go), loaded apart from prefs.
-	st         channelsState
-	stLoaded   bool
-	settlement *channelSettlementFence // unresolved receipt transaction; neither whole-row projection is writable
-	live       map[string]*chanLive    // run id -> its live progress (not persisted)
-	// A topic tool can arrive before the node acknowledges the message that prompted it.
-	topicStarting map[string]chan struct{}
-	// mem owns the in-memory answer/push/follow/occurrence marks and their Class-C handover snapshot.
-	mem channelpace.Ledger
-	// list is the hub's list of the channels, kept a moment (the runs look at it every second).
-	list   []channel.View
-	listAt time.Time
-	now    func() time.Time // tests
-}
-
-func (c *channelsBook) clock() time.Time {
-	if c.now != nil {
-		return c.now()
-	}
-	return time.Now()
-}
-
-// A delivered transaction writes channels.state and any channel binding together. Until that
-// transaction ends, neither the old books nor the dispatch proposal is safe to write back.
-// Only runs that might have folded are taken out of circulation; all other live pointers stay put.
-type channelSettlementFence struct {
-	before int64               // pre-write state revision, or -1 for a legacy store
-	owners map[string]struct{} // the new run and any runs it would replace
-	dirty  bool                // an unrelated live run or ask needs saving after reconciliation
-}
-
-func (s *Service) recoverChannelSettlementLocked(ctx context.Context) bool {
-	c := &s.chans
-	f := c.settlement
-	if f == nil {
-		return true
-	}
-	st, ok := s.store().(channelAdmissionStore)
-	if !ok {
-		return false
-	}
-	if f.before >= 0 {
-		if err := settings.WaitForWrite(ctx, st, channelsStateKey, f.before); err != nil {
-			return false
-		}
-	}
-	read, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	// Read the committed owners and reply refs. After WaitForWrite, only a
-	// rolled-back first insert can leave the zero value as the durable state.
-	var stored channelsState
-	if found, err := st.Setting(read, channelsStateKey, &stored); err != nil || (!found && f.before != 0) {
-		return false
-	}
-	for _, r := range stored.Runs {
-		if _, affected := f.owners[r.ID]; affected {
-			c.st.Runs = append(c.st.Runs, r)
-			go s.watchChannelRun(r)
-		}
-	}
-	// The next admission persists the whole state. Recover reply destinations from the
-	// same committed row as their owners before allowing any of those writes.
-	newConversation := len(stored.ChannelAnchor) > len(c.st.ChannelAnchor)
-	c.st.ChannelAnchor = stored.ChannelAnchor
-	c.settlement, c.stLoaded = nil, true
-	if newConversation {
-		s.mcpChanges.Notify()
-	}
-	if f.dirty {
-		s.saveChannelStateLocked()
-	}
-	s.channelsChanged()
-	return true
-}
-
-func (s *Service) loadChannelsLocked(ctx context.Context) {
-	c := &s.chans
-	if !s.recoverChannelSettlementLocked(ctx) || c.loaded {
-		return
-	}
-	c.prefs = map[string]*channelPrefs{}
-	if st := s.store(); st != nil {
-		if _, err := st.Setting(ctx, channelsKey, &c.prefs); err != nil {
-			s.logf("channels: load: %v", err)
-			return // not marked loaded: the next look tries again
-		}
-	}
-	if c.prefs == nil {
-		c.prefs = map[string]*channelPrefs{}
-	}
-	for _, p := range c.prefs {
-		if p != nil && p.ThreadTopics == nil && len(p.Threads) > 0 {
-			p.ThreadTopics = channelroute.RestoreTopics(p.Threads, newChannelTopicID())
-			p.legacyTopics = true
-		}
-	}
-	c.loaded = true
-}
-
-var errChannelSettingsWrite = errors.New("channel settings could not be saved")
-
-// saveChannelsLocked stages one channel's replacement while the book is locked and restores its previous entry
-// on a failed write. Callers must copy any map or slice they edit before passing the replacement here.
-func (s *Service) saveChannelsLocked(id string, next channelPrefs) error {
-	c := &s.chans
-	if !c.loaded {
-		return errChannelsUnread
-	}
-	previous, existed := c.prefs[id]
-	next.Threads = channelroute.LegacyBindings(next.ThreadTopics)
-	next.legacyTopics = false
-	c.prefs[id] = &next
-	st := s.store()
-	if st == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := st.PutSetting(ctx, channelsKey, c.prefs); err != nil {
-		if existed {
-			c.prefs[id] = previous
-		} else {
-			delete(c.prefs, id)
-		}
-		s.logf("channels: save: %v", err)
-		return fmt.Errorf("%w: %w", errChannelSettingsWrite, err)
+func (h channelHost) ChannelStore() channelbook.Store {
+	if st := h.s.store(); st != nil {
+		return st
 	}
 	return nil
 }
-
-func (c *channelsBook) prefsForUpdate(id string) channelPrefs {
-	if p := c.prefs[id]; p != nil {
-		return *p
+func (h channelHost) Logf(format string, args ...any)       { h.s.logf(format, args...) }
+func (h channelHost) BotLang(ctx context.Context) i18n.Lang { return h.s.botLang(ctx) }
+func (h channelHost) Canonical(machine string) string       { return h.s.canonical(machine) }
+func (h channelHost) RunCtx() context.Context               { return h.s.runCtx() }
+func (h channelHost) AdmittedChannel(ctx context.Context, id string) (channel.View, error) {
+	if err := h.s.ensureSettingsReadable(ctx); err != nil {
+		return channel.View{}, err
 	}
-	return channelPrefs{}
+	v, _, err := h.s.pluginChannelNow(ctx, id)
+	return v, err
 }
-
-func (c *channelsBook) prefsWith(id string, next channelPrefs) map[string]*channelPrefs {
-	prefs := make(map[string]*channelPrefs, len(c.prefs)+1)
-	for k, v := range c.prefs {
-		prefs[k] = v
-	}
-	next.Threads = channelroute.LegacyBindings(next.ThreadTopics)
-	next.legacyTopics = false
-	prefs[id] = &next
-	return prefs
+func (h channelHost) LegacyRuns(ctx context.Context) []*channel.Run {
+	return h.s.larkModule().LegacyRuns(ctx)
 }
-
-// channelPrefLocked is channel id's settings (created on first use; the caller holds s.chans.mu).
-func (s *Service) channelPrefLocked(id string) *channelPrefs {
-	p := s.chans.prefs[id]
-	if p == nil {
-		p = &channelPrefs{}
-		s.chans.prefs[id] = p
-	}
-	if p.Features == nil {
-		p.Features = map[string]bool{}
-		for k, v := range channel.DefaultFeatures {
-			p.Features[k] = v
-		}
-	}
-	return p
+func (h channelHost) Watch(t *channelbook.Turn) { h.s.watchChannelRun(t) }
+func (h channelHost) Follow(t *channelbook.Turn, folded []channelbook.Folded) {
+	h.s.followChannelRun(t, folded)
 }
-
-// loadChannelStateLocked reads the runs once (the caller holds s.chans.mu); the runs an older hub kept in the Feishu
-// bot's state come over the first time.
-//
-// The state is decoded into a fresh value, never into c.st: runs and asks started while it could not be read are
-// already in c.st, and their watchers read them without the lock. Decoding in place would reuse those pointers and
-// write the stored runs' fields over them. They are kept next to what was stored instead.
-func (s *Service) loadChannelStateLocked(ctx context.Context) {
-	c := &s.chans
-	if !s.recoverChannelSettlementLocked(ctx) || c.stLoaded {
-		return
-	}
-	var stored channelsState
-	if st := s.store(); st != nil {
-		if _, err := st.Setting(ctx, channelsStateKey, &stored); err != nil {
-			s.logf("channels: load state: %v", err)
-			return
-		}
-	}
-	if stored.Seen == nil {
-		stored.Seen = map[string][]string{}
-	}
-	var kept, asks int
-	stored.Runs, kept = channelroute.RestoreRuns(stored.Runs, c.st.Runs)
-	stored.Asks, asks = channelroute.RestoreAsks(stored.Asks, c.st.Asks)
-	c.st = stored
-	c.stLoaded = true
-	if kept+asks > 0 {
-		s.saveChannelStateLocked()
-		s.logf("channels: %d runs and %d asks started while the state was unreadable kept", kept, asks)
-	}
-	if old := s.larkModule().LegacyRuns(ctx); len(old) > 0 {
-		c.st.Runs = append(c.st.Runs, old...)
-		s.saveChannelStateLocked()
-		s.logf("channels: %d waiting turns of the Feishu bot moved to the channels' runs", len(old))
-	}
+func (h channelHost) Execute(ctx context.Context, r channelpace.Binding, d *channelbook.Delivery) (*channel.Run, error) {
+	return h.s.executeChannelAdmission(ctx, r, d)
 }
-
-// saveChannelStateLocked writes the runs, asks and seen messages, once they were read (the same as the settings).
-func (s *Service) saveChannelStateLocked() error {
-	if pending := s.chans.settlement; pending != nil {
-		pending.dirty = true
-		return errChannelsUnread
-	}
-	st := s.store()
-	if st == nil || !s.chans.stLoaded {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	if err := st.PutSetting(ctx, channelsStateKey, s.chans.st); err != nil {
-		s.logf("channels: save state: %v", err)
-		return err
-	}
-	return nil
+func (h channelHost) SendNotice(ctx context.Context, id, ref, text, replyTo string) error {
+	return h.s.channelSend(ctx, id, ref, text, channel.OutNote, replyTo)
 }
+func (h channelHost) DefaultTags() channelbook.Tags { return channelTags{h.s} }
+func (h channelHost) Changed()                      { h.s.channelsChanged() }
+func (h channelHost) RepliesChanged()               { h.s.mcpChanges.Notify() }
+func (h channelHost) Tagged(ctx context.Context)    { h.s.publish(ctx) }
 
-// noteChannelConversation remembers that channel id's message went to a conversation (the detail's recent list, the
-// conversation's source marks).
-func (s *Service) noteChannelConversation(id, machine, session string) {
-	c := &s.chans
-	c.mu.Lock()
-	s.loadChannelsLocked(context.Background())
-	p := c.prefsForUpdate(id)
-	p.Recent = slices.DeleteFunc(slices.Clone(p.Recent), func(x channel.Conversation) bool { return x.MachineID == machine && x.SessionID == session })
-	p.Recent = append([]channel.Conversation{{MachineID: machine, SessionID: session, At: time.Now().UTC()}}, p.Recent...)
-	if len(p.Recent) > channelRecentKeep {
-		p.Recent = p.Recent[:channelRecentKeep]
-	}
-	_ = s.saveChannelsLocked(id, p) // Recent is bookkeeping for a message that already went through.
-	c.mu.Unlock()
-}
+// channelTags writes a new conversation's default tags with its delivery, under the lock of the profile's changes.
+type channelTags struct{ s *Service }
 
-// channelsReport is what the hub shows of the channels (Snapshot.Channels): the channels each conversation's messages
-// came from, the conversations a channel's turn is followed in or was answered in within the hour; nil while the
-// state can't be read.
-func (s *Service) channelsReport() *ChannelsReport {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	ctx := context.Background()
-	s.loadChannelsLocked(ctx)
-	s.loadChannelStateLocked(ctx)
-	if !c.loaded || !c.stLoaded {
-		return nil
-	}
-	recent := make(map[string][]channel.Conversation, len(c.prefs))
-	for id, p := range c.prefs {
-		recent[id] = p.Recent
-	}
-	return channelpace.BuildChannelsReport(recent, c.st.Runs, c.mem.AnsweredRecent(c.clock()))
+func (t channelTags) Lock()   { t.s.prefs.change.Lock() }
+func (t channelTags) Unlock() { t.s.prefs.change.Unlock() }
+func (t channelTags) CommitDefaults(ctx context.Context, st channelbook.AdmissionStore, run *channel.Run, tags []string,
+	save func(map[string]int64, convtags.Records) (bool, error)) error {
+	return t.s.stageConversationDefaultTagsLocked(ctx, st, run, tags, save)
 }
 
 // channelsChanged reports the snapshot again: the hub shows the channels' marks and turns from it.
@@ -346,8 +90,8 @@ func (s *Service) channelLoop(ctx context.Context) {
 			return
 		case <-t.C:
 		}
-		s.recoverChannelAdmissions(ctx)
+		s.channels().Recover(ctx)
 		s.sweepChannelRuns()
-		channelpace.SettleWork(ctx, channelPorts{s}, channelPorts{s}.channelsApp)
+		s.channels().SettleWork(ctx, channelPorts{s}, channelPorts{s}.channelsApp)
 	}
 }

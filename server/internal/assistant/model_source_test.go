@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -18,8 +19,8 @@ func TestConversationModelSourceRoles(t *testing.T) {
 	f.setSessions("server", []proto.Session{{SessionID: "main", Assistant: true}, {SessionID: "lead", Assistant: true}, {SessionID: "back", Assistant: true}, {SessionID: "routine", Assistant: true}, {SessionID: "inbox", Assistant: true}, {SessionID: "worker"}}...)
 	s := newTestService(t, f)
 	ctx := context.Background()
-	s.originSet(ctx, "server", "routine", OriginTask, "routine_123", "")
-	s.originSet(ctx, "server", "inbox", OriginInbox, "example:item", "")
+	s.originSet(ctx, "server", "routine", conversationhistory.OriginTask, "routine_123", "")
+	s.originSet(ctx, "server", "inbox", conversationhistory.OriginInbox, "example:item", "")
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +67,7 @@ func TestSendParamsRejectsCallerModelSource(t *testing.T) {
 	f := newFakeHub().withMachine()
 	f.settings = &Settings{MachineID: "server"}
 	s := newTestService(t, f)
-	s.originSet(t.Context(), "server", "inbox", OriginInbox, "example:item", "")
+	s.originSet(t.Context(), "server", "inbox", conversationhistory.OriginInbox, "example:item", "")
 	p := map[string]any{"model_source": modelhttp.Source{Role: "main", Todo: "todo_forged"}}
 	params, _, err := s.sendParamsOwn(t.Context(), SendParams{MachineID: "server", SessionID: "inbox", Params: p})
 	if err != nil {

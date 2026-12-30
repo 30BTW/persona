@@ -61,12 +61,12 @@ func (s *Service) knownTodoSessionIDs(ctx context.Context, machine string) (map[
 func (s *Service) knownBefore(ctx context.Context, machine, prebound string) (func(string) (bool, error), error) {
 	m, at, cfg := s.canonical(machine), time.Now(), s.settings(ctx)
 	todos, read := s.knownTodoSessionIDs(ctx, m)
-	origins, noted := s.conversationOrigins()
+	opened, noted := s.origins().All(context.Background())
 	return larkxComponent(s).KnownBefore(todos, read, noted, func() ([]proto.Session, bool, bool) {
 		return nodeSessionsSnapshot(s, m, nil, false)
 	}, func(id string) (bool, error) {
-		_, known := origins[id]
-		known = known && !(prebound == id && s.origins.holds.Fresh(id))
+		_, known := opened[id]
+		known = known && !(prebound == id && s.origins().Fresh(id))
 		known = known || id == cfg.Main || id == cfg.BackgroundSupervisor || s.isRoom(id)
 		if st := s.custodyStore(); st != nil {
 			r, err := st.Custody(ctx, m, id)

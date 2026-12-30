@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/ledger"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
@@ -895,14 +896,8 @@ func (s *Service) suggestionTaken(ctx context.Context, x *suggesting, done *ledg
 }
 
 func (s *Service) inboxOriginAllowsTaskLink(ctx context.Context, sessionID, itemID string) bool {
-	b := &s.origins
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !s.originsLocked(ctx) {
-		return false
-	}
-	o := b.m[sessionID]
-	return o != nil && o.Origin == OriginInbox && (o.Ref == "" || o.Ref == itemID)
+	o, _ := s.origins().Of(ctx, sessionID)
+	return o.Is(conversationhistory.OriginInbox) && (o.Ref() == "" || o.Ref() == itemID)
 }
 
 // inboxDraft keeps the reply drafted in conversation sessionID (inbox_draft, the older name): suggest with kind reply.

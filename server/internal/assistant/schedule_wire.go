@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
@@ -337,7 +338,9 @@ func (h scheduleHost) TaskKnowledge(ctx context.Context) (string, bool) {
 }
 
 func (h scheduleHost) TaskOwnOrigin(ctx context.Context, t schedule.Task) bool {
-	return h.s.taskOwnOrigin(ctx, t)
+	// The saved destination belongs to an ordinary task conversation.
+	o, _ := h.s.origins().Of(ctx, t.RunSessionID)
+	return o.Is(conversationhistory.OriginTask) && (o.Ref() == "" || o.Ref() == t.ID) && o.Names(t.RunMachineID)
 }
 
 func (h scheduleHost) TitleFixed(machine, id string, started time.Time, topic string) {
@@ -411,7 +414,7 @@ func (s *Service) knownMain(ctx context.Context) (string, bool) {
 
 func taskStartParams(t schedule.Task, text string, ex schedule.TaskExecution) startParams {
 	return startParams{modelSource: modelhttp.Source{Role: "routine", Todo: t.TodoID, Routine: t.ID}, Text: text, Source: schedule.TaskMessageSource(t), PermissionMode: t.PermissionMode,
-		Purpose: "task." + t.ID, Space: t.Space, Origin: OriginTask, OriginRef: t.ID, MachineID: ex.MachineID, Cwd: ex.Cwd,
+		Purpose: "task." + t.ID, Space: t.Space, Origin: conversationhistory.OriginTask, OriginRef: t.ID, MachineID: ex.MachineID, Cwd: ex.Cwd,
 		TaskExecution: true, LegacyTaskExecution: ex.LegacyCompatible, PromptSelections: t.PromptSelections, Visitor: t.Visitor, DMVisitor: t.DMVisitor,
 		TaskModel: &ModelBinding{Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort, PermissionMode: ex.PermissionMode}}
 }

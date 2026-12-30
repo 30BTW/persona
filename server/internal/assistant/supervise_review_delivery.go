@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -155,7 +156,7 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 				recordFollowupWatchHint(ctx, pr, repository.PRFollowupWatchHostNotConnected, repository.PRFollowupReasonUnsupportedHost)
 				continue
 			}
-			if state := taskapp.NotLiveState(err); state == deployUnverified {
+			if state := taskapp.NotLiveState(err); state == stages.DeployUnverified {
 				if att, ok := taskapp.ResolveUnverifiedAttestation(mode, state, true, s.liftingAttestation(t, proof), waiverID, waiver); ok {
 					proof.OwnerAttestation = att
 					continue
@@ -198,7 +199,7 @@ func (s *Service) codeDelivery(ctx context.Context, t Todo) bool {
 	if t.Supervision != nil {
 		asked = append(asked, t.Supervision.DoneWhen...)
 	}
-	if t.PRURL != "" || len(t.PRs) > 0 || s.todoStages(ctx)[t.ID].Change || taskapp.CodeDeliveryAsked(asked...) {
+	if t.PRURL != "" || len(t.PRs) > 0 || s.taskStage(ctx, t.ID).Change || taskapp.CodeDeliveryAsked(asked...) {
 		return true
 	}
 	if store, ok := s.store().(todoRepositoryStore); ok {
@@ -274,7 +275,7 @@ func (s *Service) verifyDeliveryPR(ctx context.Context, id, pr, gate string, mod
 		target := deployverify.ForReview(ctx, verifier, pr, repository.Identity{})
 		if gate == deliveryGateLive && target == nil {
 			result := s.checkPRDeployment(ctx, pr, true)
-			if result.State == deployIn && result.Merge == "" && !result.NotMerged && result.Err == nil {
+			if result.State == stages.DeployIn && result.Merge == "" && !result.NotMerged && result.Err == nil {
 				result.Err = errors.New("the deployment receipt has no confirmed upstream merge")
 			}
 			if result.Err != nil {

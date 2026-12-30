@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/appointments"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/exttranscribe"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
@@ -88,7 +89,7 @@ func (s *Service) startReviewConversation(ctx context.Context, review assistantw
 	if strings.TrimSpace(brief) == "" {
 		return "", ""
 	}
-	sess, err := s.startConversation(ctx, startParams{Text: brief, Origin: OriginWeeklyReview, OriginRef: string(review),
+	sess, err := s.startConversation(ctx, startParams{Text: brief, Origin: conversationhistory.OriginWeeklyReview, OriginRef: string(review),
 		Source: &proto.MessageSource{Kind: proto.SourceWeeklyReview, Title: topic}})
 	if err != nil {
 		s.logf("assistant: the review meeting's conversation for %s: %v", review, err)

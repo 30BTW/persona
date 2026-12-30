@@ -1397,7 +1397,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	switch verdict {
 	case reviewAccepted, reviewCancelled:
 		if verdict == reviewAccepted && a.UserCheck {
-			s.dropTaskReport(t.ID)
+			s.reports().Drop(t.ID)
 			s.supersedeDecision(ctx, t.ID, "")
 			s.sendsAccepted(ctx, t.ID, time.Now())
 			s.clearDriftCheck(t.ID)
@@ -1430,9 +1430,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				case closed && withdraw:
 					// The supervisor took its needs_user back: no conclusion card, no push, no closed report (the owner
 					// was never asked by anyone but the supervisor, and nothing of this is theirs to read).
-					s.dropTaskReport(t.ID)
+					s.reports().Drop(t.ID)
 				case closed && ownerDelivery.messageID() != "":
-					s.dropTaskReport(t.ID) // the checked reply or the committed notice carries this task's result
+					s.reports().Drop(t.ID) // the checked reply or the committed notice carries this task's result
 					if verdict == reviewAccepted && !withdraw {
 						cur := t
 						if latest, ok := s.todoNow(t.ID); ok {
@@ -1446,7 +1446,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 						conclusion.KeepOffChat = keepOff
 					}
 					// Keep one conclusion rather than a second line in the task report.
-					s.dropTaskReport(t.ID)
+					s.reports().Drop(t.ID)
 					if cur, ok := s.todoNow(t.ID); ok {
 						conclusion.Verified = supervisorVerified(cur)
 						carded = s.askConclusion(ctx, cur, conclusion)

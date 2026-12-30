@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -186,7 +187,7 @@ func TestInboxVisibilityPendingDeliveryAfterQuarantineRollback(t *testing.T) {
 	h, _, it := handledHub(t)
 	it.Source = "lark"
 	it.Lark.FeedID = "synthetic-private"
-	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
+	h.Service.originSet(t.Context(), "server", "s1", conversationhistory.OriginInbox, it.ID, "")
 	h.Service.inbox.Hold()
 	it.Tell(record.InboxNote{Name: prompts.NoteNewMessages, Context: "SECRET-ROLLED-BACK-PENDING-NOTE"}, true, time.Now())
 	h.Service.inbox.Release()

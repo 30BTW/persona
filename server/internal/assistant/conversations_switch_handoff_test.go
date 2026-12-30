@@ -86,7 +86,7 @@ func TestConversationSwitchFeishuHandoff(t *testing.T) {
 	r, ctx := newConversationSwitchTestRig(t), t.Context()
 	s, f := r.s, r.f
 	var ahead atomic.Int64 // how far the channels' clock is past the real one
-	s.chans.now = func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
+	s.setChannelTestClock(func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) })
 	putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "gateway", Agent: "codex", BaseURL: "https://gateway.example/v1", Model: "gpt"}})
 	h := larkHost{channelData: channelData{s: s}}
 	target := botTarget{Kind: targetPersona, MachineID: "server", SessionID: "fresh-chat"}

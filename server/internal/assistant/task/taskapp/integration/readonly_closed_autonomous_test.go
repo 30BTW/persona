@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -489,10 +490,10 @@ func TestReadonlyClosedAutonomousCaller(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "trusted_schedule":
-				f.setting("assistant.origins", map[string]any{"conv1": map[string]string{"origin": assistant.OriginTask, "machine_id": "server", "by": "start", "ref": "routine"}})
+				f.setting("assistant.origins", map[string]any{"conv1": map[string]string{"origin": conversationhistory.OriginTask, "machine_id": "server", "by": "start", "ref": "routine"}})
 				f.setting(schedule.TasksKey, []schedule.Task{{ID: "routine", Title: "Daily report", Enabled: true, Repeat: schedule.RepeatDaily, CreatedBy: "assistant", RunMachineID: "server", RunSessionID: "conv1"}})
 			case "owner_conversation":
-				f.setting("assistant.origins", map[string]any{"conv1": map[string]string{"origin": assistant.OriginUser, "machine_id": "server", "by": "start"}})
+				f.setting("assistant.origins", map[string]any{"conv1": map[string]string{"origin": conversationhistory.OriginUser, "machine_id": "server", "by": "start"}})
 			}
 			f.restore("", "", nil)
 			if role == "supervised_task" {

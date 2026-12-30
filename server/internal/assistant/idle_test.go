@@ -7,8 +7,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistant/idleness"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -74,13 +77,9 @@ func TestManagerIdle(t *testing.T) {
 	delete(s.schedule().SchedState().Sending, "t1")
 	s.schedule().SchedState().Mu.Unlock()
 
-	s.chans.mu.Lock()
-	s.chans.mem.SetAnswering("r1", true)
-	s.chans.mu.Unlock()
+	answering := answeringRun(s)
 	busy("channel's answer")
-	s.chans.mu.Lock()
-	s.chans.mem.SetAnswering("r1", false)
-	s.chans.mu.Unlock()
+	answering.EndAnswer()
 	s.work.mu.Lock()
 	s.work.init()
 	s.work.triaging[[2]string{"server", "x1"}] = true
@@ -101,6 +100,14 @@ func TestManagerIdle(t *testing.T) {
 }
 
 // Every blocker that holds the manager is listed with its code and count, not only the first one.
+func answeringRun(s *Service) *channelbook.Turn {
+	r := &channel.Run{ID: "r1", Channel: "examplechat", MachineID: "server", SessionID: "x9"}
+	driveChannels(s, time.Now).Start(r, nil)
+	turn := liveTurn(s, r)
+	turn.BeginAnswer()
+	return turn
+}
+
 func TestManagerIdleListsEveryBlocker(t *testing.T) {
 	f := newFakeHub().withMachine()
 	s := newTestService(t, f)
@@ -119,9 +126,7 @@ func TestManagerIdleListsEveryBlocker(t *testing.T) {
 	s.nodeAnswering.Add(3)
 	ext.n.Store(4)
 	s.taskStarting.Add(1)
-	s.chans.mu.Lock()
-	s.chans.mem.SetAnswering("r1", true)
-	s.chans.mu.Unlock()
+	answeringRun(s)
 
 	r := managerIdle(ctx, b, s, ext)
 	want := []struct {

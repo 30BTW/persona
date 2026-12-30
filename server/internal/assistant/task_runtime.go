@@ -3,15 +3,12 @@ package assistant
 import (
 	"context"
 	"errors"
-	"fmt"
-	"maps"
 	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
-	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
-	"github.com/nwverse/persona/server/internal/assistant/task/records"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -21,8 +18,6 @@ import (
 )
 
 var errRuntimeDeliveryAssociation = taskapp.ErrDeliveryAssociation
-
-const unobservedExternalWait = 2 * time.Hour
 
 func waitsForSupervisor(t Todo, w *assistantwire.TaskWaitState) bool {
 	sup := ""
@@ -52,9 +47,7 @@ func isObservedRuntimeWait(t Todo, wait *assistantwire.TaskWaitState, observedFl
 		(runtimeWaitSource(t, wait) != "" || runtimeDeploymentWait(wait) != nil)
 }
 
-func (st todoStage) hasTaskRuntime() bool { return st.Phase != "" || st.WaitState != nil }
-
-func (st todoStage) applyRuntime(t *Todo) {
+func applyRuntime(st stages.TodoStage, t *Todo) {
 	t.Phase, t.WaitState, t.runtimeAt = st.Phase, st.WaitState, st.RuntimeAt
 	t.runtimeObservedWait, t.runtimeBlock = st.ObservedWait, st.BlockedReport
 	t.mergeTrain = st.MergeTrain
@@ -62,7 +55,7 @@ func (st todoStage) applyRuntime(t *Todo) {
 
 func sameTaskRuntime(a, b Todo) bool {
 	return a.Phase == b.Phase && a.runtimeObservedWait == b.runtimeObservedWait &&
-		a.runtimeAt.Equal(b.runtimeAt) && taskapp.SameTaskWait(a.WaitState, b.WaitState) && sameRuntimeBlock(a.runtimeBlock, b.runtimeBlock)
+		a.runtimeAt.Equal(b.runtimeAt) && taskapp.SameTaskWait(a.WaitState, b.WaitState) && stages.SameBlock(a.runtimeBlock, b.runtimeBlock)
 }
 
 func taskRuntimeWork(t Todo, lang i18n.Lang) *proto.WorkState {
@@ -70,7 +63,7 @@ func taskRuntimeWork(t Todo, lang i18n.Lang) *proto.WorkState {
 }
 
 func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, session, kind string,
-	phase assistantwire.TaskPhase, wait *assistantwire.TaskWaitState, deliveryPR string, block *taskRuntimeBlock, at time.Time) error {
+	phase assistantwire.TaskPhase, wait *assistantwire.TaskWaitState, deliveryPR string, block *stages.TaskRuntimeBlock, at time.Time) error {
 	// Goal continuations can keep a wait at turn start. A primary agent reporting
 	// resumed or finished work supersedes its declaration, not a provider's wait.
 	if phase == "" && wait == nil && t.Phase == assistantwire.TaskPhaseWaiting &&
@@ -112,52 +105,16 @@ func (s *Service) recordTaskRuntimeReport(ctx context.Context, t Todo, machine, 
 	if err != nil {
 		return err
 	}
-	changed, err := s.updateTaskRuntime(ctx, t.ID, func(current Todo, st *todoStage) (bool, error) {
-		if linked := taskRepositoryAgentLinkedAt(t, machine, session); linked.IsZero() ||
-			!taskRepositoryAgentLinkedAt(current, machine, session).Equal(linked) ||
-			current.ReopenedAt != nil && at.Before(*current.ReopenedAt) || at.Before(st.RuntimeAt) {
-			return false, errors.New("the task changed while recording the report")
-		}
-		wasStructured := st.hasTaskRuntime()
-		if block != nil || phase != "" {
-			if old := st.BlockedReport; block != nil && old != nil && block.sameWait(*old) {
-				block.Since, block.Rev = old.Since, old.Rev
-				if !block.Due.IsZero() && !old.Due.IsZero() && (wait == nil || wait.Until.IsZero()) {
-					block.Due = old.Due
-				}
+	report := stages.NewReport(phase, initial, wait, block, pr, at)
+	changed, err := s.changeTaskRuntime(ctx, t.ID, func(current *Todo, f stages.Follower) (bool, error) {
+		return s.stages().RecordReport(ctx, t.ID, report, in, func() (unobserved bool, err error) {
+			if linked := taskRepositoryAgentLinkedAt(t, machine, session); linked.IsZero() ||
+				!taskRepositoryAgentLinkedAt(*current, machine, session).Equal(linked) ||
+				current.ReopenedAt != nil && at.Before(*current.ReopenedAt) {
+				return false, errors.New("the task changed while recording the report")
 			}
-			st.BlockedReport = block
-		}
-		if phase != "" || !wasStructured && initial != "" {
-			p := phase
-			if p == "" {
-				p = initial
-			}
-			if block != nil && block.Recheck && wait != nil && wait.Until.IsZero() {
-				wait.Until = block.Due
-			}
-			if wait != nil && wait.WaitingOn == assistantwire.WaitExternal && wait.Until.IsZero() && runtimeWaitSource(current, wait) == "" && runtimeDeploymentWait(wait) == nil && !sameReplyPR(pr, wait.Target.Ref) {
-				wait.Until = at.Add(unobservedExternalWait).UTC()
-				if old := st.WaitState; old != nil && old.WaitingOn == wait.WaitingOn && old.Target.Ref == wait.Target.Ref {
-					if !old.Until.IsZero() {
-						wait.Until = old.Until
-					} else if !st.RuntimeAt.IsZero() {
-						wait.Until = st.RuntimeAt.Add(unobservedExternalWait).UTC()
-					}
-				}
-			}
-			if p != assistantwire.TaskPhaseWaiting || wait != nil {
-				st.WaitState, st.ObservedWait = wait, false
-			}
-			st.Phase = p
-			st.advanceRuntimeStage()
-		} else if pr == "" && block == nil {
-			return false, nil
-		}
-		st.RuntimeAt = at.UTC()
-		st.bindPR(pr)
-		st.refreshRuntimeFromProviders(at, in, "")
-		return true, nil
+			return wait != nil && runtimeWaitSource(*current, wait) == "" && runtimeDeploymentWait(wait) == nil && !sameReplyPR(pr, wait.Target.Ref), nil
+		}, f)
 	})
 	if err == nil && changed && wait != nil && (wait.WaitingOn == assistantwire.WaitExternal || wait.WaitingOn == assistantwire.WaitDate) {
 		s.retryCloseoutBackfill(t.ID)
@@ -176,218 +133,104 @@ func (s *Service) reportedRuntimeDeliveryPR(ctx context.Context, t Todo, machine
 	})
 }
 
-func (st *todoStage) advanceRuntimeStage() {
-	if stage := taskapp.RuntimeStageForPhase(st.Phase); stageIndex(stage) > stageIndex(st.Stage) {
-		st.Stage = stage
-	}
-}
-
-type runtimeInputs struct {
-	gate         func() string
-	checksReason string
-	bound        []repository.TaskRepository
-	excluded     map[string]bool
-}
-
-func (s *Service) runtimeInputs(ctx context.Context, id string) (runtimeInputs, error) {
+func (s *Service) runtimeInputs(ctx context.Context, id string) (stages.RuntimeInputs, error) {
 	if err := s.ensureSettingsReadable(ctx); err != nil {
-		return runtimeInputs{}, err
+		return stages.RuntimeInputs{}, err
 	}
-	in := runtimeInputs{checksReason: i18n.T(s.lang(ctx), "assistant-reports.pr_checks_pending")}
-	in.gate = func() string {
+	bound, err := s.todoRepositoryBindings(ctx, id)
+	if err != nil {
+		return stages.RuntimeInputs{}, err
+	}
+	excluded, err := s.prExclusions(ctx, id, bound)
+	missing := slices.ContainsFunc(linkedRepoGateInputs(bound, nil), func(repo repoGateRepo) bool {
+		return repo.IsTarget && len(repo.PRs) == 0
+	})
+	return stages.NewRuntimeInputs(func() string {
 		brief, _ := s.tbriefs.CommittedOfTodo(s, id)
 		settings, _ := s.cachedSettingsRead()
 		return taskapp.EffectiveDeliveryGate(settings.Delivery.Gate(), brief.CompletionModeNow)
-	}
-	var err error
-	in.bound, err = s.todoRepositoryBindings(ctx, id)
-	if err == nil {
-		in.excluded, err = s.prExclusions(ctx, id, in.bound)
-	}
-	return in, err
-}
-
-func prNeedsWork(p TodoPRStatus) bool {
-	return p.Draft || p.Conflicts || p.Review == "changes_requested" || p.Checks == "failure" || p.Checks == "failing"
-}
-
-func (st todoStage) runtimeFacts(in runtimeInputs) taskapp.RuntimeFacts {
-	missing := slices.ContainsFunc(linkedRepoGateInputs(in.bound, nil), func(repo repoGateRepo) bool {
-		return repo.IsTarget && len(repo.PRs) == 0
-	})
-	facts := taskapp.NewRuntimeFacts(in.gate(), missing)
-	task := Todo{PRURL: st.PR, PRs: st.PRs, PRStatus: st.PRStatus, OtherPRs: st.otherPRFacts()}
-	for _, url := range deliveryPRURLsExcept(task, in.bound, in.excluded) {
-		status, _ := todoObservedPRState(task, url)
-		watch := st.deployFor(url)
-		facts.Observe(url, status.State, status.Checks, prNeedsWork(status), watch.State, watch.Hub, watch.Gate, watch.Merged)
-	}
-	return facts
-}
-
-func (st *todoStage) refreshRuntimeFromProviders(at time.Time, in runtimeInputs, changedPR string) bool {
-	facts := st.runtimeFacts(in)
-	state, gate, unblock := facts.ResolveRuntimeDelivery()
-	wasMerged := st.Delivery != nil && st.Delivery.State == deliveryMerged
-	changed := false
-	if prev := st.Delivery; state != "" && (prev == nil || prev.State != state || prev.Gate != gate || prev.Unblock != unblock) {
-		st.Delivery = &TodoDelivery{State: state, Gate: gate, Unblock: unblock, At: at.UTC()}
-		changed = true
-	}
-	if state == deliveryLive && stageIndex(st.Stage) < stageIndex("deploy") {
-		st.Stage, changed = "deploy", true
-	}
-	if at.Before(st.RuntimeAt) {
-		changedPR = ""
-	}
-	if !st.Phase.Valid() || changedPR == "" && !st.ObservedWait && st.Phase != assistantwire.TaskPhaseReviewing {
-		return changed
-	}
-	excluded := st.WaitState != nil && in.excluded[normalizePRKey(st.WaitState.Target.Ref)]
-	if !facts.CanResolveWait(st.WaitState, st.ObservedWait, excluded, changedPR) {
-		return changed
-	}
-	phase, wait := facts.ResolveProviderRuntimeTransition(in.checksReason)
-	if phase == "" && st.ObservedWait && (excluded || wasMerged && state == deliveryPR) {
-		phase = assistantwire.TaskPhaseReviewing
-	}
-	if phase != "" && (phase != st.Phase || !taskapp.SameTaskWait(wait, st.WaitState) || st.ObservedWait != (wait != nil)) {
-		st.Phase, st.WaitState, st.ObservedWait = phase, wait, wait != nil
-		changed = true
-	}
-	return changed
+	}, i18n.T(s.lang(ctx), "assistant-reports.pr_checks_pending"), missing, func(pr string, earlier []string) []string {
+		return deliveryPRURLsExcept(Todo{PRURL: pr, PRs: earlier}, bound, excluded)
+	}, excluded), err
 }
 
 func (s *Service) taskRuntimeWorking(ctx context.Context, t Todo, at time.Time, recoveryEnd ...time.Time) {
 	if !t.hasTaskRuntime() && t.runtimeBlock == nil {
 		return
 	}
-	if _, err := s.updateTaskRuntime(ctx, t.ID, func(_ Todo, st *todoStage) (bool, error) {
-		// A wait declared at or after the recovered end can arrive before this write.
-		if at.Before(st.RuntimeAt) || len(recoveryEnd) > 0 && !st.RuntimeAt.Before(recoveryEnd[0]) ||
-			!st.Phase.Valid() && st.BlockedReport == nil {
-			return false, nil
-		}
-		st.BlockedReport = nil
-		st.WaitState, st.ObservedWait, st.RuntimeAt = nil, false, at.UTC()
-		if st.Phase.Valid() {
-			st.Phase = assistantwire.TaskPhaseWorking
-		}
-		st.advanceRuntimeStage()
-		return true, nil
+	if _, err := s.changeTaskRuntime(ctx, t.ID, func(_ *Todo, f stages.Follower) (bool, error) {
+		return s.stages().Working(ctx, t.ID, at, recoveryEnd, f)
 	}); err != nil {
 		s.logf("task %s: runtime start: %v", t.ID, err)
 	}
 }
 
-// updateTaskRuntime serializes runtime, delivery and PR changes through the
-// stage ledger. Failed writes leave both the published task and its saved row intact.
-func (s *Service) updateTaskRuntime(ctx context.Context, id string, update func(Todo, *todoStage) (bool, error)) (bool, error) {
-	var progressEv taskapp.TerminalEvent
-	var syncStage *todoStage
-	defer func() {
-		if syncStage != nil {
-			s.syncTaskRuntimeWork(ctx, id, *syncStage)
+// changeTaskRuntime runs one runtime change of open to-do id and follows it: the to-do as shown, its Agents' work and
+// what its Inbox item is told. current is the to-do as the change finds it, set once no other stage change can run.
+func (s *Service) changeTaskRuntime(ctx context.Context, id string, change func(current *Todo, f stages.Follower) (bool, error)) (bool, error) {
+	var current Todo
+	var before, after stages.TodoStage
+	changed, err := change(&current, stages.NewFollower(func() (err error) {
+		var ok bool
+		if current, ok = s.todoNow(id); !ok || current.DoneAt != nil {
+			return errors.New("task is no longer open")
 		}
-		if progressEv.Valid() {
-			s.notifyInboxTaskProgress(progressEv)
-		}
-	}()
-	b := &s.reports
-	b.stageWriting.Lock()
-	defer b.stageWriting.Unlock()
-	current, ok := s.todoNow(id)
-	if !ok || current.DoneAt != nil {
-		return false, errors.New("task is no longer open")
-	}
-	var st todoStage
-	var bHasBlock, bObserved bool
-	var bBlockReason, bWaitReason string
-	var bWaitOn assistantwire.WaitKind
-	changed, err := func() (bool, error) {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if !s.loadStagesLocked(ctx) {
-			return false, errors.New("task stages could not be read")
-		}
-		st = b.stages[id]
-		beforeTodo := current
-		beforeTodo.PRURL, beforeTodo.PRs = st.PR, st.PRs
-		bHasBlock, bObserved = st.BlockedReport != nil, isObservedRuntimeWait(beforeTodo, st.WaitState, st.ObservedWait)
-		if st.BlockedReport != nil {
-			bBlockReason = st.BlockedReport.Reason
-		}
-		if st.WaitState != nil {
-			bWaitOn, bWaitReason = st.WaitState.WaitingOn, st.WaitState.Reason
-		}
-		ok, err := update(current, &st)
-		if ok && err == nil {
-			err = s.keepTodoStageLocked(ctx, id, st)
-		}
-		return ok, err
-	}()
+		return nil
+	}, func(was, is stages.TodoStage) {
+		before, after = was, is
+		s.publishRuntimeStage(id, is)
+		s.todosChanged(ctx)
+	}))
 	if err != nil || !changed {
 		return false, err
 	}
-	s.publishRuntimeStage(id, st)
-	cp := st
-	syncStage = &cp
-	s.todosChanged(ctx)
 	if !current.Cancelled() && current.ItemType != db.ItemTypePersonal && !current.isConcern() && !isAskTodo(current.ID) {
-		aHasBlock, aBlockReason, aBlockSince := st.BlockedReport != nil, "", time.Time{}
-		if st.BlockedReport != nil {
-			aBlockReason, aBlockSince = st.BlockedReport.Reason, st.BlockedReport.Since
+		if ev := runtimeProgress(current, before, after); ev.Valid() {
+			defer s.notifyInboxTaskProgress(ev)
 		}
-		var aWaitOn assistantwire.WaitKind
-		aWaitReason := ""
-		if st.WaitState != nil {
-			aWaitOn, aWaitReason = st.WaitState.WaitingOn, st.WaitState.Reason
-		}
-		afterTodo := current
-		afterTodo.PRURL, afterTodo.PRs = st.PR, st.PRs
-		aObserved := isObservedRuntimeWait(afterTodo, st.WaitState, st.ObservedWait)
-		progressEv = taskapp.RuntimeProgressEvent(current.ID, current.Title, current.InboxItem,
-			bHasBlock, bBlockReason, bWaitOn, bWaitReason, bObserved,
-			aHasBlock, aBlockReason, aBlockSince, aWaitOn, aWaitReason, aObserved, st.RuntimeAt)
 	}
+	s.syncTaskRuntimeWork(ctx, id, after)
 	return true, nil
 }
 
-func (s *Service) keepTodoStageLocked(ctx context.Context, id string, st todoStage) error {
-	return s.keepTodoStageWithClaimLocked(ctx, id, st, nil)
-}
-
-func (s *Service) keepTodoStageWithClaimLocked(ctx context.Context, id string, st todoStage, claim *prStatusClaim) error {
-	next := maps.Clone(s.reports.stages)
-	next[id] = st
-	if store := s.store(); store != nil {
-		err := s.tasks.turns.judging.Write(ctx, func(ctx context.Context) error { // the gate of task supervision's writes (putStages)
-			if claim == nil {
-				return records.SaveStage(ctx, store, id, next, nil)
-			}
-			return putPRStatusClaim(ctx, store, *claim, next)
-		})
-		if err != nil {
-			return fmt.Errorf("save task stage: %w", err)
-		}
+func runtimeProgress(t Todo, before, after stages.TodoStage) taskapp.TerminalEvent {
+	type facts struct {
+		blocked, observed       bool
+		blockReason, waitReason string
+		blockSince              time.Time
+		waitingOn               assistantwire.WaitKind
 	}
-	s.reports.stages = next
-	return nil
+	read := func(st stages.TodoStage) (f facts) {
+		t := t
+		t.PRURL, t.PRs = st.PR, st.PRs
+		f.observed = isObservedRuntimeWait(t, st.WaitState, st.ObservedWait)
+		if b := st.BlockedReport; b != nil {
+			f.blocked, f.blockReason, f.blockSince = true, b.Reason, b.Since
+		}
+		if w := st.WaitState; w != nil {
+			f.waitingOn, f.waitReason = w.WaitingOn, w.Reason
+		}
+		return f
+	}
+	b, a := read(before), read(after)
+	return taskapp.RuntimeProgressEvent(t.ID, t.Title, t.InboxItem,
+		b.blocked, b.blockReason, b.waitingOn, b.waitReason, b.observed,
+		a.blocked, a.blockReason, a.blockSince, a.waitingOn, a.waitReason, a.observed, after.RuntimeAt)
 }
 
-func (s *Service) publishRuntimeStage(id string, st todoStage) {
+func (s *Service) publishRuntimeStage(id string, st stages.TodoStage) {
 	s.todos.mu.Lock()
 	defer s.todos.mu.Unlock()
 	if t := s.todos.todos[id]; t != nil {
 		s.todos.indexTodoLocked(t, false)
-		st.applyRuntime(t)
+		applyRuntime(st, t)
 		t.Stage, t.StageKind, t.Delivery, t.Check = st.Stage, st.Kind, st.Delivery, st.Check
-		t.PRURL, t.PRs, t.PRStatus, t.OtherPRs = st.PR, st.PRs, st.PRStatus, st.otherPRFacts()
+		t.PRURL, t.PRs, t.PRStatus, t.OtherPRs = st.PR, st.PRs, st.PRStatus, st.OtherPRFacts()
 		s.todos.indexTodoLocked(t, true)
 	}
 }
 
-func (s *Service) syncTaskRuntimeWork(ctx context.Context, id string, st todoStage) {
+func (s *Service) syncTaskRuntimeWork(ctx context.Context, id string, st stages.TodoStage) {
 	if st.Phase == assistantwire.TaskPhaseWaiting && st.WaitState != nil {
 		return
 	}

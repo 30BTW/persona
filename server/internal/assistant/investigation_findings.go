@@ -692,7 +692,7 @@ func (s *Service) findingsTakeoverSupervisor(ctx context.Context, self string, t
 		return "", false
 	}
 	_, deleted, delErr := s.deletedConversation(ctx, machine, sup)
-	inbox, inboxKnown := s.inboxOrigin(ctx, machine, sup)
+	inbox, inboxKnown := s.origins().Inbox(ctx, machine, sup)
 	_, aside, asideKnown, _ := s.asideParent(ctx, machine, sup)
 	if decided, allowed := taskapp.FindingsTakeoverStoreUnavailable(false, false, false, delErr == nil && deleted, inboxKnown && inbox, asideKnown && aside); decided {
 		return origSup, allowed

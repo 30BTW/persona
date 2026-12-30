@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -74,7 +75,7 @@ func TestFeishuNewFirstMessageIgnoresOldReply(t *testing.T) {
 					t.Fatal("DM did not finish")
 				}
 				cancel()
-				runs := s.channelRuns(channel.Feishu)
+				runs := s.channels().Runs(channel.Feishu)
 				if len(runs) != 1 || runs[0].SessionID == "oldchat01" || runs[0].ReplyTo != "om_new" {
 					t.Fatalf("new run: %+v", runs)
 				}
@@ -82,10 +83,8 @@ func TestFeishuNewFirstMessageIgnoresOldReply(t *testing.T) {
 				if cur.SessionID != runs[0].SessionID || cur.Kind != targetPersona {
 					t.Fatalf("new current: %+v", cur)
 				}
-				s.origins.mu.Lock()
-				origin := *s.origins.m[cur.SessionID]
-				s.origins.mu.Unlock()
-				if origin.Origin != OriginChannel || origin.Ref != channel.Feishu {
+				origin, _ := s.origins().Of(t.Context(), cur.SessionID)
+				if !origin.Is(conversationhistory.OriginChannel) || origin.Ref() != channel.Feishu {
 					t.Errorf("origin: %+v", origin)
 				}
 				f.mu.Lock()
@@ -96,7 +95,7 @@ func TestFeishuNewFirstMessageIgnoresOldReply(t *testing.T) {
 					_ = json.Unmarshal(c.Params, &p)
 					if c.Method == DeviceAssistantSend && p["session_id"] == nil {
 						starts++
-						if p["cwd"] != "/home/me/.persona/assistant" || p["is_main"] != false || p["permission_mode"] != proto.ModeDefault || p["origin"] != OriginChannel {
+						if p["cwd"] != "/home/me/.persona/assistant" || p["is_main"] != false || p["permission_mode"] != proto.ModeDefault || p["origin"] != conversationhistory.OriginChannel {
 							t.Errorf("start policy changed: %+v", p)
 						}
 						if ev.Message.ParentID != "" && !strings.Contains(p["text"].(string), "Previous synthetic quote") {
@@ -118,7 +117,7 @@ func TestFeishuNewFirstMessageIgnoresOldReply(t *testing.T) {
 						t.Fatalf("old question resolved: %s", c.Params)
 					}
 				}
-				if runs := s.channelRuns(channel.Feishu); len(runs) != 1 || runs[0].SessionID == "oldchat01" || runs[0].ReplyTo != "om_new" {
+				if runs := s.channels().Runs(channel.Feishu); len(runs) != 1 || runs[0].SessionID == "oldchat01" || runs[0].ReplyTo != "om_new" {
 					t.Fatalf("new run: %+v", runs)
 				}
 			})

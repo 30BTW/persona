@@ -28,13 +28,7 @@ func (s *Service) startedAssistantOn(ctx context.Context, machine, session strin
 	if machine == "" || session == "" {
 		return false
 	}
-	s.origins.mu.Lock()
-	defer s.origins.mu.Unlock()
-	if !s.originsLocked(ctx) {
-		return false
-	}
-	o := s.origins.m[session]
-	return o != nil && o.By == originByStart && s.sameMachine(machine, o.MachineID)
+	return s.origins().StartedOn(ctx, machine, session)
 }
 
 // assistantCaller checks the connection's machine before considering the session. The node's
@@ -76,7 +70,7 @@ func (s *Service) assistantCaller(ctx context.Context, machine, session string) 
 		if s.isBackgroundCallerOn(ctx, machine, session) {
 			return true
 		}
-		// A headless conversation started by this manager (originByStart) stays authorized in custom
+		// A headless conversation started by this manager (origins.Origin.ByStart) stays authorized in custom
 		// working directories (#20844) and before fleetMachine's home is populated, excluding plain guest
 		// directories and other managers' assistant directories.
 		return startedHere && sessionauth.AllowsStartedCustomCwd(sess.Cwd, s.id, m.Home, m.DataDir)
@@ -94,15 +88,5 @@ func (s *Service) assistantDiscovery(ctx context.Context, machine, session strin
 	if session != "" || machine == "" {
 		return false
 	}
-	s.origins.mu.Lock()
-	defer s.origins.mu.Unlock()
-	if !s.originsLocked(ctx) {
-		return false
-	}
-	for _, o := range s.origins.m {
-		if o.By == originByStart && s.sameMachine(machine, o.MachineID) {
-			return true
-		}
-	}
-	return false
+	return s.origins().StartedAnyOn(ctx, machine)
 }

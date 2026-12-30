@@ -113,11 +113,7 @@ const unattendedCommand = `timeout 30 journalctl --list-boots; timeout 30 journa
 func settleOriginsBackfill(t *testing.T, s *Service) {
 	t.Helper()
 	waitFleetOrder(t, s)
-	waitFor(t, "the conversation origins backfill", func() bool {
-		s.origins.mu.Lock()
-		defer s.origins.mu.Unlock()
-		return !s.origins.running
-	})
+	waitFor(t, "the conversation origins backfill", func() bool { return originsIdle(s) })
 	waitFor(t, "the publications' follow-ups", func() bool { return s.fleet.followUps.Load() == 0 })
 }
 

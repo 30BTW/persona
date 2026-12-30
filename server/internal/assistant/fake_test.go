@@ -8,14 +8,21 @@ import (
 	"fmt"
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	"github.com/nwverse/persona/server/internal/assistant/channelroute"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/direction/directiontest"
+	"github.com/nwverse/persona/server/internal/assistant/conversation/origins"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/readiness"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -1548,9 +1555,11 @@ func endLoops(s *Service) {
 	ctx, cancel := context.WithCancel(s.runCtx())
 	cancel()
 	s.running.Store(&ctx)
-	s.chans.mu.Lock()
-	s.chans.st.Runs = nil
-	s.chans.mu.Unlock()
+	if b := s.channelBook.Load(); b != nil {
+		for _, r := range b.Runs("") {
+			_ = b.StopRuns(channelpace.NewBinding(r.Channel, "", 0, 0, 0), r.SessionID)
+		}
+	}
 	s.dtree.mu.Lock()
 	if s.dtree.wakeTimer != nil {
 		s.dtree.wakeTimer.Stop()
@@ -2038,4 +2047,248 @@ func busyStale(d *resourceDevs) {
 
 func visibilityTestConfig() *assistantwire.InboxVisibilityConfig {
 	return &assistantwire.InboxVisibilityConfig{Sources: []string{"lark"}, Chats: []string{"synthetic-private"}}
+}
+
+// drivenChannels hosts channels whose runs the test follows itself: a run is live as soon as it waits, and nothing
+// watches it, so what the run does is only what the test calls.
+type drivenChannels struct{ channelHost }
+
+func (drivenChannels) Watch(*channelbook.Turn)                            {}
+func (drivenChannels) Follow(t *channelbook.Turn, _ []channelbook.Folded) { t.Watch() }
+
+// driveChannels has s's channels driven by the test on clock now, over what s's store keeps of them.
+func driveChannels(s *Service, now func() time.Time) *channelbook.Book {
+	b := channelbook.New(drivenChannels{channelHost{s}}, now)
+	s.channelBook.Store(b)
+	return b
+}
+
+// keepRuns has s's channels wait for runs alone, as a manager that takes them over from the store finds them: live,
+// with nothing seen of their turns yet.
+func keepRuns(s *Service, now func() time.Time, runs ...*channel.Run) *channelbook.Book {
+	st := map[string]any{}
+	_, _ = s.store().Setting(context.Background(), channelbook.StateKey, &st)
+	st["runs"] = runs
+	if err := s.store().PutSetting(context.Background(), channelbook.StateKey, st); err != nil {
+		panic(err)
+	}
+	b := driveChannels(s, now)
+	for _, t := range b.Lost() {
+		t.Watch()
+	}
+	return b
+}
+
+// storedChannels is what the store keeps of the channels' state, storedChannelPrefs of each one's settings.
+type (
+	storedChannels struct {
+		Runs          []*channel.Run       `json:"runs"`
+		Seen          map[string][]string  `json:"seen"`
+		ChannelAnchor channelroute.Anchors `json:"channel_anchor"`
+	}
+	storedChannelPrefs struct {
+		Target       *channel.Target              `json:"target"`
+		ThreadTopics *assistantwire.ChannelTopics `json:"thread_topics"`
+	}
+)
+
+// keepAsks has s's channels wait for asks alone, as its store keeps them.
+func keepAsks(t testing.TB, s *Service, asks ...*channel.Ask) {
+	t.Helper()
+	if err := s.store().PutSetting(t.Context(), channelbook.StateKey, map[string]any{"asks": asks}); err != nil {
+		t.Fatal(err)
+	}
+	s.channelBook.Store(nil) // read from the store on first use
+}
+
+// liveTurn is run r as it is followed now.
+func liveTurn(s *Service, r *channel.Run) *channelbook.Turn {
+	t, ok := s.channels().Turn(r.ID)
+	if !ok {
+		panic("run " + r.ID + " is not followed")
+	}
+	return t
+}
+
+// finishRun ends r's turn with res as its watcher does; r is then the run as that left it.
+func finishRun(s *Service, r *channel.Run, res *channel.Result) (unrelated bool) {
+	t := liveTurn(s, r)
+	unrelated = s.finishChannelRun(t, res)
+	*r = t.Run()
+	return unrelated
+}
+
+// asked reports whether the conversation was asked again for run r's answer; r is then the run as it is now.
+func asked(s *Service, r *channel.Run) bool {
+	*r = liveTurn(s, r).Run()
+	return r.Asked()
+}
+
+// runWaits reports whether the channels still wait for run id.
+func runWaits(s *Service, id string) bool {
+	_, waits := s.channels().Run(id)
+	return waits
+}
+
+// setStage has st in memory as task id's stage, unsaved.
+func setStage(s *Service, id string, st stages.TodoStage) {
+	s.stages().All(context.Background())
+	for !s.stages().Return(map[string]stages.TodoStage{id: st}, func() bool { return true }) {
+		runtime.Gosched()
+	}
+}
+
+// changeStage makes change to open task id's stage, saves it, and shows it on the to-do and to its Agents.
+func changeStage(t testing.TB, s *Service, id string, change func(*stages.TodoStage)) {
+	t.Helper()
+	st := s.taskStage(t.Context(), id)
+	change(&st)
+	setStage(s, id, st)
+	if _, err := s.changeTaskRuntime(t.Context(), id, func(_ *Todo, f stages.Follower) (bool, error) {
+		return s.stages().StartSent(t.Context(), id, st.CreationRun, f) // saves and shows the stage as it is
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// originsIdle reports whether no origins backfill of s runs in the background.
+func originsIdle(s *Service) bool {
+	const loop = "origins.(*Book).backfillLoop("
+	return !slices.ContainsFunc(goroutineStacks(), func(stack string) bool {
+		return strings.Contains(stack, "origins.(*Book).Changed") &&
+			(!strings.Contains(stack, loop) || strings.Contains(stack, fmt.Sprintf("%s%p", loop, s.origins())))
+	})
+}
+
+// storeOrigin stores conversation id's origin with fields as given, which no start would note, and has s read it.
+func storeOrigin(t testing.TB, s *Service, id string, fields map[string]any) {
+	t.Helper()
+	waitFor(t, "the conversation origins backfill", func() bool { return originsIdle(s) })
+	kept := map[string]any{}
+	if _, err := s.store().Setting(t.Context(), origins.Key, &kept); err != nil {
+		t.Fatal(err)
+	}
+	kept[id] = fields
+	if err := s.store().PutSetting(t.Context(), origins.Key, kept); err != nil {
+		t.Fatal(err)
+	}
+	s.originsBook.Store(nil)
+	s.origins().Of(t.Context(), id)
+}
+
+// backfillOrigin has s's backfill find conversation id, titled title, on machine.
+func backfillOrigin(t testing.TB, s *Service, machine, id, title string) {
+	t.Helper()
+	if _, _, err := s.origins().Backfill(t.Context(), machine, []proto.Session{{SessionID: id, Assistant: true, Title: title}}, false); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// reportTap stands between a Service's report queue and what sends its reports, and notes each batch: the queue tells
+// nobody what waits in it. A probe is a report of no task that finds out; it goes no further than the tap.
+type reportTap struct {
+	reports.Sender
+	hold   bool // nothing is sent: every report goes on waiting
+	mu     sync.Mutex
+	probes int
+	seen   map[string][]reports.Report // by probe: the batch it was in
+	left   int                         // how many reports the last send gave back
+}
+
+const reportProbe = "report-probe-"
+
+var reportTaps sync.Map // *Service -> *reportTap
+
+// tapReports gives s a new report queue with these delays (0: the product's), before anything waits in it.
+func tapReports(t testing.TB, s *Service, delay, retry time.Duration, hold bool) {
+	p := &reportTap{Sender: taskHost{s}, hold: hold, seen: map[string][]reports.Report{}}
+	if old := s.tasks.reportQueue.Swap(reports.NewQueue(p, delay, retry)); old != nil {
+		old.Stop()
+	}
+	reportTaps.Store(s, p)
+	t.Cleanup(func() { reportTaps.Delete(s) })
+}
+
+func (p *reportTap) SendReports(batch []reports.Report) (left []reports.Report, tried bool) {
+	var probes []string
+	batch = slices.DeleteFunc(batch, func(r reports.Report) bool {
+		probe := strings.HasPrefix(r.Todo(), reportProbe)
+		if probe {
+			probes = append(probes, r.Todo())
+		}
+		return probe
+	})
+	switch {
+	case p.hold:
+		left = batch
+	case len(batch) > 0:
+		left, tried = p.Sender.SendReports(slices.Clone(batch))
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.left = len(left)
+	for _, id := range probes {
+		p.seen[id] = batch
+	}
+	return left, tried
+}
+
+// nextReports waits until the reports of s waiting now were sent (held: put back), and returns them.
+func nextReports(t testing.TB, s *Service) (batch []reports.Report) {
+	t.Helper()
+	v, ok := reportTaps.Load(s)
+	if !ok {
+		t.Fatal("no tapReports for this Service")
+	}
+	p := v.(*reportTap)
+	p.mu.Lock()
+	p.probes++
+	id := fmt.Sprint(reportProbe, p.probes)
+	p.mu.Unlock()
+	s.reports().Add(reports.New(id, reports.Done, "", nil))
+	waitFor(t, "the report queue", func() (sent bool) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		batch, sent = p.seen[id]
+		return sent
+	})
+	return batch
+}
+
+// waitingReport is the report of task id waiting now.
+func waitingReport(t testing.TB, s *Service, id string) (r reports.Report, waits bool) {
+	t.Helper()
+	batch := nextReports(t, s)
+	if i := slices.IndexFunc(batch, func(r reports.Report) bool { return r.Todo() == id }); i >= 0 {
+		return batch[i], true
+	}
+	return r, false
+}
+
+// waitReportQueue waits until no report of s waits or is being sent, including batches that produce no card.
+func waitReportQueue(t testing.TB, s *Service) {
+	t.Helper()
+	for len(nextReports(t, s)) > 0 {
+	}
+}
+
+// reportsLeft is how many reports the last send of s gave back to the queue.
+func reportsLeft(s *Service) int {
+	v, _ := reportTaps.Load(s)
+	p := v.(*reportTap)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.left
+}
+
+// announcedSince reports whether the channels were told of card ix as raised at its time or later: only then do they
+// refuse an earlier raising of it. Asking changes nothing for ix itself.
+func announcedSince(s *Service, ix proto.Interaction) bool {
+	ix.CreatedAt = ix.CreatedAt.Add(-time.Millisecond)
+	return !s.channels().Announced(ix)
+}
+
+// setChannelTestClock has s's channels, as the store keeps them, go by now.
+func (s *Service) setChannelTestClock(now func() time.Time) {
+	s.channelBook.Store(channelbook.New(channelHost{s}, now))
 }

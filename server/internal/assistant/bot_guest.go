@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/memoryapp"
@@ -27,7 +28,7 @@ func (s *Service) StartGroupGuest(ctx context.Context, group, text, launcher str
 		return "", "", err
 	}
 	sess, err := s.Start(ctx, StartParams{Text: text, Launcher: launcher, GuestTools: names, GuestGroup: group,
-		NewSessionID: id, Origin: OriginChannel, OriginRef: channel.Feishu})
+		NewSessionID: id, Origin: conversationhistory.OriginChannel, OriginRef: channel.Feishu})
 	if err != nil {
 		_ = s.guestDrop(context.WithoutCancel(ctx), id)
 		return "", "", err

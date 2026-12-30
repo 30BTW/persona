@@ -301,7 +301,7 @@ func (h waitHost) ReadWaits(ctx context.Context, p *truth.Projection) {
 		if s.taskStartInFlight(t.ID) || queued[t.ID] != nil && todoWaitsForStart(t, queued[t.ID].Queue.QueuedAt) && truth.QueuedLaunchActive(queued[t.ID].Queue.Key, queued[t.ID].Skipped, queued[t.ID].Error) {
 			p.Launching(t.ID)
 		}
-		if t.Origin != "" && currentDelivery(t).waitsForOwner() {
+		if t.Origin != "" && currentDelivery(t).WaitsForOwner() {
 			p.Approval(t.ID)
 		}
 		agents := s.taskAgentsIn(ctx, t, lists)

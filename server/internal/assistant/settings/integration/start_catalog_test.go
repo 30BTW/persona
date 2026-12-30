@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
 	"github.com/nwverse/persona/server/internal/assistant/hometerm"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -102,9 +103,9 @@ func TestStartCatalogMatchesRecordedOrigin(t *testing.T) {
 		ownerTools                                bool
 	}{
 		{name: "owner with a runtime-chosen ID", session: "spawned-0", ownerTools: true},
-		{name: "routine", origin: assistant.OriginTask, requestedID: "00000000-0000-4000-8000-000000000002"},
+		{name: "routine", origin: conversationhistory.OriginTask, requestedID: "00000000-0000-4000-8000-000000000002"},
 		{name: "owner in a space", requestedID: "00000000-0000-4000-8000-000000000003", space: space, ownerTools: true},
-		{name: "Inbox", origin: assistant.OriginInbox, requestedID: "00000000-0000-4000-8000-000000000004"},
+		{name: "Inbox", origin: conversationhistory.OriginInbox, requestedID: "00000000-0000-4000-8000-000000000004"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			session, cwd := tc.session, "/home/user/.persona/assistant"
@@ -125,7 +126,7 @@ func TestStartCatalogMatchesRecordedOrigin(t *testing.T) {
 			recorded := false
 			discover := func(ctx context.Context, q assistantwire.MCPToolsQuery) (assistantwire.MCPToolsReply, error) {
 				var reply assistantwire.MCPToolsReply
-				if recorded && tc.origin == assistant.OriginTask {
+				if recorded && tc.origin == conversationhistory.OriginTask {
 					q.ModelSourceKnown, q.ModelSourceRoutine = true, tc.origin
 				}
 				raw, err := json.Marshal(q)
@@ -222,8 +223,8 @@ func TestStartCatalogMatchesRecordedOrigin(t *testing.T) {
 				hometerm.ToolName:              tc.ownerTools,
 				exttools.DiscoverTool:          tc.ownerTools && tc.space == "",
 				views.PageToolName:             tc.ownerTools,
-				assistantwire.ArtifactToolName: tc.origin != assistant.OriginInbox,
-				"inbox_reconcile":              tc.origin != assistant.OriginInbox,
+				assistantwire.ArtifactToolName: tc.origin != conversationhistory.OriginInbox,
+				"inbox_reconcile":              tc.origin != conversationhistory.OriginInbox,
 				"space_state_update":           tc.space != "",
 			}
 			for _, name := range assistantwire.A2AToolNames {

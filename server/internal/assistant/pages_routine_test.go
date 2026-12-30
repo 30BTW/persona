@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/views"
 	"github.com/nwverse/persona/server/internal/db"
@@ -528,7 +529,7 @@ func TestPageRoutineDataGrantAndRefusals(t *testing.T) {
 		Due: runStart, At: runStart, Status: schedule.RunOK, MachineID: "server", SessionID: "rt-run-1", Conversation: "new",
 	})
 	sc.Mu.Unlock()
-	s.originSet(ctx, "server", "rt-run-1", OriginTask, rt.ID, "")
+	s.originSet(ctx, "server", "rt-run-1", conversationhistory.OriginTask, rt.ID, "")
 
 	// Tool listing for rt-run-1: has narrowed page (get/patch only), no notify_user, no inbox_post, page not deferred.
 	tools := s.withToolLoading(ctx, "rt-run-1", s.ToolsFor(ctx, "server", "rt-run-1"), true)
@@ -644,7 +645,7 @@ func TestPageRoutineDataGrantAndRefusals(t *testing.T) {
 		Due: run2Start, At: run2Start, Status: schedule.RunOK, MachineID: "server", SessionID: "rt-run-2", Conversation: "new",
 	})
 	sc.Mu.Unlock()
-	s.originSet(ctx, "server", "rt-run-2", OriginTask, rt.ID, "")
+	s.originSet(ctx, "server", "rt-run-2", conversationhistory.OriginTask, rt.ID, "")
 
 	if _, err := callPage(s, "server", "rt-run-1", map[string]any{"action": "patch", "id": pageID, "reading": map[string]any{"status": "ok"}}); err == nil || !strings.Contains(err.Error(), "not_current_run") {
 		t.Fatalf("stale run should fail with not_current_run, got: %v", err)
@@ -706,8 +707,8 @@ func TestPageRoutineDataGrantAndRefusals(t *testing.T) {
 // conversation known only to the origin book is the task's on its machine and on no other.
 func TestOriginTaskRefReadsTheOriginBook(t *testing.T) {
 	s, ctx := newTestService(t, newFakeHub().withMachine()), t.Context()
-	s.originSet(ctx, "server", "o-run", OriginTask, "rt_x", "")
-	s.originSet(ctx, "server", "o-chat", OriginUser, "", "")
+	s.originSet(ctx, "server", "o-run", conversationhistory.OriginTask, "rt_x", "")
+	s.originSet(ctx, "server", "o-chat", conversationhistory.OriginUser, "", "")
 	for _, tc := range []struct{ machine, session, ref string }{
 		{"server", "o-run", "rt_x"}, {"laptop", "o-run", ""}, {"server", "o-chat", ""}, {"server", "o-none", ""},
 	} {

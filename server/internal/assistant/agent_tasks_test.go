@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -199,7 +200,7 @@ func TestAsideDispatchBelongsToSource(t *testing.T) {
 			f.mu.Lock()
 			f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "aside-test", Assistant: true, Status: proto.StatusIdle})
 			f.mu.Unlock()
-			s.originSet(t.Context(), "server", "aside-test", OriginAside, "conv1", "")
+			s.originSet(t.Context(), "server", "aside-test", conversationhistory.OriginAside, "conv1", "")
 			f.answerNode(DeviceSessionItems, func(_ string, raw json.RawMessage) (any, error) {
 				var p struct {
 					Session string `json:"session_id"`
@@ -216,7 +217,7 @@ func TestAsideDispatchBelongsToSource(t *testing.T) {
 			if entry == "Tool" {
 				res = s.Tool(t.Context(), ToolCall{MachineID: "server", SessionID: "aside-test", Name: "agent_start", Arguments: args})
 			} else {
-				res = s.mcpCallWithOrigin(t.Context(), "server", "aside-test", "agent_start", args, true, OriginAside)
+				res = s.mcpCallWithOrigin(t.Context(), "server", "aside-test", "agent_start", args, true, conversationhistory.OriginAside)
 			}
 			if res.IsError {
 				t.Fatalf("side dispatch: %+v", res)

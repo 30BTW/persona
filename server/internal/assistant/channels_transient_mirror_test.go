@@ -20,7 +20,7 @@ func TestTransientRetryTurnsAreNotMirrored(t *testing.T) {
 	s, f := channelPushService(t, false)
 	enableChannelPushFeishu(f)
 	s.work.switches = &TriageSwitches{} // transient_retry's default is on
-	s.chans.now = func() time.Time { return time.Unix(205, 0) }
+	driveChannels(s, func() time.Time { return time.Unix(205, 0) })
 	ctx := context.Background()
 	for _, id := range []string{"a1", "a2", "a3"} {
 		const failure = "API Error: 503 temporarily unavailable"
@@ -135,7 +135,7 @@ func TestTransientExhaustedRetryMirrorsTerminalFailure(t *testing.T) {
 			enableChannelPushFeishu(f)
 			s.work.switches = &TriageSwitches{} // transient_retry on
 			now := time.Unix(200, 0)
-			s.chans.now = func() time.Time { return now.Add(5 * time.Second) }
+			driveChannels(s, func() time.Time { return now.Add(5 * time.Second) })
 			tc.setup(s, now)
 			f.setSessions("server", proto.Session{
 				SessionID:     "s1",

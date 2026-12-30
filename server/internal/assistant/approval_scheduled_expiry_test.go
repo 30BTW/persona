@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -21,7 +22,7 @@ func TestScheduledDetachedApprovalExpiresAtInitialWindow(t *testing.T) {
 		shortDetachedTimers(t)
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
-		ft.s.originSet(context.Background(), "mac", "s1", OriginTask, "task_scheduled", "")
+		ft.s.originSet(context.Background(), "mac", "s1", conversationhistory.OriginTask, "task_scheduled", "")
 		done := startDetachedTest(t, ft, detachedTestCard("ix_scheduled_initial_expiry"))
 		elapse(30 * time.Millisecond)
 

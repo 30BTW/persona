@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -55,8 +56,8 @@ func TestLarkxChannelNewConversationUsesLarkPurpose(t *testing.T) {
 	if sid == "" || first["launcher"] != "lark-cheap" || first["model"] != "kuka-t" || first["effort"] != "low" {
 		t.Fatalf("larkx first start: %+v", first)
 	}
-	if origin, ref, _, _, _, _ := s.conversationOriginOf(ctx, "server", sid); origin != OriginChannel || ref != "larkx" {
-		t.Fatalf("origin/ref = %q/%q, want %q/larkx", origin, ref, OriginChannel)
+	if o, _ := s.origins().On(ctx, "server", sid); !o.Is(conversationhistory.OriginChannel) || o.Ref() != "larkx" {
+		t.Fatalf("origin/ref = %q/%q, want %q/larkx", o.Kind(), o.Ref(), conversationhistory.OriginChannel)
 	}
 	if got := s.conversationModelPurpose(ctx, "server", sid); got != models.PurposeLarkAgent {
 		t.Fatalf("later-turn purpose = %q, want %q", got, models.PurposeLarkAgent)

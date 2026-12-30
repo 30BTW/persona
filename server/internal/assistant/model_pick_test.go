@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -726,7 +727,7 @@ func TestTaskStartedConversationFollowsMainChat(t *testing.T) {
 	ctx := context.Background()
 	f.setSessions("server", proto.Session{SessionID: "main", Assistant: true, Launcher: "gw"},
 		proto.Session{SessionID: "old-task", Assistant: true, Launcher: "cx", Model: "gpt-5"})
-	s.originSet(ctx, "server", "old-task", OriginTask, "task_gone", "")
+	s.originSet(ctx, "server", "old-task", conversationhistory.OriginTask, "task_gone", "")
 	if p, err := send(t, s, "old-task", map[string]any{}); err != nil || p["launcher"] != "gw" {
 		t.Fatalf("a task's old conversation follows Main chat, not what it ran: %v %v", p, err)
 	}

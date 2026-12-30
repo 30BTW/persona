@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -29,7 +30,7 @@ func TestFirstTurnCatalogKeepsKBSearch(t *testing.T) {
 	t.Cleanup(s.Close) // drain background KB work before the temporary directories go
 	for _, bot := range []struct{ id, ref string }{{"feishu-topic", "feishu"}, {"larkx-topic", "larkx"}} {
 		if _, err := s.Start(ctx, assistant.StartParams{Text: "hello", MachineID: "server", NewSessionID: bot.id,
-			Origin: assistant.OriginChannel, OriginRef: bot.ref}); err != nil {
+			Origin: conversationhistory.OriginChannel, OriginRef: bot.ref}); err != nil {
 			t.Fatalf("start %s: %v", bot.id, err)
 		}
 	}

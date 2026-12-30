@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/ports"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -286,7 +287,7 @@ func TestInboxHandoffMainTargetTitleWritePathAcrossLocales(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		t.Run("locale="+string(lang), func(t *testing.T) {
 			sessions := []proto.Session{
-				{MachineID: "server", SessionID: "proc-1", Cwd: "/data/assistant", Assistant: true, Origin: assistant.OriginInbox, Status: proto.StatusWorking},
+				{MachineID: "server", SessionID: "proc-1", Cwd: "/data/assistant", Assistant: true, Origin: conversationhistory.OriginInbox, Status: proto.StatusWorking},
 				{MachineID: "server", SessionID: "m1-seg-active", Cwd: "/data/assistant", Assistant: true, Title: "stale physical auto title", Status: proto.StatusIdle},
 				{MachineID: "server", SessionID: "lead-1", Cwd: "/data/assistant", Assistant: true, Title: "Leader session fallback", Status: proto.StatusIdle},
 				{MachineID: "server", SessionID: "lead-2", Cwd: "/data/assistant", Assistant: true, Title: "Login fix chat", Status: proto.StatusIdle},
@@ -323,7 +324,7 @@ func TestInboxHandoffMainTargetTitleWritePathAcrossLocales(t *testing.T) {
 							"m1": map[string]any{"machine_id": "server", "title": "stale shown title", "by": "auto", "started": now},
 						}),
 						"assistant.origins": mustMarshalRaw(t, map[string]any{
-							"proc-1": map[string]any{"machine_id": "server", "origin": assistant.OriginInbox, "ref": item.ID, "at": now},
+							"proc-1": map[string]any{"machine_id": "server", "origin": conversationhistory.OriginInbox, "ref": item.ID, "at": now},
 						}),
 					},
 				},

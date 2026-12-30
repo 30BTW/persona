@@ -52,7 +52,7 @@ func TestFeishuRecalledMessageIsNotSent(t *testing.T) {
 
 // recallHub is the Feishu fake with a run being answered (its progress card out, an OnIt reaction on its message),
 // counting the reactions put on and taken off.
-func recallHub(t *testing.T) (s *Service, f *fakeHub, r *channel.Run, prog *chanLive, posts *[]map[string]any, reacts *[]map[string]any, unreacts *[]map[string]any) {
+func recallHub(t *testing.T) (s *Service, f *fakeHub, r *channel.Run, posts *[]map[string]any, reacts *[]map[string]any, unreacts *[]map[string]any) {
 	t.Helper()
 	f, posts = feishuHub("ou_a", time.Unix(100, 0))
 	reacts, unreacts = &[]map[string]any{}, &[]map[string]any{}
@@ -68,21 +68,26 @@ func recallHub(t *testing.T) (s *Service, f *fakeHub, r *channel.Run, prog *chan
 	f.answerApp(AppFeishu, FeishuUnreact, record(unreacts))
 	f.setSessions("server", proto.Session{SessionID: "c1", Assistant: true, Status: proto.StatusWorking})
 	s = newTestService(t, f)
-	r, prog = cotRun(s)
-	s.setRunExt(r, "reaction", "r_onit")
-	r.MsgIDs = []string{channel.ClientMsgID(channel.Feishu, "om_m1")}
+	driveChannels(s, time.Now)
+	r = bareCotRun(s, func(r *channel.Run) { r.MsgIDs = []string{channel.ClientMsgID(channel.Feishu, "om_m1")} })
+	s.channels().SetExt(r, "reaction", "r_onit")
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "")
 	return
+}
+
+// seeOwnMessage has r's messages show in its conversation.
+func seeOwnMessage(s *Service, r *channel.Run) {
+	s.channels().Arrived("", r.MachineID, r.SessionID, []proto.Item{{ID: "m", Seq: 3, Role: "user", Kind: proto.KindText, ClientMsgID: r.MsgIDs[0]}})
 }
 
 // The owner recalls the one message a turn is answering (#5248): the turn is interrupted as /stop does, the progress
 // card ends as recalled with no answer, and the OnIt reaction goes without a DONE.
 func TestFeishuRecallStopsTheTurnAnsweringIt(t *testing.T) {
 	needsLarkLayer(t)
-	s, f, r, prog, posts, reacts, unreacts := recallHub(t)
-	prog.from = 3 // its message is in the conversation
+	s, f, r, posts, reacts, unreacts := recallHub(t)
+	seeOwnMessage(s, r)
 	s.FeishuRecalled(FeishuRecalled{MessageID: "om_m1"})
-	waitFor(t, "the run ended", func() bool { return len(s.channelRuns(channel.Feishu)) == 0 })
+	waitFor(t, "the run ended", func() bool { return len(s.channels().Runs(channel.Feishu)) == 0 })
 	waitFor(t, "the turn interrupted", func() bool { return slices.Equal(f.interrupted(), []string{"server/c1"}) })
 	card := lastCard(t, r, *posts)
 	if !strings.Contains(card, "撤回了，这一轮停了") || strings.Contains(card, "完成 ·") || strings.Contains(card, "处理中") {
@@ -103,11 +108,11 @@ func TestFeishuRecallStopsTheTurnAnsweringIt(t *testing.T) {
 // An answer read just before the recall, finished after it, does not go out either.
 func TestFeishuRecalledRunSendsNoAnswer(t *testing.T) {
 	needsLarkLayer(t)
-	s, _, r, _, posts, _, _ := recallHub(t)
-	s.chans.mu.Lock()
-	r.Recalled = true
-	s.chans.mu.Unlock()
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	s, _, r, posts, _, _ := recallHub(t)
+	if _, ok := s.channels().Recall(channel.Feishu, "om_m1", r.MsgIDs[0]); !ok {
+		t.Fatal("the message was not taken out of its run")
+	}
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	if card := lastCard(t, r, *posts); strings.Contains(card, "结论在这里") || !strings.Contains(card, "撤回了") {
 		t.Fatalf("card %s", card)
 	}
@@ -117,11 +122,11 @@ func TestFeishuRecalledRunSendsNoAnswer(t *testing.T) {
 // is interrupted (that would stop the other turn).
 func TestFeishuRecallOfAQueuedMessageInterruptsNothing(t *testing.T) {
 	needsLarkLayer(t)
-	s, f, r, _, posts, _, unreacts := recallHub(t)
+	s, f, r, posts, _, unreacts := recallHub(t)
 	f.setItems(proto.Item{Seq: 1, Role: "user", Kind: proto.KindText, Text: "上一条", ClientMsgID: "feishu-om_before"})
 	s.recallChannelRun(channel.Feishu, "om_m1", channel.ClientMsgID(channel.Feishu, "om_m1"))
-	if len(s.channelRuns(channel.Feishu)) != 0 || len(f.interrupted()) != 0 || len(*unreacts) != 1 {
-		t.Fatalf("runs %v, interrupted %v, unreacted %v", s.channelRuns(channel.Feishu), f.interrupted(), *unreacts)
+	if len(s.channels().Runs(channel.Feishu)) != 0 || len(f.interrupted()) != 0 || len(*unreacts) != 1 {
+		t.Fatalf("runs %v, interrupted %v, unreacted %v", s.channels().Runs(channel.Feishu), f.interrupted(), *unreacts)
 	}
 	if card := lastCard(t, r, *posts); !strings.Contains(card, "撤回了，这一轮停了") {
 		t.Fatalf("card %s", card)
@@ -132,15 +137,14 @@ func TestFeishuRecallOfAQueuedMessageInterruptsNothing(t *testing.T) {
 // then marks just the other one done.
 func TestFeishuRecallOfAFoldedMessageKeepsTheTurn(t *testing.T) {
 	needsLarkLayer(t)
-	s, f, r, prog, posts, reacts, unreacts := recallHub(t)
-	prog.from = 3
-	s.chans.mu.Lock()
+	s, f, r, posts, reacts, unreacts := recallHub(t)
 	r.Folded = []channel.Folded{{ReplyTo: "om_m0", Ext: map[string]string{"reaction": "r_m0", "card": "om_card0"}}}
 	r.MsgIDs = []string{channel.ClientMsgID(channel.Feishu, "om_m0"), channel.ClientMsgID(channel.Feishu, "om_m1")}
-	s.chans.mu.Unlock()
+	keepRuns(s, time.Now, r)
+	seeOwnMessage(s, r)
 	n := len(*posts)
 	s.recallChannelRun(channel.Feishu, "om_m0", channel.ClientMsgID(channel.Feishu, "om_m0"))
-	runs := s.channelRuns(channel.Feishu)
+	runs := s.channels().Runs(channel.Feishu)
 	if len(runs) != 1 || len(runs[0].Folded) != 0 || !slices.Equal(runs[0].MsgIDs, []string{"feishu-om_m1"}) || runs[0].Recalled {
 		t.Fatalf("runs %+v", runs)
 	}
@@ -150,7 +154,7 @@ func TestFeishuRecallOfAFoldedMessageKeepsTheTurn(t *testing.T) {
 	if len(*posts) != n+1 || (*posts)[n]["message_id"] != "om_card0" || !strings.Contains((*posts)[n]["card"].(string), "撤回了") {
 		t.Fatalf("the recalled one's card: %v", (*posts)[n:])
 	}
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	if card := lastCard(t, r, *posts); !strings.Contains(card, "结论在这里") {
 		t.Fatalf("card %s", card)
 	}
@@ -162,9 +166,9 @@ func TestFeishuRecallOfAFoldedMessageKeepsTheTurn(t *testing.T) {
 // Recalled after its answer went out: nothing changes.
 func TestFeishuRecallAfterTheAnswerChangesNothing(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
-	s, f, r, prog, posts, reacts, unreacts := recallHub(t)
-	prog.from = 3
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	s, f, r, posts, reacts, unreacts := recallHub(t)
+	seeOwnMessage(s, r)
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	n, nr, nu := len(*posts), len(*reacts), len(*unreacts)
 	s.recallChannelRun(channel.Feishu, "om_m1", channel.ClientMsgID(channel.Feishu, "om_m1"))
 	if len(*posts) != n || len(*reacts) != nr || len(*unreacts) != nu || len(f.interrupted()) != 0 {

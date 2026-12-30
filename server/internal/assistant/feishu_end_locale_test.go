@@ -24,15 +24,13 @@ func TestFeishuUnrelatedEndUpdatesLocalizedProgress(t *testing.T) {
 			f.setSessions("server", proto.Session{Status: proto.StatusWorking, State: proto.StateWorking,
 				MachineID: "server", SessionID: "c1",
 				Background: []proto.BackgroundTask{{ID: "background-work", Kind: "shell"}}})
-			s.chans.mu.Lock()
-			r.Ext["card"] = "om_existing_progress"
-			s.chans.mu.Unlock()
+			s.channels().SetExt(r, "card", "om_existing_progress")
 			s.SessionItems(context.Background(), SessionItems{MachineID: "server", SessionID: "c1", Items: []proto.Item{
 				{Seq: 5, Role: "user", Kind: proto.KindText, Text: "unrelated private question"},
 				{Seq: 6, Role: "assistant", Kind: proto.KindText, Text: "unrelated private answer"},
 			}})
 			s.channelProgressTick(r.ID)
-			if run, _ := s.channelRunByID(r.ID); run != nil {
+			if runWaits(s, r.ID) {
 				t.Fatal("the unrelated turn did not end the held run")
 			}
 			if len(*posts) != 1 {

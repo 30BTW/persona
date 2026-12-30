@@ -48,9 +48,7 @@ func TestSupervisorWithdrawsItsNeedsUserQuietly(t *testing.T) {
 	if n := len(cardsWith(posts(), "结论：")); n != conclusionsBefore {
 		t.Fatalf("the withdrawal posted %d more conclusion cards", n-conclusionsBefore)
 	}
-	s.reports.mu.Lock()
-	_, reported := s.reports.pending[todo.ID]
-	s.reports.mu.Unlock()
+	_, reported := waitingReport(t, s, todo.ID)
 	failSupervisionIf(t, reported, "a closed report is still due for the withdrawn task")
 	failSupervisionIf(t, !toldResolved(f, card), "the hub was not told the to-do is over (EventFleetResolved %s)", card)
 	// The decision card ends neutral: superseded with the supervisor's reason, never an option taken.

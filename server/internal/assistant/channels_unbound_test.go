@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -24,28 +25,32 @@ func TestChannelUnboundClearsWaitingBeforeRebind(t *testing.T) {
 		t.Run(ix.ID, func(t *testing.T) {
 			ctx := context.Background()
 			s, f, _, resolves := newTextAskService(t, ix)
-			t.Cleanup(func() { _ = s.forgetChannelTurns("examplechat") })
-			s.chans.mu.Lock()
-			s.chans.st.Runs = []*channel.Run{{ID: "old-turn", Channel: "examplechat"}, {ID: "other-turn", Channel: "otherchat"}}
-			s.chans.st.Asks = append(s.chans.st.Asks, channel.NewAsk("otherchat", ix, time.Now()))
-			s.chans.st.Seen["examplechat"] = []string{"old-message"}
-			s.chans.mem.NoteEnded(channel.NewAsk("examplechat", ix, time.Now()), s.chans.clock())
-			s.saveChannelStateLocked()
-			s.chans.mu.Unlock()
+			t.Cleanup(func() { _ = s.channels().Unbound("examplechat") })
+			over := ix
+			over.ID = "ended before"
+			if err := s.store().PutSetting(ctx, channelbook.StateKey, map[string]any{
+				"runs": []*channel.Run{{ID: "old-turn", Channel: "examplechat"}, {ID: "other-turn", Channel: "otherchat"}},
+				"asks": []*channel.Ask{channel.NewAsk("examplechat", ix, time.Now()), channel.NewAsk("examplechat", over, time.Now()), channel.NewAsk("otherchat", ix, time.Now())},
+				"seen": map[string][]string{"examplechat": {"old-message"}},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			s.channelBook.Store(nil)
+			s.channelInteractionEnded(over, "ended", false)
 			b := &BusHub{svc: s, helloed: make(chan struct{})}
 			close(b.helloed)
 			if _, err := b.request(ctx, assistantwire.MethodChannelUnbound, json.RawMessage(`{"channel":"examplechat"}`)); err != nil {
 				t.Fatal(err)
 			}
-			if w := s.channelWaiting("examplechat"); w.Answers != 0 || w.Asks != 0 {
+			if w := s.channels().Waiting("examplechat"); w.Answers != 0 || w.Asks != 0 {
 				t.Fatalf("signed-out channel still waits: %+v", w)
 			}
-			if w := s.channelWaiting("otherchat"); w.Answers != 1 || w.Asks != 1 {
+			if w := s.channels().Waiting("otherchat"); w.Answers != 1 || w.Asks != 1 {
 				t.Fatalf("another channel was changed: %+v", w)
 			}
 			// Reload from storage: clearing must survive an assistant restart, and message deduplication stays intact.
 			reloaded := newServiceOn(t, f, s.store())
-			if w := reloaded.channelWaiting("examplechat"); w.Answers != 0 || w.Asks != 0 {
+			if w := reloaded.channels().Waiting("examplechat"); w.Answers != 0 || w.Asks != 0 {
 				t.Fatalf("old binding restored after restart: %+v", w)
 			}
 			if first, err := reloaded.claimChannelMessage("examplechat", "old-message"); err != nil || first {
@@ -71,13 +76,13 @@ func TestChannelUnboundWhileQuestionIsBeingSent(t *testing.T) {
 		return map[string]any{}, s.ChannelUnbound(ctx, ChannelUnbound{Channel: "examplechat"})
 	})
 	s.askInChannel(ctx, "examplechat", proto.Interaction{ID: "old-permission", Kind: proto.IxPermission})
-	if w := s.channelWaiting("examplechat"); w.Asks != 0 {
+	if w := s.channels().Waiting("examplechat"); w.Asks != 0 {
 		t.Fatalf("an in-flight question restored the old binding: %+v", w)
 	}
 	// A genuinely new question after rebinding is still recorded normally.
 	f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	s.askInChannel(ctx, "examplechat", proto.Interaction{ID: "new-permission", Kind: proto.IxPermission})
-	if w := s.channelWaiting("examplechat"); w.Asks != 1 {
+	if w := s.channels().Waiting("examplechat"); w.Asks != 1 {
 		t.Fatalf("new binding cannot receive questions: %+v", w)
 	}
 }
@@ -98,18 +103,18 @@ func TestChannelUnboundReportsStorageFailures(t *testing.T) {
 	t.Run("write", func(t *testing.T) {
 		st := &memStore{}
 		s := newServiceOn(t, newFakeHub().withMachine(), st)
-		s.chans.mu.Lock()
-		s.chans.stLoaded = true
-		s.chans.st.Runs = []*channel.Run{{ID: "old-run", Channel: "examplechat", MachineID: "server", SessionID: "s1"}}
-		s.chans.st.Asks = []*channel.Ask{channel.NewAsk("examplechat", proto.Interaction{ID: "old-ask", Kind: proto.IxPermission}, time.Now())}
-		s.chans.mu.Unlock()
+		if err := st.PutSetting(ctx, channelbook.StateKey, map[string]any{
+			"runs": []*channel.Run{{ID: "old-run", Channel: "examplechat", MachineID: "server", SessionID: "s1"}},
+			"asks": []*channel.Ask{channel.NewAsk("examplechat", proto.Interaction{ID: "old-ask", Kind: proto.IxPermission}, time.Now())},
+		}); err != nil {
+			t.Fatal(err)
+		}
 		st.FailPuts(db.ErrWriterLeaseLost)
 		if err := s.ChannelUnbound(ctx, ChannelUnbound{Channel: "examplechat"}); !errors.Is(err, db.ErrWriterLeaseLost) {
 			t.Fatalf("failed state write reported cleared: %v", err)
 		}
-		s.chans.mu.Lock()
-		runs, asks := len(s.chans.st.Runs), len(s.chans.st.Asks)
-		s.chans.mu.Unlock()
+		w := s.channels().Waiting("examplechat")
+		runs, asks := w.Answers, w.Asks
 		if runs != 1 || asks != 1 {
 			t.Fatalf("failed unbind rolled memory to runs=%d asks=%d, want 1 and 1", runs, asks)
 		}

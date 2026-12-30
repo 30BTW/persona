@@ -18,12 +18,12 @@ func TestFeishuPushMarksNotifiedOnlyAfterFirstCard(t *testing.T) {
 		s, entered, release := feishuPushHub(t, nil)
 		s.channelsPushed("server", "s1", "Reminder", "Details")
 		<-entered
-		if s.pushedLately(channel.Feishu, "server", "s1") {
+		if s.channels().PushedLately(channel.Feishu, "server", "s1") {
 			t.Fatal("marked pushed before the first card landed")
 		}
 		close(release)
 		synctest.Wait()
-		if !s.pushedLately(channel.Feishu, "server", "s1") {
+		if !s.channels().PushedLately(channel.Feishu, "server", "s1") {
 			t.Fatal("not marked pushed after the first card landed")
 		}
 	})
@@ -37,12 +37,12 @@ func TestFeishuPushFailureLeavesNotifiedUnmarked(t *testing.T) {
 		s, entered, release := feishuPushHub(t, errors.New("feishu down"))
 		s.channelsPushed("server", "s2", "Reminder", "Details")
 		<-entered // the first post is in flight and failing
-		if s.pushedLately(channel.Feishu, "server", "s2") {
+		if s.channels().PushedLately(channel.Feishu, "server", "s2") {
 			t.Fatal("marked pushed although the first card has not landed")
 		}
 		close(release)
 		synctest.Wait()
-		if s.pushedLately(channel.Feishu, "server", "s2") {
+		if s.channels().PushedLately(channel.Feishu, "server", "s2") {
 			t.Fatal("marked pushed although the first card failed")
 		}
 	})

@@ -9,10 +9,12 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 )
 
 // Use the wire contract rather than the new Go field so removing production changes still compiles.
-func reviewWakeStatus(t *testing.T, source string, submitted, checked time.Time) TodoPRStatus {
+func reviewWakeStatus(t *testing.T, source string, submitted, checked time.Time) stages.TodoPRStatus {
 	t.Helper()
 	fields := map[string]any{
 		"url": source, "state": "open", "head_oid": "head-current", "review": "changes_requested",
@@ -25,7 +27,7 @@ func reviewWakeStatus(t *testing.T, source string, submitted, checked time.Time)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var status TodoPRStatus
+	var status stages.TodoPRStatus
 	if err := json.Unmarshal(raw, &status); err != nil {
 		t.Fatal(err)
 	}
@@ -164,11 +166,11 @@ func TestPRReviewWakeRejectsUnboundAndOldEvidence(t *testing.T) {
 
 type reviewWakeResponseForge struct {
 	fakeForge
-	status         TodoPRStatus
+	status         stages.TodoPRStatus
 	beforeResponse func()
 }
 
-func (f *reviewWakeResponseForge) PRStatus(context.Context, string, int) (TodoPRStatus, error) {
+func (f *reviewWakeResponseForge) PRStatus(context.Context, string, int) (stages.TodoPRStatus, error) {
 	if before := f.beforeResponse; before != nil {
 		f.beforeResponse = nil // once: the park it runs reads the PR status too (#30017's admission check)
 		before()

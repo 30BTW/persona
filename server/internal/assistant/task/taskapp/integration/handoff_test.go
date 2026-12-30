@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/inboxfollow"
 	"github.com/nwverse/persona/server/internal/assistant/task/links"
@@ -371,7 +372,7 @@ func TestHandoffFullPathsRealPG(t *testing.T) {
 		proto.Session{SessionID: "chat-markdone", Assistant: true, Title: "Queued Chat", Status: proto.StatusIdle},
 		proto.Session{SessionID: "chat-multi", Assistant: true, Title: "Multi Chat", Status: proto.StatusIdle},
 		proto.Session{SessionID: "chat-empty", Assistant: true, Title: "Empty Chat", Status: proto.StatusIdle},
-		proto.Session{SessionID: "sess-confirm", Assistant: true, Origin: assistant.OriginInbox, Status: proto.StatusWorking},
+		proto.Session{SessionID: "sess-confirm", Assistant: true, Origin: conversationhistory.OriginInbox, Status: proto.StatusWorking},
 	)
 
 	svc := newService(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})

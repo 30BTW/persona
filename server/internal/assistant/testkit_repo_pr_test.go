@@ -23,6 +23,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -384,12 +385,12 @@ func (s *feedbackTestFaultStore) UpdateSetting(ctx context.Context, key string, 
 
 type statusForge struct {
 	fakeForge
-	status      TodoPRStatus
+	status      stages.TodoPRStatus
 	statusErr   error
 	statusCalls int
 }
 
-func (f *statusForge) PRStatus(context.Context, string, int) (TodoPRStatus, error) {
+func (f *statusForge) PRStatus(context.Context, string, int) (stages.TodoPRStatus, error) {
 	f.statusCalls++
 	return f.status, f.statusErr
 }
@@ -419,10 +420,7 @@ func newPRConflictTask(t *testing.T, st Store) (*Service, *fakeHub, Todo) {
 	s, f := newQuietServiceOn(t, st)
 	s.superviseTimes = superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour}
 	ctx := context.Background()
-	task, err := s.createTodo(ctx, "Resolve merge conflicts", "Keep the current task PR mergeable.", "conv1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	task := mustCreateTodo(t, ctx, s, "Resolve merge conflicts", "Keep the current task PR mergeable.")
 	s.superviseTodo(ctx, task.ID, "conv1", []string{"The task PR is merged."}, 0)
 	s.setTaskStage(ctx, task.ID, "review", "https://github.com/example/app/pull/12")
 	return s, f, todoNow(s, task.ID)
@@ -465,11 +463,11 @@ func sendPendingPRConflicts(t testing.TB, s *Service) {
 // prsForge answers each PR from its own facts, by number.
 type prsForge struct {
 	fakeForge
-	byNumber map[int]TodoPRStatus
+	byNumber map[int]stages.TodoPRStatus
 	calls    map[int]int
 }
 
-func (f *prsForge) PRStatus(_ context.Context, _ string, n int) (TodoPRStatus, error) {
+func (f *prsForge) PRStatus(_ context.Context, _ string, n int) (stages.TodoPRStatus, error) {
 	if f.calls == nil {
 		f.calls = map[int]int{}
 	}

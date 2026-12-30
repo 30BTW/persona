@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -649,7 +650,7 @@ func checkInTurnHook(t *testing.T, cwd string) {
 		if _, err := s.pullInTurn(ctx, "server", req); err == nil {
 			t.Fatal("custom directory without manager origin was trusted")
 		}
-		s.originSet(ctx, "server", row.SessionID, OriginUser, "", "")
+		s.originSet(ctx, "server", row.SessionID, conversationhistory.OriginUser, "", "")
 	}
 	raw, _ := json.Marshal(req)
 	out, handled, err := s.NodeRequest(ctx, "server", assistantwire.NodeInTurn, raw)

@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
@@ -174,11 +175,11 @@ func TestLarkSupervisionCardTitles(t *testing.T) {
 	e := newRouteEnv(t, nil, true)
 	namedDirection(t, e)
 	ctx := context.Background()
-	it := &reportItem{todo: e.todo.ID, state: reportFailed}
-	reports, _ := e.s.reportCards(ctx, []*reportItem{it})
-	stuck, _ := e.s.goalCard(ctx, []*reportItem{it})
+	failed := []reports.Report{reports.New(e.todo.ID, reports.Failed, "", nil)}
+	reported, _ := e.s.reportCards(ctx, failed)
+	stuck, _ := e.s.goalCard(ctx, failed)
 	cards := map[string]*botcard.Card{
-		"progress": reports[0], "stuck": stuck,
+		"progress": reported[0], "stuck": stuck,
 		"conclusion": e.s.conclusionCard(ctx, e.todo, acceptance.Ask{Conclusion: true, Outcome: acceptance.OutcomeDone}),
 		"verify":     e.s.acceptCard(ctx, e.todo, acceptance.Ask{}, false),
 		"waiting":    e.s.interactionCard(ctx, askQuestion("q1", "worker-1")),

@@ -131,7 +131,7 @@ func (s *Service) threadAgentAsks(ix proto.Interaction) {
 	}
 	private, topic := s.interactionRuns(ix)
 	if topic != nil {
-		if ext := s.runExts(topic, "chat", "thread"); ext["chat"] == th.ChatID && ext["thread"] == th.ThreadID {
+		if ext := s.channels().Exts(topic, "chat", "thread"); ext["chat"] == th.ChatID && ext["thread"] == th.ThreadID {
 			return
 		}
 	}

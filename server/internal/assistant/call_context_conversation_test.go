@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/extwire"
@@ -95,10 +96,10 @@ func TestExtensionDiscoverSessionBoundary(t *testing.T) {
 	reader := &extToolsBoundaryExt{guestExt: base}
 	service.SetExtensions(reader)
 	ctx := t.Context()
-	for session, origin := range map[string]string{"personal": OriginUser, "guest": OriginUser, "background": OriginUser, "group": OriginLarkAgent, "task": OriginTask} {
+	for session, origin := range map[string]string{"personal": conversationhistory.OriginUser, "guest": conversationhistory.OriginUser, "background": conversationhistory.OriginUser, "group": conversationhistory.OriginLarkAgent, "task": conversationhistory.OriginTask} {
 		service.originSet(ctx, "server", session, origin, "", "")
 	}
-	service.originSet(ctx, "server", "external", OriginExtension, "", "sample")
+	service.originSet(ctx, "server", "external", conversationhistory.OriginExtension, "", "sample")
 	if err := service.guestSet(ctx, "server", "guest", []string{"extension_discover"}); err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +128,11 @@ func TestExtensionDiscoverSessionBoundary(t *testing.T) {
 	if toolListed(service.sessionMCPTools(ctx, "server", "main", false, false), name) ||
 		!service.mcpCall(ctx, "server", "main", name, nil, false).IsError ||
 		!service.mcpCall(tainted, "server", "main", name, nil, true).IsError ||
-		!service.mcpCallWithOrigin(ctx, "server", "main", name, nil, true, OriginExtension).IsError || reader.searches != before {
+		!service.mcpCallWithOrigin(ctx, "server", "main", name, nil, true, conversationhistory.OriginExtension).IsError || reader.searches != before {
 		t.Fatal("discovery escaped the owner session boundary")
 	}
 	service.noteExternalWatchWake("server", "personal", "w_1", time.Now(), time.Now())
-	if booked(tainted, "main", "") || booked(ctx, "main", OriginExtension) || booked(ctx, "main", OriginChannel) || booked(ctx, "background", "") || booked(ctx, "personal", "") {
+	if booked(tainted, "main", "") || booked(ctx, "main", conversationhistory.OriginExtension) || booked(ctx, "main", conversationhistory.OriginChannel) || booked(ctx, "background", "") || booked(ctx, "personal", "") {
 		t.Fatal("a meeting tool acted outside the owner's own turn")
 	}
 	service.schedule().NoteRound("server", "main", "fu_1", "", time.Now())
@@ -391,7 +392,7 @@ func TestOwnerRegistrationChangesAssistantCatalog(t *testing.T) {
 	if _, ok := extensionTool(); ok {
 		t.Fatal("unregistered conversation received owner discovery")
 	}
-	s.originSet(ctx, "mac", "personal", OriginUser, "", "")
+	s.originSet(ctx, "mac", "personal", conversationhistory.OriginUser, "", "")
 	finish()
 	after := probe()
 	tool, ok := extensionTool()

@@ -258,7 +258,7 @@ func targetsForTodos(ctx context.Context, s *Service, todos []Todo, asks []*acce
 	for i, t := range todos {
 		ids[i] = t.ID
 	}
-	reposByTodo, stages := s.loadOpenTodoRepositories(ctx, ids), s.todoStages(ctx)
+	reposByTodo, stages := s.loadOpenTodoRepositories(ctx, ids), s.stages().All(ctx)
 	out := make([][]string, len(todos))
 	for i, t := range todos {
 		var repoPath, fallbackMachine, fallbackDir, askLink string

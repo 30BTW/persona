@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -23,7 +24,7 @@ func TestTodoRepositoriesFirstLegacyReadReturnsCommittedLinks(t *testing.T) {
 			if err := database.CreateTodo(t.Context(), db.TodoRow{ID: id, Title: "Historic work", CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
 				t.Fatal(err)
 			}
-			if err := database.PutSetting(t.Context(), reportStagesKey, map[string]todoStage{id: {Stage: "review", PR: urls[1], PRs: []string{urls[0], urls[2]}}}); err != nil {
+			if err := database.PutSetting(t.Context(), stages.Key, map[string]stages.TodoStage{id: {Stage: "review", PR: urls[1], PRs: []string{urls[0], urls[2]}}}); err != nil {
 				t.Fatal(err)
 			}
 			before, err := repositorystore.New(database).TodoRepositories(t.Context(), id)

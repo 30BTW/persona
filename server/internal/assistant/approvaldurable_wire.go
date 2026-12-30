@@ -886,7 +886,7 @@ func (h *clarifySendHandle) Send(ctx context.Context) error {
 
 func (h *clarifySendHandle) StartRun() {
 	if h.run != nil {
-		h.s.startChannelRun(h.run)
+		h.s.channels().Start(h.run, nil)
 	}
 }
 

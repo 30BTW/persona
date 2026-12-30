@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools/pooltest"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
@@ -154,7 +155,7 @@ func TestWatchWakeFromNonOwnerIsNotOwnerPostgres(t *testing.T) {
 
 	// A Lark /agent conversation is outward and therefore not the owner's.
 	if _, err := s.Start(ctx, assistant.StartParams{Text: "hello", MachineID: "server", NewSessionID: "outward",
-		Origin: assistant.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"}); err != nil {
+		Origin: conversationhistory.OriginLarkAgent, OriginRef: "lark", OpenedBy: "lark"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := refresh("outward"); err == nil || !strings.Contains(err.Error(), kb.ErrNotOwner.Error()) {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -159,18 +160,18 @@ func TestTodoAfterReadyPRMergeExactDelivery(t *testing.T) {
 		now := time.Now().UTC()
 
 		// Merely opening a PR must NOT satisfy a merge dependency.
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: prURL, State: "open", CheckedAt: now}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: prURL, State: "open", CheckedAt: now}); err != nil {
 			t.Fatalf("apply open PR: %v", err)
 		}
 		// Closing without merging must NOT satisfy either.
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: prURL, State: "closed", CheckedAt: now.Add(time.Second)}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: prURL, State: "closed", CheckedAt: now.Add(time.Second)}); err != nil {
 			t.Fatalf("apply closed PR: %v", err)
 		}
 		requireNoTodoReadyQueued(t, s, "non-merged PR emitted premature wake")
 		failSupervisionIf(t, len(sendsToConversation(f, "conv1")) != 0, "non-merged PR emitted premature wake: %v", sendsToConversation(f, "conv1"))
 
 		// Merging the delivery PR emits todo_ready with the merged PR URL.
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: prURL, State: "merged", CheckedAt: now.Add(2 * time.Second)}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: prURL, State: "merged", CheckedAt: now.Add(2 * time.Second)}); err != nil {
 			t.Fatalf("apply merged PR: %v", err)
 		}
 		waitFor(t, "PR merge todo_ready wake", func() bool { return len(sendsToConversation(f, "conv1")) == 1 })
@@ -206,17 +207,17 @@ func TestTodoAfterReadyPRMergeExactDelivery(t *testing.T) {
 		now := time.Now().UTC()
 
 		// Merge pr1 while pr2 is still open -> no wake.
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: pr1, State: "merged", CheckedAt: now}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: pr1, State: "merged", CheckedAt: now}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: pr2, State: "open", CheckedAt: now}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: pr2, State: "open", CheckedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 		requireNoTodoReadyQueued(t, s, "partial PR merge emitted premature wake")
 		failSupervisionIf(t, len(sendsToConversation(f, "conv1")) != 0, "partial PR merge emitted premature wake: %v", sendsToConversation(f, "conv1"))
 
 		// Merge pr2 -> now all bound delivery PRs are merged.
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: pr2, State: "merged", CheckedAt: now.Add(time.Second)}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: pr2, State: "merged", CheckedAt: now.Add(time.Second)}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "all-PRs-merged wake", func() bool { return len(sendsToConversation(f, "conv1")) == 1 })
@@ -258,7 +259,7 @@ func TestTodoAfterReadyPRMergeExactDelivery(t *testing.T) {
 			}},
 		}
 		now := time.Now().UTC()
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: prDelivery1, State: "merged", CheckedAt: now}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: prDelivery1, State: "merged", CheckedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 		requireNoTodoReadyQueued(t, s, "unmerged delivery repo PR failed to block wake")
@@ -470,7 +471,7 @@ func TestTodoAfterReadyFailedStartAndRequireAcceptedGateAndUpdatedAfterSet(t *te
 
 		prURL := "https://github.com/example/app/pull/501"
 		s.setTaskStage(ctx, pre.ID, "review", prURL)
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: prURL, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: prURL, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
 		requireNoTodoReadyQueued(t, s, "PR merge bypassed RequireAcceptedAfter")
@@ -602,7 +603,7 @@ func TestTodoAfterReadyRepoStoreUnavailableFailsClosedAndRetriesAfterRecovery(t 
 		s.setTaskStage(ctx, pre.ID, "review", pr1)
 
 		// Even though pr1 is merged on stage, store_unavailable must fail closed because repo bindings may hold unmerged pr2.
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: pr1, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: pr1, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
 		requireNoTodoReadyQueued(t, s, "store_unavailable fell back to stage PR and emitted premature wake")
@@ -658,7 +659,7 @@ func TestTodoAfterReadyRepoStoreUnavailableFailsClosedAndRetriesAfterRecovery(t 
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := repoStore.PutSetting(ctx, reportStagesKey, map[string]todoStage{task.ID: {Phase: assistantwire.TaskPhaseWorking}}); err != nil {
+		if err := repoStore.PutSetting(ctx, stages.Key, map[string]stages.TodoStage{task.ID: {Phase: assistantwire.TaskPhaseWorking}}); err != nil {
 			t.Fatal(err)
 		}
 
@@ -699,7 +700,7 @@ func TestTodoAfterReadyRepoStoreUnavailableFailsClosedAndRetriesAfterRecovery(t 
 
 		// Pause auto-timer so we can inject a transient store outage right at sendDigest delivery time.
 		s.superviseTimes.gather = 5 * time.Second
-		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), TodoPRStatus{URL: pr1, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
+		if err := s.applyPRStatus(ctx, todoNow(s, pre.ID), stages.TodoPRStatus{URL: pr1, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
 			t.Fatal(err)
 		}
 		// Make the pending signal immediately due, then inject transient store outage before sendDigest.

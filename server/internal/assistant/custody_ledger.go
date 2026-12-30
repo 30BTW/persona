@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
 	"github.com/nwverse/persona/server/internal/assistant/custody/custodyadapt"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
@@ -247,9 +248,9 @@ func (s *Service) supervisors(ctx context.Context) supervisionstore.Directory {
 	return s.directions().ShareSeats(supervisionstore.Open(s.store(), cfg.Main, cfg.BackgroundSupervisor, func(ctx context.Context, id string) bool {
 		origin, guest := s.conversationAgyRestriction(ctx, id)
 		_, _, external, err := s.externalAgentOriginOf(ctx, "", id)
-		source, _, _, _, _, sourceErr := s.conversationOriginOf(ctx, "", id)
-		return guest || origin == OriginInbox || external || err != nil || sourceErr != nil ||
-			supervisionstore.RestrictedOrigin(source) || s.ActiveTodoOf(cfg.MachineID, id) != "" || isRouterSessionRestricted(ctx, s, id)
+		source, sourceErr := s.origins().On(ctx, "", id)
+		return guest || origin == conversationhistory.OriginInbox || external || err != nil || sourceErr != nil ||
+			supervisionstore.RestrictedOrigin(source.Kind()) || s.ActiveTodoOf(cfg.MachineID, id) != "" || isRouterSessionRestricted(ctx, s, id)
 	}), cfg.Leaders, func(ctx context.Context, add func(string, string, string)) {
 		for _, e := range s.tracks(ctx) {
 			if !e.Archived {

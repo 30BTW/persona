@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -95,7 +96,7 @@ func TestDraftPRSignalsSupervisedTasks(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			s.deploy.forge = &statusForge{status: TodoPRStatus{State: tc.state, Draft: tc.draft, Own: tc.own, HeadOID: tc.head}}
+			s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: tc.state, Draft: tc.draft, Own: tc.own, HeadOID: tc.head}}
 			s.sweepPRStatuses(t.Context(), time.Now())
 			g, ok := pendingDraftPR(s, task.ID, task.PRURL)
 			if ok != tc.want {
@@ -131,7 +132,7 @@ func TestDraftPRQueuedSignalRechecksCurrentFacts(t *testing.T) {
 	for _, changed := range []string{"ready", "other author", "closed", "merged", "new head", "new task PR", "new stage PR", "unlinked", "completed", "no status", "stale", "future"} {
 		t.Run(changed, func(t *testing.T) {
 			s, hub, task := newPRConflictTask(t, nil)
-			status := TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true, HeadOID: "head-a", CheckedAt: time.Now()}
+			status := stages.TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true, HeadOID: "head-a", CheckedAt: time.Now()}
 			if err := s.applyPRStatus(t.Context(), task, status); err != nil {
 				t.Fatal(err)
 			}
@@ -147,15 +148,13 @@ func TestDraftPRQueuedSignalRechecksCurrentFacts(t *testing.T) {
 				s.todos.todos[task.ID].OtherPRs = nil
 				s.todos.mu.Unlock()
 			case "new stage PR":
-				s.reports.mu.Lock()
-				stage := s.reports.stages[task.ID]
+				stage := s.taskStage(t.Context(), task.ID)
 				stage.PR, stage.PRs = "https://github.com/example/app/pull/13", nil
-				s.reports.stages[task.ID] = stage
-				s.reports.mu.Unlock()
+				setStage(s, task.ID, stage)
 			case "unlinked":
 				s.todos.mu.Lock()
 				row := s.todos.todos[task.ID]
-				row.PRURL, row.PRs, row.OtherPRs = "https://github.com/example/app/pull/13", nil, []TodoPRStatus{status}
+				row.PRURL, row.PRs, row.OtherPRs = "https://github.com/example/app/pull/13", nil, []stages.TodoPRStatus{status}
 				s.todos.mu.Unlock()
 			default:
 				s.todos.mu.Lock()
@@ -209,7 +208,7 @@ func TestDraftPRBusySupervisorRevalidatesBeforeDelivery(t *testing.T) {
 				sendPendingPRConflicts(t, s)
 				want = 1
 			}
-			status := TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true, HeadOID: "head-a", CheckedAt: time.Now()}
+			status := stages.TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true, HeadOID: "head-a", CheckedAt: time.Now()}
 			if err := s.applyPRStatus(ctx, task, status); err != nil {
 				t.Fatal(err)
 			}
@@ -254,7 +253,7 @@ func TestDraftPRRetriesAndDeduplicatesEachHead(t *testing.T) {
 	supervisor.Status = "working"
 	hub.setSessions("server", supervisor)
 	for i, head := range []string{"head-a", "head-a", "head-b", "head-a"} {
-		status := TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true, HeadOID: head, CheckedAt: time.Now()}
+		status := stages.TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true, HeadOID: head, CheckedAt: time.Now()}
 		if err := s.applyPRStatus(t.Context(), task, status); err != nil {
 			t.Fatal(err)
 		}
@@ -284,7 +283,7 @@ func TestDraftPRRetriesAndDeduplicatesEachHead(t *testing.T) {
 func TestDraftPRSignalsEachFollowedOwnDraft(t *testing.T) {
 	s, hub, task := newPRConflictTask(t, nil)
 	s.setTaskStage(t.Context(), task.ID, "review", "https://github.com/example/app/pull/13")
-	s.deploy.forge = &statusForge{status: TodoPRStatus{State: "open", Draft: true, Own: true, HeadOID: "head-a"}}
+	s.deploy.forge = &statusForge{status: stages.TodoPRStatus{State: "open", Draft: true, Own: true, HeadOID: "head-a"}}
 	s.sweepPRStatuses(t.Context(), time.Now())
 	for _, url := range []string{task.PRURL, "https://github.com/example/app/pull/13"} {
 		if _, ok := pendingDraftPR(s, task.ID, url); !ok {
@@ -301,7 +300,7 @@ func TestDraftPRFailedPersistenceDoesNotSignal(t *testing.T) {
 	store := &memStore{}
 	s, _, task := newPRConflictTask(t, store)
 	store.FailPuts(errors.New("synthetic stage write failure"))
-	err := s.applyPRStatus(t.Context(), task, TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true,
+	err := s.applyPRStatus(t.Context(), task, stages.TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true,
 		HeadOID: "head-a", CheckedAt: time.Now()})
 	if err == nil {
 		t.Fatal("stage persistence unexpectedly succeeded")
@@ -331,7 +330,7 @@ func TestDraftPRPromptGolden(t *testing.T) {
 			hub.mu.Lock()
 			hub.hello.Locale = tc.locale
 			hub.mu.Unlock()
-			status := TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true, HeadOID: "head-a", CheckedAt: time.Now()}
+			status := stages.TodoPRStatus{URL: task.PRURL, State: "open", Draft: true, Own: true, HeadOID: "head-a", CheckedAt: time.Now()}
 			if err := s.applyPRStatus(t.Context(), task, status); err != nil {
 				t.Fatal(err)
 			}

@@ -100,6 +100,12 @@ func (b Binding) ChannelGeneration() uint64 { return b.channelGeneration }
 // Generation is the binding entity generation.
 func (b Binding) Generation() uint64 { return b.generation }
 
+// At is b at generation of its topic.
+func (b Binding) At(generation uint64) Binding {
+	b.generation = generation
+	return b
+}
+
 // IdleTTL is the binding's idle lifetime.
 func (b Binding) IdleTTL() time.Duration { return b.idleTTL }
 

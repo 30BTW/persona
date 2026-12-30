@@ -587,15 +587,15 @@ func (s *Service) Now() time.Time {
 	return s.clock()
 }
 
-func (s *Service) RunExt(r *channel.Run, key string) string {
-	s.chans.mu.Lock()
-	defer s.chans.mu.Unlock()
-	return r.Ext[key]
-}
+func (s *Service) RunExt(r *channel.Run, key string) string { return s.RunExts(r, key)[key] }
 
+// RunExts reads what is kept of run r, as the core does; r itself only when nothing is.
 func (s *Service) RunExts(r *channel.Run, keys ...string) map[string]string {
 	s.chans.mu.Lock()
 	defer s.chans.mu.Unlock()
+	if i := slices.IndexFunc(s.chans.st.Runs, func(o *channel.Run) bool { return o.ID == r.ID }); i >= 0 {
+		r = s.chans.st.Runs[i]
+	}
 	out := make(map[string]string, len(keys))
 	for _, k := range keys {
 		out[k] = r.Ext[k]

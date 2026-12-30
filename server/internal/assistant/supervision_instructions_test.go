@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/settings/promptprofile"
@@ -412,9 +413,9 @@ func TestStyleInstructionsNeverInjected(t *testing.T) {
 	rows := map[string]string{"conv1": "owner", "lead1": "owner", "side": "owner", "aside": "owner", "routine": "owner",
 		"twin": "cleared", "larkagent": "outward", "ext": "outward", "background": "cleared", "taskworker": "cleared",
 		"guest": "cleared", "spawned": "cleared", "worker": "", "gone": "", "noorigin": "cleared"}
-	origins := map[string][3]string{"side": {OriginUser}, "aside": {OriginAside, "conv1"}, "routine": {OriginTask, "t1"},
-		"twin": {OriginInbox, "item1"}, "larkagent": {OriginLarkAgent, "", "example-lark"}, "ext": {OriginExtension, "", "notes"},
-		"background": {OriginTask}, "taskworker": {OriginTask}, "guest": {OriginChannel, "feishu"}, "spawned": {OriginSpawned}}
+	origins := map[string][3]string{"side": {conversationhistory.OriginUser}, "aside": {conversationhistory.OriginAside, "conv1"}, "routine": {conversationhistory.OriginTask, "t1"},
+		"twin": {conversationhistory.OriginInbox, "item1"}, "larkagent": {conversationhistory.OriginLarkAgent, "", "example-lark"}, "ext": {conversationhistory.OriginExtension, "", "notes"},
+		"background": {conversationhistory.OriginTask}, "taskworker": {conversationhistory.OriginTask}, "guest": {conversationhistory.OriginChannel, "feishu"}, "spawned": {conversationhistory.OriginSpawned}}
 	fd := newFleetDevs() // with devices the manager reads its nodes' lists, an assistant conversation by its directory
 	fd.add("server", "server")
 	nodes := &styleNodes{fleetDevs: fd}
@@ -519,7 +520,7 @@ func TestStyleInstructionsNeverInBriefsRelaysOrA2A(t *testing.T) {
 	f.hello.Agents.Dispatch.Enabled, f.known["background"] = &on, true
 	f.sessions["mac"] = []proto.Session{{SessionID: "caller-0001", Title: "fix the build", Status: proto.StatusWorking, Cwd: "/code/app"}}
 	f.mu.Unlock()
-	fd := styleFleet(s, "server", proto.Session{SessionID: "conv1"}, proto.Session{SessionID: "background", Origin: OriginTask})
+	fd := styleFleet(s, "server", proto.Session{SessionID: "conv1"}, proto.Session{SessionID: "background", Origin: conversationhistory.OriginTask})
 	lastSend := func(id string) (last map[string]any) {
 		f.mu.Lock()
 		defer f.mu.Unlock()

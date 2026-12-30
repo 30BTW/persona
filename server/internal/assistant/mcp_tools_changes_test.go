@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -145,7 +146,7 @@ func TestPageRoutineSnapshotInvalidatedOnOriginAndRunRecord(t *testing.T) {
 	sc.Mu.Unlock()
 
 	before := len(ft.d.callsTo("mac", assistantwire.NodeMCPVisibilityInvalidate))
-	s.originSet(ctx, "mac", "fresh-routine", OriginTask, "rt_invalidate", "")
+	s.originSet(ctx, "mac", "fresh-routine", conversationhistory.OriginTask, "rt_invalidate", "")
 	afterOrigin := len(ft.d.callsTo("mac", assistantwire.NodeMCPVisibilityInvalidate))
 	if afterOrigin != before+1 {
 		t.Fatalf("origin recording emitted %d invalidations, want 1", afterOrigin-before)
@@ -156,9 +157,9 @@ func TestPageRoutineSnapshotInvalidatedOnOriginAndRunRecord(t *testing.T) {
 		t.Fatalf("RecordRun forwarding emitted %d invalidations, want 1", afterRun-afterOrigin)
 	}
 
-	s.beginPageRoutineStart(ctx, "mac", StartParams{Origin: OriginTask, OriginRef: "rt_invalidate", MachineID: "mac", NewSessionID: "pending-routine", TaskExecution: true}, false)
+	s.beginPageRoutineStart(ctx, "mac", StartParams{Origin: conversationhistory.OriginTask, OriginRef: "rt_invalidate", MachineID: "mac", NewSessionID: "pending-routine", TaskExecution: true}, false)
 	pendingStart := len(ft.d.callsTo("mac", assistantwire.NodeMCPVisibilityInvalidate))
-	s.originSet(ctx, "mac", "pending-routine", OriginTask, "rt_invalidate", "")
+	s.originSet(ctx, "mac", "pending-routine", conversationhistory.OriginTask, "rt_invalidate", "")
 	s.pageRoutineRunRecorded(ctx, "rt_invalidate", "run_test", "mac", "pending-routine")
 	if got := len(ft.d.callsTo("mac", assistantwire.NodeMCPVisibilityInvalidate)); got != pendingStart {
 		t.Fatalf("unchanged pending-to-durable access emitted %d extra invalidations", got-pendingStart)

@@ -69,7 +69,7 @@ func (host settingsHost) CurrentModuleSnapshot() settings.ModuleSnapshot {
 // loadModules seals the Core route bindings and supplies the ports once per Manager.
 func (s *Service) loadModules(mods []modapi.Module, off []string) {
 	s.backgroundComponents.briefing = s.newBriefing(briefingadapt.Installed(func() any { return s.ext }))
-	s.origins.publishing = webpublishadapt.Bind(webPublishHost{s, s, s, s}, func() any { return s.ext }, s.appCall).WithExternalReviews(func(ctx context.Context) bool { return s.moduleKernel(ctx).Loaded("external-review") })
+	s.webPublish.port = webpublishadapt.Bind(webPublishHost{s, s, s, s}, func() any { return s.ext }, s.appCall).WithExternalReviews(func(ctx context.Context) bool { return s.moduleKernel(ctx).Loaded("external-review") })
 	s.moduleChanges.SetPublish(func(ctx context.Context, sw ModuleSwitch) error {
 		before := s.moduleRuntime.Current()
 		return s.moduleRuntime.PublishSettled(sw, func(toolsChanged bool) {
@@ -143,11 +143,11 @@ func (s *Service) moduleFeatures() []string {
 
 func (s *Service) moduleTools(ctx context.Context) []proto.Tool {
 	out := toolscope.ModuleTools(ctx, s.moduleKernel(ctx))
-	return append(out, s.origins.publishing.Tools(ctx)...)
+	return append(out, s.webPublish.port.Tools(ctx)...)
 }
 
 func (s *Service) runModuleTool(ctx context.Context, machine, self, name string, args json.RawMessage) (string, error, bool) {
-	return toolscope.RunModuleTool(ctx, s.moduleKernel(ctx), s.origins.publishing, machine, self, name, args, s.reactions().Tool)
+	return toolscope.RunModuleTool(ctx, s.moduleKernel(ctx), s.webPublish.port, machine, self, name, args, s.reactions().Tool)
 }
 
 func (host settingsHost) BriefingSetting(ctx context.Context) (modapi.Setting, bool) {

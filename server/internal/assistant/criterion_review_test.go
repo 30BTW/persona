@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -34,7 +35,7 @@ func seedCriterionEvidence(t *testing.T, s *Service, task Todo) Todo {
 func TestCriterionRevisionExpiresOnlyChangedEvidence(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	task = seedCriterionEvidence(t, s, task)
-	s.observeCriterionPR(context.Background(), task.ID, TodoPRStatus{URL: task.Supervision.Criteria[0].Artifacts[0].URL, HeadOID: "new-head", State: "open", CheckedAt: time.Now().UTC()})
+	s.observeCriterionPR(context.Background(), task.ID, stages.TodoPRStatus{URL: task.Supervision.Criteria[0].Artifacts[0].URL, HeadOID: "new-head", State: "open", CheckedAt: time.Now().UTC()})
 	changed := formatTodo(todoNow(s, task.ID))
 	if !changed.Supervision.Criteria[0].Artifacts[0].Stale || changed.Supervision.Criteria[1].Artifacts[0].Stale {
 		t.Fatal("expiry crossed criterion scope")
@@ -53,7 +54,7 @@ func TestCriterionObservationsDoNotRefreshProgress(t *testing.T) {
 	s, _, task := newSupervisedService(t)
 	task = seedCriterionEvidence(t, s, task)
 	before := todoNow(s, task.ID).Supervision.UpdatedAt
-	status := TodoPRStatus{URL: task.Supervision.Criteria[0].Artifacts[0].URL, HeadOID: "new-head", State: "open", CheckedAt: time.Now().UTC()}
+	status := stages.TodoPRStatus{URL: task.Supervision.Criteria[0].Artifacts[0].URL, HeadOID: "new-head", State: "open", CheckedAt: time.Now().UTC()}
 	s.observeCriterionPR(context.Background(), task.ID, status)
 	view := formatTodo(todoNow(s, task.ID))
 	observedAt := view.Supervision.Criteria[0].Artifacts[0].ObservedAt
@@ -80,7 +81,7 @@ func TestCriterionObservationsPersistSeparately(t *testing.T) {
 	s, f, task := newSupervisedServiceOn(t, database)
 	task = seedCriterionEvidence(t, s, task)
 	before := todoNow(s, task.ID).Supervision.UpdatedAt
-	s.observeCriterionPR(context.Background(), task.ID, TodoPRStatus{URL: task.Supervision.Criteria[0].Artifacts[0].URL, HeadOID: "new-head", State: "open", CheckedAt: time.Now().UTC()})
+	s.observeCriterionPR(context.Background(), task.ID, stages.TodoPRStatus{URL: task.Supervision.Criteria[0].Artifacts[0].URL, HeadOID: "new-head", State: "open", CheckedAt: time.Now().UTC()})
 	restarted := newServiceOn(t, f, database)
 	if err := restarted.ensureTodosLoaded(context.Background()); err != nil {
 		t.Fatal(err)
@@ -103,7 +104,7 @@ func TestCriterionMergedProofRemainsSatisfied(t *testing.T) {
 			if cached {
 				task.criterionObservations = []assistantwire.CriterionArtifact{{Kind: artifact.Kind, URL: artifact.URL, CurrentHeadOid: "merge-head", ObservedState: "merged", ObservedAt: at.Format(time.RFC3339Nano), VersionChangedAt: at.Format(time.RFC3339Nano)}}
 			} else {
-				task.OtherPRs = []TodoPRStatus{{URL: artifact.URL, State: "merged", HeadOID: "merge-head", CheckedAt: at}}
+				task.OtherPRs = []stages.TodoPRStatus{{URL: artifact.URL, State: "merged", HeadOID: "merge-head", CheckedAt: at}}
 			}
 			proofAt := at.Add(-time.Hour)
 			result := criterionView(task, db.TodoCriterion{State: "met", EvidenceAt: &proofAt, Artifacts: []assistantwire.CriterionArtifact{artifact}})
@@ -124,7 +125,7 @@ func TestCriterionReturnFreezeRejectsExpiredUnreturnedEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.observeCriterionPR(context.Background(), task.ID, TodoPRStatus{URL: task.Supervision.Criteria[0].Artifacts[0].URL, HeadOID: "changed-head", State: "open", CheckedAt: time.Now().UTC()})
+	s.observeCriterionPR(context.Background(), task.ID, stages.TodoPRStatus{URL: task.Supervision.Criteria[0].Artifacts[0].URL, HeadOID: "changed-head", State: "open", CheckedAt: time.Now().UTC()})
 	before := todoNow(s, task.ID)
 	if before.Supervision.Criteria[0].Artifacts[0].Stale || criterionView(before, before.Supervision.Criteria[0]).State != "pending" {
 		t.Fatal("fixture must have only read-time expiry")

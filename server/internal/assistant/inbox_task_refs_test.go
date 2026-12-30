@@ -84,10 +84,7 @@ func TestInboxTaskRefsEarlierPRsOfTheTask(t *testing.T) {
 		t.Fatalf("early %q, late %q, want both %s", linkedTo(s, early), linkedTo(s, late), task.ID)
 	}
 	// The earlier PRs are kept with the stage: a manager started again still knows them.
-	s.reports.mu.Lock()
-	kept := s.reports.stages[task.ID].PRs
-	s.reports.mu.Unlock()
-	if len(kept) != 1 || kept[0] != "https://github.com/example/project/pull/5813" {
+	if kept := s.taskStage(ctx, task.ID).PRs; len(kept) != 1 || kept[0] != "https://github.com/example/project/pull/5813" {
 		t.Fatalf("kept %v", kept)
 	}
 }

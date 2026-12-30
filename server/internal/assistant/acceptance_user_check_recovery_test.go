@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -218,7 +219,7 @@ func (d *userCheckPassStore) PutSetting(ctx context.Context, key string, value a
 	switch key {
 	case acceptancetest.Key:
 		d.acceptanceWrites.Add(1)
-	case reportStagesKey:
+	case stages.Key:
 		d.stageWrites.Add(1)
 	}
 	return d.DB.PutSetting(ctx, key, value)

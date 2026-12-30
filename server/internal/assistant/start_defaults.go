@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/startdefaults"
@@ -67,7 +68,7 @@ type StartFacts struct {
 	Supervisor string
 	// DoneWhen: how many acceptance criteria the task has (the criteria themselves stay in the task).
 	DoneWhen int
-	// Origin: restricted conversation origin (e.g. OriginInbox) when known or fail-closed on store failure.
+	// Origin: restricted conversation origin (e.g. conversationhistory.OriginInbox) when known or fail-closed on store failure.
 	Origin string
 	// Guest: true when the task originates from or is supervised by a guest conversation (or store failure).
 	Guest bool
@@ -182,19 +183,19 @@ func roleOf(t *PlanTask) string {
 
 // resolveStartDefaultsAgyMode returns the effective agy_mode from a matched start-defaults rule.
 func resolveStartDefaultsAgyMode(mode string, facts StartFacts, agent string) (effective, ignoredReason string) {
-	return startdefaults.ResolveAgyMode(mode, facts.Guest, facts.Origin, OriginInbox, agent, facts.Readonly, facts.Permission, facts.WorkMode, facts.Workload)
+	return startdefaults.ResolveAgyMode(mode, facts.Guest, facts.Origin, conversationhistory.OriginInbox, agent, facts.Readonly, facts.Permission, facts.WorkMode, facts.Workload)
 }
 
 // conversationAgyRestriction reports whether session belongs to an origin:inbox or guest
 // conversation. Store read errors fail closed (unreadable guest book -> guest=true; unreadable
-// origin book -> origin=OriginInbox) so untrusted sessions never get agy_mode during an outage.
+// origin book -> origin=conversationhistory.OriginInbox) so untrusted sessions never get agy_mode during an outage.
 func (s *Service) conversationAgyRestriction(ctx context.Context, session string) (origin string, guest bool) {
 	session = strings.TrimSpace(session)
 	if session == "" {
 		return "", false
 	}
-	if session == OriginInbox || session == "origin:"+OriginInbox {
-		return OriginInbox, false
+	if session == conversationhistory.OriginInbox || session == "origin:"+conversationhistory.OriginInbox {
+		return conversationhistory.OriginInbox, false
 	}
 	// A guest-book read failure fails closed (guest=true) so untrusted sessions never get agy_mode during an outage.
 	isGuest, gErr := s.meetingSession().GuestExists(ctx, session)
@@ -204,24 +205,14 @@ func (s *Service) conversationAgyRestriction(ctx context.Context, session string
 	if isGuest {
 		return "", true
 	}
-	ob := &s.origins
-	ob.mu.Lock()
-	oOK := s.originsLocked(ctx)
-	isInbox := !oOK
-	if oOK {
-		if o := ob.m[session]; o != nil && o.Origin == OriginInbox {
-			isInbox = true
-		}
-	}
-	ob.mu.Unlock()
-	if isInbox {
-		return OriginInbox, false
+	if o, known := s.origins().Of(ctx, session); !known || o.Is(conversationhistory.OriginInbox) {
+		return conversationhistory.OriginInbox, false
 	}
 	if hasInboxAgent, err := s.inboxHasAgentSession(ctx, session); err != nil || hasInboxAgent {
 		if err != nil {
 			s.logf("agy_mode restriction: inbox store unavailable for %q; failing closed: %v", session, err)
 		}
-		return OriginInbox, false
+		return conversationhistory.OriginInbox, false
 	}
 	return "", false
 }
@@ -263,7 +254,7 @@ func (s *Service) taskOriginAndGuestFor(ctx context.Context, t *PlanTask, extraC
 			p, err := s.loadPlan(ctx, t.planID)
 			if err != nil {
 				s.logf("task %s: agy_mode restriction: load plan %q failed; failing closed: %v", t.TodoID, t.planID, err)
-				return OriginInbox, false
+				return conversationhistory.OriginInbox, false
 			}
 			add(p.Conversation)
 		}
@@ -273,8 +264,8 @@ func (s *Service) taskOriginAndGuestFor(ctx context.Context, t *PlanTask, extraC
 		if g {
 			guest = true
 		}
-		if orig == OriginInbox {
-			origin = OriginInbox
+		if orig == conversationhistory.OriginInbox {
+			origin = conversationhistory.OriginInbox
 		}
 	}
 	return origin, guest

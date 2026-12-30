@@ -2,12 +2,11 @@ package assistant
 
 import (
 	"context"
-	"maps"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/assembly"
 	"github.com/nwverse/persona/server/internal/assistant/suggestnext"
@@ -17,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/pushrefuse"
 )
 
 func (s *Service) heldBy(ctx context.Context, machine, session string) *proto.Interaction {
@@ -46,35 +46,30 @@ func (s *Service) pendingIDs(ctx context.Context) map[string]time.Time {
 
 // checkChannelRun answers a run whose turn ended (channel.Run.Check and Decide), reporting when the current turn may need a mirror.
 func (s *Service) checkChannelRun(id string) (mayMirror bool) {
-	r, prog := s.channelRunByID(id)
-	if r == nil || prog == nil {
+	t, ok := s.channels().Turn(id)
+	if !ok {
 		return
 	}
-	if !prog.checking.TryLock() {
+	release, ok := t.TryCheck()
+	if !ok {
 		return // another check is on it
 	}
-	defer prog.checking.Unlock()
-	c := &s.chans
-	c.mu.Lock()
-	recalled, head, started, now := r.Recalled, r.Head, r.Started, c.clock()
-	msgIDs := slices.Clone(r.MsgIDs)
-	c.mu.Unlock()
-	if recalled { // its end did not go out when it was recalled (recallChannelRun): tried again
-		s.finishChannelRun(r, recalledResult())
+	defer release()
+	r, now := t.Answering()
+	if r.Recalled { // its end did not go out when it was recalled (recallChannelRun): tried again
+		s.finishChannelRun(t, recalledResult())
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if len(msgIDs) > 0 && !head {
-		waiting, allFailed, failedErr := s.keptMessages().RunMessageStatus(ctx, r.SessionID, msgIDs)
-		if handled, res := channelpace.KeptCheckDecision(waiting, allFailed, failedErr, started, now, s.botLang(ctx)); handled {
+	if len(r.MsgIDs) > 0 && !r.Head {
+		waiting, allFailed, failedErr := s.keptMessages().RunMessageStatus(ctx, r.SessionID, r.MsgIDs)
+		if handled, res := channelpace.KeptCheckDecision(waiting, allFailed, failedErr, r.Started, now, s.botLang(ctx)); handled {
 			if res != nil {
-				s.finishChannelRun(r, res)
+				s.finishChannelRun(t, res)
 				return
 			}
-			c.mu.Lock()
-			prog.unsettled = time.Time{}
-			c.mu.Unlock()
+			t.StillGoing()
 			return true
 		}
 	}
@@ -91,31 +86,21 @@ func (s *Service) checkChannelRun(id string) (mayMirror bool) {
 		held := s.heldBy(ctx, r.MachineID, r.SessionID)
 		look.Waiting = sess.Status == proto.StatusBlocked || held != nil || s.transientRetryPending(ctx, r.MachineID, sess)
 		look.Failed = !look.Waiting && func() bool { e, _ := turnError(sess); return e != "" }()
-		if held != nil && prog.heldBy != held.ID { // said once per card, not on every tick
-			prog.heldBy = held.ID
-			s.logf("channels: %s: held by card %s (%s, raised %s ago)", r.ID, held.ID, held.ToolName, c.clock().Sub(held.CreatedAt).Round(time.Second))
+		if held != nil && t.HeldBy(held.ID) { // said once per card, not on every tick
+			s.logf("channels: %s: held by card %s (%s, raised %s ago)", r.ID, held.ID, held.ToolName, s.channels().Now().Sub(held.CreatedAt).Round(time.Second))
 		}
 	}
-	c.mu.Lock()
-	look.Now = c.clock()
-	step := r.Check(look)
-	c.mem.Relate(r, c.st.Runs)
-	snap := *r
-	snap.MsgIDs = slices.Clone(r.MsgIDs)
-	turnWait := prog.turnWait && c.mem.AskOutstanding(r, c.st.Runs)
-	c.mu.Unlock()
+	look, snap, step, turnWait := t.Check(look)
 	// Another turn can own the session's busy or blocked state, even at
 	// the deadline. Check the original request before closing its watch.
 	named := len(snap.MsgIDs) > 0 && !snap.Head && !snap.Asked() && !snap.Held
 	if snap.ReceiptPending || named && step.Do == channel.Finish && step.End == channel.EndGaveUp {
-		s.checkChannelReceipt(ctx, r, prog, snap, look, step)
+		s.checkChannelReceipt(ctx, t, snap, look, step)
 		return true
 	}
 	switch step.Do {
 	case channel.Wait:
-		c.mu.Lock()
-		prog.unsettled = time.Time{} // working or waiting again: a later read of its end settles afresh
-		c.mu.Unlock()
+		t.StillGoing()
 		return
 	case channel.Finish:
 		if step.End == channel.EndGone {
@@ -124,29 +109,22 @@ func (s *Service) checkChannelRun(id string) (mayMirror bool) {
 			s.logf("channels: %s: %s/%s is not listed while its machine is online, %s after it was asked: ending the run (%d messages) as gone",
 				snap.ID, snap.MachineID, snap.SessionID, look.Now.Sub(snap.WaitFrom()).Round(time.Second), max(len(snap.MsgIDs), 1))
 		}
-		s.finishChannelRun(r, &channel.Result{Note: step.Note, Quiet: step.Note == "", End: step.End})
+		s.finishChannelRun(t, &channel.Result{Note: step.Note, Quiet: step.Note == "", End: step.End})
 		return
 	}
 	if turnWait {
 		return // it asks for its answer once the other run has got its own
 	}
 	// The end was not seen, or the message was not there last time: look now and then, not every second.
-	c.mu.Lock()
-	if (!snap.Seen || prog.notFound) && look.Now.Sub(prog.checked) < 10*time.Second {
-		c.mu.Unlock()
+	if !t.ReadDue(snap.Seen, look.Now) {
 		return
 	}
-	prog.checked = look.Now
-	c.mu.Unlock()
 	rd, err := s.transcript(&snap).ReadTurn(ctx, &snap)
 	if err != nil {
 		s.logf("channels: read the answer: %v", err)
 		return // next tick
 	}
-	c.mu.Lock()
-	prog.notFound = !rd.Found
-	located := prog.from != 0
-	c.mu.Unlock()
+	located := t.Found(rd.Found)
 	if !rd.Found {
 		if snap.Queued(look.Now) && !(located && look.Failed) {
 			return
@@ -154,113 +132,76 @@ func (s *Service) checkChannelRun(id string) (mayMirror bool) {
 		if named {
 			// A native worker may still consume an accepted prompt after the live
 			// input disappears. Keep its route and original deadline across restarts.
-			c.mu.Lock()
-			if c.live[id] == prog && !r.Recalled {
-				r.ReceiptPending = true
-				mayMirror = true
-				prog.live, prog.updated = "", time.Time{}
-				s.saveChannelStateLocked()
-			}
-			c.mu.Unlock()
-			if mayMirror {
+			if mayMirror = t.AwaitReceipt(); mayMirror {
 				s.channelsChanged()
 			}
 			s.logf("channels: %s: result unconfirmed (input seen=%v, session failed=%v); watching original message IDs", id, located, look.Failed)
 			return
 		}
-		s.finishChannelRun(r, &channel.Result{Note: i18n.T(look.Lang, "assistant-channels_runs.not_delivered"), End: channel.EndGaveUp})
+		s.finishChannelRun(t, &channel.Result{Note: i18n.T(look.Lang, "assistant-channels_runs.not_delivered"), End: channel.EndGaveUp})
 		return
 	}
 	if rd.Stopped == "" && !look.Working {
 		rd.Stopped = channel.StopReason(fleetview.TurnErrorText(look.Lang, sess.TurnError)) // a Codex turn the model service failed writes no line of it
 	}
-	if rd.InFlight && !look.Working && !prog.inFlightNoted { // the row contradicts the transcript: say which, once (#31323)
-		prog.inFlightNoted = true
+	if rd.InFlight && !look.Working && t.FirstInFlight() { // the row contradicts the transcript: say which, once (#31323)
 		s.logf("channels: %s: session %s status=%s starting=%v compacting=%v offline=%v exists=%v (seen working=%v) while its transcript ends in a tool call; waiting", r.ID, r.SessionID, sess.Status, sess.Starting, sess.Compaction.Running(), look.Offline, look.Exists, snap.Seen)
 	}
 	res := snap.Decide(rd, look)
 	if res == nil {
-		c.mu.Lock()
-		prog.unsettled = time.Time{} // still waiting: a settle mark from before the wait must not end the turn early
-		c.mu.Unlock()
+		t.StillGoing() // a settle mark from before the wait must not end the turn early
 		return
 	}
 	if res.Note != "" && channel.Placeholder(res.Answer) {
 		res.Answer = "" // the note (its background work goes on) without the placeholder
 	}
 	if res.Mixed && strings.TrimSpace(res.Answer) != "" && !channel.Placeholder(res.Answer) {
-		c.mu.Lock()
-		settle, queued, ask := c.mem.SharedTurn(&snap, c.st.Runs, rd, res, look, &prog.unsettled)
-		prog.turnWait = queued
-		if settle {
-			prog.checked = time.Time{}
-		} else {
-			prog.steps, prog.items = nil, nil // its process is not this run's to show either
-		}
-		c.mu.Unlock()
-		if settle || queued || ask && s.askAgain(ctx, r, prog, rd) {
+		settle, queued, ask := t.Shared(snap, rd, res, look)
+		if settle || queued || ask && s.askAgain(ctx, t, rd) {
 			return
 		}
 		s.logf("channels: %s: the turn's words speak to other destinations too; they are not sent", r.ID)
-		return s.finishChannelRun(r, res)
+		return s.finishChannelRun(t, res)
 	}
 	if !res.Quiet && res.Note == "" && res.End == "" {
 		empty := strings.TrimSpace(res.Answer) == "" || channel.Placeholder(res.Answer)
 		// The node can say the turn is over just before its last words are in: a wordless end is re-read for a few seconds.
-		c.mu.Lock()
-		unsure := !rd.Words || empty
-		settling := channelpace.Settling(unsure, look.Now, &prog.unsettled)
-		if unsure {
-			prog.checked = time.Time{}
-		}
-		c.mu.Unlock()
-		if settling {
+		if t.Settling(!rd.Words || empty, look.Now) {
 			return
 		}
 		if empty && res.Stopped == "" {
-			c.mu.Lock()
-			wait := !snap.Asked() && !c.mem.ClaimAsk(r, c.st.Runs)
-			prog.turnWait = wait
-			c.mu.Unlock()
-			if wait || !snap.Asked() && s.askAgain(ctx, r, prog, rd) {
+			if !t.ClaimAsk(snap.Asked()) || !snap.Asked() && s.askAgain(ctx, t, rd) {
 				return
 			}
 			s.logf("channels: %s: no answer this turn (placeholder=%v)", r.ID, channel.Placeholder(res.Answer))
 			res.MarkNoAnswer(look.Lang)
 		}
 	}
-	return s.finishChannelRun(r, res)
+	return s.finishChannelRun(t, res)
 }
 
 // checkChannelReceipt only reads. It cannot ask for another turn, pick up
 // unrelated background work, or use the latest session error as this turn's.
-func (s *Service) checkChannelReceipt(ctx context.Context, r *channel.Run, prog *chanLive, snap channel.Run, look channel.Look, step channel.Step) {
-	c := &s.chans
-	c.mu.Lock()
-	if step.Do != channel.Finish && look.Now.Sub(prog.checked) < 10*time.Second {
-		c.mu.Unlock()
+func (s *Service) checkChannelReceipt(ctx context.Context, t *channelbook.Turn, snap channel.Run, look channel.Look, step channel.Step) {
+	if !t.ReceiptDue(step.Do == channel.Finish, look.Now) {
 		return
 	}
-	prog.checked = look.Now
-	c.mu.Unlock()
 
 	result, err := channel.ReadReceipt(ctx, s.transcript(&snap), snap, look, step)
 	if err != nil {
 		s.logf("channels: %s: read pending receipt: %v", snap.ID, err)
 	}
 	if result != nil {
-		c.mu.Lock()
-		c.mem.CloseReplied(r, result)
-		c.mu.Unlock()
-		s.finishChannelRun(r, result)
+		t.Replied(result)
+		s.finishChannelRun(t, result)
 	}
 }
 
 // askAgain asks a turn that ended without an answer, or with one for several destinations (rd.Mixed), for one, once;
 // false when not sent (a coding agent's conversation). The caller claimed the ask (ClaimAsk); it is released here.
-func (s *Service) askAgain(ctx context.Context, r *channel.Run, prog *chanLive, rd channel.Reading) bool {
-	c := &s.chans
-	defer c.mem.ReleaseAsk(r, &c.mu)
+func (s *Service) askAgain(ctx context.Context, t *channelbook.Turn, rd channel.Reading) bool {
+	defer t.ReleaseAsk()
+	r := t.Run()
 	if r.TargetKind == channel.TargetAgent {
 		return false
 	}
@@ -288,18 +229,7 @@ func (s *Service) askAgain(ctx context.Context, r *channel.Run, prog *chanLive, 
 		return false
 	}
 	s.logf("channels: %s: no answer this turn; asked the conversation again", r.ID)
-	c.mu.Lock()
-	c.mem.NoteRequests(r, c.clock())
-	r.AskAgainIn(rd.Last, rd.History, rd.Rescanned, id, channel.Probe(body), c.clock().UTC())
-	if rd.Mixed {
-		prog.nextTurn() // the new turn is this run's own to show
-	} else if prog.shared { // so is this one, after what the run showed of its turn before it was shared
-		prog.from, prog.upTo, prog.shared = 0, 0, false
-	}
-	prog.live, prog.queued = "", false
-	prog.unsettled, prog.checked, prog.notFound = time.Time{}, time.Time{}, false
-	s.saveChannelStateLocked()
-	c.mu.Unlock()
+	t.AskedAgain(rd, id, channel.Probe(body))
 	return true
 }
 
@@ -331,58 +261,39 @@ func (s *Service) suggestNext() *suggestnext.Component {
 // finishChannelRun sends a run's answer and ends it, or — held — keeps it for the turn its background work starts.
 // A sink that can't be reached now is tried again on the next look (channelAnswerTries), with the same refs. Giving
 // up, an end that sends nothing, and an answer whose run is over or has no live progress are logged.
-func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelated bool) {
-	c := &s.chans
-	c.mu.Lock()
-	prog := c.live[r.ID]
-	if prog != nil {
-		// Its answer is about to go out, so a later message must not fold this run in. It is marked before waiting
-		// for prog.mu: a progress update may hold that lock for a while; marked after it, a message that came in
-		// that time folded this run in and the same answer went out twice.
-		c.mem.SetAnswering(r.ID, true)
-	}
-	c.mu.Unlock()
-	if prog == nil {
+func (s *Service) finishChannelRun(t *channelbook.Turn, res *channel.Result) (unrelated bool) {
+	if !t.BeginAnswer() {
 		if res != nil && res.Answer != "" { // its progress is gone (a restart, or it ended just now): said, not silent (#31323)
-			s.logf("channels: %s: the run has no live progress; its answer (%d bytes) is not sent", r.ID, len(res.Answer))
+			s.logf("channels: %s: the run has no live progress; its answer (%d bytes) is not sent", t.ID(), len(res.Answer))
 		}
 		return
 	}
-	defer func() {
-		c.mu.Lock()
-		c.mem.SetAnswering(r.ID, false)
-		c.mu.Unlock()
-	}()
-	prog.mu.Lock()
-	defer prog.mu.Unlock()
-	if prog.finished {
+	defer t.EndAnswer()
+	release, open := t.HoldProgress()
+	defer release()
+	if !open {
 		if res != nil && res.Answer != "" {
-			s.logf("channels: %s: the run had already ended; its answer (%d bytes) is not sent", r.ID, len(res.Answer))
+			s.logf("channels: %s: the run had already ended; its answer (%d bytes) is not sent", t.ID(), len(res.Answer))
 		}
 		return
 	}
-	c.mu.Lock()
-	if r.Recalled {
+	snap, now := t.Answering()
+	if snap.Recalled {
 		res = recalledResult() // an answer read just before the recall does not go out
 	}
-	now := c.clock()
-	took := now.Sub(r.WaitFrom())
-	snap := *r
-	snap.Ext = cloneExt(r.Ext)
-	snap.Folded = slices.Clone(r.Folded)
-	c.mu.Unlock()
+	took := now.Sub(snap.WaitFrom())
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	sink, err := s.sinkFor(ctx, r.Channel)
+	sink, err := s.sinkFor(ctx, t.Channel())
 	if err == nil && sink == nil {
-		err = errNoChannel // not listed now: uninstalled, or between two starts of its extension. Not dropped unsaid.
+		err = pushrefuse.ErrNoChannel // not listed now: uninstalled, or between two starts of its extension. Not dropped unsaid.
 	}
 	if err != nil {
-		if s.answerAgain(prog, now) {
-			s.logf("channels: %s: where to answer: %v; trying again", r.ID, err)
+		if t.TryAgain(now, channelAnswerTries) {
+			s.logf("channels: %s: where to answer: %v; trying again", t.ID(), err)
 			return
 		}
-		s.logf("channels: %s: where to answer: %v; giving up on it: its answer (%d bytes) is not sent", r.ID, err, len(res.Answer))
+		s.logf("channels: %s: where to answer: %v; giving up on it: its answer (%d bytes) is not sent", t.ID(), err, len(res.Answer))
 	}
 	if sink != nil {
 		quiet := res.Quiet || strings.TrimSpace(res.Answer) == "" && res.Note == "" && snap.Held
@@ -391,47 +302,22 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 			answer = channelpace.EmptyAnswer(s.botLang(ctx), res.Stopped)
 		}
 		if err := sink.answer(ctx, &snap, answer, res.Note, took, !res.Held, quiet, res.End); err != nil {
-			if s.answerAgain(prog, now) {
-				s.logf("channels: %s: the answer did not go out: %v; trying again", r.ID, err)
+			if t.TryAgain(now, channelAnswerTries) {
+				s.logf("channels: %s: the answer did not go out: %v; trying again", t.ID(), err)
 				return
 			}
-			s.logf("channels: %s: the answer did not go out: %v; giving up on it", r.ID, err)
+			s.logf("channels: %s: the answer did not go out: %v; giving up on it", t.ID(), err)
 		}
 	}
-	c.mu.Lock()
-	prog.failing = time.Time{}
-	if res.Held {
-		r.HoldIn(res.Last, res.History, res.Rescanned, now.UTC())
-		prog.unsettled = time.Time{}
-		delete(r.Ext, "card") // the next turn gets its own progress message
-		for _, k := range []string{"cot", "cot_msg", "cot_para", "cot_calls", "cot_done", "cot_off", "cot_answer"} {
-			delete(r.Ext, k) // the next turn gets its own agent message (and asks for one again)
-		}
-		prog.nextTurn()
-		if n, ok := prog.sink.(interface{ NextTurn() }); ok {
-			n.NextTurn() // the sink's agent message of the turn goes with it
-		}
-	} else {
-		c.mem.NoteRequests(r, now)
-		prog.finished = true
-		delete(c.live, r.ID)
-		c.st.Runs = slices.DeleteFunc(c.st.Runs, func(o *channel.Run) bool { return o == r })
-		if r.MarksAnswered(res) {
-			c.mem.MarkAnswered(r.MachineID, r.SessionID, now)
-		}
-	}
-	others := channel.ActiveAnswers(c.st.Runs, r.Channel) > 0
-	s.saveChannelStateLocked()
-	c.mu.Unlock()
+	others := t.Answered(res, now)
 	if res.Held {
 		return
 	}
 	if res.End == channel.EndUnrelated {
-		s.logf("channels: %s: an ordinary user turn took over the conversation it waited on: ended with nothing more sent", r.ID)
+		s.logf("channels: %s: an ordinary user turn took over the conversation it waited on: ended with nothing more sent", t.ID())
 	}
-	close(prog.done)
-	if id := r.Ext["clarify"]; id != "" {
-		clarifyFlow.ChannelEnded(resolvePortFor(s), id, r.ID)
+	if id := snap.Ext["clarify"]; id != "" {
+		clarifyFlow.ChannelEnded(resolvePortFor(s), id, t.ID())
 	}
 	s.channelsChanged()
 	if ts, ok := sink.(channelTyping); ok && !others {
@@ -443,32 +329,9 @@ func (s *Service) finishChannelRun(r *channel.Run, res *channel.Result) (unrelat
 // channelAnswerTries is how long an answer that can't be handed over is tried again before the run gives up on it.
 var channelAnswerTries = 2 * time.Minute
 
-// answerAgain: the answer failed now; true while it is worth trying again (the first failure starts the clock).
-func (s *Service) answerAgain(prog *chanLive, now time.Time) bool {
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if prog.failing.IsZero() {
-		prog.failing = now
-	}
-	prog.checked = time.Time{} // the next look reads again at once
-	return now.Sub(prog.failing) < channelAnswerTries
-}
-
-func cloneExt(m map[string]string) map[string]string { return maps.Clone(m) }
-
-const (
-	transientPreTriageCap = channelpace.TransientPreTriageCap
-	transientPostSendCap  = channelpace.TransientPostSendCap
-)
-
 func (s *Service) channelAnswered(ctx context.Context, machine, session string) bool {
 	window := 30*time.Second + time.Duration(s.hello(ctx).DoneDelayMS)*time.Millisecond
-	c := &s.chans
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	s.loadChannelStateLocked(ctx)
-	return channelpace.HasActiveRun(c.st.Runs, machine, session) || c.mem.AnsweredWithin(machine, session, window, c.clock())
+	return s.channels().AnsweredWithin(ctx, machine, session, window)
 }
 
 // transientRetryPending reports whether the mechanical auto-continue loop will still retry sess's failed turn.
@@ -506,7 +369,7 @@ func (s *Service) transientRetryPending(ctx context.Context, machine string, ses
 	triaging := s.work.triaging[k]
 	s.work.mu.Unlock()
 
-	now := s.chans.clock()
+	now := s.channels().Now()
 	cfg := s.triageCfg(ctx)
 
 	if hasEntry && sameTurn(sess, entry.TurnAt) {
@@ -569,15 +432,7 @@ func (s *Service) channelTurnEnded(ctx context.Context, machine, session string)
 	if s.meetingHooks().JustMeNow(machine, session) {
 		return // a Just me turn: mirrored nowhere (meeting_justme.go)
 	}
-	c := &s.chans
-	c.mu.Lock()
-	s.loadChannelStateLocked(ctx)
-	ids, active := channelpace.TurnEndedRuns(c.st.Runs, machine, session, func(id string) {
-		if p := c.live[id]; p != nil {
-			p.checked = time.Time{}
-		}
-	})
-	c.mu.Unlock()
+	ids, active := s.channels().TurnEnded(ctx, machine, session)
 	// Poll passive receipts too. Only live runs and confirmed current answers own this turn.
 	mirror := !active
 	for _, id := range ids {
@@ -601,22 +456,16 @@ func (s *Service) recallChannelRun(ch, ref, msgID string) {
 	if ref == "" {
 		return
 	}
-	c := &s.chans
-	c.mu.Lock()
-	s.loadChannelStateLocked(context.Background())
-	r := channelpace.FindRecalledRun(c.st.Runs, ch, ref)
-	if r == nil || r.Held || r.Recalled || c.mem.Answering(r.ID) {
-		c.mu.Unlock()
+	recalled, ok := s.channels().Recall(ch, ref, msgID)
+	if !ok {
 		return
 	}
+	t := recalled.Turn()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	if gone, ok := r.Unfold(ref, msgID); ok {
-		c.mem.NoteRequests(r, c.clock(), msgID)
-		s.saveChannelStateLocked()
-		c.mu.Unlock()
-		s.keptMessages().DropWaiting(ctx, r.SessionID, msgID)
-		s.logf("channels: %s: a message recalled; the others are still answered", r.ID)
+	if gone, others := recalled.Message(); others {
+		s.keptMessages().DropWaiting(ctx, t.Session(), msgID)
+		s.logf("channels: %s: a message recalled; the others are still answered", t.ID())
 		if sink, _ := s.sinkFor(ctx, ch); sink != nil {
 			if rs, ok := sink.(channelRecall); ok {
 				rs.recalled(ctx, gone)
@@ -625,30 +474,24 @@ func (s *Service) recallChannelRun(ch, ref, msgID string) {
 		s.channelsChanged()
 		return
 	}
-	r.Recalled = true
-	s.saveChannelStateLocked()
-	prog := c.live[r.ID]
-	in := prog != nil && prog.from != 0
-	pending := r.ReceiptPending
-	msgIDs := slices.Clone(r.MsgIDs)
-	c.mu.Unlock()
-	dropped := false
-	for _, id := range msgIDs {
-		dropped = s.keptMessages().DropWaiting(ctx, r.SessionID, id) || dropped
+	in, dropped := recalled.Located(), false
+	for _, id := range recalled.Messages() {
+		dropped = s.keptMessages().DropWaiting(ctx, t.Session(), id) || dropped
 	}
-	if pending || (dropped && !in) {
-		s.finishChannelRun(r, recalledResult())
+	if recalled.Unread() || (dropped && !in) {
+		s.finishChannelRun(t, recalledResult())
 		return
 	}
 	if !in {
-		in = s.transcript(r).MessageIn(ctx, r, &c.mu)
+		r := t.Run()
+		in = s.transcript(&r).MessageIn(ctx, r)
 	}
-	s.logf("channels: %s: its message recalled; the turn is stopped (in the conversation: %v)", r.ID, in)
-	s.finishChannelRun(r, recalledResult()) // not watched yet: its first check ends it
+	s.logf("channels: %s: its message recalled; the turn is stopped (in the conversation: %v)", t.ID(), in)
+	s.finishChannelRun(t, recalledResult()) // not watched yet: its first check ends it
 	if !in {
 		return
 	}
-	if err := s.call(ctx, r.MachineID, "session.interrupt", map[string]any{"session_id": r.SessionID}, nil); err != nil {
-		s.logf("channels: %s: interrupt after the recall: %v", r.ID, err)
+	if err := s.call(ctx, t.Machine(), "session.interrupt", map[string]any{"session_id": t.Session()}, nil); err != nil {
+		s.logf("channels: %s: interrupt after the recall: %v", t.ID(), err)
 	}
 }

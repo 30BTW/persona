@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -496,7 +497,7 @@ func (s *Service) giveUpStart(ctx context.Context, id, by string, told bool) str
 	if t, ok := s.todoNow(id); ok {
 		todo = t
 	}
-	s.taskReport(todo, reportFailed, pt.Machine, [2]string{}, reason, nil)
+	s.taskReport(todo, reports.Failed, pt.Machine, [2]string{}, reason, nil)
 	if !told {
 		s.failedStartNotice(ctx, p.Conversation, todo, pt.Machine, reason)
 	}

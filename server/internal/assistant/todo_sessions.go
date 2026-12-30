@@ -286,7 +286,7 @@ func (s *Service) autoLinkTodos(machine string, sessions []proto.Session, contex
 		}
 		if creationID := c.CreationID(); creationID != "" {
 			key := [2]string{machine, c.SessionID}
-			run, loaded := s.creationLinkRun(creationID)
+			run, loaded := s.stages().CreationRun(creationID)
 			if !loaded {
 				doneCreations[key] = true // retry this identity once its saved proof can be read
 				continue
@@ -518,20 +518,6 @@ func hasLeadSessionMarker(value string) bool {
 
 func isLeadWordByte(b byte) bool {
 	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '_'
-}
-
-func (s *Service) creationLinkRun(id string) (*db.TodoRun, bool) {
-	b := &s.reports
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if !b.loaded {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if !s.loadStagesLocked(ctx) {
-			return nil, false
-		}
-	}
-	return b.stages[id].CreationRun, true
 }
 
 // updateTodoAgentSnapshots keeps the title and start error of the agents that work for todos as their sessions now

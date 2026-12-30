@@ -100,7 +100,7 @@ func TestElsewhereOpensATopicAndATodo(t *testing.T) {
 		if h.machine != "server" || h.session != "mask" || !strings.Contains(h.text, "修登录崩溃") || !strings.Contains(h.text, todo.ID) {
 			t.Fatalf("handed over %+v", h)
 		}
-		runs := e.s.channelRuns(channel.Feishu)
+		runs := e.s.channels().Runs(channel.Feishu)
 		if len(runs) != 1 || runs[0].ReplyTo != "om_root1" || runs[0].Ext["chat"] != askHome || runs[0].Ext["thread"] != "omt_home" {
 			t.Fatalf("runs %+v", runs)
 		}
@@ -320,7 +320,7 @@ func TestElsewhereWithNoHomeGroupIsTakenInThePrivateChat(t *testing.T) {
 		if h.machine != "server" || h.session != "mask" || !strings.Contains(h.text, "修登录崩溃") || !strings.Contains(h.text, todo.ID) || !strings.Contains(h.text, "没有绑话题") {
 			t.Fatalf("handed over %+v", h)
 		}
-		runs := e.s.channelRuns(channel.Feishu)
+		runs := e.s.channels().Runs(channel.Feishu)
 		if len(runs) != 1 || runs[0].ReplyTo != "om_dm1" || runs[0].Ext["chat"] != "" || runs[0].Ext["thread"] != "" {
 			t.Fatalf("runs %+v", runs)
 		}

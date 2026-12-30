@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/sharedresources"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
@@ -605,8 +606,7 @@ func automaticFixture(t *testing.T, reply string) (*Service, *fakeHub, Todo, pro
 	now := time.Now().UTC().Truncate(time.Second)
 	c.UpdatedAt, c.LastText = now.Add(-time.Hour), reply
 	f.setSessions("box", c)
-	task.Delivery = nil
-	task.Origin, task.PRURL = "conv1", ""
+	task.Delivery, task.Origin, task.PRURL = nil, "conv1", ""
 	task.Supervision.UpdatedAt = now.Add(-2 * time.Hour)
 	s.todos.mu.Lock()
 	copy := copyTodoLocked(&task)
@@ -652,7 +652,7 @@ type externalPRForge struct {
 	before   func()
 }
 
-func (f *externalPRForge) PRStatus(_ context.Context, repo string, number int) (TodoPRStatus, error) {
+func (f *externalPRForge) PRStatus(_ context.Context, repo string, number int) (stages.TodoPRStatus, error) {
 	f.calls = append(f.calls, fmt.Sprintf("%s#%d", repo, number))
 	if f.before != nil {
 		before := f.before
@@ -660,9 +660,9 @@ func (f *externalPRForge) PRStatus(_ context.Context, repo string, number int) (
 		before()
 	}
 	if repo == "example/app" && number == 12 {
-		return TodoPRStatus{State: f.terminal}, nil
+		return stages.TodoPRStatus{State: f.terminal}, nil
 	}
-	return TodoPRStatus{State: "open", HeadOID: "other-head"}, nil
+	return stages.TodoPRStatus{State: "open", HeadOID: "other-head"}, nil
 }
 
 func externalPRReceipt(t *testing.T, task Todo) map[string]any {

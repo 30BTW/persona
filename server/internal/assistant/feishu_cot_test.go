@@ -19,21 +19,21 @@ import (
 
 // withCot gives r an agent message, as a run made before new turns went to the progress card has.
 func withCot(s *Service, r *channel.Run) {
-	s.setRunExt(r, "cot", "cot1")
-	s.setRunExt(r, "cot_msg", "om_cot")
+	s.channels().SetExt(r, "cot", "cot1")
+	s.channels().SetExt(r, "cot_msg", "om_cot")
 }
 
 // A new turn shows in a progress card, not an agent message: the answer goes into the card with the process folded.
 func TestFeishuNewTurnIsAProgressCard(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, calls := cotHub(t, false)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	sink := feishuSink{s}
 	sink.progress(context.Background(), r, time.Second, []string{"运行 `ls`"}, "")
 	if len(*calls) != 0 || len(*posts) != 1 || r.Ext["card"] == "" || r.Ext["cot"] != "" {
 		t.Fatalf("progress: posts %v, calls %v, ext %v", *posts, *calls, r.Ext)
 	}
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	last := (*posts)[len(*posts)-1]
 	card, _ := last["card"].(string)
 	if len(*calls) != 0 || last["update"] != true || !strings.Contains(card, "collapsible_panel") || !strings.Contains(card, "已调用 1 次工具") || !strings.Contains(card, "结论在这里") {
@@ -45,14 +45,14 @@ func TestFeishuNewTurnIsAProgressCard(t *testing.T) {
 func TestFeishuExistingAgentMessageStillFinishes(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, calls := cotHub(t, false)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	withCot(s, r)
 	sink := feishuSink{s}
 	sink.progress(context.Background(), r, time.Second, nil, "")
 	if len(*posts) != 0 || len(*calls) == 0 || (*calls)[0] != "RUN_STARTED" {
 		t.Fatalf("progress: posts %v, calls %v", *posts, *calls)
 	}
-	s.finishChannelRun(r, &channel.Result{Answer: "结论在这里"})
+	finishRun(s, r, &channel.Result{Answer: "结论在这里"})
 	got := strings.Join(*calls, " ")
 	if !strings.HasSuffix(got, "REASONING_END RUN_FINISHED") || strings.Contains(got, "create") || strings.Contains(got, "complete") {
 		t.Fatalf("calls %s", got)
@@ -70,9 +70,8 @@ func TestFeishuExistingAgentMessageStillFinishes(t *testing.T) {
 func TestFeishuPlainAnswerHasNoAgentMessage(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, calls := cotHub(t, false)
-	r, prog := cotRun(s)
-	prog.items, prog.steps = nil, nil
-	s.finishChannelRun(r, &channel.Result{Answer: "好的"})
+	r := bareCotRun(s)
+	finishRun(s, r, &channel.Result{Answer: "好的"})
 	if len(*calls) != 0 || len(*posts) != 1 || strings.Contains((*posts)[0]["card"].(string), "collapsible_panel") {
 		t.Fatalf("calls %v, posts %v", *calls, *posts)
 	}
@@ -82,7 +81,7 @@ func TestFeishuPlainAnswerHasNoAgentMessage(t *testing.T) {
 func TestCotAppendTriedAgainSendsItOnce(t *testing.T) {
 	needsLarkLayer(t)
 	s, _, calls := cotHub(t, false)
-	r, _ := cotRun(s)
+	r := cotRun(s)
 	withCot(s, r)
 	sink := feishuSink{s}
 	s.hub.(*fakeHub).answerApp(AppFeishu, FeishuCotAppend, func(json.RawMessage) (any, error) { return nil, rpc.ErrClosed })
@@ -108,18 +107,18 @@ func TestCotAppendTriedAgainSendsItOnce(t *testing.T) {
 func TestHeldRunsNextTurnIsAProgressCard(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, calls := cotHub(t, false)
-	r, prog := cotRun(s)
+	r := cotRun(s)
 	withCot(s, r)
 	feishuSink{s}.progress(context.Background(), r, time.Second, nil, "")
-	s.setRunExt(r, "cot_answer", "1")
-	s.finishChannelRun(r, &channel.Result{Answer: "先答一部分", Held: true})
+	s.channels().SetExt(r, "cot_answer", "1")
+	finishRun(s, r, &channel.Result{Answer: "先答一部分", Held: true})
 	for _, k := range []string{"cot", "cot_msg", "cot_para", "cot_done", "cot_answer"} {
 		if r.Ext[k] != "" {
 			t.Fatalf("%s kept: %v", k, r.Ext)
 		}
 	}
 	*calls, *posts = nil, nil
-	prog.items = []proto.Item{{ID: "x", Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tu9", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"pwd"}`)}}
+	s.channels().Arrived("", r.MachineID, r.SessionID, []proto.Item{{ID: "x", Seq: 4, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tu9", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"pwd"}`)}})
 	feishuSink{s}.progress(context.Background(), r, time.Second, []string{"运行 `pwd`"}, "")
 	if len(*calls) != 0 || len(*posts) != 1 {
 		t.Fatalf("next turn: calls %v, posts %v", *calls, *posts)
@@ -131,9 +130,12 @@ func TestHeldRunsNextTurnIsAProgressCard(t *testing.T) {
 func TestCotFirstToolCallHasItsParagraph(t *testing.T) {
 	needsLarkLayer(t)
 	s, _, _ := cotHub(t, false)
-	r, prog := cotRun(s)
+	r := bareCotRun(s)
 	withCot(s, r)
-	prog.items = prog.items[1:] // straight into the tool call
+	s.channels().Arrived("", r.MachineID, r.SessionID, []proto.Item{ // straight into the tool call
+		{ID: "b", Seq: 1, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "tu1", ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"ls"}`)},
+		{ID: "c", Seq: 2, Role: "user", Kind: proto.KindToolResult, ToolUseID: "tu1"},
+	})
 	var events []botcard.CotEvent
 	s.hub.(*fakeHub).answerApp(AppFeishu, FeishuCotAppend, func(p json.RawMessage) (any, error) {
 		var m struct {
@@ -144,7 +146,7 @@ func TestCotFirstToolCallHasItsParagraph(t *testing.T) {
 		return map[string]any{}, nil
 	})
 	feishuSink{s}.progress(context.Background(), r, time.Second, nil, "")
-	s.finishChannelRun(r, &channel.Result{Answer: "结论"})
+	finishRun(s, r, &channel.Result{Answer: "结论"})
 	var seq []string
 	all := ""
 	for _, e := range events {
@@ -162,11 +164,9 @@ func TestCotFirstToolCallHasItsParagraph(t *testing.T) {
 func TestFeishuCardFromTheStartAndAlwaysMoving(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, _ := cotHub(t, false)
-	r, prog := cotRun(s)
-	prog.items, prog.steps = nil, nil
 	now := time.Unix(1000, 0)
-	r.Started = now
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
+	r := bareCotRun(s, func(r *channel.Run) { r.Started, r.Probe = now, "我的问题" })
 	s.channelProgressTick(r.ID)
 	if len(*posts) != 0 {
 		t.Fatalf("at once: %v", *posts)
@@ -181,34 +181,26 @@ func TestFeishuCardFromTheStartAndAlwaysMoving(t *testing.T) {
 	if len(*posts) != 1 {
 		t.Fatalf("too soon: %v", *posts)
 	}
-	s.chans.mu.Lock()
-	r.Seen = true // the conversation works, but on another turn: this message waits behind it
-	s.chans.mu.Unlock()
+	s.setRunSeen(r) // the conversation works, but on another turn: this message waits behind it
 	now = now.Add(time.Second)
 	s.channelProgressTick(r.ID)
 	if len(*posts) != 2 || (*posts)[1]["update"] != true || !strings.Contains((*posts)[1]["card"].(string), "排队中</text_tag> <font color='grey'>Persona · 4 秒") {
 		t.Fatalf("queued: %v", *posts)
 	}
 	// Its own message shows in the conversation: from there on it works, with only its own steps.
-	s.chans.mu.Lock()
-	r.Probe = "我的问题"
-	noteRunItems("", r, prog, []proto.Item{
+	s.channels().Arrived("", r.MachineID, r.SessionID, []proto.Item{
 		{Seq: 1, ID: "x", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"earlier turn"}`)},
 		{Seq: 2, ID: "m", Role: "user", Kind: proto.KindText, Text: "我的问题"},
 		{Seq: 3, ID: "y", Role: "assistant", Kind: proto.KindToolUse, ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"mine"}`)},
-	}, now)
-	s.chans.mu.Unlock()
+	})
 	now = now.Add(3 * time.Second) // progress_idle
 	s.channelProgressTick(r.ID)
 	if card := (*posts)[len(*posts)-1]["card"].(string); !strings.Contains(card, "处理中</text_tag> <font color='grey'>Persona · 7 秒") || !strings.Contains(card, "mine") || strings.Contains(card, "earlier turn") {
 		t.Fatalf("working: %v", *posts)
 	}
 	// A held run waiting on its background work (not working): no new card.
+	finishRun(s, r, &channel.Result{Answer: "先答一部分", Held: true})
 	*posts = nil
-	s.chans.mu.Lock()
-	r.Held = true
-	delete(r.Ext, "card")
-	s.chans.mu.Unlock()
 	now = now.Add(time.Minute)
 	s.channelProgressTick(r.ID)
 	if len(*posts) != 0 {
@@ -220,8 +212,8 @@ func TestFeishuCardFromTheStartAndAlwaysMoving(t *testing.T) {
 func TestFeishuEmptyTurnSaysWhyItStopped(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, _ := cotHub(t, false)
-	r, _ := cotRun(s)
-	s.finishChannelRun(r, &channel.Result{Stopped: "API 错误：overloaded"})
+	r := cotRun(s)
+	finishRun(s, r, &channel.Result{Stopped: "API 错误：overloaded"})
 	if len(*posts) != 1 {
 		t.Fatalf("posts %v", *posts)
 	}
@@ -236,9 +228,9 @@ func TestFeishuEmptyTurnSaysWhyItStopped(t *testing.T) {
 func TestFeishuProgressCardThrottled(t *testing.T) {
 	needsLarkLayer(t)
 	s, posts, _ := cotHub(t, false)
-	r, _ := cotRun(s)
 	now := time.Unix(1000, 0)
-	s.chans.now = func() time.Time { return now }
+	driveChannels(s, func() time.Time { return now })
+	r := cotRun(s)
 	sink := feishuSink{s}
 	ctx := context.Background()
 	steps := []string{"运行 `ls`"}
@@ -287,15 +279,15 @@ func TestFeishuProgressCardThrottled(t *testing.T) {
 func TestCotAppendGoesOnFromTheFailedChunk(t *testing.T) {
 	needsLarkLayer(t)
 	s, _, _ := cotHub(t, false)
-	r, prog := cotRun(s)
+	r := bareCotRun(s)
 	withCot(s, r)
 	var items []proto.Item
 	for i := 0; i < 30; i++ {
 		id := fmt.Sprint("tu", i)
-		items = append(items, proto.Item{ID: "u" + id, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: id, ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"ls"}`)},
-			proto.Item{ID: "r" + id, Role: "user", Kind: proto.KindToolResult, ToolUseID: id, Text: "ok"})
+		items = append(items, proto.Item{ID: "u" + id, Seq: 2*i + 1, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: id, ToolName: "Bash", ToolInput: json.RawMessage(`{"command":"ls"}`)},
+			proto.Item{ID: "r" + id, Seq: 2*i + 2, Role: "user", Kind: proto.KindToolResult, ToolUseID: id, Text: "ok"})
 	}
-	prog.items = items
+	s.channels().Arrived("", r.MachineID, r.SessionID, items)
 	var got []botcard.CotEvent
 	n := 0
 	s.hub.(*fakeHub).answerApp(AppFeishu, FeishuCotAppend, func(p json.RawMessage) (any, error) {
@@ -333,11 +325,11 @@ func TestCotEndFailingForNowStillEndsIt(t *testing.T) {
 	needsLarkLayer(t)
 	for _, code := range []int{99991400, feishuTransport} {
 		s, posts, calls := cotHub(t, false)
-		r, _ := cotRun(s)
+		r := cotRun(s)
 		withCot(s, r)
 		feishuSink{s}.progress(context.Background(), r, time.Second, nil, "")
 		s.hub.(*fakeHub).answerApp(AppFeishu, FeishuCotAppend, func(json.RawMessage) (any, error) { return nil, feishuAPIError(code) })
-		s.finishChannelRun(r, &channel.Result{Answer: "结论"})
+		finishRun(s, r, &channel.Result{Answer: "结论"})
 		if got := strings.Join(*calls, " "); !strings.HasSuffix(got, "complete") {
 			t.Fatalf("code %d: not ended: %s", code, got)
 		}
@@ -353,7 +345,7 @@ func TestCotAppendWithoutReplyIsNotSentAgain(t *testing.T) {
 	needsLarkLayer(t)
 	for _, fail := range []error{rpc.ErrDropped, feishuAPIError(feishuTransport)} {
 		s, posts, calls := cotHub(t, false)
-		r, _ := cotRun(s)
+		r := cotRun(s)
 		withCot(s, r)
 		n := 0
 		s.hub.(*fakeHub).answerApp(AppFeishu, FeishuCotAppend, func(p json.RawMessage) (any, error) {
@@ -371,7 +363,7 @@ func TestCotAppendWithoutReplyIsNotSentAgain(t *testing.T) {
 			return map[string]any{}, nil
 		})
 		feishuSink{s}.progress(context.Background(), r, time.Second, nil, "")
-		s.finishChannelRun(r, &channel.Result{Answer: "结论"})
+		finishRun(s, r, &channel.Result{Answer: "结论"})
 		got := strings.Join(*calls, " ")
 		if strings.Count(got, "RUN_STARTED") != 1 || strings.Count(got, "TOOL_CALL_START") != 1 {
 			t.Fatalf("%v: sent again: %s", fail, got)
@@ -390,7 +382,7 @@ func TestCotEndIsTriedAgain(t *testing.T) {
 		t.Run(failure.Error(), func(t *testing.T) {
 			s, posts, calls := cotHub(t, false)
 			s.setLarkTimingList("cot_end_tries", []time.Duration{0, 0, 0})
-			r, _ := cotRun(s)
+			r := cotRun(s)
 			withCot(s, r)
 			feishuSink{s}.progress(context.Background(), r, time.Second, nil, "")
 			s.hub.(*fakeHub).answerApp(AppFeishu, FeishuCotAppend, func(json.RawMessage) (any, error) { return nil, feishuAPIError(99991400) })
@@ -403,7 +395,7 @@ func TestCotEndIsTriedAgain(t *testing.T) {
 				*calls = append(*calls, "complete")
 				return map[string]any{}, nil
 			})
-			s.finishChannelRun(r, &channel.Result{Answer: "结论"})
+			finishRun(s, r, &channel.Result{Answer: "结论"})
 			if n != 3 || !strings.HasSuffix(strings.Join(*calls, " "), "complete") || len(*posts) != 1 {
 				t.Fatalf("tries %d, calls %v, posts %v", n, *calls, *posts)
 			}

@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/settings/timezone"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -1953,9 +1954,7 @@ func TestRecoveryGuardSources(t *testing.T) {
 				pred := todoPredecessorInfo{planPerm: "plan", planReadonly: true}
 				err = s.checkContinuationPermission(ctx, todo, pred, "server", "bypassPermissions", false, false)
 			} else {
-				s.reports.mu.Lock()
-				s.reports.loaded, s.reports.stages = true, map[string]todoStage{todo.ID: {Readonly: true}}
-				s.reports.mu.Unlock()
+				setStage(s, todo.ID, stages.TodoStage{Readonly: true})
 				err = s.checkDispatchReuseForStart(ctx, "lead1", PlanTask{InboxItem: todo.InboxItem}, nil)
 			}
 			if err == nil {

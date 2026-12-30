@@ -36,14 +36,13 @@ func (e *Retry) Cause() error { return e.err }
 const EndedAskFor = 10 * time.Minute
 
 // AskBook is the locked channel ask state plus the hub and reply effects AnswerAsk needs. Lock/Unlock bracket the
-// sections that touch the book; the other methods named Locked assume the caller holds the lock. Hub calls are never
-// made between Lock and Unlock.
+// book; every method but AskPort's runs under it unless it says otherwise. The state half belongs to the book's owner
+// (conversation/channels), which joins it with the caller's AskPort.
 type AskBook interface {
 	Lock()
 	Unlock()
 	LoadState(ctx context.Context)
-	// StateLoaded reports whether the root has loaded its persisted channel
-	// state. Callers that mutate the book hold Lock.
+	// StateLoaded reports whether the asks are in memory.
 	StateLoaded() bool
 	Asks() []*channel.Ask
 	SetAsks([]*channel.Ask)
@@ -53,10 +52,16 @@ type AskBook interface {
 	EndedAsks(id string) []*channel.Ask    // that ended just now without being answered in the channel
 	ForgetEnded(id string, a *channel.Ask) // nil: all of them
 	Now() time.Time
+	AskPort
+}
+
+// AskPort is the half of an ask outside the book: what waits at the hub, the answer handed in, and the cards. It never
+// runs under the book's lock.
+type AskPort interface {
 	PendingIDs(ctx context.Context) map[string]time.Time
 	ResolveAt(ctx context.Context, ch, askID string, r proto.Resolution, action string, expected *time.Time) (assistantwire.InteractionResolveReceipt, error)
 	BotLang(ctx context.Context) i18n.Lang
-	// PutAwayIDs are the cards put away while their terminals cannot be read, a map of the caller's own. Not called under Lock.
+	// PutAwayIDs are the cards a computer put away: they may come back.
 	PutAwayIDs() map[string]bool
 	CardPort
 }
@@ -338,4 +343,9 @@ func AnsweredElsewhere(ctx context.Context, b AskBook, id string, m channel.Mess
 		reply(i18n.T(b.BotLang(ctx), "assistant-channels_plugin.answered_elsewhere"))
 	}
 	return told
+}
+
+// FailureNotice tells the owner that their message did not go in, and why.
+func FailureNotice(lang i18n.Lang, err error) string {
+	return i18n.T(lang, "assistant-channels_plugin.not_sent", i18n.Args{"error": textfmt.Clip(textfmt.OneLine(err.Error()), 200)})
 }

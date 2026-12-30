@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -408,7 +409,7 @@ func TestTodosV2SharedBlockers(t *testing.T) {
 		URL: "https://GitHub.com/Acme/Core/pull/88/?w=1#discussion",
 	})
 	s.todos.todos[prB.ID].PRURL = "https://github.com/acme/core/pull/88/"
-	s.todos.todos[prB.ID].PRStatus = &TodoPRStatus{
+	s.todos.todos[prB.ID].PRStatus = &stages.TodoPRStatus{
 		URL:   "https://github.com/acme/core/pull/88/",
 		State: "open", CheckedAt: now,
 	}
@@ -773,11 +774,11 @@ func TestTodosV2RepoGateHTTP(t *testing.T) {
 			ID: blockedID, Title: "Cross-repo feature with CI failure", CreatedAt: now.Add(-4 * time.Minute),
 			UpdatedAt: now.Add(-4 * time.Minute),
 			PRURL:     "https://github.com/org/backend/pull/101",
-			PRStatus: &TodoPRStatus{
+			PRStatus: &stages.TodoPRStatus{
 				URL:   "https://github.com/org/backend/pull/101",
 				State: "open", Review: "approved", Checks: "failure", CheckedAt: now.Add(-time.Minute),
 			},
-			OtherPRs: []TodoPRStatus{
+			OtherPRs: []stages.TodoPRStatus{
 				{
 					URL:   "https://github.com/org/frontend/pull/202",
 					State: "merged", CheckedAt: now,
@@ -792,11 +793,11 @@ func TestTodosV2RepoGateHTTP(t *testing.T) {
 			ID: readyID, Title: "Cross-repo feature all targets ready", CreatedAt: now.Add(-3 * time.Minute),
 			UpdatedAt: now.Add(-3 * time.Minute),
 			PRURL:     "https://github.com/org/api/pull/11",
-			PRStatus: &TodoPRStatus{
+			PRStatus: &stages.TodoPRStatus{
 				URL:   "https://github.com/org/api/pull/11",
 				State: "merged", CheckedAt: now,
 			},
-			OtherPRs: []TodoPRStatus{
+			OtherPRs: []stages.TodoPRStatus{
 				{
 					URL:   "https://github.com/org/web/pull/22",
 					State: "open", Review: "approved", Checks: "success", CheckedAt: now,
@@ -811,7 +812,7 @@ func TestTodosV2RepoGateHTTP(t *testing.T) {
 			ID: refOnlyID, Title: "Research task with reference repo only", CreatedAt: now.Add(-2 * time.Minute),
 			UpdatedAt: now.Add(-2 * time.Minute),
 			PRURL:     "https://github.com/org/upstream-ref/pull/77",
-			PRStatus: &TodoPRStatus{
+			PRStatus: &stages.TodoPRStatus{
 				URL:   "https://github.com/org/upstream-ref/pull/77",
 				State: "open", Checks: "failure", CheckedAt: now,
 			},
@@ -1011,7 +1012,7 @@ func TestTodosV2RepoGateUnlinkedTargetNeedsExplicitPR(t *testing.T) {
 		todoID: {
 			ID: todoID, Title: "Target repo bound without explicit links", CreatedAt: now, UpdatedAt: now,
 			PRURL: "https://github.com/org/core/pull/5",
-			PRStatus: &TodoPRStatus{
+			PRStatus: &stages.TodoPRStatus{
 				URL:   "https://github.com/org/core/pull/5",
 				State: "open", Checks: "failure", CheckedAt: now.Add(-time.Hour),
 			},

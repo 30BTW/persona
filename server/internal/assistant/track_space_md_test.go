@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -123,7 +124,7 @@ func TestSpaceStateUpdateFromTheSpaceKindsOwnConversation(t *testing.T) {
 		return out, bad
 	}
 
-	s.originSet(ctx, "server", sid, OriginExtension, testSpaceKindOwner, testSpaceKindOwner)
+	s.originSet(ctx, "server", sid, conversationhistory.OriginExtension, testSpaceKindOwner, testSpaceKindOwner)
 	if !s.outwardReader(ctx, "server", sid) {
 		t.Fatal("the fixture's conversation is not an outward reader: the test no longer reproduces the refusal")
 	}
@@ -132,10 +133,10 @@ func TestSpaceStateUpdateFromTheSpaceKindsOwnConversation(t *testing.T) {
 	}
 
 	for _, tc := range []struct{ name, machine, origin, ext string }{
-		{"another extension", "server", OriginExtension, "other-ext"},
-		{"a Feishu /agent", "server", OriginLarkAgent, testSpaceKindOwner},
-		{"the inbox's twin", "server", OriginInbox, ""},
-		{"another machine", "elsewhere", OriginExtension, testSpaceKindOwner},
+		{"another extension", "server", conversationhistory.OriginExtension, "other-ext"},
+		{"a Feishu /agent", "server", conversationhistory.OriginLarkAgent, testSpaceKindOwner},
+		{"the inbox's twin", "server", conversationhistory.OriginInbox, ""},
+		{"another machine", "elsewhere", conversationhistory.OriginExtension, testSpaceKindOwner},
 	} {
 		s.originSet(ctx, tc.machine, sid, tc.origin, tc.ext, tc.ext)
 		calls := len(n.calls)
@@ -146,7 +147,7 @@ func TestSpaceStateUpdateFromTheSpaceKindsOwnConversation(t *testing.T) {
 		}
 	}
 
-	s.originSet(ctx, "server", sid, OriginExtension, testSpaceKindOwner, testSpaceKindOwner)
+	s.originSet(ctx, "server", sid, conversationhistory.OriginExtension, testSpaceKindOwner, testSpaceKindOwner)
 	s.trackKindsExt = ownerlessTrackKinds{}
 	s.tracksChanged()
 	calls := len(n.calls)
@@ -156,7 +157,7 @@ func TestSpaceStateUpdateFromTheSpaceKindsOwnConversation(t *testing.T) {
 
 	installTestTrackKinds(s)
 	s.tracksChanged()
-	s.originSet(ctx, "server", sid, OriginUser, "", "")
+	s.originSet(ctx, "server", sid, conversationhistory.OriginUser, "", "")
 	if out, isErr := call(); isErr || len(n.calls) != calls {
 		t.Errorf("the user's conversation: %s", out)
 	}
@@ -168,7 +169,7 @@ func TestIsolatedSpaceTrust(t *testing.T) {
 	if h.IsolatedSpace(ctx, "node-b", id) {
 		t.Fatal("untrusted review")
 	}
-	s.originSet(ctx, "node-b", id, OriginUser, "", "")
+	s.originSet(ctx, "node-b", id, conversationhistory.OriginUser, "", "")
 	if !h.IsolatedSpace(ctx, "node-b", id) {
 		t.Fatal("trusted review")
 	}
@@ -180,7 +181,7 @@ func TestSpaceToolsTrust(t *testing.T) {
 	if toolListed(s.spaceTools(ctx, "node-b", id), spaceStateTool) {
 		t.Fatal("untrusted session")
 	}
-	s.originSet(ctx, "node-b", id, OriginUser, "", "")
+	s.originSet(ctx, "node-b", id, conversationhistory.OriginUser, "", "")
 	if !toolListed(s.spaceTools(ctx, "node-b", id), spaceStateTool) {
 		t.Fatal("trusted session")
 	}

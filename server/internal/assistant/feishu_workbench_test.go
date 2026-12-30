@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -71,7 +72,7 @@ func (e *workbenchEnv) command(cmd string) (bool, string) {
 	default:
 		return true, ""
 	}
-	return false, stripContext(text)
+	return false, channelpace.ClipContext(text)
 }
 
 // startCard is the /start form the bot posts.

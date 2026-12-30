@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole/supervisionroleadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -72,7 +73,7 @@ func TestRuntimeScheduledLeaderAcceptsOwnerFollowUp(t *testing.T) {
 	side := proto.Session{SessionID: "scheduled-run", MachineID: "server", Assistant: true, SourceKind: proto.SourceRuntime, Agent: "dsh", Launcher: "dsh", Status: proto.StatusIdle}
 	setSettings(t, s, func(v *Settings) { v.Leaders = []string{side.SessionID} })
 	f.setSessions("server", side)
-	s.originSet(ctx, side.MachineID, side.SessionID, OriginTask, "scheduled-check", "")
+	s.originSet(ctx, side.MachineID, side.SessionID, conversationhistory.OriginTask, "scheduled-check", "")
 	guardRuntimeFollowUp(f, side.SessionID)
 
 	sendRuntimeOwnerFollowUp(t, s, side.SessionID)

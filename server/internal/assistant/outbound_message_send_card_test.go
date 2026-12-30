@@ -18,6 +18,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -61,7 +62,7 @@ func TestFirstTurnMessageSendKeepsItsStartsCard(t *testing.T) {
 	if err := st.PutSetting(ctx, standing.IdentityKey, "user"); err != nil {
 		t.Fatal(err)
 	}
-	for i, origin := range []string{OriginLarkAgent, OriginExtension, OriginUser} {
+	for i, origin := range []string{conversationhistory.OriginLarkAgent, conversationhistory.OriginExtension, conversationhistory.OriginUser} {
 		started, err := h.Service.Start(ctx, StartParams{Text: "Hello", Origin: origin})
 		if err != nil {
 			t.Fatal(err)
@@ -70,7 +71,7 @@ func TestFirstTurnMessageSendKeepsItsStartsCard(t *testing.T) {
 		if _, err := h.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes})}); err != nil {
 			t.Fatal(err)
 		}
-		want := map[bool]proto.ToneCardID{true: "tc_00000000000000b1", false: "tc_00000000000000b2"}[origin == OriginUser]
+		want := map[bool]proto.ToneCardID{true: "tc_00000000000000b1", false: "tc_00000000000000b2"}[origin == conversationhistory.OriginUser]
 		if res := <-done; res.err != nil || len(st.audit) != i+1 || st.audit[i].ToneCard != want || st.audit[i].ToneCardVersion != 1 {
 			t.Fatalf("%s: %v %+v", origin, res.err, st.audit)
 		}
@@ -79,14 +80,14 @@ func TestFirstTurnMessageSendKeepsItsStartsCard(t *testing.T) {
 	h.f.mu.Lock()
 	h.f.onAssistantSend = func(_ *fakeHub, p map[string]any) { id, _ := p["new_session_id"].(string); early = tc.Spoken(id) }
 	h.f.mu.Unlock()
-	if _, err := h.Service.Start(ctx, StartParams{Text: "Hello", Origin: OriginExtension, NewSessionID: "s_chosen"}); err != nil ||
+	if _, err := h.Service.Start(ctx, StartParams{Text: "Hello", Origin: conversationhistory.OriginExtension, NewSessionID: "s_chosen"}); err != nil ||
 		early != (proto.ToneCardRef{ID: "tc_00000000000000b2", Version: 1}) || tc.Spoken("s_chosen") != early {
 		t.Fatalf("a chosen id's card before the start returned: %v %+v", err, early)
 	}
 	h.f.mu.Lock()
 	h.f.failAssistant = errors.New("the launcher is missing")
 	h.f.mu.Unlock()
-	if _, err := h.Service.Start(ctx, StartParams{Text: "Hello", Origin: OriginExtension, NewSessionID: "s_failed"}); err == nil ||
+	if _, err := h.Service.Start(ctx, StartParams{Text: "Hello", Origin: conversationhistory.OriginExtension, NewSessionID: "s_failed"}); err == nil ||
 		early != (proto.ToneCardRef{ID: "tc_00000000000000b2", Version: 1}) || tc.Spoken("s_failed") != (proto.ToneCardRef{}) {
 		t.Fatalf("a failed start kept its card: %v %+v", err, tc.Spoken("s_failed"))
 	}

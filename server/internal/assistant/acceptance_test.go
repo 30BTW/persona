@@ -748,13 +748,13 @@ func TestSupervisorAcceptedLeavesABigFeatureToTheOwner(t *testing.T) {
 		t.Fatalf("%d waiting for the owner", n)
 	}
 	ctx := context.Background()
-	if got := s.todoStages(ctx)[todo.ID]; got.Stage != "deploy" || got.Verified {
+	if got := s.taskStage(ctx, todo.ID); got.Stage != "deploy" || got.Verified {
 		t.Fatalf("waiting for owner: %+v", got)
 	}
 	if ok, err := s.acceptTry(ctx, todo.ID, ""); err != nil || !ok.taken {
 		t.Fatalf("owner acceptance: %v %v", ok, err)
 	}
-	if got := s.todoStages(ctx)[todo.ID]; got.Stage != "verify" || !got.Verified {
+	if got := s.taskStage(ctx, todo.ID); got.Stage != "verify" || !got.Verified {
 		t.Fatalf("accepted by owner: %+v", got)
 	}
 }

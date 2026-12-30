@@ -26,6 +26,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs/briefstest"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -192,9 +193,7 @@ func conclusionServiceWithHub(t *testing.T, st Store, onlyConclusions bool, wrap
 		opts.Hub = wrap(f)
 	}
 	s, todo = newSupervisedServiceOnHub(t, f, st, opts)
-	s.reports.mu.Lock()
-	s.reports.delay = testReportDelay
-	s.reports.mu.Unlock()
+	tapReports(t, s, testReportDelay, 0, false)
 	var mu sync.Mutex
 	var cards, said []string
 	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
@@ -466,18 +465,6 @@ func (f *fakeHub) interrupted() []string {
 
 func (f *fakeHub) sentTo(id string) int { return len(assistantSendsTo(f, id)) }
 
-// waitReportQueue waits for the scheduled report send to finish, including batches that produce no card.
-func waitReportQueue(t *testing.T, s *Service) {
-	t.Helper()
-	waitFor(t, "the report queue", func() bool {
-		s.reports.sending.Lock()
-		defer s.reports.sending.Unlock()
-		s.reports.mu.Lock()
-		defer s.reports.mu.Unlock()
-		return !s.reports.timer.Armed() && len(s.reports.pending) == 0
-	})
-}
-
 // testReportDelay is the tests' reportDelay: short, set on each service (never the shared constant).
 const testReportDelay = 50 * time.Millisecond
 
@@ -495,9 +482,7 @@ func reportServiceWith(t *testing.T, feats FeishuFeatures, stores ...Store) (*Se
 		st = stores[0]
 	}
 	s, f := newTaskServiceOn(t, st)
-	s.reports.mu.Lock()
-	s.reports.delay = testReportDelay
-	s.reports.mu.Unlock()
+	tapReports(t, s, testReportDelay, 0, false)
 	var mu sync.Mutex
 	var posts []string
 	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
@@ -1181,10 +1166,7 @@ func failedStartReviewService(t *testing.T, withStore bool) (*Service, *fakeHub,
 		st = todoTestDB(t)
 	}
 	s, f := newQuietServiceOn(t, st)
-	s.reports.mu.Lock()
-	s.reports.delay = time.Hour
-	s.reports.mu.Unlock()
-	t.Cleanup(func() { s.reports.timer.Cancel() })
+	tapReports(t, s, testReportDelay, testReportDelay, true)
 	return s, f, st
 }
 
@@ -1372,7 +1354,7 @@ func mechanicalFixture(t *testing.T) (*Service, *fakeHub, Todo, proto.Session, t
 	f.setSessions("box", c)
 	todo := Todo{ID: "todo-mechanical", Title: "Ship change", PRURL: "https://github.com/example/repo/pull/12",
 		Agents:      []TodoAgent{{MachineID: "box", SessionID: c.SessionID, Cwd: c.Cwd, Source: "manual"}},
-		Delivery:    &TodoDelivery{State: deliveryPR, Unblock: unblockOther, Gate: "upstream review", At: now.Add(-time.Hour)},
+		Delivery:    &stages.TodoDelivery{State: stages.DeliveryPR, Unblock: stages.UnblockOther, Gate: "upstream review", At: now.Add(-time.Hour)},
 		Supervision: &Supervision{Supervisor: "conv1", DoneWhen: []string{"live and verified"}, UpdatedAt: now.Add(-2 * time.Hour)}}
 	s.todos.mu.Lock()
 	if s.todos.todos == nil {

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -44,20 +45,11 @@ func TestTaskReviewClosesAFailedStart(t *testing.T) {
 				tr := triageTodo(listedTodo{Todo: before}, noSessions, time.Now(), time.Time{}, time.UTC, false)
 				failSupervisionIf(t, tr.Section != triageWaiting || tr.Rule != ruleFailedStart, "unreviewed failed start is not actionable: %+v", tr)
 				waitFor(t, "the original failed-start report", func() bool {
-					s.reports.mu.Lock()
-					defer s.reports.mu.Unlock()
-					item := s.reports.pending[todo.ID]
-					return item != nil && item.state == reportFailed
+					r, waits := waitingReport(t, s, todo.ID)
+					return waits && r.Is(reports.Failed)
 				})
 
-				s.reports.mu.Lock()
-				pending := s.reports.pending[todo.ID]
-				var reportBefore reportItem
-				hadReport := pending != nil
-				if hadReport {
-					reportBefore = *pending
-				}
-				s.reports.mu.Unlock()
+				reportBefore, hadReport := waitingReport(t, s, todo.ID)
 				postsBefore := len(f.appParams(AppFeishu, FeishuPost))
 				textsBefore := len(f.appParams(AppFeishu, FeishuText))
 				pushesBefore := len(f.pushed())
@@ -89,10 +81,8 @@ func TestTaskReviewClosesAFailedStart(t *testing.T) {
 				tr = triageTodo(listedTodo{Todo: got}, noSessions, time.Now(), time.Time{}, time.UTC, false)
 				failSupervisionIf(t, tr.Section == triageWaiting || tr.Rule == ruleFailedStart, "the reviewed failed start still asks for action: %+v", tr)
 
-				s.reports.mu.Lock()
-				afterReport := s.reports.pending[todo.ID]
-				s.reports.mu.Unlock()
-				if hadReport != (afterReport != nil) || hadReport && (afterReport.state != reportBefore.state || afterReport.text != reportBefore.text) {
+				afterReport, hasReport := waitingReport(t, s, todo.ID)
+				if hadReport != hasReport || afterReport.State() != reportBefore.State() || afterReport.Text() != reportBefore.Text() {
 					t.Fatalf("a close report was added: before=%+v, after=%+v", reportBefore, afterReport)
 				}
 				if askOf(s, todo.ID) != nil || len(f.appParams(AppFeishu, FeishuPost)) != postsBefore ||

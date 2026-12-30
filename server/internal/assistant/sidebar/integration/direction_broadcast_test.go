@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -47,8 +48,8 @@ func TestDirectionTreeBroadcastsDirectSessionState(t *testing.T) {
 			ctx := t.Context()
 			st := newDirectionTreeStore(t, assistant.Settings{MachineID: "box", Main: "main"})
 			origins := map[string]map[string]string{
-				"assistant-child": {"origin": assistant.OriginSpawned, "ref": origin, "machine_id": "box"},
-				"unknown-child":   {"origin": assistant.OriginSpawned, "ref": "unknown", "machine_id": "box"},
+				"assistant-child": {"origin": conversationhistory.OriginSpawned, "ref": origin, "machine_id": "box"},
+				"unknown-child":   {"origin": conversationhistory.OriginSpawned, "ref": "unknown", "machine_id": "box"},
 			}
 			if err := st.PutSetting(ctx, "assistant.origins", origins); err != nil {
 				t.Fatal(err)
@@ -144,7 +145,7 @@ func TestDirectionTreeBroadcastsDirectSessionState(t *testing.T) {
 func TestDirectionTreeTaskAgentsKeepOneHome(t *testing.T) {
 	store := newDirectionTreeStore(t, assistant.Settings{MachineID: "box", Main: "main"})
 	if err := store.PutSetting(t.Context(), "assistant.origins", map[string]map[string]string{
-		"trail-worker": {"origin": assistant.OriginSpawned, "ref": "ordinary", "machine_id": "box"},
+		"trail-worker": {"origin": conversationhistory.OriginSpawned, "ref": "ordinary", "machine_id": "box"},
 	}); err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	dc "github.com/nwverse/persona/server/internal/assistant/dispatch/dispatchcontrol"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -93,10 +94,10 @@ func (s *Service) startDefaultsPreviewRoutes() {
 			return
 		}
 		origin := strings.TrimSpace(in.Task.Origin)
-		if origin == "origin:"+OriginInbox {
-			origin = OriginInbox
+		if origin == "origin:"+conversationhistory.OriginInbox {
+			origin = conversationhistory.OriginInbox
 		}
-		allowedOrigins := []string{OriginUser, OriginChannel, OriginInbox, OriginTask, OriginSpawned, OriginLarkAgent, OriginExtension, OriginWeeklyReview, OriginAside}
+		allowedOrigins := []string{conversationhistory.OriginUser, conversationhistory.OriginChannel, conversationhistory.OriginInbox, conversationhistory.OriginTask, conversationhistory.OriginSpawned, conversationhistory.OriginLarkAgent, conversationhistory.OriginExtension, conversationhistory.OriginWeeklyReview, conversationhistory.OriginAside}
 		if origin != "" && !slices.Contains(allowedOrigins, origin) {
 			apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("assistant-start_defaults_preview.field_one_of", i18n.Args{
 				"field": i18n.Verbatim("task.origin"), "values": i18n.Verbatim(strings.Join(allowedOrigins, ", ")),

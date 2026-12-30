@@ -275,24 +275,12 @@ func (s *Service) placeCard(ix *proto.Interaction) {
 }
 
 // startedAssistantMatcher precomputes a lock-free matcher for headless non-guest custom-cwd conversations
-// started by this manager on m (originByStart), safe to evaluate inside SessionsWhere and decorateInventory.
+// started by this manager on m (origins.Book.StartedIDs), safe to evaluate inside SessionsWhere and decorateInventory.
 func (s *Service) startedAssistantMatcher(ctx context.Context, m fleetMachine) sessionauth.StartedMatcher {
 	if m.ID == "" {
 		return sessionauth.StartedMatcher{}
 	}
-	s.origins.mu.Lock()
-	var ids map[string]struct{}
-	if s.originsLocked(ctx) {
-		for id, o := range s.origins.m {
-			if o != nil && o.By == originByStart && s.sameMachine(m.ID, o.MachineID) {
-				if ids == nil {
-					ids = map[string]struct{}{}
-				}
-				ids[id] = struct{}{}
-			}
-		}
-	}
-	s.origins.mu.Unlock()
+	ids := s.origins().StartedIDs(ctx, m.ID)
 	if len(ids) == 0 {
 		return sessionauth.StartedMatcher{}
 	}

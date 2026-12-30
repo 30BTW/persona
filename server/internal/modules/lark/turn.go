@@ -84,7 +84,7 @@ func (f feishuSink) progress(ctx context.Context, r *channel.Run, took time.Dura
 		return
 	}
 	v := s.h.RunProgress(r)
-	scope := s.cotScope(r)
+	scope := cotScope(s.runExts(r, readChatKey, "chat"))
 	switch {
 	case v.Waiting == "checking":
 		// This notice must also reach a chat using an agent message for progress.
@@ -281,7 +281,7 @@ func (f feishuSink) answer(ctx context.Context, r *channel.Run, answer, note str
 	native := false
 	var worker *cotWorker
 	var repair *cotFallback
-	scope := s.cotScope(r)
+	scope := cotScope(s.runExts(r, readChatKey, "chat"))
 	read := readRun(r.Ext)
 	images := botcard.FeishuDiagramImageUploaderForOwnerDM(s.h.Call, r.Ext, read)
 	var answerImgs botcard.AnswerImageResolver

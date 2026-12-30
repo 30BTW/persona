@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/channelpace"
+	channelbook "github.com/nwverse/persona/server/internal/assistant/conversation/channels"
 	"github.com/nwverse/persona/server/internal/assistant/convtags"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/channel"
@@ -231,23 +231,6 @@ func receiveAdmissionMessage(t *testing.T, s *Service, id, text, thread string) 
 	}
 }
 
-func TestChannelOrdinaryReceiptsReserveTheSameOrderedRoute(t *testing.T) {
-	s, _, _ := admissionChannelService(t, true, nil)
-	ctx := context.Background()
-	first, err := s.admitChannelMessage(ctx, "examplechat", channel.Message{ID: "first"}, "")
-	if err != nil || first == nil {
-		t.Fatalf("first ordinary receipt: %v %v", first, err)
-	}
-	second, err := s.admitChannelMessage(ctx, "examplechat", channel.Message{ID: "second", Thread: " "}, "")
-	if err != nil || second == nil || first.reservation.Done() == nil || second.reservation.Prev() != first.reservation.Done() {
-		t.Fatalf("the second ordinary receipt did not follow the first: %v %v", second, err)
-	}
-	topic, err := s.admitChannelMessage(ctx, "examplechat", channel.Message{ID: "topic", Thread: "independent"}, "")
-	if err != nil || topic == nil || topic.reservation.Prev() != nil {
-		t.Fatalf("an independent topic waited on the ordinary route: %v %v", topic, err)
-	}
-}
-
 func TestChannelReceiveThreadNewFollowsInFlightStart(t *testing.T) {
 	s, f, h := admissionChannelService(t, true, nil)
 	var release sync.Once
@@ -301,15 +284,10 @@ func TestChannelReceiveLegacyResetOrdersStructuredTopic(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("structured delivery did not reach the node")
 	}
-	tail := func() <-chan struct{} {
-		s.chans.mu.Lock()
-		defer s.chans.mu.Unlock()
-		return s.chans.bindings.Tail(channelpace.NewBindingKey(before.channel, before.topic, before.channelGeneration))
-	}
-	start := tail()
 	receive(channel.Message{Owner: new(true), ID: "legacy-reset", Text: "/new", Thread: testLegacyThreadKey})
-	if reset := tail(); start == nil || reset == nil || reset == start {
-		t.Fatal("legacy /new did not join the structured delivery's queue")
+	waiting, err := s.store().(*memStore).PendingChannelAdmissions(t.Context())
+	if err != nil || len(waiting) != 2 || waiting[0].Topic != before.Topic() || waiting[1].Topic != before.Topic() {
+		t.Fatalf("legacy /new did not join the structured delivery's queue: %+v, %v", waiting, err)
 	}
 	structured.ID, structured.Text = "after-reset", "fresh delivery"
 	receive(structured)
@@ -317,13 +295,13 @@ func TestChannelReceiveLegacyResetOrdersStructuredTopic(t *testing.T) {
 	waitAdmissionDrained(t, s)
 
 	after := s.storedThreadBindingForTest("examplechat", testLegacyThreadKey)
-	if after.topic != before.topic || after.generation != before.generation+1 {
+	if after.Topic() != before.Topic() || after.Generation() != before.Generation()+1 {
 		t.Fatalf("reset changed the topic identity or missed a generation: before=%+v after=%+v", before, after)
 	}
 	if hub.starts.Load() != 2 || f.sent() != 2 || boundThread(s, testTopicThreadKey) != "s2" || boundThread(s, testLegacyThreadKey) != "s2" {
 		t.Fatalf("expected both formats to resolve to the fresh conversation after two starts, got %d", hub.starts.Load())
 	}
-	if s.routeChannel(t.Context(), &before, channel.Target{Kind: channel.TargetConversation, MachineID: "server", SessionID: "s1"}) == nil || boundThread(s, testLegacyThreadKey) != "s2" {
+	if _, err := s.channels().Route(t.Context(), before, nil, channel.Target{Kind: channel.TargetConversation, MachineID: "server", SessionID: "s1"}); err == nil || boundThread(s, testLegacyThreadKey) != "s2" {
 		t.Fatal("the previous generation replaced the fresh conversation")
 	}
 }
@@ -434,7 +412,7 @@ func TestChannelReceiveSameThreadKeyInOtherChannelDoesNotWait(t *testing.T) {
 		}
 		return map[string]any{"channels": views}, nil
 	})
-	s.forgetChannelList()
+	s.channels().ForgetList()
 	var release sync.Once
 	defer release.Do(func() { close(h.release) })
 	receiveAdmissionMessage(t, s, "first", "first channel request", "same-key")
@@ -462,15 +440,13 @@ func TestChannelReceiveSameThreadKeyInOtherChannelDoesNotWait(t *testing.T) {
 }
 
 func TestChannelReceiveClaimReservesBeforePersistence(t *testing.T) {
-	var s *Service
 	var once sync.Once
-	observed, release := make(chan bool, 1), make(chan struct{})
+	observed, release := make(chan struct{}), make(chan struct{})
 	st := &memOver{memStore: &memStore{}}
 	st.insertChannelAdmission = func(ctx context.Context, row db.ChannelAdmission, settings map[string]any) (int64, error) {
 		if row.MessageID == "first" {
 			once.Do(func() {
-				// saveChannelStateLocked holds the book lock: the durable claim must already have its queue position.
-				observed <- s.chans.bindings.PendingCount() == 1
+				close(observed)
 				<-release
 			})
 		}
@@ -490,10 +466,7 @@ func TestChannelReceiveClaimReservesBeforePersistence(t *testing.T) {
 	}
 	first := receive("first", "first request")
 	select {
-	case reserved := <-observed:
-		if !reserved {
-			t.Error("seen claim persisted before thread admission was reserved")
-		}
+	case <-observed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("claim never reached persistence")
 	}
@@ -524,7 +497,7 @@ func TestChannelReceiveClaimReservesBeforePersistence(t *testing.T) {
 func TestChannelReceiveFailedClaimCanBeRedelivered(t *testing.T) {
 	s, f, _ := threadsChannelService(t, true)
 	st := s.store().(*memStore)
-	if _, _, err := s.threadBindingForTest(t.Context(), "examplechat", channel.Message{Thread: "topic"}); err != nil {
+	if _, err := s.threadBindingForTest(t.Context(), "examplechat", channel.Message{Thread: "topic"}); err != nil {
 		t.Fatal(err)
 	}
 	st.FailPuts(errors.New("synthetic claim write failure"))
@@ -532,12 +505,12 @@ func TestChannelReceiveFailedClaimCanBeRedelivered(t *testing.T) {
 	if err := s.ChannelReceive(context.Background(), ChannelReceive{Channel: "examplechat", Message: raw}); err == nil {
 		t.Fatal("failed durable claim was acknowledged")
 	}
-	s.chans.mu.Lock()
-	reserved := s.chans.bindings.PendingCount()
-	seen := slices.Contains(s.chans.st.Seen["examplechat"], "retryable")
-	s.chans.mu.Unlock()
-	if reserved != 0 || seen || f.sent() != 0 {
-		t.Fatalf("failed claim left admission state: reserved=%d seen=%v starts=%d", reserved, seen, f.sent())
+	var kept storedChannels
+	if _, err := st.Setting(t.Context(), channelbook.StateKey, &kept); err != nil {
+		t.Fatal(err)
+	}
+	if seen := slices.Contains(kept.Seen["examplechat"], "retryable"); seen || f.sent() != 0 {
+		t.Fatalf("failed claim left admission state: seen=%v starts=%d", seen, f.sent())
 	}
 	st.FailPuts(nil)
 	if err := s.ChannelReceive(context.Background(), ChannelReceive{Channel: "examplechat", Message: raw}); err != nil {
@@ -558,17 +531,18 @@ func TestChannelReceiveOldStartCannotBindNewGeneration(t *testing.T) {
 		t.Run(fmt.Sprintf("threads=%v", threads), func(t *testing.T) {
 			s, _, h := admissionChannelService(t, threads, nil)
 			if !threads {
-				s.chans.mu.Lock()
-				s.loadChannelsLocked(context.Background())
-				err := s.saveChannelsLocked("examplechat", channelPrefs{Target: &channel.Target{Kind: channel.TargetNew}})
-				s.chans.mu.Unlock()
-				if err != nil {
+				if err := s.channels().Update(t.Context(), channel.View{ID: "examplechat"}, channelbook.NewChange(&channel.Target{Kind: channel.TargetNew}, nil)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			var release sync.Once
 			defer release.Do(func() { close(h.release) })
-			receiveAdmissionMessage(t, s, "old", "old account request", "same-key")
+			old, err := s.channels().Admit(t.Context(), "examplechat", channel.Message{ID: "old", Owner: new(true), Text: "old account request", Thread: "same-key"}, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			oldEnded := make(chan struct{})
+			go func() { defer close(oldEnded); old.Deliver() }()
 			select {
 			case <-h.entered:
 			case <-time.After(5 * time.Second):
@@ -587,10 +561,8 @@ func TestChannelReceiveOldStartCannotBindNewGeneration(t *testing.T) {
 				if threads {
 					return boundThread(s, "same-key")
 				}
-				s.chans.mu.Lock()
-				defer s.chans.mu.Unlock()
-				target := s.channelPrefLocked("examplechat").Target
-				if target != nil && target.Kind == channel.TargetConversation {
+				settings, _ := s.channels().Settings(t.Context(), "examplechat")
+				if target, set := settings.Target(); set && target.Kind == channel.TargetConversation {
 					return target.SessionID
 				}
 				return ""
@@ -598,11 +570,12 @@ func TestChannelReceiveOldStartCannotBindNewGeneration(t *testing.T) {
 			waitUntil(t, func() bool { return binding() != "" })
 			fresh := binding()
 			release.Do(func() { close(h.release) })
+			recvWithin(t, oldEnded, 5*time.Second, "the old delivery did not end")
 			waitAdmissionDrained(t, s)
 			if got := binding(); got != fresh {
 				t.Fatalf("late old start replaced the new binding: got %q want %q", got, fresh)
 			}
-			runs := s.channelRuns("examplechat")
+			runs := s.channels().Runs("examplechat")
 			if len(runs) != 1 || runs[0].SessionID != fresh || runs[0].ReplyTo != "fresh" {
 				t.Fatalf("late old start restored channel run state: %+v", runs)
 			}

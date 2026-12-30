@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance/acceptancetest"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -174,8 +175,8 @@ func TestProjectionReadsTheManagersWords(t *testing.T) {
 	cancelled.DoneAt, cancelled.DoneBy = ago(1), db.DoneByCancelled
 	cancelled.Supervision = ledger(reviewCancelled, TaskReview{At: *ago(1), Verdict: reviewCancelled, Note: "Not needed"})
 	reported.DoneAt, reported.DoneBy, reported.Kind = ago(1), db.DoneByReported, db.KindConcern
-	concern.Kind, concern.Delivery = db.KindConcern, &TodoDelivery{State: deliveryLive, At: *ago(2)}
-	deployed.Delivery = &TodoDelivery{State: deliveryLive, At: *ago(2)}
+	concern.Kind, concern.Delivery = db.KindConcern, &stages.TodoDelivery{State: stages.DeliveryLive, At: *ago(2)}
+	deployed.Delivery = &stages.TodoDelivery{State: stages.DeliveryLive, At: *ago(2)}
 	auto := base("auto")
 	auto.DoneAt, auto.DoneBy = ago(1), db.DoneByAuto
 	asked := func(id, outcome string, briefing bool) listedTodo {
@@ -494,8 +495,8 @@ func TestDeliveryApprovalProjectsToNeedsYou(t *testing.T) {
 	now := time.Now().UTC()
 	task := listedTodo{Todo: Todo{
 		ID: "todo_release", Title: "Release sample page", Origin: "main", PRURL: "https://github.com/example/app/pull/12",
-		Delivery: &TodoDelivery{State: deliveryPR, Unblock: unblockUser, Gate: "Approve the release", At: now.Add(-time.Hour)},
-		PRStatus: &TodoPRStatus{URL: "https://github.com/example/app/pull/12", State: "open", CheckedAt: now},
+		Delivery: &stages.TodoDelivery{State: stages.DeliveryPR, Unblock: stages.UnblockUser, Gate: "Approve the release", At: now.Add(-time.Hour)},
+		PRStatus: &stages.TodoPRStatus{URL: "https://github.com/example/app/pull/12", State: "open", CheckedAt: now},
 	}}
 	project := func() assistantwire.TodoSummary { return projection.View(projectionFacts(task, nil, time.UTC), now) }
 	if view := project(); view.Section != assistantwire.TodoListSectionNeedsYou || view.Line == nil ||
@@ -505,11 +506,11 @@ func TestDeliveryApprovalProjectsToNeedsYou(t *testing.T) {
 	if old := triageTodo(task, nil, now, time.Time{}, time.UTC, false); old.Section != triageWaiting {
 		t.Fatalf("legacy placement: %+v", old)
 	}
-	task.Delivery.Unblock = unblockOther
+	task.Delivery.Unblock = stages.UnblockOther
 	if view := project(); view.Section == assistantwire.TodoListSectionNeedsYou {
 		t.Fatalf("reviewer or CI wait needs the owner: %+v", view)
 	}
-	task.Delivery.Unblock, task.Todo.DoneAt = unblockUser, &now
+	task.Delivery.Unblock, task.Todo.DoneAt = stages.UnblockUser, &now
 	if view := project(); view.Phase != assistantwire.TodoPhaseDone {
 		t.Fatalf("closed task returned to the owner: %+v", view)
 	}
@@ -648,10 +649,10 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 	idMergedStale := e.task("Delivery merged stale", lead(withAgent("mac", "s-idle-old"), func(td *Todo) {
 		td.CreatedAt, td.UpdatedAt = old, old
 		td.Supervision.UpdatedAt = old
-		td.Delivery = &TodoDelivery{State: deliveryMerged, At: expired}
+		td.Delivery = &stages.TodoDelivery{State: stages.DeliveryMerged, At: expired}
 	}))
 	idLive := e.task("Delivery live", lead(withAgent("mac", "s-idle-recent"), func(td *Todo) {
-		td.Delivery = &TodoDelivery{State: deliveryLive, At: recent}
+		td.Delivery = &stages.TodoDelivery{State: stages.DeliveryLive, At: recent}
 	}))
 	idPlanned := e.task("Planned not started", lead())
 	idQueued := e.task("Queued for an execution slot", lead(func(td *Todo) { td.Origin = treeMain }))
@@ -662,7 +663,7 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 		td.CreatedAt, td.UpdatedAt = old, old
 		td.Supervision.UpdatedAt = old
 		td.PRURL = "https://github.com/example/app/pull/99"
-		td.PRStatus = &TodoPRStatus{URL: td.PRURL, State: "open", CheckedAt: now}
+		td.PRStatus = &stages.TodoPRStatus{URL: td.PRURL, State: "open", CheckedAt: now}
 	}))
 	// Unreached machine with stale task -> projection todo/rest (no inactive mark) <-> tree working (not stuck)
 	idUnreached := e.task("Unreached machine", lead(withAgent("gone", "s-x"), func(td *Todo) {
@@ -750,7 +751,7 @@ func TestTodosWireBackwardCompatibilityContract(t *testing.T) {
 	e.s.todos.mu.Lock()
 	td := e.s.todos.todos[openRow.ID]
 	td.Stage = "review"
-	td.Delivery = &TodoDelivery{State: deliveryMerged, At: asked}
+	td.Delivery = &stages.TodoDelivery{State: stages.DeliveryMerged, At: asked}
 	td.SeenAt = &seen
 	td.RestoredAt = &restored
 	td.Supervision = &Supervision{

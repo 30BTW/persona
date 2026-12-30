@@ -1870,7 +1870,7 @@ func TestDecisionCardDecoupledBudgetRealisticChineseAndMixedOptions(t *testing.T
 			})
 
 			waitsForReview(t, s, f, todo.ID, "Ready for decision.")
-			s.sendReports() // the turn's own progress report is not one of the decision's cards
+			waitReportQueue(t, s) // the turn's own progress report is not one of the decision's cards
 			before := len(posts())
 			reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
 				"verdict": "needs_user", "why_owner": whyVisible, "headline": tc.headline, "evidence_detail": metricsDetail,

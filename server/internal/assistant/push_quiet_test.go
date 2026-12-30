@@ -43,12 +43,6 @@ func (e *routeEnv) feishuCards() func() int {
 	return func() int { mu.Lock(); defer mu.Unlock(); return n }
 }
 
-func (e *routeEnv) announced(id string) bool {
-	e.s.chans.mu.Lock()
-	defer e.s.chans.mu.Unlock()
-	return e.s.chans.mem.Announced(id)
-}
-
 // With the switch on, a tool permission card of a supervised task stays off the owner's phone: it climbs leader → main
 // conversation, then goes back to the leader with internal reminders and no owner notification.
 // It stays with the leader, which is reminded again at each hold. Each step is a subtest of its own,
@@ -121,7 +115,7 @@ func TestQuietPermissionCardStaysWithItsSupervisor(t *testing.T) {
 		}
 	})
 	step("not_announced", func(t *testing.T) {
-		if e.announced("ix1") {
+		if announcedSince(e.s, e.lastShown("ix1")) {
 			t.Fatal("the card went to the channels")
 		}
 	})
@@ -311,6 +305,7 @@ func TestEscalateLevelByWhyOwner(t *testing.T) {
 			e := newRouteEnv(t, nil, true)
 			pushQuietFor(t, e.s, tc.quiet)
 			cards := e.feishuCards()
+			e.s.channels().CatchUp(nil) // connected: what a later catch-up finds new is posted
 			e.raise(askPermission("ix1", "worker-1"))
 			e.noticeWith("lead1", "interaction_id=ix1")
 			args := map[string]any{"todo_id": e.todo.ID, "reason": "要推到远端分支", "recommend": "Proceed", "prior_decision": "none", "new_context": "new case"}
@@ -329,12 +324,11 @@ func TestEscalateLevelByWhyOwner(t *testing.T) {
 			if tc.announce {
 				waitFor(t, "the Feishu card", func() bool { return cards() == 1 })
 			} else {
-				waitFor(t, "the held card's announcement", func() bool { return e.announced("ix1") })
 				e.settle()
 				if n := cards(); n != 0 {
 					t.Fatalf("a held escalation posted %d Feishu cards", n)
 				}
-				if !e.announced("ix1") {
+				if missed := e.s.channels().CatchUp([]proto.Interaction{e.lastShown("ix1")}).Missed(); len(missed) != 0 {
 					t.Fatal("a held card is not marked announced: the channels' catch-up would post it")
 				}
 			}

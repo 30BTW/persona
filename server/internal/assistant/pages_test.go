@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/navprefs"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -596,10 +597,10 @@ func TestPageToolCallers(t *testing.T) {
 		v.Leaders = []string{"lead-1"}
 		v.BackgroundSupervisor, v.BackgroundSupervisorMachineID = "bg-1", "server"
 	})
-	s.originSet(ctx, "server", "inbox-1", OriginInbox, "item-1", "")
-	s.originSet(ctx, "server", "lark-1", OriginLarkAgent, "lark", "lark")
-	s.originSet(ctx, "server", "ext-1", OriginExtension, "", "sample-ext")
-	s.originSet(ctx, "server", "opened-1", OriginUser, "", "sample-ext") // opened by an extension's token
+	s.originSet(ctx, "server", "inbox-1", conversationhistory.OriginInbox, "item-1", "")
+	s.originSet(ctx, "server", "lark-1", conversationhistory.OriginLarkAgent, "lark", "lark")
+	s.originSet(ctx, "server", "ext-1", conversationhistory.OriginExtension, "", "sample-ext")
+	s.originSet(ctx, "server", "opened-1", conversationhistory.OriginUser, "", "sample-ext") // opened by an extension's token
 	if err := s.guestSet(ctx, "server", "guest-1", []string{"lark_agent_reply"}); err != nil {
 		t.Fatal(err)
 	}

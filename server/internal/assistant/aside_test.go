@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/aside"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -25,8 +26,8 @@ func asideService(t *testing.T) (*Service, *fakeHub) {
 		proto.Session{SessionID: "health1", Assistant: true, Space: SpaceHealth, Title: "Sleep", Status: proto.StatusIdle})
 	s := newServiceOn(t, f, &memStore{})
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main1" })
-	s.originSet(t.Context(), "server", "side1", OriginAside, "main1", "")
-	s.originSet(t.Context(), "server", "inbox1", OriginInbox, "lark:f1:1", "")
+	s.originSet(t.Context(), "server", "side1", conversationhistory.OriginAside, "main1", "")
+	s.originSet(t.Context(), "server", "inbox1", conversationhistory.OriginInbox, "lark:f1:1", "")
 	return s, f
 }
 
@@ -45,7 +46,7 @@ func TestAsideInheritsToolsAndCaller(t *testing.T) {
 	if lanes := slices.DeleteFunc(slices.Clone(main), func(n string) bool { return n == "resource_lane_control" }); !slices.Equal(side, lanes) || len(lanes) != len(main)-1 || !slices.Contains(side, "agent_start") || !slices.Contains(side, "interaction_answer") {
 		t.Fatalf("side tools differ from source: side=%v source=%v", side, main)
 	}
-	if parent, isSide, err := s.asideAuthority(ctx, "server", "side1", OriginAside); err != nil || !isSide || parent != "main1" {
+	if parent, isSide, err := s.asideAuthority(ctx, "server", "side1", conversationhistory.OriginAside); err != nil || !isSide || parent != "main1" {
 		t.Fatalf("source authority = %q %v %v", parent, isSide, err)
 	}
 	// Both entry points may use ordinary mutable tools. Agent dispatch attribution is tested separately.
@@ -55,7 +56,7 @@ func TestAsideInheritsToolsAndCaller(t *testing.T) {
 		if entry == "Tool" {
 			res = s.Tool(ctx, ToolCall{MachineID: "server", SessionID: "side1", Name: "todo_create", Arguments: args})
 		} else {
-			res = s.mcpCallWithOrigin(ctx, "server", "side1", "todo_create", args, true, OriginAside)
+			res = s.mcpCallWithOrigin(ctx, "server", "side1", "todo_create", args, true, conversationhistory.OriginAside)
 		}
 		if res.IsError {
 			t.Fatalf("%s write: %+v", entry, res)
@@ -70,14 +71,14 @@ func TestAsideUnknownSourceRefused(t *testing.T) {
 	s, _ := asideService(t)
 	for _, id := range []string{"unbooked", "side1"} {
 		if id == "side1" {
-			s.originSet(t.Context(), "server", id, OriginAside, id, "")
+			s.originSet(t.Context(), "server", id, conversationhistory.OriginAside, id, "")
 		}
-		if _, _, err := s.asideAuthority(t.Context(), "server", id, OriginAside); err == nil {
+		if _, _, err := s.asideAuthority(t.Context(), "server", id, conversationhistory.OriginAside); err == nil {
 			t.Fatalf("%s accepted", id)
 		}
 	}
 	s = newServiceOn(t, newFakeHub().withMachine(), originErrorStore{&memStore{}})
-	if _, _, err := s.asideAuthority(t.Context(), "server", "side1", OriginAside); err == nil {
+	if _, _, err := s.asideAuthority(t.Context(), "server", "side1", conversationhistory.OriginAside); err == nil {
 		t.Fatal("unreadable origins accepted")
 	}
 }
@@ -86,7 +87,7 @@ func TestAsideUnknownSourceRefused(t *testing.T) {
 func TestAsideOriginAndSupervision(t *testing.T) {
 	s, _ := asideService(t)
 	ctx := t.Context()
-	if origin, known := s.managerOriginDecision(ctx, "server", "side1", "", false); origin != OriginAside || !known {
+	if origin, known := s.managerOriginDecision(ctx, "server", "side1", "", false); origin != conversationhistory.OriginAside || !known {
 		t.Fatalf("side chat origin decision = %q, %v", origin, known)
 	}
 	if origin, known := s.managerOriginDecision(ctx, "other", "side1", "", false); origin != "" || known {
@@ -173,7 +174,7 @@ func TestOpenAside(t *testing.T) {
 	}
 	f.mu.Unlock()
 	text, _ := first["text"].(string)
-	if first == nil || first["origin"] != OriginAside || first["client_msg_id"] != "c1" ||
+	if first == nil || first["origin"] != conversationhistory.OriginAside || first["client_msg_id"] != "c1" ||
 		!strings.Contains(text, "By default, only read, search and answer") || !strings.Contains(text, "except the turn it was still answering") ||
 		!strings.HasSuffix(text, "What did the release Agent say?") {
 		t.Fatalf("first message: %v", first)
@@ -198,7 +199,7 @@ func TestAsideCanWakeSource(t *testing.T) {
 			if entry == "Tool" {
 				res = s.Tool(t.Context(), ToolCall{MachineID: "server", SessionID: "side1", Name: "conversation_send", Arguments: args})
 			} else {
-				res = s.mcpCallWithOrigin(t.Context(), "server", "side1", "conversation_send", args, true, OriginAside)
+				res = s.mcpCallWithOrigin(t.Context(), "server", "side1", "conversation_send", args, true, conversationhistory.OriginAside)
 			}
 			if res.IsError {
 				t.Fatalf("side send: %+v", res)

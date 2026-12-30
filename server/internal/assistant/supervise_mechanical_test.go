@@ -15,6 +15,7 @@ import (
 	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -39,9 +40,9 @@ func TestMechanicalSignalTable(t *testing.T) {
 		{name: "open upstream review stays for supervisor"},
 		{name: "merged and passing advances delivery without acceptance", setup: func(_ *testing.T, _ *Service, f *fakeHub, todo *Todo, _ *proto.Session, _ time.Time) {
 			mechanicalPR(f, todo.PRURL, "MERGED", "passing", true, true, true, []any{})
-		}, wantDelivery: deliveryMerged},
+		}, wantDelivery: stages.DeliveryMerged},
 		{name: "merged delivery gate stays for supervisor", setup: func(_ *testing.T, _ *Service, f *fakeHub, todo *Todo, _ *proto.Session, _ time.Time) {
-			todo.Delivery.State = deliveryMerged
+			todo.Delivery.State = stages.DeliveryMerged
 			mechanicalPR(f, todo.PRURL, "MERGED", "passing", true, true, true, []any{})
 		}},
 		{name: "current future wake defers", setup: func(t *testing.T, s *Service, _ *fakeHub, _ *Todo, c *proto.Session, now time.Time) {

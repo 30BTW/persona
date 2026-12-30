@@ -872,7 +872,7 @@ func directionIdle(t *Todo) bool {
 			return true
 		}
 	}
-	return t.Delivery != nil && t.Delivery.held()
+	return t.Delivery != nil && t.Delivery.Held()
 }
 
 // directionInFlight counts a direction's linked active agents plus starts admitted but not linked yet. Used by tests

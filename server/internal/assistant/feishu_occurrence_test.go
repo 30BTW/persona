@@ -62,39 +62,33 @@ func TestChannelAnnouncementClearsOnlyDifferentOccurrenceEnd(t *testing.T) {
 	first := proto.Interaction{ID: "ix_channel_occurrence_end", MachineID: "mac", SessionID: "s1",
 		Kind: proto.IxPermission, CreatedAt: time.Now().UTC()}
 	ft.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: first})
-	if !ft.s.interactionEnded(first.ID) {
+	if !ft.s.channels().Over(first.ID) {
 		t.Fatal("the first occurrence did not record its terminal marker")
 	}
 	replacement := first
 	replacement.CreatedAt = first.CreatedAt.Add(time.Second)
 	ft.s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: replacement})
-	if ft.s.interactionEnded(first.ID) {
+	if ft.s.channels().Over(first.ID) {
 		t.Fatal("the earlier occurrence's terminal marker blocked its replacement")
 	}
 	ft.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: first})
 	ft.s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: first})
-	if !ft.s.interactionEnded(first.ID) {
+	if !ft.s.channels().Over(first.ID) {
 		t.Fatal("a duplicate announcement erased the same occurrence's in-flight terminal guard")
 	}
 }
 
 func TestEarlierOccurrenceEndKeepsReplacementAnnouncement(t *testing.T) {
-	ft := newFleetTestNoStore(t)
+	ft := newFleetTest(t)
 	first := proto.Interaction{ID: "ix_channel_replacement_in_flight", MachineID: "mac", SessionID: "s1",
 		Kind: proto.IxPermission, CreatedAt: time.Now().UTC()}
 	replacement := first
 	replacement.CreatedAt = first.CreatedAt.Add(time.Second)
+	keepAsks(t, ft.s, channel.NewAsk("ch", replacement, time.Now()))
 	ft.s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: replacement})
-	ft.s.chans.mu.Lock()
-	ft.s.chans.stLoaded = true
-	ft.s.chans.st.Asks = []*channel.Ask{channel.NewAsk("ch", replacement, time.Now())}
-	ft.s.chans.mu.Unlock()
 	ft.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: first})
-	ft.s.chans.mu.Lock()
-	announced := ft.s.chans.mem.Announced(replacement.ID)
-	asks := len(ft.s.chans.st.Asks)
-	ft.s.chans.mu.Unlock()
-	if !announced {
+	asks := ft.s.channels().Waiting("ch").Asks
+	if !announcedSince(ft.s, replacement) {
 		t.Fatal("the earlier occurrence's delayed terminal event removed the replacement's announcement")
 	}
 	if asks != 1 {
@@ -109,9 +103,7 @@ func TestFeishuReplacementPostsAfterEarlierOccurrenceEnds(t *testing.T) {
 		ToolName: "Bash", CreatedAt: time.Now().UTC()}
 	replacement := first
 	replacement.CreatedAt = first.CreatedAt.Add(time.Second)
-	e.s.chans.mu.Lock()
-	e.s.chans.mem.HoldAnnounced(replacement.ID)
-	e.s.chans.mu.Unlock()
+	e.s.channels().HoldAnnounced(replacement.ID)
 	e.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: first})
 	e.s.postInteractionCard(context.Background(), replacement)
 	posted := false
@@ -173,9 +165,7 @@ func TestChannelsCatchUpAnnouncesReplacementOccurrence(t *testing.T) {
 		}
 		return false
 	})
-	s.chans.mu.Lock()
-	s.chans.mem.CatchUp([]proto.Interaction{first}, nil)
-	s.chans.mu.Unlock()
+	s.channels().CatchUp([]proto.Interaction{first})
 	f.hubCards = []proto.Interaction{replacement}
 	s.channelsCatchUp(context.Background())
 	waitUntil(t, func() bool {
@@ -212,16 +202,11 @@ func TestCatchUpCannotDowngradeNewerAnnouncement(t *testing.T) {
 		}
 		return false
 	})
-	s.chans.mu.Lock()
-	s.chans.mem.CatchUp([]proto.Interaction{replacement}, nil)
-	s.chans.mu.Unlock()
+	s.channels().CatchUp([]proto.Interaction{replacement})
 	f.hubCards = []proto.Interaction{first} // a delayed reconnect snapshot
 	s.channelsCatchUp(context.Background())
-	s.chans.mu.Lock()
-	announcedAt := s.chans.mem.AnnouncedAt(first.ID)
-	s.chans.mu.Unlock()
-	if !announcedAt.Equal(replacement.CreatedAt) {
-		t.Fatalf("stale catch-up downgraded the live announcement: got %s want %s", announcedAt, replacement.CreatedAt)
+	if !announcedSince(s, replacement) {
+		t.Fatal("stale catch-up downgraded the live announcement")
 	}
 }
 
@@ -246,9 +231,7 @@ func TestOlderInFlightPostCannotReplaceNewerLedger(t *testing.T) {
 		close(done)
 	}()
 	<-entered
-	e.s.chans.mu.Lock()
-	e.s.chans.mem.AcceptAnnouncement(replacement)
-	e.s.chans.mu.Unlock()
+	e.s.channels().Announced(replacement)
 	e.s.postInteractionCard(context.Background(), replacement)
 	postedReplacement, _ := chatCard(e.s, replacement.ID)
 	mid := postedReplacement.MessageID
@@ -273,13 +256,10 @@ func TestEarlierAnnouncementCannotReplaceCurrentOccurrence(t *testing.T) {
 	replacement.CreatedAt = first.CreatedAt.Add(time.Second)
 	ft.s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: replacement})
 	ft.s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: first})
-	ft.s.chans.mu.Lock()
-	announcedAt := ft.s.chans.mem.AnnouncedAt(first.ID)
-	ft.s.chans.mu.Unlock()
-	if !announcedAt.Equal(replacement.CreatedAt) {
-		t.Fatalf("the older announcement replaced the current occurrence: got %s want %s", announcedAt, replacement.CreatedAt)
+	if !announcedSince(ft.s, replacement) {
+		t.Fatal("the older announcement replaced the current occurrence")
 	}
-	if ft.s.interactionEndedFor(replacement) {
+	if ft.s.channels().OverFor(replacement) {
 		t.Fatal("the older announcement made the current Feishu post look superseded")
 	}
 }
@@ -293,13 +273,7 @@ func TestEarlierTerminalCannotDowngradeCurrentEndMarker(t *testing.T) {
 	ft.s.InteractionAnnounced(context.Background(), InteractionAnnounced{Interaction: replacement})
 	ft.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: replacement})
 	ft.s.InteractionEnded(context.Background(), InteractionEnded{Interaction: first})
-	ft.s.chans.mu.Lock()
-	endedAt := ft.s.chans.mem.EndedAt(first.ID)
-	ft.s.chans.mu.Unlock()
-	if !endedAt.Equal(replacement.CreatedAt) {
-		t.Fatalf("the older terminal event downgraded the end marker: got %s want %s", endedAt, replacement.CreatedAt)
-	}
-	if !ft.s.interactionEndedFor(replacement) {
+	if !ft.s.channels().OverFor(replacement) {
 		t.Fatal("the current occurrence lost its in-flight terminal guard")
 	}
 }
@@ -332,16 +306,11 @@ func TestCatchUpRemovesEarlierTextAskWithPendingReplacement(t *testing.T) {
 		ToolName: "Bash", CreatedAt: time.Now().UTC()}
 	replacement := first
 	replacement.CreatedAt = first.CreatedAt.Add(time.Second)
-	s.chans.mu.Lock()
-	s.chans.stLoaded = true
-	s.chans.st.Asks = []*channel.Ask{channel.NewAsk("ch", first, time.Now())}
-	s.chans.mu.Unlock()
+	keepAsks(t, s, channel.NewAsk("ch", first, time.Now()))
+	s.channels().Waiting("ch")
 	f.hubCards = []proto.Interaction{replacement}
 	s.channelsCatchUp(context.Background())
-	s.chans.mu.Lock()
-	asks := len(s.chans.st.Asks)
-	s.chans.mu.Unlock()
-	if asks != 0 {
+	if s.channels().Waiting("ch").Asks != 0 {
 		t.Fatal("the pending same-ID replacement kept the earlier text ask alive")
 	}
 }

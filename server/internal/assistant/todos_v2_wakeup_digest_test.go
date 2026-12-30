@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -50,7 +51,7 @@ func TestTodosV2WakeupUnblockedDigest(t *testing.T) {
 				upstream = newMergeTrainTask(t, s, "Upstream change", url)
 				upstreams[url] = upstream
 			}
-			if err := s.applyPRStatus(t.Context(), upstream, TodoPRStatus{URL: url, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
+			if err := s.applyPRStatus(t.Context(), upstream, stages.TodoPRStatus{URL: url, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
 				t.Fatal(err)
 			}
 			sendV2WakeupDigest(t, s)
@@ -136,8 +137,8 @@ func TestTodosV2WakeupDiscardsPersistedMergeTrainPromotion(t *testing.T) {
 	setTodosV2Enabled(t, s, true)
 	first := newMergeTrainTask(t, s, "First PR", "https://github.com/example/app/pull/471")
 	next := newMergeTrainTask(t, s, "Next PR", "https://github.com/example/app/pull/472")
-	observeMergeTrainPR(t, s, first, TodoPRStatus{State: "merged"})
-	observeMergeTrainPR(t, s, next, TodoPRStatus{State: "open"})
+	observeMergeTrainPR(t, s, first, stages.TodoPRStatus{State: "merged"})
+	observeMergeTrainPR(t, s, next, stages.TodoPRStatus{State: "open"})
 	g := superviseSignal{Todo: next.ID, Kind: sigMergeTrainTurn, Key: "old-turn", PRURL: next.PRURL, To: "conv1",
 		MergeTrainTurn: &mergeTrainTurnWake{RepoKey: "github.com/example/app", PreviousPRURL: first.PRURL, PreviousState: "merged"}}
 	// Model an already-queued digest saved by an older manager.
@@ -211,7 +212,7 @@ func TestTodosV2WakeupQueuedUnblockRechecksCurrentBlockers(t *testing.T) {
 	url := "https://github.com/example/app/pull/481"
 	mustAddTodoBlocker(t, ctx, s, waiter.ID, todoBlockerKindPRMerged, url, "")
 	upstream := newMergeTrainTask(t, s, "Upstream change", url)
-	if err := s.applyPRStatus(ctx, upstream, TodoPRStatus{URL: url, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
+	if err := s.applyPRStatus(ctx, upstream, stages.TodoPRStatus{URL: url, State: "merged", CheckedAt: time.Now().UTC()}); err != nil {
 		t.Fatal(err)
 	}
 	sendV2WakeupDigest(t, s)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inbox/record"
+	"github.com/nwverse/persona/server/internal/assistant/task/stages"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -21,11 +22,11 @@ func TestCriterionReferencePRDoesNotHoldDeliveryOrLegacyPark(t *testing.T) {
 	now := time.Now().UTC()
 	task := Todo{
 		PRURL: delivery, PRs: []string{delivery},
-		PRStatus:    &TodoPRStatus{URL: delivery, State: "merged", CheckedAt: now},
-		Delivery:    &TodoDelivery{State: deliveryPR, At: now.Add(-time.Hour)},
+		PRStatus:    &stages.TodoPRStatus{URL: delivery, State: "merged", CheckedAt: now},
+		Delivery:    &stages.TodoDelivery{State: stages.DeliveryPR, At: now.Add(-time.Hour)},
 		Supervision: &Supervision{Criteria: []db.TodoCriterion{{Criterion: "Reference", Artifacts: []assistantwire.CriterionArtifact{{Kind: assistantwire.CriterionArtifactKindPr, URL: reference, HeadOid: "checked-head"}}}}},
 	}
-	if got := currentDelivery(task); got.State != deliveryMerged {
+	if got := currentDelivery(task); got.State != stages.DeliveryMerged {
 		t.Errorf("criterion reference held merged delivery: %+v", got)
 	}
 	wait := &TaskReview{WaitingOn: parkExternalEvent, Reason: "Waiting for #12", At: now.Add(-time.Minute)}
@@ -113,7 +114,7 @@ func TestCriterionInboxEventUpdatesEvidenceWithoutPollingOrAgentDelivery(t *test
 	s.stopQuietTimers()
 	task = seedCriterionEvidence(t, s, task)
 	const reference = "https://github.com/example/demo/pull/12"
-	forge := &prsForge{byNumber: map[int]TodoPRStatus{12: {State: "open", HeadOID: "changed-head"}}}
+	forge := &prsForge{byNumber: map[int]stages.TodoPRStatus{12: {State: "open", HeadOID: "changed-head"}}}
 	s.deploy.forge = forge
 	beforeSends := len(sentToAgent(f))
 	s.sweepPRStatuses(context.Background(), time.Now().UTC())

@@ -39,9 +39,9 @@ func TestFeishuAnswerSaysWhichPieceIsMissing(t *testing.T) {
 			notes = append(notes, m["reply_to"].(string)+" "+m["text"].(string))
 			return map[string]any{}, nil
 		})
-		r, _ := cotRun(s)
+		r := cotRun(s)
 		long := strings.Repeat("第一段的内容很多。\n\n", 700) + strings.Repeat("第二段的内容很多。\n\n", 700) + "最后一句"
-		s.finishChannelRun(r, &channel.Result{Answer: long})
+		finishRun(s, r, &channel.Result{Answer: long})
 		if n < 3 {
 			t.Fatalf("fail=%v: only %d cards for a long answer", fail, n)
 		}

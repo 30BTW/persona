@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdiscovery/mcpdiscoverytest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -39,7 +40,7 @@ func asideFoldingService(t *testing.T, folding bool) *Service {
 	})
 	spaceSupervised(s, "garden", "lead1") // lead1 leads a space, a registry-backed leader seat
 	for _, source := range []string{"main1", "lead1", "ord1", "space1"} {
-		s.originSet(t.Context(), "server", "side-"+source, OriginAside, source, "")
+		s.originSet(t.Context(), "server", "side-"+source, conversationhistory.OriginAside, source, "")
 	}
 	return s
 }
@@ -118,14 +119,14 @@ func TestAsideStartKeepsBackfillOffItsNewConversation(t *testing.T) {
 	hub.beforeAssistantSend = func() { first = listed("side-new") }
 	hub.assistantAnswer = func(map[string]any) map[string]any { return map[string]any{"session_id": "side-new"} }
 	hub.mu.Unlock()
-	if _, err := s.Start(t.Context(), StartParams{Text: "who is blocked?", Origin: OriginAside, OriginRef: "main1"}); err != nil {
+	if _, err := s.Start(t.Context(), StartParams{Text: "who is blocked?", Origin: conversationhistory.OriginAside, OriginRef: "main1"}); err != nil {
 		t.Fatal(err)
 	}
 	if want := mcpdiscoverytest.DiscoverChat(t, s.NodeRequest, "server", "side-main1", true); len(first.Tools) == 0 || !bytes.Equal(mcpdiscoverytest.AdvertisedTools(t, first), mcpdiscoverytest.AdvertisedTools(t, want)) || !s.isAside(t.Context(), "side-new") {
 		t.Fatalf("the starting side's first discovery (%q) lists %d tools, its source's recorded side %d", first.Error, len(first.Tools), len(want.Tools))
 	}
 	stray := listed("stray")
-	if o, _ := s.originOf(t.Context(), "stray"); o == nil || o.Origin != OriginUser || o.By != originByBackfill || stray.Error == "" || len(stray.Tools) != 0 {
+	if o, _ := s.origins().Of(t.Context(), "stray"); !o.Is(conversationhistory.OriginUser) || o.NotedBy() != "backfill" || stray.Error == "" || len(stray.Tools) != 0 {
 		t.Fatalf("a conversation no side start is opening: origin %+v, discovery error %q with %d tools", o, stray.Error, len(stray.Tools))
 	}
 }

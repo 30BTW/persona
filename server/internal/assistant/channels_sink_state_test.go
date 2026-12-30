@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/channel"
 )
 
@@ -31,12 +32,10 @@ func (st *sinkState) counts() (int, int) {
 // channels' lock). With or without the lark module.
 func TestChannelsTellTheSinkStateOfARun(t *testing.T) {
 	s, _, _ := cotHub(t, false)
-	r, prog := cotRun(s)
+	r := cotRun(s)
 	st := &sinkState{}
-	s.chans.mu.Lock()
-	prog.sink = st
-	s.chans.mu.Unlock()
-	s.finishChannelRun(r, &channel.Result{Answer: "first part", Held: true})
+	s.channels().SinkState(r.ID, false, func() any { return st })
+	finishRun(s, r, &channel.Result{Answer: "first part", Held: true})
 	if aborts, next := st.counts(); aborts != 0 || next != 1 {
 		t.Fatalf("held: aborts %d, next turns %d", aborts, next)
 	}
@@ -47,28 +46,14 @@ func TestChannelsTellTheSinkStateOfARun(t *testing.T) {
 		f, _ := feishuHub("ou_a", time.Unix(100, 0))
 		f.ownModels = true
 		s := newTestService(t, f)
-		r2, _ := cotRun(s) // the same run on a manager of its own, followed by a watcher this time
-		s.chans.mu.Lock()
-		delete(s.chans.live, r2.ID)
-		s.chans.mu.Unlock()
-		watched := make(chan struct{})
-		go func() { s.watchChannelRun(r2); close(watched) }()
-		var p *chanLive
-		waitFor(t, "watcher registration", func() bool {
-			_, p = s.channelRunByID(r2.ID)
-			return p != nil
-		})
+		r2 := bareCotRun(s) // the same run on a manager of its own, followed by a watcher this time
+		waitFor(t, "watcher registration", func() bool { _, ok := s.channels().Turn(r2.ID); return ok })
 		st2 := &sinkState{}
-		s.chans.mu.Lock()
-		p.sink = st2
-		s.chans.st.Runs = nil
-		s.chans.mu.Unlock()
-		select {
-		case <-watched:
-		case <-time.After(5 * time.Second):
-			close(p.done) // the watcher ends with the test, which a bubble requires
-			t.Fatal("the watcher of a dropped run did not stop")
+		s.channels().SinkState(r2.ID, false, func() any { return st2 })
+		if err := s.channels().StopRuns(channelpace.NewBinding(r2.Channel, "", 0, 0, 0), r2.SessionID); err != nil {
+			t.Fatal(err)
 		}
+		waitFor(t, "the watcher of a dropped run stopped", func() bool { aborts, _ := st2.counts(); return aborts != 0 })
 		if aborts, next := st2.counts(); aborts != 1 || next != 0 {
 			t.Fatalf("dropped: aborts %d, next turns %d", aborts, next)
 		}

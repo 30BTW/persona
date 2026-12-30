@@ -15,7 +15,9 @@ import (
 
 	preparedapproval "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
+	"github.com/nwverse/persona/server/internal/assistant/channelpace"
 	"github.com/nwverse/persona/server/internal/assistant/conversation/cardbook/cardbooktest"
+	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/db"
@@ -1038,7 +1040,7 @@ func TestUnclassifiedAskUnderASupervisorStaysInternal(t *testing.T) {
 				st = unreadableGuests{st.(*db.DB)}
 			}
 			e := newRouteEnv(t, st, true)
-			e.s.originSet(t.Context(), "server", "inbox1", OriginInbox, "item-1", "")
+			e.s.originSet(t.Context(), "server", "inbox1", conversationhistory.OriginInbox, "item-1", "")
 			e.s.noteExternalWatchWake("server", "woken1", "watch-1", time.Now(), time.Now())
 			withTurn(t, e, ownerInput())
 			if err := e.s.guestSet(t.Context(), "server", "guest1", []string{"ask_user"}); err != nil && asker == "guest1" {
@@ -1185,9 +1187,7 @@ func TestAnswerTakenByTheCallIsNotReleased(t *testing.T) {
 
 // relistChannels has s read the channel list again, not from its few seconds' cache.
 func relistChannels(s *Service) {
-	s.chans.mu.Lock()
-	s.chans.list = nil
-	s.chans.mu.Unlock()
+	s.channels().ForgetList()
 }
 
 // A mention channel sits in other people's chats. A message there that does not say it is the owner's neither answers a
@@ -1206,16 +1206,18 @@ func TestMentionChannelMessageWithoutOwnerAnswersNoCard(t *testing.T) {
 	e.f.answerApp(AppChannels, ChannelsSend, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	e.f.answerApp(AppInteractions, assistantwire.InteractionsOwnerAction, func(json.RawMessage) (any, error) { return map[string]any{"ok": true}, nil })
 	ix, _ := e.ask("server", "lead1", fmt.Sprintf(unclassifiedAsk, `"why_owner":"only_owner_knows",`, false))
-	e.s.chans.mu.Lock()
-	e.s.loadChannelStateLocked(t.Context())
-	e.s.chans.st.Asks = append(e.s.chans.st.Asks, channel.NewAsk("examplechat", ix, time.Now()))
-	e.s.chans.mu.Unlock()
+	listed.Store(true)
+	relistChannels(e.s)
+	e.s.askInChannel(t.Context(), "examplechat", ix)
+	if e.s.channels().Waiting("examplechat").Asks != 1 {
+		t.Fatal("the channel was not asked")
+	}
 	receive := func(raw string) error {
 		var m channel.Message
 		if err := json.Unmarshal([]byte(raw), &m); err != nil {
 			t.Fatal(err)
 		}
-		_, err := e.s.receiveChannelMessage(t.Context(), threadBindingRef{channel: "examplechat"}, m, "owner-action", nil)
+		_, err := e.s.receiveChannelMessage(t.Context(), channelpace.NewBinding("examplechat", "", 0, 0, 0), m, "owner-action", nil)
 		return err
 	}
 	for _, text := range []string{"North", "/status"} {

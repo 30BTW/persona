@@ -112,15 +112,6 @@ func EndedApplyMaps(ended map[string]time.Time, endedAt map[string]time.Time,
 	return ended, endedAt
 }
 
-// AsksWhenLoaded returns the persisted asks only once the channel state has
-// loaded; otherwise it returns nil so the catch-up plan sees no asks.
-func AsksWhenLoaded(loaded bool, asks []*channel.Ask) []*channel.Ask {
-	if loaded {
-		return asks
-	}
-	return nil
-}
-
 // EnsureNotified allocates the push-copy map the first record writes.
 func EnsureNotified(notified map[[3]string]time.Time) map[[3]string]time.Time {
 	if notified == nil {
