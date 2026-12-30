@@ -8,8 +8,7 @@
 // The page itself reads the hub's flag from one hello before it loads (src/modules/standalone.ts); off, here or on the
 // hub, /screen/<machine> is an unknown address and its chunk is never requested.
 import { byLanguage, t, type CatalogModule } from "../../i18n";
-import { moduleFeature } from "../../core/module-flags";
-import { defineModule } from "../../core/module-host";
+import { defineModule, moduleFeature } from "../../core/module-flags";
 
 export const screenShare = defineModule({
   id: "screen-share",

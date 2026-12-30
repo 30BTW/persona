@@ -59,8 +59,9 @@ import type { MODULES } from "../modules/index";
 
 import { MODULES_FEATURE } from "./module-flags";
 
-// The hub flag names (the rule above) live in module-flags.ts, so a descriptor can name its flag without the host.
-export { MODULES_FEATURE, moduleFeature } from "./module-flags";
+// The hub flag names and descriptor helper live in module-flags.ts so standalone descriptors can reach them without
+// the host; the host re-exports both for the rest of the app.
+export { MODULES_FEATURE, moduleFeature, defineModule } from "./module-flags";
 
 /** The typed chat slots a module may fill (#13430 `composer_actions`, `chat_accessories`), each drawn by the chat page
  *  where the comment on ChatSlotComponents says. */
@@ -554,15 +555,6 @@ export interface ModuleDescriptor<Id extends string = string> {
   locales?: CatalogLoaders;
   /** Its code: a dynamic import(), so it is its own chunk. */
   load: () => Promise<ModuleCode>;
-}
-
-/**
- * Define a module descriptor while preserving its literal `id` in the type: the returned type is the full
- * `ModuleDescriptor<Id>` (so optional fields stay visible on the manifest's union) and the manifest derives
- * `ModuleId` from the ids without a hand-written second list. The identity function adds no runtime behaviour.
- */
-export function defineModule<const Id extends string>(descriptor: ModuleDescriptor<Id>): ModuleDescriptor<Id> {
-  return descriptor;
 }
 
 /** Whether a module is there now: "on", or "off" (switched off here, or a hub that publishes module flags lacks its
