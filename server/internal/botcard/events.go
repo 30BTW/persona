@@ -567,9 +567,9 @@ func cardText(content string, mentions []Mention) string {
 			}
 		}
 	}
-	var parts []string
+	var parts []cardFallbackPart
 	walkCardFallback(v, &parts, mentions, 0)
-	return finalizeCardText(strings.Join(parts, " "))
+	return finalizeCardText(joinCardFallbackParts(parts))
 }
 
 func finalizeCardText(body string) string {
@@ -608,6 +608,135 @@ func isStructuredCardMap(m map[string]any) bool {
 		return true
 	}
 	return false
+}
+
+var (
+	cardHandledKeys = map[string]struct{}{
+		"header":        {},
+		"title":         {},
+		"content":       {},
+		"text":          {},
+		"label":         {},
+		"placeholder":   {},
+		"alt":           {},
+		"body":          {},
+		"fields":        {},
+		"elements":      {},
+		"i18n_elements": {},
+		"columns":       {},
+		"actions":       {},
+		"options":       {},
+		"extra":         {},
+		"confirm":       {},
+	}
+
+	// cardIgnoredMetadataKeys excludes non-prose technical metadata keys from
+	// generic composite recursion so callback payloads, styling, icons, links,
+	// and raw account IDs never leak into card text.
+	cardIgnoredMetadataKeys = map[string]struct{}{
+		"tag":                {},
+		"type":               {},
+		"name":               {},
+		"value":              {},
+		"color":              {},
+		"width":              {},
+		"height":             {},
+		"config":             {},
+		"style":              {},
+		"behaviors":          {},
+		"multi_url":          {},
+		"card_link":          {},
+		"icon":               {},
+		"ud_icon":            {},
+		"prefix_icon":        {},
+		"suffix_icon":        {},
+		"schema":             {},
+		"border":             {},
+		"header_style":       {},
+		"checked_style":      {},
+		"background_style":   {},
+		"text_style":         {},
+		"text_size":          {},
+		"text_color":         {},
+		"text_align":         {},
+		"padding":            {},
+		"margin":             {},
+		"corner_radius":      {},
+		"border_color":       {},
+		"border_style":       {},
+		"flex_mode":          {},
+		"horizontal_spacing": {},
+		"vertical_spacing":   {},
+		"horizontal_align":   {},
+		"vertical_align":     {},
+		"direction":          {},
+		"weight":             {},
+		"size":               {},
+		"mode":               {},
+		"template":           {},
+		"i18n":               {},
+		"user_dsl":           {},
+		"persons":            {},
+		"user_ids":           {},
+		"open_ids":           {},
+		"union_ids":          {},
+		"id":                 {},
+		"element_id":         {},
+		"user_id":            {},
+		"open_id":            {},
+		"union_id":           {},
+		"mention_key":        {},
+		"img_key":            {},
+		"image_key":          {},
+		"file_key":           {},
+		"token":              {},
+		"href":               {},
+		"url":                {},
+		"default_url":        {},
+		"pc_url":             {},
+		"android_url":        {},
+		"ios_url":            {},
+		"data_type":          {},
+		"form_value":         {},
+		"input_value":        {},
+		"initial_option":     {},
+		"initial_options":    {},
+		"initial_value":      {},
+		"default_value":      {},
+	}
+)
+
+func isCardComposite(v any) bool {
+	switch v.(type) {
+	case map[string]any, []any:
+		return true
+	default:
+		return false
+	}
+}
+
+func isCardUnmodeledCompositeKey(key string, val any) bool {
+	if !isCardComposite(val) {
+		return false
+	}
+	if _, handled := cardHandledKeys[key]; handled {
+		return false
+	}
+	if _, ignored := cardIgnoredMetadataKeys[strings.ToLower(key)]; ignored {
+		return false
+	}
+	return true
+}
+
+func collectCardComposite(val any, lines *[]string, mentions []Mention, depth int) {
+	switch c := val.(type) {
+	case map[string]any:
+		collectCardLines(c, lines, mentions, depth)
+	case []any:
+		for _, child := range c {
+			collectCardLines(child, lines, mentions, depth)
+		}
+	}
 }
 
 func collectCardLines(node any, lines *[]string, mentions []Mention, depth int) {
@@ -652,14 +781,21 @@ func collectCardLines(node any, lines *[]string, mentions []Mention, depth int) 
 		if direct := strings.TrimSpace(extractCardNodeText(n, mentions)); direct != "" {
 			*lines = append(*lines, direct)
 		}
-		if body, ok := n["body"]; ok {
-			collectCardLines(body, lines, mentions, depth+1)
-		}
-		for _, key := range []string{"fields", "elements", "columns", "actions"} {
-			if children, ok := n[key].([]any); ok {
-				for _, child := range children {
-					collectCardLines(child, lines, mentions, depth+1)
+		for _, key := range []string{"label", "placeholder", "alt"} {
+			if val, ok := n[key]; ok {
+				if txt := strings.TrimSpace(cleanCardText(cardTextValue(val), mentions)); txt != "" {
+					*lines = append(*lines, txt)
+				} else if isCardComposite(val) {
+					collectCardComposite(val, lines, mentions, depth+1)
 				}
+			}
+		}
+		if body, ok := n["body"]; ok {
+			collectCardComposite(body, lines, mentions, depth+1)
+		}
+		for _, key := range []string{"fields", "elements", "columns", "actions", "options"} {
+			if val, ok := n[key]; ok && isCardComposite(val) {
+				collectCardComposite(val, lines, mentions, depth+1)
 			} else if key == "elements" {
 				if i18nElems, ok := n["i18n_elements"].(map[string]any); ok {
 					for _, child := range pickCardI18nSlice(i18nElems) {
@@ -669,7 +805,21 @@ func collectCardLines(node any, lines *[]string, mentions []Mention, depth int) 
 			}
 		}
 		if extra, ok := n["extra"]; ok {
-			collectCardLines(extra, lines, mentions, depth+1)
+			collectCardComposite(extra, lines, mentions, depth+1)
+		}
+		if confirm, ok := n["confirm"]; ok {
+			if isCardComposite(confirm) {
+				collectCardComposite(confirm, lines, mentions, depth+1)
+			} else if txt := strings.TrimSpace(cleanCardText(cardTextValue(confirm), mentions)); txt != "" {
+				*lines = append(*lines, txt)
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(n)) {
+			val := n[key]
+			if !isCardUnmodeledCompositeKey(key, val) {
+				continue
+			}
+			collectCardComposite(val, lines, mentions, depth+1)
 		}
 	}
 }
@@ -717,8 +867,17 @@ func isCardContainerNode(m map[string]any) bool {
 	if strings.EqualFold(strings.TrimSpace(cardString(m["tag"])), "table") {
 		return true
 	}
-	for _, key := range []string{"header", "body", "fields", "elements", "i18n_elements", "columns", "actions", "extra"} {
+	for _, key := range []string{
+		"header", "body", "fields", "elements", "i18n_elements",
+		"columns", "actions", "options", "extra", "confirm",
+		"label", "placeholder", "alt",
+	} {
 		if _, ok := m[key]; ok {
+			return true
+		}
+	}
+	for key, val := range m {
+		if isCardUnmodeledCompositeKey(key, val) {
 			return true
 		}
 	}
@@ -1218,20 +1377,50 @@ func firstNonEmptyTrimmed(vals ...string) string {
 	return ""
 }
 
-func walkCardFallback(x any, parts *[]string, mentions []Mention, depth int) {
+type cardFallbackPart struct {
+	text  string
+	block bool
+}
+
+func joinCardFallbackParts(parts []cardFallbackPart) string {
+	if len(parts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, p := range parts {
+		if i > 0 {
+			if parts[i-1].block || p.block || strings.Contains(parts[i-1].text, "\n") || strings.Contains(p.text, "\n") {
+				b.WriteByte('\n')
+			} else {
+				b.WriteByte(' ')
+			}
+		}
+		b.WriteString(p.text)
+	}
+	return b.String()
+}
+
+func walkCardFallback(x any, parts *[]cardFallbackPart, mentions []Mention, depth int) {
 	if depth > maxCardWalkDepth {
 		return
 	}
 	switch t := x.(type) {
 	case map[string]any:
 		if strings.EqualFold(strings.TrimSpace(cardString(t["tag"])), "table") {
-			collectCardTableLines(t, parts, mentions)
+			var tableLines []string
+			collectCardTableLines(t, &tableLines, mentions)
+			if len(tableLines) > 0 {
+				*parts = append(*parts, cardFallbackPart{
+					text:  strings.Join(tableLines, "\n"),
+					block: true,
+				})
+			}
 			return
 		}
 		for _, k := range []string{"title", "content", "text"} {
 			if s, ok := t[k].(string); ok {
 				if cleaned := strings.TrimSpace(cleanCardText(s, mentions)); cleaned != "" {
-					*parts = append(*parts, cleaned)
+					*parts = append(*parts, cardFallbackPart{text: cleaned})
 				}
 			}
 		}

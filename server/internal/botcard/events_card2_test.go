@@ -253,6 +253,352 @@ func TestParseContentCard2FontStrippingLinksAndMentions(t *testing.T) {
 	}
 }
 
+func TestParseContentCard2UnmodeledLabelsAndCompositeKeys(t *testing.T) {
+	mentions := []Mention{{Key: "@_user_1", ID: UserID{OpenID: "ou_example_alice"}, Name: "Alice"}}
+
+	cases := []struct {
+		name     string
+		content  string
+		mentions []Mention
+		want     string
+		forbid   []string
+	}{
+		{
+			name: "overflow single option text extracted instead of bare cardLabel",
+			content: `{
+				"schema": "2.0",
+				"body": {
+					"elements": [
+						{
+							"tag": "overflow",
+							"options": [
+								{"text": {"tag": "plain_text", "content": "Accept"}, "value": "act_accept"}
+							],
+							"value": {"content": "secret_callback_payload"}
+						}
+					]
+				}
+			}`,
+			want:   cardLabel + " Accept",
+			forbid: []string{"act_accept", "secret_callback_payload"},
+		},
+		{
+			name: "overflow options and confirm in deterministic reading order",
+			content: `{
+				"schema": "2.0",
+				"body": {
+					"elements": [
+						{
+							"tag": "overflow",
+							"confirm": {
+								"title": {"tag": "plain_text", "content": "Confirm Action"},
+								"text": {"tag": "plain_text", "content": "Apply to <font color='red'>prod</font>?"}
+							},
+							"options": [
+								{"text": {"tag": "plain_text", "content": "Accept"}, "value": "v_accept"},
+								{"text": {"tag": "plain_text", "content": "Decline"}, "value": "v_decline"}
+							]
+						}
+					]
+				}
+			}`,
+			want:   cardLabel + " Accept\nDecline\nConfirm Action\nApply to prod?",
+			forbid: []string{"v_accept", "v_decline"},
+		},
+		{
+			name: "select_static and multi_select_static placeholder and options",
+			content: `{
+				"schema": "2.0",
+				"body": {
+					"elements": [
+						{
+							"tag": "select_static",
+							"name": "env_field",
+							"placeholder": {"tag": "plain_text", "content": "Choose environment"},
+							"options": [
+								{"text": {"tag": "plain_text", "content": "Staging"}, "value": "stg_val"},
+								{"text": {"tag": "plain_text", "content": "Production"}, "value": "prod_val"}
+							]
+						},
+						{
+							"tag": "multi_select_static",
+							"name": "tags_field",
+							"placeholder": "Pick labels",
+							"options": [
+								{"text": {"tag": "plain_text", "content": "Urgent"}, "value": "u_val"}
+							]
+						}
+					]
+				}
+			}`,
+			want:   cardLabel + " Choose environment\nStaging\nProduction\nPick labels\nUrgent",
+			forbid: []string{"env_field", "stg_val", "prod_val", "tags_field", "u_val"},
+		},
+		{
+			name: "input label placeholder confirm and img alt",
+			content: `{
+				"schema": "2.0",
+				"body": {
+					"elements": [
+						{
+							"tag": "input",
+							"name": "project_input",
+							"placeholder": {"tag": "plain_text", "content": "Enter project name"},
+							"label": {"tag": "plain_text", "content": "Project Name"},
+							"confirm": {
+								"title": {"tag": "plain_text", "content": "Submit Form"},
+								"text": {"tag": "plain_text", "content": "Notify <at id=\"ou_example_alice\" mention_key=\"@_user_1\"></at>now"}
+							}
+						},
+						{
+							"tag": "img",
+							"img_key": "img_v2_secret_key",
+							"alt": {"tag": "plain_text", "content": "Deployment topology"}
+						}
+					]
+				}
+			}`,
+			mentions: mentions,
+			want:     cardLabel + " Project Name\nEnter project name\nSubmit Form\nNotify @Alice now\nDeployment topology",
+			forbid:   []string{"project_input", "img_v2_secret_key"},
+		},
+		{
+			name: "inline 2D array symmetry via isCardContainerNode",
+			content: `{
+				"schema": "2.0",
+				"body": {
+					"elements": [[
+						{"tag": "text", "text": "Prefix"},
+						{
+							"tag": "overflow",
+							"options": [{"text": {"tag": "plain_text", "content": "Accept"}}]
+						},
+						{
+							"tag": "select_static",
+							"placeholder": {"tag": "plain_text", "content": "Pick one"}
+						},
+						{
+							"tag": "input",
+							"label": {"tag": "plain_text", "content": "Reason"},
+							"placeholder": {"tag": "plain_text", "content": "Optional note"}
+						},
+						{
+							"tag": "img",
+							"alt": {"tag": "plain_text", "content": "Diagram"}
+						},
+						{
+							"tag": "button",
+							"text": {"tag": "plain_text", "content": "Delete"},
+							"confirm": {
+								"title": {"tag": "plain_text", "content": "Confirm Delete"},
+								"text": {"tag": "plain_text", "content": "Permanent"}
+							}
+						},
+						{
+							"tag": "custom_widget",
+							"custom_panel": {"content": "Custom Inline Panel"}
+						}
+					]]
+				}
+			}`,
+			want: strings.Join([]string{
+				cardLabel + " Prefix",
+				"Accept",
+				"Pick one",
+				"Reason",
+				"Optional note",
+				"Diagram",
+				"Delete",
+				"Confirm Delete",
+				"Permanent",
+				"Custom Inline Panel",
+			}, "\n"),
+		},
+		{
+			name: "unmodeled composite keys sorted deterministically and technical metadata excluded",
+			content: `{
+				"schema": "2.0",
+				"config": {"summary": {"content": "leaked_config"}, "style": {"text": "leaked_config_style"}},
+				"card_link": {"url": "https://example.com/root", "title": "leaked_card_link"},
+				"body": {
+					"elements": [
+						{
+							"tag": "custom_container",
+							"type": {"content": "leaked_type"},
+							"name": {"content": "leaked_name"},
+							"value": {"content": "leaked_value"},
+							"color": {"content": "leaked_color"},
+							"width": {"content": "leaked_width"},
+							"style": {"text": "leaked_style"},
+							"behaviors": [{"type": "callback", "value": {"content": "leaked_behavior"}}],
+							"multi_url": {"url": "https://example.com/m", "text": "leaked_multi_url"},
+							"icon": {"tag": "standard_icon", "content": "leaked_icon"},
+							"persons": [{"content": "ou_leaked_person_list"}],
+							"custom_z": {"content": "Zulu Section"},
+							"custom_a": [
+								{"text": {"tag": "plain_text", "content": "Alpha First"}},
+								{"text": {"tag": "plain_text", "content": "Alpha Second"}}
+							],
+							"custom_table_holder": {
+								"tag": "table",
+								"columns": [
+									{"name": "svc", "display_name": "Service", "data_type": "text"},
+									{"name": "owner", "display_name": "Owner", "data_type": "persons"}
+								],
+								"rows": [
+									{"svc": "gateway", "owner": ["ou_secret_nested_person"]}
+								]
+							}
+						},
+						{
+							"tag": "select_person",
+							"options": [{"value": "ou_secret_select_person"}]
+						}
+					]
+				}
+			}`,
+			want: strings.Join([]string{
+				cardLabel + " Alpha First",
+				"Alpha Second",
+				"Service",
+				"gateway",
+				"Zulu Section",
+			}, "\n"),
+			forbid: []string{
+				"leaked_config",
+				"leaked_config_style",
+				"leaked_card_link",
+				"leaked_type",
+				"leaked_name",
+				"leaked_value",
+				"leaked_color",
+				"leaked_width",
+				"leaked_style",
+				"leaked_behavior",
+				"leaked_multi_url",
+				"leaked_icon",
+				"ou_leaked_person_list",
+				"ou_secret_nested_person",
+				"ou_secret_select_person",
+				"Owner",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ParseContent("interactive", tc.content, tc.mentions).Text
+			if got != tc.want {
+				t.Fatalf("got:\n%q\nwant:\n%q", got, tc.want)
+			}
+			for _, bad := range tc.forbid {
+				if strings.Contains(got, bad) {
+					t.Fatalf("forbidden metadata/person %q leaked in %q", bad, got)
+				}
+			}
+		})
+	}
+}
+
+func TestParseContentFallbackTableNewlines(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		want    string
+		forbid  []string
+	}{
+		{
+			name: "fallback table preserves header and data row newlines between prose",
+			content: `{
+				"a": {"content": "Intro note"},
+				"m": {
+					"tag": "table",
+					"columns": [
+						{"name": "service", "display_name": "Service", "data_type": "text"},
+						{"name": "owner", "display_name": "Owner", "data_type": "persons"},
+						{"name": "state", "display_name": "State", "data_type": "text"}
+					],
+					"rows": [
+						{"service": "api", "owner": ["ou_secret_fb_1"], "state": "healthy"},
+						{"service": "worker", "owner": ["ou_secret_fb_2"], "state": "degraded"}
+					]
+				},
+				"z": {"text": "Closing note"}
+			}`,
+			want: strings.Join([]string{
+				cardLabel + " Intro note",
+				"Service | State",
+				"api | healthy",
+				"worker | degraded",
+				"Closing note",
+			}, "\n"),
+			forbid: []string{"ou_secret_fb_1", "ou_secret_fb_2", "Owner"},
+		},
+		{
+			name: "fallback headerless single-row table keeps crisp line boundaries",
+			content: `{
+				"a": {"content": "Before"},
+				"m": {
+					"tag": "table",
+					"columns": [
+						{"name": "k", "data_type": "text"},
+						{"name": "v", "data_type": "text"}
+					],
+					"rows": [
+						{"k": "region", "v": "us-east"}
+					]
+				},
+				"z": {"text": "After"}
+			}`,
+			want: cardLabel + " Before\nregion | us-east\nAfter",
+		},
+		{
+			name: "fallback persons-only table produces no blank line or leak",
+			content: `{
+				"a": {"content": "Before"},
+				"m": {
+					"tag": "table",
+					"columns": [{"name": "who", "display_name": "Who", "data_type": "persons"}],
+					"rows": [{"who": ["ou_secret_only"]}]
+				},
+				"z": {"text": "After"}
+			}`,
+			want:   cardLabel + " Before After",
+			forbid: []string{"ou_secret_only", "Who"},
+		},
+		{
+			name: "fallback consecutive tables stay newline-separated",
+			content: `{
+				"t1": {
+					"tag": "table",
+					"columns": [{"name": "k", "display_name": "K1", "data_type": "text"}],
+					"rows": [{"k": "V1"}]
+				},
+				"t2": {
+					"tag": "table",
+					"columns": [{"name": "k", "display_name": "K2", "data_type": "text"}],
+					"rows": [{"k": "V2"}]
+				}
+			}`,
+			want: cardLabel + " K1\nV1\nK2\nV2",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ParseContent("interactive", tc.content, nil).Text
+			if got != tc.want {
+				t.Fatalf("got:\n%q\nwant:\n%q", got, tc.want)
+			}
+			for _, bad := range tc.forbid {
+				if strings.Contains(got, bad) {
+					t.Fatalf("forbidden value %q leaked in %q", bad, got)
+				}
+			}
+		})
+	}
+}
+
 func TestRapidCardTextParseContent(t *testing.T) {
 	fontTagCheck := regexp.MustCompile(`(?i)<font\b[^<>]*>|</font\s*>`)
 	mentions := []Mention{
@@ -262,9 +608,10 @@ func TestRapidCardTextParseContent(t *testing.T) {
 
 	rapid.Check(t, func(rt *rapid.T) {
 		const (
-			personSentinel = "ou_rapid_redacted_person_sentinel"
-			colCapSentinel = "col_over_50_sentinel_val"
-			depthSentinel  = "depth_over_12_sentinel_val"
+			personSentinel   = "ou_rapid_redacted_person_sentinel"
+			colCapSentinel   = "col_over_50_sentinel_val"
+			depthSentinel    = "depth_over_12_sentinel_val"
+			metadataSentinel = "meta_technical_secret_sentinel"
 		)
 
 		genString := func(label string) string {
@@ -349,7 +696,7 @@ func TestRapidCardTextParseContent(t *testing.T) {
 				}
 				return map[string]any{"tag": "markdown", "content": content}
 			}
-			switch rapid.IntRange(0, 4).Draw(rt, fmt.Sprintf("%s_node_%d", prefix, depth)) {
+			switch rapid.IntRange(0, 8).Draw(rt, fmt.Sprintf("%s_node_%d", prefix, depth)) {
 			case 0:
 				return map[string]any{
 					"tag":     "column_set",
@@ -365,9 +712,50 @@ func TestRapidCardTextParseContent(t *testing.T) {
 				return buildTable(fmt.Sprintf("%s_t%d", prefix, depth))
 			case 3:
 				return map[string]any{
-					"tag":       "button",
-					"text":      map[string]any{"content": genString(prefix + "_btn")},
-					"behaviors": []any{map[string]any{"type": "open_url", "default_url": "https://example.com/item"}},
+					"tag":  "button",
+					"text": map[string]any{"content": genString(prefix + "_btn")},
+					"behaviors": []any{
+						map[string]any{"type": "open_url", "default_url": "https://example.com/item"},
+						map[string]any{"type": "callback", "value": map[string]any{"content": metadataSentinel}},
+					},
+					"confirm": map[string]any{
+						"title": map[string]any{"content": genString(prefix + "_ct")},
+						"text":  map[string]any{"content": genString(prefix + "_cb")},
+					},
+				}
+			case 4:
+				return map[string]any{
+					"tag": "overflow",
+					"options": []any{
+						map[string]any{
+							"text":  map[string]any{"tag": "plain_text", "content": genString(prefix + "_ov")},
+							"value": map[string]any{"content": metadataSentinel},
+						},
+					},
+					"style": map[string]any{"text": metadataSentinel},
+				}
+			case 5:
+				return map[string]any{
+					"tag":         "select_static",
+					"name":        metadataSentinel,
+					"placeholder": map[string]any{"tag": "plain_text", "content": genString(prefix + "_sp")},
+					"options": []any{
+						map[string]any{"text": map[string]any{"content": genString(prefix + "_so")}, "value": metadataSentinel},
+					},
+				}
+			case 6:
+				return map[string]any{
+					"tag":         "input",
+					"label":       map[string]any{"content": genString(prefix + "_il")},
+					"placeholder": map[string]any{"content": genString(prefix + "_ip")},
+					"icon":        map[string]any{"content": metadataSentinel},
+				}
+			case 7:
+				return map[string]any{
+					"tag":           "custom_box",
+					"alt":           map[string]any{"content": genString(prefix + "_alt")},
+					"custom_nested": buildElem(depth+1, maxDepth, prefix+"_cn"),
+					"multi_url":     map[string]any{"text": metadataSentinel},
 				}
 			default:
 				return []any{
@@ -381,8 +769,12 @@ func TestRapidCardTextParseContent(t *testing.T) {
 		// Build deeply nested chain strictly past depth 12 to assert depth cap enforcement.
 		buildDeepChain := func(totalDepth int) map[string]any {
 			cur := map[string]any{"tag": "markdown", "content": depthSentinel}
-			for range totalDepth {
-				cur = map[string]any{"tag": "column", "elements": []any{cur}}
+			for i := range totalDepth {
+				if i%2 == 0 {
+					cur = map[string]any{"tag": "column", "elements": []any{cur}}
+				} else {
+					cur = map[string]any{"custom_deep": cur}
+				}
 			}
 			return cur
 		}
@@ -390,7 +782,7 @@ func TestRapidCardTextParseContent(t *testing.T) {
 		var payload any
 		shape := rapid.IntRange(0, 3).Draw(rt, "shape")
 		switch shape {
-		case 0: // Card 2.0 with deep chain + table + header
+		case 0: // Card 2.0 with deep chain + table + header + technical metadata decoys
 			elems := []any{
 				buildElem(2, rapid.IntRange(2, 8).Draw(rt, "treeDepth"), "e0"),
 				buildTable("t_root"),
@@ -399,7 +791,9 @@ func TestRapidCardTextParseContent(t *testing.T) {
 				elems = append(elems, buildDeepChain(rapid.IntRange(maxCardWalkDepth+1, maxCardWalkDepth+4).Draw(rt, "deepLen")))
 			}
 			payload = map[string]any{
-				"schema": "2.0",
+				"schema":    "2.0",
+				"config":    map[string]any{"summary": map[string]any{"content": metadataSentinel}},
+				"card_link": map[string]any{"title": metadataSentinel},
 				"header": map[string]any{
 					"title":    map[string]any{"content": genString("hdr_title")},
 					"subtitle": map[string]any{"content": genString("hdr_sub")},
@@ -438,13 +832,24 @@ func TestRapidCardTextParseContent(t *testing.T) {
 		}
 		raw := string(rawBytes)
 
-		// Optionally wrap in 1 layer of user_dsl.
-		if rapid.Bool().Draw(rt, "wrapUserDSL") {
+		// Optionally wrap in 1 layer of user_dsl, and also assert 2 layers never unwrap.
+		wrapMode := rapid.IntRange(0, 2).Draw(rt, "wrapUserDSL")
+		if wrapMode >= 1 {
 			wrapped, err := json.Marshal(map[string]any{"user_dsl": raw})
 			if err != nil {
 				rt.Fatal(err)
 			}
 			raw = string(wrapped)
+		}
+		if wrapMode == 2 {
+			doubleWrapped, err := json.Marshal(map[string]any{"user_dsl": raw})
+			if err != nil {
+				rt.Fatal(err)
+			}
+			if gotDouble := ParseContent("interactive", string(doubleWrapped), mentions).Text; gotDouble != cardLabel {
+				rt.Fatalf("double-wrapped user_dsl must stop at 1 layer: got %q, want %q", gotDouble, cardLabel)
+			}
+			return
 		}
 
 		got1 := ParseContent("interactive", raw, mentions).Text
@@ -466,6 +871,126 @@ func TestRapidCardTextParseContent(t *testing.T) {
 		}
 		if strings.Contains(got1, depthSentinel) {
 			rt.Fatalf("content deeper than maxCardWalkDepth leaked: %q\ninput: %s", got1, raw)
+		}
+		if strings.Contains(got1, metadataSentinel) {
+			rt.Fatalf("technical metadata sentinel leaked: %q\ninput: %s", got1, raw)
+		}
+	})
+}
+
+func TestRapidFallbackTableNewlines(t *testing.T) {
+	fontTagCheck := regexp.MustCompile(`(?i)<font\b[^<>]*>|</font\s*>`)
+
+	rapid.Check(t, func(rt *rapid.T) {
+		const personSentinel = "ou_rapid_fallback_person_sentinel"
+
+		hasIntro := rapid.Bool().Draw(rt, "hasIntro")
+		hasOutro := rapid.Bool().Draw(rt, "hasOutro")
+		hasHeader := rapid.Bool().Draw(rt, "hasHeader")
+		includePersons := rapid.Bool().Draw(rt, "includePersons")
+		numTextCols := rapid.IntRange(1, 5).Draw(rt, "numTextCols")
+		numDataRows := rapid.IntRange(1, 5).Draw(rt, "numDataRows")
+		numEmptyRows := rapid.IntRange(0, 2).Draw(rt, "numEmptyRows")
+
+		cols := make([]any, 0, numTextCols+1)
+		for i := range numTextCols {
+			col := map[string]any{
+				"name":      fmt.Sprintf("c%d", i),
+				"data_type": "text",
+			}
+			if hasHeader {
+				hdr := rapid.StringMatching(`[A-Za-z0-9]{1,8}`).Draw(rt, fmt.Sprintf("hdr_%d", i))
+				col["display_name"] = `<font color="blue">` + hdr + `</font>`
+			}
+			cols = append(cols, col)
+		}
+		if includePersons {
+			cols = append(cols, map[string]any{
+				"name":         "people",
+				"display_name": "People",
+				"data_type":    "persons",
+			})
+		}
+
+		rows := make([]any, 0, numDataRows+numEmptyRows)
+		for r := range numDataRows {
+			row := map[string]any{}
+			for c := range numTextCols {
+				tok := rapid.StringMatching(`[A-Za-z0-9]{1,8}`).Draw(rt, fmt.Sprintf("cell_%d_%d", r, c))
+				// Include embedded newlines and <font> tags to verify cells stay single-line.
+				if rapid.Bool().Draw(rt, fmt.Sprintf("nl_%d_%d", r, c)) {
+					row[fmt.Sprintf("c%d", c)] = `<font color="red">` + tok + "\nline2</font>"
+				} else {
+					row[fmt.Sprintf("c%d", c)] = tok
+				}
+			}
+			if includePersons {
+				row["people"] = []any{personSentinel}
+			}
+			rows = append(rows, row)
+		}
+		for range numEmptyRows {
+			emptyRow := map[string]any{}
+			if includePersons {
+				emptyRow["people"] = []any{personSentinel}
+			}
+			rows = append(rows, emptyRow)
+		}
+
+		payload := map[string]any{
+			"m": map[string]any{
+				"tag":     "table",
+				"columns": cols,
+				"rows":    rows,
+			},
+		}
+		leadingLines := 0
+		if hasIntro {
+			payload["a"] = map[string]any{"content": `<font color="green">Intro</font>`}
+			leadingLines = 1
+		}
+		trailingLines := 0
+		if hasOutro {
+			payload["z"] = map[string]any{"text": "Outro"}
+			trailingLines = 1
+		}
+
+		rawBytes, err := json.Marshal(payload)
+		if err != nil {
+			rt.Fatal(err)
+		}
+		raw := string(rawBytes)
+		got1 := ParseContent("interactive", raw, nil).Text
+		got2 := ParseContent("interactive", raw, nil).Text
+		if got1 != got2 {
+			rt.Fatalf("non-deterministic fallback table output:\n1: %q\n2: %q", got1, got2)
+		}
+		if fontTagCheck.MatchString(got1) {
+			rt.Fatalf("unstripped <font> tag in fallback table output: %q", got1)
+		}
+		if strings.Contains(got1, personSentinel) {
+			rt.Fatalf("persons sentinel leaked in fallback table output: %q", got1)
+		}
+
+		body, ok := strings.CutPrefix(got1, cardLabel+" ")
+		if !ok {
+			rt.Fatalf("expected %q prefix, got %q", cardLabel+" ", got1)
+		}
+		lines := strings.Split(body, "\n")
+		expectedTableRows := numDataRows
+		if hasHeader {
+			expectedTableRows++
+		}
+		expectedTotalLines := leadingLines + expectedTableRows + trailingLines
+		if len(lines) != expectedTotalLines {
+			rt.Fatalf("fallback table line count mismatch: got %d lines (%q), want %d (leading=%d table=%d trailing=%d)",
+				len(lines), lines, expectedTotalLines, leadingLines, expectedTableRows, trailingLines)
+		}
+		if hasIntro && lines[0] != "Intro" {
+			rt.Fatalf("expected first line Intro, got %q", lines[0])
+		}
+		if hasOutro && lines[len(lines)-1] != "Outro" {
+			rt.Fatalf("expected last line Outro, got %q", lines[len(lines)-1])
 		}
 	})
 }
