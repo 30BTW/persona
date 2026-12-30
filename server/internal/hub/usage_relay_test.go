@@ -127,3 +127,86 @@ func TestUsageDetailsAndRefreshAreForTheUsersDevices(t *testing.T) {
 	token := extTokensOf(t, h).issue("example-extension", "Example", extension.HubScopes)
 	requireCode(t, securityRequest(routes, "GET", "/api/v1/usage/directions?range=7d", token, "", "127.0.0.1:1", false), http.StatusForbidden, "permission_denied")
 }
+
+// PUT /api/v1/usage/annual-review/seen mutates cross-device seen state and requires one of the user's own signed-in
+// full devices (userDeviceWrite); master token, pairing code, answer-only device, read-only session, and extension
+// tokens are refused with 403 before reaching the manager. GET /api/v1/usage/annual-review relays cleanly to the
+// manager with query parameters preserved.
+func TestAnnualReviewSeenRequiresUserDeviceWriteAndRelays(t *testing.T) {
+	h := newTestHub(t)
+	store := newPairStore()
+	h.store = store
+	h.cfg.Token = "synthetic-master"
+	h.setAllowReadOnlySessions(true)
+	ctx := t.Context()
+	if err := store.CreateDeviceToken(ctx, db.DeviceToken{ID: "dev_phone", Name: "Phone", Role: roleFull}, hashToken("synthetic-phone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateDeviceToken(ctx, db.DeviceToken{ID: "dev_watch", Name: "Watch", Role: roleAnswer}, hashToken("synthetic-watch")); err != nil {
+		t.Fatal(err)
+	}
+	exp := time.Now().UTC().Add(time.Hour)
+	if err := store.CreateDeviceToken(ctx, db.DeviceToken{ID: "dev_ro", Name: "RO", Kind: tokenKindReadOnly, Role: roleReadOnly, Scopes: []string{readOnlyScopeUsage}, ExpiresAt: &exp}, hashToken("synthetic-ro")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreatePairToken(ctx, hashToken("jp_synthetic-pair"), time.Now().Add(time.Hour), ""); err != nil {
+		t.Fatal(err)
+	}
+	routes := h.routes()
+
+	for _, tok := range []string{"synthetic-master", "jp_synthetic-pair", "synthetic-watch", "synthetic-ro"} {
+		w := securityRequest(routes, http.MethodPut, "/api/v1/usage/annual-review/seen", tok, `{"year":2026}`, "127.0.0.1:1", false)
+		if w.Code != http.StatusForbidden || strings.Contains(w.Body.String(), "assistant_offline") {
+			t.Errorf("PUT seen with %.12s…: %d %s", tok, w.Code, w.Body.String())
+		}
+	}
+	// Signed-in full device passes the gate (reaches manager -> 503 assistant_offline when away).
+	requireCode(t, securityRequest(routes, http.MethodPut, "/api/v1/usage/annual-review/seen", "synthetic-phone", `{"year":2026}`, "127.0.0.1:1", false), http.StatusServiceUnavailable, "assistant_offline")
+	// GET /api/v1/usage/annual-review allows full credentials (both master and signed-in full devices).
+	requireCode(t, securityRequest(routes, http.MethodGet, "/api/v1/usage/annual-review?year=2026", "synthetic-phone", "", "127.0.0.1:1", false), http.StatusServiceUnavailable, "assistant_offline")
+	requireCode(t, securityRequest(routes, http.MethodGet, "/api/v1/usage/annual-review", "synthetic-master", "", "127.0.0.1:1", false), http.StatusServiceUnavailable, "assistant_offline")
+
+	// Extension tokens cannot access either annual review route (must run after the manager-away checks because
+	// extTokensOf attaches an in-process manager to h).
+	extTok := extTokensOf(t, h).issue("example-extension", "Example", extension.HubScopes)
+	requireCode(t, securityRequest(routes, http.MethodPut, "/api/v1/usage/annual-review/seen", extTok, `{"year":2026}`, "127.0.0.1:1", false), http.StatusForbidden, "permission_denied")
+	requireCode(t, securityRequest(routes, http.MethodGet, "/api/v1/usage/annual-review", extTok, "", "127.0.0.1:1", false), http.StatusForbidden, "permission_denied")
+
+	// End-to-end relay check: GET with ?year= and PUT from a signed-in device reach the manager over the bus.
+	t.Run("bus_relay", func(t *testing.T) {
+		bh, srv, _ := newBusHub(t)
+		bstore := newPairStore()
+		bh.store = bstore
+		if err := bstore.CreateDeviceToken(ctx, db.DeviceToken{ID: "dev_phone", Name: "Phone", Role: roleFull}, hashToken("synthetic-phone")); err != nil {
+			t.Fatal(err)
+		}
+		got := make(chan assistantwire.HTTPRequest, 4)
+		helloAssistant(t, bh, srv, func(_ context.Context, method string, params json.RawMessage) (any, error) {
+			if method == assistantwire.MethodTools {
+				return map[string]any{"tools": []any{}}, nil
+			}
+			var req assistantwire.HTTPRequest
+			if method != assistantwire.MethodHTTP || json.Unmarshal(params, &req) != nil {
+				return nil, errors.New("unexpected " + method)
+			}
+			got <- req
+			if req.Method == http.MethodPut {
+				return assistantwire.HTTPResponse{Status: 200, Header: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`{"seen_year":2026}`)}, nil
+			}
+			return assistantwire.HTTPResponse{Status: 200, Header: map[string][]string{"Content-Type": {"application/json"}}, Body: []byte(`{"year":2026}`)}, nil
+		})
+		phone := &adminClient{t: t, h: srv.Config.Handler, remote: "127.0.0.1:1", header: http.Header{"Authorization": {"Bearer synthetic-phone"}}}
+		if status, _, _ := phone.do(http.MethodGet, "/api/v1/usage/annual-review?year=2026", ""); status != 200 {
+			t.Fatalf("GET annual-review: %d", status)
+		}
+		if req := <-got; req.Method != http.MethodGet || req.Path != "/api/v1/usage/annual-review" || req.Query != "year=2026" {
+			t.Fatalf("relayed GET = %+v", req)
+		}
+		if status, out, _ := phone.do(http.MethodPut, "/api/v1/usage/annual-review/seen", `{"year":2026}`); status != 200 || out["seen_year"] != float64(2026) {
+			t.Fatalf("PUT annual-review/seen: %d %v", status, out)
+		}
+		if req := <-got; req.Method != http.MethodPut || req.Path != "/api/v1/usage/annual-review/seen" {
+			t.Fatalf("relayed PUT = %+v", req)
+		}
+	})
+}

@@ -807,6 +807,7 @@ todos.read           GET /api/v1/todos/{id}/timeline
 todos.read           GET /api/v1/todos/{id}/workspace-naming/plans/{operation_id}
 todos.read           GET /api/v1/todos/{id}/workspace-rules
 -                    GET /api/v1/usage
+-                    GET /api/v1/usage/annual-review
 -                    GET /api/v1/usage/coverage-gaps
 -                    GET /api/v1/usage/day
 -                    GET /api/v1/usage/days
@@ -1742,6 +1743,7 @@ todos.write          PUT /api/v1/todos/{id}/repositories/{repo_id}/links
 todos.write          PUT /api/v1/todos/{id}/spaces/{mid}/{space...}
 -                    PUT /api/v1/todos/{id}/thread
 todos.write          PUT /api/v1/todos/{id}/workspace-rules
+-                    PUT /api/v1/usage/annual-review/seen
 -                    PUT /api/v1/weekly-review/settings
 -                    PUT /api/v1/workspace-board/settings
 -                    PUT {base}

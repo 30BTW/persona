@@ -261,6 +261,10 @@ type Devices struct {
 	// nodeSpans: the traces handed to each computer lately and the spans taken from their nodes (node_spans.go).
 	nodeSpans nodeSpanRelay
 
+	// annualReviewSeenMu guards cross-device annual review seen_year updates and the no-DB in-memory fallback.
+	annualReviewSeenMu   sync.Mutex
+	annualReviewSeenYear int
+
 	cfgChanged chan struct{} // closed when the hub's handover changes (meshWait)
 
 	// keep: the sessions each machine's node lists however quiet (the assistant's profile, SetKeep); nil before it

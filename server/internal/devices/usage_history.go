@@ -20,8 +20,9 @@ import (
 // usageHistoryKeep.
 
 const (
-	// usageHistoryKeep: 53 weeks of hour rows and a day, so a year's calendar starts full.
-	usageHistoryKeep = (53*7 + 1) * 24 * time.Hour
+	// usageHistoryKeep: 55 weeks of hour rows and a day (386 days), so a full previous calendar year remains intact
+	// through the January 10 end of the annual review window (even across a 366-day leap year).
+	usageHistoryKeep = (55*7 + 1) * 24 * time.Hour
 	// usageDaysMax is the most days GET /api/v1/usage/days gives (53 weeks); usageDaysDefault without ?days.
 	usageDaysMax     = 53 * 7
 	usageDaysDefault = 20 * 7

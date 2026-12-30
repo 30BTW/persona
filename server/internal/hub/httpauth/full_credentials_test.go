@@ -191,3 +191,15 @@ func TestOutboundDocBriefRequiresFullCredentials(t *testing.T) {
 		t.Fatalf("outbound doc brief must not grant extension tokens: %s", scope)
 	}
 }
+
+func TestAnnualReviewRequiresFullCredentials(t *testing.T) {
+	patterns := hubRoutePatterns(t)
+	for _, pattern := range []string{devicewire.UsageAnnualReviewRoute, devicewire.UsageAnnualReviewSeenRoute} {
+		if !slices.Contains(patterns, pattern) {
+			t.Errorf("missing annual review route %s", pattern)
+		}
+		if scope := extwire.RouteScopes[pattern]; scope != "" {
+			t.Errorf("annual review route %s grants extension scope %s", pattern, scope)
+		}
+	}
+}
