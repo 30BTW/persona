@@ -1,7 +1,6 @@
 package node
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -26,8 +25,8 @@ func TestNodeAssistantWriteUrgentInputJumpsQueueWithoutLoss(t *testing.T) {
 		}
 	}
 
-	if err := n.writeUrgentInput(context.Background(), p, urgentContent("urgent-1")); err != nil {
-		t.Fatalf("writeUrgentInput(urgent-1): %v", err)
+	if err := tellClaude(p, urgentContent("urgent-1"), true); err != nil {
+		t.Fatalf("writeUrgent(urgent-1): %v", err)
 	}
 	got := nodeassistant.QueueTexts(p.Queued())
 	if !slices.Equal(got, []string{"urgent-1", "normal-1", "normal-2"}) {
@@ -35,20 +34,22 @@ func TestNodeAssistantWriteUrgentInputJumpsQueueWithoutLoss(t *testing.T) {
 	}
 
 	// Second urgent input stays FIFO behind urgent-1 and jumps ahead of both normal inputs.
-	if err := n.writeUrgentInput(context.Background(), p, urgentContent("urgent-2")); err != nil {
-		t.Fatalf("writeUrgentInput(urgent-2): %v", err)
+	if err := tellClaude(p, urgentContent("urgent-2"), true); err != nil {
+		t.Fatalf("writeUrgent(urgent-2): %v", err)
 	}
 	got = nodeassistant.QueueTexts(p.Queued())
 	if !slices.Equal(got, []string{"urgent-1", "urgent-2", "normal-1", "normal-2"}) {
 		t.Fatalf("queue after urgent-2 = %v, want [urgent-1 urgent-2 normal-1 normal-2]", got)
 	}
 
-	// When Claude refuses cancel_async_message, writeUrgentInput returns error without dropping anything.
+	// When Claude refuses cancel_async_message, the send fails without dropping anything, and leaves the process to its work.
 	f.mu.Lock()
 	f.refuse = "unsupported"
 	f.mu.Unlock()
-	if err := n.writeUrgentInput(context.Background(), p, urgentContent("urgent-fail")); err == nil {
-		t.Fatal("expected error when cancel_async_message is refused")
+	n.state.put(queueTestID, sessionState{Launcher: "claude", Cwd: t.TempDir(), OriginKnown: true})
+	ctx := withA2APriority(t.Context(), a2aPriorityOpts{Priority: "urgent"})
+	if _, err := n.admitAssistant(ctx, assistantMessage{id: queueTestID, text: "urgent-fail"}); err == nil || !strings.Contains(err.Error(), "unsupported") || p.Stopped() || !n.processes.Has(queueTestID) {
+		t.Fatalf("cancel_async_message is refused: %v, stopped %v", err, p.Stopped())
 	}
 	got = nodeassistant.QueueTexts(p.Queued())
 	if !slices.Equal(got, []string{"urgent-1", "urgent-2", "normal-1", "normal-2"}) {

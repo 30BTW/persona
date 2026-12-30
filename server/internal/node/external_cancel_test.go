@@ -330,7 +330,7 @@ func TestExternalCancelCompletedStartupDoesNotOwnProcessLifetime(t *testing.T) {
 }
 
 // If an external launcher send's context cancels while joining mode sync (controlErr == nil, ctx.Err() != nil),
-// assistantSend must return before setting p.busy = true so an idle conversation is not stranded as working.
+// admitAssistant must return before setting p.busy = true so an idle conversation is not stranded as working.
 func TestExternalCancelAfterModeSyncDoesNotLeakBusy(t *testing.T) {
 	f, launcher, execution, _ := externalAssistantFixture(t)
 	id := execution.External.SessionID
@@ -350,7 +350,7 @@ func TestExternalCancelAfterModeSyncDoesNotLeakBusy(t *testing.T) {
 		return !p.Turning()
 	})
 
-	// Hold settingsMu so SyncSettings blocks without touching ctx, allowing assistantSend to pass its pre-join
+	// Hold settingsMu so SyncSettings blocks without touching ctx, allowing admitAssistant to pass its pre-join
 	// ctx.Err() check and block on <-modec before ctx is canceled.
 	release := p.HoldSettings()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -361,7 +361,7 @@ func TestExternalCancelAfterModeSyncDoesNotLeakBusy(t *testing.T) {
 		_, err := f.n.handle(ctx, "assistant.send", secondParams)
 		done <- err
 	}()
-	// Wait until assistantSend has entered the send critical section and reached <-modec.
+	// Wait until admitAssistant has entered the send critical section and reached <-modec.
 	time.Sleep(100 * time.Millisecond) // sleep-ok: let the goroutine block on modec before the test cancels it
 	cancel()
 	release()

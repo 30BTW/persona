@@ -44,7 +44,13 @@ func (n *Node) promoteSide(ctx context.Context, id string, assistant bool) (map[
 		}
 		n.forgetCacheWarm(id)
 		n.cancelAssistantRecovery(id)
-		if p := n.takeAssistant(id); p != nil {
+		n.mu.Lock()
+		p, busy := n.takeUnlessTurningLocked(id)
+		n.mu.Unlock()
+		if busy { // a message went in since the look above
+			return nil, refusal("conversation_busy", "Wait for the side question to finish before continuing as a regular conversation", nil)
+		}
+		if p != nil {
 			if stopAndWait([]*nodeassistant.Process{p}) != 0 {
 				return nil, refusal("conversation_busy", "The side question process is still stopping", nil)
 			}

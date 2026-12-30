@@ -188,7 +188,7 @@ func TestAssistantRunnerCacheWarmTripPropagatesAndBypasses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	cwd := t.TempDir()
-	id, err := f.n.assistantSend(ctx, "", cwd, launcher, "initial turn", nil, "", "", e)
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: launcher, text: "initial turn"}, e)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +218,7 @@ func TestAssistantRunnerCacheWarmTripPropagatesAndBypasses(t *testing.T) {
 	}
 	cliWait(t, "runner cache trip propagates to node", first.CacheWarmTripped)
 
-	if _, err := f.n.assistantSend(ctx, id, cwd, launcher, "continue directly", nil, "", "", e); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: launcher, text: "continue directly"}, e); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)

@@ -149,15 +149,3 @@ func (n *Node) assistantSendNowResult(ctx context.Context, id string) (bool, err
 	}
 	return p.SendWaitingNow(ctx)
 }
-
-// writeUrgentInput writes an urgent message ahead of any normal queued inputs on a busy headless
-// Claude process while preserving all cancelled normal inputs in their original order behind it.
-// Caller must already hold n.execution().Writes().Take(id).
-func (n *Node) writeUrgentInput(ctx context.Context, p *nodeassistant.Process, in agentexec.ProcessInput) error {
-	requeued, err := p.WriteUrgent(ctx, in, tuisubmit.QueuePath(n.tuiInputPath(p.ID())))
-	if requeued {
-		n.notifySessions()
-		n.scheduleTUIInputReports(p.ID()) // what the move may have lost
-	}
-	return nodeassistant.UrgentRefused(err)
-}

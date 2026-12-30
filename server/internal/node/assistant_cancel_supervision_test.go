@@ -14,12 +14,12 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// writeSupervision writes text as a supervision message, as assistantSend does for the manager's supervision source,
+// writeSupervision writes text as a supervision message, as admitAssistant does for the manager's supervision source,
 // and has claude queue it.
 func writeSupervision(t *testing.T, n *Node, p *nodeassistant.Process, f *fakeClaudeIn, text string) string {
 	t.Helper()
 	in := agentexec.ProcessInput{Text: text, Supervision: true, Content: contentOf([]map[string]any{{"type": "text", "text": text}})}
-	if err := p.WriteInput(in); err != nil {
+	if err := tellClaude(p, in); err != nil {
 		t.Fatal(err)
 	}
 	lines := f.userLines()
@@ -122,22 +122,22 @@ func TestAssistantCancelSupervisionMethod(t *testing.T) {
 // words: a message sent with the supervision source is recorded as such, the owner's own message is not.
 func TestAssistantSendRecordsTheSupervisionSource(t *testing.T) {
 	f := cliTest(t)
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
 	supervised := sessionassistant.WithSource(context.Background(), &proto.MessageSource{Kind: proto.SourceSupervision})
-	if _, err := f.n.assistantSend(supervised, id, "", "", "督办消息", nil, "", ""); err != nil {
+	if _, err := f.n.admitAssistant(supervised, assistantMessage{id: id, text: "督办消息"}); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
 	other := sessionassistant.WithSource(context.Background(), &proto.MessageSource{Kind: proto.SourceConversation})
-	if _, err := f.n.assistantSend(other, id, "", "", "督办消息 (said by another conversation)", nil, "", ""); err != nil {
+	if _, err := f.n.admitAssistant(other, assistantMessage{id: id, text: "督办消息 (said by another conversation)"}); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	if _, err := f.n.assistantSend(context.Background(), id, "", "", "owner words", nil, "", ""); err != nil {
+	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, text: "owner words"}); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)

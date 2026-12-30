@@ -15,7 +15,7 @@ import (
 func TestWrittenInputBelongsToItsLaunch(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "inputs.json")
 	p := newProcess(agentexec.ProcessStart{Agent: "claude", TUI: true, Stdin: &quietStdin{}, InputJournal: path, InputLaunch: "first"})
-	if err := p.WriteInput(agentexec.ProcessInput{Text: "B", RecoverID: "B", Content: agentexec.MessageContent(`"B"`)}); err != nil {
+	if err := p.writeInput(agentexec.ProcessInput{Text: "B", RecoverID: "B", Content: agentexec.MessageContent(`"B"`)}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

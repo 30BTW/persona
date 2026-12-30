@@ -62,7 +62,7 @@ func TestBusyRefusalDistinguishesBackgroundTasksTurnAndCompacting(t *testing.T) 
 		}
 		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 			ctx := i18n.With(context.Background(), lang)
-			re, payload := decodeBusyRefusal(t, busyRefusal(ctx, p, "rpc-errors.assistant_categories_busy", "rpc-errors.assistant_categories_background_tasks"))
+			re, payload := decodeBusyRefusal(t, nodeassistant.BusyRefusal(ctx, p, "rpc-errors.assistant_categories_busy", "rpc-errors.assistant_categories_background_tasks"))
 			if payload.Reason != assistantwire.BusyReasonBackgroundTasks {
 				t.Fatalf("lang=%s reason=%q, want %q", lang, payload.Reason, assistantwire.BusyReasonBackgroundTasks)
 			}
@@ -86,7 +86,7 @@ func TestBusyRefusalDistinguishesBackgroundTasksTurnAndCompacting(t *testing.T) 
 
 	t.Run("turn_running_overrides_background_tasks", func(t *testing.T) {
 		p := testProcAt(agentexec.ProcessStart{}, agentexec.ProcessRun{Busy: true, Tasks: []string{"tail server logs"}}, modelExecution{})
-		re, payload := decodeBusyRefusal(t, busyRefusal(i18n.With(context.Background(), i18n.En), p, "rpc-errors.assistant_categories_busy", "rpc-errors.assistant_categories_background_tasks"))
+		re, payload := decodeBusyRefusal(t, nodeassistant.BusyRefusal(i18n.With(context.Background(), i18n.En), p, "rpc-errors.assistant_categories_busy", "rpc-errors.assistant_categories_background_tasks"))
 		if payload.Reason != assistantwire.BusyReasonTurn {
 			t.Fatalf("reason = %q, want %q", payload.Reason, assistantwire.BusyReasonTurn)
 		}
@@ -100,7 +100,7 @@ func TestBusyRefusalDistinguishesBackgroundTasksTurnAndCompacting(t *testing.T) 
 
 	t.Run("compacting_only", func(t *testing.T) {
 		p := testProcAt(agentexec.ProcessStart{}, agentexec.ProcessRun{Tasks: []string{"tail server logs"}}, modelExecution{}, func(p *nodeassistant.Process) { p.CompactionAsked("", time.Now()) })
-		_, payload := decodeBusyRefusal(t, busyRefusal(i18n.With(context.Background(), i18n.En), p, "rpc-errors.assistant_categories_busy", "rpc-errors.assistant_categories_background_tasks"))
+		_, payload := decodeBusyRefusal(t, nodeassistant.BusyRefusal(i18n.With(context.Background(), i18n.En), p, "rpc-errors.assistant_categories_busy", "rpc-errors.assistant_categories_background_tasks"))
 		if payload.Reason != assistantwire.BusyReasonCompacting {
 			t.Fatalf("reason = %q, want %q", payload.Reason, assistantwire.BusyReasonCompacting)
 		}
@@ -117,7 +117,7 @@ func TestCategoriesStaleBackgroundTaskRefusalLiveVisibilityAndStopAndSend(t *tes
 	ctx := i18n.With(context.Background(), i18n.En)
 	cwd := prepareCategoriesDir(t, f.n, ".persona/assistant", []string{})
 
-	id, err := f.n.assistantSend(ctx, "", cwd, "claude", "turn 1", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "turn 1"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,7 +155,7 @@ func TestCategoriesStaleBackgroundTaskRefusalLiveVisibilityAndStopAndSend(t *tes
 	// Promote PERSONA_CATEGORIES: send must be refused with reason="background_tasks" and keep p1 alive (#13246).
 	sensitive := []string{"finance"}
 	f.n.setSessionCategories(id, &sensitive, false)
-	_, err = f.n.assistantSend(ctx, id, cwd, "claude", "blocked message", nil, "", "", cliExec())
+	_, err = f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "blocked message"}, cliExec())
 	re, payload := decodeBusyRefusal(t, err)
 	if payload.Reason != assistantwire.BusyReasonBackgroundTasks || payload.BackgroundTasksCount != 1 || len(payload.BackgroundTasks) != 1 {
 		t.Fatalf("unexpected refusal payload: %+v", payload)
@@ -183,8 +183,8 @@ func TestCategoriesStaleBackgroundTaskRefusalLiveVisibilityAndStopAndSend(t *tes
 	}
 
 	sendCtx := withStoppedBackgroundTasks(ctx, stopped)
-	if _, err := f.n.assistantSend(sendCtx, id, cwd, "claude", "proceed after stop", nil, "", "", cliExec()); err != nil {
-		t.Fatalf("assistantSend after stop: %v", err)
+	if _, err := f.n.admitAssistant(sendCtx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "proceed after stop"}, cliExec()); err != nil {
+		t.Fatalf("admitAssistant after stop: %v", err)
 	}
 	f.idle(t, id)
 	p2 := f.proc(id)
@@ -209,7 +209,7 @@ func TestStopBackgroundTasksRefusesActiveTurnAndCompaction(t *testing.T) {
 	ctx := i18n.With(context.Background(), i18n.En)
 	cwd := prepareCategoriesDir(t, f.n, ".persona/assistant", []string{})
 
-	id, err := f.n.assistantSend(ctx, "", cwd, "claude", "turn 1", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "turn 1"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,7 +259,7 @@ func TestSupervisionPolicyOrRoleChangeDeliversAndRecyclesWhileSupervisionDeliver
 	roleSide := assistantwire.SupervisionRoleSide
 
 	execV1 := cliExec().withSupervision(&policyV1).withSupervisionRole(&roleMain)
-	id, err := f.n.assistantSend(ctx, "", cwd, "claude", "initial", nil, "", "", execV1)
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "initial"}, execV1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestSupervisionPolicyOrRoleChangeDeliversAndRecyclesWhileSupervisionDeliver
 
 	// The new role's own delivery (main -> side) still waits for it.
 	execSide := cliExec().withSupervision(&sidePolicy).withSupervisionRole(&roleSide)
-	_, err = f.n.assistantSend(sessionassistant.WithSupervision(ctx), id, cwd, "claude", "supervision", nil, "", "", execSide)
+	_, err = f.n.admitAssistant(sessionassistant.WithSupervision(ctx), assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "supervision"}, execSide)
 	if _, payload := decodeBusyRefusal(t, err); payload.Reason != assistantwire.BusyReasonBackgroundTasks || f.proc(id) != p1 {
 		t.Fatalf("supervision delivery reason = %q, want %q", payload.Reason, assistantwire.BusyReasonBackgroundTasks)
 	}
@@ -280,7 +280,7 @@ func TestSupervisionPolicyOrRoleChangeDeliversAndRecyclesWhileSupervisionDeliver
 	// An ordinary message after the role changed, or after its prose did, goes into p1, which is let go once settled.
 	execV2 := cliExec().withSupervision(&policyV2).withSupervisionRole(&roleMain)
 	for _, exec := range []modelExecution{execSide, execV2} {
-		if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "ordinary message", nil, "", "", exec); err != nil {
+		if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "ordinary message"}, exec); err != nil {
 			t.Fatalf("message to role %q refused while a background task runs: %v", exec.SupervisionRole, err)
 		}
 		f.idle(t, id)
@@ -302,7 +302,7 @@ func TestSupervisionPolicyOrRoleChangeDeliversAndRecyclesWhileSupervisionDeliver
 		return f.proc(id) == nil
 	})
 
-	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "after recycle", nil, "", "", execV2); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "after recycle"}, execV2); err != nil {
 		t.Fatalf("post-recycle send: %v", err)
 	}
 	f.idle(t, id)

@@ -111,7 +111,7 @@ func TestANewClaudeTurnGetsItsOwnStaleWindow(t *testing.T) {
 	n.state.put(p.ID(), sessionState{Launcher: p.StartedWith().Launcher, Cwd: cwd})
 
 	const message = "a new question"
-	if _, err := n.assistantSend(t.Context(), p.ID(), cwd, p.StartedWith().Launcher, message, nil, nowOf(p).Mode, ""); err != nil {
+	if _, err := n.admitAssistant(t.Context(), assistantMessage{id: p.ID(), cwd: cwd, launcher: p.StartedWith().Launcher, text: message, mode: nowOf(p).Mode}); err != nil {
 		t.Fatal(err)
 	}
 	if lines := stdin.userLines(); len(lines) != 1 || lines[0].text != message {
@@ -131,10 +131,12 @@ func TestANewClaudeTurnGetsItsOwnStaleWindow(t *testing.T) {
 // A message Claude Code said it queued and then said nothing more of keeps a round's process from settling (workingLocked):
 // an idle Claude Code holds no queued message, so the row settles too.
 func TestAStaleHeldMessageIsDroppedWhenClaudeCodeSaysIdle(t *testing.T) {
+	shortSettle(t, time.Nanosecond)
 	n, p := staleTurnNode(t, "idle", staleUser, staleEnded)
 	p = startedLike(p, func(v *procNow) { v.Round, v.Stdin = true, &stdinBuf{} })
 	n.processes.Register(p.ID(), "", p)
 	holdsInput(t, p, true, agentexec.ProcessInput{Text: "relayed"})
+	n.reconcileStaleTurnWith(p, quietIsStale(), (*Node).claudeSessionFileTurn) // as after the silence since the message
 	if got := rowStatus(t, n, staleTurnID); got != proto.StatusDone {
 		t.Fatalf("status %q, want done", got)
 	}

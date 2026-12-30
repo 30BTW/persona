@@ -14,7 +14,7 @@ import (
 // Deltas and the result stream through; the modes go as control requests claude answers.
 func TestAssistantStreamsAndControlRequests(t *testing.T) {
 	f := cliTest(t)
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "acceptEdits", "high", cliExec())
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello", mode: "acceptEdits", effort: "high"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func TestAssistantInterruptStopsTheProcess(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(f.dir, "hold"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}

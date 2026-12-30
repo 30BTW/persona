@@ -14,7 +14,7 @@ func TestAssistantOverlongLineStopsTheProcess(t *testing.T) {
 	fakeClaudeHome(t, fakeClaudeSignedIn+"read line\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nhead -c 17000000 /dev/zero | tr '\\0' a\necho\nsleep 30\n")
 	n := codexTestNode(t)
 	withFakeHub(t, n)
-	id, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "")
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}

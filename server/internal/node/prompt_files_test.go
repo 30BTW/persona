@@ -53,7 +53,7 @@ func TestPromptFilesBindExecutionAndFailBeforeDelivery(t *testing.T) {
 		t.Fatalf("resolve: %+v %v", selected, err)
 	}
 	for _, changed := range []string{strings.Replace(text, `launcher="claude"`, `launcher="other"`, 1), strings.Replace(text, `cwd="`+cwd+`"`, `cwd="/another"`, 1), strings.Replace(text, `machine="`+f.n.machineID+`"`, `machine="other"`, 1)} {
-		if _, err := f.n.assistantSend(ctx, "", cwd, "claude", changed, nil, "default", "", modelExecution{}); err == nil {
+		if _, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: changed, mode: "default"}, modelExecution{}); err == nil {
 			t.Fatal("stale selection delivered")
 		}
 	}
@@ -84,7 +84,7 @@ func TestPromptFilesBindExecutionAndFailBeforeDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := f.file("stdin.jsonl")
-	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", text, nil, "default", "", modelExecution{}); err == nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: text, mode: "default"}, modelExecution{}); err == nil {
 		t.Fatal("deleted file delivered")
 	}
 	if f.file("stdin.jsonl") != before {

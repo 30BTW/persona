@@ -97,7 +97,7 @@ func (p *Process) EditQueue(ctx context.Context, keep []int, expected []string, 
 			if !cancelled[i] {
 				continue // it went in already: never twice
 			}
-			if e := p.WriteQueuedAgain(queue[i]); e != nil {
+			if e := p.writeQueuedAgain(queue[i]); e != nil {
 				writeErr = cmp.Or(writeErr, e)
 				continue
 			}
@@ -132,14 +132,14 @@ func (p *Process) CancelSupervision(ctx context.Context) (cancelled int, err err
 	return cancelled, nil
 }
 
-// WriteUrgent writes in ahead of the messages that wait, but behind the urgent ones, and those it passed again behind it.
+// writeUrgent writes in ahead of the messages that wait, but behind the urgent ones, and those it passed again behind it.
 // requeued: other messages had to move for it. journal keeps those until their outcome is known.
-func (p *Process) WriteUrgent(ctx context.Context, in agentexec.ProcessInput, journal string) (requeued bool, err error) {
+func (p *Process) writeUrgent(ctx context.Context, in agentexec.ProcessInput, journal string) (requeued bool, err error) {
 	in.Urgent = true
 	queue := p.Queued()
 	first := slices.IndexFunc(queue, func(w agentexec.ProcessInput) bool { return !w.Urgent })
 	if first < 0 {
-		return false, p.WriteInput(in)
+		return false, p.writeInput(in)
 	}
 	return p.insertUrgent(ctx, in, queue[first:], journal)
 }

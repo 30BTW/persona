@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -313,7 +314,7 @@ func TestLarkCLIRuntimePreparedEnvironment(t *testing.T) {
 }
 
 func TestLarkCLIRuntimeCodexBypassWithoutCommandCallback(t *testing.T) {
-	if approval, _ := codexPolicy(proto.ModeBypass); approval != "never" {
+	if approval, _ := codex.ThreadPolicy(proto.ModeBypass); approval != "never" {
 		t.Fatal("test must cover native Codex approvals disabled")
 	}
 	n, hub, cwd, base, calls := runtimeCLIRig(t, proto.ModeBypass, false, false)

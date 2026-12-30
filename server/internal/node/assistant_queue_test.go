@@ -22,7 +22,7 @@ func queuedNow(p *nodeassistant.Process) []string {
 // said it queued, until claude starts it (#4342).
 func TestAssistantQueueFollowsCommandLifecycle(t *testing.T) {
 	n, p, f := queueTestProc(t, "first", "second")
-	if err := p.WriteInput(agentexec.ProcessInput{Text: "never queued", Content: contentOf([]map[string]any{{"type": "text", "text": "never queued"}})}); err != nil {
+	if err := tellClaude(p, agentexec.ProcessInput{Text: "never queued", Content: contentOf([]map[string]any{{"type": "text", "text": "never queued"}})}); err != nil {
 		t.Fatal(err)
 	}
 	lines := f.userLines()
@@ -119,7 +119,7 @@ func TestAssistantEditQueueWaitsForAMessageOnItsWayIn(t *testing.T) {
 		answered <- err
 	}()
 	waitFor(t, "the edit", func() bool { return goroutineAt("", "node.(*Node).assistantEditQueue(") })
-	if err := p.WriteInput(agentexec.ProcessInput{Text: "b", Content: contentOf([]map[string]any{{"type": "text", "text": "b"}})}); err != nil {
+	if err := tellClaude(p, agentexec.ProcessInput{Text: "b", Content: contentOf([]map[string]any{{"type": "text", "text": "b"}})}); err != nil {
 		t.Fatal(err)
 	}
 	lifecycle(n, p, f.userLines()[1].id, "queued")
@@ -133,7 +133,7 @@ func TestAssistantEditQueueWaitsForAMessageOnItsWayIn(t *testing.T) {
 func TestAssistantEditQueueAnswersPhotos(t *testing.T) {
 	n, p, f := queueTestProc(t, "words")
 	img := proto.Image{Mime: "image/png", Data: "iVBORw0KGgo="}
-	if err := p.WriteInput(agentexec.ProcessInput{Text: "with a photo", Images: []proto.Image{img}, Content: contentOf([]map[string]any{{"type": "text", "text": "with a photo"}})}); err != nil {
+	if err := tellClaude(p, agentexec.ProcessInput{Text: "with a photo", Images: []proto.Image{img}, Content: contentOf([]map[string]any{{"type": "text", "text": "with a photo"}})}); err != nil {
 		t.Fatal(err)
 	}
 	lines := f.userLines()

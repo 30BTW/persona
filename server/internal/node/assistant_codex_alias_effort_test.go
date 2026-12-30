@@ -38,7 +38,7 @@ func TestCodexAssistantAliasDeliversNativeEffort(t *testing.T) {
 				t.Fatal(err)
 			}
 			n.processes.KeepSpare(p)
-			id, err := n.assistantSend(context.Background(), "", cwd, "cx_test", "hello", nil, proto.ModeBypass, tc.explicit,
+			id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: "cx_test", text: "hello", mode: proto.ModeBypass, effort: tc.explicit},
 				execution)
 			if err != nil || id != testThread {
 				t.Fatalf("start: id %q err %v", id, err)
@@ -64,7 +64,7 @@ func TestCodexAssistantAliasDeliversNativeEffort(t *testing.T) {
 				return !p.Turning() && c.Turn() == ""
 			})
 			// A follow-up inherits both the custom launcher and effort from the saved conversation.
-			if id, err := n.assistantSend(context.Background(), testThread, cwd, "", "Continue", nil, "", ""); err != nil || id != testThread {
+			if id, err := n.admitAssistant(context.Background(), assistantMessage{id: testThread, cwd: cwd, text: "Continue"}); err != nil || id != testThread {
 				t.Fatalf("follow-up: id %q err %v", id, err)
 			}
 			turns = f.sent("turn/start")
@@ -165,7 +165,7 @@ func TestCodexAssistantSetModesAcceptsMinimalAndUltra(t *testing.T) {
 		t.Fatal(err)
 	}
 	n.processes.KeepSpare(p)
-	id, err := n.assistantSend(context.Background(), "", cwd, "cx_test", "hello", nil, proto.ModeBypass, "high", execution)
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: "cx_test", text: "hello", mode: proto.ModeBypass, effort: "high"}, execution)
 	if err != nil || id != testThread {
 		t.Fatalf("start: id %q err %v", id, err)
 	}
@@ -193,7 +193,7 @@ func TestCodexAssistantSetModesAcceptsMinimalAndUltra(t *testing.T) {
 		f.mu.Lock()
 		f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": turnID, "status": "inProgress"}}
 		f.mu.Unlock()
-		if _, err := n.assistantSend(context.Background(), testThread, cwd, "", "next "+want, nil, "", ""); err != nil {
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: testThread, cwd: cwd, text: "next " + want}); err != nil {
 			t.Fatalf("follow-up %q: %v", want, err)
 		}
 		turns := f.sent("turn/start")

@@ -43,7 +43,7 @@ func stoppedNow(n *Node, p *nodeassistant.Process) bool {
 
 func writeText(t *testing.T, p *nodeassistant.Process, text string) string {
 	t.Helper()
-	if err := p.WriteInput(agentexec.ProcessInput{Text: text, Content: contentOf([]map[string]any{{"type": "text", "text": text}})}); err != nil {
+	if err := tellClaude(p, agentexec.ProcessInput{Text: text, Content: contentOf([]map[string]any{{"type": "text", "text": text}})}); err != nil {
 		t.Fatal(err)
 	}
 	lines := nowOf(p).Stdin.(*fakeClaudeIn).userLines()
@@ -61,7 +61,7 @@ func TestALifecycleLineBeforeTheWriteReturnsIsKept(t *testing.T) {
 		t.Fatalf("queued %q, want the message Claude Code queued as it was written", got)
 	}
 	f.failUsers = errors.New("broken pipe")
-	if err := p.WriteInput(agentexec.ProcessInput{Text: "lost", Content: contentOf([]map[string]any{{"type": "text", "text": "lost"}})}); err == nil {
+	if err := tellClaude(p, agentexec.ProcessInput{Text: "lost", Content: contentOf([]map[string]any{{"type": "text", "text": "lost"}})}); err == nil {
 		t.Fatal("the failed write went through")
 	}
 	if left := len(p.HeldInputs()); left != 1 {
@@ -158,7 +158,7 @@ func TestARetiringRoundProcessWaitsForAQueueEdit(t *testing.T) {
 	n, p, f := holdTestProc(t, "a", "b")
 	held := p.HeldInputs()
 	ids := []string{string(held[0].ID), string(held[1].ID)}
-	p.RetireOnceSettled() // a message joined it while it worked, and the look is on its way
+	retires(t, n, p) // a message joined it while it worked, and the look is on its way
 	n.settleSoon(p)
 	feedAssistant(n, p, turnResult) // the turn they waited behind ended; both still queued
 	paused, resume := make(chan struct{}), make(chan struct{})

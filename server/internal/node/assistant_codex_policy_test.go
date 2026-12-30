@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -56,7 +57,7 @@ func TestCodexPermissionModesReachThreadAndTurn(t *testing.T) {
 				if start.Config["tool_output_token_limit"] != float64(4096) || start.ApprovalPolicy != tc.approval || start.Sandbox != tc.sandbox || (method == "thread/resume" && start.ThreadID != testThread) {
 					t.Fatalf("%s: %+v", method, start)
 				}
-				if err := n.deliverCodex(context.Background(), c, "", "policy check", nil); err != nil {
+				if err := askCodex(context.Background(), n, c, "", "policy check", nil); err != nil {
 					t.Fatal(err)
 				}
 				if p.StartedWith().PIDStart != "" {
@@ -85,7 +86,7 @@ func TestCodexPermissionModesReachThreadAndTurn(t *testing.T) {
 						if err := n.openAssistantCodex(t.Context(), c, testThread, cwd, true); err != nil {
 							t.Fatal(err)
 						}
-						if err := n.deliverCodex(t.Context(), c, "", "policy check", nil); err != nil {
+						if err := askCodex(t.Context(), n, c, "", "policy check", nil); err != nil {
 							t.Fatal(err)
 						}
 						if got := read(); got.Class != permissionClass(tc.mode) {
@@ -171,7 +172,7 @@ func TestCodexUnsetPermissionsDeferToLauncher(t *testing.T) {
 			t.Fatalf("effective configured policy was not read: %q", mode)
 		}
 		for range 2 {
-			if err := n.deliverCodex(context.Background(), c, "", "next turn", nil); err != nil {
+			if err := askCodex(context.Background(), n, c, "", "next turn", nil); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -225,7 +226,7 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 	if err := n.setModes(context.Background(), testThread, proto.ModeBypass, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.deliverCodex(context.Background(), c, "", "while active", nil); err != nil {
+	if err := askCodex(context.Background(), n, c, "", "while active", nil); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.sent("turn/start")) != 0 || len(f.sent("turn/steer")) != 1 {
@@ -265,7 +266,7 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 		if err := n.setModes(context.Background(), testThread, mode, ""); err != nil {
 			t.Fatal(err)
 		}
-		if err := n.deliverCodex(context.Background(), c, "", "next turn", nil); err != nil {
+		if err := askCodex(context.Background(), n, c, "", "next turn", nil); err != nil {
 			t.Fatal(err)
 		}
 		sent := f.sent("turn/start")
@@ -273,7 +274,7 @@ func TestCodexPersistedModeSurvivesRestartAndAppliesNextTurn(t *testing.T) {
 		if err := json.Unmarshal(sent[len(sent)-1].Params, &turn); err != nil {
 			t.Fatal(err)
 		}
-		approval, _ := codexPolicy(mode)
+		approval, _ := codex.ThreadPolicy(mode)
 		if mode == proto.ModeDefault {
 			approval = "on-request"
 		} // Resume in full access has no workspace snapshot.
@@ -300,7 +301,7 @@ func TestCodexInheritedPolicyRefusalHasNoFallback(t *testing.T) {
 		f.mu.Unlock()
 		var err error
 		if method == "turn/start" {
-			err = n.deliverCodex(context.Background(), c, "", "policy check", nil)
+			err = askCodex(context.Background(), n, c, "", "policy check", nil)
 		} else {
 			err = n.openAssistantCodex(context.Background(), c, testThread, p.StartedWith().Cwd, method == "thread/resume")
 		}
@@ -320,7 +321,7 @@ func TestCodexFullAccessKeepsConnectorProxyRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if approval, _ := codexPolicy(proto.ModeBypass); approval != "never" {
+	if approval, _ := codex.ThreadPolicy(proto.ModeBypass); approval != "never" {
 		t.Fatal("full access is not native never")
 	}
 	// These requests go directly to the proxy, without a command approval callback.
@@ -353,7 +354,7 @@ func TestCodexFullAccessManagedRefusalIsReturned(t *testing.T) {
 		f.mu.Unlock()
 		var err error
 		if method == "turn/start" {
-			err = n.deliverCodex(context.Background(), c, "", "policy check", nil)
+			err = askCodex(context.Background(), n, c, "", "policy check", nil)
 		} else {
 			err = n.openAssistantCodex(context.Background(), c, testThread, filepath.Clean(p.StartedWith().Cwd), method == "thread/resume")
 		}
@@ -445,7 +446,7 @@ func assistantSettings(t *testing.T) codexapptest.AssistantSettings {
 		Mode:     n.codexPermissionMode,
 		Code:     refusalCode,
 		Rows:     func() []proto.Session { return n.assistantSessionsIn(nil) },
-		Deliver:  func(text string) error { return n.deliverCodex(t.Context(), c, "", text, nil) },
+		Deliver:  func(text string) error { return askCodex(t.Context(), n, c, "", text, nil) },
 		Sent: func(method string) []json.RawMessage {
 			var out []json.RawMessage
 			for _, call := range f.sent(method) {

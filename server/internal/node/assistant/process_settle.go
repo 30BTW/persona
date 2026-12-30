@@ -16,7 +16,7 @@ import (
 // before the queued message's turn starts (assistant_queue.go), and a new process would never get that message; once
 // Claude Code says it started, the turn is busy (commandLifecycle), as is a turn Claude Code starts on its own from its
 // init (AssistantLine). A round goes in as before then (superviseRound), and so does a message that needs every tool
-// (assistantSend).
+// (admitAssistant).
 func (p *Process) workingLocked() bool { return len(p.tasks) > 0 || p.workingBesidesLocked() }
 
 // workingBesidesLocked is workingLocked but for background tasks.

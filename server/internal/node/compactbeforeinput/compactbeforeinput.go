@@ -32,7 +32,7 @@ const (
 type explicitKey struct{}
 
 // WithExplicit carries sendOpts.CompactIfFull from the assistant.send/session.send entry point down to the
-// pre-input hook without changing assistantSend's signature. The terminal session.send route handles the same flag
+// pre-input hook without changing admitAssistant's signature. The terminal session.send route handles the same flag
 // in sendCompacting; only the managed-assistant route used to drop it (#32367).
 func WithExplicit(ctx context.Context, on bool) context.Context {
 	return context.WithValue(ctx, explicitKey{}, on)

@@ -3,6 +3,7 @@ package assistant
 import (
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/nwverse/persona/server/internal/node/execpolicy"
 	"github.com/nwverse/persona/server/internal/node/resident"
@@ -20,6 +21,7 @@ type Resident struct {
 	kept     *resident.Sessions[*Process]
 	stopped  map[string]*Process
 	holds    Holds
+	last     map[string]weak.Pointer[Process] // Owner.last, between two connections
 	policy   *execpolicy.Snapshot
 	launches execpolicy.Launches
 
@@ -76,13 +78,16 @@ func (s Seat) Keep(p *Process) {
 }
 
 // Shows: text, which p wants shown as its conversation's live text ("" clears it), is p's to show. It is not while another
-// process has the conversation; the last one of a conversation always clears what it showed. While the other one has shown
-// nothing of its own yet, what is shown is still an earlier one's, and the clear of that goes out: nothing else would take a
-// half-finished answer down.
+// process has the conversation, or had it after p; the last one of a conversation always clears what it showed. While the
+// other one has shown nothing of its own yet, what is shown is still an earlier one's, and the clear of that goes out:
+// nothing else would take a half-finished answer down.
 func (s Seat) Shows(p *Process, text string) bool {
 	id, _ := ExitSnapshot(p)
 	holder := s.Holder(id)
-	return holder == nil || holder == p || text == "" && !holder.HasShownText()
+	if holder == nil {
+		return text == "" || !p.Outlived()
+	}
+	return holder == p || text == "" && !holder.HasShownText()
 }
 
 // Forget takes p from what the next connection finds: it ended, or another process takes its place (replaced), which goes
@@ -175,6 +180,7 @@ func (s Seat) HandOver() (stop []*Process) {
 		stop = append(stop, p)
 	}
 	s.at.holds.Add(s.owner.LeaveHolds())
+	s.at.last = s.owner.passLast(nil)
 	return stop
 }
 
@@ -223,6 +229,8 @@ func (s Seat) TakeOver() (taken []*Process, failed []Carried) {
 	}
 	s.owner.TakeHolds(r.holds)
 	r.holds = Holds{}
+	s.owner.passLast(r.last)
+	r.last = nil
 	for id, p := range r.kept.Clone() {
 		p.OnConnection(s.on, r.router)
 		p.TakenOver()

@@ -77,7 +77,7 @@ func TestTaskStrictBusyExecutionNeverAdoptsOldModel(t *testing.T) {
 						p := testProcAt(start, run, old)
 						n.processes.Register(testThread, "", p)
 						n.state.put(testThread, sessionState{Launcher: "claude", Cwd: p.StartedWith().Cwd, StartedAt: time.Now().UTC(), Model: old.Model, ModelEffort: old.Effort, ModelFingerprint: old.Fingerprint, Tasks: nowOf(p).Tasks, Origin: "task"})
-						_, err := n.assistantSend(context.Background(), testThread, p.StartedWith().Cwd, launcher, "scheduled request", nil, "default", "", asked)
+						_, err := n.admitAssistant(context.Background(), assistantMessage{id: testThread, cwd: p.StartedWith().Cwd, launcher: launcher, text: "scheduled request", mode: "default"}, asked)
 						refused := strict && change != "matching"
 						if refused {
 							if err == nil || err.Error() != "task execution context differs from this conversation; start a new conversation" || in.String() != "" {

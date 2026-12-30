@@ -81,7 +81,7 @@ func TestClaudeAssistantRewindByTargetItemIDUsesResumeSessionAt(t *testing.T) {
 	n, argv, _ := claudeRewindTestNode(t, rewindAssistantTranscript("2.1.322"), false)
 	n.claudeV.set("2.1.322")
 	// Start a live process and make it settled idle.
-	if _, err := n.assistantSend(context.Background(), roundConversation, "", "", "fourth question", nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: roundConversation, text: "fourth question"}); err != nil {
 		t.Fatal(err)
 	}
 	before := idleRound(n)
@@ -126,7 +126,7 @@ func TestClaudeAssistantRewindByTargetItemIDUsesResumeSessionAt(t *testing.T) {
 		}
 	}
 	// Next user message must resume with --resume-session-at a1 (and NOT as a supervision round).
-	if _, err := n.assistantSend(context.Background(), roundConversation, "", "", "edited second question", nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: roundConversation, text: "edited second question"}); err != nil {
 		t.Fatalf("post-rewind send failed: %v", err)
 	}
 	starts := roundStarts(t, argv)
@@ -184,7 +184,7 @@ func TestClaudeAssistantRewindPersistsAcrossNodeRestart(t *testing.T) {
 		}
 	}
 	// Next send on the restarted node must still pass --resume-session-at a1.
-	if _, err := n2.assistantSend(context.Background(), roundConversation, "", "", "after restart edit", nil, "", ""); err != nil {
+	if _, err := n2.admitAssistant(context.Background(), assistantMessage{id: roundConversation, text: "after restart edit"}); err != nil {
 		t.Fatalf("send after restart failed: %v", err)
 	}
 	starts := roundStarts(t, argv)
@@ -214,7 +214,7 @@ func TestClaudeAssistantRewindRejectsBeforeCompactWithHumanMessage(t *testing.T)
 	n, _, _ := claudeRewindTestNode(t, l, false)
 	n.claudeV.set("2.1.322")
 	// Start idle process to confirm a refused before-compact rewind does not kill it.
-	if _, err := n.assistantSend(context.Background(), roundConversation, "", "", "another turn", nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: roundConversation, text: "another turn"}); err != nil {
 		t.Fatal(err)
 	}
 	live := idleRound(n)
@@ -302,7 +302,7 @@ func TestClaudeAssistantRewindFirstMessageResetsSession(t *testing.T) {
 	}
 
 	// Next user message must start fresh with --session-id (no --resume and no --resume-session-at).
-	if _, err := n.assistantSend(context.Background(), roundConversation, "", "", "brand new first message", nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: roundConversation, text: "brand new first message"}); err != nil {
 		t.Fatalf("send after first-message rewind failed: %v", err)
 	}
 	starts := roundStarts(t, argv)
@@ -341,7 +341,7 @@ func TestClaudeAssistantRewindAnchorFailureFailsClosed(t *testing.T) {
 		t.Fatalf("rewind failed: %v", err)
 	}
 
-	_, err := n.assistantSend(context.Background(), roundConversation, "", "", "must fail closed", nil, "", "")
+	_, err := n.admitAssistant(context.Background(), assistantMessage{id: roundConversation, text: "must fail closed"})
 	if code := rewindRPCErrorCode(t, err); code != rewindFailed {
 		t.Fatalf("expected fail-closed %s, got %q (%v)", rewindFailed, code, err)
 	}
@@ -529,7 +529,7 @@ func TestClaudeAssistantOfflineListStateRewindAndResend(t *testing.T) {
 	}
 
 	// Follow-up send (Phase 2 of in-place edit) spawns a fresh Claude turn resuming at anchor a1.
-	if _, err := n.assistantSend(context.Background(), roundConversation, "", "", "edited while offline", nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: roundConversation, text: "edited while offline"}); err != nil {
 		t.Fatalf("post-rewind send on offline assistant failed: %v", err)
 	}
 	starts := roundStarts(t, argv)

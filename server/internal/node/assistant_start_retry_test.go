@@ -12,24 +12,16 @@ import (
 	"testing"
 	"time"
 
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// shortStartRetries makes the retries of a launcher whose command is missing quick for a test.
-func shortStartRetries(t *testing.T, delay time.Duration) {
-	t.Helper()
-	retries, wait := assistantStartRetries, assistantStartRetryDelay
-	assistantStartRetries, assistantStartRetryDelay = 3, delay
-	t.Cleanup(func() { assistantStartRetries, assistantStartRetryDelay = retries, wait })
-}
 
 // While Claude Code is being reinstalled by its auto-updater, claude is missing for a couple of seconds and a launcher
 // started then exits with "command not found: claude" (#2581: a /agent in a group chat failed with "send to claude:
 // write |1: file already closed"). The send starts it again and the message gets through once claude is back.
 func TestAssistantSendRetriesWhileClaudeIsMissing(t *testing.T) {
 	fakeClaudeHome(t, "read line\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 30\n")
-	shortStartRetries(t, 300*time.Millisecond)
 	claude := filepath.Join(os.Getenv("HOME"), "bin", "claude")
 	moved := claude + ".installing"
 	if err := os.Rename(claude, moved); err != nil {
@@ -42,8 +34,9 @@ func TestAssistantSendRetriesWhileClaudeIsMissing(t *testing.T) {
 		back <- os.Rename(moved, claude)
 	}()
 	n := codexTestNode(t)
+	n.startTries = nodeassistant.NewStartTries(3, 300*time.Millisecond)
 	withFakeHub(t, n)
-	id, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "")
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello"})
 	if err := <-back; err != nil {
 		t.Fatal(err)
 	}
@@ -62,16 +55,16 @@ func TestAssistantSendRetriesWhileClaudeIsMissing(t *testing.T) {
 // Still missing after the retries: the send fails with what the shell said, not with the closed pipe.
 func TestAssistantSendSaysTheCommandIsMissing(t *testing.T) {
 	fakeClaudeHome(t, "exit 0\n")
-	shortStartRetries(t, 100*time.Millisecond)
 	bin := filepath.Join(os.Getenv("HOME"), "bin")
 	if err := os.Remove(filepath.Join(bin, "claude")); err != nil {
 		t.Fatal(err)
 	}
 	onlyTheFakesFolderOnPath(t, bin)
 	n := codexTestNode(t)
+	n.startTries = nodeassistant.NewStartTries(3, 100*time.Millisecond)
 	withFakeHub(t, n)
 	start := time.Now()
-	_, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "")
+	_, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello"})
 	if err == nil {
 		t.Fatal("a launcher whose command is missing answered ok")
 	}
@@ -86,7 +79,7 @@ func TestAssistantSendSaysTheCommandIsMissing(t *testing.T) {
 		t.Fatalf("not coded claude_missing: %#v", err)
 	}
 	if elapsed := time.Since(start); elapsed < 3*100*time.Millisecond {
-		t.Fatalf("gave up after %v, before its %d retries", elapsed, assistantStartRetries)
+		t.Fatalf("gave up after %v, before its 3 retries", elapsed)
 	}
 	n.mu.Lock()
 	left := n.processes.Count()
@@ -99,11 +92,10 @@ func TestAssistantSendSaysTheCommandIsMissing(t *testing.T) {
 // A launcher that fails for another reason is not started again: it would fail the same way, only later.
 func TestAssistantSendDoesNotRetryOtherStartFailures(t *testing.T) {
 	fakeClaudeHome(t, "echo 'personad launch opus: no persona node' >&2\nexit 1\n")
-	shortStartRetries(t, 2*time.Second)
 	n := codexTestNode(t)
 	withFakeHub(t, n)
 	start := time.Now()
-	if _, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", ""); err == nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello"}); err == nil {
 		t.Fatal("a launcher that did not start answered ok")
 	}
 	if elapsed := time.Since(start); elapsed >= 2*time.Second {

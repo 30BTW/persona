@@ -120,7 +120,7 @@ func TestScopedAssistantResumesInItsOwnDirectory(t *testing.T) {
 	id := newUUID()
 	n.state.put(id, sessionState{Launcher: "claude", Cwd: builtin})
 
-	if _, err := n.assistantSend(context.Background(), id, "", "claude", "hello", nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: id, launcher: "claude", text: "hello"}); err != nil {
 		t.Fatal(err)
 	}
 	defer n.stopAssistant(id)

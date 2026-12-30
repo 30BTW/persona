@@ -3,9 +3,7 @@ package node
 import (
 	"context"
 	"path/filepath"
-	"time"
 
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -20,10 +18,6 @@ import (
 // soon as that model answers an availability probe again. Worker Agent conversations keep their own cheaper-tier
 // behavior and carry no marker.
 
-// ModelRecoveryReason classifies the failure that moved a conversation off its configured model; the pure rule is
-// assistantrecovery.Reason. This exported root bridge stays for existing callers.
-func ModelRecoveryReason(result string) string { return assistantrecovery.Reason(result) }
-
 // recoveryProtected reports the main/leader conversation owner policy; the pure predicate is W122ProtectedState.
 func (n *Node) recoveryProtected(id string) bool {
 	if n.state == nil {
@@ -33,80 +27,30 @@ func (n *Node) recoveryProtected(id string) bool {
 	return nodeassistant.W122ProtectedState(ok, st.IsMain, st.FollowsSetting)
 }
 
-// modelRecovery returns the live switch marker, hydrated from persisted session state; treat it as immutable.
+// modelRecovery is what the apps are shown of conversation id's model recovery; treat it as immutable.
 func (n *Node) modelRecovery(id string) *proto.ModelRecovery {
-	return nodeassistant.W122ModelRecoveryRead(w122ModelDeps{n}, id)
+	return n.processes.MarkOf(markRecords{n}, id)
 }
 
-// putModelRecovery stores the marker in memory and persists the session state so a node restart keeps it.
-func (n *Node) putModelRecovery(id string, r *proto.ModelRecovery) {
-	n.mu.Lock()
-	n.putModelRecoveryLocked(id, r)
-	n.mu.Unlock()
-	w122ModelDeps{n}.W122Persist(id)
-}
-
-// putModelRecoveryLocked updates only the in-memory marker. Caller must hold n.mu.
-func (n *Node) putModelRecoveryLocked(id string, r *proto.ModelRecovery) {
-	n.recoveryMarks = nodeassistant.W122PutMarker(n.recoveryMarks, id, r)
-}
-
-// recordRecoveryExhausted records the exhausted marker via W122RecordExhausted.
-func (n *Node) recordRecoveryExhausted(id, reason string, resets *time.Time, tried []string) {
-	nodeassistant.W122RecordExhausted(w122ModelDeps{n}, id, reason, resets, tried)
-}
-
-// clearModelRecovery clears the marker via W122ClearMarker.
-func (n *Node) clearModelRecovery(id string) { nodeassistant.W122ClearMarker(w122ModelDeps{n}, id) }
-
-// modelRecoveryLoop runs the probe ticker; switching happens on the next request, never in a probe.
-func (n *Node) modelRecoveryLoop(ctx context.Context) {
-	nodeassistant.W122RunProbeLoop(ctx, nodeassistant.ModelRecoveryProbeEvery, n.probeModelRecoveries)
-}
-
-func (n *Node) probeModelRecoveries(ctx context.Context) {
-	nodeassistant.W122ProbeRecoveries(w122ModelDeps{n}, ctx)
-}
-
-// returnToConfiguredAt is W122ReturnToConfigured.
-func (n *Node) returnToConfiguredAt(ctx context.Context, id string, at time.Time) bool {
-	return nodeassistant.W122ReturnToConfigured(w122ModelDeps{n}, ctx, id, at)
-}
-
-// applyModelRecoveryReturn projects the recovery onto the send execution in place; ProbeFrom is never copied.
-func (n *Node) applyModelRecoveryReturn(ctx context.Context, id, askedModel string, execution modelExecution, holdExpired bool) modelExecution {
-	nodeassistant.W122ApplyReturn(w122ModelDeps{n}, ctx, id, askedModel, &execution.Execution, holdExpired)
-	return execution
-}
-
-// releaseModelRecovery takes n.mu itself; callers holding n.mu must use releaseModelRecoveryLocked.
+// releaseModelRecovery has conversation id go back to its configured model.
 func (n *Node) releaseModelRecovery(id, configured string) {
-	nodeassistant.W122Release(w122ModelDeps{n}, id, configured)
+	n.mu.Lock()
+	had := n.processes.ReleaseMark(markRecords{n}, id, configured)
+	n.mu.Unlock()
+	if had {
+		n.processes.RecordMark(markRecords{n}, id)
+		n.notifySessions()
+	}
 }
 
-// releaseModelRecoveryLocked is the n.mu-held half; persist and notify only after unlocking (see clearAssistantRecovery).
-func (n *Node) releaseModelRecoveryLocked(id, configured string) (dropped bool) {
-	return nodeassistant.W122ReleaseLocked(w122ModelDeps{n}, id, configured)
-}
-
-// launcherModelAnswers is one availability probe of model through launcher's gateway (assistantModelProbe, replaceable
-// in tests): a one-token request whose answer says whether the model is served and has quota right now.
-func (n *Node) launcherModelAnswers(ctx context.Context, launcher, model string) bool {
-	return assistantModelProbe(ctx, n, launcher, model)
-}
-
-// assistantModelProbe is the replaceable real probe; only a 2xx (including a refusal answer) proves availability.
+// assistantModelProbe asks a launcher's gateway for one token, to say whether it serves the model and has quota right now.
+// Tests replace it; only a 2xx (including a refusal answer) proves availability.
 var assistantModelProbe = func(ctx context.Context, n *Node, launcher, model string) bool {
 	base, key, headers := n.launcherGateway(ctx, launcher)
 	if base == "" || key == "" || model == "" {
 		return false
 	}
-	return probeGateway(ctx, base, key, n.resolvedLauncherModel(ctx, launcher, model), headers)
-}
-
-// probeGateway delegates to nodeassistant.ProbeGateway (shared bounded client and custom header parsing).
-func probeGateway(ctx context.Context, base, key, model, headers string) bool {
-	return nodeassistant.ProbeGateway(ctx, base, key, model, headers)
+	return nodeassistant.ProbeGateway(ctx, base, key, n.resolvedLauncherModel(ctx, launcher, model), headers)
 }
 
 // launcherGateway resolves base/key/headers with --settings env, user settings then process env; the key is never logged.
@@ -141,74 +85,27 @@ func (n *Node) resolvedLauncherModel(ctx context.Context, launcher, model string
 	return nodeassistant.W122ResolvedModel(list, model)
 }
 
-// decorateModelRecovery projects the marker onto Session.model_fallback via W122Decorate; runtime fallback wins.
-func (n *Node) decorateModelRecovery(s *proto.Session) {
-	nodeassistant.W122Decorate(w122ModelDeps{n}, s)
-}
+// markRecords is the node side of the recovery marks: the sessions' records, the gateways and the list.
+type markRecords struct{ n *Node }
 
-// w122ModelDeps adapts Node recovery-mark state to the assistant package ports.
-type w122ModelDeps struct{ n *Node }
-
-func (d w122ModelDeps) W122Lock()   { d.n.mu.Lock() }
-func (d w122ModelDeps) W122Unlock() { d.n.mu.Unlock() }
-
-func (d w122ModelDeps) W122Protected(id string) bool { return d.n.recoveryProtected(id) }
-func (d w122ModelDeps) W122ModelRecovery(id string) *proto.ModelRecovery {
-	return d.n.modelRecovery(id)
-}
-func (d w122ModelDeps) W122RecoveryFrom(id string) (modelswitch.Execution, bool) {
-	d.n.mu.Lock()
-	defer d.n.mu.Unlock()
-	return d.n.recoveries().AskedFor(id)
-}
-func (d w122ModelDeps) W122Put(id string, r *proto.ModelRecovery) { d.n.putModelRecovery(id, r) }
-func (d w122ModelDeps) W122PutLocked(id string, r *proto.ModelRecovery) {
-	d.n.putModelRecoveryLocked(id, r)
-}
-
-// W122Persist serializes marker saves, re-reads the live marker under N (nil included) and writes it through the record
-// store inside the serial lock. The list notification stays with the caller, outside this lock.
-func (d w122ModelDeps) W122Persist(id string) {
-	d.n.assistantState.recoveryPersistMu.Lock()
-	defer d.n.assistantState.recoveryPersistMu.Unlock()
-	d.n.mu.Lock()
-	marker := d.n.recoveryMarks[id]
-	d.n.mu.Unlock()
-	d.n.state.saveModelRecovery(id, marker)
-}
-func (d w122ModelDeps) W122Notify() { d.n.notifySessions() }
-func (d w122ModelDeps) W122RecoveryMark(id string) *proto.ModelRecovery {
-	return d.n.recoveryMarks[id]
-}
-func (d w122ModelDeps) W122RecoveryMarksAll() map[string]*proto.ModelRecovery {
-	return d.n.recoveryMarks
-}
-func (d w122ModelDeps) W122ServedAgain(id, launcher, configured string, marker *proto.ModelRecovery) {
-	d.n.processes.ServedAgain(id, launcher, configured, marker)
-}
-func (d w122ModelDeps) W122Release(id, configured string) { d.n.releaseModelRecovery(id, configured) }
-func (d w122ModelDeps) W122Probe(ctx context.Context, launcher, model string) bool {
-	return d.n.launcherModelAnswers(ctx, launcher, model)
-}
-func (d w122ModelDeps) W122StateRecovery(id string) *proto.ModelRecovery {
-	st, _ := d.n.state.get(id)
-	return st.ModelRecovery
-}
-
-func (d w122ModelDeps) W122Session(id string) nodeassistant.W122ModelSession {
+func (d markRecords) ModelSession(id string) nodeassistant.W122ModelSession {
+	if d.n.state == nil {
+		return nodeassistant.W122ModelSession{}
+	}
 	st, ok := d.n.state.get(id)
-	return nodeassistant.W122NewModelSession(ok, st.Launcher, st.ModelFromRecovery, st.ModelRecovery)
+	return nodeassistant.W122NewModelSession(ok, st.IsMain, st.FollowsSetting, st.Launcher, st.ModelFromRecovery, st.ModelRecovery)
 }
 
-func (d w122ModelDeps) W122ProbeSnapshot() map[string]nodeassistant.W122ModelSession {
+func (d markRecords) ModelSessions() map[string]nodeassistant.W122ModelSession {
 	return d.n.state.modelSessions()
 }
 
-func (d w122ModelDeps) W122ProbeSession(id string, live *proto.ModelRecovery, fromLive bool) (string, *proto.ModelRecovery) {
-	st, _ := d.n.state.get(id)
-	r := live
-	if r == nil && !fromLive {
-		r = st.ModelRecovery
-	}
-	return st.Launcher, r
+func (d markRecords) KeepMark(id string, r *proto.ModelRecovery) {
+	d.n.state.saveModelRecovery(id, r)
 }
+
+func (d markRecords) ModelAnswers(ctx context.Context, launcher, model string) bool {
+	return assistantModelProbe(ctx, d.n, launcher, model)
+}
+
+func (d markRecords) MarksChanged() { d.n.notifySessions() }

@@ -52,6 +52,7 @@ type Process struct {
 	// reaped is set as soon as Wait returns, before the process group is swept and exited closes: the system may give
 	// its pid to another process from then on, so it no longer names this conversation (attributable).
 	reaped      atomic.Bool
+	outlived    atomic.Bool // Outlived
 	mcpStartup  mcpcatalog.ClaudeStartup
 	startNotice mcpcatalog.TurnNotice
 	// categories is the (PERSONA_CATEGORIES value, known) state its commands start with (categories_env.go): from the immutable
@@ -517,6 +518,10 @@ func (p *Process) Alive() bool {
 	}
 }
 
+// Outlived: another process had p's conversation after p, though none may have it now. What p says late is not the
+// conversation's any more, and what it finds there is not p's.
+func (p *Process) Outlived() bool { return p.outlived.Load() }
+
 // Attributable: the process still runs as this conversation, so its pid may name it. Not once Wait has returned
 // (reaped), even while its group is still being swept and exited is still open.
 func (p *Process) Attributable() bool { return !p.reaped.Load() && p.Alive() }
@@ -655,9 +660,9 @@ func (p *Process) Row(recovering bool, settle time.Duration) agentexec.ProcessRo
 	return r
 }
 
-// BeginTurn makes p work on the input that goes in next. background marks the turn as automated/injected in the same
+// beginTurn makes p work on the input that goes in next. background marks the turn as automated/injected in the same
 // lock the turn starts under.
-func (p *Process) BeginTurn(clientID string, execution modelswitch.Execution, recovery *Recovery, fromRecovery, background bool) {
+func (p *Process) beginTurn(clientID string, execution modelswitch.Execution, recovery *Recovery, fromRecovery, background bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.lastTurnBackground = background
@@ -665,8 +670,8 @@ func (p *Process) BeginTurn(clientID string, execution modelswitch.Execution, re
 	p.Printed()
 }
 
-// BeginClaudeTurn is beginTurn for a Claude process; it says whether a turn ran already.
-func (p *Process) BeginClaudeTurn(clientID string, execution modelswitch.Execution, recovery *Recovery, fromRecovery bool) (wasBusy bool) {
+// beginClaudeTurn is beginTurn for a Claude process; it says whether a turn ran already.
+func (p *Process) beginClaudeTurn(clientID string, execution modelswitch.Execution, recovery *Recovery, fromRecovery bool) (wasBusy bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	wasBusy = p.beginTurnLocked(clientID, execution, recovery, fromRecovery)
@@ -677,8 +682,8 @@ func (p *Process) BeginClaudeTurn(clientID string, execution modelswitch.Executi
 	return wasBusy
 }
 
-// TurnNotDelivered: Codex did not take the input beginTurn was for, so p works only if a turn of its own runs.
-func (p *Process) TurnNotDelivered() {
+// turnNotDelivered: Codex did not take the input beginTurn was for, so p works only if a turn of its own runs.
+func (p *Process) turnNotDelivered() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.busy = p.cx.Turn() != ""
@@ -692,8 +697,8 @@ func (p *Process) TakenFor(origin string) {
 	p.from = origin
 }
 
-// RetireOnceSettled has p let go once it settled (roundSettled): a message went in on what p no longer should run on.
-func (p *Process) RetireOnceSettled() {
+// retireOnceSettled has p let go once it settled (roundSettled): a message went in on what p no longer should run on.
+func (p *Process) retireOnceSettled() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.retire = true
@@ -1020,7 +1025,7 @@ func (p *Process) Identity() agentexec.ProcessIdentity {
 // a message always carries nodeassistant.InterjectNote, whatever the background setting: without it the model went on
 // with its tool calls for minutes and never said a word to the user who asked what was going on (#4883). Called before
 // the message marks it busy. A model recovery's resend is not such a message, though it finds p busy: that busy is the
-// recovery's hold on the failed turn the resend continues, and assistantSend asks neither midTurn nor interjects for it (#10178).
+// recovery's hold on the failed turn the resend continues, and admitAssistant asks neither midTurn nor interjects for it (#10178).
 func (p *Process) MidTurn() bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -1112,14 +1117,14 @@ func (p *Process) LastState() agentexec.LastState {
 		StopReason: p.stopReason, Unread: p.unreadErr, Stderr: append([]string(nil), p.stderrTail...)}
 }
 
-// UsageCheckedTo is how far p's transcript was checked for an impossible usage.
-func (p *Process) UsageCheckedTo() int64 {
+// usageCheckedTo is how far p's transcript was checked for an impossible usage.
+func (p *Process) usageCheckedTo() int64 {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return p.usageChecked
 }
 
-func (p *Process) UsageCheckedUpTo(end int64) {
+func (p *Process) usageCheckedUpTo(end int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.usageChecked = end

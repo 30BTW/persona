@@ -62,10 +62,21 @@ func (e assistantStopEffects) InputsClosed(id string) error {
 	return nil
 }
 
+// at is the node that has conversation id's process now: a Stop that waited for the write lock while its connection ended
+// finds the process on the next one, or between the two, and stops it there. Both steps look for it the same way
+// (Seat.Holder), so what one does not find to interrupt the other does not end.
+func (e assistantStopEffects) at(id string) *Node {
+	if p := e.n.seat().Holder(id); p != nil {
+		return ownerOf(p, e.n)
+	}
+	return e.n
+}
+
 func (e assistantStopEffects) Stopping(id string) *nodeassistant.Process {
-	e.n.mu.Lock()
-	defer e.n.mu.Unlock()
-	p := e.n.processes.Session(id)
+	n := e.at(id)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	p := n.seat().Holder(id)
 	if p != nil && p.Codex() != nil {
 		p.StopsTasks()
 	}
@@ -73,10 +84,12 @@ func (e assistantStopEffects) Stopping(id string) *nodeassistant.Process {
 }
 
 func (e assistantStopEffects) LetGo(id string) *nodeassistant.Process {
-	e.n.mu.Lock()
-	defer e.n.mu.Unlock()
-	p := e.n.takeAssistantLocked(id)
-	e.n.seat().Forget(p, false)
+	n := e.at(id)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	p := n.seat().Holder(id)
+	n.takeAssistantLocked(id)
+	n.seat().Forget(p, false)
 	return p
 }
 
@@ -114,6 +127,27 @@ func (n *Node) stopAssistantProcess(id string) {
 	}
 }
 
+// stopAssistantOf stops p, which a message was bound to, if p still has its conversation: never what another start put
+// there since, or what went on with the next connection.
+func (n *Node) stopAssistantOf(p *nodeassistant.Process) {
+	if p == nil {
+		return
+	}
+	n.mu.Lock()
+	mine := n.processes.Session(p.ID()) == p
+	if mine {
+		n.takeAssistantLocked(p.ID())
+		n.seat().Forget(p, false)
+		if p.Codex() != nil {
+			p.InvalidateUpdateTasks()
+		}
+	}
+	n.mu.Unlock()
+	if mine {
+		p.Stop()
+	}
+}
+
 func (n *Node) stopAssistantProcessAndForgetTasks(id string) {
 	n.mu.Lock()
 	p := n.takeAssistantLocked(id)
@@ -136,6 +170,18 @@ func (n *Node) takeAssistant(id string) *nodeassistant.Process {
 		p.InvalidateUpdateTasks()
 	}
 	return p
+}
+
+// takeUnlessTurningLocked is takeAssistant for a process that is to go only while no turn runs in it (busy).
+func (n *Node) takeUnlessTurningLocked(id string) (p *nodeassistant.Process, busy bool) {
+	if p, busy = n.processes.TakeUnlessTurning(id); p != nil {
+		p.KeepLaunch(&n.policy)
+		n.seat().Forget(p, false)
+		if p.Codex() != nil {
+			p.InvalidateUpdateTasks()
+		}
+	}
+	return p, busy
 }
 
 func (n *Node) takeAssistantLocked(id string) *nodeassistant.Process {

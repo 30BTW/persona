@@ -71,7 +71,7 @@ func TestRecentlyNotifiedLineGoesInTheNextMessageAndNothingElseMoves(t *testing.
 	p := viewErrorsClaude(t, n, in)
 	send := func(text string) {
 		t.Helper()
-		if _, err := n.assistantSend(context.Background(), testThread, p.StartedWith().Cwd, "claude", text, nil, "", ""); err != nil {
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: testThread, cwd: p.StartedWith().Cwd, launcher: "claude", text: text}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -123,7 +123,7 @@ func TestAnOlderContextAnswerArrivingLateIsNotSent(t *testing.T) {
 	in := &stdinBuf{}
 	p := viewErrorsClaude(t, n, in)
 	for _, text := range []string{"one", "two", "three"} {
-		if _, err := n.assistantSend(context.Background(), testThread, p.StartedWith().Cwd, "claude", text, nil, "", ""); err != nil {
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: testThread, cwd: p.StartedWith().Cwd, launcher: "claude", text: text}); err != nil {
 			t.Fatal(err)
 		}
 	}

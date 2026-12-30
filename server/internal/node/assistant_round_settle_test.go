@@ -104,7 +104,7 @@ func TestLettingARetiredRoundProcessGoKeepsItsReplacementsTasks(t *testing.T) {
 	n.logger = log.New(&logs, "", 0)
 	round := roundThenIdle(t, n)
 	waitFor(t, "the looks the round's lines armed to end", round.ArmSettle)
-	round.RetireOnceSettled() // a message joined it while it worked, and the look is on its way: the one below
+	retires(t, n, round) // a message joined it while it worked, and the look is on its way: the one below
 
 	unlock := n.assistantExec().Life().Take(roundConversation) // a send has the conversation
 	looked := make(chan struct{})

@@ -40,7 +40,7 @@ type ModeEditor interface {
 	NotifySessions()
 }
 
-// EditConversationModes shares the write reservation with assistantSend, so a
+// EditConversationModes shares the write reservation with admitAssistant, so a
 // send cannot observe a half-merged edit or overtake a control acknowledgement.
 func (s *Sessions) EditConversationModes(ctx context.Context, editor ModeEditor, id, mode, effort string) (string, error) {
 	release, err := s.Execution().Writes().Enter(ctx, id)

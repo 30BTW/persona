@@ -79,7 +79,7 @@ func (m *queueModel) change(t *rapid.T, q *failedQueue, urgent, cancel, fail str
 	q.failAt, q.failed, q.once = fail, false, true
 	var err error
 	if urgent != "" {
-		_, err = q.p.WriteUrgent(t.Context(), agentexec.ProcessInput{
+		_, err = q.p.writeUrgent(t.Context(), agentexec.ProcessInput{
 			Text: urgent, DeliveryID: wireids.ClientMsgID(urgent), Content: tagged(urgent),
 		}, q.path)
 		if cancel == "" {

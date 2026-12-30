@@ -204,3 +204,25 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 
 // The Antigravity pane classifier mirrors the Claude node classification: context overflow is a user error, while
 // a 503 stays transient.
+
+// Two processes of a conversation crashed, one after the other. What the first says late, which is read only now, is not
+// the conversation's any more: why the second one ended stays.
+func TestALateLineOfAnEarlierCrashKeepsTheLaterExitError(t *testing.T) {
+	n := assistantNode(t)
+	first, second := testProc(agentexec.ProcessStart{ID: "conv", Agent: "claude"}), testProc(agentexec.ProcessStart{ID: "conv", Agent: "claude"})
+	for _, p := range []*nodeassistant.Process{first, second} {
+		p.WatchedOn(nil, nil, false)
+		n.publishSession(p)
+		p.WaitedFor()
+		n.AssistantExited(p, nil)
+	}
+	n.exitErrors = map[string]assistantExitError{"conv": {text: "why the second ended"}}
+	n.readAssistant(first, strings.NewReader(`{"type":"result","subtype":"success"}`))
+	if got := n.exitErrors["conv"].text; got != "why the second ended" {
+		t.Fatalf("the exit error became %q", got)
+	}
+	n.readAssistant(second, strings.NewReader(`{"type":"result","subtype":"success"}`))
+	if got := n.exitErrors["conv"].text; got != "" {
+		t.Fatalf("the process's own turn went on, and its exit error stays: %q", got)
+	}
+}

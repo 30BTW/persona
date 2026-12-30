@@ -40,7 +40,7 @@ var runtimeMarks = []struct{ key, phase string }{
 }
 
 // NodeSendTiming is a send's phase timings on the node (session.send in internal/node, whichever way the message then
-// goes: assistantSend, a terminal, a Codex app-server, a runtime), as the hub has its own in hub/hubttft: each phase is
+// goes: admitAssistant, a terminal, a Codex app-server, a runtime), as the hub has its own in hub/hubttft: each phase is
 // logged as a send_timing line, and while traces are sent and the hub's call carried its trace, it is also a phase of
 // the node's span of the send (nodeSend). The same marks feed both: there is no second clock. The zero NodeSendTiming
 // (NodeSendOf a context that carries none) records nothing.

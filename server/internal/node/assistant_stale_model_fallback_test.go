@@ -40,8 +40,7 @@ func TestAssistantCrossEngineResumeKeepsCompatibleSettingFollowingModel(t *testi
 		FollowsSetting:   true,
 	})
 
-	id, err := f.n.assistantSend(context.Background(), claudeConversation, "", codexKindLauncher, "follow up", nil, "", "",
-		modelExecution{Model: "gpt-model", Effort: "xhigh", UseEffort: true, Fingerprint: "codex-fp", FollowsSetting: true})
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "follow up"}, modelExecution{Model: "gpt-model", Effort: "xhigh", UseEffort: true, Fingerprint: "codex-fp", FollowsSetting: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +88,7 @@ func TestAssistantCrossEngineResumeDropsStaleManagedLauncherModel(t *testing.T) 
 			FollowsSetting:   true,
 		})
 
-		id, err := f.n.assistantSend(context.Background(), claudeConversation, "", codexKindLauncher, "hello", nil, "", "",
-			modelExecution{Model: "gpt-model", Fingerprint: "codex-fp", FollowsSetting: true})
+		id, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "hello"}, modelExecution{Model: "gpt-model", Fingerprint: "codex-fp", FollowsSetting: true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -130,8 +128,7 @@ func TestAssistantCrossEngineResumeDropsStaleManagedLauncherModel(t *testing.T) 
 			ModelFingerprint: "fp-old",
 		})
 
-		id, err := f.n.assistantSend(context.Background(), claudeConversation, "", codexKindLauncher, "hello", nil, "", "",
-			modelExecution{Model: "gpt-model", Fingerprint: "codex-fp"})
+		id, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "hello"}, modelExecution{Model: "gpt-model", Fingerprint: "codex-fp"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -169,8 +166,7 @@ func TestAssistantCrossEngineResumeDropsStaleManagedLauncherModel(t *testing.T) 
 			ModelFingerprint: "fp-sonnet",
 		})
 
-		id, err := f.n.assistantSend(context.Background(), claudeConversation, "", codexKindLauncher, "hello", nil, "", "",
-			modelExecution{Model: "gpt-model", Fingerprint: "codex-fp"})
+		id, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "hello"}, modelExecution{Model: "gpt-model", Fingerprint: "codex-fp"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -248,8 +244,7 @@ func assertCachedCatalogCrossEngineResumeUsesDefault(t *testing.T) {
 		ModelFingerprint: "fp-stale",
 	})
 
-	id, err := f.n.assistantSend(context.Background(), claudeConversation, "", codexKindLauncher, "hello", nil, "", "",
-		modelExecution{Model: "gpt-model", Fingerprint: "codex-fp"})
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "hello"}, modelExecution{Model: "gpt-model", Fingerprint: "codex-fp"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +382,7 @@ func TestAssistantCrossEngineResumeDropsSettingFollowingAndRecoveryModel(t *test
 			st.Cwd = t.TempDir()
 			f.n.state.put(claudeConversation, st)
 
-			id, err := f.n.assistantSend(context.Background(), claudeConversation, "", tc.askedLauncher, "hello", nil, "", "", tc.askedExec...)
+			id, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: tc.askedLauncher, text: "hello"}, tc.askedExec...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -456,7 +451,7 @@ done
 `
 	replaceFakeClaude(t, script)
 
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first turn", nil, "", "", modelExecution{Fingerprint: "fp-default"})
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first turn"}, modelExecution{Fingerprint: "fp-default"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -481,8 +476,7 @@ done
 	if err := os.WriteFile(filepath.Join(f.dir, "cli-argv"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.n.assistantSend(context.Background(), id, "", codexKindLauncher, "follow up", nil, "", "",
-		modelExecution{Model: "gpt-model", Fingerprint: "codex-fp"}); err != nil {
+	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, launcher: codexKindLauncher, text: "follow up"}, modelExecution{Model: "gpt-model", Fingerprint: "codex-fp"}); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
@@ -556,7 +550,7 @@ done
 			})
 
 			// Turn 1: empty options resurrects legacy st.Model with PersistedModel=true and hits model_not_found/model_route.
-			if _, err := f.n.assistantSend(context.Background(), claudeConversation, "", "claude", "turn 1", nil, "", ""); err != nil {
+			if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: "claude", text: "turn 1"}); err != nil {
 				t.Fatal(err)
 			}
 			f.idle(t, claudeConversation)
@@ -573,7 +567,7 @@ done
 			if err := os.WriteFile(filepath.Join(f.dir, "cli-argv"), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := f.n.assistantSend(context.Background(), claudeConversation, "", "claude", "turn 2", nil, "", ""); err != nil {
+			if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: "claude", text: "turn 2"}); err != nil {
 				t.Fatal(err)
 			}
 			f.idle(t, claudeConversation)
@@ -680,13 +674,13 @@ func TestAssistantSameEngineFollowUpAndExplicitModelPickUnaffected(t *testing.T)
 			ModelFingerprint: "fp-sonnet",
 		})
 
-		if _, err := f.n.assistantSend(context.Background(), claudeConversation, "", "claude", "first follow-up", nil, "", ""); err != nil {
+		if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: "claude", text: "first follow-up"}); err != nil {
 			t.Fatal(err)
 		}
 		f.idle(t, claudeConversation)
 		firstProc := f.proc(claudeConversation)
 
-		if _, err := f.n.assistantSend(context.Background(), claudeConversation, "", "claude", "second follow-up", nil, "", ""); err != nil {
+		if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: "claude", text: "second follow-up"}); err != nil {
 			t.Fatal(err)
 		}
 		f.idle(t, claudeConversation)
@@ -719,8 +713,7 @@ done
 `
 		replaceFakeClaude(t, script)
 
-		id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "explicit pick", nil, "", "",
-			modelExecution{Model: "explicit-missing", Fingerprint: "fp-pick"})
+		id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "explicit pick"}, modelExecution{Model: "explicit-missing", Fingerprint: "fp-pick"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -836,7 +829,7 @@ done
 					ModelRecovery:    tc.marker,
 				})
 
-				if _, err := f.n.assistantSend(context.Background(), claudeConversation, "", "claude", "follow up", nil, "", ""); err != nil {
+				if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: "claude", text: "follow up"}); err != nil {
 					t.Fatal(err)
 				}
 				f.idle(t, claudeConversation)
@@ -884,8 +877,7 @@ done
 			},
 		})
 
-		if _, err := f.n.assistantSend(context.Background(), claudeConversation, "", codexKindLauncher, "follow up", nil, "", "",
-			modelExecution{Model: "gpt-model", Fingerprint: "codex-fp", FollowsSetting: true}); err != nil {
+		if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "follow up"}, modelExecution{Model: "gpt-model", Fingerprint: "codex-fp", FollowsSetting: true}); err != nil {
 			t.Fatal(err)
 		}
 		f.idle(t, claudeConversation)
@@ -916,7 +908,7 @@ done
 			},
 		})
 
-		if _, err := f.n.assistantSend(context.Background(), claudeConversation, "", "claude", "follow up", nil, "", ""); err != nil {
+		if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: "claude", text: "follow up"}); err != nil {
 			t.Fatal(err)
 		}
 		f.idle(t, claudeConversation)
@@ -950,7 +942,7 @@ done
 			},
 		})
 
-		if _, err := f.n.assistantSend(context.Background(), claudeConversation, "", "claude", "follow up", nil, "", ""); err != nil {
+		if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: "claude", text: "follow up"}); err != nil {
 			t.Fatal(err)
 		}
 		f.idle(t, claudeConversation)

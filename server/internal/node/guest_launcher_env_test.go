@@ -94,7 +94,7 @@ cat >/dev/null
 		roomDir := prepRaw.(map[string]any)["cwd"].(string)
 
 		sendCtx := sessionassistant.WithNewID(nodekit.WithGuestSpec(context.Background(), []string{"meeting_lines", "meeting_earlier"}, guestMeeting, nil), roomID)
-		gotID, err := n.assistantSend(sendCtx, "", roomDir, launcher, "Meeting started", nil, "", "")
+		gotID, err := n.admitAssistant(sendCtx, assistantMessage{cwd: roomDir, launcher: launcher, text: "Meeting started"})
 		if setupWrapper {
 			if err == nil || !strings.Contains(err.Error(), "probe did not answer") {
 				t.Fatalf("unobservable wrapper must refuse the start: %v", err)
@@ -183,7 +183,7 @@ cat >/dev/null
 			t.Fatalf("assistantGuestPrepare: %v", err)
 		}
 		guestDir := prepRaw.(map[string]any)["cwd"].(string)
-		gotID, err := n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), "", guestDir, "gw", "hello guest", nil, "", "")
+		gotID, err := n.admitAssistant(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), assistantMessage{cwd: guestDir, launcher: "gw", text: "hello guest"})
 		if err != nil {
 			t.Fatalf("extension guest start with managed launcher failed: %v", err)
 		}
@@ -519,7 +519,7 @@ cat >/dev/null
 	const sideID = "55555555-6666-4777-8888-999999999999"
 	cwd := t.TempDir()
 	n.state.put(sideID, sessionState{Origin: originAside, OriginKnown: true, Cwd: cwd})
-	gotID, err := n.assistantSend(sessionassistant.WithNewID(context.Background(), sideID), "", cwd, "gw", "Quick side question", nil, "", "", modelExecution{
+	gotID, err := n.admitAssistant(sessionassistant.WithNewID(context.Background(), sideID), assistantMessage{cwd: cwd, launcher: "gw", text: "Quick side question"}, modelExecution{
 		Origin:      originAside,
 		OriginKnown: true,
 	})

@@ -357,7 +357,7 @@ func TestAssistantCompactionStartOnAManagedLauncher(t *testing.T) {
 	f.n.setManaged([]proto.ManagedLauncher{{Name: "gw", Model: "big", CompactWindow: 200000, Models: []proto.ProviderModel{{ID: "big", ContextWindow: 1000000}}}})
 	execution := cliExec()
 	execution.IsMain = true
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "gw", "hello", nil, "", "", execution)
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "gw", text: "hello"}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

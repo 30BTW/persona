@@ -77,7 +77,7 @@ func TestHealLeavesACleanSession(t *testing.T) {
 // sessions/<pid>.json lock file), so it is stopped first and the next message starts cold on clean history.
 func TestAssistantSendHealsTheRefusalAndRestartsTheProcess(t *testing.T) {
 	f := cliTest(t)
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestAssistantSendHealsTheRefusalAndRestartsTheProcess(t *testing.T) {
 	f.n.localTranscripts.Paths().SetNow(id, path)
 	f.n.transcriptMetaCache.Metas().Put(path, quickMeta{})
 	f.n.mu.Unlock()
-	if _, err := f.n.assistantSend(context.Background(), id, "", "claude", "second", nil, "", "", cliExec()); err != nil {
+	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, launcher: "claude", text: "second"}, cliExec()); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.proc(id); got == nil || got == old {
@@ -117,7 +117,7 @@ func TestAssistantSendHealsTheRefusalAndRestartsTheProcess(t *testing.T) {
 // request above": that resend must keep the refused turn in the transcript so the fallback model still sees the prompt.
 func TestAssistantRecoveryResendKeepsRefusedTurnForFallbackModel(t *testing.T) {
 	f := cliTest(t)
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestAssistantRecoveryResendKeepsRefusedTurnForFallbackModel(t *testing.T) {
 	rctx := withAssistantRecovery(context.Background(), rec, false)
 	nextExec := cliExec()
 	nextExec.Model = "fallback-model"
-	if _, err := f.n.assistantSend(rctx, id, "", "claude", "continue the request above", nil, "", "", nextExec); err != nil {
+	if _, err := f.n.admitAssistant(rctx, assistantMessage{id: id, launcher: "claude", text: "continue the request above"}, nextExec); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)

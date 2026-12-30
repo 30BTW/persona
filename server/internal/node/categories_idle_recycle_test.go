@@ -21,7 +21,7 @@ func TestCategoriesStaleIdleTUIResyncDeliversFollowUp(t *testing.T) {
 	ctx := context.Background()
 	cwd := prepareCategoriesDir(t, f.n, ".persona/assistant", []string{})
 
-	id, err := f.n.assistantSend(ctx, "", cwd, "claude", "turn 1", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "turn 1"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestCategoriesStaleIdleTUIResyncDeliversFollowUp(t *testing.T) {
 
 	// Before the fix this returns CodeConversationBusy permanently (the stale tasks keep
 	// workingLocked() true on an otherwise idle process).
-	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "promoted categories", nil, "", "", cliExec()); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "promoted categories"}, cliExec()); err != nil {
 		t.Fatalf("idle stale-categories send should recycle the resident process, got: %v", err)
 	}
 	f.idle(t, id)
@@ -78,7 +78,7 @@ func TestCategoriesStaleIdleWithLiveTaskStillRefusesBusy(t *testing.T) {
 	ctx := context.Background()
 	cwd := prepareCategoriesDir(t, f.n, ".persona/assistant", []string{})
 
-	id, err := f.n.assistantSend(ctx, "", cwd, "claude", "turn 1", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "turn 1"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestCategoriesStaleIdleWithLiveTaskStillRefusesBusy(t *testing.T) {
 	sensitive := []string{"finance", "emotion"}
 	f.n.setSessionCategories(id, &sensitive, false)
 
-	_, err = f.n.assistantSend(ctx, id, cwd, "claude", "promoted categories while task runs", nil, "", "", cliExec())
+	_, err = f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "promoted categories while task runs"}, cliExec())
 	assertConversationBusy(t, err)
 	if f.proc(id) != p1 {
 		t.Fatal("a process with a still-running background task must not be recycled for categories")
@@ -98,7 +98,7 @@ func TestCategoriesStaleIdleWithLiveTaskStillRefusesBusy(t *testing.T) {
 
 	// Once the SessionStart hook says its commands read them live, the same message goes into the same process.
 	noteLiveCategories(p1.StartedWith().CategoriesFile)
-	if _, err = f.n.assistantSend(ctx, id, cwd, "claude", "promoted categories while task runs", nil, "", "", cliExec()); err != nil {
+	if _, err = f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "promoted categories while task runs"}, cliExec()); err != nil {
 		t.Fatalf("a background task held a message back: %v", err)
 	}
 	got, _ := os.ReadFile(p1.StartedWith().CategoriesFile)

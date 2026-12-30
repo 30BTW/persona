@@ -14,7 +14,7 @@ func TestClaudeQueueWithoutJournal(t *testing.T) {
 		t.Fatalf("edited=%v err=%v queue=%v", edited, err, q.tags)
 	}
 	urgent := agentexec.ProcessInput{Text: "U", Content: tagged("U")}
-	if _, err := q.p.WriteUrgent(t.Context(), urgent, ""); err != nil || !slices.Equal(q.tags, []string{"U", "B", "A"}) {
+	if _, err := q.p.writeUrgent(t.Context(), urgent, ""); err != nil || !slices.Equal(q.tags, []string{"U", "B", "A"}) {
 		t.Fatalf("err=%v queue=%v", err, q.tags)
 	}
 	q = failureQueue("A", "B")

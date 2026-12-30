@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -62,10 +63,10 @@ func TestAssistantDoesNotRecoverARefusalStopWithoutFallback(t *testing.T) {
 				t.Fatalf("a stop without fallback read as a fallback: %+v, code %q", m.modelFallback, m.turnErr.code)
 			}
 			kinds := n.claudeResultKinds(id)
-			if slices.Contains(kinds, assistantRecordKind) != tc.recorded || len(kinds) > 0 && kinds[0] == proto.TurnErrorUsageLimit {
+			if slices.Contains(kinds, assistantrecovery.RecordKind) != tc.recorded || len(kinds) > 0 && kinds[0] == proto.TurnErrorUsageLimit {
 				t.Fatalf("the refusal's record read as %v", kinds)
 			}
-			if assistantRecoverable(true, tc.text, kinds) {
+			if assistantrecovery.Recoverable(true, tc.text, kinds) {
 				t.Fatalf("a safeguards refusal must not be recovered (kinds %v)", kinds)
 			}
 		})
@@ -90,7 +91,7 @@ func TestAssistantLeavesAnUnservedFallbackToTheUser(t *testing.T) {
 	if m := readQuickMeta(path, st); m.turnErr.code != proto.TurnErrorModelFallbackUnavailable {
 		t.Fatalf("the unserved fallback's 404: code %q", m.turnErr.code)
 	}
-	if kinds := n.claudeResultKinds(id); assistantRecoverable(true, missing, kinds) {
+	if kinds := n.claudeResultKinds(id); assistantrecovery.Recoverable(true, missing, kinds) {
 		t.Fatalf("the unserved fallback's 404 is replayed (kinds %v)", kinds)
 	}
 }
@@ -129,7 +130,7 @@ while IFS= read -r line; do case "$line" in
       echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"`+shText+`"}'
     fi ;;
 esac; done`)
-			id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "original request", nil, "", "")
+			id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "original request"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -153,7 +154,7 @@ esac; done`)
 				t.Fatal(err)
 			}
 			f.n.localTranscripts.Paths().SetNow(id, path)
-			if _, err := f.n.assistantSend(context.Background(), id, "", "claude", "try sonnet", nil, "", "", modelExecution{Model: "claude-sonnet-5", Fingerprint: "fp-sonnet"}); err != nil {
+			if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, launcher: "claude", text: "try sonnet"}, modelExecution{Model: "claude-sonnet-5", Fingerprint: "fp-sonnet"}); err != nil {
 				t.Fatal(err)
 			}
 			f.idle(t, id)
@@ -182,7 +183,7 @@ while IFS= read -r line; do case "$line" in
     elif [ "$model" = fallback-model ]; then echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: Opus 5.5'\''s safeguards flagged this message"}'
     else echo '{"type":"result","subtype":"success","is_error":false,"result":"should not run third-model"}'; fi ;;
 esac; done`)
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "start", nil, "", "")
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "start"})
 	if err != nil {
 		t.Fatal(err)
 	}

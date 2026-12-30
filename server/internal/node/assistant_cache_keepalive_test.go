@@ -883,7 +883,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 			defer cancel()
 			cwd := t.TempDir()
-			id, err := f.n.assistantSend(ctx, "", cwd, launcher, "initial turn", nil, "", "", e)
+			id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: launcher, text: "initial turn"}, e)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -907,7 +907,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 				writeFile(t, filepath.Join(f.dir, "hold"), "")
 				input := idleCompactionInput{At: time.Now(), Policy: &idleCompactPolicy, Source: &proto.MessageSource{Kind: proto.SourceFollowup}}
 				go func() {
-					_, err := f.n.assistantSend(context.WithValue(ctx, idleCompactionInputKey{}, input), id, cwd, launcher, "continue directly", nil, "", "", e)
+					_, err := f.n.admitAssistant(context.WithValue(ctx, idleCompactionInputKey{}, input), assistantMessage{id: id, cwd: cwd, launcher: launcher, text: "continue directly"}, e)
 					done <- err
 				}()
 				cliWait(t, "idle compaction", func() bool { return strings.Contains(f.file("stdin.jsonl"), `"/compact"`) })
@@ -950,7 +950,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 				}
 			case "next send":
 				first.HoldTurn()
-				if _, err := f.n.assistantSend(ctx, id, cwd, launcher, "wait for the turn", nil, "", "", e); refusalCode(err) != "busy" {
+				if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: launcher, text: "wait for the turn"}, e); refusalCode(err) != "busy" {
 					t.Fatalf("send into a busy, tripped process returned %v", err)
 				}
 				if !first.Alive() || strings.Contains(f.file("stdin.jsonl"), "wait for the turn") {
@@ -969,7 +969,7 @@ func TestAssistantCacheWarmTripRecyclesClaude(t *testing.T) {
 				}
 				idleCompactStream(f.n, first, `{"type":"system","subtype":"compact_boundary","compact_metadata":{"post_tokens":90000}}`, `{"type":"result","subtype":"success"}`)
 				idleCompactAwait(t, done)
-			} else if _, err := f.n.assistantSend(ctx, id, cwd, launcher, "continue directly", nil, "", "", e); err != nil {
+			} else if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: launcher, text: "continue directly"}, e); err != nil {
 				t.Fatal(err)
 			}
 			p := f.proc(id)

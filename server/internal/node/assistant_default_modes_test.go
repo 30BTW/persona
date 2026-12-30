@@ -346,7 +346,7 @@ func TestClaudeNewConversationPermissionModes(t *testing.T) {
 	for _, mode := range proto.PermissionModes {
 		t.Run(mode, func(t *testing.T) {
 			f := cliTest(t)
-			id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, mode, "", cliExec())
+			id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello", mode: mode}, cliExec())
 			if err != nil {
 				t.Fatal(err)
 			}

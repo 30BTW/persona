@@ -38,7 +38,7 @@ func TestQueueInputRequiresReceipt(t *testing.T) {
 				return nil
 			}, nil)
 			ctx, receipt := sessionexec.WithQueueReceipt(t.Context())
-			err := conn.QueueInput(ctx, "thread", "client", nil)
+			err := conn.queueInput(ctx, "thread", "client", nil)
 			if (err == nil) != tc.queued || receipt.Queued() != tc.queued || receipt.Durable() {
 				t.Fatalf("queued=%v durable=%v err=%v", receipt.Queued(), receipt.Durable(), err)
 			}

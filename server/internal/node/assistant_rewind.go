@@ -575,9 +575,7 @@ func (n *Node) stopForRewind(ctx context.Context, id string, p *nodeassistant.Pr
 	n.seat().Forget(current, false)
 	if left := stopAndWait([]*nodeassistant.Process{p}); left > 0 {
 		n.mu.Lock()
-		if !n.processes.Has(id) {
-			n.processes.Register(id, "", p)
-		}
+		n.processes.StaysAfterRewind(id, p)
 		n.mu.Unlock()
 		waiting = slices.DeleteFunc(waiting, func(w agentexec.ProcessInput) bool { return !w.Back })
 		n.state.holdInputs(id, heldInputs(waiting))
@@ -598,7 +596,7 @@ func heldInputs(back []agentexec.ProcessInput) (held []assistantwire.RewindHeld)
 }
 
 // sendHeld gives conversation id the messages a rewind took back, in order: the first starts it again from the rewind point, the
-// others wait in Claude Code's queue as before. Every send comes through here first (assistantSend), so a newer message waits for
+// others wait in Claude Code's queue as before. Every send comes through here first (admitAssistant), so a newer message waits for
 // them. It ends with n's connection, whatever ctx is. While any is left to send it says so, and tries them again by itself.
 func (n *Node) sendHeld(ctx context.Context, id string) error {
 	if st, _ := n.state.get(id); len(st.RewindHeld) == 0 || sessionassistant.HeldID(ctx) != "" {
@@ -617,7 +615,7 @@ func (n *Node) sendHeld(ctx context.Context, id string) error {
 		if m.Supervision {
 			ctx = sessionassistant.WithSupervision(ctx)
 		}
-		_, err = n.assistantSend(withSkillOwner(ctx, m.SkillOwner), id, "", launcher, m.Text, m.Images, "", "", execution)
+		_, err = n.admitAssistant(withSkillOwner(ctx, m.SkillOwner), assistantMessage{id: id, launcher: launcher, text: m.Text, images: m.Images}, execution)
 		return err
 	})
 }

@@ -31,20 +31,6 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// assistantStartWait: how long a send that started a fresh process waits for its first output before answering. A
-// launcher that cannot start (its node socket gone, a shell error) exits within a second or two; the message written
-// to it is lost, so the send fails with what it printed instead of leaving the message at "Delivering" for good.
-var assistantStartWait = 8 * time.Second
-
-// A launcher whose command is missing for a moment is started again a few times before the send fails (#2581):
-// Claude Code's auto-updater reinstalls it with npm, which moves the old install away and writes the new one about
-// 2.5 s later, and a machine with old long-running claude processes reinstalls every minute or two. A start in that
-// window got "command not found: claude" and the user saw "send to claude: write |1: file already closed".
-var (
-	assistantStartRetries    = 3
-	assistantStartRetryDelay = 2 * time.Second
-)
-
 // assistantHasResumeTranscript also checks the selected Claude profile when discovery misses it.
 func (n *Node) assistantHasResumeTranscript(id, configDir string, checkClaudeProfile bool) bool {
 	if n.transcriptPath(id) != "" {
@@ -74,7 +60,7 @@ func (n *Node) claudeResumeFallback(id, configDir string, requireTranscript bool
 	return !requireTranscript || nodekit.ClaudeProfileHasTranscript(dir, id, nil)
 }
 
-// assistantStartupRefusal is for startup failures before assistantSend calls the input writer.
+// assistantStartupRefusal is for startup failures before admitAssistant calls the input writer.
 func assistantStartupRefusal(err error) error {
 	var coded *rpc.Error
 	if errors.As(err, &coded) && coded.Code != "" {

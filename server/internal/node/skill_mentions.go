@@ -34,7 +34,7 @@ func withSkillOwner(ctx context.Context, owner string) context.Context {
 	return context.WithValue(ctx, skillOwnerKey{}, owner)
 }
 
-// skillCatalog uses the same launcher/profile selection as assistantSend. The manager supplies cwd,
+// skillCatalog uses the same launcher/profile selection as admitAssistant. The manager supplies cwd,
 // not a request's arbitrary filesystem path. External runtimes need their own inventory contract.
 func (n *Node) skillCatalog(ctx context.Context, in skillCatalogRequest) (assistantskills.Catalog, error) {
 	out := assistantskills.Catalog{Version: 1, Skills: []assistantskills.Entry{}}

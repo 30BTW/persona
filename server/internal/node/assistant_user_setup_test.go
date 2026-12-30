@@ -259,7 +259,7 @@ func TestAssistantStartInAPrivateProfileExcludesTheHomeInstructions(t *testing.T
 		configDir string
 		private   bool
 	}{{"", true}, {"default", false}} {
-		id, err := n.assistantSend(context.Background(), "", cwd, "claude", "hello", nil, "", "", modelExecution{ConfigDir: tt.configDir})
+		id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: "claude", text: "hello"}, modelExecution{ConfigDir: tt.configDir})
 		if err != nil {
 			t.Fatal(err)
 		}

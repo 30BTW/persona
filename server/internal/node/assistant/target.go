@@ -25,6 +25,7 @@ type Input struct {
 	driver     Driver
 	effects    StopEffects
 	execution  *sessionexec.Directory
+	carrier    carrier // what a send goes through, nil until the request was given it
 }
 
 // NewInput builds one request's input: when the hub took the input, the runtime driver (nil when the conversation is

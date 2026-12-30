@@ -235,6 +235,19 @@ func TestRunRollsBackWhenSpawnFails(t *testing.T) {
 	}
 }
 
+// The node that took over may have committed the generation, or be about to refuse it: nothing here may decide for it.
+func TestRunLeavesWhatAnotherNodeTookOver(t *testing.T) {
+	r := newRig(t)
+	r.spawner.spawn = func(context.Context, sessionhost.Snapshot) error { return handover.ErrTakenOver }
+	report, attached, err := r.c.Run(t.Context(), "u1")
+	if !errors.Is(err, handover.ErrTakenOver) || report.Outcome != sessionhost.OutcomeRefused || len(attached) != 0 || len(r.spawner.rollbacks) != 0 {
+		t.Fatalf("report %+v, %d streams, %d rollbacks (%v)", report, len(attached), len(r.spawner.rollbacks), err)
+	}
+	if committed, _ := r.store.Committed(); committed != 0 {
+		t.Fatalf("generation %d committed for a node that did not take it", committed)
+	}
+}
+
 func TestRunRollsBackWhenTheVerifyHookRefuses(t *testing.T) {
 	calls := 0
 	r := newRig(t, handover.WithVerify(func(_ context.Context, report sessionhost.Report) error {

@@ -22,7 +22,7 @@ func TestAssistantSendDoesNotWaitForTheList(t *testing.T) {
 	fakeClaudeHome(t, testkit.BusyClaude("2.1.200"))
 	n := codexTestNode(t)
 	withFakeHub(t, n)
-	id, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "")
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +47,7 @@ func TestAssistantSendDoesNotWaitForTheList(t *testing.T) {
 	}()
 	done := make(chan error, 1)
 	go func() {
-		_, err := n.assistantSend(context.Background(), id, "", "claude", "second", nil, "", "")
+		_, err := n.admitAssistant(context.Background(), assistantMessage{id: id, launcher: "claude", text: "second"})
 		done <- err
 	}()
 	select {
@@ -96,7 +96,7 @@ func TestAssistantSendWithAOnceIDGoesOnce(t *testing.T) {
 	fakeClaudeHomeBash(t, testkit.LifecycleClaude("2.1.200"))
 	n := codexTestNode(t)
 	hub := withFakeHub(t, n)
-	id, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "")
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestAssistantSendAnswersAfterItsList(t *testing.T) {
 	fakeClaudeHome(t, testkit.BusyClaude("2.1.200"))
 	n := codexTestNode(t)
 	withFakeHub(t, n)
-	id, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "")
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestAssistantSendAnswersAfterItsList(t *testing.T) {
 		return !n.listPush.Building()
 	})
 	before := pushed()
-	if _, err := n.assistantSend(context.Background(), id, "", "claude", "second", nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: id, launcher: "claude", text: "second"}); err != nil {
 		t.Fatal(err)
 	}
 	if pushed() == before {

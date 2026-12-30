@@ -640,7 +640,7 @@ func TestRestoreModelRefusesActiveRecovery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newRestoreEnv(t, rsUser, rsReplyOld)
 			e.n.state.put(rsID, sessionState{Cwd: identity.AssistantDir(e.n.home), IsMain: true})
-			e.n.putModelRecovery(rsID, &proto.ModelRecovery{From: "configured-model", To: "fallback-model", At: time.Now().UTC()})
+			e.n.processes.PutMark(markRecords{e.n}, rsID, &proto.ModelRecovery{From: "configured-model", To: "fallback-model", At: time.Now().UTC()})
 			var p *nodeassistant.Process
 			var counter *stopCounter
 			if tc.withProc {
@@ -665,9 +665,10 @@ func TestRestoreModelRefusesActiveRecovery(t *testing.T) {
 			if s := e.view(t); s.ModelRestore != nil {
 				t.Fatalf("unexpected ModelRestore during active recovery: %+v", s.ModelRestore)
 			}
-			e.n.mu.Lock()
 			e.n.recoveries().Drop(rsID)
-			e.n.mu.Unlock()
+			if p != nil {
+				p.ReleaseTurn() // the turn it was delivered to is over too
+			}
 			res, err := e.n.restoreModel(context.Background(), rsID)
 			if err != nil {
 				t.Fatalf("restoreModel after recovery cleared: %v", err)

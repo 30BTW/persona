@@ -42,7 +42,7 @@ func TestCodexAssistantStartSpeedPrecedesFirstTurn(t *testing.T) {
 				f.errors = map[string]string{"thread/settings/update": tc.refuse}
 				f.mu.Unlock()
 			}
-			id, err := n.assistantSend(context.Background(), "", cwd, "cx_test", "hello", nil, proto.ModeBypass, "high",
+			id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: "cx_test", text: "hello", mode: proto.ModeBypass, effort: "high"},
 				modelExecution{Effort: "high", ServiceTier: tc.tier})
 			if tc.refuse != "" {
 				if err == nil || len(f.sent("turn/start")) != 0 {
@@ -128,8 +128,7 @@ func TestAssistantServiceTierRefusesBeforeNormalization(t *testing.T) {
 			if tc.guest {
 				n.state.put(tc.id, sessionState{Launcher: "claude", Guest: []string{"lark_agent_reply"}})
 			}
-			id, err := n.assistantSend(context.Background(), tc.id, t.TempDir(), "claude", "hello", nil, proto.ModeBypass, "",
-				modelExecution{ServiceTier: "priority"})
+			id, err := n.admitAssistant(context.Background(), assistantMessage{id: tc.id, cwd: t.TempDir(), launcher: "claude", text: "hello", mode: proto.ModeBypass}, modelExecution{ServiceTier: "priority"})
 			if id != "" || refusalCode(err) != tc.code {
 				t.Fatalf("start: id %q code %q err %v, want %q", id, refusalCode(err), err, tc.code)
 			}
@@ -313,7 +312,7 @@ func TestCodexAssistantSpeedFollowsLiveSwitchAndExplicitModel(t *testing.T) {
 			f.mu.Lock()
 			f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": turn, "status": "inProgress"}}
 			f.mu.Unlock()
-			if err := n.deliverCodex(t.Context(), c, "", "hi", nil); err != nil {
+			if err := askCodex(t.Context(), n, c, "", "hi", nil); err != nil {
 				t.Fatalf("deliver failed: %v", err)
 			}
 			codexEvent(t, c, "turn/completed", map[string]any{"threadId": testThread, "turn": map[string]string{"id": turn, "status": "completed"}})

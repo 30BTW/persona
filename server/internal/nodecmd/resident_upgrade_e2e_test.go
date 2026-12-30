@@ -764,6 +764,8 @@ def handle(m):
         approved.wait(90)
         time.sleep(0.1)
         send({"method": "turn/completed", "params": {"threadId": THREAD, "turn": {"id": "turn-1", "status": "completed"}}})
+    elif method == "mcpServerStatus/list":
+        send({"id": mid, "result": {"data": [{"name": "persona", "runtimeStatus": "connected", "tools": {"task_get": {}}}]}})
     elif mid is not None:
         send({"id": mid, "result": {}})
 def reader():

@@ -183,7 +183,7 @@ func TestAgyIdleAutoCompactBeforeInputTaskAgentAndAssistant(t *testing.T) {
 		t.Fatalf("task session.send: %v", err)
 	}
 
-	// Send new input to AGY assistant session via assistant.send (assistantSendRuntime holds typing.lock).
+	// Send new input to AGY assistant session via assistant.send (sendRuntimeInput holds typing.lock).
 	if _, err := nodeCall(t, n, "assistant.send", map[string]any{
 		"session_id": assistantID, "text": "hello assistant", "launcher": "agy",
 	}); err != nil {

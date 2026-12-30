@@ -237,3 +237,21 @@ func TestOwnerAnswersWhileItsTablesChange(t *testing.T) {
 		}
 	})
 }
+
+// A rewind that waited in vain for a process to end puts it back. Its exit may have come just then: it looked for the
+// process here already, so nothing would ever take it out again.
+func TestARewindPutsBackOnlyAProcessThatRuns(t *testing.T) {
+	var o Owner
+	exited, runs, other := newProcess(agentexec.ProcessStart{ID: "conv"}), newProcess(agentexec.ProcessStart{ID: "conv"}), newProcess(agentexec.ProcessStart{ID: "conv"})
+	exited.WaitedFor() // its group is still being swept: Exited is open
+	if o.StaysAfterRewind("conv", exited); o.Has("conv") {
+		t.Fatal("a rewind restored an exited process")
+	}
+	if o.StaysAfterRewind("conv", runs); o.Session("conv") != runs {
+		t.Fatal("the process that did not end lost its conversation")
+	}
+	o.Register("conv", "", other)
+	if o.StaysAfterRewind("conv", runs); o.Session("conv") != other {
+		t.Fatal("a rewind took the conversation from the process that has it")
+	}
+}

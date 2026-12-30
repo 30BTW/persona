@@ -56,6 +56,18 @@ func UrgentRefused(err error) error {
 	return err
 }
 
+// unplacedUrgent: an urgent message did not go in ahead of the ones that wait, or its receipt is lost. The process works
+// on, so its sender neither ends it nor sends the message again.
+type unplacedUrgent struct{ error }
+
+func (e unplacedUrgent) Unwrap() error { return e.error }
+
+// UrgentUnplaced: a send failed with that, and is to leave the process alone.
+func UrgentUnplaced(err error) bool {
+	var unplaced unplacedUrgent
+	return errors.As(err, &unplaced)
+}
+
 func (c *queueChange) settle(accepted bool, failures ...error) error {
 	cause := errors.Join(failures...)
 	var ids []string
@@ -113,11 +125,11 @@ func (p *Process) insertUrgent(ctx context.Context, in agentexec.ProcessInput, i
 	}
 	accepted := false
 	if cause == nil {
-		cause = p.WriteInput(in)
+		cause = p.writeInput(in)
 		accepted = cause == nil
 	}
 	for _, w := range slices.Backward(displaced) {
-		if err := p.WriteQueuedAgain(w); err != nil {
+		if err := p.writeQueuedAgain(w); err != nil {
 			cause = errors.Join(cause, err)
 			continue
 		}

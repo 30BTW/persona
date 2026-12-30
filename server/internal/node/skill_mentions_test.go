@@ -86,8 +86,7 @@ func TestSkillCatalogToClaudeDelivery(t *testing.T) {
 		t.Fatalf("catalog: %+v %v", catalog, err)
 	}
 	text := `<persona-context kind="skill" ref="` + catalog.Skills[0].ID + `">review</persona-context>` + "\nUse this"
-	_, err = n.assistantSend(withSkillOwner(context.Background(), in.Owner), "", cwd, "claude", text, nil, "default", "",
-		modelExecution{ConfigDir: profile, Fingerprint: "skill-test"})
+	_, err = n.admitAssistant(withSkillOwner(context.Background(), in.Owner), assistantMessage{cwd: cwd, launcher: "claude", text: text, mode: "default"}, modelExecution{ConfigDir: profile, Fingerprint: "skill-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -325,10 +324,10 @@ func TestCodexSkillCatalogToTypedTurnAndSteer(t *testing.T) {
 		t.Fatal("Codex selection crossed assistant ownership")
 	}
 	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1"}}
-	if err := n.deliverCodex(context.Background(), c, "", "Review", nil, entries...); err != nil {
+	if err := askCodex(context.Background(), n, c, "", "Review", nil, entries...); err != nil {
 		t.Fatal(err)
 	}
-	if err := n.deliverCodex(context.Background(), c, "", "And this", nil, entries...); err != nil {
+	if err := askCodex(context.Background(), n, c, "", "And this", nil, entries...); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range []string{"turn/start", "turn/steer"} {

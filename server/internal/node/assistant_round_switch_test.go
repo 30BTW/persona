@@ -418,7 +418,7 @@ func TestAStartedTurnIsNotCut(t *testing.T) {
 	})
 	t.Run("the owner's, then a round", func(t *testing.T) {
 		n, argv, input := roundTestNode(t, roundStarted("2.1.322", 1), false)
-		if _, err := n.assistantSend(context.Background(), roundConversation, "", "", "the owner's first", nil, "", ""); err != nil {
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: roundConversation, text: "the owner's first"}); err != nil {
 			t.Fatal(err)
 		}
 		p := roundProc(n)
@@ -577,7 +577,7 @@ func TestAMessageThatJoinsARoundProcessRetiresIt(t *testing.T) {
 // right before its end, is not a turn.
 func TestLaterInitIsATurn(t *testing.T) {
 	n, argv, _ := roundTestNode(t, roundStarted("2.1.322", 1), false)
-	if _, err := n.assistantSend(context.Background(), roundConversation, "", "", "the owner's message", nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: roundConversation, text: "the owner's message"}); err != nil {
 		t.Fatal(err)
 	}
 	p := roundProc(n)

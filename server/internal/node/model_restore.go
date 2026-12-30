@@ -15,7 +15,7 @@ import (
 // "Back to the configured model" after a refusal fallback (#2528, the follow-up of #2289): Claude Code moved a session
 // to another model after an upstream refusal and keeps it there for later turns (proto.Session.ModelFallback). For a
 // Persona conversation (headless claude -p) the node can close the idle process, so the next message starts it again
-// with the model the hub configures for the conversation (assistantSend → spawnClaude --model). That is all it does:
+// with the model the hub configures for the conversation (admitAssistant → spawnClaude --model). That is all it does:
 // no message is sent, nothing is replayed, no key, account, quota or route changes, and the transcript (history, todo
 // links, the permission mode, the refusal record itself) stays as it is. What it says is "the next start uses the
 // configured model": whether that model then runs is for a newer reply in the transcript to show, and the same
@@ -156,7 +156,7 @@ func (n *Node) restoreModel(ctx context.Context, id string) (map[string]any, err
 		return nil, refusal(modelswitch.RestoreUnsupported, "终端会话不支持一键恢复：可以在 Claude Code 里自己输入 "+hint+"。注意 Claude Code 可能把它同时存成新会话的默认模型",
 			map[string]any{"hint": hint})
 	}
-	// In turn with assistantSend, assistantCompact and compactIdle (assistantLife). Not waited for: whoever holds it is
+	// In turn with admitAssistant, assistantCompact and compactIdle (assistantLife). Not waited for: whoever holds it is
 	// working, and a wait could outlive the request (a cancelled one would still close the process after).
 	unlock, ok := n.assistantExec().Life().TryTake(id)
 	if !ok {

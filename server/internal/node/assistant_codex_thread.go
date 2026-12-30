@@ -8,16 +8,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex"
-	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
 	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
-	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -87,7 +84,7 @@ func (n *Node) openAssistantCodex(ctx context.Context, c *nodeassistant.CodexCon
 		approval, sandbox, _ := nodekit.CodexRouterSandbox()
 		params["approvalPolicy"], params["sandbox"] = approval, sandbox
 	} else if mode != "" {
-		approval, sandbox := codexPolicy(mode)
+		approval, sandbox := codex.ThreadPolicy(mode)
 		params["approvalPolicy"], params["sandbox"] = approval, sandbox
 	}
 	mainCodex := !c.Process().StartedWith().Visitor && c.Process().StartedWith().Agent == "codex" && execution.IsMain && c.Process().Origin() != originInbox
@@ -280,10 +277,6 @@ func (n *Node) codexPermissionMode(id string) string {
 	return ""
 }
 
-func codexPolicy(mode string) (approval, sandbox string) {
-	return codex.ThreadPolicy(mode)
-}
-
 // Validate the live Codex model, not the launcher's name or the model of
 // the previous rollout. A stopped conversation is checked again at delivery.
 func (n *Node) checkCodexAssistantPick(ctx context.Context, id, mode, effort string) error {
@@ -308,110 +301,73 @@ func (n *Node) codexMainBarred(ctx context.Context, execution modelswitch.Execut
 	return (execution.IsMain || st.IsMain) && n.codexBoundaryApplies(ctx, p.StartedWith().WritePolicy)
 }
 
-// deliverCodex starts an idle thread or sends a follow-up to the active thread.
-// live is the optional <persona-context> block (assistant_context.go).
-func (n *Node) deliverCodex(ctx context.Context, c *nodeassistant.CodexConn, live, text string, images []proto.Image, skills ...assistantskills.Entry) error {
-	n = ownerOf(c.Process(), n)
-	// Local files: the rollout records their paths, which the app shows as thumbnails (transcript/codex.go).
+// assistantCodexSend is what a message to Codex changes on the node of its process while it goes in.
+type assistantCodexSend struct{ n *Node }
+
+var _ nodeassistant.CodexEffects = assistantCodexSend{}
+
+func (e assistantCodexSend) TurnBegins(p *nodeassistant.Process) { e.n.clearAssistantExitError(p.ID()) }
+
+func (e assistantCodexSend) StageImages(p *nodeassistant.Process, text string, images []proto.Image) (string, []string, error) {
+	n := ownerOf(p, e.n)
 	paths, err := n.saveImages(images)
 	if err != nil {
-		return err
+		return "", nil, err
 	}
-	wireText := n.attachSavedOriginalImageNotes(text, paths, images, !c.Process().StartedWith().Guest && !c.Process().StartedWith().Visitor)
-	inputRaw := nodeassistant.W123BuildCodexInput(live, wireText, skills, paths)
-	var input []map[string]any
-	if err := json.Unmarshal(inputRaw, &input); err != nil {
-		return err
-	}
-	if c.Process().StartedWith().Agent == "codex" {
-		defer c.Process().HoldSettings()()
-	}
-	sessionID := c.Process().ID()
-	execution := c.Process().Runs()
-	model := execution.Model
-	isMain := execution.IsMain
-	useEffort, modelEffort := execution.UseEffort, execution.Effort
-	thread, turn, waiting, permissions := c.Standing()
-	mode := n.codexPermissionMode(sessionID)
-	if c.Process().StartedWith().Visitor {
+	return n.attachSavedOriginalImageNotes(text, paths, images, !p.StartedWith().Guest && !p.StartedWith().Visitor), paths, nil
+}
+
+func (e assistantCodexSend) AdmitTurn(ctx context.Context, c *nodeassistant.CodexConn, thread string, may codex.ThreadPermissions, execution modelswitch.Execution) (nodeassistant.CodexGrant, error) {
+	n, id, start := ownerOf(c.Process(), e.n), c.Process().ID(), c.Process().StartedWith()
+	native := start.Agent == "codex"
+	mode := n.codexPermissionMode(id)
+	if start.Visitor {
 		mode = proto.ModePlan
 	}
-	if !permissions.AllowsTurn(mode) {
-		return nodeassistant.CodexSettingsUnknown(ctx)
+	if !may.AllowsTurn(mode) {
+		return nodeassistant.CodexGrant{}, nodeassistant.CodexSettingsUnknown(ctx)
 	}
-	if c.Process().StartedWith().Agent == "codex" && n.isDispatchReadonly(sessionID) && !codexModeIsReadOnly(mode) {
-		return nodeassistant.CodexPermissionUnavailable(ctx)
+	if native && n.isDispatchReadonly(id) && !codexModeIsReadOnly(mode) {
+		return nodeassistant.CodexGrant{}, nodeassistant.CodexPermissionUnavailable(ctx)
 	}
-	if c.Process().StartedWith().Agent == "codex" && c.Process().StartedWith().CodexRoutine != nodeassistant.CodexRoutineScope(execution, mode) {
-		return errAssistantOriginBusy
+	if native && start.CodexRoutine != nodeassistant.CodexRoutineScope(execution, mode) {
+		return nodeassistant.CodexGrant{}, nodeassistant.ErrOriginBusy
 	}
-	_, main := n.writeBoundaryMain(sessionID)
-	writeBoundary := c.Process().StartedWith().Agent == "codex" && (main || isMain) && c.Process().Origin() != originInbox && n.codexBoundaryApplies(ctx, c.Process().StartedWith().WritePolicy)
-	if writeBoundary {
+	_, main := n.writeBoundaryMain(id)
+	boundary := native && (main || execution.IsMain) && c.Process().Origin() != originInbox && n.codexBoundaryApplies(ctx, start.WritePolicy)
+	if boundary {
 		if err := c.AttestBoundaryHook(ctx, n.codexBoundaryCommand(c.StartedWith().Key), thread); err != nil {
-			return err
+			return nodeassistant.CodexGrant{}, err
 		}
 	}
-	if turn != "" {
-		// Older Assistant sends omit the choice and merge into the live turn.
-		if sessionassistant.QueuesExplicitly(ctx) || waiting || c.Process().CompactionInProgress() || n.steerBlocked(sessionID) {
-			if err := c.QueueInput(ctx, thread, sessionexec.SendTrace(ctx), input); err != nil {
-				return err
-			}
-			// Optimistic projection until the thread/queue/changed refresh lands: the list must
-			// show the queued message immediately (#40262). Keep the full wire text (context
-			// included) so Send-now planning matches; projection strips the context block.
-			c.AppendQueuedText(nodeassistant.CodexInputTextRaw(inputRaw), codexQueueCacheTTL)
-			n.refreshAssistantCodexQueue(c, thread)
-			return nil
-		}
-		err := c.Call(ctx, "turn/steer", map[string]any{"threadId": thread, "input": input, "expectedTurnId": turn}, nil)
-		if err == nil {
-			if c.Process() != nil {
-				c.Process().Printed()
-			}
-			return nil
-		}
-		if !codexdaemon.TurnEnded(err) {
-			return codexdaemon.SendError(err)
-		}
+	return nodeassistant.NewCodexGrant(mode, boundary, !n.steerBlocked(id)), nil
+}
+
+func (e assistantCodexSend) GrantStart(ctx context.Context, c *nodeassistant.CodexConn, grant nodeassistant.CodexGrant) (string, json.RawMessage, error) {
+	n, start := ownerOf(c.Process(), e.n), c.Process().StartedWith()
+	_, effort := n.modesOf(c.Process().ID())
+	mode, boundary := grant.Writes()
+	if !boundary || codexModeIsReadOnly(mode) { // a read-only turn writes nothing: no roots to look up
+		return effort, nil, nil
 	}
-	_, effort := n.modesOf(sessionID)
-	if useEffort {
-		effort = modelEffort
+	roots, err := n.codexBoundaryRoots(ctx, true, start.Cwd, start.WritePolicy)
+	if err != nil || len(roots) == 0 {
+		return effort, nil, err
 	}
-	paramsRaw, err := nodeassistant.W123CodexTurnParams(ctx, w123CodexBoundaryPolicies{n: n, c: c}, thread, inputRaw,
-		model, effort, mode, c.StartedWith().MemDir, execution.IsRouter(), writeBoundary, permissions)
-	if err != nil {
-		return err
-	}
-	var params map[string]any
-	if err := json.Unmarshal(paramsRaw, &params); err != nil {
-		return err
-	}
-	if c.Process().StartedWith().Agent == "codex" {
-		if err := c.CheckModelEffort(model, effort); err != nil {
-			return err
-		}
-	}
-	var res struct {
-		Turn struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		} `json:"turn"`
-	}
-	// No evidence from an earlier turn survives a failed or ambiguous start.
-	c.TurnAsked()
-	sentAt, err := c.StartTurn(ctx, thread, params, &res)
-	if err != nil {
-		return err
-	}
-	if c.Process() != nil {
-		c.Process().Printed()
-	}
-	n.ttft.arm(sessionID, sentAt, res.Turn.ID)
-	c.TurnAccepted(thread, res.Turn.ID, res.Turn.Status, mode, params)
-	return nil
+	policy, err := json.Marshal(codexBoundaryPolicy(roots))
+	return effort, policy, err
+}
+
+// Enqueued shows the message as queued until the thread/queue/changed refresh lands (#40262), with its context: Send-now
+// plans by the whole text, and the projection strips the block.
+func (e assistantCodexSend) Enqueued(c *nodeassistant.CodexConn, thread, text string) {
+	n := ownerOf(c.Process(), e.n)
+	c.AppendQueuedText(text, codexQueueCacheTTL)
+	n.refreshAssistantCodexQueue(c, thread)
+}
+
+func (e assistantCodexSend) Started(p *nodeassistant.Process, at time.Time, turn string) {
+	ownerOf(p, e.n).ttft.arm(p.ID(), at, turn)
 }
 
 // codexCompacted: Codex compacted the thread; the user's compaction, if one was running, is done.
@@ -433,20 +389,4 @@ func (n *Node) codexAssistantTitle(id string) *nodekit.CodexThreadTitle {
 		return nil
 	}
 	return p.Codex().ThreadTitle()
-}
-
-type w123CodexBoundaryPolicies struct {
-	n *Node
-	c *nodeassistant.CodexConn
-}
-
-func (d w123CodexBoundaryPolicies) BoundaryTurnPolicy(ctx context.Context) (json.RawMessage, error) {
-	roots, err := d.n.codexBoundaryRoots(ctx, true, d.c.Process().StartedWith().Cwd, d.c.Process().StartedWith().WritePolicy)
-	if err != nil {
-		return nil, err
-	}
-	if len(roots) == 0 {
-		return nil, nil
-	}
-	return nodeassistant.W123CodexRaw(codexBoundaryPolicy(roots)), nil
 }

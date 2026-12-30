@@ -48,6 +48,23 @@ func (o *Owner) TakeWarmOverflowHeal(id string, p *Process) bool {
 	return true
 }
 
+// TakeUnlessTurning removes conversation id's process and returns it, nil for none. busy: a turn runs, so it stays. The
+// caller holds Node.mu.
+func (o *Owner) TakeUnlessTurning(id string) (p *Process, busy bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if p = o.bySession[id]; p == nil {
+		return nil, false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Alive() && p.busy {
+		return nil, true
+	}
+	o.takeLocked(p)
+	return p, false
+}
+
 // DetachForRestart re-verifies the restart conditions and removes p while p.mu (and c.mu for a Codex connection) is
 // held, so a reader cannot mark p busy between the check and the removal. The caller holds Node.mu.
 func (o *Owner) DetachForRestart(p *Process, tasksRevision *uint64, recovering bool) bool {

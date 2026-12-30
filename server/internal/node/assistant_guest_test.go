@@ -106,7 +106,7 @@ func TestGuestConversationStarts(t *testing.T) {
 	}
 	t.Cleanup(spare.Stop)
 
-	id, err := n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), "", cwd, "claude", "someone asks", nil, "", "")
+	id, err := n.admitAssistant(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), assistantMessage{cwd: cwd, launcher: "claude", text: "someone asks"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestGuestConversationStarts(t *testing.T) {
 	}
 
 	// A later message naming another launcher still goes to it as it is.
-	if _, err := n.assistantSend(context.Background(), id, "", "codex", "more", nil, "", "", modelExecution{Fingerprint: "fp"}); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: id, launcher: "codex", text: "more"}, modelExecution{Fingerprint: "fp"}); err != nil {
 		t.Fatalf("a later message: %v", err)
 	}
 	if st, _ := n.state.get(id); st.Launcher != "claude" || st.Guest == nil {
@@ -150,7 +150,7 @@ func TestGuestRefusesOtherRuntimes(t *testing.T) {
 	fakeClaudeHome(t, "read line\necho '{\"type\":\"system\",\"subtype\":\"init\"}'\nsleep 30\n")
 	n := codexTestNode(t)
 	withFakeHub(t, n)
-	_, err := n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), "", t.TempDir(), "codex", "hi", nil, "", "")
+	_, err := n.admitAssistant(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), assistantMessage{cwd: t.TempDir(), launcher: "codex", text: "hi"})
 	if !errors.Is(err, errGuestAgent) {
 		t.Fatalf("err = %v, want errGuestAgent", err)
 	}
@@ -180,7 +180,7 @@ func TestAssistantGuestStartDoesNotReadUnusedSourceSettings(t *testing.T) {
 	if _, err := os.Stat(profile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the guest's profile is not fresh: %v", err)
 	}
-	id, err := f.n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"larkbridge_docs"}, "", nil), "", t.TempDir(), "claude", "search", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(nodekit.WithGuestSpec(context.Background(), []string{"larkbridge_docs"}, "", nil), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "search"}, cliExec())
 	if err != nil {
 		t.Fatalf("an isolated guest was blocked by a settings file it never loads: %v", err)
 	}
@@ -324,7 +324,7 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 	tools := []string{"meeting_lines", "meeting_earlier"}
 	webOn := true
 	ctx := sessionassistant.WithNewID(nodekit.WithGuestSpec(context.Background(), tools, guestMeeting, &webOn), room)
-	id, err := n.assistantSend(ctx, "", cwd, "claude", "the meeting's header", nil, "", "")
+	id, err := n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "the meeting's header"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestMeetingRoomStartsUnderItsID(t *testing.T) {
 	roomNoWeb := "7d4a3c1e-1111-4222-8333-444455557777"
 	webOff := false
 	ctxNoWeb := sessionassistant.WithNewID(nodekit.WithGuestSpec(context.Background(), tools, guestMeeting, &webOff), roomNoWeb)
-	idNoWeb, err := n.assistantSend(ctxNoWeb, "", cwd, "claude", "the meeting's header", nil, "", "")
+	idNoWeb, err := n.admitAssistant(ctxNoWeb, assistantMessage{cwd: cwd, launcher: "claude", text: "the meeting's header"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -493,7 +493,7 @@ func TestExtensionGuestCarriesNoneOfTheOwnersSetup(t *testing.T) {
 	}
 	cwd, _ := out.(map[string]any)["cwd"].(string)
 	tools := []string{"lark_agent_reply"}
-	id, err := n.assistantSend(nodekit.WithGuestSpec(context.Background(), tools, "", nil), "", cwd, "claude", "someone asks", nil, "", "")
+	id, err := n.admitAssistant(nodekit.WithGuestSpec(context.Background(), tools, "", nil), assistantMessage{cwd: cwd, launcher: "claude", text: "someone asks"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -519,7 +519,7 @@ func TestExtensionGuestCarriesNoneOfTheOwnersSetup(t *testing.T) {
 	}
 	assertGuestSettings(t, line, "assistant-guest-"+id+".json", cwd)
 
-	other, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "")
+	other, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -774,7 +774,7 @@ func TestMeetingRoomByItsDirectory(t *testing.T) {
 	n.dir = filepath.Join(n.home, ".persona")
 	dir = n.assistantDirOf(rel)
 	n.state.put(room, sessionState{Launcher: "claude", Cwd: dir})
-	if _, err := n.assistantSend(context.Background(), room, "", "", "a batch", nil, "", ""); !errors.Is(err, errRoomRecord) {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: room, text: "a batch"}); !errors.Is(err, errRoomRecord) {
 		t.Fatalf("a room without its tools resumed: %v", err)
 	}
 	if _, err := n.spawnClaude(room, dir, "claude", true, false); !errors.Is(err, errRoomRecord) {

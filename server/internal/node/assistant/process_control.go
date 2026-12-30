@@ -128,7 +128,7 @@ func (p *Process) ControlAnswer(ctx context.Context, request map[string]any) (js
 			return nil, timedOut()
 		case <-ctx.Done():
 			// A shorter caller deadline must retain the phase and elapsed wait
-			// too; assistantSend sees ctx.Err and never retries that deadline.
+			// too; admitAssistant sees ctx.Err and never retries that deadline.
 			if ctx.Err() == context.DeadlineExceeded {
 				return nil, timedOut()
 			}

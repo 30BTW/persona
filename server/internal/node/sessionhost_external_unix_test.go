@@ -18,7 +18,7 @@ func TestExternalAdapterRunsInTheSessionHost(t *testing.T) {
 	f, launcher, execution, _ := externalAssistantFixture(t)
 	id := execution.External.SessionID
 	cwd := t.TempDir()
-	if _, err := f.n.assistantSend(context.Background(), id, cwd, launcher, "hello", nil, "default", "", execution); err != nil {
+	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: cwd, launcher: launcher, text: "hello", mode: "default"}, execution); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)

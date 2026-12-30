@@ -16,7 +16,7 @@ func TestAssistantSendLogsWhyItStartsTheProcess(t *testing.T) {
 	f := cliTest(t)
 	ctx := context.Background()
 	cwd := prepareCategoriesDir(t, f.n, ".persona/assistant", []string{})
-	id, err := f.n.assistantSend(ctx, "", cwd, "claude", "turn 1", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "turn 1"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func TestAssistantSendLogsWhyItStartsTheProcess(t *testing.T) {
 
 	cats := []string{"finance"}
 	f.n.setSessionCategories(id, &cats, false)
-	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "turn 2", nil, "", "", cliExec()); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "turn 2"}, cliExec()); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
@@ -41,7 +41,7 @@ func TestAssistantSendLogsWhyItStartsTheProcess(t *testing.T) {
 	}
 
 	f.n.stopAssistantProcessAndForgetTasks(id)
-	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "turn 3", nil, "", "", cliExec()); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "turn 3"}, cliExec()); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
@@ -50,7 +50,7 @@ func TestAssistantSendLogsWhyItStartsTheProcess(t *testing.T) {
 	}
 
 	before := strings.Count(f.log.String(), "starts its process")
-	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "turn 4", nil, "", "", cliExec()); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "turn 4"}, cliExec()); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)

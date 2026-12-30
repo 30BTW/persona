@@ -32,6 +32,8 @@ var (
 	ErrVerify = errors.New("handover: sessions before and after do not match")
 	// ErrRolledBack: a stage failed and the handover was rolled back; the report says how far the rollback got.
 	ErrRolledBack = errors.New("handover: rolled back")
+	// ErrTakenOver, from a Spawner: another node has the sessions already, so this handover is over and undoes nothing.
+	ErrTakenOver = errors.New("handover: another node took the sessions over")
 )
 
 // Spawner starts the next node and, when a handover fails, restores the old one. On Unix Spawn execs the new binary
@@ -206,6 +208,9 @@ func (c *Coordinator) Run(ctx context.Context, update sessionhost.UpdateID) (ses
 	sctx, cancel := context.WithTimeout(ctx, c.limits[sessionhost.StageSpawn])
 	err = c.spawner.Spawn(sctx, snap)
 	cancel()
+	if errors.Is(err, ErrTakenOver) {
+		return refused(report, sessionhost.StageSpawn, err), nil, err
+	}
 	if err != nil {
 		return c.rollback(ctx, report, snap, sessionhost.StageSpawn, fmt.Errorf("spawn: %w", err))
 	}

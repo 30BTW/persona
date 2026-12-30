@@ -72,7 +72,7 @@ func TestAssistantCodexQueuePreservesConversationControls(t *testing.T) {
 func TestAssistantCodexQueueProjectionAfterEnqueue(t *testing.T) {
 	n, _, c, _, q := newAssistantCodexQueueProcIn(t, "turn-1")
 	ctx := sessionassistant.WithInterject(context.Background(), false)
-	if err := n.deliverCodex(ctx, c, "<persona-context>\nsnapshot words\n</persona-context>", "please do the thing", nil); err != nil {
+	if err := askCodex(ctx, n, c, "<persona-context>\nsnapshot words\n</persona-context>", "please do the thing", nil); err != nil {
 		t.Fatal(err)
 	}
 	if reqs := q.Steers; len(reqs) != 0 {
@@ -513,7 +513,7 @@ func TestAssistantCodexQueueAppendAfterFailedRenewal(t *testing.T) {
 
 	q.ListFail = ""
 	release := holdQueueList(t, f)
-	if err := n.deliverCodex(sessionassistant.WithInterject(t.Context(), false), c, "", "B", nil); err != nil {
+	if err := askCodex(sessionassistant.WithInterject(t.Context(), false), n, c, "", "B", nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "post-add list", func() bool { return len(f.sent("thread/queue/list")) == 3 })

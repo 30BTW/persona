@@ -1484,7 +1484,7 @@ In an Antigravity conversation, sending `/compact` reached the model as `/compac
 web composer was not at fault: the hub's `sent_messages` held `/compact` once for every send. The node put the
 `<persona-context>` block in front of the text, and `agy` runs a command only when it is the whole prompt; with a block
 before it, it records the line as plain text. Reproduced with `agy acp` alone: the block plus `/compact` is recorded as
-`/compact/compact`, the bare `/compact` writes a compaction checkpoint. `assistantSendRuntime` now sends a one-line
+`/compact/compact`, the bare `/compact` writes a compaction checkpoint. `sendRuntimeInput` now sends a one-line
 slash-only message on its own, leaves the snapshot unsent for the next message, and after `/compact` forgets the
 snapshot the conversation has seen (`TestAssistantOnARuntimeSendsASlashCommandOnItsOwn`). The chat bubble showed the
 doubled text because the chat is drawn from the agent's own transcript: when a user bubble looks wrong, compare it with
@@ -2288,3 +2288,20 @@ Earlier fixes each admitted one kind of asker: a task's Agent, the background su
   tray that starts to take cards from other sessions needs the mutes and the hide rules it could do without before.
   Read the exclusions in the code that feeds the count, not only in its core or its doc: `visiblePendingCards` drops a
   hand-hidden Agent's cards before `fleetcount` sees them.
+
+## Asking whether a turn is still yours and ending it is one step (#33387)
+
+A recovery attempt that hung through a take-over asked whether the chain was still its own, let go of the lock, and then
+ended the chain. The next connection could start an attempt of the same chain in between, and lost it.
+
+- Look and act under one lock (`Attempt.End`). Comparing the chain's pointer again does not help: the next attempt is on the
+  same chain. Compare the attempt.
+- What a turn waits for holds it until its outcome is known. A Stop that only asked whether an attempt "is being sent" left
+  the turn held once a take-over had cleared that flag.
+- Each connection has a node, and a lock, of its own. Two connections only exclude each other under a lock they share, here
+  the one of `Recoveries`. The chain and the turn it holds change together under it; `busy` cleared after it was let go took
+  the turn of the attempt that had come in between.
+- Something to be done later is registered when its cause happens, before the turn counts as over, not when it is about to be
+  done. A newer message that came in between has already cancelled whatever it found, and does not look again.
+- To hold such a gap open in a test, keep a lock the second step needs, or act from the line it logs. No seam in the product
+  is needed.

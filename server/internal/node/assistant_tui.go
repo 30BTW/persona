@@ -257,7 +257,7 @@ func (n *Node) recoverTUIInputs(ctx context.Context, id string) {
 		n.failClosedUnattestedSessionCategories(id)
 	}
 	execution.OriginDecisionRequired = true
-	if _, err := n.assistantSend(ctx, id, "", launcher, "", nil, "", "", execution); err != nil {
+	if _, err := n.admitAssistant(ctx, assistantMessage{id: id, launcher: launcher}, execution); err != nil {
 		n.logf("assistant %s: could not restart Claude Code for pending input: %v", short(id), err)
 		return
 	}

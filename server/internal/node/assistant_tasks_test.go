@@ -742,8 +742,7 @@ func TestCodexRecoveryRechecksInventoryAtDetach(t *testing.T) {
 			defer cancel()
 			result := make(chan error, 1)
 			go func() {
-				_, err := n.assistantSend(withAssistantRecovery(ctx, recovery, true), p.ID(), p.StartedWith().Cwd, "codex", "retry", nil, "", "",
-					modelExecution{SupervisionInstructions: "recovery policy"})
+				_, err := n.admitAssistant(withAssistantRecovery(ctx, recovery, true), assistantMessage{id: p.ID(), cwd: p.StartedWith().Cwd, launcher: "codex", text: "retry"}, modelExecution{SupervisionInstructions: "recovery policy"})
 				result <- err
 			}()
 			list := nextCodexTaskRequest(t, requests, "thread/backgroundTerminals/list")
@@ -844,7 +843,7 @@ func TestCodexOrdinarySendPreservesConcurrentTaskInventory(t *testing.T) {
 	defer release()
 	sent := make(chan error, 1)
 	go func() {
-		_, err := n.assistantSend(selected, p.ID(), cwd, "codex", text, nil, "", "", modelExecution{OriginKnown: true})
+		_, err := n.admitAssistant(selected, assistantMessage{id: p.ID(), cwd: cwd, launcher: "codex", text: text}, modelExecution{OriginKnown: true})
 		sent <- err
 	}()
 	select {

@@ -65,7 +65,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 		defer finish()
 	}
 	defer n.assistantExec().Life().Take(id)() // not while a send or a restore has this conversation's process (model_restore.go)
-	// As in assistantSend, a start after pruning the only, refused turn counts as starting only while it can still come up.
+	// As in admitAssistant, a start after pruning the only, refused turn counts as starting only while it can still come up.
 	drop := func() {}
 	defer func() {
 		if compactErr != nil {
@@ -198,7 +198,7 @@ func (n *Node) assistantCompact(ctx context.Context, id string, onlyRunning bool
 			execution.Origin, execution.OriginKnown = current.Origin, true
 		}
 		if !isGuest && !execution.Visitor && !execution.OriginKnown {
-			// Cold compaction spawns directly rather than passing through assistantSend. Apply the same fail-closed
+			// Cold compaction spawns directly rather than passing through admitAssistant. Apply the same fail-closed
 			// boundary: a successful empty model answer and an older hub are not ordinary-origin attestations.
 			return errAssistantOriginUnknown
 		}

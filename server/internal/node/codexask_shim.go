@@ -13,11 +13,14 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexask"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexstart"
 	"github.com/nwverse/persona/server/internal/node/agentexec/cursor"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/sessionexec"
+	sessionassistant "github.com/nwverse/persona/server/internal/node/sessionexec/assistant"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -712,7 +715,14 @@ func (n *Node) codexAnswerAtDelivery(ctx context.Context, session, id string, cr
 			if waiting || c.Process().CompactionInProgress() || n.steerBlocked(session) && c.Turn() != "" {
 				return codexask.AnswerWaiting("The conversation is busy.", "native_unavailable")
 			}
-			return n.deliverCodex(ctx, c, "", msg, nil)
+			target, _, err := n.resolveAssistant(ctx, session, n.assistantInput(time.Time{}))
+			if err != nil {
+				return err
+			}
+			target.WentOnWith(session, c.Process())
+			target.AnswersCodex(assistantCodexSend{n}, sessionexec.SendTrace(ctx), sessionassistant.QueuesExplicitly(ctx))
+			_, err = target.Send(ctx, target.Binding(), agentexec.SendRequest{Delivery: agentexec.Delivery{Text: msg}})
+			return err
 		})
 	}
 	var err error

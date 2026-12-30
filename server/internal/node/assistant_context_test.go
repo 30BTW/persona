@@ -135,10 +135,10 @@ func TestAssistantContextSendsCwd(t *testing.T) {
 		n.assistantContextForCwd(sessionassistant.WithSource(ctx, &sources[i]), "", spaceDir, "hello codex", "")
 	}
 
-	// Real assistantSend supplies cwd on assistant.context during a send even when session state has none.
+	// Real admitAssistant supplies cwd on assistant.context during a send even when session state has none.
 	viewErrorsClaude(t, n, &stdinBuf{}, func(s *procNow) { s.Cwd = spaceDir })
 	n.state.put(testThread, sessionState{Launcher: "claude", StartedAt: time.Now().UTC()})
-	if _, err := n.assistantSend(sessionassistant.WithInterject(ctx, true), testThread, spaceDir, "claude", "hello space", nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(sessionassistant.WithInterject(ctx, true), assistantMessage{id: testThread, cwd: spaceDir, launcher: "claude", text: "hello space"}); err != nil {
 		t.Fatal(err)
 	}
 	mu.Lock()
@@ -193,7 +193,7 @@ func TestSupervisionDecisionDelivery(t *testing.T) {
 	send := func(card string, decisions ...prompts.TodoDecision) string {
 		t.Helper()
 		text := supervisionQuestion("task-1", card, decisions...)
-		if _, err := n.assistantSend(ctx, testThread, p.StartedWith().Cwd, "claude", text, nil, "", ""); err != nil {
+		if _, err := n.admitAssistant(ctx, assistantMessage{id: testThread, cwd: p.StartedWith().Cwd, launcher: "claude", text: text}); err != nil {
 			t.Fatal(err)
 		}
 		lines := in.userLines()

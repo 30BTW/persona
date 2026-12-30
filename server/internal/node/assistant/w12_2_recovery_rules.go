@@ -109,7 +109,6 @@ func W122ExecutionForModel(e modelswitch.Execution, list proto.LauncherModels, i
 // can run without routing back through the root forwards.
 type w122RouteFailureDeps interface {
 	w122RouteNoteDeps
-	w122ClearMarkerDeps
 	W122Logf(format string, args ...any)
 }
 
@@ -120,23 +119,21 @@ type staleModels interface {
 
 // W122HandleRouteFailure clears a stale persisted/recovery-selected model on
 // a model-not-found/route failure. The node supplies the process and state
-// snapshot; this holds the predicates and branch order.
-func W122HandleRouteFailure(d w122RouteFailureDeps, rows staleModels, id, launcher, model string, persisted, fromRecovery bool, st W122ModelSession) {
+// snapshot; this holds the predicates and branch order. unmark: the mark names the failed model too, and is to go.
+func W122HandleRouteFailure(d w122RouteFailureDeps, rows staleModels, id, launcher, model string, persisted, fromRecovery bool, st W122ModelSession) (unmark bool) {
 	if model == "" {
-		return
+		return false
 	}
 	staleRecovery := st.Found() && (st.ModelFromRecovery() ||
 		(st.Recovery() != nil && st.Recovery().To == model && !assistantrecovery.IsOriginal(st.Recovery(), model)))
 	if !persisted && !fromRecovery && !staleRecovery {
-		return
+		return false
 	}
 	W122NoteRouteUnavailable(d, id, launcher, model)
 	if rows.ClearStaleModel(id, launcher, model) {
 		d.W122Logf("assistant %s: cleared stale persisted model %q on %s after model-route failure", id, model, launcher)
 	}
-	if st.Found() && st.Recovery() != nil && st.Recovery().To == model && !assistantrecovery.IsOriginal(st.Recovery(), model) && !st.Recovery().ChainExhausted {
-		W122ClearMarker(d, id)
-	}
+	return st.Found() && st.Recovery() != nil && st.Recovery().To == model && !assistantrecovery.IsOriginal(st.Recovery(), model) && !st.Recovery().ChainExhausted
 }
 
 // w122RouteNoteDeps is what W122NoteRouteUnavailable needs.

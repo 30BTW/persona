@@ -118,7 +118,7 @@ func TestAssistantStyleInstructionsStartupResumeAndClear(t *testing.T) {
 	if f.proc(id) != first || nowOf(f.proc(id)).Model.StyleInstructions != testToneCard {
 		t.Fatal("an absent style_instructions dropped or restarted the card")
 	}
-	if _, err := f.n.assistantSend(context.Background(), id, cwd, "", "Local resend", nil, "", ""); err != nil {
+	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: cwd, text: "Local resend"}); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
@@ -159,8 +159,7 @@ func TestAssistantStyleInstructionsStartupResumeAndClear(t *testing.T) {
 // A guest (someone else's chat, a meeting's room) never gets the card, whatever the send says.
 func TestStyleInstructionsNeverReachAGuest(t *testing.T) {
 	f := cliTestBash(t)
-	id, err := f.n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), "", t.TempDir(), "claude", "someone asks", nil, "", "",
-		cliExec().withStyle(ptr(testToneCard)))
+	id, err := f.n.admitAssistant(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "someone asks"}, cliExec().withStyle(ptr(testToneCard)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +184,7 @@ func TestStyleOnlyChangeWhileBusyDeliversAndRecycles(t *testing.T) {
 	ctx := i18n.With(context.Background(), i18n.En)
 	cwd := prepareCategoriesDir(t, f.n, ".persona/assistant", []string{})
 	cardV1, cardV2 := testToneCard, strings.Replace(testToneCard, "Short", "Warm", 1)
-	id, err := f.n.assistantSend(ctx, "", cwd, "claude", "initial", nil, "", "", cliExec().withStyle(&cardV1))
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "initial"}, cliExec().withStyle(&cardV1))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +192,7 @@ func TestStyleOnlyChangeWhileBusyDeliversAndRecycles(t *testing.T) {
 	p1 := f.proc(id)
 	// An ordinary chat (no role) at work in the background: a role change here would be refused.
 	feedAssistant(f.n, p1, tasksLine("watch deployment"))
-	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "new card while busy", nil, "", "", cliExec().withStyle(&cardV2)); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "new card while busy"}, cliExec().withStyle(&cardV2)); err != nil {
 		t.Fatalf("a card change was refused while the conversation worked: %v", err)
 	}
 	f.idle(t, id)
@@ -209,7 +208,7 @@ func TestStyleOnlyChangeWhileBusyDeliversAndRecycles(t *testing.T) {
 	}
 	f.n.settleSoon(p1)
 	cliWait(t, "the retiring process recycled once it settled", func() bool { return f.proc(id) == nil })
-	if _, err := f.n.assistantSend(ctx, id, cwd, "claude", "after recycle", nil, "", "", cliExec().withStyle(&cardV2)); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "after recycle"}, cliExec().withStyle(&cardV2)); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
@@ -231,7 +230,7 @@ func TestStyleInstructionsSurviveCompaction(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := cliPromptTest(t)
-			id, err := f.n.assistantSend(t.Context(), "", t.TempDir(), "claude", "Facts", nil, "", "", modelExecution{StyleInstructions: testToneCard})
+			id, err := f.n.admitAssistant(t.Context(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "Facts"}, modelExecution{StyleInstructions: testToneCard})
 			if err != nil {
 				t.Fatal(err)
 			}

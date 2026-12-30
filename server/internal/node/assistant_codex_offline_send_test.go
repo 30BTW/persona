@@ -39,7 +39,7 @@ func TestCodexAssistantStartTiming(t *testing.T) {
 		t.Setenv("CODEX_HOME", n.legacyCodexHome())
 		cwd := prepareCategoriesDir(t, n, ".persona/assistant", []string{})
 		return n.logger, trace, func(ctx context.Context) error {
-			_, err := n.assistantSend(sessionexec.WithSendTrace(ctx, "timing-test"), "", cwd, "codex", "First test input.", nil, "", "")
+			_, err := n.admitAssistant(sessionexec.WithSendTrace(ctx, "timing-test"), assistantMessage{cwd: cwd, launcher: "codex", text: "First test input."})
 			return err
 		}
 	})
@@ -374,7 +374,7 @@ func TestOfflineCodexAssistantRejectsUnmappedOpaqueID(t *testing.T) {
 	id := codexSourceID(filepath.Join(t.TempDir(), ".codex"), testThread, n.codexHome())
 	cwd := identity.HealthDir(n.home)
 	n.state.put(id, sessionState{Launcher: "codex", Cwd: cwd, OriginKnown: true})
-	if _, err := n.assistantSend(t.Context(), id, "", "", "Do not send", nil, "", ""); !errors.Is(err, errCodexAssistantThreadUnresolved) {
+	if _, err := n.admitAssistant(t.Context(), assistantMessage{id: id, text: "Do not send"}); !errors.Is(err, errCodexAssistantThreadUnresolved) {
 		t.Fatalf("unmapped public ID returned %v", err)
 	}
 	for _, method := range []string{"thread-resume", "thread-start", "turn-start"} {
@@ -413,7 +413,7 @@ func TestScheduledCodexFirstTurnAfterCatalogChange(t *testing.T) {
 	hub.setCatalog("initial", nil)
 	cwd := prepareCategoriesDir(t, n, ".persona/assistant", []string{})
 	task := modelExecution{Strict: true, Origin: "task", OriginKnown: true}
-	id, err := n.assistantSend(t.Context(), "", cwd, "codex", "", nil, "", "", task)
+	id, err := n.admitAssistant(t.Context(), assistantMessage{cwd: cwd, launcher: "codex"}, task)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -423,7 +423,7 @@ func TestScheduledCodexFirstTurnAfterCatalogChange(t *testing.T) {
 	// For an existing task the manager explicitly attests an ordinary origin.
 	task.Origin = ""
 	hub.setCatalog("changed", nil)
-	got, err := n.assistantSend(t.Context(), id, cwd, "codex", "First scheduled input.", nil, "", "", task)
+	got, err := n.admitAssistant(t.Context(), assistantMessage{id: id, cwd: cwd, launcher: "codex", text: "First scheduled input."}, task)
 	if err != nil || got != id {
 		t.Fatalf("first send returned %q, want %q: %v", got, id, err)
 	}
@@ -459,7 +459,7 @@ func TestEmptyCodexStartPersistence(t *testing.T) {
 			if tc.refuse {
 				codexapptest.RejectMethod(t, trace, "thread-read")
 			}
-			id, err := n.assistantSend(t.Context(), "", cwd, "codex", "", nil, "", "", ex)
+			id, err := n.admitAssistant(t.Context(), assistantMessage{cwd: cwd, launcher: "codex"}, ex)
 			if (err != nil) != tc.refuse || (id == "") != tc.refuse || fileExists(filepath.Join(trace, "turn-start")) {
 				t.Fatalf("empty start: id=%q err=%v", id, err)
 			}

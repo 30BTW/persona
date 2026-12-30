@@ -275,7 +275,7 @@ var nodeIDMints = map[string]string{
 		"agent_switch sends switch_now, which the node refuses for the other engine). The session it makes names the one it came from " +
 		"(EngineHistory, which requestrole.CameFrom reads), the pick is asked of first (session.modes: forks), and a switch listed as waiting, under " +
 		"way or looked for late (watchLateCodex) on that computer, before a visitor's start or at its answer, is a start under way (Carries)",
-	"Node.assistantSend": "a new assistant conversation's session when the manager gave no id: assistant.send of a new conversation " +
+	"Node.admitAssistant": "a new assistant conversation's session when the manager gave no id: assistant.send of a new conversation " +
 		"(KeepStart), which assistant.channel_start and assistant.segment.prepare run (a segment: Starting)",
 	"Node.openAssistantCodex": "an assistant conversation's Codex thread: assistant.send of a new conversation (KeepStart), a segment's (Starting)",
 	"Node.spawnAssistantWith": "an assistant conversation's process when none is given: assistant.send (KeepStart), a warm spare (assistant.warm), listed only once an assistant.send takes it, which answers under its id (KeepStart)",

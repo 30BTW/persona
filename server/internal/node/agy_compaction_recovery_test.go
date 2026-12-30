@@ -125,12 +125,12 @@ func TestAgySupervisedCompactionBeforeRowRefresh(t *testing.T) {
 		return nil, nil
 	}
 	host.mu.Unlock()
-	prepared, err := n.assistantSend(t.Context(), "", cwd, agyAgent, "", nil, "", "", modelExecution{Strict: true})
+	prepared, err := n.admitAssistant(t.Context(), assistantMessage{cwd: cwd, launcher: agyAgent}, modelExecution{Strict: true})
 	if err != nil || prepared != id {
 		t.Fatalf("prepare supervised conversation = %q, %v", prepared, err)
 	}
 	refreshAgyRecoveryRow(t, n, host, row)
-	if _, err := n.assistantSend(t.Context(), id, cwd, agyAgent, "First question", nil, "", "", modelExecution{Strict: true}); err != nil {
+	if _, err := n.admitAssistant(t.Context(), assistantMessage{id: id, cwd: cwd, launcher: agyAgent, text: "First question"}, modelExecution{Strict: true}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -138,7 +138,7 @@ func TestAgySupervisedCompactionBeforeRowRefresh(t *testing.T) {
 	agyTestFile(t, n.agyDataRoot(), agyTestID,
 		`{"step_index":0,"type":"USER_INPUT","source":"USER_EXPLICIT","content":"First question"}`+"\n"+
 			`{"step_index":1,"type":"CHECKPOINT","source":"SYSTEM","created_at":"2026-11-21T10:00:02Z"}`+"\n")
-	if _, err := n.assistantSend(t.Context(), id, cwd, agyAgent, "Follow up", nil, "", "", modelExecution{Strict: true}); err != nil {
+	if _, err := n.admitAssistant(t.Context(), assistantMessage{id: id, cwd: cwd, launcher: agyAgent, text: "Follow up"}, modelExecution{Strict: true}); err != nil {
 		t.Fatal(err)
 	}
 	assertAgyRecoveryInput(t, host)

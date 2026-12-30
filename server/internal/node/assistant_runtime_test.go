@@ -949,8 +949,8 @@ func TestAssistantOnAgyBlocksWorkflowPromotionForInboxAndGuest(t *testing.T) {
 				return map[string]bool{"ok": true}, nil
 			}
 			host.mu.Unlock()
-			if _, err := n.assistantSendRuntime(context.Background(), conn, id, cwd, agyAgent, tc.input, nil, proto.ModeDefault, false, false, false, tc.origin, tc.originKnown, nil, 0); err != nil {
-				t.Fatalf("assistantSendRuntime: %v", err)
+			if _, err := n.sendRuntimeInput(context.Background(), bound(n, id), conn, id, cwd, agyAgent, tc.input, nil, proto.ModeDefault, false, false, false, tc.origin, tc.originKnown, nil, 0); err != nil {
+				t.Fatalf("sendRuntimeInput: %v", err)
 			}
 			all := host.got("session.send")
 			if len(all) != 1 {

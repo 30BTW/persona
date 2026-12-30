@@ -149,7 +149,7 @@ func TestAssistantRestrictionsAfterRestart(t *testing.T) {
 				t.Helper()
 				h := newNode(t)
 				// Keep the assistant transcript across restarts. A live terminal pane
-				// would route session.send to the terminal instead of assistantSend.
+				// would route session.send to the terminal instead of admitAssistant.
 				if field == "task_execution" {
 					writeRestartTranscript(t, h, sessionexec.AssistantProjectName(h.home), id, cwd)
 				}

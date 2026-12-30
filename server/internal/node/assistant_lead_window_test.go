@@ -89,7 +89,7 @@ func TestAssistantLeadCompactWindowRPC(t *testing.T) {
 		t.Fatal("session.send with the same window restarted the leader conversation")
 	}
 	f.idle(t, id)
-	if _, err := f.n.assistantSend(context.Background(), id, "", "", "again", nil, "", ""); err != nil {
+	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, text: "again"}); err != nil {
 		t.Fatal(err)
 	}
 	if f.proc(id) != first {
@@ -106,7 +106,7 @@ func TestAssistantLeadCompactWindowRPC(t *testing.T) {
 }
 
 // A guest conversation (a Lark guest, a meeting's room) never takes the window, even when one comes with its start:
-// the node applies whatever window the manager sends with a conversation, so assistantSend keeps it from a guest. Here
+// the node applies whatever window the manager sends with a conversation, so admitAssistant keeps it from a guest. Here
 // a guest started on a managed 1M launcher with a 400000 window runs on the launcher's window and records none.
 func TestAssistantGuestTakesNoCompactWindow(t *testing.T) {
 	f := cliTestBash(t) // runs without zsh too
@@ -114,7 +114,7 @@ func TestAssistantGuestTakesNoCompactWindow(t *testing.T) {
 	f.n.setManaged([]proto.ManagedLauncher{{Name: "gw", Model: "big", Models: []proto.ProviderModel{{ID: "big", ContextWindow: 1_000_000}}}})
 	execution := cliExec()
 	execution.UseEffort, execution.MainCompactWindow = true, 400_000
-	id, err := f.n.assistantSend(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), "", t.TempDir(), "gw", "someone asks", nil, "", "", execution)
+	id, err := f.n.admitAssistant(nodekit.WithGuestSpec(context.Background(), []string{"lark_agent_reply"}, "", nil), assistantMessage{cwd: t.TempDir(), launcher: "gw", text: "someone asks"}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}

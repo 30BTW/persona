@@ -130,7 +130,7 @@ func TestNodeAssistantInboxRuntimeReturnsLauncherIncompatible(t *testing.T) {
 		called = true
 		return map[string]any{"ok": true}, nil
 	}
-	_, err := n.assistantSend(context.Background(), "", filepath.Join(n.home, ".persona", "assistant"), "dsh", "Inbox fixture", nil, proto.ModeDefault, "", modelExecution{Origin: originInbox, OriginKnown: true})
+	_, err := n.admitAssistant(context.Background(), assistantMessage{cwd: filepath.Join(n.home, ".persona", "assistant"), launcher: "dsh", text: "Inbox fixture", mode: proto.ModeDefault}, modelExecution{Origin: originInbox, OriginKnown: true})
 	var re *rpc.Error
 	if !errors.As(err, &re) || re.Code != proto.CodeLauncherIncompatible {
 		t.Fatalf("runtime inbox refusal = %v, want CodeLauncherIncompatible", err)

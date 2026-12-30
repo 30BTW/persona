@@ -191,7 +191,7 @@ func TestMainWriteBoundaryAntigravityRuntime(t *testing.T) {
 			return k != "" && k == activeKey()
 		}
 		send := func(ctx context.Context, id, text string) error {
-			_, err := n.assistantSendRuntime(context.WithValue(ctx, runtimeMainConversationKey{}, true), conn, id, cwd, agyAgent, text, nil, proto.ModeBypass, true, false, false, "", true, nil, 0)
+			_, err := n.sendRuntimeInput(context.WithValue(ctx, runtimeMainConversationKey{}, true), bound(n, id), conn, id, cwd, agyAgent, text, nil, proto.ModeBypass, true, false, false, "", true, nil, 0)
 			return err
 		}
 		notifyWorker := func(pid int, sandboxed bool, key string) {

@@ -43,7 +43,7 @@ func TestModelRetryRefusesUserStop(t *testing.T) {
 			n := assistantNode(t)
 			n.modes = map[string]sessionModes{}
 			n.state.put("11111111-2222-3333-4444-555555555555", sessionState{StopCause: cause})
-			_, err := n.assistantSend(runtimeextras.WithClientMsgID(t.Context(), "model-retry:11111111-2222-3333-4444-555555555555:1:1"), "11111111-2222-3333-4444-555555555555", "", "claude", "Continue", nil, "", "", modelExecution{})
+			_, err := n.admitAssistant(runtimeextras.WithClientMsgID(t.Context(), "model-retry:11111111-2222-3333-4444-555555555555:1:1"), assistantMessage{id: "11111111-2222-3333-4444-555555555555", launcher: "claude", text: "Continue"}, modelExecution{})
 			if code, data := refusalOf(t, err); code != agentStopped || data["delivered"] != "none" {
 				t.Fatalf("automatic continuation bypassed %s: code=%q data=%v err=%v", cause, code, data, err)
 			}

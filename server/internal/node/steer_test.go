@@ -306,7 +306,7 @@ func TestSteerAssistantCodex(t *testing.T) {
 			if choice, ok := tc.choice.(bool); ok {
 				ctx = sessionassistant.WithInterject(ctx, choice)
 			}
-			err := n.deliverCodex(ctx, c, "", "next", nil)
+			err := askCodex(ctx, n, c, "", "next", nil)
 			if (err != nil) != tc.rejected || (tc.rejected && !maybeDelivered(err)) {
 				t.Fatalf("delivery error = %v", err)
 			}

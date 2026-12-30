@@ -14,10 +14,10 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// WriteInput writes in as a user message with a new id (a held one: its own) and remembers it until Claude says what became of it. It is
+// writeInput writes in as a user message with a new id (a held one: its own) and remembers it until Claude says what became of it. It is
 // remembered before it is written: Claude Code says it queued it within a millisecond (measured on 2.1.322), and the
 // reader drops a lifecycle line of an id it does not know. A message whose write failed is forgotten again.
-func (p *Process) WriteInput(in agentexec.ProcessInput) error {
+func (p *Process) writeInput(in agentexec.ProcessInput) error {
 	in.Queued, in.At = false, time.Now()
 	in.ID, in.Turn = in.Turn.MessageID(agentutil.NewUUID())
 	in.DeliveryID = cmp.Or(in.DeliveryID, wireids.ClientMsgID(in.ID))
@@ -166,9 +166,9 @@ func (p *Process) CancelQueued(ctx context.Context, id string) (bool, error) {
 	return cancelled, err
 }
 
-// WriteQueuedAgain writes a cancelled message again, at the end of the queue. The turn may have ended meanwhile: it
+// writeQueuedAgain writes a cancelled message again, at the end of the queue. The turn may have ended meanwhile: it
 // then starts the next one, as any message to an idle conversation does.
-func (p *Process) WriteQueuedAgain(w agentexec.ProcessInput) error {
+func (p *Process) writeQueuedAgain(w agentexec.ProcessInput) error {
 	p.mu.Lock()
 	wasBusy := p.busy
 	p.busy = true
@@ -177,7 +177,7 @@ func (p *Process) WriteQueuedAgain(w agentexec.ProcessInput) error {
 	}
 	p.lastActive = time.Now()
 	p.mu.Unlock()
-	if err := p.WriteInput(w); err != nil {
+	if err := p.writeInput(w); err != nil {
 		p.mu.Lock()
 		if !wasBusy {
 			p.busy = false

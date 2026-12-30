@@ -28,6 +28,7 @@ type Recovery struct {
 	proc     *Process      // the process it follows, through replacements
 	running  bool          // an attempt is being sent
 	done     chan struct{} // closes once that attempt said what became of it; nil for none
+	awaits   chan struct{} // done of the attempt whose outcome is still the chain's, also after a take-over; nil for none
 	finished bool          // answered while a hand-over still had the process: the next connection leaves it out
 	pending  *Failure      // a failure that came while the attempt was being sent, or between two connections
 
@@ -47,10 +48,34 @@ func NewFailure(text string, kinds []string) Failure { return Failure{text: text
 func (f Failure) Said() (text string, kinds []string) { return f.text, f.kinds }
 
 // Recoveries has the chains of the conversations, by id. A resident node's connections share one, so a failure between
-// two of them is found by the next. Its lock comes after the Node's and the keeper's and before an Owner's.
+// two of them is found by the next. Its lock comes after the Node's and the keeper's and before an Owner's and a Process's.
+// Each connection has a Node's lock of its own, so what a chain begins or ends and the turn it holds change under this one.
 type Recoveries struct {
-	mu   sync.Mutex
-	byID map[string]*Recovery
+	mu    sync.Mutex
+	byID  map[string]*Recovery
+	again map[string]*Again
+}
+
+// Again is a refused turn that has no chain: the node sends it once more by itself when the process that refused it is
+// gone. What ends a chain ends it too (Drop): a Stop, a close or a newer message that came first.
+type Again struct{ id string }
+
+// SendsAgain is said as the turn is refused, before anything is done about it: what comes from then on came first.
+func (rs *Recoveries) SendsAgain(id string) *Again {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if rs.again == nil {
+		rs.again = map[string]*Again{}
+	}
+	rs.again[id] = &Again{id: id}
+	return rs.again[id]
+}
+
+// Due: nothing came before a. The caller holds the conversation's send lock.
+func (rs *Recoveries) Due(a *Again) bool {
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	return rs.again[a.id] == a
 }
 
 func NewRecoveries() *Recoveries { return &Recoveries{byID: map[string]*Recovery{}} }
@@ -118,13 +143,14 @@ func (rs *Recoveries) Follows(r *Recovery, p *Process) {
 }
 
 // Drop ends conversation id's chain: a newer message, or a Stop, takes over. It returns the chain, and whether it held
-// the turn; a delivered attempt does not, its process answers for itself.
+// the turn, as it does until its attempt said what became of it; a delivered one does not, its process answers for itself.
 func (rs *Recoveries) Drop(id string) (r *Recovery, held bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	r = rs.byID[id]
 	delete(rs.byID, id)
-	return r, r != nil && (r.running || r.pending != nil)
+	delete(rs.again, id)
+	return r, r != nil && (r.running || r.awaits != nil || r.pending != nil)
 }
 
 // DropOf ends conversation id's chain if it follows p; a successor's stays.
@@ -177,19 +203,27 @@ func (e ChainEnd) Words() string { return e.words }
 // NoRoute: the model the chain had moved to is not served.
 func (e ChainEnd) NoRoute() bool { return e.noRoute }
 
-// End ends chain r of conversation id for good: its attempts are spent, or could not be sent. It says no when the
-// conversation has another one by now, or none.
-func (rs *Recoveries) End(id string, r *Recovery) (ChainEnd, bool) {
+// End ends chain r of conversation id for good, whatever attempt it has: its process is gone, or the failure a take-over
+// brought does not go on. It says no when the conversation has another one by now, or none. An attempt has its own End.
+// p's turn, which the chain held, ends with it; nil when the conversation has no process now.
+func (rs *Recoveries) End(id string, r *Recovery, p *Process) (ChainEnd, bool) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	if r == nil || rs.byID[id] != r {
 		return ChainEnd{}, false
 	}
+	return rs.endLocked(id, r, p), true
+}
+
+func (rs *Recoveries) endLocked(id string, r *Recovery, p *Process) ChainEnd {
 	delete(rs.byID, id)
 	r.running = false
+	if p != nil {
+		p.EndRecovery(r) // not once the lock is let go: another failure of p may hold its turn by then
+	}
 	return ChainEnd{words: r.result, resets: r.resets, tried: r.tried,
 		exhausted: !r.toolsOnly || r.switched || len(r.retried) > 0,
-		noRoute:   r.switched && assistantrecovery.ModelRouteUnavailable(r.result)}, true
+		noRoute:   r.switched && assistantrecovery.ModelRouteUnavailable(r.result)}
 }
 
 // TakeOver has conversation id's chain go on with p on the next connection: nil when it is over. The failure that comes
@@ -206,7 +240,10 @@ func (rs *Recoveries) TakeOver(id string, p *Process) (*Recovery, *Failure) {
 		delete(rs.byID, id)
 		return nil, nil
 	}
-	r.running, r.done, r.proc = false, nil, p
+	r.running, r.done, r.proc = false, nil, p // nobody waits for an attempt that hangs
+	if r.pending != nil {
+		r.awaits = nil // the chain goes on from that failure, not from what the attempt says at last
+	}
 	return r, r.pending
 }
 
@@ -219,7 +256,8 @@ func (rs *Recoveries) Resumes(id string, r *Recovery) {
 	}
 }
 
-// Attempt is one more try of a failed turn: which model, and in what. Whoever sends it says so (Sent, Ended).
+// Attempt is one more try of a failed turn: which model, and in what. Whoever sends it says that it went out (Sent) or
+// that the chain ends with it (End), and that they are done with it (Ended).
 type Attempt struct {
 	of        *Recovery
 	in        *Recoveries
@@ -301,15 +339,18 @@ func (rs *Recoveries) chainLocked(id string, t failedTurn, expected *Recovery) (
 }
 
 // Park keeps a failure of p that came between two connections, for the next one to go on from. carried: that one will
-// find p, so a chain may begin here. The keeper's lock is held, so a take-over sees all of it or nothing. It says no
-// when the failure is not to go on.
+// find p, as this one still may. The keeper's lock is held, so a take-over sees all of it or nothing. It holds p's turn, or
+// says no when the failure is not to go on.
 func (rs *Recoveries) Park(o *Owner, p *Process, expected *Recovery, f Failure, carried bool) bool {
 	id, _ := ExitSnapshot(p)
 	t := turnOf(p)
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	if !carried && o.Session(id) != p {
+		return false // it is gone: no connection would find a process to go on with
+	}
 	r, ok := rs.chainLocked(id, t, expected)
-	if ok && r == nil && (carried || o.Session(id) == p) {
+	if ok && r == nil {
 		r = o.begin(id, p.start.Launcher, t)
 	}
 	if !ok || r == nil || r.proc != nil && r.proc != p {
@@ -318,12 +359,13 @@ func (rs *Recoveries) Park(o *Owner, p *Process, expected *Recovery, f Failure, 
 	r.failedLocked(f.text)
 	r.pending, r.finished, r.proc = &f, false, p
 	rs.byID[id] = r
+	p.HoldTurn()
 	return true
 }
 
 // Next is the attempt that follows a failure of p judged as v. held with no attempt: one is being sent, and goes on from
-// this failure once it was. Neither: the failure is final, or not p's to report any more. strict turns never move to
-// another model.
+// this failure once it was. Either way p's turn is held. Neither: the failure is final, or not p's to report any more. strict
+// turns never move to another model.
 func (rs *Recoveries) Next(o *Owner, p *Process, expected *Recovery, f Failure, v assistantrecovery.Verdict) (a *Attempt, held bool) {
 	id, _ := ExitSnapshot(p)
 	t, launcher := turnOf(p), p.start.Launcher
@@ -340,6 +382,7 @@ func (rs *Recoveries) Next(o *Owner, p *Process, expected *Recovery, f Failure, 
 	if r.running {
 		r.pending = &f
 		r.failedLocked(f.text)
+		p.HoldTurn()
 		return nil, true
 	}
 	a = &Attempt{of: r, in: rs, id: id, launcher: launcher, execution: t.ran, model: t.current, reply: t.reply}
@@ -363,7 +406,8 @@ func (rs *Recoveries) Next(o *Owner, p *Process, expected *Recovery, f Failure, 
 		r.failedLocked(f.text)
 	}
 	a.done = make(chan struct{})
-	r.running, r.done = true, a.done
+	r.running, r.done, r.awaits = true, a.done, a.done
+	p.HoldTurn()
 	return a, true
 }
 
@@ -419,17 +463,36 @@ func (a *Attempt) Switch(o *Owner, list proto.LauncherModels, fit assistantrecov
 	return Switch{from: r.from, probeFrom: r.probeFrom, to: next, words: r.result, resets: r.resets, tried: slices.Clone(r.tried)}, true
 }
 
-// Sent: the attempt went out, or could not. It returns the failure that came meanwhile, nil for none; current is false
-// when the conversation has another chain by now, or none.
-func (a *Attempt) Sent() (f *Failure, current bool) {
+// currentLocked: the chain is still a's to go on with or to end. It is not when the conversation has another chain by now,
+// or none, or when the chain went on without a: from another attempt, or from a failure a take-over brought. A take-over
+// alone does not go on.
+func (a *Attempt) currentLocked() bool { return a.in.byID[a.id] == a.of && a.of.awaits == a.done }
+
+// Sent: the attempt went out. It returns the failure that came meanwhile, nil for none or when the chain is not a's. The
+// chain stays a's with that failure, until it goes on from it (Next) or a ends it (End).
+func (a *Attempt) Sent() *Failure {
 	a.in.mu.Lock()
 	defer a.in.mu.Unlock()
-	if a.in.byID[a.id] != a.of {
-		return nil, false
+	if !a.currentLocked() {
+		return nil
 	}
-	f = a.of.pending
+	f := a.of.pending
 	a.of.running, a.of.pending = false, nil
-	return f, true
+	if f == nil {
+		a.of.awaits = nil // delivered: its process answers for itself
+	}
+	return f
+}
+
+// End ends the chain for good with a, which could not be sent or failed for good, and p's turn, as Recoveries.End does. It
+// looks whether the chain is a's and ends it at once: an attempt that follows comes before, and keeps the chain, or finds none.
+func (a *Attempt) End(p *Process) (ChainEnd, bool) {
+	a.in.mu.Lock()
+	defer a.in.mu.Unlock()
+	if !a.currentLocked() {
+		return ChainEnd{}, false
+	}
+	return a.in.endLocked(a.id, a.of, p), true
 }
 
 // Ended: whoever sent the attempt is done with it. A later attempt's end is not this one's.
@@ -440,9 +503,4 @@ func (a *Attempt) Ended() {
 	}
 	a.in.mu.Unlock()
 	close(a.done)
-}
-
-// RecordSwitch has the apps show where the conversation went and why (#7824).
-func RecordSwitch(d w122SwitchDeps, id, launcher string, s Switch) {
-	W122RecordSwitch(d, id, launcher, s.from.Model, s.probeFrom, s.to, assistantrecovery.Reason(s.words), s.resets, s.tried, s.from, true)
 }

@@ -152,7 +152,7 @@ func TestCodexOrdinaryRestartWaitsAndRechecksTaskInventory(t *testing.T) {
 		defer cancel()
 		result := make(chan error, 1)
 		go func() {
-			_, err := n.assistantSend(ctx, p.ID(), p.StartedWith().Cwd, "codex", "continue", nil, "", "")
+			_, err := n.admitAssistant(ctx, assistantMessage{id: p.ID(), cwd: p.StartedWith().Cwd, launcher: "codex", text: "continue"})
 			result <- err
 		}()
 		waitForTaskGoroutine(t, "[select]", "assistant.(*Process).AwaitTaskSync(")

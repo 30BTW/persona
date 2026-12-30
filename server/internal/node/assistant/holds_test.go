@@ -92,7 +92,8 @@ func TestAConversationStaysOnTheModelThatAnswered(t *testing.T) {
 	})
 }
 
-// After a restart only the marker says what the conversation was moved from: the live one first, else the saved one.
+// After a restart only the marker says what the conversation was moved from: the live one first, else the saved one, unless it
+// was ended here and the record does not say so yet.
 // Another model, or another launcher than the session ran on, is a new choice that the old switch must not override.
 func TestAfterARestartTheMarkerTellsANewChoice(t *testing.T) {
 	saved, live := &proto.ModelRecovery{From: "primary", To: "fallback"}, &proto.ModelRecovery{From: "other", To: "fallback"}
@@ -100,16 +101,21 @@ func TestAfterARestartTheMarkerTellsANewChoice(t *testing.T) {
 	for _, c := range []struct {
 		name, model, launcher string
 		live, saved           *proto.ModelRecovery
-		choice                bool
+		choice, ended         bool
 	}{
-		{"what the saved marker was moved from", "primary", "claude", nil, saved, false},
-		{"another model than the saved marker's", "other", "claude", nil, saved, true},
-		{"the live marker wins", "other", "claude", live, saved, false},
-		{"another model than the live marker's", "primary", "claude", live, saved, true},
-		{"another launcher", "primary", "codex", nil, saved, true},
-		{"no marker", "other", "codex", nil, nil, false},
+		{"what the saved marker was moved from", "primary", "claude", nil, saved, false, false},
+		{"another model than the saved marker's", "other", "claude", nil, saved, true, false},
+		{"the saved marker was ended", "other", "claude", nil, saved, false, true},
+		{"the live marker wins", "other", "claude", live, saved, false, false},
+		{"another model than the live marker's", "primary", "claude", live, saved, true, false},
+		{"another launcher", "primary", "codex", nil, saved, true, false},
+		{"no marker", "other", "codex", nil, nil, false, false},
 	} {
-		if got := AfterRestart(modelswitch.Execution{Model: c.model}, c.launcher, c.live, c.saved, session); got.NewModelChoice != c.choice || got.Model != c.model {
+		var o Owner
+		if c.live != nil || c.ended {
+			o.setMark("conv", c.live)
+		}
+		if got := AfterRestart(modelswitch.Execution{Model: c.model}, c.launcher, o.MarkOf(&sessionRecord{mark: c.saved}, "conv"), session); got.NewModelChoice != c.choice || got.Model != c.model {
 			t.Errorf("%s: runs on %q, a new choice: %v, want %v", c.name, got.Model, got.NewModelChoice, c.choice)
 		}
 	}

@@ -5,12 +5,14 @@ package node
 import (
 	"context"
 	"errors"
+	"log"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -55,24 +57,35 @@ func (r *recoveryAttempts) wait(t *testing.T) {
 	}
 }
 
-// Handover tests exercise ownership and retry budgets, not the installed shell or Agent CLI.
-// Join each recovery before restoring its hooks: receiving a send is not the worker's completion.
-func stubHandoverRecovery(t *testing.T, n *Node, send func(*Node, *nodeassistant.Process, modelExecution) error) *recoveryAttempts {
+// handoverRecoveries has the nodes offer two models, and joins n's recoveries before that ends: a refused send is not yet
+// the end of what goes on from it.
+func handoverRecoveries(t *testing.T, n *Node) *recoveryAttempts {
 	t.Helper()
-	attempts, models, was := &recoveryAttempts{n: n}, assistantRecoveryModels, assistantRecoverySend
+	attempts, models := &recoveryAttempts{n: n}, assistantRecoveryModels
 	assistantRecoveryModels = func(context.Context, *Node, string) (proto.LauncherModels, error) {
 		attempts.look()
 		return proto.LauncherModels{Models: []proto.AgentModel{{ID: "primary-model"}, {ID: "fallback-model"}}}, nil
 	}
-	assistantRecoverySend = func(_ context.Context, n *Node, p *nodeassistant.Process, _, _ string, execution modelExecution) error {
-		attempts.look()
-		return send(n, p, execution)
-	}
 	t.Cleanup(func() {
 		attempts.wait(t)
-		assistantRecoveryModels, assistantRecoverySend = models, was
+		assistantRecoveryModels = models
 	})
 	return attempts
+}
+
+// sendsStop has what n sends to id stop where it asks whether its launcher has the model, before any process starts. The
+// log says which model that was.
+func sendsStop(t *testing.T, n *Node, id string) *syncBuffer {
+	t.Helper()
+	logs := &syncBuffer{}
+	n.logger = log.New(logs, "", 0)
+	n.state.put(id, sessionState{Launcher: "claude", Cwd: t.TempDir(), OriginKnown: true})
+	modelProbeCache.Lock()
+	defer modelProbeCache.Unlock()
+	for _, model := range []string{"primary-model", "fallback-model", "second-fallback"} {
+		modelProbeCache.results[n.home+"\x00claude\x00"+model] = modelProbeResult{at: time.Now(), agent: "claude", err: errors.New("stopped on " + model)}
+	}
+	return logs
 }
 
 // A Stop ends the chain of a recovery that is being sent, and waits for its turn at the conversation. A hand-over that
@@ -84,17 +97,19 @@ func TestAHandoverWaitsForAStopBehindARecoverySend(t *testing.T) {
 	p := keptProc(t, a, id, "claude", func(v *procNow) {
 		v.Launcher, v.Model, v.Busy = "claude", modelExecution{Model: "primary-model"}, true
 	})
-	sending, sent, stopped, handed := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
-	stubHandoverRecovery(t, a, func(n *Node, p *nodeassistant.Process, _ modelExecution) error {
-		defer n.execution().Writes().Take(p.ID())()
-		close(sending)
-		<-sent
-		return nil
-	})
-	if !a.recoverAssistantResult(p, true, recoveryChoiceFailure(p)) {
+	sent, stopped, handed := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	handoverRecoveries(t, a)
+	_, attempt, _ := a.reserveRecovery(p, nil, true, recoveryChoiceFailure(p))
+	if attempt == nil {
 		t.Fatal("the failed turn did not enter recovery")
 	}
-	<-sending
+	delivered := a.execution().Writes().Take(id)
+	go func() {
+		defer attempt.Ended()
+		<-sent
+		delivered()
+		attempt.Sent()
+	}()
 	assistantRecoveryGapGate = func() {
 		a.cancelAssistantRecovery(id)
 		go func() {
@@ -131,10 +146,7 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 			p := keptProc(t, a, id, "claude", func(s *procNow) { s.Launcher = "claude" }, func(v *procNow) {
 				v.Model, v.Busy, v.ReplyModel = modelExecution{Model: "primary-model"}, true, "primary-model"
 			})
-			attempts := stubHandoverRecovery(t, a, func(*Node, *nodeassistant.Process, modelExecution) error {
-				t.Error("a carried failure without a fallback attempted a recovery send")
-				return nil
-			})
+			attempts, logs := handoverRecoveries(t, a), sendsStop(t, b, id)
 			p.MessageStarted(0, "primary-model", true)
 			a.retried(p)
 			assistantRecoveryModels = func(context.Context, *Node, string) (proto.LauncherModels, error) {
@@ -157,6 +169,9 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 			recovery, current := b.recoveries().Of(id), b.processes.Session(id)
 			b.mu.Unlock()
 			busy := nowOf(p).Busy
+			if strings.Contains(logs.String(), "stopped on") {
+				t.Error("a carried failure without a fallback attempted a recovery send")
+			}
 			if recovery != nil || busy {
 				t.Fatal("an undeliverable carried failure left the conversation recovering")
 			}
@@ -177,8 +192,8 @@ func TestAssistantRecoveryCrossGenerationRace(t *testing.T) {
 		v.Model, v.Busy = modelExecution{Model: "primary-model"}, true
 	})
 	failure := recoveryChoiceFailure(p)
-	release := make(chan struct{})
-	attempts := stubHandoverRecovery(t, a, func(*Node, *nodeassistant.Process, modelExecution) error { <-release; return nil })
+	attempts := handoverRecoveries(t, a)
+	release := b.execution().Writes().Take(id) // a resend waits here
 	a.handOverAssistants()
 	var wg sync.WaitGroup
 	burst := func(n int, fn func()) {
@@ -204,7 +219,7 @@ func TestAssistantRecoveryCrossGenerationRace(t *testing.T) {
 	if b.recoveries().Of(id) == nil {
 		t.Fatal("the cross-generation recovery chain was lost during the concurrent handover")
 	}
-	close(release)
+	release()
 	attempts.wait(t)
 }
 
@@ -218,22 +233,15 @@ func TestAssistantRecoveryForwardsGapFailureAfterAdoptionOwnerChange(t *testing.
 		v.Launcher = "claude"
 		v.Model, v.Busy = modelExecution{Model: "primary-model"}, true
 	})
-	owner := make(chan *Node, 1)
-	stubHandoverRecovery(t, a, func(n *Node, _ *nodeassistant.Process, _ modelExecution) error {
-		owner <- n
-		return errors.New("synthetic") // exhausts the chain: finish clears busy and the row
-	})
+	handoverRecoveries(t, a)
+	old, now := sendsStop(t, a, id), sendsStop(t, b, id) // which exhausts the chain: finish clears busy and the row
 	a.handOverAssistants()
 	assistantRecoveryGapGate = func() { _ = b.takeOverAssistants() }
 	t.Cleanup(func() { assistantRecoveryGapGate = nil })
 	_ = a.recoverAssistantResult(p, true, recoveryChoiceFailure(p))
-	select {
-	case got := <-owner:
-		if got != b {
-			t.Fatalf("gap failure ran on %p, want new owner %p", got, b)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the gap failure was not forwarded to the new owner")
+	waitWithin(t, 5*time.Second, "the new owner to send the gap failure again", func() bool { return strings.Contains(now.String(), "stopped on") })
+	if strings.Contains(old.String(), "stopped on") {
+		t.Fatal("the gap failure ran on the old node")
 	}
 	waitFor(t, "recovery clears its row and busy", func() bool {
 		b.mu.Lock()
@@ -257,5 +265,124 @@ func TestAssistantKeepDiscardsRecoveryWithTheProcess(t *testing.T) {
 	a.detachReaped(p)
 	if b.recoveries().Of("conv") != nil || k.holder("conv") != nil {
 		t.Fatal("the exit left the dead process or its recovery row for the next generation")
+	}
+}
+
+// A Stop that waits for the write lock while its connection ends finds the process where it went: in the gap, or on the next
+// connection. It dropped the chain before it waited, so the hand-over had nothing to wait for.
+func TestAStopFollowsTheProcessToTheNextConnection(t *testing.T) {
+	for _, taken := range []bool{false, true} {
+		const id = "11111111-2222-3333-4444-555555555555"
+		a, b := assistantNode(t), assistantNode(t)
+		residentOf(a, b)
+		p := keptProc(t, a, id, "claude", func(v *procNow) { v.Launcher, v.Busy = "claude", true })
+		a.failTurn(p)
+		release, stopped := a.execution().Writes().Take(id), make(chan error, 1)
+		go func() { stopped <- a.interruptAssistantTarget(id) }()
+		waitFor(t, "the Stop to drop the chain", func() bool { return a.recoveries().Of(id) == nil })
+		a.handOverAssistants()
+		if taken && len(b.takeOverAssistants()) != 1 {
+			t.Fatal("the next connection did not take the process over")
+		}
+		release()
+		if err := <-stopped; err != nil {
+			t.Fatal(err)
+		}
+		if left := b.takeOverAssistants(); !p.Stopped() || b.processes.Session(id) != nil && !taken || !taken && len(left) != 0 {
+			t.Fatalf("taken over %v: the stopped conversation goes on: stopped %v, %d left", taken, p.Stopped(), len(left))
+		}
+	}
+}
+
+// Such a Stop only interrupts a Codex: the next connection goes on with it, idle, also when a recovery held the turn, and
+// also when that connection had the process before the Stop and the attempt only fails after it.
+func TestAStopInterruptsACodexBetweenConnections(t *testing.T) {
+	for _, turn := range []string{"turn-1", ""} {
+		for _, taken := range []string{"after", "meanwhile", "before"} {
+			a, b := codexTestNode(t), codexTestNode(t)
+			residentOf(a, b)
+			b.share.Store(a.switches())
+			p, c, f := newFakeCodexOn(t, a, t.TempDir(), agentexec.CodexLink{Thread: testThread, Turn: turn}, func(s *procNow) { s.ID, s.Busy = testThread, true })
+			exitWatched(p)
+			f.beforeAnswer(func(m agentexec.CodexMessage) {
+				if m.Method == "turn/interrupt" {
+					_ = f.push(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": testThread, "turn": map[string]any{"id": turn, "status": "interrupted"}}})
+				}
+			})
+			a.processes.Register(testThread, "", p)
+			a.seat().Keep(p)
+			fails := func() {}
+			if turn == "" {
+				attempt := a.failTurn(p)
+				fails = func() { a.attemptSent(p, attempt, errAssistantRecoveryCancelled) }
+			}
+			release, stopped := a.execution().Writes().Take(testThread), make(chan error, 1)
+			a.leaves()
+			takes := func(when string) {
+				if taken == when && len(b.takeOverAssistants()) != 1 {
+					t.Fatalf("taken over %s: nothing is left for the next connection", taken)
+				}
+			}
+			takes("before")
+			on := a
+			if taken == "before" {
+				on = b
+			}
+			go func() { stopped <- on.interruptAssistantTarget(testThread) }()
+			waitForTaskGoroutine(t, "select", "node.TestAStopInterruptsACodexBetweenConnections.func")
+			takes("meanwhile")
+			release()
+			if err := <-stopped; err != nil {
+				t.Fatal(err)
+			}
+			takes("after")
+			fails()
+			waitFor(t, "the turn to be over", func() bool { return !p.Turning() })
+			if got := len(f.sent("turn/interrupt")); p.Stopped() || p.StoppingTasks() || c.Turn() != "" || got != len(turn)/len("turn-1") || len(f.sent("thread/backgroundTerminals/clean")) != 1 {
+				t.Errorf("turn %q, taken over %s: stopped %v, %d interrupts, %d cleans", turn, taken, p.Stopped(), got, len(f.sent("thread/backgroundTerminals/clean")))
+			}
+		}
+	}
+}
+
+// The next connection does not wait long for the one before. An attempt that fails there only then ends the turn it held,
+// wherever the process is by now, unless the next connection sends one of its own, be it at the last moment.
+func TestAnAttemptThatHungThroughATakeOverEndsItsTurn(t *testing.T) {
+	for _, name := range []string{"taken over", "between", "followed, no model left", "followed late", "followed late, no model left", "followed as it ends"} {
+		followed, noModel := strings.Contains(name, "followed"), strings.Contains(name, "no model")
+		const id = "11111111-2222-3333-4444-555555555555"
+		a, b := assistantNode(t), assistantNode(t)
+		residentOf(a, b)
+		handoverRecoveries(t, a)
+		p := keptProc(t, a, id, "claude", func(v *procNow) {
+			v.Launcher, v.Model, v.Busy, v.TasksObserved = "claude", modelExecution{Model: "primary-model"}, true, true
+		})
+		a.seat().Keep(p)
+		if noModel {
+			a.retried(p, "fallback-model") // no model is left for the attempt that hangs
+		}
+		logs, attempt := sendsStop(t, a, id), a.failTurn(p)
+		if name == "between" {
+			a.leaves()
+		} else if len(b.takeOverAssistants()) != 1 {
+			t.Fatal("the next connection did not take the process over")
+		}
+		follows, over := func() { t.Cleanup(b.failTurn(p).Ended) }, make(chan struct{})
+		gate := map[string]sync.Locker{"followed late": &b.mu, "followed late, no model left": &b.mu, "followed as it ends": &b.state.mu}[name]
+		if gate != nil {
+			gate.Lock() // which the attempt that hung needs next: to end the chain, or to record that it ended
+		} else if followed {
+			follows()
+		}
+		go func() { defer close(over); a.runAssistantRecovery(p, attempt) }()
+		if gate != nil {
+			waitForTaskGoroutine(t, "sync.Mutex.Lock", "node.(*Node).finishAssistantRecovery(")
+			follows()
+			gate.Unlock()
+		}
+		<-over
+		if strings.Contains(logs.String(), "stopped on primary-model") == noModel || (b.recoveries().Of(id) != nil) != followed || p.Turning() != followed || p.Stopped() {
+			t.Errorf("%s: chain %v, turn held %v, stopped %v: %s", name, b.recoveries().Of(id) != nil, p.Turning(), p.Stopped(), logs.String())
+		}
 	}
 }

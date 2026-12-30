@@ -7,9 +7,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // SpareMaxAge is how long a process kept warm may be adopted, and is kept: what it loaded at its start (CLAUDE.md,
@@ -30,6 +32,9 @@ type Owner struct {
 	byKey     map[string]*Process
 	spare     *Process
 	holds     Holds
+	marks     map[string]*proto.ModelRecovery  // nil for a mark that was ended; no entry: only the record can say
+	recording sync.Mutex                       // RecordMark; taken before mu
+	last      map[string]weak.Pointer[Process] // the process that had each conversation last, also after it left
 }
 
 // Register has p found by conversation id and by its provisional key; "" leaves that name out.
@@ -48,6 +53,13 @@ func (o *Owner) registerLocked(id, key string, p *Process) {
 			old.retireQueue()
 		}
 		o.bySession[id] = p
+		if before := o.last[id].Value(); before != nil && before != p {
+			before.outlived.Store(true)
+		}
+		if o.last == nil {
+			o.last = map[string]weak.Pointer[Process]{}
+		}
+		o.last[id] = weak.Make(p)
 	}
 	if key != "" {
 		if o.byKey == nil {
@@ -75,6 +87,26 @@ func (o *Owner) Install(p *Process) bool {
 	}
 	o.registerLocked(p.ID(), key, p)
 	return true
+}
+
+// passLast has o go on from last, and returns what it knew itself.
+func (o *Owner) passLast(last map[string]weak.Pointer[Process]) map[string]weak.Pointer[Process] {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	was := o.last
+	o.last = last
+	return was
+}
+
+// StaysAfterRewind keeps p as conversation id's process when it did not end in time for a rewind. It does not when
+// another one has the conversation, or when p's Wait returned meanwhile: its exit looked for it here already. The caller
+// holds the Node's mutex, which an exit takes to look.
+func (o *Owner) StaysAfterRewind(id string, p *Process) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if _, taken := o.bySession[id]; !taken && p.Attributable() {
+		o.registerLocked(id, "", p)
+	}
 }
 
 // Forget removes only the exiting generation, and says whether it had the conversation. The two names can be reassigned

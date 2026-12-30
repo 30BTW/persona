@@ -27,7 +27,7 @@ func TestExternalEmptyStartKeepsItsProcessForFirstMessage(t *testing.T) {
 			f.fh.mu.Unlock()
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			got, err := f.n.assistantSend(sessionassistant.WithNewID(ctx, id), "", cwd, launcher, " \t\n", nil, "default", "", execution)
+			got, err := f.n.admitAssistant(sessionassistant.WithNewID(ctx, id), assistantMessage{cwd: cwd, launcher: launcher, text: " \t\n", mode: "default"}, execution)
 			if err != nil || got != id {
 				t.Fatalf("empty start: id=%q, error=%v", got, err)
 			}
@@ -49,7 +49,7 @@ func TestExternalEmptyStartKeepsItsProcessForFirstMessage(t *testing.T) {
 				t.Fatal("empty start lost its pending first message")
 			}
 			const message = "First message after external allocation"
-			got, err = f.n.assistantSend(t.Context(), id, cwd, launcher, message, nil, "plan", "", execution)
+			got, err = f.n.admitAssistant(t.Context(), assistantMessage{id: id, cwd: cwd, launcher: launcher, text: message, mode: "plan"}, execution)
 			if err != nil || got != id {
 				t.Fatalf("first message: id=%q, error=%v", got, err)
 			}

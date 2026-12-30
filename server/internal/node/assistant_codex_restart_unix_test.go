@@ -122,7 +122,7 @@ func TestCodexAssistantRestartWaitsForWriter(t *testing.T) {
 	t.Setenv("PERSONA_FAKE_CODEX_HOLD_EXIT", release)
 	t.Cleanup(func() { _ = os.WriteFile(release, nil, 0o600) })
 	ctx := t.Context()
-	id, err := n.assistantSend(ctx, "", cwd, "codex", "first turn", nil, "", "")
+	id, err := n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "codex", text: "first turn"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +143,7 @@ func TestCodexAssistantRestartWaitsForWriter(t *testing.T) {
 	n.setSessionCategories(id, &categories, false)
 	restarted := make(chan error, 1)
 	go func() {
-		_, err := n.assistantSend(ctx, id, cwd, "codex", "turn after configuration change", nil, "", "")
+		_, err := n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "codex", text: "turn after configuration change"})
 		restarted <- err
 	}()
 	waitFor(t, "retiring app-server to hold its writer after SIGTERM", func() bool {
@@ -192,7 +192,7 @@ func testCodexAssistantExternalWriterIsRefused(t *testing.T, method string) {
 	n, trace, cwd := lockingCodexAssistant(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	id, err := n.assistantSend(ctx, "", cwd, "codex", "first turn", nil, "", "")
+	id, err := n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "codex", text: "first turn"})
 	if err != nil {
 		t.Fatal(err)
 	}

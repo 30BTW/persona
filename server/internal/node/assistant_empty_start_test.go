@@ -44,7 +44,7 @@ func TestAssistantEmptyStartWaitsForFirstMessage(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				id, err := f.n.assistantSend(context.Background(), "", cwd, "claude", text, nil, "default", "", cliExec())
+				id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: "claude", text: text, mode: "default"}, cliExec())
 				if err != nil || id == "" {
 					t.Fatalf("start: id=%q, error=%v", id, err)
 				}
@@ -68,7 +68,7 @@ func TestAssistantEmptyStartWaitsForFirstMessage(t *testing.T) {
 					t.Fatal("empty creation lost its pending first message")
 				}
 				const message = "The first real message"
-				got, err := f.n.assistantSend(context.Background(), id, cwd, "claude", message, nil, "plan", "", cliExec())
+				got, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: cwd, launcher: "claude", text: message, mode: "plan"}, cliExec())
 				if err != nil || got != id {
 					t.Fatalf("first message: id=%q, error=%v", got, err)
 				}
@@ -97,7 +97,7 @@ func TestAssistantEmptyStartWaitsForFirstMessage(t *testing.T) {
 func TestAssistantImageOnlyStartStillSends(t *testing.T) {
 	f := cliTest(t)
 	images := []proto.Image{{Mime: "image/png", Data: "aW1hZ2U="}}
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "", images, "default", "", cliExec())
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", images: images, mode: "default"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestAssistantEmptyCodexStartWaitsForFirstMessage(t *testing.T) {
 	fh.mu.Lock()
 	fh.onContext = func(context.Context) { snapshots.Add(1) }
 	fh.mu.Unlock()
-	id, err := n.assistantSend(context.Background(), "", cwd, launcher, "", nil, "", "")
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: launcher})
 	if err != nil || id != testThread {
 		t.Fatalf("start: id=%q, error=%v", id, err)
 	}
@@ -204,7 +204,7 @@ func TestAssistantEmptyCodexStartWaitsForFirstMessage(t *testing.T) {
 		t.Fatal("empty Codex creation lost its pending first message")
 	}
 	const message = "The first real message"
-	if _, err := n.assistantSend(context.Background(), id, cwd, launcher, message, nil, "", ""); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: cwd, launcher: launcher, text: message}); err != nil {
 		t.Fatal(err)
 	}
 	turns := f.sent("turn/start")

@@ -1174,7 +1174,7 @@ the same as normal Codex startup. Enabled entries with real regular instruction 
 mark the inventory incomplete. At send time the resolved file becomes a typed `skill` input in `turn/start` or
 `turn/steer`, alongside the unchanged reference text.
 
-Claude resolves the same effective profile as `assistantSend`, then reads only immediate skill directories under
+Claude resolves the same effective profile as `admitAssistant`, then reads only immediate skill directories under
 that profile's `skills` and the working directory's ancestor `.claude/skills` roots (at most 64 ancestors, 512 entries,
 16 KiB frontmatter per file). Names/descriptions are data, not executed YAML or shell substitutions; bodies are not
 read for the menu. `user-invocable: false` and local `skillOverrides: off` are respected.

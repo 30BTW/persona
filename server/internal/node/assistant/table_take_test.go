@@ -161,3 +161,18 @@ func (p *Process) cxKey() string {
 	}
 	return ""
 }
+
+// A turn that began since the conversation was looked at keeps its process.
+func TestAProcessIsNotTakenFromItsTurn(t *testing.T) {
+	var o Owner
+	p := newProcess(agentexec.ProcessStart{ID: "conv"})
+	o.Register("conv", "", p)
+	p.HoldTurn()
+	if got, busy := o.TakeUnlessTurning("conv"); got != nil || !busy || o.Session("conv") != p {
+		t.Fatalf("took %v from its turn (busy %v)", got, busy)
+	}
+	p.ReleaseTurn()
+	if got, busy := o.TakeUnlessTurning("conv"); got != p || busy || o.Has("conv") {
+		t.Fatalf("took %v (busy %v)", got, busy)
+	}
+}

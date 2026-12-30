@@ -75,6 +75,23 @@ func deltaHellos(f *cliFixture) int {
 	return strings.Count(strings.Join(f.fh.deltas, "\n"), "hello")
 }
 
+// hellosShown counts how often the answer came up for one following these nodes in turn. Live text is the whole text
+// being written, so a node that takes a turn over sends it again: that is the same answer until the text changes.
+func hellosShown(nodes ...*cliFixture) (shown int) {
+	last := ""
+	for _, f := range nodes {
+		f.fh.mu.Lock()
+		for _, text := range f.fh.deltas {
+			if text != last && strings.Contains(text, "hello") {
+				shown++
+			}
+			last = text
+		}
+		f.fh.mu.Unlock()
+	}
+	return shown
+}
+
 // The whole hot update, with a real runner process: node A runs a conversation in a runner, commits an update and
 // exits hot through the handover state machine, which writes generation 1; the runner keeps running and its CLI
 // answers a turn while no node reads it. Node B (the new image, same data directory, nothing shared in memory but this
@@ -733,22 +750,9 @@ func TestRunnerHandoverFailedRestoreReleasesExactlyOnce(t *testing.T) {
 	}
 }
 
-// In these in-process switches the old exit must stay at Spawn. Canceling
-// it before the new image takes over would run the old image's rollback.
-func parkResidentExit(t *testing.T) {
-	runnerHandover.Lock()
-	stop := runnerHandover.exitStop
-	runnerHandover.exitStop = nil
-	runnerHandover.Unlock()
-	if stop == nil {
-		t.Fatal("no exit")
-	}
-	t.Cleanup(stop)
-}
-
 var replayResident = handovertest.Resident{
 	StoreDir: runnerHandoverStoreDir, ID: newUUID, RecordPath: runnerRecordPath, Scan: adoptOrReclaimRunnersIn,
-	Exit: func(t *testing.T) { ArmRunnerHandover(""); newResidentShare().end(); parkResidentExit(t) },
+	Exit: func(t *testing.T) { ArmRunnerHandover(""); newResidentShare().end() },
 }
 
 type blockRunnerCommit = handovertest.BlockRunnerCommit
@@ -773,13 +777,13 @@ func TestResidentConsecutiveReplay(t *testing.T) {
 		if e := p.Control(t.Context(), map[string]any{"subtype": "set_permission_mode", "mode": "default"}); e != nil {
 			t.Fatal(e)
 		}
-		p.BeginTurn("", modelExecution{}.Execution, nil, false, false)
+		p.HoldTurn()
 		runnerHandover.Lock()
 		runnerHandover.dataDir = dir
 		runnerHandover.Unlock()
 		meta := p.RunnerProc().Meta()
 		var b *cliFixture
-		store, first, alive := replayResident.Gap(t, dir, id, name, meta, func() { exitHot(t, a, ""); parkResidentExit(t) }, func() {
+		store, first, alive := replayResident.Gap(t, dir, id, name, meta, func() { exitHot(t, a, "") }, func() {
 			runnerHandover.Lock()
 			runnerHandover.dataDir = ""
 			runnerHandover.Unlock()
@@ -853,10 +857,9 @@ func TestResidentConsecutiveReplay(t *testing.T) {
 		if recoverDisk != nil {
 			recoverDisk()
 		}
-		total := deltaHellos(b)
+		total := hellosShown(b)
 		if name == "during" || name == "after" {
 			exitHot(t, b, "")
-			parkResidentExit(t)
 			next, err := store.Current()
 			if err != nil || next.Generation != 2 || len(next.Entries) != 1 || next.Entries[0].OutSeq <= first.Entries[0].OutSeq {
 				t.Fatalf("stale second cut: %v, %v", next.Generation, err)
@@ -874,7 +877,7 @@ func TestResidentConsecutiveReplay(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			total += deltaHellos(c)
+			total = hellosShown(b, c)
 		}
 		for _, q := range adopted {
 			defer q.Stop()

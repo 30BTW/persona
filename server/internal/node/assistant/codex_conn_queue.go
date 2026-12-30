@@ -76,8 +76,8 @@ func (c *CodexConn) DoubtSend(thread, submissionID, clientMsgID string, steerUnk
 	}
 }
 
-// QueueInput is the assistant's own Codex process's; a connection to an app-server sends through its turns.
-func (c *CodexConn) QueueInput(ctx context.Context, thread, clientID string, input []map[string]any) error {
+// queueInput is the assistant's own Codex process's; a connection to an app-server sends through its turns.
+func (c *CodexConn) queueInput(ctx context.Context, thread, clientID string, input []map[string]any) error {
 	if clientID == "" {
 		clientID = agentutil.NewUUID()
 	}

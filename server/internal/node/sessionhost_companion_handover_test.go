@@ -503,7 +503,6 @@ func TestAgyCompanionConsecutiveHandover(t *testing.T) {
 	runnerHandover.dataDir = co.data
 	runnerHandover.Unlock()
 	newResidentShare().end()
-	parkResidentExit(t)
 	co.host.setAgyBridge(false)
 	adoptOrReclaimRunnersIn(t.Context(), co.data, "middle", t.Logf)
 	forwardUnconnected(t, co.data, 2)

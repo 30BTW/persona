@@ -545,8 +545,8 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		h.mu.Unlock()
 		// State lost its Guest tools; only row.Cwd identifies .persona/guest.
 		n.state.put(extGuestID, sessionState{RuntimeAssistant: true, Launcher: agyAgent, Cwd: extCwd})
-		if _, err := n.assistantSendRuntime(context.Background(), h, extGuestID, "", agyAgent, "hi", nil, proto.ModeBypass, false, false, false, "", false, nil, 0); !errors.Is(err, errGuestAgent) {
-			t.Fatalf("assistantSendRuntime(corrupted extension guest) err = %v, want errGuestAgent", err)
+		if _, err := n.sendRuntimeInput(context.Background(), bound(n, extGuestID), h, extGuestID, "", agyAgent, "hi", nil, proto.ModeBypass, false, false, false, "", false, nil, 0); !errors.Is(err, errGuestAgent) {
+			t.Fatalf("sendRuntimeInput(corrupted extension guest) err = %v, want errGuestAgent", err)
 		}
 		if err := n.assistantCompactRuntime(context.Background(), extGuestID, false); !errors.Is(err, errGuestAgent) {
 			t.Fatalf("assistantCompactRuntime(corrupted extension guest) err = %v, want errGuestAgent", err)
@@ -642,7 +642,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			t.Fatal("skillCatalog succeeded for corrupted .persona/guest session")
 		}
 
-		// P0-2 & P1-2: corrupted non-runtime Claude .persona/guest fails closed on assistantSend, assistantCompact, spawnAssistantWith, and setModes.
+		// P0-2 & P1-2: corrupted non-runtime Claude .persona/guest fails closed on admitAssistant, assistantCompact, spawnAssistantWith, and setModes.
 		const claudeCorruptID = "cccccccc-dddd-4eee-8fff-111111111111"
 		extCwd := n.assistantDirOf(".persona/guest")
 		projDir := filepath.Join(n.home, ".claude", "projects", projectName(extCwd))
@@ -653,8 +653,8 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.state.put(claudeCorruptID, sessionState{Launcher: "claude", Cwd: extCwd, OriginKnown: true})
-		if _, err := n.assistantSend(context.Background(), claudeCorruptID, extCwd, "claude", "hello", nil, "", "", modelExecution{OriginKnown: true}); !errors.Is(err, errGuestAgent) {
-			t.Fatalf("assistantSend(corrupted Claude guest) err = %v, want errGuestAgent", err)
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: claudeCorruptID, cwd: extCwd, launcher: "claude", text: "hello"}, modelExecution{OriginKnown: true}); !errors.Is(err, errGuestAgent) {
+			t.Fatalf("admitAssistant(corrupted Claude guest) err = %v, want errGuestAgent", err)
 		}
 		if err := n.assistantCompact(context.Background(), claudeCorruptID, false); !errors.Is(err, errGuestAgent) {
 			t.Fatalf("assistantCompact(corrupted Claude guest) err = %v, want errGuestAgent", err)
@@ -773,9 +773,9 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			<-active.done
 		}
 
-		// P1-4: assistantSendRuntime refuses orchestrator on guest, closes worker AND revokes guest on escalated send permission_mode.
-		if _, err := n.assistantSendRuntime(sessionassistant.WithOrchestrator(context.Background(), &proto.OrchestratorConfig{Planner: "gemini-3-pro"}), h, sid, cwd, agyAgent, "hi", nil, proto.ModeDefault, false, false, false, "", false, nil, 0); err == nil {
-			t.Fatal("assistantSendRuntime allowed orchestrator config on guest session")
+		// P1-4: sendRuntimeInput refuses orchestrator on guest, closes worker AND revokes guest on escalated send permission_mode.
+		if _, err := n.sendRuntimeInput(sessionassistant.WithOrchestrator(context.Background(), &proto.OrchestratorConfig{Planner: "gemini-3-pro"}), bound(n, sid), h, sid, cwd, agyAgent, "hi", nil, proto.ModeDefault, false, false, false, "", false, nil, 0); err == nil {
+			t.Fatal("sendRuntimeInput allowed orchestrator config on guest session")
 		}
 		fr.mu.Lock()
 		fr.answer = func(method string, raw json.RawMessage) (any, error) {
@@ -786,14 +786,14 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		}
 		fr.mu.Unlock()
 		closesBefore := len(fr.got("session.close"))
-		if _, err := n.assistantSendRuntime(context.Background(), h, sid, cwd, agyAgent, "hi", nil, proto.ModeDefault, false, false, false, "", false, nil, 0); err == nil {
-			t.Fatal("assistantSendRuntime accepted escalated permission_mode from companion on guest send")
+		if _, err := n.sendRuntimeInput(context.Background(), bound(n, sid), h, sid, cwd, agyAgent, "hi", nil, proto.ModeDefault, false, false, false, "", false, nil, 0); err == nil {
+			t.Fatal("sendRuntimeInput accepted escalated permission_mode from companion on guest send")
 		}
 		if len(fr.got("session.close")) <= closesBefore {
-			t.Fatal("assistantSendRuntime did not close worker after escalated permission_mode on guest send")
+			t.Fatal("sendRuntimeInput did not close worker after escalated permission_mode on guest send")
 		}
 		if _, revoked := n.state.revokedGuestKind(sid); !revoked {
-			t.Fatal("assistantSendRuntime did not revoke guest session after escalated permission_mode")
+			t.Fatal("sendRuntimeInput did not revoke guest session after escalated permission_mode")
 		}
 	})
 }
@@ -848,7 +848,7 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 	}
 
 	// P0-2: Claude guest cwd validation rejects empty, relative, and owner assistant/space paths;
-	// new non-guest start in guest/room dir is refused by assistantSend & spawnAssistantWith.
+	// new non-guest start in guest/room dir is refused by admitAssistant & spawnAssistantWith.
 	for _, badCwd := range []string{"", "relative/dir", ownerDir, filepath.Join(ownerDir, "nested")} {
 		if err := n.checkGuestCwd(false, badCwd); err == nil {
 			t.Fatalf("checkGuestCwd(%q) = nil, want error", badCwd)
@@ -857,8 +857,8 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 	if err := n.checkGuestCwd(false, guestDir); err != nil {
 		t.Fatalf("checkGuestCwd(guestDir) = %v, want nil", err)
 	}
-	if _, err := n.assistantSend(context.Background(), "", roomDir, "codex", "hi", nil, "", "", modelExecution{OriginKnown: true}); err == nil {
-		t.Fatal("assistantSend allowed non-guest Codex start inside meeting room dir")
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{cwd: roomDir, launcher: "codex", text: "hi"}, modelExecution{OriginKnown: true}); err == nil {
+		t.Fatal("admitAssistant allowed non-guest Codex start inside meeting room dir")
 	}
 	if _, err := n.spawnAssistantWith("", roomDir, "codex", false, false, spawnRound{}, modelExecution{OriginKnown: true}); err == nil {
 		t.Fatal("spawnAssistantWith(id=\"\") allowed start inside meeting room dir")
@@ -1013,16 +1013,16 @@ func TestGuestRuntimeGuardsRound6Regressions(t *testing.T) {
 		t.Fatalf("start(~/.persona/guest) = %v, want errGuestAgent", err)
 	}
 
-	// P1-6: non-guest assistantSend with new_session_id colliding with state-only guest ID is refused;
+	// P1-6: non-guest admitAssistant with new_session_id colliding with state-only guest ID is refused;
 	// resumed send with unknown ID + room cwd is refused without persisting corrupted state.
 	stateOnlyGuest := "66666666-7777-4888-8999-000000000003"
 	n.state.put(stateOnlyGuest, sessionState{Launcher: "claude", Cwd: t.TempDir(), Guest: []string{"kb_search"}})
-	if _, err := n.assistantSend(sessionassistant.WithNewID(context.Background(), stateOnlyGuest), "", t.TempDir(), "claude", "hi", nil, "", "", modelExecution{OriginKnown: true}); !errors.Is(err, errGuestAgent) {
-		t.Fatalf("assistantSend(new_session_id colliding with guest) = %v, want errGuestAgent", err)
+	if _, err := n.admitAssistant(sessionassistant.WithNewID(context.Background(), stateOnlyGuest), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hi"}, modelExecution{OriginKnown: true}); !errors.Is(err, errGuestAgent) {
+		t.Fatalf("admitAssistant(new_session_id colliding with guest) = %v, want errGuestAgent", err)
 	}
 	unknownRoomSID := "66666666-7777-4888-8999-000000000004"
-	if _, err := n.assistantSend(context.Background(), unknownRoomSID, roomDir, "claude", "hi", nil, "", "", modelExecution{OriginKnown: true}); !errors.Is(err, errRoomRecord) {
-		t.Fatalf("assistantSend(resume unknown id with room cwd) = %v, want errRoomRecord", err)
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: unknownRoomSID, cwd: roomDir, launcher: "claude", text: "hi"}, modelExecution{OriginKnown: true}); !errors.Is(err, errRoomRecord) {
+		t.Fatalf("admitAssistant(resume unknown id with room cwd) = %v, want errRoomRecord", err)
 	}
 	if _, persisted := n.state.get(unknownRoomSID); persisted {
 		t.Fatal("refused resume with room cwd persisted a state record")
@@ -1130,8 +1130,8 @@ func TestGuestRuntimeGuardsRound7Regressions(t *testing.T) {
 	if _, _, err := n.forkWith(shortCtx, loadingGuestID, "", forkOptions{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("forkWith during state.isLoading() = %v, want DeadlineExceeded", err)
 	}
-	if _, err := n.assistantSend(shortCtx, loadingGuestID, "", "", "hi", nil, "", ""); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("assistantSend during state.isLoading() = %v, want DeadlineExceeded", err)
+	if _, err := n.admitAssistant(shortCtx, assistantMessage{id: loadingGuestID, text: "hi"}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("admitAssistant during state.isLoading() = %v, want DeadlineExceeded", err)
 	}
 	rh := &RuntimeHost{}
 	rh.hub.Bind(n)

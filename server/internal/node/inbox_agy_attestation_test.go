@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/identity"
+	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -98,13 +99,13 @@ func TestAgyInboxOriginAttestationStartAndSend(t *testing.T) {
 		}
 	}
 
-	gotID, err := n.assistantSend(context.Background(), "", cwd, agyAgent, "Investigate inbox message", nil, proto.ModeDefault, "", modelExecution{
+	gotID, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: agyAgent, text: "Investigate inbox message", mode: proto.ModeDefault}, modelExecution{
 		Origin:              originInbox,
 		OriginKnown:         true,
 		InboxPermissionMode: proto.ModeDefault,
 	})
 	if err != nil {
-		t.Fatalf("assistantSend inbox agy failed: %v", err)
+		t.Fatalf("admitAssistant inbox agy failed: %v", err)
 	}
 	if gotID != sessionID {
 		t.Fatalf("session id = %q, want %q", gotID, sessionID)
@@ -179,7 +180,7 @@ func TestAgyInboxAttestationRejectionsAndFailClosed(t *testing.T) {
 			}
 			return map[string]any{"ok": true}, nil
 		}
-		_, err := n.assistantSend(context.Background(), "", filepath.Join(n.home, ".persona", "assistant"), agyAgent, "hello", nil, proto.ModeDefault, "", modelExecution{
+		_, err := n.admitAssistant(context.Background(), assistantMessage{cwd: filepath.Join(n.home, ".persona", "assistant"), launcher: agyAgent, text: "hello", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		})
 		if err == nil {
@@ -243,7 +244,7 @@ func TestAgyInboxAttestationRejectionsAndFailClosed(t *testing.T) {
 					}
 					return map[string]any{"ok": true}, nil
 				}
-				_, err := n.assistantSend(context.Background(), "", filepath.Join(n.home, ".persona", "assistant"), agyAgent, "hello", nil, proto.ModeDefault, "", modelExecution{
+				_, err := n.admitAssistant(context.Background(), assistantMessage{cwd: filepath.Join(n.home, ".persona", "assistant"), launcher: agyAgent, text: "hello", mode: proto.ModeDefault}, modelExecution{
 					Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 				})
 				if err == nil {
@@ -354,7 +355,7 @@ func TestAgyInboxTrustGateRefusesUnverifiedRuntimes(t *testing.T) {
 				called = true
 				return map[string]any{"ok": true}, nil
 			}
-			_, err := n.assistantSend(context.Background(), "", filepath.Join(n.home, ".persona", "assistant"), agyAgent, "inbox", nil, proto.ModeDefault, "", modelExecution{
+			_, err := n.admitAssistant(context.Background(), assistantMessage{cwd: filepath.Join(n.home, ".persona", "assistant"), launcher: agyAgent, text: "inbox", mode: proto.ModeDefault}, modelExecution{
 				Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 			})
 			var re *rpc.Error
@@ -379,7 +380,7 @@ func TestAgyInboxTrustGateRefusesUnverifiedRuntimes(t *testing.T) {
 	const sid = "agy-legacy-unknown"
 	n.state.put(sid, sessionState{Launcher: agyAgent, Cwd: filepath.Join(n.home, ".persona", "assistant"), RuntimeAssistant: true})
 	n.runtimes.setSessions(conn, []proto.Session{{SessionID: sid, Agent: agyAgent, Status: proto.StatusIdle}})
-	_, err := n.assistantSend(context.Background(), sid, "", agyAgent, "continue", nil, proto.ModeDefault, "", modelExecution{
+	_, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, launcher: agyAgent, text: "continue", mode: proto.ModeDefault}, modelExecution{
 		Origin: originInbox, OriginKnown: false, OriginDecisionRequired: true,
 	})
 	if !errors.Is(err, errAssistantOriginUnknown) {
@@ -422,7 +423,7 @@ func TestAgyInboxKeepCurrentLiveRuntimeSession(t *testing.T) {
 	}
 
 	// While live (StatusIdle), changing inbox_permission_mode to bypassPermissions must honor keepCurrent and stay default!
-	if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "follow up", nil, proto.ModeBypass, "", modelExecution{
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "follow up", mode: proto.ModeBypass}, modelExecution{
 		Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeBypass,
 	}); err != nil {
 		t.Fatalf("live inbox send failed: %v", err)
@@ -433,7 +434,7 @@ func TestAgyInboxKeepCurrentLiveRuntimeSession(t *testing.T) {
 
 	// Once offline, the updated inbox_permission_mode applies on the next resume.
 	n.runtimes.setSessions(conn, []proto.Session{{SessionID: sid, Agent: agyAgent, Cwd: cwd, Status: proto.StatusOffline}})
-	if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "resume offline", nil, proto.ModeDefault, "", modelExecution{
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "resume offline", mode: proto.ModeDefault}, modelExecution{
 		Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeBypass,
 	}); err != nil {
 		t.Fatalf("offline inbox resume failed: %v", err)
@@ -475,12 +476,12 @@ func TestAgyInboxOriginChangeBusyAndIdleRestart(t *testing.T) {
 		}
 		return map[string]any{"ok": true}, nil
 	}
-	// Working ordinary session must refuse origin change with errAssistantOriginBusy.
-	_, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "inbox msg", nil, proto.ModeDefault, "", modelExecution{
+	// Working ordinary session must refuse origin change with nodeassistant.ErrOriginBusy.
+	_, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "inbox msg", mode: proto.ModeDefault}, modelExecution{
 		Origin: originInbox, OriginKnown: true, OriginDecisionRequired: true, InboxPermissionMode: proto.ModeDefault,
 	})
-	if !errors.Is(err, errAssistantOriginBusy) || sendCalled {
-		t.Fatalf("busy origin change: err=%v sendCalled=%v, want errAssistantOriginBusy/false", err, sendCalled)
+	if !errors.Is(err, nodeassistant.ErrOriginBusy) || sendCalled {
+		t.Fatalf("busy origin change: err=%v sendCalled=%v, want nodeassistant.ErrOriginBusy/false", err, sendCalled)
 	}
 
 	// Idle ordinary session receives restart_worker=true + fresh origin_token and requires re-attestation.
@@ -500,7 +501,7 @@ func TestAgyInboxOriginChangeBusyAndIdleRestart(t *testing.T) {
 		}
 		return map[string]any{"ok": true}, nil
 	}
-	if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "inbox msg idle", nil, proto.ModeDefault, "", modelExecution{
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "inbox msg idle", mode: proto.ModeDefault}, modelExecution{
 		Origin: originInbox, OriginKnown: true, OriginDecisionRequired: true, InboxPermissionMode: proto.ModeDefault,
 	}); err != nil {
 		t.Fatalf("idle origin change failed: %v", err)
@@ -663,7 +664,7 @@ func TestAgyInboxBlocksAutoToBypassFallbackAndPlanMode(t *testing.T) {
 	}
 
 	// Start with inbox_permission_mode="auto" must clamp to "default" (never "auto" or "bypassPermissions").
-	if _, err := n.assistantSend(context.Background(), "", cwd, agyAgent, "hi", nil, "auto", "", modelExecution{
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: agyAgent, text: "hi", mode: "auto"}, modelExecution{
 		Origin: originInbox, OriginKnown: true, InboxPermissionMode: "auto",
 	}); err != nil {
 		t.Fatalf("inbox start with auto mode failed: %v", err)
@@ -1131,19 +1132,19 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 		cwd := filepath.Join(n.home, ".persona", "assistant")
 		_ = os.MkdirAll(cwd, 0o700)
 
-		// 1. StatusBlocked refuses origin change with errAssistantOriginBusy.
+		// 1. StatusBlocked refuses origin change with nodeassistant.ErrOriginBusy.
 		const blockedSID = "agy-m3-blocked"
 		n.state.put(blockedSID, sessionState{Launcher: agyAgent, Cwd: cwd, AppMode: proto.ModeBypass, Origin: "user", OriginKnown: true, RuntimeAssistant: true})
 		n.runtimes.setSessions(conn, []proto.Session{{SessionID: blockedSID, Agent: agyAgent, Cwd: cwd, Status: proto.StatusBlocked}})
-		if _, err := n.assistantSend(context.Background(), blockedSID, cwd, agyAgent, "hi", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: blockedSID, cwd: cwd, launcher: agyAgent, text: "hi", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, OriginDecisionRequired: true, InboxPermissionMode: proto.ModeDefault,
-		}); !errors.Is(err, errAssistantOriginBusy) {
-			t.Fatalf("StatusBlocked origin change err = %v, want errAssistantOriginBusy", err)
+		}); !errors.Is(err, nodeassistant.ErrOriginBusy) {
+			t.Fatalf("StatusBlocked origin change err = %v, want nodeassistant.ErrOriginBusy", err)
 		}
 
 		// 2. Empty input refuses origin change without mutating Origin.
 		n.runtimes.setSessions(conn, []proto.Session{{SessionID: blockedSID, Agent: agyAgent, Cwd: cwd, Status: proto.StatusIdle}})
-		if _, err := n.assistantSend(context.Background(), blockedSID, cwd, agyAgent, "", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: blockedSID, cwd: cwd, launcher: agyAgent, mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, OriginDecisionRequired: true, InboxPermissionMode: proto.ModeDefault,
 		}); err == nil {
 			t.Fatal("origin change with empty input unexpectedly succeeded")
@@ -1160,7 +1161,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 			}
 			return map[string]any{"ok": true}, nil
 		}
-		if _, err := n.assistantSend(context.Background(), blockedSID, cwd, agyAgent, "attempt 1", nil, proto.ModeBypass, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: blockedSID, cwd: cwd, launcher: agyAgent, text: "attempt 1", mode: proto.ModeBypass}, modelExecution{
 			Origin: originInbox, OriginKnown: true, OriginDecisionRequired: true, InboxPermissionMode: proto.ModeDefault,
 		}); err == nil {
 			t.Fatal("expected first send failure")
@@ -1185,7 +1186,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 			}
 			return map[string]any{"ok": true}, nil
 		}
-		if _, err := n.assistantSend(context.Background(), blockedSID, cwd, agyAgent, "attempt 2", nil, proto.ModeBypass, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: blockedSID, cwd: cwd, launcher: agyAgent, text: "attempt 2", mode: proto.ModeBypass}, modelExecution{
 			Origin: originInbox, OriginKnown: true, OriginDecisionRequired: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
 			t.Fatalf("retry ordinary->inbox failed: %v", err)
@@ -1209,7 +1210,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 			}
 			return map[string]any{"ok": true}, nil
 		}
-		if _, err := n.assistantSend(context.Background(), blockedSID, cwd, agyAgent, "back to owner", nil, proto.ModeBypass, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: blockedSID, cwd: cwd, launcher: agyAgent, text: "back to owner", mode: proto.ModeBypass}, modelExecution{
 			Origin: "user", OriginKnown: true, OriginDecisionRequired: true,
 		}); err == nil {
 			t.Fatal("expected failed inbox->ordinary send")
@@ -1237,7 +1238,7 @@ func TestAgyInboxAdversarialLifecycleAndMajorInvariants(t *testing.T) {
 			}
 			return map[string]any{"ok": true}, nil
 		}
-		if _, err := n.assistantSend(context.Background(), blockedSID, cwd, agyAgent, "back to owner ok", nil, proto.ModeBypass, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: blockedSID, cwd: cwd, launcher: agyAgent, text: "back to owner ok", mode: proto.ModeBypass}, modelExecution{
 			Origin: "user", OriginKnown: true, OriginDecisionRequired: true,
 		}); err != nil {
 			t.Fatalf("inbox->ordinary transition failed: %v", err)
@@ -1408,10 +1409,10 @@ func TestAgyAssistantSendInvalidatesItemsFlights(t *testing.T) {
 	}()
 	<-firstItemsStarted
 
-	// assistantSendRuntime MUST invalidate runtimeItemsFlights so post-send reads do not coalesce with the stale empty flight.
-	if _, err := n.assistantSendRuntime(context.Background(), conn, sessionID, cwd, agyAgent, "active turn prompt", nil, "", false, false, false, "", true, nil, 0); err != nil {
+	// sendRuntimeInput MUST invalidate runtimeItemsFlights so post-send reads do not coalesce with the stale empty flight.
+	if _, err := n.sendRuntimeInput(context.Background(), bound(n, sessionID), conn, sessionID, cwd, agyAgent, "active turn prompt", nil, "", false, false, false, "", true, nil, 0); err != nil {
 		close(releaseFirstItems)
-		t.Fatalf("assistantSendRuntime: %v", err)
+		t.Fatalf("sendRuntimeInput: %v", err)
 	}
 
 	res, err, handled := n.runtimeHandle(context.Background(), conn, "session.items", rawReq)
@@ -1524,7 +1525,7 @@ func TestAgyInboxCompactionAttestationAndFailClosed(t *testing.T) {
 			t.Fatalf("idle auto-compact missing inbox_policy: %+v", idleParams)
 		}
 
-		// 2. Pre-input auto-compact before assistantSend uses its own fresh origin_token, distinct from the subsequent input send's token.
+		// 2. Pre-input auto-compact before admitAssistant uses its own fresh origin_token, distinct from the subsequent input send's token.
 		n.state.put(preSID, sessionState{
 			Launcher:         agyAgent,
 			Cwd:              cwd,
@@ -1545,10 +1546,10 @@ func TestAgyInboxCompactionAttestationAndFailClosed(t *testing.T) {
 		mu.Lock()
 		sends = nil
 		mu.Unlock()
-		if _, err := n.assistantSend(context.Background(), preSID, cwd, agyAgent, "follow up after idle", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: preSID, cwd: cwd, launcher: agyAgent, text: "follow up after idle", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
-			t.Fatalf("assistantSend with pre-input inbox auto-compact failed: %v", err)
+			t.Fatalf("admitAssistant with pre-input inbox auto-compact failed: %v", err)
 		}
 		mu.Lock()
 		gotSends := slices.Clone(sends)
@@ -1642,10 +1643,10 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		}
 
 		// 1. Queued turn keeps its single-use token valid for 10m (> 5m start TTL, < 20m queued TTL).
-		if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "queued msg 1", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "queued msg 1", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
-			t.Fatalf("queued assistantSend 1 failed: %v", err)
+			t.Fatalf("queued admitAssistant 1 failed: %v", err)
 		}
 		mu.Lock()
 		tokQueued1 := lastTok
@@ -1664,10 +1665,10 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		}
 
 		// 2. Queued token past originQueuedTTL (21m) MUST expire and fail closed.
-		if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "queued msg 2", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "queued msg 2", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
-			t.Fatalf("queued assistantSend 2 failed: %v", err)
+			t.Fatalf("queued admitAssistant 2 failed: %v", err)
 		}
 		mu.Lock()
 		tokQueued2 := lastTok
@@ -1680,10 +1681,10 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		}
 
 		// 3. Demoting the session out of origin:inbox immediately revokes any lingering queued token.
-		if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "queued msg 3", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "queued msg 3", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
-			t.Fatalf("queued assistantSend 3 failed: %v", err)
+			t.Fatalf("queued admitAssistant 3 failed: %v", err)
 		}
 		mu.Lock()
 		tokRevoke := lastTok
@@ -1751,7 +1752,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		defer expireShort()
 		errCh := make(chan error, 1)
 		go func() {
-			_, err := n.assistantSend(shortCtx, sid, cwd, agyAgent, "msg during cold gate", nil, proto.ModeDefault, "", modelExecution{
+			_, err := n.admitAssistant(shortCtx, assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "msg during cold gate", mode: proto.ModeDefault}, modelExecution{
 				Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 			})
 			errCh <- err
@@ -1774,10 +1775,10 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		})
 
 		// Attempt 2 retry MUST mint a fresh distinct origin_token and succeed cleanly.
-		if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "retry msg", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "retry msg", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
-			t.Fatalf("retry assistantSend failed: %v", err)
+			t.Fatalf("retry admitAssistant failed: %v", err)
 		}
 		mu.Lock()
 		gotTokens := slices.Clone(tokens)
@@ -1828,7 +1829,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 			return map[string]any{"ok": true}, nil
 		}
 
-		if _, err := n.assistantSend(context.Background(), "", cwd, agyAgent, "start attempt 1", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: agyAgent, text: "start attempt 1", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err == nil {
 			t.Fatal("expected first start attempt to fail")
@@ -1844,7 +1845,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		}
 
 		// Second attempt obtains a fresh origin_token and succeeds.
-		sid, err := n.assistantSend(context.Background(), "", cwd, agyAgent, "start attempt 2", nil, proto.ModeDefault, "", modelExecution{
+		sid, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: agyAgent, text: "start attempt 2", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		})
 		if err != nil || sid != "agy-inbox-retry-ok" {
@@ -1881,7 +1882,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		defer expireTrans()
 		errCh := make(chan error, 1)
 		go func() {
-			_, err := n.assistantSend(tctx, ordSID, cwd, agyAgent, "transition", nil, proto.ModeDefault, "", modelExecution{
+			_, err := n.admitAssistant(tctx, assistantMessage{id: ordSID, cwd: cwd, launcher: agyAgent, text: "transition", mode: proto.ModeDefault}, modelExecution{
 				Origin: originInbox, OriginKnown: true, OriginDecisionRequired: true, InboxPermissionMode: proto.ModeDefault,
 			})
 			errCh <- err
@@ -1955,7 +1956,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		}
 
 		// 1. Non-queued successful session.send MUST immediately remove its unconsumed origin_token.
-		if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "live send", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "live send", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
 			t.Fatalf("live session.send failed: %v", err)
@@ -2065,7 +2066,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 
 		// 1. session.close on a runtimeAssistant session immediately revokes queued 20m tokens.
 		queueReply()
-		if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "queued before close", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "queued before close", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
 			t.Fatalf("queued send before close failed: %v", err)
@@ -2084,7 +2085,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 
 		// 2. Successful session.interrupt immediately revokes queued 20m tokens.
 		queueReply()
-		if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "queued before interrupt", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "queued before interrupt", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
 			t.Fatalf("queued send before interrupt failed: %v", err)
@@ -2116,7 +2117,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		// 4. Demoting inbox -> user revokes queued tokens BEFORE session.send returns and never rolls back Origin to inbox.
 		n.runtimes.setSessions(conn, []proto.Session{{SessionID: sid, Agent: agyAgent, Cwd: cwd, Status: proto.StatusWorking}})
 		queueReply()
-		if _, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "queued before demote", nil, proto.ModeDefault, "", modelExecution{
+		if _, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "queued before demote", mode: proto.ModeDefault}, modelExecution{
 			Origin: originInbox, OriginKnown: true, InboxPermissionMode: proto.ModeDefault,
 		}); err != nil {
 			t.Fatalf("queued send before demote failed: %v", err)
@@ -2138,7 +2139,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 		}
 		demoteDone := make(chan error, 1)
 		go func() {
-			_, err := n.assistantSend(context.Background(), sid, cwd, agyAgent, "switch back to owner", nil, proto.ModeBypass, "", modelExecution{
+			_, err := n.admitAssistant(context.Background(), assistantMessage{id: sid, cwd: cwd, launcher: agyAgent, text: "switch back to owner", mode: proto.ModeBypass}, modelExecution{
 				Origin: "user", OriginKnown: true, OriginDecisionRequired: true,
 			})
 			demoteDone <- err
@@ -2185,7 +2186,7 @@ func TestAgyInboxOriginTokenTTLQueueTimeoutAndRetry(t *testing.T) {
 			wg.Add(2)
 			go func() {
 				defer wg.Done()
-				_, _ = n.assistantSend(context.Background(), raceSID, cwd, agyAgent, "demote", nil, proto.ModeBypass, "", modelExecution{
+				_, _ = n.admitAssistant(context.Background(), assistantMessage{id: raceSID, cwd: cwd, launcher: agyAgent, text: "demote", mode: proto.ModeBypass}, modelExecution{
 					Origin: "user", OriginKnown: true, OriginDecisionRequired: true,
 				})
 			}()

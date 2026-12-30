@@ -23,7 +23,7 @@ func init() {
 type stoppedBackgroundTasksKey struct{}
 
 // withStoppedBackgroundTasks attaches the background task descriptions explicitly stopped by the owner
-// so assistantSend delivers the stopped-tasks notice into the agent's next message.
+// so admitAssistant delivers the stopped-tasks notice into the agent's next message.
 func withStoppedBackgroundTasks(ctx context.Context, tasks []string) context.Context {
 	if len(tasks) == 0 {
 		return ctx

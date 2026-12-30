@@ -20,7 +20,7 @@ func TestAssistantAnswerAgainRequiresTheSameIdleTurn(t *testing.T) {
 	n := f.n
 	ctx := t.Context()
 	cwd := ownAssistantDir(t, n)
-	id, err := n.assistantSend(ctx, "", cwd, "claude", "Check today's usage.", nil, "", "")
+	id, err := n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "Check today's usage."})
 	if err != nil {
 		t.Fatal(err)
 	}

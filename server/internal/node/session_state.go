@@ -40,7 +40,7 @@ import (
 type stateFile struct {
 	// persistMu orders each snapshot and Sessions mutation with its persist callback. Acquire it before mu and release
 	// it only after persist returns; neither n.mu nor mu is held across persist. Node recovery/ultracode writers take
-	// their recoveryPersistMu / ultracodeState.persistMu before this lock (releasing n.mu after their own snapshots),
+	// their own lock (nodeassistant.Owner.RecordMark, ultracodeState.persistMu) before this one (releasing n.mu after their own snapshots),
 	// and switchShare.drain releases switchShare.mu before adoptSwitch takes it.
 	persistMu             sync.Mutex
 	mu                    sync.Mutex
@@ -1592,7 +1592,7 @@ func (s *stateFile) modelSessions() map[string]nodeassistant.W122ModelSession {
 	out := make(map[string]nodeassistant.W122ModelSession, len(s.Sessions))
 	for id, v := range s.Sessions {
 		recovery := record.CloneDeep(v.ModelRecovery)
-		out[id] = nodeassistant.W122NewModelSession(true, v.Launcher, v.ModelFromRecovery, recovery)
+		out[id] = nodeassistant.W122NewModelSession(true, v.IsMain, v.FollowsSetting, v.Launcher, v.ModelFromRecovery, recovery)
 	}
 	return out
 }

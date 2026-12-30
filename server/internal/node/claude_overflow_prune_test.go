@@ -69,7 +69,7 @@ func TestOverflowHealSkipsSessionOpenElsewhere(t *testing.T) {
 // receives /compact and the transcript is pruned with a backup.
 func TestAssistantCompactWarmOverflowHealsAndColdStarts(t *testing.T) {
 	f := cliTest(t)
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func TestAssistantCompactWarmOverflowHealsAndColdStarts(t *testing.T) {
 // ordinary in-place /compact path, even when the transcript has a trailing overflow.
 func TestAssistantCompactWarmOverflowExternalClaudeElsewhereSkipsKill(t *testing.T) {
 	f := cliTest(t)
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "", cliExec())
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,7 @@ import (
 // A direction lead the manager attests with is_leader and the idle compaction policy goes through
 // the same unattended-delivery compaction gate as main (#15318 delivered the window but the node
 // state machine still required IsMain). The role is persisted by the send itself: the early
-// handle-level note runs before persistence, so the in-assistantSend note must establish the
+// handle-level note runs before persistence, so the in-admitAssistant note must establish the
 // record after IsLeader is written.
 func TestIdleCompactionLeaderBeforeUnattendedDelivery(t *testing.T) {
 	n, p, sink := idleCompactFixture(t, func(v *procNow) { v.Model.IsMain, v.Model.IsLeader = false, true })

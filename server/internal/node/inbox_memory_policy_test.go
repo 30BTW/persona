@@ -154,13 +154,13 @@ printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > "$CLI_FAKE_DIR/last-disable-
 	}
 
 	// OriginInbox conversation: CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 in env and settings, no autoMemoryDirectory.
-	inboxID, err := f.n.assistantSend(context.Background(), "", cwd, "claude", "Investigate item", nil, proto.ModeDefault, "", modelExecution{
+	inboxID, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: "claude", text: "Investigate item", mode: proto.ModeDefault}, modelExecution{
 		Origin:              originInbox,
 		OriginKnown:         true,
 		InboxPermissionMode: proto.ModeDefault,
 	})
 	if err != nil {
-		t.Fatalf("inbox assistantSend: %v", err)
+		t.Fatalf("inbox admitAssistant: %v", err)
 	}
 	f.idle(t, inboxID)
 	if envVal := f.file("last-disable-auto-mem"); envVal != "1" {
@@ -175,12 +175,12 @@ printf '%s' "${CLAUDE_CODE_DISABLE_AUTO_MEMORY-}" > "$CLI_FAKE_DIR/last-disable-
 	}
 
 	// Ordinary conversation: autoMemoryDirectory is present and CLAUDE_CODE_DISABLE_AUTO_MEMORY is not set.
-	ordID, err := f.n.assistantSend(context.Background(), "", cwd, "claude", "Hello", nil, proto.ModeDefault, "", modelExecution{
+	ordID, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: "claude", text: "Hello", mode: proto.ModeDefault}, modelExecution{
 		Origin:      "user",
 		OriginKnown: true,
 	})
 	if err != nil {
-		t.Fatalf("ordinary assistantSend: %v", err)
+		t.Fatalf("ordinary admitAssistant: %v", err)
 	}
 	f.idle(t, ordID)
 	if ordEnvVal := f.file("last-disable-auto-mem"); ordEnvVal == "1" {
@@ -232,7 +232,7 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	}
 	codexapptest.CheckMemoryStart(t, inboxTrace, sharedMem, true)
 	n.noteModes(pInbox.ID(), proto.ModeDefault, "")
-	if err := n.deliverCodex(context.Background(), pInbox.Codex(), "", "Investigate inbox item", nil); err != nil {
+	if err := askCodex(context.Background(), n, pInbox.Codex(), "", "Investigate inbox item", nil); err != nil {
 		t.Fatalf("inbox deliver: %v", err)
 	}
 	codexapptest.CheckMemoryRoots(t, inboxTrace, "")
@@ -279,7 +279,7 @@ func TestInboxCodexOmitsMemoryPromptWritableRootsAndAutoAllow(t *testing.T) {
 	}
 	codexapptest.CheckMemoryStart(t, ordTrace, wantRealMem, false)
 	n.noteModes(pOrd.ID(), proto.ModeDefault, "")
-	if err := n.deliverCodex(context.Background(), pOrd.Codex(), "", "Hello ordinary", nil); err != nil {
+	if err := askCodex(context.Background(), n, pOrd.Codex(), "", "Hello ordinary", nil); err != nil {
 		t.Fatalf("ordinary deliver: %v", err)
 	}
 	codexapptest.CheckMemoryRoots(t, ordTrace, wantRealMem)
@@ -480,7 +480,7 @@ func TestInboxBuiltinAgyDeniesSharedMemoryWithoutApprovalCard(t *testing.T) {
 	}
 
 	// 1. OriginInbox built-in Antigravity start + send.
-	if _, err := n.assistantSend(context.Background(), "", cwd, agyAgent, "Investigate inbox message", nil, proto.ModeDefault, "", modelExecution{
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: agyAgent, text: "Investigate inbox message", mode: proto.ModeDefault}, modelExecution{
 		Origin:              originInbox,
 		OriginKnown:         true,
 		InboxPermissionMode: proto.ModeDefault,
@@ -563,7 +563,7 @@ func TestInboxBuiltinAgyDeniesSharedMemoryWithoutApprovalCard(t *testing.T) {
 	}
 
 	// 2. Ordinary built-in Antigravity session on the same node keeps memory_dir and memory instructions unchanged.
-	if _, err := n.assistantSend(context.Background(), "", cwd, agyAgent, "Hello ordinary agy", nil, proto.ModeDefault, "", modelExecution{
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: agyAgent, text: "Hello ordinary agy", mode: proto.ModeDefault}, modelExecution{
 		Origin:      "user",
 		OriginKnown: true,
 	}); err != nil {

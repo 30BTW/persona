@@ -143,7 +143,7 @@ func TestNodeSendTimingLogsTheSendTimingLine(t *testing.T) {
 }
 
 // A send that came through session.send carries one timing from when the node received it (WithNodeSend): the marks on
-// the way, whichever way it goes, are that timing's (NodeSendOf), and assistantSend takes it instead of starting another
+// the way, whichever way it goes, are that timing's (NodeSendOf), and admitAssistant takes it instead of starting another
 // (NodeSendIn) while that send is under way. Via notes the way it went in (an unlisted one is left out); Handed marks input_written once, so the
 // terminal's own mark and the handler's after it make one line and one end. A context without one records nothing.
 func TestNodeSendCarriedOnTheWay(t *testing.T) {

@@ -14,9 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
-	"github.com/nwverse/persona/server/internal/node/mcpcatalog"
 	"github.com/nwverse/persona/server/internal/node/sessionexec"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -33,7 +31,7 @@ func controlFile(t *testing.T, f *cliFixture, name, contents string) {
 func controlStart(t *testing.T) (*cliFixture, string) {
 	t.Helper()
 	f := cliTest(t)
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "default", "medium", cliExec())
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello", mode: "default", effort: "medium"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +249,7 @@ func TestAssistantControlStartupRefusal(t *testing.T) {
 		t.Run(field, func(t *testing.T) {
 			f := cliTest(t)
 			controlFile(t, f, "control-"+field+"-error.json", `"Setting refused"`)
-			_, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "acceptEdits", "high", cliExec())
+			_, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello", mode: "acceptEdits", effort: "high"}, cliExec())
 			checkControlRefusal(t, err, "Setting refused")
 			if strings.Contains(f.file("stdin.jsonl"), `"type":"user"`) {
 				t.Fatal("sent a user message after refusing its settings")
@@ -278,7 +276,7 @@ func TestAssistantControlStartupRefusal(t *testing.T) {
 // A failed first start restores shown state, but a genuine missing-command retry must still carry the request.
 func TestAssistantControlStartRetryKeepsRequestedSettings(t *testing.T) {
 	f := cliTest(t)
-	shortStartRetries(t, 10*time.Millisecond)
+	f.n.startTries = nodeassistant.NewStartTries(3, 10*time.Millisecond)
 	script := `if [ ! -e "$CLI_FAKE_DIR/retry-ready" ]; then
   : > "$CLI_FAKE_DIR/retry-ready"
   echo 'zsh: command not found: claude' >&2
@@ -286,7 +284,7 @@ func TestAssistantControlStartRetryKeepsRequestedSettings(t *testing.T) {
 fi
 ` + fakeCLI
 	replaceFakeClaude(t, script)
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "acceptEdits", "high")
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello", mode: "acceptEdits", effort: "high"})
 	if err != nil {
 		t.Fatalf("retry with settings: %v", err)
 	}
@@ -296,44 +294,6 @@ fi
 	if input := f.file("stdin.jsonl"); !strings.Contains(input, `"mode":"acceptEdits"`) || !strings.Contains(input, `"effortLevel":"high"`) {
 		t.Fatalf("retry dropped requested settings: %s", input)
 	}
-}
-
-func newTestClaudeControl(stdin io.WriteCloser) testkit.ClaudeControl {
-	p := testProc(agentexec.ProcessStart{Stdin: stdin})
-	if stdin == nil {
-		p = testProc(agentexec.ProcessStart{Agent: "claude", Stdin: discardControlWriter{}, Born: time.Now()}, func(p *nodeassistant.Process) { p.WatchedOn(nil, nil, false) })
-	}
-	return testkit.ClaudeControl{
-		Send: p.Control, Started: p.Started,
-		Reply: func(id, subtype, message string) {
-			p.ControlResponse(agentexec.ControlResponse{RequestID: agentexec.ControlRequestID(id), Subtype: subtype, Error: agentexec.ControlError(message)})
-		},
-		Pending: p.EditBlocked, // idle otherwise
-		Timeout: func(err error) (string, time.Duration) {
-			if timeout, ok := errors.AsType[*nodeassistant.ControlTimeoutError](err); ok {
-				return timeout.Waited()
-			}
-			return "", 0
-		},
-	}
-}
-
-func TestAssistantControlWriteFailure(t *testing.T) {
-	testkit.CheckClaudeControlWriteFailure(t, newTestClaudeControl)
-}
-
-func TestAssistantControlCancellationWhileStdinBlocked(t *testing.T) {
-	testkit.CheckClaudeControlCancellationWhileStdinBlocked(t, newTestClaudeControl)
-}
-
-func TestAssistantControlCancellationAndLateResponses(t *testing.T) {
-	testkit.CheckClaudeControlCancellationAndLateResponses(t, newTestClaudeControl, &lineSink{}, cliWait)
-}
-
-func TestAssistantControlMCPDeadlines(t *testing.T) {
-	testkit.CheckClaudeControlMCPDeadlines(t, newTestClaudeControl, map[string]time.Duration{
-		"mcp_status": mcpcatalog.DefaultClaudeStartupWait, "mcp_reconnect": mcpcatalog.DefaultClaudeReloadWait,
-	})
 }
 
 func TestAssistantMCPStartupCallerEndsBeforeDelivery(t *testing.T) {
@@ -381,7 +341,7 @@ func TestAssistantMCPStartupReusedProcessEOF(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cwd := t.TempDir()
-	id, err := f.n.assistantSend(ctx, "", cwd, "claude", "", nil, "default", "medium", cliExec())
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", mode: "default", effort: "medium"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -389,7 +349,7 @@ func TestAssistantMCPStartupReusedProcessEOF(t *testing.T) {
 	if p == nil || strings.Contains(f.file("stdin.jsonl"), "mcp_status") {
 		t.Fatal("expected allocation without a probe")
 	}
-	_, err = f.n.assistantSend(ctx, id, cwd, "claude", "first", nil, "default", "medium", cliExec())
+	_, err = f.n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: "first", mode: "default", effort: "medium"}, cliExec())
 	if !errors.Is(err, io.EOF) || !sessionexec.ConfirmedNotDelivered(err) ||
 		err.Error() != i18n.T(i18n.From(ctx), "node-assistant-start.not_delivered") {
 		t.Fatalf("want localized non-delivery with EOF cause, got %#v", err)
@@ -405,7 +365,7 @@ func TestAssistantMCPStartupExemptions(t *testing.T) {
 
 		execution := cliExec()
 		execution.TurnResumeToolsDisabled = disabled
-		id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "", execution)
+		id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"}, execution)
 		if err != nil {
 			t.Fatal(err)
 		}

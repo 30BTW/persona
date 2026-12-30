@@ -26,7 +26,7 @@ func (n *Node) heldFallbackWithExpiry(id, launcher string, asked modelExecution)
 		return asked, held.Expired()
 	}
 	s, ok := n.state.get(id)
-	asked.Execution = nodeassistant.AfterRestart(asked.Execution, launcher, n.recoveryMarks[id], s.ModelRecovery,
+	asked.Execution = nodeassistant.AfterRestart(asked.Execution, launcher, n.processes.MarkOf(markRecords{n}, id),
 		assistantrecovery.NewColdState(s.Launcher, s.Model, s.ModelEffort, s.ModelFingerprint, ok))
 	return asked, false
 }
@@ -36,6 +36,6 @@ func (n *Node) heldFallbackWithExpiry(id, launcher string, asked modelExecution)
 func (n *Node) commitModelChoice(id string, execution modelExecution) {
 	if execution.NewModelChoice {
 		n.processes.ModelChosen(id)
-		n.clearModelRecovery(id)
+		n.processes.ClearMark(markRecords{n}, id)
 	}
 }

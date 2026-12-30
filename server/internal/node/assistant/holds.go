@@ -124,13 +124,9 @@ func (h hold) answering(asked modelswitch.Execution) modelswitch.Execution {
 }
 
 // AfterRestart is asked for a conversation without a hold: a restart of the node loses the holds, and only the marker of
-// the switch is left, in memory (live) or else in the session's record (saved, with what else that says). Asked for
+// the switch is left (MarkOf), and what else the session's record says. Asked for
 // another model than the marker says it was moved from, or on another launcher than the session ran on, it is a new choice.
-func AfterRestart(asked modelswitch.Execution, launcher string, live, saved *proto.ModelRecovery, session assistantrecovery.ColdState) modelswitch.Execution {
-	marker := live
-	if marker == nil {
-		marker = saved
-	}
+func AfterRestart(asked modelswitch.Execution, launcher string, marker *proto.ModelRecovery, session assistantrecovery.ColdState) modelswitch.Execution {
 	if assistantrecovery.Switched(marker) {
 		_, _, asked.NewModelChoice = assistantrecovery.ReconstructCold(marker, Choice(asked), launcher, session)
 	}
@@ -166,11 +162,12 @@ func (o *Owner) ForgetHold(id string) {
 }
 
 // LeaveHolds takes what this connection knows for the next one.
+// The marks stay behind: the next connection reads them from the sessions' records.
 func (o *Owner) LeaveHolds() Holds {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	left := o.holds
-	o.holds = Holds{}
+	o.holds, o.marks = Holds{}, nil
 	return left
 }
 

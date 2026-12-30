@@ -380,7 +380,7 @@ func (r conversationRuntime) BarsCodexMode(ctx context.Context, execution models
 }
 
 // EditBlocked does not count Codex's background terminals as work, unless the mode needs a new process: that one
-// would kill them, and until then every send would be refused (errAssistantOriginBusy).
+// would kill them, and until then every send would be refused (nodeassistant.ErrOriginBusy).
 func (r conversationRuntime) EditBlocked(id string) bool {
 	p := r.proc
 	r.n.mu.Lock()

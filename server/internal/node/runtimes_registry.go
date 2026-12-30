@@ -90,7 +90,7 @@ type runtimeRegistry struct {
 	lastInstance map[string]string
 	// lastDataDir: runtime id -> most recent cleaned non-empty DataDir, used to detect profile switches across reconnects.
 	lastDataDir map[string]string
-	// originStarts holds single-use pending origin attestation tokens registered by assistantSendRuntime before
+	// originStarts holds single-use pending origin attestation tokens registered by sendRuntimeInput before
 	// invoking session.start or session.send on a verified built-in companion.
 	originStarts map[string]*runtimereg.PendingToken[*runtimeConn]
 	// originEpoch tracks per-session monotonic revocation epochs so an in-flight attestSessionOrigin that

@@ -305,7 +305,7 @@ func TestAgyCompanionSendClearsStoppedMark(t *testing.T) {
 		})
 	})
 
-	t.Run("assistantSendRuntime and assistantCompactRuntime clear agyStopped on accepted prompt and keep it on error", func(t *testing.T) {
+	t.Run("sendRuntimeInput and assistantCompactRuntime clear agyStopped on accepted prompt and keep it on error", func(t *testing.T) {
 		n, hub := runtimeNode(t)
 		assistantHub(hub)
 		closedAt := time.Now()
@@ -322,21 +322,21 @@ func TestAgyCompanionSendClearsStoppedMark(t *testing.T) {
 		})
 
 		// Empty input (!hasInput) must not clear agyStopped.
-		if _, err := n.assistantSendRuntime(context.Background(), n.runtimes.ownerOf(convRow), convRow, cwd, agyAgent, "", nil, "", false, false, false, "", false, nil, 0); err != nil {
-			t.Fatalf("empty assistantSendRuntime: %v", err)
+		if _, err := n.sendRuntimeInput(context.Background(), bound(n, convRow), n.runtimes.ownerOf(convRow), convRow, cwd, agyAgent, "", nil, "", false, false, false, "", false, nil, 0); err != nil {
+			t.Fatalf("empty sendRuntimeInput: %v", err)
 		}
 		if row, ok := agyCompanionStoppedRow(listSessions(t, n), convRow); !ok || !isUserStoppedRow(row) {
-			t.Fatalf("empty assistantSendRuntime cleared agyStopped: %+v", row)
+			t.Fatalf("empty sendRuntimeInput cleared agyStopped: %+v", row)
 		}
 
 		// Real prompt clears agyStopped and unmasks StatusWorking immediately.
 		setRuntimeAnswer(host, func(method string, _ json.RawMessage) (any, error) {
 			return map[string]any{"ok": true}, nil
 		})
-		if _, err := n.assistantSendRuntime(context.Background(), n.runtimes.ownerOf(convRow), convRow, cwd, agyAgent, "follow up", nil, "", false, false, false, "", false, nil, 0); err != nil {
-			t.Fatalf("assistantSendRuntime: %v", err)
+		if _, err := n.sendRuntimeInput(context.Background(), bound(n, convRow), n.runtimes.ownerOf(convRow), convRow, cwd, agyAgent, "follow up", nil, "", false, false, false, "", false, nil, 0); err != nil {
+			t.Fatalf("sendRuntimeInput: %v", err)
 		}
-		waitFor(t, "hub observes unmasked StatusWorking after assistantSendRuntime", func() bool {
+		waitFor(t, "hub observes unmasked StatusWorking after sendRuntimeInput", func() bool {
 			row, ok := agyCompanionStoppedRow(hub.lastList(), convRow)
 			return ok && row.Status == proto.StatusWorking && (row.Capabilities == nil || row.Capabilities.StopCause == "")
 		})

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 )
 
@@ -18,7 +19,7 @@ func TestAssistantSendFailsWhenTheLauncherDoesNotStart(t *testing.T) {
 	fakeClaudeHome(t, "printf '\\033[31mERROR\\033[0m: gitstatus failed\\n\\n' >&2\necho 'personad launch opus: no persona node: dial unix node.sock: connect: connection refused' >&2\nexit 1\n")
 	n := codexTestNode(t)
 	withFakeHub(t, n)
-	_, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "")
+	_, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello"})
 	if err == nil {
 		t.Fatal("a launcher that did not start answered ok")
 	}
@@ -41,9 +42,9 @@ sleep 30
 	n := codexTestNode(t)
 	withFakeHub(t, n)
 	start := time.Now()
-	id, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "", "")
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello"})
 	mustErr(t, err)
-	if time.Since(start) >= assistantStartWait {
+	if time.Since(start) >= nodeassistant.StartWait {
 		t.Fatalf("waited the whole start wait (%v) for a process that started", time.Since(start))
 	}
 	n.stopAssistant(id)
@@ -58,19 +59,19 @@ func TestAssistantSendKeepsFrozenInstructionsUntilCompaction(t *testing.T) {
 	cwd := t.TempDir()
 	mustErr(t, nodeassistant.WriteAssistantInstructionFiles(cwd, "stacked_bar", "stacked_bar"))
 	ctx := context.Background()
-	id, err := n.assistantSend(ctx, "", cwd, "claude", "hello", nil, "", "")
+	id, err := n.admitAssistant(ctx, assistantMessage{cwd: cwd, launcher: "claude", text: "hello"})
 	mustErr(t, err)
 	defer func() { n.stopAssistant(id) }()
 	f := &cliFixture{n: n}
 	first := f.proc(id)
 	waitFor(t, "the turn to end", func() bool { return f.turnOver(id) })
 	mustErr(t, nodeassistant.WriteAssistantInstructionFiles(cwd, "ring", "ring"))
-	_, err = n.assistantSend(ctx, id, "", "", "before compaction", nil, "", "")
+	_, err = n.admitAssistant(ctx, assistantMessage{id: id, text: "before compaction"})
 	mustErr(t, err)
 	w63Check(t, f.proc(id) == first && nowOf(first).Model.FixedInstructions == "stacked_bar", "restarted or altered frozen instructions before compaction")
 	waitFor(t, "the turn to end", func() bool { return f.turnOver(id) })
 	n.contextCompacted(id)
-	_, err = n.assistantSend(ctx, id, "", "", "after compaction", nil, "", "")
+	_, err = n.admitAssistant(ctx, assistantMessage{id: id, text: "after compaction"})
 	mustErr(t, err)
 	p := f.proc(id)
 	w63Check(t, p != first && p != nil && nowOf(p).Model.FixedInstructions == "ring", "did not adopt updated instructions after compaction")
@@ -110,4 +111,20 @@ func TestReplacedProcessLeavesItsSuccessorAlone(t *testing.T) {
 	q.WaitedFor()
 	n.AssistantExited(q, nil)
 	w63Check(t, n.execution().Output().Delta("conv") == "" && k.holder("conv") == nil, "the last process left something behind")
+}
+
+// A send that failed stops the process it was bound to, never the one another start put in its place meanwhile.
+func TestAFailedSendLeavesTheReplacementAlone(t *testing.T) {
+	n := assistantNode(t)
+	start := agentexec.ProcessStart{ID: "conv", Agent: "claude", Stdin: &stdinBuf{}, Cmd: &exec.Cmd{}}
+	p, q := testProc(start), testProc(start)
+	n.publishSession(p)
+	n.publishSession(q)
+	n.stopAssistantOf(p)
+	if n.processes.Session("conv") != q || q.Stopped() || p.Stopped() {
+		t.Fatalf("the failed send reached the replacement: kept %v, stopped %v", n.processes.Session("conv") == q, q.Stopped())
+	}
+	if n.stopAssistantOf(q); n.processes.Has("conv") || !q.Stopped() {
+		t.Fatal("a failed send left its own process running")
+	}
 }

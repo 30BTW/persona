@@ -76,7 +76,7 @@ func queueOf(t interface{ Fatal(...any) }, texts ...string) (*Process, *queueCLI
 	c.p = newProcess(agentexec.ProcessStart{Agent: "claude", Stdin: c})
 	for i, text := range texts {
 		in := agentexec.ProcessInput{Text: text, Content: agentexec.MessageContent(contentOf([]map[string]any{{"type": "text", "text": fmt.Sprint(i)}}))}
-		if err := c.p.WriteInput(in); err != nil {
+		if err := c.p.writeInput(in); err != nil {
 			t.Fatal(err)
 		}
 	}

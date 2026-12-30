@@ -66,8 +66,8 @@ func (c *CodexConn) Noticed(method string, params json.RawMessage) { c.startup.O
 // AwaitsTools: c's thread was given the Persona MCP server, so its first turn waits for that. space: with the Space tools.
 func (c *CodexConn) AwaitsTools(space bool, logf func(string, ...any)) { c.startup.Arm(space, logf) }
 
-// StartTurn sends turn/start once those tools are there, and returns when it did.
-func (c *CodexConn) StartTurn(ctx context.Context, thread string, params, out any) (time.Time, error) {
+// startTurn sends turn/start once those tools are there, and returns when it did.
+func (c *CodexConn) startTurn(ctx context.Context, thread string, params, out any) (time.Time, error) {
 	return c.startup.StartTurn(ctx, thread, c.Call, params, out)
 }
 

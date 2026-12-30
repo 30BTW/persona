@@ -1,45 +1,62 @@
 package assistant
 
-import "github.com/nwverse/persona/server/internal/proto"
+import (
+	"maps"
 
-// W122PutMarker stores r for id in the marker map, initializing a nil map.
-// A nil r deletes the entry. The caller supplies the map and writes the
-// returned map back to the node field.
-func W122PutMarker(marks map[string]*proto.ModelRecovery, id string, r *proto.ModelRecovery) map[string]*proto.ModelRecovery {
-	if r == nil {
-		delete(marks, id)
-		return marks
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
+// mark is what the apps are shown of conversation id's model recovery (#7824): the working copy of what the session's
+// record keeps, nil for nothing. known is false while only the record can say, as after a restart; a mark that was ended is
+// known to be none, also before the record says so. Treat the mark as immutable.
+func (o *Owner) mark(id string) (r *proto.ModelRecovery, known bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	r, known = o.marks[id]
+	return r, known
+}
+
+func (o *Owner) setMark(id string, r *proto.ModelRecovery) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.setMarkLocked(id, r)
+}
+
+func (o *Owner) setMarkLocked(id string, r *proto.ModelRecovery) {
+	if o.marks == nil {
+		o.marks = map[string]*proto.ModelRecovery{}
 	}
-	if marks == nil {
-		marks = map[string]*proto.ModelRecovery{}
+	o.marks[id] = r
+}
+
+// swapMark puts r in the place of what mark said, unless it says something else by now.
+func (o *Owner) swapMark(id string, was *proto.ModelRecovery, known bool, r *proto.ModelRecovery) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if now, ok := o.marks[id]; now != was || ok != known {
+		return false
 	}
-	marks[id] = r
-	return marks
+	o.setMarkLocked(id, r)
+	return true
+}
+
+func (o *Owner) allMarks() map[string]*proto.ModelRecovery {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return maps.Clone(o.marks)
+}
+
+// RecordMark has the session's record keep conversation id's mark. One after the other, each with the mark as it is then,
+// so the record ends with the last one. The Node's mutex is not held.
+func (o *Owner) RecordMark(d MarkRecords, id string) {
+	o.recording.Lock()
+	defer o.recording.Unlock()
+	r, _ := o.mark(id)
+	d.KeepMark(id, r)
 }
 
 // W122ProtectedState is the owner predicate for the main and leader/supervisor
 // conversations.
 func W122ProtectedState(found, main, followsSetting bool) bool {
 	return found && (main || followsSetting)
-}
-
-// w122ReleaseDeps is the unlocked release wrapper.
-type w122ReleaseDeps interface {
-	W122Lock()
-	W122Unlock()
-	w122ReleaseLockedDeps
-	W122Persist(id string)
-	W122Notify()
-}
-
-// W122Release takes the node lock, drops all release bookkeeping for id and
-// persists/notifies when a marker was dropped.
-func W122Release(d w122ReleaseDeps, id, configured string) {
-	d.W122Lock()
-	had := W122ReleaseLocked(d, id, configured)
-	d.W122Unlock()
-	if had {
-		d.W122Persist(id)
-		d.W122Notify()
-	}
 }

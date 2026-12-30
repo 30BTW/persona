@@ -101,7 +101,7 @@ func TestAssistantMainCompactWindowStart(t *testing.T) {
 	execution := cliExec()
 	execution.UseEffort, execution.IsMain, execution.MainCompactWindow = true, true, 400_000
 	ctx := context.Background()
-	id, err := f.n.assistantSend(ctx, "", t.TempDir(), "gw", "hello", nil, "", "", execution)
+	id, err := f.n.admitAssistant(ctx, assistantMessage{cwd: t.TempDir(), launcher: "gw", text: "hello"}, execution)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestAssistantMainCompactWindowStart(t *testing.T) {
 		t.Fatalf("recorded %+v", st)
 	}
 	f.idle(t, id)
-	if _, err := f.n.assistantSend(ctx, id, "", "", "again", nil, "", ""); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, text: "again"}); err != nil {
 		t.Fatal(err)
 	}
 	if f.proc(id) != first {
@@ -121,7 +121,7 @@ func TestAssistantMainCompactWindowStart(t *testing.T) {
 	}
 	f.idle(t, id)
 	execution.MainCompactWindow = 0
-	if _, err := f.n.assistantSend(ctx, id, "", "gw", "off", nil, "", "", execution); err != nil {
+	if _, err := f.n.admitAssistant(ctx, assistantMessage{id: id, launcher: "gw", text: "off"}, execution); err != nil {
 		t.Fatal(err)
 	}
 	if p := f.proc(id); p == first || nowOf(p).CompactIdleAt != 750_000 {
@@ -211,7 +211,7 @@ func TestAssistantMainCompactWindowWarmSpare(t *testing.T) {
 				t.Fatalf("spare %+v, want window %d", spare, tt.want)
 			}
 			t.Cleanup(spare.Stop)
-			// What assistantSend runs a new main conversation's first message with.
+			// What admitAssistant runs a new main conversation's first message with.
 			start := modelExecution{IsMain: true, MainCompactWindow: n.mainWindowOn(tt.launcher, 400_000), ConfigDir: nowOf(spare).Model.ConfigDir}
 			if n.adoptSpare(cwd, tt.launcher, start) != spare {
 				t.Fatal("the main conversation's start did not adopt the spare warmed for it")

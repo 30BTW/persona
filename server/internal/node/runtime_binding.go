@@ -529,7 +529,7 @@ func (n *Node) attestSessionGuest(reg *runtimeRegistry, h *runtimeConn, params j
 			} else {
 				n.state.startGuest(sid, launcher, cwd, proofKind, proofTools)
 				if proofRoom != "" {
-					// Keep the deterministic room mapping provisional in memory until assistantSendRuntime verifies
+					// Keep the deterministic room mapping provisional in memory until sendRuntimeInput verifies
 					// session.start succeeded, so an aborted start never leaves a resurrectable guest_room_id in Postgres
 					// and any abort/revoke path below preserves the room tombstone.
 					n.state.reserveGuestRoom(sid, proofRoom)

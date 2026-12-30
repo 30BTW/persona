@@ -497,7 +497,7 @@ func awaitExplicit(t *testing.T, done <-chan error) error {
 	}
 }
 
-// The gate's decision and wait are covered with fakes in compactbeforeinput; this pins the assistantSend wiring end
+// The gate's decision and wait are covered with fakes in compactbeforeinput; this pins the admitAssistant wiring end
 // to end: the compaction runs to completion before the user's text reaches the process, exactly once.
 func TestExplicitCompactIfFullCompactsBeforeAssistantSend(t *testing.T) {
 	n, p, sink := explicitFullFixture(t)

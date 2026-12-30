@@ -21,7 +21,7 @@ func interjectSecond(t *testing.T, version string, on bool, images ...proto.Imag
 	fakeClaudeHome(t, testkit.BusyClaude(version))
 	n := codexTestNode(t)
 	withFakeHub(t, n)
-	id, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "")
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,7 +32,7 @@ func interjectSecond(t *testing.T, version string, on bool, images ...proto.Imag
 	cliWait(t, "its init", func() bool {
 		return nowOf(p).ClaudeVersion == version
 	})
-	if _, err := n.assistantSend(context.Background(), id, "", "claude", "second", images, "", "", modelExecution{Interject: on}); err != nil {
+	if _, err := n.admitAssistant(context.Background(), assistantMessage{id: id, launcher: "claude", text: "second", images: images}, modelExecution{Interject: on}); err != nil {
 		t.Fatal(err)
 	}
 	cliWait(t, "the second message", func() bool { return strings.Contains(interjectLog(t), "second") })
@@ -73,7 +73,7 @@ func TestAssistantFirstMessageHasNoInterjectNote(t *testing.T) {
 	fakeClaudeHome(t, testkit.BusyClaude("2.1.322"))
 	n := codexTestNode(t)
 	withFakeHub(t, n)
-	id, err := n.assistantSend(context.Background(), "", t.TempDir(), "claude", "first", nil, "", "")
+	id, err := n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "first"})
 	if err != nil {
 		t.Fatal(err)
 	}

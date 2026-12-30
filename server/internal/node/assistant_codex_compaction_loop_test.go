@@ -3,7 +3,6 @@
 package node
 
 import (
-	"context"
 	"encoding/json"
 	"log"
 	"strings"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
-	"github.com/nwverse/persona/server/internal/node/agentexec/modelswitch"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -23,12 +21,11 @@ func loopTurn(t *testing.T, model string) (*Node, *nodeassistant.Process, *nodea
 	n := codexTestNode(t)
 	p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{Thread: testThread}, func(v *procNow) { v.ID = testThread; v.Model = modelExecution{Model: model} })
 	n.processes.Register(testThread, "", p)
-	send := assistantRecoverySend
-	t.Cleanup(func() { assistantRecoverySend = send })
-	assistantRecoverySend = func(context.Context, *Node, *nodeassistant.Process, string, string, modelExecution) error {
-		t.Error("a stopped compaction loop entered model recovery")
-		return nil
-	}
+	t.Cleanup(func() {
+		if n.recoveries().Of(testThread) != nil {
+			t.Error("a stopped compaction loop entered model recovery")
+		}
+	})
 	codexEvent(t, c, "turn/started", map[string]any{"threadId": testThread, "turn": map[string]any{"id": "turn-1"}})
 	return n, p, c, f
 }
@@ -118,7 +115,7 @@ func TestCodexLargeRequestWithoutCompactionIsNotALoop(t *testing.T) {
 func TestCodexCompactionLoopLeavesTheFallback(t *testing.T) {
 	n, _, c, f := loopTurn(t, "small-131k")
 	n.state.put(testThread, sessionState{Launcher: "cx_test", IsMain: true}) // a conversation the recovery keeps
-	nodeassistant.W122RecordSwitch(w122ModelDeps{n}, testThread, "cx_test", "big-1m", "", "small-131k", proto.ModelRecoveryReasonRateLimit, nil, []string{"big-1m", "small-131k"}, modelswitch.Execution{}, false)
+	n.recordRecoverySwitch(testThread, "cx_test", "big-1m", "", "small-131k", proto.ModelRecoveryReasonRateLimit, nil, []string{"big-1m", "small-131k"})
 	if !assistantrecovery.Switched(n.modelRecovery(testThread)) {
 		t.Fatal("no switch recorded")
 	}

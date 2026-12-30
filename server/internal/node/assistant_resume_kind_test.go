@@ -79,8 +79,7 @@ func TestAssistantSendResumesAClaudeConversationOnClaude(t *testing.T) {
 	n := kindTestNode(t)
 	withFakeHub(t, n)
 	n.state.put(claudeConversation, sessionState{Launcher: "claude", Cwd: t.TempDir()})
-	id, err := n.assistantSend(context.Background(), claudeConversation, "", codexKindLauncher, "hello", nil, "", "",
-		modelExecution{Model: "gpt-model", Fingerprint: "codex-binding"})
+	id, err := n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "hello"}, modelExecution{Model: "gpt-model", Fingerprint: "codex-binding"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +111,7 @@ func TestAssistantPublicSendSurvivesLauncherKindNormalization(t *testing.T) {
 	fh.onContext = func(context.Context) { calls++ }
 	fh.mu.Unlock()
 	n.state.put(claudeConversation, sessionState{Launcher: "claude", Cwd: t.TempDir()})
-	id, err := n.assistantSend(context.Background(), claudeConversation, "", codexKindLauncher, "public mention", nil, "", "", modelExecution{Public: true})
+	id, err := n.admitAssistant(context.Background(), assistantMessage{id: claudeConversation, launcher: codexKindLauncher, text: "public mention"}, modelExecution{Public: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +132,7 @@ func TestAssistantSendNeverResumesACodexThreadOnClaude(t *testing.T) {
 	withFakeHub(t, n)
 	n.state.put(testThread, sessionState{Launcher: "claude", Cwd: t.TempDir()})
 	// There is no codex on this PATH: the start fails, but as Codex's.
-	if id, err := n.assistantSend(context.Background(), testThread, "", "claude", "hello", nil, "", ""); err == nil {
+	if id, err := n.admitAssistant(context.Background(), assistantMessage{id: testThread, launcher: "claude", text: "hello"}); err == nil {
 		n.stopAssistant(id)
 	}
 	if _, err := os.Stat(ran); err == nil {

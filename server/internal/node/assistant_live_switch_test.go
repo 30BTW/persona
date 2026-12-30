@@ -27,7 +27,7 @@ func liveSwitchStart(t *testing.T) (*cliFixture, string, *nodeassistant.Process)
 		modelProbeCache.results[f.n.home+"\x00claude\x00"+m] = modelProbeResult{at: time.Now(), agent: "claude"}
 	}
 	modelProbeCache.Unlock()
-	id, err := f.n.assistantSend(context.Background(), "", t.TempDir(), "claude", "hello", nil, "default", "", modelExecution{Model: "m1", Fingerprint: "fp-m1", ProcFingerprint: "proc"})
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "hello", mode: "default"}, modelExecution{Model: "m1", Fingerprint: "fp-m1", ProcFingerprint: "proc"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func conversationControls(t *testing.T, f *cliFixture, id string, p *nodeassista
 					Fingerprint: opt.Fingerprint, ProcFingerprint: opt.ProcFingerprint,
 				})
 			}
-			_, err := n.assistantSend(ctx, id, cwd, "claude", text, nil, mode, effort, options...)
+			_, err := n.admitAssistant(ctx, assistantMessage{id: id, cwd: cwd, launcher: "claude", text: text, mode: mode, effort: effort}, options...)
 			return err
 		},
 	}
@@ -196,13 +196,13 @@ func TestModelStartKeyKeepsConfiguredSmallModelRouteAndLiveSwitches(t *testing.T
 
 	// End-to-end live switch: claude-sonnet-5-5 -> claude-haiku-5-5 -> launcher default "" stays in 1 process.
 	cwd := t.TempDir()
-	id, err := f.n.assistantSend(context.Background(), "", cwd, "gw", "turn 1", nil, "default", "", modelExecution{Model: "claude-sonnet-5-5", Fingerprint: "fp-s", ProcFingerprint: "proc"})
+	id, err := f.n.admitAssistant(context.Background(), assistantMessage{cwd: cwd, launcher: "gw", text: "turn 1", mode: "default"}, modelExecution{Model: "claude-sonnet-5-5", Fingerprint: "fp-s", ProcFingerprint: "proc"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
 	p := f.proc(id)
-	if _, err := f.n.assistantSend(context.Background(), id, cwd, "gw", "turn 2", nil, "", "", modelExecution{Model: "claude-haiku-5-5", Fingerprint: "fp-h", ProcFingerprint: "proc"}); err != nil {
+	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: cwd, launcher: "gw", text: "turn 2"}, modelExecution{Model: "claude-haiku-5-5", Fingerprint: "fp-h", ProcFingerprint: "proc"}); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
@@ -210,7 +210,7 @@ func TestModelStartKeyKeepsConfiguredSmallModelRouteAndLiveSwitches(t *testing.T
 		t.Fatalf("sonnet -> haiku (small_model) restarted process (%d starts)", f.starts())
 	}
 	// Returning to launcher default "" resolves gw.Model and switches live too.
-	if _, err := f.n.assistantSend(context.Background(), id, cwd, "gw", "turn 3", nil, "", "", modelExecution{Model: "", Fingerprint: "fp-def", ProcFingerprint: "proc"}); err != nil {
+	if _, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: cwd, launcher: "gw", text: "turn 3"}, modelExecution{Model: "", Fingerprint: "fp-def", ProcFingerprint: "proc"}); err != nil {
 		t.Fatal(err)
 	}
 	f.idle(t, id)
@@ -238,7 +238,7 @@ func foldedEffortFixture(t *testing.T, models []string) testkit.FoldedEffortHarn
 			if specEffort != "" {
 				exec = exec.withExec(&proto.ExecTurn{Spec: proto.ExecutionSpec{Runtime: "claude", Channel: "gw", Model: "gemini-4-neon", Effort: specEffort}, WireModel: model})
 			}
-			gotID, err := f.n.assistantSend(context.Background(), id, cwd, "claude", text, nil, mode, effort, exec)
+			gotID, err := f.n.admitAssistant(context.Background(), assistantMessage{id: id, cwd: cwd, launcher: "claude", text: text, mode: mode, effort: effort}, exec)
 			if err != nil {
 				return err
 			}
@@ -294,7 +294,7 @@ func TestLiveSwitchClearsEffortBackToAuto(t *testing.T) {
 func TestConversationModesRespectPendingApproval(t *testing.T) {
 	f := cliTestBash(t)
 	n := f.n
-	id, err := n.assistantSend(t.Context(), "", t.TempDir(), "claude", "one", nil, proto.ModeDefault, "medium", cliExec())
+	id, err := n.admitAssistant(t.Context(), assistantMessage{cwd: t.TempDir(), launcher: "claude", text: "one", mode: proto.ModeDefault, effort: "medium"}, cliExec())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +335,7 @@ func TestConversationModesCodexActiveTurn(t *testing.T) {
 	waitFor(t, "the approval to be answered", func() bool { _, _, asks, _ := c.Inventory(); return asks == 0 })
 	codexEvent(t, c, "turn/completed", map[string]any{"threadId": testThread, "turn": map[string]string{"id": "active", "status": "completed"}})
 	n.settleConversationEdit(p)
-	if err := n.deliverCodex(t.Context(), c, "", "next", nil); err != nil {
+	if err := askCodex(t.Context(), n, c, "", "next", nil); err != nil {
 		t.Fatal(err)
 	}
 	turns := f.sent("turn/start")
@@ -389,7 +389,7 @@ func TestConversationModesCodexOnlyTerminalLeft(t *testing.T) {
 			if mode, effort, failed := n.assistantExec().PendingModes(testThread); mode+effort != "" || failed || len(f.sent("thread/settings/update")) != probes+1 {
 				t.Fatalf("still pending after the turn settled: %q %q failed=%t", mode, effort, failed)
 			}
-			if _, err := n.assistantSend(t.Context(), testThread, p.StartedWith().Cwd, "codex", "next", nil, "", "", nowOf(p).Model); err != nil {
+			if _, err := n.admitAssistant(t.Context(), assistantMessage{id: testThread, cwd: p.StartedWith().Cwd, launcher: "codex", text: "next"}, nowOf(p).Model); err != nil {
 				t.Fatal(err)
 			}
 			var turn struct{ ApprovalPolicy, Effort string }
@@ -661,7 +661,7 @@ func TestConversationEffortProcessEnvironment(t *testing.T) {
 		f := cliTestHome(t, func(t *testing.T, script string) { fakeClaudeHomeBash(t, edit(script)) })
 		return testkit.ClaudeStart{
 			Send: func(cwd, text, mode, effort string) (string, error) {
-				return f.n.assistantSend(t.Context(), "", cwd, "claude", text, nil, mode, effort, cliExec())
+				return f.n.admitAssistant(t.Context(), assistantMessage{cwd: cwd, launcher: "claude", text: text, mode: mode, effort: effort}, cliExec())
 			},
 			Idle: func(id string) { f.idle(t, id) }, File: f.file,
 		}

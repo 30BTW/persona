@@ -36,7 +36,7 @@ func failureQueueOf(items ...agentexec.ProcessInput) *failedQueue {
 	c := &queueCLI{}
 	c.p = newProcess(agentexec.ProcessStart{Agent: "claude", Stdin: c})
 	for _, in := range items {
-		if err := c.p.WriteInput(in); err != nil {
+		if err := c.p.writeInput(in); err != nil {
 			panic(err)
 		}
 	}
@@ -92,7 +92,7 @@ func (q *failedQueue) Write(b []byte) (int, error) {
 func (q *failedQueue) queued() []string { return slices.Clone(q.tags) }
 
 func (q *failedQueue) urgent(ctx context.Context) error {
-	_, err := q.p.WriteUrgent(ctx, agentexec.ProcessInput{Text: "U", Content: tagged("U")}, q.path)
+	_, err := q.p.writeUrgent(ctx, agentexec.ProcessInput{Text: "U", Content: tagged("U")}, q.path)
 	return err
 }
 
