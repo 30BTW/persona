@@ -168,12 +168,12 @@ func TestTaskListCursorSnapshotZeroVersionReadsOnContinuation(t *testing.T) {
 		t.Fatalf("page 1 decode: %v cursor=%q", err, p1.NextCursor)
 	}
 	r.retitle(t, "Updated between pages")
-	r.store.n.Store(0)
+	r.store.versions.Store(0)
 	res2 := r.do(http.MethodGet, "/api/v1/tasks?include=owner_rows&limit=2&cursor="+url.QueryEscape(p1.NextCursor.String()), "", "full")
 	if res2.Code != http.StatusOK {
 		t.Fatalf("page 2: %d %s", res2.Code, res2.Body)
 	}
-	if reads := r.store.n.Load(); reads != 0 {
+	if reads := r.store.versions.Load(); reads != 0 {
 		t.Fatalf("continuation page hit TodoListSourceVersion %d times, want 0", reads)
 	}
 }

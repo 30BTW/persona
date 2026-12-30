@@ -170,6 +170,38 @@ func setupPermService(t *testing.T, hub assistant.Hub, fleet ...assistant.Device
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return newPermService(t, database, hub, fleet)
+}
+
+// setupOptedInWrapperService enables exactly one discovered shell wrapper for box before the service loads its
+// settings. The wrapper keeps no proven agent: the opt-in proves the node directory entry, not what agent it runs.
+func setupOptedInWrapperService(t *testing.T, hub assistant.Hub, launcher proto.Launcher) (*assistant.Service, *db.DB) {
+	t.Helper()
+	database := openIsolatedManagerDB(t)
+	if err := database.PutSetting(t.Context(), "assistant", map[string]any{
+		"machine_id":    "server",
+		"main":          "conv1",
+		"done_delay_ms": 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := database.PutSetting(t.Context(), "execution.discovered_opt_in", map[string]any{
+		"version":     1,
+		"initialized": true,
+		"enabled": []proto.DiscoveredOptInEntry{{
+			Machine:  "box",
+			Source:   launcher.Source,
+			Launcher: launcher.Name,
+			Enabled:  true,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return newPermService(t, database, hub, nil)
+}
+
+func newPermService(t *testing.T, database *db.DB, hub assistant.Hub, fleet []assistant.Devices) (*assistant.Service, *db.DB) {
+	t.Helper()
 	opts := assistant.Options{
 		Hub:   hub,
 		Store: func() assistant.Store { return database },

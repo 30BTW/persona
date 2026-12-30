@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -25,6 +24,27 @@ import (
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+// versionGate, when set, parks the next marked request's source-version reads until release closes. It gives a
+// deterministic point after the handler captured its moves but before it joins the build flight.
+type versionGate struct {
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func newVersionGate() *versionGate {
+	return &versionGate{entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (g *versionGate) enteredOnce() {
+	g.once.Do(func() { close(g.entered) })
+}
+
+func (g *versionGate) wait(ctx context.Context) {
+	g.enteredOnce()
+	<-g.release
+}
 
 // runsNode is a computer whose Agents the test moves.
 type runsNode struct {
@@ -93,20 +113,28 @@ func (h *buildHook) at(moment string) {
 // runsStore counts the lists that are built and has their moments.
 type runsStore struct {
 	workspaceReadStore
-	during   *buildHook
-	building atomic.Bool
-	versions atomic.Int32
+	during      *buildHook
+	building    atomic.Bool
+	versions    atomic.Int32
+	versionGate *versionGate
 }
 
 func (s *runsStore) ListTodoStateChanges(ctx context.Context, ids []string, known map[string]string) (map[string]db.TodoStateRow, map[string]string, error) {
 	s.during.at("the states are read")
 	s.building.Store(true)
-	return s.workspaceReadStore.ListTodoStateChanges(ctx, ids, known)
+	// Count only builds the test's own HTTP reads made; a session change can read states on its own path.
+	if ctx.Value(listRequestMark{}) == true {
+		s.builds.Add(1)
+	}
+	return s.Store.ListTodoStateChanges(ctx, ids, known)
 }
 
 // TodoListSourceVersion is read once more after a build, before its list is kept.
 func (s *runsStore) TodoListSourceVersion(ctx context.Context) (string, error) {
 	s.versions.Add(1)
+	if s.versionGate != nil && ctx.Value(listRequestMark{}) == true {
+		s.versionGate.wait(ctx)
+	}
 	if s.building.Swap(false) {
 		s.during.at("the list is built")
 	}
@@ -152,7 +180,7 @@ func withRuns(t *testing.T, test func(r *runsReader)) {
 			}
 			return r.store
 		})
-		r.do = asRole(r.svc)
+		r.do = asMarkedRole(r.svc)
 		r.move("run_2", "works")
 		for id, task := range map[string]string{"run_1": "todo_003", "run_3": "todo_004"} {
 			r.move(id, "works")
@@ -354,46 +382,113 @@ func TestListBuiltWhileRunsChangeIsKept(t *testing.T) {
 	})
 }
 
-// together sends the page's two reads at once, the second while the list is built for the first, and says how many lists
-// that takes. meanwhile happens during that build.
-func (r *runsReader) together(first, second string, meanwhile func()) int32 {
-	built, asked, done := r.store.builds.Load(), make(chan struct{}), make(chan struct{})
-	r.meanwhile("the states are read", func() {
-		go func() {
-			defer close(done)
-			close(asked)
-			r.read(second, "full")
-		}()
-		<-asked
-		for range 1000 {
-			runtime.Gosched() // it gets to where it waits for the first one; synctest.Wait does not see a wait for a mutex
-		}
-		meanwhile()
+// together sends the page's two reads at once, the second while the list is built for the first, and says how many
+// lists that takes and what each read answered. change runs at the first build's state read when non-nil. When join is
+// true the change happens only after the second request has captured its moves and joined the in-flight build; when
+// false it happens before the second request starts, so that request takes the new key. A nil change leaves the
+// state unchanged while the second request joins the first build.
+func (r *runsReader) together(first, second string, change func(), join bool) (int32, string, string) {
+	r.t.Helper()
+	built := r.store.builds.Load()
+	entered, release := make(chan struct{}), make(chan struct{})
+	r.store.during.set("the states are read", func() {
+		close(entered)
+		<-release
 	})
-	r.read(first, "full")
-	<-done
-	return r.store.builds.Load() - built
+	firstBody := make(chan string, 1)
+	go func() { firstBody <- r.read(first, "full") }()
+	<-entered
+
+	gate := newVersionGate()
+	if join {
+		r.store.versionGate = gate
+	}
+	if !join && change != nil {
+		change()
+	}
+	secondBody := make(chan string, 1)
+	go func() { secondBody <- r.read(second, "full") }()
+	if join {
+		// The gate parks the second request after its handler captured the moves but before it joins the flight.
+		select {
+		case <-gate.entered:
+		case <-time.After(10 * time.Second):
+			r.t.Fatal("the second read never reached the version gate")
+		}
+		if change != nil {
+			change()
+		}
+		close(gate.release)
+		synctest.Wait()
+		select {
+		case body := <-secondBody:
+			r.t.Fatalf("the second read returned before the first build was released: %s", body)
+		default:
+		}
+	} else {
+		synctest.Wait()
+	}
+	close(release)
+	first, second = <-firstBody, <-secondBody
+	r.store.versionGate = nil
+	return r.store.builds.Load() - built, first, second
 }
 
-// The page asks for its open and its closed tasks at once. That builds no more lists than one read after the other
-// (TestListBuiltWhileRunsChangeIsKept), whichever comes first: one, and two when the runs change during the build.
+// taskIDs answers the task IDs a list body contains.
+func taskIDs(t *testing.T, body string) map[string]bool {
+	t.Helper()
+	var list w.TaskList
+	if err := json.Unmarshal([]byte(body), &list); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{}
+	for _, task := range list.Tasks {
+		ids[string(task.ID)] = true
+	}
+	return ids
+}
+
+// The page asks for its open and its closed tasks at once. A task write or run change before the pair invalidates the
+// warm lists; when nothing changes while the second request joins, both reads share one build and the next refresh
+// stays warm. A run change after the second joined keeps the stale result out of the cache, so the next refresh
+// rebuilds the open list once. When the change lands before the second request starts, that request uses the new key
+// and builds a second list, after which the cache answers both reads.
 func TestOpenAndClosedTasksReadTogetherBuildNoMoreLists(t *testing.T) {
 	withRuns(t, func(r *runsReader) {
 		for _, reads := range [][2]string{{openTasksRead, closedTasksRead}, {closedTasksRead, openTasksRead}} {
-			for _, c := range []struct {
-				what          string
-				do, meanwhile func()
-				want          int32
+			for _, tc := range []struct {
+				name       string
+				invalidate func()
+				change     func()
+				join       bool
+				want       int32
+				after      []string
 			}{
-				{"a task was written", func() { r.write("Before " + reads[0]) }, func() {}, 1},
-				{"a run went on", func() { r.move("run_1", "works") }, func() {}, 1},
-				{"a run went on, and another during the build", func() { r.move("run_1", "works") }, func() { r.move("run_2", "works") }, 2},
+				{"a task was written before the pair", func() { r.write("Before " + reads[0]) }, nil, true, 1, []string{"0+0"}},
+				{"a run went on before the pair", func() { r.move("run_1", "works") }, nil, true, 1, []string{"0+0"}},
+				{"the second joined before the run went on", func() { r.move("run_1", "works") }, func() { r.move("run_2", "works") }, true, 1, []string{"1+0", "0+0"}},
+				{"the run went on before the second started", func() { r.move("run_1", "works") }, func() { r.move("run_2", "works") }, false, 2, []string{"0+0"}},
 			} {
 				advance(time.Minute)
-				c.do()
-				if got := r.together(reads[0], reads[1], c.meanwhile); got != c.want {
-					t.Errorf("%s, %s first: %d lists built, want %d", c.what, reads[0], got, c.want)
+				tc.invalidate()
+				synctest.Wait()
+				got, firstBody, secondBody := r.together(reads[0], reads[1], tc.change, tc.join)
+				if got != tc.want {
+					t.Errorf("%s, %s first: %d lists built, want %d", tc.name, reads[0], got, tc.want)
 				}
+				ids := map[string]map[string]bool{reads[0]: taskIDs(t, firstBody), reads[1]: taskIDs(t, secondBody)}
+				if !ids[openTasksRead]["todo_003"] {
+					t.Errorf("the open read %q lost todo_003: %v", reads[0], ids[openTasksRead])
+				}
+				if len(ids[closedTasksRead]) != 0 {
+					t.Errorf("the closed read %q contained active tasks: %v", reads[1], ids[closedTasksRead])
+				}
+				for i, want := range tc.after {
+					if got := r.refresh(); got != want {
+						t.Errorf("%s, %s first, refresh %d: %s, want %s", tc.name, reads[0], i+1, got, want)
+					}
+				}
+				advance(time.Minute)
 			}
 		}
 	})

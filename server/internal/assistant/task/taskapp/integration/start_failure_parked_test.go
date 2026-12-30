@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devices"
@@ -413,7 +414,7 @@ func TestARestartSettlesAStartItsParkedTodoHid(t *testing.T) {
 // task_retry and task_plan never send the caller to each other: whatever a start left open, one of them takes the
 // to-do, or both say that the start is still on its way.
 func TestRetryAndReplanNeverBothRefuse(t *testing.T) {
-	const both, starting = "task_retry", "is starting again already"
+	const both = "task_retry"
 	// left is a to-do whose hub stopped as its Agent started, read by the next hub before anything there settles it.
 	left := func(t *testing.T, parked bool) (*fenceStarts, *assistant.Service) {
 		t.Helper()
@@ -448,11 +449,38 @@ func TestRetryAndReplanNeverBothRefuse(t *testing.T) {
 	}
 	for _, parked := range []bool{false, true} {
 		t.Run("on its way"+map[bool]string{true: ", parked"}[parked], func(t *testing.T) {
-			_, s := left(t, parked)
-			for name, call := range map[string]func(*testing.T, *assistant.Service) (string, error){"task_retry": retryFence, "task_plan": replanFence} {
-				if out, err := call(t, s); err == nil || !strings.Contains(out, starting) || strings.Contains(out, "use task_retry") {
-					t.Errorf("%s while the Agent starts: %v (%s)", name, err, out)
+			e, s := left(t, parked)
+			beforeStarts, beforeKey := e.starts(), e.key
+			beforePlans := savedPlanIDs(t, s)
+			joined := func(out string, err error) string {
+				if err != nil {
+					return out + "\n" + err.Error()
 				}
+				return out
+			}
+			if out, err := retryFence(t, s); err == nil {
+				t.Fatalf("task_retry while the Agent starts: %s", out)
+			} else if got := joined(out, err); !strings.Contains(got, "task todo_fence did not fail to start: "+startfailure.StartingAgain) {
+				t.Errorf("task_retry = %q, want the task id and the full StartingAgain reason", got)
+			} else if strings.Contains(got, "task_plan") || strings.Contains(got, "replan") {
+				t.Errorf("task_retry must not send the caller to task_plan: %q", got)
+			}
+			if out, err := replanFence(t, s); err == nil {
+				t.Fatalf("task_plan while the Agent starts: %s", out)
+			} else if got := joined(out, err); !strings.Contains(got, "todo_id todo_fence cannot be used") ||
+				!strings.Contains(got, "another plan is starting an agent on it") {
+				t.Errorf("task_plan = %q, want NotReusable with the another-plan reason and todo id", got)
+			} else if strings.Contains(got, startfailure.StartingAgain) || strings.Contains(got, "task_retry") {
+				t.Errorf("task_plan must name the plan reservation and not refer to task_retry: %q", got)
+			}
+			if e.starts() != beforeStarts {
+				t.Fatalf("a refused retry/replan started %d agents, before %d", e.starts(), beforeStarts)
+			}
+			if e.key != beforeKey {
+				t.Fatalf("the start key changed from %q to %q after both refusals", beforeKey, e.key)
+			}
+			if ids := savedPlanIDs(t, s); len(ids) != len(beforePlans) {
+				t.Fatalf("refused task_plan saved plans %v, before %v", ids, beforePlans)
 			}
 		})
 		t.Run("nothing runs for it any more"+map[bool]string{true: ", parked"}[parked], func(t *testing.T) {

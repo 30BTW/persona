@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,29 +16,55 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/modapi"
+	_ "github.com/nwverse/persona/server/internal/modules/all"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// offersWorkedOut counts how often a decision's execution offer is worked out: each time reads its Agent's custody once.
-// It also counts how often a list compares its version with the database: once when the kept one holds, at the start and
-// the end of building one.
+// offersWorkedOut counts how often a decision's execution offer is worked out: each time reads its Agent's custody once,
+// and how many list builds the state batch reads make. Custody is counted per machine and session so one decision cannot
+// be worked twice while another is skipped and the total still looks right.
 type offersWorkedOut struct {
 	*repositorystore.Store
-	n, versions atomic.Int32
+	builds    atomic.Int32
+	custodyMu sync.Mutex
+	custody   map[string]int
 }
 
-func (o *offersWorkedOut) TodoListSourceVersion(ctx context.Context) (string, error) {
-	o.versions.Add(1)
-	return o.Store.TodoListSourceVersion(ctx)
+func (o *offersWorkedOut) ListTodoStateChanges(ctx context.Context, ids []string, known map[string]string) (map[string]db.TodoStateRow, map[string]string, error) {
+	if _, ok := todolist.InputsFromContext(ctx); ok {
+		o.builds.Add(1)
+	}
+	return o.Store.ListTodoStateChanges(ctx, ids, known)
 }
 
 func (o *offersWorkedOut) Custody(ctx context.Context, machine, session string) (*db.CustodyRow, error) {
-	o.n.Add(1)
+	o.custodyMu.Lock()
+	o.custody[machine+"\x00"+session]++
+	o.custodyMu.Unlock()
 	return o.Store.Custody(ctx, machine, session)
+}
+
+func (o *offersWorkedOut) resetCustody() {
+	o.custodyMu.Lock()
+	clear(o.custody)
+	o.custodyMu.Unlock()
+}
+
+func (o *offersWorkedOut) custodyCount() int {
+	o.custodyMu.Lock()
+	defer o.custodyMu.Unlock()
+	n := 0
+	for _, calls := range o.custody {
+		n += calls
+	}
+	return n
 }
 
 // offeringTasks is a manager with n tasks whose first ones wait for the owner's decision, each with an option that
@@ -66,7 +94,7 @@ func newOfferingTasks(t testing.TB, n, decisions int) offeringTasks {
 	must(err)
 	t.Cleanup(d.Close)
 	must(d.TruncateForTest(ctx))
-	store := &offersWorkedOut{Store: repositorystore.New(d)} // it also gives d the rules a review is written by
+	store := &offersWorkedOut{Store: repositorystore.New(d), custody: map[string]int{}} // it also gives d the rules a review is written by
 	other, err := pgx.Connect(ctx, dsn)
 	must(err)
 	t.Cleanup(func() { _ = other.Close(context.WithoutCancel(ctx)) })
@@ -115,11 +143,19 @@ func newOfferingTasks(t testing.TB, n, decisions int) offeringTasks {
 
 var offeringLists = []string{"/api/v1/tasks?filter=active&limit=200&cards=waiting", "/api/v1/todos", "/api/v1/modules/task-workspace/board"}
 
+// taskWorkspaceBuiltIn reports whether this build contains the task-workspace module.
+func taskWorkspaceBuiltIn() bool {
+	return slices.ContainsFunc(kernel.Builtin(), func(m modapi.Module) bool { return m.Info().ID == "task-workspace" })
+}
+
 // A list that checks what it kept and then builds anew works out each decision's offer once, whichever of the three
 // lists it is and whether a row or the offer itself changed; the offer it shows is the one the decision has now.
 func TestListsWorkOutAnOfferOnce(t *testing.T) {
 	for _, list := range offeringLists {
 		t.Run(list, func(t *testing.T) {
+			if strings.HasPrefix(list, "/api/v1/modules/") && !taskWorkspaceBuiltIn() {
+				t.Skip("the task-workspace module is not compiled into this build")
+			}
 			tasks := newOfferingTasks(t, 2, 2)
 			read := func(path string) []string {
 				t.Helper()
@@ -134,25 +170,35 @@ func TestListsWorkOutAnOfferOnce(t *testing.T) {
 			}
 			var before []string
 			for _, step := range []struct {
-				what     string
-				change   func()
-				changed  bool
-				versions int32
+				what    string
+				change  func()
+				changed bool
+				builds  int32
 			}{
-				{"the first list", func() {}, true, 2},
-				{"the list as it was", func() {}, false, 1},
-				{"another program wrote a row", tasks.touch, false, 3},
-				{"the offer changed", tasks.dispatch, true, 2},
+				{"the first list", func() {}, true, 1},
+				{"the list as it was", func() {}, false, 0},
+				{"another program wrote a row", tasks.touch, false, 1},
+				{"the offer changed", tasks.dispatch, true, 1},
 			} {
 				step.change()
-				tasks.store.n.Store(0)
-				tasks.store.versions.Store(0)
-				offers := read(list)
-				if n := tasks.store.n.Load(); n != 2 {
-					t.Errorf("%s: the offers of 2 decisions were worked out %d times", step.what, n)
+				tasks.store.builds.Store(0)
+				tasks.store.custodyMu.Lock()
+				for k := range tasks.store.custody {
+					delete(tasks.store.custody, k)
 				}
-				if n := tasks.store.versions.Load(); n != step.versions {
-					t.Errorf("%s: the version was read %d times, want %d", step.what, n, step.versions)
+				tasks.store.custodyMu.Unlock()
+				offers := read(list)
+				tasks.store.custodyMu.Lock()
+				custody := make(map[string]int, len(tasks.store.custody))
+				for k, n := range tasks.store.custody {
+					custody[k] = n
+				}
+				tasks.store.custodyMu.Unlock()
+				if total := custody["box\x00worker-0"] + custody["box\x00worker-1"]; total != 2 || len(custody) != 2 {
+					t.Errorf("%s: custody calls %v, want one for box/worker-0 and one for box/worker-1", step.what, custody)
+				}
+				if n := tasks.store.builds.Load(); n != step.builds {
+					t.Errorf("%s: %d lists were built, want %d", step.what, n, step.builds)
 				}
 				if len(offers) == 0 || slices.Equal(offers, before) == step.changed {
 					t.Errorf("%s: offers %q after %q, want some, and changed: %v", step.what, offers, before, step.changed)

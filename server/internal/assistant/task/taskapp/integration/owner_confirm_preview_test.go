@@ -158,9 +158,10 @@ func TestUnverifiedWrapperRowKeepsTheWorkspaceCeiling(t *testing.T) {
 // task_plan itself refuses the plan that asks a workspace-capped wrapper task for Full access: its card could only show
 // it as unsupported.
 func TestTaskPlanRefusesAWrapperTaskOverItsWorkspaceCeiling(t *testing.T) {
-	hub := newPermTestHub(proto.Launcher{Name: "cc-wrap", Source: "zshrc"})
+	wrapper := proto.Launcher{Name: "cc-wrap", Source: "zshrc", ShellKind: proto.LauncherShellFunction}
+	hub := newPermTestHub(wrapper)
 	hub.devices[1].Engine = proto.EngineHerdr
-	svc, _ := setupPermService(t, hub)
+	svc, _ := setupOptedInWrapperService(t, hub, wrapper)
 	out, err := runToolOn(t, svc, "server", "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
 		"title": "Prices", "prompt": "Fix prices", "machine": "box", "cwd": "/code/app", "launcher": "cc-wrap",
 		"permission": proto.ModeBypass, "capability": "workspace", "role": "worker", "done_when": []string{"Done"},

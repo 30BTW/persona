@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,20 +18,37 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-// versionReads counts how often a list compares its version with the database: once when the kept one holds, and at the
-// start and at the end of building one that can be kept.
-type versionReads struct {
+// listRequestMark marks requests the test itself sends, so reads triggered by other paths (background work,
+// dependency checks) are not counted as list builds.
+type listRequestMark struct{}
+
+// listReadStore counts the state batch reads that make up an actual list build. The source-version count stays for the
+// continuation-cursor test, which still checks the early validator's version reads.
+type listReadStore struct {
 	*repositorystore.Store
-	n atomic.Int32
+	versions atomic.Int32
+	builds   atomic.Int32
 }
 
-func (v *versionReads) TodoListSourceVersion(ctx context.Context) (string, error) {
-	v.n.Add(1)
-	return v.Store.TodoListSourceVersion(ctx)
+func (s *listReadStore) TodoListSourceVersion(ctx context.Context) (string, error) {
+	s.versions.Add(1)
+	return s.Store.TodoListSourceVersion(ctx)
+}
+
+func (s *listReadStore) ListTodoStateChanges(ctx context.Context, ids []string, known map[string]string) (map[string]db.TodoStateRow, map[string]string, error) {
+	// A real build attaches its input recorder to the build context; dependency rechecks run through a temporary
+	// recorder and never reach the state batch read.
+	if ctx.Value(listRequestMark{}) == true {
+		if _, ok := todolist.InputsFromContext(ctx); ok {
+			s.builds.Add(1)
+		}
+	}
+	return s.Store.ListTodoStateChanges(ctx, ids, known)
 }
 
 // The reads of the task list there are: the two of a refresh of the page, a phone's, that of the pages without the
@@ -59,7 +78,7 @@ func (p pushesNode) Broadcast(_ context.Context, push w.Broadcast) {
 
 type listReader struct {
 	do     func(method, target, body, role string) *httptest.ResponseRecorder
-	store  *versionReads
+	store  *listReadStore
 	pushed chan struct{}
 }
 
@@ -68,7 +87,7 @@ type listReader struct {
 func newListReader(t testing.TB, waiting, working int) listReader {
 	t.Helper()
 	r := listReader{pushed: make(chan struct{}, 1)}
-	r.do = cardsHubOn(t, waiting, working, pushesNode{sent: r.pushed}, func(store *repositorystore.Store) assistant.Store {
+	svc := cardsManagerOn(t, waiting, working, pushesNode{sent: r.pushed}, func(store *repositorystore.Store) assistant.Store {
 		at := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 		for _, row := range []db.TodoRow{{ID: "todo_concern", Kind: db.KindConcern, Title: "An example concern"}, {ID: "todo_ask_example", Title: "An example question"}} {
 			row.CreatedAt, row.UpdatedAt = at, at
@@ -89,27 +108,32 @@ func newListReader(t testing.TB, waiting, working int) listReader {
 				t.Fatal(err)
 			}
 		}
-		r.store = &versionReads{Store: store}
+		r.store = &listReadStore{Store: store}
 		return r.store
 	})
+	r.do = asMarkedRole(svc)
 	return r
 }
 
-// read answers the bodies of the reads, and how many lists were built for them.
-func (r listReader) read(t testing.TB, targets ...string) (bodies []string, built int) {
+// read answers the bodies of the full-role reads, and how many lists were built for each of them.
+func (r listReader) read(t testing.TB, targets ...string) (bodies []string, builds []int32) {
+	t.Helper()
+	return r.readAs(t, "full", targets...)
+}
+
+// readAs is read for a caller role: a non-full role builds its own projection without touching the kept lists.
+func (r listReader) readAs(t testing.TB, role string, targets ...string) (bodies []string, builds []int32) {
 	t.Helper()
 	for _, target := range targets {
-		r.store.n.Store(0)
-		res := r.do(http.MethodGet, target, "", "full")
+		before := r.store.builds.Load()
+		res := r.do(http.MethodGet, target, "", role)
 		if res.Code != http.StatusOK {
 			t.Fatalf("%s: %d %s", target, res.Code, res.Body)
 		}
 		bodies = append(bodies, res.Body.String())
-		if r.store.n.Load() > 1 {
-			built++
-		}
+		builds = append(builds, r.store.builds.Load()-before)
 	}
-	return bodies, built
+	return bodies, builds
 }
 
 // retitle changes a task and waits for the push of it, which ends the kept lists as the write itself does.
@@ -147,26 +171,58 @@ func TestReadsInTurnKeepEachOthersLists(t *testing.T) {
 		what   string
 		before func()
 		reads  []string
-		built  int
+		builds []int32
 	}{
-		{"the first refresh", nil, refresh, 1},
-		{"a refresh without a change", nil, refresh, 0},
-		{"a refresh after a change here", func() { r.retitle(t, "Another title") }, refresh, 1},
-		{"a refresh after another program's write", touch, refresh, 1},
-		{"a phone after the page", nil, []string{phoneTasksRead}, 0},
-		{"the plain list", nil, []string{plainTasksRead}, 1},
-		{"one conversation's", nil, []string{chatTasksRead + "dir_example"}, 1},
-		{"another one's", nil, []string{chatTasksRead + "other"}, 1},
-		{"all of them again", nil, []string{openTasksRead, closedTasksRead, phoneTasksRead, plainTasksRead, chatTasksRead + "dir_example", chatTasksRead + "other"}, 0},
-		{"a third conversation's, in place of the list unread for longest", nil, []string{chatTasksRead + "third"}, 1},
-		{"which are the page's", nil, refresh, 1},
+		{"the first refresh", nil, refresh, []int32{1, 0}},
+		{"a refresh without a change", nil, refresh, []int32{0, 0}},
+		{"a refresh after a change here", func() { r.retitle(t, "Another title") }, refresh, []int32{1, 0}},
+		{"a refresh after another program's write", touch, refresh, []int32{1, 0}},
+		{"a phone after the page", nil, []string{phoneTasksRead}, []int32{0}},
+		{"the plain list", nil, []string{plainTasksRead}, []int32{1}},
+		{"one conversation's", nil, []string{chatTasksRead + "dir_example"}, []int32{1}},
+		{"another one's", nil, []string{chatTasksRead + "other"}, []int32{1}},
+		{"all of them again", nil, []string{openTasksRead, closedTasksRead, phoneTasksRead, plainTasksRead, chatTasksRead + "dir_example", chatTasksRead + "other"}, []int32{0, 0, 0, 0, 0, 0}},
+		{"a third conversation's", nil, []string{chatTasksRead + "third"}, []int32{1}},
+		{"the page is still kept", nil, refresh, []int32{0, 0}},
 	} {
 		if step.before != nil {
 			step.before()
 		}
-		if _, built := r.read(t, step.reads...); built != step.built {
-			t.Errorf("%s: %d lists were built, want %d", step.what, built, step.built)
+		if _, got := r.read(t, step.reads...); !slices.Equal(got, step.builds) {
+			t.Errorf("%s: builds %v, want %v", step.what, got, step.builds)
 		}
+	}
+}
+
+// The kept projection holds sixteen distinct base keys, LRU: filling it keeps every entry warm, and the next key
+// evicts exactly the least recently read one, which is built once and then hits.
+func TestKeptTaskListsEvictLeastRecentlyRead(t *testing.T) {
+	r := newListReader(t, 2, 3)
+	const keys = 16
+	conversation := func(i int) string { return chatTasksRead + fmt.Sprintf("conversation_%02d", i) }
+	for i := range keys {
+		_, builds := r.read(t, conversation(i))
+		if !slices.Equal(builds, []int32{1}) {
+			t.Fatalf("conversation %d first read built %v, want [1]", i, builds)
+		}
+	}
+	for i := range keys {
+		_, builds := r.read(t, conversation(i))
+		if !slices.Equal(builds, []int32{0}) {
+			t.Fatalf("conversation %d warm read built %v, want [0]", i, builds)
+		}
+	}
+	_, builds := r.read(t, conversation(keys))
+	if !slices.Equal(builds, []int32{1}) {
+		t.Fatalf("the seventeenth key built %v, want [1]", builds)
+	}
+	_, builds = r.read(t, conversation(0))
+	if !slices.Equal(builds, []int32{1}) {
+		t.Fatalf("the evicted conversation 0 built %v, want exactly one rebuild", builds)
+	}
+	_, builds = r.read(t, conversation(0))
+	if !slices.Equal(builds, []int32{0}) {
+		t.Fatalf("the rebuilt conversation 0 built %v, want [0]", builds)
 	}
 }
 
@@ -209,10 +265,12 @@ func TestKeptCardsAreLeftOutForWhoDidNotAsk(t *testing.T) {
 	r := newListReader(t, 2, 3)
 	for _, target := range []string{phoneTasksRead, closedTasksRead} {
 		r.retitle(t, "A list of its own for "+target)
-		alone, _ := r.read(t, target)
-		r.retitle(t, "Then the page's")
-		r.retitle(t, "A list of its own for "+target)
-		after, built := r.read(t, openTasksRead, target)
+		// A non-full role builds its own projection, so it is the independent comparison on this same data version.
+		alone, _ := r.readAs(t, "readonly", target)
+		after, builds := r.read(t, openTasksRead, target)
+		if !slices.Equal(builds, []int32{1, 0}) {
+			t.Errorf("%s: builds %v, want [1 0] for the page then the same base projection", target, builds)
+		}
 		var page, got map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(after[0]), &page); err != nil || len(page["cards"]) == 0 {
 			t.Fatalf("the page got no cards: %v %s", err, after[0])
@@ -220,32 +278,27 @@ func TestKeptCardsAreLeftOutForWhoDidNotAsk(t *testing.T) {
 		if err := json.Unmarshal([]byte(after[1]), &got); err != nil || got["cards"] != nil {
 			t.Errorf("%s got cards: %v %s", target, err, after[1])
 		}
-		if built != 1 {
-			t.Errorf("%d lists were built, want one for both", built)
-		}
-		if withoutTimes(t, alone[0]) != withoutTimes(t, after[1]) {
-			t.Errorf("%s alone: %s\nafter the page: %s", target, alone[0], after[1])
+		if diff := sameList(t, alone[0], after[1]); diff != "" {
+			t.Errorf("%s alone differs from after the page:\n%s", target, diff)
 		}
 	}
 }
 
-// withoutTimes is a list without what a second write of the same title moves.
-func withoutTimes(t *testing.T, body string) string {
+// sameList compares two list bodies as decoded JSON, including their state revisions; it returns a diff when they
+// differ and an empty string when they are equal.
+func sameList(t *testing.T, want, got string) string {
 	t.Helper()
-	var list w.TaskList
-	if err := json.Unmarshal([]byte(body), &list); err != nil {
+	var a, b any
+	if err := json.Unmarshal([]byte(want), &a); err != nil {
 		t.Fatal(err)
 	}
-	var rows []map[string]any
-	raw, _ := json.Marshal(list.Tasks)
-	if err := json.Unmarshal(raw, &rows); err != nil {
+	if err := json.Unmarshal([]byte(got), &b); err != nil {
 		t.Fatal(err)
 	}
-	for _, row := range rows {
-		delete(row, "updated_at")
+	if reflect.DeepEqual(a, b) {
+		return ""
 	}
-	raw, _ = json.Marshal([]any{rows, list.Counts, list.NextCursor})
-	return string(raw)
+	return fmt.Sprintf("%s\n%s", want, got)
 }
 
 // BenchmarkTaskListRefresh is a refresh of the page, two reads of the task list, with 1,000 tasks of which 30 wait on the
@@ -264,7 +317,11 @@ func BenchmarkTaskListRefresh(b *testing.B) {
 					r.retitle(b, fmt.Sprintf("Title %d", i))
 					b.StartTimer()
 				}
-				_, built = r.read(b, openTasksRead, closedTasksRead)
+				_, builds := r.read(b, openTasksRead, closedTasksRead)
+				built = 0
+				for _, n := range builds {
+					built += int(n)
+				}
 			}
 			b.ReportMetric(float64(built), "built")
 		})

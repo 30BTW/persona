@@ -307,11 +307,13 @@ func TestTaskPlanRefusesTerminalAgyInADefaultItsPaneCannotPass(t *testing.T) {
 }
 
 // An unproven wrapper of Claude Code is offered nothing in a refusal: whatever it asked, its rows are only ever
-// unverified, so read-only is not suggested, and the refusal names no empty agent.
+// unverified, so read-only is not suggested, and the refusal names no empty agent. The wrapper is explicitly enabled
+// for the box so the directory knows it while nothing proves what agent it runs.
 func TestTaskPlanRefusalOffersAnUnprovenWrapperNothing(t *testing.T) {
-	hub := newPermTestHub(proto.Launcher{Name: "cc-wrap", Source: "zshrc"})
+	wrapper := proto.Launcher{Name: "cc-wrap", Source: "zshrc", ShellKind: proto.LauncherShellFunction}
+	hub := newPermTestHub(wrapper)
 	hub.devices[1].Engine = proto.EngineHerdr
-	svc, _ := setupPermService(t, hub)
+	svc, _ := setupOptedInWrapperService(t, hub, wrapper)
 	out, err := runToolOn(t, svc, "server", "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
 		"title": "Wrapper over ceiling", "prompt": "Fix prices", "machine": "box", "cwd": "/code/app", "launcher": "cc-wrap",
 		"permission": proto.ModeBypass, "capability": "workspace", "role": "worker", "done_when": []string{"Done"},
@@ -320,6 +322,56 @@ func TestTaskPlanRefusalOffersAnUnprovenWrapperNothing(t *testing.T) {
 	if strings.Contains(err.Error(), "capability=readonly") || strings.Contains(err.Error(), "runs ,") {
 		t.Fatalf("refusal = %q offers read-only or names an empty agent", err)
 	}
+}
+
+// Without the explicit opt-in the node's cc-wrap directory entry is not usable, so the plan is refused as an unknown
+// launcher rather than reaching the permission ceiling; with the opt-in and a request within the workspace ceiling the
+// same unverified wrapper reaches the owner's confirmation flow.
+func TestDiscoveredWrapperOptInGatesDirectoryAndCeiling(t *testing.T) {
+	wrapper := proto.Launcher{Name: "cc-wrap", Source: "zshrc", ShellKind: proto.LauncherShellFunction}
+
+	t.Run("not enabled", func(t *testing.T) {
+		hub := newPermTestHub(wrapper)
+		hub.devices[1].Engine = proto.EngineHerdr
+		svc, _ := setupPermService(t, hub)
+		out, err := runToolOn(t, svc, "server", "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
+			"title": "Wrapper without opt-in", "prompt": "Fix prices", "machine": "box", "cwd": "/code/app", "launcher": "cc-wrap",
+			"permission": proto.ModeBypass, "capability": "workspace", "role": "worker", "done_when": []string{"Done"},
+		}}})
+		if err == nil || !strings.Contains(err.Error(), "cc-wrap") {
+			t.Fatalf("an unenabled wrapper must be refused by name: %v (%s)", err, out)
+		}
+		if ids := savedPlanIDs(t, svc); len(ids) != 0 {
+			t.Fatalf("a refused plan was saved: %v", ids)
+		}
+		if starts := hub.startedList(); len(starts) != 0 {
+			t.Fatalf("a refused plan started %v", starts)
+		}
+	})
+
+	t.Run("enabled within the ceiling is confirmable and unverified", func(t *testing.T) {
+		hub := newPermTestHub(wrapper)
+		hub.devices[1].Engine = proto.EngineHerdr
+		svc, _ := setupOptedInWrapperService(t, hub, wrapper)
+		planID := createPlanID(t, svc, []map[string]any{{
+			"title": "Wrapper within ceiling", "prompt": "Fix prices", "machine": "box", "cwd": "/code/app", "launcher": "cc-wrap",
+			"permission": proto.ModeDefault, "capability": "workspace", "role": "worker", "done_when": []string{"Done"},
+		}})
+		review, p := previewRow(t, svc, planID, map[string]any{})
+		if p.Reason != "unverified" || !p.OwnerConfirmable || p.UnverifiedCause != w.PlanUnverifiedCauseAgentUnknown {
+			t.Fatalf("an opted-in unproven wrapper must stay unverified and owner-confirmable: %+v", p)
+		}
+		if len(hub.startedList()) != 0 {
+			t.Fatalf("an unverified row started before confirmation: %+v", hub.startedList())
+		}
+		permHTTP(t, svc, http.MethodPost, "/api/v1/task-plans/"+planID+"/permission-start", map[string]any{
+			"permissions": review.Permissions, "confirm_unverified": []int{0},
+		}, "", http.StatusOK)
+		waitWorkspaceCond(t, "confirmed wrapper start", func() bool { return len(hub.startedList()) == 1 })
+		if got := hub.startedList()[0]; got["launcher"] != "cc-wrap" {
+			t.Fatalf("the confirmed start = %+v", got)
+		}
+	})
 }
 
 // A plain capability=workspace on terminal Antigravity settles accept-edits, the workspace mode its pane passes

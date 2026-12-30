@@ -33,8 +33,19 @@ func (h *noReportChannelHub) DeviceCall(ctx context.Context, p assistant.DeviceC
 	case "node.info":
 		return json.Marshal(proto.NodeInfo{Executable: h.nodeExec})
 	case assistantwire.DeviceLaunchersList:
+		var in struct {
+			Host   string `json:"host"`
+			Source string `json:"source"`
+		}
+		_ = json.Unmarshal(p.Params, &in)
 		if len(h.launchers) > 0 {
-			return json.Marshal(map[string]any{"launchers": h.launchers})
+			// An engine host asks for its ordinary directory: T3 Code's bridge declares no exclusive launcher list, so
+			// the node echoes the host with the same shell launchers and host_runtime stays false.
+			reply := map[string]any{"launchers": h.launchers}
+			if in.Host != "" {
+				reply["host"] = in.Host
+			}
+			return json.Marshal(reply)
 		}
 	case assistantwire.DeviceLaunchersProbe:
 		var args map[string]any
@@ -230,6 +241,20 @@ func waitReadonlyWorker(t *testing.T, s *assistant.Service, h *noReportChannelHu
 	return todoID, sessionID
 }
 
+func assertNoReportChannelSession(t *testing.T, store *legacyFindingsStore, todoID, sessionID string) {
+	t.Helper()
+	var stages map[string]struct {
+		Readonly                bool     `json:"readonly"`
+		NoReportChannelSessions []string `json:"no_report_channel_sessions"`
+	}
+	ok, err := store.Setting(t.Context(), db.TodoStagesKey, &stages)
+	if err != nil || !ok || !stages[todoID].Readonly ||
+		len(stages[todoID].NoReportChannelSessions) != 1 ||
+		stages[todoID].NoReportChannelSessions[0] != "box/"+sessionID {
+		t.Fatalf("persisted todo stages = %+v (ok=%v, err=%v), want readonly + [box/%s]", stages[todoID], ok, err, sessionID)
+	}
+}
+
 func finishWorkerSession(h *noReportChannelHub, sessionID, reportText string) {
 	// Place the completed turn strictly after the linked timestamp and match the task's prompt so
 	// attributedTaskTurn attributes this closeout turn to the dispatched task.
@@ -255,8 +280,8 @@ func TestReadonlyAcceptanceWithoutVerifiedReportChannel(t *testing.T) {
 
 	t.Run("codex_on_t3_code_accepts_without_findings_required_and_survives_hub_restart", func(t *testing.T) {
 		s, hub, store := newNoReportChannelEnv(t,
-			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: proto.EngineT3Code}},
-			"/usr/local/bin/personad",
+			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc", DisplayName: "Codex", PromptOptional: true, RunHere: true}},
+			"",
 			proto.EngineT3Code,
 		)
 		todoID, sid := dispatchReadonlyTask(t, s, hub, "Audit on T3 Codex", "codex", nil)
@@ -396,11 +421,12 @@ func TestReadonlyAcceptanceWithoutVerifiedReportChannel(t *testing.T) {
 
 	t.Run("channel_capable_or_unmarked_worker_restores_fail_closed_gate", func(t *testing.T) {
 		s, hub, store := newNoReportChannelEnv(t,
-			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: proto.EngineT3Code}},
-			"/usr/local/bin/personad",
+			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc", DisplayName: "Codex", PromptOptional: true, RunHere: true}},
+			"",
 			proto.EngineT3Code,
 		)
 		todoID, sid := dispatchReadonlyTask(t, s, hub, "Audit mixed workers", "codex", nil)
+		assertNoReportChannelSession(t, store, todoID, sid)
 		finishWorkerSession(hub, sid, cleanReport)
 
 		// Link an additional active worker that is NOT confirmed no-report-channel (e.g., manual link or channel-capable worker).
@@ -438,14 +464,15 @@ func TestReadonlyAcceptanceWithoutVerifiedReportChannel(t *testing.T) {
 	})
 
 	t.Run("multi_issue_report_stays_strictly_gated_even_without_verified_report_channel", func(t *testing.T) {
-		s, hub, _ := newNoReportChannelEnv(t,
-			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: proto.EngineT3Code}},
-			"/usr/local/bin/personad",
+		s, hub, store := newNoReportChannelEnv(t,
+			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc", DisplayName: "Codex", PromptOptional: true, RunHere: true}},
+			"",
 			proto.EngineT3Code,
 		)
 		todoID, sid := dispatchReadonlyTask(t, s, hub, "Multi-issue audit on T3 Codex", "codex", map[string]any{
 			"multi_issue_report": true,
 		})
+		assertNoReportChannelSession(t, store, todoID, sid)
 		finishWorkerSession(hub, sid, cleanReport)
 
 		out, err := runToolJSON(t, s, "conv1", "task_review", map[string]any{
@@ -464,12 +491,13 @@ func TestReadonlyAcceptanceWithoutVerifiedReportChannel(t *testing.T) {
 	})
 
 	t.Run("acceptgap_still_blocks_no_channel_readonly_worker_with_unclosed_missing_items", func(t *testing.T) {
-		s, hub, _ := newNoReportChannelEnv(t,
-			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: proto.EngineT3Code}},
-			"/usr/local/bin/personad",
+		s, hub, store := newNoReportChannelEnv(t,
+			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc", DisplayName: "Codex", PromptOptional: true, RunHere: true}},
+			"",
 			proto.EngineT3Code,
 		)
 		todoID, sid := dispatchReadonlyTask(t, s, hub, "Audit with missing scope", "codex", nil)
+		assertNoReportChannelSession(t, store, todoID, sid)
 		finishWorkerSession(hub, sid, closeoutReport("Missing", "Database migration scripts were not inspected."))
 
 		out, err := runToolJSON(t, s, "conv1", "task_review", map[string]any{
@@ -575,8 +603,8 @@ func TestReadonlyAcceptanceWithoutVerifiedReportChannel(t *testing.T) {
 
 	t.Run("released_no_report_channel_worker_accepts_when_active_workers_zero", func(t *testing.T) {
 		s, hub, store := newNoReportChannelEnv(t,
-			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: proto.EngineT3Code}},
-			"/usr/local/bin/personad",
+			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc", DisplayName: "Codex", PromptOptional: true, RunHere: true}},
+			"",
 			proto.EngineT3Code,
 		)
 		todoID, sid := dispatchReadonlyTask(t, s, hub, "Audit released worker", "codex", nil)
@@ -614,14 +642,16 @@ func TestReadonlyAcceptanceWithoutVerifiedReportChannel(t *testing.T) {
 
 	t.Run("released_mixed_or_dismissed_workers_stay_fail_closed", func(t *testing.T) {
 		s, hub, store := newNoReportChannelEnv(t,
-			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: proto.EngineT3Code}},
-			"/usr/local/bin/personad",
+			[]proto.Launcher{{Name: "codex", Agent: "codex", Source: "zshrc", DisplayName: "Codex", PromptOptional: true, RunHere: true}},
+			"",
 			proto.EngineT3Code,
 		)
 		todoMixed, sidMixed := dispatchReadonlyTask(t, s, hub, "Audit mixed released", "codex", nil)
+		assertNoReportChannelSession(t, store, todoMixed, sidMixed)
 		finishWorkerSession(hub, sidMixed, cleanReport)
 
 		todoDismissed, sidDismissed := dispatchReadonlyTask(t, s, hub, "Audit dismissed worker", "codex", nil)
+		assertNoReportChannelSession(t, store, todoDismissed, sidDismissed)
 		finishWorkerSession(hub, sidDismissed, cleanReport)
 
 		releasedAt := time.Now().UTC().Add(6 * time.Second).Truncate(time.Second)

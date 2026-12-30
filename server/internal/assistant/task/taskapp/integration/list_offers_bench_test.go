@@ -34,10 +34,10 @@ func BenchmarkListWithOffers(b *testing.B) {
 					for range b.N {
 						b.StopTimer()
 						before()
-						tasks.store.n.Store(0)
+						tasks.store.resetCustody()
 						b.StartTimer()
 						read()
-						offers = tasks.store.n.Load()
+						offers = int32(tasks.store.custodyCount())
 					}
 					b.ReportMetric(float64(offers), "offers")
 				})
