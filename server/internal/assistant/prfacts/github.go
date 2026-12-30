@@ -448,10 +448,18 @@ func isPositiveDecimal(s string) bool {
 	return true
 }
 
+type githubWorkflowRun struct {
+	ID           int64  `json:"id"`
+	WorkflowID   int64  `json:"workflow_id"`
+	CheckSuiteID int64  `json:"check_suite_id"`
+	Status       string `json:"status"`
+}
+
 type githubWorkflowIdentities struct {
 	workflowBySuite map[int64]int64
 	workflowByRun   map[int64]int64
 	suiteByRun      map[int64]int64
+	runs            []githubWorkflowRun
 }
 
 func (w githubWorkflowIdentities) workflowID(r githubCheckRun) int64 {
@@ -476,6 +484,45 @@ func (w githubWorkflowIdentities) checkSuiteID(r githubCheckRun) int64 {
 		return w.suiteByRun[runID]
 	}
 	return 0
+}
+
+// hasActiveNewerWorkflowRun reports whether the same workflow on this head has a newer run that GitHub has not
+// completed. A replacement run can be active for a while before a gated job creates its check run, and an older
+// job can have executed for minutes before concurrency cancellation, so neither check-name absence nor run age
+// proves that the cancelled run was the final result.
+func (w githubWorkflowIdentities) hasActiveNewerWorkflowRun(cancelled githubCheckRun) bool {
+	workflowID := w.workflowID(cancelled)
+	if workflowID <= 0 {
+		return false
+	}
+	oldSuiteID := w.checkSuiteID(cancelled)
+	oldRunID := checkRunWorkflowRunID(cancelled)
+	if oldRunID == 0 && oldSuiteID > 0 {
+		for _, run := range w.runs {
+			if run.WorkflowID == workflowID && run.CheckSuiteID == oldSuiteID {
+				oldRunID = run.ID
+				break
+			}
+		}
+	}
+	if oldRunID == 0 {
+		// Without the old run's ID, run ordering cannot be established conservatively.
+		return false
+	}
+	for _, run := range w.runs {
+		if run.WorkflowID != workflowID || run.ID <= 0 || run.ID <= oldRunID {
+			continue
+		}
+		if oldSuiteID > 0 && run.CheckSuiteID > 0 && run.CheckSuiteID == oldSuiteID {
+			continue
+		}
+		status := strings.ToLower(strings.TrimSpace(run.Status))
+		if status == "" || status == "completed" {
+			continue
+		}
+		return true
+	}
+	return false
 }
 
 func sameCheckSuite(a, b githubCheckRun, workflows githubWorkflowIdentities) bool {
@@ -550,23 +597,26 @@ func checkRunExecuted(r githubCheckRun) bool {
 }
 
 // hasSupersededCancelledCandidate reports whether runs contains a completed GitHub Actions
-// "cancelled" check run with a newer GitHub Actions run of the same normalized name in a
-// different check suite that can supersede it. Used to avoid extra /actions/runs API calls when
-// no cancellation can possibly be superseded.
+// "cancelled" check run with either a newer same-name run in another suite or any newer executed
+// check in another suite. The latter makes /actions/runs resolve the workflow: the replacement
+// workflow can already be running while a gated job's check run has not been created yet. Used to
+// avoid extra /actions/runs API calls when no cancellation can possibly be superseded.
 func hasSupersededCancelledCandidate(runs []githubCheckRun) bool {
 	byName := make(map[string][]githubCheckRun)
 	var cancelled []githubCheckRun
+	var newerExecuted []githubCheckRun
 	for _, run := range runs {
 		if !isGitHubActionsCheckRun(run) {
 			continue
 		}
 		name := NormalizedFailingCheckIdentity(run.Name, 0)
-		if name == "" {
-			continue
+		if name != "" {
+			byName[name] = append(byName[name], run)
 		}
-		byName[name] = append(byName[name], run)
 		if run.Status == "completed" && strings.EqualFold(strings.TrimSpace(run.Conclusion), "cancelled") {
 			cancelled = append(cancelled, run)
+		} else if checkRunExecuted(run) {
+			newerExecuted = append(newerExecuted, run)
 		}
 	}
 	for _, run := range cancelled {
@@ -575,6 +625,13 @@ func hasSupersededCancelledCandidate(runs []githubCheckRun) bool {
 			if !sameCheckSuite(other, run, githubWorkflowIdentities{}) &&
 				checkRunSupersedes(other, run) &&
 				compareCheckRunOrder(other, run) > 0 {
+				return true
+			}
+		}
+		// A replacement workflow can already have other jobs while a gated job's check run is still absent. Resolve
+		// workflow identity from /actions/runs only when there is a newer cross-suite executed check to investigate.
+		for _, other := range newerExecuted {
+			if !sameCheckSuite(other, run, githubWorkflowIdentities{}) && compareCheckRunOrder(other, run) > 0 {
 				return true
 			}
 		}
@@ -605,8 +662,10 @@ func checkRunWorkflowGroupKey(r githubCheckRun, workflows githubWorkflowIdentiti
 // Trade-offs:
 //   - Workflow identity: GitHub Actions runs are grouped by (github-actions, workflow_id, name)
 //     resolved from /actions/runs?head_sha=... so a passing job in a different workflow never hides
-//     a cancelled or timed-out job of the same name. Non-Actions apps and any run whose workflow
-//     identity cannot be resolved (including lookup failures) are never dropped.
+//     a cancelled or timed-out job of the same name. While a newer run of that workflow is unfinished,
+//     every older cancelled run on the same head is reported as pending, regardless of whether the old
+//     job ran before cancellation. Non-Actions apps and any run whose workflow identity cannot be
+//     resolved (including lookup failures) are never dropped.
 //   - Same check suite: never folded here; GitHub's filter=latest already keeps the latest attempt
 //     within one check suite, so same-suite duplicates (such as matrix siblings) remain independent.
 //   - Same-workflow timeout rerun and multi-event triggers: GitHub Actions reports job-level
@@ -631,6 +690,14 @@ func filterSupersededCancelledCheckRuns(runs []githubCheckRun, workflows githubW
 		}
 	}
 	kept := make([]githubCheckRun, 0, len(runs))
+	activeReplacementByWorkflow := map[int64]bool{}
+	for _, run := range runs {
+		if run.Status == "completed" && strings.EqualFold(strings.TrimSpace(run.Conclusion), "cancelled") {
+			if wfID := workflows.workflowID(run); wfID > 0 && workflows.hasActiveNewerWorkflowRun(run) {
+				activeReplacementByWorkflow[wfID] = true
+			}
+		}
+	}
 	for _, run := range runs {
 		if run.Status == "completed" && strings.EqualFold(strings.TrimSpace(run.Conclusion), "cancelled") {
 			if key := checkRunWorkflowGroupKey(run, workflows); key != "" {
@@ -642,6 +709,13 @@ func filterSupersededCancelledCheckRuns(runs []githubCheckRun, workflows githubW
 					}
 				}
 				if superseded {
+					continue
+				}
+				if activeReplacementByWorkflow[workflows.workflowID(run)] {
+					// The replacement workflow is still active, but this job's check run may not have been created yet.
+					// Report waiting rather than failure; if the replacement completes without the job, the next poll
+					// fails closed and keeps the cancelled run.
+					kept = append(kept, githubCheckRun{Name: run.Name, Status: "queued"})
 					continue
 				}
 			}
@@ -665,9 +739,10 @@ func logWorkflowLookupFailure(ctx context.Context, repo, headSHA string, err err
 
 func readGitHubWorkflowIDs(ctx context.Context, get Getter, repo, headSHA string) (githubWorkflowIdentities, error) {
 	type workflowRun struct {
-		ID           int64 `json:"id"`
-		WorkflowID   int64 `json:"workflow_id"`
-		CheckSuiteID int64 `json:"check_suite_id"`
+		ID           int64  `json:"id"`
+		WorkflowID   int64  `json:"workflow_id"`
+		CheckSuiteID int64  `json:"check_suite_id"`
+		Status       string `json:"status"`
 	}
 	type workflowRunsPage struct {
 		Total int           `json:"total_count"`
@@ -683,6 +758,7 @@ func readGitHubWorkflowIDs(ctx context.Context, get Getter, repo, headSHA string
 		workflowBySuite: make(map[int64]int64, len(first.Runs)),
 		workflowByRun:   make(map[int64]int64, len(first.Runs)),
 		suiteByRun:      make(map[int64]int64, len(first.Runs)),
+		runs:            make([]githubWorkflowRun, 0, len(first.Runs)),
 	}
 	seenRuns := 0
 	seenRunID := make(map[int64]bool, len(first.Runs))
@@ -707,6 +783,9 @@ func readGitHubWorkflowIDs(ctx context.Context, get Getter, repo, headSHA string
 			if r.ID > 0 && r.CheckSuiteID > 0 {
 				out.suiteByRun[r.ID] = r.CheckSuiteID
 			}
+			out.runs = append(out.runs, githubWorkflowRun{
+				ID: r.ID, WorkflowID: r.WorkflowID, CheckSuiteID: r.CheckSuiteID, Status: r.Status,
+			})
 		}
 		seenRuns += added
 		return added
