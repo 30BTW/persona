@@ -478,4 +478,122 @@ struct StateCacheBlobMigrationTests {
         let pinsAfterClear = PinsStore(deps: .init(api: { nil }, report: { _ in }, defaults: .standard, suffix: pinsSuffix))
         #expect(pinsAfterClear.pins == Pins())
     }
+
+    @Test func localStateStoreDispatchesLegacyCleanupOncePerProcess() async throws {
+        let (defaults, suite) = makeSuite("LegacyCleanupOnce")
+        let durableFolder = try makeTempFolder("LegacyCleanupOnce-dst")
+        let legacyCacheFolder = try makeTempFolder("LegacyCleanupOnce-src")
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: durableFolder)
+            try? FileManager.default.removeItem(at: legacyCacheFolder)
+        }
+
+        struct Entry: Codable, Equatable, Sendable {
+            var label: String
+        }
+
+        let name = "cleanup-once-entry"
+        let v1 = Entry(label: "v1")
+        let v2 = Entry(label: "v2")
+        StateCache.saveNow(name, v1, in: durableFolder)
+        StateCache.saveNow(name, v1, in: legacyCacheFolder)
+
+        // Repeated loads, throwing loads, no-op saves, changed saves, and direct loads dispatch cleanup exactly once.
+        for _ in 0..<5 {
+            #expect(
+                LocalStateStore.loadOrMigrate(
+                    name: name,
+                    as: Entry.self,
+                    defaults: defaults,
+                    folder: durableFolder,
+                    legacyCacheFolder: legacyCacheFolder
+                ) == v1
+            )
+        }
+        await CacheWrites.drain()
+        #expect(StateCache.load(name, as: Entry.self, in: legacyCacheFolder) == nil)
+        #expect(StateCacheMigration.legacyCleanupCountForTests(cacheName: name, in: legacyCacheFolder) == 1)
+
+        for _ in 0..<3 {
+            #expect(
+                try LocalStateStore.loadOrMigrateThrowing(
+                    name: name,
+                    as: Entry.self,
+                    defaults: defaults,
+                    folder: durableFolder,
+                    legacyCacheFolder: legacyCacheFolder
+                ) == v1
+            )
+        }
+        #expect(LocalStateStore.save(v1, name: name, defaults: defaults, folder: durableFolder, legacyCacheFolder: legacyCacheFolder))
+        for _ in 0..<5 {
+            #expect(!LocalStateStore.save(v1, name: name, defaults: defaults, folder: durableFolder, legacyCacheFolder: legacyCacheFolder))
+        }
+        #expect(LocalStateStore.save(v2, name: name, defaults: defaults, folder: durableFolder, legacyCacheFolder: legacyCacheFolder))
+        await CacheWrites.drain()
+
+        for _ in 0..<5 {
+            #expect(
+                LocalStateStore.loadMigratingFromStateCache(
+                    name,
+                    as: Entry.self,
+                    in: durableFolder,
+                    legacyCacheFolder: legacyCacheFolder
+                ) == v2
+            )
+        }
+        await CacheWrites.drain()
+        #expect(StateCacheMigration.legacyCleanupCountForTests(cacheName: name, in: legacyCacheFolder) == 1)
+
+        // Explicit buffer reset for the legacy folder allows a subsequent cleanup pass.
+        StateCacheMigration.resetBuffer(for: legacyCacheFolder)
+        #expect(
+            LocalStateStore.loadOrMigrate(
+                name: name,
+                as: Entry.self,
+                defaults: defaults,
+                folder: durableFolder,
+                legacyCacheFolder: legacyCacheFolder
+            ) == v2
+        )
+        await CacheWrites.drain()
+        #expect(StateCacheMigration.legacyCleanupCountForTests(cacheName: name, in: legacyCacheFolder) == 2)
+    }
+
+    @Test func inboxHandOffMemoryCachesEntriesInMemoryAndUpdatesOnRememberAndForget() async throws {
+        let (defaults, suite) = makeSuite("HandOffMemoryCache")
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let group = "mem-cache"
+        let key = PinsStore.name(InboxHandOffMemory.base, group)
+        let first = InboxHandOffMemory(group: group, defaults: defaults)
+        first.remember("github|repo:example/one", target: .main)
+        await CacheWrites.drain()
+
+        // Mutate the on-disk file behind InboxHandOffMemory's back: a new struct instance must serve the in-memory cache.
+        let localFolder = try #require(LocalStateStore.resolvedFolder(for: defaults))
+        let diskOnly = [InboxHandOffMemory.Entry(source: "github|repo:example/disk-only", target: "new")]
+        StateCache.saveNow(key, diskOnly, in: localFolder)
+
+        let second = InboxHandOffMemory(group: group, defaults: defaults)
+        #expect(second.recall("github|repo:example/one") == "main")
+        #expect(second.recall("github|repo:example/disk-only") == nil)
+        #if os(iOS)
+        #expect(try second.readEntries().map(\.source) == ["github|repo:example/one"])
+        #endif
+
+        // remember updates both the in-memory cache and disk.
+        second.remember("github|repo:example/two", target: .newChat)
+        #expect(second.recall("github|repo:example/two") == "new")
+        await CacheWrites.drain()
+        let persisted = LocalStateStore.load(key, as: [InboxHandOffMemory.Entry].self, in: localFolder)
+        #expect(persisted?.map(\.source) == ["github|repo:example/two", "github|repo:example/one"])
+
+        // forget clears both in-memory cache and disk.
+        InboxHandOffMemory.forget(group: group, defaults: defaults)
+        await CacheWrites.drain()
+        #expect(InboxHandOffMemory(group: group, defaults: defaults).entries.isEmpty)
+        #expect(LocalStateStore.load(key, as: [InboxHandOffMemory.Entry].self, in: localFolder) == nil)
+    }
 }

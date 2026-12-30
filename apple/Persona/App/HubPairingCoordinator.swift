@@ -41,14 +41,26 @@ final class HubPairingCoordinator {
     /// functions (HubLinks.swift), which save it (`saveRegistry`).
     var registry: HubRegistry
     /// The group hub-level pages show (`selectHub`); the first group when it is not one of them.
-    var hubGroup: String
+    var hubGroup: String {
+        didSet { hubGroupNow = hubGroup }
+    }
+    /// Unobserved mirror of `hubGroup` for `AppModel.protectedSessionKeys()` (P5).
+    @ObservationIgnored private(set) var hubGroupNow: String
     /// What a Settings disconnect is signing this device out of (HubSignOut.swift); nil when none runs.
     var hubSignOut: HubSignOutScope?
     /// One per group, in the registry's order; the demo's alone in Demo Mode.
     var links: [HubLink] = [] {
         didSet {
+            linksNow = links
             onLinksDidChange?(oldValue, links)
         }
+    }
+    /// Unobserved mirror of `links` for `AppModel.protectedSessionKeys()` (P5).
+    @ObservationIgnored private(set) var linksNow: [HubLink] = []
+
+    /// Active hub group resolved without `@Observable` tracking (`hub?.group ?? ""`).
+    var hubGroupForActiveLinkNow: String {
+        linksNow.first(where: { $0.group == hubGroupNow })?.group ?? linksNow.first?.group ?? ""
     }
     /// The machine whose engine the pairing asks for (a newly paired group's hub machine).
     var pairingEngineMachine: MachineRef?
@@ -99,6 +111,7 @@ final class HubPairingCoordinator {
     ) {
         self.registry = registry
         self.hubGroup = hubGroup
+        self.hubGroupNow = hubGroup
         self.registryUnreadable = registryUnreadable
         self.readHubRegistry = readHubRegistry
         self.hubSelectionDefaults = hubSelectionDefaults

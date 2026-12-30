@@ -56,8 +56,13 @@ final class AssistantDomainStore {
     /// The Persona conversations (`assistantConversations`, `archivedConversations`).
     var assistantLists = AssistantLists([], group: "")
 
+    /// Unobserved mirror of `assistantConfig` for `AppModel.protectedSessionKeys()` so cell eviction never subscribes
+    /// row views to `assistantConfig` (P5).
+    @ObservationIgnored private(set) var assistantConfigNow: APIClient.AssistantState?
+
     var assistantConfig: APIClient.AssistantState? {
         didSet {
+            assistantConfigNow = assistantConfig
             let nextHighlights = assistantConfig?.agentsHighlights == true
             if agentsHighlightsEnabled != nextHighlights {
                 let was = agentsHighlightsEnabled

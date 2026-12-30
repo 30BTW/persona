@@ -202,7 +202,8 @@ nonisolated enum LocalStateStore {
         let hasDistinctLegacy = legacyDir.map { $0.standardizedFileURL != targetDir.standardizedFileURL } ?? false
 
         if let existing = StateCache.load(name, as: type, in: targetDir) {
-            if hasDistinctLegacy, let legacyDir {
+            if hasDistinctLegacy, let legacyDir,
+               StateCacheMigration.claimLegacyCleanupOnce(cacheName: name, in: legacyDir) {
                 StateCache.removeInWriteOrder(name, in: legacyDir)
             }
             return existing
@@ -215,6 +216,7 @@ nonisolated enum LocalStateStore {
             if CacheWrites.writeIfChanged(data, to: targetURL),
                let legacyURL = StateCache.fileURL(name, in: legacyDir) {
                 try? FileManager.default.removeItem(at: legacyURL)
+                StateCacheMigration.markLegacyCleaned(cacheName: name, in: legacyDir)
             }
         }
         return legacy
@@ -238,6 +240,7 @@ nonisolated enum LocalStateStore {
             if CacheWrites.writeIfChanged(data, to: targetURL),
                hasDistinctLegacy,
                let legacyDir,
+               StateCacheMigration.claimLegacyCleanupOnce(cacheName: name, in: legacyDir),
                let legacyURL = StateCache.fileURL(name, in: legacyDir) {
                 try? FileManager.default.removeItem(at: legacyURL)
             }

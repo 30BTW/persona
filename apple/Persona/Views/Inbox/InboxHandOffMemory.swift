@@ -1,4 +1,5 @@
 import Foundation
+import os
 import PersonaWire
 
 /// Where Hand to AI last sent an item from each source (#2121; docs/assistant/inbox.md "Item actions";
@@ -28,7 +29,34 @@ struct InboxHandOffMemory {
     var group: String
     var defaults: UserDefaults = .standard
 
+    private nonisolated static let maxCachedGroups = 64
+    private nonisolated static let memoryCache = OSAllocatedUnfairLock(initialState: [String: [Entry]]())
+
     private var name: String { PinsStore.name(Self.base, group) }
+
+    private static func cacheKey(name: String, defaults: UserDefaults) -> String {
+        let folder = LocalStateStore.resolvedFolder(for: defaults)?.standardizedFileURL.path ?? "<default>"
+        return "\(folder)|\(name)"
+    }
+
+    private static func cachedEntries(for key: String) -> [Entry]? {
+        memoryCache.withLock { $0[key] }
+    }
+
+    private static func storeCachedEntries(_ entries: [Entry], for key: String) {
+        memoryCache.withLock { cache in
+            if cache[key] == nil, cache.count >= maxCachedGroups {
+                cache.removeAll(keepingCapacity: true)
+            }
+            cache[key] = entries
+        }
+    }
+
+    #if DEBUG
+    static func resetMemoryCacheForTests() {
+        memoryCache.withLock { $0.removeAll() }
+    }
+    #endif
 
     /// The item's source key ("github|repo:example/weather"); nil when it has none of the three (a Lark doc, …).
     static func key(source: String, mutes: [InboxItem.MuteOption]?) -> String? {
@@ -43,14 +71,18 @@ struct InboxHandOffMemory {
     #if os(iOS)
     /// A damaged memory cannot authorize a one-tap send to the default target.
     func readEntries() throws -> [Entry] {
+        let cacheKey = Self.cacheKey(name: name, defaults: defaults)
+        if let cached = Self.cachedEntries(for: cacheKey) { return cached }
         do {
-            return try LocalStateStore.loadOrMigrateThrowing(
+            let loaded = try LocalStateStore.loadOrMigrateThrowing(
                 name: name,
                 as: [Entry].self,
                 legacyKeys: [name],
                 defaults: defaults,
                 legacyDecoder: JSON.decoder
             ) ?? []
+            Self.storeCachedEntries(loaded, for: cacheKey)
+            return loaded
         } catch {
             throw InboxHandOffRoute.unavailable
         }
@@ -59,13 +91,22 @@ struct InboxHandOffMemory {
 
     /// Latest first, one per source.
     var entries: [Entry] {
-        LocalStateStore.loadOrMigrate(
-            name: name,
-            as: [Entry].self,
-            legacyKeys: [name],
-            defaults: defaults,
-            legacyDecoder: JSON.decoder
-        ) ?? []
+        let cacheKey = Self.cacheKey(name: name, defaults: defaults)
+        if let cached = Self.cachedEntries(for: cacheKey) { return cached }
+        do {
+            let loaded = try LocalStateStore.loadOrMigrateThrowing(
+                name: name,
+                as: [Entry].self,
+                legacyKeys: [name],
+                defaults: defaults,
+                legacyDecoder: JSON.decoder
+            ) ?? []
+            Self.storeCachedEntries(loaded, for: cacheKey)
+            return loaded
+        } catch {
+            // Do not cache empty on corrupt storage so `readEntries()` continues to fail closed.
+            return []
+        }
     }
 
     func recall(_ key: String) -> String? { entries.first { $0.source == key }?.target }
@@ -73,7 +114,9 @@ struct InboxHandOffMemory {
     func remember(_ key: String, target: InboxHandOffModel.Target) {
         var list = entries.filter { $0.source != key }
         list.insert(Entry(source: key, target: target.stored), at: 0)
-        LocalStateStore.save(Array(list.prefix(Self.limit)), name: name, legacyKeys: [name], defaults: defaults)
+        let bounded = Array(list.prefix(Self.limit))
+        Self.storeCachedEntries(bounded, for: Self.cacheKey(name: name, defaults: defaults))
+        LocalStateStore.save(bounded, name: name, legacyKeys: [name], defaults: defaults)
     }
 
     /// The remembered target while it is still there. A remembered Agent no longer listed resolves to the main chat
@@ -103,6 +146,8 @@ struct InboxHandOffMemory {
     /// A group that is gone forgets where its items went.
     static func forget(group: String, defaults: UserDefaults = .standard) {
         let key = PinsStore.name(base, group)
+        let cacheKey = Self.cacheKey(name: key, defaults: defaults)
+        memoryCache.withLock { $0.removeValue(forKey: cacheKey) }
         LocalStateStore.remove(name: key, legacyKeys: [key], defaults: defaults)
     }
 }

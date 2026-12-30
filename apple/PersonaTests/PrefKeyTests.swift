@@ -183,6 +183,36 @@ struct PrefKeyTests {
         #expect(defaults.pref(flagKey) == true)
     }
 
+    @Test func setPrefSkipsVolatileDomainCopyOnChangedWritesAndStandardNoOps() {
+        final class SpyDefaults: UserDefaults {
+            let volatileReads = OSAllocatedUnfairLock(initialState: 0)
+            override func volatileDomain(forName domainName: String) -> [String: Any] {
+                if domainName == UserDefaults.argumentDomain {
+                    volatileReads.withLock { $0 += 1 }
+                }
+                return super.volatileDomain(forName: domainName)
+            }
+        }
+
+        let suite = "PrefKeyTests.Spy.\(UUID().uuidString)"
+        let spy = SpyDefaults(suiteName: suite)!
+        spy.removePersistentDomain(forName: suite)
+        defer { spy.removePersistentDomain(forName: suite) }
+
+        let key = PrefKey<String>("test.spy.key", default: "initial")
+        // Changed write must NOT copy volatileDomain(forName: argumentDomain).
+        #expect(spy.setPref("changed-1", for: key))
+        #expect(spy.setPref("changed-2", for: key))
+        #expect(spy.volatileReads.withLock { $0 } == 0)
+
+        // Unchanged write on UserDefaults.standard uses the cached launch-argument key set and returns false.
+        let standardKey = PrefKey<String>("test.standard.noop.\(UUID().uuidString)", default: "same")
+        #expect(!UserDefaults.standard.setPref("same", for: standardKey))
+        #expect(UserDefaults.standard.setPref("next", for: standardKey))
+        #expect(!UserDefaults.standard.setPref("next", for: standardKey))
+        UserDefaults.standard.removePref(standardKey)
+    }
+
     // MARK: - @StoredValue(PrefKey) integration
 
     @Test func storedValueWithPrefKeySharesBoxAndSyncsWithDefaults() {

@@ -152,18 +152,26 @@ final class WatchAllDay {
     /// once per halt.
     private static let reportedGapKey = "recording.allDay.reportedGap"
     private static let reportedGapCacheName = "recording-allday-reported-gap"
+    private static var reportedGapLoaded = false
+    private static var reportedGapCache: AllDayAlertPolicy.Gap?
 
     private static var reportedGap: AllDayAlertPolicy.Gap? {
         get {
-            LocalStateStore.loadOrMigrate(
-                name: reportedGapCacheName,
-                as: AllDayAlertPolicy.Gap.self,
-                legacyKeys: [reportedGapKey],
-                legacyDecoder: JSON.plainDecoder
-            )
+            if !reportedGapLoaded {
+                reportedGapCache = LocalStateStore.loadOrMigrate(
+                    name: reportedGapCacheName,
+                    as: AllDayAlertPolicy.Gap.self,
+                    legacyKeys: [reportedGapKey],
+                    legacyDecoder: JSON.plainDecoder
+                )
+                reportedGapLoaded = true
+            }
+            return reportedGapCache
         }
         set {
             guard newValue != reportedGap else { return }
+            reportedGapCache = newValue
+            reportedGapLoaded = true
             if let newValue {
                 LocalStateStore.save(
                     newValue,

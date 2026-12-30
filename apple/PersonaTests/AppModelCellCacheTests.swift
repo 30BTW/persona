@@ -313,4 +313,65 @@ struct AppModelCellCacheTests {
         #expect(afterForget.childFold == 1)
         #expect(afterForget.interaction == 1)
     }
+
+    @Test func cellCacheEvictionOverLimitDoesNotWidenObservationToProtectedProperties() throws {
+        let (model, dir) = makeModel("eviction-observation-boundary")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        model.cellCacheLimit = 3
+        let ref = MachineRef(group: "", id: "mac")
+        var sessions: [Session] = []
+        for i in 0..<8 {
+            sessions.append(try decodeSession(group: "", sessionID: "s\(i)", spaceID: "sp\(i)", workflowCall: "c\(i)"))
+        }
+        model.applySessions([ref: sessions])
+
+        let mainAssistantJSON = """
+        {"machine_id":"mac","launcher":"claude","cwd":"/work","main":"s0","conversations":[],"leaders":[]}
+        """
+        let mainAssistant = try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(mainAssistantJSON.utf8))
+        model.assistantConfig = mainAssistant
+        model.openChat = sessions[1].key
+        model.visibleSession = sessions[2].key
+
+        // Verify all three mirrors are protected by protectedSessionKeys().
+        let protected = model.protectedSessionKeys()
+        #expect(protected.contains(sessions[0].key), "assistantMain must remain protected")
+        #expect(protected.contains(sessions[1].key), "openChat must remain protected")
+        #expect(protected.contains(sessions[2].key), "visibleSession must remain protected")
+
+        // Populate beyond cellCacheLimit inside withObservationTracking to force trim*CellsIfNeeded() -> protectedSessionKeys().
+        var widenedInvalidations = 0
+        withObservationTracking {
+            for (idx, s) in sessions.enumerated() {
+                _ = model.session(s.key)
+                _ = model.sessionWithLine(s.key)
+                _ = model.sides(of: s.key)
+                _ = model.workflow(s.key, call: "c\(idx)")
+                _ = model.siblings(of: s.key)
+                _ = model.childRows(s.key)
+                _ = model.interactions(for: s.key)
+                _ = model.delegated(for: s.key)
+                _ = model.liveRetry(s.key)
+                _ = model.liveCompaction(s.key)
+            }
+        } onChange: {
+            MainActor.assumeIsolated { widenedInvalidations += 1 }
+        }
+
+        // Mutating coarse properties read by protectedSessionKeys() must NOT invalidate the tracked body.
+        model.openChat = sessions[3].key
+        model.visibleSession = sessions[4].key
+        let updatedAssistantJSON = """
+        {"machine_id":"mac","launcher":"claude","cwd":"/work","main":"s5","conversations":[],"leaders":[]}
+        """
+        model.assistantConfig = try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(updatedAssistantJSON.utf8))
+        model.hubGroup = "secondary"
+
+        #expect(widenedInvalidations == 0, "cell eviction must not widen observation to openChat/visibleSession/assistantMain/hubGroup")
+        #expect(model.protectedSessionKeys().contains(sessions[3].key))
+        #expect(model.protectedSessionKeys().contains(sessions[4].key))
+        #expect(model.openChatNow == sessions[3].key)
+        #expect(model.visibleSessionNow == sessions[4].key)
+    }
 }

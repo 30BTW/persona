@@ -215,11 +215,15 @@ final class AppModel {
 
     #if DEBUG
     @ObservationIgnored var sessionsChangedFastPathCount = 0
+    @ObservationIgnored var sessionsChangedCallsForTests = 0
     #endif
 
     /// What follows a change of the lists, the one place they land: folded once (`SideFold`, #7944; never in a view's
     /// body, docs/apple/performance.md P4/P5), then the index, the cells the views watch, the counts and the snapshot.
     func sessionsChanged(from previous: [MachineRef: [Session]]? = nil) {
+        #if DEBUG
+        sessionsChangedCallsForTests += 1
+        #endif
         if let previous, trySessionsChangedFastPath(from: previous) {
             return
         }
@@ -531,8 +535,11 @@ final class AppModel {
     var computerActivities: [MachineRef: ComputerActivity] = [:]
     /// What was open before a side session's open was redirected to its parent (`openChat`), for the parent's own set.
     @ObservationIgnored var switchingFrom: SessionKey??
+    /// Unobserved mirror of `openChat` for `protectedSessionKeys()` so cell eviction in view `body` never subscribes to `openChat` (P5).
+    @ObservationIgnored private(set) var openChatNow: SessionKey?
     var openChat: SessionKey? {
         didSet {
+            openChatNow = openChat
             // A side session lives in its parent's chat (#7944): a notification, a Needs You card or a link that names one
             // opens the parent with it shown (ChatView takes `sideLanding`).
             var redirected = false
@@ -544,6 +551,7 @@ final class AppModel {
                 switchingFrom = nil
                 redirected = true
             }
+            openChatNow = openChat
             if let oldValue, oldValue != openChat { releaseUnheldDetail(oldValue) }
             // a switch counted once: the parent's own set counts a side session's, against what was open before the
             // person's action (a side session of the chat already open is no switch, #40918)
@@ -704,9 +712,12 @@ final class AppModel {
     }
     /// Incremented whenever `visibleSession` changes, so late conversation-scoped responses stay silent after A -> B -> A switches.
     @ObservationIgnored var visibleSessionGeneration: UInt64 = 0
+    /// Unobserved mirror of `visibleSession` for `protectedSessionKeys()` so cell eviction in view `body` never subscribes to `visibleSession` (P5).
+    @ObservationIgnored private(set) var visibleSessionNow: SessionKey?
     /// Session whose chat is on screen; its completion pings are suppressed.
     var visibleSession: SessionKey? {
         didSet {
+            visibleSessionNow = visibleSession
             if heldInList != visibleSession { heldInList = nil; heldJustFinished = false }
             // the recently opened conversations: the home screen menu's (#2191)
             if visibleSession != oldValue {
@@ -3306,10 +3317,19 @@ final class AppModel {
     /// Preserves any live hub state that arrived while the snapshot was decoding off `@MainActor`.
     func applyRestoredSnapshot(_ restored: SnapshotStore.Restored) {
         let activeGroups = Set(groupIDs)
-        for (group, roster) in restored.managerRosters where activeGroups.contains(group) && managerRosters[group] == nil {
-            managerRosters[group] = roster
+        var nextRosters = managerRosters
+        var rostersUpdated = false
+        for (group, roster) in restored.managerRosters where activeGroups.contains(group) && nextRosters[group] == nil {
+            nextRosters[group] = roster
+            rostersUpdated = true
         }
-        rostersKept.formUnion(restored.rostersKept.intersection(activeGroups))
+        if rostersUpdated {
+            managerRosters = nextRosters
+        }
+        let addedKeptRosters = restored.rostersKept.intersection(activeGroups).subtracting(rostersKept)
+        if !addedKeptRosters.isEmpty {
+            rostersKept.formUnion(addedKeptRosters)
+        }
         for (group, state) in restored.assistantByGroup where activeGroups.contains(group) && assistantByGroup[group] == nil {
             assistantByGroup[group] = state
         }
@@ -3326,15 +3346,27 @@ final class AppModel {
         let undeletedRestoredSessions = activeRestoredSessions.filter { $0.deleted != true }
         if !undeletedRestoredSessions.isEmpty {
             let grouped = Dictionary(grouping: undeletedRestoredSessions, by: \.machineRef)
-            for (ref, list) in grouped where sessionsByMachine[ref] == nil {
-                sessionsByMachine[ref] = list
+            var nextSessions = sessionsByMachine
+            var sessionsUpdated = false
+            for (ref, list) in grouped where nextSessions[ref] == nil {
+                nextSessions[ref] = list
+                sessionsUpdated = true
+            }
+            if sessionsUpdated {
+                sessionsByMachine = nextSessions
             }
         }
         let liveInteractionGroups = Set(interactionStore.interactions.values.map(\.group))
         let restoredInteractions = restored.interactions.filter { activeGroups.contains($0.group) && !liveInteractionGroups.contains($0.group) }
         if !restoredInteractions.isEmpty {
-            for ix in restoredInteractions where interactionStore.interactions[ix.uid] == nil {
-                interactionStore.interactions[ix.uid] = ix
+            var nextInteractions = interactionStore.interactions
+            var interactionsUpdated = false
+            for ix in restoredInteractions where nextInteractions[ix.uid] == nil {
+                nextInteractions[ix.uid] = ix
+                interactionsUpdated = true
+            }
+            if interactionsUpdated {
+                interactionStore.interactions = nextInteractions
             }
         }
         if assistantConfig == nil {
@@ -3651,12 +3683,18 @@ extension AppModel {
         RecordingDaySync.shared.helloReceived(offered: offered)
         RecordingDayAudioSync.shared.helloReceived()
     }
+    /// Unobserved mirror of `assistantMain` for `protectedSessionKeys()` so cell-cache eviction never subscribes
+    /// row views to `assistantConfig`, `hubGroup`, or `links` (P5).
+    var assistantMainNow: SessionKey? {
+        assistantDomain.assistantConfigNow?.mainKey(group: hubPairing.hubGroupForActiveLinkNow)
+    }
+
     func protectedSessionKeys() -> Set<SessionKey> {
         var keys = Set<SessionKey>()
-        if let openChat { keys.insert(openChat) }
-        if let visibleSession { keys.insert(visibleSession) }
+        if let openChat = openChatNow { keys.insert(openChat) }
+        if let visibleSession = visibleSessionNow { keys.insert(visibleSession) }
         if let currentStore { keys.insert(currentStore) }
-        if let main = assistantMain { keys.insert(main) }
+        if let main = assistantMainNow { keys.insert(main) }
         keys.formUnion(subscribers.keys)
         for entry in shown { keys.insert(entry.key) }
         keys.formUnion(chats.keys)

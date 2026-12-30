@@ -239,6 +239,14 @@ nonisolated extension PrefKey {
 
 // MARK: - Typed, change-guarded UserDefaults access
 
+private nonisolated enum ArgumentDomainCache {
+    /// Launch arguments for `UserDefaults.standard` are fixed at process start; cache their key set once so no-op
+    /// `setPref` calls never repeatedly bridge `NSArgumentDomain` from Foundation.
+    static let standardKeys: Set<String> = Set(
+        UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain).keys
+    )
+}
+
 nonisolated extension UserDefaults {
     /// Reads the typed preference value or its declared default when unset.
     func pref<Value>(_ key: PrefKey<Value>) -> Value {
@@ -258,8 +266,14 @@ nonisolated extension UserDefaults {
     /// - Returns: `true` when a write occurred; `false` when the value was already unchanged.
     @discardableResult
     func setPref<Value>(_ value: Value, for key: PrefKey<Value>) -> Bool {
-        let overridden = volatileDomain(forName: UserDefaults.argumentDomain)[key.name] != nil
-        guard overridden || key.readRaw(self) != value else { return false }
+        if key.readRaw(self) != value {
+            key.writeRaw(self, value)
+            return true
+        }
+        let overridden = self === UserDefaults.standard
+            ? ArgumentDomainCache.standardKeys.contains(key.name)
+            : volatileDomain(forName: UserDefaults.argumentDomain)[key.name] != nil
+        guard overridden else { return false }
         key.writeRaw(self, value)
         return true
     }
@@ -310,6 +324,10 @@ nonisolated enum StateCacheMigration {
         var nextGeneration: UInt64 = 1
         var pending: [String: PendingEntry] = [:]
         var lastSavedHashes: [String: SHA256.Digest] = [:]
+        var cleanedLegacyKeys: Set<String> = []
+        #if DEBUG
+        var legacyCleanupCountsForTests: [String: Int] = [:]
+        #endif
 
         mutating func recordHash(_ hash: SHA256.Digest, for key: String) {
             if lastSavedHashes[key] == nil, lastSavedHashes.count >= StateCacheMigration.maxTrackedHashes {
@@ -317,9 +335,23 @@ nonisolated enum StateCacheMigration {
             }
             lastSavedHashes[key] = hash
         }
+
+        mutating func recordCleanedLegacyKey(_ key: String) {
+            if !cleanedLegacyKeys.contains(key), cleanedLegacyKeys.count >= StateCacheMigration.maxTrackedHashes {
+                cleanedLegacyKeys.removeAll(keepingCapacity: true)
+            }
+            cleanedLegacyKeys.insert(key)
+        }
     }
 
     private static let buffer = OSAllocatedUnfairLock(initialState: BufferState())
+
+    #if DEBUG
+    static func legacyCleanupCountForTests(cacheName: String, in legacyFolder: URL) -> Int {
+        let legacyKey = bufferKey(cacheName, in: legacyFolder)
+        return buffer.withLock { $0.legacyCleanupCountsForTests[legacyKey, default: 0] }
+    }
+    #endif
 
     /// Clears buffered write-through entries and saved content hashes.
     ///
@@ -331,9 +363,11 @@ nonisolated enum StateCacheMigration {
             if let prefix {
                 state.pending = state.pending.filter { !$0.key.hasPrefix(prefix) }
                 state.lastSavedHashes = state.lastSavedHashes.filter { !$0.key.hasPrefix(prefix) }
+                state.cleanedLegacyKeys = state.cleanedLegacyKeys.filter { !$0.hasPrefix(prefix) }
             } else {
                 state.pending.removeAll()
                 state.lastSavedHashes.removeAll()
+                state.cleanedLegacyKeys.removeAll()
             }
         }
     }
@@ -382,6 +416,35 @@ nonisolated enum StateCacheMigration {
         }
     }
 
+    /// Claims one-time per-process cleanup of a legacy cache file in `legacyFolder`, returning `true` only the first
+    /// time (or after a newer buffered write targets that key) so repeated hits do not re-dispatch `FileManager` I/O.
+    static func claimLegacyCleanupOnce(cacheName: String, in legacyFolder: URL) -> Bool {
+        let legacyKey = bufferKey(cacheName, in: legacyFolder)
+        return buffer.withLock { state in
+            if state.cleanedLegacyKeys.contains(legacyKey) {
+                if case .data = state.pending[legacyKey] {
+                    // A newer buffered write targeting legacyKey still needs cleanup.
+                } else {
+                    return false
+                }
+            }
+            state.recordCleanedLegacyKey(legacyKey)
+            #if DEBUG
+            state.legacyCleanupCountsForTests[legacyKey, default: 0] += 1
+            #endif
+            return true
+        }
+    }
+
+    /// Marks a legacy cache key as already cleaned after an off-main migration deleted its legacy file.
+    static func markLegacyCleaned(cacheName: String, in legacyFolder: URL) {
+        let legacyKey = bufferKey(cacheName, in: legacyFolder)
+        buffer.withLock { state in
+            if case .data = state.pending[legacyKey] { return }
+            state.recordCleanedLegacyKey(legacyKey)
+        }
+    }
+
     private static func scheduleLegacyCacheCleanup(
         cacheName: String,
         legacyCacheName: String,
@@ -397,7 +460,18 @@ nonisolated enum StateCacheMigration {
         ), let legacyCacheFolder else { return }
 
         let legacyKey = bufferKey(legacyCacheName, in: legacyCacheFolder)
-        let generation: UInt64 = buffer.withLock { state in
+        let generation: UInt64? = buffer.withLock { state in
+            if state.cleanedLegacyKeys.contains(legacyKey) {
+                if case .data = state.pending[legacyKey] {
+                    // A newer buffered write targeting legacyKey still needs cleanup.
+                } else {
+                    return nil
+                }
+            }
+            state.recordCleanedLegacyKey(legacyKey)
+            #if DEBUG
+            state.legacyCleanupCountsForTests[legacyKey, default: 0] += 1
+            #endif
             let gen = state.nextGeneration
             state.nextGeneration &+= 1
             state.lastSavedHashes.removeValue(forKey: legacyKey)
@@ -408,6 +482,7 @@ nonisolated enum StateCacheMigration {
             }
             return gen
         }
+        guard let generation else { return }
 
         if synchronous {
             if let legacyURL = StateCache.fileURL(legacyCacheName, in: legacyCacheFolder) {
@@ -690,6 +765,13 @@ nonisolated enum StateCacheMigration {
                 removeLegacyKeys(legacyKeys, from: defaultsBox.defaults)
             }
             buffer.withLock { state in
+                if written, let legacyKey {
+                    if case .data = state.pending[legacyKey] {
+                        // A newer buffered write arrived while migrating.
+                    } else {
+                        state.recordCleanedLegacyKey(legacyKey)
+                    }
+                }
                 if state.pending[key]?.generation == generation {
                     state.pending.removeValue(forKey: key)
                 }
@@ -734,6 +816,7 @@ nonisolated enum StateCacheMigration {
             let gen = state.nextGeneration
             state.nextGeneration &+= 1
             state.recordHash(hash, for: key)
+            state.cleanedLegacyKeys.remove(key)
             if !synchronous {
                 state.pending[key] = .data(encoded, generation: gen)
             } else {
@@ -778,18 +861,31 @@ nonisolated enum StateCacheMigration {
         } else {
             let defaultsBox = SendableDefaultsBox(defaults)
             let legacyKey = hasDistinctLegacy ? bufferKey(resolvedLegacyCacheName, in: legacyCacheFolder) : nil
-            let legacyGeneration: UInt64? = legacyKey.map { lKey in
+            let (shouldCleanLegacy, legacyGeneration): (Bool, UInt64?) = if let lKey = legacyKey {
                 buffer.withLock { state in
+                    if state.cleanedLegacyKeys.contains(lKey) {
+                        if case .data = state.pending[lKey] {
+                            // Newer buffered write targeting legacy key must still be cleaned.
+                        } else {
+                            return (false, nil)
+                        }
+                    }
+                    state.recordCleanedLegacyKey(lKey)
+                    #if DEBUG
+                    state.legacyCleanupCountsForTests[lKey, default: 0] += 1
+                    #endif
                     let lGen = state.nextGeneration
                     state.nextGeneration &+= 1
                     state.lastSavedHashes.removeValue(forKey: lKey)
                     state.pending[lKey] = .removed(generation: lGen)
-                    return lGen
+                    return (true, lGen)
                 }
+            } else {
+                (false, nil)
             }
             StateCache.saveEncodedIfChanged(cacheName, data: encoded, in: targetFolder)
             CacheWrites.enqueue {
-                if hasDistinctLegacy, let legacyCacheFolder,
+                if shouldCleanLegacy, let legacyCacheFolder,
                    let legacyURL = StateCache.fileURL(resolvedLegacyCacheName, in: legacyCacheFolder) {
                     try? FileManager.default.removeItem(at: legacyURL)
                 }

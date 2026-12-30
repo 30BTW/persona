@@ -26,9 +26,16 @@ final class InteractionStore {
     /// Wired by `AppModel` to trigger cross-domain reactions (snapshot, badges, notification withdrawal, diff prewarm, lookups).
     @ObservationIgnored var onInteractionsChanged: ((_ settled: [String: Interaction], _ added: [Interaction]) -> Void)?
 
+    #if DEBUG
+    @ObservationIgnored var interactionsDidSetCountForTests = 0
+    #endif
+
     /// Pending interactions by `uid` (the hub's id, prefixed with the group for secondary hubs).
     var interactions: [String: Interaction] = [:] {
         didSet {
+            #if DEBUG
+            interactionsDidSetCountForTests += 1
+            #endif
             let settled = oldValue.filter { interactions[$0.key] == nil }
             let wasDeferred = deferLivePendingRefresh
             deferLivePendingRefresh = true
