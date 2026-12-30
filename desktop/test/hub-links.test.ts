@@ -718,3 +718,256 @@ test("only the foreground Assistant creates an isolated preview with its own Hub
   assert.match(main, /!\(sender && previewContents\.has\(sender\)\) && allowHubPermission\(owner,/);
   assert.match(main, /if \(isSandboxedWindowOpen\(details\)\) return \{ action: "deny" \};\s*const \{ url \} = details;\s*openNewWindowLink\(owner, url, \{ \.\.\.targets, preview: openPreview,/);
 });
+
+test("isHubAdmin closes subpath re-entry, partial malformed escape, backslash, and multi-pass bypasses", () => {
+  const prefixed = parseHubAddress("https://hub.example/persona");
+  for (const url of [
+    "https://hub.example/%61dmin/%ZZ",
+    "https://hub.example/%61dmin%2f%FF",
+    "https://hub.example/%61dmin/logs/100%",
+    "https://hub.example/admin%5cusage",
+    "https://hub.example/admin/..%5Cusage",
+    "https://hub.example/x%5c..%5cadmin",
+    "https://hub.example/%2561dmin/machines",
+    "https://hub.example/admin/%252e%252e/inbox",
+  ]) {
+    assert.equal(isHubAdmin(hub, url), true, `root hub should classify as admin: ${url}`);
+  }
+  for (const url of [
+    "https://hub.example/persona/x/%2e%2e/%2e%2e/persona/admin/machines",
+    "https://hub.example/persona/x/%252e%252e/%252e%252e/persona/admin",
+    "https://hub.example/persona/%2561dmin/machines",
+    "https://hub.example/persona/admin/%252e%252e/inbox",
+    "https://hub.example/persona/admin%5cusage",
+    "https://hub.example/persona/admin/..%5Cusage",
+    "https://hub.example/persona/x%5c..%5cadmin",
+  ]) {
+    assert.equal(isHubAdmin(prefixed, url), true, `prefixed hub should classify as admin: ${url}`);
+  }
+
+  // Non-admin paths must stay non-admin.
+  for (const url of [
+    "https://hub.example/%ZZadmin",
+    "https://hub.example/admin2",
+    "https://hub.example/admin%2f..%2finbox",
+    "https://hub.example/admin/%2e%2e/inbox",
+    "https://hub.example/inbox/..%5Cfoo",
+  ]) {
+    assert.equal(isHubAdmin(hub, url), false, `root hub should stay non-admin: ${url}`);
+  }
+  for (const url of [
+    "https://hub.example/persona/admin%2f..%2finbox",
+    "https://hub.example/persona/admin/%2e%2e/inbox",
+    "https://hub.example/persona/x/%2e%2e/persona/admin",
+    "https://hub.example/persona/admin2",
+  ]) {
+    assert.equal(isHubAdmin(prefixed, url), false, `prefixed hub should stay non-admin: ${url}`);
+  }
+
+  // Verify Assistant navigation intercepts subpath re-entry rather than loading Hub Admin in-window.
+  const adminLoaded: string[] = [];
+  assert.equal(
+    keepNavigation(prefixed, "https://hub.example/persona/x/%2e%2e/%2e%2e/persona/admin/machines", {
+      admin: url => { adminLoaded.push(url); },
+      browser: () => {},
+    }),
+    false,
+  );
+  assert.deepEqual(adminLoaded, ["https://hub.example/persona/x/%2e%2e/%2e%2e/persona/admin/machines"]);
+});
+
+test("ImagePreviewWindow re-shows hidden loaded previews, closes dead webContents, and survives teardown throws", async () => {
+  class TeardownPreview extends DeferredPreview {
+    throwOnShow = false;
+    throwOnFocus = false;
+    throwOnDestroy = false;
+
+    override show() {
+      if (this.throwOnShow || this.destroyed) throw new TypeError("Object has been destroyed");
+      super.show();
+    }
+    override focus() {
+      if (this.throwOnFocus || this.destroyed) throw new TypeError("Object has been destroyed");
+      super.focus();
+    }
+    override destroy() {
+      if (this.throwOnDestroy) {
+        this.destroyed = true;
+        throw new TypeError("Object has been destroyed");
+      }
+      super.destroy();
+    }
+  }
+
+  const created: TeardownPreview[] = [];
+  const preview = new ImagePreviewWindow(() => {
+    const w = new TeardownPreview();
+    created.push(w);
+    return w;
+  });
+
+  // 1. Loaded preview hidden by user/OS must re-show and focus on same-URL reopen without reloading.
+  preview.open(firstImage);
+  const w1 = created[0]!;
+  w1.pending[0]!.resolve();
+  await settle();
+  assert.equal(w1.visible, true);
+  assert.equal(w1.shows, 1);
+  assert.equal(w1.focuses, 1);
+
+  w1.visible = false;
+  preview.open(firstImage);
+  assert.deepEqual(w1.loads, [firstImage], "same loaded URL should not reload");
+  assert.equal(w1.visible, true, "hidden loaded preview must be shown again");
+  assert.equal(w1.shows, 2);
+  assert.equal(w1.focuses, 2);
+
+  // 2. If webContents dies before loadURL resolves, #load must close the window instead of showing it.
+  preview.close();
+  preview.open(nextImage);
+  const w2 = created[1]!;
+  w2.contentsDestroyed = true;
+  w2.pending[0]!.resolve();
+  await settle();
+  assert.equal(w2.shows, 0, "dead webContents must not be shown");
+  assert.equal(w2.destroyed, true, "dead webContents window must be closed");
+
+  // 3. Throwing show()/focus()/destroy() during teardown must not escape and must recreate a healthy window immediately.
+  preview.open(firstImage);
+  const w3 = created[2]!;
+  w3.pending[0]!.resolve();
+  await settle();
+  w3.visible = false;
+  w3.throwOnShow = true;
+  w3.throwOnDestroy = true;
+  assert.doesNotThrow(() => preview.open(firstImage));
+  assert.equal(w3.destroyed, true);
+  assert.equal(created.length, 4, "failed reopen should immediately create a replacement preview window");
+  const w4 = created[3]!;
+  assert.notEqual(w4, w3);
+  w4.pending[0]!.resolve();
+  await settle();
+  assert.equal(w4.visible, true);
+  preview.close();
+  assert.equal(w4.destroyed, true);
+});
+
+test("AdminWindow.open recovers when show() or focus() throws or tears down the window synchronously", async () => {
+  class ShowThrowWindow extends FakeWindow {
+    throwOnShow = false;
+    throwOnFocus = false;
+    destroyOnShow = false;
+
+    override show() {
+      if (this.throwOnShow) throw new TypeError("Object has been destroyed");
+      super.show();
+      if (this.destroyOnShow) this.destroy();
+    }
+    override focus() {
+      if (this.throwOnFocus || this.destroyed) throw new TypeError("Object has been destroyed");
+      super.focus();
+    }
+  }
+
+  const created: ShowThrowWindow[] = [];
+  const admin = new AdminWindow(() => {
+    const w = new ShowThrowWindow();
+    created.push(w);
+    return w;
+  });
+
+  const first = admin.open("https://hub.example/admin");
+  await settle();
+  first.visible = true;
+  first.throwOnShow = true;
+  const second = admin.open("https://hub.example/admin/usage");
+  await settle();
+  assert.notEqual(second, first);
+  assert.equal(first.destroyed, true);
+  assert.equal(admin.window, second);
+  assert.deepEqual(second.loads, ["https://hub.example/admin/usage"]);
+
+  second.visible = true;
+  second.destroyOnShow = true;
+  const third = admin.open("https://hub.example/admin/machines");
+  await settle();
+  assert.notEqual(third, second);
+  assert.equal(second.destroyed, true);
+  assert.equal(admin.window, third);
+  assert.deepEqual(third.loads, ["https://hub.example/admin/machines"]);
+  admin.close();
+});
+
+test("ImagePreviewWindow 64-seed lifecycle with hide, dead webContents, and show/focus teardown throws", async () => {
+  class StressPreview extends DeferredPreview {
+    throwNextShow = false;
+    throwNextFocus = false;
+
+    override show() {
+      if (this.throwNextShow || this.destroyed) {
+        this.throwNextShow = false;
+        throw new TypeError("Object has been destroyed");
+      }
+      super.show();
+    }
+    override focus() {
+      if (this.throwNextFocus || this.destroyed) {
+        this.throwNextFocus = false;
+        throw new TypeError("Object has been destroyed");
+      }
+      super.focus();
+    }
+  }
+
+  const urls = [firstImage, nextImage];
+  for (let seed = 1; seed <= 64; seed++) {
+    const next = seeded(seed);
+    const created: StressPreview[] = [];
+    const preview = new ImagePreviewWindow(() => {
+      const w = new StressPreview();
+      created.push(w);
+      return w;
+    });
+    for (let step = 0; step < 30; step++) {
+      const live = created.filter(w => !w.destroyed);
+      const current = live[0];
+      switch (next(8)) {
+        case 0:
+        case 1:
+          assert.doesNotThrow(() => preview.open(urls[next(urls.length)]!));
+          break;
+        case 2:
+          if (current) current.visible = false;
+          break;
+        case 3:
+          if (current) current.contentsDestroyed = true;
+          break;
+        case 4:
+          if (current) current.throwNextShow = true;
+          break;
+        case 5:
+          if (current) current.throwNextFocus = true;
+          break;
+        case 6:
+          if (current && current.pending.length > 0) {
+            const p = current.pending.splice(next(current.pending.length), 1)[0]!;
+            if (next(2) === 0) p.resolve();
+            else p.reject(new Error("failed"));
+          }
+          break;
+        case 7:
+          preview.close();
+          break;
+      }
+      await settle();
+      const remaining = created.filter(w => !w.destroyed);
+      assert.ok(remaining.length <= 1, `seed ${seed} step ${step}: leaked preview window`);
+    }
+    preview.close();
+    for (const w of created) {
+      while (w.pending.length > 0) w.pending.pop()!.resolve();
+    }
+    await settle();
+    assert.equal(created.filter(w => !w.destroyed).length, 0, `seed ${seed}: uncleaned preview window`);
+  }
+});

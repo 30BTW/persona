@@ -2,17 +2,68 @@ import { posix } from "node:path";
 import { externalBrowserURL, inHub } from "./urls.js";
 import type { HubAddress } from "./urls.js";
 
+const MAX_ADMIN_DECODE_PASSES = 8;
+const PERCENT_ESCAPE_RUN = /(?:%[0-9a-fA-F]{2})+/g;
+const ASCII_PERCENT_ESCAPE = /%[0-7][0-9a-fA-F]/g;
+
+function decodePercentLossy(value: string): string {
+  if (!value.includes("%")) return value;
+  return value.replace(PERCENT_ESCAPE_RUN, run => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run.replace(ASCII_PERCENT_ESCAPE, hex => String.fromCharCode(parseInt(hex.slice(1), 16)));
+    }
+  });
+}
+
+function normalizePath(value: string, foldBackslash: boolean): string {
+  const raw = foldBackslash ? value.replace(/\\/g, "/") : value;
+  const normalized = posix.normalize(`/${raw}`);
+  return normalized.startsWith("/") ? normalized : `/${normalized}`;
+}
+
+function isAdminForPass(fullPath: string, prefixPath: string, foldBackslash: boolean): boolean {
+  const normFull = normalizePath(fullPath, foldBackslash);
+  let relative: string;
+  if (prefixPath === "" || prefixPath === "/") {
+    relative = normFull;
+  } else {
+    const normPrefix = normalizePath(prefixPath, foldBackslash);
+    const prefixSlash = normPrefix === "/" ? "/" : (normPrefix.endsWith("/") ? normPrefix : `${normPrefix}/`);
+    if (prefixSlash === "/") {
+      relative = normFull;
+    } else if (normFull.startsWith(prefixSlash)) {
+      relative = normFull.slice(prefixSlash.length - 1);
+    } else if (normFull === prefixSlash.slice(0, -1)) {
+      relative = "/";
+    } else {
+      return false;
+    }
+  }
+  const cleaned = normalizePath(relative, foldBackslash).toLowerCase();
+  return cleaned === "/admin" || cleaned.startsWith("/admin/");
+}
+
 /** Hub Admin: the hub's own `/admin` pages, with their own sign-in (docs/operations/admin.md). Letter case and
  *  percent-encoding do not matter, matching the hub's `adminPath` on decoded `r.URL.Path`. */
 export function isHubAdmin(hub: HubAddress, candidate: string): boolean {
   let url: URL;
   try { url = new URL(candidate); } catch { return false; }
   if (!inHub(hub, url)) return false;
-  const rawRelative = url.pathname.slice(hub.url.pathname.length);
-  let decoded = rawRelative;
-  try { decoded = decodeURIComponent(rawRelative); } catch { /* malformed escape: fall back to raw path */ }
-  const cleaned = posix.normalize(`/${decoded}`).toLowerCase();
-  return cleaned === "/admin" || cleaned.startsWith("/admin/");
+  let current = url.pathname;
+  let prefix = hub.prefix;
+  for (let pass = 0; pass < MAX_ADMIN_DECODE_PASSES; pass++) {
+    const next = decodePercentLossy(current);
+    const nextPrefix = decodePercentLossy(prefix);
+    // Check both Go-compatible POSIX cleaning (literal `\`) and backslash-folded cleaning so neither
+    // Go's adminPath nor a backslash-converting proxy can be bypassed.
+    if (isAdminForPass(next, nextPrefix, false) || isAdminForPass(next, nextPrefix, true)) return true;
+    if (next === current && nextPrefix === prefix) break;
+    current = next;
+    prefix = nextPrefix;
+  }
+  return false;
 }
 
 /** Where a hub window sends a link of its page (#16992). */
@@ -119,14 +170,17 @@ export class AdminWindow<W extends AdminWindowLike> {
       const currentTarget = open.webContents.isDestroyed?.() ? undefined : (this.#pendingUrl ?? this.#safeURL(open));
       if (currentTarget !== undefined) {
         if (currentTarget !== url) this.#startLoad(open, url);
-        if (!open.isDestroyed()) {
-          open.show();
-          open.focus();
-          return open;
+        if (!open.isDestroyed() && !open.webContents.isDestroyed?.()) {
+          try {
+            open.show();
+            if (!open.isDestroyed() && !open.webContents.isDestroyed?.()) open.focus();
+            if (!open.isDestroyed() && !open.webContents.isDestroyed?.()) return open;
+          } catch {
+            /* fall through to close and recreate a fresh window */
+          }
         }
-      } else {
-        this.close();
       }
+      this.close();
     }
     const created = this.create();
     this.#window = created;
@@ -169,39 +223,62 @@ export function bindImagePreviewCleanup(owner: ImagePreviewOwner, preview: { clo
 /** One file preview per Assistant view. Only the latest load can show or close it. */
 export class ImagePreviewWindow<W extends AdminWindowLike> {
   #window: W | undefined;
-  #request: { readonly url: string } | undefined;
+  #request: { readonly url: string; loaded: boolean } | undefined;
 
   constructor(private readonly create: () => W) {}
+
+  #safeDestroy(window: W): void {
+    try { if (!window.isDestroyed()) window.destroy(); } catch { /* window already torn down */ }
+  }
+
+  #createWindow(): W {
+    this.close();
+    const created = this.create();
+    this.#window = created;
+    created.once("closed", () => {
+      if (this.#window === created) {
+        this.#window = undefined;
+        this.#request = undefined;
+      }
+    });
+    return created;
+  }
 
   open(url: string): void {
     let window = this.#window;
     if (!window || window.isDestroyed() || window.webContents.isDestroyed?.()) {
-      this.close();
-      window = this.create();
-      this.#window = window;
-      const created = window;
-      created.once("closed", () => {
-        if (this.#window === created) {
-          this.#window = undefined;
-          this.#request = undefined;
-        }
-      });
+      window = this.#createWindow();
     }
     if (this.#request?.url === url) {
-      if (window.isVisible()) window.focus();
-      return;
+      try {
+        if (this.#request.loaded) {
+          if (!window.isVisible()) window.show();
+          if (!window.isDestroyed() && !window.webContents.isDestroyed?.()) window.focus();
+        } else if (window.isVisible()) {
+          window.focus();
+        }
+        if (!window.isDestroyed() && !window.webContents.isDestroyed?.()) return;
+      } catch {
+        /* fall through to close and recreate a fresh preview window */
+      }
+      window = this.#createWindow();
     }
-    const request = { url };
+    const request = { url, loaded: false };
     this.#request = request;
     void this.#load(window, request);
   }
 
-  async #load(window: W, request: { readonly url: string }): Promise<void> {
+  async #load(window: W, request: { readonly url: string; loaded: boolean }): Promise<void> {
     try {
       await window.loadURL(request.url);
-      if (this.#request !== request || window.isDestroyed()) return;
+      if (this.#request !== request || this.#window !== window) return;
+      if (window.isDestroyed() || window.webContents.isDestroyed?.()) {
+        this.close();
+        return;
+      }
+      request.loaded = true;
       window.show();
-      if (!window.isDestroyed()) window.focus();
+      if (!window.isDestroyed() && !window.webContents.isDestroyed?.()) window.focus();
     } catch {
       if (this.#request === request) this.close();
     }
@@ -211,6 +288,6 @@ export class ImagePreviewWindow<W extends AdminWindowLike> {
     const window = this.#window;
     this.#window = undefined;
     this.#request = undefined;
-    if (window && !window.isDestroyed()) window.destroy();
+    if (window) this.#safeDestroy(window);
   }
 }
