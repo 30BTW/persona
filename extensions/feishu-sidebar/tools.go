@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -23,19 +22,17 @@ var tools = []Tool{
 }
 
 func (a *app) callTool(ctx context.Context, name string, raw json.RawMessage) (string, error) {
-	if err := ctx.Err(); err != nil {
+	if err := checkCtx(ctx); err != nil {
 		return "", err
-	}
-	var args struct {
-		Path string `json:"path"`
-	}
-	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		if err := json.Unmarshal(trimmed, &args); err != nil {
-			return "", fmt.Errorf("参数不对：%w", err)
-		}
 	}
 	switch name {
 	case "feishu_sidebar_link":
+		var args struct {
+			Path string `json:"path"`
+		}
+		if err := decodeStrictObject(raw, &args, []string{"path"}, true); err != nil {
+			return "", fmt.Errorf("参数不对：%w", err)
+		}
 		hubURL, defPath, _ := a.snapshot()
 		path := strings.TrimSpace(args.Path)
 		if path == "" {

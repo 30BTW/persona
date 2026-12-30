@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
@@ -12,7 +13,7 @@ import (
 // default path, with what to do before there is one. It carries no state: the link is computed from the settings.
 
 func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) {
-	if err := ctx.Err(); err != nil {
+	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
 	return a.pageFor(localeOf(r)), nil
@@ -20,7 +21,7 @@ func (a *app) render(ctx context.Context, r *ext.UIRequest) (*wire.View, error) 
 
 // action redraws the page (nothing on it needs an action of its own; the link opens inside the app).
 func (a *app) action(ctx context.Context, r *ext.UIRequest) (*wire.ActionResult, error) {
-	if err := ctx.Err(); err != nil {
+	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
 	return &wire.ActionResult{View: a.pageFor(localeOf(r))}, nil
@@ -36,8 +37,11 @@ func (a *app) page() *wire.View {
 }
 
 func (a *app) pageFor(locale string) *wire.View {
+	hubURL, defPath, hubLocale := a.snapshot()
+	if strings.TrimSpace(locale) == "" {
+		locale = hubLocale
+	}
 	tr := textsFor(locale)
-	hubURL, defPath, _ := a.snapshot()
 	if hubURL == "" {
 		return &wire.View{Title: tr.pageTitle, Sections: []wire.Section{{Items: []wire.Component{
 			text(tr.pageNoHubBody, wire.TextStyleBody),

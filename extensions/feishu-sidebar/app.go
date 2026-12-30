@@ -6,11 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/sdk/go/ext"
 )
+
+const maxJSONDepth = 64
 
 // Config is the extension's configuration (the manifest's form): the hub address the apps and Feishu reach, and the
 // default same-site path the page opens with.
@@ -29,23 +33,33 @@ type app struct {
 
 func newApp() *app { return &app{} }
 
+func checkCtx(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
 // init reads the settings. hub_url comes only from the configuration; there is no hub-provided fallback.
 func (a *app) init(ctx context.Context, in *ext.Init, _ *ext.Hub) (map[string]any, error) {
-	if err := ctx.Err(); err != nil {
+	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
 	if in == nil {
 		return nil, &ext.Error{Code: "invalid", Message: "init parameters required"}
 	}
 	var cfg Config
-	if err := in.Config(&cfg); err != nil {
+	if err := decodeStrictObject(in.InitializeParams.Config, &cfg, []string{"hub_url", "path"}, false); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	if err := checkCtx(ctx); err != nil {
+		return nil, err
+	}
 	a.cfg = cfg
 	a.hubURL = strings.TrimSpace(cfg.HubURL)
 	a.locale = in.Hub.Locale
-	a.mu.Unlock()
 	return nil, nil
 }
 
@@ -88,7 +102,7 @@ func (a *app) status() map[string]any {
 
 // connector answers the connector namespace: status and the assistant's tool.
 func (a *app) connector(ctx context.Context, method string, raw json.RawMessage) (any, error) {
-	if err := ctx.Err(); err != nil {
+	if err := checkCtx(ctx); err != nil {
 		return nil, err
 	}
 	var p struct {
@@ -96,10 +110,8 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		Name         string          `json:"name"`
 		Args         json.RawMessage `json:"args"`
 	}
-	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
-		if err := json.Unmarshal(trimmed, &p); err != nil {
-			return nil, &ext.Error{Code: "invalid", Message: err.Error()}
-		}
+	if err := decodeStrictObject(raw, &p, []string{"contribution", "name", "args"}, false); err != nil {
+		return nil, &ext.Error{Code: "invalid", Message: err.Error()}
 	}
 	if p.Contribution != "" && p.Contribution != connectorID {
 		return nil, ext.NoContribution(p.Contribution)
@@ -117,4 +129,194 @@ func (a *app) connector(ctx context.Context, method string, raw json.RawMessage)
 		return map[string]any{"text": text}, nil
 	}
 	return nil, ext.UnknownMethod("connector." + method)
+}
+
+// decodeStrictObject decodes an optional JSON object (empty or "null" leaves dst untouched) while rejecting
+// invalid UTF-8, unpaired UTF-16 surrogate escapes, non-object top-level values, duplicate keys at any depth,
+// case-folded collisions with knownFields, excessive nesting, and trailing JSON tokens.
+func decodeStrictObject(raw []byte, dst any, knownFields []string, disallowUnknown bool) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	if !utf8.Valid(trimmed) {
+		return errors.New("invalid UTF-8 in JSON")
+	}
+	if err := rejectLoneSurrogates(trimmed); err != nil {
+		return err
+	}
+	d := json.NewDecoder(bytes.NewReader(trimmed))
+	d.UseNumber()
+	tok, err := d.Token()
+	if err != nil {
+		return err
+	}
+	if tok != json.Delim('{') {
+		return errors.New("expected JSON object")
+	}
+	seen := make(map[string]struct{}, len(knownFields))
+	for d.More() {
+		kt, err := d.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := kt.(string)
+		if !ok {
+			return errors.New("expected JSON object key")
+		}
+		if _, dup := seen[key]; dup {
+			return fmt.Errorf("duplicate JSON field %q", key)
+		}
+		seen[key] = struct{}{}
+		matched := false
+		for _, kf := range knownFields {
+			if key == kf {
+				matched = true
+				break
+			}
+			if strings.EqualFold(key, kf) {
+				return fmt.Errorf("case-folded JSON field %q (expected %q)", key, kf)
+			}
+		}
+		if disallowUnknown && !matched {
+			return fmt.Errorf("unknown JSON field %q", key)
+		}
+		if err := walkStrictJSONValue(d, 1); err != nil {
+			return err
+		}
+	}
+	end, err := d.Token()
+	if err != nil {
+		return err
+	}
+	if end != json.Delim('}') {
+		return errors.New("expected JSON object end")
+	}
+	if _, err := d.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("unexpected trailing JSON token")
+	}
+	return json.Unmarshal(trimmed, dst)
+}
+
+func walkStrictJSONValue(d *json.Decoder, depth int) error {
+	if depth > maxJSONDepth {
+		return errors.New("JSON nesting depth exceeded")
+	}
+	tok, err := d.Token()
+	if err != nil {
+		return err
+	}
+	switch tok {
+	case json.Delim('{'):
+		seen := map[string]struct{}{}
+		for d.More() {
+			kt, err := d.Token()
+			if err != nil {
+				return err
+			}
+			key, ok := kt.(string)
+			if !ok {
+				return errors.New("expected JSON object key")
+			}
+			if _, dup := seen[key]; dup {
+				return fmt.Errorf("duplicate JSON field %q", key)
+			}
+			seen[key] = struct{}{}
+			if err := walkStrictJSONValue(d, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := d.Token()
+		if err != nil {
+			return err
+		}
+		if end != json.Delim('}') {
+			return errors.New("expected JSON object end")
+		}
+	case json.Delim('['):
+		for d.More() {
+			if err := walkStrictJSONValue(d, depth+1); err != nil {
+				return err
+			}
+		}
+		end, err := d.Token()
+		if err != nil {
+			return err
+		}
+		if end != json.Delim(']') {
+			return errors.New("expected JSON array end")
+		}
+	}
+	return nil
+}
+
+func rejectLoneSurrogates(raw []byte) error {
+	inStr := false
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !inStr {
+			if c == '"' {
+				inStr = true
+			}
+			continue
+		}
+		if c == '"' {
+			inStr = false
+			continue
+		}
+		if c != '\\' {
+			continue
+		}
+		if i+1 >= len(raw) {
+			return errors.New("unterminated JSON escape")
+		}
+		if raw[i+1] != 'u' {
+			i++
+			continue
+		}
+		if i+5 >= len(raw) {
+			return errors.New("truncated unicode escape")
+		}
+		r1, ok := parseHex4(raw[i+2 : i+6])
+		if !ok {
+			return errors.New("invalid unicode escape")
+		}
+		if r1 >= 0xDC00 && r1 <= 0xDFFF {
+			return errors.New("unpaired low UTF-16 surrogate")
+		}
+		if r1 >= 0xD800 && r1 <= 0xDBFF {
+			if i+11 >= len(raw) || raw[i+6] != '\\' || raw[i+7] != 'u' {
+				return errors.New("unpaired high UTF-16 surrogate")
+			}
+			r2, ok2 := parseHex4(raw[i+8 : i+12])
+			if !ok2 || r2 < 0xDC00 || r2 > 0xDFFF {
+				return errors.New("unpaired high UTF-16 surrogate")
+			}
+			i += 11
+			continue
+		}
+		i += 5
+	}
+	return nil
+}
+
+func parseHex4(b []byte) (uint16, bool) {
+	if len(b) != 4 {
+		return 0, false
+	}
+	var v uint16
+	for _, c := range b {
+		v <<= 4
+		switch {
+		case c >= '0' && c <= '9':
+			v |= uint16(c - '0')
+		case c >= 'a' && c <= 'f':
+			v |= uint16(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			v |= uint16(c-'A') + 10
+		default:
+			return 0, false
+		}
+	}
+	return v, true
 }
