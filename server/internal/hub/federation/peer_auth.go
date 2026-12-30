@@ -116,7 +116,10 @@ func (h *peer) meshLocalCall(ctx context.Context, from, directFrom, method strin
 		}
 	case "creds.revoked":
 	case machineremove.Method:
-		return h.MachineRemove(ctx, from, params)
+		if directFrom == "" || directFrom != from {
+			return nil, errors.New("only a direct authenticated center link may remove computers")
+		}
+		return h.MachineRemove(ctx, directFrom, params)
 	case machineremove.RevokeMethod:
 		if directFrom == "" || directFrom != from {
 			return nil, errors.New("only a direct authenticated center link may revoke computers")

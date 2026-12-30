@@ -286,10 +286,11 @@ func unreachable(err, sentinel error) bool {
 	return err != nil && (errors.Is(err, sentinel) || err.Error() == sentinel.Error())
 }
 
-// Serve answers machine.remove on a member: only its primary may ask, and the computer goes as the member's own
-// admin page removes it. A refusal of the removal is an answer with its code; an error is a call that failed.
+// Serve answers machine.remove on a member (direct authenticated center link only): only its primary may ask, and the
+// computer goes as the member's own admin page removes it. A refusal of the removal is an answer with its code; an
+// error is a call that failed.
 func Serve(ctx context.Context, h Port, from string, params json.RawMessage) (any, error) {
-	if !h.Primary(from) {
+	if from == "" || !h.Primary(from) {
 		return nil, errors.New("only this hub's primary removes its computers")
 	}
 	var c call

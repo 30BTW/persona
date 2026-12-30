@@ -307,6 +307,9 @@ func TestServe(t *testing.T) {
 	if _, err := Serve(ctx, &port{primary: self, entry: true}, work, params(`{"machine_id":"box"}`)); err == nil {
 		t.Fatal("a hub that is not the primary removed a computer")
 	}
+	if _, err := Serve(ctx, &port{primary: "", entry: true}, "", params(`{"machine_id":"target-1"}`)); err == nil {
+		t.Fatal("an empty caller removed a computer when primary was unset")
+	}
 	if _, err := Serve(ctx, &port{primary: self}, self, params(`{}`)); err == nil {
 		t.Fatal("no machine_id, no error")
 	}
