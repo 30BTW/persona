@@ -876,10 +876,20 @@ func RenderSuperviseDigest(
 // MissingSupervisors distinguishes an absent conversation from a failed inventory read.
 // A logical conversation may move between its home and its current execution node.
 func MissingSupervisors(ctx context.Context, primary string, machines, ids []string, sessions func(context.Context, string) ([]proto.Session, error), canonical func(string) string, resolve func(string) (string, string)) ([]proto.Session, map[string]bool) {
+	list, missing, _ := SupervisorRows(ctx, primary, machines, ids, sessions, canonical, resolve)
+	return list, missing
+}
+
+// SupervisorRows resolves missing status and the authoritative proto.Session row for each id
+// by matching both canonical machine identity and session ID. It prefers the resolved execution
+// machine over the home machine and never lets an unrelated machine's same-ID row shadow it.
+func SupervisorRows(ctx context.Context, primary string, machines, ids []string, sessions func(context.Context, string) ([]proto.Session, error), canonical func(string) string, resolve func(string) (string, string)) ([]proto.Session, map[string]bool, map[string]proto.Session) {
 	list, err := sessions(ctx, primary)
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
+	primaryKey := canonical(primary)
+	byMachine := map[string][]proto.Session{primaryKey: list}
 	listed := map[string]bool{}
 	for _, row := range list {
 		listed[row.SessionID] = listed[row.SessionID] || row.Status != proto.StatusOffline
@@ -897,7 +907,7 @@ func MissingSupervisors(ctx context.Context, primary string, machines, ids []str
 			machines = append(machines, execution)
 		}
 	}
-	seen := map[string]bool{canonical(primary): true}
+	seen := map[string]bool{primaryKey: true}
 	unknown := map[string]bool{}
 	for _, mid := range machines {
 		key := canonical(mid)
@@ -910,15 +920,34 @@ func MissingSupervisors(ctx context.Context, primary string, machines, ids []str
 			unknown[key] = !errors.Is(err, apierr.ErrOffline)
 			continue
 		}
+		byMachine[key] = rows
 		for _, row := range rows {
 			listed[row.SessionID] = listed[row.SessionID] || row.Status != proto.StatusOffline
 		}
 	}
-	missing := map[string]bool{}
-	for id, pair := range homes {
-		missing[id] = !listed[id] && !unknown[pair[0]] && !unknown[pair[1]]
+	findOnline := func(machineKey, id string) (proto.Session, bool) {
+		for _, row := range byMachine[machineKey] {
+			if row.SessionID == id && row.Status != proto.StatusOffline && (row.MachineID == "" || canonical(row.MachineID) == machineKey) {
+				return row, true
+			}
+		}
+		return proto.Session{}, false
 	}
-	return list, missing
+	missing := map[string]bool{}
+	authRows := map[string]proto.Session{}
+	for id, pair := range homes {
+		homeKey, execKey := pair[0], pair[1]
+		missing[id] = !listed[id] && !unknown[homeKey] && !unknown[execKey]
+		homeRow, hasHome := findOnline(homeKey, id)
+		if execKey != homeKey && hasHome && canonical(string(homeRow.ExecutionMachineID())) == execKey {
+			authRows[id] = homeRow
+		} else if row, ok := findOnline(execKey, id); ok {
+			authRows[id] = row
+		} else if hasHome {
+			authRows[id] = homeRow
+		}
+	}
+	return list, missing, authRows
 }
 
 // ReviewRefusalRetryable requires evidence about all attempts, including a
