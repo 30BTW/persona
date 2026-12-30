@@ -3,6 +3,11 @@ package extmgr
 import (
 	"context"
 	"encoding/json"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
+	"github.com/nwverse/persona/server/internal/connector"
+	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/kbwire"
+	"github.com/nwverse/persona/server/internal/larksyncwire"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -10,11 +15,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/kb"
-	"github.com/nwverse/persona/server/internal/kbwire"
-	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
 // End-to-end integration across extmgr -> modules/lark/larksync -> outbox -> larkSyncConnector -> kb.Engine +
@@ -153,7 +153,7 @@ func TestLarkSyncSignalsWithKBSelectionAndRetention(t *testing.T) {
 			"url":      "https://tenant.feishu.cn/docx/testtokenbbbbbbbbbbbbbbbbbb",
 		}},
 	})
-	if err := store.CommitLarkSyncRun(ctx, larksyncwire.FirstTenure(), key, map[string]string{
+	if err := store.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), key, map[string]string{
 		larksyncwire.PendingLinksCursor: string(queuePayload),
 	}, nil, nil); err != nil {
 		t.Fatal(err)

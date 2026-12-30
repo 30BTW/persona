@@ -27,9 +27,7 @@ func (a larkMeetingHost) BotClient() (botport.MeetingClient, string, string, str
 	b := &a.h.bots
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.loaded {
-		_ = a.h.loadBotsLocked(context.Background())
-	}
+	_ = a.h.loadBotsLocked(context.Background())
 	if a.h.bots.link.Client() == nil || !b.set.Enabled || b.set.Owner == nil {
 		return nil, "", "", "", false
 	}
@@ -40,9 +38,7 @@ func (a larkMeetingHost) MeetingsEnabled() bool {
 	b := &a.h.bots
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.loaded {
-		_ = a.h.loadBotsLocked(context.Background())
-	}
+	_ = a.h.loadBotsLocked(context.Background())
 	return b.set.Enabled && b.set.Owner != nil && b.set.Features.Meetings
 }
 
@@ -52,9 +48,7 @@ func (a larkMeetingHost) MeetingJoinGen() uint64 {
 	b := &a.h.bots
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.loaded {
-		_ = a.h.loadBotsLocked(context.Background())
-	}
+	_ = a.h.loadBotsLocked(context.Background())
 	return b.set.MeetingJoinGen
 }
 
@@ -64,9 +58,7 @@ func (a larkMeetingHost) MeetingsSettingsKnown() bool {
 	b := &a.h.bots
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.loaded {
-		_ = a.h.loadBotsLocked(context.Background())
-	}
+	_ = a.h.loadBotsLocked(context.Background())
 	return b.loaded
 }
 

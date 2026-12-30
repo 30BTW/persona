@@ -321,13 +321,13 @@ func TestChannelReceiveCoexistenceLegacyAndStructuredPayloads(t *testing.T) {
 
 	// Legacy extension sends only m.Thread (omitting chat_id/chat_kind/topic_id).
 	legacyPayload := json.RawMessage(`{"contribution":"legacychat","message":{"id":"m_leg","text":"legacy message","thread":"old_group:root_1"}}`)
-	if _, err := w.h.extensionChannelCall("legacy-chat", channel.MReceive, legacyPayload); err != nil {
+	if _, err := w.h.extensionChannelCall(context.Background(), "legacy-chat", channel.MReceive, legacyPayload); err != nil {
 		t.Fatalf("legacy channel.receive: %v", err)
 	}
 
 	// Modern extension sends structured group/topic routing metadata alongside thread.
 	modernPayload := json.RawMessage(`{"contribution":"modernchat","message":{"id":"m_mod","text":"topic message","chat_id":"oc_g1","chat_kind":"topic","topic_id":"omt_42","thread":"oc_g1:omt_42","default_tags":["topic"],"tier":"focus","machine_id":"worker","candidate_machines":["worker","spare"]}}`)
-	if _, err := w.h.extensionChannelCall("modern-chat", channel.MReceive, modernPayload); err != nil {
+	if _, err := w.h.extensionChannelCall(context.Background(), "modern-chat", channel.MReceive, modernPayload); err != nil {
 		t.Fatalf("modern channel.receive: %v", err)
 	}
 

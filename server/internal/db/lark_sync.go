@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
@@ -26,42 +27,21 @@ const (
 	LarkSyncDoc  = larksyncwire.OutboxDoc
 )
 
-// larkSyncCapability is the sync's row in capability_owners (migrations/manager/*_capability_owners.sql).
-const larkSyncCapability = "lark.sync"
-
 // LarkSyncTenure is who has the sync now.
-func (d *DB) LarkSyncTenure(ctx context.Context) (larksyncwire.Tenure, error) {
-	var t larksyncwire.Tenure
-	err := d.pool.QueryRow(ctx, `SELECT owner, generation, CASE WHEN owner = $2 THEN extension_id ELSE '' END
-		FROM capability_owners WHERE capability = $1`, larkSyncCapability, string(larksyncwire.OwnerExtension)).
-		Scan(&t.Owner, &t.Generation, &t.Extension)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return larksyncwire.FirstTenure(), nil
-	}
-	return t, err
+func (d *DB) LarkSyncTenure(ctx context.Context) (capabilitywire.Tenure, error) {
+	return d.CapabilityTenure(ctx, larksyncwire.CapabilitySync)
 }
 
 // asLarkSyncOwner runs write in a transaction in which the built-in has the sync under held, or refuses with
-// larksyncwire.ErrNotOwner. The owner's row stays locked until the transaction ends, so a change of owner waits for the
-// writes that began before it, and those that begin after it are refused. The row is locked before any other.
-func (d *DB) asLarkSyncOwner(ctx context.Context, held larksyncwire.Tenure, write func(pgx.Tx) error) error {
-	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		// A row that is not there cannot be locked: a change of owner could then add it while this write goes on.
-		first := larksyncwire.FirstTenure()
-		if _, err := tx.Exec(ctx, `INSERT INTO capability_owners (capability, owner, generation) VALUES ($1, $2, $3)
-			ON CONFLICT (capability) DO NOTHING`, larkSyncCapability, string(first.Owner), first.Generation); err != nil {
-			return err
-		}
-		var now larksyncwire.Tenure
-		if err := tx.QueryRow(ctx, `SELECT owner, generation FROM capability_owners WHERE capability = $1 FOR SHARE`,
-			larkSyncCapability).Scan(&now.Owner, &now.Generation); err != nil {
-			return err
-		}
-		if now != held || now.Owner != larksyncwire.OwnerBuiltin {
-			return larksyncwire.ErrNotOwner
-		}
-		return write(tx)
-	})
+// capabilitywire.ErrNotOwner. The generic owner transaction (capability_owner.go) keeps the row locked until the
+// transaction ends, so a change of owner waits for the writes that began before it, and those that begin after it
+// are refused.
+func (d *DB) asLarkSyncOwner(ctx context.Context, held capabilitywire.Tenure, write func(pgx.Tx) error) error {
+	// The sync tables are written only by the built-in; the generic transaction itself is owner-neutral.
+	if held.Owner != capabilitywire.OwnerBuiltin {
+		return capabilitywire.ErrNotOwner
+	}
+	return d.AsCapabilityOwner(ctx, larksyncwire.CapabilitySync, held, write)
 }
 
 // LarkSyncCursors are a binding's cursors by resource.
@@ -83,7 +63,7 @@ func (d *DB) LarkSyncCursors(ctx context.Context, binding string) (map[string]st
 }
 
 // DeleteLarkSyncCursors drops a binding's cursors (the binding was removed: what it read stays in the knowledge base).
-func (d *DB) DeleteLarkSyncCursors(ctx context.Context, held larksyncwire.Tenure, binding string) error {
+func (d *DB) DeleteLarkSyncCursors(ctx context.Context, held capabilitywire.Tenure, binding string) error {
 	return d.asLarkSyncOwner(ctx, held, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `DELETE FROM lark_sync_cursors WHERE binding_key = $1`, binding)
 		return err
@@ -129,7 +109,7 @@ func scanLarkSyncIndex(r pgx.Row) (larksyncwire.IndexRecord, error) {
 // CommitLarkSyncRun commits one binding's run at once: its cursors (upserted; resources not named keep theirs), the
 // index records it staged (merged) and its outbox rows. held is the tenure the
 // run began under. A failure leaves everything as it was.
-func (d *DB) CommitLarkSyncRun(ctx context.Context, held larksyncwire.Tenure, binding string, cursors map[string]string, recs []larksyncwire.IndexRecord, outbox []LarkSyncOutbox) error {
+func (d *DB) CommitLarkSyncRun(ctx context.Context, held capabilitywire.Tenure, binding string, cursors map[string]string, recs []larksyncwire.IndexRecord, outbox []LarkSyncOutbox) error {
 	return d.asLarkSyncOwner(ctx, held, func(tx pgx.Tx) error {
 		resources := make([]string, 0, len(cursors))
 		for res := range cursors {
@@ -298,7 +278,7 @@ func scanLarkSyncOutbox(r pgx.CollectableRow) (LarkSyncOutbox, error) {
 }
 
 // PruneLarkSyncOutbox deletes the outbox rows written before before and says how many there were.
-func (d *DB) PruneLarkSyncOutbox(ctx context.Context, held larksyncwire.Tenure, before time.Time) (n int64, err error) {
+func (d *DB) PruneLarkSyncOutbox(ctx context.Context, held capabilitywire.Tenure, before time.Time) (n int64, err error) {
 	err = d.asLarkSyncOwner(ctx, held, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `DELETE FROM lark_sync_outbox WHERE created_at < $1`, before)
 		n = tag.RowsAffected()

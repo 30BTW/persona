@@ -28,6 +28,7 @@ internal/timelinewire
 internal/bgjobwire
 internal/node/hooks/hookwire
 internal/buswire
+internal/capabilitywire
 internal/captureswire
 internal/changelogwire
 internal/cliwire

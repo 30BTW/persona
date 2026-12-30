@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extmgr/channelcall"
 	"github.com/nwverse/persona/server/internal/extmgr/guestdm"
+	"github.com/nwverse/persona/server/internal/extmgr/syncsucc"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -25,7 +26,7 @@ import (
 // to the assistant (channels.receive), and sends what the assistant gives it (channels.send → channel.send). Commands,
 // where a message goes, the turn, what is asked in text, pushes and the sync mirror are the assistant's.
 
-// extensionCall calls channel id's program.
+// extensionCall calls channel id's program; a reserved channel's only while its extension is the owner in memory.
 func (h *Manager) extensionCall(ctx context.Context, id, method string, params, out any) error {
 	if call := h.channels.call; call != nil { // tests: a program of their own
 		return channelcall.Failure(call(ctx, id, method, params, out))
@@ -33,6 +34,14 @@ func (h *Manager) extensionCall(ctx context.Context, id, method string, params, 
 	pc, ok := h.extensionChannel(id)
 	if !ok || h.extensions == nil {
 		return fmt.Errorf("no channel %s", id)
+	}
+	if rule := h.successorRule(); rule.Matches("channel", id) {
+		h.bots.mu.Lock()
+		owner := h.bots.owner
+		h.bots.mu.Unlock()
+		if !rule.MayRegister("channel", id, pc.extension.Record.ID, owner, h.extensions.reg) {
+			return syncsucc.ErrNotOwner
+		}
 	}
 	hp := h.extensions.get(pc.extension.Record.ID)
 	if hp == nil || hp.proc == nil {
@@ -91,7 +100,7 @@ func (h *Manager) channelTell(ctx context.Context, id, replyTo, text, kind strin
 }
 
 // extensionChannelCall answers a plugin's calls in the channel namespace (extensions.go): method without it.
-func (h *Manager) extensionChannelCall(extensionID, method string, params json.RawMessage) (any, error) {
+func (h *Manager) extensionChannelCall(ctx context.Context, extensionID, method string, params json.RawMessage) (any, error) {
 	id := contributionOf(params)
 	p := h.extensions.reg.Get(extensionID)
 	if p == nil {
@@ -104,6 +113,9 @@ func (h *Manager) extensionChannelCall(extensionID, method string, params json.R
 	i := slices.IndexFunc(items, func(it channel.Item) bool { return it.ID == id })
 	if i < 0 {
 		return nil, &rpc.Error{Code: extension.CodeNoContribution, Message: "no channel " + id}
+	}
+	if err := syncsucc.CheckChannelCall(ctx, h.store, h.successorRule(), id, extensionID, h.extensions.reg); err != nil {
+		return nil, err
 	}
 	switch method {
 	case channel.MReceive:

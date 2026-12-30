@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
@@ -271,7 +272,7 @@ func TestLarkSyncBackfillSenderNamesIdempotentAndScoped(t *testing.T) {
 		return larksyncwire.OutboxRow{Kind: larksyncwire.OutboxChat, CanonicalKey: "chat:" + cb.Chat.ID, Payload: raw}
 	}
 	at := w.now().Add(-time.Hour)
-	if err := w.store.CommitLarkSyncRun(ctx, larksyncwire.FirstTenure(), keyA, nil, []larksyncwire.IndexRecord{
+	if err := w.store.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), keyA, nil, []larksyncwire.IndexRecord{
 		{Key: larksyncwire.KeyMessage + "om_a1", Kind: "message", Sources: []larksyncwire.SourceRef{{Binding: keyA, Entry: larksyncwire.EntryChat}}},
 		{Key: larksyncwire.KeyMessage + "om_bot", Kind: "message", Sources: []larksyncwire.SourceRef{{Binding: keyA, Entry: larksyncwire.EntryChat}}},
 		{Key: larksyncwire.KeyMessage + "om_named", Kind: "message", Sources: []larksyncwire.SourceRef{{Binding: keyA, Entry: larksyncwire.EntryChat}}},
@@ -395,7 +396,7 @@ func TestLarkSyncSenderRepairRetriesAfterReauthorization(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := w.store.CommitLarkSyncRun(ctx, larksyncwire.FirstTenure(), key, map[string]string{"im:oc_example": "100"}, nil,
+			if err := w.store.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), key, map[string]string{"im:oc_example": "100"}, nil,
 				[]larksyncwire.OutboxRow{{Kind: larksyncwire.OutboxChat, CanonicalKey: "chat:oc_example", Payload: raw}}); err != nil {
 				t.Fatal(err)
 			}
@@ -573,7 +574,7 @@ func TestLarkSyncBackfillDroppedLinksIdempotentAndScoped(t *testing.T) {
 		return larksyncwire.OutboxRow{Kind: larksyncwire.OutboxDoc, CanonicalKey: it.CanonicalKey, Payload: raw}
 	}
 	at := w.now().Add(-2 * time.Hour)
-	if err := w.store.CommitLarkSyncRun(ctx, larksyncwire.FirstTenure(), keyA, map[string]string{
+	if err := w.store.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), keyA, map[string]string{
 		larksyncwire.PendingLinksCursor: `["dox000000000006xxxxxxxxxxxx"]`,
 	}, []larksyncwire.IndexRecord{
 		{Key: larksyncwire.KeyMessage + "om_a1", Kind: "message", Sources: []larksyncwire.SourceRef{{Binding: keyA, Entry: larksyncwire.EntryChat}}},
@@ -690,7 +691,7 @@ func TestLarkSyncBackfillDroppedLinksIdempotentAndScoped(t *testing.T) {
 		t.Fatalf("run 2 re-ran remediation despite LinksBackfillVersion=%d", syncrun.LinksVersion)
 	}
 
-	if err := w.store.CommitLarkSyncRun(ctx, larksyncwire.FirstTenure(), keyA, nil, []larksyncwire.IndexRecord{
+	if err := w.store.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), keyA, nil, []larksyncwire.IndexRecord{
 		{Key: larksyncwire.KeyDoc + "dox000000000014xxxxxxxxxxxx", Kind: "doc", Revision: 1, BodyHash: "now-has-body"},
 	}, nil); err != nil {
 		t.Fatal(err)
@@ -732,7 +733,7 @@ func TestLarkSyncBackfillV2ResolvesExternalSendersAndUnnamedDMsIdempotently(t *t
 		return larksyncwire.OutboxRow{Kind: larksyncwire.OutboxChat, CanonicalKey: "chat:" + cb.Chat.ID, Payload: raw}
 	}
 	at := w.now().Add(-time.Hour)
-	if err := w.store.CommitLarkSyncRun(ctx, larksyncwire.FirstTenure(), key, map[string]string{
+	if err := w.store.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), key, map[string]string{
 		"im:p2p_chats":                 `{"oc_dm_human":"","oc_dm_owner_only":"","oc_dm_bot":""}`,
 		larksyncwire.SenderNamesCursor: `{"ou_left":{"n":"Former Member","t":1}}`,
 	}, []larksyncwire.IndexRecord{

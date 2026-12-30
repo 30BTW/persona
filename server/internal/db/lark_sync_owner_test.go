@@ -12,19 +12,20 @@ import (
 	"github.com/jackc/pgx/v5"
 	"pgregory.net/rapid"
 
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
 // changeLarkSyncOwner gives the sync to another owner in tx, under the next generation: the row's lock is what every
 // write to the built-in's tables waits for.
-func changeLarkSyncOwner(ctx context.Context, tx pgx.Tx, to larksyncwire.Owner) error {
+func changeLarkSyncOwner(ctx context.Context, tx pgx.Tx, to capabilitywire.Owner) error {
 	_, err := tx.Exec(ctx, `INSERT INTO capability_owners (capability, owner, generation) VALUES ($1, $2, 2)
 		ON CONFLICT (capability) DO UPDATE SET owner = EXCLUDED.owner, generation = capability_owners.generation + 1`,
-		larkSyncCapability, string(to))
+		larksyncwire.CapabilitySync, string(to))
 	return err
 }
 
-func (d *DB) larkSyncOwnerIs(t rapid.TB, ctx context.Context, to larksyncwire.Owner) {
+func (d *DB) larkSyncOwnerIs(t rapid.TB, ctx context.Context, to capabilitywire.Owner) {
 	t.Helper()
 	if err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error { return changeLarkSyncOwner(ctx, tx, to) }); err != nil {
 		t.Fatal(err)
@@ -40,24 +41,24 @@ func TestLarkSyncWritesNeedTheirTenure(t *testing.T) {
 			t.Fatal(err)
 		}
 		// The model: every tenure there has been (the last one is now), and what the tables hold.
-		tenures := []larksyncwire.Tenure{{Owner: "builtin", Generation: 1}}
+		tenures := []capabilitywire.Tenure{{Owner: "builtin", Generation: 1}}
 		cursors, keys, rows := map[string]string{}, map[string]bool{}, 0
 		n := 0
-		verdict := func(held larksyncwire.Tenure, err error) bool {
+		verdict := func(held capabilitywire.Tenure, err error) bool {
 			t.Helper()
 			now := tenures[len(tenures)-1]
 			lands := held == now && now.Owner == "builtin"
-			if lands && err != nil || !lands && !errors.Is(err, larksyncwire.ErrNotOwner) {
+			if lands && err != nil || !lands && !errors.Is(err, capabilitywire.ErrNotOwner) {
 				t.Fatalf("write under %+v while %+v has the sync: %v", held, now, err)
 			}
 			return lands
 		}
-		held := func(t *rapid.T) larksyncwire.Tenure { return rapid.SampledFrom(tenures).Draw(t, "held") }
+		held := func(t *rapid.T) capabilitywire.Tenure { return rapid.SampledFrom(tenures).Draw(t, "held") }
 		t.Repeat(map[string]func(*rapid.T){
 			"change owner": func(t *rapid.T) {
-				to := rapid.SampledFrom([]larksyncwire.Owner{"builtin", "extension"}).Draw(t, "to")
+				to := rapid.SampledFrom([]capabilitywire.Owner{"builtin", "extension"}).Draw(t, "to")
 				d.larkSyncOwnerIs(t, ctx, to)
-				tenures = append(tenures, larksyncwire.Tenure{Owner: to, Generation: int64(len(tenures) + 1)})
+				tenures = append(tenures, capabilitywire.Tenure{Owner: to, Generation: int64(len(tenures) + 1)})
 			},
 			"commit": func(t *rapid.T) {
 				n++
@@ -105,7 +106,7 @@ func TestLarkSyncWritesNeedTheirTenure(t *testing.T) {
 // A change of owner and a commit that meet are one after the other, also while the sync never changed hands and its
 // owner has no row yet: the change waits for a commit under way, and a commit waits for the change and is refused.
 func TestLarkSyncOwnerChangeMeetsCommit(t *testing.T) {
-	first := larksyncwire.FirstTenure()
+	first := capabilitywire.FirstTenure()
 	commit := func(ctx context.Context, d *DB) error {
 		return d.CommitLarkSyncRun(ctx, first, "b", map[string]string{"drive": "1"}, nil, nil)
 	}
@@ -142,7 +143,7 @@ func TestLarkSyncOwnerChangeMeetsCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback(context.Background())
-			if err := changeLarkSyncOwner(ctx, tx, larksyncwire.OwnerExtension); err != nil {
+			if err := changeLarkSyncOwner(ctx, tx, capabilitywire.OwnerExtension); err != nil {
 				t.Fatal(err)
 			}
 			done := make(chan error, 1)
@@ -151,7 +152,7 @@ func TestLarkSyncOwnerChangeMeetsCommit(t *testing.T) {
 			if err := tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			if err := <-done; !errors.Is(err, larksyncwire.ErrNotOwner) {
+			if err := <-done; !errors.Is(err, capabilitywire.ErrNotOwner) {
 				t.Fatalf("the late commit: %v", err)
 			}
 			if cur, err := d.LarkSyncCursors(ctx, "b"); err != nil || len(cur) != 0 {
@@ -180,7 +181,7 @@ func TestLarkSyncOwnerChangeMeetsCommit(t *testing.T) {
 			var seen int // the cursors the change finds once it has the lock
 			go func() {
 				changed <- pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-					if err := changeLarkSyncOwner(ctx, tx, larksyncwire.OwnerExtension); err != nil {
+					if err := changeLarkSyncOwner(ctx, tx, capabilitywire.OwnerExtension); err != nil {
 						return err
 					}
 					return tx.QueryRow(ctx, `SELECT count(*) FROM lark_sync_cursors`).Scan(&seen)

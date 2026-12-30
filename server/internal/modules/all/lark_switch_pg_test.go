@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
 	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -64,20 +65,20 @@ func (h *switchHost) PushLocalized(func(i18n.Lang) map[string]any, string)      
 func (h *switchHost) IsMember() bool                                            { return false }
 func (h *switchHost) SyncSuccessor(context.Context) (larksync.Successor, error) { return h, nil }
 
-func (h *switchHost) VerifyToken(context.Context) (larksyncwire.SuccessorExtensionID, error) {
-	return larksyncwire.SuccessorExtensionID(h.next.scope.PublicID), nil
+func (h *switchHost) VerifyToken(context.Context) (capabilitywire.SuccessorID, error) {
+	return capabilitywire.SuccessorID(h.next.scope.PublicID), nil
 }
 
 // Every start and stop is another process of the extension's storage: the one before can no longer write.
-func (h *switchHost) Stop(ctx context.Context) (larksyncwire.SyncRecords, error) {
+func (h *switchHost) Stop(ctx context.Context) (capabilitywire.Records, error) {
 	next, err := h.next.restart(ctx)
 	h.next = next
 	return pgWireRecords{next}, err
 }
-func (h *switchHost) Start(ctx context.Context) (larksyncwire.SyncRecords, error) {
+func (h *switchHost) Start(ctx context.Context) (capabilitywire.Records, error) {
 	return h.Stop(ctx)
 }
-func (h *switchHost) Records(context.Context) (larksyncwire.SyncRecords, error) {
+func (h *switchHost) Records(context.Context) (capabilitywire.Records, error) {
 	return pgWireRecords{h.next}, nil
 }
 
@@ -158,7 +159,7 @@ func TestTheSyncGoesAndComesBackOnTheRealStorage(t *testing.T) {
 	if got := recordsHold(); got != was {
 		t.Fatalf("the extension has %s, the tables %s", got, was)
 	}
-	if err := (tables{d, "b"}).Commit(ctx, cursors, nil, nil); !errors.Is(err, larksyncwire.ErrNotOwner) {
+	if err := (tables{d, "b"}).Commit(ctx, cursors, nil, nil); !errors.Is(err, capabilitywire.ErrNotOwner) {
 		t.Fatalf("a late run of the built-in: %v", err)
 	}
 	stopped := h.next
@@ -179,7 +180,7 @@ func TestTheSyncGoesAndComesBackOnTheRealStorage(t *testing.T) {
 		t.Fatal("the stopped process of the extension stored a run")
 	}
 	held, err := d.LarkSyncTenure(ctx)
-	if err != nil || held != (larksyncwire.Tenure{Owner: larksyncwire.OwnerBuiltin, Generation: 3}) {
+	if err != nil || held != (capabilitywire.Tenure{Owner: capabilitywire.OwnerBuiltin, Generation: 3}) {
 		t.Fatalf("%+v, %v", held, err)
 	}
 	if err := d.CommitLarkSyncRun(ctx, held, "b", nil, nil, []larksyncwire.OutboxRow{{Kind: larksyncwire.OutboxDoc, CanonicalKey: "next", Payload: larksyncwire.OutboxPayload(`{}`)}}); err != nil {

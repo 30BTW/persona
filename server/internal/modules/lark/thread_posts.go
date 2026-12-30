@@ -110,8 +110,21 @@ func (s core) threadPost(id string, ev threadEvent) {
 	s.h.PostLater(wait, func() { s.threadFlush(id) })
 }
 
-// threadFlush says what has gathered for todo id in the topic.
+// threadFlush says what has gathered for todo id in the topic. While the bot's status cannot be read nobody knows whether
+// it may post: what has gathered stays, with what still comes, for another look.
 func (s core) threadFlush(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	chatID, threadID, bound := s.h.ThreadOf(id)
+	var st FeishuStatus
+	if bound {
+		var err error
+		if st, err = s.feishuStatusKept(ctx); err != nil {
+			s.logf("todo %s: posting to its thread later: the bot's status: %v", id, err)
+			s.h.PostLater(threadPostEvery, func() { s.threadFlush(id) })
+			return
+		}
+	}
 	p := &s.t.posts
 	p.mu.Lock()
 	q := p.todos[id]
@@ -122,18 +135,11 @@ func (s core) threadFlush(id string) {
 	events := q.events
 	q.events, q.armed, q.last = nil, false, s.h.PostNow()
 	p.mu.Unlock()
-	if len(events) == 0 {
+	if len(events) == 0 || !bound { // unbound since (or bound to a thread of another channel)
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	chatID, threadID, ok := s.h.ThreadOf(id)
-	if !ok {
-		return // unbound since (or bound to a thread of another channel)
-	}
-	st, err := s.feishuStatusKept(ctx)
-	if err != nil || !st.Ready {
-		s.logf("todo %s: not posting to its thread: the bot is not ready (%v)", id, err)
+	if !st.Ready {
+		s.logf("todo %s: not posting to its thread: the bot is not ready", id)
 		return
 	}
 	if !slices.Contains(st.Chats, chatID) {
@@ -155,7 +161,7 @@ func (s core) threadFlush(id string) {
 	// Its own key for every line: the reply's usual key is made of the parent and the words, so two lines that read the
 	// same (two finished turns) under one anchor would be one to Feishu, and the second silently dropped.
 	key := s.threadPostKey(id)
-	err = s.h.DeliverTopicLine(ctx, id, chatID, threadID, anchor, key, text, func() error {
+	err := s.h.DeliverTopicLine(ctx, id, chatID, threadID, anchor, key, text, func() error {
 		_, _, retryErr := formats.RetryTopicAnchor(anchor, key, func(replyTo, uuid string, _ bool) (struct{}, error) {
 			return struct{}{}, s.appCall(ctx, assistantwire.FeishuText, targetParams(to, map[string]any{"reply_to": replyTo, "text": text, "uuid": uuid}), nil)
 		}, botcard.ErrorCode,

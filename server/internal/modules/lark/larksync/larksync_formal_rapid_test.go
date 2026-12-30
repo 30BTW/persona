@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/extensions/lark/syncread/syncreadtest"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
@@ -57,7 +58,7 @@ func TestRapidLarkSyncTenureSwitch(t *testing.T) {
 				if err := h.svc.HandOver(ctx); !errors.Is(err, errNoSuccessor) {
 					t.Fatalf("member HandOver = %v, want errNoSuccessor", err)
 				}
-				if h.owner() != larksyncwire.OwnerBuiltin {
+				if h.owner() != capabilitywire.OwnerBuiltin {
 					t.Fatalf("member refusal changed owner to %s", h.owner())
 				}
 				hits.hit(op)
@@ -67,7 +68,7 @@ func TestRapidLarkSyncTenureSwitch(t *testing.T) {
 				if err := h.svc.HandOver(ctx); !errors.Is(err, errOtherApp) {
 					t.Fatalf("other app HandOver = %v, want errOtherApp", err)
 				}
-				if h.owner() != larksyncwire.OwnerBuiltin {
+				if h.owner() != capabilitywire.OwnerBuiltin {
 					t.Fatalf("other app refusal changed owner to %s", h.owner())
 				}
 				hits.hit(op)
@@ -77,7 +78,7 @@ func TestRapidLarkSyncTenureSwitch(t *testing.T) {
 				if err := h.svc.HandOver(ctx); !errors.Is(err, errNoSuccessor) {
 					t.Fatalf("unmigrated HandOver = %v, want errNoSuccessor", err)
 				}
-				if h.owner() != larksyncwire.OwnerBuiltin {
+				if h.owner() != capabilitywire.OwnerBuiltin {
 					t.Fatalf("unmigrated refusal changed owner to %s", h.owner())
 				}
 				hits.hit(op)
@@ -91,7 +92,7 @@ func TestRapidLarkSyncTenureSwitch(t *testing.T) {
 				if !errors.Is(err, errRunning) {
 					t.Fatalf("running HandOver = %v, want errRunning", err)
 				}
-				if h.owner() != larksyncwire.OwnerBuiltin {
+				if h.owner() != capabilitywire.OwnerBuiltin {
 					t.Fatalf("running refusal changed owner to %s", h.owner())
 				}
 				hits.hit(op)
@@ -109,7 +110,7 @@ func TestRapidLarkSyncTenureSwitch(t *testing.T) {
 				if err := rs.Commit(ctx, map[string]string{"drive": "late"}, nil, nil); !errors.Is(err, syncrun.ErrRefused) {
 					t.Fatalf("late commit = %v, want ErrRefused", err)
 				}
-				if h.owner() != larksyncwire.OwnerExtension || h.ext.job == nil {
+				if h.owner() != capabilitywire.OwnerExtension || h.ext.job == nil {
 					t.Fatalf("late commit moved owner=%s job=%v", h.owner(), h.ext.job != nil)
 				}
 				hits.hit(op)
@@ -117,13 +118,13 @@ func TestRapidLarkSyncTenureSwitch(t *testing.T) {
 				if err := h.svc.HandOver(ctx); err != nil {
 					t.Fatalf("HandOver = %v", err)
 				}
-				if h.owner() != larksyncwire.OwnerExtension {
+				if h.owner() != capabilitywire.OwnerExtension {
 					t.Fatalf("HandOver owner = %s", h.owner())
 				}
 				if err := h.svc.TakeBack(ctx); err != nil {
 					t.Fatalf("TakeBack = %v", err)
 				}
-				if h.owner() != larksyncwire.OwnerBuiltin {
+				if h.owner() != capabilitywire.OwnerBuiltin {
 					t.Fatalf("TakeBack owner = %s", h.owner())
 				}
 				if h.ext.job == nil {

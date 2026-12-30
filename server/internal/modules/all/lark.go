@@ -9,6 +9,8 @@ import (
 	larkext "github.com/nwverse/persona/server/extensions/lark"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
+	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/cliport"
 	"github.com/nwverse/persona/server/internal/cliwire"
 	"github.com/nwverse/persona/server/internal/larkhost"
@@ -30,6 +32,7 @@ func init() {
 		l, _ := larkhost.LayerFrom(ctx).(*lark.Layer) // nil: no layer of this build's module on the request
 		return l
 	}))
+	successorExtensionID := capabilitywire.SuccessorID(larkext.Program().ID)
 	botport.Provide(lark.Module{}.Info().ID, botport.Provider{
 		New: func(appID, appSecret, domain string, h *http.Client) botport.Client {
 			c := feishubot.New(appID, appSecret, domain)
@@ -63,10 +66,17 @@ func init() {
 		NewSyncService: func(h botport.SyncHost) botport.SyncService {
 			return larksync.NewService(h)
 		},
-		SyncSuccessor: larksyncwire.SyncSuccessorDecl{
-			Capability:  larksyncwire.CapabilitySync,
-			ExtensionID: larksyncwire.SuccessorExtensionID(larkext.Program().ID),
-			ConnectorID: larksyncwire.SuccessorConnectorID(larksyncwire.ConnectorID),
+		SyncSuccessor: capabilitywire.SuccessorDecl{
+			Capability:     larksyncwire.CapabilitySync,
+			Point:          "connectors",
+			ExtensionID:    successorExtensionID,
+			ContributionID: capabilitywire.ContributionID(larksyncwire.ConnectorID),
+		},
+		BotSuccessor: capabilitywire.SuccessorDecl{
+			Capability:     larksyncwire.CapabilityBot,
+			Point:          "channel",
+			ExtensionID:    successorExtensionID,
+			ContributionID: capabilitywire.ContributionID(channel.Feishu),
 		},
 		NewMeetingService: func(h botport.MeetingHost) botport.MeetingService {
 			if h == nil {

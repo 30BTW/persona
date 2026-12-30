@@ -737,6 +737,7 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 		}
 	}
 	reg.Reserve("connectors", own...)
+	reg.Reserve("channel", channel.Reserved...)
 	// Current and retired app-drawn IDs stay reserved; the hub separately gives its own packs precedence.
 	reg.Reserve("looks", extension.BuiltinLooks...)
 	reg.Reserve("looks", extension.RetiredLookIDs...)
@@ -745,8 +746,8 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	// kb_search.
 	reg.Reserve("mcp_tools", prompts.ToolNames()...)
 	// Reserved mcp_tools names stay host-managed offers; the same generic claim also lets a verified successor take
-	// a reserved connector (the lark sync handover). The composition supplies the declarations and source rule.
-	reg.HostClaim, reg.MayRemove = h.successorRule().HostClaim(h.hostManagedToolName), syncsucc.MayRemove(h.savedSyncOwner)
+	// what it is declared for. The composition supplies the declarations and source rule.
+	reg.HostClaim, reg.MayRemove = h.successorRule().HostClaim(h.hostManagedToolName), syncsucc.RemovalGate(h.store)
 	// No agent_sources id is reserved: the hub has no personal agents source of its own (extension_agents.go).
 	h.addModulePrograms(reg)             // computer, browser and iPhone control (builtin_program_registry.go)
 	h.addVoiceExtension(ctx, reg, store) // `personad voice`, taking hub.json's entry of it over (voice_extension.go)
@@ -1906,7 +1907,9 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			}
 		}
 		for _, c := range m.Channels() {
-			params.Active["channel"] = append(params.Active["channel"], c.ID)
+			if ps.h == nil || syncsucc.Owns(ctx, ps.h.store, ps.h.successorRule(), "channel", c.ID, id, ps.reg) {
+				params.Active["channel"] = append(params.Active["channel"], c.ID)
+			}
 		}
 		for point := range m.Contributes { // the rest, without what the user switched off (docs/extensions/extensions.md "Turning contributions on and off")
 			if ids := m.Items(point); len(ids) > 0 && point != "connectors" && point != "channel" {
@@ -2029,7 +2032,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 			return c.Handle(ctx, rest, params)
 		}
 		if rest, ok := strings.CutPrefix(method, channel.Namespace+"."); ok && ps.h != nil {
-			return ps.h.extensionChannelCall(id, rest, params)
+			return ps.h.extensionChannelCall(ctx, id, rest, params)
 		}
 		if method == "quota.http" || method == "gateway.http" || method == "usage.http" {
 			return ps.quotaHTTP(ctx, id, params)
@@ -2302,16 +2305,13 @@ func (h *Manager) addExtensionConnector(ctx context.Context, extID string, c *pr
 	ch := h.connectorChange(c.ID())
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
-	rule := h.successorRule()
-	if rule.Matches(c.ID()) {
-		var reg *extension.Registry
-		if h.extensions != nil {
-			reg = h.extensions.reg
-		}
-		// An owner that cannot be read is not the extension: the hub's own connector stays.
-		if owner, _, _ := h.savedSyncOwner(ctx); !rule.MayRegister(c.ID(), extID, owner, reg) {
-			return nil
-		}
+	var reg *extension.Registry
+	if h.extensions != nil {
+		reg = h.extensions.reg
+	}
+	// An owner that cannot be read is not the extension: the hub's own connector stays.
+	if !syncsucc.Owns(ctx, h.store, h.successorRule(), "connectors", c.ID(), extID, reg) {
+		return nil
 	}
 	// A Messages transition leaves the drained slot visible until the
 	// replacement passes validation. Both directions use Registry.Replace.

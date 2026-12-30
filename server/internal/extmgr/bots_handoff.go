@@ -444,9 +444,7 @@ func (h *Manager) claimHandoffSource(in botHandoffRequest, caller, refSum, id st
 	b := &h.bots
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if !b.loaded {
-		h.loadBotsLocked(context.Background())
-	}
+	h.loadBotsLocked(context.Background())
 	if b.link.Client() == nil || !b.set.Enabled || b.set.Owner == nil {
 		return handoffClaimResult{botOff: true}, nil
 	}

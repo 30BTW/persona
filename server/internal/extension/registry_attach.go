@@ -31,7 +31,9 @@ func (r *Registry) Attach(ctx context.Context, id, source, actor string) (*Exten
 	if err != nil {
 		return nil, err
 	}
-	if old.Record.BuiltinPredecessor || errors.Is(old.problemErr, ErrIdentity) || checkReservedRepositoryHosts(old.Full, false) != nil {
+	from, _ := ProvenanceOf(old)
+	if old.Record.BuiltinPredecessor || errors.Is(old.problemErr, ErrIdentity) || checkReservedRepositoryHosts(old.Full, false) != nil ||
+		r.checkReservedChannels(old.Full, from, false) != nil {
 		// A matching remote manifest cannot establish that its program is the signed package.
 		return nil, ErrIdentity
 	}
@@ -60,6 +62,9 @@ func (r *Registry) Attach(ctx context.Context, id, source, actor string) (*Exten
 	}
 	if m.Version != old.Record.Version {
 		return nil, i18n.Err("extension-status.wrong_version", i18n.Args{"current": m.Version, "required": old.Record.Version})
+	}
+	if err := r.checkReservedChannels(m, src, false); err != nil {
+		return nil, err
 	}
 	row := old.Record
 	row.Remote = &remote

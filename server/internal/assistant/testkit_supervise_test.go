@@ -483,27 +483,26 @@ func reportServiceWith(t *testing.T, feats FeishuFeatures, stores ...Store) (*Se
 	}
 	s, f := newTaskServiceOn(t, st)
 	tapReports(t, s, testReportDelay, 0, false)
-	var mu sync.Mutex
-	var posts []string
 	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: "https://hub.example.com",
 			Features: feats}, nil
 	})
+	return s, f, recordPosts(f, func(string) error { return nil })
+}
+
+// recordPosts replaces the FeishuPost answer: every card is recorded, and answered with what taken says of it.
+func recordPosts(f *fakeHub, taken func(card string) error) func() []string {
+	var mu sync.Mutex
+	var posts []string
 	f.answerApp(AppFeishu, FeishuPost, func(p json.RawMessage) (any, error) {
-		var m struct {
-			Card string `json:"card"`
-		}
+		var m struct{ Card string }
 		_ = json.Unmarshal(p, &m)
 		mu.Lock()
 		posts = append(posts, m.Card)
 		mu.Unlock()
-		return map[string]any{"message_id": "om_r"}, nil
+		return map[string]any{"message_id": "om_r"}, taken(m.Card)
 	})
-	return s, f, func() []string {
-		mu.Lock()
-		defer mu.Unlock()
-		return append([]string(nil), posts...)
-	}
+	return func() []string { mu.Lock(); defer mu.Unlock(); return append([]string(nil), posts...) }
 }
 
 // selfCheckTestStore implements confirmationStore, northStarStore, modelUsageStore, and selfCheckSentAsUserArchiveStore in memory for deterministic self-check unit tests without requiring Postgres.

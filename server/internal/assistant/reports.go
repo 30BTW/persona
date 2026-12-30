@@ -519,7 +519,7 @@ func (s *Service) readonlyReportStage(ctx context.Context, id string) (stages.To
 
 // SendReports sends the changes noted since the last card: one card, the decisions first. Nothing goes out while the
 // bot is off, unpaired or its reports switch is off (the changes are dropped: a later card says how things are then).
-// A transport failure is not a drop: what it returns goes back to the queue and is retried.
+// A status that cannot be read or a transport failure is no drop: what it returns goes back to the queue and is retried.
 func (h taskHost) SendReports(items []reports.Report) (left []reports.Report, tried bool) {
 	s := h.s
 	ctx, cancel := s.tasks.turns.judging.Detach(context.Background(), 60*time.Second) // 60s report-card budget; also ends on stop
@@ -528,16 +528,16 @@ func (h taskHost) SendReports(items []reports.Report) (left []reports.Report, tr
 		s.logf("bots: report: stopped before send (%d dropped)", len(items))
 		return nil, false
 	}
-	if s.writerLease.Held().Err() != nil {
-		return items, false // transient lease lapse: defer without burning retry budget
-	}
-	f, ready := s.chat().Features(ctx)
-	if !ready || !f.Reports {
-		if !ready && s.writerLease.Held().Err() != nil {
-			return items, false
-		} else if !ready && s.tasks.turns.judging.Stopped() {
+	st, err := s.chat().Status(ctx)
+	f := st.Features
+	s.larkModule().WorkbenchOn(f, err == nil && st.Ready)
+	if err != nil || s.writerLease.Held().Err() != nil { // an unread bot is not one that is off: defer without burning retry budget
+		if s.tasks.turns.judging.Stopped() {
 			s.logf("bots: report: stopped before send (%d dropped)", len(items))
 		}
+		return items, false
+	}
+	if !st.Ready || !f.Reports {
 		return nil, false
 	}
 	var keep, asks []reports.Report // asks: decisions whose own card goes out without a line in the report (only_conclusions)

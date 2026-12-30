@@ -348,7 +348,8 @@ var uuidHead = lazyre.New(`^[0-9a-f]{8}$`)
 // eight hex digits, which is how the apps' own client_msg_ids (UUIDs) begin.
 func ValidID(id string) bool { return idPattern.MatchString(id) && !uuidHead.MatchString(id) }
 
-// Reserved are the built-in channels' ids: no plugin takes them.
+// Reserved are the built-in channels' ids: no plugin takes them. Only Feishu can have a declared successor, so whether a
+// package may take that one depends on where it came from, which the extension registry knows and Validate does not.
 var Reserved = []string{App, Feishu, LarkAgent, "voice", "siri", "watch", "web"}
 
 // ClientMsgID is the client_msg_id a channel's message goes into a conversation with: the source mark the apps read
@@ -405,12 +406,12 @@ func (v View) IsOwnerReply() bool {
 	return v.OwnerReply || v.ID == "larkx"
 }
 
-// Validate checks a contribution on its own (the ids other plugins use are the registry's).
+// Validate checks a contribution on its own (the ids other plugins use, and Feishu, are the registry's).
 func (it Item) Validate() error {
 	switch {
 	case !ValidID(it.ID):
 		return fmt.Errorf("channel id %q: a-z0-9_, a letter first, at most 32, not 8 hex digits", it.ID)
-	case slices.Contains(Reserved, it.ID):
+	case it.ID != Feishu && slices.Contains(Reserved, it.ID):
 		return fmt.Errorf("channel id %q is the hub's own", it.ID)
 	case strings.TrimSpace(it.Name) == "" || utf8.RuneCountInString(it.Name) > 40:
 		return fmt.Errorf("channel %s: name, 1 to 40 characters", it.ID)

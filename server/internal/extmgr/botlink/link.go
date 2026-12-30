@@ -100,11 +100,17 @@ func (l *Link) Current() Conn {
 }
 
 // SetClient publishes the REST client synchronously, so callers can use it
-// before the connection generation finishes starting.
+// before the connection generation finishes starting. Another client ends the
+// running connection first: what it still delivers is for a client that is
+// gone, and an ended connection acknowledges nothing, so the platform delivers
+// it again. Replace waits for its end.
 func (l *Link) SetClient(client botport.Client) {
 	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.cur != nil && l.client != client {
+		l.cur.cancel()
+	}
 	l.client = client
-	l.mu.Unlock()
 }
 
 // SetInfo stores bot identity after the host refreshes it, and in tests.

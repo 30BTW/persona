@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
@@ -72,47 +73,27 @@ func readLarkSync(ctx context.Context, tx pgx.Tx, to larksyncwire.Saved) error {
 	return to.Seq(last)
 }
 
-// changeLarkSyncOwner makes to the owner after held, once write has done what has to come with it. extension is the public
-// id of the extension when that is the owner, and "" clears the last one's.
-func (d *DB) changeLarkSyncOwner(ctx context.Context, held larksyncwire.Tenure, to larksyncwire.Owner, extension larksyncwire.SuccessorExtensionID, write func(pgx.Tx) error) (larksyncwire.Tenure, error) {
-	next := larksyncwire.Tenure{Owner: to, Generation: held.Generation + 1, Extension: extension}
-	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		first := larksyncwire.FirstTenure()
-		if _, err := tx.Exec(ctx, `INSERT INTO capability_owners (capability, owner, generation) VALUES ($1, $2, $3)
-			ON CONFLICT (capability) DO NOTHING`, larkSyncCapability, string(first.Owner), first.Generation); err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx, `UPDATE capability_owners SET owner = $2, generation = $3, extension_id = $5, updated_at = now()
-			WHERE capability = $1 AND owner <> $2 AND generation = $4`,
-			larkSyncCapability, string(next.Owner), next.Generation, held.Generation, string(next.Extension))
-		if err != nil {
-			return err
-		}
-		if tag.RowsAffected() != 1 {
-			return larksyncwire.ErrNotOwner
-		}
-		return write(tx)
-	})
-	if err != nil {
-		return larksyncwire.Tenure{}, err
-	}
-	return next, nil
+// changeLarkSyncOwner makes to the owner after held, once write has done what has to come with it. extension is the
+// public id of the extension when that is the owner, and "" clears the last one's. The shared owner transaction is in
+// capability_owner.go; this only supplies the sync's capability and its table copy.
+func (d *DB) changeLarkSyncOwner(ctx context.Context, held capabilitywire.Tenure, to capabilitywire.Owner, extension capabilitywire.SuccessorID, write func(pgx.Tx) error) (capabilitywire.Tenure, error) {
+	return d.ChangeCapabilityOwner(ctx, larksyncwire.CapabilitySync, held, to, extension, write)
 }
 
 // HandOverLarkSync gives the sync to the extension to. check is given the tables as they are once nothing can write them any
 // more, so a run that was committed after they were copied is noticed, and refuses with its error.
-func (d *DB) HandOverLarkSync(ctx context.Context, held larksyncwire.Tenure, to larksyncwire.SuccessorExtensionID, check larksyncwire.Saved) (larksyncwire.Tenure, error) {
+func (d *DB) HandOverLarkSync(ctx context.Context, held capabilitywire.Tenure, to capabilitywire.SuccessorID, check larksyncwire.Saved) (capabilitywire.Tenure, error) {
 	if to == "" {
-		return larksyncwire.Tenure{}, larksyncwire.ErrNoSuccessor
+		return capabilitywire.Tenure{}, larksyncwire.ErrNoSuccessor
 	}
-	return d.changeLarkSyncOwner(ctx, held, larksyncwire.OwnerExtension, to, func(tx pgx.Tx) error { return readLarkSync(ctx, tx, check) })
+	return d.changeLarkSyncOwner(ctx, held, capabilitywire.OwnerExtension, to, func(tx pgx.Tx) error { return readLarkSync(ctx, tx, check) })
 }
 
 // TakeBackLarkSync replaces the tables with what fill gives and makes the built-in the owner, at once or not at all.
 // check is given the new tables before that and refuses with its error. The sequence only ever moves forward, also when
 // the rest is undone.
-func (d *DB) TakeBackLarkSync(ctx context.Context, held larksyncwire.Tenure, fill func(larksyncwire.Saved) error, check larksyncwire.Saved) (larksyncwire.Tenure, error) {
-	return d.changeLarkSyncOwner(ctx, held, larksyncwire.OwnerBuiltin, "", func(tx pgx.Tx) error {
+func (d *DB) TakeBackLarkSync(ctx context.Context, held capabilitywire.Tenure, fill func(larksyncwire.Saved) error, check larksyncwire.Saved) (capabilitywire.Tenure, error) {
+	return d.changeLarkSyncOwner(ctx, held, capabilitywire.OwnerBuiltin, "", func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `DELETE FROM lark_sync_cursors; DELETE FROM lark_sync_index; DELETE FROM lark_sync_outbox`); err != nil {
 			return err
 		}

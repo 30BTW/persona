@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/botport"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/extmgr/botguard"
 	"github.com/nwverse/persona/server/internal/extmgr/botlink"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -209,11 +210,13 @@ type botHub struct {
 	mu        sync.Mutex
 	loaded    bool
 	loading   bool
+	reads     uint64 // a read begun before followRole moved it is void
 	loadErr   error
 	loadAfter time.Time
 	// pairLifecycle advances after a committed unpair, including an already-unpaired cancellation.
 	pairLifecycle uint64
 	set           FeishuBotSettings
+	owner         capabilitywire.Tenure // who provides the bot, read together with set
 	link          *botlink.Link
 	base          context.Context
 	told          map[string]time.Time // sender -> when the bot last refused them (10-minute window)
@@ -301,26 +304,32 @@ func (h *Manager) loadBotsLocked(ctx context.Context) error {
 	if b.loadErr != nil && b.clock().Before(b.loadAfter) {
 		return b.loadErr
 	}
-	next := FeishuBotSettings{Features: defaultBotFeatures}
+	reads, next, owner, err := b.reads, FeishuBotSettings{Features: defaultBotFeatures}, capabilitywire.FirstTenure(), error(nil)
 	if h.store != nil {
 		readCtx, cancel := context.WithTimeout(ctx, botSettingsReadTimeout)
 		b.loading = true
 		b.mu.Unlock()
-		_, err := h.store.Setting(readCtx, botSettingsKey, &next)
+		owner, err = h.successorRule().SettingWithHolder(readCtx, h.store, "channel", botSettingsKey, &next)
 		cancel()
 		b.mu.Lock()
 		b.loading = false
+		if reads != b.reads {
+			return h.loadBotsLocked(ctx)
+		}
 		if err != nil {
 			h.logf("bots: load settings: %v", err)
 			b.loadErr, b.loadAfter = errBotSettingsUnread, b.clock().Add(botSettingsRetry)
 			return b.loadErr
 		}
 	}
-	b.set, b.loaded, b.loadErr = next, true, nil
+	b.set, b.owner, b.loaded, b.loadErr = next, owner, true, nil
 	b.keptJoins, b.keptGen = meetingJoinsFor(next), next.MeetingJoinGen
 	if b.base != nil {
 		h.publishTargetLocked()
 		go h.bots.link.Replace(b.base, h.botTarget)
+		if b.reads > 0 { // a new host: whose bot it is and what it may join, as read now
+			go h.sendReport()
+		}
 		if h.cfg.Lark.CLI != nil {
 			// CLI synchronization and registry replacement must run outside bots.mu.
 			h.larkCLIRecovery.needed.Store(true)
@@ -403,10 +412,9 @@ func (h *Manager) botCredentialsLocked() (appID, secret, domain string, fromConf
 	return "", "", "", false, nil
 }
 
-// startBots loads settings with the run context set. A successful first load
-// computes the target and starts the connection inside loadBotsLocked; when the
-// settings were already read by another call, startBots triggers the connection
-// itself (the old start always reconnected).
+// startBots loads settings with the run context set. A successful first load starts the connection inside loadBotsLocked;
+// when the settings were already read by another call, startBots replaces the connection itself (the old start always
+// reconnected).
 func (h *Manager) startBots(ctx context.Context) {
 	b := &h.bots
 	b.mu.Lock()
@@ -419,17 +427,15 @@ func (h *Manager) startBots(ctx context.Context) {
 	}
 }
 
-// publishTargetLocked computes the target and publishes its client while
-// b.mu is held; the connection is replaced after the lock is released.
+// publishTargetLocked publishes the target's client; b.mu is held, so the connection is replaced after it is released.
 func (h *Manager) publishTargetLocked() {
 	h.bots.link.SetClient(h.botTargetLocked().Client())
 }
 
-// botTargetLocked computes the target from settings, membership and
-// credentials; b.mu is held.
+// botTargetLocked is the target that the settings, the saved owner, the role and the credentials give; b.mu is held.
 func (h *Manager) botTargetLocked() botlink.Target {
 	b := &h.bots
-	if !b.loaded || !b.set.Enabled || b.base == nil || b.base.Err() != nil || h.isMember() {
+	if !b.loaded || !b.set.Enabled || b.base == nil || b.base.Err() != nil || h.isMember() || b.owner.Owner == capabilitywire.OwnerExtension {
 		return botlink.TargetOf(nil, false)
 	}
 	appID, secret, domain, _, err := h.botCredentialsLocked()
@@ -462,8 +468,25 @@ func (h *Manager) botTarget() botlink.Target {
 	return h.botTargetLocked()
 }
 
-// restartBot publishes the new client and replaces the connection; the exit
-// wait runs outside bots.mu.
+// followRole says whether the role changed. The old client goes at once, and a new host reads settings and owner again:
+// another hub may have written both. Until the flag moves, under the same lock, isMember still says standby.
+func (h *Manager) followRole(member bool) bool {
+	b := &h.bots
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if h.roleMemberApplied.Load() == member {
+		return false
+	}
+	if !member && h.store != nil {
+		b.loaded, b.loadErr, b.owner = false, nil, capabilitywire.Tenure{}
+		b.reads++
+	}
+	h.roleMemberApplied.Store(member)
+	h.publishTargetLocked()
+	return true
+}
+
+// restartBot publishes the new client and replaces the connection, whose end is waited for outside bots.mu.
 func (h *Manager) restartBot() {
 	b := &h.bots
 	b.mu.Lock()
@@ -482,9 +505,7 @@ func (h *Manager) botAPI() (botport.Client, FeishuBotSettings) {
 		b.mu.Unlock()
 		h.requestLarkCLIRecovery(base)
 	}()
-	if !b.loaded {
-		h.loadBotsLocked(context.Background())
-	}
+	h.loadBotsLocked(context.Background())
 	set := b.set.copy()
 	api := h.bots.link.Client()
 	if api == nil || !b.set.Enabled || b.set.Owner == nil {
@@ -1111,7 +1132,7 @@ func (h *Manager) applyBotUpdateWithReceipt(ctx context.Context, enabled *bool, 
 		return botConfigureReceipt{}, errBotSettingsSave
 	}
 	joinsOn := func(set FeishuBotSettings) bool { return set.Enabled && set.Owner != nil && set.Features.Meetings }
-	joiningOff := joinsOn(previous) && !joinsOn(*cur)
+	joiningOff, joiningOn := joinsOn(previous) && !joinsOn(*cur), !joinsOn(previous) && joinsOn(*cur) // cur is the shared settings: not read once b.mu is free
 	receipt := h.botConfigureReceiptLocked()
 
 	b.mu.Unlock()
@@ -1127,7 +1148,7 @@ func (h *Manager) applyBotUpdateWithReceipt(ctx context.Context, enabled *bool, 
 	}
 	if ownerLeft || joiningOff {
 		h.revokeMeetings(ctx) // the bookings go at once and for good: turned on again, none comes back
-	} else if joinsOn(*cur) && !joinsOn(previous) && h.opts.MCPToolsChanged != nil {
+	} else if joiningOn && h.opts.MCPToolsChanged != nil {
 		h.opts.MCPToolsChanged() // the assistant's meeting tools come with joining (meetings_tools.go)
 	}
 	if creds {

@@ -165,7 +165,7 @@ The new extension's own ID is `lark`. A same-ID package from the official market
 | ID | Held today by | At the switch | On rollback |
 | --- | --- | --- | --- |
 | Extension `lark` | Nobody in this repository. An owner may have installed another package under it. | Register it as described above. The switch is refused while another package holds the ID. | The slot returns to the built-in with the same settings. |
-| Channel `feishu` | The hub. `channel.Reserved` refuses it to every extension. | Keep it reserved. The host lets only the verified successor of the built-in serve it, as `HostManagedTool` does for reserved tool names. | The host serves it again. Conversations, bindings and `feishu-` message IDs never changed. |
+| Channel `feishu` | The hub. Extensions cannot take it. | The registry lets only the verified successor declare it (source rule below), on install, when a stored row loads and never for an attached program. The host calls it only while `lark.bot`'s saved owner is the extension. | The host serves it again. Conversations, bindings and `feishu-` message IDs never changed. |
 | API prefix `lark` | The hub for `GET /api/v1/lark/raw/documents/read`, or larkx when it runs. larkx also holds the API contribution ID `lark`. | Do not claim it. The host keeps the document route and calls the active implementation. | Nothing to undo. |
 | Connector `larkcli` | The hub. Extensions cannot take it. | Make it transferable, but only to the verified successor. The hub's connector leaves the registry first, and the Inbox source, mutes and archive names stay the same. | `restoreOwnConnector` puts the hub's connector back. |
 | Connector `larksync` | The hub. Extensions cannot take it. | The registry lets only the verified successor declare it (source rule below); the connector is registered on the extension side only while `lark.sync`'s saved owner is the extension. | The hub's connector is restored when the extension side is stopped, disabled or removed; the copy back completes first ([Rolling back the sync](#rolling-back-the-sync)). |
@@ -176,7 +176,7 @@ Adding `larkcli` and `larksync` to `MigratableConnectors` is not enough, because
 It also changes how the Inbox reads the source (`isMigrated`), so check that path before the switch.
 
 The reserved-claim rule is one generic registry callback, `HostClaim`, shared by host-managed tools and successor
-connectors: the composition declares the successor extension and connector, and the registry passes the package's
+contributions: the composition declares the successor extension, connector and channel, and the registry passes the package's
 install source. Only a package compiled into Persona (`builtin`) or an official-market package whose signature was
 verified at preview may claim a reserved connector. A same-id package installed from a local directory, upload,
 remote socket, HTTPS download or a private market is refused in both preview and the install plan. The declaration

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
@@ -39,7 +40,7 @@ func namesWorld(t *testing.T) (w *serviceWorld, key string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.store.CommitLarkSyncRun(ctx, larksyncwire.FirstTenure(), key, nil, []larksyncwire.IndexRecord{
+	if err := w.store.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), key, nil, []larksyncwire.IndexRecord{
 		{Key: larksyncwire.KeyMessage + "om_a", Kind: "message", Sources: []larksyncwire.SourceRef{{Binding: key, Entry: larksyncwire.EntryChat}}},
 		{Key: larksyncwire.KeyMessage + "om_b", Kind: "message", Sources: []larksyncwire.SourceRef{{Binding: key, Entry: larksyncwire.EntryChat}}},
 	}, []larksyncwire.OutboxRow{{Kind: larksyncwire.OutboxChat, CanonicalKey: "chat:oc_big", Payload: raw}}); err != nil {

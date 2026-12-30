@@ -154,7 +154,7 @@ func (w *channelWorld) receive(t *testing.T, id, text string) {
 
 func (w *channelWorld) receiveResult(id, text string) error {
 	p, _ := json.Marshal(channel.ReceiveParams{Contribution: "examplechat", Message: channel.Message{ID: id, Text: text}})
-	_, err := w.h.extensionChannelCall("example-chat", channel.MReceive, p)
+	_, err := w.h.extensionChannelCall(context.Background(), "example-chat", channel.MReceive, p)
 	return err
 }
 
@@ -478,7 +478,7 @@ func TestChannelReceivePreservesGroupTopicRoutingFields(t *testing.T) {
 			Thread:   "oc_group_1:omt_99",
 		},
 	})
-	if _, err := w.h.extensionChannelCall("example-chat", channel.MReceive, p); err != nil {
+	if _, err := w.h.extensionChannelCall(context.Background(), "example-chat", channel.MReceive, p); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 5*time.Second, "message with routing fields handed to assistant", func() bool { return len(w.received()) == 1 })
@@ -494,7 +494,7 @@ func TestChannelReceivePreservesGroupTopicRoutingFields(t *testing.T) {
 func TestChannelReceiveIgnoresUnknownChatKind(t *testing.T) {
 	w := newChannelWorld(t)
 	p := json.RawMessage(`{"contribution":"examplechat","message":{"id":"future","chat_kind":"future_kind","chat_id":"chat","thread":"legacy"}}`)
-	if _, err := w.h.extensionChannelCall("example-chat", channel.MReceive, p); err != nil {
+	if _, err := w.h.extensionChannelCall(context.Background(), "example-chat", channel.MReceive, p); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 5*time.Second, "message handed to assistant", func() bool { return len(w.received()) == 1 })
@@ -630,7 +630,7 @@ func TestChannelCallsReachTheProgram(t *testing.T) {
 		return nil, rpc.ErrClosed
 	}
 	raw, _ := json.Marshal(wire.ChannelPressParams{Contribution: "example-pictures", MessageID: "m1", Token: ask.Token, Action: "allow", Owner: true})
-	out, err := h.extensionChannelCall(id, channel.MPress, raw)
+	out, err := h.extensionChannelCall(context.Background(), id, channel.MPress, raw)
 	if r, _ := out.(wire.ChannelPressResult); err != nil || r.Status != wire.ChannelPressStatusProcessing || len(handed) != 1 {
 		t.Fatalf("a press cut off: %+v, %v, handed over %d times", out, err, len(handed))
 	}

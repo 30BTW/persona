@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,6 +19,9 @@ import (
 	taskview "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/reports"
 	"github.com/nwverse/persona/server/internal/assistant/task/stages"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -300,39 +304,17 @@ func TestSaidDeployed(t *testing.T) {
 	}
 }
 
-// failingPosts replaces the FeishuPost answer: every card is recorded; report cards (the header emoji marks them)
-// fail on their first fails attempts (every attempt when fails < 0); anything else goes through.
+// failingPosts records every card; a report card (the header emoji marks it) fails its first fails attempts, all when fails < 0.
 func failingPosts(f *fakeHub, fails int) (posts func() []string, reportAttempts func() int) {
-	var mu sync.Mutex
-	var got []string
-	var attempts int
-	f.answerApp(AppFeishu, FeishuPost, func(p json.RawMessage) (any, error) {
-		var m struct {
-			Card string `json:"card"`
+	const report = `"content":"汇报"}`
+	reportAttempts = func() int { return strings.Count(strings.Join(posts(), ""), report) }
+	posts = recordPosts(f, func(card string) error {
+		if strings.Contains(card, report) && (fails < 0 || reportAttempts() <= fails) {
+			return errors.New("network jitter")
 		}
-		_ = json.Unmarshal(p, &m)
-		mu.Lock()
-		got = append(got, m.Card)
-		isReport := strings.Contains(m.Card, `"content":"汇报"}`)
-		if isReport {
-			attempts++
-		}
-		fail := isReport && (fails < 0 || attempts <= fails)
-		mu.Unlock()
-		if fail {
-			return nil, errors.New("network jitter")
-		}
-		return map[string]any{"message_id": "om_r"}, nil
+		return nil
 	})
-	return func() []string {
-			mu.Lock()
-			defer mu.Unlock()
-			return append([]string(nil), got...)
-		}, func() int {
-			mu.Lock()
-			defer mu.Unlock()
-			return attempts
-		}
+	return posts, reportAttempts
 }
 
 // reportBubble runs fn in a synctest bubble on a service like reportService's (a paired bot, execution steps on, reports
@@ -395,32 +377,49 @@ func TestTaskReportRetriesAfterTransportFailure(t *testing.T) {
 	})
 }
 
-// While the bot is unpaired the batch stays dropped (a later card says how things are then): becoming ready does not
-// deliver it, and no retry timer is left.
-func TestTaskReportDroppedWhenBotNotReady(t *testing.T) {
-	reportBubble(t, true, testReportDelay, 0, func(t *testing.T, s *Service, f *fakeHub, _ func() []string) {
-		todo := startedTask(t, s, f)
-		f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-			return FeishuStatus{Ready: false}, nil
+type botOutage struct{ *db.DB } // a database whose bot cannot be read while botUnread is set
+
+var botUnread atomic.Bool
+
+func (s botOutage) SettingWithTenure(ctx context.Context, key, capability string, out any) (capabilitywire.Tenure, error) {
+	if botUnread.Load() {
+		return capabilitywire.Tenure{}, errors.New("outage")
+	}
+	return s.DB.SettingWithTenure(ctx, key, capability, out)
+}
+
+// The batch goes by what the real manager reads of the bot. A new host that has yet to read it is no reason to drop the
+// batch: it goes out once. A bot that is unpaired is (a later card says how things are then).
+func TestTaskReportGoesByTheManagersBot(t *testing.T) {
+	needsLarkLayer(t)
+	for want, owner := range []*extmgr.BotOwner{nil, {OpenID: "ou_me", ChatID: "oc_me"}} {
+		database, done := botOutage{managerDB(t)}, make(chan error, 1)
+		if err := database.PutSetting(t.Context(), "bots.feishu", extmgr.FeishuBotSettings{Enabled: true, Owner: owner, AppID: "cli_example", TokenSource: "extension",
+			TokenProvider: "example/tokens", Domain: "http://127.0.0.1:1", Features: extmgr.BotFeatures{Reports: true, ReportSteps: true}}); err != nil {
+			t.Fatal(err)
+		}
+		ext := extmgr.New(extmgr.Options{Dir: t.TempDir(), Config: &extmgr.Config{}, Store: database})
+		go func() { done <- ext.Run(t.Context()) }()
+		t.Cleanup(func() { <-done })
+		<-ext.Started()
+		s, f, posts := reportService(t, true)
+		f.answerApp(AppFeishu, FeishuStatusGet, func(p json.RawMessage) (any, error) {
+			raw, _, err := ext.AppCall(t.Context(), AppCall{AppID: AppFeishu, Method: FeishuStatusGet, Params: p})
+			return raw, err
 		})
-		posts, _ := failingPosts(f, 1)
-		s.taskReport(todo, reports.Done, "box", [2]string{}, "做完了", nil)
-		time.Sleep(6 * testReportDelay) // sleep-ok: on the bubble's clock, a window in which no further card may come
-		if got := posts(); len(got) != 0 {
-			t.Fatalf("not ready, posted %q", got)
+		botUnread.Store(true)
+		ext.Hello(json.RawMessage(`{"assistant":{"standby":true}}`))
+		ext.Hello(json.RawMessage(`{"assistant":{}}`))
+		tapReports(t, s, testReportDelay, testReportDelay, false)
+		s.taskReport(startedTask(t, s, f), reports.Done, "box", [2]string{}, "做完了", nil)
+		waitFor(t, "the batch back in the queue", func() bool { return reportsLeft(s) == 1 && len(posts()) == 0 })
+		botUnread.Store(false)
+		waitFor(t, "the bot to be read", func() bool { _, err := s.chat().Status(t.Context()); return err == nil })
+		waitReportQueue(t, s)
+		if len(posts()) != want {
+			t.Errorf("paired %v: posted %q", owner != nil, posts())
 		}
-		if r, waits := waitingReport(t, s, todo.ID); waits {
-			t.Fatalf("not ready: %+v still waits", r)
-		}
-		f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-			return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: "https://hub.example.com",
-				Features: FeishuFeatures{Main: true, Cards: true, Reports: true, ReportSteps: true}}, nil
-		})
-		time.Sleep(6 * testReportDelay) // sleep-ok: on the bubble's clock, a window in which no further card may come
-		if got := posts(); len(got) != 0 {
-			t.Fatalf("the dropped batch was sent after the bot got ready: %q", got)
-		}
-	})
+	}
 }
 
 // After three retries the batch is given up: the queue does not pin a dead transport forever.

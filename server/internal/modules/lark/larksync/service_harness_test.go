@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -125,8 +126,8 @@ type memSyncStore struct {
 	seq       int64
 	commits   int
 	commitErr error
-	tenure    larksyncwire.Tenure  // zero: the sync never changed hands
-	written   map[string]time.Time // when each cursor was, by binding|resource
+	tenure    capabilitywire.Tenure // zero: the sync never changed hands
+	written   map[string]time.Time  // when each cursor was, by binding|resource
 }
 
 func newMemSyncStore(now func() time.Time) *memSyncStore {
@@ -141,28 +142,28 @@ func newMemSyncStore(now func() time.Time) *memSyncStore {
 
 var _ larksyncwire.SwitchStore = (*memSyncStore)(nil)
 
-func (s *memSyncStore) LarkSyncTenure(context.Context) (larksyncwire.Tenure, error) {
+func (s *memSyncStore) LarkSyncTenure(context.Context) (capabilitywire.Tenure, error) {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
 	return s.tenureLocked(), nil
 }
 
-func (s *memSyncStore) tenureLocked() larksyncwire.Tenure {
-	if s.tenure == (larksyncwire.Tenure{}) {
-		return larksyncwire.FirstTenure()
+func (s *memSyncStore) tenureLocked() capabilitywire.Tenure {
+	if s.tenure == (capabilitywire.Tenure{}) {
+		return capabilitywire.FirstTenure()
 	}
 	return s.tenure
 }
 
-func (s *memSyncStore) refuses(held larksyncwire.Tenure) bool {
-	return held != s.tenureLocked() || held.Owner != larksyncwire.OwnerBuiltin
+func (s *memSyncStore) refuses(held capabilitywire.Tenure) bool {
+	return held != s.tenureLocked() || held.Owner != capabilitywire.OwnerBuiltin
 }
 
-func (s *memSyncStore) changeOwner(to larksyncwire.Owner) {
+func (s *memSyncStore) changeOwner(to capabilitywire.Owner) {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
-	s.tenure = larksyncwire.Tenure{Owner: to, Generation: s.tenureLocked().Generation + 1}
-	if to == larksyncwire.OwnerExtension {
+	s.tenure = capabilitywire.Tenure{Owner: to, Generation: s.tenureLocked().Generation + 1}
+	if to == capabilitywire.OwnerExtension {
 		s.tenure.Extension = standInID
 	}
 }
@@ -177,11 +178,11 @@ func (s *memSyncStore) LarkSyncCursors(_ context.Context, binding string) (map[s
 	return out, nil
 }
 
-func (s *memSyncStore) DeleteLarkSyncCursors(_ context.Context, held larksyncwire.Tenure, binding string) error {
+func (s *memSyncStore) DeleteLarkSyncCursors(_ context.Context, held capabilitywire.Tenure, binding string) error {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
 	if s.refuses(held) {
-		return larksyncwire.ErrNotOwner
+		return capabilitywire.ErrNotOwner
 	}
 	delete(s.cursors, binding)
 	return nil
@@ -199,11 +200,11 @@ func (s *memSyncStore) LarkSyncIndex(_ context.Context, keys []string) (map[stri
 	return out, nil
 }
 
-func (s *memSyncStore) CommitLarkSyncRun(_ context.Context, held larksyncwire.Tenure, binding string, cursors map[string]string, recs []larksyncwire.IndexRecord, outbox []larksyncwire.OutboxRow) error {
+func (s *memSyncStore) CommitLarkSyncRun(_ context.Context, held capabilitywire.Tenure, binding string, cursors map[string]string, recs []larksyncwire.IndexRecord, outbox []larksyncwire.OutboxRow) error {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
 	if s.refuses(held) {
-		return larksyncwire.ErrNotOwner
+		return capabilitywire.ErrNotOwner
 	}
 	if s.commitErr != nil {
 		return s.commitErr
@@ -265,11 +266,11 @@ func (s *memSyncStore) LarkSyncDocsSince(_ context.Context, since time.Time) ([]
 	return out, nil
 }
 
-func (s *memSyncStore) PruneLarkSyncOutbox(_ context.Context, held larksyncwire.Tenure, before time.Time) (int64, error) {
+func (s *memSyncStore) PruneLarkSyncOutbox(_ context.Context, held capabilitywire.Tenure, before time.Time) (int64, error) {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
 	if s.refuses(held) {
-		return 0, larksyncwire.ErrNotOwner
+		return 0, capabilitywire.ErrNotOwner
 	}
 	n := len(s.outbox)
 	s.outbox = slices.DeleteFunc(s.outbox, func(o larksyncwire.OutboxRow) bool { return o.CreatedAt.Before(before) })
@@ -303,34 +304,34 @@ func (s *memSyncStore) readLocked(to larksyncwire.Saved) error {
 	return to.Seq(s.seq)
 }
 
-func (s *memSyncStore) HandOverLarkSync(_ context.Context, held larksyncwire.Tenure, to larksyncwire.SuccessorExtensionID, check larksyncwire.Saved) (larksyncwire.Tenure, error) {
+func (s *memSyncStore) HandOverLarkSync(_ context.Context, held capabilitywire.Tenure, to capabilitywire.SuccessorID, check larksyncwire.Saved) (capabilitywire.Tenure, error) {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
 	if s.refuses(held) {
-		return larksyncwire.Tenure{}, larksyncwire.ErrNotOwner
+		return capabilitywire.Tenure{}, capabilitywire.ErrNotOwner
 	}
 	if err := s.readLocked(check); err != nil {
-		return larksyncwire.Tenure{}, err
+		return capabilitywire.Tenure{}, err
 	}
-	s.tenure = larksyncwire.Tenure{Owner: larksyncwire.OwnerExtension, Generation: held.Generation + 1, Extension: to}
+	s.tenure = capabilitywire.Tenure{Owner: capabilitywire.OwnerExtension, Generation: held.Generation + 1, Extension: to}
 	return s.tenure, nil
 }
 
-func (s *memSyncStore) TakeBackLarkSync(_ context.Context, held larksyncwire.Tenure, fill func(larksyncwire.Saved) error, check larksyncwire.Saved) (larksyncwire.Tenure, error) {
+func (s *memSyncStore) TakeBackLarkSync(_ context.Context, held capabilitywire.Tenure, fill func(larksyncwire.Saved) error, check larksyncwire.Saved) (capabilitywire.Tenure, error) {
 	s.lmu.Lock()
 	defer s.lmu.Unlock()
-	if held != s.tenureLocked() || held.Owner != larksyncwire.OwnerExtension {
-		return larksyncwire.Tenure{}, larksyncwire.ErrNotOwner
+	if held != s.tenureLocked() || held.Owner != capabilitywire.OwnerExtension {
+		return capabilitywire.Tenure{}, capabilitywire.ErrNotOwner
 	}
 	next := newMemSyncStore(s.now)
 	if err := fill(memTables{next}); err != nil {
-		return larksyncwire.Tenure{}, err
+		return capabilitywire.Tenure{}, err
 	}
 	if err := next.readLocked(check); err != nil {
-		return larksyncwire.Tenure{}, err
+		return capabilitywire.Tenure{}, err
 	}
 	s.cursors, s.written, s.index, s.outbox, s.seq = next.cursors, next.written, next.index, next.outbox, max(s.seq, next.seq)
-	s.tenure = larksyncwire.Tenure{Owner: larksyncwire.OwnerBuiltin, Generation: held.Generation + 1}
+	s.tenure = capabilitywire.Tenure{Owner: capabilitywire.OwnerBuiltin, Generation: held.Generation + 1}
 	return s.tenure, nil
 }
 

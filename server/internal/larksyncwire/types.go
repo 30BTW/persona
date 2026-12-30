@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/sdk/go/wire"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
@@ -720,81 +720,40 @@ const (
 // for OutboxDoc, handed to the knowledge base exactly as it was written.
 type OutboxPayload json.RawMessage
 
-// Owner is who runs the sync and writes its data.
-type Owner string
-
-const (
-	OwnerBuiltin   Owner = "builtin"   // the hub's own sync, on the tables Store names
-	OwnerExtension Owner = "extension" // the extension that took it over, on its own storage
-)
-
-// Tenure is one owner's stretch of the sync. Generation grows by one at every change of owner, so work that began before
-// a change is told apart even when the same owner has the sync again.
-type Tenure struct {
-	Owner      Owner
-	Generation int64
-	// Extension is the public id of the extension that has the sync, "" while the built-in does.
-	Extension SuccessorExtensionID
-}
-
-// FirstTenure is the tenure of a sync that never changed hands.
-func FirstTenure() Tenure { return Tenure{Owner: OwnerBuiltin, Generation: 1} }
-
 // CapabilitySync is the capability_owners row the user sync changes hands under.
 const CapabilitySync = "lark.sync"
+
+// CapabilityBot is the capability_owners row the Lark bot connection and its channel change hands under. The bot's
+// receive, send and card interactions share this one owner and generation.
+const CapabilityBot = "lark.bot"
 
 // ErrNoSuccessor is the refusal when no verified successor extension can take the sync over. The service and the
 // manager share this sentinel so the scheduler can ignore the expected absence.
 var ErrNoSuccessor = errors.New("lark sync: no verified extension can take it over")
 
-// SuccessorExtensionID names the extension that may take a capability over.
-type SuccessorExtensionID string
-
-// SuccessorConnectorID names the hub connector that extension may claim.
-type SuccessorConnectorID string
-
-// SyncSuccessorDecl names the one verified extension that may take a capability over and the hub connector id it may
-// claim. The feature module declares it through the composition port; the core never writes the ids itself.
-type SyncSuccessorDecl struct {
-	Capability  string
-	ExtensionID SuccessorExtensionID
-	ConnectorID SuccessorConnectorID
-}
-
-// SyncRecords is the successor's record storage as one run may use it. A commit is the whole batch, which is stored
-// together or not at all; its guards and operations are held to the rules a commit of the extension's own is.
-type SyncRecords interface {
-	StorageRequest(ctx context.Context) (wire.StorageRequestResult, error)
-	RecordsGet(ctx context.Context, p wire.RecordsGetParams) (wire.RecordsGetResult, error)
-	RecordsScan(ctx context.Context, p wire.RecordsScanParams) (wire.RecordsScanResult, error)
-	RecordsCommit(ctx context.Context, p wire.RecordsCommitParams) (wire.RecordsCommitResult, error)
-}
-
 // SyncSuccessor is the host's verified implementation of the extension side of a handover. VerifyToken is the
 // pre-handover exchange check, and says which verified extension it was made with (its public id); Stop/Start move the
 // process, connector and storage run.
 type SyncSuccessor interface {
-	VerifyToken(ctx context.Context) (SuccessorExtensionID, error)
-	Stop(ctx context.Context) (SyncRecords, error)
-	Start(ctx context.Context) (SyncRecords, error)
-	Records(ctx context.Context) (SyncRecords, error)
+	VerifyToken(ctx context.Context) (capabilitywire.SuccessorID, error)
+	Stop(ctx context.Context) (capabilitywire.Records, error)
+	Start(ctx context.Context) (capabilitywire.Records, error)
+	Records(ctx context.Context) (capabilitywire.Records, error)
 }
-
-// ErrNotOwner refuses a write to the built-in's tables under a tenure that is over or is not the built-in's.
-var ErrNotOwner = errors.New("lark sync: another owner has the sync")
 
 // Store keeps what the sync's runs read and hand over (Postgres tables lark_sync_cursors, lark_sync_index and
 // lark_sync_outbox). A manager whose store does not implement it leaves the sync unavailable. Every write names the
-// tenure its work began under and is refused (ErrNotOwner), changing nothing, unless the built-in still holds it.
+// tenure its work began under and is refused (capabilitywire.ErrNotOwner), changing nothing, unless the built-in still
+// holds it.
 type Store interface {
-	LarkSyncTenure(ctx context.Context) (Tenure, error)
+	LarkSyncTenure(ctx context.Context) (capabilitywire.Tenure, error)
 	LarkSyncCursors(ctx context.Context, binding string) (map[string]string, error)
-	DeleteLarkSyncCursors(ctx context.Context, held Tenure, binding string) error
+	DeleteLarkSyncCursors(ctx context.Context, held capabilitywire.Tenure, binding string) error
 	LarkSyncIndex(ctx context.Context, keys []string) (map[string]IndexRecord, error)
-	CommitLarkSyncRun(ctx context.Context, held Tenure, binding string, cursors map[string]string, recs []IndexRecord, outbox []OutboxRow) error
+	CommitLarkSyncRun(ctx context.Context, held capabilitywire.Tenure, binding string, cursors map[string]string, recs []IndexRecord, outbox []OutboxRow) error
 	LarkSyncOutboxAfter(ctx context.Context, kind OutboxKind, after int64, limit int) ([]OutboxRow, error)
 	LarkSyncDocsSince(ctx context.Context, since time.Time) ([]OutboxRow, error)
-	PruneLarkSyncOutbox(ctx context.Context, held Tenure, before time.Time) (int64, error)
+	PruneLarkSyncOutbox(ctx context.Context, held capabilitywire.Tenure, before time.Time) (int64, error)
 }
 
 // SwitchStore is a Store whose sync can change hands.
@@ -805,10 +764,10 @@ type SwitchStore interface {
 	// HandOverLarkSync makes the extension the owner, in a new generation. check is given the tables once nothing writes
 	// them any more; its error refuses. ErrNotOwner unless the built-in has the sync under held. to is that extension's
 	// public id, which is saved with the owner; ErrNoSuccessor without one.
-	HandOverLarkSync(ctx context.Context, held Tenure, to SuccessorExtensionID, check Saved) (Tenure, error)
+	HandOverLarkSync(ctx context.Context, held capabilitywire.Tenure, to capabilitywire.SuccessorID, check Saved) (capabilitywire.Tenure, error)
 	// TakeBackLarkSync replaces the tables with what fill gives and makes the built-in the owner, in one transaction.
 	// check is given the new tables before it ends. held is the extension's tenure.
-	TakeBackLarkSync(ctx context.Context, held Tenure, fill func(Saved) error, check Saved) (Tenure, error)
+	TakeBackLarkSync(ctx context.Context, held capabilitywire.Tenure, fill func(Saved) error, check Saved) (capabilitywire.Tenure, error)
 }
 
 // Saved takes everything the sync keeps, one value at a time and the last sequence at the end.

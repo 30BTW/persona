@@ -868,7 +868,7 @@ func TestChannelPoint(t *testing.T) {
 			m["contributes"] = map[string]any{"channel": []any{ch(map[string]any{"connector": "", "bind": ""})}}
 		},
 		"the hub's id": func(m map[string]any) {
-			m["contributes"] = map[string]any{"connectors": conn, "channel": []any{ch(map[string]any{"id": "feishu"})}}
+			m["contributes"] = map[string]any{"connectors": conn, "channel": []any{ch(map[string]any{"id": "web"})}}
 		},
 		"a field it does not know": func(m map[string]any) {
 			m["contributes"] = map[string]any{"connectors": conn, "channel": []any{ch(map[string]any{"cards": true})}}
@@ -884,6 +884,17 @@ func TestChannelPoint(t *testing.T) {
 		if _, err := Parse(with(t, change)); err == nil {
 			t.Errorf("%s: parsed", name)
 		}
+	}
+
+	// Feishu parses: the registry decides by the package's source (TestReservedChannelsOnEveryWayIn).
+	reserved, err := Parse(with(t, func(m map[string]any) {
+		m["contributes"] = map[string]any{"connectors": conn, "channel": []any{ch(map[string]any{"id": "feishu"})}}
+	}))
+	if err != nil {
+		t.Fatalf("Feishu must parse: %v", err)
+	}
+	if got := reserved.Channels(); len(got) != 1 || got[0].ID != "feishu" {
+		t.Fatalf("reserved channel decoded as %+v", got)
 	}
 
 	// The raw manifest exercises the public contribution contract rather than constructing an Item in Go (#11130).

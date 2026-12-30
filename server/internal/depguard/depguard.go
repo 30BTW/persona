@@ -85,8 +85,11 @@ var HubOwn = []string{"cmd/persona-hub", "internal/hub", "internal/hubcli", "int
 // On Linux its only local dependency is acceptloop. Other systems use osproc for platform-specific operations.
 // memguard is the stdlib-only memory-limit, cgroup detection, and Linux systemd memory-protection helper library
 // shared across hub, manager, and node binaries (pulls in only compat and managerconf, no manager business code).
+// capabilitywire is the pure capability-owner tenure contract (owner, generation and successor
+// declarations) shared by the database store and the manager's Lark sync/bot paths; it imports
+// only the SDK wire package.
 var Shared = []string{"internal/acceptloop", "internal/agentdesc", "internal/agentviewwire", "internal/aiwire", "internal/apierr", "internal/approval", "internal/assistantwire",
-	"internal/bgjobwire", "internal/breakerreg", "internal/browsersite", "internal/bus", "internal/buswire", "internal/captureswire", "internal/causaltrace", "internal/changelogwire", "internal/channel", "internal/clitext", "internal/compat", "internal/connectorwire", "internal/conversationlog",
+	"internal/bgjobwire", "internal/breakerreg", "internal/browsersite", "internal/bus", "internal/buswire", "internal/capabilitywire", "internal/captureswire", "internal/causaltrace", "internal/changelogwire", "internal/channel", "internal/clitext", "internal/compat", "internal/connectorwire", "internal/conversationlog",
 	"internal/conversationlog/logread", "internal/conversationlog/logwire", "internal/cronrule", "internal/db", "internal/db/settingmap", "internal/db/todohistory",
 	"internal/devicewire", "internal/dialogwire", "internal/errreport", "internal/extension/negotiation", "internal/extwire", "internal/hubclient", "internal/i18n",
 	"internal/identity", "internal/kbwire", "internal/larkmeetingwire", "internal/larksyncwire", "internal/lazyre", "internal/link", "internal/linkwire", "internal/mailwire", "internal/managerconf", "internal/meetingwire", "internal/memguard", "internal/memtrim", "internal/modapi", "internal/modelretry", "internal/modelretry/httpstatus", "internal/netaddr",

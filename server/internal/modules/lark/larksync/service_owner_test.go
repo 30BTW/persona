@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
@@ -26,14 +27,14 @@ func TestBuiltinSyncRestsWhileAnExtensionHasIt(t *testing.T) {
 	if err := w.svc.runSync(ctx, key); err != nil {
 		t.Fatal(err)
 	}
-	w.store.changeOwner(larksyncwire.OwnerExtension)
+	w.store.changeOwner(capabilitywire.OwnerExtension)
 	w.advance(40 * 24 * time.Hour) // the run is due, and the outbox rows are old enough to prune
 	before, logged := w.binding(t, key), len(w.host.logged())
 	w.svc.tickOnce(ctx)
 	if said := w.host.logged()[logged:]; len(said) != 0 { // it looks every minute
 		t.Fatalf("the scheduler tried: %q", said)
 	}
-	if err := w.svc.runSync(ctx, key); !errors.Is(err, larksyncwire.ErrNotOwner) {
+	if err := w.svc.runSync(ctx, key); !errors.Is(err, capabilitywire.ErrNotOwner) {
 		t.Fatalf("a run asked for by hand: %v", err)
 	}
 	w.svc.forget(ctx, "another|binding")
@@ -44,7 +45,7 @@ func TestBuiltinSyncRestsWhileAnExtensionHasIt(t *testing.T) {
 	if after.Health != before.Health || after.Failures != 0 || !after.LastRunAt.Equal(before.LastRunAt) || !after.NextRunAt.Equal(before.NextRunAt) {
 		t.Fatalf("the binding changed: %+v, was %+v", after, before)
 	}
-	w.store.changeOwner(larksyncwire.OwnerBuiltin)
+	w.store.changeOwner(capabilitywire.OwnerBuiltin)
 	w.svc.tickOnce(ctx)
 	if reads != 2 || w.store.commits != 2 {
 		t.Fatalf("after the sync came back: %d reads, %d commits", reads, w.store.commits)
@@ -54,9 +55,9 @@ func TestBuiltinSyncRestsWhileAnExtensionHasIt(t *testing.T) {
 // A run that began before a change of owner commits nothing, also when the built-in has the sync again by then, and the
 // binding does not count it as a failure.
 func TestRunFromAnEarlierTenureIsRefused(t *testing.T) {
-	for name, owners := range map[string][]larksyncwire.Owner{
-		"with the extension": {larksyncwire.OwnerExtension},
-		"back again":         {larksyncwire.OwnerExtension, larksyncwire.OwnerBuiltin},
+	for name, owners := range map[string][]capabilitywire.Owner{
+		"with the extension": {capabilitywire.OwnerExtension},
+		"back again":         {capabilitywire.OwnerExtension, capabilitywire.OwnerBuiltin},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newServiceWorld(t)
@@ -71,7 +72,7 @@ func TestRunFromAnEarlierTenureIsRefused(t *testing.T) {
 				}
 				return read(ctx, b, token, cursors, idx)
 			})
-			if err := w.svc.runSync(ctx, key); !errors.Is(err, larksyncwire.ErrNotOwner) {
+			if err := w.svc.runSync(ctx, key); !errors.Is(err, capabilitywire.ErrNotOwner) {
 				t.Fatalf("the late run: %v", err)
 			}
 			if w.store.commits != 0 || len(w.store.outbox) != 0 || len(w.store.index) != 0 || len(w.store.cursorsOf(key)) != 0 || len(w.kicks()) != 0 {

@@ -61,7 +61,7 @@ func larkxGuestWorld(t *testing.T) (*channelWorld, *larkxdm.Service) {
 func larkxEntry(t *testing.T, w *channelWorld, msg json.RawMessage) error {
 	t.Helper()
 	env, _ := json.Marshal(map[string]any{"contribution": "larkx", "message": msg})
-	_, err := w.h.extensionChannelCall("larkx", channel.MReceive, env)
+	_, err := w.h.extensionChannelCall(context.Background(), "larkx", channel.MReceive, env)
 	return err
 }
 func ownerCalls(w *channelWorld) int { return len(w.a.got(assistantwire.MethodChannelReceive)) }
@@ -160,7 +160,7 @@ func TestGuestSecondChannelSourceAndReply(t *testing.T) {
 	w.h.guestDM = guestdm.NewRegistry(map[string]guestdm.Policy{"fakexchat": policy})
 	env, _ := json.Marshal(map[string]any{"contribution": "fakexchat",
 		"message": guestMsg("om_x", ptr(false), map[string]any{"version": 2, "sender_id": "u", "chat_id": "c", "trigger": "mention", "request_id": "om_x"})})
-	if _, err := w.h.extensionChannelCall("fakex", channel.MReceive, env); err != nil {
+	if _, err := w.h.extensionChannelCall(context.Background(), "fakex", channel.MReceive, env); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(policy.host.ConfigRaw()), "fakex-config") {
@@ -185,7 +185,7 @@ func TestGuestIdentityNeverReachesOwnerRapid(t *testing.T) {
 	}
 	w.h.guestDM = guestdm.NewRegistry(policies)
 	env, _ := json.Marshal(map[string]any{"contribution": "examplechat", "message": guestMsg("np", ptr(false), guestDesc("np"))})
-	if _, err := w.h.extensionChannelCall("example-chat", channel.MReceive, env); err == nil {
+	if _, err := w.h.extensionChannelCall(context.Background(), "example-chat", channel.MReceive, env); err == nil {
 		t.Fatal("guest without policy must be rejected")
 	}
 	if ownerCalls(w) != 0 {
@@ -199,7 +199,7 @@ func TestGuestIdentityNeverReachesOwnerRapid(t *testing.T) {
 		id := rapid.SampledFrom(ids).Draw(rt, "channel")
 		before := ownerCalls(w)
 		env, _ := json.Marshal(map[string]any{"contribution": id, "message": guestMsg("m", owner, guest)})
-		_, _ = w.h.extensionChannelCall(fmt.Sprintf("ext-%d", slices.Index(ids, id)), channel.MReceive, env)
+		_, _ = w.h.extensionChannelCall(context.Background(), fmt.Sprintf("ext-%d", slices.Index(ids, id)), channel.MReceive, env)
 		got := ownerCalls(w) - before
 		if (guestState >= 2 || ownerState == 2) && got != 0 {
 			rt.Fatalf("owner path %d calls: owner=%d guest=%d channel=%q", got, ownerState, guestState, id)

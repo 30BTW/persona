@@ -14,8 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/collabwire"
 )
 
-// Test the liaison through the product's event and settings routes on a local
-// fake platform. All ids and names are placeholders.
+// Test the liaison through the product's event and settings routes on a local fake platform. Ids and names are placeholders.
 
 const (
 	larkPlainChat = "oc_plain"
@@ -902,6 +901,7 @@ func TestCollabLarkRequestBoundToPairAndTemplate(t *testing.T) {
 	lw.h.bots.set.Owner.At = lw.h.bots.set.Owner.At.Add(time.Second)
 	lw.h.bots.mu.Unlock()
 	lw.decision(t, "approve_request", req["id"].(string), 409)
+	lw.decision(t, "reject_request", lw.request(t)["id"].(string), 200) // a pairing that is gone never approves it: it waits to be refused
 	lw.send(t, roundtableEvent("om_forget", "ou_me", "@_user_1 /roundtable forget", atBot))
 	req = lw.request(t)
 	lw.decision(t, "reject_request", req["id"].(string), 200)

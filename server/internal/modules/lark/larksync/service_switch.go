@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
@@ -28,16 +29,16 @@ type Successor = larksyncwire.SyncSuccessor
 
 // syncRecords adapts the host's wire records to syncstore.Records (the SDK ext batch shape).
 type syncRecords struct {
-	larksyncwire.SyncRecords
+	capabilitywire.Records
 }
 
 func (r syncRecords) RecordsCommit(ctx context.Context, batch ext.RecordBatch) (wire.RecordsCommitResult, error) {
-	return r.SyncRecords.RecordsCommit(ctx, wire.RecordsCommitParams{
+	return r.Records.RecordsCommit(ctx, wire.RecordsCommitParams{
 		RequestID: batch.RequestID, Guards: batch.Guards, Ops: batch.Ops,
 	})
 }
 
-func newSyncStore(records larksyncwire.SyncRecords, clock func() time.Time) *syncstore.Store {
+func newSyncStore(records capabilitywire.Records, clock func() time.Time) *syncstore.Store {
 	return syncstore.New(syncRecords{records}, clock)
 }
 
@@ -46,21 +47,27 @@ type successorHost interface {
 	SyncSuccessor(ctx context.Context) (Successor, error)
 }
 
+// switchLocker is the manager's shared handover lock: it serializes the whole switch with package
+// replacement, upgrade and uninstall for every capability, not just sync.
+type switchLocker interface {
+	SwitchLock() func()
+}
+
 var (
 	errNoSuccessor = larksyncwire.ErrNoSuccessor
 	errOtherApp    = errors.New("lark sync: an account reads through a sync app of its own, whose secret the extension does not have")
 	errChanged     = errors.New("lark sync: the copy differs from its source")
 )
 
-func (s *Service) successor(ctx context.Context) (Successor, larksyncwire.SwitchStore, larksyncwire.Tenure, error) {
+func (s *Service) successor(ctx context.Context) (Successor, larksyncwire.SwitchStore, capabilitywire.Tenure, error) {
 	host, ok := s.host.(successorHost)
 	store, can := s.host.SyncStore().(larksyncwire.SwitchStore)
 	if !ok || !can || s.host.IsMember() {
-		return nil, nil, larksyncwire.Tenure{}, errNoSuccessor
+		return nil, nil, capabilitywire.Tenure{}, errNoSuccessor
 	}
 	next, err := host.SyncSuccessor(ctx)
 	if err != nil {
-		return nil, nil, larksyncwire.Tenure{}, err
+		return nil, nil, capabilitywire.Tenure{}, err
 	}
 	held, err := store.LarkSyncTenure(ctx)
 	return next, store, held, err
@@ -86,9 +93,20 @@ func (s *Service) holdRuns() (release func(), err error) {
 	}, nil
 }
 
+// holdSwitch serializes the whole handover with package replacement when the manager supplies its
+// lock. The default no-op keeps module tests with a fake host working.
+func (s *Service) holdSwitch() func() {
+	if locker, ok := s.host.(switchLocker); ok {
+		return locker.SwitchLock()
+	}
+	return func() {}
+}
+
 // HandOver gives the sync to the extension. With the extension the owner already, it goes on with what an interruption
 // left: starting it.
 func (s *Service) HandOver(ctx context.Context) error {
+	releaseSwitch := s.holdSwitch()
+	defer releaseSwitch()
 	next, store, held, err := s.successor(ctx)
 	if err != nil {
 		return err
@@ -105,8 +123,8 @@ func (s *Service) HandOver(ctx context.Context) error {
 	} else if app.Tokens == nil {
 		return fmt.Errorf("%w: the app's secret is still here", errNoSuccessor)
 	}
-	var verified larksyncwire.SuccessorExtensionID
-	if held.Owner == larksyncwire.OwnerBuiltin {
+	var verified capabilitywire.SuccessorID
+	if held.Owner == capabilitywire.OwnerBuiltin {
 		// The token source can stop working after it was chosen (network or grants changed). Try a real exchange once
 		// more before moving anything; on failure nothing below runs and the built-in sync goes on.
 		if verified, err = next.VerifyToken(ctx); err != nil {
@@ -118,7 +136,7 @@ func (s *Service) HandOver(ctx context.Context) error {
 		return err
 	}
 	defer release()
-	if held.Owner == larksyncwire.OwnerBuiltin {
+	if held.Owner == capabilitywire.OwnerBuiltin {
 		var size syncstore.Size
 		if err := store.ReadLarkSync(ctx, fromHub{&size}); err != nil {
 			return err
@@ -144,7 +162,7 @@ func (s *Service) HandOver(ctx context.Context) error {
 	return s.admit(ctx, theirs)
 }
 
-func (s *Service) copyOver(ctx context.Context, next Successor, to larksyncwire.SuccessorExtensionID, store larksyncwire.SwitchStore, held larksyncwire.Tenure) (now larksyncwire.Tenure, err error) {
+func (s *Service) copyOver(ctx context.Context, next Successor, to capabilitywire.SuccessorID, store larksyncwire.SwitchStore, held capabilitywire.Tenure) (now capabilitywire.Tenure, err error) {
 	records, err := next.Stop(ctx)
 	if err != nil {
 		return now, err
@@ -201,8 +219,10 @@ func (s *Service) accountsFor(ctx context.Context, st *syncState, theirs []syncs
 // TakeBack brings the sync back from the extension, whose process and permission to write end first. Until the tables and
 // the owner are saved together the sync stays with the extension.
 func (s *Service) TakeBack(ctx context.Context) error {
+	releaseSwitch := s.holdSwitch()
+	defer releaseSwitch()
 	next, store, held, err := s.successor(ctx)
-	if err != nil || held.Owner != larksyncwire.OwnerExtension {
+	if err != nil || held.Owner != capabilitywire.OwnerExtension {
 		return err
 	}
 	if err := s.copyBack(ctx, next, store, held); err != nil {
@@ -216,7 +236,7 @@ func (s *Service) TakeBack(ctx context.Context) error {
 	return err
 }
 
-func (s *Service) copyBack(ctx context.Context, next Successor, store larksyncwire.SwitchStore, held larksyncwire.Tenure) error {
+func (s *Service) copyBack(ctx context.Context, next Successor, store larksyncwire.SwitchStore, held capabilitywire.Tenure) error {
 	records, err := next.Stop(ctx)
 	if err != nil {
 		return err
@@ -245,7 +265,7 @@ func (s *Service) copyBack(ctx context.Context, next Successor, store larksyncwi
 // back: nothing here starts it again.
 func (s *Service) attend(ctx context.Context) error {
 	next, _, held, err := s.successor(ctx)
-	if err != nil || held.Owner != larksyncwire.OwnerExtension {
+	if err != nil || held.Owner != capabilitywire.OwnerExtension {
 		return err
 	}
 	records, err := next.Records(ctx)
@@ -275,7 +295,7 @@ type told struct {
 // tellMessages tells of the messages the extension stored since the last time, as a run here does for its own. It begins
 // where the sync was handed over. After a restart of the hub it begins at the first look: what was told before is not
 // known, and nothing is told twice.
-func (s *Service) tellMessages(ctx context.Context, theirs *syncstore.Store, held larksyncwire.Tenure) error {
+func (s *Service) tellMessages(ctx context.Context, theirs *syncstore.Store, held capabilitywire.Tenure) error {
 	s.toldMu.Lock()
 	defer s.toldMu.Unlock()
 	if s.told.generation != held.Generation {

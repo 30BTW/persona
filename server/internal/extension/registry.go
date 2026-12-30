@@ -718,15 +718,17 @@ func (r *Registry) fromRow(row Record) *Extension {
 	p := &Extension{Record: row}
 	// An attached program is not the signed package (Attach refuses one that holds a reserved host).
 	official := row.Remote == nil && row.hasOfficialMarketKey()
+	source, _ := ProvenanceOf(p)
 	m, err := ParseStored(row.Manifest)
 	if err == nil {
-		err = checkReservedRepositoryHosts(m, official)
+		err = errors.Join(checkReservedRepositoryHosts(m, official), r.checkReservedChannels(m, source, official))
 	}
 	if err != nil {
 		var loose Manifest
 		_ = json.Unmarshal(row.Manifest, &loose)
 		loose.ID = row.ID
 		dropReservedRepositoryItems(&loose, official)
+		r.dropReservedChannels(&loose, source, official)
 		p.Manifest, p.Full = &loose, &loose
 		p.problemErr = i18n.Err("extension-status.manifest_unreadable", i18n.Args{"err": err.Error()})
 		p.Problem = p.problemErr.Error()

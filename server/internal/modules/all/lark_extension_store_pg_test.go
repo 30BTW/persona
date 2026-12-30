@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -210,7 +211,7 @@ func (s tables) Commit(ctx context.Context, cursors map[string]string, recs []sy
 	for _, o := range rows {
 		outbox = append(outbox, larksyncwire.OutboxRow{Kind: larksyncwire.OutboxKind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: larksyncwire.OutboxPayload(o.Payload)})
 	}
-	return s.d.CommitLarkSyncRun(ctx, larksyncwire.FirstTenure(), s.key, cursors, index, outbox)
+	return s.d.CommitLarkSyncRun(ctx, capabilitywire.FirstTenure(), s.key, cursors, index, outbox)
 }
 
 // stored is everything a store holds that must be the same on both sides: not the times of the writes. Sequence numbers

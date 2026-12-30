@@ -79,6 +79,12 @@ func newManaged(t *testing.T, contributes string) *managed {
 
 func startManaged(t *testing.T, store *db.DB) *managed {
 	t.Helper()
+	return startManagedWith(t, store, nil, extmgr.FeishuBotSettings{})
+}
+
+// startManagedWith also takes a changed configuration and the bot's saved settings.
+func startManagedWith(t *testing.T, store extmgr.Store, change func(*extmgr.Config), bot extmgr.FeishuBotSettings) *managed {
+	t.Helper()
 	ctx := t.Context()
 	// The program is this test binary, outside its package.
 	if err := store.PutSetting(ctx, "extension_sandbox", json.RawMessage(`{"seeded":true,"on":{"example":false}}`)); err != nil {
@@ -89,9 +95,16 @@ func startManaged(t *testing.T, store *db.DB) *managed {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	config := &extmgr.Config{Listen: ":18660", Token: "synthetic", PublicURL: "http://hub.example:18660"}
+	if change != nil {
+		change(config)
+		if err := store.PutSetting(ctx, "bots.feishu", bot); err != nil {
+			t.Fatal(err)
+		}
+	}
 	m := &managed{t: t, dir: dir}
 	m.manager = extmgr.New(extmgr.Options{Dir: filepath.Join(dir, "home"), Store: store, Lang: func() i18n.Lang { return i18n.En },
-		Config: &extmgr.Config{Listen: ":18660", Token: "synthetic", PublicURL: "http://hub.example:18660"},
+		Config: config,
 		Logf: func(format string, args ...any) {
 			m.mu.Lock()
 			defer m.mu.Unlock()

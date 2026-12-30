@@ -7,6 +7,7 @@ import (
 
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
@@ -44,7 +45,7 @@ func (r runStore) Commit(ctx context.Context, cursors map[string]string, recs []
 	err := r.commit(ctx, cursors, each(recs, hubRecord), each(rows, func(o syncrun.Row) larksyncwire.OutboxRow {
 		return larksyncwire.OutboxRow{Kind: larksyncwire.OutboxKind(o.Kind), CanonicalKey: o.CanonicalKey, Payload: larksyncwire.OutboxPayload(o.Payload)}
 	}))
-	if errors.Is(err, errNoBinding) || errors.Is(err, larksyncwire.ErrNotOwner) {
+	if errors.Is(err, errNoBinding) || errors.Is(err, capabilitywire.ErrNotOwner) {
 		return fmt.Errorf("%w: %w", syncrun.ErrRefused, err)
 	}
 	return err

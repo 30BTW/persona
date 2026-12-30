@@ -12,6 +12,7 @@ import (
 	extauth "github.com/nwverse/persona/server/extensions/lark/larkauth"
 	"github.com/nwverse/persona/server/extensions/lark/syncread"
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kbwire"
@@ -386,8 +387,8 @@ func (s *Service) runHeld(ctx context.Context, key, mode string, rt *bindingRunt
 	if err != nil {
 		return err
 	}
-	if held.Owner != larksyncwire.OwnerBuiltin {
-		return larksyncwire.ErrNotOwner
+	if held.Owner != capabilitywire.OwnerBuiltin {
+		return capabilitywire.ErrNotOwner
 	}
 	runCtx, cancelRun := context.WithCancel(ctx)
 	runGen := rt.beginRun(cancelRun)
@@ -475,7 +476,7 @@ func (s *Service) runHeld(ctx context.Context, key, mode string, rt *bindingRunt
 	case rt.isRevoked(runGen), errors.Is(err, errNoBinding):
 		return errNoBinding
 	case err != nil:
-		return larksyncwire.ErrNotOwner // not a failure of the binding: its health and schedule are the new owner's to report
+		return capabilitywire.ErrNotOwner // not a failure of the binding: its health and schedule are the new owner's to report
 	}
 	runErr, commitErr := hubError(out.Err), out.CommitErr
 	if gone := s.finishRun(ctx, key, mode, out, b.AuthorizedAt); gone {
@@ -582,7 +583,7 @@ func (s *Service) tickOnce(ctx context.Context) {
 		s.host.Logf("lark sync: owner: %v", err)
 		return
 	}
-	if held.Owner != larksyncwire.OwnerBuiltin {
+	if held.Owner != capabilitywire.OwnerBuiltin {
 		s.keepGrants(ctx)
 		if err := s.attend(ctx); err != nil && !errors.Is(err, errNoSuccessor) {
 			s.host.Logf("lark sync: beside the extension: %v", err)

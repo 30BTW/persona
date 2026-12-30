@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 
 	"github.com/nwverse/persona/server/internal/botcard"
@@ -241,7 +242,9 @@ type Provider struct {
 	// NewSyncService constructs the manager's user sync service (routes, connector, scheduler and state).
 	NewSyncService func(host SyncHost) SyncService
 	// SyncSuccessor names the verified extension that may take the sync capability and its connector.
-	SyncSuccessor larksyncwire.SyncSuccessorDecl
+	SyncSuccessor capabilitywire.SuccessorDecl
+	// BotSuccessor names the verified extension that may take the bot capability and its reserved channel.
+	BotSuccessor capabilitywire.SuccessorDecl
 	// NewMeetingService constructs the manager's meeting session service (nil falls back to NopMeetingService).
 	NewMeetingService func(host MeetingHost) MeetingService
 }
@@ -269,11 +272,26 @@ func InBuild() bool { return provided != nil }
 func Available(s moduleswitch.Set) bool { return provided != nil && switched.On(s) }
 
 // SyncSuccessorDeclaration reports the verified extension that may take the sync over, when the build declares one.
-func SyncSuccessorDeclaration() (larksyncwire.SyncSuccessorDecl, bool) {
+func SyncSuccessorDeclaration() (capabilitywire.SuccessorDecl, bool) {
 	if provided == nil || provided.SyncSuccessor.ExtensionID == "" {
-		return larksyncwire.SyncSuccessorDecl{}, false
+		return capabilitywire.SuccessorDecl{}, false
 	}
 	return provided.SyncSuccessor, true
+}
+
+// SuccessorDeclarations reports every capability with a verified successor declaration. The extmgr rule and the
+// removal gate treat them generically; the module supplies the capability and contribution ids.
+func SuccessorDeclarations() []capabilitywire.SuccessorDecl {
+	if provided == nil {
+		return nil
+	}
+	var out []capabilitywire.SuccessorDecl
+	for _, decl := range []capabilitywire.SuccessorDecl{provided.SyncSuccessor, provided.BotSuccessor} {
+		if decl.ExtensionID != "" {
+			out = append(out, decl)
+		}
+	}
+	return out
 }
 
 // ErrUnavailable: this build has no bot client (the lark module is left out).

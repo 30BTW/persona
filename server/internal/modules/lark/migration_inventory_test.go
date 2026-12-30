@@ -96,8 +96,11 @@ func TestLarkMigrationInventory(t *testing.T) {
 			delete(owners, key)
 		}
 	}
-	// Consume exactly once. A second registration fails even if it is identical.
-	seen := map[string]bool{}
+	// Count registrations per key. A key listed once may appear once in source. The two
+	// successor declarations convert two different reserved contribution ids, so that one
+	// conversion legitimately appears twice; the extension id/program are computed once and
+	// shared. Any other duplicate is a real double registration.
+	occurrences := map[string]int{}
 	check := func(key string) {
 		listed := owners[key] != ""
 		for p := range patterns {
@@ -110,12 +113,14 @@ func TestLarkMigrationInventory(t *testing.T) {
 				listed, patterns[p] = true, true
 			}
 		}
-		if seen[key] {
+		occurrences[key]++
+		if occurrences[key] == 1 {
+			if !listed {
+				t.Errorf("missing Lark owner for %s in lark-migration-inventory.md", key)
+			}
+		} else if key != "all/lark.go#capabilitywire.ContributionID" || occurrences[key] > 2 {
 			t.Errorf("duplicate Lark registration: %s", key)
-		} else if !listed {
-			t.Errorf("missing Lark owner for %s in lark-migration-inventory.md", key)
 		}
-		seen[key] = true
 		delete(owners, key)
 	}
 	// Walk source, including files excluded by build tags on this machine.
@@ -334,9 +339,26 @@ func larkEntries(f *ast.File, file string, add func(string)) {
 			}
 		case *ast.CompositeLit:
 			if root {
+				typeName := types.ExprString(x.Type)
+				capability := ""
+				if typeName == "capabilitywire.SuccessorDecl" {
+					for _, field := range x.Elts {
+						if pair, ok := field.(*ast.KeyValueExpr); ok && types.ExprString(pair.Key) == "Point" {
+							if lit, ok := pair.Value.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+								capability = strings.Trim(lit.Value, `"`)
+							}
+						}
+					}
+				}
 				for _, field := range x.Elts {
 					if pair, ok := field.(*ast.KeyValueExpr); ok {
-						add(types.ExprString(x.Type) + "." + types.ExprString(pair.Key))
+						key := typeName + "." + types.ExprString(pair.Key)
+						// Several successor declarations share one shape (sync and bot); disambiguate
+						// by their capability so each field is owned exactly once.
+						if capability != "" {
+							key += "@" + capability
+						}
+						add(key)
 					}
 				}
 			}

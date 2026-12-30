@@ -365,6 +365,35 @@ func TestClientClearedImmediatelyOnDisable(t *testing.T) {
 	old.waitDone(t)
 }
 
+// Another client ends the running connection before it is published, whoever waits for that end later. The same client
+// again, as when the app secret cannot be opened, leaves the connection alone.
+func TestAnotherClientEndsTheConnection(t *testing.T) {
+	mine, other := botport.New("app", "secret", "https://example.invalid"), botport.New("app", "secret", "https://example.invalid")
+	for name, next := range map[string]botport.Client{"none": nil, "another": other} {
+		t.Run(name, func(t *testing.T) {
+			conn := newFakeConn(t, true)
+			l := testLink(t, time.Second, func() *fakeConn { return conn })
+			var ended context.Context
+			l.newConn = func(botport.Client) Conn { return runFunc(func(ctx context.Context) { ended = ctx; conn.Run(ctx) }) }
+			l.Replace(context.Background(), func() Target { return TargetOf(mine, true) })
+			conn.waitStarted(t)
+			if l.SetClient(mine); ended.Err() != nil {
+				t.Fatal("the same client ended the connection")
+			}
+			if l.SetClient(next); ended.Err() == nil || l.Client() != next {
+				t.Fatal("the connection goes on under another client")
+			}
+			close(conn.release)
+			conn.waitDone(t)
+		})
+	}
+}
+
+type runFunc func(context.Context)
+
+func (f runFunc) Run(ctx context.Context) { f(ctx) }
+func (runFunc) State() botcard.ConnState  { return botcard.ConnState{} }
+
 func TestTimeoutKeepsPublishedClient(t *testing.T) {
 	stuck := newFakeConn(t, true)
 	l := testLink(t, 60*time.Millisecond, func() *fakeConn { return stuck })

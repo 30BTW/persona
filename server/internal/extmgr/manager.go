@@ -540,7 +540,11 @@ func (h *Manager) ownerName() string {
 
 // isMember: this hub is a member of a mesh group (its center runs what runs once),
 // or DR quarantine safe mode is active (suppressing autonomous loops/bots until unquarantined).
-func (h *Manager) isMember() bool { return h.isMemberNow.Load() || h.drQuarantined() }
+// It stays one until followRole has applied the change, whichever flag turned first.
+func (h *Manager) isMember() bool { return h.roleMemberApplied.Load() || h.memberNow() }
+
+// memberNow is what the hub and the quarantine say, before the manager follows it.
+func (h *Manager) memberNow() bool { return h.isMemberNow.Load() || h.drQuarantined() }
 
 type drQuarantineReader interface {
 	GetManagerDRQuarantine(ctx context.Context) (db.DRQuarantine, error)

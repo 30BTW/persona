@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/extensions/lark/larktest"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 	"github.com/nwverse/persona/server/internal/modules/lark/larkauth"
 )
@@ -76,7 +77,7 @@ func TestHostKeepsGrantsWhileAnExtensionHasTheSync(t *testing.T) {
 		tok.ExpiresAt = w.now().Add(2 * time.Hour) // the real protocol code reads the real clock
 		return tok, err
 	}
-	w.store.changeOwner(larksyncwire.OwnerExtension)
+	w.store.changeOwner(capabilitywire.OwnerExtension)
 
 	for range int(day / time.Minute) {
 		w.advance(time.Minute)

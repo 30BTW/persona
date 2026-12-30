@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/extensions/lark/syncrun"
 	"github.com/nwverse/persona/server/extensions/lark/syncstore"
 	"github.com/nwverse/persona/server/internal/botcard"
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
@@ -209,7 +210,7 @@ type traceFailingDeleteStore struct {
 	failDelete bool
 }
 
-func (s *traceFailingDeleteStore) DeleteLarkSyncCursors(ctx context.Context, held larksyncwire.Tenure, binding string) error {
+func (s *traceFailingDeleteStore) DeleteLarkSyncCursors(ctx context.Context, held capabilitywire.Tenure, binding string) error {
 	if s.failDelete {
 		return errors.New("delete cursors failed")
 	}
@@ -228,7 +229,7 @@ func TestLarkSyncTraceExport(t *testing.T) {
 		if err := h.svc.HandOver(ctx); err != nil {
 			t.Fatalf("HandOver: %v", err)
 		}
-		if h.owner() != larksyncwire.OwnerExtension || h.ext.job == nil {
+		if h.owner() != capabilitywire.OwnerExtension || h.ext.job == nil {
 			t.Fatalf("after HandOver owner=%s job=%v", h.owner(), h.ext.job != nil)
 		}
 		tr.advanceMany([]string{"HandOverBegin", "HandOverVerify", "HandOverCommit", "HandOverResume"}, map[string]any{
@@ -243,7 +244,7 @@ func TestLarkSyncTraceExport(t *testing.T) {
 		if err := h.svc.TakeBack(ctx); err != nil {
 			t.Fatalf("TakeBack: %v", err)
 		}
-		if h.owner() != larksyncwire.OwnerBuiltin || h.ext.job == nil {
+		if h.owner() != capabilitywire.OwnerBuiltin || h.ext.job == nil {
 			t.Fatalf("after TakeBack owner=%s job=%v", h.owner(), h.ext.job != nil)
 		}
 		tr.advanceMany([]string{"TakeBackBegin", "TakeBackVerify", "TakeBackCommit"}, map[string]any{
@@ -363,7 +364,7 @@ func TestLarkSyncTraceExport(t *testing.T) {
 		if rt == nil {
 			t.Fatal("claimRun refused")
 		}
-		w.store.changeOwner(larksyncwire.OwnerExtension)
+		w.store.changeOwner(capabilitywire.OwnerExtension)
 		rs := runStore{store: w.store, key: key, commit: func(cctx context.Context, cursors map[string]string, recs []larksyncwire.IndexRecord, rows []larksyncwire.OutboxRow) error {
 			return w.store.CommitLarkSyncRun(cctx, held, key, cursors, recs, rows)
 		}}
@@ -1251,13 +1252,13 @@ func TestLarkSyncTraceExport(t *testing.T) {
 		h := newHub(t, syncreadtest.NewClock(), "https://open.feishu.cn", true)
 		h.ext.storage.Before = func(commit int) {
 			if commit == 1 {
-				h.store.changeOwner(larksyncwire.OwnerExtension)
+				h.store.changeOwner(capabilitywire.OwnerExtension)
 			}
 		}
-		if err := h.svc.HandOver(ctx); !errors.Is(err, larksyncwire.ErrNotOwner) {
+		if err := h.svc.HandOver(ctx); !errors.Is(err, capabilitywire.ErrNotOwner) {
 			t.Fatalf("concurrent HandOver = %v, want ErrNotOwner", err)
 		}
-		if h.owner() != larksyncwire.OwnerExtension || h.ext.job == nil {
+		if h.owner() != capabilitywire.OwnerExtension || h.ext.job == nil {
 			t.Fatalf("after lost tenure owner=%s job=%v", h.owner(), h.ext.job != nil)
 		}
 		tr := newLarkTrace(t, dir, "tenure", "tenure_handover_lost_tenure")

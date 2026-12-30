@@ -44,7 +44,7 @@ func TestItemValidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := map[string]func(*Item){
-		"reserved id":     func(i *Item) { i.ID = "feishu" },
+		"reserved id":     func(i *Item) { i.ID = "web" },
 		"uuid-like id":    func(i *Item) { i.ID = "cafebabe" },
 		"no name":         func(i *Item) { i.Name = " " },
 		"kind":            func(i *Item) { i.Kind = KindApp },

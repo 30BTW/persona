@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/capabilitywire"
 	"github.com/nwverse/persona/server/internal/larksyncwire"
 )
 
@@ -21,13 +22,13 @@ func TestMigrateCapabilityOwnerExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	at := time.Date(2026, 12, 27, 1, 2, 3, 0, time.UTC)
-	if _, err := d.pool.Exec(ctx, `INSERT INTO capability_owners (capability, owner, generation, updated_at) VALUES ($1, 'builtin', 3, $2)`, larkSyncCapability, at); err != nil {
+	if _, err := d.pool.Exec(ctx, `INSERT INTO capability_owners (capability, owner, generation, updated_at) VALUES ($1, 'builtin', 3, $2)`, larksyncwire.CapabilitySync, at); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.migrateFrom(ctx, buildOf(t, func(int64) bool { return true }, nil)); err != nil {
 		t.Fatal(err)
 	}
-	was := larksyncwire.Tenure{Owner: larksyncwire.OwnerBuiltin, Generation: 3}
+	was := capabilitywire.Tenure{Owner: capabilitywire.OwnerBuiltin, Generation: 3}
 	var updated time.Time
 	if err := d.pool.QueryRow(ctx, `SELECT updated_at FROM capability_owners`).Scan(&updated); err != nil || !updated.Equal(at) {
 		t.Fatalf("the row was written at %s, %v", updated, err)
@@ -42,11 +43,11 @@ func TestMigrateCapabilityOwnerExtension(t *testing.T) {
 	}
 	// v0.28.0 takes it back: it does not know the column and leaves the id behind.
 	tag, err := d.pool.Exec(ctx, `UPDATE capability_owners SET owner = $2, generation = $3, updated_at = now()
-			WHERE capability = $1 AND owner <> $2 AND generation = $4`, larkSyncCapability, "builtin", theirs.Generation+1, theirs.Generation)
+			WHERE capability = $1 AND owner <> $2 AND generation = $4`, larksyncwire.CapabilitySync, "builtin", theirs.Generation+1, theirs.Generation)
 	if err != nil || tag.RowsAffected() != 1 || savedExtension(t, d) != "example" {
 		t.Fatalf("taken back by v0.28.0: %v, %v", tag, err)
 	}
-	ours := larksyncwire.Tenure{Owner: larksyncwire.OwnerBuiltin, Generation: theirs.Generation + 1}
+	ours := capabilitywire.Tenure{Owner: capabilitywire.OwnerBuiltin, Generation: theirs.Generation + 1}
 	if now, err := d.LarkSyncTenure(ctx); err != nil || now != ours {
 		t.Fatalf("what it left behind counts: %+v, %v", now, err)
 	}
@@ -55,10 +56,10 @@ func TestMigrateCapabilityOwnerExtension(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := d.pool.Exec(ctx, `INSERT INTO capability_owners (capability, owner, generation) VALUES ($1, $2, $3)
-			ON CONFLICT (capability) DO NOTHING`, larkSyncCapability, "builtin", 1); err != nil {
+			ON CONFLICT (capability) DO NOTHING`, larksyncwire.CapabilitySync, "builtin", 1); err != nil {
 		t.Fatal(err)
 	}
-	if now, err := d.LarkSyncTenure(ctx); err != nil || now != larksyncwire.FirstTenure() {
+	if now, err := d.LarkSyncTenure(ctx); err != nil || now != capabilitywire.FirstTenure() {
 		t.Fatalf("%+v, %v", now, err)
 	}
 }
