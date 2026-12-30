@@ -11,8 +11,11 @@ enum AXTreeBuilder {
         let index: [String: AXUIElement]
     }
 
-    static func build(app: String?, pid: Int, windowID: Int?) -> Result {
-        let application = AXUIElementCreateApplication(pid_t(pid))
+    /// Builds the accessibility tree for a resolved running process. A non-positive pid cannot identify an
+    /// application, so it fails safely by returning nil instead of creating an AX element for pid 0.
+    static func build(app: String?, pid: Int, windowID: Int?) -> Result? {
+        guard pid > 0, let processID = Int32(exactly: pid) else { return nil }
+        let application = AXUIElementCreateApplication(processID)
         let window = resolveWindow(application, windowID: windowID)
         let root = window ?? application
 
@@ -24,8 +27,10 @@ enum AXTreeBuilder {
     }
 
     /// Match an explicit window id (AXWindowNumber); fall back to the focused window, then the app element.
+    /// The canonical `kAXWindowsAttribute` list is checked first, falling back to `AXChildren` when absent.
     private static func resolveWindow(_ app: AXUIElement, windowID: Int?) -> AXUIElement? {
-        if let windowID, windowID != 0, let windows = childElements(app) {
+        if let windowID, windowID != 0 {
+            let windows = windowElements(app) ?? childElements(app) ?? []
             for window in windows {
                 if let number = numberAttribute(window, "AXWindowNumber"),
                    number.intValue == windowID {
@@ -34,6 +39,13 @@ enum AXTreeBuilder {
             }
         }
         return focusedWindow(app)
+    }
+
+    private static func windowElements(_ app: AXUIElement) -> [AXUIElement]? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let array = value as? [AXUIElement], !array.isEmpty else { return nil }
+        return array
     }
 
     private static func focusedWindow(_ app: AXUIElement) -> AXUIElement? {

@@ -6,7 +6,10 @@ import Foundation
 ///
 /// The framing is newline-delimited JSON after the shared token handshake:
 /// the helper writes a `hello` line first, then one `request`/`result` line per message.
-/// Coding keys are snake_case to match the Go `proto.PersonaControl*` contract.
+/// Every wire struct declares explicit snake_case `CodingKeys` matching the Go `proto.PersonaControl*`
+/// JSON tags. The coders use `.useDefaultKeys` on purpose: Foundation's key converters rewrite JSON
+/// keys before `CodingKeys` are matched, so combining them with explicit snake_case keys would turn
+/// `window_id` into `windowId` and miss `case windowID = "window_id"`.
 public enum ControlProtocol {
     public static let version = 1
     public static let helloType = "hello"
@@ -17,13 +20,13 @@ public enum ControlProtocol {
 
     public static func encoder() -> JSONEncoder {
         let e = JSONEncoder()
-        e.keyEncodingStrategy = .convertToSnakeCase
+        e.keyEncodingStrategy = .useDefaultKeys
         return e
     }
 
     public static func decoder() -> JSONDecoder {
         let d = JSONDecoder()
-        d.keyDecodingStrategy = .convertFromSnakeCase
+        d.keyDecodingStrategy = .useDefaultKeys
         return d
     }
 }
@@ -33,6 +36,13 @@ public struct ControlHello: Codable, Equatable, Sendable {
     public var controlProtocolVersion: Int
     public var pid: Int32?
     public var accessibility: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case type
+        case controlProtocolVersion = "control_protocol_version"
+        case pid
+        case accessibility
+    }
 
     public init(controlProtocolVersion: Int = ControlProtocol.version,
                 pid: Int32? = nil, accessibility: String? = nil) {
@@ -59,12 +69,46 @@ public struct ControlElement: Codable, Equatable, Sendable {
     public var height: Int
     public var children: [String]
 
+    private enum CodingKeys: String, CodingKey {
+        case ref
+        case role
+        case title
+        case identifier
+        case help
+        case enabled
+        case focused
+        case secure
+        case x
+        case y
+        case width
+        case height
+        case children
+    }
+
     public init(ref: String, role: String, title: String? = nil, identifier: String? = nil,
                 help: String? = nil, enabled: Bool = true, focused: Bool = false, secure: Bool = false,
                 x: Int = 0, y: Int = 0, width: Int = 0, height: Int = 0, children: [String] = []) {
         self.ref = ref; self.role = role; self.title = title; self.identifier = identifier
         self.help = help; self.enabled = enabled; self.focused = focused; self.secure = secure
         self.x = x; self.y = y; self.width = width; self.height = height; self.children = children
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        ref = try container.decode(String.self, forKey: .ref)
+        role = try container.decode(String.self, forKey: .role)
+        title = try container.decodeIfPresent(String.self, forKey: .title)
+        identifier = try container.decodeIfPresent(String.self, forKey: .identifier)
+        help = try container.decodeIfPresent(String.self, forKey: .help)
+        // Go tags the zero-valued fields omitempty, so an omitted key means the Go zero value.
+        enabled = try container.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        focused = try container.decodeIfPresent(Bool.self, forKey: .focused) ?? false
+        secure = try container.decodeIfPresent(Bool.self, forKey: .secure) ?? false
+        x = try container.decodeIfPresent(Int.self, forKey: .x) ?? 0
+        y = try container.decodeIfPresent(Int.self, forKey: .y) ?? 0
+        width = try container.decodeIfPresent(Int.self, forKey: .width) ?? 0
+        height = try container.decodeIfPresent(Int.self, forKey: .height) ?? 0
+        children = try container.decodeIfPresent([String].self, forKey: .children) ?? []
     }
 }
 
@@ -80,12 +124,38 @@ public struct ControlTree: Codable, Equatable, Sendable {
     /// True when depth/node caps cut the traversal; childRefs never point outside `elements`.
     public var truncated: Bool
 
+    private enum CodingKeys: String, CodingKey {
+        case app
+        case pid
+        case windowID = "window_id"
+        case revision
+        case rootRef = "root_ref"
+        case elements
+        case removed
+        case changed
+        case truncated
+    }
+
     public init(app: String? = nil, pid: Int? = nil, windowID: Int? = nil, revision: Int64,
                 rootRef: String? = nil, elements: [ControlElement] = [],
                 removed: [String]? = nil, changed: [String]? = nil, truncated: Bool = false) {
         self.app = app; self.pid = pid; self.windowID = windowID; self.revision = revision
         self.rootRef = rootRef; self.elements = elements
         self.removed = removed; self.changed = changed; self.truncated = truncated
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        app = try container.decodeIfPresent(String.self, forKey: .app)
+        pid = try container.decodeIfPresent(Int.self, forKey: .pid)
+        windowID = try container.decodeIfPresent(Int.self, forKey: .windowID)
+        revision = try container.decode(Int64.self, forKey: .revision)
+        rootRef = try container.decodeIfPresent(String.self, forKey: .rootRef)
+        elements = try container.decodeIfPresent([ControlElement].self, forKey: .elements) ?? []
+        removed = try container.decodeIfPresent([String].self, forKey: .removed)
+        changed = try container.decodeIfPresent([String].self, forKey: .changed)
+        // `truncated` is helper-only and absent from the Go PersonaControlTree wire struct.
+        truncated = try container.decodeIfPresent(Bool.self, forKey: .truncated) ?? false
     }
 }
 
@@ -122,6 +192,19 @@ public struct ControlAction: Codable, Equatable, Sendable {
     public var direction: String?
     public var amount: Int?
 
+    private enum CodingKeys: String, CodingKey {
+        case op
+        case ref
+        case x
+        case y
+        case text
+        case key
+        case button
+        case modifiers
+        case direction
+        case amount
+    }
+
     public init(op: ControlActionOp, ref: String? = nil, x: Int? = nil, y: Int? = nil,
                 text: String? = nil, key: String? = nil, button: String? = nil,
                 modifiers: [String]? = nil, direction: String? = nil, amount: Int? = nil) {
@@ -154,6 +237,27 @@ public struct ControlRequest: Codable, Sendable {
     public var diff: Bool?
     public var reason: String?
 
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case type
+        case session
+        case op
+        case app
+        case pid
+        case windowID = "window_id"
+        case treeRevision = "tree_revision"
+        case approvalRevision = "approval_revision"
+        case leaseEpoch = "lease_epoch"
+        case minEpoch = "min_epoch"
+        case humanEpoch = "human_epoch"
+        case ref
+        case action
+        case actions
+        case waitMS = "wait_ms"
+        case diff
+        case reason
+    }
+
     public init(op: String, session: String? = nil) {
         self.op = op; self.session = session
     }
@@ -178,6 +282,25 @@ public struct ControlResult: Codable, Sendable {
     public var releasedButtons: [String]?
     public var safeReleased: Bool?
     public var queueDepth: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case type
+        case ok
+        case op
+        case code
+        case reason
+        case tree
+        case leaseEpoch = "lease_epoch"
+        case humanEpoch = "human_epoch"
+        case approvalRevision = "approval_revision"
+        case treeRevision = "tree_revision"
+        case accepted
+        case releasedModifiers = "released_modifiers"
+        case releasedButtons = "released_buttons"
+        case safeReleased = "safe_released"
+        case queueDepth = "queue_depth"
+    }
 
     public init(id: Int? = nil, type: String? = ControlProtocol.resultType,
                 ok: Bool, op: String? = nil, code: String? = nil, reason: String? = nil,

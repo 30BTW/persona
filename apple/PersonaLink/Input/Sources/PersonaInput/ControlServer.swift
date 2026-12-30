@@ -4,24 +4,42 @@ import PersonaInputKit
 import AppKit
 import ApplicationServices
 
-/// Resolves the target app from the node's pid-only request and applies the protected-app defense.
+/// Resolves the requested target against the live workspace and applies the pure protection policy.
 enum TargetProtection {
-    /// Returns a non-nil refusal reason when the target cannot be resolved or is protected; nil to allow.
-    static func refusal(app: String?, pid: Int?) -> String? {
-        let supplied = app?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if !supplied.isEmpty {
-            return TargetPolicy.refusal(app: supplied, pid: pid, resolvedName: nil)
+    /// Reads the running applications and frontmost app from NSWorkspace, then resolves the request with
+    /// `TargetPolicy.resolve`, which decides protection and yields the real positive pid.
+    static func resolve(app: String?, pid: Int?) -> TargetPolicy.Resolution {
+        let workspace = NSWorkspace.shared
+        // Skip terminating processes at the source; TargetPolicy.resolve also filters isTerminated as defense in depth.
+        let running = workspace.runningApplications
+            .filter { !$0.isTerminated }
+            .map { RunningAppInfo(runningApp: $0) }
+        let frontmost = workspace.frontmostApplication
+            .flatMap { $0.isTerminated ? nil : RunningAppInfo(runningApp: $0) }
+        return TargetPolicy.resolve(app: app, pid: pid, runningApps: running, frontmost: frontmost)
+    }
+
+    /// Refusal result for an unresolved target. `protected_app` is reserved for protected apps; a missing
+    /// running app or pid uses `TargetPolicy.targetNotFoundCode`, and several matching processes use
+    /// `TargetPolicy.ambiguousTargetCode`.
+    static func failure(_ resolution: TargetPolicy.Resolution, op: String) -> ControlResult? {
+        switch resolution {
+        case .resolved:
+            return nil
+        case .protected(let reason), .notFound(let reason), .ambiguous(_, let reason):
+            return ControlResult(ok: false, op: op, code: resolution.refusalCode, reason: reason)
         }
-        if let pid, pid != 0 {
-            // A pid-only target that no longer resolves to a running app is fail-closed; the pure policy
-            // turns a nil resolved name into a refusal.
-            let running = NSRunningApplication(processIdentifier: pid_t(pid))
-            let resolved = running.flatMap { $0.localizedName ?? $0.bundleIdentifier }
-            return TargetPolicy.refusal(app: nil, pid: pid, resolvedName: resolved)
-        }
-        let front = NSWorkspace.shared.frontmostApplication
-        let frontmostName = front?.localizedName ?? front?.bundleIdentifier ?? ""
-        return TargetPolicy.refusal(app: frontmostName, pid: 0, resolvedName: nil)
+    }
+}
+
+private extension RunningAppInfo {
+    init(runningApp app: NSRunningApplication) {
+        self.init(pid: Int(app.processIdentifier),
+                  localizedName: app.localizedName,
+                  bundleIdentifier: app.bundleIdentifier,
+                  isActive: app.isActive,
+                  isRegular: app.activationPolicy == .regular,
+                  isTerminated: app.isTerminated)
     }
 }
 
@@ -95,9 +113,23 @@ final class ControlSession {
             return statusResult()
 
         case "open_lease":
+            let resolution = TargetProtection.resolve(app: request.app, pid: request.pid)
             return lock.withLock { () -> ControlResult in
+                switch resolution {
+                case .resolved:
+                    arbiter.setProtected(false)
+                case .protected:
+                    arbiter.setProtected(true)
+                case .notFound(let reason):
+                    arbiter.setProtected(false)
+                    return ControlResult(ok: false, op: request.op,
+                                         code: TargetPolicy.targetNotFoundCode, reason: reason)
+                case .ambiguous(_, let reason):
+                    arbiter.setProtected(false)
+                    return ControlResult(ok: false, op: request.op,
+                                         code: TargetPolicy.ambiguousTargetCode, reason: reason)
+                }
                 let app = request.app ?? ""
-                arbiter.setProtected(InputArbiter.isProtectedName(app))
                 let target = InputArbiter.Target(app: app, pid: request.pid ?? 0,
                                                  windowID: request.windowID ?? 0)
                 let d = arbiter.acquire(owner: request.session ?? "node", target: target,
@@ -107,12 +139,15 @@ final class ControlSession {
             }
 
         case "tree":
-            if let refusal = TargetProtection.refusal(app: request.app, pid: request.pid) {
-                return ControlResult(ok: false, op: "tree",
-                                      code: InputArbiter.Code.protectedApp.rawValue, reason: refusal)
+            let resolution = TargetProtection.resolve(app: request.app, pid: request.pid)
+            if let failure = TargetProtection.failure(resolution, op: "tree") {
+                return failure
             }
-            let snapshot = AXTreeBuilder.build(app: request.app, pid: request.pid ?? 0,
-                                                windowID: request.windowID)
+            guard case .resolved(let app, let pid) = resolution,
+                  let snapshot = AXTreeBuilder.build(app: app, pid: pid, windowID: request.windowID) else {
+                return ControlResult(ok: false, op: "tree", code: TargetPolicy.targetNotFoundCode,
+                                     reason: "target app could not be resolved")
+            }
             lock.withLock {
                 arbiter.setTreeRevision(snapshot.tree.revision)
                 treeIndex = snapshot.index
@@ -168,9 +203,9 @@ final class ControlSession {
     }
 
     private func executeWrite(_ request: ControlRequest) -> ControlResult {
-        if let refusal = TargetProtection.refusal(app: request.app, pid: request.pid) {
-            return ControlResult(ok: false, op: request.op,
-                                 code: InputArbiter.Code.protectedApp.rawValue, reason: refusal)
+        let resolution = TargetProtection.resolve(app: request.app, pid: request.pid)
+        if let failure = TargetProtection.failure(resolution, op: request.op) {
+            return failure
         }
         var actions = request.actions ?? []
         if let action = request.action { actions.insert(action, at: 0) }
