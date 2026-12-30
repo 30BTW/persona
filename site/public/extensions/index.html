@@ -99,7 +99,8 @@
 }
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--sky);color:var(--ink);font:400 17px/1.75 var(--sans);-webkit-font-smoothing:antialiased}
+body{margin:0;background:var(--sky);color:var(--ink);font:400 17px/1.75 var(--sans);font-synthesis:style;line-break:strict;text-autospace:normal;font-optical-sizing:auto;font-kerning:normal;-webkit-font-smoothing:auto}
+@media (prefers-color-scheme:dark){body{-webkit-font-smoothing:antialiased}}
 a{color:inherit}
 img{display:block;max-width:100%;height:auto}
 h1,h2,h3{text-wrap:balance}
@@ -150,10 +151,10 @@ h2{font-size:clamp(32px,4vw,52px);line-height:1.15}
 /* Size the pending row from the count badge, including its mobile type and padding. */
 .js .stats li:first-child[hidden]{display:flex;visibility:hidden}
 
-.how{position:relative;padding:24px 24px 22px;background:var(--night);color:#E9E8F0;border:var(--stroke);border-radius:var(--r);box-shadow:var(--lift)}
+.how{position:relative;padding:24px 24px 22px;background:var(--night);color:#E9E8F0;border:var(--stroke);border-radius:var(--r);box-shadow:var(--lift);-webkit-font-smoothing:antialiased}
 .how h3{margin:0 0 14px;font-size:15px;font-weight:600;color:#9C9AB0;letter-spacing:.02em}
 .how ol{margin:0;padding:0;list-style:none;counter-reset:s;display:grid;gap:12px}
-.how li{position:relative;padding-left:40px;font-size:15.5px;line-height:1.55;counter-increment:s}
+.how li{position:relative;padding-left:40px;font-size:15px;line-height:1.55;counter-increment:s}
 .how li::before{content:counter(s);position:absolute;left:0;top:-1px;width:26px;height:26px;display:grid;place-items:center;border-radius:50%;background:#2E2D38;font:600 13px/1 var(--mono);color:#E9E8F0}
 .how li:last-child::before{background:var(--cheek);color:#17161D}
 .how b{color:#FFFFFF;font-weight:600}
@@ -194,14 +195,14 @@ h2{font-size:clamp(32px,4vw,52px);line-height:1.15}
 .chips::-webkit-scrollbar{display:none}
 .chips:empty{display:none}
 .chip{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:38px;padding:0 14px;background:var(--paper);border:2px solid var(--ink);border-radius:999px;
-  font-size:14.5px;line-height:1;white-space:nowrap;cursor:pointer;transition:transform .15s ease}
+  font-size:14px;line-height:1;white-space:nowrap;cursor:pointer;transition:transform .15s ease}
 .chip:hover{transform:translateY(-1px)}
 .chip small{font:500 12px/1 var(--mono);color:var(--gray)}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--paper)}
 .chip[aria-pressed=true] small{color:var(--on-ink-sub)}
 
 /* ---------- results ---------- */
-.result{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;margin:26px 0 16px;font-size:14.5px;color:var(--mist)}
+.result{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;margin:26px 0 16px;font-size:14px;color:var(--mist)}
 .result b{color:var(--ink);font-family:var(--mono);font-weight:600}
 .result .note{font-size:13px}
 .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:0;padding:0;list-style:none}
@@ -217,8 +218,8 @@ h2{font-size:clamp(32px,4vw,52px);line-height:1.15}
 .ico img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--paper);opacity:0;transition:opacity .25s ease}
 .ico img.ok{opacity:1}
 .xc h3{margin:0;font-size:18px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.xc .meta{margin:3px 0 0;font:400 12.5px/1.3 var(--mono);color:var(--gray);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rank{align-self:start;min-width:34px;height:26px;display:grid;place-items:center;padding:0 8px;border:2px solid var(--ink);border-radius:999px;font:600 12.5px/1 var(--mono);background:var(--sky-tint)}
+.xc .meta{margin:3px 0 0;font:400 12px/1.3 var(--mono);color:var(--gray);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank{align-self:start;min-width:34px;height:26px;display:grid;place-items:center;padding:0 8px;border:2px solid var(--ink);border-radius:999px;font:600 12px/1 var(--mono);background:var(--sky-tint)}
 .rank.r1{background:var(--cheek);color:#17161D}
 .rank.r2{background:var(--amber);color:#17161D}
 .rank.r3{background:var(--go);color:#FFFFFF}
@@ -266,10 +267,10 @@ dialog[open]::backdrop{animation:fade .28s ease both}
 .facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:22px 0 0;padding:0;list-style:none}
 .facts li{padding:10px 14px;background:var(--sky-tint);border-radius:14px}
 .facts b{display:block;font:600 17px/1.3 var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.facts span{font-size:12.5px;color:var(--gray)}
+.facts span{font-size:12px;color:var(--gray)}
 .d-desc{margin:20px 0 0;font-size:16px;line-height:1.8;color:var(--body);white-space:pre-line}
 .d-tags{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0 0}
-.d-how{margin:22px 0 0;padding:14px 16px;border:2px dashed var(--sky-line);border-radius:16px;font-size:14.5px;line-height:1.65;color:var(--body)}
+.d-how{margin:22px 0 0;padding:14px 16px;border:2px dashed var(--sky-line);border-radius:16px;font-size:14px;line-height:1.65;color:var(--body)}
 .d-how b{color:var(--ink)}
 .d-act{display:flex;flex-wrap:wrap;gap:12px;margin:22px 0 0}
 .d-act .btn{padding:13px 18px;font-size:15px}
@@ -285,7 +286,7 @@ dialog[open]::backdrop{animation:fade .28s ease both}
 .sign .hello{margin:0;font:700 clamp(30px,3.4vw,44px)/1.3 var(--serif);font-feature-settings:"palt"}
 .sign .hello-sub{margin:12px 0 0;max-width:32em;font-size:18px;color:var(--body)}
 .sign .issue{margin-top:20px;padding:13px 18px;font-size:15px}
-.foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 24px;padding:22px 0 40px;border-top:2px solid var(--sky-line);font-size:13.5px;color:var(--mist)}
+.foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 24px;padding:22px 0 40px;border-top:2px solid var(--sky-line);font-size:13px;color:var(--mist)}
 .foot nav{display:flex;flex-wrap:wrap;gap:6px 20px}
 .foot a{text-decoration:none}
 .foot a:hover{text-decoration:underline;text-underline-offset:3px}
@@ -341,6 +342,7 @@ dialog[open]::backdrop{animation:fade .28s ease both}
 }
 
 .stats b,.how li::before,.chip small,.result,.xc .meta,.rank,.dl,.facts b{font-variant-numeric:tabular-nums}
+code,pre,.cmd{text-autospace:no-autospace;font-feature-settings:"liga" 0, "calt" 0}
 </style>
 </head>
 <body>

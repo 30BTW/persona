@@ -22,6 +22,22 @@ function atRule(css, prelude) {
   return "";
 }
 
+function atRules(css, pattern) {
+  const blocks = [];
+  for (const match of css.matchAll(pattern)) {
+    const start = match.index;
+    let depth = 0;
+    for (let i = css.indexOf("{", start); i >= 0 && i < css.length; i++) {
+      if (css[i] === "{") depth++;
+      else if (css[i] === "}" && --depth === 0) {
+        blocks.push({ text: css.slice(start, i + 1), start });
+        break;
+      }
+    }
+  }
+  return blocks;
+}
+
 function declarations(css, selector) {
   return css.split("}").map((rule) => rule.split("{")).filter((parts) => parts.length > 1 && (
     parts.at(-2).trim() === selector || parts.at(-2).split(",").some((s) => s.trim() === selector)))
@@ -43,36 +59,131 @@ test("the site ships only the smaller WOFF2 version of Persona Serif", async () 
   }
 });
 
-function checkTypography(css, counters = []) {
-  function check(selectors, property, value) {
+function checkTypography(css, { counters = [], mono = ["code", "pre", ".cmd"], darkBody = false, darkSurfaces = [] } = {}) {
+  const darkBlocks = atRules(css, /@media\s*\(\s*prefers-color-scheme\s*:\s*dark\s*\)/g);
+  const baseCss = darkBlocks.reduce((acc, block) => acc.replace(block.text, ""), css);
+  const darkCss = darkBlocks.map((block) => block.text).join("\n");
+
+  function entries(source, selector) {
+    return declarations(source, selector)
+      .split(";")
+      .map((d) => {
+        const i = d.indexOf(":");
+        return i < 0 ? [] : [d.slice(0, i).trim(), d.slice(i + 1).trim()];
+      })
+      .filter((pair) => pair.length === 2);
+  }
+
+  function check(selectors, property, value, source = baseCss) {
     for (const selector of selectors) {
-      const values = declarations(css, selector).split(";").map((d) => d.split(":").map((part) => part.trim()));
-      assert.equal(values.findLast(([key]) => key === property)?.[1], value, selector + " " + property);
+      assert.equal(entries(source, selector).findLast(([key]) => key === property)?.[1], value, selector + " " + property);
     }
   }
+
+  check(["body"], "font-synthesis", "style");
+  check(["body"], "line-break", "strict");
+  check(["body"], "text-autospace", "normal");
+  check(["body"], "font-optical-sizing", "auto");
+  check(["body"], "font-kerning", "normal");
+  check(["body"], "-webkit-font-smoothing", "auto");
+
+  const bodyEntries = entries(baseCss, "body");
+  const bodyFontIdx = bodyEntries.findLastIndex(([key]) => key === "font");
+  if (bodyFontIdx >= 0) {
+    assert.ok(bodyEntries.findLastIndex(([key]) => key === "font-optical-sizing") > bodyFontIdx,
+      "body font-optical-sizing must follow font shorthand");
+    assert.ok(bodyEntries.findLastIndex(([key]) => key === "font-kerning") > bodyFontIdx,
+      "body font-kerning must follow font shorthand");
+  }
+
+  if (darkBody) {
+    check(["body"], "-webkit-font-smoothing", "antialiased", darkCss);
+    const maskedCss = darkBlocks.reduce(
+      (acc, block) => acc.slice(0, block.start) + " ".repeat(block.text.length) + acc.slice(block.start + block.text.length),
+      css,
+    );
+    const baseBodyPos = maskedCss.search(/(?:^|[\n}])\s*body\s*\{/);
+    const darkBodyBlock = darkBlocks.find((block) =>
+      entries(block.text, "body").some(([key, val]) => key === "-webkit-font-smoothing" && val === "antialiased"));
+    assert.ok(baseBodyPos >= 0 && darkBodyBlock && darkBodyBlock.start > baseBodyPos,
+      "dark-mode body -webkit-font-smoothing must follow base body rule");
+  } else {
+    assert.equal(darkBlocks.length, 0, "light-only page should not declare dark media blocks");
+  }
+  check(darkSurfaces, "-webkit-font-smoothing", "antialiased");
+
   check(["h1", "h2", "h3"], "text-wrap", "balance");
   check(["p", ".lede", ".sec-lede", ".cta-note"], "text-wrap", "pretty");
   check(["code"], "font-size", "0.875em");
   check(["pre code"], "font-size", "inherit");
+  check(mono, "text-autospace", "no-autospace");
+  check(mono, "font-feature-settings", '"liga" 0, "calt" 0');
+  for (const selector of mono) {
+    const monoEntries = entries(baseCss, selector);
+    const fontIdx = monoEntries.findLastIndex(([key]) => key === "font");
+    if (fontIdx >= 0) {
+      assert.ok(monoEntries.findLastIndex(([key]) => key === "font-feature-settings") > fontIdx,
+        selector + " font-feature-settings must follow font shorthand");
+    }
+  }
   for (const [, list, body] of css.matchAll(/([^{}]+)\{([^{}]+)\}/g)) {
     if (list.trim() !== "pre code" && /\bcode\b/.test(list) && body.includes("font-size")) {
       assert.match(body, /font-size:\s*0\.875em\b/, list.trim());
+    }
+    for (const decl of body.split(";")) {
+      const i = decl.indexOf(":");
+      if (i < 0) continue;
+      const prop = decl.slice(0, i).trim();
+      const val = decl.slice(i + 1).trim();
+      if (prop === "font-size" || prop === "font") {
+        assert.doesNotMatch(val, /\d+\.\d+px\b/, `${list.trim()} ${prop}: ${val}`);
+      }
     }
   }
   check(counters, "font-variant-numeric", "tabular-nums");
 }
 
 test("legal and error pages share heading, prose and code styles", async () => {
-  checkTypography(await readFile(new URL("./public/style.css", import.meta.url), "utf8"));
+  checkTypography(await readFile(new URL("./public/style.css", import.meta.url), "utf8"), {
+    mono: ["code", "pre"],
+    darkBody: true,
+  });
 });
 
-const counters = {
-  "index.html": [".top nav a.ver", ".status", "#badge", ".timeline time", ".steps li::before", ".dl-btn small"],
-  "releases/index.html": [".tk-ver", ".tk-stats dd", ".rel-ver", ".rel-meta", ".dl .r", ".file small"],
-  "extensions/index.html": [".stats b", ".chip small", ".result", ".rank", ".dl", ".facts b"],
+test("no site/public page or stylesheet uses fractional pixel font sizes", async () => {
+  const pub = new URL("./public/", import.meta.url);
+  for (const path of await readdir(pub, { recursive: true })) {
+    if (!/\.(?:html|css)$/.test(path)) continue;
+    const source = await readFile(new URL(path, pub), "utf8");
+    const css = path.endsWith(".css") ? source : stylesheet(source);
+    assert.doesNotMatch(css, /(?:font-size|\bfont)\s*:[^;{}]*\d+\.\d+px\b/, path);
+    if (path.endsWith(".html")) {
+      for (const [, inlineStyle] of source.matchAll(/\bstyle="([^"]*)"/g)) {
+        assert.doesNotMatch(inlineStyle, /(?:font-size|\bfont)\s*:[^;]*\d+\.\d+px\b/, path);
+      }
+    }
+  }
+});
+
+const pages = {
+  "index.html": {
+    counters: [".top nav a.ver", ".status", "#badge", ".timeline time", ".steps li::before", ".dl-btn small"],
+    darkBody: false,
+    darkSurfaces: [".mc", ".node.hubnode", ".cmd", ".market code"],
+  },
+  "releases/index.html": {
+    counters: [".tk-ver", ".tk-stats dd", ".rel-ver", ".rel-meta", ".dl .r", ".file small"],
+    darkBody: true,
+    darkSurfaces: [],
+  },
+  "extensions/index.html": {
+    counters: [".stats b", ".chip small", ".result", ".rank", ".dl", ".facts b"],
+    darkBody: true,
+    darkSurfaces: [".how"],
+  },
 };
 
-for (const [path, readouts] of Object.entries(counters)) {
+for (const [path, config] of Object.entries(pages)) {
   for (const page of [path, "en/" + path]) {
     test(`${page}: font preload, fallback metrics and typography`, async () => {
       const html = await readFile(new URL(`./public/${page}`, import.meta.url), "utf8");
@@ -101,7 +212,7 @@ for (const [path, readouts] of Object.entries(counters)) {
         assert.equal(percent("line-gap-override"), 0);
       }
       if (path === "index.html") assert.match(html, /<h1><span class="clause">.*<br><span class="clause">/);
-      checkTypography(css, readouts);
+      checkTypography(css, config);
     });
   }
 }

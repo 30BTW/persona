@@ -1,7 +1,8 @@
 :root { color-scheme: light dark; --fg: #1d1d1f; --muted: #6e6e73; --bg: #fbfbfd; --accent: #d9734e; }
 @media (prefers-color-scheme: dark) { :root { --fg: #f5f5f7; --muted: #a1a1a6; --bg: #111113; } }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.7 -apple-system, BlinkMacSystemFont, "PingFang SC", "Helvetica Neue", sans-serif; font-synthesis: style; line-break: strict; text-autospace: normal; font-optical-sizing: auto; font-kerning: normal; -webkit-font-smoothing: auto; }
+@media (prefers-color-scheme: dark) { body { -webkit-font-smoothing: antialiased; } }
 main { max-width: 680px; margin: 0 auto; padding: 56px 24px 72px; }
 h1 { font-size: 32px; line-height: 1.2; margin: 0 0 8px; }
 h2 { font-size: 19px; margin: 32px 0 8px; }
@@ -9,6 +10,7 @@ h1, h2, h3 { text-wrap: balance; }
 p, li, .lede, .sec-lede, .cta-note { text-wrap: pretty; }
 code { font-size: 0.875em; }
 pre code { font-size: inherit; }
+code, pre { text-autospace: no-autospace; font-feature-settings: "liga" 0, "calt" 0; }
 p, li { color: var(--fg); }
 .muted { color: var(--muted); }
 a { color: var(--accent); }
