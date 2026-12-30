@@ -1336,7 +1336,7 @@ func TestMessageSendAndInboxSendersRealLarkCLIConnectorHintParity(t *testing.T) 
 set -eu
 [ "${1:-}" = "--profile" ] && shift 2
 case "${1:-}:${2:-}:${3:-}" in
-  auth:status:*) printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_synthetic_owner","userName":"Synthetic Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user","im:chat.members:read"]}}}' ;;
+  auth:status:*) printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_synthetic_owner","userName":"Synthetic Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message","im:message.send_as_user","im:chat.members:read"]}}}' ;;
   im:chats:get) printf '%s\n' '{"ok":true,"data":{"chat_id":"oc_synthetic_group","name":"Synthetic Team","chat_mode":"group","chat_type":"group"}}' ;;
   im:+chat-members-list:*) printf '%s\n' '{"ok":true,"data":{"chat_id":"oc_synthetic_group","users":[{"member_id":"ou_synthetic_alice","name":"Alice Chen"},{"member_id":"ou_synthetic_carol1","name":"Carol"},{"member_id":"ou_synthetic_carol2","name":"Carol"}],"bots":[{"member_id":"ou_synthetic_helper_bot","app_id":"cli_syn_helper","name":"Helper Bot"}],"user_total":3,"bot_total":1,"has_more":false}}' ;;
   im:+messages-send:*|im:+messages-reply:*)

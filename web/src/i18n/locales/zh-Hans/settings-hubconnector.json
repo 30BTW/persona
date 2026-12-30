@@ -71,5 +71,5 @@
   "open_platform_permissions": "前往开放平台开通",
   "larkcli_send_as_user_toggle": "同时授权以本人身份发消息",
   "larkcli_send_as_user_button": "授权以本人身份发消息",
-  "larkcli_send_as_user_hint": "补充授权 im:message:send_as_user，启用后可在飞书中以本人身份发送或回复消息；默认登录仍仅申请只读权限。"
+  "larkcli_send_as_user_hint": "补充授权 im:message.send_as_user 和 im:message，启用后可在飞书中以本人身份发送或回复消息；默认登录仍仅申请只读权限。"
 }

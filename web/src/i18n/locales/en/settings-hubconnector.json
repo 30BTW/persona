@@ -71,5 +71,5 @@
   "open_platform_permissions": "Open platform permissions",
   "larkcli_send_as_user_toggle": "Also authorize sending messages as me",
   "larkcli_send_as_user_button": "Authorize sending as me",
-  "larkcli_send_as_user_hint": "Adds im:message:send_as_user so you can send or reply in Lark as yourself. Default sign-in stays read-only."
+  "larkcli_send_as_user_hint": "Adds im:message.send_as_user and im:message so you can send or reply in Lark as yourself. Default sign-in stays read-only."
 }

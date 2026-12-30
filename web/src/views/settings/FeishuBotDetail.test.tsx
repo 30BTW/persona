@@ -183,7 +183,7 @@ describe("Feishu Bot integration", () => {
     expect(document.body.textContent).toContain("ABC123");
   });
 
-  it("lets users opt into im:message:send_as_user before first lark-cli sign-in and directly once signed in", async () => {
+  it("lets users opt into im:message.send_as_user before first lark-cli sign-in and directly once signed in", async () => {
     const larkcliOff: HubConnector = { id: "larkcli", name: "Lark via lark-cli", status: "not_signed_in", capabilities: ["login"] };
     connectorLogin.mockResolvedValue({ step: "device", kind: "device_code", user_code: "SEND-1", url: "https://example.test/authorize" });
     await open(saved({ owner: { name: "owner", paired_at: 1 } }), larkcliOff);
@@ -197,7 +197,7 @@ describe("Feishu Bot integration", () => {
     expect(connectorLogin).toHaveBeenLastCalledWith(
       "larkcli",
       "",
-      { extra_scopes: "im:message:send_as_user" },
+      { extra_scopes: "im:message.send_as_user" },
       expect.objectContaining({ managerId: "assistant" }),
     );
 
@@ -214,7 +214,7 @@ describe("Feishu Bot integration", () => {
     expect(connectorLogin).toHaveBeenLastCalledWith(
       "larkcli",
       "",
-      { extra_scopes: "im:message:send_as_user" },
+      { extra_scopes: "im:message.send_as_user" },
       expect.objectContaining({ managerId: "assistant" }),
     );
     expect(signedInCard.textContent).toContain("SEND-2");

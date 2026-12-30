@@ -494,7 +494,7 @@ export function connectorLogin(id: string, step: string, values: Record<string, 
 }
 
 /** Allowlisted incremental scope for sending or replying in Lark as the signed-in user. */
-export const LARKCLI_SEND_AS_USER_SCOPE = "im:message:send_as_user";
+export const LARKCLI_SEND_AS_USER_SCOPE = "im:message.send_as_user";
 
 /** Initial login values for a connector start step; default stays empty (least privilege). */
 export function connectorLoginStartValues(id: string, includeSendAsUser = false): Record<string, string> {

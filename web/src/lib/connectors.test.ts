@@ -256,10 +256,10 @@ describe("分步登录", () => {
   });
 
   it("builds larkcli incremental send-as-user start values only when explicitly opted in", () => {
-    expect(LARKCLI_SEND_AS_USER_SCOPE).toBe("im:message:send_as_user");
+    expect(LARKCLI_SEND_AS_USER_SCOPE).toBe("im:message.send_as_user");
     expect(connectorLoginStartValues("larkcli")).toEqual({});
     expect(connectorLoginStartValues("larkcli", false)).toEqual({});
-    expect(connectorLoginStartValues("larkcli", true)).toEqual({ extra_scopes: "im:message:send_as_user" });
+    expect(connectorLoginStartValues("larkcli", true)).toEqual({ extra_scopes: "im:message.send_as_user" });
     expect(connectorLoginStartValues("github", true)).toEqual({});
   });
 });

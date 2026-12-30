@@ -47,7 +47,7 @@
   "larkcli_not_installed": "lark-cli 未安装或版本过低。",
   "larkcli_missing_permission": "lark-cli 缺少发送到该会话的权限。",
   "larkcli_not_signed_in": "lark-cli 未登录或登录已过期。",
-  "larkcli_missing_send_as_user": "lark-cli 未授权 im:message:send_as_user 权限。",
+  "larkcli_missing_send_as_user": "lark-cli 未授权 im:message.send_as_user 和 im:message 权限。",
   "larkcli_unsupported_target": "lark-cli 需要 oc_ 开头的会话 ID。",
   "larkcli_cross_channel_thread_unsupported": "lark-cli 无法跨渠道回复到该消息所在的原话题。",
   "larkcli_cross_channel_reply_as_new": "将作为会话内的新消息发送，不会引用原消息。",

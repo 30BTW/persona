@@ -9,7 +9,11 @@ import (
 
 // SendAsUserScope is the Feishu/Lark user OAuth scope required to send or reply
 // to messages as the signed-in user (`--as user`).
-const SendAsUserScope = "im:message:send_as_user"
+const SendAsUserScope = "im:message.send_as_user"
+
+// SendAsUserCompanionScope is the Feishu/Lark message scope required alongside
+// SendAsUserScope when calling `im +messages-send --as user` or `im +messages-reply --as user`.
+const SendAsUserCompanionScope = "im:message"
 
 // ErrDisallowedLoginScope is returned when a caller asks for an incremental
 // lark-cli login scope outside the closed allowlist.
@@ -31,6 +35,39 @@ func AllowedIncrementalScopes() []string {
 // closed incremental-scope allowlist.
 func IsAllowedIncrementalScope(scope string) bool {
 	return slices.Contains(allowedIncrementalScopes, scope)
+}
+
+// HasSendAsUserScopes reports whether granted includes every Feishu/Lark user
+// OAuth scope required to send or reply to messages as the signed-in user.
+func HasSendAsUserScopes(granted []string) bool {
+	return slices.Contains(granted, SendAsUserScope) &&
+		slices.Contains(granted, SendAsUserCompanionScope)
+}
+
+// RequiredScopesForIncremental expands validated incremental opt-in scopes to
+// the full ordered, deduplicated set of OAuth scopes that must be requested and
+// verified on login completion (for example, bundling im:message whenever
+// im:message.send_as_user is requested).
+func RequiredScopesForIncremental(extra []string) []string {
+	if len(extra) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(extra)+1)
+	out := make([]string, 0, len(extra)+1)
+	add := func(scope string) {
+		if _, dup := seen[scope]; dup {
+			return
+		}
+		seen[scope] = struct{}{}
+		out = append(out, scope)
+	}
+	for _, scope := range extra {
+		if scope == SendAsUserScope {
+			add(SendAsUserCompanionScope)
+		}
+		add(scope)
+	}
+	return out
 }
 
 // NormalizeIncrementalScopes validates every entry against the closed
@@ -57,16 +94,18 @@ func NormalizeIncrementalScopes(extra []string) ([]string, error) {
 }
 
 // ResolveLoginScopes merges ReadAsMeScopes with any validated incremental
-// scopes in deterministic, deduplicated order. Passing no extra scopes returns
-// a fresh copy of ReadAsMeScopes (default least privilege). Any disallowed
-// scope fails closed with ErrDisallowedLoginScope.
+// scopes (and their required companion scopes, such as im:message alongside
+// im:message.send_as_user) in deterministic, deduplicated order. Passing no
+// extra scopes returns a fresh copy of ReadAsMeScopes (default least
+// privilege). Any disallowed scope fails closed with ErrDisallowedLoginScope.
 func ResolveLoginScopes(extra []string) ([]string, error) {
 	validated, err := NormalizeIncrementalScopes(extra)
 	if err != nil {
 		return nil, err
 	}
-	seen := make(map[string]struct{}, len(ReadAsMeScopes)+len(validated))
-	out := make([]string, 0, len(ReadAsMeScopes)+len(validated))
+	expanded := RequiredScopesForIncremental(validated)
+	seen := make(map[string]struct{}, len(ReadAsMeScopes)+len(expanded))
+	out := make([]string, 0, len(ReadAsMeScopes)+len(expanded))
 	for _, scope := range ReadAsMeScopes {
 		if _, dup := seen[scope]; dup {
 			continue
@@ -74,7 +113,7 @@ func ResolveLoginScopes(extra []string) ([]string, error) {
 		seen[scope] = struct{}{}
 		out = append(out, scope)
 	}
-	for _, scope := range validated {
+	for _, scope := range expanded {
 		if _, dup := seen[scope]; dup {
 			continue
 		}

@@ -116,7 +116,7 @@ func TestLoginStepIncrementalSendAsUserRefreshesStatusAndUnlocksOutbound(t *test
 	afterPath := filepath.Join(dir, "after.json")
 	argsLog := filepath.Join(dir, "args.log")
 	readOnlyJSON := authJSONWithScopes("feishu", adapter.ReadAsMeScopes)
-	withSendJSON := authJSONWithScopes("feishu", append(slices.Clone(adapter.ReadAsMeScopes), adapter.SendAsUserScope))
+	withSendJSON := authJSONWithScopes("feishu", append(slices.Clone(adapter.ReadAsMeScopes), adapter.SendAsUserCompanionScope, adapter.SendAsUserScope))
 	if err := os.WriteFile(statusPath, []byte(readOnlyJSON), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestLoginStepIncrementalSendAsUserRefreshesStatusAndUnlocksOutbound(t *test
 		t.Fatalf("expected user outbound option disabled before incremental auth: %+v", beforePrep.Options)
 	}
 
-	// Start incremental device-code login for im:message:send_as_user.
+	// Start incremental device-code login for im:message.send_as_user.
 	p, err := c.LoginStep(ctx, "", map[string]string{LoginValueExtraScopes: adapter.SendAsUserScope})
 	if err != nil || p.Kind != connectorwire.PromptDeviceCode || p.Step != "device" || p.UserCode != "INC-5678" {
 		t.Fatalf("incremental start = (%+v, %v)", p, err)
@@ -155,12 +155,12 @@ func TestLoginStepIncrementalSendAsUserRefreshesStatusAndUnlocksOutbound(t *test
 		t.Fatalf("incremental done = %+v", done)
 	}
 
-	// Verify argv requested ReadAsMeScopes + im:message:send_as_user.
+	// Verify argv requested ReadAsMeScopes + im:message + im:message.send_as_user.
 	rawArgs, err := os.ReadFile(argsLog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantScopes := strings.Join(append(slices.Clone(adapter.ReadAsMeScopes), adapter.SendAsUserScope), " ")
+	wantScopes := strings.Join(append(slices.Clone(adapter.ReadAsMeScopes), adapter.SendAsUserCompanionScope, adapter.SendAsUserScope), " ")
 	if !strings.Contains(string(rawArgs), "auth login --scope "+wantScopes) {
 		t.Fatalf("login args did not contain expected incremental scopes:\n%s", string(rawArgs))
 	}
@@ -182,7 +182,7 @@ func TestLoginStepIncrementalReportsMissingPermissionWhenNotGranted(t *testing.T
 	dir := t.TempDir()
 	statusPath := filepath.Join(dir, "status.json")
 	argsLog := filepath.Join(dir, "args.log")
-	// Even after login completes, granted scopes still omit im:message:send_as_user.
+	// Even after login completes, granted scopes still omit im:message and im:message.send_as_user.
 	if err := os.WriteFile(statusPath, []byte(authJSONWithScopes("feishu", adapter.ReadAsMeScopes)), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -266,11 +266,11 @@ func TestLoginStepRejectsDisallowedExtraScopesWithoutCancelingPendingLogin(t *te
 
 	// Disallowed requests must fail closed and must not spawn CLI or cancel the active login.
 	for _, bad := range []string{
-		"im:message.send_as_user",
+		"im:message:send_as_user",
 		"--domain all",
-		"im:message:send_as_user,evil:scope",
-		" im:message:send_as_user ",
-		"im:message:send_as_user\n--no-wait",
+		"im:message.send_as_user,evil:scope",
+		" im:message.send_as_user ",
+		"im:message.send_as_user\n--no-wait",
 	} {
 		p, err := c.LoginStep(context.Background(), "", map[string]string{LoginValueExtraScopes: bad})
 		if !errors.Is(err, adapter.ErrDisallowedLoginScope) || p.Step != "" {
@@ -293,5 +293,62 @@ func TestLoginStepRejectsDisallowedExtraScopesWithoutCancelingPendingLogin(t *te
 	done := waitForLogin(t, c)
 	if !done.Done || done.Account != "Example User" {
 		t.Fatalf("pending login should still complete after rejected attempt: %+v", done)
+	}
+}
+
+func TestLoginStepIncrementalReportsMissingCompanionImMessageScope(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake lark-cli script requires /bin/sh")
+	}
+	dir := t.TempDir()
+	statusPath := filepath.Join(dir, "status.json")
+	argsLog := filepath.Join(dir, "args.log")
+	// Granted im:message.send_as_user without the companion im:message scope.
+	partial := append(slices.Clone(adapter.ReadAsMeScopes), adapter.SendAsUserScope)
+	if err := os.WriteFile(statusPath, []byte(authJSONWithScopes("feishu", partial)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bin := writeIncrementalLoginFakeCLI(t, statusPath, "", argsLog, "")
+	now := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	c := &Connector{
+		runner:  adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second, Now: func() time.Time { return now }}),
+		now:     func() time.Time { return now },
+		profile: "example",
+	}
+
+	ctx := i18n.With(context.Background(), "en")
+	if _, err := c.LoginStep(ctx, "", map[string]string{LoginValueExtraScopes: adapter.SendAsUserScope}); err != nil {
+		t.Fatalf("start err: %v", err)
+	}
+	var prompt connectorwire.Prompt
+	timer := time.NewTimer(2 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	for {
+		var err error
+		prompt, err = c.LoginStep(ctx, "device", nil)
+		if err != nil {
+			timer.Stop()
+			ticker.Stop()
+			t.Fatalf("poll err: %v", err)
+		}
+		if prompt.Done || prompt.Error != "" {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-timer.C:
+			timer.Stop()
+			ticker.Stop()
+			t.Fatalf("login did not settle: %+v", prompt)
+		}
+	}
+	timer.Stop()
+	ticker.Stop()
+
+	if prompt.Done {
+		t.Fatalf("expected Done=false when companion im:message scope was not granted: %+v", prompt)
+	}
+	if !strings.Contains(prompt.Error, adapter.SendAsUserCompanionScope) {
+		t.Fatalf("error = %q, want mention of %q", prompt.Error, adapter.SendAsUserCompanionScope)
 	}
 }

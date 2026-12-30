@@ -26,7 +26,7 @@ if [ "${1:-}" = "--profile" ]; then
   shift 2
 fi
 if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
-  printf '%s\n' '{"appId":"cli_syn","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_synthetic_owner","userName":"Synthetic Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user","im:chat.members:read"]}}}'
+  printf '%s\n' '{"appId":"cli_syn","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_synthetic_owner","userName":"Synthetic Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message","im:message.send_as_user","im:chat.members:read"]}}}'
   exit 0
 fi
 if [ "${1:-}" = "im" ] && [ "${2:-}" = "chats" ] && [ "${3:-}" = "get" ]; then
@@ -696,7 +696,7 @@ if [ "${1:-}" = "--profile" ]; then
   shift 2
 fi
 if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
-  printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_synthetic_owner","userName":"Owner","tokenStatus":"valid","scopes":["im:chat:read","im:chat.members:write_only","im:message:send_as_user"]}}}'
+  printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_synthetic_owner","userName":"Owner","tokenStatus":"valid","scopes":["im:chat:read","im:chat.members:write_only","im:message","im:message.send_as_user"]}}}'
   exit 0
 fi
 if [ "${1:-}" = "im" ] && [ "${2:-}" = "chats" ] && [ "${3:-}" = "get" ]; then

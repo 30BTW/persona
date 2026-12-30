@@ -71,5 +71,5 @@
   "open_platform_permissions": "オープンプラットフォームで権限を開く",
   "larkcli_send_as_user_toggle": "本人としてメッセージを送信する権限も含める",
   "larkcli_send_as_user_button": "本人として送信する権限を追加",
-  "larkcli_send_as_user_hint": "im:message:send_as_user を追加し、Lark で本人として送信・返信できるようにします。通常のサインインは読み取り専用です。"
+  "larkcli_send_as_user_hint": "im:message.send_as_user と im:message を追加し、Lark で本人として送信・返信できるようにします。通常のサインインは読み取り専用です。"
 }

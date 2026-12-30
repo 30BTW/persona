@@ -100,7 +100,7 @@ func TestScopeHelpers(t *testing.T) {
 			t.Fatalf("HasChatMembersWriteScope(%q) = false, want true", scope)
 		}
 	}
-	for _, bad := range []string{"im:chat:read", "im:chat:readonly", "im:chat.members:read", "im:message:send_as_user", ""} {
+	for _, bad := range []string{"im:chat:read", "im:chat:readonly", "im:chat.members:read", "im:message.send_as_user", ""} {
 		if HasChatMembersWriteScope([]string{bad}) {
 			t.Fatalf("HasChatMembersWriteScope(%q) = true, want false", bad)
 		}

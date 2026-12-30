@@ -47,7 +47,7 @@
   "larkcli_not_installed": "lark-cli is not installed or needs an update.",
   "larkcli_missing_permission": "lark-cli lacks permission to send to this chat.",
   "larkcli_not_signed_in": "lark-cli is not signed in or its login expired.",
-  "larkcli_missing_send_as_user": "lark-cli does not have the im:message:send_as_user permission.",
+  "larkcli_missing_send_as_user": "lark-cli does not have the im:message.send_as_user and im:message permissions.",
   "larkcli_unsupported_target": "lark-cli requires an oc_ chat ID.",
   "larkcli_cross_channel_thread_unsupported": "lark-cli cannot reply inside the original thread for this message.",
   "larkcli_cross_channel_reply_as_new": "Will post as a new message in this chat without quoting the original message.",

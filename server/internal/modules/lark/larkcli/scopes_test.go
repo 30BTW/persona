@@ -15,12 +15,29 @@ import (
 	"pgregory.net/rapid"
 )
 
-func TestSendAsUserScopeUsesColonNotation(t *testing.T) {
-	if SendAsUserScope != "im:message:send_as_user" {
-		t.Fatalf("SendAsUserScope = %q, want %q", SendAsUserScope, "im:message:send_as_user")
+func TestSendAsUserScopeUsesDotNotationAndCompanionScope(t *testing.T) {
+	if SendAsUserScope != "im:message.send_as_user" {
+		t.Fatalf("SendAsUserScope = %q, want %q", SendAsUserScope, "im:message.send_as_user")
 	}
-	if IsAllowedIncrementalScope("im:message.send_as_user") {
-		t.Fatal("dot-separated typo im:message.send_as_user must not be allowlisted")
+	if SendAsUserCompanionScope != "im:message" {
+		t.Fatalf("SendAsUserCompanionScope = %q, want %q", SendAsUserCompanionScope, "im:message")
+	}
+	if IsAllowedIncrementalScope("im:message:send_as_user") {
+		t.Fatal("colon-separated typo im:message:send_as_user must not be allowlisted")
+	}
+	if !HasSendAsUserScopes([]string{"im:message", "im:message.send_as_user"}) {
+		t.Fatal("HasSendAsUserScopes must return true when both im:message and im:message.send_as_user are granted")
+	}
+	for _, incomplete := range [][]string{
+		nil,
+		{"im:message.send_as_user"},
+		{"im:message"},
+		{"im:message", "im:message:send_as_user"},
+		{"im:message:readonly", "im:message.send_as_user"},
+	} {
+		if HasSendAsUserScopes(incomplete) {
+			t.Fatalf("HasSendAsUserScopes(%v) = true, want false", incomplete)
+		}
 	}
 }
 
@@ -61,7 +78,7 @@ func TestResolveLoginScopesDefaultAndAllowlisted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ResolveLoginScopes([SendAsUserScope]): %v", err)
 	}
-	wantWithSend := append(slices.Clone(ReadAsMeScopes), SendAsUserScope)
+	wantWithSend := append(slices.Clone(ReadAsMeScopes), SendAsUserCompanionScope, SendAsUserScope)
 	if !slices.Equal(withSend, wantWithSend) {
 		t.Fatalf("withSend = %v, want %v", withSend, wantWithSend)
 	}
@@ -81,14 +98,14 @@ func TestResolveAndParseLoginScopesRejectDisallowedInputs(t *testing.T) {
 		" ",
 		"\t",
 		"\n",
-		"im:message.send_as_user",
-		" im:message:send_as_user",
-		"im:message:send_as_user ",
-		"im:message:send_as_user\n",
-		"im:message:send_as_user\x00",
-		"im:message:send_as_user --domain all",
-		"im:message:send_as_user\t--no-wait",
-		"im:message:send_as_user;id",
+		"im:message:send_as_user",
+		" im:message.send_as_user",
+		"im:message.send_as_user ",
+		"im:message.send_as_user\n",
+		"im:message.send_as_user\x00",
+		"im:message.send_as_user --domain all",
+		"im:message.send_as_user\t--no-wait",
+		"im:message.send_as_user;id",
 		"$(id)",
 		"`id`",
 		"--domain",
@@ -154,11 +171,12 @@ func TestLoginScopeGateRapidInvariants(t *testing.T) {
 	for _, s := range allowedIncrementalScopes {
 		allowedSet[s] = struct{}{}
 	}
-	permittedResultSet := make(map[string]struct{}, len(ReadAsMeScopes)+len(allowedIncrementalScopes))
+	expandedAllowed := RequiredScopesForIncremental(allowedIncrementalScopes)
+	permittedResultSet := make(map[string]struct{}, len(ReadAsMeScopes)+len(expandedAllowed))
 	for _, s := range ReadAsMeScopes {
 		permittedResultSet[s] = struct{}{}
 	}
-	for _, s := range allowedIncrementalScopes {
+	for _, s := range expandedAllowed {
 		permittedResultSet[s] = struct{}{}
 	}
 
@@ -278,7 +296,7 @@ func TestStartLoginWithScopesAllowsSendAsUserAndRejectsDisallowed(t *testing.T) 
 
 	// Disallowed scopes must fail closed before spawning any subprocess.
 	for _, bad := range [][]string{
-		{"im:message.send_as_user"},
+		{"im:message:send_as_user"},
 		{"--domain", "all"},
 		{SendAsUserScope + " --no-wait"},
 		{SendAsUserScope, "unknown:scope"},
@@ -313,7 +331,7 @@ func TestStartLoginWithScopesAllowsSendAsUserAndRejectsDisallowed(t *testing.T) 
 		t.Fatalf("default StartLogin unexpectedly requested %q: %q", SendAsUserScope, string(defaultArgs))
 	}
 
-	// Incremental StartLoginWithScopes must include ReadAsMeScopes + im:message:send_as_user once.
+	// Incremental StartLoginWithScopes must include ReadAsMeScopes + im:message + im:message.send_as_user once.
 	pInc, err := r.StartLoginWithScopes(context.Background(), []string{SendAsUserScope, SendAsUserScope})
 	if err != nil {
 		t.Fatalf("StartLoginWithScopes(SendAsUserScope): %v", err)
@@ -341,7 +359,7 @@ func TestStartLoginWithScopesAllowsSendAsUserAndRejectsDisallowed(t *testing.T) 
 		t.Fatal(err)
 	}
 	incLine := strings.TrimSpace(strings.TrimPrefix(string(allArgs), string(defaultArgs)))
-	wantScopeArg := strings.Join(append(slices.Clone(ReadAsMeScopes), SendAsUserScope), " ")
+	wantScopeArg := strings.Join(append(slices.Clone(ReadAsMeScopes), SendAsUserCompanionScope, SendAsUserScope), " ")
 	if !strings.Contains(incLine, "auth login --scope "+wantScopeArg) ||
 		strings.Contains(incLine, "--domain all") ||
 		strings.Contains(incLine, "--no-wait") {

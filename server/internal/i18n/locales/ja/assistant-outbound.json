@@ -47,7 +47,7 @@
   "larkcli_not_installed": "lark-cli がインストールされていないか、更新が必要です。",
   "larkcli_missing_permission": "lark-cli にこのチャットへ送信する権限がありません。",
   "larkcli_not_signed_in": "lark-cli にサインインしていないか、ログインの有効期限が切れています。",
-  "larkcli_missing_send_as_user": "lark-cli に im:message:send_as_user 権限がありません。",
+  "larkcli_missing_send_as_user": "lark-cli に im:message.send_as_user および im:message 権限がありません。",
   "larkcli_unsupported_target": "lark-cli には oc_ 形式のチャットIDが必要です。",
   "larkcli_cross_channel_thread_unsupported": "lark-cli ではこのメッセージの元のスレッドにチャネルをまたいで返信できません。",
   "larkcli_cross_channel_reply_as_new": "元のメッセージを引用せず、このチャットに新しいメッセージとして送信します。",

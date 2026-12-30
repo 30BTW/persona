@@ -402,7 +402,7 @@ func permissionURL(appID, brand string) string {
 }
 
 // LoginValueExtraScopes is the optional LoginStep start value carrying
-// comma-separated allowlisted incremental scopes (such as im:message:send_as_user).
+// comma-separated allowlisted incremental scopes (such as im:message.send_as_user).
 const LoginValueExtraScopes = "extra_scopes"
 
 // LoginStep starts and polls lark-cli's blocking device login. The process is
@@ -467,7 +467,7 @@ func (c *Connector) pollLogin(ctx context.Context) (connectorwire.Prompt, error)
 	if !auth.LoggedIn || auth.Expired {
 		return c.loginPrompt(p.Info(), i18n.T(c.lang(ctx), "hub-connectors.login_not_complete")), nil
 	}
-	if missing := missingScopes(auth.GrantedScopes, p.ExtraScopes()); len(missing) > 0 {
+	if missing := missingScopes(auth.GrantedScopes, adapter.RequiredScopesForIncremental(p.ExtraScopes())); len(missing) > 0 {
 		prompt := c.loginPrompt(p.Info(), i18n.T(c.lang(ctx), "hub-connectors.missing_permission", i18n.Args{
 			"scope": strings.Join(missing, ", "),
 		}))

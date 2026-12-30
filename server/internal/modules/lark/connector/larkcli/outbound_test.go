@@ -42,7 +42,13 @@ fi
 if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
   case "${LARKCLI_OUTBOUND_AUTH:-default}" in
     send_as_user)
-      printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user"]}}}'
+      printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message","im:message.send_as_user"]}}}'
+      ;;
+    send_as_user_colon_typo)
+      printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message","im:message:send_as_user"]}}}'
+      ;;
+    send_as_user_missing_im_message)
+      printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message.send_as_user"]}}}'
       ;;
     not_logged_in)
       printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"not_logged_in","tokenStatus":"missing"}}}'
@@ -217,7 +223,7 @@ func TestLarkCLIOutboundPrepareOptionsAndVisibility(t *testing.T) {
 		t.Fatalf("non-lark prepare = %+v, err=%v", unsup, err)
 	}
 
-	// Default auth (no im:message:send_as_user, default bot): emits ONLY larkcli:bot (clean picker).
+	// Default auth (no im:message.send_as_user, default bot): emits ONLY larkcli:bot (clean picker).
 	prep, err := c.PrepareOutbound(context.Background(), connectorwire.OutboundPrepare{
 		Channel: "lark", Target: "oc_example_group", Text: "hello",
 	})
@@ -275,7 +281,19 @@ func TestLarkCLIOutboundPrepareOptionsAndVisibility(t *testing.T) {
 		t.Fatalf("disabled user option = %+v", u)
 	}
 
-	// Auth with im:message:send_as_user scope -> larkcli:user IS emitted and enabled even when default is bot!
+	// Colon-separated typo or missing companion im:message must keep larkcli:user disabled.
+	for _, mode := range []string{"send_as_user_colon_typo", "send_as_user_missing_im_message"} {
+		t.Setenv("LARKCLI_OUTBOUND_AUTH", mode)
+		cBad := NewWithRunner(adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second}))
+		badPrep, err := cBad.PrepareOutbound(prefCtx, connectorwire.OutboundPrepare{
+			Channel: "lark", Target: "oc_example_group", Text: "hello",
+		})
+		if err != nil || len(badPrep.Options) != 2 || !badPrep.Options[1].Disabled {
+			t.Fatalf("mode=%s expected disabled user option, got %+v (err=%v)", mode, badPrep, err)
+		}
+	}
+
+	// Auth with im:message + im:message.send_as_user scopes -> larkcli:user IS emitted and enabled even when default is bot!
 	t.Setenv("LARKCLI_OUTBOUND_AUTH", "send_as_user")
 	r2 := adapter.New(adapter.Config{Bin: bin, Profile: "example", Timeout: 2 * time.Second})
 	c2 := NewWithRunner(r2)
@@ -1315,7 +1333,7 @@ fi
 if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
   printf 'ready\n' > "` + readyDir + `/auth.fifo"
   IFS= read -r _ < "` + goDir + `/auth.fifo"
-  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user","im:chat.members:read"]}}}'
+  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message","im:message.send_as_user","im:chat.members:read"]}}}'
   exit 0
 fi
 if [ "${1:-}" = "im" ] && [ "${2:-}" = "chats" ] && [ "${3:-}" = "get" ]; then
@@ -1938,7 +1956,7 @@ if [ "${1:-}" = "--profile" ]; then
   shift 2
 fi
 if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
-  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user","im:chat.members:read"]}}}'
+  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message","im:message.send_as_user","im:chat.members:read"]}}}'
   exit 0
 fi
 if [ "${1:-}" = "im" ] && [ "${2:-}" = "chats" ] && [ "${3:-}" = "get" ]; then
@@ -2033,7 +2051,7 @@ if [ "${1:-}" = "--profile" ]; then
   shift 2
 fi
 if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
-  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user"]}}}'
+  printf '%s\n' '{"appId":"cli_example","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_example_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message","im:message.send_as_user"]}}}'
   exit 0
 fi
 if [ "${1:-}" = "im" ] && [ "${2:-}" = "chats" ] && [ "${3:-}" = "get" ]; then
@@ -2106,10 +2124,10 @@ fi
 if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
   case "${LARKCLI_STUB_AUTH_SCOPES:-default}" in
     chat_readonly)
-      printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner_1","userName":"Test Owner","tokenStatus":"valid","scopes":["im:chat:readonly","im:message:readonly","im:message:send_as_user"]}}}'
+      printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner_1","userName":"Test Owner","tokenStatus":"valid","scopes":["im:chat:readonly","im:message:readonly","im:message","im:message.send_as_user"]}}}'
       ;;
     *)
-      printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner_1","userName":"Test Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message:send_as_user","im:chat.members:read"]}}}'
+      printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner_1","userName":"Test Owner","tokenStatus":"valid","scopes":["im:chat:read","im:message:readonly","im:message","im:message.send_as_user","im:chat.members:read"]}}}'
       ;;
   esac
   exit 0
@@ -2561,13 +2579,13 @@ fi
 if [ "${1:-}" = "auth" ] && [ "${2:-}" = "status" ]; then
   case "${LARKCLI_INVITE_AUTH:-write_only}" in
     write_only)
-      printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:chat.members:write_only","im:message:send_as_user"]}}}'
+      printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:chat.members:write_only","im:message","im:message.send_as_user"]}}}'
       ;;
     broad_im_chat)
       printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat"]}}}'
       ;;
     no_write_scope)
-      printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:chat:readonly","im:chat.members:read","im:message:send_as_user"]}}}'
+      printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner","userName":"Example Owner","tokenStatus":"valid","scopes":["im:chat:read","im:chat:readonly","im:chat.members:read","im:message","im:message.send_as_user"]}}}'
       ;;
     expired)
       printf '%s\n' '{"appId":"cli_test_app_1","brand":"feishu","identities":{"user":{"status":"ready","openId":"ou_test_owner","tokenStatus":"expired","scopes":["im:chat.members:write_only"]}}}'

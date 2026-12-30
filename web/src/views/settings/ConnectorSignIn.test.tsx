@@ -142,7 +142,7 @@ it("offers one-click incremental send-as-user authorization for signed-in larkcl
         user_code: "INC-1111",
         url: "https://accounts.feishu.cn/device?user_code=INC-1111",
         interval: 2,
-        error: "lark-cli is missing permission: im:message:send_as_user",
+        error: "lark-cli is missing permission: im:message.send_as_user",
         link: "https://open.feishu.cn/app/cli_example/auth",
       })
       .mockResolvedValueOnce({
@@ -178,7 +178,7 @@ it("offers one-click incremental send-as-user authorization for signed-in larkcl
     expect(login).toHaveBeenCalledTimes(2);
     expect(login).toHaveBeenLastCalledWith("larkcli", "device", {}, larkClient);
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(host.querySelector('[role="alert"]')?.textContent).toContain("im:message:send_as_user");
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("im:message.send_as_user");
 
     // Polling must stop so the error is never overwritten by a stale restart message.
     await act(async () => {

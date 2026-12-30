@@ -134,7 +134,7 @@ export function ConnectorConnectionBlock({
           {/* The guided sign-in block follows the unified status policy: explicit credential-missing states,
               the #20212 ok contradiction, or an error/no_permission payload that itself says the session was
               lost with no bound account. A transient error on an already bound account stays in recovery.
-              larkcli also exposes re-authorization and incremental im:message:send_as_user sign-in once signed in. */}
+              larkcli also exposes re-authorization and incremental im:message.send_as_user sign-in once signed in. */}
           {isEnabled(c) && !startingState && (needsSignIn(c) || (c.id === "larkcli" && (isSignedIn(c) || c.status === "no_permission"))) && signsInHere(c) && !hideSignIn && (
             <SignInSteps
               c={c}
