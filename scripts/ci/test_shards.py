@@ -885,7 +885,8 @@ class ShardTests(unittest.TestCase):
         # Whatever the checks said: saved after a pass only, a cold build lane that outlasts a limit never left a cache,
         # so every later run was as cold (four daily runs in a row, 28 of 28 jobs).
         self.assertIn(
-            "if: always() && (matrix.shard == 'build-compile' || matrix.shard == 'build-windows' || matrix.shard == 'build-tags' || matrix.shard == 'core-other') "
+            "if: always() && (steps.server-checks.outcome == 'success' || steps.server-checks.outcome == 'failure') "
+            "&& (matrix.shard == 'build-compile' || matrix.shard == 'build-windows' || matrix.shard == 'build-tags' || matrix.shard == 'core-other') "
             "&& (github.event_name == 'workflow_dispatch' || github.event_name == 'push') "
             "&& github.ref == 'refs/heads/main'",
             save,
