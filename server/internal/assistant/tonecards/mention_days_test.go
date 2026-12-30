@@ -48,21 +48,23 @@ func (h *styleHub) AttendResume(*kb.Engine)                                     
 func (h *styleHub) DaySent(context.Context, *kb.Engine, assistantwire.KBDayParams) (assistantwire.KBDayResult, error) {
 	return assistantwire.KBDayResult{}, nil
 }
-func (h *styleHub) EveningClock() (int, int)                                             { return 21, 0 }
-func (h *styleHub) FinalPasses(context.Context)                                          {}
-func (h *styleHub) HubSweep(*kb.Engine)                                                  {}
-func (h *styleHub) MeetingRoomsSweep(context.Context, *kb.Engine)                        {}
-func (h *styleHub) MinutesDaysNow() int                                                  { return 0 }
-func (h *styleHub) RecordingAudioDaysNow() int                                           { return 0 }
-func (h *styleHub) RecordingHook(*kb.Engine)                                             {}
-func (h *styleHub) RecordingOn() bool                                                    { return false }
-func (h *styleHub) RecordingModuleOn() bool                                              { return false }
-func (h *styleHub) RecordingTextDaysNow() int                                            { return 0 }
-func (h *styleHub) RecordingWait(time.Duration)                                          {}
-func (h *styleHub) TranscriptionReadyCached() bool                                       { return false }
-func (h *styleHub) TaskLessonRoutes(func(http.ResponseWriter, *http.Request) *kb.Engine) {}
-func (h *styleHub) HistoryNotice(context.Context, string, string)                        {}
-func (h *styleHub) OutageNotice(context.Context, string, string, string) error           { return nil }
+func (h *styleHub) EveningClock() (int, int)                      { return 21, 0 }
+func (h *styleHub) FinalPasses(context.Context)                   {}
+func (h *styleHub) HubSweep(*kb.Engine)                           {}
+func (h *styleHub) MeetingRoomsSweep(context.Context, *kb.Engine) {}
+func (h *styleHub) MinutesDaysNow() int                           { return 0 }
+func (h *styleHub) RecordingAudioDaysNow() int                    { return 0 }
+func (h *styleHub) RecordingHook(*kb.Engine)                      {}
+func (h *styleHub) RecordingOn() bool                             { return false }
+func (h *styleHub) RecordingModuleOn() bool                       { return false }
+func (h *styleHub) RecordingTextDaysNow() int                     { return 0 }
+func (h *styleHub) RecordingWait(time.Duration)                   {}
+func (h *styleHub) TranscriptionReadyCached() bool                { return false }
+func (h *styleHub) TaskLessonSources(context.Context, []string) (bool, map[string]string) {
+	return false, nil
+}
+func (h *styleHub) HistoryNotice(context.Context, string, string)              {}
+func (h *styleHub) OutageNotice(context.Context, string, string, string) error { return nil }
 
 func (h *styleHub) ConversationVisibilityExcluded(context.Context, ownerstyle.Target, []*kb.Chat, map[string]bool, *assistantwire.InboxVisibilityConfig) bool {
 	return false

@@ -499,11 +499,10 @@ func (s *Service) models() *models.Component {
 		SpaceDispatchDefaults: func(ctx context.Context, space string) assistantwire.LaunchDefaultsInput {
 			return trackdispatch.LaunchDefaults(s.spaceConversationDispatch(ctx, space))
 		},
-		Standalone:                 s.standalone,
-		StartEventWrite:            s.startEventWrite,
-		StartResolvedFrom:          s.startResolvedFrom,
-		StoreInstalled:             s.storeInstalled,
-		SupervisionPickerLaunchers: s.supervisionPickerLaunchers,
+		Standalone:        s.standalone,
+		StartEventWrite:   s.startEventWrite,
+		StartResolvedFrom: s.startResolvedFrom,
+		StoreInstalled:    s.storeInstalled,
 		TaskModelOn: func(ctx context.Context, machine string, inherited ModelBinding) (ModelBinding, error) {
 			return s.schedule().TaskModelOn(ctx, machine, inherited)
 		},

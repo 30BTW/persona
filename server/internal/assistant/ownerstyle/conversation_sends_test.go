@@ -70,21 +70,23 @@ func (h *convSendsHub) AttendResume(*kb.Engine) {}
 func (h *convSendsHub) DaySent(context.Context, *kb.Engine, assistantwire.KBDayParams) (assistantwire.KBDayResult, error) {
 	return assistantwire.KBDayResult{}, nil
 }
-func (h *convSendsHub) EveningClock() (int, int)                                             { return 21, 0 }
-func (h *convSendsHub) FinalPasses(context.Context)                                          {}
-func (h *convSendsHub) HubSweep(*kb.Engine)                                                  {}
-func (h *convSendsHub) MeetingRoomsSweep(context.Context, *kb.Engine)                        {}
-func (h *convSendsHub) MinutesDaysNow() int                                                  { return 0 }
-func (h *convSendsHub) RecordingAudioDaysNow() int                                           { return 0 }
-func (h *convSendsHub) RecordingHook(*kb.Engine)                                             {}
-func (h *convSendsHub) RecordingOn() bool                                                    { return false }
-func (h *convSendsHub) RecordingModuleOn() bool                                              { return false }
-func (h *convSendsHub) RecordingTextDaysNow() int                                            { return 0 }
-func (h *convSendsHub) RecordingWait(time.Duration)                                          {}
-func (h *convSendsHub) TranscriptionReadyCached() bool                                       { return false }
-func (h *convSendsHub) TaskLessonRoutes(func(http.ResponseWriter, *http.Request) *kb.Engine) {}
-func (h *convSendsHub) HistoryNotice(context.Context, string, string)                        {}
-func (h *convSendsHub) OutageNotice(context.Context, string, string, string) error           { return nil }
+func (h *convSendsHub) EveningClock() (int, int)                      { return 21, 0 }
+func (h *convSendsHub) FinalPasses(context.Context)                   {}
+func (h *convSendsHub) HubSweep(*kb.Engine)                           {}
+func (h *convSendsHub) MeetingRoomsSweep(context.Context, *kb.Engine) {}
+func (h *convSendsHub) MinutesDaysNow() int                           { return 0 }
+func (h *convSendsHub) RecordingAudioDaysNow() int                    { return 0 }
+func (h *convSendsHub) RecordingHook(*kb.Engine)                      {}
+func (h *convSendsHub) RecordingOn() bool                             { return false }
+func (h *convSendsHub) RecordingModuleOn() bool                       { return false }
+func (h *convSendsHub) RecordingTextDaysNow() int                     { return 0 }
+func (h *convSendsHub) RecordingWait(time.Duration)                   {}
+func (h *convSendsHub) TranscriptionReadyCached() bool                { return false }
+func (h *convSendsHub) TaskLessonSources(context.Context, []string) (bool, map[string]string) {
+	return false, nil
+}
+func (h *convSendsHub) HistoryNotice(context.Context, string, string)              {}
+func (h *convSendsHub) OutageNotice(context.Context, string, string, string) error { return nil }
 func (h *convSendsHub) ConversationVisibilityExcluded(context.Context, Target, []*kb.Chat, map[string]bool, *assistantwire.InboxVisibilityConfig) bool {
 	return false
 }

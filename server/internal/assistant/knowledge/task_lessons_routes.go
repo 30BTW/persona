@@ -1,4 +1,4 @@
-package assistant
+package knowledge
 
 import (
 	"encoding/json"
@@ -9,7 +9,11 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
+
+// LessonTextMax is the rune bound for one lesson's text, on the model side and the owner's corrections.
+const LessonTextMax = 200
 
 // The lessons of a project's page (#12295, docs/protocol/protocol.md "Project lessons"): the owner sees, corrects and
 // deletes what accepted tasks taught (task_lessons.go). For the owner's apps only: the routes are not in
@@ -17,7 +21,7 @@ import (
 //
 //	GET    /api/v1/kb/projects/{id}/lessons            {"enabled", "lessons": [...]}, the most repeated first, stale last
 //	PUT    /api/v1/kb/projects/{id}/lessons/{lesson}   {"text"}: the owner's correction, a record that supersedes it
-//	DELETE /api/v1/kb/projects/{id}/lessons/{lesson}   a tombstone: gone, and not learned again
+//	DELETE /api/v1/kb/projects/{id}/lessons/{lesson}    a tombstone: gone, and not learned again
 //
 // A lesson that was taught again or changed since the page read it answers 409 lesson_changed; one that is not there
 // 404. Both answer with the lessons as they are now.
@@ -49,9 +53,20 @@ type lessonSource struct {
 
 // lessonsView is a project's lessons for its page: whether new ones are learned (the switch), and each live lesson,
 // the fresh ones in lessonsInOrder, then the stale ones in the same order.
-func (s *Service) lessonsView(r *http.Request, e *kb.Engine, slug string) map[string]any {
+func (c *Component) lessonsView(r *http.Request, e *kb.Engine, slug string) map[string]any {
 	now := time.Now()
 	ordered := kb.LessonsInOrder(e.ProjectLessons(slug).Live)
+	ids := make([]string, 0)
+	seen := map[string]bool{}
+	for _, l := range ordered {
+		for _, id := range l.Sources {
+			if id != "" && !seen[id] {
+				seen[id] = true
+				ids = append(ids, id)
+			}
+		}
+	}
+	enabled, titles := c.host.TaskLessonSources(r.Context(), ids)
 	var fresh, stale []lessonView
 	for _, l := range ordered {
 		v := lessonView{ID: l.ID, Kind: l.Kind, Text: l.Conclusion, Seen: max(l.Seen, 1), FirstSeenAt: l.FirstSeenAt,
@@ -59,8 +74,8 @@ func (s *Service) lessonsView(r *http.Request, e *kb.Engine, slug string) map[st
 			Sources: []lessonSource{}}
 		for i := len(l.Sources) - 1; i >= 0; i-- {
 			src := lessonSource{TodoID: l.Sources[i]}
-			if t, ok := s.todoNow(src.TodoID); ok {
-				src.Title = oneLine(t.Title)
+			if title := titles[src.TodoID]; title != "" {
+				src.Title = textfmt.OneLine(title)
 			}
 			v.Sources = append(v.Sources, src)
 		}
@@ -74,12 +89,12 @@ func (s *Service) lessonsView(r *http.Request, e *kb.Engine, slug string) map[st
 	if list == nil {
 		list = []lessonView{}
 	}
-	return map[string]any{"enabled": s.taskLessons(r.Context()), "lessons": list}
+	return map[string]any{"enabled": enabled, "lessons": list}
 }
 
-func (s *Service) taskLessonRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine) {
+func (c *Component) taskLessonRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine) {
 	project := func(w http.ResponseWriter, r *http.Request) (*kb.Engine, string, bool) {
-		if !fullRole(r) {
+		if !c.full(r) {
 			apierr.Write(w, http.StatusForbidden, errors.New("a project's lessons are for the owner's apps"))
 			return nil, "", false
 		}
@@ -122,7 +137,7 @@ func (s *Service) taskLessonRoutes(engine func(http.ResponseWriter, *http.Reques
 		case errors.Is(err, errLessonChanged), errors.Is(err, kb.ErrLessonChanged):
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusConflict)
-			out := s.lessonsView(r, e, slug)
+			out := c.lessonsView(r, e, slug)
 			out["error"], out["code"] = errLessonChanged.Error(), "lesson_changed"
 			_ = json.NewEncoder(w).Encode(out)
 		case errors.Is(err, kb.ErrReferenceOnly):
@@ -130,15 +145,15 @@ func (s *Service) taskLessonRoutes(engine func(http.ResponseWriter, *http.Reques
 		case err != nil:
 			apierr.Write(w, http.StatusInternalServerError, err)
 		default:
-			apierr.WriteJSON(w, s.lessonsView(r, e, slug))
+			apierr.WriteJSON(w, c.lessonsView(r, e, slug))
 		}
 	}
-	s.handle("GET /api/v1/kb/projects/{id}/lessons", func(w http.ResponseWriter, r *http.Request) {
+	c.route("GET /api/v1/kb/projects/{id}/lessons", func(w http.ResponseWriter, r *http.Request) {
 		if e, slug, ok := project(w, r); ok {
-			apierr.WriteJSON(w, s.lessonsView(r, e, slug))
+			apierr.WriteJSON(w, c.lessonsView(r, e, slug))
 		}
 	})
-	s.handle("PUT /api/v1/kb/projects/{id}/lessons/{lesson}", func(w http.ResponseWriter, r *http.Request) {
+	c.route("PUT /api/v1/kb/projects/{id}/lessons/{lesson}", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			Text string `json:"text"`
 		}
@@ -146,7 +161,7 @@ func (s *Service) taskLessonRoutes(engine func(http.ResponseWriter, *http.Reques
 			apierr.Write(w, http.StatusBadRequest, err)
 			return
 		}
-		text := clip(oneLine(in.Text), lessonTextMax)
+		text := textfmt.Clip(textfmt.OneLine(in.Text), LessonTextMax)
 		if strings.TrimSpace(text) == "" {
 			apierr.Write(w, http.StatusBadRequest, errLessonEmpty)
 			return
@@ -161,7 +176,7 @@ func (s *Service) taskLessonRoutes(engine func(http.ResponseWriter, *http.Reques
 			return rec, true
 		})
 	})
-	s.handle("DELETE /api/v1/kb/projects/{id}/lessons/{lesson}", func(w http.ResponseWriter, r *http.Request) {
+	c.route("DELETE /api/v1/kb/projects/{id}/lessons/{lesson}", func(w http.ResponseWriter, r *http.Request) {
 		change(w, r, func(old kb.ProjectMemoryRecord, now string) (kb.ProjectMemoryRecord, bool) {
 			return kb.ProjectMemoryRecord{ID: "lesson-retired-" + randomHex(8), Type: kb.ProjectMemoryLessonRetired,
 				SupersedesID: old.ID, Kind: old.Kind, Conclusion: old.Conclusion, TodoID: old.TodoID,

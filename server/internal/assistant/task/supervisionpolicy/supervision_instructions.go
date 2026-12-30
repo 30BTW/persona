@@ -126,7 +126,7 @@ func (s *Component) supervisionInstructionsWithRole(ctx context.Context, machine
 			// Role persistence must not add a new owner-send failure mode. Without a durable baseline, retain the legacy
 			// complete policy for this send and retry the compact selection on a later idle send.
 			policy := prompts.RenderSupervisionInstructions()
-			text, lerr := s.host.LeaderPolicy(ctx, id, policy, false, role, cfg)
+			text, lerr := s.leaderPolicy(ctx, id, policy, false, role, cfg)
 			return text, assistantwire.SupervisionRole(supervisionroleadapt.Store(role).Role), lerr
 		}
 	}
@@ -138,7 +138,7 @@ func (s *Component) supervisionInstructionsWithRole(ctx context.Context, machine
 			// A pre-role-filtering process has no baseline. Keep its complete legacy policy until an idle send instead of
 			// presenting a new fingerprint that the node must refuse as busy.
 			policy := prompts.RenderSupervisionInstructions()
-			text, lerr := s.host.LeaderPolicy(ctx, id, policy, false, role, cfg)
+			text, lerr := s.leaderPolicy(ctx, id, policy, false, role, cfg)
 			return text, assistantwire.SupervisionRole(supervisionroleadapt.Store(role).Role), lerr
 		}
 	}
@@ -149,7 +149,7 @@ func (s *Component) supervisionInstructionsWithRole(ctx context.Context, machine
 	// A leader's own direction notes and leader/side role changes follow its role policy (the root's direction_notes.go):
 	// both wait for an idle send and roll back together if that send is refused. Former leaders keep remaining tasks as
 	// side supervisors.
-	text, err := s.host.LeaderPolicy(ctx, id, policy, idle, role, cfg)
+	text, err := s.leaderPolicy(ctx, id, policy, idle, role, cfg)
 	return text, assistantwire.SupervisionRole(supervisionroleadapt.Store(policyRole).Role), err
 }
 

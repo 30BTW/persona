@@ -14,7 +14,6 @@ import (
 
 	directionowner "github.com/nwverse/persona/server/internal/assistant/conversation/direction"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
-	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -171,30 +170,6 @@ func (s *Service) directionPrompt(ctx context.Context, id string) prompts.Direct
 func (s *Service) hasActiveConversationNotes(ctx context.Context, id string) bool {
 	d := s.directions().Of(id)
 	return d != nil && convpins.ShouldApplyConversationNotes(s.isLeader(ctx, id), true, d.ConversationOnly, d.EndedAt != nil, d.Outside != nil, d.Notes != "")
-}
-
-// leaderPolicy is the policy in effect for a direction's or noted conversation. Notes and the leader/side role move together on
-// a send that finds it idle. A busy send keeps both the role and notes already running, and the same in-flight outcome
-// handling puts back a move the node refused. That covers ending and re-pinning a direction in either order.
-func (s *Service) leaderPolicy(ctx context.Context, id, policy string, idle bool, role supervisionrole.Role, cfg Settings) (string, error) {
-	if policy == "" || id == "" {
-		return policy, nil
-	}
-	block := ""
-	if s.isLeader(ctx, id) || s.hasActiveConversationNotes(ctx, id) {
-		block = prompts.RenderDirectionNotes(s.directionPrompt(ctx, id))
-	}
-	block, held, err := s.directions().NotesInEffect(ctx, id, block, idle, role)
-	if err != nil {
-		return "", err
-	}
-	if held != role {
-		policy = s.supervisionPolicyOf().PolicyForRole(held, cfg.supervisionPolicyFor(held))
-	}
-	if block != "" {
-		policy += "\n\n" + block
-	}
-	return policy, nil
 }
 
 // directionRolesChanged has the records take over the roles of the conversations that joined or left the leaders, once

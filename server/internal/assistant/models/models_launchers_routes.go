@@ -785,7 +785,7 @@ func (c *Component) MachineLauncherRoutes() {
 			return
 		}
 		if purpose == PurposeSupervise {
-			list, unavailable = c.host.SupervisionPickerLaunchers(list, unavailable, c.host.RequestLang(r))
+			list, unavailable = supervisionPickerLaunchers(list, unavailable, c.host.RequestLang(r))
 		}
 		// A launcher whose latest check failed is left out of the pickers and of the presets that name it; the launcher
 		// the configuration runs with no pick stays, with its record, so the form can still say why this start may fail.

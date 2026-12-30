@@ -139,8 +139,12 @@ func (h *supervisionPolicyHost) WorkingSupervisionRole(ctx context.Context, mach
 	return h.s.directions().WorkingRole(ctx, machine, id)
 }
 
-func (h *supervisionPolicyHost) LeaderPolicy(ctx context.Context, id, policy string, idle bool, role supervisionrole.Role, cfg supervisionpolicy.Settings) (string, error) {
-	return h.s.leaderPolicy(ctx, id, policy, idle, role, cfg.(Settings))
+func (h *supervisionPolicyHost) DirectionNotesForSend(ctx context.Context, id string, idle bool, role supervisionrole.Role) (string, supervisionrole.Role, error) {
+	block := ""
+	if h.s.isLeader(ctx, id) || h.s.hasActiveConversationNotes(ctx, id) {
+		block = prompts.RenderDirectionNotes(h.s.directionPrompt(ctx, id))
+	}
+	return h.s.directions().NotesInEffect(ctx, id, block, idle, role)
 }
 
 func (h *supervisionPolicyHost) LeaderDirectOn(ctx context.Context, id string) bool {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/memorylab"
 	"github.com/nwverse/persona/server/internal/assistant/task/briefs"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -29,7 +30,6 @@ const (
 	lessonsModelTimeout = 90 * time.Second // the model's answer
 	lessonsModelTokens  = 1024
 	lessonsPerTask      = 3    // lessons one acceptance may teach
-	lessonTextMax       = 200  // runes of one lesson
 	lessonsKnownMost    = 12   // each of the project's live and deleted lists shown to the model
 	lessonsReviewsMost  = 8    // the latest reviews of the stretch of work read
 	lessonsCriteriaMost = 10   // criteria, scope changes and answers read, each
@@ -247,7 +247,7 @@ func lessonsInput(language string, t Todo, brief *briefs.TaskBrief, reviews []Ta
 func lessonsPromptList(records []kb.ProjectMemoryRecord) []prompts.TodoLessonsKnown {
 	var list []prompts.TodoLessonsKnown
 	for _, r := range records[:min(len(records), lessonsKnownMost)] {
-		list = append(list, prompts.TodoLessonsKnown{ID: r.ID, Kind: r.Kind, Text: clip(oneLine(r.Conclusion), lessonTextMax)})
+		list = append(list, prompts.TodoLessonsKnown{ID: r.ID, Kind: r.Kind, Text: clip(oneLine(r.Conclusion), knowledge.LessonTextMax)})
 	}
 	return list
 }
@@ -267,7 +267,7 @@ func tidyLessons(r lessonsReply) []kb.FoundLesson {
 	var out []kb.FoundLesson
 	seen := map[string]bool{}
 	for _, l := range r.Lessons {
-		kind, text := strings.TrimSpace(l.Kind), clip(oneLine(l.Text), lessonTextMax)
+		kind, text := strings.TrimSpace(l.Kind), clip(oneLine(l.Text), knowledge.LessonTextMax)
 		key := kb.LessonKey(text)
 		if !kb.ValidLessonKind(kind) || key == "" || seen[key] || lessonHasSecret(text) {
 			continue

@@ -77,8 +77,8 @@ type Host interface {
 	RecordingTextDaysNow() int
 	RecordingWait(d time.Duration)
 	TranscriptionReadyCached() bool
-	// TaskLessonRoutes serves the task lessons' routes over the knowledge base (task_lessons.go).
-	TaskLessonRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine)
+	// TaskLessonSources returns the lesson switch and, for the given source to-do ids, their titles while present.
+	TaskLessonSources(ctx context.Context, todoIDs []string) (enabled bool, titles map[string]string)
 
 	// HistoryNotice pushes the knowledge history import's notice to the owner, counted as the import's card
 	// (knowledge_ui.go; the root's card_layers.go).

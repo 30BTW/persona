@@ -12,7 +12,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -28,10 +27,6 @@ func (*launcherDefaultsHost) AppCall(context.Context, string, string, any, any) 
 }
 
 func (*launcherDefaultsHost) OrcaChatStarts(context.Context, string) bool { return false }
-
-func (*launcherDefaultsHost) SupervisionPickerLaunchers(list []assistantwire.ConfiguredLauncher, unavailable []UnavailableLauncher, _ i18n.Lang) ([]assistantwire.ConfiguredLauncher, []UnavailableLauncher) {
-	return list, unavailable
-}
 
 func newLauncherDefaultsHost(t *testing.T) *launcherDefaultsHost {
 	t.Helper()

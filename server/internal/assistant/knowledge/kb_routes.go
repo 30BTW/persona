@@ -61,7 +61,7 @@ func (s *Component) routes() {
 	s.recordingResidentRoutes(engine)
 	s.kbSelectionRoutes()
 	s.kbOrganizingRoutes()
-	s.host.TaskLessonRoutes(engine)
+	s.taskLessonRoutes(engine)
 	s.kbMemoryRoutes(engine)
 	s.kbRecordingRoutes(engine)
 	s.kbRecordingMediaRoutes(engine)

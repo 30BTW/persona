@@ -122,8 +122,6 @@ type Host interface {
 	StartEventWrite(write func())
 	// StoreInstalled is Service.storeInstalled.
 	StoreInstalled() bool
-	// SupervisionPickerLaunchers is Service.supervisionPickerLaunchers.
-	SupervisionPickerLaunchers(list []assistantwire.ConfiguredLauncher, unavailable []UnavailableLauncher, lang i18n.Lang) ([]assistantwire.ConfiguredLauncher, []UnavailableLauncher)
 	// TaskModelOn projects an inherited conversation binding onto the task's execution machine.
 	TaskModelOn(ctx context.Context, machine string, inherited assistantwire.ModelBinding) (assistantwire.ModelBinding, error)
 	// TaskTierCandidates is Service.taskTierCandidates.

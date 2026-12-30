@@ -50,7 +50,7 @@ func rapidCallCount(f *fake, prefix string) int {
 func rapidLeaderCalls(f *fake) []string {
 	var out []string
 	for _, c := range f.calls {
-		if strings.HasPrefix(c, "LeaderPolicy ") {
+		if strings.HasPrefix(c, "DirectionNotesForSend ") {
 			out = append(out, c)
 		}
 	}
@@ -157,8 +157,8 @@ func rapidCheckPolicyResult(tb rapidPolicyTB, f *fake, machine, id string) {
 		if pubText, pubErr := New(f).Instructions(context.Background(), machine, id); (pubErr == nil) != (err == nil) || (pubText == "") != (text == "") {
 			tb.Fatalf("Instructions = %q %v, want parity with %q %v", pubText, pubErr, text, err)
 		}
-		if n := rapidCallCount(f, "LeaderPolicy "); n != 0 {
-			tb.Fatalf("gated call reached LeaderPolicy %d times: %q", n, f.calls)
+		if n := rapidCallCount(f, "DirectionNotesForSend "); n != 0 {
+			tb.Fatalf("gated call reached DirectionNotesForSend %d times: %q", n, f.calls)
 		}
 		if n := rapidCallCount(f, "RecordSupervisionRole "); n != 0 {
 			tb.Fatalf("gated call recorded a role %d times: %q", n, f.calls)
@@ -195,7 +195,7 @@ func rapidCheckPolicyResult(tb rapidPolicyTB, f *fake, machine, id string) {
 			policy = prompts.RenderSupervisionInstructions()
 		}
 	}
-	wantText := "led: " + policy
+	wantText := policy
 	if f.leaderErr != nil {
 		if !errors.Is(err, f.leaderErr) {
 			tb.Fatalf("err = %v, want %v", err, f.leaderErr)
@@ -207,15 +207,15 @@ func rapidCheckPolicyResult(tb rapidPolicyTB, f *fake, machine, id string) {
 	if text != wantText {
 		tb.Fatalf("text = %q, want %q (id %q machine %q role %s)", text, wantText, id, machine, word(wantRole))
 	}
-	// The wire role is the selected policy role even when LeaderPolicy itself failed: the caller still knows
+	// The wire role is the selected policy role even when NotesInEffect itself failed: the caller still knows
 	// which role's policy was attempted.
 	if wireRole != assistantwire.SupervisionRole(word(policyRole)) {
 		tb.Fatalf("wireRole = %q, want %q (id %q)", wireRole, word(policyRole), id)
 	}
 	leaders := rapidLeaderCalls(f)
-	wantCall := fmt.Sprintf("LeaderPolicy %s %q idle=%t %s #1", id, policy, idleArg, word(wantRole))
+	wantCall := fmt.Sprintf("DirectionNotesForSend %s idle=%t %s", id, idleArg, word(wantRole))
 	if len(leaders) != 1 || leaders[0] != wantCall {
-		tb.Fatalf("LeaderPolicy calls = %q, want [%q]", leaders, wantCall)
+		tb.Fatalf("DirectionNotesForSend calls = %q, want [%q]", leaders, wantCall)
 	}
 	records := rapidRecordCalls(f)
 	if recordExpected {
@@ -419,7 +419,7 @@ func rapidRunBusyCase(tb rapidPolicyTB, caseIdx int, held supervisionrole.Role, 
 		delete(f.sessions, home+"/"+id)
 		f.busy = map[string]bool{id: true}
 		key = "unknown_idle"
-	case 5: // LeaderPolicy failure surfaces without a role
+	case 5: // NotesInEffect failure surfaces without a role
 		f.leaderErr = errors.New("notes unreadable")
 		key = "leader_err"
 	default: // busy main conversation holding a different working role
@@ -580,7 +580,7 @@ func rapidRunPutInstructionsCase(tb rapidPolicyTB, caseIdx int, startupRole supe
 		if p["supervision_role"] != word(supervisionrole.RoleSide()) {
 			tb.Fatalf("side role = %v", p["supervision_role"])
 		}
-		if p["supervision_instructions"] != "led: "+prompts.RenderSupervisionSafety() {
+		if p["supervision_instructions"] != ""+prompts.RenderSupervisionSafety() {
 			tb.Fatalf("side instructions = %v", p["supervision_instructions"])
 		}
 		if _, has := p["direct_leader"]; has {
@@ -847,7 +847,7 @@ func rapidRunCodeModeCase(tb rapidPolicyTB, caseIdx int, hits map[string]int) {
 	level := assistantwire.CodeModeLevelRead
 	wantGuidance := false
 	safety := prompts.RenderSupervisionSafety()
-	plain := "led: " + safety
+	plain := "" + safety
 	var key string
 	switch caseIdx {
 	case 0: // start with an allowed origin gets guidance

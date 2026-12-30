@@ -122,8 +122,15 @@ func (h knowledgeHost) RecordingWait(time.Duration) {}
 func (h knowledgeHost) TranscriptionReadyCached() bool {
 	return h.s.transcriptionReady.CachedMeeting(h.s.transcriptionSource())
 }
-func (h knowledgeHost) TaskLessonRoutes(engine func(http.ResponseWriter, *http.Request) *kb.Engine) {
-	h.s.taskLessonRoutes(engine)
+func (h knowledgeHost) TaskLessonSources(ctx context.Context, ids []string) (bool, map[string]string) {
+	enabled := h.s.taskLessons(ctx)
+	titles := make(map[string]string, len(ids))
+	for _, id := range ids {
+		if t, ok := h.s.todoNow(id); ok {
+			titles[id] = t.Title
+		}
+	}
+	return enabled, titles
 }
 
 // HistoryNotice pushes the knowledge history import's notice to the owner (knowledgeuihost.Host's Notify), counted

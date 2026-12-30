@@ -64,8 +64,8 @@ func (rapidPolicyBenchHost) WorkingSupervisionRole(context.Context, string, stri
 	return supervisionrole.RoleSide(), false
 }
 
-func (rapidPolicyBenchHost) LeaderPolicy(_ context.Context, _ string, policy string, _ bool, _ supervisionrole.Role, _ Settings) (string, error) {
-	return "led: " + policy, nil
+func (rapidPolicyBenchHost) DirectionNotesForSend(_ context.Context, _ string, _ bool, role supervisionrole.Role) (string, supervisionrole.Role, error) {
+	return "", role, nil
 }
 
 func (rapidPolicyBenchHost) LeaderDirectOn(context.Context, string) bool { return false }

@@ -25,8 +25,8 @@ import (
 )
 
 // Settings is one snapshot of the assistant's settings, as the policy reads them. The root's Settings implements it
-// directly (the Sup-prefixed getters avoid its field names), read once per call; DirectionMachine and LeaderPolicy
-// receive the same snapshot back.
+// directly (the Sup-prefixed getters avoid its field names), read once per call; DirectionMachine and the leader-notes
+// composition read the same snapshot.
 type Settings interface {
 	// SupMain is the owner's main conversation's id; "" when there is none.
 	SupMain() string
@@ -75,10 +75,9 @@ type Host interface {
 	RecordSupervisionRole(ctx context.Context, machine, id string, role supervisionrole.Role) error
 	// WorkingSupervisionRole is the role machine's conversation id runs on now; false when none was recorded.
 	WorkingSupervisionRole(ctx context.Context, machine, id string) (supervisionrole.Role, bool)
-	// LeaderPolicy is policy as it is in effect for conversation id: with a leader's direction notes, and the notes
-	// and role that a busy send keeps. idle says the send finds the conversation idle; cfg is the snapshot Settings
-	// answered.
-	LeaderPolicy(ctx context.Context, id, policy string, idle bool, role supervisionrole.Role, cfg Settings) (string, error)
+	// DirectionNotesForSend renders and applies the direction notes for this send, returning the notes block and the
+	// role the notes hold after the atomic notes/role move. The package decides the policy re-selection and append.
+	DirectionNotesForSend(ctx context.Context, id string, idle bool, role supervisionrole.Role) (block string, held supervisionrole.Role, err error)
 	// LeaderDirectOn says that direction leader id takes the direct prompt profile's launch.
 	LeaderDirectOn(ctx context.Context, id string) bool
 	// NodeAnnounced says that machine's node announced capability, as the physical devices know it.
