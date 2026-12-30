@@ -59,11 +59,7 @@ const (
 // fingerprint in supervise_dedup.go leaves them out on purpose: "a new turn or a periodic sweep is not new
 // information when the last summary is unchanged"). An interruption here always has the same words. So each agent's
 // interruption is told once, the first time it is an open round's last word (the end that came last, with every
-// agent at rest), and the number of messages must be exactly the number of agents that happened to (told).
-//
-// The model does not say how many messages there are once a sequence is in the shape of one of two known gaps (gap):
-// from there on that one number is not compared, and everything else still is. The exact numbers of those shapes are
-// fixed cases of their own (TestWhatIsToldOfAnInterruptionInTheKnownGaps).
+// agent at rest), and the number of messages must be exactly the number of agents that happened to.
 type roundModel struct {
 	open    bool    // a round is open: an agent started since the last judgment
 	pending bool    // the last round was judged, and its review is not answered
@@ -73,12 +69,7 @@ type roundModel struct {
 	halted  [2]bool // its last turn was interrupted in a round that the other agent's clean end closed (can)
 	judged  int     // rounds judged since round 1
 	last    int     // the agent whose turn ended last
-	unheard bool    // that end was an interruption nobody heard: the runtime ended, only the sweep sees the agent at rest
-	// gap: the open round's last word was an interruption nobody heard while the other agent rested on an interruption
-	// of its own from the same round. The sweep then settles on the other agent's turn: nothing is told of this one
-	// (#48428), or a message for the other agent's receipt names this agent (#48429).
-	gap  bool
-	said [2]bool // its interruption was an open round's last word: the supervisor must have been told of it, once
+	said    string  // agents in the order their interruptions were first told ("a" or "b" for each)
 	// unseen: the open round's interruption is that of an agent left alone (the other one was halted, and is no
 	// agent of the task's rounds any more) whose runtime ended with nobody hearing it. No older agent's turn stands
 	// beside it, so nothing here says who is told: the round is held open, as it was before #42817.
@@ -109,18 +100,8 @@ func (m *roundModel) starts(i int) {
 	m.open, m.pending, m.working[i], m.clean[i], m.cut[i], m.unseen = true, false, true, false, false, false
 }
 
-func (m *roundModel) ends(i int, clean, unheard bool) {
-	m.working[i], m.clean[i], m.cut[i], m.last, m.unheard = false, clean, !clean, i, !clean && unheard
-}
-
-// told is how many interruptions the supervisor must have been told of by now.
-func (m *roundModel) told() (n int) {
-	for _, said := range m.said {
-		if said {
-			n++
-		}
-	}
-	return n
+func (m *roundModel) ends(i int, clean bool) {
+	m.working[i], m.clean[i], m.cut[i], m.last = false, clean, !clean, i
 }
 
 // looked is the manager having looked at the task with every event handled.
@@ -132,10 +113,10 @@ func (m *roundModel) looked() {
 		m.halted[0], m.halted[1] = m.halted[0] || m.cut[0], m.halted[1] || m.cut[1]
 		m.open, m.pending, m.clean, m.cut = false, true, [2]bool{}, [2]bool{}
 	case !m.cut[m.last] || m.unseen:
-	case m.unheard && m.cut[1-m.last]:
-		m.gap = true
 	default:
-		m.said[m.last] = true
+		if agent := "ab"[m.last : m.last+1]; !strings.Contains(m.said, agent) {
+			m.said += agent
+		}
 	}
 }
 
@@ -421,16 +402,56 @@ func (w *roundWorld) restarts() {
 	w.spend(roundStep)
 }
 
-// toldInterrupted counts the supervision messages that told the supervisor the task's round was interrupted.
-func (w *roundWorld) toldInterrupted() (n int) {
+// toldInterrupted names each interruption's agent in delivery order. Both agents can share a computer.
+func (w *roundWorld) toldInterrupted() (said string) {
 	w.hub.resumeFakeHub.mu.Lock()
 	defer w.hub.resumeFakeHub.mu.Unlock()
 	for _, m := range w.hub.resumeFakeHub.sends {
-		if text := fmt.Sprint(m["text"]); m["session_id"] == "main0001" && strings.Contains(text, w.todoID) && strings.Contains(text, "signal=interrupted") {
-			n++
+		text := fmt.Sprint(m["text"])
+		if m["session_id"] != "main0001" || !strings.Contains(text, w.todoID) || !strings.Contains(text, "signal=interrupted") {
+			continue
+		}
+		switch {
+		case strings.Contains(text, "session_id="+w.ref(0).SessionID[:8]):
+			said += "a"
+		case strings.Contains(text, "session_id="+w.ref(1).SessionID[:8]):
+			said += "b"
+		default:
+			said += "?"
 		}
 	}
-	return n
+	return said
+}
+
+// interruptedReceipts checks both parts of the run identity, including when a sweep found its end.
+func (w *roundWorld) interruptedReceipts() (counts [2]int) {
+	rows, err := w.store.Feed(w.t.Context(), "", time.Time{}, 0)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	for _, row := range rows {
+		if row.Kind != "receipt" || row.Ref != w.todoID {
+			continue
+		}
+		var body struct {
+			assistant.SessionRef
+			State string
+		}
+		if err := json.Unmarshal(row.Body, &body); err != nil {
+			w.t.Fatal(err)
+		}
+		if body.State == "interrupted" {
+			switch body.SessionRef {
+			case w.ref(0):
+				counts[0]++
+			case w.ref(1):
+				counts[1]++
+			default:
+				w.t.Fatalf("interrupted receipt for unknown run %s/%s", body.MachineID, body.SessionID)
+			}
+		}
+	}
+	return counts
 }
 
 // playRounds plays ops on a world whose second agent lives on machine, with its clock skew away from the manager's,
@@ -438,13 +459,12 @@ func (w *roundWorld) toldInterrupted() (n int) {
 // onDatabase keeps the manager's state in a database, which a restart needs (the test is skipped without one).
 func playRounds(t *testing.T, judge *roundJudge, ops, machine string, skew time.Duration, onDatabase bool) error {
 	t.Helper()
-	_, _, err := playRoundsTold(t, judge, ops, machine, skew, onDatabase)
+	_, err := playRoundsTold(t, judge, ops, machine, skew, onDatabase)
 	return err
 }
 
-// playRoundsTold is playRounds, with how many interruptions the supervisor was told of in the end and whether that
-// number was compared with the model's after every step (it is not once the sequence is in a known gap).
-func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew time.Duration, onDatabase bool) (told int, counted bool, err error) {
+// playRoundsTold also counts each agent's interrupted receipts in the in-memory feed.
+func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew time.Duration, onDatabase bool) (receipts [2]int, err error) {
 	t.Helper()
 	if onDatabase && os.Getenv(dbtest.Env) == "" {
 		t.Skip(dbtest.Env + " not set") // skipped in fake time, the test would count as passed
@@ -459,7 +479,9 @@ func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew t
 		w := newRoundWorld(t, judge, store, machine, skew)
 		defer func() { w.end() }()
 		m, base := &roundModel{}, judge.calls.Load()
-		defer func() { told, counted = w.toldInterrupted(), !m.gap }()
+		if !onDatabase {
+			defer func() { receipts = w.interruptedReceipts() }()
+		}
 		check := func(i int, op rune) error {
 			cur := readStaleTodo(t, w.s, w.todoID)
 			judged, told := int(judge.calls.Load()-base), w.toldInterrupted()
@@ -470,8 +492,8 @@ func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew t
 				return fmt.Errorf("%q on %s, step %d (%c): the round is open: %v, want %v (%+v)", ops, machine, i, op, !m.open, m.open, *m)
 			case m.pending && cur.Supervision.State != "pending_review":
 				return fmt.Errorf("%q on %s, step %d (%c): the judged round is %q, want it to wait for its review", ops, machine, i, op, cur.Supervision.State)
-			case !m.gap && told != m.told():
-				return fmt.Errorf("%q on %s, step %d (%c): the supervisor was told of %d interruption(s), want %d (%+v)", ops, machine, i, op, told, m.told(), *m)
+			case told != m.said:
+				return fmt.Errorf("%q on %s, step %d (%c): the supervisor was told of interruptions %q, want %q (%+v)", ops, machine, i, op, told, m.said, *m)
 			}
 			return nil
 		}
@@ -485,13 +507,13 @@ func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew t
 				m.starts(agent)
 				w.starts(agent)
 			case roundOpEndFirst, roundOpCutFirst:
-				m.ends(0, op == roundOpEndFirst, false)
+				m.ends(0, op == roundOpEndFirst)
 				w.ends(0, op == roundOpEndFirst, false, true)
 			case roundOpEndSecond, roundOpQuietSecond:
-				m.ends(1, true, false)
+				m.ends(1, true)
 				w.ends(1, true, false, op == roundOpEndSecond)
 			case roundOpCutSecond, roundOpStopSecond:
-				m.ends(1, false, op == roundOpStopSecond)
+				m.ends(1, false)
 				m.unseen = op == roundOpStopSecond && m.halted[0]
 				w.ends(1, false, op == roundOpStopSecond, op == roundOpCutSecond)
 			case roundOpRework:
@@ -524,7 +546,7 @@ func playRoundsTold(t *testing.T, judge *roundJudge, ops, machine string, skew t
 			err = fmt.Errorf("%q on %s: the refused acceptance closed the task or its round", ops, machine)
 		}
 	})
-	return told, counted, err
+	return receipts, err
 }
 
 // roundTimings shortens what the manager waits before it tells its supervisor, for the length of the test, and keeps
@@ -574,6 +596,12 @@ func TestARoundIsJudgedOnlyByWorkFromThatRoundKnownSequences(t *testing.T) {
 		{"abBibkbB", "and the second agent's own end after it is judged"},
 		{"ai", "the first agent itself is interrupted in the next round"},
 		{"aibB", "and the second agent finishes it"},
+		{"aibkx", "a restart after both interruptions does not repeat either message"},
+		{"abikx", "a restart after a stopped interruption beside an earlier idle one does not repeat either"},
+		{"abkix", "a restart after a heard interruption beside an earlier stopped one does not repeat either"},
+		{"aibxk", "the second agent stops after the manager restarts"},
+		{"abjibxk", "the second agent works again before restart and stops afterwards"},
+		{"baijbxk", "restart does not repeat an interruption already told for the second agent"},
 		{"bkx", "a restart after the interruption: the next manager does not judge the round either"},
 		{"bjxp", "the same with the second agent left open"},
 		{"bxk", "a restart while the second agent works, then the interruption"},
@@ -592,40 +620,316 @@ func TestARoundIsJudgedOnlyByWorkFromThatRoundKnownSequences(t *testing.T) {
 	}
 }
 
-// TestWhatIsToldOfAnInterruptionInTheKnownGaps pins, as plain numbers, how many interruptions the supervisor is told
-// of today in the shapes where the model does not say (roundModel.gap), so that a fix of either gap fails here and
-// the number and the model are then to be put right. Each row has the count on one computer and on two.
+// When both agents were interrupted, the last end is the one to report, even when only the sweep
+// saw it (#48428). A later heard turn may have its own receipt but must not repeat the message (#48429).
 func TestWhatIsToldOfAnInterruptionInTheKnownGaps(t *testing.T) {
 	roundTimings(t)
 	judge := newRoundJudge(t)
 	for _, tc := range []struct {
-		ops  string
-		told [2]int
-		what string
+		ops      string
+		receipts [2]int
 	}{
-		{"aibk", [2]int{1, 1}, "#48428: should be 2, the second agent's interruption is never told"},
-		{"abjibk", [2]int{1, 1}, "#48428: should be 2, likewise after both were interrupted and the first was told"},
-		{"aibkbj", [2]int{2, 2}, "the second agent is told once the manager hears an interruption of it"},
-		{"abik", [2]int{1, 1}, "one message, for the first agent's receipt and naming the second agent"},
-		{"baijbk", [2]int{1, 1}, "#48428's shape with nothing owed: the second agent was told when it was heard, its unheard interruption adds no receipt and no message"},
-		{"abikbj", [2]int{1, 2}, "#48429: should be 1 on two computers too, the second agent is told twice"},
-		{"abikaibj", [2]int{2, 3}, "#48429: should be 2 on two computers too"},
+		{"aibk", [2]int{1, 1}},
+		{"abjibk", [2]int{1, 1}},
+		{"aibkbj", [2]int{1, 2}},
+		{"abik", [2]int{0, 1}},
+		{"baijbk", [2]int{0, 1}},
+		{"abikbj", [2]int{0, 2}},
+		{"abikaibj", [2]int{1, 2}},
+		{"abki", [2]int{1, 0}},
 	} {
-		for i, machine := range []string{"box", "box2"} {
-			t.Run(tc.ops+"/"+machine, func(t *testing.T) {
-				told, counted, err := playRoundsTold(t, judge, tc.ops, machine, 0, false)
-				if err != nil {
-					t.Fatalf("%s: %v", tc.what, err)
-				}
-				if counted {
-					t.Fatalf("%q on %s is no known gap for the model: its count belongs with the known sequences", tc.ops, machine)
-				}
-				if told != tc.told[i] {
-					t.Fatalf("%q on %s: the supervisor was told of %d interruption(s), want %d (%s)", tc.ops, machine, told, tc.told[i], tc.what)
-				}
-			})
+		for _, machine := range []string{"box", "box2"} {
+			skews := []time.Duration{0}
+			if machine == "box2" {
+				skews = append(skews, -time.Hour, -time.Minute, time.Minute, time.Hour)
+			}
+			for _, skew := range skews {
+				t.Run(fmt.Sprintf("%s/%s/%s", tc.ops, machine, skew), func(t *testing.T) {
+					receipts, err := playRoundsTold(t, judge, tc.ops, machine, skew, false)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if receipts != tc.receipts {
+						t.Fatalf("interrupted receipts by agent = %v, want %v", receipts, tc.receipts)
+					}
+				})
+			}
 		}
 	}
+}
+
+// TestUnheardAndMissedStartInterruptionsBesideCoveredPeer verifies two edge cases beside an
+// already-receipted interruption in the same round:
+//   - when a stopped peer's interruption is already receipted, a later unheard interruption on the
+//     open agent is recorded and told rather than diverted back to the stopped peer;
+//   - when one agent's interruption is receipted and the peer later runs a turn whose start was
+//     never observed (missed start) and ends interrupted, that turn is still recovered and told.
+func TestUnheardAndMissedStartInterruptionsBesideCoveredPeer(t *testing.T) {
+	roundTimings(t)
+	judge := newRoundJudge(t)
+	for _, tc := range []struct {
+		name     string
+		setup    func(*roundWorld)
+		step     func(*roundWorld)
+		wantSaid string
+		wantRec  [2]int
+		skews    []time.Duration
+	}{
+		{
+			name: "unheard first agent after receipted stopped peer",
+			setup: func(w *roundWorld) {
+				w.starts(0)
+				w.spend(roundStep)
+				w.starts(1)
+				w.spend(roundStep)
+				w.ends(0, false, false, true)
+				w.spend(roundStep)
+				w.ends(1, false, true, false)
+				w.sweeps()
+			},
+			step: func(w *roundWorld) {
+				w.starts(0)
+				w.spend(roundStep)
+				w.ends(0, false, false, false) // unheard interruption on A after B is receipted
+				w.sweeps()
+			},
+			wantSaid: "ba",
+			wantRec:  [2]int{1, 1},
+			skews:    []time.Duration{0, -time.Hour, time.Hour},
+		},
+		{
+			name: "repeated unheard first agent does not resurrect covered stopped peer",
+			setup: func(w *roundWorld) {
+				w.starts(0)
+				w.spend(roundStep)
+				w.ends(0, false, false, true)
+				w.spend(roundStep)
+				w.starts(1)
+				w.spend(roundStep)
+				w.ends(1, false, true, false)
+				w.sweeps()
+				w.starts(0)
+				w.spend(roundStep)
+				w.ends(0, false, false, false)
+				w.sweeps()
+			},
+			step: func(w *roundWorld) {
+				w.ends(0, false, false, false) // missed start + unheard interruption on A
+				w.sweeps()
+			},
+			wantSaid: "ab",
+			wantRec:  [2]int{3, 1},
+			skews:    []time.Duration{0, -time.Hour, time.Hour},
+		},
+		{
+			name: "missed start idle peer after receipted interruption",
+			setup: func(w *roundWorld) {
+				w.starts(0)
+				w.spend(roundStep)
+				w.starts(1)
+				w.spend(roundStep)
+				w.ends(1, false, false, true)
+				w.spend(roundStep)
+				w.sweeps() // advance past linkedAt so a behind-clock peer's later turn stays after linkedAt
+				w.ends(0, false, false, true)
+				w.spend(roundStep)
+			},
+			step: func(w *roundWorld) {
+				w.ends(1, false, false, false) // missed start + unheard idle interruption on B
+				w.sweeps()
+			},
+			wantSaid: "ab",
+			wantRec:  [2]int{1, 1},
+			skews:    []time.Duration{0, -20 * time.Second, time.Hour},
+		},
+		{
+			name: "missed start stopped peer after receipted interruption",
+			setup: func(w *roundWorld) {
+				w.starts(0)
+				w.spend(roundStep)
+				w.starts(1)
+				w.spend(roundStep)
+				w.ends(1, false, false, true)
+				w.spend(roundStep)
+				w.ends(0, false, false, true)
+				w.spend(roundStep)
+				w.sweeps()
+			},
+			step: func(w *roundWorld) {
+				w.ends(1, false, true, false) // missed start + unheard stopped interruption on B
+				w.sweeps()
+			},
+			wantSaid: "ab",
+			wantRec:  [2]int{1, 1},
+			skews:    []time.Duration{0, -time.Hour, time.Hour},
+		},
+	} {
+		for _, machine := range []string{"box", "box2"} {
+			skews := []time.Duration{0}
+			if machine == "box2" {
+				skews = tc.skews
+			}
+			for _, skew := range skews {
+				t.Run(fmt.Sprintf("%s/%s/%s", tc.name, machine, skew), func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						w := newRoundWorld(t, judge, newResumeFakeStore(), machine, skew)
+						defer func() { w.end() }()
+						tc.setup(w)
+						tc.step(w)
+						if got := w.toldInterrupted(); got != tc.wantSaid {
+							t.Fatalf("told interruptions = %q, want %q", got, tc.wantSaid)
+						}
+						if got := w.interruptedReceipts(); got != tc.wantRec {
+							t.Fatalf("interrupted receipts = %v, want %v", got, tc.wantRec)
+						}
+					})
+				})
+			}
+		}
+	}
+}
+
+type inboxSeedStore struct {
+	*resumeFakeStore
+	armMu  sync.Mutex
+	events map[string]any
+}
+
+func (s *inboxSeedStore) PutSetting(ctx context.Context, key string, v any) error {
+	if key == "assistant.task_turns" {
+		s.armMu.Lock()
+		events := s.events
+		s.events = nil
+		s.armMu.Unlock()
+		if events != nil {
+			b, err := json.Marshal(v)
+			if err != nil {
+				return err
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(b, &doc); err != nil {
+				return err
+			}
+			doc["inbox_events"] = events
+			if err := s.resumeFakeStore.PutSetting(ctx, key, doc); err != nil {
+				return err
+			}
+			return fmt.Errorf("reload turn ledger with seeded inbox events")
+		}
+	}
+	return s.resumeFakeStore.PutSetting(ctx, key, v)
+}
+
+// TestCoveredPeerInboxEventStillReconciles verifies that an Inbox-pinned no-output settlement
+// does not mark an unhandled stopped peer covered and suppress that peer's unheard interruption
+// report, and that an idle peer with a pending Inbox event still reconciles beside a receipted
+// interruption.
+func TestCoveredPeerInboxEventStillReconciles(t *testing.T) {
+	roundTimings(t)
+	judge := newRoundJudge(t)
+	seedInboxEvent := func(t *testing.T, st *inboxSeedStore, w *roundWorld, eventID string, agentIdx int, prompt string) {
+		t.Helper()
+		ref := w.ref(agentIdx)
+		st.armMu.Lock()
+		st.events = map[string]any{
+			eventID: map[string]any{
+				"id":      eventID,
+				"key":     "pr-review-" + eventID,
+				"todo":    w.todoID,
+				"machine": ref.MachineID,
+				"session": ref.SessionID,
+				"prompt":  prompt,
+				"inbox": map[string]any{
+					"item":    "item-" + eventID,
+					"summary": "Review update " + eventID,
+				},
+			},
+		}
+		st.armMu.Unlock()
+		// A rework review records a turn directive in assistant.task_turns, triggering the one-shot reload.
+		if _, err := runToolOn(t, w.s, "server", "main0001", "task_review", map[string]any{
+			"todo_id": w.todoID, "verdict": "rework", "note": "Handle incoming review",
+		}); err != nil {
+			t.Fatalf("task_review rework: %v", err)
+		}
+		w.spend(roundStep)
+	}
+	endSilentClosed := func(w *roundWorld, i int, prompt string, heard bool) {
+		a := w.agents[i]
+		w.turns++
+		w.tick(i, proto.StatusIdle, proto.StateIdle)
+		id := fmt.Sprintf("silent-%d", w.turns)
+		a.items = append(a.items,
+			proto.Item{ID: "u-" + id, Role: "user", Kind: proto.KindText, Text: prompt, TS: a.at.Add(-2 * time.Second)},
+			proto.Item{ID: "d-" + id, Role: "system", Kind: "turn_duration", TS: a.at,
+				TurnDuration: &proto.TurnDuration{DurationMS: 1200, Source: "codex_task_complete", TurnID: id}},
+		)
+		w.hub.setItems(a.row.SessionID, a.items...)
+		w.publish()
+		if heard {
+			w.s.TurnEnded(w.t.Context(), w.ref(i))
+		}
+	}
+	sentToSession := func(w *roundWorld, sid, substr string) int {
+		w.hub.resumeFakeHub.mu.Lock()
+		defer w.hub.resumeFakeHub.mu.Unlock()
+		n := 0
+		for _, m := range w.hub.resumeFakeHub.sends {
+			if m["session_id"] == sid && strings.Contains(fmt.Sprint(m["text"]), substr) {
+				n++
+			}
+		}
+		return n
+	}
+
+	t.Run("inbox-pinned no-output settlement does not suppress unhandled stopped peer", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			st := &inboxSeedStore{resumeFakeStore: newResumeFakeStore()}
+			w := newRoundWorld(t, judge, st, "box", 0)
+			defer func() { w.end() }()
+			prompt := "Handle review comment ev-first"
+			seedInboxEvent(t, st, w, "ev-first", 0, prompt)
+			w.starts(0)
+			w.spend(roundStep)
+			w.starts(1)
+			w.spend(roundStep)
+			w.ends(1, false, true, false)       // unheard stopped abort on B
+			endSilentClosed(w, 0, prompt, true) // heard no-output inbox settlement on A (retries A, sends no interruption notice)
+			w.spend(roundStep)
+			w.sweeps()
+			w.sweeps()
+			if got := sentToSession(w, w.ref(0).SessionID, prompt); got != 1 {
+				t.Fatalf("redeliveries to inbox recipient A = %d, want 1", got)
+			}
+			if got := w.toldInterrupted(); got != "b" {
+				t.Fatalf("told interruptions = %q, want %q", got, "b")
+			}
+			if got := w.interruptedReceipts(); got != [2]int{1, 1} {
+				t.Fatalf("interrupted receipts = %v, want [1 1]", got)
+			}
+		})
+	})
+
+	t.Run("idle peer with pending inbox event reconciles beside receipted interruption", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			st := &inboxSeedStore{resumeFakeStore: newResumeFakeStore()}
+			w := newRoundWorld(t, judge, st, "box", 0)
+			defer func() { w.end() }()
+			prompt := "Handle review comment ev-idle"
+			seedInboxEvent(t, st, w, "ev-idle", 1, prompt)
+			w.starts(0)
+			w.spend(roundStep)
+			w.starts(1)
+			w.spend(roundStep)
+			endSilentClosed(w, 1, prompt, false) // unheard no-output turn on B
+			w.ends(0, false, false, true)        // heard interruption on A
+			w.spend(roundStep)
+			w.sweeps()
+			if got := sentToSession(w, w.ref(1).SessionID, prompt); got != 1 {
+				t.Fatalf("redeliveries to inbox recipient B = %d, want 1", got)
+			}
+		})
+	})
 }
 
 // Which round an end belongs to is not read from a clock: with the second agent's computer an hour behind or ahead of
@@ -655,22 +959,11 @@ func TestARoundIsJudgedOnlyByWorkFromThatRound(t *testing.T) {
 	if onDatabase {
 		alphabet += string(roundOpRestart) // a restart needs the manager's state in a database
 	}
-	var worlds, counted int
 	rapid.Check(t, func(rt *rapid.T) {
 		ops := rapid.StringOfN(rapid.RuneFrom([]rune(alphabet)), 1, 10, -1).Draw(rt, "ops")
 		machine := rapid.SampledFrom([]string{"box", "box2"}).Draw(rt, "machine")
-		_, whole, err := playRoundsTold(t, judge, ops, machine, 0, onDatabase)
-		if err != nil {
+		if err := playRounds(t, judge, ops, machine, 0, onDatabase); err != nil {
 			rt.Fatal(err)
 		}
-		if worlds++; whole {
-			counted++
-		}
 	})
-	// A sequence in a known gap is not compared on that one number (roundModel.gap): were that most of them, the
-	// property would say little of what the supervisor is told.
-	t.Logf("what the supervisor was told was counted to the end in %d of %d worlds", counted, worlds)
-	if 2*counted < worlds {
-		t.Errorf("what the supervisor was told was counted in %d of %d worlds only: the known gaps' shape is too wide", counted, worlds)
-	}
 }
