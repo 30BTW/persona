@@ -6,7 +6,7 @@
     },
     "agent_reply_suffix": {
       "title": "/agent reply suffix",
-      "description": "The AI disclosure added to replies to your own commands (default /agent) and self-mentions. Pushes and guest replies without a separate suffix also use it. Fewer than 4 characters after trimming restores the default. Messages ending with this line cannot trigger the assistant or command hooks."
+      "description": "The AI disclosure added to replies to your own commands (default /agent), self-mentions, and active reaction trigger rules (unless routes.json agent_defaults.suffix overrides it). Pushes and guest replies without a separate suffix also use it. Fewer than 4 characters after trimming restores the default. Messages ending with this line cannot trigger the assistant or command hooks."
     },
     "guest_dm_progress": {
       "title": "Progress on visitor commands",
@@ -215,7 +215,7 @@
     },
     "reaction_triggers": {
       "title": "Reaction trigger rules",
-      "description": "Empty by default, which turns this off. Each rule names one Feishu reaction. When you put it on any message, yours or somebody else's, that message and what was said around it go privately to the assistant. Only reactions the signed-in account itself puts on after this sign-in count. Each reaction works once per message, also after you take it off and put it back on. Excluded chats never trigger. Answers are never sent to the chat the message is in, and the message gets no reaction from Persona. The first matching rule wins, up to 20. Results go to the Persona conversation chosen for the Feishu reactions channel.",
+      "description": "Empty by default, which turns this off. Each rule names one Feishu reaction. When reply_target is explicitly set to \"Reply in original chat (same as /agent)\", putting that reaction on any message hands it and surrounding context to the assistant on the same larkx channel, chat filters, and reply pipeline as /agent (with OnIt/DONE progress reactions, AI disclosure suffix, real @ mentions, and topic routing; top-level group reply overrides do not apply). Legacy 0.28–0.30 rules with blank, private, or self_chat reply_target stay schema-valid on upgrade and are automatically paused so they never silently post to the original chat. Only fresh reactions the signed-in account puts on after sign-in count, once per message and reaction. Excluded chats never trigger, and Persona's own reactions never loop. The first matching active rule wins, up to 20.",
       "properties": {
         "emoji": {
           "title": "Reaction key",
@@ -223,7 +223,7 @@
         },
         "prompt": {
           "title": "What the assistant should do",
-          "description": "What putting on this reaction says to the assistant, such as \"Turn this message into a to-do and follow up\". When empty, the assistant decides: it does what it can and creates to-dos for the rest."
+          "description": "What putting on this reaction says to the assistant, such as \"Turn this message into a to-do and follow up\". When empty, uses the default behavior (like an empty /agent, inferring what to do from the target message and context)."
         },
         "scope": {
           "title": "Where it applies",
@@ -236,10 +236,11 @@
         },
         "reply_target": {
           "title": "Where the answer goes",
-          "description": "Persona only when empty. Only you can see either one. There is no option to answer in the original chat.",
+          "description": "Explicitly select \"Reply in original chat (same as /agent)\" to activate this rule on the main larkx channel. Blank, private, and self_chat legacy rules from 0.28–0.30 are paused after upgrade and never post silently to the original chat.",
           "choices": {
-            "private": "Persona only",
-            "self_chat": "Also to my own Feishu chat with myself"
+            "source_chat": "Reply in original chat (same as /agent)",
+            "private": "Legacy: Persona only (disabled)",
+            "self_chat": "Legacy: own self-chat (disabled)"
           }
         },
         "context_messages": {
@@ -254,11 +255,11 @@
     },
     "perspective_enabled": {
       "title": "Enable Owner Perspective guidance",
-      "description": "Off by default (zero behavior change on upgrade). When on, injects an opt-in Owner Perspective advisory section into /agent and trusted-sender turns structured as Decision before Style across four layers (Persona, Perspective heuristics, Relationship scope, and Style). Does not apply to isolated guest_dm_* turns. Immutable security, chat permission scope, anti-prompt-injection, outbound confirmation gates, and AI disclosure suffixes always override Perspective guidance."
+      "description": "Off by default (zero behavior change on upgrade). When on, injects an opt-in Owner Perspective advisory section into /agent, reaction-trigger, and trusted-sender turns structured as Decision before Style across four layers (Persona, Perspective heuristics, Relationship scope, and Style). Does not apply to isolated guest_dm_* turns. Immutable security, chat permission scope, anti-prompt-injection, outbound confirmation gates, and AI disclosure suffixes always override Perspective guidance."
     },
     "perspective_mode": {
       "title": "Owner Perspective mode",
-      "description": "Applies only when Owner Perspective guidance is enabled, on /agent and trusted-sender turns. Default draft_confirm preserves all outbound and phone confirmation gates and holds uncertain, sensitive, or commitment-bearing replies for owner confirmation. Direct applies Perspective heuristics directly to reply framing while still obeying every security, scope, and confirmation gate.",
+      "description": "Applies only when Owner Perspective guidance is enabled, on /agent, reaction-trigger, and trusted-sender turns. Default draft_confirm preserves all outbound and phone confirmation gates and holds uncertain, sensitive, or commitment-bearing replies for owner confirmation. Direct applies Perspective heuristics directly to reply framing while still obeying every security, scope, and confirmation gate.",
       "choices": {
         "draft_confirm": "Draft & confirm (recommended)",
         "direct": "Direct (still obeys all safety gates)"
@@ -270,7 +271,7 @@
     },
     "perspective_inline_notes": {
       "title": "Owner Perspective inline notes",
-      "description": "Optional inline notes (up to 4000 characters) for quick four-layer Perspective heuristics (Persona, Perspective decision rules, Relationship boundaries, Style) without managing a separate file. Active only when Owner Perspective guidance is enabled on /agent and trusted-sender turns, and always subordinate to security, scope, and confirmation rules."
+      "description": "Optional inline notes (up to 4000 characters) for quick four-layer Perspective heuristics (Persona, Perspective decision rules, Relationship boundaries, Style) without managing a separate file. Active only when Owner Perspective guidance is enabled on /agent, reaction-trigger, and trusted-sender turns, and always subordinate to security, scope, and confirmation rules."
     },
     "perspective_use_memory_hints": {
       "title": "Coordinate with memory and outbound style hints",
@@ -278,9 +279,9 @@
     }
   },
   "channel": {
-    "larkx_reaction": {
-      "name": "Feishu reactions",
-      "description": "Put a reaction from your reaction trigger rules on a Feishu message to hand it to the assistant privately. Answers stay in this channel's Persona conversation, or also go to your own Feishu chat with yourself. They are never posted in the original chat. Does nothing without a rule."
+    "larkx": {
+      "name": "Feishu /agent",
+      "description": "Send a message with your trigger prefix (default /agent), mention yourself, or add a reaction whose rule explicitly sets reply_target to source_chat in any Feishu chat to invoke the assistant; answers reply under that message as you with the AI disclosure suffix (unless routes.json agent_defaults.suffix or outbound_sender overrides it). Opens one conversation per request/topic by default. Pushes and main-chat sync go only to your own Feishu self-chat."
     }
   }
 }

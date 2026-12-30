@@ -15,7 +15,7 @@ from .guest_pace import (COOLDOWN_MOST, COOLDOWN_SECONDS, DEBOUNCE_MOST, DELAY_M
 from .guest_rules import GuestRules
 from .hooks import Hooks
 from .perspective import normalize_perspective_config
-from .reaction_triggers import REACTION_CHANNEL, normalize_reaction_triggers
+from .reaction_triggers import legacy_reaction_trigger_hint, parse_reaction_triggers
 from .routes import load_route_config, route_file_signature, routes_path
 from .store import Store
 from .wire import Peer, RpcError
@@ -59,17 +59,14 @@ class Plugin:
             raise RpcError("initialize first", "not_initialized")
         if method == "ping":
             return {}
-        channel, methods = ID, self.connector.channel_methods
-        if params.get("contribution") == REACTION_CHANNEL:
-            channel, methods = REACTION_CHANNEL, self.connector.reaction_channel_methods
-        for namespace, own, methods in ((NAMESPACE, ID, self.connector.methods), (CHANNEL_NAMESPACE, channel, methods)):
+        for namespace, methods in ((NAMESPACE, self.connector.methods), (CHANNEL_NAMESPACE, self.connector.channel_methods)):
             if not method.startswith(namespace):
                 continue
             name = method[len(namespace):]
             fn = methods.get(name)
             if fn is None:
                 raise RpcError("unknown method " + method, "unknown_method")
-            if (params.get("contribution") or ID) != own:
+            if (params.get("contribution") or ID) != ID:
                 raise RpcError("no contribution " + str(params.get("contribution")), "no_contribution")
             return fn(params)
         raise RpcError("unknown method " + method, "unknown_method")
@@ -93,7 +90,7 @@ class Plugin:
             try:
                 command_threads = normalize_command_threads(config.get("agent_command_threads"), prefix)
                 trusted_rules = normalize_agent_trusted_rules(config.get("agent_trusted_rules"), suffix=effective_suffix)
-                reaction_rules = normalize_reaction_triggers(config.get("reaction_triggers"))
+                reaction_rules, legacy_reaction_count = parse_reaction_triggers(config.get("reaction_triggers"))
                 routes_signature = route_file_signature(routes_path(data_dir))
                 routes, chat_filters = load_route_config(data_dir, prefix)
             except ValueError as error:
@@ -146,6 +143,12 @@ class Plugin:
                     bounded(config.get("guest_dm_question_max_chars"), QUESTION_CHARS, 4000) or QUESTION_CHARS)
             if reaction_rules:
                 self.connector.configure_reaction_triggers(reaction_rules)
+            if legacy_reaction_count:
+                hub.log(
+                    "reaction triggers: %d legacy or unconfirmed rule(s) paused after unifying with /agent; "
+                    "set reply_target to 'source_chat' to enable replies in the original chat" % legacy_reaction_count
+                )
+                self.connector.reaction_trigger_hints = [legacy_reaction_trigger_hint(legacy_reaction_count, locale=locale)]
             self.connector.topics = config.get("agent_group_topics", True) is not False
             self.connector.reply_in_thread = config.get("agent_reply_in_thread", True) is not False
             self.connector.quoted_reply_target = normalize_quoted_reply_target(config.get("agent_quoted_reply_target"))

@@ -2,7 +2,7 @@
   "manifest_version": 1,
   "id": "larkx",
   "name": "飞书（LarkAgentX）",
-  "version": "0.30.2",
+  "version": "0.31.0",
   "description": "用 LarkAgentX 以你本人的身份接飞书：扫码登录即可同步现有会话和未读消息，全部历史聊天、实时消息与云文档/Wiki 可进知识库并抓事件进收件箱（支持隐私排除会话、自动表情确认、飞书已读自动结单与实时快照），支持在 Persona 内原生打开飞书文档（docx/wiki/docs）与助手读取文档正文，经手机确认后以你的身份发送、编辑、转发或撤回；支持消息/文档搜索、上下文与完整话题回溯、已读状态查询、在任意会话里以触发前缀（默认 /agent）或 @自己交给助手、按规则授权受信任发送人触发完整助手，以及按人和群设置白名单访客的提问范围、话题和回复模式。走逆向的网页版协议，不是官方接口。",
   "publisher": "nwverse",
   "homepage": "https://github.com/cv-cat/LarkAgentX",
@@ -135,25 +135,13 @@
         "name": "飞书 /agent",
         "kind": "im",
         "connector": "larkx",
-        "description": "在任意飞书会话里以配置的触发前缀（默认 /agent，如「/agent 要做的事」）发消息，或在本人消息里 @自己，交给助手；助手以你的身份回复在那条消息下面，末尾标明 AI 代答。默认在群聊与私聊中按请求/话题各开一段助手对话（可在设置里关闭）。打开「推送也发到这里」或「同步主对话」后，这些消息只发到你和自己的飞书私聊，不进群。",
+        "description": "在任意飞书会话里以配置的触发前缀（默认 /agent，如「/agent 要做的事」）发消息、在本人消息里 @自己，或给消息贴上已显式设为回复到原会话的「表情触发规则」表情，交给助手；助手以你的身份回复在那条消息下面，末尾标明 AI 代答（若 routes.json 的 agent_defaults.suffix 或 outbound_sender 另行配置则以其为准）。默认在群聊与私聊中按请求/话题各开一段助手对话（可在设置里关闭）。打开「推送也发到这里」或「同步主对话」后，这些消息只发到你和自己的飞书私聊，不进群。",
         "capabilities": {
           "format": "markdown",
           "max_text": 4000,
           "asks": "none",
           "threads": true,
           "push": true
-        }
-      },
-      {
-        "id": "larkx_reaction",
-        "name": "飞书表情触发 / Feishu reactions",
-        "kind": "im",
-        "connector": "larkx",
-        "description": "你本人给飞书消息贴上「表情触发规则」里的表情，就把那条消息私下交给助手。回答留在这个频道的 Persona 对话里，规则要求时另发到你和自己的飞书私聊，不会发回原会话。没有规则时不起作用。\nPut a chosen reaction on a Feishu message to hand it to the assistant privately. Answers are never posted in the original chat.\n選んだリアクションを Feishu のメッセージに付けると、非公開でアシスタントに渡します。回答は元のチャットに投稿されません。",
-        "capabilities": {
-          "format": "markdown",
-          "max_text": 4000,
-          "asks": "none"
         }
       }
     ]
@@ -248,7 +236,7 @@
         "type": "string",
         "title": "/agent 回复末尾",
         "section": "channel",
-        "description": "你用触发前缀（默认 /agent）或 @自己发起请求时，助手在回复末尾加上这句 AI 代答标识。推送和未单独设置末尾的访客私聊回复也使用这句。去掉首尾空白后不足 4 个字符时使用默认标识。以这句结尾的消息不会再次触发助手或命令钩子。",
+        "description": "你用触发前缀（默认 /agent）、@自己或已启用原会话回复的表情触发规则发起请求时，助手在回复末尾加上这句 AI 代答标识（若 routes.json 的 agent_defaults.suffix 另行配置则以其为准）。推送和未单独设置末尾的访客私聊回复也使用这句。去掉首尾空白后不足 4 个字符时使用默认标识。以这句结尾的消息不会再次触发助手或命令钩子。",
         "maxLength": 100,
         "default": "🤖 AI 代答，仅供参考"
       },
@@ -339,7 +327,7 @@
         "type": "array",
         "title": "表情触发规则",
         "section": "channel",
-        "description": "默认空列表，即关闭。每条规则指定一个飞书表情：你本人给任意一条消息（自己或别人发的）贴上它，这条消息和前后文就会私下交给助手。只认登录账号本人在本次登录之后新贴的表情，同一条消息的同一个表情只触发一次，撤回再贴也不会重来；排除的会话不触发。回答绝不发回原会话，也不在原消息上点表情。按顺序取第一条符合的规则，最多 20 条。处理结果进入「飞书表情触发」频道指定的 Persona 对话。",
+        "description": "默认空列表，即关闭。每条规则指定一个飞书表情：将「回答去向」显式设为「回复到原会话（与 /agent 一致）」后，你本人给任意一条消息（自己或别人发的）贴上它，就会按与 /agent 相同的 larkx 主频道、会话过滤与回复管线把这条消息和前后文交给助手，触发时在目标消息上点处理中表情，回答以你的身份回到原会话或原话题（不支持群顶层回复覆盖）。旧版 0.28–0.30 中留空、private 或 self_chat 的规则升级后自动停用，不会未经确认向原会话发送回复。只认登录账号本人在本次登录之后新贴的表情，同一条消息的同一个表情只触发一次，撤回再贴也不会重来；排除的会话不触发，Persona 自己点的表情不会自循环。按顺序取第一条符合的已启用规则，最多 20 条。",
         "default": [],
         "maxItems": 20,
         "items": {
@@ -360,7 +348,7 @@
               "type": "string",
               "title": "要助手做什么",
               "maxLength": 2000,
-              "description": "贴上这个表情等于对助手说的话，如「把这条消息整理成待办并跟进」。留空时由助手判断：能做的直接做，要跟进的建待办。"
+              "description": "贴上这个表情等于对助手说的话，如「把这条消息整理成待办并跟进」。留空时走默认行为（像只发 /agent 一样，结合上下文和目标消息判断要做什么）。"
             },
             "scope": {
               "type": "string",
@@ -386,15 +374,19 @@
               "title": "回答去向",
               "oneOf": [
                 {
+                  "const": "source_chat",
+                  "title": "回复到原会话（与 /agent 一致）"
+                },
+                {
                   "const": "private",
-                  "title": "只留在 Persona"
+                  "title": "旧版：只留在 Persona（已停用，不触发）"
                 },
                 {
                   "const": "self_chat",
-                  "title": "同时发到我和自己的飞书私聊"
+                  "title": "旧版：发到我和自己的私聊（已停用，不触发）"
                 }
               ],
-              "description": "留空为只留在 Persona。两种都只有你自己能看到，没有发回原会话的选项。"
+              "description": "显式选「回复到原会话（与 /agent 一致）」才会启用该规则并通过 larkx 主频道回复到原会话或原话题。旧版 0.28–0.30 留空、private 或 self_chat 规则升级后自动停用，不会静默向原会话发消息。"
             },
             "context_messages": {
               "type": "integer",
@@ -947,7 +939,7 @@
         "type": "boolean",
         "title": "启用本人视角（Perspective）指引",
         "section": "advanced",
-        "description": "默认关闭（升级零变化）。开启后，在 /agent 与受信任发送人轮次的提示词中注入可选的「本人视角」指引，按「先判断动作、再调整语气」的四层结构（Persona 身份角色、Perspective 决策启发式、Relationship 关系上下文、Style 措辞节奏）辅助组织回复（不作用于隔离访客私聊 guest_dm_* 轮次）。所有安全规则、会话权限边界、反提示注入、外发确认闸门与 AI 代答末尾始终优先于本人视角指引。",
+        "description": "默认关闭（升级零变化）。开启后，在 /agent、表情触发与受信任发送人轮次的提示词中注入可选的「本人视角」指引，按「先判断动作、再调整语气」的四层结构（Persona 身份角色、Perspective 决策启发式、Relationship 关系上下文、Style 措辞节奏）辅助组织回复（不作用于隔离访客私聊 guest_dm_* 轮次）。所有安全规则、会话权限边界、反提示注入、外发确认闸门与 AI 代答末尾始终优先于本人视角指引。",
         "default": false
       },
       "perspective_mode": {
@@ -965,7 +957,7 @@
             "title": "直接应用视角（仍遵守全部安全闸门）"
           }
         ],
-        "description": "仅在开启「启用本人视角（Perspective）指引」后生效，作用于 /agent 与受信任发送人轮次。默认 draft_confirm：遇到不确定、需要反驳、涉及外部承诺或敏感判断时保守起草并留待本人确认，绝不弱化手机确认与外发审核闸门；direct 直接按本人视角组织回复，仍严格受限于全部安全边界与外发确认闸门。"
+        "description": "仅在开启「启用本人视角（Perspective）指引」后生效，作用于 /agent、表情触发与受信任发送人轮次。默认 draft_confirm：遇到不确定、需要反驳、涉及外部承诺或敏感判断时保守起草并留待本人确认，绝不弱化手机确认与外发审核闸门；direct 直接按本人视角组织回复，仍严格受限于全部安全边界与外发确认闸门。"
       },
       "perspective_profile_file": {
         "type": "string",
@@ -981,7 +973,7 @@
         "section": "advanced",
         "maxLength": 4000,
         "default": "",
-        "description": "可选，最多 4000 字。不想单独维护档案文件时，可直接在此填写四层本人视角要点（身份角色、判断决策启发式、关系边界、表达风格）。仅在开启本人视角总开关时注入 /agent 与受信任发送人轮次，优先级始终低于安全协议、会话权限边界与确认闸门。"
+        "description": "可选，最多 4000 字。不想单独维护档案文件时，可直接在此填写四层本人视角要点（身份角色、判断决策启发式、关系边界、表达风格）。仅在开启本人视角总开关时注入 /agent、表情触发与受信任发送人轮次，优先级始终低于安全协议、会话权限边界与确认闸门。"
       },
       "perspective_use_memory_hints": {
         "type": "boolean",
