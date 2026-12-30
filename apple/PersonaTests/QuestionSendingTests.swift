@@ -511,4 +511,185 @@ struct QuestionSendingTests {
         await model.resolve(ix, Resolution(allow: true))
         #expect(during == 0)
     }
+
+    @Test func queuedAnswerWaitFieldsDecodeAndRoundTrip() throws {
+        let json = #"""
+        {"id":"ix_1","machine_id":"m","session_id":"","kind":"question",
+         "can_queue_answer":true,"answer_delivery":"queued",
+         "answer_queued_at":"2026-12-21T14:00:00+08:00",
+         "answer_wait_reason":"claude_hook_unavailable","can_interrupt_answer":true}
+        """#
+        let ix = try JSON.decoder.decode(Interaction.self, from: Data(json.utf8))
+        let expectedAt = try #require(JSON.parseDate("2026-12-21T06:00:00Z"))
+        #expect(ix.answerQueuedAt == expectedAt)
+        #expect(ix.answerWaitReason == "claude_hook_unavailable")
+        #expect(ix.canInterruptAnswer == true)
+        #expect(ix.canInterruptQueuedAnswer)
+
+        let encoded = try JSON.encoder.encode(ix)
+        let object = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        #expect(object["answer_queued_at"] as? String == "2026-12-21T06:00:00Z")
+        #expect(object["answer_wait_reason"] as? String == "claude_hook_unavailable")
+        #expect(object["can_interrupt_answer"] as? Bool == true)
+        #expect(try JSON.decoder.decode(Interaction.self, from: encoded) == ix)
+
+        // Missing, null, empty, malformed, and Go zero-time timestamps never fail decode or invent an elapsed clock.
+        for field in ["", #","answer_queued_at":null"#, #","answer_queued_at":"""#,
+                      #","answer_queued_at":"not-a-date""#, #","answer_queued_at":"0001-01-01T00:00:00Z""#] {
+            let raw = #"{"id":"ix_1","machine_id":"m","session_id":"","kind":"question","answer_delivery":"queued""# + field + "}"
+            let decoded = try JSON.decoder.decode(Interaction.self, from: Data(raw.utf8))
+            #expect(decoded.answerQueuedAt == nil)
+            #expect(decoded.answerWaitReason == nil)
+            #expect(decoded.canInterruptAnswer == nil)
+            #expect(!decoded.canInterruptQueuedAnswer)
+        }
+
+        // Resolution.interruptAndDeliver serializes strictly as {"action":"interrupt_and_deliver"}.
+        let body = try JSON.encoder.encode(Resolution.interruptAndDeliver)
+        let bodyObj = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(bodyObj.count == 1 && bodyObj["action"] as? String == "interrupt_and_deliver")
+    }
+
+    @Test func queuedWaitReasonCopyAndElapsedFormatting() throws {
+        let genericWorking = String(localized: "The current turn is running and safe in-turn delivery is unavailable.")
+        let cases: [(String?, String)] = [
+            ("checking", String(localized: "Checking how to deliver the answer.")),
+            ("working", genericWorking),
+            ("busy", genericWorking),
+            ("delivery_busy", String(localized: "Another message is being delivered to this Agent.")),
+            ("transcript_unavailable", String(localized: "The conversation record cannot be read right now.")),
+            ("native_layout", String(localized: "The native question screen could not be identified safely.")),
+            ("native_unavailable", String(localized: "The native question screen could not be identified safely.")),
+            ("native_changed", String(localized: "The native question changed before submission.")),
+            ("draft", String(localized: "The native answer editor contains a local draft.")),
+            ("protocol_unsupported", String(localized: "This Codex version does not support in-turn answers.")),
+            ("older_peer", String(localized: "Persona on the Agent's computer needs an update for safe in-turn answers.")),
+            ("compacting", String(localized: "The Agent is compacting its conversation.")),
+            ("multiple_questions", String(localized: "Several questions are open; the native target cannot be identified safely.")),
+            ("protocol_unavailable", String(localized: "The Codex connection is not ready to accept an in-turn answer.")),
+            ("claude_hook_unavailable", String(localized: "This question has no confirmed in-turn reply channel. Sending through the available channel would interrupt the turn.")),
+            ("future_unknown_code", genericWorking),
+            ("", genericWorking),
+            (nil, genericWorking),
+        ]
+        for (code, expected) in cases {
+            #expect(AnswerDelivery.waitReasonText(code) == expected)
+        }
+
+        let queuedAt = try #require(JSON.parseDate("2026-12-21T06:00:00Z"))
+        var ix = card()
+        ix.answerDelivery = AnswerDelivery.queued.rawValue
+        #expect(AnswerDelivery.statusLine(for: ix, now: queuedAt.addingTimeInterval(15))
+            == String(localized: "The answer is queued. It will be delivered when the Agent is idle."))
+
+        ix.answerWaitReason = "claude_hook_unavailable"
+        #expect(AnswerDelivery.statusLine(for: ix, now: queuedAt.addingTimeInterval(15))
+            == AnswerDelivery.waitReasonText("claude_hook_unavailable"))
+
+        ix.answerQueuedAt = queuedAt
+        #expect(AnswerDelivery.statusLine(for: ix, now: queuedAt.addingTimeInterval(12))
+            == "\(AnswerDelivery.waitReasonText("claude_hook_unavailable")) \(AnswerDelivery.waitElapsedText(seconds: 12))")
+        // Clock skew in the past clamps to 0s rather than rendering a negative duration.
+        #expect(AnswerDelivery.elapsedSeconds(since: queuedAt, now: queuedAt.addingTimeInterval(-5)) == 0)
+        #expect(AnswerDelivery.statusLine(for: ix, now: queuedAt.addingTimeInterval(-5))
+            == "\(AnswerDelivery.waitReasonText("claude_hook_unavailable")) \(AnswerDelivery.waitElapsedText(seconds: 0))")
+    }
+
+    @Test func answerLockedBypassAllowsInterruptOnlyForInterruptibleQueuedCards() throws {
+        var ix = card()
+        #expect(ix.allowsResolutionWhileLocked(answer))
+        #expect(!ix.allowsResolutionWhileLocked(.interruptAndDeliver))
+
+        ix.answerDelivery = AnswerDelivery.queued.rawValue
+        ix.canInterruptAnswer = false
+        #expect(ix.answerLocked)
+        #expect(!ix.allowsResolutionWhileLocked(answer))
+        #expect(!ix.allowsResolutionWhileLocked(.interruptAndDeliver))
+
+        ix.canInterruptAnswer = true
+        #expect(ix.answerLocked)
+        #expect(!ix.allowsResolutionWhileLocked(answer))
+        #expect(ix.allowsResolutionWhileLocked(.interruptAndDeliver))
+
+        ix.answerDelivery = AnswerDelivery.unconfirmed.rawValue
+        #expect(ix.answerLocked)
+        #expect(!ix.allowsResolutionWhileLocked(answer))
+        #expect(!ix.allowsResolutionWhileLocked(.interruptAndDeliver))
+
+        let first = try JSON.decoder.decode(Interaction.self, from: Data(
+            #"{"id":"ix_1","machine_id":"m","session_id":"","kind":"question","created_at":"2026-12-21T06:00:00Z","answer_delivery":"queued","can_interrupt_answer":true}"#.utf8))
+        let replacement = try JSON.decoder.decode(Interaction.self, from: Data(
+            #"{"id":"ix_1","machine_id":"m","session_id":"","kind":"question","created_at":"2026-12-21T06:00:01Z","answer_delivery":"queued","can_interrupt_answer":true}"#.utf8))
+        let updated = markInteractionInterruptRequested([first, replacement], interrupted: first)
+        #expect(updated[0].canInterruptAnswer == false)
+        #expect(updated[1].canInterruptAnswer == true)
+    }
+
+    @Test func interruptAndDeliverBypassesAnswerLockedPreventsReentryAndReconcilesSnapshots() async throws {
+        let hub = FakeHub()
+        let queuedAt = try #require(JSON.parseDate("2026-12-21T06:00:00Z"))
+        var draft = card()
+        draft.canQueueAnswer = true
+        draft.answerDelivery = AnswerDelivery.queued.rawValue
+        draft.answerQueuedAt = queuedAt
+        draft.answerWaitReason = "claude_hook_unavailable"
+        draft.canInterruptAnswer = true
+        let ix = draft
+        let model = model(hub, ix)
+
+        // Ordinary answer stays blocked by answerLocked even when can_interrupt_answer is true.
+        await model.resolve(ix, answer)
+        #expect(hub.sent("POST", path).isEmpty)
+
+        // Network/server failure on interrupt_and_deliver surfaces an error toast and keeps the button retryable.
+        hub.on("POST", path) { _ in throw APIError(status: 500, message: "delivery worker failed") }
+        await model.interruptQueuedAnswer(ix)
+        #expect(hub.sent("POST", path).count == 1)
+        #expect(!model.isInterruptingAnswer(ix.uid))
+        #expect(model.interactions[ix.uid]?.canInterruptAnswer == true)
+        #expect(model.toast?.style == .error && model.toast?.message == "delivery worker failed")
+        model.toast = nil
+
+        // In-flight interrupt blocks concurrent double-taps and sends {"action":"interrupt_and_deliver"} with an op ID.
+        hub.on("POST", path, json: #"{"ok":true,"status":"queued"}"#)
+        var slow = hub.client
+        let inner = slow.transport!
+        slow.transport = { req in
+            try await Task.sleep(for: .milliseconds(150))
+            return try await inner(req)
+        }
+        model.apiForTests = slow
+
+        let first = Task { @MainActor in await model.interruptQueuedAnswer(ix) }
+        try? await Task.sleep(for: .milliseconds(40))
+        #expect(model.isInterruptingAnswer(ix.uid))
+        await model.interruptQueuedAnswer(ix)
+        await first.value
+
+        let sent = hub.sent("POST", path)
+        #expect(sent.count == 2)
+        let lastReq = try #require(sent.last)
+        #expect(lastReq.headers[OpRetry.header] != nil)
+        let body = try #require(lastReq.body)
+        let decodedBody = try JSON.decoder.decode(Resolution.self, from: body)
+        #expect(decodedBody == .interruptAndDeliver)
+        #expect(!model.isInterruptingAnswer(ix.uid))
+        #expect(model.interactions[ix.uid]?.canInterruptAnswer == false)
+
+        // A stale snapshot from before the interrupt cannot restore canInterruptAnswer; a second tap sends nothing.
+        model.replaceInteractions("", [ix], askedAt: .distantPast)
+        #expect(model.interactions[ix.uid]?.canInterruptAnswer == false)
+        await model.interruptQueuedAnswer(ix)
+        #expect(hub.sent("POST", path).count == 2)
+
+        // A newer snapshot updates wait reason, queued timestamp, and interrupt availability on the same occurrence.
+        var refreshed = ix
+        refreshed.answerWaitReason = "delivery_busy"
+        refreshed.answerQueuedAt = queuedAt.addingTimeInterval(30)
+        refreshed.canInterruptAnswer = true
+        model.replaceInteractions("", [refreshed], askedAt: .distantFuture)
+        #expect(model.interactions[ix.uid]?.answerWaitReason == "delivery_busy")
+        #expect(model.interactions[ix.uid]?.answerQueuedAt == queuedAt.addingTimeInterval(30))
+        #expect(model.interactions[ix.uid]?.canInterruptAnswer == true)
+    }
 }

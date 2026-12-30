@@ -310,7 +310,11 @@ final class InteractionStore {
     }
 
     func noteAnswerDelivery(_ ix: Interaction, replacing previous: Interaction) {
-        guard ix.answerDelivery != previous.answerDelivery else { return }
+        guard ix.answerDelivery != previous.answerDelivery
+            || ix.answerQueuedAt != previous.answerQueuedAt
+            || ix.answerWaitReason != previous.answerWaitReason
+            || ix.canInterruptAnswer != previous.canInterruptAnswer
+        else { return }
         answerDeliveryChangedAt[ix.uid] = .now
         if ix.answerDeliveryState?.blocksAnswer == true, case .failed? = answerAttempts.progress(ix.uid) {
             answerAttempts.finishEvent(ix.uid, occurrence: ix.createdAtWire)

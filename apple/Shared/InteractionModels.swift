@@ -192,6 +192,12 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
     var answerIn: AnswerApp? = nil
     var questionSourceUnavailable: Bool?
     var answerDelivery: String?
+    /// RFC 3339 timestamp when the hub queued this interaction's answer (#19397).
+    var answerQueuedAt: Date? = nil
+    /// Stable preflight reason code explaining why a queued answer is waiting (#19397).
+    var answerWaitReason: String? = nil
+    /// Whether the manager can interrupt the current turn to deliver the queued answer now (#19397).
+    var canInterruptAnswer: Bool? = nil
     var plan: String?
     /// The permission mode a plan-mode start goes on in after approval (#3784). Older hubs and sessions omit it.
     var planThen: String?
@@ -421,6 +427,7 @@ nonisolated struct Interaction: Codable, Identifiable, Hashable, Sendable {
         case mirrorOf = "mirror_of"
         case suggestion, canCancel = "can_cancel"
         case canQueueAnswer = "can_queue_answer", answerDelivery = "answer_delivery"
+        case answerQueuedAt = "answer_queued_at", answerWaitReason = "answer_wait_reason", canInterruptAnswer = "can_interrupt_answer"
         case terminalOnly = "terminal_only", answerIn = "answer_in", questionSourceUnavailable = "question_source_unavailable"
         case planThen = "plan_then"
         case machineID = "machine_id", sessionID = "session_id", sessionTitle = "session_title", taskTitle = "task_title",
@@ -471,6 +478,9 @@ nonisolated extension Interaction {
         }
         questionSourceUnavailable = try c.decodeIfPresent(Bool.self, forKey: .questionSourceUnavailable)
         answerDelivery = try c.decodeIfPresent(String.self, forKey: .answerDelivery)
+        answerQueuedAt = Self.decodeAnswerQueuedAt(in: c)
+        answerWaitReason = c.decodeLossyIfPresent(String.self, forKey: .answerWaitReason)
+        canInterruptAnswer = c.decodeLossyIfPresent(Bool.self, forKey: .canInterruptAnswer)
         plan = try c.decodeIfPresent(String.self, forKey: .plan)
         planThen = try c.decodeIfPresent(String.self, forKey: .planThen)
         toolInput = try c.decodeIfPresent(JSONValue.self, forKey: .toolInput)
@@ -559,6 +569,9 @@ nonisolated extension Interaction {
         try c.encodeIfPresent(answerIn?.rawValue, forKey: .answerIn)
         try c.encodeIfPresent(questionSourceUnavailable, forKey: .questionSourceUnavailable)
         try c.encodeIfPresent(answerDelivery, forKey: .answerDelivery)
+        try c.encodeIfPresent(answerQueuedAt, forKey: .answerQueuedAt)
+        try c.encodeIfPresent(answerWaitReason, forKey: .answerWaitReason)
+        try c.encodeIfPresent(canInterruptAnswer, forKey: .canInterruptAnswer)
         try c.encodeIfPresent(plan, forKey: .plan)
         try c.encodeIfPresent(planThen, forKey: .planThen)
         try c.encodeIfPresent(toolInput, forKey: .toolInput)
@@ -614,6 +627,21 @@ nonisolated extension Interaction {
         try c.encodeIfPresent(reviewerModel, forKey: .reviewerModel)
         try c.encodeIfPresent(reviewKind, forKey: .reviewKind)
         try c.encodeIfPresent(reviewContentHash, forKey: .reviewContentHash)
+    }
+
+    /// Empty, unparseable, or placeholder (e.g. Go zero-time) timestamps decode as nil rather than failing the
+    /// interaction or falling back to the 1970 epoch, so older or malformed records never invent an elapsed duration.
+    private static func decodeAnswerQueuedAt(in c: KeyedDecodingContainer<CodingKeys>) -> Date? {
+        guard c.contains(.answerQueuedAt), (try? c.decodeNil(forKey: .answerQueuedAt)) != true else { return nil }
+        if let raw = try? c.decode(String.self, forKey: .answerQueuedAt) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, let date = JSON.parseDate(trimmed), date.isMeaningful else { return nil }
+            return date
+        }
+        if let date = try? c.decode(Date.self, forKey: .answerQueuedAt), date.isMeaningful {
+            return date
+        }
+        return nil
     }
 }
 
@@ -796,6 +824,7 @@ nonisolated struct Resolution: Codable, Sendable, Equatable {
 
     static let dismissed = Resolution(dismiss: true)
     static let cancelled = Resolution(cancel: true)
+    static let interruptAndDeliver = Resolution(action: AnswerDelivery.interruptAndDeliverAction)
 
     static func permissionAllow(
         always: Bool = false,

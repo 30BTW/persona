@@ -73,6 +73,7 @@ struct InteractionPreviewCard: View {
     var sessionTitleOverride: String? = nil
     /// Why this card cannot be answered from here (`Interaction.answerBlock`), when known by the caller.
     var blocked: AnswerBlock? = nil
+    @State var interruptingUID: String? = nil
     var open: () -> Void
 
     var body: some View {
@@ -91,8 +92,13 @@ struct InteractionPreviewCard: View {
                 QuestionContextEvidence(context: context).id(interaction.uid)
             }
             quickActions.disabled(interaction.answerDeliveryState?.blocksAnswer == true)
-            if let delivery = interaction.answerDeliveryState {
-                AnswerDeliveryRow(delivery: delivery)
+            if interaction.answerDeliveryState != nil {
+                AnswerDeliveryRow(
+                    interaction: interaction,
+                    canInterrupt: canInterruptQueuedAnswer,
+                    interrupting: isInterruptingQueuedAnswer,
+                    onSend: { sendQueuedInterrupt() }
+                )
             }
         }
         .modifier(PreviewChrome(on: !inCell))
@@ -249,6 +255,7 @@ struct InteractionPanel: View {
     @Environment(\.cardDock) var dock
     @State var handBackHeight: CGFloat = 0
     @State var handingBack = false
+    @State var interruptingUID: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -282,9 +289,14 @@ struct InteractionPanel: View {
                         .disabled(back.disabled || answerLocked || handingBack)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { handBackHeight = $0 }
                 }
-                if let delivery {
-                    AnswerDeliveryRow(delivery: delivery)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { deliveryHeight = $0 }
+                if delivery != nil {
+                    AnswerDeliveryRow(
+                        interaction: interaction,
+                        canInterrupt: canInterruptQueuedAnswer,
+                        interrupting: isInterruptingQueuedAnswer,
+                        onSend: { sendQueuedInterrupt() }
+                    )
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { deliveryHeight = $0 }
                 }
                 RuleSuggestionLine(suggestion: interaction.suggestion,
                                    card: .interaction(uid: interaction.uid, manager: interaction.manager),

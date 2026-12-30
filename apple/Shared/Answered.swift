@@ -17,12 +17,101 @@ nonisolated enum AnswerDelivery: String, Sendable {
     case inputDraft = "input_draft"
     case dialogOpen = "dialog_open"
 
+    /// Explicit resolution action asking the manager to interrupt the turn and deliver a queued answer now (#19397).
+    static let interruptAndDeliverAction = "interrupt_and_deliver"
+
     var blocksAnswer: Bool { self == .queued || self == .unconfirmed }
+
+    /// Localized wait-reason copy for a queued answer (`answer_wait_reason`, #19397).
+    /// Nil, blank, or unknown future codes fall back to the generic in-turn busy copy, matching Web and Android.
+    static func waitReasonText(_ reason: String?) -> String {
+        switch reason?.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "checking":
+            return String(localized: "Checking how to deliver the answer.")
+        case "working", "busy":
+            return String(localized: "The current turn is running and safe in-turn delivery is unavailable.")
+        case "delivery_busy":
+            return String(localized: "Another message is being delivered to this Agent.")
+        case "transcript_unavailable":
+            return String(localized: "The conversation record cannot be read right now.")
+        case "native_layout", "native_unavailable":
+            return String(localized: "The native question screen could not be identified safely.")
+        case "native_changed":
+            return String(localized: "The native question changed before submission.")
+        case "draft":
+            return String(localized: "The native answer editor contains a local draft.")
+        case "protocol_unsupported":
+            return String(localized: "This Codex version does not support in-turn answers.")
+        case "older_peer":
+            return String(localized: "Persona on the Agent's computer needs an update for safe in-turn answers.")
+        case "compacting":
+            return String(localized: "The Agent is compacting its conversation.")
+        case "multiple_questions":
+            return String(localized: "Several questions are open; the native target cannot be identified safely.")
+        case "protocol_unavailable":
+            return String(localized: "The Codex connection is not ready to accept an in-turn answer.")
+        case "claude_hook_unavailable":
+            return String(localized: "This question has no confirmed in-turn reply channel. Sending through the available channel would interrupt the turn.")
+        default:
+            return String(localized: "The current turn is running and safe in-turn delivery is unavailable.")
+        }
+    }
+
+    /// Non-negative whole seconds elapsed since `queuedAt` at `now`.
+    static func elapsedSeconds(since queuedAt: Date, now: Date) -> Int {
+        max(0, Int(floor(now.timeIntervalSince(queuedAt))))
+    }
+
+    /// Localized elapsed wait suffix (`Waiting 12s.`), matching Web and Android.
+    static func waitElapsedText(seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        return String(localized: "Waiting \(clamped)s.")
+    }
+
+    /// Complete localized status line for an interaction's delivery state at `now`.
+    /// Keeps the legacy generic queued copy when older managers omit both `answer_wait_reason` and `answer_queued_at`.
+    static func statusLine(for interaction: Interaction, now: Date = .now) -> String? {
+        guard let state = interaction.answerDeliveryState else { return nil }
+        switch state {
+        case .queued:
+            let trimmedReason = interaction.answerWaitReason?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasReason = trimmedReason?.isEmpty == false
+            let queuedAt = interaction.answerQueuedAt.flatMap { $0.isMeaningful ? $0 : nil }
+            if !hasReason, queuedAt == nil {
+                return String(localized: "The answer is queued. It will be delivered when the Agent is idle.")
+            }
+            let reason = waitReasonText(trimmedReason)
+            if let queuedAt {
+                let elapsed = waitElapsedText(seconds: elapsedSeconds(since: queuedAt, now: now))
+                return "\(reason) \(elapsed)"
+            }
+            return reason
+        case .unconfirmed:
+            return String(localized: "Codex did not confirm the answer. Check the conversation or terminal before trying again.")
+        case .inputDraft:
+            return String(localized: "The terminal has a draft. Send or clear it there, then submit your answer again.")
+        case .dialogOpen:
+            return String(localized: "The terminal is waiting for a choice. Resolve it there, then submit your answer again.")
+        }
+    }
+}
+
+nonisolated extension Resolution {
+    var isInterruptAndDeliver: Bool { action == AnswerDelivery.interruptAndDeliverAction }
 }
 
 nonisolated extension Interaction {
     var answerDeliveryState: AnswerDelivery? { answerDelivery.flatMap(AnswerDelivery.init(rawValue:)) }
     var answerLocked: Bool { answerDeliveryState?.blocksAnswer == true }
+    var canInterruptQueuedAnswer: Bool { answerDeliveryState == .queued && canInterruptAnswer == true }
+
+    /// Whether `resolution` may be submitted against this card's current delivery lock.
+    /// Ordinary answers stay blocked while `answerLocked` is true; explicit `interrupt_and_deliver`
+    /// recovery bypasses `answerLocked` only while queued with `can_interrupt_answer == true`.
+    func allowsResolutionWhileLocked(_ resolution: Resolution) -> Bool {
+        if resolution.isInterruptAndDeliver { return canInterruptQueuedAnswer }
+        return !answerLocked
+    }
 }
 
 // Like Web's markCardAnswerQueued, show the receipt on the current card as soon as the hub accepts it.
@@ -34,6 +123,18 @@ nonisolated func markInteractionAnswerQueued(_ interactions: [Interaction], answ
         var queued = interaction
         queued.answerDelivery = AnswerDelivery.queued.rawValue
         return queued
+    }
+}
+
+/// Clears `canInterruptAnswer` on the matching queued occurrence after the hub accepts `interrupt_and_deliver`.
+nonisolated func markInteractionInterruptRequested(_ interactions: [Interaction], interrupted: Interaction) -> [Interaction] {
+    interactions.map { interaction in
+        guard interaction.canInterruptQueuedAnswer, interactionRemovalMatches(interaction, resolved: interrupted) else {
+            return interaction
+        }
+        var updated = interaction
+        updated.canInterruptAnswer = false
+        return updated
     }
 }
 

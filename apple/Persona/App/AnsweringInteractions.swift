@@ -109,6 +109,12 @@ nonisolated struct AnswerAttempts {
 
     func progress(_ uid: String) -> Progress? { attempts[uid]?.progress }
 
+    /// Whether an explicit `interrupt_and_deliver` request for this card is currently in flight.
+    func isInterrupting(_ uid: String) -> Bool {
+        guard let a = attempts[uid] else { return false }
+        return a.progress == .sending && a.resolution.isInterruptAndDeliver
+    }
+
     /// The answer a failed card sends again.
     func retryable(_ uid: String) -> Resolution? {
         guard let a = attempts[uid], case .failed = a.progress else { return nil }
