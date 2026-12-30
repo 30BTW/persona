@@ -41,7 +41,7 @@ func TestShutdownDuringAnchorSearchAndMediaDoesNotStopImport(t *testing.T) {
 
 		// Next start searches cleanly and completes without any STOP file or partial year.
 		src.anchorHook = nil
-		ht.d.instance = "test-2"
+		ht.d.io.(*testIO).instance = "test-2"
 		ht.run()
 		if got := ht.kept("g"); !slices.Equal(got, span(0, n-1)) {
 			t.Fatalf("kept=%v, want all %d messages", got, n)
@@ -103,7 +103,7 @@ func TestShutdownDuringAnchorSearchAndMediaDoesNotStopImport(t *testing.T) {
 		if ht.d.unreadableDuringSearch["g"] {
 			t.Fatal("shutdown error must not mark chat unreadableDuringSearch")
 		}
-		if _, stopped := readStop(ht.e); stopped {
+		if _, stopped := ht.e.ReadStop(); stopped {
 			t.Fatal("shutdown error must not write STOP")
 		}
 	})
@@ -136,7 +136,7 @@ func TestShutdownDuringAnchorSearchAndMediaDoesNotStopImport(t *testing.T) {
 		endedWithoutStop(t, ht, err)
 
 		// Page was aborted cleanly without STOP; img-1 stayed staged so resume does not re-fetch it.
-		ht.d.instance = "test-2"
+		ht.d.io.(*testIO).instance = "test-2"
 		ht.run()
 		if mediaCalls["img-1"] != 1 {
 			t.Fatalf("img-1 fetched %d times, want 1 (staged across shutdown)", mediaCalls["img-1"])
@@ -260,7 +260,7 @@ func TestWrappedReadChangedReschedulesWithoutStop(t *testing.T) {
 	ht.d.assets = func(context.Context) (Assets, error) { return wrapped, nil }
 
 	ht.run()
-	if stop, stopped := readStop(ht.e); stopped {
+	if stop, stopped := ht.e.ReadStop(); stopped {
 		t.Fatalf("wrapped ErrHistoryReadChanged wrote STOP: %+v", stop)
 	}
 	if st := ht.state("a"); st.State != history.HistoryDone {
@@ -293,8 +293,8 @@ func (a *backupHookAssets) Backup(now time.Time) (string, error) {
 func TestRunOnceRechecksStopAndConfigAfterBackup(t *testing.T) {
 	seedDeferred := func(t *testing.T, ht *historyTest) {
 		t.Helper()
-		w := historyWork{chat: planChat{ID: "a", Kind: "dm", FiledAs: testSource}, id: archiveID(testSource, "a")}
-		w.need = Need(ht.e.Selection(), testSource, w.chat)
+		w := historyWork{chat: history.HistoryChat{ID: "a", Kind: "dm", Source: testSource}, id: archiveID(testSource, "a")}
+		w.need = ht.e.Selection().Need(testSource, w.chat)
 		st := history.HistoryState{
 			Source: testSource, Connector: testSource, SourceID: "a",
 			Mode: history.HistoryFull, State: history.HistoryDeferred,
@@ -336,7 +336,7 @@ func TestRunOnceRechecksStopAndConfigAfterBackup(t *testing.T) {
 		hooked := &backupHookAssets{
 			Assets: ht.e,
 			onBackup: func() {
-				if err := writeStop(ht.e, stopRecord{At: ht.clock.Now().UTC(), historyReason: NewReason("asked"), By: "tool"}); err != nil {
+				if err := ht.e.WriteStop(history.KBHistoryStop{At: ht.clock.Now().UTC(), Code: "asked", By: "tool"}); err != nil {
 					t.Errorf("writeStop: %v", err)
 				}
 			},
@@ -444,7 +444,7 @@ func TestRunOnceRechecksStopAndConfigAfterBackup(t *testing.T) {
 				t.Fatal(err)
 			}
 			mustRegenerate(t, p, src.chats[name], clock.Now())
-			if _, err := p.Approve(clock.Now()); err != nil {
+			if _, err := p.(*testPlan).Approve(clock.Now()); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -462,19 +462,16 @@ func TestRunOnceRechecksStopAndConfigAfterBackup(t *testing.T) {
 		}
 
 		d := &historyDriver{
-			data:             data,
-			src:              src,
-			assets:           func(context.Context) (Assets, error) { return e, nil },
-			cfg:              func(context.Context) *history.KBHistory { return cfgPtr.Load() },
-			connected:        func() bool { return true },
-			now:              clock.Now,
-			sleep:            clock.Sleep,
-			rng:              mrand.New(mrand.NewPCG(1, 2)),
-			logf:             func(string, ...any) {},
-			alerts:           &historyAlerts{},
-			calls:            &sync.Mutex{},
-			instance:         "test-multi",
-			running:          &atomic.Pointer[string]{},
+			io:        &testIO{ht: &historyTest{data: data, clock: clock, t: t}, last: map[string]string{}},
+			src:       src,
+			assets:    func(context.Context) (Assets, error) { return e, nil },
+			cfg:       func(context.Context) *history.KBHistory { return cfgPtr.Load() },
+			connected: func() bool { return true },
+			now:       clock.Now,
+			sleep:     clock.Sleep,
+			rng:       mrand.New(mrand.NewPCG(1, 2)),
+			logf:      func(string, ...any) {},
+
 			timeout:          time.Minute,
 			pressure:         newPressureController(defaultPressurePolicy()),
 			cursorBatchLimit: defaultCursorBatchLimit,
@@ -496,52 +493,6 @@ func TestRunOnceRechecksStopAndConfigAfterBackup(t *testing.T) {
 
 // TestMediaStagingFailureLogOmitsRawRef verifies that a media staging write failure logs only the
 // hashed chat reference and error class, never the raw connector media reference or local data path.
-func TestMediaStagingFailureLogOmitsRawRef(t *testing.T) {
-	const secretRef = "private/user-alice/secret-attachment-99182.png"
-	msgs := historyConv("a", 5, recentStart(5, time.Hour), time.Hour)
-	msgs[4].Media = []string{secretRef}
-	src := &fakeHistory{
-		info:  history.ArchiveSource{ID: testSource, History: true, Media: true},
-		chats: []history.HistoryChat{{ID: "a", Kind: "dm"}},
-		convs: map[string][]history.SourceMessage{"a": msgs},
-	}
-	ht := newHistoryTest(t, src)
-	ht.plan(true, nil)
-
-	// Block the media-staging destination path with a directory so os.Rename in
-	// storeMediaStaging fails deterministically across Unix and Windows.
-	restore := blockFile(t, mediaStagingPath(ht.data, testSource, "a", secretRef))
-	defer restore()
-
-	var mu sync.Mutex
-	var logged []string
-	ht.d.logf = func(format string, args ...any) {
-		mu.Lock()
-		logged = append(logged, fmt.Sprintf(format, args...))
-		mu.Unlock()
-	}
-	ht.run()
-
-	mu.Lock()
-	lines := slices.Clone(logged)
-	mu.Unlock()
-
-	sawStageErr := false
-	for _, line := range lines {
-		if strings.Contains(line, "kbhistory: stage media for ") {
-			sawStageErr = true
-		}
-		if strings.Contains(line, secretRef) {
-			t.Fatalf("staging failure log leaked raw media reference: %q", line)
-		}
-		if strings.Contains(line, ht.data) {
-			t.Fatalf("staging failure log leaked raw data path: %q", line)
-		}
-	}
-	if !sawStageErr {
-		t.Fatalf("expected staging failure log line, got %v", lines)
-	}
-}
 
 type multiSourceFake struct {
 	mu            sync.Mutex
@@ -585,7 +536,7 @@ func (m *multiSourceFake) pageCount(id string) int {
 	return m.pagesBySource[id]
 }
 
-func (m *multiSourceFake) Anchors(context.Context, string, history.HistoryAnchorsQuery) (history.HistoryAnchors, error) {
+func (m *multiSourceFake) AnchorsPage(context.Context, string, history.HistoryAnchorsQuery) (history.HistoryAnchors, error) {
 	return history.HistoryAnchors{}, nil
 }
 

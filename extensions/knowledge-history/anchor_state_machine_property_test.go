@@ -67,7 +67,7 @@ func TestAnchorPeriodSplittingProperty(t *testing.T) {
 		}
 		oracle := map[historyAnchorKey]oracleAnchor{}
 
-		cache := &historyAnchorsCache{
+		cache := seedIndex(&historyAnchorsCache{
 			Source: testSource,
 			Years: []historyAnchorYear{{
 				Year:    2026,
@@ -75,7 +75,7 @@ func TestAnchorPeriodSplittingProperty(t *testing.T) {
 				Until:   until,
 				Periods: []historyAnchorPeriod{{Since: since, Until: until}},
 			}},
-		}
+		}, nil)
 		y := &cache.Years[0]
 
 		assertPartition := func(phase string) {
@@ -119,7 +119,7 @@ func TestAnchorPeriodSplittingProperty(t *testing.T) {
 			mention := !mine || rng.IntN(3) == 0
 			a := history.HistoryAnchor{Chat: chat, Position: pos, At: at, Mine: mine, Mention: mention}
 
-			added, upgraded := cache.addAnchor(a)
+			added, upgraded := cache.index.(*testIndex).addAnchor(a)
 			key := historyAnchorKey{chat: chat, position: pos}
 			prev, exists := oracle[key]
 			if !exists {
@@ -393,7 +393,7 @@ func TestAnchorWindowAndCheckpointStateMachineProperty(t *testing.T) {
 				}
 			}
 		case seed%3 == 1:
-			// Prefer a position isolated from other anchors' ±6 around pages so provedAround runs directly.
+			// Prefer a position isolated from other anchors' +/-6 around pages so provedAround runs directly.
 			isIsolated := func(p int) bool {
 				const margin = 8
 				for _, other := range sortedMine {
@@ -523,13 +523,13 @@ func TestAnchorWindowAndCheckpointStateMachineProperty(t *testing.T) {
 		ht.d.remotePacer.pace.QuietPerDay = historyRange(0, 0)
 		ht.d.localPacer.pace.QuietPerDay = historyRange(0, 0)
 
-		chat := planChat{ID: "g", Kind: "group", FiledAs: testSource}
-		need := Need(ht.e.Selection(), testSource, chat)
+		chat := history.HistoryChat{ID: "g", Kind: "group", Source: testSource}
+		need := ht.e.Selection().Need(testSource, chat)
 		w := historyWork{chat: chat, id: archiveID(testSource, "g"), need: need}
 
 		now := ht.clock.Now()
 		cut := ht.e.CutoffFor(need.Days)
-		cache := &historyAnchorsCache{
+		cache := seedIndex(&historyAnchorsCache{
 			Source: testSource,
 			Since:  cut,
 			Done:   false,
@@ -541,9 +541,9 @@ func TestAnchorWindowAndCheckpointStateMachineProperty(t *testing.T) {
 				Done:    true,
 				Periods: []historyAnchorPeriod{{Since: cut, Until: now, Done: true, Hits: len(wave1) + len(wave2)}},
 			}},
-		}
+		}, nil)
 		for _, a := range wave1 {
-			cache.addAnchor(a)
+			cache.index.(*testIndex).addAnchor(a)
 		}
 
 		st, err := ht.d.loadState(ht.e, w)
@@ -746,7 +746,7 @@ func TestAnchorWindowAndCheckpointStateMachineProperty(t *testing.T) {
 			t.Fatalf("seed=%d restore checkpoint: %v", seed, err)
 		}
 		for _, a := range wave2 {
-			cache.addAnchor(a)
+			cache.index.(*testIndex).addAnchor(a)
 		}
 		cache.Done = true
 		if _, nonNum, err := cache.syncPositions(ht.e, w, &st, ht.d.droppedMentionsFor("g")); err != nil || nonNum {

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	driver "github.com/nwverse/persona/server/extensions/knowledge-history"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -17,25 +16,25 @@ func TestHistoryReasonsHaveWords(t *testing.T) {
 		"slow_deferred_chat", "very_slow", "very_slow_list", "slow_repeated", "plan_changed", "not_approved", "no_plan", "plan_gone",
 		"plan_unreadable", "disabled", "not_listed", "error"} {
 		for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-			r := driver.NewReason(code, "method", "history", "code", "x", "ms", "1", "limit", "1", "minutes", "1", "hours", "2", "class", "error",
+			r := newReason(code, "method", "history", "code", "x", "ms", "1", "limit", "1", "minutes", "1", "hours", "2", "class", "error",
 				"chat", "abc", "count", "3", "of", "20", "mult", "2.0", "seconds", "60")
-			if got := driver.ReasonText(catalog(l), r); got == r.String() || strings.Contains(got, "{") {
+			if got := historyReasonText(l, r); got == r.String() || strings.Contains(got, "{") {
 				t.Fatalf("%s in %s: %q", code, l, got)
 			}
 		}
 	}
-	if got := driver.ReasonText(catalog("en"), driver.Reason{Code: "asked", Text: "my words"}); !strings.Contains(got, "my words") {
+	if got := historyReasonText("en", historyReason{Code: "asked", Text: "my words"}); !strings.Contains(got, "my words") {
 		t.Fatalf("text: %q", got)
 	}
 }
 
 func TestReasonTextPreservation(t *testing.T) {
-	r := driver.Reason{
+	r := historyReason{
 		Code: "source_stop",
 		Args: map[string]string{"text": "clobbered"},
 		Text: "rate limited",
 	}
-	if got := driver.ReasonText(catalog(i18n.En), r); got != "the source asked to stop: rate limited" {
+	if got := historyReasonText(i18n.En, r); got != "the source asked to stop: rate limited" {
 		t.Fatalf("historyReasonText = %q, want %q", got, "the source asked to stop: rate limited")
 	}
 }
@@ -52,11 +51,24 @@ func TestHistoryStoppedTranslations(t *testing.T) {
 		bodies := map[string]bool{}
 		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 			h := &noticeHost{statusHost: statusHost{lang: lang}}
-			source{Host: h}.Stopped(t.Context(), "sample", driver.NewReason(code, "count", "2", "class", "permission"))
+			(&controls{host: h}).stopped(t.Context(), "sample", newReason(code, "count", "2", "class", "permission"))
 			if h.title == "" || !strings.Contains(h.body, "sample") || strings.ContainsAny(h.title+h.body, "{}") || strings.Contains(h.body, "assistant-kb_history") || bodies[h.body] {
 				t.Fatalf("%s in %s: %q %q", code, lang, h.title, h.body)
 			}
 			bodies[h.body] = true
+		}
+	}
+}
+
+func TestImportRecoveryMessages(t *testing.T) {
+	for _, key := range []string{"assistant-kb_history.step_action_title", "assistant-kb_history.step_handoff", "assistant-kb_history.step_account", "assistant-kb_history.step_source_unavailable", "assistant-kb_history.step_sandbox", "assistant-kb_history.step_update", "assistant-kb_history.step_review", "extension-status.sandbox_required", "hub-extension_sandbox.start_blocked"} {
+		seen := map[string]bool{}
+		for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+			text := i18n.T(l, key, i18n.Args{"why": "probe", "source": "example"})
+			if text == "" || text == key || seen[text] || strings.ContainsAny(text, "{}") {
+				t.Fatal(key, l, text)
+			}
+			seen[text] = true
 		}
 	}
 }

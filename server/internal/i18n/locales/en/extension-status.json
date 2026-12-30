@@ -129,6 +129,7 @@
   "git_timeout": "Timed out",
   "market_warning": "The extension market has a warning",
   "sandbox_checking": "The sandbox check is still running",
+  "sandbox_required": "This extension needs a sandbox. Turn the sandbox back on in the extension settings to continue.",
   "sandbox_unavailable": "The sandbox is unavailable",
   "settings_moved": "The settings changed while this was being checked. Nothing was saved; try again",
   "pending_permissions": "Approve this extension's new permissions on the computer running the Persona server (personad extension upgrade <id> --approve-builtin) before using or changing it",

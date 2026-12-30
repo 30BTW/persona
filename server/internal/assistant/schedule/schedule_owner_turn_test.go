@@ -95,7 +95,8 @@ func newOwnerTurnHost(items ...proto.Item) *ownerTurnHost {
 // sent a turn.
 func checkOwnerTurn(t *testing.T, build func() *Component, vouched bool, words []string) {
 	t.Helper()
-	if got := build().VerifiedOwnerTurn(t.Context(), "mac", "chat-1"); got != vouched {
+	var opening proto.Item
+	if got := build().VerifiedOwnerTurn(t.Context(), "mac", "chat-1", &opening); got != vouched || (opening.Role == "user") != vouched {
 		t.Fatalf("VerifiedOwnerTurn = %v, want %v", got, vouched)
 	}
 	texts, ok := build().VerifiedOwnerTurnTexts(t.Context(), "mac", "chat-1")

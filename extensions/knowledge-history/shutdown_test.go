@@ -33,7 +33,7 @@ func endedWithoutStop(t *testing.T, ht *historyTest, err error) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("run: %v", err)
 	}
-	if stop, stopped := readStop(ht.e); stopped {
+	if stop, stopped := ht.e.ReadStop(); stopped {
 		t.Fatalf("STOP %+v", stop)
 	}
 	if len(ht.notices) != 0 {
@@ -49,7 +49,7 @@ func endedWithoutStop(t *testing.T, ht *historyTest, err error) {
 func resumesAt(t *testing.T, ht *historyTest, cursor string, n int) {
 	t.Helper()
 	ht.src.hook = nil
-	ht.d.instance = "test-2"
+	ht.d.io.(*testIO).instance = "test-2"
 	before := ht.src.count("page")
 	ht.run()
 	if q := ht.src.queries[before]; q.Before != cursor {
@@ -159,7 +159,7 @@ func TestHistoryWriteFailureStillStops(t *testing.T) {
 			}
 			ht.plan(true, nil)
 			ht.run()
-			stop, stopped := readStop(ht.e)
+			stop, stopped := ht.e.ReadStop()
 			if !stopped || stop.Code != "write_failed" || stop.Args["class"] != c.class || stop.By != "driver" {
 				t.Fatalf("STOP %+v %v", stop, stopped)
 			}
@@ -179,6 +179,7 @@ func TestHistoryWriteFailureStillStops(t *testing.T) {
 // The import's other saves a shutdown can reach end the run the same way when they fail then: the chat's state, the
 // anchors the search found, and the plan (its approval taken back).
 func TestHistoryShutdownCutsASaveShort(t *testing.T) {
+	t.Parallel()
 	t.Run("state", func(t *testing.T) {
 		const n = 60
 		src := directChat(n)
@@ -240,7 +241,7 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 		}
 		// The next start searches again and reads the window around the owner's message.
 		src.anchorHook = nil
-		ht.d.instance = "test-2"
+		ht.d.io.(*testIO).instance = "test-2"
 		ht.run()
 		if got := ht.kept("g"); !slices.Equal(got, span(50, 150)) {
 			t.Fatalf("kept %v", got)
@@ -248,7 +249,7 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 		if cache, err := loadHistoryAnchors(ht.data, testSource); err != nil || !cache.Done {
 			t.Fatalf("anchors %+v %v", cache, err)
 		}
-		if _, stopped := readStop(ht.e); stopped {
+		if _, stopped := ht.e.ReadStop(); stopped {
 			t.Fatal("STOP after the next start")
 		}
 	})
@@ -289,7 +290,7 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 			t.Fatal(err)
 		}
 		src.hook = nil
-		ht.d.instance = "test-2"
+		ht.d.io.(*testIO).instance = "test-2"
 		err = ht.d.runOnce(ctx)
 		if err := os.Chmod(dir, 0o700); err != nil {
 			t.Fatal(err)
@@ -299,12 +300,12 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 			t.Fatalf("plan %+v", p)
 		}
 		// The next start adds it, without a stop.
-		ht.d.instance = "test-3"
+		ht.d.io.(*testIO).instance = "test-3"
 		ht.run()
 		if p, _, _ := ht.e.LoadPlan(testSource); p == nil || chatOf(p, "u") == nil {
 			t.Fatalf("plan %+v", p)
 		}
-		if _, stopped := readStop(ht.e); stopped {
+		if _, stopped := ht.e.ReadStop(); stopped {
 			t.Fatal("STOP after the next start")
 		}
 	})
@@ -352,7 +353,7 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 			t.Fatalf("plan %+v", p)
 		}
 		// The next start takes the approval back and tells the owner, without a stop.
-		ht.d.instance = "test-2"
+		ht.d.io.(*testIO).instance = "test-2"
 		ht.run()
 		if p, _, _ := ht.e.LoadPlan(testSource); p == nil || p.ApprovedAt() != nil {
 			t.Fatalf("approval kept: %+v", p)
@@ -360,7 +361,7 @@ func TestHistoryShutdownCutsASaveShort(t *testing.T) {
 		if len(ht.notices) != 1 || !strings.Contains(ht.notices[0], "plan_changed") {
 			t.Fatalf("notices %v", ht.notices)
 		}
-		if _, stopped := readStop(ht.e); stopped {
+		if _, stopped := ht.e.ReadStop(); stopped {
 			t.Fatal("STOP after the next start")
 		}
 	})

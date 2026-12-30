@@ -2,6 +2,7 @@ package assistantwire
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"time"
 
@@ -10,12 +11,15 @@ import (
 	"github.com/nwverse/persona/server/internal/kbwire"
 )
 
+// ErrHistoryAccountMismatch is distinct from a lost grant or a failed plan read.
+var ErrHistoryAccountMismatch = fmt.Errorf("approved account changed: %w", history.ErrHistoryNotApproved)
+
 // KBHistoryAssets is bound to one open archive. Only the host can resolve
 // a listing, authorize a page or merge it into the owner's day files.
 // The methods below are process-local. No extension receives this handle.
 type KBHistoryAssets interface {
 	HistoryRevision() uint64
-	Handoff(ctx context.Context, source, owner string, media bool, confirmed *time.Time) (bool, error)
+	Handoff(ctx context.Context, source, owner string, media bool, confirmed *time.Time, revision uint64) (bool, error)
 	CommitPage(context.Context, KBHistoryCommit) error
 	DataDir() string
 	ReadOnly() bool
@@ -28,10 +32,8 @@ type KBHistoryAssets interface {
 	LoadPlan(source string) (KBHistoryPlan, bool, error)
 	Selection() KBHistoryRules
 	HistoryState(id string) (kbwire.HistoryState, bool, error)
-	PutHistoryState(id string, state kbwire.HistoryState) error
 	HasArchive(id string) bool
 	Authorize(context.Context, KBHistoryRead) (time.Time, error)
-	WriteHistory(context.Context, KBHistoryRead, []kbwire.SourceMessage, KBHistoryWindow) (int, error)
 }
 
 // KBHistoryCommit holds one verified read and the exact checkpoint it read.
@@ -59,8 +61,7 @@ type KBHistoryPlan interface {
 	ChatCount() int
 	Chats() iter.Seq[connectorwire.HistoryChat]
 	Regenerate([]connectorwire.HistoryChat, time.Time) error
-	RecordChats([]connectorwire.HistoryChat, time.Time) error
-	Check() (KBHistoryWidening, error)
+	Check() (widening KBHistoryWidening, ownerRecorded bool, err error)
 	RevokeIfWidened() (int, error)
 	Review(refreshed bool) (int, error)
 	Approve(time.Time) (KBHistoryRules, error)

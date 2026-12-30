@@ -152,7 +152,7 @@ func TestBundleCommitFailurePreservesExistingState(t *testing.T) {
 				if len(committedChanges) != 0 {
 					t.Error("failed plan published changes or activated extensions")
 				}
-				if hp := h.extensions.get("first"); hp == nil || hp.err != "" && strings.Contains(hp.err, "扩展包不见") {
+				if hp := h.extensions.get("first"); hp == nil || strings.Contains(errText(hp.err, ""), "扩展包不见") {
 					t.Error("original extension state was not retained")
 				}
 				if raw, err := os.ReadFile(filepath.Join(old.Dir, extension.ManifestFile)); err != nil || string(raw) != string(originalManifest) {

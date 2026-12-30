@@ -50,7 +50,7 @@ func (a historyAssets) HasArchive(id string) bool { _, ok := a.e.Store.Chat(id);
 func (a historyAssets) HistoryState(id string) (HistoryState, bool, error) {
 	return a.e.Store.HistoryState(id)
 }
-func (a historyAssets) PutHistoryState(id string, st HistoryState) error {
+func (a historyAssets) putHistoryState(id string, st HistoryState) error {
 	if id != ChatID(st.Source, string(st.SourceID)) || st.SourceID == "" || st.Connector == "" {
 		return ErrHistoryNotApproved
 	}
@@ -91,15 +91,9 @@ func (l historyListing) Chats() iter.Seq[connectorwire.HistoryChat] { return l.p
 func (l historyListing) Regenerate(chats []connectorwire.HistoryChat, now time.Time) error {
 	return l.p.Regenerate(chats, now)
 }
-func (l historyListing) RecordChats(chats []connectorwire.HistoryChat, now time.Time) error {
-	defer l.e.Store.ChangeHistoryConsent()()
-	if l.e.Store.ReadOnly() {
-		return ErrReadOnly
-	}
-	return l.p.RecordChats(l.e.Store.Dir, chats, now)
-}
-func (l historyListing) Check() (assistantwire.KBHistoryWidening, error) {
-	return l.p.Check(l.e.HistorySelection())
+func (l historyListing) Check() (assistantwire.KBHistoryWidening, bool, error) {
+	w, err := l.p.Check(l.e.HistorySelection())
+	return w, l.p.record.OwnerDigest != "", err
 }
 func (l historyListing) RevokeIfWidened() (int, error) {
 	defer l.e.Store.ChangeHistoryConsent()()
@@ -132,7 +126,8 @@ func (a historyAssets) Selection() assistantwire.KBHistoryRules {
 	s, r := a.e.HistorySelection()
 	return historyRules{s, r}
 }
-func (r historyRules) Stopgap() bool              { return r.s.Stopgap() }
+func (r historyRules) Stopgap() bool { return r.s.Stopgap() }
+
 func (r historyRules) BackDays(source string) int { return r.s.BackDays(source) }
 func (r historyRules) Need(source string, c connectorwire.HistoryChat) ReadPlan {
 	return r.s.HistoryNeed(r.ret, source, HistoryChatFacts(source, c))
@@ -191,10 +186,6 @@ func (a historyAssets) Authorize(ctx context.Context, r assistantwire.KBHistoryR
 		return time.Time{}, err
 	}
 	return p.GeneratedAt(), nil
-}
-
-func (a historyAssets) WriteHistory(ctx context.Context, r assistantwire.KBHistoryRead, msgs []SourceMessage, window assistantwire.KBHistoryWindow) (int, error) {
-	return a.writeHistory(ctx, r, msgs, window, nil)
 }
 
 func (a historyAssets) writeHistory(ctx context.Context, r assistantwire.KBHistoryRead, msgs []SourceMessage, window assistantwire.KBHistoryWindow, commit func(func() (int, error)) (int, error)) (int, error) {

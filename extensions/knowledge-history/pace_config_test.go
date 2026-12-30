@@ -214,7 +214,7 @@ func TestRemotePaceRecovery(t *testing.T) {
 
 // Existing duration-only cases model ordinary calls without a large payload.
 func (pc *historyPacer) observe(method, result string, d time.Duration, now time.Time) historyVerdict {
-	return pc.observeCall(method, result, 0, false, d, now)
+	return pc.observeCallForChat("", method, result, 0, false, d, now)
 }
 
 func TestSteadyProfile(t *testing.T) {
@@ -270,7 +270,7 @@ func TestHistoryPayloadThresholds(t *testing.T) {
 	} {
 		for _, ms := range []int{tc.slowMS, tc.slowMS + 1, tc.verySlowMS, tc.verySlowMS + 1} {
 			pc := newHistoryPacer(historyProfile("steady"), ht.d.rng, time.UTC, now, time.Time{})
-			v := pc.observeCall(tc.method, tc.result, tc.items, false, time.Duration(ms)*time.Millisecond, now)
+			v := pc.observeCallForChat("", tc.method, tc.result, tc.items, false, time.Duration(ms)*time.Millisecond, now)
 			if v.slow != (ms > tc.slowMS) || v.verySlow != (ms > tc.verySlowMS) || (v.slow && pc.mult != 2) {
 				t.Fatalf("%+v at %d ms: %+v, multiplier %v", tc, ms, v, pc.mult)
 			}
@@ -278,13 +278,13 @@ func TestHistoryPayloadThresholds(t *testing.T) {
 	}
 	pc := newHistoryPacer(historyProfile("steady"), ht.d.rng, time.UTC, now, time.Time{})
 	pc.pace.VerySlow = 20 * time.Second
-	if v := pc.observeCall("history", "ok", 100, false, 30*time.Second, now); v.verySlow {
+	if v := pc.observeCallForChat("", "history", "ok", 100, false, 30*time.Second, now); v.verySlow {
 		t.Fatal("threshold must be exclusive")
 	}
-	if v := pc.observeCall("history", "ok", 100, false, 31*time.Second, now); !v.verySlow || v.rest != 15*time.Minute || v.note.Args["limit"] != "30000" {
+	if v := pc.observeCallForChat("", "history", "ok", 100, false, 31*time.Second, now); !v.verySlow || v.rest != 15*time.Minute || v.note.Args["limit"] != "30000" {
 		t.Fatalf("scaled cap: %+v", v)
 	}
-	if v := pc.observeCall("history", "ok", 100, false, 31*time.Second, now.Add(44*time.Minute)); v.stop.Code != "very_slow_twice" {
+	if v := pc.observeCallForChat("", "history", "ok", 100, false, 31*time.Second, now.Add(44*time.Minute)); v.stop.Code != "very_slow_twice" {
 		t.Fatalf("watch lost: %+v", v)
 	}
 }
@@ -295,23 +295,23 @@ func TestSteadyBaselineAndBackoff(t *testing.T) {
 	pc := newHistoryPacer(historyProfile("steady"), ht.d.rng, time.UTC, now, time.Time{})
 	left := pc.batchLeft
 	for range historyBaselineCalls {
-		pc.observeCall("history", "ok", 1, true, time.Millisecond, now)
-		pc.observeCall("history", "ok", 100, false, 4*time.Second, now)
+		pc.observeCallForChat("", "history", "ok", 1, true, time.Millisecond, now)
+		pc.observeCallForChat("", "history", "ok", 100, false, 4*time.Second, now)
 	}
 	if pc.baseline["history"] != 2*time.Second || pc.batchLeft != left-2*historyBaselineCalls {
 		t.Fatalf("baseline %v, batch %d", pc.baseline, pc.batchLeft)
 	}
-	if v := pc.observeCall("history", "ok", 100, false, 12*time.Second, now); v.slow {
+	if v := pc.observeCallForChat("", "history", "ok", 100, false, 12*time.Second, now); v.slow {
 		t.Fatal("learned baseline was not scaled")
 	}
 	for _, want := range []float64{2, 4, 8} {
-		v := pc.observeCall("history", "ok", 1, true, 7*time.Second, now)
+		v := pc.observeCallForChat("", "history", "ok", 1, true, 7*time.Second, now)
 		if pc.mult != want || (want == 8 && (v.note.Code != "slow_repeated" || v.rest < 5*time.Minute || v.rest > 10*time.Minute)) {
 			t.Fatalf("multiplier %v, want %v: %+v", pc.mult, want, v)
 		}
 	}
 	for range 15 {
-		pc.observeCall("history", "ok", 50, false, time.Second, now)
+		pc.observeCallForChat("", "history", "ok", 50, false, time.Second, now)
 	}
 	if pc.mult != 6.4 {
 		t.Fatalf("recovery multiplier %v", pc.mult)
@@ -418,8 +418,8 @@ func TestLargePageVerySlowOverride(t *testing.T) {
 		p.VerySlow = threshold * time.Second
 		pc := newHistoryPacer(p, ht.d.rng, time.UTC, now, time.Time{})
 		at := max(p.VerySlow, 30*time.Second)
-		if pc.observeCall("history", "ok", 100, false, at, now).verySlow ||
-			!pc.observeCall("history", "ok", 100, false, at+time.Millisecond, now).verySlow {
+		if pc.observeCallForChat("", "history", "ok", 100, false, at, now).verySlow ||
+			!pc.observeCallForChat("", "history", "ok", 100, false, at+time.Millisecond, now).verySlow {
 			t.Fatalf("wrong large-page threshold at %v", at)
 		}
 	}

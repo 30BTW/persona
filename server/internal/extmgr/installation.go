@@ -2,6 +2,7 @@ package extmgr
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -62,14 +63,9 @@ func ResolveInstallation(ctx context.Context, source any, id string) (Installati
 // running process. A restart can change the process without changing the package.
 func BindInstallation(ctx context.Context, source any, id string) (Installation, bool) {
 	slot, ok := ResolveInstallation(ctx, source, id)
-	if !ok || ctx.Err() != nil {
+	if !ok || ctx.Err() != nil || slot.pin() != nil {
 		return Installation{}, false
 	}
-	slot.runtime = slot.currentRuntime()
-	if slot.runtime == nil {
-		return Installation{}, false
-	}
-	slot.generation = slot.runtime.proc.Generation()
 	return slot, true
 }
 
@@ -82,20 +78,24 @@ func (slot Installation) Current(ctx context.Context) bool {
 	return err == nil && live.Enabled() && slot.SamePackage(live) && slot.epoch == live.epoch && slot.activeRuntime() != nil
 }
 
-// currentRuntime also admits a starting or lazy program. Readiness and
+// pin also admits a starting or lazy program. Readiness and
 // the process generation matter once the caller needs a serving run.
-func (slot Installation) currentRuntime() *hubExtension {
+func (slot *Installation) pin() error {
 	if !slot.Enabled() {
-		return nil
+		return storage.ErrUnavailable
 	}
 	row, programs := slot.provider.Record, slot.host.extensions
 	runtime := programs.runtimeAt(row.ID)
-	if runtime == nil || runtime.proc == nil || !runtime.recallNotBefore.Equal(row.InstalledAt) ||
+	if runtime == nil || !runtime.recallNotBefore.Equal(row.InstalledAt) ||
 		runtime.settingsEpoch != nil && *runtime.settingsEpoch != slot.epoch ||
 		!runtime.matchesSettings(programs.reg, slot.provider, slot.epoch) {
-		return nil
+		return storage.ErrUnavailable
 	}
-	return runtime
+	if runtime.proc == nil {
+		return cmp.Or(runtime.err, storage.ErrUnavailable)
+	}
+	slot.runtime, slot.generation = runtime, runtime.proc.Generation()
+	return nil
 }
 
 // Check the committed revision and reject an in-progress or superseded
@@ -105,11 +105,11 @@ func (runtime *hubExtension) matchesSettings(reg *extension.Registry, provider *
 }
 
 func (slot Installation) activeRuntime() *hubExtension {
-	runtime := slot.currentRuntime()
-	if runtime == nil || !runtime.proc.Ready() || !slot.matchesRun(runtime) {
+	live := slot
+	if live.pin() != nil || !live.runtime.proc.Ready() || !slot.matchesRun(live.runtime) {
 		return nil
 	}
-	return runtime
+	return live.runtime
 }
 
 // Ordinary installation requests may start a lazy program. Bound requests
@@ -202,15 +202,18 @@ func (slot Installation) OffersAPI(id string) bool {
 }
 
 // BindAPI scopes work using an active API contribution to its current process.
-func (slot Installation) BindAPI(ctx context.Context, id string) (context.Context, context.CancelFunc, bool) {
-	if !slot.OffersAPI(id) {
-		return nil, nil, false
+func (slot *Installation) BindAPI(ctx context.Context, id string) (context.Context, context.CancelFunc, error) {
+	if !slot.OffersAPI(id) || ctx.Err() != nil {
+		return nil, nil, ErrNoProvider
 	}
-	runtime := slot.activeRuntime()
-	if runtime == nil {
-		return nil, nil, false
+	if err := slot.pin(); err != nil || slot.generation == 0 {
+		return nil, nil, cmp.Or(err, host.ErrNotRunning)
 	}
-	return runtime.proc.BindRun(ctx)
+	work, cancel, ok := slot.runtime.proc.BindRun(ctx)
+	if !ok {
+		return nil, nil, host.ErrNotRunning
+	}
+	return work, cancel, nil
 }
 
 func (slot Installation) SetEnabled(ctx context.Context, enabled bool, actor string) error {
@@ -272,11 +275,12 @@ func (slot *Installation) dispatch(out http.ResponseWriter, req *http.Request, p
 	}
 	row, programs := slot.provider.Record, slot.host.extensions
 	unlock := programs.lockRuntime(row.ID)
-	runtime := slot.currentRuntime()
-	if runtime == nil || runtime.proxy == nil {
+	live := *slot
+	if live.pin() != nil || live.runtime.proxy == nil {
 		unlock()
 		return storage.ErrStale
 	}
+	runtime := live.runtime
 	lazy := runtime.proc.Spec().OnHTTP
 	if lazy {
 		unlock()

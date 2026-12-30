@@ -34,7 +34,7 @@ func TestHistoryLateMentionsCheckedInOneRead(t *testing.T) {
 	configureAnchorSpans(t, ht, true, 10, 80)
 	ht.cfg.Sources[0].PageLimit = 0
 	ht.plan(true, nil)
-	w.need = Need(ht.e.Selection(), testSource, w.chat)
+	w.need = ht.e.Selection().Need(testSource, w.chat)
 	st.Plan = &w.need
 	msgs := ht.src.convs["g"]
 	msgs[103].Mentioned, msgs[103].SenderType = true, "bot"
@@ -50,12 +50,12 @@ func TestHistoryLateMentionsCheckedInOneRead(t *testing.T) {
 	for _, p := range []int{103, 105, 108} {
 		hits = append(hits, history.HistoryAnchor{Chat: "g", Position: msgs[p].Position, At: msgs[p].At, Mention: true})
 	}
-	cache := historyAnchorsCache{Anchors: hits}
+	cache := seedIndex(&historyAnchorsCache{}, hits)
 	for step := 0; ; step++ {
 		if step >= 12 {
 			t.Fatalf("window did not converge: %+v", ht.src.queries)
 		}
-		done, err := ht.d.step(t.Context(), &w, &cache)
+		done, err := ht.d.step(t.Context(), &w, cache)
 		if err != nil {
 			t.Fatal(err)
 		}

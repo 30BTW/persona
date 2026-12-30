@@ -99,12 +99,12 @@ func TestHistoryWidenedSelectionRevokesTheApproval(t *testing.T) {
 	}
 	ht.plan(true, nil)
 	ht.run()
-	if jobs := ht.driver.JobSnapshots(t.Context()); len(jobs) != 1 || jobs[0].State != "waiting_confirmation" {
+	if jobs, _ := historyBlock(ht.cfg.Sources[0], nil, ht.e, ht.e.Selection()); jobs != "not_approved" {
 		t.Fatalf("plan changed during run: %+v", jobs)
 	}
 	// Older drivers record an idle checkpoint after an in-flight revocation.
 	changeStatus(ht.data, testSource, func(st *sourceStatus) { st.State = "idle" })
-	if jobs := ht.driver.JobSnapshots(t.Context()); len(jobs) != 1 || jobs[0].State != "waiting_confirmation" {
+	if jobs, _ := historyBlock(ht.cfg.Sources[0], nil, ht.e, ht.e.Selection()); jobs != "not_approved" {
 		t.Fatalf("revoked plan hidden by idle checkpoint: %+v", jobs)
 	}
 	if got := src.count("page"); got != 2 {

@@ -17,7 +17,7 @@ func proofFixture(t *testing.T) (*historyTest, historyWork, *history.HistoryStat
 	plan := ht.plan(true, nil)
 	sel := ht.e.Selection()
 	chat := *chatOf(plan, "g")
-	w := historyWork{chat: chat, id: archiveID(testSource, "g"), need: Need(sel, testSource, chat)}
+	w := historyWork{chat: chat, id: archiveID(testSource, "g"), need: sel.Need(testSource, chat)}
 	ht.d.source, ht.d.info = testSource, src.info
 	ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
 	st := &history.HistoryState{Source: testSource, State: history.HistoryRunning, Mode: history.HistoryAnchorMode, Plan: &w.need,
@@ -62,7 +62,7 @@ func TestHistoryAroundProof(t *testing.T) {
 				}
 				return page, nil, true
 			}
-			_, err := ht.d.stepPositional(context.Background(), ht.e, w, st)
+			_, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -112,7 +112,7 @@ func TestHistoryDirectionalEmptyCoverage(t *testing.T) {
 			}
 			return page, nil, true
 		}
-		done, err := ht.d.stepPositional(context.Background(), ht.e, w, st)
+		done, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false)
 		if err != nil || done || !slices.Equal(st.Positions.Have, want) {
 			t.Fatalf("coverage %v, done %v: %v", st.Positions.Have, done, err)
 		}
@@ -125,7 +125,7 @@ func TestHistoryVisibilityExclusionAtEveryAnchorStep(t *testing.T) {
 			ht, w, st := proofFixture(t)
 			ctx := context.Background()
 			// Seed an existing archive. Neither an omission line nor a deletion is allowed.
-			if _, err := ht.d.write(ctx, ht.e, w, ht.src.convs["g"][100:101], nil, nil); err != nil {
+			if _, err := ht.e.WriteHistory(ctx, ht.d.read(w), ht.src.convs["g"][100:101], history.KBHistoryWindow{}); err != nil {
 				t.Fatal(err)
 			}
 			before := ht.text("g")
@@ -149,7 +149,7 @@ func TestHistoryVisibilityExclusionAtEveryAnchorStep(t *testing.T) {
 			ht.src.hook = func(_ int, _ history.HistoryQuery) (history.HistoryPage, error, bool) {
 				return history.HistoryPage{Deferred: true, DeferredReason: "visibility_excluded"}, nil, true
 			}
-			_, err := ht.d.stepPositional(ctx, ht.e, w, st)
+			_, err := ht.d.stepPositionalMode(ctx, ht.e, w, st, false)
 			if err != nil || ht.src.pages != 1 || st.State != history.HistoryDeferred || st.Finished() || !slices.Equal(oldHave, ps.Have) || ht.text("g") != before {
 				t.Fatalf("state %+v, calls %v: %v", st, ht.src.calls, err)
 			}
@@ -158,6 +158,7 @@ func TestHistoryVisibilityExclusionAtEveryAnchorStep(t *testing.T) {
 }
 
 func TestHistoryVisibilityRequeueRechecks(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"manual", "fill"} {
 		t.Run(mode, func(t *testing.T) {
 			ht, _, _ := proofFixture(t)
@@ -184,8 +185,8 @@ func TestHistoryVisibilityRequeueRechecks(t *testing.T) {
 					t.Fatal(err)
 				}
 				sel := ht.e.Selection()
-				if n, err := requeueDeferredChats(ht.e, testSource, plan, sel, ht.clock.Now()); err != nil || n != 1 {
-					t.Fatalf("requeued %d: %v", n, err)
+				if n, err := releaseDeferredChats(t.Context(), ht.e, testSource, plan, sel, ht.clock.Now(), nil); err != nil || len(n) != 1 {
+					t.Fatalf("requeued %v: %v", n, err)
 				}
 			}
 			ht.run()
@@ -197,6 +198,7 @@ func TestHistoryVisibilityRequeueRechecks(t *testing.T) {
 }
 
 func TestHistoryUnreadableRequiresFreshSearchHit(t *testing.T) {
+	t.Parallel()
 	ht, _, _ := proofFixture(t)
 	delete(ht.src.convs, "g")
 	checked := false
@@ -217,6 +219,7 @@ func TestHistoryUnreadableRequiresFreshSearchHit(t *testing.T) {
 }
 
 func TestHistoryDeferredRetryCannotFlushCachedHits(t *testing.T) {
+	t.Parallel()
 	ht, _, _ := proofFixture(t)
 	ht.src.hook = func(n int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 		if n == 1 {
@@ -318,7 +321,7 @@ func TestHistoryDirectionalNonemptyCoverage(t *testing.T) {
 				}
 				return page, nil, true
 			}
-			_, err := ht.d.stepPositional(context.Background(), ht.e, w, st)
+			_, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false)
 			if err != nil || !slices.Equal(st.Positions.Have, [][2]int64{tc.want}) {
 				t.Fatalf("coverage %v, want %v: %v", st.Positions.Have, tc.want, err)
 			}
@@ -347,7 +350,7 @@ func TestHistoryNonemptyAroundProof(t *testing.T) {
 			})
 			ht.plan(true, nil)
 			sel := ht.e.Selection()
-			w.need = Need(sel, testSource, w.chat)
+			w.need = sel.Need(testSource, w.chat)
 			ht.src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 				if q.Around != "100" {
 					t.Fatalf("query %+v", q)
@@ -355,7 +358,7 @@ func TestHistoryNonemptyAroundProof(t *testing.T) {
 				return history.HistoryPage{Messages: ht.src.convs["g"][110:111],
 					ProvenLo: proofBound(tc.lo), ProvenHi: proofBound(tc.hi)}, nil, true
 			}
-			_, err := ht.d.stepPositional(context.Background(), ht.e, w, st)
+			_, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false)
 			if err != nil || !slices.Equal(st.Positions.Have, tc.want) {
 				t.Fatalf("coverage %v, want %v: %v", st.Positions.Have, tc.want, err)
 			}
@@ -396,7 +399,7 @@ func TestPositionalGapLimits(t *testing.T) {
 				}
 				return history.HistoryPage{}, nil, false
 			}
-			if _, err := ht.d.stepPositional(context.Background(), ht.e, w, st); err != nil {
+			if _, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false); err != nil {
 				t.Fatal(err)
 			}
 			if ht.src.pages != 1 {
@@ -413,5 +416,61 @@ func TestPositionalGapLimits(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The server fixture with the same name checks journal parsing, eviction
+// and indexed lookups. Feed those per-chat results to the original engine.
+func TestHistoryAnchorsSummaryMatchesFullUnlistedAndCompletion(t *testing.T) {
+	ht, w, st := proofFixture(t)
+	plan := ht.plan(true, nil)
+	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	summary := &historyAnchorsCache{Source: testSource, Done: true, Since: since, Years: []historyAnchorYear{{Year: 2026, Since: since, Done: true}},
+		chatOrder:   []string{"g", "unlisted-empty-first", "unlisted-other", "unlisted-delta"},
+		chatSources: map[string]string{"g": testSource, "unlisted-empty-first": "", "unlisted-other": "other-archive", "unlisted-delta": testSource}}
+	if !summary.covers(since) {
+		t.Fatal("missing coverage")
+	}
+	gotSummaryUnlisted := summary.unlistedChats(plan)
+	if len(gotSummaryUnlisted) != 3 ||
+		gotSummaryUnlisted[0] != (history.HistoryChat{ID: "unlisted-empty-first", Kind: Unlisted, Source: ""}) ||
+		gotSummaryUnlisted[1] != (history.HistoryChat{ID: "unlisted-other", Kind: Unlisted, Source: "other-archive"}) ||
+		gotSummaryUnlisted[2] != (history.HistoryChat{ID: "unlisted-delta", Kind: Unlisted, Source: ""}) {
+		t.Fatalf("unexpected unlisted chats: %+v", gotSummaryUnlisted)
+	}
+
+	m := ht.src.convs["g"][100]
+	m.Mine = true
+	evictYear := m.At.UTC().Year()
+	evictSince := time.Date(evictYear, 1, 1, 0, 0, 0, 0, time.UTC)
+	evictUntil := time.Date(evictYear, 12, 31, 23, 59, 59, 0, time.UTC)
+	bounded := seedIndex(&historyAnchorsCache{
+		Source: testSource,
+		Since:  evictSince,
+		Done:   true,
+		Years: []historyAnchorYear{{
+			Year: evictYear, Since: evictSince, Until: evictUntil, Done: true,
+			Periods: []historyAnchorPeriod{{Since: evictSince, Until: evictUntil, Done: true, Hits: 3}},
+		}},
+	}, []history.HistoryAnchor{
+		{Chat: "g", Position: m.Position, At: m.At, Mine: true, Message: &m},
+		{Chat: "other-1", Position: "1", At: m.At, Mine: true},
+		{Chat: "other-2", Position: "2", At: m.At, Mine: true},
+	})
+	st.Positions = nil
+	changed, nonNumeric, err := bounded.syncPositions(ht.e, w, st, nil)
+	if err != nil || !changed || nonNumeric || st.Positions == nil || len(st.Positions.Anchors) != 1 || st.Positions.Anchors[0].Pos != 100 {
+		t.Fatalf("syncPositions on evicted cache: changed=%v nonNumeric=%v err=%v ps=%+v", changed, nonNumeric, err, st.Positions)
+	}
+	w.cache = bounded
+	page := history.HistoryPage{Unreadable: true, CachedAnchorsAllowed: true}
+	if err := ht.d.unreadableHits(context.Background(), ht.e, w, st, page); err != nil {
+		t.Fatalf("unreadableHits on evicted cache: %v", err)
+	}
+	if err := ht.d.saveState(t.Context(), ht.e, w, st); err != nil {
+		t.Fatal(err)
+	}
+	if got := ht.kept("g"); len(got) != 1 {
+		t.Fatalf("unreadableHits kept %v on evicted cache, want 1 message", got)
 	}
 }

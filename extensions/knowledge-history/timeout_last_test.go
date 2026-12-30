@@ -34,7 +34,7 @@ func TestHistoryUncodedSlowErrorStopsTheImport(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
-	stop, stopped := readStop(ht.e)
+	stop, stopped := ht.e.ReadStop()
 	if !stopped || stop.Code != "call_no_code" {
 		t.Fatalf("STOP %+v %v", stop, stopped)
 	}
@@ -46,6 +46,7 @@ func TestHistoryUncodedSlowErrorStopsTheImport(t *testing.T) {
 // for the longest very-slow rest instead of stopping, the other chat goes on, and the timed-out chat is read again
 // from the same place after its own backoff, without losing a message.
 func TestHistoryTimeoutDeferredRetryKeepsTheImportRunning(t *testing.T) {
+	t.Parallel()
 	src := twoChatSource("a", "b")
 	src.convs["b"] = historyConv("b", 3000, recentStart(3000, time.Hour), time.Hour) // more than one turn: it runs between the timeouts
 	var timeouts []time.Time
@@ -69,7 +70,7 @@ func TestHistoryTimeoutDeferredRetryKeepsTheImportRunning(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
-	if stop, stopped := readStop(ht.e); stopped {
+	if stop, stopped := ht.e.ReadStop(); stopped {
 		t.Fatalf("stopped: %+v", stop)
 	}
 	st := readStatus(ht.data)[testSource]
@@ -144,7 +145,7 @@ func TestHistoryVerySlowTwiceStillStopsOtherwise(t *testing.T) {
 			ht := newHistoryTest(t, src)
 			ht.plan(true, nil)
 			ht.run()
-			stop, stopped := readStop(ht.e)
+			stop, stopped := ht.e.ReadStop()
 			if !stopped || stop.Code != "very_slow_twice" {
 				t.Fatalf("STOP %+v %v", stop, stopped)
 			}
@@ -155,6 +156,7 @@ func TestHistoryVerySlowTwiceStillStopsOtherwise(t *testing.T) {
 // A chat that keeps timing out ends deferred (stalled) after the retry budget, the rest finish, and
 // kb_history_resume with requeue_deferred releases it from the same place.
 func TestHistoryTimeoutStallsToDeferredAndRequeues(t *testing.T) {
+	t.Parallel()
 	src := twoChatSource("a", "b")
 	src.hook = func(n int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 		if q.Chat == "a" {
@@ -165,7 +167,7 @@ func TestHistoryTimeoutStallsToDeferredAndRequeues(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
-	if stop, stopped := readStop(ht.e); stopped {
+	if stop, stopped := ht.e.ReadStop(); stopped {
 		t.Fatalf("stopped: %+v", stop)
 	}
 	a := ht.state("a")
@@ -179,9 +181,9 @@ func TestHistoryTimeoutStallsToDeferredAndRequeues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n, err := requeueDeferredChats(ht.e, testSource, p, ht.e.Selection(), ht.clock.Now())
-	if err != nil || n != 1 {
-		t.Fatalf("requeue %d %v", n, err)
+	n, err := releaseDeferredChats(t.Context(), ht.e, testSource, p, ht.e.Selection(), ht.clock.Now(), nil)
+	if err != nil || len(n) != 1 {
+		t.Fatalf("requeue %v %v", n, err)
 	}
 	src.mu.Lock()
 	src.hook = nil
@@ -277,7 +279,7 @@ func TestHistoryRunLastMatching(t *testing.T) {
 		{"src-123", []string{"12"}, false},
 		{"src-123", nil, false},
 	} {
-		if got := runsLast(tc.list, historyWork{chat: planChat{ID: tc.chat}}); got != tc.want {
+		if got := runsLast(tc.list, historyWork{chat: history.HistoryChat{ID: tc.chat}}); got != tc.want {
 			t.Errorf("%s in %v: %v", tc.chat, tc.list, got)
 		}
 	}
@@ -287,9 +289,9 @@ func TestHistoryRunLastMatching(t *testing.T) {
 func TestHistoryRunLastDoesNotIdle(t *testing.T) {
 	now := time.Now()
 	work := []historyWork{
-		{chat: planChat{ID: "a"}, retryAt: now.Add(time.Hour)},
-		{chat: planChat{ID: "big"}},
-		{chat: planChat{ID: "b"}},
+		{chat: history.HistoryChat{ID: "a"}, retryAt: now.Add(time.Hour)},
+		{chat: history.HistoryChat{ID: "big"}},
+		{chat: history.HistoryChat{ID: "b"}},
 	}
 	last := func(w historyWork) bool { return runsLast([]string{"big"}, w) }
 	if i, d := nextHistoryWork(work, 0, now, last, nil, ""); i != 2 || d != 0 {
@@ -309,6 +311,7 @@ func TestHistoryRunLastDoesNotIdle(t *testing.T) {
 // or recalled), the start probe (one page around position 0) is no longer sent, and the years before the chat are
 // still dropped.
 func TestHistoryWindowAtStartSkipsTheStartProbe(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 	const n = 1150
 	start := now.Add(-8 * 24 * time.Hour)
@@ -375,6 +378,7 @@ func fallbackChat(t *testing.T) (*fakeHistory, []history.SourceMessage, time.Tim
 // A page read forward that claims nothing is older is no evidence of where the conversation began: the start still
 // comes from the start probe, the true first message.
 func TestHistoryForwardPageDoesNotSetTheStart(t *testing.T) {
+	t.Parallel()
 	src, msgs, now := fallbackChat(t)
 	src.post = func(q history.HistoryQuery, p history.HistoryPage) history.HistoryPage {
 		if q.After != "" {

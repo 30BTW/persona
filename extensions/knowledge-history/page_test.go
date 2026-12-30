@@ -71,7 +71,7 @@ func TestHistoryLegacyCursorAndOverlappingPages(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	p := ht.plan(true, nil)
 	sel := ht.e.Selection()
-	need := Need(sel, testSource, *chatOf(p, "a"))
+	need := sel.Need(testSource, *chatOf(p, "a"))
 	st := history.HistoryState{Source: testSource, Plan: &need, State: history.HistoryPaused, Cursor: "old/+==:12"}
 	if err := ht.e.PutHistoryState(archiveID(testSource, "a"), st); err != nil {
 		t.Fatal(err)
@@ -104,7 +104,7 @@ func TestHistoryLegacyCursorRejectsConflictingArchive(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	p := ht.plan(true, nil)
 	sel := ht.e.Selection()
-	need := Need(sel, testSource, *chatOf(p, "a"))
+	need := sel.Need(testSource, *chatOf(p, "a"))
 	id := archiveID(testSource, "a")
 	if err := ht.e.PutChat(&testChat{ID: id, Source: testSource, SourceID: "a.", Kind: "dm"}); err != nil {
 		t.Fatal(err)
@@ -151,7 +151,7 @@ func TestHistoryPageStopDuringExclusion(t *testing.T) {
 		return history.HistoryPage{}, nil, false
 	}
 	ht.run()
-	stop, stopped := readStop(ht.e)
+	stop, stopped := ht.e.ReadStop()
 	if !stopped || stop.Code != "source_stop" || ht.state("a").Cursor != "15" {
 		t.Fatalf("stop %+v, state %+v", stop, ht.state("a"))
 	}

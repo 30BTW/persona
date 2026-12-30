@@ -67,33 +67,27 @@ var wantHistoryTools = []string{"kb_history_plan", "kb_history_status", "kb_hist
 
 // Existing plan, stop and status records must stay readable.
 type historyPlanFile struct {
-	Source      string            `json:"source"`
-	GeneratedAt time.Time         `json:"generated_at"`
-	ApprovedAt  *time.Time        `json:"approved_at,omitempty"`
-	Chats       []historyPlanChat `json:"chats"`
+	Source      string                      `json:"source"`
+	GeneratedAt time.Time                   `json:"generated_at"`
+	ApprovedAt  *time.Time                  `json:"approved_at,omitempty"`
+	Chats       []connectorwire.HistoryChat `json:"chats"`
 	// Approved is what each chat would be read as when the owner approved, ApprovedUnlisted a chat outside the list.
 	Approved         map[string]kb.ReadPlan `json:"approved,omitempty"`
 	ApprovedUnlisted *kb.ReadPlan           `json:"approved_unlisted,omitempty"`
 }
 
-type historyPlanChat struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Kind string `json:"kind"`
-	// Muted, Collapsed, Done, Bot, Estimate and FiledAs as the source listed them.
-	Muted     bool   `json:"muted,omitempty"`
-	Collapsed bool   `json:"collapsed,omitempty"`
-	Done      bool   `json:"done,omitempty"`
-	Bot       bool   `json:"bot,omitempty"`
-	Estimate  int    `json:"estimate"`
-	FiledAs   string `json:"filed_as,omitempty"`
-}
-
-type historyStopFile struct {
-	By   string            `json:"by,omitempty"`
-	Code string            `json:"code,omitempty"`
-	Args map[string]string `json:"args,omitempty"`
-	Text string            `json:"text,omitempty"`
+func TestHistoryActionRestart(t *testing.T) {
+	store := &memStore{}
+	ctx := context.WithValue(t.Context(), knowledgeuihost.NoticeKey{}, "ntf_example")
+	for i := range 2 {
+		s, hub := newQuietServiceOn(t, store)
+		h := knowledgeHost{s, s}
+		h.HistoryNotice(ctx, "Paused", "Review")
+		h.HistoryNotice(ctx, "Paused", "Review")
+		if n := len(hub.pushed()); n != 1-i {
+			t.Fatalf("start %d pushed %d notices", i, n)
+		}
+	}
 }
 
 type historyStatusLine struct {
@@ -153,15 +147,15 @@ func saveHistoryPlan(t *testing.T, data string, p historyPlanFile) {
 	writeHistoryJSON(t, historyPlanPathOf(data, p.Source), p)
 }
 
-func writeHistoryStop(t *testing.T, data string, st historyStopFile) {
+func writeHistoryStop(t *testing.T, data string, st assistantwire.KBHistoryStop) {
 	t.Helper()
 	writeHistoryJSON(t, filepath.Join(historyDirOf(data), "STOP"), st)
 }
 
 // readHistoryStop is what STOP says, and whether it is there.
-func readHistoryStop(t *testing.T, data string) (historyStopFile, bool) {
+func readHistoryStop(t *testing.T, data string) (assistantwire.KBHistoryStop, bool) {
 	t.Helper()
-	var st historyStopFile
+	var st assistantwire.KBHistoryStop
 	return st, readHistoryJSON(t, filepath.Join(historyDirOf(data), "STOP"), &st)
 }
 
@@ -231,7 +225,7 @@ func TestKnowledgeUIFollowsItsModule(t *testing.T) {
 				}
 			}
 			kbEng(t, s)
-			w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates?source=chat", "", roleFull)
+			w := boardCall(s, "GET", "/api/v1/kb/selection/candidates?source=chat", "", roleFull)
 			if (w.Code == http.StatusOK) != c.on || !c.on && w.Code != http.StatusNotFound {
 				t.Errorf("candidates: HTTP %d %s (module on: %v)", w.Code, w.Body, c.on)
 			}
@@ -326,6 +320,9 @@ func TestImportedHistoryStaysReadableWithoutTheModule(t *testing.T) {
 		if strings.Contains(m.Text, "synthetic imported line ") {
 			got++
 		}
+	}
+	if hits := e.Search("synthetic imported line", true, 20); len(hits) == 0 {
+		t.Fatal("imported messages disappeared from search")
 	}
 	if got != len(page) {
 		t.Fatalf("kb.day without the module read %d imported lines, want %d: %+v", got, len(page), day.Messages)

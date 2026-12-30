@@ -2,10 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
-	"runtime"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -44,87 +40,6 @@ type pressureSnapshot struct {
 	CPUSomeAvg10            float64 // Linux /proc/pressure/cpu some avg10 percentage (0-100)
 	LoadPerCPU              float64 // 1-minute load average divided by CPU count
 }
-
-// HostPressureProvider is an optional Host capability reporting live host-level
-// pressure indicators (database foreground pool contention and active foreground
-// interactive requests). Hosts that do not implement it degrade safely to local
-// OS probing when available, or L0 when unavailable.
-type HostPressureProvider interface {
-	HostPressureReadings(ctx context.Context) (fgWaiting int64, fgUtil int, saturatedDelta int64, lockContentionDelta int64, fgActive int64, active bool)
-}
-
-// pressureSnapshotProvider is an internal test seam returning a complete snapshot directly.
-type pressureSnapshotProvider interface {
-	pressureSnapshot(ctx context.Context) pressureSnapshot
-}
-
-// probeSystemPressure reads lightweight local OS pressure indicators from Linux
-// procfs (/proc/pressure/io, /proc/pressure/cpu, /proc/loadavg). Missing or
-// unreadable files degrade cleanly to zero (L0) on non-Linux or restricted hosts.
-func probeSystemPressure(_ context.Context) pressureSnapshot {
-	return probeSystemPressureFiles("/proc/pressure/io", "/proc/pressure/cpu", "/proc/loadavg", max(runtime.NumCPU(), 1))
-}
-
-func probeSystemPressureFiles(ioPath, cpuPath, loadPath string, numCPU int) pressureSnapshot {
-	var snap pressureSnapshot
-	if raw, err := os.ReadFile(ioPath); err == nil {
-		snap.IOSomeAvg10, snap.IOFullAvg10 = parsePSIAvg10(raw)
-	}
-	if raw, err := os.ReadFile(cpuPath); err == nil {
-		snap.CPUSomeAvg10, _ = parsePSIAvg10(raw)
-	}
-	if raw, err := os.ReadFile(loadPath); err == nil {
-		if load1, ok := parseLoadAvg1(raw); ok && numCPU > 0 {
-			snap.LoadPerCPU = load1 / float64(numCPU)
-		}
-	}
-	return snap
-}
-
-// parsePSIAvg10 extracts the avg10 percentages from a Linux /proc/pressure/* file.
-func parsePSIAvg10(raw []byte) (someAvg10, fullAvg10 float64) {
-	for _, line := range strings.Split(string(raw), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		kind := fields[0]
-		if kind != "some" && kind != "full" {
-			continue
-		}
-		for _, field := range fields[1:] {
-			val, ok := strings.CutPrefix(field, "avg10=")
-			if !ok {
-				continue
-			}
-			n, err := strconv.ParseFloat(val, 64)
-			if err != nil || n < 0 {
-				continue
-			}
-			if kind == "some" {
-				someAvg10 = n
-			} else {
-				fullAvg10 = n
-			}
-			break
-		}
-	}
-	return someAvg10, fullAvg10
-}
-
-// parseLoadAvg1 extracts the 1-minute load average from a Linux /proc/loadavg file.
-func parseLoadAvg1(raw []byte) (float64, bool) {
-	fields := strings.Fields(string(raw))
-	if len(fields) == 0 {
-		return 0, false
-	}
-	v, err := strconv.ParseFloat(fields[0], 64)
-	if err != nil || v < 0 {
-		return 0, false
-	}
-	return v, true
-}
-
 type pressurePolicy struct {
 	escalateSamples  int           // consecutive elevated samples required for gradual escalation
 	recoverSamples   int           // consecutive cool samples required for de-escalation

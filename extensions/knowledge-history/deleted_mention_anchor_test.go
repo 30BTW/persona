@@ -74,7 +74,7 @@ func TestPositionalDeletedMentionAnchorNonEmptyProofConverges(t *testing.T) {
 	}
 	configureAnchorSpans(t, ht, true, 2, 5) // mineSpan=2 ([38..42]), mentionSpan=5 ([95..105])
 	ht.plan(true, nil)
-	w.need = Need(ht.e.Selection(), testSource, w.chat)
+	w.need = ht.e.Selection().Need(testSource, w.chat)
 	st.Plan = &w.need
 
 	sawBefore98 := false
@@ -104,7 +104,7 @@ func TestPositionalDeletedMentionAnchorNonEmptyProofConverges(t *testing.T) {
 
 	ctx := context.Background()
 	for i := 0; i < 20 && st.State != history.HistoryDone; i++ {
-		if _, err := ht.d.stepPositional(ctx, ht.e, w, st); err != nil {
+		if _, err := ht.d.stepPositionalMode(ctx, ht.e, w, st, false); err != nil {
 			t.Fatalf("step %d: %v", i, err)
 		}
 		if st.State == history.HistoryDeferred {
@@ -189,7 +189,7 @@ func TestPositionalDeletedMentionAnchorWave2CheckQueryConverges(t *testing.T) {
 			ht, w, st := proofFixture(t)
 			configureAnchorSpans(t, ht, true, 10, 20) // mine at 100 ([90..110]), late mention at 105 ([85..125])
 			ht.plan(true, nil)
-			w.need = Need(ht.e.Selection(), testSource, w.chat)
+			w.need = ht.e.Selection().Need(testSource, w.chat)
 			st.Plan = &w.need
 
 			// Wave 1 already covered [90..110] around mine anchor 100 (pos 105 deleted).
@@ -231,7 +231,7 @@ func TestPositionalDeletedMentionAnchorWave2CheckQueryConverges(t *testing.T) {
 
 			ctx := context.Background()
 			for i := 0; i < 20 && st.State != history.HistoryDone; i++ {
-				if _, err := ht.d.stepPositional(ctx, ht.e, w, st); err != nil {
+				if _, err := ht.d.stepPositionalMode(ctx, ht.e, w, st, false); err != nil {
 					t.Fatalf("step %d: %v", i, err)
 				}
 				if st.State == history.HistoryDeferred {
@@ -340,7 +340,7 @@ func TestPositionalDeletedMentionAnchorFailClosedInvalidProofs(t *testing.T) {
 			ht, w, st := proofFixture(t)
 			configureAnchorSpans(t, ht, true, 2, 5) // mentionSpan=5 ([95..105])
 			ht.plan(true, nil)
-			w.need = Need(ht.e.Selection(), testSource, w.chat)
+			w.need = ht.e.Selection().Need(testSource, w.chat)
 			st.Plan = &w.need
 
 			switch tc.name {
@@ -365,7 +365,7 @@ func TestPositionalDeletedMentionAnchorFailClosedInvalidProofs(t *testing.T) {
 					}, nil, true
 				}
 				beforeHave := slices.Clone(st.Positions.Have)
-				if _, err := ht.d.stepPositional(context.Background(), ht.e, w, st); err != nil {
+				if _, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false); err != nil {
 					t.Fatal(err)
 				}
 				if st.State != history.HistoryDeferred || st.DeferredReason != tc.wantReason {
@@ -398,7 +398,7 @@ func TestPositionalDeletedMentionAnchorFailClosedInvalidProofs(t *testing.T) {
 			ht.src.hook = func(_ int, _ history.HistoryQuery) (history.HistoryPage, error, bool) {
 				return tc.page(ht.src.convs["g"]), nil, true
 			}
-			if _, err := ht.d.stepPositional(context.Background(), ht.e, w, st); err != nil {
+			if _, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false); err != nil {
 				t.Fatal(err)
 			}
 			if st.State != history.HistoryDeferred || st.DeferredReason != tc.wantReason {

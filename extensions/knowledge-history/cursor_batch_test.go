@@ -29,6 +29,7 @@ func TestCursorBatchLimitClampingAndDefaults(t *testing.T) {
 }
 
 func TestCursorBatchCapsActiveSetAtMostTenAndPreservesSingleChatPagination(t *testing.T) {
+	t.Parallel()
 	const totalChats = 25
 	chats := make([]history.HistoryChat, totalChats)
 	convs := make(map[string][]history.SourceMessage, totalChats)
@@ -109,7 +110,7 @@ func TestCursorBatchCapsActiveSetAtMostTenAndPreservesSingleChatPagination(t *te
 		}
 		return history.HistoryPage{}, nil, false
 	}
-	fresh := NewDriver(ht.driver.host, "restart-2").newRun(ht.data)
+	fresh := ht.newRun("restart-2")
 	fresh.now, fresh.sleep = ht.clock.Now, ht.clock.Sleep
 	fresh.timeout = time.Minute
 	_ = fresh.runOnce(ctx2)
@@ -132,7 +133,7 @@ func TestCursorBatchCapsActiveSetAtMostTenAndPreservesSingleChatPagination(t *te
 		}
 		return history.HistoryPage{}, nil, false
 	}
-	fresh3 := NewDriver(ht.driver.host, "restart-3").newRun(ht.data)
+	fresh3 := ht.newRun("restart-3")
 	fresh3.now, fresh3.sleep = ht.clock.Now, ht.clock.Sleep
 	fresh3.timeout = time.Minute
 	if err := fresh3.runOnce(context.Background()); err != nil {
@@ -197,6 +198,7 @@ func TestCursorBatchConfiguredCustomLimitAndWaitingRotation(t *testing.T) {
 }
 
 func TestCursorBatchPreservesRunLastAcrossMultiTurnRegularChats(t *testing.T) {
+	t.Parallel()
 	t.Run("run_last waits until multi-turn regular chats finish even inside a single batch", func(t *testing.T) {
 		// 2 regular chats + 1 run_last chat (total 3 <= 10), each needing 3 turns (60 msgs, 2 pages/turn, 10 msgs/page).
 		// run_last must NEVER be admitted into the batch or read while regular chats still have ready work.

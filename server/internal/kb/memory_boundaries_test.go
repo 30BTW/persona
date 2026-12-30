@@ -253,7 +253,7 @@ func TestHistoryConsentAndAssetsEnforceReadOnlyAndAtomicState(t *testing.T) {
 	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 
 	p := NewHistoryPlan("imchat")
-	if err := p.RecordChats(dir, []connectorwire.HistoryChat{{ID: "c1", Kind: "dm"}}, now); err != nil {
+	if err := p.Regenerate([]connectorwire.HistoryChat{{ID: "c1", Kind: "dm"}}, now); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := e.ApproveHistory(p, now); err != nil {
@@ -294,9 +294,6 @@ func TestHistoryConsentAndAssetsEnforceReadOnlyAndAtomicState(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("LoadPlan on read-only store: ok=%v err=%v", ok, err)
 		}
-		if err := listing.RecordChats([]connectorwire.HistoryChat{{ID: "c2", Kind: "dm"}}, now.Add(time.Minute)); !errors.Is(err, ErrReadOnly) {
-			t.Fatalf("read-only listing.RecordChats = %v, want ErrReadOnly", err)
-		}
 		if _, err := listing.RevokeIfWidened(); !errors.Is(err, ErrReadOnly) {
 			t.Fatalf("read-only listing.RevokeIfWidened = %v, want ErrReadOnly", err)
 		}
@@ -328,11 +325,14 @@ func TestHistoryConsentAndAssetsEnforceReadOnlyAndAtomicState(t *testing.T) {
 		}
 
 		planB := NewHistoryPlan("imchat")
-		if err := planB.RecordChats(blockedDir, []connectorwire.HistoryChat{{ID: "c9", Kind: "dm"}}, now); err == nil {
-			t.Fatal("expected RecordChats to fail when history path is a regular file")
+		if err := planB.Regenerate([]connectorwire.HistoryChat{{ID: "c9", Kind: "dm"}}, now); err != nil {
+			t.Fatal(err)
 		}
-		if planB.ChatCount() != 0 {
-			t.Fatalf("RecordChats mutated in-memory plan despite save error: count=%d", planB.ChatCount())
+		if _, err := planB.Review(blockedDir, new(Selection), Retention{}, true); err == nil {
+			t.Fatal("saved listing through a regular file")
+		}
+		if planB.ApprovedAt() != nil {
+			t.Fatal("failed listing granted access")
 		}
 
 		goodDir := t.TempDir()
@@ -342,7 +342,7 @@ func TestHistoryConsentAndAssetsEnforceReadOnlyAndAtomicState(t *testing.T) {
 		}
 		goodEng := &Engine{Store: goodStore}
 		planC := NewHistoryPlan("imchat")
-		if err := planC.RecordChats(goodDir, []connectorwire.HistoryChat{{ID: "c1", Kind: "group"}}, now); err != nil {
+		if err := planC.Regenerate([]connectorwire.HistoryChat{{ID: "c1", Kind: "group"}}, now); err != nil {
 			t.Fatal(err)
 		}
 		if _, _, err := goodEng.ApproveHistory(planC, now); err != nil {

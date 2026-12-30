@@ -29,11 +29,11 @@ func interleavedHistory(t *testing.T) *historyTest {
 	})
 	ht.plan(true, nil)
 	start, end := ht.e.CutoffFor(3), ht.clock.Now()
-	writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+	writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 		Source: testSource, Since: start,
 		Years: []historyAnchorYear{{Year: end.Year(), Since: start, Until: end,
 			Periods: []historyAnchorPeriod{{Since: start, Until: end}}}},
-	})
+	}, nil))
 	src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
 		switch q.Cursor {
 		case "":
@@ -60,14 +60,14 @@ func TestWholeWritesBeforeAnchorsFinish(t *testing.T) {
 	ht.plan(true, map[string]string{"excluded": "off"})
 	var calls []string
 	var pacer *historyPacer
-	var lock *historyLock
+	var lock *string
 	previous := ht.clock.Now()
 	record := func(call string) {
 		t.Helper()
 		if len(calls) == 0 {
-			pacer, lock = ht.d.remotePacer, ht.d.lock
+			pacer, lock = ht.d.remotePacer, ht.d.io.(*testIO).held
 		}
-		if lock == nil || pacer == nil || ht.d.remotePacer != pacer || ht.d.lock != lock || ht.clock.Now().Sub(previous) < 3*time.Second {
+		if lock == nil || pacer == nil || ht.d.remotePacer != pacer || ht.d.io.(*testIO).held != lock || ht.clock.Now().Sub(previous) < 3*time.Second {
 			t.Fatalf("lease or pacing changed on %s after %v", call, calls)
 		}
 		previous = ht.clock.Now()
@@ -229,7 +229,7 @@ func TestWholeAndAnchorCheckpointsResumeTogether(t *testing.T) {
 				if len(cursors) == 1 {
 					if interrupt == "cancel" {
 						cancel()
-					} else if err := writeStop(ht.e, stopRecord{At: ht.clock.Now(), By: "tool", historyReason: NewReason("stop_file")}); err != nil {
+					} else if err := ht.e.WriteStop(history.KBHistoryStop{At: ht.clock.Now(), By: "tool", Code: "stop_file"}); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -257,7 +257,7 @@ func TestWholeAndAnchorCheckpointsResumeTogether(t *testing.T) {
 			}
 			ht.d.remotePacer, ht.d.localPacer = nil, nil
 			ht.src.hook = nil
-			ht.d.instance = "test-2"
+			ht.d.io.(*testIO).instance = "test-2"
 			before := len(ht.src.queries)
 			ht.run()
 			var firstA *history.HistoryQuery
@@ -350,7 +350,7 @@ func TestCompletedSearchRecoversMissingChat(t *testing.T) {
 			src.info.HistoryAnchors = true
 			p := ht.plan(true, nil)
 			sel := ht.e.Selection()
-			need := Need(sel, testSource, *chatOf(p, "a"))
+			need := sel.Need(testSource, *chatOf(p, "a"))
 			st := history.HistoryState{Source: testSource, State: state, Mode: history.HistoryFull, Plan: &need}
 			if state == history.HistoryRunning {
 				st.Cursor = "30"
@@ -359,9 +359,9 @@ func TestCompletedSearchRecoversMissingChat(t *testing.T) {
 				t.Fatal(err)
 			}
 			cut := ht.e.CutoffFor(unlistedNeed(sel, testSource).Days)
-			cache := &historyAnchorsCache{Source: testSource, Done: true, Since: cut,
-				Years:   []historyAnchorYear{{Year: ht.clock.Now().Year(), Since: cut, Until: ht.clock.Now(), Done: true, Hits: 1}},
-				Anchors: []history.HistoryAnchor{{Chat: "missing", Position: "5", Mention: true}}}
+			cache := seedIndex(&historyAnchorsCache{Source: testSource, Done: true, Since: cut,
+				Years: []historyAnchorYear{{Year: ht.clock.Now().Year(), Since: cut, Until: ht.clock.Now(), Done: true, Hits: 1}},
+			}, []history.HistoryAnchor{{Chat: "missing", Position: "5", Mention: true}})
 			saveAnchorJournalTestCache(t, ht.data, cache, 0)
 			ht.run()
 			p, ok, err := ht.e.LoadPlan(testSource)
@@ -432,7 +432,7 @@ func TestWholeNarrowedStartsSearch(t *testing.T) {
 	ht.plan(true, nil)
 	setDays(3)
 	cut := ht.e.CutoffFor(3)
-	cache := &historyAnchorsCache{Source: testSource, Since: cut, Done: true, Years: historyYears(ht.clock.Now(), cut, time.UTC)}
+	cache := seedIndex(&historyAnchorsCache{Source: testSource, Since: cut, Done: true, Years: historyYears(ht.clock.Now(), cut, time.UTC)}, nil)
 	for i := range cache.Years {
 		y := &cache.Years[i]
 		y.Done, y.Hits, y.Periods = true, 1, nil
@@ -462,53 +462,6 @@ func TestWholeNarrowedStartsSearch(t *testing.T) {
 	}
 }
 
-func TestWholeWritesBeforeResumingJournalMonth(t *testing.T) {
-	src := directChat(45)
-	ht := newHistoryTest(t, src)
-	ht.cfg.Sources[0].SwitchChatPages = &history.KBRange{1, 1}
-	src.info.HistoryAnchors = true
-	ht.plan(true, nil)
-	now := ht.clock.Now()
-	sel := ht.e.Selection()
-	start := ht.e.CutoffFor(unlistedNeed(sel, testSource).Days)
-	cache := &historyAnchorsCache{Source: testSource, Since: start, Years: historyYears(now, start, time.UTC)}
-	// Leave one month unfinished in the previous year. Its cursor and hit
-	// are in a delta, while the completed months are in the snapshot.
-	for i := range cache.Years {
-		y := &cache.Years[i]
-		for j := range y.Periods {
-			y.Periods[j].Done = true
-		}
-		aggregateHistoryAnchorYear(y)
-	}
-	y := &cache.Years[1]
-	month := &y.Periods[4]
-	month.Done = false
-	aggregateHistoryAnchorYear(y)
-	saveAnchorJournalTestCache(t, ht.data, cache, 0)
-	month.Cursor = "resume-month"
-	cache.addAnchor(history.HistoryAnchor{Chat: "a", Position: "8", At: month.Since, Mine: true})
-	month.Hits = 1
-	aggregateHistoryAnchorYear(y)
-	saveAnchorJournalTestCache(t, ht.data, cache, 1)
-	if cache.Format != historyAnchorFormat || cache.appendBytes == 0 {
-		t.Fatal("missing journal delta")
-	}
-	src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
-		if !q.Since.Equal(month.Since) || !q.Until.Equal(month.Until) || q.Cursor != "resume-month" ||
-			ht.state("a").Cursor != "30" || !slices.Equal(ht.kept("a"), span(30, 44)) {
-			t.Fatalf("replayed a completed month or delayed the first whole page: %+v", q)
-		}
-		return history.HistoryAnchors{}, nil, true
-	}
-	ht.run()
-	got, err := loadHistoryAnchors(ht.data, testSource)
-	if err != nil || !got.Done || len(got.Anchors) != 1 || got.Years[1].Hits != 1 ||
-		src.count("anchors") != 1 || !slices.Equal(ht.kept("a"), span(0, 44)) {
-		t.Fatalf("journal resume: %+v, %v, %v", got, err, src.calls)
-	}
-}
-
 func TestInactivePersonalReadsDoNotExtendCompletedSearch(t *testing.T) {
 	for _, state := range []string{history.HistoryDone, history.HistoryDeferred} {
 		t.Run(state, func(t *testing.T) {
@@ -523,7 +476,7 @@ func TestInactivePersonalReadsDoNotExtendCompletedSearch(t *testing.T) {
 			})
 			p := ht.plan(true, nil)
 			sel := ht.e.Selection()
-			need := Need(sel, testSource, *chatOf(p, "g"))
+			need := sel.Need(testSource, *chatOf(p, "g"))
 			if !need.Personal || need.Days <= 3 || unlistedNeed(sel, testSource).Days != 3 {
 				t.Fatal("expected a longer personal horizon")
 			}
@@ -532,8 +485,8 @@ func TestInactivePersonalReadsDoNotExtendCompletedSearch(t *testing.T) {
 				t.Fatal(err)
 			}
 			cut := ht.e.CutoffFor(3)
-			cache := &historyAnchorsCache{Source: testSource, Done: true, Since: cut,
-				Years: []historyAnchorYear{{Year: ht.clock.Now().Year(), Since: cut, Until: ht.clock.Now(), Done: true}}}
+			cache := seedIndex(&historyAnchorsCache{Source: testSource, Done: true, Since: cut,
+				Years: []historyAnchorYear{{Year: ht.clock.Now().Year(), Since: cut, Until: ht.clock.Now(), Done: true}}}, nil)
 			saveAnchorJournalTestCache(t, ht.data, cache, 0)
 			src.anchorHook = func(history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
 				t.Fatal("inactive chat reopened a completed search")
@@ -608,6 +561,7 @@ func TestReadyHistoryYieldsToAnchorSearch(t *testing.T) {
 }
 
 func TestSearchPageBudgets(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ hits, want int }{{0, 3}, {7, 10}, {60, 50}} {
 		ht := interleavedHistory(t)
 		ht.cfg.Sources[0].SwitchChatPages = &history.KBRange{100, 100}

@@ -1,9 +1,12 @@
+// Package kbhistory retains the original installation for marketplace handoff.
+// It never accepts import work.
+//
+//persona:layer application
 package kbhistory
 
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -28,18 +31,10 @@ var japanese []byte
 
 var Locales = map[string][]byte{"en": english, "zh-Hans": chinese, "ja": japanese}
 
-func Program() ext.Program {
+func program() ext.Program {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /prepare", func(out http.ResponseWriter, req *http.Request) {
-		var facts []sourceState
-		decoder := json.NewDecoder(http.MaxBytesReader(out, req.Body, 64<<10))
-		decoder.DisallowUnknownFields()
-		if decoder.Decode(&facts) != nil || decoder.Decode(&struct{}{}) != io.EOF || facts == nil {
-			out.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		out.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(out).Encode(prepare(facts))
+	mux.HandleFunc("POST /step", func(out http.ResponseWriter, _ *http.Request) {
+		out.WriteHeader(http.StatusUpgradeRequired)
 	})
 	return ext.Program{ID: "knowledge-history", Version: "1.0.0", Manifest: Manifest, HTTP: mux}
 }
@@ -49,7 +44,7 @@ func Run(ctx context.Context, _ string) error {
 		_, err := os.Stdout.Write(Manifest)
 		return err
 	}
-	program := Program()
+	program := program()
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	serveHTTP, err := ext.BindHTTP(ctx, ext.Env().Socket, program.HTTP)

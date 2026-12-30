@@ -78,7 +78,7 @@ func TestHistoryLegacyApprovalAcrossModuleSwitch(t *testing.T) {
 
 // The bound chat's scope stays fixed. Widening only the unlisted group must
 // still withhold the checkpoint and require a new approval for the source.
-func TestHistoryCheckpointAndDriverShareConsent(t *testing.T) {
+func TestHistoryCheckpointAndImportShareConsent(t *testing.T) {
 	h := newKBCheckpointHarness(t)
 	at := time.Date(2026, 11, 8, 10, 0, 0, 0, time.UTC)
 	setDays := func(days int) {

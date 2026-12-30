@@ -47,7 +47,7 @@ func TestIncrementalPersonalDualTrackLocalPacerAndCarefulAnchors(t *testing.T) {
 
 	// Pre-populate an unfinished anchor cache carrying one known numeric anchor at position 240.
 	cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-	writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+	writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 		Source: testSource,
 		Since:  cut,
 		Done:   false,
@@ -58,10 +58,9 @@ func TestIncrementalPersonalDualTrackLocalPacerAndCarefulAnchors(t *testing.T) {
 			Hits:    1,
 			Periods: []historyAnchorPeriod{{Since: cut, Until: end, Cursor: "resume-1", Hits: 1}},
 		}},
-		Anchors: []history.HistoryAnchor{
-			{Chat: "g", Position: "240", Mine: true, At: msgs[240].At},
-		},
-	})
+	}, []history.HistoryAnchor{
+		{Chat: "g", Position: "240", Mine: true, At: msgs[240].At},
+	}))
 
 	src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 		if q.Chat == "g" {
@@ -160,7 +159,7 @@ func TestIncrementalPersonalLiveFeedAndRestartNoReread(t *testing.T) {
 			ht.plan(true, nil)
 
 			cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-			writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+			writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 				Source: testSource,
 				Since:  cut,
 				Done:   false,
@@ -171,10 +170,9 @@ func TestIncrementalPersonalLiveFeedAndRestartNoReread(t *testing.T) {
 					Hits:    1,
 					Periods: []historyAnchorPeriod{{Since: cut, Until: end, Cursor: "p1", Hits: 1}},
 				}},
-				Anchors: []history.HistoryAnchor{
-					{Chat: "g", Position: "250", Mine: true, At: msgs[250].At},
-				},
-			})
+			}, []history.HistoryAnchor{
+				{Chat: "g", Position: "250", Mine: true, At: msgs[250].At},
+			}))
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -233,7 +231,7 @@ func TestIncrementalPersonalLiveFeedAndRestartNoReread(t *testing.T) {
 					t.Fatalf("anchor cache before restart: %+v err=%v", cache, err)
 				}
 				// Fresh process restart.
-				ht.d.instance = "test-2"
+				ht.d.io.(*testIO).instance = "test-2"
 				ht.d.remotePacer, ht.d.localPacer = nil, nil
 				ht.run()
 			} else {
@@ -282,7 +280,7 @@ func TestIncrementalPersonalAnchorlessChatStaysRunningUntilSearchDone(t *testing
 	ht.plan(true, nil)
 
 	cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-	writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+	writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 		Source: testSource,
 		Since:  cut,
 		Done:   false,
@@ -293,10 +291,9 @@ func TestIncrementalPersonalAnchorlessChatStaysRunningUntilSearchDone(t *testing
 			Hits:    1,
 			Periods: []historyAnchorPeriod{{Since: cut, Until: end, Cursor: "p1", Hits: 1}},
 		}},
-		Anchors: []history.HistoryAnchor{
-			{Chat: "g1", Position: "40", Mine: true, At: msgs1[40].At},
-		},
-	})
+	}, []history.HistoryAnchor{
+		{Chat: "g1", Position: "40", Mine: true, At: msgs1[40].At},
+	}))
 
 	src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
 		if st2 := ht.state("g2"); st2.State == history.HistoryDone {
@@ -354,7 +351,7 @@ func TestIncrementalPersonalNonNumericPositionsWaitForSearchDone(t *testing.T) {
 	ht.plan(true, nil)
 
 	cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-	writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+	writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 		Source: testSource,
 		Since:  cut,
 		Done:   false,
@@ -365,11 +362,10 @@ func TestIncrementalPersonalNonNumericPositionsWaitForSearchDone(t *testing.T) {
 			Hits:    2,
 			Periods: []historyAnchorPeriod{{Since: cut, Until: end, Cursor: "p1", Hits: 2}},
 		}},
-		Anchors: []history.HistoryAnchor{
-			{Chat: "gnum", Position: "30", Mine: true, At: numMsgs[30].At},
-			{Chat: "gop", Position: "opaque-5", Mine: true, At: opMsgs[5].At},
-		},
-	})
+	}, []history.HistoryAnchor{
+		{Chat: "gnum", Position: "30", Mine: true, At: numMsgs[30].At},
+		{Chat: "gop", Position: "opaque-5", Mine: true, At: opMsgs[5].At},
+	}))
 
 	src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 		if q.Chat == "gop" {
@@ -427,7 +423,7 @@ func TestIncrementalPersonalDeferredLocalGapDoesNotLoopOrPrematurelyFinish(t *te
 	ht.plan(true, nil)
 
 	cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-	writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+	writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 		Source: testSource,
 		Since:  cut,
 		Done:   false,
@@ -438,10 +434,9 @@ func TestIncrementalPersonalDeferredLocalGapDoesNotLoopOrPrematurelyFinish(t *te
 			Hits:    1,
 			Periods: []historyAnchorPeriod{{Since: cut, Until: end, Cursor: "p1", Hits: 1}},
 		}},
-		Anchors: []history.HistoryAnchor{
-			{Chat: "g", Position: "250", Mine: true, At: msgs[250].At},
-		},
-	})
+	}, []history.HistoryAnchor{
+		{Chat: "g", Position: "250", Mine: true, At: msgs[250].At},
+	}))
 
 	src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 		if q.Chat == "g" && src.info.HistoryFill == "local" {
@@ -509,7 +504,7 @@ func TestIncrementalPersonalDroppedBotMentionDoesNotResurrect(t *testing.T) {
 	ht.plan(true, nil)
 
 	cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-	writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+	writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 		Source: testSource,
 		Since:  cut,
 		Done:   false,
@@ -520,10 +515,9 @@ func TestIncrementalPersonalDroppedBotMentionDoesNotResurrect(t *testing.T) {
 			Hits:    1,
 			Periods: []historyAnchorPeriod{{Since: cut, Until: end, Cursor: "p1", Hits: 1}},
 		}},
-		Anchors: []history.HistoryAnchor{
-			{Chat: "g", Position: "100", Mention: true, At: msgs[100].At},
-		},
-	})
+	}, []history.HistoryAnchor{
+		{Chat: "g", Position: "100", Mention: true, At: msgs[100].At},
+	}))
 
 	src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
 		if st := ht.state("g"); st.State != history.HistoryRunning || st.Positions == nil || len(st.Positions.Anchors) != 0 {
@@ -575,7 +569,7 @@ func TestIncrementalPersonalDroppedBotMentionSurvivesRestart(t *testing.T) {
 	ht.plan(true, nil)
 
 	cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-	writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+	writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 		Source: testSource,
 		Since:  cut,
 		Done:   false,
@@ -586,11 +580,10 @@ func TestIncrementalPersonalDroppedBotMentionSurvivesRestart(t *testing.T) {
 			Hits:    2,
 			Periods: []historyAnchorPeriod{{Since: cut, Until: end, Cursor: "p1", Hits: 2}},
 		}},
-		Anchors: []history.HistoryAnchor{
-			{Chat: "g", Position: "100", Mention: true, At: msgs[100].At},
-			{Chat: "g", Position: "110", Mention: true, At: msgs[110].At},
-		},
-	})
+	}, []history.HistoryAnchor{
+		{Chat: "g", Position: "100", Mention: true, At: msgs[100].At},
+		{Chat: "g", Position: "110", Mention: true, At: msgs[110].At},
+	}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -616,7 +609,7 @@ func TestIncrementalPersonalDroppedBotMentionSurvivesRestart(t *testing.T) {
 	}
 
 	// Fresh process restart with empty in-memory droppedMentions: must not resurrect or re-read 100 or 110.
-	ht.d.instance = "test-2"
+	ht.d.io.(*testIO).instance = "test-2"
 	ht.d.remotePacer, ht.d.localPacer = nil, nil
 	ht.run()
 
@@ -668,12 +661,12 @@ func TestIncrementalPersonalFallbackYearNotPrematurelyDoneOnRestartWithDroppedMe
 	p := ht.plan(true, nil)
 	sel := ht.e.Selection()
 	chat := *chatOf(p, "g")
-	need := Need(sel, testSource, chat)
+	need := sel.Need(testSource, chat)
 	w := historyWork{chat: chat, id: archiveID(testSource, "g"), need: need}
 
 	// Completed anchor cache carrying the dropped bot mention at 100 and uncovered prevYear.
 	cut := ht.e.CutoffFor(730)
-	writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+	writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 		Source: testSource,
 		Since:  cut,
 		Done:   true,
@@ -681,10 +674,9 @@ func TestIncrementalPersonalFallbackYearNotPrematurelyDoneOnRestartWithDroppedMe
 			{Year: now.Year(), Since: time.Date(now.Year(), 1, 1, 0, 0, 0, 0, time.UTC), Until: now, Done: true, Hits: 1},
 			{Year: prevYear, Since: cut, Until: time.Date(prevYear, 12, 31, 23, 59, 59, 0, time.UTC), Done: true, Hits: 0},
 		},
-		Anchors: []history.HistoryAnchor{
-			{Chat: "g", Position: "100", Mention: true, At: msgs[100].At},
-		},
-	})
+	}, []history.HistoryAnchor{
+		{Chat: "g", Position: "100", Mention: true, At: msgs[100].At},
+	}))
 
 	// Seed checkpoint mid-way through the final fallback year (Year=prevYear, Fallback=nil, Dropped=[100]).
 	// Also test the direct window-completion guard (WindowsDone=false with Year!=0 and Fallback=nil) first.
@@ -708,7 +700,7 @@ func TestIncrementalPersonalFallbackYearNotPrematurelyDoneOnRestartWithDroppedMe
 	ht.d.source = testSource
 	ht.d.info = src.info
 	ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
-	done, err := ht.d.stepPositional(context.Background(), ht.e, w, &midFallback)
+	done, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, &midFallback, false)
 	if err != nil {
 		t.Fatalf("stepPositional with active fallback Year: %v", err)
 	}
@@ -718,7 +710,7 @@ func TestIncrementalPersonalFallbackYearNotPrematurelyDoneOnRestartWithDroppedMe
 
 	// Now run a fresh restart from that saved checkpoint (WindowsDone=true, Year=prevYear, Fallback=nil, Dropped=[100]).
 	// Must never query Around="100" and must finish scanning prevYear to archive pos 20.
-	ht.d.instance = "test-2"
+	ht.d.io.(*testIO).instance = "test-2"
 	ht.d.remotePacer, ht.d.localPacer = nil, nil
 	ht.run()
 
@@ -769,7 +761,7 @@ func TestIncrementalPersonalUnreadableWaitsForAllAnchorYears(t *testing.T) {
 			ht.plan(true, nil)
 
 			cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-			writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+			writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 				Source: testSource,
 				Since:  cut,
 				Done:   false,
@@ -780,10 +772,9 @@ func TestIncrementalPersonalUnreadableWaitsForAllAnchorYears(t *testing.T) {
 					Hits:    1,
 					Periods: []historyAnchorPeriod{{Since: cut, Until: end, Cursor: "p1", Hits: 1}},
 				}},
-				Anchors: []history.HistoryAnchor{
-					{Chat: "g", Position: "250", Mine: true, At: newerMsg.At, Message: &newerMsg},
-				},
-			})
+			}, []history.HistoryAnchor{
+				{Chat: "g", Position: "250", Mine: true, At: newerMsg.At, Message: &newerMsg},
+			}))
 
 			pageCalls := 0
 			scopedRefreshes := 0

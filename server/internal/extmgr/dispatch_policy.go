@@ -19,11 +19,9 @@ func (h *Manager) dispatchProvider(ctx context.Context) (Installation, bool) {
 		return Installation{}, false
 	}
 	slot := Installation{host: h, provider: p, epoch: epoch}
-	slot.runtime = slot.currentRuntime()
-	if slot.runtime == nil {
+	if slot.pin() != nil {
 		return Installation{}, false
 	}
-	slot.generation = slot.runtime.proc.Generation()
 	return slot, slot.activeRuntime() != nil
 }
 

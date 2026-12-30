@@ -411,11 +411,6 @@ type historyVerdict struct {
 	note                 historyReason // what changed, for the log and the status (no code: nothing)
 }
 
-// observeCall takes a call of method that took d (counted towards the batch) and says what follows.
-func (pc *historyPacer) observeCall(method, result string, items int, singlePoint bool, d time.Duration, now time.Time) historyVerdict {
-	return pc.observeCallForChat("", method, result, items, singlePoint, d, now)
-}
-
 // observeCallForChat records a call's duration for a specific chat hash. Callers pass a non-empty
 // chat only when an empty deferred history response (err == nil) will actually enter the per-chat
 // deferred/retry cooldown path; slow (non-very_slow) responses from fewer than

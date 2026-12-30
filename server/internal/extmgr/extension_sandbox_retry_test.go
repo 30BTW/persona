@@ -265,7 +265,7 @@ func TestSandboxRetryEndsAtDefiniteFailure(t *testing.T) {
 	want := i18n.T(i18n.Default, "hub-extension_sandbox.start_blocked", i18n.Args{"why": refused.Why})
 	waitLong(t, "the definite failure", func() bool {
 		hp := h.extensions.get("boxed")
-		return hp != nil && hp.status == host.StateError && hp.err == want
+		return hp != nil && hp.status == host.StateError && errText(hp.err, "") == want
 	})
 	if hp := h.extensions.get("boxed"); hp.proc != nil || hp.sandboxRetry != nil {
 		t.Fatalf("a machine without a sandbox: %+v", hp)

@@ -482,7 +482,7 @@ func TestWatchUpgradeManualNilProcessDoesNotRollBack(t *testing.T) {
 	id := standardID
 	p := reg.SnapshotExact(id)
 	ps := h.extensions
-	hp := &hubExtension{id: id, status: host.StateError, err: "bwrap unavailable"}
+	hp := &hubExtension{id: id, status: host.StateError, err: errors.New("bwrap unavailable")}
 	ps.mu.Lock()
 	ps.byID[id] = hp
 	ps.mu.Unlock()
@@ -500,7 +500,7 @@ func TestWatchUpgradeAutomaticNilProcessRollbackFailureIsHonest(t *testing.T) {
 	id := standardID
 	p := reg.SnapshotExact(id)
 	ps := h.extensions
-	hp := &hubExtension{id: id, status: host.StateError, err: "instance failed"}
+	hp := &hubExtension{id: id, status: host.StateError, err: errors.New("instance failed")}
 	ps.mu.Lock()
 	ps.byID[id] = hp
 	ps.mu.Unlock()

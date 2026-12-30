@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,14 +13,33 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
-	"github.com/nwverse/persona/server/internal/extmgr"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
+	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-func activeHistory(ctx context.Context) (context.Context, context.CancelFunc, extmgr.Installation, bool) {
-	return ctx, func() {}, extmgr.Installation{}, true
+type approvedHistory struct{}
+
+func (approvedHistory) BindMessaging(context.Context, string) (string, func(func() error) error, error) {
+	return "owner", func(publish func() error) error {
+		if publish != nil {
+			return publish()
+		}
+		return nil
+	}, nil
+}
+func (approvedHistory) CallJSON(_ context.Context, _, _ string, data json.RawMessage, _ string, out any) (string, error) {
+	var req struct{ Round string }
+	if err := json.Unmarshal(data, &req); err != nil {
+		return "", err
+	}
+	*out.(*json.RawMessage), _ = json.Marshal(map[string]any{"v": 2, "round": req.Round, "seq": 0, "op": "done"})
+	return "", nil
+}
+
+func activeHistory(ctx context.Context) (context.Context, context.CancelFunc, knowledgeuihost.Installation, error) {
+	return ctx, func() {}, approvedHistory{}, nil
 }
 
 // historyToolService is an assistant whose hub offers the connector "chat" with history and the given chats.
@@ -43,15 +61,8 @@ func historyToolService(t *testing.T, cfg *assistantwire.KBHistory, chats []conn
 
 func runHistoryTool(t *testing.T, s *Service, name, args string) string {
 	t.Helper()
-	res := s.Tool(context.Background(), ToolCall{Name: name, Arguments: json.RawMessage(args)})
-	if res.IsError {
-		t.Fatalf("%s %s: %+v", name, args, res)
-	}
-	var b strings.Builder
-	for _, c := range res.Content {
-		b.WriteString(c.Text)
-	}
-	return b.String()
+	seedVerifiedOwnerTurn(t, s, s.hub.(*fakeHub), "server", "owner", name)
+	return managedToolText(t, s.Tool(t.Context(), ToolCall{MachineID: "server", SessionID: "owner", Name: name, Arguments: json.RawMessage(args)}))
 }
 
 // storedSelection is the selection the assistant keeps now.
@@ -206,6 +217,7 @@ func TestHistoryTools(t *testing.T) {
 	}
 	// Reading more takes it back: a group read whole, back_days lifted.
 	for _, change := range []string{`"set":[{"chat":"g1","read":true,"store":true}]`, `"back_days":null`} {
+		runHistoryTool(t, s, "kb_history_plan", `{"source":"chat"}`)
 		runHistoryTool(t, s, "kb_history_resume", `{"source":"chat"}`)
 		out = runHistoryTool(t, s, "kb_history_plan", `{"source":"chat",`+change+`}`)
 		if p, _, _ = loadHistoryPlanErr(t, data, "chat"); p.ApprovedAt != nil || !strings.Contains(out, i18n.T(l, "assistant-kb_history.set_revoked")) {
@@ -215,6 +227,7 @@ func TestHistoryTools(t *testing.T) {
 
 	// A refresh that adds a chat to read takes the approval back; a renamed chat keeps its setting by id and the
 	// setting shows the new name.
+	runHistoryTool(t, s, "kb_history_plan", `{"source":"chat"}`)
 	runHistoryTool(t, s, "kb_history_resume", `{"source":"chat"}`)
 	renamed := slices.Clone(chats)
 	renamed[2].Name = "Muted Renamed"
@@ -234,7 +247,7 @@ func TestHistoryTools(t *testing.T) {
 		t.Fatalf("renamed m1 %+v", it)
 	}
 
-	// A list call that times out stops the whole import like the driver's own calls: STOP, a push, and the next
+	// A list call that times out stops the whole import while requesting a plan: STOP, a push, and the next
 	// listing asks nothing.
 	fh.answerApp(AppConnectors, assistantwire.ConnectorsHistoryChats, func(json.RawMessage) (any, error) {
 		return nil, &rpc.Error{Code: "UPSTREAM_TIMEOUT", Message: "slow"}
@@ -311,18 +324,8 @@ func TestHistoryToolsWaitForTheSelection(t *testing.T) {
 	needsKnowledgeUIModule(t)
 	f := false
 	cfg := &assistantwire.KBHistory{Enabled: true, Sources: []assistantwire.KBHistorySource{{Name: "chat", NeedsSearchIndex: &f}}}
-	fh := newFakeHub()
-	fh.hello.KB = &KBSettings{History: cfg}
-	fh.answerApp(AppConnectors, assistantwire.ConnectorsArchives, func(json.RawMessage) (any, error) {
-		return assistantwire.Archives{Archives: []assistantwire.ArchiveSource{{ID: "chat", History: true}}}, nil
-	})
-	fh.answerApp(AppConnectors, assistantwire.ConnectorsHistoryChats, func(json.RawMessage) (any, error) {
-		return assistantwire.HistoryChatsResult{Chats: []connectorwire.HistoryChat{{ID: "g1", Name: "Group One", Kind: "group"}}}, nil
-	})
-	st := newKBStore()
-	s := kbServiceOn(t, fh, st, t.TempDir(), nil)
-	s.knowledge.BindHistory(activeHistory)
-	data := kbEng(t, s).Store.Dir
+	s, _, data := historyToolService(t, cfg, []connectorwire.HistoryChat{{ID: "g1", Name: "Group One", Kind: "group"}})
+	st := s.store().(*kbStore)
 	l := s.lang(context.Background())
 	runHistoryTool(t, s, "kb_history_plan", `{}`)
 	storedSelection(t, s)
@@ -336,7 +339,7 @@ func TestHistoryToolsWaitForTheSelection(t *testing.T) {
 		}
 		for _, call := range [][2]string{{"kb_history_resume", `{"source":"chat"}`}, {"kb_history_plan", `{"source":"chat"}`},
 			{"kb_history_plan", `{"source":"chat","set":[{"chat":"g1","read":true,"store":true}]}`}} {
-			if out := runHistoryTool(t, s, call[0], call[1]); out != want {
+			if out := managedToolText(t, s.Tool(t.Context(), ToolCall{Name: call[0], Arguments: json.RawMessage(call[1])})); out != want {
 				t.Fatalf("%s %s: %s", call[0], call[1], out)
 			}
 		}
@@ -396,11 +399,6 @@ func readAllLogs(t *testing.T, data string) string {
 	return b.String()
 }
 
-func selectionCall(t *testing.T, s *Service, method, path, body, role string) *httptest.ResponseRecorder {
-	t.Helper()
-	return boardCall(s, method, path, body, role)
-}
-
 // The candidates are the source's chats with ids, names, kinds and flags, each with its per-item setting and what
 // the selection reads of it. A renamed chat keeps its setting by id, and the setting takes the new name.
 func TestKBSelectionCandidates(t *testing.T) {
@@ -415,13 +413,13 @@ func TestKBSelectionCandidates(t *testing.T) {
 	if _, err := s.knowledge.PutKBSelection(context.Background(), sel); err != nil {
 		t.Fatal(err)
 	}
-	if w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates", "", roleFull); w.Code != 400 {
+	if w := boardCall(s, "GET", "/api/v1/kb/selection/candidates", "", roleFull); w.Code != 400 {
 		t.Fatalf("without a source: HTTP %d", w.Code)
 	}
-	if w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates?source=other", "", roleFull); w.Code != 404 {
+	if w := boardCall(s, "GET", "/api/v1/kb/selection/candidates?source=other", "", roleFull); w.Code != 404 {
 		t.Fatalf("a source without history: HTTP %d %s", w.Code, w.Body)
 	}
-	w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates?source=chat", "", roleFull)
+	w := boardCall(s, "GET", "/api/v1/kb/selection/candidates?source=chat", "", roleFull)
 	if w.Code != 200 {
 		t.Fatalf("HTTP %d %s", w.Code, w.Body)
 	}
@@ -461,9 +459,9 @@ func TestKBSelectionCandidates(t *testing.T) {
 func TestKBSelectionCandidatesWhileStopped(t *testing.T) {
 	needsKnowledgeUIModule(t)
 	s, fh, data := historyToolService(t, nil, []connectorwire.HistoryChat{{ID: "d1", Name: "Direct One", Kind: "dm"}})
-	saveHistoryPlan(t, data, historyPlanFile{Source: "chat", Chats: []historyPlanChat{{ID: "d1", Name: "Direct One", Kind: "dm"}}})
-	writeHistoryStop(t, data, historyStopFile{By: "tool"})
-	w := selectionCall(t, s, "GET", "/api/v1/kb/selection/candidates?source=chat", "", roleFull)
+	saveHistoryPlan(t, data, historyPlanFile{Source: "chat", Chats: []connectorwire.HistoryChat{{ID: "d1", Name: "Direct One", Kind: "dm"}}})
+	writeHistoryStop(t, data, assistantwire.KBHistoryStop{By: "tool"})
+	w := boardCall(s, "GET", "/api/v1/kb/selection/candidates?source=chat", "", roleFull)
 	var out selectionCandidatesBody
 	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 || !out.Cached || len(out.Chats) != 1 {
 		t.Fatalf("HTTP %d %s", w.Code, w.Body)

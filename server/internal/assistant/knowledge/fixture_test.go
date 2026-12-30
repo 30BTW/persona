@@ -1,6 +1,8 @@
 package knowledge
 
 import (
+	"github.com/nwverse/persona/server/internal/knowledgeuihost"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -312,7 +314,13 @@ func (f *fakeHub) TaskLessonRoutes(func(http.ResponseWriter, *http.Request) *kb.
 
 // HistoryNotice pushes the notice through the fake base (Pushes), as the root pushes it with the import's card.
 func (f *fakeHub) HistoryNotice(ctx context.Context, title, body string) {
-	f.Push(ctx, assistantwire.Notification{Subtitle: "Persona", Title: title, Body: body})
+	id, _ := ctx.Value(knowledgeuihost.NoticeKey{}).(string)
+	for _, n := range f.Pushes() {
+		if id != "" && n.ID == id {
+			return
+		}
+	}
+	f.Push(ctx, assistantwire.Notification{ID: id, Subtitle: "Persona", Title: title, Body: body})
 }
 
 func (f *fakeHub) OutageNotice(ctx context.Context, id, title, body string) error {
@@ -349,8 +357,8 @@ func (g docGrant) Hides(sensitive bool, category string) bool {
 	return DocSensitive(sensitive, category) && !g.owner && (category == "" || !slices.Contains(g.categories, category))
 }
 
-func activeHistory(ctx context.Context) (context.Context, context.CancelFunc, extmgr.Installation, bool) {
-	return ctx, func() {}, extmgr.Installation{}, true
+func activeHistory(ctx context.Context) (context.Context, context.CancelFunc, knowledgeuihost.Installation, error) {
+	return ctx, func() {}, extmgr.Installation{}, nil
 }
 
 // runRound does what a round of the loop starts, every lane once, one after another on this goroutine (the loop runs

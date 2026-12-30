@@ -9,6 +9,7 @@ import (
 )
 
 func TestHistoryUnreadableChatMentionAndCutoff(t *testing.T) {
+	t.Parallel()
 	t.Run("keeps_mention_hits_on_unreadable_chat", func(t *testing.T) {
 		msgs := historyConv("gone", 200, recentStart(200, time.Hour), time.Hour)
 		// Mention hit returned by search without SourceMessage.Mentioned pre-populated.

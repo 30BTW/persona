@@ -24,9 +24,11 @@ func TestEverySeamFollowsTheSwitch(t *testing.T) {
 	// skipped-release row backfill (#45504). It is also a fact present in every
 	// build, including persona_core_only (the restored row is the orphan a trimmed
 	// build owns), and fills no runtime port, so it is not a switch seam.
+	// sandbox.RequireInstalled records the isolation required by an installed
+	// program even in builds without its built-in provider. It exposes no port.
 	switchtest.Check(t, ".", slices.Concat(wantModules, wantStandards),
 		[]string{
 			"kernel.Provide", "collabport.Provide", "builtinext.RegisterBuiltinProgramModule",
-			"extension.SetRetiredBuiltins",
+			"extension.SetRetiredBuiltins", "sandbox.RequireInstalled",
 		}, nil)
 }

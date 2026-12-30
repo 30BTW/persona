@@ -3,14 +3,12 @@
 package extmgr
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"testing"
 	"time"
 
@@ -18,7 +16,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/extension"
-	"github.com/nwverse/persona/server/internal/extension/sandbox"
 	"github.com/nwverse/persona/server/internal/knowledgeuihost"
 )
 
@@ -39,8 +36,9 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 	lease, err := store.AcquireManagerWriterLease(ctx, "history-test", 15*time.Minute)
 	check(err)
 	store.SetWriterLease(lease)
-	check(store.PutSetting(ctx, db.ModulesSettingKey, db.ModuleSwitch{Disabled: []string{id}}))
+	h.build.Number = 202612300000
 	startTestExtensions(t, h)
+	h.extensions.sandboxes.noDefault = false
 	reg := h.extensions.reg
 	restart := func() {
 		reg = restartExtensions(h)
@@ -54,7 +52,7 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 		if slot.Enabled() || h.extensions.runtimeAt(id) != nil && h.extensions.runtimeAt(id).proc != nil {
 			t.Fatal("disabled history still has a producer")
 		}
-		if _, _, ok := slot.BindAPI(ctx, id); ok {
+		if _, _, err := slot.BindAPI(ctx, id); err == nil {
 			t.Fatal("disabled installation accepted work")
 		}
 	}
@@ -73,16 +71,17 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 		if row.Source != source || !row.TrustedBuiltin() || row.Granted.FullHub() || len(row.Granted.Hub) != 0 || row.Granted.Storage != nil {
 			t.Fatalf("unexpected %s authority", row.Source)
 		}
-		run, release, ok := slot.BindAPI(ctx, id)
-		if !ok {
-			t.Fatal("no active history API")
-		}
-		t.Cleanup(release)
-		var order []int
-		_, err = slot.CallJSON(run, http.MethodPost, "/prepare", json.RawMessage(`[{"state":"done"},{"state":""},{"state":"deferred","mode_changed":true}]`), "", &order)
+		run, release, err := slot.BindAPI(ctx, id)
 		check(err)
-		if !slices.Equal(order, []int{1, 2}) {
-			t.Fatalf("wrong order %v", order)
+		t.Cleanup(release)
+		var reply struct{ Op string }
+		_, err = slot.CallJSON(run, http.MethodPost, "/step", json.RawMessage(`{"v":2,"round":"probe","seq":0,"kind":"probe","now":"2026-01-01T00:00:00Z"}`), "", &reply)
+		if source == extension.SourceBuiltin {
+			if code, _ := AnswerStatus(err); code != http.StatusUpgradeRequired {
+				t.Fatalf("expected update prompt: %v", err)
+			}
+		} else if err != nil || reply.Op != "done" {
+			t.Fatalf("market step: %s %v", reply.Op, err)
 		}
 		return run
 	}
@@ -94,33 +93,18 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 			t.Fatal("old history work was not cancelled")
 		}
 	}
-	disabled()
-	change("enabled")
 	first := reg.SnapshotExact(id).Record
 	run := active(extension.SourceBuiltin)
-	change("disabled")
-	retired(run)
-	disabled()
-	restart()
-	disabled()
-	change("enabled")
-	run = active(extension.SourceBuiltin)
 	dir := t.TempDir()
-	binary := filepath.Join(dir, id)
-	build := exec.CommandContext(ctx, "go", "build", "-o", binary, "./cmd/knowledge-history")
-	build.Dir = "../../extensions/knowledge-history"
-	build.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")
+	binary := filepath.Join(dir, "bin", id+"-"+extension.Platform())
+	build := exec.CommandContext(ctx, "go", "build", "-o", binary, ".")
+	build.Dir = "../../../extensions/knowledge-history"
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %s: %v", out, err)
 	}
 	manifest, err := exec.CommandContext(ctx, binary, "manifest").Output()
 	check(err)
-	if !bytes.Equal(manifest, providerManifest(t, id)) {
-		t.Fatal("standalone manifest differs")
-	}
-	packaged, err := extension.PackagedManifest(manifest, false)
-	check(err)
-	check(os.WriteFile(filepath.Join(dir, extension.ManifestFile), packaged, 0600))
+	check(os.WriteFile(filepath.Join(dir, extension.ManifestFile), manifest, 0600))
 	if _, err := reg.Preview(ctx, "dir:"+dir, id); err == nil {
 		t.Fatal("unsigned package took over")
 	}
@@ -128,7 +112,6 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 	oldKeys := officialMarketKeys
 	officialMarketKeys = []string{keyIDOf(extension.Official.SigningKey)}
 	t.Cleanup(func() { officialMarketKeys = oldKeys })
-	useSandboxProbe(t, func() sandbox.Support { return sandbox.Support{OS: "linux", Why: "no bwrap"} })
 	record, entry, err := h.marketEntry(mid, id)
 	check(err)
 	market, err := h.market(record)
@@ -138,13 +121,19 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 		check(h.marketsLoad(ctx))
 		preview, err := reg.PreviewMarket(ctx, market, mid, entry, id)
 		check(err)
-		installed, err := reg.UpgradePlan(ctx, id, preview.ID, preview.Digest, nil, "owner")
+		_, err = reg.UpgradePlan(ctx, id, preview.ID, preview.Digest, nil, "owner")
 		check(err)
-		if !installed.Record.VerifiedBuiltinPredecessor() || installed.Record.InstalledAt.UnixMicro() != first.InstalledAt.UnixMicro() {
-			t.Fatal("lost installation identity")
-		}
 	}
-	handoff()
+	check(h.marketsLoad(ctx))
+	upgrades := h.extensionUpgrades()
+	upgrades.upgrade(ctx)
+	waitLong(t, "automatic handoff", func() bool {
+		s, err := upgrades.settingsForTest(ctx)
+		return err == nil && s.Last[id].Kind == "upgraded"
+	})
+	if got := reg.SnapshotExact(id).Record; !got.VerifiedBuiltinPredecessor() || got.InstalledAt.UnixMicro() != first.InstalledAt.UnixMicro() {
+		t.Fatal("automatic handoff lost identity")
+	}
 	retired(run)
 	run = active(extension.SourceInstalled)
 	restart()
@@ -154,8 +143,14 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 	check(err)
 	retired(run)
 	run = active(extension.SourceBuiltin)
+	change("disabled")
+	retired(run)
+	restart()
+	h.extensionUpgrades().upgrade(ctx)
+	disabled()
+	change("enabled")
+	run = active(extension.SourceBuiltin)
 	for _, keep := range []bool{true, false} {
-		first = reg.SnapshotExact(id).Record
 		handoff()
 		retired(run)
 		run = active(extension.SourceInstalled)

@@ -102,7 +102,7 @@ func TestHistoryDeferChatsPreservesCursorAndSelection(t *testing.T) {
 			}
 
 			// requeue_deferred while still listed releases gap-room, NOT tc.chatID.
-			if _, err := ht.driver.Call(context.Background(), "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
+			if _, err := ht.control(context.Background(), "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
 				t.Fatal(err)
 			}
 			if st := ht.state(tc.chatID); st.State != history.HistoryDeferred || st.DeferredReason != historyConfigDeferredReason {
@@ -134,7 +134,7 @@ func TestHistoryDeferChatsPreservesCursorAndSelection(t *testing.T) {
 			// Remove from defer_chats and requeue: tc.chatID resumes from exact preservedCursor and finishes cleanly.
 			ht.cfg.Sources[0].DeferChats = nil
 			queriesBefore := len(src.queries)
-			if _, err := ht.driver.Call(context.Background(), "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
+			if _, err := ht.control(context.Background(), "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
 				t.Fatal(err)
 			}
 			ht.run()
@@ -279,7 +279,7 @@ func TestHistoryZeroYieldDeferredCircuitBreaker(t *testing.T) {
 		}
 		return history.HistoryPage{Messages: historyConv("deep", 2, recentStart(2, time.Minute), time.Minute)}, nil, true
 	}
-	if _, err := ht.driver.Call(context.Background(), "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
+	if _, err := ht.control(context.Background(), "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
 		t.Fatal(err)
 	}
 	ht.run()
@@ -291,6 +291,7 @@ func TestHistoryZeroYieldDeferredCircuitBreaker(t *testing.T) {
 // Real message output clears ZeroYieldRetries, while an empty non-deferred cursor advance preserves it;
 // legacy checkpoints omitting zero_yield_retries still trip cleanly within historyZeroYieldLimit.
 func TestHistoryZeroYieldResetsOnRealMessagesAndLegacyState(t *testing.T) {
+	t.Parallel()
 	ht := retryFixture(t, "a")
 	ht.src.hook = func(n int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
 		switch {
@@ -600,7 +601,7 @@ func TestHistorySlowProvedAroundKeepsGlobalBackoff(t *testing.T) {
 		}, nil, true
 	}
 
-	if _, err := ht.d.stepPositional(context.Background(), ht.e, w, st); err != nil {
+	if _, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false); err != nil {
 		t.Fatal(err)
 	}
 	if st.State != history.HistoryRunning || !slices.Equal(st.Positions.Have, [][2]int64{{50, 150}}) {
@@ -719,10 +720,10 @@ func TestHistoryFallbackAndSyncPositionsDoneClearsZeroYieldRetries(t *testing.T)
 		st.Stalls = 1
 		st.RetryAt = now.Add(time.Minute)
 		st.Positions = nil
-		cache := &historyAnchorsCache{
+		cache := seedIndex(&historyAnchorsCache{
 			Source: testSource,
 			Done:   true,
-		}
+		}, nil)
 		changed, nonNumeric, err := cache.syncPositions(ht.e, w, st, nil)
 		if err != nil || nonNumeric || !changed {
 			t.Fatalf("syncPositions changed=%v nonNumeric=%v err=%v st=%+v", changed, nonNumeric, err, st)

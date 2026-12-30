@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	mrand "math/rand/v2"
@@ -32,9 +33,9 @@ func TestSyncPositionsPrunesZeroAtAnchorsUsingCachedMessageTime(t *testing.T) {
 		w.need.Days = 30
 		e := fixedCutoffAssets{Assets: ht.e, base: base}
 		oldMsg := history.SourceMessage{ID: "g-100", Position: "100", At: oldAt}
-		cache := historyAnchorsCache{Source: testSource, Done: true, Anchors: []history.HistoryAnchor{
+		cache := historyAnchorsCache{Source: testSource, Done: true, index: &testIndex{Anchors: []history.HistoryAnchor{
 			{Chat: "g", Position: "100", Mine: true, Message: &oldMsg},
-		}}
+		}}}
 		st.Positions.Anchors = []history.PositionAnchor{{Pos: 100, Mine: true}}
 		changed, nonNumeric, err := cache.syncPositions(e, w, st, nil)
 		if err != nil || nonNumeric {
@@ -53,9 +54,9 @@ func TestSyncPositionsPrunesZeroAtAnchorsUsingCachedMessageTime(t *testing.T) {
 		w.need.Days = 30
 		e := fixedCutoffAssets{Assets: ht.e, base: base}
 		oldMsg := history.SourceMessage{ID: "g-100", Position: "100", At: oldAt}
-		cache := historyAnchorsCache{Source: testSource, Done: true, Anchors: []history.HistoryAnchor{
+		cache := historyAnchorsCache{Source: testSource, Done: true, index: &testIndex{Anchors: []history.HistoryAnchor{
 			{Chat: "g", Position: "100", Mine: true, Message: &oldMsg},
-		}}
+		}}}
 		st.Positions = nil
 		changed, nonNumeric, err := cache.syncPositions(e, w, st, nil)
 		if err != nil || nonNumeric {
@@ -77,9 +78,9 @@ func TestSyncPositionsPrunesZeroAtAnchorsUsingCachedMessageTime(t *testing.T) {
 		w.need.Days = 30
 		e := fixedCutoffAssets{Assets: ht.e, base: base}
 		recentMsg := history.SourceMessage{ID: "g-100", Position: "100", At: recentAt}
-		cache := historyAnchorsCache{Source: testSource, Done: true, Anchors: []history.HistoryAnchor{
+		cache := historyAnchorsCache{Source: testSource, Done: true, index: &testIndex{Anchors: []history.HistoryAnchor{
 			{Chat: "g", Position: "100", Mine: true, Message: &recentMsg},
-		}}
+		}}}
 		st.Positions.Anchors = []history.PositionAnchor{{Pos: 100, Mine: true}}
 		changed, nonNumeric, err := cache.syncPositions(e, w, st, nil)
 		if err != nil || nonNumeric {
@@ -98,9 +99,9 @@ func TestSyncPositionsPrunesZeroAtAnchorsUsingCachedMessageTime(t *testing.T) {
 		w.need.Days = 30
 		e := fixedCutoffAssets{Assets: ht.e, base: base}
 		recentMsg := history.SourceMessage{ID: "g-100", Position: "100", At: recentAt}
-		cache := historyAnchorsCache{Source: testSource, Done: true, Anchors: []history.HistoryAnchor{
+		cache := historyAnchorsCache{Source: testSource, Done: true, index: &testIndex{Anchors: []history.HistoryAnchor{
 			{Chat: "g", Position: "100", Mine: true, Message: &recentMsg},
-		}}
+		}}}
 		st.Positions = nil
 		changed, nonNumeric, err := cache.syncPositions(e, w, st, nil)
 		if err != nil || nonNumeric {
@@ -118,7 +119,7 @@ func TestSyncPositionsPrunesZeroAtAnchorsUsingCachedMessageTime(t *testing.T) {
 		ht, w, st := proofFixture(t)
 		w.need.Days = 30
 		e := fixedCutoffAssets{Assets: ht.e, base: base}
-		cache := historyAnchorsCache{Source: testSource}
+		cache := historyAnchorsCache{Source: testSource, index: &testIndex{}}
 		st.Positions.Anchors = []history.PositionAnchor{{Pos: 100, Mine: true}}
 		changed, nonNumeric, err := cache.syncPositions(e, w, st, nil)
 		if err != nil || nonNumeric {
@@ -136,9 +137,9 @@ func TestSyncPositionsPrunesZeroAtAnchorsUsingCachedMessageTime(t *testing.T) {
 		ht, w, st := proofFixture(t)
 		w.need.Days = 30
 		e := fixedCutoffAssets{Assets: ht.e, base: base}
-		cache := historyAnchorsCache{Source: testSource, Done: true, Anchors: []history.HistoryAnchor{
+		cache := historyAnchorsCache{Source: testSource, Done: true, index: &testIndex{Anchors: []history.HistoryAnchor{
 			{Chat: "g", Position: "100", Mine: true},
-		}}
+		}}}
 		st.Positions = nil
 		changed, nonNumeric, err := cache.syncPositions(e, w, st, nil)
 		if err != nil || nonNumeric {
@@ -156,9 +157,9 @@ func TestSyncPositionsPrunesZeroAtAnchorsUsingCachedMessageTime(t *testing.T) {
 		e := fixedCutoffAssets{Assets: ht.e, base: base}
 		oldMsg := history.SourceMessage{ID: "g-100", Position: "100", At: oldAt,
 			Reactions: []history.SourceReaction{{Key: "ok", Mine: true}}}
-		cache := historyAnchorsCache{Source: testSource, Done: true, Anchors: []history.HistoryAnchor{
+		cache := historyAnchorsCache{Source: testSource, Done: true, index: &testIndex{Anchors: []history.HistoryAnchor{
 			{Chat: "g", Position: "100", Mention: true, Message: &oldMsg},
-		}}
+		}}}
 		st.Positions.Anchors = []history.PositionAnchor{{Pos: 100}}
 		changed, nonNumeric, err := cache.syncPositions(e, w, st, nil)
 		if err != nil || nonNumeric {
@@ -168,77 +169,6 @@ func TestSyncPositionsPrunesZeroAtAnchorsUsingCachedMessageTime(t *testing.T) {
 			t.Fatalf("expired reacted anchor survived: changed=%v anchors=%+v", changed, st.Positions.Anchors)
 		}
 	})
-}
-
-func TestHistoryNarrowingPrunesZeroAtAnchorsFromCachedMessageTime(t *testing.T) {
-	const n = 200
-	now := time.Now().UTC().Truncate(24 * time.Hour)
-	msgs := historyConv("g", n, now.AddDate(0, 0, -400), 48*time.Hour, 20, 195)
-	src := positionalSource("g", msgs, 20, 195)
-	ht := newHistoryTest(t, src)
-	ht.plan(true, nil)
-
-	widePlan := Need(ht.e.Selection(), testSource, planChat{ID: "g", Kind: "group", FiledAs: testSource})
-	st := history.HistoryState{
-		Source: testSource, Connector: testSource, SourceID: "g",
-		Mode: history.HistoryAnchorMode, State: history.HistoryRunning,
-		Plan: &widePlan,
-		Positions: &history.PositionState{
-			Anchors: []history.PositionAnchor{
-				{Pos: 20, Mine: true},
-				{Pos: 195, Mine: true},
-			},
-			Probed: true,
-		},
-	}
-	if err := ht.e.PutHistoryState(archiveID(testSource, "g"), st); err != nil {
-		t.Fatal(err)
-	}
-	cut := ht.e.CutoffFor(30)
-	oldMsg, recentMsg := msgs[20], msgs[195]
-	cache := &historyAnchorsCache{
-		Source: testSource,
-		Since:  cut,
-		Done:   true,
-		Anchors: []history.HistoryAnchor{
-			{Chat: "g", Position: "20", Mine: true, Message: &oldMsg},
-			{Chat: "g", Position: "195", Mine: true, Message: &recentMsg},
-		},
-		Years: historyYears(ht.clock.Now(), cut, time.UTC),
-	}
-	for i := range cache.Years {
-		cache.Years[i].Done = true
-		cache.Years[i].Hits = 1
-		cache.Years[i].Periods = nil
-	}
-	saveAnchorJournalTestCache(t, ht.data, cache, 0)
-
-	ht.selection(func(s *testSelection) {
-		s.History[testSource] = testHistorySelection{BackDays: intPtr(30)}
-	})
-	ht.run()
-
-	got := ht.state("g")
-	if got.Positions == nil {
-		t.Fatalf("positions missing: %+v", got)
-	}
-	if len(got.Positions.Anchors) != 1 || got.Positions.Anchors[0].Pos != 195 {
-		t.Fatalf("anchors = %+v, want only position 195", got.Positions.Anchors)
-	}
-	if !got.Positions.Anchors[0].At.Equal(recentMsg.At) {
-		t.Fatalf("position 195 At = %v, want backfilled %v", got.Positions.Anchors[0].At, recentMsg.At)
-	}
-	for _, q := range src.queries {
-		for _, raw := range []string{q.Around, q.Before, q.After} {
-			if raw == "" {
-				continue
-			}
-			p, err := strconv.ParseInt(raw, 10, 64)
-			if err == nil && p <= 70 {
-				t.Fatalf("expired history query issued after Days narrowing: %+v", q)
-			}
-		}
-	}
 }
 
 type anchorCutoffSpec struct {
@@ -533,7 +463,7 @@ func TestAnchorCutoffZeroAtPruningProperty(t *testing.T) {
 				cacheAnchors = append(cacheAnchors, s.cacheAnchor("g"))
 			}
 		}
-		cache := &historyAnchorsCache{Source: testSource, Done: seed%2 == 0, Anchors: cacheAnchors}
+		cache := &historyAnchorsCache{Source: testSource, Done: seed%2 == 0, index: &testIndex{Anchors: cacheAnchors}}
 		w := baseW
 		w.need.Days = wideDays
 		w.need.Mine = true
@@ -667,5 +597,94 @@ func TestAnchorCutoffZeroAtPruningProperty(t *testing.T) {
 			t.Fatalf("anchor cutoff property anti-vacuity failure: %s hit %d times, want >= %d (full=%+v)",
 				c.name, c.count, c.min, cov)
 		}
+	}
+}
+
+func TestPositionalModeCutoffAndNarrowingGuardrails(t *testing.T) {
+	t.Run("refresh_anchor_hits_respects_narrowed_cutoff", func(t *testing.T) {
+		now := time.Now().UTC().Truncate(24 * time.Hour)
+		oldAt := now.AddDate(0, 0, -200)
+		recentAt := now.AddDate(0, 0, -5)
+		src := &fakeHistory{
+			info:  history.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true},
+			chats: []history.HistoryChat{{ID: "g", Kind: "group"}},
+		}
+		ht := newHistoryTest(t, src)
+		ht.selection(func(s *testSelection) {
+			s.History[testSource] = testHistorySelection{BackDays: intPtr(30)}
+		})
+		ht.plan(true, nil)
+
+		var gotQuery history.HistoryAnchorsQuery
+		src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
+			gotQuery = q
+			return history.HistoryAnchors{}, nil, true
+		}
+
+		chat := history.HistoryChat{ID: "g", Kind: "group", Source: testSource}
+		w := historyWork{chat: chat, id: archiveID(testSource, "g"), need: ht.e.Selection().Need(testSource, chat)}
+		st := &history.HistoryState{
+			Source: testSource, Connector: testSource, SourceID: "g",
+			State: history.HistoryRunning,
+			Positions: &history.PositionState{
+				Anchors: []history.PositionAnchor{
+					{Pos: 10, At: oldAt, Mine: true},
+					{Pos: 100, At: recentAt, Mine: true},
+				},
+			},
+		}
+		ht.d.source = testSource
+		ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
+		if err := ht.d.refreshAnchorHits(context.Background(), ht.e, w, st); err != nil {
+			t.Fatalf("refreshAnchorHits: %v", err)
+		}
+		cut := ht.e.CutoffFor(30)
+		if gotQuery.Since.Before(cut) {
+			t.Fatalf("refreshAnchorHits queried Since=%v before narrowed cutoff %v", gotQuery.Since, cut)
+		}
+	})
+}
+
+func TestForeignCheckpointCannotCompleteOrRequeue(t *testing.T) {
+	ht, w, st := proofFixture(t)
+	plan, found, err := ht.e.LoadPlan(testSource)
+	if err != nil || !found {
+		t.Fatal(err)
+	}
+	st.SourceID, st.Connector = "another", testSource
+	info := &history.ArchiveSource{HistoryFill: "remote"}
+	st.DeferredFill = "local"
+	for _, state := range []string{history.HistoryDone, history.HistoryDeferred} {
+		st.State = state
+		if err := ht.e.PutHistoryState(w.id, *st); err != nil {
+			t.Fatal(err)
+		}
+		if got := completion(testSource, plan, info, ht.e, ht.e.Selection()); got != "" {
+			t.Fatal("foreign checkpoint counted as", got)
+		}
+		if ht.d.deferredStateFor(ht.cfg.Sources[0], plan, ht.e, ht.e.Selection(), info).ModeChanged {
+			t.Fatal("foreign checkpoint triggered requeue")
+		}
+	}
+}
+
+// A later sync can prune the expired position again. Inspect the first saved
+// page so a crash between the two steps cannot hide a cutoff regression.
+func TestPageCutoffBeforeCheckpoint(t *testing.T) {
+	ht, w, st := proofFixture(t)
+	rows := slices.Clone(ht.src.convs["g"][99:101])
+	rows[0].At, rows[0].Mine = ht.e.CutoffFor(w.need.Days).Add(-time.Hour), true
+	ht.src.hook = func(_ int, q history.HistoryQuery) (history.HistoryPage, error, bool) {
+		if q.Around != "100" {
+			t.Fatal("query", q)
+		}
+		return history.HistoryPage{Messages: rows}, nil, true
+	}
+	if _, err := ht.d.stepPositionalMode(t.Context(), ht.e, w, st, false); err != nil {
+		t.Fatal(err)
+	}
+	got := ht.state("g")
+	if ps := got.Positions; ps == nil || len(ps.Anchors) != 1 || ps.Anchors[0].Pos != 100 {
+		t.Fatalf("first page added an expired position: %+v", ps)
 	}
 }

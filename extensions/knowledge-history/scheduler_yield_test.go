@@ -27,11 +27,11 @@ func firstQueried(qs []history.HistoryQuery) []string {
 func TestHistoryNextWorkRanksReadyChats(t *testing.T) {
 	now := time.Date(2024, 2, 3, 12, 0, 0, 0, time.UTC)
 	group := func(id string, seed float64) historyWork {
-		return historyWork{chat: planChat{ID: id, Kind: "group"}, id: id, seed: seed}
+		return historyWork{chat: history.HistoryChat{ID: id, Kind: "group"}, id: id, seed: seed}
 	}
 	cut := group("cut", 1)
 	cut.interrupted = true
-	dm := historyWork{chat: planChat{ID: "dm", Kind: "dm"}, id: "dm"}
+	dm := historyWork{chat: history.HistoryChat{ID: "dm", Kind: "dm"}, id: "dm"}
 	waiting := group("waiting", 50)
 	waiting.retryAt = now.Add(time.Hour)
 	work := []historyWork{group("tail", 1), group("busy", 50), dm, cut, group("big", 50), waiting, group("busy2", 40)}
@@ -100,7 +100,7 @@ func TestHistoryQueuedSeedAndBuckets(t *testing.T) {
 		// full-page candidate before its first window. A deferred personal chat still seeds at zero.
 		{500, 0, 0, false, 1}, {500, 480, 0, false, 1}, {500, 0, 2, false, 0},
 	} {
-		w := queued(historyWork{chat: planChat{Kind: "group", Estimate: c.estimate}, need: history.ReadPlan{Whole: c.whole}},
+		w := queued(historyWork{chat: history.HistoryChat{Kind: "group", Estimate: c.estimate}, need: history.ReadPlan{Whole: c.whole}},
 			history.HistoryState{Read: c.read, Retries: c.retries}, false)
 		if w.seed != c.want || w.interrupted {
 			t.Errorf("%+v: seed %v", c, w.seed)
@@ -272,13 +272,13 @@ func TestHistoryRestartReadsInterruptedChatFirst(t *testing.T) {
 	if before.Cursor == "" || before.Read == 0 || before.Finished() {
 		t.Fatalf("first run left %+v", before)
 	}
-	if turn := readStatus(ht.data)[testSource].Turn; turn != historyHash(ht.d.key, testSource, "cut") {
+	if turn := readStatus(ht.data)[testSource].Turn; turn != historyHash(ht.d.io.(*testIO).key, testSource, "cut") {
 		t.Fatalf("turn note %q", turn)
 	}
 	// Now g1 and g2 have a full page each to give, cut less than a page: cut still goes first.
 	ht.plan(true, map[string]string{"g1": "full", "g2": "full"})
 	src.hook = nil
-	ht.d.instance = "test-2" // a new process, as after a restart
+	ht.d.io.(*testIO).instance = "test-2" // a new process, as after a restart
 	skip := len(src.queries)
 	ht.run()
 	if len(src.queries) <= skip {
@@ -340,8 +340,8 @@ func TestHistoryPausedCheckpointQueuesAsInterrupted(t *testing.T) {
 // that has not read a page yet, and a turn whose only better chat waits or runs last do not.
 func TestHistoryLowYieldTurnYields(t *testing.T) {
 	now := time.Date(2024, 2, 3, 12, 0, 0, 0, time.UTC)
-	probe := historyWork{chat: planChat{ID: "probe", Kind: "group"}, id: "probe", seed: 50}
-	busy := historyWork{chat: planChat{ID: "busy", Kind: "group"}, id: "busy", seed: 50}
+	probe := historyWork{chat: history.HistoryChat{ID: "probe", Kind: "group"}, id: "probe", seed: 50}
+	busy := historyWork{chat: history.HistoryChat{ID: "busy", Kind: "group"}, id: "busy", seed: 50}
 	d := &historyDriver{yields: map[string]float64{}}
 	work := []historyWork{probe, busy}
 	if d.betterReady(work, probe, now) {

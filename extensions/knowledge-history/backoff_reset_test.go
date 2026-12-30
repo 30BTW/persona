@@ -32,7 +32,7 @@ func resumeBackoffPace(mult float64, waiting string, until time.Time) *historyPa
 
 func mustCallResume(t *testing.T, ht *historyTest, args string) {
 	t.Helper()
-	if _, err := ht.driver.Call(context.Background(), "kb_history_resume", []byte(args)); err != nil {
+	if _, err := ht.control(context.Background(), "kb_history_resume", []byte(args)); err != nil {
 		t.Fatalf("kb_history_resume %s: %v", args, err)
 	}
 }
@@ -144,6 +144,7 @@ func TestHistoryResumeOmittedSlowConservesBackoffUnlessExplicitlyRequested(t *te
 }
 
 func TestHistoryResumeResetPreservesHardAndQuietWaits(t *testing.T) {
+	t.Parallel()
 	ht := newResumeBackoffHistory(t)
 	now := time.Now().UTC()
 	pausedUntil := now.Add(2 * time.Hour).Truncate(time.Second)
@@ -395,7 +396,7 @@ func initResumeBackoffDriver(t *testing.T, ht *historyTest) {
 	now := ht.clock.Now()
 	ht.d.source = testSource
 	ht.d.zone = time.UTC
-	ht.d.key = key
+	ht.d.io.(*testIO).key = key
 	ht.d.remotePacer = newHistoryPacer(historyProfile(historyProfileStandard), mrand.New(mrand.NewPCG(1, 2)), time.UTC, now, time.Time{})
 	ht.d.localPacer = newHistoryPacer(historyProfile(historyProfileLocal), mrand.New(mrand.NewPCG(3, 4)), time.UTC, now, time.Time{})
 	ht.d.localPaceUsed = true
@@ -468,6 +469,7 @@ func TestBackoffResetMonotonicVersionAndReadFailure(t *testing.T) {
 }
 
 func TestWaitAndPreparePacerObserveBackoffReset(t *testing.T) {
+	t.Parallel()
 	t.Run("reset before wait resting skips sleep", func(t *testing.T) {
 		ht := newResumeBackoffHistory(t)
 		initResumeBackoffDriver(t, ht)
@@ -653,6 +655,7 @@ func TestWaitAndPreparePacerObserveBackoffReset(t *testing.T) {
 }
 
 func TestDualTrackResetEdgeCases(t *testing.T) {
+	t.Parallel()
 	t.Run("second preparePacer consumes reset and remote does not re-hang stale rest", func(t *testing.T) {
 		src := &fakeHistory{
 			info: history.ArchiveSource{ID: testSource, History: true, HistoryAnchors: true, HistoryFill: "local"},
@@ -673,11 +676,11 @@ func TestDualTrackResetEdgeCases(t *testing.T) {
 		ht.plan(true, map[string]string{"a": "full", "b": "anchor"})
 
 		now := ht.clock.Now()
-		writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+		writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 			Source: testSource, Since: ht.e.CutoffFor(7),
 			Years: []historyAnchorYear{{Year: now.Year(), Since: ht.e.CutoffFor(7), Until: now,
 				Periods: []historyAnchorPeriod{{Since: ht.e.CutoffFor(7), Until: now}}}},
-		})
+		}, nil))
 		if err := updateStatus(ht.data, testSource, func(st *sourceStatus) {
 			st.State = "resting"
 			st.Until = now.Add(30 * time.Minute)

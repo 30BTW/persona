@@ -43,7 +43,7 @@ func (h *Manager) waitStarted(ctx context.Context, id string, upgrade bool, op *
 	hp := h.extensions.get(id)
 	if hp == nil || hp.proc == nil {
 		if hp != nil && (hp.status == host.StateError || hp.status == extensionIncompatible) {
-			return i18n.Err("hub-extension_operations.start_failed", i18n.Args{"name": h.snapshot(op).Name, "why": cmp.Or(hp.err, hp.status)})
+			return i18n.Err("hub-extension_operations.start_failed", i18n.Args{"name": h.snapshot(op).Name, "why": cmp.Or[any](hp.err, hp.status)})
 		}
 		return nil
 	}

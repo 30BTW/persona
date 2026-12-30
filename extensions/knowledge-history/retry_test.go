@@ -26,11 +26,6 @@ func retryFixture(t *testing.T, ids ...string) *historyTest {
 	return ht
 }
 
-func retryStatus(ht *historyTest) string {
-	tools := ht.driver
-	return tools.historyStatusText(context.Background(), testLanguage{}, ht.e, ht.cfg, testSource)
-}
-
 func TestHistoryRetryProgressAndSourceRestart(t *testing.T) {
 	for name, estimates := range map[string][]int64{
 		"decreasing": {3, 2, 1},
@@ -122,6 +117,7 @@ func TestHistoryDeepCursorSurvivesRepeatedRestarts(t *testing.T) {
 }
 
 func TestHistoryRetryStalls(t *testing.T) {
+	t.Parallel()
 	for name, estimate := range map[string]int64{"constant": 7, "chat_mode_unknown": 0, "increasing": 1} {
 		t.Run(name, func(t *testing.T) {
 			ht := retryFixture(t, "a")
@@ -183,8 +179,8 @@ func TestHistoryRetryYieldsAndWaitsOnce(t *testing.T) {
 			if q.Chat == first || !ht.clock.Now().Before(ht.state(first).RetryAt) {
 				t.Fatal("blocked the other chat")
 			}
-			if !strings.Contains(retryStatus(ht), "retrying:1") {
-				t.Fatal(retryStatus(ht))
+			if ht.d.status(testSource).RetryChats != 1 {
+				t.Fatal(ht.d.status(testSource))
 			}
 		case 3:
 			if q.Chat != first || ht.clock.Now().Before(ht.state(first).RetryAt) {
@@ -217,7 +213,7 @@ func TestHistoryRetryStopAndReload(t *testing.T) {
 				t.Fatalf("wait status %+v", ss)
 			}
 			stopped = ht.clock.Now()
-			if err := writeStop(ht.e, stopRecord{At: stopped, By: "tool", historyReason: NewReason("stop_file")}); err != nil {
+			if err := ht.e.WriteStop(history.KBHistoryStop{At: stopped, By: "tool", Code: "stop_file"}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -254,7 +250,7 @@ func historyCheckpointBytes(t *testing.T, st history.HistoryState) string {
 func TestHistoryRetryCheckpointBytes(t *testing.T) {
 	ht := retryFixture(t, "a")
 	ht.d.source = testSource
-	w := historyWork{id: archiveID(testSource, "a"), chat: planChat{ID: "a", FiledAs: testSource}}
+	w := historyWork{id: archiveID(testSource, "a"), chat: history.HistoryChat{ID: "a", Source: testSource}}
 	st := history.HistoryState{Source: testSource, State: history.HistoryRunning, Cursor: "81", Filter: &history.AnchorFilterState{Older: 4, Ring: []history.SourceMessage{{ID: "x", Text: "example"}}}, Positions: &history.PositionState{Have: [][2]int64{{90, 91}}, Anchors: []history.PositionAnchor{{Pos: 90}}}}
 	before := historyCheckpointBytes(t, st)
 	for _, remaining := range []int64{7, 6, 5} {
@@ -270,6 +266,7 @@ func TestHistoryRetryCheckpointBytes(t *testing.T) {
 }
 
 func TestHistoryMissingTopicMetadataWaitsForRequeue(t *testing.T) {
+	t.Parallel()
 	for _, reason := range []string{"unknown-newest-topic", "local_gap"} {
 		t.Run(reason, func(t *testing.T) {
 			ht, w, st := proofFixture(t)
@@ -307,7 +304,7 @@ func TestHistoryMissingTopicMetadataWaitsForRequeue(t *testing.T) {
 				}
 				return history.HistoryPage{}, nil, false
 			}
-			if _, err := ht.driver.Call(context.Background(), "kb_history_resume",
+			if _, err := ht.control(context.Background(), "kb_history_resume",
 				[]byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
 				t.Fatal(err)
 			}
@@ -354,14 +351,14 @@ func TestHistoryErrorIsNotCompletion(t *testing.T) {
 	ht.run()
 	ht.src.info.History = true
 	// A scheduler restart drops the in-memory cache.
-	ht.d = NewDriver(testHost{ht.src, ht}, "restart").newRun(ht.data)
+	ht.d = ht.newRun("restart")
 	ht.run()
 	ss := readStatus(ht.data)[testSource]
 	if len(ht.notices) != 1 {
 		t.Fatalf("expected one error notice, got %v", ht.notices)
 	}
-	if ht.src.pages != 2 || ss.State != "error" || ss.ErrorChats != 1 || !strings.Contains(retryStatus(ht), "source:chat state:state_error") {
-		t.Fatalf("%+v %s", ss, retryStatus(ht))
+	if ht.src.pages != 2 || ss.State != "error" || ss.ErrorChats != 1 {
+		t.Fatalf("%+v %v", ss, ht.d.status(testSource))
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
+	"pgregory.net/rapid"
 )
 
 func TestHistoryListingExpansion(t *testing.T) {
@@ -24,7 +25,7 @@ func TestHistoryListingExpansion(t *testing.T) {
 		{"missing scope", "group", false}, {"other filing", "group", false}, {"mixed", "group", false},
 		{"larger context", "group", false}, {"larger mention context", "group", false}, {"include bot senders", "group", false},
 		{"whole scope", "group", false}, {"excluded during refresh", "group", true},
-		{"stopgap", "group", true}, {"raw listing", "group", false},
+		{"stopgap", "group", true}, {"staged listing", "group", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			days := 7
@@ -105,12 +106,12 @@ func TestHistoryListingExpansion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.name == "raw listing" {
-				if err := p.RecordChats(added, now); err != nil {
+			if tc.name == "staged listing" {
+				if err := p.Regenerate(added, now); err != nil {
 					t.Fatal(err)
 				}
-				if w, err := p.Check(); err != nil || !w.Changed {
-					t.Fatalf("raw listing granted consent: %+v %v", w, err)
+				if w, _, err := p.Check(); err != nil || !w.Changed {
+					t.Fatalf("staged listing granted consent: %+v %v", w, err)
 				}
 				return
 			}
@@ -167,7 +168,7 @@ func TestHistoryListingExpansion(t *testing.T) {
 					t.Fatal("excluded chat inherited approval")
 				}
 				sel.RemoveItem("chat", ItemChat, chat.ID)
-				if w, err := p.Check(); err != nil || !w.Changed {
+				if w, _, err := p.Check(); err != nil || !w.Changed {
 					t.Fatalf("removing exclusion bypassed approval: %+v %v", w, err)
 				}
 				return
@@ -178,6 +179,83 @@ func TestHistoryListingExpansion(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+		})
+	}
+}
+
+func TestHistoryHandoffRecordsDisplayedScope(t *testing.T) {
+	for _, rule := range []string{RuleMine, RuleMentions} {
+		t.Run(rule, func(t *testing.T) {
+			sel := Defaults()
+			// This group depends on just one of the two personal rules.
+			for _, name := range []string{RuleMine, RuleMentions} {
+				sel.Messages.Rules[name] = MessageRule{On: name == rule}
+			}
+			store, e := selEngine(t, &sel)
+			defer store.CloseArchive()
+			a := e.HistoryAssets(func(context.Context, string, bool) bool { return true })
+			p, _, err := a.LoadPlan("chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			when := time.Date(2026, 1, 2, 3, 4, 5, 123456789, time.UTC)
+			chats := []connectorwire.HistoryChat{{ID: "g", Kind: "group"}, {ID: "d", Kind: "dm"}}
+			if err := p.Regenerate(chats, when.Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.Approve(when); err != nil {
+				t.Fatal(err)
+			}
+			set := func(on bool) {
+				defer store.ChangeHistoryConsent()()
+				sel.Messages.Rules[rule] = MessageRule{On: on}
+			}
+			handoff := func(at *time.Time) {
+				t.Helper()
+				if ok, err := a.Handoff(t.Context(), "chat", "owner", false, at, a.HistoryRevision()); err != nil || !ok {
+					t.Fatal("handoff", ok, err)
+				}
+			}
+			shown := a.HistoryRevision()
+			set(false)
+			rapid.Check(t, func(rt *rapid.T) {
+				stale := rapid.Uint64Range(0, shown).Draw(rt, "revision before the edit")
+				if ok, err := a.Handoff(t.Context(), "chat", "owner", false, p.ApprovedAt(), stale); ok || !errors.Is(err, ErrHistoryNotApproved) {
+					rt.Fatal("accepted a stale listing under the write lock", ok, err)
+				}
+			})
+			if a.Selection().Need("chat", chats[0]).Read {
+				t.Fatal("group still visible at confirmation")
+			}
+			handoff(p.ApprovedAt())
+			handoff(nil)
+			// A rollback reads the saved approval independently of the account binding.
+			saved, found, err := LoadHistoryPlan(store.Dir, "chat")
+			if err != nil || !found || saved.ApprovedAt() == nil || !saved.ApprovedAt().Equal(when) {
+				t.Fatal("approval time changed", err)
+			}
+			if _, ok := saved.record.Approved["g"]; ok {
+				t.Error("the hidden group survived in the saved approval")
+			}
+			set(true)
+			if w, err := saved.Check(&sel, e.Retention()); err != nil || !w.Changed {
+				t.Error("legacy reader accepted a group hidden at handoff", w, err)
+			}
+			if ok, err := a.Handoff(t.Context(), "chat", "owner", false, nil, 0); ok || !errors.Is(err, ErrHistoryNotApproved) {
+				t.Fatal("restoring an undisclosed group must require approval", ok, err)
+			}
+			p, _, err = a.LoadPlan("chat")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.Approve(when.Add(time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			handoff(p.ApprovedAt())
+			set(false)
+			handoff(nil)
+			set(true)
+			handoff(nil)
 		})
 	}
 }

@@ -18,17 +18,23 @@ import (
 
 // LoadUI binds the optional controls and execution once, before the loops start.
 func (c *Component) LoadUI() {
-	c.controls, c.runner = knowledgeuihost.New(c.host.ModuleSwitch(), knowledgeUIHost{c})
+	c.controls, c.dispatch = knowledgeuihost.New(c.host.ModuleSwitch(), knowledgeUIHost{c})
 }
 
 // HistoryTool keeps the original tool wire and the host's owner checks.
 func (c *Component) HistoryTool(ctx context.Context, name string, args json.RawMessage) (string, error) {
-	ctx, done, _, ok := c.historyRun(ctx)
+	if c.controls != nil && name == "kb_history_stop" {
+		return c.controls.Call(ctx, nil, name, args)
+	}
+	work, done, slot, ok := c.historyRun(ctx)
 	if !ok {
+		if c.controls != nil && name == "kb_history_status" {
+			return c.controls.Call(ctx, nil, name, args)
+		}
 		return "", errors.New("unknown tool " + name)
 	}
 	defer done()
-	return c.controls.Call(ctx, name, args)
+	return c.controls.Call(work, slot, name, args)
 }
 
 // knowledgeUIHost is the component as the module reaches it (knowledgeuihost.Host).
@@ -217,10 +223,10 @@ func (c *Component) JobTitle(source string) string {
 	return knowledgeuihost.SupervisedJobTitle(source)
 }
 func (c *Component) JobSnapshots(ctx context.Context) []bgjobwire.JobSnapshot {
-	ctx, done, _, ok := c.historyRun(ctx)
+	ctx, done, slot, ok := c.historyRun(ctx)
 	if !ok {
 		return []bgjobwire.JobSnapshot{{State: bgjobwire.StateUnavailable}}
 	}
 	defer done()
-	return c.runner.JobSnapshots(ctx)
+	return c.controls.JobSnapshots(ctx, slot)
 }

@@ -19,7 +19,7 @@ func TestHistoryHandoffNeedsOwner(t *testing.T) {
 	}
 	check := func(account string, media bool, confirm *time.Time, want bool) {
 		t.Helper()
-		ok, err := a.Handoff(ctx, r.Source, account, media, confirm)
+		ok, err := a.Handoff(ctx, r.Source, account, media, confirm, a.HistoryRevision())
 		if ok != want || want && err != nil {
 			t.Fatalf("handoff %t, error %v", ok, err)
 		}
@@ -60,13 +60,13 @@ func TestHistoryDelegationScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := a.Handoff(ctx, r.Source, "owner", false, p.ApprovedAt()); !ok || err != nil {
+	if ok, err := a.Handoff(ctx, r.Source, "owner", false, p.ApprovedAt(), a.HistoryRevision()); !ok || err != nil {
 		t.Fatal(err)
 	}
 	rapid.Check(t, func(rt *rapid.T) {
 		account := rapid.SampledFrom([]string{"owner", "other", ""}).Draw(rt, "account")
 		media := rapid.Bool().Draw(rt, "media")
-		ok, _ := a.Handoff(ctx, r.Source, account, media, nil)
+		ok, _ := a.Handoff(ctx, r.Source, account, media, nil, 0)
 		if ok != (account == "owner" && !media) {
 			rt.Fatal("delegation widened or disappeared")
 		}

@@ -147,6 +147,7 @@ func (s *testSelection) Need(source string, c history.HistoryChat) history.ReadP
 // Persist the fixture plan, STOP and checkpoint so restart and failed-rename
 // tests still exercise real filesystem errors. The host tests cover their codecs.
 type testAssets struct {
+	staged                 map[string]history.Media
 	writeError             func(context.Context) error
 	indexed                bool
 	dir                    string
@@ -338,7 +339,7 @@ func (a *testAssets) Authorize(_ context.Context, r history.KBHistoryRead) (time
 	w, err := p.Check()
 	c := chatOf(p, r.Chat.ID)
 	old := a.chats[archiveID(r.Chat.Source, r.Chat.ID)]
-	if err != nil || w.Changed || c == nil || c.FiledAs != r.Chat.Source || c.Kind != r.Chat.Kind || old != nil && old.SourceID != r.Chat.ID {
+	if err != nil || w.Changed || c == nil || c.Source != r.Chat.Source || c.Kind != r.Chat.Kind || old != nil && old.SourceID != r.Chat.ID {
 		return time.Time{}, history.ErrHistoryNotApproved
 	}
 	need := a.rules().Need(r.Source, r.Chat)
@@ -348,7 +349,7 @@ func (a *testAssets) Authorize(_ context.Context, r history.KBHistoryRead) (time
 	if need != r.Need {
 		return time.Time{}, history.ErrHistoryReadChanged
 	}
-	return p.GeneratedAt(), nil
+	return p.(*testPlan).GeneratedAt(), nil
 }
 
 type testLine struct {
@@ -438,7 +439,17 @@ func (a *testAssets) WriteHistory(ctx context.Context, r history.KBHistoryRead, 
 			if opt.Download == nil || m.At.Before(a.CutoffFor(cmp.Or(a.AttachmentDaysBySource[r.Chat.Source], 30))) {
 				continue
 			}
-			image, err := opt.Download(ctx, media)
+			if a.staged == nil {
+				a.staged = map[string]history.Media{}
+			}
+			image, ok := a.staged[media]
+			var err error
+			if !ok {
+				image, err = opt.Download(ctx, media)
+				if err == nil && history.HistoryImageAllowed(image) {
+					a.staged[media] = image
+				}
+			}
 			if errors.Is(err, history.ErrDownloadAborted) {
 				return 0, err
 			}
@@ -452,6 +463,7 @@ func (a *testAssets) WriteHistory(ctx context.Context, r history.KBHistoryRead, 
 	if len(batch) == 0 {
 		return 0, nil
 	}
+	clear(a.staged)
 	maps.Copy(c.lines, batch)
 	a.chats[id] = c
 	c.Messages = len(c.lines)

@@ -1,32 +1,16 @@
-// Package kbhistory drives resumable, paced archive reads. The host supplies
-// connector access, consent decisions and storage for approved assets.
-//
-//persona:layer application
 package main
 
 import (
 	"context"
-	"encoding/json"
 	mrand "math/rand/v2"
-	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/history"
 )
 
-// The history import (docs/assistant/knowledge.md "History import"): a chat connector that can read its
-// conversations backwards (connectors.history_chats / history / history_anchors, read-only) hands their older
-// messages to the knowledge base, which merges them into the day files as archive only.
-//
-// The host schedules the import independently of its knowledge base loop. Progress lives on disk under history/
-// (files.go), so a redeploy at any time loses nothing: a restart goes on from each chat's state. It reads
-// a source only when all of these hold: the knowledge base is on and writable, kb.history.enabled is true and lists
-// the source, the owner approved the source's plan in the assistant chat (kb_history_resume), there is no STOP, and
-// the source does not wait for the search index (Indexed). One source at a time, in the order kb.history
-// lists them; one request in flight, ever; every wait drawn afresh (pace.go). A call that timed out or an
-// answer it does not know stops the whole import (STOP, a push) until a person looks; nothing is retried by itself.
-// A stop never cancels the call in flight: it takes effect before the next one.
+// The server supplies approved conversations, connector results and durable
+// checkpoints. The engine owns source order, paging, filters, waits and retries.
+// The server checks consent again before publishing a page.
 
 const (
 	CallTimeout          = 3 * time.Minute // one call (the hub bounds it at two)
@@ -38,16 +22,17 @@ const (
 // historySource is how the import reaches the connectors (through the hub; a fake in tests).
 type historySource interface {
 	Archives(ctx context.Context) ([]history.ArchiveSource, error)
-	Chats(ctx context.Context, id string) ([]history.HistoryChat, error)
 	Page(ctx context.Context, id string, q history.HistoryQuery) (history.HistoryPage, error)
-	Anchors(ctx context.Context, id string, q history.HistoryAnchorsQuery) (history.HistoryAnchors, error)
+	AnchorsPage(ctx context.Context, id string, q history.HistoryAnchorsQuery) (history.HistoryAnchors, error)
 	Media(ctx context.Context, id, ref string) (history.Media, error)
 }
 
 // historyDriver is one import: its dependencies, and the state of the run it is in.
 type historyDriver struct {
-	prepare   func(context.Context, json.RawMessage, *[]int) error
-	data      string
+	io      runtimeIO
+	pending []history.SourceMessage
+	window  history.KBHistoryWindow
+
 	src       historySource
 	assets    func(context.Context) (Assets, error) // the knowledge base, open and writable
 	cfg       func(context.Context) *history.KBHistory
@@ -57,19 +42,14 @@ type historyDriver struct {
 	rng       *mrand.Rand
 	logf      func(string, ...any)
 	notify    func(ctx context.Context, source string, why historyReason)
-	alerts    *historyAlerts
-	calls     *sync.Mutex
-	instance  string
-	running   *atomic.Pointer[string]
-	timeout   time.Duration
+
+	timeout time.Duration
 
 	// The run.
 	// Only the source writer drains requests, including while it sleeps.
 	inAnchorStep bool
 	pollDeferred func(context.Context) (bool, error)
 
-	lock        *historyLock
-	key         []byte
 	zone        *time.Location
 	source      string
 	sourceCfg   history.KBHistorySource
@@ -98,7 +78,10 @@ type historyDriver struct {
 	localAnchorSeedDisabled bool
 	// dualTrack is true inside workLoop when local work (local anchor seed or archive.history) and remote anchor
 	// search run side by side.
-	dualTrack   bool
+	dualTrack bool
+	// callPacing is true while callWithDetails is waiting on a pacer before a real request. A local-work wake may
+	// abort the scheduler's own idle wait, but it must not release the in-flight request before the deadline.
+	callPacing  bool
 	pausedSince time.Time
 	halted      error // a halt an image download met inside a page's write, acted on after it
 	beatAt      time.Time
@@ -184,92 +167,3 @@ func failed(ctx context.Context, code string, err error) error {
 	}
 	return halt(true, code, "class", errClass(err))
 }
-
-// Host supplies the source, the owner's settings and the host-controlled archive.
-// The driver never receives an engine or the selection document.
-type Host interface {
-	historySource
-	Language(context.Context) Language
-	Assets(context.Context) (Assets, error)
-	HistorySettings(context.Context) *history.KBHistory
-	History(context.Context) *history.KBHistory
-	Location(context.Context) *time.Location
-	Connected() bool
-	Wake()
-	Stopped(context.Context, string, Reason)
-	Logf(string, ...any)
-	EditHistory(context.Context, string, history.KBHistoryEdit) error
-	RefreshNames(context.Context, string, []history.HistoryChat)
-}
-
-// Reason is why a run stopped, as the push says it.
-type Reason = historyReason
-
-// Driver shares one call lock and running source across a manager's tools and runs.
-type Driver struct {
-	host     Host
-	instance string
-	alerts   historyAlerts
-	calls    sync.Mutex
-	running  atomic.Pointer[string]
-}
-
-func NewDriver(h Host, instance string) *Driver { return &Driver{host: h, instance: instance} }
-
-// Each invocation gets fresh pacing and scheduling state. Only persisted
-// checkpoints and the lease cross process boundaries.
-func (s *Driver) newRun(data string) *historyDriver {
-	h := s.host
-	probe := probeSystemPressure
-	switch pp := h.(type) {
-	case pressureSnapshotProvider:
-		probe = pp.pressureSnapshot
-	case HostPressureProvider:
-		probe = func(ctx context.Context) pressureSnapshot {
-			fgWaiting, fgUtil, satDelta, lockDelta, fgActive, active := pp.HostPressureReadings(ctx)
-			if !active {
-				return pressureSnapshot{}
-			}
-			snap := probeSystemPressure(ctx)
-			snap.DBForegroundWaiting = fgWaiting
-			snap.DBForegroundUtilization = fgUtil
-			snap.DBPoolSaturatedDelta = satDelta
-			snap.DBLockContentionDelta = lockDelta
-			snap.ForegroundActive = fgActive
-			return snap
-		}
-	}
-	return &historyDriver{
-		data: data, src: h, assets: h.Assets, cfg: h.History, connected: h.Connected,
-		now: time.Now, sleep: sleepCtx,
-		rng:  mrand.New(mrand.NewPCG(mrand.Uint64(), mrand.Uint64())),
-		logf: h.Logf, notify: h.Stopped, alerts: &s.alerts, calls: &s.calls, instance: s.instance, running: &s.running,
-		timeout:          CallTimeout,
-		pressureProbe:    probe,
-		pressure:         newPressureController(defaultPressurePolicy()),
-		cursorBatchLimit: defaultCursorBatchLimit,
-	}
-}
-
-// RunOnce runs what is runnable now.
-func (s *Driver) RunOnce(ctx context.Context, data string) error { return s.newRun(data).runOnce(ctx) }
-
-// ReasonText is why for a person who reads language l.
-func ReasonText(l Language, why Reason) string { return historyReasonText(l, why) }
-
-func sleepCtx(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return ctx.Err()
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}
-
-// ReasonText is why the run halted, for a person who reads language l.
-func (h *Halt) ReasonText(l Language) string { return historyReasonText(l, h.why) }

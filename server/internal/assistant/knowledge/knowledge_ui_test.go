@@ -3,7 +3,10 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -15,7 +18,7 @@ import (
 // This caller has user controls only, with no execution capability.
 type toolUI struct{ knowledgeuihost.Controls }
 
-func (toolUI) Call(_ context.Context, name string, _ json.RawMessage) (string, error) {
+func (toolUI) Call(_ context.Context, _ knowledgeuihost.Installation, name string, _ json.RawMessage) (string, error) {
 	return "ran " + name, nil
 }
 
@@ -144,4 +147,57 @@ func TestMissingInstallationCannotAuthorizeHistory(t *testing.T) {
 	if h.s.HistoryAvailable(t.Context()) {
 		t.Fatal("an unbound control granted access")
 	}
+}
+
+// A stopped process, disabled installation and missing package all fail to
+// bind. Each wake must resolve the installation again, even after a restart.
+func TestHistoryLoopRequiresLiveInstallation(t *testing.T) {
+	h := newKBCheckpointHarness(t)
+	synctest.Test(t, func(t *testing.T) {
+		h.s.kbHistoryInit()
+		var bound, dispatched atomic.Int32
+		var live atomic.Bool
+		live.Store(true)
+		h.s.BindHistory(func(ctx context.Context) (context.Context, context.CancelFunc, knowledgeuihost.Installation, error) {
+			bound.Add(1)
+			if !live.Load() {
+				return nil, nil, nil, context.Canceled
+			}
+			return activeHistory(ctx)
+		})
+		h.s.dispatch = func(ctx context.Context, slot knowledgeuihost.Installation, bindErr error) error {
+			dispatched.Add(1)
+			return nil
+		}
+		start := func() context.CancelFunc {
+			ctx, cancel := context.WithCancel(t.Context())
+			go h.s.historyLoop(ctx)
+			synctest.Wait()
+			return cancel
+		}
+		stop := start()
+		if bound.Load() != 1 || dispatched.Load() != 1 {
+			t.Fatal("no startup wake", bound.Load(), dispatched.Load())
+		}
+		live.Store(false)
+		time.Sleep(kbHistoryPoll) // sleep-ok: advance the virtual clock to the first automatic wake
+		synctest.Wait()
+		h.s.HistoryWake()
+		synctest.Wait()
+		time.Sleep(kbHistoryPoll) // sleep-ok: advance the virtual clock through one idle poll
+		synctest.Wait()
+		stop()
+		synctest.Wait()
+		stop = start()
+		if bound.Load() != 5 || dispatched.Load() != 1 {
+			t.Fatalf("after losing the installation: binds=%d calls=%d", bound.Load(), dispatched.Load())
+		}
+		live.Store(true)
+		h.s.HistoryWake()
+		synctest.Wait()
+		stop()
+		if bound.Load() != 6 || dispatched.Load() != 2 {
+			t.Fatal("replacement did not run on approval", bound.Load(), dispatched.Load())
+		}
+	})
 }

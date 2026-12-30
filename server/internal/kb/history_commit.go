@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/domainkit/instant"
+	"github.com/nwverse/persona/server/internal/kb/historyconsent/historyconsentadapt"
 )
 
 // ChangeHistoryConsent drains publication before a stop, approval or selection
@@ -35,8 +38,7 @@ func historyDigest(v any) string {
 
 // Handoff binds a verified account to the existing approval. This operation
 // cannot approve a plan, clear STOP, or reset an old checkpoint.
-func (a historyAssets) Handoff(ctx context.Context, source, owner string, media bool, confirmed *time.Time) (bool, error) {
-	revision := a.HistoryRevision()
+func (a historyAssets) Handoff(ctx context.Context, source, owner string, media bool, confirmed *time.Time, revision uint64) (bool, error) {
 	if owner == "" || ctx.Err() != nil || a.ReadOnly() || !a.active(ctx, source, media) {
 		return false, ErrHistoryNotApproved
 	}
@@ -46,7 +48,7 @@ func (a historyAssets) Handoff(ctx context.Context, source, owner string, media 
 	}
 	account := historyDigest([]string{source, owner})
 	if p.record.OwnerDigest != "" && p.record.OwnerDigest != account {
-		return false, ErrHistoryNotApproved
+		return false, assistantwire.ErrHistoryAccountMismatch
 	}
 	sel, ret := a.e.HistorySelection()
 	if sel.Stopgap() {
@@ -60,9 +62,32 @@ func (a historyAssets) Handoff(ctx context.Context, source, owner string, media 
 	}
 	// The read plan already compares days, mine, mentions, both contexts
 	// and bot filtering. Include policy the legacy read shape did not store.
-	view := sel.HistoryView(source)
-	digest := historyDigest([]any{account, media, view.Messages, ret.SourceAttachments(source)})
-	if p.record.HandoffDigest == digest && p.record.OwnerDigest == account {
+	// Check compares the personal switches and widths directionally, including
+	// per-source overrides. Keep independent retention and inclusion rules.
+	policy := sel.HistoryMessages(source)
+	independentRules := func(rules map[string]MessageRule) map[string]MessageRule {
+		copy := maps.Clone(rules)
+		for name, rule := range copy {
+			if name == RuleMine || name == RuleMentions {
+				rule.On = true
+			}
+			rule.Context = nil
+			rule.IgnoreBotSenders = nil
+			copy[name] = rule
+		}
+		return copy
+	}
+	policy.Rules = independentRules(policy.Rules)
+	policy.Sources = maps.Clone(policy.Sources)
+	for id, rules := range policy.Sources {
+		policy.Sources[id] = independentRules(rules)
+	}
+	digestFor := func(images bool) string {
+		return historyDigest([]any{account, images, policy, ret.SourceAttachments(source)})
+	}
+	digest := digestFor(media)
+	// A grant with images also covers text alone. Never infer the converse.
+	if p.record.OwnerDigest == account && (p.record.HandoffDigest == digest || !media && p.record.HandoffDigest == digestFor(true)) {
 		return true, nil
 	}
 	if confirmed == nil {
@@ -73,6 +98,10 @@ func (a historyAssets) Handoff(ctx context.Context, source, owner string, media 
 	defer s.historyMu.Unlock()
 	if ctx.Err() != nil || s.historyRevision != revision || !p.ApprovedAt().Equal(*confirmed) {
 		return false, ErrHistoryNotApproved
+	}
+	// The prior grant can be wider than the scope shown at handoff.
+	if err := p.apply(historyconsentadapt.ApproveCommand(p.currentReads(sel, ret), instant.At(*confirmed))); err != nil {
+		return false, err
 	}
 	p.record.OwnerDigest, p.record.HandoffDigest = account, digest
 	if err := p.save(a.DataDir()); err != nil {
@@ -101,7 +130,10 @@ func (a historyAssets) CommitPage(ctx context.Context, page assistantwire.KBHist
 		var n int
 		err := a.publishPage(ctx, page, func() error {
 			previous, _, err := a.HistoryState(id)
-			if err != nil || !reflect.DeepEqual(previous, page.Previous) {
+			if err != nil {
+				return err
+			}
+			if !reflect.DeepEqual(previous, page.Previous) {
 				return ErrHistoryNotApproved
 			}
 			n, err = publish()
@@ -110,12 +142,12 @@ func (a historyAssets) CommitPage(ctx context.Context, page assistantwire.KBHist
 			}
 			// Positional completion writes gap markers separately. Its
 			// written count already includes all the surviving messages.
-			if page.Next.Positions != nil && page.Next.Positions.WindowsDone && page.Next.State == HistoryDone &&
+			if page.Next.Positions != nil && page.Next.Positions.WindowsDone && (previous.Positions == nil || !previous.Positions.WindowsDone) &&
 				!slices.ContainsFunc(page.Messages, func(m SourceMessage) bool { return m.Type != TypeOmitted }) {
 				n = 0
 			}
 			page.Next.Written = previous.Written + n
-			return a.PutHistoryState(id, page.Next)
+			return a.putHistoryState(id, page.Next)
 		})
 		return n, err
 	})
@@ -125,7 +157,7 @@ func (a historyAssets) CommitPage(ctx context.Context, page assistantwire.KBHist
 // Every page, including an empty source search, rechecks the owner after
 // the last consent lookup. Inside the lock all checks and writes are local.
 func (a historyAssets) publishPage(ctx context.Context, page assistantwire.KBHistoryCommit, publish func() error) error {
-	if ok, err := a.Handoff(ctx, page.Read.Source, page.Owner, page.Media, nil); err != nil || !ok {
+	if ok, err := a.Handoff(ctx, page.Read.Source, page.Owner, page.Media, nil, 0); err != nil || !ok {
 		return ErrHistoryNotApproved
 	}
 	if page.SaveSource == nil {
@@ -145,6 +177,9 @@ func (a historyAssets) publishPage(ctx context.Context, page assistantwire.KBHis
 	return page.Fence(func() error {
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if _, stopped := a.ReadStop(); stopped {
+			return ErrHistoryNotApproved
 		}
 		return publish()
 	})

@@ -77,8 +77,8 @@ func (c *Component) VerifiedOwnerTurnTexts(ctx context.Context, machine, session
 // alone; never a new conversation's first message with a picture): the same walk
 // as VerifiedOwnerTurnTexts, for a caller that asks who sent the turn, not what
 // it says (home_terminal_read's OwnerSentTurn).
-func (c *Component) VerifiedOwnerTurn(ctx context.Context, machine, session string) bool {
-	_, ok := c.verifiedOwnerTurn(ctx, machine, session)
+func (c *Component) VerifiedOwnerTurn(ctx context.Context, machine, session string, opening ...*proto.Item) bool {
+	_, ok := c.verifiedOwnerTurn(ctx, machine, session, opening...)
 	return ok
 }
 
@@ -96,7 +96,7 @@ func (c *Component) VerifiedOwnerTurn(ctx context.Context, machine, session stri
 // exception: the node gives its line no client_msg_id, so only its words are
 // vouched (HumanSentFirst, Start's record of them) and a picture on that line,
 // with words or alone, is vouched by nothing: the turn is refused.
-func (c *Component) verifiedOwnerTurn(ctx context.Context, machine, session string) ([]string, bool) {
+func (c *Component) verifiedOwnerTurn(ctx context.Context, machine, session string, opening ...*proto.Item) ([]string, bool) {
 	if c.recurringCallUnattended(ctx, machine, session) {
 		return nil, false
 	}
@@ -172,6 +172,9 @@ func (c *Component) verifiedOwnerTurn(ctx context.Context, machine, session stri
 	// or handover began while the transcript still showed an earlier owner turn.
 	if c.recurringCallUnattended(ctx, machine, session) {
 		return nil, false
+	}
+	if len(opening) > 0 {
+		*opening[0] = turnItems[0]
 	}
 	return texts, true
 }

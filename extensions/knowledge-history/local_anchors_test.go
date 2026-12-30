@@ -373,7 +373,7 @@ func TestLocalAnchorSeedResumesCursorAcrossRestartAndNeverRescansWhenDone(t *tes
 	// Run 2: resume from "ls-resume-1", finish local seed (LocalSeed.Done=true), and cancel before remote finishes.
 	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
-	ht.d.instance = "test-2"
+	ht.d.io.(*testIO).instance = "test-2"
 	ht.d.remotePacer, ht.d.localPacer = nil, nil
 	src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
 		if q.Fill == "local" {
@@ -403,7 +403,7 @@ func TestLocalAnchorSeedResumesCursorAcrossRestartAndNeverRescansWhenDone(t *tes
 	}
 
 	// Run 3: LocalSeed.Done is true; must never send fill="local" again while finishing remote anchor search.
-	ht.d.instance = "test-3"
+	ht.d.io.(*testIO).instance = "test-3"
 	ht.d.remotePacer, ht.d.localPacer = nil, nil
 	src.anchorHook = func(q history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
 		if q.Fill == "local" {
@@ -815,6 +815,7 @@ func TestLocalAnchorSeedMissingFillGuardClearsPreScheduledRemoteNextCall(t *test
 // seeding for the run and clears the stale local cursor without splitting remote windows or halting remote search,
 // while Pace.Stop stops the import with the same safety semantics as gatherAnchorPage.
 func TestLocalAnchorSeedCursorErrorDoesNotSplitRemoteWindows(t *testing.T) {
+	t.Parallel()
 	t.Run("cursor_invalid_leaves_remote_windows_intact", func(t *testing.T) {
 		const total = 60
 		msgs := historyConv("g1", total, recentStart(total, time.Minute), time.Minute, 30)
@@ -843,7 +844,7 @@ func TestLocalAnchorSeedCursorErrorDoesNotSplitRemoteWindows(t *testing.T) {
 		ht.plan(true, nil)
 
 		cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-		writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+		writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 			Source:    testSource,
 			Since:     cut,
 			Done:      false,
@@ -854,7 +855,7 @@ func TestLocalAnchorSeedCursorErrorDoesNotSplitRemoteWindows(t *testing.T) {
 				Until:   end,
 				Periods: []historyAnchorPeriod{{Since: cut, Until: end}},
 			}},
-		})
+		}, nil))
 
 		localCalls := 0
 		remoteCalls := 0
@@ -929,7 +930,7 @@ func TestLocalAnchorSeedCursorErrorDoesNotSplitRemoteWindows(t *testing.T) {
 		}
 
 		ht.run()
-		stop, stopped := readStop(ht.e)
+		stop, stopped := ht.e.ReadStop()
 		if !stopped || stop.Code != "source_stop" {
 			t.Fatalf("expected source_stop STOP file, got stopped=%v stop=%+v", stopped, stop)
 		}

@@ -1,4 +1,4 @@
-// Package historyadapt binds the history driver to host services and backs up
+// Package historyadapt verifies the installed program’s steps and backs up
 // the open archive before a run. Only the host walks or prunes KB backups.
 //
 //persona:layer application
@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"time"
 
-	driver "github.com/nwverse/persona/server/extensions/knowledge-history"
 	"github.com/nwverse/persona/server/internal/kbwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
@@ -85,10 +84,10 @@ func backupKB(data string, now time.Time) (string, error) {
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
-		if d.IsDir() && (d.Name() == "attachments" || d.Name() == driver.MediaStagingDirName || slash == kbwire.SearchIndexDir) {
+		if d.IsDir() && (d.Name() == "attachments" || d.Name() == "media-staging" || slash == kbwire.SearchIndexDir) {
 			return filepath.SkipDir
 		}
-		if slash == ".lock" || slash == driver.HistoryDirName+"/"+driver.HistoryLockName {
+		if slash == ".lock" || slash == "history/run.lock" {
 			return nil
 		}
 		info, err := d.Info()

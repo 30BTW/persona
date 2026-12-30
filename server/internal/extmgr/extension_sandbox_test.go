@@ -443,7 +443,7 @@ func TestExtensionSandboxMissing(t *testing.T) {
 				t.Fatalf("install: %d %v", code, d)
 			}
 			hp := ps.get("boxed")
-			if hp == nil || hp.proc != nil || hp.status != host.StateError || !strings.Contains(hp.err, "bwrap") {
+			if hp == nil || hp.proc != nil || hp.status != host.StateError || !strings.Contains(errText(hp.err, ""), "bwrap") {
 				t.Fatalf("required isolation did not prevent process creation: %+v", hp)
 			}
 			if ps.sandboxes.proxyIfStarted() != nil {

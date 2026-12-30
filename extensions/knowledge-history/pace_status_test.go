@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,18 +33,18 @@ func TestHistoryPaceStatusIndependentRecovery(t *testing.T) {
 				if st.LastSlow == nil || st.LastSlow.Args["ms"] != latest {
 					t.Fatalf("source slowdown = %+v, want %s ms", st.LastSlow, latest)
 				}
-				out, err := ht.driver.Call(context.Background(), "kb_history_status", nil)
-				if err != nil {
-					t.Fatal(err)
-				}
-				for _, want := range []string{"status_remote status_interval map[mult:" + remote, "status_local status_interval map[mult:" + local} {
-					if !strings.Contains(out, want) {
-						t.Fatalf("missing %q in %s", want, out)
+				for _, track := range []struct {
+					want string
+					pc   *historyPaceState
+					ev   *statusEvent
+					ms   string
+				}{{remote, st.Pace, st.RemoteLastSlow, "3000"}, {local, st.LocalPace, st.LocalLastSlow, "6000"}} {
+					mult, slow, _ := strings.Cut(track.want, "] ")
+					if track.pc == nil || strconv.FormatFloat(track.pc.Mult, 'g', 5, 64) != mult || (track.ev == nil) != (slow == "status_no_slow") {
+						t.Fatal(track.want, track.pc, track.ev)
 					}
-				}
-				for _, event := range []*statusEvent{st.RemoteLastSlow, st.LocalLastSlow} {
-					if event != nil && !strings.Contains(out, event.At.Format("2006-01-02 15:04")+" method:history ms:"+event.Args["ms"]+"]") {
-						t.Fatalf("missing slow request %+v in %s", event, out)
+					if e := track.ev; e != nil && (e.At.IsZero() || e.Args["method"] != "history" || e.Args["ms"] != track.ms) {
+						t.Fatal("slow request", e)
 					}
 				}
 			}
@@ -87,33 +88,5 @@ func TestHistoryPaceStatusIndependentRecovery(t *testing.T) {
 			}
 			check("1] status_slow_request", "1] status_slow_request", latest)
 		})
-	}
-}
-
-func TestHistoryPaceStatusMissingTracks(t *testing.T) {
-	ht := newHistoryTest(t, &fakeHistory{})
-	tools := ht.driver
-	status := func() string {
-		return tools.historyStatusText(context.Background(), testLanguage{}, ht.e, ht.cfg, testSource)
-	}
-	if got := status(); strings.Contains(got, "status_interval") || strings.Contains(got, "status_slow_request") {
-		t.Fatalf("empty status invented a track: %s", got)
-	}
-	changeStatus(ht.data, testSource, func(st *sourceStatus) {
-		st.Pace = &historyPaceState{Mult: 1}
-		st.LastSlow = &statusEvent{At: ht.clock.Now(), historyReason: NewReason("very_slow_list", "method", "history_chats", "ms", "6500", "limit", "5000")}
-	})
-	if got := status(); !strings.Contains(got, "status_last_slow") || !strings.Contains(got, "6500") ||
-		!strings.Contains(got, "status_interval map[mult:1] status_no_slow") || strings.Contains(got, "status_local") {
-		t.Fatalf("legacy slowdown attributed to a track: %s", got)
-	}
-	changeStatus(ht.data, testSource, func(st *sourceStatus) {
-		st.Pace = nil
-		st.RemoteLastSlow = st.LastSlow
-		st.LocalPace = &historyPaceState{}
-	})
-	if got := status(); !strings.Contains(got, "status_remote status_interval_unknown status_slow_request") ||
-		!strings.Contains(got, "status_local status_interval_unknown status_no_slow") || strings.Contains(got, "mult:0") {
-		t.Fatalf("missing multiplier reported as active: %s", got)
 	}
 }

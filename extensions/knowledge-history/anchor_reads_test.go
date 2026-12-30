@@ -87,7 +87,7 @@ func TestUnreadableCachePermission(t *testing.T) {
 			st.Deferred = tc.prior
 			m := ht.src.convs["g"][100]
 			hit := history.HistoryAnchor{Chat: "g", Position: "100", At: m.At, Mine: true, Message: &m}
-			w.cache = &historyAnchorsCache{Done: !tc.incomplete, Anchors: []history.HistoryAnchor{hit}}
+			w.cache = seedIndex(&historyAnchorsCache{Done: !tc.incomplete}, []history.HistoryAnchor{hit})
 			var page history.HistoryPage
 			if err := json.Unmarshal([]byte(tc.raw), &page); err != nil {
 				t.Fatal(err)
@@ -105,7 +105,7 @@ func TestUnreadableCachePermission(t *testing.T) {
 				hit.Message = &fresh
 				return history.HistoryAnchors{Anchors: []history.HistoryAnchor{hit}}, nil, true
 			}
-			if _, err := ht.d.stepPositional(context.Background(), ht.e, w, st); err != nil {
+			if _, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false); err != nil {
 				t.Fatal(err)
 			}
 			var want []int
@@ -154,7 +154,7 @@ func TestWideAnchorDirectionalReads(t *testing.T) {
 				return history.HistoryPage{Messages: msgs[lo:end], Older: strconv.Itoa(lo), More: lo > 0}, nil, true
 			}
 			for range 5 {
-				done, err := ht.d.stepPositional(context.Background(), ht.e, w, st)
+				done, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -254,7 +254,7 @@ func TestBotMentionCheckpointKeepsMine(t *testing.T) {
 	ht, w, st := proofFixture(t)
 	w.chat.Bot, w.need.IgnoreBotSenders = true, true
 	st.Positions.Anchors = append(st.Positions.Anchors, history.PositionAnchor{Pos: 160})
-	cache := historyAnchorsCache{Done: true}
+	cache := seedIndex(&historyAnchorsCache{Done: true}, nil)
 	changed, _, err := cache.syncPositions(ht.e, w, st, nil)
 	if err != nil || !changed || len(st.Positions.Anchors) != 1 || !st.Positions.Anchors[0].Mine {
 		t.Fatalf("restored anchors %+v err=%v", st.Positions.Anchors, err)
@@ -266,14 +266,17 @@ func TestUnreadableCachedAnchorGuards(t *testing.T) {
 	w.chat.Bot, w.need.IgnoreBotSenders = true, true
 	m := ht.src.convs["g"][100]
 	m.Mine = false
-	w.cache = &historyAnchorsCache{Done: true, Anchors: []history.HistoryAnchor{
+	w.cache = seedIndex(&historyAnchorsCache{Done: true}, []history.HistoryAnchor{
 		{Chat: "g", Position: m.Position, At: m.At, Mention: true, Message: &m},
-	}}
+	})
 	st.Positions.Anchors[0].Mine = false
 	for _, ps := range []*history.PositionState{st.Positions, {}, nil} {
 		st.Positions = ps
 		page := history.HistoryPage{Unreadable: true, CachedAnchorsAllowed: true}
 		if err := ht.d.unreadableHits(context.Background(), ht.e, w, st, page); err != nil {
+			t.Fatal(err)
+		}
+		if err := ht.d.saveState(t.Context(), ht.e, w, st); err != nil {
 			t.Fatal(err)
 		}
 		if got := ht.kept("g"); len(got) != 0 || st.Written != 0 || len(ht.src.calls) != 0 {
@@ -287,7 +290,7 @@ func resumeAnchorSearch(t *testing.T, ht *historyTest, hits ...history.HistoryAn
 	t.Helper()
 	ht.plan(true, nil)
 	cut := ht.e.CutoffFor(30)
-	cache := &historyAnchorsCache{Source: testSource, Since: cut, Done: true, Anchors: hits, Years: historyYears(ht.clock.Now(), cut, time.UTC)}
+	cache := seedIndex(&historyAnchorsCache{Source: testSource, Since: cut, Done: true, Years: historyYears(ht.clock.Now(), cut, time.UTC)}, hits)
 	for i := range cache.Years {
 		y := &cache.Years[i]
 		y.Done, y.Hits, y.Periods = true, 1, nil
@@ -425,7 +428,7 @@ func TestIncrementalMentionInsideCoveredOwnerWindow(t *testing.T) {
 			configureAnchorSpans(t, ht, true, 10, 80)
 			ht.cfg.Sources[0].PageLimit = 0
 			ht.plan(true, nil)
-			w.need = Need(ht.e.Selection(), testSource, w.chat)
+			w.need = ht.e.Selection().Need(testSource, w.chat)
 			st.Plan = &w.need
 			msgs := ht.src.convs["g"]
 			m := &msgs[105]
@@ -446,13 +449,13 @@ func TestIncrementalMentionInsideCoveredOwnerWindow(t *testing.T) {
 				}
 				return history.HistoryPage{}, nil, false
 			}
-			cache := historyAnchorsCache{Anchors: []history.HistoryAnchor{{Chat: "g", Position: m.Position, At: m.At, Mention: true}}}
+			cache := seedIndex(&historyAnchorsCache{}, []history.HistoryAnchor{{Chat: "g", Position: m.Position, At: m.At, Mention: true}})
 			// Reload the checkpoint on every page, including after the center-only read.
 			for step := 0; ; step++ {
 				if step >= 10 {
 					t.Fatalf("window did not converge: %+v", ht.src.queries)
 				}
-				done, err := ht.d.step(t.Context(), &w, &cache)
+				done, err := ht.d.step(t.Context(), &w, cache)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -493,6 +496,7 @@ func TestUnreadableCachedImplicitMine(t *testing.T) {
 }
 
 func TestUnreadableRefreshAnchorGuardsAndImplicitMine(t *testing.T) {
+	t.Parallel()
 	t.Run("bot_chat_ignore_bot_senders", func(t *testing.T) {
 		ht, w, st := proofFixture(t)
 		w.chat.Bot, w.need.IgnoreBotSenders = true, true
@@ -509,6 +513,9 @@ func TestUnreadableRefreshAnchorGuardsAndImplicitMine(t *testing.T) {
 			}}, nil, true
 		}
 		if err := ht.d.unreadableHits(context.Background(), ht.e, w, st, history.HistoryPage{Unreadable: true}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ht.d.saveState(t.Context(), ht.e, w, st); err != nil {
 			t.Fatal(err)
 		}
 		if got := ht.kept("g"); len(got) != 0 || st.Written != 0 {
@@ -582,6 +589,7 @@ func TestUnreadableRefreshAnchorGuardsAndImplicitMine(t *testing.T) {
 }
 
 func TestUnreadableAnchorHitsPreserveOwnerReacted(t *testing.T) {
+	t.Parallel()
 	for _, cached := range []bool{false, true} {
 		name := "refresh"
 		if cached {
@@ -810,7 +818,7 @@ func TestUnreadableAnchorHitsPreserveOwnerReacted(t *testing.T) {
 				ht.d.source, ht.d.info = testSource, src.info
 				ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
 
-				cache := &historyAnchorsCache{Done: true, Anchors: hits}
+				cache := seedIndex(&historyAnchorsCache{Done: true}, hits)
 				st := &history.HistoryState{
 					Positions: &history.PositionState{
 						Dropped: []int64{10, 11},
@@ -819,12 +827,15 @@ func TestUnreadableAnchorHitsPreserveOwnerReacted(t *testing.T) {
 				}
 				w := historyWork{
 					id:    archiveID(testSource, "g"),
-					chat:  planChat{ID: "g", FiledAs: testSource},
+					chat:  history.HistoryChat{ID: "g", Source: testSource},
 					need:  history.ReadPlan{Read: true, Personal: true, Mine: true, Mentions: true, Context: 50, Days: 365},
 					cache: cache,
 				}
 				if err := ht.d.unreadableHits(context.Background(), ht.e, w, st, history.HistoryPage{Unreadable: true, CachedAnchorsAllowed: cached}); err != nil {
 					t.Fatalf("%s unreadableHits: %v", name, err)
+				}
+				if err := ht.d.saveState(t.Context(), ht.e, w, st); err != nil {
+					t.Fatal(err)
 				}
 				if got := ht.kept("g"); !slices.Equal(got, []int{10}) {
 					t.Fatalf("%s dropped-position kept %v, want [10]", name, got)
@@ -940,7 +951,7 @@ func TestHistoryPositionalCheckQueryUpgradingMentionToMineDoesNotDefer(t *testin
 	ht, w, st := proofFixture(t)
 	configureAnchorSpans(t, ht, false, 10, 20)
 	ht.plan(true, nil)
-	w.need = Need(ht.e.Selection(), testSource, w.chat)
+	w.need = ht.e.Selection().Need(testSource, w.chat)
 	st.Plan = &w.need
 
 	msgs := ht.src.convs["g"]
@@ -966,7 +977,7 @@ func TestHistoryPositionalCheckQueryUpgradingMentionToMineDoesNotDefer(t *testin
 		return history.HistoryPage{}, nil, false
 	}
 
-	if _, err := ht.d.stepPositional(context.Background(), ht.e, w, st); err != nil {
+	if _, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false); err != nil {
 		t.Fatalf("checkQuery step: %v", err)
 	}
 	if st.State != history.HistoryRunning {
@@ -977,7 +988,7 @@ func TestHistoryPositionalCheckQueryUpgradingMentionToMineDoesNotDefer(t *testin
 		t.Fatalf("anchor 105 was not upgraded to Mine: %+v", st.Positions.Anchors)
 	}
 	for i := 0; i < 20 && !st.Positions.WindowsDone; i++ {
-		if _, err := ht.d.stepPositional(context.Background(), ht.e, w, st); err != nil {
+		if _, err := ht.d.stepPositionalMode(context.Background(), ht.e, w, st, false); err != nil {
 			t.Fatalf("follow-up step %d: %v", i, err)
 		}
 	}
@@ -1039,8 +1050,8 @@ func TestHistoryStepFallbackIgnoresZeroTimestampMessages(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	sel := ht.e.Selection()
-	chat := planChat{ID: "g", Name: "Group g", Kind: "group", FiledAs: testSource}
-	w := historyWork{chat: chat, id: archiveID(testSource, "g"), need: Need(sel, testSource, chat)}
+	chat := history.HistoryChat{ID: "g", Name: "Group g", Kind: "group", Source: testSource}
+	w := historyWork{chat: chat, id: archiveID(testSource, "g"), need: sel.Need(testSource, chat)}
 	ht.d.source, ht.d.info = testSource, src.info
 	ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
 

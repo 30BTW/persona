@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -72,40 +70,6 @@ func TestPressureControllerDebounceHysteresisAndRecovery(t *testing.T) {
 	}
 }
 
-func TestProbeSystemPressureParsersAndDegradation(t *testing.T) {
-	dir := t.TempDir()
-	ioPath := filepath.Join(dir, "io")
-	cpuPath := filepath.Join(dir, "cpu")
-	loadPath := filepath.Join(dir, "loadavg")
-
-	if err := os.WriteFile(ioPath, []byte("some avg10=18.50 avg60=9.00 avg300=3.00 total=100\nfull avg10=6.25 avg60=2.00 avg300=1.00 total=50\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(cpuPath, []byte("some avg10=24.00 avg60=12.00 avg300=4.00 total=200\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(loadPath, []byte("6.00 4.50 3.00 2/300 9999\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	snap := probeSystemPressureFiles(ioPath, cpuPath, loadPath, 4)
-	if snap.IOSomeAvg10 != 18.5 || snap.IOFullAvg10 != 6.25 || snap.CPUSomeAvg10 != 24.0 || snap.LoadPerCPU != 1.5 {
-		t.Fatalf("parsed snapshot = %+v", snap)
-	}
-
-	// Missing or malformed files degrade safely to zero (L0).
-	missing := probeSystemPressureFiles(filepath.Join(dir, "missing-io"), filepath.Join(dir, "missing-cpu"), filepath.Join(dir, "missing-load"), 4)
-	if missing != (pressureSnapshot{}) {
-		t.Fatalf("missing procfs did not degrade to zero: %+v", missing)
-	}
-	if err := os.WriteFile(loadPath, []byte("not-a-number\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := parseLoadAvg1([]byte("not-a-number\n")); ok || got != 0 {
-		t.Fatalf("malformed loadavg = (%v, %v)", got, ok)
-	}
-}
-
 func TestPressureSingleSlowRequestNeverTriggersInfrastructureYield(t *testing.T) {
 	src := &fakeHistory{
 		took: 3 * time.Second, // slow relative to standard 2s slow floor, but zero infrastructure pressure
@@ -127,7 +91,7 @@ func TestPressureSingleSlowRequestNeverTriggersInfrastructureYield(t *testing.T)
 	if st.PressureLevel != "" || st.PressureReason != "" {
 		t.Fatalf("slow request recorded infrastructure pressure: %+v", st)
 	}
-	if _, stopped := readStop(ht.e); stopped {
+	if _, stopped := ht.e.ReadStop(); stopped {
 		t.Fatal("single slow calls wrote STOP")
 	}
 }
@@ -171,6 +135,7 @@ func TestPressureL1StretchesIntervalAndRecovers(t *testing.T) {
 }
 
 func TestPressureL2YieldsInBoundedStepsNeverStopsAndAutoResumes(t *testing.T) {
+	t.Parallel()
 	src := &fakeHistory{
 		chats: []history.HistoryChat{
 			{ID: "c1", Kind: "dm", Estimate: 30},
@@ -206,7 +171,7 @@ func TestPressureL2YieldsInBoundedStepsNeverStopsAndAutoResumes(t *testing.T) {
 
 	ht.run()
 
-	if _, stopped := readStop(ht.e); stopped {
+	if _, stopped := ht.e.ReadStop(); stopped {
 		t.Fatal("prolonged L2 pressure wrote STOP; pressure must yield only and never stop")
 	}
 	if len(ht.notices) != 0 {
@@ -268,7 +233,7 @@ func TestPressureL2YieldCancelsPromptlyOnContextCancelAndStop(t *testing.T) {
 		}
 		ht.d.sleep = func(ctx context.Context, d time.Duration) error {
 			if steps.Add(1) == 2 {
-				_ = writeStop(ht.e, stopRecord{At: ht.clock.Now(), historyReason: NewReason("asked"), By: "tool"})
+				_ = ht.e.WriteStop(history.KBHistoryStop{At: ht.clock.Now(), Code: "asked", By: "tool"})
 			}
 			return ht.clock.Sleep(ctx, d)
 		}
@@ -343,22 +308,6 @@ func TestPressureAndCursorBatchStatusJSONBackwardCompatibility(t *testing.T) {
 	}
 }
 
-func TestStandaloneDriverWithoutPressureProviderDegradesSafely(t *testing.T) {
-	type minimalHost struct {
-		Host
-	}
-	// Embedding testHost inside a struct that does NOT expose PressureProvider via
-	// an explicit wrapper tests the fallback wiring in NewDriver.newRun.
-	d := NewDriver(minimalHost{}, "standalone")
-	r := d.newRun(t.TempDir())
-	if r.pressureProbe == nil {
-		t.Fatal("standalone driver should install local OS fallback probe")
-	}
-	if r.cursorBatchLimit != defaultCursorBatchLimit {
-		t.Fatalf("default cursorBatchLimit = %d, want %d", r.cursorBatchLimit, defaultCursorBatchLimit)
-	}
-}
-
 func TestPressureL2YieldClearsLastOKSoNotReadyPausesInsteadOfStop(t *testing.T) {
 	notReady := &testWireError{Code: "NOT_READY"}
 	src := &fakeHistory{
@@ -401,7 +350,7 @@ func TestPressureL2YieldClearsLastOKSoNotReadyPausesInsteadOfStop(t *testing.T) 
 	if !yielded || !injectedNotReady {
 		t.Fatalf("test did not exercise both L2 yield (%v) and NOT_READY (%v)", yielded, injectedNotReady)
 	}
-	if stop, stopped := readStop(ht.e); stopped {
+	if stop, stopped := ht.e.ReadStop(); stopped {
 		t.Fatalf("NOT_READY after L2 yield wrote STOP: %+v", stop)
 	}
 	if st := ht.d.status(testSource); st.LastPause == nil || st.LastPause.Args["code"] != "not_ready" {
@@ -454,7 +403,7 @@ func TestPressureL2YieldExcludedFromPauseTooLongBudget(t *testing.T) {
 	if !yielded || busyCount != 2 {
 		t.Fatalf("test did not exercise transient-pause -> >2h L2 yield (%v) -> transient-pause (%d)", yielded, busyCount)
 	}
-	if stop, stopped := readStop(ht.e); stopped {
+	if stop, stopped := ht.e.ReadStop(); stopped {
 		t.Fatalf("L2 yield time tripped pause_too_long STOP: %+v", stop)
 	}
 	if got := ht.state("c1").State; got != history.HistoryDone {

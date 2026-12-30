@@ -43,7 +43,7 @@ func TestRemotePacerRestPreservedOnLocalWakeupDuringMediaCall(t *testing.T) {
 		runStart := ht.clock.Now()
 		remoteUntil := runStart.Add(30 * time.Minute)
 
-		needB := Need(ht.e.Selection(), testSource, planChat{ID: "b", Kind: "dm", FiledAs: testSource})
+		needB := ht.e.Selection().Need(testSource, history.HistoryChat{ID: "b", Kind: "dm", Source: testSource})
 		if err := ht.e.PutHistoryState(archiveID(testSource, "b"), history.HistoryState{
 			Connector: testSource, SourceID: "b", Source: testSource, Mode: history.HistoryFull,
 			State: history.HistoryDeferred, DeferredReason: "local_gap", DeferredFill: "local", Plan: &needB,
@@ -51,11 +51,11 @@ func TestRemotePacerRestPreservedOnLocalWakeupDuringMediaCall(t *testing.T) {
 			t.Fatal(err)
 		}
 		cut, end := ht.e.CutoffFor(3), runStart
-		writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+		writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 			Source: testSource, Since: cut,
 			Years: []historyAnchorYear{{Year: end.Year(), Since: cut, Until: end,
 				Periods: []historyAnchorPeriod{{Since: cut, Until: end}}}},
-		})
+		}, nil))
 		changeStatus(ht.data, testSource, func(st *sourceStatus) {
 			st.State = "resting"
 			st.Until = remoteUntil
@@ -83,7 +83,7 @@ func TestRemotePacerRestPreservedOnLocalWakeupDuringMediaCall(t *testing.T) {
 			}
 			if !requeued && ht.clock.Now().Sub(runStart) >= historyWaitStep {
 				requeued = true
-				if _, err := ht.driver.Call(ctx, "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
+				if _, err := ht.control(ctx, "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
 					t.Errorf("kb_history_resume: %v", err)
 				}
 			}
@@ -219,9 +219,9 @@ func TestRemotePacerRestPreservedOnLocalWakeupDuringChatScopedAnchorRefresh(t *t
 				return false, nil
 			}
 
-			need := Need(ht.e.Selection(), testSource, planChat{ID: "g", Kind: "group", FiledAs: testSource})
+			need := ht.e.Selection().Need(testSource, history.HistoryChat{ID: "g", Kind: "group", Source: testSource})
 			w := historyWork{
-				chat: planChat{ID: "g", Kind: "group", FiledAs: testSource},
+				chat: history.HistoryChat{ID: "g", Kind: "group", Source: testSource},
 				id:   archiveID(testSource, "g"),
 				need: need,
 			}
@@ -304,11 +304,9 @@ func TestRemotePacerCarriedOverQuietPreservedOnBackoffResetDuringPacedCall(t *te
 	}
 }
 
-// TestAnchorStepQuietYieldsErrLocalWorkReadyOnBackoffReset verifies that while stepAnchors
-// waits out a remote quiet period with localPacer resting, an explicit normal resume that
-// unblocks localPacer yields errLocalWorkReady instead of either issuing the remote call
-// early or stalling local work behind the remote quiet window.
-func TestAnchorStepQuietYieldsErrLocalWorkReadyOnBackoffReset(t *testing.T) {
+// A reset clears the other track's rest. A call already being paced
+// finishes the quiet period before it sends the request.
+func TestAnchorStepQuietWaitsForDeadlineOnBackoffReset(t *testing.T) {
 	ht := newResumeBackoffHistory(t)
 	initResumeBackoffDriver(t, ht)
 	ht.d.info.HistoryFill = "local"
@@ -339,21 +337,11 @@ func TestAnchorStepQuietYieldsErrLocalWorkReadyOnBackoffReset(t *testing.T) {
 		return nil
 	}
 
-	called := false
+	var called time.Time
 	_, err := ht.d.call(context.Background(), ht.d.remotePacer, "history_anchors", testSource, "", false,
-		func(context.Context) (int, string, string, error) {
-			called = true
-			return 0, "ok", "", nil
-		})
-	if !errors.Is(err, errLocalWorkReady) {
-		t.Fatalf("call err = %v, want errLocalWorkReady (called=%v)", err, called)
-	}
-	if called {
-		t.Fatal("remote anchor request ran during quiet window")
-	}
-	if !ht.d.remotePacer.notBefore.Equal(quietUntil) || ht.d.remotePacer.waiting != "quiet" {
-		t.Fatalf("remote quiet deadline not preserved: notBefore=%v waiting=%q, want (%v, quiet)",
-			ht.d.remotePacer.notBefore, ht.d.remotePacer.waiting, quietUntil)
+		func(context.Context) (int, string, string, error) { called = ht.clock.Now(); return 0, "ok", "", nil })
+	if err != nil || !resetFired || called.Before(quietUntil) {
+		t.Fatal(called, quietUntil, resetFired, err)
 	}
 	if !ht.d.localPacer.notBefore.IsZero() || ht.d.localPacer.mult != 1 {
 		t.Fatalf("localPacer resting deadline was not cleared: notBefore=%v mult=%v",
@@ -399,7 +387,7 @@ func TestCallWithDetailsRechecksNotBeforeQuietAndLongRestAfterLockWait(t *testin
 			// clock across the boundary while the caller is blocked on the mutex, then release.
 			// With ready=true and image=false, paced() waits 0s, calls gate(), and returns so
 			// callWithDetails immediately hits TryLock() (which fails) and blocks on Lock().
-			ht.d.calls.Lock()
+			ht.d.io.(*testIO).calls.Lock()
 			inPacedDone := make(chan struct{})
 			gateCalls := 0
 			origCfg := ht.d.cfg
@@ -430,7 +418,7 @@ func TestCallWithDetailsRechecksNotBeforeQuietAndLongRestAfterLockWait(t *testin
 				ht.d.remotePacer.waiting = "resting"
 				ht.d.remotePacer.notBeforeLogged = true
 			}
-			ht.d.calls.Unlock()
+			ht.d.io.(*testIO).calls.Unlock()
 
 			if err := <-errCh; err != nil {
 				t.Fatalf("call(%s): %v", kind, err)
@@ -498,7 +486,7 @@ func TestDualTrackWaitGateProperty(t *testing.T) {
 		pacedChatAnchorLocalWakeup  int
 		pacedQuietBackoffReset      int
 		anchorStepYieldLocalWakeup  int
-		anchorStepYieldBackoffReset int
+		anchorStepWaitBackoffReset  int
 		schedulerRemoteWakeup       int
 		schedulerQuietBackoffWakeup int
 		schedulerRetryWakeup        int
@@ -699,7 +687,7 @@ func TestDualTrackWaitGateProperty(t *testing.T) {
 				case evStopFile:
 					if !stopFired && elapsed >= historyWaitStep {
 						stopFired = true
-						if err := writeStop(ht.e, stopRecord{At: ht.clock.Now(), By: "tool", historyReason: NewReason("stop_file")}); err != nil {
+						if err := ht.e.WriteStop(history.KBHistoryStop{At: ht.clock.Now(), By: "tool", Code: "stop_file"}); err != nil {
 							t.Errorf("writeStop: %v", err)
 						}
 					}
@@ -847,7 +835,7 @@ func TestDualTrackWaitGateProperty(t *testing.T) {
 				}
 
 			case modePacedLockBoundary:
-				ht.d.calls.Lock()
+				ht.d.io.(*testIO).calls.Lock()
 				lockReached := make(chan struct{})
 				gateCalls := 0
 				origCfg := ht.d.cfg
@@ -870,7 +858,7 @@ func TestDualTrackWaitGateProperty(t *testing.T) {
 				}()
 				<-lockReached
 				ht.clock.Advance(20 * time.Second)
-				ht.d.calls.Unlock()
+				ht.d.io.(*testIO).calls.Unlock()
 				if err := <-errCh; err != nil {
 					t.Fatalf("seed=%d step=%d lockBoundary: err=%v", seed, step, err)
 				}
@@ -942,7 +930,7 @@ func TestDualTrackWaitGateProperty(t *testing.T) {
 				default:
 					expectAnchorPollYield := mode == modePacedAnchorStep && (ev == evPollDeferred || ev == evPollThenReset) &&
 						(waitState == "resting" || waitState == "quiet")
-					expectAnchorResetYield := mode == modePacedAnchorStep && ev == evBackoffReset &&
+					expectAnchorResetWait := mode == modePacedAnchorStep && ev == evBackoffReset &&
 						waitState == "quiet" && localRestActive
 					expectResetClear := waitState == "resting" && (ev == evBackoffReset || (ev == evPollThenReset && !expectAnchorPollYield))
 
@@ -956,18 +944,14 @@ func TestDualTrackWaitGateProperty(t *testing.T) {
 								seed, step, ht.d.remotePacer.notBefore, deadline)
 						}
 						cov.anchorStepYieldLocalWakeup++
-					case expectAnchorResetYield:
-						if !errors.Is(err, errLocalWorkReady) || !calledAt.IsZero() {
-							t.Fatalf("seed=%d step=%d anchorStep backoffReset: err=%v calledAt=%v", seed, step, err, calledAt)
-						}
-						if !ht.d.remotePacer.notBefore.Equal(deadline) || ht.d.remotePacer.waiting != "quiet" {
-							t.Fatalf("seed=%d step=%d anchorStep backoffReset lost quiet deadline: (%v, %q)",
-								seed, step, ht.d.remotePacer.notBefore, ht.d.remotePacer.waiting)
+					case expectAnchorResetWait:
+						if err != nil || calledAt.Before(deadline) {
+							t.Fatalf("seed=%d step=%d reset: called at %v deadline=%v err=%v", seed, step, calledAt, deadline, err)
 						}
 						if !ht.d.localPacer.notBefore.IsZero() {
 							t.Fatalf("seed=%d step=%d anchorStep backoffReset did not clear local resting", seed, step)
 						}
-						cov.anchorStepYieldBackoffReset++
+						cov.anchorStepWaitBackoffReset++
 					case expectResetClear:
 						if err != nil || calledAt.IsZero() {
 							t.Fatalf("seed=%d step=%d mode=%d resetClear: err=%v calledAt=%v", seed, step, mode, err, calledAt)
@@ -1017,7 +1001,7 @@ func TestDualTrackWaitGateProperty(t *testing.T) {
 		{"pacedChatAnchorLocalWakeup", cov.pacedChatAnchorLocalWakeup, 3},
 		{"pacedQuietBackoffReset", cov.pacedQuietBackoffReset, 2},
 		{"anchorStepYieldLocalWakeup", cov.anchorStepYieldLocalWakeup, 3},
-		{"anchorStepYieldBackoffReset", cov.anchorStepYieldBackoffReset, 2},
+		{"anchorStepWaitBackoffReset", cov.anchorStepWaitBackoffReset, 2},
 		{"schedulerRemoteWakeup", cov.schedulerRemoteWakeup, 3},
 		{"schedulerQuietBackoffWakeup", cov.schedulerQuietBackoffWakeup, 2},
 		{"schedulerRetryWakeup", cov.schedulerRetryWakeup, 4},

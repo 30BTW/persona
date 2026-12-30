@@ -27,15 +27,23 @@ import (
 // Either way WriteHistory judges every message again by the selection: the read only bounds what it is handed.
 
 // step makes the chat's next call; done: the chat needs none any more.
-func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *historyAnchorsCache) (bool, error) {
+func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *historyAnchorsCache) (done bool, err error) {
+	defer func() {
+		if errors.Is(err, errPageRescheduled) {
+			d.halted, done, err = nil, false, nil
+		}
+	}()
 	w := *work
 	e, err := d.assets(ctx)
 	if err != nil {
 		return false, halt(false, "kb_unavailable")
 	}
 	st, err := d.loadState(e, w)
+	if errors.Is(err, errPageRescheduled) {
+		return false, err
+	}
 	if err != nil {
-		return false, halt(true, "state_unreadable", "chat", historyHash(d.key, w.chat.FiledAs, w.chat.ID))
+		return false, halt(true, "state_unreadable", "chat", d.io.order(w.chat.Source, w.chat.ID))
 	}
 	defer func() {
 		work.retryAt = st.RetryAt
@@ -102,12 +110,8 @@ func (d *historyDriver) step(ctx context.Context, work *historyWork, anchors *hi
 
 var errCheckpointOwner = errors.New("history: checkpoint belongs to another conversation")
 
-func matchesCheckpointFor(connector string, st history.HistoryState, chat planChat) bool {
-	return st.Source == chat.FiledAs && (st.Connector == "" || connector == "" || st.Connector == connector) && (st.SourceID == "" || string(st.SourceID) == chat.ID)
-}
-
-func (d *historyDriver) matchesCheckpoint(st history.HistoryState, chat planChat) bool {
-	return matchesCheckpointFor(d.source, st, chat)
+func matchesCheckpoint(source string, st history.HistoryState, chat history.HistoryChat) bool {
+	return st.Source == chat.Source && (st.Connector == "" || st.Connector == source) && (st.SourceID == "" || string(st.SourceID) == chat.ID)
 }
 
 // loadState is the chat's state for what it reads now: a new one when there is none, or when the selection reads more
@@ -125,13 +129,13 @@ func (d *historyDriver) loadCheckpoint(e Assets, w historyWork) (history.History
 	if err != nil {
 		return history.HistoryState{}, false, err
 	}
-	if ok && !d.matchesCheckpoint(st, w.chat) {
+	if ok && !matchesCheckpoint(d.source, st, w.chat) {
 		return history.HistoryState{}, false, errCheckpointOwner
 	}
 	interrupted := ok && historyInterrupted(st)
 	mode := historyMode(w.need)
 	if !ok || !Covers(st.Plan, w.need) {
-		st = history.HistoryState{Source: w.chat.FiledAs, Mode: mode, State: history.HistoryRunning, Read: st.Read, Written: st.Written,
+		st = history.HistoryState{Source: w.chat.Source, Mode: mode, State: history.HistoryRunning, Read: st.Read, Written: st.Written,
 			Deferred: st.Deferred}
 	}
 	if !st.Finished() {
@@ -152,15 +156,47 @@ func (d *historyDriver) loadCheckpoint(e Assets, w historyWork) (history.History
 func (d *historyDriver) saveState(ctx context.Context, e Assets, w historyWork, st *history.HistoryState) error {
 	st.Connector, st.SourceID = d.source, history.HistoryChatID(w.chat.ID)
 	st.UpdatedAt = d.now().UTC()
-	if err := e.PutHistoryState(w.id, *st); err != nil {
+	msgs, opt := d.pending, d.window
+	d.pending, d.window = nil, history.KBHistoryWindow{}
+	if len(msgs) > 0 {
+		msgs = historyFrom(msgs, e.CutoffFor(w.need.Days))
+	}
+	err := e.commit(ctx, d.read(w), st, msgs, opt)
+	if errors.Is(err, errPageRescheduled) {
+		return err
+	}
+	if errors.Is(err, history.ErrHistoryNotApproved) {
+		d.halted = nil
+		return halt(false, "not_approved")
+	}
+	if errors.Is(err, history.ErrDownloadAborted) {
+		if h := d.takeHalt(); h != nil {
+			return h
+		}
+		return halt(false, "image_aborted")
+	}
+	if err != nil {
+		d.halted = nil
+		if len(msgs) > 0 {
+			return failed(ctx, "write_failed", err)
+		}
 		return failed(ctx, "state_save_failed", err)
 	}
-	d.recordChatProgress(w.chat.FiledAs, w.chat.ID, *st)
+
+	id := d.io.order(w.chat.Source, w.chat.ID)
+	d.setStatus(d.source, func(ss *sourceStatus) {
+		if ss.Chats == nil {
+			ss.Chats = map[string]historyChatStatus{}
+		}
+		ss.Chats[id] = chatProgress(*st)
+		ss.recomputeTotals()
+		ss.delta = id
+	})
 	return nil
 }
 
 func (d *historyDriver) read(w historyWork) history.KBHistoryRead {
-	return history.KBHistoryRead{Source: d.source, Chat: w.chat.listing(), Need: w.need}
+	return history.KBHistoryRead{Source: d.source, Chat: w.chat, Need: w.need}
 }
 
 // historyMine picks the owner's own messages: the anchors the mine rule's context is read around.
@@ -168,14 +204,6 @@ func historyMine(m history.SourceMessage) bool { return m.Mine }
 
 // historyMention: the message mentions the owner (by name, or an @all: the selection decides whether that counts).
 func historyMention(m history.SourceMessage) bool { return m.Mentioned || m.MentionedAll }
-
-// historyKey tells messages apart within a read: the source's id, else where and when it is and what it says.
-func historyKey(m history.SourceMessage) string {
-	if m.ID != "" {
-		return m.ID
-	}
-	return m.Position + "\x00" + m.At.UTC().Format(time.RFC3339Nano) + "\x00" + m.SenderID + "\x00" + m.Text
-}
 
 // pick is what a backward read hands to WriteHistory of msgs (oldest first, within the chat's days), and which of
 // them are within the personal rules' context of an anchor (nearMine for the owner's messages, nearMention for the
@@ -209,7 +237,7 @@ func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, mentionPr
 			}
 			return
 		}
-		if k := historyKey(m); !in[k] {
+		if k := d.keyOf(m); !in[k] {
 			in[k] = true
 			out = append(out, m)
 		}
@@ -255,8 +283,8 @@ func (d *historyDriver) pick(w historyWork, mineSpan, mentionSpan int, mentionPr
 			f.Keep = ownerReacted
 		}
 	}
-	f.NearMine = func(m history.SourceMessage) { nearMine[historyKey(m)] = true }
-	f.NearMention = func(m history.SourceMessage) { nearMention[historyKey(m)] = true }
+	f.NearMine = func(m history.SourceMessage) { nearMine[d.keyOf(m)] = true }
+	f.NearMention = func(m history.SourceMessage) { nearMention[d.keyOf(m)] = true }
 	if f.Anchor == nil && f.MentionAnchor == nil && f.Keep == nil {
 		return out, nearMine, nearMention
 	}
@@ -294,11 +322,6 @@ func (d *historyDriver) pagePlan(ctx context.Context, w historyWork) (time.Time,
 		if err := d.gate(ctx); err != nil {
 			return time.Time{}, err
 		}
-		// A still-approved plan that narrowed this chat out of reading is a per-chat
-		// reschedule, not a source-wide approval loss.
-		if _, need, ok := d.chatNeed(ctx, w.chat.ID); !ok || !need.Read {
-			return time.Time{}, errPageRescheduled
-		}
 		return time.Time{}, gateRefusal("not_approved")
 	}
 	return at, err
@@ -327,7 +350,7 @@ func (d *historyDriver) page(ctx context.Context, w historyWork, q history.Histo
 	pc := d.pagePacer()
 	q.Chat = w.chat.ID
 	var page history.HistoryPage
-	c, err := d.callWithDetails(ctx, pc, "history", w.chat.FiledAs, w.chat.ID, false, callDetails{query: &q, page: &page}, func(cctx context.Context) (int, string, string, error) {
+	c, err := d.callWithDetails(ctx, pc, "history", w.chat.Source, w.chat.ID, false, callDetails{query: &q, page: &page}, func(cctx context.Context) (int, string, string, error) {
 		before, err := d.pagePlan(ctx, w)
 		if err != nil {
 			return 0, "", "", err
@@ -519,9 +542,6 @@ func (d *historyDriver) outcome(ctx context.Context, e Assets, w historyWork, st
 			}
 			c = Call{} // the original call's stop/rest has already been honored
 			if err := unreadable(); err != nil {
-				if errors.Is(err, errPageRescheduled) {
-					return true, false, nil
-				}
 				return true, false, err
 			}
 		}
@@ -564,99 +584,23 @@ func (d *historyDriver) mediaEnabled() bool {
 	return d.info.Media && d.sourceCfg.Media.Allows()
 }
 
-// write writes msgs of the chat (WriteHistory, with the source's images when it hands them over). When an image's
-// download was cut short (a stop, a pause that ran out, the import turned off), nothing of the page is written: the
-// caller returns the halt without saving its state, so the page is read again on resume and its images with it (the
-// ones already saved are not downloaded twice). A write cut off by the run's context ending (a shutdown) ends the run
-// the same way, with no stop (failed). nearMine/nearMention are the window membership maps pick/stepPositional built.
-func (d *historyDriver) write(ctx context.Context, e Assets, w historyWork, msgs []history.SourceMessage, nearMine, nearMention map[string]bool) (int, error) {
+// Stage references until saveState publishes the page and the checkpoint together.
+func (d *historyDriver) write(ctx context.Context, e Assets, w historyWork, msgs []history.SourceMessage, nearMine, nearMention map[string]bool) error {
 	if len(msgs) == 0 {
-		return 0, nil
+		return nil
 	}
 	var opt history.KBHistoryWindow
-	writeOK := false
-	purgeStaging := false
 	if d.mediaEnabled() {
-		// The staging key must use the chat's filing source, the same identity the download closure stores and
-		// loads under (w.chat.FiledAs can differ from the connector's d.source for a chat filed under one of the
-		// connector's ArchiveSources, #26643 ARK P3); fall back to the connector source for hand-built work.
-		filing := w.chat.FiledAs
-		if filing == "" {
-			filing = d.source
-		}
-		page := newMediaStagingPage(d.data, filing, w.chat.ID)
-		opt.Download = d.download(ctx, w, page)
-		// The page's day files are merged only when WriteHistory returns nil; an aborted download keeps staging
-		// entries for resume unless consent/media was revoked or narrowed, in which case staged bytes are purged.
-		defer func() {
-			if purgeStaging {
-				for _, m := range msgs {
-					for _, ref := range m.Media {
-						page.add(ref)
-					}
-				}
-			}
-			if writeOK || purgeStaging {
-				page.commit()
-			}
-		}()
+		opt.Download = d.download(ctx, w)
 	}
 	if len(nearMine) > 0 {
-		opt.NearMine = func(m history.SourceMessage) bool { return nearMine[historyKey(m)] }
+		opt.NearMine = func(m history.SourceMessage) bool { return nearMine[d.keyOf(m)] }
 	}
 	if len(nearMention) > 0 {
-		opt.NearMention = func(m history.SourceMessage) bool { return nearMention[historyKey(m)] }
+		opt.NearMention = func(m history.SourceMessage) bool { return nearMention[d.keyOf(m)] }
 	}
-	added, err := e.WriteHistory(ctx, d.read(w), msgs, opt)
-	writeOK = err == nil
-	if errors.Is(err, errPageRescheduled) {
-		purgeStaging = true
-		d.halted = nil
-		return 0, errPageRescheduled
-	}
-	if errors.Is(err, history.ErrHistoryNotApproved) {
-		purgeStaging = true
-		d.halted = nil
-		if gerr := d.gate(ctx); gerr != nil {
-			return 0, gerr
-		}
-		if _, need, ok := d.chatNeed(ctx, w.chat.ID); !ok || !need.Read {
-			return 0, errPageRescheduled
-		}
-		if opt.Download != nil && !d.mediaEnabled() {
-			return 0, errPageRescheduled
-		}
-		return 0, gateRefusal("not_approved")
-	}
-	if errors.Is(err, history.ErrDownloadAborted) {
-		if h := d.takeHalt(); h != nil {
-			if shouldPurgeStagingOnHalt(h) {
-				purgeStaging = true
-			}
-			return 0, h
-		}
-		return 0, halt(false, "image_aborted")
-	}
-	if err != nil {
-		d.halted = nil
-		return added, failed(ctx, "write_failed", err)
-	}
-	return added, nil
-}
-
-func shouldPurgeStagingOnHalt(err error) bool {
-	if errors.Is(err, errPageRescheduled) {
-		return true
-	}
-	var h *Halt
-	if !errors.As(err, &h) {
-		return false
-	}
-	switch h.why.Code {
-	case "not_approved", "plan_changed", "plan_gone", "disabled", "not_listed":
-		return true
-	}
-	return false
+	d.pending, d.window = msgs, opt
+	return nil
 }
 
 // takeHalt is the halt an image download met while a page was written (nil: none), cleared.
@@ -680,17 +624,13 @@ func (d *historyDriver) stepBackwards(ctx context.Context, e Assets, w historyWo
 		_, done, err := d.outcome(ctx, e, w, st, c, historyChatError, "cursor_stuck", nil)
 		return done, err
 	}
-	rules := e.Selection().Anchors(d.source, w.chat.FiledAs)
+	rules := e.Selection().Anchors(d.source, w.chat.Source)
 	out, nearMine, nearMention := d.pick(w, rules.Mine, rules.Mentions, rules.Mention, st, historyFrom(msgs, cut), reached)
-	added, err := d.write(ctx, e, w, out, nearMine, nearMention)
-	if errors.Is(err, errPageRescheduled) {
-		return false, d.after(ctx, c)
-	}
+	err := d.write(ctx, e, w, out, nearMine, nearMention)
 	if err != nil {
 		return false, err
 	}
 	st.Read += len(msgs)
-	st.Written += added
 	st.LastError = ""
 	if reached {
 		clearRetry(st)
@@ -744,16 +684,12 @@ func historyFrom(msgs []history.SourceMessage, cut time.Time) []history.SourceMe
 // already (the page read again after a stop) is not asked for again. A transient error pauses and asks for the same
 // image again. A stop (a timeout, an unknown error, the gate during the wait, a pause that ran out) aborts the page's
 // write (history.ErrDownloadAborted): the halt is acted on once WriteHistory returns, and the page is read again later.
-//
-// page records the references this page touches and owns the staging lifecycle: fetched bytes are persisted in the
-// on-disk media-staging cache so an aborted page's images survive into the resume (and a driver/process restart),
-// and the entries are released once the page's day files are written.
-func (d *historyDriver) download(ctx context.Context, w historyWork, page *mediaStagingPage) func(context.Context, string) (history.Media, error) {
-	filing := w.chat.FiledAs
+func (d *historyDriver) download(ctx context.Context, w historyWork) func(context.Context, string) (history.Media, error) {
+	filing := w.chat.Source
 	if filing == "" {
 		filing = d.source
 	}
-	_ = pruneMediaStaging(d.data, d.now())
+
 	abort := func(err error) (history.Media, error) {
 		d.halted = err
 		return history.Media{}, history.ErrDownloadAborted
@@ -762,76 +698,22 @@ func (d *historyDriver) download(ctx context.Context, w historyWork, page *media
 		if d.halted != nil {
 			return history.Media{}, history.ErrDownloadAborted
 		}
-		// #26616: a previous attempt of this same page (possibly in another process) may already have fetched this
-		// reference and staged its bytes before a later image aborted the page write. Reuse those bytes instead of
-		// asking the source again; the host still validates the image and handles content-addressed
-		// placement, which deduplicates the blob in attachments/by-hash.
-		if staged, ok := loadMediaStaging(d.data, filing, w.chat.ID, ref); ok {
-			page.add(ref)
-			if err := d.gate(ctx); err != nil {
-				return abort(err)
-			}
-			if !d.mediaEnabled() {
-				return abort(errPageRescheduled)
-			}
-			if _, err := d.pagePlan(ctx, w); err != nil {
-				return abort(err)
-			}
-			return staged, nil
-		}
 		for {
 			var m history.Media
 			c, err := d.call(ctx, d.remotePacer, historyImageMethod, filing, w.chat.ID, true, func(cctx context.Context) (int, string, string, error) {
-				if !d.mediaEnabled() {
-					return 0, "", "", errPageRescheduled
-				}
-				before, err := d.pagePlan(ctx, w)
-				if err != nil {
-					return 0, "", "", err
-				}
 				got, err := d.src.Media(cctx, d.source, ref)
-				if err == nil {
-					if d.cfg != nil {
-						if cfg := d.cfg(ctx); cfg != nil {
-							if src, ok := cfg.Source(d.source); ok {
-								d.sourceCfg = src
-							}
-						}
-					}
-					if !d.mediaEnabled() {
-						return 0, "", "", errPageRescheduled
-					}
-					after, check := d.pagePlan(ctx, w)
-					if check != nil {
-						return 0, "", "", check
-					}
-					if !before.Equal(after) {
-						return 0, "", "", gateRefusal("not_approved")
-					}
-				}
 				m = got
 				return 1, "ok", "", err
 			})
 			if err != nil {
 				return abort(err)
 			}
+			if errors.Is(c.err, errPageRescheduled) {
+				return abort(c.err)
+			}
 			if c.err != nil {
 				if ctx.Err() != nil {
 					return abort(ctx.Err())
-				}
-				if errors.Is(c.err, errPageRescheduled) {
-					page.commit()
-					if aerr := d.after(ctx, c); aerr != nil {
-						return abort(aerr)
-					}
-					return abort(errPageRescheduled)
-				}
-				var h *Halt
-				if errors.As(c.err, &h) {
-					if shouldPurgeStagingOnHalt(h) {
-						page.commit()
-					}
-					return abort(h)
 				}
 				o, code := c.Classify()
 				switch {
@@ -853,14 +735,6 @@ func (d *historyDriver) download(ctx context.Context, w historyWork, page *media
 					d.halted = err
 				}
 				return history.Media{}, c.err
-			}
-			if history.HistoryImageAllowed(m) {
-				page.add(ref)
-				// Persist the fetched bytes before the page write can abort on a later image: the resume (or a
-				// restarted driver) reuses them via the staging cache instead of re-reading the source (#26616).
-				if stageErr := storeMediaStaging(d.data, filing, w.chat.ID, ref, m, d.now()); stageErr != nil {
-					d.logf("kbhistory: stage media for %s: %s", historyHash(d.key, filing, w.chat.ID), errClass(stageErr))
-				}
 			}
 			if err := d.after(ctx, c); err != nil {
 				d.halted = err // after the image was fetched: the next one aborts, or the page is written and the run ends

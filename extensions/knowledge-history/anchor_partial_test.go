@@ -12,6 +12,7 @@ import (
 // refused, or one saying there is more without a new cursor. Its part of the chat is read backwards through the
 // filter, so the owner's messages only a later page would have listed are kept too.
 func TestHistoryPartiallySearchedYearFallsBack(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		next func(q history.HistoryAnchorsQuery, first history.HistoryAnchor) (history.HistoryAnchors, error)

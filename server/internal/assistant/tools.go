@@ -296,6 +296,10 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 	}
 	// The NoKBWrite guard above still refuses the three writes first.
 	if historyControl {
+		var opening proto.Item
+		if (name == "kb_history_plan" || name == "kb_history_resume") && s.verifiedOwnerRequestTurn(ctx, machine, self, &opening) {
+			ctx = context.WithValue(ctx, knowledgeuihost.ReviewTurn{}, knowledgeuihost.NewReviewTurn(machine, self, cmp.Or(opening.ClientMsgID, opening.ID), opening.Seq))
+		}
 		return s.knowledge.HistoryTool(ctx, name, args)
 	}
 	if requestrole.MarksNotOwner(name) { // what a conversation not the owner's asks of these is not the owner's either

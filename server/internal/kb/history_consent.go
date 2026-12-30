@@ -158,20 +158,6 @@ func (p HistoryPlan) discoveryReads(prior int, sel *Selection, ret Retention) hi
 	return historyconsent.NewCurrentReads(defaults, none)
 }
 
-// RecordChats persists a connector listing without granting access to new
-// chats. The driver rechecks consent before its next source call.
-func (p *HistoryPlan) RecordChats(data string, chats []connectorwire.HistoryChat, now time.Time) error {
-	candidate := *p
-	if err := candidate.Regenerate(chats, now); err != nil {
-		return err
-	}
-	if err := candidate.save(data); err != nil {
-		return err
-	}
-	*p = candidate
-	return nil
-}
-
 func (p *HistoryPlan) save(data string) error {
 	if err := historyconsentadapt.SaveRecord(data, p.record); err != nil {
 		return err

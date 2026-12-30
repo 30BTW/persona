@@ -6,14 +6,6 @@ import (
 	"strings"
 )
 
-// Language renders the host catalog in the language of one request.
-type Language interface {
-	T(key string, args ...Args) string
-	Has(key string) bool
-}
-
-type Args = map[string]any
-
 // historyReason is why something happened in the history import (a stop, a pause, a slowdown, the end of a run): a
 // code and its arguments, kept as they are in STOP, status.json and the log, and put into words only when a person
 // reads it (assistant-kb_history.reason_<code>, in their language). Args hold only codes, numbers, method names and
@@ -51,41 +43,4 @@ func (r historyReason) String() string {
 func (r historyReason) logged() historyReason {
 	r.Text = ""
 	return r
-}
-
-// historyReasonText is r in l's words. A code without words of its own (a newer version's, say) reads as itself.
-func historyReasonText(l Language, r historyReason) string {
-	if r.Code == "" && r.Text != "" {
-		return r.Text
-	}
-	key := "assistant-kb_history.reason_" + r.Code
-	if r.Args["minutes"] == "" && r.Args["seconds"] != "" {
-		if l.Has(key + "_seconds") {
-			key += "_seconds"
-		} else if l.Has(key) && strings.Contains(l.T(key), "{minutes}") {
-			s := r.String()
-			if r.Text != "" {
-				s += ": " + r.Text
-			}
-			return s
-		}
-	}
-	if r.Code == "" || !l.Has(key) {
-		s := r.String()
-		if r.Text != "" {
-			s += ": " + r.Text
-		}
-		return s
-	}
-	if r.Text != "" && l.Has(key+"_text") { // the same reason, with a person's or the source's own words
-		key += "_text"
-	}
-	args := Args{}
-	for k, v := range r.Args {
-		args[k] = v
-	}
-	if r.Text != "" || args["text"] == nil {
-		args["text"] = r.Text
-	}
-	return l.T(key, args)
 }

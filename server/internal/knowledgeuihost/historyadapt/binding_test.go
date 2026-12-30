@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/extensions/knowledge-history"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -55,7 +54,7 @@ func TestChatsFromThePlanWhileStopped(t *testing.T) {
 	at := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
 	want := []connectorwire.HistoryChat{{ID: "d1", Name: "Direct One", Kind: "dm", Bot: true, Estimate: 7},
 		{ID: "p1", Name: "Posts", Kind: "group", Collapsed: true, Source: "posts"}}
-	c := kbhistory.NewControls(source{Host: fakeHost{assets: stoppedArchive{listed: at, chats: want}}}, "owner")
+	c := &controls{host: fakeHost{assets: stoppedArchive{listed: at, chats: want}}}
 	chats, listed, cached, err := c.Chats(t.Context(), data, "chat")
 	if err != nil || !cached || !listed.Equal(at) || len(chats) != 2 || chats[0] != want[0] || chats[1] != want[1] {
 		t.Fatalf("chats %+v listed %v cached %v err %v", chats, listed, cached, err)
@@ -65,15 +64,15 @@ func TestChatsFromThePlanWhileStopped(t *testing.T) {
 // Why Chats failed, as the selection page says it: no history, stopped (with why) or failed (with the error's code).
 func TestChatsProblem(t *testing.T) {
 	l := controls{}
-	if p, text := l.ChatsProblem(kbhistory.ErrUnavailable, i18n.Lang("en")); p != "no_history" || text != "" {
+	if p, text := l.ChatsProblem(errUnavailable, i18n.Lang("en")); p != "no_history" || text != "" {
 		t.Fatalf("unavailable: %s %q", p, text)
 	}
-	halt := kbhistory.HaltWhy(true, kbhistory.NewReason("asked"))
-	if p, text := l.ChatsProblem(halt, i18n.Lang("en")); p != "stopped" || text != halt.ReasonText(catalog(i18n.En)) || text == "" {
+	halt := &halt{newReason("asked")}
+	if p, text := l.ChatsProblem(halt, i18n.Lang("en")); p != "stopped" || text != historyReasonText(i18n.En, halt.why) || text == "" {
 		t.Fatalf("halt: %s %q", p, text)
 	}
 	other := errors.New("boom")
-	if p, text := l.ChatsProblem(other, i18n.Lang("en")); p != "failed" || text != kbhistory.ErrCode(other) {
+	if p, text := l.ChatsProblem(other, i18n.Lang("en")); p != "failed" || text != errCode(other) {
 		t.Fatalf("other: %s %q", p, text)
 	}
 }
@@ -93,9 +92,10 @@ type statusArchive struct {
 func (h statusHost) HistoryAssets(context.Context) (assistantwire.KBHistoryAssets, error) {
 	return statusArchive{data: h.data}, nil
 }
-func (h statusHost) Lang(context.Context) i18n.Lang        { return h.lang }
-func (statusHost) Location(context.Context) *time.Location { return time.UTC }
-func (statusHost) JobWake(string)                          {}
+func (h statusHost) Lang(context.Context) i18n.Lang                                { return h.lang }
+func (statusHost) Archives(context.Context) ([]assistantwire.ArchiveSource, error) { return nil, nil }
+func (statusHost) Location(context.Context) *time.Location                         { return time.UTC }
+func (statusHost) JobWake(string)                                                  {}
 func (statusHost) HistorySettings(context.Context) *assistantwire.KBHistory {
 	return &assistantwire.KBHistory{Enabled: true, Sources: []assistantwire.KBHistorySource{{Name: "chat"}}}
 }
@@ -119,8 +119,8 @@ func TestToolRendersExistingPaceStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-		c := kbhistory.NewControls(source{Host: statusHost{lang: lang, data: data}}, "owner")
-		got, err := c.Call(t.Context(), "kb_history_status", nil)
+		c := &controls{host: statusHost{lang: lang, data: data}}
+		got, err := c.Call(t.Context(), &importNoticeHost{program: errVersion}, "kb_history_status", nil)
 		if err != nil || strings.ContainsAny(got, "{}") || strings.Contains(got, "assistant-kb_history.") || strings.Count(got, "6500") != 1 {
 			t.Fatalf("incomplete or duplicate event in %s: %s (%v)", lang, got, err)
 		}
@@ -132,35 +132,10 @@ func TestToolRendersExistingPaceStatus(t *testing.T) {
 
 func TestHistoryConnectorErrorCodes(t *testing.T) {
 	for want, err := range map[string]error{"connection_closed": rpc.ErrClosed, "rate_limited": &rpc.Error{Code: "RATE-LIMITED"}, "query": connectorwire.ErrQuery, "timeout": context.DeadlineExceeded} {
-		_, got := result(connectorwire.HistoryPage{}, fmt.Errorf("wrapped: %w", err))
-		if !errors.Is(got, err) || kbhistory.ErrCode(got) != want {
+		got := fmt.Errorf("wrapped: %w", err)
+		if !errors.Is(got, err) || errCode(got) != want {
 			t.Fatalf("error %v lost code %s", got, want)
 		}
-	}
-}
-
-type hintHost struct{ knowledgeuihost.Host }
-
-func (hintHost) Archives(context.Context) ([]assistantwire.ArchiveSource, error) {
-	return []assistantwire.ArchiveSource{{HistoryPageLimit: 90}}, nil
-}
-
-func (hintHost) HistoryPage(context.Context, string, connectorwire.HistoryQuery) (connectorwire.HistoryPage, error) {
-	return connectorwire.HistoryPage{LocalOnly: true}, nil
-}
-
-func (hintHost) HistoryAnchors(context.Context, string, connectorwire.HistoryAnchorsQuery) (connectorwire.HistoryAnchors, error) {
-	return connectorwire.HistoryAnchors{MonotonicOrder: "desc"}, nil
-}
-
-func TestHistoryHintBinding(t *testing.T) {
-	s := source{Host: hintHost{}}
-	ctx := context.Background()
-	a, e1 := s.Archives(ctx)
-	p, e2 := s.Page(ctx, "example", connectorwire.HistoryQuery{})
-	h, e3 := s.Anchors(ctx, "example", connectorwire.HistoryAnchorsQuery{})
-	if e1 != nil || e2 != nil || e3 != nil || len(a) != 1 || a[0].HistoryPageLimit != 90 || !p.LocalOnly || h.MonotonicOrder != "desc" {
-		t.Fatalf("lost history hints: %+v %+v %+v", a, p, h)
 	}
 }
 
@@ -175,52 +150,32 @@ func (h *jobNoticeHost) Notify(context.Context, string, string) { h.notices++ }
 
 func TestSupervisedJobsHistoryWakeAndSnapshot(t *testing.T) {
 	h := &jobNoticeHost{statusHost: statusHost{lang: i18n.En, data: t.TempDir()}}
-	source{Host: h}.Stopped(t.Context(), "chat", kbhistory.NewReason("plan_changed", "count", "1"))
+	(&controls{host: h}).stopped(t.Context(), "chat", newReason("plan_changed", "count", "1"))
 	if h.source != "chat" || h.notices != 1 {
 		t.Fatal(h.source, h.notices)
 	}
-	_, r := New(h)
-	jobs := r.JobSnapshots(t.Context())
+	r, _ := New(h)
+	jobs := r.JobSnapshots(t.Context(), nil)
 	if len(jobs) != 1 || jobs[0].JobKey != "chat" || jobs[0].State != "unknown" || jobs[0].ReasonCode != "needs_search_index" {
 		t.Fatal(jobs)
 	}
 }
 
-type pressureHostStub struct {
-	knowledgeuihost.Host
-	fgWaiting int64
-	fgUtil    int
-	satTotal  int64
-	lockTotal int64
-	fgActive  int64
-}
+func TestStepForegroundPressureDeltas(t *testing.T) {
+	f := newStepFixture(t, "dm")
+	f.h.util, f.h.saturated = 75, 10
 
-func (p *pressureHostStub) HostPressure(context.Context) (int64, int, int64, int64, int64) {
-	return p.fgWaiting, p.fgUtil, p.satTotal, p.lockTotal, p.fgActive
-}
-
-func TestSourceHostPressureReadingsTracksDeltas(t *testing.T) {
-	// Without HostPressure, the adapter degrades cleanly to inactive/zero.
-	if w, u, s, l, a, active := (source{Host: fakeHost{}}).HostPressureReadings(t.Context()); active || w != 0 || u != 0 || s != 0 || l != 0 || a != 0 {
-		t.Fatalf("without hostPressureSource got (%d,%d,%d,%d,%d,%v), want all zero/false", w, u, s, l, a, active)
+	r := &session{ctl: &controls{host: f.h}, ctx: t.Context()}
+	if p := r.pressure(); p.DBPoolSaturatedDelta != 0 || p.DBForegroundUtilization != 75 {
+		t.Fatal(p)
 	}
-
-	h := &pressureHostStub{fgWaiting: 0, fgUtil: 65, satTotal: 10, lockTotal: 4, fgActive: 1}
-	s := source{
-		Host:     h,
-		pressure: &pressureTracker{},
+	r = &session{ctl: r.ctl, ctx: t.Context()}
+	f.h.saturated++
+	if r.pressure().DBPoolSaturatedDelta != 1 || r.pressure().DBPoolSaturatedDelta != 0 {
+		t.Fatal("bad saturation delta")
 	}
-	w, u, satDelta, lockDelta, activeFg, ok := s.HostPressureReadings(t.Context())
-	if !ok || w != 0 || u != 65 || satDelta != 0 || lockDelta != 0 || activeFg != 1 {
-		t.Fatalf("first readings = (%d,%d,%d,%d,%d,%v)", w, u, satDelta, lockDelta, activeFg, ok)
-	}
-
-	h.fgWaiting = 2
-	h.satTotal = 13
-	h.lockTotal = 5
-	h.fgActive = 3
-	w, u, satDelta, lockDelta, activeFg, ok = s.HostPressureReadings(t.Context())
-	if !ok || w != 2 || u != 65 || satDelta != 3 || lockDelta != 1 || activeFg != 3 {
-		t.Fatalf("second readings = (%d,%d,%d,%d,%d,%v)", w, u, satDelta, lockDelta, activeFg, ok)
+	f.h.util = 85
+	if p := r.pressure(); p.DBForegroundUtilization != 85 {
+		t.Fatal(p)
 	}
 }

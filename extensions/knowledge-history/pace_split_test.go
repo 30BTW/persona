@@ -70,11 +70,11 @@ func TestHistoryDualPacerLocalHistoryWithCarefulAnchors(t *testing.T) {
 	})
 	ht.plan(true, nil)
 	cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-	writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+	writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 		Source: testSource, Since: cut,
 		Years: []historyAnchorYear{{Year: end.Year(), Since: cut, Until: end,
 			Periods: []historyAnchorPeriod{{Since: cut, Until: end}}}},
-	})
+	}, nil))
 
 	runStart := ht.clock.Now()
 	ht.run()
@@ -164,11 +164,11 @@ func TestHistoryRemoteQuietAndRestDoNotBlockLocalHistory(t *testing.T) {
 			})
 			ht.plan(true, nil)
 			cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-			writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+			writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 				Source: testSource, Since: cut,
 				Years: []historyAnchorYear{{Year: end.Year(), Since: cut, Until: end,
 					Periods: []historyAnchorPeriod{{Since: cut, Until: end}}}},
-			})
+			}, nil))
 
 			// Write a legacy status.json without local_pace carrying a 2-hour remote quiet/resting window.
 			runStart := ht.clock.Now()
@@ -248,7 +248,7 @@ func TestHistorySourcePauseBlocksLocalAcrossRestart(t *testing.T) {
 	}
 
 	// Restart in a new process: must wait out the full remaining retry_after pause before making another local call.
-	ht.d.sleep, ht.d.instance = ht.clock.Sleep, "test-2"
+	ht.d.sleep, ht.d.io.(*testIO).instance = ht.clock.Sleep, "test-2"
 	ht.d.remotePacer, ht.d.localPacer = nil, nil
 	ht.run()
 	if nextAt.Sub(pausedAt) < time.Hour {
@@ -411,7 +411,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		if elapsed := ht.clock.Now().Sub(start); elapsed >= 5*time.Minute {
 			t.Fatalf("local 6s jitter triggered remote-length rest: elapsed %v", elapsed)
 		}
-		if stop, stopped := readStop(ht.e); stopped {
+		if stop, stopped := ht.e.ReadStop(); stopped {
 			t.Fatalf("unexpected STOP on local 6s jitter: %+v", stop)
 		}
 		st := readStatus(ht.data)[testSource]
@@ -447,7 +447,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		if elapsed < 90*time.Second || elapsed >= 5*time.Minute {
 			t.Fatalf("local >15s calls elapsed %v, want within [90s, 5m)", elapsed)
 		}
-		if stop, stopped := readStop(ht.e); stopped {
+		if stop, stopped := ht.e.ReadStop(); stopped {
 			t.Fatalf("unexpected STOP on repeated local >15s calls: %+v", stop)
 		}
 		st := readStatus(ht.data)[testSource]
@@ -457,7 +457,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		if st.LastSlow.Args["seconds"] != "30" || st.LastSlow.Args["minutes"] != "" {
 			t.Fatalf("very_slow note args = %+v, want seconds=30 and no minutes", st.LastSlow.Args)
 		}
-		if txt := historyReasonText(testLanguage{}, st.LastSlow.historyReason); strings.Contains(txt, "{") || strings.Contains(txt, "0 minutes") {
+		if txt := st.LastSlow.historyReason.String(); strings.Contains(txt, "{") || strings.Contains(txt, "0 minutes") {
 			t.Fatalf("bad sub-minute reason text: %q", txt)
 		}
 		if st.LocalPace == nil || st.LocalPace.Mult <= 1 || !st.LocalPace.WatchUntil.IsZero() {
@@ -481,7 +481,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		ht.plan(true, nil)
 		ht.run()
-		stop, stopped := readStop(ht.e)
+		stop, stopped := ht.e.ReadStop()
 		if !stopped || stop.Code != "source_stop" || src.count("page") != 1 {
 			t.Fatalf("STOP = %+v (stopped=%v), pages = %d", stop, stopped, src.count("page"))
 		}
@@ -498,7 +498,7 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		ht.cfg.Sources[0].Profile = historyProfileCareful
 		src.hook = func(n int, _ history.HistoryQuery) (history.HistoryPage, error, bool) {
 			if n == 1 {
-				if err := writeStop(ht.e, stopRecord{At: ht.clock.Now(), By: "tool", historyReason: NewReason("stop_file")}); err != nil {
+				if err := ht.e.WriteStop(history.KBHistoryStop{At: ht.clock.Now(), By: "tool", Code: "stop_file"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -591,11 +591,11 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		})
 		ht.plan(true, nil)
 		cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-		writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+		writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 			Source: testSource, Since: cut,
 			Years: []historyAnchorYear{{Year: end.Year(), Since: cut, Until: end,
 				Periods: []historyAnchorPeriod{{Since: cut, Until: end}}}},
-		})
+		}, nil))
 		runStart := ht.clock.Now()
 		ht.run()
 
@@ -655,12 +655,12 @@ func TestHistoryLocalPacerSafetyGates(t *testing.T) {
 		})
 		ht.plan(false, nil)
 		cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-		writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+		writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 			Source: testSource, Since: cut,
 			Years: []historyAnchorYear{{Year: end.Year(), Since: cut, Until: end,
 				Periods: []historyAnchorPeriod{{Since: cut, Until: end}}}},
-		})
-		if _, err := ht.driver.Call(context.Background(), "kb_history_resume",
+		}, nil))
+		if _, err := ht.control(context.Background(), "kb_history_resume",
 			[]byte(`{"source":"chat","slow":true}`)); err != nil {
 			t.Fatalf("kb_history_resume(slow=true): %v", err)
 		}
@@ -729,7 +729,7 @@ func TestHistoryLocalSlowBackoffDecoupledFromRemote(t *testing.T) {
 		if v3.note.Code != "slow_repeated" || v3.note.Args["seconds"] == "" || v3.note.Args["minutes"] != "" {
 			t.Fatalf("local repeated slow note = %+v, want seconds arg and no minutes", v3.note)
 		}
-		if txt := historyReasonText(testLanguage{}, v3.note); strings.Contains(txt, "{") || strings.Contains(txt, "0 minutes") {
+		if txt := v3.note.String(); strings.Contains(txt, "{") || strings.Contains(txt, "0 minutes") {
 			t.Fatalf("bad local repeated slow reason text: %q", txt)
 		}
 		if pc.mult != pc.maxMult() {
@@ -919,11 +919,11 @@ func TestHistoryDualTrackShortRetryWaitDoesNotPanicOrReadEarly(t *testing.T) {
 			})
 			ht.plan(true, nil)
 			cut, end := ht.e.CutoffFor(3), ht.clock.Now()
-			writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+			writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 				Source: testSource, Since: cut,
 				Years: []historyAnchorYear{{Year: end.Year(), Since: cut, Until: end,
 					Periods: []historyAnchorPeriod{{Since: cut, Until: end}}}},
-			})
+			}, nil))
 
 			var retryAt time.Time
 			var secondLocalAt time.Time
@@ -1109,8 +1109,8 @@ func TestHistoryDualTrackRemoteHoldWakesOnRequeueDeferred(t *testing.T) {
 			runStart := ht.clock.Now()
 			remoteUntil := runStart.Add(30 * time.Minute)
 			// Chat a waits 1h on retry_wait (> 30m remote hold); chat b is hard-deferred.
-			needA := Need(ht.e.Selection(), testSource, planChat{ID: "a", Kind: "dm", FiledAs: testSource})
-			needB := Need(ht.e.Selection(), testSource, planChat{ID: "b", Kind: "dm", FiledAs: testSource})
+			needA := ht.e.Selection().Need(testSource, history.HistoryChat{ID: "a", Kind: "dm", Source: testSource})
+			needB := ht.e.Selection().Need(testSource, history.HistoryChat{ID: "b", Kind: "dm", Source: testSource})
 			if err := ht.e.PutHistoryState(archiveID(testSource, "a"), history.HistoryState{
 				Connector: testSource, SourceID: "a", Source: testSource, Mode: history.HistoryFull,
 				State: history.HistoryRunning, Retries: 4, Stalls: 4, RetryAt: runStart.Add(time.Hour), Plan: &needA,
@@ -1124,11 +1124,11 @@ func TestHistoryDualTrackRemoteHoldWakesOnRequeueDeferred(t *testing.T) {
 				t.Fatal(err)
 			}
 			cut, end := ht.e.CutoffFor(3), runStart
-			writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+			writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 				Source: testSource, Since: cut,
 				Years: []historyAnchorYear{{Year: end.Year(), Since: cut, Until: end,
 					Periods: []historyAnchorPeriod{{Since: cut, Until: end}}}},
-			})
+			}, nil))
 			changeStatus(ht.data, testSource, func(st *sourceStatus) {
 				st.State = remoteState
 				st.Until = remoteUntil
@@ -1158,7 +1158,7 @@ func TestHistoryDualTrackRemoteHoldWakesOnRequeueDeferred(t *testing.T) {
 				}
 				if !requeued && ht.clock.Now().Sub(runStart) >= historyWaitStep {
 					requeued = true
-					if _, err := ht.driver.Call(ctx, "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
+					if _, err := ht.control(ctx, "kb_history_resume", []byte(`{"source":"chat","requeue_deferred":true}`)); err != nil {
 						t.Errorf("kb_history_resume: %v", err)
 					}
 				}

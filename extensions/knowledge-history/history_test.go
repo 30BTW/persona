@@ -165,7 +165,7 @@ func (f *fakeHistory) Page(_ context.Context, _ string, q history.HistoryQuery) 
 	return page, nil
 }
 
-func (f *fakeHistory) Anchors(_ context.Context, _ string, q history.HistoryAnchorsQuery) (history.HistoryAnchors, error) {
+func (f *fakeHistory) AnchorsPage(_ context.Context, _ string, q history.HistoryAnchorsQuery) (history.HistoryAnchors, error) {
 	defer f.enter()()
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -216,9 +216,9 @@ func historyConv(chat string, n int, start time.Time, step time.Duration, mine .
 }
 
 type historyTest struct {
-	t          *testing.T
-	d          *historyDriver
-	driver     *Driver
+	t *testing.T
+	d *historyDriver
+
 	e          *testAssets
 	src        *fakeHistory
 	clock      *historyClock
@@ -270,8 +270,7 @@ func newHistoryTest(t *testing.T, src *fakeHistory) *historyTest {
 	f := false
 	ht := &historyTest{t: t, src: src, clock: clock, data: data, e: &testAssets{dir: data, chats: map[string]*testChat{}},
 		cfg: &history.KBHistory{Enabled: true, Sources: []history.KBHistorySource{{Name: testSource, Profile: "standard", NeedsSearchIndex: &f, PageLimit: 10}}}}
-	ht.driver = NewDriver(testHost{src, ht}, "test-1")
-	ht.d = ht.driver.newRun(data)
+	ht.d = ht.newRun("test-1")
 	ht.d.now, ht.d.sleep = clock.Now, clock.Sleep
 	ht.d.rng = mrand.New(mrand.NewPCG(1, 2))
 	ht.d.timeout = time.Minute
@@ -295,7 +294,7 @@ func (ht *historyTest) plan(approve bool, modes map[string]string) Plan {
 	if approve {
 		mustRegenerate(ht.t, p, ht.src.chats, ht.clock.Now())
 		ht.approve(p)
-	} else if err := p.RecordChats(ht.src.chats, ht.clock.Now()); err != nil {
+	} else if err := p.(*testPlan).RecordChats(ht.src.chats, ht.clock.Now()); err != nil {
 		ht.t.Fatal(err)
 	}
 	return p
@@ -304,7 +303,7 @@ func (ht *historyTest) plan(approve bool, modes map[string]string) Plan {
 // approve approves p as the selection reads it now.
 func (ht *historyTest) approve(p Plan) {
 	ht.t.Helper()
-	if _, err := p.Approve(ht.clock.Now()); err != nil {
+	if _, err := p.(*testPlan).Approve(ht.clock.Now()); err != nil {
 		ht.t.Fatal(err)
 	}
 }
@@ -379,7 +378,7 @@ func TestHistoryPlanByTheSelection(t *testing.T) {
 	}, now)
 	sel := testDefaults()
 	read := func(id string) string {
-		switch need := Need(&sel, "x", *chatOf(p, id)); {
+		switch need := sel.Need("x", *chatOf(p, id)); {
 		case need.Whole:
 			return "whole"
 		case need.Read:
@@ -412,7 +411,7 @@ func TestHistoryPlanByTheSelection(t *testing.T) {
 	}
 	// back_days bounds how far back the import goes, whatever the rule's days.
 	sel.History = map[string]testHistorySelection{"x": {BackDays: intPtr(30)}}
-	if need := Need(&sel, "x", *chatOf(p, "g")); need.Days != 30 {
+	if need := sel.Need("x", *chatOf(p, "g")); need.Days != 30 {
 		t.Fatalf("back days: %+v", need)
 	}
 }
@@ -585,6 +584,7 @@ func positionalSource(chat string, msgs []history.SourceMessage, anchors ...int)
 // before or after until covered, merged where they overlap, nothing read twice; the gaps get omission lines counted
 // from positions (between windows and below the oldest, none above the newest).
 func TestHistoryPositionalWindows(t *testing.T) {
+	t.Parallel()
 	const n = 1000
 	start := recentStart(n, 10*time.Minute)
 	msgs := historyConv("g", n, start, 10*time.Minute, 100, 160, 600)
@@ -638,6 +638,7 @@ func TestHistoryPositionalWindows(t *testing.T) {
 // A year the search found nothing in is not covered: its part of each anchor chat is read backwards through the
 // filter, that year only.
 func TestHistoryUncoveredYearFallsBack(t *testing.T) {
+	t.Parallel()
 	// A fixed day late in the year, so this year has months of messages whenever the test runs.
 	now := time.Date(2026, 11, 7, 12, 0, 0, 0, time.UTC)
 	y := now.Year()
@@ -674,6 +675,7 @@ func TestHistoryUncoveredYearFallsBack(t *testing.T) {
 
 // An unreadable chat keeps only the anchors' own messages the search returned, and is not a failure.
 func TestHistoryUnreadableChatKeepsTheHits(t *testing.T) {
+	t.Parallel()
 	msgs := historyConv("gone", 300, recentStart(300, time.Hour), time.Hour, 120)
 	src := positionalSource("gone", msgs, 120)
 	delete(src.convs, "gone") // every read answers unreadable
@@ -691,7 +693,7 @@ func TestHistoryUnreadableChatKeepsTheHits(t *testing.T) {
 	if st := ht.state("gone"); st.State != history.HistoryUnreadable {
 		t.Fatalf("state %+v", st)
 	}
-	if _, stopped := readStop(ht.e); stopped || len(ht.notices) > 0 {
+	if _, stopped := ht.e.ReadStop(); stopped || len(ht.notices) > 0 {
 		t.Fatal("an unreadable chat stopped the import")
 	}
 }
@@ -730,7 +732,7 @@ func TestHistoryRetryAfterPauses(t *testing.T) {
 	if st.LastPause == nil || st.LastPause.Code != "transient" || st.LastPause.Args["code"] != "rate_limited" {
 		t.Fatalf("status %+v", st)
 	}
-	if _, stopped := readStop(ht.e); stopped {
+	if _, stopped := ht.e.ReadStop(); stopped {
 		t.Fatal("a pause stopped the import")
 	}
 }
@@ -778,7 +780,7 @@ func TestHistoryStopsWithoutRetrying(t *testing.T) {
 			if got := src.count("page"); got != 2 {
 				t.Fatalf("%d pages: %v", got, src.calls)
 			}
-			stop, stopped := readStop(ht.e)
+			stop, stopped := ht.e.ReadStop()
 			if !stopped || stop.By != "driver" || stop.Code == "" || len(ht.notices) != 1 {
 				t.Fatalf("STOP %+v %v, notices %v", stop, stopped, ht.notices)
 			}
@@ -796,7 +798,7 @@ func TestHistoryStopsWithoutRetrying(t *testing.T) {
 	}
 }
 
-// A STOP that appears while a call is in flight lets that call finish and be written, and no further call goes out.
+// A STOP that appears while a call is in flight prevents its publication and any further calls.
 func TestHistoryStopFileHonouredBeforeTheNextCall(t *testing.T) {
 	src := &fakeHistory{chats: []history.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]history.SourceMessage{"a": historyConv("a", 100, recentStart(100, time.Hour), time.Hour)}}
 	ht := newHistoryTest(t, src)
@@ -813,8 +815,8 @@ func TestHistoryStopFileHonouredBeforeTheNextCall(t *testing.T) {
 	if got := src.count("page"); got != 3 {
 		t.Fatalf("%d pages", got)
 	}
-	if got := ht.kept("a"); len(got) != 45 {
-		t.Fatalf("the page in flight was not written: %d kept", len(got))
+	if got := ht.kept("a"); len(got) != 30 {
+		t.Fatalf("expected only the two published pages: %d kept", len(got))
 	}
 	if len(ht.notices) != 0 {
 		t.Fatal("a STOP made by hand was pushed about")
@@ -960,7 +962,7 @@ func TestHistoryRestartResumes(t *testing.T) {
 	if err := ht.e.RemoveStop(); err != nil {
 		t.Fatal(err)
 	}
-	ht.d.instance = "test-2"
+	ht.d.io.(*testIO).instance = "test-2"
 	before := src.count("page")
 	ht.run()
 	if q := src.queries[before]; q.Before != strconv.Itoa(n-30) {
@@ -978,75 +980,6 @@ func TestHistoryRestartResumes(t *testing.T) {
 
 // One import at a time: a lock held is not taken, a fresh lease of another process is respected (a file system
 // without working locks), a stale one is taken over and logged.
-func TestHistoryLock(t *testing.T) {
-	data := t.TempDir()
-	now := time.Now()
-	l1, took, err := lockHistory(data, "one", now)
-	if err != nil || took != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := lockHistory(data, "two", now); !errors.Is(err, errHistoryLocked) {
-		t.Fatalf("second lock: %v", err)
-	}
-	if lease, ok := readLease(data); !ok || lease.Instance != "one" || lease.PID != os.Getpid() {
-		t.Fatalf("lease %+v", lease)
-	}
-	l1.release()
-	if _, ok := readLease(data); ok {
-		t.Fatal("the lease outlived the lock")
-	}
-	path := filepath.Join(Dir(data), HistoryLockName)
-	write := func(beat time.Time) {
-		raw := fmt.Sprintf(`{"pid":1,"instance":"gone","started_at":%q,"heartbeat":%q}`, beat.Format(time.RFC3339), beat.Format(time.RFC3339))
-		if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(now.Add(-time.Minute))
-	if _, _, err := lockHistory(data, "two", now); !errors.Is(err, errHistoryLeased) {
-		t.Fatalf("over a fresh lease: %v", err)
-	}
-	write(now.Add(-11 * time.Minute))
-	l2, took, err := lockHistory(data, "two", now)
-	if err != nil || took == nil || took.Instance != "gone" {
-		t.Fatalf("takeover: %v %+v", err, took)
-	}
-	l2.release()
-
-	// The driver logs a takeover.
-	src := &fakeHistory{chats: []history.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]history.SourceMessage{"a": historyConv("a", 10, recentStart(10, time.Hour), time.Hour)}}
-	ht := newHistoryTest(t, src)
-	ht.plan(true, nil)
-	path = filepath.Join(Dir(ht.data), HistoryLockName)
-	write(ht.clock.Now().Add(-20 * time.Minute))
-	ht.run()
-	if !strings.Contains(readAllLogs(t, ht.data), `"event":"takeover"`) || len(ht.kept("a")) != 10 {
-		t.Fatal("no takeover")
-	}
-	// While another process holds the lock, the driver does nothing.
-	other, _, err := lockHistory(ht.data, "other", time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.release()
-	ht.plan(true, map[string]string{"a": "anchor"})
-	before := len(src.calls)
-	ht.run()
-	if src.count("page") != countPrefix(src.calls[:before], "page") {
-		t.Fatal("read while another process holds the lock")
-	}
-}
-
-func countPrefix(list []string, prefix string) int {
-	n := 0
-	for _, c := range list {
-		if strings.HasPrefix(c, prefix) {
-			n++
-		}
-	}
-	return n
-}
-
 func TestHistoryRequiresBackup(t *testing.T) {
 	// A backup that fails: nothing runs.
 	src := &fakeHistory{chats: []history.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]history.SourceMessage{"a": historyConv("a", 10, recentStart(10, time.Hour), time.Hour)}}
@@ -1073,50 +1006,6 @@ func TestHistoryRequiresBackup(t *testing.T) {
 // ---- one in flight, and the log ----
 
 // Only one request is ever in flight: the driver's pages and images, and a tool's call at the same time.
-func TestHistoryOneRequestInFlight(t *testing.T) {
-	msgs := historyConv("a", 120, recentStart(120, time.Hour), time.Hour)
-	for i := 0; i < len(msgs); i += 7 {
-		msgs[i].Type, msgs[i].Media = "IMAGE", []string{fmt.Sprintf("img-%d", i)}
-	}
-	src := &fakeHistory{info: history.ArchiveSource{ID: testSource, History: true, Media: true},
-		chats: []history.HistoryChat{{ID: "a", Kind: "dm"}}, convs: map[string][]history.SourceMessage{"a": msgs}}
-	ht := newHistoryTest(t, src)
-	ht.e.AttachmentDaysBySource = map[string]int{testSource: 3650}
-	ht.plan(true, nil)
-	// Check the shared exclusion at every connector entry, including downloads.
-	src.onEnter = func() {
-		if ht.d.calls.TryLock() {
-			ht.d.calls.Unlock()
-			t.Error("connector entered outside the shared call lock")
-		}
-	}
-	tool := make(chan struct{})
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		<-tool
-		if _, err := ht.driver.ListChats(t.Context(), ht.data, testSource); err != nil {
-			t.Error(err)
-		}
-	}()
-	src.hook = func(n int, _ history.HistoryQuery) (history.HistoryPage, error, bool) {
-		if n == 1 {
-			close(tool)
-		}
-		return history.HistoryPage{}, nil, false
-	}
-	ht.run()
-	<-done
-	if src.most.Load() != 1 {
-		t.Fatalf("%d requests in flight at once", src.most.Load())
-	}
-	if tools := src.count("chats"); tools == 0 || src.count("media") == 0 || len(ht.kept("a")) != 120 {
-		t.Fatalf("tools %d, calls %d", tools, len(src.calls))
-	}
-}
-
-// The log has a line per call (time, method, a keyed hash of the chat, duration, result) and never a message's text,
-// a sender's or chat's name or a chat's id.
 func TestHistoryLogHasNoContent(t *testing.T) {
 	src := &fakeHistory{chats: []history.HistoryChat{{ID: "secret-chat-id", Name: "Secret Group Name", Kind: "dm"}},
 		convs: map[string][]history.SourceMessage{"secret-chat-id": historyConv("secret-chat-id", 40, recentStart(40, time.Hour), time.Hour)}}
@@ -1200,95 +1089,12 @@ func TestHistoryVerySlowCallsStop(t *testing.T) {
 	if ht.clock.Now().Sub(start) < 30*time.Minute {
 		t.Fatalf("no rest after the first very slow call: %v", ht.clock.Now().Sub(start))
 	}
-	stop, stopped := readStop(ht.e)
+	stop, stopped := ht.e.ReadStop()
 	if !stopped || stop.Code != "very_slow_twice" || len(ht.notices) != 1 {
 		t.Fatalf("STOP %+v", stop)
 	}
 	st := ht.d.status(testSource)
 	if st.State != "stopped" || st.LastSlow == nil || st.LastStop == nil || st.RemoteLastSlow == nil || st.RemoteLastSlow.Code != "very_slow_twice" {
 		t.Fatalf("status %+v", st)
-	}
-}
-
-func TestLogKeyConcurrentCreationIsAtomicAndRecoversShortKey(t *testing.T) {
-	data := t.TempDir()
-	const workers = 16
-	start := make(chan struct{})
-	keys := make([][]byte, workers)
-	errs := make([]error, workers)
-	var wg sync.WaitGroup
-	for i := range workers {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			<-start
-			keys[idx], errs[idx] = logKey(data)
-		}(i)
-	}
-	close(start)
-	wg.Wait()
-
-	disk, err := os.ReadFile(filepath.Join(Dir(data), "log.key"))
-	if err != nil || len(disk) != 32 {
-		t.Fatalf("log.key on disk: len=%d err=%v", len(disk), err)
-	}
-	for i := range workers {
-		if errs[i] != nil {
-			t.Fatalf("worker %d error: %v", i, errs[i])
-		}
-		if !slices.Equal(keys[i], disk) {
-			t.Fatalf("worker %d key diverged from disk", i)
-		}
-	}
-	entries, err := os.ReadDir(Dir(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), ".log.key.") {
-			t.Fatalf("leftover temp key file %q", e.Name())
-		}
-	}
-
-	// A corrupted short log.key is atomically replaced with a fresh 32-byte key.
-	if err := os.WriteFile(filepath.Join(Dir(data), "log.key"), []byte("short"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	recovered, err := logKey(data)
-	if err != nil || len(recovered) != 32 {
-		t.Fatalf("recovered key len=%d err=%v", len(recovered), err)
-	}
-	disk2, err := os.ReadFile(filepath.Join(Dir(data), "log.key"))
-	if err != nil || !slices.Equal(recovered, disk2) {
-		t.Fatalf("recovered key does not match disk: err=%v", err)
-	}
-}
-
-func TestHistoryToolCallRejectsMalformedOrWrongTypedArgs(t *testing.T) {
-	ht := newHistoryTest(t, directChat(2))
-	ht.plan(false, nil) // unapproved plan
-	if err := writeStop(ht.e, stopRecord{At: ht.clock.Now(), historyReason: NewReason("asked"), By: "tool"}); err != nil {
-		t.Fatal(err)
-	}
-
-	// Wrong type for slow ("true" instead of true) must return an error without removing STOP or approving.
-	if _, err := ht.driver.Call(context.Background(), "kb_history_resume", []byte(`{"source":"chat","slow":"true"}`)); err == nil {
-		t.Fatal("kb_history_resume accepted string slow without error")
-	}
-	if _, stopped := readStop(ht.e); !stopped {
-		t.Fatal("invalid kb_history_resume removed STOP")
-	}
-	if p, _, _ := ht.e.LoadPlan(testSource); p == nil || p.ApprovedAt() != nil {
-		t.Fatal("invalid kb_history_resume approved plan")
-	}
-	if _, err := ht.driver.Call(context.Background(), "kb_history_status", []byte(`{bad json`)); err == nil {
-		t.Fatal("kb_history_status accepted malformed JSON")
-	}
-	if _, err := ht.driver.Call(context.Background(), "kb_history_stop", []byte(`{"reason":123}`)); err == nil {
-		t.Fatal("kb_history_stop accepted non-string reason")
-	}
-	// Empty / nil args remain valid for parameterless tool calls.
-	if out, err := ht.driver.Call(context.Background(), "kb_history_status", nil); err != nil || out == "" {
-		t.Fatalf("kb_history_status(nil) = %q, %v", out, err)
 	}
 }

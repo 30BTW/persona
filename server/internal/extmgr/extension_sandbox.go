@@ -82,6 +82,7 @@ type sandboxState struct {
 	SandboxView
 	applies bool
 	support sandbox.Support
+	blocked error
 	// retry is set while the sandbox is not Active only because its probe was cut short or is still running: it probes
 	// again and says whether that is still so (retrySandboxed).
 	retry func() bool
@@ -112,7 +113,7 @@ func (ps *extensions) loadSandboxes(ctx context.Context) {
 		return
 	}
 	for _, p := range ps.reg.List() {
-		if p.Record.Source == extension.SourceInstalled && sandboxApplies(p) && sb.settings.On.Seed(p.Record.StorageKey()) {
+		if p.Record.Source == extension.SourceInstalled && sandboxApplies(p) && sb.settings.On.Seed(p.Record.StorageKey(), sandbox.Required(p.Record.ID)) {
 			ps.logf("extension %s: installed before sandboxes, keeps running without one (personad extension sandbox %s on)", p.Record.ID, p.Record.ID)
 		}
 	}
@@ -126,12 +127,11 @@ func sandboxApplies(p *extension.Extension) bool {
 	return p != nil && p.Record.UsesPublicRuntime() && p.Record.Remote == nil && p.Manifest.Runtime != nil
 }
 
-// sandboxOf is whether p runs in a sandbox, and why.
 func (ps *extensions) sandboxActive(ctx context.Context, p *extension.Extension) bool {
-	st := ps.sandboxOf(ctx, p)
-	return st.applies && st.Enabled && st.Active
+	return ps.sandboxOf(ctx, p).Active
 }
 
+// sandboxOf is whether p runs in a sandbox, and why.
 func (ps *extensions) sandboxOf(ctx context.Context, p *extension.Extension) sandboxState {
 	if p == nil || !p.Manifest.Runtime.IsDeno() && !sandboxApplies(p) {
 		return sandboxState{}
@@ -159,7 +159,7 @@ func (ps *extensions) sandboxOf(ctx context.Context, p *extension.Extension) san
 
 	st.Trusted = p.Record.Source == extension.SourceBuiltin || ps.fromTrustedMarket(ctx, p)
 	ps.sandboxes.mu.Lock()
-	st.Default, st.Chosen, st.Enabled = ps.sandboxes.settings.On.Resolve(p.Record.StorageKey(), !st.Trusted && !ps.sandboxes.noDefault)
+	st.Default, st.Chosen, st.Enabled = ps.sandboxes.settings.On.Resolve(p.Record.StorageKey(), !st.Trusted && !ps.sandboxes.noDefault, p.Record.Source == extension.SourceInstalled && sandbox.Required(p.Record.ID))
 	ps.sandboxes.mu.Unlock()
 	if st.Enabled {
 		sup, retry := ps.sandboxSupportSoon()
@@ -171,7 +171,12 @@ func (ps *extensions) sandboxOf(ctx context.Context, p *extension.Extension) san
 			if retry != nil {
 				key = "hub-extension_sandbox.start_retrying"
 			}
-			st.Why = i18n.T(l, key, i18n.Args{"why": i18n.ExtensionStatusText(l, sup.Why)})
+			args := i18n.Args{"why": i18n.ExtensionStatusText(l, sup.Why)}
+			if sup.Reason != nil {
+				args["why"] = sup.Reason
+			}
+			st.blocked = i18n.Err(key, args)
+			st.Why = i18n.Localize(st.blocked, l)
 		}
 	}
 	return st
@@ -338,11 +343,11 @@ func (ps *extensions) confine(ctx context.Context, p *extension.Extension, hp *h
 	}
 	st := ps.sandboxOf(ctx, p)
 	if !st.applies || !st.Enabled {
-		return nil
+		return sandbox.CheckUnwrapped(p.Record.ID, p.Record.Source == extension.SourceInstalled)
 	}
 	if !st.Active {
 		hp.sandboxRetry = st.retry
-		return errors.New(st.Why)
+		return st.blocked
 	}
 	px, err := ps.egress()
 	if err != nil {

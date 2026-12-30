@@ -189,11 +189,11 @@ func (ps *extensions) describeOneModelChannel(
 		case extensionDisabled:
 			return buildModelChannelDescriptor(p, it, assistantwire.ExtensionChannelDisabled, "extension disabled", nil)
 		case extensionNeedsSetup:
-			return buildModelChannelDescriptor(p, it, assistantwire.ExtensionChannelUnconfigured, hp.err, nil)
+			return buildModelChannelDescriptor(p, it, assistantwire.ExtensionChannelUnconfigured, errText(hp.err, ps.h.contextLang(ctx)), nil)
 		case host.StateError:
-			return buildModelChannelDescriptor(p, it, assistantwire.ExtensionChannelCrashed, hp.err, nil)
+			return buildModelChannelDescriptor(p, it, assistantwire.ExtensionChannelCrashed, errText(hp.err, ps.h.contextLang(ctx)), nil)
 		default:
-			return buildModelChannelDescriptor(p, it, assistantwire.ExtensionChannelStopped, hp.err, nil)
+			return buildModelChannelDescriptor(p, it, assistantwire.ExtensionChannelStopped, errText(hp.err, ps.h.contextLang(ctx)), nil)
 		}
 	}
 	state, why := hp.proc.Status()

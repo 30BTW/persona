@@ -561,17 +561,14 @@ func (u *extensionUpgrades) failureNoteFacts(p *extension.Extension) autohandoff
 		return f
 	}
 	if hp.proc != nil {
-		f.HasProgram = true
 		state, err := hp.proc.Status()
-		f.Running = state == host.StateRunning
-		f.StartError = err
-		return f
+		return autohandoff.FailureNoteFacts{InstalledVersion: p.Record.Version, HasProgram: true, Running: state == host.StateRunning, StartError: err}
 	}
 	// No process: a declarations-only extension is live, and a call-started one waits for its first call. Mirror
 	// watchUpgrade: a failed creation is hp.status error/incompatible, with hp.err when it explains why.
 	f.ProgramOnDemand = p.Manifest != nil && (p.Manifest.Runtime == nil ||
 		slices.Contains(p.Manifest.Activation(), extension.OnCall))
-	f.StartError = hp.err
+	f.StartError = errText(hp.err, "")
 	if f.StartError == "" && (hp.status == host.StateError || hp.status == extensionIncompatible) {
 		f.StartError = hp.status
 	}

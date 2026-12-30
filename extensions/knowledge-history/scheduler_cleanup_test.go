@@ -25,7 +25,7 @@ func wholeStepFixture(t *testing.T, messages, estimate int) (*historyTest, histo
 	if chat == nil {
 		t.Fatal("plan has no chat a")
 	}
-	w := historyWork{chat: *chat, id: archiveID(testSource, "a"), need: Need(ht.e.Selection(), testSource, *chat)}
+	w := historyWork{chat: *chat, id: archiveID(testSource, "a"), need: ht.e.Selection().Need(testSource, *chat)}
 	ht.d.source, ht.d.info, ht.d.zone = testSource, src.info, time.UTC
 	ht.d.remotePacer = newHistoryPacer(PaceFor(ht.cfg.Sources[0]), ht.d.rng, time.UTC, ht.clock.Now(), time.Time{})
 	ht.d.yields = map[string]float64{w.id: 10}
@@ -136,7 +136,7 @@ func TestHistoryNonInterruptHaltClearsTurnBeforeRestart(t *testing.T) {
 	if turn := readStatus(ht.data)[testSource].Turn; turn != "" {
 		t.Fatalf("non-interrupt halt left turn note %q", turn)
 	}
-	if stop, stopped := readStop(ht.e); !stopped || stop.Code != "write_failed" {
+	if stop, stopped := ht.e.ReadStop(); !stopped || stop.Code != "write_failed" {
 		t.Fatalf("STOP %+v %v", stop, stopped)
 	}
 
@@ -146,7 +146,7 @@ func TestHistoryNonInterruptHaltClearsTurnBeforeRestart(t *testing.T) {
 	changeStatus(ht.data, testSource, func(st *sourceStatus) { st.State = "" })
 	ht.e.writeError = nil
 	ht.plan(true, map[string]string{"a": "full", "b": "full"})
-	ht.d.instance = "test-2"
+	ht.d.io.(*testIO).instance = "test-2"
 	skip := len(src.queries)
 	ht.run()
 	if len(src.queries) <= skip {
@@ -172,7 +172,7 @@ func TestHistorySourceStopKeepsTurnForRestart(t *testing.T) {
 		return history.HistoryPage{Pace: &history.Pace{Stop: true, Reason: "unit"}}, nil, true
 	}
 	ht.run()
-	ref := historyHash(ht.d.key, testSource, "a")
+	ref := historyHash(ht.d.io.(*testIO).key, testSource, "a")
 	if turn := readStatus(ht.data)[testSource].Turn; turn != ref {
 		t.Fatalf("source stop cleared turn note %q, want %q", turn, ref)
 	}
@@ -186,7 +186,7 @@ func TestHistorySourceStopKeepsTurnForRestart(t *testing.T) {
 	changeStatus(ht.data, testSource, func(st *sourceStatus) { st.State = "" })
 	src.hook = nil
 	ht.plan(true, map[string]string{"a": "full", "b": "full"})
-	ht.d.instance = "test-2"
+	ht.d.io.(*testIO).instance = "test-2"
 	skip := len(src.queries)
 	ht.run()
 	if len(src.queries) <= skip || src.queries[skip].Chat != "a" {
@@ -224,11 +224,11 @@ func TestHistoryDualTrackRanksLocalWork(t *testing.T) {
 			})
 			ht.plan(true, map[string]string{"a": "full", "b": "full", "g": "anchor"})
 			cut, end := ht.e.CutoffFor(days), ht.clock.Now()
-			writeLegacyAnchorCache(t, ht.data, &historyAnchorsCache{
+			writeLegacyAnchorCache(t, ht.data, seedIndex(&historyAnchorsCache{
 				Source: testSource, Since: cut,
 				Years: []historyAnchorYear{{Year: end.Year(), Since: cut, Until: end,
 					Periods: []historyAnchorPeriod{{Since: cut, Until: end}}}},
-			})
+			}, nil))
 			anchorCalls := 0
 			src.anchorHook = func(history.HistoryAnchorsQuery) (history.HistoryAnchors, error, bool) {
 				anchorCalls++

@@ -14,7 +14,7 @@ type HistoryProvider interface {
 
 // BindHistory supplies one process-bound lease per user request or import.
 // The archive and checkpoint readers do not need an installation.
-func (c *Component) BindHistory(bind func(context.Context) (context.Context, context.CancelFunc, extmgr.Installation, bool)) {
+func (c *Component) BindHistory(bind func(context.Context) (context.Context, context.CancelFunc, knowledgeuihost.Installation, error)) {
 	c.historyHost = bind
 }
 
@@ -23,14 +23,14 @@ func (c *Component) bindImporter(h HistoryProvider) {
 		c.historyHost = nil
 		return
 	}
-	c.BindHistory(func(ctx context.Context) (context.Context, context.CancelFunc, extmgr.Installation, bool) {
+	c.BindHistory(func(ctx context.Context) (context.Context, context.CancelFunc, knowledgeuihost.Installation, error) {
 		const id = knowledgeuihost.ModuleID
-		slot, ok := extmgr.BindInstallation(ctx, h, id)
-		if !ok {
-			return nil, nil, extmgr.Installation{}, false
+		slot, err := h.BuiltinInstallation(ctx, id)
+		if err != nil {
+			return nil, nil, nil, err
 		}
-		work, done, ok := slot.BindAPI(ctx, id)
-		return work, done, slot, ok
+		work, done, err := slot.BindAPI(ctx, id)
+		return work, done, slot, err
 	})
 }
 
@@ -42,9 +42,10 @@ func (c *Component) HistoryAvailable(ctx context.Context) bool {
 	return ok
 }
 
-func (c *Component) historyRun(ctx context.Context) (context.Context, context.CancelFunc, extmgr.Installation, bool) {
+func (c *Component) historyRun(ctx context.Context) (context.Context, context.CancelFunc, knowledgeuihost.Installation, bool) {
 	if c.historyHost == nil || ctx.Err() != nil {
-		return nil, nil, extmgr.Installation{}, false
+		return nil, nil, nil, false
 	}
-	return c.historyHost(ctx)
+	work, done, slot, err := c.historyHost(ctx)
+	return work, done, slot, err == nil
 }

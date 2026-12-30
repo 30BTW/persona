@@ -67,6 +67,7 @@ func TestHistoryWindowsMergesMentionsBeforeOwnerAnchor(t *testing.T) {
 }
 
 func TestHistoryPositionalKeepsPreMentionContextBeforeOwnerReply(t *testing.T) {
+	t.Parallel()
 	const n = 700
 	start := recentStart(n, 10*time.Minute)
 	msgs := historyConv("g", n, start, 10*time.Minute, 600)

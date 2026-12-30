@@ -129,7 +129,7 @@ func TestWaitStartedDoesNotMissStateTransition(t *testing.T) {
 func TestWaitStartedWithoutProgram(t *testing.T) {
 	for status, failed := range map[string]bool{host.StateRunning: false, extensionDisabled: false, extensionNeedsSetup: false,
 		host.StateError: true, extensionIncompatible: true} {
-		h := &Manager{extensions: &extensions{byID: map[string]*hubExtension{"demo": {status: status, err: "the reason"}}}}
+		h := &Manager{extensions: &extensions{byID: map[string]*hubExtension{"demo": {status: status, err: errors.New("the reason")}}}}
 		err := h.waitStarted(t.Context(), "demo", true, &extOp{v: ExtensionOperation{Name: "Demo"}})
 		if (err != nil) != failed || failed && (errors.Is(err, errRolledBack) || !strings.Contains(err.Error(), "the reason")) {
 			t.Errorf("%s: %v, want failed %v", status, err, failed)

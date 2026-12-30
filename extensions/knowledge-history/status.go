@@ -1,9 +1,6 @@
 package main
 
 import (
-	"crypto/rand"
-	"path/filepath"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/history"
@@ -19,71 +16,9 @@ func (d *historyDriver) log(l logLine) {
 		l.Source = d.source
 	}
 	l.historyReason = l.historyReason.logged()
-	if err := appendLog(d.data, d.zone, l); err != nil {
+	if err := d.io.log(l); err != nil {
 		d.logf("kb history: log: %v", err)
 	}
-}
-
-// historyAlerts spans scheduler rounds and tool calls, including when the
-// archive cannot persist status. A connector outage does not start a new run.
-type historyAlerts struct {
-	mu   sync.Mutex
-	seen map[alertKey]bool
-}
-
-type alertKey struct{ data, source, state, code string }
-
-func (a *historyAlerts) clear(data, source string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for key := range a.seen {
-		if key.data == data && key.source == source {
-			delete(a.seen, key)
-		}
-	}
-}
-
-// A withdrawn plan becomes not_approved on the next poll. A missing plan
-// likewise becomes no_plan. Keep the more specific cause in LastStop.
-func blockState(code string) string {
-	switch code {
-	case "plan_changed":
-		return "not_approved"
-	case "plan_gone":
-		return "no_plan"
-	case "plan_save_failed":
-		return "stopped"
-	}
-	return code
-}
-
-func (d *historyDriver) recordBlock(source string, why historyReason) bool {
-	a := d.alerts
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	state := blockState(why.Code)
-	key := alertKey{d.data, source, state, why.Code}
-	if a.seen == nil {
-		a.seen = make(map[alertKey]bool)
-	}
-	repeated := a.seen[key]
-	a.seen[key] = true
-	// Suppress the less specific follow-up even when status cannot be saved.
-	if state == "not_approved" || state == "no_plan" {
-		a.seen[alertKey{d.data, source, state, state}] = true
-	}
-	st := d.status(source)
-	if st.State == state && st.LastStop != nil && (st.LastStop.Code == why.Code || why.Code == state && blockState(st.LastStop.Code) == state) {
-		return false
-	}
-	err := updateStatus(d.data, source, func(st *sourceStatus) {
-		st.State, st.Until = state, time.Time{}
-		st.LastStop = &statusEvent{At: d.now().UTC(), historyReason: why}
-	})
-	if err != nil && !repeated {
-		d.logf("kb history: save blocked status: %v", err)
-	}
-	return !repeated
 }
 
 // sourceStatus is a source's line of history/status.json.
@@ -138,7 +73,9 @@ type sourceStatus struct {
 	ErrorChats    int `json:"error_chats,omitempty"`
 	// Chats is each conversation's progress, keyed by the same 12-hex HMAC reference the call log uses (never the
 	// source chat id). It is the reconciliation view; the authoritative resume state remains history/state/<chat>.json.
-	Chats map[string]historyChatStatus `json:"chats,omitempty"`
+	Chats   map[string]historyChatStatus `json:"chats,omitempty"`
+	delta   string
+	replace bool
 	// Turn is the reference (as in Chats) of the chat whose turn is in progress, empty between turns. A run that ends
 	// in the middle of a turn leaves it set, and the next run reads that chat first (historyDriver.resumeTurn).
 	Turn string `json:"turn,omitempty"`
@@ -196,43 +133,6 @@ type statusEvent struct {
 	historyReason
 }
 
-// resetAdaptiveBackoff restores the base interval on one track and clears a local resting deadline. An empty
-// waiting value is how older status documents record a carried-over rest. Source pauses ("paused", including
-// 429 / Retry-After) and scheduled "quiet" periods are deliberately left untouched, as are unknown future values.
-func (ps *historyPaceState) resetAdaptiveBackoff(clearResting bool) {
-	if ps == nil {
-		return
-	}
-	ps.Mult = 1
-	if !clearResting {
-		return
-	}
-	switch ps.Waiting {
-	case "", "resting":
-		ps.NotBefore = time.Time{}
-		ps.Waiting = ""
-	}
-}
-
-// resetAdaptiveBackoff applies an explicit normal resume to both tracks and records the request for a writer that
-// is already running. The version is additive and optional in status.json; the reset fields themselves are what
-// older versions read. When a paused top-level state has no paused track (an older document), keep its resting
-// deadlines; when any track carries the pause, other tracks may clear their ordinary local rests.
-func (st *sourceStatus) resetAdaptiveBackoff() {
-	clearResting := st.State != "paused" || st.hasPausedPace()
-	st.Pace.resetAdaptiveBackoff(clearResting)
-	st.LocalPace.resetAdaptiveBackoff(clearResting)
-	if st.State == "resting" {
-		if wait, until := st.remainingPacedWait(); wait != "" {
-			st.State, st.Until = wait, until
-		} else {
-			st.State, st.Until = "idle", time.Time{}
-		}
-	}
-	st.BackoffResetVersion++
-	st.BackoffResetID = rand.Text()
-}
-
 func (st *sourceStatus) hasPausedPace() bool {
 	for _, ps := range []*historyPaceState{st.Pace, st.LocalPace} {
 		if ps != nil && ps.Waiting == "paused" {
@@ -240,31 +140,6 @@ func (st *sourceStatus) hasPausedPace() bool {
 		}
 	}
 	return false
-}
-
-// remainingPacedWait returns the surviving blocking wait after resting tracks are cleared: a source-wide pause
-// takes precedence (using the latest deadline, matching carriedPauseUntil), otherwise the earliest remaining wait.
-func (st *sourceStatus) remainingPacedWait() (string, time.Time) {
-	var bestState string
-	var bestUntil time.Time
-	for _, ps := range []*historyPaceState{st.Pace, st.LocalPace} {
-		if ps == nil || ps.Waiting == "" {
-			continue
-		}
-		if ps.Waiting == "paused" {
-			if bestState != "paused" || ps.NotBefore.After(bestUntil) {
-				bestState, bestUntil = "paused", ps.NotBefore.UTC()
-			}
-			continue
-		}
-		if bestState == "paused" {
-			continue
-		}
-		if bestState == "" || (!ps.NotBefore.IsZero() && (bestUntil.IsZero() || ps.NotBefore.Before(bestUntil))) {
-			bestState, bestUntil = ps.Waiting, ps.NotBefore.UTC()
-		}
-	}
-	return bestState, bestUntil
 }
 
 func (d *historyDriver) hasNewerBackoffReset(st sourceStatus) bool {
@@ -323,11 +198,11 @@ func (d *historyDriver) backoffResetPending() bool {
 	if d.source == "" {
 		return false
 	}
-	all, err := readStatusErr(d.data)
+	current, err := d.io.status(d.source)
 	if err != nil {
 		return false
 	}
-	return d.hasNewerBackoffReset(all[d.source])
+	return d.hasNewerBackoffReset(current)
 }
 
 // paceStateOf snapshots one pacer with the driver's source-wide pause counter, for status.json.
@@ -362,11 +237,11 @@ func (d *historyDriver) syncSlowPending() {
 	if d.source == "" {
 		return
 	}
-	all, err := readStatusErr(d.data)
+	all, err := d.io.status(d.source)
 	if err != nil {
 		return
 	}
-	d.applySlowPending(all[d.source])
+	d.applySlowPending(all)
 }
 
 // savePaceStates copies the active remote and local pacer snapshots onto st and reports whether a newer
@@ -387,81 +262,16 @@ func (d *historyDriver) persistPaceStates() {
 	d.setStatus(d.source, func(st *sourceStatus) { d.savePaceStates(st) })
 }
 
-func historyStatusPath(data string) string { return filepath.Join(Dir(data), "status.json") }
-
-var historyStatusMu sync.Mutex
-
-func readStatusErr(data string) (map[string]sourceStatus, error) {
-	out := map[string]sourceStatus{}
-	if _, err := readJSONFile(historyStatusPath(data), &out); err != nil {
-		return nil, err
-	}
-	if out == nil {
-		out = map[string]sourceStatus{}
-	}
-	return out, nil
-}
-
-func readStatus(data string) map[string]sourceStatus {
-	out, err := readStatusErr(data)
-	if err != nil {
-		return map[string]sourceStatus{}
-	}
-	return out
-}
-
-func changeStatus(data, source string, f func(*sourceStatus)) {
-	_ = updateStatus(data, source, f)
-}
-
-// Control requests need to know whether their marker reached disk.
-func updateStatus(data, source string, f func(*sourceStatus)) error {
-	if source == "" || f == nil {
-		return nil
-	}
-	historyStatusMu.Lock()
-	defer historyStatusMu.Unlock()
-	all := map[string]sourceStatus{}
-	raw, _, err := readJSONFileRaw(historyStatusPath(data), &all)
-	if err != nil {
-		return err
-	}
-	if all == nil {
-		all = map[string]sourceStatus{}
-	}
-	st := all[source]
-	f(&st)
-	all[source] = st
-	_, err = writeJSONFileIfChanged(historyStatusPath(data), raw, all)
-	return err
-}
-
 func (d *historyDriver) status(source string) sourceStatus {
-	return readStatus(d.data)[source]
+	st, _ := d.io.status(source)
+	return st
 }
 
 func (d *historyDriver) setStatus(source string, f func(*sourceStatus)) {
 	if source == "" {
 		return
 	}
-	changeStatus(d.data, source, f)
-}
-
-// recordChatProgress mirrors a saved chat state into status.json under the log's hashed chat reference, never the
-// raw source id. It is best effort, like every status update: the state file, not this mirror, decides where the
-// import resumes.
-func (d *historyDriver) recordChatProgress(filing, rawID string, st history.HistoryState) {
-	id := historyHash(d.key, filing, rawID)
-	if d.source == "" || id == "" {
-		return
-	}
-	d.setStatus(d.source, func(ss *sourceStatus) {
-		if ss.Chats == nil {
-			ss.Chats = map[string]historyChatStatus{}
-		}
-		ss.Chats[id] = chatProgress(st)
-		ss.recomputeTotals()
-	})
+	_ = d.io.updateStatus(source, f)
 }
 
 // replaceChatProgress rebuilds the per-chat mirror from the plan's state files and recomputes the totals.
@@ -471,6 +281,7 @@ func (d *historyDriver) replaceChatProgress(chats map[string]historyChatStatus) 
 	}
 	d.setStatus(d.source, func(ss *sourceStatus) {
 		ss.Chats = chats
+		ss.replace = true
 		ss.recomputeTotals()
 	})
 }
@@ -480,4 +291,24 @@ func orText(s, d string) string {
 		return d
 	}
 	return s
+}
+
+// logLine is one line of log-YYYY-MM-DD.jsonl: a call (Method) or an event (Event). Never a message's text,
+// a chat's name or its id: Chat is a keyed hash of the id.
+type logLine struct {
+	Track       string    `json:"track,omitempty"`
+	At          time.Time `json:"at"`
+	Source      string    `json:"source,omitempty"`
+	Method      string    `json:"method,omitempty"`
+	Chat        string    `json:"chat,omitempty"`
+	MS          int64     `json:"ms,omitempty"`
+	Result      string    `json:"result,omitempty"` // ok, paced, unreadable, or the error's code
+	N           int       `json:"n,omitempty"`      // messages (or anchors) it answered
+	New         int       `json:"new,omitempty"`
+	Upgraded    int       `json:"upgraded,omitempty"`
+	CursorBytes int       `json:"cursor_bytes,omitempty"`
+	Pace        string    `json:"pace,omitempty"`  // retry_after=<ms>, stop
+	Event       string    `json:"event,omitempty"` // start, backup, takeover, slow, rest, pause, stop, done, end, resume
+	// The event's reason: its code and arguments, never its text (historyReason.logged).
+	historyReason
 }

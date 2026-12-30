@@ -64,7 +64,7 @@ func TestPageFitMemoMatchesFitNative(t *testing.T) {
 	byKey := map[string]string{}
 	for i, in := range inputs {
 		fitted, err := extension.FitNative(in.raw, in.slot, in.version, in.lang)
-		want[i] = string(fitted) + "|" + errText(err)
+		want[i] = string(fitted) + "|" + errText(err, "")
 		// Record, per pair of inputs differing in one key only, whether the answer differs.
 		for key, other := range map[string]string{
 			"slot":    string(in.raw) + "|" + string(rune(in.version)) + "|" + string(in.lang),
@@ -110,12 +110,12 @@ func TestPageFitMemoMatchesFitNative(t *testing.T) {
 		for _, i := range order {
 			in := inputs[i]
 			fitted, err := memo.fitNative(in.raw, in.slot, in.version, in.lang)
-			if got := string(fitted) + "|" + errText(err); got != want[i] {
+			if got := string(fitted) + "|" + errText(err, ""); got != want[i] {
 				t.Fatalf("%s %s v%d %s: memo %q, FitNative %q", in.name, in.slot.Name, in.version, in.lang, got, want[i])
 			}
 			// The same input right after gives the same answer.
 			again, err := memo.fitNative(in.raw, in.slot, in.version, in.lang)
-			if got := string(again) + "|" + errText(err); got != want[i] {
+			if got := string(again) + "|" + errText(err, ""); got != want[i] {
 				t.Fatalf("%s repeated: %q, want %q", in.name, got, want[i])
 			}
 		}
@@ -176,13 +176,6 @@ func TestPageFitMemoMatchesFitNativeUnsupported(t *testing.T) {
 	if bytes.Equal(keep, downgraded) {
 		t.Fatal("unsupported [map] reused cached non-downgraded answer")
 	}
-}
-
-func errText(err error) string {
-	if err == nil {
-		return ""
-	}
-	return err.Error()
 }
 
 // BenchmarkPagePrepareRedraw redraws an unchanged page the way a source does,

@@ -15,7 +15,7 @@ var wantHistoryTools = []string{"kb_history_plan", "kb_history_status", "kb_hist
 func TestProvide(t *testing.T) {
 	savedPort := port
 	t.Cleanup(func() { port = savedPort })
-	port = moduleswitch.NewPort[func(Host) (Controls, Runner)]("knowledgeuihosttest")
+	port = moduleswitch.NewPort[func(Host) (Controls, Dispatch)]("knowledgeuihosttest")
 	var on moduleswitch.Set
 	if InBuild(on) {
 		t.Fatal("in the build without a module")
@@ -27,7 +27,7 @@ func TestProvide(t *testing.T) {
 		t.Fatal("a layer without a module")
 	}
 	made := 0
-	Provide(ModuleID, func(Host) (Controls, Runner) { made++; return nil, nil })
+	Provide(ModuleID, func(Host) (Controls, Dispatch) { made++; return nil, nil })
 	if got := Tools(on); !slices.Equal(got, wantHistoryTools) {
 		t.Fatalf("Tools with the module on: %v, want %v", got, wantHistoryTools)
 	}
@@ -53,5 +53,5 @@ func TestProvide(t *testing.T) {
 			t.Fatal("provided twice without a panic")
 		}
 	}()
-	Provide(ModuleID, func(Host) (Controls, Runner) { return nil, nil })
+	Provide(ModuleID, func(Host) (Controls, Dispatch) { return nil, nil })
 }

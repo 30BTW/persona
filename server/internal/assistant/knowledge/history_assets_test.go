@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/sdk/go/history"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -29,11 +30,44 @@ func historyImport(t *testing.T) (*kbCheckpointHarness, assistantwire.KBHistoryA
 	return h, a, r
 }
 
+func commitState(t *testing.T, a assistantwire.KBHistoryAssets, r assistantwire.KBHistoryRead, next kbwire.HistoryState, msgs []kbwire.SourceMessage, w assistantwire.KBHistoryWindow) error {
+	t.Helper()
+	prev, _, err := a.HistoryState("example-thread")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.CommitPage(t.Context(), assistantwire.KBHistoryCommit{Read: r, Messages: msgs, Window: w, Media: w.Download != nil, Owner: "owner", Fence: func(fn func() error) error {
+		if fn != nil {
+			return fn()
+		}
+		return nil
+	}, Revision: a.HistoryRevision(), Previous: prev, Next: next})
+}
+func commitFixture(t *testing.T, a assistantwire.KBHistoryAssets, r assistantwire.KBHistoryRead, msgs []kbwire.SourceMessage, w assistantwire.KBHistoryWindow) (int, error) {
+	t.Helper()
+	before, _, _ := a.HistoryState("example-thread")
+	next := kbwire.HistoryState{Source: "example", Connector: "example", SourceID: "thread", State: kbwire.HistoryRunning, Plan: &r.Need}
+	err := commitState(t, a, r, next, msgs, w)
+	after, _, _ := a.HistoryState("example-thread")
+	return after.Written - before.Written, err
+}
+func approveCommit(t *testing.T, a assistantwire.KBHistoryAssets, media bool) {
+	t.Helper()
+	p, _, err := a.LoadPlan("example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := a.Handoff(t.Context(), "example", "owner", media, p.ApprovedAt(), a.HistoryRevision()); !ok || err != nil {
+		t.Fatal("handoff", err)
+	}
+}
+
 func TestHistoryAssetCommitRechecksApproval(t *testing.T) {
 	for _, change := range []string{"chat", "filing", "days", "source", "disabled", "readonly", "replaced", "withdrawn", "during download"} {
 		t.Run(change, func(t *testing.T) {
 			h, a, r := historyImport(t)
 			ctx := t.Context()
+			approveCommit(t, a, change == "during download")
 			if _, err := a.Authorize(ctx, r); err != nil {
 				t.Fatal(err)
 			}
@@ -41,7 +75,10 @@ func TestHistoryAssetCommitRechecksApproval(t *testing.T) {
 			var window assistantwire.KBHistoryWindow
 			withdraw := func() {
 				p := kb.NewHistoryPlan("example")
-				if err := p.RecordChats(h.data, []connectorwire.HistoryChat{r.Chat}, time.Now()); err != nil {
+				if err := p.Regenerate([]connectorwire.HistoryChat{r.Chat}, time.Now()); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := p.Review(h.data, new(kb.Selection), kb.Retention{}, true); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -77,7 +114,7 @@ func TestHistoryAssetCommitRechecksApproval(t *testing.T) {
 					}
 				}()
 			}
-			n, err := a.WriteHistory(ctx, r, []kbwire.SourceMessage{msg}, window)
+			n, err := commitFixture(t, a, r, []kbwire.SourceMessage{msg}, window)
 			want := kbwire.ErrHistoryNotApproved
 			if change == "days" {
 				want = kbwire.ErrHistoryReadChanged
@@ -94,22 +131,23 @@ func TestHistoryAssetCommitRechecksApproval(t *testing.T) {
 
 func TestHistoryAssetsSurviveModuleOff(t *testing.T) {
 	h, a, r := historyImport(t)
-	ctx := t.Context()
+	approveCommit(t, a, false)
 	now := time.Now().In(a.Zone()).Add(-time.Hour)
 	id := "example-thread"
 	messages := []kbwire.SourceMessage{{At: now, ID: "1", Text: "kept", Mine: true}, {At: a.CutoffFor(r.Need.Days).Add(-time.Hour), ID: "2", Text: "expired"}}
 	for _, want := range []int{1, 0} {
-		if n, err := a.WriteHistory(ctx, r, messages, assistantwire.KBHistoryWindow{}); err != nil || n != want {
+		if n, err := commitFixture(t, a, r, messages, assistantwire.KBHistoryWindow{}); err != nil || n != want {
 			t.Fatalf("write %d, %v", n, err)
 		}
 	}
 	st := kbwire.HistoryState{Source: "example", Connector: "example", SourceID: "thread", State: kbwire.HistoryRunning, Cursor: "old/+==", Plan: &r.Need, Positions: &kbwire.PositionState{Anchors: []kbwire.PositionAnchor{{Pos: 42, Mine: true}}}}
-	if err := a.PutHistoryState(id, st); err != nil {
+	st.Written = 1
+	if err := commitState(t, a, r, st, nil, assistantwire.KBHistoryWindow{}); err != nil {
 		t.Fatal(err)
 	}
 	other := st
 	other.Connector = "other"
-	if err := a.PutHistoryState(id, other); !errors.Is(err, kb.ErrHistoryNotApproved) {
+	if err := commitState(t, a, r, other, nil, assistantwire.KBHistoryWindow{}); !errors.Is(err, kb.ErrHistoryNotApproved) {
 		t.Fatalf("checkpoint owner changed: %v", err)
 	}
 	h.s.BindHistory(nil)
@@ -166,12 +204,13 @@ func TestHistoryAssetsApplyBackDaysAndMediaPolicy(t *testing.T) {
 		}
 		return connectorwire.Media{Mime: mime, Data: []byte(ref)}, nil
 	}}
+	approveCommit(t, a, true)
 	h.f.hello.KB.History.Sources[0].Media = assistantwire.KBHistoryMediaOff
-	if _, err := a.WriteHistory(ctx, r, batch, window); !errors.Is(err, kb.ErrHistoryNotApproved) || calls != 0 {
+	if _, err := commitFixture(t, a, r, batch, window); !errors.Is(err, kb.ErrHistoryNotApproved) || calls != 0 {
 		t.Fatalf("media disabled: %d calls, %v", calls, err)
 	}
 	h.f.hello.KB.History.Sources[0].Media = assistantwire.KBHistoryMediaOn
-	if n, err := a.WriteHistory(ctx, r, batch, window); err != nil || n != 2 || calls != 2 {
+	if n, err := commitFixture(t, a, r, batch, window); err != nil || n != 2 || calls != 2 {
 		t.Fatalf("wrote %d, %d calls, %v", n, calls, err)
 	}
 	raw, err := os.ReadFile(filepath.Join(h.data, kb.KindChat, "example-thread", "messages", now.Format(time.DateOnly)+".md"))
@@ -181,5 +220,87 @@ func TestHistoryAssetsApplyBackDaysAndMediaPolicy(t *testing.T) {
 	h.s.BindHistory(nil)
 	if err := host.EditHistory(ctx, r.Source, edit); !errors.Is(err, kb.ErrHistoryNotApproved) {
 		t.Fatalf("disabled edit: %v", err)
+	}
+}
+
+func TestHistoryPlanBackDaysPreservesMessages(t *testing.T) {
+	ctx := t.Context()
+	h := newKBCheckpointHarness(t)
+	h.s.BindHistory(activeHistory)
+	h.writeApprovedPlan([]connectorwire.HistoryChat{{ID: "g", Kind: "group", Estimate: 40}}, time.Now().UTC())
+	host := knowledgeUIHost{h.s}
+	sel := kb.Defaults()
+	m := sel.Messages
+	mine, mentions := m.Rules[kb.RuleMine], m.Rules[kb.RuleMentions]
+	mine.Context, mentions.Context = intPtr(11), intPtr(7)
+	m.Rules[kb.RuleMine], m.Rules[kb.RuleMentions] = mine, mentions
+	sel.History["example"] = kb.HistorySelection{Messages: &m}
+	if _, err := h.s.PutKBSelection(ctx, sel); err != nil {
+		t.Fatal(err)
+	}
+	for _, days := range []*int{intPtr(7), nil} {
+		if err := host.EditHistory(ctx, "example", assistantwire.KBHistoryEdit{SetBackDays: true, BackDays: days}); err != nil {
+			t.Fatal(err)
+		}
+		after, err := h.s.Selection(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := after.History["example"]
+		if saved.Messages == nil || (days == nil) != (saved.BackDays == nil) || days != nil && *saved.BackDays != 7 {
+			t.Fatal("changed history rules", saved)
+		}
+		for name, want := range map[string]int{"mine": 11, "mentions": 7} {
+			if got := saved.Messages.Rules[name].Context; got == nil || *got != want {
+				t.Fatalf("%s context not preserved: %+v", name, got)
+			}
+		}
+	}
+}
+
+func TestStopDuringPublication(t *testing.T) {
+	h, a, r := historyImport(t)
+	approveCommit(t, a, false)
+	published := false
+	err := a.CommitPage(t.Context(), assistantwire.KBHistoryCommit{Read: r, Owner: "owner", Revision: a.HistoryRevision(),
+		SaveSource: func() error { published = true; return nil },
+		Fence: func(write func() error) error {
+			if write == nil {
+				return nil
+			}
+			if err := kb.WriteHistoryStop(h.data, history.KBHistoryStop{By: "tool", Code: "asked", At: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			return write()
+		}})
+	if !errors.Is(err, kbwire.ErrHistoryNotApproved) || published {
+		t.Fatal("published after stop", err)
+	}
+}
+
+func TestGapReceiptCount(t *testing.T) {
+	for _, year := range []bool{false, true} {
+		_, a, r := historyImport(t)
+		approveCommit(t, a, false)
+		st := kbwire.HistoryState{Source: "example", Connector: "example", SourceID: "thread", State: kbwire.HistoryRunning, Plan: &r.Need, Positions: &history.PositionState{WindowsDone: year}}
+		at := time.Now().UTC().Add(-time.Hour)
+		if year {
+			st.Positions.Year = at.Year()
+		}
+		if err := commitState(t, a, r, st, []kbwire.SourceMessage{{ID: "kept", Text: "row", Type: "TEXT", At: at}}, assistantwire.KBHistoryWindow{}); err != nil {
+			t.Fatal(err)
+		}
+		st.Positions.WindowsDone, st.Positions.Year = true, 0
+		if err := commitState(t, a, r, st, []kbwire.SourceMessage{history.OmissionLine(at.Add(-time.Minute), 9)}, assistantwire.KBHistoryWindow{}); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := a.HistoryState("example-thread")
+		want := 1
+		if year {
+			want++
+		}
+		if err != nil || got.Written != want {
+			t.Fatal(year, got.Written, want, err)
+		}
 	}
 }

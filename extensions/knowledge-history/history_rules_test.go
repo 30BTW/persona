@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -84,6 +83,7 @@ func TestHistoryIndependentRulesBackwardMentionWindows(t *testing.T) {
 // The positional (search-anchors) path applies the mentions rule's own context span to mention-only anchors: a
 // mention at 200 with ±8 keeps [192,208], alongside the owner window [550,650] around the owner at 600 (±50).
 func TestHistoryIndependentRulesPositionalMentionWindow(t *testing.T) {
+	t.Parallel()
 	const n = 700
 	step := 10 * time.Minute
 	start := recentStart(n, step)
@@ -155,48 +155,3 @@ func TestHistoryMentionContextWideningRevokesAndReapproves(t *testing.T) {
 
 // Changing back_days through kb_history_plan must preserve the source's independent Messages rules instead of
 // replacing the whole HistorySelection.
-func TestHistoryPlanBackDaysPreservesMessages(t *testing.T) {
-	src := &fakeHistory{
-		chats: groupChat("g"),
-		convs: map[string][]history.SourceMessage{"g": historyConv("g", 40, recentStart(40, time.Hour), time.Hour, 10)},
-	}
-	ht := newHistoryTest(t, src)
-	ht.selection(func(s *testSelection) {
-		s.History[testSource] = testHistorySelection{Messages: historyMessages(t, intPtr(11), intPtr(7), false)}
-	})
-	ht.plan(true, nil)
-
-	tools := ht.driver
-	out, err := tools.Call(context.Background(), "kb_history_plan", []byte(`{"source":"chat","back_days":7}`))
-	if err != nil {
-		t.Fatalf("kb_history_plan back_days call: %v", err)
-	}
-	if strings.TrimSpace(out) == "" {
-		t.Fatal("empty tool output")
-	}
-	h := ht.sel.Load().History[testSource]
-	if h.Messages == nil {
-		t.Fatal("the history Messages rules were wiped by the back_days update")
-	}
-	if got := h.Messages.Rules["mentions"].Context; got == nil || *got != 7 {
-		t.Fatalf("mention context not preserved: %+v", h.Messages.Rules["mentions"])
-	}
-	if got := h.Messages.Rules["mine"].Context; got == nil || *got != 11 {
-		t.Fatalf("mine context not preserved: %+v", h.Messages.Rules["mine"])
-	}
-	if h.BackDays == nil || *h.BackDays != 7 {
-		t.Fatalf("back_days = %+v, want 7", h.BackDays)
-	}
-
-	// A null back_days clears the horizon but still keeps the Messages.
-	if _, err := tools.Call(context.Background(), "kb_history_plan", []byte(`{"source":"chat","back_days":null}`)); err != nil {
-		t.Fatalf("kb_history_plan back_days null call: %v", err)
-	}
-	h = ht.sel.Load().History[testSource]
-	if h.Messages == nil || h.Messages.Rules["mentions"].Context == nil || *h.Messages.Rules["mentions"].Context != 7 {
-		t.Fatalf("Messages lost after clearing back_days: %+v", h.Messages)
-	}
-	if h.BackDays != nil {
-		t.Fatalf("back_days should be nil after null, got %d", *h.BackDays)
-	}
-}

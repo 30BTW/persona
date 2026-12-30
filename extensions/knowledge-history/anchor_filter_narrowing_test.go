@@ -19,7 +19,7 @@ type observeNearAssets struct {
 	nearMention map[int]bool
 }
 
-func (a *observeNearAssets) WriteHistory(ctx context.Context, r history.KBHistoryRead, msgs []history.SourceMessage, opt history.KBHistoryWindow) (int, error) {
+func (a *observeNearAssets) commit(ctx context.Context, r history.KBHistoryRead, st *history.HistoryState, msgs []history.SourceMessage, opt history.KBHistoryWindow) error {
 	a.mu.Lock()
 	if a.nearMine == nil {
 		a.nearMine = map[int]bool{}
@@ -40,7 +40,7 @@ func (a *observeNearAssets) WriteHistory(ctx context.Context, r history.KBHistor
 		}
 	}
 	a.mu.Unlock()
-	return a.Assets.WriteHistory(ctx, r, msgs, opt)
+	return a.Assets.commit(ctx, r, st, msgs, opt)
 }
 
 func (a *observeNearAssets) resetNear() {

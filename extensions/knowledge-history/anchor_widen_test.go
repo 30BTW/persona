@@ -9,6 +9,7 @@ import (
 )
 
 func TestHistoryWidenBackDaysSearchesOlderUnlistedAnchors(t *testing.T) {
+	t.Parallel()
 	setup := func(t *testing.T, dmItemDays *int) (*historyTest, *fakeHistory, history.SourceMessage) {
 		t.Helper()
 		dmMsgs := dailyConv("a", 120)
@@ -123,7 +124,7 @@ func TestHistoryAnchorsReachResetsExtendedYearStats(t *testing.T) {
 	cut30 := time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)
 	cut120 := time.Date(2026, 8, 4, 0, 0, 0, 0, time.UTC)
 
-	c := &historyAnchorsCache{Source: testSource}
+	c := seedIndex(&historyAnchorsCache{Source: testSource}, nil)
 	c.reach(now, cut30, time.UTC)
 	if len(c.Years) != 1 {
 		t.Fatalf("years = %+v, want 1", c.Years)

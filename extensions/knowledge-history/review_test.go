@@ -16,6 +16,7 @@ import (
 // Regressions: positions read outside every window are not counted as covered, so a window an anchor found later
 // widens over them reads them again, and nothing within 50 of an anchor goes missing.
 func TestHistoryPositionalWindowWidensOverDroppedReads(t *testing.T) {
+	t.Parallel()
 	const n = 1000
 	msgs := historyConv("g", n, recentStart(n, 10*time.Minute), 10*time.Minute, 850, 990)
 	src := positionalSource("g", msgs, 850, 990)
@@ -92,7 +93,7 @@ func TestHistoryPauseSurvivesARestart(t *testing.T) {
 		t.Fatalf("%d pages", src.count("page"))
 	}
 	// A new process.
-	ht.d.sleep, ht.d.instance = ht.clock.Sleep, "test-2"
+	ht.d.sleep, ht.d.io.(*testIO).instance = ht.clock.Sleep, "test-2"
 	ht.run()
 	if nextAt.Sub(pacedAt) < time.Hour {
 		t.Fatalf("read again %v after a retry_after of an hour", nextAt.Sub(pacedAt))
@@ -169,7 +170,7 @@ func TestHistoryNotReadyAfterACallStops(t *testing.T) {
 	ht := newHistoryTest(t, src)
 	ht.plan(true, nil)
 	ht.run()
-	stop, stopped := readStop(ht.e)
+	stop, stopped := ht.e.ReadStop()
 	if !stopped || stop.Code != "not_ready_after_call" || src.count("page") != 3 {
 		t.Fatalf("STOP %+v %v after %d pages", stop, stopped, src.count("page"))
 	}
@@ -202,7 +203,7 @@ func TestHistoryImageCutShortIsNotLost(t *testing.T) {
 	ht.d.notify = func(context.Context, string, historyReason) {}
 	ht.plan(true, nil)
 	ht.run()
-	if stop, stopped := readStop(ht.e); !stopped || stop.Code != "call_timeout" {
+	if stop, stopped := ht.e.ReadStop(); !stopped || stop.Code != "call_timeout" {
 		t.Fatalf("STOP %+v", stop)
 	}
 	if got := ht.kept("a"); len(got) != 0 {

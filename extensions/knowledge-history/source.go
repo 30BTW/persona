@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"strconv"
 	"time"
 
@@ -16,7 +15,7 @@ import (
 // historyBlock is why a configured source does not run now ("" it can), as the selection sel reads now: "widened"
 // when it reads more than the owner approved (the caller takes the approval back). info is what the hub says the
 // connector offers (nil: not asked yet, so whether its anchors are still to gather is not known).
-func (d *historyDriver) historyBlock(src history.KBHistorySource, info *history.ArchiveSource, e Assets, sel Rules) (string, Plan) {
+func historyBlock(src history.KBHistorySource, info *history.ArchiveSource, e Assets, sel Rules) (string, Plan) {
 	if src.SearchIndexNeeded() && !e.Indexed() {
 		return "needs_search_index", nil
 	}
@@ -39,28 +38,24 @@ func (d *historyDriver) historyBlock(src history.KBHistorySource, info *history.
 	if w.Changed {
 		return "widened", p
 	}
-	return d.completion(src.Name, p, info, e, sel), p
+	return completion(src.Name, p, info, e, sel), p
 }
 
 func (d *historyDriver) sourceState(src history.KBHistorySource, info *history.ArchiveSource, e Assets, sel Rules) sourceState {
-	why, p := d.historyBlock(src, info, e, sel)
+	why, p := historyBlock(src, info, e, sel)
 	if why != "deferred" {
 		return sourceState{State: why}
 	}
 	return d.deferredStateFor(src, p, e, sel, info)
 }
 
-// deferredState records whether a person requested another try or the
+// deferredStateFor records whether a person requested another try or the
 // source reports a read mode different from the one recorded when they were deferred. It checks both the source's
 // last reported mode and each chat's own DeferredFill: a process that stopped after changing the source status but
 // before requeuing every chat must not strand the ones still carrying the old mode.
-func (d *historyDriver) deferredState(source string, p Plan, e Assets, sel Rules, info *history.ArchiveSource) sourceState {
-	return d.deferredStateFor(history.KBHistorySource{Name: source}, p, e, sel, info)
-}
-
 func (d *historyDriver) deferredStateFor(src history.KBHistorySource, p Plan, e Assets, sel Rules, info *history.ArchiveSource) sourceState {
 	source := src.Name
-	st := readStatus(d.data)[source]
+	st := d.status(source)
 	state := sourceState{State: "deferred", Requeue: st.RequeueDeferred}
 	if state.Requeue || info.HistoryFill == "" {
 		return state
@@ -74,9 +69,9 @@ func (d *historyDriver) deferredStateFor(src history.KBHistorySource, p Plan, e 
 		if matchesChatList(deferChats, r.chat.ID) {
 			continue
 		}
-		id := archiveID(r.chat.FiledAs, r.chat.ID)
+		id := archiveID(r.chat.Source, r.chat.ID)
 		hs, ok, err := e.HistoryState(id)
-		if err == nil && ok && matchesCheckpointFor(source, hs, r.chat) && hs.State == history.HistoryDeferred && Covers(hs.Plan, r.need) &&
+		if err == nil && ok && matchesCheckpoint(src.Name, hs, r.chat) && hs.State == history.HistoryDeferred && Covers(hs.Plan, r.need) &&
 			hs.DeferredFill != "" && hs.DeferredFill != info.HistoryFill {
 			state.ModeChanged = true
 			return state
@@ -87,12 +82,12 @@ func (d *historyDriver) deferredStateFor(src history.KBHistorySource, p Plan, e 
 
 // completion reads the authoritative checkpoints. Errors end scheduling without claiming
 // success. Deferred chats take precedence so a mode change can still release them.
-func (d *historyDriver) completion(source string, p Plan, info *history.ArchiveSource, e Assets, sel Rules) string {
+func completion(source string, p Plan, info *history.ArchiveSource, e Assets, sel Rules) string {
 	personal := false
 	state := "done"
 	for _, r := range planReading(p, sel) {
-		hs, ok, err := e.HistoryState(archiveID(r.chat.FiledAs, r.chat.ID))
-		if err != nil || !ok || !matchesCheckpointFor(source, hs, r.chat) || !Covers(hs.Plan, r.need) {
+		hs, ok, err := e.HistoryState(archiveID(r.chat.Source, r.chat.ID))
+		if err != nil || !ok || !matchesCheckpoint(source, hs, r.chat) || !Covers(hs.Plan, r.need) {
 			return ""
 		}
 		switch {
@@ -108,7 +103,7 @@ func (d *historyDriver) completion(source string, p Plan, info *history.ArchiveS
 	if info != nil && info.HistoryAnchors {
 		u := unlistedNeed(sel, source)
 		if personal || u.Read {
-			summary, err := loadHistoryAnchorsSummary(d.data, source)
+			summary, err := e.index(source, true)
 			if err != nil || !summary.Done || (u.Read && u.Days > 0 && e != nil && !summary.covers(e.CutoffFor(u.Days))) {
 				return ""
 			}
@@ -140,7 +135,7 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if _, stopped := readStop(e); stopped || e.ReadOnly() {
+	if _, stopped := e.ReadStop(); stopped || e.ReadOnly() {
 		return nil
 	}
 	d.zone = e.Zone()
@@ -149,7 +144,7 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 	// the selection now reads more of than was approved loses its approval, and the owner is told.
 	var approved []history.KBHistorySource
 	for _, src := range cfg.Sources {
-		why, p := d.historyBlock(src, nil, e, sel)
+		why, p := historyBlock(src, nil, e, sel)
 		switch why {
 		case "widened":
 			n, err := p.RevokeIfWidened()
@@ -208,38 +203,24 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 			d.blocked(ctx, src.Name, NewReason("error"))
 		}
 	}
-	order, err := d.schedule(ctx, states)
-	if err != nil || len(order) == 0 {
-		return err
+	order := prepare(states)
+	if len(order) == 0 {
+		return nil
 	}
 	d.zone = e.Zone()
-	if d.key, err = logKey(d.data); err != nil {
-		return err
-	}
 	now := d.now()
-	lock, took, err := lockHistory(d.data, d.instance, now)
-	if err != nil {
-		if errors.Is(err, errHistoryLocked) || errors.Is(err, errHistoryLeased) {
-			return nil // another process imports
-		}
+	owned, err := d.io.lease("take", "")
+	if err != nil || !owned {
 		return err
 	}
-	d.lock = lock
-	defer func() {
-		d.lock.release()
-		d.lock = nil
-		d.running.Store(nil)
-	}()
-	if took != nil {
-		d.log(logLine{Event: "takeover", historyReason: NewReason("stale_lease", "pid", strconv.Itoa(took.PID), "heartbeat", took.Heartbeat.UTC().Format(time.RFC3339))})
-	}
+	defer d.io.lease("release", "")
 	// The import rewrites day files: the data directory is backed up first, and nothing runs without a backup.
-	path, err := e.Backup(now)
+	_, err = e.Backup(now)
 	if err != nil {
 		d.log(logLine{Event: "backup", Result: "failed", historyReason: NewReason("backup_failed", "class", errClass(err))})
 		return fmt.Errorf("backup before the import: %w", err)
 	}
-	d.log(logLine{Event: "backup", Result: "ok", historyReason: NewReason("backup", "file", filepath.Base(path))})
+	d.log(logLine{Event: "backup", Result: "ok", historyReason: NewReason("backup")})
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -247,7 +228,7 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 	if err != nil || e.ReadOnly() {
 		return nil
 	}
-	if _, stopped := readStop(e); stopped || !d.cfg(ctx).On() {
+	if _, stopped := e.ReadStop(); stopped || !d.cfg(ctx).On() {
 		return nil
 	}
 	// A connector may have changed capabilities during backup. Keep the original snapshot if refresh fails or omits a source.
@@ -264,7 +245,7 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 		if err != nil || e.ReadOnly() {
 			return nil
 		}
-		if _, stopped := readStop(e); stopped {
+		if _, stopped := e.ReadStop(); stopped {
 			return nil
 		}
 		latestCfg := d.cfg(ctx)
@@ -303,7 +284,7 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 					continue
 				}
 				d.log(logLine{Event: "end", historyReason: h.why})
-				stop, stopped := readStop(e)
+				stop, stopped := e.ReadStop()
 				d.setStatus(src.Name, func(st *sourceStatus) {
 					st.State, st.Until = "idle", time.Time{}
 					if stopped { // a STOP made by hand or by kb_history_stop
@@ -311,7 +292,7 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 						if at.IsZero() {
 							at = d.now().UTC()
 						}
-						st.State, st.LastStop = "stopped", &statusEvent{At: at, historyReason: stop.historyReason}
+						st.State, st.LastStop = "stopped", &statusEvent{At: at, historyReason: historyReason{stop.Code, stop.Args, stop.Text}}
 					}
 				})
 			}
@@ -326,7 +307,7 @@ func (d *historyDriver) runOnce(ctx context.Context) error {
 // blocked records a source-level halt without stopping other sources. The
 // scheduler sees a withdrawn plan as not_approved on every subsequent poll.
 func (d *historyDriver) blocked(ctx context.Context, source string, why historyReason) {
-	if !d.recordBlock(source, why) {
+	if !d.io.block(source, why) {
 		return
 	}
 	event := "end"
@@ -344,7 +325,7 @@ func (d *historyDriver) stopAll(ctx context.Context, why historyReason) {
 	now := d.now()
 	e, err := d.assets(ctx)
 	if err == nil {
-		err = writeStop(e, stopRecord{At: now.UTC(), historyReason: why, By: "driver", Source: d.source})
+		err = e.WriteStop(history.KBHistoryStop{At: now.UTC(), Code: why.Code, Args: why.Args, Text: why.Text, By: "driver", Source: d.source})
 	}
 	if err != nil {
 		d.logf("kb history: write STOP: %v", err)
@@ -365,7 +346,7 @@ func (d *historyDriver) stopAll(ctx context.Context, why historyReason) {
 // historyWork is a chat the run imports, with what the selection reads of it (as of the step).
 type historyWork struct {
 	cache    *historyAnchorsCache // complete search snapshot, scoped to one positional step
-	chat     planChat
+	chat     history.HistoryChat
 	id       string // the knowledge-base chat id
 	need     history.ReadPlan
 	retryAt  time.Time
@@ -385,7 +366,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 	d.runLast = normalizeRunLast(src.RunLast) // so is the first pick, and nothing carries over from another source
 	d.deferChats = normalizeChatList(src.DeferChats)
 	name := src.Name
-	d.running.Store(&name)
+
 	status := d.status(src.Name)
 	d.backoffResetVersion = status.BackoffResetVersion
 	d.backoffResetID = status.BackoffResetID
@@ -449,10 +430,9 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 		}
 	}
 	d.log(logLine{Event: "start", historyReason: NewReason("start", "profile", d.remotePacer.pace.Profile)})
-	d.alerts.clear(d.data, src.Name)
+	d.io.block(src.Name, historyReason{})
 	d.setStatus(src.Name, func(st *sourceStatus) {
-		st.State = "running"
-		st.Since = now.UTC()
+		st.State, st.Since = "running", now.UTC()
 		st.PressureLevel, st.PressureReason = "", ""
 	})
 	if err := d.beat(true); err != nil {
@@ -470,22 +450,11 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 	}
 	var anchors *historyAnchorsCache
 	if info.HistoryAnchors {
-		anchors, err = loadHistoryAnchors(d.data, d.source)
+		anchors, err = e.index(d.source, false)
 		if err != nil {
 			return halt(true, "anchors_unreadable")
 		}
-		defer func() {
-			anchors.releaseActiveChat()
-			if anchors.evicted {
-				var evictedChats, evictedEntries int64
-				if anchors.lru != nil {
-					evictedChats = anchors.lru.evictedChats
-					evictedEntries = anchors.lru.evictedEntries
-				}
-				d.logf("kbhistory: anchors lru resident_entries=%d resident_bytes=%d evicted_chats=%d evicted_entries=%d reloads=%d full_scans=%d",
-					anchors.residentAnchorCount(), anchors.residentAnchorBytes(), evictedChats, evictedEntries, anchors.reloadCount, anchors.fullScanReloads)
-			}
-		}()
+
 	}
 	work, days, err := d.sourceWork(ctx, e, anchors, requeueAll, info.HistoryFill)
 	if err != nil {
@@ -497,7 +466,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := updateStatus(d.data, src.Name, func(st *sourceStatus) {
+		if err := d.io.updateStatus(src.Name, func(st *sourceStatus) {
 			if info.HistoryFill != "" {
 				st.HistoryFill = info.HistoryFill
 			}
@@ -508,7 +477,9 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 	}
 	var search *historyAnchorSearch
 	if anchors != nil && days > 0 {
-		anchors.reach(d.now(), e.CutoffFor(days), e.Zone())
+		cut := e.CutoffFor(days)
+		anchors.restrict(cut, e.Zone())
+		anchors.reach(d.now(), cut, e.Zone())
 		if !anchors.Done {
 			search = &historyAnchorSearch{cache: anchors, zone: e.Zone()}
 			// Keep the full status mirror, scheduling whole chats plus personal chats that already have unread
@@ -544,7 +515,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 	}
 	d.rng.Shuffle(len(work), func(i, j int) { work[i], work[j] = work[j], work[i] })
 	refOf := func(w historyWork) string {
-		return historyHash(d.key, w.chat.FiledAs, w.chat.ID)
+		return d.io.order(w.chat.Source, w.chat.ID)
 	}
 	batch := newCursorBatch(d.cursorBatchLimit, d.cursorBatchAnchor)
 	completeBatch := func() error {
@@ -699,7 +670,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 		if err := d.gate(ctx); err != nil {
 			return false, err
 		}
-		if err := updateStatus(d.data, name, func(st *sourceStatus) { st.acknowledgeRequeue(observed) }); err != nil {
+		if err := d.io.updateStatus(name, func(st *sourceStatus) { st.acknowledgeRequeue(observed) }); err != nil {
 			return false, failed(ctx, "state_save_failed", err)
 		}
 		return len(pending) > 0, nil
@@ -824,9 +795,6 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 				w.chat, w.need = c, need
 				d.beginTurn(w)
 				done, err := d.step(ctx, w, anchors)
-				if anchors != nil {
-					anchors.releaseActiveChat()
-				}
 				if err != nil {
 					return err
 				}
@@ -943,9 +911,6 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 			}
 		}
 		d.endTurn(w)
-		if anchors != nil {
-			anchors.releaseActiveChat()
-		}
 		batch.markServed(ref)
 		if gone {
 			work = append(work[:i], work[i+1:]...)
@@ -976,7 +941,7 @@ func (d *historyDriver) runSource(ctx context.Context, src history.KBHistorySour
 // beginTurn notes in status.json that w's turn has started: a run that ends before endTurn leaves the note, and the
 // next run reads w first. Best effort, like every status update.
 func (d *historyDriver) beginTurn(w *historyWork) {
-	ref := historyHash(d.key, w.chat.FiledAs, w.chat.ID)
+	ref := d.io.order(w.chat.Source, w.chat.ID)
 	d.setStatus(d.source, func(st *sourceStatus) { st.Turn = ref })
 }
 
@@ -1039,12 +1004,12 @@ func (d *historyDriver) sourceWork(ctx context.Context, e Assets, anchors *histo
 	}
 	mirror := map[string]historyChatStatus{}
 	for _, r := range planReading(p, sel) {
-		w := historyWork{chat: r.chat, id: archiveID(r.chat.FiledAs, r.chat.ID), need: r.need}
+		w := historyWork{chat: r.chat, id: archiveID(r.chat.Source, r.chat.ID), need: r.need}
 		st, interrupted, err := d.loadCheckpoint(e, w)
 		if err != nil {
-			return nil, 0, halt(true, "state_unreadable", "chat", historyHash(d.key, w.chat.FiledAs, w.chat.ID))
+			return nil, 0, halt(true, "state_unreadable", "chat", d.io.order(w.chat.Source, w.chat.ID))
 		}
-		ref := historyHash(d.key, w.chat.FiledAs, w.chat.ID)
+		ref := d.io.order(w.chat.Source, w.chat.ID)
 		if !st.Finished() && d.isDeferredByConfig(w.chat.ID) {
 			if st.State != history.HistoryDeferred || st.Retries > 0 || st.Stalls > 0 || st.ZeroYieldRetries > 0 || !st.RetryAt.IsZero() {
 				applyConfigDefer(&st)
@@ -1107,14 +1072,14 @@ func (d *historyDriver) enqueueReadyPersonalChats(e Assets, work []historyWork, 
 		if c == nil {
 			continue // unlisted chats wait for addUnlisted at anchors.Done
 		}
-		need := Need(sel, d.source, *c)
+		need := sel.Need(d.source, *c)
 		if !need.Read || need.Whole {
 			continue
 		}
-		w := historyWork{chat: *c, id: archiveID(c.FiledAs, c.ID), need: need}
+		w := historyWork{chat: *c, id: archiveID(c.Source, c.ID), need: need}
 		st, err := d.loadState(e, w)
 		if err != nil {
-			return nil, halt(true, "state_unreadable", "chat", historyHash(d.key, w.chat.FiledAs, w.chat.ID))
+			return nil, halt(true, "state_unreadable", "chat", d.io.order(w.chat.Source, w.chat.ID))
 		}
 		ready, err := d.personalStateReadyDuringSearch(e, w, st, anchors)
 		if err != nil {
@@ -1133,19 +1098,50 @@ func (d *historyDriver) enqueueReadyPersonalChats(e Assets, work []historyWork, 
 }
 
 // chatNeed is the plan's chat and what the selection reads of it now; false when the plan no longer has it.
-func (d *historyDriver) chatNeed(ctx context.Context, id string) (planChat, history.ReadPlan, bool) {
+func (d *historyDriver) chatNeed(ctx context.Context, id string) (history.HistoryChat, history.ReadPlan, bool) {
 	e, err := d.assets(ctx)
 	if err != nil {
-		return planChat{}, history.ReadPlan{}, false
+		return history.HistoryChat{}, history.ReadPlan{}, false
 	}
 	p, ok, err := e.LoadPlan(d.source)
 	if err != nil || !ok {
-		return planChat{}, history.ReadPlan{}, false
+		return history.HistoryChat{}, history.ReadPlan{}, false
 	}
 	c := chatOf(p, id)
 	if c == nil {
-		return planChat{}, history.ReadPlan{}, false
+		return history.HistoryChat{}, history.ReadPlan{}, false
 	}
 	sel := e.Selection()
-	return *c, Need(sel, d.source, *c), true
+	return *c, sel.Need(d.source, *c), true
+}
+func releaseDeferredChats(ctx context.Context, e Assets, source string, p Plan, sel Rules, now time.Time, deferChats []string) ([]historyWork, error) {
+	var released []historyWork
+	for _, r := range planReading(p, sel) {
+		if err := ctx.Err(); err != nil {
+			return released, err
+		}
+		if matchesChatList(deferChats, r.chat.ID) {
+			continue
+		}
+		id := archiveID(r.chat.Source, r.chat.ID)
+		st, ok, err := e.HistoryState(id)
+		if err != nil {
+			return released, err
+		}
+		if !ok || st.State != history.HistoryDeferred || !Covers(st.Plan, r.need) {
+			continue
+		}
+		if !matchesCheckpoint(source, st, r.chat) {
+			return released, errCheckpointOwner
+		}
+		releaseDeferred(&st)
+		st.Connector, st.SourceID = source, history.HistoryChatID(r.chat.ID)
+		st.UpdatedAt = now
+		if err := e.commit(ctx, history.KBHistoryRead{Source: source, Chat: r.chat, Need: r.need}, &st, nil, history.KBHistoryWindow{}); err != nil {
+			return released, err
+		}
+
+		released = append(released, queued(historyWork{chat: r.chat, id: id, need: r.need}, st, false))
+	}
+	return released, nil
 }
