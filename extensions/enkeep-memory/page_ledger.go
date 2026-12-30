@@ -263,7 +263,7 @@ func ledgerRuleBadge(t tr, r *ledger.LedgerRule, ti entry.ExitTraceItem) *wire.B
 
 // ledgerRulePage renders one ledger rule with editable wording, counters, ExitTrace disposition,
 // quotes, and full confirm/promote/demote/edit/retire actions (Open: "lr:<ruleID>").
-func (a *app) ledgerRulePage(t tr, st *store.State, id string) *wire.View {
+func (a *app) ledgerRulePage(t tr, st *store.State, id string, states ...page) *wire.View {
 	ls := a.ledgerSnapshot()
 	var r *ledger.LedgerRule
 	if ls != nil {
@@ -396,7 +396,11 @@ func (a *app) ledgerRulePage(t tr, st *store.State, id string) *wire.View {
 		var refs []wire.Component
 		for _, eid := range r.EvidenceIDs {
 			if e := st.Entries[eid]; e != nil {
-				refs = append(refs, entryRow(t, e, nil, page{Tab: tabFacets, Facet: string(e.Facet)}))
+				back := page{Tab: tabStart, Open: "ledger"}
+				if len(states) > 0 {
+					back = states[0]
+				}
+				refs = append(refs, entryRow(t, e, nil, back))
 				if len(refs) >= 10 {
 					break
 				}

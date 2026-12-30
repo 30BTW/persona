@@ -89,7 +89,7 @@ func (t tr) fieldLabel(s string) string {
 		"global": {"所有项目", "everywhere"}, "project": {"项目", "project"}, "runtime": {"运行环境", "runtime"}, "object": {"具体对象", "object"},
 		"collaborates_with": {"合作", "collaborates"}, "depends_on": {"依赖", "depends on"}, "blocked_by": {"受阻于", "blocked by"}, "means": {"指的是", "means"},
 		"responsibility": {"职责", "responsibility"}, "projects": {"共同项目", "shared projects"}, "collaboration": {"协作方式", "collaboration"}, "responsiveness": {"响应节奏", "responsiveness"},
-		"role": {"角色", "role"}, "decision": {"决定", "decision"}, "status": {"状态", "status"}, "work": {"工作", "work"},
+		"role": {"角色", "role"}, "decision": {"决定", "decision"}, "status": {"状态", "status"}, "work": {"工作", "work"}, "outcome": {"结果", "outcome"},
 	}
 	if n, ok := names[strings.ToLower(s)]; ok {
 		return t.s(n[0], n[1])
@@ -101,7 +101,7 @@ func (t tr) fieldLabel(s string) string {
 			break
 		}
 	}
-	if ascii && !strings.Contains(s, " ") {
+	if ascii {
 		return ""
 	}
 	return s
@@ -154,7 +154,12 @@ func (t tr) sourceLabel(code, name string) string {
 		return t.s("助手的手写记忆", "The assistant's hand-written memory")
 	case entry.SrcAbout:
 		return t.s("「关于我」", "\"About me\"")
+	case "seed":
+		return t.s("最初确认记录", "confirmed seed record")
 	case entry.SrcChat:
+		if strings.TrimSpace(name) == "" {
+			return t.s("消息来源 · 知识库消息存档", "Messages · knowledge-base archive")
+		}
 		return t.s("消息来源 · ", "Messages · ") + name
 	case entry.SrcKB:
 		return t.s("知识库", "Knowledge base")
@@ -198,17 +203,17 @@ func (t tr) missingLabel(st *entry.SourceStatus) string {
 func (t tr) exitLabel(x string) string {
 	switch x {
 	case "A":
-		return t.s("A 每轮说明块", "A per-turn instructions")
+		return t.s("每轮说明块", "per-turn instructions")
 	case "B":
-		return t.s("B 技能", "B skills")
+		return t.s("技能", "skills")
 	case "C":
-		return t.s("C 知识库", "C knowledge base")
+		return t.s("知识库", "knowledge base")
 	case "D":
-		return t.s("D Agent 项目背景", "D agent project context")
+		return t.s("Agent 项目背景", "agent project context")
 	case "E":
-		return t.s("E 收件箱分拣和起草", "E inbox triage and drafting")
+		return t.s("收件箱分拣和起草", "inbox triage and drafting")
 	case "F":
-		return t.s("F 请示时附建议", "F suggestions on questions")
+		return t.s("请示时附建议", "suggestions on questions")
 	}
 	return x
 }

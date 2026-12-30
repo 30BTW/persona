@@ -39,11 +39,25 @@ func facetChoice(t tr, f entry.Facet) string {
 	return t.facetLabel(f)
 }
 
+func exitLabels(t tr, xs []string) []string {
+	out := make([]string, 0, len(xs))
+	for _, x := range xs {
+		out = append(out, t.exitLabel(x))
+	}
+	return out
+}
+
 // entrySub is an entry's one-line facts in a list.
 func entrySub(t tr, e *entry.Entry, exits []string) string {
 	parts := []string{}
 	if selfReported(e) {
 		parts = append(parts, t.s("你自己说的", "you said this yourself"))
+	}
+	if entry.IsAssistantNote(e.Origin) {
+		parts = append(parts, t.s("助手笔记", "assistant note"))
+	}
+	if e.ValidTo != "" {
+		parts = append(parts, t.s("已失效", "no longer valid"))
 	}
 	parts = append(parts, t.grainLabel(e.Grain))
 	if typ := t.fieldLabel(e.Type); typ != "" {
@@ -69,7 +83,7 @@ func entrySub(t tr, e *entry.Entry, exits []string) string {
 		parts = append(parts, t.s("分类：", "categories: ")+t.categoryLabels(cs))
 	}
 	if len(exits) > 0 {
-		parts = append(parts, t.s("在出口 ", "in exit ")+strings.Join(exits, ","))
+		parts = append(parts, t.s("在出口 ", "in exit ")+strings.Join(exitLabels(t, exits), "、"))
 	}
 	if e.User != nil {
 		parts = append(parts, t.s("你改过", "edited by you"))
@@ -84,7 +98,7 @@ func entryBadge(t tr, e *entry.Entry) *wire.Badge {
 	if e.Deleted {
 		return &wire.Badge{Text: t.s("已删", "deleted")}
 	}
-	if m := lastMark(e.Verdicts); m == "wrong" || m == "unsupported" {
+	if markedWrong(lastMark(e.Verdicts)) {
 		return &wire.Badge{Text: t.s("判了不对", "marked wrong"), Tone: wire.ToneDanger}
 	}
 	if e.Pinned {
@@ -101,7 +115,7 @@ func entryBadge(t tr, e *entry.Entry) *wire.Badge {
 }
 
 func entryRow(t tr, e *entry.Entry, exits []string, back page) wire.Component {
-	p := back
+	p := pushFrom(page{Tab: back.Tab, Facet: back.Facet, Check: back.Check}, back)
 	p.Open = "e:" + e.ID
 	title := short(e.Shown(), 90)
 	if title == "" {
@@ -141,6 +155,9 @@ func conflicts(st *store.State, f entry.Facet) [][2]*entry.Entry {
 }
 
 func (a *app) facetPage(t tr, st *store.State, s page) ([]wire.Section, *wire.Filter) {
+	if s.Show == "deleted" {
+		return a.deletedPage(t, st, s), nil
+	}
 	f := entry.Facet(s.Facet)
 	if !slices.Contains(facetsShown, f) {
 		f = entry.Interaction
@@ -151,9 +168,10 @@ func (a *app) facetPage(t tr, st *store.State, s page) ([]wire.Section, *wire.Fi
 	}
 	filter := &wire.Filter{Name: "facet", Title: t.s("方面", "Facet"), Choices: choices, Value: string(f), Action: wire.Action{ID: "facet"}}
 	exits := exitIndex(a.exitsDir())
-	back := page{Tab: tabFacets, Facet: string(f)}
+	back := s
 	var out []wire.Section
-	head := []wire.Component{text(t.facetLabel(f))}
+	head := []wire.Component{}
+	var typeRow *wire.Component
 	if m := missingFor(t, st, f); m != "" {
 		head = append(head, secondary(m))
 	}
@@ -164,13 +182,11 @@ func (a *app) facetPage(t tr, st *store.State, s page) ([]wire.Section, *wire.Fi
 		}
 		p := back
 		p.Open = "types:" + string(f)
-		head = append(head, row(t.s("改名、合并", "Rename, merge ")+label, t.f("%d 种", "%d types", len(typesOf(st, f))), nil, ext.Open("open:types", "", p, label)))
-	}
-	if s.Show == "deleted" {
-		return a.deletedPage(t, st, s), nil
+		r := row(t.s("改名、合并", "Rename, merge ")+label, t.f("%d 种", "%d types", len(typesOf(st, f))), nil, ext.Open("open:types", "", p, label))
+		typeRow = &r
 	}
 	const pageSize = 40
-	offset := parseOffset(s.Sub)
+	offset := s.Pos["facet"]
 	out = append(out, wire.Section{Items: head})
 
 	// Self-report and behaviour disagree: show both, the user picks one.
@@ -193,18 +209,25 @@ func (a *app) facetPage(t tr, st *store.State, s page) ([]wire.Section, *wire.Fi
 
 	var list []*entry.Entry
 	for _, e := range st.Entries {
-		if e.Facet == f && e.Live() && entryMatchesQuery(e, s.Query) {
+		if e.Facet == f && browsableHotEntry(e) && entryMatchesQuery(e, s.Query) {
 			list = append(list, e)
 		}
 	}
 	title := t.f("全部记忆（%d）", "All memories (%d)", len(list))
 	out = append(out, pagedEntrySections(t, list, s, back, exits, title, "facet", pageSize)...)
-	if n := a.coldEntryCount(); n > 0 {
+	if typeRow != nil {
+		out = append(out, wire.Section{Items: []wire.Component{*typeRow}})
+	}
+	if n := st.ColdPageable(); n > 0 && strings.TrimSpace(s.Query) == "" {
 		out = append(out, wire.Section{Items: []wire.Component{secondary(t.f(
-			"另有 %d 条是很久没再出现或一直没被采用的，没列在这里",
-			"%d more have not appeared for a long time or were never adopted; they are not listed here", n))}})
+			"所有分类合计另有 %d 条是很久没再出现或一直没被采用的，没列在这里",
+			"Across all topics, %d more have not appeared for a long time or were never adopted; they are not listed here", n))}})
 	}
 	return out, filter
+}
+
+func browsableHotEntry(e *entry.Entry) bool {
+	return e != nil && !e.Deleted && e.MergedInto == ""
 }
 
 func entryMatchesQuery(e *entry.Entry, q string) bool {
@@ -212,7 +235,7 @@ func entryMatchesQuery(e *entry.Entry, q string) bool {
 	if q == "" {
 		return true
 	}
-	for _, s := range []string{e.Shown(), e.ID, e.Type, e.Object, e.Person} {
+	for _, s := range []string{e.Shown(), e.ID, e.Type, e.Object, e.Person, e.Situation, e.Choice, e.Why} {
 		if strings.Contains(strings.ToLower(s), q) {
 			return true
 		}
@@ -220,16 +243,20 @@ func entryMatchesQuery(e *entry.Entry, q string) bool {
 	return false
 }
 
-func pagedEntrySections(t tr, list []*entry.Entry, s page, back page, exits map[string][]string, title, scope string, size int) []wire.Section {
+func pagedEntrySections(t tr, list []*entry.Entry, s page, back page, exits map[string][]string, title, scope string, size int, decorate ...func(*entry.Entry, *wire.Component)) []wire.Section {
 	sortEntries(list)
 	sort.SliceStable(list, func(i, j int) bool { return browsingRank(list[i]) < browsingRank(list[j]) })
-	w := newPager(parseOffset(s.Sub), len(list), size)
+	w := newPager(s.Pos[scope], len(list), size)
 	items := []wire.Component{}
 	if len(list) == 0 {
 		items = append(items, empty(t.s("没有匹配的条目", "No matching entries")))
 	}
 	for _, e := range list[w.Offset : w.Offset+w.Limit] {
-		items = append(items, entryRow(t, e, exits[e.ID], back))
+		r := entryRow(t, e, exits[e.ID], back)
+		if len(decorate) > 0 && decorate[0] != nil {
+			decorate[0](e, &r)
+		}
+		items = append(items, r)
 	}
 	out := []wire.Section{{Title: title, Items: items}}
 	if w.Pages > 1 {
@@ -245,7 +272,7 @@ func (a *app) deletedPage(t tr, st *store.State, s page) []wire.Section {
 			list = append(list, e)
 		}
 	}
-	back := page{Tab: tabFacets, Show: "deleted", Query: s.Query}
+	back := s
 	out := []wire.Section{{Items: []wire.Component{
 		text(t.s("已删除的记忆", "Deleted memories")),
 		secondary(t.s("删掉的留着记号，同样的内容再抽出来会直接丢掉；打开一条可以恢复。", "Deleted entries leave a mark; open one to restore it.")),
@@ -253,17 +280,6 @@ func (a *app) deletedPage(t tr, st *store.State, s page) []wire.Section {
 	title := t.f("已删除（%d）", "Deleted (%d)", len(list))
 	out = append(out, pagedEntrySections(t, list, s, back, exitIndex(a.exitsDir()), title, "deleted", 40)...)
 	return out
-}
-
-func (a *app) coldEntryCount() int {
-	if a.c == nil || a.c.St == nil {
-		return 0
-	}
-	m := a.c.St.ColdManifest()
-	if m == nil {
-		return 0
-	}
-	return m.Counts.Entries
 }
 
 // sortEntries orders as the exits and EntriesOf do: count × kinds of source, then the latest, then id.
@@ -281,17 +297,20 @@ func sortEntries(es []*entry.Entry) {
 }
 
 func browsingRank(e *entry.Entry) int {
+	if e.ValidTo != "" || e.Status == entry.Retired || markedWrong(lastMark(e.Verdicts)) {
+		return 5
+	}
 	switch {
 	case selfReported(e):
 		return 0
-	case entry.IsAssistantNote(e.Origin):
-		return 1
 	case e.Grain == entry.Abstract:
-		return 2
+		return 1
 	case e.Grain == entry.Class:
-		return 3
-	default:
+		return 2
+	case entry.IsAssistantNote(e.Origin):
 		return 4
+	default:
+		return 3
 	}
 }
 
@@ -353,11 +372,12 @@ func (a *app) typesPage(t tr, st *store.State, f entry.Facet) *wire.View {
 }
 
 // entryPage is one entry: its text (editable), facts, structure, evidence, counter-examples, members, marks and exits.
-func (a *app) entryPage(t tr, st *store.State, id string, sub ...string) *wire.View {
-	evidenceOffset := ""
-	if len(sub) > 0 {
-		evidenceOffset = sub[0]
+func (a *app) entryPage(t tr, st *store.State, id string, states ...page) *wire.View {
+	state := page{}
+	if len(states) > 0 {
+		state = states[0]
 	}
+	evidenceOffset := fmt.Sprint(state.Pos["evidence"])
 	e := st.HydrateEntryView(st.Entries[id])
 	if e == nil {
 		return &wire.View{Title: t.s("不见了", "Gone"), Sections: []wire.Section{{Items: []wire.Component{empty(t.s("这一条不见了", "This entry is gone"))}}}}
@@ -374,8 +394,8 @@ func (a *app) entryPage(t tr, st *store.State, id string, sub ...string) *wire.V
 		info = append(info, secondary(note))
 	}
 	facts := []string{t.grainLabel(e.Grain), t.statusLabel(e.Status)}
-	if e.Type != "" {
-		facts = append(facts, e.Type)
+	if typ := t.fieldLabel(e.Type); typ != "" {
+		facts = append(facts, typ)
 	}
 	facts = append(facts, t.f("%d 次", "seen %d times", e.Count))
 	if e.Chances > 0 {
@@ -414,7 +434,7 @@ func (a *app) entryPage(t tr, st *store.State, id string, sub ...string) *wire.V
 		flags = append(flags, t.s("目前只有一个来源", "one source so far"))
 	}
 	if cs := e.Cats(); len(cs) > 0 {
-		flags = append(flags, t.f("分类「%s」：按场景用，查询点名这一类才给；你在开关页 K22 放行之前不进常驻出口", "categories (%s): used by scene, given to a look-up that names them; out of the resident exits until you let them in (K22)", t.categoryLabels(cs)))
+		flags = append(flags, t.f("分类「%s」：按场景用，查询点名这一类才给；你在开关页允许分类进入常驻出口之前，它不进常驻出口", "categories (%s): used by scene, given to a look-up that names them; out of the resident exits until you allow this category in settings", t.categoryLabels(cs)))
 	}
 	if e.OriginSpace != "" {
 		flags = append(flags, t.f("来自空间「%s」", "from the space %s", e.OriginSpace))
@@ -507,68 +527,64 @@ func (a *app) entryPage(t tr, st *store.State, id string, sub ...string) *wire.V
 		wire.Section{Title: t.s("对不对", "Is it right?"), Footer: t.s("点「不对」立刻撤出出口，记成反例。", "\"Wrong\" withdraws it from every exit at once and keeps it as a counter-example."),
 			Items: []wire.Component{verdictSeg(t, "m:"+e.ID, lastMark(e.Verdicts), false)}})
 	v.Sections = append(v.Sections, evidenceSections(t, st, entryEvidence(st, e), evidenceOffset, t.s("出处", "Evidence"))...)
-	if len(e.Counters) > 0 {
-		var items []wire.Component
-		for i, id := range e.Counters {
-			if i >= 30 {
-				items = append(items, secondary(t.f("还有 %d 条", "%d more", len(e.Counters)-i)))
-				break
-			}
+	for _, group := range []struct {
+		ids          []string
+		scope, title string
+	}{
+		{e.Counters, "related-counters", t.s("反例", "Counter-examples")},
+		{e.Members, "related-members", t.s("依据的下一层条目", "Resting on")},
+	} {
+		var related []*entry.Entry
+		for _, id := range group.ids {
 			if x := st.Entries[id]; x != nil {
-				items = append(items, entryRow(t, x, nil, page{Tab: tabFacets, Facet: string(x.Facet)}))
+				related = append(related, x)
 			}
 		}
-		if len(items) > 0 {
-			v.Sections = append(v.Sections, wire.Section{Title: t.s("反例", "Counter-examples"), Items: items})
+		if len(related) == 0 {
+			continue
 		}
-	}
-	if len(e.Members) > 0 {
-		var items []wire.Component
-		for i, id := range e.Members {
-			if i >= 30 {
-				items = append(items, secondary(t.f("还有 %d 条", "%d more", len(e.Members)-i)))
-				break
-			}
-			if x := st.Entries[id]; x != nil {
-				items = append(items, entryRow(t, x, nil, page{Tab: tabFacets, Facet: string(x.Facet)}))
-			}
-		}
-		v.Sections = append(v.Sections, wire.Section{Title: t.s("依据的下一层条目", "Resting on"), Items: items})
+		back := state
+		title := group.title + t.f("（%d）", " (%d)", len(related))
+		v.Sections = append(v.Sections, pagedEntrySections(t, related, state, back, nil, title, group.scope, 40)...)
 	}
 	return v
 }
 
+type evidenceRow struct {
+	ev      entry.Evidence
+	speaker string // optional precomputed visible label; never encoded into ev.Role
+	rank    int
+}
+
 func evidenceSections(t tr, st *store.State, ev []entry.Evidence, sub, title string) []wire.Section {
-	ev = append([]entry.Evidence(nil), ev...)
-	sort.SliceStable(ev, func(i, j int) bool {
-		ri, rj := evidenceRank(ev[i]), evidenceRank(ev[j])
-		if ri != rj {
-			return ri < rj
+	rows := make([]evidenceRow, len(ev))
+	for i := range ev {
+		rows[i] = evidenceRow{ev: ev[i], rank: evidenceRank(st, ev[i])}
+	}
+	return evidenceRowSections(t, st, rows, sub, title)
+}
+
+func evidenceRowSections(t tr, st *store.State, rows []evidenceRow, sub, title string) []wire.Section {
+	rows = append([]evidenceRow(nil), rows...)
+	sort.SliceStable(rows, func(i, j int) bool {
+		if rows[i].rank != rows[j].rank {
+			return rows[i].rank < rows[j].rank
 		}
-		return ev[i].Day > ev[j].Day
+		return rows[i].ev.Day > rows[j].ev.Day
 	})
-	w := newPager(parseOffset(sub), len(ev), 20)
+	w := newPager(parseOffset(sub), len(rows), 20)
 	items := []wire.Component{}
-	if len(ev) == 0 {
+	if len(rows) == 0 {
 		items = append(items, secondary(t.s("没有原话", "No quote")))
 	}
-	for _, x := range ev[w.Offset : w.Offset+w.Limit] {
-		who := x.Speaker
-		if x.Source == entry.SrcMemory {
-			who = t.s("助手笔记（不是你的原话）", "assistant note (not your words)")
-		} else if x.Who == entry.WhoSelf {
-			who = t.s("你", "you")
-		} else if who == "" {
-			who = t.s("认不出说话人", "speaker unknown")
+	for _, row := range rows[w.Offset : w.Offset+w.Limit] {
+		x := row.ev
+		who := row.speaker
+		if who == "" {
+			who = evidenceSpeaker(t, st, x)
 		}
 		source := t.sourceLabel(x.Source, "")
-		if x.Source == entry.SrcChat {
-			source = t.s("消息来源 · 知识库消息存档", "Messages · knowledge-base archive")
-		}
 		meta := strings.Join(nonEmpty(source, x.Day, who), " · ")
-		if x.Reported {
-			meta += t.s(" · 转述（别人说起的）", " · reported (someone else speaking of them)")
-		}
 		target := evidenceOpenTarget(x.Ref)
 		linkLabel := ""
 		if target != "" {
@@ -576,8 +592,6 @@ func evidenceSections(t tr, st *store.State, ev []entry.Evidence, sub, title str
 			if strings.HasPrefix(target, "persona://task/") {
 				linkLabel = t.s("打开待办", "Open to-do")
 			}
-		} else if x.Ref != "" {
-			meta += " · " + short(x.Ref, 100)
 		}
 		quote := x.Quote
 		if st != nil {
@@ -597,14 +611,51 @@ func evidenceSections(t tr, st *store.State, ev []entry.Evidence, sub, title str
 	return out
 }
 
-func evidenceRank(x entry.Evidence) int {
+func ownerQuoteClass(st *store.State, x entry.Evidence) entry.OwnerQuoteClass {
+	if st == nil {
+		return entry.ClassifyOwnerQuote(x, entry.SessionQuoteHint{}, entry.ProfileStrict)
+	}
+	return entry.ClassifyOwnerQuote(x, st.QuoteHint(x.Ref), entry.ProfileStrict)
+}
+
+func evidenceRank(st *store.State, x entry.Evidence) int {
 	if x.Source == entry.SrcMemory {
 		return 2
 	}
-	if x.Who == entry.WhoSelf {
+	if ownerQuoteClass(st, x) == entry.OwnerQuoteDirect {
 		return 0
 	}
 	return 1
+}
+
+func evidenceSpeaker(t tr, st *store.State, x entry.Evidence) string {
+	if x.Source == entry.SrcMemory {
+		return t.s("助手笔记（不是你的原话）", "assistant note (not your words)")
+	}
+	switch ownerQuoteClass(st, x) {
+	case entry.OwnerQuoteDirect:
+		return t.s("你", "you")
+	case entry.OwnerQuoteAutomated:
+		return t.s("自动派发，不是你说的", "automated dispatch, not your words")
+	case entry.OwnerQuoteLegacyUnknown:
+		return t.s("来源待核", "source unverified")
+	}
+	if x.Who == entry.WhoSelf {
+		return t.s("来源待核", "source unverified")
+	}
+	if x.Reported {
+		if x.Speaker != "" {
+			return t.s("转述 · ", "reported · ") + x.Speaker
+		}
+		return t.s("转述（别人说起的）", "reported by someone else")
+	}
+	if x.Role == "assistant" {
+		return t.s("助手角色，不是你", "assistant role, not you")
+	}
+	if x.Speaker != "" {
+		return x.Speaker
+	}
+	return t.s("认不出说话人", "speaker unknown")
 }
 
 // evidenceOpenTarget is the only place that maps a provenance ref to a runnable page link.
@@ -884,7 +935,7 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 	head := []wire.Component{
 		text(statusLine),
 		secondary(t.s(
-			"客观事实与承诺供通用召回；人物综合画像与原话评价通过 relationships 私密通道严格按场景隔离，绝不外泄到对外草稿、派活或锁屏。",
+			"客观事实与承诺供通用召回；人物综合画像与原话评价只在人物关系的私人通道里用，按场景隔离，不会出现在对外草稿、派活或锁屏。",
 			"Objective facts and commitments serve general recall; comprehensive portraits and your words use the relationships scene-gated channel and never leak into outbound drafts, dispatch, or lockscreen.")),
 		button(t.s("立即同步人物页", "Sync person pages now"), "people:sync", ""),
 		{Type: wire.ComponentButton, Title: t.s("添加人物 / 绑定别名", "Add person / bind alias"),
@@ -894,10 +945,10 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 		head = append(head, toned(breakerWarn, wire.ToneDanger))
 	}
 	if !entry.On(st.Switches, entry.K14People) {
-		head = append(head, toned(t.s("画像卡整块已关（K14）：只留在这里，不写进知识库和收件箱。", "People cards are off as a whole (K14): kept here only, not written to the knowledge base or the inbox."), wire.ToneCaution))
+		head = append(head, toned(t.s("画像卡整块已关：只留在这里，不写进知识库和收件箱。", "People cards are off: kept here only, not written to the knowledge base or the inbox."), wire.ToneCaution))
 	}
 	if !entry.On(st.Switches, entry.K15Inferred) {
-		head = append(head, toned(t.s("推断侧写已关（K15）：卡上只留事实、你说过的评价和承诺。", "Inferred profiles are off (K15): cards keep facts, what you said and commitments only."), wire.ToneCaution))
+		head = append(head, toned(t.s("推断侧写已关：卡上只留事实、你说过的评价和承诺。", "Inferred profiles are off: cards keep facts, what you said and commitments only."), wire.ToneCaution))
 	}
 	out = append(out, wire.Section{Items: head})
 
@@ -910,11 +961,7 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 			focusTotal++
 		}
 	}
-	focusOffset := 0
-	if s.Class == "focus" {
-		focusOffset = parseOffset(s.Sub)
-	}
-	focusPager := newPager(focusOffset, focusTotal, 40)
+	focusPager := newPager(s.Pos["people-focus"], focusTotal, 40)
 	focusIndex := 0
 	for _, item := range focusItems {
 		card := item.card
@@ -953,7 +1000,7 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 			title,
 			short(strings.Join(subParts, " · "), 300),
 			item.b,
-			ext.Open("open:card:"+hashKey(card.Person), "", page{Tab: tabPeople, Open: "card:" + card.Person}, card.Name),
+			ext.Open("open:card:"+hashKey(card.Person), "", pushFrom(page{Tab: tabPeople, Open: "card:" + card.Person}, s), card.Name),
 		))
 	}
 	if len(focusRows) == 0 {
@@ -964,7 +1011,7 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 		}
 	}
 	out = append(out, wire.Section{
-		Title: t.f("重点人物画像 · Focus（%d）", "Focus people portraits (%d)", len(focusItems)),
+		Title: t.f("重点人物（%d）", "Focus people (%d)", len(focusItems)),
 		Footer: t.s("按近 60 天互动分自动选入前 25 人（可在扩展设置调整上限），加上你手动加入的重点人物。",
 			"Auto-selected top contacts over the last 60 days (configurable limit) plus people you promoted manually."),
 		Items: focusRows,
@@ -1004,7 +1051,7 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 		}
 		stdMatches = append(stdMatches, ct)
 	}
-	stdPager := newPager(parseOffset(s.Sub), len(stdMatches), 40)
+	stdPager := newPager(s.Pos["people"], len(stdMatches), 40)
 	for _, ct := range stdMatches[stdPager.Offset : stdPager.Offset+stdPager.Limit] {
 		card := idx.BuildCard(ct.Person)
 		if card == nil {
@@ -1027,13 +1074,13 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 		subParts = append(subParts, t.f("条目 %d", "%d items", lineTotal))
 		stdRows = append(stdRows,
 			row(card.Name, short(strings.Join(subParts, " · "), 240), nil,
-				ext.Open("open:card:"+hashKey(card.Person), "", page{Tab: tabPeople, Open: "card:" + card.Person}, card.Name)),
+				ext.Open("open:card:"+hashKey(card.Person), "", pushFrom(page{Tab: tabPeople, Open: "card:" + card.Person}, s), card.Name)),
 			button(t.s("加入重点 · ", "Add to Focus · ")+short(card.Name, 16), "people:focus:"+card.Person, ""),
 		)
 	}
 	if len(stdRows) > 0 {
 		out = append(out, wire.Section{
-			Title: t.f("其他交集联系人 · Standard（%d）", "Other contacts · Standard (%d)", stdTotal),
+			Title: t.f("其他联系人（%d）", "Other contacts (%d)", stdTotal),
 			Footer: t.s("仅保留基础事实与互动计数；点「加入重点」可立即升为重点人物并生成深度画像。",
 				"Keeps basic facts and interaction counts; tap \"Add to Focus\" to promote for deep portrait curation."),
 			Items: stdRows,
@@ -1084,6 +1131,19 @@ func (a *app) peopleTab(t tr, st *store.State, s page) ([]wire.Section, *wire.Se
 	if len(merge) > 0 {
 		out = append(out, wire.Section{Title: t.s("合并、拆开、加人", "Merge, split, add"), Items: merge})
 	}
+	if strings.TrimSpace(s.Query) != "" {
+		var unmatched []*entry.Entry
+		for _, e := range st.Entries {
+			if e.Facet == entry.People && !people.On(st.Contacts, e.Person) && browsableHotEntry(e) && entryMatchesQuery(e, s.Query) {
+				unmatched = append(unmatched, e)
+			}
+		}
+		if len(unmatched) > 0 {
+			cs := s
+			title := t.f("未建联系人或已移出名单的人物条目（%d）", "Entries without a listed contact (%d)", len(unmatched))
+			out = append(out, pagedEntrySections(t, unmatched, cs, s, exitIndex(a.exitsDir()), title, "people-entries", 40)...)
+		}
+	}
 	search := &wire.Search{
 		Value:       s.Query,
 		Placeholder: t.s("搜索姓名、别名或人物 ID", "Search name, alias, or person ID"),
@@ -1101,7 +1161,7 @@ func (a *app) peopleManagePage(t tr, st *store.State) *wire.View {
 		{Type: wire.ComponentButton, Title: t.s("新建插件内重点人物", "Create plugin-local Focus contact"), Action: &wire.Action{ID: "people:create_local", Submit: true}},
 	}
 	v.Sections = append(v.Sections, wire.Section{
-		Title: t.s("新建插件内人物（LocalOnly）", "Create plugin-local contact (LocalOnly)"),
+		Title: t.s("新建仅保存在插件内的人物", "Create a contact kept only in this plugin"),
 		Footer: t.s("适用于尚未进入知识库但经常提及的人；自动加入重点画像，不写回知识库人物页。",
 			"For people frequently mentioned but not yet in the Knowledge Base; joins Focus roster without writing to KB person pages."),
 		Items: createItems,
@@ -1138,10 +1198,10 @@ func (a *app) peopleManagePage(t tr, st *store.State) *wire.View {
 }
 
 // formatReportedAttribution formats the mandatory reported-speech attribution tag:
-// "[转述 · 来自 <说话人> · <来源> <日期>]" (EN: "[Reported · from <Speaker> · <Source> <Date>]").
+// "[他人转述 · 来自 <说话人> · <来源> <日期>]" (EN: "[Reported · from <Speaker> · <Source> <Date>]").
 func formatReportedAttribution(t tr, st *store.State, e *entry.Entry) string {
 	if e == nil {
-		return t.s("[转述 · 来源未知]", "[Reported · unknown source]")
+		return t.s("[他人转述 · 来源未知]", "[Reported · unknown source]")
 	}
 	var speakers []string
 	src, day := "", ""
@@ -1156,12 +1216,8 @@ func formatReportedAttribution(t tr, st *store.State, e *entry.Entry) string {
 		if sp != "" && !slices.Contains(speakers, sp) {
 			speakers = append(speakers, sp)
 		}
-		if src == "" {
-			if strings.TrimSpace(ev.Ref) != "" {
-				src = strings.TrimSpace(ev.Ref)
-			} else if ev.Source != "" {
-				src = t.sourceLabel(ev.Source, "")
-			}
+		if src == "" && ev.Source != "" {
+			src = t.sourceLabel(ev.Source, "")
 		}
 		if day == "" && strings.TrimSpace(ev.Day) != "" {
 			day = strings.TrimSpace(ev.Day)
@@ -1173,9 +1229,9 @@ func formatReportedAttribution(t tr, st *store.State, e *entry.Entry) string {
 	}
 	srcDay := strings.TrimSpace(strings.Join(nonEmpty(src, day), " "))
 	if srcDay == "" {
-		return t.f("[转述 · 来自 %s]", "[Reported · from %s]", whoLabel)
+		return t.f("[他人转述 · 来自 %s]", "[Reported · from %s]", whoLabel)
 	}
-	return t.f("[转述 · 来自 %s · %s]", "[Reported · from %s · %s]", whoLabel, srcDay)
+	return t.f("[他人转述 · 来自 %s · %s]", "[Reported · from %s · %s]", whoLabel, srcDay)
 }
 
 func formatRhythmSummary(t tr, r *people.Rhythm) string {
@@ -1211,7 +1267,18 @@ func medianInt(xs []int) int {
 //  4. Communication & decision style (Inferred profile · "for reference only" + communication tip);
 //  5. My own words about them (UserEval);
 //  6. Bidirectional commitments (with overdue highlight);
-//  7. Reported mentions independent section (folded by default; mandatory [转述 · 来自 <说话人> · <来源> <日期>]).
+//  7. Reported mentions independent section (folded by default; mandatory [他人转述 · 来自 <说话人> · <来源> <日期>]).
+func cardPartMatches(e *entry.Entry, filter string) bool {
+	switch filter {
+	case "", "all":
+		return true
+	case "reported":
+		return e.ReportedOnly
+	default:
+		return !e.ReportedOnly && e.Part == filter
+	}
+}
+
 func (a *app) cardPage(t tr, st *store.State, s page, who string) *wire.View {
 	today := latestActiveDay(st)
 	if today == "" && a.c != nil {
@@ -1250,11 +1317,11 @@ func (a *app) cardPage(t tr, st *store.State, s page, who string) *wire.View {
 			break
 		}
 	}
-	tierText := t.s("常规联系人（Standard）", "Standard contact")
+	tierText := t.s("常规联系人", "Contact")
 	if card != nil && card.LocalOnly {
-		tierText = t.s("重点人物 · 仅插件内（LocalOnly）", "Focus · Plugin-local only")
+		tierText = t.s("重点人物 · 仅保存在插件内", "Focus · kept only in this plugin")
 	} else if isFocus {
-		tierText = t.s("重点人物画像（Focus）", "Focus portrait")
+		tierText = t.s("重点人物", "Focus person")
 	}
 	head = append(head, secondary(tierText))
 
@@ -1326,145 +1393,72 @@ func (a *app) cardPage(t tr, st *store.State, s page, who string) *wire.View {
 		sumItems = append(sumItems, secondary(t.s("证据仍在积累中，攒够后会生成 2–4 句综合画像总览。",
 			"Evidence is still accumulating; a 2–4 sentence summary will appear once enough facts and signals settle.")))
 	}
+	if card != nil && strings.TrimSpace(card.Advice) != "" && entry.On(st.Switches, entry.K15Inferred) {
+		sumItems = append(sumItems, toned(t.s("沟通建议：", "Communication tip: ")+short(card.Advice, 400), wire.ToneNeutral))
+	}
 	v.Sections = append(v.Sections, wire.Section{
 		Title: t.s("综合画像总览（仅供参考）", "Portrait summary (for reference only)"),
-		Footer: t.s("仅在插件页与 relationships 私有通道可见，不直接写入对外草稿。",
+		Footer: t.s("仅在插件页与人物关系的私人通道可见，不直接写入对外草稿。",
 			"Visible only here and via the relationships scene-gated channel; never pasted into outbound drafts."),
 		Items: sumItems,
 	})
 
-	all := cardLines(st, persons)
-	exits := exitIndex(a.exitsDir())
-	back := page{Tab: tabPeople, Open: "card:" + who}
-	const maxCardRows = 180
-	budget := maxCardRows
-	var reported []*entry.Entry
-
-	// Helper to collect rows for a slice of parts while separating ReportedOnly entries into their own section.
-	collectPartRows := func(part string) []wire.Component {
-		var items []wire.Component
-		if part == entry.PartInferred && !entry.On(st.Switches, entry.K15Inferred) {
-			items = append(items, secondary(t.s("推断侧写已关（K15）。", "Inferred profiles are off (K15).")))
+	var list []*entry.Entry
+	for _, e := range st.Entries {
+		if e.Facet == entry.People && slices.Contains(persons, e.Person) && browsableHotEntry(e) && cardPartMatches(e, s.PartFilter) && entryMatchesQuery(e, s.Query) {
+			list = append(list, e)
 		}
-		if part == entry.PartInferred && card != nil && strings.TrimSpace(card.Advice) != "" && entry.On(st.Switches, entry.K15Inferred) {
-			items = append(items, toned(t.s("沟通建议：", "Communication tip: ")+short(card.Advice, 400), wire.ToneNeutral))
+	}
+	back := s
+	listTitle := t.f("人物条目（%d）", "Person entries (%d)", len(list))
+	sections := pagedEntrySections(t, list, s, back, exitIndex(a.exitsDir()), listTitle, "card", 40, func(e *entry.Entry, r *wire.Component) {
+		partNames := map[string][2]string{
+			entry.PartFact: {"事实", "fact"}, entry.PartInferred: {"推断（仅供参考）", "inferred, for reference"},
+			entry.PartUserEval: {"你的评价", "your evaluation"}, entry.PartCommitment: {"承诺", "commitment"},
 		}
-		skipped := 0
-		for _, e := range all {
-			if e.Part != part || e.Deleted {
-				continue
+		if !e.ReportedOnly {
+			if n := partNames[e.Part]; n[0] != "" {
+				r.Subtitle = t.s(n[0], n[1]) + " · " + r.Subtitle
 			}
-			if e.ReportedOnly {
-				reported = append(reported, e)
-				continue
-			}
-			if budget <= 0 {
-				skipped++
-				continue
-			}
-			r := entryRow(t, e, exits[e.ID], back)
-			if e.Type != "" {
-				if dl := t.peopleDimLabel(e.Type); dl != e.Type {
-					r.Subtitle = dl + " · " + r.Subtitle
-				}
-			}
-			if n := st.EntryEvidenceCount(e); part == entry.PartInferred && n < fewEvidence {
+		}
+		if dim := t.peopleDimLabel(e.Type); dim != e.Type && dim != t.fieldLabel(e.Type) {
+			r.Subtitle = dim + " · " + r.Subtitle
+		}
+		if e.ReportedOnly {
+			r.Subtitle = short(formatReportedAttribution(t, st, e)+" · "+r.Subtitle, 1000)
+		}
+		if e.Part == entry.PartInferred {
+			if n := st.EntryEvidenceCount(e); n < fewEvidence {
 				r.Subtitle += t.f(" · 证据少（%d 条）", " · little evidence (%d)", n)
 			}
-			if part == entry.PartUserEval {
-				r.Subtitle += t.s(" · 只在你自己的理解里", " · for your own understanding only")
+		}
+		if e.Part == entry.PartUserEval {
+			r.Subtitle += t.s(" · 只在你自己的理解里", " · for your own understanding only")
+		}
+		if e.Part == entry.PartCommitment && e.Commitment != nil {
+			dir := t.s("我答应对方", "you owe them")
+			if e.Commitment.To == entry.WhoSelf {
+				dir = t.s("对方答应我", "they owe you")
 			}
-			if part == entry.PartCommitment && e.Commitment != nil {
-				dir := t.s("我答应对方", "you owe them")
-				if e.Commitment.To == entry.WhoSelf {
-					dir = t.s("对方答应我", "they owe you")
-				}
-				r.Subtitle = dir + " · " + r.Subtitle
-				if slices.Contains(e.Flags, curate.PossiblyOverdue) || (e.Commitment.Done == "" && e.Commitment.Due != "" && today != "" && e.Commitment.Due < today) {
-					r.Badge = &wire.Badge{Text: t.s("可能逾期", "Possibly overdue"), Tone: wire.ToneDanger}
-				}
+			r.Subtitle = dir + " · " + r.Subtitle
+			if !markedWrong(lastMark(e.Verdicts)) && e.ValidTo == "" && e.Status != entry.Retired && (slices.Contains(e.Flags, curate.PossiblyOverdue) || (e.Commitment.Done == "" && e.Commitment.Due != "" && today != "" && e.Commitment.Due < today)) {
+				r.Subtitle += t.s(" · 可能逾期", " · possibly overdue")
 			}
-			items = append(items, r)
-			budget--
 		}
-		if skipped > 0 {
-			items = append(items, secondary(t.f("还有 %d 条（按计数 × 来源种数排在后面）", "%d more (lower by count × kinds of source)", skipped)))
-		}
-		if len(items) == 0 {
-			items = append(items, secondary(t.s("还没有", "None yet")))
-		}
-		return items
+	})
+	v.Sections = append(v.Sections, sections...)
+	v.Search = &wire.Search{Value: s.Query, Placeholder: t.s("搜索这张人物卡里的事实、评价或承诺", "Search facts, evaluations and commitments in this card"), Action: wire.Action{ID: "card:search"}}
+	partValue := s.PartFilter
+	if partValue == "" {
+		partValue = "all"
 	}
-
-	// ---- Facts, identity, relation & shared focus ----
-	v.Sections = append(v.Sections, wire.Section{
-		Title: t.s("事实 · 身份关系与共同事项", "Facts · identity, relation & shared focus"),
-		Items: collectPartRows(entry.PartFact),
-	})
-
-	// ---- Communication & decision style (Inferred profile · for reference only) ----
-	v.Sections = append(v.Sections, wire.Section{
-		Title: t.s("推断的侧写 · 沟通与决策风格（仅供参考）", "Inferred profile · communication & decision style (for reference only)"),
-		Footer: t.s("一律标「仅供参考」并附证据数；不构成客观定论，也不直接发给对方。",
-			"Always marked for reference only with evidence counts; never treated as hard fact or sent externally."),
-		Items: collectPartRows(entry.PartInferred),
-	})
-
-	// ---- My own words about them ----
-	v.Sections = append(v.Sections, wire.Section{
-		Title: t.s("我的原话评价", "What you said about them (your words)"),
-		Items: collectPartRows(entry.PartUserEval),
-	})
-
-	// ---- Bidirectional commitments ----
-	v.Sections = append(v.Sections, wire.Section{
-		Title: t.s("双向承诺", "Commitments"),
-		Footer: t.s("到期前进周报；过期没完成证据的标「可能逾期」，不自动关。",
-			"Due ones go into the weekly report; past due with no sign of being done they are marked possibly overdue, never closed by themselves."),
-		Items: collectPartRows(entry.PartCommitment),
-	})
-
-	// ---- Independent reported-mentions section (mandatory speaker/source/date attribution) ----
-	if len(reported) > 0 && s.Show != "reported" {
-		p := s
-		p.Show = "reported"
-		v.Sections = append(v.Sections, wire.Section{
-			Title: t.s("他人转述线索 · 只来自转述（默认折叠）", "Reported mentions · Reported by others only (folded)"),
-			Footer: t.s("仅来自第三方的转述默认折叠，绝不当作本人客观事实；展开后每条强制标明说话人、来源与日期。",
-				"Third-party reports are folded by default and never treated as direct facts; unfolding shows speaker, source, and date."),
-			Items: []wire.Component{row(
-				t.f("别人说起他的 %d 条线索：点开查看（带说话人出处）", "%d lines others said about them: open to see with speaker attribution", len(reported)),
-				"", nil, ext.Open("open:reported", "", p, title),
-			)},
-		})
-	} else if len(reported) > 0 {
-		var repItems []wire.Component
-		for i, e := range reported {
-			if i >= 40 {
-				repItems = append(repItems, secondary(t.f("还有 %d 条转述线索", "%d more reported clues", len(reported)-i)))
-				break
-			}
-			attr := formatReportedAttribution(t, st, e)
-			r := entryRow(t, e, exits[e.ID], back)
-			r.Title = short(attr+" "+e.Shown(), 130)
-			r.Subtitle = short(attr+" · "+r.Subtitle, 300)
-			r.Badge = &wire.Badge{Text: t.s("他人转述", "Reported"), Tone: wire.ToneCaution}
-			repItems = append(repItems, r)
-		}
-		p := s
-		p.Show = ""
-		repItems = append(repItems, row(t.s("收起转述线索", "Fold reported mentions"), "", nil, ext.Open("open:reported:fold", "", p, title)))
-		v.Sections = append(v.Sections, wire.Section{
-			Title: t.f("他人转述线索（%d · 强制标明来源）", "Reported mentions (%d · attributed)", len(reported)),
-			Footer: t.s("以上内容均来自第三方转述而非本人直接言行，已强制标注 [转述 · 来自 <说话人> · <来源> <日期>]。",
-				"All items above came from third-party reports rather than direct interaction, tagged with speaker, source, and date."),
-			Items: repItems,
-		})
-	} else {
-		v.Sections = append(v.Sections, wire.Section{
-			Title: t.s("他人转述线索", "Reported mentions"),
-			Items: []wire.Component{secondary(t.s("暂无仅来自他人转述的线索。", "No third-party reported mentions."))},
-		})
+	v.Filter = &wire.Filter{Name: "part", Value: partValue, Action: wire.Action{ID: "card:filter"}, Choices: []wire.Choice{
+		{Value: "all", Title: t.s("全部", "All")}, {Value: entry.PartFact, Title: t.s("事实", "Facts")},
+		{Value: entry.PartInferred, Title: t.s("推断", "Inferred")}, {Value: entry.PartUserEval, Title: t.s("评价", "Evaluation")},
+		{Value: entry.PartCommitment, Title: t.s("承诺", "Commitments")}, {Value: "reported", Title: t.s("转述", "Reported")},
+	}}
+	if !entry.On(st.Switches, entry.K15Inferred) {
+		v.Sections = append(v.Sections, wire.Section{Items: []wire.Component{secondary(t.s("推断侧写已关；已有条目仍可在这里找到。", "Inferred profiles are off; existing entries remain findable here."))}})
 	}
 
 	return v

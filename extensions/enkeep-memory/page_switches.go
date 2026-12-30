@@ -182,7 +182,7 @@ func (a *app) switchesPage(t tr, st *store.State) []wire.Section {
 	for _, c := range entry.CategoryNames {
 		k22 = append(k22, switchRow(t, set, entry.K22Resident+"."+c, t.sensitiveLabel(c), "")...)
 	}
-	out = append(out, wire.Section{Title: "K22 " + t.s("分类进常驻出口（健康、财务、关系、情感、证件与法律）", "Categories in the resident exits (health, money, relationships, emotions, papers and legal)"),
+	out = append(out, wire.Section{Title: t.s("分类进常驻出口（健康、财务、关系、情感、证件与法律）", "Categories in the resident exits (health, money, relationships, emotions, papers and legal)"),
 		Footer: t.s("每个空间都收集，健康空间也一样；带分类的条目打上标签，按场景用：默认不进常驻出口（每轮附带的规矩、agent 规则、画像和项目文件），只在查询点名这一类时给；评价和推断从不给。打开某一类，它才进常驻出口。凭据从不保存。", "Every space is collected, the health space too; entries in a category are tagged and used by scene: by default they stay out of the resident exits (the per-turn rules, the agents' rules, the profile and project files) and a look-up gets them only when it names the category; evaluations and inferences never. Turning a category on lets it into the resident exits. Credentials are never kept."),
 		Items:  k22})
 

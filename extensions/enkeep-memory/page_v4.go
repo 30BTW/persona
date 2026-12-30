@@ -104,6 +104,8 @@ func lastMark(vs []entry.Verdict) string {
 	return ""
 }
 
+func markedWrong(mark string) bool { return mark == "wrong" || mark == "unsupported" }
+
 // verdictSeg is one entry's right / wrong / not sure control on the check page (a segmented choice acts at once).
 // F1 adds "not in the source".
 func verdictSeg(t tr, name, cur string, f1 bool) wire.Component {
@@ -112,7 +114,7 @@ func verdictSeg(t tr, name, cur string, f1 bool) wire.Component {
 	}
 	choices := []wire.Choice{{Value: "none", Title: t.s("未判", "Unmarked")}, {Value: "right", Title: t.markLabel("right")},
 		{Value: "wrong", Title: t.markLabel("wrong")}}
-	if f1 {
+	if f1 || cur == "unsupported" {
 		choices = append(choices, wire.Choice{Value: "unsupported", Title: t.s("出处不支持", "Unsupported")})
 	}
 	choices = append(choices, wire.Choice{Value: "unsure", Title: t.markLabel("unsure")})
@@ -571,7 +573,7 @@ func (a *app) exitsSection(ctx context.Context, t tr, st *store.State) wire.Sect
 	}
 	rows = append(rows, toned(a.runtimeLine(ctx, t, st), wire.ToneNeutral))
 	return wire.Section{Title: t.s("送到助手那里了没有", "What reached the assistant"), Items: rows,
-		Footer: t.s("出口 F（请示时附「按以往会选」）是每轮说明块里的一行说明，跟着 A 走。界面和周报（G）不用等 hub。", "Exit F (\"you would usually pick…\" on questions) is a line in the per-turn block and goes with A. The page and the weekly report (G) need no hub change.")}
+		Footer: t.s("请示时附「按以往会选」是每轮说明块里的一行说明，随每轮说明块生效。界面和周报不用等 hub。", "\"You would usually pick…\" on questions is a line in the per-turn block and goes with it. The page and weekly report need no hub change.")}
 }
 
 // runtimeLine is "your assistant runs on X; the per-turn block takes effect at Y" (6.2), honest about what is not

@@ -276,8 +276,8 @@ func TestV05StartPortraitLedgerPeoplePagesBothLanguages(t *testing.T) {
 		"重点画像 1 人 · 已写入知识库人物页 0 人 · 待确认 0 人 · 自动写回：",
 		"立即同步人物页",
 		"添加人物 / 绑定别名",
-		"重点人物画像 · Focus",
-		"其他交集联系人 · Standard",
+		"重点人物（1）",
+		"其他联系人（1）",
 		"加入重点",
 	} {
 		if !strings.Contains(pplZH, want) {
@@ -295,23 +295,22 @@ func TestV05StartPortraitLedgerPeoplePagesBothLanguages(t *testing.T) {
 		"人物档案与写回状态",
 		"互动节奏：",
 		"综合画像总览（仅供参考）",
-		"事实 · 身份关系与共同事项",
-		"推断的侧写 · 沟通与决策风格（仅供参考）",
-		"决策偏好",
-		"我的原话评价",
-		"双向承诺",
-		"可能逾期",
-		"他人转述线索 · 只来自转述（默认折叠）",
+		"人物条目（",
+		"事实",
+		"推断（仅供参考）",
+		"他人转述",
 	} {
 		if !strings.Contains(cardFolded, want) {
 			t.Errorf("card page missing %q", want)
 		}
 	}
-	if strings.Contains(cardFolded, "据说周五去集市卖果酱") {
-		t.Error("folded card leaked reported-only quote")
+	if !strings.Contains(cardFolded, "据说周五去集市卖果酱") {
+		t.Error("unified card list lost reported-only quote")
 	}
-	_, cardOpen := render(t, a, page{Tab: tabPeople, Open: "card:person:lark-u2", Show: "reported"}, "zh-Hans")
-	if !strings.Contains(cardOpen, "[转述 · 来自 user-b · chats/g 2026-11-05]") || !strings.Contains(cardOpen, "据说周五去集市卖果酱") {
+	_, cardOpen := render(t, a, page{Tab: tabPeople, Open: "card:person:lark-u2", PartFilter: "reported"}, "zh-Hans")
+	if !strings.Contains(cardOpen, "他人转述 · 来自 user-b") || !strings.Contains(cardOpen, "消息来源") ||
+		!strings.Contains(cardOpen, "2026-11-05") || strings.Contains(cardOpen, "chats/g") ||
+		!strings.Contains(cardOpen, "据说周五去集市卖果酱") {
 		t.Errorf("unfolded card missing mandatory reported attribution: %s", cardOpen)
 	}
 

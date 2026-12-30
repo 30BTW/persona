@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -254,7 +255,7 @@ func TestPR1TodayCardLimitsAndDate(t *testing.T) {
 	for _, sec := range home.Sections {
 		for _, item := range sec.Items {
 			if item.Type == wire.ComponentHeader {
-				if len(item.Facts) != 1 || !strings.Contains(item.Facts[0].Value, "还没有完成的日级整理") || strings.Contains(item.Facts[0].Value, snap.Profile.Day) {
+				if len(item.Facts) != 1 || !strings.Contains(item.Facts[0].Value, "还没整理过") || strings.Contains(item.Facts[0].Value, snap.Profile.Day) {
 					t.Fatalf("unexpected startup date/progress: %+v", item.Facts)
 				}
 			}
@@ -592,7 +593,7 @@ func (c *pr1Client) want(t *testing.T, want page) {
 	if err := json.Unmarshal([]byte(c.view.State), &got); err != nil {
 		t.Fatalf("v%d %s: %v", c.params.UIVersion, c.view.Title, err)
 	}
-	if got != want || c.view.Title == "不见了" {
+	if !reflect.DeepEqual(got, want) || c.view.Title == "不见了" {
 		t.Fatalf("v%d got %+v, want %+v", c.params.UIVersion, got, want)
 	}
 }

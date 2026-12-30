@@ -87,24 +87,35 @@ func (a *app) curationStatus(t tr, st *store.State) string {
 func curationStatusAt(t tr, st *store.State, dailyAt string, paused, running bool, now time.Time) string {
 	day := lastDailyDay(st)
 	finished := lastDailyFinished(st)
-	active := running || (!finished.IsZero() && now.Sub(finished) <= 36*time.Hour)
 	expected := expectedDailyPeriod(now, dailyAt)
 	behind := day == "" || (expected != "" && day < expected)
 	state := t.s("自动整理开着", "automatic curation is on")
 	switch {
+	case running:
+		state = t.s("正在整理", "curating now")
 	case paused:
 		state = t.s("自动整理现在暂停着", "automatic curation is paused")
 	case dailyAt == "":
 		state = t.s("自动整理现在关着", "automatic curation is off")
-	case !active:
+	case modelPauseActive(st):
+		state = t.s("自动整理在等模型恢复", "automatic curation is waiting for the model")
+	case day == "":
+		state = t.s("还没整理过，等下一次自动整理", "no daily run yet; waiting for the next automatic run")
+	case now.Sub(finished) > 36*time.Hour:
 		state = t.s("自动整理现在停着", "automatic curation has stalled")
 	case behind:
-		state = t.s("正在补前面的", "catching up on earlier days")
+		state = t.s("自动整理开着，还差前面几天", "automatic curation is on; earlier days are still catching up")
 	}
 	if day == "" {
-		return t.s("还没有完成的日级整理；", "No finished daily run yet; ") + state
+		return state
 	}
-	return t.f("内容整理到 %s，%s", "Curated through %s; %s", day, state)
+	date := day
+	if !t.en {
+		if d, err := time.Parse("2006-01-02", day); err == nil {
+			date = fmt.Sprintf("%d月%d日", d.Month(), d.Day())
+		}
+	}
+	return t.f("内容整理到 %s，%s", "Curated through %s; %s", date, state)
 }
 
 func expectedDailyPeriod(now time.Time, at string) string {
@@ -275,7 +286,7 @@ func (a *app) todayCard(t tr, st *store.State, version int) *wire.View {
 		updated = t.s("还没运行", "not run yet")
 	}
 	head := wire.Component{Type: wire.ComponentHeader, Title: t.s("enkeep 记忆", "enkeep memory"),
-		Subtitle: t.s("助手如何理解你", "How the assistant understands you")}
+		Subtitle: a.curationStatus(t, st)}
 	stats := []wire.Stat{
 		{Label: t.s("建议先看", "Review first"), Value: fmt.Sprint(priority), Tone: toneForCount(priority)},
 		{Label: t.s("最近整理", "Updated"), Value: updated},

@@ -1171,6 +1171,71 @@ func enforceConfirmedQuoteGate(cl *PortraitClaim, spec DimSpec) {
 	}
 }
 
+const claimQuoteMaxDepth = 3
+
+type claimQueueNode struct {
+	id    string
+	depth int
+}
+
+type claimEntryTraversal struct {
+	st       *store.State
+	queue    []claimQueueNode
+	enqueued map[string]bool
+}
+
+// newClaimEntryTraversal is the single lookup traversal shared by quote generation
+// and provenance display: direct IDs and ledger-rule reverse links, then members.
+func newClaimEntryTraversal(st *store.State, evIDs []string) *claimEntryTraversal {
+	w := &claimEntryTraversal{st: st, enqueued: map[string]bool{}}
+	if st == nil {
+		return w
+	}
+	for _, raw := range evIDs {
+		w.enqueue(raw, 0)
+	}
+	return w
+}
+
+func (w *claimEntryTraversal) enqueue(raw string, depth int) {
+	id := baseEntryID(raw)
+	if id == "" || w.enqueued[id] {
+		return
+	}
+	if w.st.Entries[id] != nil {
+		w.enqueued[id] = true
+		w.queue = append(w.queue, claimQueueNode{id: id, depth: depth})
+		return
+	}
+	// Reverse-lookup ledger rule IDs against live entries linked via e.LedgerRef.
+	if isLedgerRuleID(id) {
+		var linked []string
+		for eid, e := range w.st.Entries {
+			if e != nil && strings.TrimSpace(e.LedgerRef) == id && !w.enqueued[eid] {
+				linked = append(linked, eid)
+			}
+		}
+		sort.Strings(linked)
+		for _, eid := range linked {
+			w.enqueued[eid] = true
+			w.queue = append(w.queue, claimQueueNode{id: eid, depth: depth})
+		}
+	}
+}
+
+func (w *claimEntryTraversal) addMembers(cur claimQueueNode, e *entry.Entry) {
+	if cur.depth >= claimQuoteMaxDepth {
+		return
+	}
+	for _, mid := range e.Members {
+		w.enqueue(mid, cur.depth+1)
+	}
+}
+
+func normalizedQuoteText(text string) string {
+	return clipRunes(cleanLine(strings.TrimSpace(text)), 180)
+}
+
 // hydrateQuotesForClaim resolves up to n representative, deduplicated backing quotes from st for evIDs,
 // penetrating class/abstract Members (up to 3 hops, cycle-safe) and ledger_synced backing entries.
 // Genuine non-S6 direct user quotes (entry.IsOwnerQuote(..., ProfileDefault)) are prioritized before confirmed-seed /
@@ -1182,42 +1247,8 @@ func hydrateQuotesForClaim(st *store.State, evIDs []string, n int) []PortraitQuo
 	if n <= 0 {
 		n = MaxQuotesPerClaim
 	}
-	const maxDepth = 3
-
-	type queueNode struct {
-		id    string
-		depth int
-	}
-	var queue []queueNode
-	enqueued := map[string]bool{}
-	enqueue := func(raw string, depth int) {
-		id := baseEntryID(raw)
-		if id == "" || enqueued[id] {
-			return
-		}
-		if st.Entries[id] != nil {
-			enqueued[id] = true
-			queue = append(queue, queueNode{id: id, depth: depth})
-			return
-		}
-		// Reverse-lookup ledger rule IDs against live entries linked via e.LedgerRef.
-		if isLedgerRuleID(id) {
-			var linked []string
-			for eid, e := range st.Entries {
-				if e != nil && strings.TrimSpace(e.LedgerRef) == id && !enqueued[eid] {
-					linked = append(linked, eid)
-				}
-			}
-			sort.Strings(linked)
-			for _, eid := range linked {
-				enqueued[eid] = true
-				queue = append(queue, queueNode{id: eid, depth: depth})
-			}
-		}
-	}
-	for _, raw := range evIDs {
-		enqueue(raw, 0)
-	}
+	const maxDepth = claimQuoteMaxDepth
+	traversal := newClaimEntryTraversal(st, evIDs)
 
 	type candQuote struct {
 		tier  int // 0 = IsOwnerQuote(ProfileDefault), 1 = non-S6 confirmed-seed/self-report/WhoSelf fallback
@@ -1227,8 +1258,8 @@ func hydrateQuotesForClaim(st *store.State, evIDs []string, n int) []PortraitQuo
 	var cands []candQuote
 	seenNorm := map[string]int{} // normQ -> index in cands
 
-	for head := 0; head < len(queue); head++ {
-		cur := queue[head]
+	for head := 0; head < len(traversal.queue); head++ {
+		cur := traversal.queue[head]
 		e := st.Entries[cur.id]
 		if e == nil {
 			continue
@@ -1249,7 +1280,7 @@ func hydrateQuotesForClaim(st *store.State, evIDs []string, n int) []PortraitQuo
 			default:
 				continue
 			}
-			cleaned := clipRunes(cleanLine(q), 180)
+			cleaned := normalizedQuoteText(q)
 			nq := norm.Q(cleaned)
 			if nq == "" {
 				continue
@@ -1274,12 +1305,11 @@ func hydrateQuotesForClaim(st *store.State, evIDs []string, n int) []PortraitQuo
 		if cur.depth < maxDepth && len(e.Members) > 0 {
 			missingMember := false
 			for _, mid := range e.Members {
-				if st.Entries[mid] != nil {
-					enqueue(mid, cur.depth+1)
-				} else {
+				if st.Entries[mid] == nil {
 					missingMember = true
 				}
 			}
+			traversal.addMembers(cur, e)
 			if missingMember {
 				if ms := st.MemberSummaryOf(e); ms != nil {
 					for _, mpq := range ms.PortraitQuotes {
@@ -1290,7 +1320,7 @@ func hydrateQuotesForClaim(st *store.State, evIDs []string, n int) []PortraitQuo
 						if q == "" {
 							continue
 						}
-						cleaned := clipRunes(cleanLine(q), 180)
+						cleaned := normalizedQuoteText(q)
 						nq := norm.Q(cleaned)
 						if nq == "" {
 							continue
@@ -1887,4 +1917,54 @@ func clipRunesSentence(s string, n int) string {
 func EntryMayClaim(st *store.State, e *entry.Entry, lang string) bool {
 	_, _, _, ok := claimFromEntry(st, e, lang)
 	return ok
+}
+
+// QuoteEvidenceResolution contains every evidence row matching one quote.
+type QuoteEvidenceResolution struct {
+	Evidence []entry.Evidence
+}
+
+type quoteEvidenceKey struct {
+	ref  string
+	text string
+}
+
+// ResolveQuoteEvidenceForClaim resolves every quote in one claim with one traversal.
+// Unlike generation, it neither deduplicates nor filters by speaker: automated and
+// reported quotes are valid evidence. Ref and cleaned, clipped text must both match.
+// It deliberately does not classify speakers; the page renders each row and decides
+// whether their visible speaker labels agree.
+func ResolveQuoteEvidenceForClaim(st *store.State, cl PortraitClaim, quotes []PortraitQuote) []QuoteEvidenceResolution {
+	out := make([]QuoteEvidenceResolution, len(quotes))
+	if st == nil {
+		return out
+	}
+	byKey := map[quoteEvidenceKey][]int{}
+	for i, q := range quotes {
+		want := normalizedQuoteText(q.Text)
+		if want == "" {
+			continue
+		}
+		key := quoteEvidenceKey{ref: q.Ref, text: want}
+		byKey[key] = append(byKey[key], i)
+	}
+	traversal := newClaimEntryTraversal(st, claimLookupIDs(cl))
+	for head := 0; head < len(traversal.queue); head++ {
+		cur := traversal.queue[head]
+		e := st.Entries[cur.id]
+		if e == nil {
+			continue
+		}
+		for _, ev := range st.EntryEvidence(e) {
+			want := normalizedQuoteText(st.QuoteOf(ev))
+			if want == "" {
+				continue
+			}
+			for _, i := range byKey[quoteEvidenceKey{ref: ev.Ref, text: want}] {
+				out[i].Evidence = append(out[i].Evidence, ev)
+			}
+		}
+		traversal.addMembers(cur, e)
+	}
+	return out
 }

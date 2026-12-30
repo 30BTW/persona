@@ -190,7 +190,7 @@ func TestPeopleTabAndLedgerPageScaleLatency(t *testing.T) {
 	foundStandard := false
 	foundPager := false
 	for _, s := range secs {
-		if strings.Contains(s.Title, "Standard") {
+		if strings.Contains(s.Title, "其他联系人") {
 			foundStandard = true
 		}
 		for _, it := range s.Items {

@@ -104,6 +104,11 @@ func act(t *testing.T, a *app, s page, action string, values map[string]string, 
 	if err != nil {
 		t.Fatal(err)
 	}
+	if res.View != nil {
+		if err := wire.CheckView(res.View); err != nil {
+			t.Fatalf("action %s from page %+v returns an invalid view: %v", action, s, err)
+		}
+	}
 	var next page
 	if res.View != nil {
 		_ = json.Unmarshal([]byte(res.View.State), &next)
@@ -186,24 +191,24 @@ func TestV4PagesBothLanguages(t *testing.T) {
 	}
 	// The per-facet list still carries the detailed notes and the old wording.
 	_, facetZH := render(t, a, page{Tab: tabFacets, Facet: string(entry.Interaction)}, "zh-Hans")
-	for _, want := range []string{"① 和 AI 的交互", "没有 Agent 会话"} {
+	for _, want := range []string{"没有 Agent 会话"} {
 		if !strings.Contains(facetZH, want) {
 			t.Errorf("the facet list does not say %q", want)
 		}
 	}
-	// The card: facts, inferred lines labelled with little evidence, the reported-only line folded until opened.
+	// The card uses one searchable/paged list with explicit part labels.
 	_, card := render(t, a, page{Tab: tabPeople, Open: "card:person:lark-u2"}, "zh-Hans")
-	for _, want := range []string{"事实", "推断的侧写", "证据少（1 条）", "只来自转述（默认折叠）"} {
+	for _, want := range []string{"人物条目", "推断（仅供参考）", "证据少（1 条）", "他人转述"} {
 		if !strings.Contains(card, want) {
 			t.Errorf("the card does not show %q: %s", want, card)
 		}
 	}
-	if strings.Contains(card, "据说周五去集市卖果酱") {
-		t.Errorf("a reported-only line is not folded: %s", card)
+	if !strings.Contains(card, "据说周五去集市卖果酱") {
+		t.Errorf("a reported-only line is not findable in the unified list: %s", card)
 	}
-	_, open := render(t, a, page{Tab: tabPeople, Open: "card:person:lark-u2", Show: "reported"}, "zh-Hans")
+	_, open := render(t, a, page{Tab: tabPeople, Open: "card:person:lark-u2", PartFilter: "reported"}, "zh-Hans")
 	if !strings.Contains(open, "据说周五去集市卖果酱") {
-		t.Errorf("the reported-only line does not unfold: %s", open)
+		t.Errorf("the reported filter lost the reported line: %s", open)
 	}
 }
 

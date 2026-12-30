@@ -89,7 +89,8 @@ func TestFacetJudgementAndWorkflowManyTypesSchemaAndPaging(t *testing.T) {
 			if !foundMore {
 				t.Fatalf("expected pager on facet %s (%s) with 420 types", f, locale)
 			}
-			render(t, a, page{Tab: tabFacets, Facet: string(f), Sub: "40"}, locale)
+			_, next := act(t, a, page{Tab: tabFacets, Facet: string(f)}, "facet:next", map[string]string{"to": "40"}, locale)
+			render(t, a, next, locale)
 		}
 	}
 }

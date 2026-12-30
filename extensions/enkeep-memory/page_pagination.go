@@ -8,6 +8,7 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -76,15 +77,15 @@ func parseOffset(sub string) int {
 	return n
 }
 
-func pagerTarget(sub string, values map[string]string, forward bool) string {
+func pagerTarget(sub string, values map[string]string, forward bool, size int) string {
 	if to := values["to"]; to != "" {
 		return to
 	}
 	off := parseOffset(sub)
 	if forward {
-		off += 40
+		off += size
 	} else {
-		off = max(0, off-40)
+		off = max(0, off-size)
 	}
 	return fmt.Sprint(off)
 }
@@ -126,6 +127,25 @@ func pagerSection(t tr, scope string, w pagerWindow) wire.Section {
 // pagerAction returns true when act is one of the in-place pager actions.
 func isPagerAction(act, scope string) bool {
 	return act == scope+":prev" || act == scope+":next"
+}
+
+var browsingPageSizes = map[string]int{
+	"facet": 40, "deleted": 40, "people": 40, "people-focus": 40, "people-entries": 40,
+	"card": 40, "evidence": 20, "related-counters": 40, "related-members": 40,
+}
+
+func browsingPageSize(scope string) int { return browsingPageSizes[scope] }
+
+func isAnyPagerAction(act string) bool {
+	i := strings.LastIndex(act, ":")
+	return i > 0 && (act[i+1:] == "prev" || act[i+1:] == "next")
+}
+
+func pagerScope(act string) string {
+	if !isAnyPagerAction(act) {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(act, ":prev"), ":next")
 }
 
 // pagerDirection reports whether a pager action moves forward.
