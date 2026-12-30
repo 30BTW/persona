@@ -1613,6 +1613,11 @@ Run `swift test --package-path apple/Packages/PersonaSettings -Xswiftc -warnings
 chart scales, stacks, gaps and category coordinates. The lean build includes this package; Watch, widgets and share extensions
 do not use it. `ExtensionFormV18Tests` and `DataChartSelectionTests` exercise bindings and selection in the iOS host.
 
+**PersonaChat** (`apple/Packages/PersonaChat`, #49348): the iOS and visionOS composer hosts pass values to the banner
+coordinator. The package has no dependencies. Run `swift test --package-path apple/Packages/PersonaChat -Xswiftc
+-warnings-as-errors` on Linux or Mac for the priority and critical prompt tests. They no longer run in `PersonaTests`.
+The lean build still compiles the package; Watch, widgets and share extensions do not link it.
+
 **PersonaWire** (`apple/Packages/PersonaWire`, #7895): the Foundation-only wire layer every app target links, the watch,
 widgets and extensions included. Its tests run with `xcrun swift test --package-path apple/Packages/PersonaWire -Xswiftc
 -warnings-as-errors`, as the `packages` lane of `scripts/ci/apple.sh` runs them (#12734). The flag on the command line also
