@@ -57,7 +57,7 @@ func TestManifestContributionsAndReadOnlyPackaging(t *testing.T) {
 		t.Fatalf("home contribution = %+v", page)
 	}
 	shortcuts, _ := contributes["shortcuts"].([]any)
-	if len(shortcuts) != 7 {
+	if len(shortcuts) != 8 {
 		t.Fatalf("shortcut contributions = %+v", shortcuts)
 	}
 	for _, point := range []string{"schedules", "tools", "device_relay", "app_endpoints"} {

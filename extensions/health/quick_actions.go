@@ -22,6 +22,7 @@ import (
 // the generic Manager applies the declared audience/source/approval policy before this code runs.
 const (
 	quickWaterToday     = "water_today"
+	quickProteinToday   = "protein_today"
 	quickWaterDrink     = "water_drink"
 	quickWaterAmount    = "water_amount"
 	quickTell           = "health_tell"
@@ -33,6 +34,7 @@ const (
 func (svc *service) quickShortcuts() map[string]ext.Shortcut {
 	actions := map[string]ext.Shortcut{
 		quickWaterToday:     svc.quickWaterToday,
+		quickProteinToday:   svc.quickProteinToday,
 		quickWaterDrink:     svc.quickWaterWrite(quickWaterDrink),
 		quickWaterAmount:    svc.quickWaterWrite(quickWaterAmount),
 		quickTell:           svc.quickTellHealth,
@@ -136,6 +138,42 @@ func (svc *service) quickWaterToday(ctx context.Context, r *ext.ShortcutRequest)
 				Goal: func() *int64 { v := int64(dashboard.Water.Goal) * 10; return &v }(), Unit: "ml"},
 		},
 		Options: []wire.QuickOption{{ID: "cup", Label: fmt.Sprintf("%d ml", settings.Water.Cup)}},
+	}
+	return &wire.ShortcutResult{Quick: &wire.QuickResult{Snapshot: snapshot}}, nil
+}
+
+func (svc *service) quickProteinToday(ctx context.Context, r *ext.ShortcutRequest) (*wire.ShortcutResult, error) {
+	caller, err := quickCaller(r)
+	if err != nil {
+		return nil, err
+	}
+	current := svc.currentIntake()
+	if r.Quick.Mode != wire.QuickModeSnapshot || current == nil {
+		return nil, &ext.Error{Code: "invalid", Message: "protein_today answers snapshots only"}
+	}
+	if err := current.BindQuickInstallation(ctx, caller.Installation); err != nil {
+		return nil, healthQuickError(err)
+	}
+	dashboard, err := current.Dashboard(ctx, 1)
+	if err != nil {
+		return nil, healthQuickError(err)
+	}
+	items, err := current.Items(ctx)
+	if err != nil {
+		return nil, healthQuickError(err)
+	}
+	now := svc.clock.Now().UTC()
+	snapshot := &wire.QuickSnapshot{
+		ObservedAt: now, ValidUntil: now.Add(5 * time.Minute), DayEnd: dashboard.Until.UTC(),
+		Timezone: dashboard.Zone,
+		Metrics:  []wire.QuickMetric{},
+		Options:  []wire.QuickOption{},
+	}
+	if slices.Contains(items.Items, intake.ItemProtein) {
+		goal := int64(dashboard.Protein.Goal) * 10
+		snapshot.Metrics = append(snapshot.Metrics, wire.QuickMetric{
+			ID: quickProteinToday, Value: dashboard.Protein.Today.Tenths(), Scale: 1, Goal: &goal, Unit: "g",
+		})
 	}
 	return &wire.ShortcutResult{Quick: &wire.QuickResult{Snapshot: snapshot}}, nil
 }

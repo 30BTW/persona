@@ -358,6 +358,19 @@
         }
       },
       {
+        "id": "protein_today",
+        "title": "Today's protein",
+        "description": "A safe summary of today's protein progress.",
+        "quick": {
+          "input_kind": "none",
+          "audience": "answer",
+          "sources": [
+            "watch",
+            "shortcut"
+          ]
+        }
+      },
+      {
         "id": "water_drink",
         "title": "Log a glass of water",
         "description": "Log the cup amount currently set in Health.",

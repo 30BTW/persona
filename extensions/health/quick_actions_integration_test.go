@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strconv"
 	"sync"
 	"testing"
@@ -15,6 +16,8 @@ import (
 	"github.com/nwverse/persona/sdk/go/ext"
 	"github.com/nwverse/persona/sdk/go/exttest"
 	"github.com/nwverse/persona/sdk/go/wire"
+
+	"github.com/nwverse/persona-extensions/extensions/health/internal/intake"
 )
 
 type quickCommitRecorder struct {
@@ -43,11 +46,17 @@ type quickIntegration struct {
 
 func newQuickIntegration(t *testing.T) *quickIntegration {
 	t.Helper()
+	return newQuickIntegrationForHub(t, "UTC", wire.HubCapabilityStorageRecords, wire.HubCapabilityQuickActions)
+}
+
+func newQuickIntegrationForHub(t *testing.T, timezone string, capabilities ...string) *quickIntegration {
+	t.Helper()
 	svc := newService(Options{Clock: fixedNowClock{}})
 	host := exttest.StartWith(t, manifest, exttest.Serve(t, svc.program()), func(params *wire.InitializeParams) {
 		params.Hub.OwnerRef = "owner-test"
 		params.Hub.InstallationRef = testRecordInstallationRef
-		params.Hub.Capabilities = []string{wire.HubCapabilityStorageRecords, wire.HubCapabilityQuickActions}
+		params.Hub.Timezone = timezone
+		params.Hub.Capabilities = capabilities
 	})
 	records := newQuickTellRecordHost()
 	recorder := &quickCommitRecorder{}
@@ -122,6 +131,118 @@ func requireQuickReceipt(t *testing.T, result *wire.ShortcutResult) *wire.QuickR
 		t.Fatalf("invalid receipt status: %+v", result.Quick.Receipt)
 	}
 	return result.Quick.Receipt
+}
+
+func (q *quickIntegration) requireProteinSnapshot(t *testing.T, caller *wire.QuickCaller) *wire.QuickSnapshot {
+	t.Helper()
+	result, err := q.run(quickProteinToday, wire.QuickModeSnapshot, "", "", nil, caller)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Quick == nil || result.Quick.Snapshot == nil || result.Quick.Ticket != nil || result.Quick.Receipt != nil {
+		t.Fatalf("expected a snapshot-only result, got %+v", result.Quick)
+	}
+	return result.Quick.Snapshot
+}
+
+func requireQuickError(t *testing.T, err error, code string) {
+	t.Helper()
+	var coded *ext.Error
+	if !errors.As(err, &coded) || coded.Code != code {
+		t.Fatalf("error=%v, want %s", err, code)
+	}
+}
+
+func TestQuickProteinTodaySnapshot(t *testing.T) {
+	const zone = "Asia/Tokyo"
+	const installation = "storage-key@1766476800000000"
+	q := newQuickIntegrationForHub(t, zone, wire.HubCapabilityStorageRecords, wire.HubCapabilityQuickActions)
+	current := q.svc.currentIntake()
+	if current == nil {
+		t.Fatal("expected an active intake service")
+	}
+	settings := intake.DefaultSettings()
+	settings.Protein.Goal = 75
+	q.seedState(t, "settings", settings)
+
+	// Both entries are on yesterday's UTC date, but only the later one is in today's owner-local day.
+	for _, entry := range []intake.AddEntry{
+		{ID: "protein-yesterday", Kind: intake.KindProtein, Amount: intake.AmountFromTenths(470), At: fixedNow.Add(-24 * time.Hour)},
+		{ID: "protein-today", Kind: intake.KindProtein, Amount: intake.AmountFromTenths(237), At: fixedNow.Add(-12 * time.Hour)},
+	} {
+		if _, changed, err := current.Log(t.Context(), entry); err != nil || !changed {
+			t.Fatalf("log %s: changed=%v, error=%v", entry.ID, changed, err)
+		}
+	}
+
+	goal := int64(750)
+	dayEnd := time.Date(2026, 12, 23, 15, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name    string
+		source  string
+		items   []intake.ItemID
+		metrics []wire.QuickMetric
+	}{
+		{
+			name: "enabled", source: "watch",
+			metrics: []wire.QuickMetric{{ID: quickProteinToday, Value: 237, Scale: 1, Goal: &goal, Unit: "g"}},
+		},
+		{
+			name: "disabled", source: "shortcut", items: []intake.ItemID{intake.ItemWater},
+			metrics: []wire.QuickMetric{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.items != nil {
+				if _, err := current.SaveItems(t.Context(), 0, tc.items); err != nil {
+					t.Fatal(err)
+				}
+			}
+			caller := q.caller(installation, tc.source)
+			caller.Role = wire.QuickAudienceAnswer
+			snapshot := q.requireProteinSnapshot(t, caller)
+			if !snapshot.ObservedAt.Equal(fixedNow) || !snapshot.ValidUntil.Equal(fixedNow.Add(5*time.Minute)) ||
+				snapshot.DayEnd != dayEnd || snapshot.Timezone != zone {
+				t.Fatalf("unexpected snapshot time window: %+v", snapshot)
+			}
+			if !reflect.DeepEqual(snapshot.Metrics, tc.metrics) || len(snapshot.Options) != 0 {
+				t.Fatalf("snapshot metrics=%+v, want %+v, options=%+v", snapshot.Metrics, tc.metrics, snapshot.Options)
+			}
+		})
+	}
+}
+
+func TestQuickProteinTodayRejectsPreviousInstallation(t *testing.T) {
+	q := newQuickIntegration(t)
+	previous := q.caller("storage-key@1766476800000000", "watch")
+	current := q.caller("storage-key@1766476800000001", "watch")
+	q.requireProteinSnapshot(t, previous)
+	q.requireProteinSnapshot(t, current)
+
+	_, err := q.run(quickProteinToday, wire.QuickModeSnapshot, "", "", nil, previous)
+	requireQuickError(t, err, "permission_denied")
+	q.requireProteinSnapshot(t, current)
+}
+
+func TestQuickProteinTodayRejectsNonSnapshotModes(t *testing.T) {
+	q := newQuickIntegration(t)
+	caller := q.caller("storage-key@1766476800000000", "watch")
+	for _, mode := range []string{wire.QuickModePrepare, wire.QuickModeExecute, wire.QuickModeReceipt} {
+		t.Run(mode, func(t *testing.T) {
+			_, err := q.run(quickProteinToday, mode, "protein-operation-0001", "", nil, caller)
+			requireQuickError(t, err, "invalid")
+		})
+	}
+	if len(q.commits.snapshot()) != 0 {
+		t.Fatal("non-snapshot calls must not bind an installation or write records")
+	}
+}
+
+func TestQuickProteinTodayRejectsHubWithoutQuickActions(t *testing.T) {
+	q := newQuickIntegrationForHub(t, "UTC", wire.HubCapabilityStorageRecords)
+	caller := q.caller("storage-key@1766476800000000", "watch")
+	_, err := q.run(quickProteinToday, wire.QuickModeSnapshot, "", "", nil, caller)
+	requireQuickError(t, err, "unknown_method")
 }
 
 func TestAllSevenQuickActionsIntegration(t *testing.T) {
