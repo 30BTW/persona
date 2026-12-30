@@ -212,7 +212,7 @@ func TestAssistantManualCompaction(t *testing.T) {
 		t.Fatalf("its process is gone: %+v", c)
 	}
 	s := proto.Session{SessionID: id}
-	n.decorate(&s)
+	n.decorateIn(&s, nil)
 	if s.Compaction == nil || s.Compaction.State != proto.CompactionFailed {
 		t.Fatalf("on the session list: %+v", s.Compaction)
 	}

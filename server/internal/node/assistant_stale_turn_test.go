@@ -17,7 +17,7 @@ import (
 )
 
 // A turn whose end the node missed (#14351, assistant_stale_turn.go): the row is checked against Claude Code's own
-// record and the transcript where it is computed (assistantSessions), so every reader of it (the relay drain, a
+// record and the transcript where it is computed (assistantSessionsIn), so every reader of it (the relay drain, a
 // deployment waiting for the main conversation) sees the turn over.
 
 const staleTurnID = "14351000-aaaa-4bbb-8ccc-000000014351"
@@ -74,7 +74,7 @@ const (
 
 func rowStatus(t *testing.T, n *Node, id string) string {
 	t.Helper()
-	for _, s := range n.assistantSessions() {
+	for _, s := range n.assistantSessionsIn(nil) {
 		if s.SessionID == id {
 			return s.Status
 		}

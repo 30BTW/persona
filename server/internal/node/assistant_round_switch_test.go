@@ -192,7 +192,7 @@ func relay(once string) map[string]any {
 // workingNow is whether stopping p now would lose something (workingLocked), and its row's status.
 func workingNow(n *Node, p *nodeassistant.Process) (bool, string) {
 	working := p.Working()
-	for _, s := range n.assistantSessions() {
+	for _, s := range n.assistantSessionsIn(nil) {
 		if s.SessionID == p.ID() {
 			return working, s.Status
 		}

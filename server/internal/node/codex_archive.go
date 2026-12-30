@@ -10,38 +10,38 @@ import (
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 )
 
-func resolveCodexRolloutPath(path string, pass *codexListPass) (string, error) {
+func resolveCodexRolloutPath(path string, pass *listFS) (string, error) {
 	return nodekit.ResolveCodexRolloutPath(localpath.StripWinExtendedPath(path), pass.pathPresence)
 }
 
 // The registry remembers routing identities, not whether a conversation is still
 // listed. Reconcile moved rollouts before consulting stale Desktop/remote caches.
 // Keep archived transcripts addressable by ID without advertising them as agents.
-// pass (codexListPass) shares the rollout lookup and each directory's resolved path for the threads beside it.
-func (n *Node) listedCodexSource(id string, src codexSource, pass *codexListPass) (codexSource, bool) {
+// pass (listRound) shares the rollout lookup and each directory's resolved path for the threads beside it.
+func (n *Node) listedCodexSource(id string, src codexSource, pass *codexRound) (codexSource, bool) {
 	origPath := src.path
 	if src.path != "" {
 		if !pass.rolloutReadReady(src.home) {
 			return src, false
 		}
-		resolved, err := resolveCodexRolloutPath(src.path, pass)
+		resolved, err := resolveCodexRolloutPath(src.path, pass.rolloutFacts().files())
 		if err != nil {
 			if !errors.Is(err, os.ErrNotExist) {
 				n.logf("codex inventory: stat %s: %v", src.thread, err)
 				return src, true
 			}
-			src.path = rolloutPathIn(src.home, src.thread, pass)
+			src.path = rolloutPathIn(src.home, src.thread, pass.rolloutFacts())
 		} else {
 			src.path = resolved
 		}
 	} else {
-		src.path = rolloutPathIn(src.home, src.thread, pass)
+		src.path = rolloutPathIn(src.home, src.thread, pass.rolloutFacts())
 	}
-	if pass.homeUnavailable(src.home) {
+	if pass.rolloutFacts().homeUnavailable(src.home) {
 		return src, false
 	}
 	// A missed path during refresh is inconclusive. Keep the registry path for revalidation on the next pass.
-	if src.path != origPath && (src.path != "" || !pass.refreshingRollouts(src.home)) {
+	if src.path != origPath && (src.path != "" || !pass.rolloutFacts().refreshingRollouts(src.home)) {
 		n.cacheCodexSourcePath(id, origPath, src.path)
 	}
 	if n.codexSourceArchived(id, src, pass) {
@@ -56,18 +56,18 @@ func (n *Node) listedCodexSource(id string, src codexSource, pass *codexListPass
 		return src, true
 	}
 	// Nor is one without a rollout, unless the Codex App's sidebar lists it and its database has it (codex_appdb.go).
-	_, app := codexAppThreadOfIn(src, pass)
+	_, app := codexAppThreadOfIn(src, pass.rolloutFacts())
 	return src, app
 }
 
-func codexPathArchived(home, path string, pass *codexListPass) bool {
+func codexPathArchived(home, path string, pass *listFS) bool {
 	return nodekit.CodexPathArchived(home, path, pass.stat, pass.realPath)
 }
 
 // codexSourceArchived reports whether Codex has archived src (rollout moved to archived_sessions,
 // state_*.sqlite archived != 0, or app-server thread/archived notification).
-func (n *Node) codexSourceArchived(id string, src codexSource, pass *codexListPass) bool {
-	if codexPathArchived(src.home, src.path, pass) {
+func (n *Node) codexSourceArchived(id string, src codexSource, pass *codexRound) bool {
+	if codexPathArchived(src.home, src.path, pass.rolloutFacts().files()) {
 		return true
 	}
 	if pass.archivedInDB(src.home, src.thread) {
@@ -80,7 +80,7 @@ func (n *Node) codexSourceArchived(id string, src codexSource, pass *codexListPa
 }
 
 // codexSessionArchived reports whether Codex has archived session id without blocking on unavailable homes.
-func (n *Node) codexSessionArchived(id string, pass *codexListPass) bool {
+func (n *Node) codexSessionArchived(id string, pass *codexRound) bool {
 	if _, t, err := n.codexOwner(id); err == nil && t.archived {
 		return true
 	}
@@ -91,25 +91,25 @@ func (n *Node) codexSessionArchived(id string, pass *codexListPass) bool {
 		}
 	}
 	if home == "" {
-		home = canonicalCodexHomeIn(n.codexHome(), n.home, pass)
+		home = canonicalCodexHomeIn(n.codexHome(), n.home, pass.rolloutFacts().files())
 		thread = id
 	}
-	if home == "" || pass.homeUnavailable(home) {
+	if home == "" || pass.rolloutFacts().homeUnavailable(home) {
 		return false
 	}
 	if pass.archivedInDB(home, thread) {
 		return true
 	}
 	if path != "" {
-		if resolved, err := resolveCodexRolloutPath(path, pass); err == nil {
+		if resolved, err := resolveCodexRolloutPath(path, pass.rolloutFacts().files()); err == nil {
 			path = resolved
 		} else {
-			path = rolloutPathIn(home, thread, pass)
+			path = rolloutPathIn(home, thread, pass.rolloutFacts())
 		}
 	} else {
-		path = rolloutPathIn(home, thread, pass)
+		path = rolloutPathIn(home, thread, pass.rolloutFacts())
 	}
-	return codexPathArchived(home, path, pass)
+	return codexPathArchived(home, path, pass.rolloutFacts().files())
 }
 
 // An archive can still be loaded. Check the actual app-server lists, including
@@ -149,7 +149,7 @@ func (n *Node) codexThreadUnheld(ctx context.Context, id string, src codexSource
 		}
 		return wire.Call
 	}, validID, func() bool {
-		if n.codexWriterLockHeld(src) {
+		if n.codexWriterLockHeldIn(src, nil) {
 			return false
 		}
 		writers, err := n.takeoverWriters(src)
@@ -157,5 +157,5 @@ func (n *Node) codexThreadUnheld(ctx context.Context, id string, src codexSource
 	}) {
 		return false
 	}
-	return !n.codexWriterLockHeld(src) && ctx.Err() == nil
+	return !n.codexWriterLockHeldIn(src, nil) && ctx.Err() == nil
 }

@@ -3,8 +3,6 @@ package node
 import (
 	"sync"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A live Claude whose transcript the node cannot find (#28383). session.items answers a session that may not have
@@ -58,20 +56,15 @@ func (t *missingTranscripts) keepOnly(live func(id string) bool) {
 	}
 }
 
-// claudeWorked says a live Claude's status shows it took a message: working on it, or done with a turn.
-func claudeWorked(agent, status string) bool {
-	return agent == "claude" && (status == proto.StatusWorking || status == proto.StatusDone)
-}
-
 // transcriptOverdue says session id is a live Claude that has worked for noTranscriptGrace with no transcript the node
 // can find. Called where its transcript was not found, it goes by its host's status: with no transcript there is no
-// more to tell it by (liveStatus would look for the file again, and read the terminal).
+// more to tell it by (liveStatusIn would look for the file again, and read the terminal).
 func (n *Node) transcriptOverdue(id string) bool {
 	a, live := n.panes.View().AgentOK(id)
 	if !live {
 		return false
 	}
 	now := time.Now()
-	since := n.missingTranscripts.observe(id, claudeWorked(a.Agent, a.AgentStatus), now)
+	since := n.missingTranscripts.observe(id, n.cli(a.Agent).owesTranscript(a.AgentStatus), now)
 	return !since.IsZero() && now.Sub(since) >= noTranscriptGrace
 }

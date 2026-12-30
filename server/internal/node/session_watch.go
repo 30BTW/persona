@@ -37,6 +37,8 @@ type watch struct {
 	dbHistory    bool
 	historyReply codexdesktop.HistoryReply
 	agy          *agyWatch
+	// poll reads a source that has no transcript file to follow, bound when the watch began; nil follows f.
+	poll func()
 }
 
 // watchEvery is how often the pump reads the watched transcripts; every followEvery ticks it also follows the copy
@@ -382,11 +384,11 @@ func (n *Node) pumpWatch(w *watch, live int) {
 	if !w.armed.Load() || w.ctx.Err() != nil { // not caught up yet, or ended (watchEnded drops it)
 		return
 	}
-	if w.agy != nil {
+	if w.poll != nil {
 		if w.reading.CompareAndSwap(false, true) {
 			go func() {
 				defer w.reading.Store(false)
-				n.pollAgyPane(w)
+				w.poll()
 			}()
 		}
 		return

@@ -256,7 +256,7 @@ func TestAssistantTaskStateKeepsCodexVisibleAfterRestart(t *testing.T) {
 	if err := os.WriteFile(rollout, []byte(`{"type":"session_meta","payload":{"originator":"codex_sdk_ts"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rows := next.codexAssistantsAtRest(nil)
+	rows := next.codexAssistantsAtRestIn(nil, nil)
 	if len(rows) != 1 || rows[0].SessionID != id || rows[0].Cwd != cwd || rows[0].Status != proto.StatusOffline ||
 		!next.isAssistantSession(id) {
 		t.Fatalf("restarted node did not recognize the resting assistant: %+v", rows)

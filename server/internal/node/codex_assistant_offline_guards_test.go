@@ -88,7 +88,7 @@ func TestOfflineCodexAssistantRejectsUnprovenOwnership(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, pass := range []*codexListPass{nil, newCodexListPass()} {
+			for _, pass := range []*listRound{nil, newListRound()} {
 				n := remoteAssistantTestNode(t)
 				path := writeOfflineAssistantHeader(t, n.home, id, identity.HealthDir(n.home), tc.payload)
 				n.registerCodex(n.codexHome(), id, path)
@@ -96,7 +96,7 @@ func TestOfflineCodexAssistantRejectsUnprovenOwnership(t *testing.T) {
 				if tc.alter != nil {
 					tc.alter(t, n, path)
 				}
-				if dir := n.resolvedCodexAssistantDir(id, sessionState{}, pass); dir != "" {
+				if dir := n.resolvedCodexAssistantDir(id, sessionState{}, pass.codexFacts()); dir != "" {
 					t.Fatalf("restored %q with pass = %t", dir, pass != nil)
 				}
 				if rows := n.codexAssistantsAtRestIn(nil, pass); len(rows) != 0 {
@@ -121,7 +121,7 @@ func TestOfflineCodexAssistantArchivedAfterBackfill(t *testing.T) {
 	cwd := identity.HealthDir(n.home)
 	path := writeOfflineAssistantHeader(t, n.home, id, cwd, nil)
 	n.state.put(id, sessionState{Launcher: "codex"})
-	if rows := n.codexAssistantsAtRestIn(nil, newCodexListPass()); len(rows) != 1 || rows[0].Cwd != cwd {
+	if rows := n.codexAssistantsAtRestIn(nil, newListRound()); len(rows) != 1 || rows[0].Cwd != cwd {
 		t.Fatalf("rows before archive = %+v", rows)
 	}
 	dir := filepath.Join(n.codexHome(), "archived_sessions")
@@ -131,7 +131,7 @@ func TestOfflineCodexAssistantArchivedAfterBackfill(t *testing.T) {
 	if err := os.Rename(path, filepath.Join(dir, filepath.Base(path))); err != nil {
 		t.Fatal(err)
 	}
-	if rows := n.codexAssistantsAtRestIn(nil, newCodexListPass()); len(rows) != 0 {
+	if rows := n.codexAssistantsAtRestIn(nil, newListRound()); len(rows) != 0 {
 		t.Fatalf("listed the archived assistant: %+v", rows)
 	}
 }
@@ -162,7 +162,7 @@ func TestOfflineCodexAssistantRetentionAndDeduplication(t *testing.T) {
 		n.state.put(id, sessionState{Launcher: "codex"})
 	}
 	n.setKept([]string{kept})
-	rows := n.codexAssistantsAtRestIn(map[string]bool{seen: true}, newCodexListPass())
+	rows := n.codexAssistantsAtRestIn(map[string]bool{seen: true}, newListRound())
 	if len(rows) != maxAssistantOffline+1 {
 		t.Fatalf("got %d rows, want %d plus the kept assistant", len(rows), maxAssistantOffline)
 	}
@@ -183,7 +183,7 @@ func TestOfflineCodexAssistantRetentionAndDeduplication(t *testing.T) {
 func TestOfflineCodexAssistantScopedManager(t *testing.T) {
 	const own = "019a0000-2000-7000-8000-33333333330a"
 	const other = "019a0000-2000-7000-8000-33333333330b"
-	for _, pass := range []*codexListPass{nil, newCodexListPass()} {
+	for _, pass := range []*listRound{nil, newListRound()} {
 		n := scopedTestNode(t)
 		n.codices.checked = func() ([]codexProcess, bool) { return nil, true }
 		fixtureCodexIndex(n.codices)
@@ -200,10 +200,10 @@ func TestOfflineCodexAssistantScopedManager(t *testing.T) {
 			writeOfflineAssistantHeaderAt(t, path, id, cwd, nil)
 			n.state.put(id, sessionState{Launcher: "codex"})
 		}
-		if got := n.resolvedCodexAssistantDir(other, sessionState{}, pass); got != "" {
+		if got := n.resolvedCodexAssistantDir(other, sessionState{}, pass.codexFacts()); got != "" {
 			t.Fatalf("claimed another manager's directory %q with pass=%t", got, pass != nil)
 		}
-		if got := n.resolvedCodexAssistantDir(own, sessionState{}, pass); !sameOnDisk(got, n.sessionScope.dir) { // as found on disk
+		if got := n.resolvedCodexAssistantDir(own, sessionState{}, pass.codexFacts()); !sameOnDisk(got, n.sessionScope.dir) { // as found on disk
 			t.Fatalf("scoped directory = %q with pass=%t, want %q", got, pass != nil, n.sessionScope.dir)
 		}
 	}
@@ -245,7 +245,7 @@ func TestOfflineCodexAssistantConfiguredManager(t *testing.T) {
 	if _, err := request(t, n, "node.configure", map[string]any{"machine_id": "box", "manager_id": manager}); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.resolvedCodexAssistantDir(own, sessionState{}, newCodexListPass()); got != cwd {
+	if got := n.resolvedCodexAssistantDir(own, sessionState{}, newListRound().codexFacts()); got != cwd {
 		t.Fatalf("directory after manager handoff = %q, want %q", got, cwd)
 	}
 	if got := n.resolvedCodexAssistantDir(builtin, sessionState{}, nil); got != "" {
@@ -255,7 +255,7 @@ func TestOfflineCodexAssistantConfiguredManager(t *testing.T) {
 		st.Tasks = []string{"keep this task after revocation"}
 		return true
 	})
-	rows := n.codexAssistantsAtRestIn(nil, newCodexListPass())
+	rows := n.codexAssistantsAtRestIn(nil, newListRound())
 	if len(rows) != 1 || rows[0].SessionID != own || rows[0].Cwd != cwd {
 		t.Fatalf("configured manager rows = %+v", rows)
 	}
@@ -265,7 +265,7 @@ func TestOfflineCodexAssistantConfiguredManager(t *testing.T) {
 	if got := n.resolvedCodexAssistantDir(own, sessionState{}, nil); got != "" {
 		t.Fatalf("an unowned connection claimed %q", got)
 	}
-	if rows := n.codexAssistantsAtRestIn(nil, newCodexListPass()); len(rows) != 0 {
+	if rows := n.codexAssistantsAtRestIn(nil, newListRound()); len(rows) != 0 {
 		t.Fatalf("listed an already backfilled assistant after revocation: %+v", rows)
 	}
 	n.recoverAssistantTasks(func(id, _ string) error {
@@ -312,6 +312,6 @@ func TestOfflineCodexAssistantOldManagerStoredDirectories(t *testing.T) {
 	if _, err := request(t, n, "session.send", map[string]any{"session_id": testThread, "text": "continue in the built-in directory"}); err != nil {
 		t.Fatal(err)
 	}
-	requireOfflineCodexFrame(t, trace, "thread-resume", map[string]string{"threadId": testThread, "cwd": sessionScopePath(owned)})
+	requireOfflineCodexFrame(t, trace, "thread-resume", map[string]string{"threadId": testThread, "cwd": sessionScopePathIn(owned, nil)})
 	requireOfflineCodexFrame(t, trace, "turn-start", map[string]string{"threadId": testThread})
 }

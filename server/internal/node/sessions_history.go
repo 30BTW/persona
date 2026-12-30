@@ -71,7 +71,7 @@ func (n *Node) sessionsHistory(ctx context.Context, raw json.RawMessage) (histor
 	}
 	linkedCursor := n.cursorPanes.LinkedIDs()
 	exclude := func(s *proto.Session) bool {
-		return linkedCursor[s.SessionID] || (ownedOnly && !n.startedByPersona(s)) || n.listBlocked(s.SessionID, s.Cwd)
+		return linkedCursor[s.SessionID] || (ownedOnly && !n.startedByPersona(s)) || n.listBlockedIn(s.SessionID, s.Cwd, nil)
 	}
 	if p.Assistant {
 		return n.assistantSessionsHistory(ctx, q, after, ownedOnly, exclude), nil
@@ -307,7 +307,7 @@ func (n *Node) codexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 			if err != nil || st.ModTime().UnixMilli() < q.Since.UnixMilli() {
 				continue
 			}
-			if meta := metaOf(home, p); meta.sub || identity.IsAssistantDir(meta.cwd) || readCodexOrigin(p).exec {
+			if meta := metaOf(home, p); meta.sub || identity.IsAssistantDir(meta.cwd) || readCodexOriginIn(p, nil).exec {
 				continue
 			}
 			id := n.codexPublicID(home, thread)

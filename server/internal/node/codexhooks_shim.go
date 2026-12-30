@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -50,10 +51,10 @@ func (n *Node) ensureCodexHooks(homes []string) {
 		return nil
 	}
 	for _, home := range homes {
-		if n.codexDirBlocked(home) || n.codexTemporaryHome(home) {
+		if n.codexDirBlockedIn(home, nil) || n.codexTemporaryHome(home) {
 			continue
 		}
-		codexHookHomes.probe(home, time.Now().Add(codexHomeScanWait), func() []string { return install(home) })
+		codexHookHomes.probe(home, time.Now().Add(codexhome.DefaultScanWait), func() []string { return install(home) })
 	}
 }
 
@@ -96,7 +97,7 @@ func (n *Node) handleCodexHook(req sockRequest) bool {
 	if identity.IsAssistantDir(report.Cwd) || !n.sessionScopeAllows(report.Cwd) {
 		return false
 	}
-	origin := readCodexOrigin(path)
+	origin := readCodexOriginIn(path, nil)
 	if origin.guardian || origin.exec {
 		return false
 	}

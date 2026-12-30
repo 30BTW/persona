@@ -97,6 +97,15 @@ type Snapshot struct {
 // Projects returns the canonical project catalog.
 func (s Snapshot) Projects() map[string]CodexAppProject { return s.projects }
 
+// ProjectIDs is the ids of the projects.
+func (s Snapshot) ProjectIDs() map[string]struct{} {
+	out := make(map[string]struct{}, len(s.projects))
+	for id := range s.projects {
+		out[id] = struct{}{}
+	}
+	return out
+}
+
 // Order returns the canonical project ids in sidebar order.
 func (s Snapshot) Order() []string { return s.order }
 

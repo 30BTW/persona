@@ -182,7 +182,7 @@ func TestOrcaCodexResumeLiveWindows(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("thread %s still runs or is held: %v", id, err)
 	}
-	if !n.codexResumable(ctx, id) {
+	if !n.codexResumableIn(ctx, id, nil) {
 		t.Errorf("the exited thread is not offered Resume")
 	}
 	before, _ := os.Stat(path)

@@ -444,7 +444,7 @@ func assistantSettings(t *testing.T) codexapptest.AssistantSettings {
 		SetModes: n.setModes,
 		Mode:     n.codexPermissionMode,
 		Code:     refusalCode,
-		Rows:     n.assistantSessions,
+		Rows:     func() []proto.Session { return n.assistantSessionsIn(nil) },
 		Deliver:  func(text string) error { return n.deliverCodex(t.Context(), c, "", text, nil) },
 		Sent: func(method string) []json.RawMessage {
 			var out []json.RawMessage

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyplan"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhost"
 )
 
@@ -291,5 +293,57 @@ func TakeRuntimePipeHandover(handoverDir string) (string, error) {
 func ClearRuntimePipeHandover(handoverDir string) {
 	if handoverDir != "" {
 		_ = os.Remove(filepath.Join(handoverDir, RuntimePipeHandoverFile))
+	}
+}
+
+// FillFromCompanion completes s, the row of a terminal's agy, with what the companion's row of the same conversation
+// says and the terminal does not. The conversation is listed once, as s.
+func FillFromCompanion(s, row *proto.Session) {
+	if row.AgentIntroduced() {
+		s.SetAgentIntroduced(true)
+	}
+	if s.Model == "" {
+		s.Model = row.Model
+	}
+	if s.ContextTokens == 0 && row.ContextTokens > 0 {
+		s.ContextTokens = row.ContextTokens
+	}
+	if s.ContextWindow == 0 && row.ContextWindow > 0 {
+		s.ContextWindow = row.ContextWindow
+	}
+	if s.OutputTokensValue() == 0 && row.OutputTokensValue() > 0 {
+		s.SetOutputTokens(int(row.OutputTokensValue()))
+	}
+	if s.UpdatedAt.IsZero() && !row.UpdatedAt.IsZero() {
+		s.UpdatedAt = row.UpdatedAt
+	}
+	if s.Status != proto.StatusWorking {
+		if s.TurnError == "" {
+			s.TurnError = row.TurnError
+		}
+		if s.TurnErrorKind == "" {
+			s.TurnErrorKind = row.TurnErrorKind
+		}
+		if s.TurnErrorCode == "" {
+			s.TurnErrorCode = row.TurnErrorCode
+		}
+		if s.TurnErrorResetsAt == nil && row.TurnErrorResetsAt != nil {
+			resetsAt := *row.TurnErrorResetsAt
+			s.TurnErrorResetsAt = &resetsAt
+		}
+		if !s.TurnErrorAfterWork {
+			s.TurnErrorAfterWork = row.TurnErrorAfterWork
+		}
+		if !s.TurnErrorResumes {
+			s.TurnErrorResumes = row.TurnErrorResumes
+		}
+	}
+	s.Plan = agyplan.Fresher(s.Plan, row.Plan)
+	// The companion has already applied the native rewind cut.
+	NewBackgroundTasks(row.Background, row.BackgroundEnded()).Apply(s)
+	if bd := row.ContextBreakdown(); bd != nil {
+		if existing := s.ContextBreakdown(); existing == nil || existing.Source != proto.ContextBreakdownExact {
+			s.SetContextBreakdown(bd)
+		}
 	}
 }

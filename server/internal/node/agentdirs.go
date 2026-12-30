@@ -118,15 +118,13 @@ func (n *Node) sessionCwd(sid string) string {
 	return ""
 }
 
-// blockedAgentDirsFile keeps the last patterns the hub gave (~/.persona/agent-dirs-blocked.json): a hook, a runtime's
+// loadBlockedAgentDirs takes the last patterns the hub gave (~/.persona/agent-dirs-blocked.json): a hook, a runtime's
 // card or a replay of what standby kept that comes before the hub's node.configure is held to them too.
-const blockedAgentDirsFile = usagemeterlocal.BlockedAgentDirsFile
-
 func (n *Node) loadBlockedAgentDirs() {
 	if n.dir == "" {
 		return
 	}
-	b, err := os.ReadFile(filepath.Join(n.dir, blockedAgentDirsFile))
+	b, err := os.ReadFile(filepath.Join(n.dir, usagemeterlocal.BlockedAgentDirsFile))
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
 			n.logger.Printf("blocked agent folders: %v", err)
@@ -148,7 +146,7 @@ func (n *Node) saveBlockedAgentDirs(patterns []string) {
 		return
 	}
 	b, _ := json.Marshal(patterns)
-	if err := writeFileAtomic(filepath.Join(n.dir, blockedAgentDirsFile), b); err != nil {
+	if err := writeFileAtomic(filepath.Join(n.dir, usagemeterlocal.BlockedAgentDirsFile), b); err != nil {
 		n.logger.Printf("blocked agent folders: %v", err)
 	}
 }

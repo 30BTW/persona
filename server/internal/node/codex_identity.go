@@ -27,7 +27,7 @@ func (n *Node) ownedAssistantSource(id string) bool {
 
 // assistantCodexParent reports whether parent is a live or owned headless assistant thread. Codex origin records the
 // raw parent thread id in the child's home; non-legacy homes expose the hashed source id instead, so check both.
-func (n *Node) assistantCodexParent(home, parent string, pass *codexListPass) bool {
+func (n *Node) assistantCodexParent(home, parent string, pass *listRound) bool {
 	if parent == "" {
 		return false
 	}
@@ -53,7 +53,7 @@ func (n *Node) codexBlocked(id string) bool {
 	return n.codexBlockedIn(id, nil)
 }
 
-func (n *Node) codexBlockedIn(id string, pass *codexListPass) bool {
+func (n *Node) codexBlockedIn(id string, pass *codexRound) bool {
 	if pass != nil {
 		if b, ok := pass.codexBlocked[id]; ok {
 			return b

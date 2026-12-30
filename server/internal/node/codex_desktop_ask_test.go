@@ -182,8 +182,8 @@ func TestCodexDesktopQuestionSurvivesPartialInventory(t *testing.T) {
 			}
 		}
 	}
-	pass := newCodexListPass()
-	pass.markHomeUnavailable(first.desktop.home, codexHomeFailure{})
+	pass := newListRound()
+	pass.rolloutFacts().markHomeUnavailable(first.desktop.home, codexHomeFailure{})
 	n.codexSessionsIn(map[string]bool{}, pass)
 	check(true)
 	appChatRow(t, n)
@@ -204,10 +204,10 @@ func TestCodexOlderInventoryCannotHideNewerQuestion(t *testing.T) {
 	appChatRow(t, n)
 	first := onlyCard(t, n)
 	r := n.codices
-	pass := newCodexListPass()
-	pass.markHomeUnavailable(first.desktop.home, codexHomeFailure{})
+	pass := newListRound()
+	pass.rolloutFacts().markHomeUnavailable(first.desktop.home, codexHomeFailure{})
 	// A read that started before the latest healthy scan finishes after it.
-	r.publishQuestionSources(r.savedSeq-1, pass, map[string]proto.Session{}, map[string]codexSource{})
+	r.publishQuestionSources(r.savedSeq-1, pass.codexFacts(), map[string]proto.Session{}, map[string]codexSource{})
 	card := onlyCard(t, n)
 	if card.ix.QuestionSourceUnavailable || card.ix.ID != first.ix.ID || n.desktopQuestionUnavailable(id) {
 		t.Fatal("late partial scan replaced healthy inventory")
@@ -261,7 +261,7 @@ func TestCodexDesktopQuestionHonorsTheSessionDirectoryBoundary(t *testing.T) {
 	}
 	appendLine(t, rollout, cxToday(cxAsyncItemLine))
 	// The source is readable and has a known owner, but the fleet list excludes it.
-	n.codexSessionsIn(map[string]bool{}, newCodexListPass())
+	n.codexSessionsIn(map[string]bool{}, newListRound())
 	for _, s := range n.sessionList(t.Context(), false) {
 		if s.SessionID == id {
 			t.Fatalf("foreign session shown: cwd %q, expected %q, owned record %v", s.Cwd, other, n.ownsSessionRecord(id))

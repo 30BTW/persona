@@ -366,14 +366,14 @@ func seedCodexAppWithSettings(ctx context.Context, cli, home, dir, title, projec
 			return err
 		}
 		params := map[string]any{"cwd": dir}
-		projects, err := listCodexDesktopProjects(call)
+		projects, err := codexdesktop.ListProjects(codexdesktop.ProjectCall(call))
 		if err != nil {
 			var rpcErr *codexAppServerError
 			if projectID != "" || !errors.As(err, &rpcErr) || rpcErr.Code != -32601 {
 				return err
 			}
 		} else {
-			project, err := selectCodexDesktopProject(projects, dir, projectID)
+			project, err := codexdesktop.SelectProject(projects, dir, projectID, realPath)
 			if err != nil {
 				return err
 			}

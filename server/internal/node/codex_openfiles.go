@@ -14,7 +14,7 @@ func scanOpenRollouts(processes []codexProcess) (map[int][]string, bool) {
 
 type writerSnapshotDecision struct{ retry, incomplete bool }
 
-func (n *Node) writerSnapshotDecision(pass *codexListPass) writerSnapshotDecision {
+func (n *Node) writerSnapshotDecision(pass *codexRound) writerSnapshotDecision {
 	if n.codices == nil {
 		return writerSnapshotDecision{}
 	}

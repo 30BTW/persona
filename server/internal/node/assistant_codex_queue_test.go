@@ -156,7 +156,7 @@ func newAssistantCodexQueueProcIn(t *testing.T, turn string, texts ...string) (*
 
 func codexAssistantRow(t *testing.T, n *Node) proto.Session {
 	t.Helper()
-	for _, s := range n.assistantSessions() {
+	for _, s := range n.assistantSessionsIn(nil) {
 		if s.SessionID == testThread {
 			return s
 		}
@@ -631,7 +631,7 @@ func TestAssistantCodexQueueConcurrentAccess(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Add(3)
-		go func() { defer wg.Done(); _ = n.assistantSessions() }()
+		go func() { defer wg.Done(); _ = n.assistantSessionsIn(nil) }()
 		go func() { defer wg.Done(); _ = n.assistantSendNow(context.Background(), testThread) }()
 		go func() {
 			defer wg.Done()

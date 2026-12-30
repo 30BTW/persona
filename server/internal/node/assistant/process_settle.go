@@ -74,7 +74,7 @@ func (p *Process) holdsLocked(w agentexec.ProcessInput) bool {
 }
 
 // settledLocked: p is not working and printed nothing for settle (p.mu held). A round's process reports itself working
-// until then (assistantSessions), so the manager keeps supervision messages for it in its relay queue
+// until then (assistantSessionsIn), so the manager keeps supervision messages for it in its relay queue
 // (assistant/conversations.go drainRelays) until it settled.
 func (p *Process) settledLocked(settle time.Duration) bool {
 	return !p.workingLocked() && p.Quiet() >= settle

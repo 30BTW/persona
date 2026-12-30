@@ -87,7 +87,7 @@ var (
 	codexHistoryLastTurnsQuery = querySQLite
 )
 
-func codexHistoryLastTurnsIn(home string, pass *codexListPass) map[string]string {
+func codexHistoryLastTurnsIn(home string, pass *listFS) map[string]string {
 	var names []string
 	var hasNames bool
 	if pass != nil {
@@ -98,12 +98,12 @@ func codexHistoryLastTurnsIn(home string, pass *codexListPass) map[string]string
 	return codexHistoryLastTurnsCache.ReadHome(home, names, hasNames, codexNumberedDBGlob, codexSQLiteStamp(), codexAppDBRefresh, codexHistoryLastTurnsQuery)
 }
 
-func codexHistoryTurnKey(src codexSource, pass *codexListPass) string {
+func codexHistoryTurnKey(src codexSource, pass *rolloutRound) string {
 	if pass != nil {
 		if app, ok := pass.appThreads(src.home)[src.thread]; ok {
 			return codexdesktop.HistoryThreadKey(src.thread, app.RolloutPath)
 		}
-	} else if app, ok := codexAppThreadOf(src); ok {
+	} else if app, ok := codexAppThreadOfIn(src, nil); ok {
 		return codexdesktop.HistoryThreadKey(src.thread, app.RolloutPath)
 	}
 	return src.thread
@@ -111,17 +111,17 @@ func codexHistoryTurnKey(src codexSource, pass *codexListPass) string {
 
 // codexDesktopQueuePausedIn reports whether src's latest turn ended as interrupted, which causes
 // Codex's native queue dispatcher to pause automatic draining until a new turn starts in the App.
-func (n *Node) codexDesktopQueuePausedIn(src codexSource, pass *codexListPass) bool {
-	if t, ok := pass.paginatedThreadOf(src); ok {
+func (n *Node) codexDesktopQueuePausedIn(src codexSource, pass *codexRound) bool {
+	if t, ok := pass.rolloutFacts().paginatedThreadOf(src); ok {
 		if status := pass.historyLastTurns(src.home)[codexdesktop.HistoryThreadKey(src.thread, t.RolloutPath)]; status != "" {
 			return status == "interrupted"
 		}
 	}
-	if s := withoutGoneRollout(src, pass); s.path != "" {
+	if s := withoutGoneRollout(src, pass.rolloutFacts().files()); s.path != "" {
 		_, interrupted := n.codexDesktopTurnInfo(s.path)
 		return interrupted
 	}
-	return pass.historyLastTurns(src.home)[codexHistoryTurnKey(src, pass)] == "interrupted"
+	return pass.historyLastTurns(src.home)[codexHistoryTurnKey(src, pass.rolloutFacts())] == "interrupted"
 }
 
 func (n *Node) codexDesktopQueuePaused(ctx context.Context, src codexSource) bool {

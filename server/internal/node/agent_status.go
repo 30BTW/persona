@@ -13,11 +13,11 @@ import (
 	"github.com/nwverse/persona/server/internal/screen"
 )
 
-// agent is the live agent of session id, with its status as liveStatus says.
+// agent is the live agent of session id, with its status as liveStatusIn says.
 func (n *Node) agent(id string) (host.Agent, bool) {
 	a, ok := n.panes.View().AgentOK(id)
 	if ok {
-		a.AgentStatus = n.liveStatus(id, a, time.Now())
+		a.AgentStatus = n.liveStatusIn(id, a, time.Now(), nil)
 	}
 	return a, ok
 }
@@ -41,27 +41,12 @@ func (c claudeSend) escStops(ctx context.Context, pane string, a host.Agent, liv
 	})
 }
 
-// liveStatus is an agent's status with its own signs of work over its host's: a Claude's as claudeStatusIn says, a
-// Codex's as codexStatus says, AGY's as agyStatus says; other agents use their host or send grace.
-func (n *Node) liveStatus(id string, a host.Agent, now time.Time) string {
-	return n.liveStatusIn(id, a, now, nil)
+// liveStatusIn is the status of a, the live agent of session id, as its CLI tells it.
+func (n *Node) liveStatusIn(id string, a host.Agent, now time.Time, pass *listRound) string {
+	return n.cli(a.Agent).status(id, a, now, pass)
 }
 
-func (n *Node) liveStatusIn(id string, a host.Agent, now time.Time, pass *codexListPass) string {
-	switch a.Agent {
-	case "claude":
-		return n.claudeStatusIn(id, a, now, pass)
-	case "codex":
-		return n.codexStatus(id, a)
-	case agyAgent:
-		return n.agyStatus(id, a, now)
-	case cursorAgent:
-		return n.cursorStatus(id, a, now)
-	}
-	return a.AgentStatus
-}
-
-// codexStatus is a Codex's status with its own signs of a running turn over its host's (#4865). herdr's word for a
+// status is a Codex's status with its own signs of a running turn over its host's (#4865). herdr's word for a
 // Codex can be wrong for a whole turn: a reporter holding the pane decides it instead of the screen (#4657), and herdr
 // said idle through a turn of a Codex joined on its app-server while its chat page showed the turn's live words. When
 // the host says done, idle or does not know, a Codex is working while
@@ -71,13 +56,13 @@ func (n *Node) liveStatusIn(id string, a host.Agent, now time.Time, pass *codexL
 //   - its terminal title shows the spinner Codex animates there while a turn runs (codex.SpinnerTitle).
 //
 // blocked and working stay the host's, and so does a botmux session's whole state (botmux reports it). The list
-// still corrects a working whose rollout says the turn ended a while ago (codexTurnOver).
-func (n *Node) codexStatus(id string, a host.Agent) string {
+// still corrects a working whose rollout says the turn ended a while ago (codexTurnOverIn).
+func (c codexCLI) status(id string, a host.Agent, _ time.Time, _ *listRound) string {
 	if host.ParsePane(a.PaneID).Kind == host.Botmux ||
 		a.AgentStatus != proto.StatusDone && a.AgentStatus != proto.StatusIdle && a.AgentStatus != proto.StatusUnknown {
 		return a.AgentStatus
 	}
-	if _, t, err := n.codexOwner(id); err == nil && t.status == proto.StatusWorking {
+	if _, t, err := c.n.codexOwner(id); err == nil && t.status == proto.StatusWorking {
 		return proto.StatusWorking
 	}
 	if codex.SpinnerTitle(a.RawTitle) {
@@ -167,7 +152,7 @@ func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string
 	return true
 }
 
-// claudeStatusIn is a Claude's status with its own signs of work over its host's (#2069: herdr 0.9.3 said done through a
+// status is a Claude's status with its own signs of work over its host's (#2069: herdr 0.9.3 said done through a
 // whole turn started from the phone, so the app showed it as finished while it searched code). When the host says
 // done, idle or does not know:
 //
@@ -183,7 +168,11 @@ func (n *Node) claudeTranscriptWorkingOverBlocked(ctx context.Context, id string
 // Tern reports no state at all: there the Claude's own word (ternClaudeStatusIn) comes before both.
 //
 // Hooks whose claude process is gone (or whose pid now belongs to another program) are forgotten.
-func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *codexListPass) string {
+func (c claudeCLI) status(id string, a host.Agent, now time.Time, pass *listRound) string {
+	if a.Agent == "" {
+		return a.AgentStatus // a row that names no agent has its host's word alone
+	}
+	n := c.n
 	if a.AgentStatus == proto.StatusWorking || claude.SpinnerTitle(a.RawTitle) {
 		n.withdraws.rearm(id)
 	}
@@ -194,13 +183,13 @@ func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *code
 	var mod time.Time
 	hasFile := false
 	if p := n.transcriptPathIn(id, pass); p != "" {
-		if st, err := pass.stat(p); err == nil {
+		if st, err := pass.files().stat(p); err == nil {
 			m, mod, hasFile = n.meta(p, st), st.ModTime(), true
 		}
 	}
 	if a.AgentStatus == proto.StatusUnknown {
 		if k := host.ParsePane(a.PaneID).Kind; k == host.Tern || k == host.Rex {
-			if s := n.ternClaudeStatusIn(id, a.PaneID, hasFile, pass); s != "" {
+			if s := n.ternClaudeStatusIn(id, a.PaneID, hasFile, pass.claudeFacts()); s != "" {
 				return s
 			}
 		}
@@ -243,7 +232,7 @@ func (n *Node) claudeStatusIn(id string, a host.Agent, now time.Time, pass *code
 // Claude Code keeps its own state in its sessions/<pid>.json (the pid of the block's claude, the file that names its
 // session): claude.BlockStatus. Its screen card is made as for herdr's. Nothing to go by (no pid found for the block
 // yet, a file that names another session after a /clear, an older Claude Code that writes no status) is "".
-func (n *Node) ternClaudeStatusIn(id, pane string, hasFile bool, pass *codexListPass) string {
+func (n *Node) ternClaudeStatusIn(id, pane string, hasFile bool, pass *claudeRound) string {
 	n.mu.Lock()
 	pid := n.panePIDs[pane].pid
 	n.mu.Unlock()
@@ -276,16 +265,6 @@ func restingClaude(a host.Agent, status string) bool {
 		return false
 	}
 	return status == proto.StatusDone || status == proto.StatusIdle || status == proto.StatusUnknown
-}
-
-// restingCodexPane identifies herdr Codex panes that can show an unreported hook review or model suggestion.
-func restingCodexPane(a host.Agent, status string) bool {
-	if a.Agent != "codex" {
-		return false
-	}
-	pane := host.ParsePane(a.PaneID)
-	return pane.ID != "" && (pane.Kind == host.Herdr || pane.Kind == host.HerdrCore) &&
-		(status == proto.StatusDone || status == proto.StatusIdle || status == proto.StatusUnknown)
 }
 
 // isDriving: Persona is working the session's TUI itself (modes.go): a picker it opened is not the user's to answer.

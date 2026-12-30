@@ -71,7 +71,7 @@ func (n *Node) side(ctx context.Context, parentID, text, lang, clientMsgID strin
 		return sideResult{}, refusal("side_unsupported", reason, nil)
 	}
 	note := prompts.SideChat{Language: lang, Parent: strings.TrimSpace(parent.Title), Message: text}
-	if n.forkable(parent) && !nodekit.SideRunning(parent) {
+	if n.forkableIn(parent, nil) && !nodekit.SideRunning(parent) {
 		id, err := n.fork(ctx, parent.SessionID, "")
 		switch {
 		case err == nil:
@@ -85,7 +85,7 @@ func (n *Node) side(ctx context.Context, parentID, text, lang, clientMsgID strin
 		case !slices.Contains([]string{"fork_unsupported", "fork_turn_running"}, rpcCode(err)):
 			return sideResult{}, err
 		}
-		// mid-turn after all, or not forkable on a closer look: the record below
+		// mid-turn after all, or not forkableIn on a closer look: the record below
 	}
 	note.Record = n.sideRecord(ctx, parent)
 	id, err := n.sideStart(ctx, parent, prompts.RenderSideChat(note), clientMsgID, images)

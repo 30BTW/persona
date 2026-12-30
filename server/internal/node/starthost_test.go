@@ -143,7 +143,7 @@ func TestSessionRowsCarryTheirHost(t *testing.T) {
 	n, _, _, _ := setNode(t)
 	for pane, want := range map[string]string{herdrPane: "herdr", orcaPane: "orca", "": ""} {
 		s := proto.Session{SessionID: sidOnly, PaneID: pane}
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		if s.Host != want {
 			t.Errorf("pane %q: host %q, want %q", pane, s.Host, want)
 		}

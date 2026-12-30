@@ -208,7 +208,7 @@ func (n *Node) codexPaneIdentity(a host.Agent, bound string, waiting bool, taken
 		}()
 	}
 	p.Unlock()
-	if !localpath.WaitWithin(read.done, read.started, deadline, codexHomeScanWait) {
+	if !localpath.WaitWithin(read.done, read.started, deadline, codexhome.DefaultScanWait) {
 		return codexPaneMatch{}, false
 	}
 	p.Lock()

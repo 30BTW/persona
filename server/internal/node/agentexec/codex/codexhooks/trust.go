@@ -68,7 +68,7 @@ func (e *HooksListEntry) UnmarshalJSON(data []byte) error {
 }
 
 // realPath resolves symlinks as far as they exist, matching the node package's
-// realPath (a nil codexListPass evaluates via filepath.EvalSymlinks).
+// realPath (a nil listRound evaluates via filepath.EvalSymlinks).
 func realPath(p string) string {
 	return localpath.ResolveExisting(p, filepath.EvalSymlinks)
 }

@@ -12,7 +12,7 @@ import (
 )
 
 // A turn whose end the node never saw (#14351). A conversation's row says working while its process works
-// (assistantSessions: busy, or a round's process that has not settled), and everything that waits for the
+// (assistantSessionsIn: busy, or a round's process that has not settled), and everything that waits for the
 // conversation reads that row: the manager holds the messages other conversations send it until the row stops saying
 // working (assistant/conversations.go drainRelays), and a deployment waits for the main conversation to be idle. The
 // stream's lines are what clear it (readAssistant: the turn's result; commandLifecycle), and a line that never comes or

@@ -26,7 +26,7 @@ func BenchmarkGuestTranscriptPath(b *testing.B) {
 
 	b.ReportAllocs()
 	for b.Loop() {
-		pass := newCodexListPass()
+		pass := newListRound()
 		for _, src := range paths {
 			n.isGuestTranscriptPathIn(src, pass)
 		}

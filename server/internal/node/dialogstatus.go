@@ -195,7 +195,7 @@ func (n *Node) forceCloseAllowed(ctx context.Context, id string, params json.Raw
 		return n.dialogShown(ctx, a.PaneID)
 	}
 	status := a.AgentStatus
-	if a.Agent == "codex" && status == proto.StatusWorking && n.codexTurnOver(id, time.Now()) {
+	if a.Agent == "codex" && status == proto.StatusWorking && n.codexTurnOverIn(id, time.Now(), nil) {
 		status = proto.StatusDone
 	}
 	if n.codexForceCloseWait(ctx, id, a, status, params) {
@@ -222,7 +222,7 @@ func (n *Node) codexForceCloseWait(ctx context.Context, id string, a host.Agent,
 	}
 	hasRef := hasCodexQID || hasOpenAsync
 	if !hasRef || status != proto.StatusIdle && status != proto.StatusDone {
-		return restingCodexPane(a, status) && n.codexHooksShown(ctx, a.PaneID)
+		return codexask.RestingPane(host.ParsePane(a.PaneID), status) && n.codexHooksShown(ctx, a.PaneID)
 	}
 	_, t, err := n.codexOwner(id)
 	appWorking := err == nil && t.status == proto.StatusWorking

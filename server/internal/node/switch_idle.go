@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -71,16 +72,16 @@ func (n *Node) verifySwitchIdle(ctx context.Context) bool {
 	if err := n.refreshHostInventoryWithFailures(ctx, true, nil, &hostsCurrent); err != nil && !errors.Is(err, errNoHost) {
 		return false
 	}
-	pass := newCodexListPass()
+	pass := newListRound()
 	rows := n.sessionListIn(ctx, false, pass)
-	if ctx.Err() != nil || !hostsCurrent() || n.sessionListIncomplete(pass, false) || len(pass.refreshingHomes) > 0 || len(pass.unavailable)+len(pass.unavailableHomes) > 0 ||
+	if ctx.Err() != nil || !hostsCurrent() || n.sessionListIncomplete(pass, false) || pass.codex.unsettled() ||
 		slices.ContainsFunc(rows, proto.BlocksHubSwitch) {
 		return false
 	}
 	r := n.codices
 	r.mu.Lock()
 	servers := maps.Clone(r.remotes)
-	cfg := cloneCodexConfig(r.config)
+	cfg := codexhome.CloneConfig(r.config)
 	r.mu.Unlock()
 	if len(servers) != len(cfg.Servers) {
 		return false

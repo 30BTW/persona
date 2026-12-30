@@ -453,7 +453,7 @@ func (n *Node) setRuntimeSessionContext(s *proto.Session, m quickMeta) {
 
 // applyLauncherContextWindow fills ContextWindow on a decorated non-Codex row (such as a cached offline Claude row)
 // whose transcript reported tokens without a recorded window before Launcher or the launcher catalog was available.
-func (n *Node) applyLauncherContextWindow(s *proto.Session, pass *codexListPass) {
+func (n *Node) applyLauncherContextWindow(s *proto.Session, pass *agyRound) {
 	if n == nil || s == nil || s.ContextTokens == 0 || s.Launcher == "" || s.Agent == "codex" || s.ModelFallback != nil {
 		return
 	}

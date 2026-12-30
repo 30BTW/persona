@@ -22,7 +22,7 @@ import (
 // resolved, as a home on another volume is reached), and a folder this computer does not have (a daemon's on another
 // machine, a folder removed since) keeps the space its session named.
 
-// codexAppKind is the space_kind of the Codex App's chats (decorateCodexSession): its projects have names and an order of
+// codexAppKind is the space_kind of the Codex App's chats (decorateCodexSessionIn): its projects have names and an order of
 // their own, which the folder's own space keeps.
 const codexAppKind = "codex_app"
 

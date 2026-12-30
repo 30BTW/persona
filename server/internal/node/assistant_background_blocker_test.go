@@ -140,7 +140,7 @@ func TestCategoriesStaleBackgroundTaskRefusalLiveVisibilityAndStopAndSend(t *tes
 	// The session snapshot published by the node must include the live background task so the
 	// conversation never looks plainly idle to hub/clients while the task runs.
 	var sawBG bool
-	for _, s := range f.n.assistantSessions() {
+	for _, s := range f.n.assistantSessionsIn(nil) {
 		if s.SessionID == id {
 			if len(s.Background) == 1 && s.Background[0].Description == "long-running integration suite" && s.Background[0].StartedAt.Equal(started) {
 				sawBG = true
@@ -148,7 +148,7 @@ func TestCategoriesStaleBackgroundTaskRefusalLiveVisibilityAndStopAndSend(t *tes
 		}
 	}
 	if !sawBG {
-		t.Fatalf("assistantSessions() did not include live background task: %+v", f.n.assistantSessions())
+		t.Fatalf("assistantSessions() did not include live background task: %+v", f.n.assistantSessionsIn(nil))
 	}
 
 	// Promote PERSONA_CATEGORIES: send must be refused with reason="background_tasks" and keep p1 alive (#13246).

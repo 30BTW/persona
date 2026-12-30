@@ -151,11 +151,11 @@ func TestWithdrawnTurnIsOverForTheStatus(t *testing.T) {
 	sim := newWithdrawSim("按这个做")
 	n, _ := withdrawNode(t, sim, withdrawLines(at))
 	a := n.panes.View().Agent(withdrawID)
-	if got := n.liveStatus(withdrawID, a, time.Now()); got != proto.StatusWorking {
+	if got := n.liveStatusIn(withdrawID, a, time.Now(), nil); got != proto.StatusWorking {
 		t.Fatalf("before the look: %q", got)
 	}
 	eventually(t, "the status starts the look and it decides", func() bool { return n.isWithdrawn(t, "u2") })
-	if got := n.liveStatus(withdrawID, a, time.Now()); got != proto.StatusIdle {
+	if got := n.liveStatusIn(withdrawID, a, time.Now(), nil); got != proto.StatusIdle {
 		t.Fatalf("after the verdict: %q, want the host's idle", got)
 	}
 }
@@ -220,7 +220,7 @@ func TestWithdrawnOnlyForClaude(t *testing.T) {
 	sim.agent = "codex"
 	n, _ := withdrawNode(t, sim, withdrawLines(at))
 	a := n.panes.View().Agent(withdrawID)
-	if n.liveStatus(withdrawID, a, time.Now()) != a.AgentStatus || !n.withdraws.first(withdrawID, at) ||
+	if n.liveStatusIn(withdrawID, a, time.Now(), nil) != a.AgentStatus || !n.withdraws.first(withdrawID, at) ||
 		n.withdraws.covers(withdrawID, at) || sim.pressed() != "" {
 		t.Fatal("a Codex session was touched")
 	}
@@ -357,7 +357,7 @@ func TestWithdrawnAfterStop(t *testing.T) {
 			}
 			sim.set(func(s *withdrawSim) { s.status, s.box = proto.StatusIdle, "按这个做" })
 			a, _ := sim.Agent(t.Context(), host.PaneRef{})
-			n.liveStatus(withdrawID, *a, time.Now())
+			n.liveStatusIn(withdrawID, *a, time.Now(), nil)
 			eventually(t, "Stop detects the returned prompt", func() bool { return n.isWithdrawn(t, "u2") })
 			if sim.pressed() != "esc" || len(sim.sent) != 0 || sim.box == "" {
 				t.Fatal("Stop resubmitted or cleared the prompt")

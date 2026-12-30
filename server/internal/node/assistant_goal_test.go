@@ -109,7 +109,7 @@ func TestCodexAssistantsAtRestReportsGoal(t *testing.T) {
 	n.state.Sessions[id] = sessionState{Cwd: cwd, Launcher: "codex", StartedAt: time.Now()}
 	n.state.mu.Unlock()
 
-	found := findListedSession(t, "codexAssistantsAtRest", n.codexAssistantsAtRest(nil), id)
+	found := findListedSession(t, "codexAssistantsAtRest", n.codexAssistantsAtRestIn(nil, nil), id)
 	if found.Goal == nil || found.Goal.Objective != "Keep CI green" || found.Goal.Status != proto.GoalActive {
 		t.Fatalf("codexAssistantsAtRest Goal = %+v, want active goal %q", found.Goal, "Keep CI green")
 	}

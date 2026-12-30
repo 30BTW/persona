@@ -144,21 +144,47 @@ func (n *Node) cursorPaneCall(ctx context.Context, method, id string, a host.Age
 	return n.cursorReadCalls(ctx, method, id, params, snap, info, false)
 }
 
-func (n *Node) decorateCursorPane(s *proto.Session, id string, a host.Agent, seen map[string]bool, linked map[string]string) {
+// decorateCursorPane completes s, the row of pane a, from its conversation, and answers the id Cursor's history lists
+// that under ("" while not linked).
+func (n *Node) decorateCursorPane(s *proto.Session, id string, a host.Agent) string {
 	native, path, ok := n.cursorPaneLink(id, a)
 	if !ok {
-		return
+		return ""
 	}
-	seen[cursor.IDPrefix+native] = true
-	linked[cursor.IDPrefix+native] = id
-	n.cursorPanes.DecoratePane(s, &n.cursor.history, a.PaneID, id, cursor.IDPrefix+native, path, snippet)
+	listed := cursor.IDPrefix + native
+	n.cursorPanes.DecoratePane(s, &n.cursor.history, a.PaneID, id, listed, path, snippet)
+	return listed
 }
 
-func (n *Node) cursorStatus(id string, a host.Agent, now time.Time) string {
+func (c cursorCLI) status(id string, a host.Agent, now time.Time, _ *listRound) string {
+	n := c.n
 	return n.cursorPanes.Status(a, n.workAgentStatus(a, now), now, n.cursorTranscriptOf, func() string {
 		if _, path, ok := n.cursorPaneLink(id, a); ok {
 			return path
 		}
 		return ""
 	})
+}
+
+// cursorCLI is Cursor's CLI, whose pane Herdr drives.
+type cursorCLI struct{ plainCLI }
+
+func (cursorCLI) live(r *listedPane) liveRow { return cursorPaneRow{r} }
+
+type cursorPaneRow struct{ *listedPane }
+
+func (r cursorPaneRow) merge() {
+	r.drivenByHost()
+	r.covers = r.n.decorateCursorPane(&r.s, r.id, r.a) // its linked conversation (cursor_pane.go)
+}
+
+// linkedCursorPanes is, by the id Cursor's history lists a conversation under, the pane row running it.
+func linkedCursorPanes(rows []*listedPane) map[string]string {
+	linked := map[string]string{}
+	for _, r := range rows {
+		if _, ok := r.steps.(cursorPaneRow); ok && r.covers != "" {
+			linked[r.covers] = r.id
+		}
+	}
+	return linked
 }

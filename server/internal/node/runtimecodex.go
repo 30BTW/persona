@@ -36,14 +36,14 @@ type codexClaim struct {
 	live    bool
 }
 
-func (n *Node) runtimeCodexChecklist(row *proto.Session, sourceID string, src codexSource, pass *codexListPass) {
+func (n *Node) runtimeCodexChecklist(row *proto.Session, sourceID string, src codexSource, pass *rolloutRound) {
 	path := src.path
 	if history := n.codexAppHistoryPath(src, pass); history != "" {
 		path = history
 	}
 	var rolloutAt time.Time
 	if path != "" {
-		if stat, err := pass.stat(path); err == nil {
+		if stat, err := pass.files().stat(path); err == nil {
 			meta := n.metaOfRow(path, stat, row)
 			meta.putQuietEnd(row)
 			rolloutAt = meta.codexPlanAt

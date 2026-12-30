@@ -78,7 +78,7 @@ func testGatewayStoppedProvenance(t *testing.T) {
 			for _, cause := range []proto.StopCause{proto.StopUser, proto.StopExit} {
 				n.state.stopped(sidA, cause)
 				row.Capabilities = nil
-				n.markStopped(&row)
+				n.markStoppedIn(&row, nil)
 				if n.stopCause(sidA) != cause || n.supervisorResumeAllowed(sidA, "", "") == nil {
 					t.Fatalf("gateway error overrode %s", cause)
 				}
@@ -88,7 +88,7 @@ func testGatewayStoppedProvenance(t *testing.T) {
 			n.uncertainResumes.begin(sidA, time.Now())(errors.New("no answer"))
 			n.state.stopped(sidA, proto.StopUnknown)
 			row.Capabilities = nil
-			n.markStopped(&row)
+			n.markStoppedIn(&row, nil)
 			if n.stopCause(sidA) != proto.StopUnknown || n.supervisorResumeAllowed(sidA, "", "") == nil {
 				t.Fatal("old error reauthorized an uncertain start")
 			}
@@ -103,7 +103,7 @@ func testGatewayStoppedProvenance(t *testing.T) {
 			at := time.Now().Add(-time.Minute)
 			n.state.put(sidA, sessionState{Launcher: "claude", Cwd: home, Pane: "w1:p1", RanAt: time.Now().Unix()})
 			row := proto.Session{SessionID: sidA, Agent: "claude", Status: proto.StatusOffline, TurnError: tc.text, UpdatedAt: at}
-			n.markStopped(&row)
+			n.markStoppedIn(&row, nil)
 			if row.Capabilities == nil || row.Capabilities.StopCause != proto.StopUnknown || n.stopCause(sidA) != proto.StopUnknown {
 				t.Fatal("a gateway error authorized a terminal the user closed")
 			}

@@ -12,11 +12,7 @@ import (
 // leaves the host and its panes running, so restart classification compares against the actual host/herdr boundary
 // (restartBoundaryForPane) rather than only n.boot.node, and exempts explicit clean stops.
 
-func (n *Node) markInterrupted(rows []proto.Session, live map[string]bool) {
-	n.markInterruptedIn(rows, live, nil)
-}
-
-func (n *Node) markInterruptedIn(rows []proto.Session, live map[string]bool, pass *codexListPass) {
+func (n *Node) markInterruptedIn(rows []proto.Session, live map[string]bool, pass *claudeRound) {
 	var open map[string]bool
 	var scanComplete bool
 	for i := range rows {
@@ -78,7 +74,7 @@ func (n *Node) paneHostAnswered(pane string) bool {
 	return answered
 }
 
-func (n *Node) openClaudeSessions(pass *codexListPass) (map[string]bool, bool) {
+func (n *Node) openClaudeSessions(pass *claudeRound) (map[string]bool, bool) {
 	procs, complete := n.liveClaudesCheckedIn(pass)
 	open := map[string]bool{}
 	for _, c := range procs {

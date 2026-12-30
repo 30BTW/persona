@@ -190,11 +190,11 @@ func TestForkRefusesARunningTurn(t *testing.T) {
 
 func TestForkable(t *testing.T) {
 	n, _, id := forkFixture(t)
-	if n.forkable(proto.Session{SessionID: id, Agent: "claude"}) {
+	if n.forkableIn(proto.Session{SessionID: id, Agent: "claude"}, nil) {
 		t.Fatal("forkable before the transcript was found: the list must not look for it")
 	}
 	n.transcriptPath(id) // the list's rows have been looked up
-	if !n.forkable(proto.Session{SessionID: id, Agent: "claude"}) {
+	if !n.forkableIn(proto.Session{SessionID: id, Agent: "claude"}, nil) {
 		t.Fatal("a Claude session with a transcript is not forkable")
 	}
 	for _, s := range []proto.Session{
@@ -203,7 +203,7 @@ func TestForkable(t *testing.T) {
 		{SessionID: id, Starting: true},
 		{SessionID: "99999999-2222-4333-8444-555555555555"},
 	} {
-		if n.forkable(s) {
+		if n.forkableIn(s, nil) {
 			t.Errorf("forkable(%+v)", s)
 		}
 	}

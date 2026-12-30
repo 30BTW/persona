@@ -28,13 +28,10 @@ import (
 // `claude --resume --fork-session` copies the whole conversation only, and --resume-session-at, which would cut it,
 // is not honoured by an interactive claude (tried 2026-11-05), so the node makes the copy itself.
 
-// forkable checks for a native fork or a local Claude transcript that the node can copy.
-func (n *Node) forkable(s proto.Session) bool { return n.forkableIn(s, nil) }
-
-// forkableIn is forkable with the session list's guest-directory memo (sessionListIn). The guest checks read the disk,
+// forkableIn checks for a native fork or a local Claude transcript that the node can copy. The guest checks read the disk,
 // so they run last, only for a session that could otherwise be forked: the conditions are all required, so their
 // order changes no answer (#24466 asked them first, for every row of every list).
-func (n *Node) forkableIn(s proto.Session, pass *codexListPass) bool {
+func (n *Node) forkableIn(s proto.Session, pass *listRound) bool {
 	if !runtimeextras.ForkTarget(s) {
 		return false
 	}
@@ -143,7 +140,7 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 		st, recorded = n.state.get(id)
 	}
 	src := n.claudeTranscript(id, true)
-	if src == "" || !n.forkable(proto.Session{SessionID: id, Agent: a.Agent, IsSubagent: st.IsSubagent}) {
+	if src == "" || !n.forkableIn(proto.Session{SessionID: id, Agent: a.Agent, IsSubagent: st.IsSubagent}, nil) {
 		return "", false, refusal("fork_unsupported", "这个会话不能分支：只支持 Claude Code 的会话", nil)
 	}
 	file, err := os.Lstat(src)
@@ -165,11 +162,11 @@ func (n *Node) forkWith(ctx context.Context, id, at string, o forkOptions) (newI
 		desktopCwd = claudedesktop.ReadIndex(n.home).About[id].Cwd
 	}
 	cwd := claudeTranscriptCwd(src, st.Cwd, outside.Cwd, m.start, m.cwd, desktopCwd)
-	if isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd); isGuest || n.isGuestTranscriptPath(src) {
+	if isGuest, _, _, _, _ := n.guestSessionInfo(id, cwd); isGuest || n.isGuestTranscriptPathIn(src, nil) {
 		return "", false, refusal("fork_unsupported", "Guest sessions cannot be forked", nil)
 	}
 	knownProject := outside.pid != 0 || desktop
-	if !n.sessionScopeAllows(cwd) || n.listBlocked(id, firstNonEmpty(cwd, st.Cwd, m.cwd)) ||
+	if !n.sessionScopeAllows(cwd) || n.listBlockedIn(id, firstNonEmpty(cwd, st.Cwd, m.cwd), nil) ||
 		knownProject && (profile == "" || cwd == "") {
 		return "", false, refusal("fork_unsupported", i18n.Err("claude-takeover.fork_project").Error(), nil)
 	}
@@ -315,11 +312,11 @@ func (n *Node) forkRuntime(ctx context.Context, s proto.Session, at string) (str
 	src := ""
 	if t != "" {
 		src = n.claudeTranscript(t, true)
-		if isGuest, _, _, _, _ := n.guestSessionInfo(t, s.Cwd); isGuest || n.isGuestTranscriptPath(src) {
+		if isGuest, _, _, _, _ := n.guestSessionInfo(t, s.Cwd); isGuest || n.isGuestTranscriptPathIn(src, nil) {
 			return "", refusal("fork_unsupported", "Guest sessions cannot be forked", nil)
 		}
 	}
-	if src == "" || !n.forkable(s) {
+	if src == "" || !n.forkableIn(s, nil) {
 		return "", refusal("fork_unsupported", "这个会话不能分支：只支持 Claude Code 的会话", nil)
 	}
 	uuid, _, _ := strings.Cut(at, "#")

@@ -5,6 +5,7 @@ package node
 import (
 	"errors"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/node/usagezst"
 	"io"
@@ -107,7 +108,7 @@ func TestReadCodexOriginCompressedAndCached(t *testing.T) {
 	// Verify pooled zstd decoder recovers cleanly after decoding a corrupt .zst file.
 	corrupt := filepath.Join(dir, "rollout-corrupt.jsonl.zst")
 	writeFile(t, corrupt, "not-valid-zstd-bytes")
-	if o := readCodexOrigin(corrupt); o.desktop || o.cli || o.originator != "" {
+	if o := readCodexOriginIn(corrupt, nil); o.desktop || o.cli || o.originator != "" {
 		t.Fatalf("corrupt zst origin = %+v, want zero", o)
 	}
 	opens.Store(0)
@@ -117,7 +118,7 @@ func TestReadCodexOriginCompressedAndCached(t *testing.T) {
 		p := filepath.Join(dir, "rollout-"+tc.name+".jsonl.zst")
 		writeFile(t, p, string(encodeZst(t, tc.line)))
 		paths[i] = p
-		tc.check(t, readCodexOrigin(p))
+		tc.check(t, readCodexOriginIn(p, nil))
 	}
 	if got := opens.Load(); got != int64(len(cases)) {
 		t.Fatalf("first read opens = %d, want %d", got, len(cases))
@@ -131,7 +132,7 @@ func TestReadCodexOriginCompressedAndCached(t *testing.T) {
 			defer wg.Done()
 			for i, tc := range cases {
 				for range 5 {
-					tc.check(t, readCodexOrigin(paths[i]))
+					tc.check(t, readCodexOriginIn(paths[i], nil))
 				}
 			}
 		}()
@@ -149,15 +150,15 @@ func TestReadCodexOriginNegativeCacheAndGrowth(t *testing.T) {
 	// 1. Brand-new empty rollout -> negative-cached while (size, mtime) unchanged, re-read once written.
 	growing := filepath.Join(dir, "rollout-growing.jsonl")
 	writeFile(t, growing, "")
-	if o := readCodexOrigin(growing); o.originator != "" {
+	if o := readCodexOriginIn(growing, nil); o.originator != "" {
 		t.Fatalf("empty file origin = %+v", o)
 	}
 	if opens.Load() != 1 {
 		t.Fatalf("opens after empty = %d, want 1", opens.Load())
 	}
-	pass := newCodexListPass()
+	pass := newListRound()
 	for range 7 {
-		if o := readCodexOriginIn(growing, pass); o.originator != "" {
+		if o := readCodexOriginIn(growing, pass.codexFacts()); o.originator != "" {
 			t.Fatalf("cached empty origin = %+v", o)
 		}
 	}
@@ -166,14 +167,14 @@ func TestReadCodexOriginNegativeCacheAndGrowth(t *testing.T) {
 	}
 	// Write a non-session_meta line (size changes): re-reads once, still negative-cached while unchanged.
 	writeFile(t, growing, `{"type":"event_msg","payload":{"type":"task_started"}}`+"\n")
-	if o := readCodexOrigin(growing); o.originator != "" {
+	if o := readCodexOriginIn(growing, nil); o.originator != "" {
 		t.Fatalf("non-meta origin = %+v", o)
 	}
 	if opens.Load() != 2 {
 		t.Fatalf("opens after non-meta write = %d, want 2", opens.Load())
 	}
 	for range 5 {
-		if o := readCodexOrigin(growing); o.originator != "" {
+		if o := readCodexOriginIn(growing, nil); o.originator != "" {
 			t.Fatalf("cached non-meta origin = %+v", o)
 		}
 	}
@@ -183,14 +184,14 @@ func TestReadCodexOriginNegativeCacheAndGrowth(t *testing.T) {
 	// Replace with valid session_meta (size/mtime changes): re-reads once and promotes to positive cache.
 	valid := `{"timestamp":"2026-02-03T04:05:06Z","type":"session_meta","payload":{"originator":"codex-tui","source":"cli"}}` + "\n"
 	writeFile(t, growing, valid)
-	if o := readCodexOrigin(growing); !o.cli || o.originator != "codex-tui" {
+	if o := readCodexOriginIn(growing, nil); !o.cli || o.originator != "codex-tui" {
 		t.Fatalf("after writing session_meta: %+v", o)
 	}
 	if opens.Load() != 3 {
 		t.Fatalf("opens after valid write = %d, want 3", opens.Load())
 	}
 	for range 5 {
-		if o := readCodexOrigin(growing); !o.cli {
+		if o := readCodexOriginIn(growing, nil); !o.cli {
 			t.Fatalf("positive cached origin = %+v", o)
 		}
 	}
@@ -202,11 +203,11 @@ func TestReadCodexOriginNegativeCacheAndGrowth(t *testing.T) {
 	zst := filepath.Join(dir, "rollout-bad.jsonl.zst")
 	writeFile(t, zst, "corrupt-zst")
 	opens.Store(0)
-	if o := readCodexOrigin(zst); o.desktop || o.originator != "" {
+	if o := readCodexOriginIn(zst, nil); o.desktop || o.originator != "" {
 		t.Fatalf("corrupt zst = %+v", o)
 	}
 	for range 5 {
-		if o := readCodexOrigin(zst); o.desktop || o.originator != "" {
+		if o := readCodexOriginIn(zst, nil); o.desktop || o.originator != "" {
 			t.Fatalf("cached corrupt zst = %+v", o)
 		}
 	}
@@ -215,7 +216,7 @@ func TestReadCodexOriginNegativeCacheAndGrowth(t *testing.T) {
 	}
 	validDesktop := `{"timestamp":"2026-02-03T04:05:06Z","type":"session_meta","payload":{"originator":"Codex Desktop","source":"vscode"}}` + "\n"
 	writeFile(t, zst, string(encodeZst(t, validDesktop)))
-	if o := readCodexOrigin(zst); !o.desktop {
+	if o := readCodexOriginIn(zst, nil); !o.desktop {
 		t.Fatalf("repaired zst origin = %+v, want desktop", o)
 	}
 	if opens.Load() != 2 {
@@ -226,11 +227,11 @@ func TestReadCodexOriginNegativeCacheAndGrowth(t *testing.T) {
 	gone := filepath.Join(dir, "rollout-gone.jsonl")
 	writeFile(t, gone, "bad\n")
 	opens.Store(0)
-	_ = readCodexOrigin(gone)
+	_ = readCodexOriginIn(gone, nil)
 	if err := os.Remove(gone); err != nil {
 		t.Fatal(err)
 	}
-	if o := readCodexOrigin(gone); o.originator != "" {
+	if o := readCodexOriginIn(gone, nil); o.originator != "" {
 		t.Fatalf("deleted file origin = %+v", o)
 	}
 	if opens.Load() != 1 {
@@ -299,7 +300,7 @@ func TestAuditedCodexZstReaders(t *testing.T) {
 	// 5. codexContinuationPath and codexHistorySegments on .jsonl.zst (including stale .jsonl RolloutPath).
 	segJSONL := filepath.Join(dayDir, "rollout-2026-02-03T05-00-00-"+baseID+"_"+segID+".jsonl")
 	segZst := segJSONL + ".zst"
-	if !codexContinuationPath(segZst) {
+	if !codexdesktop.IsContinuationPath(segZst) {
 		t.Fatalf("codexContinuationPath(%q) = false, want true", segZst)
 	}
 	segHeader := fmt.Sprintf(`{"timestamp":"2026-02-03T05:00:00Z","type":"session_meta","payload":{"id":%q,"cwd":%q,"history_base":{"thread_id":%q,"end_ordinal_exclusive":3}}}`+"\n", baseID, workDir, baseID)
@@ -394,7 +395,7 @@ func TestListedCodexSourceAndRolloutPathScaleCompressed(t *testing.T) {
 	}
 	n.codices.index.mu.Unlock()
 
-	pass1 := newCodexListPass()
+	pass1 := newListRound()
 	t1Start := time.Now()
 	rows1 := n.codexSessionsIn(map[string]bool{}, pass1)
 	t1Dur := time.Since(t1Start)
@@ -420,7 +421,7 @@ func TestListedCodexSourceAndRolloutPathScaleCompressed(t *testing.T) {
 	originOpens.Store(0)
 	perID.Store(0)
 	for tick := 2; tick <= 3; tick++ {
-		pass := newCodexListPass()
+		pass := newListRound()
 		start := time.Now()
 		rows := n.codexSessionsIn(map[string]bool{}, pass)
 		dur := time.Since(start)
@@ -428,7 +429,7 @@ func TestListedCodexSourceAndRolloutPathScaleCompressed(t *testing.T) {
 			t.Fatalf("tick %d listed %d rows, want %d", tick, len(rows), count)
 		}
 		var enoents int
-		for _, st := range pass.stats {
+		for _, st := range pass.fs.stats {
 			if errors.Is(st.err, os.ErrNotExist) {
 				enoents++
 			}
@@ -450,10 +451,10 @@ func TestListedCodexSourceAndRolloutPathScaleCompressed(t *testing.T) {
 	if got := len(rollouts(codexHome)); got != count/2 {
 		t.Fatalf("warm rollouts = %d, want %d", got, count/2)
 	}
-	passIdx := newCodexListPass()
+	passIdx := newListRound()
 	idxStart := time.Now()
 	for i := count / 2; i < count; i++ {
-		if got := rolloutPathIn(codexHome, ids[i], passIdx); got != zstPaths[ids[i]] {
+		if got := rolloutPathIn(codexHome, ids[i], passIdx.rolloutFacts()); got != zstPaths[ids[i]] {
 			t.Fatalf("rolloutPathIn(%s) = %q, want %q", ids[i], got, zstPaths[ids[i]])
 		}
 	}
@@ -515,9 +516,9 @@ func TestListedCodexSourceCompressedDeletionReappearanceAndSQLiteGuard(t *testin
 	if err := os.Remove(zstPath); err != nil {
 		t.Fatal(err)
 	}
-	pass := newCodexListPass()
+	pass := newListRound()
 	cur, _ := n.codexSource(appOld)
-	resolved, visible := n.listedCodexSource(appOld, cur, pass)
+	resolved, visible := n.listedCodexSource(appOld, cur, pass.codexFacts())
 	if !visible {
 		t.Fatal("app sidebar chat should remain visible via DB fallback after rollout deletion")
 	}
@@ -540,20 +541,20 @@ func TestListedCodexSourceCompressedDeletionReappearanceAndSQLiteGuard(t *testin
 	sMeta := fmt.Sprintf(`{"timestamp":"2026-01-01T00:00:00Z","type":"session_meta","payload":{"id":%q,"cwd":%q,"originator":"codex-tui","source":"cli"}}`+"\n", standalone, project)
 	writeFile(t, sZst, string(encodeZst(t, sMeta)))
 	n.registerCanonicalCodex(home, standalone, sJSONL)
-	if got, vis := n.listedCodexSource(standalone, codexSource{home: home, thread: standalone, path: sJSONL}, newCodexListPass()); !vis || got.path != sZst {
+	if got, vis := n.listedCodexSource(standalone, codexSource{home: home, thread: standalone, path: sJSONL}, newListRound().codexFacts()); !vis || got.path != sZst {
 		t.Fatalf("initial resolve: path=%q vis=%v, want %q true", got.path, vis, sZst)
 	}
 	if err := os.Remove(sZst); err != nil {
 		t.Fatal(err)
 	}
 	expireRollouts(home, false)
-	if got, vis := n.listedCodexSource(standalone, codexSource{home: home, thread: standalone, path: sZst}, newCodexListPass()); vis || got.path != "" {
+	if got, vis := n.listedCodexSource(standalone, codexSource{home: home, thread: standalone, path: sZst}, newListRound().codexFacts()); vis || got.path != "" {
 		t.Fatalf("after deletion: path=%q vis=%v, want empty false", got.path, vis)
 	}
 	// Reappear as plain .jsonl in today's directory.
 	writeFile(t, sJSONL, sMeta)
 	expireRollouts(home, false)
-	if got, vis := n.listedCodexSource(standalone, codexSource{home: home, thread: standalone, path: ""}, newCodexListPass()); !vis || got.path != sJSONL {
+	if got, vis := n.listedCodexSource(standalone, codexSource{home: home, thread: standalone, path: ""}, newListRound().codexFacts()); !vis || got.path != sJSONL {
 		t.Fatalf("after reappearance: path=%q vis=%v, want %q true", got.path, vis, sJSONL)
 	}
 	if src, _ := n.codexSource(standalone); src.path != sJSONL {
@@ -592,7 +593,7 @@ func TestCodexZstdDecoderWindowCapAndPoolRecovery(t *testing.T) {
 	}
 
 	// Origin and rollout meta readers must reject it cleanly.
-	if o := readCodexOrigin(oversized); o.desktop || o.cli || o.originator != "" {
+	if o := readCodexOriginIn(oversized, nil); o.desktop || o.cli || o.originator != "" {
 		t.Fatalf("oversized window origin = %+v, want zero", o)
 	}
 	if m, whole := readRolloutMeta(oversized); whole || m.valid || m.cwd != "" {
@@ -603,7 +604,7 @@ func TestCodexZstdDecoderWindowCapAndPoolRecovery(t *testing.T) {
 	validPath := filepath.Join(dir, "rollout-valid-after-window-reject.jsonl.zst")
 	validLine := `{"timestamp":"2026-02-03T04:05:06Z","type":"session_meta","payload":{"id":"019e0000-0000-7000-8000-000000000001","cwd":"/work/ok","originator":"Codex Desktop","source":"vscode"}}` + "\n"
 	writeFile(t, validPath, string(encodeZst(t, validLine)))
-	if o := readCodexOrigin(validPath); !o.desktop || o.originator != "Codex Desktop" {
+	if o := readCodexOriginIn(validPath, nil); !o.desktop || o.originator != "Codex Desktop" {
 		t.Fatalf("valid zst after window rejection origin = %+v", o)
 	}
 	if m, whole := readRolloutMeta(validPath); !whole || !m.valid || m.cwd != "/work/ok" {
@@ -623,10 +624,10 @@ func TestListedCodexSourceHomeUnavailableDoesNotClearCachedPath(t *testing.T) {
 	cache.lock("test-clear-benchmark-metas")
 	defer cache.unlock()
 
-	pass := newCodexListPass()
+	pass := newListRound()
 	src, _ := n.codexSource(id)
-	_, _ = n.listedCodexSource(id, src, pass)
-	if !pass.homeUnavailable(home) {
+	_, _ = n.listedCodexSource(id, src, pass.codexFacts())
+	if !pass.rolloutFacts().homeUnavailable(home) {
 		t.Fatal("expected pass.homeUnavailable(home) to be true under lock contention")
 	}
 	after, ok := n.codexSource(id)
@@ -671,7 +672,7 @@ func TestCodexZstHeadBoundedStepsAndStrictExt(t *testing.T) {
 		filepath.Join(home, "rollout-2026-02-03-"+id+"_"+seg+".txt.zst"),
 		filepath.Join(home, "rollout-2026-02-03-"+id+"_"+seg),
 	} {
-		if codexContinuationPath(bad) {
+		if codexdesktop.IsContinuationPath(bad) {
 			t.Fatalf("codexContinuationPath(%q) = true, want false", bad)
 		}
 		if _, err := codexHistorySegments(home, codexAppThread{ID: id, RolloutPath: bad, Paginated: true}); err == nil {

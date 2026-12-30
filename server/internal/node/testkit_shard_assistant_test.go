@@ -406,7 +406,7 @@ func (f *cliFixture) holdsInput(t *testing.T, p *nodeassistant.Process, queued b
 
 func (f *cliFixture) proc(id string) *nodeassistant.Process { return f.n.localSessionProc(id) }
 
-// idle waits for the end of the turn as the node publishes it (assistantSessions): an idle process and no model
+// idle waits for the end of the turn as the node publishes it (assistantSessionsIn): an idle process and no model
 // recovery still holding the turn. busy alone is not enough: a recovery that moves to the next model registers the
 // replacement process before it marks it busy and sends it the retry, and that gap is still the same turn (#3815).
 func (f *cliFixture) idle(t *testing.T, id string) {
@@ -427,7 +427,7 @@ func (f *cliFixture) turnOver(id string) bool {
 
 func (f *cliFixture) session(t *testing.T, id string) proto.Session {
 	t.Helper()
-	for _, s := range f.n.assistantSessions() {
+	for _, s := range f.n.assistantSessionsIn(nil) {
 		if s.SessionID == id {
 			return s
 		}
@@ -915,7 +915,7 @@ func scopedTestNode(t *testing.T) *Node {
 		}
 	}
 	t.Setenv("PERSONA_HOME", n.dir)
-	t.Setenv(nodeSessionDirEnv, scope)
+	t.Setenv("PERSONA_NODE_SESSION_DIR", scope)
 	t.Setenv("CLAUDE_CONFIG_DIR", claude)
 	t.Setenv("CODEX_HOME", codex)
 	var err error

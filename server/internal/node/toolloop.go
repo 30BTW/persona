@@ -21,19 +21,14 @@ type toolLoopScan struct {
 // Bound both tail reconstruction and the largest complete line we parse.
 const toolLoopReadLimit = 8 << 20
 
-// toolLoopOf is called only for running sessions. Reads are incremental and
+// toolLoopOfIn is called only for running sessions. Reads are incremental and
 // bounded; a gap too large to reconstruct safely starts a fresh tail scan.
-func (n *Node) toolLoopOf(id string) *proto.ToolLoop {
-	return n.toolLoopOfIn(id, nil)
-}
-
-// toolLoopOfIn is toolLoopOf sharing the list pass's transcript lookup and stat cache.
-func (n *Node) toolLoopOfIn(id string, pass *codexListPass) *proto.ToolLoop {
+func (n *Node) toolLoopOfIn(id string, pass *listRound) *proto.ToolLoop {
 	path := n.transcriptPathIn(id, pass)
 	if path == "" {
 		return nil
 	}
-	st, err := pass.stat(path)
+	st, err := pass.files().stat(path)
 	if err != nil {
 		return nil
 	}

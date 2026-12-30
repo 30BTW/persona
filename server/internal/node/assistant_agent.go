@@ -118,7 +118,7 @@ func (n *Node) conversationAgent(id string) string {
 	path := n.transcriptPath(id)
 	rollout := strings.HasPrefix(filepath.Base(path), "rollout-")
 	if path != "" && (pathWithin(path, n.traexHome()) ||
-		rollout && strings.HasPrefix(strings.ToLower(readCodexOrigin(path).originator), "traex")) {
+		rollout && strings.HasPrefix(strings.ToLower(readCodexOriginIn(path, nil).originator), "traex")) {
 		return traexAgent
 	}
 	if n.state != nil {

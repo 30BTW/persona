@@ -284,7 +284,7 @@ func TestCodexAppEffortsAreTheModelsOnTheAppsCodex(t *testing.T) {
 		t.Fatalf("a model without efforts: %v", got)
 	}
 	s := proto.Session{SessionID: "x", Model: "gpt-plain", Capabilities: &proto.SessionCapabilities{Send: true}}
-	n.codexDesktopEffortRow(&s, codexSource{home: home}, quickMeta{model: "gpt-plain"})
+	n.codexDesktopEffortRowIn(&s, codexSource{home: home}, quickMeta{model: "gpt-plain"}, nil)
 	if s.Efforts != nil || s.Effort != "" {
 		t.Fatalf("a model without efforts offers %v (%q)", s.Efforts, s.Effort)
 	}

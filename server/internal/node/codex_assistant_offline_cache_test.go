@@ -46,15 +46,15 @@ func TestOfflineCodexAssistantNegativeCache(t *testing.T) {
 			case "ordinary":
 				write(n.home)
 			}
-			if got := n.codexAssistantsAtRestIn(nil, newCodexListPass()); len(got) != 0 {
+			if got := n.codexAssistantsAtRestIn(nil, newListRound()); len(got) != 0 {
 				t.Fatalf("unexpected offline rows: %+v", got)
 			}
 			cache := rolloutCacheFor(home)
 			cache.lock("test-expire-offline-cache")
-			pass := newCodexListPass()
+			pass := newListRound()
 			rows := n.codexAssistantsAtRestIn(nil, pass)
 			cache.unlock()
-			if pass.homeUnavailable(home) || len(rows) != 0 {
+			if pass.rolloutFacts().homeUnavailable(home) || len(rows) != 0 {
 				t.Fatalf("second poll reached the filesystem cache or returned rows: %+v", rows)
 			}
 			n.codices.mu.Lock()

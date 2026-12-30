@@ -20,6 +20,6 @@ func realPath(p string) string {
 	return realPathIn(p, nil)
 }
 
-func realPathIn(p string, pass *codexListPass) string {
+func realPathIn(p string, pass *listFS) string {
 	return localpath.ResolveExisting(p, pass.evalSymlinks)
 }

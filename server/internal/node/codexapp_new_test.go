@@ -434,7 +434,7 @@ func TestPersonasAppChatsAreTheAppsChats(t *testing.T) {
 	if codexDesktopChat(codexSource{home: home, thread: "aaaaaaaa-0000-4000-8000-000000000002", path: assistant}) {
 		t.Error("the assistant's thread taken for the App's")
 	}
-	if o := readCodexOrigin(sub); !o.desktop || o.parent == "" || codexDesktopChat(codexSource{home: home, thread: "sub", path: sub}) {
+	if o := readCodexOriginIn(sub, nil); !o.desktop || o.parent == "" || codexDesktopChat(codexSource{home: home, thread: "sub", path: sub}) {
 		t.Errorf("subagent origin %+v", o)
 	}
 }

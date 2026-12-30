@@ -113,16 +113,7 @@ func (n *Node) codexAppEfforts(home, model string) []string {
 	return codexEffortLevels
 }
 
-// codexDesktopEffortRow lets the phone change the model and effort of a chat of the Codex App (setCodexDesktopSettings)
-// as on a thread of an app-server (codexEffortRow): capabilities.model, the levels its model takes, which the apps take
-// for effort without capabilities.modes (that would offer the permission mode too), and the model / effort its next turn
-// runs with — the phone's choice until a turn starts after it, else what the rollout's last turn ran with (m: its meta),
-// else what the App's database keeps for the chat (#6501).
-func (n *Node) codexDesktopEffortRow(s *proto.Session, src codexSource, m quickMeta) {
-	n.codexDesktopEffortRowIn(s, src, m, nil)
-}
-
-func (n *Node) codexDesktopEffortRowIn(s *proto.Session, src codexSource, m quickMeta, pass *codexListPass) {
+func (n *Node) codexDesktopEffortRowIn(s *proto.Session, src codexSource, m quickMeta, pass *codexRound) {
 	n.cdxDriver().CodexDesktopEffortRowIn(s, toCdxSource(src), cdxQuickMeta(m), wrapCdxPass(pass))
 }
 

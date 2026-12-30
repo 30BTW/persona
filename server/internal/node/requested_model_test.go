@@ -193,3 +193,17 @@ func TestRequestedModelFollowsAConfirmedTerminalSwitch(t *testing.T) {
 		}
 	}
 }
+
+// A read-only session switched to Codex shows plan mode in the list, as Claude's does: the binding outlives the switch.
+// A CLI that says its own mode keeps it.
+func TestDispatchReadonlyCodexRowProjectsPlanMode(t *testing.T) {
+	for agent, want := range map[string]string{"": proto.ModePlan, "claude": proto.ModePlan, "codex": proto.ModePlan,
+		"agy": proto.ModeDefault, "cursor": proto.ModeDefault, traexAgent: proto.ModeDefault} {
+		n := &Node{state: newState()}
+		n.state.put("ro", sessionState{DispatchReadonly: true})
+		row := proto.Session{SessionID: "ro", Agent: agent, Status: proto.StatusIdle, PermissionMode: proto.ModeDefault}
+		if n.decorateState(&row, true); row.PermissionMode != want {
+			t.Errorf("agent %q: PermissionMode = %q, want %q", agent, row.PermissionMode, want)
+		}
+	}
+}

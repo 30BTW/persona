@@ -90,7 +90,7 @@ func TestAssistantSessionsNamesClaudeProcAgent(t *testing.T) {
 	n.processes.Register(id, "", testProc(agentexec.ProcessStart{ID: agentexec.SessionID(id), Agent: "claude", Launcher: "claude", Cwd: "/synthetic/assistant"}))
 	n.mu.Unlock()
 
-	rows := n.assistantSessions()
+	rows := n.assistantSessionsIn(nil)
 	var found *proto.Session
 	for i := range rows {
 		if rows[i].SessionID == id {
@@ -133,7 +133,7 @@ func TestTraexLiveAndHistoryLaunchOrigin(t *testing.T) {
 	for _, only := range []bool{false, true} {
 		n.personaStartedSessionsOnly.Store(only)
 		live := map[string]bool{}
-		for _, row := range n.visibleSessions(n.traexSessions(nil)) {
+		for _, row := range n.visibleSessions(n.traexSessionsIn(nil, nil)) {
 			live[row.SessionID] = row.StartedByPersona
 		}
 		history := map[string]bool{}

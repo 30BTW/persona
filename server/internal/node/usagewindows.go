@@ -441,12 +441,10 @@ func (n *Node) collectUsageWindows(now time.Time, homes []string) map[string]pro
 
 func (n *Node) collectUsageWindowsWithClaudeDirs(now time.Time, homes, claudeDirs []string) map[string]proto.UsageNodeAccount {
 	out := map[string]proto.UsageNodeAccount{}
-	pass := newCodexListPass()
-	if n.codices != nil {
-		pass.index = &n.codices.index
-	}
+	pass := newListRound()
+	pass.rollouts.readHomesOf(n)
 	for _, home := range n.readableUsageCodexHomes(homes) {
-		if a, ok := codexUsageAccountIn(home, now, pass); ok {
+		if a, ok := codexUsageAccountIn(home, now, pass.rolloutFacts()); ok {
 			source := usagequota.HashKey(usageRealPath(home))
 			out["codex:"+source] = proto.UsageNodeAccount{UsageAccount: a, SourceKey: source}
 		}
@@ -523,7 +521,7 @@ func (n *Node) usageCodexHomes() []string {
 	return homes
 }
 
-func codexUsageAccountIn(home string, now time.Time, pass *codexListPass) (proto.UsageAccount, bool) {
+func codexUsageAccountIn(home string, now time.Time, pass *rolloutRound) (proto.UsageAccount, bool) {
 	list, ok := rolloutsIn(home, pass)
 	if !ok {
 		return proto.UsageAccount{}, false

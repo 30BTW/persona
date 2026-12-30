@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexdaemon"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexlivetools"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -16,7 +17,7 @@ import (
 // by the single in-flight poll. Nothing is written into paged conversation history.
 type toolWatch struct {
 	reading atomic.Bool
-	reader  codexLiveToolReader
+	reader  codexlivetools.Reader
 	dbKey   string
 	dbState storedToolState
 	retry   codexdaemon.RetryReader

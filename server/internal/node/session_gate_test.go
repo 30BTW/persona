@@ -187,14 +187,14 @@ func TestSessionsListMarksIncompleteWhileReadyRuntimeHasNotListed(t *testing.T) 
 	}
 
 	// Runtime unlisted during appendSessions that finishes before the post-build check.
-	midPass := newCodexListPass()
+	midPass := newListRound()
 	_ = n.sessionListIn(context.Background(), false, midPass)
 	n.runtimes.setSessions(conn, nil)
 	if !n.sessionListIncomplete(midPass, false) {
 		t.Fatal("snapshot copied while runtime was unlisted must stay incomplete after it lists")
 	}
 	// Runtime that connects and delivers its first list after appendSessions but before post-build check.
-	latePass := newCodexListPass()
+	latePass := newListRound()
 	_ = n.sessionListIn(context.Background(), false, latePass)
 	lateConn := addRuntime(runtimeHello{Runtime: "paseo", Name: "Paseo"})
 	n.runtimes.setSessions(lateConn, []proto.Session{{SessionID: "paseo-1"}})
@@ -236,6 +236,22 @@ func TestSessionsListMarksIncompleteWhenCodexHomeUnavailable(t *testing.T) {
 			t.Fatalf("sessions.list after Codex home recovered should omit incomplete, got %v", out["incomplete"])
 		}
 	})
+}
+
+func TestSessionsListEmptyCompletenessTracksSources(t *testing.T) {
+	for _, unread := range []bool{false, true} {
+		n, _, _ := herdrNode(t)
+		n.runtimes = newRuntimeRegistry()
+		if unread { // a ready runtime that has not listed
+			c1, c2 := net.Pipe()
+			t.Cleanup(func() { _ = c1.Close(); _ = c2.Close() })
+			rc := n.runtimes.add(rpc.New("node", c2))
+			rc.ready, rc.hello = true, runtimeHello{Runtime: agyRuntimeID, Agent: agyAgent, Name: "Antigravity"}
+		}
+		if list, incomplete := n.sessionListWithCompleteness(context.Background(), false); len(list) != 0 || incomplete != unread {
+			t.Errorf("a source unread %t: incomplete %t, list %+v", unread, incomplete, list)
+		}
+	}
 }
 
 func TestWriterSnapshotListFences(t *testing.T) {

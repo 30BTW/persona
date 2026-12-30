@@ -418,7 +418,7 @@ func (n *Node) applyPersistedRewind(id string, f *transcript.File) {
 	}
 }
 
-func (n *Node) guestRewindForbidden(id, cwd string, st sessionState, pass *codexListPass) bool {
+func (n *Node) guestRewindForbidden(id, cwd string, st sessionState, pass *listRound) bool {
 	if st.Guest != nil || st.GuestKind != "" || n.roomStateIn(st, pass) {
 		return true
 	}
@@ -426,7 +426,7 @@ func (n *Node) guestRewindForbidden(id, cwd string, st sessionState, pass *codex
 	return isGuest
 }
 
-func (n *Node) assistantRewindForbidden(id, cwd string, st sessionState, pass *codexListPass) bool {
+func (n *Node) assistantRewindForbidden(id, cwd string, st sessionState, pass *listRound) bool {
 	if st.SegmentRetired || st.Origin == originInbox || n.assistantOrigin(id) == originInbox {
 		return true
 	}
@@ -435,7 +435,7 @@ func (n *Node) assistantRewindForbidden(id, cwd string, st sessionState, pass *c
 
 // claudeAssistantRewindSupported reports whether a Claude assistant session row can advertise capabilities.rewind=true.
 // Non-blocking: uses live process version, cached claudeV, or cached quickMeta version (never shells out during listing).
-func (n *Node) claudeAssistantRewindSupported(id, cwd string, st sessionState, pass *codexListPass) bool {
+func (n *Node) claudeAssistantRewindSupported(id, cwd string, st sessionState, pass *listRound) bool {
 	if n.assistantRewindForbidden(id, cwd, st, pass) {
 		return false
 	}
@@ -461,7 +461,7 @@ func (n *Node) claudeAssistantRewindSupported(id, cwd string, st sessionState, p
 }
 
 // assistantRewindCaps sets rewind/edit_in_place capabilities on headless Assistant rows during decorateIn (#18238).
-func (n *Node) assistantRewindCaps(s *proto.Session, st sessionState, pass *codexListPass) {
+func (n *Node) assistantRewindCaps(s *proto.Session, st sessionState, pass *listRound) {
 	if s.PaneID != "" || s.SourceKind != "" || !n.isAssistantSessionIn(s.SessionID, pass) {
 		return
 	}
@@ -502,7 +502,7 @@ func (n *Node) assistantRewindCaps(s *proto.Session, st sessionState, pass *code
 
 // runtimeRewindCaps narrows rewind capabilities on runtime rows in sessions.go so listed capabilities
 // match rewind/rewindAssistant rules without mutating shared capabilities pointers from normalizeRuntimeSessions.
-func (n *Node) runtimeRewindCaps(s *proto.Session, st sessionState, isAssistant bool, pass *codexListPass) {
+func (n *Node) runtimeRewindCaps(s *proto.Session, st sessionState, isAssistant bool, pass *listRound) {
 	if s == nil || s.Capabilities == nil {
 		return
 	}

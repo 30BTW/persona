@@ -10,16 +10,7 @@ import (
 // codexTranscriptGlob is the test-injectable rollout glob seam (also used by the home-index helper).
 var codexTranscriptGlob = filepath.Glob
 
-// oldCodexLookup aliases the node-free cache entry shape for node.go's oldCache field.
-type oldCodexLookup = codexhistory.OpaqueEntry
-
-// oldCodexTranscript resolves an opaque identity after rollout aging/restart.
-// Read-only: do not register the source, which would advertise old conversations.
-func (n *Node) oldCodexTranscript(id string) string {
-	return n.oldCodexTranscriptIn(id, nil)
-}
-
-func (n *Node) oldCodexTranscriptIn(id string, pass *codexListPass) string {
+func (n *Node) oldCodexTranscriptIn(id string, pass *rolloutRound) string {
 	if n.codices == nil || len(id) != len("c0de-")+32 || !validID(id) {
 		return ""
 	}
@@ -62,7 +53,7 @@ func (n *Node) opaqueTranscriptLookup() *codexhistory.OpaqueLookup {
 	n.mu.Lock()
 	cache := n.oldCache
 	if cache == nil {
-		cache = map[string]oldCodexLookup{}
+		cache = map[string]codexhistory.OpaqueEntry{}
 		n.oldCache = cache
 	}
 	n.mu.Unlock()

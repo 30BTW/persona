@@ -18,15 +18,15 @@ func TestProjectDirsInPassMemoized(t *testing.T) {
 	n := &Node{home: home, dir: filepath.Join(home, "node"), paths: map[string]string{}, cdirs: newClaudeDirs()}
 	n.cdirs.scan = func() map[int]procEnv { return map[int]procEnv{} }
 
-	p := newCodexListPass()
-	d1 := n.projectDirsIn(p)
-	if !p.claudeProjectDirsSet {
+	p := newListRound()
+	d1 := n.projectDirsIn(p.claudeFacts())
+	if !p.claude.claudeProjectDirsSet {
 		t.Fatal("projectDirsIn did not mark the pass cache")
 	}
 	if len(d1) == 0 {
 		t.Fatal("expected at least the default projects dir")
 	}
-	d2 := n.projectDirsIn(p)
+	d2 := n.projectDirsIn(p.claudeFacts())
 	if !reflect.DeepEqual(d1, d2) {
 		t.Fatalf("cached project dirs differ: %v vs %v", d1, d2)
 	}

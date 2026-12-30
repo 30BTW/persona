@@ -285,9 +285,9 @@ func TestCodexOwnerThreadsWhileTheHomeCannotBeRead(t *testing.T) {
 		t.Fatalf("no source for %s", id)
 	}
 	unreadable := func() []proto.Session {
-		pass := newCodexListPass()
-		pass.index = &n.codices.index
-		pass.markHomeUnavailable(src.home, codexHomeFailure{reason: "rollout_cache_busy"})
+		pass := newListRound()
+		pass.rollouts.index = &n.codices.index
+		pass.rolloutFacts().markHomeUnavailable(src.home, codexHomeFailure{reason: "rollout_cache_busy"})
 		return n.codexSessionsIn(map[string]bool{}, pass)
 	}
 

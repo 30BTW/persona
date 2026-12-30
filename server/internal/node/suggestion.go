@@ -33,12 +33,13 @@ func (n *Node) PauseClaudePromptSuggestions(paused bool) {
 
 func (n *Node) LogSuggestion(format string, args ...any) { n.logf(format, args...) }
 
-func (n *Node) noteStatus(id, agent, pane, status string) string {
+// noteStatus follows the status of a Claude Code terminal and answers the suggestion to show.
+func (n *Node) noteStatus(id, pane, status string) string {
 	var poke func()
 	if n.events != nil {
 		poke = func() { n.events.Poke(false) }
 	}
-	return n.suggests.NoteTerminalStatus(id, agent, pane, status, suggestReads, func(ctx context.Context, p string) (string, error) {
+	return n.suggests.NoteTerminalStatus(id, pane, status, suggestReads, func(ctx context.Context, p string) (string, error) {
 		return n.readPaneANSI(ctx, p, "visible", 60)
 	}, poke)
 }

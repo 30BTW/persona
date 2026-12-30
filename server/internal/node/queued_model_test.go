@@ -365,7 +365,7 @@ func TestQueuedModelAbandonsRefusedOrOfflinePick(t *testing.T) {
 		listSessions(t, n)
 		n.execution().Writes().Take(sidA)()
 		row := proto.Session{SessionID: sidA, Agent: "claude", Status: proto.StatusOffline}
-		n.decorate(&row)
+		n.decorateIn(&row, nil)
 		if q := row.PendingModelValue(); q == nil || q.Error != errQueuedModelGone.Error() {
 			t.Fatalf("offline queue = %+v", q)
 		}

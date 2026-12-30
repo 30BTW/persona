@@ -126,17 +126,18 @@ func TestCursorPaneReadsTheHookedConversation(t *testing.T) {
 
 	// The list: the pane's row is the conversation's, its stored row is not listed again, nor in the history.
 	n.setCursorHistory(true)
-	s := proto.Session{SessionID: id}
-	seen, linked := map[string]bool{}, map[string]string{}
-	n.decorateCursorPane(&s, id, a, seen, linked)
-	n.cursorPanes.SetLinked(linked)
-	if !seen[cursor.IDPrefix+cursorPaneConv] || s.Rev == 0 || s.LastText != "clean tree" || s.UpdatedAt.IsZero() {
-		t.Fatalf("row %+v seen %v", s, seen)
-	}
-	for _, r := range n.cursorOfflineRows(seen) {
-		if r.SessionID == cursor.IDPrefix+cursorPaneConv {
+	seedLiveAgent(n, id, a)
+	var s proto.Session
+	for _, r := range n.sessionListIn(t.Context(), false, newListRound()) {
+		switch r.SessionID {
+		case id:
+			s = r
+		case cursor.IDPrefix + cursorPaneConv:
 			t.Fatal("the pane's conversation is listed twice")
 		}
+	}
+	if s.Rev == 0 || s.LastText != "clean tree" || s.UpdatedAt.IsZero() {
+		t.Fatalf("row %+v", s)
 	}
 	q, _ := historywire.Parse(time.Now().Add(-24*time.Hour).Format(time.RFC3339Nano), "", "", 0, time.Now())
 	for _, it := range n.cursorHistory(q, false, nil) {

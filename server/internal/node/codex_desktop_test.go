@@ -122,7 +122,7 @@ func TestCodexDesktopFollowsTheAppsSidebar(t *testing.T) {
 		{SessionID: "t-unread", Cwd: "/work/beta", UpdatedAt: now},
 	}
 	for i := range list {
-		n.placeCodexDesktop(&list[i], codexSource{home: home, thread: list[i].SessionID, path: done}, list[i].SessionID, false)
+		n.placeCodexDesktopIn(&list[i], codexSource{home: home, thread: list[i].SessionID, path: done}, list[i].SessionID, false, nil)
 	}
 	slotCodexDesktop(list)
 	names := []string{list[0].SpaceName, list[1].SpaceName, list[2].SpaceName, list[3].SpaceName}
@@ -155,13 +155,13 @@ func TestCodexOriginTellsAppChatsFromCLIAndSubagents(t *testing.T) {
 	if !codexDesktopChat(app) || !codexDesktopChat(work) || codexDesktopChat(cli) || codexDesktopChat(sub) || codexDesktopChat(workSub) || codexDesktopChat(tool) || codexDesktopChat(workTool) {
 		t.Fatal("only a chat the App lists goes through its bus")
 	}
-	if o := readCodexOrigin(cli.path); !o.cli || o.desktop {
+	if o := readCodexOriginIn(cli.path, nil); !o.cli || o.desktop {
 		t.Fatalf("cli origin = %+v", o)
 	}
-	if o := readCodexOrigin(sub.path); o.parent != "app" || !o.desktop {
+	if o := readCodexOriginIn(sub.path, nil); o.parent != "app" || !o.desktop {
 		t.Fatalf("subagent origin = %+v", o)
 	}
-	if o := readCodexOrigin(workSub.path); o.parent != "work" || !o.desktop {
+	if o := readCodexOriginIn(workSub.path, nil); o.parent != "work" || !o.desktop {
 		t.Fatalf("work subagent origin = %+v", o)
 	}
 }
@@ -176,7 +176,7 @@ func TestCodexSharedOriginNeedsSidebarMembership(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, ".codex-global-state.json"), []byte(state), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pass := newCodexListPass()
+	pass := newListRound()
 	for _, tt := range []struct {
 		name, metadata string
 		spaceID        string
@@ -196,12 +196,12 @@ func TestCodexSharedOriginNeedsSidebarMembership(t *testing.T) {
 			}
 			src := codexSource{home: home, thread: tt.name, path: p}
 			wantDesktop := tt.spaceID != ""
-			if got := codexDesktopChatIn(src, pass); got != wantDesktop {
+			if got := codexDesktopChatIn(src, pass.codexFacts()); got != wantDesktop {
 				t.Fatalf("desktop chat = %t, want %t", got, wantDesktop)
 			}
 			n := &Node{}
 			s := proto.Session{SessionID: tt.name, Capabilities: &proto.SessionCapabilities{}}
-			n.decorateCodexSessionIn(&s, src, home, map[string]string{}, pass)
+			n.decorateCodexSessionIn(&s, src, home, map[string]string{}, pass.codexFacts())
 			if s.SpaceID != tt.spaceID {
 				t.Fatalf("space ID = %q, want %q", s.SpaceID, tt.spaceID)
 			}
@@ -222,7 +222,7 @@ func TestCodexRowStartedAt(t *testing.T) {
 	untimed := write("untimed", `{"type":"session_meta","payload":{"originator":"codex-tui","source":"cli"}}`)
 	row := func(src codexSource) proto.Session {
 		s := proto.Session{SessionID: src.thread, Capabilities: &proto.SessionCapabilities{}}
-		n.decorateCodexSession(&s, src, "", map[string]string{})
+		n.decorateCodexSessionIn(&s, src, "", map[string]string{}, nil)
 		return s
 	}
 	a, b := row(timed), row(timed)
@@ -296,7 +296,7 @@ func TestCodexDesktopChatInterruptsWhileItsTurnRuns(t *testing.T) {
 	n := &Node{home: home}
 	place := func(thread, path string, subagent bool) proto.Session {
 		s := proto.Session{SessionID: thread, UpdatedAt: time.Now(), Capabilities: &proto.SessionCapabilities{Send: !subagent}}
-		n.placeCodexDesktop(&s, codexSource{home: home, thread: thread, path: path}, thread, subagent)
+		n.placeCodexDesktopIn(&s, codexSource{home: home, thread: thread, path: path}, thread, subagent, nil)
 		return s
 	}
 	if s := place("t-run", running, false); s.Status != proto.StatusWorking || !s.Capabilities.Interrupt {

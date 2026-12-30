@@ -128,7 +128,7 @@ func TestAgyContextBreakdown(t *testing.T) {
 		agyTestFile(t, n.agyDataRoot(), agyTestID, raw)
 		s := proto.Session{Agent: agyAgent}
 		s.SetContextBreakdown(existing)
-		n.mergeAgyTranscript(&s, agyTestID)
+		n.mergeAgyTranscriptIn(&s, agyTestID, nil)
 		return s.ContextBreakdown()
 	}
 	bd := merge(t, firstTurn+secondTurn, nil)

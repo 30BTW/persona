@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -29,9 +30,9 @@ func TestTraexPathInSharesListPassAndSkipsMissingHomeSubdirs(t *testing.T) {
 		t.Fatalf("expected missing traexHome %q, got err=%v", traexHome, err)
 	}
 
-	pass := newCodexListPass()
+	pass := newListRound()
 	calls := map[string]int{}
-	pass.statPath = func(path string) (os.FileInfo, error) {
+	pass.fs.statPath = func(path string) (os.FileInfo, error) {
 		calls[path]++
 		return os.Stat(path)
 	}
@@ -42,7 +43,7 @@ func TestTraexPathInSharesListPassAndSkipsMissingHomeSubdirs(t *testing.T) {
 		"11111111-1111-4111-8111-000000000003",
 	}
 	for _, id := range ids {
-		if got := n.traexPathIn(id, pass); got != "" {
+		if got := n.traexPathIn(id, pass.rolloutFacts()); got != "" {
 			t.Fatalf("traexPathIn(%q) = %q, want empty", id, got)
 		}
 	}
@@ -66,8 +67,8 @@ func TestTraexPathInSharesListPassAndSkipsMissingHomeSubdirs(t *testing.T) {
 	if err := os.WriteFile(rollout, []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	fresh := newCodexListPass()
-	if got, want := n.traexPathIn(ids[0], fresh), n.traexPath(ids[0]); got != rollout || got != want {
+	fresh := newListRound()
+	if got, want := n.traexPathIn(ids[0], fresh.rolloutFacts()), n.traexPath(ids[0]); got != rollout || got != want {
 		t.Fatalf("traexPathIn = %q, traexPath = %q, want %q", got, want, rollout)
 	}
 }
@@ -75,9 +76,9 @@ func TestTraexPathInSharesListPassAndSkipsMissingHomeSubdirs(t *testing.T) {
 func TestAssistantSessionRouteMemoizedPerPass(t *testing.T) {
 	n := remoteTestNode(t)
 	parentID := "22222222-2222-4222-8222-000000000001"
-	pass := newCodexListPass()
+	pass := newListRound()
 	statCalls := 0
-	pass.statPath = func(path string) (os.FileInfo, error) {
+	pass.fs.statPath = func(path string) (os.FileInfo, error) {
 		statCalls++
 		return os.Stat(path)
 	}
@@ -103,7 +104,7 @@ func TestAssistantSessionRouteMemoizedPerPass(t *testing.T) {
 	if n.isAssistantSessionIn(parentID, pass) {
 		t.Fatal("same pass should return its memoized answer")
 	}
-	if !n.isAssistantSessionIn(parentID, newCodexListPass()) {
+	if !n.isAssistantSessionIn(parentID, newListRound()) {
 		t.Fatal("new pass did not observe updated assistant ownership")
 	}
 }
@@ -128,30 +129,30 @@ func TestCodexSharedRemoteInAndDesktopRunningUsePass(t *testing.T) {
 	n.codices.desktopHomes = map[string]bool{realHome: true}
 	n.codices.mu.Unlock()
 
-	pass := newCodexListPass()
+	pass := newListRound()
 	evalCalls := map[string]int{}
-	pass.evalPath = func(path string) (string, error) {
+	pass.fs.evalPath = func(path string) (string, error) {
 		evalCalls[path]++
 		return filepath.EvalSymlinks(path)
 	}
 	for range 5 {
-		if got := n.codexSharedRemoteIn(alias, pass); got != remote {
+		if got := n.codexSharedRemoteIn(alias, pass.files()); got != remote {
 			t.Fatalf("codexSharedRemoteIn = %v, want %v", got, remote)
 		}
 	}
 	if evalCalls[alias] != 1 {
 		t.Fatalf("codexSharedRemoteIn resolved %q %d times in one pass, want 1", alias, evalCalls[alias])
 	}
-	if got := n.codexSharedRemote(alias); got != remote {
+	if got := n.codexSharedRemoteIn(alias, nil); got != remote {
 		t.Fatalf("codexSharedRemote = %v, want %v", got, remote)
 	}
 
 	// desktopRunning also resolves alias through pass rather than bypassing it.
 	noFakeCodexBus(t)
-	pass.desktop[alias] = false
-	pass.desktopQueue[alias] = ""
+	pass.codex.desktop[alias] = false
+	pass.codex.desktopQueue[alias] = ""
 	for range 3 {
-		if !pass.desktopRunning(n, alias) {
+		if !pass.codexFacts().desktopRunning(n, alias) {
 			t.Fatal("desktopRunning did not recognize aliased desktop home")
 		}
 	}
@@ -172,17 +173,17 @@ func TestCodexQueueCanOpenInUsesPass(t *testing.T) {
 	defaultHome := filepath.Join(userHome, ".codex")
 	otherHome := t.TempDir()
 
-	pass := newCodexListPass()
+	pass := newListRound()
 	evalCalls := map[string]int{}
-	pass.evalPath = func(path string) (string, error) {
+	pass.fs.evalPath = func(path string) (string, error) {
 		evalCalls[path]++
 		return filepath.EvalSymlinks(path)
 	}
 	for range 5 {
-		if got, want := codexQueueCanOpenIn(cli, defaultHome, pass), codexQueueCanOpen(cli, defaultHome); got != want {
+		if got, want := codexQueueCanOpenIn(cli, defaultHome, pass.files()), codexQueueCanOpenIn(cli, defaultHome, nil); got != want {
 			t.Fatalf("codexQueueCanOpenIn(default) = %t, want %t", got, want)
 		}
-		if got, want := codexQueueCanOpenIn(cli, otherHome, pass), codexQueueCanOpen(cli, otherHome); got != want {
+		if got, want := codexQueueCanOpenIn(cli, otherHome, pass.files()), codexQueueCanOpenIn(cli, otherHome, nil); got != want {
 			t.Fatalf("codexQueueCanOpenIn(other) = %t, want %t", got, want)
 		}
 	}
@@ -206,9 +207,9 @@ func TestToolLoopOfInUsesPass(t *testing.T) {
 	}
 	n.setPath(id, path)
 
-	pass := newCodexListPass()
+	pass := newListRound()
 	statCalls := map[string]int{}
-	pass.statPath = func(p string) (os.FileInfo, error) {
+	pass.fs.statPath = func(p string) (os.FileInfo, error) {
 		statCalls[p]++
 		return os.Stat(p)
 	}
@@ -226,10 +227,10 @@ func TestCodexSourceArchivedSkipsEvalSymlinks(t *testing.T) {
 	n := remoteTestNode(t)
 	home := canonicalCodexHome(t.TempDir(), n.home)
 	codexapptest.CheckArchivePaths(t, home, func(eval func(string) (string, error)) func(string) bool {
-		pass := newCodexListPass()
-		pass.evalPath = eval
+		pass := newListRound()
+		pass.fs.evalPath = eval
 		return func(path string) bool {
-			return n.codexSourceArchived(remoteRaw, codexSource{home: home, thread: remoteRaw, path: path}, pass)
+			return n.codexSourceArchived(remoteRaw, codexSource{home: home, thread: remoteRaw, path: path}, pass.codexFacts())
 		}
 	})
 }
@@ -258,11 +259,11 @@ func TestCodexSessionsInEarlySkipsDBGuardians(t *testing.T) {
 		codexAppDBs.Unlock()
 	})
 
-	pass := newCodexListPass()
-	pass.paginated[home] = nil
-	pass.apps[home] = &codexAppState{projectless: map[string]bool{normalID: true}}
-	pass.looks[home] = &missLook{}
-	pass.checkedRolloutPaths = map[string]bool{home: true}
+	pass := newListRound()
+	pass.rollouts.paginated[home] = nil
+	pass.codex.apps[home] = &codexAppState{projectless: map[string]bool{normalID: true}}
+	pass.rollouts.looks[home] = &missLook{}
+	pass.codex.checkedRolloutPaths = map[string]bool{home: true}
 
 	rows := n.codexSessionsIn(map[string]bool{}, pass)
 	if len(rows) != 1 || rows[0].SourceThreadID != normalID {
@@ -285,9 +286,9 @@ func TestAssistantSessionRouteSkipsCodexTranscriptLookup(t *testing.T) {
 	n.codices.threads[codexID] = codexSource{home: home, thread: codexID, path: rollout}
 	n.codices.mu.Unlock()
 
-	pass := newCodexListPass()
+	pass := newListRound()
 	stats := 0
-	pass.statPath = func(p string) (os.FileInfo, error) { stats++; return os.Stat(p) }
+	pass.fs.statPath = func(p string) (os.FileInfo, error) { stats++; return os.Stat(p) }
 	if n.isAssistantSessionIn(codexID, pass) {
 		t.Fatal("non-assistant Codex session reported as assistant")
 	}
@@ -296,7 +297,7 @@ func TestAssistantSessionRouteSkipsCodexTranscriptLookup(t *testing.T) {
 	}
 	// An assistant-owned process must still be detected immediately.
 	n.processes.Register(codexID, "", testProc(agentexec.ProcessStart{}))
-	if !n.isAssistantSessionIn(codexID, newCodexListPass()) {
+	if !n.isAssistantSessionIn(codexID, newListRound()) {
 		t.Fatal("assistant-owned Codex session was not detected")
 	}
 }
@@ -307,7 +308,7 @@ func TestUltracodeRowOfflineSkipsAssistantProbe(t *testing.T) {
 	const storedID = "22222222-2222-4222-8222-222222222222"
 	n.state.Sessions[storedID] = sessionState{StartedAt: time.Now().UTC(), Ultracode: &ultracodeRecord{Since: time.Now().UTC(), Value: ultraBool(true)}}
 
-	pass := newCodexListPass()
+	pass := newListRound()
 	s1 := proto.Session{SessionID: offlineID, Agent: "claude", Status: proto.StatusOffline}
 	n.ultracodeRow(&s1, pass)
 	if _, checked := pass.assistantRoutes[offlineID]; checked {
@@ -371,10 +372,10 @@ func TestCodexTailStatFastPathPromptTitleAndDirStamps(t *testing.T) {
 	// 3. dirStampsIn short-circuits missing parent directories once per pass.
 	missingMonth := filepath.Join(dir, "sessions", "2026", "12")
 	dirs := []string{filepath.Join(missingMonth, "01"), filepath.Join(missingMonth, "02"), filepath.Join(missingMonth, "03")}
-	pass := newCodexListPass()
+	pass := newListRound()
 	statCount := 0
-	pass.statPath = func(p string) (os.FileInfo, error) { statCount++; return os.Stat(p) }
-	stamps := dirStampsIn(dirs, pass)
+	pass.fs.statPath = func(p string) (os.FileInfo, error) { statCount++; return os.Stat(p) }
+	stamps := dirStampsIn(dirs, pass.files())
 	if len(stamps) != 3 || stamps[0] != 0 || stamps[1] != 0 || stamps[2] != 0 {
 		t.Fatalf("dirStampsIn missing month = %v, want all zeros", stamps)
 	}
@@ -384,7 +385,7 @@ func TestCodexTailStatFastPathPromptTitleAndDirStamps(t *testing.T) {
 }
 
 func TestSessionListPollArchiveStatCompressedRollouts(t *testing.T) {
-	if !pollExistsOn {
+	if !nodekit.PollExistsOn {
 		t.Skip("the poll cache requires directory change times")
 	}
 	noFakeCodexBus(t)
@@ -465,7 +466,7 @@ func TestSessionListPollArchiveStatCompressedRollouts(t *testing.T) {
 }
 
 func TestCodexWriterLockHeldInUsesDirNamesAndMemoizesPerPass(t *testing.T) {
-	if !pollExistsOn {
+	if !nodekit.PollExistsOn {
 		t.Skip("the poll cache requires directory change times")
 	}
 	n := remoteTestNode(t)
@@ -490,7 +491,7 @@ func TestCodexWriterLockHeldInUsesDirNamesAndMemoizesPerPass(t *testing.T) {
 	// 1. Missing lockDir: zero OS lock probes, one stat on lockDir.
 	pass, stats, reads := countedPollDirNamesPass(t, n, at)
 	for _, src := range []codexSource{absentA, absentB} {
-		if n.codexWriterLockHeldIn(src, pass) {
+		if n.codexWriterLockHeldIn(src, pass.codexFacts()) {
 			t.Fatalf("missing lockDir reported %s held", src.thread)
 		}
 	}
@@ -516,13 +517,13 @@ func TestCodexWriterLockHeldInUsesDirNamesAndMemoizesPerPass(t *testing.T) {
 	// Cold pass reads lockDir once, probes present files once even when asked twice, never probes absent files.
 	pass, _, reads = countedPollDirNamesPass(t, n, at)
 	for range 2 {
-		if n.codexWriterLockHeldIn(absentA, pass) || n.codexWriterLockHeldIn(absentB, pass) {
+		if n.codexWriterLockHeldIn(absentA, pass.codexFacts()) || n.codexWriterLockHeldIn(absentB, pass.codexFacts()) {
 			t.Fatal("absent lock file reported held")
 		}
-		if !n.codexWriterLockHeldIn(presentHeld, pass) {
+		if !n.codexWriterLockHeldIn(presentHeld, pass.codexFacts()) {
 			t.Fatal("held lock file reported free")
 		}
-		if n.codexWriterLockHeldIn(presentFree, pass) {
+		if n.codexWriterLockHeldIn(presentFree, pass.codexFacts()) {
 			t.Fatal("free lock file reported held")
 		}
 	}
@@ -534,10 +535,10 @@ func TestCodexWriterLockHeldInUsesDirNamesAndMemoizesPerPass(t *testing.T) {
 	// 3. Warm pass: 0 directory reads, still probes existing lock file and observes lock state flip without dir change.
 	lockedSet[presentFree.thread] = true
 	pass, _, reads = countedPollDirNamesPass(t, n, at.Add(time.Second))
-	if !n.codexWriterLockHeldIn(presentFree, pass) {
+	if !n.codexWriterLockHeldIn(presentFree, pass.codexFacts()) {
 		t.Fatal("warm pass missed newly acquired lock on existing .lock file")
 	}
-	if n.codexWriterLockHeldIn(absentA, pass) {
+	if n.codexWriterLockHeldIn(absentA, pass.codexFacts()) {
 		t.Fatal("absent thread falsely held on warm pass")
 	}
 	if reads[lockDir] != 0 || probes[absentA.thread] != 0 || probes[presentFree.thread] != 2 {
@@ -554,7 +555,7 @@ func TestCodexWriterLockHeldInUsesDirNamesAndMemoizesPerPass(t *testing.T) {
 	}
 	lockedSet[absentA.thread] = true
 	pass, _, reads = countedPollDirNamesPass(t, n, at.Add(2*time.Second))
-	if !n.codexWriterLockHeldIn(absentA, pass) || reads[lockDir] != 1 || probes[absentA.thread] != 1 {
+	if !n.codexWriterLockHeldIn(absentA, pass.codexFacts()) || reads[lockDir] != 1 || probes[absentA.thread] != 1 {
 		t.Fatalf("newly created lock file: held probe=%d reads=%d, want 1 each", probes[absentA.thread], reads[lockDir])
 	}
 
@@ -565,14 +566,14 @@ func TestCodexWriterLockHeldInUsesDirNamesAndMemoizesPerPass(t *testing.T) {
 
 	// 6. Permission/read error on lockDir falls back to direct probe (fail-safe).
 	pass, _, _ = countedPollDirNamesPass(t, n, at.Add(3*time.Second))
-	pass.statPath = func(p string) (os.FileInfo, error) {
+	pass.fs.statPath = func(p string) (os.FileInfo, error) {
 		if p == lockDir {
 			return nil, os.ErrPermission
 		}
 		return os.Stat(p)
 	}
 	lockedSet[absentB.thread] = true
-	if !n.codexWriterLockHeldIn(absentB, pass) || probes[absentB.thread] != 1 {
+	if !n.codexWriterLockHeldIn(absentB, pass.codexFacts()) || probes[absentB.thread] != 1 {
 		t.Fatalf("lockDir stat error did not fall back to direct probe: probes=%d", probes[absentB.thread])
 	}
 
@@ -584,13 +585,13 @@ func TestCodexWriterLockHeldInUsesDirNamesAndMemoizesPerPass(t *testing.T) {
 	}
 	t.Cleanup(func() { n.takeovers.lockHeld = nil })
 	pass, _, _ = countedPollDirNamesPass(t, n, at.Add(4*time.Second))
-	if !n.codexWriterLockHeldIn(absentB, pass) || hookCalled != 1 {
+	if !n.codexWriterLockHeldIn(absentB, pass.codexFacts()) || hookCalled != 1 {
 		t.Fatalf("takeovers.lockHeld hook not respected: hookCalled=%d", hookCalled)
 	}
 }
 
 func BenchmarkCodexListSteadyStateCompressed(b *testing.B) {
-	if !pollExistsOn {
+	if !nodekit.PollExistsOn {
 		b.Skip("the poll cache requires directory change times")
 	}
 	b.Setenv("CODEX_HOME", "")
@@ -656,16 +657,16 @@ func BenchmarkCodexListSteadyStateCompressed(b *testing.B) {
 		poll bool
 	}{{"poll_cache", true}, {"direct_pass", false}} {
 		b.Run(mode.name, func(b *testing.B) {
-			newPass := func(t time.Time) *codexListPass {
-				var p *codexListPass
+			newPass := func(t time.Time) *listRound {
+				var p *listRound
 				if mode.poll {
-					p = n.newPollListPass()
-					p.pollExistsAt = t
+					p = n.newPollRound()
+					p.fs.pollExistsAt = t
 				} else {
-					p = newCodexListPass()
+					p = newListRound()
 				}
-				p.desktop[home] = false
-				p.desktopQueue[home] = ""
+				p.codex.desktop[home] = false
+				p.codex.desktopQueue[home] = ""
 				return p
 			}
 			// Warm caches.

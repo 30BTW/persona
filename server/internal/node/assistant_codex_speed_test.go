@@ -61,7 +61,7 @@ func TestCodexAssistantStartSpeedPrecedesFirstTurn(t *testing.T) {
 				if _, known := n.state.get(testThread); known {
 					t.Fatal("refused start persisted a conversation")
 				}
-				for _, row := range n.assistantSessions() {
+				for _, row := range n.assistantSessionsIn(nil) {
 					if row.SessionID == testThread {
 						t.Fatalf("refused start is still listed: %+v", row)
 					}
@@ -160,7 +160,7 @@ func TestCodexAssistantSpeed(t *testing.T) {
 	n.mu.Lock()
 	n.processes.Register(testThread, "", p)
 	n.mu.Unlock()
-	rows := n.assistantSessions()
+	rows := n.assistantSessionsIn(nil)
 	if len(rows) != 1 || rows[0].ServiceTier != "default" || len(rows[0].ServiceTiers) != 2 {
 		t.Fatalf("assistant speed missing: %+v", rows)
 	}

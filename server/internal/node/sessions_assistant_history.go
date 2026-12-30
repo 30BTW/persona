@@ -123,19 +123,19 @@ func (n *Node) codexAssistantHistory(q historywire.Query, ownedOnly bool) ([]ses
 	}
 	cwds := n.state.codexAssistantCwds()
 	keep := n.keptSessions()
-	pass := newCodexListPass()
+	pass := newListRound()
 	var out []sessionhistory.Item[historywire.Row]
 	for id, storedCwd := range cwds {
-		cwd := n.resolvedCodexAssistantDir(id, sessionState{Cwd: storedCwd}, pass)
+		cwd := n.resolvedCodexAssistantDir(id, sessionState{Cwd: storedCwd}, pass.codexFacts())
 		if cwd == "" {
 			continue
 		}
-		src, ok := n.codexAssistantResumeSource(id, pass)
+		src, ok := n.codexAssistantResumeSource(id, pass.rolloutFacts())
 		if !ok || src.path == "" {
 			continue
 		}
 		path := src.path // the resolved rollout, which may live under archived_sessions
-		st, err := pass.stat(path)
+		st, err := pass.files().stat(path)
 		if err != nil || !st.Mode().IsRegular() {
 			continue
 		}

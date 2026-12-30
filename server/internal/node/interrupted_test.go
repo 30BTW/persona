@@ -51,7 +51,7 @@ func TestMarkInterrupted(t *testing.T) {
 			n.state.Sessions[tc.id] = tc.st
 		}
 	}
-	n.markInterrupted(rows, map[string]bool{"still running": true})
+	n.markInterruptedIn(rows, map[string]bool{"still running": true}, nil)
 	for i, tc := range cases {
 		if got := n.stopCause(tc.id); rows[i].Status != tc.want || got != tc.cause || rows[i].RestartGone() != (tc.want == cutOff) {
 			t.Errorf("%s: status %q, stop cause %q, restart_gone %v, want %q, %q, %v", tc.id, rows[i].Status, got, rows[i].RestartGone(), tc.want, tc.cause, tc.want == cutOff)
@@ -74,7 +74,7 @@ func TestRestartIsRecordedFromTheHubsCopy(t *testing.T) {
 	n.boot.node = time.Unix(sent.RanAt, 0).Add(2 * time.Minute)
 	n.state.merge(loaded)
 	rows := []proto.Session{{SessionID: "cut-off", Status: proto.StatusOffline}}
-	n.markInterrupted(rows, nil)
+	n.markInterruptedIn(rows, nil, nil)
 	if rows[0].Status != proto.StatusInterrupted || n.stopCause("cut-off") != proto.StopRestart {
 		t.Fatalf("after the hub's copy: status %s, cause %q (ran_at %d)", rows[0].Status, n.stopCause("cut-off"), loaded["cut-off"].RanAt)
 	}

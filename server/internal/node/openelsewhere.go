@@ -131,14 +131,14 @@ func (n *Node) liveClaudesInDirsChecked(configDirs []string) ([]claudeProc, bool
 }
 
 // liveClaudesIn returns liveClaudes() at most once per list pass when pass is non-nil.
-func (n *Node) liveClaudesIn(pass *codexListPass) []claudeProc {
+func (n *Node) liveClaudesIn(pass *claudeRound) []claudeProc {
 	procs, _ := n.liveClaudesCheckedIn(pass)
 	return procs
 }
 
 // liveClaudesCheckedIn returns liveClaudesIn together with whether the process scan completed
 // without directory or session-file errors.
-func (n *Node) liveClaudesCheckedIn(pass *codexListPass) ([]claudeProc, bool) {
+func (n *Node) liveClaudesCheckedIn(pass *claudeRound) ([]claudeProc, bool) {
 	if pass == nil {
 		return n.liveClaudesInDirsChecked(n.existingClaudeDirs())
 	}
@@ -150,7 +150,7 @@ func (n *Node) liveClaudesCheckedIn(pass *codexListPass) ([]claudeProc, bool) {
 }
 
 // liveClaudeByIDIn looks up session id in the pass's cached liveClaudes() scan, indexing by session id on first lookup.
-func (n *Node) liveClaudeByIDIn(id string, pass *codexListPass) (claudeProc, bool) {
+func (n *Node) liveClaudeByIDIn(id string, pass *claudeRound) (claudeProc, bool) {
 	if pass == nil {
 		for _, c := range n.liveClaudes() {
 			if c.SessionID == id {

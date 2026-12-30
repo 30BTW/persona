@@ -451,7 +451,7 @@ func TestClaudeAssistantCapabilitiesAdvertiseRewindAndEditInPlace(t *testing.T) 
 	n.claudeV.set("2.1.322")
 
 	s := proto.Session{SessionID: roundConversation, Cwd: identity.AssistantDir(n.home)}
-	n.decorate(&s)
+	n.decorateIn(&s, nil)
 	if s.Capabilities == nil || !s.Capabilities.Send || s.Capabilities.Rewind == nil || !*s.Capabilities.Rewind ||
 		s.Capabilities.RewindCode == nil || *s.Capabilities.RewindCode || !s.Capabilities.EditInPlace {
 		t.Fatalf("expected rewind=true rewind_code=false edit_in_place=true, got %+v", s.Capabilities)
@@ -460,7 +460,7 @@ func TestClaudeAssistantCapabilitiesAdvertiseRewindAndEditInPlace(t *testing.T) 
 	// Older Claude advertises rewind=false.
 	n.claudeV.set("2.1.300")
 	sOld := proto.Session{SessionID: roundConversation, Cwd: identity.AssistantDir(n.home)}
-	n.decorate(&sOld)
+	n.decorateIn(&sOld, nil)
 	if sOld.Capabilities == nil || sOld.Capabilities.Rewind == nil || *sOld.Capabilities.Rewind || sOld.Capabilities.EditInPlace {
 		t.Fatalf("expected rewind=false for old Claude, got %+v", sOld.Capabilities)
 	}
@@ -645,7 +645,7 @@ func TestAssistantRewindCapabilitiesHideNonRewindableInboxAndRuntimeRows(t *test
 		})
 
 		s := proto.Session{SessionID: roundConversation, Cwd: identity.AssistantDir(n.home)}
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		if s.Capabilities == nil || s.Capabilities.Rewind == nil || *s.Capabilities.Rewind ||
 			s.Capabilities.RewindCode == nil || *s.Capabilities.RewindCode || s.Capabilities.EditInPlace {
 			t.Fatalf("expected claude inbox assistant rewind=false rewind_code=false edit_in_place=false, got %+v", s.Capabilities)
@@ -663,7 +663,7 @@ func TestAssistantRewindCapabilitiesHideNonRewindableInboxAndRuntimeRows(t *test
 		})
 
 		s := proto.Session{SessionID: codexInboxID, Agent: "codex", Cwd: asstDir}
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		if s.Capabilities == nil || s.Capabilities.Rewind == nil || *s.Capabilities.Rewind ||
 			s.Capabilities.RewindCode == nil || *s.Capabilities.RewindCode || s.Capabilities.EditInPlace {
 			t.Fatalf("expected codex inbox assistant rewind=false rewind_code=false edit_in_place=false, got %+v", s.Capabilities)

@@ -357,7 +357,7 @@ func (n *Node) setModelAndModes(ctx context.Context, id, model, mode, effort str
 
 // adoptClaudeTerminalModel stores a /model <id> Claude Code confirmed in a Persona-started terminal's running claude as
 // its pick, as a stopped session's is: requested_model and the next resume use it (#34074, claudemodelpick).
-func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *codexListPass) {
+func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *listRound) {
 	id := s.SessionID
 	st, ok := n.state.personaStart(id)
 	if !ok || st.Launcher == "" || m.claudeModelSetAt.IsZero() || s.Assistant || n.isAssistantSessionIn(id, pass) || n.runtimeAssistantIn(id, pass) {
@@ -379,7 +379,7 @@ func (n *Node) adoptClaudeTerminalModel(s *proto.Session, m quickMeta, pass *cod
 	if !claudemodelpick.Needed(model, m.claudeModelSetAt, st.Model, st.ModelFingerprint, pending, pendingAt) {
 		return
 	}
-	pid, _ := n.agentProcessIn(id, pass)
+	pid, _ := n.agentProcessIn(id, pass.claudeFacts())
 	if started, _ := procinfo.StartTime(pid); !claudemodelpick.Current(m.claudeModelSetAt, started) {
 		return // pid 0 (no running claude) has no start time
 	}

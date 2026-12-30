@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
 type scopeCountingReader struct {
@@ -38,7 +40,7 @@ func TestNodeSessionScopeCwdReadsOnlyBoundedHeader(t *testing.T) {
 		}
 	}
 	for _, body := range []string{
-		strings.Repeat(" ", scopeTranscriptHeaderLimit) + "\n" + `{"cwd":"/work"}`,
+		strings.Repeat(" ", usagemeterlocal.TranscriptHeaderLimit) + "\n" + `{"cwd":"/work"}`,
 		`{"type":"user","cwd":"/work"`,
 		`{"type":"event_msg","payload":{"cwd":"/work"}}`,
 	} {
@@ -46,7 +48,7 @@ func TestNodeSessionScopeCwdReadsOnlyBoundedHeader(t *testing.T) {
 		if got := scopeTranscriptCwd(r); got != "" {
 			t.Fatalf("invalid or out-of-bound metadata accepted: %q", got)
 		}
-		if r.read > scopeTranscriptHeaderLimit {
+		if r.read > usagemeterlocal.TranscriptHeaderLimit {
 			t.Fatalf("header bound exceeded: %d bytes", r.read)
 		}
 	}

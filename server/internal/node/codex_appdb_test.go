@@ -105,8 +105,8 @@ func TestCodexHistoryAsksUnknownWithoutReadableMetadata(test *testing.T) {
 		}
 	}
 	check("unparseable rollout", cachedSessions(node))
-	pass := newCodexListPass()
-	pass.stats[path] = codexStat{err: os.ErrPermission}
+	pass := newListRound()
+	pass.fs.stats[path] = codexStat{err: os.ErrPermission}
 	check("failed stat", node.sessionListIn(context.Background(), false, pass))
 }
 
@@ -298,7 +298,7 @@ func TestCodexAppDatabaseItCannotReadListsNothingMore(t *testing.T) {
 }
 
 // A chat the App keeps in no project, in the folder the App made for it, is under "Codex chats" as in the App's sidebar
-// (placeCodexDesktop, docs/integrations/codex.md), and so are its subagents; a chat in a project stays in it.
+// (placeCodexDesktopIn, docs/integrations/codex.md), and so are its subagents; a chat in a project stays in it.
 func TestCodexAppChatsInNoProjectAreUnderCodexChats(t *testing.T) {
 	n := remoteTestNode(t)
 	home := n.codexHome()

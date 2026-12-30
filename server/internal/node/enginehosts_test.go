@@ -259,7 +259,7 @@ func TestOwnerIsTheDefaultHostAtLast(t *testing.T) {
 		t.Errorf("a session in one host is flagged: %v", got)
 	}
 	s := proto.Session{SessionID: sidShared}
-	n.decorate(&s)
+	n.decorateIn(&s, nil)
 	if !slices.Equal(s.AlsoOpenIn, []string{"orca"}) {
 		t.Errorf("row also_open_in %v", s.AlsoOpenIn)
 	}

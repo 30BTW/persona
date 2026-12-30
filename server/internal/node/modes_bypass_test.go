@@ -91,7 +91,7 @@ func TestHookTurnsReadBypassOncePerProcess(t *testing.T) {
 	n.hooks.Agent("b", 200, "linux:9", now)
 	for id, want := range map[string]bool{"a": true, "b": false, "c": false} {
 		s := proto.Session{SessionID: id, Cwd: "/work/app"}
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		if s.BypassAvailable != want {
 			t.Errorf("session %s listed with bypass_available %v, want %v", id, s.BypassAvailable, want)
 		}

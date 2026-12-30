@@ -700,7 +700,7 @@ dispatch:
 		}
 		t.parent = d.parentThread()
 		if t.parent != "" && validID(t.parent) {
-			// Keep the raw thread ID: decorateCodexSession maps ancestry to public IDs once.
+			// Keep the raw thread ID: decorateCodexSessionIn maps ancestry to public IDs once.
 			c.n.registerCodex(c.spec.Home, t.parent, "")
 		}
 		if t.files == nil {
@@ -913,14 +913,8 @@ func (n *Node) codexSourceOwner(src codexSource) (*codexRemote, remoteThread, er
 	return owner, thread, nil
 }
 
-// codexSharedRemote returns an unambiguous ready shared app-server connection for home, preferring the official
-// control socket when multiple instances exist. Returns nil when none is connected or selection is ambiguous.
-func (n *Node) codexSharedRemote(home string) *codexRemote {
-	return n.codexSharedRemoteIn(home, nil)
-}
-
-// codexSharedRemoteIn is codexSharedRemote sharing the list pass's canonicalized home path.
-func (n *Node) codexSharedRemoteIn(home string, pass *codexListPass) *codexRemote {
+// codexSharedRemoteIn is the shared app-server of home.
+func (n *Node) codexSharedRemoteIn(home string, pass *listFS) *codexRemote {
 	if n == nil || n.codices == nil || home == "" {
 		return nil
 	}

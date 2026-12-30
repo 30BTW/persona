@@ -332,21 +332,21 @@ func TestBypassRestartNeedsAKnownProcess(t *testing.T) {
 // with the session open (a claude whose hooks have not fired since the node started).
 func TestAgentProcessFromHooksElseSessionFiles(t *testing.T) {
 	n, _, home := herdrNode(t)
-	if pid, _ := n.agentProcess(sidA); pid != 0 {
+	if pid, _ := n.agentProcessIn(sidA, nil); pid != 0 {
 		t.Fatalf("a process for a session nothing runs: %d", pid)
 	}
 	writeClaudeSession(t, home, os.Getpid(), sidA, "cli") // this test's own pid: alive
-	if pid, _ := n.agentProcess(sidA); pid != os.Getpid() {
+	if pid, _ := n.agentProcessIn(sidA, nil); pid != os.Getpid() {
 		t.Errorf("from the session file = %d, want %d", pid, os.Getpid())
 	}
 	run := withProcesses(t)
 	n.hooks = newHookTurns()
 	hookedProcess(n, sidA, 4101, "linux:4101")
-	if pid, _ := n.agentProcess(sidA); pid != os.Getpid() {
+	if pid, _ := n.agentProcessIn(sidA, nil); pid != os.Getpid() {
 		t.Errorf("a hooked process that has exited won over the running one: %d", pid)
 	}
 	run(4101, true)
-	if pid, start := n.agentProcess(sidA); pid != 4101 || start != "linux:4101" {
+	if pid, start := n.agentProcessIn(sidA, nil); pid != 4101 || start != "linux:4101" {
 		t.Errorf("from the hooks = %d %q", pid, start)
 	}
 }

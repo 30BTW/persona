@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -130,6 +131,13 @@ func DeliveryWaitReason(allowNative, compacting bool, openCount int, draft strin
 	default:
 		return "native_unavailable"
 	}
+}
+
+// RestingPane reports whether a Codex pane can show a hook review or model suggestion its host does not report: one
+// herdr runs, with no turn going.
+func RestingPane(pane host.PaneRef, status string) bool {
+	return pane.ID != "" && (pane.Kind == host.Herdr || pane.Kind == host.HerdrCore) &&
+		(status == proto.StatusDone || status == proto.StatusIdle || status == proto.StatusUnknown)
 }
 
 // RestingDialogHead returns the recognized resting Codex dialog title (hooks review or rate-limit picker), or "".

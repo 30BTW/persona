@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhierarchy"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -167,7 +169,7 @@ func (n *Node) desktopWorkspaces() ([]proto.Workspace, int, []proto.WorkspaceSou
 }
 
 func codexDesktopProjectID(home, id string) string {
-	return "codex-project:" + codexHomeTag(home) + ":" + id
+	return "codex-project:" + codexhome.CodexHomeTag(home) + ":" + id
 }
 
 func claudeDesktopProjectRoot(cwd string, projects map[string]string) string {
@@ -185,10 +187,11 @@ func claudeDesktopDirectoryProject(root, home string) (id, name string) {
 	return rows[0].SpaceID, rows[0].SpaceName
 }
 
-// decorateClaudeDesktop uses the same project identity for live and offline chats. The original folder survives a
-// desktop-created worktree or a later cwd change; the session's own working directory and transcript identity stay.
+// decorateClaudeDesktop gives s, a Claude Code row, the same project identity live and offline. The original folder
+// survives a desktop-created worktree or a later cwd change; the session's own working directory and transcript
+// identity stay.
 func (n *Node) decorateClaudeDesktop(s *proto.Session, index desktop.ClaudeDesktopIndex, projects map[string]string) {
-	if n.sessionScope != nil || s.PaneID != "" || s.SpaceID != "" || s.Assistant || s.Agent != "claude" ||
+	if n.sessionScope != nil || s.PaneID != "" || s.SpaceID != "" || s.Assistant ||
 		(s.SourceKind != "" && s.SourceKind != proto.SourceClaudeDesktop) {
 		return
 	}
@@ -229,7 +232,7 @@ func (n *Node) decorateClaudeDesktop(s *proto.Session, index desktop.ClaudeDeskt
 	// Older Desktop entries can lack their original folder. A transcript in an actual
 	// worktree then identifies the repository even if the index only kept a plain directory.
 	if about.OriginCwd == "" && about.Cwd != s.Cwd && filepath.IsAbs(s.Cwd) && !inICloud(s.Cwd) &&
-		!codexRepositoryMarker(root) && codexRepositoryMarker(s.Cwd) {
+		!codexhierarchy.RepositoryMarker(root) && codexhierarchy.RepositoryMarker(s.Cwd) {
 		root = claudeDesktopProjectRoot(s.Cwd, projects)
 	}
 	s.RepoRoot = root

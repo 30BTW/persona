@@ -3,12 +3,10 @@ package node
 import (
 	"cmp"
 	"context"
-	"os"
 	"path/filepath"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/node/agyswarm"
 	"github.com/nwverse/persona/server/internal/node/localext"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -39,50 +37,15 @@ func (n *Node) cliCapabilities(in assistantwire.CLICapabilitiesRequest) assistan
 }
 
 // A current profile cannot reconstruct an offline session.
-func (n *Node) addContextInventory(s *proto.Session, p *codexListPass) {
+func (n *Node) addContextInventory(s *proto.Session, p *listRound) {
 	if s.ContextBreakdown() == nil || s.Status == proto.StatusOffline || !filepath.IsAbs(n.home) || s.SourceInstanceID == agyRemoteRuntimeID {
 		return
 	}
-	profile, _, tools, _ := n.contextSources(s, false)
+	profile, _, tools, _ := n.cli(s.Agent).contextSources(s, false)
 	if p == nil {
-		p = newCodexListPass()
+		p = newListRound()
 	}
-	p.inventory.Add(s, n.home, profile, tools, p.stat)
-}
-
-func (n *Node) contextSources(s *proto.Session, detail bool) (profile, transcriptPath string, tools, deferred []string) {
-	if detail && (s.Agent == "codex" || s.Agent == "claude") {
-		transcriptPath = n.transcriptPath(s.SessionID)
-	}
-	switch s.Agent {
-	case "codex":
-		profile = n.codexHomeOf(s.SessionID)
-	case "claude":
-		if dirs := n.cdirs; dirs != nil {
-			dirs.mu.Lock()
-			profile = dirs.bySession[s.SessionID].ConfigDir
-			dirs.mu.Unlock()
-		}
-		if profile == "" && !s.Assistant && (n.sessionScope != nil || os.Getenv("CLAUDE_CONFIG_DIR") != "") {
-			profile = n.defaultClaudeDir()
-		}
-		n.mu.Lock()
-		if transcriptPath != "" {
-			deferred = n.metas[transcriptPath].contextStats.DeferredMCPTools()
-		}
-		tools = n.assistantState.ctxTools[s.SessionID]
-		n.mu.Unlock()
-	case agyAgent:
-		if detail || len(s.ContextBreakdown().MCPServers) == 0 {
-			conv, _, _ := agyswarm.ExtractConversationID(s.SessionID, s.SourceInstanceID)
-			if detail {
-				conv = cmp.Or(conv, n.agyHandoffConversation(s.SessionID))
-				transcriptPath = n.agyTranscriptFilePath(conv)
-			}
-			profile = n.agyRootKnownFor(conv)
-		}
-	}
-	return profile, transcriptPath, tools, deferred
+	p.inventory.Add(s, n.home, profile, tools, p.files().stat)
 }
 
 func (n *Node) sessionContextDetail(ctx context.Context, id string) (any, error) {
@@ -94,7 +57,7 @@ func (n *Node) sessionContextDetail(ctx context.Context, id string) (any, error)
 	n.mu.Unlock()
 	if s != nil {
 		if guest, _, _, _, _ := n.guestSessionInfoFast(id, s.Cwd); !guest {
-			profile, transcriptPath, tools, deferred := n.contextSources(s, true)
+			profile, transcriptPath, tools, deferred := n.cli(s.Agent).contextSources(s, true)
 			assistantDir := n.assistantDirOf(".persona/assistant")
 			return localext.NewContextSources(n.home, profile, transcriptPath, tools, deferred).
 				InAssistant(assistantDir, n.memoryDir(cmp.Or(s.Cwd, assistantDir)), n.isVisitorSession(s.SessionID), n.canonicalAssistantSession(s.SessionID), n.discoverMCP).

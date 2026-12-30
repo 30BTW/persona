@@ -13,7 +13,7 @@ import (
 )
 
 // A codexSessions pass resolves each rollout directory's symlinks, stats each rollout and finds the assistant's project
-// once (codexListPass), where every thread used to do it again. Through a Codex home whose sessions directory is a
+// once (listRound), where every thread used to do it again. Through a Codex home whose sessions directory is a
 // symlink, also configured under an aliased path, the rows are the ones looking everything up per thread gives, an
 // archived rollout stays hidden, and the pass resolved each directory only once.
 func TestCodexListPassMatchesPerThreadLookups(t *testing.T) {
@@ -67,7 +67,7 @@ func TestCodexListPassMatchesPerThreadLookups(t *testing.T) {
 	n.codices.mu.Unlock()
 
 	want := n.codexSessionsIn(map[string]bool{}, nil)
-	pass := newCodexListPass()
+	pass := newListRound()
 	got := n.codexSessionsIn(map[string]bool{}, pass)
 	gotJSON, _ := json.Marshal(got)
 	wantJSON, _ := json.Marshal(want)
@@ -91,13 +91,13 @@ func TestCodexListPassMatchesPerThreadLookups(t *testing.T) {
 	// pass.stat (zero EvalSymlinks on day or archived directories), codexSharedRemoteIn resolves the home once
 	// via pass.real, and nothing else is stat'ed (no App-history transcript for a chat whose rollout is its
 	// transcript, #5970). The App's paginated threads are looked up once for the home, not once a row.
-	if len(pass.real) != 1 || len(pass.stats) != 8 {
-		t.Fatalf("the pass resolved %d paths and stat'ed %d paths, want 1 (the home) and 8 (6 rollouts + 2 dirs)", len(pass.real), len(pass.stats))
+	if len(pass.fs.real) != 1 || len(pass.fs.stats) != 8 {
+		t.Fatalf("the pass resolved %d paths and stat'ed %d paths, want 1 (the home) and 8 (6 rollouts + 2 dirs)", len(pass.fs.real), len(pass.fs.stats))
 	}
-	if _, ok := pass.real[canonicalCodexHome(home, n.home)]; !ok {
-		t.Fatalf("expected pass.real to contain only the canonical Codex home, got %v", pass.real)
+	if _, ok := pass.fs.real[canonicalCodexHome(home, n.home)]; !ok {
+		t.Fatalf("expected pass.real to contain only the canonical Codex home, got %v", pass.fs.real)
 	}
-	if len(pass.paginated) != 1 {
-		t.Fatalf("the pass looked up paginated threads for %d homes, want 1", len(pass.paginated))
+	if len(pass.rollouts.paginated) != 1 {
+		t.Fatalf("the pass looked up paginated threads for %d homes, want 1", len(pass.rollouts.paginated))
 	}
 }

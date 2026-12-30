@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
 // authNode is a node in the fake home fakeClaudeHome made, its claude at version (cached, as the self-check reads it).
@@ -505,7 +506,7 @@ func TestClaudeAuthStatusAssistantScopedNode(t *testing.T) {
 		}
 	}
 	t.Setenv("PERSONA_HOME", workDir)
-	t.Setenv(nodeSessionDirEnv, scopeDir)
+	t.Setenv(usagemeterlocal.NodeSessionDirEnv, scopeDir)
 	t.Setenv("CLAUDE_CONFIG_DIR", scopedClaude)
 	t.Setenv("CODEX_HOME", scopedCodex)
 	scope, err := readNodeSessionScope(f.home, workDir)
@@ -641,7 +642,7 @@ exit 1
 		}
 	}
 	t.Setenv("PERSONA_HOME", workDir)
-	t.Setenv(nodeSessionDirEnv, scopeDir)
+	t.Setenv(usagemeterlocal.NodeSessionDirEnv, scopeDir)
 	t.Setenv("CLAUDE_CONFIG_DIR", scopedClaude)
 	t.Setenv("CODEX_HOME", scopedCodex)
 	scope, err := readNodeSessionScope(f.home, workDir)

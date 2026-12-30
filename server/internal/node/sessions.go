@@ -3,7 +3,6 @@ package node
 import (
 	"cmp"
 	"context"
-	"github.com/nwverse/persona/server/internal/node/agentexec/agy"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -13,14 +12,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/devicewire"
-	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
-	"github.com/nwverse/persona/server/internal/node/agentexec/agy/agyplan"
 	"github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
-	light "github.com/nwverse/persona/server/internal/node/agentexec/light"
 	"github.com/nwverse/persona/server/internal/node/agysubagent"
-	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/hooks"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/runtimeextras"
@@ -30,28 +25,19 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// listKey computes the same key when there is no previous size to reuse.
-func listKey(list []proto.Session) string { return nodekit.ListKey(list, 0) }
-
 // workingRowDropLog throttles the "a working row was dropped" line to one per conversation a minute (session id -> last log).
 var workingRowDropLog sync.Map
 
 // hostTextSlack: the transcript's words this long after the host's record of the answer still belong to that turn.
 const hostTextSlack = 10 * time.Minute
 
-// hostNotices applies what the host says beyond the state: a failure notice (FailureReason, the state stays the
-// turn's), and an attention the agent is past. A host clears its notices only when a message comes through it.
-func (n *Node) hostNotices(id string, s *proto.Session, a host.Agent) {
-	n.hostNoticesIn(id, s, a, nil)
-}
-
-func (n *Node) hostNoticesIn(id string, s *proto.Session, a host.Agent, pass *codexListPass) {
+func (n *Node) hostNoticesIn(id string, s *proto.Session, a host.Agent, pass *listRound) {
 	if a.Failure == "" && a.AttentionAt.IsZero() {
 		return
 	}
 	var promptAt time.Time
 	if p := n.transcriptPathIn(id, pass); p != "" {
-		if st, err := pass.stat(p); err == nil {
+		if st, err := pass.files().stat(p); err == nil {
 			promptAt = n.meta(p, st).lastPromptAt
 		}
 	}
@@ -63,33 +49,33 @@ func (n *Node) hostNoticesIn(id string, s *proto.Session, a host.Agent, pass *co
 	}
 }
 
-// sessionList returns live herdr sessions plus recent offline transcripts. One lookup pass (codexListPass) serves the
+// sessionList returns live herdr sessions plus recent offline transcripts. One lookup pass (listRound) serves the
 // whole rebuild, sharing rollout stats, Antigravity transcript metadata and the assistant's project name.
 func (n *Node) sessionList(ctx context.Context, refreshAgents bool) []proto.Session {
-	return n.sessionListIn(ctx, refreshAgents, newCodexListPass())
+	return n.sessionListIn(ctx, refreshAgents, newListRound())
 }
 func (n *Node) sessionListWithCompleteness(ctx context.Context, refreshAgents bool) ([]proto.Session, bool) {
-	pass := newCodexListPass()
+	pass := newListRound()
 	list := n.sessionListIn(ctx, refreshAgents, pass)
-	decision := n.writerSnapshotDecision(pass)
+	decision := n.writerSnapshotDecision(pass.codexFacts())
 	if decision.retry {
-		pass = n.newPollListPass()
+		pass = n.newPollRound()
 		list = n.sessionListIn(ctx, false, pass)
-		decision = n.writerSnapshotDecision(pass)
+		decision = n.writerSnapshotDecision(pass.codexFacts())
 	}
 	return list, n.sessionListIncompleteWithWriters(pass, true, decision.incomplete) || ctx.Err() != nil
 }
 
-func (n *Node) sessionListIncomplete(pass *codexListPass, recordLog bool) bool {
-	decision := n.writerSnapshotDecision(pass)
+func (n *Node) sessionListIncomplete(pass *listRound, recordLog bool) bool {
+	decision := n.writerSnapshotDecision(pass.codexFacts())
 	return n.sessionListIncompleteWithWriters(pass, recordLog, decision.incomplete)
 }
 
-func (n *Node) sessionListIncompleteWithWriters(pass *codexListPass, recordLog, writersIncomplete bool) bool {
+func (n *Node) sessionListIncompleteWithWriters(pass *listRound, recordLog, writersIncomplete bool) bool {
 	unavailableHomes := 0
 	var snap runtimeListSnapshot
 	if pass != nil {
-		unavailableHomes = pass.coverage.Missing(pass.unavailableHomes)
+		unavailableHomes = pass.codex.missingHomes()
 		snap = pass.runtimeSnap
 	}
 	unlistedName, unlistedRuntime := n.runtimes.incompleteSince(snap)
@@ -110,54 +96,23 @@ func (n *Node) sessionListIncompleteWithWriters(pass *codexListPass, recordLog, 
 	return incomplete
 }
 
-func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *codexListPass) []proto.Session {
+func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *listRound) []proto.Session {
 	if refreshAgents {
 		_ = n.refreshHosts(ctx)
 	}
 	n.mu.Lock()
 	v := n.panes.View()
-	agents := make(map[string]host.Agent, v.AgentCount())
-	curTraexLive := map[string]bool{}
-	for id, agent := range v.Agents() {
-		agents[id] = agent
-		if agent.Agent == traexAgent {
-			curTraexLive[id] = true
-		}
-	}
-	var stoppedTraex []string
-	for id := range n.traexLive {
-		if !curTraexLive[id] {
-			stoppedTraex = append(stoppedTraex, id)
-		}
-	}
-	n.traexLive = curTraexLive
+	agents := maps.Collect(v.Agents())
+	endedTraex := n.endedTraexLocked(agents)
 	onList := v.OnAgentsListSnapshot() // replaced whole on every scan commit, never changed in place
 	n.mu.Unlock()
 	n.missingTranscripts.keepOnly(func(id string) bool { _, live := agents[id]; return live })
 
 	n.checkMissingQueuedModels(agents)
 
+	pass.rolloutFacts().readHomesOf(n)
 	if pass != nil {
-		if n.codices != nil {
-			pass.index = &n.codices.index
-		}
 		pass.agentKinds = make(map[string]string, len(agents))
-		for id, a := range agents {
-			pass.agentKinds[id] = a.Agent
-		}
-	}
-
-	agyConversations := map[string]string{}
-	agyRuntimeIDs := map[string]string{}
-	for id, agent := range agents {
-		if agent.Agent == agyAgent {
-			if conversation := n.agyConversation(id, agent.PaneID); conversation != "" {
-				agyConversations[id] = conversation
-				if !agyStopped(agent.AgentStatus) {
-					agyRuntimeIDs[id] = cmp.Or(n.agyPrefixForRoot(n.agyRootKnownFor(conversation)), agyAgent+"-") + conversation
-				}
-			}
-		}
 	}
 
 	// One slice for the whole list, sized from the last one, filtered where it is (#2826): grown from nil and copied again
@@ -165,467 +120,34 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	size := int(n.listRows.Load())
 	out := make([]proto.Session, 0, size+4) // room for a few new sessions; more regrow it once
 	seen := make(map[string]bool, size)
-	cursorLinked := map[string]string{} // cursor-cli-<uuid> -> the pane row running it (cursor_pane.go)
-	livePanes := map[string]bool{}      // panes whose screens are read for a dialog
-	liveBusyAgy := map[string]bool{}
-	liveAgyPanes := map[string]bool{}
-	now := time.Now()
-	paneDeadline := now.Add(n.codexHomeListBudget())
+	dialogs := map[string]bool{} // panes whose screens are read for a dialog
+	panes := &listedPanes{n: n, pass: pass}
 	// In id order, not the map's: the list is sorted by UpdatedAt with a stable sort, and rows that tie on it (live panes
 	// with no transcript yet all have none) came out in a new order on every pass, each one a whole new list for the hub.
+	rows := make([]*listedPane, 0, len(agents))
 	for _, id := range slices.Sorted(maps.Keys(agents)) {
 		a := agents[id]
-		cwd := n.reportedAgentCwd(ctx, id, a)
-		codexPaneHome := ""
-		if a.Agent == "codex" && n.codices != nil && !isCodexWaitID(id) {
-			codexPaneHome = n.codexHomeOf(id)
+		r := &listedPane{listedPanes: panes, cli: n.cli(a.Agent), id: id, a: a, pane: host.ParsePane(a.PaneID), parked: onList[id]}
+		r.steps = r.cli.live(r)
+		if pass != nil {
+			pass.agentKinds[id] = a.Agent
 		}
-		emitUnavailableCodex := func() {
-			base := proto.Session{SessionID: id, Agent: a.Agent, Cwd: cwd, Title: a.Title}
-			if last, ok := n.lastCodexRow(id); ok {
-				base = last
-			}
-			out = append(out, n.unavailableCodexRow(base))
-			if pass != nil {
-				if pass.unavailable == nil {
-					pass.unavailable = map[string]bool{}
-				}
-				pass.unavailable[id] = true
-			}
-			seen[id] = true
-		}
-		if codexPaneHome != "" &&
-			(host.ParsePane(a.PaneID).Kind == host.Herdr || host.ParsePane(a.PaneID).Kind == host.HerdrCore) &&
-			!n.liveCodexHomeReady(id, paneDeadline, pass) {
-			emitUnavailableCodex()
-			continue
-		}
-		if !onList[id] { // a pane on Claude's agents list stays idle: the transcript is its parked session's (claudebg.go)
-			a.AgentStatus = n.liveStatusIn(id, a, now, pass)
-		}
-		s := proto.Session{
-			SessionID: id, Cwd: cwd, Status: a.AgentStatus, PaneID: a.PaneID, TabID: a.TabID,
-			WorkspaceID: a.WorkspaceID, AgentName: a.Name, Title: a.Title, Agent: a.Agent,
-			ExternalURL: a.ExternalURL, Chat: a.Chat, Topic: a.Topic, Dispatched: a.Dispatched,
-		}
-		if isStartScriptTitle(s.Title) {
-			s.Title = ""
-		}
-		if a.Agent == "codex" && isCodexWaitID(id) { // opened with no first message: no thread, no transcript yet (codex_waiting.go)
-			n.placeIn(&s, a)
-			codexWaitRow(&s, a)
-			if w := n.panes.View().WaitByID(id); w != nil {
-				s.UpdatedAt = w.Began().UTC()
-				if w.Manual() && s.HerdrTabName() != "" {
-					s.Title = s.HerdrTabName()
-				}
-			}
-			n.decorateIn(&s, pass)
-			out = append(out, s)
-			seen[id] = true
-			continue
-		}
-		pane := host.ParsePane(a.PaneID)
-		viaBotmux := pane.Kind == host.Botmux
-		if viaBotmux {
-			if h := n.botmuxHost(); h != nil {
-				s.SetBotmuxExternalTrigger(h.ExternalTriggerNotice())
-				h.RefreshCapsAsync(pane.ID)
-			}
-		}
-		switch {
-		case viaBotmux && (a.Agent == "codex" || a.Agent == traexAgent):
-			// The thread's name, else botmux's title of the topic; messages go through botmux, neither route.
-			if a.Agent == "codex" {
-				t, ok := n.codexTitleIn(id, pass)
-				if !ok {
-					emitUnavailableCodex()
-					continue
-				}
-				if t != "" {
-					s.Title = t
-				}
-			} else if t := n.traexTitle(id); a.Agent == traexAgent && t != "" {
-				s.Title = t
-			}
-		case a.Agent == "codex":
-			t, ok := n.codexTitleIn(id, pass)
-			if !ok {
-				emitUnavailableCodex()
-				continue
-			}
-			s.Title = t                                       // the terminal title is "dots | codex | Ready"
-			s.CodexRoute, s.CodexRouteNote = n.codexRoute(id) // codex_daemon.go
-		case a.Agent == traexAgent:
-			s.Title = n.traexTitle(id) // the thread's name; the terminal title adds " | <directory>"
-			s.CodexRoute, s.CodexRouteNote = codexRouteTerminal, "TRAE CLI 没有共享的 app-server"
-		}
-		n.placeIn(&s, a)
-		s.Ports = n.portsOf(a.PaneID)
-		if a.Agent == "codex" && s.Status == proto.StatusWorking && n.codexTurnOverIn(id, time.Now(), pass) {
-			s.Status = proto.StatusDone
-		}
-		if codexPaneHome != "" && pass.homeUnavailable(codexPaneHome) {
-			emitUnavailableCodex()
-			continue
-		}
-		n.hostNoticesIn(id, &s, a, pass)
-		if codexPaneHome != "" && pass.homeUnavailable(codexPaneHome) {
-			emitUnavailableCodex()
-			continue
-		}
-		n.mu.Lock()
-		if n.driving[id] && s.Status == proto.StatusBlocked {
-			s.Status = proto.StatusIdle
-		}
-		n.mu.Unlock()
-		// Seed before runtime controls: a nil native row implies full terminal access, including keys.
-		if h := n.hosts.Get(pane.Kind); h != nil && !drivesScreen(h) {
-			s.Capabilities = &proto.SessionCapabilities{
-				Read: true, Send: !onList[id], Terminal: false, Modes: proto.CanModes(false), Model: proto.Bool(false),
-				Rewind: proto.Bool(false), RewindCode: proto.Bool(false),
-			}
-		} else if onList[id] { // its pane is on Claude's agents list: shown in its tab, picked from in its terminal (claudebg.go)
-			s.Capabilities, s.ReadOnlyReason = &proto.SessionCapabilities{Read: true, Terminal: true}, claudeAgentsList
-		}
-		if s.Status == proto.StatusBlocked { // only while it still waits (not once the phone drives it)
-			s.AttentionReason = a.Attention
-		}
-		// Resting is what its host says, before a lost first message marks the row blocked: the dialog that kept the
-		// message out is read and named, not only the generic sentence.
-		resting := restingClaude(a, s.Status)
-		if why := n.lostFirstPrompt(id, s.Status); why != "" { // its first message did not go in (firstprompt.go)
-			s.Status, s.AttentionReason = proto.StatusBlocked, why
-		}
-		oscBlocked := a.Agent == "claude" && a.OSC7501 != nil && a.OSC7501.Authoritative &&
-			a.OSC7501.State == dialogwire.OSC7501Blocked
-		restingCodex := restingCodexPane(a, s.Status)
-		if (resting || oscBlocked || restingCodex) && !onList[id] && !n.isDriving(id) {
-			livePanes[a.PaneID] = true
-			head := ""
-			if restingCodex {
-				head = n.restingDialogOn(id, a.PaneID, true)
-			} else {
-				head = n.claudeDialogOn(id, a, resting)
-			}
-			if head != "" {
-				s.Status, s.AttentionReason = proto.StatusBlocked, head
-			}
-		} else if s.Status == proto.StatusBlocked && !onList[id] && !n.isDriving(id) {
-			n.lookForPluginAsk(id, a) // the read above skips it: only for "Turn on the plugin …?" (claudeplugin_ask.go)
-		}
-		// An allow its Claude did not take: the dialog it left holds the terminal, whatever herdr says (allowwatch.go).
-		if head := n.allowDialog(id); head != "" && !onList[id] && !n.isDriving(id) {
-			s.Status, s.AttentionReason = proto.StatusBlocked, head
-		}
-		if !onList[id] { // the list's prompt is no suggestion of its
-			s.Suggestion = n.noteStatus(id, a.Agent, a.PaneID, s.Status) // suggestion.go
-			if nodeassistant.CodexAppServerSuggestionEligible(s.Suggestion, a.Agent, s.CodexRoute, codexRouteAppServer, s.Status) {
-				s.Suggestion = n.suggests.Text(id)
-				if s.Suggestion == "" && n.suggests.Pending(id) {
-					s.SetNativeSuggestionPending(true)
-				}
-			}
-			if a.Agent == "claude" {
-				n.atRest(id, s.Status)
-			}
-		}
-		// textAt: when the transcript last had the agent's words; rollout: a Codex pane's rollout meta, for its effort.
-		var textAt, promptAt time.Time
-		var rollout quickMeta
-		var rolloutPath string
-		if a.Agent == traexAgent && s.Status != proto.StatusWorking {
-			n.traexRefreshHistory(id)
-		}
-		if p := n.transcriptPathIn(id, pass); p != "" {
-			if st, err := pass.stat(p); err == nil {
-				m := n.meta(p, st)
-				if sp := identity.SpaceAt(m.cwd); sp != "" {
-					s.Space = sp
-				}
-				rolloutPath = p
-				textAt = m.lastTextAt
-				rollout = m
-				if a.Agent == "claude" {
-					rollout.turnOpen = m.claudeTurn // Claude stores its open turn separately from Codex.
-				}
-				if m.title != "" && a.Agent != "codex" && a.Agent != traexAgent {
-					s.Title = m.title
-				}
-				if s.Title == "" || s.Title == "Claude Code" && !m.titleManual {
-					s.Title = ""
-					untitled(&s, m)
-				}
-				s.Model, s.LastText, s.UpdatedAt, s.Rev = m.model, snippet(m.lastText), lastUsed(m, st), st.Size()
-				s.AgentSurface = m.surface
-				s.Asks, s.AsksRead = m.asks, true // the list's last_text is only the reply's start (#5096)
-				promptAt = m.lastPromptAt
-				if a.Agent != "codex" && a.Agent != traexAgent {
-					s.Model = n.shownModel(id, m.model) // the pick made in the app until a reply shows the real one (model_switch.go)
-				}
-				m.turnErr.set(&s)
-				m.putActivity(&s)
-				n.setSessionContext(&s, m)
-				s.ModelFallback = m.modelFallback
-				s.WokeByTask = m.wake
-				s.SetGoalTurn(m.goalTurn)
-				if s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked {
-					s.Queued = m.queue // an idle agent has taken everything; stale entries are from outside the tail
-				}
-				// Background shells keep running after the turn ends; background subagents are listed as subagents.
-				n.setBackground(&s, m)
-				n.setBackgroundWait(&s) // bgwait.go (#6045, #13744)
-				s.Loop, s.Goal, s.Plan = m.loop, m.goal, m.plan
-				s.Subagents = n.subagentsInPass(id, pass)
-				if m.agentIntroduced {
-					s.SetAgentIntroduced(true)
-				}
-				n.orcaHeads.note(id, m.first, p) // a worker Orca dispatched (orcaworkers.go)
-			}
-		}
-		// A live Claude that worked with no transcript found: once it has for long, its page says so (transcript_missing.go).
-		n.missingTranscripts.observe(id, !onList[id] && claudeWorked(a.Agent, a.AgentStatus) && rolloutPath == "", now)
-		if codexPaneHome != "" && pass.homeUnavailable(codexPaneHome) {
-			emitUnavailableCodex()
-			continue
-		}
-		if a.Agent == traexAgent {
-			if t, ok := n.traexThread(id); ok {
-				if s.Title == "" && t.Title != "" {
-					s.Title = t.Title
-				}
-				if s.Model == "" {
-					s.Model = t.Model
-				}
-				if updated := t.updated(); !updated.IsZero() {
-					if rollout.activity.IsZero() && (s.UpdatedAt.IsZero() || rolloutPath != "") {
-						// Projected history with no turns yet has a synthetic file mtime; keep the database timestamp.
-						s.UpdatedAt = updated
-					} else if s.UpdatedAt.IsZero() || updated.After(s.UpdatedAt) {
-						s.UpdatedAt = updated
-					}
-				}
-			}
-		}
-		if a.Agent != "codex" && a.Agent != traexAgent {
-			n.terminalModesRow(&s, rollout)
-		}
-		blockedSince := n.noteBlockedAt(id, s.Status == proto.StatusBlocked, now)
-		if a.Agent == "codex" && host.ParsePane(a.PaneID).Kind != host.Botmux && s.Status == proto.StatusBlocked &&
-			n.codexRolloutWorkingOverBlocked(ctx, id, a.PaneID, rolloutPath, rollout, blockedSince, now) {
-			s.Status = proto.StatusWorking
-			s.AttentionReason = ""
-		}
-		if a.Agent == "claude" && host.ParsePane(a.PaneID).Kind != host.Botmux && s.Status == proto.StatusBlocked &&
-			n.claudeTranscriptWorkingOverBlocked(ctx, id, a, rolloutPath, rollout, blockedSince, now) {
-			s.Status = proto.StatusWorking
-			s.AttentionReason = ""
-		}
-		// The host's record of the answer (botmux's reply in the topic), unless the transcript has words well after it:
-		// the session went on outside the host (a `claude --resume` in a terminal). Text written in the same turn
-		// right after the reply (the sentinel, a closing line) comes within minutes.
-		if words := transcript.WithoutBotmuxSentinel(a.LastText); words != "" && (a.LastTextAt.IsZero() || !textAt.After(a.LastTextAt.Add(hostTextSlack))) {
-			s.LastText = snippet(words)
-			// A message to the agent after the host's answer answered its question (#5096); a host that gives no time
-			// for its answer is taken as the latest word.
-			if !a.LastTextAt.IsZero() && promptAt.After(a.LastTextAt) {
-				s.Asks = ""
-			} else {
-				s.Asks = closeout.AskOf(words)
-			}
-			s.AsksRead = true
-		}
-		if a.Agent == "codex" {
-			if o := n.codexHook(id); o.pane == a.PaneID && pane.Kind != host.Botmux {
-				if _, _, err := n.codexOwner(id); err == errCodexNoOwner {
-					o.apply(&s, rollout)
-				}
-			}
-			n.codexPaneControls(&s, rollout)
-		} else if a.Agent == "claude" {
-			n.claudeTerminalSpeedRow(&s, rollout)
-		}
-		if light.IsPiFamily(a.Agent) {
-			n.mergePiRow(&s) // its conversation is the extension's (pi.go)
-		}
-		switch {
-		case a.Agent == opencodeAgent:
-			s.Title = opencodeTitle(a.Title)
-			n.mergeOpencodeRow(&s) // its conversation is the plugin's (opencode.go)
-		case a.Agent == cursorAgent || a.Agent == agyAgent:
-			// Herdr drives the pane (agent.prompt, the keys). Agy can also read its verified conversation (workagent.go).
-			// Its mode, effort and model are its start's, so no chips (session.modes refuses, workAgentCalls); every other
-			// operation stays as for a terminal row that says none. Not on a stopped one, which says none (stoppedAgent).
-			if s.Capabilities == nil && s.Status != proto.StatusOffline && s.Status != proto.StatusInterrupted {
-				caps := &proto.SessionCapabilities{Read: true, Send: true, Interrupt: true, Approve: true, Terminal: true, Modes: proto.CanModes(false)}
-				if a.Agent == agyAgent {
-					caps.QueueEdit = proto.Bool(false)
-					caps.QueueSendNow = proto.Bool(true)
-				}
-				s.Capabilities = caps
-			}
-			if a.Agent == cursorAgent {
-				n.decorateCursorPane(&s, id, a, seen, cursorLinked) // its linked conversation (cursor_pane.go)
-			}
-			hasRuntimeRow := false
-			var companionPreview agyPreview
-			if runtimeID := agyRuntimeIDs[id]; runtimeID != "" {
-				seen[runtimeID] = true
-				if runtimeRow, preview, ok := n.runtimes.agyPaneRuntimeRow(runtimeID); ok {
-					hasRuntimeRow = true
-					companionPreview = preview
-					if runtimeRow.AgentIntroduced() {
-						s.SetAgentIntroduced(true)
-					}
-					if s.Model == "" {
-						s.Model = runtimeRow.Model
-					}
-					if s.ContextTokens == 0 && runtimeRow.ContextTokens > 0 {
-						s.ContextTokens = runtimeRow.ContextTokens
-					}
-					if s.ContextWindow == 0 && runtimeRow.ContextWindow > 0 {
-						s.ContextWindow = runtimeRow.ContextWindow
-					}
-					if s.OutputTokensValue() == 0 && runtimeRow.OutputTokensValue() > 0 {
-						s.SetOutputTokens(int(runtimeRow.OutputTokensValue()))
-					}
-					if s.UpdatedAt.IsZero() && !runtimeRow.UpdatedAt.IsZero() {
-						s.UpdatedAt = runtimeRow.UpdatedAt
-					}
-					if s.Status != proto.StatusWorking {
-						if s.TurnError == "" {
-							s.TurnError = runtimeRow.TurnError
-						}
-						if s.TurnErrorKind == "" {
-							s.TurnErrorKind = runtimeRow.TurnErrorKind
-						}
-						if s.TurnErrorCode == "" {
-							s.TurnErrorCode = runtimeRow.TurnErrorCode
-						}
-						if s.TurnErrorResetsAt == nil && runtimeRow.TurnErrorResetsAt != nil {
-							resetsAt := *runtimeRow.TurnErrorResetsAt
-							s.TurnErrorResetsAt = &resetsAt
-						}
-						if !s.TurnErrorAfterWork {
-							s.TurnErrorAfterWork = runtimeRow.TurnErrorAfterWork
-						}
-						if !s.TurnErrorResumes {
-							s.TurnErrorResumes = runtimeRow.TurnErrorResumes
-						}
-					}
-					s.Plan = agyplan.Fresher(s.Plan, runtimeRow.Plan)
-					// The companion has already applied the native rewind cut.
-					agy.NewBackgroundTasks(runtimeRow.Background, runtimeRow.BackgroundEnded()).Apply(&s)
-					n.agyRuntimeTaskLogs(&s, agyConversations[id], pass)
-					if bd := runtimeRow.ContextBreakdown(); bd != nil {
-						if existing := s.ContextBreakdown(); existing == nil || existing.Source != proto.ContextBreakdownExact {
-							s.SetContextBreakdown(bd)
-						}
-					}
-				}
-			}
-			if a.Agent == agyAgent {
-				conversation := agyConversations[id]
-				if s.Capabilities != nil && s.Capabilities.Send && n.runtimes.agyPaneRenameConn(conversation, n.agyRootKnownFor(conversation), n.agyDataRoot()) != nil {
-					s.Capabilities.Rename = proto.Bool(true)
-				}
-				u, readable := n.agyTranscriptMetaForList(conversation, pass)
-				if readable {
-					// A turn that ended with nothing after its input: the error agy showed only on its screen
-					// (agyscreenerror.go), read once for that input.
-					turn := u.Turn()
-					n.agyReadScreenError(id, a.PaneID, conversation, s.Status, turn, u.completeRead, now)
-					var screenErrs int64
-					turn, screenErrs = n.agyTurnScreenError(conversation, turn)
-					u.SetTurn(turn)
-					// Rev changes whenever the transcript does (its size): the apps pull new items from the light revs event, which
-					// carries only changed rows (proto.Session.Rev, revsChanged). A pane whose transcript is not on this computer
-					// yet keeps Rev 0 until the file appears; an error read off the screen adds one.
-					if s.Rev == 0 && u.Size() > 0 {
-						s.Rev = u.Size() + screenErrs
-					}
-					transcriptAt := turn.LastTextAt()
-					if transcriptAt.IsZero() {
-						transcriptAt = u.ModTime()
-					}
-					if turn.LastText() != "" && companionPreview.Text() != "" && companionPreview.At().After(transcriptAt) {
-						turn.SetLastText(companionPreview.Text())
-						u.SetTurn(turn)
-					}
-					n.applyAgyTurnEvidence(&s, conversation, turn)
-					if len(u.subagents) > 0 {
-						s.Subagents = agysubagent.Apply(s.SessionID, agyStopped(s.Status), u.subagents, now)
-					}
-					s.Plan = agyplan.Fresher(s.Plan, u.Plan())
-				} else if s.LastText == "" && companionPreview.Text() != "" && n.agyConversation(id, a.PaneID) == conversation {
-					s.LastText = companionPreview.Text()
-				}
-				if hasRuntimeRow {
-					n.resolveAgyContextIn(&s, conversation, pass)
-				} else {
-					n.mergeAgyTranscriptIn(&s, conversation, pass)
-				}
-				n.agyPaneControls(&s, id)
-				s.AutoDegraded = s.PermissionMode == proto.ModeBypass && n.autoDegradedOf(s.SessionID)
-				liveAgyPanes[a.PaneID] = true
-				n.agyPaneTitleIn(&s, conversation, pass) // its conversation's title, not the terminal's (agytitle.go)
-				if s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked {
-					liveBusyAgy[a.PaneID] = true
-					s.Queued = n.agyQueuedFor(id, a.PaneID)
-				} else {
-					n.clearAgyQueue(id, a.PaneID)
-				}
-			}
-		case otherAgent(a):
-			s.ReadOnlyReason = light.OtherNoReader(a.Agent)
-		}
-		if !s.AgentIntroduced() && a.ForegroundPID > 0 && (a.Agent == "claude" || a.Agent == "codex" || a.Agent == agyAgent) {
-			ownID := id
-			if a.Agent == agyAgent && agyConversations[id] != "" {
-				ownID = agyConversations[id]
-			}
-			if agentIntroducedByEnv(paneEnvOfPID(a.ForegroundPID), a.Agent, ownID) {
-				s.SetAgentIntroduced(true)
-			}
-		}
-		if n.codexBlocked(id) {
-			markCodexConflict(&s)
-		}
-		if !s.Assistant && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) {
-			if a.Agent == "codex" && !isCodexWaitID(id) && (pass == nil || !pass.unavailable[id]) && n.codexSessionArchived(id, pass) {
-				settleDownstreamArchived(&s)
-			} else if a.Agent == traexAgent && cachedCodexArchivedInDB(n.traexHome(), id) {
-				settleDownstreamArchived(&s)
-			}
-		}
-		n.decorateIn(&s, pass)
-		if a.Agent == agyAgent && (agyConversations[id] != "" || s.TitleManual) {
-			n.syncAgyHerdrTitle(id, a.PaneID, agyConversations[id], s)
-		}
-		// A node restart loses in-memory picks. Only a native model change in this
-		// terminal's rollout can supersede its launch choice, never a reply's model.
-		if s.Agent == "codex" && s.CodexRoute == codexRouteTerminal && s.RequestedModel != nil &&
-			!rollout.codexModelSwitchAt.IsZero() && s.Model == rollout.model && s.Model != *s.RequestedModel {
-			if st, ok := n.state.personaStart(id); ok && !rollout.codexModelSwitchAt.Before(st.StartedAt) {
-				model := rollout.model
-				s.RequestedModel = &model
-			}
-		}
-		if a.Agent == "claude" {
-			n.adoptClaudeTerminalModel(&s, rollout, pass) // a /model confirmed in it (#34074)
-		}
-		if !onList[id] {
-			n.terminalModelQueueRow(&s)
-		}
-		if a.Agent == "codex" && !isCodexWaitID(id) && pass != nil && !pass.unavailable[id] {
-			if pass.liveRows == nil {
-				pass.liveRows = map[string]proto.Session{}
-			}
-			pass.liveRows[id] = s
-		}
-		out = append(out, s)
-		seen[id] = true
+		rows = append(rows, r)
 	}
+	now := time.Now()
+	panes.now, panes.deadline = now, now.Add(n.codexHomeListBudget())
+	for _, r := range rows {
+		n.livePaneRow(ctx, r)
+		out = append(out, r.s)
+		seen[r.id] = true
+		if r.covers != "" {
+			seen[r.covers] = true
+		}
+		if r.watched {
+			dialogs[r.a.PaneID] = true
+		}
+	}
+	agyConversations, agyRuntimeIDs, liveAgyPanes, liveBusyAgy := agyPanes(rows)
 
 	for _, s := range n.starts.listed(seen) { // starting.go
 		n.decorateIn(&s, pass)
@@ -669,18 +191,15 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			seen[s.SessionID] = true
 			continue
 		}
+		cli := n.runtimeCLI(s)
 		st, _ := n.decorateState(s, false)
 		isAssistant := n.runtimeAssistantIn(s.SessionID, pass)
 		if isAssistant { // the assistant keeps its mode (assistant_runtime.go)
 			if m := n.assistantModeOf(s.SessionID); m != "" {
 				s.PermissionMode = m
 			}
-		} else if s.Agent == agyAgent {
-			savedMode := n.agyRuntimeMode(s.SessionID)
-			if runtimeextras.AgyLiveAutoFallback(s.PermissionMode, savedMode) {
-				s.AutoDegraded = true
-			}
-			s.PermissionMode = runtimeextras.AgyShownMode(s.PermissionMode, savedMode)
+		} else {
+			cli.runtimeMode(s)
 		}
 		if s.PermissionMode == proto.ModeBypass && n.autoDegradedOf(s.SessionID) {
 			s.AutoDegraded = true
@@ -704,38 +223,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				}
 				s.SetAliases(aliases)
 			}
-		} else if isAgyDesktopRow(*s) {
-			n.enrichAgyDesktopSession(s, out[from:])
-		} else if s.Agent == agyAgent {
-			h := n.runtimes.ownerOf(s.SessionID)
-			localAgy := localAgyCompactionRuntime(h)
-			if localAgy {
-				n.rememberAgyRoot(h.agyDataDir())
-			}
-			if !s.IsSubagent {
-				n.refreshAgyCompactions(s.SessionID, isAssistant, pass)
-			}
-			n.resolveAgyContextWindowIn(s, pass)
-			if !st.RemoteAgent && (s.SourceInstanceID == agyRuntimeID || localAgy) {
-				agy.NewBackgroundTasks(s.Background, s.BackgroundEnded()).Apply(s)
-				conversation, ok := "", false
-				if localAgy {
-					conversation, _, ok = n.agyRuntimeConversation(h, s.SessionID)
-				} else {
-					conversation, ok = agy.CompactionConversationID(s.SessionID, validID)
-				}
-				if ok {
-					n.agyRuntimeTaskLogs(s, conversation, pass)
-					if u, readable := n.agyTranscriptMetaForList(conversation, pass); readable {
-						if u.Turn().Activity() != "" && !n.live.agyOff.Load() {
-							n.applyAgyActivity(s, u.Turn())
-						}
-						if len(s.Subagents) == 0 && len(u.subagents) > 0 {
-							s.Subagents = agysubagent.Apply(s.SessionID, n.agyRuntimeSubagentStopped(s, conversation), u.subagents, now)
-						}
-					}
-				}
-			}
+		} else {
+			cli.runtimeRow(s, out[from:], st.RemoteAgent, isAssistant, now, pass)
 		}
 		n.runtimeRewindCaps(s, st, isAssistant, pass)
 		seen[s.SessionID] = true
@@ -757,11 +246,11 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			}
 		}
 	}
-	for _, s := range n.claudeSessions(n.liveClaudesIn(pass), out, seen, livePanes, pass) { // claudes outside Persona's panes (claudebg.go)
+	for _, s := range n.claudeSessions(n.liveClaudesIn(pass.claudeFacts()), out, seen, dialogs, pass) { // claudes outside Persona's panes (claudebg.go)
 		out = append(out, s)
 		seen[s.SessionID] = true
 	}
-	for _, id := range stoppedTraex {
+	for _, id := range endedTraex {
 		if !seen[id] {
 			n.traexRefreshHistory(id)
 		}
@@ -770,7 +259,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		out = append(out, s)
 		seen[s.SessionID] = true
 	}
-	n.forgetDialogs(livePanes) // after every row that reads a pane's dialog, the tmux claudes' too
+	n.forgetDialogs(dialogs) // after every row that reads a pane's dialog, the tmux claudes' too
 	n.forgetAgyQueues(liveBusyAgy)
 	n.agyHerdrTitles.Prune(liveAgyPanes)
 	if pass != nil && len(pass.runtimes) > 0 {
@@ -790,8 +279,8 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	}
 	from = len(out)
 	out = n.appendOffline(out, seen)
-	n.markInterruptedIn(out[from:], seen, pass) // the restart cut these off (#1917)
-	// The offline JSONL scan is the last real Claude source. Its rows join the dedup ledger only after markInterrupted
+	n.markInterruptedIn(out[from:], seen, pass.claudeFacts()) // the restart cut these off (#1917)
+	// The offline JSONL scan is the last real Claude source. Its rows join the dedup ledger only after markInterruptedIn
 	// (which reads seen as "ids covered by live sources"), so the fileless snapshot below skips an id with a real row (#24951).
 	for _, s := range out[from:] {
 		seen[s.SessionID] = true
@@ -800,7 +289,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	out = append(out, n.ompOfflineRows(seen)...)
 	// Cursor CLI's conversations, once Cursor is on for this computer (cursor_history.go); a running companion's rows
 	// and the ones a Cursor pane runs are seen already.
-	n.cursorPanes.SetLinked(cursorLinked)
+	n.cursorPanes.SetLinked(linkedCursorPanes(rows))
 	out = append(out, n.cursorOfflineRows(seen)...)
 	for i := from; i < len(out); i++ {
 		n.decorateIn(&out[i], pass)
@@ -825,7 +314,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	}
 	n.listRows.Store(int32(max(peak, len(out))))
 	// Terminal-owned Codex parents were already seen before history was added: over the whole list, before any row goes.
-	n.linkCodexSidesIn(out, pass)
+	n.linkCodexSidesIn(out, pass.rolloutFacts())
 	reparentClaimedAgy(out, agyClaims, agyRuntimeIDs)
 	resolveCodexHierarchy(out)
 	// A conversation that moved between Claude Code and Codex is one row, the session running it now: the sessions it
@@ -854,13 +343,13 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		if n.listBlockedIn(s.SessionID, s.Cwd, pass) {
 			continue
 		}
-		if s.Status == proto.StatusWorking && (s.Agent == "" || s.Agent == "claude" || s.Agent == "codex") {
-			s.ToolLoop = n.toolLoopOfIn(s.SessionID, pass)
+		if s.Status == proto.StatusWorking {
+			n.cli(s.Agent).toolLoop(s, pass)
 		}
 		// The row leaves with a title it can show (#16343): whatever source named it may hold a whole opening prompt,
 		// which the list would otherwise carry everywhere. Every lookup by title above has read the whole one already.
 		s.Title = transcript.ListTitle(s.Title)
-		if pass == nil || !pass.unavailable[s.SessionID] {
+		if !pass.codexFacts().rowUnavailable(s.SessionID) {
 			_, live := agents[s.SessionID]
 			n.enrichListedWorkspace(s, live, func() {
 				gitMemo.Fill(s, n.sessionWorkspaceCwd) // workspace cwd + git place memoized per pass
@@ -890,10 +379,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 		return nil
 	}
 	out = out[:j]
-	n.nameAgyAliases(out, agyConversations)     // the ids an agy conversation went by, on the row listing it (agyaliases.go)
-	n.markAgyStopped(out, agyRuntimeIDs)        // and one the user closed, stopped by them (agystopped.go)
-	n.markAgyExitedIn(out, pass)                // and one whose agy CLI exited outside Persona, offline (agyexited.go)
-	n.listAgySwarms(out, agyConversations, now) // a Swarm's working workers, its coordinator's background work (agyswarm.go)
+	n.finishAgyRows(out, agyConversations, agyRuntimeIDs, now, pass)
 	// The desktop app's sessions once each: a transcript one went on from folds into its current row (#14394).
 	if folds := n.offlineFolds(); len(folds.earlier) > 0 {
 		if out = desktop.FoldEarlier(out, folds.earlier, folds.before, n.alwaysListed()); len(out) == 0 {
@@ -908,10 +394,10 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 			caps.IdleCompactIfFull = false
 			s.Capabilities = &caps
 		}
-		if !s.Assistant && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) && (s.Agent == "" || s.Agent == "claude") &&
+		if !s.Assistant && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) &&
 			(s.SourceKind == proto.SourceClaudeDesktop || s.AgentSurface == transcript.SurfaceDesktop) &&
-			n.offlineDesktopArchived(s.SessionID) {
-			settleDownstreamArchived(s)
+			n.cli(s.Agent).desktopArchived(s.SessionID) {
+			runtimeextras.SettleDownstreamArchived(s)
 		}
 	}
 	parents, origins := n.offlineDesktop()
@@ -928,31 +414,173 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	}
 	n.attachSessionRoutes(out, agents)
 	if probe := n.foregroundStall.observe(out, now, func(s *proto.Session) bool {
-		return pass != nil && pass.unavailable[s.SessionID] || n.waitsForInput(s.SessionID)
+		return pass.codexFacts().rowUnavailable(s.SessionID) || n.waitsForInput(s.SessionID)
 	}); probe != nil {
 		go n.captureForegroundStall(probe)
 	}
-	sortNewestFirst(out)
+	runtimeextras.SortNewestFirst(out)
 	return out
 }
 
-func settleDownstreamArchived(s *proto.Session) {
-	runtimeextras.SettleDownstreamArchived(s)
+// livePaneRow builds r.s, the row of one live pane. The order of the steps is the list's; what a step says is its CLI's.
+func (n *Node) livePaneRow(ctx context.Context, r *listedPane) {
+	id, a, s, pass, now := r.id, &r.a, &r.s, r.pass, r.now
+	s.Cwd = n.reportedAgentCwd(ctx, id, *a)
+	if !r.steps.status() {
+		return
+	}
+	*s = proto.Session{
+		SessionID: id, Cwd: s.Cwd, Status: a.AgentStatus, PaneID: a.PaneID, TabID: a.TabID,
+		WorkspaceID: a.WorkspaceID, AgentName: a.Name, Title: a.Title, Agent: a.Agent,
+		ExternalURL: a.ExternalURL, Chat: a.Chat, Topic: a.Topic, Dispatched: a.Dispatched,
+	}
+	if isStartScriptTitle(s.Title) {
+		s.Title = ""
+	}
+	if r.pane.Kind == host.Botmux { // messages go through it, on no route of the CLI's
+		if h := n.botmuxHost(); h != nil {
+			s.SetBotmuxExternalTrigger(h.ExternalTriggerNotice())
+			h.RefreshCapsAsync(r.pane.ID)
+		}
+	}
+	if !r.steps.identify() {
+		return
+	}
+	n.placeIn(s, *a)
+	s.Ports = n.portsOf(a.PaneID)
+	if !r.steps.placed() {
+		return
+	}
+	n.hostNoticesIn(id, s, *a, pass)
+	if !r.steps.readable() {
+		return
+	}
+	n.mu.Lock()
+	if n.driving[id] && s.Status == proto.StatusBlocked {
+		s.Status = proto.StatusIdle
+	}
+	n.mu.Unlock()
+	// Seed before runtime controls: a nil native row implies full terminal access, including keys.
+	if h := n.hosts.Get(r.pane.Kind); h != nil && !drivesScreen(h) {
+		s.Capabilities = &proto.SessionCapabilities{
+			Read: true, Send: !r.parked, Terminal: false, Modes: proto.CanModes(false), Model: proto.Bool(false),
+			Rewind: proto.Bool(false), RewindCode: proto.Bool(false),
+		}
+	} else if r.parked { // shown in its tab, picked from in its terminal (claudebg.go)
+		s.Capabilities, s.ReadOnlyReason = &proto.SessionCapabilities{Read: true, Terminal: true}, claudeAgentsList
+	}
+	if s.Status == proto.StatusBlocked { // only while it still waits (not once the phone drives it)
+		s.AttentionReason = a.Attention
+	}
+	rested := s.Status
+	if why := n.lostFirstPrompt(id, s.Status); why != "" { // its first message did not go in (firstprompt.go)
+		s.Status, s.AttentionReason = proto.StatusBlocked, why
+	}
+	if !r.parked && !n.isDriving(id) {
+		if head := r.steps.dialog(rested); head != "" {
+			s.Status, s.AttentionReason = proto.StatusBlocked, head
+		}
+	}
+	// An allow its Claude did not take: the dialog it left holds the terminal, whatever herdr says (allowwatch.go).
+	if head := n.allowDialog(id); head != "" && !r.parked && !n.isDriving(id) {
+		s.Status, s.AttentionReason = proto.StatusBlocked, head
+	}
+	r.steps.settled()
+	r.readTranscript()
+	// A live CLI that worked with no transcript found: once it has for long, its page says so (transcript_missing.go).
+	n.missingTranscripts.observe(id, !r.parked && r.path == "" && r.cli.owesTranscript(a.AgentStatus), now)
+	if !r.steps.readable() {
+		return
+	}
+	r.steps.modes()
+	blockedSince := n.noteBlockedAt(id, s.Status == proto.StatusBlocked, now)
+	if r.pane.Kind != host.Botmux && s.Status == proto.StatusBlocked && r.steps.workingOverBlocked(ctx, blockedSince) {
+		s.Status, s.AttentionReason = proto.StatusWorking, ""
+	}
+	// The host's record of the answer (botmux's reply in the topic), unless the transcript has words well after it:
+	// the session went on outside the host (a `claude --resume` in a terminal). Text written in the same turn
+	// right after the reply (the sentinel, a closing line) comes within minutes.
+	if words := transcript.WithoutBotmuxSentinel(a.LastText); words != "" && (a.LastTextAt.IsZero() || !r.meta.lastTextAt.After(a.LastTextAt.Add(hostTextSlack))) {
+		s.LastText = snippet(words)
+		// A message to the agent after the host's answer answered its question (#5096); a host that gives no time
+		// for its answer is taken as the latest word.
+		if !a.LastTextAt.IsZero() && r.meta.lastPromptAt.After(a.LastTextAt) {
+			s.Asks = ""
+		} else {
+			s.Asks = closeout.AskOf(words)
+		}
+		s.AsksRead = true
+	}
+	r.steps.merge()
+	if n.codexBlocked(id) {
+		markCodexConflict(s)
+	}
+	if !s.Assistant && (s.Status == proto.StatusDone || s.Status == proto.StatusIdle) && r.steps.archived() {
+		runtimeextras.SettleDownstreamArchived(s)
+	}
+	n.decorateIn(s, pass)
+	r.steps.decorated()
+	if !r.parked {
+		n.terminalModelQueueRow(s)
+	}
 }
 
-func sortNewestFirst(list []proto.Session) {
-	runtimeextras.SortNewestFirst(list)
+// readTranscript puts on the row what its transcript says, when the node has one.
+func (r *listedPane) readTranscript() {
+	n, id, s := r.n, r.id, &r.s
+	p := n.transcriptPathIn(id, r.pass)
+	if p == "" {
+		return
+	}
+	st, err := r.pass.files().stat(p)
+	if err != nil {
+		return
+	}
+	m := n.meta(p, st)
+	r.path, r.meta = p, m
+	if sp := identity.SpaceAt(m.cwd); sp != "" {
+		s.Space = sp
+	}
+	title, model := r.steps.said(m)
+	if title != "" {
+		s.Title = title
+	}
+	if s.Title == "" || s.Title == "Claude Code" && !m.titleManual {
+		s.Title = ""
+		untitled(s, m)
+	}
+	s.Model, s.LastText, s.UpdatedAt, s.Rev = model, snippet(m.lastText), lastUsed(m, st), st.Size()
+	s.AgentSurface = m.surface
+	s.Asks, s.AsksRead = m.asks, true // the list's last_text is only the reply's start (#5096)
+	m.turnErr.set(s)
+	m.putActivity(s)
+	n.setSessionContext(s, m)
+	s.ModelFallback = m.modelFallback
+	s.WokeByTask = m.wake
+	s.SetGoalTurn(m.goalTurn)
+	if s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked {
+		s.Queued = m.queue // an idle agent has taken everything; stale entries are from outside the tail
+	}
+	// Background shells keep running after the turn ends; background subagents are listed as subagents.
+	n.setBackground(s, m)
+	n.setBackgroundWait(s) // bgwait.go (#6045, #13744)
+	s.Loop, s.Goal, s.Plan = m.loop, m.goal, m.plan
+	s.Subagents = n.subagentsInPass(id, r.pass.files())
+	if m.agentIntroduced {
+		s.SetAgentIntroduced(true)
+	}
+	n.orcaHeads.note(id, m.first, p) // a worker Orca dispatched (orcaworkers.go)
 }
+
 func (m quickMeta) claudeTurnOpen() bool { return m.claudeTurn && !m.turnClosed }
-func (n *Node) claudeTranscriptOpen(id, path string, pass *codexListPass) bool {
+func (n *Node) claudeTranscriptOpen(id, path string, pass *listRound) bool {
 	p := cmp.Or(path, n.transcriptPathIn(id, pass))
-	st, err := pass.stat(p)
+	st, err := pass.files().stat(p)
 	return p != "" && err == nil && n.meta(p, st).claudeTurnOpen()
 }
-func (n *Node) decorate(s *proto.Session) { n.decorateIn(s, nil) }
 
-// decorateIn is decorate looking up through a list pass (codexListPass; nil: each time).
-func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
+// decorateIn puts on a row what the node keeps of its session (pass nil: every lookup is fresh).
+func (n *Node) decorateIn(s *proto.Session, pass *listRound) {
 	s.AlsoOpenIn = n.alsoOpenIn(s.SessionID) // live in another host too (ownership.go)
 	if s.PaneID != "" && s.Host == "" {
 		s.Host = host.ParsePane(s.PaneID).Kind // the host it runs in (#2576)
@@ -994,16 +622,12 @@ func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
 	}
 	n.setTerminalQuotaScope(s)
 	n.normalizeSessionRowModel(s) // keep the echoed model for display, clearing stand-in markers ("<synthetic>")
-	n.applyLauncherContextWindow(s, pass)
+	n.applyLauncherContextWindow(s, pass.agyFacts())
 	n.addContextInventory(s, pass)
 	if s.Title == "" && s.HerdrTabName() == "" {
 		s.Title = filepath.Base(s.Cwd)
 	}
-	if (s.Agent == "" || s.Agent == "claude") && s.Status != proto.StatusOffline && s.Status != proto.StatusInterrupted {
-		s.BypassAvailable, _ = n.canBypassKnownIn(nil, s.SessionID, pass) // modes.go claudeCanBypass
-	} else {
-		s.BypassAvailable = n.hooks.CanBypass(s.SessionID)
-	}
+	s.BypassAvailable = n.cli(s.Agent).canBypass(s, pass)
 	if !s.AgentIntroduced() && s.IsAgentIntroduced() {
 		s.SetAgentIntroduced(true)
 	}
@@ -1020,9 +644,6 @@ func (n *Node) decorateState(s *proto.Session, managesModel bool) (sessionState,
 	st, ok := n.state.personaStart(s.SessionID)
 	if ok {
 		s.Launcher = st.Launcher
-		if s.Agent == agyAgent && strings.HasPrefix(st.Launcher, agyProfilePrefix) {
-			s.SetQuotaScope(proto.AgyAccountScope(st.Launcher, ""))
-		}
 		if st.InheritedTitle != "" && !s.TitleManual && s.TitleSource != proto.TitleSourceManual {
 			s.Title, s.TitleManual, s.TitleSource = st.InheritedTitle, true, proto.TitleSourceManual
 		}
@@ -1044,9 +665,7 @@ func (n *Node) decorateState(s *proto.Session, managesModel bool) (sessionState,
 		if st.IsSubagent && !s.Assistant {
 			n.applySubagentState(s, st.ParentSessionID, st.ParentMachineID, st.SubagentOrigin)
 		}
-		if st.DispatchReadonly && (s.Agent == "" || s.Agent == "claude") {
-			s.PermissionMode = proto.ModePlan
-		}
+		n.cli(s.Agent).restored(s, st)
 	} else if managesModel && n.state != nil {
 		if raw, exists := n.state.get(s.SessionID); exists && raw.ExternalResume && raw.Launcher == "" {
 			if model := cmp.Or(n.pickedModel(s.SessionID), raw.Model); model != "" {
@@ -1189,16 +808,16 @@ func (n *Node) pollAgents(ctx context.Context) {
 			}
 		}
 		gen := n.outsideListGen.Load()
-		pass := n.newPollListPass()
+		pass := n.newPollRound()
 		list := n.sessionListIn(ctx, false, pass)
 		listed = time.Now()
-		decision := n.writerSnapshotDecision(pass)
+		decision := n.writerSnapshotDecision(pass.codexFacts())
 		if n.outsideListGen.Load() != gen || decision.retry {
 			gen = n.outsideListGen.Load()
-			pass = n.newPollListPass()
+			pass = n.newPollRound()
 			list = n.sessionListIn(ctx, false, pass)
 			listed = time.Now()
-			decision = n.writerSnapshotDecision(pass)
+			decision = n.writerSnapshotDecision(pass.codexFacts())
 		}
 		if revs := n.publishGen(list, gen, n.sessionListIncompleteWithWriters(pass, true, decision.incomplete)); len(revs) > 0 {
 			n.kickPorts() // a tool call ran: it may have started (or stopped) a server (ports.go)
@@ -1385,13 +1004,7 @@ func (n *Node) revsChanged(list []proto.Session) map[string]int64 {
 	return out
 }
 
-// listBlocked: the live list leaves session sid out for its working folder cwd: a blocked Agent folder or Claude config
-// folder, except the assistant's own conversations and the sessions the hub keeps.
-func (n *Node) listBlocked(sid, cwd string) bool {
-	return n.listBlockedIn(sid, cwd, nil)
-}
-
-func (n *Node) listBlockedIn(sid, cwd string, pass *codexListPass) bool {
+func (n *Node) listBlockedIn(sid, cwd string, pass *listRound) bool {
 	if n.herdrSessionIDBlocked(sid) {
 		return true
 	}

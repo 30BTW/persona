@@ -12,7 +12,8 @@ import (
 // Tests in agyoutside_test.go replace this read; production queries conversation_summaries.db.
 var agySummaryStatusFn = readAgySummaryStatus
 
-func (n *Node) agyStatus(id string, a host.Agent, now time.Time) string {
+func (c agyCLI) status(id string, a host.Agent, now time.Time, _ *listRound) string {
+	n := c.n
 	return agy.ResolveLiveStatus(
 		a.AgentStatus,
 		n.workSent.recent(a.PaneID, now),

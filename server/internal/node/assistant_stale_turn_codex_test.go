@@ -113,7 +113,7 @@ func TestCodexStaleTurnTimesOutAndRecyclesWedgedProcess(t *testing.T) {
 	if !p.Stopped() || conn.Turn() != "" || len(server.sent("thread/backgroundTerminals/list")) != 1 {
 		t.Fatal("the watchdog did not stop the original process after observing an empty inventory")
 	}
-	rows := n.codexAssistantsAtRest(nil)
+	rows := n.codexAssistantsAtRestIn(nil, nil)
 	if len(rows) != 1 || rows[0].SessionID != p.ID() || rows[0].Status != proto.StatusOffline ||
 		rows[0].TurnError != "Codex turn timed out after inactivity" || rows[0].TurnErrorKind != proto.TurnErrorTransient {
 		t.Fatalf("offline Codex row lost the transient timeout: %+v", rows)

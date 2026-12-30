@@ -96,7 +96,7 @@ func (n *Node) steerPane(ctx context.Context, id, pane, kind string) error {
 		return false, n.sendKeys(ctx, pane, "esc")
 	}, func(ctx context.Context) bool {
 		cur, err := n.paneAgent(ctx, pane)
-		return err == nil && cur != nil && steerrest.AtRest(n.liveStatus(id, *cur, time.Now()))
+		return err == nil && cur != nil && steerrest.AtRest(n.liveStatusIn(id, *cur, time.Now(), nil))
 	})
 	if err != nil {
 		return err

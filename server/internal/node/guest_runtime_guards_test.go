@@ -142,7 +142,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			t.Fatal("guestOf/guestKindOf should return zero values on nil state")
 		}
 		row, _ := conn.row(plainID)
-		if !n.forkable(row) {
+		if !n.forkableIn(row, nil) {
 			t.Fatal("forkable returned false for plain runtime session with nil state")
 		}
 		if _, reason := n.asideRefusal(row); reason == "" {
@@ -420,7 +420,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 	t.Run("session.fork, side, aside, rewind, plan mode, and AlwaysKeys refuse guests including corrupted room records", func(t *testing.T) {
 		n, fr, conn, sid, cwd := setupGuest(t, true)
 		row, _ := conn.row(sid)
-		if n.forkable(row) {
+		if n.forkableIn(row, nil) {
 			t.Fatal("forkable returned true for guest runtime session, want false")
 		}
 		if _, err := n.fork(context.Background(), sid, ""); err == nil || refusalCode(err) != "fork_unsupported" {
@@ -682,7 +682,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 			}
 		}
 
-		// P1-3: caps.Fork == true runtime session backed by local Claude guest transcript is refused by forkable & forkRuntime.
+		// P1-3: caps.Fork == true runtime session backed by local Claude guest transcript is refused by forkableIn & forkRuntime.
 		const forkTranscriptID = "dddddddd-eeee-4fff-8111-222222222222"
 		if err := os.WriteFile(filepath.Join(projDir, forkTranscriptID+".jsonl"), []byte(`{"type":"user","uuid":"u1","cwd":`+string(mustHistoryJSON(t, extCwd))+`,"message":{"role":"user","content":"hi"}}`+"\n"), 0o600); err != nil {
 			t.Fatal(err)
@@ -709,7 +709,7 @@ func TestGuestRuntimeGuardsOnModesDirectSendAndFork(t *testing.T) {
 		h.mu.Unlock()
 		n.runtimes.setSessions(h, sessionsCopy2)
 		wrappedRow, _ := h.row(rtWrappedID)
-		if n.forkable(wrappedRow) {
+		if n.forkableIn(wrappedRow, nil) {
 			t.Fatal("forkable allowed caps.Fork=true runtime session backed by guest transcript")
 		}
 		if _, err := n.forkRuntime(context.Background(), wrappedRow, ""); err == nil || refusalCode(err) != "fork_unsupported" {
@@ -931,13 +931,13 @@ func TestGuestRuntimeGuardsRound5Regressions(t *testing.T) {
 		t.Fatal("assistantCompactRuntime did not close worker after escalated permission_mode")
 	}
 
-	// P2-2: nested subdirectories under guest and guest-meeting match isGuestTranscriptPath / isMeetingRoomTranscriptPath.
+	// P2-2: nested subdirectories under guest and guest-meeting match isGuestTranscriptPathIn / isMeetingRoomTranscriptPathIn.
 	nestedRoomSrc := filepath.Join(home, ".claude", "projects", projectName(filepath.Join(roomDir, "sub")), "abc.jsonl")
-	if !n.isMeetingRoomTranscriptPath(nestedRoomSrc) || !n.isGuestTranscriptPath(nestedRoomSrc) {
+	if !n.isMeetingRoomTranscriptPathIn(nestedRoomSrc, nil) || !n.isGuestTranscriptPathIn(nestedRoomSrc, nil) {
 		t.Fatalf("nested meeting room transcript %q not detected as meeting room/guest", nestedRoomSrc)
 	}
 	nestedGuestSrc := filepath.Join(home, ".claude", "projects", projectName(filepath.Join(guestDir, "nested")), "abc.jsonl")
-	if !n.isGuestTranscriptPath(nestedGuestSrc) {
+	if !n.isGuestTranscriptPathIn(nestedGuestSrc, nil) {
 		t.Fatalf("nested guest transcript %q not detected as guest", nestedGuestSrc)
 	}
 }
@@ -1111,7 +1111,7 @@ func TestGuestRuntimeGuardsRound7Regressions(t *testing.T) {
 			t.Errorf("guardAgentDirectory(%q) = nil, want refusal", roomUpper)
 		}
 		upperTranscript := filepath.Join(home, ".claude", "projects", claudeProjectName(roomUpper), "11111111-1111-1111-1111-111111111111.jsonl")
-		if !n.isMeetingRoomTranscriptPath(upperTranscript) || !n.isGuestTranscriptPath(upperTranscript) {
+		if !n.isMeetingRoomTranscriptPathIn(upperTranscript, nil) || !n.isGuestTranscriptPathIn(upperTranscript, nil) {
 			t.Errorf("uppercase meeting room transcript %q not detected as guest/room", upperTranscript)
 		}
 	}
@@ -3112,7 +3112,7 @@ func TestGuestRuntimeGuardsRound17Regressions(t *testing.T) {
 
 func TestGuestRuntimeGuardsRound18Regressions(t *testing.T) {
 	// P1-1: pre-load revokeGuest(id, "") with fallback kind "revoked" must NOT clobber "meeting"
-	// when state.load later merges the persisted meeting room record, and roomState must still
+	// when state.load later merges the persisted meeting room record, and roomStateIn must still
 	// recognize already-persisted "revoked" tombstones in a meeting room directory.
 	t.Run("p1_1_revoked_sentinel_upgrades_to_meeting_on_merge_and_roomState", func(t *testing.T) {
 		n, _ := runtimeNode(t)
@@ -3141,8 +3141,8 @@ func TestGuestRuntimeGuardsRound18Regressions(t *testing.T) {
 		if !isGuestR || !isRoomR || kindR != guestMeeting || len(toolsR) != 0 {
 			t.Fatalf("guestSessionInfo(roomUUID) = (guest=%v, room=%v, kind=%q, tools=%v), want (true, true, %q, nil)", isGuestR, isRoomR, kindR, toolsR, guestMeeting)
 		}
-		// Defense-in-depth: roomState recognizes a persisted tombstone whose GuestKind was "revoked".
-		if !n.roomState(sessionState{GuestKind: "revoked", Cwd: roomDir}) {
+		// Defense-in-depth: roomStateIn recognizes a persisted tombstone whose GuestKind was "revoked".
+		if !n.roomStateIn(sessionState{GuestKind: "revoked", Cwd: roomDir}, nil) {
 			t.Fatal("roomState(GuestKind=\"revoked\", Cwd=roomDir) = false, want true")
 		}
 	})

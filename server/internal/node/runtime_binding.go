@@ -416,7 +416,7 @@ func (n *Node) attestSessionOrigin(reg *runtimeRegistry, h *runtimeConn, params 
 		if !requireFresh && !rec.AllowTransition() {
 			stateValid := false
 			found := n.state.update(p.SessionID, func(st *sessionState) bool {
-				if st.Origin != originInbox || st.Guest != nil || strings.TrimSpace(st.GuestKind) != "" || n.roomState(*st) || n.guestExtensionCwd(st.Cwd) {
+				if st.Origin != originInbox || st.Guest != nil || strings.TrimSpace(st.GuestKind) != "" || n.roomStateIn(*st, nil) || n.guestExtensionCwd(st.Cwd) {
 					return false
 				}
 				stateValid = true
@@ -450,7 +450,7 @@ func (n *Node) attestSessionOrigin(reg *runtimeRegistry, h *runtimeConn, params 
 		} else if !requireFresh && rec.AllowTransition() {
 			guestBlocked := false
 			found := n.state.update(p.SessionID, func(st *sessionState) bool {
-				if st.Guest != nil || strings.TrimSpace(st.GuestKind) != "" || n.roomState(*st) || n.guestExtensionCwd(st.Cwd) {
+				if st.Guest != nil || strings.TrimSpace(st.GuestKind) != "" || n.roomStateIn(*st, nil) || n.guestExtensionCwd(st.Cwd) {
 					guestBlocked = true
 					return false
 				}
@@ -582,7 +582,7 @@ func (n *Node) attestSessionGuest(reg *runtimeRegistry, h *runtimeConn, params j
 					if !st.Visitor {
 						return false
 					}
-				} else if (st.Guest == nil && strings.TrimSpace(st.GuestKind) == "" && !n.roomState(*st)) || (st.Guest != nil && len(st.Guest) == 0) {
+				} else if (st.Guest == nil && strings.TrimSpace(st.GuestKind) == "" && !n.roomStateIn(*st, nil)) || (st.Guest != nil && len(st.Guest) == 0) {
 					return false
 				}
 				stateValid = true

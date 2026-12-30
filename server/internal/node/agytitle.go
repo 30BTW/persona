@@ -12,12 +12,7 @@ import (
 
 type agyTitleBook = panebind.AgyTitleBook
 
-// agyPaneTitle titles s, the row of an agy pane, after conversation, the pane's conversation ("" while not known).
-func (n *Node) agyPaneTitle(s *proto.Session, conversation string) {
-	n.agyPaneTitleIn(s, conversation, nil)
-}
-
-func (n *Node) agyPaneTitleIn(s *proto.Session, conversation string, pass *codexListPass) bool {
+func (n *Node) agyPaneTitleIn(s *proto.Session, conversation string, pass *agyRound) bool {
 	return panebind.ResolvePaneTitle(
 		s,
 		conversation,
@@ -71,7 +66,7 @@ func (n *Node) syncAgyHerdrTitle(id, pane, conversation string, s proto.Session)
 	})
 }
 
-func (n *Node) agyNativeTitleIn(conversation string, pass *codexListPass) string {
+func (n *Node) agyNativeTitleIn(conversation string, pass *agyRound) string {
 	var passBooks *map[string]*agyTitleBook
 	if pass != nil {
 		passBooks = &pass.agyTitleBooks

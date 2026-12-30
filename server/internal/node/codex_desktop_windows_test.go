@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/focusbox"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
 
@@ -84,7 +85,7 @@ func TestSendCodexDesktopSendsImagesAsLocalFiles(t *testing.T) {
 // The App's chat lists with the App's sidebar on Windows paths too: a project's root and a thread's directory in
 // another case are the same place.
 func TestCodexDesktopProjectRootIgnoresCase(t *testing.T) {
-	a := &codexAppState{projects: map[string]codexAppProject{"p1": newCodexAppProject("Alpha", []string{`C:\Work\Alpha`})}}
+	a := &codexAppState{projects: map[string]codexAppProject{"p1": appdb.NewCodexAppProject("Alpha", []string{`C:\Work\Alpha`})}}
 	if id, name := a.project("t", `c:\work\alpha\sub`); id != "p1" || name != "Alpha" {
 		t.Fatalf("project = %q %q", id, name)
 	}
@@ -180,7 +181,7 @@ func TestCodexHeldByARunningCLIIsNotResumable(t *testing.T) {
 	if s.Capabilities == nil || s.Capabilities.Send || s.Status != proto.StatusWorking || !strings.HasPrefix(s.ReadOnlyReason, codexHolderCLI) {
 		t.Fatalf("running CLI's thread: status %q reason %q caps %+v", s.Status, s.ReadOnlyReason, s.Capabilities)
 	}
-	if n.codexResumable(t.Context(), startThread) {
+	if n.codexResumableIn(t.Context(), startThread, nil) {
 		t.Fatal("resumable while a Codex holds its rollout")
 	}
 	// The list's scan may be up to 30 seconds old: a resume looks again.
@@ -354,12 +355,12 @@ func TestWindowsQueueWithoutFollower(t *testing.T) {
 		t.Fatal("selected a CLI for a different profile")
 	}
 	src := codexSource{home: profile, thread: id}
-	pass := newCodexListPass()
+	pass := newListRound()
 	probes = 0
-	if !pass.desktopQueueAvailable(src) || !pass.desktopQueueAvailable(src) || probes != 1 {
+	if !pass.codex.desktopQueueAvailable(src) || !pass.codex.desktopQueueAvailable(src) || probes != 1 {
 		t.Fatalf("expected one queue probe per home, got %d", probes)
 	}
-	if pass.desktopQueueAvailable(codexSource{home: profile, thread: "invalid"}) {
+	if pass.codex.desktopQueueAvailable(codexSource{home: profile, thread: "invalid"}) {
 		t.Fatal("advertised send for an invalid thread")
 	}
 	if err := openCodexQueueThread(t.Context(), "other.exe", src); err == nil {

@@ -249,10 +249,10 @@ func TestCodexNativeQueueDiscoveryUsesPATHAndCachesEachHome(t *testing.T) {
 		return previous(home)
 	}
 	t.Cleanup(func() { codexDesktopQueueCLI = previous })
-	pass := newCodexListPass()
+	pass := newListRound()
 	for range 2 {
 		for _, home := range homes {
-			if got := pass.desktopQueueCLI(home); got != cli || calls[home] != 1 {
+			if got := pass.codexFacts().desktopQueueCLI(home); got != cli || calls[home] != 1 {
 				t.Fatalf("PATH queue CLI=%q want=%q, discovery calls=%d", got, cli, calls[home])
 			}
 		}

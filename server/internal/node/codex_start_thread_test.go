@@ -1333,7 +1333,7 @@ func TestCodexStartRefusedItsFirstMessageLeavesNothing(t *testing.T) {
 			n, f, cwd, rf, _ := codexStartSettingsFixture(t)
 			home := n.codexHome()
 			refuseFirstMessages(t, n, rf, cwd, remoteRaw, second)
-			made := n.codexSharedRemote(home)
+			made := n.codexSharedRemoteIn(home, nil)
 			if strings.HasPrefix(tc.name, "two connections") {
 				connectRemoteFixture(t, n, home, "again", remoteRaw)
 			}

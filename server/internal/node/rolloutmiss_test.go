@@ -13,6 +13,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhistory"
+	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
 // expireRollouts makes the next rollouts call list again as if 5 seconds (recent days) or a minute (older days too)
@@ -360,10 +361,10 @@ func TestRolloutPathMissesOutliveRelisting(t *testing.T) {
 		t.Helper()
 		perID.Store(0)
 		listings.Store(0)
-		pass := newCodexListPass()
+		pass := newListRound()
 		for _, id := range ids {
 			for range 2 { // the list asks twice for each: listedCodexSource, then the transcript lookup
-				if p := rolloutPathIn(codex, id, pass); p != want[id] {
+				if p := rolloutPathIn(codex, id, pass.rolloutFacts()); p != want[id] {
 					t.Fatalf("%s: %s got %q, want %q", when, id, p, want[id])
 				}
 			}
@@ -373,7 +374,7 @@ func TestRolloutPathMissesOutliveRelisting(t *testing.T) {
 				listings.Load(), wantPerID, wantListings)
 		}
 	}
-	dirs := int64(len(codexhistory.MissDirs(codex, now, codexWindow)))
+	dirs := int64(len(codexhistory.MissDirs(codex, now, usagemeterlocal.CodexWindow)))
 	none := len(ids) - len(want)
 	list("first look", int64(2*none+len(want)), 0) // no rollout: sessions/, then archived_sessions/; compressed: sessions/
 	list("second look", 0, 0)
@@ -567,7 +568,7 @@ func TestRolloutPathStaleLookKeepsNoMiss(t *testing.T) {
 	if p := rolloutPath(codex, id); p != "" {
 		t.Fatalf("no rollout yet: %q", p)
 	}
-	look := newMissLook(codex) // a lookup under way, globbing before the rollout is there
+	look := newMissLookIn(codex, nil, false) // a lookup under way, globbing before the rollout is there
 	old := now.AddDate(0, 0, -40)
 	writeRollout(t, home, id, "/w", old, old)
 	expireRollouts(codex, true)
@@ -629,13 +630,13 @@ func TestRolloutPathPassOvertakenByTheListing(t *testing.T) {
 	writeRollout(t, home, "11111111-1111-1111-1111-111111111111", "/w", now, now)
 	ageDirs(t, codex)
 	perID, _ := countRolloutGlobs(t, codex)
-	pass := newCodexListPass()
-	rolloutPathIn(codex, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", pass) // the pass takes its look
-	expireRollouts(codex, true)                                        // a minute on: the next lookup lists every directory
+	pass := newListRound()
+	rolloutPathIn(codex, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", pass.rolloutFacts()) // the pass takes its look
+	expireRollouts(codex, true)                                                       // a minute on: the next lookup lists every directory
 	const id = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
-	rolloutPathIn(codex, id, pass)
+	rolloutPathIn(codex, id, pass.rolloutFacts())
 	perID.Store(0)
-	rolloutPathIn(codex, id, pass) // the list's second ask for the same thread, in the same pass
+	rolloutPathIn(codex, id, pass.rolloutFacts()) // the list's second ask for the same thread, in the same pass
 	if got := perID.Load(); got != 0 {
 		t.Fatalf("globbed again in the same pass: %d", got)
 	}

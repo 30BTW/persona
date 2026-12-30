@@ -29,7 +29,7 @@ import (
 // state, so it is compacted when idle again (stopSettled; a fresh round stops the process the same way). Replacing one
 // still working (a turn, one Claude Code started, background tasks, a compaction, a message it queued or has not
 // reported on yet) would lose that work, so there is no second queue at the node: a round's process reports itself
-// working until it settled (assistantSessions), and the manager keeps its supervision messages in its persisted relay
+// working until it settled (assistantSessionsIn), and the manager keeps its supervision messages in its persisted relay
 // queue meanwhile. A message that needs every tool and comes anyway (the owner's, a relay racing the row) while the
 // process runs a turn waits for that turn, up to roundTurnWait (30 s), inside its send and holding the conversation's
 // locks, then goes into a plain resume with every tool (awaitRoundTurn); a Stop meanwhile ends the round at once and the
@@ -247,7 +247,7 @@ func (n *Node) lookSettled(p *nodeassistant.Process, wait time.Duration) {
 }
 
 // roundSettled looks at p, a round's process, until it settled: then its row goes to the manager as no longer working
-// (assistantSessions), so a supervision message it kept back goes in now, and p, marked to retire, is let go, so the
+// (assistantSessionsIn), so a supervision message it kept back goes in now, and p, marked to retire, is let go, so the
 // conversation's next message starts a process with every tool (assistantSend). Under the conversation's assistantLife
 // lock, as a send replaces a process; stopSettled looks again.
 func (n *Node) roundSettled(p *nodeassistant.Process) {

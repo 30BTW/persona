@@ -367,20 +367,19 @@ func TestCodexAssistantSampleEligibleFailClosedBoundaries(t *testing.T) {
 }
 
 func TestCodexAppServerSuggestionEligibleBoundaries(t *testing.T) {
-	if !CodexAppServerSuggestionEligible("", "codex", "app-server", "app-server", proto.StatusDone) ||
-		!CodexAppServerSuggestionEligible("", "codex", "app-server", "app-server", proto.StatusIdle) {
+	if !CodexAppServerSuggestionEligible("", "app-server", "app-server", proto.StatusDone) ||
+		!CodexAppServerSuggestionEligible("", "app-server", "app-server", proto.StatusIdle) {
 		t.Fatal("expected idle/done Codex app-server session without suggestion to be eligible")
 	}
 	for _, tc := range []struct {
-		name, cur, agent, route, status string
+		name, cur, route, status string
 	}{
-		{"already has suggestion", "existing", "codex", "app-server", proto.StatusDone},
-		{"non-codex agent", "", "claude", "app-server", proto.StatusDone},
-		{"non-app-server route", "", "codex", "tui", proto.StatusDone},
-		{"working status", "", "codex", "app-server", proto.StatusWorking},
-		{"blocked status", "", "codex", "app-server", proto.StatusBlocked},
+		{"already has suggestion", "existing", "app-server", proto.StatusDone},
+		{"non-app-server route", "", "tui", proto.StatusDone},
+		{"working status", "", "app-server", proto.StatusWorking},
+		{"blocked status", "", "app-server", proto.StatusBlocked},
 	} {
-		if CodexAppServerSuggestionEligible(tc.cur, tc.agent, tc.route, "app-server", tc.status) {
+		if CodexAppServerSuggestionEligible(tc.cur, tc.route, "app-server", tc.status) {
 			t.Fatalf("CodexAppServerSuggestionEligible unexpectedly returned true for %s", tc.name)
 		}
 	}

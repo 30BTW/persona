@@ -109,7 +109,7 @@ func agyContextWindow(l *proto.ManagedLauncher, model string, recorded, used int
 
 // usageMetaDeps binds the list pass, Node state and transcript-index rules
 // the usage orchestration reads.
-func (n *Node) usageMetaDeps(pass *codexListPass) agy.UsageMetaDeps {
+func (n *Node) usageMetaDeps(pass *agyRound) agy.UsageMetaDeps {
 	return agy.UsageMetaDeps{
 		Window: agyContextWindow,
 		ManagedLauncher: func(sessionID, launcher string) (proto.ManagedLauncher, bool) {
@@ -144,12 +144,7 @@ func (n *Node) agyContextWindowFor(s *proto.Session, transcriptModel string, rec
 	return agy.UsageMetaContextWindowFor(n.usageMetaDeps(nil), s, transcriptModel, recorded, used)
 }
 
-// resolveAgyContextWindow fills missing context metadata for a companion-supplied row.
-func (n *Node) resolveAgyContextWindow(s *proto.Session) {
-	n.resolveAgyContextWindowIn(s, nil)
-}
-
-func (n *Node) resolveAgyContextWindowIn(s *proto.Session, pass *codexListPass) {
+func (n *Node) resolveAgyContextWindowIn(s *proto.Session, pass *agyRound) {
 	if s == nil {
 		return
 	}
@@ -160,11 +155,7 @@ func (n *Node) resolveAgyContextWindowIn(s *proto.Session, pass *codexListPass) 
 	n.resolveAgyContextIn(s, conversation, pass)
 }
 
-func (n *Node) resolveAgyContext(s *proto.Session, conversation string) {
-	n.resolveAgyContextIn(s, conversation, nil)
-}
-
-func (n *Node) resolveAgyContextIn(s *proto.Session, conversation string, pass *codexListPass) {
+func (n *Node) resolveAgyContextIn(s *proto.Session, conversation string, pass *agyRound) {
 	agy.UsageMetaResolveContextIn(n.usageMetaDeps(pass), s, conversation)
 }
 
@@ -178,11 +169,19 @@ func (n *Node) agyTranscriptMeta(conversation string) (agySessionMeta, bool) {
 }
 
 // agyTranscriptMetaForList shares the CLI root selection and compact-first lookup among the readers of a list row.
-func (n *Node) agyTranscriptMetaForList(conversation string, pass *codexListPass) (agySessionMeta, bool) {
+func (n *Node) agyTranscriptMetaForList(conversation string, pass *agyRound) (agySessionMeta, bool) {
 	return pass.agyMetaOf(conversation, n.agyTranscriptMeta)
 }
 
-func (p *codexListPass) agyMetaOf(conversation string, read func(string) (agySessionMeta, bool)) (agySessionMeta, bool) {
+// agyRound is what one list rebuild knows of Antigravity conversations.
+type agyRound struct {
+	// agyMetas holds compact-first CLI metadata by conversation, including misses.
+	agyMetas map[string]agyMetaResult
+	// agyTitleBooks are the parsed conversation_metadata.json books by path, read once however many panes are untitled.
+	agyTitleBooks map[string]*agyTitleBook
+}
+
+func (p *agyRound) agyMetaOf(conversation string, read func(string) (agySessionMeta, bool)) (agySessionMeta, bool) {
 	if p == nil || conversation == "" {
 		return read(conversation)
 	}
@@ -194,7 +193,7 @@ func (p *codexListPass) agyMetaOf(conversation string, read func(string) (agySes
 	return meta, readable
 }
 
-func (p *codexListPass) rememberAgyMeta(conversation string, meta agySessionMeta, readable bool) {
+func (p *agyRound) rememberAgyMeta(conversation string, meta agySessionMeta, readable bool) {
 	if p == nil {
 		return
 	}
@@ -388,12 +387,7 @@ func (n *Node) storeAgyMeta(key string, entry *agyMetaEntry) {
 
 func (m *agySessionMeta) ownStrings() { transcriptindex.OwnAgyUsageStrings(&m.agyTranscriptUsage) }
 
-// mergeAgyTranscript populates a standalone agy pane row from its local transcript.
-func (n *Node) mergeAgyTranscript(s *proto.Session, conversation string) {
-	n.mergeAgyTranscriptIn(s, conversation, nil)
-}
-
-func (n *Node) mergeAgyTranscriptIn(s *proto.Session, conversation string, pass *codexListPass) {
+func (n *Node) mergeAgyTranscriptIn(s *proto.Session, conversation string, pass *agyRound) {
 	if s == nil {
 		return
 	}
@@ -418,7 +412,7 @@ func (n *Node) mergeAgyTranscriptIn(s *proto.Session, conversation string, pass 
 		n.setAgyTranscriptContext(s, u.agyTranscriptUsage)
 		return
 	}
-	n.resolveAgyContext(s, "")
+	n.resolveAgyContextIn(s, "", nil)
 }
 
 func (n *Node) setAgyTranscriptContext(s *proto.Session, u agyTranscriptUsage) {
@@ -431,7 +425,7 @@ func (n *Node) setAgyTranscriptContext(s *proto.Session, u agyTranscriptUsage) {
 	case u.Compacted():
 		s.ContextTokens, s.ContextWindow = 0, 0
 	default:
-		n.resolveAgyContext(s, "")
+		n.resolveAgyContextIn(s, "", nil)
 		return
 	}
 	setAgyContextBreakdown(s, u.ContextStats())

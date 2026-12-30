@@ -34,7 +34,7 @@ func (n *Node) cursorApprovalCards(ctx context.Context) []proto.Interaction {
 	open := map[string]bool{}
 	var out []proto.Interaction
 	for id, a := range agents {
-		if n.liveStatus(id, a, now) != proto.StatusBlocked {
+		if n.liveStatusIn(id, a, now, nil) != proto.StatusBlocked {
 			continue
 		}
 		d, err := n.cursorApprovalOn(ctx, a.PaneID)

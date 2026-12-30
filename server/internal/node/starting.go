@@ -355,7 +355,7 @@ func (n *Node) runAsyncStart(ctx context.Context, id string, r *startRec) *proto
 		n.starts.finish(id, err)
 		n.notifySessions()
 	}()
-	n.decorate(&s)
+	n.decorateIn(&s, nil)
 	go func() {
 		defer n.starts.running.Done()
 		n.notifySessions()

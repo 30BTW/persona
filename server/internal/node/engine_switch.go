@@ -168,14 +168,14 @@ func (n *Node) claudeParked(ctx context.Context, id string, ps proto.PendingSwit
 }
 
 // codexParked says whether Codex thread id, the conversation's earlier stretch, can be resumed through launcher: its
-// directory and why not ("" when it can). Nothing may have it open (codexResumable), and the launcher must run Codex
+// directory and why not ("" when it can). Nothing may have it open (codexResumableIn), and the launcher must run Codex
 // in the home the thread is in (codexResumeLauncher).
 func (n *Node) codexParked(ctx context.Context, id, launcher string) (cwd, why string) {
 	return modelswitch.CodexParked(ctx, planHost(n), id, launcher)
 }
 
 // engineBusy says why a switch of session id (on engine from) waits for a later message, "" when it can go now: a
-// Claude Code agent as switchBusy says; a Codex one that works (and not only by herdr's stale word, codexTurnOver),
+// Claude Code agent as switchBusy says; a Codex one that works (and not only by herdr's stale word, codexTurnOverIn),
 // waits for the user, runs a turn on its app-server, or still starts; an Antigravity pane that works, waits for the
 // user, just received a message (workSent), or still starts.
 func (n *Node) engineBusy(ctx context.Context, id, from string) string {
@@ -970,7 +970,7 @@ func (a *planHostAdapter) LauncherModelCheck(ctx context.Context, name, model st
 }
 func (a *planHostAdapter) CodexCwd(id string) string { return a.n.codexCwd(id) }
 func (a *planHostAdapter) CodexResumable(ctx context.Context, id string) bool {
-	return a.n.codexResumable(ctx, id)
+	return a.n.codexResumableIn(ctx, id, nil)
 }
 func (a *planHostAdapter) CodexResumeLauncher(ctx context.Context, launcher string) string {
 	return a.n.codexResumeLauncher(ctx, launcher)
@@ -1013,7 +1013,7 @@ func (a *planHostAdapter) BusyView(ctx context.Context, id string, now time.Time
 		v.CodexTurn = t.turn
 		v.CodexTurnOK = true
 	}
-	v.CodexTurnOver = a.n.codexTurnOver(id, now)
+	v.CodexTurnOver = a.n.codexTurnOverIn(id, now, nil)
 	return v
 }
 func (a *planHostAdapter) SwitchBusy(ctx context.Context, id string) string {

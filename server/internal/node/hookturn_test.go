@@ -206,7 +206,7 @@ func TestClaudeStatusFromHooks(t *testing.T) {
 			}
 			t.Cleanup(swapProcessAlive(func(pid int, start string) bool { return !tc.dead }))
 			a := host.Agent{Agent: "claude", AgentStatus: tc.host, RawTitle: tc.title}
-			if got := n.liveStatus(id, a, now); got != tc.wantSt {
+			if got := n.liveStatusIn(id, a, now, nil); got != tc.wantSt {
 				t.Fatalf("%s, want %s", got, tc.wantSt)
 			}
 			if tc.dead {

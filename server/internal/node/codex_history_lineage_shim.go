@@ -12,15 +12,13 @@ type codexHistorySegment struct {
 	end *int64
 }
 
-func codexContinuationPath(path string) bool { return codexdesktop.IsContinuationPath(path) }
-
 // codexHistoryPreviewThread returns the current physical key only when the App and
 // the retained history agree. A missing continuation can leave indexed stale rows.
 func codexHistoryPreviewThread(src codexSource, t codexAppThread) string {
 	if current, ok := codexPaginatedThreadOf(src); ok && current.RolloutPath != t.RolloutPath {
 		return ""
 	}
-	if !codexContinuationPath(t.RolloutPath) {
+	if !codexdesktop.IsContinuationPath(t.RolloutPath) {
 		return src.thread
 	}
 	segments, err := codexHistorySegments(src.home, t)

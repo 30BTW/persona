@@ -220,7 +220,7 @@ func TestClaudeTakeoverOffersForkForDesktopAndBackground(t *testing.T) {
 				t.Fatalf("prepare = %+v, %v", plan, err)
 			}
 			row := proto.Session{SessionID: startID, Agent: "claude", SourceKind: c.source}
-			if !n.forkable(row) {
+			if !n.forkableIn(row, nil) {
 				t.Fatal("external row omitted Fork despite its transcript")
 			}
 			// The original remains open. The incomplete third turn is excluded, including its tool call.

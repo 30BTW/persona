@@ -84,18 +84,18 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 		n.recordAssistantExitError(p.ID(), p, errors.New("exit status 137"))
 
 		s := proto.Session{SessionID: p.ID(), Status: proto.StatusIdle}
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		if !strings.Contains(s.TurnError, "fatal error: out of memory") || s.TurnErrorKind != "" {
 			t.Fatalf("unexpected exit decorate = %q (%q)", s.TurnError, s.TurnErrorKind)
 		}
 
 		working := proto.Session{SessionID: p.ID(), Status: proto.StatusWorking}
-		n.decorate(&working)
+		n.decorateIn(&working, nil)
 		if working.TurnError != "" {
 			t.Fatalf("working session kept exit error: %q", working.TurnError)
 		}
 		after := proto.Session{SessionID: p.ID(), Status: proto.StatusIdle}
-		n.decorate(&after)
+		n.decorateIn(&after, nil)
 		if after.TurnError != "" {
 			t.Fatalf("exit error survived working state: %q", after.TurnError)
 		}
@@ -106,7 +106,7 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 		p := testProcAt(agentexec.ProcessStart{ID: "77777777-2222-3333-4444-555555555555"}, agentexec.ProcessRun{Busy: true}, modelExecution{}, printedError("Invalid API key · Fix external API key"))
 		n.recordAssistantExitError(p.ID(), p, errors.New("exit status 1"))
 		s := proto.Session{SessionID: p.ID(), Status: proto.StatusIdle}
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		if !strings.Contains(s.TurnError, "Invalid API key") || s.TurnErrorKind != proto.TurnErrorUser {
 			t.Fatalf("auth stderr exit = %q (%q)", s.TurnError, s.TurnErrorKind)
 		}
@@ -119,7 +119,7 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 		n.recordAssistantExitError(p.ID(), p, nil)
 
 		s := proto.Session{SessionID: p.ID(), Status: proto.StatusIdle}
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		if !strings.Contains(s.TurnError, "unreadable output") || s.TurnErrorKind != proto.TurnErrorUser {
 			t.Fatalf("unread exit = %q (%q)", s.TurnError, s.TurnErrorKind)
 		}
@@ -139,7 +139,7 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 			n.exitErrors[id] = assistantExitError{text: "Assistant process exited unexpectedly", kind: proto.TurnErrorTransient, rev: initialRev, lastText: "old"}
 			n.mu.Unlock()
 			s := proto.Session{SessionID: id, Status: proto.StatusIdle, Rev: initialRev + 40, LastText: "new reply"}
-			n.decorate(&s)
+			n.decorateIn(&s, nil)
 			if s.TurnError != "" {
 				t.Fatalf("initialRev=%d: newer reply did not clear exit error: %q", initialRev, s.TurnError)
 			}
@@ -169,7 +169,7 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 
 		for _, id := range []string{idle.ID(), stopped.ID(), reasoned.ID(), interrupted.ID(), replaced.ID()} {
 			s := proto.Session{SessionID: id, Status: proto.StatusIdle}
-			n.decorate(&s)
+			n.decorateIn(&s, nil)
 			if s.TurnError != "" {
 				t.Fatalf("session %s unexpectedly got exit error: %q", id, s.TurnError)
 			}
@@ -183,7 +183,7 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 		p := testProcAt(agentexec.ProcessStart{ID: agentexec.SessionID(id)}, agentexec.ProcessRun{Busy: true}, modelExecution{}, printedError("503 Service Unavailable"))
 		n.recordAssistantExitError(id, p, errors.New("exit status 1"))
 		s := proto.Session{SessionID: id, Status: proto.StatusOffline}
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		if !strings.Contains(s.TurnError, "503 Service Unavailable") || s.TurnErrorKind != proto.TurnErrorUser {
 			t.Fatalf("task execution offline decorate = %q (%q)", s.TurnError, s.TurnErrorKind)
 		}
@@ -195,7 +195,7 @@ func TestAssistantUnexpectedExitErrorLifecycle(t *testing.T) {
 		p := testProcAt(agentexec.ProcessStart{ID: agentexec.SessionID(id)}, agentexec.ProcessRun{Busy: true}, modelExecution{}, printedError(overflowFixtureText))
 		n.recordAssistantExitError(id, p, errors.New("exit status 1"))
 		s := proto.Session{SessionID: id, Status: proto.StatusIdle}
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		if !strings.Contains(s.TurnError, "1202961") || s.TurnErrorKind != proto.TurnErrorUser {
 			t.Fatalf("context stderr exit decorate = %q (%q)", s.TurnError, s.TurnErrorKind)
 		}

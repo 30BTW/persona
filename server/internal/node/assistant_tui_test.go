@@ -269,7 +269,7 @@ func TestInteractiveQueueWithdrawsOneMessageByID(t *testing.T) {
 		}
 		return tuisubmittest.WithdrawNode{
 			Read: func(printed io.Reader) { n.readAssistant(p, printed) },
-			Row:  func() proto.Session { return n.assistantSessions()[0] },
+			Row:  func() proto.Session { return n.assistantSessionsIn(nil)[0] },
 			Write: func(id, text string, midTurn bool, images ...proto.Image) error {
 				n.echoes.recs = map[string][]*echoRecord{p.ID(): append(n.echoes.recs[p.ID()], &echoRecord{ClientMsgID: id})}
 				return p.WriteInput(agentexec.ProcessInput{Text: text, RecoverID: wireids.ClientMsgID(id), MidTurn: midTurn, Images: images, Content: contentOf([]map[string]any{{"type": "text", "text": text}})})
@@ -284,7 +284,7 @@ func TestInteractiveQueueWithdrawsOneMessageByID(t *testing.T) {
 		}
 	})
 	n, p, _ := queueTestProc(t, "B", "C") // print mode
-	c := n.assistantSessions()[0].Capabilities
+	c := n.assistantSessionsIn(nil)[0].Capabilities
 	_, err := request(t, n, proto.MethodSessionQueueWithdraw, map[string]any{"session_id": queueTestID, "client_msg_id": "a"})
 	if refusalCode(err) != "queue_changed" || c.QueueWithdraw != nil || !slices.Equal(queuedNow(p), []string{"B", "C"}) {
 		t.Fatalf("print mode = %v, %+v, left %q", err, c, queuedNow(p))

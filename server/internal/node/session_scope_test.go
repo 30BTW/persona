@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
+	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
 func scopeClaudeTranscript(t *testing.T, profile, id, cwd string) string {
@@ -81,7 +82,7 @@ func TestNodeSessionScopeInternalAssistantSymlink(t *testing.T) {
 	if err := os.Symlink(canonical, entry); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(nodeSessionDirEnv, entry)
+	t.Setenv(usagemeterlocal.NodeSessionDirEnv, entry)
 	var err error
 	n.sessionScope, err = readNodeSessionScope(n.home, n.dir)
 	if err != nil {
@@ -187,7 +188,7 @@ func TestNodeSessionScopeNeverChangesGlobalHooks(t *testing.T) {
 
 func TestNodeSessionScopeFailsClosed(t *testing.T) {
 	n := scopedTestNode(t)
-	for _, item := range []struct{ name, value string }{{"CLAUDE_CONFIG_DIR", ""}, {"CODEX_HOME", filepath.Join(n.home, ".codex")}, {nodeSessionDirEnv, n.dir + "-other"}, {"PERSONA_HOME", ""}, {"PERSONA_HOME", "relative-root"}, {"CLAUDE_CONFIG_DIR", filepath.Join(n.sessionScope.dir, "profile")}} {
+	for _, item := range []struct{ name, value string }{{"CLAUDE_CONFIG_DIR", ""}, {"CODEX_HOME", filepath.Join(n.home, ".codex")}, {usagemeterlocal.NodeSessionDirEnv, n.dir + "-other"}, {"PERSONA_HOME", ""}, {"PERSONA_HOME", "relative-root"}, {"CLAUDE_CONFIG_DIR", filepath.Join(n.sessionScope.dir, "profile")}} {
 		t.Run(item.name, func(t *testing.T) {
 			t.Setenv(item.name, item.value)
 			if _, err := readNodeSessionScope(n.home, n.dir); err == nil {
@@ -203,7 +204,7 @@ func TestNodeSessionScopeFailsClosed(t *testing.T) {
 	if _, err := readNodeSessionScope(n.home, n.dir); err == nil {
 		t.Fatal("symlink escape accepted")
 	}
-	t.Setenv(nodeSessionDirEnv, "")
+	t.Setenv(usagemeterlocal.NodeSessionDirEnv, "")
 	if scope, err := readNodeSessionScope(n.home, n.dir); err != nil || scope != nil {
 		t.Fatalf("default node changed: %v %v", scope, err)
 	}

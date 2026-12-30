@@ -95,7 +95,7 @@ func (n *Node) recordRunning(id string) {
 }
 
 // ranAtEvery: how often a running Agent's RanAt is written; restartWindow: how long before this node started an Agent
-// may last have been seen running for its end to count as the restart's (markInterrupted). A quick restart or upgrade
+// may last have been seen running for its end to count as the restart's (markInterruptedIn). A quick restart or upgrade
 // falls inside it; a machine that was off for longer leaves the cause unknown.
 const (
 	ranAtEvery    = 5 * time.Minute
@@ -141,7 +141,7 @@ func (n *Node) codexHistoryStopCause(id string, src codexSource, m quickMeta, re
 	if st, ok := n.state.get(id); ok {
 		return st.StopCause
 	}
-	if resumable && codexAppOrigin(src) && src.path != "" && m.turnClosed && !m.turnOpen {
+	if resumable && codexAppOriginIn(src, nil) && src.path != "" && m.turnClosed && !m.turnOpen {
 		return proto.StopTaskCompleted
 	}
 	return proto.StopUnknown
@@ -154,7 +154,7 @@ func (n *Node) effectiveStopCause(id string) proto.StopCause {
 		return st.StopCause
 	}
 	src, ok := n.codexSource(id)
-	if !ok || src.path == "" || !codexAppOrigin(src) {
+	if !ok || src.path == "" || !codexAppOriginIn(src, nil) {
 		return proto.StopUnknown
 	}
 	st, err := os.Stat(src.path)
@@ -162,7 +162,7 @@ func (n *Node) effectiveStopCause(id string) proto.StopCause {
 		return proto.StopUnknown
 	}
 	m := n.meta(src.path, st)
-	return n.codexHistoryStopCause(id, src, m, n.codexResumable(context.Background(), id))
+	return n.codexHistoryStopCause(id, src, m, n.codexResumableIn(context.Background(), id, nil))
 }
 
 // noteGatewayRunning keeps a live observation after a gateway error even inside recordRunning's five-minute

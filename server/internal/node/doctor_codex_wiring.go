@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhooks"
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -41,7 +42,7 @@ func (n *Node) codexHooksCheckIn(ctx context.Context, lang i18n.Lang) (DoctorChe
 	slices.Sort(homes)
 	for _, home := range homes {
 		present, hasHooks := true, false
-		issues, ok := codexHookHomes.probe(home, time.Now().Add(codexHomeScanWait), func() []string {
+		issues, ok := codexHookHomes.probe(home, time.Now().Add(codexhome.DefaultScanWait), func() []string {
 			if localOnly {
 				if st, err := os.Stat(home); os.IsNotExist(err) || err == nil && !st.IsDir() {
 					present = false
@@ -67,7 +68,7 @@ func (n *Node) codexHooksCheckIn(ctx context.Context, lang i18n.Lang) (DoctorChe
 			c.Items = append(c.Items, i18n.T(lang, "node-doctor.codex_hooks_unanswered", i18n.Args{"path": filepath.Join(remote.spec.Home, "hooks.json")}))
 		} else if entries != nil {
 			home := remote.spec.Home
-			issues, _ := codexHookHomes.probe(home, time.Now().Add(codexHomeScanWait), func() []string {
+			issues, _ := codexHookHomes.probe(home, time.Now().Add(codexhome.DefaultScanWait), func() []string {
 				return codexhooks.TrustIssues(entries, home, lang, installed[home])
 			})
 			c.Items = append(c.Items, issues...)
@@ -143,7 +144,7 @@ func fixCodexHooksInHomes(homes []string, home, dir, bin string) (bool, error) {
 	}
 	fixedAny := false
 	for _, home := range homes {
-		res, ok := codexHookHomes.probe(home, time.Now().Add(codexHomeScanWait), func() []string {
+		res, ok := codexHookHomes.probe(home, time.Now().Add(codexhome.DefaultScanWait), func() []string {
 			path := filepath.Join(home, "hooks.json")
 			if real, err := filepath.EvalSymlinks(path); err == nil {
 				path = real

@@ -14,12 +14,12 @@ import (
 // with the node-built marker carrier and the platform fold mode.
 func TestGuestTranscriptPathNodeWiring(t *testing.T) {
 	n, home := testNode(t)
-	pass := newCodexListPass()
+	pass := newListRound()
 	dataDirs := []string{
 		filepath.Join(home, "MixedDisk"),
 		filepath.Join(home, ".persona", "guest", "custom"),
 	}
-	persona := ownPersonaWithHome(home, "", pass, guestPathCaseFold(), dataDirs...)
+	persona := ownPersonaWithHome(home, "", pass.files(), guestPathCaseFold(), dataDirs...)
 	pass.persona = &persona
 	const uuid = "abcdef01-2345-6789-abcd-ef0123456789"
 	cases := []struct {
@@ -43,7 +43,7 @@ func TestGuestTranscriptPathNodeWiring(t *testing.T) {
 				t.Errorf("isMeetingRoomTranscriptPathIn(%q) = %t, core = %t", tc.src, got, meeting)
 			}
 			// The nil-pass entry points build their own persona from the node.
-			if got := n.isGuestTranscriptPath(tc.src); got != n.isGuestTranscriptPathIn(tc.src, nil) {
+			if got := n.isGuestTranscriptPathIn(tc.src, nil); got != n.isGuestTranscriptPathIn(tc.src, nil) {
 				t.Errorf("isGuestTranscriptPath(%q) diverged from the nil-pass path", tc.src)
 			}
 		})

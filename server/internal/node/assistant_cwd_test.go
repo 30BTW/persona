@@ -249,12 +249,12 @@ func TestStartRecordPlacesARowAtRest(t *testing.T) {
 		t.Errorf("listed in %q and %q, want the records' %q and %q", got[linked], got[moved], unresolved, former)
 	}
 	s := proto.Session{SessionID: linked, Cwd: filepath.Join(resolved, ".claude", "skills", "x")}
-	n.decorate(&s)
+	n.decorateIn(&s, nil)
 	if s.Cwd != unresolved {
 		t.Errorf("a pane-less row decorated: %q", s.Cwd)
 	}
 	s = proto.Session{SessionID: linked, Cwd: "/work/x", PaneID: "w1:p1"}
-	n.decorate(&s)
+	n.decorateIn(&s, nil)
 	if s.Cwd != "/work/x" {
 		t.Errorf("a pane's row decorated: %q", s.Cwd)
 	}
@@ -262,13 +262,13 @@ func TestStartRecordPlacesARowAtRest(t *testing.T) {
 	healthWork := filepath.Join(n.home, ".persona", "health", "work")
 	n.state.Sessions[healthRun] = sessionState{Cwd: healthWork, Launcher: "claude", StartedAt: time.Now()}
 	s = proto.Session{SessionID: healthRun, Cwd: "/work/x", PaneID: "w1:p1"}
-	n.decorate(&s)
+	n.decorateIn(&s, nil)
 	if s.Cwd != "/work/x" || s.Space != identity.SpaceHealth {
 		t.Errorf("health pane: cwd %q, space %q", s.Cwd, s.Space)
 	}
 	n.state.Sessions["eeeeeeee-0000-0000-0000-000000000003"] = sessionState{Cwd: "/work/app", Launcher: "claude", StartedAt: time.Now()}
 	s = proto.Session{SessionID: "eeeeeeee-0000-0000-0000-000000000003", Cwd: "/work/app/web"}
-	n.decorate(&s)
+	n.decorateIn(&s, nil)
 	if s.Cwd != "/work/app/web" {
 		t.Errorf("an agent's record moved its row: %q", s.Cwd)
 	}

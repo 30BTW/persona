@@ -41,7 +41,7 @@ func TestMarkAgyExitedOnlyTheCompanionsRows(t *testing.T) {
 	n.runtimes.setSessionList(daemon, []proto.Session{done(other)}, agyRowExtras{native: map[string]bool{other: true}}, nil)
 
 	list := []proto.Session{done(companion), done(other), {SessionID: agyTestRow, Agent: agyAgent, Status: proto.StatusDone, PaneID: agyTestPane}}
-	n.markAgyExited(list)
+	n.markAgyExitedIn(list, nil)
 	for _, s := range list {
 		if s.Status != proto.StatusDone {
 			t.Fatalf("%s: %s", s.SessionID, s.Status)
@@ -53,7 +53,7 @@ func TestMarkAgyExitedOnlyTheCompanionsRows(t *testing.T) {
 
 	// The companion marks its row now: that one goes offline, and only its lock is asked about.
 	n.runtimes.setSessionList(agy, []proto.Session{done(companion)}, agyRowExtras{native: map[string]bool{companion: true}}, nil)
-	n.markAgyExited(list)
+	n.markAgyExitedIn(list, nil)
 	if list[0].Status != proto.StatusOffline || list[1].Status != proto.StatusDone || list[2].Status != proto.StatusDone || probed != 2 {
 		t.Fatalf("after the companion marked its row: %s %s %s, %d probed", list[0].Status, list[1].Status, list[2].Status, probed)
 	}
@@ -95,7 +95,7 @@ func TestMarkAgyExitedHeldButReachable(t *testing.T) {
 	n.runtimes.mu.Unlock()
 
 	list := []proto.Session{row(agyTestID), row(agyOtherTestID)}
-	n.markAgyExited(list)
+	n.markAgyExitedIn(list, nil)
 	for _, s := range list {
 		if s.ReadOnlyReason != "" || s.Capabilities != nil {
 			t.Fatalf("%s listed view only: %q %+v", s.SessionID, s.ReadOnlyReason, s.Capabilities)
@@ -104,7 +104,7 @@ func TestMarkAgyExitedHeldButReachable(t *testing.T) {
 	n.runtimes.mu.Lock()
 	delete(n.runtimes.agyWork, agyOtherTestID)
 	n.runtimes.mu.Unlock()
-	n.markAgyExited(list)
+	n.markAgyExitedIn(list, nil)
 	if list[1].ReadOnlyReason != proto.ReadOnlyAgyTerminal || list[0].ReadOnlyReason != "" {
 		t.Fatalf("after the companion's turn: %q, %q", list[0].ReadOnlyReason, list[1].ReadOnlyReason)
 	}

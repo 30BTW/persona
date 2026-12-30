@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	claudedesktop "github.com/nwverse/persona/server/internal/node/agentexec/claude/desktop"
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -40,9 +41,9 @@ func TestDesktopWorkspacesWithoutTerminalOrSessions(t *testing.T) {
 	}
 	desktopCatalogJSON(t, filepath.Join(home, ".codex", ".codex-global-state.json"), map[string]any{
 		"local-projects": map[string]codexAppProject{
-			"first": newCodexAppProject("Renamed project", []string{root}),
-			"multi": newCodexAppProject("Two directories", []string{other, root, other}),
-			"empty": newCodexAppProject("No directory yet", nil),
+			"first": appdb.NewCodexAppProject("Renamed project", []string{root}),
+			"multi": appdb.NewCodexAppProject("Two directories", []string{other, root, other}),
+			"empty": appdb.NewCodexAppProject("No directory yet", nil),
 		},
 		"project-order": []string{"empty", "first", "multi"},
 	})
@@ -71,7 +72,7 @@ func TestDesktopWorkspacesKeepRuntimeCatalog(t *testing.T) {
 	}
 	dir := resolved(t, t.TempDir())
 	desktopCatalogJSON(t, filepath.Join(n.codexHome(), ".codex-global-state.json"), map[string]any{
-		"local-projects": map[string]codexAppProject{"desktop": newCodexAppProject("Desktop project", []string{dir})},
+		"local-projects": map[string]codexAppProject{"desktop": appdb.NewCodexAppProject("Desktop project", []string{dir})},
 	})
 	if got := catalog(t, n); len(got) != 1 {
 		t.Fatalf("desktop catalog while the runtime is away: %+v", got)
@@ -118,7 +119,7 @@ func TestDesktopWorkspacesRespectScopeAndBlockedDirectories(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "private")
 	desktopCatalogJSON(t, filepath.Join(home, ".codex", ".codex-global-state.json"), map[string]any{
-		"local-projects": map[string]codexAppProject{"p": newCodexAppProject("Project", []string{root})},
+		"local-projects": map[string]codexAppProject{"p": appdb.NewCodexAppProject("Project", []string{root})},
 	})
 	n := &Node{home: home, sessionScope: &nodeSessionScope{dir: root}}
 	if projects, sources, errs := n.desktopWorkspaces(); len(projects) != 0 || sources != 0 || len(errs) != 0 {

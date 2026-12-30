@@ -22,9 +22,9 @@ type codexAssistantMiss struct {
 	until   time.Time
 }
 
-func (n *Node) resolvedCodexAssistantDir(id string, st sessionState, pass *codexListPass) string {
+func (n *Node) resolvedCodexAssistantDir(id string, st sessionState, pass *codexRound) string {
 	if st.Cwd != "" {
-		if n.ownedCodexAssistantDir(st.Cwd, n.assistantManagerID.Load(), pass) != "" {
+		if n.ownedCodexAssistantDir(st.Cwd, n.assistantManagerID.Load(), pass.rolloutFacts().files()) != "" {
 			return st.Cwd
 		}
 		return ""
@@ -52,10 +52,10 @@ func (n *Node) resolvedCodexAssistantDir(id string, st sessionState, pass *codex
 		return ""
 	}
 
-	rollout := n.offlineCodexAssistantSource(id, source, pass)
+	rollout := n.offlineCodexAssistantSource(id, source, pass.rolloutFacts())
 	cwd := n.verifiedCodexAssistantDir(id, rollout, manager, pass)
 	if cwd == "" {
-		if !pass.homeUnavailable(rollout.home) && (rollout.home != "" || pass == nil || len(pass.unavailableHomes) == 0) {
+		if !pass.rolloutFacts().homeUnavailable(rollout.home) && (rollout.home != "" || pass == nil || len(pass.rollouts.unavailableHomes) == 0) {
 			registry.mu.Lock()
 			registry.assistantMisses.put(id, codexAssistantMiss{source, manager, time.Now().Add(codexAssistantRetry)})
 			registry.mu.Unlock()
@@ -88,7 +88,7 @@ func (n *Node) checkAssistantDir(cwd string, manager *string) error {
 	if !filepath.IsAbs(cwd) || manager != nil && *manager == "" {
 		return errAssistantDirectoryUnverified
 	}
-	real := sessionScopePath(cwd)
+	real := sessionScopePathIn(cwd, nil)
 	if !n.sessionScopeAllows(real) ||
 		(identity.IsAssistantDir(cwd) || identity.IsAssistantDir(real)) && n.ownedCodexAssistantDir(cwd, manager, nil) == "" {
 		return errAssistantDirectoryUnverified
@@ -125,7 +125,7 @@ func canRestoreCodexAssistant(st sessionState) bool {
 		!st.IsSubagent && !st.SegmentRetired && st.SideOf == "" && st.RoundForkOf == "" && !proto.IsExternalLauncher(st.Launcher)
 }
 
-func (n *Node) offlineCodexAssistantSource(id string, src codexSource, pass *codexListPass) codexSource {
+func (n *Node) offlineCodexAssistantSource(id string, src codexSource, pass *rolloutRound) codexSource {
 	if src.home != "" {
 		src.path = rolloutPathIn(src.home, src.thread, pass)
 		return src
@@ -147,13 +147,13 @@ func (n *Node) offlineCodexAssistantSource(id string, src codexSource, pass *cod
 	return src
 }
 
-func (n *Node) codexAssistantResumeSource(id string, pass *codexListPass) (codexSource, bool) {
+func (n *Node) codexAssistantResumeSource(id string, pass *rolloutRound) (codexSource, bool) {
 	if n.codices == nil || !validID(id) || n.codexBlocked(id) {
 		return codexSource{}, false
 	}
 	src, known := n.codexSource(id)
 	if known {
-		if path, err := resolveCodexRolloutPath(src.path, pass); err == nil {
+		if path, err := resolveCodexRolloutPath(src.path, pass.files()); err == nil {
 			src.path = path
 		} else {
 			src.path = rolloutPathIn(src.home, src.thread, pass)
@@ -165,7 +165,7 @@ func (n *Node) codexAssistantResumeSource(id string, pass *codexListPass) (codex
 		!codexhome.AssistantRolloutIn(src.home, src.path) || !n.scopedTranscript(src.path) {
 		return codexSource{}, false
 	}
-	if info, err := pass.stat(src.path); err != nil || !info.Mode().IsRegular() ||
+	if info, err := pass.files().stat(src.path); err != nil || !info.Mode().IsRegular() ||
 		rolloutThreadIDIn(src.home, src.path, pass) != src.thread {
 		return codexSource{}, false
 	}
@@ -175,13 +175,13 @@ func (n *Node) codexAssistantResumeSource(id string, pass *codexListPass) (codex
 	return src, true
 }
 
-func (n *Node) verifiedCodexAssistantDir(id string, src codexSource, manager *string, pass *codexListPass) string {
+func (n *Node) verifiedCodexAssistantDir(id string, src codexSource, manager *string, pass *codexRound) string {
 	if src.path == "" || !n.codices.matchesSourceID(id, src) || n.codexBlocked(id) ||
 		filepath.Base(filepath.Dir(src.path)) == "archived_sessions" ||
 		!sessionScopeWithin(filepath.Join(src.home, "sessions"), src.path) || !n.scopedTranscript(src.path) {
 		return ""
 	}
-	if info, err := pass.stat(src.path); err != nil || !info.Mode().IsRegular() {
+	if info, err := pass.rolloutFacts().files().stat(src.path); err != nil || !info.Mode().IsRegular() {
 		return ""
 	}
 	meta, ok := readRolloutMeta(src.path)
@@ -204,7 +204,7 @@ func (n *Node) verifiedCodexAssistantDir(id string, src codexSource, manager *st
 	return cwd
 }
 
-func (n *Node) ownedCodexAssistantDir(cwd string, manager *string, pass *codexListPass) string {
+func (n *Node) ownedCodexAssistantDir(cwd string, manager *string, pass *listFS) string {
 	cwd = stripWinExtendedPath(cwd)
 	if !filepath.IsAbs(cwd) || manager != nil && *manager == "" {
 		return ""
@@ -263,5 +263,5 @@ func (n *Node) codexAssistantOwnedElsewhere(id string, src codexSource) bool {
 	if _, _, err := n.codexSourceOwner(src); held || !errors.Is(err, errCodexNoOwner) {
 		return true
 	}
-	return n.codexWriterLockHeld(src) || n.codexHeldNow(src.path) || len(n.globProjects("*", id+".jsonl")) > 0
+	return n.codexWriterLockHeldIn(src, nil) || n.codexHeldNow(src.path) || len(n.globProjects("*", id+".jsonl")) > 0
 }

@@ -760,7 +760,7 @@ func TestRuntimeForkCapabilitiesHideNonForkableGuestAndInboxRows(t *testing.T) {
 	waitFor(t, "runtime rows listed", func() bool { return listed(t, n)[inboxID].SessionID != "" })
 	rows := listed(t, n)
 
-	// Sibling forkable row must stay forkable (shared Capabilities pointers must not be mutated).
+	// Sibling forkableIn row must stay forkableIn (shared Capabilities pointers must not be mutated).
 	if normal := rows[normalID]; !normal.CanFork || normal.Capabilities == nil || !normal.Capabilities.Fork {
 		t.Fatalf("normal row lost fork capability: can_fork=%v caps=%+v", normal.CanFork, normal.Capabilities)
 	}

@@ -247,7 +247,7 @@ func TestAssistantCodexLiveChecklist(t *testing.T) {
 	}
 	row := func() proto.Session {
 		t.Helper()
-		for _, session := range n.assistantSessions() {
+		for _, session := range n.assistantSessionsIn(nil) {
 			if session.SessionID == testThread {
 				return session
 			}
@@ -1189,7 +1189,7 @@ func TestAssistantCodexTurnError(t *testing.T) {
 		})
 	}
 	session := func() proto.Session {
-		list := n.assistantSessions()
+		list := n.assistantSessionsIn(nil)
 		for _, s := range list {
 			if s.SessionID == testThread {
 				return s
@@ -1398,7 +1398,7 @@ func TestAssistantCodexResumeUnarchivesArchivedThreadOnce(t *testing.T) {
 	})
 
 	t.Run("unarchives mapped c0de session using raw Codex threadId", func(t *testing.T) {
-		customHome := sessionScopePath(t.TempDir())
+		customHome := sessionScopePathIn(t.TempDir(), nil)
 		n := codexTestNode(t)
 		cwd := t.TempDir()
 		p, c, f := newFakeCodexOn(t, n, cwd, agentexec.CodexLink{ResumeHome: customHome, ResumeThread: testThread})

@@ -127,7 +127,7 @@ func TestCodexAssistantRewindRevertAndRollbackFallback(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n := codexTestNode(t)
 			n.codices = newCodexRegistry()
-			home := sessionScopePath(t.TempDir())
+			home := sessionScopePathIn(t.TempDir(), nil)
 			n.configureCodex(proto.CodexConfig{Homes: []string{home}})
 			asstDir := identity.AssistantDir(n.home)
 			if err := os.MkdirAll(asstDir, 0o700); err != nil {
@@ -309,7 +309,7 @@ func TestCodexAssistantRewindRefusalsAndLauncherCapabilities(t *testing.T) {
 
 	// Codex assistant row advertises rewind=true, rewind_code=false, edit_in_place=true.
 	codexRow := proto.Session{SessionID: codexSID, Cwd: asstDir, Agent: "codex"}
-	n.decorate(&codexRow)
+	n.decorateIn(&codexRow, nil)
 	if codexRow.Capabilities == nil || codexRow.Capabilities.Rewind == nil || !*codexRow.Capabilities.Rewind ||
 		codexRow.Capabilities.RewindCode == nil || *codexRow.Capabilities.RewindCode || !codexRow.Capabilities.EditInPlace {
 		t.Fatalf("expected codex assistant rewind=true edit_in_place=true, got %+v", codexRow.Capabilities)
@@ -317,7 +317,7 @@ func TestCodexAssistantRewindRefusalsAndLauncherCapabilities(t *testing.T) {
 
 	// TRAE CLI assistant row advertises rewind=false, edit_in_place=false and refuses rewind.
 	traexRow := proto.Session{SessionID: traexSID, Cwd: asstDir, Agent: traexAgent}
-	n.decorate(&traexRow)
+	n.decorateIn(&traexRow, nil)
 	if traexRow.Capabilities == nil || traexRow.Capabilities.Rewind == nil || *traexRow.Capabilities.Rewind || traexRow.Capabilities.EditInPlace {
 		t.Fatalf("expected traex assistant rewind=false edit_in_place=false, got %+v", traexRow.Capabilities)
 	}
@@ -615,7 +615,7 @@ func TestCodexRewindAfterNonAuthoredInputs(t *testing.T) {
 	t.Run("end-to-end rewindCodexAssistant succeeds after trailing non-authored turns", func(t *testing.T) {
 		n := codexTestNode(t)
 		n.codices = newCodexRegistry()
-		home := sessionScopePath(t.TempDir())
+		home := sessionScopePathIn(t.TempDir(), nil)
 		n.configureCodex(proto.CodexConfig{Homes: []string{home}})
 		asstDir := identity.AssistantDir(n.home)
 		if err := os.MkdirAll(asstDir, 0o700); err != nil {
@@ -776,7 +776,7 @@ func setupFakeCodexRewindBin(t *testing.T, thread, rollout, resumeOut, envOut st
 func TestCodexAssistantRewindResumesIdleWithPersistedExecution(t *testing.T) {
 	t.Run("preserves_execution_and_pulls_withheld_managed_secrets", func(t *testing.T) {
 		const rawID = "11111111-2222-4333-8444-555555555521"
-		codexHome := sessionScopePath(t.TempDir())
+		codexHome := sessionScopePathIn(t.TempDir(), nil)
 		rollout := filepath.Join(codexHome, "sessions", "2026", "12", "09", "rollout-2026-12-09T00-00-00-"+rawID+".jsonl")
 		traceDir := t.TempDir()
 		resumeFile := filepath.Join(traceDir, "resume.json")
@@ -888,7 +888,7 @@ func TestCodexAssistantRewindResumesIdleWithPersistedExecution(t *testing.T) {
 
 	t.Run("sanitizes_malformed_legacy_model_and_effort", func(t *testing.T) {
 		const rawID = "11111111-2222-4333-8444-555555555522"
-		codexHome := sessionScopePath(t.TempDir())
+		codexHome := sessionScopePathIn(t.TempDir(), nil)
 		rollout := filepath.Join(codexHome, "sessions", "2026", "12", "09", "rollout-2026-12-09T00-00-00-"+rawID+".jsonl")
 		traceDir := t.TempDir()
 		setupFakeCodexRewindBin(t, rawID, rollout, filepath.Join(traceDir, "resume.json"), filepath.Join(traceDir, "api_key.txt"))

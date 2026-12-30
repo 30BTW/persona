@@ -1165,7 +1165,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 					mode = runtimeextras.AgyShownMode(mode, n.agyRuntimeMode(p.SessionID))
 				}
 				if h.agent() == agyAgent {
-					n.resolveAgyContextWindow(&s)
+					n.resolveAgyContextWindowIn(&s, nil)
 				}
 				row = &s
 			}

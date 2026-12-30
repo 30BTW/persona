@@ -36,8 +36,8 @@ func TestClaudeTranscriptIndexMatchesGlob(t *testing.T) {
 	n := &Node{home: home, dir: filepath.Join(home, "node"), paths: map[string]string{}, cdirs: newClaudeDirs()}
 	n.cdirs.scan = func() map[int]procEnv { return map[int]procEnv{} }
 
-	pass := newCodexListPass()
-	idx := n.claudeTranscriptIndexIn(pass)
+	pass := newListRound()
+	idx := n.claudeTranscriptIndexIn(pass.claudeFacts())
 	got := idx[id]
 	want := n.globProjects("*", id+".jsonl")
 	if len(got) != len(want) {
@@ -54,7 +54,7 @@ func TestClaudeTranscriptIndexMatchesGlob(t *testing.T) {
 	}
 
 	// The index is built once and reused.
-	if n.claudeTranscriptIndexIn(pass) == nil {
+	if n.claudeTranscriptIndexIn(pass.claudeFacts()) == nil {
 		t.Fatal("index not cached on pass")
 	}
 }
@@ -83,12 +83,12 @@ func TestFindOwnTranscriptPathUsesIndex(t *testing.T) {
 	delete(n.paths, id)
 	delete(n.pathsAt, id)
 	n.mu.Unlock()
-	pass := newCodexListPass()
+	pass := newListRound()
 	cached := n.findOwnTranscriptPath(id, pass)
 	if cached != uncached {
 		t.Fatalf("pass/index lookup %q != uncached %q", cached, uncached)
 	}
-	if pass.claudeTranscriptIndex == nil {
+	if pass.claude.claudeTranscriptIndex == nil {
 		t.Fatal("expected the pass index to be built")
 	}
 }

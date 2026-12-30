@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexhome"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/tokenuse"
 )
@@ -48,7 +49,7 @@ func TestDiscoverCodexSkipsBlockedHomeAndFindsHealthySocket(t *testing.T) {
 		entered, finishHealthy := blockCodexGlobsFor(t, n, healthyHome, &codexAppDBGlob)
 		n.indexCodexHome(healthyHome, time.Time{})
 		<-entered
-		synctest.Sleep(2 * codexHomeScanWait)
+		synctest.Sleep(2 * codexhome.DefaultScanWait)
 		finishHealthy()
 		if !n.codexHomeReadable(healthyHome, time.Time{}) {
 			t.Fatal("healthy Codex home did not finish indexing")

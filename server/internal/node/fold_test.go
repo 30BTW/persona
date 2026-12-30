@@ -137,7 +137,7 @@ func TestCodexTurnOverOverridesWorking(t *testing.T) {
 			t.Fatal(err)
 		}
 		n.paths[id] = p
-		if got := n.codexTurnOver(id, now); got != tc.over {
+		if got := n.codexTurnOverIn(id, now, nil); got != tc.over {
 			t.Fatalf("%v written %v ago: turn over %v, want %v", tc.events, tc.age, got, tc.over)
 		}
 	}

@@ -265,10 +265,10 @@ func TestCodexAppHistoryPath(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := &Node{dir: t.TempDir()}
-			pass := newCodexListPass()
-			pass.paginated[home] = nil
+			pass := newListRound()
+			pass.rollouts.paginated[home] = nil
 			if tc.paginatedRollout != "" {
-				pass.paginated[home] = map[string]codexAppThread{src.thread: {ID: src.thread, RolloutPath: tc.paginatedRollout, Paginated: true}}
+				pass.rollouts.paginated[home] = map[string]codexAppThread{src.thread: {ID: src.thread, RolloutPath: tc.paginatedRollout, Paginated: true}}
 			}
 			history := n.codexAppHistoryFile(src)
 			if tc.hasHistory {
@@ -288,7 +288,7 @@ func TestCodexAppHistoryPath(t *testing.T) {
 			if tc.wantHistory {
 				want = history
 			}
-			if got := n.codexAppHistoryPath(src, pass); got != want {
+			if got := n.codexAppHistoryPath(src, pass.rolloutFacts()); got != want {
 				t.Fatalf("App history path = %q, want %q", got, want)
 			}
 		})
@@ -309,23 +309,23 @@ func TestCodexAppHistoryPathIneligible(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			src := codexSource{home: home, thread: tc.thread}
-			pass := newCodexListPass()
-			pass.paginated[home] = map[string]codexAppThread{src.thread: {ID: src.thread, RolloutPath: continuation, Paginated: true}}
-			pass.statPath = func(path string) (os.FileInfo, error) {
+			pass := newListRound()
+			pass.rollouts.paginated[home] = map[string]codexAppThread{src.thread: {ID: src.thread, RolloutPath: continuation, Paginated: true}}
+			pass.fs.statPath = func(path string) (os.FileInfo, error) {
 				t.Fatalf("ineligible row probed %q", path)
 				return nil, os.ErrNotExist
 			}
 			if got := tc.node.codexAppHistoryFile(src); got != "" {
 				t.Fatalf("App history file = %q, want empty", got)
 			}
-			if got := tc.node.codexAppHistoryPath(src, pass); got != "" {
+			if got := tc.node.codexAppHistoryPath(src, pass.rolloutFacts()); got != "" {
 				t.Fatalf("App history path = %q, want empty", got)
 			}
 		})
 	}
 }
 
-func ordinaryCodexAppHistoryRow(t testing.TB) (*Node, codexSource, *codexListPass) {
+func ordinaryCodexAppHistoryRow(t testing.TB) (*Node, codexSource, *listRound) {
 	t.Helper()
 	home := t.TempDir()
 	n := &Node{dir: t.TempDir()}
@@ -333,10 +333,10 @@ func ordinaryCodexAppHistoryRow(t testing.TB) (*Node, codexSource, *codexListPas
 	if err := os.WriteFile(src.path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	pass := n.newPollListPass()
+	pass := n.newPollRound()
 	// An earlier lookup in the same list pass already found no paginated threads and confirmed that the rollout exists.
-	pass.paginated[home] = nil
-	if _, err := pass.stat(src.path); err != nil {
+	pass.rollouts.paginated[home] = nil
+	if _, err := pass.files().stat(src.path); err != nil {
 		t.Fatal(err)
 	}
 	return n, src, pass
@@ -345,7 +345,7 @@ func ordinaryCodexAppHistoryRow(t testing.TB) (*Node, codexSource, *codexListPas
 func TestCodexAppHistoryPathOrdinaryRowAllocs(t *testing.T) {
 	n, src, pass := ordinaryCodexAppHistoryRow(t)
 	allocs := testing.AllocsPerRun(100, func() {
-		if got := n.codexAppHistoryPath(src, pass); got != "" {
+		if got := n.codexAppHistoryPath(src, pass.rolloutFacts()); got != "" {
 			t.Fatalf("ordinary row's App history path = %q, want empty", got)
 		}
 	})
@@ -358,7 +358,7 @@ func BenchmarkCodexAppHistoryPathOrdinaryRow(b *testing.B) {
 	n, src, pass := ordinaryCodexAppHistoryRow(b)
 	b.ReportAllocs()
 	for b.Loop() {
-		if got := n.codexAppHistoryPath(src, pass); got != "" {
+		if got := n.codexAppHistoryPath(src, pass.rolloutFacts()); got != "" {
 			b.Fatalf("ordinary row's App history path = %q, want empty", got)
 		}
 	}
@@ -388,7 +388,7 @@ func TestCodexAppChatHistoryAfterItsRolloutWasDeleted(t *testing.T) {
 		t.Fatal(err)
 	}
 	expireRollouts(home, true)
-	if got := n.codexAppHistoryPath(src, newCodexListPass()); got != "" {
+	if got := n.codexAppHistoryPath(src, newListRound().rolloutFacts()); got != "" {
 		t.Fatalf("found App history before it was written: %q", got)
 	}
 	f, err := n.file(id)
@@ -402,12 +402,12 @@ func TestCodexAppChatHistoryAfterItsRolloutWasDeleted(t *testing.T) {
 	if s := historyText(got); !strings.Contains(s, "user:text:from the database") {
 		t.Fatalf("history = %s", s)
 	}
-	pass := newCodexListPass()
-	if got := n.codexAppHistoryPath(src, pass); got != f.Where() {
+	pass := newListRound()
+	if got := n.codexAppHistoryPath(src, pass.rolloutFacts()); got != f.Where() {
 		t.Fatalf("App history path after its rollout was deleted = %q, want %q", got, f.Where())
 	}
-	pass.paginated[src.home] = map[string]codexAppThread{src.thread: {ID: src.thread, RolloutPath: src.path, Paginated: true}}
-	if got := n.codexAppHistoryPath(src, pass); got != f.Where() {
+	pass.rollouts.paginated[src.home] = map[string]codexAppThread{src.thread: {ID: src.thread, RolloutPath: src.path, Paginated: true}}
+	if got := n.codexAppHistoryPath(src, pass.rolloutFacts()); got != f.Where() {
 		t.Fatalf("paginated App history path after its rollout was deleted = %q, want %q", got, f.Where())
 	}
 }

@@ -203,7 +203,7 @@ func TestMarkAgyExitedKeepsAReachableTerminalSendable(t *testing.T) {
 	h := newAgyCompanion(n)
 	n.runtimes.setSessionList(h, rows, agyRowExtras{}, nil)
 	list := append([]proto.Session(nil), rows...)
-	n.markAgyExited(list)
+	n.markAgyExitedIn(list, nil)
 	if c := list[0].Capabilities; list[0].ReadOnlyReason != "" || c == nil || !c.Read || !c.Send || !c.Interrupt || !caps.Send || c.Model == nil || *c.Model {
 		t.Fatalf("the reachable terminal's row: %q %+v (shared caps %+v)", list[0].ReadOnlyReason, list[0].Capabilities, caps)
 	}
@@ -332,7 +332,7 @@ func TestMarkAgyExitedClearsModelControlsOnTerminalRows(t *testing.T) {
 	h.ready, h.hello.Runtime = true, agyRuntimeID
 	n.runtimes.setSessionList(h, rows, agyRowExtras{}, nil)
 	list := append([]proto.Session(nil), rows...)
-	n.markAgyExited(list)
+	n.markAgyExitedIn(list, nil)
 	if list[0].ReadOnlyReason != "" || list[1].ReadOnlyReason != proto.ReadOnlyAgyTerminal || list[0].Capabilities == list[1].Capabilities || list[0].Capabilities == caps {
 		t.Fatalf("rows: %q %+v, %q %+v", list[0].ReadOnlyReason, list[0].Capabilities, list[1].ReadOnlyReason, list[1].Capabilities)
 	}

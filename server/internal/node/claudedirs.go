@@ -103,7 +103,22 @@ func (n *Node) existingClaudeDirs() []string {
 	return n.discoverClaudeDirs(n.claudeDirResolver())
 }
 
-func (n *Node) existingClaudeDirsIn(pass *codexListPass) []string {
+// claudeRound is what one list rebuild knows of Claude Code: one scan of the live processes (#19312), and the projects
+// roots with every main transcript in them by session id, which a lookup per row walked again (#27051).
+type claudeRound struct {
+	liveClaudesSet        bool
+	liveClaudesComplete   bool
+	liveClaudes           []claudeProc
+	liveClaudeByID        map[string]claudeProc
+	claudeExistingDirsSet bool
+	claudeExistingDirs    []string
+	claudeProjectDirsSet  bool
+	claudeProjectDirs     []string
+	// claudeTranscriptIndex is nil until built; an empty one means the roots hold nothing.
+	claudeTranscriptIndex map[string][]string
+}
+
+func (n *Node) existingClaudeDirsIn(pass *claudeRound) []string {
 	if pass == nil {
 		return n.existingClaudeDirs()
 	}
@@ -320,7 +335,7 @@ func (n *Node) projectDirs() []string {
 
 // projectDirsIn returns projectDirs shared for one list pass: every row's transcript lookup otherwise re-runs
 // existingClaudeDirs discovery (expiry probes + resolution) even though the root set is fixed for the rebuild.
-func (n *Node) projectDirsIn(pass *codexListPass) []string {
+func (n *Node) projectDirsIn(pass *claudeRound) []string {
 	if pass == nil {
 		return n.projectDirs()
 	}
@@ -339,7 +354,7 @@ func (n *Node) projectDirsIn(pass *codexListPass) []string {
 // globProjects("*", "*.jsonl"), applies the same scope filters, and keeps every
 // copy (a session may be resumed under another project/profile) so the caller
 // can apply newest-first selection unchanged.
-func (n *Node) claudeTranscriptIndexIn(pass *codexListPass) map[string][]string {
+func (n *Node) claudeTranscriptIndexIn(pass *claudeRound) map[string][]string {
 	if pass == nil {
 		return nil
 	}
@@ -401,7 +416,7 @@ func (n *Node) globProjects(pattern ...string) []string {
 }
 
 // globProjectsInPass is globProjects with the projects-directory list shared by the list pass.
-func (n *Node) globProjectsInPass(pass *codexListPass, pattern ...string) []string {
+func (n *Node) globProjectsInPass(pass *claudeRound, pattern ...string) []string {
 	return n.globProjectsInDirs(n.projectDirsIn(pass), pattern...)
 }
 

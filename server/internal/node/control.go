@@ -1097,10 +1097,10 @@ func (n *Node) sessionFor(id string, a host.Agent) *proto.Session {
 	}
 	_ = n.refreshHosts(context.Background())
 	if a.Agent == agyAgent {
-		n.agyPaneTitle(s, n.agyConversation(id, a.PaneID))
+		n.agyPaneTitleIn(s, n.agyConversation(id, a.PaneID), nil)
 	}
 	n.placeIn(s, a)
-	n.decorate(s)
+	n.decorateIn(s, nil)
 	s.PermissionMode, s.Effort = n.modesOf(id)
 	if why := n.lostFirstPrompt(id, s.Status); why != "" { // firstprompt.go
 		s.Status, s.AttentionReason = proto.StatusBlocked, why

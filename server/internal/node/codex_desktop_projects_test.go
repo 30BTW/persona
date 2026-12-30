@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/appdb"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -74,7 +75,7 @@ func TestCodexNativeProjectsDriveSessionCatalogAndGrouping(t *testing.T) {
 func TestCodexAppStateRefreshesNativeAssignmentsWithoutJSONChange(t *testing.T) {
 	home := t.TempDir()
 	state := projectState(t, home, map[string]any{
-		"local-projects":                                     map[string]codexAppProject{"legacy": newCodexAppProject("Old name", nil)},
+		"local-projects":                                     map[string]codexAppProject{"legacy": appdb.NewCodexAppProject("Old name", nil)},
 		"thread-project-assignments":                         map[string]any{appOld: map[string]string{"projectId": "native"}},
 		"projectless-thread-ids":                             []string{appChat},
 		"app-server-project-id-by-legacy-project-id-by-host": map[string]any{"local:" + home: map[string]string{"legacy": "native"}},
@@ -106,7 +107,7 @@ func TestCodexAppStateRefreshesNativeAssignmentsWithoutJSONChange(t *testing.T) 
 func TestCodexAppStateFindsNativeProjectsWhenSQLiteBecomesAvailable(t *testing.T) {
 	home := t.TempDir()
 	projectState(t, home, map[string]any{
-		"local-projects": map[string]codexAppProject{"legacy": newCodexAppProject("Old name", nil)},
+		"local-projects": map[string]codexAppProject{"legacy": appdb.NewCodexAppProject("Old name", nil)},
 		"app-server-project-id-by-legacy-project-id-by-host": map[string]any{"local:" + home: map[string]string{"legacy": "native"}},
 	})
 	projectSQL(t, home, nativeProjectSchema+`INSERT INTO projects VALUES ('native', 'Current name', 0);`)
@@ -128,7 +129,7 @@ func TestCodexAppStateFindsNativeProjectsWhenSQLiteBecomesAvailable(t *testing.T
 func TestCodexAppStateClearsOnlyMigratedNativeUnassignments(t *testing.T) {
 	home := t.TempDir()
 	projectState(t, home, map[string]any{
-		"local-projects": map[string]codexAppProject{"legacy": newCodexAppProject("Saved project", nil)},
+		"local-projects": map[string]codexAppProject{"legacy": appdb.NewCodexAppProject("Saved project", nil)},
 		"thread-project-assignments": map[string]any{
 			appChat: map[string]string{"projectId": "legacy"},
 			appOld:  map[string]string{"projectId": "legacy"},

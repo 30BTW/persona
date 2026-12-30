@@ -229,20 +229,11 @@ func (n *Node) needsModeRestart(id, mode string) bool {
 	if mode != proto.ModeBypass {
 		return false
 	}
-	canBypass, _ := n.canBypassKnown(nil, id)
+	canBypass, _ := n.canBypassKnownIn(nil, id, nil)
 	return !canBypass
 }
 
-// canBypassKnown reports whether session id's running claude process was started with a bypass flag (so shift+tab can
-// reach Allow All), and whether Persona identified that live process at all. When hooks have not yet reported the
-// process (for example after a node restart or before the first hook), liveClaudeProcess checks sessions/<pid>.json,
-// the process scan and, when ctx is non-nil, the terminal pane's foreground processes, caching the result on n.hooks
-// so /proc/<pid>/cmdline is read once per process.
-func (n *Node) canBypassKnown(ctx context.Context, id string) (canBypass, known bool) {
-	return n.canBypassKnownIn(ctx, id, nil)
-}
-
-func (n *Node) canBypassKnownIn(ctx context.Context, id string, pass *codexListPass) (canBypass, known bool) {
+func (n *Node) canBypassKnownIn(ctx context.Context, id string, pass *claudeRound) (canBypass, known bool) {
 	if n.hooks.CanBypass(id) {
 		return true, true
 	}
@@ -325,13 +316,7 @@ func (n *Node) reportModeRestart(id, mode, outcome, reason string) {
 // words for the log, and as a ModeRestartReason… code. It is the sink type the moved try body matches on.
 type restartGoneError = claude.RestartGoneError
 
-// agentProcess is the claude process session id runs in: as its hooks last reported it, else as the sessions/<pid>.json
-// of a running claude with that session open says, else the process scan's record or cached pane pid; 0 when none can tell.
-func (n *Node) agentProcess(id string) (pid int, start string) {
-	return n.agentProcessIn(id, nil)
-}
-
-func (n *Node) agentProcessIn(id string, pass *codexListPass) (pid int, start string) {
+func (n *Node) agentProcessIn(id string, pass *claudeRound) (pid int, start string) {
 	if pid, start := n.hooks.Process(id); pid > 0 && processAlive(pid, start) {
 		return pid, start
 	}
@@ -354,7 +339,7 @@ func (n *Node) agentProcessIn(id string, pass *codexListPass) (pid int, start st
 	return 0, ""
 }
 
-// liveClaudeProcess is agentProcess, falling back to the terminal host's live foreground processes,
+// liveClaudeProcess is agentProcessIn, falling back to the terminal host's live foreground processes,
 // Linux PID-namespace translation (NSpid), pane metadata/descendants, and machine-wide session-ID scan
 // (--session-id / --resume / open transcript fd) when hooks and session files do not identify the running
 // claude process yet.
@@ -628,7 +613,7 @@ type modePort struct{ n *Node }
 
 func (n *Node) modeReflowPort() claude.ModeReflowPort { return modePort{n: n} }
 
-func (p modePort) AgentProcess(id string) (int, string) { return p.n.agentProcess(id) }
+func (p modePort) AgentProcess(id string) (int, string) { return p.n.agentProcessIn(id, nil) }
 
 func (p modePort) Agent(id string) (host.Agent, bool) { return p.n.agent(id) }
 

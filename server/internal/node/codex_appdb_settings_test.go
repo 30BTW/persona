@@ -60,12 +60,12 @@ func TestCodexAppChatEffortOrder(t *testing.T) {
 		codexAppDBs.Unlock()
 	})
 	s := proto.Session{SessionID: id, Model: "gpt-x", Capabilities: &proto.SessionCapabilities{Send: true}}
-	n.codexDesktopEffortRow(&s, src, n.metaOf(id))
+	n.codexDesktopEffortRowIn(&s, src, n.metaOf(id), nil)
 	if s.Model != "gpt-x" || s.Effort != "high" {
 		t.Fatalf("rollout over database: %q %q", s.Model, s.Effort)
 	}
 	s = proto.Session{SessionID: id, Capabilities: &proto.SessionCapabilities{Send: true}}
-	n.codexDesktopEffortRow(&s, src, quickMeta{})
+	n.codexDesktopEffortRowIn(&s, src, quickMeta{}, nil)
 	if s.Model != "gpt-db" || s.Effort != "low" {
 		t.Fatalf("nothing else said: %q %q", s.Model, s.Effort)
 	}

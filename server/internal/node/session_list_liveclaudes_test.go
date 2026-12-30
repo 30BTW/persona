@@ -73,7 +73,7 @@ func TestDecorateOfflineRowDoesNotScanLiveClaudes(t *testing.T) {
 
 	before := n.liveClaudeScans.Load()
 	row := proto.Session{SessionID: listID(200), Agent: "claude", Status: proto.StatusOffline}
-	n.decorate(&row)
+	n.decorateIn(&row, nil)
 	if scans := n.liveClaudeScans.Load() - before; scans != 0 {
 		t.Fatalf("decorate on offline row scanned liveClaudes %d times, want 0", scans)
 	}

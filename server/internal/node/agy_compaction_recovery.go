@@ -17,7 +17,7 @@ func localAgyCompactionRuntime(h *runtimeConn) bool {
 	return agy.IsLocalCompactionRuntime(h.hello.Agent, h.hello.Runtime, h.daemon, h.hello.Caps.RemoteAgent)
 }
 
-func (n *Node) refreshAgyCompactions(id string, assistant bool, pass *codexListPass) {
+func (n *Node) refreshAgyCompactions(id string, assistant bool, pass *agyRound) {
 	if n.state == nil {
 		return
 	}
@@ -36,11 +36,11 @@ func (n *Node) observeAgyCompactionsLocked(h *runtimeConn, id string, startedNew
 	return n.observeAgyCompactionsLockedFor(h, id, startedNew, nil)
 }
 
-func (n *Node) observeAgyCompactionsLockedIn(id string, startedNew bool, pass *codexListPass) *agyCompactionCursor {
+func (n *Node) observeAgyCompactionsLockedIn(id string, startedNew bool, pass *agyRound) *agyCompactionCursor {
 	return n.observeAgyCompactionsLockedFor(nil, id, startedNew, pass)
 }
 
-func (n *Node) observeAgyCompactionsLockedFor(h *runtimeConn, id string, startedNew bool, pass *codexListPass) *agyCompactionCursor {
+func (n *Node) observeAgyCompactionsLockedFor(h *runtimeConn, id string, startedNew bool, pass *agyRound) *agyCompactionCursor {
 	if h == nil {
 		h = n.runtimes.ownerOf(id)
 	}

@@ -152,7 +152,7 @@ func TestAnotherPersonasProfileIsNotScanned(t *testing.T) {
 
 // Offline assistant conversations of a non-default manager (<data dir>/assistant-m-<hex> and health-m-<hex>)
 // belong to this node's Persona stack, so scanOffline keeps them in the assistant bucket, isAssistantSession
-// recognizes them, and markStopped leaves them writable rather than marking them as stopped terminal agents.
+// recognizes them, and markStoppedIn leaves them writable rather than marking them as stopped terminal agents.
 // Another Persona's non-default manager directory under a different home stays excluded (#22961).
 func TestOtherManagerOfflineAssistantNotMarkedStopped(t *testing.T) {
 	t.Setenv("PERSONA_HOME", "")
@@ -196,7 +196,7 @@ func TestOtherManagerOfflineAssistantNotMarkedStopped(t *testing.T) {
 	if n.isAssistantSession(foreign) {
 		t.Errorf("isAssistantSession(%s) = true, want false for another Persona", foreign)
 	}
-	// Ordinary stopped terminal agent is still marked read-only by markStopped.
+	// Ordinary stopped terminal agent is still marked read-only by markStoppedIn.
 	agentRow, ok := rows[agent]
 	if !ok {
 		t.Fatalf("ordinary agent %s missing from sessionList", agent)

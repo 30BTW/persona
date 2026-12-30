@@ -1,9 +1,11 @@
 package node
 
 import (
+	"cmp"
 	"context"
 	"os"
 
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec/codex/traex"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionhistory"
@@ -26,10 +28,10 @@ func (n *Node) traexThreads() map[string]codexAppThread {
 // traexThreadsForHome is codexPaginatedThreads, indirected so tests can count TRAE snapshot rebuilds.
 var traexThreadsForHome = codexPaginatedThreads
 
-// traexThreadIn is n.traexThread with the home's paginated snapshot memoized once per list pass (codexListPass): many
+// traexThreadIn is n.traexThread with the home's paginated snapshot memoized once per list pass (listRound): many
 // rows asking for a TRAE id then take one snapshot instead of re-acquiring its lock and map each time. A nil pass
 // resolves the snapshot directly, exactly as n.traexThread does.
-func (n *Node) traexThreadIn(id string, pass *codexListPass) (codexAppThread, bool) {
+func (n *Node) traexThreadIn(id string, pass *rolloutRound) (codexAppThread, bool) {
 	t, ok := pass.paginatedThreadOf(codexSource{home: n.traexHome(), thread: id})
 	if !ok {
 		return codexAppThread{}, false
@@ -54,20 +56,15 @@ func (n *Node) traexRefreshHistory(id string) {
 	_ = n.refreshCodexAppHistory(id)
 }
 
-// Keep a conversation readable and listed after its terminal exits, as for rollout-backed agents.
-func (n *Node) traexSessions(seen map[string]bool) []proto.Session {
-	return n.traexSessionsIn(seen, nil)
-}
-
-func (n *Node) traexSessionsIn(seen map[string]bool, pass *codexListPass) []proto.Session {
+func (n *Node) traexSessionsIn(seen map[string]bool, pass *listRound) []proto.Session {
 	var out []proto.Session
 	for id, t := range n.traexThreads() {
 		if seen[id] || !traex.Conversation(traex.Thread{ID: t.ID, Source: t.Source}) {
 			continue
 		}
 		s := traex.OfflineSession(id, t.Title, t.Cwd, t.Model, t.Effort, codexRouteTerminal, t.updated())
-		if p := n.traexPathIn(id, pass); p != "" {
-			if st, err := pass.stat(p); err == nil {
+		if p := n.traexPathIn(id, pass.rolloutFacts()); p != "" {
+			if st, err := pass.files().stat(p); err == nil {
 				m := n.meta(p, st)
 				s.LastText, s.Rev = snippet(m.lastText), st.Size()
 				s.UpdatedAt = traex.LatestActivity(s.UpdatedAt, m.activity)
@@ -83,7 +80,7 @@ func (n *Node) traexSessionsIn(seen map[string]bool, pass *codexListPass) []prot
 }
 
 // traexHistory lists every TRAE CLI conversation thread updated in the window, whatever its age or count: the
-// uncapped sessions.history counterpart of traexSessions (the live list reads the paginated state-DB snapshot). The
+// uncapped sessions.history counterpart of traexSessionsIn (the live list reads the paginated state-DB snapshot). The
 // paginated thread read has no age or row limit; the history scan additionally asks for archived threads so archived
 // TRAE conversations stay reachable. A database read that fails (no sqlite CLI, older schema) falls back to the
 // cached unarchived snapshot the live list uses.
@@ -118,7 +115,7 @@ func (n *Node) traexHistory(q historywire.Query, ownedOnly bool) []sessionhistor
 			continue
 		}
 		s := traex.HistorySession(id, t.Title, t.Cwd, t.Model, t.Effort, codexRouteTerminal, updated, rev, lastText, archived[id])
-		n.decorate(&s)
+		n.decorateIn(&s, nil)
 		var r historywire.Row
 		r.Session = s
 		r.Source = historySourceTraex
@@ -150,3 +147,65 @@ func (n *Node) traexArchivedSet(home string) map[string]bool {
 	}
 	return readCodexArchivedIDs(context.Background(), db)
 }
+
+// traexCLI is TRAE CLI: Codex's screen and files under a home of its own, with no app-server.
+type traexCLI struct{ plainCLI }
+
+func (traexCLI) owner(m paneSend) paneOwner { return traexSend{codexSend{paneSend: m}} }
+func (traexCLI) live(r *listedPane) liveRow { return traexPaneRow{r} }
+func (traexCLI) resumable() bool            { return true }
+
+// endedTraexLocked is the TRAE sessions live at the last list and no more, now that agents are. n.mu is held.
+func (n *Node) endedTraexLocked(agents map[string]host.Agent) (ended []string) {
+	live := map[string]bool{}
+	for id, a := range agents {
+		if a.Agent == traexAgent {
+			live[id] = true
+		}
+	}
+	for id := range n.traexLive {
+		if !live[id] {
+			ended = append(ended, id)
+		}
+	}
+	n.traexLive = live
+	return ended
+}
+
+// traexPaneRow is the row of a live TRAE CLI pane.
+type traexPaneRow struct{ *listedPane }
+
+func (r traexPaneRow) identify() bool {
+	title := r.n.traexTitle(r.id) // the thread's name; the terminal title adds " | <directory>"
+	if r.pane.Kind != host.Botmux {
+		r.s.Title, r.s.CodexRoute, r.s.CodexRouteNote = title, codexRouteTerminal, "TRAE CLI 没有共享的 app-server"
+	} else if title != "" {
+		r.s.Title = title
+	}
+	return true
+}
+
+func (r traexPaneRow) settled() {
+	if r.s.Status != proto.StatusWorking {
+		r.n.traexRefreshHistory(r.id)
+	}
+}
+
+func (r traexPaneRow) said(m quickMeta) (title, model string) { return "", m.model }
+
+func (r traexPaneRow) modes() {
+	t, ok := r.n.traexThread(r.id)
+	if !ok {
+		return
+	}
+	s := &r.s
+	s.Title, s.Model = cmp.Or(s.Title, t.Title), cmp.Or(s.Model, t.Model)
+	// Projected history with no turns yet has a synthetic file mtime; keep the database timestamp.
+	synthetic := r.meta.activity.IsZero() && r.path != ""
+	if updated := t.updated(); !updated.IsZero() && (synthetic || s.UpdatedAt.IsZero() || updated.After(s.UpdatedAt)) {
+		s.UpdatedAt = updated
+	}
+}
+
+func (r traexPaneRow) merge()         {} // its conversation is on disk, read already
+func (r traexPaneRow) archived() bool { return cachedCodexArchivedInDB(r.n.traexHome(), r.id) }

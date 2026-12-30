@@ -16,7 +16,7 @@ import (
 func TestCodexAssistantWindowsExtendedLengthRolloutPath(t *testing.T) {
 	n := codexTestNode(t)
 	n.codices = newCodexRegistry()
-	home := sessionScopePath(t.TempDir())
+	home := sessionScopePathIn(t.TempDir(), nil)
 	n.configureCodex(proto.CodexConfig{Homes: []string{home}, LegacyHome: home})
 
 	asstDir := identity.AssistantDir(n.home)
@@ -98,7 +98,7 @@ func TestCodexAssistantWindowsExtendedLengthRolloutPath(t *testing.T) {
 	n.codices.threads[sid] = codexSource{home: home, thread: threadID, path: verbatimRollout}
 	n.codices.mu.Unlock()
 
-	listed, visible := n.listedCodexSource(sid, codexSource{home: home, thread: threadID, path: verbatimRollout}, newCodexListPass())
+	listed, visible := n.listedCodexSource(sid, codexSource{home: home, thread: threadID, path: verbatimRollout}, newListRound().codex)
 	if !visible || listed.path != rollout {
 		t.Fatalf("listedCodexSource = (%+v, %v), want visible path %q", listed, visible, rollout)
 	}

@@ -76,7 +76,7 @@ func (n *Node) claudeTakeoverSource(id string) (claudeTakeoverSource, error) {
 	}
 	st, _ := n.state.get(id)
 	path := n.claudeTranscript(id, true)
-	if st.IsSubagent || path == "" || !n.forkable(proto.Session{SessionID: id, Agent: "claude"}) {
+	if st.IsSubagent || path == "" || !n.forkableIn(proto.Session{SessionID: id, Agent: "claude"}, nil) {
 		return claudeTakeoverSource{}, claudeTakeoverRefusal("unsupported")
 	}
 	profile := claudeTranscriptProfile(path)
@@ -86,7 +86,7 @@ func (n *Node) claudeTakeoverSource(id string) (claudeTakeoverSource, error) {
 	}
 	m := n.meta(path, file)
 	cwd := claudeTranscriptCwd(path, st.Cwd, m.start, m.cwd)
-	if cwd == "" || identity.IsAssistantDir(cwd) || !n.sessionScopeAllows(cwd) || n.listBlocked(id, cwd) {
+	if cwd == "" || identity.IsAssistantDir(cwd) || !n.sessionScopeAllows(cwd) || n.listBlockedIn(id, cwd, nil) {
 		return claudeTakeoverSource{}, claudeTakeoverRefusal("unsupported")
 	}
 	var indexed bool

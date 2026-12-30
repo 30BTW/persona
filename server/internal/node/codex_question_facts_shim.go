@@ -17,7 +17,7 @@ func (n *Node) nativeQuestionVisible(row proto.Session, own func() ownPersona) b
 			n.restoreSessionCwd(&row, st)
 		}
 	}
-	return row.SessionID != "" && n.sessionSourceVisible(&row, own) && !n.listBlocked(row.SessionID, row.Cwd)
+	return row.SessionID != "" && n.sessionSourceVisible(&row, own) && !n.listBlockedIn(row.SessionID, row.Cwd, nil)
 }
 
 func (n *Node) nativeQuestionRow(ctx context.Context, id string) (proto.Session, bool) {

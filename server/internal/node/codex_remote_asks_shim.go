@@ -168,7 +168,7 @@ func (c *codexRemote) approvalParentSession(t remoteThread) string {
 		if !codexhome.AssistantRolloutIn(src.home, src.path) || rolloutThreadID(src.home, src.path) != src.thread {
 			return ""
 		}
-		origin := readCodexOrigin(src.path)
+		origin := readCodexOriginIn(src.path, nil)
 		if origin.guardian {
 			return ""
 		}

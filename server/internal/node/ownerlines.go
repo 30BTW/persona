@@ -893,7 +893,7 @@ func latest(a, b time.Time) time.Time {
 
 // feedOwnerLines hands the report the poll's rows whose transcript grew, while the manager takes it
 // (managerOwnerLines).
-func (n *Node) feedOwnerLines(list []proto.Session, pass *codexListPass) {
+func (n *Node) feedOwnerLines(list []proto.Session, pass *listRound) {
 	if !n.managerOwnerLines.Load() || n.peer == nil {
 		return
 	}
@@ -922,7 +922,7 @@ func (n *Node) feedOwnerLines(list []proto.Session, pass *codexListPass) {
 			continue
 		}
 		rowPass := pass
-		if pass != nil && pass.unavailable[id] {
+		if pass.codexFacts().rowUnavailable(id) {
 			// A carried-forward row has no current transcript observation in the list pass.
 			rowPass = nil
 		}

@@ -101,7 +101,7 @@ func hubPipe(t *testing.T, n *Node) <-chan hubPush {
 }
 
 // boundedTestNode returns a remoteTestNode with the production Codex home index wait budgets
-// (codexHomeScanWait and codexHomeListWait), for tests that deliberately block a home's scan.
+// (codexhome.DefaultScanWait and DefaultListWait), for tests that deliberately block a home's scan.
 func boundedTestNode(t *testing.T) *Node {
 	t.Helper()
 	n := remoteTestNode(t)

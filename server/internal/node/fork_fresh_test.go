@@ -40,7 +40,7 @@ func TestBranchStaysFreshAcrossANodeRestart(t *testing.T) {
 	n.freshForks = nil // the restart: what the node kept in memory is gone, its state is what the hub had
 	n.mu.Unlock()
 	row := proto.Session{SessionID: branch, Agent: "claude", Status: proto.StatusOffline}
-	n.markStopped(&row)
+	n.markStoppedIn(&row, nil)
 	if row.ReadOnlyReason != "" || row.Capabilities != nil {
 		t.Fatalf("after a restart the branch is listed as a stopped Agent: %+v", row)
 	}

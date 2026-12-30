@@ -353,14 +353,7 @@ func (n *Node) scanOffline() []proto.Session {
 	return out
 }
 
-// codexAssistantsAtRest lists the assistant's Codex conversations whose process has been let go (nodeassistant.IdleTimeout).
-// scanOffline reads only Claude's projects and codexSessions keeps the assistant's out of Agents, so such a conversation
-// had no row at all, and every client turned its composer off, with nothing left to send the message that resumes it (#2126).
-func (n *Node) codexAssistantsAtRest(seen map[string]bool) []proto.Session {
-	return n.codexAssistantsAtRestIn(seen, nil)
-}
-
-func (n *Node) codexAssistantsAtRestIn(seen map[string]bool, pass *codexListPass) []proto.Session {
+func (n *Node) codexAssistantsAtRestIn(seen map[string]bool, pass *listRound) []proto.Session {
 	if n.state == nil || n.codices == nil {
 		return nil
 	}
@@ -375,19 +368,19 @@ func (n *Node) codexAssistantsAtRestIn(seen map[string]bool, pass *codexListPass
 		if seen[id] {
 			continue
 		}
-		cwd := n.resolvedCodexAssistantDir(id, sessionState{Cwd: stored}, pass)
+		cwd := n.resolvedCodexAssistantDir(id, sessionState{Cwd: stored}, pass.codexFacts())
 		if cwd == "" {
 			continue
 		}
-		src, ok := n.codexAssistantResumeSource(id, pass)
+		src, ok := n.codexAssistantResumeSource(id, pass.rolloutFacts())
 		if !ok {
 			continue
 		}
-		path := rolloutPathIn(src.home, src.thread, pass)
+		path := rolloutPathIn(src.home, src.thread, pass.rolloutFacts())
 		if path == "" {
 			continue
 		}
-		st, err := pass.stat(path)
+		st, err := pass.files().stat(path)
 		if err != nil || filepath.Base(filepath.Dir(path)) == "archived_sessions" ||
 			!keep[id] && time.Since(st.ModTime()) > offlineWindow {
 			continue

@@ -87,7 +87,7 @@ func TestUltracodeBusyIgnoresBackgroundWork(t *testing.T) {
 			}
 			if !ended {
 				running := false
-				m := n.ultracodeMeta(id)
+				m := n.ultracodeMetaIn(id, nil)
 				for _, w := range n.workflows(id, m.wf, m.wfScript) {
 					running = running || w.Running
 				}

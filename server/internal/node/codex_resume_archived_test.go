@@ -247,7 +247,7 @@ func TestArchivedCodexResumableWithStaleCachedPath(t *testing.T) {
 	listSessions(t, n) // caches the pre-archive sessions/... path in n.codices
 	home := canonicalCodexHome(n.codexHome(), n.home)
 	moveCodexRollout(t, home, startThread, true)
-	if !n.codexResumable(t.Context(), startThread) {
+	if !n.codexResumableIn(t.Context(), startThread, nil) {
 		t.Fatal("codexResumable returned false after rollout moved to archived_sessions")
 	}
 	command := stubCodexArchiveCommand(t)

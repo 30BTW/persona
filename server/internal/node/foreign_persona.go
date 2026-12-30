@@ -61,7 +61,7 @@ func (c *listHomeAlias) resolve(home string, now time.Time, lookup func(string) 
 	return c.real
 }
 
-func ownPersonaWithHome(home, homeReal string, pass *codexListPass, fold bool, dataDirs ...string) ownPersona {
+func ownPersonaWithHome(home, homeReal string, pass *listFS, fold bool, dataDirs ...string) ownPersona {
 	bases := localpath.DataDirs(home, homeReal, pass.evalSymlinks, dataDirs...)
 	o := ownPersona{dirs: bases, projects: map[string]bool{}}
 	o.guestProjects = make([]string, 0, len(bases))

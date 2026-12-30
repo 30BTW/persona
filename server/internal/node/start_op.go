@@ -323,8 +323,8 @@ func (n *Node) settleSessionStart(ctx context.Context, method string, p *session
 	if err := n.identityConflict(method, p); err != nil {
 		return nil, release, err
 	}
-	if n.externalCodex(p.ResumeSessionID) && !n.codexResumable(withStartHost(ctx, p.Host), p.ResumeSessionID) { // codex_resume.go
-		if src, ok := n.codexSource(p.ResumeSessionID); ok && codexAppOrigin(src) {
+	if n.externalCodex(p.ResumeSessionID) && !n.codexResumableIn(withStartHost(ctx, p.Host), p.ResumeSessionID, nil) { // codex_resume.go
+		if src, ok := n.codexSource(p.ResumeSessionID); ok && codexAppOriginIn(src, nil) {
 			if running, _ := n.codexAppRunningNow(src.home); running {
 				return nil, release, refusal("codex_read_only", i18n.T(i18n.From(ctx), "codex-takeover.app_running"), nil)
 			}

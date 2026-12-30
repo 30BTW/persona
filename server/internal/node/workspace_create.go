@@ -47,9 +47,9 @@ func (n *Node) createWorkspaceProjectWithBindings(ctx context.Context, path, nam
 	}
 	// Resolve aliases and existing ancestors before creating a directory or calling
 	// a desktop API. A renamed request for an already bound folder has no effects.
-	canonical := folderKey(sessionScopePath(path))
+	canonical := folderKey(sessionScopePathIn(path, nil))
 	for _, bound := range boundDirectories {
-		if p := n.resolvePath(bound, ""); p != "" && folderKey(sessionScopePath(p)) == canonical {
+		if p := n.resolvePath(bound, ""); p != "" && folderKey(sessionScopePathIn(p, nil)) == canonical {
 			return empty, errors.New("project directory is already bound")
 		}
 	}

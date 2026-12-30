@@ -14,16 +14,11 @@ import (
 // node/agentexec/agy (exited.go); this file supplies Node's runtime rows, presence lock sweep, pane map, and
 // transcript metadata reads.
 
-// markAgyExited lists the companion's rows whose agy CLI exited as offline, and those an agy in an unknown terminal
-// has open as view only.
-func (n *Node) markAgyExited(list []proto.Session) { n.markAgyExitedIn(list, nil) }
-
-// markAgyExitedIn is markAgyExited with the list pass's path resolutions and guest-directory memo (nil for fresh checks).
-func (n *Node) markAgyExitedIn(list []proto.Session, pass *codexListPass) {
+func (n *Node) markAgyExitedIn(list []proto.Session, pass *listRound) {
 	n.projectAgyExits(list, true, pass)
 }
 
-func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool, pass *codexListPass) {
+func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool, pass *listRound) {
 	companionRaw := n.runtimes.agyCompanionRows()
 	if len(companionRaw) == 0 {
 		return
@@ -43,7 +38,7 @@ func (n *Node) projectAgyExits(list []proto.Session, terminalCapabilities bool, 
 		agyConversationID,
 		n.agyRootKnownFor,
 		agyPresenceLockSweep,
-		func(s *proto.Session, conversation string) { n.agyRuntimeTaskLogs(s, conversation, pass) },
+		func(s *proto.Session, conversation string) { n.agyRuntimeTaskLogs(s, conversation, pass.agyFacts()) },
 		func(conversation string) bool {
 			if panes == nil {
 				panes = n.agyLivePanes()

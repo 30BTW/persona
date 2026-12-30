@@ -45,14 +45,7 @@ var codexProjectRoots = struct {
 	pending:   make(map[string]*codexProjectRun),
 }
 
-// codexRepositoryMarker reports whether cwd or an ancestor has a .git entry.
-func codexRepositoryMarker(cwd string) bool {
-	return codexhierarchy.RepositoryMarker(cwd)
-}
-
-var codexProjectResolve = resolveCodexProjectRoot
-
-func resolveCodexProjectRoot(clean string) (string, string) {
+var codexProjectResolve = func(clean string) (string, string) {
 	return codexhierarchy.ResolveRoot(clean, realPath, git)
 }
 
@@ -157,13 +150,9 @@ func codexProjectRoot(cwd string, cache map[string]string) string {
 	}
 }
 
-func (n *Node) decorateCodexSession(s *proto.Session, src codexSource, legacy string, projects map[string]string) {
-	n.decorateCodexSessionIn(s, src, legacy, projects, nil)
-}
-
-// decorateCodexSessionIn is decorateCodexSession with the App's state looked up once per home in a list pass
-// (codexListPass).
-func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy string, projects map[string]string, pass *codexListPass) {
+// decorateCodexSessionIn places a thread's row and names its source, with the App's state looked up once per home in a list pass
+// (listRound).
+func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy string, projects map[string]string, pass *codexRound) {
 	origin := codexThreadOriginIn(src, pass) // a rollout's first line, else the App's database row (#8191)
 	s.ParentThreadID = firstNonEmpty(s.ParentThreadID, origin.parent)
 	s.IsSubagent = s.IsSubagent || origin.sub || s.ParentThreadID != ""
@@ -186,7 +175,7 @@ func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy 
 	}
 	if !origin.desktopThread(src, pass) {
 		// An App chat whose rollout is gone is grouped as one with a rollout (codex_appdb.go).
-		if _, app := codexAppThreadOfIn(src, pass); !app {
+		if _, app := codexAppThreadOfIn(src, pass.rolloutFacts()); !app {
 			return
 		}
 	}
@@ -221,7 +210,7 @@ func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy 
 		}
 	}
 	// A chat the App keeps in no project (projectless-thread-ids) is under "Codex chats", as the App's sidebar lists it
-	// and placeCodexDesktop placed it, whatever folder the App made for it (~/Documents/Codex/<date>/<name>): by its
+	// and placeCodexDesktopIn placed it, whatever folder the App made for it (~/Documents/Codex/<date>/<name>): by its
 	// folder it was a project of its own. A subagent goes by its chat: resolveCodexHierarchy gives it its chat's place,
 	// but not when the chat is not listed (archived in the App, or read from its database without sqlite3).
 	// A project is named as the App names it when its folder is the repository's root (folderName), else by the folder,
@@ -235,7 +224,7 @@ func (n *Node) decorateCodexSessionIn(s *proto.Session, src codexSource, legacy 
 }
 
 // projectSpace prefixes the space of a repository's desktop-app sessions on a computer, the root following it: the Codex
-// App's chats in a project (decorateCodexSession) and the Claude desktop app's sessions (placeClaudeDesktop) alike, so
+// App's chats in a project (decorateCodexSessionIn) and the Claude desktop app's sessions (placeClaudeDesktop) alike, so
 // both apps' sessions of a repository are one project. The name is the Codex App's from before Claude's were placed:
 // pins and clients' remembered sections name spaces by it.
 const projectSpace = "codex-project:"
@@ -249,7 +238,7 @@ func resolveCodexHierarchy(sessions []proto.Session) {
 // programRun: a one-shot run a program started (`codex exec`, an SDK; an evaluation opens dozens at once, #2131),
 // known only from its rollout: not one of the user's agents. A thread a shared app-server holds is drivable and stays,
 // as does a run the Codex App lists in its sidebar.
-func (n *Node) programRun(id string, src codexSource, pass *codexListPass) bool {
+func (n *Node) programRun(id string, src codexSource, pass *codexRound) bool {
 	if src.path == "" || !readCodexOriginIn(src.path, pass).exec {
 		return false
 	}

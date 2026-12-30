@@ -124,7 +124,7 @@ func (n *Node) canResumeAgy(ctx context.Context, h *runtimeConn, launcher, id st
 func (n *Node) runtimeAssistant(id string) bool { return n.runtimeAssistantIn(id, nil) }
 
 // runtimeAssistantIn is runtimeAssistant with the list pass's path resolutions and guest-directory memo (nil for fresh checks).
-func (n *Node) runtimeAssistantIn(id string, pass *codexListPass) bool {
+func (n *Node) runtimeAssistantIn(id string, pass *listRound) bool {
 	return runtimeSessionID(id) && n.isAssistantSessionIn(id, pass)
 }
 func (n *Node) strictRuntimeSession(id string, strict bool) bool {
@@ -1469,7 +1469,7 @@ func (b *cappedBuffer) Write(p []byte) (int, error) {
 func fileExists(p string) bool {
 	return runtimeextras.FileExists(p, nil)
 }
-func transcriptFileExistsIn(p string, pass *codexListPass) bool {
+func transcriptFileExistsIn(p string, pass *listFS) bool {
 	return runtimeextras.FileExists(p, pass.pathPresence)
 }
 

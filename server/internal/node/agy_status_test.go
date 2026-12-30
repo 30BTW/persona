@@ -12,7 +12,7 @@ import (
 
 // Pure cross-verification cases and conversation_summaries.db reads live in
 // server/internal/node/agentexec/agy/status_test.go. Keep the terminal-mapping
-// and Node.liveStatus wiring check here.
+// and Node.liveStatusIn wiring check here.
 func TestAgyStatusBlockedTerminalWiring(t *testing.T) {
 	now := time.Now()
 	a := fromTerminal(herdrcore.Terminal{
@@ -25,11 +25,11 @@ func TestAgyStatusBlockedTerminalWiring(t *testing.T) {
 	}
 	n := &Node{home: t.TempDir()}
 	n.workSent.mark(a.PaneID, now)
-	if got := n.liveStatus("agy-test", a, now); got != proto.StatusBlocked {
+	if got := n.liveStatusIn("agy-test", a, now, nil); got != proto.StatusBlocked {
 		t.Fatalf("unhealed blocked liveStatus = %q, want %q", got, proto.StatusBlocked)
 	}
 	a.AgentStatus = proto.StatusIdle
-	if got := n.liveStatus("agy-test", a, now); got != proto.StatusWorking {
+	if got := n.liveStatusIn("agy-test", a, now, nil); got != proto.StatusWorking {
 		t.Fatalf("recent-send idle liveStatus = %q, want %q", got, proto.StatusWorking)
 	}
 }

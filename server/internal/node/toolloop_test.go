@@ -39,11 +39,11 @@ func TestToolLoopIncrementalAndListPush(t *testing.T) {
 		call := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","id":%q,"name":"Read","input":{"file_path":"a"}}]}}`+"\n", at, fmt.Sprint(i))
 		result := fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":%q,"content":"ok"}]}}`+"\n", at, fmt.Sprint(i))
 		appendText(call + result[:len(result)/2])
-		if got := n.toolLoopOf("s"); i == 3 && got != nil {
+		if got := n.toolLoopOfIn("s", nil); i == 3 && got != nil {
 			t.Fatalf("incomplete result counted: %+v", got)
 		}
 		appendText(result[len(result)/2:])
-		got := n.toolLoopOf("s")
+		got := n.toolLoopOfIn("s", nil)
 		if i < 3 && got != nil {
 			t.Fatalf("early candidate: %+v", got)
 		}
@@ -59,7 +59,7 @@ func TestToolLoopIncrementalAndListPush(t *testing.T) {
 		}
 	}
 	appendText(`{"type":"user","message":{"content":"new message"}}` + "\n")
-	if got := n.toolLoopOf("s"); got != nil {
+	if got := n.toolLoopOfIn("s", nil); got != nil {
 		t.Fatalf("new message did not clear candidate: %+v", got)
 	}
 	if key := listKey([]proto.Session{{SessionID: "s"}}); key == lastKey {
@@ -175,7 +175,7 @@ func TestToolLoopRetriesAfterReadFailure(t *testing.T) {
 				records[i] = fmt.Sprintf(`{"type":"assistant","timestamp":"2026-01-01T00:00:0%dZ","message":{"content":[{"type":"tool_use","id":"%d","name":"Read","input":{}}]}}`+"\n"+`{"type":"user","timestamp":"2026-01-01T00:00:0%dZ","message":{"content":[{"type":"tool_result","tool_use_id":"%d","content":"ok"}]}}`+"\n", i, i, i, i)
 			}
 			appendFile(t, path, strings.Join(records[:3], ""))
-			if got := n.toolLoopOf("s"); got != nil {
+			if got := n.toolLoopOfIn("s", nil); got != nil {
 				t.Fatalf("early candidate: %+v", got)
 			}
 			st, err := os.Stat(path)
@@ -190,7 +190,7 @@ func TestToolLoopRetriesAfterReadFailure(t *testing.T) {
 			m := readToolLoop(readPath, toolLoopStaleInfo{FileInfo: st, size: st.Size() + 100}, n.metas[path])
 			n.metas[path] = m
 			appendFile(t, path, records[3])
-			if got := n.toolLoopOf("s"); got == nil || got.Count != 4 {
+			if got := n.toolLoopOfIn("s", nil); got == nil || got.Count != 4 {
 				t.Fatalf("read failure lost the preceding calls: %+v", got)
 			}
 		})
@@ -208,11 +208,11 @@ func TestToolLoopLargeResultsIncremental(t *testing.T) {
 		call := fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","id":%q,"name":"Read","input":{}}]}}`+"\n", at, fmt.Sprint(i))
 		result := fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","tool_use_id":%q,"content":%q}]}}`+"\n", at, fmt.Sprint(i), strings.Repeat("x", quickTail+1))
 		appendFile(t, path, call+result[:len(result)/2])
-		if got := n.toolLoopOf("s"); got != nil {
+		if got := n.toolLoopOfIn("s", nil); got != nil {
 			t.Fatalf("incomplete result counted: %+v", got)
 		}
 		appendFile(t, path, result[len(result)/2:])
-		got := n.toolLoopOf("s")
+		got := n.toolLoopOfIn("s", nil)
 		if i == 3 && (got == nil || got.Count != 4) {
 			t.Fatalf("large results missed: %+v", got)
 		}
@@ -232,7 +232,7 @@ func TestToolLoopLargeTailAndRewrites(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{paths: map[string]string{"s": path}, metas: map[string]quickMeta{}}
-	if got := n.toolLoopOf("s"); got == nil || got.Count != 4 {
+	if got := n.toolLoopOfIn("s", nil); got == nil || got.Count != 4 {
 		t.Fatalf("tail missed large results: %+v", got)
 	}
 	changed := strings.Replace(original, `"content":"xxx`, `"content":"yxx`, 1)
@@ -243,13 +243,13 @@ func TestToolLoopLargeTailAndRewrites(t *testing.T) {
 	if err := os.Chtimes(path, stamp, stamp); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.toolLoopOf("s"); got != nil {
+	if got := n.toolLoopOfIn("s", nil); got != nil {
 		t.Fatalf("same-size rewrite retained candidate: %+v", got)
 	}
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := n.toolLoopOf("s"); got == nil || got.Count != 4 {
+	if got := n.toolLoopOfIn("s", nil); got == nil || got.Count != 4 {
 		t.Fatalf("truncation did not rebuild candidate: %+v", got)
 	}
 }
@@ -260,12 +260,12 @@ func TestToolLoopSkipsOverlongPartialLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{paths: map[string]string{"s": path}, metas: map[string]quickMeta{}}
-	if got := n.toolLoopOf("s"); got != nil {
+	if got := n.toolLoopOfIn("s", nil); got != nil {
 		t.Fatalf("unexpected candidate: %+v", got)
 	}
 	// This apparent call is still part of the skipped line and must not count.
 	appendFile(t, path, `{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","id":"0","name":"Read","input":{}}]}}`+"\n")
-	n.toolLoopOf("s")
+	n.toolLoopOfIn("s", nil)
 	var body strings.Builder
 	for i := 0; i < 4; i++ {
 		fmt.Fprintf(&body, `{"type":"user","timestamp":"2026-01-01T00:00:0%dZ","message":{"content":[{"type":"tool_result","tool_use_id":"%d","content":"ok"}]}}`+"\n", i, i)
@@ -274,11 +274,11 @@ func TestToolLoopSkipsOverlongPartialLine(t *testing.T) {
 		}
 	}
 	appendFile(t, path, body.String())
-	if got := n.toolLoopOf("s"); got != nil {
+	if got := n.toolLoopOfIn("s", nil); got != nil {
 		t.Fatalf("partial line counted as a call: %+v", got)
 	}
 	appendFile(t, path, `{"type":"assistant","timestamp":"2026-01-01T00:00:04Z","message":{"content":[{"type":"tool_use","id":"4","name":"Read","input":{}}]}}`+"\n"+`{"type":"user","timestamp":"2026-01-01T00:00:04Z","message":{"content":[{"type":"tool_result","tool_use_id":"4","content":"ok"}]}}`+"\n")
-	if got := n.toolLoopOf("s"); got == nil || got.Count != 4 {
+	if got := n.toolLoopOfIn("s", nil); got == nil || got.Count != 4 {
 		t.Fatalf("did not recover after overlong line: %+v", got)
 	}
 }
@@ -296,12 +296,12 @@ func TestToolLoopLargeGapDoesNotReuseOldCandidate(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		fmt.Fprintf(f, `{"type":"assistant","timestamp":"2026-01-01T00:00:0%dZ","message":{"content":[{"type":"tool_use","id":"%d","name":"Read","input":{}}]}}`+"\n"+`{"type":"user","timestamp":"2026-01-01T00:00:0%dZ","message":{"content":[{"type":"tool_result","tool_use_id":"%d","content":"ok"}]}}`+"\n", i, i, i, i)
 	}
-	if got := n.toolLoopOf("s"); got == nil {
+	if got := n.toolLoopOfIn("s", nil); got == nil {
 		t.Fatal("candidate missing")
 	}
 	fmt.Fprintln(f, strings.Repeat("x", toolLoopReadLimit+1))
 	f.Close()
-	if got := n.toolLoopOf("s"); got != nil {
+	if got := n.toolLoopOfIn("s", nil); got != nil {
 		t.Fatalf("old candidate after large gap: %+v", got)
 	}
 }

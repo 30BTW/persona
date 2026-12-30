@@ -29,7 +29,7 @@ func TestAssistantQueueFollowsCommandLifecycle(t *testing.T) {
 	if len(lines) != 3 || lines[0].id == "" || lines[0].id == lines[1].id {
 		t.Fatalf("user lines %+v, want each with an id of its own", lines)
 	}
-	list := n.assistantSessions()
+	list := n.assistantSessionsIn(nil)
 	if len(list) != 1 || !list[0].Capabilities.QueueExpected || !slices.Equal(list[0].Queued, []string{"first", "second"}) {
 		t.Fatalf("listed %+v, want first and second queued", list)
 	}
@@ -39,7 +39,7 @@ func TestAssistantQueueFollowsCommandLifecycle(t *testing.T) {
 		t.Fatalf("queue %q after first started", got)
 	}
 	p.ReleaseTurn()
-	if list := n.assistantSessions(); len(list[0].Queued) != 0 {
+	if list := n.assistantSessionsIn(nil); len(list[0].Queued) != 0 {
 		t.Fatalf("an idle conversation lists %q queued", list[0].Queued)
 	}
 }

@@ -239,7 +239,8 @@ func (n *Node) codexCardsNow(ctx context.Context, only string) []codexCard {
 			}
 			continue
 		}
-		path, title := n.codexPath(id), n.codexTitle(id)
+		path := n.codexPath(id)
+		title, _ := n.codexTitleIn(id, nil)
 		if a.kind == traexAgent {
 			path, title = n.traexPath(id), n.traexTitle(id)
 		}

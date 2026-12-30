@@ -96,7 +96,7 @@ func parseProcessEnviron(raw []byte) map[string]string {
 }
 
 func (n *Node) managedLauncherProcess(id string) (pid int, start string) {
-	pid, start = n.agentProcess(id)
+	pid, start = n.agentProcessIn(id, nil)
 	if pid > 0 && start == "" { // older session files do not record a platform-specific process start
 		start = procStartMark(pid)
 	}

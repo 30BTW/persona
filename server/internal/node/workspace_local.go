@@ -338,13 +338,13 @@ func (n *Node) codexStopProof(ctx context.Context, id string, idleDaemon bool, s
 	return localws.RunStableStopProof(ctx, observe, func() localws.LaunchStateStamp { return n.launchStateStamp(id) }, clear, n.refreshStrictOrNoHost, func(ctx context.Context) bool {
 		src, ok := n.codexSource(id)
 		if !ok || !rolloutUUID(src.thread) || src.home == "" || !n.codices.matchesSourceID(id, src) ||
-			n.codexRolloutFresh(src.path) || codexAppOrigin(src) && n.codexDesktopConflict(src, true, nil) {
+			n.codexRolloutFresh(src.path) || codexAppOriginIn(src, nil) && n.codexDesktopConflict(src, true, nil) {
 			return false
 		}
 		if !idleDaemon {
 			return n.codexThreadUnheld(ctx, id, src)
 		}
-		if src.path == "" || n.runtimes.holdsNativeThread(id, src.thread) || n.codexWriterLockHeld(src) {
+		if src.path == "" || n.runtimes.holdsNativeThread(id, src.thread) || n.codexWriterLockHeldIn(src, nil) {
 			return false
 		}
 		n.codices.mu.Lock()

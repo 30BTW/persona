@@ -292,7 +292,7 @@ func TestHerdrTraexPanesAreMergedIntoTheList(t *testing.T) {
 		t.Fatalf("no TRAE CLI session: %v", ids(list))
 	}
 	// No rollout, and its herdr tab has a name: the title stays empty rather than the directory's name, so the apps
-	// name it by its tab (slot_name; decorate, #11631, docs/protocol/protocol.md).
+	// name it by its tab (slot_name; decorateIn, #11631, docs/protocol/protocol.md).
 	if tr.Agent != traexAgent || tr.Status != proto.StatusWorking || tr.PaneID != "w3:p2" || tr.SpaceName != "tools" ||
 		tr.SlotName != "traex" || tr.SlotIndex != 2 || tr.Title != "" || tr.Cwd != "/tmp/tools/sub" {
 		t.Errorf("TRAE CLI session %+v", tr)

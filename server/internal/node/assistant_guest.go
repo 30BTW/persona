@@ -150,10 +150,7 @@ func (n *Node) guestKindOf(id string) string {
 	return nodeassistant.W122GuestKindOf(w122GuestDeps{n: n}, id)
 }
 
-// roomState: st is a meeting's room: its kind says so, or, a record that lost its kind (kept by a manager that did not
-// store it), its directory is a room's.
-func (n *Node) roomState(st sessionState) bool { return n.roomStateIn(st, nil) }
-func (n *Node) roomStateIn(st sessionState, pass *codexListPass) bool {
+func (n *Node) roomStateIn(st sessionState, pass *listRound) bool {
 	return st.GuestKind == guestMeeting ||
 		(st.GuestKind == "" || st.GuestKind == "revoked") && pass.guestDirs().room(n, st.Cwd)
 }
@@ -185,7 +182,7 @@ func (n *Node) checkAgentVisitor(ctx context.Context, resume, given, cwd string,
 // guestDirMemo keeps guest-directory answers by working directory and root spellings by kind for one list pass.
 // A nil memo uses current filesystem results.
 type guestDirMemo struct {
-	pass *codexListPass
+	pass *listRound
 	seen map[guestDirKey]bool
 	memo assistant.GuestDirMemo
 }
@@ -197,12 +194,12 @@ func (m *guestDirMemo) room(n *Node, cwd string) bool {
 func (m *guestDirMemo) ext(n *Node, cwd string) bool { return m.of(n, "guest", cwd, extensionGuestDir) }
 
 // of runs the full check only when cwd could be under a guest root, with links resolved on either side.
-func (m *guestDirMemo) of(n *Node, name, cwd string, check func(string, []string, *codexListPass) bool) bool {
+func (m *guestDirMemo) of(n *Node, name, cwd string, check func(string, []string, *listFS) bool) bool {
 	cwd = proto.ExpandHome(strings.TrimSpace(cwd), n.home)
 	if cwd == "" {
 		return false
 	}
-	var pass *codexListPass
+	var pass *listRound
 	var inner *assistant.GuestDirMemo
 	if m != nil {
 		if v, ok := m.seen[guestDirKey{name, cwd}]; ok {
@@ -210,13 +207,13 @@ func (m *guestDirMemo) of(n *Node, name, cwd string, check func(string, []string
 		}
 		pass, inner = m.pass, &m.memo
 	}
-	v := inner.Match(name, cwd, pass.ownPersona(n).dirs, guestPathResolver(pass), identity.NodePath, func(c string, bases []string) bool { return check(c, bases, pass) })
+	v := inner.Match(name, cwd, pass.ownPersona(n).dirs, guestPathResolver(pass.files()), identity.NodePath, func(c string, bases []string) bool { return check(c, bases, pass.files()) })
 	if m != nil {
 		m.seen[guestDirKey{name, cwd}] = v
 	}
 	return v
 }
-func (n *Node) guestSessionInfoLookup(id, fallbackCwd string, lookDisk bool, pass *codexListPass) (isGuest, isRoom bool, kind string, tools []string, cwd string) {
+func (n *Node) guestSessionInfoLookup(id, fallbackCwd string, lookDisk bool, pass *listRound) (isGuest, isRoom bool, kind string, tools []string, cwd string) {
 	return nodeassistant.W122GuestResolveSession(w122GuestDeps{n: n, pass: pass, lookDisk: lookDisk}, subagentSep, id, fallbackCwd)
 }
 func (n *Node) validateGuestRuntimePolicy(isRoom bool, kind string, tools []string, cwd string) error {
@@ -224,7 +221,7 @@ func (n *Node) validateGuestRuntimePolicy(isRoom bool, kind string, tools []stri
 }
 func guestPathCaseFold() bool       { return nodeassistant.W122GuestPathFold() }
 func foldGuestPath(p string) string { return nodeassistant.W122GuestFoldPath(p) }
-func guestPathResolver(pass *codexListPass) assistant.PathResolver {
+func guestPathResolver(pass *listFS) assistant.PathResolver {
 	if pass == nil {
 		return nodeassistant.W122GuestDefaultPathResolver()
 	}
@@ -242,7 +239,7 @@ func pathEqualOrUnder(candidate, target string) bool {
 func (n *Node) guestExtensionCwd(cwd string) bool {
 	return (*guestDirMemo)(nil).ext(n, cwd)
 }
-func extensionGuestDir(cwd string, bases []string, pass *codexListPass) bool {
+func extensionGuestDir(cwd string, bases []string, pass *listFS) bool {
 	return nodeassistant.W122GuestExtensionGuestDir(cwd, bases, guestPathResolver(pass))
 }
 func (n *Node) checkGuestCwd(isRoom bool, cwd string) error {
@@ -257,19 +254,15 @@ func (n *Node) guestOrUnloadedAssistantSockCaller(ctx context.Context, c net.Con
 func (n *Node) localGuestLauncherBootstrap(ctx context.Context, c net.Conn, launcherName string) (*nodeassistant.Process, bool) {
 	return nodeassistant.W122GuestLauncherBootstrap(w122GuestDeps{n: n}, ctx, c, launcherName)
 }
-func (n *Node) isMeetingRoomTranscriptPath(src string) bool {
-	return n.isMeetingRoomTranscriptPathIn(src, nil)
-}
-func (n *Node) isMeetingRoomTranscriptPathIn(src string, pass *codexListPass) bool {
+func (n *Node) isMeetingRoomTranscriptPathIn(src string, pass *listRound) bool {
 	_, meeting := n.guestTranscriptPathIn(src, pass)
 	return meeting
 }
-func (n *Node) isGuestTranscriptPath(src string) bool { return n.isGuestTranscriptPathIn(src, nil) }
-func (n *Node) isGuestTranscriptPathIn(src string, pass *codexListPass) bool {
+func (n *Node) isGuestTranscriptPathIn(src string, pass *listRound) bool {
 	guest, _ := n.guestTranscriptPathIn(src, pass)
 	return guest
 }
-func (n *Node) guestTranscriptPathIn(src string, pass *codexListPass) (guest, meeting bool) {
+func (n *Node) guestTranscriptPathIn(src string, pass *listRound) (guest, meeting bool) {
 	return guestTranscriptPath(src, guestPathCaseFold(), func() ownPersona { return pass.ownPersona(n) })
 }
 func guestTranscriptPath(src string, fold bool, own func() ownPersona) (guest, meeting bool) {
@@ -279,7 +272,7 @@ func guestTranscriptPath(src string, fold bool, own func() ownPersona) (guest, m
 	})
 }
 func (n *Node) roomCwd(cwd string) bool { return (*guestDirMemo)(nil).room(n, cwd) }
-func meetingRoomCwdIn(cwd string, bases []string, pass *codexListPass) bool {
+func meetingRoomCwdIn(cwd string, bases []string, pass *listFS) bool {
 	return nodeassistant.W122GuestMeetingRoomCwdIn(cwd, bases, guestPathResolver(pass))
 }
 
@@ -547,7 +540,7 @@ func (n *Node) stateRoot() string { return nodeassistant.W122GuestStateRoot(n.di
 func (n *Node) preparedDir(rel string) (string, error) {
 	return nodeassistant.W122GuestPreparedDir(n.dir, n.home, rel)
 }
-func workspaceDiskCaseIn(path string, pass *codexListPass) string {
+func workspaceDiskCaseIn(path string, pass *listFS) string {
 	if pass == nil {
 		return nodeassistant.W122GuestWorkspaceDiskCase(path, nil)
 	}
@@ -559,7 +552,7 @@ func workspaceDiskCaseIn(path string, pass *codexListPass) string {
 // call paths.
 type w122GuestDeps struct {
 	n        *Node
-	pass     *codexListPass
+	pass     *listRound
 	lookDisk bool
 }
 
@@ -577,7 +570,7 @@ func (d w122GuestDeps) GuestDeleteState(id string) (cwd string, room, known bool
 		return "", false, false
 	}
 	st, ok := d.n.state.get(id)
-	return st.Cwd, d.n.roomState(st), ok
+	return st.Cwd, d.n.roomStateIn(st, nil), ok
 }
 func (d w122GuestDeps) RevokedGuestInfo(id string) (kind, cwd string, revoked bool) {
 	if d.n.state == nil {

@@ -15,17 +15,12 @@ var codexNativeQueueCache codexqueue.NativeCache
 // codexNativeQueueQuery is indirected so tests can verify cache hits without spawning sqlite3.
 var codexNativeQueueQuery = querySQLite
 
-// codexNativeQueue reads per-thread queued display texts from queue_*.sqlite, cached by DB+WAL stamp.
-func codexNativeQueue(home string) (map[string][]string, error) {
-	return codexNativeQueueIn(home, nil)
-}
-
-func codexNativeQueueIn(home string, pass *codexListPass) (map[string][]string, error) {
+func codexNativeQueueIn(home string, pass *listFS) (map[string][]string, error) {
 	texts, _, _, err := codexNativeQueueItemsIn(home, pass)
 	return texts, err
 }
 
-func codexNativeQueueItemsIn(home string, pass *codexListPass) (texts map[string][]string, clientIDs map[string][]string, hasDB bool, err error) {
+func codexNativeQueueItemsIn(home string, pass *listFS) (texts map[string][]string, clientIDs map[string][]string, hasDB bool, err error) {
 	var db string
 	if pass != nil {
 		if names, err := pass.dirNames(home); err == nil {

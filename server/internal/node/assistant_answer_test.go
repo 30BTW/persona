@@ -43,7 +43,7 @@ func TestAssistantRowSaysTheTurnsAnswerFromItsFirstWords(t *testing.T) {
 	if m.lastText != "已经发给它了。" {
 		t.Fatalf("lastText %q", m.lastText)
 	}
-	row := snippet(nodeassistant.AnswerText(m.answer, m.lastText)) // what assistantSessions puts in LastText
+	row := snippet(nodeassistant.AnswerText(m.answer, m.lastText)) // what assistantSessionsIn puts in LastText
 	if !strings.HasPrefix(row, "今天的进展：第一项已经合并，") || !strings.HasSuffix(row, "…") {
 		t.Fatalf("row %q: want the report's first words, cut", row)
 	}

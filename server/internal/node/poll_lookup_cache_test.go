@@ -35,7 +35,7 @@ func TestSessionListMatchesColdAgyMetadata(t *testing.T) {
 	n.mu.Lock()
 	n.agyMetas = nil
 	n.mu.Unlock()
-	list := func(pass *codexListPass) string {
+	list := func(pass *listRound) string {
 		t.Helper()
 		rows := n.sessionListIn(context.Background(), false, pass)
 		if len(rows) != 2 || rows[0].OutputTokensValue() != 30 || rows[1].OutputTokensValue() != 10 {
@@ -48,11 +48,11 @@ func TestSessionListMatchesColdAgyMetadata(t *testing.T) {
 		return string(raw)
 	}
 	cold := list(nil)
-	pass := newCodexListPass()
+	pass := newListRound()
 	if warm := list(pass); warm != cold {
 		t.Fatalf("session rows changed on a warm pass\n got %s\nwant %s", warm, cold)
 	}
-	if len(pass.agyMetas) != 2 || !pass.agyMetas[agyTestID].readable || !pass.agyMetas[agyOtherTestID].readable {
+	if len(pass.agy.agyMetas) != 2 || !pass.agy.agyMetas[agyTestID].readable || !pass.agy.agyMetas[agyOtherTestID].readable {
 		t.Fatal("the list pass did not retain both transcript lookups")
 	}
 }
@@ -67,14 +67,14 @@ func TestAgyListPassReadsMetadataOncePerConversation(t *testing.T) {
 		queries++
 		return n.agyTranscriptMeta(conversation)
 	}
-	check := func(pass *codexListPass, conversation string, wantOutput int, wantReadable bool) {
+	check := func(pass *listRound, conversation string, wantOutput int, wantReadable bool) {
 		t.Helper()
-		meta, readable := pass.agyMetaOf(conversation, read)
+		meta, readable := pass.agyFacts().agyMetaOf(conversation, read)
 		if meta.OutputTokens() != wantOutput || readable != wantReadable {
 			t.Fatalf("metadata = (%d, %t), want (%d, %t)", meta.OutputTokens(), readable, wantOutput, wantReadable)
 		}
 	}
-	first := newCodexListPass()
+	first := newListRound()
 	check(first, agyTestID, 10, true)
 	check(first, agyOtherTestID, 0, false)
 	agyTestAppend(t, file, pollAgySecond)
@@ -86,7 +86,7 @@ func TestAgyListPassReadsMetadataOncePerConversation(t *testing.T) {
 	if queries != 2 {
 		t.Fatalf("first round made %d metadata queries, want 2", queries)
 	}
-	second := newCodexListPass()
+	second := newListRound()
 	check(second, agyTestID, 30, true)
 	check(second, agyOtherTestID, 10, true)
 	if queries != 4 {
@@ -98,8 +98,8 @@ func TestAgyListCompactionRefreshesPassMetadata(t *testing.T) {
 	t.Setenv("ANTIGRAVITY_CLI_CONFIG_DIR", "")
 	n := &Node{home: t.TempDir()}
 	file := agyTestFile(t, n.agyDataRoot(), agyTestID, pollAgyFirst)
-	pass := newCodexListPass()
-	if meta, ok := n.agyTranscriptMetaForList(agyTestID, pass); !ok || meta.OutputTokens() != 10 {
+	pass := newListRound()
+	if meta, ok := n.agyTranscriptMetaForList(agyTestID, pass.agyFacts()); !ok || meta.OutputTokens() != 10 {
 		t.Fatal("could not warm the list pass")
 	}
 	agyTestAppend(t, file, pollAgySecond)
@@ -109,10 +109,10 @@ func TestAgyListCompactionRefreshesPassMetadata(t *testing.T) {
 		t.Fatal("could not acquire the typing lock")
 	}
 	defer unlock()
-	if cursor := n.observeAgyCompactionsLockedIn(id, false, pass); cursor == nil {
+	if cursor := n.observeAgyCompactionsLockedIn(id, false, pass.agyFacts()); cursor == nil {
 		t.Fatal("compaction observation did not read the transcript")
 	}
-	if meta, ok := n.agyTranscriptMetaForList(agyTestID, pass); !ok || meta.OutputTokens() != 30 {
+	if meta, ok := n.agyTranscriptMetaForList(agyTestID, pass.agyFacts()); !ok || meta.OutputTokens() != 30 {
 		t.Fatalf("metadata after the locked observation = (%d, %t), want (30, true)", meta.OutputTokens(), ok)
 	}
 }
@@ -472,9 +472,9 @@ func BenchmarkCodexPollDirectoryFilter(b *testing.B) {
 			b.Run("list-pass", func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					pass := newCodexListPass()
+					pass := newListRound()
 					for range 400 {
-						if n.codexDirBlockedIn(home, pass) {
+						if n.codexDirBlockedIn(home, pass.files()) {
 							b.Fatal("default home was blocked")
 						}
 					}
@@ -497,9 +497,9 @@ func BenchmarkAgyPollTranscriptMetadata(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				var pass *codexListPass
+				var pass *listRound
 				if name == "list-pass" {
-					pass = newCodexListPass()
+					pass = newListRound()
 				}
 				for _, id := range conversations {
 					for range 3 {
@@ -509,7 +509,7 @@ func BenchmarkAgyPollTranscriptMetadata(b *testing.B) {
 							key := filepath.Join(root, id)
 							_, ok = n.readAgyTranscriptMeta(root, id, time.Now().UTC(), agyTranscriptPath, key, n.cachedAgyMeta(key), agyMetaFiles{})
 						} else {
-							_, ok = n.agyTranscriptMetaForList(id, pass)
+							_, ok = n.agyTranscriptMetaForList(id, pass.agyFacts())
 						}
 						if !ok {
 							b.Fatal("unreadable export")
@@ -577,9 +577,9 @@ func BenchmarkListAssistantChecks(b *testing.B) {
 				n.runtimeAssistant(s.SessionID)
 			}
 			for i := runtimeCount; i < len(rows); i++ {
-				n.markStopped(&rows[i])
+				n.markStoppedIn(&rows[i], nil)
 			}
-			n.markAgyExited(rows[:])
+			n.markAgyExitedIn(rows[:], nil)
 		}
 	})
 	b.Run("in_pass", func(b *testing.B) {
@@ -587,7 +587,7 @@ func BenchmarkListAssistantChecks(b *testing.B) {
 		rows := fixture
 		for b.Loop() {
 			rows = fixture
-			pass := newCodexListPass()
+			pass := newListRound()
 			for _, s := range n.boundQuietAgyAssistantsIn(rows[:runtimeCount], now, pass) {
 				n.runtimeAssistantIn(s.SessionID, pass)
 			}

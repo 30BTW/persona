@@ -32,7 +32,7 @@ import (
 
 // stateFile remembers which sessions Persona started and with which launcher. It lives in the hub's Postgres:
 // loaded with `state.load` when the node starts and written through with `state.put` events. A session in Sessions
-// is Persona's (takesReport, close and decorate's StartedByPersona go by that): what the node only observes of the
+// is Persona's (takesReport, close and decorateIn's StartedByPersona go by that): what the node only observes of the
 // user's own sessions never goes in (ultracode.go keeps that in memory, #5510).
 type stateFile struct {
 	// persistMu orders each snapshot and Sessions mutation with its persist callback. Acquire it before mu and release

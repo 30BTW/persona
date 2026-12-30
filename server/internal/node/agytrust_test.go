@@ -367,19 +367,19 @@ func TestWorkAgentStatusAfterASend(t *testing.T) {
 	n, _, _ := herdrNode(t)
 	now := time.Now()
 	idle := host.Agent{Agent: agyAgent, PaneID: "w1:p1", AgentStatus: proto.StatusIdle}
-	if got := n.liveStatus("agy-w1-p1", idle, now); got != proto.StatusIdle {
+	if got := n.liveStatusIn("agy-w1-p1", idle, now, nil); got != proto.StatusIdle {
 		t.Fatalf("before a send: %q", got)
 	}
 	n.workSent.mark("w1:p1", now)
-	if got := n.liveStatus("agy-w1-p1", idle, now.Add(time.Second)); got != proto.StatusWorking {
+	if got := n.liveStatusIn("agy-w1-p1", idle, now.Add(time.Second), nil); got != proto.StatusWorking {
 		t.Errorf("right after a send: %q, want working", got)
 	}
 	blocked := idle
 	blocked.AgentStatus = proto.StatusBlocked
-	if got := n.liveStatus("agy-w1-p1", blocked, now.Add(time.Second)); got != proto.StatusBlocked {
+	if got := n.liveStatusIn("agy-w1-p1", blocked, now.Add(time.Second), nil); got != proto.StatusBlocked {
 		t.Errorf("blocked right after a send: %q, want blocked", got)
 	}
-	if got := n.liveStatus("agy-w1-p1", idle, now.Add(workSentGrace+time.Second)); got != proto.StatusIdle {
+	if got := n.liveStatusIn("agy-w1-p1", idle, now.Add(workSentGrace+time.Second), nil); got != proto.StatusIdle {
 		t.Errorf("after the grace: %q, want idle", got)
 	}
 	other := host.Agent{Agent: "claude", PaneID: "w1:p2", AgentStatus: proto.StatusIdle}
@@ -402,7 +402,7 @@ func TestAgySendReadsWorkingUntilHerdrShowsTheTurn(t *testing.T) {
 	if !ok {
 		t.Fatal("no agy row")
 	}
-	if got := n.liveStatus(agyTestRow, a, time.Now()); got != proto.StatusWorking {
+	if got := n.liveStatusIn(agyTestRow, a, time.Now(), nil); got != proto.StatusWorking {
 		t.Errorf("right after the send: %q, want working", got)
 	}
 }

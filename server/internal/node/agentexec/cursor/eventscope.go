@@ -82,7 +82,7 @@ func isWindowsDriveOrUNC(p string) bool {
 
 // cursorRealPath resolves symlinks through the filesystem evaluator. This matches
 // the pre-extraction node realPath(nil) -> localpath.ResolveExisting(p,
-// (*codexListPass)(nil).evalSymlinks), whose nil receiver fell back to
+// (*listRound)(nil).evalSymlinks), whose nil receiver fell back to
 // filepath.EvalSymlinks. ResolveExisting requires a non-nil evaluator.
 func cursorRealPath(p string) string { return localpath.ResolveExisting(p, filepath.EvalSymlinks) }
 

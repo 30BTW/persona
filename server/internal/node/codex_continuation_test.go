@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	usagemeterlocal "github.com/nwverse/persona/server/internal/usagemeter/local"
 )
 
 func TestCodexContinuationHasOneIdentityAndCurrentTranscript(t *testing.T) {
@@ -126,7 +127,7 @@ func TestOldCodexContinuationLookup(t *testing.T) {
 	for _, archived := range []bool{false, true} {
 		n := remoteTestNode(t)
 		base := t.TempDir()
-		old := time.Now().Add(-2 * codexWindow)
+		old := time.Now().Add(-2 * usagemeterlocal.CodexWindow)
 		writeRollout(t, base, remoteRaw, "/project", old, old)
 		home := canonicalCodexHome(filepath.Join(base, ".codex"), n.home) // as the node spells it
 		original := rolloutPath(home, remoteRaw)
@@ -148,7 +149,7 @@ func TestOldCodexContinuationLookup(t *testing.T) {
 		expireRollouts(home, true)
 		n.configureCodex(proto.CodexConfig{Homes: []string{home}})
 		id := codexSourceID(home, remoteRaw, n.codexInventory().LegacyHome)
-		if got := n.oldCodexTranscript(id); got != path {
+		if got := n.oldCodexTranscriptIn(id, nil); got != path {
 			t.Fatalf("old continuation lookup: %q, want %q", got, path)
 		}
 		if got := rolloutPath(home, remoteRaw); got != path {

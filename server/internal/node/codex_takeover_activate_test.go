@@ -800,9 +800,9 @@ func TestCodexTakeoverRowReusesListPassDesktopProbe(t *testing.T) {
 	n.takeovers.lockHeld = func(codexSource) bool { return false }
 
 	// A bus seen by the list pass still reports app_running even though a fresh probe would find no live socket.
-	pass := newCodexListPass()
-	pass.desktop[src.home] = true
-	got := n.codexTakeoverRowIn(id, src, quickMeta{}, false, pass)
+	pass := newListRound()
+	pass.codex.desktop[src.home] = true
+	got := n.codexTakeoverRowIn(id, src, quickMeta{}, false, pass.codexFacts())
 	if got == nil || got.CanResume || got.Reason != "app_running" || !got.AppOwned {
 		t.Fatalf("pass-cached desktop probe was bypassed: got %+v", got)
 	}

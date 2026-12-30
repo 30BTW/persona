@@ -86,7 +86,7 @@ func (n *Node) inputOrchDeps() agy.InputOrchDeps {
 			}
 			return agy.BackgroundTasks{}
 		},
-		PaneTitle:        n.agyPaneTitle,
+		PaneTitle:        func(s *proto.Session, conversation string) { n.agyPaneTitleIn(s, conversation, nil) },
 		CompanionDriving: n.agyCompanionDriving,
 		Dismiss:          n.cx.dismiss,
 		Logf:             n.logf,

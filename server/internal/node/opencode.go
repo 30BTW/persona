@@ -108,3 +108,14 @@ func (n *Node) terminalOnlyCalls(ctx context.Context, method, id string, r termi
 	}
 	return nil, nil, false
 }
+
+type opencodeCLI struct{ plainCLI }
+
+func (opencodeCLI) live(r *listedPane) liveRow { return opencodePaneRow{r} }
+
+type opencodePaneRow struct{ *listedPane }
+
+func (r opencodePaneRow) merge() {
+	r.s.Title = opencodeTitle(r.a.Title)
+	r.n.mergeOpencodeRow(&r.s) // its conversation is the plugin's
+}

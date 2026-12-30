@@ -584,7 +584,7 @@ func (d updateDeps) CcPluginSetSettings(ctx context.Context, id, model, effort s
 	return d.n.ccPluginSetSettings(ctx, id, model, effort)
 }
 func (d updateDeps) CanBypassKnown(ctx context.Context, id string) (bool, bool) {
-	return d.n.canBypassKnown(ctx, id)
+	return d.n.canBypassKnownIn(ctx, id, nil)
 }
 func (d updateDeps) Restartable(ctx context.Context, id string) error {
 	return d.n.restartable(ctx, id)

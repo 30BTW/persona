@@ -155,8 +155,8 @@ type NativeSuggestionBook struct {
 
 // NoteTerminalStatus follows a terminal Claude session's status: when a turn ends it schedules screen reads
 // at reads via readPane, and when a turn starts it clears the terminal suggestion.
-func (b *NativeSuggestionBook) NoteTerminalStatus(id, agent, pane, status string, reads []time.Duration, readPane func(context.Context, string) (string, error), poke func()) string {
-	if b == nil || (agent != "" && agent != "claude") {
+func (b *NativeSuggestionBook) NoteTerminalStatus(id, pane, status string, reads []time.Duration, readPane func(context.Context, string) (string, error), poke func()) string {
+	if b == nil {
 		return ""
 	}
 	b.mu.Lock()
@@ -532,8 +532,8 @@ func CodexAssistantSampleEligible(turnOK bool, threadID, turnID string, guest, v
 }
 
 // CodexAppServerSuggestionEligible reports whether a listed Codex pane on app-server route may surface a native suggestion.
-func CodexAppServerSuggestionEligible(current, agent, route, appServerRoute, status string) bool {
-	return current == "" && agent == "codex" && route == appServerRoute && (status == proto.StatusDone || status == proto.StatusIdle)
+func CodexAppServerSuggestionEligible(current, route, appServerRoute, status string) bool {
+	return current == "" && route == appServerRoute && (status == proto.StatusDone || status == proto.StatusIdle)
 }
 
 // PauseClaudePromptSuggestions invokes pauseFn on each eligible live Claude process.

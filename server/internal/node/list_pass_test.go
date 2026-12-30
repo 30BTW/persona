@@ -12,11 +12,12 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // One sessionList rebuild looks up the data directory, the assistant's project name and each Codex rollout's stat once
-// (codexListPass), where every row's decoration did it again each second. With the data directory under the current
+// (listRound), where every row's decoration did it again each second. With the data directory under the current
 // name, under the former name, and under the former name as an alias of the current one (identity.DataDir), the list
 // is byte for byte the one looking everything up per row gives: live and resting conversations, the assistant's (in
 // its directory and in the other name's), the health check's, and a Codex thread.
@@ -70,7 +71,7 @@ func TestSessionListPassMatchesPerRowLookups(t *testing.T) {
 			seedLiveAgent(n, working, host.Agent{Agent: "claude", AgentStatus: proto.StatusWorking, Cwd: work})
 			seedLiveAgent(n, childless, host.Agent{Agent: "claude", AgentStatus: proto.StatusIdle, Cwd: assistant})
 
-			list := func(pass *codexListPass) string {
+			list := func(pass *listRound) string {
 				t.Helper()
 				b, err := json.Marshal(n.sessionListIn(context.Background(), false, pass))
 				if err != nil {
@@ -80,7 +81,7 @@ func TestSessionListPassMatchesPerRowLookups(t *testing.T) {
 			}
 			list(nil) // the first list fills the node's caches (quick metas, transcript paths); both below find them filled
 			want := list(nil)
-			pass := newCodexListPass()
+			pass := newListRound()
 			if got := list(pass); got != want {
 				t.Fatalf("the list differs with the pass\n got %s\nwant %s", got, want)
 			}
@@ -118,7 +119,7 @@ func TestDecorateFindsTheAssistantProjectThroughThePass(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeDrift(t, home, id, work, work)
-	pass := newCodexListPass()
+	pass := newListRound()
 	for range 3 {
 		s := proto.Session{SessionID: id, Agent: "claude", Status: proto.StatusOffline, Cwd: work}
 		n.decorateIn(&s, pass)
@@ -139,7 +140,7 @@ func TestTranscriptPathTakesTheRolloutStatFromThePass(t *testing.T) {
 	if path == "" || id == "" {
 		t.Fatalf("rollout %q registered as %q", path, id)
 	}
-	pass := newCodexListPass()
+	pass := newListRound()
 	if got := n.transcriptPathIn(id, pass); got != path {
 		t.Fatalf("transcript %q, want the rollout %q", got, path)
 	}
@@ -151,6 +152,85 @@ func TestTranscriptPathTakesTheRolloutStatFromThePass(t *testing.T) {
 	}
 	if got := n.transcriptPath(id); got != "" {
 		t.Fatalf("without a pass the removed rollout is still found: %q", got)
+	}
+}
+
+// One list holds the panes of every CLI, a companion's row and what is on disk. Each pane's row says what its own CLI
+// can prove, a companion's row of a pane's conversation goes, and a rebuild with cold or warm caches lists the same.
+func TestSessionListMixesEverySource(t *testing.T) {
+	const pre = "0e000000-0000-4000-8000-00000000003"
+	const claude, codex, trae, cursor, plugin, pi, resting, stopped = pre + "1", pre + "2", pre + "3", pre + "4", pre + "5", pre + "6", pre + "7", pre + "8"
+	n, _, home := herdrNode(t)
+	n.codices = newCodexRegistry()
+	n.codices.scan = func() []codexProcess { return nil }
+	n.configureCodex(proto.CodexConfig{})
+	work := t.TempDir()
+	writeDrift(t, home, claude, work, work)
+	writeDrift(t, home, resting, work, work)
+	for _, id := range []string{codex, stopped} {
+		writeRollout(t, home, id, work, time.Now(), time.Now().Add(-time.Hour), event("task_started"), event("task_complete"))
+	}
+	n.runtimes = newRuntimeRegistry()
+	companion := n.runtimes.add(nil)
+	companion.ready, companion.hello.Runtime = true, agyAgent
+	n.runtimes.setSessions(companion, []proto.Session{{SessionID: "agy-" + agyTestID, Agent: agyAgent, Cwd: home, Status: proto.StatusIdle},
+		{SessionID: "desktop-agy-" + agyOtherTestID, Agent: "renamed-desktop", Status: proto.StatusIdle}})
+	for id, agent := range map[string]string{claude: "claude", codex: "codex", trae: traexAgent, cursor: cursorAgent, plugin: opencodeAgent,
+		pi: piAgent, "agy-w1-agy": agyAgent, "gemini-w1-gemini": "gemini"} {
+		seedLiveAgent(n, id, host.Agent{Agent: agent, AgentStatus: proto.StatusWorking, Cwd: work, PaneID: "w1:" + agent, Title: "terminal"})
+	}
+
+	list := func(pass *listRound) (map[string]proto.Session, string) {
+		t.Helper()
+		rows := n.sessionListIn(context.Background(), false, pass)
+		byID := map[string]proto.Session{}
+		for _, s := range rows {
+			byID[s.SessionID] = s
+		}
+		if len(byID) != len(rows) || pass != nil && n.sessionListIncomplete(pass, false) {
+			t.Fatalf("an id is listed twice, or a list that read every source is incomplete: %+v", rows)
+		}
+		b, _ := json.Marshal(rows)
+		return byID, string(b)
+	}
+	list(newListRound()) // the first list fills the caches the offline scan keeps for seconds
+	rows, cold := list(newListRound())
+	for _, pass := range []*listRound{n.newPollRound(), nil} {
+		if _, got := list(pass); got != cold {
+			t.Fatalf("the list differs with warm caches or without a round\n got %s\nwant %s", got, cold)
+		}
+	}
+	for _, id := range []string{claude, codex, trae, cursor, plugin, pi, "agy-w1-agy", "gemini-w1-gemini", resting, stopped} {
+		if rows[id].SessionID == "" {
+			t.Errorf("%s is not listed: %s", id, cold)
+		}
+	}
+	if app := rows["desktop-agy-"+agyOtherTestID]; app.Cwd != home || rows[codex].Status != proto.StatusDone {
+		t.Errorf("an Antigravity app row under another name is in %q; a Codex whose rollout ended its turn is %q", app.Cwd, rows[codex].Status)
+	}
+	if rows[trae].CodexRoute != codexRouteTerminal || rows[codex].CodexRoute == "" || rows[claude].CodexRoute != "" {
+		t.Errorf("routes: trae %q, codex %q, claude %q", rows[trae].CodexRoute, rows[codex].CodexRoute, rows[claude].CodexRoute)
+	}
+	cur, ag := rows[cursor].Capabilities, rows["agy-w1-agy"].Capabilities
+	if cur == nil || !cur.Send || cur.QueueSendNow != nil || ag == nil || !ag.Send || ag.QueueSendNow == nil || !*ag.QueueSendNow {
+		t.Errorf("cursor capabilities %+v, agy's %+v", cur, ag)
+	}
+	if rows[plugin].ReadOnlyReason != opencodeNoPlugin || rows["gemini-w1-gemini"].ReadOnlyReason == "" || rows[claude].ReadOnlyReason != "" {
+		t.Errorf("read-only reasons: opencode %q, gemini %q, claude %q", rows[plugin].ReadOnlyReason, rows["gemini-w1-gemini"].ReadOnlyReason, rows[claude].ReadOnlyReason)
+	}
+}
+
+// One session id can be reached by a live pane and its offline transcript scan in the same rebuild. The list merge
+// keeps a single row for it; a second row is the duplicate the dedup ledger exists to prevent.
+func TestSessionListSameIDFromPaneAndTranscriptIsOneRow(t *testing.T) {
+	const id = "0e000000-0000-4000-8000-000000000005"
+	n, _, home := herdrNode(t)
+	writeDrift(t, home, id, home, home)
+	seedLiveAgent(n, id, host.Agent{Agent: "claude", AgentStatus: proto.StatusIdle, Cwd: home})
+	for range 2 { // the offline scan cold, then cached
+		if rows := n.sessionListIn(t.Context(), false, newListRound()); len(rows) != 1 || rows[0].SessionID != id {
+			t.Fatalf("session %s: want exactly one row: %+v", id, rows)
+		}
 	}
 }
 
@@ -178,7 +258,7 @@ func BenchmarkGuestDirChecks(b *testing.B) {
 			}
 			b.ReportAllocs()
 			for b.Loop() {
-				dirs := newCodexListPass().guestDirs()
+				dirs := newListRound().guestDirs()
 				for _, cwd := range cwds {
 					if !dirs.ext(n, cwd) || dirs.room(n, cwd) {
 						b.Fatalf("%q should be an extension guest directory", cwd)
@@ -188,3 +268,6 @@ func BenchmarkGuestDirChecks(b *testing.B) {
 		})
 	}
 }
+
+// listKey computes the same key when there is no previous size to reuse.
+func listKey(list []proto.Session) string { return nodekit.ListKey(list, 0) }

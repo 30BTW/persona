@@ -117,7 +117,7 @@ func (n *Node) agyCompanionRowDriving(s *proto.Session, owner *runtimeConn, sour
 
 // agyClaimedByRuntime reports whether a local Antigravity companion row should be suppressed in favor of a local
 // runtime session claiming its conversation through agy_conversation.
-func (n *Node) agyClaimedByRuntime(s *proto.Session, claims map[string]agyClaim, companion map[string]agyCompanionRow, pass *codexListPass) bool {
+func (n *Node) agyClaimedByRuntime(s *proto.Session, claims map[string]agyClaim, companion map[string]agyCompanionRow, pass *listRound) bool {
 	if len(claims) == 0 || s == nil || s.PaneID != "" || s.Assistant || s.SourceKind != proto.SourceRuntime || s.SourceInstanceID != agyRuntimeID {
 		return false
 	}

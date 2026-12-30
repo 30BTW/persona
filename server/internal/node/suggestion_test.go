@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
@@ -33,8 +34,8 @@ func TestSuggestionAfterATurn(t *testing.T) {
 	suggestReads = []time.Duration{0, 50 * time.Millisecond}
 	t.Cleanup(func() { suggestReads = old })
 	n := &Node{hosts: herdrHosts(&herdr.Client{Bin: bin})}
-	got := func() string { return n.noteStatus("s1", "claude", "w1:p1", proto.StatusDone) }
-	if s := n.noteStatus("s1", "claude", "w1:p1", proto.StatusWorking); s != "" {
+	got := func() string { return n.noteStatus("s1", "w1:p1", proto.StatusDone) }
+	if s := n.noteStatus("s1", "w1:p1", proto.StatusWorking); s != "" {
 		t.Fatalf("first sight: %q", s)
 	}
 	if s := got(); s != "" { // the reads start; nothing yet
@@ -54,11 +55,15 @@ func TestSuggestionAfterATurn(t *testing.T) {
 	if s := got(); s != "" {
 		t.Fatalf("after a send: %q", s)
 	}
-	if s := n.noteStatus("s1", "claude", "w1:p1", proto.StatusWorking); s != "" {
+	if s := n.noteStatus("s1", "w1:p1", proto.StatusWorking); s != "" {
 		t.Fatalf("working: %q", s)
 	}
-	if s := n.noteStatus("s2", "codex", "w1:p2", proto.StatusDone); s != "" {
-		t.Fatalf("codex: %q", s)
+	n.suggests.Set("s2", "Run the tests", nil)
+	for route, want := range map[string]string{codexRouteTerminal: "", codexRouteAppServer: "Run the tests"} {
+		r := &listedPane{listedPanes: &listedPanes{n: n}, id: "s2", a: host.Agent{Agent: "codex", PaneID: "w1:p2"}, s: proto.Session{Status: proto.StatusDone, CodexRoute: route}}
+		if n.cli("codex").live(r).settled(); r.s.Suggestion != want {
+			t.Fatalf("codex on %s: %q", route, r.s.Suggestion)
+		}
 	}
 }
 

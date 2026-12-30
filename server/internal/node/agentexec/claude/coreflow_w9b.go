@@ -26,7 +26,7 @@ import (
 // inputs it needs and returns the decision without touching Node state.
 
 // tempRealPath resolves symlinks through the longest existing ancestor, matching
-// the node package's realPath helper (a nil codexListPass falls back to
+// the node package's realPath helper (a nil listRound falls back to
 // filepath.EvalSymlinks).
 func tempRealPath(p string) string {
 	return localpath.ResolveExisting(p, filepath.EvalSymlinks)

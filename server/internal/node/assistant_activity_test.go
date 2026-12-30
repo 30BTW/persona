@@ -46,7 +46,7 @@ func TestManagedCodexToolProgress(t *testing.T) {
 			procAt := base.Add(time.Duration(tc.active) * time.Second)
 			p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "codex", Launcher: "codex", Cwd: home, LastActive: procAt}, agentexec.ProcessRun{Busy: !tc.settled, ParentTextAt: procAt}, modelExecution{})
 			n.processes.Register(id, "", p)
-			row := n.assistantSessions()[0]
+			row := n.assistantSessionsIn(nil)[0]
 			want := base.Add(time.Duration(tc.updated) * time.Second)
 			if !row.UpdatedAt.Equal(want) {
 				t.Errorf("updated = %v, want %v", row.UpdatedAt, want)
@@ -76,7 +76,7 @@ func TestManagedClaudeToolResultKeepsCallTime(t *testing.T) {
 		`{"timestamp":"2026-01-01T00:01:17Z","type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"call","content":"private tool output"}]}}`)
 	p := testProcAt(agentexec.ProcessStart{ID: id, Agent: "claude", Launcher: "claude", Cwd: home, LastActive: base.Add(time.Second)}, agentexec.ProcessRun{Busy: true}, modelExecution{})
 	n.processes.Register(id, "", p)
-	row := n.assistantSessions()[0]
+	row := n.assistantSessionsIn(nil)[0]
 	toolAt := base.Add(70 * time.Second)
 	if !row.UpdatedAt.Equal(base.Add(77*time.Second)) || row.ActivityAt == nil || !row.ActivityAt.Equal(toolAt) ||
 		!strings.Contains(row.Activity, "notes.md") || strings.Contains(row.Activity+row.LastText, "private tool output") {
@@ -87,14 +87,14 @@ func TestManagedClaudeToolResultKeepsCallTime(t *testing.T) {
 		`{"type":"stream_event","parent_tool_use_id":"child","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"progress"}}}`,
 	} {
 		n.readAssistant(p, strings.NewReader(line+"\n"))
-		r := n.assistantSessions()[0]
+		r := n.assistantSessionsIn(nil)[0]
 		if !nowOf(p).LastActive.After(row.UpdatedAt) || !r.UpdatedAt.Equal(nowOf(p).LastActive) || r.Activity != row.Activity || r.ActivityAt == nil || !r.ActivityAt.Equal(toolAt) {
 			t.Error("non-text process activity hid the parent's tool")
 		}
 	}
 	// During a handoff the previous transcript does not describe the replacement.
 	n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {running: true}})
-	if r := n.assistantSessions()[0]; r.Activity != "" || r.ActivityAt != nil || !r.UpdatedAt.Equal(nowOf(p).LastActive) || r.Status != proto.StatusWorking {
+	if r := n.assistantSessionsIn(nil)[0]; r.Activity != "" || r.ActivityAt != nil || !r.UpdatedAt.Equal(nowOf(p).LastActive) || r.Status != proto.StatusWorking {
 		t.Fatal("a recovery inherited activity from the old process")
 	}
 }

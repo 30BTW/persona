@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/agentexec/codex/codexlivetools"
 	"github.com/nwverse/persona/server/internal/node/agentexec/usageledger"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -78,12 +79,12 @@ func (n *Node) subagents(parent string) []proto.Subagent {
 	return n.subagentsInPass(parent, nil)
 }
 
-func (n *Node) subagentsInPass(parent string, pass *codexListPass) []proto.Subagent {
+func (n *Node) subagentsInPass(parent string, pass *listFS) []proto.Subagent {
 	path := n.transcriptPath(parent)
 	return subagentsInPass(parent, subagentDirectory(path), pass, n.backgroundScan(path))
 }
 
-func subagentMetaPaths(dir string, pass *codexListPass) []string {
+func subagentMetaPaths(dir string, pass *listFS) []string {
 	const pattern = "agent-*.meta.json"
 	// Glob cleans the joined pattern and interprets metacharacters in the parent path too.
 	if filepath.Clean(dir) != dir || strings.ContainsAny(dir, "*?[") ||
@@ -101,7 +102,7 @@ func subagentMetaPaths(dir string, pass *codexListPass) []string {
 	return metas
 }
 
-func subagentsInPass(parent, dir string, pass *codexListPass, sc *bgScan) []proto.Subagent {
+func subagentsInPass(parent, dir string, pass *listFS, sc *bgScan) []proto.Subagent {
 	if dir == "" {
 		return nil
 	}
@@ -286,7 +287,7 @@ func (e *edgeMemo) current(st os.FileInfo, everyChange bool) bool {
 func (e *edgeMemo) read(f *os.File, size int64) {
 	lo := e.off
 	var refs edgeRefs
-	hi := lo + eachLineAt(io.NewSectionReader(f, lo, size-lo), func(line []byte, at, n int64) bool {
+	hi := lo + codexlivetools.ScanLines(io.NewSectionReader(f, lo, size-lo), func(line []byte, at, n int64) bool {
 		e.scanLine(line, lineRef{lo + at, n}, &refs)
 		return true
 	})
@@ -308,19 +309,19 @@ func (e *edgeMemo) read(f *os.File, size int64) {
 		found := false
 		withLineAt(f, refs.text.at, refs.text.size, func(line []byte) { found = e.lastText(line) })
 		if !found { // its text was thinking, or only botmux's sentinel: the words before it
-			eachLineBack(f, lo, refs.text.at, usageledger.MaxLine, func(line []byte) bool { return !e.lastText(line) })
+			codexlivetools.BackwardLines(f, lo, refs.text.at, usageledger.MaxLine, func(line []byte) bool { return !e.lastText(line) })
 		}
 	}
 	if refs.exchange.size > 0 {
 		found := false
 		withLineAt(f, refs.exchange.at, refs.exchange.size, func(line []byte) { found = e.exchangeTime(line) })
 		if !found { // a nested message's mark: the exchange before it
-			eachLineBack(f, lo, refs.exchange.at, usageledger.MaxLine, func(line []byte) bool { return !e.exchangeTime(line) })
+			codexlivetools.BackwardLines(f, lo, refs.exchange.at, usageledger.MaxLine, func(line []byte) bool { return !e.exchangeTime(line) })
 		}
 	}
 	if refs.reply {
 		var gotTokens, gotModel bool
-		eachLineBack(f, lo, hi, usageledger.MaxLine, func(line []byte) bool {
+		codexlivetools.BackwardLines(f, lo, hi, usageledger.MaxLine, func(line []byte) bool {
 			var row edgeRow
 			if lineKind(line) != 'a' || json.Unmarshal(line, &row) != nil || row.Type != "assistant" || row.Message == nil {
 				return true

@@ -566,7 +566,7 @@ func TestASwitchUnderWayIsListedPastItsAge(t *testing.T) {
 		}
 		listed := slices.DeleteFunc(n.sessionList(t.Context(), false), func(s proto.Session) bool { return s.SessionID != sidA })
 		for _, s := range append(listed, proto.Session{SessionID: sidA}) {
-			if n.decorate(&s); len(listed) != 1 || s.PendingSwitchValue() == nil || s.PendingSwitchValue().Agent != "codex" {
+			if n.decorateIn(&s, nil); len(listed) != 1 || s.PendingSwitchValue() == nil || s.PendingSwitchValue().Agent != "codex" {
 				t.Errorf("a switch under way (late %v) past switchMaxAge is not listed (%d rows): %+v", late, len(listed), s.SessionPending)
 			}
 		}
@@ -673,7 +673,7 @@ func TestEngineSwitchStopsWhenTheStartMayHaveTheMessage(t *testing.T) {
 				t.Fatalf("the pane is still the old session's (bound %q, record %q) or open to a guess (%v)", bound, st.Pane, guarded)
 			}
 			row := proto.Session{SessionID: sidA} // listed as switching while the thread is looked for: it may yet make a session (#33523)
-			if n.decorate(&row); row.PendingSwitchValue() == nil {
+			if n.decorateIn(&row, nil); row.PendingSwitchValue() == nil {
 				t.Error("the switch whose thread is looked for late is not listed")
 			}
 			var kept []proto.EngineLeg

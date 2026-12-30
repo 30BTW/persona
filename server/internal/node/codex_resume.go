@@ -41,13 +41,8 @@ const codexResumeHold = 2 * time.Minute
 // codexResumes: thread id → when its last unconfirmed resume started.
 var codexResumes sync.Map
 
-// codexResumable: thread id is a Codex history row that may be resumed in a terminal of this machine's engine.
-func (n *Node) codexResumable(ctx context.Context, id string) bool {
-	return n.codexResumableIn(ctx, id, nil)
-}
-
-// codexResumableIn is codexResumable within a list pass (codexListPass).
-func (n *Node) codexResumableIn(ctx context.Context, id string, pass *codexListPass) bool {
+// codexResumableIn says whether Resume can bring thread id back in a terminal.
+func (n *Node) codexResumableIn(ctx context.Context, id string, pass *listRound) bool {
 	src, ok := n.codexSource(id)
 	if !ok || src.path == "" || src.thread != id || n.codexBlocked(id) || n.isAssistantSessionIn(id, pass) || n.ownedAssistantSource(src.thread) {
 		return false
@@ -74,46 +69,46 @@ func (n *Node) codexResumableIn(ctx context.Context, id string, pass *codexListP
 	if n.codexRemoteConnecting(src.home) { // its app-server may own the thread once it is back
 		return false
 	}
-	if _, err := resolveCodexRolloutPath(src.path, pass); errors.Is(err, os.ErrNotExist) {
-		src.path = codexresume.RelocatedPath(err, src.path, rolloutPathIn(src.home, src.thread, pass))
+	if _, err := resolveCodexRolloutPath(src.path, pass.files()); errors.Is(err, os.ErrNotExist) {
+		src.path = codexresume.RelocatedPath(err, src.path, rolloutPathIn(src.home, src.thread, pass.rolloutFacts()))
 	}
-	o := readCodexOriginIn(src.path, pass)
+	o := readCodexOriginIn(src.path, pass.codexFacts())
 	if codexresume.OriginBlocks(o.exec, o.sub, o.guardian, o.parent) {
 		return false
 	}
 	// A shared app-server stamp corroborated by the sidebar remains App-owned. Only an explicit desktop origin becomes
 	// eligible for terminal recovery after the App and every writer have stopped.
-	if codexresume.SharedAppOwned(o.sharedAppStamp(), pass.appState(src.home).listed(src.thread)) {
+	if codexresume.SharedAppOwned(o.sharedAppStamp(), pass.codexFacts().appState(src.home).listed(src.thread)) {
 		return false
 	}
 	desktop := o.desktop
 	if desktop {
 		// Refuse resuming a Codex App thread whenever the App bus or native queue is live or the App itself is running
 		// and could load it.
-		if pass.desktopAvailable(src.home) {
+		if pass.codexFacts().desktopAvailable(src.home) {
 			return false
 		}
 		if pass != nil {
-			if pass.desktopRunning(n, src.home) {
+			if pass.codexFacts().desktopRunning(n, src.home) {
 				return false
 			}
 		} else if running, complete := n.codexAppRunningNow(src.home); running || !complete {
 			return false
 		}
 	}
-	m, ok := metaOfIn(src.home, src.path, pass)
+	m, ok := metaOfIn(src.home, src.path, pass.rolloutFacts())
 	if !ok {
 		return false
 	}
 	// The turn state is the session scan's (quickMeta), not the rollout header's.
 	var turn quickMeta
-	if st, err := pass.stat(src.path); err == nil {
+	if st, err := pass.files().stat(src.path); err == nil {
 		turn = n.meta(src.path, st)
 	}
 	if n.codexEncryptedFailed(id, turn) || desktop && n.codexTurnRunning(src, turn) {
 		return false
 	}
-	return codexresume.Eligible(m.sub, m.cwd != "", n.codexWriterLockHeldIn(src, pass))
+	return codexresume.Eligible(m.sub, m.cwd != "", n.codexWriterLockHeldIn(src, pass.codexFacts()))
 }
 
 // codexRemoteConnecting: an app-server of home is configured but not connected yet.
@@ -302,7 +297,7 @@ func (n *Node) resumeCodexThread(ctx context.Context, id, launcher, text string,
 	if path := n.codexPath(id); path != "" && n.codices != nil && n.codexHeldNow(path) {
 		return busy
 	}
-	if src, ok := n.codexSource(id); ok && codexAppOrigin(src) {
+	if src, ok := n.codexSource(id); ok && codexAppOriginIn(src, nil) {
 		running, complete := n.codexAppRunningNow(src.home)
 		if running {
 			return takeoverRefusal("app_running")
@@ -363,7 +358,7 @@ func (n *Node) resumeCodexSession(ctx context.Context, id, launcher, prompt, mod
 		return n.sessionFor(id, a), nil
 	}
 	st, mine := n.state.get(id)
-	if !n.codexResumable(ctx, id) && (n.externalCodex(id) || !mine || st.Launcher == "" || st.Cwd == "") {
+	if !n.codexResumableIn(ctx, id, nil) && (n.externalCodex(id) || !mine || st.Launcher == "" || st.Cwd == "") {
 		return nil, refusal(codexResumeRefused, "这个 Codex 会话正被别的程序打开，或不是在终端里开的：请在电脑上恢复（codex resume）。", nil)
 	}
 	if err := n.resumeCodexThread(ctx, id, launcher, prompt, nil, mode); err != nil {

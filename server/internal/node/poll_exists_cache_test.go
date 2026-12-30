@@ -12,22 +12,23 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func countedPollExistsPass(t *testing.T, n *Node, at time.Time) (*codexListPass, map[string]int) {
+func countedPollExistsPass(t *testing.T, n *Node, at time.Time) (*listRound, map[string]int) {
 	t.Helper()
-	if !pollExistsOn {
+	if !nodekit.PollExistsOn {
 		t.Skip("the poll cache requires directory change times")
 	}
-	pass := n.newPollListPass()
-	pass.pollExistsAt = at
+	pass := n.newPollRound()
+	pass.fs.pollExistsAt = at
 	calls := map[string]int{}
-	pass.statPath = func(path string) (os.FileInfo, error) {
+	pass.fs.statPath = func(path string) (os.FileInfo, error) {
 		calls[path]++
 		return os.Stat(path)
 	}
-	pass.lstatPath = func(path string) (os.FileInfo, error) {
+	pass.fs.lstatPath = func(path string) (os.FileInfo, error) {
 		calls[path]++
 		return os.Lstat(path)
 	}
@@ -37,36 +38,36 @@ func countedPollExistsPass(t *testing.T, n *Node, at time.Time) (*codexListPass,
 func TestPollListPassWiring(t *testing.T) {
 	n := &Node{}
 	before := time.Now()
-	poll := n.newPollListPass()
+	poll := n.newPollRound()
 	after := time.Now()
 	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
-		if poll.pollExists != &n.pollExists || poll.lstatPath == nil ||
-			poll.pollDirNames != &n.pollDirNames || poll.readDirNames == nil {
+		if poll.fs.pollExists != &n.pollExists || poll.fs.lstatPath == nil ||
+			poll.fs.pollDirNames != &n.pollDirNames || poll.fs.readDirNames == nil {
 			t.Fatal("poll pass did not attach the node's filesystem caches and readers")
 		}
 		// A zero pass time would make every directory look unsettled, so the cache would never answer.
-		if poll.pollExistsAt.Before(before) || poll.pollExistsAt.After(after) {
-			t.Fatalf("poll pass time = %v, want between %v and %v", poll.pollExistsAt, before, after)
+		if poll.fs.pollExistsAt.Before(before) || poll.fs.pollExistsAt.After(after) {
+			t.Fatalf("poll pass time = %v, want between %v and %v", poll.fs.pollExistsAt, before, after)
 		}
-	} else if poll.pollExists != nil || poll.lstatPath != nil || poll.pollDirNames != nil || poll.readDirNames != nil {
+	} else if poll.fs.pollExists != nil || poll.fs.lstatPath != nil || poll.fs.pollDirNames != nil || poll.fs.readDirNames != nil {
 		t.Fatal("poll pass enabled caching on a platform without directory change times")
 	}
-	direct := newCodexListPass()
-	if direct.pollExists != nil || direct.lstatPath != nil || direct.pollDirNames != nil || direct.readDirNames != nil {
+	direct := newListRound()
+	if direct.fs.pollExists != nil || direct.fs.lstatPath != nil || direct.fs.pollDirNames != nil || direct.fs.readDirNames != nil {
 		t.Fatal("ordinary list pass enabled poll filesystem caching")
 	}
 }
 
-func countedPollDirNamesPass(t *testing.T, n *Node, at time.Time) (*codexListPass, map[string]int, map[string]int) {
+func countedPollDirNamesPass(t *testing.T, n *Node, at time.Time) (*listRound, map[string]int, map[string]int) {
 	t.Helper()
 	pass, stats := countedPollExistsPass(t, n, at)
 	reads := map[string]int{}
-	pass.readDirNames = func(dir string) ([]string, error) {
+	pass.fs.readDirNames = func(dir string) ([]string, error) {
 		if stats[dir] != 1 {
 			t.Fatalf("directory read started after %d stats, want one", stats[dir])
 		}
 		reads[dir]++
-		return readDirNames(dir)
+		return nodekit.ReadDirNames(dir)
 	}
 	return pass, stats, reads
 }
@@ -93,13 +94,13 @@ func TestSubagentMetaPathsMatchGlob(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := &Node{}
-	cold, warm := n.newPollListPass(), n.newPollListPass()
-	cold.pollExistsAt = time.Now().Add(time.Hour)
-	warm.pollExistsAt = cold.pollExistsAt.Add(time.Second)
+	cold, warm := n.newPollRound(), n.newPollRound()
+	cold.fs.pollExistsAt = time.Now().Add(time.Hour)
+	warm.fs.pollExistsAt = cold.fs.pollExistsAt.Add(time.Second)
 	for _, path := range []string{dir, filepath.Join(dir, "agent-*"), filepath.Join(dir, "["), dir + string(filepath.Separator) + "."} {
 		want, _ := filepath.Glob(filepath.Join(path, "agent-*.meta.json"))
-		for _, pass := range []*codexListPass{nil, newCodexListPass(), cold, warm} {
-			if got := subagentMetaPaths(path, pass); !slices.Equal(got, want) {
+		for _, pass := range []*listRound{nil, newListRound(), cold, warm} {
+			if got := subagentMetaPaths(path, pass.files()); !slices.Equal(got, want) {
 				t.Errorf("meta paths in %q = %q, want Glob order %q", path, got, want)
 			}
 		}
@@ -107,7 +108,7 @@ func TestSubagentMetaPathsMatchGlob(t *testing.T) {
 }
 
 func BenchmarkSubagentsListPass(b *testing.B) {
-	if !pollExistsOn {
+	if !nodekit.PollExistsOn {
 		b.Skip("the poll cache requires directory change times")
 	}
 	const sessionCount = 20
@@ -144,18 +145,18 @@ func BenchmarkSubagentsListPass(b *testing.B) {
 		}
 	}
 	// Chtimes also updates ctime. Start the simulated poll clock after the directory stamps have settled.
-	base := time.Now().Add(pollExistsSettle + time.Minute)
+	base := time.Now().Add(nodekit.PollExistsSettle + time.Minute)
 	for _, mode := range []struct {
 		name  string
 		cache bool
 	}{{"cache", true}, {"nocache", false}} {
 		b.Run(mode.name, func(b *testing.B) {
 			n := &Node{}
-			newPass := func(at time.Time) *codexListPass {
-				pass := n.newPollListPass()
-				pass.pollExistsAt = at
+			newPass := func(at time.Time) *listRound {
+				pass := n.newPollRound()
+				pass.fs.pollExistsAt = at
 				if !mode.cache {
-					pass.pollDirNames = nil
+					pass.fs.pollDirNames = nil
 				}
 				return pass
 			}
@@ -167,7 +168,7 @@ func BenchmarkSubagentsListPass(b *testing.B) {
 				if i < sessionCount {
 					want = agentsPerSession
 				}
-				got := subagentsInPass(s.parent, s.dir, pass, nil)
+				got := subagentsInPass(s.parent, s.dir, pass.files(), nil)
 				if len(got) != want {
 					b.Fatalf("%s: listed %d subagents, want %d", s.dir, len(got), want)
 				}
@@ -187,7 +188,7 @@ func BenchmarkSubagentsListPass(b *testing.B) {
 			for b.Loop() {
 				pass := newPass(base.Add(time.Duration(round%50+1) * time.Second))
 				for _, s := range sessions {
-					subagentsInPass(s.parent, s.dir, pass, nil)
+					subagentsInPass(s.parent, s.dir, pass.files(), nil)
 				}
 				round++
 			}
@@ -196,9 +197,9 @@ func BenchmarkSubagentsListPass(b *testing.B) {
 }
 
 func TestPollDirNamesDirectReads(t *testing.T) {
-	for _, pass := range []*codexListPass{nil, newCodexListPass()} {
+	for _, pass := range []*listRound{nil, newListRound()} {
 		dir := filepath.Join(t.TempDir(), "subagents")
-		if _, err := pass.dirNames(dir); !errors.Is(err, os.ErrNotExist) {
+		if _, err := pass.files().dirNames(dir); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("missing directory returned %v", err)
 		}
 		if err := os.Mkdir(dir, 0o700); err != nil {
@@ -208,7 +209,7 @@ func TestPollDirNamesDirectReads(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if names, err := pass.dirNames(dir); err != nil || !slices.Equal(names, []string{name}) {
+		if names, err := pass.files().dirNames(dir); err != nil || !slices.Equal(names, []string{name}) {
 			t.Fatalf("directory created after the first lookup returned (%q, %v)", names, err)
 		}
 	}
@@ -228,13 +229,13 @@ func TestPollDirNamesHitAndExpiry(t *testing.T) {
 	}{
 		{0, 1},
 		{time.Second, 0},
-		{pollExistsMaxAge - time.Second, 0},
-		{pollExistsMaxAge, 1},
-		{pollExistsMaxAge + time.Second, 0},
-		{pollExistsMaxAge - time.Second, 1}, // A pass older than the last read cannot use it.
+		{nodekit.PollExistsMaxAge - time.Second, 0},
+		{nodekit.PollExistsMaxAge, 1},
+		{nodekit.PollExistsMaxAge + time.Second, 0},
+		{nodekit.PollExistsMaxAge - time.Second, 1}, // A pass older than the last read cannot use it.
 	} {
 		pass, stats, reads := countedPollDirNamesPass(t, n, at.Add(tc.elapsed))
-		got, err := pass.dirNames(dir)
+		got, err := pass.files().dirNames(dir)
 		if err != nil || !slices.Equal(got, []string{name}) || stats[dir] != 1 || reads[dir] != tc.reads {
 			t.Fatalf("at %v: names = (%q, %v) with %d stats and %d reads, want [%q] with one stat and %d reads",
 				tc.elapsed, got, err, stats[dir], reads[dir], name, tc.reads)
@@ -250,7 +251,7 @@ func TestPollDirNamesOnlyCachesCleanAbsolutePaths(t *testing.T) {
 	for _, path := range []string{".", dir + string(filepath.Separator) + "."} {
 		for round := range 2 {
 			pass, _, reads := countedPollDirNamesPass(t, n, at.Add(time.Duration(round)*time.Second))
-			if names, err := pass.dirNames(path); err != nil || len(names) != 0 || reads[path] != 1 {
+			if names, err := pass.files().dirNames(path); err != nil || len(names) != 0 || reads[path] != 1 {
 				t.Fatalf("scan of %q returned (%q, %v) with %d reads, want no entries after one read", path, names, err, reads[path])
 			}
 		}
@@ -293,7 +294,7 @@ func TestPollDirNamesDirectoryChanges(t *testing.T) {
 			check := func(at time.Time, want []string, wantReads int) {
 				t.Helper()
 				pass, _, reads := countedPollDirNamesPass(t, n, at)
-				got, err := pass.dirNames(dir)
+				got, err := pass.files().dirNames(dir)
 				if err != nil || !slices.Equal(got, want) || reads[dir] != wantReads {
 					t.Fatalf("names = (%q, %v) with %d reads, want %q with %d reads", got, err, reads[dir], want, wantReads)
 				}
@@ -333,26 +334,26 @@ func TestPollDirNamesUnsettled(t *testing.T) {
 				t.Helper()
 				pass, stats, reads := countedPollDirNamesPass(t, n, changed.Add(age))
 				// Model a filesystem reporting the same directory stamp after the change.
-				pass.statPath = func(path string) (os.FileInfo, error) {
+				pass.fs.statPath = func(path string) (os.FileInfo, error) {
 					stats[path]++
 					return info, nil
 				}
-				got, err := pass.dirNames(dir)
+				got, err := pass.files().dirNames(dir)
 				if err != nil || !slices.Equal(got, want) || reads[dir] != wantReads {
 					t.Fatalf("at %v: names = (%q, %v) with %d reads, want %q with %d reads", age, got, err, reads[dir], want, wantReads)
 				}
 			}
-			check(pollExistsSettle/2, nil, 1)
+			check(nodekit.PollExistsSettle/2, nil, 1)
 			const name = "agent-a.meta.json"
 			if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			check(pollExistsSettle, []string{name}, 1)
+			check(nodekit.PollExistsSettle, []string{name}, 1)
 			if n.pollDirNames.Len() != 0 {
 				t.Fatal("an unsettled directory was cached")
 			}
-			check(pollExistsSettle+time.Second, []string{name}, 1)
-			check(pollExistsSettle+2*time.Second, []string{name}, 0)
+			check(nodekit.PollExistsSettle+time.Second, []string{name}, 1)
+			check(nodekit.PollExistsSettle+2*time.Second, []string{name}, 0)
 		})
 	}
 }
@@ -368,22 +369,22 @@ func TestPollDirNamesPartialRead(t *testing.T) {
 	}
 	at := time.Now().Add(time.Hour)
 	pass, _, _ := countedPollDirNamesPass(t, n, at)
-	read := pass.readDirNames
-	pass.readDirNames = func(path string) ([]string, error) {
+	read := pass.fs.readDirNames
+	pass.fs.readDirNames = func(path string) ([]string, error) {
 		names, err := read(path)
 		if err != nil || !slices.Equal(names, want) {
 			t.Fatalf("directory fixture returned (%q, %v), want %q", names, err, want)
 		}
 		return names[:1], os.ErrPermission
 	}
-	if got, err := pass.dirNames(dir); !slices.Equal(got, want[:1]) || !errors.Is(err, os.ErrPermission) {
+	if got, err := pass.files().dirNames(dir); !slices.Equal(got, want[:1]) || !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("partial read returned (%q, %v), want %q and the read error", got, err, want[:1])
 	}
 	if n.pollDirNames.Len() != 0 {
 		t.Fatal("a partial read was cached")
 	}
 	pass, _, reads := countedPollDirNamesPass(t, n, at.Add(time.Second))
-	if got, err := pass.dirNames(dir); !slices.Equal(got, want) || err != nil || reads[dir] != 1 {
+	if got, err := pass.files().dirNames(dir); !slices.Equal(got, want) || err != nil || reads[dir] != 1 {
 		t.Fatalf("next pass returned (%q, %v) after %d reads, want %q after one read", got, err, reads[dir], want)
 	}
 }
@@ -394,7 +395,7 @@ func TestPollExistsCacheMissingParentIsPassLocal(t *testing.T) {
 	path := filepath.Join(dir, "thread.jsonl")
 	at := time.Now().Add(time.Hour)
 	pass, calls := countedPollExistsPass(t, n, at)
-	if _, err := pass.pathPresence(path); err != os.ErrNotExist || calls[dir] != 1 || calls[path] != 0 {
+	if _, err := pass.files().pathPresence(path); err != os.ErrNotExist || calls[dir] != 1 || calls[path] != 0 {
 		t.Fatalf("missing parent lookup returned %v with %d parent stats and %d file probes", err, calls[dir], calls[path])
 	}
 
@@ -404,11 +405,11 @@ func TestPollExistsCacheMissingParentIsPassLocal(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pass.pathPresence(path); err != os.ErrNotExist || calls[dir] != 1 || calls[path] != 0 {
+	if _, err := pass.files().pathPresence(path); err != os.ErrNotExist || calls[dir] != 1 || calls[path] != 0 {
 		t.Fatal("the same pass did not reuse the missing parent stat")
 	}
 	next, calls := countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(path, next) || calls[dir] != 1 || calls[path] != 1 {
+	if !transcriptFileExistsIn(path, next.files()) || calls[dir] != 1 || calls[path] != 1 {
 		t.Fatalf("the next pass missed the new file or made %d parent stats and %d file probes, want one each", calls[dir], calls[path])
 	}
 }
@@ -431,7 +432,7 @@ func TestPollExistsCacheDirectoryChanges(t *testing.T) {
 		}
 		for range 2 {
 			pass, _ := countedPollExistsPass(t, n, now.Add(time.Hour))
-			got, err := resolveCodexRolloutPath(path, pass)
+			got, err := resolveCodexRolloutPath(path, pass.files())
 			if got != want || (want == "" && !errors.Is(err, os.ErrNotExist)) || (want != "" && err != nil) {
 				t.Fatalf("rollout = (%q, %v), want %q", got, err, want)
 			}
@@ -487,11 +488,11 @@ func TestPollExistsCacheDirectoryChangeTime(t *testing.T) {
 	}
 	at := time.Now().Add(time.Hour)
 	pass, _ := countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(path, pass) {
+	if !transcriptFileExistsIn(path, pass.files()) {
 		t.Fatal("could not warm the cache")
 	}
 	pass, calls := countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(path, pass) || calls[path] != 0 {
+	if !transcriptFileExistsIn(path, pass.files()) || calls[path] != 0 {
 		t.Fatal("the unchanged directory did not yield a cache hit")
 	}
 
@@ -512,7 +513,7 @@ func TestPollExistsCacheDirectoryChangeTime(t *testing.T) {
 		return fileChangeTime(after).After(ctime)
 	})
 	pass, calls = countedPollExistsPass(t, n, at)
-	if transcriptFileExistsIn(path, pass) || calls[path] != 1 {
+	if transcriptFileExistsIn(path, pass.files()) || calls[path] != 1 {
 		t.Fatalf("changed ctime did not reveal deletion with one file lookup, got %d lookups", calls[path])
 	}
 }
@@ -533,17 +534,17 @@ func TestPollExistsCacheMaxAge(t *testing.T) {
 	check := func(elapsed time.Duration, wantPresent, wantMissing bool, wantCalls int) {
 		t.Helper()
 		pass, calls := countedPollExistsPass(t, n, at.Add(elapsed))
-		stat := pass.statPath
-		pass.statPath = func(path string) (os.FileInfo, error) {
+		stat := pass.fs.statPath
+		pass.fs.statPath = func(path string) (os.FileInfo, error) {
 			if path == dir {
 				return dirInfo, nil // Model a filesystem whose directory stamp stays fixed when entries change.
 			}
 			return stat(path)
 		}
-		if got := transcriptFileExistsIn(present, pass); got != wantPresent || calls[present] != wantCalls {
+		if got := transcriptFileExistsIn(present, pass.files()); got != wantPresent || calls[present] != wantCalls {
 			t.Errorf("at %v original file presence = %t with %d lookups, want %t with %d", elapsed, got, calls[present], wantPresent, wantCalls)
 		}
-		if got := transcriptFileExistsIn(missing, pass); got != wantMissing || calls[missing] != wantCalls {
+		if got := transcriptFileExistsIn(missing, pass.files()); got != wantMissing || calls[missing] != wantCalls {
 			t.Errorf("at %v new file presence = %t with %d lookups, want %t with %d", elapsed, got, calls[missing], wantMissing, wantCalls)
 		}
 	}
@@ -571,16 +572,16 @@ func TestPollExistsCacheRacyDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	at := dirInfo.ModTime().Add(pollExistsSettle / 2)
+	at := dirInfo.ModTime().Add(nodekit.PollExistsSettle / 2)
 	lookup := func() bool {
 		pass, _ := countedPollExistsPass(t, n, at)
-		pass.statPath = func(path string) (os.FileInfo, error) {
+		pass.fs.statPath = func(path string) (os.FileInfo, error) {
 			if path == dir {
 				return dirInfo, nil // Simulate a filesystem reporting the same stamp for both mutations.
 			}
 			return os.Stat(path)
 		}
-		return transcriptFileExistsIn(path, pass)
+		return transcriptFileExistsIn(path, pass.files())
 	}
 	if lookup() {
 		t.Fatal("found the file before creation")
@@ -603,29 +604,29 @@ func TestPollExistsCacheLookupErrors(t *testing.T) {
 	at := time.Now().Add(time.Hour)
 	pass, _ := countedPollExistsPass(t, n, at)
 	denied := &os.PathError{Op: "stat", Path: path, Err: os.ErrPermission}
-	pass.lstatPath = func(string) (os.FileInfo, error) { return nil, os.ErrPermission }
-	pass.statPath = func(p string) (os.FileInfo, error) {
+	pass.fs.lstatPath = func(string) (os.FileInfo, error) { return nil, os.ErrPermission }
+	pass.fs.statPath = func(p string) (os.FileInfo, error) {
 		if p == path {
 			return nil, denied
 		}
 		return os.Stat(p)
 	}
-	if got, err := resolveCodexRolloutPath(path, pass); got != "" || err != denied {
+	if got, err := resolveCodexRolloutPath(path, pass.files()); got != "" || err != denied {
 		t.Fatalf("lookup after permission error = (%q, %v), want original error", got, err)
 	}
 
 	pass, _ = countedPollExistsPass(t, n, at)
-	pass.statPath = func(p string) (os.FileInfo, error) {
+	pass.fs.statPath = func(p string) (os.FileInfo, error) {
 		if p == dir {
 			return nil, os.ErrPermission
 		}
 		return os.Stat(p)
 	}
-	if !transcriptFileExistsIn(path, pass) {
+	if !transcriptFileExistsIn(path, pass.files()) {
 		t.Fatal("directory stat error prevented a direct file lookup")
 	}
 	pass, calls := countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(path, pass) || calls[path] != 1 {
+	if !transcriptFileExistsIn(path, pass.files()) || calls[path] != 1 {
 		t.Fatalf("lookup after the error made %d file calls, want one successful call", calls[path])
 	}
 }
@@ -640,21 +641,21 @@ func TestPollExistsCacheSymlinksAndDirectLookups(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
-	if transcriptFileExistsIn(link, pass) {
+	if transcriptFileExistsIn(link, pass.files()) {
 		t.Fatal("dangling link counted as a transcript")
 	}
 	if err := os.WriteFile(target, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	pass, _ = countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(link, pass) || !fileExists(link) {
+	if !transcriptFileExistsIn(link, pass.files()) || !fileExists(link) {
 		t.Fatal("target creation remained invisible through the link")
 	}
 	if err := os.Remove(target); err != nil {
 		t.Fatal(err)
 	}
 	pass, _ = countedPollExistsPass(t, n, at)
-	if transcriptFileExistsIn(link, pass) || fileExists(link) || fileExists(dir) {
+	if transcriptFileExistsIn(link, pass.files()) || fileExists(link) || fileExists(dir) {
 		t.Fatal("a dangling link or directory counted as a transcript")
 	}
 	if got, err := resolveCodexRolloutPath(dir, nil); got != dir || err != nil {
@@ -666,13 +667,13 @@ func TestPollExistsCacheSymlinksAndDirectLookups(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass, _ = countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(path, pass) {
+	if !transcriptFileExistsIn(path, pass.files()) {
 		t.Fatal("could not warm the poll cache")
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if fileExists(path) || !transcriptFileExistsIn(path, pass) {
+	if fileExists(path) || !transcriptFileExistsIn(path, pass.files()) {
 		t.Fatal("a nil pass must observe deletion independently of the memoized poll")
 	}
 }
@@ -690,11 +691,11 @@ func TestPollExistsCacheSymlinkParent(t *testing.T) {
 	}
 	at := time.Now().Add(time.Hour)
 	pass, _ := countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(path, pass) {
+	if !transcriptFileExistsIn(path, pass.files()) {
 		t.Fatal("could not warm the cache through the symlink")
 	}
 	pass, calls := countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(path, pass) || calls[path] != 0 {
+	if !transcriptFileExistsIn(path, pass.files()) || calls[path] != 0 {
 		t.Fatal("the unchanged symlink target did not yield a cache hit")
 	}
 
@@ -705,7 +706,7 @@ func TestPollExistsCacheSymlinkParent(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass, calls = countedPollExistsPass(t, n, at)
-	if transcriptFileExistsIn(path, pass) || calls[path] != 1 {
+	if transcriptFileExistsIn(path, pass.files()) || calls[path] != 1 {
 		t.Fatalf("repointed symlink did not reveal the missing file with one lookup, got %d lookups", calls[path])
 	}
 }
@@ -716,19 +717,19 @@ func TestPollExistsCacheBound(t *testing.T) {
 	at := time.Now().Add(time.Hour)
 	pass, _ := countedPollExistsPass(t, n, at)
 	path := func(i int) string { return filepath.Join(dir, fmt.Sprintf("%d.jsonl", i)) }
-	for i := range pollExistsMax + 1 {
-		if transcriptFileExistsIn(path(i), pass) {
+	for i := range nodekit.PollExistsMax + 1 {
+		if transcriptFileExistsIn(path(i), pass.files()) {
 			t.Fatal("found a missing file")
 		}
 	}
-	if got := n.pollExists.Len(); got != pollExistsMax {
-		t.Fatalf("cache has %d entries, want %d", got, pollExistsMax)
+	if got := n.pollExists.Len(); got != nodekit.PollExistsMax {
+		t.Fatalf("cache has %d entries, want %d", got, nodekit.PollExistsMax)
 	}
 	pass, calls := countedPollExistsPass(t, n, at)
-	transcriptFileExistsIn(path(pollExistsMax), pass)
-	transcriptFileExistsIn(path(0), pass)
-	if calls[path(pollExistsMax)] != 0 || calls[path(0)] != 1 {
-		t.Fatalf("recent and evicted file lookups made %d and %d calls, want 0 and 1", calls[path(pollExistsMax)], calls[path(0)])
+	transcriptFileExistsIn(path(nodekit.PollExistsMax), pass.files())
+	transcriptFileExistsIn(path(0), pass.files())
+	if calls[path(nodekit.PollExistsMax)] != 0 || calls[path(0)] != 1 {
+		t.Fatalf("recent and evicted file lookups made %d and %d calls, want 0 and 1", calls[path(nodekit.PollExistsMax)], calls[path(0)])
 	}
 }
 
@@ -740,7 +741,7 @@ func TestPollExistsCacheKeepsMetadataFresh(t *testing.T) {
 	}
 	at := time.Now().Add(time.Hour)
 	pass, _ := countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(path, pass) {
+	if !transcriptFileExistsIn(path, pass.files()) {
 		t.Fatal("could not warm the existence cache")
 	}
 	const next = "first and second"
@@ -748,10 +749,10 @@ func TestPollExistsCacheKeepsMetadataFresh(t *testing.T) {
 		t.Fatal(err)
 	}
 	pass, calls := countedPollExistsPass(t, n, at)
-	if !transcriptFileExistsIn(path, pass) || calls[path] != 0 {
+	if !transcriptFileExistsIn(path, pass.files()) || calls[path] != 0 {
 		t.Fatalf("existence lookup made %d file calls after a content-only change, want none", calls[path])
 	}
-	info, err := pass.stat(path)
+	info, err := pass.files().stat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -761,7 +762,7 @@ func TestPollExistsCacheKeepsMetadataFresh(t *testing.T) {
 }
 
 func TestSessionListPollExistsCache(t *testing.T) {
-	if !pollExistsOn {
+	if !nodekit.PollExistsOn {
 		t.Skip("the poll cache requires directory change times")
 	}
 	noFakeCodexBus(t)
@@ -793,8 +794,8 @@ func TestSessionListPollExistsCache(t *testing.T) {
 	n.codices.index.mu.Lock()
 	n.codices.index.homes = map[string]*codexHomeScan{home: {fresh: at, ok: true}}
 	n.codices.index.mu.Unlock()
-	list := func(pass *codexListPass) []proto.Session {
-		pass.paginated[home] = paginated
+	list := func(pass *listRound) []proto.Session {
+		pass.rollouts.paginated[home] = paginated
 		return n.sessionListIn(context.Background(), false, pass)
 	}
 
@@ -823,7 +824,7 @@ func TestSessionListPollExistsCache(t *testing.T) {
 	for round := range 4 {
 		pass, calls := countedPollExistsPass(t, n, at)
 		if round == 0 {
-			pass.pollExists = nil
+			pass.fs.pollExists = nil
 		}
 		rows := list(pass)
 		if len(rows) != count {
@@ -858,15 +859,15 @@ func TestSessionListPollExistsCache(t *testing.T) {
 		pass, calls := countedPollExistsPass(t, n, at)
 		wantFiles := 0
 		if !warm {
-			pass.pollExists = nil
+			pass.fs.pollExists = nil
 			wantFiles = 1
 		}
-		pass.paginated[home] = paginated
+		pass.rollouts.paginated[home] = paginated
 		for _, src := range sources {
-			if got, err := resolveCodexRolloutPath(src.path, pass); got != src.path || err != nil {
+			if got, err := resolveCodexRolloutPath(src.path, pass.files()); got != src.path || err != nil {
 				t.Fatalf("rollout = (%q, %v), want %q", got, err, src.path)
 			}
-			if got := n.codexAppHistoryPath(src, pass); got != "" {
+			if got := n.codexAppHistoryPath(src, pass.rolloutFacts()); got != "" {
 				t.Fatalf("found an unprojected App history: %q", got)
 			}
 			if rollout, history := calls[src.path], calls[n.codexAppHistoryFile(src)]; rollout != wantFiles || history != wantFiles {
@@ -893,7 +894,7 @@ func TestSessionListPollExistsCache(t *testing.T) {
 		appendFile(t, src.path, line)
 
 		pass, calls := countedPollExistsPass(t, n, at.Add(time.Second))
-		if got, err := resolveCodexRolloutPath(src.path, pass); got != src.path || err != nil || calls[src.path] != 0 {
+		if got, err := resolveCodexRolloutPath(src.path, pass.files()); got != src.path || err != nil || calls[src.path] != 0 {
 			t.Fatalf("appended rollout lookup = (%q, %v) with %d file probes, want a cache hit", got, err, calls[src.path])
 		}
 		after := rowsByThread(list(pass))[src.thread].Rev
@@ -914,7 +915,7 @@ func TestSessionListPollExistsCache(t *testing.T) {
 		if err := os.Chtimes(dir, mtime, mtime); err != nil {
 			t.Fatal(err)
 		}
-		row := func(pass *codexListPass) (proto.Session, bool) {
+		row := func(pass *listRound) (proto.Session, bool) {
 			for _, s := range list(pass) {
 				if s.SessionID == id {
 					return s, true

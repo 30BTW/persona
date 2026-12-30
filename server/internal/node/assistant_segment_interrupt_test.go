@@ -140,7 +140,7 @@ func TestClearSegmentWithoutOwnedTurnRefuses(t *testing.T) {
 
 func TestClearSegmentAlternateProfileUsesRawThreadID(t *testing.T) {
 	const rawThread = "019a0000-2000-7000-8000-333333333312"
-	customHome := sessionScopePath(t.TempDir())
+	customHome := sessionScopePathIn(t.TempDir(), nil)
 	n := codexTestNode(t)
 	withFakeHub(t, n)
 	p, c, f := newFakeCodexOn(t, n, t.TempDir(), agentexec.CodexLink{ResumeHome: customHome, ResumeThread: rawThread})

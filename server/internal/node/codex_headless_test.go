@@ -200,7 +200,7 @@ func TestCodexAssistantAtRestIsListed(t *testing.T) {
 		t.Fatalf("resting conversation is on the list %d times", count)
 	}
 
-	rows := n.codexAssistantsAtRest(map[string]bool{})
+	rows := n.codexAssistantsAtRestIn(map[string]bool{}, nil)
 	got := map[string]proto.Session{}
 	for _, s := range rows {
 		got[s.SessionID] = s
@@ -217,7 +217,7 @@ func TestCodexAssistantAtRestIsListed(t *testing.T) {
 			t.Errorf("%s is not a sendable resting row: %+v", id, s)
 		}
 	}
-	if rows = n.codexAssistantsAtRest(map[string]bool{"0e000000-0000-4000-8000-0000000000d1": true}); len(rows) != 1 {
+	if rows = n.codexAssistantsAtRestIn(map[string]bool{"0e000000-0000-4000-8000-0000000000d1": true}, nil); len(rows) != 1 {
 		t.Fatalf("a row already listed came again: %+v", rows)
 	}
 }
