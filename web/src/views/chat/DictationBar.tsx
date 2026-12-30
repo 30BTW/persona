@@ -60,17 +60,25 @@ function relocateDictationRange(
   const suffixFromStart = span + after;
   const prefixToEnd = before + span;
 
+  const strictWholeMatch = findUniqueCleanMatch(currentText, lastDocText, true, true);
+  if (strictWholeMatch.status === "ambiguous") return null;
+  if (strictWholeMatch.status === "unique") {
+    return [start + strictWholeMatch.index, end + strictWholeMatch.index];
+  }
+
   if (currentText.startsWith(lastDocText) && currentText.endsWith(lastDocText)) return null;
 
-  const wholeMatch = findUniqueCleanMatch(
-    currentText,
-    lastDocText,
-    before.length === 0,
-    after.length === 0,
-  );
-  if (wholeMatch.status === "ambiguous") return null;
-  if (wholeMatch.status === "unique") {
-    return [start + wholeMatch.index, end + wholeMatch.index];
+  if (before.length > 0 || after.length > 0) {
+    const wholeMatch = findUniqueCleanMatch(
+      currentText,
+      lastDocText,
+      before.length === 0,
+      after.length === 0,
+    );
+    if (wholeMatch.status === "ambiguous") return null;
+    if (wholeMatch.status === "unique") {
+      return [start + wholeMatch.index, end + wholeMatch.index];
+    }
   }
 
   const suffixAnchored = suffixFromStart.length > 0 && currentText.endsWith(suffixFromStart);
