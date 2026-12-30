@@ -28,6 +28,10 @@ type LastRoundSummary struct {
 	ExcludedByChatMetaError int    `json:"excluded_by_chat_meta_error,omitempty"`
 	SkippedByPrivacy        int    `json:"skipped_by_privacy,omitempty"`
 	SkippedUnsafeArchive    int    `json:"skipped_unsafe_archive,omitempty"`
+	SkippedMissingDay       int    `json:"skipped_missing_day,omitempty"`
+	SkippedBotChat          int    `json:"skipped_bot_chat,omitempty"`
+	SkippedNoOwnerGroup     int    `json:"skipped_no_owner_group,omitempty"`
+	SkippedShortFragment    int    `json:"skipped_short_fragment,omitempty"`
 	Processed               int    `json:"processed"`
 	Replayed                int    `json:"replayed"`
 	ModelCalls              int    `json:"model_calls"`

@@ -29,6 +29,24 @@ const SkipReasonSuperseded = "superseded"
 // enqueue it again if the horizon or the channel's scope changes.
 const SkipReasonCurrentEra = "current_era_online_lane"
 
+// SkipReasonMissingDay marks a pending item whose KB day file no longer exists
+// (ErrDayNotFound). Terminating the stale queue identity prevents it from consuming scan
+// windows and error budgets across rounds while allowing a later discovery pass to enqueue
+// the same (chat, day) under a new content fingerprint.
+const SkipReasonMissingDay = "missing_day"
+
+// SkipReasonBotChat marks a pending item belonging to a bot conversation
+// (KBMeta.Kind == "bot").
+const SkipReasonBotChat = "bot_chat"
+
+// SkipReasonNoOwnerGroup marks a pending group-chat item where owner identity attribution
+// was resolved and confirmed zero owner turns.
+const SkipReasonNoOwnerGroup = "group_no_owner"
+
+// SkipReasonShortFragment marks a pending item whose visible message body is empty or
+// shorter than MinHistoryBodyRunes.
+const SkipReasonShortFragment = "short_fragment"
+
 // Automatic queue compaction thresholds. The event log stays append-only between
 // compactions: once it has more than twice as many lines as pending keys plus a fixed
 // baseline, a full rewrite is cheaper than retaining the terminal history. The bound is

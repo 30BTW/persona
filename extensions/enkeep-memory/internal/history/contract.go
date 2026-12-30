@@ -553,6 +553,7 @@ type speakerContextCache struct {
 	ownerOnce  sync.Once
 	owner      speaker.Owner
 	ownerNames []string
+	ownerKnown bool
 
 	peopleListOnce sync.Once
 	peopleNames    map[string]string
@@ -578,15 +579,27 @@ func newSpeakerContextCache(kb KBReader, ownerAliases []string) *speakerContextC
 func (c *speakerContextCache) resolveOwner(ctx context.Context) (speaker.Owner, []string) {
 	c.ownerOnce.Do(func() {
 		var o wire.KBOwner
+		fetchedOK := false
 		if c.reader != nil {
 			if fetched, err := c.reader.GetOwner(ctx); err == nil {
 				o = fetched
+				fetchedOK = true
 			}
 		}
+		rawOwner := speaker.OwnerOf(o, nil)
 		c.owner = speaker.OwnerOf(o, c.ownerAliases)
 		c.ownerNames = ownerNamesOf(o, c.ownerAliases)
+		c.ownerKnown = fetchedOK && (len(rawOwner.Names) > 0 || len(rawOwner.Handles) > 0)
 	})
 	return c.owner, c.ownerNames
+}
+
+// resolveOwnerWithStatus returns the resolved owner identity and whether owner
+// attribution was actually fetched and populated (so callers can fail open when
+// owner metadata is unavailable or unconfigured).
+func (c *speakerContextCache) resolveOwnerWithStatus(ctx context.Context) (speaker.Owner, bool) {
+	owner, _ := c.resolveOwner(ctx)
+	return owner, c.ownerKnown
 }
 
 func (c *speakerContextCache) listPeople(ctx context.Context) map[string]string {
