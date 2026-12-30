@@ -32,6 +32,7 @@ READING_FILES = {
     "Views/Interactions/QuestionFormViews.swift": "opt-in Markdown interaction headlines and display-only question bodies",
     "Views/Interactions/CardToReadView.swift": "all questions and choices of a read-only card in its Details sheet (#41220)",
     "Views/Interactions/CardFold.swift": "a plan's first lines in its approval card (CardPlan, #6605)",
+    "Views/Interactions/OutboundSenderPickerView.swift": "an outgoing message's body and its context (recipient, mentions and quoted reply) on its approval card",
     "Views/Agents/PersonalAgentSessionView.swift": "a personal Agent's replies and the user's own words (#41199)",
     "Views/Mail/MailViews.swift": "an email's body",
     "Views/Mail/MailStoredView.swift": "a mail's stored body while its module is off (#15995)",

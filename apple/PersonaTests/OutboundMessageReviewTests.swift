@@ -36,13 +36,14 @@ struct OutboundMessageReviewTests {
     }
 
     @Test func decodesRecipientMentionsAndReplyMetadata() throws {
-        let ix = try interaction(preview(#""target_name":"Ops room","target_id":"oc_1","mentions":["Alex","Sam"],"reply_preview":"Alex: see below"}"#))
+        let ix = try interaction(preview(#""target_name":"Ops room","target_id":"oc_1","mentions":["@all","Alex","@Sam"],"reply_preview":"Alex: see below"}"#))
         #expect(ix.messagePreview?.targetDisplay == "Ops room")
-        #expect(ix.messagePreview?.visibleMentions == ["Alex", "Sam"])
+        #expect(ix.messagePreview?.visibleMentions == ["all", "Alex", "Sam"])
         #expect(ix.messagePreview?.replyDisplay == "Alex: see below")
 
-        let idOnly = try interaction(preview(#""target_id":"oc_2"}"#))
+        let idOnly = try interaction(preview(#""target_id":"oc_2","mentions":["@"]}"#))
         #expect(idOnly.messagePreview?.targetDisplay == "oc_2")
+        #expect(idOnly.messagePreview?.visibleMentions.isEmpty == true)
     }
 
     @Test func blockedReviewMakesCardRequireInputWithoutRequiresReviewFlag() throws {

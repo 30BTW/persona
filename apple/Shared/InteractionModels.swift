@@ -198,6 +198,8 @@ nonisolated struct ApprovalMessagePreview: Codable, Hashable, Sendable {
     var visibleMentions: [String] {
         (mentions ?? [])
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            // The hub may send labels already prefixed with "@" (for example "@all"); the card adds its own "@".
+            .map { $0.replacingOccurrences(of: "^@+", with: "", options: .regularExpression) }
             .filter { !$0.isEmpty }
     }
 
