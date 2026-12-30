@@ -345,14 +345,18 @@ func (d *Devices) renderTellDetail(ctx context.Context, view *wire.View, id, lan
 		if tell.Text != "" {
 			items = append(items, wire.Component{Type: "text", Key: "tell-text", Text: previewText(tell.Text, 500)})
 		}
+		notDelivered := "tell.not_delivered"
+		if tell.LastFailure == tellFailureUnknown {
+			notDelivered = "tell.unconfirmed" // it may have arrived
+		}
 		items = append(items,
 			wire.Component{Type: "row", Key: "tell-detail-state", Title: tr(lang, "tell.state"), Value: tr(lang, "tell.state."+string(tell.State))},
 			wire.Component{Type: "row", Key: "tell-detail-received", Title: tr(lang, "tell.received_at"), Value: formatTime(tell.ReceivedAt, location)},
-			wire.Component{Type: "row", Key: "tell-detail-delivered", Title: tr(lang, "tell.delivered_at"), Value: timeOrPending(tell.DeliveredAt, lang, "tell.not_delivered", location)},
+			wire.Component{Type: "row", Key: "tell-detail-delivered", Title: tr(lang, "tell.delivered_at"), Value: timeOrPending(tell.DeliveredAt, lang, notDelivered, location)},
 			wire.Component{Type: "row", Key: "tell-detail-executed", Title: tr(lang, "tell.executed_at"), Value: timeOrPending(tell.ExecutedAt, lang, "tell.not_executed", location)},
 			wire.Component{Type: "row", Key: "tell-detail-source", Title: tr(lang, "tell.source"), Value: tr(lang, "tell.source."+string(tell.Source))},
 		)
-		if tell.LastFailure != "" {
+		if tell.LastFailure != "" && tell.LastFailure != tellFailureUnknown {
 			items = append(items, wire.Component{
 				Type: "text", Key: "tell-failure", Style: "caption",
 				Text: tr(lang, "tell.failure", "code", tell.LastFailure),

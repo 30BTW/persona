@@ -53,7 +53,7 @@ aside                 11   # embeds platform.Base, platform.Routes
 mcpdiscovery          11   # embeds nothing
 notifygate            10   # embeds platform.Base
 readiness             11   # embeds platform.Base, platform.Routes
-healthtell            10   # embeds platform.Base, platform.Routes
+healthtell            6    # embeds platform.Base
 durablehistory        9    # embeds platform.Base, platform.Routes
 pageroutine           9    # embeds platform.Base
 secretfill            9    # embeds platform.Base

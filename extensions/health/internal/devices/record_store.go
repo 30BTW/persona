@@ -58,24 +58,24 @@ const (
 )
 
 type tellDTO struct {
-	ID             string       `json:"id"`
-	InstallationID string       `json:"installation_id"`
-	ClientID       string       `json:"client_id"`
-	DeviceID       string       `json:"device_id"`
-	Text           string       `json:"text"`
-	Source         CallerSource `json:"source"`
-	State          TellState    `json:"state"`
-	ReceivedAt     time.Time    `json:"received_at"`
-	DeliveredAt    time.Time    `json:"delivered_at,omitempty"`
-	ExecutedAt     time.Time    `json:"executed_at,omitempty"`
-	Attempts       int          `json:"attempts"`
-	LastAttemptAt  time.Time    `json:"last_attempt_at,omitempty,omitzero"`
-	LastFailure    string       `json:"last_failure,omitempty"`
-	DeliveryID     string       `json:"delivery_id,omitempty"`
-	ExecutionID    string       `json:"execution_id,omitempty"`
-	Order          int64        `json:"order"`
-	// ReconcileRequired blocks automatic delivery of an uncertain legacy send.
-	ReconcileRequired bool `json:"reconcile_required,omitempty"`
+	ID                string       `json:"id"`
+	InstallationID    string       `json:"installation_id"`
+	ClientID          string       `json:"client_id"`
+	DeviceID          string       `json:"device_id"`
+	Text              string       `json:"text"`
+	Source            CallerSource `json:"source"`
+	State             TellState    `json:"state"`
+	ReceivedAt        time.Time    `json:"received_at"`
+	DeliveredAt       time.Time    `json:"delivered_at,omitempty"`
+	ExecutedAt        time.Time    `json:"executed_at,omitempty"`
+	Attempts          int          `json:"attempts"`
+	LastAttemptAt     time.Time    `json:"last_attempt_at,omitempty,omitzero"`
+	LastFailure       string       `json:"last_failure,omitempty"`
+	DeliveryID        string       `json:"delivery_id,omitempty"`
+	ExecutionID       string       `json:"execution_id,omitempty"`
+	Order             int64        `json:"order"`
+	ReconcileRequired bool         `json:"reconcile_required,omitempty"`
+	HostReceipt       bool         `json:"host_receipt,omitempty"`
 }
 
 type tellClientDTO struct {
@@ -113,6 +113,7 @@ func tellToDTO(tell Tell, order int64) tellDTO {
 		ReceivedAt: tell.ReceivedAt, DeliveredAt: tell.DeliveredAt, ExecutedAt: tell.ExecutedAt,
 		Attempts: tell.Attempts, LastAttemptAt: tell.LastAttemptAt, LastFailure: tell.LastFailure,
 		DeliveryID: tell.DeliveryID, ExecutionID: tell.ExecutionID, Order: order, ReconcileRequired: tell.ReconcileRequired,
+		HostReceipt: tell.HostReceipt,
 	}
 }
 
@@ -122,7 +123,7 @@ func (d tellDTO) tell() Tell {
 		Text: d.Text, Source: d.Source, State: d.State, ReceivedAt: d.ReceivedAt,
 		DeliveredAt: d.DeliveredAt, ExecutedAt: d.ExecutedAt, Attempts: d.Attempts,
 		LastAttemptAt: d.LastAttemptAt, LastFailure: d.LastFailure, DeliveryID: d.DeliveryID,
-		ExecutionID: d.ExecutionID, ReconcileRequired: d.ReconcileRequired,
+		ExecutionID: d.ExecutionID, ReconcileRequired: d.ReconcileRequired, HostReceipt: d.HostReceipt,
 	}
 }
 
@@ -461,6 +462,7 @@ func (s *RecordStore) MarkTellDelivered(ctx context.Context, id, deliveryID stri
 			tell.DeliveredAt = at
 			tell.DeliveryID = deliveryID
 			tell.LastFailure = ""
+			tell.ReconcileRequired = false
 			return true, nil
 		default:
 			return false, ErrInvalidTransition
@@ -496,6 +498,22 @@ func (s *RecordStore) RecordTellAttempt(ctx context.Context, id, failure string,
 		tell.LastFailure = failure
 		return true, nil
 	})
+	return tell, err
+}
+
+// ReserveTellDelivery marks a received row in doubt on the revision it read.
+func (s *RecordStore) ReserveTellDelivery(ctx context.Context, id string) (Tell, bool, error) {
+	reserved := false
+	tell, _, err := s.updateTell(ctx, id, func(tell *Tell) (bool, error) {
+		reserved = tell.reserve()
+		return reserved, nil
+	})
+	return tell, reserved && err == nil, err
+}
+
+// ReleaseTellDelivery frees a reserved row the host proved it never sent.
+func (s *RecordStore) ReleaseTellDelivery(ctx context.Context, id string) (Tell, error) {
+	tell, _, err := s.updateTell(ctx, id, func(tell *Tell) (bool, error) { return tell.release(), nil })
 	return tell, err
 }
 

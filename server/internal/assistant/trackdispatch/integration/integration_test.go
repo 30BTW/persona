@@ -25,17 +25,15 @@ import (
 
 type healthTrackStore struct {
 	*platformtest.MemStore
-	mu           sync.Mutex
-	tracks       []db.Track
-	kinds        []db.TrackKind
-	tells        []db.HealthTell
-	tellResultCh chan db.HealthTell
+	platformtest.SendReceipts
+	mu     sync.Mutex
+	tracks []db.Track
+	kinds  []db.TrackKind
 }
 
 func newHealthTrackStore() *healthTrackStore {
 	return &healthTrackStore{
-		MemStore:     &platformtest.MemStore{},
-		tellResultCh: make(chan db.HealthTell, 16),
+		MemStore: &platformtest.MemStore{},
 	}
 }
 
@@ -107,125 +105,6 @@ func (st *healthTrackStore) UpdateTrackKind(_ context.Context, k db.TrackKind, r
 		return r.Revision, nil
 	}
 	return 0, db.ErrTrackNotFound
-}
-
-func (st *healthTrackStore) InsertHealthTell(_ context.Context, row db.HealthTell) (db.HealthTell, bool, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for _, existing := range st.tells {
-		if existing.ClientID == row.ClientID {
-			return existing, false, nil
-		}
-	}
-	now := time.Now().UTC()
-	row.Status = assistantwire.HealthTellReceived
-	row.CreatedAt = now
-	row.UpdatedAt = now
-	st.tells = append(st.tells, row)
-	return row, true, nil
-}
-
-func (st *healthTrackStore) HealthTellsPending(_ context.Context, limit int) ([]db.HealthTell, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	var out []db.HealthTell
-	for _, r := range st.tells {
-		if r.Status == assistantwire.HealthTellReceived {
-			out = append(out, r)
-			if len(out) >= limit {
-				break
-			}
-		}
-	}
-	return out, nil
-}
-
-func (st *healthTrackStore) ReserveHealthTellTarget(_ context.Context, id, machine, session string) (db.HealthTell, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for i := range st.tells {
-		if st.tells[i].ID == id {
-			st.tells[i].MachineID, st.tells[i].SessionID = machine, session
-			return st.tells[i], nil
-		}
-	}
-	return db.HealthTell{}, db.ErrTrackNotFound
-}
-
-func (st *healthTrackStore) ReserveHealthTellSession(_ context.Context, id, sid string) (string, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for i := range st.tells {
-		if st.tells[i].ID == id {
-			if st.tells[i].NewSessionID == "" {
-				st.tells[i].NewSessionID = sid
-			}
-			return st.tells[i].NewSessionID, nil
-		}
-	}
-	return "", db.ErrTrackNotFound
-}
-
-func (st *healthTrackStore) SetHealthTellResult(_ context.Context, id, status, machine, session, reason string, tried bool) (bool, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for i := range st.tells {
-		if st.tells[i].ID != id {
-			continue
-		}
-		changed := st.tells[i].Status != status
-		st.tells[i].Status = status
-		st.tells[i].MachineID = machine
-		st.tells[i].SessionID = session
-		st.tells[i].Error = reason
-		if status == assistantwire.HealthTellDelivered {
-			st.tells[i].Text = ""
-		}
-		if tried {
-			st.tells[i].Attempts++
-		}
-		st.tells[i].UpdatedAt = time.Now().UTC()
-		updated := st.tells[i]
-		select {
-		case st.tellResultCh <- updated:
-		default:
-		}
-		return changed, nil
-	}
-	return false, nil
-}
-
-func (st *healthTrackStore) HealthTellByID(_ context.Context, id string) (db.HealthTell, bool, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for _, r := range st.tells {
-		if r.ID == id {
-			return r, true, nil
-		}
-	}
-	return db.HealthTell{}, false, nil
-}
-
-func (st *healthTrackStore) HealthTellByClientID(_ context.Context, clientID string) (db.HealthTell, bool, error) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for _, r := range st.tells {
-		if r.ClientID == clientID {
-			return r, true, nil
-		}
-	}
-	return db.HealthTell{}, false, nil
-}
-
-func (st *healthTrackStore) tellRow(id string) db.HealthTell {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	for _, r := range st.tells {
-		if r.ID == id {
-			return r
-		}
-	}
-	return db.HealthTell{}
 }
 
 type dispatchSpyHub struct {
@@ -397,6 +276,7 @@ func (e *claimedTrackDispatchExt) ServeInternalHTTP(w http.ResponseWriter, r *ht
 			TellID:         assistantwire.HealthTellID(tellID),
 			Text:           in.Text,
 			IdempotencyKey: in.ClientID,
+			ReceivedAt:     time.Now(),
 		})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
@@ -735,7 +615,7 @@ func TestHealthStartAndTellHealthUseSpaceDispatch(t *testing.T) {
 			t.Fatalf("Tell Health did not use health dispatch: %v", tellSent)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatalf("timed out waiting for Tell Health delivery (row=%+v)", st.tellRow(receipt.ID))
+		t.Fatalf("timed out waiting for Tell Health delivery of %s", receipt.ID)
 	}
 
 	// 5. Effort-only health.config.dispatch keeps global default launcher/model with health effort.
@@ -771,97 +651,44 @@ func TestHealthStartAndTellHealthUseSpaceDispatch(t *testing.T) {
 	}
 }
 
-func TestHealthTellChannelOnlyUnknownStartRetry(t *testing.T) {
-	cases := []struct {
-		name           string
-		globalProvider string
-		healthChannel  string
-		wantLauncher   string
-		wantStatus     string
-	}{
-		{
-			name:           "native claude channel stays retryable despite non-claude global default",
-			globalProvider: "launcher.codex",
-			healthChannel:  proto.NativeChannel("claude"),
-			wantLauncher:   "claude",
-			wantStatus:     assistantwire.HealthTellReceived,
-		},
-		{
-			name:           "native codex channel fails fast despite claude global default",
-			globalProvider: "launcher.claude",
-			healthChannel:  proto.NativeChannel("codex"),
-			wantLauncher:   "codex",
-			wantStatus:     assistantwire.HealthTellFailed,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+// A channel-only Health dispatch starts the channel's own launcher, and a start in doubt is not started again whichever
+// launcher it is.
+func TestHealthTellChannelOnlyUncertainStart(t *testing.T) {
+	for launcher, global := range map[string]string{"claude": "launcher.codex", "codex": "launcher.claude"} {
+		t.Run(launcher, func(t *testing.T) {
 			st := newHealthTrackStore()
 			seedDefaults(t, st)
 			if err := st.PutSetting(t.Context(), models.ModelRecordKey("assistant"), models.ModelRecord{
 				Revision: 2,
-				Binding:  assistantwire.ModelBinding{Provider: tc.globalProvider},
+				Binding:  assistantwire.ModelBinding{Provider: global},
 			}); err != nil {
 				t.Fatal(err)
 			}
 			if err := st.PutSetting(t.Context(), models.LaunchersZshrcKey, map[string][]proto.Launcher{
-				"server": {
-					{Name: "claude", Agent: "claude"},
-					{Name: "codex", Agent: "codex"},
-				},
+				"server": {{Name: "claude", Agent: "claude"}, {Name: "codex", Agent: "codex"}},
 			}); err != nil {
 				t.Fatal(err)
 			}
-
 			h := newDispatchSpyHub()
 			h.sendErr = context.DeadlineExceeded
 			s := newTestAssistant(t, h, st)
-
 			w := serveReq(s, "full", http.MethodPut, "/api/v1/assistant/tracks/health",
-				fmt.Sprintf(`{"revision":1,"config_override":{"dispatch":{"channel":%q}}}`, tc.healthChannel))
+				fmt.Sprintf(`{"revision":1,"config_override":{"dispatch":{"channel":%q}}}`, proto.NativeChannel(launcher)))
 			if w.Code != http.StatusOK {
 				t.Fatalf("save channel-only health dispatch: %d %s", w.Code, w.Body)
 			}
-
-			runCtx, cancel := context.WithCancel(t.Context())
-			runDone := make(chan struct{})
-			go func() {
-				defer close(runDone)
-				s.Run(runCtx)
-			}()
-			defer func() {
-				cancel()
-				select {
-				case <-runDone:
-				case <-time.After(3 * time.Second):
-					t.Error("Service.Run did not stop")
+			params, _ := json.Marshal(assistantwire.HealthTellDeliverParams{
+				TellID: "tell-channel", Text: "sample health entry", IdempotencyKey: "health-tell:tell-channel", ReceivedAt: time.Now(),
+			})
+			for range 2 {
+				out, _, err := s.HealthBridgeForTest().Request(assistantwire.WithExtensionCaller(t.Context(), healthhost.ProviderID),
+					assistantwire.HealthTellDeliverMethod, params)
+				if res, ok := out.(assistantwire.HealthTellDeliverResult); err != nil || !ok || !res.Unknown || res.Accepted {
+					t.Fatalf("uncertain start = %+v err=%v", out, err)
 				}
-			}()
-
-			w = serveReq(s, "answer", http.MethodPost, "/api/v1/assistant/health/tell",
-				`{"client_id":"tell-channel-unknown","text":"sample health entry"}`)
-			if w.Code != http.StatusAccepted {
-				t.Fatalf("Tell Health POST: %d %s", w.Code, w.Body)
 			}
-
-			select {
-			case sent := <-h.sendCh:
-				if sent["launcher"] != tc.wantLauncher {
-					t.Fatalf("projected launcher = %v, want %q (req=%v)", sent["launcher"], tc.wantLauncher, sent)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("timed out waiting for Tell Health start attempt")
-			}
-
-			select {
-			case row := <-st.tellResultCh:
-				if row.Status != tc.wantStatus || row.Attempts != 1 {
-					t.Fatalf("after uncertain start: status=%q attempts=%d, want status=%q attempts=1 (err=%q)",
-						row.Status, row.Attempts, tc.wantStatus, row.Error)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("timed out waiting for Tell Health result")
+			if sent := h.lastSend(t); sent["launcher"] != launcher || len(h.sends) != 1 {
+				t.Fatalf("starts = %v, want one on %s", h.sends, launcher)
 			}
 		})
 	}

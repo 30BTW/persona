@@ -14,7 +14,6 @@
   "fill_in_suffix": "（打开 Persona 填写）",
   "done_body": "已完成",
   "health_title": "健康",
-  "health_tell_unconfirmed": "有一句话没能确认交给健康，打开 Persona 查看",
   "health_body": "健康空间有新消息，打开 Persona 查看",
   "delegate_recommend_suffix": "\n助手建议：{answer}",
   "question_more_options": " 等 {count} 个",

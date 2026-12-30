@@ -1,13 +1,17 @@
 package assistantwire
 
-import "github.com/nwverse/persona/server/internal/wireids"
+import (
+	"time"
+
+	"github.com/nwverse/persona/server/internal/wireids"
+)
 
 // Strong identifier types for the Health host RPC contract. They remain JSON strings on the wire but keep the
 // Manager-side boundary typed so task, tell and delivery ids cannot be confused with arbitrary text.
 type (
-	// HealthTellID is the plugin-owned fact id; the host ledger uses it as the primary key.
+	// HealthTellID is the plugin-owned fact id.
 	HealthTellID string
-	// HealthDeliveryID is the host reservation id (the plugin idempotency key when the row is created by a delivery).
+	// HealthDeliveryID names the host's send receipt: the plugin's idempotency key.
 	HealthDeliveryID string
 	// HealthWorkoutID is the plugin's durable workout report id.
 	HealthWorkoutID string
@@ -40,9 +44,13 @@ type HealthTellDeliverParams struct {
 	IdempotencyKey string       `json:"idempotency_key"`
 	Source         string       `json:"source,omitempty"`
 	Timezone       string       `json:"timezone,omitempty"`
+	// ReceivedAt is when the owner said it, which picks the day's training chat. A plugin from before the Manager kept
+	// send receipts leaves it out; its sentences may be left over from then, so they wait.
+	ReceivedAt time.Time `json:"received_at,omitzero"`
 }
 
 // HealthTellDeliverResult distinguishes acceptance from an unknown outcome and reports the reserved destination.
+// Disabled means nothing was sent and the sentence waits without using an attempt.
 type HealthTellDeliverResult struct {
 	Accepted   bool              `json:"accepted"`
 	Unknown    bool              `json:"unknown,omitempty"`
@@ -57,7 +65,8 @@ type HealthTellReceiptParams struct {
 	Key string `json:"key"`
 }
 
-// HealthTellReceiptResult is the stored original delivery answer. DeliveredAt is RFC3339 UTC; empty when absent.
+// HealthTellReceiptResult is the stored original delivery answer. Found without Accepted is a send still in doubt; not
+// Found is proof that nothing went out. DeliveredAt is when the accepted send went out, RFC3339 UTC.
 type HealthTellReceiptResult struct {
 	Found       bool             `json:"found"`
 	DeliveryID  HealthDeliveryID `json:"delivery_id,omitempty"`

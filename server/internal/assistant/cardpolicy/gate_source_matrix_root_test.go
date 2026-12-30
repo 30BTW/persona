@@ -30,7 +30,6 @@ const (
 	f6lcardDecisionOutward          = "decision_outward"
 	f6lcardDecisionOwnerKnows       = "decision_owner_knows"
 	f6lcardExternalReceipt          = "external_receipt"
-	f6lcardHealthTellFailed         = "health_tell_failed"
 	f6lcardHealthWater              = "health_water"
 	f6lcardKBHistory                = "kb_history"
 	f6lcardKBOutage                 = "kb_outage"
@@ -79,7 +78,7 @@ func TestCardGateClassCoversAllCategories(t *testing.T) {
 		f6lcardDecision, f6lcardDecisionDirection, f6lcardDecisionOwnerKnows, f6lcardDecisionOutward, f6lcardDecisionIrreversible,
 		f6lcardAskEscalated, f6lcardAskEscalatedDirection, f6lcardAskEscalatedOwnerKnows, f6lcardAskEscalatedOutward, f6lcardAskEscalatedIrreversible,
 		f6lcardPlanMoney, f6lcardPlanOutward, f6lcardPlanIrreversible,
-		f6lcardHealthTellFailed, f6lcardSettingsDirection, f6lcardSettingsOwnerKnows, f6lcardSettingsOutward,
+		f6lcardSettingsDirection, f6lcardSettingsOwnerKnows, f6lcardSettingsOutward,
 		f6lcardSettingsMoney, f6lcardSettingsIrreversible, f6lcardSettingsInPerson,
 		f6lcardOwnerDirection, f6lcardOwnerKnows, f6lcardOwnerMoney, f6lcardOwnerIrreversible, f6lcardOwnerInPerson, f6lcardOwnerTurnQuestion,
 		f6lcardAskUser,

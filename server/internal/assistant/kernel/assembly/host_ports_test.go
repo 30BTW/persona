@@ -552,17 +552,13 @@ func TestHealthTellExplicitPorts(t *testing.T) {
 	}
 
 	var nonNilBase platform.Base = struct{ platform.Base }{}
-	var nonNilRoutes platform.Routes = struct{ platform.Routes }{}
 	var nonNilClaim healthtell.ClaimHost = stubClaimHost{}
 	fullPorts := func(disabled bool) HealthTellPorts {
 		return HealthTellPorts{
-			AnswerOnly:        func(*http.Request) bool { return false },
-			ClaudeHealthStart: func(context.Context, string) bool { return false },
 			HealthDisabled:    func() bool { return disabled },
 			MachineID:         func(context.Context) string { return "mac" },
 			NoteReportTurn:    func(string) {},
 			SendText:          func(context.Context, assistantwire.SessionRef, string, string) error { return nil },
-			SendUnknown:       func(error) bool { return false },
 			StartUserSignedIn: func(context.Context, assistantwire.StartParams) (proto.Session, error) { return proto.Session{}, nil },
 			TrainingChatOpen:  func(context.Context, string, string, bool) bool { return false },
 			UserSpoke:         func(context.Context, assistantwire.SessionRef) {},
@@ -570,25 +566,19 @@ func TestHealthTellExplicitPorts(t *testing.T) {
 	}
 
 	expectPanic("missing Base", "missing required port Base", func() {
-		NewHealthTell(nil, nonNilRoutes, nonNilClaim, fullPorts(false))
-	})
-	expectPanic("missing Routes", "missing required port Routes", func() {
-		NewHealthTell(nonNilBase, nil, nonNilClaim, fullPorts(false))
+		NewHealthTell(nil, nonNilClaim, fullPorts(false))
 	})
 	expectPanic("missing ClaimHost", "missing required port ClaimHost", func() {
-		NewHealthTell(nonNilBase, nonNilRoutes, nil, fullPorts(false))
+		NewHealthTell(nonNilBase, nil, fullPorts(false))
 	})
 	for _, tc := range []struct {
 		name   string
 		mutate func(*HealthTellPorts)
 	}{
-		{"AnswerOnly", func(p *HealthTellPorts) { p.AnswerOnly = nil }},
-		{"ClaudeHealthStart", func(p *HealthTellPorts) { p.ClaudeHealthStart = nil }},
 		{"HealthDisabled", func(p *HealthTellPorts) { p.HealthDisabled = nil }},
 		{"MachineID", func(p *HealthTellPorts) { p.MachineID = nil }},
 		{"NoteReportTurn", func(p *HealthTellPorts) { p.NoteReportTurn = nil }},
 		{"SendText", func(p *HealthTellPorts) { p.SendText = nil }},
-		{"SendUnknown", func(p *HealthTellPorts) { p.SendUnknown = nil }},
 		{"StartUserSignedIn", func(p *HealthTellPorts) { p.StartUserSignedIn = nil }},
 		{"TrainingChatOpen", func(p *HealthTellPorts) { p.TrainingChatOpen = nil }},
 		{"UserSpoke", func(p *HealthTellPorts) { p.UserSpoke = nil }},
@@ -597,16 +587,16 @@ func TestHealthTellExplicitPorts(t *testing.T) {
 			p := fullPorts(false)
 			tc.mutate(&p)
 			expectPanic(tc.name, "missing required port "+tc.name, func() {
-				NewHealthTell(nonNilBase, nonNilRoutes, nonNilClaim, p)
+				NewHealthTell(nonNilBase, nonNilClaim, p)
 			})
 		})
 	}
 
-	c := NewHealthTell(nonNilBase, nonNilRoutes, nonNilClaim, fullPorts(true))
+	c := NewHealthTell(nonNilBase, nonNilClaim, fullPorts(true))
 	if c == nil {
 		t.Fatal("NewHealthTell returned nil with all required ports")
 	}
-	if _, err := c.DeliverClaimed(ctx, "tell-1", "hello", "key-1"); err != healthtell.ErrHealthDisabled {
+	if _, err := c.DeliverClaimed(ctx, "tell-1", "hello", "key-1", time.Now()); err != healthtell.ErrHealthDisabled {
 		t.Fatalf("DeliverClaimed with disabled gate = %v, want ErrHealthDisabled", err)
 	}
 }

@@ -52,6 +52,7 @@
   "tell.delivered_at": "投递时间",
   "tell.executed_at": "执行时间",
   "tell.not_delivered": "尚未投递",
+  "tell.unconfirmed": "未确认是否送达",
   "tell.not_executed": "尚未执行",
   "tell.failure": "最近一次投递问题：{code}",
   "tell.retry": "重试投递",

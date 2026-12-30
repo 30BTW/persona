@@ -14,7 +14,6 @@
   "fill_in_suffix": "（Personaを開いて入力）",
   "done_body": "完了しました",
   "health_title": "ヘルスケア",
-  "health_tell_unconfirmed": "ヘルスケアへのメッセージが届いたか確認できませんでした。Personaを開いて確認してください",
   "health_body": "ヘルスケアスペースに新着があります。Personaを開いて確認してください",
   "delegate_recommend_suffix": "\nアシスタントのおすすめ：{answer}",
   "question_more_options": " ほか {count} 個",

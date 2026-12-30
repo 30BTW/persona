@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistant/healthtell"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -43,15 +42,10 @@ var healthRouteRequests = []struct{ method, path, body string }{
 	{"PUT", "/api/v1/assistant/health/archive/settings", ""},
 }
 
-type healthTellModuleTestStore struct {
-	*memStore
-	healthtell.TellStore
-}
-
 func TestHealthFollowsItsModule(t *testing.T) {
 	for _, claimed := range []bool{false, true} {
 		t.Run(fmt.Sprintf("claimed=%v", claimed), func(t *testing.T) {
-			f, st := healthHub(), &healthTellModuleTestStore{memStore: &memStore{}, TellStore: &healthTellMemStore{}}
+			f, st := healthHub(), &memStore{}
 			s := withSettings(t, f, New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)}))
 			if claimed {
 				newClaimedHealthExt(s)

@@ -52,6 +52,7 @@
   "tell.delivered_at": "配信日時",
   "tell.executed_at": "実行日時",
   "tell.not_delivered": "まだ配信されていません",
+  "tell.unconfirmed": "配信を確認できません",
   "tell.not_executed": "まだ実行されていません",
   "tell.failure": "前回の配信の問題: {code}",
   "tell.retry": "配信を再試行",

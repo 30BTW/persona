@@ -40,23 +40,6 @@ func TestUntaggedFixesSideHandoverAndHealthTell(t *testing.T) {
 			t.Fatalf("sideHandoverNotice recorded ledger entries: %+v", tally)
 		}
 	})
-
-	t.Run("health_tell_failure_counts_as_in_person", func(t *testing.T) {
-		s, f, st := healthTellService(t)
-		_ = tellHealth(t, s, "failure-ledger", "private note")
-		st.Rows[0].CreatedAt = time.Now().Add(-25 * time.Hour)
-		s.healthTell().TellRound(t.Context(), st)
-		if len(f.pushed()) != 1 {
-			t.Fatalf("expected 1 health failure push, got %d", len(f.pushed()))
-		}
-		tally := todayLedgerTally(t, s)
-		if tally.ByKind[cardCatNone] != 0 {
-			t.Fatalf("TellRound recorded category-0 bugs: %+v", tally.Bugs)
-		}
-		if tally.ByKind[cardCatInPerson] != 1 || tally.BySource[cardCatInPerson][cardHealthTellFailed] != 1 {
-			t.Fatalf("TellRound ledger = %+v, want 1 health_tell_failed in category 6", tally)
-		}
-	})
 }
 
 // TestPersonaSettingsDecisionClassesAndZeroBugs verifies persona_settings confirmation cards

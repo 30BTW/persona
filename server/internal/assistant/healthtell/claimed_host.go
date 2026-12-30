@@ -2,6 +2,8 @@ package healthtell
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -330,4 +332,11 @@ func (c *Component) broadcastView(ctx context.Context, row *db.AssistantViewRow,
 		Conversation: wireids.ConversationID(row.Conversation), Type: assistantwire.AssistantViewChanged,
 		View: wire.AssistantView{ID: row.ID, Conversation: row.Conversation, Version: row.Version, View: *v, CreatedAt: row.CreatedAt, UpdatedAt: at},
 	})
+}
+
+// randomHex is n random bytes in hex (the root's service.go).
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }

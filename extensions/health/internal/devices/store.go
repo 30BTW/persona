@@ -200,6 +200,7 @@ func (s *MemoryStore) MarkTellDelivered(ctx context.Context, id, deliveryID stri
 		tell.DeliveredAt = at
 		tell.DeliveryID = deliveryID
 		tell.LastFailure = ""
+		tell.ReconcileRequired = false
 		s.tells[id] = tell
 		return tell, true, nil
 	default:
@@ -254,6 +255,32 @@ func (s *MemoryStore) RecordTellAttempt(ctx context.Context, id, failure string,
 		s.tells[id] = tell
 	}
 	return tell, nil
+}
+
+// ReserveTellDelivery marks a received row in doubt before it is sent.
+func (s *MemoryStore) ReserveTellDelivery(ctx context.Context, id string) (Tell, bool, error) {
+	return s.changeTell(ctx, id, (*Tell).reserve)
+}
+
+// ReleaseTellDelivery frees a reserved row the host proved it never sent.
+func (s *MemoryStore) ReleaseTellDelivery(ctx context.Context, id string) (Tell, error) {
+	tell, _, err := s.changeTell(ctx, id, (*Tell).release)
+	return tell, err
+}
+
+func (s *MemoryStore) changeTell(ctx context.Context, id string, change func(*Tell) bool) (Tell, bool, error) {
+	if err := contextErr(ctx); err != nil {
+		return Tell{}, false, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tell, ok := s.tells[id]
+	if !ok {
+		return Tell{}, false, ErrNotFound
+	}
+	changed := change(&tell)
+	s.tells[id] = tell
+	return tell, changed, nil
 }
 
 // MarkTellFailed terminally preserves an exhausted or expired received tell.

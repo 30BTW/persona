@@ -304,11 +304,16 @@ func TestTellTerminalFailureAfterFiveAttemptsAnd24Hours(t *testing.T) {
 			t.Fatalf("attempt %d error = %v", attempt, err)
 		}
 	}
+	// The fifth answer may only have been lost: one look-up, no sixth send, ends the row unconfirmed.
+	env.clock.Set(testNow.Add(5 * 30 * time.Second))
+	if _, err := env.devices.tells.DeliverOne(ctx, received.Tell.ID); err != nil {
+		t.Fatal(err)
+	}
 	stored, _, err := env.store.GetTell(ctx, received.Tell.ID)
 	if err != nil || stored.State != TellFailed || stored.Attempts != 5 {
 		t.Fatalf("exhausted tell = %+v, %v", stored, err)
 	}
-	if stored.LastFailure != tellFailureAttempts {
+	if stored.LastFailure != tellFailureUnknown {
 		t.Fatalf("terminal failure = %q", stored.LastFailure)
 	}
 	env.clock.Set(testNow.Add(24 * time.Hour))

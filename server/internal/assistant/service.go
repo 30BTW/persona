@@ -937,7 +937,7 @@ func New(o Options) *Service {
 			s.mainLauncherNow, s.models, s.convswitch, s.conversationSwitchResolver, s.schedule,
 			func() any { return s.ext }, func() any { return s.logicalHistory().PhysicalDevices() }),
 		s.spaceCwd)
-	assembly.RegisterReporting(reg, s.availability(), s.northStar(), nil, s.skillImport())
+	assembly.RegisterReporting(reg, s.availability(), s.northStar(), s.skillImport())
 	assembly.RegisterConvSwitch(reg, s.convswitch())
 	assembly.RegisterAutoFresh(reg, s.autoFresh())
 	assembly.RegisterUndelivered(reg, s.keptMessages())

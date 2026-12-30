@@ -55,6 +55,22 @@ func (d *DB) SendState(ctx context.Context, id string) (string, error) {
 	return state, err
 }
 
+// SendReceipt is one kept send: the destination its claim fixed and how it ended.
+type SendReceipt struct {
+	MachineID, SessionID, State string
+	ClaimedAt                   time.Time
+}
+
+// ReadSendReceipt returns the receipt kept for id; found is false when nothing was sent under it.
+func (d *DB) ReadSendReceipt(ctx context.Context, id string) (r SendReceipt, found bool, err error) {
+	err = d.pool.QueryRow(ctx, `SELECT machine_id, session_id, state, created_at FROM sent_messages WHERE client_msg_id = $1`, id).
+		Scan(&r.MachineID, &r.SessionID, &r.State, &r.ClaimedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SendReceipt{}, false, nil
+	}
+	return r, err == nil, err
+}
+
 // SettleSend records how a send ended; "" forgets it (nothing was typed: a retry may send it).
 func (d *DB) SettleSend(ctx context.Context, id, state string) error {
 	return d.fencedWrite(ctx, "sent_messages", func(ctx context.Context, q writerFenceQuerier) error {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -144,9 +145,32 @@ type Tell struct {
 	LastFailure    string       `json:"last_failure,omitempty"`
 	DeliveryID     string       `json:"-"`
 	ExecutionID    string       `json:"-"`
-	// ReconcileRequired marks a legacy send with an unknown outcome or
-	// unresolved reservation. The worker must not resend it blindly.
+	// ReconcileRequired is set before each send and stays until its outcome is
+	// known: the row is then only looked up, never sent again. An imported row
+	// has it when the old Manager could not tell whether it went out.
 	ReconcileRequired bool `json:"reconcile_required,omitempty"`
+	// HostReceipt says the Manager keeps a receipt for every send of this row.
+	// A received row without it is left over from before that, when a claimed
+	// Manager refused every delivery: the worker never sends it by itself.
+	HostReceipt bool `json:"-"`
+}
+
+// reserve marks t in doubt before a send. The host keeps a receipt from here on.
+func (t *Tell) reserve() bool {
+	if t.State != TellReceived || t.ReconcileRequired {
+		return false
+	}
+	t.ReconcileRequired, t.HostReceipt = true, true
+	return true
+}
+
+// release frees t for another send, once the host proved that nothing went out.
+func (t *Tell) release() bool {
+	if t.State != TellReceived || !t.ReconcileRequired {
+		return false
+	}
+	t.ReconcileRequired = false
+	return true
 }
 
 // TellReceipt is the idempotent answer to receiving a sentence.
@@ -191,6 +215,11 @@ type TellStore interface {
 	MarkTellDelivered(ctx context.Context, id, deliveryID string, at time.Time) (Tell, bool, error)
 	MarkTellExecuted(ctx context.Context, id, executionID string, at time.Time) (Tell, bool, error)
 	RecordTellAttempt(ctx context.Context, id, failure string, at time.Time) (Tell, error)
+	// ReserveTellDelivery sets ReconcileRequired before a send; false when the
+	// row is not free to be sent. ReleaseTellDelivery clears it, only on proof
+	// that nothing went out.
+	ReserveTellDelivery(ctx context.Context, id string) (Tell, bool, error)
+	ReleaseTellDelivery(ctx context.Context, id string) (Tell, error)
 }
 
 // TellDeliveryCommand is sent to the trusted host pipeline. It carries the
@@ -215,7 +244,9 @@ type TellDeliveryResult struct {
 	Unknown    bool
 }
 
-// TellDeliveryReceipt is the original answer looked up after an unknown send.
+// TellDeliveryReceipt is the host's kept answer for one key. A receipt that is
+// not Accepted is a send still in doubt; no receipt at all means that nothing
+// has gone out under the key so far.
 type TellDeliveryReceipt struct {
 	Key         string
 	DeliveryID  string
@@ -228,23 +259,6 @@ type TellDeliveryReceipt struct {
 type TellDelivery interface {
 	DeliverTell(ctx context.Context, cmd TellDeliveryCommand) (TellDeliveryResult, error)
 	TellDeliveryReceipt(ctx context.Context, key string) (TellDeliveryReceipt, bool, error)
-}
-
-// TellDeliveryFunc adapts a host conversation-send function. It has no receipt
-// lookup, so an unknown send remains unresolved and is never blindly retried.
-type TellDeliveryFunc func(ctx context.Context, cmd TellDeliveryCommand) (TellDeliveryResult, error)
-
-// DeliverTell calls f.
-func (f TellDeliveryFunc) DeliverTell(ctx context.Context, cmd TellDeliveryCommand) (TellDeliveryResult, error) {
-	if f == nil {
-		return TellDeliveryResult{}, ErrUnavailable
-	}
-	return f(ctx, cmd)
-}
-
-// TellDeliveryReceipt reports no lookup capability for a function-only sender.
-func (f TellDeliveryFunc) TellDeliveryReceipt(context.Context, string) (TellDeliveryReceipt, bool, error) {
-	return TellDeliveryReceipt{}, false, nil
 }
 
 // HealthTell owns receive, delivery and execution transitions.
@@ -268,6 +282,7 @@ const (
 
 	tellFailureExpired  = "expired"
 	tellFailureAttempts = "attempts_exhausted"
+	tellFailureUnknown  = "delivery_unknown"
 )
 
 // tellDeliveryMu is process-wide so the background worker and a manual page
@@ -406,6 +421,7 @@ func (h *HealthTell) receive(ctx context.Context, caller VerifiedCaller, deviceI
 		Source:         cmd.Source,
 		State:          TellReceived,
 		ReceivedAt:     cmd.ReceivedAt,
+		HostReceipt:    true,
 	}
 	stored, created, err := h.store.CreateTell(ctx, tell)
 	if err != nil {
@@ -497,19 +513,19 @@ func (h *HealthTell) MarkExecuted(ctx context.Context, caller VerifiedCaller, id
 	return tell, err
 }
 
-// DeliverOne attempts one received entry. Unknown acknowledgements first look
-// up the original idempotency key; only a found accepted receipt advances the
-// state, and no blind second send happens inside the uncertain call. A row
-// whose last attempt was less than 30 seconds ago is left untouched.
+// DeliverOne attempts one received entry now, a left-over one too: the owner
+// asked for it on the page. A row of this version whose last attempt was less
+// than 30 seconds ago is left untouched.
 func (h *HealthTell) DeliverOne(ctx context.Context, id string) (Tell, error) {
-	tell, _, err := h.deliverOne(ctx, id)
+	tell, _, err := h.deliverOne(ctx, id, true)
 	return tell, err
 }
 
-// deliverOne reports whether a host send was attempted. The process-wide lock
-// covers the fresh Get, send and state transition so two callers cannot both
-// act on the same received snapshot.
-func (h *HealthTell) deliverOne(ctx context.Context, id string) (Tell, bool, error) {
+// deliverOne reports whether the host was asked. The process-wide lock covers
+// the fresh Get, send and state transition so two callers cannot both act on
+// the same received snapshot. A row whose send is in doubt is looked up, and
+// goes out again only when the host has no receipt for it.
+func (h *HealthTell) deliverOne(ctx context.Context, id string, byOwner bool) (Tell, bool, error) {
 	if h.store == nil || h.delivery == nil {
 		return Tell{}, false, ErrUnavailable
 	}
@@ -523,69 +539,65 @@ func (h *HealthTell) deliverOne(ctx context.Context, id string) (Tell, bool, err
 	if !ok {
 		return Tell{}, false, ErrNotFound
 	}
-	if tell.State != TellReceived || tell.ReconcileRequired {
+	// An imported doubt has no host receipt to look up, so it never goes out.
+	if tell.State != TellReceived || tell.ReconcileRequired && !tell.HostReceipt {
 		return tell, false, nil
 	}
-
 	now := h.now()
-	terminalReason := ""
-	switch {
-	case !tell.ReceivedAt.IsZero() && now.Sub(tell.ReceivedAt) >= tellPendingTTL:
-		terminalReason = tellFailureExpired
-	case tell.Attempts >= tellMaxAttempts:
-		terminalReason = tellFailureAttempts
-	}
-	if terminalReason != "" {
-		if failures, ok := h.store.(tellFailureStore); ok {
-			failed, err := failures.MarkTellFailed(ctx, id, terminalReason, now)
-			if err != nil {
-				return tell, false, err
-			}
-			return failed, false, nil
-		}
-		// Stores implementing only the original port retain their old behavior;
-		// terminal expiry/exhaustion is an optional durable capability.
-	} else if !tell.LastAttemptAt.IsZero() && now.Sub(tell.LastAttemptAt) < tellRetryInterval {
+	expired := !tell.ReceivedAt.IsZero() && now.Sub(tell.ReceivedAt) >= tellPendingTTL
+	paced := tell.HostReceipt || !byOwner // an earlier version's try holds the owner up no longer
+	if paced && !expired && !tell.LastAttemptAt.IsZero() && now.Sub(tell.LastAttemptAt) < tellRetryInterval {
 		return tell, false, nil
 	}
+	if tell.ReconcileRequired {
+		if tell, err = h.reconcile(ctx, tell, expired); err != nil || tell.State != TellReceived {
+			return tell, true, err
+		}
+	}
+	switch {
+	case expired:
+		tell, err = h.fail(ctx, tell, tellFailureExpired)
+		return tell, false, err
+	case tell.Attempts >= tellMaxAttempts:
+		tell, err = h.fail(ctx, tell, tellFailureAttempts)
+		return tell, false, err
+	}
 
-	cmd := TellDeliveryCommand{
+	tell, ok, err = h.store.ReserveTellDelivery(ctx, id)
+	if err != nil || !ok {
+		return tell, false, err
+	}
+	result, err := h.delivery.DeliverTell(ctx, TellDeliveryCommand{
 		TellID:         tell.ID,
 		InstallationID: tell.InstallationID,
 		SpaceID:        h.spaceID,
 		Text:           tell.Text,
 		Source:         tell.Source,
-		IdempotencyKey: "health-tell:" + tell.ID,
+		IdempotencyKey: tellDeliveryKey(tell.ID),
 		ReceivedAt:     tell.ReceivedAt,
 		UserTimezone:   h.userZone,
-	}
-	result, err := h.delivery.DeliverTell(ctx, cmd)
-	if errors.Is(err, ErrDeliveryDisabled) {
-		// The host disabled Health delivery. Leave the row received with no
-		// attempt recorded so re-enablement resumes it in order.
+	})
+	switch {
+	case errors.Is(err, ErrDeliveryDisabled):
+		// The host takes no delivery now and sent nothing. The row stays
+		// received with no attempt recorded and goes out later in order.
+		if released, relErr := h.store.ReleaseTellDelivery(ctx, id); relErr == nil {
+			tell = released
+		}
 		return tell, false, ErrDeliveryDisabled
-	}
-	unknown := errors.Is(err, ErrDeliveryUnknown) || (err == nil && result.Unknown)
-	if err != nil && !unknown {
-		tell = h.recordTellAttempt(ctx, tell, failureCode(err))
+	case errors.Is(err, ErrDeliveryUnknown) || err == nil && result.Unknown:
+		tell, err = h.reconcile(ctx, tell, false)
+		if err == nil && tell.State == TellReceived {
+			// The host forgot it in between: nothing went out, so a later round sends it.
+			tell, err = h.recordTellAttempt(ctx, tell, "not_accepted"), ErrUnavailable
+		}
 		return tell, true, err
-	}
-	if unknown {
-		receipt, found, lookupErr := h.delivery.TellDeliveryReceipt(ctx, cmd.IdempotencyKey)
-		if lookupErr != nil {
-			tell = h.recordTellAttempt(ctx, tell, "receipt_lookup_failed")
-			return tell, true, lookupErr
-		}
-		if !found || !receipt.Accepted {
-			tell = h.recordTellAttempt(ctx, tell, "delivery_unknown")
-			return tell, true, ErrDeliveryUnknown
-		}
-		delivered, err := h.markDelivered(ctx, id, receipt.DeliveryID)
-		return delivered, true, err
-	}
-	if !result.Accepted {
-		tell = h.recordTellAttempt(ctx, tell, "not_accepted")
-		return tell, true, ErrUnavailable
+	case err != nil:
+		// The answer may have been lost on the way: the next try looks first,
+		// after the last send too.
+		return h.recordTellAttempt(ctx, tell, failureCode(err)), true, err
+	case !result.Accepted:
+		return h.recordTellAttempt(ctx, tell, "not_accepted"), true, ErrUnavailable
 	}
 	delivered, err := h.markDelivered(ctx, id, result.DeliveryID)
 	return delivered, true, err
@@ -599,17 +611,54 @@ func (h *HealthTell) markDelivered(ctx context.Context, id, deliveryID string) (
 	return tell, err
 }
 
-func (h *HealthTell) recordTellAttempt(ctx context.Context, tell Tell, failure string) Tell {
-	updated, err := h.store.RecordTellAttempt(ctx, tell.ID, failure, h.now())
-	if err == nil {
-		tell = updated
+func tellDeliveryKey(id string) string { return "health-tell:" + id }
+
+// reconcile looks a reserved row's receipt up and never sends. It returns the
+// row delivered, or received and free to send again, or still in doubt with
+// ErrDeliveryUnknown; a look-up that fails leaves it in doubt too, and counts.
+// A day after it was said, or once every attempt is used, this look-up is the
+// last. A used-up row then ends as unconfirmed unless it was accepted: no
+// receipt yet does not prove that its last request never arrives.
+func (h *HealthTell) reconcile(ctx context.Context, tell Tell, expired bool) (Tell, error) {
+	receipt, found, err := h.delivery.TellDeliveryReceipt(ctx, tellDeliveryKey(tell.ID))
+	if err != nil {
+		log.Printf("health: look up a told sentence's receipt: %v", err)
 	}
-	if tell.State == TellReceived && tell.Attempts >= tellMaxAttempts {
-		if failures, ok := h.store.(tellFailureStore); ok {
-			if failed, failErr := failures.MarkTellFailed(ctx, tell.ID, tellFailureAttempts, h.now()); failErr == nil {
-				return failed
-			}
-		}
+	switch {
+	case err == nil && found && receipt.Accepted:
+		return h.markDelivered(ctx, tell.ID, receipt.DeliveryID)
+	case expired && err == nil && !found:
+		return h.fail(ctx, tell, tellFailureExpired)
+	case expired || tell.Attempts >= tellMaxAttempts:
+		return h.fail(ctx, tell, tellFailureUnknown)
+	case err == nil && !found:
+		return h.store.ReleaseTellDelivery(ctx, tell.ID)
+	}
+	if tell = h.recordTellAttempt(ctx, tell, tellFailureUnknown); tell.Attempts >= tellMaxAttempts {
+		return h.fail(ctx, tell, tellFailureUnknown)
+	}
+	return tell, ErrDeliveryUnknown
+}
+
+// fail ends a row for good and keeps its words. A store without the terminal
+// state keeps it received.
+func (h *HealthTell) fail(ctx context.Context, tell Tell, reason string) (Tell, error) {
+	failures, ok := h.store.(tellFailureStore)
+	if !ok {
+		return tell, nil
+	}
+	failed, err := failures.MarkTellFailed(ctx, tell.ID, reason, h.now())
+	if err != nil {
+		return tell, err
+	}
+	return failed, nil
+}
+
+// recordTellAttempt counts one failed try. The next round ends a row that used
+// its last.
+func (h *HealthTell) recordTellAttempt(ctx context.Context, tell Tell, failure string) Tell {
+	if updated, err := h.store.RecordTellAttempt(ctx, tell.ID, failure, h.now()); err == nil {
+		return updated
 	}
 	return tell
 }
@@ -617,7 +666,9 @@ func (h *HealthTell) recordTellAttempt(ctx context.Context, tell Tell, failure s
 // DeliverPending walks every inbox page past completed entries and sends
 // received ones oldest first. It stops at the first unresolved received row,
 // including one still in its retry interval or marked for reconciliation, so a
-// newer sentence cannot overtake it. The caller is the trusted integration's
+// newer sentence cannot overtake it. A row that ends as failed does not use up
+// limit: the next one has its turn in the same round. Left-over rows are not in line: they are
+// passed over, and expire like any other. The caller is the trusted integration's
 // worker; this method never starts a goroutine or writes a schedule.
 func (h *HealthTell) DeliverPending(ctx context.Context, limit int) (DeliverRound, error) {
 	limit = clampPageSize(limit)
@@ -635,10 +686,16 @@ func (h *HealthTell) DeliverPending(ctx context.Context, limit int) (DeliverRoun
 			if tell.State != TellReceived {
 				continue
 			}
-			if tell.ReconcileRequired {
-				return round, nil
+			if !tell.HostReceipt {
+				if err := h.expireLeftOver(ctx, tell); err != nil {
+					return round, err
+				}
+				continue
 			}
-			updated, attempted, err := h.deliverOne(ctx, tell.ID)
+			updated, attempted, err := h.deliverOne(ctx, tell.ID, false)
+			if err == nil && updated.State == TellFailed {
+				continue
+			}
 			if attempted {
 				round.Attempted++
 			}
@@ -649,9 +706,9 @@ func (h *HealthTell) DeliverPending(ctx context.Context, limit int) (DeliverRoun
 			if updated.State == TellDelivered || updated.State == TellExecuted {
 				round.Delivered++
 			}
-			if !attempted && (updated.State == TellReceived || updated.State == TellFailed) {
-				// The head is waiting for its retry window, reconciliation or
-				// terminal handling. Do not send a later row in this round.
+			if !attempted && updated.State == TellReceived {
+				// The head is waiting for its retry window or reconciliation.
+				// Do not send a later row in this round.
 				return round, nil
 			}
 			if round.Attempted >= limit {
@@ -667,6 +724,16 @@ func (h *HealthTell) DeliverPending(ctx context.Context, limit int) (DeliverRoun
 		cursor = page.NextCursor
 	}
 	return round, nil
+}
+
+// expireLeftOver fails a left-over row once it is a day old. An imported row
+// that may have gone out keeps its mark instead: nobody can look it up.
+func (h *HealthTell) expireLeftOver(ctx context.Context, tell Tell) error {
+	if tell.ReconcileRequired || h.now().Sub(tell.ReceivedAt) < tellPendingTTL {
+		return nil
+	}
+	_, err := h.fail(ctx, tell, tellFailureExpired)
+	return err
 }
 
 // DeliverRound summarizes one worker pass.

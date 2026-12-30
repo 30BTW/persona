@@ -3,7 +3,6 @@ package assembly
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"sync"
 	"time"
 
@@ -16,8 +15,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/skillimport"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -121,13 +118,10 @@ func (h availabilityHost) WorkEvents(ctx context.Context, since time.Time) ([]db
 type HealthTellPorts = healthTellPorts
 
 type healthTellPorts struct {
-	AnswerOnly        func(r *http.Request) bool
-	ClaudeHealthStart func(ctx context.Context, machine string) bool
 	HealthDisabled    func() bool
 	MachineID         func(ctx context.Context) string
 	NoteReportTurn    func(session string)
 	SendText          func(ctx context.Context, ref assistantwire.SessionRef, text, clientMsgID string) error
-	SendUnknown       func(err error) bool
 	StartUserSignedIn func(ctx context.Context, p assistantwire.StartParams) (proto.Session, error)
 	TrainingChatOpen  func(ctx context.Context, machine, session string, ongoing bool) bool
 	UserSpoke         func(ctx context.Context, ref assistantwire.SessionRef)
@@ -135,28 +129,24 @@ type healthTellPorts struct {
 
 // NewHealthTell constructs Tell Health on the root's narrow ports and its claimed-tool surface. Required platform,
 // claim, delivery, and Health-disabled gate ports are verified at construction time so none can be silently dropped.
-func NewHealthTell(base platform.Base, routes platform.Routes, claim healthtell.ClaimHost, p HealthTellPorts) *healthtell.Component {
-	requireHealthTellPorts(base, routes, claim, p)
+func NewHealthTell(base platform.Base, claim healthtell.ClaimHost, p HealthTellPorts) *healthtell.Component {
+	requireHealthTellPorts(base, claim, p)
 	c := healthtell.New(
-		healthTellHost{Base: base, Routes: routes, healthTellPorts: p},
+		healthTellHost{Base: base, healthTellPorts: p},
 		healthtell.WithHealthDisabled(p.HealthDisabled),
 	)
 	c.SetClaimHost(claim)
 	return c
 }
 
-func requireHealthTellPorts(base platform.Base, routes platform.Routes, claim healthtell.ClaimHost, p HealthTellPorts) {
+func requireHealthTellPorts(base platform.Base, claim healthtell.ClaimHost, p HealthTellPorts) {
 	requirePorts("NewHealthTell",
 		portCheck{"Base", base != nil},
-		portCheck{"Routes", routes != nil},
 		portCheck{"ClaimHost", claim != nil},
-		portCheck{"AnswerOnly", p.AnswerOnly != nil},
-		portCheck{"ClaudeHealthStart", p.ClaudeHealthStart != nil},
 		portCheck{"HealthDisabled", p.HealthDisabled != nil},
 		portCheck{"MachineID", p.MachineID != nil},
 		portCheck{"NoteReportTurn", p.NoteReportTurn != nil},
 		portCheck{"SendText", p.SendText != nil},
-		portCheck{"SendUnknown", p.SendUnknown != nil},
 		portCheck{"StartUserSignedIn", p.StartUserSignedIn != nil},
 		portCheck{"TrainingChatOpen", p.TrainingChatOpen != nil},
 		portCheck{"UserSpoke", p.UserSpoke != nil},
@@ -165,16 +155,11 @@ func requireHealthTellPorts(base platform.Base, routes platform.Routes, claim he
 
 type healthTellHost struct {
 	platform.Base
-	platform.Routes
 	healthTellPorts
 }
 
 var _ healthtell.Host = healthTellHost{}
 
-func (h healthTellHost) AnswerOnly(r *http.Request) bool { return h.healthTellPorts.AnswerOnly(r) }
-func (h healthTellHost) ClaudeHealthStart(ctx context.Context, machine string) bool {
-	return h.healthTellPorts.ClaudeHealthStart(ctx, machine)
-}
 func (h healthTellHost) MachineID(ctx context.Context) string {
 	return h.healthTellPorts.MachineID(ctx)
 }
@@ -182,7 +167,6 @@ func (h healthTellHost) NoteReportTurn(session string) { h.healthTellPorts.NoteR
 func (h healthTellHost) SendText(ctx context.Context, ref assistantwire.SessionRef, text, clientMsgID string) error {
 	return h.healthTellPorts.SendText(ctx, ref, text, clientMsgID)
 }
-func (h healthTellHost) SendUnknown(err error) bool { return h.healthTellPorts.SendUnknown(err) }
 func (h healthTellHost) StartUserSignedIn(ctx context.Context, p assistantwire.StartParams) (proto.Session, error) {
 	return h.healthTellPorts.StartUserSignedIn(ctx, p)
 }
@@ -191,15 +175,6 @@ func (h healthTellHost) TrainingChatOpen(ctx context.Context, machine, session s
 }
 func (h healthTellHost) UserSpoke(ctx context.Context, ref assistantwire.SessionRef) {
 	h.healthTellPorts.UserSpoke(ctx, ref)
-}
-
-// TellUnconfirmed tags the notice with the Health failure card source, as the root's push ledger expects.
-func (h healthTellHost) TellUnconfirmed(ctx context.Context) {
-	h.Push(platform.WithCardSource(ctx, platform.CardSourceHealthTellFailed), assistantwire.Notification{
-		Title: i18n.T(h.Lang(ctx), "push.health_title"),
-		Body:  i18n.T(h.Lang(ctx), "push.health_tell_unconfirmed"),
-		Track: identity.SpaceHealth,
-	})
 }
 
 // NorthStarPorts are the root questions the north-star readout asks.
@@ -301,15 +276,11 @@ func (h *skillImportHost) SettingsChange() sync.Locker {
 	return h.skillImportPorts.SettingsChange()
 }
 
-// RegisterReporting registers the availability, north-star, health and skill-import entries. health is nil when the
-// Health module is off, preserving the route's previous absence in that configuration.
+// RegisterReporting registers the availability, north-star and skill-import entries.
 func RegisterReporting(reg *seam.Registry, availability *availability.Component, northStar *northstar.Component,
-	health *healthtell.Component, skillImport *skillimport.Component) {
+	skillImport *skillimport.Component) {
 	reg.Register(availabilityRoutes{component: availability})
 	reg.Register(northStarRoutes{component: northStar})
-	if health != nil {
-		reg.Register(healthTellRoutes{component: health})
-	}
 	reg.Register(skillImportModule{component: skillImport})
 }
 
@@ -324,11 +295,6 @@ type northStarRoutes struct{ component *northstar.Component }
 
 func (m northStarRoutes) Name() seam.ModuleName  { return seam.NewModuleName("north-star") }
 func (m northStarRoutes) Register(k seam.Kernel) { m.component.RoutesOn(kernelRoutes{k}) }
-
-type healthTellRoutes struct{ component *healthtell.Component }
-
-func (m healthTellRoutes) Name() seam.ModuleName  { return seam.NewModuleName("health-tell") }
-func (m healthTellRoutes) Register(k seam.Kernel) { m.component.RoutesOn(kernelRoutes{k}) }
 
 type skillImportModule struct{ component *skillimport.Component }
 

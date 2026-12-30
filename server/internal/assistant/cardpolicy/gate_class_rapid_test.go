@@ -33,7 +33,7 @@ func rapidGateTruthTable() map[string]rapidGateTruth {
 		}
 	}
 	add(6, assistantwire.PushGateDecision,
-		"secret_form", "agent_secret_form", "health_tell_failed", "settings_in_person", "owner_in_person")
+		"secret_form", "agent_secret_form", "settings_in_person", "owner_in_person")
 	add(2, assistantwire.PushGateDecision,
 		"decision_owner_knows", "ask_escalated_owner_knows", "settings_owner_knows", "owner_knows", "owner_turn_question")
 	add(3, assistantwire.PushGateDecision,
@@ -84,8 +84,8 @@ func rapidGateClassOracle(source string, category int, override assistantwire.Pu
 
 func TestRapidGateClassPrecedenceTruthTable(t *testing.T) {
 	truth := rapidGateTruthTable()
-	if len(truth) != 83 {
-		t.Fatalf("independent gate truth table has %d rows, want 83", len(truth))
+	if len(truth) != 82 {
+		t.Fatalf("independent gate truth table has %d rows, want 82", len(truth))
 	}
 	if len(cardpolicy.CategoryTable) != len(truth) {
 		t.Fatalf("CategoryTable has %d rows, independent oracle %d", len(cardpolicy.CategoryTable), len(truth))

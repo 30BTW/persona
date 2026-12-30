@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -29,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/managerconf"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -404,7 +404,7 @@ func intakeHTTP(s *Service, method, path, body, role string) *httptest.ResponseR
 
 type healthTellMemStore struct {
 	memStore
-	platformtest.HealthTellReceipts
+	platformtest.SendReceipts
 }
 
 func healthTellService(t *testing.T) (*Service, *fakeHub, *healthTellMemStore) {
@@ -418,25 +418,22 @@ func healthTellService(t *testing.T) (*Service, *fakeHub, *healthTellMemStore) {
 	})
 	st := &healthTellMemStore{}
 	s := newServiceOn(t, f, st)
-	ext := newClaimedHealthExt(s)
-	ext.TellMux = http.NewServeMux()
-	s.healthTell().RoutesOn(platformtest.RoutesMux(ext.TellMux))
+	newClaimedHealthExt(s)
 	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
 	return s, f, st
 }
 
-func tellHealth(t *testing.T, s *Service, id, text string) assistantwire.HealthTellReceipt {
+// tellHealth delivers one sentence received at at, as the claimed extension asks for it.
+func tellHealth(t *testing.T, s *Service, id, text string, at time.Time) assistantwire.HealthTellDeliverResult {
 	t.Helper()
-	b, _ := json.Marshal(assistantwire.HealthTell{ClientID: id, Text: text})
-	w := intakeHTTP(s, "POST", "/api/v1/assistant/health/tell", string(b), "answer")
-	if w.Code != 202 && w.Code != 200 {
-		t.Fatalf("receipt: %d %s", w.Code, w.Body)
+	b, _ := json.Marshal(assistantwire.HealthTellDeliverParams{TellID: assistantwire.HealthTellID(id), Text: text,
+		IdempotencyKey: "health-tell:" + id, ReceivedAt: at})
+	out, _, err := s.healthBridge().Request(assistantwire.WithExtensionCaller(t.Context(), healthhost.ProviderID),
+		assistantwire.HealthTellDeliverMethod, b)
+	if err != nil {
+		t.Fatalf("deliver %s: %v", id, err)
 	}
-	var r assistantwire.HealthTellReceipt
-	if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil {
-		t.Fatal(err)
-	}
-	return r
+	return out.(assistantwire.HealthTellDeliverResult)
 }
 
 // healthHub is a fake hub with one machine: the main conversation and another of the assistant's own, and two of the

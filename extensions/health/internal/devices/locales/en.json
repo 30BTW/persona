@@ -52,6 +52,7 @@
   "tell.delivered_at": "Delivered",
   "tell.executed_at": "Executed",
   "tell.not_delivered": "Not delivered yet",
+  "tell.unconfirmed": "Not confirmed as delivered",
   "tell.not_executed": "Not executed yet",
   "tell.failure": "Last delivery issue: {code}",
   "tell.retry": "Retry delivery",

@@ -210,8 +210,8 @@ func (svc *service) runTellLoop(ctx context.Context, generation *loopGeneration,
 			continue
 		}
 		// One attempt per round keeps stop responsive and preserves oldest-first
-		// ordering: DeliverPending skips completed entries and stops on the first
-		// unresolved delivery. A failure backs off without a second scheduler.
+		// ordering: DeliverPending skips completed entries, goes on past one that
+		// ends as failed and stops on the first unresolved delivery. A failure backs off without a second scheduler.
 		_, err := tell.DeliverPending(ctx, 1)
 		delay := interval
 		if err != nil {

@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -72,13 +73,11 @@ func (*pluginTestHub) Tell(string, any) error                                   
 
 type pluginLifecycleStore struct {
 	*platformtest.MemStore
-	*platformtest.HealthTellReceipts
 }
 
 func newPluginLifecycleStore() *pluginLifecycleStore {
 	return &pluginLifecycleStore{
-		MemStore:           &platformtest.MemStore{},
-		HealthTellReceipts: &platformtest.HealthTellReceipts{},
+		MemStore: &platformtest.MemStore{},
 	}
 }
 
@@ -92,9 +91,8 @@ func TestMeetingAndHealthPluginsDefaultOffUpgradeAndLifecycle(t *testing.T) {
 	// This exercises the disabled/unenabled boundary where retained Health data stays read-only and
 	// scheduled tasks pause without deletion; pre-opt-in upgrade preservation with prior-manager markers
 	// is covered in TestOptInUpgradePreservesRecordingAndHealthLifecycle.
-	if _, _, err := st.InsertHealthTell(ctx, db.HealthTell{
-		ID: "tell_legacy_001", ClientID: "legacy-tell-client-1", Text: "drank 500ml water", Source: "shortcut",
-	}); err != nil {
+	retained := map[string]string{"unit": "ml"}
+	if err := st.PutSetting(ctx, "health.intake", retained); err != nil {
 		t.Fatal(err)
 	}
 	legacyTask := schedule.Task{
@@ -247,8 +245,9 @@ func TestMeetingAndHealthPluginsDefaultOffUpgradeAndLifecycle(t *testing.T) {
 		if slices.Contains(afterView.Loaded, "recording") || slices.Contains(afterView.Loaded, "health") || !slices.Contains(afterView.Disabled, "lark") {
 			t.Fatalf("after disable+restart view = %+v", afterView)
 		}
-		if pending, err := st.HealthTellsPending(ctx, 10); err != nil || len(pending) < 1 {
-			t.Fatalf("pending health tells lost: err=%v rows=%+v", err, pending)
+		var kept map[string]string
+		if ok, err := st.Setting(ctx, "health.intake", &kept); err != nil || !ok || !maps.Equal(kept, retained) {
+			t.Fatalf("retained health data lost: ok=%v err=%v kept=%v", ok, err, kept)
 		}
 	})
 }

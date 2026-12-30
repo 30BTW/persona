@@ -31,6 +31,9 @@ type hostTellDeliverParams struct {
 	IdempotencyKey string `json:"idempotency_key"`
 	Source         string `json:"source,omitempty"`
 	Timezone       string `json:"timezone,omitempty"`
+	// ReceivedAt tells the Manager the training day, and that this version holds
+	// its left-over sentences back itself.
+	ReceivedAt time.Time `json:"received_at"`
 }
 
 type hostTellDeliverResult struct {
@@ -174,6 +177,7 @@ func (d *hostTellDelivery) DeliverTell(ctx context.Context, cmd devices.TellDeli
 		IdempotencyKey: cmd.IdempotencyKey,
 		Source:         string(cmd.Source),
 		Timezone:       cmd.UserTimezone,
+		ReceivedAt:     cmd.ReceivedAt,
 	}, &res)
 	if err != nil {
 		return devices.TellDeliveryResult{}, err

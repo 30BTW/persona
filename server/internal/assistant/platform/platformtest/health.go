@@ -6,13 +6,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
-	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -68,13 +65,12 @@ func (ClaimedHealthProvider) MailAttachment(context.Context, proto.MailAttachmen
 }
 
 // ClaimedHealthCompatExt extends ClaimedHealthProvider with an in-memory healthhost.CompatTransport
-// handling workout receipt deduplication, workout report lookup, and Tell Health receipt routing.
+// handling workout receipt deduplication, and workout report lookup.
 type ClaimedHealthCompatExt struct {
 	ClaimedHealthProvider
 	mu            sync.Mutex
 	workouts      map[string]bool
 	WorkoutReport func(id, lang string) (string, string, bool)
-	TellMux       *http.ServeMux
 }
 
 func NewClaimedHealthCompatExt() *ClaimedHealthCompatExt {
@@ -133,11 +129,6 @@ func (e *ClaimedHealthCompatExt) ServeInternalHTTP(w http.ResponseWriter, r *htt
 		}
 		_, _ = w.Write([]byte(`{"found":false}`))
 		return nil
-	case r.Method == http.MethodPost && path == "/__health_compat/v1/assistant/health/tell" && e.TellMux != nil:
-		clone := r.Clone(r.Context())
-		clone.URL.Path = "/api/v1/assistant/health/tell"
-		e.TellMux.ServeHTTP(w, clone)
-		return nil
 	case r.Method == http.MethodPost && (path == "/__health_compat/v1/tools/intake" || path == "/__health_compat/v1/tools/strength"):
 		var req struct {
 			Action string `json:"action"`
@@ -156,137 +147,48 @@ func (e *ClaimedHealthCompatExt) ServeInternalHTTP(w http.ResponseWriter, r *htt
 	}
 }
 
-// RoutesMux adapts an *http.ServeMux to platform.Routes for component route tests.
-type RoutesMuxAdapter struct{ mux *http.ServeMux }
-
-func RoutesMux(mux *http.ServeMux) RoutesMuxAdapter { return RoutesMuxAdapter{mux: mux} }
-
-func (r RoutesMuxAdapter) Handle(pattern string, fn http.HandlerFunc) { r.mux.HandleFunc(pattern, fn) }
-
 var _ healthhost.CompatTransport = (*ClaimedHealthCompatExt)(nil)
 
-// HealthTellReceipts keeps background health messages and their delivery state in memory.
-type HealthTellReceipts struct {
-	Mu             sync.Mutex
-	Rows           []db.HealthTell
-	FailWrites     bool
-	ResultFailures int
-	FailTarget     bool
+// SendReceipts is the manager's send ledger (db/sent.go) in memory: one receipt per id, its target fixed by the claim.
+type SendReceipts struct {
+	mu   sync.Mutex
+	rows map[string]db.SendReceipt
+	// LoseSettles makes that many settles fail, as a process that stops before recording how a send ended.
+	LoseSettles int
 }
 
-func (st *HealthTellReceipts) InsertHealthTell(_ context.Context, r db.HealthTell) (db.HealthTell, bool, error) {
-	st.Mu.Lock()
-	defer st.Mu.Unlock()
-	if st.FailWrites {
-		return r, false, errors.New("synthetic storage failure")
+func (r *SendReceipts) ClaimSend(_ context.Context, id, machine, session string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if kept, ok := r.rows[id]; ok {
+		return kept.State, nil
 	}
-	for _, old := range st.Rows {
-		if old.ClientID == r.ClientID {
-			return old, false, nil
-		}
+	if r.rows == nil {
+		r.rows = map[string]db.SendReceipt{}
 	}
-	r.CreatedAt, r.UpdatedAt, r.Status, r.Source = time.Now(), time.Now(), assistantwire.HealthTellReceived, "shortcut"
-	st.Rows = append(st.Rows, r)
-	return r, true, nil
+	r.rows[id] = db.SendReceipt{MachineID: machine, SessionID: session, State: db.SendStateSending, ClaimedAt: time.Now()}
+	return "", nil
 }
 
-func (st *HealthTellReceipts) HealthTellsPending(_ context.Context, limit int) ([]db.HealthTell, error) {
-	st.Mu.Lock()
-	defer st.Mu.Unlock()
-	var out []db.HealthTell
-	for _, r := range st.Rows {
-		if r.Status == assistantwire.HealthTellReceived {
-			out = append(out, r)
-		}
+func (r *SendReceipts) SettleSend(_ context.Context, id, state string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.LoseSettles > 0 {
+		r.LoseSettles--
+		return errors.New("synthetic settle failure")
 	}
-	slices.SortFunc(out, func(a, b db.HealthTell) int {
-		if c := a.CreatedAt.Compare(b.CreatedAt); c != 0 {
-			return c
-		}
-		return strings.Compare(a.ID, b.ID)
-	})
-	return out[:min(len(out), limit)], nil
+	if state == "" {
+		delete(r.rows, id)
+	} else if kept, ok := r.rows[id]; ok {
+		kept.State = state
+		r.rows[id] = kept
+	}
+	return nil
 }
 
-func (st *HealthTellReceipts) ReserveHealthTellTarget(_ context.Context, id, machine, session string) (db.HealthTell, error) {
-	st.Mu.Lock()
-	defer st.Mu.Unlock()
-	if st.FailTarget {
-		return db.HealthTell{}, errors.New("synthetic target write failure")
-	}
-	for i := range st.Rows {
-		r := &st.Rows[i]
-		if r.ID == id {
-			if r.MachineID == "" && r.SessionID == "" && r.NewSessionID == "" && r.Status == assistantwire.HealthTellReceived {
-				r.MachineID, r.SessionID = machine, session
-			}
-			return *r, nil
-		}
-	}
-	return db.HealthTell{}, errors.New("missing row")
-}
-
-func (st *HealthTellReceipts) ReserveHealthTellSession(_ context.Context, id, sid string) (string, error) {
-	st.Mu.Lock()
-	defer st.Mu.Unlock()
-	for i := range st.Rows {
-		r := &st.Rows[i]
-		if r.ID == id {
-			if r.NewSessionID == "" && r.Status == assistantwire.HealthTellReceived {
-				r.NewSessionID = sid
-				r.MachineID, r.SessionID, r.UpdatedAt = "", "", time.Now()
-			}
-			return r.NewSessionID, nil
-		}
-	}
-	return "", errors.New("missing row")
-}
-
-func (st *HealthTellReceipts) SetHealthTellResult(_ context.Context, id, status, machine, session, errText string, tried bool) (bool, error) {
-	st.Mu.Lock()
-	defer st.Mu.Unlock()
-	if st.ResultFailures > 0 {
-		st.ResultFailures--
-		return false, errors.New("synthetic result write failure")
-	}
-	for i := range st.Rows {
-		r := &st.Rows[i]
-		if r.ID == id && r.Status == assistantwire.HealthTellReceived {
-			r.Status, r.Error, r.UpdatedAt = status, errText, time.Now()
-			if tried {
-				r.Attempts++
-			}
-			if status == assistantwire.HealthTellDelivered {
-				r.Text = ""
-				r.MachineID, r.SessionID = machine, session
-			}
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-func (st *HealthTellReceipts) Row(t *testing.T, id string) db.HealthTell {
-	t.Helper()
-	st.Mu.Lock()
-	defer st.Mu.Unlock()
-	for _, r := range st.Rows {
-		if r.ID == id {
-			return r
-		}
-	}
-	t.Fatalf("missing %s", id)
-	return db.HealthTell{}
-}
-
-// SetUpdatedAt lets retry tests move a receipt's clock without waiting.
-func (st *HealthTellReceipts) SetUpdatedAt(id string, at time.Time) {
-	st.Mu.Lock()
-	defer st.Mu.Unlock()
-	for i := range st.Rows {
-		if st.Rows[i].ID == id {
-			st.Rows[i].UpdatedAt = at
-			return
-		}
-	}
+func (r *SendReceipts) ReadSendReceipt(_ context.Context, id string) (db.SendReceipt, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	kept, ok := r.rows[id]
+	return kept, ok, nil
 }
