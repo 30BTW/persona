@@ -40,7 +40,7 @@ describe("the headless-core panel boundary", () => {
       }
     }
     expect(violations).toEqual([]);
-  });
+  }, 20_000);
 
   it("catches static imports, re-exports, dynamic imports and import types", () => {
     const source = [

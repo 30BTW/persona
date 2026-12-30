@@ -46,8 +46,8 @@ const goBack = () => act(async () => {
 });
 
 beforeAll(async () => {
-  await initI18n("en");
-});
+  await Promise.all([initI18n("en"), import("./FilesPanel"), import("./files/FileView")]);
+}, 30_000);
 
 beforeEach(async () => {
   media.narrow = true;

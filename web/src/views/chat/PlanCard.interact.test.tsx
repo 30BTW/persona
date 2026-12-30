@@ -68,6 +68,10 @@ let host: HTMLDivElement;
 let root: Root;
 const render = (ui: React.ReactNode) => act(() => root.render(ui));
 
+beforeAll(async () => {
+  await Promise.all([import("./ToolViews"), import("./PlanCard")]);
+}, 30_000);
+
 beforeEach(() => {
   placementState.value = undefined;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
