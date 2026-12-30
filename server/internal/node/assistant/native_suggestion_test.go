@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -271,6 +272,364 @@ func TestNativeSuggestionBookCodexSampleSuccessCancelAndFallback(t *testing.T) {
 		if CodexSampleThreadSource != "composer_predictions" || CodexSampleTurnTrigger != "composer_predictions" {
 			t.Fatalf("got source=%q trigger=%q, want composer_predictions", CodexSampleThreadSource, CodexSampleTurnTrigger)
 		}
+	})
+}
+
+type controlledSampleResult struct {
+	text string
+	err  error
+}
+
+type controlledSampleCall struct {
+	reqID     int64
+	ctx       context.Context
+	turnID    string
+	allowOnID chan struct{}
+	onIDDone  chan struct{}
+	release   chan controlledSampleResult
+}
+
+type controlledSampleWire struct {
+	mu           sync.Mutex
+	nextID       int64
+	deferFirstID bool
+	calls        chan *controlledSampleCall
+	cancels      chan int64
+}
+
+func newControlledSampleWire() *controlledSampleWire {
+	return &controlledSampleWire{
+		calls:   make(chan *controlledSampleCall, 8),
+		cancels: make(chan int64, 8),
+	}
+}
+
+func (w *controlledSampleWire) CallWithID(ctx context.Context, method string, params any, out any, onID func(int64)) error {
+	w.mu.Lock()
+	w.nextID++
+	id := w.nextID
+	deferID := w.deferFirstID && id == 1
+	w.mu.Unlock()
+
+	switch method {
+	case "thread/sample/cancel":
+		if m, ok := params.(map[string]any); ok {
+			if reqID, ok := m["requestId"].(int64); ok {
+				w.cancels <- reqID
+			}
+		}
+		return nil
+	case "thread/sample":
+		turnID := ""
+		if m, ok := params.(map[string]any); ok {
+			turnID, _ = m["expectedTurnId"].(string)
+		}
+		call := &controlledSampleCall{
+			reqID:     id,
+			ctx:       ctx,
+			turnID:    turnID,
+			allowOnID: make(chan struct{}),
+			onIDDone:  make(chan struct{}),
+			release:   make(chan controlledSampleResult, 1),
+		}
+		if !deferID {
+			if onID != nil {
+				onID(id)
+			}
+			close(call.onIDDone)
+			w.calls <- call
+		} else {
+			w.calls <- call
+			<-call.allowOnID
+			if onID != nil {
+				onID(id)
+			}
+			close(call.onIDDone)
+		}
+		res := <-call.release
+		if res.err != nil {
+			return res.err
+		}
+		raw, err := json.Marshal(codexSampleResponse{
+			SourceTurnID: turnID,
+			ResponseID:   "resp",
+			Text:         &res.text,
+		})
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, out)
+	default:
+		return nil
+	}
+}
+
+func (b *NativeSuggestionBook) currentSampleDone(id string) <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if e := b.entries[id]; e != nil && e.sample != nil {
+		return e.sample.done
+	}
+	return nil
+}
+
+func waitChan[T any](t *testing.T, ch <-chan T, desc string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for %s", desc)
+		var zero T
+		return zero
+	}
+}
+
+func waitClosed(t *testing.T, ch <-chan struct{}, desc string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+}
+
+func TestNativeSuggestionBookCodexSampleReplacementAttempts(t *testing.T) {
+	t.Run("same wire earlier sample error finishes before replacement publishes", func(t *testing.T) {
+		var b NativeSuggestionBook
+		wire := newControlledSampleWire()
+		var notifies atomic.Int32
+		host := &fakeSuggestionHost{eligible: true, onNotify: func() { notifies.Add(1) }}
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-1", nil, func() bool { return true }, host)
+		done1 := b.currentSampleDone("s1")
+		call1 := waitChan(t, wire.calls, "first sample start")
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-2", nil, func() bool { return true }, host)
+		done2 := b.currentSampleDone("s1")
+		call2 := waitChan(t, wire.calls, "replacement sample start")
+		if canceled := waitChan(t, wire.cancels, "cancel for first sample"); canceled != call1.reqID {
+			t.Fatalf("canceled reqID=%d, want %d", canceled, call1.reqID)
+		}
+		waitClosed(t, call1.ctx.Done(), "first sample ctx canceled")
+
+		// Earlier sample returns error after replacement registered; replacement must stay pending.
+		call1.release <- controlledSampleResult{err: call1.ctx.Err()}
+		waitClosed(t, done1, "first sample goroutine exit")
+
+		if !b.Pending("s1") {
+			t.Fatal("replacement sample lost Pending=true after earlier sample cleanup")
+		}
+		if got := b.Text("s1"); got != "" {
+			t.Fatalf("unexpected text before replacement completes: %q", got)
+		}
+		if got := notifies.Load(); got != 0 {
+			t.Fatalf("earlier sample cleanup fired %d unexpected notifications", got)
+		}
+
+		call2.release <- controlledSampleResult{text: "Run the node assistant tests"}
+		waitClosed(t, done2, "replacement sample goroutine exit")
+
+		if b.Pending("s1") {
+			t.Fatal("Pending stayed true after replacement published")
+		}
+		if got := b.Text("s1"); got != "Run the node assistant tests" {
+			t.Fatalf("got %q, want %q", got, "Run the node assistant tests")
+		}
+		if got := notifies.Load(); got != 1 {
+			t.Fatalf("notifies=%d, want 1", got)
+		}
+	})
+
+	t.Run("same wire earlier sample late reply does not clear replacement", func(t *testing.T) {
+		var b NativeSuggestionBook
+		wire := newControlledSampleWire()
+		var notifies atomic.Int32
+		host := &fakeSuggestionHost{eligible: true, onNotify: func() { notifies.Add(1) }}
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-1", nil, func() bool { return true }, host)
+		done1 := b.currentSampleDone("s1")
+		call1 := waitChan(t, wire.calls, "first sample start")
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-2", nil, func() bool { return true }, host)
+		done2 := b.currentSampleDone("s1")
+		call2 := waitChan(t, wire.calls, "replacement sample start")
+		waitChan(t, wire.cancels, "cancel for first sample")
+		waitClosed(t, call1.ctx.Done(), "first sample ctx canceled")
+
+		// Earlier sample returns a non-error late text payload (hits ctx.Err() != nil cleanup path).
+		call1.release <- controlledSampleResult{text: "Stale suggestion"}
+		waitClosed(t, done1, "first sample goroutine exit")
+
+		if !b.Pending("s1") || b.Text("s1") != "" || notifies.Load() != 0 {
+			t.Fatalf("after stale reply: pending=%v text=%q notifies=%d", b.Pending("s1"), b.Text("s1"), notifies.Load())
+		}
+
+		call2.release <- controlledSampleResult{text: "Fresh suggestion"}
+		waitClosed(t, done2, "replacement sample goroutine exit")
+
+		if b.Pending("s1") || b.Text("s1") != "Fresh suggestion" || notifies.Load() != 1 {
+			t.Fatalf("after replacement reply: pending=%v text=%q notifies=%d", b.Pending("s1"), b.Text("s1"), notifies.Load())
+		}
+	})
+
+	t.Run("same wire replacement finishes before earlier sample completes", func(t *testing.T) {
+		var b NativeSuggestionBook
+		wire := newControlledSampleWire()
+		var notifies atomic.Int32
+		host := &fakeSuggestionHost{eligible: true, onNotify: func() { notifies.Add(1) }}
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-1", nil, func() bool { return true }, host)
+		done1 := b.currentSampleDone("s1")
+		call1 := waitChan(t, wire.calls, "first sample start")
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-2", nil, func() bool { return true }, host)
+		done2 := b.currentSampleDone("s1")
+		call2 := waitChan(t, wire.calls, "replacement sample start")
+		waitChan(t, wire.cancels, "cancel for first sample")
+		waitClosed(t, call1.ctx.Done(), "first sample ctx canceled")
+
+		// Replacement finishes first.
+		call2.release <- controlledSampleResult{text: "Ship the fix"}
+		waitClosed(t, done2, "replacement sample goroutine exit")
+
+		if b.Pending("s1") || b.Text("s1") != "Ship the fix" || notifies.Load() != 1 {
+			t.Fatalf("after replacement: pending=%v text=%q notifies=%d", b.Pending("s1"), b.Text("s1"), notifies.Load())
+		}
+
+		// Earlier sample completes afterward; it must not disturb the published suggestion.
+		call1.release <- controlledSampleResult{err: call1.ctx.Err()}
+		waitClosed(t, done1, "first sample goroutine exit")
+
+		if b.Pending("s1") || b.Text("s1") != "Ship the fix" || notifies.Load() != 1 {
+			t.Fatalf("after earlier completion: pending=%v text=%q notifies=%d", b.Pending("s1"), b.Text("s1"), notifies.Load())
+		}
+	})
+
+	t.Run("same wire replacement remains cancelable after earlier sample finishes", func(t *testing.T) {
+		var b NativeSuggestionBook
+		wire := newControlledSampleWire()
+		host := &fakeSuggestionHost{eligible: true}
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-1", nil, func() bool { return true }, host)
+		done1 := b.currentSampleDone("s1")
+		call1 := waitChan(t, wire.calls, "first sample start")
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-2", nil, func() bool { return true }, host)
+		done2 := b.currentSampleDone("s1")
+		call2 := waitChan(t, wire.calls, "replacement sample start")
+		if canceled := waitChan(t, wire.cancels, "cancel for first sample"); canceled != call1.reqID {
+			t.Fatalf("canceled reqID=%d, want %d", canceled, call1.reqID)
+		}
+
+		call1.release <- controlledSampleResult{err: context.Canceled}
+		waitClosed(t, done1, "first sample goroutine exit")
+
+		if !b.Pending("s1") {
+			t.Fatal("replacement not pending before Drop")
+		}
+		b.Drop("s1")
+		waitClosed(t, call2.ctx.Done(), "replacement ctx canceled")
+		if canceled := waitChan(t, wire.cancels, "cancel for replacement sample"); canceled != call2.reqID {
+			t.Fatalf("canceled replacement reqID=%d, want %d", canceled, call2.reqID)
+		}
+		call2.release <- controlledSampleResult{err: call2.ctx.Err()}
+		waitClosed(t, done2, "replacement goroutine exit")
+
+		if b.Pending("s1") || b.Text("s1") != "" {
+			t.Fatalf("after Drop: pending=%v text=%q", b.Pending("s1"), b.Text("s1"))
+		}
+	})
+
+	t.Run("same wire late onID from earlier sample does not overwrite replacement request ID", func(t *testing.T) {
+		var b NativeSuggestionBook
+		wire := newControlledSampleWire()
+		wire.deferFirstID = true
+		host := &fakeSuggestionHost{eligible: true}
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-1", nil, func() bool { return true }, host)
+		done1 := b.currentSampleDone("s1")
+		call1 := waitChan(t, wire.calls, "first sample start before onID")
+
+		b.StartCodexSample("s1", wire, "th-1", "turn-2", nil, func() bool { return true }, host)
+		done2 := b.currentSampleDone("s1")
+		call2 := waitChan(t, wire.calls, "replacement sample start")
+		waitClosed(t, call1.ctx.Done(), "first sample ctx canceled")
+
+		// Release the deferred onID callback on the earlier attempt after replacement registered.
+		close(call1.allowOnID)
+		waitClosed(t, call1.onIDDone, "first sample deferred onID")
+		call1.release <- controlledSampleResult{err: call1.ctx.Err()}
+		waitClosed(t, done1, "first sample goroutine exit")
+
+		b.DropNative("s1")
+		waitClosed(t, call2.ctx.Done(), "replacement ctx canceled")
+		if canceled := waitChan(t, wire.cancels, "cancel for replacement sample"); canceled != call2.reqID {
+			t.Fatalf("canceled reqID=%d, want replacement reqID %d", canceled, call2.reqID)
+		}
+		call2.release <- controlledSampleResult{err: call2.ctx.Err()}
+		waitClosed(t, done2, "replacement goroutine exit")
+	})
+
+	t.Run("new connection cancels previous wire and publishes replacement", func(t *testing.T) {
+		var b NativeSuggestionBook
+		wire1 := newControlledSampleWire()
+		wire2 := newControlledSampleWire()
+		var notifies atomic.Int32
+		host := &fakeSuggestionHost{eligible: true, onNotify: func() { notifies.Add(1) }}
+
+		b.StartCodexSample("s1", wire1, "th-1", "turn-1", nil, func() bool { return true }, host)
+		done1 := b.currentSampleDone("s1")
+		call1 := waitChan(t, wire1.calls, "wire1 sample start")
+
+		b.StartCodexSample("s1", wire2, "th-2", "turn-2", nil, func() bool { return true }, host)
+		done2 := b.currentSampleDone("s1")
+		call2 := waitChan(t, wire2.calls, "wire2 sample start")
+		if canceled := waitChan(t, wire1.cancels, "wire1 cancel"); canceled != call1.reqID {
+			t.Fatalf("wire1 canceled reqID=%d, want %d", canceled, call1.reqID)
+		}
+		waitClosed(t, call1.ctx.Done(), "wire1 sample ctx canceled")
+
+		call1.release <- controlledSampleResult{err: call1.ctx.Err()}
+		waitClosed(t, done1, "wire1 sample goroutine exit")
+
+		if !b.Pending("s1") || notifies.Load() != 0 {
+			t.Fatalf("after wire1 cleanup: pending=%v notifies=%d", b.Pending("s1"), notifies.Load())
+		}
+
+		call2.release <- controlledSampleResult{text: "Check the new connection"}
+		waitClosed(t, done2, "wire2 sample goroutine exit")
+
+		if b.Pending("s1") || b.Text("s1") != "Check the new connection" || notifies.Load() != 1 {
+			t.Fatalf("after wire2 publish: pending=%v text=%q notifies=%d", b.Pending("s1"), b.Text("s1"), notifies.Load())
+		}
+	})
+
+	t.Run("new connection replacement can be canceled on the new wire", func(t *testing.T) {
+		var b NativeSuggestionBook
+		wire1 := newControlledSampleWire()
+		wire2 := newControlledSampleWire()
+		host := &fakeSuggestionHost{eligible: true}
+
+		b.StartCodexSample("s1", wire1, "th-1", "turn-1", nil, func() bool { return true }, host)
+		done1 := b.currentSampleDone("s1")
+		call1 := waitChan(t, wire1.calls, "wire1 sample start")
+
+		b.StartCodexSample("s1", wire2, "th-2", "turn-2", nil, func() bool { return true }, host)
+		done2 := b.currentSampleDone("s1")
+		call2 := waitChan(t, wire2.calls, "wire2 sample start")
+		waitChan(t, wire1.cancels, "wire1 cancel")
+
+		call1.release <- controlledSampleResult{err: context.Canceled}
+		waitClosed(t, done1, "wire1 sample goroutine exit")
+
+		b.Drop("s1")
+		waitClosed(t, call2.ctx.Done(), "wire2 sample ctx canceled")
+		if canceled := waitChan(t, wire2.cancels, "wire2 cancel"); canceled != call2.reqID {
+			t.Fatalf("wire2 canceled reqID=%d, want %d", canceled, call2.reqID)
+		}
+		call2.release <- controlledSampleResult{err: call2.ctx.Err()}
+		waitClosed(t, done2, "wire2 sample goroutine exit")
 	})
 }
 

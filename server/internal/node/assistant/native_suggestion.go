@@ -128,15 +128,20 @@ func CleanNativeSuggestion(out string) string {
 	return t
 }
 
+type codexSampleAttempt struct {
+	stop context.CancelFunc
+	wire SampleWire
+	req  int64
+	done chan struct{}
+}
+
 type nativeSuggestionEntry struct {
 	text         string // terminal screen-read suggestion (Claude Code in pane)
 	status       string // last status seen for terminal screen-read transitions
 	scanned      context.CancelFunc
 	native       string // headless Claude --prompt-suggestions or Codex thread/sample
 	nativeWaiter *time.Timer
-	stop         context.CancelFunc
-	wire         SampleWire
-	req          int64
+	sample       *codexSampleAttempt
 }
 
 type cancelTarget struct {
@@ -247,9 +252,9 @@ func (b *NativeSuggestionBook) SetEnabled(on bool, h NativeSuggestionHost) {
 				e.nativeWaiter = nil
 				dropped = true
 			}
-			if e.stop != nil || (e.wire != nil && e.req > 0) {
-				toCancel = append(toCancel, cancelTarget{stop: e.stop, wire: e.wire, req: e.req})
-				e.stop, e.wire, e.req = nil, nil, 0
+			if e.sample != nil {
+				toCancel = append(toCancel, cancelTarget{stop: e.sample.stop, wire: e.sample.wire, req: e.sample.req})
+				e.sample = nil
 				dropped = true
 			}
 		}
@@ -290,7 +295,7 @@ func (b *NativeSuggestionBook) Pending(id string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if e := b.entries[id]; e != nil && e.native == "" {
-		return e.nativeWaiter != nil || e.wire != nil
+		return e.nativeWaiter != nil || e.sample != nil
 	}
 	return false
 }
@@ -390,8 +395,10 @@ func (b *NativeSuggestionBook) Drop(id string) {
 			e.scanned()
 			e.scanned = nil
 		}
-		target = cancelTarget{stop: e.stop, wire: e.wire, req: e.req}
-		e.stop, e.wire, e.req = nil, nil, 0
+		if e.sample != nil {
+			target = cancelTarget{stop: e.sample.stop, wire: e.sample.wire, req: e.sample.req}
+			e.sample = nil
+		}
 	}
 	b.mu.Unlock()
 	runCancelTarget(target)
@@ -410,8 +417,10 @@ func (b *NativeSuggestionBook) DropNative(id string) {
 			e.nativeWaiter.Stop()
 			e.nativeWaiter = nil
 		}
-		target = cancelTarget{stop: e.stop, wire: e.wire, req: e.req}
-		e.stop, e.wire, e.req = nil, nil, 0
+		if e.sample != nil {
+			target = cancelTarget{stop: e.sample.stop, wire: e.sample.wire, req: e.sample.req}
+			e.sample = nil
+		}
 	}
 	b.mu.Unlock()
 	runCancelTarget(target)
@@ -426,6 +435,11 @@ func (b *NativeSuggestionBook) StartCodexSample(sessionID string, wire SampleWir
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), CodexSampleTimeout)
+	attempt := &codexSampleAttempt{
+		stop: cancel,
+		wire: wire,
+		done: make(chan struct{}),
+	}
 	var oldTarget cancelTarget
 	b.mu.Lock()
 	if b.entries == nil {
@@ -436,19 +450,22 @@ func (b *NativeSuggestionBook) StartCodexSample(sessionID string, wire SampleWir
 		e = &nativeSuggestionEntry{}
 		b.entries[sessionID] = e
 	}
-	oldTarget = cancelTarget{stop: e.stop, wire: e.wire, req: e.req}
+	if e.sample != nil {
+		oldTarget = cancelTarget{stop: e.sample.stop, wire: e.sample.wire, req: e.sample.req}
+	}
 	e.native = ""
-	e.stop, e.wire, e.req = cancel, wire, 0
+	e.sample = attempt
 	b.mu.Unlock()
 	runCancelTarget(oldTarget)
 
 	go func() {
+		defer close(attempt.done)
 		defer cancel()
 		var resp codexSampleResponse
 		err := wire.CallWithID(ctx, "thread/sample", CodexSampleParams(threadID, turnID), &resp, func(reqID int64) {
 			b.mu.Lock()
-			if cur := b.entries[sessionID]; cur == e && cur.wire == wire && ctx.Err() == nil {
-				cur.req = reqID
+			if cur := b.entries[sessionID]; cur == e && cur.sample == attempt && ctx.Err() == nil {
+				attempt.req = reqID
 			}
 			b.mu.Unlock()
 		})
@@ -465,8 +482,8 @@ func (b *NativeSuggestionBook) StartCodexSample(sessionID string, wire SampleWir
 			}
 			b.mu.Lock()
 			cleared := false
-			if cur := b.entries[sessionID]; cur == e && cur.wire == wire {
-				cur.stop, cur.wire, cur.req = nil, nil, 0
+			if cur := b.entries[sessionID]; cur == e && cur.sample == attempt {
+				cur.sample = nil
 				cleared = true
 			}
 			b.mu.Unlock()
@@ -482,8 +499,8 @@ func (b *NativeSuggestionBook) StartCodexSample(sessionID string, wire SampleWir
 		if text == "" || ctx.Err() != nil || !b.Enabled() || (h != nil && !h.SuggestionEligible(sessionID)) || (stillIdle != nil && !stillIdle()) {
 			b.mu.Lock()
 			cleared := false
-			if cur := b.entries[sessionID]; cur == e && cur.wire == wire {
-				cur.stop, cur.wire, cur.req = nil, nil, 0
+			if cur := b.entries[sessionID]; cur == e && cur.sample == attempt {
+				cur.sample = nil
 				cleared = true
 			}
 			b.mu.Unlock()
@@ -494,9 +511,9 @@ func (b *NativeSuggestionBook) StartCodexSample(sessionID string, wire SampleWir
 		}
 		b.mu.Lock()
 		changed := false
-		if cur := b.entries[sessionID]; cur == e && cur.wire == wire && ctx.Err() == nil {
+		if cur := b.entries[sessionID]; cur == e && cur.sample == attempt && ctx.Err() == nil {
 			cur.native = text
-			cur.stop, cur.wire, cur.req = nil, nil, 0
+			cur.sample = nil
 			changed = true
 		}
 		b.mu.Unlock()
