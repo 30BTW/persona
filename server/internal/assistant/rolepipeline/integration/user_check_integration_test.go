@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
@@ -106,7 +107,7 @@ func stoppedReviewTask(t *testing.T, shape func(*assistantwire.RolePipeline, tim
 	for _, session := range []string{"s-second", "s-review", "s-dev"} { // the task's own Agent last
 		linkReviewAgent(t, svc, id, "server", session)
 	}
-	p := pendingReviewPipeline(t, id, now, true)
+	p := pendingReviewPipeline(t, id, now.Add(-time.Hour), true)
 	p.State, p.Attempts = assistantwire.RolePipelineRunning, p.Attempts[:2]
 	shape(p, now)
 	st.seedPipeline(t, id, p)
@@ -144,32 +145,41 @@ func TestUserCheckQuietsAStageWithoutItsReceipt(t *testing.T) {
 func TestUserCheckFeedbackAfterAMissingReceipt(t *testing.T) {
 	for _, tc := range stoppedReviewShapes {
 		t.Run(tc.name, func(t *testing.T) {
-			svc, mem, st, hub, id := stoppedReviewTask(t, tc.shape)
-			acceptForUserCheck(t, svc, id)
-			round := readAcceptanceAsk(t, mem, id).UTC().Format(time.RFC3339Nano)
-			raw, _ := json.Marshal(map[string]any{"todo_id": id, "text": "Please add the missing retry test.", "asked_at": round, "verification": true})
-			w := httptest.NewRecorder()
-			svc.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations/conv1/route", strings.NewReader(string(raw))))
-			if w.Code != http.StatusOK {
-				t.Fatalf("feedback: status=%d body=%s", w.Code, w.Body.String())
-			}
-			doc := st.pipelineDocument(t, id)
-			if doc.State != assistantwire.RolePipelineStateRework || doc.Current != 1 || doc.ReworkRounds != 1 || doc.ReceiptNudge != nil {
-				t.Fatalf("after the feedback: state=%s current=%d rounds=%d nudge=%+v", doc.State, doc.Current, doc.ReworkRounds, doc.ReceiptNudge)
-			}
-			told := false
-			for _, sent := range hub.sent() {
-				if sent.SessionID != "s-dev" {
-					t.Fatalf("the feedback went to %s", sent.SessionID)
+			synctest.Test(t, func(t *testing.T) {
+				svc, mem, st, hub, id := stoppedReviewTask(t, tc.shape)
+				acceptForUserCheck(t, svc, id)
+				round := readAcceptanceAsk(t, mem, id).UTC().Format(time.RFC3339Nano)
+				raw, _ := json.Marshal(map[string]any{"todo_id": id, "text": "Please add the missing retry test.", "asked_at": round, "verification": true})
+				w := httptest.NewRecorder()
+				svc.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/assistant/conversations/conv1/route", strings.NewReader(string(raw))))
+				if w.Code != http.StatusOK {
+					t.Fatalf("feedback: status=%d body=%s", w.Code, w.Body.String())
 				}
-				told = told || strings.Contains(sent.Text, "missing retry test")
-			}
-			if !told {
-				t.Fatalf("the producing stage was not told: %+v", hub.sent())
-			}
-			if row := listProjectedTodo(t, svc, id); doc.Delivery == nil && row.RolePipeline.EffectiveState != string(assistantwire.RolePipelineEffectiveStateReceiptMissing) {
-				t.Fatalf("a stop without a receipt after the feedback: %+v", row.RolePipeline)
-			}
+				doc := st.pipelineDocument(t, id)
+				if doc.State != assistantwire.RolePipelineStateRework || doc.Current != 1 || doc.ReworkRounds != 1 || doc.ReceiptNudge != nil {
+					t.Fatalf("after the feedback: state=%s current=%d rounds=%d nudge=%+v", doc.State, doc.Current, doc.ReworkRounds, doc.ReceiptNudge)
+				}
+				told := false
+				for _, sent := range hub.sent() {
+					if sent.SessionID != "s-dev" {
+						t.Fatalf("the feedback went to %s", sent.SessionID)
+					}
+					told = told || strings.Contains(sent.Text, "missing retry test")
+				}
+				if !told {
+					t.Fatalf("the producing stage was not told: %+v", hub.sent())
+				}
+				if doc.Delivery == nil {
+					if row := listProjectedTodo(t, svc, id); row.RolePipeline.EffectiveState != string(assistantwire.RolePipelineEffectiveStateRework) {
+						t.Fatalf("newly bound rework: %+v", row.RolePipeline)
+					}
+					// Advance the manager clock, keeping the same cached stage and session.
+					<-time.After(2 * time.Minute)
+					if row := listProjectedTodo(t, svc, id); row.RolePipeline.EffectiveState != string(assistantwire.RolePipelineEffectiveStateReceiptMissing) {
+						t.Fatalf("a stop without a receipt after the feedback: %+v", row.RolePipeline)
+					}
+				}
+			})
 		})
 	}
 }

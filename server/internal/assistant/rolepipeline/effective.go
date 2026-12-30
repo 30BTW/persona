@@ -154,6 +154,13 @@ func observeBoundSessions(p *assistantwire.RolePipeline, sessions []proto.Sessio
 	case active:
 		return ""
 	case stopped:
+		// A new worker can look idle before the first turn reaches the session
+		// list. A saved reminder already owns this round, including across a
+		// restart or a clock adjustment. Do not hide its recovery actions.
+		if ss, ok := StageSessionFor(p, p.Current); ok && currentNudge(p) == nil && !parallelStageOf(p) &&
+			!ss.At.IsZero() && now.Before(ss.At.Add(receiptStartupGrace)) {
+			return ""
+		}
 		return assistantwire.RolePipelineEffectiveStateReceiptMissing
 	default:
 		return ""

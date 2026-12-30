@@ -12,6 +12,8 @@ import (
 )
 
 const (
+	// Use the persisted binding time so a restart cannot extend the startup window.
+	receiptStartupGrace = 2 * time.Minute
 	// ReceiptNudgeMax bounds the automatic reminders for one stage round that stopped without a receipt.
 	ReceiptNudgeMax = 2
 	// ReceiptNudgeDelay is the quiet period between reminders before the next observation is due.
@@ -85,8 +87,10 @@ func planReceiptNudge(p *assistantwire.RolePipeline, ss assistantwire.RolePipeli
 	if n.Max <= 0 {
 		n.Max = ReceiptNudgeMax
 	}
-	reserved := n.LastKey != "" && n.SentAt.IsZero()
-	if reserved && (n.Delivery == proto.SessionDeliveryRejected || n.Attempts >= receiptNudgeAttemptsMax) ||
+	// A definite rejection closes this key without confirming delivery. Only a
+	// fresh observation after NextAt can spend another slot or escalate.
+	reserved := n.LastKey != "" && n.SentAt.IsZero() && n.Delivery != proto.SessionDeliveryRejected
+	if reserved && n.Attempts >= receiptNudgeAttemptsMax ||
 		!reserved && n.Count >= n.Max {
 		escalateNudge(p, n, now)
 		return receiptNudgeEscalate, true

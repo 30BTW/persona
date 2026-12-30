@@ -226,7 +226,7 @@ func (h *recoveryFixture) setSideEffect(fn func(assistantwire.RolePipelineRecove
 func stoppedStagePipeline(t *testing.T, now time.Time) *assistantwire.RolePipeline {
 	t.Helper()
 	p := testPipeline(t, 2)
-	p.StageSessions = []assistantwire.RolePipelineStageSession{{StageIndex: 0, MachineID: "box", SessionID: "s1", At: now}}
+	p.StageSessions = []assistantwire.RolePipelineStageSession{{StageIndex: 0, MachineID: "box", SessionID: "s1", At: now.Add(-receiptStartupGrace)}}
 	return p
 }
 

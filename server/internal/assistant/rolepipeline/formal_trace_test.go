@@ -982,6 +982,7 @@ func formalTraceScenarioHappy(t *testing.T, cov *formalTraceCoverage, record boo
 	d.decideRefused()
 	d.observeIgnored(formalTraceStopped(formalTraceBoundSes))
 	d.finishDeliveryDone(formalTraceBoundSes)
+	d.now = d.now.Add(receiptStartupGrace)
 	if got := d.observeLive(formalTraceStopped(formalTraceBoundSes)); got != assistantwire.RolePipelineEffectiveStateReceiptMissing {
 		t.Fatalf("stopped bound session = %q, want receipt_missing", got)
 	}

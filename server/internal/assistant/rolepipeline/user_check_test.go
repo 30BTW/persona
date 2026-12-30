@@ -136,7 +136,7 @@ func TestUserCheckDuringAReminder(t *testing.T) {
 		{name: "before it is reserved", atRead: 1, after: 1},
 		{name: "once it is reserved", atSave: true, reserved: true, after: 1},
 		{name: "once it is claimed", atRead: 2, reserved: true, looked: 1, after: 1},
-		{name: "while it is refused", atSend: true, reserved: true, during: 1, after: 1, escalated: true},
+		{name: "while it is refused", atSend: true, reserved: true, during: 1, after: 2, escalated: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now().UTC().Add(time.Hour)
@@ -171,6 +171,12 @@ func TestUserCheckDuringAReminder(t *testing.T) {
 			}
 			node.facts.UserCheck = false
 			cur := node.poll(t, now.Add(time.Hour))
+			if tc.atSend {
+				if len(node.keys) != 2 || node.keys[0] == node.keys[1] || cur.State != assistantwire.RolePipelineRunning || cur.ReceiptNudge.Escalated {
+					t.Fatalf("after the check, expected one more reminder before escalation: %v, %+v", node.keys, cur.ReceiptNudge)
+				}
+				cur = node.poll(t, cur.ReceiptNudge.NextAt)
+			}
 			if len(node.keys) != tc.after || cur.ReceiptNudge == nil || cur.ReceiptNudge.Escalated != tc.escalated || (cur.State == assistantwire.RolePipelineNeedsUser) != tc.escalated {
 				t.Fatalf("after the check: tried %v, %s, %+v", node.keys, cur.State, cur.ReceiptNudge)
 			}
@@ -447,7 +453,8 @@ func (r *userCheckRun) check() {
 		r.t.Fatal(fmt.Sprintf(format, args...) + fmt.Sprintf(" after %q", r.said))
 	}
 	p, _ := r.node.load()
-	sum := SummaryWithFacts(p, r.sessions(), r.now, r.m.facts())
+	// The model describes a settled observation between hourly steps.
+	sum := SummaryWithFacts(p, r.sessions(), r.now.Add(receiptStartupGrace), r.m.facts())
 	if want := r.m.shows(); string(sum.EffectiveState) != want {
 		fail("shows %s, want %s", sum.EffectiveState, want)
 	}

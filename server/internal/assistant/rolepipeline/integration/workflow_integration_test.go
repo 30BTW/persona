@@ -704,7 +704,7 @@ func TestWorkingToIdleSessionPushUpdatesPipelineEffectiveState(t *testing.T) {
 		ID: "t_live", Title: "Live task", Origin: "conv1", CreatedAt: now.Add(-time.Hour), UpdatedAt: now,
 	}}
 	agents := []db.TodoAgentRow{{TodoID: "t_live", MachineID: "server", SessionID: "sess_live", LinkedAt: now}}
-	pipelines := map[string][]byte{"t_live": toReviewPipeline(t, "t_live", "sess_live", now)}
+	pipelines := map[string][]byte{"t_live": toReviewPipeline(t, "t_live", "sess_live", now.Add(-time.Hour))}
 	st := newRoleStore(todos, agents, pipelines)
 	st.MemStore = mem
 	svc := assistant.New(assistant.Options{

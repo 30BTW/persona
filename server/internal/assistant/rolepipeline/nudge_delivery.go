@@ -157,14 +157,8 @@ func recordAutomaticNudge(ctx context.Context, h DeliveryHost, expected *assista
 				n.RetryUnseen, n.NextAt = true, now
 			}
 		}
-		switch status {
-		case proto.SessionDeliveryDelivered:
+		if status == proto.SessionDeliveryDelivered {
 			n.SentAt, n.NextAt = now, now.Add(ReceiptNudgeDelay)
-		case proto.SessionDeliveryRejected:
-			// While the owner checks the work the refusal is only kept: planReceiptNudge escalates it if the stage goes on.
-			if nudgeSendable(cur) && !taskFactsOf(h, ctx).UserCheck {
-				escalateNudge(cur, n, now)
-			}
 		}
 		cur.UpdatedAt = now
 		return assistantwire.RolePipelineDecision{}, true, nil

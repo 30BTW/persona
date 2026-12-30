@@ -366,7 +366,7 @@ func TestTodoListProjectsAuthoritativePipelineEffectiveState(t *testing.T) {
 		todos = append(todos, row)
 		sid := "sess_" + sd.id
 		agents = append(agents, db.TodoAgentRow{TodoID: sd.id, MachineID: "server", SessionID: sid, LinkedAt: now})
-		pipelines[sd.id] = toReviewPipeline(t, sd.id, sid, now)
+		pipelines[sd.id] = toReviewPipeline(t, sd.id, sid, now.Add(-time.Hour))
 		session := sd.session
 		session.MachineID, session.SessionID = "server", sid
 		session.Title, session.Cwd = "Task", "/code"

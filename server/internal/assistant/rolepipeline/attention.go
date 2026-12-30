@@ -237,6 +237,13 @@ func humanReason(p *assistantwire.RolePipeline, facts TaskFacts, effective assis
 		}
 		return i18n.T(lang, "assistant-role_pipeline.reason_handoff_supervisor")
 	}
+	if effective == assistantwire.RolePipelineEffectiveStateReceiptMissing || effective == assistantwire.RolePipelineEffectiveStateBlocked {
+		if n := currentNudge(p); n != nil && n.Escalated {
+			a := args()
+			a["count"] = n.Count
+			return i18n.T(lang, "assistant-role_pipeline.reason_receipt_missing_escalated", a)
+		}
+	}
 	switch effective {
 	case assistantwire.RolePipelineEffectiveStateReady:
 		return i18n.T(lang, "assistant-role_pipeline.reason_ready")
@@ -255,17 +262,11 @@ func humanReason(p *assistantwire.RolePipeline, facts TaskFacts, effective assis
 		count, maxN := 0, ReceiptNudgeMax
 		if n != nil {
 			count, maxN = n.Count, n.Max
-			if n.Escalated {
-				return i18n.T(lang, "assistant-role_pipeline.reason_receipt_missing_escalated", args("max", fmt.Sprintf("%d", maxN)))
-			}
 		}
 		return i18n.T(lang, "assistant-role_pipeline.reason_receipt_missing", args("count", fmt.Sprintf("%d", count), "max", fmt.Sprintf("%d", maxN)))
 	case assistantwire.RolePipelineEffectiveStateNeedsUser:
 		return i18n.T(lang, "assistant-role_pipeline.reason_needs_user")
 	case assistantwire.RolePipelineEffectiveStateBlocked:
-		if n := currentNudge(p); n != nil && n.Escalated {
-			return i18n.T(lang, "assistant-role_pipeline.reason_receipt_missing_escalated", args("max", fmt.Sprintf("%d", n.Max)))
-		}
 		// Only while that attempt is what blocked it: a later start may be the one that is waited for.
 		if n := len(p.Attempts); n > 0 && p.Attempts[n-1].At.Equal(p.BlockedAt) {
 			if key := notStartedReason(p.Attempts[n-1].NotStarted, p.Attempts[n-1].StartRefusal); key != "" {
