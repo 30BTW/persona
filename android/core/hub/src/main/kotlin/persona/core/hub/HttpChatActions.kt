@@ -463,8 +463,9 @@ class HttpChatActions internal constructor(
             if (!it.isSuccessful) throw HubFailure.from(it)
             JsonCodec.decodeFromString<SessionsResponse>(it.body!!.string()).sessions
                 .firstOrNull { candidate ->
-                    !candidate.deleted && candidate.sessionId == session.sessionId &&
-                        (candidate.machineId.isEmpty() || candidate.machineId == session.machineId)
+                    // An Assistant space row must carry the complete key before a client can use it.
+                    val machineMatches = if (candidate.machineId.isEmpty()) !candidate.isSpace else candidate.machineId == session.machineId
+                    !candidate.deleted && candidate.sessionId == session.sessionId && machineMatches
                 }?.copy(machineId = session.machineId)
         }
     }

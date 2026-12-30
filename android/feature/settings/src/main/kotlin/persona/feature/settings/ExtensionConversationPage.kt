@@ -30,12 +30,18 @@ class ExtensionConversationPage(
     private var target: TurnTarget? = null
 
     /** Host-only evidence for this object. Never exposed to an extension, persisted or shared across pages. */
-    data class TurnTarget(val key: SessionKey, val revision: Long, val space: String?, val spaceId: String?)
+    data class TurnTarget(
+        val key: SessionKey,
+        val revision: Long,
+        val receiptSpace: String?,
+        val bindingSpace: String?,
+    )
 
     interface ScopedVisit : ExtensionConversationVisit {
         var pendingTurn: String?
         var turnTarget: TurnTarget?
         fun confirmTurn()
+        fun clearRejectedBinding()
         fun revoke()
     }
 
@@ -119,6 +125,10 @@ class ExtensionConversationPage(
             if (!isCurrent()) return
             if (draft == sentDraft) draft = ""
             pendingTurn = null
+        }
+
+        override fun clearRejectedBinding() {
+            if (isCurrent()) clearObject()
         }
 
         override fun revoke() {

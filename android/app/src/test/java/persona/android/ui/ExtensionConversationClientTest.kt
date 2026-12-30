@@ -41,7 +41,15 @@ class ExtensionConversationClientTest {
         var current = true
         override fun isCurrent() = current
         override fun dismiss() { current = false }
-        override fun revoke() { current = false; draft = ""; pendingTurn = null }
+        override fun revoke() {
+            current = false
+            clearRejectedBinding()
+        }
+        override fun clearRejectedBinding() {
+            draft = ""
+            pendingTurn = null
+            turnTarget = null
+        }
         override fun confirmTurn() { draft = ""; pendingTurn = null }
         override suspend fun openBoundSession() = false
     }
@@ -86,11 +94,29 @@ class ExtensionConversationClientTest {
         """{"operation_id":"OP","state":"$state","session":{"machine_id":"m","session_id":"s"$fields}}"""
     private val admitted = active.dropLast(1) + ""","turn_id":"OP"}"""
     private fun failure(status: Int, code: String? = null) = HubFailure(HubError.Server, status = status, code = code)
+    private fun withBindingSpace(reply: String, space: String) = reply.dropLast(1) + ""","space_id":"$space"}"""
+
+    @Test fun aFreshVisitOpensTheHostVerifiedAssistantSpace() = runTest {
+        row = JsonCodec.decodeFromString(
+            """{"machine_id":"m","session_id":"s","assistant":true,"manager":"manager","space":"one","space_id":"desk"}""",
+        )
+        assertEquals("one", row.space)
+        assertEquals("desk", row.spaceId)
+        answers.add(withBindingSpace(active, "one"))
+
+        val binding = client.connect(visit)
+
+        assertTrue("Expected an active binding, got $binding", binding is Binding.Active)
+        assertEquals(row.key, binding.verifiedBoundSession())
+        assertEquals(listOf("resolve"), calls)
+    }
 
     @Test fun sendPollsAndOnlyConfirmsTheMatchingOperationAndSpace() = runTest {
         row = row.copy(space = "one", spaceId = "desk")
-        answers.addAll(listOf(unbound, admitted, turn("queued"), turn("running"), turn("recording"), turn("pending"),
-            turn("done", ""","space":"one","space_id":"desk""""), active, active))
+        val scoped = withBindingSpace(active, "one")
+        answers.addAll(listOf(withBindingSpace(unbound, "one"), withBindingSpace(admitted, "one"),
+            turn("queued"), turn("running"), turn("recording"), turn("pending"),
+            turn("done", ""","space":"one","space_id":"desk""""), scoped, scoped))
         val presenter = ExtensionConversationPresenter(scope = this, resolveBinding = client::connect, actions = client.actions)
         presenter.host.open(visit)
         advanceUntilIdle()
@@ -99,29 +125,120 @@ class ExtensionConversationClientTest {
         assertEquals("", visit.draft)
         assertEquals(row.key, presenter.host.verifiedSession(visit))
         assertEquals(listOf("resolve", "send", "receipt", "receipt", "receipt", "receipt", "receipt", "resolve", "resolve"), calls)
-        row = row.copy(spaceId = "wrong")
-        answers.add(active)
+        row = row.copy(spaceId = "other-desk")
+        answers.add(scoped)
+        assertEquals(row.key, presenter.host.verifiedSession(visit))
+        row = row.copy(space = "two", spaceId = "one")
+        presenter.setDraft("private")
+        answers.add(scoped)
         assertNull(presenter.host.verifiedSession(visit))
         assertNull(presenter.snapshot().boundSession)
+        assertEquals("", presenter.snapshot().draft)
     }
 
-    @Test fun aBareResolveCannotAuthorizeSpaceOrTransferAProofToAnotherRevision() = runTest {
+    @Test fun aFreshVisitRejectsMissingMalformedOrWrongAssistantSpaceProof() = runTest {
         row = row.copy(space = "one", spaceId = "desk")
-        val scoped = active.dropLast(1) + ""","space_id":"desk"}"""
-        answers.addAll(listOf(active, scoped, active.replace("9", "10"), scoped.replace("desk", "other")))
-        assertTrue(client.connect(visit) is Binding.Unsupported)
-        assertTrue(client.connect(visit) is Binding.Active)
-        assertTrue(client.connect(visit) is Binding.Unsupported)
-        assertTrue(client.connect(visit) is Binding.Unsupported)
+        val noConversation = """{"status":"active","revision":9,"space_id":"one"}"""
+        for (reply in listOf(active, withBindingSpace(active, "desk"), withBindingSpace(active, "two"),
+            withBindingSpace(active, ""), noConversation)) {
+            visit.draft = "private"
+            answers.add(reply)
+            assertEquals(Binding.Unsupported(notice = Notice.ActionFailed), client.connect(visit))
+            assertEquals("", visit.draft)
+        }
     }
 
     @Test fun completedAssistantSpaceIsIndependentOfTerminalWorkspace() = runTest {
-        row = row.copy(space = "one")
+        row = row.copy(space = "one", spaceId = "desk")
         answers.addAll(listOf(admitted, turn("done", ""","space":"one""""), active, active, active))
         assertTrue(client.actions.sendDraft!!("my notes", visit) is Binding.Active)
         assertTrue(client.connect(visit) is Binding.Active)
         row = row.copy(space = "two")
         assertTrue(client.connect(visit) is Binding.Unsupported)
+    }
+
+    @Test fun aCompletedTurnCannotAuthorizeAnotherRevision() = runTest {
+        row = row.copy(space = "one", spaceId = "desk")
+        answers.addAll(listOf(admitted, turn("done", ""","space":"one""""), active, active.replace("9", "10")))
+        assertTrue(client.actions.sendDraft!!("my notes", visit) is Binding.Active)
+        assertEquals(Binding.Unsupported(notice = Notice.ActionFailed), client.connect(visit))
+        assertNull(visit.turnTarget)
+    }
+
+    @Test fun samePageReopenRequiresTheResolveAndCompletedTurnToAgree() = runTest {
+        val scoped = withBindingSpace(active, "one")
+        val mismatches = listOf(active to "one", withBindingSpace(active, "desk") to "one", withBindingSpace(active, "two") to "two")
+        for ((reply, rowSpace) in mismatches) {
+            row = row.copy(space = "one", spaceId = "desk")
+            answers.addAll(listOf(withBindingSpace(admitted, "one"), turn("done", ""","space":"one""""), scoped, scoped))
+            assertTrue(client.actions.sendDraft!!("my notes", visit) is Binding.Active)
+            assertTrue(client.connect(visit) is Binding.Active)
+
+            visit.draft = "private"
+            row = row.copy(space = rowSpace)
+            answers.add(reply)
+            assertEquals(Binding.Unsupported(notice = Notice.ActionFailed), client.connect(visit))
+            assertEquals("", visit.draft)
+            assertNull(visit.turnTarget)
+        }
+    }
+
+    @Test fun aProtectedFirstTurnRequiresAnExactReceiptAndAdmission() = runTest {
+        row = row.copy(space = "one", spaceId = "desk")
+        val scoped = withBindingSpace(active, "one")
+        val admission = withBindingSpace(admitted, "one")
+        val completed = turn("done", ""","space":"one","space_id":"desk"""")
+        val attempts = listOf(
+            admission to turn("done", ""","space_id":"one""""),
+            admission to turn("done", ""","space":"two","space_id":"one""""),
+            admission to completed.replace("\"machine_id\":\"m\",", ""),
+            admission to completed.replace("\"session_id\":\"s\"", "\"session_id\":\"other\""),
+            admission to """{"operation_id":"OP","state":"done"}""",
+            withBindingSpace(admitted, "desk") to completed,
+        )
+        for ((admissionReply, receipt) in attempts) {
+            visit.draft = "private"
+            answers.addAll(listOf(admissionReply, receipt, scoped))
+            assertEquals(Binding.Unsupported(notice = Notice.ActionFailed), client.actions.sendDraft!!("my notes", visit))
+            assertEquals("", visit.draft)
+            assertNull(visit.pendingTurn)
+            assertNull(visit.turnTarget)
+        }
+    }
+
+    @Test fun aTerminalWorkspaceOnAnOrdinaryReceiptConveysNoAssistantSpace() = runTest {
+        row = row.copy(spaceId = "desk")
+        val completed = turn("done", ""","space_id":"desk"""")
+        answers.addAll(listOf(admitted, completed, active))
+        assertEquals(row.key, client.actions.sendDraft!!("my notes", visit)?.verifiedBoundSession())
+        row = row.copy(space = "one")
+        answers.addAll(listOf(admitted, completed, active))
+        assertEquals(Binding.Unsupported(notice = Notice.ActionFailed), client.actions.sendDraft!!("my notes", visit))
+    }
+
+    @Test fun protectedResolveKeepsTheDraftOnTemporaryUnavailability() = runTest {
+        row = row.copy(space = "one", spaceId = "desk")
+        val scoped = withBindingSpace(active, "one")
+        answers.addAll(listOf(scoped, failure(503), scoped))
+        assertTrue(client.connect(visit) is Binding.Active)
+        assertEquals(Binding.Unsupported(notice = Notice.Unavailable), client.connect(visit))
+        assertEquals("  my notes  ", visit.draft)
+        assertTrue(client.connect(visit) is Binding.Active)
+    }
+
+    @Test fun aVerifiedProtectedArchiveCanRenderButCannotOpenFullChat() = runTest {
+        row = row.copy(space = "one", spaceId = "desk", archived = true)
+        answers.add(withBindingSpace(active.replace("active", "archived"), "one"))
+        val presenter = ExtensionConversationPresenter(scope = this, resolveBinding = client::connect, actions = client.actions)
+        presenter.host.open(visit)
+        advanceUntilIdle()
+
+        assertEquals(row.key, presenter.snapshot().boundSession)
+        assertTrue(presenter.snapshot().isArchived)
+        assertNull(presenter.host.verifiedSession(visit))
+        assertFalse(presenter.sendDraft())
+        assertFalse(presenter.startNew())
+        assertFalse(presenter.openBoundSession())
     }
 
     @Test fun retryCannotDropTheAdmittedRevisionOrApplyAnotherSession() = runTest {
@@ -174,7 +291,7 @@ class ExtensionConversationClientTest {
 
     @Test fun malformedOrMismatchedReceiptsNeverExposeChat() = runTest {
         for (reply in listOf(admitted.replace("OP", "wrong"), turn("done").replace("OP", "wrong"),
-            turn("unknown"), turn("done").replace("\"s\"", "\"wrong\""), turn("done", ""","space":"wrong""""))) {
+            turn("unknown"), turn("done").replace("\"s\"", "\"wrong\""))) {
             val admissionMismatch = reply.startsWith("{\"status")
             answers.clear()
             if (!admissionMismatch) answers.add(admitted)

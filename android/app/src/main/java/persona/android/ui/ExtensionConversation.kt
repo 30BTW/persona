@@ -74,16 +74,13 @@ internal fun rememberExtensionConversationPage(
     }
 }
 
-/** Only a host reply may supply this evidence. A terminal workspace ID is distinct from an Assistant space. */
-internal data class ExtensionSpace(val space: String?, val spaceId: String?) {
+/** Assistant space attested by the binding or a completed turn for the same target. */
+internal data class ExtensionSpace(val assistantSpace: String) {
     init {
-        require(space == null || space.isNotBlank())
-        require(spaceId == null || spaceId.isNotBlank())
-        require(space != null || spaceId != null)
+        require(assistantSpace.isNotBlank())
     }
 
-    fun matches(row: Session): Boolean = row.isSpace && !row.space.isNullOrBlank() &&
-        (space == null || row.space == space) && row.spaceId == spaceId
+    fun matches(row: Session): Boolean = row.space == assistantSpace
 }
 
 /** Shared by embedded history and explicit full-screen navigation. */

@@ -65,15 +65,18 @@ class ExtensionConversationTest {
 
     @Test fun aSpaceNeedsIndependentHostEvidenceAndExactOwnership() = runTest {
         val target = row.copy(space = "one", spaceId = "desk")
-        val proof = ExtensionSpace("one", "desk")
+        val proof = ExtensionSpace("one")
         assertEquals(bound, verifiedExtensionConversationKey(visit, bound, null, "default", proof) { target })
-        assertEquals(bound, verifiedExtensionConversationKey(visit, bound, null, "default", ExtensionSpace(null, "desk")) { target })
+        assertEquals(bound, verifiedExtensionConversationKey(visit, bound, null, "default", proof) { target.copy(spaceId = null) })
+        assertEquals(bound, verifiedExtensionConversationKey(visit, bound, null, "default", proof) { target.copy(spaceId = "other") })
+        assertNull(verifiedExtensionConversationKey(visit, bound, null, "default", ExtensionSpace("desk")) { target })
         assertNull(verifiedExtensionConversationKey(visit, bound, null, "default") { target })
-        for (wrong in listOf(row, target.copy(space = null), target.copy(spaceId = null), target.copy(space = "two"),
-            target.copy(spaceId = "other"), target.copy(deleted = true), target.copy(archived = true),
+        for (wrong in listOf(row, target.copy(space = null), target.copy(space = "two", spaceId = "one"),
+            target.copy(deleted = true), target.copy(archived = true), target.copy(machineId = ""),
             target.copy(assistant = false), target.copy(manager = "other"), target.copy(sessionId = "other"))) {
             assertNull(verifiedExtensionConversationKey(visit, bound, null, "default", proof) { wrong })
         }
+        assertNull(verifiedExtensionConversationKey(visit, bound, "g00000001", "default", proof) { target })
     }
 
     @Test fun mismatchedOrMissingRowsAndRetiredLookupsNeverNavigate() = runTest {

@@ -69,7 +69,7 @@ class ExtensionConversationPageTest {
         val first = open() as ExtensionConversationPage.ScopedVisit
         first.draft = "sent"
         first.pendingTurn = "first"
-        val target = ExtensionConversationPage.TurnTarget(SessionKey("m", "s"), 9, "one", null)
+        val target = ExtensionConversationPage.TurnTarget(SessionKey("m", "s"), 9, receiptSpace = "one", bindingSpace = "one")
         first.turnTarget = target
         first.dismiss()
         val next = open() as ExtensionConversationPage.ScopedVisit
@@ -99,6 +99,28 @@ class ExtensionConversationPageTest {
         assertNull(restored.pendingTurn)
         assertNull(restored.turnTarget)
         assertEquals("", restored.draft)
+    }
+
+    @Test fun aRejectedBindingClearsTheDraftAndTheNextVisitHasNoProofToReuse() {
+        val first = open() as ExtensionConversationPage.ScopedVisit
+        first.draft = "private"
+        first.pendingTurn = "pending"
+        first.turnTarget = ExtensionConversationPage.TurnTarget(
+            SessionKey("m", "s"), 9, receiptSpace = "one", bindingSpace = "one",
+        )
+        first.clearRejectedBinding()
+        assertEquals("", first.draft)
+        assertNull(first.pendingTurn)
+        assertNull(first.turnTarget)
+
+        first.dismiss()
+        val reopened = open() as ExtensionConversationPage.ScopedVisit
+        assertTrue(reopened.isCurrent())
+        assertEquals("", reopened.draft)
+        assertNull(reopened.turnTarget)
+        reopened.draft = "unsent edit"
+        first.clearRejectedBinding()
+        assertEquals("unsent edit", reopened.draft)
     }
 
     @Test fun onlyTheNewestActionCanOpenAndTicketsCannotCrossPagesOrOwners() {

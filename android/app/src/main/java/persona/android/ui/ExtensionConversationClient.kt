@@ -74,6 +74,10 @@ internal class ExtensionConversationClient(
                     page.revoke()
                     Binding.Unsupported()
                 }
+                failure is RejectedSpaceBinding -> {
+                    page.clearRejectedBinding()
+                    Binding.Unsupported(notice = Notice.ActionFailed)
+                }
                 page.pendingTurn != null -> Binding.Unsupported(notice = Notice.Uncertain)
                 status == 503 -> Binding.Unsupported(notice = Notice.Unavailable)
                 else -> Binding.Unsupported(notice = Notice.ActionFailed)
@@ -97,42 +101,54 @@ internal class ExtensionConversationClient(
         return request(path, body).also { checkCurrent() }
     }
 
-    private suspend fun ScopedVisit.resolve(completed: JsonObject? = null): Binding {
+    private suspend fun ScopedVisit.resolve(completedTurn: JsonObject? = null): Binding {
         val reply = post("resolve")
-        val revision = reply.revision()
-        val status = reply.string("status")
-        if (status == "unbound" || status == "invalidated") {
-            require(completed == null && (status == "unbound" || revision > 0))
-            turnTarget = null
-            val available = reply["start_available"] as? JsonPrimitive
-            if (available == null || available.isString || available.booleanOrNull != true) {
-                return Binding.Unsupported(notice = Notice.Unavailable)
-            }
-            return if (status == "unbound") Binding.Unbound() else Binding.Invalidated(revision = revision)
-        }
-        require(status == "active" || status == "archived")
-        val key = reply.boundKey()
-        val archived = status == "archived"
         val prior = turnTarget
-        val same = prior?.takeIf { it.key == key && it.revision == revision }
-        if (completed != null) {
-            require(prior == null || same != null)
-            require(completed.string("machine_id") == key.machineId && completed.string("session_id") == key.sessionId)
+        var checkingSpace = "space_id" in reply || prior?.bindingSpace != null || prior?.receiptSpace != null
+        try {
+            val completed = completedTurn?.let { requireNotNull(it["session"] as? JsonObject) }
+            checkingSpace = checkingSpace || completed?.containsKey("space") == true
+            // A binding's space_id and a receipt's session.space both name the Assistant space.
+            // A session's space_id identifies a terminal workspace.
+            val bindingSpace = reply.string("space_id")
+            val revision = reply.revision()
+            val status = reply.string("status")
+            if (status == "unbound" || status == "invalidated") {
+                require(completed == null && (status == "unbound" || revision > 0))
+                turnTarget = null
+                val available = reply["start_available"] as? JsonPrimitive
+                if (available == null || available.isString || available.booleanOrNull != true) {
+                    return Binding.Unsupported(notice = Notice.Unavailable)
+                }
+                return if (status == "unbound") Binding.Unbound() else Binding.Invalidated(revision = revision)
+            }
+            require(status == "active" || status == "archived")
+            val key = reply.boundKey()
+            val archived = status == "archived"
+            val same = prior?.takeIf { it.key == key && it.revision == revision }
+            if (completed != null) {
+                require(prior == null || (same != null && same.bindingSpace == bindingSpace))
+                require(completed.string("machine_id") == key.machineId && completed.string("session_id") == key.sessionId)
+            } else {
+                val previousBindingSpace = same?.bindingSpace
+                require(previousBindingSpace == null || previousBindingSpace == bindingSpace)
+            }
+            val receiptSpace = if (completed != null) completed.string("space") else same?.receiptSpace
+            if (bindingSpace != null && (completed != null || receiptSpace != null)) {
+                require(bindingSpace == receiptSpace)
+            }
+            // Older hosts can supply proof through the completed turn for this exact key and revision.
+            val evidence = (bindingSpace ?: receiptSpace)?.let(::ExtensionSpace)
+            val checked = verifiedExtensionConversationKey(this, key, namespace, defaultManager, evidence, archived) {
+                lookup(it, archived).also { row -> checkingSpace = checkingSpace || row?.isSpace == true }
+            }
+            require(checked != null)
+            turnTarget = evidence?.let { TurnTarget(key, revision, receiptSpace, bindingSpace) }
+            return if (archived) Binding.Archived(key) else Binding.Active(key, revision = revision, space = evidence)
+        } catch (invalid: IllegalArgumentException) {
+            if (checkingSpace) throw RejectedSpaceBinding(invalid)
+            throw invalid
         }
-        // v1 sets session.space from verified launch parameters. A terminal space_id by itself
-        // on a turn is never an Assistant grant. An explicit binding ID must match exactly.
-        val slug = completed?.string("space") ?: same?.space
-        val explicitId = reply.string("space_id")
-        val turnSpaceId = completed?.string("space_id").takeIf { slug != null }
-        val ids = listOfNotNull(explicitId, same?.spaceId, turnSpaceId).distinct()
-        require(ids.size <= 1)
-        val evidence = if (slug != null || ids.isNotEmpty()) ExtensionSpace(slug, ids.singleOrNull()) else null
-        val checked = verifiedExtensionConversationKey(this, key, namespace, defaultManager, evidence, archived) {
-            lookup(it, archived)
-        }
-        require(checked != null)
-        turnTarget = evidence?.let { TurnTarget(key, revision, it.space, it.spaceId) }
-        return if (archived) Binding.Archived(key) else Binding.Active(key, revision = revision, space = evidence)
     }
 
     private suspend fun ScopedVisit.start(text: String, revision: Long?): Binding {
@@ -164,7 +180,7 @@ internal class ExtensionConversationClient(
             }
         }
         require(reply.string("turn_id") == id && reply.string("status") == "active")
-        turnTarget = TurnTarget(reply.boundKey(), reply.revision(), null, reply.string("space_id"))
+        turnTarget = TurnTarget(reply.boundKey(), reply.revision(), receiptSpace = null, bindingSpace = reply.string("space_id"))
         return receipt(id)
     }
 
@@ -187,7 +203,7 @@ internal class ExtensionConversationClient(
                     return Binding.Unsupported(notice = Notice.ActionFailed)
                 }
                 "done" -> {
-                    val result = resolve(turn.getValue("session").jsonObject)
+                    val result = resolve(turn)
                     checkCurrent()
                     confirmTurn()
                     return result
@@ -198,6 +214,8 @@ internal class ExtensionConversationClient(
     }
 }
 
+private class RejectedSpaceBinding(cause: IllegalArgumentException) : IllegalArgumentException(cause)
+
 private fun JsonObject.string(field: String): String? {
     val value = get(field) ?: return null
     require(value is JsonPrimitive && value.isString && value.content.isNotBlank() && value.content.trim() == value.content)
@@ -205,13 +223,13 @@ private fun JsonObject.string(field: String): String? {
 }
 
 private fun JsonObject.revision(): Long {
-    val value = getValue("revision")
+    val value = get("revision")
     require(value is JsonPrimitive && !value.isString)
     return requireNotNull(value.longOrNull).also { require(it >= 0) }
 }
 
 private fun JsonObject.boundKey(): SessionKey {
     require(revision() > 0)
-    val root = getValue("conversation").jsonObject
+    val root = requireNotNull(this["conversation"] as? JsonObject)
     return SessionKey(requireNotNull(root.string("mid")), requireNotNull(root.string("sid")))
 }

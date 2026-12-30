@@ -181,6 +181,24 @@ class HttpChatActionsTest {
         }
     }
 
+    @Test fun aProtectedAssistantRowRequiresItsMachineIdFromTheHub() = runBlocking {
+        MockWebServer().use { server ->
+            val actions = actions(server)
+            val requested = Session("m", "s")
+            server.enqueue(MockResponse().setBody(
+                """{"sessions":[{"session_id":"s","assistant":true,"space":"one","space_id":"desk"}]}""",
+            ))
+            assertNull(actions.completeRow(requested))
+            server.enqueue(MockResponse().setBody(
+                """{"sessions":[{"machine_id":"m","session_id":"s","assistant":true,"space":"one","space_id":"desk"}]}""",
+            ))
+            val row = requireNotNull(actions.completeRow(requested))
+            assertEquals(requested.key, row.key)
+            assertEquals("one", row.space)
+            assertEquals("desk", row.spaceId)
+        }
+    }
+
     /** #582: the after-resume notice is dismissed with `ultracode_dismiss_lost` and verified by the notice being gone. */
     @Test fun theAfterResumeNoticeIsDismissed() = runBlocking {
         MockWebServer().use { server ->
