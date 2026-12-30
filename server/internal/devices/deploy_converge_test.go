@@ -6,12 +6,14 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"pgregory.net/rapid"
 
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/nodeupdate"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -1686,6 +1688,68 @@ func TestConvergencePredicateInvariantsRapid(t *testing.T) {
 	})
 }
 
+func newReconnectTrialFixture(hubVer string, devHold bool) (*Devices, *memStore, *Machine, *updatingNode, func(), func()) {
+	store := newMemStore()
+	h := New(Options{Hub: &fakeHost{}, Store: store, Logf: func(string, ...any) {}})
+	ctx, cancel := context.WithCancel(context.Background())
+	h.mu.Lock()
+	h.ctx, h.got = ctx, true
+	h.cfg = devicewire.Config{
+		HubID:           "hub-test",
+		HubName:         "test",
+		HubVersion:      hubVer,
+		AutoUpdateNodes: false,
+		DevelopmentHold: devHold,
+	}
+	h.mu.Unlock()
+	close(h.gotCh)
+	h.readyOnce.Do(func() { close(h.ready) })
+
+	m := newMachine(h, MachineConfig{ID: "example-node", Name: "Example node", Kind: kindLink})
+	m.deployRetry = 10 * time.Millisecond
+	m.online = true
+	h.addEntry(m)
+
+	n := &updatingNode{machine: m}
+	toNode, nodeIn := io.Pipe()
+	toHub, hubIn := io.Pipe()
+	hubPeer := rpc.New("hub", nodeIn)
+	nodePeer := rpc.New("node", hubIn)
+	m.peer = hubPeer
+	n.peer = nodePeer
+	hubPeer.OnEvent = m.onEvent
+	nodePeer.OnRequest = n.handle
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		hubPeer.Serve(ctx, toHub)
+	}()
+	go func() {
+		defer wg.Done()
+		nodePeer.Serve(ctx, toNode)
+	}()
+
+	var dropOnce, closeOnce sync.Once
+	dropPeer := func() {
+		dropOnce.Do(func() {
+			_ = toNode.Close()
+			_ = toHub.Close()
+			_ = nodeIn.Close()
+			_ = hubIn.Close()
+		})
+	}
+	closeFn := func() {
+		closeOnce.Do(func() {
+			cancel()
+			dropPeer()
+			wg.Wait()
+		})
+	}
+	return h, store, m, n, dropPeer, closeFn
+}
+
 func TestReconnectConvergenceTransitionsRapid(t *testing.T) {
 	origConfirmTimeout, origConfirmPoll := nodeUpdateConfirmTimeout, nodeUpdateConfirmPoll
 	nodeUpdateConfirmTimeout = 30 * time.Millisecond
@@ -1694,25 +1758,22 @@ func TestReconnectConvergenceTransitionsRapid(t *testing.T) {
 		nodeUpdateConfirmTimeout, nodeUpdateConfirmPoll = origConfirmTimeout, origConfirmPoll
 	})
 
-	h, m, n, _ := linkedDeployFixture(t, kindLink)
-	store := newMemStore()
-	h.opts.Store = store
-	origHandler := n.peer.OnRequest
+	type confirmAttempt struct {
+		run                 *deployRun
+		workerOwned         bool
+		disconnected        bool
+		connClosedBeforeAck bool
+		competing           bool
+		acked               bool
+		err                 error
+	}
 
 	rapid.Check(t, func(rt *rapid.T) {
-		ctx := t.Context()
+		trialCtx, cancelTrial := context.WithCancel(t.Context())
+		defer cancelTrial()
 
 		hubVer := "v2-current"
-		h.mu.Lock()
-		h.cfg.HubVersion = hubVer
-		// Keep AutoUpdateNodes=false so rapid exercises synchronous reconnect convergence
-		// paths (failed cleanup + pre-commit queued convergence) without queueing async
-		// fleet transfers against a non-existent release manifest.
-		h.cfg.AutoUpdateNodes = false
-		h.cfg.DevelopmentHold = rapid.Bool().Draw(rt, "dev_hold")
-		devHold := h.cfg.DevelopmentHold
-		h.mu.Unlock()
-
+		devHold := rapid.Bool().Draw(rt, "dev_hold")
 		recState := rapid.SampledFrom([]string{"failed", "queued"}).Draw(rt, "rec_state")
 		recTarget := rapid.SampledFrom([]string{"v1-older", hubVer}).Draw(rt, "rec_target")
 		recPhase := ""
@@ -1726,9 +1787,6 @@ func TestReconnectConvergenceTransitionsRapid(t *testing.T) {
 		recRunners := rapid.IntRange(0, 3).Draw(rt, "rec_runners")
 
 		infoVer := rapid.SampledFrom([]string{"v1-older", hubVer}).Draw(rt, "info_ver")
-		n.mu.Lock()
-		n.target = infoVer
-		n.mu.Unlock()
 		sameInst := rapid.Bool().Draw(rt, "same_instance")
 		confirmErr := rapid.Bool().Draw(rt, "confirm_err")
 		peerSwitchedDuringConfirm := rapid.Bool().Draw(rt, "peer_switched_during_confirm")
@@ -1775,54 +1833,125 @@ func TestReconnectConvergenceTransitionsRapid(t *testing.T) {
 			initialRec.Error = ""
 		}
 
-		// Reset machine & store state for each property trial.
+		// Create an isolated fixture, machine, store, and peer pair per trial so a late
+		// RPC from one iteration can never hit another iteration's handler or state.
+		_, store, m, n, _, closeTrial := newReconnectTrialFixture(hubVer, devHold)
+		n.target = infoVer
+		origHandler := n.peer.OnRequest
+
 		m.mu.Lock()
-		m.deploying = false
-		m.deployRun = nil
-		m.deployErr = ""
-		m.deployFailedInstance = ""
-		m.deploySource = ""
-		m.deployVersion = ""
 		m.info = info
 		m.online = true
 		peer := m.peer
 		m.mu.Unlock()
-		if err := m.saveDeployRecord(ctx, initialRec); err != nil {
+		if err := m.saveDeployRecord(trialCtx, initialRec); err != nil {
+			closeTrial()
 			rt.Fatal(err)
 		}
 
-		n.peer.OnRequest = func(c context.Context, method string, params json.RawMessage) (any, error) {
-			if method == "node.update.confirm" {
-				if peerSwitchedDuringConfirm {
-					m.mu.Lock()
-					m.online = false
-					m.mu.Unlock()
-				}
-				if concurrentDeploy {
-					m.mu.Lock()
-					m.deploying = true
-					m.mu.Unlock()
-				}
-				if confirmErr {
-					return nil, errors.New("confirm refused")
-				}
+		var (
+			confirmMu sync.Mutex
+			workerRun *deployRun
+			attempts  []confirmAttempt
+		)
+		defer func() {
+			cancelTrial()
+			m.mu.Lock()
+			run := m.deployRun
+			m.mu.Unlock()
+			confirmMu.Lock()
+			if run == nil {
+				run = workerRun
 			}
-			return origHandler(c, method, params)
+			confirmMu.Unlock()
+			if run != nil {
+				_ = m.waitDeploy(context.Background(), run)
+			}
+			closeTrial()
+		}()
+
+		n.peer.OnRequest = func(c context.Context, method string, params json.RawMessage) (any, error) {
+			if method != "node.update.confirm" {
+				return origHandler(c, method, params)
+			}
+			m.mu.Lock()
+			capturedRun := m.deployRun
+			workerOwned := m.deploying && capturedRun != nil
+			m.mu.Unlock()
+			if workerOwned {
+				confirmMu.Lock()
+				if workerRun == nil {
+					workerRun = capturedRun
+				}
+				confirmMu.Unlock()
+			}
+			attempt := confirmAttempt{
+				run:         capturedRun,
+				workerOwned: workerOwned,
+			}
+			if peerSwitchedDuringConfirm {
+				m.mu.Lock()
+				m.online = false
+				m.mu.Unlock()
+				attempt.disconnected = true
+			}
+			if concurrentDeploy && !workerOwned {
+				// On synchronous reconciliation paths, the caller does not own m.deploying;
+				// flipping it to true models a competing deploy starting during confirm.
+				// On resumed post-commit worker paths, the worker already owns m.deploying,
+				// so flipping it again does not start a second deploy.
+				m.mu.Lock()
+				m.deploying = true
+				m.mu.Unlock()
+				attempt.competing = true
+			}
+			if confirmErr {
+				attempt.err = errors.New("confirm refused")
+				confirmMu.Lock()
+				attempts = append(attempts, attempt)
+				confirmMu.Unlock()
+				return nil, attempt.err
+			}
+			res, err := origHandler(c, method, params)
+			select {
+			case <-peer.Done():
+				attempt.connClosedBeforeAck = true
+			default:
+			}
+			attempt.err = err
+			attempt.acked = err == nil && !attempt.connClosedBeforeAck
+			confirmMu.Lock()
+			attempts = append(attempts, attempt)
+			confirmMu.Unlock()
+			return res, err
 		}
 
-		m.nodeUpdateConnected(ctx, peer, info)
+		m.nodeUpdateConnected(trialCtx, peer, info)
 
-		// Drain any background confirmation worker spawned by post-commit resume paths
-		// before starting the next property trial on the shared fixture.
+		// Capture the worker handle from either m.deployRun (if still running) or the
+		// node.update.confirm handler (if the worker already finished and cleared m.deployRun).
 		m.mu.Lock()
 		run := m.deployRun
 		m.mu.Unlock()
+		confirmMu.Lock()
+		if run == nil {
+			run = workerRun
+		}
+		confirmMu.Unlock()
 		if run != nil {
-			_ = m.waitDeploy(ctx, run)
+			_ = m.waitDeploy(trialCtx, run)
 		}
 
+		// Snapshot per-call confirm records after the worker finishes.
+		confirmMu.Lock()
+		gotAttempts := append([]confirmAttempt(nil), attempts...)
+		if run == nil {
+			run = workerRun
+		}
+		confirmMu.Unlock()
+
 		var saved nodeDeployRecord
-		found, err := store.Setting(ctx, m.deployRecordKey(), &saved)
+		found, err := store.Setting(trialCtx, m.deployRecordKey(), &saved)
 		if err != nil || !found {
 			rt.Fatalf("load saved record: found=%v err=%v", found, err)
 		}
@@ -1835,9 +1964,31 @@ func TestReconnectConvergenceTransitionsRapid(t *testing.T) {
 			if confirmErr {
 				rt.Fatalf("converged to succeeded despite confirm refusal: initial=%+v info=%+v saved=%+v", initialRec, info, saved)
 			}
-			if peerSwitchedDuringConfirm || concurrentDeploy {
-				rt.Fatalf("converged to succeeded despite peer disconnect or concurrent deploy: peerSwitched=%v concurrent=%v saved=%+v",
-					peerSwitchedDuringConfirm, concurrentDeploy, saved)
+			if run == nil {
+				if peerSwitchedDuringConfirm || concurrentDeploy {
+					rt.Fatalf("converged to succeeded despite peer disconnect or concurrent deploy: peerSwitched=%v concurrent=%v saved=%+v",
+						peerSwitchedDuringConfirm, concurrentDeploy, saved)
+				}
+				for _, a := range gotAttempts {
+					if a.workerOwned {
+						rt.Fatalf("synchronous path saw worker-owned confirm attempt: attempt=%+v saved=%+v", a, saved)
+					}
+				}
+			} else {
+				// Resumed post-commit workers own m.deploying themselves and converge only
+				// when the SAME worker-owned confirm call returned nil on an open connection
+				// (not a lost reply).
+				hasOwnedAck := false
+				for _, a := range gotAttempts {
+					if a.workerOwned && a.run == run && a.acked && !a.connClosedBeforeAck && a.err == nil {
+						hasOwnedAck = true
+						break
+					}
+				}
+				if !hasOwnedAck {
+					rt.Fatalf("resumed worker converged to succeeded without worker-owned acknowledged confirm: run=%p attempts=%+v saved=%+v",
+						run, gotAttempts, saved)
+				}
 			}
 			if recTarget != infoVer && (infoVer != hubVer || devHold) {
 				rt.Fatalf("superseded convergence violated authoritative target or dev hold: infoVer=%q devHold=%v initial=%+v",
@@ -1865,6 +2016,406 @@ func TestReconnectConvergenceTransitionsRapid(t *testing.T) {
 					rt.Fatalf("HotUpdate predecessor converged without valid non-dropping runner evidence: initial=%+v info=%+v", initialRec, info)
 				}
 			}
+		}
+	})
+}
+
+func TestReconnectConfirmOwnershipRegression(t *testing.T) {
+	origConfirmTimeout, origConfirmPoll := nodeUpdateConfirmTimeout, nodeUpdateConfirmPoll
+	nodeUpdateConfirmTimeout = 30 * time.Millisecond
+	nodeUpdateConfirmPoll = 5 * time.Millisecond
+	t.Cleanup(func() {
+		nodeUpdateConfirmTimeout, nodeUpdateConfirmPoll = origConfirmTimeout, origConfirmPoll
+	})
+
+	t.Run("resumed switching worker owns deploy and converges on acknowledged confirm", func(t *testing.T) {
+		ctx := t.Context()
+		h, m, n, _ := linkedDeployFixture(t, kindLink)
+		store := newMemStore()
+		h.opts.Store = store
+		h.cfg.HubVersion = "v2-current"
+		h.cfg.AutoUpdateNodes = false
+		h.cfg.DevelopmentHold = true
+		n.target = "v1-older"
+		origHandler := n.peer.OnRequest
+
+		validDigest := sessionhost.DigestPrefix + strings.Repeat("a", 64)
+		info := proto.NodeInfo{
+			OS:           "linux",
+			Arch:         "amd64",
+			Version:      "v1-older",
+			NodeUpdate:   true,
+			Protocol:     nodeproto.Version,
+			Capabilities: []string{nodeproto.Sessions, nodeproto.NodeUpdate, nodeproto.NodeInstance},
+			Instance:     &proto.NodeInstance{ID: "inst-new", PID: 202, StartedAt: time.Now().UTC()},
+			Handover: &sessionhost.Report{
+				Generation:   1,
+				Before:       2,
+				Reattached:   2,
+				DigestBefore: validDigest,
+				DigestAfter:  validDigest,
+				Outcome:      sessionhost.OutcomeCommitted,
+			},
+		}
+		initialRec := nodeDeployRecord{
+			Target:           "v1-older",
+			From:             "v0-base",
+			State:            "queued",
+			Phase:            "switching",
+			TransactionID:    "tx-live",
+			Auto:             true,
+			HotUpdate:        false,
+			RunnersBefore:    1,
+			SessionHost:      false,
+			PreviousInstance: "inst-prev",
+			At:               time.Now().UTC().Add(-time.Minute),
+		}
+		m.mu.Lock()
+		m.info = info
+		m.online = true
+		peer := m.peer
+		m.mu.Unlock()
+		if err := m.saveDeployRecord(ctx, initialRec); err != nil {
+			t.Fatal(err)
+		}
+
+		var (
+			mu          sync.Mutex
+			confirms    int
+			workerOwned bool
+			capturedRun *deployRun
+			confirmAck  bool
+		)
+		n.peer.OnRequest = func(c context.Context, method string, params json.RawMessage) (any, error) {
+			if method == "node.update.confirm" {
+				m.mu.Lock()
+				run := m.deployRun
+				owned := m.deploying && run != nil
+				m.online = false
+				m.mu.Unlock()
+				res, err := origHandler(c, method, params)
+				mu.Lock()
+				confirms++
+				workerOwned = owned
+				if capturedRun == nil {
+					capturedRun = run
+				}
+				confirmAck = err == nil
+				mu.Unlock()
+				return res, err
+			}
+			return origHandler(c, method, params)
+		}
+
+		m.nodeUpdateConnected(ctx, peer, info)
+
+		m.mu.Lock()
+		run := m.deployRun
+		m.mu.Unlock()
+		mu.Lock()
+		if run == nil {
+			run = capturedRun
+		}
+		mu.Unlock()
+		if run == nil {
+			t.Fatal("expected resumed post-commit deploy worker")
+		}
+		if err := m.waitDeploy(ctx, run); err != nil {
+			t.Fatalf("waitDeploy = %v, want nil", err)
+		}
+
+		mu.Lock()
+		gotConfirms, gotOwned, gotAck := confirms, workerOwned, confirmAck
+		mu.Unlock()
+		if gotConfirms != 1 || !gotOwned || !gotAck {
+			t.Fatalf("confirms=%d workerOwned=%v ack=%v, want 1/true/true", gotConfirms, gotOwned, gotAck)
+		}
+		var saved nodeDeployRecord
+		found, err := store.Setting(ctx, m.deployRecordKey(), &saved)
+		if err != nil || !found || saved.State != "succeeded" || saved.Phase != "" || saved.TransactionID != "" {
+			t.Fatalf("saved = %+v (found=%v err=%v), want succeeded with cleared phase/tx", saved, found, err)
+		}
+	})
+
+	t.Run("resumed switching worker stays failed when confirm is refused", func(t *testing.T) {
+		ctx := t.Context()
+		h, m, n, _ := linkedDeployFixture(t, kindLink)
+		store := newMemStore()
+		h.opts.Store = store
+		h.cfg.HubVersion = "v2-current"
+		h.cfg.AutoUpdateNodes = false
+		h.cfg.DevelopmentHold = true
+		n.target = "v1-older"
+		origHandler := n.peer.OnRequest
+
+		info := proto.NodeInfo{
+			OS:           "linux",
+			Arch:         "amd64",
+			Version:      "v1-older",
+			NodeUpdate:   true,
+			Protocol:     nodeproto.Version,
+			Capabilities: []string{nodeproto.Sessions, nodeproto.NodeUpdate, nodeproto.NodeInstance},
+			Instance:     &proto.NodeInstance{ID: "inst-new", PID: 202, StartedAt: time.Now().UTC()},
+		}
+		initialRec := nodeDeployRecord{
+			Target:           "v1-older",
+			From:             "v0-base",
+			State:            "queued",
+			Phase:            "switching",
+			TransactionID:    "tx-live",
+			Auto:             true,
+			RunnersBefore:    1,
+			PreviousInstance: "inst-prev",
+			At:               time.Now().UTC().Add(-time.Minute),
+		}
+		m.mu.Lock()
+		m.info = info
+		m.online = true
+		peer := m.peer
+		m.mu.Unlock()
+		if err := m.saveDeployRecord(ctx, initialRec); err != nil {
+			t.Fatal(err)
+		}
+
+		var (
+			mu          sync.Mutex
+			confirms    int
+			workerOwned bool
+			capturedRun *deployRun
+		)
+		n.peer.OnRequest = func(c context.Context, method string, params json.RawMessage) (any, error) {
+			if method == "node.update.confirm" {
+				m.mu.Lock()
+				run := m.deployRun
+				owned := m.deploying && run != nil
+				m.mu.Unlock()
+				mu.Lock()
+				confirms++
+				workerOwned = workerOwned || owned
+				if capturedRun == nil {
+					capturedRun = run
+				}
+				mu.Unlock()
+				return nil, errors.New("confirm refused")
+			}
+			return origHandler(c, method, params)
+		}
+
+		m.nodeUpdateConnected(ctx, peer, info)
+
+		m.mu.Lock()
+		run := m.deployRun
+		m.mu.Unlock()
+		mu.Lock()
+		if run == nil {
+			run = capturedRun
+		}
+		mu.Unlock()
+		if run == nil {
+			t.Fatal("expected resumed post-commit deploy worker")
+		}
+		if err := m.waitDeploy(ctx, run); err == nil {
+			t.Fatal("waitDeploy = nil, want failure on refused confirm")
+		}
+		mu.Lock()
+		gotConfirms, gotOwned := confirms, workerOwned
+		mu.Unlock()
+		if gotConfirms == 0 || !gotOwned {
+			t.Fatalf("confirms=%d workerOwned=%v, want >=1/true", gotConfirms, gotOwned)
+		}
+		var saved nodeDeployRecord
+		found, err := store.Setting(ctx, m.deployRecordKey(), &saved)
+		if err != nil || !found || saved.State != "failed" || !strings.Contains(saved.Error, "confirm refused") {
+			t.Fatalf("saved = %+v (found=%v err=%v), want failed with confirm refusal", saved, found, err)
+		}
+	})
+
+	t.Run("resumed switching worker stays failed when connection drops before confirm ack", func(t *testing.T) {
+		ctx := t.Context()
+		_, store, m, n, dropPeer, closeConn := newReconnectTrialFixture("v2-current", true)
+		defer closeConn()
+		n.target = "v1-older"
+		origHandler := n.peer.OnRequest
+
+		info := proto.NodeInfo{
+			OS:           "linux",
+			Arch:         "amd64",
+			Version:      "v1-older",
+			NodeUpdate:   true,
+			Protocol:     nodeproto.Version,
+			Capabilities: []string{nodeproto.Sessions, nodeproto.NodeUpdate, nodeproto.NodeInstance},
+			Instance:     &proto.NodeInstance{ID: "inst-new", PID: 202, StartedAt: time.Now().UTC()},
+		}
+		initialRec := nodeDeployRecord{
+			Target:           "v1-older",
+			From:             "v0-base",
+			State:            "queued",
+			Phase:            "switching",
+			TransactionID:    "tx-live",
+			Auto:             true,
+			RunnersBefore:    1,
+			PreviousInstance: "inst-prev",
+			At:               time.Now().UTC().Add(-time.Minute),
+		}
+		m.mu.Lock()
+		m.info = info
+		m.online = true
+		peer := m.peer
+		m.mu.Unlock()
+		if err := m.saveDeployRecord(ctx, initialRec); err != nil {
+			t.Fatal(err)
+		}
+
+		var (
+			mu          sync.Mutex
+			confirms    int
+			workerOwned bool
+			capturedRun *deployRun
+		)
+		n.peer.OnRequest = func(c context.Context, method string, params json.RawMessage) (any, error) {
+			if method == "node.update.confirm" {
+				m.mu.Lock()
+				run := m.deployRun
+				owned := m.deploying && run != nil
+				m.online = false
+				m.mu.Unlock()
+				mu.Lock()
+				confirms++
+				workerOwned = workerOwned || owned
+				if capturedRun == nil {
+					capturedRun = run
+				}
+				mu.Unlock()
+				// Drop the underlying transport before returning so the RPC reply is
+				// genuinely lost instead of returning a synthetic error response.
+				go dropPeer()
+				<-peer.Done()
+				return origHandler(c, method, params)
+			}
+			return origHandler(c, method, params)
+		}
+
+		m.nodeUpdateConnected(ctx, peer, info)
+
+		m.mu.Lock()
+		run := m.deployRun
+		m.mu.Unlock()
+		mu.Lock()
+		if run == nil {
+			run = capturedRun
+		}
+		mu.Unlock()
+		if run == nil {
+			t.Fatal("expected resumed post-commit deploy worker")
+		}
+		if err := m.waitDeploy(ctx, run); err == nil {
+			t.Fatal("waitDeploy = nil, want failure when peer disconnected before confirm ack")
+		}
+		mu.Lock()
+		gotConfirms, gotOwned := confirms, workerOwned
+		mu.Unlock()
+		if gotConfirms != 1 || !gotOwned {
+			t.Fatalf("confirms=%d workerOwned=%v, want 1/true", gotConfirms, gotOwned)
+		}
+		var saved nodeDeployRecord
+		found, err := store.Setting(ctx, m.deployRecordKey(), &saved)
+		offlineMsg := i18n.Err("devices-deploy.not_confirmed_offline").Error()
+		if err != nil || !found || saved.State != "failed" || !strings.Contains(saved.Error, offlineMsg) {
+			t.Fatalf("saved = %+v (found=%v err=%v), want failed containing %q", saved, found, err, offlineMsg)
+		}
+	})
+
+	t.Run("synchronous failed cleanup refuses to converge on peer loss or competing deploy", func(t *testing.T) {
+		for _, tc := range []struct {
+			name   string
+			mutate func(*Machine)
+		}{
+			{
+				name: "peer_disconnected_during_confirm",
+				mutate: func(m *Machine) {
+					m.mu.Lock()
+					m.online = false
+					m.mu.Unlock()
+				},
+			},
+			{
+				name: "competing_deploy_started_during_confirm",
+				mutate: func(m *Machine) {
+					m.mu.Lock()
+					m.deploying = true
+					m.mu.Unlock()
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx := t.Context()
+				h, m, n, _ := linkedDeployFixture(t, kindLink)
+				store := newMemStore()
+				h.opts.Store = store
+				h.cfg.HubVersion = "v2-current"
+				h.cfg.AutoUpdateNodes = false
+				n.target = "v2-current"
+				origHandler := n.peer.OnRequest
+
+				makeSessionHostNode(m, "inst-new", 0)
+				m.mu.Lock()
+				m.info.Version = "v2-current"
+				m.info.Handover = nil
+				info, peer := m.info, m.peer
+				m.mu.Unlock()
+
+				staleErr := "older failure"
+				if err := m.saveDeployRecord(ctx, nodeDeployRecord{
+					Target:           "v1-older",
+					State:            "failed",
+					Error:            staleErr,
+					SessionHost:      true,
+					PreviousInstance: "inst-old",
+					At:               time.Now().UTC().Add(-time.Minute),
+				}); err != nil {
+					t.Fatal(err)
+				}
+
+				var (
+					mu       sync.Mutex
+					confirms int
+					injected bool
+					ownedAny bool
+					origErr  error
+				)
+				n.peer.OnRequest = func(c context.Context, method string, params json.RawMessage) (any, error) {
+					if method == "node.update.confirm" {
+						m.mu.Lock()
+						owned := m.deploying && m.deployRun != nil
+						m.mu.Unlock()
+						tc.mutate(m)
+						res, err := origHandler(c, method, params)
+						mu.Lock()
+						confirms++
+						injected = true
+						ownedAny = ownedAny || owned
+						origErr = err
+						mu.Unlock()
+						return res, err
+					}
+					return origHandler(c, method, params)
+				}
+
+				m.nodeUpdateConnected(ctx, peer, info)
+
+				mu.Lock()
+				gotConfirms, gotInjected, gotOwned, gotOrigErr := confirms, injected, ownedAny, origErr
+				mu.Unlock()
+				if gotConfirms != 1 || !gotInjected || gotOwned || gotOrigErr != nil {
+					t.Fatalf("confirms=%d injected=%v owned=%v origErr=%v, want 1/true/false/<nil>",
+						gotConfirms, gotInjected, gotOwned, gotOrigErr)
+				}
+				var saved nodeDeployRecord
+				found, err := store.Setting(ctx, m.deployRecordKey(), &saved)
+				if err != nil || !found || saved.State != "failed" || saved.Error != staleErr {
+					t.Fatalf("saved = %+v (found=%v err=%v), want failed preserved", saved, found, err)
+				}
+			})
 		}
 	})
 }
