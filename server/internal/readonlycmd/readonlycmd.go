@@ -28,7 +28,7 @@ func Safe(raw json.RawMessage, cwd string) bool {
 type Verdict = readonlywire.Verdict
 
 // ExternalClassifier reports whether a configured tool owns the decision.
-// A handled denial must never fall through to generic metadata queries.
+// Only a literal help or version query can override a denial on the executing node.
 type ExternalClassifier func(cmd string, args []string, cwd string) (handled, allowed bool)
 
 func Evaluate(raw json.RawMessage, cwd string, external ExternalClassifier) Verdict {
@@ -107,7 +107,7 @@ func (policy scope) evaluateSegments(segments [][]string, cwd string, external E
 	for _, w := range segments {
 		if external != nil {
 			if handled, allowed := external(w[0], w[1:], cwd); handled {
-				if !allowed {
+				if !allowed && (!policy.local() || policy.strictWorkspace || !shellread.GatedHelp(w)) {
 					return Verdict{Code: "deny_gate_not_readonly", Subject: w[0]}
 				}
 				if policy.externalArgsTouchProtected(w, cwd) {

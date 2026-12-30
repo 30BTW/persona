@@ -1355,22 +1355,8 @@ func (policy scope) resolve(arg, cwd string) (string, bool) {
 		return "", false
 	}
 	physical, ok := physicalPath(target)
-	if !ok || protected(policy.mask(physical)) {
+	if !ok || protected(policy.mask(physical)) || !policy.inReadScope(target, physical) {
 		return "", false
-	}
-	if policy.strictWorkspace && !within(physical, policy.root) {
-		return "", false
-	}
-	if policy.scratchState != "" && policy.inRootScope(target) && !within(physical, policy.root) {
-		return "", false
-	}
-	if sp := identity.SpaceAt(physical); sp != "" && sp != policy.space {
-		return "", false
-	}
-	for _, dir := range policy.state {
-		if within(physical, dir) && !(policy.managedStateFor(policy.root) == dir && within(physical, policy.root)) {
-			return "", false
-		}
 	}
 	if info, err := os.Stat(physical); err != nil {
 		if !os.IsNotExist(err) {
@@ -1380,6 +1366,24 @@ func (policy scope) resolve(arg, cwd string) (string, bool) {
 		return "", false
 	}
 	return physical, true
+}
+
+func (policy scope) inReadScope(target, physical string) bool {
+	if policy.strictWorkspace && !within(physical, policy.root) {
+		return false
+	}
+	if policy.scratchState != "" && policy.inRootScope(target) && !within(physical, policy.root) {
+		return false
+	}
+	if sp := identity.SpaceAt(physical); sp != "" && sp != policy.space {
+		return false
+	}
+	for _, dir := range policy.state {
+		if within(physical, dir) && !(policy.managedStateFor(policy.root) == dir && within(physical, policy.root)) {
+			return false
+		}
+	}
+	return true
 }
 
 // Git revisions and file operands have different lexical grammars but share
@@ -1421,9 +1425,52 @@ func (policy scope) readPath(arg, cwd string, recursive bool) (allowed bool) {
 
 func (policy scope) readLiteralPath(arg, cwd string, recursive bool) bool {
 	if !policy.validPathSyntax(arg, cwd, true) {
-		return false
+		return policy.readToolResult(arg, cwd)
 	}
 	return policy.readResolvedPath(arg, cwd, recursive)
+}
+
+// Exempt only the .claude component of a single local tool output. Neither
+// glob expansion nor an alias into the protected tree can claim this exception.
+func (policy scope) readToolResult(arg, cwd string) bool {
+	if !policy.local() || policy.strictWorkspace || policy.home == "" || strings.ContainsAny(arg, "\x00\\*?[]{}$") ||
+		hasDotDotSegment(arg) || hasWindowsDrivePrefix(arg) || isUnsafeCrossOSOrUNCPath(arg) {
+		return false
+	}
+	target := arg
+	if !filepath.IsAbs(arg) {
+		target = cwd + string(filepath.Separator) + arg
+	}
+	home, rel, ok := strings.Cut(filepath.ToSlash(target), "/.claude/projects/")
+	if !ok || protectedArgumentPath(home) || protectedArgumentPath(rel) {
+		return false
+	}
+	parts := strings.Split(rel, "/")
+	if len(parts) != 4 || parts[2] != "tool-results" || strings.HasPrefix(identity.FoldName(parts[3]), "settings") ||
+		strings.HasPrefix(parts[3], ".") {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return false
+		}
+	}
+	if home != policy.home {
+		if userHome, err := os.UserHomeDir(); err != nil || home != userHome {
+			return false
+		}
+	}
+	physical, err := filepath.EvalSymlinks(target)
+	if err != nil || physical != filepath.Join(policy.home, ".claude", "projects", rel) ||
+		protected(policy.home) || !policy.inReadScope(target, physical) || policy.protectedAncestor(physical) {
+		return false
+	}
+	info, err := os.Lstat(target)
+	if err != nil || !info.Mode().IsRegular() || !singleLink(target, info) {
+		return false
+	}
+	current, err := os.Stat(target)
+	return err == nil && current.Mode().IsRegular() && os.SameFile(info, current)
 }
 
 func (policy scope) readExpandedPath(arg, cwd string, recursive bool) bool {
@@ -1464,6 +1511,19 @@ func (policy scope) readResolvedPath(arg, cwd string, recursive bool) bool {
 		return true
 	}
 	info, err := os.Stat(target)
+	if os.IsNotExist(err) {
+		// resolve has already checked the physical parent chain and missing
+		// suffix. A recursive reader must also have a safe existing parent.
+		for parent := filepath.Dir(target); ; parent = filepath.Dir(parent) {
+			if policy.protectedAncestor(parent) {
+				return false
+			}
+			dir, err := os.Lstat(parent)
+			if !os.IsNotExist(err) {
+				return err == nil && dir.IsDir() && policy.inReadScope(parent, parent)
+			}
+		}
+	}
 	if err != nil {
 		return false
 	}

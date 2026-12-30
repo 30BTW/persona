@@ -68,25 +68,8 @@ func (policy scope) evaluateCDChain(segments [][]string, line, cwd string, exter
 			logicCwd = nextLogic
 			continue
 		}
-		if external != nil {
-			if handled, allowed := external(w[0], w[1:], physCwd); handled {
-				if !allowed {
-					return Verdict{Code: "deny_gate_not_readonly", Subject: w[0]}, true
-				}
-				if policy.externalArgsTouchProtected(w, physCwd) {
-					return Verdict{Code: "deny_protected_path", Subject: w[0]}, true
-				}
-				continue
-			}
-		}
-		denied := false
-		policy.denied = &denied
-		if !policy.safeReadonlySegment(w, physCwd) {
-			code := "deny_command_unproven"
-			if denied {
-				code = "deny_protected_path"
-			}
-			return Verdict{Code: code, Subject: w[0]}, true
+		if verdict := policy.evaluateSegments([][]string{w}, physCwd, external); !verdict.Allowed {
+			return verdict, true
 		}
 	}
 	return Verdict{Allowed: true}, true

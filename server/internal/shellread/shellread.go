@@ -11,6 +11,7 @@ package shellread
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"path"
 	"strings"
 
@@ -634,6 +635,19 @@ func splitStatementsWithOptions(stmts []*syntax.Stmt, filter func([]string) bool
 			var words []string
 			for _, w := range c.Args {
 				v, p, ok := wordLiteral(w, false)
+				// Only an unquoted, literal home prefix expands in Bash. Keep
+				// the original suffix for the node's file and traversal checks.
+				if !ok && inputCheck != nil && len(words) > 0 && strings.HasPrefix(w.Lit(), "~/.claude/projects/") {
+					home, err := os.UserHomeDir()
+					v, p, ok = wordLiteral(w, true)
+					if err != nil || !ok || p != noPattern || !strings.HasPrefix(home, "/") {
+						return false
+					}
+					v = home + v[1:]
+					if !inputCheck(v) {
+						return false
+					}
+				}
 				if !ok {
 					return false
 				}

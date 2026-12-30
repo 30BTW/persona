@@ -62,6 +62,30 @@ func MetadataQuery(w []string) bool {
 	return w[len(w)-1] == "--help" && helpTopics(w)
 }
 
+// GatedHelp recognizes only literal topics and one final display flag.
+// A denied gate must never inherit selector flags or arbitrary option values.
+func GatedHelp(w []string) bool {
+	if len(w) < 2 || len(w) > 5 || !BareName(w[0]) || listed(MetaDenyList, strings.ToLower(w[0])) {
+		return false
+	}
+	switch w[len(w)-1] {
+	case "--version":
+		return len(w) == 2
+	case "--help", "-h":
+		for i := 1; i < len(w)-1; i++ {
+			topic, action := strings.CutPrefix(w[i], "+")
+			if action && i != len(w)-2 {
+				return false
+			}
+			if !sub.MatchString(topic) || listed(unsafeTopics+" post put patch delete write", strings.ToLower(topic)) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // TopicHelp is the explicit help grammar of commands with subcommands.
 func TopicHelp(w []string) bool {
 	if len(w) < 2 || len(w) > 8 || !listed(topicCommands, w[0]) || !BareName(w[0]) {

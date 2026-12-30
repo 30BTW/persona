@@ -1927,3 +1927,19 @@ func TestLsofAndDockerReadOnlyFalsePositives(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchStderrPipe(t *testing.T) {
+	for want, commands := range map[bool][]string{
+		true: {"git status 2>&1 | head -n 40", "cat data 2>&1 | jq ."},
+		false: {"cat data >file | head", "cat data 2>file | head", "cat data &>file | head",
+			"cat data 2>&1 >file | head", "cat data 2>&3 | head", "cat data 2>&1 | tee file"},
+	} {
+		for _, cmd := range commands {
+			_, dispatch := CheckedPipelineForDispatch(cmd, StreamFilter, nil, nil, true)
+			_, ordinary := CheckedPipelineWithOptions(cmd, StreamFilter, nil, nil, true)
+			if dispatch != want || ordinary != want {
+				t.Errorf("%q: dispatch %v, ordinary %v, want %v", cmd, dispatch, ordinary, want)
+			}
+		}
+	}
+}
