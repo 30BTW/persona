@@ -80,7 +80,7 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	}
 
 	add(followAccount, basic, low, "choice:default", settings.UIPlacementsKey, "web.fonts.sans", "web.fonts.mono")
-	add(account, basic, low, off, settings.HideDispatchedAgentsKey)
+	add(account, basic, low, on, settings.HideDispatchedAgentsKey)
 	add(account, basic, low, off, settings.MemoryTurnDisplayKey)
 	add(account, advanced, medium, on, settings.EmptyTurnNudgeKey)
 	add(account, advanced, medium, "int:2", settings.EmptyTurnNudgeMaxAttemptsKey)

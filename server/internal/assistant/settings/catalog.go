@@ -171,12 +171,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		HideDispatchedAgentsKey: {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_hide_dispatched_agents"),
-			About: "off (the default): Agents dispatched by Persona conversations appear both under their owning conversation/task " +
-				"and in the Agents list. on: conversation-dispatched Agents stay attached under their owning conversation and task " +
+			About: "on (the default): conversation-dispatched Agents stay attached under their owning conversation and task " +
 				"(directions tree, related tasks, conversation cards, and direct session links) and are hidden from the Agents list " +
-				"and its counts; standalone manually opened Agents are unaffected. Syncs across devices and applies immediately. " +
+				"and its counts; standalone manually opened Agents are unaffected. off: Agents dispatched by Persona conversations " +
+				"appear both under their owning conversation/task and in the Agents list. Syncs across devices and applies immediately. " +
 				"Every change requires the user's own approval",
-			Value: "true or false (default false)",
+			Value: "true or false (default true)",
 		},
 		"modules": {
 			Title: "Built-in modules",

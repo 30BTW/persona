@@ -23,15 +23,16 @@ func TestTheAssistantAsksBeforeItHidesDispatchedAgents(t *testing.T) {
 				hub := newBatchTestHub("en", reversible, assistant.Device{ID: "server", Name: "Dev Host", Online: true, Reachable: true})
 				hub.sessions["server"] = []proto.Session{{MachineID: "server", SessionID: "main-sess", Assistant: true}}
 				s := newBatchService(t, hub, store)
-				stored := func() (on bool) {
+				stored := func() bool {
 					t.Helper()
+					on := true
 					if _, err := store.Setting(ctx, settings.HideDispatchedAgentsKey, &on); err != nil {
 						t.Fatal(err)
 					}
 					return on
 				}
-				now := false
-				for _, step := range []struct{ to, yes, batch bool }{{true, false, false}, {true, true, true}, {false, false, true}, {false, true, false}} {
+				now := true
+				for _, step := range []struct{ to, yes, batch bool }{{false, false, false}, {false, true, true}, {true, false, true}, {true, true, false}} {
 					args := map[string]any{"action": "set", "key": settings.HideDispatchedAgentsKey, "value": step.to}
 					if step.batch {
 						args = map[string]any{"action": "batch", "changes": []any{args}}

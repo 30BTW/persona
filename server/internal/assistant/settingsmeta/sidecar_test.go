@@ -98,3 +98,17 @@ func TestAgentMemorySearchMetadata(t *testing.T) {
 		t.Fatalf("found %d settings", n)
 	}
 }
+
+func TestHideDispatchedAgentsMetadata(t *testing.T) {
+	view, ok := New(true).View()
+	if !ok {
+		t.Fatal("sidecar is not available after opt-in")
+	}
+	want := assistantwire.SettingMetadata{
+		Key: settings.HideDispatchedAgentsKey, Scope: account, Exposure: basic, Risk: low, Default: on,
+		Impact: settings.ManagerEntry(settings.HideDispatchedAgentsKey, nil).About,
+	}
+	if !slices.Contains(view.Entries, want) {
+		t.Errorf("missing expected metadata: %+v", want)
+	}
+}
