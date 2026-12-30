@@ -940,6 +940,144 @@ func TestRedactNetworkErrorCompositeAndEscapedJSON(t *testing.T) {
 			forbid:   []string{"prefix_tok", "internal.secret"},
 			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com"},
 		},
+		{
+			name:     "unclosed quoted Basic auth followed by spaced credential auth-parameter lines stays redacted",
+			in:       "Authorization: Basic \"alice\nuser: secret_tok_99\npassword: secret_pass_88\nX-Keep: ok",
+			forbid:   []string{"alice", "secret_tok_99", "secret_pass_88"},
+			mustKeep: []string{"Authorization: [REDACTED]\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted Basic auth followed by compact user credential without later quote stays redacted",
+			in:       "Authorization: Basic \"alice\nuser:secret_tok_99\r\nHost:example.com",
+			forbid:   []string{"alice", "secret_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com"},
+		},
+		{
+			name:     "unclosed quoted Digest auth followed by spaced username, response, cnonce, nonce, token stays redacted and preserves User-Agent",
+			in:       "Authorization: Digest username=\"alice\nUsername: bob_secret\nResponse: resp_secret_1\nCNonce: cn_secret_2\nNonce: n_secret_3\nToken: tok_secret_4\nUser-Agent: curl/8.0",
+			forbid:   []string{"alice", "bob_secret", "resp_secret_1", "cn_secret_2", "n_secret_3", "tok_secret_4"},
+			mustKeep: []string{"Authorization: [REDACTED]\nUser-Agent: curl/8.0"},
+		},
+		{
+			name:     "multiline quoted Basic auth with compact prefix before spaced user line and closing quote stays redacted",
+			in:       "Authorization: Basic \"alice\nfoo:bar_secret\nuser: secret_tok_99\n\"\r\nHost:example.com",
+			forbid:   []string{"alice", "bar_secret", "secret_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nHost:example.com"},
+		},
+		{
+			name:     "malformed multiline Digest with multiple non-obs-fold quoted response continuations stays redacted",
+			in:       "Authorization: Digest username=\"alice\nresponse=\"first_secret\"\nresponse=\"second_secret\"\nX-Keep: ok",
+			forbid:   []string{"alice", "first_secret", "second_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nX-Keep: ok"},
+		},
+		{
+			name:     "malformed multiline Digest with multiple quoted continuations preserves plain diagnostic line",
+			in:       "Authorization: Digest username=\"alice\nresponse=\"first_secret\"\nresponse=\"second_secret\"\nnext_line",
+			forbid:   []string{"alice", "first_secret", "second_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nnext_line"},
+		},
+		{
+			name:     "malformed multiline Digest with mixed quoted and unquoted auth-param continuations preserves compact Host",
+			in:       "Proxy-Authorization: Digest username=\"alice\r\nresponse=\"first_secret\",\r\ncnonce=\"cn_secret\", nc=00000001\r\nresponse = \"second_secret\"\r\nHost:example.com",
+			forbid:   []string{"alice", "first_secret", "cn_secret", "second_secret"},
+			mustKeep: []string{"Proxy-Authorization: [REDACTED]\r\nHost:example.com"},
+		},
+		{
+			name:     "malformed multiline Basic with multiple quoted and spaced credential continuations stays redacted",
+			in:       "Authorization: Basic \"alice\nuser:\"first_secret\"\npassword: second_secret\nX-Keep: ok",
+			forbid:   []string{"alice", "first_secret", "second_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nX-Keep: ok"},
+		},
+		{
+			name:     "malformed multiline Digest where later continuation re-opens unclosed quote stays redacted",
+			in:       "Authorization: Digest username=\"alice\nresponse=\"first_secret\"\nresponse=\"second_part1\nsecond_part2\"\nX-Keep: ok",
+			forbid:   []string{"alice", "first_secret", "second_part1", "second_part2"},
+			mustKeep: []string{"Authorization: [REDACTED]\nX-Keep: ok"},
+		},
+		{
+			name:     "malformed single-quoted multiline Digest with multiple continuations stays redacted",
+			in:       "Authorization: Digest username='alice\nresponse='first_secret'\nresponse='second_secret'\nX-Keep: ok",
+			forbid:   []string{"alice", "first_secret", "second_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nX-Keep: ok"},
+		},
+		{
+			name:     "obs-folded Bearer header preserves following key-value response diagnostic",
+			in:       "Authorization: Bearer part1_tok\r\n part2_tok\r\nresponse=503 Service Unavailable\r\nX-Keep: ok",
+			forbid:   []string{"part1_tok", "part2_tok"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nresponse=503 Service Unavailable\r\nX-Keep: ok"},
+		},
+		{
+			name:     "malformed multiline Digest stops before subsequent Authorization header and redacts both",
+			in:       "Authorization: Digest username=\"alice\nresponse=\"first_secret\"\nProxy-Authorization: Bearer second_tok_99\nX-Keep: ok",
+			forbid:   []string{"alice", "first_secret", "second_tok_99"},
+			mustKeep: []string{"Authorization: [REDACTED]\nProxy-Authorization: [REDACTED]\nX-Keep: ok"},
+		},
+		{
+			name:     "completed multiline quoted Bearer value preserves following Response diagnostic line",
+			in:       "Authorization: Bearer \"part1_secret\npart2_secret\"\nResponse: 503 Service Unavailable\nX-Keep: ok",
+			forbid:   []string{"part1_secret", "part2_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nResponse: 503 Service Unavailable\nX-Keep: ok"},
+		},
+		{
+			name:     "obs-folded Digest header preserves following Response diagnostic line",
+			in:       "Authorization: Digest username=\"alice\",\r\n\tresponse=\"folded_secret\"\r\nResponse: 503 Service Unavailable\r\nX-Keep: ok",
+			forbid:   []string{"alice", "folded_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\r\nResponse: 503 Service Unavailable\r\nX-Keep: ok"},
+		},
+		{
+			name:     "malformed multiline Digest with multiple equals continuations preserves following Response diagnostic line",
+			in:       "Authorization: Digest username=\"alice\nresponse=\"first_secret\"\nresponse=\"second_secret\"\nResponse: 503 Service Unavailable\nX-Keep: ok",
+			forbid:   []string{"alice", "first_secret", "second_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nResponse: 503 Service Unavailable\nX-Keep: ok"},
+		},
+		{
+			name:     "malformed multiline Digest quoted continuation preserves following equals-delimited HTTP status diagnostic",
+			in:       "Authorization: Digest username=\"alice\nresponse=\"first_secret\"\nresponse=503 Service Unavailable\nX-Keep: ok",
+			forbid:   []string{"alice", "first_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nresponse=503 Service Unavailable\nX-Keep: ok"},
+		},
+		{
+			name:     "malformed multiline Digest quoted continuation preserves following equals-delimited HTTP-version status diagnostic",
+			in:       "Authorization: Digest username=\"alice\nresponse=\"first_secret\"\nresponse=HTTP/1.1 503 Service Unavailable\nX-Keep: ok",
+			forbid:   []string{"alice", "first_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nresponse=HTTP/1.1 503 Service Unavailable\nX-Keep: ok"},
+		},
+		{
+			name:     "colon-delimited quoted credential continuation preserves following Response status diagnostic",
+			in:       "Authorization: Basic \"alice\nuser:\"first_secret\"\nResponse: 503 Service Unavailable\nX-Keep: ok",
+			forbid:   []string{"alice", "first_secret"},
+			mustKeep: []string{"Authorization: [REDACTED]\nResponse: 503 Service Unavailable\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted Bearer value preserves following HTTP-version-prefixed Response status and URI diagnostics",
+			in:       "Authorization: Bearer \"unfinished_tok\nResponse: HTTP/1.1 503 Service Unavailable\nURI: https://lobste.rs/hottest.json\nX-Keep: ok",
+			forbid:   []string{"unfinished_tok"},
+			mustKeep: []string{"Authorization: [REDACTED]\nResponse: HTTP/1.1 503 Service Unavailable\nURI: https://lobste.rs/hottest.json\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted Bearer value preserves following bare Response status diagnostic",
+			in:       "Authorization: Bearer \"unfinished_tok\nResponse: 503 Service Unavailable\nX-Keep: ok",
+			forbid:   []string{"unfinished_tok"},
+			mustKeep: []string{"Authorization: [REDACTED]\nResponse: 503 Service Unavailable\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted Bearer value preserves following equals-delimited HTTP status diagnostic",
+			in:       "Authorization: Bearer \"unfinished_tok\nresponse=503 Service Unavailable\nX-Keep: ok",
+			forbid:   []string{"unfinished_tok"},
+			mustKeep: []string{"Authorization: [REDACTED]\nresponse=503 Service Unavailable\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted Bearer value preserves following equals-delimited HTTP-version status diagnostic",
+			in:       "Authorization: Bearer \"unfinished_tok\nresponse=HTTP/1.1 503 Service Unavailable\nX-Keep: ok",
+			forbid:   []string{"unfinished_tok"},
+			mustKeep: []string{"Authorization: [REDACTED]\nresponse=HTTP/1.1 503 Service Unavailable\nX-Keep: ok"},
+		},
+		{
+			name:     "unclosed quoted auth still redacts hex response token starting with digits",
+			in:       "Authorization: Digest username=\"alice\nresponse: 503deadbeef99\nResponse: 401 Unauthorized",
+			forbid:   []string{"alice", "503deadbeef99"},
+			mustKeep: []string{"Authorization: [REDACTED]\nResponse: 401 Unauthorized"},
+		},
 	}
 
 	for _, tc := range cases {
@@ -986,10 +1124,11 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			`\"Proxy-Authorization\":`,
 			`\\\"Authorization\\\":`,
 		}).Draw(rt, "hdr")
-		hdrFormat := rapid.IntRange(0, 8).Draw(rt, "hdrFormat")
+		hdrFormat := rapid.IntRange(0, 10).Draw(rt, "hdrFormat")
 		withURL := rapid.Bool().Draw(rt, "withURL")
 		urlFormat := rapid.IntRange(0, 5).Draw(rt, "urlFormat")
 		withHdr := rapid.Bool().Draw(rt, "withHdr")
+		secretTok2 := "tok2_" + rapid.StringMatching(`[a-zA-Z0-9]{8,14}`).Draw(rt, "tok2")
 
 		var parts []string
 		parts = append(parts, prefix+"marker_"+ordinary)
@@ -1037,6 +1176,13 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			case 8:
 				// Malformed unclosed multiline Basic value with compact quoted credential continuation (user:"secret").
 				parts = append(parts, fmt.Sprintf("Authorization: Basic \"%s\nuser:\"%s\"\r\nX-Keep: ok", secretUser, secretTok))
+			case 9:
+				// Malformed unclosed multiline Basic value with spaced/compact auth-parameter lines (user:, response:, password:) before User-Agent.
+				authField := rapid.SampledFrom([]string{"user:", "user: ", "username: ", "response: ", "password: ", "token: ", "cnonce: ", "nonce: "}).Draw(rt, "authField")
+				parts = append(parts, fmt.Sprintf("Authorization: Basic \"%s\n%s%s\r\nUser-Agent: curl/8.0\r\nX-Keep: ok", secretUser, authField, secretTok))
+			case 10:
+				// Malformed multiline Digest value with multiple non-obs-fold quoted response continuations.
+				parts = append(parts, fmt.Sprintf("Authorization: Digest username=\"%s\nresponse=\"%s\"\nresponse=\"%s\"\r\nX-Keep: ok", secretUser, secretTok, secretTok2))
 			}
 		}
 		msg := strings.Join(parts, " ")
@@ -1067,11 +1213,14 @@ func TestRedactNetworkErrorRapid(t *testing.T) {
 			}
 		}
 		if withHdr {
-			if strings.Contains(got, secretTok) || ((hdrFormat == 2 || hdrFormat == 3 || hdrFormat == 5 || hdrFormat == 6 || hdrFormat == 7 || hdrFormat == 8) && strings.Contains(got, secretUser)) {
+			if strings.Contains(got, secretTok) || (hdrFormat == 10 && strings.Contains(got, secretTok2)) || ((hdrFormat == 2 || hdrFormat == 3 || hdrFormat == 5 || hdrFormat == 6 || hdrFormat == 7 || hdrFormat == 8 || hdrFormat == 9 || hdrFormat == 10) && strings.Contains(got, secretUser)) {
 				rt.Fatalf("auth header secret leaked: in=%q out=%q", msg, got)
 			}
-			if (hdrFormat == 3 || hdrFormat == 4 || hdrFormat == 6 || hdrFormat == 7 || hdrFormat == 8) && !strings.Contains(got, "\r\nX-Keep: ok") {
+			if (hdrFormat == 3 || hdrFormat == 4 || hdrFormat == 6 || hdrFormat == 7 || hdrFormat == 8 || hdrFormat == 9 || hdrFormat == 10) && !strings.Contains(got, "\r\nX-Keep: ok") {
 				rt.Fatalf("following header line lost: in=%q out=%q", msg, got)
+			}
+			if hdrFormat == 9 && !strings.Contains(got, "\r\nUser-Agent: curl/8.0") {
+				rt.Fatalf("User-Agent header lost after auth-param continuation: in=%q out=%q", msg, got)
 			}
 			if hdrFormat == 7 && !strings.Contains(got, "\r\nHost:example.com") {
 				rt.Fatalf("compact Host header lost after multiline closing quote: in=%q out=%q", msg, got)
