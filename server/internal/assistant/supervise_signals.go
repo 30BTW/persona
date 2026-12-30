@@ -379,7 +379,7 @@ func (g superviseSignal) id() string {
 		WithPR(g.PRURL, g.PREventID, g.DeliveryAssociationPR, g.GenerationKey).
 		WithRoute(mergeRepo, conflictPeer, inboxTo, leaderID, replyID).
 		WithFlags(hasTodoDelivery(g), len(g.Cards) > 0, g.inboxForwardFailed(), g.decisionHandback(), g.Kind == truth.Escalated,
-			g.Kind == sigOwnerWords || g.Kind == sigBgJobAlert || g.Kind == sigBgJobEscalated || g.Kind == sigBgJobCompleted || g.Kind == sigNeedsUserExternalInfo)
+			g.Kind == sigParkedDue && strings.HasSuffix(g.Key, wakeRefusalSuffix) || g.Kind == sigOwnerWords || g.Kind == sigBgJobAlert || g.Kind == sigBgJobEscalated || g.Kind == sigBgJobCompleted || g.Kind == sigNeedsUserExternalInfo)
 	return supervisequeue.SignalSlotID(d, normalizePRKey)
 }
 

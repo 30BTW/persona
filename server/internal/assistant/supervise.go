@@ -516,8 +516,8 @@ func (s *Service) bindExplicitAskTodo(ctx context.Context, machine, session, exp
 	return "", false
 }
 func parkedDueReminder(r *TaskReview, key string) (int, bool) {
-	if r == nil {
-		return 0, false
+	if r == nil || key == parkKey(r)+wakeRefusalSuffix {
+		return 0, r != nil && r.AgentWait != nil && r.AgentWait.RefusalPending
 	}
 	return taskapp.ParkReminderReceipt(key, parkKey(r), !r.DueAt.IsZero(), r.DueResends)
 }

@@ -346,7 +346,7 @@ func TestReportSignalIDs(t *testing.T) {
 	if !q.immediate() || p.immediate() {
 		t.Fatal("urgency")
 	}
-	if (superviseSignal{Todo: "todo_1", Kind: sigIdle}).id() != "todo_1|idle" {
+	if (superviseSignal{Todo: "todo_1", Kind: sigIdle}).id() != "todo_1|idle" || (superviseSignal{Todo: "todo_1", Kind: sigParkedDue, Key: "k" + wakeRefusalSuffix}).id() != "todo_1|parked_due@k"+wakeRefusalSuffix {
 		t.Fatal("other signals' ids changed")
 	}
 }

@@ -1659,7 +1659,11 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		e.Detail, e.Parked = "", s.parkedEntry(ctx, v.parking())
 	}
 	if g.Kind == sigParkedDue && e.Parked != nil {
-		e.Parked.Resent, _ = parkedDueReminder(v.parking(), g.Key)
+		p := v.parking()
+		e.Parked.Resent, _ = parkedDueReminder(p, g.Key)
+		if w := p.AgentWait; w != nil && w.Fallback && w.Outcome == agentWaitOutcomeTimeout && w.LastError != "" {
+			e.Detail = agentWaitFallbackPrefix + w.LastError
+		}
 	}
 	if g.Kind == sigParkDecided && st == reviewParked { // parked again before this went: what it waits for now
 		e.Parked = s.parkedEntry(ctx, v.parking())

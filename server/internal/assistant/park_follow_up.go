@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	wakeRefusalSuffix  = "#wake-refused"
 	sigParkContactDue  = "park_contact_due"
 	sigParkPRReviewDue = "park_pr_review_due"
 	parkPRReviewAfter  = 72 * time.Hour
@@ -17,6 +18,9 @@ const (
 
 func parkFollowUpSignals(t Todo, now time.Time) []superviseSignal {
 	p := todoParking(t)
+	if p != nil && p.AgentWait != nil && p.AgentWait.RefusalPending {
+		return []superviseSignal{{Todo: t.ID, Kind: sigParkedDue, Key: parkKey(p) + wakeRefusalSuffix}}
+	}
 	if p == nil || p.Handoff != nil || p.Evidence == nil || p.AgentWait != nil {
 		// An Agent-owned wait owns its wake until the condition or timeout. Only parked_due may return it to its
 		// supervisor early; ordinary contact and review nagging would recreate the polling pressure this avoids.
@@ -62,6 +66,10 @@ func (s *Service) parkedDueDelivered(ctx context.Context, list []superviseSignal
 		}
 		_, _, err := s.updateSupervision(ctx, g.Todo, func(v *Supervision) bool {
 			p := v.parking()
+			if p != nil && p.AgentWait != nil && p.AgentWait.RefusalPending && g.Key == parkKey(p)+wakeRefusalSuffix {
+				p.AgentWait.RefusalPending = false
+				return true
+			}
 			if p == nil || !p.DueDeliveredAt.IsZero() || g.Key != parkKey(p) && !strings.HasPrefix(g.Key, parkKey(p)+"#resend=") {
 				return false
 			}
