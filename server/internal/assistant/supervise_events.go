@@ -135,6 +135,7 @@ func (s *Service) taskNoticeOfStart(ctx context.Context, t Todo, machine, state,
 // could not be read or saved, and is still owed (followJudgment). A second time a task that waits for review stays so,
 // and a message the turn has on the ledger already is not told again (turnSignalled).
 func (s *Service) superviseJudged(ctx context.Context, t Todo, work time.Time, c taskDoneCheck, err error) (followed bool) {
+	releaseExecuteWakeTodo(s, t.ID)
 	followed = true
 	if current, ok := s.todoNow(t.ID); ok {
 		if p := current.Supervision.parking(); p != nil && p.Evidence != nil && p.Evidence.Kind == "watch" {

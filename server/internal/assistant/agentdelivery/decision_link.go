@@ -231,23 +231,75 @@ func HasLinkGeneration[T any](links []T, want time.Time, match func(T) (time.Tim
 	return false
 }
 
-// SendBook deduplicates concurrent decision-answer deliveries for the same ask round.
-type SendBook struct{ running sync.Map }
+type scheduledSend struct {
+	timeout time.Duration
+	run     func(context.Context)
+}
 
-func (b *SendBook) Begin(key string) bool { _, busy := b.running.LoadOrStore(key, true); return !busy }
-func (b *SendBook) End(key string)        { b.running.Delete(key) }
+// SendBook deduplicates concurrent decision-answer deliveries for the same ask round
+// and coordinates shared-target grants_execute execution wakes.
+type SendBook struct {
+	mu       sync.Mutex
+	running  map[string]bool
+	rerun    map[string]scheduledSend
+	execGate ExecuteWakeGate
+}
 
-func (b *SendBook) Schedule(key string, timeout time.Duration, run func(context.Context)) {
-	if !b.Begin(key) {
+func (b *SendBook) Begin(key string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.running[key] {
+		return false
+	}
+	if b.running == nil {
+		b.running = map[string]bool{}
+	}
+	b.running[key] = true
+	return true
+}
+
+func (b *SendBook) End(key string) {
+	b.mu.Lock()
+	if next, ok := b.rerun[key]; ok {
+		delete(b.rerun, key)
+		b.mu.Unlock()
+		b.launch(key, next)
 		return
 	}
+	delete(b.running, key)
+	b.mu.Unlock()
+}
+
+func (b *SendBook) Schedule(key string, timeout time.Duration, run func(context.Context)) {
+	job := scheduledSend{timeout: timeout, run: run}
+	b.mu.Lock()
+	if b.running[key] {
+		if b.rerun == nil {
+			b.rerun = map[string]scheduledSend{}
+		}
+		b.rerun[key] = job
+		b.mu.Unlock()
+		return
+	}
+	if b.running == nil {
+		b.running = map[string]bool{}
+	}
+	b.running[key] = true
+	b.mu.Unlock()
+	b.launch(key, job)
+}
+
+func (b *SendBook) launch(key string, job scheduledSend) {
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(context.Background(), job.timeout)
 		defer cancel()
 		defer b.End(key)
-		run(ctx)
+		job.run(ctx)
 	}()
 }
+
+// ExecuteGate returns the process-local shared-target grants_execute wake gate.
+func (b *SendBook) ExecuteGate() *ExecuteWakeGate { return &b.execGate }
 
 // ReceiptKey formats the ask-round decision ledger key.
 func ReceiptKey(askedAt time.Time, layout string) string {
@@ -391,7 +443,7 @@ func HasActiveOrNewerEntityLink[T any](links []T, open bool, mid string, addrs [
 func NewPendingReceipt(row db.TodoDecisionRow, relayText, answer, successorRuntime, decisionBlock string,
 	askedAt time.Time, attestation *assistantwire.TodoOwnerAttestation) *DecisionAnswerReceipt {
 	return &DecisionAnswerReceipt{
-		Choice: row.Choice, RelayText: relayText, Answer: answer, ExecutionMode: row.ExecutionMode,
+		Choice: row.Choice, RelayText: relayText, Answer: answer, ExecutionMode: row.ExecutionMode, GrantsExecute: row.GrantsExecute,
 		SourceReason: row.Reason, SourceMessage: row.SourceMessage, SourceMachine: row.SourceMachine, SourceSession: row.SourceSession,
 		Delivery: "pending", UpdatedAt: row.CreatedAt, DecisionAskedAt: askedAt, Attestation: attestation,
 		SuccessorRuntime: successorRuntime, DecisionBlock: decisionBlock,
@@ -401,7 +453,7 @@ func NewPendingReceipt(row db.TodoDecisionRow, relayText, answer, successorRunti
 // NewObservedReceipt constructs the initial verifying receipt for an observed owner reply.
 func NewObservedReceipt(row *db.TodoDecisionRow, option, text string, askedAt time.Time) DecisionAnswerReceipt {
 	return DecisionAnswerReceipt{
-		Choice: row.Choice, Answer: option, RelayText: text, Observed: row, ExecutionMode: row.ExecutionMode,
+		Choice: row.Choice, Answer: option, RelayText: text, Observed: row, ExecutionMode: row.ExecutionMode, GrantsExecute: row.GrantsExecute,
 		Delivery: Verifying, UpdatedAt: row.CreatedAt, DecisionAskedAt: askedAt,
 	}
 }

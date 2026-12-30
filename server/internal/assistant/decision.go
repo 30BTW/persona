@@ -793,6 +793,7 @@ func (s *Service) ownerCannotAnswer(ctx context.Context, id, asked, response str
 	} else if err := s.endAsk(ctx, id, a.AskedAt, response, "", acceptance.TextRecorded, nil); err != nil {
 		return false, err
 	}
+	releaseExecuteWakeTodo(s, id)
 	ag := lastAgent(t)
 	s.workEvent(ag.MachineID, ag.SessionID, workOwnerCannot, map[string]any{"todo": id, "response": response,
 		"supervisor": v.Supervisor, "why_owner": a.WhyOwner})

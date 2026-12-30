@@ -42,20 +42,17 @@ func (s *Service) blockedDecisionAnswer(ctx context.Context, id, asked string) (
 	return a, nil
 }
 func (s *Service) handBlockedAnswer(ctx context.Context, id, asked string) (acceptResult, error) {
-	at, err := time.Parse(timeKeyLayout, asked)
-	if err != nil || !s.decisionSends.Begin(agentdelivery.SendKey(id, at)) {
-		return acceptResult{}, acceptance.ErrRoundOver
-	}
-	defer s.decisionSends.End(agentdelivery.SendKey(id, at))
-	a, err := s.blockedDecisionAnswer(ctx, id, asked)
-	if err != nil || a == nil {
-		return acceptResult{}, cmp.Or(err, acceptance.ErrRoundOver)
-	}
-	receipt := *a.Answer
-	if err := receipt.RequestHandback(receipt.LastError, s.decisionWriter(ctx, id, at)); err != nil {
-		return acceptResult{}, err
-	}
-	return s.recordedDeliveryFailure(ctx, id, at, receipt, errors.New(receipt.LastError))
+	return agentdelivery.HandBlockedStep(ctx, decisionReceiptHost{s}, &s.decisionSends, id, asked, timeKeyLayout, acceptance.ErrRoundOver,
+		func() (*agentdelivery.DecisionAnswerReceipt, error) {
+			a, err := s.blockedDecisionAnswer(ctx, id, asked)
+			if err != nil || a == nil {
+				return nil, err
+			}
+			return a.Answer, nil
+		},
+		func(at time.Time, r agentdelivery.DecisionAnswerReceipt) (acceptResult, error) {
+			return s.recordedDeliveryFailure(ctx, id, at, r, errors.New(r.LastError))
+		})
 }
 func decisionReceiptKey(askedAt time.Time) string {
 	return agentdelivery.ReceiptKey(askedAt, timeKeyLayout)
@@ -90,32 +87,22 @@ func (s *Service) replayDecisionAnswer(ctx context.Context, id, asked, choice st
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return acceptResult{}, true, err
 	}
-	if err := permconfirm.CheckReplayExecutionMode(ctx, a.Answer.ExecutionMode); err != nil {
-		return acceptResult{}, true, err
-	}
 	_, _, imgDigest := taskapp.DecisionReplyImagesFromContext(ctx)
 	fullText := ""
 	if len(rawText) > 0 {
 		fullText = rawText[0]
 	}
-	if err := agentdelivery.CheckReplayAnswer(choice, fullText, a.Recommend, a.Answer.Choice, a.Answer.Answer, a.Answer.RelayText, imgDigest, a.Answer.ImageDigest, a.Blocked(), errAnswerRecorded(a), errDecisionOption); err != nil {
-		return acceptResult{}, true, err
-	}
-	if a.Answer.Unsettled() || a.Blocked() {
-		key := agentdelivery.SendKey(id, a.AskedAt)
-		if !s.decisionSends.Begin(key) {
-			return decisionAnswerResult(a), true, nil
-		}
-		defer s.decisionSends.End(key)
-		if a.Answer.Delivery != agentdelivery.Verifying {
+	res, err := agentdelivery.ReplayDecision(&s.decisionSends, id, a.AskedAt, a.Answer, a.Recommend, choice, fullText, imgDigest, a.Blocked(), errAnswerRecorded(a), errDecisionOption,
+		func(mode string) error { return permconfirm.CheckReplayExecutionMode(ctx, mode) },
+		func() error {
 			if err := s.userDecided(ctx, id, a.AskedAt); err != nil && !errors.Is(err, db.ErrTodoStateConflict) {
-				return acceptResult{}, true, err
+				return err
 			}
-		}
-		result, err := s.reconcileDecisionAnswer(ctx, id, a)
-		return result, true, err
-	}
-	return decisionAnswerResult(a), true, nil
+			return nil
+		},
+		func() (acceptResult, error) { return s.reconcileDecisionAnswer(ctx, id, a) },
+		func() acceptResult { return decisionAnswerResult(a) })
+	return res, true, err
 }
 
 // Callers that do not write a receipt cannot safely finish an interrupted answer.
@@ -150,52 +137,49 @@ func (s *Service) takeRecordedDecisionAnswer(ctx context.Context, id string, t T
 		return acceptResult{}, "", err
 	}
 	at := decisionNow()
-	agentdelivery.InitDecisionRow(&row, id, decisionReceiptKey(a.AskedAt), at, func() string { return "dec_" + randomHex(8) })
 	successor, _ := ctx.Value(successorRuntimeKey{}).(string)
-	receipt := agentdelivery.NewPendingReceipt(row, relayText, answer, successor,
-		"none", a.AskedAt, s.attestationForAnswer(ctx, cur, a, answer, row.ID))
-	if storedImgs, _, imgDigest := taskapp.DecisionReplyImagesFromContext(ctx); len(storedImgs) > 0 {
-		receipt.ImageCount, receipt.ImageDigest = len(storedImgs), imgDigest
-	}
-	// Reserve before the receipt becomes visible to a sweep or a retry.
-	key := agentdelivery.SendKey(id, a.AskedAt)
-	if !s.decisionSends.Begin(key) {
-		return acceptResult{}, "", acceptance.ErrRoundOver
-	}
-	defer s.decisionSends.End(key)
-	// Store the pending answer before exposing it to replay or to any recipient.
+	storedImgs, _, imgDigest := taskapp.DecisionReplyImagesFromContext(ctx)
 	imagesKey := taskapp.DecisionReplyAskKey(a.AskedAt)
-	commitCtx, images, apart := s.tasks.replyImages.BindDecisionCommit(ctx, s.todoDB(), imagesKey)
-	recorded, row, first, err := s.accept.RecordAnswer(commitCtx, s.todoDB(), a.AskedAt, row, receipt, func() error {
-		if !apart {
-			return nil // stored in the answer's transaction
-		}
-		return s.tasks.replyImages.Save(ctx, s.store(), id, imagesKey, images)
-	})
-	if err != nil {
-		if !errors.Is(err, acceptance.ErrRoundOver) && !errors.Is(err, acceptance.ErrStore) {
-			err = agentdelivery.MapCommitError(err, id, row.Choice, errRecordedChoice, acceptance.ErrRoundOver, acceptance.ErrStore, s.logf)
-		}
-		return acceptResult{}, "", err
-	}
-	if first && s.todoDB() != nil {
-		s.decisionInserted(ctx, row)
-	}
-	s.askChanged(ctx)
-	s.todoPushOver(id)
-	s.updateAskCards(ctx, id, recorded)
-	if err := s.userDecided(ctx, id, a.AskedAt); err != nil && !errors.Is(err, db.ErrTodoStateConflict) {
-		return acceptResult{}, "", err
-	}
-	if first {
-		s.ownerDecided(id, row.ID, a.WhyOwner)
-		s.decisionsChanged(ctx, id, at)
-	}
-	result, err := s.deliverDecisionAnswerOnce(ctx, id, a.AskedAt)
-	if result.delivery == decisionAnswerPending {
-		s.redrawAskCards(ctx, id)
-	}
-	return result, row.ID, err
+	var recorded acceptance.Ask
+	return agentdelivery.CommitRecordedAnswer(&s.decisionSends, id, a.AskedAt, decisionReceiptKey(a.AskedAt), row, relayText, answer, successor,
+		agentdelivery.OptionGrantsExecute(a.Options, answer), len(storedImgs), imgDigest, at, func() string { return "dec_" + randomHex(8) },
+		func(rowID string) *assistantwire.TodoOwnerAttestation {
+			return s.attestationForAnswer(ctx, cur, a, answer, rowID)
+		},
+		acceptance.ErrRoundOver, acceptance.ErrStore, errRecordedChoice, s.logf,
+		func(r db.TodoDecisionRow, rec *agentdelivery.DecisionAnswerReceipt) (db.TodoDecisionRow, bool, error) {
+			commitCtx, images, apart := s.tasks.replyImages.BindDecisionCommit(ctx, s.todoDB(), imagesKey)
+			var first bool
+			var err error
+			recorded, r, first, err = s.accept.RecordAnswer(commitCtx, s.todoDB(), a.AskedAt, r, rec, func() error {
+				if !apart {
+					return nil
+				}
+				return s.tasks.replyImages.Save(ctx, s.store(), id, imagesKey, images)
+			})
+			return r, first, err
+		},
+		func(r db.TodoDecisionRow, first bool) error {
+			if first && s.todoDB() != nil {
+				s.decisionInserted(ctx, r)
+			}
+			s.askChanged(ctx)
+			s.todoPushOver(id)
+			s.updateAskCards(ctx, id, recorded)
+			if err := s.userDecided(ctx, id, a.AskedAt); err != nil && !errors.Is(err, db.ErrTodoStateConflict) {
+				return err
+			}
+			if first {
+				s.ownerDecided(id, r.ID, a.WhyOwner)
+				s.decisionsChanged(ctx, id, at)
+			}
+			return nil
+		},
+		func() (acceptResult, string, error) {
+			res, err := s.deliverDecisionAnswerOnce(ctx, id, a.AskedAt)
+			return res, res.delivery, err
+		},
+		func() { s.redrawAskCards(ctx, id) })
 }
 
 // deliverDecisionAnswerOnce performs the request's first attempt and translates every outcome into a recorded
@@ -216,57 +200,127 @@ func (s *Service) deliverDecisionAnswerOnce(ctx context.Context, id string, aske
 	if receipt.Attestation != nil { // acceptance attestation feeds the gate, not the worker (#33743)
 		return s.finishAcceptanceAttestation(ctx, id, askedAt, a, receipt)
 	}
+	readonlyHandoff := false
 	if receipt.ExecutionMode != "" {
 		pred, found := s.todoPredecessor(ctx, t)
-		if found && pred.agent.active() && pred.executionNeedsApproval() &&
-			pred.agent.SessionID == receipt.SourceSession && pred.agent.MachineID == receipt.SourceMachine {
-			detail, err := permconfirm.ExecutionHandoff(ctx, s.todoDB(), id, decisionReceiptKey(askedAt), receipt.ExecutionMode, receipt.SourceMachine, receipt.SourceSession)
-			if err != nil {
-				return acceptResult{}, err
-			}
-			receipt.Delivery, receipt.LastError, receipt.NeedsReconcile = decisionAnswerNone, "", false
-			if err := s.updateDecisionAnswerDelivery(ctx, id, askedAt, receipt); err != nil {
-				return acceptResult{}, err
-			}
-			s.signal(superviseSignal{Todo: id, Kind: sigIdle, Key: "execute|" + decisionReceiptKey(askedAt), Handoff: true, Detail: detail})
-			return acceptResult{taken: true, supervisorHandled: true}, nil
-		}
+		readonlyHandoff = found && pred.agent.active() && pred.executionNeedsApproval() &&
+			pred.agent.SessionID == receipt.SourceSession && pred.agent.MachineID == receipt.SourceMachine
+	}
+	grantsExecute := receipt.GrantsExecute || agentdelivery.OptionGrantsExecute(a.Options, cmp.Or(receipt.Answer, receipt.Choice))
+	if (grantsExecute || readonlyHandoff) && a.Check == "" && a.OutsideID == "" {
+		return deliverExecuteGatedDecision(ctx, s, t, a, receipt, askedAt, readonlyHandoff)
 	}
 	return s.submitDecision(ctx, t, a, receipt)
 }
+func deliverExecuteGatedDecision(ctx context.Context, s *Service, t Todo, a *acceptance.Ask, receipt agentdelivery.DecisionAnswerReceipt, askedAt time.Time, readonlyHandoff bool) (acceptResult, error) {
+	id, supervisor := t.ID, cmp.Or(supervisorOf(t), t.Origin)
+	targets, siblingOverlap := executeWakeTargetsAndOverlap(ctx, s, t, a, supervisor)
+	ops := decisionAskOps{decisionReceiptHost: decisionReceiptHost{s}, id: id, t: t, a: a}
+	return agentdelivery.DeliverExecuteGated(ctx, ops, s.decisionSends.ExecuteGate(), time.Now(), id, askedAt, decisionReceiptKey(askedAt), supervisor, targets, siblingOverlap, readonlyHandoff, receipt, s.scheduleDecisionAnswer,
+		func() (string, error) {
+			return permconfirm.ExecutionHandoff(ctx, s.todoDB(), id, decisionReceiptKey(askedAt), receipt.ExecutionMode, receipt.SourceMachine, receipt.SourceSession)
+		},
+		func(sigKey, detail string) {
+			g := superviseSignal{Todo: id, Kind: sigIdle, Key: sigKey, Handoff: true, Detail: detail}
+			if !readonlyHandoff && supervisor != "" && supervisor != s.settings(ctx).Main {
+				g.To = supervisor
+			}
+			s.signal(g)
+		},
+		func(res acceptResult, err error) bool {
+			return agentdelivery.ShouldReleaseWorkerGate(res.delivery, writeDelivered(err), res.undelivered != nil, err)
+		},
+		acceptResult{taken: true, delivery: decisionAnswerPending}, acceptResult{taken: true, supervisorHandled: true})
+}
+func releaseExecuteWakeTodo(s *Service, id string) {
+	s.decisionSends.ExecuteGate().ReleaseTodo(time.Now(), id, s.scheduleDecisionAnswer)
+}
+func executeWakeTargetsAndOverlap(ctx context.Context, s *Service, t Todo, a *acceptance.Ask, supervisor string) ([]string, bool) {
+	todos, asks := []Todo{t}, []*acceptance.Ask{a}
+	if supervisor != "" {
+		open, _ := s.todos.read(ctx, nil, func(other *Todo) bool {
+			return other.ID != t.ID && other.DoneAt == nil && !other.Cancelled() && cmp.Or(supervisorOf(*other), other.Origin) == supervisor
+		})
+		for _, other := range open {
+			if oa, ok := s.accept.Ask(other.ID); ok && oa.Check == "" && oa.OutsideID == "" &&
+				(oa.Open(taskFacts(other)) && oa.RecheckAt.IsZero() && !ownerDecisionReturned(other.Supervision) && agentdelivery.AskHasGrantOption(oa.Options) ||
+					oa.Answer != nil && oa.Answer.GrantsExecute && oa.Answer.Delivery == decisionAnswerPending) {
+				cp := oa
+				todos, asks = append(todos, other), append(asks, &cp)
+			}
+		}
+	}
+	all := targetsForTodos(ctx, s, todos, asks)
+	return all[0], slices.ContainsFunc(all[1:], func(peer []string) bool { return agentdelivery.TargetsOverlap(all[0], peer) })
+}
+func targetsForTodos(ctx context.Context, s *Service, todos []Todo, asks []*acceptance.Ask) [][]string {
+	ids := make([]string, len(todos))
+	for i, t := range todos {
+		ids[i] = t.ID
+	}
+	reposByTodo, stages := s.loadOpenTodoRepositories(ctx, ids), s.todoStages(ctx)
+	out := make([][]string, len(todos))
+	for i, t := range todos {
+		var repoPath, fallbackMachine, fallbackDir, askLink string
+		var askLinks []proto.TodoCardLink
+		if asks[i] != nil {
+			askLink, askLinks = asks[i].Link, asks[i].Links
+		}
+		if t.PlanID != "" {
+			if p, idx, err := s.currentPlanAssignment(ctx, t); err == nil && p != nil && idx >= 0 && idx < len(p.Tasks) {
+				pt := p.Tasks[idx]
+				repoPath, fallbackMachine, fallbackDir = taskapp.RepoPathKey(pt.Machine, pt.Repo), pt.Machine, taskRunDir(pt)
+				if pt.WorkspaceResolved != nil && pt.WorkspaceResolved.Path != "" {
+					fallbackMachine, fallbackDir = cmp.Or(pt.WorkspaceResolved.Machine, pt.Machine), pt.WorkspaceResolved.Path
+				}
+			}
+		}
+		if fallbackDir == "" {
+			if pred, ok := s.todoPredecessor(ctx, t); ok {
+				fallbackMachine, fallbackDir = pred.agent.MachineID, pred.cwd()
+			}
+		}
+		out[i] = agentdelivery.ExtractTodoExecuteTargets(reposByTodo[t.ID], t.PRURL, stages[t.ID].PR, t.PRs, func(add func(string)) {
+			for _, pr := range t.OtherPRs {
+				add(pr.URL)
+			}
+		}, askLink, askLinks, repoPath, t.ResourceLock, fallbackMachine, fallbackDir)
+	}
+	return out
+}
+func acquireSupervisorExecuteScope(ctx context.Context, s *Service, supervisor string, matched []Todo) {
+	if supervisor == "" {
+		return
+	}
+	var todos []Todo
+	var asks []*acceptance.Ask
+	for _, t := range matched {
+		if a, ok := s.accept.Ask(t.ID); ok && a.Check == "" && a.OutsideID == "" && agentdelivery.AskHasGrantOption(a.Options) {
+			cp := a
+			todos, asks = append(todos, t), append(asks, &cp)
+		}
+	}
+	if len(todos) > 0 {
+		all := targetsForTodos(ctx, s, todos, asks)
+		s.decisionSends.ExecuteGate().AcquireCoordinator(time.Now(), supervisor, func(add func(string, []string)) {
+			for i, t := range todos {
+				add(t.ID, all[i])
+			}
+		}, s.scheduleDecisionAnswer)
+	}
+}
 func (s *Service) confirmDecision(ctx context.Context, id string, a *acceptance.Ask, r agentdelivery.DecisionAnswerReceipt) (acceptResult, error) {
-	if err := r.Confirm(s.decisionWriter(ctx, id, a.AskedAt)); err != nil {
-		return acceptResult{}, err
-	}
-	if r.Observed != nil {
-		return s.finishObservedDecision(ctx, id, a, r, nil)
-	}
-	r.Delivery, r.NeedsReconcile, r.LastError, r.TemporaryLinkedAt = decisionAnswerSent, false, "", time.Time{}
-	if err := s.updateDecisionAnswerDelivery(ctx, id, a.AskedAt, r); err != nil {
-		return acceptResult{}, err
-	}
-	return acceptSucceeded(), nil
+	return agentdelivery.ConfirmReceipt(ctx, decisionAskOps{decisionReceiptHost: decisionReceiptHost{s}, id: id, a: a}, id, a.AskedAt, r, acceptSucceeded)
 }
 func (s *Service) recordedDeliveryFailure(ctx context.Context, id string, askedAt time.Time, receipt agentdelivery.DecisionAnswerReceipt, sendErr error) (acceptResult, error) {
-	s.logf("task %s: conclusion to agent after recorded answer: %v", id, sendErr)
-	if receipt.HandbackPending() {
-		result, err := s.decisionNotDelivered(ctx, id, askedAt, receipt.Choice, sendErr)
-		if err != nil {
-			return acceptResult{}, err
-		}
-		receipt.Delivery, receipt.NeedsReconcile = decisionAnswerNone, false
-		receipt.LastError = decisionNotDeliveredReason(result.undelivered, s.botLang(ctx))
-		return result, s.updateDecisionAnswerDelivery(ctx, id, askedAt, receipt)
-	}
-	blocked := agentdelivery.ApplyDeliveryFailure(&receipt, nodeRefusal(sendErr), writeDelivered(sendErr),
-		decisionNotDeliveredReason(sendErr, s.botLang(ctx)), clip(oneLine(i18n.Localize(sendErr, s.botLang(ctx))), 300))
-	if err := s.updateDecisionAnswerDelivery(ctx, id, askedAt, receipt); err != nil {
-		return acceptResult{}, err
-	}
-	if blocked {
-		return acceptResult{taken: true, delivery: "blocked", undelivered: sendErr}, nil
-	}
-	return decisionAnswerResult(&acceptance.Ask{Answer: &receipt}), nil
+	ops := decisionAskOps{decisionReceiptHost: decisionReceiptHost{s}, id: id}
+	return agentdelivery.RecordFailure(ctx, ops, id, askedAt, receipt, sendErr, nodeRefusal(sendErr), writeDelivered(sendErr),
+		clip(oneLine(i18n.Localize(sendErr, s.botLang(ctx))), 300), func() { releaseExecuteWakeTodo(s, id) },
+		func(choice string, cause error) (acceptResult, error, error) {
+			res, err := s.decisionNotDelivered(ctx, id, askedAt, choice, cause)
+			return res, res.undelivered, err
+		},
+		func(e error) acceptResult { return acceptResult{taken: true, delivery: "blocked", undelivered: e} })
 }
 
 func (s *Service) scheduleDecisionAnswer(id string, askedAt time.Time) {
@@ -276,69 +330,72 @@ func (s *Service) scheduleDecisionAnswer(id string, askedAt time.Time) {
 		}
 	})
 }
+
+type decisionReceiptHost struct{ s *Service }
+
+func (h decisionReceiptHost) CallNode(ctx context.Context, m, method string, params, out any) error {
+	return h.s.call(ctx, m, method, params, out)
+}
+func (h decisionReceiptHost) Sessions(ctx context.Context, m string) []proto.Session {
+	return h.s.decisionRecipientSessions(ctx, m)
+}
+func (h decisionReceiptHost) Lang(ctx context.Context) i18n.Lang { return h.s.botLang(ctx) }
+func (h decisionReceiptHost) OpenTodo(id string) bool {
+	t, ok := h.s.todoNow(id)
+	return ok && t.DoneAt == nil
+}
+func (h decisionReceiptHost) ReleaseTempLink(ctx context.Context, id string, r *agentdelivery.DecisionAnswerReceipt, p func(*agentdelivery.DecisionAnswerReceipt, *agentdelivery.DecisionAnswerReceipt) error) {
+	h.s.releaseTemporaryLink(ctx, id, r, p)
+}
+func (h decisionReceiptHost) Writer(ctx context.Context, id string, at time.Time) func(*agentdelivery.DecisionAnswerReceipt, *agentdelivery.DecisionAnswerReceipt) error {
+	return h.s.decisionWriter(ctx, id, at)
+}
+func (h decisionReceiptHost) WithdrawHandoff(ctx context.Context, id string, at time.Time, choice string) bool {
+	return h.s.withdrawDecisionHandoff(ctx, id, at, choice)
+}
+func (h decisionReceiptHost) HandUndelivered(ctx context.Context, id string, at time.Time, choice string, cause error, hasImages bool) bool {
+	return h.s.handUndeliveredDecision(ctx, id, at, choice, cause, hasImages)
+}
+func (h decisionReceiptHost) UpdateDelivery(ctx context.Context, id string, at time.Time, r agentdelivery.DecisionAnswerReceipt) error {
+	return h.s.updateDecisionAnswerDelivery(ctx, id, at, r)
+}
+func (h decisionReceiptHost) TellDelivery(id string, at time.Time, d string) {
+	h.s.tellAnswerDelivery(id, at, d)
+}
+func (h decisionReceiptHost) RedrawCards(ctx context.Context, id string) { h.s.redrawAskCards(ctx, id) }
+func (h decisionReceiptHost) ReplacedKeepsLink(id string, r *agentdelivery.DecisionAnswerReceipt, over bool) bool {
+	return h.s.accept.ReplacedKeepsLink(id, r, over)
+}
+func (h decisionReceiptHost) SettleReplaced(ctx context.Context, id string, was, next agentdelivery.DecisionAnswerReceipt) (bool, error) {
+	return h.s.accept.SettleReplaced(ctx, id, was, next)
+}
+func (h decisionReceiptHost) Logf(f string, args ...any) { h.s.logf(f, args...) }
+
 func (s *Service) deliverRecordedDecision(ctx context.Context, id string, askedAt time.Time) error {
 	a, err := s.storedDecisionAnswer(ctx, id, askedAt.Format(timeKeyLayout))
 	if err != nil || a == nil {
 		return err
 	}
-	if !a.Answer.Sweepable() {
-		s.releaseTemporaryLink(ctx, id, a.Answer, s.decisionWriter(ctx, id, a.AskedAt))
-		if r := *a.Answer; r.Arrived(ctx, s.call) && s.withdrawDecisionHandoff(ctx, id, askedAt, r.Choice) {
-			return s.updateDecisionAnswerDelivery(ctx, id, askedAt, r)
-		}
-		return nil // one that arrived and could not be taken back is still looked for: the next sweep tries again
-	}
-	if r := *a.Answer; r.HandbackPending() && r.Ended(a.AcceptedAt) {
-		r.Delivery = decisionAnswerNone // the round has no answer to finish, and must not hold up the next one
-		return s.updateDecisionAnswerDelivery(ctx, id, askedAt, r)
-	}
-	result, err := s.reconcileDecisionAnswer(ctx, id, a)
-	if err != nil || result.delivery != decisionAnswerPending {
-		return err
-	}
-	if t, ok := s.todoNow(id); !ok || t.DoneAt != nil {
-		return nil
-	}
-	if a, err = s.storedDecisionAnswer(ctx, id, askedAt.Format(timeKeyLayout)); err != nil || a == nil {
-		return err
-	}
-	if !a.Answer.Sweepable() || a.Answer.Ended(a.AcceptedAt) {
-		return nil
-	}
-	changed, err := a.Answer.Overdue(s.decisionRecipientSessions(ctx, a.Answer.ProbeMachine), time.Now(), s.botLang(ctx), s.decisionWriter(ctx, id, askedAt))
-	if err == nil && a.Answer.HandbackPending() {
-		_, err = s.reconcileDecisionAnswer(ctx, id, a)
-	} else if changed {
-		s.redrawAskCards(ctx, id)
-	}
-	return err
+	return agentdelivery.DeliverRecorded(ctx, decisionReceiptHost{s}, id, askedAt, a.Answer, a.AcceptedAt,
+		func(r *agentdelivery.DecisionAnswerReceipt) (string, error) {
+			cp := *a
+			cp.Answer = r
+			res, err := s.reconcileDecisionAnswer(ctx, id, &cp)
+			return res.delivery, err
+		},
+		func() (*agentdelivery.DecisionAnswerReceipt, time.Time, error) {
+			next, err := s.storedDecisionAnswer(ctx, id, askedAt.Format(timeKeyLayout))
+			if err != nil || next == nil {
+				return nil, time.Time{}, err
+			}
+			a = next
+			return next.Answer, next.AcceptedAt, nil
+		})
 }
 
-// followReplacedAnswer looks at r, the answer of a round of task id that a newer round replaced (agentdelivery.Follow),
-// and tells the hub how it ended: the app that gave it still waits to hear.
 func (s *Service) followReplacedAnswer(ctx context.Context, id string, r agentdelivery.DecisionAnswerReceipt) {
-	if s.ensureTodosLoaded(ctx) != nil {
-		return // a task that cannot be read is not one that is gone
-	}
-	was := r
-	hand, late := r.Follow(ctx, s.call, s.decisionRecipientSessions(ctx, r.ProbeMachine), time.Now(), s.botLang(ctx))
-	t, ok := s.todoNow(id)
-	over := !ok || t.DoneAt != nil
-	if !s.accept.ReplacedKeepsLink(id, &r, over) {
-		s.releaseTemporaryLink(ctx, id, &r, func(_, next *agentdelivery.DecisionAnswerReceipt) error { r = *next; return nil })
-	}
-	if over {
-		r, hand = r.Over(hand), nil
-	}
-	if (late || was.Unsettled() && r.Delivery == decisionAnswerSent) && !s.withdrawDecisionHandoff(ctx, id, r.DecisionAskedAt, r.Choice) ||
-		hand != nil && !s.handUndeliveredDecision(ctx, id, r.DecisionAskedAt, r.Choice, hand, r.ImageCount > 0) {
-		return // the next sweep tries again
-	}
-	changed, err := s.accept.SettleReplaced(ctx, id, was, r)
-	if err != nil {
-		s.logf("task %s: save a replaced round's answer: %v", id, err)
-	} else if changed {
-		s.tellAnswerDelivery(id, r.DecisionAskedAt, r.Delivery)
+	if s.ensureTodosLoaded(ctx) == nil {
+		agentdelivery.FollowReplaced(ctx, decisionReceiptHost{s}, id, r)
 	}
 }
 func (s *Service) releaseTemporaryLink(ctx context.Context, id string, r *agentdelivery.DecisionAnswerReceipt, persist func(_, _ *agentdelivery.DecisionAnswerReceipt) error) {
@@ -347,56 +404,56 @@ func (s *Service) releaseTemporaryLink(ctx context.Context, id string, r *agentd
 	}, persist)
 }
 
+type decisionAskOps struct {
+	decisionReceiptHost
+	id string
+	t  Todo
+	a  *acceptance.Ask
+}
+
+func (o decisionAskOps) Confirm(ctx context.Context, r agentdelivery.DecisionAnswerReceipt) (acceptResult, error) {
+	return o.s.confirmDecision(ctx, o.id, o.a, r)
+}
+func (o decisionAskOps) DeliverOnce(ctx context.Context) (acceptResult, error) {
+	return o.s.deliverDecisionAnswerOnce(ctx, o.id, o.a.AskedAt)
+}
+func (o decisionAskOps) RecordFailure(ctx context.Context, r agentdelivery.DecisionAnswerReceipt, cause error) (acceptResult, error) {
+	return o.s.recordedDeliveryFailure(ctx, o.id, o.a.AskedAt, r, cause)
+}
+func (o decisionAskOps) FinishObserved(ctx context.Context, r agentdelivery.DecisionAnswerReceipt, cause error) (acceptResult, error) {
+	return o.s.finishObservedDecision(ctx, o.id, o.a, r, cause)
+}
+func (o decisionAskOps) Submit(ctx context.Context, r agentdelivery.DecisionAnswerReceipt) (acceptResult, error) {
+	return o.s.submitDecision(ctx, o.t, o.a, r)
+}
+func (o decisionAskOps) ResultOf(r agentdelivery.DecisionAnswerReceipt) acceptResult {
+	return decisionAnswerResult(&acceptance.Ask{Answer: &r})
+}
+func (o decisionAskOps) CurrentResult() acceptResult { return decisionAnswerResult(o.a) }
+func (o decisionAskOps) Reason(ctx context.Context, err error) string {
+	return decisionNotDeliveredReason(err, o.s.botLang(ctx))
+}
+
 // Restarts and explicit retries use the same receipt and echo policy.
 func (s *Service) reconcileDecisionAnswer(ctx context.Context, id string, a *acceptance.Ask) (acceptResult, error) {
 	r := *a.Answer
-	defer func() { s.releaseTemporaryLink(ctx, id, &r, s.decisionWriter(ctx, id, a.AskedAt)) }()
-	if !r.MatchesAsk(a.AskedAt) || r.Delivery == agentdelivery.Verifying && !r.ValidFor(id, decisionReceiptKey(a.AskedAt)) {
-		return acceptResult{}, acceptance.ErrRoundOver
-	}
-	if local, ok := r.LocalConfirmation(ctx); ok {
-		return s.confirmDecision(local, id, a, r)
-	}
-	if r.Delivery != agentdelivery.Verifying && !r.NeedsReconcile && r.ProbeID == "" {
-		return s.deliverDecisionAnswerOnce(ctx, id, a.AskedAt)
-	}
-	if cause := r.HandbackCause(s.botLang(ctx)); cause != nil {
-		if r.Observed != nil {
-			return s.finishObservedDecision(ctx, id, a, r, cause)
-		}
-		return s.recordedDeliveryFailure(ctx, id, a.AskedAt, r, cause)
-	}
 	t, ok := s.todoNow(id)
-	if ok && r.NeedsReconcile && r.ProbeID == "" {
-		meta := func(a TodoAgent) (string, string, time.Time, *time.Time) {
-			return a.MachineID, a.SessionID, a.LinkedAt, a.ReleasedAt
-		}
-		key := func(sid string) string {
-			return taskapp.DecisionSendClientMsgIDWithImages(id, a.AskedAt, sid, r.RelayText, r.ImageDigest)
-		}
-		if err := agentdelivery.ConfirmLegacyAgents(ctx, &r, t.Agents, a.AcceptedAt, meta, key, s.call, s.decisionWriter(ctx, id, a.AskedAt)); err != nil {
-			return acceptResult{}, err
-		}
-	}
-	if r.RequiresRecipientCheck() {
-		if _, found, err := s.decisionRecipient(ctx, id, a, &r); err != nil || !found {
-			return decisionAnswerResult(a), err
-		}
-	}
-	confirmed, retry := r.Observation(ctx, s.call)
-	if confirmed {
-		return s.confirmDecision(ctx, id, a, r)
-	}
-	if retry && ok {
-		if cause, handled, herr := r.HandbackUnpreparedFeishu(func(e error) string { return decisionNotDeliveredReason(e, s.botLang(ctx)) }, s.decisionWriter(ctx, id, a.AskedAt)); handled {
-			if herr != nil {
-				return acceptResult{}, herr
-			}
-			return s.recordedDeliveryFailure(ctx, id, a.AskedAt, r, cause)
-		}
-		return s.submitDecision(ctx, t, a, r)
-	}
-	return decisionAnswerResult(a), nil
+	ops := decisionAskOps{decisionReceiptHost: decisionReceiptHost{s}, id: id, t: t, a: a}
+	return agentdelivery.ReconcileReceipt(ctx, ops, id, a.AskedAt, decisionReceiptKey(a.AskedAt), &r, ok, acceptance.ErrRoundOver,
+		func(rec *agentdelivery.DecisionAnswerReceipt) error {
+			return agentdelivery.ConfirmLegacyAgents(ctx, rec, t.Agents, a.AcceptedAt,
+				func(ag TodoAgent) (string, string, time.Time, *time.Time) {
+					return ag.MachineID, ag.SessionID, ag.LinkedAt, ag.ReleasedAt
+				},
+				func(sid string) string {
+					return taskapp.DecisionSendClientMsgIDWithImages(id, a.AskedAt, sid, rec.RelayText, rec.ImageDigest)
+				},
+				s.call, s.decisionWriter(ctx, id, a.AskedAt))
+		},
+		func(rec *agentdelivery.DecisionAnswerReceipt) (bool, error) {
+			_, found, err := s.decisionRecipient(ctx, id, a, rec)
+			return found, err
+		})
 }
 func (s *Service) updateDecisionAnswerDelivery(ctx context.Context, id string, askedAt time.Time, receipt agentdelivery.DecisionAnswerReceipt) error {
 	a, settled, ok, err := s.accept.Delivered(ctx, id, askedAt, receipt)
@@ -420,24 +477,13 @@ func (s *Service) replayPendingDecisionAnswers(ctx context.Context, retell time.
 	if s.hello(ctx).Assistant.DRQuarantine {
 		return
 	}
+	s.decisionSends.ExecuteGate().Expire(time.Now(), s.scheduleDecisionAnswer)
 	eligible, replaced := s.accept.Replays(ctx, retell, func(id string, r agentdelivery.DecisionAnswerReceipt) {
 		s.decisionSends.Schedule(agentdelivery.SendKey(id, r.DecisionAskedAt), time.Minute, func(ctx context.Context) { s.followReplacedAnswer(ctx, id, r) })
 	})
-	for id, list := range replaced {
-		for _, r := range list {
-			if time.Since(r.UpdatedAt) < retell {
-				s.tellAnswerDelivery(id, r.DecisionAskedAt, r.Delivery)
-			}
-		}
-	}
+	agentdelivery.ReplayReplacedReceipts(replaced, retell, s.tellAnswerDelivery)
 	for id, ask := range eligible {
-		if time.Since(ask.Answer.UpdatedAt) < retell {
-			s.tellAnswerDelivery(id, ask.AskedAt, ask.Answer.Delivery)
-		}
-		s.releaseTemporaryLink(ctx, id, ask.Answer, s.decisionWriter(ctx, id, ask.AskedAt))
-		if ask.Answer.Sweepable() || ask.Answer.HandedUnconfirmed() {
-			s.scheduleDecisionAnswer(id, ask.AskedAt)
-		}
+		agentdelivery.ReplayPendingReceipt(ctx, decisionReceiptHost{s}, id, ask.AskedAt, ask.Answer, retell, s.scheduleDecisionAnswer)
 	}
 }
 func (s *Service) decisionWriter(ctx context.Context, id string, at time.Time) func(*agentdelivery.DecisionAnswerReceipt, *agentdelivery.DecisionAnswerReceipt) error {
@@ -449,39 +495,16 @@ func (s *Service) bindDecision(ctx context.Context, id string, a *acceptance.Ask
 	return r.MatchesAsk(a.AskedAt) && r.Bind(cmp.Or(r.DecisionBlock, "none"), s.decisionWriter(ctx, id, a.AskedAt))
 }
 
-// observeDecision retains the original answer and its block before relaying it
-// or recording direct evidence that the Agent already has it.
 func (s *Service) observeDecision(ctx context.Context, t Todo, a *acceptance.Ask, row db.TodoDecisionRow, option, text string, relay bool) (acceptResult, error) {
-	id, key := t.ID, agentdelivery.SendKey(t.ID, a.AskedAt)
-	if !s.decisionSends.Begin(key) {
-		return acceptResult{}, acceptance.ErrRoundOver
-	}
-	defer s.decisionSends.End(key)
-	if a.Answer != nil {
-		if a.Answer.Delivery == agentdelivery.Verifying && a.Answer.Choice == row.Choice {
-			if !relay && a.Answer.NeedsReconcile {
-				return decisionAnswerResult(a), nil // told_agent never submits the earlier relay
-			}
-			return s.reconcileDecisionAnswer(ctx, id, a)
-		}
-		return acceptResult{}, errAnswerRecorded(a)
-	}
-	if err := s.requireUnrecordedDecision(ctx, id, a.AskedAt); err != nil {
-		return acceptResult{}, err
-	}
-	row.AskID = decisionReceiptKey(a.AskedAt)
-	r := agentdelivery.NewObservedReceipt(&row, option, text, a.AskedAt)
-	r.NeedsReconcile = relay
-	if relay {
-		settlement, _ := ctx.Value(supervisorDecisionSettlementKey{}).(supervisorSettle)
-		r.DecisionBlock = cmp.Or(settlement.block, "none")
-		return s.submitDecision(ctx, t, a, r)
-	}
-	r.DecisionBlock = "none"
-	if err := s.accept.Intend(ctx, id, a.AskedAt, nil, &r); err != nil {
-		return acceptResult{}, err
-	}
-	return s.finishObservedDecision(ctx, id, a, r, nil)
+	settlement, _ := ctx.Value(supervisorDecisionSettlementKey{}).(supervisorSettle)
+	ops := decisionAskOps{decisionReceiptHost: decisionReceiptHost{s}, id: t.ID, t: t, a: a}
+	return agentdelivery.ObserveDecision(ctx, ops, &s.decisionSends, t.ID, a.AskedAt, a.Answer, row, decisionReceiptKey(a.AskedAt), option, text, cmp.Or(settlement.block, "none"), relay,
+		acceptance.ErrRoundOver, errRecordedChoice,
+		func() error { return s.requireUnrecordedDecision(ctx, t.ID, a.AskedAt) },
+		func(r *agentdelivery.DecisionAnswerReceipt) error {
+			return s.accept.Intend(ctx, t.ID, a.AskedAt, nil, r)
+		},
+		func() (acceptResult, error) { return s.reconcileDecisionAnswer(ctx, t.ID, a) })
 }
 func (s *Service) decisionRecipient(ctx context.Context, id string, a *acceptance.Ask, r *agentdelivery.DecisionAnswerReceipt) (proto.Session, bool, error) {
 	t, ok := s.todoNow(id)
@@ -511,106 +534,73 @@ func (s *Service) submitDecision(ctx context.Context, t Todo, a *acceptance.Ask,
 	if r.Answer != "" {
 		relay = routedRelay
 	}
-	var item assistantwire.FeedItem
-	var err error
-	for {
-		switch {
-		case r.OwnershipBlocked:
-			return decisionAnswerResult(a), nil
-		case r.ProbeID == "":
-			item, err = s.routeToTaskAs(send, t.Origin, t.ID, r.RelayText, relay, r.Answer, guard)
-		case r.Resume.Required:
+	feedItemID, early, hasEarly, err := agentdelivery.RouteDecisionSend(&r,
+		func() (string, error) {
+			it, e := s.routeToTaskAs(send, t.Origin, t.ID, r.RelayText, relay, r.Answer, guard)
+			return it.ID, e
+		},
+		func() (string, bool, error) {
 			worker, found, rerr := s.decisionRecipient(ctx, t.ID, a, &r)
+			if rerr != nil {
+				return "", true, rerr
+			}
 			pinned := agentdelivery.PinDecisionSession(worker, r.ProbeSession)
 			link, linked := ownerAnswerLink(t, pinned)
-			if rerr != nil || !found || !linked || link.SessionID != r.ProbeSession || !s.bindDecision(ctx, t.ID, a, &r, true) {
-				return decisionAnswerResult(a), rerr
-			}
 			ownerCtx := s.withDecisionLink(withOwnerDecisionAnswer(send), t.ID, pinned, link)
-			if link.ReleasedAt == nil && !stoppedAgent(worker) && agentdelivery.CanReceiveOwnerAnswer(worker) {
-				if err = agentdelivery.BindLiveDecisionResume(ownerCtx, worker); err == nil {
-					item, err = s.sendToTaskAgent(ownerCtx, t.Origin, t.ID, pinned, r.RelayText, relay, r.Answer, guard)
-				}
-			} else if r.Resume.CanWake() {
-				owner, _ := ownerAnswerContext(ownerCtx)
-				owner.relay, owner.answer = relay, r.Answer
-				item, _, err = s.resumeForOwnerAnswer(ownerCtx, t, pinned, r.RelayText, guard, owner)
-				if answerResumeCanTakeOver(err) {
-					err = agentUnavailable("assistant-tasks.route_agents_stopped")
-				}
-			} else {
-				return decisionAnswerResult(a), nil
-			}
-		default:
+			return agentdelivery.DispatchResumeWorker(&r, worker, found, linked, link.SessionID, link.ReleasedAt != nil, stoppedAgent(worker),
+				func() bool { return s.bindDecision(ctx, t.ID, a, &r, true) },
+				func(p proto.Session) (string, error) {
+					if e := agentdelivery.BindLiveDecisionResume(ownerCtx, worker); e != nil {
+						return "", e
+					}
+					it, e := s.sendToTaskAgent(ownerCtx, t.Origin, t.ID, p, r.RelayText, relay, r.Answer, guard)
+					return it.ID, e
+				},
+				func(p proto.Session) (string, error) {
+					owner, _ := ownerAnswerContext(ownerCtx)
+					owner.relay, owner.answer = relay, r.Answer
+					it, _, e := s.resumeForOwnerAnswer(ownerCtx, t, p, r.RelayText, guard, owner)
+					return it.ID, e
+				},
+				answerResumeCanTakeOver, agentUnavailable("assistant-tasks.route_agents_stopped"))
+		},
+		func() (string, bool, bool, error) {
 			live, _ := filterTaskRouteAgents(s.taskAgents(ctx, t), true)
-			if worker, ok := agentdelivery.SelectLiveDecisionWorker(&r, live); ok {
-				if !s.bindDecision(ctx, t.ID, a, &r, true) {
-					return decisionAnswerResult(a), nil
-				}
-				item, err = s.sendToTaskAgent(send, t.Origin, t.ID, worker, r.RelayText, relay, r.Answer, guard)
-			} else {
-				promoted, perr := s.preflightUnlistedRefusal(send, t, a, &r)
-				if perr != nil {
-					err = perr
-				} else if promoted {
-					continue
-				} else {
-					return decisionAnswerResult(a), nil
-				}
-			}
-		}
-		break
+			return agentdelivery.DispatchLiveWorker(&r, live,
+				func() bool { return s.bindDecision(ctx, t.ID, a, &r, true) },
+				func(w proto.Session) (string, error) {
+					it, e := s.sendToTaskAgent(send, t.Origin, t.ID, w, r.RelayText, relay, r.Answer, guard)
+					return it.ID, e
+				},
+				func() (bool, error) { return s.preflightUnlistedRefusal(send, t, a, &r) })
+		},
+		func() acceptResult { return decisionAnswerResult(a) })
+	if hasEarly {
+		return early, err
 	}
-	if _, unconfirmed := errors.AsType[*completedNodeWriteError](err); unconfirmed || errors.Is(err, agentdelivery.ErrDecisionResumePending) {
-		s.releaseTemporaryLink(ctx, t.ID, &r, s.decisionWriter(ctx, t.ID, a.AskedAt))
-		return decisionAnswerResult(&acceptance.Ask{Answer: &r}), nil
-	}
-	if errors.Is(err, acceptance.ErrStore) || errors.Is(err, acceptance.ErrRoundOver) {
-		return acceptResult{}, err
-	}
-	if err == nil || writeDelivered(err) == "yes" {
-		r.FeedItemID = item.ID
-		return s.confirmDecision(ctx, t.ID, a, r)
-	}
-	if r.NotSent() && a.Answer != nil && a.Answer.ProbeID != "" {
-		return decisionAnswerResult(&acceptance.Ask{Answer: &r}), nil
-	}
-	if err, saveErr := r.ResolveHandback(err, s.botLang(ctx), handback, writer); saveErr != nil {
-		return acceptResult{}, saveErr
-	} else if r.Observed == nil {
-		return s.recordedDeliveryFailure(ctx, t.ID, a.AskedAt, r, err)
-	} else if !r.HandbackPending() {
-		return acceptResult{}, err
-	} else {
-		return s.finishObservedDecision(ctx, t.ID, a, r, err)
-	}
+	_, unconfirmed := errors.AsType[*completedNodeWriteError](err)
+	ops := decisionAskOps{decisionReceiptHost: decisionReceiptHost{s}, id: t.ID, t: t, a: a}
+	return agentdelivery.SettleSubmit(ctx, ops, t.ID, a.AskedAt, r, a.Answer, feedItemID, err,
+		unconfirmed || errors.Is(err, agentdelivery.ErrDecisionResumePending),
+		errors.Is(err, acceptance.ErrStore) || errors.Is(err, acceptance.ErrRoundOver), writeDelivered(err) == "yes", handback)
 }
 func (s *Service) finishObservedDecision(ctx context.Context, id string, a *acceptance.Ask, r agentdelivery.DecisionAnswerReceipt, sendErr error) (acceptResult, error) {
 	if t, ok := s.todoNow(id); !ok || t.DoneAt != nil || a.Stale(taskFacts(t)) || !r.ValidFor(id, decisionReceiptKey(a.AskedAt)) {
 		return acceptResult{}, acceptance.ErrRoundOver
 	}
-	row := *r.Observed
-	if first, err := agentdelivery.RecordObservation(ctx, s.todoDB(), row); err != nil {
-		return acceptResult{}, err
-	} else if first {
-		s.decisionInserted(ctx, row)
-		s.ownerDecided(id, row.ID, a.WhyOwner)
-		s.decisionsChanged(ctx, id, row.CreatedAt)
-	}
-	result := acceptSucceeded()
-	r.Delivery = decisionAnswerSent
-	if sendErr != nil {
-		var err error
-		if result, err = s.decisionNotDelivered(ctx, id, a.AskedAt, r.Choice, sendErr); err != nil {
-			return acceptResult{}, err
-		}
-		r.Delivery, r.LastError = decisionAnswerNone, decisionNotDeliveredReason(result.undelivered, s.botLang(ctx))
-	} else if err := s.userDecided(ctx, id, a.AskedAt); err != nil {
-		return acceptResult{}, err
-	}
-	chosen, delivery := agentdelivery.ObservedChoice(r, a.Recommend, acceptance.TextAgent, acceptance.TextRecorded)
-	if err := s.endAsk(ctx, id, a.AskedAt, "", chosen, delivery, &r); err != nil {
-		return acceptResult{}, err
-	}
-	return result, nil
+	return agentdelivery.FinishObserved(ctx, s.todoDB(), r, a.Recommend, acceptance.TextAgent, acceptance.TextRecorded, sendErr,
+		func(row db.TodoDecisionRow) {
+			s.decisionInserted(ctx, row)
+			s.ownerDecided(id, row.ID, a.WhyOwner)
+			s.decisionsChanged(ctx, id, row.CreatedAt)
+		},
+		func(choice string, cause error) (acceptResult, string, error) {
+			res, err := s.decisionNotDelivered(ctx, id, a.AskedAt, choice, cause)
+			return res, decisionNotDeliveredReason(res.undelivered, s.botLang(ctx)), err
+		},
+		func() error { return s.userDecided(ctx, id, a.AskedAt) },
+		func(chosen, delivery string, rec *agentdelivery.DecisionAnswerReceipt) error {
+			return s.endAsk(ctx, id, a.AskedAt, "", chosen, delivery, rec)
+		},
+		acceptSucceeded)
 }

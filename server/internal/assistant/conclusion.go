@@ -659,6 +659,7 @@ func (s *Service) conclusionLink(ctx context.Context, t Todo, in conclusionInput
 // supersession note (#13112).
 func (s *Service) supersedeDecision(ctx context.Context, id, reason string) {
 	ended, ok := s.accept.Supersede(ctx, id, clip(oneLine(strings.TrimSpace(reason)), 300))
+	releaseExecuteWakeTodo(s, id)
 	if !ok {
 		return
 	}

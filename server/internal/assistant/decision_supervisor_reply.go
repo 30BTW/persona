@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
 	"github.com/nwverse/persona/server/internal/assistant/task/acceptance"
@@ -59,29 +60,23 @@ func (s *Service) supervisorDecisionSpoke(ctx context.Context, r SessionRef, at 
 		views = append(views, ownerwords.NewSupervisorCandidate(t.ID, t.Title, a.Headline, a.Reason, labels))
 	}
 	if len(matched) == 1 && len(candidates) == 1 && clientMsgID != "" {
-		s.holdSupervisorChoice(ctx, r, clientMsgID, matched[0].ID, at, text)
-		return
-	}
-	if len(matched) == 0 {
-		matched = relevantSupervisorTodos(text, candidates, views)
-	}
-	if len(matched) > 0 {
-		s.handBackSupervisorReplies(ctx, r, at, matched, text)
-	}
-}
-
-func relevantSupervisorTodos(text string, candidates []Todo, views []ownerwords.SupervisorCandidate) []Todo {
-	keep := ownerwords.RelevantSupervisorCardIDs(text, views)
-	if len(keep) == 0 {
-		return nil
-	}
-	out := make([]Todo, 0, len(keep))
-	for _, t := range candidates {
-		if _, ok := keep[t.ID]; ok {
-			out = append(out, t)
+		if a, ok := s.accept.Ask(matched[0].ID); ok && !agentdelivery.OptionGrantsExecute(a.Options, supervisorOptionLabel(text, a.Options)) {
+			s.holdSupervisorChoice(ctx, r, clientMsgID, matched[0].ID, at, text)
+			return
 		}
 	}
-	return out
+	if len(matched) == 0 {
+		keep := ownerwords.RelevantSupervisorCardIDs(text, views)
+		for _, t := range candidates {
+			if _, ok := keep[t.ID]; ok {
+				matched = append(matched, t)
+			}
+		}
+	}
+	if len(matched) > 0 {
+		acquireSupervisorExecuteScope(ctx, s, r.SessionID, matched)
+		s.handBackSupervisorReplies(ctx, r, at, matched, text)
+	}
 }
 
 // supervisedDecisionCandidates returns the open to-dos that conversation supervisorID
@@ -172,7 +167,7 @@ func (s *Service) settleSupervisorChoice(ctx context.Context, key [3]string, p s
 		return
 	}
 	label := supervisorOptionLabel(p.text, a.Options)
-	if label == "" {
+	if label == "" || agentdelivery.OptionGrantsExecute(a.Options, label) {
 		return
 	}
 	// Chat-typed settlement does not display the card's outbound preview; fail closed on composite grants. This is an

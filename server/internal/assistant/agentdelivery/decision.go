@@ -45,6 +45,7 @@ type decisionAnswerReceipt struct {
 	HandbackReason        string                     `json:"handback_reason,omitempty"`
 	PipelineResumePending bool                       `json:"pipeline_resume_pending,omitempty"`
 	ExecutionMode         string                     `json:"execution_mode,omitempty"`
+	GrantsExecute         bool                       `json:"grants_execute,omitempty"`
 	SuccessorRuntime      string                     `json:"successor_runtime,omitempty"`
 	WithSuccessor         bool                       `json:"with_successor,omitempty"` // it left with a new Agent's start
 	Choice                string                     `json:"choice"`
