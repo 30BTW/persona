@@ -148,3 +148,19 @@ func TestScopedConflictRecoveryReceipt(t *testing.T) {
 	publish(true, false)
 	publish(false, false)
 }
+
+func TestConflictNewHeadWithoutState(t *testing.T) {
+	at := time.Now()
+	var latest LatestPR
+	latest.Observe("", "b", false, true, at.Add(time.Second))
+	stale := func(head string) bool {
+		return latest.Stale(t.Context(), nil, "review_conflict", "url", head, at)
+	}
+	if !stale("a") || stale("b") || stale("") {
+		t.Fatal("only the previous conflict head should be rejected")
+	}
+	latest.Observe("", "a", false, true, at.Add(time.Second))
+	if stale("a") {
+		t.Fatal("equal-time disagreement cannot disprove the conflict")
+	}
+}

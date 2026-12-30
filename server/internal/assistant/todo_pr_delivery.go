@@ -300,7 +300,7 @@ func (s *Service) relayUnsupervisedCI(ctx context.Context, t Todo, ev prRoutedEv
 		return errors.Join(answer.cause, box.Discard(ctx, e))
 	}
 	id := namedClientID("pr_event-fallback\n" + answer.fallback.Round())
-	if ok, why := s.relayFallbackNotice(ctx, t, machine, conv, id, ev.PRURL, answer.cause.Error(), formatPREventForAgent(t, ev)); !ok {
+	if ok, why, _ := s.relayFallbackNotice(ctx, t, machine, conv, id, ev.PRURL, answer.cause.Error(), formatPREventForAgent(t, ev), func() bool { return true }); !ok {
 		return errors.New(why)
 	}
 	next, won, err := box.Dispatch(ctx, e, todoruntime.NewTransport(todoruntime.Relay(), id, machine, conv))

@@ -30,18 +30,24 @@ func (s *Service) externalInboxDB() externalInboxStore {
 	return store
 }
 
-func (s *Service) claimLegacyExternalInbox(ctx context.Context, snap record.InboxItem, todo string) (bool, error) {
+func (s *Service) reserveLegacyExternalInbox(ctx context.Context, snap record.InboxItem, todo string) (func(context.Context) error, bool, error) {
 	store := s.externalInboxDB()
 	if store == nil {
-		return true, nil
+		return nil, true, nil
 	}
 	s.inbox.sources.BackfillExternalPath(&snap)
 	events := source.Events(&snap, assistantwire.ExternalInboxEvent{}, nil, namedClientID)
 	if len(events) == 0 {
-		return true, nil
+		return nil, true, nil
 	}
 	owner := namedClientID("legacy Inbox forward\n" + snap.ID + "\n" + snap.Last + "\n" + todo)
-	return store.ClaimLegacyExternalInbox(ctx, events, owner, time.Now().UTC())
+	if db, ok := store.(interface {
+		ReserveLegacyExternalInbox(context.Context, []assistantwire.ExternalInboxEvent, string, time.Time) (func(context.Context) error, bool, error)
+	}); ok {
+		return db.ReserveLegacyExternalInbox(ctx, events, owner, time.Now().UTC())
+	}
+	won, err := store.ClaimLegacyExternalInbox(ctx, events, owner, time.Now().UTC())
+	return nil, won, err
 }
 
 // prepareExternalInbox checks opt-in in bulk before publishing the batch. The source

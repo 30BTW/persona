@@ -182,6 +182,10 @@ func (p *LatestPR) Observe(state, head string, clean, conflict bool, at time.Tim
 }
 
 func (p LatestPR) Stale(ctx context.Context, st receiptStore, kind, url, head string, at time.Time) bool {
+	// A conflict observation can identify a newer head even without a PR state.
+	if kind == "review_conflict" && p.state == "" && p.conflict && p.checked.After(at) {
+		p.state = "open"
+	}
 	return !p.ambiguous && StalePRWake(ctx, st, kind, url, head, at, p.state, p.head, p.clean && !p.conflict, p.checked)
 }
 

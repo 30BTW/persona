@@ -206,3 +206,33 @@ func TestExternalInboxSweepExcludesAnOverlappingManager(t *testing.T) {
 		t.Fatalf("second release: %v", err)
 	}
 }
+
+func TestLegacyForwardWithdrawOnlyFreshClaims(t *testing.T) {
+	d, ctx, now := open(t), t.Context(), time.Now()
+	event := func(id string) w.ExternalInboxEvent {
+		return w.ExternalInboxEvent{Key: id, Ref: ref{Provider: "github"}, EventID: w.ExternalEventID(id)}
+	}
+	old, fresh := event("previous"), event("withdraw")
+	if won, err := d.ClaimLegacyExternalInbox(ctx, []w.ExternalInboxEvent{old}, "first", now); !won || err != nil {
+		t.Fatal(won, err)
+	}
+	undo, won, err := d.ReserveLegacyExternalInbox(ctx, []w.ExternalInboxEvent{old, fresh}, "first", now)
+	if !won || err != nil || undo == nil {
+		t.Fatal(won, err)
+	}
+	if err := undo(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if won, err := d.ClaimLegacyExternalInbox(ctx, []w.ExternalInboxEvent{old}, "second", now); won || err != nil {
+		t.Fatal("released existing claim", err)
+	}
+	if won, err := d.ClaimLegacyExternalInbox(ctx, []w.ExternalInboxEvent{fresh}, "second", now); !won || err != nil {
+		t.Fatal("fresh claim stuck", err)
+	}
+	if err := undo(ctx); err == nil {
+		t.Fatal("stale rollback accepted")
+	}
+	if won, err := d.ClaimLegacyExternalInbox(ctx, []w.ExternalInboxEvent{fresh}, "first", now); won || err != nil {
+		t.Fatal("released the new owner", err)
+	}
+}

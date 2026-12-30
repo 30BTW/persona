@@ -11,6 +11,7 @@
   "archive_main": "主对话不能归档",
   "archive_background_supervisor": "后台督办对话不能归档",
   "supervision_source": "督办",
+  "inbox_verify_delivery": "此事件可能已送达，请核对后再处理。{url}",
   "task_notice_source": "任务「{title}」",
   "inbox_notice_source": "收件箱更新",
   "background_supervisor": "后台督办",

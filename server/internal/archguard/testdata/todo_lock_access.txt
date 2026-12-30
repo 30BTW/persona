@@ -89,7 +89,6 @@
 (*Service).followLinkedDeliveryPRs: mu
 (*Service).followStagePRs: mu
 (*Service).followUpsHeld: mu
-(*Service).forwardInboxToTodos: mu
 (*Service).groupCountLocked: mu
 (*Service).handOverTask: mu
 (*Service).hasRequestGate: mu

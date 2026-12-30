@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 func TestDecisionTerminalDoesNotInterpretTheReason(t *testing.T) {
@@ -274,8 +275,7 @@ func TestDecisionTerminalEventForwardingCannotSupplyRefusal(t *testing.T) {
 				}
 				wantReads = 0
 			case "inbox retry":
-				retry := &inboxTodoForwardRecord{MachineID: ag.MachineID, SessionID: ag.SessionID, WasResume: true}
-				result := s.deliverInboxForwardToTodo(t.Context(), &record.InboxItem{ID: "inbox-1"}, todo, "https://example.com/change", "Feedback", retry)
+				result := s.deliverInboxForwardToTodo(t.Context(), &record.InboxItem{ID: "inbox-1"}, todo, "https://example.com/change", "Feedback", &inboxTodoForwardRecord{MachineID: wireids.MachineID(ag.MachineID), SessionID: wireids.SessionID(ag.SessionID), WasResume: true})
 				if !strings.Contains(result.reason, "user's Resume") {
 					t.Fatalf("wrong forwarding result: %+v", result)
 				}

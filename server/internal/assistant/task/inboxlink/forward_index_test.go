@@ -83,6 +83,27 @@ func TestForwardIndexNotificationMatchesExactParkedObject(t *testing.T) {
 	}
 }
 
+func TestForwardRecipientsRequireIndependentLinks(t *testing.T) {
+	const a = "https://github.com/example/repo/issues/291"
+	const b = "https://github.com/example/repo/issues/292"
+	idx := NewForwardIndex()
+	idx.Add(NewForwardTask("a").WithDelivery(a, nil), nil, nil)
+	idx.Add(NewForwardTask("b").WithDelivery(b, nil), nil, nil)
+	item := &record.InboxItem{ID: "item", Last: "one", Connector: &assistantwire.InboxConnector{URL: a, OpenURL: b}}
+	matches := idx.Recipients(SubjectOf(item), nil)
+	if len(matches) != 2 || matches[0].TaskID() != "a" || matches[1].TaskID() != "b" {
+		t.Fatalf("independent links: %+v", matches)
+	}
+	item.TodoForward = &record.InboxTodoForward{TodoID: "a", Last: "one", Status: "forwarded"}
+	if !matches[0].Delivered(SubjectOf(item)) || matches[1].Delivered(SubjectOf(item)) {
+		t.Fatal("the row mark belongs only to a")
+	}
+	idx.Add(NewForwardTask("other").WithDelivery(a, nil), nil, nil)
+	if got := idx.Recipients(SubjectOf(item), nil); len(got) != 0 {
+		t.Fatalf("shared link broadcast: %+v", got)
+	}
+}
+
 func TestForwardIndexSharedNumberKindsAndCanonicalURLs(t *testing.T) {
 	prURL := "https://github.com/example/repo/pull/321"
 	issueURL := "https://github.com/example/repo/issues/322"

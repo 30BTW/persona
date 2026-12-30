@@ -11,6 +11,7 @@
   "archive_main": "メインチャットはアーカイブできません",
   "archive_background_supervisor": "バックグラウンド監督のチャットはアーカイブできません",
   "supervision_source": "監督",
+  "inbox_verify_delivery": "このイベントはすでに届いている可能性があります。対応する前にご確認ください。{url}",
   "task_notice_source": "タスク「{title}」",
   "inbox_notice_source": "受信トレイの更新",
   "background_supervisor": "バックグラウンド監督",

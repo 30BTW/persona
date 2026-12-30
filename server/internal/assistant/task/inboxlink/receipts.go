@@ -47,6 +47,10 @@ func (r *Receipts[T]) ready() bool {
 
 // Load reads the stored receipts once. A failed read leaves them unread: an empty set must never replace what is stored.
 func (r *Receipts[T]) Load(ctx context.Context, st ReceiptStore) error {
+	return r.load(ctx, st, false)
+}
+
+func (r *Receipts[T]) load(ctx context.Context, st ReceiptStore, intents bool) error {
 	if r.ready() {
 		return nil
 	}
@@ -55,10 +59,15 @@ func (r *Receipts[T]) Load(ctx context.Context, st ReceiptStore) error {
 	if r.ready() {
 		return nil
 	}
-	var stored map[string]T
+	var stored, pending map[string]T
 	if st != nil {
 		if _, err := st.Setting(ctx, ReceiptsKey, &stored); err != nil {
 			return err
+		}
+		if intents {
+			if _, err := st.Setting(ctx, ForwardIntentKey, &pending); err != nil {
+				return err
+			}
 		}
 	}
 	r.mu.Lock()
@@ -69,6 +78,16 @@ func (r *Receipts[T]) Load(ctx context.Context, st ReceiptStore) error {
 		if _, _, _, unsure, _ := rec.Receipt(); unsure {
 			r.pend(key, rec)
 		}
+	}
+	// A crash may leave a preparation behind after its receipt was committed.
+	for key, intent := range pending {
+		if rec, ok := r.kept[key]; ok {
+			_, last, settled, _, _ := rec.Receipt()
+			if _, version, _, _, _ := intent.Receipt(); settled && version == last {
+				continue
+			}
+		}
+		r.pend(key, intent)
 	}
 	r.loaded = true
 	return nil
@@ -82,6 +101,10 @@ func (r *Receipts[T]) Claim(ctx context.Context, st ReceiptStore, key, last stri
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	return r.claim(key, last)
+}
+
+func (r *Receipts[T]) claim(key, last string) (claimed bool, pending *T, err error) {
 	if r.inFlight[key] {
 		return false, nil, nil
 	}

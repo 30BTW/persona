@@ -120,6 +120,14 @@ var errReceiptTaken = errors.New("another route owns the Inbox event")
 // receipt is complete from the scoped worker's point of view. Only the original
 // Inbox version and recipient can retry it, through the legacy delivery path.
 func (s *Store) ClaimLegacyExternalInbox(ctx context.Context, events []assistantwire.ExternalInboxEvent, owner string, now time.Time) (bool, error) {
+	_, won, err := s.ReserveLegacyExternalInbox(ctx, events, owner, now)
+	return won, err
+}
+
+// ReserveLegacyExternalInbox returns a rollback for a proven non-send. A
+// reentrant claim may already have delivered, so never add it to the undo set.
+func (s *Store) ReserveLegacyExternalInbox(ctx context.Context, events []assistantwire.ExternalInboxEvent, owner string, now time.Time) (func(context.Context) error, bool, error) {
+	var fresh []assistantwire.ExternalInboxEvent
 	ordered := slices.Clone(events)
 	slices.SortFunc(ordered, func(a, b assistantwire.ExternalInboxEvent) int { return cmp.Compare(a.Key, b.Key) })
 	err := s.database.Transaction(ctx, func(tx pgx.Tx) error {
@@ -132,6 +140,7 @@ func (s *Store) ClaimLegacyExternalInbox(ctx context.Context, events []assistant
 				return err
 			}
 			if tag.RowsAffected() != 0 {
+				fresh = append(fresh, event)
 				continue
 			}
 			var watchOnly bool
@@ -155,6 +164,7 @@ func (s *Store) ClaimLegacyExternalInbox(ctx context.Context, events []assistant
 					event.Ref, event.EventID, owner); err != nil {
 					return err
 				}
+				fresh = append(fresh, event)
 				continue
 			}
 			return errReceiptTaken
@@ -162,9 +172,37 @@ func (s *Store) ClaimLegacyExternalInbox(ctx context.Context, events []assistant
 		return nil
 	})
 	if errors.Is(err, errReceiptTaken) {
-		return false, nil
+		return nil, false, nil
 	}
-	return err == nil, err
+	if err != nil || len(fresh) == 0 {
+		return nil, err == nil, err
+	}
+	return func(ctx context.Context) error {
+		return s.database.Transaction(ctx, func(tx pgx.Tx) error {
+			for _, event := range fresh {
+				// Preserve watch processing and any independently recorded input.
+				tag, err := tx.Exec(ctx, `
+					DELETE FROM assistant_external_inbox_events
+					WHERE external_ref = $1 AND event_id = $2 AND NOT watch_only AND completed
+					  AND input = jsonb_build_object('legacy_forward_claim', $3::text)`, event.Ref, event.EventID, owner)
+				if err != nil {
+					return err
+				}
+				if tag.RowsAffected() == 0 {
+					tag, err = tx.Exec(ctx, `
+						UPDATE assistant_external_inbox_events SET input = input - 'legacy_forward_claim'
+						WHERE external_ref = $1 AND event_id = $2 AND watch_only AND input->>'legacy_forward_claim' = $3`, event.Ref, event.EventID, owner)
+					if err != nil {
+						return err
+					}
+					if tag.RowsAffected() == 0 {
+						return errReceiptTaken
+					}
+				}
+			}
+			return nil
+		})
+	}, true, nil
 }
 
 const externalInboxSweepLeaseName = "persona.external_inbox_sweep"

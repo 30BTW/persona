@@ -116,7 +116,7 @@ type inboxBook struct {
 	// Deterministic PR/Issue to-do auto-forwarding state (inbox_forward.go).
 	forwarding         sync.Mutex
 	forwardAgain       atomic.Bool
-	forwards           inboxlink.Receipts[inboxTodoForwardRecord]
+	forwards           inboxlink.ForwardLedger
 	taskTerm           taskapp.TerminalQueue
 	debounceWake       inboxautoagent.WakeAlarm         // single coalesced timer waking handInbox when chat debounce elapses
 	autoStartWake      inboxautoagent.WakeAlarm         // single coalesced timer waking checkInboxAutoAgents for sub-minute delays
