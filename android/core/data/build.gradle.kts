@@ -70,5 +70,8 @@ tasks.withType<Test>().configureEach {
     systemProperty("persona.continuity", continuity.get())
     systemProperty("persona.continuity.frameScheduler", "persona.core.data.FlushContinuityFrameScheduler")
     systemProperty("persona.sort", sortShadow.get())
-    if (name == "testDebugUnitTest") forkEvery = 1
+    if (name == "testDebugUnitTest") {
+        forkEvery = 1
+        maxParallelForks = 1
+    }
 }

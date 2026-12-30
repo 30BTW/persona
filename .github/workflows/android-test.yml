@@ -32,14 +32,15 @@ jobs:
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 11
       matrix:
-        # Six lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
-        lane: [lint, build-checks, test-feature-0, test-core-module, test-feature-1-app, core-only-hub]
+        # Eleven lanes balanced by task time; each runs its share in one Gradle invocation (scripts/ci/android-shards.py).
+        lane: [lint-core-module, lint-feature, lint-app-platform, build-checks, test-feature-chat, test-feature-settings, test-feature-other, test-core-module, test-app-platform, core-alone, hub-editions]
     env:
-      # Heavy self-hosted runners (10–30 vCPU, 28–110 GB RAM) can safely raise Gradle workers and daemon heaps
-      # above the 16 GB local/hosted defaults in android/gradle.properties.
+      # Heavy self-hosted runners (10–30 vCPU, 28–110 GB RAM) can safely raise Gradle workers, daemon heaps,
+      # and intra-module test forks above the 16 GB local defaults in android/gradle.properties.
       ANDROID_CI_MAX_WORKERS: '8'
+      ANDROID_CI_TEST_FORKS: '4'
       ANDROID_CI_GRADLE_JVMARGS: '-Xmx12g -Xss2m -Dfile.encoding=UTF-8'
       ANDROID_CI_KOTLIN_JVMARGS: '-Xmx10g -Xss2m'
     outputs:
@@ -56,15 +57,74 @@ jobs:
         with:
           ref: ${{ inputs.commit || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - id: preinstalled
+        name: Detect preinstalled Android toolchain and caches
+        run: |
+          set -euo pipefail
+          has_jdk=false
+          for candidate in "${JAVA_HOME:-}" /usr/lib/jvm/temurin-21-jdk-amd64 /usr/lib/jvm/temurin-21-jdk-arm64; do
+            if [[ -n "$candidate" && -x "$candidate/bin/java" && -x "$candidate/bin/javac" ]] &&
+               "$candidate/bin/java" -version 2>&1 | grep -E 'version "21(\.|")' >/dev/null; then
+              printf 'JAVA_HOME=%s\n' "$candidate" >> "$GITHUB_ENV"
+              printf '%s/bin\n' "$candidate" >> "$GITHUB_PATH"
+              has_jdk=true
+              break
+            fi
+          done
+          printf 'jdk=%s\n' "$has_jdk" >> "$GITHUB_OUTPUT"
+
+          has_sdk=false
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}"
+          if [[ -f "$sdk/platforms/android-37.0/android.jar" &&
+                -d "$sdk/build-tools/37.0.0" &&
+                -d "$sdk/platform-tools" &&
+                -f "$sdk/ndk/29.0.14206865/source.properties" ]]; then
+            printf 'ANDROID_HOME=%s\n' "$sdk" >> "$GITHUB_ENV"
+            printf 'ANDROID_SDK_ROOT=%s\n' "$sdk" >> "$GITHUB_ENV"
+            has_sdk=true
+          fi
+          printf 'sdk=%s\n' "$has_sdk" >> "$GITHUB_OUTPUT"
+
+          has_rust=false
+          if command -v rustup >/dev/null 2>&1; then
+            installed=$(rustup target list --installed --toolchain 1.98.0 2>/dev/null || true)
+            if printf '%s\n' "$installed" | grep -Fx aarch64-linux-android >/dev/null &&
+               printf '%s\n' "$installed" | grep -Fx x86_64-linux-android >/dev/null; then
+              has_rust=true
+            fi
+          fi
+          printf 'rust=%s\n' "$has_rust" >> "$GITHUB_OUTPUT"
+
+          has_robolectric=false
+          if [[ -d "$HOME/.m2/repository/org/robolectric/android-all" &&
+                -d "$HOME/.m2/repository/org/robolectric/android-all-instrumented" &&
+                -d "$HOME/.m2/repository/org/robolectric/nativeruntime-dist-compat" ]] &&
+             find "$HOME/.m2/repository/org/robolectric/android-all-instrumented" -name '*.jar' -print -quit | grep -q . &&
+             find "$HOME/.m2/repository/org/robolectric/nativeruntime-dist-compat" -name '*.jar' -print -quit | grep -q .; then
+            has_robolectric=true
+          fi
+          printf 'robolectric=%s\n' "$has_robolectric" >> "$GITHUB_OUTPUT"
+
+          has_gradle_wrapper=false
+          if [[ -d "$HOME/.gradle/wrapper/dists" && -d "$HOME/.gradle/caches/modules-2" ]] &&
+             find "$HOME/.gradle/wrapper/dists" -name 'gradle-9.8.2-bin*' -print -quit | grep -q . &&
+             [[ -d "$HOME/.gradle/init.d" ]] &&
+             find "$HOME/.gradle/init.d" -name '*.gradle*' -print -quit | grep -q .; then
+            has_gradle_wrapper=true
+          fi
+          printf 'gradle=%s\n' "$has_gradle_wrapper" >> "$GITHUB_OUTPUT"
+      - if: steps.preinstalled.outputs.jdk != 'true'
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - uses: android-actions/setup-android@v3
+      - if: steps.preinstalled.outputs.sdk != 'true'
+        uses: android-actions/setup-android@v3
         with:
           # The default also installs the legacy `tools` package, which the SDK repository no longer has.
           packages: platform-tools
       - name: Install Android SDK
+        if: steps.preinstalled.outputs.sdk != 'true'
         run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0' 'ndk;29.0.14206865'
       - name: Pin the reviewed NDK for native builds
         run: |
@@ -76,13 +136,16 @@ jobs:
           printf 'ANDROID_NDK_HOME=%s\n' "$NDK_ROOT" >> "$GITHUB_ENV"
           printf 'ANDROID_NDK_ROOT=%s\n' "$NDK_ROOT" >> "$GITHUB_ENV"
       - name: Install Rust Android targets
+        if: steps.preinstalled.outputs.rust != 'true'
         run: rustup target add --toolchain 1.98.0 aarch64-linux-android x86_64-linux-android
-      - uses: gradle/actions/setup-gradle@v4
+      - if: steps.preinstalled.outputs.gradle != 'true'
+        uses: gradle/actions/setup-gradle@v4
         with:
           # Only a manual main run may populate caches; PRs and other refs only restore.
           cache-read-only: ${{ github.event_name != 'workflow_dispatch' || github.ref != 'refs/heads/main' }}
       - name: Restore public Robolectric runtime dependencies
         id: robolectric
+        if: steps.preinstalled.outputs.robolectric != 'true'
         uses: actions/cache/restore@v4
         with:
           # Never cache Maven settings, credentials or unrelated/private artifacts.
@@ -99,7 +162,7 @@ jobs:
         id: checks
         run: scripts/ci/android.sh --lane '${{ matrix.lane }}' --profile
       - name: Save public Robolectric runtime dependencies
-        if: success() && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.robolectric.outputs.cache-hit != 'true'
+        if: success() && steps.preinstalled.outputs.robolectric != 'true' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && steps.robolectric.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
