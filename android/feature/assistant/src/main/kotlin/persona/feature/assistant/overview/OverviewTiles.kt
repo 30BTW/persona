@@ -7,6 +7,10 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +41,7 @@ private enum class Tile(val title: Int, val icon: PhIcon, val hue: JHue) {
 
 @Composable
 internal fun OverviewTiles(morning: OverviewMorning, now: ZonedDateTime, actions: OverviewActions) {
+    val meeting = nextMeeting(morning.agenda, now.toInstant())
     val tiles = Tile.entries.filter { it != Tile.Knowledge || morning.showKnowledge }
     BoxWithConstraints(Modifier.fillMaxWidth().testTag("overview-tiles")) {
         val columns = if (maxWidth >= Tokens.Size.box300 * LocalDensity.current.fontScale) 2 else 1
@@ -48,14 +53,14 @@ internal fun OverviewTiles(morning: OverviewMorning, now: ZonedDateTime, actions
                             Tile.Computers -> actions.onOpenComputers
                             Tile.Tokens -> actions.onOpenTokens
                             Tile.Knowledge -> actions.onOpenKnowledge
-                            Tile.Calendar -> actions.onOpenCalendar
+                            Tile.Calendar -> calendarAction(meeting, now, actions)
                         }
                         MorningTile(tile, onOpen, Modifier.weight(1f).fillMaxHeight()) {
                             when (tile) {
                                 Tile.Computers -> Computers(morning.computers)
                                 Tile.Tokens -> TokensToday(morning)
                                 Tile.Knowledge -> Knowledge(morning)
-                                Tile.Calendar -> Calendar(morning, now)
+                                Tile.Calendar -> Calendar(meeting, morning.calendarStatus, now)
                             }
                         }
                     }
@@ -155,22 +160,34 @@ private fun timeText(at: Instant?, now: ZonedDateTime): String =
     else DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(currentLocale).format(at.atZone(now.zone))
 
 @Composable
-private fun Calendar(morning: OverviewMorning, now: ZonedDateTime) {
-    val at = now.toInstant()
-    val current = morning.agenda.firstOrNull { it.ongoing(at) }
-    val next = current ?: morning.agenda.firstOrNull { it.kind == AgendaKind.Meeting && it.start != null && it.start > at }
-        ?: morning.agenda.firstOrNull { it.start != null && it.start > at }
-        ?: morning.agenda.firstOrNull { it.start == null }
+private fun Calendar(next: AgendaItem?, status: CalendarStatus, now: ZonedDateTime) {
     if (next == null) {
-        TileDetail(stringResource(when {
-            morning.checkingDay -> R.string.assistant_morning_loading
-            morning.dayFailed -> R.string.assistant_morning_missing
-            else -> R.string.assistant_morning_nothing_upcoming
+        TileDetail(stringResource(when (status) {
+            CalendarStatus.Checking -> R.string.assistant_morning_loading
+            CalendarStatus.Unavailable -> R.string.assistant_morning_calendar_unavailable
+            CalendarStatus.Synced -> R.string.assistant_morning_no_synced_events
+            CalendarStatus.Ready -> R.string.assistant_morning_nothing_upcoming
         }))
     } else {
-        Metric(if (current != null) stringResource(R.string.assistant_morning_now) else timeText(next.start, now))
+        val time = if (next.ongoing(now.toInstant())) stringResource(R.string.assistant_morning_now) else timeText(next.start, now)
+        Metric(time, if (status == CalendarStatus.Synced) stringResource(R.string.assistant_morning_synced) else null)
         TileDetail(next.title)
+        if (status == CalendarStatus.Unavailable) TileDetail(stringResource(R.string.assistant_morning_calendar_stale))
     }
+}
+
+/** A Today-only snapshot carries no detail ID. Show exactly the selected event without guessing a destination. */
+@Composable
+private fun calendarAction(event: AgendaItem?, now: ZonedDateTime, actions: OverviewActions): () -> Unit {
+    if (event == null || event.eventId != null) return { actions.onOpenCalendar(event?.eventId) }
+    var showing by remember(event) { mutableStateOf(false) }
+    if (showing) {
+        val format = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(currentLocale)
+        val span = listOfNotNull(event.start, event.end).joinToString(" – ") { format.format(it.atZone(now.zone)) }
+        JDialog(onDismiss = { showing = false }, title = event.title, text = span,
+            dismiss = stringResource(persona.core.designsystem.R.string.designsystem_close) to { showing = false })
+    }
+    return { showing = true }
 }
 
 internal fun LazyListScope.overviewAgenda(
@@ -187,7 +204,12 @@ internal fun LazyListScope.overviewAgenda(
         }
     }
     if (items.isEmpty() && !morning.dayFailed) item("agenda-clear") {
-        Text(stringResource(if (morning.checkingDay) R.string.assistant_morning_loading else R.string.assistant_morning_free), color = PersonaTheme.palette.ink2, style = PersonaTheme.type.callout,
+        val message = when {
+            morning.checkingDay -> R.string.assistant_morning_loading
+            morning.calendarStatus == CalendarStatus.Synced -> R.string.assistant_morning_no_synced_agenda
+            else -> R.string.assistant_morning_free
+        }
+        Text(stringResource(message), color = PersonaTheme.palette.ink2, style = PersonaTheme.type.callout,
             modifier = Modifier.padding(horizontal = Tokens.Space.xs))
     }
     itemsIndexed(items, key = { _, event -> event.key }) { index, event ->
@@ -213,14 +235,13 @@ private fun AgendaRow(event: AgendaItem, now: ZonedDateTime, actions: OverviewAc
         event.end != null -> timeText(event.end, now)
         else -> null
     }
-    JRow(Modifier.testTag(event.key), onClick = {
-        when (event.kind) {
-            AgendaKind.Meeting -> actions.onOpenMainChat()
-            AgendaKind.Personal -> actions.onOpenPersonalTodo(event.id)
-            AgendaKind.Task -> actions.onOpenTodo(event.id)
-            AgendaKind.Routine -> event.chat?.let(actions.onOpenAssistantChat) ?: actions.onOpenSchedule()
-        }
-    }) {
+    val open: () -> Unit = when (event.kind) {
+        AgendaKind.Meeting -> calendarAction(event, now, actions)
+        AgendaKind.Personal -> ({ actions.onOpenPersonalTodo(event.id) })
+        AgendaKind.Task -> ({ actions.onOpenTodo(event.id) })
+        AgendaKind.Routine -> ({ event.chat?.let(actions.onOpenAssistantChat) ?: actions.onOpenSchedule() })
+    }
+    JRow(Modifier.testTag(event.key), onClick = open) {
         val clockWidth = if (currentLocale.language == "en") Tokens.Size.box80 else Tokens.Size.box64
         Column(Modifier.width(clockWidth * LocalDensity.current.fontScale).padding(end = Tokens.Space.xs)) {
             Text(timeText(event.start, now), style = PersonaTheme.type.label, color = if (running) palette.accent else palette.ink2)

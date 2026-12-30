@@ -90,7 +90,7 @@ data class OverviewActions(
     val onOpenComputers: () -> Unit = {},
     val onOpenTokens: () -> Unit = {},
     val onOpenKnowledge: () -> Unit = {},
-    val onOpenCalendar: () -> Unit = {},
+    val onOpenCalendar: (String?) -> Unit = {},
     val onOpenPersonalTodo: (String) -> Unit = {},
     val onOpenSchedule: () -> Unit = {},
     val onOpenAssistantChat: (SessionKey) -> Unit = {},

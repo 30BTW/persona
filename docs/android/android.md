@@ -185,15 +185,21 @@ Overview serves people checking their day. Computers uses the live machine roste
 for CPU (weighted by cores) and memory (used bytes over capacity). Tokens uses the last of the server's seven daily
 buckets for today's total, including cache reads and writes. Knowledge uses the selected assistant's completed entry
 counts, with a separate counting state. It appears only when the knowledge page is available. Its document and project
-figures are subsets of the total. The calendar prioritizes a meeting in progress, then the next meeting or scheduled item.
+figures are subsets of the total.
 
-Today lists the selected main chat's cached Today meetings, dated open tasks, the optional personal calendar and enabled
-routines. A personal item present in both sources has one row. The schedule uses the server's occurrence times, omits
-the pending skip and labels the latest run with its reported phase. Personal To-dos opens in Day from the calendar tile.
-Without that module the tile opens Tasks, or Scheduled tasks when Tasks is unavailable. The sidebar keeps its usual
-list default. Pull to refresh retries independent reads. Failed reads retain the last good values within the same day
-and assistant. Switching assistants clears them. The existing arrangement and folds still govern Needs you, Unread,
-In progress and extensions.
+Calendar (#49807) shows an ongoing or upcoming calendar event. With the Events pages available, Overview reads
+the selected assistant's synced `GET /api/v1/kb/events` list on entry, resume, reconnect and pull to refresh.
+The list covers multiple days, so it stays out of the metrics poll. The phone uses the event span in its local day,
+including an overnight event. A synced list can lag the provider. Its empty state describes synced events only.
+A failed read says the calendar is unavailable. A transient failure can keep a dated result with a warning.
+
+Today combines those events with the main conversation's already delivered Today meetings, dated open tasks,
+personal deadlines and enabled routines. A matching event opens the assistant's Events detail from either place.
+A meeting known only to Today shows its title and times. With no upcoming event the tile opens Events, or the main
+conversation when Events is absent. Reading Overview never creates a Today card. Personal items keep their own
+detail and appear once. Routines use the server's occurrence times, omit the pending skip and show the latest run's
+reported phase. The sidebar, arrangement and folds keep their existing defaults. Changing day, time zone or
+assistant resets the morning reads.
 
 People using Agents can enable Highlights in Settings › Labs and select it from the grouping menu. That selection is
 local to this phone, pairing and assistant. It never overwrites the shared grouping. The visible page reads

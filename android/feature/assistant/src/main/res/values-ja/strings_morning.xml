@@ -20,4 +20,9 @@
     <string name="assistant_morning_free">今日の予定はありません。</string>
     <string name="assistant_morning_failed">一部の情報を更新できませんでした。</string>
     <string name="assistant_morning_loading">今日の予定を確認中…</string>
+    <string name="assistant_morning_calendar_unavailable">カレンダーを利用できません</string>
+    <string name="assistant_morning_no_synced_events">同期した今後の予定はありません</string>
+    <string name="assistant_morning_synced">同期済み</string>
+    <string name="assistant_morning_calendar_stale">カレンダーを更新できませんでした</string>
+    <string name="assistant_morning_no_synced_agenda">表示できる同期済みの予定やタスクはありません。</string>
 </resources>

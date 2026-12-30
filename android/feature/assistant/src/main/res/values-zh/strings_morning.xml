@@ -20,4 +20,9 @@
     <string name="assistant_morning_free">今天没有安排。</string>
     <string name="assistant_morning_failed">部分内容未能刷新。</string>
     <string name="assistant_morning_loading">正在查看今日安排…</string>
+    <string name="assistant_morning_calendar_unavailable">日历暂时不可用</string>
+    <string name="assistant_morning_no_synced_events">已同步的日程中暂无后续安排</string>
+    <string name="assistant_morning_synced">已同步</string>
+    <string name="assistant_morning_calendar_stale">日历未能刷新</string>
+    <string name="assistant_morning_no_synced_agenda">暂无已同步的日程或待办事项。</string>
 </resources>

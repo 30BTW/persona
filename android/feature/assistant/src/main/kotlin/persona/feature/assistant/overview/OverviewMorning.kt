@@ -32,15 +32,21 @@ import persona.core.contracts.MetricsDashboard
 import persona.core.contracts.SessionKey
 import persona.core.contracts.Todo
 import persona.core.contracts.api.AssistantManagement
+import persona.core.contracts.api.ConnectionState
+import persona.core.contracts.api.KnowledgeEntry
+import persona.core.contracts.api.KnowledgeKind
 import persona.core.contracts.api.KnowledgeOverview
+import persona.core.contracts.api.KnowledgeRepository
 import persona.core.contracts.api.MachineMetricsApi
 import persona.core.contracts.api.PersonalTodoCalendar
 import persona.core.contracts.api.PersonalTodoCalendarQuery
 import persona.core.contracts.api.PersonalTodosApi
+import persona.core.contracts.api.RequestManager
 import persona.core.contracts.api.Run
 import persona.core.contracts.api.ScheduledRunPhase
 import persona.core.contracts.api.ScheduledTask
 import persona.core.contracts.api.UsageDay
+import persona.core.contracts.api.hubCodedFailure
 import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.parseTime
 import persona.feature.assistant.proactive.conversation
@@ -50,16 +56,24 @@ import persona.feature.assistant.validDates
 internal class MorningRead<T> {
     var value by mutableStateOf<T?>(null)
     var failed by mutableStateOf(false)
+    var denied by mutableStateOf(false)
     suspend fun load(read: suspend () -> T) {
         try {
             val result = withContext(Dispatchers.IO) { read() }
             currentCoroutineContext().ensureActive()
             value = result
             failed = false
+            denied = false
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
+            // An explicit access refusal invalidates data kept across transient network failures.
+            val refusal = hubCodedFailure(error)
+            if (refusal?.status == 401 || refusal?.status == 403 || refusal?.code == "kb_disabled") {
+                denied = true
+                value = null
+            }
             failed = true
         }
     }
@@ -106,23 +120,75 @@ internal data class AgendaItem(
     val end: Instant? = null,
     val phase: ScheduledRunPhase? = null,
     val chat: SessionKey? = null,
+    val eventId: String? = null,
 ) {
     val key get() = "agenda:$kind:$id"
     fun ongoing(now: Instant) = start != null && start <= now && end != null && end > now
 }
 
-/** Only meetings already delivered to the selected assistant's Today card. Reading Overview never opens a chat. */
-internal fun todayMeetings(feed: List<FeedItem>, day: LocalDate): List<AgendaItem> {
-    val card = feed.lastOrNull { it.kind == "today" && it.field("date") == day.toString() } ?: return emptyList()
-    val meetings = (card.body as? JsonObject)?.get("meetings") as? JsonArray ?: return emptyList()
-    return meetings.mapIndexedNotNull { index, value ->
+internal enum class CalendarStatus { Checking, Ready, Synced, Unavailable }
+
+internal data class DayMeetings(val status: CalendarStatus, val items: List<AgendaItem>)
+
+/** Read the same authorized event list as Knowledge. Never visit a chat or trigger a Today write. */
+internal suspend fun syncedMeetings(repository: KnowledgeRepository, manager: TaskManagerID, now: ZonedDateTime) =
+    withContext(RequestManager(manager.raw)) {
+        calendarEntries(repository.list(KnowledgeKind.Events).items, now)
+    }
+
+internal fun calendarEntries(entries: List<KnowledgeEntry>, now: ZonedDateTime): List<AgendaItem> {
+    val events = entries.filter { it.kind == KnowledgeKind.Events.wire }
+    val timed = events.mapNotNull { entry ->
+        val start = parseTime(entry.startAt) ?: return@mapNotNull null
+        if (entry.id.isBlank() || entry.name.isBlank()) return@mapNotNull null
+        AgendaItem(AgendaKind.Meeting, "event:${entry.id}", entry.name, start, parseTime(entry.endAt), eventId = entry.id)
+    }
+    // An older hub can list entries without clock spans. It cannot confirm an empty day.
+    check(events.isEmpty() || timed.isNotEmpty())
+    return timed.filter { it.overlapsDay(now) }
+}
+
+private fun AgendaItem.overlapsDay(now: ZonedDateTime): Boolean {
+    val day = now.toLocalDate()
+    val from = day.atStartOfDay(now.zone).toInstant()
+    val to = day.plusDays(1).atStartOfDay(now.zone).toInstant()
+    return start != null && start < to && (start >= from || end != null && end > from)
+}
+
+internal fun dayMeetings(
+    feed: List<FeedItem>, now: ZonedDateTime, synced: List<AgendaItem>?, checking: Boolean, failed: Boolean,
+    denied: Boolean = false,
+): DayMeetings {
+    if (denied) return DayMeetings(CalendarStatus.Unavailable, emptyList())
+    val card = feed.lastOrNull { it.kind == "today" && it.field("date") == now.toLocalDate().toString() }
+    val meetings = (card?.body as? JsonObject)?.get("meetings") as? JsonArray
+    val cached = meetings?.mapIndexedNotNull { index, value ->
         val meeting = value as? JsonObject ?: return@mapIndexedNotNull null
-        fun field(key: String) = (meeting[key] as? JsonPrimitive)?.contentOrNull
+        fun field(key: String) = (meeting[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
         val time = parseTime(field("start")) ?: return@mapIndexedNotNull null
         val title = field("title")?.takeIf(String::isNotBlank) ?: return@mapIndexedNotNull null
         AgendaItem(AgendaKind.Meeting, "${card.id}:$index", title, time, parseTime(field("end")))
+    }.orEmpty()
+    val status = when {
+        failed -> CalendarStatus.Unavailable
+        card?.field("calendar") == "ready" -> CalendarStatus.Ready
+        card?.field("calendar") == "unavailable" -> CalendarStatus.Unavailable
+        synced != null -> CalendarStatus.Synced
+        checking || card?.field("calendar") == "reading" -> CalendarStatus.Checking
+        else -> CalendarStatus.Unavailable
     }
+    // Today has no event IDs and can abbreviate titles. Prefer a matching entry with a detail route.
+    val saved = synced.orEmpty()
+    return DayMeetings(status, saved + cached.filter { row ->
+        row.overlapsDay(now) && saved.none {
+            it.start == row.start && it.end == row.end &&
+                (it.title == row.title || row.title.endsWith("…") && it.title.startsWith(row.title.dropLast(1)))
+        }
+    })
 }
+
+internal fun nextMeeting(agenda: List<AgendaItem>, now: Instant): AgendaItem? =
+    agenda.firstOrNull { it.kind == AgendaKind.Meeting && (it.ongoing(now) || it.start != null && it.start > now) }
 
 internal fun todayAgenda(
     now: ZonedDateTime, meetings: List<AgendaItem>, todos: List<Todo>, personal: PersonalTodoCalendar?,
@@ -174,6 +240,7 @@ class OverviewMorning internal constructor(
     internal val knowledge: KnowledgeOverview?,
     internal val showKnowledge: Boolean,
     internal val agenda: List<AgendaItem>,
+    internal val calendarStatus: CalendarStatus,
     internal val checkingDay: Boolean = false,
     internal val dayFailed: Boolean = false,
     internal val failed: Boolean = false,
@@ -190,6 +257,8 @@ fun rememberOverviewMorning(
     metrics: MachineMetricsApi?,
     management: AssistantManagement,
     showKnowledge: Boolean,
+    eventsRepository: KnowledgeRepository?,
+    connection: ConnectionState,
     personalApi: PersonalTodosApi?,
     todos: List<Todo>,
     feed: List<FeedItem>,
@@ -201,16 +270,23 @@ fun rememberOverviewMorning(
     val dashboard = remember { MorningRead<MetricsDashboard>() }
     val usage = remember { MorningRead<List<UsageDay>>() }
     val knowledge = remember { MorningRead<KnowledgeOverview>() }
+    val synced = remember(connection == ConnectionState.Revoked) { MorningRead<List<AgendaItem>>() }
     val calendar = remember { MorningRead<PersonalTodoCalendar>() }
     val tasks = remember { MorningRead<List<ScheduledTask>>() }
     val runs = remember { MorningRead<List<Run>>() }
     var refresh by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
-    if (visible) LaunchedEffect(lifecycle, metrics, refresh) {
+    if (visible) LaunchedEffect(lifecycle, metrics, eventsRepository, refresh) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            // The events list spans more than today. Read on entry, reconnect and pull-to-refresh,
+            // keeping it out of the frequent machine metrics poll.
+            var firstRead = true
             while (true) {
                 try {
                     coroutineScope {
+                        if (firstRead && eventsRepository != null) launch {
+                            synced.load { syncedMeetings(eventsRepository, manager, now) }
+                        }
                         if (metrics != null) launch { dashboard.load { metrics.dashboard() } }
                         management.usageHistory?.let { api -> launch { usage.load { api.usageDays(7).validDates().days } } }
                         if (showKnowledge) launch { knowledge.load { management.knowledgeOverview() } }
@@ -223,20 +299,28 @@ fun rememberOverviewMorning(
                 } finally {
                     refreshing = false
                 }
+                firstRead = false
                 delay(30_000)
             }
         }
     }
-    val events = remember(feed, todos, calendar.value, tasks.value, runs.value) {
-        todayAgenda(now, todayMeetings(feed, day), todos, calendar.value, tasks.value.orEmpty(), runs.value.orEmpty())
+    val meetings = remember(feed, synced.value, synced.failed, synced.denied, eventsRepository, connection) {
+        val connecting = connection == ConnectionState.Connecting
+        dayMeetings(feed, now, synced.value, checking = eventsRepository != null || connecting,
+            failed = synced.failed || !connecting && (connection != ConnectionState.Online || showKnowledge && eventsRepository == null),
+            denied = synced.denied || connection == ConnectionState.Revoked)
+    }
+    val events = remember(meetings, todos, calendar.value, tasks.value, runs.value) {
+        todayAgenda(now, meetings.items, todos, calendar.value, tasks.value.orEmpty(), runs.value.orEmpty())
     }
     val computers = remember(machines, dashboard.value, now) { computerSummary(machines, dashboard.value, now.toInstant()) }
     OverviewMorning(
         computers, usage.value, knowledge.value, showKnowledge, events,
-        checkingDay = (tasks.value == null && !tasks.failed) ||
+        calendarStatus = meetings.status,
+        checkingDay = meetings.status == CalendarStatus.Checking || (tasks.value == null && !tasks.failed) ||
             (personalApi != null && calendar.value == null && !calendar.failed),
-        dayFailed = tasks.failed || calendar.failed,
-        failed = dashboard.failed || usage.failed || knowledge.failed || calendar.failed || tasks.failed || runs.failed,
+        dayFailed = tasks.failed || calendar.failed || meetings.status == CalendarStatus.Unavailable,
+        failed = synced.failed || dashboard.failed || usage.failed || knowledge.failed || calendar.failed || tasks.failed || runs.failed,
         refreshing = refreshing,
         refresh = {
             refreshing = true

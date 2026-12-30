@@ -1044,8 +1044,9 @@ real name stays a tap away for the people who need it (#26534, `docs/assistant/m
 Android Overview (#47544) uses the iPhone morning layout for people checking their day. Its date, greeting and work
 summary lead into equal-height pairs of Computers, Tokens today, Knowledge base and Calendar cards. Use one column
 when two readable cards would not fit at the chosen text scale. Use the existing card, hue, sparkline, section and row
-components. Keep the clock column separate from the title in Today. Open personal items in their own calendar and
-preserve the order and visibility of the existing arranged sections.
+components. Keep the clock column separate from the title in Today. Calendar shows only calendar events (#49807).
+The tile and the matching Today row open the same event. Keep personal deadlines and scheduled tasks in Today with
+their own destinations. Preserve the order and visibility of the existing arranged sections.
 
 Web task acceptance uses one inset card per criterion: readable status, original evidence, dated external observations, and reviewer provenance. Existing authenticated file/HTML viewers and image thumbnails open the evidence. Unknown or old PR observations never imply a current merge. Review-list progress counts the criteria marked met by the current ledger, excluding server-expired evidence. The Needs You panel places decisions above optional owner acceptance, retaining their existing separate count meanings; combined tasks appear once, with a compact acceptance summary below their decision. Full detail uses the same order. Revision-bound per-item Pass/Return reuse Button and Dialog; returning requires a reason, preserves that draft on failure, and never changes another criterion or answers a task-level decision.
 

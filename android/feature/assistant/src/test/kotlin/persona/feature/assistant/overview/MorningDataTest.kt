@@ -3,14 +3,20 @@ package persona.feature.assistant.overview
 import java.time.ZonedDateTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.*
 import org.junit.Test
 import persona.core.contracts.*
+import persona.core.contracts.api.KnowledgeEntry
 import persona.core.contracts.api.PersonalTodoCalendar
 import persona.core.contracts.api.Run
 import persona.core.contracts.api.ScheduledRunPhase
 import persona.core.contracts.api.ScheduledTask
+import persona.core.contracts.generated.TaskManagerID
 import persona.core.contracts.generated.TodoID
+import persona.core.hub.HttpKnowledgeRepository
 
 class MorningDataTest {
     private val now = ZonedDateTime.parse("2026-12-22T09:30:00+08:00")
@@ -29,11 +35,11 @@ class MorningDataTest {
     }
 
     @Test fun agendaUsesTheDayBoundaryAndThePersonalCalendarOwnsAnOverlappingItem() {
-        val meetings = todayMeetings(listOf(
+        val meetings = dayMeetings(listOf(
             FeedItem("m", kind = "today", body = JsonCodec.parseToJsonElement("""
                 {"date":"2026-12-22","meetings":[{"title":"Review","start":"2026-12-22T01:00:00Z","end":"2026-12-22T02:00:00Z"}]}
             """.trimIndent())),
-        ), now.toLocalDate())
+        ), now, synced = null, checking = false, failed = false).items
         val entries = todayAgenda(now, meetings, listOf(
             Todo(id = "a", title = "Mirror", dueDate = "2026-12-22"),
             Todo(id = "b", title = "Tomorrow", dueAt = "2026-12-22T16:00:00Z"),
@@ -52,6 +58,76 @@ class MorningDataTest {
         assertEquals(ScheduledRunPhase.Failed, entries[1].phase)
         assertEquals(SessionKey("desk", "chat"), entries[1].chat)
         assertTrue(entries[2].ongoing(now.toInstant()))
+    }
+
+    @Test fun coldOverviewReadsOnlySelectedAssistantsEventsAndClearsRefusedData() = runBlocking {
+        MockWebServer().use { server ->
+            val repository = HttpKnowledgeRepository(HubScope("demo", "generation"), server.url("/").toString(),
+                "fixture-token", OkHttpClient(), { true })
+            val read = MorningRead<List<AgendaItem>>()
+            suspend fun load(code: Int, body: String) {
+                server.enqueue(MockResponse().setResponseCode(code).setBody(body))
+                read.load { syncedMeetings(repository, TaskManagerID("second"), now) }
+                val request = server.takeRequest()
+                assertEquals("GET", request.method)
+                assertEquals("/api/v1/kb/events?manager=second", request.path)
+            }
+            load(200, """{"items":[{"kind":"events","id":"one","name":"Review","start_at":"2026-12-22T02:00:00Z","end_at":"2026-12-22T02:45:00Z"}]}""")
+            val day = dayMeetings(emptyList(), now, read.value, checking = false, failed = read.failed)
+            assertEquals(CalendarStatus.Synced, day.status)
+            assertEquals("one", nextMeeting(day.items, now.toInstant())?.eventId)
+            load(503, """{"code":"offline"}""")
+            assertEquals(day.items, read.value)
+            assertEquals(CalendarStatus.Unavailable, dayMeetings(emptyList(), now, read.value, false, read.failed).status)
+            load(403, """{"code":"forbidden"}""")
+            assertNull(read.value)
+            assertTrue(read.failed)
+            assertTrue(read.denied)
+            load(200, """{"items":[]}""")
+            assertEquals(emptyList<AgendaItem>(), read.value)
+            assertFalse(read.failed)
+            assertFalse(read.denied)
+            assertEquals(4, server.requestCount)
+        }
+    }
+
+    @Test fun calendarDayUsesLocalOverlapAndDoesNotPromoteDeadlinesOrRoutines() {
+        fun event(id: String, at: String, end: String? = null) =
+            KnowledgeEntry("events", id, id, startAt = at, endAt = end)
+        val data = listOf(
+            event("ended", "2026-12-21T15:00:00Z", "2026-12-21T16:00:00Z"),
+            event("overnight", "2026-12-21T15:00:00Z", "2026-12-22T02:00:00Z"),
+            event("late", "2026-12-22T15:59:59Z"),
+            event("tomorrow", "2026-12-22T16:00:00Z"),
+            KnowledgeEntry("recordings", "other", "Recording", startAt = "2026-12-22T01:00:00Z"),
+        )
+        val events = calendarEntries(data, now)
+        assertEquals(listOf("overnight", "late"), events.map { it.eventId })
+        assertEquals("tomorrow", calendarEntries(data, now.plusDays(1)).single().eventId)
+        val tasks = listOf(AgendaItem(AgendaKind.Personal, "all-day", "Due", null),
+            AgendaItem(AgendaKind.Routine, "routine", "Briefing", now.plusMinutes(1).toInstant()))
+        assertNull(nextMeeting(tasks, now.toInstant()))
+        assertEquals("overnight", nextMeeting(tasks + events, now.toInstant())?.eventId)
+        assertEquals("late", nextMeeting(tasks + events, now.plusMinutes(30).toInstant())?.eventId)
+        assertTrue(runCatching { calendarEntries(listOf(KnowledgeEntry("events", "old", "Date unknown",
+            updated = "2026-12-22T01:00:00Z")), now) }.isFailure)
+    }
+
+    @Test fun todayStatusIsIndependentAndAStoredEventOwnsOverlappingRows() {
+        fun card(date: String, status: String, rows: String = "[]") = FeedItem("card", kind = "today",
+            body = JsonCodec.parseToJsonElement("""{"date":"$date","calendar":"$status","meetings":$rows}"""))
+        fun day(status: String) = dayMeetings(listOf(card("2026-12-22", status)), now, null, false, false)
+        assertEquals(CalendarStatus.Unavailable, day("unavailable").status)
+        assertEquals(CalendarStatus.Unavailable, day("unknown").status)
+        assertEquals(CalendarStatus.Ready, day("ready").status)
+        assertEquals(CalendarStatus.Checking, day("reading").status)
+        val rows = """[{"title":"Review","start":"2026-12-22T02:00:00Z","end":"2026-12-22T03:00:00Z"}]"""
+        val feed = listOf(card("2026-12-22", "ready", rows), card("2026-12-21", "unavailable"))
+        val saved = calendarEntries(listOf(KnowledgeEntry("events", "first", "Review",
+            startAt = "2026-12-22T10:00:00+08:00", endAt = "2026-12-22T11:00:00+08:00")), now)
+        assertEquals(saved, dayMeetings(feed, now, saved, false, false).items)
+        assertTrue(dayMeetings(feed, now, saved, false, true, denied = true).items.isEmpty())
+        assertTrue(dayMeetings(feed, now.plusDays(1), null, false, false).items.isEmpty())
     }
 
     @Test fun failedRefreshKeepsGoodDataAndCancellationIsNotAFailure() = runBlocking {

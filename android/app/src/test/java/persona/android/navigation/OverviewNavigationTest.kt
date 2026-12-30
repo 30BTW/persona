@@ -6,12 +6,23 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import java.io.File
 import org.junit.Test
+import persona.android.ui.overviewCalendarRoute
+import persona.core.contracts.api.KnowledgeKind
 import persona.core.navigation.AssistantRoute
+import persona.core.navigation.KnowledgeDetailRoute
+import persona.core.navigation.KnowledgeKindRoute
 import persona.core.navigation.OverviewRoute
 import persona.core.navigation.TodoDetailRoute
 import persona.feature.assistant.AssistantSidebarShade
 
 class OverviewNavigationTest {
+
+    @Test fun calendarOpensTheSelectedAssistantsEventOrTheEventsListOnlyWhenServed() {
+        assertEquals(KnowledgeDetailRoute(KnowledgeKind.Events, "event", "second"),
+            overviewCalendarRoute(true, "event", "second"))
+        assertEquals(KnowledgeKindRoute(KnowledgeKind.Events), overviewCalendarRoute(true, null, "second"))
+        assertEquals(null, overviewCalendarRoute(false, "event", "second"))
+    }
 
     @Test fun overviewRouteIsRetainedSidebarPlaceWithCanonicalShadeAndHostId() {
         assertTrue(retainsSidebarComposition(OverviewRoute))

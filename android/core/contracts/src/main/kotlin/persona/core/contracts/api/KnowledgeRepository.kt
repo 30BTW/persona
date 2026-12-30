@@ -85,6 +85,9 @@ data class KnowledgeEntry(
     val parent: String? = null,
     /** A project's milestone flags (#12927); null without any and from an older hub. Read only on Android. */
     val milestones: List<KnowledgeMilestone>? = null,
+    /** Calendar span supplied by the hub. An entry's update time is not an event time. */
+    @SerialName("start_at") val startAt: String? = null,
+    @SerialName("end_at") val endAt: String? = null,
 ) {
     val key: String get() = "$kind/$id"
 }

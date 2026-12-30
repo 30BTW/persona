@@ -1,5 +1,11 @@
 # Lessons: Android
 
+## Test Overview before opening a conversation (#49807)
+
+A cached Today card depends on visiting the main conversation and on the card surviving feed eviction. Exercise a
+cold Overview with one routine, then add a synced event and follow both taps to its detail. Test a refused read
+after a successful one. An empty response from a synced list only describes what has been imported.
+
 ## A kept link does not say how a task ended (#11854)
 
 A hand-off card took "it still has a to-do id" to mean "the to-do is there". Once a to-do outside the list window kept its

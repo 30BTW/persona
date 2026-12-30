@@ -34,9 +34,11 @@ import persona.core.contracts.Interaction
 import persona.core.contracts.Session
 import persona.core.contracts.Todo
 import persona.core.contracts.api.AskAnswer
+import persona.core.contracts.api.ConnectionState
 import persona.core.contracts.api.CurrentAssistant
 import persona.core.contracts.api.ExtensionUiPlace
 import persona.core.contracts.api.HubConnection
+import persona.core.contracts.api.KnowledgeKind
 import persona.core.contracts.api.OverviewNavigationApi
 import persona.core.contracts.api.TaskAnswerDelivery
 import persona.core.contracts.api.hubCodedFailure
@@ -58,12 +60,13 @@ import persona.core.navigation.ChatRoute
 import persona.core.navigation.ConversationKind
 import persona.core.navigation.InboxItemRoute
 import persona.core.navigation.InboxRoute
+import persona.core.navigation.KnowledgeDetailRoute
+import persona.core.navigation.KnowledgeKindRoute
 import persona.core.navigation.KnowledgeRoute
 import persona.core.navigation.MachinesRoute
 import persona.core.navigation.ModelPurposeRoute
 import persona.core.navigation.Navigator
 import persona.core.navigation.OverviewRoute
-import persona.core.navigation.PersonalCalendarRoute
 import persona.core.navigation.PersonalTodoDetailRoute
 import persona.core.navigation.ResolvedRoute
 import persona.core.navigation.SidebarScheduleRoute
@@ -177,6 +180,12 @@ internal fun EntryProviderScope<NavKey>.shellOverviewAndScheduleEntries(
     }
 }
 
+internal fun overviewCalendarRoute(eventPages: Boolean, eventId: String?, manager: String): NavKey? = when {
+    !eventPages -> null
+    eventId == null -> KnowledgeKindRoute(KnowledgeKind.Events)
+    else -> KnowledgeDetailRoute(KnowledgeKind.Events, eventId, manager)
+}
+
 @Composable
 private fun ShellOverviewPage(
     navigator: Navigator,
@@ -275,6 +284,12 @@ private fun ShellOverviewPage(
     val routing = remember(currentAssistant, features, session) { shellTasksRouting(currentAssistant, features, session) }
     val management = remember(session, currentAssistant.choice) { session.assistantManagement?.forManager(currentAssistant.id) }
     val showKnowledge = session.knowledge != null && LocalModulePlaces.current.serves(KnowledgeRoute::class)
+    val eventPages = showKnowledge && LocalModulePlaces.current.serves(KnowledgeKindRoute::class) &&
+        LocalModulePlaces.current.serves(KnowledgeDetailRoute::class)
+    val connection by session.connection.state.collectAsStateWithLifecycle()
+    val eventsRepository = if (eventPages && connection == ConnectionState.Online) {
+        session.knowledge.current.collectAsStateWithLifecycle().value
+    } else null
     val feeds by (session.tasks?.feeds ?: remember { MutableStateFlow(emptyMap()) }).collectAsStateWithLifecycle()
     val main = assistantSnapshot.mainSession?.takeIf { assistantSnapshot.managerId == currentAssistant.id }
     var now by remember { mutableStateOf(ZonedDateTime.now()) }
@@ -297,6 +312,8 @@ private fun ShellOverviewPage(
             metrics = session.metrics,
             management = scoped,
             showKnowledge = showKnowledge,
+            eventsRepository = eventsRepository,
+            connection = connection,
             personalApi = session.personalTodosApi.takeIf { routing.personalTodosAvailable },
             todos = scopedTodos,
             feed = main?.let { feeds[it.sessionId] }.orEmpty(),
@@ -310,6 +327,7 @@ private fun ShellOverviewPage(
 
     val actions = remember(
         routing,
+        eventPages,
         scopedTodos,
         context,
         navigator,
@@ -325,12 +343,9 @@ private fun ShellOverviewPage(
             onOpenComputers = { onSidebarDestination(MachinesRoute) },
             onOpenTokens = { navigator.navigate(UsageCalendarRoute) },
             onOpenKnowledge = { onSidebarDestination(KnowledgeRoute) },
-            onOpenCalendar = {
-                when {
-                    routing.personalTodosAvailable -> navigator.navigate(PersonalCalendarRoute)
-                    routing.coreTasksActive -> onSidebarDestination(routing.primaryListRoute)
-                    else -> onSidebarDestination(SidebarScheduleRoute)
-                }
+            onOpenCalendar = { eventId ->
+                val destination = overviewCalendarRoute(eventPages, eventId, currentAssistant.id)
+                if (destination != null) navigator.navigate(destination) else onShowAssistantHome()
             },
             onOpenSchedule = { onSidebarDestination(SidebarScheduleRoute) },
             onOpenPersonalTodo = { id -> navigator.navigate(PersonalTodoDetailRoute(routing.managerId.raw, id)) },

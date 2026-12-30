@@ -40,6 +40,47 @@ class OverviewMorningTest {
     @Config(sdk = [35], qualifiers = "en-w320dp-h860dp-xhdpi")
     fun narrowLargeText() = render(true)
 
+    @Test
+    @Config(sdk = [35], qualifiers = "en-w400dp-h860dp-xhdpi")
+    fun routineIsNeverCalendarContentAndTodayOnlyMeetingsKeepTheirDetails() {
+        val now = ZonedDateTime.parse("2026-12-22T09:12:00Z")
+        val routine = AgendaItem(AgendaKind.Routine, "task", "Morning briefing", now.plusMinutes(18).toInstant())
+        var status by mutableStateOf(CalendarStatus.Unavailable)
+        var cached by mutableStateOf(false)
+        var dark by mutableStateOf(false)
+        var picked = ""
+        val actions = OverviewActions(onOpenCalendar = { picked = it ?: "events" }, onOpenSchedule = { picked = "schedule" })
+        rule.setContent {
+            PersonaTheme(darkTheme = dark, reduceMotion = true) {
+                val meeting = AgendaItem(AgendaKind.Meeting, "card", "Project sync", now.toInstant(), now.plusHours(1).toInstant())
+                val morning = OverviewMorning(ComputerSummary(2, 2, 34.0, 62.0, null),
+                    listOf(10L, 16L, 8L, 22L, 19L, 34L, 26L).map { UsageDay(input = it * 100_000L) },
+                    KnowledgeOverview(1256, 322, 48, 0), true, if (cached) listOf(meeting, routine) else listOf(routine),
+                    calendarStatus = status, dayFailed = status == CalendarStatus.Unavailable)
+                OverviewScreen(OverviewSnapshot(), emptyList(), emptyList(), null, actions, now = now, onBack = {}, morning = morning)
+            }
+        }
+        val tile = rule.onNodeWithTag("overview-tile-Calendar")
+        for (night in listOf(false, true)) {
+            rule.runOnIdle { dark = night }
+            rule.waitForIdle()
+            val dir = File("build/morning").apply { mkdirs() }
+            File(dir, "offline-$night.png").outputStream().use {
+                rule.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it)
+            }
+        }
+        tile.assert(hasText("Calendar unavailable")).assert(!hasText(routine.title)).performClick()
+        assertEquals("events", picked)
+        rule.runOnIdle { status = CalendarStatus.Ready }
+        tile.assert(hasText("No upcoming events")).assert(!hasText(routine.title))
+        rule.onNodeWithTag(routine.key).performScrollTo().performClick()
+        assertEquals("schedule", picked)
+        rule.runOnIdle { cached = true }
+        tile.performScrollTo().performClick()
+        rule.onNode(hasText("Project sync") and hasAnyAncestor(isDialog())).assertIsDisplayed()
+        assertEquals("schedule", picked)
+    }
+
     private fun render(large: Boolean) {
         val now = ZonedDateTime.parse("2026-12-22T09:12:00Z")
         val snapshot = OverviewSnapshot(
@@ -51,14 +92,15 @@ class OverviewMorningTest {
             listOf(10L, 16L, 8L, 22L, 19L, 34L, 26L).map { UsageDay(input = it * 100_000L) },
             KnowledgeOverview(1256, 322, 48, 0), true,
             listOf(
-                AgendaItem(AgendaKind.Meeting, "daily", "Design review", now.plusMinutes(18).toInstant(), now.plusMinutes(48).toInstant()),
+                AgendaItem(AgendaKind.Meeting, "daily", "Design review", now.plusMinutes(18).toInstant(), now.plusMinutes(48).toInstant(), eventId = "review"),
                 AgendaItem(AgendaKind.Personal, "todo", "Pick up groceries", now.plusHours(3).toInstant()),
                 AgendaItem(AgendaKind.Routine, "task", "Evening briefing", now.plusHours(9).toInstant()),
             ),
+            calendarStatus = CalendarStatus.Synced,
         )
         var picked = ""
         val actions = OverviewActions(onOpenComputers = { picked = "computers" }, onOpenTokens = { picked = "tokens" },
-            onOpenCalendar = { picked = "calendar" }, onOpenKnowledge = { picked = "knowledge" },
+            onOpenCalendar = { picked = it ?: "calendar" }, onOpenKnowledge = { picked = "knowledge" },
             onOpenPersonalTodo = { picked = it }, onOpenSchedule = { picked = "schedule" }, onOpenMainChat = { picked = "chat" })
         var dark by mutableStateOf(false)
         var style by mutableStateOf(AppStyle.Glass)
@@ -83,10 +125,10 @@ class OverviewMorningTest {
         }
         for (name in listOf("Computers", "Tokens", "Knowledge", "Calendar")) {
             rule.onNodeWithTag("overview-tile-$name").performScrollTo().performClick()
-            assertEquals(name.lowercase(), picked)
+            assertEquals(if (name == "Calendar") "review" else name.lowercase(), picked)
         }
         rule.onNodeWithTag("agenda:Meeting:daily").performScrollTo().performClick()
-        assertEquals("chat", picked)
+        assertEquals("review", picked)
         rule.onNodeWithTag("agenda:Personal:todo").performScrollTo().performClick()
         assertEquals("todo", picked)
         rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasTestTag("agenda:Routine:task"))
