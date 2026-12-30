@@ -24,8 +24,8 @@ SWITCH = 'PERSONA_LEAN_DEV_BUILD'
 # What the iPhone app depends on in every build, in project.yml's order, and what only the whole build adds. A package
 # that gives the app more than one product is listed once per product, as package/product.
 ALWAYS = ['LiveCommunicationKit.framework', 'PersonaWire', 'PersonaWire/PersonaExtensionWire', 'PersonaClientInfo',
-          'PersonaWidgets', 'PersonaNotify', 'MarkdownUI', 'BeautifulUI', 'PersonaSSH', 'PersonaKit', 'PersonaCore',
-          'PersonaTerminalVT', 'MarqueeGlow', 'SentrySDK/Sentry', 'PersonaScreenKit', 'PersonaInputKit',
+          'PersonaAppCore', 'PersonaWidgets', 'PersonaNotify', 'MarkdownUI', 'BeautifulUI', 'PersonaSSH', 'PersonaKit',
+          'PersonaCore', 'PersonaTerminalVT', 'MarqueeGlow', 'SentrySDK/Sentry', 'PersonaScreenKit', 'PersonaInputKit',
           'PersonaModuleAPI', 'PersonaNavigationSchedules', 'PersonaIntegrations', 'PersonaAgentSwitch',
           'TasksKernel/TasksKernel', 'TasksKernel/PersonalTodos', 'TasksKernel/TaskWorkspace']
 WHOLE_ONLY = ['PersonaWatch', 'PersonaShare']
@@ -100,16 +100,20 @@ class LeanDevBuildTests(unittest.TestCase):
         self.assertEqual(lean_targets, whole_targets)
         self.assertEqual(lean['schemes'], whole['schemes'])
 
-    def test_client_info_is_shared_without_pulling_in_a_feature_module(self):
-        consumers = {'Persona', 'PersonaVision', 'PersonaWatch', 'PersonaShare', 'PersonaVisionShare',
-                     'PersonaWidgets', 'PersonaWatchWidgets', 'PersonaVisionWidgets', 'PersonaTests'}
+    def test_package_consumers_do_not_depend_on_optional_modules_or_lean_builds(self):
+        consumers = {
+            'PersonaClientInfo': {'Persona', 'PersonaVision', 'PersonaWatch', 'PersonaShare', 'PersonaVisionShare',
+                                  'PersonaWidgets', 'PersonaWatchWidgets', 'PersonaVisionWidgets', 'PersonaTests'},
+            'PersonaAppCore': {'Persona', 'PersonaVision', 'PersonaTests'},
+        }
         for switches in ({}, {SWITCH: 'YES'}, {'PERSONA_CORE_ONLY': 'YES'}, {SWITCH: 'YES', 'PERSONA_CORE_ONLY': 'YES'}):
             with self.subTest(switches=switches):
                 project = dump(**switches)
-                self.assertEqual(project['packages']['PersonaClientInfo'], {'path': 'Packages/PersonaClientInfo'})
-                linked = {name for name, target in project['targets'].items()
-                          if {'package': 'PersonaClientInfo'} in target.get('dependencies', [])}
-                self.assertEqual(linked, consumers)
+                for package, expected in consumers.items():
+                    self.assertEqual(project['packages'][package], {'path': f'Packages/{package}'})
+                    linked = {name for name, target in project['targets'].items()
+                              if {'package': package} in target.get('dependencies', [])}
+                    self.assertEqual(linked, expected, package)
                 if 'PERSONA_CORE_ONLY' in switches:
                     for name in ('Persona', 'PersonaVision'):
                         paths = [s['path'] for s in project['targets'][name]['sources']]
@@ -404,6 +408,10 @@ class LeanBuildNoteTests(unittest.TestCase):
                                   "-scheme PersonaWatch -destination 'generic/platform=watchOS Simulator' "
                                   '-derivedDataPath build/DerivedData build)')
         self.assertEqual(subprocess.run([host_bash.bash(), '-n', '-c', command], capture_output=True, timeout=30).returncode, 0)
+
+    def test_app_core_is_built_in_lean_mode_and_needs_no_watch_or_share_note(self):
+        self.write('apple/Packages/PersonaAppCore/Sources/PersonaAppCore/HintWindow.swift', 'new\n')
+        self.assertEqual(self.note(), '')
 
     def test_a_client_info_package_change_names_the_whole_build(self):
         self.write('apple/Packages/PersonaClientInfo/Sources/PersonaClientInfo/AppVersion.swift', 'new\n')

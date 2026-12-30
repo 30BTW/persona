@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Persona
+import PersonaAppCore
 import PersonaWire
 
 /// An Agents list in sight shares the `sessions_list` hints of a short window too (#16758; #9487 out of sight, the web's

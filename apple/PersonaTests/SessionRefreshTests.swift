@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Persona
+import PersonaAppCore
 
 @MainActor
 struct SessionRefreshTests {

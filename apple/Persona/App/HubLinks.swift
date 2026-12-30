@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaAppCore
 import PersonaModuleAPI
 #if canImport(UIKit)
 import UIKit

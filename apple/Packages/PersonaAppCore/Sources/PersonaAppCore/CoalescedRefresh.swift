@@ -4,7 +4,7 @@ import Foundation
 /// No cooldown: unclassified todo/session hints may carry critical state. The owner fences publication
 /// when its hub or local mutation revision changes.
 @MainActor
-final class CoalescedRefresh {
+public final class CoalescedRefresh {
     private struct Pending {
         var ticket: UInt64
         var operation: @MainActor () async -> Void
@@ -24,17 +24,19 @@ final class CoalescedRefresh {
     private var active: (ticket: UInt64, task: Task<Void, Never>)?
     private var waiters: [UUID: Waiter] = [:]
 
+    public init() {}
+
     /// Invalidations during a read keep just one latest pending read. Cancelling the returned wait
     /// does not cancel the shared read or drop its dirty follow-up.
     @discardableResult
-    func invalidate(operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+    public func invalidate(operation: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let stream = enqueue(manual: false, afterCurrent: false, operation: operation)
         return Task { for await _ in stream {} }
     }
 
     /// Manual reads may join an in-flight read. A write confirmation must use `afterCurrent`, so a
     /// GET started before the write can never stand in for its confirmation. Neither adds a delay.
-    func refresh(afterCurrent: Bool = false, operation: @escaping @MainActor () async -> Void) async {
+    public func refresh(afterCurrent: Bool = false, operation: @escaping @MainActor () async -> Void) async {
         // A completed write still needs confirmation even if its UI caller stopped waiting.
         guard afterCurrent || !Task.isCancelled else { return }
         let stream = enqueue(manual: true, afterCurrent: afterCurrent, operation: operation)
@@ -43,7 +45,7 @@ final class CoalescedRefresh {
 
     /// Ends all old waits immediately, even if the old transport ignores cancellation. A new generation
     /// starts independently; the owner must reject the old operation's eventual publication.
-    func reset() {
+    public func reset() {
         epoch &+= 1
         active?.task.cancel()
         active = nil

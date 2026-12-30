@@ -1,10 +1,9 @@
-import Foundation
+import PersonaAppCore
 import Testing
-@testable import Persona
 
 /// A bounded scheduler drain, not a wall-clock delay or an unbounded polling loop.
 @MainActor
-func waitForRefreshTest(_ condition: @MainActor () -> Bool) async throws {
+private func waitForRefreshTest(_ condition: @MainActor () -> Bool) async throws {
     for _ in 0..<10_000 {
         if condition() { return }
         await Task.yield()
@@ -228,5 +227,28 @@ struct CoalescedRefreshTests {
         await new.value
         await joined.value
         #expect(gate.starts == 2)
+    }
+}
+
+@MainActor
+struct HintWindowTests {
+    @Test func cancellingAWaitDoesNotStartANewWindow() async throws {
+        let timer = RefreshOperationGate()
+        var now = ContinuousClock.now
+        let window = HintWindow(now: { now }, sleep: { _ in await timer.read() })
+        defer { window.reset(); timer.close() }
+        try await window.enter()
+        now = now.advanced(by: .milliseconds(500))
+        var finished = false
+        let waiting = Task {
+            defer { finished = true }
+            try await window.enter()
+        }
+        defer { waiting.cancel() }
+        try await waitForRefreshTest { timer.starts == 1 }
+        waiting.cancel() // The injected timer is still blocked. Cancellation must release the caller itself.
+        try await waitForRefreshTest { finished }
+        await #expect(throws: CancellationError.self) { try await waiting.value }
+        #expect(window.remaining == HintWindow.length - .milliseconds(500))
     }
 }

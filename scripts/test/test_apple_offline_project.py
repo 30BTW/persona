@@ -102,6 +102,14 @@ class AppleOfflineProjectTests(unittest.TestCase):
             self.assertNotIn(name, self.result['targets'])
             self.assertNotIn(name, dependencies)
 
+    def test_app_core_is_linked_only_by_the_hosts_and_hosted_tests(self):
+        for project, expected in ((self.base, {'Persona', 'PersonaVision', 'PersonaTests'}),
+                                  (self.result, {'Persona', 'PersonaTests'})):
+            self.assertEqual(project['packages']['PersonaAppCore'], {'path': 'Packages/PersonaAppCore'})
+            linked = {name for name, target in project['targets'].items()
+                      if any(d.get('package') == 'PersonaAppCore' for d in target.get('dependencies', []))}
+            self.assertEqual(linked, expected)
+
     def test_test_host_and_loader_are_canonical(self):
         tests = self.result['targets']['PersonaTests']
         self.assertEqual(tests, self.base['targets']['PersonaTests'])

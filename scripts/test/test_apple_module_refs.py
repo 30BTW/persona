@@ -28,6 +28,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "i18n"))
 import apple_comments  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import module_classification  # noqa: E402
+from client_domain_rules import parse_manifest  # noqa: E402
 
 BASELINE = Path(__file__).resolve().with_name("apple_module_refs_baseline.json")
 
@@ -226,6 +227,37 @@ class AppleModuleRefsTests(unittest.TestCase):
                          "python3 scripts/test/test_apple_module_refs.py --list shows each reference")
         self.assertEqual(shrunk, [], "fewer module references than the baseline: run "
                          "python3 scripts/test/test_apple_module_refs.py --update and commit the baseline")
+
+    def test_app_core_scheduling_is_a_leaf(self):
+        package = ROOT / 'apple/Packages/PersonaAppCore'
+        manifest = (package / 'Package.swift').read_text()
+        self.assertNotRegex(blank(manifest), r'\.\s*package\s*\(')
+        targets = parse_manifest(str(package), 'Package.swift', manifest)
+        self.assertEqual({t.name: t.deps for t in targets},
+                         {'PersonaAppCore': [], 'PersonaAppCoreTests': ['PersonaAppCore']})
+        scanned = set(swift_files())
+        for source in (package / 'Sources').rglob('*.swift'):
+            self.assertIn(source.relative_to(ROOT), scanned)
+            code = blank(source.read_text())
+            for module in re.findall(r'\bimport\s+(\w+)', code):
+                self.assertEqual(module, 'Foundation', source)
+            self.assertNotRegex(code, r'\bAppModel\b')
+        for name in ('CoalescedRefresh', 'HintWindow'):
+            source = package / 'Sources/PersonaAppCore' / f'{name}.swift'
+            self.assertRegex(blank(source.read_text()), rf'@MainActor\s+public final class {name}\b')
+
+    def test_app_core_consumers_import_it_directly(self):
+        # The pairing coordinator and TodoStore extensions call methods on inferred scheduler types.
+        uses = re.compile(r'\b(?:CoalescedRefresh|HintWindow|snapshotRefresh|PersonaAppCore)\b')
+        todo_reads = re.compile(r'\breads\s*\.\s*(?:invalidate|refresh|reset)\b')
+        for path in swift_files():
+            text = (ROOT / path).read_text()
+            if not uses.search(text) and 'TodoStore' not in text:
+                continue
+            code = blank(text)
+            self.assertNotRegex(code, r'@_exported\s+import\s+PersonaAppCore\b', path)
+            if 'Packages' not in path.parts and (uses.search(code) or ('TodoStore' in code and todo_reads.search(code))):
+                self.assertRegex(code, r'(?m)^import PersonaAppCore\s*$', path)
 
     def test_every_module_directory_exists_and_declares_types(self):
         syms = symbols(list(swift_files()))

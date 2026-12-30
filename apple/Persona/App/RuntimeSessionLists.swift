@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaAppCore
 
 /// The Agents list's window is separate from the detail/session index. Filtering one list must not erase open chats.
 @MainActor @Observable final class RuntimeSessionLists {

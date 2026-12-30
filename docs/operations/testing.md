@@ -1628,6 +1628,11 @@ widgets and extensions included. Its tests run with `xcrun swift test --package-
 applies to a package's dependencies, so PersonaWire must build without warnings for any package that depends on it to pass
 the same flag; a file inside the package never imports `PersonaWire` itself.
 
+**PersonaAppCore** (`apple/Packages/PersonaAppCore`, #49263): the iOS and Vision apps share refresh scheduling. The lean
+build includes it; the watch and extensions do not. Run `swift test --package-path apple/Packages/PersonaAppCore -Xswiftc
+-warnings-as-errors` for the pure tests. Run `SessionRefreshTests` and `SessionHintsInSightTests` in `PersonaTests` for
+list integration and `TodoCacheTests` for publication after writes and hub changes.
+
 **PersonaCore** (`apple/Packages/PersonaCore`, #6871): the iOS-only binding of the shared Rust continuity core. Run
 `native/app-core/scripts/build-apple.sh` before XcodeGen / package resolution, then `xcrun swift test --package-path
 apple/Packages/PersonaCore -Xswiftc -warnings-as-errors` (after `sim.sh`, whose `--simulator` build has no macOS slice,

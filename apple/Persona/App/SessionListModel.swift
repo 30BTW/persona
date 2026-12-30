@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import PersonaAppCore
 import PersonaWire
 
 /// One filtered, frozen list window. HTTP work is serialized; changing the query cancels and fences the old work.

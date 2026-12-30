@@ -246,6 +246,7 @@ if [ "$LANE" = all ] || [ "$LANE" = ios ] || [ "$LANE" = packages ]; then
   # also applies to a package's dependencies, so PersonaWire builds without warnings for the packages built on it (#12734).
   ci_run 'PersonaWire unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaWire" --scratch-path "$SPM/PersonaWire" -Xswiftc -warnings-as-errors
   ci_run 'PersonaClientInfo unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaClientInfo" --scratch-path "$SPM/PersonaClientInfo" -Xswiftc -warnings-as-errors
+  ci_run 'PersonaAppCore unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaAppCore" --scratch-path "$SPM/PersonaAppCore" -Xswiftc -warnings-as-errors
   ci_run 'PersonaIntegrations unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaIntegrations" --scratch-path "$SPM/PersonaIntegrations" -Xswiftc -warnings-as-errors
   ci_run 'TasksKernel unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/TasksKernel" --scratch-path "$SPM/TasksKernel" -Xswiftc -warnings-as-errors
   ci_run 'PersonaNavigationSchedules unit tests' 300 xcrun swift test --package-path "$SOURCE/apple/Packages/PersonaNavigationSchedules" --scratch-path "$SPM/PersonaNavigationSchedules" -Xswiftc -warnings-as-errors
