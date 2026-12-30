@@ -1062,9 +1062,15 @@ var reasonKeys = map[string]map[string]string{
 		"resume_timeout": "rpc-errors.not_running_resume_timeout",
 		"agent_exited":   "rpc-errors.not_running_agent_exited",
 	},
-	"pane_foreground_unknown":  {"unreadable": "rpc-errors.pane_foreground_unreadable"},
-	"unsupported":              {"engine_unsupported": "rpc-errors.engine_unsupported", "terminal_unsupported": "rpc-errors.terminal_unsupported"},
-	proto.CodeModesUnsupported: {"session_modes_unavailable": "rpc-errors.session_modes_unavailable"},
+	"pane_foreground_unknown": {"unreadable": "rpc-errors.pane_foreground_unreadable"},
+	"unsupported":             {"engine_unsupported": "rpc-errors.engine_unsupported", "terminal_unsupported": "rpc-errors.terminal_unsupported"},
+	proto.CodeModesUnsupported: {
+		"session_modes_unavailable": "rpc-errors.session_modes_unavailable",
+		// a permission change of an Antigravity Desktop conversation (integrations/antigravity/src/desktop-permissions.ts)
+		"desktop_modes_outdated":    "rpc-errors.desktop_modes_outdated",
+		"desktop_modes_managed":     "rpc-errors.desktop_modes_managed",
+		"desktop_modes_not_applied": "rpc-errors.desktop_modes_not_applied",
+	},
 	proto.CodeLauncherIncompatible: {
 		"agy_companion_launcher_unsupported":      "rpc-errors.agy_companion_launcher_unsupported",
 		"assistant_agent_switch_new_conversation": "rpc-errors.assistant_agent_switch_new_conversation",

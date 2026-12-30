@@ -61,6 +61,9 @@ func TestOrcaPathRefusalsSpeakTheClientsLanguage(t *testing.T) {
 		// A read-only dispatch says so (node/runtimes_calls.go, #46122); an older node's refusal keeps the plain words.
 		{code: "modes_unsupported", data: `{"delivered":"none","reason":"session_modes_unavailable","dispatch_readonly":true}`, key: "session_modes_readonly"},
 		{code: "modes_unsupported", data: `{"delivered":"none","reason":"session_modes_unavailable"}`, key: "session_modes_unavailable"},
+		{code: "modes_unsupported", data: `{"reason":"desktop_modes_outdated"}`, key: "desktop_modes_outdated"},
+		{code: "modes_unsupported", data: `{"reason":"desktop_modes_managed"}`, key: "desktop_modes_managed"},
+		{code: "modes_unsupported", data: `{"reason":"desktop_modes_not_applied"}`, key: "desktop_modes_not_applied"},
 		{code: "not_running", data: `{"delivered":"none","reason":"directory_gone"}`, key: "not_running_directory_gone"},
 		{code: "not_running", data: `{"delivered":"none","reason":"resume_timeout","seconds":30,"detail":"$ pi --session"}`,
 			key: "not_running_resume_timeout", args: i18n.Args{"seconds": 30}, detail: "$ pi --session"},

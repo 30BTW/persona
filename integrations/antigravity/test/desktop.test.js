@@ -311,6 +311,7 @@ test('desktop attaches to existing sessions, follows transcripts, and routes onl
         summary: 'test session', lastModifiedTime: new Date().toISOString(), stepCount: 1,
       } } }
       if (method === 'GetCascadeTrajectorySteps') return { steps: [{ userInput: { userConfig: cascadeConfig } }] }
+      if (['GetMendelFlags', 'GetPermissionSettings', 'FetchAdminControls'].includes(method)) return {} // each list's permission modes
       calls.push({ method, params })
       return {}
     } })

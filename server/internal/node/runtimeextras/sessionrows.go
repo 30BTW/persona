@@ -359,7 +359,8 @@ func ApplyRuntimeRowCapabilities(s *proto.Session, rt, agent, cursorAgent, paseo
 	if !modes {
 		s.Efforts = nil
 	}
-	claudeModes := modes && runtimereg.Modes(modesCap, rt, agent, *s, subagentSep, paseoRuntimeID)
+	// Antigravity Desktop switches between its own approval and Turbo alone, never Claude Code's modes or an effort.
+	claudeModes := modes && rt != AgyDesktopRuntimeID && agent != AgyDesktopRuntimeID && runtimereg.Modes(modesCap, rt, agent, *s, subagentSep, paseoRuntimeID)
 	permissionModes := own.PermissionModes
 	if !modes || (claudeModes && s.Agent != agyAgentID && agent != agyAgentID &&
 		s.Agent != cursorAgent && agent != cursorAgent) {

@@ -956,6 +956,30 @@ directory with `--desktop-dir` (or `ANTIGRAVITY_APP_DATA_DIR`), the Persona runt
 `--instance`, and `--model` (pass `--parent-stdin` when supervised over stdin). The desktop RPC
 is private and version dependent.
 
+**Permission mode** (`integrations/antigravity/src/desktop-permissions.ts`). Desktop keeps a permission preset on each
+conversation (the `permissionPreset` annotation), which counts before its project's and the global one. A row lists
+`capabilities.permission_modes` `["default","bypassPermissions"]`, and its `permission_mode` is `bypassPermissions` when the
+preset in effect is Turbo, wherever it comes from, and `default` for every other. It is left out where Desktop does not say
+what the conversation's project has. Lists wait only for the first read of the settings; later reads run beside them and
+push a new list when they change a row.
+
+`session.modes` writes only the conversation's annotation (`LanguageServerService/UpdateConversationAnnotations` with
+`mergeAnnotations`), never the project or global settings, then reads it back: Desktop accepts a field it does not know
+without an error, so a preset that does not read back is refused (`desktop_modes_not_applied`). Changes of one conversation
+run one after another, so the last one asked for stays. `bypassPermissions` writes Turbo. `default` goes back to what the
+conversation had before Persona switched it, and to Request Review where that is unknown or would be Turbo again. Where it
+had no preset of its own, `AGENT_PERMISSION_PRESET_UNSPECIFIED` takes the annotation off again (checked on 2.43.1). The
+companion keeps the earlier preset in memory from before the write, so a lost connection does not lose it; it is unknown
+after a companion restart or a profile change, or when Turbo was chosen in Desktop. The other Persona modes have no
+counterpart.
+
+A row says `modes: false`, and a change is refused with its reason, where Desktop does not have both the `permission-v2` and
+`enable-conversation-scoped-permissions` flags on (`desktop_modes_outdated`) or an organization locks or caps the preset
+below Turbo (`desktop_modes_managed`), and for sub-agents, which the row and the change tell by the same rule. A change is
+also refused for a conversation archived in Desktop and when Desktop moves to another profile meanwhile. Persona's guards
+are the same as for any runtime: an Agent's `agent_modes` needs the owner's approval, and a read-only dispatch or a visitor
+is refused before Desktop is asked.
+
 The desktop runtime implements `listHistory` and advertises `caps.history`: it enumerates every
 `brain/<uuid>` directory on disk as the uncapped catalog (the live list asks the hub for at most 200
 conversations with `includeArchived: false` and then applies the 14-day / 80-row `rt.recent` window),
