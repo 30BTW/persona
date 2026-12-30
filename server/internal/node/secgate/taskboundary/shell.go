@@ -1189,20 +1189,33 @@ func checkWgetOutward(args []resolvedArg) bool {
 
 const maxTrackedCwds = 16
 
-type cwdOutcome struct {
-	onZero    []string
-	onNonZero []string
+type trackedCwd struct {
+	physical string
+	logical  string
 }
 
-func (o cwdOutcome) all() []string {
+type cwdOutcome struct {
+	onZero    []trackedCwd
+	onNonZero []trackedCwd
+}
+
+func (o cwdOutcome) all() []trackedCwd {
 	return mergeCwds(o.onZero, o.onNonZero)
 }
 
-func mergeCwds(sets ...[]string) []string {
-	var out []string
+func initialTrackedCwd(cwd string) trackedCwd {
+	logical := filepath.Clean(cwd)
+	if phys, err := filepath.EvalSymlinks(cwd); err == nil {
+		return trackedCwd{physical: filepath.Clean(phys), logical: logical}
+	}
+	return trackedCwd{physical: cwd, logical: logical}
+}
+
+func mergeCwds(sets ...[]trackedCwd) []trackedCwd {
+	var out []trackedCwd
 	for _, set := range sets {
 		for _, dir := range set {
-			if dir == "" {
+			if dir.physical == "" || dir.logical == "" {
 				continue
 			}
 			if !slices.Contains(out, dir) {
@@ -1225,11 +1238,11 @@ func checkShellWritableRoots(cmd, cwd string, wb writeboundary.Boundary) (string
 	if err != nil {
 		return "unparseable shell", false
 	}
-	_, subj, ok := verifyStmtsWritableRoots(file.Stmts, []string{cwd}, wb)
+	_, subj, ok := verifyStmtsWritableRoots(file.Stmts, []trackedCwd{initialTrackedCwd(cwd)}, wb)
 	return subj, ok
 }
 
-func verifyStmtsWritableRoots(stmts []*syntax.Stmt, inCwds []string, wb writeboundary.Boundary) (cwdOutcome, string, bool) {
+func verifyStmtsWritableRoots(stmts []*syntax.Stmt, inCwds []trackedCwd, wb writeboundary.Boundary) (cwdOutcome, string, bool) {
 	cur := inCwds
 	last := cwdOutcome{onZero: inCwds, onNonZero: inCwds}
 	hasStmt := false
@@ -1254,7 +1267,7 @@ func verifyStmtsWritableRoots(stmts []*syntax.Stmt, inCwds []string, wb writebou
 	return last, "", true
 }
 
-func verifyStmtWritableRoots(stmt *syntax.Stmt, inCwds []string, wb writeboundary.Boundary) (cwdOutcome, string, bool) {
+func verifyStmtWritableRoots(stmt *syntax.Stmt, inCwds []trackedCwd, wb writeboundary.Boundary) (cwdOutcome, string, bool) {
 	if stmt == nil {
 		return cwdOutcome{onZero: inCwds, onNonZero: inCwds}, "", true
 	}
@@ -1405,10 +1418,10 @@ func hasShellCwdEnvAssignment(assigns []*syntax.Assign) bool {
 	return false
 }
 
-func checkWriteTargetsInCwds(cwds []string, targets []string, wb writeboundary.Boundary) (string, bool) {
+func checkWriteTargetsInCwds(cwds []trackedCwd, targets []string, wb writeboundary.Boundary) (string, bool) {
 	for _, cwd := range cwds {
 		for _, target := range targets {
-			if d := wb.CheckPaths(cwd, []string{target}); d.Action() != writeboundary.Allow {
+			if d := wb.CheckPaths(cwd.physical, []string{target}); d.Action() != writeboundary.Allow {
 				return target, false
 			}
 		}
@@ -1417,34 +1430,47 @@ func checkWriteTargetsInCwds(cwds []string, targets []string, wb writeboundary.B
 }
 
 // resolveExistingCdDir verifies that target resolves to an existing directory under both
-// logical (cd -L) and physical (cd -P) resolution without crossing a symlink/.. mismatch.
-func resolveExistingCdDir(curCwd, target string) (string, bool) {
+// logical (cd -L) and physical (cd -P) resolution without crossing a symlink/.. mismatch,
+// and retains the lexical logical PWD alongside the canonical physical path for later cd steps.
+func resolveExistingCdDir(cur trackedCwd, target string) (trackedCwd, bool) {
 	if target == "" || strings.HasPrefix(target, "-") || strings.HasPrefix(target, "~") || strings.ContainsRune(target, 0) {
-		return "", false
+		return trackedCwd{}, false
 	}
-	raw := target
-	if !filepath.IsAbs(raw) {
-		if !filepath.IsAbs(curCwd) {
-			return "", false
+	var physRaw, nextLogical string
+	if filepath.IsAbs(target) {
+		physRaw = target
+		nextLogical = filepath.Clean(target)
+	} else {
+		if !filepath.IsAbs(cur.physical) || !filepath.IsAbs(cur.logical) {
+			return trackedCwd{}, false
 		}
-		raw = curCwd + string(filepath.Separator) + raw
+		if strings.HasSuffix(cur.physical, string(filepath.Separator)) {
+			physRaw = cur.physical + target
+		} else {
+			physRaw = cur.physical + string(filepath.Separator) + target
+		}
+		nextLogical = filepath.Clean(filepath.Join(cur.logical, target))
 	}
-	physReal, err := filepath.EvalSymlinks(raw)
+	physReal, err := filepath.EvalSymlinks(physRaw)
 	if err != nil {
-		return "", false
+		return trackedCwd{}, false
 	}
-	logicalReal, err := filepath.EvalSymlinks(filepath.Clean(raw))
+	logicalReal, err := filepath.EvalSymlinks(nextLogical)
 	if err != nil {
-		return "", false
+		return trackedCwd{}, false
 	}
-	if physReal != logicalReal {
-		return "", false
+	physClean := filepath.Clean(physReal)
+	if physClean != filepath.Clean(logicalReal) {
+		return trackedCwd{}, false
 	}
-	info, err := os.Stat(physReal)
+	info, err := os.Stat(physClean)
 	if err != nil || !info.IsDir() {
-		return "", false
+		return trackedCwd{}, false
 	}
-	return physReal, true
+	return trackedCwd{
+		physical: physClean,
+		logical:  nextLogical,
+	}, true
 }
 
 func isWriteRedir(op syntax.RedirOperator) bool {
@@ -1483,12 +1509,12 @@ func assignmentHasSubstitution(assigns []*syntax.Assign) bool {
 	return false
 }
 
-func verifySimpleCommandWritableRoots(args []string, hasAssigns bool, inCwds []string, wb writeboundary.Boundary) (cwdOutcome, string, bool) {
+func verifySimpleCommandWritableRoots(args []string, hasAssigns bool, inCwds []trackedCwd, wb writeboundary.Boundary) (cwdOutcome, string, bool) {
 	if args[0] == "cd" {
 		if hasAssigns || len(args) != 2 {
 			return cwdOutcome{}, "cd", false
 		}
-		nextCwds := make([]string, 0, len(inCwds))
+		nextCwds := make([]trackedCwd, 0, len(inCwds))
 		for _, cur := range inCwds {
 			next, ok := resolveExistingCdDir(cur, args[1])
 			if !ok {

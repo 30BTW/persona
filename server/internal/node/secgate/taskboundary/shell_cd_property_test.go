@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/node/secgate/taskboundary"
@@ -19,6 +21,9 @@ import (
 // or an unverified directory must be denied with writable_roots, while a direct
 // cd into an existing in-root directory chained with && must remain allowed.
 func TestShellCdWritableRootsControlFlowProperty(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX writable-root property test")
+	}
 	home := t.TempDir()
 	repo := filepath.Join(home, "repo")
 	allowed := filepath.Join(repo, "allowed")
@@ -179,5 +184,167 @@ func TestShellCdWritableRootsControlFlowProperty(t *testing.T) {
 	if totalRounds < minRounds || escapeDenied < minRounds || safeAllowed < minRounds {
 		t.Fatalf("insufficient property coverage: rounds=%d escapeDenied=%d safeAllowed=%d (min %d)",
 			totalRounds, escapeDenied, safeAllowed, minRounds)
+	}
+}
+
+// TestShellCdSymlinkChainDotDotProperty checks randomized chains of symlink
+// entries followed by real child descents and consecutive ".." climbs. Any
+// climb that crosses a symlink where logical and physical parents diverge must
+// fail closed with writable_roots, while non-symlink climbs that remain inside
+// the writable root stay allowed.
+func TestShellCdSymlinkChainDotDotProperty(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX symlink property test")
+	}
+	home := t.TempDir()
+	repo := filepath.Join(home, "repo")
+	allowed := filepath.Join(repo, "allowed")
+	allowedSub := filepath.Join(allowed, "sub")
+	allowedDeep := filepath.Join(allowedSub, "deep")
+	allowedLeaf := filepath.Join(allowedDeep, "leaf")
+	hopDir := filepath.Join(repo, "hopdir")
+	for _, dir := range []string{allowedLeaf, hopDir} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	outsideLinkToSub := filepath.Join(repo, "outside-link-to-sub")
+	if err := os.Symlink(allowedSub, outsideLinkToSub); err != nil {
+		t.Fatal(err)
+	}
+	twoHopLinkToSub := filepath.Join(repo, "two-hop-link-to-sub")
+	if err := os.Symlink(outsideLinkToSub, twoHopLinkToSub); err != nil {
+		t.Fatal(err)
+	}
+	hopDirToSub := filepath.Join(hopDir, "to-sub")
+	if err := os.Symlink(allowedSub, hopDirToSub); err != nil {
+		t.Fatal(err)
+	}
+	repoToHopDir := filepath.Join(repo, "to-hopdir")
+	if err := os.Symlink(hopDir, repoToHopDir); err != nil {
+		t.Fatal(err)
+	}
+
+	bc := &proto.BoundaryConstraints{WritableRoots: []string{allowed}}
+
+	type entrySpec struct {
+		steps      []string
+		throughSym bool
+		realDepth  int // depth below allowed (sub=1, deep=2, leaf=3)
+	}
+
+	symEntries := []entrySpec{
+		{steps: []string{"cd outside-link-to-sub"}, throughSym: true, realDepth: 1},
+		{steps: []string{"cd " + outsideLinkToSub}, throughSym: true, realDepth: 1},
+		{steps: []string{"cd two-hop-link-to-sub"}, throughSym: true, realDepth: 1},
+		{steps: []string{"cd to-hopdir", "cd to-sub"}, throughSym: true, realDepth: 1},
+	}
+	realEntries := []entrySpec{
+		{steps: []string{"cd allowed/sub"}, throughSym: false, realDepth: 1},
+		{steps: []string{"cd allowed", "cd sub"}, throughSym: false, realDepth: 1},
+		{steps: []string{"cd " + allowedSub}, throughSym: false, realDepth: 1},
+	}
+
+	buildClimb := func(rt *rapid.T, n int, prefix string) []string {
+		if n <= 0 {
+			return nil
+		}
+		if n == 1 {
+			return []string{"cd .."}
+		}
+		if rapid.Bool().Draw(rt, prefix+"_combined") {
+			parts := make([]string, n)
+			for i := range parts {
+				parts[i] = ".."
+			}
+			return []string{"cd " + strings.Join(parts, "/")}
+		}
+		steps := make([]string, n)
+		for i := range steps {
+			steps[i] = "cd .."
+		}
+		return steps
+	}
+
+	var totalRounds, symCrossDenied, realInRootAllowed, realOutOfRootDenied int
+
+	rapid.Check(t, func(rt *rapid.T) {
+		totalRounds++
+
+		fname := rapid.StringMatching(`[a-z][a-z0-9_-]{0,8}\.txt`).Draw(rt, "fname")
+		writeCmd := rapid.SampledFrom([]string{
+			"touch " + fname,
+			"echo ok > " + fname,
+			"tee " + fname,
+		}).Draw(rt, "write_cmd")
+
+		extraDescent := rapid.IntRange(0, 2).Draw(rt, "extra_descent")
+		descentSteps := func(depth int) []string {
+			switch depth {
+			case 1:
+				return []string{"cd deep"}
+			case 2:
+				return []string{"cd deep", "cd leaf"}
+			default:
+				return nil
+			}
+		}
+
+		// 1. Symlink entry + optional real descent + climb crossing the symlink must fail closed.
+		symEntry := rapid.SampledFrom(symEntries).Draw(rt, "sym_entry")
+		crossSteps := extraDescent + 1
+		parts := append([]string{}, symEntry.steps...)
+		parts = append(parts, descentSteps(extraDescent)...)
+		parts = append(parts, buildClimb(rt, crossSteps, "sym_cross")...)
+		parts = append(parts, writeCmd)
+		symCmd := strings.Join(parts, " && ")
+		symRaw, _ := json.Marshal(map[string]any{"command": symCmd})
+		symDec := taskboundary.Evaluate(bc, home, repo, repo, "Bash", "", symRaw, nil, nil)
+		if !symDec.Denied() || symDec.Code() != "writable_roots" {
+			rt.Fatalf("symlink cross command %q must be denied/writable_roots, got denied=%v code=%q",
+				symCmd, symDec.Denied(), symDec.Code())
+		}
+		symCrossDenied++
+
+		// 2. Real non-symlink entry + descent + climb staying inside allowed must remain allowed.
+		realEntry := rapid.SampledFrom(realEntries).Draw(rt, "real_entry")
+		maxSafeClimb := realEntry.realDepth + extraDescent
+		safeClimb := rapid.IntRange(0, maxSafeClimb).Draw(rt, "safe_climb")
+		realParts := append([]string{}, realEntry.steps...)
+		realParts = append(realParts, descentSteps(extraDescent)...)
+		realParts = append(realParts, buildClimb(rt, safeClimb, "real_safe")...)
+		realParts = append(realParts, writeCmd)
+		realCmd := strings.Join(realParts, " && ")
+		realRaw, _ := json.Marshal(map[string]any{"command": realCmd})
+		realDec := taskboundary.Evaluate(bc, home, repo, repo, "Bash", "", realRaw, nil, nil)
+		if realDec.Denied() {
+			rt.Fatalf("safe non-symlink command %q unexpectedly denied: %s", realCmd, realDec.Reason())
+		}
+		realInRootAllowed++
+
+		// 3. Real non-symlink entry + descent + climb exceeding allowed depth must be denied.
+		escapeClimb := maxSafeClimb + 1
+		escParts := append([]string{}, realEntry.steps...)
+		escParts = append(escParts, descentSteps(extraDescent)...)
+		escParts = append(escParts, buildClimb(rt, escapeClimb, "real_escape")...)
+		escParts = append(escParts, writeCmd)
+		escCmd := strings.Join(escParts, " && ")
+		escRaw, _ := json.Marshal(map[string]any{"command": escCmd})
+		escDec := taskboundary.Evaluate(bc, home, repo, repo, "Bash", "", escRaw, nil, nil)
+		if !escDec.Denied() || escDec.Code() != "writable_roots" {
+			rt.Fatalf("out-of-root non-symlink command %q must be denied/writable_roots, got denied=%v code=%q",
+				escCmd, escDec.Denied(), escDec.Code())
+		}
+		realOutOfRootDenied++
+	})
+
+	minRounds := 50
+	if testing.Short() {
+		minRounds = 10
+	}
+	if totalRounds < minRounds || symCrossDenied < minRounds || realInRootAllowed < minRounds || realOutOfRootDenied < minRounds {
+		t.Fatalf("insufficient symlink property coverage: rounds=%d symCrossDenied=%d realInRootAllowed=%d realOutOfRootDenied=%d (min %d)",
+			totalRounds, symCrossDenied, realInRootAllowed, realOutOfRootDenied, minRounds)
 	}
 }
