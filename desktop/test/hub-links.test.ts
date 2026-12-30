@@ -8,7 +8,7 @@ import type { AdminWindowLike } from "../src/hub-links.js";
 import { parseHubAddress } from "../src/urls.js";
 import { seeded } from "./seeded.js";
 
-const source = (name: string) => readFile(join(import.meta.dirname, "..", "..", "src", name), "utf8");
+const source = async (name: string) => (await readFile(join(import.meta.dirname, "..", "..", "src", name), "utf8")).replace(/\r\n/g, "\n");
 const hub = parseHubAddress("https://hub.example");
 
 /** A window as Electron's, recording what was asked of it. */

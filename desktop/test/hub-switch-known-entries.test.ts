@@ -419,7 +419,7 @@ const electronStub = {
     setContextMenu() {}
   },
   nativeTheme,
-  nativeImage: { createFromPath: () => ({ isEmpty: () => true, resize: () => ({}) }), createFromBuffer: () => ({}) },
+  nativeImage: { createFromPath: () => ({ isEmpty: () => true, resize: () => ({}) }), createFromBuffer: () => ({}), createFromDataURL: () => ({ isEmpty: () => true, resize: () => ({}) }) },
   net: { isOnline: () => true, fetch: async () => new Response("") },
   protocol: { registerSchemesAsPrivileged() {}, handle() {} },
   screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1440, height: 900 } }], getPrimaryDisplay: () => ({ id: 1 }) },
