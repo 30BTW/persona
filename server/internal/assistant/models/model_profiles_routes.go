@@ -566,6 +566,10 @@ func (c *Component) ModelProfileRoutes() {
 			return
 		}
 		ctx := r.Context()
+		if in.Capture && in.PinResolved {
+			// Pinning resolves the launcher's local CLI default, so the save may read it from the computer.
+			ctx = withLocalDefaultProbe(ctx)
+		}
 		_, err := c.SaveModelProfile(ctx, in.Revision, r.PathValue("id"), RequestActor(r), func(p *ModelProfile, exists bool) error {
 			p.Name, p.Description = in.Name, in.Description
 			if !in.Capture {

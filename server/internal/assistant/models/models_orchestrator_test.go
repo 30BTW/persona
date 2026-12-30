@@ -186,6 +186,15 @@ func TestOrchestratorResolutionEditProfilesAndApply(t *testing.T) {
 			},
 		}, nil
 	})
+	f.answerNode("agy.settings", func(_ string, _ json.RawMessage) (any, error) {
+		return map[string]any{
+			"settings": []map[string]any{
+				{"key": "model", "value": "gemini-pro-orchestrator-neon"},
+				{"key": "orchestrator.planner", "value": "gemini-4-neon-xhigh"},
+				{"key": "orchestrator.executor", "value": "gemini-4-hydrogen-medium"},
+			},
+		}, nil
+	})
 
 	if err := st.PutSetting(ctx, ModelRecordKey("agent.new"), ModelRecord{
 		Revision: 0,

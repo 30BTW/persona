@@ -1275,7 +1275,7 @@ func (c *Component) ResolveConcreteModelAndEffortOn(ctx context.Context, machine
 	}
 	var local *proto.LocalCLIDefault
 	if !isManaged && machine != "" && agent != "" {
-		local, _ = c.cachedLocalDefault(machine, name, agent)
+		local = c.launcherLocalDefault(ctx, machine, name, agent, stored)
 	}
 	if model == "" && local != nil && proto.ValidModelID(local.Model) {
 		model = local.Model
