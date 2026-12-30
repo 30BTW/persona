@@ -1547,12 +1547,24 @@ same model is not replaced again while the catalog stays the same. A successful 
 signed out replaces the ACP process the same way: at once when nothing uses it, otherwise before the next start, send,
 model change or check that finds it idle.
 
-Assistant ACP workers now stay warm for 25 minutes, with at most four eligible idle workers per companion.
-The reaper checks at least every five seconds and retires the oldest eligible idle workers first. Active turns,
-permission requests, leases, forks and native/background work remain protected; this bounds idle retention, not
-active concurrency. Operators can override `PERSONA_AGY_ASSISTANT_IDLE_MS` (0 disables age eviction, maximum 24 hours)
-and `PERSONA_AGY_ASSISTANT_MAX_IDLE` (0 retains no eligible idle workers, maximum 64). The runtime API equivalents
-are `assistantAcpIdleMs` and `assistantAcpMaxIdle`; invalid values use the defaults.
+Assistant ACP workers stay warm for 25 minutes, scaling their default idle cap from available system memory and usable
+CPU cores: the smaller of 1 worker per 1.5 GiB available (1 per 3 GiB total RAM on macOS, where `os.totalmem()` is
+used instead of free-page counts) and 2 per usable core, clamped to 1–24, fallback 4 when memory cannot be read.
+Under live low-memory pressure on Linux and Windows (below 25% of startup available memory capped at 3 GiB, or below
+1 GiB available), the auto-sized cap tightens immediately and sheds idle workers down to 0 below 1 GiB so low-memory
+hosts and containers do not OOM. When auto-sized, capacity eviction applies hysteresis: a short grace window (default
+`min(60s, idleMs / 4)`, up to 10 minutes via `PERSONA_AGY_ASSISTANT_CAPACITY_GRACE_MS` / `assistantAcpCapacityGraceMs`)
+and a bounded burst hard cap (`softCap + max(2, floor(softCap / 4))`, up to 64) avoid churning sessions that just
+finished a turn while keeping memory strictly bounded; live memory pressure collapses the burst and grace window to 0.
+The reaper checks at least every five seconds (or faster when a shorter grace window is configured), retires stale and
+idle-expired workers before evaluating capacity, and prefers retaining watched foreground sessions over ordinary
+sessions and isolated Inbox/Guest sessions (oldest `lastUsed` first within each tier). Active turns, permission
+requests, leases, forks and native/background work remain protected; this bounds idle retention, not active
+concurrency. Operators can override `PERSONA_AGY_ASSISTANT_IDLE_MS` (0 disables age eviction, maximum 24 hours),
+`PERSONA_AGY_ASSISTANT_MAX_IDLE` (0 retains no eligible idle workers, maximum 64; explicit overrides default to 0 grace
+so capacity eviction is immediate unless `PERSONA_AGY_ASSISTANT_CAPACITY_GRACE_MS` is also set), and
+`PERSONA_AGY_ASSISTANT_CAPACITY_GRACE_MS` (0 disables hysteresis, maximum 10 minutes). The runtime API equivalents are
+`assistantAcpIdleMs`, `assistantAcpMaxIdle` and `assistantAcpCapacityGraceMs`; invalid values use the defaults.
 
 On Unix, a dedicated Assistant worker resuming a known conversation reserves an empty, private launch directory at
 a stable path. This keeps the process workspace entry in Antigravity's prompt stable across worker restarts. The ACP
@@ -1565,10 +1577,11 @@ new directory of its own) so Persona MCP receipts still work; the native log doe
 
 Before any cold ACP start, or native CLI model discovery, the companion waits for other recently started active turns
 and native RUNNING conversations in its data directory to settle (idle pending permission prompts never block cold
-starts), polling every 250 ms for at most 3 seconds by default (`PERSONA_AGY_COLD_START_GATE_MS` / `coldStartGateMs`
+starts), polling every 100 ms for at most 1 second by default (`PERSONA_AGY_COLD_START_GATE_MS` / `coldStartGateMs`
 overrides the window; 0 disables it, maximum 15 seconds). Turns already running longer than the courtesy window do not
 delay new starts, concurrent cold starts coalesce onto one deadline, and after a busy stretch hits the courtesy timeout,
-further cold starts skip the wait until activity goes idle again. Concurrent requests to one worker share its startup
+further cold starts skip the wait while activity stays continuous, backing off up to 15 minutes (`15x` base cooldown)
+until activity goes idle again. Concurrent requests to one worker share its startup
 with caller refcounting; stopping, `rpc.cancel`, or `timeout_ms` expiry aborts only once the last caller leaves without
 spawning, and any undelivered session created during a cancel race window is cancelled, closed without cold-spawning,
 persisted closed, and retired if its shared worker is otherwise idle. Existing turn receipt and working-state publication continue before execution; structured

@@ -26,22 +26,24 @@ import {
 } from "./turn-lifecycle.js";
 import { decideSendNowEscape, isReleased, markForegroundActivity, steerSent } from "./turn-machine.js";
 import { cancelledAfterToolsWithoutReply, noteTurnEnd, turnCancelStats } from "./turn-end.js";
-import { assistantNativeWrite, buildAssistantWriteArgs, buildReadonlyAgyArgs, isReadonlyDeniedTool } from "./inbox-policy.js";
+import { assistantNativeWrite, buildAssistantWriteArgs, buildReadonlyAgyArgs, isReadonlyAllowedBuiltin, isReadonlyDeniedTool, parseAssistantWriteProfile, readonlyPoolScope, readonlyUnsupportedError, validSandboxArgs } from "./inbox-policy.js";
 import { cancelledAfterToolsTurnError, conflictsWithNativeMode } from "./map.js";
 import { createOAuthAccount } from "./oauth-account.js";
 import { activeTokenFile, signInIdentity } from "./sign-in.js";
 import { channelKey, profileIdOf } from "./pool.js";
 import { coldTailPage, coldTipPage, createColdHistoryCache } from "./cold-history.js";
 import {
+  assistantIdlePolicy,
   boundedOption,
   createColdStartGate,
   DEFAULT_COLD_START_GATE_MS,
   DEFAULT_SHARED_ADMISSION_WAIT_MS,
   MAX_COLD_START_GATE_MS,
   MAX_SHARED_ADMISSION_WAIT_MS,
+  resolveAssistantAcpMaxIdle,
   resolveSharedAcpMax,
 } from "./start-gate.js";
-import{createTurnLiveTracker,turnOutputTokensFromSteps,turnRetryFromSteps}from"./live-tps.js";import{createSessionStateStore}from"./session-state.js";import{createPendingModels,PENDING_MODEL}from"./pending-model.js";import{createSummaryStateStore,isAgentIntroducedHead,isOrcaWorkerHead,isScheduledHead,resolveEffectiveContextWindow}from"./summary-db.js";import{createFileVersions}from"./file-versions.js";import{fileMtimeMs,historyMs,scanBrainIds}from"./history.js";import{nonDaemonShell,backgroundNotice,backgroundRow,backgroundStart,extractBackground,isFailedPlannerStep,isServerRestartNotice,toolName}from"./background.js";import{daemonBinary,mcpServers,contextOpening}from"./compat.js";import{MCP_SERVER_NAMES,wirePackageName}from"../../runtime-sdk/lib/compat.js";import{createHash,randomBytes}from"node:crypto";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{homedir}from"node:os";import{isAbsolute,basename,join,resolve}from"node:path";import"node:sqlite";import{setTimeout as delay}from"node:timers/promises";import{pathToFileURL}from"node:url";import{createRuntime,installCurrent,interactionId,isPagePrompt,page,RpcError,snippet,summaryOf,verifyPackage}from"../../runtime-sdk/index.js";import{isAssistantDir,stateDir}from"../../runtime-sdk/lib/identity.js";import{AgyAcpClient,isPidDead,sanitizeCancelToken,sweepOrphanLaunchDirs}from"./acp.js";import{createCompatProbe,incompatibleError}from"./probe.js";import{readMediaImage}from"./media.js";import{discoverModels,EFFORT_SUFFIX,findConfiguredModel,isOrchestratorModel,mapModels,SIGNIN_TIMEOUT}from"./models.js";import{acpErrorLog,acpModelId,isAuthenticationRequired,isInlineMediaBudgetError,isInterruptedErrorText,nativeErrorStep,streamedErrorInfo,streamedNotFound}from"./errors.js";import{clearMediaBudget,GUARD_PLUGIN}from"./media-guard.js";import{credentialStampReader}from"./sign-in.js";import { usageAccountFromQuota } from "./usage.js";
+import{createTurnLiveTracker,turnOutputTokensFromSteps,turnRetryFromSteps}from"./live-tps.js";import{createSessionStateStore}from"./session-state.js";import{createPendingModels,PENDING_MODEL}from"./pending-model.js";import{createSummaryStateStore,isAgentIntroducedHead,isOrcaWorkerHead,isScheduledHead,resolveEffectiveContextWindow}from"./summary-db.js";import{createFileVersions}from"./file-versions.js";import{fileMtimeMs,historyMs,scanBrainIds}from"./history.js";import{nonDaemonShell,backgroundNotice,backgroundRow,backgroundStart,extractBackground,foldBackgroundSteps,isFailedPlannerStep,isServerRestartNotice,sameBgSteps,toolName}from"./background.js";import{daemonBinary,mcpServers,contextOpening}from"./compat.js";import{MCP_SERVER_NAMES,wirePackageName}from"../../runtime-sdk/lib/compat.js";import{createHash,randomBytes}from"node:crypto";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{homedir}from"node:os";import{isAbsolute,basename,join,resolve}from"node:path";import"node:sqlite";import{setTimeout as delay}from"node:timers/promises";import{pathToFileURL}from"node:url";import{createRuntime,installCurrent,interactionId,isPagePrompt,page,RpcError,snippet,summaryOf,verifyPackage}from"../../runtime-sdk/index.js";import{isAssistantDir,stateDir}from"../../runtime-sdk/lib/identity.js";import{AgyAcpClient,isPidDead,sanitizeCancelToken,sweepOrphanLaunchDirs}from"./acp.js";import{createCompatProbe,incompatibleError}from"./probe.js";import{readMediaImage}from"./media.js";import{discoverModels,EFFORT_SUFFIX,findConfiguredModel,isOrchestratorModel,mapModels,SIGNIN_TIMEOUT}from"./models.js";import{acpErrorLog,acpModelId,isAuthenticationRequired,isInlineMediaBudgetError,isInterruptedErrorText,nativeErrorStep,streamedErrorInfo,streamedNotFound}from"./errors.js";import{clearMediaBudget,GUARD_PLUGIN}from"./media-guard.js";import{credentialStampReader}from"./sign-in.js";import { usageAccountFromQuota } from "./usage.js";
 import { createUsageWindows } from "./usage-windows.js";
 import{API_KEY_METHOD,discoverProviderModels,geminiKeyMode,redactLog}from"./provider.js";import{AgyAcpPool,isNativeOAuthChannel,NativeOAuthRecovery,NATIVE_UNSET,normalizeChannel}from"./pool.js";import{isPolicyDir,parsePolicyVersion,POLICY_DIR_NAME,policyDigest,policyDirOf,policyDirsOf,policyTemplateKey,readPolicy,readPolicyMeta,removePolicy,splitPolicyChunks,splitPolicyNotes,SUPERVISION_ERROR_CODE,sweepOrphanPolicies,syncPolicy}from"./policy.js";import{buildInboxAgyArgs,GUEST_POLICY_ERROR_CODE,INBOX_ORIGIN,INBOX_PERMISSION_MODES,INBOX_POLICY_ERROR_CODE,isGuestToolAllowed,isInboxKnowledgeReadAllowed,isInboxOwnStepsReadAllowed,isInboxPersonaMcpAllowed,isInboxPersonaMcpEnvelope,isInboxToolPermissionDenied,isIsolatedPersonaMcpSchemaReadAllowed,normalizeGuestPolicy,normalizeInboxPolicy,removeInboxSettings,SAFE_TOKEN_RE,writeGuestSettings,writeInboxSettings}from"./inbox-policy.js";import{HUGE_TRANSCRIPT_READ_BYTES,agyModeToPersona,applyHandoffIdentities,captureTranscriptCursor,cleanAssistantText,cleanUserText,clearCheckpointIndexes,clearExtOutputSizeCache,clearItemsStateCache,completedReply,repeatedStreamTimeout,stalledContextError,externalOutputMetaOf,finishTurnDuration,forkReplyPosition,forkStepIndex,getCachedTranscriptSteps,getCheckpointIndex,getTranscriptRawCheckpoints,hasCachedItems,hasCachedTranscript,hydrateExternalSizesAsync,hydrateExternalSizesSync,insertTurnDuration,isCompactCommand,isObservedWake,isUpdateStepsTool,itemWeight,itemsStateCacheStats,LABEL,LIVE_TOOL_USE_ID,MAX_TRANSCRIPT_CACHE_BYTES,abortErr,beginHighWork,clearPagingBrain,makeWorkCtrl,mapElicitationAnswer,mapElicitationRequest,mapPermissionToolCall,markImmutableSteps,hasExternalOutput,nativeWorking,normalizePriority,personaModeToAgy,pinPagingBrain,promoteWorkCtrl,lookupCachedItem,PREFIX,protectActiveTranscript,protectBrainDir,readCheckpointSliceAsync,readTranscript,readTranscriptAsync,readTranscriptDeltaAsync,readTranscriptDeltaSync,releaseColdTranscriptCaches,rememberObservedWake,RUNTIME,saveCheckpointIndex,isSilentFinishTailNoise,silentFinishDisposition,captureStepIds,STEP_IDENTITY,copyStepSymbols,handoffReceiptKey,rememberHandoffIdentities,stepIdentity,stepWeight,stepsMaxSeq,stepsPrefixMatchesIds,stepsToItems,stepsToItemsAsync,stepsWeightRange,transcriptState,transcriptStateEvidence,transcriptStateFromEvidence,transcriptVersion,touchTranscriptRevision,verifiedTranscriptVersion,workspacePathOf}from"./map.js";const UNKNOWN_MODEL=/\bunknown model\b|\bmodel_not_found\b/i,SIGNED_IN_AGAIN="the Antigravity CLI signed in again",SIGN_IN_ERROR="agy reported a sign-in error",SIGNED_OUT=/\b(?:signed out|logged out|not signed in|not logged in|(?:log|sign)[ -]?in required|please (?:sign|log)[ -]?in|invalid_grant|re-?authenticat\w*|refresh[ _-]?token\b.*\b(?:expired|revoked|invalid)|(?:expired|revoked|invalid) refresh[ _-]?token|revoked\b.*\b(?:log[ -]?in|credentials?))\b/i,AUTO_REFUSAL_NOTICE="agy \u62D2\u7EDD\u4E86 Auto \u6A21\u5F0F\uFF0C\u5DF2\u6539\u7531 Persona \u81EA\u52A8\u6279\u51C6\u6743\u9650\u8BF7\u6C42",AUTO_MODE_REFUSAL=/\bauto(?:\s+mode)?\b.*\b(?:not available|unavailable|unsupported|disabled|not rolled out|sandbox)\b|\b(?:invalid|unknown|unsupported)\s+mode(?:\s*id)?\b/i,AGY_NO_AUTO_MODES=["default","acceptEdits","plan","bypassPermissions"],MODE_NOTICE_STEP="PERSONA_MODE_NOTICE",HISTORY_EPOCH=".persona-history-epoch",STEERED_INPUTS=".persona-steered-inputs",SESSION_MODE=".persona-permission-mode",SESSION_MODEL=".persona-model",PERSONA_DRIVEN=".persona-driven",PERSONA_TITLE=".persona-title",VALID_MODES=new Set(["default","acceptEdits","plan","auto","bypassPermissions"]),RUNTIME_ID_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/,LAUNCHER_RE=/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/,PREFIX_RE=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/,ASSISTANT_FOR_RE=/^[A-Za-z_][A-Za-z0-9_-]*$/,newToken=()=>randomBytes(4).toString("hex");function previewTitle(preview){const line=cleanUserText(preview).split(/\s*\n/)[0];if(/^Content of \S+:$/.test(line)||contextOpening(line))return"";const chars=[...line];return chars.length>60?chars.slice(0,60).join("").trimEnd()+"\u2026":chars.join("")}
 const AGY_FAILED_STEP_STATUSES = new Set(["ERROR", "CANCELLED", "CANCELED", "CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_STATUS_CANCELLED", "CORTEX_STEP_STATUS_CANCELED"]);
@@ -65,7 +67,7 @@ function createAgyRuntime(options={}) {
     read: (rawId) => fileVersions.text(join(brainDirOf(rawId), TURN_COMPLETION), (text) => text?.trim()),
     write: (rawId, value) => writePrivate(brainDirOf(rawId), TURN_COMPLETION, value),
   });
-  const runtimeId=typeof options.runtime=="string"&&options.runtime.trim()?options.runtime.trim():RUNTIME;if(!RUNTIME_ID_RE.test(runtimeId))throw new Error("Unsupported Antigravity runtime id");if(options.remoteAgent===!0&&runtimeId===RUNTIME)throw new Error("An Antigravity remote agent needs its own runtime id, never the shared agy one");const launcherName=typeof options.launcher=="string"&&options.launcher.trim()?options.launcher.trim():runtimeId;if(!LAUNCHER_RE.test(launcherName))throw new Error("Unsupported Antigravity launcher name");const displayName=typeof options.displayName=="string"&&options.displayName.trim()?options.displayName.trim():LABEL,prefix=typeof options.prefix=="string"&&options.prefix.trim()?options.prefix.trim():runtimeId===RUNTIME?PREFIX:`${runtimeId}-`;if(!PREFIX_RE.test(prefix))throw new Error("Unsupported Antigravity session prefix");if(options.remoteAgent===!0&&(launcherName===RUNTIME||prefix.startsWith(PREFIX)||PREFIX.startsWith(prefix)))throw new Error("An Antigravity remote agent needs its own launcher and session prefix, never the shared agy ones");const assistantFor=typeof options.assistantFor=="string"?options.assistantFor.trim():"";if(assistantFor&&(!ASSISTANT_FOR_RE.test(assistantFor)||assistantFor===launcherName))throw new Error("Unsupported Antigravity assistant-for launcher");const toPersonaId=rawId=>{const s=String(rawId??"").trim();return s?s.startsWith(prefix)?s:`${prefix}${s}`:""},toAgyId=personaId=>{const s=String(personaId??"").trim();return s.startsWith(prefix)?s.slice(prefix.length):s},home=options.home||homedir(),baseEnv=options.env||process.env,agyDir=options.agyDir||baseEnv.ANTIGRAVITY_CLI_CONFIG_DIR||join(home,".gemini","antigravity-cli"),providerEnv=options.agyDir?{...baseEnv,ANTIGRAVITY_CLI_CONFIG_DIR:agyDir}:baseEnv,acpBaseEnv=options.agyDir?{ANTIGRAVITY_CLI_CONFIG_DIR:agyDir}:void 0,mergeAcpEnv=env=>acpBaseEnv?{...acpBaseEnv,...env||{}}:env,policyRoot=options.policyRoot||join(agyDir,POLICY_DIR_NAME),memoryRoot=join(agyDir,"persona-memory"),memorySessions=new Map,skipPolicyDir=p=>isPolicyDir(policyRoot,p)||isPolicyDir(memoryRoot,p),personadBin=daemonBinary(home,options);let agyBin=options.agyBin||join(home,".local","bin","agy");const log=redactLog(options.log||(m=>console.error(m)),providerEnv),keyMode=()=>geminiKeyMode({env:providerEnv,agyDir}),listDays=options.listDays??14,maxSessions=options.maxSessions??80,exportPollMs=options.exportPollMs??400,bgWaitGraceMs=options.bgWaitGraceMs??BG_WAIT_GRACE_MS,quietSettleMs=options.quietSettleMs??6e5,watchPollMs=options.watchPollMs??400,watchIdleMaxMs=Math.max(watchPollMs,options.watchIdleMaxMs??2e3),maxListSummaryBytes=options.maxListSummaryBytes??16*1024*1024,maxListSummaryEntries=options.maxListSummaryEntries??32,scheduleWatch=options.watchTimer?.set??((fn,ms)=>{const t=setTimeout(fn,ms);return t.unref?.(),t}),clearWatch=options.watchTimer?.clear??clearTimeout,exportSettleTimeoutMs=options.exportSettleTimeoutMs??15e3,nativeErrorRetryMs=options.nativeErrorRetryMs??3e4,autonomousIdleMs=options.autonomousIdleMs??3e4,promptRetryDelayMs=options.transient401RetryDelayMs??1500,activeTurns=new Map,selfCancels=new Map,promptTurns=new Map,queuedTurns=new Map,autonomousTurns=new Map,wakeEnds=new Map,missedWakes=new Map,unexportedTurns=new Map,exportPolls=new Map,sentMsgIds=new Map,sentMsgVersions=new Map,steeredInputs=new Map;let nextTurnSeq=1,listSummaryBytes=0;function sentMsgVersionOf(rawId){return sentMsgVersions.get(rawId)||0}function bumpSentMsgVersion(rawId){const next=sentMsgVersionOf(rawId)+1;for(sentMsgVersions.delete(rawId),sentMsgVersions.set(rawId,next);sentMsgVersions.size>512;)sentMsgVersions.delete(sentMsgVersions.keys().next().value);deleteRollingTail(rawId),deleteListedIncState(rawId),deleteNavHighlightIndex(rawId)}const itemsFlights=new Map,cursorFlights=new Map,prepareFlights=new Map,watchedRawIds=new Set,modeNoticeCache=new WeakMap,promptNoticeStepCache=new WeakMap,listSummaryCache=new WeakMap,listSummaryBySession=new Map,backgroundCache=new WeakMap,createdAt=new Map,deferredStarts=new Map,forkSeeds=new Map,forkOptions=new Map,completedTurns=new Set,sessionTitles=new Map,manualTitles=new Set,sessionCwds=new Map,sessionModels=new Map,explicitModels=new Map,permissionChanges=new Map,sessionWindows=new Map,sessionModes=new Map,sessionAvailableModes=new Map,autoFallbacks=new Map,modeNotices=new Map,archived=new Set,unreadableSessions=new Map,lastPushedSeq=new Map,lastPushedHistory=new Map,lastPushedRevision=new Map,lastPushedTurnEnd=new Map,projections=new Map,projectionHandoffs=new Map,mediaProjectionHandoffs=new Map,dirtyLiveSeqs=new Map,metaDirtySeqs=new Map,appendRetries=new Set,watchedPolls=new Map,rewinding=new Set,forking=new Set,nativeCuts=new Map,cutChecks=new Map,noCutChecks=new Map,cutRetryMs=options.cutRetryMs??3e4,cutRetryMaxMs=Math.max(cutRetryMs,options.cutRetryMaxMs??6e5),cutWaitMs=Number.isFinite(options.cutWaitMs)?Math.max(0,options.cutWaitMs):500,nativeErrorWaitMs=Number.isFinite(options.nativeErrorWaitMs)?Math.max(0,options.nativeErrorWaitMs):500,nativeTails=new Map,promptFailures=new Map,promptNotices=new Map,assistants=new Set,inboxSessions=new Map,guestSessions=new Map,activeInboxSettings=new Set,checkTurns=new Map,permissionAsks=new Map,cancelling=new Set,staleWorkingAt=new Map,pidDead=options.isPidDead??isPidDead,staleNativeWorkingMs=boundedOption(options.staleNativeWorkingMs??baseEnv.PERSONA_AGY_STALE_NATIVE_MS??process.env.PERSONA_AGY_STALE_NATIVE_MS,FOREGROUND_LIMIT_MS,24*60*60e3),interruptSettleMs=options.interruptSettleMs??1e4,modelYieldMs=options.modelYieldMs??3e5,stuckIdleQuietMs=boundedOption(options.stuckIdleQuietMs??baseEnv.PERSONA_AGY_STUCK_IDLE_QUIET_MS??process.env.PERSONA_AGY_STUCK_IDLE_QUIET_MS,6e4,24*60*60e3),stuckIdleCancelGraceMs=boundedOption(options.stuckIdleCancelGraceMs??baseEnv.PERSONA_AGY_STUCK_IDLE_CANCEL_GRACE_MS??process.env.PERSONA_AGY_STUCK_IDLE_CANCEL_GRACE_MS,interruptSettleMs,24*60*60e3),stuckIdleMinRepeats=Math.max(1,boundedOption(options.stuckIdleMinRepeats,2,1e3)),stuckRecoveries=new Map,missingDbGraceMs=Number.isFinite(options.missingDbGraceMs)?Math.max(0,options.missingDbGraceMs):6e4,assistantAcpIdleMs=boundedOption(options.assistantAcpIdleMs??process.env.PERSONA_AGY_ASSISTANT_IDLE_MS,25*60e3,24*60*60e3),assistantAcpMaxIdle=boundedOption(options.assistantAcpMaxIdle??process.env.PERSONA_AGY_ASSISTANT_MAX_IDLE,4,64),assistantCommandGate=options.assistantCommandGate??!/^(?:0|false|off|no)$/i.test(String(baseEnv.PERSONA_AGY_ASSISTANT_COMMAND_GATE??"").trim()),coldStartGateMs=boundedOption(options.coldStartGateMs??baseEnv.PERSONA_AGY_COLD_START_GATE_MS??process.env.PERSONA_AGY_COLD_START_GATE_MS,DEFAULT_COLD_START_GATE_MS,MAX_COLD_START_GATE_MS),sharedAcpIdleMs=boundedOption(options.sharedAcpIdleMs??process.env.PERSONA_AGY_SHARED_IDLE_MS,3e5,24*60*60e3),sharedAcpConfig=resolveSharedAcpMax({option:options.sharedAcpMax,env:baseEnv.PERSONA_AGY_SHARED_MAX??process.env.PERSONA_AGY_SHARED_MAX,availableBytes:options.availableMemoryBytes,cores:options.cpuCores}),sharedAcpMax=sharedAcpConfig.limit,sharedAdmissionWaitMs=boundedOption(options.sharedAdmissionWaitMs??baseEnv.PERSONA_AGY_SHARED_ADMISSION_WAIT_MS??process.env.PERSONA_AGY_SHARED_ADMISSION_WAIT_MS,DEFAULT_SHARED_ADMISSION_WAIT_MS,MAX_SHARED_ADMISSION_WAIT_MS),updateDrainMaxMs=boundedOption(options.updateDrainMaxMs??baseEnv.PERSONA_AGY_UPDATE_DRAIN_MAX_MS??process.env.PERSONA_AGY_UPDATE_DRAIN_MAX_MS,10*60e3,24*60*60e3),signInGraceMs=boundedOption(options.signInGraceMs??baseEnv.PERSONA_AGY_SIGNIN_GRACE_MS??process.env.PERSONA_AGY_SIGNIN_GRACE_MS,10*60e3,24*60*60e3),reversionGuardMs=boundedOption(options.reversionGuardMs??baseEnv.PERSONA_AGY_SIGNIN_REVERSION_GUARD_MS??process.env.PERSONA_AGY_SIGNIN_REVERSION_GUARD_MS,6e4,15*6e4),coldStartGate=createColdStartGate({cooldownMs:options.coldStartCooldownMs}),assistantAcps=new Map,assistantWriteProfiles=new Map,readonlySessions=new Set,readonlyProfiles=new Map,retiringAssistants=new Map,clients=new Set,pendingSharedStarts=new Set,compat=options.compatProbe?createCompatProbe({agyDir,log,portWaitMs:options.compatPortWaitMs,pollMs:options.compatPollMs}):void 0;let processSequence=0,currentBinaryGen=0,stopped=!1,stopping,assistantReaper,assistantReaperMs=0;const proxyFor = spec => spec.id === "native" && !spec.keyMode ? options.nativeProxy : undefined;const authRecoveryByPool = new Map(), oauthAccounts = new Map();
+  const runtimeId=typeof options.runtime=="string"&&options.runtime.trim()?options.runtime.trim():RUNTIME;if(!RUNTIME_ID_RE.test(runtimeId))throw new Error("Unsupported Antigravity runtime id");if(options.remoteAgent===!0&&runtimeId===RUNTIME)throw new Error("An Antigravity remote agent needs its own runtime id, never the shared agy one");const launcherName=typeof options.launcher=="string"&&options.launcher.trim()?options.launcher.trim():runtimeId;if(!LAUNCHER_RE.test(launcherName))throw new Error("Unsupported Antigravity launcher name");const displayName=typeof options.displayName=="string"&&options.displayName.trim()?options.displayName.trim():LABEL,prefix=typeof options.prefix=="string"&&options.prefix.trim()?options.prefix.trim():runtimeId===RUNTIME?PREFIX:`${runtimeId}-`;if(!PREFIX_RE.test(prefix))throw new Error("Unsupported Antigravity session prefix");if(options.remoteAgent===!0&&(launcherName===RUNTIME||prefix.startsWith(PREFIX)||PREFIX.startsWith(prefix)))throw new Error("An Antigravity remote agent needs its own launcher and session prefix, never the shared agy ones");const assistantFor=typeof options.assistantFor=="string"?options.assistantFor.trim():"";if(assistantFor&&(!ASSISTANT_FOR_RE.test(assistantFor)||assistantFor===launcherName))throw new Error("Unsupported Antigravity assistant-for launcher");const toPersonaId=rawId=>{const s=String(rawId??"").trim();return s?s.startsWith(prefix)?s:`${prefix}${s}`:""},toAgyId=personaId=>{const s=String(personaId??"").trim();return s.startsWith(prefix)?s.slice(prefix.length):s},home=options.home||homedir(),baseEnv=options.env||process.env,agyDir=options.agyDir||baseEnv.ANTIGRAVITY_CLI_CONFIG_DIR||join(home,".gemini","antigravity-cli"),providerEnv=options.agyDir?{...baseEnv,ANTIGRAVITY_CLI_CONFIG_DIR:agyDir}:baseEnv,acpBaseEnv=options.agyDir?{ANTIGRAVITY_CLI_CONFIG_DIR:agyDir}:void 0,mergeAcpEnv=env=>acpBaseEnv?{...acpBaseEnv,...env||{}}:env,policyRoot=options.policyRoot||join(agyDir,POLICY_DIR_NAME),memoryRoot=join(agyDir,"persona-memory"),memorySessions=new Map,skipPolicyDir=p=>isPolicyDir(policyRoot,p)||isPolicyDir(memoryRoot,p),personadBin=daemonBinary(home,options);let agyBin=options.agyBin||join(home,".local","bin","agy");const log=redactLog(options.log||(m=>console.error(m)),providerEnv),keyMode=()=>geminiKeyMode({env:providerEnv,agyDir}),listDays=options.listDays??14,maxSessions=options.maxSessions??80,exportPollMs=options.exportPollMs??400,bgWaitGraceMs=options.bgWaitGraceMs??BG_WAIT_GRACE_MS,quietSettleMs=options.quietSettleMs??6e5,watchPollMs=options.watchPollMs??400,watchIdleMaxMs=Math.max(watchPollMs,options.watchIdleMaxMs??2e3),maxListSummaryBytes=options.maxListSummaryBytes??16*1024*1024,maxListSummaryEntries=options.maxListSummaryEntries??32,scheduleWatch=options.watchTimer?.set??((fn,ms)=>{const t=setTimeout(fn,ms);return t.unref?.(),t}),clearWatch=options.watchTimer?.clear??clearTimeout,exportSettleTimeoutMs=options.exportSettleTimeoutMs??15e3,nativeErrorRetryMs=options.nativeErrorRetryMs??3e4,autonomousIdleMs=options.autonomousIdleMs??3e4,promptRetryDelayMs=options.transient401RetryDelayMs??1500,activeTurns=new Map,selfCancels=new Map,promptTurns=new Map,queuedTurns=new Map,autonomousTurns=new Map,wakeEnds=new Map,missedWakes=new Map,unexportedTurns=new Map,exportPolls=new Map,sentMsgIds=new Map,sentMsgVersions=new Map,steeredInputs=new Map;let nextTurnSeq=1,listSummaryBytes=0;function sentMsgVersionOf(rawId){return sentMsgVersions.get(rawId)||0}function bumpSentMsgVersion(rawId){const next=sentMsgVersionOf(rawId)+1;for(sentMsgVersions.delete(rawId),sentMsgVersions.set(rawId,next);sentMsgVersions.size>512;)sentMsgVersions.delete(sentMsgVersions.keys().next().value);deleteRollingTail(rawId),deleteListedIncState(rawId),deleteNavHighlightIndex(rawId)}const itemsFlights=new Map,cursorFlights=new Map,prepareFlights=new Map,watchedRawIds=new Set,modeNoticeCache=new WeakMap,promptNoticeStepCache=new WeakMap,listSummaryCache=new WeakMap,listSummaryBySession=new Map,backgroundCache=new WeakMap,createdAt=new Map,deferredStarts=new Map,forkSeeds=new Map,forkOptions=new Map,completedTurns=new Set,sessionTitles=new Map,manualTitles=new Set,sessionCwds=new Map,sessionModels=new Map,explicitModels=new Map,permissionChanges=new Map,sessionWindows=new Map,sessionModes=new Map,sessionAvailableModes=new Map,autoFallbacks=new Map,modeNotices=new Map,archived=new Set,unreadableSessions=new Map,lastPushedSeq=new Map,lastPushedHistory=new Map,lastPushedRevision=new Map,lastPushedTurnEnd=new Map,projections=new Map,projectionHandoffs=new Map,mediaProjectionHandoffs=new Map,dirtyLiveSeqs=new Map,metaDirtySeqs=new Map,appendRetries=new Set,watchedPolls=new Map,rewinding=new Set,forking=new Set,nativeCuts=new Map,cutChecks=new Map,noCutChecks=new Map,cutRetryMs=options.cutRetryMs??3e4,cutRetryMaxMs=Math.max(cutRetryMs,options.cutRetryMaxMs??6e5),cutWaitMs=Number.isFinite(options.cutWaitMs)?Math.max(0,options.cutWaitMs):500,nativeErrorWaitMs=Number.isFinite(options.nativeErrorWaitMs)?Math.max(0,options.nativeErrorWaitMs):500,nativeTails=new Map,promptFailures=new Map,promptNotices=new Map,assistants=new Set,inboxSessions=new Map,guestSessions=new Map,activeInboxSettings=new Set,checkTurns=new Map,permissionAsks=new Map,cancelling=new Set,staleWorkingAt=new Map,pidDead=options.isPidDead??isPidDead,staleNativeWorkingMs=boundedOption(options.staleNativeWorkingMs??baseEnv.PERSONA_AGY_STALE_NATIVE_MS??process.env.PERSONA_AGY_STALE_NATIVE_MS,FOREGROUND_LIMIT_MS,24*60*60e3),interruptSettleMs=options.interruptSettleMs??1e4,modelYieldMs=options.modelYieldMs??3e5,stuckIdleQuietMs=boundedOption(options.stuckIdleQuietMs??baseEnv.PERSONA_AGY_STUCK_IDLE_QUIET_MS??process.env.PERSONA_AGY_STUCK_IDLE_QUIET_MS,6e4,24*60*60e3),stuckIdleCancelGraceMs=boundedOption(options.stuckIdleCancelGraceMs??baseEnv.PERSONA_AGY_STUCK_IDLE_CANCEL_GRACE_MS??process.env.PERSONA_AGY_STUCK_IDLE_CANCEL_GRACE_MS,interruptSettleMs,24*60*60e3),stuckIdleMinRepeats=Math.max(1,boundedOption(options.stuckIdleMinRepeats,2,1e3)),stuckRecoveries=new Map,missingDbGraceMs=Number.isFinite(options.missingDbGraceMs)?Math.max(0,options.missingDbGraceMs):6e4,assistantAcpIdleMs=boundedOption(options.assistantAcpIdleMs??process.env.PERSONA_AGY_ASSISTANT_IDLE_MS,25*60e3,24*60*60e3),assistantAcpConfig=resolveAssistantAcpMaxIdle({option:options.assistantAcpMaxIdle,env:baseEnv.PERSONA_AGY_ASSISTANT_MAX_IDLE??process.env.PERSONA_AGY_ASSISTANT_MAX_IDLE,availableBytes:options.availableMemoryBytes,readAvailable:options.readAvailableMemoryBytes,cores:options.cpuCores,platform:options.platform}),assistantAcpGraceOpt=options.assistantAcpCapacityGraceMs??baseEnv.PERSONA_AGY_ASSISTANT_CAPACITY_GRACE_MS??process.env.PERSONA_AGY_ASSISTANT_CAPACITY_GRACE_MS,assistantAcpCapacityGraceMs=assistantIdlePolicy(assistantAcpConfig,{graceMs:assistantAcpGraceOpt,idleMs:assistantAcpIdleMs}).graceMs,assistantCommandGate=options.assistantCommandGate??!/^(?:0|false|off|no)$/i.test(String(baseEnv.PERSONA_AGY_ASSISTANT_COMMAND_GATE??"").trim()),coldStartGateMs=boundedOption(options.coldStartGateMs??baseEnv.PERSONA_AGY_COLD_START_GATE_MS??process.env.PERSONA_AGY_COLD_START_GATE_MS,DEFAULT_COLD_START_GATE_MS,MAX_COLD_START_GATE_MS),sharedAcpIdleMs=boundedOption(options.sharedAcpIdleMs??process.env.PERSONA_AGY_SHARED_IDLE_MS,3e5,24*60*60e3),sharedAcpConfig=resolveSharedAcpMax({option:options.sharedAcpMax,env:baseEnv.PERSONA_AGY_SHARED_MAX??process.env.PERSONA_AGY_SHARED_MAX,availableBytes:options.availableMemoryBytes,cores:options.cpuCores}),sharedAcpMax=sharedAcpConfig.limit,sharedAdmissionWaitMs=boundedOption(options.sharedAdmissionWaitMs??baseEnv.PERSONA_AGY_SHARED_ADMISSION_WAIT_MS??process.env.PERSONA_AGY_SHARED_ADMISSION_WAIT_MS,DEFAULT_SHARED_ADMISSION_WAIT_MS,MAX_SHARED_ADMISSION_WAIT_MS),updateDrainMaxMs=boundedOption(options.updateDrainMaxMs??baseEnv.PERSONA_AGY_UPDATE_DRAIN_MAX_MS??process.env.PERSONA_AGY_UPDATE_DRAIN_MAX_MS,10*60e3,24*60*60e3),signInGraceMs=boundedOption(options.signInGraceMs??baseEnv.PERSONA_AGY_SIGNIN_GRACE_MS??process.env.PERSONA_AGY_SIGNIN_GRACE_MS,10*60e3,24*60*60e3),reversionGuardMs=boundedOption(options.reversionGuardMs??baseEnv.PERSONA_AGY_SIGNIN_REVERSION_GUARD_MS??process.env.PERSONA_AGY_SIGNIN_REVERSION_GUARD_MS,6e4,15*6e4),coldStartGate=createColdStartGate({cooldownMs:options.coldStartCooldownMs}),assistantAcps=new Map,assistantWriteProfiles=new Map,readonlySessions=new Set,readonlyProfiles=new Map,retiringAssistants=new Map,clients=new Set,pendingSharedStarts=new Set,compat=options.compatProbe?createCompatProbe({agyDir,log,portWaitMs:options.compatPortWaitMs,pollMs:options.compatPollMs}):void 0;let processSequence=0,currentBinaryGen=0,stopped=!1,stopping,assistantReaper,assistantReaperMs=0;const proxyFor = spec => spec.id === "native" && !spec.keyMode ? options.nativeProxy : undefined;const authRecoveryByPool = new Map(), oauthAccounts = new Map();
 const profileDirs = new Map(), profileSpecs = new Map(), indexedProfileIds = new Map();
 const profileParent = join(home, ".persona", "agy-profiles");
 const drainedProfiles = new Set();
@@ -280,29 +282,9 @@ async function admitSharedStart(acp, signal) {
     syncReaper()
   })
 }
-function syncReaper(){reportSharedPool();const def=defaultSharedAcp(),hasWatched=[...clients].some(a=>a.proc&&a.credential),need=!stopped&&(pendingSharedStarts.size||sharedAcpIdleMs>0&&(def.proc||def.recycling)||acpPool.hasActiveExtra()||assistantAcps.size||credentialCheckMs>0&&hasWatched);if(!need){assistantReaper&&(clearInterval(assistantReaper),assistantReaper=void 0,assistantReaperMs=0);return}const desired=Math.max(1,Math.min(...[sharedAcpIdleMs,assistantAcpIdleMs,...stuckIdleQuietMs>0&&stuckIdleQuietMs<5e3?[stuckIdleQuietMs]:[],...credentialCheckMs>0&&hasWatched?[credentialCheckMs]:[]].filter(n=>n>0),pendingSharedStarts.size?25:5e3));if(assistantReaper&&assistantReaperMs===desired)return;assistantReaper&&clearInterval(assistantReaper),assistantReaperMs=desired,assistantReaper=setInterval(reapAssistants,desired),assistantReaper.unref?.()}function retireProcessState(acp){for(const rawId of[...permissionAsks.keys()])withdrawPermissionAsks(rawId,"the Antigravity process ended",acp);let states;for(const[pid,turn]of[...autonomousTurns.entries()]){if(turn.acp!==acp)continue;const rawId=toAgyId(pid);retireAutonomousTurn(rawId,stopped?void 0:(states??=readConversationStates()).get(rawId),!1,!0)}}function stripNativeEnv(env){const out={...env||{}};for(const k of NATIVE_UNSET)delete out[k];return out}let envSeq=0;function cleanEnv(e){if(!e||typeof e!="object")return;const p=Object.getPrototypeOf(e);if(p&&p!==Object.prototype)return;const o=Object.create(null);for(const k of Object.keys(e).sort())NATIVE_UNSET.includes(k)||e[k]==null||(o[k]=String(e[k]));return o}function envKey(e){const s=(e=cleanEnv(e))?JSON.stringify(e):"";return s.length>2?s:""}// PERSONA_CATEGORIES moves only when stricter, as the node's categoriesStricter (categories_env.go).
+function syncReaper(){reportSharedPool();const def=defaultSharedAcp(),hasWatched=[...clients].some(a=>a.proc&&a.credential),need=!stopped&&(pendingSharedStarts.size||sharedAcpIdleMs>0&&(def.proc||def.recycling)||acpPool.hasActiveExtra()||assistantAcps.size||credentialCheckMs>0&&hasWatched);if(!need){assistantReaper&&(clearInterval(assistantReaper),assistantReaper=void 0,assistantReaperMs=0);return}const desired=Math.max(1,Math.min(...[sharedAcpIdleMs,assistantAcpIdleMs,...assistantAcpCapacityGraceMs>0&&assistantAcpCapacityGraceMs<5e3?[assistantAcpCapacityGraceMs]:[],...stuckIdleQuietMs>0&&stuckIdleQuietMs<5e3?[stuckIdleQuietMs]:[],...credentialCheckMs>0&&hasWatched?[credentialCheckMs]:[]].filter(n=>n>0),pendingSharedStarts.size?25:5e3));if(assistantReaper&&assistantReaperMs===desired)return;assistantReaper&&clearInterval(assistantReaper),assistantReaperMs=desired,assistantReaper=setInterval(reapAssistants,desired),assistantReaper.unref?.()}function retireProcessState(acp){for(const rawId of[...permissionAsks.keys()])withdrawPermissionAsks(rawId,"the Antigravity process ended",acp);let states;for(const[pid,turn]of[...autonomousTurns.entries()]){if(turn.acp!==acp)continue;const rawId=toAgyId(pid);retireAutonomousTurn(rawId,stopped?void 0:(states??=readConversationStates()).get(rawId),!1,!0)}}function stripNativeEnv(env){const out={...env||{}};for(const k of NATIVE_UNSET)delete out[k];return out}let envSeq=0;function cleanEnv(e){if(!e||typeof e!="object")return;const p=Object.getPrototypeOf(e);if(p&&p!==Object.prototype)return;const o=Object.create(null);for(const k of Object.keys(e).sort())NATIVE_UNSET.includes(k)||e[k]==null||(o[k]=String(e[k]));return o}function envKey(e){const s=(e=cleanEnv(e))?JSON.stringify(e):"";return s.length>2?s:""}// PERSONA_CATEGORIES moves only when stricter, as the node's categoriesStricter (categories_env.go).
 function envMoved(l,n){const a=cleanEnv(l)||{},b=cleanEnv(n)||{},C="PERSONA_CATEGORIES",h=a[C],w=b[C];for(const k in{...a,...b})if(k!=C&&a[k]!==b[k])return!0;return h!=null&&(w==null||!!w&&w!=h&&w.split(",").some(c=>!h.split(",").includes(c)))}function desiredEnv(a,e,s){return envKey(e)?a?.envSeq>s?a.pendingAssistantEnv:e:a?.pendingAssistantEnv??e}function hasToken(v){return typeof v=="string"&&SAFE_TOKEN_RE.test(v)}function modeErr(g){return new RpcError(g?"Guest sessions only support default permission mode":"Inbox sessions do not support plan or auto permission mode","invalid_permission_mode")}function noteEnv(acp,env,seq=++envSeq){if(!acp?.isAsst)return;const c=cleanEnv(env),k=envKey(c);!k||seq<acp.envSeq||(acp.envSeq=seq,acp.pendingAssistantEnv=envMoved(acp.assistantEnv,c)?c:void 0)}function assistantWriteProfile(params, eligible) {
-  if (!eligible || params.assistant_write_boundary === void 0) return;
-  const generation = params.assistant_write_generation;
-  if (generation !== void 0 && (!Number.isSafeInteger(generation) || generation < 0)) {
-    throw new RpcError("Invalid Assistant write generation", "write_boundary");
-  }
-  if (params.assistant_write_boundary === false) return { profile: null, generation };
-  if (params.assistant_write_boundary !== true || !rt.ready || !rt.nodeHas("assistant_write_boundary")) {
-    throw new RpcError("Assistant write boundary requires a compatible Persona node", "write_boundary");
-  }
-  if (params.assistant_write_blocked === true) return { profile: { key: "blocked" }, generation };
-  const sandbox = params.assistant_sandbox;
-  if (sandbox !== void 0 && (!Array.isArray(sandbox) || !sandbox.length ||
-      !sandbox.every(arg => typeof arg === "string" && !arg.includes("\0")) || !isAbsolute(sandbox[0]))) {
-    throw new RpcError("Invalid Assistant sandbox settings", "write_boundary");
-  }
-  const profileKey = params.assistant_write_profile;
-  if (profileKey !== void 0 && (typeof profileKey !== "string" || !profileKey || profileKey.includes("\0") || profileKey.length > 256)) {
-    throw new RpcError("Invalid Assistant write profile", "write_boundary");
-  }
-  const activeKey = sandbox && profileKey ? profileKey : "";
-  return { profile: { sandbox, profileKey: activeKey, key: JSON.stringify([sandbox ?? [], activeKey]) }, generation };
+  return parseAssistantWriteProfile(params, eligible, rt.ready && rt.nodeHas("assistant_write_boundary"));
 }
 function reportAssistantWorker(acp, rawId, worker) {
   if (!acp.isAsst || !rawId) return;
@@ -325,11 +307,6 @@ function rememberAssistantWriteProfile(rawId, update) {
 function unavailableWriteProfile() {
   return new RpcError("Assistant write boundary unavailable. Try again.", "write_boundary");
 }
-const READONLY_ALLOWED_MAPPED_TOOLS = /^(?:Read|Glob|Grep|ListDir|LS|WebFetch|WebSearch|NotebookRead|TodoRead|UpdateSteps|AskUserQuestion)$/i;
-const READONLY_ALLOWED_RAW_TOOLS = /^(?:read|view_file|read_file|view_file_outline|view_code_item|view_content_chunk|list_dir|find_by_name|grep_search|ripgrep|fd|find|ls|glob|grep|search_files|find_files|list_directory|read_url_content|search_web|web_fetch|web_search|command_status|read_terminal|update_steps|ask_user_question|request_user_input)$/i;
-function readonlyUnsupportedError(msg = "Antigravity read-only sessions require an enforced sandbox and compatible Persona node") {
-  return new RpcError(msg, "readonly_unsupported");
-}
 async function setSessionMode(acp, rawId, target, opts) {
   const loaded = acp.loadedSessions.get(rawId);
   const revision = loaded?.modeRevision;
@@ -347,19 +324,6 @@ async function setSessionMode(acp, rawId, target, opts) {
 }
 function isReadonlySession(rawId) {
   return !!(rawId && (readonlySessions.has(rawId) || readonlyProfiles.has(rawId) || personaSessions.get(rawId)?.enforce_readonly === true));
-}
-function validSandboxArgs(sandbox) {
-  return Array.isArray(sandbox) && sandbox.length > 0 &&
-    sandbox.every(arg => typeof arg === "string" && !arg.includes("\0")) && isAbsolute(sandbox[0]);
-}
-function readonlyPoolScope(profile) {
-  return profile?.key ? `ro:${createHash("sha256").update(profile.key).digest("hex").slice(0, 16)}` : void 0;
-}
-function isReadonlyAllowedBuiltin(tc, toolName) {
-  const rawName = String(tc?._meta?.toolName || tc?.name || "").trim();
-  const mapped = String(toolName || "").trim();
-  if (!rawName && !mapped) return !1;
-  return rawName ? READONLY_ALLOWED_RAW_TOOLS.test(rawName) : READONLY_ALLOWED_MAPPED_TOOLS.test(mapped);
 }
 function resolveEnforceReadonly(params, rawId, { requireExplicitSandbox = !1 } = {}) {
   const existing = !!(rawId && isReadonlySession(rawId));
@@ -416,10 +380,12 @@ function makeAcp(isAsst,env,channelSpec=defaultChannel,workerKey=channelSpec.key
   assertProfileOwner(undefined, channelSpec);
   if(stopped)throw new Error("Antigravity runtime stopped");const isInbox=acpOpts.inbox===!0,isGuest=acpOpts.guest===!0,isIso=isInbox||isGuest,roProfile=isIso?null:acpOpts.readonlyProfile||null,inboxPolicyDir=isIso&&typeof acpOpts.inboxPolicyDir=="string"?acpOpts.inboxPolicyDir:"",inboxSettingsPath=isIso&&typeof acpOpts.inboxSettingsPath=="string"?acpOpts.inboxSettingsPath:"",inboxGeminiDir=isIso&&typeof acpOpts.inboxGeminiDir=="string"?acpOpts.inboxGeminiDir:"",inboxAgyConfigDir=isIso&&typeof acpOpts.inboxAgyConfigDir=="string"?acpOpts.inboxAgyConfigDir:"",inboxPolicyKey=isInbox&&typeof acpOpts.inboxPolicyKey=="string"?acpOpts.inboxPolicyKey:"",guestPolicyKey=isGuest&&typeof acpOpts.guestPolicyKey=="string"?acpOpts.guestPolicyKey:"",profile=roProfile?void 0:acpOpts.writeProfile;if(roProfile&&!validSandboxArgs(roProfile.sandbox))throw readonlyUnsupportedError("Enforced read-only requires valid OS sandbox settings");if(profile?.key==="blocked")throw unavailableWriteProfile();if(isIso&&profileIdOf(channelSpec.id))throw new RpcError("Managed Antigravity profiles are unavailable in Guest and Inbox sessions", isGuest ? GUEST_POLICY_ERROR_CODE : INBOX_POLICY_ERROR_CODE);const acpArgs=isIso?buildInboxAgyArgs(options.agyArgs,inboxSettingsPath,inboxGeminiDir):roProfile?buildReadonlyAgyArgs(options.agyArgs,agyDir,home):profile?buildAssistantWriteArgs(options.agyArgs,agyDir,home):Array.isArray(options.agyArgs)?options.agyArgs:void 0;const spec=channelSpec||defaultChannel;const authRecovery = recoveryFor(spec);const safeEnv=cleanEnv(env),inboxEnv=isIso&&inboxAgyConfigDir?{ANTIGRAVITY_CLI_CONFIG_DIR:inboxAgyConfigDir}:null,merged=mergeAcpEnv({...safeEnv||{},...spec.env||{},...inboxEnv||{}}),baseUnset=!spec.keyMode||spec.env||spec.key!==defaultChannel.key?NATIVE_UNSET:[],acpUnset=isIso?[...baseUnset,"ANTIGRAVITY_GEMINI_DIR","ANTIGRAVITY_PERM_GRANTS"]:baseUnset,acp=new AgyAcpClient({...options,beforeStart:async signal=>{acp.startWaiting=true;try{if(!isAsst){acp.startStage="pool_admission";await admitSharedStart(acp,signal)}acp.startStage="cold_start";await coldStartGate.wait({signal,maxMs:coldStartGateMs,busy:gateStartedAt=>coldStartBusy(acp,gateStartedAt),log})}finally{acp.startStage="";acp.startWaiting=false}},onStartError:()=>releaseSharedSlot(acp),proxy:proxyFor(spec),channelSpec:spec,authRecovery,inbox:isInbox,guest:isGuest,bin:existsSync(agyBin)?agyBin:"agy",sandbox:roProfile?.sandbox??profile?.sandbox,...spec.keyMode?{authMethod:API_KEY_METHOD}:{},...acpUnset.length?{unsetEnv:acpUnset}:{},...acpArgs?{args:acpArgs}:{},env:merged,log,onPermissionRequest:params=>acceptsUpdate(acp,params?.sessionId)?handlePermissionRequest(acp,params):{outcome:{outcome:"cancelled"}},onElicitationRequest:isIso?null:params=>acceptsUpdate(acp,params?.sessionId)?handleElicitationRequest(acp,params):{action:"cancel"},replaceStaleWorker:async worker=>{if(worker.binaryGen!==currentBinaryGen)return!1;const stale=staleReason(worker);return stale?replaceAcp(worker,1,stale,`stale:${stale}`):!1}});return Object.assign(acp,{isAsst,inbox:isInbox,guest:isGuest,enforceReadonly:!!roProfile,readonlyProfile:roProfile,writeProfile:profile,inboxPolicyDir,inboxSettingsPath,inboxPolicyKey,guestPolicyKey,guestTools:isGuest&&Array.isArray(acpOpts.guestTools)?acpOpts.guestTools:null,inboxDenyPatterns:isInbox&&Array.isArray(acpOpts.inboxDenyPatterns)?acpOpts.inboxDenyPatterns:null,attestedProc:null,attestedPid:0,poolKey:workerKey,binaryGen:acpOpts.binaryGen??currentBinaryGen,authGen:acpOpts.authGen??acpPool.authGeneration(spec),channelSpec:spec,assistantEnv:safeEnv,envSeq:envKey(safeEnv)?acpOpts.envSeq||++envSeq:0,pendingAssistantEnv:void 0,leases:0,idleLeases:0,waitingLeases:0,lastUsed:Date.now(),sequence:0}),clients.add(acp),acp.on("dyingSettled",()=>{pruneRetiredStamps(),syncReaper(),queueMicrotask(pumpSharedStarts)}),acp.on("contextWindowChanged",(id,size)=>{size?sessionWindows.set(id,size):sessionWindows.delete(id),rt.sessionsChanged()}),acp.on("update",params=>{acceptsUpdate(acp,params?.sessionId)&&onUpdate(acp,params)}),acp.on("process",worker=>{acp.sharedSlot=!1,worker?(acp.idleRetiredSeq=0,acp.sequence=++processSequence,acp.lastUsed=Date.now(),acp.startedAt||(acp.startedAt=acp.lastUsed),noteProcessCredential(acp),syncReaper(),compat&&queueMicrotask(()=>void compat.observe(acp))):(acp.attestedProc=null,acp.attestedPid=0),acp.bound&&reportAssistantWorker(acp,acp.assistantId,worker||0),worker||(retireProcessState(acp),queueMicrotask(()=>{pruneRetiredStamps(),syncSignInGraceTimer()}),syncReaper(),stopped||rt.sessionsChanged()),queueMicrotask(pumpSharedStarts)}),acp}function isAttestedInboxAcp(acp){return!!(acp&&acp.inbox&&acp.proc&&acp.proc===acp.attestedProc&&acp.proc.pid>0&&acp.proc.pid===acp.attestedPid)}function isAttestedGuestAcp(acp){return!!(acp&&acp.guest&&acp.proc&&acp.proc===acp.attestedProc&&acp.proc.pid>0&&acp.proc.pid===acp.attestedPid)}function isGuestSession(rawId){return!!(guestSessions.has(rawId)||assistantAcps.get(rawId)?.guest||personaSessions.get(rawId)?.guest_policy)}function wantGuestOf(rawId,gp,origin){if(gp!==void 0)normalizeGuestPolicy(gp);const g=gp!==void 0||!!(rawId&&isGuestSession(rawId));if(g&&origin===INBOX_ORIGIN)throw new RpcError("Guest session cannot combine inbox origin",GUEST_POLICY_ERROR_CODE);return g}function guestPolicyFor(rawId,override){const raw=override??guestSessions.get(rawId)?.rawPolicy??personaSessions.get(rawId)?.guest_policy;return raw?normalizeGuestPolicy(raw):null}function assertInboxAttested(acp){if(acp?.inbox&&!isAttestedInboxAcp(acp))throw new RpcError("Inbox worker is not attested",INBOX_POLICY_ERROR_CODE)}function isInboxSession(rawId){return!!(inboxSessions.has(rawId)||assistantAcps.get(rawId)?.inbox||personaSessions.get(rawId)?.origin===INBOX_ORIGIN)}function inboxDenyPatternsFor(acp,rawId){return acp?.inboxDenyPatterns||inboxSessions.get(rawId)?.policy?.denyPaths||normalizeInboxPolicy(personaSessions.get(rawId)?.inbox_policy,agyDir,home).denyPaths}function cleanupAcpInboxSettings(acp){const p=acp?.inboxPolicyDir||acp?.inboxSettingsPath;if(!p)return;acp.inboxPolicyDir="",acp.inboxSettingsPath="",activeInboxSettings.delete(p),removeInboxSettings(agyDir,p)}const onProcessExit=()=>{for(const f of activeInboxSettings)removeInboxSettings(agyDir,f);activeInboxSettings.clear()};process.on("exit",onProcessExit);const knownSubagentParents=new Map;function noteKnownSubagents(parentRawId,tasks){if(!parentRawId||!tasks?.allSubagents?.size)return;const own=parentRawId.toLowerCase();for(const child of tasks.allSubagents){if(!child||child===own||personaSessions.has(child))continue;knownSubagentParents.delete(child),knownSubagentParents.set(child,parentRawId)}for(;knownSubagentParents.size>4096;)knownSubagentParents.delete(knownSubagentParents.keys().next().value)}function nativeRowParentId(rawId,native){const p=typeof native?.parent_conversation_id=="string"?native.parent_conversation_id.trim():"";return p&&p.toLowerCase()!==String(rawId||"").toLowerCase()&&CONVERSATION_ID.test(p)?p:""}function nativeLineage(rawId,native,cwd,meta){if(!native||native.last_modified_time==null||personaSessions.has(rawId)||nativeRowParentId(rawId,native))return;const agentName=typeof native.agent_name=="string"?native.agent_name.trim():"";return agentName||isAssistantDir(cwd||"",home,baseEnv)||Number(native.nesting_depth)>0||meta?.is_internal?summaryDb(rawId).lineage(rawId,native.last_modified_time):void 0}function nativeParentId(rawId,native,lineage){const own=String(rawId||"").toLowerCase(),p=nativeRowParentId(rawId,native);if(p)return p;for(const cand of[lineage?.parentId,lineage?.rootId,knownSubagentParents.get(own)])if(cand&&cand.toLowerCase()!==own&&CONVERSATION_ID.test(cand))return cand;return""}function isAgentIntro(rawId,native,meta,subHead,cwd,lineage){const agentName=typeof native?.agent_name=="string"?native.agent_name.trim():"";return!!(nativeParentId(rawId,native,lineage)||Number(native?.nesting_depth)>0||meta?.is_internal||subHead||agentName&&(!lineage||!lineage.rootId)&&(isAssistantDir(cwd||"",home,baseEnv)||agentName==="persona-model-run"))}function isNativeSubagent(rawId,native,meta,subHead,cwd,lineage){return!personaSessions.has(rawId)&&isAgentIntro(rawId,native,meta,subHead,cwd,lineage)}function isAssistantParent(parentRaw){if(!parentRaw)return!1;if(assistants.has(toPersonaId(parentRaw)))return!0;const parentCwd=sessionCwds.get(parentRaw)||personaSessions.get(parentRaw)?.cwd||"";return!!(parentCwd&&isAssistantDir(parentCwd,home,baseEnv))}function hasAgentIntroTranscriptHead(rawId){const logs=join(brainDirOf(rawId),".system_generated","logs");for(const f of["transcript.jsonl","transcript_full.jsonl"]){let fd;try{fd=openSync(join(logs,f),"r");const buf=Buffer.allocUnsafe(4096),n=readSync(fd,buf,0,buf.length,0);if(n<=0)continue;const head=buf.subarray(0,n).toString("utf8"),nl=head.indexOf("\n"),line=(nl>=0?head.slice(0,nl):head).trim();if(!line)continue;return isAgentIntroducedHead([JSON.parse(line)])}catch{}finally{if(fd!==void 0)try{closeSync(fd)}catch{}}}return!1}function isAssistant(rawId,explicit,cwd=sessionCwds.get(rawId)){if(explicit===!0||assistants.has(toPersonaId(rawId)))return!0;if(explicit===!1||!isAssistantDir(cwd||"",home,baseEnv))return!1;const native=rawNativeStateOf(rawId);return!isNativeSubagent(rawId,native,void 0,void 0,cwd,nativeLineage(rawId,native,cwd))}function acceptsUpdate(acp,rawId){return rawId&&profileChannelOf(rawId)===(profileIdOf(acp.channelSpec.id)?acp.channelSpec.id:undefined)&&!!acp.enforceReadonly===isReadonlySession(rawId)&&(!acp.enforceReadonly||!acp.readonlyProfile||!readonlyProfiles.has(rawId)||acp.readonlyProfile.key===readonlyProfiles.get(rawId).key)&&(acp.isAsst?acp.assistantId===rawId:!isAssistant(rawId)&&(!acpPool.sessionPools.has(rawId)||acpPool.sessionPools.get(rawId)===acp.poolKey))}function bindAssistant(acp,rawId){if(stopped)throw new Error("Antigravity runtime stopped");!acp.inbox&&!acp.guest&&process.geteuid&&(acp.assistantCwd=`persona-acp-${createHash("sha256").update(JSON.stringify([process.geteuid(),runtimeId,launcherName,resolve(agyDir),rawId])).digest("hex")}`);
   acp.assistantId=rawId,acp.bound=!0,assistants.add(toPersonaId(rawId)),assistantAcps.set(rawId,acp),syncReaper(),acp.proc?.pid&&reportAssistantWorker(acp,rawId,acp.proc.pid)}function acpFor(rawId,isAsst=isAssistant(rawId),env,channel,cwd=sessionCwds.get(rawId)||home,opts={}){const wantGuest=wantGuestOf(rawId,opts.guestPolicy,opts.origin);if(!isAsst&&wantGuest)throw new RpcError("Guest session requires assistant mode",GUEST_POLICY_ERROR_CODE);if(!isAsst&&(opts.origin===INBOX_ORIGIN||isInboxSession(rawId)))throw new RpcError("Inbox session requires assistant mode",INBOX_POLICY_ERROR_CODE);const roProfile=wantGuest||opts.origin===INBOX_ORIGIN||isInboxSession(rawId)?null:(opts.readonlyProfile??(opts.enforceReadonly||(rawId&&isReadonlySession(rawId))?resolveEnforceReadonly(opts,rawId,{requireExplicitSandbox:!1}):null)),roScope=readonlyPoolScope(roProfile);if(roProfile&&(wantGuest||opts.origin===INBOX_ORIGIN||isInboxSession(rawId)))throw readonlyUnsupportedError("Enforced read-only cannot combine with inbox or guest isolation");let spec = sessionChannel(rawId, channel, opts);if(!isAsst){if(!spec&&acpPool.sessionPools.has(rawId)){const existing=acpPool.forSession(rawId,!!roProfile),pid=toPersonaId(rawId),signInStale=existing&&(isSignInStale(existing)||acpPool.isAuthSuperseded(existing)),liveOnExisting=existing&&(activeTurns.get(pid)?.acp===existing||autonomousTurns.get(pid)?.acp===existing),roMismatch=roProfile?existing?.readonlyProfile?.key!==roProfile.key:!!existing?.enforceReadonly;if(existing&&!roMismatch&&(signInStale?liveOnExisting:!acpPool.isSuperseded(existing.poolKey,existing)||acpBusy(existing,0)))return existing;if(existing&&profileIdOf(existing.channelSpec.id))spec=profileSpecs.get(existing.channelSpec.id)??existing.channelSpec}const target=spec||defaultChannel,getOpts={...opts.markLatest===!1?{markLatest:!1}:{},...roProfile?{scope:roScope,readonlyProfile:roProfile}:{}},pooled=acpPool.get(target,cwd,Object.keys(getOpts).length?getOpts:void 0);if(roProfile&&pooled.readonlyProfile?.key!==roProfile.key)throw readonlyUnsupportedError();return acpPool.bindSession(rawId,target,cwd,roScope||""),syncReaper(),pooled}const wantInbox=!wantGuest&&(opts.origin!==void 0?opts.origin===INBOX_ORIGIN:isInboxSession(rawId)),rawPolicy=opts.inboxPolicy??inboxSessions.get(rawId)?.rawPolicy??personaSessions.get(rawId)?.inbox_policy,nextInboxPolicy=wantInbox?normalizeInboxPolicy(rawPolicy,agyDir,home):null,nextPolicyKey=nextInboxPolicy?JSON.stringify(nextInboxPolicy):"",rawGuestPolicy=opts.guestPolicy??guestSessions.get(rawId)?.rawPolicy??personaSessions.get(rawId)?.guest_policy,nextGuestPolicy=wantGuest?normalizeGuestPolicy(rawGuestPolicy):null,nextGuestKey=nextGuestPolicy?JSON.stringify(nextGuestPolicy):"";let acp=assistantAcps.get(rawId),target=spec||(profileIdOf(acp?.channelSpec.id)?acp.channelSpec:defaultChannel);const boundary=assistantWriteProfiles.get(rawId),writeProfile=wantInbox||wantGuest||roProfile?void 0:boundary?boundary.profile:acp?.writeProfile;if(writeProfile?.key==="blocked")throw unavailableWriteProfile();env=cleanEnv(env);let seq=envKey(env)?opts.envSeq||++envSeq:0;if(acp){const pid=toPersonaId(rawId),policyChanged=wantInbox&&opts.inboxPolicy!==void 0&&acp.inboxPolicyKey!==nextPolicyKey,guestChanged=wantGuest&&opts.guestPolicy!==void 0&&acp.guestPolicyKey!==nextGuestKey,originMismatch=!!acp.inbox!==wantInbox||!!acp.guest!==wantGuest||!!acp.enforceReadonly!==!!roProfile||(acp.readonlyProfile?.key||"")!==(roProfile?.key||"")||opts.restartWorker===!0||policyChanged||guestChanged||acp.writeProfile?.key!==writeProfile?.key,busy=!!(acp.recycling||acp.startFlight||acpBusy(acp,0)||promptTurns.has(pid)||permissionAsks.get(rawId)?.size||rewinding.has(pid)||forking.has(pid)||!opts.fromTurn&&activeTurns.has(pid)),signInStale=isSignInStale(acp),binaryStale=acp.binaryGen!==currentBinaryGen&&(!acp.proc||!acp.inbox&&!acp.guest),channelChanged=!!(spec&&acp.poolKey!==target.key),desired=desiredEnv(acp,env,seq),desiredKey=envKey(desired),nextSeq=Math.max(seq,acp.envSeq),envChanged=!!acp.proc&&!!desiredKey&&envMoved(acp.assistantEnv,desired),canRetireEnv=(!acp.inbox||hasToken(opts.originToken))&&(!acp.guest||hasToken(opts.guestToken));if(originMismatch){if(busy)throw new RpcError("Antigravity session is busy","busy");env=desired??acp.assistantEnv,seq=nextSeq,retireAssistantAcp(acp,void 0,"origin_changed"),acp=void 0}else if((channelChanged||signInStale||binaryStale||envChanged&&canRetireEnv)&&!busy&&(!acp.proc||!acpProtected(acp, true))){env=desired??acp.assistantEnv,seq=nextSeq,!spec&&acp.channelSpec&&(target=acp.channelSpec);const reason=signInStale?"stale:sign_in":binaryStale?"stale:binary_update":channelChanged?"channel_changed":"stale:env_changed";reason==="stale:env_changed"&&log("agy acp: replacing the process (assistant environment changed)"),retireAssistantAcp(acp,void 0,reason),acp=void 0}else{if(acp.proc||busy)noteEnv(acp,env,seq);else if(desired||spec){spec&&(acp.channelSpec=spec,acp.unsetEnv=[...!spec.keyMode||spec.env||spec.key!==defaultChannel.key?NATIVE_UNSET:[],...acp.inbox||acp.guest?["ANTIGRAVITY_GEMINI_DIR","ANTIGRAVITY_PERM_GRANTS"]:[]]),desired&&(acp.assistantEnv=desired,desiredKey&&(acp.envSeq=nextSeq)),acp.pendingAssistantEnv=void 0;const ch=acp.channelSpec||defaultChannel,inboxEnv=(acp.inbox||acp.guest)&&acp.inboxPolicyDir?{ANTIGRAVITY_CLI_CONFIG_DIR:join(acp.inboxPolicyDir,"gemini","antigravity-cli")}:null;acp.env=mergeAcpEnv({...acp.assistantEnv||{},...ch.env||{},...inboxEnv||{}})}return acp}}if(wantGuest){const written=writeGuestSettings(agyDir,`guest-${rawId}-${newToken()}`,{channelSpec:target,guestPolicy:rawGuestPolicy,home});activeInboxSettings.add(written.policyDir),guestSessions.set(rawId,{policy:written.policy,rawPolicy:rawGuestPolicy,settingsPath:written.filePath});try{acp=makeAcp(!0,env,target,target.key,{guest:!0,inboxPolicyDir:written.policyDir,inboxSettingsPath:written.filePath,inboxGeminiDir:written.geminiDir,inboxAgyConfigDir:written.agyConfigDir,guestPolicyKey:JSON.stringify(written.policy),guestTools:written.policy.tools,envSeq:seq})}catch(err){activeInboxSettings.delete(written.policyDir),removeInboxSettings(agyDir,written.policyDir);throw err}return bindAssistant(acp,rawId),acp}if(wantInbox){const written=writeInboxSettings(agyDir,`inbox-${rawId}-${newToken()}`,{channelSpec:target,inboxPolicy:rawPolicy,home});activeInboxSettings.add(written.policyDir),inboxSessions.set(rawId,{policy:written.policy,rawPolicy,settingsPath:written.filePath});try{acp=makeAcp(!0,env,target,target.key,{inbox:!0,inboxPolicyDir:written.policyDir,inboxSettingsPath:written.filePath,inboxGeminiDir:written.geminiDir,inboxAgyConfigDir:written.agyConfigDir,inboxPolicyKey:JSON.stringify(written.policy),inboxDenyPatterns:written.policy.denyPaths,envSeq:seq})}catch(err){activeInboxSettings.delete(written.policyDir),removeInboxSettings(agyDir,written.policyDir);throw err}return bindAssistant(acp,rawId),acp}return inboxSessions.delete(rawId),guestSessions.delete(rawId),a2aTokens.delete(toPersonaId(rawId)),acp=makeAcp(!0,env,target,target.key,{writeProfile,readonlyProfile:roProfile,envSeq:seq}),bindAssistant(acp,rawId),acp}function retireAssistantAcp(acp,stopErr,reason="idle"){acp.idleRetiredSeq=acp.proc&&!stopErr&&(reason==="idle"||reason==="capacity")?acp.sequence:0;acp.pendingAssistantEnv=void 0;const rawId=acp.assistantId,bound=assistantAcps.get(rawId)===acp;bound&&(assistantAcps.delete(rawId),acp.bound=!1,rt.assistantPid(toPersonaId(rawId),0)),syncReaper();const retiring=Promise.all([acp.stop(stopErr,reason),retiringAssistants.get(rawId)]).then(()=>{cleanupAcpInboxSettings(acp),clients.delete(acp),retiringAssistants.get(rawId)===retiring&&retiringAssistants.delete(rawId)});return bound&&retiringAssistants.set(rawId,retiring),retiring}function reapAssistants(){maybeSweepOrphans(!1),checkCredentials();const now=Date.now(),hold=(a,work)=>work?(a.lastUsed=now,!0):a.recycling||acpBusy(a,0)?(a.idleLeases>0&&a.leases===a.idleLeases&&!(a.waitingLeases>0)&&!a.permissionRequests&&!autoFallbacks.size||(a.lastUsed=now),!0):!1;let states;
-const working=acp=>acpProtected(acp,!1,states??=readConversationStates());let idleCount=0;for(const[rawId,acp]of[...assistantAcps].sort((a,b)=>b[1].lastUsed-a[1].lastUsed)){if(detectStuckIdleSession(rawId,acp)){void recoverStuckIdleSession(rawId,"reaper",{acp});continue}const pid=toPersonaId(rawId),stale=staleReason(acp);
+const working=acp=>acpProtected(acp,!1,states??=readConversationStates()),idlePolicy=assistantIdlePolicy(assistantAcpConfig,{graceMs:assistantAcpGraceOpt,idleMs:assistantAcpIdleMs,liveMemory:options.availableMemoryBytes===void 0,readAvailable:options.readAvailableMemoryBytes,platform:options.platform}),tierOf=(id,a)=>a.inbox||a.guest?0:watchedRawIds.has(id)?2:1;let idleCount=0;for(const[rawId,acp]of[...assistantAcps].sort((a,b)=>tierOf(b[0],b[1])-tierOf(a[0],a[1])||b[1].lastUsed-a[1].lastUsed)){if(detectStuckIdleSession(rawId,acp)){void recoverStuckIdleSession(rawId,"reaper",{acp});continue}const pid=toPersonaId(rawId),stale=staleReason(acp);
 if(hold(acp,hasLiveWork(pid)||forking.has(pid)||rewinding.has(pid)))continue;
 if(acp.proc&&working(acp)){acp.lastUsed=now;continue}
-acp.proc&&idleCount++,(stale||assistantAcpIdleMs>0&&now-acp.lastUsed>=assistantAcpIdleMs||idleCount>assistantAcpMaxIdle)&&(stale&&log(`agy acp: replacing the process (${stale})`),retireAssistantAcp(acp,void 0,stale?`stale:${stale}`:idleCount>assistantAcpMaxIdle?"capacity":"idle"))}
+const expired=assistantAcpIdleMs>0&&now-acp.lastUsed>=assistantAcpIdleMs;
+if(stale||expired){stale&&log(`agy acp: replacing the process (${stale})`),retireAssistantAcp(acp,void 0,stale?`stale:${stale}`:"idle");continue}
+if(acp.proc){const nextIdle=idleCount+1;if(nextIdle>idlePolicy.hardCap||nextIdle>idlePolicy.softCap&&(idlePolicy.graceMs<=0||now-acp.lastUsed>=idlePolicy.graceMs))retireAssistantAcp(acp,void 0,"capacity");else idleCount=nextIdle}}
 for(const[key,acp]of[...acpPool.entries()]){if(acp.proc&&!acp.recycling){let soleId="";for(const[id,rec]of acp.loadedSessions){if(!(rec?.loadedAt>0)||rec.inspectOnly)continue;if(soleId){soleId="";break}soleId=id}if(soleId&&detectStuckIdleSession(soleId,acp)){void recoverStuckIdleSession(soleId,"reaper",{acp});continue}}const isDefault=key===acpPool.defaultKey,superseded=!isDefault&&acpPool.isSuperseded(key,acp);if(!acp.proc&&!superseded||hold(acp,sharedBusy(key)))continue;const stale=staleReason(acp);if(superseded||stale||sharedAcpIdleMs>0&&now-acp.lastUsed>=sharedAcpIdleMs){if(working(acp)){acp.lastUsed=now;continue}retireShared(key,acp,stale,superseded?"superseded":"idle")}}
 for(const acp of[...clients])signInGraceExpired(acp,now)&&forceReplaceSignInAcp(acp);
 pumpSharedStarts();
@@ -2366,287 +2332,7 @@ const MAX_LISTED_INC_STATES = 256;
 const MAX_LISTED_INC_BYTES = 16 * 1024 * 1024;
 let listedIncBytes = 0;
 
-const BG_TOOL_NAMES = new Set(["manage_task", "manage_subagents", "schedule", "run_workflow", "invoke_subagent", "send_message"]);
-const BG_PENDING_TOOL_NAMES = new Set(["manage_task", "manage_subagents", "invoke_subagent", "send_message"]);
-const BG_TRACKED_TOOL_NAMES = new Set([...BG_TOOL_NAMES, "run_command"]);
-const BG_END_NOTICE_RE = /\bTask id "([^"\n]+)" (?:was )?(finished|failed|canceled|cancelled|killed|stopped)\b/i;
-const BG_TASK_MSG_LINE_RE = /^[ \t]*\[Message\] timestamp=\S+ sender=\S+ priority=\S+ content=/m;
-const BG_GENERIC_HEADER_RE = /^(?:Created At: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\r?\nCompleted At: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})(?:\r?\n|$))+/;
-const BG_TASK_DESC_RE = /^[ \t]*Task Description:[^\r\n]*/m;
-const slimBgCache = new WeakMap();
-
-function bgToolString(value) {
-  if (typeof value !== "string") return "";
-  if (value.startsWith('"')) try { return JSON.parse(value); } catch {}
-  return value;
-}
-
-function slimBgToolCall(tc) {
-  if (!tc || typeof tc !== "object") return tc;
-  const name = toolName(tc.name);
-  const args = tc.args;
-  if (name === "schedule") {
-    return args && typeof args === "object" && !Array.isArray(args)
-      ? { name, args: {
-          ...(args.CronExpression !== undefined ? { CronExpression: args.CronExpression } : {}),
-          ...(args.DurationSeconds !== undefined ? { DurationSeconds: args.DurationSeconds } : {}),
-          ...(args.TimerCondition !== undefined ? { TimerCondition: args.TimerCondition } : {}),
-          ...(args.MaxIterations !== undefined ? { MaxIterations: args.MaxIterations } : {}),
-        } }
-      : { name, ...(args !== undefined ? { args } : {}) };
-  }
-  if (name === "manage_task") {
-    if (args && typeof args === "object" && !Array.isArray(args)) {
-      const slimArgs = {};
-      if (args.Action !== undefined) slimArgs.Action = args.Action;
-      if (args.TaskId !== undefined) slimArgs.TaskId = args.TaskId;
-      for (const k of Object.keys(args)) {
-        if (k !== "Action" && k !== "TaskId") { slimArgs._ = 1; break; }
-      }
-      return { name, args: slimArgs };
-    }
-    return { name, ...(args !== undefined ? { args } : {}) };
-  }
-  if (name === "manage_subagents") {
-    return args && typeof args === "object" && !Array.isArray(args)
-      ? { name, args: {
-          ...(args.Action !== undefined ? { Action: args.Action } : {}),
-          ...(args.ConversationIds !== undefined ? { ConversationIds: args.ConversationIds } : {}),
-        } }
-      : { name, ...(args !== undefined ? { args } : {}) };
-  }
-  if (name === "send_message") {
-    return args && typeof args === "object" && !Array.isArray(args)
-      ? { name, args: { ...(args.Recipient !== undefined ? { Recipient: args.Recipient } : {}), ...(args.recipient !== undefined ? { recipient: args.recipient } : {}) } }
-      : { name, ...(args !== undefined ? { args } : {}) };
-  }
-  if (name === "run_command") {
-    return args && typeof args === "object" && !Array.isArray(args)
-      ? { name, args: { ...(args.CommandLine !== undefined ? { CommandLine: args.CommandLine } : {}), ...(args.command !== undefined ? { command: args.command } : {}), ...(args.IsDaemon !== undefined ? { IsDaemon: args.IsDaemon } : {}) } }
-      : { name, ...(args !== undefined ? { args } : {}) };
-  }
-  return { name };
-}
-
-function slimBgPlanner(step, bgIndex) {
-  const canCache = step.step_index === bgIndex;
-  if (canCache) {
-    const hit = slimBgCache.get(step);
-    if (hit) return hit;
-  }
-  const slim = {
-    step_index: bgIndex,
-    type: "PLANNER_RESPONSE",
-    created_at: step.created_at,
-    tool_calls: step.tool_calls.map(slimBgToolCall),
-    ...(step.truncated_fields ? { truncated_fields: step.truncated_fields } : {}),
-  };
-  if (canCache) slimBgCache.set(step, slim);
-  return slim;
-}
-
-function dummyBgPlanner(bgIndex, callCount) {
-  const calls = new Array(callCount);
-  for (let i = 0; i < callCount; i++) calls[i] = { name: "_" };
-  return { step_index: bgIndex, type: "PLANNER_RESPONSE", tool_calls: calls };
-}
-
-function slimBgGeneric(step, bgIndex, slotToolName = "", slotAction = "") {
-  const canCache = step.step_index === bgIndex;
-  if (canCache) {
-    const hit = slimBgCache.get(step);
-    if (hit && hit.slotToolName === slotToolName && hit.slotAction === slotAction) return hit.step;
-  }
-  let content = step.content;
-  let trimmed = false;
-  if (step[backgroundStart] && !BG_PENDING_TOOL_NAMES.has(slotToolName)) {
-    if (typeof content === "string" && content.length > 0) {
-      content = "";
-      trimmed = true;
-    }
-  } else if (typeof content === "string" && content.length > 4096) {
-    if (slotToolName === "manage_task" && slotAction === "status" && !step[backgroundStart] && !backgroundNotice(content)) {
-      const hdr = content.startsWith("Created At: ") ? BG_GENERIC_HEADER_RE.exec(content) : null;
-      const outIdx = hdr ? -1 : content.indexOf("\nOutput:\n");
-      const keepEnd = hdr ? Math.min(content.length, hdr[0].length + 528)
-        : (outIdx >= 0 && content.startsWith("Created At:") ? Math.min(content.length, outIdx + 9 + 512) : 1024);
-      content = content.slice(0, keepEnd);
-      trimmed = true;
-    } else if (!BG_PENDING_TOOL_NAMES.has(slotToolName) && !step[backgroundStart]) {
-      const desc = BG_TASK_DESC_RE.exec(content);
-      if (desc && desc.index + desc[0].length > 1024) {
-        content = desc.index < 1024 ? content.slice(0, desc.index + desc[0].length) : content.slice(0, 1024) + "\n" + desc[0];
-      } else {
-        content = content.slice(0, 1024);
-      }
-      trimmed = true;
-    }
-  }
-  const res = !trimmed && step.step_index === bgIndex && !step.media ? step : (() => {
-    const copy = {
-      step_index: bgIndex,
-      type: step.type,
-      status: step.status,
-      created_at: step.created_at,
-      ...(step.updated_at !== undefined ? { updated_at: step.updated_at } : {}),
-      ...(step.error !== undefined ? { error: step.error } : {}),
-      ...(step.truncated_fields !== undefined ? { truncated_fields: step.truncated_fields } : {}),
-      ...(content !== undefined ? { content } : {}),
-    };
-    if (step[backgroundStart]) Object.defineProperty(copy, backgroundStart, { value: step[backgroundStart] });
-    return copy;
-  })();
-  if (canCache) slimBgCache.set(step, { slotToolName, slotAction, step: res });
-  return res;
-}
-
-function slimBgSystem(step, bgIndex) {
-  const canCache = step.step_index === bgIndex;
-  if (canCache) {
-    const hit = slimBgCache.get(step);
-    if (hit) return hit;
-  }
-  let content = typeof step.content === "string" ? step.content : "";
-  if (content.length > 4096) {
-    const ranges = [[0, 1024], [content.length - 256, content.length]];
-    const sysIdx = content.lastIndexOf("<SYSTEM_MESSAGE>");
-    if (sysIdx >= 0) ranges.push([sysIdx, Math.min(content.length, sysIdx + 1024)]);
-    const msgMatch = BG_TASK_MSG_LINE_RE.exec(content);
-    if (msgMatch) ranges.push([msgMatch.index, Math.min(content.length, msgMatch.index + 1024)]);
-    const noticeMatch = BG_END_NOTICE_RE.exec(content);
-    if (noticeMatch) ranges.push([noticeMatch.index, noticeMatch.index + noticeMatch[0].length]);
-    ranges.sort((a, b) => a[0] - b[0]);
-    const merged = [ranges[0]];
-    for (let i = 1; i < ranges.length; i++) {
-      const prev = merged[merged.length - 1];
-      if (ranges[i][0] <= prev[1]) prev[1] = Math.max(prev[1], ranges[i][1]);
-      else merged.push(ranges[i]);
-    }
-    content = merged.map(([s, e]) => content.slice(s, e)).join("\n");
-  }
-  const slim = { step_index: bgIndex, type: "SYSTEM_MESSAGE", created_at: step.created_at, content };
-  if (canCache) slimBgCache.set(step, slim);
-  return slim;
-}
-
-function foldBgSteps(prev, steps, start = 0, end = steps.length) {
-  let bgIndex = prev?.bgIndex ?? -1;
-  let outSteps = prev ? prev.steps : [];
-  let clonedSteps = !prev;
-  let bytes = prev?.bytes ?? 0;
-  const pendingPlanners = new Map();
-  if (prev?.pendingPlanners?.size) {
-    const refMap = new Map();
-    for (const [k, v] of prev.pendingPlanners) {
-      if (!v) { pendingPlanners.set(k, null); continue; }
-      let ref = v.addedRef ? refMap.get(v.addedRef) : null;
-      if (v.addedRef && !ref) { ref = { added: v.addedRef.added }; refMap.set(v.addedRef, ref); }
-      pendingPlanners.set(k, { ...v, addedRef: ref });
-    }
-  }
-  const ensureCloned = () => {
-    if (!clonedSteps) { outSteps = outSteps.slice(); clonedSteps = true; }
-  };
-  const pushStep = (s) => {
-    ensureCloned();
-    outSteps.push(s);
-    bytes += stepWeight(s);
-  };
-  const insertPlanner = (planner) => {
-    ensureCloned();
-    let at = outSteps.length;
-    while (at > 0 && outSteps[at - 1].step_index > planner.step_index) at--;
-    outSteps.splice(at, 0, planner);
-    bytes += stepWeight(planner);
-  };
-  for (let i = start; i < end; i++) {
-    const step = steps[i];
-    bgIndex = Number.isInteger(step?.step_index) && step.step_index >= 0 ? step.step_index : bgIndex + 1;
-    const slot = pendingPlanners.get(bgIndex);
-    pendingPlanners.delete(bgIndex);
-    if (!step || typeof step !== "object") continue;
-    if (step.type === "PLANNER_RESPONSE") {
-      if (isFailedPlannerStep(step)) continue;
-      const calls = Array.isArray(step.tool_calls) ? step.tool_calls : null;
-      if (calls?.length) {
-        let hasBgTool = false, hasTracked = false;
-        for (let off = 0; off < calls.length; off++) {
-          const name = toolName(calls[off]?.name);
-          if (BG_TOOL_NAMES.has(name)) { hasBgTool = true; hasTracked = true; }
-          else if (name === "run_command") hasTracked = true;
-        }
-        const slim = hasTracked ? slimBgPlanner(step, bgIndex) : null;
-        const addedRef = { added: false };
-        let needEmitCur = hasBgTool;
-        for (let off = 0; off < calls.length; off++) {
-          const target = bgIndex + 1 + off;
-          if (pendingPlanners.has(target)) {
-            const prevSlot = pendingPlanners.get(target);
-            if (prevSlot && (hasTracked || prevSlot.planner || prevSlot.addedRef?.added)) {
-              if (prevSlot.addedRef && !prevSlot.addedRef.added) {
-                prevSlot.addedRef.added = true;
-                insertPlanner(prevSlot.planner || dummyBgPlanner(prevSlot.stepIndex, prevSlot.callCount));
-              }
-              needEmitCur = true;
-            }
-            pendingPlanners.set(target, prevSlot
-              ? { collided: true, stepIndex: prevSlot.stepIndex, callCount: prevSlot.callCount, addedRef: prevSlot.addedRef }
-              : { collided: true, stepIndex: bgIndex, callCount: calls.length, addedRef });
-          } else {
-            const name = toolName(calls[off]?.name);
-            if (hasTracked && BG_TRACKED_TOOL_NAMES.has(name)) {
-              const action = name === "manage_task" ? bgToolString(calls[off]?.args?.Action).toLowerCase() : "";
-              pendingPlanners.set(target, {
-                planner: slim,
-                isBgSlot: BG_PENDING_TOOL_NAMES.has(name),
-                toolName: name,
-                action,
-                stepIndex: bgIndex,
-                callCount: calls.length,
-                addedRef,
-              });
-            } else {
-              pendingPlanners.set(target, {
-                planner: null,
-                isBgSlot: false,
-                toolName: "",
-                action: "",
-                stepIndex: bgIndex,
-                callCount: calls.length,
-                addedRef,
-              });
-            }
-          }
-        }
-        if (needEmitCur && !addedRef.added) {
-          addedRef.added = true;
-          pushStep(slim || dummyBgPlanner(bgIndex, calls.length));
-        }
-        if (pendingPlanners.size > 64) {
-          for (const k of pendingPlanners.keys()) if (k <= bgIndex) pendingPlanners.delete(k);
-        }
-      }
-    } else if (step.type === "SYSTEM_MESSAGE" || step.type === "CORTEX_STEP_TYPE_SYSTEM_MESSAGE") {
-      pushStep(slimBgSystem(step, bgIndex));
-    } else if (step.type === "GENERIC") {
-      if (slot?.isBgSlot || step[backgroundStart] || backgroundNotice(step.content)) {
-        if (slot?.planner && !slot.addedRef.added) {
-          slot.addedRef.added = true;
-          insertPlanner(slot.planner);
-        }
-        pushStep(slimBgGeneric(step, bgIndex, slot?.toolName, slot?.action));
-      }
-    }
-  }
-  return { bgIndex, steps: outSteps, pendingPlanners, bytes };
-}
-
-function sameBgSteps(a, b) {
-  if (a === b) return true;
-  if (!a || !b || a.length !== b.length) return false;
-  for (let i = a.length - 1; i >= 0; i--) if (a[i] !== b[i]) return false;
-  return true;
-}
+const foldBgSteps = (prev, steps, start, end) => foldBackgroundSteps(prev, steps, start, end, stepWeight);
 
 function incTierOf(rawId) {
   return watchedRawIds.has(rawId) || hasLiveWork(toPersonaId(rawId)) ? 2 : 0;
