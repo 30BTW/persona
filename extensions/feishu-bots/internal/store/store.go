@@ -410,13 +410,24 @@ type PendingPermit struct {
 
 // MeetingRecord tracks one bot meeting attendance attempt / session.
 type MeetingRecord struct {
-	ID             string    `json:"id"`
-	BotID          string    `json:"bot_id"`
-	MeetingID      string    `json:"meeting_id,omitempty"`
-	MeetingNo      string    `json:"meeting_no,omitempty"`
-	Topic          string    `json:"topic,omitempty"`
-	Status         string    `json:"status"` // joining | active | ended | failed
-	EndReason      string    `json:"end_reason,omitempty"`
+	ID        string `json:"id"`
+	BotID     string `json:"bot_id"`
+	MeetingID string `json:"meeting_id,omitempty"`
+	MeetingNo string `json:"meeting_no,omitempty"`
+	// CalendarEventID is the Feishu calendar instance event_id that triggered an
+	// auto-join (including recurring-instance suffix). It lets auto-join dedup
+	// survive extension/hub restarts without a new store. Manual joins leave it empty.
+	CalendarEventID string `json:"calendar_event_id,omitempty"`
+	// CalendarStartAt is the calendar instance start time when auto-joined. It
+	// identifies the occurrence for leave/ledger lookup across restarts.
+	CalendarStartAt time.Time `json:"calendar_start_at,omitzero"`
+	Topic           string    `json:"topic,omitempty"`
+	Status          string    `json:"status"` // joining | active | ended | failed
+	EndReason       string    `json:"end_reason,omitempty"`
+	// EndConfirmed is set only when polling confirmed that the meeting ended, not
+	// when the bot left by itself. EndReason keeps the first signal, which may be
+	// a push that old versions never verified.
+	EndConfirmed   bool      `json:"end_confirmed,omitempty"`
 	JoinedAt       time.Time `json:"joined_at,omitzero"`
 	EndedAt        time.Time `json:"ended_at,omitzero"`
 	LastActivityAt time.Time `json:"last_activity_at,omitzero"`
@@ -428,6 +439,40 @@ type MeetingRecord struct {
 }
 
 var pageTokenParamRe = regexp.MustCompile(`(?i)([?&]page_token=)[^&\s"'<>]+`)
+
+// AutoJoinRecord is a compact, restart-durable ledger of automatic calendar
+// join attempts for one calendar instance. It is intentionally stored outside
+// MeetingRecord (which is capped at 100 and evicts old finished meetings) so
+// restart dedup, the attempt budget and the user-leave intent survive history
+// eviction. Manual joins never create one.
+type AutoJoinRecord struct {
+	// Key is bot_id + "|" + instance identity + "|" + Unix start time.
+	Key string `json:"key"`
+	// BotID is the joining bot.
+	BotID string `json:"bot_id"`
+	// EventID is the calendar instance event_id (may be empty).
+	EventID string `json:"event_id,omitempty"`
+	// MeetingNo is the 9-digit Feishu meeting number.
+	MeetingNo string `json:"meeting_no,omitempty"`
+	// StartAt is the calendar instance start time (UTC). When EventID is empty it
+	// is part of the identity so repeated empty-id instances are not collapsed.
+	StartAt time.Time `json:"start_at,omitzero"`
+	// Attempts counts requests whose outcome is unknown or succeeded. An
+	// explicitly rejected request (e.g. 121014 not started) is not counted.
+	Attempts int `json:"attempts,omitempty"`
+	// Left marks an explicit user leave for this
+	// instance. Auto-join must not undo it until the instance is rescheduled.
+	Left bool `json:"left,omitempty"`
+	// DefinitiveEnd marks a committed finalization or explicit leave.
+	// An unconfirmed push never sets this field.
+	DefinitiveEnd bool `json:"definitive_end,omitempty"`
+	// LastStatus mirrors the latest join outcome for diagnostics:
+	// pending | unknown | active | ended | left | failed. "active" means only that
+	// the last join succeeded, not that the bot is still in the meeting.
+	LastStatus string `json:"last_status,omitempty"`
+	// UpdatedAt drives time-based pruning.
+	UpdatedAt time.Time `json:"updated_at,omitzero"`
+}
 
 // Public returns a copy of MeetingRecord safe for external MCP/HTTP/UI listing
 // (omitting internal poll cursors and stripping any page_token embedded in error URLs).
@@ -640,6 +685,7 @@ type stateFile struct {
 	PendingPermits       map[string]PendingPermit       `json:"pending_permits,omitempty"`
 	SeenChats            map[string]map[string]bool     `json:"seen_chats,omitempty"`
 	Meetings             []MeetingRecord                `json:"meetings,omitempty"`
+	AutoJoinRecords      map[string]AutoJoinRecord      `json:"auto_join_records,omitempty"`
 	ExternalEvents       map[string]time.Time           `json:"external_meeting_events,omitempty"`
 	PendingRegistrations map[string]PendingRegistration `json:"pending_registrations,omitempty"`
 	PendingCalendarAuths map[string]PendingCalendarAuth `json:"pending_calendar_auths,omitempty"`
@@ -723,6 +769,9 @@ func ensureMaps(st *stateFile) {
 	}
 	if st.ExternalEvents == nil {
 		st.ExternalEvents = map[string]time.Time{}
+	}
+	if st.AutoJoinRecords == nil {
+		st.AutoJoinRecords = map[string]AutoJoinRecord{}
 	}
 	if st.PendingRegistrations == nil {
 		st.PendingRegistrations = map[string]PendingRegistration{}
@@ -1855,6 +1904,99 @@ func (s *Store) RecordExternalMeetingEvent(key string, now time.Time, retention 
 		return err
 	}
 	return nil
+}
+
+// AutoJoinRecordRetention is how long a compact auto-join ledger entry is kept.
+const AutoJoinRecordRetention = 7 * 24 * time.Hour
+
+// AutoJoinRecordMaxEntries bounds the ledger regardless of MeetingRecord eviction.
+const AutoJoinRecordMaxEntries = 500
+
+// UpsertAutoJoinRecord inserts or replaces one auto-join ledger entry and
+// persists state atomically. The caller owns the key identity; this method only
+// prunes by UpdatedAt and enforces the entry cap.
+func (s *Store) UpsertAutoJoinRecord(rec AutoJoinRecord) error {
+	rec.Key = strings.TrimSpace(rec.Key)
+	if rec.Key == "" {
+		return errors.New("store: auto-join record key is required")
+	}
+	if rec.BotID == "" {
+		return errors.New("store: auto-join record bot_id is required")
+	}
+	if rec.UpdatedAt.IsZero() {
+		rec.UpdatedAt = time.Now().UTC()
+	} else {
+		rec.UpdatedAt = rec.UpdatedAt.UTC()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.data.AutoJoinRecords == nil {
+		s.data.AutoJoinRecords = map[string]AutoJoinRecord{}
+	}
+	// Keep a snapshot so a failed atomic write does not leave the in-memory
+	// ledger ahead of the durable state (the caller must not retry a join
+	// based on a record that was never persisted).
+	snapshot := make(map[string]AutoJoinRecord, len(s.data.AutoJoinRecords))
+	for k, v := range s.data.AutoJoinRecords {
+		snapshot[k] = v
+	}
+	s.data.AutoJoinRecords[rec.Key] = rec
+	cutoff := rec.UpdatedAt.Add(-AutoJoinRecordRetention)
+	for k, existing := range s.data.AutoJoinRecords {
+		if existing.UpdatedAt.Before(cutoff) {
+			delete(s.data.AutoJoinRecords, k)
+		}
+	}
+	if len(s.data.AutoJoinRecords) > AutoJoinRecordMaxEntries {
+		type kv struct {
+			k string
+			t time.Time
+		}
+		all := make([]kv, 0, len(s.data.AutoJoinRecords))
+		for k, v := range s.data.AutoJoinRecords {
+			all = append(all, kv{k: k, t: v.UpdatedAt})
+		}
+		sort.Slice(all, func(i, j int) bool {
+			if all[i].t.Equal(all[j].t) {
+				return all[i].k < all[j].k
+			}
+			return all[i].t.Before(all[j].t)
+		})
+		for _, item := range all[:len(all)-AutoJoinRecordMaxEntries] {
+			delete(s.data.AutoJoinRecords, item.k)
+		}
+	}
+	if err := s.saveLocked(); err != nil {
+		s.data.AutoJoinRecords = snapshot
+		return err
+	}
+	return nil
+}
+
+// GetAutoJoinRecord returns one ledger entry.
+func (s *Store) GetAutoJoinRecord(key string) (AutoJoinRecord, bool) {
+	key = strings.TrimSpace(key)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	rec, ok := s.data.AutoJoinRecords[key]
+	return rec, ok
+}
+
+// ListAutoJoinRecords returns all ledger entries (callers filter per bot).
+func (s *Store) ListAutoJoinRecords() []AutoJoinRecord {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]AutoJoinRecord, 0, len(s.data.AutoJoinRecords))
+	for _, rec := range s.data.AutoJoinRecords {
+		out = append(out, rec)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpdatedAt.Equal(out[j].UpdatedAt) {
+			return out[i].Key < out[j].Key
+		}
+		return out[i].UpdatedAt.Before(out[j].UpdatedAt)
+	})
+	return out
 }
 
 // SaveRegistration persists a PendingRegistration keyed by bot_id.

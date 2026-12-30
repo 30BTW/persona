@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
+	"time"
 )
 
 func TestMeetingConfigValidationAndDefaults(t *testing.T) {
@@ -296,5 +298,65 @@ func TestPluginSettingsPersistenceValidationAndNewBotInheritance(t *testing.T) {
 	}
 	if after := st2.GetSettings(); !reflect.DeepEqual(after, want) {
 		t.Fatalf("failed SaveSettings mutated stored settings: got %+v, want %+v", after, want)
+	}
+}
+
+func TestAutoJoinRecordFailedWriteRollsBackInMemory(t *testing.T) {
+	dir := t.TempDir()
+	st, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := AutoJoinRecord{Key: "a|ev|e1|100", BotID: "a", EventID: "e1", Attempts: 1}
+	if err := st.UpsertAutoJoinRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	// Make the atomic rename fail for the next write.
+	statePath := filepath.Join(dir, "state.json")
+	if err := os.Remove(statePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(statePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	next := rec
+	next.Attempts = 2
+	if err := st.UpsertAutoJoinRecord(next); err == nil {
+		t.Fatal("expected persistence failure")
+	}
+	got, ok := st.GetAutoJoinRecord(rec.Key)
+	if !ok {
+		t.Fatal("previous record must remain after failed write")
+	}
+	if got.Attempts != 1 {
+		t.Fatalf("in-memory record rolled back to %d attempts, want 1", got.Attempts)
+	}
+}
+
+func TestAutoJoinRecordRetentionAndCap(t *testing.T) {
+	st, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)
+	old := AutoJoinRecord{Key: "old", BotID: "a", UpdatedAt: base.Add(-AutoJoinRecordRetention - time.Hour)}
+	if err := st.UpsertAutoJoinRecord(old); err != nil {
+		t.Fatal(err)
+	}
+	fresh := AutoJoinRecord{Key: "fresh", BotID: "a", UpdatedAt: base}
+	if err := st.UpsertAutoJoinRecord(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := st.GetAutoJoinRecord("old"); ok {
+		t.Fatal("expired record must be pruned")
+	}
+	for i := 0; i < AutoJoinRecordMaxEntries+5; i++ {
+		r := AutoJoinRecord{Key: "k" + strconv.Itoa(i), BotID: "a", UpdatedAt: base.Add(time.Duration(i) * time.Second)}
+		if err := st.UpsertAutoJoinRecord(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(st.ListAutoJoinRecords()) > AutoJoinRecordMaxEntries {
+		t.Fatalf("ledger cap exceeded: %d", len(st.ListAutoJoinRecords()))
 	}
 }
