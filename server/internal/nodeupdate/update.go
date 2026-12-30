@@ -181,6 +181,7 @@ type Manager struct {
 	// Tests can shorten deadlines without modifying the production environment.
 	timeout      time.Duration
 	startWatch   func(string, string, string) error
+	prewarmWatch func(context.Context, string) error
 	drainMu      sync.Mutex
 	drainCancel  context.CancelFunc
 	drainDone    chan struct{}
@@ -188,6 +189,32 @@ type Manager struct {
 }
 
 var currentExecutable = os.Executable
+
+// defaultBackupPrewarmTimeout bounds the pre-warm node-update-check run on a freshly copied
+// backup binary before launching it as the detached rollback watchdog. Endpoint protection on
+// macOS can hold a newly copied binary's first start for several seconds while scanning it,
+// whereas subsequent starts complete in tens of milliseconds (#50427).
+const defaultBackupPrewarmTimeout = 30 * time.Second
+
+// backupPrewarmTimeout is overridden in tests to exercise pre-warm timeout handling quickly.
+var backupPrewarmTimeout = defaultBackupPrewarmTimeout
+
+func prewarmBackupBinary(ctx context.Context, backup string) error {
+	timeout := backupPrewarmTimeout
+	if timeout <= 0 {
+		timeout = defaultBackupPrewarmTimeout
+	}
+	_, err := RunCheck(ctx, backup, CheckLimits{FirstRun: timeout, Repeat: timeout})
+	return err
+}
+
+func (m *Manager) prewarmBackup(ctx context.Context, backup string) error {
+	fn := m.prewarmWatch
+	if fn == nil {
+		fn = prewarmBackupBinary
+	}
+	return fn(ctx, backup)
+}
 
 // SetTimeoutForTest overrides the confirmation timeout on a Manager constructed by New.
 // Intended for isolated fixture tests; production always uses ConfirmTimeout.
@@ -253,7 +280,7 @@ func newManager(version, exe string, restart func(string), opts Options) *Manage
 	xpc := os.Getenv("XPC_SERVICE_NAME")
 	systemd := runtime.GOOS == "linux" && os.Getenv("INVOCATION_ID") != ""
 	launchd := runtime.GOOS == "darwin" && xpc != "" && xpc != "0"
-	m := &Manager{version: version, launchd: launchd, restart: restart, timeout: ConfirmTimeout, startWatch: startWatchdog, requireResidentHandover: opts.RequireResidentHandover, requireRuntimePackages: opts.RequireRuntimePackages, signer: opts.Signer, logf: opts.Logf}
+	m := &Manager{version: version, launchd: launchd, restart: restart, timeout: ConfirmTimeout, startWatch: startWatchdog, prewarmWatch: prewarmBackupBinary, requireResidentHandover: opts.RequireResidentHandover, requireRuntimePackages: opts.RequireRuntimePackages, signer: opts.Signer, logf: opts.Logf}
 	// Resolve the running executable upfront (best-effort) so manual SIGHUP reloads can still
 	// locate and exec the replacement even when no service manager enables remote updates.
 	exe, exeErr := resolveExecutable(exe)
@@ -570,6 +597,20 @@ func (m *Manager) Commit(ctx context.Context, id string, idle func() error) (pro
 			// The backup can hold a different version from this still-running node.
 			from, err = rollbackVersion(ctx, backup, oldHash, u.Spec.Version)
 			if err != nil {
+				_ = os.Remove(backup)
+				return err
+			}
+		} else {
+			// Pre-warm the freshly copied backup binary so OS/EDR scan caches are populated
+			// before starting the rollback watchdog (#50427). Log and continue on non-context
+			// failures so the watchdog handshake remains the authoritative start gate.
+			if err := m.prewarmBackup(ctx, backup); err != nil {
+				if ctx.Err() != nil {
+					_ = os.Remove(backup)
+					return ctx.Err()
+				}
+				m.logSign("node update: backup pre-warm failed (continuing to start watchdog): %v", err)
+			} else if err := ctx.Err(); err != nil {
 				_ = os.Remove(backup)
 				return err
 			}
