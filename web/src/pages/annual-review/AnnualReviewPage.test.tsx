@@ -221,11 +221,14 @@ describe("AnnualReviewPage", () => {
     expect(mocks.startAnnualLetterConversation).toHaveBeenCalledWith(
       expect.stringContaining("属于2026年的信。"),
       REVIEW_FIXTURE,
+      { current: null },
     );
   });
 
-  it("shows an error alert if starting the letter conversation fails and recovers cleanly", async () => {
-    mocks.startAnnualLetterConversation.mockRejectedValueOnce(new Error("boom"));
+  it("preserves the edited letter prompt after a failed start and reuses the same retry state on retry", async () => {
+    mocks.startAnnualLetterConversation
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce({ session_id: "letter-retry-1", machine_id: "m1" });
     openAnnualReview(REVIEW_FIXTURE, { returnTo: "/persona" });
 
     await act(async () => {
@@ -233,11 +236,42 @@ describe("AnnualReviewPage", () => {
       await Promise.resolve();
     });
 
+    // Expand prompt editor and type a custom edited prompt while review.seen is still false
+    act(() => {
+      container.querySelector<HTMLButtonElement>('[data-testid="annual-review-prompt-toggle"]')?.click();
+    });
+    const textarea = container.querySelector<HTMLTextAreaElement>('[data-testid="annual-review-prompt-input"]');
+    expect(textarea).not.toBeNull();
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(textarea, "Please focus on my autumn shipping streak.");
+      textarea!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+
+    // First send marks seen (flipping review.seen false -> true) and fails
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[data-testid="annual-review-send-letter"]')?.click();
       await Promise.resolve();
     });
+
     expect(container.querySelector('[data-testid="annual-review-send-error"]')).not.toBeNull();
+    const preserved = container.querySelector<HTMLTextAreaElement>('[data-testid="annual-review-prompt-input"]');
+    expect(preserved).not.toBeNull();
+    expect(preserved?.value).toBe("Please focus on my autumn shipping streak.");
+
+    // Retrying submits the preserved edited prompt and passes the same retry ref object
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[data-testid="annual-review-send-letter"]')?.click();
+      await Promise.resolve();
+    });
+
+    expect(mocks.startAnnualLetterConversation).toHaveBeenCalledTimes(2);
+    expect(mocks.startAnnualLetterConversation.mock.calls[0]?.[0]).toBe("Please focus on my autumn shipping streak.");
+    expect(mocks.startAnnualLetterConversation.mock.calls[1]?.[0]).toBe("Please focus on my autumn shipping streak.");
+    expect(mocks.startAnnualLetterConversation.mock.calls[1]?.[2]).toBe(
+      mocks.startAnnualLetterConversation.mock.calls[0]?.[2],
+    );
+    expect(container.querySelector('[data-testid="annual-review-send-error"]')).toBeNull();
   });
 
   it("fetches directly on /annual-review?year=2025 and shows unavailable state when hub returns null", async () => {

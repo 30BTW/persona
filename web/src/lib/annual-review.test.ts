@@ -55,6 +55,7 @@ import {
   fetchAnnualReview,
   isNearAnnualReviewWindow,
   markAnnualReviewSeen,
+  resetAnnualLetterRetryForTest,
   shouldMarkSeenOnClose,
   startAnnualLetterConversation,
   type AnnualReview,
@@ -67,6 +68,7 @@ import {
   takeAnnualReviewHandoff,
 } from "./annual-review-handoff";
 import { checkAnnualReviewAutoShow, resetAnnualReviewProbeForTest } from "./annual-review-probe";
+import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "./manager-choice";
 import { parse, routePath } from "./router";
 
 const SAMPLE_REVIEW: AnnualReview = {
@@ -107,6 +109,8 @@ beforeEach(() => {
   mocks.reloadPending = false;
   resetAnnualReviewHandoffForTest();
   resetAnnualReviewProbeForTest();
+  resetAnnualLetterRetryForTest();
+  resetManagerChoice();
   history.replaceState(null, "", "/persona/c1");
 });
 
@@ -160,6 +164,25 @@ describe("annual-review API client", () => {
     mocks.api.mockRejectedValueOnce(new Error("offline"));
     expect(await markAnnualReviewSeen(2026)).toBeNull();
   });
+
+  it("forwards the selected non-default manager header on both annual-review endpoints", async () => {
+    chooseManager("m-work");
+    mocks.api.mockReset();
+    mocks.api.mockResolvedValueOnce(SAMPLE_REVIEW);
+    mocks.api.mockResolvedValueOnce({ seen_year: 2026 });
+
+    await fetchAnnualReview(2026);
+    await markAnnualReviewSeen(2026);
+
+    expect(mocks.api).toHaveBeenNthCalledWith(1, "/usage/annual-review?year=2026", {
+      headers: { [MANAGER_HEADER]: "m-work" },
+    });
+    expect(mocks.api).toHaveBeenNthCalledWith(2, "/usage/annual-review/seen", {
+      method: "PUT",
+      headers: { [MANAGER_HEADER]: "m-work" },
+      body: JSON.stringify({ year: 2026 }),
+    });
+  });
 });
 
 describe("seasonal window and seen gating", () => {
@@ -210,6 +233,7 @@ describe("annual letter conversation handoff", () => {
       { prompt, main: false },
       undefined,
       expect.any(String),
+      { current: null },
     );
     expect(mocks.navigate).toHaveBeenCalledWith(
       expect.objectContaining({ name: "persona", sid: "letter-sid-2026" }),

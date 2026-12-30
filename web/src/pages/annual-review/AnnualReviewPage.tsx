@@ -6,6 +6,7 @@ import heroDark from "./annual-review-hero-dark.webp?no-inline";
 import heroLight from "./annual-review-hero-light.webp?no-inline";
 import { formatDate, formatNumber, t } from "../../i18n";
 import { agentName } from "../../lib/agent-kind";
+import type { StartRetry } from "../../lib/assistant-start";
 import {
   annualLetterPrompt,
   fetchAnnualReview,
@@ -110,14 +111,19 @@ export function AnnualReviewContent({
   const [sendFailed, setSendFailed] = useState(false);
   const [tab, setTab] = useState<BreakdownTab>(() => pickInitialTab(review));
   const seenNotedRef = useRef(review.seen);
+  const letterRetryRef = useRef<StartRetry["current"]>(null);
+
+  useEffect(() => {
+    seenNotedRef.current = review.seen;
+  }, [review.seen]);
 
   useEffect(() => {
     setPrompt(defaultPrompt);
     setPromptExpanded(false);
     setSendFailed(false);
     setTab(pickInitialTab(review));
-    seenNotedRef.current = review.seen;
-  }, [review.year, review.seen, defaultPrompt]);
+    letterRetryRef.current = null;
+  }, [review.year, defaultPrompt]);
 
   const months = useMemo(() => normalizeMonths(review.months), [review.months]);
   const maxMonthTokens = useMemo(() => months.reduce((max, m) => Math.max(max, m.total_tokens), 0), [months]);
@@ -151,8 +157,8 @@ export function AnnualReviewContent({
     try {
       seenNotedRef.current = true;
       onMarkedSeen?.(review.year);
+      await startAnnualLetterConversation(text, review, letterRetryRef);
       clearAnnualReviewHandoff();
-      await startAnnualLetterConversation(text, review);
       onLetterSent?.();
     } catch {
       setSendFailed(true);

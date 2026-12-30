@@ -3,7 +3,7 @@
 // Usage so off-window days download zero extra chunks and add zero bytes to first-screen or idle budgets.
 import { t } from "../i18n";
 import { api, credentialOwner } from "./api";
-import { startConversation } from "./assistant-start";
+import { startConversation, type StartRetry } from "./assistant-start";
 import { conversationPage } from "./conversation-page";
 import { uuid } from "./format";
 import { chosenManager, noteConversation, ownerHeaders, shownManager } from "./manager-choice";
@@ -86,8 +86,10 @@ export function isNearAnnualReviewWindow(now = new Date()): boolean {
 /** Reads GET /api/v1/usage/annual-review; silently returns null on older hubs (404/501), read errors, or network loss. */
 export async function fetchAnnualReview(year?: number, signal?: AbortSignal): Promise<AnnualReview | null> {
   const path = year !== undefined ? `/usage/annual-review?year=${encodeURIComponent(String(year))}` : "/usage/annual-review";
+  const headers = ownerHeaders(chosenManager() ?? undefined);
+  const init = signal || headers ? { ...(signal ? { signal } : {}), ...(headers ? { headers } : {}) } : undefined;
   try {
-    const res = await api<Partial<AnnualReview> | null>(path, signal ? { signal } : undefined);
+    const res = await api<Partial<AnnualReview> | null>(path, init);
     if (!res || typeof res !== "object" || typeof res.year !== "number" || typeof res.total_tokens !== "number") {
       return null;
     }
@@ -120,9 +122,11 @@ export async function fetchAnnualReview(year?: number, signal?: AbortSignal): Pr
 
 /** Records that the user has seen the annual review for `year`; silently returns null on older hubs, read-only sessions, or network loss. */
 export async function markAnnualReviewSeen(year: number): Promise<number | null> {
+  const headers = ownerHeaders(chosenManager() ?? undefined);
   try {
     const res = await api<Partial<AnnualReviewSeenReply> | null>("/usage/annual-review/seen", {
       method: "PUT",
+      ...(headers ? { headers } : {}),
       body: JSON.stringify({ year }),
     });
     return typeof res?.seen_year === "number" ? res.seen_year : null;
@@ -141,8 +145,18 @@ export function annualLetterPrompt(year: number): string {
   return t("annual-review.letter_prompt", { year });
 }
 
+const letterStartRetry: StartRetry = { current: null };
+
+export function resetAnnualLetterRetryForTest(): void {
+  letterStartRetry.current = null;
+}
+
 /** Marks the review seen (best effort), starts a dedicated non-main conversation with the annual letter prompt, and navigates into it. */
-export async function startAnnualLetterConversation(prompt: string, review: Pick<AnnualReview, "year">): Promise<Session> {
+export async function startAnnualLetterConversation(
+  prompt: string,
+  review: Pick<AnnualReview, "year">,
+  retry: StartRetry = letterStartRetry,
+): Promise<Session> {
   const credential = credentialOwner();
   const chosen = chosenManager() ?? undefined;
   const from = shownManager();
@@ -151,7 +165,7 @@ export async function startAnnualLetterConversation(prompt: string, review: Pick
 
   void markAnnualReviewSeen(review.year);
 
-  const started = await startConversation({ prompt, main: false }, ownerHeaders(chosen), opId);
+  const started = await startConversation({ prompt, main: false }, ownerHeaders(chosen), opId, retry);
   const session = started.session;
   if (credentialOwner() !== credential) {
     throw new DOMException("aborted", "AbortError");
