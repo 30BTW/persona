@@ -68,6 +68,13 @@ func TestBotMentionsSelection(t *testing.T) {
 			it.ReplyContentSources = []string{"larkcli"}
 			return it
 		}, true},
+		{"same-source merge downgraded", func() *record.InboxItem {
+			it := botMentionItem("downgraded")
+			it.SourceTrusted = bmBool(false)
+			it.MergedFrom = []assistantwire.InboxMergeRef{{ID: "plugin", Source: "larkcli"}}
+			it.ReplyContentSources = []string{"larkcli"}
+			return it
+		}, false},
 		{"other untrusted source", func() *record.InboxItem {
 			it := botMentionItem("other")
 			it.Source = "example-plugin"

@@ -224,6 +224,20 @@ func (it *InboxItem) FromTrustedSource() bool {
 	return it.SourceTrusted != nil && *it.SourceTrusted
 }
 
+// JoinTrust downgrades the survivor's marker when a member whose body is merged came from the same source name and
+// carried an explicit false marker. Other source names (GitHub and similar connectors) and pre-marker nil rows do not
+// downgrade; the marker is never upgraded.
+func (it *InboxItem) JoinTrust(member *InboxItem) {
+	if it.Source != member.Source {
+		return
+	}
+	if member.SourceTrusted == nil || *member.SourceTrusted {
+		return
+	}
+	v := false
+	it.SourceTrusted = &v
+}
+
 type InboxTaskEventMark struct {
 	TaskID assistantwire.TaskID `json:"task_id"`
 	Key    string               `json:"key"`

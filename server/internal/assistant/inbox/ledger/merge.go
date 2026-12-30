@@ -81,6 +81,7 @@ func (b *Book) mergeReleaseMembers(items []*record.InboxItem, now time.Time, sv 
 			sv.StartedAt = it.StartedAt
 		}
 		if it.Context != "" && it.Context != sv.Context {
+			sv.JoinTrust(it)
 			combined := sv.Context + "\n\n" + it.Context
 			sv.Context = clipMergeContext(combined)
 			sv.ReplyContextTruncated = sv.ReplyContextTruncated || sv.Context != combined
@@ -310,6 +311,7 @@ func (b *Book) FollowMerged(changed []*record.InboxItem, now time.Time) []*recor
 		sv.ReplyContentSources = record.ReplyPolicySourceUnion(record.ReplyPolicySourceSet(sv), record.ReplyPolicySourceSet(it))
 		sv.ReplyContextTruncated = record.ReplyPolicyContextTruncated(sv) || record.ReplyPolicyContextTruncated(it)
 		if it.Context != "" {
+			sv.JoinTrust(it)
 			combined := it.Context + "\n\n" + sv.Context
 			sv.Context = clipMergeContext(combined)
 			sv.ReplyContextTruncated = sv.ReplyContextTruncated || sv.Context != combined

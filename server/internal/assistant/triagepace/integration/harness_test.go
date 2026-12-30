@@ -382,7 +382,7 @@ func (e *env) collect() {
 		src := bySource[c.source]
 		if src == nil {
 			src = &w.InboxSource{ID: c.source, Name: c.source, Migrated: c.source == "lark", Group: c.source == "lark",
-				Extension: c.source == "plugin"}
+				Extension: c.source == "plugin", Trusted: c.source == "larkcli"}
 			bySource[c.source] = src
 			order = append(order, c.source)
 		}

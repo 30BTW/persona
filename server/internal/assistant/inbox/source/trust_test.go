@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,6 +135,39 @@ func TestTrustSeparationRapid(t *testing.T) {
 				if got := it.FromTrustedSource(); got != createdTrusted[it.ID] {
 					rt.Fatalf("item %s trust=%v want %v after mixed collections", it.ID, got, createdTrusted[it.ID])
 				}
+			}
+		}
+
+		// Merge, follow-update and Undo of same-source untrusted members must never leave a marker true once their
+		// body is in the survivor.
+		for i := 0; i < 6; i++ {
+			token := fmt.Sprintf("untrusted-body-%d", i)
+			sv := &record.InboxItem{
+				ID: fmt.Sprintf("sv-%d", i), Source: "example", Kind: "dm", Tier: record.TierAction,
+				Context: "survivor body", SourceTrusted: marker(true),
+				StartedAt: now, UpdatedAt: now, Connector: &assistantwire.InboxConnector{Thread: "t1"},
+			}
+			mem := &record.InboxItem{
+				ID: fmt.Sprintf("mem-%d", i), Source: "example", Kind: "dm", Tier: record.TierAction,
+				Context: token, SourceTrusted: marker(false),
+				StartedAt: now, UpdatedAt: now, Connector: &assistantwire.InboxConnector{Thread: "t1"},
+			}
+			ledgertest.Look(book).Items()[sv.ID] = sv
+			ledgertest.Look(book).Items()[mem.ID] = mem
+			d.collect(func(b *Pass) {
+				book.MergeKeeping([]*record.InboxItem{sv, mem}, now, sv)
+				if rapid.Bool().Draw(rt, "follow") {
+					mem.MergedInto = sv.ID
+					mem.UpdatedAt = now.Add(time.Minute)
+					mem.Context = token + "-follow"
+					book.FollowMerged([]*record.InboxItem{mem}, now.Add(time.Minute))
+				}
+				if rapid.Bool().Draw(rt, "undo") {
+					book.Unmerge(sv, now)
+				}
+			})
+			if strings.Contains(sv.Context, token) && sv.FromTrustedSource() {
+				rt.Fatalf("survivor stayed trusted after same-source untrusted body: %s", sv.Context)
 			}
 		}
 	})
