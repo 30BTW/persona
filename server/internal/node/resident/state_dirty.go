@@ -9,6 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 )
 
 const (
@@ -164,26 +166,7 @@ var transientNodeStateKeys = map[string]bool{
 	"codex_start_tier":    true, "guest_web_read": true,
 }
 
-const remoteSessionFilterWindow = 59 * 24 * time.Hour
-
-// isAgedOutRemoteFilter reports whether payload matches a session intentionally omitted by
-// db.NodeSessions's 60-day query filter (older than 59d, no creation_id, non-user/exit stop_cause).
-func isAgedOutRemoteFilter(payload []byte, now time.Time) bool {
-	var hdr struct {
-		StartedAt  time.Time `json:"started_at"`
-		CreationID string    `json:"creation_id"`
-		StopCause  string    `json:"stop_cause"`
-	}
-	if json.Unmarshal(payload, &hdr) != nil || hdr.StartedAt.IsZero() || hdr.CreationID != "" {
-		return false
-	}
-	if hdr.StopCause == "user" || hdr.StopCause == "exit" {
-		return false
-	}
-	return now.Sub(hdr.StartedAt) > remoteSessionFilterWindow
-}
-
-// StateMatchesRemote compares local vs remote sessionState JSON, ignoring transient fields and UTC/µs timestamp formatting.
+// StateMatchesRemote compares local vs remote sessionState JSON, ignoring transient fields and UTC/microsecond timestamp formatting.
 func StateMatchesRemote(localJSON, remoteJSON []byte) bool {
 	if bytes.Equal(localJSON, remoteJSON) {
 		return true
@@ -216,12 +199,33 @@ func StateMatchesRemote(localJSON, remoteJSON []byte) bool {
 	return reflect.DeepEqual(loc, rem)
 }
 
-func (s *StateDirty) ReconcileRemote(remote map[string][]byte) []DirtyRecord {
+const remoteSessionFilterWindow = 59 * 24 * time.Hour
+
+// isAgedOutRemoteFilter reports whether payload matches a session intentionally omitted by
+// db.NodeSessions's 60-day query filter (older than 59d, no creation_id, non-user/exit stop_cause).
+func isAgedOutRemoteFilter(payload []byte, now time.Time) bool {
+	var hdr struct {
+		StartedAt  time.Time `json:"started_at"`
+		CreationID string    `json:"creation_id"`
+		StopCause  string    `json:"stop_cause"`
+	}
+	if json.Unmarshal(payload, &hdr) != nil || hdr.StartedAt.IsZero() || hdr.CreationID != "" {
+		return false
+	}
+	if hdr.StopCause == "user" || hdr.StopCause == "exit" {
+		return false
+	}
+	return now.Sub(hdr.StartedAt) > remoteSessionFilterWindow
+}
+
+// ReconcileRemote returns the dirty writes that still need to be sent after comparing their persisted bytes with the
+// manager's copy. The returned payloads are independent copies.
+func (s *StateDirty) ReconcileRemote(remote map[string][]byte) []recordwire.PendingWrite {
 	if s == nil {
 		return nil
 	}
 	now := time.Now()
-	var resend []DirtyRecord
+	var resend []recordwire.PendingWrite
 	for _, rec := range s.SnapshotDirty() {
 		if rem, ok := remote[rec.session]; ok {
 			if StateMatchesRemote(rec.payload, rem) {
@@ -246,93 +250,16 @@ func (s *StateDirty) ReconcileRemote(remote map[string][]byte) []DirtyRecord {
 				continue
 			}
 		}
-		resend = append(resend, rec)
+		resend = append(resend, recordwire.PendingWrite{
+			Session: rec.session,
+			Version: rec.version,
+			Payload: bytes.Clone(rec.payload),
+		})
 	}
 	return resend
 }
 
-func StatesMatch[T any](a, b T) bool {
-	aj, errA := json.Marshal(a)
-	bj, errB := json.Marshal(b)
-	return errA == nil && errB == nil && StateMatchesRemote(aj, bj)
-}
-
-// ReconcileMerged seeds unconfirmed dirty entries into local state BEFORE merging remote sessions,
-// then runs merge(remote) so local dirty fields and guest-revocation latches win while hub-merged
-// monotonic fields and remote guest revocations fold cleanly on top, and pushes post-merge diffs.
-func ReconcileMerged[T any](
-	s *StateDirty,
-	remote map[string]T,
-	merge func(map[string]T),
-	inspect func(id string) (cur T, inMem, localRevoked bool),
-	isRevoked func(T) bool,
-	send func(id string, v T, ver, epoch uint64),
-) {
-	if s == nil {
-		merge(remote)
-		return
-	}
-	encoded := make(map[string][]byte, len(remote))
-	for id, v := range remote {
-		if raw, err := json.Marshal(v); err == nil {
-			encoded[id] = raw
-		}
-	}
-	type pendingItem struct {
-		rec   DirtyRecord
-		dirty T
-	}
-	// Step 1: Seed unconfirmed dirty entries before merging remote sessions (fresh L2 Node starts empty).
-	var items []pendingItem
-	var seed map[string]T
-	for _, rec := range s.ReconcileRemote(encoded) {
-		var dirty T
-		if json.Unmarshal(rec.payload, &dirty) != nil {
-			continue
-		}
-		if rem, hasRem := remote[rec.session]; hasRem && isRevoked(rem) {
-			s.ClearClean(rec.session, rec.version)
-			continue
-		}
-		items = append(items, pendingItem{rec: rec, dirty: dirty})
-		if _, inMem, localRevoked := inspect(rec.session); !inMem && !localRevoked {
-			if seed == nil {
-				seed = map[string]T{}
-			}
-			seed[rec.session] = dirty
-		}
-	}
-	if len(seed) > 0 {
-		merge(seed)
-	}
-	// Step 2: Merge Hub's remote sessions on top of seeded local state.
-	merge(remote)
-	// Step 3: Inspect post-merge state and push only genuine diffs or fail-closed revocation tombstones.
-	epoch := s.ConnEpoch()
-	for _, it := range items {
-		id := it.rec.session
-		rem, hasRem := remote[id]
-		if hasRem && isRevoked(rem) {
-			s.ClearClean(id, it.rec.version)
-			continue
-		}
-		cur, inMem, localRevoked := inspect(id)
-		if localRevoked {
-			if isRevoked(it.dirty) {
-				send(id, it.dirty, it.rec.version, epoch)
-			} else {
-				s.ClearClean(id, it.rec.version)
-			}
-			continue
-		}
-		if !inMem || (hasRem && StatesMatch(cur, rem)) {
-			s.ClearClean(id, it.rec.version)
-			continue
-		}
-		send(id, cur, it.rec.version, epoch)
-	}
-}
-
+// RecordState records the JSON encoding of a state snapshot and returns its version.
 func RecordState[T any](s *StateDirty, session string, v T) uint64 {
 	if s == nil || session == "" {
 		return 0

@@ -351,9 +351,12 @@ func TestPlanFollowUpStopsWithItsRun(t *testing.T) {
 		}
 	}
 	for name, change := range map[string]func(*testing.T, *modeTerminal, func()){
-		"nothing changed":    nil,
-		"the card answered":  func(_ *testing.T, _ *modeTerminal, stop func()) { stop() },
-		"started again":      put(func(st *sessionState) { st.StartedAt = time.Unix(2, 0) }),
+		"nothing changed":   nil,
+		"the card answered": func(_ *testing.T, _ *modeTerminal, stop func()) { stop() },
+		"started again":     put(func(st *sessionState) { st.StartedAt = time.Unix(2, 0) }),
+		"another pane run": func(_ *testing.T, m *modeTerminal, _ func()) {
+			m.n.state.confirmPaneRun(sidA, "w1:p1", time.Unix(1, 0))
+		},
 		"another process":    func(_ *testing.T, m *modeTerminal, _ func()) { m.n.hooks.Agent(sidA, 4343, "b", time.Now()) },
 		"another connection": func(t *testing.T, m *modeTerminal, _ func()) { m.n.execution().Connect(t.Context()) },
 		"read-only since":    put(func(st *sessionState) { st.DispatchReadonly = true }),
@@ -362,6 +365,7 @@ func TestPlanFollowUpStopsWithItsRun(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newModeTerminal(t)
+			m.n.state.confirmPaneRun(sidA, "w1:p1", time.Unix(1, 0))
 			cycleModes(t, m.f, "w1:p1", "auto")
 			run := m.n.modeSite(sidA, "")
 			ctx, stop := context.WithCancel(t.Context())

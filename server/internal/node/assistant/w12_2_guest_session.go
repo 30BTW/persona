@@ -39,7 +39,6 @@ type W122GuestSessionDeps interface {
 	// State reads for guest identity and router attestation.
 	W122GuestTools(id string) []string
 	GuestRoomClaim(id string) (storedRoomID, provisionalRoomID string, hasGuestTools bool)
-	ByGuestRoom(roomID string) string
 	IsRouterSession(id string) bool
 	RouterState(id string) (profile, startOpID, routerPreassignedID string, ok bool)
 }
@@ -149,14 +148,6 @@ func W122GuestMCPSessionID(d W122GuestSessionDeps, subagentSep, id string) strin
 		return cmp.Or(stored, provisional, id)
 	}
 	return id
-}
-
-// W122GuestFindRoomSession returns the runtime room session for deterministic id.
-func W122GuestFindRoomSession(d W122GuestSessionDeps, roomID string) string {
-	if roomID == "" {
-		return ""
-	}
-	return d.ByGuestRoom(roomID)
 }
 
 // W122GuestToolAllowed reports whether toolName is permitted for a guest session.

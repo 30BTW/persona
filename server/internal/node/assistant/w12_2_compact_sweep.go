@@ -15,7 +15,6 @@ const (
 
 // W122CompactSweepDeps is the node surface the compaction sweep uses.
 type W122CompactSweepDeps interface {
-	RunningCompactionIDs() []string
 	RunningCompactionStart(id string) (time.Time, bool)
 	SweepProc(id string) *Process
 	EndCompaction(id, failure string)
@@ -38,8 +37,8 @@ type W122CompactSweepDeps interface {
 // generation does not match the running record (a replacement process has the
 // zero generation). A live process that still carries compaction flags owns
 // the compaction outright and is left alone.
-func W122CompactSweepCompactions(d W122CompactSweepDeps) {
-	for _, id := range d.RunningCompactionIDs() {
+func W122CompactSweepCompactions(d W122CompactSweepDeps, running func() []string) {
+	for _, id := range running() {
 		recordStart, ok := d.RunningCompactionStart(id)
 		if !ok {
 			continue // the completion reader finalized it while the sweep was running

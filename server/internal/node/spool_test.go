@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -294,48 +293,5 @@ func TestReplayCutShortTakesOutWhatItHandedOver(t *testing.T) {
 		if rec.ids[e.ID] > 0 {
 			t.Fatalf("%s is still kept, though the manager got it", e.ID)
 		}
-	}
-}
-
-func TestLegacyStateFaults(t *testing.T) {
-	dir := t.TempDir()
-	legacyPath := filepath.Join(dir, "sessions.json")
-
-	// 1. Corrupt legacy file must be quarantined to .corrupt and logged
-	if err := os.WriteFile(legacyPath, []byte(`{invalid-json`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var logs []string
-	logf := func(format string, args ...any) {
-		logs = append(logs, strings.TrimSpace(format))
-	}
-	res := legacyState(legacyPath, logf)
-	if len(res) != 0 {
-		t.Fatalf("expected empty result from corrupt file, got %+v", res)
-	}
-	if _, err := os.Stat(legacyPath + ".corrupt"); err != nil {
-		t.Fatalf("expected %s to be quarantined to .corrupt: %v", legacyPath, err)
-	}
-	if _, err := os.Stat(legacyPath); !os.IsNotExist(err) {
-		t.Fatalf("expected original %s to be moved: %v", legacyPath, err)
-	}
-	if len(logs) == 0 {
-		t.Fatal("expected corrupt legacy state to be logged")
-	}
-
-	// 2. Migration: notify failure must prevent the rename
-	n, _ := testNode(t)
-	n.dir = dir
-	validLegacy := filepath.Join(dir, "sessions.json")
-	if err := os.WriteFile(validLegacy, []byte(`{"sessions":{"s1":{"created":100}}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// With peer == nil, Notify cannot succeed, migration must keep original file
-	n.loadState(context.Background())
-	if _, err := os.Stat(validLegacy); err != nil {
-		t.Fatalf("expected %s to be preserved when Notify fails, got %v", validLegacy, err)
-	}
-	if _, err := os.Stat(validLegacy + ".migrated"); !os.IsNotExist(err) {
-		t.Fatalf("expected %s.migrated not to exist when Notify fails", validLegacy)
 	}
 }

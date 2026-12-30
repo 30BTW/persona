@@ -32,7 +32,8 @@ type sessionClearLaunch struct {
 	// freshID is the id a Claude fresh start preallocates; "" for the other families and the restored starts.
 	freshID string
 	// sameID says the fresh start is expected to bind the session id (Antigravity reuses its id).
-	sameID bool
+	sameID   bool
+	identity *recordIdentity
 }
 
 // terminalSite is the verified terminal a clear operation acts on.
@@ -178,8 +179,8 @@ func (n *Node) planClear(ctx context.Context, site terminalSite, owner clearOwne
 	if !known || n.offLauncher(id) {
 		return nil, refusal(proto.CodeSwitchLauncherMissing, "the Agent's current launcher could not be resolved", nil)
 	}
-	prev, _ := n.state.get(id)
-	p := &sessionClearLaunch{id: id, launcher: launcher, engine: engine, previous: prev, title: cmp.Or(title, prev.InheritedTitle)}
+	prev, identity, _ := n.state.clearSnapshot(id)
+	p := &sessionClearLaunch{id: id, launcher: launcher, engine: engine, previous: prev, identity: identity, title: cmp.Or(title, prev.InheritedTitle)}
 	p.execution = n.ranExecution(id, launchRestoreOf(prev))
 	p.execution.TaskInstructions = prev.TaskInstructions
 
@@ -219,7 +220,7 @@ func (n *Node) restartClearedSession(ctx context.Context, site terminalSite, own
 	// grants with it (fold_grants.go).
 	n.foldGrants.ClearSession(p.id)
 
-	retry := &retryStart{id: p.id, previous: p.previous}
+	retry := &retryStart{id: p.id, previous: p.previous, identity: p.identity}
 	retryCtx := withRetryStart(ctx, retry)
 	freshCtx := context.WithValue(retryCtx, sessionClearKey{}, p)
 	start, cancel := switchStartCtx(freshCtx, site.a, site.h, site.ref, shells, dir, p.cwd)
@@ -258,7 +259,7 @@ func (n *Node) restartClearedSession(ctx context.Context, site terminalSite, own
 			n.markPersonaTab(ctx, launch, site.ref, fresh.SessionID)
 		}
 	} else {
-		n.state.clearContext(p.id, p.previous)
+		n.state.clearContext(p.id, p.previous, p.identity)
 		n.mu.Lock()
 		delete(n.modes, p.id)
 		n.mu.Unlock()

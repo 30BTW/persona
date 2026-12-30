@@ -106,7 +106,7 @@ func (n *Node) assistantGuestDelete(params json.RawMessage) (any, error) {
 	return n.assistantGuestDeleteCtx(context.Background(), params)
 }
 func (n *Node) assistantGuestDeleteCtx(ctx context.Context, params json.RawMessage) (any, error) {
-	if err := nodeassistant.W122GuestDeleteRoom(w122GuestDeps{n: n}, n.state, ctx, params); err != nil {
+	if err := nodeassistant.W122GuestDeleteRoom(w122GuestDeps{n: n}, n.state, n.state.revokedGuestInfo, ctx, params); err != nil {
 		return nil, err
 	}
 	return map[string]any{"deleted": true}, nil
@@ -387,10 +387,6 @@ func (n *Node) guestOf(id string) []string {
 func (n *Node) guestMCPSessionID(id string) string {
 	return nodeassistant.W122GuestMCPSessionID(w122GuestDeps{n: n}, subagentSep, id)
 }
-func (n *Node) findGuestRoomSession(roomID string) string {
-	return nodeassistant.W122GuestFindRoomSession(w122GuestDeps{n: n}, roomID)
-}
-
 func (n *Node) logVisitorWithoutIsolation(id, runtime string) {
 	n.logf("%s", nodekit.VisitorUnisolatedLog(id, runtime))
 }
@@ -401,7 +397,7 @@ func (n *Node) visitorRuntimeToolsFor(ctx context.Context, id string, asAssistan
 	return nodeassistant.W122GuestVisitorRuntimeTools(w122GuestDeps{n: n}, ctx, id, asAssistant)
 }
 func (n *Node) sessionsBefore(capture bool) map[string]bool {
-	return nodeassistant.W122GuestSessionsBefore(w122GuestDeps{n: n}, capture)
+	return nodeassistant.W122GuestSessionsBefore(w122GuestDeps{n: n}, n.state.sessionIDs, capture)
 }
 func (n *Node) noteUnisolatedVisitorStart(before map[string]bool, visitor bool, s *proto.Session, err error, runtime string) error {
 	if !visitor || err != nil || s == nil || s.SessionID == "" {
@@ -475,12 +471,6 @@ func (d w122GuestDeps) GuestDeleteState(id string) (cwd string, room, known bool
 	}
 	st, ok := d.n.state.get(id)
 	return st.Cwd, d.n.roomFor(st.GuestKind, st.Cwd, nil), ok
-}
-func (d w122GuestDeps) RevokedGuestInfo(id string) (kind, cwd string, revoked bool) {
-	if d.n.state == nil {
-		return "", "", false
-	}
-	return d.n.state.revokedGuestInfo(id)
 }
 func (d w122GuestDeps) RuntimeListedInfo(id string) (cwd string, hasRow, hasBelongs bool) {
 	if d.n.runtimes == nil {
@@ -578,13 +568,6 @@ func (d w122GuestDeps) GuestRoomClaim(id string) (storedRoomID, provisionalRoomI
 		return "", "", false
 	}
 	return st.GuestRoomID, d.n.state.provisionalGuestRoom(id), true
-}
-func (d w122GuestDeps) ByGuestRoom(roomID string) string {
-	if d.n.state == nil {
-		return ""
-	}
-	id, _, _ := d.n.state.byGuestRoom(roomID)
-	return id
 }
 func (d w122GuestDeps) IsRouterSession(id string) bool { return d.n.isRouterSession(id) }
 func (d w122GuestDeps) RouterState(id string) (profile, startOpID, routerPreassignedID string, ok bool) {
@@ -731,12 +714,6 @@ func (d w122GuestDeps) SessionProcExists(id string) bool     { return d.n.localS
 func (d w122GuestDeps) IsAssistantSession(id string) bool    { return d.n.isAssistantSession(id) }
 func (d w122GuestDeps) PaneCaller(pane string) string        { return d.n.paneCaller(pane) }
 func (d w122GuestDeps) TaskCodexCaller(thread string) string { return d.n.taskCodexCaller(thread) }
-func (d w122GuestDeps) StateSessionIDs() []string {
-	if d.n.state == nil {
-		return nil
-	}
-	return d.n.state.sessionIDs()
-}
 func (d w122GuestDeps) NodeSessionIDs() (agents, codexWaiting []string) {
 	v := d.n.panes.View()
 	for id := range v.Agents() {

@@ -95,6 +95,10 @@ func startNode(t *testing.T, drivers *agentexec.Registry) *testNode {
 
 func startNodeWith(t *testing.T, drivers *agentexec.Registry, saved map[string]any) *testNode {
 	t.Helper()
+	return startNodeWithPrep(t, drivers, saved, nil)
+}
+
+func startNodeWithPrep(t *testing.T, drivers *agentexec.Registry, saved map[string]any, prep func(dataDir string)) *testNode {
 	if runtime.GOOS == "windows" {
 		t.Skip("the fake plugin dials a Unix socket")
 	}
@@ -114,6 +118,9 @@ func startNodeWith(t *testing.T, drivers *agentexec.Registry, saved map[string]a
 		"PERSONA_NODE_E2E_ALLOW_TEMP_CODEX_HOMES": "1",
 	} {
 		t.Setenv(name, value)
+	}
+	if prep != nil {
+		prep(data)
 	}
 
 	n.run()

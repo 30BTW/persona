@@ -638,7 +638,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	if resumeWithTranscript {
 		args = "--resume " + id
 	}
-	prev, hasPrev := n.state.get(id)
+	prev, storedPick, hasPrev := n.state.resumeRead(id)
 	visitor = visitor || (hasPrev && prev.Visitor)
 	enforceReadonly := execution.EnforceReadonly || (resume != "" && hasPrev && prev.DispatchReadonly)
 	skipLive := secgate.SkipLiveRepliesForStart(execution.SkipLiveReplies, resume != "", hasPrev && prev.SkipLiveReplies)
@@ -646,7 +646,7 @@ func (o *claudeStart) Start(req *claudeStartRequest) (*proto.Session, error) {
 	// Capture the pick before the tab opens: a new pick queued while the tab opens must not be failed by this resume.
 	var resumePick *resumePick
 	if resume != "" {
-		resumePick = n.resumeSelection(id, prev.PendingModel)
+		resumePick = n.resumeSelection(id, storedPick)
 	}
 	effectiveMode, storedMode, planThen, resumeMode, explicitMode, acceptBypass := secgate.ResolveClaudeStart(mode, execution.PlanThen, enforceReadonly, resume == "", func() string {
 		return n.claudeGatewayDefaultMode(ctx, launcher, cwd, execution.ConfigDir, managed, managedHere)

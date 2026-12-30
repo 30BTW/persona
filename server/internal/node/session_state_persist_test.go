@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/agentexec"
+	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -457,7 +458,7 @@ func TestClaudeResumeKeepsInterveningChanges(t *testing.T) {
 			n, _ := testNode(t)
 			a := pick(time.Second, "opus")
 			sh := bookWith(n, a)
-			p := n.resumeSelection(id, nil)
+			p := n.resumeSelection(id, modelPickCredential{})
 			b := pick(2*time.Second, "opus")
 			sh.mu.Lock()
 			sh.queuedModels[id] = b // book changes before the record lock is taken
@@ -485,7 +486,7 @@ func TestClaudeResumeKeepsInterveningChanges(t *testing.T) {
 		{"waitingForRecordWrite/cancelled", func(t *testing.T) {
 			n, _ := testNode(t)
 			sh := bookWith(n, pick(time.Second, "opus"))
-			p := n.resumeSelection(id, nil)
+			p := n.resumeSelection(id, modelPickCredential{})
 			sh.mu.Lock()
 			delete(sh.queuedModels, id) // book changes before the record lock is taken
 			sh.mu.Unlock()
@@ -507,7 +508,7 @@ func TestClaudeResumeKeepsInterveningChanges(t *testing.T) {
 			n, _ := testNode(t)
 			a := pick(time.Second, "opus")
 			sh := bookWith(n, a)
-			p := n.resumeSelection(id, nil)
+			p := n.resumeSelection(id, modelPickCredential{})
 			var sent sessionState
 			persistRow(n.state, &sent)
 			clear := startClaude(n, p)
@@ -530,7 +531,7 @@ func TestClaudeResumeKeepsInterveningChanges(t *testing.T) {
 			n, _ := testNode(t)
 			a := pick(time.Second, "opus")
 			seedRow(n, a)
-			p := n.resumeSelection(id, a)
+			p := n.resumeSelection(id, modelPickCredential{pick: a})
 			committed := make(chan struct{})
 			release := make(chan struct{})
 			var sent sessionState
@@ -1041,5 +1042,67 @@ func TestANewTabForgetsABindingUnderWay(t *testing.T) {
 	<-forgotten
 	if saved := n.state.panes()[pane]; saved != "" || n.panes.View().Session(pane) != "" {
 		t.Fatalf("the new tab is %q's, and after a restart %q's", n.panes.View().Session(pane), saved)
+	}
+}
+
+func TestLoadReconcilesKeepsUnconfirmedWrite(t *testing.T) {
+	sd := resident.NewStateDirty()
+	s := newState()
+	local := sessionState{Launcher: "claude", Cwd: "/a", Model: "new",
+		DispatchReadonly: true, EnforceReadonlyRuntime: "agy"}
+	version := resident.RecordState(sd, "s", local)
+	var sent sessionState
+	var sentVersion uint64
+	sd.NextConnEpoch()
+	s.reconcileRemote(map[string]sessionState{"s": {Launcher: "claude", Cwd: "/a", Model: "old"}},
+		sd, func(id string, v sessionState, ver, epoch uint64) {
+			if id == "s" {
+				sent, sentVersion = v, ver
+				if epoch != 1 {
+					t.Fatalf("conn epoch = %d, want 1", epoch)
+				}
+			}
+		})
+	if sent.Model != "new" || !sent.DispatchReadonly || sent.EnforceReadonlyRuntime != "agy" || sentVersion != version {
+		t.Fatalf("unconfirmed write was overwritten or not resent: %+v version=%d", sent, sentVersion)
+	}
+	cur, ok := s.get("s")
+	if !ok || cur.Model != "new" || !cur.DispatchReadonly || cur.EnforceReadonlyRuntime != "agy" {
+		t.Fatalf("merged record loosened the pending write: %+v ok=%v", cur, ok)
+	}
+}
+
+func TestClearContextUsesSnapshotIdentity(t *testing.T) {
+	const id = "00000000-0000-4000-8000-000000000031"
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("changed=%t", changed), func(t *testing.T) {
+			s := newState()
+			s.Sessions[id] = sessionState{
+				PendingSwitch: &proto.PendingSwitch{Launcher: "old"},
+				PendingModel:  &recordwire.QueuedModel{Model: "old"},
+				Ultracode:     &ultracodeRecord{Value: ultraBool(true)},
+			}
+			before, identity, _ := s.clearSnapshot(id)
+			if changed {
+				s.update(id, func(v *sessionState) bool {
+					v.PendingSwitch = &proto.PendingSwitch{Launcher: "new"}
+					v.PendingModel = &recordwire.QueuedModel{Model: "new"}
+					v.Ultracode = &ultracodeRecord{Value: ultraBool(true)}
+					return true
+				})
+			}
+			s.clearContext(id, before, identity)
+			got, _ := s.get(id)
+			if !changed {
+				if got.PendingSwitch != nil || got.PendingModel != nil || got.Ultracode != nil {
+					t.Fatalf("unchanged groups retained: %+v", got)
+				}
+				return
+			}
+			if got.PendingSwitch == nil || got.PendingSwitch.Launcher != "new" ||
+				got.PendingModel == nil || got.PendingModel.Model != "new" || got.Ultracode == nil {
+				t.Fatalf("new writes cleared: %+v", got)
+			}
+		})
 	}
 }

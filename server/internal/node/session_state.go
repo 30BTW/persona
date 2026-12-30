@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/agentexec/termhost/herdr"
 	nodeassistant "github.com/nwverse/persona/server/internal/node/assistant"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/resident"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/panes"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
@@ -285,7 +286,21 @@ type sessionState struct {
 	contentTaintCleared bool                       `json:"-"`
 }
 
+// recordIdentity names the stored pointer instances a clear/retry snapshot must compare by identity.
+type recordIdentity struct {
+	pendingSwitch *proto.PendingSwitch
+	pendingModel  *recordwire.QueuedModel
+	ultracode     *ultracodeRecord
+}
+
 func newState() *stateFile { return &stateFile{Sessions: map[string]sessionState{}} }
+
+// cloneState deep-copies exported reference members; paneRun stays shallow as an immutable per-launch identity pointer.
+func cloneState(v sessionState) sessionState {
+	cp := v
+	record.DeepCopyExported(&cp)
+	return cp
+}
 
 // merge adds sessions loaded from the hub without overwriting ones touched since the node started.
 // Callers holding persistMu (such as fetchState) invoke merge directly; persist callbacks run after releasing s.mu.
@@ -416,6 +431,42 @@ func (s *stateFile) merge(m map[string]sessionState) {
 			persist(ov.id, ov.v)
 		}
 	}
+}
+
+func recordsMatchRemote(a, b sessionState) bool {
+	aj, errA := json.Marshal(a)
+	bj, errB := json.Marshal(b)
+	return errA == nil && errB == nil && resident.StateMatchesRemote(aj, bj)
+}
+
+func (s *stateFile) inspectForLoad(id string) (sessionState, bool, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	row, ok := s.Sessions[id]
+	_, revoked := s.revokedGuests[id]
+	return cloneState(row), ok, revoked
+}
+
+// reconcileRemote merges the manager copy with unacknowledged writes under persistMu and resends missing records.
+func (s *stateFile) reconcileRemote(remote map[string]sessionState, dirty *resident.StateDirty,
+	resend func(id string, v sessionState, version, epoch uint64)) {
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+	if dirty == nil {
+		s.merge(remote)
+		return
+	}
+	encoded := make(map[string][]byte, len(remote))
+	for id, value := range remote {
+		if raw, err := json.Marshal(value); err == nil {
+			encoded[id] = raw
+		}
+	}
+	record.ReconcileRemote(remote, record.NewRemoteReconcileDeps[sessionState](
+		dirty.ReconcileRemote(encoded), dirty.ConnEpoch(), s.merge, s.inspectForLoad,
+		func(v sessionState) bool { return v.Guest != nil && len(v.Guest) == 0 },
+		recordsMatchRemote, dirty.ClearClean, resend,
+	))
 }
 
 func (v *sessionState) keepLaunchMetadata(previous sessionState) {
@@ -622,6 +673,7 @@ type startPlace struct {
 type retryStart struct {
 	id       string
 	previous sessionState
+	identity *recordIdentity
 	failed   *recordwire.QueuedModel
 }
 
@@ -638,26 +690,47 @@ func retryStartFrom(ctx context.Context) *retryStart {
 
 // retryGroupOf projects the record groups the retry rule owns into the
 // record package's value type.
-func retryGroupOf(v sessionState) record.RetryGroup {
-	g := record.NewRetryGroup(v.Tasks, v.TaskID, v.WorkspaceID, v.WorkspaceHost, v.WorkspaceLabel,
-		v.PendingSwitch, v.PendingModel)
-	return g
+func retryGroupOf(v sessionState, identity *recordIdentity) record.RetryGroup {
+	pendingSwitch, pendingModel := v.PendingSwitch, v.PendingModel
+	if identity != nil {
+		pendingSwitch, pendingModel = identity.pendingSwitch, identity.pendingModel
+	}
+	return record.NewRetryGroup(v.Tasks, v.TaskID, v.WorkspaceID, v.WorkspaceHost, v.WorkspaceLabel,
+		pendingSwitch, pendingModel)
 }
 
 // keepUltracode preserves an ultracode observation written during the retry
 // window; the record package cannot name the root-only ultracode type.
-func keepUltracode(v *sessionState, cur, before sessionState) {
-	if cur.Ultracode != before.Ultracode {
+func keepUltracode(v *sessionState, cur, before sessionState, identity *recordIdentity) {
+	beforeUltracode := before.Ultracode
+	if identity != nil {
+		beforeUltracode = identity.ultracode
+	}
+	if cur.Ultracode != beforeUltracode {
 		v.Ultracode = cur.Ultracode
 	}
 }
 
 // keepDuringRetry merges the record-owned groups through the record rule and
 // keeps the root-only ultracode observation. Callers hold persistMu and mu.
-func (v *sessionState) keepDuringRetry(cur, before sessionState) {
+func (v *sessionState) keepDuringRetry(cur, before sessionState, identity *recordIdentity) {
 	record.NewRetryFieldSet(&v.Tasks, &v.TaskID, &v.WorkspaceID, &v.WorkspaceHost, &v.WorkspaceLabel,
-		&v.PendingSwitch, &v.PendingModel).Keep(retryGroupOf(cur), retryGroupOf(before))
-	keepUltracode(v, cur, before)
+		&v.PendingSwitch, &v.PendingModel).Keep(retryGroupOf(cur, nil), retryGroupOf(before, identity))
+	keepUltracode(v, cur, before, identity)
+}
+
+// clearSnapshot returns a query copy together with the stored pointer instances under one record lock.
+func (s *stateFile) clearSnapshot(id string) (sessionState, *recordIdentity, bool) {
+	if s == nil {
+		return sessionState{}, nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.Sessions[id]
+	if !ok {
+		return sessionState{}, nil, false
+	}
+	return cloneState(v), &recordIdentity{v.PendingSwitch, v.PendingModel, v.Ultracode}, true
 }
 
 // startTerminal records v, a start that has its pane, under the id its session has now (current), which it returns. The
@@ -669,7 +742,7 @@ func (s *stateFile) startTerminal(ctx context.Context, id string, current func(s
 	s.persistMu.Lock()
 	defer s.persistMu.Unlock()
 	id = current(id)
-	previous, had := s.get(id)
+	previous, had := s.readRow(id)
 	var failed *recordwire.QueuedModel
 	if resume != nil {
 		// Inherit the current row's values at write time, not the snapshot read before the tab opened.
@@ -702,7 +775,7 @@ func (s *stateFile) startTerminal(ctx context.Context, id string, current func(s
 	if at.retry != nil && at.retry.id == id && had {
 		// A same-id clear start must not overwrite tasks, placement, the model pick or ultracode edits written
 		// between planning the clear and this write.
-		v.keepDuringRetry(previous, at.retry.previous)
+		v.keepDuringRetry(previous, at.retry.previous, at.retry.identity)
 	}
 	s.putPersistLocked(id, v)
 
@@ -711,7 +784,7 @@ func (s *stateFile) startTerminal(ctx context.Context, id string, current func(s
 		if at.retry != nil {
 			at.retry.failed = failed
 		}
-		if cur, ok := s.get(id); ok && cur.PendingModel == failed {
+		if cur, ok := s.readRow(id); ok && cur.PendingModel == failed {
 			clear = true
 		}
 	}
@@ -775,8 +848,8 @@ func (s *stateFile) startCodexWait(id string, at startPlace, launcher, cwd, mode
 	v.Pane, v.OrcaBackendWorkspace = at.pane, at.backend
 	v.inheritCleared(at.cleared)
 	if at.retry != nil && at.retry.id == id {
-		if cur, had := s.get(id); had {
-			v.keepDuringRetry(cur, at.retry.previous)
+		if cur, had := s.readRow(id); had {
+			v.keepDuringRetry(cur, at.retry.previous, at.retry.identity)
 		}
 	}
 	s.put(id, v)
@@ -902,6 +975,14 @@ func (s *stateFile) endLoad() {
 	s.mu.Unlock()
 }
 
+// connect installs the callbacks that persist or delete a row for one hub connection.
+func (s *stateFile) connect(persist func(id string, v sessionState), onDelete func(id string)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.persist = persist
+	s.onDelete = onDelete
+}
+
 func (s *stateFile) isLoading() bool {
 	if s == nil {
 		return false
@@ -938,7 +1019,7 @@ func (s *stateFile) ultracode(id string) (ultracodeRecord, bool) {
 	if !ok || v.Ultracode == nil {
 		return ultracodeRecord{}, false
 	}
-	return *v.Ultracode, true
+	return *record.CloneDeep(v.Ultracode), true
 }
 
 // setUltracode changes the ultracode observation of a session Persona started and nothing else of its record, under
@@ -1280,12 +1361,17 @@ func (s *stateFile) undoEngineSwitch(id string, restore switchHandoff, had bool,
 	}
 	if exists && retry != nil && retry.id == id {
 		cur := s.Sessions[id]
+		beforeSwitch, beforeModel := retry.previous.PendingSwitch, retry.previous.PendingModel
+		if retry.identity != nil {
+			beforeSwitch = retry.identity.pendingSwitch
+			beforeModel = retry.identity.pendingModel
+		}
 		// The failed marker this same start wrote is part of the launch rollback; a newer pick is a later edit and
 		// stays. Normalize the current row only for that exact marker so keepDuringRetry sees the snapshot pair.
-		if retry.failed != nil && cur.PendingModel == retry.failed && cur.PendingSwitch == retry.previous.PendingSwitch {
-			cur.PendingModel = retry.previous.PendingModel
+		if retry.failed != nil && cur.PendingModel == retry.failed && cur.PendingSwitch == beforeSwitch {
+			cur.PendingModel = beforeModel
 		}
-		merged.keepDuringRetry(cur, retry.previous)
+		merged.keepDuringRetry(cur, retry.previous, retry.identity)
 	}
 	s.indexStartAlias(id, merged.LaunchTranscript)
 	s.storeAndUnlock(id, merged)
@@ -1385,7 +1471,7 @@ func (s *stateFile) engineHistories() map[string][]proto.EngineLeg {
 		if out == nil {
 			out = map[string][]proto.EngineLeg{}
 		}
-		out[id] = v.EngineHistory
+		out[id] = record.CloneSlice(v.EngineHistory)
 	}
 	return out
 }
@@ -1394,6 +1480,9 @@ func (s *stateFile) engineHistories() map[string][]proto.EngineLeg {
 // without it. A new reader adds one here (archguard's TestSessionRecordAccess). n.mu may be held.
 
 func (s *stateFile) sessionIDs() []string {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Collect(maps.Keys(s.Sessions))
@@ -1406,6 +1495,9 @@ func (s *stateFile) queuedModelIDs() []string {
 }
 
 func (s *stateFile) compactingIDs() []string {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Collect(maps.Keys(nodekit.Select(s.Sessions, func(v sessionState) bool { return v.Compaction.Running() })))
@@ -1431,7 +1523,7 @@ func (s *stateFile) orcaTaskSpace(task, workspace string) (members map[string]bo
 		}
 		members[v.Pane] = true
 		if o := v.OrcaTerminal; o != nil && o.TaskID == task && o.Workspace == workspace && o.Pane == v.Pane {
-			targets[id] = sessionState{Pane: v.Pane, Cwd: v.Cwd, TaskID: task, WorkspaceID: workspace, OrcaTerminal: new(*o)}
+			targets[id] = sessionState{Pane: v.Pane, Cwd: v.Cwd, TaskID: task, WorkspaceID: workspace, OrcaTerminal: record.CloneDeep(o)}
 		}
 	}
 	return members, targets
@@ -1499,19 +1591,33 @@ func (s *stateFile) modelSessions() map[string]nodeassistant.W122ModelSession {
 	defer s.mu.Unlock()
 	out := make(map[string]nodeassistant.W122ModelSession, len(s.Sessions))
 	for id, v := range s.Sessions {
-		if v.ModelRecovery != nil {
-			v.ModelRecovery = new(*v.ModelRecovery)
-		}
-		out[id] = nodeassistant.W122NewModelSession(true, v.Launcher, v.ModelFromRecovery, v.ModelRecovery)
+		recovery := record.CloneDeep(v.ModelRecovery)
+		out[id] = nodeassistant.W122NewModelSession(true, v.Launcher, v.ModelFromRecovery, recovery)
 	}
 	return out
 }
 
-// retained is every record whole, for an update's check, and whether the hub's copy has yet to come.
-func (s *stateFile) retained() (records map[string]sessionState, loading bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return maps.Clone(s.Sessions), s.loading != nil
+// retained returns each record's frozen JSON encoding for update-inventory digesting, and whether the hub's copy is
+// loading. The bytes are an independent copy and cannot alias stored reference members.
+func (s *stateFile) retained() (map[string]json.RawMessage, bool, error) {
+	rows, loading := func() (map[string]sessionState, bool) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		rows := make(map[string]sessionState, len(s.Sessions))
+		for id, v := range s.Sessions {
+			rows[id] = cloneState(v)
+		}
+		return rows, s.loading != nil
+	}()
+	records := make(map[string]json.RawMessage, len(rows))
+	for id, row := range rows {
+		raw, err := json.Marshal(row)
+		if err != nil {
+			return nil, loading, err
+		}
+		records[id] = raw
+	}
+	return records, loading, nil
 }
 
 func (s *stateFile) get(id string) (sessionState, bool) {
@@ -1521,7 +1627,32 @@ func (s *stateFile) get(id string) (sessionState, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	v, ok := s.Sessions[id]
+	return cloneState(v), ok
+}
+
+// readRow returns the stored value without copying reference members. It is only for store-internal identity checks.
+func (s *stateFile) readRow(id string) (sessionState, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.Sessions[id]
 	return v, ok
+}
+
+// modelPickCredential names the stored pick instance a resume snapshot observed. It is consumed only by the
+// resume/start path and never written back as a general query result.
+type modelPickCredential struct {
+	pick *recordwire.QueuedModel
+}
+
+// resumeRead returns the query copy of a row together with the stored pick identity used by resume settlement.
+func (s *stateFile) resumeRead(id string) (sessionState, modelPickCredential, bool) {
+	if s == nil {
+		return sessionState{}, modelPickCredential{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v, ok := s.Sessions[id]
+	return cloneState(v), modelPickCredential{pick: v.PendingModel}, ok
 }
 
 func (s *stateFile) personaStart(id string) (sessionState, bool) {
@@ -1608,7 +1739,7 @@ func lowestRecord(records map[string]sessionState) (string, sessionState, bool) 
 		return "", sessionState{}, false
 	}
 	id := slices.Min(slices.Collect(maps.Keys(records)))
-	return id, records[id], true
+	return id, cloneState(records[id]), true
 }
 
 // saveOpeningTools records the first tool list offered against the opening revision the process read. The revision is
@@ -1783,7 +1914,7 @@ func (s *stateFile) hasGuestRoomID(roomID string) (sessionState, bool) {
 		s.guestRooms = rooms
 	}
 	if id, ok := s.guestRooms[roomID]; ok {
-		return s.Sessions[id], true
+		return cloneState(s.Sessions[id]), true
 	}
 	if _, ok := s.provisionalGuestRooms.FindRoom(roomID); ok {
 		return sessionState{GuestKind: guestMeeting, GuestRoomID: roomID}, true
@@ -1918,7 +2049,7 @@ type paneReclaim struct {
 
 // finishedRun samples the reclaimable run of id from its row: none for a missing row, an empty pane or an Orca receipt.
 func (s *stateFile) finishedRun(id string) (paneReclaim, bool) {
-	v, ok := s.get(id)
+	v, ok := s.readRow(id)
 	if !ok || v.Pane == "" || v.OrcaTerminal != nil {
 		return paneReclaim{}, false
 	}
@@ -3529,11 +3660,14 @@ func (s *stateFile) NextHeld(id string) (m assistantwire.RewindHeld, ok bool) {
 		m, ok = record.NextHeld(v.RewindHeld)
 		return named
 	})
+	if ok {
+		m.Images = record.CloneSlice(m.Images)
+	}
 	return m, ok
 }
 
 func (s *stateFile) HeldMessages(id string) (held []assistantwire.RewindHeld) {
-	s.update(id, func(v *sessionState) bool { held = v.RewindHeld; return false })
+	s.update(id, func(v *sessionState) bool { held = record.CloneHeldMessages(v.RewindHeld); return false })
 	return held
 }
 
@@ -3682,13 +3816,17 @@ func (s *stateFile) replayRestart(id string, startedMicros, previous, at int64) 
 // tasks, model pick and ultracode groups of the current row; groups still equal to the clear snapshot are the ones a
 // new conversation would reset, so they are cleared here. Groups changed during the window (including a cancellation)
 // stay. An all-empty row still writes once; a missing row writes nothing.
-func (s *stateFile) clearContext(id string, before sessionState) {
+func (s *stateFile) clearContext(id string, before sessionState, identity *recordIdentity) {
 	s.update(id, func(v *sessionState) bool {
 		v.AutomaticCompacts, v.Compaction, v.IdleCompaction = nil, nil, nil
 		v.AgyIdleUncompactable, v.AgyIdleCompacted = nil, nil
 		record.NewRetryFieldSet(&v.Tasks, &v.TaskID, &v.WorkspaceID, &v.WorkspaceHost, &v.WorkspaceLabel,
-			&v.PendingSwitch, &v.PendingModel).ResetUnchanged(retryGroupOf(*v), retryGroupOf(before))
-		if v.Ultracode == before.Ultracode {
+			&v.PendingSwitch, &v.PendingModel).ResetUnchanged(retryGroupOf(*v, nil), retryGroupOf(before, identity))
+		beforeUltracode := before.Ultracode
+		if identity != nil {
+			beforeUltracode = identity.ultracode
+		}
+		if v.Ultracode == beforeUltracode {
 			v.Ultracode = nil
 		}
 		return true

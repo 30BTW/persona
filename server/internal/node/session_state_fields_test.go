@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compaction"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record"
 	"github.com/nwverse/persona/server/internal/node/sessionexec/record/recordwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -263,7 +264,7 @@ func TestStateFieldsWithOneRecord(t *testing.T) {
 }
 
 // Which records each query answers from, and that nothing done to an answer reaches them.
-func TestRecordQueriesReturnCopies(t *testing.T) {
+func TestRecordQueriesReturnCopiesRetainedStateDigest(t *testing.T) {
 	const a, b, c, d = "00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-00000000000b", "00000000-0000-4000-8000-00000000000c", "00000000-0000-4000-8000-00000000000d"
 	records := func() map[string]sessionState {
 		orca := sessionState{Cwd: "/a", IsMain: true, RuntimeAssistant: true, Pane: "p", WorkspaceHost: host.Orca, WorkspaceID: "w", TaskID: "t", OrcaTerminal: &orcaTerminalOwner{Pane: "p", Workspace: "w", TaskID: "t"}}
@@ -306,15 +307,53 @@ func TestRecordQueriesReturnCopies(t *testing.T) {
 	models := s.modelSessions()
 	recovery := models[a].Recovery()
 	check("modelSessions", []any{len(models), models[a].Launcher(), recovery, models[b].Recovery()}, []any{5, "", &proto.ModelRecovery{To: "m"}, (*proto.ModelRecovery)(nil)})
-	kept, loading := s.retained()
-	check("retained", []any{kept, loading}, []any{records(), false})
+	heldMessages := s.HeldMessages(d)
+	if len(heldMessages) != 1 {
+		t.Fatalf("HeldMessages(d) = %d, want 1", len(heldMessages))
+	}
+	heldMessages[0].Images = append(heldMessages[0].Images, proto.Image{Mime: "image/png"})
+	if stored := s.Sessions[d].RewindHeld; len(stored) != 1 || len(stored[0].Images) != 0 {
+		t.Fatalf("HeldMessages leaked its Images slice: %+v", stored)
+	}
+	kept, loading, err := s.retained()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keptRows := map[string]sessionState{}
+	for id, raw := range kept {
+		var row sessionState
+		if err := json.Unmarshal(raw, &row); err != nil {
+			t.Fatal(err)
+		}
+		keptRows[id] = row
+	}
+	check("retained", []any{keptRows, loading}, []any{records(), false})
+	wantDigest := doctor.UpdateDigest(struct {
+		States   map[string]sessionState
+		Children map[string]any
+	}{records(), nil})
+	gotDigest := doctor.UpdateDigest(struct {
+		States   map[string]json.RawMessage
+		Children map[string]any
+	}{kept, nil})
+	if gotDigest != wantDigest {
+		t.Fatalf("retained digest %q != %q", gotDigest, wantDigest)
+	}
 	s.beginLoad()
-	if _, loading = s.retained(); !loading {
+	if _, loading, err = s.retained(); err != nil || !loading {
 		t.Error("retained does not say that the records are loading")
 	}
 
 	targets[a].OrcaTerminal.Handle, lost[a].Tasks[0], recovery.To = "changed", "changed", "changed"
-	for _, answer := range []map[string]sessionState{kept, targets, lost} {
+	copyRow, _ := s.get(a)
+	copyRow.OrcaTerminal.Handle = "changed"
+	copyRow.Tasks[0] = "changed"
+	copyRow.PendingModel.Model = "changed"
+	copyRow.ModelRecovery.To = "changed"
+	kept[a] = json.RawMessage(`{"launcher":"changed"}`)
+	delete(kept, a)
+	kept[b] = json.RawMessage(`{"launcher":"changed"}`)
+	for _, answer := range []map[string]sessionState{targets, lost} {
 		answer[b] = sessionState{Launcher: "changed"}
 		delete(answer, a)
 	}

@@ -174,19 +174,18 @@ func W122GuestRuntimeMayAsk(d W122GuestProcessDeps, ctx context.Context, h any, 
 
 // W122GuestKnownSessionsDeps supplies the session-id snapshots sessionsBefore merges.
 type W122GuestKnownSessionsDeps interface {
-	StateSessionIDs() []string
 	NodeSessionIDs() (agents, codexWaiting []string)
 	RuntimeSessionIDs() []string
 }
 
 // W122GuestSessionsBefore snapshots every session id the node knows before a
 // runtime start, used to distinguish pre-existing owner sessions.
-func W122GuestSessionsBefore(d W122GuestKnownSessionsDeps, capture bool) map[string]bool {
+func W122GuestSessionsBefore(d W122GuestKnownSessionsDeps, stateIDs func() []string, capture bool) map[string]bool {
 	if !capture {
 		return nil
 	}
 	known := map[string]bool{}
-	for _, id := range d.StateSessionIDs() {
+	for _, id := range stateIDs() {
 		known[id] = true
 	}
 	agents, waiting := d.NodeSessionIDs()

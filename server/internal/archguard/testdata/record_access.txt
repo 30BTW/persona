@@ -5,7 +5,3 @@
 # persistMu alone orders a change with something else that must not move between it and what the hub is sent: a Codex
 # thread or a pane changing hands, a segment's retirement, a visitor's id, the hub's copy merged
 # with what it never confirmed. loadState installs the callbacks.
-
-(*Node).fetchState: persistMu
-(*Node).loadState: mu onDelete persist
-

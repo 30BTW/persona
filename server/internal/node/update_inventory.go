@@ -11,9 +11,39 @@ import (
 	"github.com/nwverse/persona/server/internal/node/machineops/doctor"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func processExecPath(pid int) (string, error) { return doctor.ProcessExecPath(pid) }
+
+func (n *Node) observeUpdateRetained(ctx context.Context, target nodeclient.UpdateInventoryTarget) (string, error) {
+	states, loading, err := n.state.retained()
+	if err != nil {
+		return "", err
+	}
+	if loading {
+		return "", errors.New("retained session state is loading")
+	}
+	return doctor.ObserveRetainedInventory(ctx, target, states,
+		func(id, launcher string) bool {
+			_, codex := n.codexSource(id)
+			return codex || launcherAgentType(launcher) == "codex"
+		}, n.subagentDir)
+}
+
+func (n *Node) observeUpdateAssistant(ctx context.Context, p *nodeassistant.Process) ([]nodeclient.UpdateActivity, string, error) {
+	c := p.Codex()
+	if c == nil {
+		return nil, "", errors.New("live assistant lacks synchronous background inventory authority")
+	}
+	key := "owned:" + strconv.Itoa(p.PID())
+	reader := &codexRemote{spec: proto.CodexServer{ID: key}, generation: doctor.UpdateDigest([]any{p.PID(), p.StartedWith().Born}), wire: c, ready: true}
+	return doctor.ObserveAssistantInventory(ctx, key, c,
+		func() (bool, bool) {
+			busy, compacting, _, _ := p.Activity()
+			return busy, compacting
+		}, p.Alive, doctor.CodexThreadObserverFunc(reader.observeUpdateThreads))
+}
 
 func (n *Node) updateInventory(ctx context.Context, target nodeclient.UpdateInventoryTarget) (nodeclient.UpdateInventory, error) {
 	return n.collectUpdateInventory(ctx, target, func(ctx context.Context) ([]doctor.UpdateProcess, error) {

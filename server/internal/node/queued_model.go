@@ -51,9 +51,9 @@ type resumePick struct {
 // resumeSelection captures the pick prev held before the tab opened; with no stored pick it samples the switch book's
 // memory. The returned context is always non-nil for a resume (its pick may be nil); the query only re-checks that exact
 // memory instance and the absence of a same-id switch, never a newer pick with the same text.
-func (n *Node) resumeSelection(id string, stored *recordwire.QueuedModel) *resumePick {
-	if stored != nil {
-		return &resumePick{pick: stored}
+func (n *Node) resumeSelection(id string, stored modelPickCredential) *resumePick {
+	if stored.pick != nil {
+		return &resumePick{pick: stored.pick}
 	}
 	s := n.switches()
 	s.mu.Lock()

@@ -446,7 +446,7 @@ func (n *Node) compactionEnded(id, failure string) {
 
 // sweepCompactions forwards the orphaned/lost-compaction sweep core.
 func (n *Node) sweepCompactions() {
-	nodeassistant.W122CompactSweepCompactions(w122CompactDeps{n: n})
+	nodeassistant.W122CompactSweepCompactions(w122CompactDeps{n: n}, n.state.compactingIDs)
 }
 
 // claudeCompactionCanceled is the local command source emitted in stream-json by Claude Code 2.1.326 and 2.1.329.
@@ -547,9 +547,6 @@ func (d w122CompactDeps) RuntimeForItems(ctx context.Context, id string) (nodeas
 		return nil, nil
 	}
 	return w122CompactRuntimeConn{h: h}, nil
-}
-func (d w122CompactDeps) RunningCompactionIDs() []string {
-	return d.n.state.compactingIDs()
 }
 func (d w122CompactDeps) RunningCompactionStart(id string) (time.Time, bool) {
 	st, ok := d.n.state.get(id)
