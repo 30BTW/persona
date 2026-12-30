@@ -97,6 +97,32 @@ func TestEvaluateCandidatesConcurrencyOrderPanicAndCancel(t *testing.T) {
 	})
 }
 
+func TestEvaluateCandidatesCancelMidFlight(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{}, 2)
+	release := make(chan struct{})
+	done := make(chan []bool, 1)
+	go func() {
+		done <- EvaluateCandidates(ctx, 2, []int{0, 1, 2, 3}, func(context.Context, int, int) bool {
+			started <- struct{}{}
+			<-release
+			return true
+		})
+	}()
+	<-started
+	<-started
+	cancel()
+	close(release)
+	select {
+	case got := <-done:
+		if len(got) != 4 || !got[0] || !got[1] || got[2] || got[3] {
+			t.Fatalf("mid-flight cancel got %v, want [true true false false]", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("EvaluateCandidates deadlocked after mid-flight cancellation")
+	}
+}
+
 func TestEvaluateCandidatesProperty(t *testing.T) {
 	rapid.Check(t, func(rt *rapid.T) {
 		n := rapid.IntRange(0, 20).Draw(rt, "n")

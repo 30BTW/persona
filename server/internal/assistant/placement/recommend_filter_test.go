@@ -190,6 +190,28 @@ func TestBuildDispatchRecommendationsLauncherPresenceMatchesFallbackPasses(t *te
 	}
 }
 
+func TestBuildDispatchRecommendationsPreservesPass1ExclusionsOnPass2Success(t *testing.T) {
+	snaps := []ResourceSnapshot{
+		dispatchSnapshot("worker-bad-os", false, "online", "darwin", "amd64"),
+		dispatchSnapshot("worker-no-launcher", false, "online", "linux", "amd64"),
+		dispatchSnapshot("hub", true, "online", "darwin", "amd64"),
+	}
+	hooks := dispatchHooks()
+	hooks.launcherOn = func(_ context.Context, machine, _ string) bool { return machine == "worker-bad-os" }
+
+	resp := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{OS: "linux", Capabilities: []string{"worker"}}, i18n.En, false, dispatchReview, hooks)
+	if resp.AutoMachineID != "worker-no-launcher" {
+		t.Fatalf("expected Pass-2 launcher swap winner worker-no-launcher, got %+v", resp)
+	}
+	for _, excludedID := range []string{"worker-bad-os", "hub"} {
+		rec := dispatchRec(t, resp, excludedID)
+		if rec.Eligible {
+			t.Fatalf("%s should stay ineligible: %+v", excludedID, rec)
+		}
+		dispatchExclusion(t, rec, "os_mismatch")
+	}
+}
+
 func TestBuildDispatchRecommendationsCwdProbeIsOptIn(t *testing.T) {
 	snaps := []ResourceSnapshot{dispatchSnapshot("missing", false, "online", "linux", "amd64"), dispatchSnapshot("chosen", false, "online", "linux", "amd64")}
 	hooks := dispatchHooks()

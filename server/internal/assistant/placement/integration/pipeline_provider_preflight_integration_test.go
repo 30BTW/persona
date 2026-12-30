@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -528,6 +530,235 @@ func TestAssignPendingPlacementRejectsRemoteNodeForLoopbackPipelineStage(t *test
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for hub-box start")
+	}
+}
+
+func TestQueuedRoleInitialPromotesReadyToRunningOnDequeue(t *testing.T) {
+	svc, hub, st, hubID := newPipelinePreflightService(t, true, false)
+	ctx := context.Background()
+
+	// Refresh an active external placement lease so Stage 0 starts queued (pending_placement) and deferred to Ready.
+	pollReq := httptest.NewRequest(http.MethodGet, "/api/v1/assistant/placement/pending", nil)
+	pollReq.Header.Set(assistant.RoleHeader, "extension")
+	pollReq.Header.Set(assistant.ExtensionHeader, "ext.scheduler")
+	if pollRec := httptest.NewRecorder(); func() int { svc.ServeHTTP(pollRec, pollReq); return pollRec.Code }() != http.StatusOK {
+		t.Fatal("expected 200 polling pending placement")
+	}
+
+	args, _ := json.Marshal(map[string]any{
+		"tasks": []map[string]any{{
+			"title":     "Queued roleInitial pipeline promotes to Running",
+			"prompt":    "Investigate then implement.",
+			"cwd":       "/work/repo",
+			"role":      "worker",
+			"goal":      "Promote queued Ready pipeline to Running on dequeue",
+			"done_when": []string{"tests pass"},
+			"role_pipeline": map[string]any{
+				"enabled": true,
+				"stages": []map[string]any{
+					{"role": "@codeinsight", "prompt": "Investigate read-only."},
+					{"role": "@dev_local", "prompt": "Implement with loopback-gw."},
+				},
+			},
+		}},
+	})
+	if res := svc.Tool(ctx, assistant.ToolCall{MachineID: hubID, SessionID: "main-sess", Name: "task_plan", Arguments: args}); res.IsError {
+		t.Fatalf("task_plan: %s", toolText(res))
+	}
+	planID := onlyOpenPlanID(t, st)
+	startReq := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/"+planID+"/start", bytes.NewReader([]byte(`{}`)))
+	startReq.Header.Set(assistant.RoleHeader, "full")
+	startRec := httptest.NewRecorder()
+	svc.ServeHTTP(startRec, startReq)
+	if startRec.Code != http.StatusOK {
+		t.Fatalf("plan start = %d %s", startRec.Code, startRec.Body.String())
+	}
+
+	pollRec := httptest.NewRecorder()
+	svc.ServeHTTP(pollRec, pollReq)
+	var pending struct {
+		Tasks []assistantwire.PlacementPendingTask `json:"tasks"`
+	}
+	if err := json.Unmarshal(pollRec.Body.Bytes(), &pending); err != nil || len(pending.Tasks) != 1 {
+		t.Fatalf("pending = %d %s (%v)", pollRec.Code, pollRec.Body.String(), err)
+	}
+	todoID := string(pending.Tasks[0].TodoID)
+
+	queuedRow, err := st.TodoRolePipeline(ctx, todoID)
+	if err != nil || queuedRow == nil {
+		t.Fatalf("TodoRolePipeline queued = (%v, %v)", queuedRow, err)
+	}
+	var queuedPipe assistantwire.RolePipeline
+	if err := json.Unmarshal(queuedRow.Pipeline, &queuedPipe); err != nil {
+		t.Fatal(err)
+	}
+	if queuedPipe.State != assistantwire.RolePipelineReady {
+		t.Fatalf("queued roleInitial state = %q, want %q", queuedPipe.State, assistantwire.RolePipelineReady)
+	}
+
+	assignBody, _ := json.Marshal(map[string]any{"machine": hubID, "version": pending.Tasks[0].Version, "reason": "dequeued start"})
+	assignReq := httptest.NewRequest(http.MethodPost, "/api/v1/assistant/placement/"+todoID+"/assign", bytes.NewReader(assignBody))
+	assignReq.Header.Set(assistant.RoleHeader, "extension")
+	assignReq.Header.Set(assistant.ExtensionHeader, "ext.scheduler")
+	assignRec := httptest.NewRecorder()
+	svc.ServeHTTP(assignRec, assignReq)
+	if assignRec.Code != http.StatusOK {
+		t.Fatalf("assign = %d %s", assignRec.Code, assignRec.Body.String())
+	}
+	select {
+	case <-hub.starts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for dequeued roleInitial Stage-0 start")
+	}
+
+	runningRow, err := st.TodoRolePipeline(ctx, todoID)
+	if err != nil || runningRow == nil {
+		t.Fatalf("TodoRolePipeline running = (%v, %v)", runningRow, err)
+	}
+	var runningPipe assistantwire.RolePipeline
+	if err := json.Unmarshal(runningRow.Pipeline, &runningPipe); err != nil {
+		t.Fatal(err)
+	}
+	if runningPipe.State != assistantwire.RolePipelineRunning {
+		t.Fatalf("dequeued roleInitial state = %q, want %q", runningPipe.State, assistantwire.RolePipelineRunning)
+	}
+}
+
+type retryStartFailHub struct {
+	*intTestHub
+	failStart atomic.Bool
+}
+
+func (h *retryStartFailHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
+	if (call.Method == "session.start" || call.Method == "session.create") && h.failStart.Load() {
+		return nil, errors.New("injected session start failure")
+	}
+	return h.intTestHub.DeviceCall(ctx, call)
+}
+
+func TestStage0RetryPreservesSwappedLauncherOnRolePipeline(t *testing.T) {
+	_, innerHub, st, hubID := newPipelinePreflightService(t, true, false)
+	ctx := context.Background()
+	hub := &retryStartFailHub{intTestHub: innerHub}
+	hub.failStart.Store(true)
+	devs := &pipelineScopeDevices{
+		intTestDevices: &intTestDevices{
+			hub: innerHub,
+			machines: map[string]*proto.Machine{
+				"remote-node": {ID: "remote-node", Name: "Remote Node", Kind: "link", OS: "linux", Arch: "amd64", Online: true, System: &proto.System{OS: "linux", Arch: "amd64", Cores: 32, Memory: 128 * testGiB}},
+				hubID:         {ID: hubID, Name: "Hub Host", Kind: "local", OS: "linux", Arch: "amd64", Online: true, System: &proto.System{OS: "linux", Arch: "amd64", Cores: 8, Memory: 32 * testGiB}},
+			},
+			samples: map[string]*proto.MetricSample{
+				"remote-node": makeSample(0.1, 128, 8, 0, proto.DiskSpace{Mount: "/", Free: 900 * testGiB, Total: 1000 * testGiB}),
+				hubID:         makeSample(2.0, 32, 20, 1, proto.DiskSpace{Mount: "/", Free: 80 * testGiB, Total: 500 * testGiB}),
+			},
+		},
+		hubOwn: map[string]bool{},
+	}
+	svc := assistant.New(assistant.Options{
+		ID:      "assistant",
+		Hub:     hub,
+		Devices: devs,
+		Store:   func() assistant.Store { return st },
+		Modules: []modapi.Module{},
+		Logf:    func(string, ...any) {},
+	})
+
+	args, _ := json.Marshal(map[string]any{
+		"tasks": []map[string]any{{
+			"title":          "Retry Stage 0 with swapped launcher",
+			"prompt":         "Investigate then implement.",
+			"cwd":            "/work/repo",
+			"machine":        hubID,
+			"machine_policy": "fixed",
+			"role":           "worker",
+			"goal":           "Keep swapped launcher on Stage-0 retry",
+			"done_when":      []string{"tests pass"},
+			"role_pipeline": map[string]any{
+				"enabled": true,
+				"stages": []map[string]any{
+					{"role": "@codeinsight", "prompt": "Investigate read-only."},
+					{"role": "@dev_local", "prompt": "Implement with loopback-gw."},
+				},
+			},
+		}},
+	})
+	if res := svc.Tool(ctx, assistant.ToolCall{MachineID: hubID, SessionID: "main-sess", Name: "task_plan", Arguments: args}); res.IsError {
+		t.Fatalf("task_plan: %s", toolText(res))
+	}
+	planID := onlyOpenPlanID(t, st)
+	startReq := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/"+planID+"/start", bytes.NewReader([]byte(`{}`)))
+	startReq.Header.Set(assistant.RoleHeader, "full")
+	startRec := httptest.NewRecorder()
+	svc.ServeHTTP(startRec, startReq)
+	if startRec.Code != http.StatusOK {
+		t.Fatalf("plan start = %d %s", startRec.Code, startRec.Body.String())
+	}
+
+	var failedTodoID string
+	var lastListBody string
+	deadline := time.Now().Add(5 * time.Second)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for time.Now().Before(deadline) {
+		listReq := httptest.NewRequest(http.MethodGet, "/api/v1/todos", nil)
+		listReq.Header.Set(assistant.RoleHeader, "full")
+		listRec := httptest.NewRecorder()
+		svc.ServeHTTP(listRec, listReq)
+		lastListBody = listRec.Body.String()
+		if listRec.Code == http.StatusOK {
+			var list struct {
+				Todos []struct {
+					ID         string     `json:"id"`
+					PlanID     string     `json:"plan_id"`
+					StartError string     `json:"start_error"`
+					DoneAt     *time.Time `json:"done_at"`
+				} `json:"todos"`
+			}
+			if json.Unmarshal(listRec.Body.Bytes(), &list) == nil {
+				for _, r := range list.Todos {
+					if r.PlanID == planID && r.DoneAt != nil && r.StartError != "" {
+						failedTodoID = r.ID
+						break
+					}
+				}
+			}
+		}
+		if failedTodoID != "" {
+			break
+		}
+		<-ticker.C
+	}
+	if failedTodoID == "" {
+		t.Fatalf("timed out waiting for injected Stage-0 start failure (startRec=%s, todos=%s)",
+			startRec.Body.String(), lastListBody)
+	}
+
+	hub.failStart.Store(false)
+	retryReq := httptest.NewRequest(http.MethodPost, "/api/v1/todos/"+failedTodoID+"/retry", strings.NewReader(`{"launcher":"loopback-gw"}`))
+	retryReq.Header.Set(assistant.RoleHeader, "full")
+	retryRec := httptest.NewRecorder()
+	svc.ServeHTTP(retryRec, retryReq)
+	if retryRec.Code != http.StatusOK {
+		t.Fatalf("POST retry = %d %s", retryRec.Code, retryRec.Body.String())
+	}
+
+	select {
+	case <-hub.starts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for retried Stage-0 start")
+	}
+	hub.mu.Lock()
+	raw := hub.lastStart
+	hub.mu.Unlock()
+	var started struct {
+		Launcher string `json:"launcher"`
+	}
+	if err := json.Unmarshal(raw, &started); err != nil {
+		t.Fatal(err)
+	}
+	if started.Launcher != "loopback-gw" {
+		t.Fatalf("retried Stage-0 launcher = %q, want %q (raw=%s)", started.Launcher, "loopback-gw", string(raw))
 	}
 }
 

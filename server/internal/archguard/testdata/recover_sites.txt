@@ -20,6 +20,7 @@ internal/assistant/managerhost/peers.go Manager reports an extension host constr
 internal/assistant/models/profile_trial.go a model-routing trial logs its panic, so a trial can never fail or alter the real dispatch
 internal/assistant/modruntime/routes.go register turns ServeMux's panic on a conflicting module route into the error that leaves the module out
 internal/assistant/outboundcomposeadapt/component.go detached shadow and async outbound compose goroutines log any panic with stack and fall back to publishing the baseline draft so outbound composition can never crash the assistant or drop an approval card
+internal/assistant/placement/fanout.go EvaluateCandidates isolates a panicking candidate probe goroutine across bounded workers so one machine probe failure fails closed (false) without crashing the server process or starving sibling candidates
 internal/domainkit/defect/defect.go defect.Catch, the one recover() a site in catch_sites.txt defers
 internal/extension/sourcevalidate/child.go the disposable validator child refuses a source whose parse panics, answering only its fixed verdict
 internal/extmgr/extension_build.go the build checks' reporter stops a check by panicking with its own type, which run turns into an error; any other panic goes on

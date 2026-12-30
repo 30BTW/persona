@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -178,4 +179,39 @@ func TestDispatchRecommendationDynamicSlotsAndPass2Pruning(t *testing.T) {
 	}
 	_ = db.TaskPlanRow{}
 	_ = fmt.Sprintf("")
+}
+
+func TestFallbackSlowCandidateBackoffConcurrentLocalChecks(t *testing.T) {
+	svc, hub, devs, st := newQueuePlacementServiceAdm(t, map[string]any{
+		"enabled":               true,
+		"slow_candidate_backoff": map[string]any{"enabled": true},
+	}, nil)
+	drainStarts(hub)
+
+	devs.mu.Lock()
+	for _, id := range []string{"linux-a", "linux-b", "linux-c"} {
+		devs.extraIDs = append(devs.extraIDs, id)
+		hub.devices = append(hub.devices, assistant.Device{
+			ID: id, Name: id, Kind: "remote", Home: "/home/" + id, Online: true, Reachable: true, ClaudeVersion: "2.1.0",
+		})
+		devs.machines[id] = &proto.Machine{
+			ID: id, Name: id, Kind: "remote", OS: "linux", Arch: "amd64", Online: true,
+			System: &proto.System{OS: "linux", Arch: "amd64", Cores: 8, Memory: 32 * testGiB},
+		}
+		devs.samples[id] = makeSample(0.2, 32, 4, 0, proto.DiskSpace{Mount: "/", Free: 200 * testGiB, Total: 400 * testGiB})
+		hub.launchers[id] = []proto.Launcher{{Name: "claude", Agent: "claude", Source: "persona"}}
+	}
+	hub.launchers["linux-idle"] = []proto.Launcher{{Name: "claude", Agent: "claude", Source: "persona"}}
+	hub.launchers["mac-1"] = []proto.Launcher{{Name: "claude", Agent: "claude", Source: "persona"}}
+	devs.mu.Unlock()
+
+	_ = startQueueTask(t, svc, st, `{"tasks":[{"title":"Concurrent local checks under slow_candidate_backoff","prompt":"Inspect repo","cwd":"~/repo","role":"worker","readonly":true,"goal":"Done","user_requested":true,"why":"Concurrency check"}]}`)
+	select {
+	case got := <-hub.starts:
+		if got == "" {
+			t.Fatal("expected a non-empty started machine")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for task start under slow_candidate_backoff")
+	}
 }

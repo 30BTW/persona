@@ -687,14 +687,19 @@ func (s *Service) runPlacementFallback(ctx context.Context, p *TaskPlan, idx int
 
 	var failReason, lastMachine string
 	var assignErr error
+	assignCandidate := func(aCtx context.Context, machineID string, probeTimeout time.Duration) (placementrank.AssignFailureOutcome, error) {
+		pl.Headroom = s.machineHeadroom(machineID)
+		_, outcome, err := s.assignPendingPlacementChecked(aCtx, p.ID, p.Conversation, idx, pt, machineID, version, placementReasonFallback, placementrank.FormatAutoSelectionReason(s.lang(ctx), pl.Headroom), pl, probeTimeout)
+		return outcome, err
+	}
 	policy := placementrank.ResolveSlowCandidatePolicy(s.admissionSettings(pctx).SlowCandidateBackoff)
 	if policy.Enabled() && s.preparedWorkspaceMachine(pt) == "" {
 		mctx := placementrank.WithManifestConstraints(pctx, pt.PlacementConstraints)
-		localDirs := map[string]string{}
-		ranked := s.rankedAdmissionCandidates(mctx, "", func(d Device) bool {
-			dir, ok := s.devicePassesPlacementLocalChecks(mctx, pt, d, pl)
+		var localDirs sync.Map
+		ranked := rankedAdmissionCandidatesWithCtx(mctx, s, "", func(probeCtx context.Context, d Device) bool {
+			dir, ok := s.devicePassesPlacementLocalChecks(probeCtx, pt, d, cmp.Or(placementOf(probeCtx), pl))
 			if ok {
-				localDirs[d.ID] = dir
+				localDirs.Store(d.ID, dir)
 			}
 			return ok
 		}, placementrank.TaskWorkload(pt.PlacementConstraints))
@@ -709,48 +714,38 @@ func (s *Service) runPlacementFallback(ctx context.Context, p *TaskPlan, idx int
 			func(id string) { pl.hit(id, "candidate_cooldown", nil) },
 			func(id string) { pl.hit(id, "node_rpc_timeout", nil) },
 			func(probeCtx context.Context, machineID string, checkPresence bool) placementrank.ProbeCandidateResult {
-				eligible, structural, missing, timedOut := s.probePlacementCandidate(probeCtx, pctx, pt, machineID, localDirs[machineID], checkPresence, pl)
+				dir, _ := localDirs.Load(machineID)
+				dirStr, _ := dir.(string)
+				eligible, structural, missing, timedOut := s.probePlacementCandidate(probeCtx, pctx, pt, machineID, dirStr, checkPresence, pl)
 				if structural {
 					pl.considered = append(pl.considered, machineID)
 				}
 				return placementrank.NewProbeCandidateResult(eligible && (pl.startable == nil || pl.startable(machineID)), missing, timedOut)
 			},
 			func(aCtx context.Context, machineID string, probeTimeout time.Duration) placementrank.AssignCandidateResult {
-				pl.Headroom = s.machineHeadroom(machineID)
-				reason := placementrank.FormatAutoSelectionReason(s.lang(ctx), pl.Headroom)
-				_, outcome, err := s.assignPendingPlacementChecked(aCtx, p.ID, p.Conversation, idx, pt, machineID, version, placementReasonFallback, reason, pl, probeTimeout)
+				outcome, err := assignCandidate(aCtx, machineID, probeTimeout)
 				return placementrank.NewAssignCandidateResult(err == nil, outcome, err)
 			})
 		if res.Assigned() || res.ParentCanceled() || res.VersionConflict() {
 			return
 		}
 		lastMachine, assignErr = res.LastMachine(), res.LastErr()
-		if assignErr != nil {
-			failReason = clip(oneLine(s.placementLocalizedErr(ctx, assignErr)), placementMaxReasonRunes)
-		} else {
-			failReason = s.placementNoMatchReason(ctx, pl)
-		}
 	} else {
 		candidates := recommendPlanMachines(pctx, s, pt, pl)
 		ids := make([]string, len(candidates))
 		for i, c := range candidates {
 			ids[i] = c.ID
 		}
-		res := placementrank.RunDefaultCandidateFallback(pctx, ids, isSharedLimitErr, func(machineID string) (placementrank.AssignFailureOutcome, error) {
-			pl.Headroom = s.machineHeadroom(machineID)
-			reason := placementrank.FormatAutoSelectionReason(s.lang(ctx), pl.Headroom)
-			_, outcome, err := s.assignPendingPlacementChecked(pctx, p.ID, p.Conversation, idx, pt, machineID, version, placementReasonFallback, reason, pl, 0)
-			return outcome, err
-		})
+		res := placementrank.RunDefaultCandidateFallback(pctx, ids, isSharedLimitErr, func(machineID string) (placementrank.AssignFailureOutcome, error) { return assignCandidate(pctx, machineID, 0) })
 		if res.Assigned() || res.ParentCanceled() || res.VersionConflict() {
 			return
 		}
 		lastMachine, assignErr = res.LastMachine(), res.LastErr()
-		if assignErr != nil {
-			failReason = clip(oneLine(s.placementLocalizedErr(ctx, assignErr)), placementMaxReasonRunes)
-		} else {
-			failReason = s.placementNoMatchReason(ctx, pl)
-		}
+	}
+	if assignErr != nil {
+		failReason = clip(oneLine(s.placementLocalizedErr(ctx, assignErr)), placementMaxReasonRunes)
+	} else {
+		failReason = s.placementNoMatchReason(ctx, pl)
 	}
 
 	retryAt := now.Add(pendingPlacementRetryInterval)

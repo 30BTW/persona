@@ -1421,7 +1421,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		}
 		return
 	}
-	restoreStage := t.Queue != nil && !t.roleInitial && t.ReuseTodo == "" && t.RolePipeline != nil && t.RolePipeline.Enabled && s.rolePipelineOn(ctx)
+	restoreStage := t.ReuseTodo == "" && t.RolePipeline != nil && t.RolePipeline.Enabled && s.rolePipelineOn(ctx) && (t.Queue != nil || !t.roleInitial)
 	if startsWithPersonalAgent(t) || restoreStage {
 		todo, ok := s.todoNow(t.TodoID)
 		if !ok {
@@ -1440,11 +1440,15 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			}
 			return
 		}
-		msg := s.roleStageMessage(ctx, todo, p, p.Current)
-		if restoreStage && !startsWithPersonalAgent(t) {
-			msg = rolepipeline.StageMessage(p, p.Current, string(s.lang(ctx)), t.Title, t.Prompt)
+		if retry && p.Current == 0 && (t.Launcher != "" || t.Tier == "") {
+			t.rolePrompt, t.roleInitial = rolepipeline.StageMessage(p, 0, string(s.lang(ctx)), t.Title, t.Prompt), true
+		} else if !t.roleInitial || p.Current != 0 {
+			msg := s.roleStageMessage(ctx, todo, p, p.Current)
+			if restoreStage && !startsWithPersonalAgent(t) {
+				msg = rolepipeline.StageMessage(p, p.Current, string(s.lang(ctx)), t.Title, t.Prompt)
+			}
+			s.prepareRolePlanStart(ctx, &t, p.Stages[p.Current], msg)
 		}
-		s.prepareRolePlanStart(ctx, &t, p.Stages[p.Current], msg)
 	}
 	if t.Due == "" && t.DueSource == "" && t.TodoID != "" {
 		if todo, ok := s.todoNow(t.TodoID); ok && todoDueString(todo) == "" && supervisorOf(todo) != "" {

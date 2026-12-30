@@ -12,7 +12,7 @@ func BenchmarkEvaluateCandidatesParallelVsSerial(b *testing.B) {
 		items[i] = i
 	}
 	simulateRPC := func(_ context.Context, _ int, v int) bool {
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(2 * time.Millisecond) // sleep-ok: simulates 2ms per-node RPC latency in parallel vs serial throughput benchmark
 		return v%2 == 0
 	}
 

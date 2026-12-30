@@ -26,30 +26,23 @@ func EvaluateCandidates[T any](ctx context.Context, limit int, items []T, probe 
 	if len(items) == 0 || probe == nil {
 		return results
 	}
-	if limit <= 0 {
-		limit = DefaultProbeConcurrency
-	}
-	if limit > len(items) {
-		limit = len(items)
-	}
+	limit = probeLimit(limit, len(items))
 	if limit == 1 {
-		for i, item := range items {
-			if ctx.Err() != nil {
-				break
-			}
-			results[i] = safeProbe(ctx, i, item, probe)
-		}
+		return evaluateSerial(ctx, items, probe)
+	}
+	if ctx.Err() != nil {
 		return results
 	}
 	sem := make(chan struct{}, limit)
 	var wg sync.WaitGroup
 	for i, item := range items {
-		if ctx.Err() != nil {
-			break
-		}
+		acquired := false
 		select {
 		case sem <- struct{}{}:
+			acquired = true
 		case <-ctx.Done():
+		}
+		if !acquired {
 			break
 		}
 		if ctx.Err() != nil {
@@ -64,6 +57,27 @@ func EvaluateCandidates[T any](ctx context.Context, limit int, items []T, probe 
 		}(i, item)
 	}
 	wg.Wait()
+	return results
+}
+
+func probeLimit(limit, count int) int {
+	if limit <= 0 {
+		limit = DefaultProbeConcurrency
+	}
+	if limit > count {
+		limit = count
+	}
+	return limit
+}
+
+func evaluateSerial[T any](ctx context.Context, items []T, probe func(context.Context, int, T) bool) []bool {
+	results := make([]bool, len(items))
+	for i, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
+		results[i] = safeProbe(ctx, i, item, probe)
+	}
 	return results
 }
 

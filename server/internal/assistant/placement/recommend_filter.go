@@ -266,6 +266,14 @@ func dispatchEligible(inputs []RecommendationInput) int {
 	return count
 }
 
+func mergePass2Recommendations(inputs, pass2 []RecommendationInput, retryPass2 map[string]bool) {
+	for i, in := range pass2 {
+		if retryPass2[in.machineID] {
+			inputs[i] = in
+		}
+	}
+}
+
 // BuildDispatchRecommendations applies task constraints to the common resource review across all online computers
 // (including the hub computer), then delegates ranking and scoped-count redaction to BuildScopedRecommendations.
 func BuildDispatchRecommendations(ctx context.Context, snaps []ResourceSnapshot, req assistantwire.PlacementRecommendRequest, lang i18n.Lang, excludeSpaces bool, review ResourceReviewFunc, hooks DispatchHooks) assistantwire.PlacementRecommendResponse {
@@ -338,7 +346,7 @@ func BuildDispatchRecommendations(ctx context.Context, snaps []ResourceSnapshot,
 	if eligible == 0 && allowLauncherSwap && len(retryPass2) > 0 {
 		pass2, pass2Eligible, _ := apply(false, retryPass2)
 		if pass2Eligible > 0 {
-			inputs = pass2
+			mergePass2Recommendations(inputs, pass2, retryPass2)
 		}
 	}
 	ApplyAdaptiveRecommendationInputs(inputs, req.Workload, hooks.adaptivePlacement)
