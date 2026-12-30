@@ -1,9 +1,7 @@
 package hub
 
 import (
-	"crypto/subtle"
 	"encoding/json"
-	"errors"
 	"net/http"
 
 	"github.com/coder/websocket"
@@ -48,9 +46,12 @@ func (h *Hub) readOnlySessionsAllowed() bool {
 
 func (h *Hub) setAllowReadOnlySessions(allow bool) {
 	h.readOnlyMu.Lock()
-	defer h.readOnlyMu.Unlock()
 	if h.cfg != nil {
 		h.cfg.Security.AllowReadOnlySessions = allow
+	}
+	h.readOnlyMu.Unlock()
+	if !allow {
+		h.devtok.probes.Revoke()
 	}
 }
 
@@ -66,28 +67,7 @@ func (h *Hub) readOnlyPrincipalAllowed(kind string) bool {
 // when no bearer token is provided. Out-of-scope callers or missing cookies return handled=false
 // so Hub.auth falls through to its standard 401 path.
 func (h *Hub) tryAdminReadOnlyAuth(w http.ResponseWriter, r *http.Request) (*http.Request, bool, bool) {
-	if !h.adminInScope(r) {
-		return r, false, false
-	}
-	s, err := h.currentAdminSession(r)
-	if err != nil {
-		writeErr(w, http.StatusServiceUnavailable, err)
-		return r, true, false
-	}
-	if s == nil {
-		return r, false, false
-	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		if code, err := adminWriteCheck(r); err != nil {
-			writeErrCode(w, http.StatusForbidden, code, err)
-			return r, true, false
-		}
-		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Persona-CSRF")), []byte(s.CSRF)) != 1 {
-			writeErrCode(w, http.StatusForbidden, "csrf", errors.New("missing or stale X-Persona-CSRF"))
-			return r, true, false
-		}
-	}
-	return httpauth.WithReadOnlyAdminAuth(r), true, true
+	return h.adminCore().TryReadOnlyAuth(w, r)
 }
 
 // readOnlySessionRoutes registers the management surface through hub/httpauth, which owns the pure admission rules
@@ -104,6 +84,7 @@ func (h *Hub) readOnlySessionDeps() httpauth.ReadOnlyDeps {
 			return p.Role == roleFull && p.ID == "" && p.PairHash == "" && h.sourceOf(r) == sourceLoopback
 		},
 		SessionsAllowed:   h.readOnlySessionsAllowed,
+		Probes:            &h.devtok.probes,
 		Store:             func() httpauth.TokenStore { return h.store },
 		Mu:                &h.readonlyMu,
 		RandomHex:         randomHex,

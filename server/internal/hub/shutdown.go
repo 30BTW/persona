@@ -98,6 +98,7 @@ func (b *shutdownBudget) stepWithin(h *Hub, name string, limit time.Duration, st
 }
 
 func (h *Hub) stopWebSockets(ctx context.Context) error {
+	h.devtok.probes.Stop()
 	h.mu.Lock()
 	h.wsStopping = true
 	clients := make([]*client, 0, len(h.wsConnections))

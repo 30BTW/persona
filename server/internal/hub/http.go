@@ -106,6 +106,8 @@ func (h *Hub) routes() http.Handler {
 	local := h.plaintextLoopbackOnly(h.peerComponent().LinkTunnelDispatcher(jsonRouteErrors(mux)))
 	shared := h.artifactsDispatcher(h.sharing().SharingDispatcher(local))
 	root := h.previewDispatcher(h.outerLayers(h.privateNetworkOnly(shared)))
+	probe := h.readOnlySessionDeps().ProbeHandler(webApp(filepath.Join(h.cfg.dir, "web")))
+	root = httpauth.ProbeIngress(root, h.privateNetworkOnly(h.plaintextLoopbackOnly(h.transportGate(probe))))
 	tunnelBase := hubedge.IdleBodies(root)
 	h.tunnel.Handler.Store(&tunnelBase)
 	return root

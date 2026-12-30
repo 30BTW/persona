@@ -3,6 +3,7 @@ package httpauth
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -34,20 +35,76 @@ func ReadOnlyAdminAuth(r *http.Request) bool {
 	return ok
 }
 
+// TryReadOnlyAuth admits a signed-in administrator on the management surface only.
+func (a *Admin) TryReadOnlyAuth(w http.ResponseWriter, r *http.Request) (*http.Request, bool, bool) {
+	if !a.InScope(r) {
+		return r, false, false
+	}
+	s, err := a.CurrentSession(r)
+	if err != nil {
+		writeErr(w, http.StatusServiceUnavailable, err)
+		return r, true, false
+	}
+	if s == nil {
+		return r, false, false
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		if code, err := WriteCheck(r, false); err != nil {
+			writeErrCode(w, http.StatusForbidden, code, err)
+			return r, true, false
+		}
+		if subtle.ConstantTimeCompare([]byte(r.Header.Get("X-Persona-CSRF")), []byte(s.CSRF)) != 1 {
+			writeErrCode(w, http.StatusForbidden, "csrf", errors.New("missing or stale X-Persona-CSRF"))
+			return r, true, false
+		}
+	}
+	return WithReadOnlyAdminAuth(r), true, true
+}
+
 // ReadOnlySessionCreateRequest is POST /api/v1/auth/readonly-sessions's body.
 type ReadOnlySessionCreateRequest = readOnlySessionCreateRequest
 
 type readOnlySessionCreateRequest struct {
+	Profile    string   `json:"profile"`
 	Label      string   `json:"label"`
 	TTL        string   `json:"ttl"`
 	TTLSeconds *int     `json:"ttl_seconds"`
 	Scopes     []string `json:"scopes"`
 }
 
+// The standard decoder accepts repeated fields, including case variants. Never
+// let a second profile or scopes value downgrade an isolated request to a reader.
+func ambiguousReadOnlyRequest(body []byte, profile string) bool {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, _ := dec.Token(); tok != json.Delim('{') {
+		return false
+	}
+	var seen []string
+	for dec.More() {
+		key, err := dec.Token()
+		var value json.RawMessage
+		if err != nil || dec.Decode(&value) != nil {
+			return true
+		}
+		name, ok := key.(string)
+		if !ok || strings.EqualFold(name, "profile") && profile == "" {
+			return true
+		}
+		for _, prior := range seen {
+			if strings.EqualFold(prior, name) {
+				return true
+			}
+		}
+		seen = append(seen, name)
+	}
+	return false
+}
+
 // ReadOnlySessionView is one read-only session in the list response.
 type ReadOnlySessionView = readOnlySessionView
 
 type readOnlySessionView struct {
+	Isolated  bool       `json:"isolated"`
 	ID        string     `json:"id"`
 	Label     string     `json:"label"`
 	Role      string     `json:"role"`
@@ -64,14 +121,18 @@ type readOnlySessionView struct {
 type ReadOnlySessionCreated = readOnlySessionCreated
 
 type readOnlySessionCreated struct {
-	ID        string    `json:"id"`
-	Token     string    `json:"token"`
-	Label     string    `json:"label"`
-	Role      string    `json:"role"`
-	Kind      string    `json:"kind"`
-	Scopes    []string  `json:"scopes"`
-	CreatedAt time.Time `json:"created_at"`
-	ExpiresAt time.Time `json:"expires_at"`
+	Isolated   bool      `json:"isolated"`
+	ReadOnly   bool      `json:"readonly"`
+	IssuedAt   int64     `json:"issuedAt"`
+	ValidUntil int64     `json:"validUntil"`
+	ID         string    `json:"id"`
+	Token      string    `json:"token"`
+	Label      string    `json:"label"`
+	Role       string    `json:"role"`
+	Kind       string    `json:"kind"`
+	Scopes     []string  `json:"scopes"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
 }
 
 // ReadOnlySessionListResponse is the list envelope.
@@ -112,6 +173,7 @@ func WriteReadOnlyError(w http.ResponseWriter, status int, code, message, scope 
 type ReadOnlyDeps = readOnlyDeps
 
 type readOnlyDeps struct {
+	Probes *ProbeSessions
 	// MasterLoopback reports the master token over loopback (the second allowed caller besides an admin session).
 	MasterLoopback func(r *http.Request) bool
 	// SessionsAllowed reports security.allow_readonly_sessions.
@@ -168,11 +230,6 @@ func (r *readOnlySessionHandlers) create(w http.ResponseWriter, req *http.Reques
 		WriteReadOnlyError(w, http.StatusForbidden, "readonly_sessions_disabled", "read-only sessions are disabled", "")
 		return
 	}
-	store := r.d.Store()
-	if store == nil {
-		writeErr(w, http.StatusServiceUnavailable, errors.New("no database"))
-		return
-	}
 	b, readErr := io.ReadAll(http.MaxBytesReader(w, req.Body, 4<<10))
 	if readErr != nil {
 		writeBodyErr(w, readErr, readErr)
@@ -192,6 +249,10 @@ func (r *readOnlySessionHandlers) create(w http.ResponseWriter, req *http.Reques
 			return
 		}
 	}
+	if reqBody.Profile != "" && reqBody.Profile != "probe" || ambiguousReadOnlyRequest(b, reqBody.Profile) {
+		WriteReadOnlyError(w, http.StatusBadRequest, "bad_request", "invalid or ambiguous read-only request", "")
+		return
+	}
 	label := strings.TrimSpace(reqBody.Label)
 	if label == "" {
 		label = ReadOnlyDefaultName
@@ -203,6 +264,15 @@ func (r *readOnlySessionHandlers) create(w http.ResponseWriter, req *http.Reques
 	ttl, err := ParseReadOnlyTTL(reqBody.TTL, reqBody.TTLSeconds)
 	if err != nil {
 		WriteReadOnlyError(w, http.StatusBadRequest, "invalid_ttl", err.Error(), "")
+		return
+	}
+	if reqBody.Profile == "probe" {
+		r.createProbe(w, reqBody, ttl)
+		return
+	}
+	store := r.d.Store()
+	if store == nil {
+		writeErr(w, http.StatusServiceUnavailable, errors.New("no database"))
 		return
 	}
 	scopes := slices.Clone(reqBody.Scopes)
@@ -252,6 +322,7 @@ func (r *readOnlySessionHandlers) create(w http.ResponseWriter, req *http.Reques
 	r.d.Logf("read-only session %s created for %q (expires %s, scopes=%v)", dt.ID, label, expiresAt.Format(time.RFC3339), scopes)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, readOnlySessionCreated{
+		ReadOnly: true, IssuedAt: now.UnixMilli(), ValidUntil: expiresAt.UnixMilli(),
 		ID:        dt.ID,
 		Token:     tok,
 		Label:     label,
@@ -312,6 +383,8 @@ func (r *readOnlySessionHandlers) revokeAll(w http.ResponseWriter, req *http.Req
 	if !r.callerAllowed(w, req) {
 		return
 	}
+	// End the in-memory session and its sockets even if the device store fails.
+	probeRevoked := r.d.Probes != nil && r.d.Probes.Revoke()
 	store := r.d.Store()
 	if store == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("no database"))
@@ -349,6 +422,9 @@ func (r *readOnlySessionHandlers) revokeAll(w http.ResponseWriter, req *http.Req
 	if revoked > 0 {
 		r.d.SendRevocations()
 	}
+	if probeRevoked {
+		revoked++
+	}
 	r.d.Logf("revoked %d read-only sessions", revoked)
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, readOnlySessionRevokeResponse{OK: true, Revoked: revoked})
@@ -358,12 +434,21 @@ func (r *readOnlySessionHandlers) revokeOne(w http.ResponseWriter, req *http.Req
 	if !r.callerAllowed(w, req) {
 		return
 	}
+	id := req.PathValue("id")
+	if strings.HasPrefix(id, probeIDPrefix) {
+		if r.d.Probes == nil || !r.d.Probes.revokeID(id) {
+			WriteReadOnlyError(w, http.StatusNotFound, "not_found", "no such read-only session", "")
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, readOnlySessionRevokeResponse{OK: true, ID: id, Revoked: 1})
+		return
+	}
 	store := r.d.Store()
 	if store == nil {
 		writeErr(w, http.StatusServiceUnavailable, errors.New("no database"))
 		return
 	}
-	id := req.PathValue("id")
 	r.d.Mu.Lock()
 	defer r.d.Mu.Unlock()
 	list, err := store.DeviceTokens(req.Context())

@@ -12,6 +12,10 @@ func (h *Hub) gate(next http.Handler) http.Handler {
 		h.logf("WARNING: security.allow_public_plaintext is enabled; public API traffic can expose credentials")
 	}
 	h.checkPlainPeers()
+	return h.transportGate(next)
+}
+
+func (h *Hub) transportGate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.TLS == nil && !h.cfg.Security.AllowPublicPlaintext && h.sourceOf(r) == sourcePublic && !h.httpProxyTransport(r) && !h.plainPeerRequest(r) {
 			h.noteGatewayPlaintext(r)

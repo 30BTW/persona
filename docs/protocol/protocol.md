@@ -157,6 +157,32 @@ The client may send `"replaces":"<this device's previous credential id>"` on `PO
 - Requests may send `Accept-Language: zh-Hans|en|ja` (the full list a browser sends is also accepted; the first entry is taken and falls back per [i18n.md](i18n.md)): human-readable text in that response (`error`, status descriptions) uses that language. `code` does not change; clients still branch on `code`. Without it, the user's language is used (see `client_hello.locale` in "Client capabilities and heartbeat").
 - Every response carries `X-Request-Id`. A request may send `X-Client-Request-Id` (4–32 hex characters / `-`), and the hub then uses it (`docs/server/server.md`, "Operations"). A request from one of the user's own full devices may also send a W3C `traceparent`; the hub continues that trace in what it exports and uses it for nothing else (same section).
 
+### Isolated read-only probes
+
+Operators can check authenticated HTTP and WebSocket connectivity without granting access to application data.
+With `security.allow_readonly_sessions` enabled, use the master credential over loopback or a signed-in administrator
+session with the usual origin and CSRF checks. Send `POST /api/v1/auth/readonly-sessions` with
+`{"profile":"probe","label":"web-public-probe","scopes":[],"ttl":"30m"}`. The label is fixed and may be omitted.
+The empty array is required. The lifetime defaults to 30 minutes and ranges from 1 millisecond to 4 hours.
+Use either `ttl` or integer `ttl_seconds`.
+
+The no-store response includes `id`, `token`, `label`, `role` and `kind` (both `readonly`), `readonly: true`, `scopes: []`,
+`isolated: true`, `issuedAt` and `validUntil` (Unix milliseconds), and `created_at` and `expires_at` (RFC 3339).
+Require the boolean `isolated: true` before handing off a token. Omitting the profile creates an ordinary reader with
+`isolated: false` and access to application data even with an empty scope list. A label alone grants no isolation.
+
+Use the token on the issuing hub. Each issuance replaces the previous probe immediately. Only a digest lives in memory,
+separate from the eight ordinary slots. Reissue after a restart or process switch. To revoke just this probe, send
+`DELETE /api/v1/auth/readonly-sessions/{id}` with the management credential. An old ID cannot revoke its replacement.
+Expiration, revocation, rotation, disabling read-only sessions and shutdown end the socket.
+
+- `GET /api/v1/auth/readonly-sessions/self` returns only `role`, `kind`, `read_only`, `isolated`, `scopes`, `expires_at`,
+  `validUntil` and an empty `features` array.
+- `GET /api/v1/ws` upgrades to a socket whose only application frame is that same object with `type: "hello"`.
+  The hub ignores application messages and handles transport control frames.
+- The built-in shell at `/`, `/index.html` and top-level JavaScript and CSS files under `/assets/` is available.
+  Self and static reads also allow HEAD. All other requests with a valid probe credential return 403.
+
 ### Browser QR sign-in
 
 Features `browser_qr_login` (#6862) and `browser_qr_match` (#10291). The web sign-in page shows a code, and a signed-in device with a `full` credential allows it. The device then shows a two-digit number, which the user types in the browser: one try, and a wrong number voids the request. So someone who sends the owner a code to scan would also need the owner to read the number back to them.

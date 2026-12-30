@@ -65,6 +65,9 @@ func ParseReadOnlyTTL(ttl string, ttlSeconds *int) (time.Duration, error) {
 		}
 		parsed = d
 	case ttlSeconds != nil:
+		if *ttlSeconds <= 0 || *ttlSeconds > int(ReadOnlyMaxTTL/time.Second) {
+			return 0, errReadOnlyTTLBound
+		}
 		parsed = time.Duration(*ttlSeconds) * time.Second
 	}
 	if parsed <= 0 || parsed > ReadOnlyMaxTTL {

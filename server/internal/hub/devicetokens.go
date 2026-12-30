@@ -145,6 +145,7 @@ type devTokens struct {
 	// others a blocked source may still have the center check.
 	vouched       vouchedTokens
 	blockedChecks authLimiter
+	probes        httpauth.ProbeSessions
 }
 
 // codeTokenStoreUnavailable (503): the token store did not answer, so there is no verdict on the token: not counted,

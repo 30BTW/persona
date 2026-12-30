@@ -34,6 +34,7 @@ type wsHello struct {
 	HubID             string                            `json:"hub_id"`
 	HubName           string                            `json:"hub_name"`
 	ImageLimits       proto.ImageLimitsTable            `json:"image_limits"`
+	Isolated          *bool                             `json:"isolated,omitempty"`
 	Locale            string                            `json:"locale"`
 	Mesh              wsHelloMesh                       `json:"mesh"`
 	MessageSendState  int                               `json:"message_send_state"`
@@ -174,6 +175,7 @@ func (h *Hub) helloFor(who principal) wsHello {
 	out.NotifyReplay = ringable(who.ID) && who.Role != roleScoped && who.Role != roleReadOnly && !h.push.routed(who.ID)
 	if who.Role == roleReadOnly {
 		out.ReadOnly = true
+		out.Isolated = new(false)
 		if !who.ExpiresAt.IsZero() {
 			out.ExpiresAt = who.ExpiresAt.UTC().Format(time.RFC3339)
 		}
