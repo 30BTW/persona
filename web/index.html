@@ -21,6 +21,9 @@
     <meta name="apple-mobile-web-app-title" content="Persona" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <title>Persona</title>
+    <!-- The cascade layer order, before any stylesheet: a lazy chunk's CSS (such as intelligent-card.css) can land before the
+         main one, and its components layer would then rank below base and lose to the reset. -->
+    <style>@layer properties, theme, base, components, utilities;</style>
     <!-- The shell background before the CSS bundle is in (the script below sets .dark first). -->
     <style>html{background:var(--canvas,var(--startup-light-canvas,#f1f1f4))}html.dark{background:var(--canvas,var(--startup-dark-canvas,#0b0b0c))}html[data-surface-style="liquid-glass"]{background:transparent}</style>
     <style>

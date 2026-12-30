@@ -39,6 +39,13 @@ describe("the first screen's part of the stylesheet", () => {
     expect(strip(firstScreenCss(css, "a b"))).toBe(strip(css));
   });
 
+  it("declares the cascade layer order before any other style, script or stylesheet of the page", () => {
+    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+    const order = "<style>@layer properties, theme, base, components, utilities;</style>";
+    expect(html).toContain(order);
+    expect(html.search(/<style|<script|<link[^>]*rel="stylesheet"/)).toBe(html.indexOf(order));
+  });
+
   it("keeps Source Serif 4 out of the primary stylesheet and first-screen CSS", () => {
     const styles = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
     const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
