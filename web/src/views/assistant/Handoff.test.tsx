@@ -26,17 +26,10 @@ import { resetTodoLookups } from "../../lib/todo-lookup";
 import { TODO_STATUS_INFO, type Todo, type TodoAgent } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { avatarParts } from "../../ui/CodingAgentAvatar";
+import { groupAssistantLines, HANDOFF_HOVER_DWELL_MS, HandoffFeedRun, HandoffGroupStateContext } from "./Handoff";
 import {
-  groupAssistantLines,
-  HANDOFF_HOVER_DWELL_MS,
-  HandoffCard,
-  HandoffFeedRun,
-  HandoffGroupStateContext,
-  lastActive,
-  sessionIn,
-  shortSessionId,
-} from "./Handoff";
-import { handoffAgents, handoffLiveBucket, TASK_LINE_SLACK_MS, taskHandoffs } from "./HandoffGroup";
+  handoffAgents, HandoffCard, handoffLiveBucket, lastActive, sessionIn, shortSessionId, TASK_LINE_SLACK_MS, taskHandoffs,
+} from "./HandoffGroup";
 import { todoID } from "../../lib/ids-wire";
 import { AssistantActionBar, FeedLineView } from "./Tasks";
 

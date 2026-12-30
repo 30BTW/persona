@@ -15,7 +15,7 @@ vi.mock("../../lib/handoff", async (orig) => ({ ...(await orig<typeof import("..
 
 import { getState } from "../../lib/store";
 import MainPipelineDock from "./MainPipelineDock";
-import { HandoffCard } from "./Handoff";
+import { HandoffCard } from "./HandoffGroup";
 import { avatarParts } from "../../ui/CodingAgentAvatar";
 import PipelineLaunchReceipt from "./PipelineLaunchReceipt";
 import { PlanCardView } from "./AssistantPlanCard";
