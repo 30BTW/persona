@@ -4,6 +4,7 @@ package handovertest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -264,6 +265,67 @@ func (r Resident) Codex(t *testing.T, dir string, entry sessionhost.Hosted, extr
 	}
 	entry = snap.Entries[0]
 	return entry
+}
+
+// CodexRecord starts a node over a conversation it keeps, whose record is
+// filed under its session and not under its runner. The next switch loses the
+// generation, so that record is all that is left of the conversation.
+func (r Resident) CodexRecord(t *testing.T, dir, session string, entry sessionhost.Hosted) sessionhost.Hosted {
+	t.Helper()
+	store := handover.NewStore(r.StoreDir(dir))
+	if _, err := store.Write(sessionhost.Snapshot{Generation: 1, Entries: []sessionhost.Hosted{entry}}); err != nil {
+		t.Fatal(err)
+	}
+	other := r.ID()
+	for _, id := range []string{session, other} {
+		r.codexRecord(t, dir, id, entry.AdapterBlob)
+	}
+	r.Scan(t.Context(), dir, "middle", t.Logf)
+	if _, err := os.Stat(r.RecordPath(dir, other)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the record of a session nothing keeps is still there: %v", err)
+	}
+	if _, err := os.Stat(r.RecordPath(dir, session)); err != nil {
+		t.Errorf("the kept conversation lost its record: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(r.StoreDir(dir), "gen-1.json"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	r.Scan(t.Context(), dir, "last", t.Logf)
+	snap, err := store.Current()
+	if err != nil || len(snap.Entries) != 1 || snap.Entries[0].Conv != entry.Conv {
+		t.Fatalf("the second switch lost the conversation, its answer is never replayed: %d entries, %v", len(snap.Entries), err)
+	}
+	return snap.Entries[0]
+}
+
+// codexRecord writes the periodic record of session: the process state of an
+// app-server conversation with the whole adapter state beside it.
+func (r Resident) codexRecord(t *testing.T, dir, session string, blob []byte) {
+	t.Helper()
+	var state struct {
+		Proc map[string]any `json:"proc"`
+	}
+	if err := json.Unmarshal(blob, &state); err != nil || state.Proc["conv"] == nil {
+		t.Fatalf("adapter state without a process: %v", err)
+	}
+	state.Proc["conv"], state.Proc["app_server"] = session, json.RawMessage(blob)
+	data, err := json.Marshal(state.Proc)
+	path := r.RecordPath(dir, session)
+	if err = errors.Join(err, os.MkdirAll(filepath.Dir(path), 0700), os.WriteFile(path, data, 0600)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Listed is the entry of the runner named key, which must run runtime.
+func Listed(t *testing.T, listed []sessionhost.Hosted, key, runtime string) sessionhost.Hosted {
+	t.Helper()
+	for _, e := range listed {
+		if string(e.Conv) == key && e.Runtime == runtime {
+			return e
+		}
+	}
+	t.Fatalf("runner %s not listed as a %s one: %+v", key, runtime, listed)
+	return sessionhost.Hosted{}
 }
 
 // BlockStorage keeps committed unreadable through both adoption attempts.
