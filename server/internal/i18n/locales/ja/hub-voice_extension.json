@@ -92,5 +92,18 @@
   "cfg_archive_machine_description": "コンピューターを選ぶと、通話が終了するたびに双方の発話を順番とタイムスタンプ付きで1つの Markdown ファイルとしてそのコンピューターに保存します。Persona サーバーには保存しません。未選択なら保存しません。",
   "cfg_archive_dir_title": "保存ディレクトリ",
   "cfg_archive_dir_description": "そのコンピューター上のディレクトリで、~/ 始まりまたは絶対パス。空欄は ~/PersonaCalls です。",
-  "cfg_key_description": "Authorization: Bearer として上記のサービスアドレスに送信されます。キー不要のローカル接続やパイプラインプロトコルでは省略できます。"
+  "cfg_key_description": "上記のサービスアドレスに送信します。Volcengine では X-Api-Key、他のプロトコルでは Bearer を使います。キーが不要な場合のみ空欄にしてください。",
+  "cfg_dialect_choice_volc": "Volcengine リアルタイム対話",
+  "cfg_dialect_description": "Volcengine には wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue と新しいコンソールの API キーを使ってください。旧コンソールの App ID は使えません。",
+  "manifest_chat_headers_title": "チャットの追加ヘッダー",
+  "manifest_chat_headers_description": "パイプライン専用です。DeepSeek 音声設定からチャットのアドレス、モデル、ヘッダー、パラメーターを写してください。ヘッダーは JSON オブジェクトで入力し、キーを含めないでください。",
+  "manifest_chat_extra_title": "チャットの追加パラメーター",
+  "manifest_chat_extra_description": "パイプライン専用です。JSON オブジェクトを入力します。DeepSeek 公式サービスで思考をオフにするには {\"thinking\":{\"type\":\"disabled\"}} を入力してください。",
+  "switch_archive": "通話の保存がオンです。内蔵の音声サービスを引き続きお使いください。",
+  "switch_unsupported": "マーケット版は {item} に対応していないため、内蔵の音声設定を維持します。",
+  "switch_update": "追加のチャットヘッダーとパラメーターに対応した新しい音声パッケージを選んでください。",
+  "switch_unreadable": "通話サービスを確認できませんでした。拡張機能と設定を確認してからアップグレードしてください。",
+  "switch_prepare": "音声設定で自分のサービスを設定して選択し、試しに通話してからアップグレードしてください。DeepSeek 音声の場合はチャットのアドレス、モデル、ヘッダー、パラメーターを写してください。",
+  "switch_model": "切り替える前に、モデル設定で音声通話に自分のサービスを選んでください。",
+  "switch_notice": "過去の会議資料をさかのぼって取得しなくなります。管理者はウェブ管理画面の拡張機能一覧から元に戻せます。切り替え後にサービスを変更した場合は、先に変更を取り消す必要があります。"
 }

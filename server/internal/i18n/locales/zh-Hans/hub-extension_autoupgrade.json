@@ -1,4 +1,6 @@
 {
+  "handoff_individual": "请在市场中单独确认这次升级。",
+  "handoff_services": "切换后，此扩展不再使用这些服务（{names}）。其他扩展的服务和密钥不受影响。",
   "bundle_confirmation": "依赖或合集成员有变化，需要一起确认",
   "moved_to_official": "已改由官方扩展市场提供",
   "busy_extension": "扩展正在用",

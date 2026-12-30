@@ -37,6 +37,15 @@ def refused(schema, manifest=None):
 
 
 class SubsetTests(unittest.TestCase):
+    def test_http_headers(self):
+        field = {"type": "string", "format": "http-headers"}
+        schema = {"type": "object", "properties": {"headers": field}}
+        self.assertEqual(refused(schema), "")
+        with self.assertRaises(config_form.Refused):
+            config_form.check({"configuration": schema}, allow_section=False)
+        field["format"] = "unknown"
+        self.assertIn("format", refused(schema))
+
     def test_the_hubs_form_is_accepted(self):
         self.assertEqual(refused(FORM), "")
         self.assertEqual(refused(None), "")

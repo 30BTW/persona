@@ -92,5 +92,18 @@
   "cfg_archive_machine_description": "Pick a computer: after each call hangs up, both sides' words are written in order with timestamps into one Markdown file on that computer; the Persona server does not store them. Leave unset to keep no archive.",
   "cfg_archive_dir_title": "Archive directory",
   "cfg_archive_dir_description": "A directory on that computer starting with ~/ or an absolute path; empty defaults to ~/PersonaCalls.",
-  "cfg_key_description": "Sent to the service address above as Authorization: Bearer. Optional for keyless local endpoints and the pipeline protocol."
+  "cfg_key_description": "Sent to the service address above as X-Api-Key for Volcengine or as a bearer token for other protocols. Only omit it for a service that accepts requests without a key.",
+  "cfg_dialect_choice_volc": "Volcengine realtime dialogue",
+  "cfg_dialect_description": "Use wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue with a new-console API key for Volcengine. Old-console App IDs are unsupported.",
+  "manifest_chat_headers_title": "Extra chat headers",
+  "manifest_chat_headers_description": "Pipeline only. Copy the chat address, model, headers and parameters from DeepSeek Speech settings. Enter headers as a JSON object. Keep keys out of headers.",
+  "manifest_chat_extra_title": "Extra chat parameters",
+  "manifest_chat_extra_description": "Pipeline only. Enter a JSON object. For the official DeepSeek service, enter {\"thinking\":{\"type\":\"disabled\"}} to turn off thinking.",
+  "switch_archive": "Call archiving is on. Keep using the built-in voice service.",
+  "switch_unsupported": "The marketplace version cannot use {item}. Your built-in voice settings stay in place.",
+  "switch_update": "Choose a newer package that supports the extra chat headers and parameters in your settings.",
+  "switch_unreadable": "Could not verify the services used for calls. Check the installed extensions and their settings before upgrading.",
+  "switch_prepare": "In Voice settings, set up your own service, select it and make a test call before upgrading. For DeepSeek Speech, copy the chat address, model, headers and parameters.",
+  "switch_model": "In Model settings, choose your own service for voice calls before switching.",
+  "switch_notice": "Voice will no longer retrieve earlier meeting materials. An administrator can roll back from Extensions on the web admin page. Later service edits may need to be undone first."
 }

@@ -1,4 +1,5 @@
 {
+  "schema_header_secret": "请把密钥填在密钥栏，从额外请求头中移除凭据。",
   "exclusive_conflict": "多个扩展将同时提供 {point}（{ids}）。请只启用一个。如果启动时发生冲突，请解决后重启。",
   "direct_usage_needs_url": "请先保存直接额度来源的 HTTPS 地址，再设置它的 Key。",
   "no_auth": "这个扩展不用登录",

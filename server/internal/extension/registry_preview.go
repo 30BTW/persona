@@ -50,6 +50,10 @@ type Preview struct {
 	// Unresolved are the dependencies or members no registered market has (it does not install while one is missing).
 	Unresolved []string `json:"unresolved,omitempty"`
 
+	// In-memory consent inputs. They never go to clients or installation records.
+	HandoffSettings map[string]uint64 `json:"-"`
+	PackageSHA256   string            `json:"-"`
+
 	replaces              string    // source declaration pinned at preview
 	previous              *Manifest // immutable consent baseline captured when the preview was staged
 	source                Source
@@ -198,6 +202,7 @@ func (r *Registry) PreviewMarket(ctx context.Context, mk *Market, marketID strin
 	}
 	pv.Market, pv.marketSpec, pv.marketKey = marketID, spec, TrustPin(spec, mk.TrustedKey, mk.TrustedKeys)
 	pv.verifiedMarketKey = verifiedKey
+	pv.PackageSHA256 = pkg.SHA256
 	pv.RenameFrom, pv.replaces = renameFrom, e.Replaces
 	return pv, nil
 }

@@ -559,6 +559,7 @@ type blockingInitSecretStore struct {
 	*extensionStore
 	mu             sync.Mutex
 	armed, blocked bool
+	blockCtx       context.Context
 	started        chan struct{}
 	release        chan struct{}
 	audits         map[string]*initAuditBlock
@@ -572,7 +573,7 @@ func (s *blockingInitSecretStore) arm() {
 
 func (s *blockingInitSecretStore) ExtensionSecrets(ctx context.Context, id string) (map[string]string, error) {
 	s.mu.Lock()
-	block := s.armed && !s.blocked
+	block := s.armed && !s.blocked && (s.blockCtx == nil || ctx == s.blockCtx)
 	if block {
 		s.blocked = true
 	}

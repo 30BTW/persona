@@ -337,6 +337,11 @@ class ExtensionsStateTest {
         nodeMachines = "machines", origin = "market:m1/cua",
     )
 
+    @Test fun confirmationWithoutAddedPermissionsShowsTheReason() {
+        val up = ExtensionUpgrade(id = "example", state = "needs_permission", detail = "Review the services first")
+        assertEquals(up.detail, ExtensionText.upgradeDetail(res, up))
+    }
+
     @Test fun upgradeWords() {
         val u = ExtensionUpgrade("example-ui", market = "m1", from = "1.0.0", to = "1.2.0", state = "needs_permission",
             addedPermissions = listOf(ExtensionPermission("net", "访问更多网络", "api.example.com")))

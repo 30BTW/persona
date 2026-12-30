@@ -25,7 +25,7 @@ import (
 
 // The built-in voice extension handing off to its official package (#16264): the form's built-in may move to the
 // package in the same row, comes back on a rollback, and the verified package runs its own program (the built-in no
-// longer stands in for an older one). A quota gateway upstream or a call archive target no longer blocks the handoff;
+// longer stands in for an older one). A call archive target still blocks the handoff;
 // hub.json's takeover still does (its id and upstreams are hub.json's). The key keeps following the address and the
 // default meeting transcription ("") follows the verified successor on any build.
 
@@ -84,9 +84,6 @@ func voicePackageConfig() json.RawMessage {
 func voicePackageDir(t *testing.T, version string, runs, events bool) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	script := "#!/bin/sh\nexit 1\n"
 	if runs {
 		self, err := os.Executable()
@@ -95,9 +92,7 @@ func voicePackageDir(t *testing.T, version string, runs, events bool) string {
 		}
 		script = fmt.Sprintf("#!/bin/sh\nexec %q voice \"$@\"\n", self)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "bin", "voice"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writePackageFile(t, dir, "bin/voice", script)
 	rt := &extension.Runtime{Command: extension.Command{Path: "bin/voice"}, RPC: "none", HTTP: true}
 	if events {
 		rt.RPC = "" // the protocol: events are delivered through it
@@ -106,9 +101,7 @@ func voicePackageDir(t *testing.T, version string, runs, events bool) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, extension.ManifestFile), b, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	mustWrite(t, filepath.Join(dir, extension.ManifestFile), string(b))
 	return dir
 }
 
@@ -144,7 +137,7 @@ func stageOfficialVoice(t *testing.T, h *Manager, phone, dir string, others ...s
 // handoffVoice upgrades the built-in voice extension to the official package of market mid (preview, then confirm),
 // and waits for the upgrade's operation to settle: it reads the manager's extensions in the background, so a test
 // that restarts them next must not race it.
-func handoffVoice(t *testing.T, h *Manager, phone, mid string) {
+func handoffVoice(t *testing.T, h *Manager, phone, mid string) map[string]any {
 	t.Helper()
 	mux := h.routes()
 	code, preview := call(t, mux, "POST", "/api/v1/extensions/-/catalog/preview", phone, fmt.Sprintf(`{"market":%q,"extension":"voice"}`, mid))
@@ -159,6 +152,7 @@ func handoffVoice(t *testing.T, h *Manager, phone, mid string) {
 	if opID, _ := out["operation_id"].(string); opID != "" {
 		waitOp(t, h, opID, opSucceeded, opFailed)
 	}
+	return preview
 }
 
 // voiceMarketHub is marketHub with hub.json's extensions cfgs.
@@ -265,7 +259,10 @@ func TestVoiceBuiltinMarketHandoff(t *testing.T) {
 	if item := voiceCatalogItem(t, h, phone); item["upgradable"] != true || item["installed_source"] != extension.SourceBuiltin {
 		t.Fatalf("catalog item %+v", item)
 	}
-	handoffVoice(t, h, phone, mid)
+	pv := handoffVoice(t, h, phone, mid)
+	if op := h.opByID(pv["operation_id"].(string)); op.consented == "" || len(op.consentedSettings) != 1 {
+		t.Fatal("retry lost consent for the unchanged form")
+	}
 
 	cur := reg.SnapshotExact(voiceExtensionID)
 	if cur == nil || cur.Record.Source != extension.SourceInstalled || !cur.Record.VerifiedBuiltinPredecessor() || !cur.Record.Enabled ||
@@ -357,13 +354,9 @@ func TestVoiceSuccessorKeepsYieldedBuiltinAfterRestart(t *testing.T) {
 	}
 }
 
-// The built-in stays on the hub while the official package cannot yet take over what it has: a call archive
-// computer (the machine files routes stay closed to extension tokens), a quota gateway's, Volcengine Speech's or
-// DeepSeek Speech's derived upstream (only the built-in receives PERSONA_VOICE_*_CONFIG), or a manager.json
-// takeover (AllowBuiltinHandoff is registered for the default form row only, so CanHandoffBuiltin refuses it). A
-// plain direct-upstream form configuration is offered and hands off to official market 1.3.0; the package then runs
-// its own program (no voice_standin substitution, #40978). A package missing one of the built-in's points is not
-// offered either.
+// An archive, a file takeover or a missing contribution keeps the built-in.
+// With borrowed upstreams, only the owner can switch after saving a working
+// service. The package runs its own program and rollback restores the form.
 func TestVoiceHandoffGuardBlocksArchiveAndDerivedUpstreams(t *testing.T) {
 	needsVoiceModule(t)
 	ctx := context.Background()
@@ -380,6 +373,14 @@ func TestVoiceHandoffGuardBlocksArchiveAndDerivedUpstreams(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A preview that started as a package update has no saved form revision.
+		pv := &extension.Preview{Manifest: entry.Parsed, Market: mid, PackageSHA256: entry.PackageFor(extension.Platform()).SHA256}
+		if unlock, err := h.guardExtensionPlan(ctx, []*extension.Preview{pv}); !errors.Is(err, extension.ErrSettingsMoved) {
+			if unlock != nil {
+				unlock()
+			}
+			t.Fatalf("missing form revision accepted: %v", err)
+		}
 		for _, point := range []string{"voice", transcriptionPoint} {
 			partial, m := *entry, *entry.Parsed
 			m.Contributes = maps.Clone(m.Contributes)
@@ -391,12 +392,10 @@ func TestVoiceHandoffGuardBlocksArchiveAndDerivedUpstreams(t *testing.T) {
 		}
 	})
 
-	// assertBlocked pins the guard at every decision point: voiceStaysBuiltin, the upgrade decision/catalog and the
-	// preview all withhold the offer.
 	assertBlocked := func(t *testing.T, h *Manager, phone, mid string) {
 		t.Helper()
-		if !h.extensions.voiceStaysBuiltin(ctx, h.extensions.reg.SnapshotExact(voiceExtensionID)) {
-			t.Fatal("voiceStaysBuiltin is false for a configuration the package cannot take over")
+		if voiceCatalogItem(t, h, phone)["problem"] == nil {
+			t.Fatal("missing reason")
 		}
 		if voiceUpgradeOffered(t, h, phone, mid) {
 			t.Fatal("the upgrade is offered despite the retained handoff guard")
@@ -408,20 +407,37 @@ func TestVoiceHandoffGuardBlocksArchiveAndDerivedUpstreams(t *testing.T) {
 		}
 	}
 
-	t.Run("quota gateway", func(t *testing.T) {
-		h, phone := voiceMarketHub(t)
-		setUpBuiltinVoice(t, h, false)
-		addQuotaGateway(t, h, true)
-		if h.extensions.voiceGatewayState(ctx) == nil {
-			t.Fatal("no gateway upstream")
-		}
+	checkSource := func(t *testing.T, h *Manager, phone string) {
+		t.Helper()
 		mid := stageOfficialVoice(t, h, phone, voicePackageDir(t, "1.3.0", true, false))
 		assertBlocked(t, h, phone, mid)
+		setUpBuiltinVoice(t, h, true)
+		old := h.extensions.reg.SnapshotExact(voiceExtensionID)
+		rec, entry, err := h.marketEntry(mid, voiceExtensionID)
+		if err != nil || !voiceUpgradeOffered(t, h, phone, mid) || h.builtinAutoMarketUpgrade(rec, entry) {
+			t.Fatal("only individual confirmation should be offered")
+		}
+		up, _, _, ok := h.extensionUpgrades().candidate(old)
+		line, listed := h.handoffReview(ctx, h.userLang(), old, h.marketHandoff(old, up, ok))
+		if !ok || up.State != upgradeNeedsConsent || up.Detail == "" || upgradeConsentText(h.userLang(), up) != up.Detail || !listed || line.Ready || line.Detail == "" {
+			t.Fatalf("manual decision: %+v %+v", up, line)
+		}
+		pv := handoffVoice(t, h, phone, mid)
+		if op := h.opByID(pv["operation_id"].(string)); op.consented != "" || len(op.consentedSettings) != 2 {
+			t.Fatal("retry can discard a borrowed service without asking")
+		}
+		if _, err := h.extensions.reg.Rollback(ctx, voiceExtensionID, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("quota gateway", func(t *testing.T) {
+		h, phone := voiceMarketHub(t)
+		addQuotaGateway(t, h, true)
+		checkSource(t, h, phone)
 	})
 	t.Run("volcengine speech", func(t *testing.T) {
 		needsVolcModule(t)
 		h, phone := voiceMarketHub(t)
-		setUpBuiltinVoice(t, h, false)
 		reg := h.extensions.reg
 		reg.SettingsCheck = nil // seed settings directly, without the program's network check
 		if err := reg.SetEnabled(ctx, volcSpeechID, true, "test"); err != nil {
@@ -430,16 +446,11 @@ func TestVoiceHandoffGuardBlocksArchiveAndDerivedUpstreams(t *testing.T) {
 		if err := reg.SetSecret(ctx, volcSpeechID, "key", "test-key-0123456789", "test"); err != nil {
 			t.Fatal(err)
 		}
-		if h.extensions.voiceVolcSpec(ctx, false) == nil {
-			t.Fatal("no Volcengine upstream")
-		}
-		mid := stageOfficialVoice(t, h, phone, voicePackageDir(t, "1.3.0", false, false))
-		assertBlocked(t, h, phone, mid)
+		checkSource(t, h, phone)
 	})
 	t.Run("deepseek speech", func(t *testing.T) {
 		needsDeepSeekSpeechModule(t)
 		h, phone := voiceMarketHub(t)
-		setUpBuiltinVoice(t, h, false)
 		reg := h.extensions.reg
 		reg.SettingsCheck = nil // seed settings directly, as TestVoiceGetsTheDeepSeekUpstream does
 		if err := reg.SetEnabled(ctx, deepSeekSpeechID, true, "test"); err != nil {
@@ -452,11 +463,7 @@ func TestVoiceHandoffGuardBlocksArchiveAndDerivedUpstreams(t *testing.T) {
 		if err := reg.SetSecret(ctx, deepSeekSpeechID, "key", "sk-main-0123456789", "test"); err != nil {
 			t.Fatal(err)
 		}
-		if h.extensions.voiceDeepSeekSpec(ctx, false) == nil {
-			t.Fatal("no DeepSeek upstream")
-		}
-		mid := stageOfficialVoice(t, h, phone, voicePackageDir(t, "1.3.0", false, false))
-		assertBlocked(t, h, phone, mid)
+		checkSource(t, h, phone)
 	})
 	t.Run("archive machine", func(t *testing.T) {
 		h, phone := voiceMarketHub(t)
@@ -505,10 +512,12 @@ func TestVoiceHandoffGuardBlocksArchiveAndDerivedUpstreams(t *testing.T) {
 func addQuotaGateway(t *testing.T, h *Manager, keyed bool) {
 	t.Helper()
 	ctx := context.Background()
-	gw := `{"manifest_version":1,"id":"quota-relay","name":"Relay","version":"2.3.0",` +
+	gw := `{"manifest_version":1,"id":"quota-relay","name":"Relay","version":"2.3.0","runtime":{"command":"bin/relay"},"engines":{"extension_protocol":1},` +
 		`"contributes":{"quota":[{"id":"relay","name":"Relay"}]},` +
 		`"configuration":{"type":"object","properties":{"gateway_url":{"type":"string","format":"uri"},"key_kind":{"type":"string","default":"management"}}},` +
 		`"permissions":{"network":["config:gateway_url"],"launcher_keys":true},"secrets":[{"name":"gateway_key","title":"Key"}]}`
+	dir := filepath.Join(h.extensions.root, "installed", "quota-relay", "2.3.0")
+	mustWrite(t, filepath.Join(dir, extension.ManifestFile), gw)
 	if err := h.store.(extension.Store).PutExtension(ctx, extension.Record{ID: "quota-relay", Source: extension.SourceInstalled, Version: "2.3.0",
 		Manifest: json.RawMessage(gw), Config: json.RawMessage(`{"gateway_url":"http://127.0.0.1:8080","key_kind":"api"}`), Enabled: true,
 		InstalledAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
@@ -537,21 +546,9 @@ func TestVoiceHandoffAcceptsAnAddedEventsPoint(t *testing.T) {
 	if !voiceUpgradeOffered(t, h, phone, mid) {
 		t.Fatal("an added events point keeps the upgrade from being offered")
 	}
-	mux := h.routes()
-	code, preview := call(t, mux, "POST", "/api/v1/extensions/-/catalog/preview", phone, fmt.Sprintf(`{"market":%q,"extension":"voice"}`, mid))
-	if code != 200 || preview["upgrade"] != true {
-		t.Fatalf("preview %d %+v", code, preview)
-	}
+	preview := handoffVoice(t, h, phone, mid)
 	if raw, _ := json.Marshal(preview["added_permissions"]); !strings.Contains(string(raw), `"events"`) {
 		t.Fatalf("the preview does not show the added subscription: %s", raw)
-	}
-	spec := fmt.Sprintf(`{"preview_id":%q,"permissions_digest":%q}`, preview["preview_id"], preview["permissions_digest"])
-	code, out := call(t, mux, "POST", "/api/v1/extensions/voice/-/upgrade", phone, spec)
-	if code != 200 {
-		t.Fatalf("upgrade %d %+v", code, out)
-	}
-	if opID, _ := out["operation_id"].(string); opID != "" {
-		waitOp(t, h, opID, opSucceeded, opFailed)
 	}
 	reg := h.extensions.reg
 	cur := reg.SnapshotExact(voiceExtensionID)
@@ -673,27 +670,42 @@ func TestVoiceProviderKeysOutliveTheirAddresses(t *testing.T) {
 // A quota gateway changing restarts the built-in voice extension (which is given its upstream), never the package
 // that took its id: an official package runs its own program and is not restarted, which would drop its calls.
 func TestGatewayChangeDoesNotRestartInstalledVoice(t *testing.T) {
-	needsVoiceModule(t)
-	ctx := context.Background()
-	h, phone := voiceMarketHub(t)
+	ctx := t.Context()
+	store := &blockingInitSecretStore{extensionStore: newExtensionStore(), started: make(chan struct{}), release: make(chan struct{})}
+	h, phone := voiceHub(t, store), deviceToken("dev_phone", roleFull)
 	setUpBuiltinVoice(t, h, true)
-	addQuotaGateway(t, h, false) // no key yet: no upstream, so the upgrade is offered
-	// The current official package runs its own program; the host never substitutes the built-in module for it.
+	addQuotaGateway(t, h, true)
 	mid := stageOfficialVoice(t, h, phone, voicePackageDir(t, "1.3.0", true, false))
+	// Hold a source read in the previous owner's callback until its successor is serving.
+	store.blockCtx = h.extensions.runtimeContext(nil)
+	store.arm()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.extensions.changed(extension.Change{Kind: "removed", ID: "old-gateway"})
+	}()
+	select {
+	case <-store.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("source read did not start")
+	}
+	release := sync.OnceFunc(func() { close(store.release); <-done })
+	defer release()
 	handoffVoice(t, h, phone, mid)
 	waitLong(t, "the package's program", func() bool {
 		hp := h.extensions.get(voiceExtensionID)
 		return hp != nil && hp.proc != nil && hp.healthy(ctx) && !h.extensions.isVoice(h.extensions.reg.Get(voiceExtensionID))
 	})
 	hp := h.extensions.get(voiceExtensionID)
-	// The registry calls its OnChange (ps.changed) before SetSecret returns, and the restart it would decide on
-	// (ps.apply) drops the running entry and stops its program in that same call: a restart, were there one, has
-	// happened by the time SetSecret returns, so the check below needs no wait.
-	if err := h.extensions.reg.SetSecret(ctx, "quota-relay", gatewaySecretKey, "gw-api-key-123456", "test"); err != nil {
+	release()
+	if now := h.extensions.get(voiceExtensionID); now != hp {
+		t.Fatal("the delayed gateway callback restarted the package")
+	}
+	if err := h.extensions.reg.SetSecret(ctx, "quota-relay", gatewaySecretKey, "gw-rotated-123456", "test"); err != nil {
 		t.Fatal(err)
 	}
-	if h.extensions.voiceGatewaySpec(ctx) == nil {
-		t.Fatal("the gateway gives no upstream")
+	if in, _ := h.extensions.voiceSources(ctx, true); in.Gateway != nil || !h.extensions.reg.SecretsSet(ctx, h.extensions.reg.Get("quota-relay"))[gatewaySecretKey] {
+		t.Fatal("the gateway should keep its key without supplying it to the package")
 	}
 	// The same entry, its program still answering (a stopped program's socket does not): not restarted.
 	if now := h.extensions.get(voiceExtensionID); now != hp || !hp.healthy(ctx) {

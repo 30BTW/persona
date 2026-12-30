@@ -111,10 +111,11 @@ type extensionOps struct {
 
 // extOp is an operation and what the hub needs to go on with it; its fields are guarded by extensionOps.mu.
 type extOp struct {
-	v        ExtensionOperation
-	lang     i18n.Lang
-	pushed   time.Time
-	ofMarket bool // a full-rights device may see to it (else only the owner, over loopback)
+	consentedSettings map[string]uint64 // revisions attached to the confirmed preview
+	v                 ExtensionOperation
+	lang              i18n.Lang
+	pushed            time.Time
+	ofMarket          bool // a full-rights device may see to it (else only the owner, over loopback)
 	// retry starts it again (nil: it cannot be, as an upload whose body is gone).
 	retry func() (*extOp, error)
 	// consented: the digests the user agreed to (the main one's and its bundle's by extension id), so a retry after

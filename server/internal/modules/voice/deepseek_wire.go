@@ -66,14 +66,10 @@ func jsonObjectField(raw json.RawMessage) (json.RawMessage, error) {
 
 func deepSeekChatHeaders(raw json.RawMessage) (map[string]string, bool) {
 	obj, err := jsonObjectField(raw)
-	if err != nil || len(obj) == 0 {
-		return nil, false
-	}
-	var entries map[string]json.RawMessage
-	if err := json.Unmarshal(obj, &entries); err != nil || entries == nil {
+	if err != nil {
 		return nil, true
 	}
-	return lenientChatHeaders(entries)
+	return lenientChatHeaders(obj)
 }
 
 // DeepSeekProviderFromConfig builds the DeepSeek pipeline provider from

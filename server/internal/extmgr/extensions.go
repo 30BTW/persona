@@ -389,9 +389,9 @@ type extensions struct {
 	voiceID          string
 	voiceConfigID    string // accepted config entry for the built-in program, even with the module off
 	voiceGatewaySent string
-	// voiceVolcSent is the Volcengine upstream the built-in voice extension was last started with (voiceVolcSpec).
+	// voiceVolcSent is the Volcengine upstream the built-in voice extension was last started with (voiceSources).
 	voiceVolcSent string
-	// voiceDeepSeekSent is the DeepSeek upstream the built-in voice extension was last started with (voiceDeepSeekSpec).
+	// voiceDeepSeekSent is the DeepSeek upstream the built-in voice extension was last started with (voiceSources).
 	voiceDeepSeekSent string
 	// hubRelay is how a relayed manager's extensions reach the hub's API (hub_relay.go).
 	hubRelay hubRelay
@@ -987,18 +987,18 @@ func (ps *extensions) changed(c extension.Change) {
 	}
 	ps.notifyAssistantGateChange(ctx, c, p, hp)
 	ps.notifyModelChannelsLifecycle(ctx, c, p, hp)
-	if vid := ps.voiceID; vid != "" && c.ID != vid {
-		next, nextVolc := string(ps.voiceGatewaySpec(ctx)), string(ps.voiceVolcSpec(ctx, true))
-		nextDeepSeek := string(ps.voiceDeepSeekSpec(ctx, true))
+	if c.ID == ps.voiceID && !ps.isVoice(p) {
 		ps.mu.Lock()
-		changedGW := next != ps.voiceGatewaySent || nextVolc != ps.voiceVolcSent || nextDeepSeek != ps.voiceDeepSeekSent
+		ps.voiceGatewaySent, ps.voiceVolcSent, ps.voiceDeepSeekSent = "", "", ""
 		ps.mu.Unlock()
-		if changedGW {
-			// Only the built-in is given the gateway's and Volcengine's upstreams (voiceSpec); an installed official
-			// package runs its own program and is not restarted, which would drop its calls.
-			if vp := ps.reg.Get(vid); vp != nil && vp.Record.Enabled && ps.isVoice(vp) {
-				ps.apply(ctx, vid)
-			}
+	} else if vp := ps.reg.SnapshotExact(ps.voiceID); ps.isVoice(vp) && vp.Record.Enabled && c.ID != vp.Record.ID {
+		old := ps.runtimeAt(vp.Record.ID)
+		inputs, _ := ps.voiceSources(ctx, true)
+		ps.mu.Lock()
+		changed := string(inputs.Gateway) != ps.voiceGatewaySent || string(inputs.Volc) != ps.voiceVolcSent || string(inputs.DeepSeek) != ps.voiceDeepSeekSent
+		ps.mu.Unlock()
+		if changed && (old != nil || ps.isVoice(ps.reg.SnapshotExact(vp.Record.ID))) {
+			ps.applyOver(ctx, vp.Record.ID, old)
 		}
 	}
 	ps.forgetAuth(c.ID) // another version, removed, switched, set up again: ask again

@@ -36,8 +36,15 @@ func (h *Manager) autoHandoffEligible(p *extension.Extension) bool {
 // for nothing more, and it is saved as it stands first (saveUnchangedBuiltin).
 func (h *Manager) builtinHandoffHold(p *extension.Extension) string {
 	r, reg := p.Record, h.extensions.reg
-	if h.extensions.voice != nil && h.extensions.isVoice(p) {
-		return autohandoff.HubJSON // its id, switch and upstreams are the file's
+	d := h.extensions.handoffDecision(p, nil)
+	if d.block != nil {
+		if d.fromFile {
+			return autohandoff.HubJSON
+		}
+		return autohandoff.BuiltinOnly
+	}
+	if len(d.services) > 0 && r.Enabled {
+		return upgradeNeedsConsent
 	}
 	if reg.Orphan(r.ID) != nil { // left by a built-in this build does not have
 		_, compiled := builtinext.LookupProgram(r.ID)

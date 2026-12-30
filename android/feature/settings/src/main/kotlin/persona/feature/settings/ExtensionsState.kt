@@ -297,7 +297,7 @@ internal object ExtensionText {
     fun upgradeDetail(res: Resources, u: ExtensionUpgrade): String = when (u.state) {
         // A rename is confirmed for the ID change, not for permissions (#2511).
         "needs_permission" -> if (u.renameTo != null) u.detail?.takeIf { it.isNotBlank() } ?: res.getString(R.string.settings_ext_upgrade_rename, u.id, u.renameTo)
-            else morePermissions(res, u.addedPermissions.orEmpty())
+            else u.detail?.takeIf { u.addedPermissions.isNullOrEmpty() && it.isNotBlank() } ?: morePermissions(res, u.addedPermissions.orEmpty())
         "waiting_idle" -> res.getString(R.string.settings_ext_upgrade_waiting_idle)
         "available" -> res.getString(R.string.settings_ext_upgrade_available)
         "off" -> res.getString(R.string.settings_ext_upgrade_off)

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"pgregory.net/rapid"
 )
 
 func TestSchemaStep(t *testing.T) {
@@ -140,6 +141,44 @@ func TestSchemaOrderAndForm(t *testing.T) {
 	if strings.Contains(string(b), "pattern\":null") || !strings.Contains(string(b), `"items":{"name":"items","type":"string"`) {
 		t.Fatal(string(b))
 	}
+}
+
+func TestSchemaHTTPHeaders(t *testing.T) {
+	schema, err := ParseSchema([]byte(`{"type":"object","properties":{"headers":{"type":"string","format":"http-headers"},"chat_headers":{"type":"string"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"", "  \t", "{}", `{"X-Trace":"value"}`} {
+		raw, _ := json.Marshal(map[string]string{"headers": text})
+		if err := schema.Check(raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		field := rapid.SampledFrom([]string{"key", "token", "auth", "secret", "cookie", "session", "trace", "x-cookie"}).Draw(rt, "name")
+		block := field != "trace" && field != "session" && field != "x-cookie"
+		name := field
+		if field != "cookie" && field != "x-cookie" {
+			name = "x-" + field + "-id"
+		}
+		if rapid.Bool().Draw(rt, "case") {
+			name = strings.ToUpper(name)
+		}
+		headers, _ := json.Marshal(map[string]any{"x-other": true, name: "a value mentioning auth"})
+		if rapid.Bool().Draw(rt, "invalid object") {
+			headers = []byte(rapid.SampledFrom([]string{`{"X-Trace":"example",}`, "Authorization: Bearer example", "null", "[]", `"text"`}).Draw(rt, "input"))
+			block = true
+			name = "malformed or non-object headers"
+		}
+		config, _ := json.Marshal(map[string]string{"headers": string(headers)})
+		if err := schema.Check(config); (err != nil) != block {
+			rt.Fatalf("header %q: %v", name, err)
+		}
+		plain, _ := json.Marshal(map[string]string{"chat_headers": string(headers)})
+		if err := schema.Check(plain); err != nil {
+			rt.Fatalf("plain text field: %v", err)
+		}
+	})
 }
 
 func TestSchemaChecks(t *testing.T) {

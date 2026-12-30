@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -395,5 +396,110 @@ func TestProviderValidateSSHTarget(t *testing.T) {
 		HubJSON: json.RawMessage(`{"providers":[{"id":"rt","url":"wss://rt.example.com/v1/live","ssh":"alice@host.example.com"}]}`),
 	}); err != nil || len(cfg.Providers) != 1 || cfg.Providers[0].SSH != "alice@host.example.com" {
 		t.Fatalf("Merge with valid ssh target = (%+v, %v)", cfg, err)
+	}
+}
+
+func TestFixedPipelineChat(t *testing.T) {
+	for _, tc := range []struct{ name, url, model, headers, extra, session, chatKey, voice string }{
+		{"default", deepSeekChatURL, deepSeekChatModel, "", defaultDeepSeekChatExtra, "", "speech-test", "stella"},
+		{"OpenCode Go", "https://opencode.ai/zen/go", "deepseek-v4.1-flash", `{"x-opencode-session":"example"}`, `{"reasoning_effort":"none"}`, "example", "chat-test", "tide"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"dialect":"pipeline","url":%q,"default_model":%q,"models":[%q],"chat_headers":%q,"chat_extra":%q,
+   "stt_url":%q,"stt_format":"deepseek","tts_url":%q,"tts_format":"deepseek","tts_default_voice":%q}`, tc.url, tc.model, tc.model, tc.headers, tc.extra, deepSeekSTTURL, deepSeekTTSURL, tc.voice)
+			cfg, err := Merge(Sources{Form: []byte(raw), Key: tc.chatKey, STTKey: "speech-test", TTSKey: "speech-test"})
+			if err != nil || len(cfg.Providers) != 1 {
+				t.Fatalf("form: %v %v", err, cfg.Warnings)
+			}
+			spec := `{"key":"speech-test"}`
+			if tc.session != "" {
+				spec = fmt.Sprintf(`{"key":"speech-test","chat_key":%q,"voice":%q,"chat_url":%q,"chat_model":%q,"chat_headers":%q,"chat_extra":%q}`, tc.chatKey, tc.voice, tc.url, tc.model, tc.headers, tc.extra)
+			}
+			want, err := DeepSeekProviderFromConfig([]byte(spec))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := cfg.Providers[0]
+			// Compare resolved endpoints. The form owns the global TTS endpoint and
+			// the derived provider owns its own endpoint, including its credential.
+			a, err := cfg.TTSFor(t.Context(), &got)
+			b, err2 := cfg.TTSFor(t.Context(), &want)
+			if err != nil || err2 != nil || a != b {
+				t.Fatal("synthesis changed")
+			}
+			got.TTSURL, got.TTSFormat, got.TTSDefaultVoice, got.ttsCredential = a.SpeechURL(), a.Format(), a.DefaultVoice(), a.Key()
+			want.ID, want.Name = got.ID, got.Name
+			want.STTModel = firstNonEmpty(want.STTModel, DefaultSTTModel)
+			if !reflect.DeepEqual(got, want) {
+				t.Error("form differs from derived service")
+			}
+			checkFixedRequest(t, got, tc.session, tc.extra)
+			checkFixedRequest(t, want, tc.session, tc.extra)
+			var fields map[string]any
+			if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+				t.Fatal(err)
+			}
+			fields["chat_headers"], fields["chat_extra"] = `{"Authorization":"forbidden","x-bad":42,"x-good":"keep"}`, "[]"
+			bad, _ := json.Marshal(fields)
+			cfg, err = Merge(Sources{Form: bad, Key: tc.chatKey, STTKey: "speech-test", TTSKey: "speech-test"})
+			if err != nil || len(cfg.Providers) == 0 || !slices.Contains(cfg.Warnings, WarnChatHeaders) || !slices.Contains(cfg.Warnings, WarnChatExtra) ||
+				len(cfg.Providers[0].ChatExtra) != 0 || !reflect.DeepEqual(cfg.Providers[0].ChatHeaders, map[string]string{"x-good": "keep"}) {
+				t.Fatalf("reserved or malformed options survived: %v %v", err, cfg.Warnings)
+			}
+		})
+	}
+}
+
+// Check the resolved destination first, then send the actual request to a local recorder.
+func checkFixedRequest(t *testing.T, p Provider, session, extra string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if r.Header.Get("X-Opencode-Session") != session || r.Header.Get("Authorization") != "Bearer "+p.Key || string(body["model"]) != fmt.Sprintf("%q", p.DefaultModel) {
+			t.Error("wrong chat routing or credential")
+		}
+		var want map[string]json.RawMessage
+		if extra != "" {
+			if err := json.Unmarshal([]byte(extra), &want); err != nil {
+				t.Error(err)
+			}
+		}
+		for _, name := range []string{"thinking", "reasoning_effort"} {
+			if string(body[name]) != string(want[name]) {
+				t.Errorf("unexpected %s field", name)
+			}
+		}
+		io.WriteString(w, "{}")
+	}))
+	defer srv.Close()
+	up, err := newPipelineLink(t.Context(), &p, p.DefaultModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.CloseNow()
+	link := up.(*pipelineLink)
+	if link.chatURL != p.URL {
+		t.Fatal("chat destination changed")
+	}
+	link.chatURL = srv.URL
+	res, err := link.doChatRequest(t.Context(), p.DefaultModel, []pipelineChatMessage{{Role: "user", Content: "hi"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+}
+
+func TestFormVolcKeepsItsOwnAudio(t *testing.T) {
+	c, err := Merge(Sources{Form: []byte(fmt.Sprintf(`{"url":%q,"dialect":"volc","tts_url":"https://speech.example.com"}`, volcURL)), Key: "own-test", TTSKey: "unused-test"})
+	if err != nil || len(c.Providers) != 1 {
+		t.Fatalf("volc form: %v", err)
+	}
+	p := c.Providers[0]
+	ep, err := c.TTSFor(t.Context(), &p)
+	if err != nil || ep.Configured() || p.defaultModel() != volcModel || p.Key != "own-test" {
+		t.Fatal("volc must use its own audio and key")
 	}
 }

@@ -92,5 +92,18 @@
   "cfg_archive_machine_description": "选一台电脑：每通电话挂断后，两边说的话按先后、带时间写成一份 Markdown 存到那台电脑上；Persona 服务器不落盘。不选不存",
   "cfg_archive_dir_title": "存档目录",
   "cfg_archive_dir_description": "那台电脑上的目录，~/ 开头或绝对路径；空着是 ~/PersonaCalls",
-  "cfg_key_description": "作为 Authorization: Bearer 发给上面的服务地址；本地免密服务和级联流水线协议可留空"
+  "cfg_key_description": "密钥会发给上面的服务地址。火山使用 X-Api-Key，其他协议使用 Bearer。仅在服务允许免密访问时留空。",
+  "cfg_dialect_choice_volc": "火山实时对话",
+  "cfg_dialect_description": "火山请填 wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue 并使用新控制台密钥。旧控制台的 App ID 不支持。",
+  "manifest_chat_headers_title": "附加对话请求头",
+  "manifest_chat_headers_description": "仅用于流水线。请从 DeepSeek 语音设置照抄对话地址、模型、请求头和参数。请求头填 JSON 对象，不要放密钥。",
+  "manifest_chat_extra_title": "附加对话参数",
+  "manifest_chat_extra_description": "仅用于流水线。填写 JSON 对象。DeepSeek 官方服务填 {\"thinking\":{\"type\":\"disabled\"}} 关掉思考。",
+  "switch_archive": "通话归档已开启，请继续使用内置语音。",
+  "switch_unsupported": "市场版不支持 {item}，继续使用当前内置语音设置。",
+  "switch_update": "请选用支持附加对话请求头和参数的新版语音包。",
+  "switch_unreadable": "无法核对正在使用的通话服务，请检查已安装的扩展及其设置后再升级。",
+  "switch_prepare": "请先在语音设置里填好自己的服务，选中它并试打一通电话，再升级。使用 DeepSeek 语音时，请照抄对话地址、模型、请求头和参数。",
+  "switch_model": "请先在模型设置里为语音通话选中自己的服务，再切换。",
+  "switch_notice": "新版语音不再补读会议中更早的材料。管理员可在网页管理页的扩展列表中回滚。切换后若改过服务，可能需要先撤销这些更改。"
 }

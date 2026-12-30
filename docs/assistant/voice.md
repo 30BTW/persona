@@ -1246,12 +1246,30 @@ calls, and with only that key saved a call connects (`/info.setup` empty, the ex
 
 - **Existing hub.json voice entry**: transparent, same id/upstreams/model ids.
 - **No entry**: **Settings › Extensions** adds disabled "Realtime Voice"; enable and enter address/Key.
-- **Rollback to old personad**: old version ignores built-in voice DB row; hub.json entry still works. `plugin_secrets` Key remains for later upgrade.
-- **To the official package** (#16264): the catalog offers the official `voice` package as the form built-in's upgrade (preview, then confirm), in the same row: settings, the switch, the Key and the other sealed secrets, and the default meeting transcription (`""`, which follows the verified successor) stay, and a rollback returns to the built-in. The package then runs its own published program (`bin/voice`); the host no longer substitutes `personad voice` for an installed package (#40978, the `voice_standin` path is retired). The offer is withheld while the package cannot take over what the built-in has, so the hub keeps the built-in:
-  - a **manager.json entry** the built-in took over: `addVoiceExtension` calls `AllowBuiltinHandoff` only for the default row with no manager.json entry, and the taken-over entry is refused by `CanHandoffBuiltin` (its id and upstreams belong to manager.json; when the entry is disabled the extension stays off as well);
-  - an **archive computer** (`archive_machine`): the package's archive writer calls the machine `files/mkdir` and `files/write` routes, which remain closed to extension tokens until a narrow, `archive_dir`-bounded archive capability is opened, so without that capability an archive is refused and dropped;
-  - a **derived upstream** from a quota gateway, Volcengine Speech or DeepSeek Speech: `PERSONA_VOICE_GATEWAY_CONFIG`, `PERSONA_VOICE_VOLC_CONFIG` and `PERSONA_VOICE_DEEPSEEK_CONFIG` are injected only into the built-in, and the host does not forward them to the package, so handing over would drop that upstream for calls and meeting transcription.
-  The last two cases are the narrow `voiceStaysBuiltin` guard (#41034); a plain **direct upstream** form configuration (the form's `url`/`key`, STT/TTS endpoints and keys, avatar fields) is still offered and hands off to official market 1.3.0, where those fields keep working. Once the bounded archive capability and the derived-upstream delivery capability land, the guard is removed and the offer opens for those rows; until then their settings stay on the built-in. A build without the module adopts the built-in's row the same way when the package is installed; a package installed fresh never takes `""`.
+- **Downgrading the hub**. Version v0.28.0 can open the saved settings and keeps their values. Its schema does
+  not accept `volc` or the new chat options. A built-in with those values needs setup until you upgrade again
+  or save settings the older version understands.
+- **Switching to the official package** (#16264, #40978, #41034). The marketplace offers an in-place upgrade for
+  a saved direct service. The switch, settings and sealed keys stay with the installation. The package runs
+  `bin/voice`. A hub.json takeover, file-backed provider or call archive computer keeps the built-in. The
+  package cannot write an archive through the machine file routes.
+- **Using a service from another extension**. In **Settings › Extensions › Realtime voice**, save your own
+  service and its keys first. Select that service and make a test call. For a quota gateway use `codex`,
+  its WebSocket address ending in `/v1/live` and model `gpt-live-1-codex`. For Volcengine choose `volc` and enter
+  `wss://openspeech.bytedance.com/api/v3/duplex/realtime/dialogue` with a new-console API key. Volcengine
+  supplies its own audio. The old console's App ID and access token cannot be used for calls.
+  For DeepSeek follow the [field mapping](../extensions/deepseek-speech.md#moving-calls-to-your-own-voice-service).
+- **Confirm this upgrade individually**. The preview lists the services that voice will stop using. Their settings
+  and keys stay with those extensions. Automatic updates, bulk approval and retry cannot confirm this change.
+  If the source list or its settings change, review a new preview. Unreadable sources block the switch.
+  Add more services in the package after switching. The package does not fetch earlier meeting material.
+  When a source will go away, preview and confirmation both check the effective call model in **Model settings**.
+  Choose the direct service if your selection points to another service or is unreadable by the package.
+  A saved `custom/…` choice follows the form. If an app explicitly sends an obsolete borrowed model, choose your
+  own service again. The package refuses that call before sending audio. An empty selection uses its default.
+- **Rolling back**. An administrator can roll back from the extensions list in web administration. If you added
+  services that cannot fit the single form, undo those changes first. The same sealed rows follow the form back,
+  including keys you rotated.
 
 ### 5.9 Clients
 
@@ -1350,11 +1368,9 @@ frame the bot sent, so the bot never spoke.
   package's, the catalog and the extension's page still show the package's version, and the built-in is stopped at the
   handoff and comes back only on a rollback. Settings and sealed secrets move with the same row, an installed older
   package (for example 1.0.1) runs itself from the moment it is installed and moves to 1.3.0 through the normal market
-  upgrade path, and no hub restart or owner step is needed. Two host seams are still open work: the derived
-  gateway/Volcengine/DeepSeek upstream environment is not forwarded to the package (a controlled host capability is
-  meant to replace the process-env injection), and the archive writer's machine `files` routes stay closed to extension
-  tokens; until both land, the built-in handoff stays withheld for rows that use them (`voiceStaysBuiltin`, see 5.8),
-  and what degrades after a handoff is described there.
+  upgrade path, and no hub restart or owner step is needed. The package uses the services saved in its own settings. A user relying on
+  derived services prepares one direct service before switching. The archive writer's machine file routes stay
+  closed to extension tokens, so a hub with call archiving enabled keeps the built-in (see 5.8).
 - **The meeting bot checks.** Where neither runs continuous meeting calls (a build without the module, a sandboxed
   package), the meeting bot reads the extension's `GET /info` before it dials (`Manager.VoiceFeatures`; a call starts an
   upstream session before its `ready`): without `meeting_duplex` it makes no call. The call's `ready` has the last word

@@ -324,13 +324,14 @@ func (h *Manager) marketRoutesAt(api *http.ServeMux, base string, allow func(w h
 			return
 		}
 		upgrade := ""
-		if cur := h.extensions.reg.Get(in.Extension); cur != nil && cur.Record.Source == extension.SourceInstalled {
+		cur := h.extensions.reg.Snapshot(in.Extension)
+		if cur != nil && cur.Record.Source == extension.SourceInstalled {
 			if cur.Record.BuiltinPredecessor && (!cur.Record.VerifiedBuiltinPredecessor() || !h.builtinMarketUpgrade(rec, e)) {
 				fail(w, i18n.Err("extension-identity.invalid"), "identity_conflict")
 				return
 			}
 			upgrade = cur.Record.ID
-		} else if h.extensions.reg.CanHandoffBuiltin(e.Parsed.ID) && h.builtinMarketUpgrade(rec, e) {
+		} else if h.builtinMarketUpgradePolicy(rec, e, false) {
 			upgrade = e.Parsed.ID
 		} else if e.Replaces != "" {
 			if old := h.extensions.reg.GetExact(e.Replaces); old != nil {
@@ -345,11 +346,23 @@ func (h *Manager) marketRoutesAt(api *http.ServeMux, base string, allow func(w h
 		if upgrade != "" {
 			kind = opUpgrade
 		}
-		job := previewJob{kind: kind, id: in.Extension, ofMarket: true, actor: opActor(r, "personad extension"), lang: h.requestLang(r),
+		lang := h.requestLang(r)
+		job := previewJob{kind: kind, id: in.Extension, ofMarket: true, actor: opActor(r, "personad extension"), lang: lang,
 			run: func(ctx context.Context) (*extension.Preview, error) {
+				d := h.extensions.handoffDecision(h.extensions.reg.SnapshotExact(in.Extension), e.Parsed)
+				if d.block != nil {
+					return nil, d.block
+				}
 				pv, err := h.extensions.reg.PreviewMarket(ctx, mk, rec.ID, e, upgrade)
 				if err != nil {
 					return nil, err
+				}
+				if d.revisions != nil {
+					pv.HandoffSettings = d.revisions
+					if len(d.services) > 0 {
+						pv.Warnings = append(pv.Warnings, i18n.T(lang, "hub-extension_autoupgrade.handoff_services", i18n.Args{"names": strings.Join(d.services, ", ")}))
+					}
+					pv.Warnings = append(pv.Warnings, i18n.T(lang, d.notice))
 				}
 				// its missing dependencies, a pack's members, side by side (extension_model.go)
 				h.resolveBundle(extension.WithoutProgress(ctx), pv, rec.ID)

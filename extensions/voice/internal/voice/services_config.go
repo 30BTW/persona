@@ -94,8 +94,8 @@ func parseSettings(raw json.RawMessage, secrets map[string]string) (Config, erro
 	c.AvatarListen, c.AvatarListenModels = s.AvatarListen, s.AvatarListenModels
 	c.validateAvatar()
 
-	// Non-string fields of the old fixed form (the model list and the sample rate) cannot move into a string entry
-	// through the host's x-from migration. The migration leaves them at top level; attach them to the legacy entry.
+	// Fixed settings shared with earlier manifests stay at the top level.
+	// Only the entry that kept the original key may use the chat options.
 	legacy := decodeLegacyServiceFields(raw)
 
 	// Assign every service row its provider id slot before any usability check, so an unusable row keeps its number
@@ -111,11 +111,11 @@ func parseSettings(raw json.RawMessage, secrets map[string]string) (Config, erro
 	for i := range s.Services {
 		e := s.Services[i]
 		if e.ID == legacyServiceID {
-			if e.Models == "" && len(legacy.models) > 0 {
-				e.Models = strings.Join(legacy.models, ",")
+			if e.Models == "" && len(legacy.Models) > 0 {
+				e.Models = strings.Join(legacy.Models, ",")
 			}
-			if e.InputRate == "" && legacy.inputRate != 0 {
-				e.InputRate = strconv.Itoa(legacy.inputRate)
+			if e.InputRate == "" && legacy.InputRate != 0 {
+				e.InputRate = strconv.Itoa(legacy.InputRate)
 			}
 		}
 		if e.InputRate == "" && s.InputRate != 0 {
@@ -148,6 +148,11 @@ func parseSettings(raw json.RawMessage, secrets map[string]string) (Config, erro
 			continue
 		}
 		p.ID = assignedIDs[i]
+		if e.ID == legacyServiceID && kind == KindPipeline {
+			p.readChatHeaders([]byte(legacy.ChatHeaders))
+			p.ChatExtra = []byte(legacy.ChatExtra)
+			c.validateProviderChat(&p)
+		}
 		if err := p.validate(); err != nil {
 			c.Warnings = appendOnce(c.Warnings, WarnServiceURL)
 			continue
@@ -460,28 +465,17 @@ func appendOnce(list []string, code string) []string {
 
 func ptr[T any](v T) *T { return &v }
 
-// legacyServiceFields are the non-string fixed fields the host x-from migration cannot move into entry text fields.
+// These fields cannot be added to x-from. Older fixed forms lack the chat
+// options and entry properties can only hold strings.
 type legacyServiceFields struct {
-	models    []string
-	inputRate int
+	Models      []string `json:"models"`
+	InputRate   int      `json:"input_rate"`
+	ChatHeaders string   `json:"chat_headers"`
+	ChatExtra   string   `json:"chat_extra"`
 }
 
 func decodeLegacyServiceFields(raw json.RawMessage) legacyServiceFields {
-	var m struct {
-		Models    json.RawMessage `json:"models"`
-		InputRate json.Number     `json:"input_rate"`
-	}
-	var out legacyServiceFields
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return out
-	}
-	if len(bytes.TrimSpace(m.Models)) > 0 {
-		_ = json.Unmarshal(m.Models, &out.models)
-	}
-	if m.InputRate != "" {
-		if n, err := m.InputRate.Int64(); err == nil {
-			out.inputRate = int(n)
-		}
-	}
-	return out
+	var fields legacyServiceFields
+	_ = json.Unmarshal(raw, &fields)
+	return fields
 }

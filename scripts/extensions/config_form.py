@@ -29,7 +29,7 @@ KEYS_FOR = {
     "object": ("properties", "required"),
 }
 LEGACY_FORMATS = ("uri", "email", "hostname", "machine", "launcher")
-FORMATS = LEGACY_FORMATS + ("model", "effort")
+FORMATS = LEGACY_FORMATS + ("model", "effort", "http-headers")
 SECTIONS = ("connection", "channel", "inbox", "advanced")
 SYSTEMS = ("darwin", "linux", "windows")
 # Mirrors the Hub's plain object-list bounds (nwverse/persona server/internal/extension/kv_migration.go).

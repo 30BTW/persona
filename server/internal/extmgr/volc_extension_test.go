@@ -85,7 +85,7 @@ func TestVolcLegacyConsentAndLifecyclePostgres(t *testing.T) {
 					info, err := manager.TranscriptionInfo(ctx, "volc/volc")
 					return err == nil && info.Setup == "" && info.Protocol == 1
 				})
-				if _, ok := builtinext.VoiceExtension(moduleswitch.Set{}); ok && !strings.Contains(string(manager.extensions.voiceVolcSpec(ctx, true)), key) {
+				if _, ok := builtinext.VoiceExtension(moduleswitch.Set{}); ok && !strings.Contains(string(volcInput(manager, true)), key) {
 					t.Fatal("Voice cannot reuse the approved provider")
 				}
 				for _, other := range registry.List() {
@@ -117,7 +117,7 @@ func TestVolcLegacyConsentAndLifecyclePostgres(t *testing.T) {
 			restart()
 			disabled := registry.SnapshotExact(id)
 			sealed, err := store.ExtensionSecrets(ctx, id)
-			if err != nil || sealed["key"] == "" || strings.Contains(sealed["key"], key) || !disabled.Record.VerifiedBuiltinPredecessor() || disabled.Record.Enabled || manager.extensions.voiceVolcSpec(ctx, true) != nil {
+			if err != nil || sealed["key"] == "" || strings.Contains(sealed["key"], key) || !disabled.Record.VerifiedBuiltinPredecessor() || disabled.Record.Enabled || volcInput(manager, true) != nil {
 				t.Fatal("disabled official package did not retain an isolated credential")
 			}
 			if err := registry.SetEnabled(ctx, id, true, "owner"); err != nil {
@@ -131,7 +131,7 @@ func TestVolcLegacyConsentAndLifecyclePostgres(t *testing.T) {
 			}
 			restart()
 			shell := registry.SnapshotExact(id)
-			if shell == nil || shell.Record.Source != extension.SourceBuiltin || shell.Record.Enabled || !sameValue(registry.SavedConfig(shell), []byte(`{}`)) || manager.extensions.voiceVolcSpec(ctx, true) != nil {
+			if shell == nil || shell.Record.Source != extension.SourceBuiltin || shell.Record.Enabled || !sameValue(registry.SavedConfig(shell), []byte(`{}`)) || volcInput(manager, true) != nil {
 				t.Fatal("uninstall resurrected the old installation")
 			}
 			if secrets, err := store.ExtensionSecrets(ctx, id); err != nil || len(secrets) != 0 {
@@ -499,11 +499,11 @@ func TestVoiceGetsTheVolcengineUpstream(t *testing.T) {
 		up.Key != "test-key-0123456789" || !strings.HasPrefix(up.URL, "wss://openspeech.bytedance.com/") {
 		t.Fatalf("PERSONA_VOICE_VOLC_CONFIG = %q (%v)", env["PERSONA_VOICE_VOLC_CONFIG"], err)
 	}
-	if strings.Contains(string(h.extensions.voiceVolcSpec(ctx, false)), "test-key") {
+	if strings.Contains(string(volcInput(h, false)), "test-key") {
 		t.Fatal("the state shows the key")
 	}
 	// Only the built-in is given that upstream: its official package is not offered over it.
-	if !h.extensions.voiceStaysBuiltin(ctx, vp) {
+	if h.extensions.handoffDecision(vp, nil).block == nil {
 		t.Fatal("the voice extension would move to its package and lose the Volcengine upstream")
 	}
 
@@ -511,7 +511,7 @@ func TestVoiceGetsTheVolcengineUpstream(t *testing.T) {
 	if code, out := putTestExtensionConfig(t, mux, base+"config", tok, `{"config": {"advanced": {"app_id": "1234567"}}}`); code != 200 {
 		t.Fatalf("app id: %d %v", code, out)
 	}
-	if raw := h.extensions.voiceVolcSpec(ctx, true); raw != nil {
+	if raw := volcInput(h, true); raw != nil {
 		t.Fatalf("with an App ID: %s", raw)
 	}
 	if code, out := putTestExtensionConfig(t, mux, base+"config", tok, `{"config": {"advanced": {"app_id": ""}}}`); code != 200 {
@@ -521,10 +521,15 @@ func TestVoiceGetsTheVolcengineUpstream(t *testing.T) {
 	if code, out := call(t, mux, "PUT", base+"enabled", tok, `{"enabled": false}`); code != 200 {
 		t.Fatalf("%d %v", code, out)
 	}
-	if raw := h.extensions.voiceVolcSpec(ctx, true); raw != nil {
+	if raw := volcInput(h, true); raw != nil {
 		t.Fatalf("switched off: %s", raw)
 	}
-	if h.extensions.voiceStaysBuiltin(ctx, vp) {
+	if h.extensions.handoffDecision(vp, nil).block != nil {
 		t.Fatal("kept built-in with nothing only it is given")
 	}
+}
+
+func volcInput(h *Manager, run bool) json.RawMessage {
+	in, _ := h.extensions.voiceSources(context.Background(), run)
+	return in.Volc
 }

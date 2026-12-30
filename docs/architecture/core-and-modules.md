@@ -670,11 +670,10 @@ extension package without its clients noticing. Only the host decides which: `mo
   without node HTTP whose `node.machines` field is the `machines` configuration property and whose configuration
   declares no other property. The built-in `voice` registers `AllowBuiltinHandoff` only for its default form row with
   no manager.json entry; a manager.json entry it took over keeps its id and upstreams and is refused by
-  `CanHandoffBuiltin`. It is also not offered while it has what the package cannot yet take: a derived upstream from a
-  quota gateway, Volcengine Speech or DeepSeek Speech (`voiceStaysBuiltin`, since only the built-in receives the
-  `PERSONA_VOICE_*_CONFIG` environment), or a computer to archive calls on (`archive_machine`; package 1.3.0 ships
-  the writer but the machine `files` routes stay closed to extension tokens until a bounded capability opens, so such
-  a hub keeps the built-in). A plain direct-upstream form row still hands off to official market 1.3.0. The iMessage
+  `CanHandoffBuiltin`. Call archiving and unreadable service settings also prevent this handoff.
+  `autohandoff.Voice` allows a saved direct service to replace borrowed services only with individual consent.
+  The preview binds the saved settings and the complete set of sources. Only the built-in receives the
+  `PERSONA_VOICE_*_CONFIG` environment. The marketplace package uses its own installation's sealed keys. The iMessage
   hand-off is likewise withheld whenever the built-in's effective reader Mac still comes
   from manager.json's `imessage.machine` (`imessageStaysBuiltin`, derived from the same resolution as
   `imessageMachine`): the row has no picked Mac, or the row is switched off even though a Mac is saved (the row's own

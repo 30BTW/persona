@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
@@ -84,6 +86,12 @@ func ProgramUsage(command string) string {
 type Voice struct {
 	// TranscriptionContribution is the id of its transcription contribution.
 	TranscriptionContribution string
+	// The module declares its protocol field and the corresponding choice labels.
+	DialectProperty string
+	DialectLabels   map[i18n.Lang]map[string]string
+	// Handoff returns the services the owner must review or a reason to stay.
+	Handoff       func(VoiceSources, *extension.Manifest) ([]string, error)
+	HandoffNotice string
 	// GatewayProvider is the upstream a quota gateway extension's settings give the extension (config, its name and
 	// API key), serialized as the extension reads PERSONA_VOICE_GATEWAY_CONFIG; false when they give none.
 	GatewayProvider func(config json.RawMessage, name, key string) (json.RawMessage, bool)
@@ -115,6 +123,13 @@ type VoiceSources struct {
 	// Volc the upstream the Volcengine Speech extension's key gives; DeepSeek the upstream the DeepSeek Speech
 	// extension's settings and key give.
 	HubJSON, Gateway, Volc, DeepSeek json.RawMessage
+	// Handoff inspects the saved form before defaults, file ownership and
+	// the selected model. Services names the sources lost in a switch.
+	Saved            json.RawMessage
+	File, Unreadable bool
+	Model            string
+	Services         []string
+	Revisions        map[string]uint64 // settings versions kept by the manager for confirmation
 }
 
 var voice = moduleswitch.NewPort[Voice]("builtinext.ProvideVoice")

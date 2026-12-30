@@ -157,8 +157,8 @@ func TestDeepSeekSpeechSetupWithoutKey(t *testing.T) {
 		t.Fatal("deepseek-speech should satisfy SpeechAllowed without x-speech-provider")
 	}
 	ctx := t.Context()
-	if raw := h.extensions.voiceDeepSeekSpec(ctx, true); raw != nil {
-		t.Fatalf("upstream derived while extension is off: %s", raw)
+	if inputs, _ := h.extensions.voiceSources(ctx, true); inputs.DeepSeek != nil {
+		t.Fatalf("upstream derived while extension is off: %s", inputs.DeepSeek)
 	}
 
 	if err := h.extensions.reg.SetEnabled(ctx, deepSeekSpeechID, true, "test"); err != nil {
@@ -168,8 +168,8 @@ func TestDeepSeekSpeechSetupWithoutKey(t *testing.T) {
 		info, err := h.TranscriptionInfo(ctx, deepSeekSpeechID+"/deepseek")
 		return err == nil && info.Protocol == 1 && info.Setup == "key"
 	})
-	if raw := h.extensions.voiceDeepSeekSpec(ctx, true); raw != nil {
-		t.Fatalf("upstream derived without a key: %s", raw)
+	if inputs, _ := h.extensions.voiceSources(ctx, true); inputs.DeepSeek != nil {
+		t.Fatalf("upstream derived without a key: %s", inputs.DeepSeek)
 	}
 
 	mux, tok := h.routes(), h.cfg.Token
@@ -229,7 +229,8 @@ func TestVoiceGetsTheDeepSeekUpstream(t *testing.T) {
 	if setup, warns := h.extensions.voiceState(ctx, vp); setup != "" || len(warns) != 0 {
 		t.Fatalf("with the DeepSeek key: setup %q, warnings %v", setup, warns)
 	}
-	raw := h.extensions.voiceDeepSeekSpec(ctx, true)
+	inputs, _ := h.extensions.voiceSources(ctx, true)
+	raw := inputs.DeepSeek
 	var got struct {
 		Key         string          `json:"key"`
 		ChatKey     string          `json:"chat_key"`
@@ -248,7 +249,8 @@ func TestVoiceGetsTheDeepSeekUpstream(t *testing.T) {
 		!strings.Contains(string(got.ChatExtra), "reasoning_effort") {
 		t.Fatalf("PERSONA_VOICE_DEEPSEEK_CONFIG = %s", raw)
 	}
-	state := h.extensions.voiceDeepSeekSpec(ctx, false)
+	inputs, _ = h.extensions.voiceSources(ctx, false)
+	state := inputs.DeepSeek
 	if state == nil || strings.Contains(string(state), "sk-main") || strings.Contains(string(state), "sk-chat") ||
 		!strings.Contains(string(state), `"key":"set"`) || !strings.Contains(string(state), `"chat_key":"set"`) {
 		t.Fatalf("state spec = %s", state)
@@ -258,20 +260,20 @@ func TestVoiceGetsTheDeepSeekUpstream(t *testing.T) {
 	if env["PERSONA_VOICE_DEEPSEEK_CONFIG"] != string(raw) {
 		t.Fatalf("voice env PERSONA_VOICE_DEEPSEEK_CONFIG = %q, want %q", env["PERSONA_VOICE_DEEPSEEK_CONFIG"], raw)
 	}
-	if !h.extensions.voiceStaysBuiltin(ctx, vp) {
+	if h.extensions.handoffDecision(vp, nil).block == nil {
 		t.Fatal("the voice extension would move to its package and lose the DeepSeek upstream")
 	}
 
 	if err := reg.SetEnabled(ctx, deepSeekSpeechID, false, "test"); err != nil {
 		t.Fatal(err)
 	}
-	if raw := h.extensions.voiceDeepSeekSpec(ctx, true); raw != nil {
-		t.Fatalf("switched off: %s", raw)
+	if inputs, _ := h.extensions.voiceSources(ctx, true); inputs.DeepSeek != nil {
+		t.Fatalf("switched off: %s", inputs.DeepSeek)
 	}
 	if setup, _ := h.extensions.voiceState(ctx, vp); setup == "" {
 		t.Fatal("voice extension needs nothing after the DeepSeek upstream disappeared")
 	}
-	if h.extensions.voiceStaysBuiltin(ctx, vp) {
+	if h.extensions.handoffDecision(vp, nil).block != nil {
 		t.Fatal("kept built-in with nothing only it is given")
 	}
 }

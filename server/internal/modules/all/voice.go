@@ -9,6 +9,8 @@ import (
 	"net/http"
 
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/extension"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modules/voice"
 )
 
@@ -17,6 +19,7 @@ func init() {
 	modules = append(modules, voice.Module{})
 	builtinext.AddProgram(voice.Module{}.Info().ID, "voice", `the built-in voice extension: the hub runs it (hub.json extensions, docs/extensions/extensions.md "Built-in voice extension")`,
 		func(ctx context.Context, _ string) error { return voice.Run(ctx) })
+	dialect, labels := voiceDialectField()
 	builtinext.ProvideVoice(voice.Module{}.Info().ID, builtinext.Voice{
 		TranscriptionContribution: voice.TranscriptionContribution,
 		GatewayProvider: func(config json.RawMessage, name, key string) (json.RawMessage, bool) {
@@ -35,15 +38,21 @@ func init() {
 			b, _ := json.Marshal(prov)
 			return b, true
 		},
+		DialectProperty: dialect,
+		DialectLabels:   labels,
 		State: func(s builtinext.VoiceSources) (string, []string, error) {
-			cfg, err := voice.Merge(voice.Sources{Form: s.Form, Key: s.Key, STTKey: s.STTKey, TTSKey: s.TTSKey, AvatarKey: s.AvatarKey,
-				AvatarRoomAPIKey: s.AvatarRoomAPIKey, AvatarRoomAPISecret: s.AvatarRoomAPISecret, HubJSON: s.HubJSON,
-				Gateway: s.Gateway, Volc: s.Volc, DeepSeek: s.DeepSeek})
-			if err != nil {
-				return "", nil, err
-			}
-			return cfg.Setup, cfg.Warnings, nil
+			return voice.State(voice.Sources(s))
 		},
+		Handoff: func(s builtinext.VoiceSources, target *extension.Manifest) ([]string, error) {
+			return voice.Handoff(voice.Sources(s), func(options json.RawMessage) bool {
+				if target == nil {
+					return true
+				}
+				schema, err := extension.ParseSchema(target.Configuration)
+				return err == nil && schema.CheckPartial(options) == nil
+			})
+		},
+		HandoffNotice: "hub-voice_extension.switch_notice",
 		Handler: func(config json.RawMessage, hubURL, hubToken string, logger *log.Logger) (http.Handler, error) {
 			cfg, err := voice.Merge(voice.Sources{HubJSON: config})
 			if err != nil {
@@ -53,4 +62,23 @@ func init() {
 		},
 		ShortenTranscriptionWaits: voice.ShortenTranscriptionWaits,
 	})
+}
+
+// voiceDialectField declares the fixed form's protocols in display order.
+func voiceDialectField() (string, map[i18n.Lang]map[string]string) {
+	labels := map[i18n.Lang]map[string]string{i18n.ZhHans: {}, i18n.Ja: {}}
+	var options []map[string]string
+	for _, id := range []string{voice.DialectLive, voice.DialectCodex, voice.DialectRealtime, voice.DialectPipeline, voice.DialectVolc} {
+		key := "hub-voice_extension.cfg_dialect_choice_" + id
+		options = append(options, map[string]string{"const": id, "title": i18n.T(i18n.En, key)})
+		for lang, titles := range labels {
+			titles[id] = i18n.T(lang, key)
+		}
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"type": "string", "title": i18n.T(i18n.En, "hub-voice_extension.cfg_dialect_title"),
+		"description": i18n.T(i18n.En, "hub-voice_extension.cfg_dialect_description"),
+		"oneOf":       options, "default": voice.DialectLive,
+	})
+	return `"dialect":` + string(raw) + ",", labels
 }

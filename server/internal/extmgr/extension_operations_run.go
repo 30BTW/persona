@@ -144,6 +144,7 @@ func (h *Manager) launch(ctx context.Context, job previewJob, from *extOp, async
 		}
 		if from != nil {
 			op.consented, op.consentedBundle = from.consented, maps.Clone(from.consentedBundle)
+			op.consentedSettings = from.consentedSettings
 		}
 	})
 	do := func() (*extension.Preview, error) {

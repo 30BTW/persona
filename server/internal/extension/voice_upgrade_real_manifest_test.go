@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -204,4 +205,79 @@ func voicePackageDir(t *testing.T, manifestRaw []byte) string {
 		}
 	}
 	return dir
+}
+
+// 1.5.1 already uses entry lists. The new top-level settings must stay
+// optional on both sides of an upgrade, including a rollback with no edits.
+func TestVoiceEntryListUpgrade(t *testing.T) {
+	ctx := t.Context()
+	r := NewRegistry(t.TempDir(), newMemStore(), rot13{}, 209901010000)
+	raw, err := os.ReadFile("../../../extensions/voice/persona-extension.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var old map[string]any
+	if err = json.Unmarshal(raw, &old); err != nil {
+		t.Fatal(err)
+	}
+	old["version"] = "1.5.1"
+	old["engines"].(map[string]any)["persona"] = ">=202612191956"
+	props := old["configuration"].(map[string]any)["properties"].(map[string]any)
+	delete(props, "chat_headers")
+	delete(props, "chat_extra")
+	legacy, _ := json.Marshal(old)
+	release := func(manifest []byte, archive string) MarketRelease {
+		return MarketRelease{Manifest: manifest, Packages: []MarketPackage{{URL: archive, SHA256: strings.Repeat("a", 64)}}}
+	}
+	previous := release(legacy, "voice-1.5.1.tar.gz")
+	current := release(raw, "voice-1.6.0.tar.gz")
+	both := releaseCatalog(t, previous, current)
+	// A published catalog keeps only the compatibility release and the latest.
+	floor := testMarketRelease(t, "1.0.1", ">=202611281613", func(m map[string]any) { m["id"] = old["id"] })
+	published := releaseCatalog(t, floor, current)
+	for _, tc := range []struct {
+		index []byte
+		build int64
+		want  string
+	}{
+		{both, 202612290529, "1.5.1"},
+		{published, 202612290529, "1.0.1"},
+		{published, 202612291201, "1.0.1"},
+		{published, 202612300000, "1.6.0"},
+		{both, 202612300000, "1.6.0"},
+		{releaseCatalog(t, previous), 202612300000, "1.5.1"},
+	} {
+		ix, warnings, err := ParseIndexForBuild(tc.index, tc.build)
+		if err != nil || len(ix.Extensions) != 1 || len(warnings) != 0 {
+			t.Fatalf("build %d: %v %v", tc.build, err, warnings)
+		}
+		e := ix.Extensions[0]
+		if e.Parsed.Version != tc.want || e.EngineProblem(tc.build) != nil {
+			t.Errorf("build %d picked %s, want %s", tc.build, e.Parsed.Version, tc.want)
+		}
+	}
+	pv, err := r.Preview(ctx, "dir:"+voicePackageDir(t, legacy), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := pv.Manifest.ID
+	if _, err = r.Install(ctx, pv.ID, pv.Digest, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err = r.SetConfig(ctx, id, []byte(`{"services":[{"kind":"codex","url":"wss://live.example.com/v1/live"}]}`), "test"); err != nil {
+		t.Fatal(err)
+	}
+	before := r.SavedConfig(r.Get(id))
+	pv, err = r.Preview(ctx, "dir:"+voicePackageDir(t, raw), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := r.Upgrade(ctx, id, pv.ID, pv.Digest, "test")
+	if err != nil || !sameJSON(before, r.SavedConfig(next)) {
+		t.Fatalf("upgrade: %v", err)
+	}
+	back, err := r.Rollback(ctx, id, "test")
+	if err != nil || !sameJSON(before, r.SavedConfig(back)) {
+		t.Fatalf("rollback: %v", err)
+	}
 }

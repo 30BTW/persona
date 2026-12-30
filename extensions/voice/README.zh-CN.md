@@ -4,7 +4,12 @@
 
 在 App 里和 Persona 实时语音对话（可选实时数字人），并在 hub 上做会议转写，语音来自**你自己的 GPT-Live 兼容实时服务**或 OpenAI 兼容的 STT + Chat LLM + TTS 流水线。这是 hub 原内置 `voice` 扩展（`personad voice`，hub 的 `server/internal/modules/voice`）的官方扩展包：ID、贡献点、密钥和设置都与内置相同，程序用官方 Go SDK 构建。1.5.1 版可以在提供 `X-Persona-Answerable-Calls` 的管理程序上接听助手主动打来的电话。
 
-需要 hub 构建号 `202612191956` 或更新（`engines.persona`）：这样的 hub 会向具名扩展令牌开放事件 socket（`GET /api/v1/ws`）和通话报告路由，认识 `style.read`（自 `202612101205` 起）和 `todos.read`，并给本包相应的具名 hub 权限。
+1.6.0 版保留原表单的 `chat_headers` 和 `chat_extra`，只对从表单带来的那条流水线生效。
+如果通话借用其他扩展的服务，请先在实时语音设置里填好自己的服务和密钥，选中并试打一通电话，再去市场单独确认升级。
+可参考 [DeepSeek 字段对应表](../../docs/extensions/deepseek-speech.md#moving-calls-to-your-own-voice-service)。
+切换后可以继续添加其他服务。管理员可在网页管理页的扩展列表中回滚。
+
+1.6.0 版要求 hub 构建号为 `202612300000` 或更新（`engines.persona`），以便在保存前校验额外请求头。1.6.0 上架后，市场目录只保留 1.0.1 和 1.6.0。旧版 hub 上已安装的 1.5.x 保持不变，新装会得到 1.0.1。升级 hub 后即可选用 1.6.0。hub 会向具名扩展令牌开放事件 socket（`GET /api/v1/ws`）和通话报告路由，认识 `style.read`（自 `202612101205` 起）和 `todos.read`，并给本包相应的具名 hub 权限。
 
 | 扩展点 | 贡献 | 行为 |
 | --- | --- | --- |

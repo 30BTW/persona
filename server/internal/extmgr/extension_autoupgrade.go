@@ -104,6 +104,7 @@ type ExtensionUpgradeNote struct {
 
 // ExtensionUpgrade is a newer version of a market plugin (GET /api/v1/plugins/-/upgrades, ExtensionView.upgrade).
 type ExtensionUpgrade struct {
+	individual       bool
 	RenameFrom       string                     `json:"rename_from,omitempty"`
 	RenameTo         string                     `json:"rename_to,omitempty"`
 	ID               string                     `json:"id"`
@@ -481,7 +482,10 @@ func (u *extensionUpgrades) candidateIn(p *extension.Extension, l i18n.Lang) (up
 		up.RenameFrom, up.RenameTo = p.Record.ID, m.ID
 	}
 	// A pending grant leaves only the explicit handoff. A package refused meanwhile is no candidate, but the owner is told.
-	if fromBuiltin && !(pending && u.h.builtinMarketUpgrade(rec, e)) && !u.h.builtinAutoMarketUpgrade(rec, e) {
+	decision := u.h.extensions.handoffDecision(p, m)
+	individual := len(decision.services) > 0
+	manual := fromBuiltin && (pending || individual) && decision.block == nil && u.h.builtinMarketUpgradePolicy(rec, e, false)
+	if fromBuiltin && !manual && (decision.block != nil || !u.h.builtinAutoMarketUpgrade(rec, e)) {
 		if pending {
 			up.State, up.AddedPermissions = upgradeNeedsConsent, extension.AddedWith(l, p.Full, p.PendingBuiltin, u.h.extensions.reg.SavedConfig(p))
 		}
@@ -533,6 +537,9 @@ func (u *extensionUpgrades) candidateIn(p *extension.Extension, l i18n.Lang) (up
 		up.State, up.Detail = upgradeOff, i18n.T(l, "hub-extension_autoupgrade.moved_to_official")
 	case up.MovedFrom != "":
 		up.State, up.Detail = upgradeNeedsConsent, i18n.T(l, "hub-extension_autoupgrade.moved_to_official")
+	case individual:
+		up.individual = true
+		up.State, up.Detail = upgradeNeedsConsent, i18n.T(l, "hub-extension_autoupgrade.handoff_individual")
 	case pending, extension.AutoUpgradeNeedsConsent(p, m):
 		up.State, up.AddedPermissions = upgradeNeedsConsent, extension.AddedWith(l, p.Full, m, saved)
 	case bundleConsent:
@@ -644,6 +651,9 @@ func upgradeConsentText(l i18n.Lang, up ExtensionUpgrade) string {
 	}
 	if up.MovedFrom != "" {
 		return i18n.T(l, "hub-extension_autoupgrade.moved_to_official")
+	}
+	if up.individual {
+		return i18n.T(l, "hub-extension_autoupgrade.handoff_individual")
 	}
 	if up.Detail != "" {
 		return i18n.T(l, "hub-extension_autoupgrade.bundle_confirmation")

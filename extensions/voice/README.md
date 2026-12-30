@@ -4,7 +4,12 @@
 
 Full-duplex voice conversations with Persona in the apps, with an optional live talking-head avatar, and meeting transcription on the hub, over **your own GPT-Live-compatible realtime service** or an OpenAI-compatible STT + Chat LLM + TTS pipeline. This is the official package of the hub's former built-in `voice` extension (`personad voice`, the hub's `server/internal/modules/voice`): the same id, contributions, secrets and settings, as a program built with the official Go SDK. Version 1.5.1 can answer assistant-initiated calls on a hub that supplies `X-Persona-Answerable-Calls`.
 
-It needs a hub at build `202612191956` or later (`engines.persona`): such a hub opens the extension event socket (`GET /api/v1/ws`) and the live-call report routes to the scoped extension token, knows `style.read` (since `202612101205`) and `todos.read`, and gives the package its scoped hub access.
+Version 1.6.0 retains the fixed form's advanced `chat_headers` and `chat_extra` for its pipeline only.
+If calls use another extension's service, save your own service and keys in Realtime voice, select it and make
+a test call before confirming its marketplace upgrade. See the [DeepSeek field mapping](../../docs/extensions/deepseek-speech.md#moving-calls-to-your-own-voice-service).
+You can add other services after switching. An administrator can roll back from the web administration page.
+
+Version 1.6.0 requires hub build `202612300000` or later (`engines.persona`) to validate extra headers before saving. Once 1.6.0 is published, the catalog will offer 1.0.1 and 1.6.0. Older hubs keep installed 1.5.x versions. New installations on those hubs get 1.0.1. Upgrade the hub to make 1.6.0 available. The hub opens the extension event socket (`GET /api/v1/ws`) and the live-call report routes to the scoped extension token, knows `style.read` (since `202612101205`) and `todos.read`, and gives the package its scoped hub access.
 
 | Extension point | Contribution | Behavior |
 | --- | --- | --- |

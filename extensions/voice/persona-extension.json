@@ -2,13 +2,13 @@
   "manifest_version": 1,
   "id": "voice",
   "name": "实时语音",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "publisher": "nwverse",
   "icon": "assets/icon.png",
   "description": "在 App 里和 Persona 实时语音对话。在“通话服务”里添加一个服务（GPT-Live、Codex、OpenAI Realtime、模型网关、火山实时对话、DeepSeek 或 OpenAI 兼容流水线），并在“识别服务/合成服务”里分别配置识别与合成地址和只属于该地址的 Key；密钥不会从别的插件读取。",
   "engines": {
     "extension_protocol": 1,
-    "persona": ">=202612191956"
+    "persona": ">=202612300000"
   },
   "runtime": {
     "http": true,
@@ -404,6 +404,21 @@
         },
         "uniqueItems": true,
         "maxItems": 16
+      },
+      "chat_headers": {
+        "type": "string",
+        "format": "http-headers",
+        "section": "advanced",
+        "maxLength": 4096,
+        "title": "附加对话请求头",
+        "description": "仅用于从单服务表单带来的流水线。请从 DeepSeek 语音设置照抄对话地址、模型、请求头和参数。请求头填 JSON 对象，不要放密钥。"
+      },
+      "chat_extra": {
+        "type": "string",
+        "section": "advanced",
+        "maxLength": 4096,
+        "title": "附加对话参数",
+        "description": "仅用于从单服务表单带来的流水线。填写 JSON 对象。DeepSeek 官方服务填 {\"thinking\":{\"type\":\"disabled\"}} 关掉思考。"
       }
     }
   }

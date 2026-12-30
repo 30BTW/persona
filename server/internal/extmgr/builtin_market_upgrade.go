@@ -16,14 +16,18 @@ import (
 // builtinMarketUpgrade checks the catalog offer and the final plan against the
 // full installation, including contributions the owner has switched off.
 func (h *Manager) builtinMarketUpgrade(rec extension.MarketRecord, entry *extension.MarketEntry) bool {
-	return h.builtinMarketUpgradePolicy(rec, entry, false)
+	return h.builtinMarketUpgradePolicy(rec, entry, false) && h.extensions.handoffDecision(h.extensions.reg.SnapshotExact(entry.Parsed.ID), entry.Parsed).block == nil
 }
 
 // builtinAutoMarketUpgrade is the unattended first-handoff compatibility check:
 // the explicit auto-handoff policy and persisted eligibility replace the
 // manual AllowBuiltinHandoff gate.
 func (h *Manager) builtinAutoMarketUpgrade(rec extension.MarketRecord, entry *extension.MarketEntry) bool {
-	return h.builtinMarketUpgradePolicy(rec, entry, true)
+	if !h.builtinMarketUpgradePolicy(rec, entry, true) {
+		return false
+	}
+	d := h.extensions.handoffDecision(h.extensions.reg.SnapshotExact(entry.Parsed.ID), entry.Parsed)
+	return d.block == nil && len(d.services) == 0
 }
 
 func (h *Manager) builtinMarketUpgradePolicy(rec extension.MarketRecord, entry *extension.MarketEntry, auto bool) bool {
@@ -87,7 +91,7 @@ func (h *Manager) builtinMarketUpgradePolicy(rec extension.MarketRecord, entry *
 	if len(needed) == 0 && old.Full.Runtime == nil && old.Full.NodeProgram() == nil {
 		return false
 	}
-	return extension.OffersEvery(needed, m) && !h.extensions.voiceStaysBuiltin(context.Background(), old) && !h.imessageStaysBuiltin(old)
+	return extension.OffersEvery(needed, m) && !h.imessageStaysBuiltin(old)
 }
 
 // builtinHandoffShape checks the host-owned shape without an installed manifest.
@@ -146,19 +150,6 @@ func (h *Manager) imessageStaysBuiltin(old *extension.Extension) bool {
 	}
 	_, legacy := h.imessageSelection(old)
 	return legacy
-}
-
-// voiceStaysBuiltin says whether the built-in voice extension has something its official package cannot take over,
-// so no upgrade is offered and the hub keeps the built-in (#16264): a quota gateway's, Volcengine Speech's or
-// DeepSeek Speech's derived upstream (#1229), which only the built-in is given (voiceSpec), or a computer to archive
-// calls on, whose machine files routes stay closed to extension tokens until a bounded archive capability ships.
-// A verified successor is past that choice: upgrading it again is the package's own update.
-func (ps *extensions) voiceStaysBuiltin(ctx context.Context, old *extension.Extension) bool {
-	if !ps.isVoice(old) {
-		return false
-	}
-	return ps.voiceGatewayState(ctx) != nil || ps.voiceVolcSpec(ctx, false) != nil || ps.voiceDeepSeekSpec(ctx, false) != nil ||
-		voiceArchiveSet(ps.reg.SavedConfig(old))
 }
 
 func (h *Manager) signedOfficialPackage(rec extension.Record) bool {

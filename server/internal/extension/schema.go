@@ -48,7 +48,7 @@ type Field struct {
 	Default  json.RawMessage `json:"default,omitempty"`
 	Required bool            `json:"required,omitempty"`
 	Enum     []Choice        `json:"enum,omitempty"`
-	Format   string          `json:"format,omitempty"` // uri | email | hostname | machine | launcher | model | effort
+	Format   string          `json:"format,omitempty"` // uri | email | hostname | machine | launcher | model | effort | http-headers
 	// LauncherField (x-launcher-field), for format model: sibling string field (format launcher) whose models this picker lists.
 	LauncherField string `json:"launcher_field,omitempty"`
 	// MachineField (x-machine-field), optional for format model: sibling string field (format machine) scoping the model catalog.
@@ -106,7 +106,7 @@ var (
 	// picker (x-os narrows both). launcher: one of the hub's launchers, by name: a form draws a picker of them.
 	// model: a model id for the sibling x-launcher-field (optionally scoped by x-machine-field).
 	// effort: a reasoning effort level supported by the sibling x-model-field.
-	formats      = []string{"uri", "email", "hostname", "machine", "launcher", "model", "effort"}
+	formats      = []string{"uri", "email", "hostname", "machine", "launcher", "model", "effort", "http-headers"}
 	sections     = []string{SectionConnection, SectionChannel, SectionInbox, SectionAdvanced}
 	systems      = []string{"darwin", "linux", "windows"}
 	hostnameLike = lazyre.New(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
@@ -399,7 +399,7 @@ func parseFieldMode(name string, raw json.RawMessage, at string, depth int, entr
 		return fail("%v", err)
 	}
 	if f.Format != "" && !slices.Contains(formats, f.Format) {
-		return fail("format %q: uri, email, hostname, machine, launcher, model or effort", f.Format)
+		return fail("format %q: %s", f.Format, strings.Join(formats, ", "))
 	}
 	if f.LauncherField != "" && f.Format != "model" {
 		return fail("x-launcher-field: only with format model")
@@ -753,6 +753,21 @@ func (f *Field) check(raw json.RawMessage, at string) error {
 			return i18n.Err("extension-status.schema_format")
 		}
 		switch f.Format {
+		case "http-headers":
+			s = strings.TrimSpace(s)
+			if s == "" {
+				break
+			}
+			var headers map[string]json.RawMessage
+			if err := json.Unmarshal([]byte(s), &headers); err != nil || headers == nil {
+				return i18n.Err("extension-status.schema_object")
+			}
+			for name := range headers {
+				key := strings.ToLower(strings.TrimSpace(name))
+				if key == "cookie" || strings.Contains(key, "key") || strings.Contains(key, "token") || strings.Contains(key, "secret") || strings.Contains(key, "auth") {
+					return i18n.Err("extension-status.schema_header_secret")
+				}
+			}
 		case "uri":
 			if u, err := url.Parse(s); err != nil || u.Scheme == "" || u.Host == "" {
 				return i18n.Err("extension-status.schema_uri")

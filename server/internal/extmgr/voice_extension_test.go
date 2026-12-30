@@ -245,7 +245,7 @@ func TestVoiceManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, ok := range []string{`{}`, `{"url":"wss://live.example.com/v1/live","dialect":"codex","models":["gpt-live-1"],"input_rate":24000,"owner":"me"}`,
+	for _, ok := range []string{`{"dialect":"volc"}`, `{"dialect":"pipeline","chat_headers":"{}","chat_extra":"{}"}`, `{}`, `{"url":"wss://live.example.com/v1/live","dialect":"codex","models":["gpt-live-1"],"input_rate":24000,"owner":"me"}`,
 		`{"url":"ws://gateway.example.com:8080/v1/live"}`,
 		`{"url":"http://127.0.0.1:11434/v1","dialect":"pipeline","stt_url":"http://127.0.0.1:8000/v1","stt_model":"Systran/faster-whisper-small","tts_url":"http://127.0.0.1:8880"}`,
 		`{"url":"https://llm.example.com/v1/chat/completions","dialect":"pipeline","stt_url":"https://stt.example.com/v1/audio/transcriptions"}`,
@@ -833,9 +833,9 @@ func TestVoiceUpgradeRollbackUpgrade(t *testing.T) {
 			t.Fatalf("upgraded again: %+v", p)
 		}
 		// Both upstreams are taken (hub.json's rt, the form's under its own id) and the form's owner kept.
-		setup, warnings, err := needsVoiceModule(t).State(builtinext.VoiceSources{Form: again.extensions.reg.Config(p), Key: "sk", HubJSON: again.extensions.voiceHubJSON()})
+		setup, warnings, err := needsVoiceModule(t).State(builtinext.VoiceSources{Form: again.extensions.reg.Config(p), Key: "sk", HubJSON: again.extensions.voice.Config})
 		if err != nil || setup != "" || len(warnings) != 0 || !strings.Contains(string(again.extensions.reg.Config(p)), "form owner") ||
-			!strings.Contains(string(again.extensions.voiceHubJSON()), `"id":"rt"`) {
+			!strings.Contains(string(again.extensions.voice.Config), `"id":"rt"`) {
 			t.Fatalf("%q %v %v", setup, warnings, err)
 		}
 	})
@@ -859,29 +859,7 @@ func TestVoiceLinksQuotaGatewayConfig(t *testing.T) {
 	ctx := context.Background()
 	reg := h.extensions.reg
 
-	gwManifest := `{"manifest_version":1,"id":"quota-relay","name":"Relay","version":"2.3.0",` +
-		`"contributes":{"quota":[{"id":"relay","name":"Relay"}]},` +
-		`"configuration":{"type":"object","properties":{"gateway_url":{"type":"string","format":"uri"},"key_kind":{"type":"string","default":"management"}}},` +
-		`"permissions":{"network":["config:gateway_url"],"launcher_keys":true},"secrets":[{"name":"gateway_key","title":"Key"}]}`
-	if err := store.PutExtension(ctx, extension.Record{
-		ID:          "quota-relay",
-		Source:      extension.SourceInstalled,
-		Version:     "2.3.0",
-		Manifest:    json.RawMessage(gwManifest),
-		Config:      json.RawMessage(`{"gateway_url":"http://127.0.0.1:8080","key_kind":"api"}`),
-		Enabled:     true,
-		InstalledAt: time.Now(),
-		UpdatedAt:   time.Now(),
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.Load(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := reg.SetSecret(ctx, "quota-relay", gatewaySecretKey, "gw-api-key-123456", "test"); err != nil {
-		t.Fatal(err)
-	}
-
+	addQuotaGateway(t, h, true)
 	vp := reg.Get(voiceExtensionID)
 	if setup, warns := h.extensions.voiceState(ctx, vp); setup != "" || len(warns) != 0 {
 		t.Fatalf("voiceState with quota gateway api key: setup=%q warns=%v", setup, warns)
@@ -1075,7 +1053,7 @@ func TestReview34216ChatHeaders(t *testing.T) {
 	if !slices.Contains(v.Warnings, i18n.T(i18n.Default, "hub-voice_extension.warn_chat_headers")) {
 		t.Fatalf("view warnings missing chat_headers: %v", v.Warnings)
 	}
-	setup, warnings, err := needsVoiceModule(t).State(builtinext.VoiceSources{Form: h.extensions.reg.Config(h.extensions.reg.Get("talk")), HubJSON: h.extensions.voiceHubJSON()})
+	setup, warnings, err := needsVoiceModule(t).State(builtinext.VoiceSources{Form: h.extensions.reg.Config(h.extensions.reg.Get("talk")), HubJSON: h.extensions.voice.Config})
 	if err != nil || setup != "" || !slices.Contains(warnings, "chat_headers") {
 		t.Fatalf("State = %q %v %v, want chat_headers warning", setup, warnings, err)
 	}

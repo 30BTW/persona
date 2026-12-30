@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -265,5 +266,144 @@ func TestPluginWithoutAnUpstream(t *testing.T) {
 	}
 	if _, ok := <-a.frames; ok {
 		t.Fatal("the conversation stays open")
+	}
+}
+
+func TestFixedPipelineChat(t *testing.T) {
+	for _, tc := range []struct{ name, url, model, headers, extra, session, chatKey, voice string }{
+		{"default", deepSeekChatURL, deepSeekChatModel, "", defaultDeepSeekChatExtra, "", "speech-test", "stella"},
+		{"OpenCode Go", "https://opencode.ai/zen/go", "deepseek-v4.1-flash", `{"x-opencode-session":"example"}`, `{"reasoning_effort":"none"}`, "example", "chat-test", "tide"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fmt.Sprintf(`{"services":[{"_id":"key","kind":"pipeline","url":%q,"default_model":%q},{"_id":"separate","kind":"pipeline","url":"https://other.example.com/v1","default_model":"other"}],"models":[%q],"chat_headers":%q,"chat_extra":%q,
+  "stt_services":[{"_id":"stt_key","url":%q,"format":"deepseek"}],
+  "tts_services":[{"_id":"tts_key","url":%q,"format":"deepseek","voice":%q}]}`, tc.url, tc.model, tc.model, tc.headers, tc.extra, deepSeekSTTURL, deepSeekTTSURL, tc.voice)
+			cfg, err := parseSettings([]byte(raw), map[string]string{"key": tc.chatKey, "separate": "other-test", "stt_key": "speech-test", "tts_key": "speech-test"})
+			if err != nil || len(cfg.Providers) != 2 {
+				t.Fatalf("services: %v %v", err, cfg.Warnings)
+			}
+			url, _, _ := DerivePipelineChatURL(tc.url)
+			speech, _ := resolveTTS(deepSeekTTSURL, "", tc.voice, 0, nil, "speech-test", "deepseek")
+			want := Provider{ID: FormProvider, URL: url, Dialect: DialectPipeline, Key: tc.chatKey, Models: []string{tc.model}, DefaultModel: tc.model,
+				STTURL: deepSeekSTTURL, STTFormat: SpeechFormatDeepSeek, STTModel: DefaultSTTModel, STTKey: "speech-test",
+				TTSURL: deepSeekTTSURL, TTSFormat: SpeechFormatDeepSeek, TTSDefaultVoice: tc.voice, TTSModel: DefaultTTSModel, TTSSampleRate: 24000, ttsCredential: "speech-test", ttsEndpoint: speech, ChatExtra: json.RawMessage(tc.extra)}
+			if tc.session != "" {
+				want.ChatHeaders = map[string]string{"x-opencode-session": tc.session}
+			}
+			if !reflect.DeepEqual(cfg.Providers[0], want) {
+				t.Error("fixed service differs from the resolved speech provider")
+			}
+			checkFixedRequest(t, cfg.Providers[0], tc.session, tc.extra)
+			checkFixedRequest(t, cfg.Providers[1], "", "")
+			var fields map[string]any
+			if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+				t.Fatal(err)
+			}
+			fields["chat_headers"], fields["chat_extra"] = `{"Authorization":"forbidden","x-bad":42,"x-good":"keep"}`, "[]"
+			bad, _ := json.Marshal(fields)
+			cfg, err = parseSettings(bad, map[string]string{"key": tc.chatKey, "separate": "other-test", "stt_key": "speech-test", "tts_key": "speech-test"})
+			if err != nil || len(cfg.Providers) == 0 || !slices.Contains(cfg.Warnings, WarnChatHeaders) || !slices.Contains(cfg.Warnings, WarnChatExtra) ||
+				len(cfg.Providers[0].ChatExtra) != 0 || !reflect.DeepEqual(cfg.Providers[0].ChatHeaders, map[string]string{"x-good": "keep"}) {
+				t.Fatalf("reserved or malformed options survived: %v %v", err, cfg.Warnings)
+			}
+		})
+	}
+}
+
+// Check the resolved destination first, then send the actual request to a local recorder.
+func checkFixedRequest(t *testing.T, p Provider, session, extra string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		if r.Header.Get("X-Opencode-Session") != session || r.Header.Get("Authorization") != "Bearer "+p.Key || string(body["model"]) != fmt.Sprintf("%q", p.DefaultModel) {
+			t.Error("wrong chat routing or credential")
+		}
+		var want map[string]json.RawMessage
+		if extra != "" {
+			if err := json.Unmarshal([]byte(extra), &want); err != nil {
+				t.Error(err)
+			}
+		}
+		for _, name := range []string{"thinking", "reasoning_effort"} {
+			if string(body[name]) != string(want[name]) {
+				t.Errorf("unexpected %s field", name)
+			}
+		}
+		io.WriteString(w, "{}")
+	}))
+	defer srv.Close()
+	up, err := newPipelineLink(t.Context(), &p, p.DefaultModel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.CloseNow()
+	link := up.(*pipelineLink)
+	if link.chatURL != p.URL {
+		t.Fatal("chat destination changed")
+	}
+	link.chatURL = srv.URL
+	res, err := link.doChatRequest(t.Context(), p.DefaultModel, []pipelineChatMessage{{Role: "user", Content: "hi"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+}
+
+// A caller reselects the form service before upgrading. Its custom prefix
+// and default still reach that one address if the derived prefix is gone.
+func TestFixedRealtimeSelection(t *testing.T) {
+	for _, kind := range []string{KindCodex, KindVolc} {
+		t.Run(kind, func(t *testing.T) {
+			requests := make(chan *http.Request, 1)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer conn.CloseNow()
+				requests <- r.Clone(t.Context())
+				_, _, _ = conn.Read(r.Context())
+			}))
+			defer srv.Close()
+			url := "ws" + strings.TrimPrefix(srv.URL, "http") + "/v1/live"
+			raw := fmt.Sprintf(`{"services":[{"_id":"key","url":%q,"kind":%q}]}`, url, kind)
+			cfg, err := parseSettings([]byte(raw), map[string]string{"key": "form-test", "gateway_key": "unused-test"})
+			if err != nil || len(cfg.Providers) != 1 {
+				t.Fatalf("form service: %v", err)
+			}
+			catalog := &catalog{cfg: &cfg}
+			if _, _, err := catalog.resolve(t.Context(), "gateway/gpt-live-1-codex"); err == nil {
+				t.Fatal("stale model silently selected another service")
+			}
+			p, model, err := catalog.resolve(t.Context(), "")
+			if err != nil || p.ID != FormProvider {
+				t.Fatalf("default model: %v", err)
+			}
+			chosen, _, err := catalog.resolve(t.Context(), FormProvider+"/"+model)
+			if err != nil || chosen != p {
+				t.Fatal("the chosen form model was lost")
+			}
+			ep, err := cfg.TTSFor(t.Context(), p)
+			if err != nil || ep.Configured() {
+				t.Fatal("unexpected external speech")
+			}
+			up, err := dialUpstream(t.Context(), p, newWire(p.Dialect), model)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer up.CloseNow()
+			r := <-requests
+			auth, api := "Bearer form-test", ""
+			if kind == KindVolc {
+				auth, api = "", "form-test"
+			}
+			if r.URL.Path != "/v1/live" || r.Header.Get("Authorization") != auth || r.Header.Get("X-Api-Key") != api {
+				t.Fatal("wrong endpoint or credential")
+			}
+		})
 	}
 }

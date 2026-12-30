@@ -878,6 +878,7 @@ func (r *Registry) Secrets(ctx context.Context, id string) (map[string]string, e
 }
 
 // SecretsSet says which declared fixed and live entry secrets have a value.
+// A nil result means the store could not be read.
 func (r *Registry) SecretsSet(ctx context.Context, p *Extension) map[string]bool {
 	out := map[string]bool{}
 	if p == nil {
@@ -901,7 +902,7 @@ func (r *Registry) SecretsSet(ctx context.Context, p *Extension) map[string]bool
 	}
 	sealed, err := r.store.ExtensionSecrets(ctx, p.Record.StorageKey())
 	if err != nil {
-		return out
+		return nil
 	}
 	for name := range names {
 		_, out[name] = sealed[name]

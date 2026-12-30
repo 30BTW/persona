@@ -66,7 +66,8 @@ type CatalogItem struct {
 	// PackMemberCount is how many extensions an extension pack brings; 0 and omitted for any other entry.
 	PackMemberCount int `json:"pack_member_count,omitempty"`
 	// Problem: why this hub cannot install it (no package for its platform, a newer hub needed); "" when it can.
-	Problem string `json:"problem,omitempty"`
+	Problem    string `json:"problem,omitempty"`
+	individual bool
 	// A newer release that needs an updated hub, independent of the active version's installability.
 	LatestIncompatibleVersion string `json:"latest_incompatible_version,omitempty"`
 	LatestIncompatibleReason  string `json:"latest_incompatible_reason,omitempty"`
@@ -271,7 +272,12 @@ func (h *Manager) catalogCandidate(l i18n.Lang, s *marketState, e *extension.Mar
 		it.Upgradable = cur.Record.Source == extension.SourceInstalled && extension.NewerVersion(m.Version, cur.Record.Version)
 		switch {
 		case cur.Record.Source == extension.SourceBuiltin:
-			it.Upgradable = h.extensions.reg.CanHandoffBuiltin(m.ID) && h.builtinMarketUpgrade(s.rec, e)
+			d := h.extensions.handoffDecision(cur, m)
+			it.Upgradable = d.block == nil && h.builtinMarketUpgradePolicy(s.rec, e, false)
+			it.individual = len(d.services) > 0
+			if d.block != nil && it.Problem == "" {
+				it.Problem = i18n.Localize(d.block, l)
+			}
 		case cur.Record.BuiltinPredecessor:
 			it.Upgradable = it.Upgradable && cur.Record.VerifiedBuiltinPredecessor() && h.builtinMarketUpgrade(s.rec, e)
 		}

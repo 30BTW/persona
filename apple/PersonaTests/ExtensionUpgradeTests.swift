@@ -17,6 +17,11 @@ struct ExtensionUpgradeTests {
      "permissions":[]}
     """#
 
+    @Test func consentWithoutAddedPermissionsUsesTheProvidedReason() {
+        let u = ExtensionUpgrade(id: "example", market: "m1", from: "1", to: "2", state: "needs_permission", detail: "Review the services first")
+        #expect(ExtensionText.upgradeDetail(u) == "Review the services first")
+    }
+
     @Test func aMarketExtensionsUpgradeDecodes() throws {
         let d = try JSON.decoder.decode(HubExtensionDetail.self, from: Data(Self.gateway.utf8))
         let p = d.plugin

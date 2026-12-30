@@ -205,17 +205,21 @@ func (p *Provider) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
+	p.readChatHeaders(raw.ChatHeaders)
+	return nil
+}
+
+func (p *Provider) readChatHeaders(raw json.RawMessage) {
 	p.ChatHeaders, p.chatHeadersDropped = nil, false
-	if trimmed := bytes.TrimSpace(raw.ChatHeaders); len(trimmed) == 0 || string(trimmed) == "null" {
-		return nil
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || string(trimmed) == "null" {
+		return
 	}
 	var entries map[string]json.RawMessage
-	if err := json.Unmarshal(raw.ChatHeaders, &entries); err != nil || entries == nil {
+	if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
 		p.chatHeadersDropped = true
-		return nil
+		return
 	}
 	p.ChatHeaders, p.chatHeadersDropped = lenientChatHeaders(entries)
-	return nil
 }
 
 // lenientChatHeaders reads chat_headers entries one by one: an entry whose value is not a JSON string, is null or is

@@ -928,13 +928,14 @@ func TestPrintUpgrades(t *testing.T) {
 	b.Reset()
 	printUpgrades(i18n.En, &b, upgradesView{Auto: true, Upgrades: []ExtensionUpgrade{
 		{ID: "example-a", From: "1.0.0", To: "1.1.0", State: upgradeWaitingIdle, Detail: "in use"},
+		{ID: "review", Market: "m1", State: upgradeNeedsConsent, Detail: "Review the services first"},
 		{ID: "example-b", Market: "m1", From: "0.6.0", To: "0.7.0", State: upgradeNeedsConsent,
 			AddedPermissions: []extension.PermissionLine{{Title: "Access more network hosts", Detail: "api.example.com"}}},
 		{ID: "example-c", From: "2.0.0", To: "2.1.0", State: upgradeSkipped},
 	}})
 	out = b.String()
 	for _, want := range []string{"Extension auto-upgrade: on", "Upgradable:", "waiting until idle: in use",
-		"Waiting for your confirmation:", "Access more network hosts", "(Settings › Extensions in the app, or personad extension install market:m1/example-b)",
+		"Waiting for your confirmation:", "Review the services first", "Access more network hosts", "(Settings › Extensions in the app, or personad extension install market:m1/example-b)",
 		"Skipped:", "rolled back"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("no %q in:\n%s", want, out)

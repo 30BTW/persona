@@ -1,6 +1,7 @@
 package extmgr
 
 import (
+	"maps"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/extension"
@@ -63,7 +64,7 @@ func (h *Manager) opPreviewed(op *extOp, pv *extension.Preview, goOn func(refs [
 			v.Market, v.Source = pv.Market, extension.MarketOrigin(pv.Market, m.ID)
 		}
 		setStep(v, extension.StepCheck, extension.StepDone)
-		auto = op.consented != "" && op.consented == pv.Digest && len(pv.Unresolved) == 0
+		auto = op.consented != "" && op.consented == pv.Digest && len(pv.Unresolved) == 0 && maps.Equal(pv.HandoffSettings, op.consentedSettings)
 		var bundleIDs []string
 		for _, b := range pv.Bundle {
 			if op.consentedBundle[b.Manifest.ID] != b.Digest {
@@ -188,6 +189,14 @@ func (h *Manager) installing(op *extOp, pv *extension.Preview, digest string) {
 		if pv != nil {
 			if op.consented == "" {
 				op.consented = pv.Digest // an upgrade asking for nothing more needs no digest
+			}
+			// The saved form alone can be retried. Giving up even one source needs the owner again.
+			op.consentedSettings = pv.HandoffSettings
+			for id := range pv.HandoffSettings {
+				if id != pv.Manifest.ID {
+					op.consented = ""
+					break
+				}
 			}
 			for _, b := range pv.Bundle {
 				op.consentedBundle[b.Manifest.ID] = b.Digest

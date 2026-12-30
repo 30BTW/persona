@@ -1081,7 +1081,7 @@ func printUpgrades(l i18n.Lang, w io.Writer, v upgradesView) {
 			switch {
 			case up.State == upgradeNeedsConsent:
 				// A renamed extension is in its market under its new ID (#2511).
-				line += "  " + i18n.T(l, "extmgr-cli.upgrade_consent", i18n.Args{"detail": upgradeConsentText(l, up),
+				line += "  " + i18n.T(l, "extmgr-cli.upgrade_consent", i18n.Args{"detail": cmp.Or(up.Detail, upgradeConsentText(l, up)),
 					"command": clitext.Named("personad extension install market:" + up.Market + "/" + cmp.Or(up.RenameTo, up.ID))})
 			case up.Detail != "":
 				line += "  " + i18n.T(l, "extmgr-cli.upgrade_state_detail", i18n.Args{"state": i18n.T(l, what[up.State]), "detail": up.Detail})

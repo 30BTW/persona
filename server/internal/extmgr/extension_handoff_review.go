@@ -59,6 +59,8 @@ func (h *Manager) handoffReview(ctx context.Context, l i18n.Lang, p *extension.E
 	switch {
 	case item.Problem != "":
 		line.Detail = item.Problem
+	case item.individual:
+		line.Detail = i18n.T(l, "hub-extension_autoupgrade.handoff_individual")
 	case !item.Upgradable && p.PendingBuiltin != nil: // its package fits once the built-in's own permissions are approved
 		line.Detail = i18n.T(l, "extension-status.pending_permissions")
 	case !item.Upgradable:

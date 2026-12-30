@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -13,13 +14,14 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/nwverse/persona/server/internal/moduleswitch"
-
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/builtinext"
+	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extension/host"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
 // The built-in voice extension, `personad voice` (docs/extensions/extensions.md "Built-in voice extension", docs/assistant/voice.md
@@ -69,9 +71,10 @@ var voiceAvatarSecrets = []string{voiceAvatarSecretKey, voiceAvatarRoomKeySecret
 func voiceBasePropertiesSchema() string {
 	ct := func(key string) string { return i18n.T(i18n.En, "hub-voice_extension.cfg_"+key) }
 	q := jsonString
+	voice, _ := builtinext.VoiceExtension(moduleswitch.Set{})
 	return `"url": {"type": "string", "title": ` + q(ct("url_title")) + `, "description": ` + q(ct("url_description")) + `, "pattern": "^(?:wss?|https?)://[^/?#\\s]+"},` +
 		`"name": {"type": "string", "title": ` + q(ct("name_title")) + `, "description": ` + q(ct("name_description")) + `, "default": "GPT-Live"},` +
-		`"dialect": {"type": "string", "title": ` + q(ct("dialect_title")) + `, "oneOf": [{"const": "live", "title": ` + q(ct("dialect_choice_live")) + `}, {"const": "codex", "title": ` + q(ct("dialect_choice_codex")) + `}, {"const": "realtime", "title": ` + q(ct("dialect_choice_realtime")) + `}, {"const": "pipeline", "title": ` + q(ct("dialect_choice_pipeline")) + `}], "default": "live"},` +
+		voice.DialectProperty +
 		`"models": {"type": "array", "title": ` + q(ct("models_title")) + `, "description": ` + q(ct("models_description")) + `, "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"}, "uniqueItems": true},` +
 		`"default_model": {"type": "string", "title": ` + q(ct("default_model_title")) + `, "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"},` +
 		`"input_rate": {"type": "integer", "title": ` + q(ct("input_rate_title")) + `, "description": ` + q(ct("input_rate_description")) + `, "enum": [16000, 24000]},` +
@@ -85,79 +88,27 @@ func voiceBasePropertiesSchema() string {
 // endpoint properties in fixed order (#17843, #32085).
 func voiceConfigSchema() json.RawMessage {
 	t := func(key string) string { return i18n.T(i18n.En, "hub-voice_extension.manifest_"+key) }
-	type field = map[string]any
-	sttURL, _ := json.Marshal(field{
-		"type":        "string",
-		"title":       t("stt_url_title"),
-		"description": t("stt_url_description"),
-		"pattern":     `^https?://[^/?#@\s]+(/[^?#\s]*)?$`,
-	})
-	sttModel, _ := json.Marshal(field{
-		"type":        "string",
-		"title":       t("stt_model_title"),
-		"description": t("stt_model_description"),
-		"maxLength":   128,
-		"pattern":     `^\S+$`,
-	})
-	// No default: an empty field keeps the format hub.json sets (openai when neither sets one), so a schema
-	// default would override a hub.json deepseek with openai (#34189 review).
-	sttFormat, _ := json.Marshal(field{
-		"type":        "string",
-		"title":       t("stt_format_title"),
-		"description": t("stt_format_description"),
-		"enum":        []string{"openai", "deepseek"},
-		"section":     "advanced",
-	})
-	ttsURL, _ := json.Marshal(field{
-		"type":        "string",
-		"title":       t("tts_url_title"),
-		"description": t("tts_url_description"),
-		"pattern":     `^https?://[^/?#@\s]+(/[^?#\s]*)?$`,
-	})
-	ttsModel, _ := json.Marshal(field{
-		"type":        "string",
-		"title":       t("tts_model_title"),
-		"description": t("tts_model_description"),
-		"maxLength":   128,
-		"pattern":     `^\S+$`,
-	})
-	// No default, as stt_format.
-	ttsFormat, _ := json.Marshal(field{
-		"type":        "string",
-		"title":       t("tts_format_title"),
-		"description": t("tts_format_description"),
-		"enum":        []string{"openai", "deepseek"},
-		"section":     "advanced",
-	})
-	ttsDefaultVoice, _ := json.Marshal(field{
-		"type":        "string",
-		"title":       t("tts_default_voice_title"),
-		"description": t("tts_default_voice_description"),
-		"pattern":     `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`,
-	})
-	ttsSampleRate, _ := json.Marshal(field{
-		"type":        "integer",
-		"title":       t("tts_sample_rate_title"),
-		"description": t("tts_sample_rate_description"),
-		"minimum":     8000,
-		"maximum":     48000,
-	})
-	ttsSendLanguage, _ := json.Marshal(field{
-		"type":        "boolean",
-		"title":       t("tts_send_language_title"),
-		"description": t("tts_send_language_description"),
-		"default":     true,
-	})
+	// The fixed fields that migrate into recognition and synthesis entries have
+	// identical constraints. No default format may override a hub.json selection.
+	field := func(name, kind string, spec map[string]any) string {
+		spec["type"] = kind
+		spec["title"] = t(name + "_title")
+		spec["description"] = t(name + "_description")
+		raw, _ := json.Marshal(spec)
+		return `,"` + name + `":` + string(raw)
+	}
+	speech := func(prefix string) string {
+		return field(prefix+"_url", "string", map[string]any{"pattern": `^https?://[^/?#@\s]+(/[^?#\s]*)?$`}) +
+			field(prefix+"_model", "string", map[string]any{"maxLength": 128, "pattern": `^\S+$`}) +
+			field(prefix+"_format", "string", map[string]any{"enum": []string{"openai", "deepseek"}, "section": "advanced"})
+	}
 	return json.RawMessage(`{"type":"object","properties":{` + voiceBasePropertiesSchema() +
-		`,"stt_url":` + string(sttURL) +
-		`,"stt_model":` + string(sttModel) +
-		`,"stt_format":` + string(sttFormat) +
-		`,"tts_url":` + string(ttsURL) +
-		`,"tts_model":` + string(ttsModel) +
-		`,"tts_format":` + string(ttsFormat) +
-		`,"tts_default_voice":` + string(ttsDefaultVoice) +
-		`,"tts_sample_rate":` + string(ttsSampleRate) +
-		`,"tts_send_language":` + string(ttsSendLanguage) +
+		field("chat_headers", "string", map[string]any{"format": "http-headers", "section": "advanced", "maxLength": 4096}) +
+		field("chat_extra", "string", map[string]any{"section": "advanced", "maxLength": 4096}) +
+		speech("stt") + speech("tts") +
+		field("tts_default_voice", "string", map[string]any{"pattern": `^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$`}) +
+		field("tts_sample_rate", "integer", map[string]any{"minimum": 8000, "maximum": 48000}) +
+		field("tts_send_language", "boolean", map[string]any{"default": true}) +
 		voiceAvatarPropertiesSchema() + `}}`)
 }
 
@@ -198,6 +149,7 @@ func voiceAvatarPropertiesSchema() string {
 // extension itself (an owner-chosen name), the caller clears the translated Name so that name wins in every
 // language instead of being replaced by the localized default.
 func voiceTranslations() extension.Translations {
+	voice, _ := builtinext.VoiceExtension(moduleswitch.Set{})
 	out := extension.Translations{}
 	for _, l := range []i18n.Lang{i18n.ZhHans, i18n.Ja} {
 		t := func(key string) string { return i18n.T(l, "hub-voice_extension.manifest_"+key) }
@@ -208,7 +160,9 @@ func voiceTranslations() extension.Translations {
 			Configuration: map[string]*extension.FieldText{
 				"url":                  {Title: ct("url_title"), Description: ct("url_description")},
 				"name":                 {Title: ct("name_title"), Description: ct("name_description")},
-				"dialect":              {Title: ct("dialect_title"), Choices: map[string]string{"live": ct("dialect_choice_live"), "codex": ct("dialect_choice_codex"), "realtime": ct("dialect_choice_realtime"), "pipeline": ct("dialect_choice_pipeline")}},
+				"dialect":              {Title: ct("dialect_title"), Description: ct("dialect_description"), Choices: maps.Clone(voice.DialectLabels[l])},
+				"chat_headers":         {Title: t("chat_headers_title"), Description: t("chat_headers_description")},
+				"chat_extra":           {Title: t("chat_extra_title"), Description: t("chat_extra_description")},
 				"models":               {Title: ct("models_title"), Description: ct("models_description")},
 				"default_model":        {Title: ct("default_model_title")},
 				"input_rate":           {Title: ct("input_rate_title"), Description: ct("input_rate_description")},
@@ -377,17 +331,6 @@ func (ps *extensions) voiceDefaultTranscriber(p *extension.Extension) bool {
 	return ps.isVoice(p) || ps.voiceOfficialPackage(p)
 }
 
-// voiceArchiveSet says whether p's saved settings name a computer to archive calls on (archive_machine): the
-// official package cannot write that archive until a narrow, archive_dir-bounded machine files capability is opened
-// to extension tokens, so such a hub keeps the built-in (voiceStaysBuiltin, builtinMarketUpgrade).
-func voiceArchiveSet(config json.RawMessage) bool {
-	var f struct {
-		ArchiveMachine string `json:"archive_machine"`
-	}
-	_ = json.Unmarshal(config, &f)
-	return strings.TrimSpace(f.ArchiveMachine) != ""
-}
-
 const gatewaySecretKey = "gateway_key"
 
 // voiceSpec gives the built-in voice extension what the hub.json entry it took over had (docs/assistant/voice.md "How the
@@ -410,9 +353,8 @@ func (ps *extensions) voiceSpec(p *extension.Extension, s *host.Spec) {
 			s.Env = append(s.Env, "PERSONA_VOICE_HUB_CONFIG="+string(c.Config))
 		}
 	}
-	raw := ps.voiceGatewaySpec(context.Background())
-	volc := ps.voiceVolcSpec(context.Background(), true)
-	deepseek := ps.voiceDeepSeekSpec(context.Background(), true)
+	inputs, _ := ps.voiceSources(context.Background(), true)
+	raw, volc, deepseek := inputs.Gateway, inputs.Volc, inputs.DeepSeek
 	ps.mu.Lock()
 	ps.voiceGatewaySent, ps.voiceVolcSent, ps.voiceDeepSeekSent = string(raw), string(volc), string(deepseek)
 	ps.mu.Unlock()
@@ -451,34 +393,6 @@ func volcOldConsole(config json.RawMessage) bool {
 	return strings.TrimSpace(c.Advanced.AppID) != ""
 }
 
-// voiceVolcSpec is the upstream the built-in Volcengine Speech extension's key gives the voice extension (#1229,
-// docs/extensions/volcengine-speech.md "Relation to #1229"): one key for meetings and calls, while that extension is
-// on with its key. withKey false only says whether there is one (the key as "set"), without unsealing it.
-func (ps *extensions) voiceVolcSpec(ctx context.Context, withKey bool) json.RawMessage {
-	voice, ok := builtinext.VoiceExtension(ps.modules())
-	if ps == nil || ps.reg == nil || !ok || voice.VolcProvider == nil {
-		return nil
-	}
-	provider, epoch := ps.reg.SnapshotExactWithSettingsEpoch(volcSpeechID)
-	if !trustedVolcSpeech(provider) || !provider.SpeechAllowed() || volcOldConsole(ps.reg.Config(provider)) {
-		return nil
-	}
-	name := provider.SpeechProvider().Credential
-	if !ps.reg.SecretsSet(ctx, provider)[name] {
-		return nil
-	}
-	key := "set"
-	if withKey {
-		secrets, err := ps.programSecrets(ctx, provider.Record.ID)
-		if err != nil || ps.reg.SettingsMoved(provider.Record.ID, epoch) {
-			return nil
-		}
-		key = secrets[name]
-	}
-	b, _ := voice.VolcProvider(provider.Full.Name, key)
-	return b
-}
-
 // deepSeekSpeechForm is the DeepSeek Speech extension's settings form (its manifest's configuration).
 type deepSeekSpeechForm struct {
 	Voice     string `json:"voice"`
@@ -500,146 +414,180 @@ func trustedDeepSeekSpeech(provider *extension.Extension) bool {
 		(provider.Record.Source == extension.SourceBuiltin && provider.Record.UsesPublicRuntime() || provider.Record.TrustedBuiltin())
 }
 
-// voiceDeepSeekSpec is the upstream the built-in DeepSeek Speech extension's settings and key give the voice extension
-// (docs/extensions/deepseek-speech.md): a pipeline provider whose chat settings come from the form and whose STT and
-// TTS use the same key. withKey false only says whether there is one (keys as "set"), without unsealing them.
-func (ps *extensions) voiceDeepSeekSpec(ctx context.Context, withKey bool) json.RawMessage {
-	if ps == nil || ps.reg == nil {
-		return nil
-	}
-	provider, epoch := ps.reg.SnapshotExactWithSettingsEpoch(deepSeekSpeechID)
-	if !trustedDeepSeekSpeech(provider) || !provider.Record.Enabled {
-		return nil
-	}
-	secretsSet := ps.reg.SecretsSet(ctx, provider)
-	if !secretsSet["key"] {
-		return nil
-	}
-	key, chatKey := "set", ""
-	if withKey {
-		secrets, err := ps.programSecrets(ctx, provider.Record.ID)
-		if err != nil || ps.reg.SettingsMoved(provider.Record.ID, epoch) {
-			return nil
-		}
-		key, chatKey = strings.TrimSpace(secrets["key"]), strings.TrimSpace(secrets["chat_key"])
-		if key == "" {
-			return nil
-		}
-	} else if secretsSet["chat_key"] {
-		chatKey = "set"
-	}
-	var form deepSeekSpeechForm
-	_ = json.Unmarshal(ps.reg.Config(provider), &form)
-	payload := struct {
-		Key         string          `json:"key"`
-		ChatKey     string          `json:"chat_key,omitempty"`
-		Voice       string          `json:"voice,omitempty"`
-		ChatURL     string          `json:"chat_url,omitempty"`
-		ChatModel   string          `json:"chat_model,omitempty"`
-		ChatHeaders json.RawMessage `json:"chat_headers,omitempty"`
-		ChatExtra   json.RawMessage `json:"chat_extra,omitempty"`
-	}{
-		Key:         key,
-		ChatKey:     chatKey,
-		Voice:       form.Voice,
-		ChatURL:     form.Advanced.ChatURL,
-		ChatModel:   form.ChatModel,
-		ChatHeaders: form.Advanced.ChatHeaders,
-		ChatExtra:   form.Advanced.ChatExtra,
-	}
-	b, _ := json.Marshal(payload)
-	return b
+type handoffCheck struct {
+	block     error
+	services  []string
+	revisions map[string]uint64
+	notice    string
+	fromFile  bool
 }
 
-// voiceGatewaySpec returns the serialized provider (the extension's Provider) derived from an enabled quota gateway extension's settings
-// and secret when it has a valid gateway_url and an API key.
-func (ps *extensions) voiceGatewaySpec(ctx context.Context) json.RawMessage {
-	voice, ok := builtinext.VoiceExtension(ps.modules())
-	if ps == nil || ps.reg == nil || !ok {
-		return nil
+func (ps *extensions) handoffDecision(p *extension.Extension, target *extension.Manifest) (d handoffCheck) {
+	if !ps.isVoice(p) {
+		return d
 	}
-	for _, p := range ps.reg.List() {
-		if !p.Record.Enabled || p.Manifest.Kind() != "quota" {
-			continue
-		}
-		secrets, err := ps.programSecrets(ctx, p.Record.ID)
-		if err != nil {
-			continue
-		}
-		name := p.Manifest.Name
-		if p.Full != nil && p.Full.Name != "" {
-			name = p.Full.Name
-		}
-		if b, ok := voice.GatewayProvider(ps.reg.Config(p), name, secrets[gatewaySecretKey]); ok {
-			return b
-		}
+	ctx := context.Background()
+	in, voice := ps.voiceSources(ctx, false)
+	if voice.Handoff == nil {
+		return d
 	}
-	return nil
+	if len(in.Services) > 0 {
+		selected, err := buswire.Call(ctx, assistantCaller(ps.h.callAssistant), assistantwire.ModelsUsableMethod,
+			assistantwire.ModelsUsableParams{Purpose: "plugin." + p.Record.ID})
+		in.Model, in.Unreadable = selected.Model, in.Unreadable || err != nil
+	}
+	d.services, d.block = voice.Handoff(in, target)
+	d.revisions, d.notice, d.fromFile = in.Revisions, voice.HandoffNotice, in.File
+	return d
 }
 
-// voiceGatewayState returns a placeholder provider derived from an enabled quota gateway extension's settings
-// without unsealing the secret (only checking whether gateway_key is set).
-func (ps *extensions) voiceGatewayState(ctx context.Context) json.RawMessage {
-	voice, ok := builtinext.VoiceExtension(ps.modules())
-	if ps == nil || ps.reg == nil || !ok {
-		return nil
-	}
-	for _, p := range ps.reg.List() {
-		if !p.Record.Enabled || p.Manifest.Kind() != "quota" || !ps.reg.SecretsSet(ctx, p)[gatewaySecretKey] {
-			continue
-		}
-		name := p.Manifest.Name
-		if p.Full != nil && p.Full.Name != "" {
-			name = p.Full.Name
-		}
-		if b, ok := voice.GatewayProvider(ps.reg.Config(p), name, "set"); ok {
-			return b
-		}
-	}
-	return nil
-}
-
-// voiceHubJSON is the config of the hub.json entry the built-in voice extension took over (nil without one).
-func (ps *extensions) voiceHubJSON() json.RawMessage {
-	if ps.voice == nil {
-		return nil
-	}
-	return ps.voice.Config
-}
-
-// voiceState is what the built-in voice extension lacks before a conversation can start (its Config.Setup) and the
-// settings it does not take, merged as the extension merges them. It runs either way; the apps offer voice only once
-// it has an upstream. Only whether the key is set is read: its value stays sealed.
-func (ps *extensions) voiceState(ctx context.Context, p *extension.Extension) (setup string, warnings []string) {
-	secretsSet := ps.reg.SecretsSet(ctx, p)
-	key, sttKey, ttsKey := "", "", ""
-	if secretsSet[voiceSecretKey] {
-		key = "set"
-	}
-	if secretsSet[voiceSTTSecretKey] {
-		sttKey = "set"
-	}
-	if secretsSet[voiceTTSSecretKey] {
-		ttsKey = "set"
-	}
-	avatar := map[string]string{}
-	for _, name := range voiceAvatarSecrets {
-		if secretsSet[name] {
-			avatar[name] = "set"
-		}
-	}
+// voiceSources takes the installation list and its revisions together. Only a
+// running built-in needs values. For settings and handoff use presence alone,
+// including every eligible gateway even though calls use the first one.
+func (ps *extensions) voiceSources(ctx context.Context, run bool) (in builtinext.VoiceSources, voice builtinext.Voice) {
 	voice, ok := builtinext.VoiceExtension(ps.modules())
 	if !ok {
+		return in, voice
+	}
+	all, _, epochs := ps.reg.CatalogSnapshots()
+	byID := make(map[string]*extension.Extension, len(all))
+	for _, p := range all {
+		byID[p.Record.ID] = p
+	}
+	owner := byID[ps.voiceID]
+	if !ps.isVoice(owner) {
+		return in, voice
+	}
+	in.Saved = owner.Record.Config
+	if ps.voice != nil {
+		in.File = true
+		in.HubJSON = ps.voice.Config
+	}
+	in.Revisions = make(map[string]uint64)
+	remember := func(p *extension.Extension) {
+		id := p.Record.ID
+		in.Revisions[id] = epochs[id]
+		in.Services = append(in.Services, p.Full.Name)
+	}
+	keys := func(p *extension.Extension, primary string) map[string]string {
+		set := ps.reg.SecretsSet(ctx, p)
+		if set == nil {
+			in.Unreadable = true
+		}
+		if primary != "" && !set[primary] {
+			return nil
+		}
+		if run {
+			values, err := ps.programSecrets(ctx, p.Record.ID)
+			if err != nil || ps.reg.SettingsMoved(p.Record.ID, epochs[p.Record.ID]) {
+				return nil
+			}
+			return values
+		}
+		keys := make(map[string]string)
+		for name, present := range set {
+			if present {
+				keys[name] = "set"
+			}
+		}
+		return keys
+	}
+	readable := func(p *extension.Extension) bool {
+		// Only a built-in can lose its switch when loading a broken saved manifest.
+		if !run && p != nil && p.Problem != "" && (p.Record.Source == extension.SourceBuiltin || p.Record.Enabled) {
+			in.Unreadable = true
+			return false
+		}
+		if p == nil || !p.Record.Enabled {
+			return false
+		}
+		if p.Full == nil || !run && (p.ReadOnly() || p.Schema.CheckSaved(p.Record.Config) != nil) {
+			in.Unreadable = true
+			return false
+		}
+		return true
+	}
+	for _, p := range all {
+		if kind := p.Manifest.Kind(); kind != "quota" {
+			if p.Record.Enabled && p.Problem != "" && kind == "" && p.Record.Granted.LauncherKeys {
+				in.Unreadable = true
+			}
+			continue
+		}
+		if !slices.ContainsFunc(p.Manifest.Secrets, func(s extension.SecretSpec) bool { return s.Name == gatewaySecretKey }) || !readable(p) {
+			continue
+		}
+		key := keys(p, gatewaySecretKey)[gatewaySecretKey]
+		if key == "" {
+			continue
+		}
+		cfg := ps.reg.Config(p)
+		raw, valid := voice.GatewayProvider(cfg, p.Full.Name, key)
+		if !valid {
+			var g struct {
+				Kind string `json:"key_kind"`
+			}
+			if json.Unmarshal(cfg, &g) != nil || g.Kind != "management" {
+				in.Unreadable = true
+			}
+			continue
+		}
+		remember(p)
+		if in.Gateway == nil {
+			in.Gateway = raw
+		}
+		if run {
+			break
+		}
+	}
+	if p := byID[volcSpeechID]; readable(p) && trustedVolcSpeech(p) && p.SpeechAllowed() && !volcOldConsole(ps.reg.Config(p)) {
+		name := p.SpeechProvider().Credential
+		if key := keys(p, name)[name]; key != "" {
+			in.Volc, _ = voice.VolcProvider(p.Full.Name, key)
+			remember(p)
+		}
+	}
+	if p := byID[deepSeekSpeechID]; readable(p) && trustedDeepSeekSpeech(p) {
+		var form deepSeekSpeechForm
+		if json.Unmarshal(ps.reg.Config(p), &form) != nil {
+			in.Unreadable = true
+		} else if values := keys(p, "key"); strings.TrimSpace(values["key"]) != "" {
+			in.DeepSeek, _ = json.Marshal(struct {
+				Key         string          `json:"key"`
+				ChatKey     string          `json:"chat_key"`
+				Voice       string          `json:"voice"`
+				ChatModel   string          `json:"chat_model"`
+				ChatURL     string          `json:"chat_url"`
+				ChatHeaders json.RawMessage `json:"chat_headers"`
+				ChatExtra   json.RawMessage `json:"chat_extra"`
+			}{strings.TrimSpace(values["key"]), strings.TrimSpace(values["chat_key"]), form.Voice, form.ChatModel,
+				form.Advanced.ChatURL, form.Advanced.ChatHeaders, form.Advanced.ChatExtra})
+			remember(p)
+		}
+	}
+	if run {
+		return in, voice
+	}
+	k := keys(owner, "")
+	in.Form, in.Key, in.STTKey, in.TTSKey = ps.reg.Config(owner), k[voiceSecretKey], k[voiceSTTSecretKey], k[voiceTTSSecretKey]
+	in.AvatarKey, in.AvatarRoomAPIKey, in.AvatarRoomAPISecret = k[voiceAvatarSecretKey], k[voiceAvatarRoomKeySecret], k[voiceAvatarRoomSecretValue]
+	if !owner.Record.MemoryOnlyBuiltin() {
+		in.Revisions[owner.Record.ID] = epochs[owner.Record.ID]
+	}
+	for id := range in.Revisions {
+		if ps.reg.SettingsMoved(id, epochs[id]) {
+			in.Unreadable = true
+		}
+	}
+	return in, voice
+}
+
+func (ps *extensions) voiceState(ctx context.Context, p *extension.Extension) (string, []string) {
+	if !ps.isVoice(p) {
 		return "", nil
 	}
-	setup, warnings, err := voice.State(builtinext.VoiceSources{Form: ps.reg.Config(p), Key: key, STTKey: sttKey, TTSKey: ttsKey,
-		AvatarKey: avatar[voiceAvatarSecretKey], AvatarRoomAPIKey: avatar[voiceAvatarRoomKeySecret],
-		AvatarRoomAPISecret: avatar[voiceAvatarRoomSecretValue],
-		HubJSON:             ps.voiceHubJSON(), Gateway: ps.voiceGatewayState(ctx), Volc: ps.voiceVolcSpec(ctx, false),
-		DeepSeek: ps.voiceDeepSeekSpec(ctx, false)})
-	if err != nil {
-		return "", nil // the extension does not start and says why itself
-	}
+	inputs, voice := ps.voiceSources(ctx, false)
+	setup, warnings, _ := voice.State(inputs) // The program reports why it could not start.
 	return setup, warnings
 }
 

@@ -556,7 +556,9 @@ export function upgradeDetail(u: ExtensionUpgrade): string {
   if (u.moved_from && (u.state === "needs_permission" || u.state === "off")) return u.detail || t("lib-extensions.upgrade_moved");
   switch (u.state) {
     // A rename is confirmed for the ID change, not for permissions (#2511).
-    case "needs_permission": return u.rename_to ? u.detail || t("lib-extension-market.rename_detail", { from: u.id, to: u.rename_to }) : morePermissions(u.added_permissions ?? []);
+    case "needs_permission":
+      if (!u.added_permissions?.length && u.detail) return u.detail;
+      return u.rename_to ? u.detail || t("lib-extension-market.rename_detail", { from: u.id, to: u.rename_to }) : morePermissions(u.added_permissions ?? []);
     case "waiting_idle": return t("lib-extensions.upgrade_waiting_idle");
     case "available": return t("lib-extensions.upgrade_available");
     case "off": return t("lib-extensions.upgrade_off");

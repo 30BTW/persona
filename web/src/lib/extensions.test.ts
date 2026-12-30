@@ -377,6 +377,11 @@ describe("an extension's machine switches", () => {
 describe("auto-upgrade (docs/extensions/extensions.md「Auto-upgrade」)", () => {
   const up = (state: string, extra: Partial<ExtensionUpgrade> = {}): ExtensionUpgrade => ({ id: "p", market: "m1", from: "1.0.0", to: "1.1.0", state, ...extra });
 
+  it("shows the reason for confirmation when no permission was added", () => {
+    const detail = "Review the services first";
+    expect(upgradeDetail(up("needs_permission", { detail, added_permissions: [] }))).toBe(detail);
+  });
+
   it("says what happens to a newer version, and what the user does about it", () => {
     const ask = up("needs_permission", { added_permissions: [{ key: "network", title: "访问更多网络", detail: "status.example.com" }] });
     expect(upgradeDetail(ask)).toBe("需新增一项权限：访问更多网络（status.example.com）");

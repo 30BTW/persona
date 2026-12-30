@@ -88,6 +88,16 @@ func HandleAssistantRequest[P, R any](ctx context.Context, _ buswire.Method[P, R
 }
 
 func (c *Component) purposeModelUsability(ctx context.Context, p assistantwire.ModelsUsableParams) (assistantwire.ModelsUsableResult, error) {
+	if strings.HasPrefix(p.Purpose, "plugin.") {
+		// This query can run under the extension install lock. Resolve the saved choice
+		// even for a disabled plugin, without discovering providers through the caller.
+		def := catalogPluginPurpose(c.RequestCtxLang(ctx), p.Purpose, "")
+		resolved, err := c.modelEvaluator(ctx).evaluate(def, nil, nil)
+		if err != nil {
+			return assistantwire.ModelsUsableResult{}, err
+		}
+		return assistantwire.ModelsUsableResult{Provider: resolved.effective.Provider, Model: resolved.effective.Model}, nil
+	}
 	if c.PurposeDisabled(ctx, p.Purpose) { // switched off by the owner: it can't be asked (triage_operations.go)
 		return assistantwire.ModelsUsableResult{}, nil
 	}

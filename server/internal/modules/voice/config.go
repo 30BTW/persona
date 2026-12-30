@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
 )
@@ -40,7 +41,7 @@ const (
 	DialectFake = "fake"
 	// DialectVolc: Volcengine's realtime dialogue, Seeduplex (volc_wire.go, #1229): session.create, the key as
 	// X-Api-Key, input_audio_buffer.append, conversation.item.create, response.function_call_arguments.done. Its upstream
-	// comes from the Volcengine Speech extension's key (VolcProvider), not from the settings form.
+	// uses the new console's API key and always speaks its own audio.
 	DialectVolc = "volc"
 	// DialectPipeline: cascaded OpenAI-compatible STT (/v1/audio/transcriptions) + streaming Chat Completions
 	// (/v1/chat/completions) + streaming TTS (tts_url) over HTTP/HTTPS (pipeline_wire.go, pipeline_link.go, #32085).
@@ -152,8 +153,10 @@ type Form struct {
 	Owner        string   `json:"owner"`
 	Notes        string   `json:"notes"`
 	// ArchiveMachine, ArchiveDir: Config's (archive.go).
-	ArchiveMachine string `json:"archive_machine"`
-	ArchiveDir     string `json:"archive_dir"`
+	ArchiveMachine string          `json:"archive_machine"`
+	ArchiveDir     string          `json:"archive_dir"`
+	ChatHeaders    json.RawMessage `json:"chat_headers"`
+	ChatExtra      json.RawMessage `json:"chat_extra"`
 	// STT endpoint settings for DialectPipeline (#32085).
 	STTURL    string `json:"stt_url"`
 	STTModel  string `json:"stt_model"`
@@ -196,6 +199,80 @@ type Sources struct {
 	// DeepSeek is the upstream the DeepSeek Speech extension's settings and key give
 	// (PERSONA_VOICE_DEEPSEEK_CONFIG, DeepSeekProviderFromConfig).
 	DeepSeek json.RawMessage
+	// Handoff also sees the original settings, ownership and reviewed sources.
+	Saved            json.RawMessage
+	File, Unreadable bool
+	Model            string
+	Services         []string
+	Revisions        map[string]uint64
+}
+
+// State reports the same setup and warnings as the running program.
+func State(s Sources) (string, []string, error) {
+	c, err := Merge(s)
+	if err != nil {
+		return "", nil, err
+	}
+	return c.Setup, c.Warnings, nil
+}
+
+// Handoff decides all handoff paths from one snapshot. Inspect only the shape
+// of file-backed settings. No credential or command is resolved here.
+func Handoff(f Sources, accepts func(json.RawMessage) bool) ([]string, error) {
+	block := func(item string) ([]string, error) {
+		return nil, i18n.Err("hub-voice_extension.switch_unsupported", i18n.Args{"item": item})
+	}
+	for _, raw := range []json.RawMessage{f.Saved, f.HubJSON} {
+		if len(raw) == 0 {
+			continue
+		}
+		var cfg struct {
+			Archive   string                       `json:"archive_machine"`
+			Providers []map[string]json.RawMessage `json:"providers"`
+			Headers   string                       `json:"chat_headers"`
+			Extra     string                       `json:"chat_extra"`
+		}
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &cfg) != nil || json.Unmarshal(raw, &fields) != nil || fields == nil {
+			return block("config")
+		}
+		if strings.TrimSpace(cfg.Archive) != "" {
+			return nil, i18n.Err("hub-voice_extension.switch_archive")
+		}
+		for _, provider := range append(cfg.Providers, fields) {
+			for _, key := range []string{"key_file", "key_command", "ssh"} {
+				if _, exists := provider[key]; exists {
+					return block(key)
+				}
+			}
+		}
+		if len(cfg.Providers) > 0 {
+			return block("providers")
+		}
+		if !f.File && (cfg.Headers != "" || cfg.Extra != "") {
+			options, _ := json.Marshal(map[string]string{"chat_headers": cfg.Headers, "chat_extra": cfg.Extra})
+			if !accepts(options) {
+				return nil, i18n.Err("hub-voice_extension.switch_update")
+			}
+		}
+	}
+	if f.File {
+		return block("hub.json")
+	}
+	if f.Unreadable {
+		return nil, i18n.Err("hub-voice_extension.switch_unreadable")
+	}
+	if len(f.Services) > 0 {
+		// The package receives only the owner's fixed form.
+		f.Gateway, f.Volc, f.DeepSeek, f.HubJSON = nil, nil, nil, nil
+		if setup, _, err := State(f); err != nil || setup != "" {
+			return nil, i18n.Err("hub-voice_extension.switch_prepare")
+		}
+		if id, _, ok := splitModel(f.Model); f.Model != "" && (!ok || id != FormProvider) {
+			return nil, i18n.Err("hub-voice_extension.switch_model")
+		}
+	}
+	return f.Services, nil
 }
 
 // Merge makes one configuration of the sources: hub.json's upstreams first, then the form's (id custom) once it has
@@ -288,9 +365,22 @@ func Merge(s Sources) (Config, error) {
 	default:
 		p := Provider{ID: FormProvider, Name: f.Name, URL: f.URL, Dialect: f.Dialect, Key: s.Key, Models: f.Models,
 			DefaultModel: f.DefaultModel, InputRate: f.InputRate}
-		if f.Dialect == DialectPipeline && c.HasSTT() {
-			stt := c.STT()
-			p.STTURL, p.STTModel, p.STTFormat, p.STTKey = stt.URL(), stt.Model(), stt.Format(), stt.Key()
+		switch f.Dialect {
+		case DialectVolc:
+			p.ExternalTTS = new(bool)
+			p.Models, p.DefaultModel, p.InputRate = []string{volcModel}, volcModel, 16000
+		case DialectPipeline:
+			p.ChatHeaders, p.chatHeadersDropped = deepSeekChatHeaders(f.ChatHeaders)
+			var err error
+			p.ChatExtra, err = jsonObjectField(f.ChatExtra)
+			if err != nil {
+				c.Warnings = append(c.Warnings, WarnChatExtra)
+			}
+			c.validateProviderChat(&p)
+			if c.HasSTT() {
+				stt := c.STT()
+				p.STTURL, p.STTModel, p.STTFormat, p.STTKey = stt.URL(), stt.Model(), stt.Format(), stt.Key()
+			}
 		}
 		if err := p.validate(); err != nil {
 			return Config{}, fmt.Errorf("settings form: %w", err)
@@ -440,36 +530,28 @@ func (p *Provider) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
 	}
-	p.ChatHeaders, p.chatHeadersDropped = nil, false
-	if trimmed := bytes.TrimSpace(raw.ChatHeaders); len(trimmed) == 0 || string(trimmed) == "null" {
-		return nil
-	}
-	var entries map[string]json.RawMessage
-	if err := json.Unmarshal(raw.ChatHeaders, &entries); err != nil || entries == nil {
-		p.chatHeadersDropped = true
-		return nil
-	}
-	p.ChatHeaders, p.chatHeadersDropped = lenientChatHeaders(entries)
+	p.ChatHeaders, p.chatHeadersDropped = lenientChatHeaders(raw.ChatHeaders)
 	return nil
 }
 
 // lenientChatHeaders reads chat_headers entries one by one: an entry whose value is not a JSON string, is null or is
 // empty is dropped and reported, while the other entries are kept.
-func lenientChatHeaders(entries map[string]json.RawMessage) (map[string]string, bool) {
+func lenientChatHeaders(raw json.RawMessage) (map[string]string, bool) {
+	var entries map[string]json.RawMessage
+	if len(raw) > 0 && json.Unmarshal(raw, &entries) != nil {
+		return nil, true
+	}
 	headers := make(map[string]string, len(entries))
-	dropped := false
 	for k, v := range entries {
 		var s string
-		if string(bytes.TrimSpace(v)) == "null" || json.Unmarshal(v, &s) != nil || s == "" {
-			dropped = true
-			continue
+		if json.Unmarshal(v, &s) == nil && s != "" {
+			headers[k] = s
 		}
-		headers[k] = s
 	}
 	if len(headers) == 0 {
-		return nil, dropped
+		headers = nil
 	}
-	return headers, dropped
+	return headers, len(headers) != len(entries)
 }
 
 var (
