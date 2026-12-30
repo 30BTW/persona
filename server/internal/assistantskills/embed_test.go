@@ -181,6 +181,28 @@ func TestSettingsSkillRouting(t *testing.T) {
 	if err != nil || len(refs) != len(want) || !slices.Equal(links, want) {
 		t.Fatalf("router links %v with %d references present (%v), want %v", links, len(refs), err, want)
 	}
+	intel, err := fs.ReadFile(guide, "references/intelligence.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, wantToken := range []string{
+		"## Capability and scope verification",
+		"1. **Confirm conversation role and scope",
+		"2. **Search the catalog with multiple keywords",
+		"3. **Read back live values",
+		"4. **Distinguish neighboring keys and scopes",
+		"5. **State unreadable filter fields and unknowns plainly",
+		"assistant.idle_auto_rotate",
+		"assistant.auto_fresh_segment",
+		"include_main",
+		"include_leaders",
+		"session_ids",
+		"exclude_session_ids",
+	} {
+		if !strings.Contains(string(intel), wantToken) {
+			t.Errorf("references/intelligence.md missing %q", wantToken)
+		}
+	}
 }
 
 func TestSettingsSkillSyncFollowsSelection(t *testing.T) {

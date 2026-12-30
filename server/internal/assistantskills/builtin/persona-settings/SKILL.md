@@ -10,18 +10,16 @@ Read only the matching reference.
 | Intent | Reference |
 | --- | --- |
 | General, Appearance, Notifications, Shortcuts | [Preferences](references/preferences.md) |
-| Assistant, Memory, Knowledge, Automation, Permissions | [Intelligence](references/intelligence.md) |
+| Assistant, Memory, Knowledge, Automation, Permissions, capability checks | [Intelligence](references/intelligence.md) |
 | Models, Agents, Integrations | [Capabilities](references/capabilities.md) |
 | Modules, Devices, Hub, Labs | [System](references/system.md) |
-| Copy between assistants, change a device preference, recover the Web UI, or reset a key | [Assistants and devices](references/multi-assistant-and-device.md) |
+| Copy between assistants, device preference, Web UI recovery, or key reset | [Assistants and devices](references/multi-assistant-and-device.md) |
 
-Call `persona_settings` on demand. If it isn't exposed, use the runtime's tool search by name.
-Start with `action=list`, a narrow `query`, and an optional catalog `category`. Pass the exact returned `key` to `action=get`.
-Change only what the user asks. Use the key's listed actions and values.
-Use `action=batch` for one confirmation of several settings, including `tasks.trust`. Put actions in `changes` and omit single-item fields.
+Call `persona_settings` on demand (use tool search if folded).
+Start with `action=list` (narrow `query`, optional `category`); try alternate keywords before assuming a key is absent, then `action=get` the exact `key`.
+Verify chat role/scope and live values before claiming a capability is missing or inactive; state unreadable fields plainly.
+Change only requested keys with listed actions/values. Use `action=batch` with `changes` (omit single-item fields) for one confirmation, including `tasks.trust`.
 
 Never ask for passwords, keys, or tokens in chat.
-Require the owner's phone confirmation card for outward-facing, credential, irreversible, and reset changes.
-The `autonomous` tier can skip cards for non-sensitive changes with an audit entry for each.
-Credentials and escalation to `autonomous` always need phone confirmation.
+Outward, credential, irreversible, and reset edits need phone confirmation (`autonomous` audits cardless non-sensitive edits, never credentials or `autonomous` escalation).
 Wait for the result before reporting a change.
