@@ -185,4 +185,60 @@ describe("feed-cache IndexedDB integration", () => {
     expect(await freshSync.writeCachedFeedPage(scope, huge)).toBe(false);
     expect((await freshSync.hydrateCachedFeedPage(scope, "machine-demo", "agent-demo"))?.rev).toBe(11);
   });
+
+  it("validates IndexedDB writes without full-page JSON.stringify and enforces fail-closed checks on credentials, images, refusals and cycles", async () => {
+    const scope = cache.feedCacheScope()!;
+    const baseItems = Array.from({ length: 120 }, (_, i) => item(i + 1, i === 0 ? "user" : "assistant", `line-${i}`));
+    expect(await sync.writeCachedFeedPage(scope, page({ items: baseItems, rev: 1, coveredSeq: 120 }))).toBe(true);
+
+    // Subsequent saves with 1 new item must not run full-page JSON.stringify on existing items.
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+    const nextItems = [...baseItems, item(121, "assistant", "new-line")];
+    expect(await sync.writeCachedFeedPage(scope, page({ items: nextItems, rev: 2, coveredSeq: 121 }))).toBe(true);
+    const largeCalls = stringifySpy.mock.calls.filter(([arg]) => Array.isArray((arg as { items?: unknown[] } | null)?.items));
+    expect(largeCalls).toHaveLength(0);
+    stringifySpy.mockRestore();
+
+    // Fail-closed checks: URL-encoded credential, nested object key credential, page metadata credential.
+    localStorage.setItem("persona.token", "tok/with space");
+    const encScope = cache.feedCacheScope()!;
+    expect(await sync.writeCachedFeedPage(encScope, page({ items: [item(1, "assistant", "url=tok%2Fwith%20space")] }))).toBe(false);
+    expect(await sync.writeCachedFeedPage(encScope, page({
+      items: [{ ...item(1, "assistant", "ok"), kind: "tool_use", tool_input: { ["tok/with space"]: "v" } }],
+    }))).toBe(false);
+    expect(await sync.writeCachedFeedPage(encScope, page({ history: "hist-tok/with space" }))).toBe(false);
+
+    // Rotating the token to match an already-cleaned item must reject re-persisting it.
+    localStorage.setItem("persona.token", "initial-token");
+    const firstScope = cache.feedCacheScope()!;
+    const reused = item(1, "assistant", "holds next-token-value");
+    expect(await sync.writeCachedFeedPage(firstScope, page({ items: [reused] }))).toBe(true);
+    localStorage.setItem("persona.token", "next-token-value");
+    const rotatedScope = cache.feedCacheScope()!;
+    expect(await sync.writeCachedFeedPage(rotatedScope, page({ items: [reused] }))).toBe(false);
+
+    // Corrupt raw IndexedDB record with an inline image body or private refusal must be rejected on hydrate.
+    localStorage.setItem("persona.token", "token-demo");
+    const cleanScope = cache.feedCacheScope()!;
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open("persona-feed-cache", 1);
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction("pages", "readwrite");
+        tx.objectStore("pages").put({
+          scope: cleanScope,
+          machineID: "machine-demo",
+          sessionID: "raw-inline-image",
+          items: [{ id: "img-1", seq: 1, role: "user", kind: "image", image: { mime: "image/png", data: "AAAA" } }],
+          hasMore: false,
+          bytes: 128,
+          lastUsed: Date.now(),
+        });
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    });
+    expect(await sync.hydrateCachedFeedPage(cleanScope, "machine-demo", "raw-inline-image")).toBeNull();
+  });
 });

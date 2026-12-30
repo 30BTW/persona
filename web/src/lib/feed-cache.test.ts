@@ -575,4 +575,49 @@ describe("hasImageBody fast check", () => {
       expect(cache.hasImageBody(sample), label).toBe(expected);
     }
   });
+
+  it("fails closed on cyclic or deeply nested structures", () => {
+    const cyclic: Record<string, unknown> = { id: "1" };
+    cyclic.self = cyclic;
+    expect(cache.hasImageBody(cyclic)).toBe(true);
+  });
+});
+
+describe("writeFeedCache per-item serialization cache", () => {
+  it("serializes each immutable item once across repeated saves and tail fallbacks, and re-checks rotated credentials", () => {
+    let reads = 0;
+    const counted = (seq: number, text: string, role: Item["role"] = "assistant") =>
+      Object.defineProperty(item(seq, role), "text", { enumerable: true, get() { reads++; return text; } });
+
+    const scope = cache.feedCacheScope()!;
+    // Build a 2-turn conversation that exceeds 256 KiB so writeFeedCache falls back to a narrower tail.
+    // Keep user turns plain (userQuestion inspects user.text via injectedOf) and count reads on assistant items.
+    const items: Item[] = [
+      item(1, "user", { text: "Question 1" }),
+      ...Array.from({ length: 40 }, (_, i) => counted(i + 2, `old-${i}-${"a".repeat(7_000)}`)),
+      item(50, "user", { text: "Question 2" }),
+      ...Array.from({ length: 5 }, (_, i) => counted(i + 51, `new-${i}-${"b".repeat(1_000)}`)),
+    ];
+    reads = 0;
+    expect(cache.writeFeedCache(scope, page({ items }))).toBe(true);
+    const afterFirstSave = reads;
+    // Each visited assistant item is serialized at most once despite fallback window retries.
+    expect(afterFirstSave).toBeLessThanOrEqual(45);
+
+    // Appending 5 more items and saving 5 times should only serialize the 5 new items.
+    for (let more = 1; more <= 5; more++) {
+      items.push(counted(60 + more, `step-${more}`));
+      expect(cache.writeFeedCache(scope, page({ items: [...items], rev: more }))).toBe(true);
+    }
+    expect(reads).toBe(afterFirstSave + 5);
+    expect(cache.readFeedCache(scope)?.items.at(-1)?.text).toBe("step-5");
+
+    // Rotating the session token to a string present in an already-cached item must reject the write.
+    const reuse = item(99, "assistant", { text: "carries rotated-secret-value inside" });
+    expect(cache.writeFeedCache(scope, page({ items: [reuse] }))).toBe(true);
+    stored.set("persona.token", "rotated-secret-value");
+    const nextScope = cache.feedCacheScope()!;
+    expect(cache.writeFeedCache(nextScope, page({ items: [reuse] }))).toBe(false);
+    expect(cache.readFeedCache(nextScope)).toBeNull();
+  });
 });

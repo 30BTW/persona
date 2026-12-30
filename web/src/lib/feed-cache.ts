@@ -112,11 +112,24 @@ function exceedsMaxBytes(raw: string): boolean {
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const strings = (value: Record<string, unknown>, fields: string[]) => fields.every((field) => value[field] === undefined || typeof value[field] === "string");
 const numbers = (value: Record<string, unknown>, fields: string[]) => fields.every((field) => value[field] === undefined || (typeof value[field] === "number" && Number.isFinite(value[field])));
+const cleanCopies = new WeakMap<Item, boolean | null>();
+/** Whether `item` is an immutable copy created by `cleanCacheItems` (already stripped of image bodies and private refusals). */
+export const isCleanCacheCopy = (item: Item): boolean => cleanCopies.has(item);
+
 /** The fields the chat reads have the types it expects. The kind stays open: one the page does not draw (turn_duration,
  *  at the end of every finished turn) or a newer hub's must not refuse the whole page, which would leave the copy from
  *  before that item in place for good. */
 export function validItem(value: unknown): value is Item {
-  if (!object(value) || typeof value.id !== "string" || !value.id || !Number.isSafeInteger(value.seq)) return false;
+  if (!object(value)) return false;
+  const cached = cleanCopies.get(value as unknown as Item);
+  if (typeof cached === "boolean") return cached;
+  const ok = validItemShape(value);
+  if (cached === null) cleanCopies.set(value as unknown as Item, ok);
+  return ok;
+}
+
+function validItemShape(value: Record<string, unknown>): boolean {
+  if (typeof value.id !== "string" || !value.id || !Number.isSafeInteger(value.seq)) return false;
   if (!["user", "assistant", "system"].includes(String(value.role))) return false;
   if (typeof value.kind !== "string" || !value.kind) return false;
   if (!strings(value, ["text", "ts", "tool_use_id", "tool_name", "from", "client_msg_id", "source_fingerprint", "turn_id", "after_item_id"]) || !numbers(value, ["full_size", "causal_seq", "causal_epoch"])) return false;
@@ -206,33 +219,39 @@ export function withoutImageBodies(this: Record<string, unknown>, name: string, 
 }
 
 /** True iff `withoutImageBodies` would alter any value in a JSON-parsed tree (no getter, Symbol, or cycle). */
-export function hasImageBody(value: unknown, name = ""): boolean {
+export function hasImageBody(value: unknown, name = "", depth = 0): boolean {
+  if (depth > 64) return true;
   if (typeof value === "string") return value.length >= 19 && DATA_IMAGE_TEST.test(value);
-  if (!object(value)) return Array.isArray(value) && value.some((v) => hasImageBody(v));
+  if (!object(value)) return Array.isArray(value) && value.some((v) => hasImageBody(v, "", depth + 1));
   if (name === "image" && (Object.hasOwn(value, "data") || value.lazy !== true)) return true;
   for (const k in value) {
-    if ((k === "data" && isImageData(value)) || hasImageBody(value[k], k)) return true;
+    if ((k === "data" && isImageData(value)) || hasImageBody(value[k], k, depth + 1)) return true;
   }
   return false;
 }
 
-function serializePage(page: FeedCache): string | null {
+const itemJSON = new WeakMap<Item, { json: string; bytes: number } | null>();
+const itemJSONCredToken = new WeakMap<Item, string>();
+
+function serializeItemBounded(item: Item): { json: string; bytes: number } | null {
+  let entry = itemJSON.get(item);
+  if (entry !== undefined) return entry;
   let remaining = FEED_CACHE_MAX_BYTES;
   const tooLarge = Symbol();
   try {
-    const raw = JSON.stringify(page, function (name, value) {
+    const json = JSON.stringify(publicRefusalItem(item), function (name, value) {
       const clean = withoutImageBodies.call(this, name, value);
-      if (clean !== undefined) {
-        remaining -= 1 + (typeof clean === "string" ? clean.length : 0) + (Array.isArray(this) ? 0 : name.length);
-        if (remaining < 0) throw tooLarge;
-      }
+      if (clean !== undefined && (remaining -= 1 + (typeof clean === "string" ? clean.length : 0) + (Array.isArray(this) ? 0 : name.length)) < 0) throw tooLarge;
       return clean;
     });
-    return exceedsMaxBytes(raw) ? null : raw;
+    const bytes = json === undefined ? FEED_CACHE_MAX_BYTES + 1 : encoder.encode(json).length;
+    entry = bytes > FEED_CACHE_MAX_BYTES ? null : { json: json!, bytes };
   } catch (err) {
-    if (err === tooLarge) return null;
-    throw err;
+    if (err !== tooLarge) throw err;
+    entry = null;
   }
+  itemJSON.set(item, entry);
+  return entry;
 }
 
 export function readFeedCache(scope: string | null = feedCacheScope()): FeedCache | null {
@@ -267,14 +286,15 @@ export function readFeedCache(scope: string | null = feedCacheScope()): FeedCach
   }
 }
 
-export function containsCredential(raw: string): boolean {
+export function credentialNeedles(): { token: string; needles: string[] } {
   let token = "";
-  try {
-    token = localStorage.getItem("persona.token") ?? "";
-  } catch {
-    return false;
-  }
-  return !!token && [token, encodeURIComponent(token), JSON.stringify(token).slice(1, -1)].some((value) => raw.includes(value));
+  try { token = localStorage.getItem("persona.token") ?? ""; } catch { return { token: "", needles: [] }; }
+  return token ? { token, needles: [...new Set([token, encodeURIComponent(token), JSON.stringify(token).slice(1, -1)])] } : { token: "", needles: [] };
+}
+
+export function containsCredential(raw: string): boolean {
+  const { needles } = credentialNeedles();
+  return needles.some((value) => raw.includes(value));
 }
 
 const userQuestion = (item: Item) => item.role === "user" && item.kind === "text" && !item.queued && !item.wake && !injectedOf(item);
@@ -357,7 +377,11 @@ export function cleanCacheItems(items: Item[]): Item[] | null {
   try {
     return items.map((item) => {
       let copy = copies.get(item);
-      if (!copy) copies.set(item, copy = JSON.parse(JSON.stringify(publicRefusalItem(item), withoutImageBodies)) as Item);
+      if (!copy) {
+        copy = JSON.parse(JSON.stringify(publicRefusalItem(item), withoutImageBodies)) as Item;
+        copies.set(item, copy);
+        cleanCopies.set(copy, null);
+      }
       return copy;
     });
   } catch {
@@ -429,16 +453,61 @@ export function writeFeedCache(scope: string | null, value: FeedCache): boolean 
   if (conversationDeleted(value.machineID, value.sessionID)) return false;
   if (!scope || scope !== feedCacheScope()) return false;
   try {
-    const chosen: { raw?: string } = {};
-    const page = selectFeedCachePage(value, FEED_CACHE_MAX_ITEMS, (candidate) => {
-      const raw = serializePage(candidate);
-      if (raw === null) return false;
-      chosen.raw = raw;
-      return true;
-    });
-    if (!page || chosen.raw === undefined) return false;
-    if (containsCredential(chosen.raw)) return false;
-    localStorage.setItem(storageKey(scope), chosen.raw);
+    const starts = value.items.length ? feedCacheStarts(value.items, FEED_CACHE_MAX_ITEMS) : [0];
+    const heads = new Map<boolean, { head: string; baseBytes: number }>();
+    const headFor = (hasMore: boolean) => {
+      let entry = heads.get(hasMore);
+      if (!entry) {
+        const head = JSON.stringify({
+          machineID: value.machineID, sessionID: value.sessionID, manager: value.manager,
+          hasMore, history: value.history,
+          clearFloorSeq: value.clearFloorSeq, coveredSeq: value.coveredSeq, rev: value.rev, updatedAt: value.updatedAt,
+          timelineKey: value.timelineKey, whole: value.whole,
+        }, withoutImageBodies);
+        // Replacing trailing "}" with `,"items":[...]}` adds 11 UTF-8 bytes plus item bytes and commas.
+        entry = { head, baseBytes: encoder.encode(head).length + 11 };
+        heads.set(hasMore, entry);
+      }
+      return entry;
+    };
+    let chosenHead = "";
+    let chosenItems: Item[] | undefined;
+    let chosenParts: string[] | undefined;
+    for (const start of starts) {
+      const slice = start ? value.items.slice(start) : value.items;
+      if (slice.length > FEED_CACHE_MAX_ITEMS) continue;
+      const { head, baseBytes } = headFor(value.hasMore || start > 0);
+      if (baseBytes > FEED_CACHE_MAX_BYTES) continue;
+      let used = baseBytes;
+      const parts: string[] = [];
+      let fits = true;
+      for (let i = 0; i < slice.length; i++) {
+        const comma = i > 0 ? 1 : 0;
+        const entry = serializeItemBounded(slice[i]);
+        if (!entry || used + comma + entry.bytes > FEED_CACHE_MAX_BYTES) { fits = false; break; }
+        used += comma + entry.bytes;
+        parts.push(entry.json);
+      }
+      if (fits) {
+        chosenHead = head;
+        chosenItems = slice;
+        chosenParts = parts;
+        break;
+      }
+    }
+    if (!chosenItems || !chosenParts) return false;
+    const { token, needles } = credentialNeedles();
+    if (needles.length) {
+      if (needles.some((needle) => chosenHead.includes(needle))) return false;
+      for (let i = 0; i < chosenItems.length; i++) {
+        const it = chosenItems[i];
+        if (itemJSONCredToken.get(it) === token) continue;
+        const rawItem = chosenParts[i];
+        if (needles.some((needle) => rawItem.includes(needle))) return false;
+        itemJSONCredToken.set(it, token);
+      }
+    }
+    localStorage.setItem(storageKey(scope), `${chosenHead.slice(0, -1)},"items":[${chosenParts.join(",")}]}`);
     return true;
   } catch {
     return false;

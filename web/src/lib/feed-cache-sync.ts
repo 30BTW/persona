@@ -1,7 +1,7 @@
 // Lazy multi-session IndexedDB feed cache orchestration. This module is loaded on demand (lib/feed-cache.ts and
 // lib/useTranscript.ts use dynamic imports), keeping it out of the first screen's bytes.
 import type { FeedCache } from "./feed-cache";
-import { containsCredential, feedCacheScope, rememberMemoryPage, validFeed, validItem, withoutImageBodies, writeMemoryPage } from "./feed-cache";
+import { credentialNeedles, feedCacheScope, hasImageBody, isCleanCacheCopy, rememberMemoryPage, validFeed, validItem, writeMemoryPage } from "./feed-cache";
 import { conversationDeleted } from "./conversation-deleted";
 import { hasPrivateRefusal } from "./refusal-public";
 import type { Item, ItemsPage } from "./types";
@@ -70,19 +70,56 @@ function currentIDBScope(scope: string): string {
 function validPage(value: FeedCache, max: number): boolean {
   return !!value && typeof value === "object" && Array.isArray(value.items) && value.items.length <= max
     && value.items.every(validItem)
-    && validFeed({ ...value, items: value.items.slice(0, 200) });
+    && validFeed({ ...value, items: [] });
 }
 
 function numbersOK(page: FeedCache): boolean {
   return [page.clearFloorSeq, page.coveredSeq, page.rev, page.updatedAt].every((v) => v === undefined || (typeof v === "number" && Number.isFinite(v)));
 }
 
+const validatedCredToken = new WeakMap<Item, string>();
+
+function valueContainsNeedles(value: unknown, needles: readonly string[], depth = 0): boolean {
+  if (depth > 64) return true; // fail closed on cyclic or deeply nested structures
+  if (typeof value === "string") {
+    for (let i = 0; i < needles.length; i++) if (value.includes(needles[i])) return true;
+    return false;
+  }
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) if (valueContainsNeedles(value[i], needles, depth + 1)) return true;
+    return false;
+  }
+  for (const key in value) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) continue;
+    for (let i = 0; i < needles.length; i++) if (key.includes(needles[i])) return true;
+    if (valueContainsNeedles((value as Record<string, unknown>)[key], needles, depth + 1)) return true;
+  }
+  return false;
+}
+
 function validateFeedPage(page: FeedCache): FeedCache | null {
   if (!validPage(page, 2000) || !numbersOK(page) || conversationDeleted(page.machineID, page.sessionID)) return null;
-  let raw: string;
-  try { raw = JSON.stringify(page); } catch { return null; }
-  if (JSON.stringify(page, withoutImageBodies) !== raw) return null;
-  if (containsCredential(raw) || page.items.some(hasPrivateRefusal)) return null;
+  const { token, needles } = credentialNeedles();
+  try {
+    if (needles.length) {
+      for (const field of [page.machineID, page.sessionID, page.manager, page.history, page.timelineKey]) {
+        if (field && needles.some((needle) => field.includes(needle))) return null;
+      }
+    }
+    for (let i = 0; i < page.items.length; i++) {
+      const item = page.items[i];
+      const cleanCopy = isCleanCacheCopy(item);
+      if (!cleanCopy && (hasImageBody(item) || hasPrivateRefusal(item))) return null;
+      if (needles.length) {
+        if (cleanCopy && validatedCredToken.get(item) === token) continue;
+        if (valueContainsNeedles(item, needles)) return null;
+        if (cleanCopy) validatedCredToken.set(item, token);
+      }
+    }
+  } catch {
+    return null;
+  }
   return page;
 }
 
