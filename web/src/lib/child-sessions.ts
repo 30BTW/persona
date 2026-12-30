@@ -116,18 +116,28 @@ export function runningChildren(s: Session): number {
 }
 
 const AGY_EMBEDDED_UUID_RE = /@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-const AGY_STANDALONE_UUID_RE = /^(?:agy2?|desktop-agy)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const AGY_STANDALONE_UUID_RE = /^(?:agy(?:[0-9]+|-[a-z0-9._-]+)?|desktop-agy)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+export function isAgyAgent(agent?: string): boolean {
+  return agent === "agy" || agent === "agy2" || agent === "antigravity-desktop";
+}
+
+export function agyEmbeddedUuid(sid: string): string | undefined {
+  return AGY_EMBEDDED_UUID_RE.exec(sid)?.[1]?.toLowerCase();
+}
+
+export function agyStandaloneUuid(sid: string): string | undefined {
+  return AGY_STANDALONE_UUID_RE.exec(sid)?.[1]?.toLowerCase();
+}
 
 function isAgySession(s: Pick<Session, "agent">): boolean {
-  return s.agent === "agy" || s.agent === "agy2" || s.agent === "antigravity-desktop";
+  return isAgyAgent(s.agent);
 }
 
 function subagentDedupeKey(mid: string, sid: string, agyParent: boolean): string {
   if (agyParent) {
-    const embedded = AGY_EMBEDDED_UUID_RE.exec(sid);
-    if (embedded) return rowKey(mid, `agy-conv:${embedded[1].toLowerCase()}`);
-    const standalone = AGY_STANDALONE_UUID_RE.exec(sid);
-    if (standalone) return rowKey(mid, `agy-conv:${standalone[1].toLowerCase()}`);
+    const uuid = agyEmbeddedUuid(sid) ?? agyStandaloneUuid(sid);
+    if (uuid) return rowKey(mid, `agy-conv:${uuid}`);
   }
   return rowKey(mid, sid);
 }

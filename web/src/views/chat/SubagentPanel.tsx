@@ -7,6 +7,7 @@ import { sessionAgent } from "../../lib/agent-kind";
 import { errorText, pastHub, sessionPath } from "../../lib/api";
 import { apiOp } from "../../lib/ops";
 import { useBackgroundChat, type BackgroundChat } from "../../lib/background-panel";
+import { agyEmbeddedUuid, agyStandaloneUuid, isAgyAgent } from "../../lib/child-sessions";
 import { sessionCan, sessionTitle } from "../../lib/format";
 import { openFromPage } from "../../lib/handoff";
 import { stopMessageFeedback } from "../../lib/message-send";
@@ -27,6 +28,7 @@ import { SwarmBoardSlot, SwarmHeaderOwnerContext } from "./SwarmBoardSlot";
 import { openExpanded } from "./expanded";
 import {
   embeddedSubagentStatus,
+  mergeOverviewSubagentStatus,
   standaloneSubagentStatus,
   subagentProvenance,
   type OverviewSubagentStatus,
@@ -149,12 +151,18 @@ function LoadedSubagentChild(props: SubagentPanelResolvedBase & { loadChild: Sub
 
 function DefaultSubagentChild(props: SubagentPanelResolvedBase) {
   const held = useChildRow(props.mid, props.sid);
+  const agyUuid = props.parsed ? agyEmbeddedUuid(props.sid) : undefined;
   const stored = useStore(() => getSession(props.mid, props.sid));
-  return <SubagentPanelParentBridge {...props} resolvedChild={held ?? stored} />;
+  const agySibling = useStore((s) => {
+    if (held || stored || !agyUuid) return undefined;
+    return s.sessions?.[props.mid]?.find((row) => agyStandaloneUuid(row.session_id) === agyUuid);
+  });
+  return <SubagentPanelParentBridge {...props} resolvedChild={held ?? stored} resolvedAgySibling={agySibling} />;
 }
 
 interface SubagentPanelWithChild extends SubagentPanelResolvedBase {
   resolvedChild: Session | undefined;
+  resolvedAgySibling?: Session;
 }
 
 function SubagentPanelParentBridge(props: SubagentPanelWithChild) {
@@ -266,6 +274,7 @@ function SubagentPanelView({
   resolvedParentMid,
   resolvedParentSid,
   resolvedChild: child,
+  resolvedAgySibling: agySibling,
   resolvedParent: parent,
   resolvedMachines: machines,
   resolvedInteractions: interactions,
@@ -297,13 +306,16 @@ function SubagentPanelView({
   const agent = child ? sessionAgent(child) : parent ? sessionAgent(parent) : { agent: "claude" };
   const provenance = parent ? subagentProvenance(parent, mid, agent, machines) : "";
 
-  const status: OverviewSubagentStatus = child
+  const rawStatus: OverviewSubagentStatus = child
     ? standaloneSubagentStatus(child, interactions)
     : embeddedMeta && resolvedParentSid
       ? embeddedSubagentStatus(mid, resolvedParentSid, embeddedMeta, interactions, parentItems, parentTasks)
       : interactions.some((ix) => !supervisorHeld(ix) && ix.machine_id === mid && (ix.session_id === sid || (parsed && ix.agent_id === parsed.agent)))
         ? "needs_you"
         : "ended";
+  const status: OverviewSubagentStatus = !child && agySibling && isAgyAgent(agent.agent)
+    ? mergeOverviewSubagentStatus(rawStatus, standaloneSubagentStatus(agySibling, interactions))
+    : rawStatus;
 
   const active = status === "running" || status === "needs_you";
   const canStop = onStop === null

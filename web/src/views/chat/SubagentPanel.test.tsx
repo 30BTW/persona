@@ -231,4 +231,81 @@ describe("SubagentPanel", () => {
       unpublishTranscript(owner, "laptop", "p1");
     }
   });
+
+  it("reflects needs_you and failed status from a matching Antigravity standalone child row when viewing <parent>@<uuid>", () => {
+    const subUuid = "22222222-2222-4222-8222-222222222222";
+    const agyParent: Session = {
+      machine_id: "laptop",
+      session_id: "agy-work-11111111-1111-4111-8111-111111111111",
+      title: "ACP parent",
+      cwd: "/code/app",
+      agent: "agy",
+      status: "idle",
+      state: "idle",
+      subagents: [
+        {
+          id: subUuid,
+          session_id: `agy-work-11111111-1111-4111-8111-111111111111@${subUuid}`,
+          description: "Codebase Researcher",
+          running: true,
+          tool_use_id: "call_2@abcdef0123456789abcd_0",
+        },
+      ],
+    };
+    const agySibling: Session = {
+      machine_id: "laptop",
+      session_id: `agy-work-${subUuid}`,
+      title: "",
+      cwd: "/code/app",
+      agent: "agy",
+      status: "blocked",
+      state: "needs_you",
+      folded_under: agyParent.session_id,
+      is_subagent: true,
+    };
+    const ix: Interaction = {
+      id: "ix-agy-sub",
+      machine_id: "laptop",
+      session_id: agySibling.session_id,
+      folded_under: agyParent.session_id,
+      kind: "permission",
+      tool_name: "Bash",
+    };
+    upsertSession(agyParent);
+    upsertSession(agySibling);
+    Object.assign(getState(), { interactions: [ix] });
+
+    act(() =>
+      root.render(
+        <SubagentPanel
+          mid="laptop"
+          sid={`${agyParent.session_id}@${subUuid}`}
+          parentMid="laptop"
+          parentSid={agyParent.session_id}
+          call="call_2@abcdef0123456789abcd_0"
+          from="overview"
+          onClose={() => {}}
+        />,
+      ),
+    );
+    expect(host.querySelector("h2")?.textContent).toBe("Codebase Researcher");
+    expect(host.querySelector("[data-subagent-panel-status]")?.getAttribute("data-subagent-panel-status")).toBe("needs_you");
+
+    upsertSession({ ...agySibling, status: "idle", state: "idle", turn_error: "network error" });
+    Object.assign(getState(), { interactions: [] });
+    act(() =>
+      root.render(
+        <SubagentPanel
+          mid="laptop"
+          sid={`${agyParent.session_id}@${subUuid}`}
+          parentMid="laptop"
+          parentSid={agyParent.session_id}
+          call="call_2@abcdef0123456789abcd_0"
+          from="overview"
+          onClose={() => {}}
+        />,
+      ),
+    );
+    expect(host.querySelector("[data-subagent-panel-status]")?.getAttribute("data-subagent-panel-status")).toBe("failed");
+  });
 });

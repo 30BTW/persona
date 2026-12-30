@@ -65,7 +65,7 @@ func probeAgyMetaFiles(dir, conversation, preferred string) agyMetaFiles {
 type agySessionMeta struct {
 	agyTranscriptUsage
 	background   agy.BackgroundTasks
-	subagents    []proto.Subagent
+	subagents    agysubagent.Result
 	completeRead bool
 }
 
@@ -354,7 +354,7 @@ func (n *Node) readAgyTranscriptMeta(dir, conversation string, now time.Time, re
 	usage.SetTurn(agytranscript.SummarizeTurn(turnSteps))
 	usage.SetModTime(info.ModTime().UTC())
 	usage.SetSize(info.Size())
-	subs := agysubagent.Extract(conversation, agySubagentSteps(steps), agysubagent.ExternalReader(root), now).Subagents()
+	subs := agysubagent.Extract(conversation, agysubagent.StepsFromTranscript(steps), agysubagent.ExternalReader(root), now)
 	meta := agySessionMeta{agyTranscriptUsage: usage, background: agy.BackgroundAt(steps, conversation, dir, root, now), subagents: subs, completeRead: completeRead}
 	meta.ownStrings()
 	entry.meta = meta

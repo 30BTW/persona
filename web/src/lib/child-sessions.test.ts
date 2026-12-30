@@ -83,6 +83,14 @@ describe("helpers", () => {
       }),
       [row(`agy-${agyChildUuid}`, { state: "working" })],
     )).toEqual({ kind: "running", count: 1 });
+    expect(childRollup(
+      row("agy-work-11111111-2222-4333-8444-555555555551", {
+        agent: "agy",
+        subagents: [{ id: agyChildUuid, session_id: `agy-work-11111111-2222-4333-8444-555555555551@${agyChildUuid}`, running: true }],
+        children: { total: 1, working: 1 },
+      }),
+      [row(`agy-work-${agyChildUuid}`, { state: "working" })],
+    )).toEqual({ kind: "running", count: 1 });
     // Explicit childrenRows deduplicates overlapping IDs and ignores side sessions
     expect(childRollup(
       row("p", { subagents: [{ id: "a", session_id: "p@a", running: true }] }),

@@ -901,8 +901,8 @@ func TestAgySubagentDetection(t *testing.T) {
 	if !info.hasInvoke || !info.children[subConv] || !info.children[refTrunc] || info.children[otherID] {
 		t.Fatalf("agyParentSubagents = %+v", info)
 	}
-	if meta, ok := n.agyTranscriptMetaIn(root, parentID, time.Date(2026, 12, 15, 10, 5, 0, 0, time.UTC), agyTranscriptPath); !ok || len(meta.subagents) == 0 || !strings.HasPrefix(meta.subagents[0].ToolUseID, "call_2@") {
-		t.Fatalf("meta subagents missing tool_use_id: ok=%v subs=%+v", ok, meta.subagents)
+	if meta, ok := n.agyTranscriptMetaIn(root, parentID, time.Date(2026, 12, 15, 10, 5, 0, 0, time.UTC), agyTranscriptPath); !ok || len(meta.subagents.Subagents()) == 0 || !strings.HasPrefix(meta.subagents.Subagents()[0].ToolUseID, "call_2@") {
+		t.Fatalf("meta subagents missing tool_use_id: ok=%v subs=%+v", ok, meta.subagents.Subagents())
 	}
 	compSubID := agyAgent + "-" + parentID + "@" + subConv
 	res, err, handled := n.agySubagentCall(context.Background(), "session.items", compSubID, json.RawMessage(`{}`))

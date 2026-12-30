@@ -5,7 +5,9 @@
 package agysubagent
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -66,23 +68,25 @@ type Step struct {
 	content          string
 	errText          string
 	key              string
+	branch           string
 	truncatedContent bool
 	toolCalls        []*ToolCall
 }
 
 // NewStep constructs a Step projection.
-func NewStep(seq int, index *int, typ, status, createdAt, updatedAt, content, errText, key string, truncatedContent bool, calls []*ToolCall) Step {
+func NewStep(seq int, index *int, typ, status, createdAt, updatedAt, content, errText, key, branch string, truncatedContent bool, calls []*ToolCall) Step {
 	return Step{
 		seq: seq, index: index, typ: typ, status: status, createdAt: createdAt, updatedAt: updatedAt,
-		content: content, errText: errText, key: key, truncatedContent: truncatedContent, toolCalls: calls,
+		content: content, errText: errText, key: key, branch: branch, truncatedContent: truncatedContent, toolCalls: calls,
 	}
 }
 
 // Result holds the parent-child authorization set and projected Session.Subagents entries.
 type Result struct {
-	hasInvoke bool
-	children  map[string]bool
-	subagents []proto.Subagent
+	hasInvoke           bool
+	children            map[string]bool
+	subagents           []proto.Subagent
+	companionToolUseIDs map[string]string
 }
 
 // HasInvoke reports whether the transcript referenced any subagent tool.
@@ -93,6 +97,11 @@ func (r Result) Children() map[string]bool { return r.children }
 
 // Subagents returns the projected Session.Subagents entries.
 func (r Result) Subagents() []proto.Subagent { return r.subagents }
+
+// CompanionToolUseIDs returns the Antigravity ACP companion tool_use_id per child subagent UUID.
+// Companion transcripts derive step identities from (created_at, branch) without mixing in the
+// conversation UUID, unlike Herdr pane transcripts.
+func (r Result) CompanionToolUseIDs() map[string]string { return r.companionToolUseIDs }
 
 // ExternalReader reads truncated step output.txt files inside an opened AGY brain root.
 func ExternalReader(root *os.Root) func(int) string {
@@ -135,22 +144,23 @@ func SplitID(id string) (parent, subUUID string, ok bool) {
 }
 
 type pendingCall struct {
-	name              string
-	role              string
-	typeName          string
-	toolUseID         string
-	action            string
-	targetIDs         []string
-	sendRecipient     string
-	sendChildren      bool
-	sendPrevRunning   bool
-	sendPrevUpdated   time.Time
-	sendExistedChild  bool
-	sendExistedRecord bool
-	sendOK            bool
-	deliveredIDs      []string
-	calledAt          time.Time
-	used              bool
+	name               string
+	role               string
+	typeName           string
+	toolUseID          string
+	companionToolUseID string
+	action             string
+	targetIDs          []string
+	sendRecipient      string
+	sendChildren       bool
+	sendPrevRunning    bool
+	sendPrevUpdated    time.Time
+	sendExistedChild   bool
+	sendExistedRecord  bool
+	sendOK             bool
+	deliveredIDs       []string
+	calledAt           time.Time
+	used               bool
 }
 
 type subRecord struct {
@@ -245,6 +255,7 @@ func Extract(parent string, steps []Step, readExternal func(stepSeq int) string,
 				if step.key != "" {
 					pc.toolUseID = "call_" + step.key + "_" + strconv.Itoa(k)
 				}
+				pc.companionToolUseID = companionToolUseID(step.seq, step.createdAt, step.branch, k)
 				switch name {
 				case "invoke_subagent":
 					res.hasInvoke = true
@@ -398,6 +409,14 @@ func Extract(parent string, steps []Step, readExternal func(stepSeq int) string,
 					}
 					if rec.sub.ToolUseID == "" && pc.toolUseID != "" {
 						rec.sub.ToolUseID = strings.Clone(pc.toolUseID)
+					}
+					if pc.companionToolUseID != "" {
+						if res.companionToolUseIDs == nil {
+							res.companionToolUseIDs = make(map[string]string)
+						}
+						if res.companionToolUseIDs[id] == "" {
+							res.companionToolUseIDs[id] = strings.Clone(pc.companionToolUseID)
+						}
 					}
 					rec.sub.Running = !failed
 				}
@@ -942,6 +961,17 @@ func indexFoldASCII(s, lowerNeedle string) int {
 		}
 	}
 	return -1
+}
+
+func companionToolUseID(seq int, createdAt, branch string, callIdx int) string {
+	if seq <= 0 {
+		return ""
+	}
+	if createdAt != "" || branch != "" {
+		sum := sha256.Sum256([]byte(createdAt + "\n" + branch))
+		return fmt.Sprintf("call_%d@%x_%d", seq, sum[:10], callIdx)
+	}
+	return fmt.Sprintf("call_%d_%d", seq, callIdx)
 }
 
 func firstNonEmpty(values ...string) string {

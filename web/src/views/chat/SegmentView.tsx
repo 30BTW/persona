@@ -6,6 +6,8 @@ import { useCloseoutReader } from "./closeout-chunks";
 import { getSession, getState, useStore } from "../../lib/store";
 import { BOTMUX_SENTINEL, useBotmuxMode } from "../../lib/botmux-mode";
 import { withChildSessions } from "../../lib/child-cards";
+import { agyStandaloneUuid } from "../../lib/child-sessions";
+import { launchedBy } from "../../lib/task-association";
 import { agentStatus, isNestedSubagentStep, nestedSubagentStatus, nestingKey, subagentFor, withNestedSubagents } from "../../lib/tasks";
 import { turnImages } from "../../lib/turn-images";
 import { estimateTurnToolViews } from "../../lib/turn-tool-view-estimate";
@@ -582,19 +584,40 @@ export const SegmentView = memo(function SegmentView({
   const nesting = trace ? "" : nestingKey(subagents);
   // the child sessions that started during this exchange, each a card among its steps (#5120, lib/child-cards.ts)
   const placed = trace ? undefined : children?.get(seg.id);
+  const agyLaunchedUuids = useMemo(() => {
+    if (!placed?.length) return undefined;
+    const ids = new Set<string>();
+    for (const step of own) {
+      if (step.kind !== "tool" || (step.use.tool_name !== "Agent" && step.use.tool_name !== "Task")) continue;
+      const sub = subagentFor(subagents, step.use, step.result);
+      if (sub?.id) ids.add(sub.id.toLowerCase());
+      const launched = step.result ? launchedBy(step.result)?.toLowerCase() : undefined;
+      if (launched) ids.add(launched);
+    }
+    return ids.size > 0 ? ids : undefined;
+  }, [own, placed, subagents]);
   const steps = useMemo(
     () => {
-      const undrawn = collaborationRoles ? placed?.filter((child) => !own.some((step) => spawnedChild(step, child.mid ?? mid, child.sid))) : placed;
+      const undrawn = placed?.filter((child) => {
+        if (collaborationRoles && own.some((step) => spawnedChild(step, child.mid ?? mid, child.sid))) return false;
+        if (agyLaunchedUuids && (child.mid ?? mid) === mid) {
+          const uuid = agyStandaloneUuid(child.sid);
+          if (uuid && agyLaunchedUuids.has(uuid)) return false;
+        }
+        return true;
+      });
       return withChildSessions(nesting ? withNestedSubagents(own, subagents) : own, undrawn);
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [own, nesting, placed, collaborationRoles, mid],
+    [own, nesting, placed, collaborationRoles, agyLaunchedUuids, mid],
   );
   const turnStart = seg.user?.ts ?? seg.start;
   const ownPlanSegs = useMemo(() => (plan ? planSegs ?? [seg] : undefined), [plan, planSegs, seg]);
   const p = useMemo<WorkProps>(() => {
     const agent = (s: ToolStep) =>
-      isNestedSubagentStep(s) ? nestedSubagentStatus(subagentFor(subagents, s.use)) : agentStatus(s.result, subagentFor(subagents, s.use), !turnDone, s.use.tool_use_id ? tasks.notes.get(s.use.tool_use_id) : undefined);
+      isNestedSubagentStep(s)
+        ? nestedSubagentStatus(subagentFor(subagents, s.use, s.result))
+        : agentStatus(s.result, subagentFor(subagents, s.use, s.result), !turnDone, s.use.tool_use_id ? tasks.notes.get(s.use.tool_use_id) : undefined);
     const activePlan = live || seg.cut ? plan : undefined;
     return { mid, sid, scope, expandFold, agentStatus: agent, segment: seg.id, workflowCalls, trace, lineStyle, collaborationRoles: rolesOn, manager, turnLive: live, plan: activePlan, planSegs: activePlan ? ownPlanSegs : undefined, cut: seg.cut, liveLabel: live ? liveLabel : undefined };
   }, [mid, sid, scope, expandFold, subagents, tasks, live, turnDone, seg.id, workflowCalls, trace, lineStyle, rolesOn, manager, plan, ownPlanSegs, seg.cut, liveLabel]);

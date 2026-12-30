@@ -281,11 +281,19 @@ export function subagentTitle(a: Subagent): string {
 // ── a subagent call in the chat (its card, cindy's AgentTaskCard) ──
 
 /** What an Agent / Task call returned when it only started the subagent in the background. */
-const LAUNCH_RECEIPT = /^\s*(?:Async agent launched|This is an internal ID for your use|Created the following subagent:|Subagent started:|Subagent conversationId:)/;
+const LAUNCH_RECEIPT = /^\s*(?:Async agent launched|This is an internal ID for your use|Created the following (?:[1-9][0-9]* )?subagents?:|Subagent started:|Subagent conversationId:)/;
 
-/** The subagent an Agent / Task call launched, by the call's tool_use_id (a nested subagent's card: `subagentCall`). */
-export function subagentFor(all: Subagent[], use: Item): Subagent | undefined {
-  return use.tool_use_id ? all.find((a) => subagentCall(a) === use.tool_use_id) : undefined;
+/** The subagent an Agent / Task call launched: by tool_use_id first, then by launched subagent id from the tool
+ *  result (for live streaming calls before disk export or older nodes whose call digest differs). */
+export function subagentFor(all: Subagent[], use: Item, result?: Item): Subagent | undefined {
+  if (use.tool_use_id) {
+    const direct = all.find((a) => subagentCall(a) === use.tool_use_id);
+    if (direct) return direct;
+  }
+  if (!result) return undefined;
+  const launched = launchedBy(result)?.toLowerCase();
+  if (!launched) return undefined;
+  return all.find((a) => a.id.toLowerCase() === launched);
 }
 
 export function isLaunchReceipt(result?: Item): boolean {

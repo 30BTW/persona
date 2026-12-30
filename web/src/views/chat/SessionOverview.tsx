@@ -159,6 +159,18 @@ function OverviewBody({ id, session, machineName, items, tasks, children, onJump
           <BackgroundList session={session} mid={mid} sid={sid} inOverview
             onOpenRun={(task) => { if (current()) openPanel({ kind: "background", mid, sid, run: task, from: "overview" }); }}
             onOpenTask={(task) => { if (current()) openPanel({ kind: "background", mid, sid, task: task.id, from: "overview" }); }}
+            onOpenSubagent={(subagent) => {
+              if (!current()) return;
+              openPanel({
+                kind: "subagent",
+                mid,
+                sid: subagent.session_id || `${sid}@${subagent.id}`,
+                parentMid: mid,
+                parentSid: sid,
+                call: subagent.tool_use_id,
+                from: "overview",
+              });
+            }}
           />
           <FinishedTasks finished={finished} session={session}
             onOpenOutput={(path) => { if (current()) openPanel({ kind: "file", mid, path, cwd: session.cwd }); }}

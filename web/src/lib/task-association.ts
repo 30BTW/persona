@@ -1,7 +1,7 @@
 import type { Item } from "./types";
 
 const LAUNCHED = /(?:running in background with ID:?|agentId:|Monitor started \(task:?|moved to the background \(ID:?)\s*([A-Za-z0-9_-]+)/;
-const AGY_SUBAGENT_RECEIPT = /(?:^|\n)\s*(?:Created the following subagent:|Subagent started:|Subagent conversationId:)/;
+const AGY_SUBAGENT_RECEIPT = /(?:^|\n)\s*(?:Created the following (?:[1-9][0-9]* )?subagents?:|Subagent started:|Subagent conversationId:)/;
 const AGY_CONVERSATION_ID = /["']?conversationId["']?\s*[:=]\s*["']?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 
 export function launchedTaskID(text: string): string | undefined {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseAPIError } from "./api-errors";
-import { agentStatus, attachedAgentNotices, buildSessionTaskIndex, buildTaskIndex, isLaunchReceipt, loopCadence, loopLabel, loopNext, loopShortLabel, stableSubagents, taskPill, terminalCalls, wakeSummary } from "./tasks";
+import { agentStatus, attachedAgentNotices, buildSessionTaskIndex, buildTaskIndex, isLaunchReceipt, loopCadence, loopLabel, loopNext, loopShortLabel, stableSubagents, subagentFor, taskPill, terminalCalls, wakeSummary } from "./tasks";
 import { taskBadge } from "./task-badge";
 import { agentSummary, loopTask, modelChipLabel, subagentEnded } from "./task-more";
 import type { BackgroundTask, Item, Session, Subagent } from "./types";
@@ -33,6 +33,48 @@ describe("buildTaskIndex", () => {
     const x = buildTaskIndex(items);
     expect(x.calls.get("n1#0")).toBe("call1");
     expect(x.notes.get("call1")?.map((n) => n.detail)).toEqual(["## Summary"]);
+  });
+
+  it("recognizes Antigravity plural subagent launch receipts and matches subagentFor via result fallback", () => {
+    const subId = "22222222-2222-4222-8222-222222222222";
+    const use: Item = {
+      id: "call#0",
+      seq: 2,
+      role: "assistant",
+      kind: "tool_use",
+      tool_use_id: "live_call_1_0",
+      tool_name: "Agent",
+      tool_input: { description: "Audit routes", prompt: "Inspect handlers" },
+    };
+    const pluralReceipt: Item = {
+      id: "res#0",
+      seq: 3,
+      role: "user",
+      kind: "tool_result",
+      tool_use_id: "live_call_1_0",
+      text: `Created the following 2 subagents:\n{"conversationId":"${subId}","role":"Audit routes"}`,
+    };
+    const meta: Subagent = {
+      id: subId,
+      session_id: `agy-11111111-1111-4111-8111-111111111111@${subId}`,
+      tool_use_id: "call_2@abcdef0123456789abcd_0",
+      running: true,
+    };
+
+    expect(isLaunchReceipt(pluralReceipt)).toBe(true);
+    expect(subagentFor([meta], use)).toBeUndefined();
+    expect(subagentFor([meta], use, pluralReceipt)).toBe(meta);
+    expect(agentStatus(pluralReceipt, subagentFor([meta], use, pluralReceipt), false)).toBe("running");
+
+    const notice: Item = {
+      id: "notice#0",
+      seq: 4,
+      role: "system",
+      kind: "notice",
+      task: { kind: "agent", status: "completed", task_id: subId, detail: "Audit finished." },
+    };
+    const idx = buildTaskIndex([use, pluralReceipt, notice]);
+    expect(idx.calls.get("notice#0")).toBe("live_call_1_0");
   });
 
   it("leaves unassociated notices visible, including an Agent call with no association id", () => {

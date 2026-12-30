@@ -270,6 +270,44 @@ describe("a background task", () => {
     expect(row.textContent).toContain("Review the change");
   });
 
+  it("opens SubagentPanel when a background agent task matches an embedded subagent", () => {
+    const subUuid = "22222222-2222-4222-8222-222222222222";
+    const agyTask: BackgroundTask = {
+      id: `11111111-1111-4111-8111-111111111111/${subUuid}`,
+      kind: "agent",
+      description: "Inspect schema",
+      started_at: at(-15),
+    };
+    put({
+      background: [agyTask],
+      subagents: [
+        {
+          id: subUuid,
+          session_id: `s@${subUuid}`,
+          tool_use_id: "call_2@abcdef0123456789abcd_0",
+          description: "Inspect schema",
+          running: true,
+        },
+      ],
+    });
+    const opened: Asked = { kind: "background", mid: "m", sid: "s" };
+    act(() => openPanel(opened));
+    draw(opened);
+    const row = q(`[data-bg-task="${agyTask.id}"]`)!;
+    const btn = row.querySelector<HTMLButtonElement>("[data-bg-row-button]");
+    expect(btn).not.toBeNull();
+    act(() => btn!.click());
+    expect(getPanel()).toEqual({
+      kind: "subagent",
+      mid: "m",
+      sid: `s@${subUuid}`,
+      parentMid: "m",
+      parentSid: "s",
+      call: "call_2@abcdef0123456789abcd_0",
+      from: "link",
+    });
+  });
+
   it("opens a running Monitor before it has an output file, and switches to its output in place (#10852)", async () => {
     const monitor: BackgroundTask = { id: "b3", kind: "monitor", description: "Watch the build log", command: "tail -f build.log | grep --line-buffered error", started_at: at(-20) };
     put({ background: [shell, monitor, sub] });

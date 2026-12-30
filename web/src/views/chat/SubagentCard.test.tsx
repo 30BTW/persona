@@ -162,6 +162,58 @@ describe("SubagentCard: opened in place", () => {
     closePanel();
   });
 
+  it("matches an Antigravity ACP subagent via launch receipt fallback during live streaming and opens View full", () => {
+    const subUuid = "22222222-2222-4222-8222-222222222222";
+    const agyStep: ToolStep = {
+      kind: "tool",
+      id: "live#0",
+      use: {
+        id: "live#0",
+        seq: 1,
+        role: "assistant",
+        kind: "tool_use",
+        tool_name: "Agent",
+        tool_use_id: "live_call_1_0",
+        tool_input: { description: "Investigate parser", prompt: "Trace the transcript parser" },
+        ts: at(0),
+      },
+      result: {
+        id: "live-r#0",
+        seq: 2,
+        role: "user",
+        kind: "tool_result",
+        tool_use_id: "live_call_1_0",
+        ts: at(2),
+        text: `Created the following subagent:\n{"conversationId":"${subUuid}"}`,
+      },
+      images: [],
+    };
+    const agyMeta: Subagent = {
+      id: subUuid,
+      session_id: `s@${subUuid}`,
+      tool_use_id: "call_2@abcdef0123456789abcd_0",
+      running: true,
+      started_at: at(0),
+      model: "gemini-2.5-pro",
+      tokens: 8_400,
+    };
+    draw(agyStep, "running", { subagents: [agyMeta], harness: "Antigravity" });
+    act(() => head().click());
+    const btn = host.querySelector<HTMLButtonElement>("[data-subagent-view-full]");
+    expect(btn).not.toBeNull();
+    act(() => btn!.click());
+    expect(getPanel()).toEqual({
+      kind: "subagent",
+      mid: "m",
+      sid: `s@${subUuid}`,
+      parentMid: "m",
+      parentSid: "s",
+      call: "live_call_1_0",
+      from: "card",
+    });
+    closePanel();
+  });
+
   it("hides View full in the read-only archive, where no writer chat panel exists", () => {
     act(() =>
       root.render(

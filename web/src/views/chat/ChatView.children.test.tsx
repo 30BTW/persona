@@ -265,4 +265,65 @@ describe("embedded subagent ChatView read-only vs interactive gate (#14323)", ()
     expect(bg?.hasCall?.("c2")).toBe(true);
     expect(bg?.hasCall?.("child:k1")).toBe(false);
   });
+
+  it("omits duplicate ChildSessionCard when an Antigravity Agent SubagentCard already represents that child UUID", async () => {
+    const parentUuid = "11111111-1111-4111-8111-111111111111";
+    const subUuid = "22222222-2222-4222-8222-222222222222";
+    const agyParentSid = `agy-work-${parentUuid}`;
+    const agyChildSid = `agy-work-${subUuid}`;
+    const agyParent: Session = {
+      machine_id: "m",
+      session_id: agyParentSid,
+      title: "ACP parent",
+      cwd: "/w",
+      status: "idle",
+      state: "idle",
+      agent: "agy",
+      subagents: [
+        {
+          id: subUuid,
+          session_id: `${agyParentSid}@${subUuid}`,
+          tool_use_id: "call_2@abcdef0123456789abcd_0",
+          description: "Codebase Researcher",
+          running: true,
+          started_at: at(5),
+        },
+      ],
+    };
+    const agyChild: Session = {
+      machine_id: "m",
+      session_id: agyChildSid,
+      title: "",
+      cwd: "/w",
+      status: "working",
+      state: "working",
+      agent: "agy",
+      started_at: at(6),
+      updated_at: at(12),
+      folded_under: agyParentSid,
+      is_subagent: true,
+      parent_session_id: agyParentSid,
+    };
+    transcript.items = [
+      item("user", "text", 0, { text: "Inspect the codebase in parallel." }),
+      item("assistant", "tool_use", 5, {
+        tool_name: "Agent",
+        tool_use_id: "call_2@abcdef0123456789abcd_0",
+        tool_input: { description: "Codebase Researcher", prompt: "Inspect modules" },
+      }),
+      item("user", "tool_result", 6, {
+        tool_use_id: "call_2@abcdef0123456789abcd_0",
+        text: `Created the following subagent:\n{"conversationId":"${subUuid}"}`,
+      }),
+      item("assistant", "text", 15, { text: "Delegated to subagent." }),
+    ];
+    upsertSession(agyParent);
+    upsertSession(agyChild);
+    act(() => root.render(<ChatView mid="m" sid={agyParentSid} onToggleSidebar={() => {}} />));
+    await flush();
+    await openWork();
+    await until(() => host.querySelectorAll("[data-subagent-card]").length === 1);
+    expect(host.querySelectorAll("[data-subagent-card]").length).toBe(1);
+    expect(host.querySelectorAll("[data-child-card]").length).toBe(0);
+  });
 });

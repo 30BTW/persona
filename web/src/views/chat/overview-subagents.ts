@@ -1,6 +1,6 @@
 // Pure helpers for Session Overview's Subagents section and SubagentPanel (lazy-loaded: never imported on first screen).
 import { agentName, isMarked, markId, sessionAgent, type AgentSurface } from "../../lib/agent-kind";
-import { rowKey } from "../../lib/child-sessions";
+import { agyEmbeddedUuid, agyStandaloneUuid, isAgyAgent, rowKey } from "../../lib/child-sessions";
 import { sessionTitle, stateOf } from "../../lib/format";
 import { machineWithHub } from "../../lib/mesh";
 import { splitSubagentLink } from "../../lib/subagent-link";
@@ -125,6 +125,16 @@ export function standaloneSubagentStatus(child: Session, interactions: readonly 
   return "ended";
 }
 
+export function mergeOverviewSubagentStatus(
+  primary: OverviewSubagentStatus,
+  secondary: OverviewSubagentStatus,
+): OverviewSubagentStatus {
+  if (primary === "needs_you" || secondary === "needs_you") return "needs_you";
+  if (primary === "failed" || secondary === "failed") return "failed";
+  if (primary === "running" || secondary === "running") return "running";
+  return "ended";
+}
+
 /** Unifies all three subagent classes for Session Overview:
  *  1. Embedded `session.subagents` (`<parent>@<agent>`)
  *  2. Same-machine folded child sessions (Codex, Paseo, workers, etc., regardless of `folded_as`)
@@ -145,20 +155,14 @@ export function collectOverviewSubagents(params: {
   const embedded = session.subagents ?? [];
   const embeddedById = new Map<string, string>();
   const embeddedSessionIds = new Set<string>();
-  const embeddedAgyUuids = new Set<string>();
-  const agyParent = parentAgent.agent === "agy" || parentAgent.agent === "agy2" || parentAgent.agent === "antigravity-desktop";
-  const agyEmbeddedUuidRe = /@([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
-  const agyStandaloneUuidRe = /^(?:agy2?|desktop-agy)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+  const embeddedByAgyUuid = new Map<string, OverviewSubagentItem>();
+  const agyParent = isAgyAgent(parentAgent.agent);
   for (const entry of embedded) {
     const entrySid = entry.session_id || `${sid}@${entry.id}`;
     const k = rowKey(mid, entrySid);
     embeddedById.set(entry.id, k);
     embeddedById.set(entrySid, k);
     embeddedSessionIds.add(entrySid);
-    if (agyParent) {
-      const m = agyEmbeddedUuidRe.exec(entrySid);
-      if (m) embeddedAgyUuids.add(m[1].toLowerCase());
-    }
   }
 
   const out: OverviewSubagentItem[] = [];
@@ -167,7 +171,7 @@ export function collectOverviewSubagents(params: {
     const status = embeddedSubagentStatus(mid, sid, entry, interactions, items, tasks);
     const active = status === "running" || status === "needs_you";
     const doing = active ? oneLine(entry.last_tool?.summary || entry.last_tool?.name) || undefined : undefined;
-    out.push({
+    const item: OverviewSubagentItem = {
       key: rowKey(mid, entrySid),
       id: entry.id,
       mid,
@@ -183,7 +187,12 @@ export function collectOverviewSubagents(params: {
       call: entry.tool_use_id,
       embedded: true,
       subagent: entry,
-    });
+    };
+    out.push(item);
+    if (agyParent) {
+      const uuid = agyEmbeddedUuid(entrySid);
+      if (uuid && !embeddedByAgyUuid.has(uuid)) embeddedByAgyUuid.set(uuid, item);
+    }
   }
 
   const standalone = new Map<string, Session>();
@@ -199,9 +208,22 @@ export function collectOverviewSubagents(params: {
   for (const child of standalone.values()) {
     if (child.machine_id === mid) {
       if (embeddedSessionIds.has(child.session_id)) continue;
-      if (embeddedAgyUuids.size > 0) {
-        const m = agyStandaloneUuidRe.exec(child.session_id);
-        if (m && embeddedAgyUuids.has(m[1].toLowerCase())) continue;
+      if (embeddedByAgyUuid.size > 0) {
+        const uuid = agyStandaloneUuid(child.session_id);
+        const target = uuid ? embeddedByAgyUuid.get(uuid) : undefined;
+        if (target) {
+          const childStatus = standaloneSubagentStatus(child, interactions);
+          target.status = mergeOverviewSubagentStatus(target.status, childStatus);
+          const active = target.status === "running" || target.status === "needs_you";
+          target.doing = active
+            ? target.doing || oneLine(child.activity || child.last_text) || undefined
+            : undefined;
+          const childUpdated = child.updated_at ?? child.started_at;
+          if (childUpdated && timeMs(childUpdated) > timeMs(target.updatedAt)) {
+            target.updatedAt = childUpdated;
+          }
+          continue;
+        }
       }
     }
     const status = standaloneSubagentStatus(child, interactions);

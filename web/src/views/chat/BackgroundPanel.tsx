@@ -11,6 +11,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncE
 import { t } from "../../i18n";
 import { credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { useBackgroundChat, type BackgroundChat, type BackgroundPanel as BackgroundPanelObject } from "../../lib/background-panel";
+import { agyEmbeddedUuid, agyStandaloneUuid } from "../../lib/child-sessions";
 import { openPanel, type Panel } from "../../lib/panel";
 import { overlayAbove } from "../../lib/overlay-open";
 import { composing } from "../../lib/send-history";
@@ -18,7 +19,7 @@ import { getSession, useStore } from "../../lib/store";
 import { loopCadence, loopNext } from "../../lib/tasks";
 import { backgroundDurationMs, backgroundStatus, backgroundTitle, loopTask } from "../../lib/task-more";
 import { formatTokens } from "../../lib/tokens";
-import type { BackgroundTask, LoopInfo, Session, Workflow } from "../../lib/types";
+import type { BackgroundTask, LoopInfo, Session, Subagent, Workflow } from "../../lib/types";
 import { mediaMatches, NARROW } from "../../lib/viewport";
 import { workDuration, type AgentStatus } from "../../lib/work-groups";
 import { otherBackground, recentWorkflows, workflowName } from "../../lib/workflow-reads";
@@ -48,6 +49,18 @@ export function backgroundSections(s: Session | undefined, now: number): { loop?
     completed: recent.filter((w) => !w.running).sort((a, b) => endOf(b) - endOf(a)),
     completedTasks: [...ended].sort((a, b) => (Date.parse(b.ended_at ?? "") || 0) - (Date.parse(a.ended_at ?? "") || 0)),
   };
+}
+
+const TRAILING_UUID_RE = /(?:^|[/@_-])([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** Matches a `kind === "agent"` background task to its embedded subagent entry (exact id or trailing UUID). */
+function subagentForBackgroundTask(session: Session | undefined, task: BackgroundTask): Subagent | undefined {
+  if (task.kind !== "agent" || !session?.subagents?.length) return undefined;
+  const exact = session.subagents.find((agent) => agent.id === task.id || agent.session_id === task.id);
+  if (exact) return exact;
+  const uuid = agyEmbeddedUuid(task.id) ?? agyStandaloneUuid(task.id) ?? TRAILING_UUID_RE.exec(task.id)?.[1]?.toLowerCase();
+  if (!uuid) return undefined;
+  return session.subagents.find((agent) => agent.id.toLowerCase() === uuid || agyEmbeddedUuid(agent.session_id ?? "") === uuid);
 }
 
 /** Whether a row opens its detail: a command or Monitor always (its output file may come later, #10852), anything else
@@ -105,6 +118,7 @@ export interface BackgroundListProps {
   sid: string;
   onOpenRun: (task: string) => void;
   onOpenTask: (task: BackgroundTask) => void;
+  onOpenSubagent?: (subagent: Subagent) => void;
   inOverview?: boolean;
   /** Explicit auth partition skips reading the default credential owner. */
   owner?: string;
@@ -300,6 +314,19 @@ function BackgroundPanelView({
               setShown({ kind: "command", task, cwd: session?.cwd, owner, manager: session?.manager, fromRow: true });
               openPanelRef.current({ kind: "background", mid, sid, task: task.id });
             }}
+            onOpenSubagent={(subagent) => {
+              const current = readSession();
+              if (owner !== readOwner() || !current || current.manager !== session?.manager) return;
+              openPanelRef.current({
+                kind: "subagent",
+                mid,
+                sid: subagent.session_id || `${sid}@${subagent.id}`,
+                parentMid: mid,
+                parentSid: sid,
+                call: subagent.tool_use_id,
+                from: "link",
+              });
+            }}
           />
         </div>
       )}
@@ -313,6 +340,7 @@ export function BackgroundList({
   sid,
   onOpenRun,
   onOpenTask,
+  onOpenSubagent,
   inOverview,
   owner: controlledOwner,
   getCurrentSession,
@@ -333,14 +361,19 @@ export function BackgroundList({
   const busy = Boolean(session?.loop) || (session?.background?.length ?? 0) > 0 || (session?.workflows ?? []).some((w) => w.running);
   const now = useNow(60_000, busy);
   const { loop, running, tasks: allTasks, completed, completedTasks } = backgroundSections(session, now);
-  const subagentIds = inOverview ? new Set(session?.subagents?.map((agent) => agent.id)) : undefined;
-  const tasks = subagentIds ? allTasks.filter((task) => task.kind !== "agent" || !subagentIds.has(task.id)) : allTasks;
+  const tasks = inOverview ? allTasks.filter((task) => !subagentForBackgroundTask(session, task)) : allTasks;
   const runningId = useId();
   const completedId = useId();
   const commandRow = (task: BackgroundTask, listedRunning: boolean) => {
     const status = backgroundStatus(task, listedRunning);
     const since = Date.parse(task.started_at ?? "");
     const took = backgroundDurationMs(task, status === "running", now);
+    const subagent = subagentForBackgroundTask(session, task);
+    const onRowClick = opensDetail(task)
+      ? () => onOpenTask(task)
+      : subagent && onOpenSubagent
+        ? () => onOpenSubagent(subagent)
+        : undefined;
     return (
       <TaskRow
         key={task.id}
@@ -355,7 +388,7 @@ export function BackgroundList({
           const current = readSession();
           if (owner === readOwner() && current && current.manager === session?.manager && task.command) void copyCommand(task.command);
         }}
-        onClick={opensDetail(task) ? () => onOpenTask(task) : undefined}
+        onClick={onRowClick}
         data={{ "data-bg-task": task.id }}
       />
     );

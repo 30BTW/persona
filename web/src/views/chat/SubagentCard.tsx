@@ -230,7 +230,7 @@ function SubagentCardView({
     engine: receipt?.role.engine || child?.agent,
   }, manager);
   const meta = subagent !== undefined ? (subagent ?? undefined) : (
-    subagentFor(resolvedSubagents ?? [], use) ??
+    subagentFor(resolvedSubagents ?? [], use, result) ??
     (receipt && resolvedSubagents?.find((child) => child.session_id === receipt.session_id))
   );
   const childState = child && stateOf(child);
