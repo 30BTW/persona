@@ -1,6 +1,7 @@
 package strength
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -234,23 +235,56 @@ func TestEveryActionResultViewPassesWireCheckView(t *testing.T) {
 	}
 }
 
-func TestCardViewsAreCheckedAndOpenOnly(t *testing.T) {
-	for _, lang := range []string{"en", "ja", "zh-Hans"} {
-		env := newTestEnv(t)
-		draft := env.seedCardDraft("draft-card-view")
-		view, err := env.strength.CardView(t.Context(), draft.ID, lang)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := wire.CheckView(view); err != nil {
-			t.Fatalf("CheckView(%s): %v", lang, err)
-		}
-		assertViewContract(t, view)
-		for _, id := range allActionIDs(view) {
-			if isWriteAction(id) {
-				t.Fatalf("card view has write action %q", id)
+func TestWorkoutCardPreviewAndFallbackByLocale(t *testing.T) {
+	env := newTestEnv(t)
+	at := testNow.AddDate(0, 0, -1)
+	sets := []DraftSet{{ExerciseID: "ex-bench", WeightKg: 42.75, Reps: 8, Warmup: true, At: &at}}
+	for range 5 {
+		sets = append(sets, DraftSet{ExerciseID: "ex-bench", WeightKg: 60, Reps: 10, At: &at})
+	}
+	sets = append(sets, DraftSet{ExerciseID: "ex-squat", WeightKg: 70, Reps: 5, At: &at})
+	draft := env.seedCardDraft("draft-card-view", sets...)
+	for _, tc := range []struct{ lang, title, save, count, editPath string }{
+		{"en", "Workout draft", "Confirm and save", "7 sets", "Health → Strength → Open drafts"},
+		{"ja", "ワークアウトの下書き", "確認して保存", "7セット", "ヘルス → 筋力 → 開いている下書き"}, // i18n-ignore: expected localized UI
+		{"zh-Hans", "锻炼草稿", "确认并保存", "7 组", "健康 → 力量 → 未完成草稿"},        // i18n-ignore: expected localized UI
+	} {
+		t.Run(tc.lang, func(t *testing.T) {
+			view, err := env.strength.CardView(t.Context(), draft.ID, tc.lang)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
+			raw, err := json.Marshal(view)
+			if err != nil {
+				t.Fatal(err)
+			}
+			card, err := wire.ParseAssistantView(raw)
+			if err != nil {
+				t.Fatalf("invalid assistant card: %v", err)
+			}
+			if card.Title != tc.title {
+				t.Errorf("title = %q, want %q", card.Title, tc.title)
+			}
+			for _, value := range []string{tc.title, tc.count, tc.editPath, "2026-12-22", "Bench press", "42.75 kg × 8",
+				tr(tc.lang, "set.warmup"), tr(tc.lang, "card.preview_more", "shown", 6, "total", 7)} {
+				if !strings.Contains(card.Fallback, value) {
+					t.Errorf("fallback %q is missing %q", card.Fallback, value)
+				}
+			}
+			if rows := toolDraftRows(card, "card"); len(rows) != 6 || strings.Contains(card.Fallback, "Back squat") {
+				t.Errorf("preview rows = %q, fallback = %q", rows, card.Fallback)
+			}
+			actions := wire.Actions(card)
+			if len(actions) != 2 || actions[0].ID != "save" || actions[0].Reply != tc.save || actions[0].Confirm != "" ||
+				actions[1].ID != "discard" || actions[1].Reply == "" || actions[1].Confirm == "" {
+				t.Fatalf("unexpected assistant card actions: %s", raw)
+			}
+			for _, action := range actions {
+				if action.Submit || len(action.Values) != 0 || action.Push != nil || action.Open != "" {
+					t.Errorf("%s includes unsupported settlement fields: %+v", action.ID, action)
+				}
+			}
+		})
 	}
 }
 

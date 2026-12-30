@@ -425,11 +425,11 @@ func (s *Strength) toolDraft(ctx context.Context, req ToolRequest, conversationI
 		},
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if _, err := s.store.CreateDraft(ctx, draft); err != nil {
+	view, err := s.cardView(draft, exercises, lang)
+	if err != nil {
 		return ToolOutcome{}, err
 	}
-	view, err := s.cardView(draft, nil, lang)
-	if err != nil {
+	if _, err := s.store.CreateDraft(ctx, draft); err != nil {
 		return ToolOutcome{}, err
 	}
 	return ToolOutcome{
@@ -513,7 +513,7 @@ func (s *Strength) toolShow(ctx context.Context, id, conversationID, lang string
 	if conversationID != "" && draft.Card.ConversationID != "" && draft.Card.ConversationID != conversationID {
 		return ToolOutcome{}, ErrToolConversation
 	}
-	view, err := s.cardView(*draft, nil, lang)
+	view, err := s.loadCardView(ctx, *draft, lang)
 	if err != nil {
 		return ToolOutcome{}, err
 	}
@@ -545,7 +545,7 @@ func (s *Strength) CardSettlementView(ctx context.Context, cardID CardID, lang s
 	if draft == nil {
 		return nil, nil, nil
 	}
-	view, err := s.CardView(ctx, draft.ID, lang)
+	view, err := s.loadCardView(ctx, *draft, lang)
 	if err != nil {
 		return draft, nil, err
 	}

@@ -465,6 +465,29 @@ func x4CardAction(t *testing.T, svc *service, body map[string]any) (int, map[str
 	return rec.Code, decoded
 }
 
+func x4ParseAssistantView(t *testing.T, raw any) *wire.View {
+	t.Helper()
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := wire.ParseAssistantView(encoded)
+	if err != nil {
+		t.Fatalf("invalid assistant view: %v: %s", err, encoded)
+	}
+	return view
+}
+
+// The claimed host derives declared from the currently stored view, even on retries.
+func x4CardDeclared(view *wire.View, id string) bool {
+	for _, action := range wire.Actions(view) {
+		if action.ID == id && action.Reply != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func TestCompatCardActionSettlementAndReplay(t *testing.T) {
 	env := newX4Env(t)
 	exerciseID := x4CreateExercise(t, env)
@@ -494,19 +517,20 @@ func TestCompatCardActionSettlementAndReplay(t *testing.T) {
 	if setIDs, _ := receipt["set_ids"].([]any); len(setIDs) != 1 {
 		t.Fatalf("receipt set_ids = %#v", receipt["set_ids"])
 	}
-	if view, _ := body["view"].(map[string]any); view == nil || view["title"] == nil {
-		t.Fatalf("settlement view missing: %#v", body["view"])
+	closed := x4ParseAssistantView(t, body["view"])
+	if len(wire.Actions(closed)) != 0 || !strings.Contains(closed.Fallback, "Saved\n2026-12-23 08:30") {
+		t.Fatalf("settled workout card = %+v", closed)
 	}
 	x4AssertHomeInvalidations(t, host, "save", 1)
 
-	// Replay the same client message: receipt-first answer, no duplicate sets.
+	// After the host saves the terminal projection, neither action is still declared.
 	code, replay := x4CardAction(t, env.svc, map[string]any{
 		"card_id": cardID, "conversation_id": "conv-card",
 		"action": "save", "version": 1, "client_msg_id": cmdID,
-		"declared": true,
+		"declared": x4CardDeclared(closed, "save"),
 	})
 	if code != http.StatusOK || replay["outcome"] != "done" || replay["command_id"] != cmdID ||
-		!reflect.DeepEqual(replay["receipt"], receipt) {
+		!reflect.DeepEqual(replay["receipt"], receipt) || replay["view"] != nil {
 		t.Fatalf("replay = %d %#v", code, replay)
 	}
 	after, err := env.mem.ListSets(t.Context(), strength.SetFilter{})
@@ -519,7 +543,7 @@ func TestCompatCardActionSettlementAndReplay(t *testing.T) {
 	x4AssertHomeInvalidations(t, host, "save replay", 1)
 	code, body = x4CardAction(t, env.svc, map[string]any{
 		"card_id": cardID, "conversation_id": "conv-card",
-		"action": "save", "version": 1, "client_msg_id": "cmd-later", "declared": true,
+		"action": "discard", "version": 1, "client_msg_id": "cmd-later", "declared": false,
 	})
 	if code != http.StatusOK || body["outcome"] != "answered" || body["command_id"] != cmdID {
 		t.Fatalf("already settled = %d %#v", code, body)
@@ -527,14 +551,33 @@ func TestCompatCardActionSettlementAndReplay(t *testing.T) {
 	x4AssertHomeInvalidations(t, host, "already settled", 1)
 
 	// A second open draft rejects a stale version as changed.
-	_, staleCard := x4CreateOpenDraft(t, env, exerciseID, "conv-card")
+	staleID, staleCard := x4CreateOpenDraft(t, env, exerciseID, "conv-card")
 	code, body = x4CardAction(t, env.svc, map[string]any{
 		"card_id": staleCard, "conversation_id": "conv-card",
 		"action": "save", "version": 99, "client_msg_id": "client-msg-stale",
 		"declared": true,
 	})
-	if code != http.StatusOK || body["outcome"] != "changed" {
+	if code != http.StatusOK || body["outcome"] != "changed" || body["view"] != nil {
 		t.Fatalf("stale version = %d %#v", code, body)
+	}
+	// Editing increments the draft revision while the conversation still shows version 1.
+	draft, err := env.mem.Draft(t.Context(), strength.DraftID(staleID))
+	if err != nil || draft == nil {
+		t.Fatalf("read draft: %+v, %v", draft, err)
+	}
+	draft.Body.Sets[0].Reps = 9
+	if _, err := env.mem.SaveDraft(t.Context(), draft.ID, draft.Revision, draft.Body, fixedNow); err != nil {
+		t.Fatal(err)
+	}
+	code, body = x4CardAction(t, env.svc, map[string]any{
+		"card_id": staleCard, "conversation_id": "conv-card",
+		"action": "save", "version": 1, "client_msg_id": "cmd-stale-revision", "declared": true,
+	})
+	if code != http.StatusOK || body["outcome"] != "changed" || body["receipt"] != nil || body["view"] != nil {
+		t.Fatalf("stale draft revision = %d %#v", code, body)
+	}
+	if sets, err := env.mem.ListSets(t.Context(), strength.SetFilter{}); err != nil || len(sets) != len(after) {
+		t.Fatalf("stale draft changed workout records: sets=%+v err=%v", sets, err)
 	}
 	x4AssertHomeInvalidations(t, host, "stale version", 2)
 
@@ -559,7 +602,7 @@ func TestCompatCardActionSettlementAndReplay(t *testing.T) {
 		"card_id": invalidCard, "conversation_id": "conv-other",
 		"action": "discard", "version": 1, "client_msg_id": "cmd-discard-other", "declared": true,
 	})
-	if code != http.StatusOK || body["outcome"] != "not_found" {
+	if code != http.StatusOK || body["outcome"] != "not_found" || body["view"] != nil {
 		t.Fatalf("cross-conversation discard = %d %#v", code, body)
 	}
 	x4AssertHomeInvalidations(t, host, "rejected card actions", 3)
@@ -571,6 +614,74 @@ func TestCompatCardActionSettlementAndReplay(t *testing.T) {
 		t.Fatalf("discard = %d %#v", code, body)
 	}
 	x4AssertHomeInvalidations(t, host, "discard", 4)
+}
+
+func TestCompatPlanCardConfirmationAndDiscard(t *testing.T) {
+	for _, tc := range []struct{ action, state string }{{"save", "Saved"}, {"discard", "Discarded"}} {
+		t.Run(tc.action, func(t *testing.T) {
+			env := newX4Env(t)
+			exerciseID := x4CreateExercise(t, env)
+			const conversation = "conv-plan-card"
+			code, body, raw := x4Post(t, env.svc, compatToolsStrengthPath, x4ToolBody("draft", map[string]any{
+				"plan": true,
+				"sets": []map[string]any{{"exercise": exerciseID, "reps": 8}, {"exercise": exerciseID, "reps": 8}},
+			}, conversation))
+			draft, ok := body["draft"].(map[string]any)
+			if code != http.StatusOK || !ok || draft["conversation_id"] != conversation || draft["version"] != float64(1) {
+				t.Fatalf("create plan draft = %d %s", code, raw)
+			}
+			open := x4ParseAssistantView(t, draft["view"])
+			if open.Title != "Training plan draft" || !strings.Contains(open.Fallback, "2026-12-23") ||
+				!strings.Contains(open.Fallback, "Bench Press") || !strings.Contains(open.Fallback, "2 × 8 reps") {
+				t.Fatalf("plan preview = %+v", open)
+			}
+			if !x4CardDeclared(open, "save") || !x4CardDeclared(open, "discard") {
+				t.Fatalf("plan card is not actionable: %s", raw)
+			}
+			host := exttest.Start(t, manifest, exttest.Serve(t, env.svc.program()))
+			request := map[string]any{
+				"card_id": draft["card_id"], "conversation_id": conversation, "action": tc.action,
+				"version": draft["version"], "client_msg_id": "plan-click", "declared": x4CardDeclared(open, tc.action), "locale": "en",
+			}
+			code, result := x4CardAction(t, env.svc, request)
+			receipt, ok := result["receipt"].(map[string]any)
+			if code != http.StatusOK || result["outcome"] != "done" || !ok || receipt["draft_revision"] != float64(1) {
+				t.Fatalf("settlement = %d %#v", code, result)
+			}
+			closed := x4ParseAssistantView(t, result["view"])
+			if len(wire.Actions(closed)) != 0 || !strings.Contains(closed.Fallback, tc.state) ||
+				!strings.Contains(closed.Fallback, "2026-12-23 08:30") {
+				t.Fatalf("settled card = %+v", closed)
+			}
+			// A lost response while the old card is live must include the same projection again.
+			code, replay := x4CardAction(t, env.svc, request)
+			if code != http.StatusOK || replay["outcome"] != "done" || !reflect.DeepEqual(replay["receipt"], receipt) ||
+				!reflect.DeepEqual(replay["view"], result["view"]) {
+				t.Fatalf("replay = %d %#v", code, replay)
+			}
+			request["declared"] = x4CardDeclared(closed, tc.action)
+			code, replay = x4CardAction(t, env.svc, request)
+			if code != http.StatusOK || replay["outcome"] != "done" || !reflect.DeepEqual(replay["receipt"], receipt) || replay["view"] != nil {
+				t.Fatalf("retry after projection = %d %#v", code, replay)
+			}
+			plans, err := env.mem.ListPlans(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.action == "save" {
+				want := strength.PlanEntry{ExerciseID: strength.ExerciseID(exerciseID), Sets: 2, Reps: 8}
+				if len(plans) != 1 || receipt["plan_id"] != string(plans[0].ID) || !reflect.DeepEqual(plans[0].Entries, []strength.PlanEntry{want}) {
+					t.Fatalf("plan was lost or duplicated: %+v, receipt %#v", plans, receipt)
+				}
+			} else if len(plans) != 0 || receipt["plan_id"] != nil {
+				t.Fatalf("discard wrote a plan: %+v, receipt %#v", plans, receipt)
+			}
+			if sets, err := env.mem.ListSets(t.Context(), strength.SetFilter{}); err != nil || len(sets) != 0 {
+				t.Fatalf("plan wrote completed sets: %+v, err %v", sets, err)
+			}
+			x4AssertHomeInvalidations(t, host, "plan settlement and replay", 1)
+		})
+	}
 }
 
 type failingCardSettlementStore struct{ *strength.MemoryStore }

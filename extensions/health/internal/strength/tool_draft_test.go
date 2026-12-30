@@ -204,15 +204,18 @@ func renderToolDraftPage(t *testing.T, st *Strength, draft *ToolDraftView) *wire
 	if draft == nil || draft.View == nil {
 		t.Fatal("tool returned no draft card")
 	}
-	actions := wire.Actions(draft.View)
-	if len(actions) != 1 || actions[0].ID != "draft.open" || actions[0].Push == nil {
-		t.Fatal("draft card must open the confirmation page")
+	overview := renderOK(t, t.Context(), st, "en", `{"page":"strength"}`, writeAccess())
+	for _, action := range wire.Actions(overview) {
+		if action.ID == "draft.open" && action.Values["id"] == draft.DraftID {
+			result := actionOK(t, t.Context(), st, "en", overview.State, action.ID, action.Values, writeAccess())
+			if result.View == nil || !slices.Contains(allActionIDs(result.View), "draft.settle") {
+				t.Fatal("draft page has no confirmation action")
+			}
+			return result.View
+		}
 	}
-	page := renderOK(t, t.Context(), st, "en", actions[0].Push.State, writeAccess())
-	if !slices.Contains(allActionIDs(page), "draft.settle") {
-		t.Fatal("draft page has no confirmation action")
-	}
-	return page
+	t.Fatal("draft is missing from the Strength overview")
+	return nil
 }
 
 func toolDraftRows(view *wire.View, sectionKey string) []string {

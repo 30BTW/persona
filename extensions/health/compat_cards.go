@@ -80,8 +80,6 @@ func (svc *service) compatCardsAction(w http.ResponseWriter, r *http.Request) {
 		svc.invalidateHome()
 	}
 
-	// Re-read the authoritative view after settlement. Receipt-first lookup
-	// inside HandleCardAction already made a lost-response replay idempotent.
 	var view *wire.View
 	var receiptDTO *compatReceipt
 	if result.Receipt != nil {
@@ -97,13 +95,14 @@ func (svc *service) compatCardsAction(w http.ResponseWriter, r *http.Request) {
 			WorkoutID: string(receipt.WorkoutID), PlanID: string(receipt.PlanID),
 			SetIDs: setIDs, At: receipt.At.UTC().Format(time.RFC3339),
 		}
-		if _, projected, viewErr := st.CardSettlementView(r.Context(), receipt.CardID, lang); viewErr == nil {
-			view = projected
-		}
-	}
-	if view == nil && req.CardID != "" {
-		if _, projected, viewErr := st.CardSettlementView(r.Context(), strength.CardID(req.CardID), lang); viewErr == nil {
-			view = projected
+		// Project the receipt while the host still displays the original buttons.
+		// A retry against the terminal view needs only the existing receipt.
+		if req.Declared {
+			_, view, err = st.CardSettlementView(r.Context(), receipt.CardID, lang)
+			if err != nil || view == nil {
+				compatWriteError(w, http.StatusServiceUnavailable, "internal", compatMessage(lang, "compat.error.unavailable"))
+				return
+			}
 		}
 	}
 

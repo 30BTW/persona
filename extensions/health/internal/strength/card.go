@@ -3,6 +3,8 @@ package strength
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -85,7 +87,7 @@ func (s *Strength) HandleCardAction(ctx context.Context, action CardAction) (Car
 	if s.store == nil {
 		return CardActionResult{}, ErrUnavailable
 	}
-	if !action.Declared || !action.Action.Valid() || action.CommandID == "" || len(action.CommandID) > 256 ||
+	if !action.Action.Valid() || action.CommandID == "" || len(action.CommandID) > 256 ||
 		!validRecordID(string(action.CardID), 128) || action.ConversationID == "" || action.Version <= 0 {
 		return CardActionResult{Outcome: CardOutcomeInvalid}, nil
 	}
@@ -102,7 +104,12 @@ func (s *Strength) HandleCardAction(ctx context.Context, action CardAction) (Car
 		return CardActionResult{Outcome: CardOutcomeInvalid}, nil
 	}
 	if draft.Status.Settled() {
+		// The host derives Declared from its current card, which no longer
+		// has buttons after projection. An authorized retry still gets its receipt.
 		return s.settledCardResult(ctx, *draft, action)
+	}
+	if !action.Declared {
+		return CardActionResult{Outcome: CardOutcomeInvalid}, nil
 	}
 	if action.Version != draft.Card.Version || draft.Card.Revision != draft.Revision {
 		return CardActionResult{Outcome: CardOutcomeChanged}, nil
@@ -132,6 +139,9 @@ func (s *Strength) HandleCardAction(ctx context.Context, action CardAction) (Car
 	case SettlementCommandConflict, SettlementAlreadySettled:
 		if result.Receipt == nil {
 			return CardActionResult{Outcome: CardOutcomeAnswered}, nil
+		}
+		if result.Receipt.CardID != action.CardID {
+			return CardActionResult{Outcome: CardOutcomeInvalid}, nil
 		}
 		return cardReceiptOutcome(*result.Receipt, action), nil
 	case SettlementVersionMismatch:
@@ -192,9 +202,7 @@ func doneCardResult(receipt *Receipt) CardActionResult {
 	return cardReceiptResult(CardOutcomeDone, *receipt)
 }
 
-// CardView builds the only content new projections need: the current status
-// and a button that opens the full confirmation page. It contains no direct
-// save/discard action, so a stale card cannot commit a changed draft.
+// CardView renders the assistant confirmation card for a stored draft.
 func (s *Strength) CardView(ctx context.Context, draftID DraftID, lang string) (*wire.View, error) {
 	if s.store == nil {
 		return nil, ErrUnavailable
@@ -206,43 +214,160 @@ func (s *Strength) CardView(ctx context.Context, draftID DraftID, lang string) (
 	if draft == nil {
 		return nil, ErrDraftNotFound
 	}
-	return s.cardView(*draft, nil, lang)
+	return s.loadCardView(ctx, *draft, lang)
 }
 
-func (s *Strength) cardView(draft Draft, receipt *Receipt, lang string) (*wire.View, error) {
+func (s *Strength) loadCardView(ctx context.Context, draft Draft, lang string) (*wire.View, error) {
+	if draft.Status != DraftOpen {
+		return s.cardView(draft, nil, lang)
+	}
+	exercises, err := s.exerciseMap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.cardView(draft, exercises, lang)
+}
+
+func (s *Strength) cardView(draft Draft, exercises map[ExerciseID]Exercise, lang string) (*wire.View, error) {
 	lang = s.language(lang)
-	status := tr(lang, "draft.status_open")
+	title := tr(lang, "draft.title")
+	if draft.Kind == DraftPlan {
+		title = tr(lang, "card.plan_title")
+	}
+	var status string
+	var items []wire.Component
 	switch draft.Status {
+	case DraftOpen:
+		items = s.openCardItems(draft, exercises, lang)
 	case DraftSaved:
 		status = tr(lang, "draft.status_saved")
 	case DraftDiscarded:
 		status = tr(lang, "draft.status_discarded")
+	default:
+		return nil, ErrInvalidDraft
 	}
-	state := pageState{Page: "strength.draft", Draft: string(draft.ID), Revision: draft.Revision, Days: 30}
-	if state.Op == "" {
-		state.Op = string(newCommandID())
+	if draft.Status.Settled() {
+		at := draft.UpdatedAt
+		if draft.SettledAt != nil {
+			at = *draft.SettledAt
+		}
+		items = []wire.Component{
+			{Type: "text", Key: "card-status", Text: status},
+			{Type: "text", Key: "card-time", Style: wire.TextStyleCaption, Text: formatTime(at, s.location)},
+		}
 	}
-	encoded, err := encodePageState(state)
-	if err != nil {
-		return nil, err
+	fallback := []string{title}
+	for _, item := range items {
+		switch item.Type {
+		case "text":
+			fallback = append(fallback, item.Text)
+		case "row":
+			line := item.Title + " · " + item.Value
+			if item.Subtitle != "" {
+				line += " · " + item.Subtitle
+			}
+			fallback = append(fallback, line)
+		}
 	}
 	view := &wire.View{
-		Title:   tr(lang, "card.title"),
-		State:   "",
-		NoCache: true,
-		Sections: []wire.Section{{Key: "card", Items: []wire.Component{
-			{Type: "text", Key: "card-status", Text: status},
-			{Type: "button", Title: tr(lang, "card.open"), Action: &wire.Action{
-				ID: "draft.open", Push: &wire.Push{State: encoded, Title: tr(lang, "draft.title")},
-			}},
-		}}},
+		Title: title, NoCache: true, Fallback: strings.Join(fallback, "\n"),
+		Sections: []wire.Section{{Key: "card", Items: items}},
 	}
-	if receipt != nil && !receipt.At.IsZero() {
-		view.Sections[0].Items = append(view.Sections[0].Items, wire.Component{
-			Type: "text", Key: "card-time", Style: "caption", Text: formatTime(receipt.At, s.location),
+	if err := wire.CheckAssistantView(view); err != nil {
+		return nil, err
+	}
+	return view, nil
+}
+
+const cardPreviewLimit = 6
+
+func (s *Strength) openCardItems(draft Draft, exercises map[ExerciseID]Exercise, lang string) []wire.Component {
+	rows, sets, total := cardPreviewRows(draft, exercises, lang)
+	summary := countText(lang, "status.set_one", "status.set_many", sets)
+	if day := s.cardDraftDay(draft); day != "" {
+		summary = day + " · " + summary
+	}
+	items := []wire.Component{{Type: "text", Key: "card-summary", Style: wire.TextStyleCaption, Text: summary}}
+	items = append(items, rows...)
+	if total > len(rows) {
+		items = append(items, wire.Component{
+			Type: "text", Key: "card-more", Style: wire.TextStyleCaption,
+			Text: tr(lang, "card.preview_more", "shown", len(rows), "total", total),
 		})
 	}
-	return checkedView(view)
+	// Assistant cards can push local detail pages. The full editor is reached
+	// through the Health page's Open drafts list.
+	items = append(items, wire.Component{
+		Type: "text", Key: "card-editor", Style: wire.TextStyleCaption, Text: tr(lang, "card.edit_hint"),
+	})
+	if draft.Card.ID == "" {
+		return items
+	}
+	if draft.Card.Revision != draft.Revision {
+		return append(items, wire.Component{Type: "text", Key: "card-changed", Text: tr(lang, "toast.changed")})
+	}
+	if sets > 0 {
+		save := tr(lang, "action.settle")
+		items = append(items, wire.Component{
+			Type: "button", Title: save, Action: &wire.Action{ID: string(SettleSave), Reply: save},
+		})
+	}
+	discard := tr(lang, "action.discard")
+	return append(items, wire.Component{
+		Type: "button", Title: discard, Role: wire.ButtonRoleDestructive,
+		Action: &wire.Action{ID: string(SettleDiscard), Reply: discard, Confirm: tr(lang, "confirm.discard")},
+	})
+}
+
+func cardPreviewRows(draft Draft, exercises map[ExerciseID]Exercise, lang string) (rows []wire.Component, sets, total int) {
+	if draft.Kind == DraftPlan && !draft.IsLegacyOpenPlan() {
+		for i, entry := range draft.Body.PlanEntries {
+			sets += entry.Sets
+			if i < cardPreviewLimit {
+				value := tr(lang, "plan.entry_value", "sets", entry.Sets, "reps", entry.Reps)
+				rows = append(rows, cardPreviewRow(i, exercises[entry.ExerciseID].Name, value, lang))
+			}
+		}
+		return rows, sets, len(draft.Body.PlanEntries)
+	}
+
+	sets = len(draft.Body.Sets)
+	for i, set := range draft.Body.Sets[:min(sets, cardPreviewLimit)] {
+		weight := strconv.FormatFloat(set.WeightKg, 'f', -1, 64)
+		value := tr(lang, "card.set_value", "weight", weight, "reps", set.Reps)
+		row := cardPreviewRow(i, exercises[set.ExerciseID].Name, value, lang)
+		if set.Warmup {
+			row.Subtitle = tr(lang, "set.warmup")
+		}
+		rows = append(rows, row)
+	}
+	return rows, sets, sets
+}
+
+func cardPreviewRow(index int, name, value, lang string) wire.Component {
+	if name == "" {
+		name = tr(lang, "report.unknown_exercise")
+	}
+	return wire.Component{Type: "row", Key: "card-preview-" + strconv.Itoa(index), Title: name, Value: value}
+}
+
+func (s *Strength) cardDraftDay(draft Draft) string {
+	if draft.PlanDay != nil {
+		return draft.PlanDay.In(s.location).Format("2006-01-02")
+	}
+	if year, month, day, ok := draft.LegacyPlanDay(); ok {
+		return time.Date(year, month, day, 0, 0, 0, 0, s.location).Format("2006-01-02")
+	}
+	at := draft.CreatedAt
+	for _, set := range draft.Body.Sets {
+		if set.At != nil && (at.IsZero() || set.At.Before(at)) {
+			at = *set.At
+		}
+	}
+	if at.IsZero() {
+		return ""
+	}
+	return at.In(s.location).Format("2006-01-02")
 }
 
 func (s *Strength) projectSettled(ctx context.Context, result SettlementResult, lang string) error {
@@ -250,7 +375,7 @@ func (s *Strength) projectSettled(ctx context.Context, result SettlementResult, 
 		return nil
 	}
 	draft := *result.Draft
-	view, err := s.cardView(draft, result.Receipt, lang)
+	view, err := s.cardView(draft, nil, lang)
 	if err != nil {
 		return err
 	}
