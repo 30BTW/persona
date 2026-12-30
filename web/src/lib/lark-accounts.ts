@@ -3,7 +3,7 @@
 // such an account already carry it. The "Messages" page shows one account's chats at a time: the choice is kept per hub and sign-in scope.
 import { t } from "../i18n";
 import { useSyncExternalStore } from "react";
-import { api, ApiError, credentialOwner, onCredentialChange } from "./api";
+import { api, ApiError, credentialOwner, getToken, onCredentialChange } from "./api";
 import { feedCacheScope, scopedKey } from "./feed-cache";
 
 /** GET /api/v1/lark/accounts: one account signed in on the hub's Lark gateway. */
@@ -52,6 +52,15 @@ function readCredentialOwner(): string {
     return typeof credentialOwner === "function" ? credentialOwner() : "";
   } catch {
     return "";
+  }
+}
+
+function hasLiveCredentials(): boolean {
+  try {
+    const token = typeof getToken === "function" ? getToken().trim() : "";
+    return Boolean(token) && !token.startsWith("jv_");
+  } catch {
+    return false;
   }
 }
 
@@ -141,6 +150,7 @@ export interface LarkAccountsDeps {
   save: (id: number | undefined) => void;
   subscribeCredentials?: (onChange: () => void) => () => void;
   syncCredentials?: () => void;
+  hasCredentials?: () => boolean;
 }
 
 export const liveAccountsDeps: LarkAccountsDeps = {
@@ -169,6 +179,7 @@ export const liveAccountsDeps: LarkAccountsDeps = {
   syncCredentials: () => {
     liveCredentialChecks.forEach((check) => check());
   },
+  hasCredentials: hasLiveCredentials,
 };
 
 export class LarkAccountsStore {
@@ -181,6 +192,9 @@ export class LarkAccountsStore {
   private asked = 0;
   private applied = 0;
   private credentialGeneration = 0;
+  private lastRefreshGeneration = -1;
+  private reloadScheduled = false;
+  private disposed = false;
   private stopCredentials?: () => void;
   constructor(private deps: LarkAccountsDeps = liveAccountsDeps) {
     this.stopCredentials = deps.subscribeCredentials?.(() => {
@@ -200,6 +214,7 @@ export class LarkAccountsStore {
   };
 
   dispose() {
+    this.disposed = true;
     this.stopCredentials?.();
     this.stopCredentials = undefined;
   }
@@ -211,6 +226,18 @@ export class LarkAccountsStore {
     this.list = [];
     this.def = undefined;
     this.publish();
+    this.scheduleReloadAfterReset();
+  }
+
+  private scheduleReloadAfterReset() {
+    if (this.disposed || this.reloadScheduled || !this.listeners.size || !this.deps.hasCredentials?.()) return;
+    this.reloadScheduled = true;
+    queueMicrotask(() => {
+      this.reloadScheduled = false;
+      if (this.disposed || this.lastRefreshGeneration === this.credentialGeneration) return;
+      if (!this.listeners.size || !this.deps.hasCredentials?.()) return;
+      void this.refresh();
+    });
   }
 
   private publish() {
@@ -244,6 +271,7 @@ export class LarkAccountsStore {
     this.deps.syncCredentials?.();
     // an answer to a read sent before the one already applied is older (bursts of pushes overlap): it keeps out
     const gen = this.credentialGeneration;
+    this.lastRefreshGeneration = gen;
     const mine = ++this.asked;
     try {
       const r = await this.deps.list();

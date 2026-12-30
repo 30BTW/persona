@@ -482,4 +482,272 @@ describe("LarkAccountsStore credential scoping", () => {
       selectedName: undefined,
     });
   });
+
+  it("reloads accounts automatically after cross-tab credential swap when a default-account subscriber stays mounted", async () => {
+    vi.resetModules();
+    const env = installStorageEnv({
+      "persona.token": "token-one",
+      "persona.tokenId": "session-one",
+    });
+    const mod = await import("./lark-accounts");
+
+    const listsByToken: Record<string, LarkAccountList> = {
+      "token-one": { accounts: [account(1, "Workspace One"), account(2, "Workspace Two")], default: 1 },
+      "token-two": { accounts: [account(10, "Tenant Primary"), account(20, "Tenant Secondary")], default: 10 },
+    };
+    const requestedTokens: string[] = [];
+    const s = new mod.LarkAccountsStore({
+      ...mod.liveAccountsDeps,
+      list: async () => {
+        const tok = env.stored.get("persona.token") ?? "";
+        requestedTokens.push(tok);
+        return listsByToken[tok];
+      },
+    });
+    const updates = vi.fn();
+    const off = s.subscribe(updates);
+
+    await s.refresh();
+    // Default account is selected, so accounts.request stays undefined.
+    expect(s.state).toMatchObject({ selected: 1, request: undefined, selectedName: "Workspace One" });
+    expect(requestedTokens).toEqual(["token-one"]);
+    updates.mockClear();
+
+    // Another tab replaces credentials while the subscriber remains mounted.
+    env.stored.set("persona.token", "token-two");
+    env.stored.set("persona.tokenId", "session-two");
+    env.win.dispatchEvent(new Event("storage"));
+
+    // Synchronously emptied before the scheduled reload lands.
+    expect(s.state).toEqual({
+      accounts: [],
+      default: undefined,
+      selected: undefined,
+      request: undefined,
+      selectedName: undefined,
+    });
+    expect(updates).toHaveBeenCalledTimes(1);
+
+    // Wait for scheduled reload without calling refresh() manually.
+    await vi.waitFor(() => {
+      expect(s.state.accounts.map((a) => a.id)).toEqual([10, 20]);
+    });
+    expect(requestedTokens).toEqual(["token-one", "token-two"]);
+    expect(s.state).toMatchObject({ selected: 10, request: undefined, selectedName: "Tenant Primary" });
+    expect(updates).toHaveBeenCalledTimes(2);
+
+    off();
+    s.dispose();
+  });
+
+  it("reloads automatically after same-tab credential switch, forced re-pair, and coalesces rapid switches", async () => {
+    vi.resetModules();
+    const env = installStorageEnv({
+      "persona.token": "token-one",
+      "persona.tokenId": "session-one",
+    });
+    const apiMod = await import("./api");
+    const mod = await import("./lark-accounts");
+
+    const requestedTokens: string[] = [];
+    let replyLabel = "Primary One";
+    const s = new mod.LarkAccountsStore({
+      ...mod.liveAccountsDeps,
+      list: async () => {
+        requestedTokens.push(env.stored.get("persona.token") ?? "");
+        return { accounts: [account(1, replyLabel), account(2, "Secondary")], default: 1 };
+      },
+    });
+    const off = s.subscribe(() => {});
+
+    await s.refresh();
+    expect(s.state).toMatchObject({ selected: 1, request: undefined, selectedName: "Primary One" });
+
+    // Same-tab credential switch reloads automatically.
+    replyLabel = "Primary Two";
+    apiMod.setToken("token-two", "session-two");
+    await vi.waitFor(() => {
+      expect(s.state.selectedName).toBe("Primary Two");
+    });
+    expect(requestedTokens).toEqual(["token-one", "token-two"]);
+
+    // Same-token forced re-pair reloads automatically.
+    replyLabel = "Repaired Primary";
+    apiMod.setPairedToken("token-two", "session-two");
+    await vi.waitFor(() => {
+      expect(s.state.selectedName).toBe("Repaired Primary");
+    });
+    expect(requestedTokens).toEqual(["token-one", "token-two", "token-two"]);
+
+    // Rapid consecutive switches in one turn coalesce into a single reload for the final credential.
+    replyLabel = "Primary Four";
+    apiMod.setToken("token-three", "session-three");
+    apiMod.setToken("token-four", "session-four");
+    await vi.waitFor(() => {
+      expect(s.state.selectedName).toBe("Primary Four");
+    });
+    expect(requestedTokens).toEqual(["token-one", "token-two", "token-two", "token-four"]);
+
+    // Explicit refresh right after a switch does not trigger a duplicate auto-reload.
+    replyLabel = "Primary Five";
+    apiMod.setToken("token-five", "session-five");
+    await s.refresh();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(s.state.selectedName).toBe("Primary Five");
+    expect(requestedTokens).toEqual(["token-one", "token-two", "token-two", "token-four", "token-five"]);
+
+    off();
+    s.dispose();
+  });
+
+  it("does not send requests on sign-out, temporary view session, or when no subscriber is active", async () => {
+    vi.resetModules();
+    const env = installStorageEnv({
+      "persona.token": "token-one",
+      "persona.tokenId": "session-one",
+    });
+    const apiMod = await import("./api");
+    const mod = await import("./lark-accounts");
+
+    const list = vi.fn(async () => twoAccounts());
+    const s = new mod.LarkAccountsStore({
+      ...mod.liveAccountsDeps,
+      list,
+    });
+
+    // No active subscriber: same-tab switch and cross-tab swap do not send requests.
+    apiMod.setToken("token-two", "session-two");
+    env.stored.set("persona.token", "token-three");
+    env.stored.set("persona.tokenId", "session-three");
+    env.win.dispatchEvent(new Event("storage"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(list).not.toHaveBeenCalled();
+
+    // Subscribed, then signed out (same-tab): clears state without requesting.
+    const off = s.subscribe(() => {});
+    await s.refresh();
+    expect(list).toHaveBeenCalledTimes(1);
+    list.mockClear();
+
+    apiMod.setToken("");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(s.state.accounts).toEqual([]);
+    expect(list).not.toHaveBeenCalled();
+
+    // Sign back in, refresh, then another tab clears credentials: no unauthenticated request.
+    apiMod.setToken("token-four", "session-four");
+    await vi.waitFor(() => {
+      expect(list).toHaveBeenCalledTimes(1);
+    });
+    list.mockClear();
+
+    env.stored.delete("persona.token");
+    env.stored.delete("persona.tokenId");
+    const compatMod = await import("./compatibility");
+    const tokenAlias = compatMod.storedKeyAlias("persona.token");
+    const tokenIdAlias = compatMod.storedKeyAlias("persona.tokenId");
+    if (tokenAlias) env.stored.delete(tokenAlias);
+    if (tokenIdAlias) env.stored.delete(tokenIdAlias);
+    env.win.dispatchEvent(new Event("storage"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(s.state.accounts).toEqual([]);
+    expect(list).not.toHaveBeenCalled();
+
+    // Temporary read-only view token without persisted login must not request Lark accounts.
+    apiMod.setTemporaryViewToken("jv_readonly_sample");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(list).not.toHaveBeenCalled();
+    apiMod.clearTemporaryViewToken();
+
+    // Unsubscribing synchronously after a credential switch cancels the pending reload.
+    apiMod.setToken("token-five", "session-five");
+    off();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(list).not.toHaveBeenCalled();
+
+    // Disposing synchronously after a credential switch cancels the pending reload.
+    const off2 = s.subscribe(() => {});
+    apiMod.setToken("token-six", "session-six");
+    s.dispose();
+    off2();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(list).not.toHaveBeenCalled();
+  });
+
+  it("handles 404 or transient errors on auto-reload gracefully and preserves in-flight fencing", async () => {
+    vi.resetModules();
+    const env = installStorageEnv({
+      "persona.token": "token-one",
+      "persona.tokenId": "session-one",
+    });
+    const apiMod = await import("./api");
+    const mod = await import("./lark-accounts");
+
+    const pending: { token: string; ok: (v: LarkAccountList) => void; fail: (e: unknown) => void }[] = [];
+    const s = new mod.LarkAccountsStore({
+      ...mod.liveAccountsDeps,
+      list: () => new Promise<LarkAccountList>((ok, fail) => {
+        pending.push({ token: env.stored.get("persona.token") ?? "", ok, fail });
+      }),
+    });
+    const off = s.subscribe(() => {});
+
+    // Start a refresh for token-one, then replace credentials in another tab while it is still in flight.
+    const staleRefresh = s.refresh();
+    expect(pending.map((p) => p.token)).toEqual(["token-one"]);
+
+    env.stored.set("persona.token", "token-two");
+    env.stored.set("persona.tokenId", "session-two");
+    env.win.dispatchEvent(new Event("storage"));
+
+    await vi.waitFor(() => {
+      expect(pending.map((p) => p.token)).toEqual(["token-one", "token-two"]);
+    });
+
+    // Even if token-two resolves first and stale token-one lands later (or fails with 404), token-two wins.
+    pending[1].ok({ accounts: [account(5, "New Primary"), account(6, "New Secondary")], default: 5 });
+    await vi.waitFor(() => {
+      expect(s.state).toMatchObject({ selected: 5, request: undefined, selectedName: "New Primary" });
+    });
+
+    pending[0].ok({ accounts: [account(1, "Stale Primary"), account(2, "Stale Secondary")], default: 1 });
+    await staleRefresh;
+    expect(s.state).toMatchObject({ selected: 5, request: undefined, selectedName: "New Primary" });
+
+    // Switching to a credential whose hub returns 404 settles silently with empty accounts.
+    apiMod.setToken("token-three", "session-three");
+    await vi.waitFor(() => {
+      expect(pending.length).toBe(3);
+    });
+    pending[2].fail(new ApiError(404, "not found", {}));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(s.state).toEqual({
+      accounts: [],
+      default: undefined,
+      selected: undefined,
+      request: undefined,
+      selectedName: undefined,
+    });
+
+    // Switching to a credential whose hub returns 503 settles silently without unhandled errors.
+    apiMod.setToken("token-four", "session-four");
+    await vi.waitFor(() => {
+      expect(pending.length).toBe(4);
+    });
+    pending[3].fail(new ApiError(503, "unavailable", {}));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(s.state.accounts).toEqual([]);
+
+    off();
+    s.dispose();
+  });
 });
