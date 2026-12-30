@@ -191,6 +191,43 @@ describe("startPageGone", () => {
 });
 
 describe("the hub's choice", () => {
+  it.each([
+    { manager: "m-1", ignored: [{}, { manager: "assistant" }, { manager: "m-2" }], accepted: { manager: "m-1" } },
+    { manager: "assistant", ignored: [{ manager: "m-1" }], accepted: {} },
+  ])("only follows navigation pushes from the default manager ($manager)", async ({ manager, ignored, accepted }) => {
+    const { hello, startPage } = await load();
+    const { setRosterDefault } = await import("./manager-choice");
+    const pages = await loadPages();
+    const cards = await loadCards();
+    setRosterDefault(manager);
+    const initial = {
+      start: "inbox", sidebar_omitted: ["kb"], sidebar_enabled: ["inbox"],
+      pages: { order: [], shown: ["inbox"], hidden: [] },
+      overview: [{ extension: "example-quota", id: "left", span: "full" }],
+    };
+    const changed = {
+      start: TODAY, sidebar_omitted: ["inbox"], sidebar_enabled: ["kb"],
+      pages: { order: [], shown: ["kb"], hidden: [] },
+      overview: [{ extension: "example-today", id: "needs", hidden: true }],
+    };
+    const navigation = () => ({
+      start: startPage(),
+      sidebar_omitted: [...pages.getSidebarOmitted()],
+      sidebar_enabled: [...pages.getSidebarEnabled()],
+      pages: pages.getSidebarPrefs(),
+      overview: cards.getOverviewPrefs(),
+    });
+    hub = initial;
+    await hello();
+    expect(navigation()).toEqual(initial);
+    for (const source of ignored) {
+      Socket.last.push({ type: "navigation", ...source, ...changed });
+      expect(navigation()).toEqual(initial);
+    }
+    Socket.last.push({ type: "navigation", ...accepted, ...changed });
+    expect(navigation()).toEqual(changed);
+  });
+
   it("is read at the hello, kept for the next opening, and followed on its pushes", async () => {
     hub = { start: TODAY };
     const { hello, startPage, startPageSynced } = await load();

@@ -11,7 +11,7 @@ import { api, ApiError } from "./api";
 import { stripBase } from "./base";
 import { hasSlots, useExtensionPlacesLoaded } from "./extension-slots";
 import { feedCacheScope } from "./feed-cache";
-import { defaultManager, onDefaultManager, useChosenManager } from "./manager-choice";
+import { defaultManager, fromDefaultManager, onDefaultManager, useChosenManager } from "./manager-choice";
 import { NAV_PAGES } from "./persona-nav";
 import { adoptOverview, getOverviewPrefs, isSection, keepSections, noteOverviewKept, noteSectionsLocal, onOverviewSaved, overviewChosen, overviewElsewhere, overviewKept, readOverview, sectionsLocal, type CardEntry, type SectionEntry } from "./overview-cards";
 import { adoptSidebarEnabled, adoptSidebarOmitted, adoptSidebarPrefs, chosen, getSidebarEnabled, getSidebarOmitted, getSidebarPrefs, onSidebarPrefsSaved, readPrefs, type SidebarEdit } from "./sidebar-pages";
@@ -487,7 +487,7 @@ function readNavigation() {
   );
 }
 onHubEvent("navigation", (msg) => {
-  if (helloScope !== feedCacheScope() || (msg.manager && msg.manager !== defaultManager())) return;
+  if (helloScope !== feedCacheScope() || !fromDefaultManager(msg)) return;
   if (typeof msg.start === "string") keepStartPage(msg.start);
   ownSidebar();
   if (Array.isArray(msg.sidebar_omitted)) {
